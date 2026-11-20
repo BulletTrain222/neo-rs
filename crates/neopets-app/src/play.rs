@@ -13103,7 +13103,9 @@ impl Play {
             };
             self.characters.retain(|c| !(c.pack == pack && c.slot == CLOUD_SLOT));
             let anim = || HeroAnim::new(bones.clone(), Vec::new());
-            self.bind_character(pack, CLOUD_SLOT, pack, placement(usize::MAX - 1, "Cloud Beast (stand-in)", 1), (crate::placeholder::cloud_beast(), anim(), Some(boss_row), None), None);
+            // The boss's body is drawn by cloud_view (a skinned stand-in with its own rig), so the
+            // character itself carries no model.
+            self.bind_character(pack, CLOUD_SLOT, pack, placement(usize::MAX - 1, "Cloud Beast (stand-in)", 1), (neopets_data::model::ModelData::default(), anim(), Some(boss_row), None), None);
             self.bind_character(pack, CLOUD_SLOT, pack, placement(usize::MAX, "Cloud Beast companion (stand-in)", 2), (crate::placeholder::cloud_companion(), anim(), Some(companion_row), None), None);
             if let (Some(w), Some(c)) = (self.cloud_words, find(self, 9)) {
                 self.characters[c].cloud = Some(neopets_sim::cloudbeast::Cloud::new(&w, &mut self.rng));
@@ -13236,6 +13238,11 @@ impl Play {
         let fired = cloud.beams[0].active;
         let act = cloud.tick(&v, &w, &mut self.rng);
         cloud.advance_clip();
+        // The boss line names a new state (the F6 box and NEOPETS_SHOT_ON read it).
+        let (state_now, clip_now) = (cloud.state, cloud.clip.id);
+        if before.0 != state_now {
+            self.last_boss = format!("Cloud Beast {state_now:?} (clip {clip_now}) on tick {}", self.ticks);
+        }
         // NEOPETS_TRACE_CLOUD: the controller's state changes and hits (trace only).
         if std::env::var_os("NEOPETS_TRACE_CLOUD").is_some() && (before != (cloud.state, cloud.stage) || !act.hits.is_empty() || act.knock.is_some() || act.self_damage > 0) {
             println!("CLOUD tick {} {:?} stage {} -> {:?} stage {} clip {} hp {} hero hp {} dist {:.1} hits {:?} knock {:?} self {}", self.ticks, before.0, before.1, cloud.state, cloud.stage, cloud.clip.id, v.hp, self.player.hero_hp, (v.position[0] - hero[0]).hypot(v.position[2] - hero[2]), act.hits, act.knock, act.self_damage);
@@ -13344,6 +13351,30 @@ impl Play {
             orb,
             charge: cl.lightning_phase(),
             stage: cl.stage,
+        })
+    }
+
+    /// What cloud_view needs to draw the boss's skinned stand-in body: its place, the body pose of
+    /// `cloud_pose`, the stand-in clip and its progress, the lightning phase, whether it is hidden
+    /// or dying, its hit flash and colour slots. None without a drawn boss.
+    pub fn golem_view(&self) -> Option<GolemView> {
+        let c = self.characters.iter().find(|c| c.slot == CLOUD_SLOT && c.row.is_some_and(|r| r.class == Some(9)) && !c.inactive && self.pack_drawn(c.pack))?;
+        let (bob, lean, scale) = self.cloud_pose(c)?;
+        let cl = c.cloud.as_ref();
+        Some(GolemView {
+            position: c.position,
+            facing: c.facing,
+            bob,
+            lean,
+            scale,
+            clip: cl.map_or(4, |k| k.clip.id),
+            progress: cl.map_or(0.0, |k| k.clip.progress()),
+            lightning: cl.and_then(|k| k.lightning_phase()),
+            hidden: self.cloud_hidden(c),
+            dying: c.dying,
+            flash: c.flash > 0,
+            slots: c.slots,
+            ticks: self.ticks,
         })
     }
 
@@ -22805,6 +22836,24 @@ pub const HIT_FLASH: u8 = 14;
 /// `apart_door` when player 2 walked into the next area (no door).
 pub const WALKED_APART: usize = usize::MAX;
 pub const FLASH_COLOUR: [[f32; 3]; 15] = [[1.5, 0.5, 0.5]; 15];
+
+/// The Cloud Beast's drawn body (cloud_view; `Play::golem_view`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct GolemView {
+    pub position: [f32; 3],
+    pub facing: [f32; 3],
+    pub bob: f32,
+    pub lean: f32,
+    pub scale: f32,
+    pub clip: u32,
+    pub progress: f32,
+    pub lightning: Option<u8>,
+    pub hidden: bool,
+    pub dying: Option<u32>,
+    pub flash: bool,
+    pub slots: [[f32; 3]; 15],
+    pub ticks: u64,
+}
 
 /// The colour slot vectors of a record's 15 colour words: (byte 0, byte 1, byte 2) / 255.
 /// The block slot of the Cloud Beast test spawn (no region load uses it).

@@ -581,7 +581,7 @@ pub fn dev_input(keys: Res<ButtonInput<KeyCode>>, gamepads: Query<&Gamepad>, bin
             None => cameras.iter().next().map(FreeCam::from_transform),
         };
     };
-    // NEOPETS_DEV="menu,free,perf,warp=N,speed=K,drop,view=NAME": open the menu, start the free camera, show
+    // NEOPETS_DEV="menu,free,perf,god,warp=N,speed=K,drop,view=NAME": open the menu, start the free camera, show
     // the performance overlay, warp to world pack N and/or set speed step K (0 paused, 3 normal) once play has run a few frames
     // (diagnostic, for screenshots); with "free" the camera also backs up and rises.
     *frames += 1;
@@ -597,6 +597,10 @@ pub fn dev_input(keys: Res<ButtonInput<KeyCode>>, gamepads: Query<&Gamepad>, bin
         let v = std::env::var("NEOPETS_DEV").unwrap_or_default();
         dev.open |= v.contains("menu");
         perf.on |= v.contains("perf");
+        // "god": god mode on (diagnostic, for long fights in a window).
+        if v.split(',').any(|t| t.trim() == "god") {
+            play.play.cheats.god = true;
+        }
         if !v.contains("warpat=") {
             dev.warp = v.split(',').find_map(|t| t.trim().strip_prefix("warp=")?.parse().ok());
         }
