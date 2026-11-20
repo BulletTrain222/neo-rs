@@ -20,7 +20,7 @@
 //! flat floor at height 0, the solid ring of `stage_view::wall_boxes` at radius 50 and the four
 //! pillars of `stage_view::ROCKS`), and everything here is built round them.
 
-use std::f32::consts::{PI, TAU};
+use std::f32::consts::{FRAC_1_SQRT_2, PI, TAU};
 
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
@@ -58,25 +58,63 @@ pub fn edge(a: f32) -> f32 {
 /// The arena's two breaks (this build's own, the user's choice of 2026-11-20): at the fight's
 /// second stage and again at its third, the rim round one tower (the first number) cracks off and
 /// falls into the clouds with it, and another tower (the second) topples inward across the floor,
-/// where it lies solid. The toppling towers fall where no boss point or pillar is.
+/// where it lies solid. The toppling towers fall where no boss point or pillar is. The first
+/// lands with its spire on the centre; the second's top snaps off as it lands just short of the
+/// centre and shatters, leaving a way round the first's spire (the user's choices of 2026-11-20:
+/// towers that reach the very middle, without walling the arena in two).
 pub const BREAKS: [(u32, u32); 2] = [(1, 3), (5, 6)];
+const SNAPS: [bool; 2] = [false, true];
+/// How much of a snapping tower breaks off (spire included), and the shards it breaks into.
+const SNAP: f32 = 6.0;
+const SHARDS: u32 = 14;
 /// A breaking sector's half width (9 of the floor's 128 segments either side of its tower).
 const SECTOR_HALF: f32 = 9.0 * TAU / 128.0;
 /// Ticks from a break: the sector cracks and shakes for CRACK, then falls; the toppling tower
 /// shakes for TELL, falls for TOPPLE, and lies solid from LANDED on.
 const CRACK: f32 = 36.0;
 const TELL: f32 = 50.0;
-const TOPPLE: f32 = 40.0;
-pub const LANDED: u64 = 92;
+const TOPPLE: f32 = 70.0;
+pub const LANDED: u64 = (TELL + TOPPLE) as u64 + 2;
 /// A fallen tower's half thickness: its push spheres and bolt cylinders.
-const LYING: f32 = 1.8;
+const LYING: f32 = 2.0;
+/// A tower's square body: its half diagonal at the foot and under the spire, the spire's
+/// height, and its lean outward (per unit up). Each tower's inner face looks at the centre.
+const FOOT: f32 = 3.0;
+const NECK: f32 = 1.8;
+const SPIRE: f32 = 2.4;
+const LEAN: f32 = 0.03;
+/// A toppling tower's body height: from its foot to its spire's point it reaches the centre.
+const TALL: f32 = RIM - FOOT * FRAC_1_SQRT_2 - SPIRE;
+/// Rune bands up a tower.
+const BANDS: u32 = 8;
 
 pub fn tower_angle(k: u32) -> f32 {
     (k as f32 + 0.5) * TAU / TOWERS as f32 + 0.2
 }
 
+/// A tower's body height (the user asked for taller towers, 2026-11-20, so a fallen one covers
+/// more of the floor, then for one that reaches the very middle): a toppling tower is TALL (46.5,
+/// was 11 to 15), the others up to 4 less.
 fn tower_height(k: u32) -> f32 {
-    11.0 + 4.0 * hash(k, 31)
+    if BREAKS.iter().any(|b| b.1 == k) { TALL } else { TALL - 4.0 * hash(k, 31) }
+}
+
+/// How far fallen tower i reaches in from its pivot (its top lost if it snaps).
+fn fallen_length(i: usize) -> f32 {
+    tower_height(BREAKS[i].1) + SPIRE - if SNAPS[i] { SNAP } else { 0.0 }
+}
+
+/// The turn that puts a corner of tower `a`'s square at 45 degrees from its direction, so a
+/// face looks straight at the centre (the prism's corners run clockwise seen from above).
+fn tower_turn(a: f32) -> f32 {
+    PI / 4.0 - a
+}
+
+/// The angle a toppling tower lies at: its inner face (slanted by the taper and the lean) flat
+/// on the floor, less a hair so it does not sink in.
+fn lying_angle(k: u32) -> f32 {
+    let h = tower_height(k);
+    PI / 2.0 + (LEAN + (FOOT - NECK) * FRAC_1_SQRT_2 / h).atan() - 0.004
 }
 
 fn out_of(a: f32) -> Vec3 {
@@ -107,18 +145,62 @@ fn chunk_pivot(i: usize) -> Vec3 {
     out_of(tower_angle(BREAKS[i].0)) * 55.0 - Vec3::Y * 2.0
 }
 
-/// The toppling tower's pivot (the inner edge of its foot) and the axis it falls about.
+/// The toppling tower's pivot (the bottom edge of its inner face) and the axis it falls about.
 fn topple_pivot(i: usize) -> (Vec3, Vec3) {
     let a = tower_angle(BREAKS[i].1);
-    (out_of(a) * (RIM - 1.6), along_of(a))
+    (out_of(a) * (RIM - FOOT * FRAC_1_SQRT_2), along_of(a))
 }
 
-/// Fallen tower i's middle line on the floor: a point every 2 units from its foot inward.
+/// Fallen tower i's middle line on the floor: a point every 2 units from its foot inward, the
+/// last at least a unit short of its end.
 fn fallen_line(i: usize) -> Vec<Vec3> {
-    let k = BREAKS[i].1;
-    let a = tower_angle(k);
-    let n = ((tower_height(k) + 2.4) / 2.0) as usize;
-    (0..n).map(|j| out_of(a) * (RIM - 2.6 - 2.0 * j as f32) + Vec3::Y).collect()
+    let a = tower_angle(BREAKS[i].1);
+    let n = (fallen_length(i) / 2.0) as usize;
+    let foot = RIM - FOOT * FRAC_1_SQRT_2 - 1.0;
+    (0..n).map(|j| out_of(a) * (foot - 2.0 * j as f32) + Vec3::Y).collect()
+}
+
+/// Toppling tower i's place `age` ticks after its break (None before): it rocks on its foot for
+/// TELL, falls quickening for TOPPLE, then lies with a little bounce.
+fn toppled(i: usize, age: Option<f32>) -> Transform {
+    let (p, axis) = topple_pivot(i);
+    let lie = lying_angle(BREAKS[i].1);
+    let phi = match age {
+        None => 0.0,
+        Some(g) if g < TELL => 0.03 * (g * 1.7).sin() * (g / TELL),
+        Some(g) if g < TELL + TOPPLE => lie * ((g - TELL) / TOPPLE).powi(2),
+        Some(g) => {
+            let b = g - TELL - TOPPLE;
+            lie - 0.05 * (-b / 8.0).exp() * (b * 0.45).sin().abs()
+        }
+    };
+    Transform::from_translation(p).with_rotation(Quat::from_axis_angle(axis, phi))
+}
+
+/// Shard k of snapping tower i's top `age` ticks after its break: from where the top lands it
+/// flies up and out, mostly sideways and on toward the centre, and stays where it comes down
+/// (only stone to look at: nothing pushes against it).
+fn shard_at(i: usize, k: u32, age: f32) -> Option<Transform> {
+    let t = (age - TELL - TOPPLE) / 60.0;
+    if !SNAPS[i] || t < 0.0 {
+        return None;
+    }
+    let a = tower_angle(BREAKS[i].1);
+    let (out, along) = (out_of(a), along_of(a));
+    let (pivot, _) = topple_pivot(i);
+    let h = |n: u32| hash(k * 13 + i as u32, 400 + n);
+    let start = pivot - out * (fallen_length(i) + SNAP * h(1)) + Vec3::Y * (0.5 + 1.2 * h(2));
+    let side = if k % 2 == 0 { 1.0 } else { -1.0 };
+    let v = along * side * (3.0 + 7.0 * h(3)) - out * (1.0 + 5.0 * h(4)) + Vec3::Y * (3.0 + 5.0 * h(5));
+    const G: f32 = 30.0;
+    let size = 0.3 + 0.45 * h(6);
+    // Down on the floor (resting at its own size) once y0 + vy t - G t^2 / 2 reaches it.
+    let (y0, rest) = (start.y, 0.35 * size);
+    let land = (v.y + (v.y * v.y + 2.0 * G * (y0 - rest)).sqrt()) / G;
+    let t = t.min(land);
+    let at = start + Vec3::new(v.x, 0.0, v.z) * t + Vec3::Y * (v.y * t - 0.5 * G * t * t);
+    let spin = Quat::from_scaled_axis(Vec3::new(h(7) - 0.5, h(8) - 0.5, h(9) - 0.5).normalize_or(Vec3::Y) * 9.0 * t);
+    Some(Transform::from_translation(at).with_rotation(spin).with_scale(Vec3::splat(size)))
 }
 
 /// Fallen tower i as push spheres (no one walks through it).
@@ -296,6 +378,8 @@ struct Breakable {
     runes: [Facets; 2],
     tower_walls: [Facets; 2],
     tower_runes: [Facets; 2],
+    /// The top of a tower that snaps off as it lands (empty for one that lands whole).
+    tower_tip: [Facets; 2],
 }
 
 /// A unit icosphere: the icosahedron's 12 corners and 20 faces, each split into four `split`
@@ -655,9 +739,9 @@ fn rim_and_floor(stone: &mut Facets, rubble: &mut Facets, runes: &mut Facets, di
         let a = tower_angle(k);
         let out = Vec3::new(a.cos(), 0.0, a.sin());
         let h = tower_height(k);
-        let up = (Vec3::Y + out * 0.03).normalize();
+        let up = (Vec3::Y + out * LEAN).normalize();
         let base = out * RIM;
-        let (r0, r1) = (2.3, 1.45);
+        let (r0, r1, turn) = (FOOT, NECK, tower_turn(a));
         let sector = BREAKS.iter().position(|b| b.0 == k);
         let topple = BREAKS.iter().position(|b| b.1 == k);
         // A plinth round its foot (a toppling tower's stays as a stump).
@@ -665,23 +749,40 @@ fn rim_and_floor(stone: &mut Facets, rubble: &mut Facets, runes: &mut Facets, di
             Some(i) => &mut br.walls[i],
             None => &mut *stone,
         };
-        plinth.prism(base, Vec3::Y, 4, r0 + 0.6, r0 + 0.45, 1.2, 0.0, a + PI / 4.0, SIDE, TOP);
+        plinth.prism(base, Vec3::Y, 4, r0 + 0.5, r0 + 0.35, 1.2, 0.0, turn, SIDE, TOP);
+        // The tower whose top snaps off as it lands: its body cut in two, the top piece apart
+        // (the cut end a blunt point, hidden inside the top until it snaps).
+        let cut = topple.filter(|&i| SNAPS[i]).map(|_| h + SPIRE - SNAP);
+        let mut tip = Facets::default();
         let (body, runes): (&mut Facets, &mut Facets) = match (sector, topple) {
             (Some(i), _) => (&mut br.walls[i], &mut br.runes[i]),
             (_, Some(i)) => (&mut br.tower_walls[i], &mut br.tower_runes[i]),
             _ => (&mut *stone, &mut *runes),
         };
-        body.prism(base, up, 4, r0, r1, h, 2.4, a + PI / 4.0, TOWER, CAP);
-        for band in [0.32f32, 0.56, 0.8] {
+        let r_at = |y: f32| r0 + (r1 - r0) * (y / h);
+        match cut {
+            Some(c) => {
+                body.prism(base, up, 4, r0, r_at(c), c, 0.9, turn, TOWER, TOWER);
+                tip.prism(base + up * c, up, 4, r_at(c), r1, h - c, SPIRE, turn, TOWER, CAP);
+            }
+            None => body.prism(base, up, 4, r0, r1, h, SPIRE, turn, TOWER, CAP),
+        }
+        for band in (1..=BANDS).map(|j| j as f32 / (BANDS + 1) as f32) {
             let y = band * h;
-            let r = (r0 + (r1 - r0) * band) + 0.05;
-            let corner = |c: u32, dy: f32| base + up * (y + dy) + Quat::from_axis_angle(up, a + PI / 4.0 + c as f32 * TAU / 4.0) * (Vec3::new(1.0, 0.0, 0.0).reject_from(up).normalize() * r);
+            if cut.is_some_and(|c| y > c - 0.5) {
+                continue;
+            }
+            let r = r_at(y) + 0.05;
+            let corner = |c: u32, dy: f32| base + up * (y + dy) + Quat::from_axis_angle(up, turn + c as f32 * TAU / 4.0) * (Vec3::new(1.0, 0.0, 0.0).reject_from(up).normalize() * r);
             for c in 0..4u32 {
                 let d = (c + 1) % 4;
                 runes.quad(corner(c, -0.14), corner(d, -0.14), corner(d, 0.14), corner(c, 0.14), base + up * y, [1.0; 3], false);
             }
         }
-        tops.push(base + up * (h + 2.4 + 2.6));
+        if let Some(i) = topple.filter(|_| cut.is_some()) {
+            br.tower_tip[i] = tip;
+        }
+        tops.push(base + up * (h + SPIRE + 2.6));
     }
     // The boss's six points: a slab, a rune ring and six ticks round it.
     for (i, (p, _)) in arena_points().iter().enumerate() {
@@ -1036,6 +1137,9 @@ pub enum Mover {
     /// rubble falling with the sector, a third-stage fissure.
     Chunk(u32),
     Topple(u32),
+    /// A snapping tower's top (falls with it, gone as it lands) and the shards it breaks into.
+    Tip(u32),
+    Shard(u32, u32),
     Crack(u32),
     Barrier(u32),
     Bit(u32, u32),
@@ -1137,6 +1241,18 @@ pub fn spawn(commands: &mut Commands, meshes: &mut Assets<Mesh>, materials: &mut
             c.spawn((Mesh3d(tower_walls), MeshMaterial3d(walls.clone()), NotShadowReceiver));
             c.spawn((Mesh3d(tower_runes), MeshMaterial3d(runes.clone()), NotShadowCaster, NotShadowReceiver));
         });
+        if SNAPS[i] {
+            let tip = meshes.add(std::mem::take(&mut br.tower_tip[i]).mesh_from(foot));
+            commands.spawn((Transform::from_translation(foot), Visibility::Visible, Mover::Tip(i as u32), part)).with_children(|c| {
+                c.spawn((Mesh3d(tip), MeshMaterial3d(walls.clone()), NotShadowReceiver));
+            });
+            for k in 0..SHARDS {
+                let mut f = Facets::default();
+                // The towers' own stone (rim_and_floor's TOWER and CAP).
+                f.rock(Vec3::ZERO, Vec3::new(1.0, 0.7, 1.2), 700 + k * 5 + i as u32, 0, [0.27, 0.26, 0.36], [0.34, 0.33, 0.46]);
+                commands.spawn((Mesh3d(meshes.add(f.mesh())), MeshMaterial3d(walls.clone()), Transform::IDENTITY, Visibility::Hidden, NotShadowReceiver, Mover::Shard(i as u32, k), part));
+            }
+        }
         commands.spawn((Mesh3d(meshes.add(crack_mesh(i))), MeshMaterial3d(runes.clone()), Transform::IDENTITY, Visibility::Hidden, NotShadowCaster, NotShadowReceiver, Mover::Crack(i as u32), part));
         commands.spawn((Mesh3d(meshes.add(barrier_mesh(i))), MeshMaterial3d(barrier.clone()), Transform::IDENTITY, Visibility::Hidden, NotShadowCaster, NotShadowReceiver, Mover::Barrier(i as u32), part));
         for k in 0..10u32 {
@@ -1612,22 +1728,12 @@ pub fn animate(
                     }
                 }
             }
-            Mover::Topple(i) => {
-                let (p, axis) = topple_pivot(i as usize);
-                let phi = match age(i as usize) {
-                    None => 0.0,
-                    // The tell: it rocks on its foot.
-                    Some(g) if g < TELL => 0.03 * (g * 1.7).sin() * (g / TELL),
-                    // The fall, quickening.
-                    Some(g) if g < TELL + TOPPLE => 1.56 * ((g - TELL) / TOPPLE).powi(2),
-                    // Landed, with a little bounce.
-                    Some(g) => {
-                        let b = g - TELL - TOPPLE;
-                        1.56 - 0.07 * (-b / 8.0).exp() * (b * 0.45).sin().abs()
-                    }
-                };
-                Some(Transform::from_translation(p).with_rotation(Quat::from_axis_angle(axis, phi)))
-            }
+            Mover::Topple(i) => Some(toppled(i as usize, age(i as usize))),
+            Mover::Tip(i) => match age(i as usize) {
+                Some(g) if g >= TELL + TOPPLE => None,
+                g => Some(toppled(i as usize, g)),
+            },
+            Mover::Shard(i, k) => age(i as usize).and_then(|g| shard_at(i as usize, k, g)),
             Mover::Crack(i) => age(i as usize).filter(|g| *g < CRACK + 24.0).map(|_| Transform::IDENTITY),
             Mover::Barrier(i) => age(i as usize).filter(|g| *g > CRACK - 8.0).map(|g| Transform::from_scale(Vec3::new(1.0, ((g - CRACK + 8.0) / 24.0).clamp(0.02, 1.0), 1.0))),
             Mover::Bit(i, k) => age(i as usize).and_then(|g| {
@@ -1702,7 +1808,11 @@ mod tests {
             assert!(f.c.iter().flatten().all(|v| (0.0..=1.0).contains(v)));
         }
         // The island hangs below the floor and nothing of the rock rises above the towers.
-        assert!(stone.p.iter().chain(&walls.p).all(|p| p[1] >= TIP - 1.0 && p[1] < 20.0));
+        assert!(stone.p.iter().chain(&walls.p).all(|p| p[1] >= TIP - 1.0 && p[1] < TALL + SPIRE + 1.0));
+        for i in 0..BREAKS.len() {
+            assert_eq!(br.tower_tip[i].p.is_empty(), !SNAPS[i]);
+            assert!(br.tower_tip[i].p.iter().flatten().all(|v| v.is_finite()));
+        }
         assert!(stone.uv.iter().chain(&walls.uv).flatten().all(|v| v.is_finite()));
         for m in [top_mesh(), sea_mesh(), sky_mesh()] {
             assert!(m.count_vertices() > 100);
@@ -1735,7 +1845,6 @@ mod tests {
                 for ([x, z], r, _) in ROCKS {
                     assert!(Vec2::new(p.x - x, p.z - z).length() > LYING + r);
                 }
-                assert!(Vec2::new(p.x, p.z).length() > 20.0, "the fallen tower reaches the middle");
             }
         }
         for k in 0..3600 {
@@ -1752,6 +1861,46 @@ mod tests {
         let (a, b) = ((mid + side * 6.0).to_array(), (mid - side * 6.0).to_array());
         assert!(fallen_hit(a, b, 1).is_some());
         assert!(fallen_hit(a, b, 0).is_none());
+    }
+
+    #[test]
+    fn a_fallen_tower_lies_flat_from_the_wall_to_the_middle() {
+        for (i, &(_, k)) in BREAKS.iter().enumerate() {
+            let a = tower_angle(k);
+            let (pivot, axis) = topple_pivot(i);
+            let lying = Quat::from_axis_angle(axis, lying_angle(k));
+            let up = (Vec3::Y + out_of(a) * LEAN).normalize();
+            let h = tower_height(k);
+            // The middle of the inner face at the foot and under the spire, once the tower lies.
+            for (y, r) in [(0.0, FOOT), (h, NECK)] {
+                let p = lying * (out_of(a) * (RIM - r * FRAC_1_SQRT_2) + up * y - pivot);
+                assert!(p.y > -0.05 && p.y < 0.2, "tower {k} lies at {p:?} at height {y}");
+            }
+            // The spire's point comes down on the centre.
+            let point = pivot + lying * (out_of(a) * RIM + up * (h + SPIRE) - pivot);
+            assert!(Vec2::new(point.x, point.z).length() < 0.6 && point.y > 0.0 && point.y < 2.0, "tower {k}'s point lands at {point:?}");
+            assert!(fallen_line(i).iter().all(|p| p.length() < WALL));
+        }
+        // The first lies right to the centre; the second, its top snapped off, leaves room for
+        // the hero (radius 1.175) to pass between them there.
+        assert!(fallen_line(0).last().unwrap().length() < 2.5);
+        let gap = fallen_line(0).iter().flat_map(|p| fallen_line(1).into_iter().map(move |q| Vec2::new(p.x - q.x, p.z - q.z).length())).fold(f32::MAX, f32::min) - 2.0 * LYING;
+        assert!(gap > 2.0 * 1.175 + 1.0, "the gap at the centre is {gap}");
+    }
+
+    #[test]
+    fn the_snapped_top_shatters_onto_the_floor() {
+        assert!(shard_at(0, 3, TELL + TOPPLE + 30.0).is_none());
+        assert!(shard_at(1, 3, TELL + TOPPLE - 1.0).is_none());
+        for k in 0..SHARDS {
+            let first = shard_at(1, k, TELL + TOPPLE).unwrap();
+            let rest = shard_at(1, k, TELL + TOPPLE + 600.0).unwrap();
+            assert!(first.translation.is_finite() && rest.translation.is_finite());
+            assert!(first.translation.y > 0.3, "shard {k} starts at {:?}", first.translation);
+            assert!((rest.translation.y - 0.35 * rest.scale.x).abs() < 0.01, "shard {k} rests at {:?}", rest.translation);
+            assert!(Vec2::new(rest.translation.x, rest.translation.z).length() < 16.0);
+            assert_eq!(rest, shard_at(1, k, TELL + TOPPLE + 900.0).unwrap());
+        }
     }
 
     #[test]
