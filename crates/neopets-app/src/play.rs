@@ -1255,6 +1255,27 @@ const STREAM_RANGE: f32 = 78_400.0;
 const STREAM_MARGIN: f32 = 20.0;
 const BLOCK_OBJECTS: usize = 15;
 
+/// A flash of the Cloud Beast's effects (this build's own look): where, the ticks left of its
+/// total, and its kind.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CloudBurst {
+    pub at: [f32; 3],
+    pub left: u32,
+    pub total: u32,
+    pub kind: BurstKind,
+}
+
+/// What a burst shows: a ball bursting, a hit on the hero, a guarded bolt, the reply landing, a
+/// stage change.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BurstKind {
+    Spark,
+    Hurt,
+    Block,
+    Reflect,
+    Stage,
+}
+
 /// The Cloud Beast's stand-in effects for one frame (`Play::cloud_fx`).
 pub struct CloudDraw {
     /// The gust column (O, E, fade 0 to 128).
@@ -1867,8 +1888,9 @@ pub struct Play {
     cloud_arena: Option<(u32, [([f32; 3], [f32; 3]); 6])>,
     /// Worlds whose Cloud Beast was defeated (no respawn there).
     cloud_defeated: std::collections::HashSet<u32>,
-    /// Recent ball bursts and reply hit flashes for the stand-in effects: (point, ticks left).
-    pub cloud_bursts: Vec<([f32; 3], u32)>,
+    /// Recent flashes for the stand-in effects (ball bursts, hits, blocks, the reply, stage
+    /// changes).
+    pub cloud_bursts: Vec<CloudBurst>,
     /// This build's one-time fight hint (shown by the developer toast), and whether it was given.
     pub cloud_hint: Option<String>,
     cloud_hinted: bool,
@@ -13141,9 +13163,9 @@ impl Play {
     /// companion goes with the boss and the world is marked so the boss does not respawn.
     fn cloud_fight(&mut self, pack: u32) {
         let Some(w) = self.cloud_words else { return };
-        self.cloud_bursts.retain_mut(|(_, t)| {
-            *t = t.saturating_sub(1);
-            *t > 0
+        self.cloud_bursts.retain_mut(|b| {
+            b.left = b.left.saturating_sub(1);
+            b.left > 0
         });
         let find = |s: &Self, class: i16| s.characters.iter().position(|c| c.pack == pack && c.slot == CLOUD_SLOT && c.row.is_some_and(|r| r.class == Some(class)));
         let Some(b) = find(self, 9) else { return };
@@ -13266,7 +13288,7 @@ impl Play {
         let at = add(c.position, [0.0, crate::placeholder::CLOUD_HOVER + 1.8, 0.0]);
         if act.hit_fx {
             c.flash = HIT_FLASH;
-            self.cloud_bursts.push((at, 20));
+            self.cloud_burst(at, 30, BurstKind::Reflect);
         }
         // The controller makes no cue calls; these are guesses from cues this build already uses:
         // the Mote-use cue 0xA2 when the shock starts and when a bolt first fires.
@@ -13289,7 +13311,7 @@ impl Play {
             let p = add(self.characters[b].position, [0.0, crate::placeholder::CLOUD_HOVER + 1.75, 0.0]);
             for k in 0..8 {
                 let a = k as f32 * std::f32::consts::FRAC_PI_4;
-                self.cloud_bursts.push((add(p, [3.5 * a.cos(), 0.8 * (k % 2) as f32, 3.5 * a.sin()]), 30));
+                self.cloud_burst(add(p, [3.5 * a.cos(), 0.8 * (k % 2) as f32, 3.5 * a.sin()]), 30, BurstKind::Stage);
             }
             self.cue(0xA2);
         }
@@ -13314,12 +13336,18 @@ impl Play {
             self.cue(0xA2);
         }
         let facing = self.characters[b].facing;
+        // Where a hit lands on the hero (the chest) and where a guard meets it (the shield, in
+        // front of the chest): this build's effect points.
+        let chest = add(hero, [0.0, 1.5, 0.0]);
+        let shield = add(chest, scale(self.player.loco.facing, 0.9));
         for h in act.hits {
             match h {
                 neopets_sim::cloudbeast::Hit::Damage(d) => {
+                    self.cloud_burst(chest, 18, BurstKind::Hurt);
                     self.hero_hit(d as f32, 0.0, false, facing, "the Cloud Beast".into());
                 }
                 neopets_sim::cloudbeast::Hit::Blocked => {
+                    self.cloud_burst(shield, 18, BurstKind::Block);
                     self.hero_hit(0.0, 0.0, true, facing, "the Cloud Beast".into());
                 }
             }
@@ -13330,8 +13358,17 @@ impl Play {
             }
         }
         for p in act.bursts {
-            self.cloud_bursts.push((p, 20));
+            self.cloud_burst(p, 20, BurstKind::Spark);
         }
+    }
+
+    /// Start a flash of the Cloud Beast's effects lasting `total` ticks (at most 24 kept; the
+    /// oldest go first).
+    fn cloud_burst(&mut self, at: [f32; 3], total: u32, kind: BurstKind) {
+        if self.cloud_bursts.len() >= 24 {
+            self.cloud_bursts.remove(0);
+        }
+        self.cloud_bursts.push(CloudBurst { at, left: total, total, kind });
     }
 
     /// The stand-in effects of the Cloud Beast for drawing (its own effect definitions 447 to
