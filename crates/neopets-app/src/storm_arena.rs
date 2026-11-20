@@ -27,6 +27,7 @@ use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 
 use crate::cloud_fx::{bolt_points, jitter};
+use neopets_sim::contact::{BoxShape, HERO_RADIUS};
 use crate::stage_view::{arena_points, rock_mesh, Wisp, ROCKS, WALL};
 use crate::PlayState;
 
@@ -203,9 +204,82 @@ fn shard_at(i: usize, k: u32, age: f32) -> Option<Transform> {
     Some(Transform::from_translation(at).with_rotation(spin).with_scale(Vec3::splat(size)))
 }
 
-/// Fallen tower i as push spheres (no one walks through it).
-pub fn fallen_spheres(i: usize) -> Vec<([f32; 3], f32)> {
-    fallen_line(i).iter().map(|p| (p.to_array(), LYING)).collect()
+/// A fallen tower's half width (and half its height) `x` in from its pivot, under the spire.
+fn lying_half(k: u32, x: f32) -> f32 {
+    let h = tower_height(k);
+    (FOOT + (NECK - FOOT) * x.clamp(0.0, h) / h) * FRAC_1_SQRT_2
+}
+
+/// The half width of a fallen tower's standing box: the tower's own at its middle, so the box's
+/// sides are within 0.43 of the tapering tower's all along.
+fn box_half(k: u32) -> f32 {
+    lying_half(k, 0.5 * tower_height(k))
+}
+
+/// Fallen tower i as boxes to stand on and walk along (the user's request of 2026-11-20; the
+/// stage's box push holds a hero on a box top). The body is one box tilted to the tower's top,
+/// which falls in a straight line from 4.2 high at the wall to 2.5 under the spire: a row of level
+/// boxes would step, and the box push makes a wall of any step up, however small. Its sides push
+/// and its top carries the hero (the top's tilt, 2 degrees, is well inside the floor rule). A tower
+/// that lands whole adds a low narrow box under the spire. The hero's jump reaches about 3.6, so
+/// the tower is climbed from its inner half.
+pub fn fallen_boxes(i: usize) -> Vec<BoxShape> {
+    let k = BREAKS[i].1;
+    let a = tower_angle(k);
+    let (inward, along) = (-out_of(a), along_of(a));
+    let (pivot, _) = topple_pivot(i);
+    let h = tower_height(k);
+    let body = fallen_length(i).min(h);
+    // The top line: 2 lying_half(x) at x in from the pivot, falling by `m` a unit.
+    let m = 2.0 * (lying_half(k, h) - lying_half(k, 0.0)) / h;
+    let run = (inward + Vec3::Y * m).normalize();
+    let up = (Vec3::Y - inward * m).normalize();
+    let (w, deep) = (box_half(k), 2.0 * lying_half(k, 0.0) + 0.3);
+    let top = pivot + Vec3::Y * 2.0 * lying_half(k, 0.0);
+    let mut boxes = vec![BoxShape { origin: (top - up * deep - along * w).to_array(), axes: [up.to_array(), run.to_array(), along.to_array()], extents: [deep, body * (1.0 + m * m).sqrt(), 2.0 * w] }];
+    if !SNAPS[i] {
+        let w = lying_half(k, h);
+        boxes.push(BoxShape { origin: (pivot + inward * h - along * 0.7 * w).to_array(), axes: [[0.0, 1.0, 0.0], inward.to_array(), along.to_array()], extents: [1.65 * w, 0.6 * SPIRE, 1.4 * w] });
+    }
+    boxes
+}
+
+/// A hero at `p` (his feet) over box `b`'s top, within 0.9 of his radius of its edges, with his
+/// feet up to 1.0 under the height the box push holds him at (0.1 under its top), is put there:
+/// true when moved. The play loop applies it to the fallen towers while the hero is not rising,
+/// as the shell petpet's top is stood on (report 164), so a jump onto the narrow tower holds and a
+/// jump that reaches within 1.0 of its top climbs onto it; the plain box push takes a top only
+/// over its middle (within half his radius of its edges).
+pub fn onto_top(p: &mut [f32; 3], b: &BoxShape) -> bool {
+    let [v, a, s] = b.axes.map(Vec3::from);
+    let d = Vec3::from(*p) - Vec3::from(b.origin);
+    let [ev, ea, eb] = b.extents;
+    let r = 0.9 * HERO_RADIUS;
+    let over = (-r..ea + r).contains(&d.dot(a)) && (-r..eb + r).contains(&d.dot(s));
+    let under = ev - 0.1 - d.dot(v);
+    if over && under > 0.0 && under <= 1.0 {
+        // A hair over that height, so the box push (strictly under it) leaves him be.
+        *p = (Vec3::from(*p) + v * (under + 0.002)).to_array();
+        return true;
+    }
+    false
+}
+
+/// Where a hero standing at `p` when fallen tower i lands is moved to: out from under it to its
+/// nearer side (None when not under it). A hero on or over its top stays.
+pub fn out_from_under(i: usize, p: [f32; 3]) -> Option<[f32; 3]> {
+    let k = BREAKS[i].1;
+    let a = tower_angle(k);
+    let (out, along) = (out_of(a), along_of(a));
+    let (pivot, _) = topple_pivot(i);
+    let q = Vec3::from(p);
+    let (x, s) = ((pivot - q).dot(out), (q - pivot).dot(along));
+    let r = HERO_RADIUS;
+    // Out past the tower's side or its box's, whichever is wider there.
+    let w = lying_half(k, x).max(box_half(k));
+    let under = (-r..fallen_length(i) + r).contains(&x) && s.abs() < w + r && q.y < 2.0 * lying_half(k, x) - 0.3;
+    let side = if s < 0.0 { -1.0 } else { 1.0 };
+    under.then(|| (q + along * (side * (w + r + 0.3) - s)).to_array())
 }
 
 /// The first hit of the segment a to b on the first `landed` fallen towers (the Cloud Beast's
@@ -1886,6 +1960,87 @@ mod tests {
         assert!(fallen_line(0).last().unwrap().length() < 2.5);
         let gap = fallen_line(0).iter().flat_map(|p| fallen_line(1).into_iter().map(move |q| Vec2::new(p.x - q.x, p.z - q.z).length())).fold(f32::MAX, f32::min) - 2.0 * LYING;
         assert!(gap > 2.0 * 1.175 + 1.0, "the gap at the centre is {gap}");
+    }
+
+    #[test]
+    fn a_fallen_tower_is_stood_on_and_walked_up() {
+        use neopets_sim::contact::{push, resolve_floor};
+        for i in 0..BREAKS.len() {
+            let k = BREAKS[i].1;
+            let (out, along) = (out_of(tower_angle(k)), along_of(tower_angle(k)));
+            let (pivot, _) = topple_pivot(i);
+            let boxes = fallen_boxes(i);
+            assert_eq!(boxes.len(), if SNAPS[i] { 1 } else { 2 });
+            for b in &boxes {
+                assert!(b.origin.iter().chain(b.extents.iter()).all(|v| v.is_finite()) && b.extents.iter().all(|&e| e > 0.0));
+                // Within the wall's inner face.
+                assert!(Vec3::from(b.origin).length() < WALL + 0.5);
+            }
+            // Dropped onto a box's top anywhere along it, the hero stands on it, on the tower's top.
+            for b in &boxes {
+                let [ev, ea, eb] = b.extents;
+                let [v, a, s] = b.axes.map(Vec3::from);
+                for f in [0.1f32, 0.5, 0.9] {
+                    let mut p = (Vec3::from(b.origin) + a * f * ea + s * 0.5 * eb + v * (ev - 0.2)).to_array();
+                    let (hit, floor) = resolve_floor(&mut p, &boxes, HERO_RADIUS);
+                    assert!(hit && floor && ((Vec3::from(p) - Vec3::from(b.origin)).dot(v) - (ev - 0.1)).abs() < 1e-3, "break {i}: not held on the top: {p:?}");
+                }
+            }
+            let x = 0.5 * fallen_length(i);
+            let mut p = (pivot - out * x + Vec3::Y * (2.0 * lying_half(k, x) - 0.15)).to_array();
+            let _ = resolve_floor(&mut p, &boxes, HERO_RADIUS);
+            assert!((p[1] - (2.0 * lying_half(k, x) - 0.1)).abs() < 0.02, "break {i}: stands at {p:?} on a top {}", 2.0 * lying_half(k, x));
+            // Walking up the top from its inner end to the wall, nothing stops him.
+            let body = fallen_length(i).min(tower_height(k));
+            let mut p = (pivot - out * (body - 1.0) + Vec3::Y * 3.0).to_array();
+            for _ in 0..((body - 2.0) / 0.25) as usize {
+                p[1] -= 0.05;
+                let _ = resolve_floor(&mut p, &boxes, HERO_RADIUS);
+                p = (Vec3::from(p) + out * 0.25).to_array();
+            }
+            let _ = resolve_floor(&mut p, &boxes, HERO_RADIUS);
+            assert!(p[1] > 3.9 && (pivot - Vec3::from(p)).dot(out) < 2.0, "break {i}: walked up to {p:?}");
+            // Beside a tower on the floor, the hero is pushed sideways, not up.
+            let mut p = (pivot - out * 20.0 + along * (lying_half(k, 20.0) + 0.6)).to_array();
+            let (hit, floor) = resolve_floor(&mut p, &boxes, HERO_RADIUS);
+            assert!(hit && !floor && p[1] == 0.0 && (Vec3::from(p) - pivot).dot(along) > box_half(k) + HERO_RADIUS - 0.01, "break {i}: beside it at {p:?}");
+            // The inner end of its top is in reach of the hero's jump (about 3.6).
+            assert!(2.0 * lying_half(k, body) < 3.0);
+            // A hero under it as it lands ends beside it, clear of every box; on it, he stays.
+            for x in [0.5f32, 10.0, 30.0, fallen_length(i) - 0.5] {
+                for s in [-0.4f32, 0.0, 0.7] {
+                    let under = pivot - out * x + along * s;
+                    let to = out_from_under(i, under.to_array()).expect("under the tower");
+                    assert!(boxes.iter().all(|b| push(to, b, HERO_RADIUS).is_none()), "break {i}: moved to {to:?}, still in it");
+                }
+                let on = pivot - out * x + Vec3::Y * 2.0 * lying_half(k, x);
+                assert!(out_from_under(i, on.to_array()).is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn a_jump_near_the_edge_or_short_of_the_top_lands_on_it() {
+        use neopets_sim::contact::resolve_floor;
+        let k = BREAKS[0].1;
+        let (out, along) = (out_of(tower_angle(k)), along_of(tower_angle(k)));
+        let (pivot, _) = topple_pivot(0);
+        let boxes = fallen_boxes(0);
+        let (x, top) = (30.0, 2.0 * lying_half(k, 30.0));
+        let at = |s: f32, y: f32| (pivot - out * x + along * s + Vec3::Y * y).to_array();
+        // Near the edge (where the box push alone shoves him off) and up to 1.0 short: on top.
+        for (s, y) in [(box_half(k) + 0.8 * HERO_RADIUS, top - 0.3), (-box_half(k), top - 1.05), (0.0, top - 0.15)] {
+            let mut p = at(s, y);
+            assert!(boxes.iter().any(|b| onto_top(&mut p, b)), "not put on top from {s}, {y}");
+            assert!((p[1] - (top - 0.1)).abs() < 0.03, "put at {p:?}");
+            let (hit, _) = resolve_floor(&mut p, &boxes, HERO_RADIUS);
+            assert!(!hit, "then pushed off");
+        }
+        // Past the edge, too far under, or on the floor beside it: left alone.
+        for (s, y) in [(box_half(k) + HERO_RADIUS, top - 0.3), (0.0, top - 1.3), (box_half(k) + 0.5, 0.0)] {
+            let mut p = at(s, y);
+            assert!(!boxes.iter().any(|b| onto_top(&mut p, b)), "put on top from {s}, {y}");
+        }
     }
 
     #[test]

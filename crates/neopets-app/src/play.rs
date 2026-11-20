@@ -13415,13 +13415,22 @@ impl Play {
         if landed == self.storm_landed {
             return;
         }
-        self.storm_landed = landed;
-        let mut spheres = crate::stage_view::rock_spheres();
-        for i in 0..landed {
-            spheres.extend(crate::storm_arena::fallen_spheres(i));
+        // A tower landing on the hero moves him out to its nearer side (on its top he stays).
+        for i in self.storm_landed..landed {
+            if let Some(p) = crate::storm_arena::out_from_under(i, self.player.loco.position()) {
+                let f = self.player.loco.facing;
+                self.place_hero((p, f));
+            }
         }
-        self.world.all_spheres = spheres.iter().map(|&(c, r)| (0, c, r)).collect();
-        self.world.push_spheres = spheres;
+        self.storm_landed = landed;
+        // The fallen towers are boxes beside the wall's: their sides push and their tops carry
+        // the hero (the user's request to stand on them, 2026-11-20).
+        let mut boxes = crate::stage_view::wall_boxes();
+        for i in 0..landed {
+            boxes.extend(crate::storm_arena::fallen_boxes(i));
+        }
+        self.world.all_boxes = boxes.iter().map(|&b| (0, b)).collect();
+        self.world.boxes = boxes;
     }
 
     /// The stand-in effects of the Cloud Beast for drawing (its own effect definitions 447 to
@@ -19652,6 +19661,8 @@ impl Play {
         // object's header and the double turn of a rotated object are not built.
         let object_cylinders: Vec<([f32; 3], f32, f32)> = if noclip { Vec::new() } else { self.object_cylinders(hero_at) };
         let object_solids = if noclip || matches!(self.player.loco.state, 21 | 38 | 41) { Vec::new() } else { self.object_solids(hero_at) };
+        // The storm arena's fallen towers, stood on more readily than a plain box (below).
+        let tower_tops: Vec<contact::BoxShape> = if noclip || !self.storm_arena() { Vec::new() } else { (0..self.storm_landed).flat_map(crate::storm_arena::fallen_boxes).collect() };
         self.player.loco.record_tick(
             self.player.root_step,
             |x, z, c| {
@@ -19720,11 +19731,29 @@ impl Play {
                 // SPEC-0033 Behavior 13: the box push does nothing for a hero in state 21, 38 or 41.
                 let before = *p;
                 let mut box_floor = false;
+                // The storm arena's fallen towers (storm_arena::onto_top): a hero coming down over
+                // one with his feet up to 1.0 under its top is put on it, as on the shell petpet
+                // (this build's choice, the user's request to stand on them: the tower is narrow
+                // for the hero's jump, and the box push takes a top only over its middle).
+                if vel[1] <= 0.0 && !matches!(hero_state, 21 | 38 | 41) {
+                    for b in &tower_tops {
+                        if crate::storm_arena::onto_top(p, b) {
+                            vel[1] = 0.0;
+                            // Caught from a jump, he loses most of its speed across the top, so
+                            // the landing holds on the narrow tower (a running jump crosses it).
+                            if matches!(hero_state, 7..=11 | 43..=46) {
+                                vel[0] *= 0.25;
+                                vel[2] *= 0.25;
+                            }
+                            box_floor = true;
+                        }
+                    }
+                }
                 if !noclip && !matches!(hero_state, 21 | 38 | 41) {
                     // SPEC-0018 Pack 1056 stairs: the plain push; with the true tilted ramp normal
                     // the feet never enter the top gate (the build's R-0244 rule is gone). A top
                     // face sets the floor flag, so a box top holds the hero (user report 100).
-                    box_floor = contact::resolve_floor(p, &world.boxes, contact::HERO_RADIUS).1;
+                    box_floor |= contact::resolve_floor(p, &world.boxes, contact::HERO_RADIUS).1;
                 }
                 // SPEC-0028 Character versus moving placed objects: into each object's rest frame,
                 // its boxes and spheres, the push back to world space.

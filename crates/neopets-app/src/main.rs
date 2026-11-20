@@ -8271,11 +8271,14 @@ fn dev_script(play: &mut play::Play, input: &mut neopets_sim::hero::HeroInput) {
             play.diag_place_item(id);
         }
     }
-    // NEOPETS_TRACE_PLACE="tick:x,z,y[;...]": the hero placed there, as in the trace.
+    // NEOPETS_TRACE_PLACE="tick:x,z[,probe[,y]][;...]": the hero placed there, as in the trace
+    // (a fourth value: that height itself, in the air).
     for e in std::env::var("NEOPETS_TRACE_PLACE").unwrap_or_default().split(';') {
         let Some((k, r)) = e.trim().split_once(':') else { continue };
         let n: Vec<f32> = r.split(',').filter_map(|v| v.trim().parse().ok()).collect();
-        if k.parse::<u64>().ok() == Some(t) && n.len() >= 2 {
+        if k.parse::<u64>().ok() == Some(t) && n.len() >= 4 {
+            play.place_exact([n[0], n[3], n[1]]);
+        } else if k.parse::<u64>().ok() == Some(t) && n.len() >= 2 {
             play.place_at(n[0], n[1], n.get(2).copied().unwrap_or(1.0e4));
         }
     }
