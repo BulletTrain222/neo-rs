@@ -144,7 +144,7 @@ fn level(k: f32) -> u8 {
 }
 
 /// A hash of three integers to 0..1 (this build's own jitter, no game data).
-fn jitter(a: u32, b: u32, c: u32) -> f32 {
+pub(crate) fn jitter(a: u32, b: u32, c: u32) -> f32 {
     let mut h = a.wrapping_mul(0x9E37_79B1) ^ b.wrapping_mul(0x85EB_CA77) ^ c.wrapping_mul(0xC2B2_AE3D);
     h ^= h >> 15;
     h = h.wrapping_mul(0x2C1B_3C6D);
@@ -169,7 +169,7 @@ fn across(dir: Vec3) -> (Vec3, Vec3) {
 /// The points of a jagged bolt from a to b: `depth` rounds of midpoint displacement, each new
 /// midpoint pushed across the segment by up to `rough` of its length (the first push capped at
 /// `cap` units, each later round at half the cap before it). 2^depth + 1 points.
-fn bolt_points(a: Vec3, b: Vec3, seed: u32, depth: u32, rough: f32, cap: f32) -> Vec<Vec3> {
+pub(crate) fn bolt_points(a: Vec3, b: Vec3, seed: u32, depth: u32, rough: f32, cap: f32) -> Vec<Vec3> {
     let mut pts = vec![a, b];
     for round in 0..depth {
         let mut next = Vec::with_capacity(pts.len() * 2);

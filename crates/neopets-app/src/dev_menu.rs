@@ -836,6 +836,14 @@ pub fn dev_input(keys: Res<ButtonInput<KeyCode>>, gamepads: Query<&Gamepad>, bin
                 }
             }
         }
+        // NEOPETS_FREECAM="x,y,z,yaw,pitch": the free camera there (diagnostic, for screenshots
+        // of a place without a saved view).
+        if let Some(v) = std::env::var("NEOPETS_FREECAM").ok() {
+            let n: Vec<f32> = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+            if n.len() == 5 {
+                dev.free = Some(FreeCam { pos: Vec3::new(n[0], n[1], n[2]), yaw: n[3], pitch: n[4] });
+            }
+        }
     }
     if keys.just_pressed(KeyCode::F1) || chord_fired {
         dev.open = !dev.open;

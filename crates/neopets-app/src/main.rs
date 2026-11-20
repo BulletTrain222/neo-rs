@@ -42,6 +42,7 @@ mod pick_view;
 mod menus;
 mod cloud_fx;
 mod cloud_view;
+mod storm_arena;
 mod mesmerize_view;
 mod movie_view;
 mod placeholder;
@@ -1065,7 +1066,7 @@ fn main() {
                 (controls_page::page_mouse, controls_page::page_input, controls_page::grab_cursor, bindings::read_pad, dev_spawn::picker_input, dev_menu::dev_mouse, dev_menu::dev_input, menu_view::menu_mouse, read_input, coop::read_coop, net::type_address, net::net_step, step_sim, stream_worlds).chain(),
                 (browse_resources, cycle_textures, toggle_view, choose_action, orbit_camera, toggle_hud, toggle_autopilot, sync_haze, sync_atmos_overlay),
                 (show_sim, show_browser),
-                (apply_texture, apply_model, skin_hero, sync_worlds, sync_zones, sync_uv_scroll, (play_frame, coop::draw_others, coop::split_cameras, coop::player_tags, sync_hero_items, sync_hero_glows, sync_effect_models, debris_view::sync_debris).chain(), (sync_characters, sync_attachments).chain(), (sync_shots, sync_aim_marker, cloud_fx::sync, cloud_view::sync_golem, stage_view::drift_wisps, shadow_view::sync_shadows, shadow_view::sync_sun, shadow_view::mark_faint, shadow_view::sync_casters), (effect_view::sync_effects, effect_view::sync_trails), foliage_view::sync_bushes, sync_objects, sync_items, (hud_view::sync_hud::<0>, hud_view::sync_hud::<1>, hud_view::sync_hud::<2>, hud_view::sync_hud::<3>).chain(), hud_view::sync_textbox, menu_view::sync_menu, sync_fade, dev_menu::free_camera, (dev_menu::show_panel, dev_menu::show_toast, show_boss_box, show_auto_box), perf::perf_overlay).chain(),
+                (apply_texture, apply_model, skin_hero, sync_worlds, sync_zones, sync_uv_scroll, (play_frame, coop::draw_others, coop::split_cameras, coop::player_tags, sync_hero_items, sync_hero_glows, sync_effect_models, debris_view::sync_debris).chain(), (sync_characters, sync_attachments).chain(), (sync_shots, sync_aim_marker, cloud_fx::sync, cloud_view::sync_golem, storm_arena::animate, stage_view::drift_wisps, shadow_view::sync_shadows, shadow_view::sync_sun, shadow_view::mark_faint, shadow_view::sync_casters), (effect_view::sync_effects, effect_view::sync_trails), foliage_view::sync_bushes, sync_objects, sync_items, (hud_view::sync_hud::<0>, hud_view::sync_hud::<1>, hud_view::sync_hud::<2>, hud_view::sync_hud::<3>).chain(), hud_view::sync_textbox, menu_view::sync_menu, sync_fade, dev_menu::free_camera, (dev_menu::show_panel, dev_menu::show_toast, show_boss_box, show_auto_box), perf::perf_overlay).chain(),
             )
                 .chain(),
         );
@@ -3376,6 +3377,7 @@ fn perf_kinds(meshes: Query<Entity, With<Mesh3d>>, parents: Query<&ChildOf>, par
                 WorldPart::Foliage(..) => "foliage",
                 WorldPart::Objects(..) => "objects",
                 WorldPart::Stage => "stage",
+                WorldPart::Storm => "storm",
                 WorldPart::Field => "field",
                 WorldPart::MaskTree(..) => "mask tree",
             }).or_else(|| chars.contains(x).then_some("characters"))
@@ -3407,6 +3409,9 @@ enum WorldPart {
     Objects(u32, u32),
     /// The developer test stage's floor and ring (stage_view.rs; this build's own art).
     Stage,
+    /// The test stage drawn as the Cloud Beast's storm arena while the boss is fought there
+    /// (storm_arena.rs; this build's own art).
+    Storm,
     /// The reed field's plain floor (stage_view.rs; this build's own art).
     Field,
     /// Pack 1299's display node 401 (the role-401 tree of its type-8 container), drawn with the
@@ -3550,9 +3555,15 @@ fn sync_worlds(
     }
     // The test stage has no disc scene: its own floor under the default sky dome.
     if p.on_test_stage() {
-        // The reed field's world is a plain floor; the test stage has the arena.
-        let floor = if p.world.pack == play::FIELD_PACK { WorldPart::Field } else { WorldPart::Stage };
-        want = vec![floor, WorldPart::Dome(neopets_data::area::dome_for_slot(None))];
+        // The reed field's world is a plain floor; the test stage has the arena, drawn as the
+        // storm arena (with its own sky, no dome) while the Cloud Beast is fought there.
+        want = if p.world.pack == play::FIELD_PACK {
+            vec![WorldPart::Field, WorldPart::Dome(neopets_data::area::dome_for_slot(None))]
+        } else if p.storm_arena() {
+            vec![WorldPart::Storm]
+        } else {
+            vec![WorldPart::Stage, WorldPart::Dome(neopets_data::area::dome_for_slot(None))]
+        };
         // The reed field's plants.
         if p.foliage.get(&p.world.pack).is_some_and(|v| !v.is_empty()) && !no_foliage {
             want.push(WorldPart::Foliage(p.world.pack, merge_foliage));
@@ -3696,6 +3707,10 @@ fn sync_worlds(
             stage_view::spawn(&mut commands, &mut meshes, &mut materials, &mut images, *part);
             continue;
         }
+        if let WorldPart::Storm = *part {
+            storm_arena::spawn(&mut commands, &mut meshes, &mut materials, &mut images, *part);
+            continue;
+        }
         if let WorldPart::Field = *part {
             stage_view::spawn_floor(&mut commands, &mut meshes, &mut materials, &mut images, *part);
             continue;
@@ -3765,7 +3780,7 @@ fn sync_worlds(
                 }
                 Ok((!data.parts.is_empty()).then_some(data))
             }),
-            WorldPart::Foliage(..) | WorldPart::Objects(..) | WorldPart::Stage | WorldPart::Field => Ok(None),
+            WorldPart::Foliage(..) | WorldPart::Objects(..) | WorldPart::Stage | WorldPart::Storm | WorldPart::Field => Ok(None),
         };
         match model {
             // A scene is kept and spawned below, merged (scene_merge.rs), once the twins of the

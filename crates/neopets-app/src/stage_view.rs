@@ -1,5 +1,5 @@
 //! The developer test stage's look (this build's own art, not from any disc): a wide flat
-//! floor of muted stone tiles, the arena ring the Cloud Beast moves on (radius 40 by default, as
+//! floor of muted stone tiles, the arena ring the Cloud Beast moves on (radius 46 by default, as
 //! its stand-in arena), a mark at the centre, a stone wall round the arena (radius 50, at the
 //! user's request; solid as a ring of push boxes, `wall_boxes`) and four storm-stone pillars
 //! with cloud wisps at their feet (`ROCKS`; solid as stacked push spheres, and the Cloud Beast's
@@ -11,13 +11,12 @@ use bevy::prelude::*;
 const HALF: f32 = 600.0;
 const TILE: f32 = 4.0;
 /// The arena ring's radius (the Cloud Beast's stand-in ring: its six points sit on it) and the
-/// drawn line's width. 40 by default at the user's request (neighbouring points 40 apart,
-/// opposite ones 80; the two disc levels with points 101 to 106 spread theirs over about 30 to 35
-/// units); NEOPETS_CLOUD_RING
-/// sets another radius (diagnostic).
+/// drawn line's width. 46 by default at the user's request (2026-11-20: the points further out,
+/// near the wall at 50; it was 40 before, and the two disc levels with points 101 to 106 spread
+/// theirs over about 30 to 35 units); NEOPETS_CLOUD_RING sets another radius (diagnostic).
 pub fn ring() -> f32 {
     static R: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
-    *R.get_or_init(|| std::env::var("NEOPETS_CLOUD_RING").ok().and_then(|v| v.trim().parse::<f32>().ok()).filter(|r| *r > 2.0).unwrap_or(40.0))
+    *R.get_or_init(|| std::env::var("NEOPETS_CLOUD_RING").ok().and_then(|v| v.trim().parse::<f32>().ok()).filter(|r| *r > 2.0).unwrap_or(46.0))
 }
 const LINE: f32 = 0.35;
 
@@ -31,11 +30,11 @@ const WALL_SEGMENTS: usize = 64;
 
 /// The six arena points of the test stage (this build's layout, not the original's: no Cloud
 /// Beast arena exists on the disc): a ring round the centre in order, each point's radius and
-/// angle varied by a fixed amount (radius 0.78 to 1.0 of `ring()`, angle within 13 degrees) so
+/// angle varied by a fixed amount (radius 0.9 to 1.0 of `ring()`, angle within 13 degrees) so
 /// it reads as a natural arena while every move of 2 to 4 steps still crosses the middle. Point
 /// 0 lies on +Z; each faces the centre.
 pub fn arena_points() -> [([f32; 3], [f32; 3]); 6] {
-    const SHAPE: [(f32, f32); 6] = [(1.0, 0.0), (0.82, 9.0), (0.95, -12.0), (0.78, 6.0), (0.92, -8.0), (0.86, 13.0)];
+    const SHAPE: [(f32, f32); 6] = [(1.0, 0.0), (0.92, 9.0), (0.97, -12.0), (0.9, 6.0), (0.95, -8.0), (0.93, 13.0)];
     std::array::from_fn(|k| {
         let (f, da) = SHAPE[k];
         let a = (k as f32 * 60.0 + da).to_radians();
@@ -57,9 +56,15 @@ pub fn rock_spheres() -> Vec<([f32; 3], f32)> {
 /// The first hit of the segment a to b on a pillar (a vertical cylinder of its radius and
 /// height): the fraction along the segment and the outward normal there.
 pub fn rock_hit(a: [f32; 3], b: [f32; 3]) -> Option<(f32, [f32; 3])> {
+    cylinder_hit(a, b, &ROCKS)
+}
+
+/// The first hit of the segment a to b on upright cylinders standing on the floor (base centre
+/// (x, z), radius, height): the fraction along the segment and the outward normal there.
+pub fn cylinder_hit(a: [f32; 3], b: [f32; 3], cylinders: &[([f32; 2], f32, f32)]) -> Option<(f32, [f32; 3])> {
     let (dx, dz) = (b[0] - a[0], b[2] - a[2]);
     let qa = dx * dx + dz * dz;
-    ROCKS
+    cylinders
         .iter()
         .filter_map(|&([x, z], r, h)| {
             let (ox, oz) = (a[0] - x, a[2] - z);
@@ -90,7 +95,7 @@ pub fn rock_hit(a: [f32; 3], b: [f32; 3]) -> Option<(f32, [f32; 3])> {
 
 /// A cloud wisp at a pillar's foot: its pillar, its phase and its size.
 #[derive(Component)]
-pub struct Wisp(usize, f32, f32);
+pub struct Wisp(pub(crate) usize, pub(crate) f32, pub(crate) f32);
 
 /// The wisps drift slowly round their pillars and breathe.
 pub fn drift_wisps(time: Res<Time>, mut wisps: Query<(&Wisp, &mut Transform)>) {
@@ -106,7 +111,7 @@ pub fn drift_wisps(time: Res<Time>, mut wisps: Query<(&Wisp, &mut Transform)>) {
 
 /// A faceted pillar: a subdivided sphere pushed in and out by a fixed hash, flattened at the
 /// foot and stretched to the pillar's radius and height, with flat normals (the PS2 manner).
-fn rock_mesh(seed: u32, r: f32, h: f32) -> Mesh {
+pub(crate) fn rock_mesh(seed: u32, r: f32, h: f32) -> Mesh {
     let mut m = Sphere::new(1.0).mesh().ico(2).unwrap_or_else(|_| Sphere::new(1.0).mesh().uv(12, 8));
     let hash = |p: [f32; 3]| {
         let k = ((p[0] * 73.0) as i32 as u32).wrapping_mul(0x9E37_79B1) ^ ((p[1] * 151.0) as i32 as u32).wrapping_mul(0x85EB_CA77) ^ ((p[2] * 197.0) as i32 as u32).wrapping_mul(0xC2B2_AE3D) ^ seed.wrapping_mul(0x2545_F491);

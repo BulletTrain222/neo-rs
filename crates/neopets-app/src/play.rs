@@ -1891,6 +1891,10 @@ pub struct Play {
     /// Recent flashes for the stand-in effects (ball bursts, hits, blocks, the reply, stage
     /// changes).
     pub cloud_bursts: Vec<CloudBurst>,
+    /// The storm arena's breaks (storm_arena.rs): the tick of each, in order (one at each of the
+    /// fight's stage changes), and how many fallen towers are solid in the world now.
+    pub storm_breaks: Vec<u64>,
+    storm_landed: usize,
     /// This build's one-time fight hint (shown by the developer toast), and whether it was given.
     pub cloud_hint: Option<String>,
     cloud_hinted: bool,
@@ -2843,6 +2847,8 @@ impl Play {
             cloud_arena: None,
             cloud_defeated: Default::default(),
             cloud_bursts: Vec::new(),
+            storm_breaks: Vec::new(),
+            storm_landed: 0,
             cloud_hint: None,
             cloud_hinted: false,
             attack_mgr: Default::default(),
@@ -13162,6 +13168,7 @@ impl Play {
     /// segment query and takes the reversed beam direction as the face normal; at death the
     /// companion goes with the boss and the world is marked so the boss does not respawn.
     fn cloud_fight(&mut self, pack: u32) {
+        self.storm_collision();
         let Some(w) = self.cloud_words else { return };
         self.cloud_bursts.retain_mut(|b| {
             b.left = b.left.saturating_sub(1);
@@ -13213,13 +13220,20 @@ impl Play {
         let Some(mut cloud) = self.characters[b].cloud.take() else { return };
         let hero = self.player.loco.position();
         let shots: Vec<([f32; 3], [f32; 3])> = if self.hero_index == 1 { self.player.hero_shots.iter().map(|s| (s.position, scale(s.dir, s.speed / 60.0))).collect() } else { Vec::new() };
+        let landed = self.storm_landed;
         let world = &self.world;
         let ground = |x: f32, z: f32, c: f32| world.ground_at(x, z, c).unwrap_or(0.0);
         let stage = world.pack == STAGE_PACK;
         let wall = |a: [f32; 3], e: [f32; 3]| -> Option<(f32, [f32; 3])> {
             // The test stage's pillars turn the bolts as its walls would (this build's stage).
             if stage {
-                return crate::stage_view::rock_hit(a, e);
+                // The storm arena's fallen towers turn them too (storm_arena.rs).
+                let rock = crate::stage_view::rock_hit(a, e);
+                let fallen = crate::storm_arena::fallen_hit(a, e, landed);
+                return match (rock, fallen) {
+                    (Some(r), Some(f)) => Some(if f.0 < r.0 { f } else { r }),
+                    (r, f) => r.or(f),
+                };
             }
             let g = world.ground.as_ref()?;
             if g.segment_clear(a, e, false) {
@@ -13314,6 +13328,14 @@ impl Play {
                 self.cloud_burst(add(p, [3.5 * a.cos(), 0.8 * (k % 2) as f32, 3.5 * a.sin()]), 30, BurstKind::Stage);
             }
             self.cue(0xA2);
+            // The storm arena breaks at each stage change (storm_arena.rs; this build's own).
+            if self.storm_arena() {
+                let stage = self.characters[b].cloud.as_ref().map_or(1, |c| c.stage) as usize;
+                while self.storm_breaks.len() < stage.saturating_sub(1).min(crate::storm_arena::BREAKS.len()) {
+                    self.storm_breaks.push(self.ticks);
+                    self.last_boss = format!("Storm arena break {} on tick {}", self.storm_breaks.len(), self.ticks);
+                }
+            }
         }
         // The special reply shows the boss in the monster health bar (10 s; SPEC-0010 State 7).
         if act.hit_fx {
@@ -13369,6 +13391,37 @@ impl Play {
             self.cloud_bursts.remove(0);
         }
         self.cloud_bursts.push(CloudBurst { at, left: total, total, kind });
+    }
+
+    /// The storm arena's fallen towers as solid things: the stage's push spheres are the pillars'
+    /// and, from each break's landing on, its fallen tower's (storm_arena.rs).
+    /// NEOPETS_STORM_BREAK="t1,t2" breaks the arena at those ticks (diagnostic).
+    fn storm_collision(&mut self) {
+        if self.world.pack != STAGE_PACK {
+            return;
+        }
+        if self.storm_arena() {
+            if let Ok(v) = std::env::var("NEOPETS_STORM_BREAK") {
+                let at: Vec<u64> = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+                if let Some(&next) = at.get(self.storm_breaks.len()) {
+                    if self.ticks >= next && self.storm_breaks.len() < crate::storm_arena::BREAKS.len() {
+                        self.storm_breaks.push(self.ticks);
+                        self.last_boss = format!("Storm arena break {} on tick {}", self.storm_breaks.len(), self.ticks);
+                    }
+                }
+            }
+        }
+        let landed = self.storm_breaks.iter().filter(|&&t| self.ticks >= t + crate::storm_arena::LANDED).count();
+        if landed == self.storm_landed {
+            return;
+        }
+        self.storm_landed = landed;
+        let mut spheres = crate::stage_view::rock_spheres();
+        for i in 0..landed {
+            spheres.extend(crate::storm_arena::fallen_spheres(i));
+        }
+        self.world.all_spheres = spheres.iter().map(|&(c, r)| (0, c, r)).collect();
+        self.world.push_spheres = spheres;
     }
 
     /// The stand-in effects of the Cloud Beast for drawing (its own effect definitions 447 to
@@ -13467,6 +13520,7 @@ impl Play {
         self.cloud_place_hero = true;
         self.cloud_defeated.remove(&self.world.pack);
         self.cloud_hinted = false;
+        self.storm_breaks.clear();
         // The fight's one damage path needs the Fog Mote (166) in the shield word (SPEC-0010 Test
         // setup): the test fight gives it and puts it on both heroes' shields.
         if !self.state.has_item(166) {
@@ -13525,6 +13579,12 @@ impl Play {
         }
     }
 
+    /// Whether the test stage is drawn as the Cloud Beast's storm arena (storm_arena.rs): while
+    /// the Cloud Beast is fought there.
+    pub fn storm_arena(&self) -> bool {
+        self.cloud_on && self.world.pack == STAGE_PACK
+    }
+
     /// Developer menu: make the flat test stage (`World::test_stage`, this build's own world)
     /// current in place of the loaded one, dropping that world, its characters, scenes and
     /// threads, and put the hero at the stage's origin facing +Z.
@@ -13537,6 +13597,8 @@ impl Play {
     /// its origin facing +Z.
     fn enter_flat(&mut self, pack: u32) {
         self.world = World::test_stage(pack);
+        self.storm_breaks.clear();
+        self.storm_landed = 0;
         // The reed field is a plain world of its own: no arena wall and no pillars.
         if pack == FIELD_PACK {
             self.world.boxes.clear();
