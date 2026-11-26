@@ -6415,6 +6415,21 @@ fn play_trace(
                         edges.sort_by(|a, b| a.total_cmp(b));
                         let pc = |f: f32| edges.get(((edges.len() as f32 - 1.0) * f) as usize).copied().unwrap_or(0.0);
                         println!("CHARPART {name} {i} rest edges: median {:.3} p99 {:.3} max {:.3}, over 4x median {}", pc(0.5), pc(0.99), pc(1.0), edges.iter().filter(|&&e| e > 4.0 * pc(0.5)).count());
+                        // Open edges: vertices merged by position (to 0.001), each edge counted by the
+                        // triangles that use it; an edge with one triangle borders a hole or an opening.
+                        let key = |k: u32| { let p = q.positions[k as usize]; [(p[0] * 1000.0).round() as i64, (p[1] * 1000.0).round() as i64, (p[2] * 1000.0).round() as i64] };
+                        let mut uses: std::collections::HashMap<([i64; 3], [i64; 3]), u32> = std::collections::HashMap::new();
+                        let mut degenerate = 0;
+                        for t in q.indices.chunks_exact(3) {
+                            let (a, b, cc) = (key(t[0]), key(t[1]), key(t[2]));
+                            if a == b || b == cc || a == cc { degenerate += 1; continue; }
+                            for (x, y) in [(a, b), (b, cc), (cc, a)] {
+                                *uses.entry(if x < y { (x, y) } else { (y, x) }).or_insert(0) += 1;
+                            }
+                        }
+                        let open = uses.values().filter(|&&n| n == 1).count();
+                        let over = uses.values().filter(|&&n| n > 2).count();
+                        println!("CHARPART {name} {i} edges {} open {open} shared by 3+ {over} degenerate triangles {degenerate}", uses.len());
                         let med = pc(0.5);
                         let long: Vec<String> = q.indices.chunks_exact(3).filter(|t| { let p = |k: u32| q.positions[k as usize]; let d = |a: [f32; 3], b: [f32; 3]| ((a[0]-b[0]).powi(2) + (a[1]-b[1]).powi(2) + (a[2]-b[2]).powi(2)).sqrt(); d(p(t[0]), p(t[1])).max(d(p(t[1]), p(t[2]))).max(d(p(t[2]), p(t[0]))) > 4.0 * med }).take(24).map(|t| format!("{:?}", t)).collect();
                         println!("CHARPART {name} {i} long triangles: {}", long.join(" "));
