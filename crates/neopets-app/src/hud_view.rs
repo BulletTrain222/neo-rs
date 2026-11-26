@@ -530,6 +530,9 @@ fn hud_pass<const VIEW: u8>(
             commands.entity(root).add_child(price);
             let caption = commands.spawn((Node { position_type: PositionType::Absolute, ..default() }, ImageNode::default(), Visibility::Hidden, HudCaption, HudOf::<VIEW>)).id();
             commands.entity(root).add_child(caption);
+            // Its monster bar's name (the bar is its own, `Player::monster_bar`).
+            let text = commands.spawn((Node { position_type: PositionType::Absolute, ..default() }, ImageNode::default(), Visibility::Hidden, HudText, HudOf::<VIEW>)).id();
+            commands.entity(root).add_child(text);
             return;
         }
         let text = commands.spawn((Node { position_type: PositionType::Absolute, ..default() }, ImageNode::default(), Visibility::Hidden, HudText, HudOf::<VIEW>)).id();

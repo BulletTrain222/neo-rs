@@ -2557,13 +2557,22 @@ fn step_sim(
                     }
                 }
             }
-            // Co-op on one PC: another player's Start opens the pause page (its item screen).
+            // NEOPETS_COOP_START=tick (diagnostic): player 2's Start on that play tick.
+            if std::env::var("NEOPETS_COOP_START").ok().and_then(|v| v.trim().parse::<u64>().ok()) == Some(play.play.ticks) {
+                coop.pause = Some(0);
+            }
+            // Co-op on one PC: another player's Start opens its item screen, as player 1's Start
+            // does (the party's shared items, its own hero's page and Motes; an item used goes
+            // to it). It opened the pause page, which has no inventory (the user's report).
             if let Some(i) = coop.pause.take().filter(|&i| i < play.play.others.len()) {
                 if let (Some(m), Some(a)) = (menu.as_deref_mut(), art.as_deref()) {
                     if m.flow.current == menus::PLAY {
-                        m.flow.set(&a.f, menus::PAUSE);
                         play.play.menu_player = i + 1;
-                        info!("co-op: player {} opened the pause page", i + 2);
+                        let grid = m.flow.grid_ids;
+                        m.flow.view = play.play.as_menu_player(|p| p.item_view(&grid));
+                        let page = m.flow.items() + m.flow.item_tab;
+                        m.flow.set(&a.f, page);
+                        info!("co-op: player {} opened its item screen", i + 2);
                     }
                 }
             }
@@ -7674,6 +7683,11 @@ fn play_trace(
             println!("      hero statuses {now:?} on tick {} (hp {}, mp {})", play.ticks, play.player.hero_hp, play.player.hero_mp);
             statuses_shown = now;
         }
+        // NEOPETS_TRACE_BARS (co-op): every 30 ticks each player's monster bar (target, timer).
+        if std::env::var_os("NEOPETS_TRACE_BARS").is_some() && play.ticks % 30 == 0 {
+            let bar = |m: &neopets_sim::hud::MonsterBar| (m.target, m.name.clone(), m.t);
+            println!("      BARS tick {}: player 1 {:?} | others {:?}", play.ticks, bar(&play.monster_bar), play.others.iter().map(|o| bar(&o.monster_bar)).collect::<Vec<_>>());
+        }
         // NEOPETS_TRACE_CLIPS (co-op): every 10 ticks each player's clip and its progress, with
         // whether a box is open.
         if std::env::var_os("NEOPETS_TRACE_CLIPS").is_some() && play.ticks % 10 == 0 {
@@ -7919,6 +7933,13 @@ fn setup_play(mut commands: Commands, request: Option<Res<PlayRequest>>, archive
     // `--flag N` (repeatable): diagnostic story flags set before the start world's Init.
     match play::Play::load_with_flags(disc, index, request.0, PLAY_OUTFIT, &request.4) {
         Ok(mut play) => {
+            // SPEC-0021 New game: the starting kit (the Farmer's Clothes in the body entry and
+            // the Juppies), as Quit's restart gives it (`Play::load`); the window's first game
+            // had none, so a New Game from the title showed no starting clothes (user's report,
+            // again). Not with diagnostic story flags (`--flag`), a start somewhere else.
+            if request.4.is_empty() {
+                play.new_game_kit();
+            }
             // `--start x,z[,y]`: diagnostic start point; `--look x,z`: diagnostic start facing.
             if let Some([x, z, c]) = request.5 {
                 play.place_at(x, z, c);

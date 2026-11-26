@@ -1550,6 +1550,9 @@ pub struct Player {
     /// `Play::talkers` and `talker`): it talks to townsfolk on its own.
     pub talkers: neopets_sim::lock::TalkerList,
     pub talker: Option<(u64, f32)>,
+    /// This player's monster bar (local co-op, not player 1, whose is `Play::monster_bar`): the
+    /// enemy it hit, on its own view (the user's report: player 2's showed on player 1's).
+    pub monster_bar: neopets_sim::hud::MonsterBar,
 }
 
 pub struct Play {
@@ -2596,6 +2599,7 @@ impl Play {
                 last_state: 1,
                 talkers: Default::default(),
                 talker: None,
+                monster_bar: Default::default(),
                 who: 0,
                 root_step: [0.0; 3],
                 loco,
@@ -20127,8 +20131,12 @@ impl Play {
         std::mem::swap(&mut self.hero_index, &mut self.player.who);
         std::mem::swap(&mut self.quick, &mut self.player.quick);
         std::mem::swap(&mut self.mote_panel, &mut self.player.mote_panel);
-        // Its own Neopoints gain line (what it picked up, not player 1's).
+        // Its own Neopoints gain line (what it picked up, not player 1's) and, on one PC, its
+        // own monster bar.
         std::mem::swap(&mut self.price_lines[0], &mut self.player.coin_line);
+        if !self.coop_remote && !self.net_follow {
+            std::mem::swap(&mut self.monster_bar, &mut self.player.monster_bar);
+        }
         let c = &mut self.player.captions;
         std::mem::swap(&mut self.prompt_shown, &mut c.0);
         std::mem::swap(&mut self.talk_prompt, &mut c.1);
@@ -20141,7 +20149,7 @@ impl Play {
     }
 
     /// Diagnostic (NEOPETS_COOP_TALK): player 2 put 2.5 in front of the named character of the
-    /// current world, facing it, pressing Square for 20 ticks. Returns whether it was found.
+    /// current world, facing it, pressing Square once. Returns whether it was found.
     pub fn diag_p2_talk(&mut self, name: &str) -> bool {
         let pack = self.world.pack;
         let Some(c) = self.characters.iter().find(|c| c.pack == pack && c.name == name) else { return false };
@@ -20149,7 +20157,7 @@ impl Play {
         let at = [p[0] + 2.5 * f[0], p[1], p[2] + 2.5 * f[2]];
         let Some(o) = self.others.first_mut() else { return false };
         o.loco.teleport(at, [-f[0], 0.0, -f[2]]);
-        self.diag_p2_square = 20;
+        self.diag_p2_square = 1;
         true
     }
 
@@ -20525,6 +20533,9 @@ impl Play {
                 if std::env::var_os("NEOPETS_TRACE_COOPBOX").is_some() && input.square {
                     println!("COOPBOX tick {}: player 2's Square on the box (open {}, page {}..{}, dialogue {})", self.ticks, self.textbox.open, self.textbox.start, self.textbox.end, self.dialogue_open);
                 }
+                // The box took the press, as player 1's box does: a Finish that closes it is not
+                // also a new Talk (the user's report: Finish started the talk again).
+                input = HeroInput::default();
             }
             // A downed player takes no input, nor does any player under player 1's control locks
             // (SPEC-0052: the script hold, a running camera play, a moving fade) or talking.
@@ -20782,6 +20793,12 @@ impl Play {
                 };
                 let w = self.hud_words.clone();
                 self.player.hud.tick(v, false, &w);
+                // Its monster bar (swapped in for its step on one PC) steps as player 1's.
+                if !self.coop_remote {
+                    let target = self.monster_bar.target.and_then(|id| self.characters.iter().find(|c| c.id == id));
+                    let (hp, max) = target.map_or((0, 1), |c| (c.hp, c.row.map_or(1, |r| r.hit_points as i32)));
+                    self.monster_bar.tick(hp, max, &self.monster_words);
+                }
             }
             // Player 2's rumble (its own controller's).
             let send = self.player.rumble.tick(self.menu_open);
@@ -20917,6 +20934,10 @@ impl Play {
         std::mem::swap(&mut self.corner, &mut self.player.corner);
         std::mem::swap(&mut self.showcase_fx, &mut self.player.showcase_fx);
         std::mem::swap(&mut self.price_lines[0], &mut self.player.coin_line);
+        // On one PC its monster bar too (online the joiner is sent the game's one bar).
+        if !self.coop_remote {
+            std::mem::swap(&mut self.monster_bar, &mut self.player.monster_bar);
+        }
     }
 
     /// A checksum of the simulation's state after a tick (docs/MULTIPLAYER.md step 1: refactors
