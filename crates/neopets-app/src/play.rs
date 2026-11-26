@@ -7685,7 +7685,7 @@ impl Play {
         if self.player.loco.state == hero_states::GUARD && self.shield.is_some() {
             self.draw_items(true);
         }
-        if matches!(self.player.loco.state, 25 | 28) || self.dialogue_open {
+        if matches!(self.player.loco.state, 25 | 28) || self.box_holds(self.running_seat()) {
             self.draw_items(false);
         }
     }
@@ -7874,7 +7874,7 @@ impl Play {
     /// SPEC-0021 Item showcase, start with quiet 1: the screen-anchored popup (mode 1), unless the
     /// full showcase is running.
     fn item_popup(&mut self, id: u16, pack: u32) {
-        if self.showcase.is_none() {
+        if self.showcase.as_ref().is_none_or(|s| s.seat != self.running_seat()) {
             self.count_announcement(id);
             self.corner = Some(Corner { id, pack, mode: 1, x: 0.5, y: 0.6, z: 5.0, s: 0.0, timer: 0.0, angle: 0.0 });
             self.showcase_effect(id);
@@ -8083,8 +8083,14 @@ impl Play {
     }
 
     fn start_showcase(&mut self, id: u16, pack: u32) {
-        // Nothing happens while the full showcase (mode 4) runs.
-        if self.showcase.is_some() {
+        // Nothing happens while the full showcase (mode 4) runs; in co-op another player's
+        // pickup meanwhile shows its own popup (one text box at a time).
+        if let Some(s) = &self.showcase {
+            if s.seat != self.running_seat() {
+                self.count_announcement(id);
+                self.corner = Some(Corner { id, pack, mode: 1, x: 0.5, y: 0.6, z: 5.0, s: 0.0, timer: 0.0, angle: 0.0 });
+                self.showcase_effect(id);
+            }
             return;
         }
         let first = self.count_announcement(id);
@@ -8126,6 +8132,14 @@ impl Play {
     /// The player being run (co-op): None player 1, Some(i) `others[i]` in `coop_step`.
     fn running_seat(&self) -> Option<usize> {
         self.coop_running.then_some(self.coop_seat)
+    }
+
+    /// Whether the open dialogue box holds player `seat` (None player 1, Some(i) `others[i]`):
+    /// any box holds every player, except an item showcase's (co-op), which holds only the player
+    /// who picked the item up; the others play on (the user's report: nobody could move while
+    /// one player looked at the bucket). Only its holder's presses work the box.
+    fn box_holds(&self, seat: Option<usize>) -> bool {
+        self.dialogue_open && self.showcase.as_ref().is_none_or(|s| s.opened.is_none() || s.seat == seat)
     }
 
     /// The full-showcase task, each tick: the pose re-requested (code 0xA3 with text holds 1.0 s
@@ -12010,16 +12024,20 @@ impl Play {
             input = HeroInput::default();
         }
         if self.dialogue_open {
+            // Another player's item box (co-op) runs here too, but takes none of player 1's
+            // presses and does not hold player 1.
+            let mine = self.box_holds(None);
             // SPEC-0022: the box takes Cross (held, faster reveal) and Square (skip, Next,
             // Finish); the hero stays in place meanwhile.
             // SPEC-0022 Choices: Circle (yes) or Triangle (no) answers a question box.
-            if self.textbox.asking() && self.textbox.choose(input.attack, std::mem::take(&mut self.panel_latch.triangle)).is_some() {
+            if mine && self.textbox.asking() && self.textbox.choose(input.attack, std::mem::take(&mut self.panel_latch.triangle)).is_some() {
                 self.cue(0x97);
                 self.dialogue_open = false;
                 self.message = None;
                 self.talk_with = None;
             }
-            match self.textbox.update(input.cross_held, input.square) {
+            let (cross_held, square) = if mine { (input.cross_held, input.square) } else { (false, false) };
+            match self.textbox.update(cross_held, square) {
                 // SPEC-0022: an advance plays 0x98; the box host plays 0x97 when the box closes.
                 Some(neopets_sim::textbox::BoxEvent::Closed) => {
                     self.cue(0x97);
@@ -12032,7 +12050,9 @@ impl Play {
             }
             self.emote_requests();
             self.emote_consumers();
-            input = HeroInput::default();
+            if mine {
+                input = HeroInput::default();
+            }
             // SPEC-0056 Talk facing: in the conversation the hero turns toward its partner
             // with weight 0.1 and the partner toward the hero with weight 0.3.
             if let Some(c) = self.talk_with.and_then(|id| self.characters.iter_mut().find(|c| c.id == id)) {
@@ -12125,7 +12145,7 @@ impl Play {
         self.player.attack_repeat = repeat;
         // SPEC-0033 Behavior 52: the stick gesture machine (reset while busy or in a box), in
         // the dead-zoned stick units (87.5 at a full push).
-        if self.hero_busy() || self.dialogue_open {
+        if self.hero_busy() || self.box_holds(None) {
             self.player.gesture.reset();
         } else {
             self.player.gesture.tick(input.forward * 87.5, input.side * 87.5, &self.gesture_words);
@@ -12224,7 +12244,7 @@ impl Play {
         // player 1 is the host's hero: its clip comes only with the host's state (this side's
         // tick, with no input, set it standing each tick, so the host's walk restarted every
         // tick and never played).
-        if !self.dialogue_open && !self.net_follow {
+        if !self.box_holds(None) && !self.net_follow {
             // While the guard timer runs the idle hero holds the shield up (animation 63).
             let id = if self.player.loco.state == hero_states::STANCE && self.player.guard_timer > 0 { 63 } else { self.player.loco.action() };
             self.player.hero.request(id, force);
@@ -12750,8 +12770,8 @@ impl Play {
         self.npc_block_step();
         self.items_step();
         // SPEC-0023: the in-play HUD steps only while the in-play state runs, so not while a
-        // dialogue box is up.
-        if !self.dialogue_open {
+        // dialogue box is up (co-op: one that holds player 1).
+        if !self.box_holds(None) {
             let v = neopets_sim::hud::Values {
                 hp: self.player.hero_hp,
                 hp_max: self.player.hero_max,
@@ -15407,7 +15427,7 @@ impl Play {
     /// deduct and the default death, and the knockback. Returns whether the hero died.
     fn hero_hit(&mut self, damage: f32, knockback: f32, blocked: bool, attacker_facing: [f32; 3], what: String) -> bool {
         // A joiner (net.rs) takes no hits of its own: the host's health comes with each state.
-        if self.dialogue_open || self.player.loco.state == hero_states::DEAD || self.cheats.god || self.net_follow {
+        if self.box_holds(self.running_seat()) || self.player.loco.state == hero_states::DEAD || self.cheats.god || self.net_follow {
             return false;
         }
         let damage = damage.max(0.0).trunc() as i32;
@@ -20452,7 +20472,7 @@ impl Play {
             // Talk boxes (docs/MULTIPLAYER.md, Default: either player moves a box on): player 2's
             // Square (Next, Finish) and held Cross (faster text) work the box as player 1's do;
             // only player 1 answers a question.
-            if self.dialogue_open && self.others[i].down.is_none() && (input.square || input.cross_held) && !self.textbox.asking() {
+            if self.box_holds(Some(i)) && self.others[i].down.is_none() && (input.square || input.cross_held) && !self.textbox.asking() {
                 match self.textbox.update(input.cross_held, input.square) {
                     Some(neopets_sim::textbox::BoxEvent::Closed) => {
                         self.cue(0x97);
@@ -20472,7 +20492,7 @@ impl Play {
             if std::env::var_os("NEOPETS_TRACE_COOPLOCK").is_some() && self.ticks % 60 == 0 {
                 println!("COOPLOCK tick {} down {} dialogue {} held {} cut {} fade {} input fwd {}", self.ticks, self.others[i].down.is_some(), self.dialogue_open, self.held, self.cut.is_some_and(|c| c.state == 1), self.fade.moving(), input.forward);
             }
-            if self.others[i].down.is_some() || self.dialogue_open || self.held || self.cut.is_some_and(|c| c.state == 1) || self.fade.moving() {
+            if self.others[i].down.is_some() || self.box_holds(Some(i)) || self.held || self.cut.is_some_and(|c| c.state == 1) || self.fade.moving() {
                 input = HeroInput::default();
             }
             // A joiner's player whose controls for this tick have not come: held for the tick.
@@ -20677,8 +20697,9 @@ impl Play {
             if !self.player.quick.open {
                 self.price_lines[0].1 = self.price_lines[0].1.saturating_sub(1);
             }
-            // SPEC-0023: player 2's HUD record steps as player 1's (not under a dialogue box).
-            if !self.dialogue_open {
+            // SPEC-0023: player 2's HUD record steps as player 1's (not under a dialogue box
+            // that holds it).
+            if !self.box_holds(Some(i)) {
                 let v = neopets_sim::hud::Values {
                     hp: self.player.hero_hp,
                     hp_max: self.player.hero_max,

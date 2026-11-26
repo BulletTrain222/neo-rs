@@ -1676,6 +1676,11 @@ fn step_sim(
                 let grid = m.flow.grid_ids;
                 m.flow.view = play.play.as_menu_player(|p| p.item_view(&grid));
                 m.flow.map_view = play.play.map_view();
+                // NEOPETS_TRACE_MENUKEYS (diagnostic): each tick's menu press words with the page,
+                // the focused row and the quit box.
+                if (edge | buttons) != 0 && std::env::var_os("NEOPETS_TRACE_MENUKEYS").is_some() {
+                    info!("menu keys on tick {}: edge {edge:#06x} buttons {buttons:#06x} page {} focus {} quit box {} box busy {} players {}", play.play.ticks, m.flow.current, m.flow.focus, m.flow.quit_box, ctx.box_busy, play.play.others.len() + 1);
+                }
                 // SPEC-0025 Clean-side mapping of the card jobs: the scans read the save file,
                 // the write job writes the whole file at once.
                 match m.flow.tick(&a.f, std::mem::take(&mut edge), std::mem::take(&mut buttons), &ctx) {

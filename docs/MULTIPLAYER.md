@@ -16,7 +16,8 @@ to them). Every player starts as Tor and switches between Tor and Roberta with L
 together, as in a one-player game: whenever the story lets that hero switch, each player on
 their own (two players may be the same hero). Local co-op is off while you host or join online.
 What a player picks up shows on their own part of the screen: the item popup, its sparkles,
-the Neopoints gained, and an item's pose and text box title are theirs. F7 (autoplay) plays
+the Neopoints gained, and an item's pose and text box are theirs: the others play on while they
+read it (a story talk still holds everyone). F7 (autoplay) plays
 every player: players 2 to 4 fight enemies and take items near them and otherwise stay beside
 player 1.
 

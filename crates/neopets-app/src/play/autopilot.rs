@@ -176,7 +176,9 @@ impl Play {
             input.attack = t % 10 == 5;
             return;
         }
-        if self.dialogue_open {
+        // A box that holds this player (co-op: not another player's item box, which it plays on
+        // through).
+        if self.box_holds(a.seat) {
             // A conversation with someone counts as their talk (at the story's mark now).
             if let Some(n) = self.talk_partner.clone() {
                 a.talked.insert((pack, n), self.state.flags.len());
