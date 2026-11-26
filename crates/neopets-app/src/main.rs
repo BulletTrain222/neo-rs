@@ -6324,6 +6324,8 @@ fn play_trace(
     let mut story_order = story_run::Order::default();
     // NEOPETS_TRACE_QUIT=n: Quit's world teardown on tick n (diagnostic; the pause page's Quit).
     let mut quit_at: Option<u64> = std::env::var("NEOPETS_TRACE_QUIT").ok().and_then(|v| v.trim().parse().ok());
+    // NEOPETS_TRACE_SPREAD: (ticks, sum of helper distances to player 1, sum between helpers, pairs, ticks on the same target).
+    let mut spread: (u64, f64, f64, u64, u64) = (0, 0.0, 0.0, 0, 0);
     for _ in 0..ticks {
         // The duel trace ends once every enemy it found has been fought (after a 600-tick
         // grace for regions to load).
@@ -7501,6 +7503,11 @@ fn play_trace(
                     play.coop_partner = false;
                 }
                 println!("COOP player 2 joined: {}", play.add_player());
+                // NEOPETS_COOP_PLAYERS=n (3 or 4): more players join (no input of their own; the
+                // autopilot plays them with NEOPETS_TRACE_AUTO).
+                for k in 3..=std::env::var("NEOPETS_COOP_PLAYERS").ok().and_then(|v| v.trim().parse::<usize>().ok()).unwrap_or(2).min(4) {
+                    println!("COOP player {k} joined: {}", play.add_player());
+                }
                 // NEOPETS_COOP_P1HP=n: player 1 starts with that much health (diagnostic).
                 if let Some(h) = std::env::var("NEOPETS_COOP_P1HP").ok().and_then(|v| v.parse::<i32>().ok()) {
                     play.player.hero_hp = h;
@@ -7750,10 +7757,35 @@ fn play_trace(
                     }
                 }
             }
-            // NEOPETS_TRACE_AUTO with co-op: the autopilot plays player 2 as well (a companion).
-            let mut p2s = [(p2, neopets_sim::camera::CameraPad::default())];
+            // NEOPETS_TRACE_AUTO with co-op: the autopilot plays player 2 as well (a companion),
+            // and players 3 and 4 when they joined.
+            let mut p2s: Vec<_> = (0..play.others.len()).map(|k| (if k == 0 { p2 } else { neopets_sim::hero::HeroInput::default() }, neopets_sim::camera::CameraPad::default())).collect();
             play.coop_autopilot(&mut p2s);
             play.coop_step(&p2s);
+            // NEOPETS_TRACE_SPREAD (diagnostic): how the autoplay players spread out: each tick,
+            // every player's distance to player 1 and between the others, and the ticks two of
+            // them went for the same enemy or item; printed every minute and at the end.
+            if std::env::var_os("NEOPETS_TRACE_SPREAD").is_some() && !play.others.is_empty() {
+                let a = play.player.loco.position();
+                let flat = |p: [f32; 3], q: [f32; 3]| (p[0] - q[0]).hypot(p[2] - q[2]);
+                let pos: Vec<[f32; 3]> = play.others.iter().map(|o| o.loco.position()).collect();
+                spread.0 += 1;
+                for (k, p) in pos.iter().enumerate() {
+                    spread.1 += flat(*p, a) as f64;
+                    for q in &pos[k + 1..] {
+                        spread.2 += flat(*p, *q) as f64;
+                        spread.3 += 1;
+                    }
+                }
+                let targets: Vec<String> = play.autopilot_targets().into_iter().flatten().filter(|t| t.starts_with("Enemy") || t.starts_with("Item")).collect();
+                if (1..targets.len()).any(|k| targets[..k].contains(&targets[k])) {
+                    spread.4 += 1;
+                }
+                if play.ticks % 3600 == 0 {
+                    let n = spread.0.max(1) as f64;
+                    println!("      SPREAD tick {}: mean helper distance to player 1 {:.1}, mean between helpers {:.1}, same enemy or item {:.0} % of ticks | targets {:?}", play.ticks, spread.1 / (n * pos.len() as f64), spread.2 / (spread.3.max(1) as f64), 100.0 * spread.4 as f64 / n, play.autopilot_targets());
+                }
+            }
             if play.ticks % 30 == 0 {
                 if let Some(o) = play.others.first() {
                     let q = o.loco.position();

@@ -55,8 +55,12 @@ that way goes to specs/REQUESTS.md.
   42 s before, 0 after). The Movies-off opening hang is fixed for everyone. It now stops at
   goal 10 (push the crate, climb the two ladders): phase 2. Phase 1's own check (no stall over
   60 s) is not met there for that reason.
-- Next (user request of 2026-11-26): the co-op helpers (phase 4) moved ahead of phase 2. All
-  autoplay players head the same way and go for the same things.
+- Phase 4, first part, done (2026-11-26; the user's report that all autoplay players went the
+  same way and for the same things): claims, a leash, a sector and post each, reviving, each
+  herding its own Whinny, no doors, prompts or talks for helpers. Four players, 10 minutes:
+  helpers 19 to 24 apart (5 to 10 before), the round-up at 19 s (72 s before). Still to do in
+  phase 4: help with player 1's fight first, hold still while player 1 talks or shops, keep out
+  of doorways and player 1's camera.
 
 ## Phases
 

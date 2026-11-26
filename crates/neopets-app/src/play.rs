@@ -9742,21 +9742,22 @@ impl Play {
         Some(([c.position[0], c.position[2]], d < if self.hero_index == 1 { 16.0 } else { 4.5 }))
     }
 
-    /// The nearest Whinny not penned and the free pen point nearest it (the first pen when all
-    /// are taken): (Whinny, pen).
-    pub fn herd_target(&self) -> Option<([f32; 3], [f32; 3])> {
+    /// The nearest Whinny not penned, passing over the Whinnies (character ids) in `skip`, and the
+    /// free pen point nearest it (the first pen when all are taken): (id, Whinny, pen). The co-op
+    /// autopilots each herd their own (the user's request).
+    pub fn herd_target_skipping(&self, skip: &[u64]) -> Option<(u64, [f32; 3], [f32; 3])> {
         let p = self.player.loco.position();
         let w = self
             .characters
             .iter()
-            .filter(|c| c.pack == self.world.pack && c.whinny.as_ref().is_some_and(|w| !w.penned()))
+            .filter(|c| c.pack == self.world.pack && c.whinny.as_ref().is_some_and(|w| !w.penned()) && !skip.contains(&c.id))
             .min_by(|a, b| {
                 let d = |c: &Character| (c.position[0] - p[0]).hypot(c.position[2] - p[2]);
                 d(a).total_cmp(&d(b))
             })?;
         let hd = |q: [f32; 3]| (w.position[0] - q[0]).hypot(w.position[2] - q[2]);
         let pen = self.world.pens.iter().filter(|pn| !pn.occupied).min_by(|a, b| hd(a.point).total_cmp(&hd(b.point))).or(self.world.pens.first())?.point;
-        Some((w.position, pen))
+        Some((w.id, w.position, pen))
     }
 
     /// Diagnostic herding goal: 3.5 behind the nearest Whinny that is not penned, on the far

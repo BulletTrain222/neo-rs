@@ -20,9 +20,11 @@ the Neopoints gained, and an item's pose and text box are theirs: the others pla
 read it (a story talk still holds everyone). Every player is heard (footsteps, swings, voice),
 and every player can talk to townsfolk: near one, Talk shows on that player's part of the
 screen and its Square starts the talk. Any player can herd the Whinnies (each runs from the
-nearest player). F7 (autoplay) plays every player: players 2 to 4 fight enemies and take items
-near them and otherwise stay beside player 1. Press F7 again and it plays players 2 to 4 only,
-so you play player 1 with the others as companions; a third press stops it. With Item screens
+nearest player). F7 (autoplay) plays every player. Players 2 to 4 each do their own thing near
+player 1: they split the enemies, items and Whinnies between them, pick up a fallen player,
+explore their own side of the area, and leave doors, levers and talks to player 1. Press F7
+again and it plays players 2 to 4 only, so you play player 1 with the others as helpers; a
+third press stops it. With Item screens
 set to Keep playing, a player's item screen, journal or map leaves the game running for the
 others (that player stands while it is open, and only their controller works it).
 
