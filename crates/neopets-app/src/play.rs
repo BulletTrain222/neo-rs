@@ -1570,6 +1570,12 @@ pub struct Play {
     /// The Multiplayer page's Stay together (on by default): player 2 is brought back beside
     /// player 1 when far away; off, each goes where they like in the loaded area.
     pub coop_together: bool,
+    /// Stay together's distance (the Multiplayer page's Teleport distance; 60 by default): a
+    /// player further across than this from player 1 is brought back.
+    pub coop_range: f32,
+    /// The Multiplayer page's Item screens set to Keep playing (local co-op split screen): a
+    /// player's own pages leave the game running for the others (`coop::live_page`).
+    pub coop_keep_playing: bool,
     /// The Multiplayer page's Doors take (Both by default): Only you lets an online player 2 go
     /// through a door alone, into a world of its own (`apart_door`; docs/MULTIPLAYER.md, Plan:
     /// players in separate worlds, phase 1).
@@ -1767,6 +1773,9 @@ pub struct Play {
     pub fight_duel: Option<Duel>,
     /// The autopilot (this build's test tool; F7, `--autoplay`, NEOPETS_TRACE_AUTO).
     pub autopilot: Option<Autopilot>,
+    /// Local co-op on one PC: the autopilot plays players 2 to 4 only, and player 1 is the
+    /// player's own (F7's third press; the user's request).
+    pub autoplay_helpers: bool,
     shot_rows: neopets_sim::roberta::Rows,
     /// Forced binds waiting for the embedded region: (pack, ordinal).
     rebind: Vec<(u32, usize)>,
@@ -2650,6 +2659,8 @@ impl Play {
             coop_revive: true,
             coop_partner: true,
             coop_together: true,
+            coop_range: 60.0,
+            coop_keep_playing: false,
             coop_doors_alone: false,
             net_apart_ok: false,
             net_seat: 0,
@@ -2817,6 +2828,7 @@ impl Play {
             fight_target: None,
             fight_duel: None,
             autopilot: None,
+            autoplay_helpers: false,
             shot_rows,
             hero_index: 0,
             parked,
@@ -12714,6 +12726,10 @@ impl Play {
         self.threads.retain(|t| resident.contains(&t.pack));
         let hero = self.player.loco.position();
         let talking = if self.dialogue_open { self.talk_with } else { None };
+        // Co-op: each Whinny and Mortog reacts to the nearest standing player, so any player can
+        // herd them (the user's request; they answered player 1 alone).
+        let heroes: Vec<[f32; 3]> = std::iter::once(hero).chain(self.others.iter().filter(|o| o.down.is_none()).map(|o| o.loco.position())).collect();
+        let nearest = |at: [f32; 3]| heroes.iter().copied().min_by(|a, b| ((a[0] - at[0]).powi(2) + (a[2] - at[2]).powi(2)).total_cmp(&((b[0] - at[0]).powi(2) + (b[2] - at[2]).powi(2)))).unwrap_or(hero);
         // Whinnies: routine, group count after each member (SPEC-0049), motion-record tick.
         let world = &mut self.world;
         let (mut members, mut penned_now) = (0, 0);
@@ -12724,7 +12740,7 @@ impl Play {
         for c in self.characters.iter_mut().filter(|c| c.pack == world.pack && !c.held && !c.inactive) {
             let (Some(wk), Some(wh)) = (c.walker.as_mut(), c.whinny.as_mut()) else { continue };
             let was = wh.penned();
-            let id = wh.tick(wk, &world.navmeshes, &mut world.pens, hero, &mut self.rng);
+            let id = wh.tick(wk, &world.navmeshes, &mut world.pens, nearest(c.position), &mut self.rng);
             penned_now = penned_now + wh.penned() as usize - was as usize;
             neopets_sim::whinny::group_count(&mut self.state, members, penned_now);
             c.anim.play(id);
@@ -12744,7 +12760,7 @@ impl Play {
         for c in self.characters.iter_mut().filter(|c| c.pack == world.pack && !c.held && !c.inactive) {
             let (Some(wk), Some(m)) = (c.walker.as_mut(), c.mortog.as_mut()) else { continue };
             let before = m.state;
-            let id = m.tick(wk, &world.navmeshes, &zone, &self.mortog_words, &mut self.state.mortogs_on_target, hero, &mut self.rng);
+            let id = m.tick(wk, &world.navmeshes, &zone, &self.mortog_words, &mut self.state.mortogs_on_target, nearest(c.position), &mut self.rng);
             if m.state != before {
                 self.last_boss = format!("Mortog {} {:?} -> {:?} (zone count {}) on tick {}", c.id, before, m.state, self.state.mortogs_on_target, self.ticks);
             }
@@ -20116,6 +20132,12 @@ impl Play {
         let y = self.world.ground_at(x, z, at[1] + 2.5).unwrap_or(at[1]);
         p.loco.teleport([x, y, z], f);
         p.loco.body.velocity = [0.0; 3];
+        // Its camera comes along behind it, as player 1's does on an arrival (the user's report:
+        // it stayed where the player had been until it was turned).
+        let fol = followed(&p.loco, &self.world);
+        let trunks = self.near_trunks(p.camera.eye);
+        let world = &self.world;
+        p.camera.place_behind(&fol, |x, z, c| world.probe(x, z, c).height, |e| clip_eye(world, &trunks, fol.focus(), e));
     }
 
     /// Swaps player 2's hero, HUD record and hero index in for its HUD's pass (hud_view.rs)
@@ -20458,7 +20480,7 @@ impl Play {
                 self.diag_p2_square -= 1;
                 input.square = true;
             }
-            // Staying together: after a world change (doors, loads) or more than 60 units across
+            // Staying together: after a world change (doors, loads) or further across than the Teleport distance
             // or 25 up or down from player 1, player 2 is put beside player 1 again.
             {
                 let (a, b) = (self.player.loco.position(), self.others[i].loco.position());
@@ -20476,12 +20498,13 @@ impl Play {
                     o.hero_flash = HIT_FLASH;
                     self.last_hurt = format!("player 2 fell onto deadly ground on tick {}: back beside player 1, hp {}", self.ticks, o.hero_hp);
                 }
-                // Stay together on (the Multiplayer page; Default): far away (60 across, 25 up or
-                // down) or apart after a scene brings player 2 back. Off: only a fall into nothing
+                // Stay together on (the Multiplayer page; Default): far away (the Teleport
+                // distance across, 60 by default; 25 up or down) or apart after a scene brings
+                // player 2 back. Off: only a fall into nothing
                 // (no ground under player 2, 25 below player 1 or more) brings it back.
                 let together = self.coop_together;
                 let after_cut = together && cut_ended && (a[0] - b[0]).hypot(a[2] - b[2]) > 8.0;
-                let far = together && ((a[0] - b[0]).hypot(a[2] - b[2]) > 60.0 || (a[1] - b[1]).abs() > 25.0);
+                let far = together && ((a[0] - b[0]).hypot(a[2] - b[2]) > self.coop_range || (a[1] - b[1]).abs() > 25.0);
                 let lost = !together && a[1] - b[1] > 25.0 && {
                     let c = b[1] + neopets_sim::motion::PROBE_CEILING;
                     !self.world.probe(b[0], b[2], c).found && self.other.as_ref().is_none_or(|o| !o.probe(b[0], b[2], c).found)

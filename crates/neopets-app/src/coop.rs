@@ -35,6 +35,12 @@ pub struct Seat {
     pub square: bool,
     /// The D-pad and Triangle presses for its quick-item and Mote panels.
     pub panel: neopets_sim::quick::PanelInput,
+    /// While its own page is open and the game plays on (`live_page`): its menu presses (the
+    /// rising-edge and button-only words of menus.rs, kept until a tick takes them) and its held
+    /// directions.
+    pub menu: (u16, u16),
+    pub menu_held: u16,
+    menu_stick: u16,
 }
 
 /// Players 2 to 4 (seats 0 to 2).
@@ -135,6 +141,15 @@ pub fn on_screen(p: &crate::play::Play) -> usize {
     if p.net_follow || p.coop_remote { 1 } else { (1 + p.others.len()).min(MAX_PLAYERS) }
 }
 
+/// The Multiplayer page's Item screens set to Keep playing (this build's option; the user's
+/// request): in split screen on one computer, a player's own page (its item screen's tabs, the
+/// quest journal, the map; drawn in its part) leaves the game running. That player's controller
+/// alone works the page and its hero stands; the others play on.
+pub fn live_page(p: &crate::play::Play, flow: &crate::menus::Flow) -> bool {
+    let c = flow.current;
+    p.coop_keep_playing && on_screen(p) > 1 && ((flow.items()..flow.items() + 3).contains(&c) || matches!(c, crate::menus::JOURNAL | crate::menus::MAPS))
+}
+
 /// Each frame: starting and stopping, each player's controller, and the other players' input.
 #[allow(clippy::too_many_arguments)]
 pub fn read_coop(
@@ -190,6 +205,10 @@ pub fn read_coop(
     // The Gameplay page's Attack turn (NEOPETS_ATTACK_TURN=original, diagnostic, for traces too).
     play.play.steady_turn = settings.steady_turn && std::env::var("NEOPETS_ATTACK_TURN").as_deref() != Ok("original");
     let alone = std::env::var("NEOPETS_NET_ALONE").ok().map_or(settings.coop_doors_alone, |v| v.trim() != "0");
+    // NEOPETS_COOP_RANGE (diagnostic): Stay together's distance, whatever the row says.
+    play.play.coop_range = std::env::var("NEOPETS_COOP_RANGE").ok().and_then(|v| v.trim().parse::<f32>().ok()).unwrap_or(settings.coop_range as f32);
+    // NEOPETS_COOP_KEEP (diagnostic): Item screens set to Keep playing.
+    play.play.coop_keep_playing = settings.coop_keep_playing || std::env::var_os("NEOPETS_COOP_KEEP").is_some();
     if (play.play.coop_revive, play.play.coop_partner, play.play.coop_together, play.play.coop_doors_alone) != (settings.coop_revive, settings.coop_partner, settings.coop_together, alone) {
         (play.play.coop_revive, play.play.coop_partner, play.play.coop_together, play.play.coop_doors_alone) = (settings.coop_revive, settings.coop_partner, settings.coop_together, alone);
     }
@@ -223,7 +242,11 @@ pub fn read_coop(
     }
     // In a menu every controller drives it; in play each other player's controller is its own
     // alone, and player 1 has the keyboard and its chosen controller (on Auto, every one left).
-    *exclude = if in_play {
+    // A page open while the game plays on (`live_page`) keeps them apart too: its player's
+    // controller works it (player 1's through the virtual pad, another's through its seat).
+    let live = menu.as_ref().is_some_and(|m| live_page(&play.play, &m.flow));
+    let page_seat = if live { play.play.menu_player.checked_sub(1) } else { None };
+    *exclude = if in_play || live {
         bindings::PadExclude { only: pads[0].filter(|_| settings.coop_pads[0] != 0), others: coop.seats.iter().filter_map(|s| s.pad).collect() }
     } else {
         bindings::PadExclude::default()
@@ -262,6 +285,37 @@ pub fn read_coop(
         let button = |a: usize| a.checked_sub(bindings::FIRST_BUTTON).and_then(|k| keys.pad[k]);
         let held = |a: usize| button(a).is_some_and(|b| g.pressed(b));
         let pressed = |a: usize| button(a).is_some_and(|b| g.just_pressed(b));
+        // Its own page while the game plays on: its presses as menu words (menu_view.rs
+        // `menu_words` and `stick_bits`, from this controller alone).
+        if page_seat == Some(i) && !mute.0 {
+            use crate::menus as m;
+            let mut buttons = 0u16;
+            for (a, bit) in [(bindings::CROSS, m::CROSS), (bindings::TRIANGLE, m::TRIANGLE), (bindings::SELECT, m::SELECT), (bindings::CIRCLE, m::CIRCLE), (bindings::SQUARE, m::SQUARE), (bindings::START, m::START), (bindings::L1, m::L1), (bindings::R1, m::R1), (bindings::L2, m::L2), (bindings::R2, m::R2)] {
+                if pressed(a) {
+                    buttons |= bit;
+                }
+            }
+            if g.just_pressed(GamepadButton::Start) {
+                buttons |= m::START;
+            }
+            let stick = crate::menu_view::stick_bits(std::iter::once(g));
+            let mut edge = buttons | (stick & !s.menu_stick);
+            let mut dir_held = stick;
+            for (a, bit) in [(bindings::UP, m::UP), (bindings::DOWN, m::DOWN), (bindings::LEFT, m::LEFT), (bindings::RIGHT, m::RIGHT)] {
+                if pressed(a) {
+                    edge |= bit;
+                }
+                if held(a) && bit & (m::LEFT | m::RIGHT) != 0 {
+                    dir_held |= bit;
+                }
+            }
+            s.menu_stick = stick;
+            s.menu.0 |= edge;
+            s.menu.1 |= buttons;
+            s.menu_held = dir_held;
+        } else {
+            (s.menu, s.menu_held, s.menu_stick) = ((0, 0), 0, 0);
+        }
         let stick = g.left_stick();
         let (x, y) = (crate::controls::ps2_axis(stick.x), crate::controls::ps2_axis(stick.y));
         s.input = HeroInput {

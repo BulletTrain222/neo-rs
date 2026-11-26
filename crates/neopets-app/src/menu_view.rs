@@ -155,10 +155,10 @@ pub fn menu_mouse(
 /// The left stick's direction bits (SPEC-0035 section 4, analog-to-digital): a byte below 0x20
 /// sets Up (vertical) or Left (horizontal), above 0xE0 Down or Right. Bytes as the pad gives
 /// them: X right 255, Y up 0.
-pub fn stick_bits(gamepads: &Query<&Gamepad>) -> u16 {
+pub fn stick_bits<'a>(gamepads: impl Iterator<Item = &'a Gamepad>) -> u16 {
     let byte = |v: f32| (127.5 + 127.5 * v.clamp(-1.0, 1.0)).round() as i32;
     let mut w = 0;
-    for g in gamepads.iter() {
+    for g in gamepads {
         let s = g.left_stick();
         let (x, y) = (byte(s.x), byte(-s.y));
         if y < 0x20 {

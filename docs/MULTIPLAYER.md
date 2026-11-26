@@ -19,9 +19,12 @@ What a player picks up shows on their own part of the screen: the item popup, it
 the Neopoints gained, and an item's pose and text box are theirs: the others play on while they
 read it (a story talk still holds everyone). Every player is heard (footsteps, swings, voice),
 and every player can talk to townsfolk: near one, Talk shows on that player's part of the
-screen and its Square starts the talk. F7 (autoplay) plays
-every player: players 2 to 4 fight enemies and take items near them and otherwise stay beside
-player 1.
+screen and its Square starts the talk. Any player can herd the Whinnies (each runs from the
+nearest player). F7 (autoplay) plays every player: players 2 to 4 fight enemies and take items
+near them and otherwise stay beside player 1. Press F7 again and it plays players 2 to 4 only,
+so you play player 1 with the others as companions; a third press stops it. With Item screens
+set to Keep playing, a player's item screen, journal or map leaves the game running for the
+others (that player stands while it is open, and only their controller works it).
 
 **Controllers.** Each player's controller row picks Auto or Controller 1 to 4, numbered in the
 order the controllers were plugged in. Auto: player 1 has the keyboard and every controller no
@@ -119,7 +122,9 @@ stay together). Start, Host, Join and Remove are buttons.
 | Password | None | Optional: the host types one before hosting, and the friend the same before joining |
 | Open the port (UPnP) | Off, On | While hosting, ask the router to let a friend on the internet in |
 | Port | 47817 (default) | The UDP port to host on, and to join on when the address has none; type it or step it with Left and Right |
-| Stay together | On, Off | On: player 2 is brought back when more than 60 units away. Off: each goes where they like in the area; doors and loads still take both |
+| Stay together | On (recommended), Off | On: the other players are brought back beside player 1 when further away than the Teleport distance, so no one is lost. Off: each goes where they like in the area; doors and loads still take both |
+| Teleport distance | 20, 30, 45, 60 (default), 90, 120, 180 | How far across another player may get from player 1 before Stay together brings them back |
+| Item screens | Pause the game, Keep playing | Split screen on one computer: a player's item screen, journal or map pauses everyone, or lets the others play on |
 | Doors take | Both, Only you | Online: Only you lets player 2 go through a door or walk into the next area alone, into its own world; the two meet again when one walks into the other's world. Both: a door takes both, and player 2 stepping into the next area comes back beside player 1 |
 
 **What the two players share.** One world and story, one bag of items and Neopoints, the

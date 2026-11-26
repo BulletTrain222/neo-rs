@@ -35,7 +35,7 @@ const MODES: [&str; 3] = ["Windowed", "Borderless", "Fullscreen"];
 /// Window sizes offered when the monitor lists no video modes.
 const FALLBACK_SIZES: [(u32, u32); 8] = [(3840, 2160), (2560, 1440), (1920, 1200), (1920, 1080), (1600, 900), (1280, 960), (1280, 720), (1024, 768)];
 /// The Display page's rows.
-pub const ROWS: usize = 61;
+pub const ROWS: usize = 63;
 /// The Sound page's rows (page 3): Master, Music, Ambience, Sound effects, Voices, Jingles,
 /// Menu sounds, Movies.
 pub const SOUND_ROWS: [usize; 8] = [53, 54, 55, 56, 57, 58, 59, 60];
@@ -48,7 +48,7 @@ pub const GAMEPLAY_ROWS: [usize; 5] = [17, 18, 19, 20, ATTACK_TURN_ROW];
 pub const ATTACK_TURN_ROW: usize = 44;
 /// The rows on the Multiplayer page (docs/MULTIPLAYER.md; this build's feature), in the order
 /// shown: the tabs' rows in turn (This computer, Online, Players).
-pub const MULTI_ROWS: [usize; 26] = [COOP_ROW, PLAYERS_ROW, 26, PAD_ROWS[0], PAD_ROWS[1], PAD_ROWS[2], PAD_ROWS[3], HOST_ROW, REMOVE_ROW, UPNP_ROW, GAME_ROWS[0], GAME_ROWS[1], GAME_ROWS[2], GAME_ROWS[3], ADDRESS_ROW, JOIN_ROW, PASSWORD_ROW, PORT_ROW, DOORS_ROW, COLOUR_ROWS[0], COLOUR_ROWS[1], COLOUR_ROWS[2], COLOUR_ROWS[3], TAGS_ROW, 25, TOGETHER_ROW];
+pub const MULTI_ROWS: [usize; 28] = [COOP_ROW, PLAYERS_ROW, 26, PAD_ROWS[0], PAD_ROWS[1], PAD_ROWS[2], PAD_ROWS[3], HOST_ROW, REMOVE_ROW, UPNP_ROW, GAME_ROWS[0], GAME_ROWS[1], GAME_ROWS[2], GAME_ROWS[3], ADDRESS_ROW, JOIN_ROW, PASSWORD_ROW, PORT_ROW, DOORS_ROW, COLOUR_ROWS[0], COLOUR_ROWS[1], COLOUR_ROWS[2], COLOUR_ROWS[3], TAGS_ROW, 25, TOGETHER_ROW, RANGE_ROW, KEEP_PLAYING_ROW];
 /// A page's tabs: each tab's name and its rows, in the order shown.
 pub type Tabs = [(&'static str, &'static [usize])];
 /// The Display page's tabs: the window and speed; the preset and the picture; shadows and how far
@@ -62,7 +62,7 @@ pub static DISPLAY_TABS: [(&str, &[usize]); 3] = [
 pub static MULTI_TABS: [(&str, &[usize]); 3] = [
     ("This computer", &[COOP_ROW, PLAYERS_ROW, 26, PAD_ROWS[0], PAD_ROWS[1], PAD_ROWS[2], PAD_ROWS[3]]),
     ("Online", &[HOST_ROW, REMOVE_ROW, UPNP_ROW, GAME_ROWS[0], GAME_ROWS[1], GAME_ROWS[2], GAME_ROWS[3], ADDRESS_ROW, JOIN_ROW, PASSWORD_ROW, PORT_ROW, DOORS_ROW]),
-    ("Players", &[COLOUR_ROWS[0], COLOUR_ROWS[1], COLOUR_ROWS[2], COLOUR_ROWS[3], TAGS_ROW, 25, TOGETHER_ROW]),
+    ("Players", &[COLOUR_ROWS[0], COLOUR_ROWS[1], COLOUR_ROWS[2], COLOUR_ROWS[3], TAGS_ROW, 25, TOGETHER_ROW, RANGE_ROW, KEEP_PLAYING_ROW]),
 ];
 /// The most tabs a page has (the tab bar's chips).
 pub const MAX_TABS: usize = 3;
@@ -153,6 +153,14 @@ pub const PORT_ROW: usize = 34;
 pub const TOGETHER_ROW: usize = 35;
 /// Online: a door takes both players, or only the one who goes through it.
 pub const DOORS_ROW: usize = 36;
+/// Co-op: how far another player may get from player 1 before Stay together brings it back
+/// (this build's option; the user's request).
+pub const RANGE_ROW: usize = 61;
+/// The distances on offer (60 by default, the distance Stay together always used).
+pub const RANGES: [u16; 7] = [20, 30, 45, 60, 90, 120, 180];
+/// Co-op on one PC: a player's item screen (and its journal and map) pauses the game, or the
+/// others play on (this build's option; the user's request).
+pub const KEEP_PLAYING_ROW: usize = 62;
 /// Split screen layouts.
 pub const SPLITS: [&str; 2] = ["Top and bottom", "Side by side"];
 
@@ -364,6 +372,11 @@ pub struct DisplaySettings {
     pub coop_together: bool,
     /// Online: a door takes only the player who goes through it (off by default: both).
     pub coop_doors_alone: bool,
+    /// Co-op: Stay together's distance (`RANGES`; 60 by default).
+    pub coop_range: u16,
+    /// Co-op on one PC, split screen: a player's own pages (item screen, journal, map) leave
+    /// the game running for the others (off by default: they pause it, as one player's do).
+    pub coop_keep_playing: bool,
     /// Local co-op: how many players (2 to 4).
     pub coop_players: usize,
     /// Each player's controller: 0 Auto, k controller k in the order they were connected.
@@ -382,7 +395,7 @@ pub struct DisplaySettings {
 
 impl Default for DisplaySettings {
     fn default() -> Self {
-        Self { mode: 0, size: (1000, 600), aspect: 0, scale: 4, smooth: true, aa: 2, sharp_textures: true, bloom: 0, colour: 1, ao: true, original_foliage: false, char_shadows: 1, world_shadows: false, shadow_quality: 2, shadow_distance: 2, fps: 2, movies: true, buttons: 0, dpad_hud: true, menu_edges: true, original_neighbour: false, graphics_api: 0, light_shafts: false, water_reflections: false, coop_revive: true, coop_split: 0, coop_partner: true, upnp: false, net_port: crate::net::PORT, coop_together: true, coop_doors_alone: false, coop_players: 2, coop_pads: [0; 4], coop_tags: true, steady_turn: true, coop_colours: [0, 1, 2, 3], sound: SoundLevels::default() }
+        Self { mode: 0, size: (1000, 600), aspect: 0, scale: 4, smooth: true, aa: 2, sharp_textures: true, bloom: 0, colour: 1, ao: true, original_foliage: false, char_shadows: 1, world_shadows: false, shadow_quality: 2, shadow_distance: 2, fps: 2, movies: true, buttons: 0, dpad_hud: true, menu_edges: true, original_neighbour: false, graphics_api: 0, light_shafts: false, water_reflections: false, coop_revive: true, coop_split: 0, coop_partner: true, upnp: false, net_port: crate::net::PORT, coop_together: true, coop_doors_alone: false, coop_range: 60, coop_keep_playing: false, coop_players: 2, coop_pads: [0; 4], coop_tags: true, steady_turn: true, coop_colours: [0, 1, 2, 3], sound: SoundLevels::default() }
     }
 }
 
@@ -435,6 +448,8 @@ impl DisplaySettings {
                 "upnp" => s.upnp = v == "true",
                 "coop together" => s.coop_together = v == "true",
                 "coop doors alone" => s.coop_doors_alone = v == "true",
+                "coop together distance" => s.coop_range = v.parse::<u16>().ok().filter(|d| RANGES.contains(d)).unwrap_or(s.coop_range),
+                "coop item screens" => s.coop_keep_playing = v == "keep playing",
                 "coop tags" => s.coop_tags = v != "false",
                 "attack turn" => s.steady_turn = v != "original",
                 "coop colours" => {
@@ -464,7 +479,7 @@ impl DisplaySettings {
 
     pub fn text(&self) -> String {
         format!(
-            "mode = {}\nsize = {}x{}\naspect = {}\nscale = {}\nfilter = {}\nantialiasing = {}\nsharp textures = {}\nbloom = {}\ncolour = {}\nambient occlusion = {}\noriginal foliage = {}\ncharacter shadows = {}\nworld shadows = {}\nshadow level = {}\nshadow distance = {}\nframe rate = {}\nmovies = {}\nbutton pictures = {}\ndpad hud = {}\nmenu edges = {}\noriginal neighbour = {}\ngraphics api = {}\nlight shafts = {}\nwater reflections = {}\ncoop revive = {}\ncoop split = {}\ncoop partner = {}\nupnp = {}\nnet port = {}\ncoop together = {}\ncoop doors alone = {}\ncoop players = {}\ncoop pads = {}\ncoop tags = {}\nattack turn = {}\ncoop colours = {}\n",
+            "mode = {}\nsize = {}x{}\naspect = {}\nscale = {}\nfilter = {}\nantialiasing = {}\nsharp textures = {}\nbloom = {}\ncolour = {}\nambient occlusion = {}\noriginal foliage = {}\ncharacter shadows = {}\nworld shadows = {}\nshadow level = {}\nshadow distance = {}\nframe rate = {}\nmovies = {}\nbutton pictures = {}\ndpad hud = {}\nmenu edges = {}\noriginal neighbour = {}\ngraphics api = {}\nlight shafts = {}\nwater reflections = {}\ncoop revive = {}\ncoop split = {}\ncoop partner = {}\nupnp = {}\nnet port = {}\ncoop together = {}\ncoop together distance = {}\ncoop doors alone = {}\ncoop item screens = {}\ncoop players = {}\ncoop pads = {}\ncoop tags = {}\nattack turn = {}\ncoop colours = {}\n",
             self.mode,
             self.size.0,
             self.size.1,
@@ -496,7 +511,9 @@ impl DisplaySettings {
             self.upnp,
             self.net_port,
             self.coop_together,
+            self.coop_range,
             self.coop_doors_alone,
+            if self.coop_keep_playing { "keep playing" } else { "pause" },
             self.coop_players,
             self.coop_pads.map(|n| n.to_string()).join(","),
             self.coop_tags,
@@ -626,7 +643,7 @@ impl DisplaySettings {
             ("Password".into(), String::new()),
             ("Open the port (UPnP)".into(), if self.upnp { "On".into() } else { "Off".into() }),
             ("Port".into(), if self.net_port == crate::net::PORT { format!("{} (default)", self.net_port) } else { self.net_port.to_string() }),
-            ("Stay together".into(), if self.coop_together { "On".into() } else { "Off".into() }),
+            ("Stay together".into(), if self.coop_together { "On (recommended)".into() } else { "Off".into() }),
             ("Doors take".into(), if self.coop_doors_alone { "Only you".into() } else { "Both".into() }),
             // The Local co-op row's value comes from the game (show_window).
             ("Local co-op".into(), String::new()),
@@ -655,6 +672,9 @@ impl DisplaySettings {
             (SoundLevels::NAMES[5].1.into(), SoundLevels::shown(self.sound.get(5))),
             (SoundLevels::NAMES[6].1.into(), SoundLevels::shown(self.sound.get(6))),
             (SoundLevels::NAMES[7].1.into(), SoundLevels::shown(self.sound.get(7))),
+            // The Multiplayer page's later rows.
+            ("Teleport distance".into(), if self.coop_range == 60 { "60 (default)".into() } else { self.coop_range.to_string() }),
+            ("Item screens".into(), if self.coop_keep_playing { "Keep playing".into() } else { "Pause the game".into() }),
         ]
     }
 
@@ -712,6 +732,12 @@ impl DisplaySettings {
             PORT_ROW => self.net_port = (self.net_port as i32 + delta).clamp(1024, 65535) as u16,
             TOGETHER_ROW => self.coop_together = !self.coop_together,
             DOORS_ROW => self.coop_doors_alone = !self.coop_doors_alone,
+            // Left nearer, Right further (no wrap); a distance not on the list starts at 60.
+            RANGE_ROW => {
+                let at = RANGES.iter().position(|&d| d == self.coop_range).unwrap_or(3);
+                self.coop_range = RANGES[(at as i32 + delta).clamp(0, RANGES.len() as i32 - 1) as usize];
+            }
+            KEEP_PLAYING_ROW => self.coop_keep_playing = !self.coop_keep_playing,
             TAGS_ROW => self.coop_tags = !self.coop_tags,
             ATTACK_TURN_ROW => self.steady_turn = !self.steady_turn,
             r if COLOUR_ROWS.contains(&r) => {
@@ -1153,7 +1179,7 @@ const HELP: [&str; ROWS + 1] = [
     "Optional. The host types one before hosting; a friend must type the same before joining. Letters and digits; Backspace deletes.",
     "On: while you host, your router is asked to let a friend on the internet in (UPnP). It closes when you stop hosting. Some routers have UPnP off.",
     "The UDP port to host and join on (47817 by default; both computers should match). Type it, or step it with Left and Right.",
-    "On: other players are brought back beside player 1 when more than 60 units away. Off: everyone roams the area; doors and loads still take everyone.",
+    "Recommended on: other players are brought back beside player 1 when they get further away than the Teleport distance, so no one is lost or left behind. Off: everyone roams the area; doors and loads still take everyone.",
     "Both: a door anyone takes moves everyone. Only you: a joiner can go through a door alone into a world of its own, and comes back when they walk into the host's world.",
     "Starts (or stops) play on this computer: players 2 to 4 join beside player 1, each with a part of the screen. Not while online.",
     "Players on this computer: 2, 3 or 4. Three or four share the screen in quarters (with three, player 1 has the top half).",
@@ -1179,6 +1205,8 @@ const HELP: [&str; ROWS + 1] = [
     "The short tunes for finding items and finishing quests.",
     "The clicks and beeps of the menus.",
     "The sound of the movie cutscenes.",
+    "How far another player can get from player 1 before Stay together brings it back beside player 1. Larger lets the players spread out further; 60 is the default.",
+    "Split screen on one computer: what happens while a player has their item screen, quest journal or map open. Pause the game stops everyone; Keep playing lets the other players play on (the player with the screen open stands still).",
     "Back to Options.",
 ];
 
@@ -1671,7 +1699,7 @@ mod tests {
         assert_eq!(viewport(1920.0, 1080.0, None), (0.0, 0.0, 1920.0, 1080.0));
         // The two pages share the rows between them.
         assert_eq!(page_rows(1), [17, 18, 19, 20, 44]);
-        assert_eq!(page_rows(2), [37, 38, 26, 39, 40, 41, 42, 28, 31, 33, 49, 50, 51, 52, 29, 30, 32, 34, 36, 45, 46, 47, 48, 43, 25, 35]);
+        assert_eq!(page_rows(2), [37, 38, 26, 39, 40, 41, 42, 28, 31, 33, 49, 50, 51, 52, 29, 30, 32, 34, 36, 45, 46, 47, 48, 43, 25, 35, 61, 62]);
         // Every Multiplayer row is in one tab; two players show two controller rows.
         let mut all: Vec<usize> = MULTI_TABS.iter().flat_map(|t| t.1.iter().copied()).collect();
         all.sort();
@@ -1695,6 +1723,32 @@ mod tests {
         assert_eq!(viewport(1920.0, 1080.0, Some(4.0 / 3.0)), (240.0, 0.0, 1440.0, 1080.0));
         // 21:9 in a 16:9 window: letterbox 823 high.
         assert_eq!(viewport(1920.0, 1080.0, Some(21.0 / 9.0)), (0.0, 128.0, 1920.0, 823.0));
+    }
+
+    #[test]
+    fn teleport_distance_and_item_screens() {
+        // Stay together is shown as recommended; the distance starts at 60 and steps through
+        // the list without wrapping; Item screens pause by default.
+        let mut s = DisplaySettings::default();
+        assert_eq!((s.coop_range, s.coop_keep_playing), (60, false));
+        assert_eq!(s.rows()[TOGETHER_ROW].1, "On (recommended)");
+        assert_eq!((s.rows()[RANGE_ROW].1.as_str(), s.rows()[KEEP_PLAYING_ROW].1.as_str()), ("60 (default)", "Pause the game"));
+        s.change(RANGE_ROW, 1, &[]);
+        assert_eq!(s.coop_range, 90);
+        for _ in 0..9 {
+            s.change(RANGE_ROW, 1, &[]);
+        }
+        assert_eq!(s.coop_range, 180);
+        for _ in 0..9 {
+            s.change(RANGE_ROW, -1, &[]);
+        }
+        assert_eq!(s.coop_range, 20);
+        s.change(KEEP_PLAYING_ROW, 1, &[]);
+        assert_eq!(s.rows()[KEEP_PLAYING_ROW].1, "Keep playing");
+        // Saved and read back; a distance not on the list keeps the default.
+        let t = DisplaySettings::parse(&s.text());
+        assert_eq!((t.coop_range, t.coop_keep_playing), (20, true));
+        assert_eq!(DisplaySettings::parse("coop together distance = 77\n").coop_range, 60);
     }
 
     #[test]

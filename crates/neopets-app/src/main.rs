@@ -1573,7 +1573,15 @@ fn step_sim(
         // button-only word). Edges seen on a frame that runs no tick are kept for the next
         // tick, so no press is lost when the frame rate is above the 60 Hz tick rate.
         if let Some(m) = menu.as_deref_mut() {
-            let stick = if mute.0 { 0 } else { menu_view::stick_bits(&menu_pads) };
+            // A page open while the game plays on (coop.rs `live_page`): player 1's controllers
+            // alone (the others' sticks walk their heroes).
+            let stick = if mute.0 {
+                0
+            } else if coop::live_page(&play.play, &m.flow) {
+                menu_view::stick_bits(gamepads.iter().filter(|(e, _)| exclude.p1(*e)).map(|(_, g)| g))
+            } else {
+                menu_view::stick_bits(menu_pads.iter())
+            };
             edge |= stick & !m.stick;
             held |= stick;
             m.stick = stick;
@@ -1652,6 +1660,7 @@ fn step_sim(
             if pending.is_some() || quit {
                 break;
             }
+            let mut p1_page = false;
             if let (Some(m), Some(a)) = (menu.as_deref_mut(), art.as_deref()) {
                 // SPEC-0035 section 6: the map and journal shortcuts take the D-pad's Left and
                 // Right edges while no quick panel is open or opening and no box is up.
@@ -1676,6 +1685,19 @@ fn step_sim(
                 let grid = m.flow.grid_ids;
                 m.flow.view = play.play.as_menu_player(|p| p.item_view(&grid));
                 m.flow.map_view = play.play.map_view();
+                // Item screens set to Keep playing (coop.rs `live_page`): the open page is its
+                // player's alone. Another player's is worked by that player's controller (its
+                // seat's menu words), and player 1's presses stay with player 1's hero; player
+                // 1's own is worked as always. A game over closes it, so the game-over page
+                // comes up.
+                if coop::live_page(&play.play, &m.flow) {
+                    if ctx.game_over {
+                        m.flow.set(&a.f, menus::PLAY);
+                    } else if let Some(s) = play.play.menu_player.checked_sub(1).and_then(|i| coop.seats.get_mut(i)) {
+                        m.flow.held = s.menu_held;
+                        (edge, buttons) = std::mem::take(&mut s.menu);
+                    }
+                }
                 // NEOPETS_TRACE_MENUKEYS (diagnostic): each tick's menu press words with the page,
                 // the focused row and the quit box.
                 if (edge | buttons) != 0 && std::env::var_os("NEOPETS_TRACE_MENUKEYS").is_some() {
@@ -1761,8 +1783,12 @@ fn step_sim(
                         }
                     }
                 }
-                // The box host sets the play-active word too, so the world runs under it.
-                let frozen = !matches!(m.flow.current, menus::PLAY | menus::GAME_OVER | menus::BOX_HOST);
+                // The box host sets the play-active word too, so the world runs under it (and a
+                // player's own page with Item screens set to Keep playing: coop.rs `live_page`).
+                let live = coop::live_page(&play.play, &m.flow);
+                let frozen = !matches!(m.flow.current, menus::PLAY | menus::GAME_OVER | menus::BOX_HOST) && !live;
+                // Player 1's own page open while the others play on: player 1's hero stands.
+                p1_page = live && play.play.menu_player == 0;
                 // SPEC-0023 section 4.1: opening the pause page clears the HUD timers and the
                 // monster bar timer, so the HUD stays hidden on return until a re-arm.
                 // SPEC-0023 section 8: opening the quest journal clears the notification.
@@ -1808,6 +1834,15 @@ fn step_sim(
                     continue;
                 }
             }
+            // Player 1's own page open while the others play on (coop.rs `live_page`): its hero
+            // stands and its camera stays.
+            if p1_page {
+                input = neopets_sim::hero::HeroInput::default();
+                right = Vec2::ZERO;
+                let p = &mut play.play;
+                (p.jump_latch, p.square_latch, p.attack_latch, p.r3_latch, p.l3_latch) = (false, false, false, false, false);
+                p.panel_latch = Default::default();
+            }
             input.jump = std::mem::take(&mut play.play.jump_latch);
             input.square = std::mem::take(&mut play.play.square_latch);
             input.attack = std::mem::take(&mut play.play.attack_latch);
@@ -1829,7 +1864,9 @@ fn step_sim(
                 r3_pressed: std::mem::take(&mut play.play.r3_latch),
             };
             // The autopilot (F7; this build's test tool) plays in the player's place.
-            play.play.autopilot_input(&mut input);
+            if !p1_page {
+                play.play.autopilot_input(&mut input);
+            }
             // NEOPETS_DEV_SCRIPT=1 (diagnostic): the trace's NEOPETS_TRACE_STICK, _FACE, _CROSS and _SQUARE
             // scripts drive the window's hero by play tick, so a traced moment can be pictured.
             if std::env::var_os("NEOPETS_DEV_SCRIPT").is_some() {
@@ -2404,6 +2441,15 @@ fn step_sim(
                     if !play.play.coop_remote {
                         play.play.coop_autopilot(&mut inputs);
                     }
+                    // Item screens set to Keep playing: the player with its page open stands
+                    // (coop.rs `live_page`; its controller works the page).
+                    let page_seat = menu.as_deref().filter(|m| coop::live_page(&play.play, &m.flow)).and_then(|_| play.play.menu_player.checked_sub(1));
+                    if let Some(i) = page_seat.filter(|&i| i < inputs.len()) {
+                        inputs[i] = Default::default();
+                        if let Some(s) = coop.seats.get_mut(i) {
+                            s.panel = Default::default();
+                        }
+                    }
                     for (i, o) in play.play.others.iter_mut().enumerate() {
                         let pl = coop.seats.get_mut(i).map(|s| std::mem::take(&mut s.panel)).unwrap_or_default();
                         let q = &mut o.dpad;
@@ -2910,12 +2956,19 @@ fn load_state(disc: &mut Disc, index: &ArchiveIndex, old: &play::Play, id: &str)
 #[derive(Resource)]
 struct AutoplayStart(bool);
 
-/// F7 turns the autopilot (this build's test tool) on or off.
+/// F7 turns the autopilot (this build's test tool) on or off; in local co-op it steps through
+/// every player, players 2 to 4 only (you play player 1) and off.
 fn toggle_autopilot(keys: Res<ButtonInput<KeyCode>>, play: Option<ResMut<PlayState>>, mut start: ResMut<AutoplayStart>) {
     let Some(mut play) = play else { return };
+    // NEOPETS_AUTO_HELPERS (diagnostic): --autoplay starts with players 2 to 4 only.
+    let helpers = start.0 && std::env::var_os("NEOPETS_AUTO_HELPERS").is_some();
     if keys.just_pressed(KeyCode::F7) || std::mem::take(&mut start.0) {
         play.play.toggle_autopilot();
-        info!("Autopilot {}", if play.play.autopilot.is_some() { "on" } else { "off" });
+        if helpers && play.play.autopilot.is_some() {
+            play.play.autopilot = None;
+            play.play.autoplay_helpers = true;
+        }
+        info!("Autopilot {}", play.play.autoplay_mode());
     }
 }
 
@@ -7413,6 +7466,10 @@ fn play_trace(
                 if std::env::var_os("NEOPETS_COOP_APART").is_some() {
                     play.coop_together = false;
                 }
+                // NEOPETS_COOP_RANGE: the Teleport distance (diagnostic).
+                if let Some(r) = std::env::var("NEOPETS_COOP_RANGE").ok().and_then(|v| v.trim().parse::<f32>().ok()) {
+                    play.coop_range = r;
+                }
                 // NEOPETS_COOP_NOREVIVE: the Multiplayer page's "Game over" (diagnostic).
                 play.coop_revive = std::env::var_os("NEOPETS_COOP_NOREVIVE").is_none();
                 // NEOPETS_COOP_TOR: player 2 is a second Tor (the Multiplayer page's choice).
@@ -7455,6 +7512,31 @@ fn play_trace(
             let wait = std::env::var("NEOPETS_COOP_WALKFROM").ok().and_then(|v| v.parse::<u64>().ok()).is_some_and(|n| play.ticks < n);
             let p2 = if wait || std::env::var_os("NEOPETS_COOP_STILL").is_some() {
                 neopets_sim::hero::HeroInput::default()
+            } else if std::env::var_os("NEOPETS_COOP_HERD").is_some() && !play.others.is_empty() {
+                // NEOPETS_COOP_HERD: player 2 herds as `--trace-to herd` does player 1 (keeps
+                // behind the nearest loose Whinny); with NEOPETS_TRACE_STAND player 1 stands. Each
+                // Whinny's mode and the penned count every 60 ticks.
+                play.swap_player(0);
+                let goal = play.herd_goal();
+                let p = play.player.loco.position();
+                let (f, l) = play.player.camera.rows();
+                play.swap_player(0);
+                if play.ticks % 60 == 0 {
+                    let q = play.others[0].loco.position();
+                    let a = play.player.loco.position();
+                    let w: Vec<String> = play.characters.iter().filter_map(|c| c.whinny.as_ref().map(|w| format!("{:?} p2 {:.0} p1 {:.0}", w.mode, (c.position[0] - q[0]).hypot(c.position[2] - q[2]), (c.position[0] - a[0]).hypot(c.position[2] - a[2])))).collect();
+                    println!("COOP {} herd: penned {} | {}", play.ticks, play.characters.iter().filter(|c| c.whinny.as_ref().is_some_and(|w| w.penned())).count(), w.join(" | "));
+                }
+                match goal.filter(|g| (g[0] - p[0]).hypot(g[1] - p[2]) > 2.0) {
+                    Some([tx, tz]) => {
+                        let (dx, dz) = (tx - p[0], tz - p[2]);
+                        let len = dx.hypot(dz).max(1e-6);
+                        let forward = 0.7 * (dx * f[0] + dz * f[2]) / len / f[0].hypot(f[2]).max(1e-6);
+                        let side = 0.7 * (dx * l[0] + dz * l[2]) / len;
+                        neopets_sim::hero::HeroInput { forward, side, ..Default::default() }
+                    }
+                    None => neopets_sim::hero::HeroInput::default(),
+                }
             } else if let Some(t) = std::env::var("NEOPETS_COOP_POWER").ok().and_then(|v| v.trim().parse::<u64>().ok()) {
                 // NEOPETS_COOP_POWER=t: player 2 presses attack on tick t and holds it 80 ticks
                 // (a power attack with a Mote in word 2).

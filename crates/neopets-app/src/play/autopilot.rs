@@ -11,8 +11,10 @@
 //! Nothing here reads anything a player could not see on screen except to choose a target and
 //! a route.
 //!
-//! In local co-op (split screen) it plays every other player too while it plays player 1 (F7
-//! turns it on and off for all; the user's request). Each other player has its own memory and
+//! In local co-op (split screen) it plays every other player too while it plays player 1 (the
+//! user's request). F7 steps through every player, then players 2 to 4 only (player 1 is the
+//! player's own, the companions keeping beside it), then off; in single player it is on and
+//! off. Each other player has its own memory and
 //! plays as a companion: it fights the enemies and takes the items near it and otherwise keeps
 //! beside player 1 (exploring on its own it would wander off, and the co-op rule that keeps the
 //! players together would keep bringing it back).
@@ -94,19 +96,40 @@ pub struct Autopilot {
 }
 
 impl Play {
-    /// Turn the autopilot on or off.
+    /// F7: the autopilot on or off. In local co-op on one PC it steps: every player, then
+    /// players 2 to 4 only (you play player 1), then off.
     pub fn toggle_autopilot(&mut self) {
-        self.autopilot = match self.autopilot.take() {
-            Some(_) => None,
-            None => Some(Autopilot { doing: "starting".into(), ..Default::default() }),
+        let coop = self.coop_local();
+        // (Players 2 to 4 only is left behind once local co-op has stopped: F7 starts again.)
+        (self.autopilot, self.autoplay_helpers) = match (self.autopilot.take(), self.autoplay_helpers && coop) {
+            (Some(_), _) if coop => (None, true),
+            (Some(_), _) | (None, true) => (None, false),
+            (None, false) => (Some(Autopilot { doing: "starting".into(), ..Default::default() }), false),
         };
+    }
+
+    /// Local co-op on one PC: other players here, none of them online.
+    fn coop_local(&self) -> bool {
+        !self.others.is_empty() && !self.coop_remote && !self.net_follow
+    }
+
+    /// Which players the autopilot plays now, for the log: "off", "on", "every player" or
+    /// "players 2 to 4".
+    pub fn autoplay_mode(&self) -> &'static str {
+        match (self.autopilot.is_some(), self.autoplay_helpers) {
+            (true, _) if self.coop_local() => "every player",
+            (true, _) => "on",
+            (false, true) => "players 2 to 4 (you play player 1)",
+            (false, false) => "off",
+        }
     }
 
     /// Local co-op: the autopilot's input for each other player while it plays player 1, each
     /// with that player swapped in (its hero, HUD, panels and captions) and its own memory; its
-    /// panel presses go to that player's D-pad. Off with player 1's (F7 toggles all).
+    /// panel presses go to that player's D-pad. On with player 1's, or alone (F7's players 2
+    /// to 4 only).
     pub fn coop_autopilot(&mut self, inputs: &mut [(HeroInput, CameraPad)]) {
-        let on = self.autopilot.is_some();
+        let on = self.autopilot.is_some() || self.autoplay_helpers;
         for i in 0..self.others.len().min(inputs.len()) {
             if !on {
                 self.others[i].autopilot = None;
@@ -131,8 +154,17 @@ impl Play {
 
     /// The autopilot's line for the screen, when it is on.
     pub fn autopilot_line(&self) -> Option<String> {
-        let a = self.autopilot.as_ref()?;
-        Some(format!("AUTOPLAY (F7 stops): {}  |  {} fights, {} items, {} talks, {} worlds", a.doing, a.fights, a.items, a.talks, a.worlds.len()))
+        let coop = self.coop_local();
+        if let Some(a) = self.autopilot.as_ref() {
+            let who = if coop { "every player (F7: you play player 1)" } else { "(F7 stops)" };
+            return Some(format!("AUTOPLAY {who}: {}  |  {} fights, {} items, {} talks, {} worlds", a.doing, a.fights, a.items, a.talks, a.worlds.len()));
+        }
+        if !(self.autoplay_helpers && coop) {
+            return None;
+        }
+        let doing: Vec<String> = self.others.iter().enumerate().map(|(i, o)| format!("P{} {}", i + 2, o.autopilot.as_ref().map_or("starting", |a| a.doing.as_str()))).collect();
+        let who = if self.others.len() == 1 { "player 2".to_string() } else { format!("players 2-{}", self.others.len() + 1) };
+        Some(format!("AUTOPLAY {who} (you play player 1; F7 stops): {}", doing.join("  |  ")))
     }
 
     /// One tick of the autopilot: fills the stick and buttons of `input` (and the quick panel's
