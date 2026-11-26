@@ -35,7 +35,7 @@ const MODES: [&str; 3] = ["Windowed", "Borderless", "Fullscreen"];
 /// Window sizes offered when the monitor lists no video modes.
 const FALLBACK_SIZES: [(u32, u32); 8] = [(3840, 2160), (2560, 1440), (1920, 1200), (1920, 1080), (1600, 900), (1280, 960), (1280, 720), (1024, 768)];
 /// The Display page's rows.
-pub const ROWS: usize = 63;
+pub const ROWS: usize = 64;
 /// The Sound page's rows (page 3): Master, Music, Ambience, Sound effects, Voices, Jingles,
 /// Menu sounds, Movies.
 pub const SOUND_ROWS: [usize; 8] = [53, 54, 55, 56, 57, 58, 59, 60];
@@ -43,9 +43,11 @@ pub const SOUND_ROWS: [usize; 8] = [53, 54, 55, 56, 57, 58, 59, 60];
 pub const SOUND_PAGE: u8 = 3;
 /// The rows on the Gameplay page, which shares the Display page's window and settings file; the
 /// other rows are the Display page's.
-pub const GAMEPLAY_ROWS: [usize; 5] = [17, 18, 19, 20, ATTACK_TURN_ROW];
+pub const GAMEPLAY_ROWS: [usize; 6] = [17, 18, 19, 20, ATTACK_TURN_ROW, CAMERA_TURN_ROW];
 /// The Gameplay page's Attack turn row (this build's option).
 pub const ATTACK_TURN_ROW: usize = 44;
+/// The Gameplay page's Camera turning row (this build's option).
+pub const CAMERA_TURN_ROW: usize = 63;
 /// The rows on the Multiplayer page (docs/MULTIPLAYER.md; this build's feature), in the order
 /// shown: the tabs' rows in turn (This computer, Online, Players).
 pub const MULTI_ROWS: [usize; 28] = [COOP_ROW, PLAYERS_ROW, 26, PAD_ROWS[0], PAD_ROWS[1], PAD_ROWS[2], PAD_ROWS[3], HOST_ROW, REMOVE_ROW, UPNP_ROW, GAME_ROWS[0], GAME_ROWS[1], GAME_ROWS[2], GAME_ROWS[3], ADDRESS_ROW, JOIN_ROW, PASSWORD_ROW, PORT_ROW, DOORS_ROW, COLOUR_ROWS[0], COLOUR_ROWS[1], COLOUR_ROWS[2], COLOUR_ROWS[3], TAGS_ROW, 25, TOGETHER_ROW, RANGE_ROW, KEEP_PLAYING_ROW];
@@ -389,13 +391,18 @@ pub struct DisplaySettings {
     /// point (SPEC-0040 Behavior 20 item 7, attachment point 7, which on some enemies swings
     /// with their limbs). This build's option, Steady by default (user report 150).
     pub steady_turn: bool,
+    /// Waits for you: while the player turns the camera (and the camera's 2.5 s hold after),
+    /// it is not put back behind the hero by the blocked-sight and stuck timers; Original: it is
+    /// (SPEC-0027 Walls and the stuck timers). This build's option, on by default (the user's
+    /// request of 2026-11-26).
+    pub camera_waits: bool,
     /// The Sound page's volumes.
     pub sound: SoundLevels,
 }
 
 impl Default for DisplaySettings {
     fn default() -> Self {
-        Self { mode: 0, size: (1000, 600), aspect: 0, scale: 4, smooth: true, aa: 2, sharp_textures: true, bloom: 0, colour: 1, ao: true, original_foliage: false, char_shadows: 1, world_shadows: false, shadow_quality: 2, shadow_distance: 2, fps: 2, movies: true, buttons: 0, dpad_hud: true, menu_edges: true, original_neighbour: false, graphics_api: 0, light_shafts: false, water_reflections: false, coop_revive: true, coop_split: 0, coop_partner: true, upnp: false, net_port: crate::net::PORT, coop_together: true, coop_doors_alone: false, coop_range: 60, coop_keep_playing: false, coop_players: 2, coop_pads: [0; 4], coop_tags: true, steady_turn: true, coop_colours: [0, 1, 2, 3], sound: SoundLevels::default() }
+        Self { mode: 0, size: (1000, 600), aspect: 0, scale: 4, smooth: true, aa: 2, sharp_textures: true, bloom: 0, colour: 1, ao: true, original_foliage: false, char_shadows: 1, world_shadows: false, shadow_quality: 2, shadow_distance: 2, fps: 2, movies: true, buttons: 0, dpad_hud: true, menu_edges: true, original_neighbour: false, graphics_api: 0, light_shafts: false, water_reflections: false, coop_revive: true, coop_split: 0, coop_partner: true, upnp: false, net_port: crate::net::PORT, coop_together: true, coop_doors_alone: false, coop_range: 60, coop_keep_playing: false, coop_players: 2, coop_pads: [0; 4], coop_tags: true, steady_turn: true, camera_waits: true, coop_colours: [0, 1, 2, 3], sound: SoundLevels::default() }
     }
 }
 
@@ -452,6 +459,7 @@ impl DisplaySettings {
                 "coop item screens" => s.coop_keep_playing = v == "keep playing",
                 "coop tags" => s.coop_tags = v != "false",
                 "attack turn" => s.steady_turn = v != "original",
+                "camera turning" => s.camera_waits = v != "original",
                 "coop colours" => {
                     for (k, n) in v.split(',').take(4).enumerate() {
                         s.coop_colours[k] = n.trim().parse::<u8>().unwrap_or(0).min(crate::hero_colour::COLOURS.len() as u8 - 1);
@@ -479,7 +487,7 @@ impl DisplaySettings {
 
     pub fn text(&self) -> String {
         format!(
-            "mode = {}\nsize = {}x{}\naspect = {}\nscale = {}\nfilter = {}\nantialiasing = {}\nsharp textures = {}\nbloom = {}\ncolour = {}\nambient occlusion = {}\noriginal foliage = {}\ncharacter shadows = {}\nworld shadows = {}\nshadow level = {}\nshadow distance = {}\nframe rate = {}\nmovies = {}\nbutton pictures = {}\ndpad hud = {}\nmenu edges = {}\noriginal neighbour = {}\ngraphics api = {}\nlight shafts = {}\nwater reflections = {}\ncoop revive = {}\ncoop split = {}\ncoop partner = {}\nupnp = {}\nnet port = {}\ncoop together = {}\ncoop together distance = {}\ncoop doors alone = {}\ncoop item screens = {}\ncoop players = {}\ncoop pads = {}\ncoop tags = {}\nattack turn = {}\ncoop colours = {}\n",
+            "mode = {}\nsize = {}x{}\naspect = {}\nscale = {}\nfilter = {}\nantialiasing = {}\nsharp textures = {}\nbloom = {}\ncolour = {}\nambient occlusion = {}\noriginal foliage = {}\ncharacter shadows = {}\nworld shadows = {}\nshadow level = {}\nshadow distance = {}\nframe rate = {}\nmovies = {}\nbutton pictures = {}\ndpad hud = {}\nmenu edges = {}\noriginal neighbour = {}\ngraphics api = {}\nlight shafts = {}\nwater reflections = {}\ncoop revive = {}\ncoop split = {}\ncoop partner = {}\nupnp = {}\nnet port = {}\ncoop together = {}\ncoop together distance = {}\ncoop doors alone = {}\ncoop item screens = {}\ncoop players = {}\ncoop pads = {}\ncoop tags = {}\nattack turn = {}\ncamera turning = {}\ncoop colours = {}\n",
             self.mode,
             self.size.0,
             self.size.1,
@@ -518,6 +526,7 @@ impl DisplaySettings {
             self.coop_pads.map(|n| n.to_string()).join(","),
             self.coop_tags,
             if self.steady_turn { "steady" } else { "original" },
+            if self.camera_waits { "waits" } else { "original" },
             self.coop_colours.map(|n| n.to_string()).join(",")
         ) + &SoundLevels::NAMES.iter().enumerate().map(|(k, n)| format!("{} = {}\n", n.0, self.sound.get(k))).collect::<String>()
     }
@@ -679,6 +688,7 @@ impl DisplaySettings {
             // The Multiplayer page's later rows.
             ("Teleport distance".into(), if self.coop_range == 60 { "60 (default)".into() } else { self.coop_range.to_string() }),
             ("Item screens".into(), if self.coop_keep_playing { "Keep playing".into() } else { "Pause the game".into() }),
+            ("Camera turning".into(), if self.camera_waits { "Waits for you".into() } else { "Original".into() }),
         ]
     }
 
@@ -744,6 +754,7 @@ impl DisplaySettings {
             KEEP_PLAYING_ROW => self.coop_keep_playing = !self.coop_keep_playing,
             TAGS_ROW => self.coop_tags = !self.coop_tags,
             ATTACK_TURN_ROW => self.steady_turn = !self.steady_turn,
+            CAMERA_TURN_ROW => self.camera_waits = !self.camera_waits,
             r if COLOUR_ROWS.contains(&r) => {
                 let k = r - COLOUR_ROWS[0];
                 self.coop_colours[k] = step(self.coop_colours[k] as usize, crate::hero_colour::COLOURS.len()) as u8;
@@ -1211,6 +1222,7 @@ const HELP: [&str; ROWS + 1] = [
     "The sound of the movie cutscenes.",
     "How far another player can get from player 1 before Stay together brings it back beside player 1. Larger lets the players spread out further; 60 is the default.",
     "Split screen on one computer: what happens while a player has their item screen, quest journal or map open. Pause the game stops everyone; Keep playing lets the other players play on (the player with the screen open stands still).",
+    "Waits for you: while you turn the camera, and for a moment after, it stays where you put it. Original: when it loses sight of your hero or gets stuck it jumps back behind them even while you turn it, as the PS2 game does.",
     "Back to Options.",
 ];
 
@@ -1702,7 +1714,13 @@ mod tests {
     fn viewport_fits_the_aspect() {
         assert_eq!(viewport(1920.0, 1080.0, None), (0.0, 0.0, 1920.0, 1080.0));
         // The two pages share the rows between them.
-        assert_eq!(page_rows(1), [17, 18, 19, 20, 44]);
+        assert_eq!(page_rows(1), [17, 18, 19, 20, 44, 63]);
+        // The Camera turning row: Waits for you by default, kept in the settings file.
+        let mut c = DisplaySettings::default();
+        assert!(c.camera_waits && c.rows()[CAMERA_TURN_ROW].1 == "Waits for you");
+        c.change(CAMERA_TURN_ROW, 1, &[]);
+        assert!(!c.camera_waits && c.rows()[CAMERA_TURN_ROW].1 == "Original");
+        assert!(!DisplaySettings::parse(&c.text()).camera_waits, "the choice is saved");
         assert_eq!(page_rows(2), [37, 38, 26, 39, 40, 41, 42, 28, 31, 33, 49, 50, 51, 52, 29, 30, 32, 34, 36, 45, 46, 47, 48, 43, 25, 35, 61, 62]);
         // Every Multiplayer row is in one tab; two players show two controller rows.
         let mut all: Vec<usize> = MULTI_TABS.iter().flat_map(|t| t.1.iter().copied()).collect();

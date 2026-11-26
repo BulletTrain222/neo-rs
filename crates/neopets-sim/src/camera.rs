@@ -199,6 +199,12 @@ pub struct FollowCamera {
     /// count of front picks.
     pub last_recentre: (u8, u8),
     pub front_picks: u32,
+    /// This build's option (the host's Camera turning, Waits for you): while the right stick
+    /// has been pushed (either way, up and down too) within the last 150 ticks, the stuck timer
+    /// and the line-of-sight timer do not run the recentre pass, and the line-of-sight count
+    /// starts again after. Off (the default here) is SPEC-0027's rule.
+    pub steer_waits: bool,
+    steered: u32,
 }
 
 impl FollowCamera {
@@ -231,6 +237,8 @@ impl FollowCamera {
             heading: [0.0; 3],
             last_recentre: (0, 0),
             front_picks: 0,
+            steer_waits: false,
+            steered: 0,
         };
         cam.select_profile(hero);
         let d = cam.target_distance(0.0);
@@ -377,6 +385,7 @@ impl FollowCamera {
         if base != 0.0 {
             self.hold = 150;
         }
+        self.steered = if base != 0.0 || s != 0.0 { 150 } else { self.steered.saturating_sub(1) };
         let mut lean = 0.0;
         if self.hold >= 1 {
             self.hold -= 1;
@@ -464,12 +473,14 @@ impl FollowCamera {
         let (forward, first) = self.rows();
         let ctx = EyeCtx { focus: self.focus, forward, first, moving: hero.moving, hold: self.hold > 0, heading: self.heading, clear: &clear };
         eye_pass(&mut self.eye_state, &mut self.eye, &mut self.velocity, &prims, &ctx);
-        if self.eye_state.finish(&mut self.eye, self.prev_eye) {
+        // (This build's Camera turning option: no timer recentre while the player turns the camera.)
+        let steering = self.steer_waits && self.steered > 0;
+        if self.eye_state.finish(&mut self.eye, self.prev_eye) && !steering {
             self.recentre(hero, &ground, &push, &line);
             self.last_recentre.0 = 1;
         }
         // Line-of-sight timer: the 61st consecutive blocked tick runs the recentre pass.
-        if clear(self.eye, self.focus) {
+        if steering || clear(self.eye, self.focus) {
             self.blocked = 0;
         } else {
             self.blocked += 1;
@@ -841,6 +852,31 @@ mod tests {
         assert!(c.eye[2] > 0.0, "still in front after 60 blocked ticks");
         c.update(&hero, CameraPad::default(), none, none, |_| {}, |_| Vec::new(), |a, _| a[2] < 0.0, |_, _| true);
         assert!(c.eye[2] < 0.0, "behind the hero after the 61st: {:?}", c.eye);
+    }
+
+    #[test]
+    fn turning_the_camera_holds_the_timer_recentre_with_the_option() {
+        // This build's Camera turning option: a sight line blocked for good does not put the eye
+        // back while the stick is pushed (sideways or up), and does 61 ticks after the 150-tick
+        // wait; without the option it does on the 61st tick (SPEC-0027).
+        let hero = still(2.0);
+        let push = |x: u8, y: u8| CameraPad { right_x: x, right_y: y, ..CameraPad::default() };
+        for (waits, pad) in [(true, push(255, 128)), (true, push(128, 0)), (false, push(255, 128))] {
+            let mut c = camera_at([0.0, 2.0, 9.0], &hero);
+            c.steer_waits = waits;
+            for _ in 0..100 {
+                c.update(&hero, pad, none, none, |_| {}, |_| Vec::new(), |_, _| false, |_, _| true);
+            }
+            assert_eq!(c.last_recentre.0 == 2, !waits, "waits {waits} pad {pad:?}");
+            if waits {
+                for _ in 0..150 + 59 {
+                    c.update(&hero, CameraPad::default(), none, none, |_| {}, |_| Vec::new(), |_, _| false, |_, _| true);
+                }
+                assert_eq!(c.last_recentre.0, 0, "not yet");
+                c.update(&hero, CameraPad::default(), none, none, |_| {}, |_| Vec::new(), |_, _| false, |_, _| true);
+                assert_eq!(c.last_recentre.0, 2, "61 ticks after the wait");
+            }
+        }
     }
 
     #[test]

@@ -1584,6 +1584,9 @@ pub struct Play {
     pub net_seat: usize,
     /// The Gameplay page's Attack turn (Steady: toward the enemy's body, not its target point).
     pub steady_turn: bool,
+    /// The Gameplay page's Camera turning (this build's option): Waits for you keeps the
+    /// blocked-sight and stuck timers from putting the camera back while the player turns it.
+    pub camera_waits: bool,
     /// The Sound page's volumes (display.rs `SoundLevels`; this build's feature). They take the
     /// place of the options block's gains for every sound.
     pub sound_levels: crate::display::SoundLevels,
@@ -2665,6 +2668,7 @@ impl Play {
             net_apart_ok: false,
             net_seat: 0,
             steady_turn: true,
+            camera_waits: true,
             sound_levels: Default::default(),
             player_colours: [0; 4],
             p1_colour: 0,
@@ -20221,6 +20225,7 @@ impl Play {
         } else {
         let trunks = self.near_trunks(self.player.camera.eye);
         let fol = followed(&self.player.loco, w);
+        self.player.camera.steer_waits = self.camera_waits;
         // The camera's ground world (SPEC-0027 Ground clearance step 2, Two worlds at an
         // exterior and interior door): the current world when it has ground under the eye
         // (probed from 2.5 above), else the other resident world when it has, else the current
@@ -21581,6 +21586,15 @@ impl Play {
             }
             let action = c.anim.action();
             let changed = c.sound_action != Some(action);
+            // NEOPETS_TRACE_CREATURE_SOUNDS=2: every action change of a creature with sound blocks,
+            // with its enemy state (diagnostic, for a cue that restarts fast: user report 171).
+            if changed && !c.sound_blocks.is_empty() && std::env::var("NEOPETS_TRACE_CREATURE_SOUNDS").is_ok_and(|v| v == "2") {
+                let e = c.enemy.as_ref().map(|e| (e.state, e.outer, e.inner, e.seq));
+                let hero = self.player.loco.position();
+                let (eye, at) = ([c.position[0], c.position[1] + 0.75, c.position[2]], [hero[0], hero[1] + 0.5 * HERO_HEIGHT, hero[2]]);
+                let blockers = self.world.ground.as_ref().and_then(|g| g.segment_blockers(eye, at, true)).map(|v| v.iter().map(|f| { let pd = |q: [f32; 3]| f.face[0] * q[0] + f.face[1] * q[1] + f.face[2] * q[2] + f.face[3]; format!("kind {} start {:.1?} face {:.4?} length {:.1} height {:.1} entry {:#x} plane distance: creature {:.3} hero {:.3}", f.kind, f.start, f.face, f.length, f.height, f.entry, pd(c.position), pd(hero)) }).collect::<Vec<_>>());
+                println!("CREATURE ACTION tick {}: {} (id {}) {:?} -> {action} progress {:.2} enemy {:?} at {:.2?} hero {:.2?} sight blockers {:?}", self.ticks, c.name, c.id, c.sound_action, c.anim.clip_state().progress, e, c.position, hero, blockers);
+            }
             c.sound_action = Some(action);
             let Some(w) = c.anim.sound_word(action) else { continue };
             let (Some(block), Some((cue, keep))) = (crate::character::sound_block(w), crate::character::sound_cue(w)) else { continue };
@@ -21589,15 +21603,24 @@ impl Play {
                 if changed && std::env::var_os("NEOPETS_TRACE_CREATURE_SOUNDS").is_some() {
                     println!("CREATURE tick {}: {} (id {}, type {}) action {action} plays {block}:{cue} keep {keep}", self.ticks, c.name, c.id, c.pet_type);
                 }
-                plays.push((block, cue, keep, c.position));
+                plays.push((block, cue, keep, c.position, c.id));
             }
         }
-        for (block, cue, keep, at) in plays {
+        // NEOPETS_TRACE_CREATURE_SOUNDS=2: the voice count every 100 ticks (a keep-alive cue that
+        // restarts shows as a pile of voices).
+        if self.ticks % 100 == 0 && std::env::var("NEOPETS_TRACE_CREATURE_SOUNDS").is_ok_and(|v| v == "2") {
+            println!("CREATURE VOICES tick {}: {} playing, {} started", self.ticks, self.sound.voices(), self.sound.started());
+        }
+        for (block, cue, keep, at, owner) in plays {
             let Some(slot) = self.sound.slots.iter().position(|&s| s == Some(block)) else { continue };
-            if keep {
+            // NEOPETS_SOUND_MATCH_POSITION=1 (diagnostic, for measuring report 171): the voice
+            // found by position, as before.
+            if keep && std::env::var_os("NEOPETS_SOUND_MATCH_POSITION").is_some() {
                 self.sound.keep_alive(slot, cue, Some(at));
+            } else if keep {
+                self.sound.keep_alive_owned(slot, cue, at, owner);
             } else {
-                self.sound.play(slot, cue, Play { emitter: Some(at), ..Default::default() });
+                self.sound.play(slot, cue, Play { emitter: Some(at), owner: Some(owner), ..Default::default() });
             }
         }
     }
@@ -21722,9 +21745,15 @@ impl Play {
             }
             out.clip
         };
-        let view = self.player.hero.emote_view();
-        let out = self.hero_emotes.consume(view, true);
-        clips.extend(apply(&mut self.player.hero, out));
+        // The consumer runs only in the talking state 25: a box over a one-shot (state 51: the
+        // item showcase's pose, a scripted hero animation) leaves the main id to it. Before, the
+        // empty queue's main id 0 and the showcase's pose were asked for in turn, so a sword's
+        // pose (its box opens at once) restarted every tick (user report 170).
+        if self.player.loco.state != neopets_sim::hero::ONE_SHOT {
+            let view = self.player.hero.emote_view();
+            let out = self.hero_emotes.consume(view, true);
+            clips.extend(apply(&mut self.player.hero, out));
+        }
         if let Some(c) = self.talk_with.and_then(|t| self.characters.iter_mut().find(|c| c.id == t)) {
             let view = c.anim.emote_view();
             let busy = matches!(view.main, 65..=74 | 78 | 97 | 98 | 146 | 147);

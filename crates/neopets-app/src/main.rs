@@ -6071,6 +6071,7 @@ fn play_trace(
     }
     // NEOPETS_ATTACK_TURN=original (diagnostic): the trace's attack turn as the original's.
     play.steady_turn = std::env::var("NEOPETS_ATTACK_TURN").as_deref() != Ok("original");
+    play.camera_waits = std::env::var("NEOPETS_CAMERA_TURN").as_deref() != Ok("original");
     // NEOPETS_TRACE_TARGET=<name>: the fight trace fights only characters with that name.
     play.fight_target = std::env::var("NEOPETS_TRACE_TARGET").ok().filter(|n| !n.is_empty());
     // NEOPETS_TRACE_CHEATS="god,magic,charge": the developer menu's cheats from the start.
@@ -6535,6 +6536,11 @@ fn play_trace(
             if let Some(at) = std::env::var("NEOPETS_TRACE_RAILS").ok().and_then(|v| { let n: Vec<f32> = v.split(',').filter_map(|s| s.trim().parse().ok()).collect(); (n.len() == 3).then(|| [n[0], n[1], n[2]]) }) {
                 play.diag_rails(at);
             }
+        }
+        // NEOPETS_TRACE_HEROCLIP=n: the hero's state, clip and its progress every n ticks.
+        if std::env::var("NEOPETS_TRACE_HEROCLIP").ok().and_then(|v| v.trim().parse::<u64>().ok()).is_some_and(|n| n > 0 && play.ticks % n == 0) {
+            let c = play.player.hero.clip_state();
+            println!("HEROCLIP {} state {} action {} progress {:.3}", play.ticks, play.player.loco.state, c.action, c.progress);
         }
         // NEOPETS_TRACE_EYE=n: the camera every n ticks.
         if std::env::var("NEOPETS_TRACE_EYE").ok().and_then(|v| v.trim().parse::<u64>().ok()).is_some_and(|n| play.ticks % n == 0) {
@@ -7604,6 +7610,21 @@ fn play_trace(
                 pad.right_y = 0;
             }
             input.r2_held = (t + 5..t + 15).contains(&play.ticks);
+        }
+        // NEOPETS_TRACE_CAMSTICK="tick:x,y;tick:x,y;...": from each tick on, the right stick's
+        // bytes (0 to 255, 128 centred; x 255 right, y 0 up) until the next entry (diagnostic).
+        if let Ok(v) = std::env::var("NEOPETS_TRACE_CAMSTICK") {
+            let mut set: Option<(u8, u8)> = None;
+            for e in v.split(';') {
+                let Some((t, xy)) = e.split_once(':') else { continue };
+                let (Some(t), Some((x, y))) = (t.trim().parse::<u64>().ok(), xy.split_once(',')) else { continue };
+                if t <= play.ticks {
+                    set = x.trim().parse::<u8>().ok().zip(y.trim().parse::<u8>().ok());
+                }
+            }
+            if let Some((x, y)) = set {
+                (pad.right_x, pad.right_y) = (x, y);
+            }
         }
         // NEOPETS_REPLAY=dir: a bug report's start state, then its input, tick by tick (debug_tools; close, not exact: enemies
         // and scripts are not in the snapshot).

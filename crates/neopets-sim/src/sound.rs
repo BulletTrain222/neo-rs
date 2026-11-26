@@ -123,6 +123,8 @@ struct Voice {
     block: u32,
     cue: i32,
     emitter: Option<[f32; 3]>,
+    /// Whose position the emitter is (a character id): the same-voice test's emitter pointer.
+    owner: Option<u64>,
     base: i32,
     r: f32,
     r0: f32,
@@ -135,6 +137,10 @@ struct Voice {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Play {
     pub emitter: Option<[f32; 3]>,
+    /// The emitter's owner (a character id), when the emitter is a moving character's
+    /// position: the same-voice test compares owners, as the original compares the emitter
+    /// pointer, which follows its character (Cue playback rule 6).
+    pub owner: Option<u64>,
     pub do_not_restart: bool,
     pub keep_alive: bool,
     pub looped: bool,
@@ -219,7 +225,7 @@ impl SoundManager {
         if self.mixed(base, group) < 1 {
             return false;
         }
-        let matches = |v: &Voice| v.block == block && v.cue == cue && (how.emitter.is_none() || v.emitter == how.emitter);
+        let matches = |v: &Voice| v.block == block && v.cue == cue && (how.emitter.is_none() || if how.owner.is_some() { v.owner == how.owner } else { v.emitter == how.emitter });
         if how.do_not_restart && self.voices.iter().any(matches) {
             return false;
         }
@@ -244,7 +250,7 @@ impl SoundManager {
         };
         let id = self.next;
         self.next += 1;
-        self.voices.push(Voice { id, slot, block, cue, emitter: how.emitter, base, r, r0, mode, counter: 4, group });
+        self.voices.push(Voice { id, slot, block, cue, emitter: how.emitter, owner: how.owner, base, r, r0, mode, counter: 4, group });
         self.requests.push(Request::Play { id, block, cue, volume, pan });
         true
     }
@@ -262,6 +268,23 @@ impl SoundManager {
             Some(v) => v.counter += 1,
             None => {
                 self.play(slot, cue, Play { emitter, do_not_restart: true, keep_alive: true, ..Default::default() });
+            }
+        }
+    }
+
+    /// A keep-alive refresh for a character's own voice (creature animation sounds): the voice
+    /// is found by its owner, whatever the character's position now, and its emitter moves
+    /// with it; with none, a start. Before, the test compared positions, so a moving creature's
+    /// keep-alive cue never found its voice and started again every tick (user report 171).
+    pub fn keep_alive_owned(&mut self, slot: usize, cue: i32, at: [f32; 3], owner: u64) {
+        let block = self.slots.get(slot).copied().flatten();
+        match self.voices.iter_mut().find(|v| Some(v.block) == block && v.cue == cue && v.owner == Some(owner)) {
+            Some(v) => {
+                v.counter += 1;
+                v.emitter = Some(at);
+            }
+            None => {
+                self.play(slot, cue, Play { emitter: Some(at), owner: Some(owner), do_not_restart: true, keep_alive: true, ..Default::default() });
             }
         }
     }
@@ -348,6 +371,11 @@ impl SoundManager {
         self.requests.extend(sets.into_iter().map(|(id, volume, pan)| Request::Set { id, volume, pan }));
     }
 
+    /// The voices started so far (diagnostic).
+    pub fn started(&self) -> usize {
+        self.next
+    }
+
     pub fn voices(&self) -> usize {
         self.voices.len()
     }
@@ -388,6 +416,30 @@ mod tests {
         m.requests.clear();
         m.update(&[]);
         assert!(m.requests.is_empty());
+    }
+
+    /// A moving creature's keep-alive cue (user report 171): refreshed each tick from a new
+    /// position, it keeps its one voice, which follows the creature; a second creature's
+    /// refresh starts a voice of its own.
+    #[test]
+    fn a_moving_keep_alive_voice_is_found_by_its_owner() {
+        let mut m = SoundManager::default();
+        m.loaded.insert(347);
+        m.listener = level();
+        for k in 0..30 {
+            m.keep_alive_owned(MAIN, 5, [k as f32 * 0.3, 0.0, 0.0], 7);
+            m.update(&[]);
+        }
+        let starts = m.requests.iter().filter(|r| matches!(r, Request::Play { .. })).count();
+        assert_eq!((starts, m.voices()), (1, 1));
+        assert_eq!(m.voices.first().and_then(|v| v.emitter), Some([29.0 * 0.3, 0.0, 0.0]));
+        m.keep_alive_owned(MAIN, 5, [1.0, 0.0, 0.0], 8);
+        assert_eq!(m.voices(), 2);
+        // Unrefreshed, the voices stop after four updates.
+        for _ in 0..4 {
+            m.update(&[]);
+        }
+        assert_eq!(m.voices(), 0);
     }
 
     #[test]

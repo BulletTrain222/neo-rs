@@ -204,6 +204,8 @@ pub fn read_coop(
     }
     // The Gameplay page's Attack turn (NEOPETS_ATTACK_TURN=original, diagnostic, for traces too).
     play.play.steady_turn = settings.steady_turn && std::env::var("NEOPETS_ATTACK_TURN").as_deref() != Ok("original");
+    // The Gameplay page's Camera turning (NEOPETS_CAMERA_TURN=original, diagnostic, for traces too).
+    play.play.camera_waits = settings.camera_waits && std::env::var("NEOPETS_CAMERA_TURN").as_deref() != Ok("original");
     let alone = std::env::var("NEOPETS_NET_ALONE").ok().map_or(settings.coop_doors_alone, |v| v.trim() != "0");
     // NEOPETS_COOP_RANGE (diagnostic): Stay together's distance, whatever the row says.
     play.play.coop_range = std::env::var("NEOPETS_COOP_RANGE").ok().and_then(|v| v.trim().parse::<f32>().ok()).unwrap_or(settings.coop_range as f32);

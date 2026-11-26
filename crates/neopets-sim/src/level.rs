@@ -14848,7 +14848,12 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
             if state.flag(117) && !state.flag(118) && !dialog {
                 state.set(118, true);
                 state.set_word(pack, 3, 0);
-                out.extend([Action::HoldHero, fade_out(), Action::MoveHero { locator: 17 }, fade_on(), camera(12), walk(44, 16), wait(2.0)]);
+                // The walk to locator 16 turns Hubert to the locator's facing, toward the pump (a
+                // build choice, R-0291: the spec names the walk, not the call; the plain walk left
+                // him facing where Tor stood when he took the pliers, since he already stood at 16
+                // from the flag-114 scene: user report 169).
+                let to_pump = Action::WalkEntity { entity: 44, locator: 16, wait: false, orient: true, stop: 0.0 };
+                out.extend([Action::HoldHero, fade_out(), Action::MoveHero { locator: 17 }, fade_on(), camera(12), to_pump, wait(2.0)]);
                 out.extend([Action::PlaySound { cue: 12, locator: None }, Action::EntityAnim { entity: 44, anim: 110, looped: false, wait: true }, wait(1.0)]);
                 out.extend([Action::PlayAnim { obj: 19, speed: -1.0, wait: false }, wait(0.5), Action::StopEffect { slot: 3 }, Action::StopEffect { slot: 4 }, wait(2.0), Action::Sleep { ticks: 1 }]);
                 out.extend([walk(44, 15), wait(3.0), fade_out()]);
@@ -22721,6 +22726,8 @@ mod tests {
         let steps = on_update(909, &mut { let mut t = s.clone(); t.set(117, true); t }, false);
         let at = |a: &Action| steps.iter().position(|x| x == a).unwrap();
         assert!(at(&Action::EntityAnim { entity: 44, anim: 110, looped: false, wait: true }) < at(&Action::PlayAnim { obj: 19, speed: -1.0, wait: false }));
+        // Report 169 (build choice, R-0291): the walk to 16 turns him to the locator, toward the pump.
+        assert!(at(&Action::WalkEntity { entity: 44, locator: 16, wait: false, orient: true, stop: 0.0 }) < at(&Action::EntityAnim { entity: 44, anim: 110, looped: false, wait: true }));
         assert!(at(&Action::PlayAnim { obj: 19, speed: -1.0, wait: false }) < at(&Action::WalkEntity { entity: 44, locator: 15, wait: false, orient: false, stop: 0.0 }));
         assert!(at(&Action::WalkEntity { entity: 44, locator: 15, wait: false, orient: false, stop: 0.0 }) < at(&Action::SetFlag { flag: 119, on: true }));
     }
