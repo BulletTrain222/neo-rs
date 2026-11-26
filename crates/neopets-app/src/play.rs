@@ -1531,6 +1531,17 @@ pub struct Player {
     /// The hero's recoil material word (SPEC-0028 Blade recoil; 6 at start) and the blade's
     /// previous direction (the triangle's secondary direction D).
     pub recoil_material: u8,
+    /// This player's pickup displays (co-op, not player 1, whose are `Play::corner`,
+    /// `showcase_fx` and `price_lines[0]`): the item popup in its part of the screen, the
+    /// popup's effect object, and the Neopoints gain line (value, counter). Swapped in for its
+    /// step and its HUD, so a pickup shows on the picker's view alone (the user's report: every
+    /// view showed each pickup).
+    pub corner: Option<Corner>,
+    pub showcase_fx: Option<usize>,
+    pub coin_line: (i32, u32),
+    /// This player's autopilot (local co-op, not player 1, whose is `Play::autopilot`): on and
+    /// off with player 1's, each with its own memory (`Play::coop_autopilot`).
+    pub autopilot: Option<Autopilot>,
 }
 
 pub struct Play {
@@ -1539,6 +1550,8 @@ pub struct Play {
     pub others: Vec<Player>,
     /// Another player is swapped in (co-op), not player 1.
     coop_running: bool,
+    /// The seat (`others` index) `coop_step` is running (read while `coop_running`).
+    coop_seat: usize,
     /// The Multiplayer page's options (coop.rs sets them each frame): knocked-out players are
     /// revived (else a fall is game over at once), and player 2 is the partner hero when one waits.
     pub coop_revive: bool,
@@ -2564,6 +2577,10 @@ impl Play {
                 blade_last: None,
                 weapon_drawn: false,
                 recoil_material: 6,
+                corner: None,
+                showcase_fx: None,
+                coin_line: (0, 0),
+                autopilot: None,
                 who: 0,
                 root_step: [0.0; 3],
                 loco,
@@ -2610,6 +2627,7 @@ impl Play {
             },
             others: Vec::new(),
             coop_running: false,
+            coop_seat: 0,
             coop_revive: true,
             coop_partner: true,
             coop_together: true,
@@ -4966,7 +4984,8 @@ impl Play {
             }
             None => {
                 let f = self.player.camera.focus;
-                let e = self.showcase.as_ref().map_or([self.player.camera.eye[0], self.player.camera.eye[1], self.player.camera.eye[2]], |s| s.eye);
+                // The showcase's scene camera is its owner's (co-op: the running player's).
+                let e = self.showcase.as_ref().filter(|s| s.seat == self.running_seat()).map_or([self.player.camera.eye[0], self.player.camera.eye[1], self.player.camera.eye[2]], |s| s.eye);
                 ([e[0], e[1], e[2]], [f[0] - e[0], f[1] - e[1], f[2] - e[2]], [0.0, 1.0, 0.0], neopets_sim::camera::FOCAL)
             }
         };
@@ -8100,7 +8119,13 @@ impl Play {
         self.player.hero.request(pose, true);
         self.showcase_effect(id);
         let eye = self.player.camera.eye;
-        self.showcase = Some(Showcase { id, pack, pose, floating, text, ticks: 0, opened: None, angle: 0.0, eye: [eye[0], eye[1], eye[2]] });
+        let seat = self.running_seat();
+        self.showcase = Some(Showcase { id, pack, pose, floating, text, ticks: 0, opened: None, angle: 0.0, eye: [eye[0], eye[1], eye[2]], seat });
+    }
+
+    /// The player being run (co-op): None player 1, Some(i) `others[i]` in `coop_step`.
+    fn running_seat(&self) -> Option<usize> {
+        self.coop_running.then_some(self.coop_seat)
     }
 
     /// The full-showcase task, each tick: the pose re-requested (code 0xA3 with text holds 1.0 s
@@ -8129,7 +8154,10 @@ impl Play {
     fn showcase_effect_step(&mut self) {
         let Some(h) = self.showcase_fx else { return };
         let (p, f) = (self.player.loco.position(), self.player.loco.facing);
-        let at = if self.showcase.is_some() {
+        // The full showcase's effect is its owner's (each player runs its own effect, with its
+        // own popup's, in its step).
+        let mine = self.showcase.as_ref().is_some_and(|s| s.seat == self.running_seat());
+        let at = if mine {
             [p[0] + 1.1 * f[0], p[1] + 2.8, p[2] + 1.1 * f[2]]
         } else if let Some(c) = self.corner.as_ref() {
             let (eye, forward, up, _) = self.view();
@@ -8155,7 +8183,24 @@ impl Play {
 
     fn showcase_step(&mut self) {
         self.showcase_effect_step();
-        let Some(mut s) = self.showcase.take() else { return };
+        let Some(s) = self.showcase.take() else { return };
+        // Another player's pickup (co-op): the pose, the scene camera and the box's title are
+        // that player's, so it is swapped in for the task (before, player 1 took the pose too).
+        match s.seat {
+            Some(i) if i >= self.others.len() => {}
+            Some(i) => {
+                self.swap_player(i);
+                let hero = std::mem::replace(&mut self.hero_index, self.player.who.min(1));
+                self.showcase = self.showcase_task(s);
+                self.hero_index = hero;
+                self.swap_player(i);
+            }
+            None => self.showcase = self.showcase_task(s),
+        }
+    }
+
+    /// One tick of the full showcase for its owner (swapped in as `player`): None once over.
+    fn showcase_task(&mut self, mut s: Showcase) -> Option<Showcase> {
         s.ticks += 1;
         // Task step 1 (R-0188): SetHeroSceneCamera(0.9425, 10.0): the eye closes 1 percent a tick on the
         // pivot plus (10 along the forward row turned by 0.9425, 1.5 up).
@@ -8176,13 +8221,13 @@ impl Play {
             if self.player.loco.state == neopets_sim::hero::ONE_SHOT {
                 self.player.loco.state = hero_states::STANCE;
             }
-            return;
+            return None;
         }
         if self.player.loco.state != neopets_sim::hero::ONE_SHOT {
             self.player.loco.play_one_shot(s.pose, true);
         }
         self.player.hero.request(s.pose, false);
-        self.showcase = Some(s);
+        Some(s)
     }
 
     /// The floating showcase item (mode 4): its id, world and transform (2.8 up and 1.1 ahead of
@@ -8232,9 +8277,21 @@ impl Play {
         }
     }
 
+    /// The item popups' effect objects (co-op: each anchored to its player's screen), with
+    /// their player (None player 1, Some(i) `others[i]`), for drawing on that player's view.
+    pub fn popup_effects(&self) -> Vec<(usize, Option<usize>)> {
+        let mine = self.corner.and(self.showcase_fx).map(|h| (h, None));
+        mine.into_iter().chain(self.others.iter().enumerate().filter_map(|(i, o)| o.corner.and(o.showcase_fx).map(|h| (h, Some(i))))).collect()
+    }
+
     pub fn showcase_item(&self) -> Option<(u16, u32, [f32; 3], f32)> {
         let s = self.showcase.as_ref().filter(|s| s.floating)?;
-        let (p, f) = (self.player.loco.position(), self.player.loco.facing);
+        // Over its owner (co-op: the player who picked it up).
+        let owner = match s.seat {
+            Some(i) => &self.others.get(i)?.loco,
+            None => &self.player.loco,
+        };
+        let (p, f) = (owner.position(), owner.facing);
         Some((s.id, s.pack, [p[0] + 1.1 * f[0], p[1] + 2.8, p[2] + 1.1 * f[2]], s.angle))
     }
 
@@ -20024,6 +20081,8 @@ impl Play {
         std::mem::swap(&mut self.hero_index, &mut self.player.who);
         std::mem::swap(&mut self.quick, &mut self.player.quick);
         std::mem::swap(&mut self.mote_panel, &mut self.player.mote_panel);
+        // Its own Neopoints gain line (what it picked up, not player 1's).
+        std::mem::swap(&mut self.price_lines[0], &mut self.player.coin_line);
         let c = &mut self.player.captions;
         std::mem::swap(&mut self.prompt_shown, &mut c.0);
         std::mem::swap(&mut self.talk_prompt, &mut c.1);
@@ -20127,6 +20186,12 @@ impl Play {
 
     /// The first `n` other players stay; the rest leave (local co-op).
     pub fn keep_players(&mut self, n: usize) {
+        // A leaving player's item popup effect stops with it.
+        let table = self.effect_table.clone();
+        for h in self.others.iter_mut().skip(n).filter_map(|o| o.showcase_fx.take()) {
+            self.effects.stop(&table, h);
+            self.effects.release(h);
+        }
         self.others.truncate(n);
         if n == 0 {
             self.diag_p2_square = 0;
@@ -20417,6 +20482,10 @@ impl Play {
             self.swap_player(i);
             let saved = (self.hero_index, self.weapon, self.shield);
             self.coop_running = true;
+            self.coop_seat = i;
+            // This player's own pickup displays (its item popup, the popup's effect and its
+            // Neopoints gain line) for its step, so what it picks up shows on its view alone.
+            self.swap_pickup_displays();
             let who = self.player.who.min(1);
             self.hero_index = who;
             self.weapon = self.equipment.entries[0][who];
@@ -20601,6 +20670,13 @@ impl Play {
             }
             self.player.items_drawn = self.hero_items();
             self.pickup_step();
+            // Its pickup displays step as player 1's do in its tick: the popup, the effect, and
+            // the gain line's counter while its quick panel is closed.
+            self.showcase_effect_step();
+            self.corner_step();
+            if !self.player.quick.open {
+                self.price_lines[0].1 = self.price_lines[0].1.saturating_sub(1);
+            }
             // SPEC-0023: player 2's HUD record steps as player 1's (not under a dialogue box).
             if !self.dialogue_open {
                 let v = neopets_sim::hud::Values {
@@ -20619,6 +20695,7 @@ impl Play {
                 self.player.motor = send;
             }
             (self.hero_index, self.weapon, self.shield) = saved;
+            self.swap_pickup_displays();
             self.coop_running = false;
             self.swap_player(i);
             // Player 2 went through a door: player 1 comes to where player 2 arrived, and player 2
@@ -20734,6 +20811,14 @@ impl Play {
         if let Some(p) = self.others.get_mut(i) {
             std::mem::swap(&mut self.player, p);
         }
+    }
+
+    /// Trades the game's pickup displays (player 1's: the item popup, its effect object and the
+    /// Neopoints gain line) with the swapped-in player's own; swapping again restores them.
+    fn swap_pickup_displays(&mut self) {
+        std::mem::swap(&mut self.corner, &mut self.player.corner);
+        std::mem::swap(&mut self.showcase_fx, &mut self.player.showcase_fx);
+        std::mem::swap(&mut self.price_lines[0], &mut self.player.coin_line);
     }
 
     /// A checksum of the simulation's state after a tick (docs/MULTIPLAYER.md step 1: refactors
@@ -23200,6 +23285,9 @@ pub struct Showcase {
     /// The tick the text box opened.
     pub opened: Option<u32>,
     pub angle: f32,
+    /// Whose pickup it is (co-op): None player 1, Some(i) `others[i]`. The pose, the floating
+    /// item and the scene camera are that player's.
+    pub seat: Option<usize>,
 }
 
 /// A disc trigger volume as the trigger step tests it.

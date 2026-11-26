@@ -10,7 +10,9 @@ use bevy::prelude::*;
 use std::collections::HashMap;
 
 #[derive(Component)]
-pub struct EffectBatch(pub usize);
+/// An effect batch: its material group, and the player whose view alone draws it (an item
+/// popup's sparkles: 0 player 1, 1 to 3 the others; `coop::view_layer`), None for the shared.
+pub struct EffectBatch(pub usize, pub Option<u8>);
 
 #[derive(Component)]
 pub struct TrailBatch;
@@ -114,14 +116,14 @@ fn pad_empty(positions: &mut Vec<[f32; 3]>, uvs: &mut Vec<[f32; 2]>, colours: &m
 #[derive(Default)]
 pub struct Batches {
     materials: HashMap<usize, Option<Handle<StandardMaterial>>>,
-    meshes: HashMap<usize, Handle<Mesh>>,
+    meshes: HashMap<(usize, Option<u8>), Handle<Mesh>>,
 }
 
 #[allow(clippy::too_many_arguments)]
 pub fn sync_effects(
     mut commands: Commands,
     state: Option<Res<PlayState>>,
-    cameras: Query<&GlobalTransform, (With<Camera3d>, Without<crate::water_reflect::MirrorCam>)>,
+    cameras: Query<(&GlobalTransform, Option<&crate::orbit::Orbit>, Option<&crate::coop::PlayerCam>), (With<Camera3d>, Without<crate::water_reflect::MirrorCam>)>,
     mut batches: Query<(&EffectBatch, &mut Visibility)>,
     mut made: Local<Batches>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -149,19 +151,41 @@ pub fn sync_effects(
         return;
     }
     let Some(state) = state else { return };
-    let Some(camera) = cameras.iter().next() else { return };
-    let (right, up) = (camera.right().as_vec3(), camera.up().as_vec3());
-    let play = &state.play;
-    let mut by_group: HashMap<usize, Vec<(&neopets_sim::effect::Particle, [u8; 4])>> = HashMap::new();
-    for (p, group) in play.effects.sprites(&play.effect_table) {
-        by_group.entry(group).or_default().push((p, p.bytes()));
+    if cameras.is_empty() {
+        return;
     }
-    for (group, sprites) in &by_group {
+    let play = &state.play;
+    // An item popup's sparkles are drawn on its player's view alone, turned to that player's
+    // camera (co-op: another player's camera close by saw them floating in the world); the rest
+    // are shared, turned to the first camera as before.
+    let popups: HashMap<usize, u8> = play.popup_effects().into_iter().map(|(h, seat)| (h, seat.map_or(0, |i| i as u8 + 1))).collect();
+    let view_of = |p: &neopets_sim::effect::Particle| -> Option<u8> {
+        if popups.is_empty() {
+            return None;
+        }
+        let source = play.effects.spawners.get(p.spawner)?.as_ref()?.source?;
+        popups.get(&source).copied()
+    };
+    let facing = |view: Option<u8>| -> Option<(Vec3, Vec3)> {
+        let g = match view {
+            None => cameras.iter().next(),
+            Some(0) => cameras.iter().find(|(_, orbit, pc)| orbit.is_some() && pc.is_none()),
+            Some(v) => cameras.iter().find(|(.., pc)| pc.is_some_and(|c| c.0 == v as usize - 1)),
+        }?
+        .0;
+        Some((g.right().as_vec3(), g.up().as_vec3()))
+    };
+    let mut by_group: HashMap<(usize, Option<u8>), Vec<(&neopets_sim::effect::Particle, [u8; 4])>> = HashMap::new();
+    for (p, group) in play.effects.sprites(&play.effect_table) {
+        by_group.entry((group, view_of(p))).or_default().push((p, p.bytes()));
+    }
+    for (&(group, view), sprites) in &by_group {
+        let Some((right, up)) = facing(view) else { continue };
         let material = made
             .materials
-            .entry(*group)
+            .entry(group)
             .or_insert_with(|| {
-                let g = play.effect_images.get(*group)?;
+                let g = play.effect_images.get(group)?;
                 let image = g.image.as_ref()?;
                 let mut texture = crate::rgba_image(image.width, image.height, image.rgba.clone());
                 texture.sampler = bevy::image::ImageSampler::linear();
@@ -208,7 +232,7 @@ pub fn sync_effects(
         mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
         mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colours);
         mesh.insert_indices(Indices::U32(indices));
-        match made.meshes.get(group) {
+        match made.meshes.get(&(group, view)) {
             Some(h) => {
                 let empty_again = empty && meshes.get(h).is_some_and(|m| m.count_vertices() <= 3);
                 if !empty_again {
@@ -219,13 +243,16 @@ pub fn sync_effects(
             }
             None => {
                 let h = meshes.add(mesh);
-                made.meshes.insert(*group, h.clone());
-                commands.spawn((EffectBatch(*group), Mesh3d(h), MeshMaterial3d(material), Transform::default(), Visibility::Visible, bevy::camera::visibility::NoFrustumCulling, bevy::light::NotShadowCaster));
+                made.meshes.insert((group, view), h.clone());
+                let mut e = commands.spawn((EffectBatch(group, view), Mesh3d(h), MeshMaterial3d(material), Transform::default(), Visibility::Visible, bevy::camera::visibility::NoFrustumCulling, bevy::light::NotShadowCaster));
+                if let Some(v) = view {
+                    e.insert(bevy::camera::visibility::RenderLayers::layer(crate::coop::view_layer(v.checked_sub(1).map(usize::from))));
+                }
             }
         }
     }
     for (b, mut vis) in &mut batches {
-        *vis = if by_group.contains_key(&b.0) { Visibility::Visible } else { Visibility::Hidden };
+        *vis = if by_group.contains_key(&(b.0, b.1)) { Visibility::Visible } else { Visibility::Hidden };
     }
 }
 

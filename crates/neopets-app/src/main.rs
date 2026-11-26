@@ -1066,7 +1066,7 @@ fn main() {
                 (controls_page::page_mouse, controls_page::page_input, controls_page::grab_cursor, bindings::read_pad, dev_spawn::picker_input, dev_menu::dev_mouse, dev_menu::dev_input, menu_view::menu_mouse, read_input, coop::read_coop, net::type_address, net::net_step, step_sim, stream_worlds).chain(),
                 (browse_resources, cycle_textures, toggle_view, choose_action, orbit_camera, toggle_hud, toggle_autopilot, sync_haze, sync_atmos_overlay),
                 (show_sim, show_browser),
-                (apply_texture, apply_model, skin_hero, sync_worlds, sync_zones, sync_uv_scroll, (play_frame, coop::draw_others, coop::split_cameras, coop::player_tags, sync_hero_items, sync_hero_glows, sync_effect_models, debris_view::sync_debris).chain(), (sync_characters, sync_attachments).chain(), (sync_shots, sync_aim_marker, cloud_fx::sync, cloud_view::sync_golem, storm_arena::animate, stage_view::drift_wisps, shadow_view::sync_shadows, shadow_view::sync_sun, shadow_view::mark_faint, shadow_view::sync_casters), (effect_view::sync_effects, effect_view::sync_trails), foliage_view::sync_bushes, sync_objects, sync_items, (hud_view::sync_hud::<0>, hud_view::sync_hud::<1>, hud_view::sync_hud::<2>, hud_view::sync_hud::<3>).chain(), hud_view::sync_textbox, menu_view::sync_menu, sync_fade, dev_menu::free_camera, (dev_menu::show_panel, dev_menu::show_toast, show_boss_box, show_auto_box), perf::perf_overlay).chain(),
+                (apply_texture, apply_model, skin_hero, sync_worlds, sync_zones, sync_uv_scroll, (play_frame, coop::draw_others, coop::split_cameras, coop::main_view_layer, coop::player_tags, sync_hero_items, sync_hero_glows, sync_effect_models, debris_view::sync_debris).chain(), (sync_characters, sync_attachments).chain(), (sync_shots, sync_aim_marker, cloud_fx::sync, cloud_view::sync_golem, storm_arena::animate, stage_view::drift_wisps, shadow_view::sync_shadows, shadow_view::sync_sun, shadow_view::mark_faint, shadow_view::sync_casters), (effect_view::sync_effects, effect_view::sync_trails), foliage_view::sync_bushes, sync_objects, sync_items, (hud_view::sync_hud::<0>, hud_view::sync_hud::<1>, hud_view::sync_hud::<2>, hud_view::sync_hud::<3>).chain(), hud_view::sync_textbox, menu_view::sync_menu, sync_fade, dev_menu::free_camera, (dev_menu::show_panel, dev_menu::show_toast, show_boss_box, show_auto_box), perf::perf_overlay).chain(),
             )
                 .chain(),
         );
@@ -2394,7 +2394,11 @@ fn step_sim(
                         netr.feed_inputs(&mut coop);
                     }
                     play.play.coop_hold = if play.play.coop_remote { coop.hold } else { [false; 3] };
-                    let inputs: Vec<_> = (0..n).map(|i| coop.take(i)).collect();
+                    let mut inputs: Vec<_> = (0..n).map(|i| coop.take(i)).collect();
+                    // The autopilot (F7) plays the other players too on one PC (not a joiner's).
+                    if !play.play.coop_remote {
+                        play.play.coop_autopilot(&mut inputs);
+                    }
                     for (i, o) in play.play.others.iter_mut().enumerate() {
                         let pl = coop.seats.get_mut(i).map(|s| std::mem::take(&mut s.panel)).unwrap_or_default();
                         let q = &mut o.dpad;
@@ -4489,8 +4493,7 @@ fn sync_items(
     archive: Option<ResMut<Archive>>,
     mut markers: Query<(Entity, &ItemMarker, &mut Transform, &mut Visibility, Option<&Children>), Without<ShowcaseMarker>>,
     mut showcases: Query<(Entity, &ShowcaseMarker, &mut Transform, &mut Visibility, Option<&ChildOf>), Without<ItemMarker>>,
-    cameras: Query<(Entity, &Camera, &GlobalTransform), (With<Camera3d>, Without<crate::water_reflect::MirrorCam>)>,
-    windows: Query<&Window>,
+    cameras: Query<(Entity, &Camera, &GlobalTransform, Option<&crate::orbit::Orbit>, Option<&crate::coop::PlayerCam>), (With<Camera3d>, Without<crate::water_reflect::MirrorCam>)>,
     parts: Query<&MeshMaterial3d<StandardMaterial>, With<ItemPart>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
@@ -4546,47 +4549,76 @@ fn sync_items(
     // spec's minus signs become plus here), turned by the angle, then the camera's orientation,
     // scaled by s. A screen-anchored model is a child of the camera, placed in the camera's axes: taken from the camera's
     // GlobalTransform it lagged a frame behind, and shook whenever the camera moved (user's report).
-    let camera = cameras.iter().next().map(|(e, ..)| e);
-    let show: Option<(u16, u32, Transform, bool)> = p.showcase_item().map(|(id, pack, at, angle)| (id, pack, Transform::from_translation(Vec3::from(at)).with_rotation(Quat::from_rotation_y(-angle)), false)).or_else(|| {
-        let c = p.corner?;
-        let k = c.z / 512.0;
-        let origin = Vec3::new(640.0 * (c.x - 0.5) * k, 480.0 * (c.y - 0.5) * k, -c.z);
-        Some((c.id, c.pack, Transform { translation: origin, rotation: Quat::from_rotation_y(std::f32::consts::PI - c.angle), scale: Vec3::splat(c.s.max(1e-4)) }, true))
-    });
+    // Each player's popup and caption coin are its own (co-op, the user's report: every view
+    // showed each pickup): player 1's on its follow camera (`Orbit`), another player's on its
+    // own (`coop::PlayerCam`); none for a player with no camera here (a joiner's, online).
+    let cam_of = |seat: Option<usize>| {
+        let mut list = cameras.iter();
+        match seat {
+            None => list.find(|(_, _, _, orbit, pc)| orbit.is_some() && pc.is_none()).or_else(|| cameras.iter().find(|(.., pc)| pc.is_none())),
+            Some(i) => list.find(|(.., pc)| pc.is_some_and(|c| c.0 == i)),
+        }
+    };
+    // (marker key, item model id, pack, transform, the camera it is anchored to); the key is
+    // the item id (the caption coin's `CAPTION_COIN`) in its low 16 bits and the player above
+    // (0 player 1, 1 to 3 the others, 0xFF the floating item), so two players' alike items differ.
+    // The anchored ones are drawn on their player's view layer alone (`coop::view_layer`): a
+    // camera's child is still in the world, where the other players' cameras close by saw it.
+    let mut wanted: Vec<(u32, u16, u32, Transform, Option<(Entity, usize)>)> = Vec::new();
+    if let Some((id, pack, at, angle)) = p.showcase_item() {
+        wanted.push((0xFF << 16 | id as u32, id, pack, Transform::from_translation(Vec3::from(at)).with_rotation(Quat::from_rotation_y(-angle)), None));
+    }
     // SPEC-0035 section 15.2 (R-0155): while price caption line 1 shows (its counter above 0, both
     // quick panels closed) the one-Neopoint coin model (item 135) is drawn centred at canvas
     // (332.8, 107.5), 6.0 ahead of the camera, scale 0.5886, depth tested, turning at 1 rad/s about
     // the camera's up axis; the angle moves only on drawn frames and is never reset. In a window
     // wider than the canvas it stays with the caption at the window's top-right edge (hud_view;
-    // this build's choice, the canvas being the PS2's whole screen).
-    let caption_coin: Option<Transform> = (p.price_lines[0].1 > 0 && !p.quick.open && !p.mote_panel.open && !p.menu_open)
-        .then(|| {
-            let (_, cam, g) = cameras.iter().next()?;
-            let w = windows.iter().next()?;
-            let (ww, wh) = (w.width(), w.height());
+    // this build's choice, the canvas being the PS2's whole screen). Each player's coin is placed
+    // by its own camera's view (its part of a split screen), as its HUD's caption is (before, by
+    // the whole window: in split screen player 1's coin sat far left of its number).
+    let players = std::iter::once((None, p.corner, p.price_lines[0], p.quick.open || p.mote_panel.open)).chain(p.others.iter().enumerate().map(|(i, o)| (Some(i), o.corner, o.coin_line, o.quick.open || o.mote_panel.open)));
+    let mut coin_turned = false;
+    for (seat, corner, line, panel) in players {
+        let Some((cam_e, cam, g, ..)) = cam_of(seat) else { continue };
+        let base = (seat.map_or(0, |i| i + 1) as u32) << 16;
+        let anchor = Some((cam_e, crate::coop::view_layer(seat)));
+        if let Some(c) = corner {
+            let k = c.z / 512.0;
+            let origin = Vec3::new(640.0 * (c.x - 0.5) * k, 480.0 * (c.y - 0.5) * k, -c.z);
+            wanted.push((base | c.id as u32, c.id, c.pack, Transform { translation: origin, rotation: Quat::from_rotation_y(std::f32::consts::PI - c.angle), scale: Vec3::splat(c.s.max(1e-4)) }, anchor));
+        }
+        if line.1 == 0 || panel || p.menu_open {
+            continue;
+        }
+        let coin = (|| {
+            let view = cam.logical_viewport_size()?;
+            let (ww, wh) = (view.x, view.y);
             let sc = (ww / 512.0).min(wh / 448.0);
             let ox = (ww - 512.0 * sc) / 2.0;
-            // As fractions of the window, then of the camera's own viewport (which can be a
-            // render target of another size).
-            let at = Vec2::new((2.0 * ox + 332.8 * sc) / ww, 107.5 * sc / wh) * cam.logical_viewport_size()?;
+            // As fractions of the view, then in its pixels.
+            let at = Vec2::new((2.0 * ox + 332.8 * sc) / ww, 107.5 * sc / wh) * view;
             let ray = cam.viewport_to_world(g, at).ok()?;
             let depth = 6.0 / ray.direction.dot(g.forward().into()).max(1e-3);
-            *coin_time = (*coin_time - time.delta_secs()) % std::f32::consts::TAU;
-            Some(Transform { translation: g.affine().inverse().transform_point3(ray.get_point(depth)), rotation: Quat::from_rotation_y(*coin_time), scale: Vec3::splat(0.5886) })
-        })
-        .flatten();
-    // (marker key, item model id, pack, transform); the caption coin's key is not an item id.
-    let wanted: Vec<(u16, u16, u32, Transform, bool)> = show.map(|(id, pack, t, anchored)| (id, id, pack, t, anchored)).into_iter().chain(caption_coin.map(|t| (CAPTION_COIN, 135, 0, t, true))).collect();
+            Some(g.affine().inverse().transform_point3(ray.get_point(depth)))
+        })();
+        if let Some(at) = coin {
+            if !coin_turned {
+                coin_turned = true;
+                *coin_time = (*coin_time - time.delta_secs()) % std::f32::consts::TAU;
+            }
+            wanted.push((base | CAPTION_COIN as u32, 135, 0, Transform { translation: at, rotation: Quat::from_rotation_y(*coin_time), scale: Vec3::splat(0.5886) }, anchor));
+        }
+    }
     for (e, s, mut t, mut vis, parent) in &mut showcases {
         match wanted.iter().find(|w| w.0 == s.0) {
-            Some(&(_, _, _, tr, anchored)) => {
+            Some(&(_, _, _, tr, anchor)) => {
                 set_if(&mut t, tr);
                 set_if(&mut vis, Visibility::Visible);
-                match (anchored, parent, camera) {
-                    (true, None, Some(c)) => {
+                match (anchor.map(|a| a.0), parent.map(|c| c.parent())) {
+                    (Some(c), now) if now != Some(c) => {
                         commands.entity(e).insert(ChildOf(c));
                     }
-                    (false, Some(_), _) => {
+                    (None, Some(_)) => {
                         commands.entity(e).remove::<ChildOf>();
                     }
                     _ => {}
@@ -4595,7 +4627,7 @@ fn sync_items(
             None => commands.entity(e).despawn(),
         }
     }
-    for &(marker, id, pack, at, anchored) in wanted.iter().filter(|w| !showcases.iter().any(|(_, s, ..)| s.0 == w.0)) {
+    for &(marker, id, pack, at, anchor) in wanted.iter().filter(|w| !showcases.iter().any(|(_, s, ..)| s.0 == w.0)) {
         let id = id as u32;
         let key = (id, if matches!(id, 50..=59 | 98..=190) { 0 } else { pack });
         if !models.contains_key(&key) {
@@ -4613,12 +4645,14 @@ fn sync_items(
         }
         if let Some(list) = &models[&key] {
             let mut root = commands.spawn((ShowcaseMarker(marker), at, Visibility::Visible));
-            if let (true, Some(c)) = (anchored, camera) {
-                root.insert(ChildOf(c));
+            // Render layers are not inherited: the root and each part get the view's.
+            let layers = anchor.map_or_else(bevy::camera::visibility::RenderLayers::default, |a| bevy::camera::visibility::RenderLayers::layer(a.1));
+            if let Some((c, _)) = anchor {
+                root.insert((ChildOf(c), layers.clone()));
             }
             root.with_children(|c| {
                 for (mesh, mat, flip) in list {
-                    let mut e = c.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(materials.add(mat.clone())), Transform::IDENTITY));
+                    let mut e = c.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(materials.add(mat.clone())), Transform::IDENTITY, layers.clone()));
                     if let Some(f) = flip {
                         e.insert(UvFlip(*f));
                     }
@@ -4682,9 +4716,9 @@ fn sync_items(
 const CAPTION_COIN: u16 = u16::MAX;
 
 /// The floating item of the full showcase (SPEC-0021 Item showcase), by item id, or the coin
-/// beside the price caption (`CAPTION_COIN`).
+/// beside the price caption (`CAPTION_COIN`), with the player it is for above (`sync_items`).
 #[derive(Component)]
-struct ShowcaseMarker(u16);
+struct ShowcaseMarker(u32);
 
 /// A focus-hero item's drawn root, by its resource.
 #[derive(Component)]
@@ -7587,7 +7621,10 @@ fn play_trace(
                     }
                 }
             }
-            play.coop_step(&[(p2, neopets_sim::camera::CameraPad::default())]);
+            // NEOPETS_TRACE_AUTO with co-op: the autopilot plays player 2 as well (a companion).
+            let mut p2s = [(p2, neopets_sim::camera::CameraPad::default())];
+            play.coop_autopilot(&mut p2s);
+            play.coop_step(&p2s);
             if play.ticks % 30 == 0 {
                 if let Some(o) = play.others.first() {
                     let q = o.loco.position();
@@ -7626,6 +7663,13 @@ fn play_trace(
         if !play.last_pickup.is_empty() && play.last_pickup != last_pickup {
             last_pickup = play.last_pickup.clone();
             println!("      {last_pickup}");
+            // NEOPETS_TRACE_COOPPICK in co-op: whose pickup displays are showing (the popup,
+            // the gain line, the full showcase's owner).
+            if std::env::var_os("NEOPETS_TRACE_COOPPICK").is_some() && !play.others.is_empty() {
+                let show = |c: Option<play::Corner>| c.map(|c| (c.id, c.mode));
+                let others: Vec<_> = play.others.iter().map(|o| (show(o.corner), o.coin_line)).collect();
+                println!("      COOPSHOW tick {}: player 1 popup {:?} line {:?} | others {:?} | showcase owner {:?}", play.ticks, show(play.corner), play.price_lines[0], others, play.showcase.as_ref().map(|s| s.seat));
+            }
         }
         if !play.last_hurt.is_empty() && play.last_hurt != last_hurt {
             last_hurt = play.last_hurt.clone();

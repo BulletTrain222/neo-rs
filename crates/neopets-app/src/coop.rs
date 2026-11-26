@@ -407,7 +407,33 @@ pub fn draw_others(
 
 /// Another player's camera (split screen; its seat) and the screen node that shows its picture.
 #[derive(Component)]
-pub struct PlayerCam(usize);
+pub struct PlayerCam(pub(crate) usize);
+
+/// The render layer only one player's camera draws (`seat` None player 1, Some(i) `others[i]`;
+/// 8 to 11, clear of the book's 1 and the water mirror's 6): what is anchored to that player's
+/// screen (its item popup, its caption coin and the popup's sparkles), so another player's view,
+/// whose camera stands close by, does not show it floating in the world (the user's report).
+pub fn view_layer(seat: Option<usize>) -> usize {
+    8 + seat.map_or(0, |i| i + 1)
+}
+
+/// Each frame: player 1's camera draws its view layer as well as what it drew (the scene's
+/// layer 0 and the water mirror's twins); another player's camera gets its own at its spawn.
+pub fn main_view_layer(mut commands: Commands, mains: Query<(Entity, Option<&bevy::camera::visibility::RenderLayers>), (With<Camera3d>, With<crate::orbit::Orbit>, Without<PlayerCam>)>) {
+    use bevy::camera::visibility::RenderLayers;
+    let mine = RenderLayers::layer(view_layer(None));
+    for (e, layers) in &mains {
+        match layers {
+            Some(l) if l.intersects(&mine) => {}
+            Some(l) => {
+                commands.entity(e).insert(l.clone().with(view_layer(None)));
+            }
+            None => {
+                commands.entity(e).insert(RenderLayers::from_layers(&[0, crate::water_reflect::LAYER, view_layer(None)]));
+            }
+        }
+    }
+}
 #[derive(Component)]
 pub struct PlayerView(usize);
 
@@ -520,6 +546,7 @@ pub fn split_cameras(
                     want,
                     bevy::light::cluster::ClusterConfig::Single,
                     bevy::light::ShadowFilteringMethod::Gaussian,
+                    bevy::camera::visibility::RenderLayers::from_layers(&[0, view_layer(Some(i))]),
                     PlayerCam(i),
                 ));
             }

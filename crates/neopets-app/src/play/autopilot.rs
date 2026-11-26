@@ -10,6 +10,12 @@
 //! a target it cannot reach. A place counts as seen once the hero passes within 6 of it.
 //! Nothing here reads anything a player could not see on screen except to choose a target and
 //! a route.
+//!
+//! In local co-op (split screen) it plays every other player too while it plays player 1 (F7
+//! turns it on and off for all; the user's request). Each other player has its own memory and
+//! plays as a companion: it fights the enemies and takes the items near it and otherwise keeps
+//! beside player 1 (exploring on its own it would wander off, and the co-op rule that keeps the
+//! players together would keep bringing it back).
 use super::*;
 use std::collections::{HashMap, HashSet};
 
@@ -30,6 +36,9 @@ enum Target {
     /// The overworld: walk on into a neighbouring area not loaded yet (the route found when
     /// chosen).
     Onward,
+    /// A co-op companion: keep beside player 1 (held in `others` at this index while the
+    /// companion is swapped in).
+    Follow(usize),
 }
 
 /// The autopilot's memory.
@@ -75,6 +84,8 @@ pub struct Autopilot {
     /// progress mark then: the same prompt there is pressed again only after progress.
     pressed: HashMap<(u32, u16, i32, i32), usize>,
     pack: u32,
+    /// The co-op seat it plays (`others` index), None for player 1's.
+    seat: Option<usize>,
     /// Counts for the summary.
     pub fights: u32,
     pub items: u32,
@@ -89,6 +100,33 @@ impl Play {
             Some(_) => None,
             None => Some(Autopilot { doing: "starting".into(), ..Default::default() }),
         };
+    }
+
+    /// Local co-op: the autopilot's input for each other player while it plays player 1, each
+    /// with that player swapped in (its hero, HUD, panels and captions) and its own memory; its
+    /// panel presses go to that player's D-pad. Off with player 1's (F7 toggles all).
+    pub fn coop_autopilot(&mut self, inputs: &mut [(HeroInput, CameraPad)]) {
+        let on = self.autopilot.is_some();
+        for i in 0..self.others.len().min(inputs.len()) {
+            if !on {
+                self.others[i].autopilot = None;
+                continue;
+            }
+            let mut a = self.others[i].autopilot.take().unwrap_or_else(|| Autopilot { doing: "starting".into(), seat: Some(i), ..Default::default() });
+            self.swap_coop_hud(i, true);
+            // Its own weapon and shield for the fight rules (the hero index is its own now).
+            let who = self.hero_index.min(1);
+            let gear = (self.weapon, self.shield);
+            (self.weapon, self.shield) = (self.equipment.entries[0][who], self.equipment.entries[1][who]);
+            let latch = std::mem::take(&mut self.panel_latch);
+            self.autopilot_tick(&mut a, &mut inputs[i].0);
+            let mine = std::mem::replace(&mut self.panel_latch, latch);
+            (self.weapon, self.shield) = gear;
+            self.swap_coop_hud(i, false);
+            let d = &mut self.others[i].dpad;
+            (d.up, d.left, d.right, d.down, d.triangle) = (d.up | mine.up, d.left | mine.left, d.right | mine.right, d.down | mine.down, d.triangle | mine.triangle);
+            self.others[i].autopilot = Some(a);
+        }
     }
 
     /// The autopilot's line for the screen, when it is on.
@@ -216,7 +254,9 @@ impl Play {
         // Herding re-aims every tick (its point moves with the Whinny).
         let valid = self.autopilot_valid(a, a.target);
         let fighting = matches!(a.target, Target::Enemy(_) | Target::Herd);
-        if !valid || (!fighting && t >= a.chosen_at + 120) {
+        // A companion looks again every half second (an enemy or an item close by).
+        let again = if a.seat.is_some() { 30 } else { 120 };
+        if !valid || (!fighting && t >= a.chosen_at + again) {
             let next = self.autopilot_choose(a);
             // A walk to a place, a door or on is kept until reached or given up, unless
             // something better (a fight, an item, a talk, herding) turns up.
@@ -284,6 +324,23 @@ impl Play {
             }
         }
         a.doing = self.autopilot_describe(a.target, d);
+        // A companion beside player 1: it waits within 3.5, walks straight back within 30 (player
+        // 1 moves on), and takes a route from further.
+        if let Target::Follow(_) = a.target {
+            if d < 3.5 {
+                a.doing = "keeping beside player 1".into();
+                a.progress_at = t;
+                a.best = d;
+                return;
+            }
+            if d < 30.0 {
+                (input.forward, input.side) = self.stick_toward(goal[0], goal[2]);
+                input.run = d > 8.0;
+                a.route.clear();
+                self.autopilot_unstick(a, input, d);
+                return;
+            }
+        }
         // Herding: straight at the point behind the Whinny once near (the Whinny moves).
         if a.target == Target::Herd && d < 20.0 {
             (input.forward, input.side) = self.stick_toward(goal[0], goal[2]);
@@ -458,6 +515,7 @@ impl Play {
             Target::Door(k) => a.doors.get(&(pack, k)).is_none_or(|&u| self.ticks > u + 1800),
             Target::Herd => self.herd_goal().is_some(),
             Target::Onward => a.onward.is_some(),
+            Target::Follow(i) => i < self.others.len(),
         }
     }
 
@@ -481,6 +539,20 @@ impl Play {
         let ok = |t: Target| self.autopilot_valid(&snap, t);
         let armed = self.weapon.is_some() || self.hero_index == 1;
         let nearest = |list: Vec<(Target, [f32; 3])>, range: f32| list.into_iter().filter(|(t, p)| ok(*t) && d3(*p) < range).min_by(|x, y| d3(x.1).total_cmp(&d3(y.1))).map(|(t, _)| t);
+        // A co-op companion: an enemy or an item within 30, else beside player 1.
+        if let Some(seat) = a.seat {
+            if armed {
+                let foes = self.characters.iter().filter(|c| c.pack == pack && Self::autopilot_foe(c)).map(|c| (Target::Enemy(c.id), c.position)).collect();
+                if let Some(t) = nearest(foes, 30.0) {
+                    return t;
+                }
+            }
+            let items = self.pools.get(&pack).map(|p| p.slots.iter().enumerate().filter_map(|(k, s)| s.as_ref().map(|i| (Target::Item(k), i.position))).collect()).unwrap_or_default();
+            if let Some(t) = nearest(items, 30.0) {
+                return t;
+            }
+            return Target::Follow(seat);
+        }
         if armed {
             let foes = self.characters.iter().filter(|c| c.pack == pack && Self::autopilot_foe(c)).map(|c| (Target::Enemy(c.id), c.position)).collect();
             if let Some(t) = nearest(foes, 30.0) {
@@ -561,6 +633,16 @@ impl Play {
             Target::Door(k) => self.world.planes.get(k).map(|pl| [pl.p[0] + 0.5 * pl.w * pl.d[0], pl.p[1], pl.p[2] + 0.5 * pl.w * pl.d[2]]),
             Target::Herd => self.herd_goal().map(|g| [g[0], self.world.ground_at(g[0], g[1], self.player.loco.position()[1] + 3.0).unwrap_or(self.player.loco.position()[1]), g[1]]),
             Target::Onward => onward,
+            // Three units beside player 1 (right, behind or left by seat, as `place_seat`).
+            Target::Follow(i) => self.others.get(i).map(|o| {
+                let (at, f) = (o.loco.position(), o.loco.facing);
+                let (rx, rz) = match i {
+                    0 => (f[2], -f[0]),
+                    1 => (-f[0], -f[2]),
+                    _ => (-f[2], f[0]),
+                };
+                [at[0] + 3.0 * rx, at[1], at[2] + 3.0 * rz]
+            }),
         }
     }
 
@@ -576,6 +658,7 @@ impl Play {
             Target::Door(_) => format!("heading for a door ({d:.0} away)"),
             Target::Herd => format!("herding a Whinny to the pen ({d:.0} to get behind it)"),
             Target::Onward => format!("heading on to the next area ({d:.0} away)"),
+            Target::Follow(_) => format!("catching up with player 1 ({d:.0} away)"),
         }
     }
 }

@@ -522,8 +522,12 @@ fn hud_pass<const VIEW: u8>(
             let child = commands.spawn((Node { position_type: PositionType::Absolute, ..default() }, ImageNode::default(), Visibility::Hidden, HudSprite(n), HudOf::<VIEW>)).id();
             commands.entity(root).add_child(child);
         }
-        // Another player's HUD is its bars group only: no texts, captions, prices or values.
+        // Another player's HUD is its bars group and the Neopoints gain line of what it picked
+        // up (price caption line 0; the shop's line and the countdown are player 1's): no texts,
+        // captions or values.
         if VIEW >= 1 {
+            let price = commands.spawn((Node { position_type: PositionType::Absolute, ..default() }, ImageNode::default(), Visibility::Hidden, HudPrice(0), HudOf::<VIEW>)).id();
+            commands.entity(root).add_child(price);
             return;
         }
         let text = commands.spawn((Node { position_type: PositionType::Absolute, ..default() }, ImageNode::default(), Visibility::Hidden, HudText, HudOf::<VIEW>)).id();

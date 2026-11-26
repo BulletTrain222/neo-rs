@@ -751,6 +751,14 @@ pub fn dev_input(keys: Res<ButtonInput<KeyCode>>, gamepads: Query<&Gamepad>, bin
     if *frames == 900 && std::env::var("NEOPETS_DEV").is_ok_and(|v| v.contains("drophere")) {
         info!("Developer drop: {} world items", play.play.dev_drop(0, 0.0));
     }
+    // NEOPETS_DEV="p2coins" (co-op): the same coins at player 2's feet fifteen seconds in
+    // (diagnostic, for its pickup showing on its own view alone).
+    if *frames == 900 && std::env::var("NEOPETS_DEV").is_ok_and(|v| v.contains("p2coins")) && !play.play.others.is_empty() {
+        play.play.swap_player(0);
+        let n = play.play.dev_drop(0, 0.0);
+        play.play.swap_player(0);
+        info!("Developer drop at player 2: {n} world items");
+    }
     // With "chars": the world and its characters (name, pack, active) logged ten seconds in.
     if *frames == 600 && std::env::var("NEOPETS_DEV").is_ok_and(|v| v.contains("chars")) {
         let p = &play.play;

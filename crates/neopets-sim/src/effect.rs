@@ -374,6 +374,9 @@ pub struct Spawner {
     last_born: Option<usize>,
     /// The effect object that keeps this spawner in a slot (3.4 Handle), if any.
     pub owner: Option<usize>,
+    /// The effect object that started this spawner, kept or not (this build's, for drawing
+    /// only: an effect anchored to one player's screen is drawn on that player's view alone).
+    pub source: Option<usize>,
 }
 
 #[derive(Clone, Debug)]
@@ -807,6 +810,7 @@ impl Effects {
                 scale: o.scale.unwrap_or(d.scale),
                 last_born: None,
                 owner: if keep { handle } else { None },
+                source: handle,
             });
             if keep {
                 o.slots[k] = Some(slot);
