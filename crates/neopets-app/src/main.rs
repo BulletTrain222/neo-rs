@@ -1374,7 +1374,7 @@ fn step_sim(
     mut commands: Commands,
     mut dev: ResMut<dev_menu::DevMenu>,
     mut movies: Option<ResMut<movie_view::Movies>>,
-    (exclude, mut coop, menu_pads, mut netr): (Res<bindings::PadExclude>, ResMut<coop::Coop>, Query<&Gamepad>, ResMut<net::Net>),
+    (exclude, mut coop, menu_pads, mut netr, mut movie_frames): (Res<bindings::PadExclude>, ResMut<coop::Coop>, Query<&Gamepad>, ResMut<net::Net>, Local<u32>),
 ) {
     let _span = crate::perf::span("step_sim");
     let mut elapsed = time.delta().as_nanos().min(u64::MAX as u128) as u64;
@@ -1384,7 +1384,14 @@ fn step_sim(
     // movie starts; the queue is kept and the game runs on until the load completes.
     let loading = play.as_deref().is_some_and(|p| p.play.job_pack().is_some());
     if let Some(mv) = movies.as_deref_mut().filter(|mv| !(loading && mv.idle())) {
-        let playing = mv.step(elapsed, vpad.held(bindings::CROSS) || vpad.held(bindings::START), archive.as_deref_mut().map(|a| &mut a.disc));
+        // The autopilot playing player 1 skips movies (docs/AUTOPLAY.md phase 1): Cross held
+        // from half a second into each, as a player would (SPEC-0026's skip latches after a
+        // frame without it and five with it). Players 2 to 4 only on autoplay skip nothing.
+        let auto = play.as_deref().is_some_and(|p| p.play.autopilot.is_some()) && std::env::var_os("NEOPETS_AUTO_MOVIES").is_none();
+        let held = vpad.held(bindings::CROSS) || vpad.held(bindings::START) || (auto && *movie_frames > 30);
+        let playing = mv.step(elapsed, held, archive.as_deref_mut().map(|a| &mut a.disc));
+        // Frames into the movie playing (from 0 again as each one starts).
+        *movie_frames = if !playing || mv.started.is_some() { 0 } else { *movie_frames + 1 };
         // The played word is set as each movie starts, whoever queued it.
         if let (Some(m), Some(p)) = (mv.started.take(), play.as_deref_mut()) {
             p.play.state.movies.insert(m);
@@ -1867,6 +1874,12 @@ fn step_sim(
             if !p1_page {
                 play.play.autopilot_input(&mut input);
             }
+            // The autopilot's yardstick (docs/AUTOPLAY.md) in the log every minute.
+            if play.play.ticks % 3600 == 0 && play.play.ticks > 0 {
+                if let Some(r) = play.play.autopilot_report() {
+                    info!("{r}");
+                }
+            }
             // NEOPETS_DEV_SCRIPT=1 (diagnostic): the trace's NEOPETS_TRACE_STICK, _FACE, _CROSS and _SQUARE
             // scripts drive the window's hero by play tick, so a traced moment can be pictured.
             if std::env::var_os("NEOPETS_DEV_SCRIPT").is_some() {
@@ -1960,6 +1973,11 @@ fn step_sim(
             if std::env::var_os("NEOPETS_TRACE_BLOCKS").is_some() && play.play.ticks % 60 == 0 {
                 let moved: Vec<String> = play.play.world.blocks.iter().enumerate().filter(|(_, b)| (0..3).any(|k| (b.position[k] - b.home[k]).abs() > 1e-3)).map(|(i, b)| format!("{i} at {:?}", b.position.map(|v| (v * 10.0).round() / 10.0))).collect();
                 println!("BLOCKS {} tick {}: world {} has {} blocks, moved {:?}", if play.play.net_follow { "joiner" } else { "host" }, play.play.ticks, play.play.world.pack, play.play.world.blocks.len(), moved);
+            }
+            // NEOPETS_TRACE_TALKSTATE (diagnostic): the dialogue and scene state every 60 ticks.
+            if std::env::var_os("NEOPETS_TRACE_TALKSTATE").is_some() && play.play.ticks % 60 == 0 {
+                let p = &play.play;
+                println!("TALKSTATE tick {}: dialogue {} box open {} asking {} partner {:?} held {} cut {:?} fade {:.2} job {:?} bars {:.2} state {} flags {}", p.ticks, p.dialogue_open, p.textbox.open, p.textbox.asking(), p.talk_partner, p.held, p.cut.map(|c| c.state), p.fade.alpha, p.job_pack(), p.bars.progress, p.player.loco.state, p.state.flags.len());
             }
             // NEOPETS_TRACE_COOPPOS (diagnostic): every player's position, hero and camera eye
             // every 60 ticks (local co-op).
@@ -7398,6 +7416,12 @@ fn play_trace(
                     println!("      AUTO tick {} world {}: {l}", play.ticks, play.world.pack);
                 }
             }
+            // The yardstick (docs/AUTOPLAY.md) every minute.
+            if play.ticks % 3600 == 0 && play.ticks > 0 {
+                if let Some(r) = play.autopilot_report() {
+                    println!("      {r}");
+                }
+            }
         }
         if let Some(p) = duel_plan {
             input.guard = p.guard;
@@ -7936,6 +7960,9 @@ fn play_trace(
     held.sort_unstable();
     for line in play.duel_report() {
         println!("{line}");
+    }
+    if let Some(r) = play.autopilot_report() {
+        println!("{r}");
     }
     println!("Held items at the end: {held:?}; {} NP; weapon {:?}, shield {:?}, entries {:?}", play.state.neopoints, play.weapon, play.shield, play.equipment.entries);
     if save_test {

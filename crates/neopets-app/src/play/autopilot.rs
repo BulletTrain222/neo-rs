@@ -88,6 +88,17 @@ pub struct Autopilot {
     pack: u32,
     /// The co-op seat it plays (`others` index), None for player 1's.
     seat: Option<usize>,
+    /// The tick it began hanging from a ledge or a hang point (let go after a while).
+    hanging_since: Option<u64>,
+    /// Wanders started for want of a route (each goes toward another open point).
+    wanders: u32,
+    /// The watchdog's last start-afresh tick.
+    watchdog_at: u64,
+    /// Herding's stuck test: where the hero stood and when (it is stuck only when it has not
+    /// moved, the point behind the Whinny moving with it).
+    herd_still: Option<([f32; 3], u64)>,
+    /// The run's yardstick (player 1's autopilot only).
+    report: Report,
     /// Counts for the summary.
     pub fights: u32,
     pub items: u32,
@@ -95,7 +106,113 @@ pub struct Autopilot {
     pub worlds: Vec<u32>,
 }
 
+/// The yardstick of an autoplay run (docs/AUTOPLAY.md, phase 0): how far it got in the story
+/// goals (`neopets_sim::autogoal`), the longest stretch with no progress, and where its time went.
+#[derive(Clone, Debug, Default)]
+struct Report {
+    /// The first tick measured.
+    started: Option<u64>,
+    /// Each new furthest goal, with the tick it was met.
+    reached: Vec<(u16, u64)>,
+    best_goal: u16,
+    best_mark: usize,
+    worlds: usize,
+    /// The last tick with progress (a goal, a new flag or item, a new world), and the longest
+    /// stretch without (ticks, from tick).
+    last_progress: u64,
+    longest_gap: (u64, u64),
+    /// Ticks stuck (backing off or giving up), with no route, holding a block, with nothing left
+    /// to do.
+    stuck: u64,
+    no_route: u64,
+    block: u64,
+    idle: u64,
+    deaths: u32,
+    was_down: bool,
+    /// The watchdog's starts afresh: the tick and the pack.
+    watchdogs: Vec<(u64, u32)>,
+}
+
+/// Three minutes with no progress start the autopilot afresh where it is.
+const WATCHDOG: u64 = 3 * 60 * 60;
+
 impl Play {
+    /// One tick of the yardstick, after the autopilot's tick.
+    fn autopilot_measure(&self, a: &mut Autopilot) {
+        let t = self.ticks;
+        let goal = neopets_sim::autogoal::furthest(&self.state, self.world.pack).map_or(0, |g| g.n);
+        let mark = self.progress_mark();
+        let r = &mut a.report;
+        if r.started.is_none() {
+            r.started = Some(t);
+            r.last_progress = t;
+            (r.best_goal, r.best_mark, r.worlds) = (goal, mark, a.worlds.len());
+        }
+        let mut progress = false;
+        if goal > r.best_goal {
+            r.best_goal = goal;
+            r.reached.push((goal, t));
+            progress = true;
+        }
+        if mark > r.best_mark {
+            r.best_mark = mark;
+            progress = true;
+        }
+        if a.worlds.len() > r.worlds {
+            r.worlds = a.worlds.len();
+            progress = true;
+        }
+        if progress {
+            r.last_progress = t;
+        }
+        let gap = t.saturating_sub(r.last_progress);
+        if gap > r.longest_gap.0 {
+            r.longest_gap = (gap, r.last_progress);
+        }
+        let doing = a.doing.as_str();
+        if doing.starts_with("stuck") {
+            r.stuck += 1;
+        } else if doing.starts_with("no route") || doing.starts_with("no way") {
+            r.no_route += 1;
+        } else if doing.starts_with("nothing left") || doing.starts_with("seen everything") {
+            r.idle += 1;
+        }
+        if self.player.loco.state == neopets_sim::hero::BLOCK {
+            r.block += 1;
+        }
+        let down = self.death.page.is_some() || self.player.hero_hp <= 0;
+        if down && !r.was_down {
+            r.deaths += 1;
+        }
+        r.was_down = down;
+    }
+
+    /// The yardstick's line (player 1's autopilot), for the trace and the log.
+    pub fn autopilot_report(&self) -> Option<String> {
+        let a = self.autopilot.as_ref()?;
+        let r = &a.report;
+        let s = |ticks: u64| ticks as f32 / 60.0;
+        let furthest = neopets_sim::autogoal::ACT1.get((r.best_goal as usize).wrapping_sub(1)).map_or("none".to_string(), |g| format!("{} ({})", g.n, g.what));
+        let next = neopets_sim::autogoal::next(&self.state, self.world.pack).map_or("none".to_string(), |g| format!("{} ({})", g.n, g.what));
+        let reached: Vec<String> = r.reached.iter().map(|(n, t)| format!("{n}@{:.0}s", s(t - r.started.unwrap_or(0)))).collect();
+        let dogs: Vec<String> = r.watchdogs.iter().map(|(t, p)| format!("{:.0}s in {p}", s(t - r.started.unwrap_or(0)))).collect();
+        Some(format!(
+            "AUTOREPORT tick {}: furthest goal {furthest} of 99, next {next} | reached {} | longest without progress {:.0} s (from tick {}) | stuck {:.0} s, no route {:.0} s, holding a block {:.0} s, nothing to do {:.0} s | deaths {} | worlds {} | watchdog {} [{}]",
+            self.ticks,
+            reached.join(" "),
+            s(r.longest_gap.0),
+            r.longest_gap.1,
+            s(r.stuck),
+            s(r.no_route),
+            s(r.block),
+            s(r.idle),
+            r.deaths,
+            a.worlds.len(),
+            dogs.len(),
+            dogs.join(", ")
+        ))
+    }
+
     /// F7: the autopilot on or off. In local co-op on one PC it steps: every player, then
     /// players 2 to 4 only (you play player 1), then off.
     pub fn toggle_autopilot(&mut self) {
@@ -172,6 +289,7 @@ impl Play {
     pub fn autopilot_input(&mut self, input: &mut HeroInput) {
         let Some(mut a) = self.autopilot.take() else { return };
         self.autopilot_tick(&mut a, input);
+        self.autopilot_measure(&mut a);
         self.autopilot = Some(a);
     }
 
@@ -195,11 +313,55 @@ impl Play {
                 a.worlds.push(pack);
             }
         }
+        // The watchdog (docs/AUTOPLAY.md phase 1; player 1's, which keeps the yardstick): three
+        // minutes with no progress and it forgets what it gave up on here, the cells it found
+        // blocked and the places and spots seen, sets the round-up aside for two minutes if that
+        // is what it was doing, and chooses again. Again every three minutes while none comes.
+        if a.seat.is_none() && a.report.started.is_some() && t > a.report.last_progress + WATCHDOG && t > a.watchdog_at + WATCHDOG {
+            a.watchdog_at = t;
+            a.report.watchdogs.push((t, pack));
+            a.skip.retain(|(p, _), _| *p != pack);
+            a.blocked.remove(&pack);
+            a.places.retain(|(p, _)| *p != pack);
+            a.spots.retain(|(p, _), _| *p != pack);
+            if a.target == Target::Herd {
+                a.skip.insert((pack, Target::Herd), t + 7200);
+            }
+            a.target = Target::None;
+            a.route.clear();
+            a.onward = None;
+            a.no_onward.remove(&pack);
+            a.backoff = None;
+            a.doing = "no progress for 3 minutes: starting afresh here".into();
+            if std::env::var_os("NEOPETS_TRACE_AUTO").is_some() {
+                println!("      AUTO watchdog on tick {t} in {pack} at {:?}", hero.map(|v| v.round()));
+            }
+            return;
+        }
         // The game-over page: Continue.
         if self.death.page.is_some() {
             a.doing = "game over: continuing".into();
             input.jump = t % 60 == 0;
             return;
+        }
+        // Holds it never means to be in (SPEC-0058's PUSH and CLIMB goals are not played yet):
+        // a block is let go at once (the stick centred until the let-go label, 20, shows; then
+        // Square: SPEC-0033 Behavior 4A.2); a ledge or a hang point after 2 s.
+        let state = self.player.loco.state;
+        if state == neopets_sim::hero::BLOCK {
+            a.doing = "letting go of a block".into();
+            input.square = self.prompt_shown == Some(20) && t % 10 == 0;
+            return;
+        }
+        if matches!(state, neopets_sim::hero::LEDGE | neopets_sim::hero::HANG) {
+            let since = *a.hanging_since.get_or_insert(t);
+            if t > since + 120 {
+                a.doing = "letting go of a ledge".into();
+                input.square = self.prompt_shown == Some(20) && t % 10 == 0;
+                return;
+            }
+        } else {
+            a.hanging_since = None;
         }
         // Boxes and prompts: a question gets Yes, a box gets Square, a prompt is taken (not the
         // save point's or a shop's, which open screens of their own).
@@ -223,7 +385,9 @@ impl Play {
         // A door's Enter (13) or Exit (26) only when a door is the target, so walking past a
         // door does not take it.
         let door_prompt = matches!(self.prompt_shown, Some(13 | 26));
-        if let Some(id) = self.prompt_shown.filter(|_| !self.save_prompt && self.buyable.is_none() && (!door_prompt || matches!(a.target, Target::Door(_)))) {
+        // Not a block's grab (10) or a hold's let-go (20): those are the hold rule's above.
+        let hold_prompt = matches!(self.prompt_shown, Some(10 | 20));
+        if let Some(id) = self.prompt_shown.filter(|_| !self.save_prompt && self.buyable.is_none() && !hold_prompt && (!door_prompt || matches!(a.target, Target::Door(_)))) {
             let key = (pack, id, (hero[0] / 4.0).round() as i32, (hero[2] / 4.0).round() as i32);
             let mark = self.progress_mark();
             // A door it means to use is always taken.
@@ -375,11 +539,47 @@ impl Play {
                 return;
             }
         }
-        // Herding: straight at the point behind the Whinny once near (the Whinny moves).
+        // Herding: straight at the point behind the Whinny once near (the Whinny moves), at a
+        // walk (0.7 of the stick, as `--trace-to herd` and NEOPETS_COOP_HERD do: those pen all
+        // three in about 4,500 ticks); within 2 of it, stand.
+        // On the pen's side of the Whinny (more than 60 degrees off the point behind it) and
+        // within 9, it circles round at 7 (a Whinny flees inside 5 and settles beyond 8), toward
+        // the point 45 degrees behind on its own side, so it does not drive the Whinny away from
+        // the pen on the way. Stuck only when the hero has not moved 0.5 in a second.
         if a.target == Target::Herd && d < 20.0 {
-            (input.forward, input.side) = self.stick_toward(goal[0], goal[2]);
-            input.run = d > 6.0;
-            self.autopilot_unstick(a, input, d);
+            let mut aim = [goal[0], goal[2]];
+            if let Some((w, pen)) = self.herd_target() {
+                let (ux, uz) = (w[0] - pen[0], w[2] - pen[2]);
+                let ul = ux.hypot(uz).max(1e-6);
+                let (ux, uz) = (ux / ul, uz / ul);
+                let (vx, vz) = (hero[0] - w[0], hero[2] - w[2]);
+                let dist = vx.hypot(vz);
+                if dist < 9.0 && vx * ux + vz * uz < 0.5 * dist {
+                    // The side the hero is on (left or right of the line from the pen).
+                    let side = if ux * vz - uz * vx >= 0.0 { 1.0 } else { -1.0 };
+                    let (px, pz) = (-uz * side, ux * side);
+                    let (ax, az) = (ux + px, uz + pz);
+                    let al = ax.hypot(az).max(1e-6);
+                    aim = [w[0] + 7.0 * ax / al, w[2] + 7.0 * az / al];
+                    a.doing = "herding: circling round a Whinny".into();
+                }
+            }
+            if (aim[0] - hero[0]).hypot(aim[1] - hero[2]) > 2.0 {
+                let (f, s) = self.stick_toward(aim[0], aim[1]);
+                (input.forward, input.side) = (0.7 * f, 0.7 * s);
+            }
+            match a.herd_still {
+                Some((at, since)) if (at[0] - hero[0]).hypot(at[2] - hero[2]) < 0.5 => {
+                    if t > since + 60 && (input.forward != 0.0 || input.side != 0.0) {
+                        a.herd_still = None;
+                        let side = if (t / 60) % 2 == 0 { 1.0 } else { -1.0 };
+                        a.backoff = Some((t + 30, (-0.5, side)));
+                        input.jump = true;
+                        a.doing = "herding: stuck, backing off".into();
+                    }
+                }
+                _ => a.herd_still = Some((hero, t)),
+            }
             return;
         }
         // Talk: the Talk label is up and the target is within talking range (5.8), facing it, so
@@ -404,7 +604,7 @@ impl Play {
         // The route: planned once per target (again after 10 s), followed waypoint by waypoint.
         if a.route.is_empty() || t >= a.chosen_at + 600 && t % 600 == 0 {
             let avoid = a.blocked.get(&pack).cloned().unwrap_or_default();
-            match self.route_avoiding(60_000, Goal::PointAt([goal[0], goal[2], goal[1]]), &avoid).or_else(|| self.route_avoiding(60_000, Goal::Point([goal[0], goal[2]]), &avoid)) {
+            match self.route_escaping(60_000, Goal::PointAt([goal[0], goal[2], goal[1]]), &avoid).or_else(|| self.route_escaping(60_000, Goal::Point([goal[0], goal[2]]), &avoid)) {
                 Some(mut r) => {
                     a.no_route = 0;
                     // The route ends on a lattice point up to 3 short: finish at the exact point
@@ -415,16 +615,27 @@ impl Play {
                 // Close but off the walkable ground (a door's middle sits in its wall): straight
                 // at it.
                 None if d < 8.0 => a.route = vec![[goal[0], goal[2]]],
+                // The herding point can sit off the ground (the Whinny by a fence): straight at
+                // it; it moves as the Whinny does.
+                None if a.target == Target::Herd => a.route = vec![[goal[0], goal[2]]],
                 None => {
                     a.skip.insert((pack, a.target), t + 3600);
                     a.target = Target::None;
                     a.doing = "no way there; choosing again".into();
                     a.no_route += 1;
                     if a.no_route >= 5 {
-                        // Wander a second in a direction from the tick count, with a jump.
+                        // Wander a second toward an open point near by (another each time), else
+                        // in a direction from the tick count, with a jump.
                         a.no_route = 0;
-                        let ang = (t % 628) as f32 / 100.0;
-                        a.backoff = Some((t + 60, (ang.cos(), ang.sin())));
+                        a.wanders += 1;
+                        let stick = match self.open_point_near_hero(a.wanders as usize) {
+                            Some(q) => self.stick_toward(q[0], q[2]),
+                            None => {
+                                let ang = (t % 628) as f32 / 100.0;
+                                (ang.cos(), ang.sin())
+                            }
+                        };
+                        a.backoff = Some((t + 60, stick));
                         input.jump = true;
                         a.doing = "no routes from here: wandering".into();
                     }
@@ -497,13 +708,20 @@ impl Play {
                 a.progress_at = t;
                 // Remember the step it could not take, back off sideways (alternating sides)
                 // for half a second with a jump, and plan again round it.
-                if let Some(w) = a.route.first() {
+                if let Some(w) = a.route.first().filter(|_| a.target != Target::Herd) {
                     a.blocked.entry(self.world.pack).or_default().insert(((w[0] / 4.0).round() as i32, (w[1] / 4.0).round() as i32));
                 }
                 let side = if a.jumps % 2 == 0 { 1.0 } else { -1.0 };
                 a.backoff = Some((t + 30, (-0.5, side)));
                 input.jump = true;
                 a.doing = format!("stuck: backing off ({})", a.jumps);
+                a.route.clear();
+            } else if a.target == Target::Herd {
+                // The round-up resets when the farm is left, so herding is never given up here
+                // (the watchdog may set it aside): back off and go on.
+                a.jumps = 0;
+                a.progress_at = t;
+                a.best = f32::MAX;
                 a.route.clear();
             } else {
                 a.skip.insert((self.world.pack, a.target), t + 3600);
@@ -629,7 +847,7 @@ impl Play {
             a.no_onward.clear();
         }
         if !a.no_onward.contains(&pack) && a.onward.is_none() {
-            match self.route_avoiding(120_000, Goal::NewNeighbour, a.blocked.get(&pack).unwrap_or(&HashSet::new())) {
+            match self.route_escaping(120_000, Goal::NewNeighbour, a.blocked.get(&pack).unwrap_or(&HashSet::new())) {
                 Some(r) => {
                     let e = *r.last().unwrap_or(&[hero[0], hero[2]]);
                     a.onward = Some([e[0], hero[1], e[1]]);

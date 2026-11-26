@@ -6,6 +6,7 @@ pub mod aimview;
 pub mod atmosphere;
 pub mod attack;
 pub mod attackmgr;
+pub mod autogoal;
 pub mod camera;
 pub mod chain;
 pub mod climb;

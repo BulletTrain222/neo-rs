@@ -3058,14 +3058,95 @@ impl Play {
         // First a route the hero's body fits along; failing that, the plain one (a tight gap or a
         // goal inside something; the test tool's walker then finds out).
         let solids = RouteSolids::of(self);
-        self.route_search(max_nodes, goal, avoid, Some(&solids)).or_else(|| self.route_search(max_nodes, goal, avoid, None))
+        let p = self.player.loco.position();
+        self.route_search(p, max_nodes, goal, avoid, Some(&solids)).0.or_else(|| self.route_search(p, max_nodes, goal, avoid, None).0)
     }
 
-    /// The breadth-first route search; with `solids`, a step needs its end point and its middle
-    /// clear of them for the hero's body (except the first steps away from where he stands).
-    fn route_search(&self, max_nodes: usize, goal: Goal, avoid: &std::collections::HashSet<(i32, i32)>, solids: Option<&RouteSolids>) -> Option<Vec<[f32; 2]>> {
-        let o = self.other.as_ref();
+    /// The autopilot's route (docs/AUTOPLAY.md phase 1): `route_avoiding`, and when the hero's
+    /// own spot is boxed in (fewer than 40 lattice cells reached from it: he stands on or against
+    /// something the lattice does not see, or the cells to avoid wall him in), the same without
+    /// the cells to avoid, then from the open lattice points within 8.5 he can walk straight to,
+    /// that point first. A goal out of reach from open ground is not searched for again from
+    /// each point.
+    pub fn route_escaping(&self, max_nodes: usize, goal: Goal, avoid: &std::collections::HashSet<(i32, i32)>) -> Option<Vec<[f32; 2]>> {
+        const BOXED: usize = 40;
+        let solids = RouteSolids::of(self);
         let p = self.player.loco.position();
+        let search = |s: [f32; 3], avoid: &std::collections::HashSet<(i32, i32)>| {
+            let (r, n) = self.route_search(s, max_nodes, goal, avoid, Some(&solids));
+            if r.is_some() {
+                return (r, n);
+            }
+            let (r, m) = self.route_search(s, max_nodes, goal, avoid, None);
+            (r, n.max(m))
+        };
+        let (r, n) = search(p, avoid);
+        if r.is_some() || n >= BOXED {
+            return r;
+        }
+        let none = std::collections::HashSet::new();
+        if !avoid.is_empty() {
+            let (r, n) = search(p, &none);
+            if r.is_some() || n >= BOXED {
+                return r;
+            }
+        }
+        for s in self.open_points_near(p, &solids) {
+            let (r, n) = self.route_search(s, max_nodes, goal, &none, Some(&solids));
+            if let Some(mut r) = r {
+                r.insert(0, [s[0], s[2]]);
+                return Some(r);
+            }
+            if n >= BOXED {
+                return None;
+            }
+        }
+        None
+    }
+
+    /// The lattice points within 8.5 of `p` (nearest first) with ground no more than 1.5 above
+    /// it, clear of solids for the hero's body, and no wall between: where a boxed-in hero can
+    /// step to.
+    fn open_points_near(&self, p: [f32; 3], solids: &RouteSolids) -> Vec<[f32; 3]> {
+        let step = 4.0;
+        let (cx, cz) = ((p[0] / step).round() as i32, (p[2] / step).round() as i32);
+        let mut out: Vec<(f32, [f32; 3])> = Vec::new();
+        for dx in -2..=2 {
+            for dz in -2..=2 {
+                let (x, z) = ((cx + dx) as f32 * step, (cz + dz) as f32 * step);
+                let d = (x - p[0]).hypot(z - p[2]);
+                if !(1.0..=8.5).contains(&d) {
+                    continue;
+                }
+                let h = self.world.probe(x, z, p[1] + 2.5);
+                if !h.found || h.height > p[1] + 1.5 {
+                    continue;
+                }
+                let (a, b) = ([p[0], p[1] + 1.5, p[2]], [x, h.height + 1.5, z]);
+                let wall = self.world.ground.as_ref().is_some_and(|g| g.frames_at(p[0], p[2]).iter().chain(g.frames_at(x, z).iter()).any(|f| f.crossed_by(a, b)));
+                if wall || solids.hits(&self.world, [x, h.height, z]) {
+                    continue;
+                }
+                out.push((d, [x, h.height, z]));
+            }
+        }
+        out.sort_by(|a, b| a.0.total_cmp(&b.0));
+        out.into_iter().map(|(_, q)| q).collect()
+    }
+
+    /// An open lattice point near the hero to step to (`open_points_near`), the `pick`-th of them
+    /// (wrapping), for a boxed-in autopilot's wander.
+    pub fn open_point_near_hero(&self, pick: usize) -> Option<[f32; 3]> {
+        let solids = RouteSolids::of(self);
+        let pts = self.open_points_near(self.player.loco.position(), &solids);
+        (!pts.is_empty()).then(|| pts[pick % pts.len()])
+    }
+
+    /// The breadth-first route search from `p`, with the count of lattice cells it reached;
+    /// with `solids`, a step needs its end point and its middle clear of them for the hero's
+    /// body (except the first steps away from where he stands).
+    fn route_search(&self, p: [f32; 3], max_nodes: usize, goal: Goal, avoid: &std::collections::HashSet<(i32, i32)>, solids: Option<&RouteSolids>) -> (Option<Vec<[f32; 2]>>, usize) {
+        let o = self.other.as_ref();
         let step = 4.0;
         // Cells are keyed by height too (2-unit bands), so stacked floors are separate nodes.
         let key = |x: f32, z: f32, y: f32| ((x / step).round() as i32, (z / step).round() as i32, (y / 2.0).round() as i32);
@@ -3086,7 +3167,7 @@ impl Play {
         while let Some(k) = queue.pop_front() {
             if came.len() > max_nodes {
                 eprintln!("route search: node limit {max_nodes} reached");
-                return None;
+                return (None, came.len());
             }
             let (_, y) = came[&k];
             let (x, z) = (k.0 as f32 * step, k.1 as f32 * step);
@@ -3135,12 +3216,12 @@ impl Play {
                         c = came[&c].0;
                     }
                     route.reverse();
-                    return Some(route);
+                    return (Some(route), came.len());
                 }
                 queue.push_back(n);
             }
         }
-        None
+        (None, came.len())
     }
 
     /// Diagnostic: put the hero 3 units in front of door k of the current world (on the side
@@ -9659,6 +9740,23 @@ impl Play {
         let d = (c.position[0] - p[0]).hypot(c.position[2] - p[2]);
         // Roberta fights from range: close within 16 (her shots fly along her facing).
         Some(([c.position[0], c.position[2]], d < if self.hero_index == 1 { 16.0 } else { 4.5 }))
+    }
+
+    /// The nearest Whinny not penned and the free pen point nearest it (the first pen when all
+    /// are taken): (Whinny, pen).
+    pub fn herd_target(&self) -> Option<([f32; 3], [f32; 3])> {
+        let p = self.player.loco.position();
+        let w = self
+            .characters
+            .iter()
+            .filter(|c| c.pack == self.world.pack && c.whinny.as_ref().is_some_and(|w| !w.penned()))
+            .min_by(|a, b| {
+                let d = |c: &Character| (c.position[0] - p[0]).hypot(c.position[2] - p[2]);
+                d(a).total_cmp(&d(b))
+            })?;
+        let hd = |q: [f32; 3]| (w.position[0] - q[0]).hypot(w.position[2] - q[2]);
+        let pen = self.world.pens.iter().filter(|pn| !pn.occupied).min_by(|a, b| hd(a.point).total_cmp(&hd(b.point))).or(self.world.pens.first())?.point;
+        Some((w.position, pen))
     }
 
     /// Diagnostic herding goal: 3.5 behind the nearest Whinny that is not penned, on the far

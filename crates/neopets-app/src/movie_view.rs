@@ -123,6 +123,16 @@ impl Movies {
             if self.off {
                 println!("movie {index}: passed over (Movie cutscenes off)");
                 self.started = Some(index);
+                // Every queued movie is passed over at once, so the hand-off (`ended`, then
+                // `Play::after_movies`) comes on this frame before the game runs on, as after
+                // played movies. One a frame let the game tick between them: a new game's
+                // opening talk opened its box in those ticks and the hand-off then cleared the
+                // box, leaving the talk open with no box and no control (seen with Movies off).
+                // Each was counted as played when queued (GameState::queue_movie).
+                while let Some(next) = self.queue.pop_front() {
+                    println!("movie {next}: passed over (Movie cutscenes off)");
+                    self.started = Some(next);
+                }
                 return false;
             }
             let Some((name, h)) = self.table.get(index as usize).cloned().flatten() else {
