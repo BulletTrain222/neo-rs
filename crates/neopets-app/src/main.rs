@@ -6574,7 +6574,9 @@ fn play_trace(
         // NEOPETS_TRACE_DROP_ITEM=id picks the item; NEOPETS_TRACE_DROP takes a list of ticks.
         if std::env::var("NEOPETS_TRACE_DROP").unwrap_or_default().split(',').filter_map(|t| t.trim().parse::<u64>().ok()).any(|k| k == play.ticks) {
             let id = std::env::var("NEOPETS_TRACE_DROP_ITEM").ok().and_then(|v| v.parse().ok()).unwrap_or(160);
-            let n = play.dev_drop(id, 6.0);
+            // NEOPETS_TRACE_DROP_AHEAD=d: that far ahead of the hero (default 6).
+            let ahead = std::env::var("NEOPETS_TRACE_DROP_AHEAD").ok().and_then(|v| v.parse().ok()).unwrap_or(6.0);
+            let n = play.dev_drop(id, ahead);
             println!("      developer drop on tick {}: {n} world items", play.ticks);
         }
         if quit_at.is_some_and(|k| k == play.ticks) || std::mem::take(&mut play.teardown_wanted) {
@@ -7425,6 +7427,13 @@ fn play_trace(
             }
             // NEOPETS_COOP_ATTACK: player 2 stands and attacks every 40 ticks instead (with
             // NEOPETS_TRACE_GOD player 1 is not hit).
+            // NEOPETS_COOP_TALK="tick:name": player 2 put in front of that character pressing Square.
+            if let Some((t, name)) = std::env::var("NEOPETS_COOP_TALK").ok().as_deref().and_then(|v| v.split_once(':')).map(|(a, b)| (a.trim().parse::<u64>().ok(), b.to_string())) {
+                if t == Some(play.ticks) {
+                    let found = play.diag_p2_talk(&name);
+                    println!("COOP talk: player 2 at {name} on tick {}: {found}", play.ticks);
+                }
+            }
             // NEOPETS_COOP_DROP=tick: the developer coin drop 6 units ahead of player 2 on that tick.
             if std::env::var("NEOPETS_COOP_DROP").ok().and_then(|v| v.parse::<u64>().ok()) == Some(play.ticks) && !play.others.is_empty() {
                 play.swap_player(0);
@@ -7664,6 +7673,13 @@ fn play_trace(
         if now != statuses_shown {
             println!("      hero statuses {now:?} on tick {} (hp {}, mp {})", play.ticks, play.player.hero_hp, play.player.hero_mp);
             statuses_shown = now;
+        }
+        // NEOPETS_TRACE_CLIPS (co-op): every 10 ticks each player's clip and its progress, with
+        // whether a box is open.
+        if std::env::var_os("NEOPETS_TRACE_CLIPS").is_some() && play.ticks % 10 == 0 {
+            let clip = |c: neopets_sim::hero::ClipState| (c.action, (c.progress * 100.0).round() / 100.0);
+            let others: Vec<_> = play.others.iter().map(|o| (o.loco.state, clip(o.hero.clip_state()), o.loco.rate)).collect();
+            println!("      CLIPS tick {} box {}: player 1 {:?} | others {:?}", play.ticks, play.dialogue_open, (play.player.loco.state, clip(play.player.hero.clip_state()), play.player.loco.rate), others);
         }
         if !play.last_pickup.is_empty() && play.last_pickup != last_pickup {
             last_pickup = play.last_pickup.clone();

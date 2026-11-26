@@ -17,7 +17,9 @@ together, as in a one-player game: whenever the story lets that hero switch, eac
 their own (two players may be the same hero). Local co-op is off while you host or join online.
 What a player picks up shows on their own part of the screen: the item popup, its sparkles,
 the Neopoints gained, and an item's pose and text box are theirs: the others play on while they
-read it (a story talk still holds everyone). F7 (autoplay) plays
+read it (a story talk still holds everyone). Every player is heard (footsteps, swings, voice),
+and every player can talk to townsfolk: near one, Talk shows on that player's part of the
+screen and its Square starts the talk. F7 (autoplay) plays
 every player: players 2 to 4 fight enemies and take items near them and otherwise stay beside
 player 1.
 

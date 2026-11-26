@@ -1542,6 +1542,14 @@ pub struct Player {
     /// This player's autopilot (local co-op, not player 1, whose is `Play::autopilot`): on and
     /// off with player 1's, each with its own memory (`Play::coop_autopilot`).
     pub autopilot: Option<Autopilot>,
+    /// This player's footstep frame and last state for its own footsteps, landings and jump
+    /// voice (local co-op, not player 1, whose are `Play::foot_frame` and `last_state`).
+    pub foot_frame: Option<(usize, i32)>,
+    pub last_state: u8,
+    /// This player's talker list and talk candidate (local co-op, not player 1, whose are
+    /// `Play::talkers` and `talker`): it talks to townsfolk on its own.
+    pub talkers: neopets_sim::lock::TalkerList,
+    pub talker: Option<(u64, f32)>,
 }
 
 pub struct Play {
@@ -1747,6 +1755,9 @@ pub struct Play {
     /// The talker list (SPEC-0022) and its eligible leader with its distance.
     talkers: neopets_sim::lock::TalkerList,
     talker: Option<(u64, f32)>,
+    /// Who started the conversation (co-op): None player 1, Some(i) `others[i]`; the partner
+    /// turns toward that player.
+    talk_seat: Option<usize>,
     /// Diagnostic: the fight trace's target by character name (NEOPETS_TRACE_TARGET).
     pub fight_target: Option<String>,
     /// The duel trace (diagnostic; NEOPETS_TRACE_DUEL).
@@ -2581,6 +2592,10 @@ impl Play {
                 showcase_fx: None,
                 coin_line: (0, 0),
                 autopilot: None,
+                foot_frame: None,
+                last_state: 1,
+                talkers: Default::default(),
+                talker: None,
                 who: 0,
                 root_step: [0.0; 3],
                 loco,
@@ -2794,6 +2809,7 @@ impl Play {
             rebind: Vec::new(),
             talkers: Default::default(),
             talker: None,
+            talk_seat: None,
             fight_target: None,
             fight_duel: None,
             autopilot: None,
@@ -5221,6 +5237,7 @@ impl Play {
                 let pack = self.characters[i].pack;
                 self.talk_partner = Some(self.characters[i].name.clone());
                 self.talk_with = Some(self.characters[i].id);
+                self.talk_seat = self.running_seat();
                 // SetConversationTarget clears both characters' emote queues.
                 self.hero_emotes.clear();
                 self.characters[i].emotes.clear();
@@ -12048,18 +12065,27 @@ impl Play {
                 Some(neopets_sim::textbox::BoxEvent::Advanced) => self.cue(0x98),
                 None => {}
             }
-            self.emote_requests();
-            self.emote_consumers();
+            // The box's emotes own player 1's clip only while the box holds player 1 (they
+            // restarted player 1's walk every tick under another player's item box).
             if mine {
+                self.emote_requests();
+                self.emote_consumers();
                 input = HeroInput::default();
             }
             // SPEC-0056 Talk facing: in the conversation the hero turns toward its partner
             // with weight 0.1 and the partner toward the hero with weight 0.3.
-            if let Some(c) = self.talk_with.and_then(|id| self.characters.iter_mut().find(|c| c.id == id)) {
-                let h = self.player.loco.position();
+            // (Co-op: the partner turns toward the player who started the talk, and player 1
+            // turns only in its own.)
+            let talker_at = match self.talk_seat {
+                Some(k) => self.others.get(k).map(|o| o.loco.position()),
+                None => Some(self.player.loco.position()),
+            };
+            if let (Some(c), Some(h)) = (self.talk_with.and_then(|id| self.characters.iter_mut().find(|c| c.id == id)), talker_at) {
                 let to_hero = [h[0] - c.position[0], 0.0, h[2] - c.position[2]];
                 c.facing = neopets_sim::hero::steer(c.facing, to_hero, 0.3);
-                self.player.loco.steer_toward(to_hero.map(|v| -v), 0.1);
+                if self.talk_seat.is_none() {
+                    self.player.loco.steer_toward(to_hero.map(|v| -v), 0.1);
+                }
             }
         }
         // SPEC-0052 Control locks: the script hold, a running camera play and a moving fade
@@ -20114,6 +20140,19 @@ impl Play {
         }
     }
 
+    /// Diagnostic (NEOPETS_COOP_TALK): player 2 put 2.5 in front of the named character of the
+    /// current world, facing it, pressing Square for 20 ticks. Returns whether it was found.
+    pub fn diag_p2_talk(&mut self, name: &str) -> bool {
+        let pack = self.world.pack;
+        let Some(c) = self.characters.iter().find(|c| c.pack == pack && c.name == name) else { return false };
+        let (p, f) = (c.position, c.facing);
+        let at = [p[0] + 2.5 * f[0], p[1], p[2] + 2.5 * f[2]];
+        let Some(o) = self.others.first_mut() else { return false };
+        o.loco.teleport(at, [-f[0], 0.0, -f[2]]);
+        self.diag_p2_square = 20;
+        true
+    }
+
     /// Every other player leaves (local co-op).
     pub fn remove_player(&mut self) {
         self.keep_players(0);
@@ -20510,12 +20549,17 @@ impl Play {
             self.hero_index = who;
             self.weapon = self.equipment.entries[0][who];
             self.shield = self.equipment.entries[1][who];
+            // On one PC its sounds come from its own voice, weapon and shield blocks for its step
+            // (online the host's sounds go to the joiner as they are).
+            let hero_slots = (!self.coop_remote).then(|| self.coop_hero_sound_slots());
             self.camera_step(pad);
-            // Player 2's lock-on and target list (its attack turn and aim), as player 1's;
-            // the talker list stays player 1's.
-            let talk = (self.talkers.clone(), self.talker);
+            // Player 2's lock-on and target list (its attack turn and aim) and its own talker
+            // list, as player 1's.
+            std::mem::swap(&mut self.talkers, &mut self.player.talkers);
+            let p1_talker = std::mem::replace(&mut self.talker, self.player.talker);
             self.lock_step();
-            (self.talkers, self.talker) = talk;
+            std::mem::swap(&mut self.talkers, &mut self.player.talkers);
+            self.player.talker = std::mem::replace(&mut self.talker, p1_talker);
             let (forward, left) = self.player.camera.rows();
             // Player 2's own quick-item and Mote panels (its D-pad and Triangle), with its HUD
             // record swapped in for their tweens and re-arms; an item goes to player 2.
@@ -20648,7 +20692,27 @@ impl Play {
             if std::env::var_os("NEOPETS_TRACE_APART").is_some() && self.diag_p2_square > 0 {
                 println!("APART tick {}: player 2 free {free} (dialogue {} down {:?}) remote {} alone {}", self.ticks, self.dialogue_open, self.player.down, self.coop_remote, self.coop_doors_alone);
             }
-            if free {
+            // Its talks (the user's report: only player 1 could talk), as player 1's chooser: a
+            // townsperson near it shows Talk on its half and its Square starts the conversation
+            // (which holds every player, as player 1's does); a talk candidate claims the press
+            // before the doors. Not for a joiner's player (online talks stay the host's).
+            let talked = free && !self.coop_remote && {
+                let saved = (std::mem::replace(&mut self.talker, self.player.talker), std::mem::take(&mut self.talk_prompt));
+                let claimed = self.talk_step();
+                // NEOPETS_TRACE_COOPTALK: player 2's talk candidate, prompt and Square.
+                if std::env::var_os("NEOPETS_TRACE_COOPTALK").is_some() && self.ticks % 10 == 0 {
+                    let h = self.player.loco.position();
+                    let near: Vec<_> = self.characters.iter().filter(|c| c.pack == self.world.pack && c.townsfolk.is_some()).map(|c| (c.name.clone(), ((c.position[0] - h[0]).hypot(c.position[2] - h[2]) * 10.0).round() / 10.0, c.inactive)).collect();
+                    println!("COOPTALK tick {}: player {} at {:?} facing {:?} talker {:?} candidate {:?} prompt {} square {} claimed {claimed}; townsfolk {near:?}", self.ticks, i + 2, h.map(|v| v.round()), self.player.loco.facing.map(|v| (v * 100.0).round() / 100.0), self.talker, self.talk_candidate().map(|c| (self.characters[c.0].name.clone(), c.1)), self.talk_prompt, self.square_now);
+                }
+                self.player.captions.1 = std::mem::replace(&mut self.talk_prompt, saved.1);
+                self.talker = saved.0;
+                claimed
+            };
+            if !talked {
+                self.player.captions.1 = false;
+            }
+            if free && !talked {
                 // Doors take Only you, online: a door player 2 is about to take is not taken
                 // here; the joiner's own game takes it (net.rs, apart).
                 if self.coop_remote && self.coop_doors_alone && self.net_apart_ok {
@@ -20690,6 +20754,15 @@ impl Play {
             }
             self.player.items_drawn = self.hero_items();
             self.pickup_step();
+            // Its own footsteps, landings, jump voice and warnings (the user's report: only
+            // player 1 was heard), on one PC.
+            if hero_slots.is_some() {
+                std::mem::swap(&mut self.foot_frame, &mut self.player.foot_frame);
+                std::mem::swap(&mut self.last_state, &mut self.player.last_state);
+                self.hero_sounds();
+                std::mem::swap(&mut self.foot_frame, &mut self.player.foot_frame);
+                std::mem::swap(&mut self.last_state, &mut self.player.last_state);
+            }
             // Its pickup displays step as player 1's do in its tick: the popup, the effect, and
             // the gain line's counter while its quick panel is closed.
             self.showcase_effect_step();
@@ -20716,6 +20789,10 @@ impl Play {
                 self.player.motor = send;
             }
             (self.hero_index, self.weapon, self.shield) = saved;
+            if let Some([v, w, sh]) = hero_slots {
+                use neopets_sim::sound as snd;
+                (self.sound.slots[snd::VOICE], self.sound.slots[snd::WEAPON], self.sound.slots[snd::SHIELD]) = (v, w, sh);
+            }
             self.swap_pickup_displays();
             self.coop_running = false;
             self.swap_player(i);
@@ -21102,7 +21179,7 @@ impl Play {
     /// area block of the music row), the listener from the camera, the footsteps and landings of
     /// the grounded hero, the low-health cue, then the voice update.
     fn sound_step(&mut self) {
-        use neopets_sim::sound::{self as snd, Play};
+        use neopets_sim::sound as snd;
         let s = &mut self.sound;
         // The selected hero's blocks (SPEC-0031 Slot map): Tor's voice 348, weapon 461 + (sword
         // - 98) and shield 455 + (shield - 105); Roberta's voice 349, weapon 469 + (wand - 111)
@@ -21131,6 +21208,18 @@ impl Play {
         let r = unit([f[1] * UP[2] - f[2] * UP[1], f[2] * UP[0] - f[0] * UP[2], f[0] * UP[1] - f[1] * UP[0]]);
         let u = [r[1] * f[2] - r[2] * f[1], r[2] * f[0] - r[0] * f[2], r[0] * f[1] - r[1] * f[0]];
         s.listener = snd::Listener::from_camera(eye, [r, u, f]);
+        self.hero_sounds();
+        self.creature_sounds();
+        self.emitters();
+        let finished = std::mem::take(&mut self.sound_finished);
+        self.sound.update(&finished);
+    }
+
+    /// The running hero's own sounds (SPEC-0031): footsteps and their dust, landings, the jump
+    /// voice and the low-health and low-magic warnings. Player 1's in its sound step; in local
+    /// co-op each other player's in its step, from its own blocks (`coop_hero_sound_slots`).
+    fn hero_sounds(&mut self) {
+        use neopets_sim::sound::{self as snd, Play};
         let p = self.player.loco.position();
         let state = self.player.loco.state;
         let grounded = self.player.loco.body.gap < 0.1;
@@ -21151,7 +21240,11 @@ impl Play {
                 _ => 0,
             };
             if let Some(o) = code.and_then(surface_offset) {
-                self.sound.play(snd::MAIN, gait + o, Play { emitter: Some(p), ..Default::default() });
+                let played = self.sound.play(snd::MAIN, gait + o, Play { emitter: Some(p), ..Default::default() });
+                // NEOPETS_TRACE_STEPS: each footstep with its player and whether it played.
+                if std::env::var_os("NEOPETS_TRACE_STEPS").is_some() {
+                    println!("STEP tick {} player {} cue {} played {played}", self.ticks, self.running_seat().map_or(1, |i| i + 2), gait + o);
+                }
             }
             // SPEC-0034 3.16 footstep dust: entry 1 dirt (codes 0 and 18), 2 grass (1), 5 muck
             // (5), 8 water (8 and 11), 9 wood (9), at joint 28 on a 0x80 frame, else joint 31.
@@ -21192,10 +21285,27 @@ impl Play {
         if self.player.hero_mp_max > 0 && (self.player.hero_mp as f32) < 0.15 * self.player.hero_mp_max as f32 {
             self.sound.play(snd::MAIN, 158, Play { do_not_restart: true, ..Default::default() });
         }
-        self.creature_sounds();
-        self.emitters();
-        let finished = std::mem::take(&mut self.sound_finished);
-        self.sound.update(&finished);
+    }
+
+    /// Local co-op: the voice, weapon and shield blocks of the running player (its hero and gear;
+    /// `hero_index`, `weapon` and `shield` are its own in its step).
+    fn hero_sound_blocks(&self) -> [u32; 3] {
+        use neopets_sim::sound as snd;
+        let roberta = self.hero_index == 1;
+        [if roberta { 349 } else { 348 }, snd::weapon_block(roberta, self.weapon), snd::shield_block(roberta, self.shield)]
+    }
+
+    /// Local co-op: the hero slots (voice, weapon, shield) set to the running player's own blocks
+    /// where they are loaded (else player 1's are kept), returning what was there to put back.
+    fn coop_hero_sound_slots(&mut self) -> [Option<u32>; 3] {
+        use neopets_sim::sound as snd;
+        let saved = [self.sound.slots[snd::VOICE], self.sound.slots[snd::WEAPON], self.sound.slots[snd::SHIELD]];
+        for (k, b) in [snd::VOICE, snd::WEAPON, snd::SHIELD].into_iter().zip(self.hero_sound_blocks()) {
+            if self.sound.loaded.contains(&b) {
+                self.sound.slots[k] = Some(b);
+            }
+        }
+        saved
     }
 
     /// Creature blocks and animation sounds (SPEC-0031): the blocks the resident characters'
@@ -21205,6 +21315,16 @@ impl Play {
     fn creature_sounds(&mut self) {
         use neopets_sim::sound::{Play, SLOTS};
         let mut wanted: Vec<u32> = self.characters.iter().flat_map(|c| c.sound_blocks.iter().copied()).collect();
+        // Local co-op: the other players' own voice, weapon and shield blocks are held too, so
+        // their cues play from them (`coop_hero_sound_slots`; a second hero or other gear).
+        if !self.coop_remote {
+            use neopets_sim::sound as snd;
+            for o in &self.others {
+                let who = o.who.min(1);
+                let roberta = who == 1;
+                wanted.extend([if roberta { 349 } else { 348 }, snd::weapon_block(roberta, self.equipment.entries[0][who]), snd::shield_block(roberta, self.equipment.entries[1][who])]);
+            }
+        }
         wanted.sort_unstable();
         wanted.dedup();
         for k in 6..SLOTS {
