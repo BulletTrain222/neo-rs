@@ -1142,7 +1142,10 @@ pub fn sync_textbox(
     art: Option<ResMut<HudArt>>,
     mut images: ResMut<Assets<Image>>,
     windows: Query<&Window>,
-    canvas: Query<Entity, With<HudCanvas>>,
+    // Player 1's canvas (each player has one in split screen; with them all `single` failed and
+    // no box was ever drawn there: the quit box, talks and items were open but unseen, the user's
+    // report of a freeze at Quit).
+    canvas: Query<(Entity, &Node), (With<HudCanvas>, With<HudOf<0>>)>,
     mut parts: Query<(&BoxPart, &mut Node, &mut ImageNode, &mut Visibility), (Without<HudCanvas>, Without<HudSprite>, Without<HudText>, Without<HudCaption>)>,
     mut cache: Local<BoxCache>,
     mut box_hits: ResMut<crate::menu_view::BoxHits>,
@@ -1151,7 +1154,8 @@ pub fn sync_textbox(
     box_hits.0.clear();
     let (Some(state), Some(mut art)) = (state, art) else { return };
     let Some(window) = windows.iter().next() else { return };
-    let Ok(root) = canvas.single() else { return };
+    let Ok((root, root_node)) = canvas.single() else { return };
+    let root_at = (root_node.left, root_node.top);
     if parts.is_empty() {
         // Above the front-end pages: a card message shows over the save and load screens.
         // Each part on its own layer, the frame lowest: parts sharing one global z-index have no
@@ -1199,6 +1203,10 @@ pub fn sync_textbox(
         }
     };
     let s = (window.width() / 512.0).min(window.height() / 448.0);
+    // The box is laid out on the whole window's canvas; player 1's canvas, which holds it, is
+    // fitted to its own part in split screen, so the parts move by the difference.
+    let px = |v: Val| if let Val::Px(p) = v { p } else { 0.0 };
+    let shift = ((window.width() - 512.0 * s) / 2.0 - px(root_at.0), (window.height() - 448.0 * s) / 2.0 - px(root_at.1));
     let art_style = art.style;
     let HudArt { f, mem, .. } = &mut *art;
     let f: &Frontend = f;
@@ -1295,8 +1303,8 @@ pub fn sync_textbox(
                 _ => {}
             }
         }
-        node.left = Val::Px(x as f32 * s);
-        node.top = Val::Px(y as f32 * s);
+        node.left = Val::Px(x as f32 * s + shift.0);
+        node.top = Val::Px(y as f32 * s + shift.1);
         node.width = Val::Px(*iw as f32 * s);
         node.height = Val::Px(*ih as f32 * s);
         image.image = handle.clone();
