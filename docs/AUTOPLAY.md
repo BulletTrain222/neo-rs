@@ -61,6 +61,13 @@ that way goes to specs/REQUESTS.md.
   helpers 19 to 24 apart (5 to 10 before), the round-up at 19 s (72 s before). Still to do in
   phase 4: help with player 1's fight first, hold still while player 1 talks or shops, keep out
   of doorways and player 1's camera.
+- Phase 3, first round (2026-11-26; `scripts/fight_check.py`): common enemies 46 damage taken
+  a fight (75 before), 858 ticks a kill (992); boss plans for Juppie, the Ixi Chieftain and
+  Gnarfas, potions drunk. No Act 1 boss won yet: Juppie's first stage cleared in every run
+  (the hero then fell in two of three); the Ixi Chieftain's intro holds a hanging hero for good
+  when its boxes are moved on quickly; the developer menu's Gnarfas start reloads the arena
+  without him when the hero walks about. Next for phase 3: Juppie's later stages (fewer hits
+  taken), and the two boss starts (or testing those bosses on the story's own way in).
 
 ## Phases
 

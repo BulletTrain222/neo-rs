@@ -9479,13 +9479,19 @@ impl Play {
         Vec::new()
     }
 
-    /// The trace fighter's rules for one tick against a common enemy (diagnostic; the duel trace
-    /// and the autopilot): an enemy waiting hidden (state 8) is walked up to inside its emerge
-    /// distance; one in its attack sequence (outer 2) is guarded against while it comes in and a
-    /// third of the time at arm's length; one blocking is circled to its back; a flyer more than
-    /// 2.5 above is jumped at with the attack pressed in the air; otherwise the hero closes to
-    /// its reach (3.5, or the body radius + 2.5) and presses attack every 18 ticks, running to
-    /// one more than 8 away.
+    /// The fighter's rules for one tick against a common enemy (the duel trace and the
+    /// autopilot; this build's test tools; docs/AUTOPLAY.md phase 3), read from its attack
+    /// sequencer (SPEC-0038: in its attack sequence, outer 2, step 1 is the wind-up, 2 the
+    /// strike, 3 to 5 after the hit, the block and the recovery; 6 and 7 a charge's wind-up and
+    /// run) and its selected attack slot (melee or missile, its range, and the unblockable flag
+    /// 0x01). An enemy waiting hidden (state 8) is walked up to inside its emerge distance. A
+    /// charge coming is side-stepped, off the line of its facing. An attack coming that cannot be
+    /// blocked (unblockable, or no shield for a melee one) is backed away from, out of its
+    /// range; one that can is guarded against, facing it. One blocking is circled to its back; a
+    /// flyer more than 2.5 above is jumped at with the attack pressed in the air. Roberta shoots
+    /// from 6 to 10 away, turning to face it first. Otherwise the hero closes to its reach (3.5,
+    /// or the body radius + 2.5) and swings: every 18 ticks, every 10 while it is open (after
+    /// its strike, blocked, recovering or reeling from a hit). Run to one more than 8 away.
     pub fn fight_rules(&self, c: &Character) -> FightPlan {
         let hero = self.player.loco.position();
         let Some(e) = c.enemy.as_ref() else {
@@ -9496,17 +9502,56 @@ impl Play {
         // body holds the hero at about 4.2).
         let reach = (c.row.map_or(1.0, |r| r.radius) + 2.5).max(3.5);
         let height = c.position[1] - hero[1];
-        let attacking = e.state == 19 && e.outer == 2 && d < reach + 5.5;
         let blocking = e.blocking || (e.state == 19 && matches!(e.outer, 7 | 8));
         let t = self.ticks;
+        let slot = e.selected.and_then(|k| e.p.slots.get(k)).copied();
+        let in_seq = e.state == 19 && e.outer == 2;
+        let incoming = in_seq && matches!(e.seq, 1 | 2);
+        let charging = in_seq && matches!(e.seq, 6 | 7);
+        let missile = slot.is_some_and(|s| s.kind == neopets_sim::enemy::MISSILE);
+        let unblockable = slot.is_some_and(|s| s.flags & 0x01 != 0);
+        let range = slot.map_or(reach, |s| s.range.max(reach));
+        // NEOPETS_FIGHT_RULES="charge,unblock,open" (diagnostic, for measuring): which of this
+        // build's additions are on (default: all).
+        let rules = std::env::var("NEOPETS_FIGHT_RULES").unwrap_or_else(|_| "charge,unblock".into());
+        let rule = |r: &str| rules.split(',').any(|x| x.trim() == r);
+        // A swing every 24 ticks and the guard 45 ticks of every 90 at arm's length (measured
+        // against 18 and 30, the duel trace's first rules, by scripts/fight_check.py over 50 to 70
+        // enemies: 54 damage taken a kill against 87, 858 ticks a kill against 992). NEOPETS_FIGHT_
+        // EVERY=n and NEOPETS_FIGHT_GUARD=k (diagnostic) set them for measuring.
+        let every = std::env::var("NEOPETS_FIGHT_EVERY").ok().and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(24).max(1);
+        let guard_share = std::env::var("NEOPETS_FIGHT_GUARD").ok().and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(45);
+        let open = rule("open") && ((in_seq && matches!(e.seq, 3..=5)) || e.hit_recovery > 0);
+        // A point `r` from it on the hero's side.
+        let away = |r: f32| {
+            let (dx, dz) = (hero[0] - c.position[0], hero[2] - c.position[2]);
+            let l = dx.hypot(dz).max(1e-3);
+            [c.position[0] + r * dx / l, c.position[2] + r * dz / l]
+        };
+        let near = |g: [f32; 2]| (g[0] - hero[0]).hypot(g[1] - hero[2]) < 1.0;
         let mut plan = FightPlan { goal: [c.position[0], c.position[2]], close: d < reach, ..Default::default() };
         if e.state == 8 {
             // Inside its emerge distance (3D; a short one asks the hero to stand at its feet).
             let d3 = (0..3).map(|k| (c.position[k] - hero[k]).powi(2)).sum::<f32>().sqrt();
             plan.close = d3 < (0.8 * e.spawn.emerge_distance).clamp(0.5, 2.0);
-        } else if attacking && (d > reach || t % 90 < 30) {
+        } else if rule("charge") && charging && d < 14.0 {
+            // Off the charge's line: 5 to the side of its facing the hero is already on.
+            let f = c.facing;
+            let (px, pz) = (-f[2], f[0]);
+            let side = if (hero[0] - c.position[0]) * px + (hero[2] - c.position[2]) * pz >= 0.0 { 1.0 } else { -1.0 };
+            plan.goal = [hero[0] + 5.0 * side * px, hero[2] + 5.0 * side * pz];
+            plan.close = false;
+            plan.run = true;
+        } else if rule("unblock") && incoming && d < range + 3.0 && (unblockable || (self.shield.is_none() && !missile)) {
+            // A blow it cannot block: out of its range.
+            plan.goal = away(range + 3.5);
+            plan.close = near(plan.goal);
+            plan.run = true;
+        } else if in_seq && d < reach + 5.5 && (d > reach || t % 90 < guard_share) {
             // Guard facing it while it comes in; at arm's length a third of the time, so a
-            // caster or archer in its wind-up still gets hit.
+            // caster or archer in its wind-up still gets hit. (Guarding through every wind-up
+            // and strike measured worse: slower kills and more damage, the guard often asked for
+            // mid-swing, when it cannot start.)
             plan.guard = true;
             plan.close = true;
         } else if blocking {
@@ -9519,11 +9564,28 @@ impl Play {
             plan.close = true;
             plan.jump = t % 50 == 0;
             plan.attack = matches!(self.player.loco.state, 7..=11) && t % 6 == 0;
+        } else if self.hero_index == 1 {
+            // Roberta: shots from 6 to 10 away, facing it (within about 11 degrees).
+            let f = self.player.loco.facing;
+            let aligned = ((c.position[0] - hero[0]) * f[0] + (c.position[2] - hero[2]) * f[2]) / d.max(1e-3) > 0.98;
+            if d < 5.0 {
+                plan.goal = away(7.5);
+                plan.close = false;
+            } else if d > 10.0 {
+                plan.close = false;
+            } else if aligned {
+                plan.close = true;
+                plan.attack = t % 12 == 0;
+            } else {
+                plan.close = false;
+                plan.slow = true;
+            }
         } else if plan.close {
-            plan.attack = t % 18 == 0;
-            plan.attack_held = t % 18 < 4;
+            let every = if open { 10 } else { every };
+            plan.attack = t % every == 0;
+            plan.attack_held = t % every < 4;
         }
-        plan.run = !plan.close && !plan.guard && d > 8.0;
+        plan.run = plan.run || (!plan.close && !plan.guard && !plan.slow && d > 8.0);
         plan
     }
 
@@ -9579,6 +9641,14 @@ impl Play {
             let away = std::env::var("NEOPETS_TRACE_DUEL_PASSIVE").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(5.0);
             self.place_at(at[0] + away * ux, at[2] + away * uz, at[1] + 1.5);
             self.face_point(at[0], at[2]);
+            // NEOPETS_TRACE_DUEL_TOUGH (diagnostic, without god mode): each fight starts the hero
+            // at 100,000 health, so the damage it takes is measured to the fight's end.
+            if std::env::var_os("NEOPETS_TRACE_DUEL_TOUGH").is_some() {
+                (self.player.hero_hp, self.player.hero_max) = (100_000, 100_000);
+            }
+            if let Some(r) = duel.records.last_mut() {
+                r.hero_seen = self.player.hero_hp;
+            }
         }
         let k = duel.current?;
         let hero = self.player.loco.position();
@@ -9594,6 +9664,11 @@ impl Play {
             r.last_hurt = self.ticks;
         }
         r.hp = c.hp;
+        let now = self.player.hero_hp;
+        if now < r.hero_seen {
+            r.hero_lost += r.hero_seen - now;
+        }
+        r.hero_seen = now;
         r.states.insert(e.state);
         r.emerge = e.spawn.emerge_distance;
         r.held += u32::from(c.held);
@@ -9651,7 +9726,7 @@ impl Play {
                 if r.engaged == 0 {
                     flags.push("never-reached");
                 }
-                format!("DUEL {} {} \"{}\" hp {}/{} {} in {} ticks engaged {} still {} blocks {} states {:?} {} emerge {:.1} alarm {:?}", r.pack, r.id, r.name, r.hp.max(0), r.start_hp, if r.killed { "killed" } else { "alive" }, took, r.engaged, r.longest_still, r.blocks, r.states, if flags.is_empty() { "ok".to_string() } else { flags.join(",") }, r.emerge, r.alarm)
+                format!("DUEL {} {} \"{}\" hp {}/{} {} in {} ticks hero lost {} engaged {} still {} blocks {} states {:?} {} emerge {:.1} alarm {:?}", r.pack, r.id, r.name, r.hp.max(0), r.start_hp, if r.killed { "killed" } else { "alive" }, took, r.hero_lost, r.engaged, r.longest_still, r.blocks, r.states, if flags.is_empty() { "ok".to_string() } else { flags.join(",") }, r.emerge, r.alarm)
             })
             .collect()
     }
@@ -23376,6 +23451,8 @@ pub struct FightPlan {
     pub jump: bool,
     /// Run (R1) toward a far target.
     pub run: bool,
+    /// Step slowly toward the goal (Roberta turning to face her target before a shot).
+    pub slow: bool,
 }
 
 /// One enemy fought by the duel trace (diagnostic): what happened to it.
@@ -23405,6 +23482,10 @@ pub struct DuelRecord {
     pub alarm: Option<u8>,
     /// Ticks the script held it (a held character's AI does not run and it cannot be hit).
     pub held: u32,
+    /// The hero's health lost while fighting it, and the health last seen (NEOPETS_TRACE_DUEL_TOUGH
+    /// starts each fight at 100,000 so a long one runs to its end).
+    pub hero_lost: i32,
+    pub hero_seen: i32,
 }
 
 /// The duel trace (diagnostic, NEOPETS_TRACE_DUEL): fight every living hostile common enemy

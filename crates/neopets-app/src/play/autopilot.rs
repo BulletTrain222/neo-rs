@@ -49,6 +49,9 @@ enum Target {
     Revive(usize),
     /// A co-op helper: its post in its own sector round player 1 (`Autopilot::post`).
     Post,
+    /// An Act 1 boss (Juppie, the Ixi Chieftain, Gnarfas), fought by its own plan
+    /// (`boss_plan`; docs/AUTOPLAY.md phase 3).
+    Boss(u64),
 }
 
 /// The autopilot's memory.
@@ -115,6 +118,14 @@ pub struct Autopilot {
     /// tick.
     post: Option<[f32; 3]>,
     post_offset: Option<(f32, f32, u64)>,
+    /// A boss's attack seen last tick, and the tick its opening after an attack ends.
+    boss_was_attacking: bool,
+    boss_open_until: u64,
+    /// How far Juppie's head reaches from its root in a slam (measured in the slams seen; 0
+    /// until one is).
+    juppie_reach: f32,
+    /// The tick it arrived in this world (it waits 2 s there before moving).
+    arrived_at: u64,
     /// The run's yardstick (player 1's autopilot only).
     report: Report,
     /// Counts for the summary.
@@ -366,6 +377,7 @@ impl Play {
         *input = keep;
         if a.pack != pack {
             a.pack = pack;
+            a.arrived_at = t;
             a.onward = None;
             // The door it arrived by (the nearest within 12) counts as used, so it does not
             // walk straight back out.
@@ -403,6 +415,12 @@ impl Play {
             }
             return;
         }
+        // NEOPETS_TRACE_BOSSPLAN: every boss character every 5 s (id, pack, active, held, dying,
+        // hp) (diagnostic).
+        if a.seat.is_none() && t % 300 == 0 && std::env::var_os("NEOPETS_TRACE_BOSSPLAN").is_some() {
+            let all: Vec<String> = self.characters.iter().filter(|c| Self::is_boss(c)).map(|c| format!("{} id {} pack {} inactive {} held {} dying {} hp {}", c.name, c.id, c.pack, c.inactive, c.held, c.dying.is_some(), c.hp)).collect();
+            println!("      BOSSES tick {t} in {pack}: {}", all.join(" | "));
+        }
         // The game-over page: Continue.
         if self.death.page.is_some() {
             a.doing = "game over: continuing".into();
@@ -420,9 +438,34 @@ impl Play {
         }
         if matches!(state, neopets_sim::hero::LEDGE | neopets_sim::hero::HANG) {
             let since = *a.hanging_since.get_or_insert(t);
+            // The first 2 s the stick stays still (steering on kept the hero gripping a ledge
+            // for good at the Ixi Chieftain's arena, where one let alone drops off at once).
+            if t <= since + 120 {
+                a.doing = "hanging from a ledge".into();
+                return;
+            }
             if t > since + 120 {
+                // The let-go label (20) when it shows; when it does not (the hang's clip is
+                // not the still one), 2 s pushing up the ledge, then a jump, in turn (it hung
+                // for good waiting for the label in the Act 1 raider leader's arena).
                 a.doing = "letting go of a ledge".into();
-                input.square = self.prompt_shown == Some(20) && t % 10 == 0;
+                // (The stick is read against the camera, so "up the ledge" is aimed along the
+                // hero's facing: during a scene the camera can face anywhere.)
+                let f = self.player.loco.facing;
+                let toward = |dx: f32, dz: f32| self.stick_toward(hero[0] + 3.0 * dx, hero[2] + 3.0 * dz);
+                if self.prompt_shown == Some(20) {
+                    input.square = t % 10 == 0;
+                } else {
+                    (input.forward, input.side) = match (t - since - 120) / 120 % 4 {
+                        0 => toward(f[0], f[2]),
+                        1 => toward(-f[2], f[0]),
+                        2 => toward(f[2], -f[0]),
+                        _ => {
+                            input.jump = (t - since) % 30 == 0;
+                            toward(f[0], f[2])
+                        }
+                    };
+                }
                 return;
             }
         } else {
@@ -447,6 +490,13 @@ impl Play {
             input.square = t % 10 == 0;
             return;
         }
+        // Just arrived in this world: 2 s still, so an arrival scene can take the hero first
+        // (wandering off at once, it walked off a ledge in the Ixi Chieftain's arena before the
+        // intro held it, and the intro then waited for good on a hero it could not walk).
+        if t < a.arrived_at + 120 {
+            a.doing = "arriving".into();
+            return;
+        }
         // A door's Enter (13) or Exit (26) only when a door is the target, so walking past a
         // door does not take it.
         let door_prompt = matches!(self.prompt_shown, Some(13 | 26));
@@ -467,8 +517,19 @@ impl Play {
             a.doing = "watching a scene".into();
             return;
         }
-        // Below 40 % health: a potion from the quick panel when one is owned.
+        // Below 40 % health: a potion from the quick panel when one is owned. With none on the
+        // panel, the held item that restores the most health (SPEC-0021 consumables: stat 4,
+        // not equipment) goes into a free slot first, as a player sets the panel up on the item
+        // screen (the boss starts leave it empty: no potion was drunk in a whole fight).
         if self.player.hero_hp > 0 && self.player.hero_hp * 5 < self.player.hero_max * 2 {
+            let has = |id: i32| id >= 0 && self.state.items.get(&(id as u16)).is_some_and(|&n| n > 0);
+            if !(0..4).any(|k| has(self.quick.entries[k])) {
+                let best = self.state.items.iter().filter(|e| *e.1 > 0).filter_map(|(&id, _)| self.items.get(id).filter(|it| !(1..=6).contains(&it.kind) && it.kind != 17 && it.stats[4] > 0).map(|it| (id, it.stats[4] as i32))).max_by_key(|&(id, h)| (h, std::cmp::Reverse(id)));
+                if let Some((id, _)) = best {
+                    let k = (0..4).find(|&k| !has(self.quick.entries[k])).unwrap_or(0);
+                    self.quick.entries[k] = id as i32;
+                }
+            }
             let owned = (0..4).find(|&k| {
                 let id = self.quick.entries[k];
                 id >= 0 && self.state.items.get(&(id as u16)).is_some_and(|&n| n > 0)
@@ -521,14 +582,14 @@ impl Play {
         // Keep the target while it is valid; look again every 2 s when it is not a fight.
         // Herding re-aims every tick (its point moves with the Whinny).
         let valid = self.autopilot_valid(a, a.target);
-        let fighting = matches!(a.target, Target::Enemy(_) | Target::Herd);
+        let fighting = matches!(a.target, Target::Enemy(_) | Target::Herd | Target::Boss(_));
         // A companion looks again every half second (an enemy or an item close by).
         let again = if a.seat.is_some() { 30 } else { 120 };
         if !valid || (!fighting && t >= a.chosen_at + again) {
             let next = self.autopilot_choose(a);
             // A walk to a place, a door or on is kept until reached or given up, unless
             // something better (a fight, an item, a talk, herding) turns up.
-            let better = matches!(next, Target::Enemy(_) | Target::Item(_) | Target::Talk(_) | Target::Herd | Target::Revive(_) | Target::Follow(_));
+            let better = matches!(next, Target::Enemy(_) | Target::Item(_) | Target::Talk(_) | Target::Herd | Target::Revive(_) | Target::Follow(_) | Target::Boss(_));
             let next = if valid && !better && matches!(a.target, Target::Place(_) | Target::Spot(_) | Target::Door(_) | Target::Onward) { a.target } else { next };
             if next != a.target {
                 // NEOPETS_TRACE_AUTO=2: each change of target.
@@ -585,9 +646,39 @@ impl Play {
                     input.jump = plan.jump;
                     input.run = plan.run;
                     if !plan.close {
-                        (input.forward, input.side) = self.stick_toward(plan.goal[0], plan.goal[1]);
+                        let (f, s) = self.stick_toward(plan.goal[0], plan.goal[1]);
+                        let k = if plan.slow { 0.15 } else { 1.0 };
+                        (input.forward, input.side) = (k * f, k * s);
                     }
                     self.autopilot_unstick(a, input, d);
+                    return;
+                }
+            }
+        }
+        // A boss close by: its own plan (no route).
+        if let Target::Boss(id) = a.target {
+            if let Some(c) = self.characters.iter().find(|c| c.id == id) {
+                if d < 30.0 && (c.position[1] - hero[1]).abs() < 10.0 {
+                    let (plan, words) = self.boss_plan(c, a);
+                    a.doing = format!("boss: {} ({} HP): {words}", c.name, c.hp.max(0));
+                    // NEOPETS_TRACE_BOSSPLAN (diagnostic): the boss's state line and the plan
+                    // once a second.
+                    if t % 60 == 0 && std::env::var_os("NEOPETS_TRACE_BOSSPLAN").is_some() {
+                        let hp = self.player.hero_hp;
+                        let gd = (plan.goal[0] - hero[0]).hypot(plan.goal[1] - hero[2]);
+                        println!("      BOSSPLAN tick {t}: {} d {d:.1} goal {gd:.1} away held {} | {:?} | hero hp {hp} state {} y {:.1} | {words} {plan:?}", c.name, c.held, self.boss_lines().get(1), self.player.loco.state, hero[1]);
+                    }
+                    input.guard = plan.guard;
+                    input.attack = plan.attack;
+                    input.attack_held = plan.attack_held;
+                    input.jump = plan.jump;
+                    input.run = plan.run;
+                    if !plan.close {
+                        let (f, s) = self.stick_toward(plan.goal[0], plan.goal[1]);
+                        let k = if plan.slow { 0.15 } else { 1.0 };
+                        (input.forward, input.side) = (k * f, k * s);
+                    }
+                    a.progress_at = t;
                     return;
                 }
             }
@@ -846,6 +937,7 @@ impl Play {
             Target::Follow(i) => i < self.others.len(),
             Target::Revive(i) => self.others.get(i).is_some_and(|o| o.down.is_some()),
             Target::Post => a.post.is_some(),
+            Target::Boss(id) => self.characters.iter().any(|c| c.id == id && Self::autopilot_boss(c)),
         }
     }
 
@@ -858,6 +950,143 @@ impl Play {
             && c.hp > 0
             && c.row.is_some_and(|r| r.hostile && r.class == Some(17))
             && c.enemy.as_ref().is_some_and(|e| !e.is_dead() && !(e.state == 8 && e.spawn.emerge_distance <= 1.0))
+    }
+
+    /// An Act 1 boss to fight: Juppie, the Ixi Chieftain or Gnarfas, alive and active (one the
+    /// script holds is waited for beside it). Later acts' bosses come with their acts.
+    fn autopilot_boss(c: &Character) -> bool {
+        // (One gone inactive for a while, Gnarfas up a tree, stays the target: it is waited for.)
+        c.dying.is_none() && c.hp > 0 && (c.boss.is_some() || c.ixi.is_some() || c.gnarfas.is_some())
+    }
+
+    /// A boss's plan for one tick (docs/AUTOPLAY.md phase 3), with a few words for the screen.
+    /// Gnarfas (SPEC-0020): hit only while he is open (his jump, tiredness or laugh), guard his
+    /// whip, rapid strike, power strike and butt, jump his slam, and otherwise keep 6 away.
+    /// The Ixi Chieftain (SPEC-0014): hit right after a charge or a swipe (for 1.5 s) and while
+    /// he reels, side-step the charge, guard the swipes, the whirl and the kick, back off from
+    /// his blocks and counters, and otherwise keep 5 away to draw an attack. Juppie (SPEC-0015):
+    /// hit the head while it is down (its slam's stun), get clear while a slam comes, and
+    /// otherwise stand beyond the nearest unused mark of the stage, so its slam lands on the
+    /// mark (the hero inside the slam band, the impact clear of him). A boss the script holds
+    /// is waited for 8 away.
+    fn boss_plan(&self, c: &Character, a: &mut Autopilot) -> (FightPlan, &'static str) {
+        let hero = self.player.loco.position();
+        let t = self.ticks;
+        let at = [c.position[0], c.position[2]];
+        let d = (at[0] - hero[0]).hypot(at[1] - hero[2]);
+        let away = |r: f32| {
+            let (dx, dz) = (hero[0] - at[0], hero[2] - at[1]);
+            let l = dx.hypot(dz).max(1e-3);
+            [at[0] + r * dx / l, at[1] + r * dz / l]
+        };
+        let keep = |r: f32| {
+            let g = away(r);
+            let close = (g[0] - hero[0]).hypot(g[1] - hero[2]) < 1.0;
+            FightPlan { goal: g, close, run: (g[0] - hero[0]).hypot(g[1] - hero[2]) > 8.0, ..Default::default() }
+        };
+        let hit = |every: u64| FightPlan { goal: at, close: d < 3.8, attack: d < 4.5 && t % every == 0, attack_held: d < 4.5 && t % every < 3, run: d > 8.0, ..Default::default() };
+        let guard = FightPlan { goal: at, close: true, guard: true, ..Default::default() };
+        let side_step = || {
+            let f = c.facing;
+            let (px, pz) = (-f[2], f[0]);
+            let side = if (hero[0] - at[0]) * px + (hero[2] - at[1]) * pz >= 0.0 { 1.0 } else { -1.0 };
+            FightPlan { goal: [hero[0] + 6.0 * side * px, hero[2] + 6.0 * side * pz], run: true, ..Default::default() }
+        };
+        if c.held || c.inactive {
+            return (keep(8.0), "waiting for it");
+        }
+        if let Some(g) = &c.gnarfas {
+            use neopets_sim::gnarfas::State as S;
+            return match g.state {
+                S::Jump { .. } | S::Exhaust | S::Laugh if d < 12.0 => (hit(10), "he is open: hitting"),
+                S::Whip { .. } | S::Rapid { .. } | S::Power { .. } | S::Butt { .. } if d < 9.0 => (guard, "guarding his strike"),
+                S::Slam { .. } if d < 9.0 => (FightPlan { jump: t % 20 == 0, ..keep(7.0) }, "jumping his slam"),
+                _ => (FightPlan { guard: d < 4.0, ..keep(6.0) }, "keeping 6 away until he is open"),
+            };
+        }
+        if let Some(k) = &c.ixi {
+            use neopets_sim::ixi::State as S;
+            let attacking = matches!(k.state, S::Charge(..) | S::ForwardSwipe | S::WideSwipe | S::Whirl | S::BuckKick);
+            if a.boss_was_attacking && !attacking {
+                a.boss_open_until = t + 90;
+            }
+            a.boss_was_attacking = attacking;
+            return match k.state {
+                S::Hold | S::Transition | S::Lava => (keep(8.0), "waiting"),
+                S::Charge(..) => (side_step(), "side-stepping his charge"),
+                S::ForwardSwipe | S::WideSwipe | S::Whirl | S::BuckKick if d < 9.0 => (guard, "guarding his swipe"),
+                S::GetHit => (hit(10), "he reels: hitting"),
+                _ if t < a.boss_open_until => (hit(10), "after his attack: hitting"),
+                S::BlockMelee | S::DodgeMelee(_) | S::Counter => (keep(6.0), "he blocks: backing off"),
+                _ => (FightPlan { guard: d < 3.5, ..keep(5.0) }, "drawing an attack"),
+            };
+        }
+        if let Some(b) = &c.boss {
+            use neopets_sim::juppie::Top;
+            let w = &self.juppie_words;
+            if t % 600 == 0 && std::env::var_os("NEOPETS_TRACE_BOSSPLAN").is_some() {
+                println!("      JUPPIE words: slam {}..{} impact {} locator distance {} cone {}", w.slam_min, w.slam_max, w.impact, w.locator_distance, w.cone);
+            }
+            let place = placement(c.position, c.facing);
+            let frames = c.anim.bone_frames();
+            let head = frames.get(neopets_sim::juppie::HEAD_BONE).map_or([c.position[0], c.position[1] + 2.0, c.position[2]], |f| place.mul(f).t);
+            let dh = (head[0] - hero[0]).hypot(head[2] - hero[2]);
+            // The head's reach, from the slams seen (35 until one is: about what they show).
+            if matches!(b.top, Top::Slam(1)) {
+                a.juppie_reach = a.juppie_reach.max((head[0] - at[0]).hypot(head[2] - at[1]));
+            }
+            let reach = if a.juppie_reach > 10.0 { a.juppie_reach } else { 35.0 };
+            if matches!(b.top, Top::Slam(1)) && t % 5 == 0 && std::env::var_os("NEOPETS_TRACE_BOSSPLAN").is_some() {
+                println!("      JUPPIE slam tick {t}: head {:.1} from its root, {dh:.1} from the hero, hero {d:.1} from its root", (head[0] - at[0]).hypot(head[2] - at[1]));
+            }
+            return match b.top {
+                Top::Slam(2 | 3 | 5) => {
+                    // (The head is a blocker: the hero stops about 5 from its middle.)
+                    let plan = FightPlan { goal: [head[0], head[2]], close: dh < 5.6, attack: dh < 6.5 && t % 12 == 0, attack_held: dh < 6.5 && t % 12 < 3, run: dh > 8.0, ..Default::default() };
+                    (plan, "its head is down: hitting")
+                }
+                // A slam coming: inside the head's reach, clear of the impact (the head comes
+                // down about 35 from its root, along the line to the hero; a third of a second
+                // is too short to side-step it). Step in if not already there.
+                Top::Slam(0 | 1) => {
+                    let safe = reach - w.impact - 4.0;
+                    if d > safe {
+                        (FightPlan { run: true, ..keep(safe - 1.0) }, "stepping inside the slam")
+                    } else {
+                        (FightPlan { goal: [hero[0], hero[2]], close: true, ..Default::default() }, "waiting out the slam inside its reach")
+                    }
+                }
+                Top::Slam(_) => (FightPlan { goal: [hero[0], hero[2]], close: true, ..Default::default() }, "waiting out the slam"),
+                _ => {
+                    // The nearest mark of this stage whose flag is clear (the locator by its
+                    // tag: the first entry record with it), and the point beyond it from the
+                    // boss where its slam lands on the mark and the impact misses the hero.
+                    let world = &self.world;
+                    let locator = |k: usize| world.tags.iter().position(|&tg| tg as usize == k).and_then(|i| world.entries.get(i)).map(|e| e.0);
+                    let mark = neopets_sim::juppie::stage_locators(b.stage).iter().filter(|(_, flag)| !self.state.level(*flag)).filter_map(|&(id, _)| locator(id)).min_by(|p, q| {
+                        let dd = |m: [f32; 3]| (m[0] - hero[0]).hypot(m[2] - hero[2]);
+                        dd(*p).total_cmp(&dd(*q))
+                    });
+                    match mark {
+                        Some(m) => {
+                            let (dx, dz) = (m[0] - at[0], m[2] - at[1]);
+                            let l = dx.hypot(dz).max(1e-3);
+                            // On the line through the mark, inside the head's reach by more than
+                            // the impact radius (the Juppie faces the hero, so its slam comes down
+                            // along the line, about 35 out: on a mark there, clear of the hero),
+                            // and inside the slam band. (Beyond the reach is outside the arena;
+                            // at the reach the impact hits.)
+                            let r = l.min(reach - w.impact - 4.0).max(w.slam_min + 1.0);
+                            let g = [at[0] + r * dx / l, at[1] + r * dz / l];
+                            let gd = (g[0] - hero[0]).hypot(g[1] - hero[2]);
+                            (FightPlan { goal: g, close: gd < 1.0, run: gd > 8.0, ..Default::default() }, "luring its slam onto a mark")
+                        }
+                        None => (keep((reach - w.impact - 4.0).max(w.slam_min + 1.0)), "drawing a slam"),
+                    }
+                }
+            };
+        }
+        (keep(6.0), "keeping away")
     }
 
     fn autopilot_choose(&self, a: &mut Autopilot) -> Target {
@@ -895,6 +1124,11 @@ impl Play {
                 if let Some(t) = nearest(foes, 15.0) {
                     return t;
                 }
+                // A boss within the leash (its henchmen and tentacles first, above).
+                let bosses = self.characters.iter().filter(|c| c.pack == pack && Self::autopilot_boss(c) && near(c.position)).map(|c| (Target::Boss(c.id), c.position)).collect();
+                if let Some(t) = nearest(bosses, f32::MAX) {
+                    return t;
+                }
             }
             // A Whinny of its own to herd.
             if ok(Target::Herd) {
@@ -920,6 +1154,11 @@ impl Play {
         if armed {
             let foes = self.characters.iter().filter(|c| c.pack == pack && Self::autopilot_foe(c)).map(|c| (Target::Enemy(c.id), c.position)).collect();
             if let Some(t) = nearest(foes, 30.0) {
+                return t;
+            }
+            // An Act 1 boss of this world (its henchmen and tentacles first, above).
+            let bosses = self.characters.iter().filter(|c| c.pack == pack && Self::autopilot_boss(c)).map(|c| (Target::Boss(c.id), c.position)).collect();
+            if let Some(t) = nearest(bosses, f32::MAX) {
                 return t;
             }
         }
@@ -1034,6 +1273,7 @@ impl Play {
             }),
             Target::Revive(i) => self.others.get(i).map(|o| o.loco.position()),
             Target::Post => a.post,
+            Target::Boss(id) => self.characters.iter().find(|c| c.id == id).map(|c| c.position),
             Target::Onward => onward,
             // Three units beside player 1 (right, behind or left by seat, as `place_seat`).
             Target::Follow(i) => self.others.get(i).map(|o| {
@@ -1063,6 +1303,7 @@ impl Play {
             Target::Follow(_) => format!("catching up with player 1 ({d:.0} away)"),
             Target::Revive(_) => format!("going to a fallen player ({d:.0} away)"),
             Target::Post => format!("going to its side ({d:.0} away)"),
+            Target::Boss(id) => format!("going after {} ({d:.0} away)", name(id)),
         }
     }
 }

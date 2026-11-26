@@ -5924,6 +5924,11 @@ fn play_trace(
             Err(e) => eprintln!("Boss fight {} failed: {e}", b.name),
         }
     }
+    // NEOPETS_TRACE_AUTO with NEOPETS_TRACE_BOSS: the boss start builds the game afresh, so the
+    // autopilot is turned on again here (it was lost, and the boss trace ran without it).
+    if std::env::var_os("NEOPETS_TRACE_AUTO").is_some() && play.autopilot.is_none() {
+        play.toggle_autopilot();
+    }
     // `--seed N`: a fixed seed for the random stream (SPEC-0008 developer option).
     if let Some(n) = seed {
         play.rng = neopets_sim::rng::Rng::seeded(n);
