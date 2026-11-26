@@ -11,8 +11,8 @@ part of the screen: two players top and bottom (or side by side), three with pla
 top half and players 2 and 3 on the bottom quarters, four with a quarter each. Cross on Local
 co-op again takes them out. A controller press never starts it. Each other player has their own
 health and magic bars, item panel (D-pad up), Mote panel (D-pad down), camera and rumble; their
-Start opens the pause page with their own item screen (their hero's Motes, and an item used goes
-to them). Every player starts as Tor and switches between Tor and Roberta with L1 and R1
+Start opens their own item screen in their part of the screen (the party's shared items, their
+hero's Motes, and an item used goes to them). Every player starts as Tor and switches between Tor and Roberta with L1 and R1
 together, as in a one-player game: whenever the story lets that hero switch, each player on
 their own (two players may be the same hero). Local co-op is off while you host or join online.
 What a player picks up shows on their own part of the screen: the item popup, its sparkles,

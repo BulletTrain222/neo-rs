@@ -411,8 +411,25 @@ pub fn sync_menu(
         *pool = draws.len() + 8;
         return;
     }
-    let s = (window.width() / 512.0).min(window.height() / 448.0);
-    let (ox, oy) = ((window.width() - 512.0 * s) / 2.0, (window.height() - 448.0 * s) / 2.0);
+    // In split screen a player's own pages (its item screen and its L2 and R2 neighbours, the
+    // quest journal and the map) are drawn in that player's part, fitted as its HUD is (the
+    // user's request); the pause page, options, loading and saving keep the whole window.
+    let area = {
+        let p = &_state.play;
+        let players = crate::coop::on_screen(p);
+        let own_page = (flow.items()..flow.items() + 3).contains(&flow.current) || matches!(flow.current, menus::JOURNAL | menus::MAPS);
+        let view = if p.net_follow { 0 } else { p.menu_player };
+        (in_play && players > 1 && own_page).then(|| crate::coop::view_rect(players, settings.coop_split == 1, view)).flatten()
+    };
+    let (ax, ay, aw, ah) = match area {
+        Some(r) => {
+            let (hw, hh) = (window.width() / 2.0, window.height() / 2.0);
+            (hw * r[0] as f32, hh * r[1] as f32, hw * r[2] as f32, hh * r[3] as f32)
+        }
+        None => (0.0, 0.0, window.width(), window.height()),
+    };
+    let s = (aw / 512.0).min(ah / 448.0);
+    let (ox, oy) = (ax + (aw - 512.0 * s) / 2.0, ay + (ah - 448.0 * s) / 2.0);
     let crate::hud_view::HudArtParts { f, mem } = art.parts();
     let wide_pictures: Vec<bool> = draws.iter().map(|d| matches!(d, Draw::Sprite { w, .. } if *w >= WIDE)).collect();
     // Build what the draws need.
@@ -550,7 +567,7 @@ pub fn sync_menu(
     // A wide window: the edge column of a picture reaching the frame's side is stretched out to the window's side, so its
     // colours carry on and a see-through picture stays see-through (this build's option, Menu edges in Display).
     for (edge, mut node, mut image, mut vis) in &mut edges {
-        let shown = placed.get(edge.0).cloned().flatten().filter(|p| settings.menu_edges && ox > 0.5 && wide_pictures.get(edge.0).copied().unwrap_or(false) && if edge.1 { p.1 + p.3 >= 512.0 - 0.5 } else { p.1 <= 0.5 });
+        let shown = placed.get(edge.0).cloned().flatten().filter(|p| settings.menu_edges && ox - ax > 0.5 && wide_pictures.get(edge.0).copied().unwrap_or(false) && if edge.1 { p.1 + p.3 >= 512.0 - 0.5 } else { p.1 <= 0.5 });
         let Some((handle, x, y, w, h, colour)) = shown else {
             *vis = Visibility::Hidden;
             continue;
@@ -585,8 +602,9 @@ pub fn sync_menu(
             *vis = Visibility::Hidden;
             continue;
         };
-        node.left = Val::Px(if edge.1 { ox + (x + w) * s - 1.0 } else { 0.0 });
-        node.width = Val::Px(if edge.1 { window.width() - (ox + (x + w) * s) + 1.0 } else { ox + x * s + 1.0 });
+        // Out to the sides of the page's area (the window, or the player's part).
+        node.left = Val::Px(if edge.1 { ox + (x + w) * s - 1.0 } else { ax });
+        node.width = Val::Px(if edge.1 { ax + aw - (ox + (x + w) * s) + 1.0 } else { ox + x * s - ax + 1.0 });
         node.top = Val::Px(oy + y * s);
         node.height = Val::Px(h * s);
         image.image = strip;

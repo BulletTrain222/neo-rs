@@ -568,7 +568,9 @@ fn hud_pass<const VIEW: u8>(
     // SPEC-0035 section 14 HUD lines: the item screen's tab states draw the HUD bars group too,
     // with a draw offset of (60, 23) on its top node, fully visible (they hold the timers at
     // 240); the HUD then draws over the item page.
-    let items_open = p.spawned && menu.as_ref().is_some_and(|m| (m.flow.items()..m.flow.items() + 3).contains(&m.flow.current));
+    // (Split screen: only on the view of the player whose item screen it is.)
+    let menu_view = if p.net_follow { 0 } else { p.menu_player };
+    let items_open = p.spawned && VIEW as usize == menu_view && menu.as_ref().is_some_and(|m| (m.flow.items()..m.flow.items() + 3).contains(&m.flow.current));
     *root_z = GlobalZIndex(if items_open { 100_000 } else { 10 });
     let in_bars = |n: usize| {
         let mut at = Some(n);
@@ -590,7 +592,8 @@ fn hud_pass<const VIEW: u8>(
         mp_max: p.player.hero_mp_max,
         health_dividers: hud.health.dividers,
         pool_dividers: hud.pool.dividers,
-        monster: VIEW == 0 && mb.t != 0 && !p.quick.open,
+        // Each view's own (co-op on one PC: the bar is its player's, `Player::monster_bar`).
+        monster: mb.t != 0 && !p.quick.open,
         square: p.square_caption().is_some(),
         quick_open: p.quick.open,
         selection: p.quick.selection,
