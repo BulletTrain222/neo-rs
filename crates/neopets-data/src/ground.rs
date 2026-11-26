@@ -413,11 +413,12 @@ impl Ground {
         self.cell_at(x, z).and_then(|rec| u32_at(&self.grid, rec + 0x18)).map_or(-1, |w| (w & 0xFFFF) as i32)
     }
 
-    /// SPEC-0018 Segment query: blocked when the endpoints differ in height by more than 50, or
-    /// when the segment crosses a frame record of either endpoint's cell (type 6 skipped while
-    /// `restrict` is set). Not applied: the +1.5 horizontal endpoint shift, whose coordinate the
-    /// spec leaves open. Returns true when clear.
+    /// SPEC-0018 Segment query: both endpoints raised by 1.5 in height first (step 1, the
+    /// vertical coordinate; the raised points are the ones tested), then blocked when the
+    /// endpoints differ in height by more than 50, or when the segment crosses a frame record of
+    /// either endpoint's cell (type 6 skipped while `restrict` is set). Returns true when clear.
     pub fn segment_clear(&self, p0: [f32; 3], p1: [f32; 3], restrict: bool) -> bool {
+        let (p0, p1) = ([p0[0], p0[1] + 1.5, p0[2]], [p1[0], p1[1] + 1.5, p1[2]]);
         if (p0[1] - p1[1]).abs() > 50.0 {
             return false;
         }
@@ -427,6 +428,21 @@ impl Ground {
             frames.extend(self.frames_at(p1[0], p1[2]));
         }
         !frames.iter().any(|f| !(restrict && f.kind == 6) && f.crossed_by(p0, p1))
+    }
+
+    /// Diagnostic: the frame records that block `segment_clear` (same rule), or None when the
+    /// height difference blocks.
+    pub fn segment_blockers(&self, p0: [f32; 3], p1: [f32; 3], restrict: bool) -> Option<Vec<FrameRecord>> {
+        let (p0, p1) = ([p0[0], p0[1] + 1.5, p0[2]], [p1[0], p1[1] + 1.5, p1[2]]);
+        if (p0[1] - p1[1]).abs() > 50.0 {
+            return None;
+        }
+        let (c0, c1) = (self.cell_at(p0[0], p0[2]), self.cell_at(p1[0], p1[2]));
+        let mut frames = self.frames_at(p0[0], p0[2]);
+        if c1 != c0 {
+            frames.extend(self.frames_at(p1[0], p1[2]));
+        }
+        Some(frames.into_iter().filter(|f| !(restrict && f.kind == 6) && f.crossed_by(p0, p1)).collect())
     }
 }
 

@@ -6081,6 +6081,10 @@ fn play_trace(
     if let Some(k) = std::env::var("NEOPETS_TRACE_HASTE").ok().and_then(|v| v.parse::<u8>().ok()) {
         play.cheats.haste = k;
     }
+    // NEOPETS_TRACE_ITEMSTATS="a,b,...": those items' kind and stats (diagnostic).
+    for id in std::env::var("NEOPETS_TRACE_ITEMSTATS").unwrap_or_default().split(',').filter_map(|v| v.trim().parse::<u16>().ok()) {
+        println!("ITEMSTATS {id}: {:?}", play.items.get(id).map(|it| (it.kind, it.stats)));
+    }
     // NEOPETS_TRACE_HP=n: the hero's starting hit points (diagnostic); a value above the
     // maximum raises the maximum too, so the boss-fight refills keep it.
     if let Some(hp) = std::env::var("NEOPETS_TRACE_HP").ok().and_then(|v| v.parse::<i32>().ok()) {
@@ -6535,7 +6539,13 @@ fn play_trace(
         // NEOPETS_TRACE_EYE=n: the camera every n ticks.
         if std::env::var("NEOPETS_TRACE_EYE").ok().and_then(|v| v.trim().parse::<u64>().ok()).is_some_and(|n| play.ticks % n == 0) {
             let h = play.player.loco.position();
-            println!("EYE {} pack {} hero {:.2},{:.2},{:.2} state {} facing {:.2},{:.2} eye {:.2},{:.2},{:.2} focus {:.2},{:.2},{:.2} polar {:?}", play.ticks, play.world.pack, h[0], h[1], h[2], play.player.loco.state, play.player.loco.facing[0], play.player.loco.facing[2], play.player.camera.eye[0], play.player.camera.eye[1], play.player.camera.eye[2], play.player.camera.focus[0], play.player.camera.focus[1], play.player.camera.focus[2], play.player.camera.current);
+            println!("EYE {} pack {} hero {:.2},{:.2},{:.2} state {} facing {:.2},{:.2} eye {:.2},{:.2},{:.2} focus {:.2},{:.2},{:.2} polar {:?} recentre {:?} stuck {}", play.ticks, play.world.pack, h[0], h[1], h[2], play.player.loco.state, play.player.loco.facing[0], play.player.loco.facing[2], play.player.camera.eye[0], play.player.camera.eye[1], play.player.camera.eye[2], play.player.camera.focus[0], play.player.camera.focus[1], play.player.camera.focus[2], play.player.camera.current, play.player.camera.last_recentre, play.player.camera.eye_state.stuck);
+            if play.ticks % 500 == 0 {
+                println!("FRONTPICKS {} {}", play.ticks, play.player.camera.front_picks);
+            }
+            if std::env::var_os("NEOPETS_TRACE_EYE_LINE").is_some() {
+                println!("EYELINE {} {}", play.ticks, play.debug_eye_line());
+            }
         }
         // NEOPETS_DEV_OBJEND="tick:a,b": as in the window, in the trace (diagnostic).
         if let Some((k, objs)) = std::env::var("NEOPETS_DEV_OBJEND").ok().as_deref().and_then(|v| v.split_once(':')).map(|(a, b)| (a.trim().parse::<u64>().unwrap_or(0), b.split(',').filter_map(|s| s.trim().parse::<usize>().ok()).collect::<Vec<_>>())) {

@@ -3516,6 +3516,12 @@ impl Play {
         out
     }
 
+    /// Diagnostic (NEOPETS_TRACE_EYE_LINE): what blocks player 1's camera sight line, from the
+    /// eye to the focus.
+    pub fn debug_eye_line(&self) -> String {
+        eye_line_blockers(&self.world, self.player.camera.eye, self.player.camera.focus)
+    }
+
     /// Diagnostic: the object solids near the hero.
     pub fn debug_object_solids(&self) -> String {
         let h = self.player.loco.position();
@@ -20252,6 +20258,14 @@ impl Play {
                 eye_prims(g, trunks_of(g), e, false)
             },
             |a, c| eye_line_clear(w, a, c),
+            |a, c| {
+                // NEOPETS_CAMERA_SIGHT_RECENTRE=1 (diagnostic, for measuring report 168): the
+                // recentre's line test is the whole sight line, as before the fix.
+                if std::env::var_os("NEOPETS_CAMERA_SIGHT_RECENTRE").is_some() {
+                    return eye_line_clear(w, a, c);
+                }
+                w.ground.as_ref().is_none_or(|g| g.segment_clear(a, c, true))
+            },
         );
         }
     }
@@ -23266,6 +23280,32 @@ fn followed(loco: &Locomotion, world: &World) -> Followed {
 /// both inside is clear, and flat rectangles (bit 0 or 5) as two-sided crossings. This build
 /// tests every primitive, not only those of the camera's grid cell. Not built: the wall groups,
 /// the plate pool, characters and movable blocks.
+/// Diagnostic (NEOPETS_TRACE_EYE): the sources that block the sight line (empty when clear).
+fn eye_line_blockers(world: &World, a: [f32; 3], c: [f32; 3]) -> String {
+    let mut out = Vec::new();
+    if let Some(g) = world.ground.as_ref().filter(|g| !g.segment_clear(a, c, true)) {
+        let at_eye = g.frames_at(a[0], a[2]);
+        let recs = g.segment_blockers(a, c, true).map(|v| v.iter().map(|f| format!("kind {} gate {} start {:.1?} face {:.2?} length {:.1} height {:.1} patch {} entry {:#x} own {:#x} in the eye's cell {}", f.kind, f.gate, f.start, f.face, f.length, f.height, f.patch, f.entry, f.own, at_eye.iter().any(|e| e.entry == f.entry && e.own == f.own && e.patch == f.patch))).collect::<Vec<_>>().join(" / "));
+        out.push(format!("ground {}", recs.unwrap_or_else(|| "height difference".into())));
+    }
+    let walls = world.wall_group_faces(a).iter().filter(|w| neopets_sim::eye_pass::face_crossed(a, c, w)).count();
+    if walls > 0 {
+        out.push(format!("walls {walls}"));
+    }
+    for (i, b) in world.boxes.iter().enumerate() {
+        if neopets_sim::eye_pass::box_fraction(a, c, b).is_some() {
+            out.push(format!("box {i}"));
+        }
+    }
+    let mask = world.collis_mask;
+    for (i, v) in world.camera_prims.iter().enumerate() {
+        if (v.mask == 0 || v.mask & mask != 0) && camera_prim_blocks(v, a, c) {
+            out.push(format!("prim {i} kind {} flags {:#x} {:?}", v.kind, v.flags, v.shape));
+        }
+    }
+    out.join("; ")
+}
+
 fn eye_line_clear(world: &World, a: [f32; 3], c: [f32; 3]) -> bool {
     if world.ground.as_ref().is_some_and(|g| !g.segment_clear(a, c, true)) {
         return false;
@@ -23279,6 +23319,13 @@ fn eye_line_clear(world: &World, a: [f32; 3], c: [f32; 3]) -> bool {
     if world.boxes.iter().any(|b| neopets_sim::eye_pass::box_fraction(a, c, b).is_some()) {
         return false;
     }
+    let mask = world.collis_mask;
+    !world.camera_prims.iter().filter(|v| v.mask == 0 || v.mask & mask != 0).any(|v| camera_prim_blocks(v, a, c))
+}
+
+/// One camera primitive against the sight line from `a` to `c` (the kind and flag gates of
+/// SPEC-0027's sweep).
+fn camera_prim_blocks(v: &neopets_sim::trigger::Volume, a: [f32; 3], c: [f32; 3]) -> bool {
     // The segment against a horizontal circle (height ignored).
     let circle = |q: [f32; 3], r: f32| -> bool {
         let d2 = |p: [f32; 3]| (p[0] - q[0]).powi(2) + (p[2] - q[2]).powi(2);
@@ -23292,33 +23339,30 @@ fn eye_line_clear(world: &World, a: [f32; 3], c: [f32; 3]) -> bool {
         d2([a[0] + t * dx, 0.0, a[2] + t * dz]) < r * r
     };
     let dot = |u: [f32; 3], v: [f32; 3]| u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
-    let mask = world.collis_mask;
-    !world.camera_prims.iter().filter(|v| v.mask == 0 || v.mask & mask != 0).any(|v| {
-        let f = v.flags;
-        match v.shape {
-            neopets_sim::trigger::Shape::Sphere { centre, radius } if v.kind == 1 => f & 0b11 != 0 && f & 0b100 == 0 && circle(centre, radius),
-            // The line against the flat-ended finite cylinder (SPEC-0027 sweep kind 3).
-            neopets_sim::trigger::Shape::Cylinder { base, axis, length, radius } if v.kind == 3 => {
-                f & 0b1_0001 != 0 && f & 0b10_0000 == 0 && (base[0] - a[0]).hypot(base[2] - a[2]) < 50.0 && neopets_sim::eye_pass::segment_cylinder(a, c, base, axis, length.abs(), radius)
-            }
-            neopets_sim::trigger::Shape::Rectangle { origin, axes, extents } if matches!(v.kind, 4 | 7) && extents[2] <= 0.0 => {
-                if f & 0b10_0001 == 0 {
-                    return false;
-                }
-                let n = axes[2];
-                let rel = |p: [f32; 3]| [p[0] - origin[0], p[1] - origin[1], p[2] - origin[2]];
-                let (s0, s1) = (dot(n, rel(a)), dot(n, rel(c)));
-                if s0 * s1 >= 0.0 {
-                    return false;
-                }
-                let k = s0 / (s0 - s1);
-                let p = rel([a[0] + (c[0] - a[0]) * k, a[1] + (c[1] - a[1]) * k, a[2] + (c[2] - a[2]) * k]);
-                let within = |u: f32, e: f32| u >= e.min(0.0) && u <= e.max(0.0);
-                within(dot(axes[0], p), extents[0]) && within(dot(axes[1], p), extents[1])
-            }
-            _ => false,
+    let f = v.flags;
+    match v.shape {
+        neopets_sim::trigger::Shape::Sphere { centre, radius } if v.kind == 1 => f & 0b11 != 0 && f & 0b100 == 0 && circle(centre, radius),
+        // The line against the flat-ended finite cylinder (SPEC-0027 sweep kind 3).
+        neopets_sim::trigger::Shape::Cylinder { base, axis, length, radius } if v.kind == 3 => {
+            f & 0b1_0001 != 0 && f & 0b10_0000 == 0 && (base[0] - a[0]).hypot(base[2] - a[2]) < 50.0 && neopets_sim::eye_pass::segment_cylinder(a, c, base, axis, length.abs(), radius)
         }
-    })
+        neopets_sim::trigger::Shape::Rectangle { origin, axes, extents } if matches!(v.kind, 4 | 7) && extents[2] <= 0.0 => {
+            if f & 0b10_0001 == 0 {
+                return false;
+            }
+            let n = axes[2];
+            let rel = |p: [f32; 3]| [p[0] - origin[0], p[1] - origin[1], p[2] - origin[2]];
+            let (s0, s1) = (dot(n, rel(a)), dot(n, rel(c)));
+            if s0 * s1 >= 0.0 {
+                return false;
+            }
+            let k = s0 / (s0 - s1);
+            let p = rel([a[0] + (c[0] - a[0]) * k, a[1] + (c[1] - a[1]) * k, a[2] + (c[2] - a[2]) * k]);
+            let within = |u: f32, e: f32| u >= e.min(0.0) && u <= e.max(0.0);
+            within(dot(axes[0], p), extents[0]) && within(dot(axes[1], p), extents[1])
+        }
+        _ => false,
+    }
 }
 
 /// The primitives of the follow camera's eye pass at the eye (SPEC-0027 Walls and the stuck

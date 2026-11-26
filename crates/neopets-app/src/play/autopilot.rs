@@ -126,6 +126,10 @@ pub struct Autopilot {
     juppie_reach: f32,
     /// The tick it arrived in this world (it waits 2 s there before moving).
     arrived_at: u64,
+    /// A drink being tried: since when, and the health then; and the tick it may try again
+    /// after giving up.
+    drink_since: Option<(u64, i32)>,
+    drink_rest_until: u64,
     /// The run's yardstick (player 1's autopilot only).
     report: Report,
     /// Counts for the summary.
@@ -417,7 +421,7 @@ impl Play {
         }
         // NEOPETS_TRACE_BOSSPLAN: every boss character every 5 s (id, pack, active, held, dying,
         // hp) (diagnostic).
-        if a.seat.is_none() && t % 300 == 0 && std::env::var_os("NEOPETS_TRACE_BOSSPLAN").is_some() {
+        if a.seat.is_none() && std::env::var("NEOPETS_TRACE_BOSSPLAN").is_ok_and(|v| t % if v == "fine" { 10 } else { 300 } == 0) {
             let all: Vec<String> = self.characters.iter().filter(|c| Self::is_boss(c)).map(|c| format!("{} id {} pack {} inactive {} held {} dying {} hp {}", c.name, c.id, c.pack, c.inactive, c.held, c.dying.is_some(), c.hp)).collect();
             println!("      BOSSES tick {t} in {pack}: {}", all.join(" | "));
         }
@@ -427,6 +431,57 @@ impl Play {
             input.jump = t % 60 == 0;
             return;
         }
+        // Boxes and prompts: a question gets Yes, a box gets Square, a prompt is taken (not the
+        // save point's or a shop's, which open screens of their own).
+        if self.textbox.asking() {
+            a.doing = "answering a question".into();
+            input.attack = t % 10 == 5;
+            return;
+        }
+        // A box that holds this player (co-op: not another player's item box, which it plays on
+        // through), or any other text box up: a scene's message lines are not a dialogue, and the
+        // prompt rule below takes the same prompt at the same spot once until progress, so a
+        // scene's second line went unanswered and the scene held the hero for good (the Ixi
+        // Chieftain's Act 1 intro, with the hero hanging from a ledge meanwhile).
+        let other_item_box = self.showcase.as_ref().is_some_and(|s| s.opened.is_some() && s.seat != a.seat);
+        if self.box_holds(a.seat) || (self.textbox.open && !other_item_box) {
+            // A conversation with someone counts as their talk (at the story's mark now).
+            if let Some(n) = self.talk_partner.clone() {
+                a.talked.insert((pack, n), self.state.flags.len());
+            }
+            a.talk_wait = 0;
+            a.doing = format!("reading{}", self.talk_partner.as_ref().map_or(String::new(), |n| format!(" ({n})")));
+            input.square = t % 10 == 0;
+            return;
+        }
+        // Just arrived in this world: 2 s still, so an arrival scene can take the hero first
+        // (wandering off at once, it walked off a ledge in the Ixi Chieftain's arena before the
+        // intro held it, and the intro then waited for good on a hero it could not walk).
+        if t < a.arrived_at + 120 {
+            a.doing = "arriving".into();
+            return;
+        }
+        // A door's Enter (13) or Exit (26) only when a door is the target, so walking past a
+        // door does not take it.
+        let door_prompt = matches!(self.prompt_shown, Some(13 | 26));
+        // Not a block's grab (10) or a hold's let-go (20): those are the hold rule's above.
+        let hold_prompt = matches!(self.prompt_shown, Some(10 | 20));
+        // A helper takes none (a lever or a chest would pull player 1 into its scene).
+        if let Some(id) = self.prompt_shown.filter(|_| a.seat.is_none() && !self.save_prompt && self.buyable.is_none() && !hold_prompt && (!door_prompt || matches!(a.target, Target::Door(_)))) {
+            let key = (pack, id, (hero[0] / 4.0).round() as i32, (hero[2] / 4.0).round() as i32);
+            let mark = self.progress_mark();
+            // A door it means to use is always taken.
+            if (door_prompt || a.pressed.get(&key).is_none_or(|&m| m < mark)) && t % 10 == 0 {
+                input.square = true;
+                a.pressed.insert(key, mark);
+            }
+        }
+        // A script holding the hero (a scene) or a load: wait.
+        if self.held || self.job_pack().is_some() || self.cut.is_some() {
+            a.doing = "watching a scene".into();
+            return;
+        }
+        // (After the boxes and the scene wait: a scene that holds the hero is never fought.)
         // Holds it never means to be in (SPEC-0058's PUSH and CLIMB goals are not played yet):
         // a block is let go at once (the stick centred until the let-go label, 20, shows; then
         // Square: SPEC-0033 Behavior 4A.2); a ledge or a hang point after 2 s.
@@ -471,70 +526,49 @@ impl Play {
         } else {
             a.hanging_since = None;
         }
-        // Boxes and prompts: a question gets Yes, a box gets Square, a prompt is taken (not the
-        // save point's or a shop's, which open screens of their own).
-        if self.textbox.asking() {
-            a.doing = "answering a question".into();
-            input.attack = t % 10 == 5;
-            return;
-        }
-        // A box that holds this player (co-op: not another player's item box, which it plays on
-        // through).
-        if self.box_holds(a.seat) {
-            // A conversation with someone counts as their talk (at the story's mark now).
-            if let Some(n) = self.talk_partner.clone() {
-                a.talked.insert((pack, n), self.state.flags.len());
-            }
-            a.talk_wait = 0;
-            a.doing = format!("reading{}", self.talk_partner.as_ref().map_or(String::new(), |n| format!(" ({n})")));
-            input.square = t % 10 == 0;
-            return;
-        }
-        // Just arrived in this world: 2 s still, so an arrival scene can take the hero first
-        // (wandering off at once, it walked off a ledge in the Ixi Chieftain's arena before the
-        // intro held it, and the intro then waited for good on a hero it could not walk).
-        if t < a.arrived_at + 120 {
-            a.doing = "arriving".into();
-            return;
-        }
-        // A door's Enter (13) or Exit (26) only when a door is the target, so walking past a
-        // door does not take it.
-        let door_prompt = matches!(self.prompt_shown, Some(13 | 26));
-        // Not a block's grab (10) or a hold's let-go (20): those are the hold rule's above.
-        let hold_prompt = matches!(self.prompt_shown, Some(10 | 20));
-        // A helper takes none (a lever or a chest would pull player 1 into its scene).
-        if let Some(id) = self.prompt_shown.filter(|_| a.seat.is_none() && !self.save_prompt && self.buyable.is_none() && !hold_prompt && (!door_prompt || matches!(a.target, Target::Door(_)))) {
-            let key = (pack, id, (hero[0] / 4.0).round() as i32, (hero[2] / 4.0).round() as i32);
-            let mark = self.progress_mark();
-            // A door it means to use is always taken.
-            if (door_prompt || a.pressed.get(&key).is_none_or(|&m| m < mark)) && t % 10 == 0 {
-                input.square = true;
-                a.pressed.insert(key, mark);
-            }
-        }
-        // A script holding the hero (a scene) or a load: wait.
-        if self.held || self.job_pack().is_some() || self.cut.is_some() {
-            a.doing = "watching a scene".into();
-            return;
-        }
-        // Below 40 % health: a potion from the quick panel when one is owned. With none on the
-        // panel, the held item that restores the most health (SPEC-0021 consumables: stat 4,
-        // not equipment) goes into a free slot first, as a player sets the panel up on the item
-        // screen (the boss starts leave it empty: no potion was drunk in a whole fight).
-        if self.player.hero_hp > 0 && self.player.hero_hp * 5 < self.player.hero_max * 2 {
-            let has = |id: i32| id >= 0 && self.state.items.get(&(id as u16)).is_some_and(|&n| n > 0);
-            if !(0..4).any(|k| has(self.quick.entries[k])) {
-                let best = self.state.items.iter().filter(|e| *e.1 > 0).filter_map(|(&id, _)| self.items.get(id).filter(|it| !(1..=6).contains(&it.kind) && it.kind != 17 && it.stats[4] > 0).map(|it| (id, it.stats[4] as i32))).max_by_key(|&(id, h)| (h, std::cmp::Reverse(id)));
+        // Below 40 % health: a drink from the quick panel. Only an item that restores health
+        // counts (SPEC-0021 consumables: stat 4, not equipment; item 58 restores 100): any
+        // owned item did, and one that restores only magic is refused with full magic, so it
+        // tried for ever (the user's report). With none on the panel, the held item that restores
+        // the most health goes into a slot first, as a player sets the panel up on the item
+        // screen (opening the panel refills its slots, so this is looked at every tick). 5 s of
+        // trying with no health back (a use refused, the panel not opening) rests it for 30 s.
+        let low = self.player.hero_hp > 0 && self.player.hero_hp * 5 < self.player.hero_max * 2;
+        if low && t >= a.drink_rest_until {
+            let heals = |id: i32| -> i32 {
+                let Ok(id) = u16::try_from(id) else { return 0 };
+                if !self.state.items.get(&id).is_some_and(|&n| n > 0) {
+                    return 0;
+                }
+                if id == 58 {
+                    return 100;
+                }
+                self.items.get(id).filter(|it| !(1..=6).contains(&it.kind) && it.kind != 17).map_or(0, |it| it.stats[4] as i32)
+            };
+            if !(0..4).any(|k| heals(self.quick.entries[k]) > 0) {
+                let best = self.state.items.keys().map(|&id| (id, heals(id as i32))).filter(|&(_, h)| h > 0).max_by_key(|&(id, h)| (h, std::cmp::Reverse(id)));
                 if let Some((id, _)) = best {
-                    let k = (0..4).find(|&k| !has(self.quick.entries[k])).unwrap_or(0);
+                    // The slot shown first when the panel opens (up), else any.
+                    let k = if heals(self.quick.entries[1]) > 0 { 1 } else { (0..4).find(|&k| heals(self.quick.entries[k]) <= 0).unwrap_or(1) };
                     self.quick.entries[k] = id as i32;
                 }
             }
-            let owned = (0..4).find(|&k| {
-                let id = self.quick.entries[k];
-                id >= 0 && self.state.items.get(&(id as u16)).is_some_and(|&n| n > 0)
-            });
-            if let Some(k) = owned {
+            if let Some(k) = (0..4).find(|&k| heals(self.quick.entries[k]) > 0) {
+                let hp = self.player.hero_hp;
+                match a.drink_since {
+                    Some((_, before)) if hp > before => a.drink_since = None,
+                    Some((since, _)) if t > since + 300 => {
+                        a.drink_since = None;
+                        a.drink_rest_until = t + 1800;
+                        a.doing = "could not drink: trying again later".into();
+                        if self.quick.open {
+                            self.panel_latch.triangle = true;
+                        }
+                        return;
+                    }
+                    None => a.drink_since = Some((t, hp)),
+                    _ => {}
+                }
                 a.doing = "drinking a potion".into();
                 if !self.quick.open {
                     self.panel_latch.up |= t % 20 == 0;
@@ -550,6 +584,9 @@ impl Play {
                 }
                 return;
             }
+        }
+        if !low {
+            a.drink_since = None;
         }
         if self.quick.open {
             self.panel_latch.triangle = true;

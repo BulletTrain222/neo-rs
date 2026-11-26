@@ -194,6 +194,11 @@ pub struct FollowCamera {
     /// before the spring; cleared by camera reset (so by the pull-in setter and the recentre) and
     /// by the clearance slide. The eye pass reads it as its heading (SPEC-0027 L80).
     pub heading: Vec3,
+    /// Diagnostic (NEOPETS_TRACE_EYE): the last recentre pass, (trigger, pick): trigger 1 the
+    /// stuck timer, 2 the blocked line, 3 R3; pick 0 behind, 1 front, 2 behind shrunk. And the
+    /// count of front picks.
+    pub last_recentre: (u8, u8),
+    pub front_picks: u32,
 }
 
 impl FollowCamera {
@@ -224,6 +229,8 @@ impl FollowCamera {
             eye_state: EyeState::default(),
             prev_eye: [0.0; 3],
             heading: [0.0; 3],
+            last_recentre: (0, 0),
+            front_picks: 0,
         };
         cam.select_profile(hero);
         let d = cam.target_distance(0.0);
@@ -345,8 +352,9 @@ impl FollowCamera {
         }
     }
 
-    /// One follow tick (SPEC-0027 Follow camera, steps 2 to 11). `clear(a, b)` is the segment
-    /// query with the restriction flag set.
+    /// One follow tick (SPEC-0027 Follow camera, steps 2 to 11). `clear(a, b)` is the
+    /// sight-line test (the segment query with the restriction flag set, then the line-of-sight
+    /// sweep); `line(a, b)` is the segment query alone, the recentre pass's line test.
     pub fn update(
         &mut self,
         hero: &Followed,
@@ -356,6 +364,7 @@ impl FollowCamera {
         push: impl Fn(&mut Vec3),
         gather: impl Fn(Vec3) -> Vec<EyePrim>,
         clear: impl Fn(Vec3, Vec3) -> bool,
+        line: impl Fn(Vec3, Vec3) -> bool,
     ) {
         self.select_profile(hero);
         // The camera's back direction, from the previous tick's rows.
@@ -456,7 +465,8 @@ impl FollowCamera {
         let ctx = EyeCtx { focus: self.focus, forward, first, moving: hero.moving, hold: self.hold > 0, heading: self.heading, clear: &clear };
         eye_pass(&mut self.eye_state, &mut self.eye, &mut self.velocity, &prims, &ctx);
         if self.eye_state.finish(&mut self.eye, self.prev_eye) {
-            self.recentre(hero, &ground, &push, &clear);
+            self.recentre(hero, &ground, &push, &line);
+            self.last_recentre.0 = 1;
         }
         // Line-of-sight timer: the 61st consecutive blocked tick runs the recentre pass.
         if clear(self.eye, self.focus) {
@@ -465,14 +475,16 @@ impl FollowCamera {
             self.blocked += 1;
             if self.blocked > 60 {
                 self.blocked = 0;
-                self.recentre(hero, &ground, &push, &clear);
+                self.recentre(hero, &ground, &push, &line);
+                self.last_recentre.0 = 2;
             }
         }
         if !pad.r3_held && self.r3_latch {
             self.r3_latch = false;
         }
         if pad.r3_pressed && !self.r3_latch {
-            self.recentre(hero, &ground, &push, &clear);
+            self.recentre(hero, &ground, &push, &line);
+            self.last_recentre.0 = 3;
         }
         self.prev_eye = self.eye;
     }
@@ -530,12 +542,15 @@ impl FollowCamera {
     /// the line from behind is blocked, shrunk toward the focus by 0.25 while its line is
     /// blocked or it is buried (ground more than 5 above the focus), then the wall push and
     /// camera reset. When both candidates are blocked the behind one is shrunk (Medium).
+    /// `line(a, b)` is the world segment query alone (restriction flag set), not the sight
+    /// line's sweep: a sphere, box or wall group that blocks only the sight line does not move
+    /// the eye in front (SPEC-0027 Recentre pass, the two blocked tests; bug report 168).
     pub fn recentre(
         &mut self,
         hero: &Followed,
         ground: &impl Fn(f32, f32, f32) -> f32,
         push: &impl Fn(&mut Vec3),
-        clear: &impl Fn(Vec3, Vec3) -> bool,
+        line: &impl Fn(Vec3, Vec3) -> bool,
     ) {
         self.r3_latch = true;
         self.manual_flag = false;
@@ -548,7 +563,7 @@ impl FollowCamera {
         self.elevation_target = elevation;
         // Either test blocks: the line from the focus, or the buried probe (ground more than 5
         // above the focus under a ceiling 5 above it).
-        let blocked = |e: Vec3| !clear(e, f) || ground(e[0], e[2], f[1] + 5.0) > f[1] + 5.0;
+        let blocked = |e: Vec3| !line(e, f) || ground(e[0], e[2], f[1] + 5.0) > f[1] + 5.0;
         let flat = |sign: f32| [sign * d * hero.facing[0], 0.0, sign * d * hero.facing[2]];
         let front = {
             let q = polar(flat(1.0));
@@ -569,14 +584,16 @@ impl FollowCamera {
             let q = polar(flat(-1.0));
             [q[0], q[1], elevation]
         };
-        let p = if !blocked(add(f, sphere(behind))) {
-            shrink(behind)
+        let (p, pick) = if !blocked(add(f, sphere(behind))) {
+            (shrink(behind), 0)
         } else if !blocked(add(f, flat(1.0))) {
             // The front point is tested flat at the focus height; the elevated eye is used untested.
-            front
+            (front, 1)
         } else {
-            shrink(behind)
+            (shrink(behind), 2)
         };
+        self.last_recentre = (0, pick);
+        self.front_picks += u32::from(pick == 1);
         let commit = |c: &mut Self, p: [f32; 3]| {
             c.eye = add(f, sphere(p));
             push(&mut c.eye);
@@ -724,7 +741,7 @@ mod tests {
         let want = [(1, 10.0100, 0.0508), (5, 9.9955, 0.0652), (10, 9.9740, 0.1007), (20, 9.8865, 0.1774), (30, 9.7914, 0.1965), (60, 9.7439, 0.2000)];
         let mut got = Vec::new();
         for t in 1..=60 {
-            c.update(&hero, CameraPad::default(), none, none, |_| {}, |_| Vec::new(), |_, _| true);
+            c.update(&hero, CameraPad::default(), none, none, |_| {}, |_| Vec::new(), |_, _| true, |_, _| true);
             got.push((t, polar(sub(c.eye, c.focus))));
         }
         for (t, r, e) in want {
@@ -742,7 +759,7 @@ mod tests {
         let pad = CameraPad { right_x: 255, ..Default::default() };
         let mut spins = Vec::new();
         for _ in 0..60 {
-            c.update(&hero, pad, none, none, |_| {}, |_| Vec::new(), |_, _| true);
+            c.update(&hero, pad, none, none, |_| {}, |_| Vec::new(), |_, _| true, |_, _| true);
             spins.push(c.spin);
         }
         for (t, want) in [(1, -0.0065), (2, -0.012188), (6, -0.028663), (20, -0.048401), (60, -0.051983)] {
@@ -778,7 +795,7 @@ mod tests {
         let pad = CameraPad { right_y: 0, ..Default::default() };
         let mut got = Vec::new();
         for _ in 0..120 {
-            c.update(&hero, pad, none, none, |_| {}, |_| Vec::new(), |_, _| true);
+            c.update(&hero, pad, none, none, |_| {}, |_| Vec::new(), |_, _| true, |_, _| true);
             got.push(polar(sub(c.eye, c.focus)));
         }
         for (t, e, r) in [(30, 0.6185, 8.5087), (60, 1.1375, 5.3794), (120, 1.5, 3.5330)] {
@@ -805,12 +822,12 @@ mod tests {
         let mut hero = still(2.0);
         let mut c = camera_at([0.0, 2.0, -10.0], &hero);
         hero.ground_kind = Some(5);
-        c.update(&hero, CameraPad::default(), none, none, |_| {}, |_| Vec::new(), |_, _| true);
+        c.update(&hero, CameraPad::default(), none, none, |_| {}, |_| Vec::new(), |_, _| true, |_, _| true);
         assert_eq!((c.profile.distance, c.profile.elevation), (15.0, 0.6));
         // Profile 3 at elevation 0.6: target distance 11.8915.
         assert!((c.target_distance(0.6) - 11.8915).abs() < 1e-3);
         hero.ground_kind = None;
-        c.update(&hero, CameraPad::default(), none, none, |_| {}, |_| Vec::new(), |_, _| true);
+        c.update(&hero, CameraPad::default(), none, none, |_| {}, |_| Vec::new(), |_, _| true, |_, _| true);
         assert_eq!(c.profile.distance, 15.0, "kept without a ground patch");
     }
 
@@ -819,11 +836,24 @@ mod tests {
         let hero = still(2.0);
         let mut c = camera_at([3.0, 2.0, 9.0], &hero);
         for _ in 0..60 {
-            c.update(&hero, CameraPad::default(), none, none, |_| {}, |_| Vec::new(), |a, _| a[2] < 0.0);
+            c.update(&hero, CameraPad::default(), none, none, |_| {}, |_| Vec::new(), |a, _| a[2] < 0.0, |_, _| true);
         }
         assert!(c.eye[2] > 0.0, "still in front after 60 blocked ticks");
-        c.update(&hero, CameraPad::default(), none, none, |_| {}, |_| Vec::new(), |a, _| a[2] < 0.0);
+        c.update(&hero, CameraPad::default(), none, none, |_| {}, |_| Vec::new(), |a, _| a[2] < 0.0, |_, _| true);
         assert!(c.eye[2] < 0.0, "behind the hero after the 61st: {:?}", c.eye);
+    }
+
+    #[test]
+    fn a_sight_blocker_alone_recentres_behind_not_in_front() {
+        // Bug report 168: the sight line is blocked (as by a sphere's horizontal circle under
+        // the hero) but the world segment query is clear, so the 61st tick puts the eye behind.
+        let hero = still(2.0);
+        let mut c = camera_at([0.0, 2.0, -9.0], &hero);
+        for _ in 0..61 {
+            c.update(&hero, CameraPad::default(), none, none, |_| {}, |_| Vec::new(), |_, _| false, |_, _| true);
+        }
+        assert_eq!(c.last_recentre, (2, 0), "the blocked-line timer, behind");
+        assert!(c.eye[2] < 0.0, "behind the hero: {:?}", c.eye);
     }
 
     #[test]
@@ -848,7 +878,7 @@ mod tests {
         let mut c = camera_at([0.0, 4.0, -9.0], &hero);
         c.side_target = 3.0;
         c.hold = 10;
-        c.update(&hero, CameraPad::default(), none, none, |_| {}, |_| Vec::new(), |_, _| true);
+        c.update(&hero, CameraPad::default(), none, none, |_| {}, |_| Vec::new(), |_, _| true, |_, _| true);
         assert!((c.side_offset - 0.1).abs() < 1e-6, "{}", c.side_offset);
     }
 }

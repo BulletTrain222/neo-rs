@@ -65,8 +65,10 @@ that way goes to specs/REQUESTS.md.
   a fight (75 before), 858 ticks a kill (992); boss plans for Juppie, the Ixi Chieftain and
   Gnarfas, potions drunk. No Act 1 boss won yet: Juppie's first stage cleared in every run
   (the hero then fell in two of three); the Ixi Chieftain's intro holds a hanging hero for good
-  when its boxes are moved on quickly; the developer menu's Gnarfas start reloads the arena
-  without him when the hero walks about. Next for phase 3: Juppie's later stages (fewer hits
+  when its boxes are moved on quickly (fixed 2026-11-26: every text box is moved on, and the ledge
+  rules wait for the scene); the developer menu's Gnarfas start reloads the arena without him
+  when the hero walks about (not seen again 2026-11-26). Drinking: only items that restore health
+  count, and a drink that gives nothing back rests the rule for 30 s (2026-11-26). Next for phase 3: Juppie's later stages (fewer hits
   taken), and the two boss starts (or testing those bosses on the story's own way in).
 
 ## Phases
