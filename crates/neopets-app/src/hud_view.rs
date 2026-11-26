@@ -762,10 +762,11 @@ fn hud_pass<const VIEW: u8>(
         }
         // Both icons are hidden while the quick panel is open or the letterbox or a screen fade
         // is up (the busy test of SPEC-0023 section 4.1); the journal icon only shows while its
-        // flag is set.
+        // flag is set. The Gameplay page's D-pad HUD Off hides both (this build's option; the
+        // user's report: the quest symbol kept flashing with the D-pad picture off).
         if in_journal || in_dpad {
             let busy = p.bars.height() > 0.0 || p.fade.moving() || p.fade.opacity() > 0.0;
-            ok &= !p.quick.open && !p.mote_panel.open && !busy && (!in_journal || hud.journal) && (!in_dpad || settings.dpad_hud);
+            ok &= !p.quick.open && !p.mote_panel.open && !busy && (!in_journal || hud.journal) && settings.dpad_hud;
         }
         let top = if in_mote {
             mote_root.unwrap_or(bars)

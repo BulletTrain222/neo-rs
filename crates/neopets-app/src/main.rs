@@ -5536,7 +5536,13 @@ fn sync_characters(
                 ghost: c.ghost.as_ref().map_or(1.0, |g| ((g.opacity * 128.0) as i32).clamp(0, 128) as f32 / 128.0),
             };
             let root = character_root_transform(p, c).compute_affine();
-            for (e, m) in js.iter().zip(gpu_skin::joint_matrices(&root, &c.anim.skin_matrices(), &look)) {
+            // NEOPETS_REST_POSE="name" (diagnostic): characters of that name drawn in their rest
+            // pose (identity skin matrices), to tell a mesh fault from a pose fault.
+            let mut skin = c.anim.skin_matrices();
+            if std::env::var("NEOPETS_REST_POSE").is_ok_and(|n| n == c.name) {
+                skin.iter_mut().for_each(|m| *m = neopets_data::anim::Affine::IDENTITY);
+            }
+            for (e, m) in js.iter().zip(gpu_skin::joint_matrices(&root, &skin, &look)) {
                 if let Ok(mut g) = joint_query.get_mut(*e) {
                     set_if(&mut g, m);
                 }
@@ -6388,6 +6394,97 @@ fn play_trace(
             if play.ticks % 30 == 0 || play.ticks == k {
                 let tick = play.ticks;
                 println!("CHESTBODY {tick}: {:?}", play.diag_chest_body(g, tick == k));
+            }
+        }
+        // NEOPETS_TRACE_CHARPARTS="name@tick" (diagnostic): on that tick, the model parts of the
+        // first character of that name: vertices, program, pass, vertex alpha in tenths, the
+        // texture's size and alpha range, and its pass-1 and blend words.
+        if let Some((name, k)) = std::env::var("NEOPETS_TRACE_CHARPARTS").ok().and_then(|v| v.split_once('@').map(|(a, b)| (a.to_string(), b.trim().parse::<u64>().ok()))) {
+            if k == Some(play.ticks) {
+                if let Some(c) = play.characters.iter().find(|c| c.name == name) {
+                    let m = &c.model;
+                    for (i, q) in m.parts.iter().enumerate() {
+                        let mut tenths = [0usize; 13];
+                        for col in &q.colors {
+                            tenths[((col[3] * 10.0) as usize).min(12)] += 1;
+                        }
+                        let tex = q.texture.and_then(|t| m.textures.get(t)).map(|t| { let a: Vec<u8> = t.image.rgba.chunks_exact(4).map(|p| p[3]).collect(); (t.image.width, t.image.height, a.iter().copied().min(), a.iter().copied().max()) });
+                        let sums: Vec<f32> = q.weights.iter().map(|w| w[0] + w[1] + w[2]).collect();
+                        // Rest-pose edge lengths (the slivers of a bad strip would show as long edges).
+                        let mut edges: Vec<f32> = q.indices.chunks_exact(3).flat_map(|t| { let p = |k: u32| q.positions[k as usize]; let d = |a: [f32; 3], b: [f32; 3]| ((a[0]-b[0]).powi(2) + (a[1]-b[1]).powi(2) + (a[2]-b[2]).powi(2)).sqrt(); [d(p(t[0]), p(t[1])), d(p(t[1]), p(t[2])), d(p(t[2]), p(t[0]))] }).collect();
+                        edges.sort_by(|a, b| a.total_cmp(b));
+                        let pc = |f: f32| edges.get(((edges.len() as f32 - 1.0) * f) as usize).copied().unwrap_or(0.0);
+                        println!("CHARPART {name} {i} rest edges: median {:.3} p99 {:.3} max {:.3}, over 4x median {}", pc(0.5), pc(0.99), pc(1.0), edges.iter().filter(|&&e| e > 4.0 * pc(0.5)).count());
+                        let med = pc(0.5);
+                        let long: Vec<String> = q.indices.chunks_exact(3).filter(|t| { let p = |k: u32| q.positions[k as usize]; let d = |a: [f32; 3], b: [f32; 3]| ((a[0]-b[0]).powi(2) + (a[1]-b[1]).powi(2) + (a[2]-b[2]).powi(2)).sqrt(); d(p(t[0]), p(t[1])).max(d(p(t[1]), p(t[2]))).max(d(p(t[2]), p(t[0]))) > 4.0 * med }).take(24).map(|t| format!("{:?}", t)).collect();
+                        println!("CHARPART {name} {i} long triangles: {}", long.join(" "));
+                        // The current pose, skinned on the CPU (v' = sum of w_k S_k v): edges stretched
+                        // to more than twice their rest length.
+                        let skin = c.anim.skin_matrices();
+                        let posed: Vec<[f32; 3]> = q.positions.iter().enumerate().map(|(v, &p)| {
+                            let (w, b) = (q.weights.get(v).copied().unwrap_or([1.0, 0.0, 0.0]), q.bones.get(v).copied().unwrap_or([0; 3]));
+                            let mut out = [0.0f32; 3];
+                            for k in 0..3 {
+                                let m = skin.get(b[k] as usize).copied().unwrap_or(neopets_data::anim::Affine::IDENTITY);
+                                let r = m.apply(p);
+                                for j in 0..3 { out[j] += w[k] * r[j]; }
+                            }
+                            out
+                        }).collect();
+                        let d = |a: [f32; 3], b: [f32; 3]| ((a[0]-b[0]).powi(2) + (a[1]-b[1]).powi(2) + (a[2]-b[2]).powi(2)).sqrt();
+                        let mut stretched = 0;
+                        let mut worst = 0.0f32;
+                        for t in q.indices.chunks_exact(3) {
+                            for (x, y) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                                let (r, p2) = (d(q.positions[x as usize], q.positions[y as usize]), d(posed[x as usize], posed[y as usize]));
+                                if p2 > 2.0 * r.max(0.05) { stretched += 1; worst = worst.max(p2 / r.max(0.05)); }
+                            }
+                        }
+                        println!("CHARPART {name} {i} posed: {stretched} edges over twice their rest length (worst x{worst:.1}) of {}", q.indices.len());
+                        // Blended vertices (more than one weight above 0.01), and the stretched-edge
+                        // count under each pairing of the three weights with the three bone slots.
+                        let blended = q.weights.iter().filter(|w| w.iter().filter(|&&x| x > 0.01).count() > 1).count();
+                        let perms: [[usize; 3]; 6] = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
+                        let counts: Vec<String> = perms.iter().map(|pm| {
+                            let pos: Vec<[f32; 3]> = q.positions.iter().enumerate().map(|(v, &p)| {
+                                let (w, b) = (q.weights.get(v).copied().unwrap_or([1.0, 0.0, 0.0]), q.bones.get(v).copied().unwrap_or([0; 3]));
+                                let mut out = [0.0f32; 3];
+                                for k in 0..3 {
+                                    let m = skin.get(b[pm[k]] as usize).copied().unwrap_or(neopets_data::anim::Affine::IDENTITY);
+                                    let r = m.apply(p);
+                                    for j in 0..3 { out[j] += w[k] * r[j]; }
+                                }
+                                out
+                            }).collect();
+                            let n = q.indices.chunks_exact(3).map(|t| [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])].iter().filter(|&&(x, y)| d(pos[x as usize], pos[y as usize]) > 2.0 * d(q.positions[x as usize], q.positions[y as usize]).max(0.05)).count()).sum::<usize>();
+                            format!("{pm:?}:{n}")
+                        }).collect();
+                        println!("CHARPART {name} {i} blended vertices {blended} of {}; stretched by pairing {}", q.positions.len(), counts.join(" "));
+                        // The bones of the stretched edges' vertices, and each skin matrix's column
+                        // lengths (a scale other than 1 would show here).
+                        let mut hit: std::collections::BTreeMap<u16, usize> = std::collections::BTreeMap::new();
+                        for t in q.indices.chunks_exact(3) {
+                            for (x, y) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                                let (r, p2) = (d(q.positions[x as usize], q.positions[y as usize]), d(posed[x as usize], posed[y as usize]));
+                                if p2 > 2.0 * r.max(0.05) {
+                                    for v in [x, y] {
+                                        let (w, b) = (q.weights[v as usize], q.bones[v as usize]);
+                                        for k in 0..3 { if w[k] > 0.01 { *hit.entry(b[k]).or_insert(0) += 1; } }
+                                    }
+                                }
+                            }
+                        }
+                        let scale: Vec<String> = skin.iter().enumerate().filter(|(_, m)| m.cols.iter().any(|c| ((c[0]*c[0] + c[1]*c[1] + c[2]*c[2]).sqrt() - 1.0).abs() > 0.05)).map(|(k, m)| format!("{k}:{:.2}/{:.2}/{:.2}", (m.cols[0][0].powi(2) + m.cols[0][1].powi(2) + m.cols[0][2].powi(2)).sqrt(), (m.cols[1][0].powi(2) + m.cols[1][1].powi(2) + m.cols[1][2].powi(2)).sqrt(), (m.cols[2][0].powi(2) + m.cols[2][1].powi(2) + m.cols[2][2].powi(2)).sqrt())).collect();
+                        println!("CHARPART {name} {i} stretched bones {hit:?} | scaled skin matrices {}", scale.join(" "));
+                        if i == 0 { println!("CHARPART {name} rig: {:?}", c.anim.rig_check()); }
+                        if i == 0 { for line in c.anim.clip_offsets(&[1, 3, 4, 5, 10]) { println!("CHARPART {name} offsets {line}"); } }
+                        if i == 0 { println!("CHARPART {name} clip {:?} bone lengths changed: {:?}", c.anim.clip_state(), c.anim.bone_lengths().iter().map(|(j, r, p)| format!("{j}:{r:.2}->{p:.2}")).collect::<Vec<_>>()); }
+                        let off = sums.iter().filter(|&&x| (x - 1.0).abs() > 0.02).count();
+                        let (wmin, wmax) = sums.iter().fold((f32::MAX, f32::MIN), |(a, b), &x| (a.min(x), b.max(x)));
+                        let bmax = q.bones.iter().flat_map(|b| b.iter().copied()).max();
+                        println!("CHARPART {name} {i}: verts {} tris {} layout {:?} program {:?} pass {} alpha {:?} pass1 {} lit {} env {} vertex alpha tenths {tenths:?} tex {:?} weights {} sum {wmin:.3}..{wmax:.3} off {off} bone max {bmax:?} of {} rig bones", q.positions.len(), q.indices.len() / 3, q.layout, q.program, q.pass, q.alpha, q.pass1.is_some(), q.lit, q.env_map, tex, q.weights.len(), c.anim.bone_frames().len());
+                    }
+                }
             }
         }
         // NEOPETS_TRACE_MODELS=tick: on that tick the live items with no model, and each named character's model parts.

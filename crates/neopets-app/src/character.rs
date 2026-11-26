@@ -549,6 +549,55 @@ impl HeroAnim {
     }
 
     /// Bone world frames in model space: W_i = S_i × translate(rest position_i).
+    /// Diagnostic: each family's role, joint count and skin base, and how many of its joints'
+    /// parents agree with the model's bone table (a skeleton of another model would not).
+    /// Diagnostic: joints whose posed distance to their parent differs from the rest distance
+    /// by more than 20 % (a rotation-only pose keeps every bone's length): (bone, rest, posed).
+    pub fn bone_lengths(&self) -> Vec<(usize, f32, f32)> {
+        let frames = self.bone_frames();
+        let d = |a: [f32; 3], b: [f32; 3]| ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt();
+        (0..frames.len())
+            .filter_map(|j| {
+                let p = self.bones.parents.get(j).copied().flatten()?;
+                let rest = d(self.bones.rest_position[j], self.bones.rest_position[p]);
+                let posed = d(frames[j].t, frames[p].t);
+                ((posed - rest).abs() > 0.2 * rest.max(0.05)).then_some((j, rest, posed))
+            })
+            .collect()
+    }
+
+    /// Diagnostic: for joints `js` of the main family, the mesh's rest offset length and, per
+    /// clip, the first frame's translation length (None where the clip does not animate it).
+    pub fn clip_offsets(&self, js: &[usize]) -> Vec<String> {
+        let Some(f) = self.families.first() else { return Vec::new() };
+        let len = |v: [f32; 3]| (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+        let mut out = vec![format!("rest {:?}", js.iter().map(|&j| self.bones.rest_local.get(j).map(|&v| (len(v) * 100.0).round() / 100.0)).collect::<Vec<_>>())];
+        for (c, clip) in f.data.clips.iter().enumerate() {
+            let row: Vec<Option<f32>> = js.iter().map(|&j| clip.bones.iter().position(|&b| b as usize == j + f.skin_base).filter(|_| clip.frames > 0).map(|i| (len(clip.translation(0, i)) * 100.0).round() / 100.0)).collect();
+            out.push(format!("clip {c} ({} frames) {row:?}", clip.frames));
+        }
+        out
+    }
+
+    pub fn rig_check(&self) -> Vec<String> {
+        self.families
+            .iter()
+            .map(|f| {
+                let n = f.data.def.parents.len();
+                let agree = (0..n).filter(|&j| {
+                    let bone = f.skin_base + j;
+                    let model = self.bones.parents.get(bone).copied().flatten();
+                    let skel = f.data.def.parents[j].map(|p| f.skin_base + p as usize);
+                    model == skel
+                }).count();
+                let sets = f.data.def.scales.first().map_or(0, |v| v.len());
+                let sample: Vec<String> = [1usize, 3, 4, 5, 10].iter().filter_map(|&j| f.data.def.scales.get(j).map(|v| format!("{j}:{v:?}"))).collect();
+                let modes: std::collections::BTreeMap<u8, usize> = f.data.clips.iter().fold(std::collections::BTreeMap::new(), |mut m, c| { *m.entry(c.mode as u8).or_insert(0) += 1; m });
+                format!("role {} joints {n} skin base {} parents agree {agree}/{n} (model bones {}) scale sets {sets} selector {} scales {} | current clip mode {:?} | clip modes {modes:?}", f.role, f.skin_base, self.bones.parents.len(), self.scale_set, sample.join(" "), f.current.and_then(|c| f.data.clips.get(c)).map(|c| c.mode))
+            })
+            .collect()
+    }
+
     pub fn bone_frames(&self) -> Vec<Affine> {
         self.skin_matrices()
             .into_iter()

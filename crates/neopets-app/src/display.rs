@@ -556,6 +556,10 @@ impl DisplaySettings {
         if let Ok(v) = std::env::var("NEOPETS_BUTTONS") {
             s.buttons = BUTTON_PICTURES.iter().position(|b| b.eq_ignore_ascii_case(v.trim())).unwrap_or(0);
         }
+        // NEOPETS_DPAD_HUD=0 or 1: the D-pad HUD for this run (diagnostic).
+        if let Ok(v) = std::env::var("NEOPETS_DPAD_HUD") {
+            s.dpad_hud = v.trim() != "0";
+        }
         // NEOPETS_MOVIES=0 or 1: Movie cutscenes for this run (diagnostic).
         if let Ok(v) = std::env::var("NEOPETS_MOVIES") {
             s.movies = v.trim() != "0";
@@ -1163,7 +1167,7 @@ const HELP: [&str; ROWS + 1] = [
     "The most frames drawn each second; Uncapped draws as fast as it can. Exclusive full screen may tear. The game's speed does not change.",
     "Off passes over every movie cutscene at once, as if skipped (for testing). Not in the original game.",
     "The button pictures in boxes and menus: the game's PlayStation ones, Xbox A, B, X and Y, your keyboard keys, or Auto (Xbox after a gamepad press, keys after a key or click).",
-    "The D-pad picture on the HUD during play. Off hides it; the D-pad still works.",
+    "The D-pad picture on the HUD during play, with the quest symbol that flashes on it when the journal has news. Off hides both; the D-pad still works.",
     "How menus fill a wide window. Extended carries each picture's edge colours out to the sides; Original keeps the 512 x 448 frame with bars.",
     "Full always draws the whole of the next area beside you; Original hides some of its pieces from parts of this area, as the PS2 game does.",
     "Vulkan runs fastest on most computers. DX12 can be faster on a laptop whose screen is wired to its built-in graphics (for example a gaming laptop in its hybrid or battery GPU mode). Takes effect after a restart.",
