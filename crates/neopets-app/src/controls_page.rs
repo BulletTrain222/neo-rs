@@ -34,9 +34,10 @@ fn layout(tab: usize) -> ([Vec<Row>; 2], Vec<Vec<Row>>) {
         let mut left = vec![Row::Header("MOVE AND CAMERA")];
         left.extend(binds(0..b::FIRST_BUTTON));
         left.push(Row::Header("D-PAD"));
-        left.extend(binds(b::UP..b::ACTIONS));
+        left.extend(binds(b::UP..b::SWITCH));
         let mut right = vec![Row::Header("BUTTONS")];
         right.extend(binds(b::FIRST_BUTTON..b::UP));
+        right.push(Row::Bind(b::SWITCH));
         // Mouse speed on a line of its own, for its slider bar; the camera's inversion (moved from
         // the original Controls page) on both tabs.
         ([left, right], vec![vec![Row::MouseLook, Row::InvertY], vec![Row::Sensitivity], vec![Row::InvertLR, Row::InvertUD], vec![Row::Reset, Row::Back]])

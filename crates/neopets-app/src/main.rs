@@ -1543,6 +1543,8 @@ fn step_sim(
         // right bumper), kept for the next tick (SPEC-0053 3.8 c).
         play.play.l1_latch |= vpad.pressed(bindings::L1);
         play.play.r1_latch |= vpad.pressed(bindings::R1);
+        // This build's Switch hero input: the switch on one button.
+        play.play.switch_latch |= vpad.pressed(bindings::SWITCH);
         // Square confirms a prompt; a press edge like Cross.
         play.play.square_latch |= vpad.pressed(bindings::SQUARE);
         // Cross is a press edge; keep it for the next tick when this frame runs none.
@@ -7668,6 +7670,17 @@ fn play_trace(
             }
             input.r2_held = (t + 5..t + 15).contains(&play.ticks);
         }
+        // NEOPETS_TRACE_MOUSE="tick:yaw,elevation;...": a mouse look turn (radians) on those ticks
+        // (diagnostic).
+        for (k, yaw, elevation) in std::env::var("NEOPETS_TRACE_MOUSE").unwrap_or_default().split(';').filter_map(|e| {
+            let (t, v) = e.split_once(':')?;
+            let (a, b) = v.split_once(',')?;
+            Some((t.trim().parse::<u64>().ok()?, a.trim().parse::<f32>().ok()?, b.trim().parse::<f32>().ok()?))
+        }) {
+            if k == play.ticks {
+                pad.mouse = [yaw, elevation];
+            }
+        }
         // NEOPETS_TRACE_CAMSTICK="tick:x,y;tick:x,y;...": from each tick on, the right stick's
         // bytes (0 to 255, 128 centred; x 255 right, y 0 up) until the next entry (diagnostic).
         if let Ok(v) = std::env::var("NEOPETS_TRACE_CAMSTICK") {
@@ -8117,6 +8130,10 @@ fn play_trace(
         if switch_at.contains(&(play.ticks + 1)) {
             play.l1_latch = true;
             play.r1_latch = true;
+        }
+        // NEOPETS_TRACE_SWITCHKEY="tick,...": this build's Switch hero input on those ticks.
+        if std::env::var("NEOPETS_TRACE_SWITCHKEY").unwrap_or_default().split(',').filter_map(|t| t.trim().parse::<u64>().ok()).any(|k| k == play.ticks + 1) {
+            play.switch_latch = true;
         }
         if !play.last_summon.is_empty() && play.last_summon != last_summon {
             last_summon = play.last_summon.clone();

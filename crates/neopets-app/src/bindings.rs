@@ -14,8 +14,8 @@ use bevy::prelude::*;
 pub const SETTINGS_FILE: &str = "private/controls.txt";
 
 /// The virtual pad's inputs: the left stick's four directions (movement), the right stick's
-/// four (camera), then the sixteen PS2 buttons.
-pub const ACTIONS: usize = 24;
+/// four (camera), then the sixteen PS2 buttons, then this build's Switch hero.
+pub const ACTIONS: usize = 25;
 /// The first button input (inputs below it are stick directions, keyboard only).
 pub const FIRST_BUTTON: usize = 8;
 
@@ -43,6 +43,9 @@ pub const UP: usize = 20;
 pub const DOWN: usize = 21;
 pub const LEFT: usize = 22;
 pub const RIGHT: usize = 23;
+/// This build's own input (the user's request of 2026-11-27): the hero switch on one button,
+/// as the L1 and R1 chord does it (SPEC-0053 3.8 c; the chord still works).
+pub const SWITCH: usize = 24;
 
 /// Each input's name on the binding pages: what it does, and the PS2 button it stands for.
 pub const NAMES: [&str; ACTIONS] = [
@@ -70,6 +73,7 @@ pub const NAMES: [&str; ACTIONS] = [
     "Quick item down",
     "Map, quick item left",
     "Journal, quick item right",
+    "Switch hero",
 ];
 
 /// One keyboard-side binding: a key or a mouse button.
@@ -213,13 +217,16 @@ impl Default for Bindings {
         keys[DOWN] = two(Key(K::ArrowDown), Key(K::Numpad2));
         keys[LEFT] = two(Key(K::ArrowLeft), Key(K::Numpad4));
         keys[RIGHT] = two(Key(K::ArrowRight), Key(K::Numpad6));
+        keys[SWITCH] = one(K::KeyH);
         Self { keys, pad: Self::default_pad(), mouse_look: true, sensitivity: 6, invert_mouse_y: false, dev_chord: DEV_CHORD }
     }
 }
 
 impl Bindings {
+    /// The PS2 buttons on their gamepad buttons; Switch hero has none (every button is taken; the
+    /// L1 and R1 chord switches).
     pub fn default_pad() -> [Option<GamepadButton>; ACTIONS - FIRST_BUTTON] {
-        std::array::from_fn(|k| Some(PAD_BUTTONS[k].0))
+        std::array::from_fn(|k| PAD_BUTTONS.get(k).map(|b| b.0))
     }
 
     /// The settings file's text: one "name = value" line per setting.
@@ -528,7 +535,7 @@ mod tests {
         for (i, x) in all.iter().enumerate() {
             assert!(!all[i + 1..].contains(x), "{} bound twice", x.name());
         }
-        assert!(b.pad.iter().all(Option::is_some));
+        assert!(b.pad.iter().enumerate().all(|(k, p)| p.is_some() == (k + FIRST_BUTTON != SWITCH)));
     }
 
     #[test]

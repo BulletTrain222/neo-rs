@@ -1770,6 +1770,9 @@ pub struct Play {
     pub swap: Option<neopets_sim::swap::Task>,
     pub l1_latch: bool,
     pub r1_latch: bool,
+    /// This build's Switch hero input pressed (bindings.rs): the hero switch as the L1 and R1
+    /// chord asks it, kept for the next tick.
+    pub switch_latch: bool,
     pub last_swap: String,
     /// The talker list (SPEC-0022) and its eligible leader with its distance.
     talkers: neopets_sim::lock::TalkerList,
@@ -2851,6 +2854,7 @@ impl Play {
             swap: None,
             l1_latch: false,
             r1_latch: false,
+            switch_latch: false,
             last_swap: String::new(),
             catch: Default::default(),
             recorder: Default::default(),
@@ -6321,7 +6325,8 @@ impl Play {
     /// task's step of this tick. Returns whether a swap is in progress (game-state code 5).
     fn swap_step(&mut self, input: &HeroInput) -> bool {
         let (l1, r1) = (std::mem::take(&mut self.l1_latch), std::mem::take(&mut self.r1_latch));
-        if self.swap.is_none() && neopets_sim::swap::chord(input.guard, l1, input.run, r1) {
+        let one_button = std::mem::take(&mut self.switch_latch);
+        if self.swap.is_none() && (one_button || neopets_sim::swap::chord(input.guard, l1, input.run, r1)) {
             let r = neopets_sim::swap::Ready {
                 dialogue: self.dialogue_open,
                 quick_open: self.quick.open,
@@ -12134,6 +12139,12 @@ impl Play {
         }
         self.player.l1_held = input.guard;
         self.player.rope_y = -neopets_sim::camera::converter_a(pad.right_y);
+        // This build's mouse look: a mouse moved up or down counts as the right stick pushed that
+        // way for aim mode (SPEC-0036 Right-stick aim mode), as when the mouse was a stick push
+        // (the user: Roberta had no aim reticle with the mouse).
+        if self.player.rope_y == 0.0 && pad.mouse[1] != 0.0 {
+            self.player.rope_y = 87.5 * pad.mouse[1].signum();
+        }
         // NEOPETS_TRACE_AIM=n (diagnostic): the right stick pushed up on tick n, starting aim mode;
         // the aim view's mode changes are printed.
         if std::env::var("NEOPETS_TRACE_AIM").ok().and_then(|v| v.trim().parse::<u64>().ok()) == Some(self.ticks) {
