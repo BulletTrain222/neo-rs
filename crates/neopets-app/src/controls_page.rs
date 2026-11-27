@@ -509,7 +509,7 @@ pub fn page_input(
             // And the moved options this tab shows: the inversion on both, the vibration on the
             // Gamepad tab (their start-up values).
             if let Some(m) = menu.as_deref_mut() {
-                let start = neopets_sim::options::Block::default();
+                let start = crate::menus::start_options().block;
                 let o = &mut m.flow.options;
                 (o.block.invert_lr, o.block.invert_ud) = (start.invert_lr, start.invert_ud);
                 if page.tab == 1 {

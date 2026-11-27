@@ -443,10 +443,23 @@ impl Default for ItemView {
     }
 }
 
+/// This build's start-up options: the original's start-up block (SPEC-0035 Behavior 3) with the
+/// camera's left-right and up-down inversion on, by the user's choice (2026-11-27). A loaded
+/// save brings its own options, as in the original.
+pub fn start_options() -> neopets_sim::options::Options {
+    let mut o = neopets_sim::options::Options::default();
+    o.block.invert_lr = 1;
+    o.block.invert_ud = 1;
+    // The inversion flags as the apply rule would set them (the gains stay 1.0 until the first
+    // apply, as at the original's start-up).
+    o.invert = (true, true);
+    o
+}
+
 impl Flow {
     /// Front-end start-up: a direct set of record 0 (the card state).
     pub fn new(fe: &Frontend) -> Self {
-        let mut f = Self { current: CARD, movies: Vec::new(), stack: vec![CARD], pass: 0, focus: 0, attract_visits: 0, idle: 0, picker: Picker::default(), rows: RowWords::default(), card: None, quit_box: false, messages: Vec::new(), slots: Vec::new(), busy_hold: 120, sounds: Vec::new(), came_from: None, options: Default::default(), held: 0, title_seen: false, bank_override: None, credit_rows: Vec::new(), credit_colours: Vec::new(), credit_words: None, roll: None, credits_shown: Vec::new(), credits_pending: false, item_tab: 0, item_cursor: 0, charm_cursor: 0, quest_cursor: 0, grid_ids: [-1; 20], view: ItemView::default(), map_data: MapData::default(), map_view: MapView::default(), map: MapState::default(), book: None, book_words: (1.2, 0.12), page_words: None, style_masks: Vec::new(), display_focus: 0, display_page: 0, display_tab: 0, display_players: 2, display_found: 0, display_requests: Vec::new(), display_listen: None, controls_request: false, display_back: false, pointer: None, pointer_press: false, pointed_mote: false };
+        let mut f = Self { current: CARD, movies: Vec::new(), stack: vec![CARD], pass: 0, focus: 0, attract_visits: 0, idle: 0, picker: Picker::default(), rows: RowWords::default(), card: None, quit_box: false, messages: Vec::new(), slots: Vec::new(), busy_hold: 120, sounds: Vec::new(), came_from: None, options: start_options(), held: 0, title_seen: false, bank_override: None, credit_rows: Vec::new(), credit_colours: Vec::new(), credit_words: None, roll: None, credits_shown: Vec::new(), credits_pending: false, item_tab: 0, item_cursor: 0, charm_cursor: 0, quest_cursor: 0, grid_ids: [-1; 20], view: ItemView::default(), map_data: MapData::default(), map_view: MapView::default(), map: MapState::default(), book: None, book_words: (1.2, 0.12), page_words: None, style_masks: Vec::new(), display_focus: 0, display_page: 0, display_tab: 0, display_players: 2, display_found: 0, display_requests: Vec::new(), display_listen: None, controls_request: false, display_back: false, pointer: None, pointer_press: false, pointed_mote: false };
         f.default_focus(fe, &Ctx::default());
         f
     }
@@ -3071,15 +3084,17 @@ mod tests {
         }
         assert_eq!(flow.options.block.music, 85.0);
         flow.held = 0;
-        // Focus 1 is the invert row: a Left press toggles Invert Left-Right.
+        // Focus 1 is the invert row: a Left press toggles Invert Left-Right (on at this build's
+        // start, the user's choice: start_options).
+        assert_eq!((flow.options.block.invert_lr, flow.options.invert.0), (1, true));
         flow.focus = 1;
         flow.tick(&f, LEFT, 0, &ctx);
-        assert_eq!((flow.options.block.invert_lr, flow.options.invert.0), (1, true));
+        assert_eq!((flow.options.block.invert_lr, flow.options.invert.0), (0, false));
         // The Vibration row toggles once per press.
         flow.focus = 2;
         flow.tick(&f, RIGHT, 0, &ctx);
         assert_eq!(flow.options.block.vibration, 0);
-        assert_eq!(flow.pc().words, [0, 1, 0]);
+        assert_eq!(flow.pc().words, [0, 0, 1]);
     }
 
     #[test]
