@@ -5598,9 +5598,15 @@ impl Play {
                         let h = c.row.map_or(neopets_sim::trigger::BODY_HEIGHT, |r| r.height);
                         [c.position[0], c.position[1] + 0.5 * h, c.position[2]]
                     }
-                    _ => add(eye, forward.map(|v| v * 150.0)),
+                    // This build (the user's report: "sometimes Roberta's shots dont land where the
+                    // reticle is"): the first thing the view line meets past the hero, so the shot
+                    // from her hand goes where the reticle shows; else the spec's far point.
+                    _ => self.reticle_point(eye, forward, anchor).unwrap_or_else(|| add(eye, forward.map(|v| v * 150.0))),
                 }
             };
+            if std::env::var_os("NEOPETS_TRACE_AIM").is_some() && aiming {
+                println!("      aimed shot tick {}: from {:.2?} to {:.2?}", self.ticks, anchor, stored);
+            }
             let aim = target.and_then(|id| self.aim_point(id)).unwrap_or_else(|| if aiming { stored } else { default_aim(p, f) });
             // SPEC-0030 row 90: the override is tested and cleared for each shot; the target stays.
             let aim = self.state.external_missile.take().and_then(|k| self.locator(self.world.pack, k)).map_or(aim, |l| l.0);
@@ -5641,6 +5647,49 @@ impl Play {
             launched += 1;
         }
         self.last_hit = format!("Roberta launched {launched} shot(s) (class {class}, held {held}, homing {}) on tick {}", row.homing, self.ticks);
+    }
+
+    /// The point the aim reticle (the view's centre) is on, for an aimed shot (this build): along
+    /// the view line from the eye, starting where the line passes the shot's launch point (so
+    /// nothing behind the hero counts) and out to 150, the first of: an active enemy's body (its
+    /// row radius and height; the shot aims at the body's middle), the ground (the line below the
+    /// ground height under it) or a wall (a frame record of the cell under each half-unit step,
+    /// the aim sightline's test). None when the line meets nothing.
+    fn reticle_point(&self, eye: [f32; 3], forward: [f32; 3], from: [f32; 3]) -> Option<[f32; 3]> {
+        let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        let at = |t: f32| add(eye, forward.map(|v| v * t));
+        let start = dot(sub(from, eye), forward).max(0.0);
+        let pack = self.world.pack;
+        // The nearest body the line passes through.
+        let mut far = 150.0f32;
+        let mut body = None;
+        for c in self.characters.iter().filter(|c| c.pack == pack && !c.inactive && c.dying.is_none() && c.townsfolk.is_none()) {
+            let Some(row) = c.row else { continue };
+            let middle = [c.position[0], c.position[1] + 0.5 * row.height, c.position[2]];
+            let t = dot(sub(middle, eye), forward);
+            if t <= start || t >= far {
+                continue;
+            }
+            let q = at(t);
+            let across = (q[0] - c.position[0]).hypot(q[2] - c.position[2]);
+            if across <= row.radius.max(0.5) + 0.25 && q[1] >= c.position[1] - 0.25 && q[1] <= c.position[1] + row.height + 0.25 {
+                far = t;
+                body = Some(middle);
+            }
+        }
+        // The world before that body: the ground and the walls, in half-unit steps.
+        let ground = self.world.ground.as_ref();
+        let mut prev = at(start);
+        let mut t = start;
+        while t < far {
+            t = (t + 0.5).min(far);
+            let q = at(t);
+            if self.world.ground_at(q[0], q[2], q[1] + 1.0).is_some_and(|h| q[1] <= h) || ground.is_some_and(|g| !g.aim_sight_clear(prev, q)) {
+                return Some(q);
+            }
+            prev = q;
+        }
+        body
     }
 
     /// SPEC-0036 Roberta full-charge hold effect and Timed glow: effect 239 at the hero's frame
