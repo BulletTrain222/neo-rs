@@ -31,7 +31,8 @@ fn layout(tab: usize) -> ([Vec<Row>; 2], Vec<Vec<Row>>) {
         left.extend(binds(b::UP..b::ACTIONS));
         let mut right = vec![Row::Header("BUTTONS")];
         right.extend(binds(b::FIRST_BUTTON..b::UP));
-        ([left, right], vec![vec![Row::MouseLook, Row::Sensitivity, Row::InvertY], vec![Row::Reset, Row::Back]])
+        // Mouse speed on a line of its own, for its slider bar.
+        ([left, right], vec![vec![Row::MouseLook, Row::InvertY], vec![Row::Sensitivity], vec![Row::Reset, Row::Back]])
     } else {
         let mut left = vec![Row::Header("FACE AND SHOULDER BUTTONS")];
         left.extend(binds(b::FIRST_BUTTON..b::L3));
@@ -87,6 +88,11 @@ pub struct CtlSlot(usize, usize);
 pub struct CtlSlotText(usize, usize);
 #[derive(Component)]
 pub struct CtlValue(usize);
+/// The Mouse speed row's slider bar (its row index), and the gold part that shows the speed.
+#[derive(Component)]
+pub struct CtlSlider(usize);
+#[derive(Component)]
+pub struct CtlFill;
 #[derive(Component)]
 pub struct CtlNote;
 
@@ -100,6 +106,14 @@ const SLOT_WAIT: Color = Color::srgba(0.45, 0.75, 0.95, 0.75);
 const TAB: Color = Color::srgba(1.0, 1.0, 1.0, 0.06);
 const TAB_ON: Color = Color::srgba(0.95, 0.75, 0.25, 0.45);
 const GOLD: Color = Color::srgb(0.98, 0.80, 0.35);
+/// A slider bar's track and its edge, plain and while selected or under the mouse (as the Sound
+/// page's).
+const TRACK: Color = Color::srgb(0.03, 0.03, 0.04);
+const TRACK_EDGE: Color = Color::srgba(1.0, 1.0, 1.0, 0.22);
+const TRACK_HOT: Color = Color::srgba(0.98, 0.80, 0.35, 0.80);
+/// Mouse speed's range.
+const SPEED_MIN: u32 = 1;
+const SPEED_MAX: u32 = 20;
 const TEXT: Color = Color::srgb(0.92, 0.93, 0.96);
 const DIM: Color = Color::srgb(0.60, 0.63, 0.70);
 const ON: Color = Color::srgb(0.45, 0.90, 0.50);
@@ -200,7 +214,25 @@ fn build(commands: &mut Commands, body: Entity, tab: usize) {
                         t.spawn((Text::default(), font(13.0), TextColor(TEXT), TextLayout::no_wrap(), CtlSlotText(i, 0)));
                     });
                 }
-                Row::MouseLook | Row::Sensitivity | Row::InvertY => {
+                Row::Sensitivity => {
+                    // A slider bar with the speed beside it: click or drag along it, or step it with
+                    // left and right.
+                    row.spawn(Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(10), ..default() }).with_children(|v| {
+                        v.spawn((
+                            Button,
+                            Node { width: px(420), height: px(14), padding: UiRect::all(px(2)), border: UiRect::all(px(1)), ..default() },
+                            BackgroundColor(TRACK),
+                            BorderColor::all(TRACK_EDGE),
+                            bevy::ui::RelativeCursorPosition::default(),
+                            CtlSlider(i),
+                        ))
+                        .with_children(|t| {
+                            t.spawn((Node { width: percent(0), height: percent(100), ..default() }, BackgroundColor(GOLD), CtlFill));
+                        });
+                        v.spawn((Text::default(), font(14.0), TextColor(GOLD), TextLayout::justify(Justify::Right).with_no_wrap(), Node { width: px(22), ..default() }, CtlValue(i)));
+                    });
+                }
+                Row::MouseLook | Row::InvertY => {
                     row.spawn((Text::default(), font(14.0), TextColor(GOLD), CtlValue(i)));
                 }
                 _ => {}
@@ -531,7 +563,7 @@ pub fn show_page(
         let text = match list.get(v.0) {
             Some(Row::MouseLook) => on(bindings.mouse_look),
             Some(Row::InvertY) => on(bindings.invert_mouse_y),
-            Some(Row::Sensitivity) => format!("< {} >", bindings.sensitivity),
+            Some(Row::Sensitivity) => bindings.sensitivity.to_string(),
             _ => String::new(),
         };
         if t.0 != text {
@@ -541,6 +573,55 @@ pub fn show_page(
     for mut t in &mut notes {
         if t.0 != page.note {
             t.0 = page.note.clone();
+        }
+    }
+}
+
+/// The speed at a point on the slider bar, `x` from -0.5 (left end) to 0.5 (right end); past
+/// either end gives that end.
+fn speed_at(x: f32) -> u32 {
+    (SPEED_MIN as f32 + (x + 0.5).clamp(0.0, 1.0) * (SPEED_MAX - SPEED_MIN) as f32).round() as u32
+}
+
+/// The mouse on the Mouse speed slider: while its button is held the speed follows the mouse
+/// along the bar (past its ends too), live, and the controls file is written when it is let go.
+pub fn slider_mouse(mut page: ResMut<ControlsPage>, mut bindings: ResMut<Bindings>, sliders: Query<(&Interaction, &bevy::ui::RelativeCursorPosition, &CtlSlider)>, mut held: Local<bool>) {
+    let mut holding = false;
+    if page.open {
+        for (i, at, s) in &sliders {
+            let Some(n) = at.normalized.filter(|_| *i == Interaction::Pressed) else { continue };
+            holding = true;
+            if page.cursor != s.0 {
+                page.cursor = s.0;
+            }
+            let want = speed_at(n.x);
+            if bindings.sensitivity != want {
+                bindings.sensitivity = want;
+            }
+        }
+    }
+    if *held && !holding {
+        bindings.save();
+    }
+    *held = holding;
+}
+
+/// The Mouse speed slider: the gold part as long as the speed, and the bar's edge gold while its
+/// row is selected or the mouse is on it.
+pub fn show_slider(page: Res<ControlsPage>, bindings: Res<Bindings>, mut fills: Query<&mut Node, With<CtlFill>>, mut bars: Query<(&CtlSlider, &Interaction, &mut BorderColor)>) {
+    if !page.open {
+        return;
+    }
+    let want = percent(100.0 * (bindings.sensitivity.clamp(SPEED_MIN, SPEED_MAX) - SPEED_MIN) as f32 / (SPEED_MAX - SPEED_MIN) as f32);
+    for mut node in &mut fills {
+        if node.width != want {
+            node.width = want;
+        }
+    }
+    for (s, i, mut edge) in &mut bars {
+        let want = BorderColor::all(if s.0 == page.cursor || *i != Interaction::None { TRACK_HOT } else { TRACK_EDGE });
+        if *edge != want {
+            *edge = want;
         }
     }
 }
@@ -571,6 +652,14 @@ pub fn grab_cursor(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_speed_follows_the_slider_bar() {
+        // The ends are 1 and 20, the middle 11 (10.5 rounded), past the ends clamped.
+        assert_eq!((speed_at(-0.5), speed_at(0.0), speed_at(0.5)), (1, 11, 20));
+        assert_eq!((speed_at(-2.0), speed_at(3.0)), (1, 20));
+        assert_eq!(speed_at(-0.5 + 4.0 / 19.0), 5);
+    }
 
     #[test]
     fn tabs_list_every_input_once() {
