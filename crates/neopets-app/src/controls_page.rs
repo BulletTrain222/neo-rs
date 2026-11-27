@@ -15,6 +15,12 @@ enum Row {
     MouseLook,
     Sensitivity,
     InvertY,
+    /// The original Controls page's three options (SPEC-0035 Behavior 3), moved here by the
+    /// user's choice: the camera's left-right and up-down inversion (the stick and the mouse
+    /// alike) and the vibration.
+    InvertLR,
+    InvertUD,
+    Vibration,
     /// The developer menu's controller chord (up to three buttons).
     DevChord,
     Reset,
@@ -31,14 +37,15 @@ fn layout(tab: usize) -> ([Vec<Row>; 2], Vec<Vec<Row>>) {
         left.extend(binds(b::UP..b::ACTIONS));
         let mut right = vec![Row::Header("BUTTONS")];
         right.extend(binds(b::FIRST_BUTTON..b::UP));
-        // Mouse speed on a line of its own, for its slider bar.
-        ([left, right], vec![vec![Row::MouseLook, Row::InvertY], vec![Row::Sensitivity], vec![Row::Reset, Row::Back]])
+        // Mouse speed on a line of its own, for its slider bar; the camera's inversion (moved from
+        // the original Controls page) on both tabs.
+        ([left, right], vec![vec![Row::MouseLook, Row::InvertY], vec![Row::Sensitivity], vec![Row::InvertLR, Row::InvertUD], vec![Row::Reset, Row::Back]])
     } else {
         let mut left = vec![Row::Header("FACE AND SHOULDER BUTTONS")];
         left.extend(binds(b::FIRST_BUTTON..b::L3));
         let mut right = vec![Row::Header("STICK BUTTONS, START, SELECT, D-PAD")];
         right.extend(binds(b::L3..b::ACTIONS));
-        ([left, right], vec![vec![Row::DevChord], vec![Row::Reset, Row::Back]])
+        ([left, right], vec![vec![Row::Vibration, Row::InvertLR, Row::InvertUD], vec![Row::DevChord], vec![Row::Reset, Row::Back]])
     }
 }
 
@@ -192,6 +199,9 @@ fn build(commands: &mut Commands, body: Entity, tab: usize) {
                 Row::MouseLook => "Mouse camera".into(),
                 Row::Sensitivity => "Mouse speed".into(),
                 Row::InvertY => "Invert mouse Y".into(),
+                Row::InvertLR => "Invert camera left-right".into(),
+                Row::InvertUD => "Invert camera up-down".into(),
+                Row::Vibration => "Vibration".into(),
                 Row::DevChord => "Developer menu (up to 3 buttons held together)".into(),
                 Row::Reset => format!("Reset {} to defaults", TABS[tab]),
                 Row::Back => "Back".into(),
@@ -232,7 +242,7 @@ fn build(commands: &mut Commands, body: Entity, tab: usize) {
                         v.spawn((Text::default(), font(14.0), TextColor(GOLD), TextLayout::justify(Justify::Right).with_no_wrap(), Node { width: px(22), ..default() }, CtlValue(i)));
                     });
                 }
-                Row::MouseLook | Row::InvertY => {
+                Row::MouseLook | Row::InvertY | Row::InvertLR | Row::InvertUD | Row::Vibration => {
                     row.spawn((Text::default(), font(14.0), TextColor(GOLD), CtlValue(i)));
                 }
                 _ => {}
@@ -308,7 +318,8 @@ pub fn page_input(
     mut mute: ResMut<PadMute>,
 ) {
     let _span = crate::perf::span("page_input");
-    if let Some(mut m) = menu {
+    let mut menu = menu;
+    if let Some(m) = menu.as_deref_mut() {
         if std::mem::take(&mut m.flow.controls_request) {
             *page = ControlsPage { open: true, ..default() };
             // NEOPETS_TRACE_PAGE="pad@n": the Gamepad tab (diagnostic, for a screenshot).
@@ -470,6 +481,20 @@ pub fn page_input(
             bindings.sensitivity = if apply && !right && v > 20 { 1 } else { v.clamp(1, 20) as u32 };
             bindings.save();
         }
+        // The original Controls page's options: the same option block (kept with the game's
+        // saves), toggled as that page's rows toggle them, the inversion applied at once.
+        r @ (Row::InvertLR | Row::InvertUD | Row::Vibration) if apply || left || right => {
+            if let Some(m) = menu.as_deref_mut() {
+                use neopets_sim::options::toggle;
+                let o = &mut m.flow.options;
+                match r {
+                    Row::InvertLR => o.block.invert_lr = toggle(o.block.invert_lr),
+                    Row::InvertUD => o.block.invert_ud = toggle(o.block.invert_ud),
+                    _ => o.block.vibration = toggle(o.block.vibration),
+                }
+                o.apply();
+            }
+        }
         Row::Reset if apply => {
             let d = Bindings::default();
             if page.tab == 0 {
@@ -480,6 +505,17 @@ pub fn page_input(
             } else {
                 bindings.pad = d.pad;
                 bindings.dev_chord = d.dev_chord;
+            }
+            // And the moved options this tab shows: the inversion on both, the vibration on the
+            // Gamepad tab (their start-up values).
+            if let Some(m) = menu.as_deref_mut() {
+                let start = neopets_sim::options::Block::default();
+                let o = &mut m.flow.options;
+                (o.block.invert_lr, o.block.invert_ud) = (start.invert_lr, start.invert_ud);
+                if page.tab == 1 {
+                    o.block.vibration = start.vibration;
+                }
+                o.apply();
             }
             bindings.save();
             page.note = format!("{} reset to defaults", TABS[page.tab]);
@@ -495,6 +531,7 @@ pub fn show_page(
     mut commands: Commands,
     mut page: ResMut<ControlsPage>,
     bindings: Res<Bindings>,
+    menu: Option<Res<crate::menu_view::Menu>>,
     mut windows: Query<&mut Node, With<CtlWindow>>,
     body: Query<Entity, With<CtlBody>>,
     mut tabs: Query<(&CtlTab, &mut BackgroundColor), (Without<CtlRow>, Without<CtlSlot>)>,
@@ -563,6 +600,14 @@ pub fn show_page(
         let text = match list.get(v.0) {
             Some(Row::MouseLook) => on(bindings.mouse_look),
             Some(Row::InvertY) => on(bindings.invert_mouse_y),
+            Some(r @ (Row::InvertLR | Row::InvertUD | Row::Vibration)) => {
+                let block = menu.as_ref().map(|m| m.flow.options.block).unwrap_or_default();
+                on(match r {
+                    Row::InvertLR => block.invert_lr != 0,
+                    Row::InvertUD => block.invert_ud != 0,
+                    _ => block.vibration != 0,
+                })
+            }
             Some(Row::Sensitivity) => bindings.sensitivity.to_string(),
             _ => String::new(),
         };

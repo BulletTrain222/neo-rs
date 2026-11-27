@@ -347,6 +347,9 @@ pub fn sync_menu(
     let flow = &menu.flow;
     // Play and the box host draw over the running world (the box itself is the HUD's).
     let mut draws = if matches!(flow.current, menus::PLAY | menus::BOX_HOST) { Vec::new() } else { menus::draw_list(&art.f, flow.current, flow.focus, flow.pc()) };
+    // This build: the Options page without its Controls item (its options are on the Keyboard
+    // & Gamepad page).
+    menus::hide_controls_item(&art.f, flow, &mut draws);
     // The mouse's rows (this build): the picker's and the journal's bars, the Options page's
     // added rows.
     let mut tagged: Vec<(usize, Hit)> = Vec::new();

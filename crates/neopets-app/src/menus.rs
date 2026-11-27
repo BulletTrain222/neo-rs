@@ -1648,6 +1648,10 @@ pub fn audio_item(fe: &Frontend) -> Option<usize> {
 
 /// A selectable item passes when the mode tests from its parent up to the record's node pass.
 fn item_ok(fe: &Frontend, item: usize, record: usize, _ctx: &Ctx, flow: &Flow) -> bool {
+    // This build (the user's choice): the Options page's Controls item is left out.
+    if record == OPTIONS && controls_item(fe) == Some(item) {
+        return false;
+    }
     let top = fe.screens.get(record).and_then(|s| s.node);
     let mut at = fe.nodes[item].parent;
     while let Some(i) = at {
@@ -1712,6 +1716,68 @@ pub fn draw_list(fe: &Frontend, record: usize, focus: usize, pc: Pc) -> Vec<Draw
 }
 
 /// Whether node n lies under an item node (kind 4).
+/// The Options page's Controls item (the item whose label reads "Controls"), which this build
+/// leaves out by the user's choice: its three options (the camera's inversion and the
+/// vibration, SPEC-0035 Behavior 3) are on the Keyboard & Gamepad page (controls_page.rs).
+pub fn controls_item(fe: &Frontend) -> Option<usize> {
+    let text = |item: usize| (0..fe.nodes.len()).find(|&n| fe.label(n).is_some() && {
+        let mut at = fe.nodes[n].parent;
+        let mut found = false;
+        while let Some(p) = at {
+            if p == item {
+                found = true;
+                break;
+            }
+            at = fe.nodes[p].parent;
+        }
+        found
+    }).and_then(|n| fe.label(n)).map(|l| l.text.clone());
+    items(fe, OPTIONS).into_iter().find(|&i| text(i).is_some_and(|t| t.trim_ascii().eq_ignore_ascii_case(b"Controls")))
+}
+
+/// The Options page without its Controls item (this build, the user's choice): the item's
+/// draws go, and the items below it move up one place (each takes the place of the one above),
+/// so the list has no gap; the mouse's hits follow the moved draws.
+pub fn hide_controls_item(fe: &Frontend, flow: &Flow, draws: &mut Vec<Draw>) {
+    if flow.current != OPTIONS {
+        return;
+    }
+    let list = items(fe, OPTIONS);
+    let Some(gone) = controls_item(fe).and_then(|c| list.iter().position(|&i| i == c)) else { return };
+    let item_of = |n: usize| -> Option<usize> {
+        let mut at = Some(n);
+        while let Some(i) = at {
+            if let Some(k) = list.iter().position(|&x| x == i) {
+                return Some(k);
+            }
+            at = fe.nodes[i].parent;
+        }
+        None
+    };
+    let node_of = |d: &Draw| match d {
+        Draw::Sprite { node, .. } | Draw::Label { node, .. } => Some(*node),
+        _ => None,
+    };
+    // Each item's place: its first label's baseline.
+    let mut place: Vec<Option<f32>> = vec![None; list.len()];
+    for d in draws.iter() {
+        if let Draw::Label { node, y, .. } = d {
+            if let Some(k) = item_of(*node) {
+                place[k].get_or_insert(*y);
+            }
+        }
+    }
+    draws.retain(|d| node_of(d).and_then(item_of) != Some(gone));
+    for d in draws.iter_mut() {
+        let (Some(k), Draw::Sprite { y, .. } | Draw::Label { y, .. }) = (node_of(d).and_then(item_of), d) else { continue };
+        if k > gone {
+            if let (Some(above), Some(own)) = (place[k - 1], place[k]) {
+                *y += above - own;
+            }
+        }
+    }
+}
+
 fn under_item(fe: &Frontend, mut n: usize) -> bool {
     while let Some(p) = fe.nodes[n].parent {
         if fe.nodes[p].kind == 4 {
@@ -1744,6 +1810,8 @@ pub fn display_draws(fe: &Frontend, flow: &Flow) -> Vec<Draw> {
     let (on, off) = (item_labels(0), item_labels(usize::MAX));
     let (Some(&(first, fx, _)), Some(&(last, lx, ly))) = (off.first(), off.last()) else { return Vec::new() };
     let pitch = if off.len() >= 2 { ly - off[off.len() - 2].2 } else { 40.0 };
+    // With the Controls item left out (hide_controls_item) the last item sits one place higher.
+    let ly = if flow.current == OPTIONS && controls_item(fe).is_some() { ly - pitch } else { ly };
     let label = |n: usize| fe.label(n);
     let Some(plain) = label(last) else { return Vec::new() };
     let font = plain.font.max(0) as usize;
