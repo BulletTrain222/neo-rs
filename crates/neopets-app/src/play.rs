@@ -1590,6 +1590,8 @@ pub struct Play {
     /// The Multiplayer page's Players bump (this build's option, user report 175): the players
     /// push each other apart where they meet.
     pub coop_bump: bool,
+    /// This build's mouse look: the turn waiting for the next tick, [yaw, elevation] radians.
+    pub mouse_turn: [f32; 2],
     /// The players' positions after the last bump step (player 1 first), for their moves.
     coop_bump_prev: Vec<[f32; 3]>,
     /// The Sound page's volumes (display.rs `SoundLevels`; this build's feature). They take the
@@ -2675,6 +2677,7 @@ impl Play {
             steady_turn: true,
             camera_waits: true,
             coop_bump: false,
+            mouse_turn: [0.0; 2],
             coop_bump_prev: Vec::new(),
             sound_levels: Default::default(),
             player_colours: [0; 4],

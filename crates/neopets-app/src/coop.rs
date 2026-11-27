@@ -350,6 +350,7 @@ pub fn read_coop(
             right_y: if invert.1 { 255 - byte(-r.y) } else { byte(-r.y) },
             r3_held: false,
             r3_pressed: false,
+            mouse: [0.0; 2],
         };
     }
 }

@@ -118,6 +118,9 @@ pub fn converter_a(byte: u8) -> f32 {
     }
 }
 
+/// This build's mouse look: the highest and lowest elevation the mouse sets (radians).
+const MOUSE_ELEVATION: f32 = 1.4;
+
 /// This build's Camera turning option: while the player turns the camera, the stuck timer's
 /// recentre waits until the eye has been held this many ticks in a row (1 s).
 const JAM_WAIT: u32 = 60;
@@ -130,11 +133,16 @@ pub struct CameraPad {
     pub right_y: u8,
     pub r3_held: bool,
     pub r3_pressed: bool,
+    /// This build's mouse look: the turn this tick in radians, [yaw, elevation], applied to the
+    /// eye directly (no stick rate cap and no spin lag); the elevation it sets is kept while
+    /// the hero moves, until a recentre. Signs as the right stick's: positive yaw as the stick
+    /// pushed left, positive elevation as the stick pushed up.
+    pub mouse: [f32; 2],
 }
 
 impl Default for CameraPad {
     fn default() -> Self {
-        Self { right_x: 128, right_y: 128, r3_held: false, r3_pressed: false }
+        Self { right_x: 128, right_y: 128, r3_held: false, r3_pressed: false, mouse: [0.0; 2] }
     }
 }
 
@@ -210,6 +218,9 @@ pub struct FollowCamera {
     /// here) is SPEC-0027's rule.
     pub steer_waits: bool,
     steered: u32,
+    /// This build's mouse look: the elevation the mouse set, as an offset over the profile's
+    /// default, kept by the chase while the hero moves (cleared by a recentre).
+    mouse_pitch: f32,
     /// Consecutive ticks the eye pass has held the eye (the stuck counter running or just run
     /// out), for the option's jam rescue.
     jammed: u32,
@@ -247,6 +258,7 @@ impl FollowCamera {
             front_picks: 0,
             steer_waits: false,
             steered: 0,
+            mouse_pitch: 0.0,
             jammed: 0,
         };
         cam.select_profile(hero);
@@ -391,13 +403,14 @@ impl FollowCamera {
         let b = -converter_a(pad.right_x) / 87.5;
         // The hold: a pushed stick re-arms it for 150 ticks, the side offset and lean cleared meanwhile.
         let base = b * b.abs();
-        if base != 0.0 {
+        let mouse_moved = pad.mouse != [0.0; 2];
+        if base != 0.0 || pad.mouse[0] != 0.0 {
             self.hold = 150;
         }
-        self.steered = if base != 0.0 || s != 0.0 { 150 } else { self.steered.saturating_sub(1) };
+        self.steered = if base != 0.0 || s != 0.0 || mouse_moved { 150 } else { self.steered.saturating_sub(1) };
         // This build's Camera turning option (Free): while the player pushes the camera, it goes
         // through walls (the eye pass is skipped; the ground clearance still runs).
-        let forcing = self.steer_waits && (base != 0.0 || s != 0.0);
+        let forcing = self.steer_waits && (base != 0.0 || s != 0.0 || mouse_moved);
         let mut lean = 0.0;
         if self.hold >= 1 {
             self.hold -= 1;
@@ -432,13 +445,23 @@ impl FollowCamera {
         let p = self.profile;
         self.spin = self.spin + d * p.spin_gain - self.spin * p.spin_decay + self.eye_state.swing_step();
         let mut c = polar(sub(self.eye, self.focus));
-        c[1] = wrap(c[1] + self.spin);
+        c[1] = wrap(c[1] + self.spin + pad.mouse[0]);
         self.current = c;
         // Step 7: elevation target.
         if !hero.moving && self.manual_flag {
             self.manual_step(s);
         } else {
             self.chase_step(s, hero.moving);
+        }
+        // This build's mouse look: the elevation turned at once, kept by the chase.
+        if pad.mouse[1] != 0.0 {
+            let e = (c[2] + pad.mouse[1]).clamp(-MOUSE_ELEVATION, MOUSE_ELEVATION);
+            c[2] = e;
+            self.current = c;
+            self.elevation_target = e;
+            self.manual = e;
+            self.target[2] = e;
+            self.mouse_pitch = e - self.profile.elevation * if self.negate_elevation { -1.0 } else { 1.0 };
         }
         // Step 8: the eye on its sphere (distance and elevation unchanged, yaw spun).
         self.eye = add(self.focus, sphere(c));
@@ -534,8 +557,9 @@ impl FollowCamera {
     }
 
     fn chase_step(&mut self, s: f32, moving: bool) {
-        // The target is negated while the hero hangs under a panel (state 21, sub-mode 4).
-        let goal = (self.profile.elevation + s) * if self.negate_elevation { -1.0 } else { 1.0 };
+        // The target is negated while the hero hangs under a panel (state 21, sub-mode 4). (This
+        // build: plus the elevation the mouse set.)
+        let goal = (self.profile.elevation + s) * if self.negate_elevation { -1.0 } else { 1.0 } + self.mouse_pitch;
         let step = if s.abs() > 0.99 { 0.0175 } else { 0.01 };
         let diff = goal - self.elevation_target;
         self.elevation_target = if diff.abs() < step { goal } else { self.elevation_target + step * diff.signum() };
@@ -610,6 +634,7 @@ impl FollowCamera {
     ) {
         self.r3_latch = true;
         self.manual_flag = false;
+        self.mouse_pitch = 0.0;
         let before = self.eye;
         let f = self.focus;
         let d = self.target_distance(self.current[2]);
@@ -897,6 +922,30 @@ mod tests {
         assert!(c.eye[2] > 0.0, "still in front after 60 blocked ticks");
         c.update(&hero, CameraPad::default(), none, none, |_| {}, |_| Vec::new(), |a, _| a[2] < 0.0, |_, _| true);
         assert!(c.eye[2] < 0.0, "behind the hero after the 61st: {:?}", c.eye);
+    }
+
+    #[test]
+    fn the_mouse_turns_the_eye_at_once_and_keeps_its_elevation() {
+        // This build's mouse look: a yaw turn moves the eye that tick (the stick's would build
+        // up through the spin), and an elevation turn is kept while the hero walks on.
+        let mut hero = still(2.0);
+        let mut c = camera_at([0.0, 2.0, -9.0], &hero);
+        let before = polar(sub(c.eye, c.focus));
+        let pad = CameraPad { mouse: [0.5, 0.0], ..CameraPad::default() };
+        c.update(&hero, pad, none, none, |_| {}, |_| Vec::new(), |_, _| true, |_, _| true);
+        let after = polar(sub(c.eye, c.focus));
+        assert!((wrap(after[1] - before[1]) - 0.5).abs() < 0.02, "{before:?} -> {after:?}");
+        let pad = CameraPad { mouse: [0.0, 0.6], ..CameraPad::default() };
+        c.update(&hero, pad, none, none, |_| {}, |_| Vec::new(), |_, _| true, |_, _| true);
+        let want = c.current[2];
+        hero.moving = true;
+        for _ in 0..300 {
+            c.update(&hero, CameraPad::default(), none, none, |_| {}, |_| Vec::new(), |_, _| true, |_, _| true);
+        }
+        assert!((c.current[2] - want).abs() < 0.05, "kept {want} -> {}", c.current[2]);
+        // A recentre returns to the default elevation.
+        c.recentre(&hero, &none, &|_: &mut Vec3| {}, &|_, _| true);
+        assert_eq!(c.mouse_pitch, 0.0);
     }
 
     #[test]

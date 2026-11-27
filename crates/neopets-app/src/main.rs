@@ -1557,6 +1557,13 @@ fn step_sim(
         // mouse (bindings.rs) add to it.
         let mut right = if mute.0 { Vec2::ZERO } else { gamepads.iter().filter(|(e, _)| exclude.p1(*e)).map(|(_, g)| g.right_stick()).find(|v| v.length() > 0.2).unwrap_or(Vec2::ZERO) };
         right += vpad.look;
+        // This build's mouse look: the frame's turn, kept for the next tick when this frame runs
+        // none (at most half a turn piles up, as while the game is paused).
+        if !mute.0 {
+            let m = &mut play.play.mouse_turn;
+            m[0] = (m[0] + vpad.mouse.x).clamp(-1.6, 1.6);
+            m[1] = (m[1] + vpad.mouse.y).clamp(-1.6, 1.6);
+        }
         let byte = |v: f32| (127.5 + 127.5 * v.clamp(-1.0, 1.0)).round() as u8;
         let r3_held = vpad.held(bindings::R3);
         play.play.r3_latch |= vpad.pressed(bindings::R3);
@@ -1870,6 +1877,11 @@ fn step_sim(
                 right_y: if play.play.options.invert.1 { 255 - byte(-right.y) } else { byte(-right.y) },
                 r3_held,
                 r3_pressed: std::mem::take(&mut play.play.r3_latch),
+                // The mouse turn, taken by this tick; the invert flags apply as to the stick.
+                mouse: {
+                    let m = std::mem::take(&mut play.play.mouse_turn);
+                    [if play.play.options.invert.0 { -m[0] } else { m[0] }, if play.play.options.invert.1 { -m[1] } else { m[1] }]
+                },
             };
             // The autopilot (F7; this build's test tool) plays in the player's place.
             if !p1_page {

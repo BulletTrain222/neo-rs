@@ -1201,7 +1201,7 @@ impl Input {
             cross_held: h(CROSS_HELD),
             l2: h(L2),
         };
-        (i, CameraPad { right_x: self.right[0], right_y: self.right[1], r3_held: false, r3_pressed: false })
+        (i, CameraPad { right_x: self.right[0], right_y: self.right[1], r3_held: false, r3_pressed: false, mouse: [0.0; 2] })
     }
 
     pub(super) fn encode(&self) -> Vec<u8> {

@@ -326,6 +326,9 @@ pub struct Pad {
     pub held_no_mouse: u32,
     pub movement: Vec2,
     pub look: Vec2,
+    /// The mouse look this frame, in radians: x the yaw (positive as the stick pushed left), y
+    /// the elevation (positive as the stick pushed up).
+    pub mouse: Vec2,
 }
 
 impl Pad {
@@ -360,12 +363,16 @@ impl PadExclude {
 #[derive(Resource, Default)]
 pub struct MouseLook(pub bool);
 
-/// Mouse motion in pixels to a right-stick value: the sensitivity scale, then a lift past the
-/// PS2 dead zone (0.31 of the stick's travel) so slow motion still turns the camera.
-pub fn mouse_stick(delta: f32, sensitivity: u32) -> f32 {
-    let v = (delta * sensitivity as f32 * 0.012).clamp(-1.0, 1.0);
-    if v.abs() < 1e-4 { 0.0 } else { v.signum() * (0.32 + 0.68 * v.abs()) }
+/// Mouse motion in pixels to a camera turn in radians: Mouse speed s turns 0.0006 s radians a
+/// pixel (s 6, the default: about 200 degrees for 1,000 pixels; s 20: about 690). Before, the
+/// motion became a right-stick push, so the stick's top turn rate capped it and its spin lag
+/// slowed it (the user: "it feels slow even on the max sensitivity").
+pub fn mouse_turn(delta: f32, sensitivity: u32) -> f32 {
+    delta * sensitivity as f32 * MOUSE_RADIANS
 }
+
+/// Radians a pixel per step of Mouse speed.
+pub const MOUSE_RADIANS: f32 = 0.0006;
 
 /// Read the virtual pad from the keyboard, mouse and gamepads.
 #[allow(clippy::too_many_arguments)]
@@ -466,8 +473,7 @@ pub fn read_pad(keys: Res<ButtonInput<KeyCode>>, mouse: Res<ButtonInput<MouseBut
     if look.0 {
         let d = motion.delta;
         let dy = if bindings.invert_mouse_y { d.y } else { -d.y };
-        pad.look.x += mouse_stick(d.x, bindings.sensitivity);
-        pad.look.y += mouse_stick(dy, bindings.sensitivity);
+        pad.mouse = Vec2::new(-mouse_turn(d.x, bindings.sensitivity), mouse_turn(dy, bindings.sensitivity));
     }
 }
 
@@ -526,10 +532,13 @@ mod tests {
     }
 
     #[test]
-    fn mouse_stick_lifts_past_the_dead_zone() {
-        assert_eq!(mouse_stick(0.0, 6), 0.0);
-        assert!(mouse_stick(1.0, 6) > 0.32);
-        assert!(mouse_stick(-1.0, 6) < -0.32);
-        assert_eq!(mouse_stick(10_000.0, 6), 1.0);
+    fn the_mouse_turn_has_no_cap() {
+        // 1,000 pixels at the default speed 6 turn about 200 degrees, at 20 about 690; nothing
+        // caps a fast sweep (the stick push it used to be did).
+        assert_eq!(mouse_turn(0.0, 6), 0.0);
+        assert!((mouse_turn(1000.0, 6).to_degrees() - 206.3).abs() < 0.5);
+        assert!((mouse_turn(1000.0, 20).to_degrees() - 687.5).abs() < 0.5);
+        assert_eq!(mouse_turn(-10.0, 6), -mouse_turn(10.0, 6));
+        assert!(mouse_turn(10_000.0, 6) > 30.0);
     }
 }
