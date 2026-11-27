@@ -203,6 +203,36 @@ pub fn track_events(state: Option<Res<PlayState>>, mut d: ResMut<DebugState>) {
     }
 }
 
+/// NEOPETS_TRACE_SHADOWS=s (diagnostic, in a window): the report's shadow part every s seconds,
+/// with the world and the hero, on stdout.
+#[allow(clippy::type_complexity)]
+pub fn trace_shadows(
+    time: Res<Time<bevy::time::Real>>,
+    mut next: Local<f32>,
+    state: Option<Res<PlayState>>,
+    settings: Res<crate::display::DisplaySettings>,
+    meshes: Query<(&InheritedVisibility, Has<bevy::light::NotShadowCaster>, Has<crate::shadow_view::FaintCaster>, Has<crate::shadow_view::CasterOff>), With<Mesh3d>>,
+    suns: Query<(&InheritedVisibility, &DirectionalLight, &bevy::light::Cascades), With<crate::shadow_view::Sun>>,
+    cameras: Query<(Entity, &Camera, Option<&Name>, Has<Camera3d>, Option<&bevy::light::ShadowFilteringMethod>)>,
+    sun_cascades: Query<&bevy::light::Cascades, With<crate::shadow_view::Sun>>,
+) {
+    let Some(every) = std::env::var("NEOPETS_TRACE_SHADOWS").ok().and_then(|v| v.trim().parse::<f32>().ok()) else { return };
+    let Some(state) = state else { return };
+    let now = time.elapsed_secs();
+    if now < *next {
+        return;
+    }
+    *next = now + every.max(0.1);
+    let p = &state.play;
+    let h = p.player.loco.position();
+    let text = shadow_summary(p, &settings, &meshes, &suns);
+    let first: Vec<&str> = text.lines().take(3).collect();
+    println!("SHADOWTRACE {now:.1}s tick {} world {} other {:?} indoors {} hero {:.1},{:.1},{:.1} | {}", p.ticks, p.world.pack, p.other.as_ref().map(|o| o.pack), p.indoors(), h[0], h[1], h[2], first.join(" | "));
+    let keys: Vec<Entity> = sun_cascades.iter().flat_map(|c| c.cascades.keys().copied()).collect();
+    let cams: Vec<String> = cameras.iter().filter(|c| c.3).map(|(e, c, n, _, f)| format!("{e:?} {} order {} active {} filter {:?} cascades {}", n.map_or("-", |n| n.as_str()), c.order, c.is_active, f, keys.contains(&e))).collect();
+    println!("SHADOWCAMS {}", cams.join(" ; "));
+}
+
 /// The End key, and the menu's row: a report in private/reports/NNN/.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn save_report(

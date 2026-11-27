@@ -1089,6 +1089,7 @@ fn main() {
     app.add_plugins(debug_tools::WireframeTool);
     app.init_resource::<item_gallery::Gallery>();
     app.add_systems(Update, item_gallery::step.after(play_frame));
+    app.add_systems(Update, debug_tools::trace_shadows);
     app.add_systems(Update, (debug_tools::track_events, debug_tools::save_report, debug_tools::note_input, states_menu::states_menu, debug_tools::show_panel, debug_tools::hide_hud, debug_tools::show_lines).after(play_frame));
     app.insert_resource(goal_start.map_or_else(story_run::GoalWalk::default, story_run::GoalWalk::open));
     app.add_systems(Startup, story_run::spawn_goal_panel);
@@ -2135,10 +2136,11 @@ fn step_sim(
                 }
             }
             // NEOPETS_NET_P2DOOR="T:n" (diagnostic, hosting): on play tick T player 2 is put in door
-            // n of the current world with its door confirmed. NEOPETS_NET_DOORAT="T:n" (not
-            // following): player 1 the same.
+            // n of the current world with its door confirmed. NEOPETS_NET_DOORAT="T:n[;T:n...]" (not
+            // following): player 1 the same, on each tick listed.
             for (key, p2) in [("NEOPETS_NET_P2DOOR", true), ("NEOPETS_NET_DOORAT", false)] {
-                if let Some((t, n)) = std::env::var(key).ok().as_deref().and_then(|v| v.split_once(':')).and_then(|(a, b)| Some((a.trim().parse::<u64>().ok()?, b.trim().parse::<usize>().ok()?))) {
+                let list = std::env::var(key).unwrap_or_default();
+                for (t, n) in list.split(';').filter_map(|v| v.split_once(':')).filter_map(|(a, b)| Some((a.trim().parse::<u64>().ok()?, b.trim().parse::<usize>().ok()?))) {
                     if t == play.play.ticks && !play.play.net_follow {
                         if p2 {
                             play.play.diag_p2_door_at(n);

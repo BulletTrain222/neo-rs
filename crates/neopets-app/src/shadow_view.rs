@@ -173,27 +173,24 @@ pub fn sync_shadows(
 
 /// The sun (this build's option): a directional light with shadow maps, on while World shadows
 /// is on or Character shadows is Detailed, from the world's brightest directional light
-/// (`Play::sun_direction`).
+/// (`Play::sun_direction`). It exists only while it shines: indoors or with both settings off it
+/// is despawned, and a fresh one is spawned when it shines again. Before, it was hidden and shown
+/// again, and after that the world's still meshes cast no more shadows (only moving ones, such as
+/// the hero, were drawn into its shadow maps again): every shadow of the farm was gone after a
+/// visit to the house (the user's report of 2026-11-27).
 #[derive(Component)]
 pub struct Sun;
 
-pub fn sync_sun(mut commands: Commands, state: Option<Res<crate::PlayState>>, settings: Res<crate::display::DisplaySettings>, mut suns: Query<(&mut Transform, &mut Visibility), With<Sun>>, mut made: Local<bool>) {
+pub fn sync_sun(mut commands: Commands, state: Option<Res<crate::PlayState>>, settings: Res<crate::display::DisplaySettings>, mut suns: Query<(Entity, &mut Transform), With<Sun>>) {
     let _span = crate::perf::span("sync_sun");
-    if !*made {
-        *made = true;
-        commands.spawn((
-            // Smaller biases than Bevy's (0.02 depth, 1.8 normal texels) keep a character's
-            // shadow at its feet with the finer map.
-            DirectionalLight { illuminance: crate::graphics::sun_illuminance(), shadow_maps_enabled: std::env::var_os("NEOPETS_SUN_NOSHADOW").is_none(), shadow_depth_bias: 0.01, shadow_normal_bias: 0.9, ..default() },
-            bevy::light::CascadeShadowConfigBuilder { num_cascades: 3, maximum_distance: 200.0, first_cascade_far_bound: 20.0, ..default() }.build(),
-            Transform::default(),
-            Visibility::Hidden,
-            Sun,
-        ));
-        return;
-    }
     // Indoors there is no sun (user's reports 7, 17 and 19).
     let on = (settings.world_shadows || settings.char_shadows == 2) && state.as_ref().is_some_and(|s| !s.play.indoors());
+    if !on {
+        for (e, _) in &suns {
+            commands.entity(e).despawn();
+        }
+        return;
+    }
     // NEOPETS_SUN_DIR="x,y,z": the sun's direction instead of the world's (diagnostic).
     let forced = std::env::var("NEOPETS_SUN_DIR").ok().and_then(|v| {
         let n: Vec<f32> = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
@@ -201,12 +198,20 @@ pub fn sync_sun(mut commands: Commands, state: Option<Res<crate::PlayState>>, se
     });
     let dir = forced.unwrap_or_else(|| state.as_ref().map_or([0.35, -1.0, 0.25], |s| s.play.sun_direction()));
     let d = tilted(Vec3::from(dir).normalize_or(Vec3::NEG_Y), forced.is_some());
-    for (mut t, mut vis) in &mut suns {
-        let want = if on { Visibility::Visible } else { Visibility::Hidden };
-        if *vis != want {
-            *vis = want;
-        }
-        let target = Transform::default().looking_to(d, if d.y.abs() > 0.99 { Vec3::Z } else { Vec3::Y });
+    let target = Transform::default().looking_to(d, if d.y.abs() > 0.99 { Vec3::Z } else { Vec3::Y });
+    if suns.is_empty() {
+        commands.spawn((
+            // Smaller biases than Bevy's (0.02 depth, 1.8 normal texels) keep a character's
+            // shadow at its feet with the finer map.
+            DirectionalLight { illuminance: crate::graphics::sun_illuminance(), shadow_maps_enabled: std::env::var_os("NEOPETS_SUN_NOSHADOW").is_none(), shadow_depth_bias: 0.01, shadow_normal_bias: 0.9, ..default() },
+            bevy::light::CascadeShadowConfigBuilder { num_cascades: 3, maximum_distance: 200.0, first_cascade_far_bound: 20.0, ..default() }.build(),
+            target,
+            Visibility::Visible,
+            Sun,
+        ));
+        return;
+    }
+    for (_, mut t) in &mut suns {
         if t.rotation.dot(target.rotation).abs() < 0.99999 {
             t.rotation = target.rotation;
         }
@@ -275,13 +280,15 @@ fn apply_quality(
     settings: Res<crate::display::DisplaySettings>,
     state: Option<Res<crate::PlayState>>,
     mut map: ResMut<bevy::light::DirectionalLightShadowMap>,
-    mut suns: Query<&mut bevy::light::CascadeShadowConfig, With<Sun>>,
+    mut suns: Query<(Entity, &mut bevy::light::CascadeShadowConfig), With<Sun>>,
     mut filters: Query<&mut bevy::light::ShadowFilteringMethod, With<Camera3d>>,
-    mut last: Local<Option<(usize, usize, bool)>>,
+    mut last: Local<Option<(usize, usize, bool, Entity)>>,
 ) {
     let chars = characters_only(&settings, state.as_deref());
-    let key = (settings.shadow_quality, settings.shadow_distance, chars);
-    if *last == Some(key) || suns.is_empty() {
+    // (The sun is spawned afresh each time it shines again, so a new one takes the settings too.)
+    let Some(sun) = suns.iter().next().map(|s| s.0) else { return };
+    let key = (settings.shadow_quality, settings.shadow_distance, chars, sun);
+    if *last == Some(key) {
         return;
     }
     *last = Some(key);
@@ -296,7 +303,7 @@ fn apply_quality(
     if map.size != size as usize {
         map.size = size as usize;
     }
-    for mut c in &mut suns {
+    for (_, mut c) in &mut suns {
         // A smaller overlap samples two cascades on fewer pixels.
         *c = bevy::light::CascadeShadowConfigBuilder { num_cascades: cascades, maximum_distance: distance, first_cascade_far_bound: (0.15 * distance).max(10.0), overlap_proportion: 0.1, ..default() }.build();
     }
