@@ -340,7 +340,8 @@ pub fn sync_hud<const VIEW: u8>(
     let swap0 = VIEW == 0 && state.as_deref().is_some_and(|s| s.play.net_follow && !s.play.others.is_empty());
     let seat = (VIEW as usize).wrapping_sub(1);
     if VIEW >= 1 {
-        let Some(st) = state.as_deref_mut().filter(|s| s.play.others.len() > seat && !online) else {
+        // (None either while a story scene takes the whole screen: Cutscenes on Full screen.)
+        let Some(st) = state.as_deref_mut().filter(|s| s.play.others.len() > seat && !online && !s.play.scene_full_screen()) else {
             for (e, ..) in &mut canvas {
                 commands.entity(e).despawn();
             }

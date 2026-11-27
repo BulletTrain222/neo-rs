@@ -138,7 +138,8 @@ pub fn rect_pixels(r: [u32; 4], w: u32, h: u32) -> (u32, u32, u32, u32) {
 
 /// How many players share this window's screen (online, each computer shows one).
 pub fn on_screen(p: &crate::play::Play) -> usize {
-    if p.net_follow || p.coop_remote { 1 } else { (1 + p.others.len()).min(MAX_PLAYERS) }
+    // (A story scene on the whole screen with the Cutscenes option on Full screen.)
+    if p.net_follow || p.coop_remote || p.scene_full_screen() { 1 } else { (1 + p.others.len()).min(MAX_PLAYERS) }
 }
 
 /// The Multiplayer page's Item screens set to Keep playing (this build's option; the user's
@@ -204,6 +205,8 @@ pub fn read_coop(
     }
     // The Gameplay page's Attack turn (NEOPETS_ATTACK_TURN=original, diagnostic, for traces too).
     play.play.steady_turn = settings.steady_turn && std::env::var("NEOPETS_ATTACK_TURN").as_deref() != Ok("original");
+    // The Multiplayer page's Cutscenes (NEOPETS_COOP_CUTSCENES=player1, diagnostic).
+    play.play.coop_scene_full = settings.coop_scene_full && std::env::var("NEOPETS_COOP_CUTSCENES").as_deref() != Ok("player1");
     // The Multiplayer page's Players bump (NEOPETS_COOP_BUMP=1, diagnostic, for traces too).
     play.play.coop_bump = settings.coop_bump || std::env::var("NEOPETS_COOP_BUMP").as_deref() == Ok("1");
     // The Gameplay page's Camera turning (NEOPETS_CAMERA_TURN=original, diagnostic, for traces too).

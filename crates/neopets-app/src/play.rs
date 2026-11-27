@@ -1590,6 +1590,8 @@ pub struct Play {
     /// The Multiplayer page's Players bump (this build's option, user report 175): the players
     /// push each other apart where they meet.
     pub coop_bump: bool,
+    /// The Multiplayer page's Cutscenes (this build's option): Full screen.
+    pub coop_scene_full: bool,
     /// This build's mouse look: the turn waiting for the next tick, [yaw, elevation] radians.
     pub mouse_turn: [f32; 2],
     /// The players' positions after the last bump step (player 1 first), for their moves.
@@ -2680,6 +2682,7 @@ impl Play {
             steady_turn: true,
             camera_waits: true,
             coop_bump: false,
+            coop_scene_full: true,
             mouse_turn: [0.0; 2],
             coop_bump_prev: Vec::new(),
             sound_levels: Default::default(),
@@ -5028,6 +5031,13 @@ impl Play {
     }
 
     /// Diagnostic: the scene state (camera play, fade, hold, scripted walk, threads).
+    /// Split screen with the Cutscenes option on Full screen: a story scene is playing (a
+    /// scripted camera play, or the scene bars up that are not a talk box's), so the screen shows
+    /// player 1's view whole (coop::on_screen).
+    pub fn scene_full_screen(&self) -> bool {
+        self.coop_scene_full && !self.others.is_empty() && (self.cut.is_some_and(|c| c.state != 0) || (self.bars.target > 0.0 && !self.box_bars))
+    }
+
     pub fn scene_status(&self) -> String {
         let walking = self.characters.iter().filter(|c| c.script_walk.is_some()).filter_map(|c| c.entity).collect::<Vec<_>>();
         format!(
