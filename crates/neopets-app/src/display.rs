@@ -382,8 +382,8 @@ pub struct DisplaySettings {
     /// Co-op on one PC, split screen: a player's own pages (item screen, journal, map) leave
     /// the game running for the others (off by default: they pause it, as one player's do).
     pub coop_keep_playing: bool,
-    /// Co-op: the players push each other apart where they meet (off by default: they pass
-    /// through each other; user report 175).
+    /// Co-op: a player who walks into another is stopped there and the other is not moved (off
+    /// by default: they pass through each other; user report 175).
     pub coop_bump: bool,
     /// Local co-op: how many players (2 to 4).
     pub coop_players: usize,
@@ -1233,7 +1233,7 @@ const HELP: [&str; ROWS + 1] = [
     "How far another player can get from player 1 before Stay together brings it back beside player 1. Larger lets the players spread out further; 60 is the default.",
     "Split screen on one computer: what happens while a player has their item screen, quest journal or map open. Pause the game stops everyone; Keep playing lets the other players play on (the player with the screen open stands still).",
     "Free: push the camera and it goes through walls, and it stays where you turn it instead of jumping back behind your hero. Original: walls stop it, and it jumps back when it loses sight of your hero or gets stuck, even while you turn it, as the PS2 game does.",
-    "On: the players push each other apart where they meet, so no one walks through another. Off: they pass through each other. Not in the original game.",
+    "On: a player who walks into another is stopped there, as at a wall, and the other stays where it stands, so no one walks through another. Off: they pass through each other. Not in the original game.",
     "Back to Options.",
 ];
 

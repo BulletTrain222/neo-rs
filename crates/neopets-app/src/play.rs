@@ -1590,6 +1590,8 @@ pub struct Play {
     /// The Multiplayer page's Players bump (this build's option, user report 175): the players
     /// push each other apart where they meet.
     pub coop_bump: bool,
+    /// The players' positions after the last bump step (player 1 first), for their moves.
+    coop_bump_prev: Vec<[f32; 3]>,
     /// The Sound page's volumes (display.rs `SoundLevels`; this build's feature). They take the
     /// place of the options block's gains for every sound.
     pub sound_levels: crate::display::SoundLevels,
@@ -2673,6 +2675,7 @@ impl Play {
             steady_turn: true,
             camera_waits: true,
             coop_bump: false,
+            coop_bump_prev: Vec::new(),
             sound_levels: Default::default(),
             player_colours: [0; 4],
             p1_colour: 0,
@@ -21062,12 +21065,14 @@ impl Play {
         }
     }
 
-    /// The Multiplayer page's Players bump (this build's option, user report 175): two players
-    /// whose bodies overlap (closer than two body radii across, less than a body height apart up
-    /// and down) are each moved half the overlap apart along the line between them; a player who
-    /// is down, held (a block, a ledge, a hang point, a rope line, a climbing panel or a ladder),
-    /// riding, being carried or dead is neither pushed nor pushes. The next step's wall contacts
-    /// keep a pushed player out of the walls.
+    /// The Multiplayer page's Players bump (this build's option, user report 175): where two
+    /// players' bodies overlap (closer than two body radii across, less than a body height apart
+    /// up and down), the one that moved into the other since the last step is put back the whole
+    /// overlap, as against a wall, and the other stays where it stands (the user's choice: a
+    /// player is not pushed by another); when both moved into each other each goes half the
+    /// overlap, and when neither did the later player goes. A player who is down, held (a block, a ledge, a hang point, a rope
+    /// line, a climbing panel or a ladder), riding, being carried or dead is neither moved nor
+    /// moves the other. The next step's wall contacts keep a moved player out of the walls.
     fn coop_bump_step(&mut self) {
         let r = contact::HERO_RADIUS;
         let free = |p: &Player| {
@@ -21084,6 +21089,11 @@ impl Play {
                 && p.loco.state != hero_states::DEAD
         };
         let n = self.others.len() + 1;
+        let at = |p: &Self, k: usize| if k == 0 { p.player.loco.position() } else { p.others[k - 1].loco.position() };
+        let moves: Vec<[f32; 3]> = (0..n).map(|k| {
+            let now = at(self, k);
+            self.coop_bump_prev.get(k).map_or([0.0; 3], |was| [now[0] - was[0], 0.0, now[2] - was[2]])
+        }).collect();
         for a in 0..n {
             for b in a + 1..n {
                 let (pa, pb) = {
@@ -21103,14 +21113,28 @@ impl Play {
                     continue;
                 }
                 let (ux, uz) = if d > 1e-4 { (dx / d, dz / d) } else { (1.0, 0.0) };
-                let half = (2.0 * r - d) / 2.0;
-                for (k, sign) in [(a, -1.0f32), (b, 1.0)] {
+                let overlap = 2.0 * r - d;
+                // Who walked in: a moved toward b, or b toward a, this step.
+                let a_in = moves[a][0] * ux + moves[a][2] * uz > 1e-3;
+                let b_in = -(moves[b][0] * ux + moves[b][2] * uz) > 1e-3;
+                // Neither moving (a player put beside another, closer than the bodies allow): the
+                // later player moves, so player 1 is never moved by a placed player 2.
+                let (share_a, share_b) = match (a_in, b_in) {
+                    (true, false) => (overlap, 0.0),
+                    (false, true) | (false, false) => (0.0, overlap),
+                    (true, true) => (overlap / 2.0, overlap / 2.0),
+                };
+                for (k, amount) in [(a, -share_a), (b, share_b)] {
+                    if amount == 0.0 {
+                        continue;
+                    }
                     let p = if k == 0 { &mut self.player } else { &mut self.others[k - 1] };
-                    p.loco.body.position[0] += sign * half * ux;
-                    p.loco.body.position[2] += sign * half * uz;
+                    p.loco.body.position[0] += amount * ux;
+                    p.loco.body.position[2] += amount * uz;
                 }
             }
         }
+        self.coop_bump_prev = (0..n).map(|k| at(self, k)).collect();
     }
 
     /// Player 2's Square things (docs/MULTIPLAYER.md, Default: either player uses chests, levers
