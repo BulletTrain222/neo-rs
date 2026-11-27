@@ -118,6 +118,10 @@ pub fn converter_a(byte: u8) -> f32 {
     }
 }
 
+/// This build's Camera turning option: while the player turns the camera, the stuck timer's
+/// recentre waits until the eye has been held this many ticks in a row (1 s).
+const JAM_WAIT: u32 = 60;
+
 /// The camera's pad input for one tick: the right-stick bytes (0 to 255; X right = 255, Y up =
 /// 0) and the R3 held and pressed bits.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -205,6 +209,9 @@ pub struct FollowCamera {
     /// starts again after. Off (the default here) is SPEC-0027's rule.
     pub steer_waits: bool,
     steered: u32,
+    /// Consecutive ticks the eye pass has held the eye (the stuck counter running or just run
+    /// out), for the option's jam rescue.
+    jammed: u32,
 }
 
 impl FollowCamera {
@@ -239,6 +246,7 @@ impl FollowCamera {
             front_picks: 0,
             steer_waits: false,
             steered: 0,
+            jammed: 0,
         };
         cam.select_profile(hero);
         let d = cam.target_distance(0.0);
@@ -473,9 +481,12 @@ impl FollowCamera {
         let (forward, first) = self.rows();
         let ctx = EyeCtx { focus: self.focus, forward, first, moving: hero.moving, hold: self.hold > 0, heading: self.heading, clear: &clear };
         eye_pass(&mut self.eye_state, &mut self.eye, &mut self.velocity, &prims, &ctx);
-        // (This build's Camera turning option: no timer recentre while the player turns the camera.)
+        // (This build's Camera turning option: no line-of-sight recentre while the player turns the
+        // camera, and the stuck timer's only once the eye has been jammed for a whole second; with
+        // none at all a camera turned in between posts stayed stuck there: user report 172.)
         let steering = self.steer_waits && self.steered > 0;
-        if self.eye_state.finish(&mut self.eye, self.prev_eye) && !steering {
+        let recover = self.eye_state.finish(&mut self.eye, self.prev_eye);
+        if self.stuck_recentre(recover, steering) {
             self.recentre(hero, &ground, &push, &line);
             self.last_recentre.0 = 1;
         }
@@ -498,6 +509,18 @@ impl FollowCamera {
             self.last_recentre.0 = 3;
         }
         self.prev_eye = self.eye;
+    }
+
+    /// Whether the stuck timer runs the recentre pass this tick: when it recovers (SPEC-0027), or
+    /// with the Camera turning option while the player turns the camera, once the eye has been
+    /// held (the stuck counter running or just run out) more than `JAM_WAIT` ticks in a row.
+    fn stuck_recentre(&mut self, recover: bool, steering: bool) -> bool {
+        self.jammed = if recover || self.eye_state.stuck > 0 { self.jammed + 1 } else { 0 };
+        let go = if steering { self.jammed > JAM_WAIT } else { recover };
+        if go {
+            self.jammed = 0;
+        }
+        go
     }
 
     fn chase_step(&mut self, s: f32, moving: bool) {
@@ -852,6 +875,26 @@ mod tests {
         assert!(c.eye[2] > 0.0, "still in front after 60 blocked ticks");
         c.update(&hero, CameraPad::default(), none, none, |_| {}, |_| Vec::new(), |a, _| a[2] < 0.0, |_, _| true);
         assert!(c.eye[2] < 0.0, "behind the hero after the 61st: {:?}", c.eye);
+    }
+
+    #[test]
+    fn a_jammed_eye_is_freed_after_a_second_while_turning_with_the_option() {
+        // User report 172: with the option, an eye held by the eye pass while the player turns
+        // the camera (the stuck counter running 1, 2, 3 and recovering, again and again, as at
+        // the 909 lookout's posts) is still recentred, after 1 s of it instead of on the 4th tick.
+        let hero = still(2.0);
+        for steering in [false, true] {
+            let mut c = camera_at([0.0, 2.0, -9.0], &hero);
+            let first = (1..=200).find(|t| {
+                let recover = t % 4 == 0;
+                c.eye_state.stuck = if recover { 0 } else { t % 4 };
+                c.stuck_recentre(recover, steering)
+            });
+            assert_eq!(first, Some(if steering { JAM_WAIT + 1 } else { 4 }), "steering {steering}");
+            // A free tick starts the count again.
+            c.eye_state.stuck = 0;
+            assert!(!c.stuck_recentre(false, steering) && c.jammed == 0);
+        }
     }
 
     #[test]
