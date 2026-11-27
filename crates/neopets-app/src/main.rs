@@ -3670,9 +3670,27 @@ fn sync_worlds(
     if *shown == want {
         return;
     }
+    // A part whose replacement (the same kind of part of the same world, with other layers: the
+    // display mask of SPEC-0059's prize wheel, written every 5 ticks of its light show) is still
+    // to be built stays drawn until the replacement is spawned, and goes in that same frame. It
+    // had gone at once, and the world was missing until the new one was built (user report 176:
+    // "when I spin the wheel it glitches out the world for a second"). A part with no
+    // replacement (another world's) goes at once as before.
+    let slot = |w: &WorldPart| match *w {
+        WorldPart::Scene(pack, _) => Some((0, pack)),
+        WorldPart::Objects(pack, _) => Some((1, pack)),
+        WorldPart::Foliage(pack, _) => Some((2, pack)),
+        WorldPart::MaskTree(pack, _) => Some((3, pack)),
+        _ => None,
+    };
+    let mut kept: Vec<(Entity, WorldPart)> = Vec::new();
     for (e, part) in &parts {
         if !want.contains(part) {
-            commands.entity(e).despawn();
+            if slot(part).is_some() && want.iter().any(|w| slot(w) == slot(part)) {
+                kept.push((e, *part));
+            } else {
+                commands.entity(e).despawn();
+            }
         }
     }
     built.retain(|k, _| want.contains(k));
@@ -3959,6 +3977,12 @@ fn sync_worlds(
             Err(e) => error!("{part:?} could not be built: {e}"),
         }
     }
+    // The kept parts other than scenes go once their replacement is built (it was spawned above).
+    for (e, old) in &kept {
+        if !matches!(old, WorldPart::Scene(..)) && want.iter().any(|w| slot(w) == slot(old) && done.contains(w)) {
+            commands.entity(*e).despawn();
+        }
+    }
     // The scenes wait until every wanted part is built, so a scene is not spawned once and again
     // when its neighbour's twins arrive a frame later.
     if deferred {
@@ -4000,6 +4024,12 @@ fn sync_worlds(
         }
         sigs.0.insert(pack, b.sigs.clone());
         info!("scene of {pack}: {} parts in {n} entities ({} twins)", b.model.parts.len(), b.shared.iter().filter(|&&s| s).count());
+    }
+    // The kept scenes go now that their replacements are spawned.
+    for (e, old) in &kept {
+        if matches!(old, WorldPart::Scene(..)) {
+            commands.entity(*e).despawn();
+        }
     }
     *shown = want;
 }
@@ -5022,6 +5052,13 @@ fn sync_hero_glows(
 #[derive(Component)]
 struct AtmosOverlay;
 
+/// An ungated warm-gold zone, left undrawn by the user's choice (user reports 134, 173 and 174:
+/// Meridell's (255, 214, 128) and its houses' (255, 204, 0)): red 250 or more, green 190 to 220,
+/// blue 130 or less, blend factor 0.
+fn warm_gold(o: &neopets_sim::atmosphere::Output) -> bool {
+    o.blend <= 0.0 && o.b[0].round() >= 250.0 && (190.0..=220.0).contains(&o.b[1].round()) && o.b[2].round() <= 130.0
+}
+
 /// SPEC-0046 step 10: when vector B's alpha byte is nonzero, its RGB is drawn over the frame.
 /// The spec's blend is (1 - Ad) x Cs + Ad x Cd with the destination alpha Ad, which this build
 /// has no frame alpha for; this build's choice (R-0260) weights the colour by the alpha byte /
@@ -5036,8 +5073,11 @@ fn sync_atmos_overlay(mut commands: Commands, state: Option<Res<PlayState>>, mut
     // for Meridell's warm (255, 214, 128) at 10, when its weight was far stronger.
     // Meridell's warm ungated zone (255, 214, 128) stays undrawn by the user's choice: they found
     // it wrong as an 8 percent wash and again at the spec's weight (user report 134, "really bad
-    // golden haze"). Other ungated zones (the 1335 palace's purple, report 108) are drawn.
-    let warm = out.is_some_and(|o| o.blend <= 0.0 && o.b[0].round() == 255.0 && o.b[1].round() == 214.0 && o.b[2].round() == 128.0);
+    // golden haze"). So do the other ungated golds, such as the Meridell houses' (255, 204, 0) at
+    // 6 (1136 and 1148: user reports 173 and 174, "I dont want this golden haze thing"): red 250
+    // or more, green 190 to 220, blue 130 or less. Other ungated zones (the 1335 palace's purple,
+    // report 108) are drawn.
+    let warm = out.is_some_and(|o| warm_gold(&o));
     let byte = if warm { 0.0 } else { out.map_or(0.0, |o| o.b[3].round().clamp(0.0, 255.0)) };
     // The weight is 1 - Ad with Ad the frame alpha an opaque draw leaves, 0x80, normalized over
     // 255: about 0.5 (the source alpha byte is only the gate). NEOPETS_ATMOS_WEIGHT overrides it
@@ -6074,6 +6114,7 @@ fn play_trace(
     // NEOPETS_ATTACK_TURN=original (diagnostic): the trace's attack turn as the original's.
     play.steady_turn = std::env::var("NEOPETS_ATTACK_TURN").as_deref() != Ok("original");
     play.camera_waits = std::env::var("NEOPETS_CAMERA_TURN").as_deref() != Ok("original");
+    play.coop_bump = std::env::var("NEOPETS_COOP_BUMP").as_deref() == Ok("1");
     // NEOPETS_TRACE_TARGET=<name>: the fight trace fights only characters with that name.
     play.fight_target = std::env::var("NEOPETS_TRACE_TARGET").ok().filter(|n| !n.is_empty());
     // NEOPETS_TRACE_CHEATS="god,magic,charge": the developer menu's cheats from the start.
@@ -7417,7 +7458,8 @@ fn play_trace(
         }
         // NEOPETS_TRACE_ATMOS: the atmosphere zone output every 120 ticks (diagnostic).
         if std::env::var_os("NEOPETS_TRACE_ATMOS").is_some() && play.ticks % 120 == 0 {
-            println!("      ATMOS out tick {}: {:?} ({} zones)", play.ticks, play.atmos_out, play.world.atmos.len());
+            let drawn = play.atmos_out.b[3].round() > 0.0 && !warm_gold(&play.atmos_out);
+            println!("      ATMOS out tick {}: {:?} ({} zones) overlay {drawn}", play.ticks, play.atmos_out, play.world.atmos.len());
         }
         // NEOPETS_TRACE_FACE="tick:x,z;...": the hero turned to face (x, z) on that tick
         // (diagnostic).
@@ -8623,6 +8665,14 @@ fn sync_fade(
 /// (on listed ticks) scripts, applied to this tick's input.
 fn dev_script(play: &mut play::Play, input: &mut neopets_sim::hero::HeroInput) {
     let t = play.ticks;
+    // NEOPETS_DEV_MASK="tick:word;...": the current world's display word set on those ticks, as
+    // the prize wheel's mask writes do (diagnostic, user report 176).
+    for (k, word) in std::env::var("NEOPETS_DEV_MASK").unwrap_or_default().split(';').filter_map(|e| e.split_once(':')).filter_map(|(a, b)| Some((a.trim().parse::<u64>().ok()?, b.trim().parse::<u32>().ok()?))) {
+        if k == t {
+            let pack = play.world.pack;
+            play.display_mask.insert(pack, word);
+        }
+    }
     // NEOPETS_DEV_CARRY=tick: the hero picks up the first Miamouse, for a picture.
     if std::env::var("NEOPETS_DEV_CARRY").ok().and_then(|v| v.trim().parse::<u64>().ok()) == Some(t) {
         play.diag_pick_up();

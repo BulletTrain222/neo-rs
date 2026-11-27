@@ -1587,6 +1587,9 @@ pub struct Play {
     /// The Gameplay page's Camera turning (this build's option): Free lets a pushed camera go
     /// through walls and keeps the timers from putting it back while the player turns it.
     pub camera_waits: bool,
+    /// The Multiplayer page's Players bump (this build's option, user report 175): the players
+    /// push each other apart where they meet.
+    pub coop_bump: bool,
     /// The Sound page's volumes (display.rs `SoundLevels`; this build's feature). They take the
     /// place of the options block's gains for every sound.
     pub sound_levels: crate::display::SoundLevels,
@@ -2669,6 +2672,7 @@ impl Play {
             net_seat: 0,
             steady_turn: true,
             camera_waits: true,
+            coop_bump: false,
             sound_levels: Default::default(),
             player_colours: [0; 4],
             p1_colour: 0,
@@ -21043,6 +21047,9 @@ impl Play {
             }
             self.coop_use_step(i);
         }
+        if self.coop_bump {
+            self.coop_bump_step();
+        }
         // Each player's down line for its caption (Default: the revive's progress while the
         // other stands beside, else the seconds until it gets up by itself).
         let line = |down: Option<u32>, revive: u32| {
@@ -21052,6 +21059,57 @@ impl Play {
         self.player.down_line = line(self.player.down, self.player.revive);
         for o in self.others.iter_mut() {
             o.down_line = line(o.down, o.revive);
+        }
+    }
+
+    /// The Multiplayer page's Players bump (this build's option, user report 175): two players
+    /// whose bodies overlap (closer than two body radii across, less than a body height apart up
+    /// and down) are each moved half the overlap apart along the line between them; a player who
+    /// is down, held (a block, a ledge, a hang point, a rope line, a climbing panel or a ladder),
+    /// riding, being carried or dead is neither pushed nor pushes. The next step's wall contacts
+    /// keep a pushed player out of the walls.
+    fn coop_bump_step(&mut self) {
+        let r = contact::HERO_RADIUS;
+        let free = |p: &Player| {
+            p.down.is_none()
+                && p.hold.is_none()
+                && p.hang.is_none()
+                && p.line_hang.is_none()
+                && p.ledge.is_none()
+                && p.climb.is_none()
+                && p.ladder.is_none()
+                && p.panel.is_none()
+                && p.ride.is_none()
+                && p.carried.is_none()
+                && p.loco.state != hero_states::DEAD
+        };
+        let n = self.others.len() + 1;
+        for a in 0..n {
+            for b in a + 1..n {
+                let (pa, pb) = {
+                    let get = |k: usize| if k == 0 { &self.player } else { &self.others[k - 1] };
+                    let (x, y) = (get(a), get(b));
+                    if !free(x) || !free(y) {
+                        continue;
+                    }
+                    (x.loco.position(), y.loco.position())
+                };
+                if (pa[1] - pb[1]).abs() >= HERO_HEIGHT {
+                    continue;
+                }
+                let (dx, dz) = (pb[0] - pa[0], pb[2] - pa[2]);
+                let d = dx.hypot(dz);
+                if d >= 2.0 * r {
+                    continue;
+                }
+                let (ux, uz) = if d > 1e-4 { (dx / d, dz / d) } else { (1.0, 0.0) };
+                let half = (2.0 * r - d) / 2.0;
+                for (k, sign) in [(a, -1.0f32), (b, 1.0)] {
+                    let p = if k == 0 { &mut self.player } else { &mut self.others[k - 1] };
+                    p.loco.body.position[0] += sign * half * ux;
+                    p.loco.body.position[2] += sign * half * uz;
+                }
+            }
         }
     }
 
