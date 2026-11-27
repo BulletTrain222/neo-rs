@@ -391,10 +391,10 @@ pub struct DisplaySettings {
     /// point (SPEC-0040 Behavior 20 item 7, attachment point 7, which on some enemies swings
     /// with their limbs). This build's option, Steady by default (user report 150).
     pub steady_turn: bool,
-    /// Waits for you: while the player turns the camera (and the camera's 2.5 s hold after),
-    /// it is not put back behind the hero by the blocked-sight and stuck timers; Original: it is
-    /// (SPEC-0027 Walls and the stuck timers). This build's option, on by default (the user's
-    /// request of 2026-11-26).
+    /// Free: while the player pushes the camera it goes through walls, and while they turn it
+    /// (and 2.5 s after) it is not put back behind the hero when it loses sight of them; it is
+    /// after a whole second stuck. Original: SPEC-0027's walls and timers. This build's option,
+    /// Free by default (the user's requests of 2026-11-26).
     pub camera_waits: bool,
     /// The Sound page's volumes.
     pub sound: SoundLevels,
@@ -526,7 +526,7 @@ impl DisplaySettings {
             self.coop_pads.map(|n| n.to_string()).join(","),
             self.coop_tags,
             if self.steady_turn { "steady" } else { "original" },
-            if self.camera_waits { "waits" } else { "original" },
+            if self.camera_waits { "free" } else { "original" },
             self.coop_colours.map(|n| n.to_string()).join(",")
         ) + &SoundLevels::NAMES.iter().enumerate().map(|(k, n)| format!("{} = {}\n", n.0, self.sound.get(k))).collect::<String>()
     }
@@ -688,7 +688,7 @@ impl DisplaySettings {
             // The Multiplayer page's later rows.
             ("Teleport distance".into(), if self.coop_range == 60 { "60 (default)".into() } else { self.coop_range.to_string() }),
             ("Item screens".into(), if self.coop_keep_playing { "Keep playing".into() } else { "Pause the game".into() }),
-            ("Camera turning".into(), if self.camera_waits { "Waits for you".into() } else { "Original".into() }),
+            ("Camera turning".into(), if self.camera_waits { "Free".into() } else { "Original".into() }),
         ]
     }
 
@@ -1222,7 +1222,7 @@ const HELP: [&str; ROWS + 1] = [
     "The sound of the movie cutscenes.",
     "How far another player can get from player 1 before Stay together brings it back beside player 1. Larger lets the players spread out further; 60 is the default.",
     "Split screen on one computer: what happens while a player has their item screen, quest journal or map open. Pause the game stops everyone; Keep playing lets the other players play on (the player with the screen open stands still).",
-    "Waits for you: while you turn the camera, and for a moment after, it stays where you put it. Original: when it loses sight of your hero or gets stuck it jumps back behind them even while you turn it, as the PS2 game does.",
+    "Free: push the camera and it goes through walls, and it stays where you turn it instead of jumping back behind your hero. Original: walls stop it, and it jumps back when it loses sight of your hero or gets stuck, even while you turn it, as the PS2 game does.",
     "Back to Options.",
 ];
 
@@ -1715,9 +1715,9 @@ mod tests {
         assert_eq!(viewport(1920.0, 1080.0, None), (0.0, 0.0, 1920.0, 1080.0));
         // The two pages share the rows between them.
         assert_eq!(page_rows(1), [17, 18, 19, 20, 44, 63]);
-        // The Camera turning row: Waits for you by default, kept in the settings file.
+        // The Camera turning row: Free by default, kept in the settings file.
         let mut c = DisplaySettings::default();
-        assert!(c.camera_waits && c.rows()[CAMERA_TURN_ROW].1 == "Waits for you");
+        assert!(c.camera_waits && c.rows()[CAMERA_TURN_ROW].1 == "Free");
         c.change(CAMERA_TURN_ROW, 1, &[]);
         assert!(!c.camera_waits && c.rows()[CAMERA_TURN_ROW].1 == "Original");
         assert!(!DisplaySettings::parse(&c.text()).camera_waits, "the choice is saved");

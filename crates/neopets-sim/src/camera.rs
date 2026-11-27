@@ -203,10 +203,11 @@ pub struct FollowCamera {
     /// count of front picks.
     pub last_recentre: (u8, u8),
     pub front_picks: u32,
-    /// This build's option (the host's Camera turning, Waits for you): while the right stick
-    /// has been pushed (either way, up and down too) within the last 150 ticks, the stuck timer
-    /// and the line-of-sight timer do not run the recentre pass, and the line-of-sight count
-    /// starts again after. Off (the default here) is SPEC-0027's rule.
+    /// This build's option (the host's Camera turning, Free): while the right stick is pushed
+    /// (either way, up and down too) the eye goes through walls (no eye pass); while it has been
+    /// pushed within the last 150 ticks, the line-of-sight timer does not run the recentre pass
+    /// (its count starts again after) and the stuck timer only after a 1 s jam. Off (the default
+    /// here) is SPEC-0027's rule.
     pub steer_waits: bool,
     steered: u32,
     /// Consecutive ticks the eye pass has held the eye (the stuck counter running or just run
@@ -394,6 +395,9 @@ impl FollowCamera {
             self.hold = 150;
         }
         self.steered = if base != 0.0 || s != 0.0 { 150 } else { self.steered.saturating_sub(1) };
+        // This build's Camera turning option (Free): while the player pushes the camera, it goes
+        // through walls (the eye pass is skipped; the ground clearance still runs).
+        let forcing = self.steer_waits && (base != 0.0 || s != 0.0);
         let mut lean = 0.0;
         if self.hold >= 1 {
             self.hold -= 1;
@@ -476,11 +480,17 @@ impl FollowCamera {
         // Step 11: ground clearance, the eye pass with its stuck timer, R3 recentre.
         // The clearance probes the current world, then the other resident world when the first
         // finds nothing (SPEC-0027 Ground clearance; SPEC-0018 Camera position queries).
-        self.clear_ground(&clearance);
-        let prims = gather(self.eye);
-        let (forward, first) = self.rows();
-        let ctx = EyeCtx { focus: self.focus, forward, first, moving: hero.moving, hold: self.hold > 0, heading: self.heading, clear: &clear };
-        eye_pass(&mut self.eye_state, &mut self.eye, &mut self.velocity, &prims, &ctx);
+        self.clear_ground(&clearance, forcing.then_some(hero.position[1]));
+        if forcing {
+            // (The Free option, the camera pushed: no wall contacts and no stuck count.)
+            self.eye_state.reset_flags();
+            self.eye_state.contacts.clear();
+        } else {
+            let prims = gather(self.eye);
+            let (forward, first) = self.rows();
+            let ctx = EyeCtx { focus: self.focus, forward, first, moving: hero.moving, hold: self.hold > 0, heading: self.heading, clear: &clear };
+            eye_pass(&mut self.eye_state, &mut self.eye, &mut self.velocity, &prims, &ctx);
+        }
         // (This build's Camera turning option: no line-of-sight recentre while the player turns the
         // camera, and the stuck timer's only once the eye has been jammed for a whole second; with
         // none at all a camera turned in between posts stayed stuck there: user report 172.)
@@ -549,9 +559,21 @@ impl FollowCamera {
 
     /// Ground clearance: the eye stays 2.0 above the ground under it, sliding toward the focus
     /// when the focus is higher, or rising straight up otherwise.
-    fn clear_ground(&mut self, ground: &impl Fn(f32, f32, f32) -> f32) {
+    /// `floor` (the Free option, the camera pushed through walls): the hero's feet height. The
+    /// probe's ceiling is then 2.5 above the eye or the focus, whichever is higher, and with no
+    /// ground found under it (outside a room, where nothing is) the floor stands in, so the eye
+    /// neither drops below the floor the hero stands on nor is thrown up onto a roof.
+    fn clear_ground(&mut self, ground: &impl Fn(f32, f32, f32) -> f32, floor: Option<f32>) {
         let e = self.eye;
-        let h = ground(e[0], e[2], e[1] + 2.5);
+        let mut h = match floor {
+            Some(_) => ground(e[0], e[2], e[1].max(self.focus[1]) + 2.5),
+            None => ground(e[0], e[2], e[1] + 2.5),
+        };
+        if let Some(fl) = floor {
+            if h < -1.0e8 || h > e[1].max(self.focus[1]) + 2.5 {
+                h = fl;
+            }
+        }
         if h < -1.0e8 || e[1] >= h + CLEARANCE {
             return;
         }
@@ -875,6 +897,41 @@ mod tests {
         assert!(c.eye[2] > 0.0, "still in front after 60 blocked ticks");
         c.update(&hero, CameraPad::default(), none, none, |_| {}, |_| Vec::new(), |a, _| a[2] < 0.0, |_, _| true);
         assert!(c.eye[2] < 0.0, "behind the hero after the 61st: {:?}", c.eye);
+    }
+
+    #[test]
+    fn a_pushed_camera_goes_through_walls_with_the_option() {
+        // The user's request of 2026-11-26: forced by the stick, the eye is not held by what the
+        // eye pass would hold it on; let go, the pass runs again.
+        let hero = still(2.0);
+        let pad = CameraPad { right_x: 255, ..CameraPad::default() };
+        let gathered = std::cell::Cell::new(0);
+        let gather = |e: Vec3| {
+            gathered.set(gathered.get() + 1);
+            vec![EyePrim::Sphere { centre: [e[0], e[1], e[2] + 1.0], radius: 1.0 }]
+        };
+        let run = |waits: bool, pad: CameraPad| {
+            let mut c = camera_at([0.0, 2.0, -9.0], &hero);
+            c.steer_waits = waits;
+            for _ in 0..30 {
+                c.update(&hero, pad, none, none, |_| {}, &gather, |_, _| true, |_, _| true);
+            }
+            c.eye
+        };
+        let free = |pad: CameraPad| {
+            let mut c = camera_at([0.0, 2.0, -9.0], &hero);
+            for _ in 0..30 {
+                c.update(&hero, pad, none, none, |_| {}, |_| Vec::new(), |_, _| true, |_, _| true);
+            }
+            c.eye
+        };
+        gathered.set(0);
+        assert_eq!(run(true, pad), free(pad), "through the sphere");
+        assert_eq!(gathered.get(), 0);
+        assert_ne!(run(false, pad), free(pad), "held by it without the option");
+        gathered.set(0);
+        run(true, CameraPad::default());
+        assert_eq!(gathered.get(), 30, "the pass runs when the stick is let go");
     }
 
     #[test]

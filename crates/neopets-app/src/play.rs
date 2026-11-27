@@ -1584,8 +1584,8 @@ pub struct Play {
     pub net_seat: usize,
     /// The Gameplay page's Attack turn (Steady: toward the enemy's body, not its target point).
     pub steady_turn: bool,
-    /// The Gameplay page's Camera turning (this build's option): Waits for you keeps the
-    /// blocked-sight and stuck timers from putting the camera back while the player turns it.
+    /// The Gameplay page's Camera turning (this build's option): Free lets a pushed camera go
+    /// through walls and keeps the timers from putting it back while the player turns it.
     pub camera_waits: bool,
     /// The Sound page's volumes (display.rs `SoundLevels`; this build's feature). They take the
     /// place of the options block's gains for every sound.
