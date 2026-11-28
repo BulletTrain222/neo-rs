@@ -1,6 +1,6 @@
 """Make a release zip for players (docs/RELEASE.md).
 
-    python scripts/package.py [--no-build]
+    python scripts/package.py [--no-build] [--out DIR]
 
 Builds the game (release, --locked), then writes
 private/release/neo-rs-<version>-windows-x64.zip holding:
@@ -134,7 +134,8 @@ def main():
     if dirty:
         commit += '+changes'
     name = f'neo-rs-{ver}-windows-x64'
-    out = ROOT / 'private' / 'release'
+    # --out DIR: write the zip there instead of private/release (relative to the project).
+    out = ROOT / (sys.argv[sys.argv.index('--out') + 1] if '--out' in sys.argv[:-1] else 'private/release')
     out.mkdir(parents=True, exist_ok=True)
     zip_path = out / f'{name}.zip'
     text, count = licences()
