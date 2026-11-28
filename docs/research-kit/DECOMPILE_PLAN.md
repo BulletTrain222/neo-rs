@@ -50,6 +50,8 @@ side's own questions. The answers must follow docs/CLEAN_ROOM.md, read together 
 ## The work, in priority order
 
 If time runs short, stop after any part: each part's results are useful on their own.
+Suggested order: A, then G (it finds differences nobody has asked about), then B, C, I, E, H,
+D and F.
 
 ### Part A. The requests still waiting (26)
 
@@ -127,6 +129,62 @@ Run the v0.1.0 build and the original side by side for the areas `scripts/scenar
 and for the bosses, and write `VER-NNNN` reports: what was compared, pass or fail, and the
 failing inputs. No explanations from the code; those go into specs.
 
+### Part G. Side-by-side traces
+
+The most direct way to find where the clean build differs from the original: the same button
+presses on both, tick by tick, compared. The original's side is black-box recording (allowed
+as test vectors); its numbers are what the original did, not how its code does it.
+
+**Sequences.** Short ones (at most about 600 ticks, 10 seconds each), starting on the first
+tick the hero accepts input after New Game, in the opening area (pack 909), with only the
+sequence's presses from then on. Record at least:
+1. Standing still 2 s, then walking forward (left stick fully up) 3 s, then stopping.
+2. Running (R1 held) forward 3 s, then a 180-degree turn on the stick.
+3. One jump from standing; one jump while running; a jump held against a wall.
+4. The attack button tapped once; three times in a row; held.
+5. Guard (L1) held while walking.
+6. The camera: right stick fully left 2 s, then fully up 1 s; R3 (centre the camera).
+7. Walking off a ledge and landing (any ledge near the start).
+8. One sequence of your own that shows a difference you noticed.
+
+**Files**, in `outbox/trace/`, two per sequence, comma-separated with a header row:
+- `<name>.pad.csv`: `tick, lx, ly, rx, ry, cross, circle, square, triangle, l1, r1, l2, r2,
+  l3, r3, start, select, up, down, left, right` (sticks as the pad's 0 to 255 bytes, 128 the
+  centre and 0 up or left; buttons 0 or 1).
+- `<name>.expect.csv`: `tick, pack, x, y, z, state, hp, mp, eye_x, eye_y, eye_z` from the
+  original on the same ticks: the hero's position in world units with y up (the coordinates
+  the specs use), the hero state number as the specs number them (SPEC-0033), health and
+  magic, and the camera's eye point.
+- A line in ANSWERS.md per sequence: its start state (pack, position, facing, flags, items),
+  and anything that does not fit the columns.
+
+**Optional:** run the same pad file in the v0.1.0 build too and report the first tick where
+they part, with both rows, as a `VER-NNNN`. The clean side will also build a replayer for
+these files, so each sequence becomes a permanent test.
+
+### Part H. Whole-area write-ups
+
+After Part E shows which areas the specs describe least, take the ones players meet most
+(in this order: the bosses, the common enemies, the level scripts in story order, the hero's
+moves, menus and the HUD) and write each area **completely**: every state and what leaves it,
+every timer and constant, every edge case, the order things happen in within a tick. One spec
+per area (or a corrected existing one), headed "Complete for <area>" with what, if anything,
+is still left out.
+
+### Part I. Exact numbers to test against
+
+For the formulas and motions the specs describe, add small worked examples, at most about 20
+rows each, in a "Test vectors" section of the spec they belong to: inputs, then the original's
+exact result (as many decimals as the original keeps). The clean side turns each into a unit
+test, so the build has to match to the number, not just look close. Most useful first:
+- the hero's jump, fall and landing heights per tick, walking and running speeds and turning;
+- damage and health: each attack's damage to an enemy, enemy damage to the hero, armour and
+  charms, knockback distance;
+- the camera's follow spring, recentre and collision pull-in;
+- enemy and boss timers (attack wind-ups, stun lengths, phase changes);
+- drops, prices and the wheel's odds (as rules and results, not tables: big tables stay on
+  the disc and the spec says where).
+
 ## What comes back: one outbox
 
 ```
@@ -135,10 +193,12 @@ outbox/
                         its result, and the spec section that holds the answer; then
                         "Found while working"
   SPEC-0068-<topic>.md  new specs, from specs/TEMPLATE.md
-  SPEC-00NN-<topic>.md  corrected specs (whole files, with a Revision note)
+  SPEC-00NN-<topic>.md  corrected specs (whole files, with a Revision note), with Part H's
+                        "Complete for" write-ups and Part I's Test vectors sections
   PROGRESS.md           Part E
   SPEC-CHECKLIST.md     Part D's ticked copy (optional)
-  VER-0001-<topic>.md   Part F (optional)
+  VER-0001-<topic>.md   Parts F and G (optional)
+  trace/                Part G: <name>.pad.csv and <name>.expect.csv per sequence
   PREFLIGHT.txt         the pre-flight scan's clean result
 ```
 
