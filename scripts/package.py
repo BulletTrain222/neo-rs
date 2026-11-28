@@ -1,0 +1,160 @@
+"""Make a release zip for players (docs/RELEASE.md).
+
+    python scripts/package.py [--no-build]
+
+Builds the game (release, --locked), then writes
+private/release/neo-rs-<version>-windows-x64.zip holding:
+  neopets-app.exe, Setup.cmd, README.txt, LICENSE, THIRD-PARTY-LICENSES.txt,
+  assets/ (this build's own models), private/README.txt.
+No game data goes in: the game reads everything from the player's own ISO.
+"""
+import hashlib
+import json
+import os
+import subprocess
+import sys
+import zipfile
+from datetime import date
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+TARGET = 'x86_64-pc-windows-msvc'
+
+
+def run(cmd, **kw):
+    return subprocess.run(cmd, cwd=ROOT, check=True, capture_output=True, text=True, **kw).stdout
+
+
+def version():
+    for line in (ROOT / 'Cargo.toml').read_text(encoding='utf-8').splitlines():
+        if line.strip().startswith('version') and '"' in line:
+            return line.split('"')[1]
+    return '0.0.0'
+
+
+def cargo(*args):
+    """scripts/cargo.cmd (the Visual Studio tools on the PATH) with these arguments."""
+    return run(['cmd', '/c', str(ROOT / 'scripts' / 'cargo.cmd'), *args])
+
+
+def licences():
+    """Every library built into the game (normal dependencies on Windows) with its licence
+    expression and licence texts; identical texts are written once, with the libraries under it."""
+    meta = json.loads(cargo('metadata', '--format-version', '1', '--locked', '--filter-platform', TARGET))
+    by_id = {p['id']: p for p in meta['packages']}
+    nodes = {n['id']: n for n in meta['resolve']['nodes']}
+    app = next(p['id'] for p in meta['packages'] if p['name'] == 'neopets-app')
+    seen, todo = set(), [app]
+    while todo:
+        i = todo.pop()
+        if i in seen:
+            continue
+        seen.add(i)
+        for d in nodes[i]['deps']:
+            if any(k['kind'] is None for k in d['dep_kinds']):
+                todo.append(d['pkg'])
+    texts = {}
+    plain = []
+    for i in sorted(seen, key=lambda i: (by_id[i]['name'], by_id[i]['version'])):
+        p = by_id[i]
+        if p['name'] in ('neopets-app', 'neopets-data', 'neopets-sim'):
+            continue
+        name = f"{p['name']} {p['version']} ({p.get('license') or 'see its source'})"
+        folder = Path(p['manifest_path']).parent
+        files = sorted(f for f in folder.iterdir() if f.is_file() and f.name.upper().startswith(('LICENSE', 'LICENCE', 'COPYING', 'NOTICE')))
+        if not files:
+            # Its authors as its copyright holders; the standard texts of its licences appear
+            # below under other libraries.
+            authors = ', '.join(a.split('<')[0].strip() for a in p.get('authors') or []) or 'its authors'
+            plain.append(f'{name}, copyright {authors}')
+        for f in files:
+            t = f.read_text(encoding='utf-8', errors='replace').strip()
+            texts.setdefault(hashlib.sha256(t.encode()).hexdigest(), (t, []))[1].append(name)
+    out = ['Libraries built into neo-rs and their licences.', '']
+    out.append('Libraries whose licence text is not in their published source (their licence expression is given):')
+    out += ['  ' + n for n in plain] or ['  (none)']
+    for t, names in sorted(texts.values(), key=lambda v: v[1][0]):
+        out += ['', '=' * 78, 'Used by:'] + ['  ' + n for n in sorted(set(names))] + ['-' * 78, t]
+    return '\n'.join(out) + '\n', len(seen) - 3
+
+
+def readme(ver, commit):
+    return f"""neo-rs {ver} (build {commit}, {date.today().isoformat()})
+Neopets: The Darkest Faerie, played from an ISO image of your own game disc.
+
+You need
+- Windows 10 or 11, 64-bit, and a graphics card with Vulkan or DirectX 12.
+- An ISO image of your own Neopets: The Darkest Faerie disc: USA, version 1.00 (SCUS-97367).
+  No game files come with neo-rs, and no PS2 BIOS or emulator is needed.
+
+First start
+1. Unzip this folder somewhere you can write to (for example Documents\\neo-rs).
+2. Double-click neopets-app.exe. If Windows says "Windows protected your PC", choose
+   More info, then Run anyway (neo-rs is not signed with a paid certificate).
+3. The Setup window opens: choose your ISO with Browse... (or drop it onto the window). It is
+   checked at once. Leave the shortcuts on if you want a Desktop and a Start Menu shortcut,
+   then choose Play.
+
+After that, start the game from a shortcut or neopets-app.exe. To choose another ISO or make
+the shortcuts again, double-click Setup.cmd.
+
+Your saves, settings and the ISO's place are kept in the private folder here: copy it to keep
+them when you move to a newer version.
+
+Playing
+- Keyboard and mouse: move with W A S D, the camera with the mouse, jump with Space, attack
+  with F or a left click, use and talk with E or a right click. Tab opens the item screen,
+  Esc pauses. Every input can be changed under Options, Keyboard & Gamepad; Xbox and
+  PlayStation controllers work.
+- Options also has Display, Gameplay, Sound and Multiplayer pages (split screen for 2 to 4
+  players on one computer, and online play).
+- End saves a bug report (a picture and the game's state) in private\\reports.
+- If the game closes by itself, private\\crash.log says why.
+
+neo-rs is experimental: much of the story plays, some parts are missing or unverified.
+More, and the source: https://github.com/BulletTrain222/neo-rs
+
+neo-rs is an independent project, released under the 0BSD licence (LICENSE). Neopets is a
+trademark of Neopets, Inc. Neopets: The Darkest Faerie was developed by Idol Minds and
+published by Sony Computer Entertainment America. neo-rs is not affiliated with or endorsed by
+any of them.
+"""
+
+
+def main():
+    if '--no-build' not in sys.argv:
+        print('building (release)...')
+        # The windowed build (no console beside the game; main.rs), in a folder of its own so the
+        # everyday build with its console is kept.
+        cargo('build', '--release', '--locked', '-p', 'neopets-app', '--features', 'gui', '--target-dir', 'target/gui')
+    exe = ROOT / 'target' / 'gui' / 'release' / 'neopets-app.exe'
+    ver = version()
+    commit = run(['git', 'rev-parse', '--short', 'HEAD']).strip()
+    dirty = run(['git', 'status', '--porcelain', '--untracked-files=no', '--', 'crates', 'Cargo.toml', 'Cargo.lock']).strip()
+    if dirty:
+        commit += '+changes'
+    name = f'neo-rs-{ver}-windows-x64'
+    out = ROOT / 'private' / 'release'
+    out.mkdir(parents=True, exist_ok=True)
+    zip_path = out / f'{name}.zip'
+    text, count = licences()
+    files = {
+        'neopets-app.exe': exe.read_bytes(),
+        'Setup.cmd': b'@start "" "%~dp0neopets-app.exe" --setup\r\n',
+        'README.txt': readme(ver, commit).replace('\n', '\r\n').encode('utf-8'),
+        'LICENSE': (ROOT / 'LICENSE').read_bytes(),
+        'THIRD-PARTY-LICENSES.txt': text.replace('\n', '\r\n').encode('utf-8'),
+        'private/README.txt': b'Your saves, settings, the ISO\'s place, bug reports and crash logs are kept here.\r\n',
+    }
+    for f in sorted((ROOT / 'assets').rglob('*')):
+        if f.is_file():
+            files['assets/' + f.relative_to(ROOT / 'assets').as_posix()] = f.read_bytes()
+    with zipfile.ZipFile(zip_path, 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+        for rel, data in files.items():
+            z.writestr(f'{name}/{rel}', data)
+    size = zip_path.stat().st_size / 1e6
+    print(f'{zip_path} ({size:.1f} MB): {len(files)} files, build {commit}, {count} libraries in the licence list')
+
+
+if __name__ == '__main__':
+    main()

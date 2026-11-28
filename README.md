@@ -88,7 +88,23 @@ See [docs/STATUS.md](docs/STATUS.md) for the detailed list.
 
 ## Getting started
 
-### 1. Install the prerequisites
+### The easy way: a release
+
+1. Download `neo-rs-<version>-windows-x64.zip` from the
+   [Releases page](https://github.com/BulletTrain222/neo-rs/releases) and unzip it into a folder
+   you can write to. No Rust or build tools are needed.
+2. Double-click `neopets-app.exe`. If Windows says "Windows protected your PC", choose
+   **More info**, then **Run anyway**.
+3. The **Setup** window opens: choose your ISO with **Browse...** (or drop it onto the window).
+   It is checked at once. Leave **Desktop shortcut** and **Start Menu shortcut** on if you want
+   them, and choose **Play**.
+
+After that, the shortcuts (or the exe) start the game at its title screen. `Setup.cmd` in the
+folder opens Setup again. Saves and settings are kept in the folder's `private` folder.
+
+### Building it yourself
+
+#### 1. Install the prerequisites
 
 - **Neopets: The Darkest Faerie**, USA version (SCUS-97367), as an ISO image made from your own
   disc. Nothing in this project downloads it.
@@ -97,25 +113,25 @@ See [docs/STATUS.md](docs/STATUS.md) for the detailed list.
   Windows SDK. `scripts\cargo.cmd` finds them by itself.
 - **Git**, and **Python 3** if you want to run the test scripts in `scripts/`.
 
-### 2. Get the code
+#### 2. Get the code
 
 ```powershell
 git clone https://github.com/BulletTrain222/neo-rs.git
 cd neo-rs
 ```
 
-### 3. Tell neo-rs where your ISO is
+#### 3. Tell neo-rs where your ISO is
 
-Run **`Set-ISO.cmd`** and choose your ISO. The path is saved in `private/iso-path.txt`, which
+Run **`Set-ISO.cmd`** and choose your ISO (or let the game's Setup window do it, below). The path is saved in `private/iso-path.txt`, which
 git ignores, so your local path is never committed. The ISO itself is never copied.
 
 The ISO path is looked up in this order:
 
 1. **Command line:** `--iso "<path to ISO>"`
 2. **Environment variable:** `NEOPETS_ISO="<path to ISO>"`
-3. **Saved path:** `private/iso-path.txt`, written by `Set-ISO.cmd`
+3. **Saved path:** `private/iso-path.txt`, written by `Set-ISO.cmd` or the Setup window
 
-### 4. Check that your disc is found
+#### 4. Check that your disc is found
 
 ```powershell
 .\Inspect-ISO.cmd
@@ -125,7 +141,7 @@ This opens the disc, indexes its files and prints what it found, without opening
 game itself checks the disc's boot program against the supported version's fingerprint when it
 loads.
 
-### 5. Build and run it
+#### 5. Build and run it
 
 ```powershell
 scripts\cargo.cmd build --release --locked -p neopets-app
@@ -135,8 +151,11 @@ target\release\neopets-app.exe --play --title
 The first build downloads the crates and compiles Bevy, which takes a while; later builds are
 fast. Use the release build, because debug builds are much slower.
 
-Run it **from the project folder**. Saves and settings are read from `private/` in the current
-folder. Started with no arguments, the program opens the resource viewer, not the game.
+Saves and settings are read from `private/` in the project folder (a game started from another
+folder moves there by itself). Started with no arguments, the program opens the game at its
+title screen; with no usable ISO it opens the Setup window first (`--setup` opens it any time,
+`--viewer` opens the resource viewer). `python scripts\package.py` makes a release zip
+([docs/RELEASE.md](docs/RELEASE.md)).
 
 ---
 
@@ -202,7 +221,10 @@ See [docs/MULTIPLAYER.md](docs/MULTIPLAYER.md) for the rules and every option.
 
 | Option | Meaning |
 |---|---|
-| `--play` | Start in the game instead of the resource viewer |
+| (none) | Start the game at its title screen (the Setup window first when there is no usable ISO) |
+| `--setup` | Open the Setup window: choose the ISO, make the Desktop and Start Menu shortcuts |
+| `--viewer` | Open the resource viewer |
+| `--play` | Start in the game (with other options) instead of the resource viewer |
 | `--title` | Start at the title screen (with `--play`) |
 | `--iso <path>` | Disc image to read (overrides `NEOPETS_ISO` and `private/iso-path.txt`) |
 | `--pack <n>` / `--start x,z` | Start in a given world pack, at a given spot |

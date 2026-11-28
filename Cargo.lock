@@ -3549,6 +3549,8 @@ dependencies = [
  "bevy",
  "neopets-data",
  "neopets-sim",
+ "raw-window-handle",
+ "windows",
 ]
 
 [[package]]

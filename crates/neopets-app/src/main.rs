@@ -1,3 +1,8 @@
+// A release (docs/RELEASE.md, scripts/package.py builds with the `gui` feature) is a windowed
+// program: no console window opens beside the game. Builds without it keep the console for
+// the scripts and traces.
+#![cfg_attr(all(windows, feature = "gui"), windows_subsystem = "windows")]
+
 mod archive_view;
 mod bindings;
 mod coop;
@@ -46,6 +51,8 @@ mod storm_arena;
 mod mesmerize_view;
 mod movie_view;
 mod placeholder;
+mod setup;
+mod win_shell;
 mod play;
 
 use bevy::asset::RenderAssetUsages;
@@ -702,6 +709,13 @@ fn main() {
         }
         default_hook(info);
     }));
+    // Releases (docs/RELEASE.md): the game works in its own folder whatever folder it was
+    // started from, and started with no arguments (a double-click, a shortcut) it opens the game
+    // at its title screen.
+    setup::find_game_folder();
+    let bare = std::env::args().len() <= 1;
+    // `--setup`: the Setup screen (choose the ISO, make the shortcuts) even with a usable ISO.
+    let mut setup_wanted = false;
     let mut args = std::env::args().skip(1);
     let mut explicit = None;
     let mut smoke_test = false;
@@ -836,6 +850,10 @@ fn main() {
         } else if arg == "--goal" {
             play_mode = true;
             goal_start = args.next().and_then(|v| v.parse::<u32>().ok()).or(Some(1));
+        } else if arg == "--setup" {
+            setup_wanted = true;
+        } else if arg == "--viewer" {
+            // The resource viewer (what a start with no arguments opened before releases).
         } else if arg == "--original-pacing" {
             catch_up = 1;
         } else if arg == "--hide-hud" {
@@ -856,6 +874,10 @@ fn main() {
             eprintln!("Unknown argument: {arg}");
             std::process::exit(2);
         }
+    }
+    if bare {
+        play_mode = true;
+        title = true;
     }
     let root = std::env::current_dir().expect("Current directory");
     let result = iso_path(&root, explicit).and_then(|path| {
@@ -972,6 +994,14 @@ fn main() {
         play_trace(&mut archive, play_pack, ticks, autowalk.is_some_and(|a| a.jump), trace_to, &flags, seed, &give, start, (guard, save_test));
         return;
     }
+    // The Setup screen (docs/RELEASE.md) when play has no usable ISO, or when asked for.
+    if setup_wanted || (play_mode && archive.is_none() && !smoke_test) {
+        if !setup_wanted {
+            eprintln!("{status}");
+        }
+        setup::run(render_settings());
+        return;
+    }
     let driver = SimDriver {
         sim: Simulation::default(),
         clock: FixedStep::new(GAME_TICK_HZ, catch_up).expect("Positive tick rate"),
@@ -1008,7 +1038,7 @@ fn main() {
         .insert_resource(ClearColor(Color::srgb(0.025, 0.035, 0.06)))
         .add_plugins(DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
-                title: "Neopets • Rust rewrite workspace".into(),
+                title: "neo-rs • Neopets: The Darkest Faerie".into(),
                 // NEOPETS_WINDOW=WxH: the starting window size (diagnostic; 1000 x 600 by default).
                 resolution: std::env::var("NEOPETS_WINDOW")
                     .ok()
@@ -1054,6 +1084,8 @@ fn main() {
         .add_plugins(shadow_view::ShadowPlugin)
         .init_resource::<display::SceneTarget>()
         .add_systems(Startup, no_gpu_clustering)
+        // The window takes the exe's icon (build.rs; docs/RELEASE.md).
+        .add_systems(Update, win_shell::window_icon)
         .add_systems(Startup, (setup_viewer, setup_hud, setup_play, dev_menu::spawn_panel, display::setup))
         // The developer and settings windows are made while open (ui_lazy.rs).
         .add_systems(First, ui_lazy::sync_windows)
