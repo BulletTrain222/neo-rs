@@ -42,14 +42,53 @@ signing certificate runs; **More info** then **Run anyway** starts it.
 
 ## Making a release
 
-```powershell
-python scripts\package.py
-```
+Releases will be made again (the user's word, 2026-11-28). The steps, as v0.1.0 was made:
 
-The first run builds the windowed exe from scratch in `target/gui` (about 15 minutes); later
-runs only rebuild what changed. Then unzip the zip into a new empty folder, run the exe, go through Setup and play a little.
-Publishing it is the user's call: a GitHub release on BulletTrain222/neo-rs with the zip
-attached, its notes saying what changed and that players need their own USA 1.00 ISO.
+1. **Version.** Raise `version` in the workspace `Cargo.toml` (`[workspace.package]`): it names
+   the zip (`neo-rs-<version>-windows-x64.zip`) and goes into the exe's version details
+   (build.rs). Use the next number: 0.1.1 for fixes, 0.2.0 for new features.
+2. **Check and commit.** Check.cmd passes; record the release in docs/STATUS.md; commit, so the
+   zip's README names a clean build (`build <hash>`, not `<hash>+changes`).
+3. **Build the zip** into a folder of its own:
+   ```powershell
+   python scripts\package.py --out private/release/vX.Y.Z
+   ```
+   (A zip open in File Explorer is locked, which is why each version gets its own folder.) The
+   first run on a computer builds the windowed exe from scratch in `target/gui` (about 15
+   minutes); later runs only rebuild what changed.
+4. **Try it as a player** (the user may want to try it first; ask): unzip into a new empty
+   folder under `private/release/`, start the exe from another folder (Setup must open with no
+   ISO, its saves line naming the release folder), then Play with the switches below so no
+   shortcut lands on the real Desktop, then start the game from the test shortcut. The exe's
+   header must say windowed (PE subsystem 2). Delete the test folders afterwards.
+5. **Push and tag** from the clone `..\neopets-rust-github`:
+   ```bash
+   git -C neopets-rust-github pull --ff-only ../neopets-rust master
+   git -C neopets-rust-github -c user.name=BulletTrain222 -c user.email=241137747+BulletTrain222@users.noreply.github.com tag -a vX.Y.Z -m "neo-rs X.Y.Z"
+   git -C neopets-rust-github push origin master
+   git -C neopets-rust-github push origin vX.Y.Z
+   ```
+6. **Notes.** Write `private/release/vX.Y.Z/notes.md`: what changed since the last release
+   first (from docs/STATUS.md), then the v0.1.0 notes' sections (what you need, how to play,
+   what is in the build, known gaps, the trademark notice). v0.1.0's are on its release page (the API's `body`) and in
+   `private/release/v0.1.0/notes.md` on the computer that made it.
+7. **Publish** (the user does this; it needs their GitHub sign-in, and the gh tool is not
+   installed here). Give them github.com's new-release page with everything filled in through
+   its query parameters, built like this:
+   ```python
+   import urllib.parse
+   body = open('private/release/vX.Y.Z/notes.md', encoding='utf-8').read()
+   q = urllib.parse.urlencode({'tag': 'vX.Y.Z', 'title': 'neo-rs X.Y.Z', 'body': body, 'prerelease': '1'})
+   print('https://github.com/BulletTrain222/neo-rs/releases/new?' + q)
+   ```
+   They open it in their own browser (where they are signed in), drag the zip onto "Attach
+   binaries by dropping them here", wait for the upload, and press Publish release. Show them
+   the zip in File Explorer first. Leave `prerelease` at 1 while the project is experimental.
+8. **Check it** without signing in: the public API lists it
+   (`https://api.github.com/repos/BulletTrain222/neo-rs/releases`), the download link
+   (`.../releases/download/vX.Y.Z/neo-rs-X.Y.Z-windows-x64.zip`) answers 200 with the zip's
+   size (it took about 40 seconds after publishing), and the SHA-256 shown under the release's
+   Assets matches the local zip's. Then mark the release in the Plan table above.
 
 ## Testing switches
 
