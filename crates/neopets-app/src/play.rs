@@ -1870,6 +1870,9 @@ pub struct Play {
     class20_hits: Vec<u64>,
     /// Slots loaded with activate false whose item placements are not spawned (LoadRegionQuiet).
     quiet_slots: std::collections::HashSet<(u32, u8)>,
+    /// Slots a scene has borrowed (`Action::BorrowSlot`), with the region each held before: other
+    /// loads leave them alone until `ReturnSlot` (the user's report 189).
+    borrowed: std::collections::HashMap<(u32, u8), Option<u32>>,
     /// The Black Knight's tuning block (SPEC-0012, 0x2DA3E8).
     knight_words: Option<neopets_sim::knight::Words>,
     /// The Gelert Assassin's tuning words and data constants (SPEC-0013).
@@ -2909,6 +2912,7 @@ impl Play {
             class20_waits,
             class20_hits: Vec::new(),
             quiet_slots: std::collections::HashSet::new(),
+            borrowed: std::collections::HashMap::new(),
             knight_words,
             gelert_words,
             reed_point: None,
@@ -3810,7 +3814,8 @@ impl Play {
     /// (an index above 2 or naming an empty candidate is 0), 150 ticks, the path walks; then on
     /// every pass the wait while a dialogue is open, the walk check, one tick and the next pass.
     /// This build also waits for the region's load before the 150 ticks (its loads are not
-    /// immediate). The borrowed-slot case (cycle word 0, the 1023 chase) is not built.
+    /// immediate). A slot borrowed by the 1023 chase scene keeps the scene's region: the pass's
+    /// loads are passed over until the scene returns it (`Action::BorrowSlot`).
     fn cycle_pass(&mut self, index: u16, slot: u8, candidates: [i32; 3], next: usize) -> Vec<Action> {
         let pack = 1023;
         if self.world.pack != pack || self.world.records.get(&index).is_none_or(|r| r.state == 0) {
@@ -4994,6 +4999,18 @@ impl Play {
                     self.quiet_slots.insert((pack, slot));
                     return self.execute(Action::LoadRegion { slot, region: Some(region) }, pack);
                 }
+                Action::BorrowSlot { slot, region } => {
+                    let saved = self.slot_regions.get(&(pack, slot)).copied();
+                    self.borrowed.remove(&(pack, slot));
+                    let r = self.execute(Action::LoadRegion { slot, region: Some(region) }, pack);
+                    self.borrowed.insert((pack, slot), saved);
+                    return r;
+                }
+                Action::ReturnSlot { slot } => {
+                    if let Some(saved) = self.borrowed.remove(&(pack, slot)) {
+                        return self.execute(Action::LoadRegion { slot, region: saved }, pack);
+                    }
+                }
                 Action::LoadRegion { slot, region } => {
                     if std::env::var_os("NEOPETS_TRACE_BIND").is_some() {
                         println!("      LoadRegion slot {slot} region {region:?} from script {pack} in world {} on tick {}", self.world.pack, self.ticks);
@@ -5003,6 +5020,13 @@ impl Play {
                     // unload of its slots 0 and 1 landing after the arena load cleared 1176's
                     // slots, and the Rogue and six spectators never bound.
                     if pack != self.world.pack && self.other.as_ref().is_none_or(|o| o.pack != pack) {
+                        return None;
+                    }
+                    // A borrowed slot keeps the scene's region (BorrowSlot).
+                    if self.borrowed.contains_key(&(pack, slot)) {
+                        if std::env::var_os("NEOPETS_TRACE_BIND").is_some() {
+                            println!("      LoadRegion slot {slot} region {region:?} passed over: the slot is borrowed by a scene");
+                        }
                         return None;
                     }
                     self.slot_arrived.remove(&(pack, slot));
@@ -11289,6 +11313,7 @@ impl Play {
         self.kill_live.retain(|(p, _)| *p != pack);
         self.kills_loaded.remove(&pack);
         self.slot_regions.retain(|(p, _), _| *p != pack);
+        self.borrowed.retain(|(p, _), _| *p != pack);
         self.slot_arrived.retain(|(p, _)| *p != pack);
         self.threads.retain(|t| t.pack != pack);
         self.pending_off.retain(|(p, _)| *p != pack);
@@ -12991,6 +13016,7 @@ impl Play {
             }
         }
         self.slot_regions.retain(|(pack, _), _| resident.contains(pack));
+        self.borrowed.retain(|(pack, _), _| resident.contains(pack));
         self.blocks.retain(|pack, _| resident.contains(pack));
         self.max_active.retain(|pack, _| resident.contains(pack));
         // A released world's script threads end with its module (SPEC-0030 Lifetime: the

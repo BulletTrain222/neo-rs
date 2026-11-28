@@ -61,6 +61,14 @@ pub enum Action {
     /// A slot load with activate false: the region's item placements are not spawned at load
     /// (ItemActivate can still place them; SPEC-0041 800 stage D).
     LoadRegionQuiet { slot: u8, region: u32 },
+    /// The 1023 chase start's slot-swap thread with argument 0 (SPEC-0045 question 27, R-0028):
+    /// the region the slot holds is saved and `region` loaded in its place. While borrowed, the
+    /// district zones' loads leave the slot alone (this build's hold; the user's report 189: a
+    /// zone took the slot back mid-scene and Heermedjet vanished before the camera reached him).
+    BorrowSlot { slot: u8, region: u32 },
+    /// The slot-swap thread with argument 1 at the scene's end: the saved region is loaded back
+    /// (the slot emptied when it held none) and the slot is the zones' again.
+    ReturnSlot { slot: u8 },
     /// A slot request: changes the slot only when it holds something else; None empties it.
     RequestRegion { slot: u8, region: Option<u32> },
     /// The sound host calls (SPEC-0031 Script sound calls): PlaySound (a one-shot), LoopSound (a
@@ -3818,7 +3826,9 @@ fn chase_start(state: &mut GameState) -> Vec<Action> {
     // The thief (entity 0, region 1024 record 0 per SPEC-0058 step 6) and Heermedjet (entity 1,
     // region 1025) for the scene; which set the slot-swap thread loads is R-0028.
     let quick = |ticks: u32| [FadeColour { out: true, colour: [255, 255, 255], seconds: ticks as f32 / 60.0, wait: true }, FadeColour { out: false, colour: [255, 255, 255], seconds: 0.0, wait: false }];
-    let mut v = vec![HoldHero, HeroAnim { anim: 0, wait: false }, FadeOut { seconds: 1.0, wait: true }, LoadRegion { slot: 1, region: Some(1023 + 1 + 1) }, LoadRegion { slot: 2, region: Some(1024) }, WaitLoads];
+    // Heermedjet's slot is borrowed for the scene (slot 1, the free-slot finder's usual pick) and
+    // handed back at its end (`ReturnSlot` before step 2).
+    let mut v = vec![HoldHero, HeroAnim { anim: 0, wait: false }, FadeOut { seconds: 1.0, wait: true }, BorrowSlot { slot: 1, region: 1023 + 1 + 1 }, LoadRegion { slot: 2, region: Some(1024) }, WaitLoads];
     // SetAI_MovementType: entity 1 runs fast for its walk to 495, entity 0 for its walk to 500,
     // and walks again for 502 (the scene's calls), then step 2 sets entity 0 to fast run for the
     // chase.
@@ -3848,7 +3858,7 @@ fn chase_start(state: &mut GameState) -> Vec<Action> {
     v.extend([DeactivateObj { obj: 4 }, cam(21), Converse { entity: 1, line: 27 }]);
     v.extend([walk(1, 499), wait(1.0), cam(22), MoveEntity { entity: 0, locator: 501, face: true }, MoveType { entity: 0, kind: 0 }, walk(0, 502), wait(1.5)]);
     v.extend([FadeOut { seconds: 2.0, wait: true }, LetterBox { on: false, seconds: 0.0, wait: false }, MoveEntity { entity: 0, locator: 477, face: true }]);
-    v.extend([EntityAnim { entity: 0, anim: 48, looped: true, wait: false }, ReturnCamera { preset: -1, release: true }, FadeIn { seconds: 1.0, wait: true }]);
+    v.extend([EntityAnim { entity: 0, anim: 48, looped: true, wait: false }, ReturnSlot { slot: 1 }, ReturnCamera { preset: -1, release: true }, FadeIn { seconds: 1.0, wait: true }]);
     // Step 2: SetAI_MovementType(0, 2), the parcel is taken and the chase starts.
     v.extend([MoveType { entity: 0, kind: 2 }, NavmeshAssign { entity: 0, mesh: 6 }]);
     state.remove_all(32);

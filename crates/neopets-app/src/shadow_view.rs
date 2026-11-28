@@ -393,6 +393,24 @@ fn characters_only(settings: &crate::display::DisplaySettings, state: Option<&cr
     !settings.world_shadows || indoors
 }
 
+/// The heroes take no sun shadows on their bodies (the user's reports 180 and 191: the world's
+/// shadows on the townsfolk and the player looked off): each new mesh under player 1's hero,
+/// another player's hero (co-op) or a held weapon or shield is marked NotShadowReceiver. They
+/// still cast their own (Character shadows). The townsfolk are marked as they spawn.
+#[allow(clippy::type_complexity)]
+pub fn heroes_unshadowed(
+    mut commands: Commands,
+    added: Query<Entity, (Added<Mesh3d>, Without<bevy::light::NotShadowReceiver>)>,
+    parents: Query<&ChildOf>,
+    roots: Query<(), Or<(With<crate::HeroRoot>, With<crate::coop::OtherHero>, With<crate::HeroItemRoot>)>>,
+) {
+    for e in &added {
+        if std::iter::successors(Some(e), |&x| parents.get(x).ok().map(|p| p.parent())).any(|x| roots.contains(x)) {
+            commands.entity(e).insert(bevy::light::NotShadowReceiver);
+        }
+    }
+}
+
 /// With Character shadows Detailed and World shadows off, only the characters (the hero, the
 /// world's characters, their items and attachments) cast: every other mesh is marked
 /// NotShadowCaster; with World shadows on the marks come off again. In an interior only the characters cast whatever the
