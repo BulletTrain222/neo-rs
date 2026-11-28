@@ -538,6 +538,10 @@ impl Streamer {
                     let names: Vec<String> = list.iter().map(|c| c.0.name.clone()).collect();
                     log.push(format!("region {region} for slot {slot} of {pack} on tick {}: {names:?}, {} item points", p.ticks, items.len()));
                     p.add_characters(pack, slot, region, list, items);
+                    // The script entity number each one took (None: not a placement the world's
+                    // entity table names).
+                    let ents: Vec<(String, Option<usize>)> = p.characters.iter().filter(|c| c.pack == pack && c.slot == slot).map(|c| (c.name.clone(), c.entity)).collect();
+                    log.push(format!("  entities of region {region} in slot {slot}: {ents:?}"));
                 }
                 Err(e) => log.push(format!("region {region} failed: {e}")),
             }

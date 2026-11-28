@@ -3821,6 +3821,12 @@ impl Play {
         if self.world.pack != pack || self.world.records.get(&index).is_none_or(|r| r.state == 0) {
             return vec![Action::LoadRegion { slot, region: None }, Action::Bits { word: 30 + slot, set: 0, clear: 1 }];
         }
+        // A slot borrowed by a scene (the 1023 chase start) is left alone, its walks too: the
+        // pass only waits (the user's report 189: Heermedjet walked off on the district's paths
+        // before the camera reached him).
+        if self.borrowed.contains_key(&(pack, slot)) {
+            return vec![Action::Sleep { ticks: 30 }, Action::CyclePass { index, slot, candidates, next }];
+        }
         let mut v = Vec::new();
         let mut next = next;
         if !self.cycle_walk {
@@ -4176,6 +4182,10 @@ impl Play {
                     c.path_walk = Some(neopets_sim::npc::PathWalk::new(route?));
                     return wait.then_some(Wait::EntityWalk(pack, entity));
                 }
+                // A slot borrowed by a scene keeps its characters: no district walks and no
+                // check that hides those not walking (the user's report 189: a pass queued before
+                // the borrow walked Heermedjet off, or hid him).
+                Action::SlotPathWalks { slot } | Action::CycleCheck { slot } if self.borrowed.contains_key(&(pack, slot)) => {}
                 Action::SlotPathWalks { slot } => {
                     let world = [&self.world].into_iter().chain(self.other.as_ref()).find(|w| w.pack == pack);
                     for c in self.characters.iter_mut().filter(|c| c.pack == pack && c.slot == slot && !c.inactive) {
