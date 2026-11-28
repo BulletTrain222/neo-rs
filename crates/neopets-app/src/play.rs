@@ -1587,6 +1587,9 @@ pub struct Play {
     /// The Gameplay page's Camera turning (this build's option): Free lets a pushed camera go
     /// through walls and keeps the timers from putting it back while the player turns it.
     pub camera_waits: bool,
+    /// The Display page's Field of view (this build's option): the follow camera's focal length
+    /// (SPEC-0027 Projection's 512 at the original 50 degrees). A camera play keeps its own.
+    pub follow_focal: f32,
     /// The Multiplayer page's Players bump (this build's option, user report 175): the players
     /// push each other apart where they meet.
     pub coop_bump: bool,
@@ -2681,6 +2684,7 @@ impl Play {
             net_seat: 0,
             steady_turn: true,
             camera_waits: true,
+            follow_focal: neopets_sim::camera::FOCAL,
             coop_bump: false,
             coop_scene_full: true,
             mouse_turn: [0.0; 2],
@@ -5127,13 +5131,13 @@ impl Play {
             None if self.net_follow && !self.others.is_empty() => {
                 let c = &self.others[0].camera;
                 let (f, e) = (c.focus, c.eye);
-                (e, [f[0] - e[0], f[1] - e[1], f[2] - e[2]], [0.0, 1.0, 0.0], neopets_sim::camera::FOCAL)
+                (e, [f[0] - e[0], f[1] - e[1], f[2] - e[2]], [0.0, 1.0, 0.0], self.follow_focal)
             }
             None => {
                 let f = self.player.camera.focus;
                 // The showcase's scene camera is its owner's (co-op: the running player's).
                 let e = self.showcase.as_ref().filter(|s| s.seat == self.running_seat()).map_or([self.player.camera.eye[0], self.player.camera.eye[1], self.player.camera.eye[2]], |s| s.eye);
-                ([e[0], e[1], e[2]], [f[0] - e[0], f[1] - e[1], f[2] - e[2]], [0.0, 1.0, 0.0], neopets_sim::camera::FOCAL)
+                ([e[0], e[1], e[2]], [f[0] - e[0], f[1] - e[1], f[2] - e[2]], [0.0, 1.0, 0.0], self.follow_focal)
             }
         };
         // SPEC-0027 Per-frame use of the shake: the view (not the camera) moves by the frame's

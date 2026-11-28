@@ -19,7 +19,7 @@ use bevy::camera::RenderTarget;
 use bevy::image::ImageSampler;
 use bevy::prelude::*;
 use bevy::render::render_resource::TextureFormat;
-use bevy::window::{MonitorSelection, PrimaryWindow, VideoModeSelection, WindowMode};
+use bevy::window::{MonitorSelection, PrimaryWindow, VideoModeSelection, WindowMode, WindowPosition};
 
 /// Where the settings are kept (local, not committed).
 /// The Button pictures choices (`DisplaySettings::buttons`).
@@ -35,7 +35,7 @@ const MODES: [&str; 3] = ["Windowed", "Borderless", "Fullscreen"];
 /// Window sizes offered when the monitor lists no video modes.
 const FALLBACK_SIZES: [(u32, u32); 8] = [(3840, 2160), (2560, 1440), (1920, 1200), (1920, 1080), (1600, 900), (1280, 960), (1280, 720), (1024, 768)];
 /// The Display page's rows.
-pub const ROWS: usize = 66;
+pub const ROWS: usize = 68;
 /// The Sound page's rows (page 3): Master, Music, Ambience, Sound effects, Voices, Jingles,
 /// Menu sounds, Movies.
 pub const SOUND_ROWS: [usize; 8] = [53, 54, 55, 56, 57, 58, 59, 60];
@@ -56,7 +56,7 @@ pub type Tabs = [(&'static str, &'static [usize])];
 /// The Display page's tabs: the window and speed; the preset and the picture; shadows and how far
 /// things are drawn.
 pub static DISPLAY_TABS: [(&str, &[usize]); 3] = [
-    ("Screen", &[0, 1, 2, 3, 4, 16, 22]),
+    ("Screen", &[0, MONITOR_ROW, 1, 2, FOV_ROW, 3, 4, 16, 22]),
     ("Graphics", &[5, 6, 7, 10, 9, 24]),
     ("Shadows & distance", &[12, 13, 14, 15, 11, 21]),
 ];
@@ -79,7 +79,7 @@ pub fn tabs(page: u8) -> &'static Tabs {
 /// The headings over groups of a tabbed page's rows: (the row they come before, text).
 pub const HEADINGS: [(usize, &str); 16] = [
     (0, "Window"),
-    (3, "Picture"),
+    (FOV_ROW, "Picture"),
     (16, "Speed"),
     (5, "Preset"),
     (6, "Detail"),
@@ -169,6 +169,30 @@ pub const BUMP_ROW: usize = 64;
 /// The Multiplayer page's Cutscenes row (this build's option): a story scene on the whole screen
 /// in split screen.
 pub const CUTSCENE_ROW: usize = 65;
+/// The Display page's Monitor row (this build's option): which monitor the game's window is on.
+pub const MONITOR_ROW: usize = 66;
+/// The Display page's Field of view row (this build's option): the follow camera's view, a
+/// slider in degrees from the picture's top to its bottom.
+pub const FOV_ROW: usize = 67;
+/// The Field of view's range in degrees and the original's (SPEC-0027 Projection: 2 atan(240 /
+/// 512), 50.2 degrees; 50 here gives exactly that), and the step of Left and Right.
+pub const FOV_RANGE: (u8, u8) = (40, 90);
+pub const ORIGINAL_FOV: u8 = 50;
+const FOV_STEP: i32 = 5;
+
+/// The follow camera's focal length for a Field of view in degrees (on the 480-line screen of
+/// SPEC-0027 Projection): 240 / tan(fov / 2); the original's 512 at ORIGINAL_FOV.
+pub fn focal_for(fov: u8) -> f32 {
+    if fov == ORIGINAL_FOV {
+        return neopets_sim::camera::FOCAL;
+    }
+    (neopets_sim::camera::SCREEN.1 / 2.0) / (0.5 * fov as f32).to_radians().tan()
+}
+
+/// The rows drawn as a slider bar: the Sound page's volumes and the Field of view.
+pub fn is_slider(row: usize) -> bool {
+    SOUND_ROWS.contains(&row) || row == FOV_ROW
+}
 /// Split screen layouts.
 pub const SPLITS: [&str; 2] = ["Top and bottom", "Side by side"];
 
@@ -408,13 +432,20 @@ pub struct DisplaySettings {
     /// after a whole second stuck. Original: SPEC-0027's walls and timers. This build's option,
     /// Free by default (the user's requests of 2026-11-26).
     pub camera_waits: bool,
+    /// The Display page's Field of view (this build's option), in degrees from the picture's top
+    /// to its bottom (`FOV_RANGE`; ORIGINAL_FOV by default, the original's view). Camera plays
+    /// (story scenes) keep their own.
+    pub fov: u8,
+    /// The Display page's Monitor (this build's option): the monitor's name the window is put on
+    /// (`Screen::id`), or None for Current (the monitor the window is on, as before).
+    pub monitor: Option<String>,
     /// The Sound page's volumes.
     pub sound: SoundLevels,
 }
 
 impl Default for DisplaySettings {
     fn default() -> Self {
-        Self { mode: 0, size: (1000, 600), aspect: 0, scale: 4, smooth: true, aa: 2, sharp_textures: true, bloom: 0, colour: 1, ao: true, original_foliage: false, char_shadows: 1, world_shadows: false, shadow_quality: 2, shadow_distance: 2, fps: 2, movies: true, buttons: 0, dpad_hud: true, menu_edges: true, original_neighbour: false, graphics_api: 0, light_shafts: false, water_reflections: false, coop_revive: true, coop_split: 0, coop_partner: true, upnp: false, net_port: crate::net::PORT, coop_together: true, coop_doors_alone: false, coop_range: 60, coop_keep_playing: false, coop_bump: false, coop_scene_full: true, coop_players: 2, coop_pads: [0; 4], coop_tags: true, steady_turn: true, camera_waits: true, coop_colours: [0, 1, 2, 3], sound: SoundLevels::default() }
+        Self { mode: 0, size: (1000, 600), aspect: 0, scale: 4, smooth: true, aa: 2, sharp_textures: true, bloom: 0, colour: 1, ao: true, original_foliage: false, char_shadows: 1, world_shadows: false, shadow_quality: 2, shadow_distance: 2, fps: 2, movies: true, buttons: 0, dpad_hud: true, menu_edges: true, original_neighbour: false, graphics_api: 0, light_shafts: false, water_reflections: false, coop_revive: true, coop_split: 0, coop_partner: true, upnp: false, net_port: crate::net::PORT, coop_together: true, coop_doors_alone: false, coop_range: 60, coop_keep_playing: false, coop_bump: false, coop_scene_full: true, coop_players: 2, coop_pads: [0; 4], coop_tags: true, steady_turn: true, camera_waits: true, coop_colours: [0, 1, 2, 3], fov: ORIGINAL_FOV, monitor: None, sound: SoundLevels::default() }
     }
 }
 
@@ -474,6 +505,8 @@ impl DisplaySettings {
                 "coop tags" => s.coop_tags = v != "false",
                 "attack turn" => s.steady_turn = v != "original",
                 "camera turning" => s.camera_waits = v != "original",
+                "field of view" => s.fov = v.parse::<u8>().map_or(s.fov, |d| d.clamp(FOV_RANGE.0, FOV_RANGE.1)),
+                "monitor" => s.monitor = (!v.is_empty() && v != "current").then(|| v.to_string()),
                 "coop colours" => {
                     for (k, n) in v.split(',').take(4).enumerate() {
                         s.coop_colours[k] = n.trim().parse::<u8>().unwrap_or(0).min(crate::hero_colour::COLOURS.len() as u8 - 1);
@@ -501,7 +534,7 @@ impl DisplaySettings {
 
     pub fn text(&self) -> String {
         format!(
-            "mode = {}\nsize = {}x{}\naspect = {}\nscale = {}\nfilter = {}\nantialiasing = {}\nsharp textures = {}\nbloom = {}\ncolour = {}\nambient occlusion = {}\noriginal foliage = {}\ncharacter shadows = {}\nworld shadows = {}\nshadow level = {}\nshadow distance = {}\nframe rate = {}\nmovies = {}\nbutton pictures = {}\ndpad hud = {}\nmenu edges = {}\noriginal neighbour = {}\ngraphics api = {}\nlight shafts = {}\nwater reflections = {}\ncoop revive = {}\ncoop split = {}\ncoop partner = {}\nupnp = {}\nnet port = {}\ncoop together = {}\ncoop together distance = {}\ncoop doors alone = {}\ncoop item screens = {}\ncoop bump = {}\ncoop cutscenes = {}\ncoop players = {}\ncoop pads = {}\ncoop tags = {}\nattack turn = {}\ncamera turning = {}\ncoop colours = {}\n",
+            "mode = {}\nsize = {}x{}\naspect = {}\nscale = {}\nfilter = {}\nantialiasing = {}\nsharp textures = {}\nbloom = {}\ncolour = {}\nambient occlusion = {}\noriginal foliage = {}\ncharacter shadows = {}\nworld shadows = {}\nshadow level = {}\nshadow distance = {}\nframe rate = {}\nmovies = {}\nbutton pictures = {}\ndpad hud = {}\nmenu edges = {}\noriginal neighbour = {}\ngraphics api = {}\nlight shafts = {}\nwater reflections = {}\ncoop revive = {}\ncoop split = {}\ncoop partner = {}\nupnp = {}\nnet port = {}\ncoop together = {}\ncoop together distance = {}\ncoop doors alone = {}\ncoop item screens = {}\ncoop bump = {}\ncoop cutscenes = {}\ncoop players = {}\ncoop pads = {}\ncoop tags = {}\nattack turn = {}\ncamera turning = {}\ncoop colours = {}\nfield of view = {}\nmonitor = {}\n",
             self.mode,
             self.size.0,
             self.size.1,
@@ -543,7 +576,9 @@ impl DisplaySettings {
             self.coop_tags,
             if self.steady_turn { "steady" } else { "original" },
             if self.camera_waits { "free" } else { "original" },
-            self.coop_colours.map(|n| n.to_string()).join(",")
+            self.coop_colours.map(|n| n.to_string()).join(","),
+            self.fov,
+            self.monitor.as_deref().unwrap_or("current")
         ) + &SoundLevels::NAMES.iter().enumerate().map(|(k, n)| format!("{} = {}\n", n.0, self.sound.get(k))).collect::<String>()
     }
 
@@ -584,6 +619,16 @@ impl DisplaySettings {
         // NEOPETS_DPAD_HUD=0 or 1: the D-pad HUD for this run (diagnostic).
         if let Ok(v) = std::env::var("NEOPETS_DPAD_HUD") {
             s.dpad_hud = v.trim() != "0";
+        }
+        // NEOPETS_FOV=degrees: the Field of view for this run (diagnostic).
+        if let Some(d) = std::env::var("NEOPETS_FOV").ok().and_then(|v| v.trim().parse::<u8>().ok()) {
+            s.fov = d.clamp(FOV_RANGE.0, FOV_RANGE.1);
+        }
+        // NEOPETS_MONITOR=k or a name: the window on that monitor for this run (diagnostic; k
+        // counts from 1 in the Monitor row's order).
+        if let Ok(v) = std::env::var("NEOPETS_MONITOR") {
+            let v = v.trim();
+            s.monitor = (!v.is_empty()).then(|| if v.bytes().all(|b| b.is_ascii_digit()) { format!("#{v}") } else { v.to_string() });
         }
         // NEOPETS_MOVIES=0 or 1: Movie cutscenes for this run (diagnostic).
         if let Ok(v) = std::env::var("NEOPETS_MOVIES") {
@@ -707,6 +752,9 @@ impl DisplaySettings {
             ("Camera turning".into(), if self.camera_waits { "Free".into() } else { "Original".into() }),
             ("Players bump".into(), if self.coop_bump { "On".into() } else { "Off".into() }),
             ("Cutscenes".into(), if self.coop_scene_full { "Full screen".into() } else { "Player 1's view".into() }),
+            // The Monitor row's words come from the monitors connected (show_window).
+            ("Monitor".into(), if self.monitor.is_some() { "Chosen".into() } else { "Current".into() }),
+            ("Field of view".into(), self.fov.to_string()),
         ]
     }
 
@@ -775,6 +823,8 @@ impl DisplaySettings {
             CAMERA_TURN_ROW => self.camera_waits = !self.camera_waits,
             BUMP_ROW => self.coop_bump = !self.coop_bump,
             CUTSCENE_ROW => self.coop_scene_full = !self.coop_scene_full,
+            // Left narrower, Right wider, by 5 degrees (no wrap); the mouse sets single degrees.
+            FOV_ROW => self.fov = (self.fov as i32 + delta * FOV_STEP).clamp(FOV_RANGE.0 as i32, FOV_RANGE.1 as i32) as u8,
             r if COLOUR_ROWS.contains(&r) => {
                 let k = r - COLOUR_ROWS[0];
                 self.coop_colours[k] = step(self.coop_colours[k] as usize, crate::hero_colour::COLOURS.len()) as u8;
@@ -790,6 +840,25 @@ impl DisplaySettings {
                 self.coop_pads[k] = step(self.coop_pads[k] as usize, PAD_CHOICES as usize + 1) as u8;
             }
             _ => {}
+        }
+    }
+
+    /// A slider row's bar filled, in percent (`is_slider`).
+    pub fn slider_fill(&self, row: usize) -> f32 {
+        if row == FOV_ROW {
+            return 100.0 * (self.fov.clamp(FOV_RANGE.0, FOV_RANGE.1) - FOV_RANGE.0) as f32 / (FOV_RANGE.1 - FOV_RANGE.0) as f32;
+        }
+        SOUND_ROWS.iter().position(|&r| r == row).map_or(0.0, |k| self.sound.get(k).min(100) as f32)
+    }
+
+    /// A slider row set from a point on its bar, `x` from -0.5 (left end) to 0.5 (right end),
+    /// past the ends clamped: a volume in 5% steps, the Field of view in single degrees.
+    pub fn set_slider(&mut self, row: usize, x: f32) {
+        if row == FOV_ROW {
+            let span = (FOV_RANGE.1 - FOV_RANGE.0) as f32;
+            self.fov = (FOV_RANGE.0 as f32 + ((x + 0.5).clamp(0.0, 1.0) * span).round()) as u8;
+        } else if let Some(k) = SOUND_ROWS.iter().position(|&r| r == row) {
+            *self.sound.get_mut(k) = SoundLevels::at(x);
         }
     }
 }
@@ -874,12 +943,73 @@ pub fn setup(mut commands: Commands, mut grades: ResMut<Assets<crate::graphics::
     commands.spawn((Node { position_type: PositionType::Absolute, ..default() }, bevy::ui_render::prelude::MaterialNode(grade), GlobalZIndex(i32::MIN + 1), SceneView));
 }
 
-/// The resolutions on offer: the primary monitor's video mode sizes (largest first, at least
-/// 640 x 480), else a fixed list.
-pub fn sizes(monitors: &Query<&bevy::window::Monitor, With<bevy::window::PrimaryMonitor>>) -> Vec<(u32, u32)> {
+/// The monitors bevy_winit lists (an entity each), with the main one marked.
+pub type Monitors<'w, 's> = Query<'w, 's, (Entity, &'static bevy::window::Monitor, Has<bevy::window::PrimaryMonitor>)>;
+
+/// A monitor as the Display page's Monitor row offers it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Screen {
+    pub entity: Entity,
+    /// The name the settings file keeps: the system's own (on Windows the device name, such as
+    /// DISPLAY2 after its backslashes), else its place.
+    pub id: String,
+    /// Its size and its top-left corner, in physical pixels.
+    pub size: (u32, u32),
+    pub at: (i32, i32),
+    /// The system's main monitor.
+    pub main: bool,
+}
+
+/// The monitors in the Monitor row's order: left to right, then top to bottom.
+pub fn screens(monitors: &Monitors) -> Vec<Screen> {
+    let mut v: Vec<Screen> = monitors
+        .iter()
+        .map(|(entity, m, main)| Screen {
+            entity,
+            id: m.name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| format!("at {},{}", m.physical_position.x, m.physical_position.y)),
+            size: (m.physical_width, m.physical_height),
+            at: (m.physical_position.x, m.physical_position.y),
+            main,
+        })
+        .collect();
+    v.sort_by_key(|s| s.at);
+    v
+}
+
+/// The chosen monitor among `screens`: the one with the saved name, or for "#k" (NEOPETS_MONITOR)
+/// the k-th from 1. None for Current, or a saved monitor not connected now (Current is used).
+pub fn chosen_screen<'a>(choice: Option<&str>, screens: &'a [Screen]) -> Option<&'a Screen> {
+    let c = choice?;
+    screens.iter().find(|s| s.id == c).or_else(|| c.strip_prefix('#').and_then(|k| k.parse::<usize>().ok()).and_then(|k| k.checked_sub(1)).and_then(|k| screens.get(k)))
+}
+
+/// The Monitor row stepped by `delta`: Current, then each monitor in order, wrapping.
+pub fn monitor_step(choice: Option<&str>, screens: &[Screen], delta: i32) -> Option<String> {
+    let at = chosen_screen(choice, screens).and_then(|c| screens.iter().position(|s| s.id == c.id)).map_or(0, |k| k + 1);
+    let next = (at as i32 + delta).rem_euclid(screens.len() as i32 + 1) as usize;
+    next.checked_sub(1).map(|k| screens[k].id.clone())
+}
+
+/// The Monitor row's words: Current, or the monitor's number, size and "main" for the system's
+/// main one.
+pub fn monitor_label(choice: Option<&str>, screens: &[Screen]) -> String {
+    match chosen_screen(choice, screens) {
+        Some(c) => {
+            let k = screens.iter().position(|s| s.id == c.id).unwrap_or(0);
+            format!("{}: {} x {}{}", k + 1, c.size.0, c.size.1, if c.main { " (main)" } else { "" })
+        }
+        None => "Current".into(),
+    }
+}
+
+/// The resolutions on offer: the chosen monitor's video mode sizes, else the main monitor's
+/// (largest first, at least 640 x 480), else a fixed list.
+pub fn sizes(monitors: &Monitors, choice: Option<&str>) -> Vec<(u32, u32)> {
+    let want = chosen_screen(choice, &screens(monitors)).map(|s| s.entity);
     let mut v: Vec<(u32, u32)> = monitors
         .iter()
-        .flat_map(|m| m.video_modes.iter().map(|vm| (vm.physical_size.x, vm.physical_size.y)))
+        .filter(|(e, _, main)| want.map_or(*main, |w| *e == w))
+        .flat_map(|(_, m, _)| m.video_modes.iter().map(|vm| (vm.physical_size.x, vm.physical_size.y)))
         .filter(|&(w, h)| w >= 640 && h >= 480)
         .collect();
     v.sort_by(|a, b| (b.0 * b.1).cmp(&(a.0 * a.1)).then(b.0.cmp(&a.0)));
@@ -894,7 +1024,7 @@ pub fn sizes(monitors: &Query<&bevy::window::Monitor, With<bevy::window::Primary
 pub fn take_requests(
     menu: Option<ResMut<crate::menu_view::Menu>>,
     mut settings: ResMut<DisplaySettings>,
-    monitors: Query<&bevy::window::Monitor, With<bevy::window::PrimaryMonitor>>,
+    monitors: Monitors,
     mut net: ResMut<crate::net::Net>,
     mut address: ResMut<crate::net::JoinAddress>,
     mut coop: ResMut<crate::coop::Coop>,
@@ -913,7 +1043,7 @@ pub fn take_requests(
     if menu.flow.display_requests.is_empty() {
         return;
     }
-    let sizes = sizes(&monitors);
+    let sizes = sizes(&monitors, settings.monitor.as_deref());
     for (row, delta) in std::mem::take(&mut menu.flow.display_requests) {
         // The online rows act on the session (net.rs): host, join, or leave the one running.
         let leave = net.role != crate::net::Role::Off;
@@ -938,6 +1068,8 @@ pub fn take_requests(
             }
             // Local co-op: Cross (or Left and Right) starts it, or stops it while on.
             COOP_ROW => coop.request = Some(!coop.wanted),
+            // The Monitor row steps through the monitors connected now.
+            MONITOR_ROW => settings.monitor = monitor_step(settings.monitor.as_deref(), &screens(&monitors), delta),
             REMOVE_ROW => {
                 if net.role == crate::net::Role::Host && net.any_peer() {
                     net.request = Some(crate::net::Request::Remove);
@@ -1001,51 +1133,74 @@ pub fn give_pad(mut pads: [u8; 4], k: usize, choice: u8) -> [u8; 4] {
     pads
 }
 
-/// Apply the window mode and size when the settings change.
+/// Apply the window mode, size and monitor when the settings change.
 pub fn apply_window(
     mut settings: ResMut<DisplaySettings>,
     mut windows: Query<&mut Window, With<PrimaryWindow>>,
-    monitors: Query<&bevy::window::Monitor, With<bevy::window::PrimaryMonitor>>,
-    mut last: Local<Option<DisplaySettings>>,
+    monitors: Monitors,
+    mut last: Local<Option<(usize, (u32, u32), Option<Entity>)>>,
+    mut listed: Local<usize>,
 ) {
     let _span = crate::perf::span("apply_window");
     let Ok(mut window) = windows.single_mut() else { return };
+    let list = screens(&monitors);
+    // The monitors in the log when their number changes (for reports about the Monitor row).
+    if *listed != list.len() && !list.is_empty() {
+        *listed = list.len();
+        let each: Vec<String> = list.iter().enumerate().map(|(k, s)| format!("{}: {} {} x {} at {},{}{}", k + 1, s.id, s.size.0, s.size.1, s.at.0, s.at.1, if s.main { " (main)" } else { "" })).collect();
+        info!("monitors: {}", each.join("; "));
+    }
+    // A chosen monitor waits for bevy_winit to list the monitors (its first frames).
+    if settings.monitor.is_some() && list.is_empty() {
+        return;
+    }
+    // The Monitor row's monitor (None: Current, the one the window is on).
+    let target = chosen_screen(settings.monitor.as_deref(), &list).map(|s| s.entity);
     // The first run keeps the window as built unless a settings file asked for something; the
     // size then starts as the window's own size in physical pixels (a scaled display makes the
-    // built 1000 x 600 larger).
+    // built 1000 x 600 larger). A chosen monitor still takes the window.
     if last.is_none() {
         let default = DisplaySettings::default();
         // NEOPETS_WINDOW (diagnostic) keeps the window as built over the settings file.
-        if settings.mode == default.mode && settings.size == default.size || std::env::var_os("NEOPETS_WINDOW").is_some() {
+        let keep = std::env::var_os("NEOPETS_WINDOW").is_some();
+        if settings.mode == default.mode && settings.size == default.size || keep {
             settings.mode = 0;
             settings.size = (window.physical_width(), window.physical_height());
-            *last = Some(settings.clone());
-            return;
+            if keep || target.is_none() {
+                *last = Some((settings.mode, settings.size, target));
+                return;
+            }
         }
     }
-    let changed = last.as_ref().is_none_or(|l| l.mode != settings.mode || l.size != settings.size);
-    *last = Some(settings.clone());
-    if !changed {
+    let now = (settings.mode, settings.size, target);
+    if last.replace(now) == Some(now) {
         return;
     }
+    let on = target.map_or(MonitorSelection::Current, MonitorSelection::Entity);
     let (w, h) = settings.size;
     window.mode = match settings.mode {
-        1 => WindowMode::BorderlessFullscreen(MonitorSelection::Current),
+        1 => WindowMode::BorderlessFullscreen(on),
         2 => {
             // Exclusive fullscreen needs one of the monitor's own modes: the highest refresh
-            // rate at this size, else the current mode.
+            // rate at this size, else the current mode (the chosen monitor's, else the main one's).
             let mode = monitors
                 .iter()
-                .flat_map(|m| m.video_modes.iter())
+                .filter(|(e, _, main)| target.map_or(*main, |t| *e == t))
+                .flat_map(|(_, m, _)| m.video_modes.iter())
                 .filter(|vm| vm.physical_size == UVec2::new(w, h))
                 .max_by_key(|vm| (vm.refresh_rate_millihertz, vm.bit_depth))
                 .copied();
-            WindowMode::Fullscreen(MonitorSelection::Current, mode.map_or(VideoModeSelection::Current, VideoModeSelection::Specific))
+            WindowMode::Fullscreen(on, mode.map_or(VideoModeSelection::Current, VideoModeSelection::Specific))
         }
         _ => WindowMode::Windowed,
     };
     if settings.mode != 1 {
         window.resolution.set_physical_resolution(w, h);
+    }
+    // Windowed on a chosen monitor: the window is centred on it, after a change of size or mode
+    // too (leaving fullscreen puts a window back where it was before).
+    if let (0, Some(e)) = (settings.mode, target) {
+        window.position = WindowPosition::Centered(MonitorSelection::Entity(e));
     }
 }
 
@@ -1245,6 +1400,8 @@ const HELP: [&str; ROWS + 1] = [
     "Free: push the camera and it goes through walls, and it stays where you turn it instead of jumping back behind your hero. Original: walls stop it, and it jumps back when it loses sight of your hero or gets stuck, even while you turn it, as the PS2 game does.",
     "On: a player who walks into another is stopped there, as at a wall, and the other stays where it stands, so no one walks through another. Off: they pass through each other. Not in the original game.",
     "Split screen on one computer: Full screen shows a story scene on the whole screen while it plays, and the split comes back after it. Player 1's view plays it in player 1's part only. Not in the original game.",
+    "Which monitor the game is on. Current leaves it on the monitor its window is on; a numbered monitor (left to right, with its size) moves the window there, and fullscreen fills that monitor. Not in the original game.",
+    "How much the camera sees, in degrees from the top of the picture to the bottom: higher is wider. 50 is the original game's view. Story scenes keep their own. Left and Right step by 5; drag the bar for single degrees. Not in the original game.",
     "Back to Options.",
 ];
 
@@ -1334,8 +1491,9 @@ pub fn spawn_window(mut commands: Commands) {
                             });
                         };
                         arrow(r, -1);
-                        if SOUND_ROWS.contains(&k) {
-                            // A volume: a slider bar with its level beside it, in the same width.
+                        if is_slider(k) {
+                            // A volume or the Field of view: a slider bar with its value beside it,
+                            // in the same width.
                             r.spawn(Node { width: px(230), flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(10), ..default() }).with_children(|v| {
                                 v.spawn((
                                     Button,
@@ -1429,8 +1587,9 @@ pub fn window_mouse(menu: Option<ResMut<crate::menu_view::Menu>>, rows: Query<(&
     }
 }
 
-/// The mouse on a Sound slider: while its button is held the level follows the mouse along the
-/// bar (past its ends too) in 5% steps, live, and the settings file is written when it is let go.
+/// The mouse on a slider (a Sound level, the Field of view): while its button is held the value
+/// follows the mouse along the bar (past its ends too), live, and the settings file is written
+/// when it is let go.
 pub fn slider_mouse(menu: Option<ResMut<crate::menu_view::Menu>>, mut settings: ResMut<DisplaySettings>, sliders: Query<(&Interaction, &bevy::ui::RelativeCursorPosition, &DispSlider)>, mut held: Local<bool>) {
     let Some(mut menu) = menu else { return };
     let mut holding = false;
@@ -1441,9 +1600,10 @@ pub fn slider_mouse(menu: Option<ResMut<crate::menu_view::Menu>>, mut settings: 
             if menu.flow.display_focus != s.0 {
                 menu.flow.display_focus = s.0;
             }
-            let (k, want) = (s.0 - SOUND_ROWS[0], SoundLevels::at(n.x));
-            if settings.sound.get(k) != want {
-                *settings.sound.get_mut(k) = want;
+            let mut want = settings.clone();
+            want.set_slider(s.0, n.x);
+            if *settings != want {
+                *settings = want;
             }
         }
     }
@@ -1453,12 +1613,12 @@ pub fn slider_mouse(menu: Option<ResMut<crate::menu_view::Menu>>, mut settings: 
     *held = holding;
 }
 
-/// The Sound sliders: each bar's gold part as long as its level, and the bar's edge gold while
-/// its row is selected or the mouse is on it.
+/// The sliders: each bar's gold part as long as its value, and the bar's edge gold while its row
+/// is selected or the mouse is on it.
 pub fn show_sliders(menu: Option<Res<crate::menu_view::Menu>>, settings: Res<DisplaySettings>, mut fills: Query<(&DispFill, &mut Node)>, mut bars: Query<(&DispSlider, &Interaction, &mut BorderColor)>) {
-    let Some(flow) = menu.as_ref().map(|m| &m.flow).filter(|f| f.current == crate::menus::DISPLAY && f.display_page == SOUND_PAGE) else { return };
+    let Some(flow) = menu.as_ref().map(|m| &m.flow).filter(|f| f.current == crate::menus::DISPLAY) else { return };
     for (f, mut node) in &mut fills {
-        let want = percent(settings.sound.get(f.0 - SOUND_ROWS[0]).min(100) as f32);
+        let want = percent(settings.slider_fill(f.0));
         if node.width != want {
             node.width = want;
         }
@@ -1484,7 +1644,7 @@ pub fn show_window(
     mut help: Query<&mut Text, (With<DispHelp>, Without<DispLabel>, Without<DispValue>, Without<DispTitle>)>,
     mut titles: Query<&mut Text, (With<DispTitle>, Without<DispHelp>, Without<DispLabel>, Without<DispValue>)>,
     (net, address, password): (Res<crate::net::Net>, Res<crate::net::JoinAddress>, Res<crate::net::NetPassword>),
-    (coop, play, gamepads): (Res<crate::coop::Coop>, Option<Res<crate::PlayState>>, Query<Entity, With<Gamepad>>),
+    (coop, play, gamepads, monitors): (Res<crate::coop::Coop>, Option<Res<crate::PlayState>>, Query<Entity, With<Gamepad>>, Monitors),
     mut tab_bar: Query<&mut Node, (With<DispTabs>, Without<DispWindow>, Without<DispRow>, Without<DispHeading>)>,
     mut tab_chips: Query<(&DispTab, &Interaction, &mut BackgroundColor, &mut BorderColor), (Without<DispRow>, Without<DispStep>, Without<DispAction>, Without<DispInput>)>,
     mut headings: Query<(&DispHeading, &mut Node), (Without<DispWindow>, Without<DispRow>, Without<DispTabs>)>,
@@ -1508,6 +1668,7 @@ pub fn show_window(
     let Some(flow) = flow.filter(|_| open) else { return };
     let focus = if flow.display_focus == TAB_FOCUS { TAB_FOCUS } else { flow.display_focus.min(ROWS) };
     let mut shown = settings.rows();
+    shown[MONITOR_ROW].1 = monitor_label(settings.monitor.as_deref(), &screens(&monitors));
     let mut action_colours: Vec<(usize, Color)> = Vec::new();
     {
         use crate::net::Role;
@@ -1773,10 +1934,61 @@ mod tests {
         assert!(tabs(1).is_empty() && visible_rows(1, 0, 2, 0)[0] == 17);
         // Every heading comes before a row of a tabbed page.
         assert!(HEADINGS.iter().all(|h| page_rows(0).contains(&h.0) || page_rows(2).contains(&h.0)));
+        // The Screen tab: Monitor after Window, the Field of view first under Picture.
+        assert_eq!(visible_rows(0, 0, 2, 0), [TAB_FOCUS, 0, MONITOR_ROW, 1, 2, FOV_ROW, 3, 4, 16, 22, ROWS]);
         // 4:3 in a 16:9 window: pillarbox 1440 wide.
         assert_eq!(viewport(1920.0, 1080.0, Some(4.0 / 3.0)), (240.0, 0.0, 1440.0, 1080.0));
         // 21:9 in a 16:9 window: letterbox 823 high.
         assert_eq!(viewport(1920.0, 1080.0, Some(21.0 / 9.0)), (0.0, 128.0, 1920.0, 823.0));
+    }
+
+    #[test]
+    fn the_field_of_view_and_the_monitor() {
+        // The Field of view: the original's 50 by default (its focal length exactly), 5 degrees a
+        // step from 40 to 90 with no wrap, the slider in single degrees, kept in the file.
+        let mut s = DisplaySettings::default();
+        assert_eq!((s.fov, s.rows()[FOV_ROW].1.as_str()), (ORIGINAL_FOV, "50"));
+        assert_eq!(focal_for(ORIGINAL_FOV), neopets_sim::camera::FOCAL);
+        assert!((focal_for(90) - 240.0).abs() < 0.01 && focal_for(40) > focal_for(60));
+        s.change(FOV_ROW, 1, &[]);
+        assert_eq!(s.fov, 55);
+        for _ in 0..20 {
+            s.change(FOV_ROW, 1, &[]);
+        }
+        assert_eq!(s.fov, 90);
+        for _ in 0..20 {
+            s.change(FOV_ROW, -1, &[]);
+        }
+        assert_eq!(s.fov, 40);
+        assert!(is_slider(FOV_ROW) && is_slider(SOUND_ROWS[0]) && !is_slider(MONITOR_ROW));
+        s.set_slider(FOV_ROW, 0.0);
+        assert_eq!((s.fov, s.slider_fill(FOV_ROW)), (65, 50.0));
+        s.set_slider(FOV_ROW, 0.9);
+        assert_eq!(s.fov, 90);
+        s.set_slider(FOV_ROW, -0.9);
+        assert_eq!(s.fov, 40);
+        s.set_slider(FOV_ROW, -0.5 + 13.0 / 50.0);
+        assert_eq!(s.fov, 53);
+        assert_eq!(DisplaySettings::parse(&s.text()).fov, 53, "the choice is saved");
+        assert_eq!(DisplaySettings::parse("field of view = 200").fov, 90);
+        // The Monitor row: Current, then the monitors left to right, wrapping; a saved monitor not
+        // connected counts as Current; the name is kept in the file as it is.
+        let screen = |id: &str, x: i32, main: bool| Screen { entity: Entity::PLACEHOLDER, id: id.into(), size: (1920, 1080), at: (x, 0), main };
+        let list = [screen("A", -1920, false), screen("B", 0, true)];
+        assert_eq!((s.monitor.as_deref(), monitor_label(None, &list).as_str()), (None, "Current"));
+        let one = monitor_step(None, &list, 1);
+        assert_eq!(one.as_deref(), Some("A"));
+        assert_eq!(monitor_step(one.as_deref(), &list, 1).as_deref(), Some("B"));
+        assert_eq!(monitor_step(Some("B"), &list, 1), None);
+        assert_eq!(monitor_step(None, &list, -1).as_deref(), Some("B"));
+        assert_eq!(monitor_step(Some("gone"), &list, 1).as_deref(), Some("A"));
+        assert_eq!(monitor_label(Some("B"), &list), "2: 1920 x 1080 (main)");
+        assert_eq!(monitor_label(Some("gone"), &list), "Current");
+        assert_eq!(chosen_screen(Some("#1"), &list).map(|c| c.id.as_str()), Some("A"));
+        let name = format!("{0}{0}.{0}DISPLAY2", char::from(92u8));
+        s.monitor = Some(name.clone());
+        assert_eq!(DisplaySettings::parse(&s.text()).monitor, Some(name));
+        assert_eq!(DisplaySettings::parse("monitor = current").monitor, None);
     }
 
     #[test]

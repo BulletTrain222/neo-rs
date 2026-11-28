@@ -211,6 +211,8 @@ pub fn read_coop(
     play.play.coop_bump = settings.coop_bump || std::env::var("NEOPETS_COOP_BUMP").as_deref() == Ok("1");
     // The Gameplay page's Camera turning (NEOPETS_CAMERA_TURN=original, diagnostic, for traces too).
     play.play.camera_waits = settings.camera_waits && std::env::var("NEOPETS_CAMERA_TURN").as_deref() != Ok("original");
+    // The Display page's Field of view (NEOPETS_FOV=degrees, diagnostic, in DisplaySettings::load).
+    play.play.follow_focal = crate::display::focal_for(settings.fov);
     let alone = std::env::var("NEOPETS_NET_ALONE").ok().map_or(settings.coop_doors_alone, |v| v.trim() != "0");
     // NEOPETS_COOP_RANGE (diagnostic): Stay together's distance, whatever the row says.
     play.play.coop_range = std::env::var("NEOPETS_COOP_RANGE").ok().and_then(|v| v.trim().parse::<f32>().ok()).unwrap_or(settings.coop_range as f32);
@@ -520,7 +522,7 @@ pub fn split_cameras(
     play: Option<Res<PlayState>>,
     target: Res<crate::display::SceneTarget>,
     mut mains: Query<&mut Camera, (With<Camera3d>, With<crate::orbit::Orbit>, Without<PlayerCam>)>,
-    mut seconds: Query<(Entity, &PlayerCam, &mut Transform)>,
+    mut seconds: Query<(Entity, &PlayerCam, &mut Transform, &mut Projection)>,
     scene_views: Query<&Node, (With<crate::display::SceneView>, Without<PlayerView>)>,
     mut views: Query<(Entity, &PlayerView, &mut Node)>,
     mut images: ResMut<Assets<Image>>,
@@ -533,7 +535,7 @@ pub fn split_cameras(
     let players = if w > 1 && h > 1 { play.as_ref().map_or(1, |p| on_screen(&p.play)) } else { 1 };
     let side = settings.coop_split == 1;
     // Cameras and nodes of players no longer on screen go.
-    for (e, c, _) in &seconds {
+    for (e, c, _, _) in &seconds {
         if c.0 + 1 >= players {
             commands.entity(e).despawn();
         }
@@ -588,17 +590,23 @@ pub fn split_cameras(
         let eye = Vec3::from(o.camera.eye);
         let focus = Vec3::from(o.camera.focus);
         let want = Transform::from_translation(eye).looking_to(focus - eye, Vec3::Y);
-        match seconds.iter_mut().find(|(_, c, _)| c.0 == i) {
-            Some((e, _, mut t)) => {
+        // The Field of view (the Display page's), live, as player 1's.
+        let fov = 2.0 * (neopets_sim::camera::SCREEN.1 / (2.0 * play.play.follow_focal.max(1.0))).atan();
+        match seconds.iter_mut().find(|(_, c, _, _)| c.0 == i) {
+            Some((e, _, mut t, mut projection)) => {
                 if *t != want {
                     *t = want;
+                }
+                if let Projection::Perspective(pp) = projection.as_mut() {
+                    if (pp.fov - fov).abs() > 1e-6 {
+                        pp.fov = fov;
+                    }
                 }
                 if remade {
                     commands.entity(e).insert(RenderTarget::from(image));
                 }
             }
             None => {
-                let fov = 2.0 * (neopets_sim::camera::SCREEN.1 / (2.0 * neopets_sim::camera::FOCAL)).atan();
                 commands.spawn((
                     Camera3d::default(),
                     Camera { order: -2 - i as isize, ..default() },
