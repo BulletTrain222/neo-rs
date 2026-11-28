@@ -5571,6 +5571,13 @@ fn sync_characters(
             if gpu {
                 gpu_joints.insert(c.id, joints);
             }
+            // The townsfolk take no sun shadows on their bodies (the user's report 180: the
+            // world's shadows on them looked off); they still cast their own (Character shadows).
+            if c.townsfolk.is_some() {
+                for &e in &spawned {
+                    commands.entity(e).insert(bevy::light::NotShadowReceiver);
+                }
+            }
             skinned.insert(c.id, list);
             kids.insert(c.id, (spawned, None));
         }
@@ -6630,7 +6637,7 @@ fn play_trace(
         // NEOPETS_TRACE_HEROCLIP=n: the hero's state, clip and its progress every n ticks.
         if std::env::var("NEOPETS_TRACE_HEROCLIP").ok().and_then(|v| v.trim().parse::<u64>().ok()).is_some_and(|n| n > 0 && play.ticks % n == 0) {
             let c = play.player.hero.clip_state();
-            println!("HEROCLIP {} state {} action {} progress {:.3}", play.ticks, play.player.loco.state, c.action, c.progress);
+            println!("HEROCLIP {} state {} action {} progress {:.3} drawn {}", play.ticks, play.player.loco.state, c.action, c.progress, play.player.weapon_drawn);
         }
         // NEOPETS_TRACE_EYE=n: the camera every n ticks.
         if std::env::var("NEOPETS_TRACE_EYE").ok().and_then(|v| v.trim().parse::<u64>().ok()).is_some_and(|n| play.ticks % n == 0) {

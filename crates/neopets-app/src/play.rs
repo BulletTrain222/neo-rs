@@ -7887,7 +7887,11 @@ impl Play {
         if self.player.loco.state == hero_states::GUARD && self.shield.is_some() {
             self.draw_items(true);
         }
-        if matches!(self.player.loco.state, 25 | 28) || self.box_holds(self.running_seat()) {
+        // A talk clears them (Behavior 29 item 4: the talk, buy and other interaction branches);
+        // the showcase's own text box is not one: a new sword stays in the hand through it
+        // (SPEC-0021 Full-showcase task; the user's report 179).
+        let showing = self.showcase.as_ref().is_some_and(|s| s.seat == self.running_seat());
+        if matches!(self.player.loco.state, 25 | 28) || (self.box_holds(self.running_seat()) && !showing) {
             self.draw_items(false);
         }
     }

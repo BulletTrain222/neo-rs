@@ -393,7 +393,12 @@ fn hud_pass<const VIEW: u8>(
     static DUMPED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     if std::env::var_os("NEOPETS_TRACE_HUDNODES").is_some() && !DUMPED.swap(true, std::sync::atomic::Ordering::Relaxed) {
         let show = |n: usize| { let d = f.nodes[n]; format!("node {n} key {} kind {} handler {} mode {} arg {} data {} at ({},{}) {}x{} sprite {:?}", d.key, d.kind, d.handler, d.mode, d.arg, d.data, d.x, d.y, d.width, d.height, f.sprite(n).map(|s| (s.asset, s.frames, s.frame, s.columns, s.rows))) };
-        for k in [164u32, 166, 162] {
+        // (Also the equipment panels 0x1C to 0x1E, the Mote icon list 0xBA, and every node with
+        // the words' handlers 17, 19 and 20.)
+        for n in (0..f.nodes.len()).filter(|&n| matches!(f.nodes[n].handler, 17 | 19 | 20)) {
+            println!("HUDNODE handler {}: {} parent {:?}", f.nodes[n].handler, show(n), f.nodes[n].parent.map(&show));
+        }
+        for k in [164u32, 166, 162, 0x1C, 0x1D, 0x1E, 0xBA] {
             if let Some(n) = f.key(k) {
                 let mut sub = Vec::new();
                 subtree(f, n, &mut sub);
@@ -685,7 +690,7 @@ fn hud_pass<const VIEW: u8>(
     // key 0x9F at that id; none past the last child).
     let icon_children: Vec<usize> = f.key(0x9F).map(|g| f.children(g)).unwrap_or_default();
     let held = |id: i32| u16::try_from(id).ok().and_then(|id| p.state.items.get(&id)).is_some_and(|&n| n > 0);
-    let icon_art: HashMap<usize, Option<usize>> = ITEM_ICONS
+    let mut icon_art: HashMap<usize, Option<usize>> = ITEM_ICONS
         .iter()
         .enumerate()
         .filter_map(|(k, &key)| {
@@ -694,6 +699,35 @@ fn hud_pass<const VIEW: u8>(
             Some((f.key(key)?, art))
         })
         .collect();
+    // SPEC-0023 section 38: an equipment panel's Mote icon draws the equipped Mote's own icon,
+    // the k-th child of the Mote icon list (key 0xBA, k = id - 160). The icons are the sprite
+    // nodes gated by the words' handlers 19, 20 and 17 (words 0, 1 and 2: keys 164, 166 and 162
+    // in the panels, and the item screen's copies), with the tween copies (keys 165, 167 and 163);
+    // the disc's nodes hold a fixed Fire Mote, which the original overwrites at run time and
+    // never shows (the user's reports 185 and 186: every slot showed Fire). The list's own
+    // children (handler 17 too) are left as they are.
+    {
+        let list_root = f.key(0xBA);
+        let list: Vec<usize> = list_root.map(|g| f.children(g)).unwrap_or_default();
+        let art_of = |word: usize| {
+            let k = p.equipment.motes[p.hero_index.min(1)][word].and_then(|id| (id as usize).checked_sub(160));
+            k.and_then(|k| list.get(k).copied()).filter(|&n| f.sprite(n).is_some())
+        };
+        for n in (0..f.nodes.len()).filter(|&n| f.sprite(n).is_some() && !list_root.is_some_and(|r| under_node(f, n, r))) {
+            let word = match f.nodes[n].handler {
+                19 => 0,
+                20 => 1,
+                17 => 2,
+                _ => continue,
+            };
+            icon_art.insert(n, art_of(word));
+        }
+        for (key, word) in [(165u32, 0usize), (167, 1), (163, 2)] {
+            if let Some(n) = f.key(key) {
+                icon_art.insert(n, art_of(word));
+            }
+        }
+    }
     // SPEC-0021 5b / SPEC-0023 section 24: Mote k's icon shows while the hero owns it. The disc's
     // HUD tree gives the 32 x 32 icons (the sprites of the panel's icon group) no predicate, so
     // each icon takes the Mote of the nearest selection cell (handler 15, argument 0 to 13) by

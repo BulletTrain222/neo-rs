@@ -21,6 +21,8 @@ enum Row {
     InvertLR,
     InvertUD,
     Vibration,
+    /// This build's option: controllers move the game while its window is in the background.
+    Background,
     /// The developer menu's controller chord (up to three buttons).
     DevChord,
     Reset,
@@ -46,7 +48,7 @@ fn layout(tab: usize) -> ([Vec<Row>; 2], Vec<Vec<Row>>) {
         left.extend(binds(b::FIRST_BUTTON..b::L3));
         let mut right = vec![Row::Header("STICK BUTTONS, START, SELECT, D-PAD")];
         right.extend(binds(b::L3..b::ACTIONS));
-        ([left, right], vec![vec![Row::Vibration, Row::InvertLR, Row::InvertUD], vec![Row::DevChord], vec![Row::Reset, Row::Back]])
+        ([left, right], vec![vec![Row::Vibration, Row::InvertLR, Row::InvertUD], vec![Row::Background], vec![Row::DevChord], vec![Row::Reset, Row::Back]])
     }
 }
 
@@ -203,6 +205,7 @@ fn build(commands: &mut Commands, body: Entity, tab: usize) {
                 Row::InvertLR => "Invert camera left-right".into(),
                 Row::InvertUD => "Invert camera up-down".into(),
                 Row::Vibration => "Vibration".into(),
+                Row::Background => "Controller while the game is in the background".into(),
                 Row::DevChord => "Developer menu (up to 3 buttons held together)".into(),
                 Row::Reset => format!("Reset {} to defaults", TABS[tab]),
                 Row::Back => "Back".into(),
@@ -243,7 +246,7 @@ fn build(commands: &mut Commands, body: Entity, tab: usize) {
                         v.spawn((Text::default(), font(14.0), TextColor(GOLD), TextLayout::justify(Justify::Right).with_no_wrap(), Node { width: px(22), ..default() }, CtlValue(i)));
                     });
                 }
-                Row::MouseLook | Row::InvertY | Row::InvertLR | Row::InvertUD | Row::Vibration => {
+                Row::MouseLook | Row::InvertY | Row::InvertLR | Row::InvertUD | Row::Vibration | Row::Background => {
                     row.spawn((Text::default(), font(14.0), TextColor(GOLD), CtlValue(i)));
                 }
                 _ => {}
@@ -317,6 +320,7 @@ pub fn page_input(
     mut page: ResMut<ControlsPage>,
     mut bindings: ResMut<Bindings>,
     mut mute: ResMut<PadMute>,
+    windows: Query<&Window, With<PrimaryWindow>>,
 ) {
     let _span = crate::perf::span("page_input");
     let mut menu = menu;
@@ -330,7 +334,11 @@ pub fn page_input(
         }
     }
     page.closing = page.closing.saturating_sub(1);
-    mute.0 = page.open || page.closing > 0;
+    // With the window in the background the controllers are muted too, unless the Gamepad tab's
+    // option lets them play (NEOPETS_BACKGROUND_INPUT=1, diagnostic, the same): the user's
+    // reports 177 to 190, the camera turned while they played another game.
+    let away = windows.single().is_ok_and(|w| !w.focused) && !bindings.background_pad && std::env::var_os("NEOPETS_BACKGROUND_INPUT").is_none();
+    mute.0 = page.open || page.closing > 0 || away;
     if !page.open {
         return;
     }
@@ -476,6 +484,10 @@ pub fn page_input(
             bindings.invert_mouse_y = !bindings.invert_mouse_y;
             bindings.save();
         }
+        Row::Background if apply || left || right => {
+            bindings.background_pad = !bindings.background_pad;
+            bindings.save();
+        }
         Row::Sensitivity if apply || left || right => {
             let d: i32 = if left { -1 } else { 1 };
             let v = bindings.sensitivity as i32 + d;
@@ -506,6 +518,7 @@ pub fn page_input(
             } else {
                 bindings.pad = d.pad;
                 bindings.dev_chord = d.dev_chord;
+                bindings.background_pad = d.background_pad;
             }
             // And the moved options this tab shows: the inversion on both, the vibration on the
             // Gamepad tab (their start-up values).
@@ -601,6 +614,7 @@ pub fn show_page(
         let text = match list.get(v.0) {
             Some(Row::MouseLook) => on(bindings.mouse_look),
             Some(Row::InvertY) => on(bindings.invert_mouse_y),
+            Some(Row::Background) => (if bindings.background_pad { "PLAYS" } else { "IGNORED" }).to_string(),
             Some(r @ (Row::InvertLR | Row::InvertUD | Row::Vibration)) => {
                 let block = menu.as_ref().map(|m| m.flow.options.block).unwrap_or_default();
                 on(match r {
@@ -688,6 +702,8 @@ pub fn grab_cursor(
     let Ok((window, mut cursor)) = windows.single_mut() else { return };
     let on = bindings.mouse_look && in_play && window.focused && !dev.blocks_input() && !page.open && std::env::var_os("NEOPETS_NO_GRAB").is_none();
     look.0 = on;
+    // Frames the cursor has been locked (the first is passed over by read_pad).
+    look.1 = if on { look.1.saturating_add(1) } else { 0 };
     let mode = if on { CursorGrabMode::Locked } else { CursorGrabMode::None };
     if cursor.grab_mode != mode {
         cursor.grab_mode = mode;

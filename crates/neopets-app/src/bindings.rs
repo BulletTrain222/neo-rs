@@ -165,6 +165,10 @@ pub struct Bindings {
     /// Mouse camera speed, 1 to 20.
     pub sensitivity: u32,
     pub invert_mouse_y: bool,
+    /// Controllers move the game while its window is not focused (this build's option, off by
+    /// default: the user's reports 177 to 190, the camera turning while they played another
+    /// game with the same controller). Off, the game takes no controller input in the background.
+    pub background_pad: bool,
     /// The controller chord that opens and closes the developer menu: up to three buttons held
     /// together (the last of them pressed). Default LB + L3 + A.
     pub dev_chord: [Option<GamepadButton>; 3],
@@ -218,7 +222,7 @@ impl Default for Bindings {
         keys[LEFT] = two(Key(K::ArrowLeft), Key(K::Numpad4));
         keys[RIGHT] = two(Key(K::ArrowRight), Key(K::Numpad6));
         keys[SWITCH] = one(K::KeyH);
-        Self { keys, pad: Self::default_pad(), mouse_look: true, sensitivity: 6, invert_mouse_y: false, dev_chord: DEV_CHORD }
+        Self { keys, pad: Self::default_pad(), mouse_look: true, sensitivity: 6, invert_mouse_y: false, background_pad: false, dev_chord: DEV_CHORD }
     }
 }
 
@@ -240,6 +244,7 @@ impl Bindings {
             s.push_str(&format!("pad {} = {}\n", k + FIRST_BUTTON, b.map_or_else(|| "-".to_string(), pad_name)));
         }
         s.push_str(&format!("mouse look = {}\nsensitivity = {}\ninvert mouse y = {}\n", self.mouse_look, self.sensitivity, self.invert_mouse_y));
+        s.push_str(&format!("background pad = {}\n", self.background_pad));
         s.push_str(&format!("dev menu = {}\n", chord_name(&self.dev_chord)));
         s
     }
@@ -261,6 +266,7 @@ impl Bindings {
                     "mouse look" => b.mouse_look = value == "true",
                     "sensitivity" => b.sensitivity = value.parse().unwrap_or(6).clamp(1, 20),
                     "invert mouse y" => b.invert_mouse_y = value == "true",
+                    "background pad" => b.background_pad = value == "true",
                     "dev menu" => {
                         let mut c = [None; 3];
                         if value != "-" {
@@ -368,7 +374,7 @@ impl PadExclude {
 
 /// Whether the mouse turns the camera this frame (the cursor is grabbed in play).
 #[derive(Resource, Default)]
-pub struct MouseLook(pub bool);
+pub struct MouseLook(pub bool, pub u8);
 
 /// Mouse motion in pixels to a camera turn in radians: Mouse speed s turns 0.0006 s radians a
 /// pixel (s 6, the default: about 200 degrees for 1,000 pixels; s 20: about 690). Before, the
@@ -477,7 +483,9 @@ pub fn read_pad(keys: Res<ButtonInput<KeyCode>>, mouse: Res<ButtonInput<MouseBut
     let axis = |neg: usize, pos: usize| held.held(pos) as i32 as f32 - held.held(neg) as i32 as f32;
     pad.movement = Vec2::new(axis(MOVE_LEFT, MOVE_RIGHT), axis(MOVE_DOWN, MOVE_UP));
     pad.look = Vec2::new(axis(LOOK_LEFT, LOOK_RIGHT), axis(LOOK_DOWN, LOOK_UP));
-    if look.0 {
+    // The frame the cursor is locked again (a click back into the window) is passed over: its
+    // motion is the jump to the window, not a turn (the user's report 190).
+    if look.0 && look.1 > 1 {
         let d = motion.delta;
         let dy = if bindings.invert_mouse_y { d.y } else { -d.y };
         pad.mouse = Vec2::new(-mouse_turn(d.x, bindings.sensitivity), mouse_turn(dy, bindings.sensitivity));
@@ -495,6 +503,7 @@ mod tests {
         b.bind_pad(CROSS, GamepadButton::East);
         b.sensitivity = 11;
         b.invert_mouse_y = true;
+        b.background_pad = true;
         let t = b.text();
         assert_eq!(Bindings::parse(&t), b);
         assert_eq!(Bindings::parse(""), Bindings::default());

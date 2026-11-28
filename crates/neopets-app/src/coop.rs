@@ -264,7 +264,8 @@ pub fn read_coop(
     let walk = std::env::var_os("NEOPETS_COOP_WALK").is_some();
     let ticks = play.play.ticks;
     for i in 0..coop.seats.len() {
-        let pad = coop.seats[i].pad.and_then(|e| gamepads.get(e).ok()).map(|(_, g)| g);
+        // A muted controller (the bindings page, or the window in the background) moves no one.
+        let pad = coop.seats[i].pad.and_then(|e| gamepads.get(e).ok()).map(|(_, g)| g).filter(|_| !mute.0);
         let Some(g) = pad else {
             let s = &mut coop.seats[i];
             s.input = HeroInput::default();
