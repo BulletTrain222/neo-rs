@@ -398,6 +398,31 @@ fn hud_pass<const VIEW: u8>(
         for n in (0..f.nodes.len()).filter(|&n| matches!(f.nodes[n].handler, 17 | 19 | 20)) {
             println!("HUDNODE handler {}: {} parent {:?}", f.nodes[n].handler, show(n), f.nodes[n].parent.map(&show));
         }
+        // (And the placement fields of the Mote panel's chain to its prompt column.)
+        for n in [322usize, 330, 392, 548, 549, 550, 555, 556, 557, 706, 707] {
+            if let Some(d) = f.nodes.get(n) {
+                println!("HUDNODE place {n}: at ({},{}) scale ({},{}) align {} absolute {} pivot ({},{}) spacing {} {}x{}", d.x, d.y, d.scale_x, d.scale_y, d.align, d.absolute, d.pivot_x, d.pivot_y, f.nodes[d.parent.unwrap_or(n)].spacing, d.width, d.height);
+            }
+        }
+        // (And every face-button picture, assets 30, 32, 33 and 36, with its parent's subtree.)
+        for n in (0..f.nodes.len()).filter(|&n| f.sprite(n).is_some_and(|s| matches!(s.asset, 30 | 32 | 33 | 36))) {
+            println!("HUDNODE face: {} parent {:?}", show(n), f.nodes[n].parent.map(&show));
+            let chain: Vec<String> = std::iter::successors(f.nodes[n].parent, |&a| f.nodes[a].parent).map(|a| format!("{a}(key {} h {} at {},{})", f.nodes[a].key, f.nodes[a].handler, f.nodes[a].x, f.nodes[a].y)).collect();
+            println!("HUDNODE face chain {n}: {}", chain.join(" < "));
+            if let Some(par) = f.nodes[n].parent {
+                for c in f.children(par) { println!("HUDNODE face sibling: {}", show(c)); }
+            }
+        }
+        // (And the button-prompt group: the parent of the HUD page's predicate-25 node.)
+        let mut page = Vec::new();
+        if let Some(root) = f.screens.get(9).and_then(|s| s.node) {
+            subtree(f, root, &mut page);
+        }
+        if let Some(g) = page.iter().copied().find(|&n| f.nodes[n].handler == 25).and_then(|n| f.nodes[n].parent) {
+            let mut sub = Vec::new();
+            subtree(f, g, &mut sub);
+            for m in sub { println!("HUDNODE prompts: {} label {:?}", show(m), f.label(m).map(|l| String::from_utf8_lossy(&l.text).into_owned())); }
+        }
         for k in [164u32, 166, 162, 0x1C, 0x1D, 0x1E, 0xBA] {
             if let Some(n) = f.key(k) {
                 let mut sub = Vec::new();
@@ -550,12 +575,14 @@ fn hud_pass<const VIEW: u8>(
             let price = commands.spawn((Node { position_type: PositionType::Absolute, ..default() }, ImageNode::default(), Visibility::Hidden, HudPrice(line), HudOf::<VIEW>)).id();
             commands.entity(root).add_child(price);
         }
-        // The Mote panel's label (node 393 under group 392, variable 11) is a value text too.
+        // The Mote panel's label (node 393 under group 392, variable 11) is a value text too, and
+        // so are the labels of its button column ("Close" beside Triangle; the user's report 187:
+        // it was not drawn).
         let mut mote_texts = Vec::new();
         if f.nodes.len() > 392 {
             subtree(f, 392, &mut mote_texts);
         }
-        for &n in panel_nodes.iter().chain(mote_texts.iter().filter(|&&n| f.nodes[n].kind == 6 && f.values.get(&f.nodes[n].data).is_some_and(|v| v.variable == 11))).filter(|&&n| matches!(f.nodes[n].kind, 2 | 6)) {
+        for &n in panel_nodes.iter().chain(mote_texts.iter().filter(|&&n| f.nodes[n].kind == 2 || f.nodes[n].kind == 6 && f.values.get(&f.nodes[n].data).is_some_and(|v| v.variable == 11))).filter(|&&n| matches!(f.nodes[n].kind, 2 | 6)) {
             let child = commands.spawn((Node { position_type: PositionType::Absolute, ..default() }, ImageNode::default(), Visibility::Hidden, HudValue(n), HudOf::<VIEW>)).id();
             commands.entity(root).add_child(child);
         }
@@ -872,7 +899,11 @@ fn hud_pass<const VIEW: u8>(
             let (ax, ay, ..) = place(f, a, &xs, &ws, &ov);
             if a == n || !in_bars(n) { (x, y) } else { (ax, ay) }
         };
-        let shift = if items_open || in_mote || top == prompts.unwrap_or(usize::MAX) {
+        // The equipment panels belong with the Mote panel (they sit just right of its button
+        // column, as on the PS2's screen; the user's report 187: kept by the left edge, they
+        // stood left of the buttons on a wide window).
+        let centred = in_mote || Some(top) == equip;
+        let shift = if items_open || centred || top == prompts.unwrap_or(usize::MAX) {
             0.0
         } else if in_swing {
             ox
@@ -881,7 +912,7 @@ fn hud_pass<const VIEW: u8>(
         } else {
             edge_shift(gx, 512.0, ox)
         };
-        let shift_y = if items_open || in_mote {
+        let shift_y = if items_open || centred {
             0.0
         } else if in_dpad || in_journal || in_monster(n) || top == prompts.unwrap_or(usize::MAX) {
             oy
@@ -1110,9 +1141,10 @@ fn hud_pass<const VIEW: u8>(
         }
         let Some((handle, w, h, base)) = value_images.get(&key) else { continue };
         let (x, y, sx, sy) = place(f, n, &xs, &ws, &ov);
-        // With its panel: the Mote panel's stays centred, a panel's goes to the left edge, and
-        // one outside a panel by the third of the canvas it lies in.
-        let (shift, shift_y) = if top == 392 {
+        // With its panel: the Mote panel's and the equipment panels' stay centred (report 187),
+        // another panel's goes to the left edge, and one outside a panel by the third of the
+        // canvas it lies in.
+        let (shift, shift_y) = if top == 392 || Some(top) == equip {
             (0.0, 0.0)
         } else if top != n {
             (-ox, -oy)
