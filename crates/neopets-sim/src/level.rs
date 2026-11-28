@@ -3862,7 +3862,10 @@ fn chase_start(state: &mut GameState) -> Vec<Action> {
     // Step 2: SetAI_MovementType(0, 2), the parcel is taken and the chase starts.
     v.extend([MoveType { entity: 0, kind: 2 }, NavmeshAssign { entity: 0, mesh: 6 }]);
     state.remove_all(32);
-    state.set(127, true);
+    // SetGameState(127) at this point of step 2, not when the scene starts: a progress flag
+    // that rises plays its stinger, and 127's (the chase's, as its waypoint flags') played at the
+    // start of the scene (the user's report: "a sound at the beginning of the cut scene").
+    v.push(SetFlag { flag: 127, on: true });
     v.extend(chase(state));
     v
 }
@@ -23178,20 +23181,21 @@ mod tests {
 
     #[test]
     fn village_chase() {
-        // SPEC-0045 1023: trigger 17 starts the chase (7 and 127 set, item 32 taken); the chase
-        // thread walks waypoints 477 to 485 and sets 128 to 135 and then 136 as it goes.
+        // SPEC-0045 1023: trigger 17 starts the chase (7 set and item 32 taken at once, 127 set by
+        // step 2 after the scene, so its stinger is not heard at the start); the chase thread walks
+        // waypoints 477 to 485 and sets 128 to 135 and then 136 as it goes.
         let mut s = GameState::default();
         s.give(32, 1);
         let init = on_init(1023, &mut s);
         assert!(init.contains(&Action::RegisterTrigger { index: 17, routine: 6 }));
         assert!(init.contains(&Action::LoadRegion { slot: 2, region: Some(1026) }));
         let start = on_trigger(1023, 6, TriggerCall { index: 17, state: 1, object: true, square: false, block: -1 }, &mut s);
-        assert!(s.flag(7) && s.flag(127) && !s.has_item(32));
+        assert!(s.flag(7) && !s.flag(127) && !s.has_item(32));
         let flags: Vec<u16> = start.actions.iter().filter_map(|a| match a {
             Action::SetFlag { flag, .. } => Some(*flag),
             _ => None,
         }).collect();
-        assert_eq!(flags, (128..=136).collect::<Vec<_>>());
+        assert_eq!(flags, std::iter::once(127).chain(128..=136).collect::<Vec<_>>());
         assert!(start.actions.contains(&Action::GiveItem { item: 32, count: 1 }));
         // A reload mid-chase (128 to 130 set) resumes at waypoint 3 (locator 480).
         let mut s = GameState::default();
