@@ -1393,6 +1393,8 @@ struct HeroSight {
 
 #[derive(Clone)]
 pub struct Player {
+    /// The standing hero's idle picker (SPEC-0033 Hero idle picker).
+    pub idle: neopets_sim::hero::IdlePicker,
     /// This player's HUD record (co-op, not player 1, whose record is `Play::hud`): its bars
     /// group's timers and bar layouts from its own health and magic (SPEC-0023).
     pub hud: neopets_sim::hud::Hud,
@@ -2591,6 +2593,7 @@ impl Play {
         }
         let mut play = Self {
             player: Player {
+                idle: Default::default(),
                 hud: Default::default(),
                 quick: Default::default(),
                 mote_panel: Default::default(),
@@ -12608,6 +12611,12 @@ impl Play {
         // tick, with no input, set it standing each tick, so the host's walk restarted every
         // tick and never played).
         if !self.box_holds(None) && !self.net_follow {
+            // SPEC-0033 Hero idle picker: the standing hero's base idle, long idle and fidgets.
+            if self.player.loco.state == hero_states::STANCE {
+                let clip = self.player.hero.clip_state();
+                let rng = &mut self.rng;
+                self.player.loco.idle = self.player.idle.pick(self.player.weapon_drawn, input.l2, clip.action, clip.progress, &mut |lo, hi| rng.range(lo, hi));
+            }
             // While the guard timer runs the idle hero holds the shield up (animation 63).
             let id = if self.player.loco.state == hero_states::STANCE && self.player.guard_timer > 0 { 63 } else { self.player.loco.action() };
             self.player.hero.request(id, force);

@@ -280,6 +280,9 @@ pub struct Locomotion {
     pub p1: bool,
     /// The ground patch under the hero has kind word 1 or 6 (SPEC-0033 Behavior 4A.1): the slow walk.
     pub slow_patch: bool,
+    /// The standing hero's idle id this pass, from the host's `IdlePicker` (SPEC-0033 Hero idle
+    /// picker; 0, the base idle, until the host sets it).
+    pub idle: u32,
     /// The host's Tor with no Tattered Cloak: air attacks may start.
     pub air_ok: bool,
     /// The stick step of state 13 this tick.
@@ -416,6 +419,7 @@ impl Locomotion {
             shield: false,
             status_scale: 1.0,
             slow_patch: false,
+            idle: 0,
             carry: 0,
             one_shot_control: true,
             loop_ticks: 0,
@@ -806,6 +810,8 @@ impl Locomotion {
             SNEAK_WALK => 85,
             SNEAK_REVERSE => 82,
             RESPAWN => ANIM_LONG_LAND,
+            // The idle picker's id (the base idle, the long idle or a fidget).
+            STANCE => self.idle,
             _ => 0,
         }
     }
@@ -1300,9 +1306,118 @@ pub fn haste_left_world(floor: bool, gap: f32, dropped: f32) -> bool {
     !floor && (gap < 1.0 || dropped > 20.0)
 }
 
+/// SPEC-0033 Hero idle picker, run for the standing hero (state 1) each pass: the base idle B
+/// (1 with the weapon out, 35 while L2 is held, else 0); after a long-idle timer of 600 to 720
+/// ticks the long idle (157 with the weapon out, 35 with L2, else one of 158 to 161) with a
+/// fidget timer of 360 to 600 ticks; at its end a fidget (146 with L2, else one of 107 to 111);
+/// when the fidget's clip reaches progress 0.99, B again with a new long-idle timer. A current
+/// clip outside the idle cycle (the hero just stopped, or the weapon-out quirk: 107 to 111 are
+/// not in its cycle, so its fidget lasts one tick) restarts the cycle. Before this, Tor never
+/// played an idle but 0 (the user's report).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct IdlePicker {
+    /// 0 the base idle (counting the long-idle timer), 1 the long idle (counting the fidget
+    /// timer), 2 the fidget.
+    phase: u8,
+    long: Option<i32>,
+    fidget: i32,
+    request: u32,
+    /// Passes the fidget has been requested.
+    held: u32,
+}
+
+impl IdlePicker {
+    /// The id to request this pass. `current` and `progress`: the hero's playing clip; `draw(lo,
+    /// hi)`: the shared generator's draw over a closed range (SPEC-0008).
+    pub fn pick(&mut self, weapon: bool, l2: bool, current: u32, progress: f32, draw: &mut dyn FnMut(i32, i32) -> i32) -> u32 {
+        let base = if weapon {
+            1
+        } else if l2 {
+            35
+        } else {
+            0
+        };
+        let cycle: &[u32] = if weapon { &[1, 157, 155, 156] } else { &[0, 158, 159, 160, 161, 107, 108, 109, 110, 111, 146] };
+        if !cycle.contains(&current) || self.long.is_none() {
+            self.long = Some(draw(600, 720));
+            self.phase = 0;
+            self.request = base;
+            return base;
+        }
+        match self.phase {
+            0 => {
+                let left = self.long.unwrap_or(0) - 1;
+                self.long = Some(left);
+                self.request = base;
+                if left <= 0 {
+                    self.request = if weapon {
+                        157
+                    } else if l2 {
+                        35
+                    } else {
+                        158 + draw(0, 3) as u32
+                    };
+                    self.fidget = draw(360, 600);
+                    self.phase = 1;
+                }
+            }
+            1 => {
+                self.fidget -= 1;
+                if self.fidget <= 0 {
+                    self.request = if l2 { 146 } else { 107 + draw(0, 4) as u32 };
+                    self.phase = 2;
+                    self.held = 0;
+                }
+            }
+            _ => {
+                self.held += 1;
+                // The fidget's clip at its end (or a clip that never started: an id the hero's
+                // table lacks plays clip 0, SPEC-0040 Id miss).
+                if (current == self.request && progress >= 0.99) || (current != self.request && self.held > 2) {
+                    self.long = Some(draw(600, 720));
+                    self.phase = 0;
+                    self.request = base;
+                }
+            }
+        }
+        self.request
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_idle_picker_follows_the_spec_vector() {
+        // SPEC-0033 test vector: no weapon, no L2, long-idle timer 650: 0 for 650 passes, then
+        // the long idle (draw 2 gives 160) with the fidget timer 400; 400 passes later a fidget;
+        // when its clip reaches 0.99, 0 again with a new long-idle timer.
+        let mut draws = vec![650, 2, 400, 3, 700].into_iter();
+        let mut draw = |_: i32, _: i32| draws.next().unwrap_or(0);
+        let mut p = IdlePicker::default();
+        let mut clip = 0;
+        let mut ids = Vec::new();
+        for _ in 0..651 {
+            let id = p.pick(false, false, clip, 0.5, &mut draw);
+            ids.push(id);
+            clip = id;
+        }
+        assert!(ids[..650].iter().all(|&i| i == 0) && ids[650] == 160, "0 for 650 passes, then 160");
+        for k in 0..400 {
+            let id = p.pick(false, false, clip, 0.5, &mut draw);
+            clip = id;
+            assert_eq!(id, if k < 399 { 160 } else { 110 }, "pass {k}");
+        }
+        assert_eq!(p.pick(false, false, 110, 0.5, &mut draw), 110, "the fidget plays on");
+        assert_eq!(p.pick(false, false, 110, 0.995, &mut draw), 0, "its end returns to the base idle");
+        // The weapon out: base 1, and a hero that just stopped (clip 3) restarts the cycle.
+        let mut q = IdlePicker::default();
+        let mut d = |lo: i32, _: i32| lo;
+        assert_eq!(q.pick(true, false, 3, 0.0, &mut d), 1);
+        // The weapon-out quirk: fidget 107 is not in its cycle, so the next pass returns to 1.
+        assert_eq!(q.pick(true, false, 107, 0.0, &mut d), 1);
+    }
 
     #[test]
     fn hero_haste_left_world() {
