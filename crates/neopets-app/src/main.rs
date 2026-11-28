@@ -4657,7 +4657,7 @@ struct ItemPart;
 #[allow(clippy::too_many_arguments)]
 fn sync_items(
     mut commands: Commands,
-    state: Option<Res<PlayState>>,
+    state: Option<ResMut<PlayState>>,
     archive: Option<ResMut<Archive>>,
     mut markers: Query<(Entity, &ItemMarker, &mut Transform, &mut Visibility, Option<&Children>), Without<ShowcaseMarker>>,
     mut showcases: Query<(Entity, &ShowcaseMarker, &mut Transform, &mut Visibility, Option<&ChildOf>), Without<ItemMarker>>,
@@ -4673,8 +4673,10 @@ fn sync_items(
     mut coin_time: Local<f32>,
 ) {
     let _span = crate::perf::span("sync_items");
-    let Some(state) = state else { return };
+    let Some(mut state) = state else { return };
     let p = &state.play;
+    // Each new model's bound centre height, for its world item's effect (SPEC-0034 3.15).
+    let mut lifts: Vec<((u32, u32), f32)> = Vec::new();
     let (mesh, mats) = assets.get_or_insert_with(|| {
         let colour = |r, g, b| StandardMaterial { base_color: Color::srgb(r, g, b), unlit: true, ..default() };
         (
@@ -4803,6 +4805,9 @@ fn sync_items(
                 Some(Archive { disc, index }) => item_model(disc, index, &mut boot, id, pack).unwrap_or(None),
                 None => None,
             };
+            if let Some(m) = built.as_ref().filter(|m| m.min[1].is_finite() && m.max[1].is_finite()) {
+                lifts.push((key, 0.5 * (m.min[1] + m.max[1])));
+            }
             let list = built.map(|m| {
                 part_assets(&m, &mut meshes, &mut materials, &mut images)
                     .into_iter()
@@ -4845,6 +4850,9 @@ fn sync_items(
                     }),
                     None => None,
                 };
+                if let Some(m) = built.as_ref().filter(|m| m.min[1].is_finite() && m.max[1].is_finite()) {
+                    lifts.push((key, 0.5 * (m.min[1] + m.max[1])));
+                }
                 let list = built.map(|m| {
                     part_assets(&m, &mut meshes, &mut materials, &mut images)
                         .into_iter()
@@ -4877,6 +4885,9 @@ fn sync_items(
                 }
             }
         }
+    }
+    if !lifts.is_empty() {
+        state.play.item_lift.extend(lifts);
     }
 }
 
@@ -7618,9 +7629,10 @@ fn play_trace(
             // NEOPETS_TRACE_CLIMB: the grab-block (10) and stop-climbing (18) prompts are not pressed, so the hero keeps
             // walking into the block.
             // NEOPETS_TRACE_NOAUTO: prompts are not pressed (only NEOPETS_TRACE_SQUARE presses).
+            // NEOPETS_TRACE_NOTALK: a talk prompt is not pressed (a swing at a townsfolk stays a swing).
             square: (std::env::var_os("NEOPETS_TRACE_NOAUTO").is_none() && !story_order.quiet && play.prompt_shown.is_some() && !(mice && play.prompt_shown == Some(28) && !play.hero_in_cage()) && !(matches!(play.prompt_shown, Some(10 | 18)) && std::env::var_os("NEOPETS_TRACE_CLIMB").is_some()) && !(play.player.loco.state == neopets_sim::hero::BLOCK && std::env::var_os("NEOPETS_TRACE_BLOCK").is_some()))
                 || (stalk.is_some() && !matches!(play.player.loco.state, 22 | 40))
-                || play.talk_prompt || (play.buyable.is_some() && play.ticks % 30 == 0) || (play.save_prompt && play.ticks % 10 == 0) || (play.dialogue_open && play.ticks % 10 == 0 && std::env::var_os("NEOPETS_COOP_BOX").is_none()),
+                || (play.talk_prompt && std::env::var_os("NEOPETS_TRACE_NOTALK").is_none()) || (play.buyable.is_some() && play.ticks % 30 == 0) || (play.save_prompt && play.ticks % 10 == 0) || (play.dialogue_open && play.ticks % 10 == 0 && std::env::var_os("NEOPETS_COOP_BOX").is_none()),
             // NEOPETS_TRACE_GUARD=n (or "n-m"): the guard is held on every tick from tick n (up to
             // tick m) (diagnostic).
             // NEOPETS_TRACE_GUARD_ORB: the guard is held while one of the Darkest Faerie's

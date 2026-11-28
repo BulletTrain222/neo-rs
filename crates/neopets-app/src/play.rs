@@ -1215,12 +1215,20 @@ impl Character {
 
     /// An enemy kind is also not hittable in its melee or missile dodge (agro outer sub-state 5
     /// or 6) or, when not script-held, while animation 74, 75 or 76 plays (SPEC-0036 Hittable
-    /// predicate, tests 2 and 6).
+    /// predicate, tests 2 and 6). A townsfolk character (class 6) is never a hit candidate
+    /// (test 1, the townsfolk flag; report 198: Shanra took hits and flashed).
     pub fn unhittable(&self) -> bool {
         self.pet_like()
+            || self.townsfolk.is_some()
             || self.invulnerable
             || self.enemy.as_ref().is_some_and(|e| e.lying() || e.lock_vetoed(self.anim.clip_state().action) || (e.state == 19 && matches!(e.outer, 5 | 6)) || (!self.held && matches!(self.anim.clip_state().action, 74..=76)))
     }
+}
+
+/// The model a world item is drawn with, as the app caches it: boot models and potions are
+/// global (pack 0); other ids come from the spawning world.
+pub fn item_model_key(id: u16, pack: u32) -> (u32, u32) {
+    (id as u32, if matches!(id, 50..=59 | 98..=190) { 0 } else { pack })
 }
 
 /// A summon-reserved record of a character block (SPEC-0029 Behavior 31), with the character it
@@ -1977,6 +1985,12 @@ pub struct Play {
     /// the coin denominations, ids and motion words, enemy payouts due this tick, and the last
     /// pickup.
     pub pools: HashMap<u32, neopets_sim::items::ItemPool>,
+    /// Each world item's effect object (SPEC-0034 3.15): (pack, slot) to (token, item id,
+    /// handle).
+    item_fx: HashMap<(u32, usize), (u32, u16, usize)>,
+    /// The y the item effect is raised by, per item model (`item_model_key`): the model bound's
+    /// base plus half its height, filled by the app as it builds the models it draws.
+    pub item_lift: HashMap<(u32, u32), f32>,
     once: std::collections::HashSet<(u16, u32)>,
     pub luck: i32,
     coins: (Vec<i32>, Vec<u16>, Option<neopets_sim::items::CoinWords>),
@@ -2943,6 +2957,8 @@ impl Play {
             last_hurt: String::new(),
             shots: Default::default(),
             pools: HashMap::new(),
+            item_fx: HashMap::new(),
+            item_lift: HashMap::new(),
             once: Default::default(),
             luck: 0,
             coins,
@@ -13146,6 +13162,7 @@ impl Play {
         self.lock_step();
         self.npc_block_step();
         self.items_step();
+        self.item_effects_step();
         // SPEC-0023: the in-play HUD steps only while the in-play state runs, so not while a
         // dialogue box is up (co-op: one that holds player 1).
         if !self.box_holds(None) {
@@ -15725,6 +15742,70 @@ impl Play {
             self.reset_gives(pack);
         }
         self.pickup_step();
+    }
+
+    /// SPEC-0034 3.15 Use in play: each world item of a drawn world carries the effect its id
+    /// maps to (`items::effect_id`: sixteen ids to 759 to 786, the Motes to 951 to 964, none for
+    /// 139, 792 for the rest), placed at the item raised by its model bound's centre height
+    /// (`item_lift`; 0 until the app has built the model), with motion scale 1.5, updated each
+    /// tick with the camera as the listener, and stopped once the item is gone. Before this no
+    /// world item had its effect (report 200: the sword pieces had no sparkles). Online play:
+    /// each computer runs them from its own pools, as the world's placed effects.
+    fn item_effects_step(&mut self) {
+        let was = std::mem::replace(&mut self.effects.share.local, true);
+        self.item_effects_own();
+        self.effects.share.local = was;
+    }
+
+    fn item_effects_own(&mut self) {
+        let table = self.effect_table.clone();
+        let mut live = Vec::new();
+        for (&pack, pool) in &self.pools {
+            if !self.pack_drawn(pack) {
+                continue;
+            }
+            for (i, it) in pool.slots.iter().enumerate() {
+                let Some(it) = it else { continue };
+                let Some(effect) = neopets_sim::items::effect_id(it.id) else { continue };
+                let lift = self.item_lift.get(&item_model_key(it.id, pack)).copied().unwrap_or(0.0);
+                live.push(((pack, i), it.token, it.id, effect, [it.position[0], it.position[1] + lift, it.position[2]]));
+            }
+        }
+        let keep: std::collections::HashSet<((u32, usize), u32, u16)> = live.iter().map(|l| (l.0, l.1, l.2)).collect();
+        let gone: Vec<(u32, usize)> = self.item_fx.iter().filter(|(k, v)| !keep.contains(&(**k, v.0, v.1))).map(|(k, _)| *k).collect();
+        for k in gone {
+            if let Some((_, _, h)) = self.item_fx.remove(&k) {
+                self.effects.stop(&table, h);
+                self.effects.release(h);
+            }
+        }
+        if live.is_empty() {
+            return;
+        }
+        let (eye, focus) = (self.player.camera.eye, self.player.camera.focus);
+        let listener = Some((eye, unit([focus[0] - eye[0], focus[1] - eye[1], focus[2] - eye[2]])));
+        for (key, token, id, effect, at) in live {
+            let h = match self.item_fx.get(&key) {
+                Some(&(t, d, h)) if t == token && d == id && self.effects.objects.get(h).is_some_and(|o| o.is_some()) => h,
+                _ => {
+                    let mut o = neopets_sim::effect::EffectObject::new(&table, effect, at, neopets_sim::effect::IDENTITY);
+                    o.scale = Some(1.5);
+                    let h = self.effects.add_object(o);
+                    self.item_fx.insert(key, (token, id, h));
+                    // NEOPETS_TRACE_ITEMFX: each world item effect as it starts (diagnostic).
+                    if std::env::var_os("NEOPETS_TRACE_ITEMFX").is_some() {
+                        let found = self.effects.objects.get(h).is_some_and(|o| o.as_ref().is_some_and(|o| o.def.is_some()));
+                        println!("ITEMFX tick {}: item {id} of pack {} slot {} effect {effect} at ({:.1}, {:.1}, {:.1}) definition found {found}", self.ticks, key.0, key.1, at[0], at[1], at[2]);
+                    }
+                    h
+                }
+            };
+            self.effects.set_position(h, at);
+            if let Some(Some(o)) = self.effects.objects.get_mut(h) {
+                o.position = at;
+            }
+            self.effects.update(&table, h, listener, &mut self.rng);
+        }
     }
 
     /// SPEC-0021 Auto-collect for the running player: the nearest collectable item at its pickup

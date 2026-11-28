@@ -16186,6 +16186,10 @@ fn arena_return_1023(s: &mut GameState) -> Vec<Action> {
         Action::FadeOut { seconds: 0.0, wait: false },
         Action::HeroHpAtLeast { percent: 50.0 },
         Action::MoveHero { locator: 6 },
+        // This build's choice (R-0294): the eye is placed 10 in front of the hero, as the 1023
+        // world returns do (SPEC-0027 arrival table 1023), since MoveHero moves no camera and
+        // the eye otherwise stays at the load's entry placement until the hero walks.
+        Action::NormalCamera { distance: 10.0, angle: 0.0, release: false },
         Action::Equip { on: false },
         Action::FadeIn { seconds: 0.5, wait: false },
         wait(2.5),
@@ -23287,6 +23291,10 @@ mod tests {
         s.blackboard.insert((1, 90), 1);
         let a = super::arena_return_1023(&mut s);
         assert!(a.contains(&Action::MoveHero { locator: 6 }) && a.contains(&Action::Converse { entity: 66, line: 62 }));
+        // The camera is placed after the move (report 197).
+        let mv = a.iter().position(|x| *x == Action::MoveHero { locator: 6 });
+        let cam = a.iter().position(|x| matches!(x, Action::NormalCamera { .. }));
+        assert!(mv.is_some() && cam.is_some() && cam > mv, "the camera after the move");
         assert!(s.flag(381) && s.word(1023, 26) == 1);
         assert_eq!((s.blackboard.get(&(2, 90)), s.blackboard.get(&(1, 90))), (Some(&-1), Some(&0)));
         // Nothing without the return value.

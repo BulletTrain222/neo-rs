@@ -630,6 +630,10 @@ impl DisplaySettings {
             let v = v.trim();
             s.monitor = (!v.is_empty()).then(|| if v.bytes().all(|b| b.is_ascii_digit()) { format!("#{v}") } else { v.to_string() });
         }
+        // NEOPETS_NEIGHBOUR=original or full: the Neighbour world option for this run (diagnostic).
+        if let Ok(v) = std::env::var("NEOPETS_NEIGHBOUR") {
+            s.original_neighbour = v.trim().eq_ignore_ascii_case("original");
+        }
         // NEOPETS_MOVIES=0 or 1: Movie cutscenes for this run (diagnostic).
         if let Ok(v) = std::env::var("NEOPETS_MOVIES") {
             s.movies = v.trim() != "0";

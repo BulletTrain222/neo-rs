@@ -80,6 +80,15 @@ fn describe(world: &World, e: Entity) -> String {
         if let Some(o) = world.get::<crate::ObjectRoot>(x) {
             s.push_str(&format!("OBJECT pack {} index {} ", o.0, o.1));
         }
+        if let Some(w) = world.get::<crate::WorldPart>(x) {
+            s.push_str(&format!("{w:?} "));
+        }
+        if let Some(o) = world.get::<crate::BlockRoot>(x) {
+            s.push_str(&format!("BLOCK pack {} index {} ", o.0, o.1));
+        }
+        if let Some(o) = world.get::<crate::BreakableRoot>(x) {
+            s.push_str(&format!("BREAKABLE pack {} index {} ", o.0, o.1));
+        }
         if let Ok(names) = world.inspect_entity(x) {
             let names: Vec<String> = names.map(|c| c.name().to_string()).filter(|n| n.starts_with("neopets_app")).map(|n| n.rsplit("::").next().unwrap_or("").to_string()).collect();
             if !names.is_empty() {
