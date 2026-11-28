@@ -5016,6 +5016,20 @@ impl Play {
                     self.borrowed.insert((pack, slot), saved);
                     return r;
                 }
+                Action::ZoneReload { index } => {
+                    let Some((regions, region)) = level::village_zone_regions(index, &self.state) else { return None };
+                    match (0..2u8).find(|&s| self.slot_regions.get(&(pack, s)).is_some_and(|r| regions.contains(r))) {
+                        Some(slot) => {
+                            self.execute(Action::LoadRegion { slot, region: None }, pack);
+                            return self.execute(Action::LoadRegion { slot, region: Some(region) }, pack);
+                        }
+                        None => {
+                            if std::env::var_os("NEOPETS_TRACE_BIND").is_some() {
+                                println!("      zone reload of trigger {index}: no zone slot holds it, nothing loads");
+                            }
+                        }
+                    }
+                }
                 Action::ReturnSlot { slot } => {
                     if let Some(saved) = self.borrowed.remove(&(pack, slot)) {
                         return self.execute(Action::LoadRegion { slot, region: saved }, pack);

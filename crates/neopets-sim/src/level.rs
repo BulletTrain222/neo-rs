@@ -69,6 +69,10 @@ pub enum Action {
     /// The slot-swap thread with argument 1 at the scene's end: the saved region is loaded back
     /// (the slot emptied when it held none) and the slot is the zones' again.
     ReturnSlot { slot: u8 },
+    /// A zone reload (SPEC-0045 1023, the chase's catch): when one of the zone slots holds
+    /// trigger `index`'s plain zone, that slot is reset and reloaded with the zone's replacement
+    /// test applied now (`village_zone_regions`); when none holds it, nothing loads.
+    ZoneReload { index: u16 },
     /// A slot request: changes the slot only when it holds something else; None empties it.
     RequestRegion { slot: u8, region: Option<u32> },
     /// The sound host calls (SPEC-0031 Script sound calls): PlaySound (a one-shot), LoopSound (a
@@ -3806,8 +3810,12 @@ fn chase(state: &GameState) -> Vec<Action> {
         if k < 8 {
             v.extend([SetFlag { flag: 128 + k, on: true }, EntityAnim { entity: 0, anim: 44, looped: false, wait: false }, wait(0.2)]);
         } else {
-            v.extend([SetFlag { flag: 136, on: true }, HoldHero, FadeOut { seconds: 1.0, wait: true }, LoadRegion { slot: 2, region: Some(1023 + 1 + 2) }]);
-            v.extend([GiveItem { item: 32, count: 1 }, WaitLoads, PlayFmv { movie: 4 }, ReturnCamera { preset: -1, release: true }, FadeIn { seconds: 1.0, wait: true }]);
+            v.extend([SetFlag { flag: 136, on: true }, HoldHero, HeroAnim { anim: 0, wait: false }, FadeOut { seconds: 1.0, wait: true }, LoadRegion { slot: 2, region: Some(1023 + 1 + 2) }]);
+            // The zone reload with zone 2 (trigger 29's plain zone): with 136 just set it brings
+            // region 1040 (the Old Knight and Rory) in place of 1039 when the hero is inside its
+            // sphere, as he is at the catch (the user's report 192: it was not built, and the Old
+            // Knight was missing).
+            v.extend([GiveItem { item: 32, count: 1 }, ZoneReload { index: 29 }, WaitLoads, PlayFmv { movie: 4 }, ReturnCamera { preset: -1, release: true }, FadeIn { seconds: 1.0, wait: true }]);
         }
     }
     v
@@ -16258,6 +16266,21 @@ const VILLAGE_ZONES: [[Zone; 8]; 2] = {
 /// paths, and the next candidate loads when every walker has finished. The region is 1023 + 1 +
 /// j. So the arena district's region 1035 (sphere 27) stays loaded while the cycle zone of
 /// sphere 31 takes the other slot.
+/// The regions of 1023 trigger `index`'s plain zone (its plain region and its replacement, the
+/// same when it has none) and the one its replacement test picks now; None for an empty or
+/// cycle zone (SPEC-0045 1023, the chase's zone reload).
+pub fn village_zone_regions(index: u16, s: &GameState) -> Option<([u32; 2], u32)> {
+    let set = (s.flag(10) || s.flag(11)) as usize;
+    match *index.checked_sub(27).and_then(|z| VILLAGE_ZONES[set].get(z as usize))? {
+        Zone::Plain(n, r, a, b) => {
+            let pick = if r >= 0 && (a == 0 || s.flag(a)) && (b == 0 || !s.flag(b)) { r } else { n };
+            let region = |j: i32| 1024 + j as u32;
+            Some(([region(n), region(if r >= 0 { r } else { n })], region(pick)))
+        }
+        _ => None,
+    }
+}
+
 fn village_zone(index: u16, s: &GameState) -> Vec<Action> {
     let set = (s.flag(10) || s.flag(11)) as usize;
     let Some(&zone) = index.checked_sub(27).and_then(|z| VILLAGE_ZONES[set].get(z as usize)) else { return Vec::new() };
