@@ -165,6 +165,10 @@ The game reads a virtual PS2 controller. Every button can be rebound for keyboar
 gamepad under **Options → Keyboard & Gamepad**. Xbox and PlayStation pads work, and the
 on-screen button pictures can show PlayStation, Xbox or keyboard keys.
 
+**Options → Mods** holds the input display (your buttons and sticks on screen, for videos and
+speedruns) and the mods you put in the `mods/` folder; [mods/README.md](mods/README.md) says how
+to make one. Mods are not part of the original game.
+
 | Action (PS2 button) | Keyboard and mouse (default) |
 |---|---|
 | Move | `W` `A` `S` `D` |
@@ -234,6 +238,7 @@ See [docs/MULTIPLAYER.md](docs/MULTIPLAYER.md) for the rules and every option.
 | `--autoplay` | Let the autopilot play |
 | `--screenshot-at <s>` `--screenshot <png>` | Save a screenshot after some seconds and exit |
 | `--hide-hud` | Hide the HUD |
+| `--no-mods` | Start with every mod off for this run (your Mods page choices are kept) |
 | `--play-trace <ticks>` | Run without a window and print the game state each tick |
 | `--resource <n>` | Open the resource viewer at a resource number |
 
@@ -295,7 +300,7 @@ neo-rs/
 ├── third_party/
 │   └── ps2-float/      # PS2 float arithmetic (MIT OR Apache-2.0)
 ├── assets/             # art made for this build (the Cloud Beast model), not from the disc
-├── mods/               # your local replacement files (ignored by git)
+├── mods/               # your mods, one folder each (ignored by git; mods/README.md says how)
 ├── *.cmd               # Set-ISO, Inspect-ISO, Run, Check, Progress
 └── LICENSE             # BSD Zero Clause License (0BSD)
 ```

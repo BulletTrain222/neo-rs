@@ -1,0 +1,403 @@
+//! The mod manager (this build's own feature, the user's request of 2026-11-29; not in the
+//! original game). A mod is a folder in `mods/` beside the game with a `mod.txt` saying what it
+//! is (mods/README.md). The Mods page (Options) lists the mods found there, switches each on or
+//! off and sets their load order (a later mod wins where two change the same thing), and holds
+//! the built-in mods that come with the game (the input display). The choices are kept in
+//! private/mods.txt; `--no-mods` starts with every mod off for that run and keeps the choices.
+//!
+//! Mods hold files only: no code from a mod is run. Nothing from the disc may go in a mod; the
+//! game's own content always comes from the player's ISO.
+use bevy::prelude::*;
+use std::path::{Path, PathBuf};
+
+/// The mods folder, beside the game (the game's folder is the working directory).
+pub const MODS_DIR: &str = "mods";
+/// The player's choices: the built-in mods' settings and the mods in load order.
+pub const MODS_FILE: &str = "private/mods.txt";
+/// The file that makes a folder a mod.
+pub const MANIFEST: &str = "mod.txt";
+/// The largest mod.txt read.
+const MANIFEST_LIMIT: u64 = 64 * 1024;
+/// What a mod may say it adds that this version loads (none yet).
+pub const SUPPORTED: [&str; 0] = [];
+
+/// The input display's corners, sizes (name, scale) and button pictures.
+pub const CORNERS: [&str; 4] = ["Bottom left", "Bottom right", "Top left", "Top right"];
+pub const SIZES: [(&str, f32); 3] = [("Small", 0.75), ("Medium", 1.0), ("Large", 1.35)];
+pub const STYLES: [&str; 2] = ["Xbox", "PlayStation"];
+
+/// What a mod's mod.txt says.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Manifest {
+    pub name: String,
+    pub version: String,
+    pub author: String,
+    pub description: String,
+    /// The mod changes how the game plays ("type = gameplay"); else it only changes the look or
+    /// sound ("cosmetic", the default). Achievements and the leaderboard will count a run with a
+    /// gameplay mod on as modded.
+    pub gameplay: bool,
+    /// What it adds ("adds = texture, music").
+    pub adds: Vec<String>,
+}
+
+/// Read a mod.txt: "key = value" lines, '#' starts a comment line. The name is required.
+/// Returns the manifest (None when it cannot be used) and the problems found.
+pub fn parse_manifest(text: &str) -> (Option<Manifest>, Vec<String>) {
+    let mut m = Manifest::default();
+    let mut problems = Vec::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let Some((k, v)) = line.split_once('=') else {
+            problems.push(format!("A line without \"=\": {}", short(line, 40)));
+            continue;
+        };
+        let v = v.trim().to_string();
+        match k.trim().to_ascii_lowercase().as_str() {
+            "name" => m.name = v,
+            "version" => m.version = v,
+            "author" => m.author = v,
+            "description" => m.description = v,
+            "type" => match v.to_ascii_lowercase().as_str() {
+                "gameplay" => m.gameplay = true,
+                "cosmetic" => m.gameplay = false,
+                _ => problems.push(format!("Unknown type \"{}\" (cosmetic or gameplay)", short(&v, 20))),
+            },
+            "adds" => m.adds = v.split(',').map(|a| a.trim().to_ascii_lowercase()).filter(|a| !a.is_empty()).collect(),
+            other => problems.push(format!("Unknown key \"{}\"", short(other, 20))),
+        }
+    }
+    if m.name.is_empty() {
+        problems.insert(0, "No name (a \"name = ...\" line)".into());
+        return (None, problems);
+    }
+    for a in &m.adds {
+        if !SUPPORTED.contains(&a.as_str()) {
+            problems.push(format!("Adds \"{}\", which this version cannot load yet", short(a, 20)));
+        }
+    }
+    (Some(m), problems)
+}
+
+fn short(s: &str, n: usize) -> String {
+    if s.chars().count() <= n {
+        s.to_string()
+    } else {
+        s.chars().take(n).collect::<String>() + "..."
+    }
+}
+
+/// A mod folder found in the mods folder, in load order.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Installed {
+    pub folder: String,
+    pub on: bool,
+    pub manifest: Option<Manifest>,
+    pub problems: Vec<String>,
+}
+
+/// The mods: the built-in ones' settings and the installed ones in load order.
+#[derive(Resource, Clone, Debug, PartialEq)]
+pub struct Mods {
+    pub input_display: bool,
+    pub input_corner: usize,
+    pub input_size: usize,
+    pub input_style: usize,
+    pub installed: Vec<Installed>,
+    /// Started with `--no-mods`: every mod is off this run (the choices are kept).
+    pub safe: bool,
+}
+
+impl Default for Mods {
+    fn default() -> Self {
+        Self { input_display: false, input_corner: 0, input_size: 1, input_style: 0, installed: Vec::new(), safe: false }
+    }
+}
+
+impl Mods {
+    /// Read private/mods.txt's text. The installed list keeps only the folders and their on/off
+    /// choices; `scan` fills in what each folder holds.
+    pub fn parse(text: &str) -> Self {
+        let mut s = Self::default();
+        for line in text.lines() {
+            let line = line.trim();
+            if line.starts_with('#') {
+                continue;
+            }
+            let Some((k, v)) = line.split_once('=') else { continue };
+            let v = v.trim();
+            let index = |n: usize, now: usize| v.parse::<usize>().ok().filter(|&i| i < n).unwrap_or(now);
+            match k.trim() {
+                "input display" => s.input_display = v == "on",
+                "input display corner" => s.input_corner = index(CORNERS.len(), s.input_corner),
+                "input display size" => s.input_size = index(SIZES.len(), s.input_size),
+                "input display buttons" => s.input_style = index(STYLES.len(), s.input_style),
+                k @ ("mod on" | "mod off") if !v.is_empty() && !s.installed.iter().any(|m| m.folder == v) => {
+                    s.installed.push(Installed { folder: v.to_string(), on: k == "mod on", manifest: None, problems: Vec::new() });
+                }
+                _ => {}
+            }
+        }
+        s
+    }
+
+    /// private/mods.txt's text.
+    pub fn text(&self) -> String {
+        let mut t = String::from("# neo-rs mods (the Mods page writes this file).\n# The built-in mods' settings, then each mod folder in load order: a later mod wins.\n");
+        t += &format!("input display = {}\n", if self.input_display { "on" } else { "off" });
+        t += &format!("input display corner = {}\n", self.input_corner);
+        t += &format!("input display size = {}\n", self.input_size);
+        t += &format!("input display buttons = {}\n", self.input_style);
+        for m in &self.installed {
+            t += &format!("mod {} = {}\n", if m.on { "on" } else { "off" }, m.folder);
+        }
+        t
+    }
+
+    /// The saved choices and the mods folder as it is now; `safe` for `--no-mods`.
+    pub fn load(safe: bool) -> Self {
+        let mut s = std::fs::read_to_string(MODS_FILE).map(|t| Self::parse(&t)).unwrap_or_default();
+        s.safe = safe;
+        s.scan(Path::new(MODS_DIR));
+        s
+    }
+
+    pub fn save(&self) {
+        let _ = std::fs::create_dir_all("private");
+        if let Err(e) = std::fs::write(MODS_FILE, self.text()) {
+            eprintln!("mods: could not save {MODS_FILE}: {e}");
+        }
+    }
+
+    /// Look in the mods folder: the folders already listed keep their place and choice, new ones
+    /// are added at the end (off, in name order), and folders that are gone leave the list.
+    pub fn scan(&mut self, dir: &Path) {
+        let mut folders: Vec<String> = std::fs::read_dir(dir)
+            .map(|rd| {
+                rd.flatten()
+                    // Real folders only (no links), and not hidden ones.
+                    .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+                    .filter_map(|e| e.file_name().into_string().ok())
+                    .filter(|n| !n.starts_with('.'))
+                    .collect()
+            })
+            .unwrap_or_default();
+        folders.sort_by_key(|n| n.to_lowercase());
+        let mut list: Vec<Installed> = self.installed.iter().filter(|m| folders.contains(&m.folder)).cloned().collect();
+        for f in folders {
+            if !list.iter().any(|m| m.folder == f) {
+                list.push(Installed { folder: f, on: false, manifest: None, problems: Vec::new() });
+            }
+        }
+        for m in &mut list {
+            let (manifest, problems) = read_manifest(&dir.join(&m.folder));
+            m.manifest = manifest;
+            m.problems = problems;
+            // A mod that cannot be read cannot be on.
+            if m.manifest.is_none() {
+                m.on = false;
+            }
+        }
+        self.installed = list;
+    }
+
+    /// Change built-in setting `which` (0 the input display, 1 its corner, 2 its size, 3 its
+    /// buttons) by `delta`, wrapping.
+    pub fn change_built_in(&mut self, which: usize, delta: i32) {
+        let step = |i: usize, n: usize| (i as i32 + delta).rem_euclid(n as i32) as usize;
+        match which {
+            0 => self.input_display = !self.input_display,
+            1 => self.input_corner = step(self.input_corner, CORNERS.len()),
+            2 => self.input_size = step(self.input_size, SIZES.len()),
+            3 => self.input_style = step(self.input_style, STYLES.len()),
+            _ => {}
+        }
+    }
+
+    /// Switch installed mod k on or off (a mod whose mod.txt cannot be used stays off).
+    pub fn toggle(&mut self, k: usize) {
+        if let Some(m) = self.installed.get_mut(k).filter(|m| m.manifest.is_some()) {
+            m.on = !m.on;
+        }
+    }
+
+    /// Move installed mod k one place earlier (`up`) or later in the load order.
+    pub fn move_mod(&mut self, k: usize, up: bool) {
+        let n = self.installed.len();
+        if up && k > 0 && k < n {
+            self.installed.swap(k, k - 1);
+        } else if !up && k + 1 < n {
+            self.installed.swap(k, k + 1);
+        }
+    }
+
+    pub fn input_display_on(&self) -> bool {
+        self.input_display && !self.safe
+    }
+
+    /// Whether a mod that changes how the game plays is on this run.
+    #[allow(dead_code)]
+    pub fn gameplay_on(&self) -> bool {
+        !self.safe && self.installed.iter().any(|m| m.on && m.manifest.as_ref().is_some_and(|x| x.gameplay))
+    }
+
+    /// Installed mod k's row: its name, and on, off or broken.
+    pub fn row(&self, k: usize) -> Option<(String, String)> {
+        let m = self.installed.get(k)?;
+        let name = m.manifest.as_ref().map_or(m.folder.as_str(), |x| x.name.as_str());
+        let value = match (&m.manifest, m.on, self.safe) {
+            (None, ..) => "Broken",
+            (_, true, true) => "Off this run",
+            (_, true, false) => "On",
+            (_, false, _) => "Off",
+        };
+        Some((short(name, 34), value.into()))
+    }
+
+    /// Installed mod k's details for the help line.
+    pub fn details(&self, k: usize) -> String {
+        let Some(m) = self.installed.get(k) else {
+            return "No mods in the mods folder yet. Each mod is a folder there with a mod.txt (mods/README.md says how to write one): open the folder below, put a mod in it, then Reload mods.".into();
+        };
+        let mut t = match &m.manifest {
+            Some(x) => {
+                let mut t = x.name.clone();
+                if !x.version.is_empty() {
+                    t += &format!(" {}", x.version);
+                }
+                if !x.author.is_empty() {
+                    t += &format!(" by {}", x.author);
+                }
+                t += if x.gameplay { " (changes how the game plays)" } else { " (cosmetic)" };
+                t += ".";
+                if !x.description.is_empty() {
+                    t += &format!(" {}", x.description);
+                }
+                t
+            }
+            None => "This folder's mod.txt cannot be used, so the mod stays off.".into(),
+        };
+        t += &format!(" Folder: mods/{}.", m.folder);
+        if !m.problems.is_empty() {
+            t += &format!(" Problems: {}.", m.problems.join("; "));
+        }
+        t += " Left or right switches it on or off; L2 and R2 move it earlier or later in the load order.";
+        if self.safe {
+            t = format!("Started with --no-mods: every mod is off this run (your choices are kept). {t}");
+        }
+        t
+    }
+
+    /// One line for the log: what was found and what is on.
+    pub fn summary(&self) -> String {
+        let on: Vec<&str> = self.installed.iter().filter(|m| m.on).map(|m| m.folder.as_str()).collect();
+        format!(
+            "mods: {} found in {MODS_DIR}/, on: {}; input display {}{}",
+            self.installed.len(),
+            if on.is_empty() { "none".to_string() } else { on.join(", ") },
+            if self.input_display { "on" } else { "off" },
+            if self.safe { " (--no-mods: all off this run)" } else { "" }
+        )
+    }
+}
+
+/// A mod folder's mod.txt.
+fn read_manifest(folder: &Path) -> (Option<Manifest>, Vec<String>) {
+    let path = folder.join(MANIFEST);
+    match std::fs::metadata(&path) {
+        Err(_) => return (None, vec!["No mod.txt, so this folder is not a mod".into()]),
+        Ok(md) if !md.is_file() => return (None, vec!["mod.txt is not a file".into()]),
+        Ok(md) if md.len() > MANIFEST_LIMIT => return (None, vec!["mod.txt is larger than 64 KB".into()]),
+        Ok(_) => {}
+    }
+    match std::fs::read(&path).map(String::from_utf8) {
+        Ok(Ok(text)) => parse_manifest(text.trim_start_matches('\u{feff}')),
+        Ok(Err(_)) => (None, vec!["mod.txt is not UTF-8 text".into()]),
+        Err(e) => (None, vec![format!("mod.txt cannot be read: {e}")]),
+    }
+}
+
+/// Open the mods folder in File Explorer (made first when missing).
+pub fn open_folder() {
+    let dir = PathBuf::from(MODS_DIR);
+    let _ = std::fs::create_dir_all(&dir);
+    let dir = dir.canonicalize().unwrap_or(dir);
+    #[cfg(windows)]
+    {
+        if let Err(e) = std::process::Command::new("explorer").arg(&dir).spawn() {
+            eprintln!("mods: could not open {}: {e}", dir.display());
+        }
+    }
+    #[cfg(not(windows))]
+    eprintln!("mods: the mods folder is {}", dir.display());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_mod_txt_is_read_with_its_problems() {
+        let (m, p) = parse_manifest("# a comment\nname = Brighter Sky\nversion = 1.0\nauthor = Someone\ndescription = A sky.\ntype = cosmetic\nadds = texture\n");
+        let m = m.expect("usable");
+        assert_eq!((m.name.as_str(), m.version.as_str(), m.author.as_str(), m.gameplay), ("Brighter Sky", "1.0", "Someone", false));
+        assert_eq!(m.adds, ["texture"]);
+        assert_eq!(p, ["Adds \"texture\", which this version cannot load yet"]);
+        let (m, p) = parse_manifest("type = gameplay\ncolour = red\nno equals here");
+        assert!(m.is_none() && p[0].starts_with("No name") && p.len() == 3, "{p:?}");
+        let (m, _) = parse_manifest("Name = Hard Mode\nTYPE = Gameplay\n");
+        assert!(m.is_some_and(|m| m.gameplay), "keys and the type ignore case");
+    }
+
+    #[test]
+    fn choices_round_trip_and_the_load_order_moves() {
+        let mut s = Mods::parse("input display = on\ninput display corner = 3\ninput display size = 9\nmod on = B\nmod off = A\nmod on = B\n");
+        assert!(s.input_display && s.input_corner == 3 && s.input_size == 1, "a bad size keeps the default");
+        assert_eq!(s.installed.iter().map(|m| (m.folder.as_str(), m.on)).collect::<Vec<_>>(), [("B", true), ("A", false)], "a repeated folder is listed once");
+        let mut t = Mods::parse(&s.text());
+        t.safe = s.safe;
+        assert_eq!(t, s);
+        s.move_mod(1, true);
+        assert_eq!(s.installed[0].folder, "A");
+        s.move_mod(0, true);
+        s.move_mod(1, false);
+        assert_eq!(s.installed[0].folder, "A", "the ends stay put");
+        s.change_built_in(1, 1);
+        assert_eq!(s.input_corner, 0, "the corner wraps");
+        s.change_built_in(0, -1);
+        assert!(!s.input_display);
+        s.safe = true;
+        s.input_display = true;
+        assert!(!s.input_display_on(), "--no-mods turns the built-in mods off too");
+    }
+
+    #[test]
+    fn the_scan_keeps_the_order_and_adds_new_folders_off() {
+        let dir = std::env::temp_dir().join(format!("neo-rs-mods-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for (f, text) in [("zeta", Some("name = Zeta\ntype = gameplay\n")), ("alpha", Some("name = Alpha\n")), ("broken", Some("version = 2\n")), ("empty", None)] {
+            std::fs::create_dir_all(dir.join(f)).unwrap();
+            if let Some(t) = text {
+                std::fs::write(dir.join(f).join(MANIFEST), t).unwrap();
+            }
+        }
+        std::fs::write(dir.join("README.md"), "not a folder").unwrap();
+        let mut s = Mods::parse("mod on = zeta\nmod on = gone\nmod on = broken\n");
+        s.scan(&dir);
+        let order: Vec<(&str, bool)> = s.installed.iter().map(|m| (m.folder.as_str(), m.on)).collect();
+        assert_eq!(order, [("zeta", true), ("broken", false), ("alpha", false), ("empty", false)], "kept first, then new by name; a gone folder leaves; a broken one is off");
+        assert!(s.gameplay_on());
+        assert_eq!(s.row(0), Some(("Zeta".into(), "On".into())));
+        assert_eq!(s.row(1), Some(("broken".into(), "Broken".into())));
+        s.toggle(1);
+        assert!(!s.installed[1].on, "a broken mod cannot be switched on");
+        assert!(s.details(3).contains("No mod.txt"));
+        s.safe = true;
+        assert_eq!(s.row(0).unwrap().1, "Off this run");
+        assert!(!s.gameplay_on());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

@@ -5,7 +5,7 @@
 Builds the game (release, --locked), then writes
 private/release/neo-rs-<version>-windows-x64.zip holding:
   neopets-app.exe, Setup.cmd, README.txt, LICENSE, THIRD-PARTY-LICENSES.txt,
-  assets/ (this build's own models), private/README.txt.
+  assets/ (this build's own models), private/README.txt, mods/README.txt (how to add mods).
 No game data goes in: the game reads everything from the player's own ISO.
 """
 import hashlib
@@ -107,7 +107,8 @@ Playing
   Esc pauses. Every input can be changed under Options, Keyboard & Gamepad; Xbox and
   PlayStation controllers work.
 - Options also has Display, Gameplay, Sound and Multiplayer pages (split screen for 2 to 4
-  players on one computer, and online play).
+  players on one computer, and online play), and a Mods page: the input display, and the mods
+  you put in the mods folder (mods\\README.txt says how).
 - End saves a bug report (a picture and the game's state) in private\\reports.
 - If the game closes by itself, private\\crash.log says why.
 
@@ -146,6 +147,7 @@ def main():
         'LICENSE': (ROOT / 'LICENSE').read_bytes(),
         'THIRD-PARTY-LICENSES.txt': text.replace('\n', '\r\n').encode('utf-8'),
         'private/README.txt': b'Your saves, settings, the ISO\'s place, bug reports and crash logs are kept here.\r\n',
+        'mods/README.txt': (ROOT / 'mods' / 'README.md').read_text(encoding='utf-8').replace('\r\n', '\n').replace('\n', '\r\n').encode('utf-8'),
     }
     for f in sorted((ROOT / 'assets').rglob('*')):
         if f.is_file():

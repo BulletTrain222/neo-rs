@@ -355,6 +355,8 @@ pub struct Flow {
     /// The window shows the Gameplay page's rows rather than the Display page's.
     /// The page the Display window shows: 0 Display, 1 Gameplay, 2 Multiplayer.
     pub display_page: u8,
+    /// The Mods page: how many mods the mods folder holds (display.rs `take_requests`).
+    pub display_mods: usize,
     /// The tab of a tabbed page (display.rs `tabs`: the Display and Multiplayer pages) and how
     /// many players play (the Multiplayer page's controller rows).
     pub display_tab: u8,
@@ -459,7 +461,7 @@ pub fn start_options() -> neopets_sim::options::Options {
 impl Flow {
     /// Front-end start-up: a direct set of record 0 (the card state).
     pub fn new(fe: &Frontend) -> Self {
-        let mut f = Self { current: CARD, movies: Vec::new(), stack: vec![CARD], pass: 0, focus: 0, attract_visits: 0, idle: 0, picker: Picker::default(), rows: RowWords::default(), card: None, quit_box: false, messages: Vec::new(), slots: Vec::new(), busy_hold: 120, sounds: Vec::new(), came_from: None, options: start_options(), held: 0, title_seen: false, bank_override: None, credit_rows: Vec::new(), credit_colours: Vec::new(), credit_words: None, roll: None, credits_shown: Vec::new(), credits_pending: false, item_tab: 0, item_cursor: 0, charm_cursor: 0, quest_cursor: 0, grid_ids: [-1; 20], view: ItemView::default(), map_data: MapData::default(), map_view: MapView::default(), map: MapState::default(), book: None, book_words: (1.2, 0.12), page_words: None, style_masks: Vec::new(), display_focus: 0, display_page: 0, display_tab: 0, display_players: 2, display_found: 0, display_requests: Vec::new(), display_listen: None, controls_request: false, display_back: false, pointer: None, pointer_press: false, pointed_mote: false };
+        let mut f = Self { current: CARD, movies: Vec::new(), stack: vec![CARD], pass: 0, focus: 0, attract_visits: 0, idle: 0, picker: Picker::default(), rows: RowWords::default(), card: None, quit_box: false, messages: Vec::new(), slots: Vec::new(), busy_hold: 120, sounds: Vec::new(), came_from: None, options: start_options(), held: 0, title_seen: false, bank_override: None, credit_rows: Vec::new(), credit_colours: Vec::new(), credit_words: None, roll: None, credits_shown: Vec::new(), credits_pending: false, item_tab: 0, item_cursor: 0, charm_cursor: 0, quest_cursor: 0, grid_ids: [-1; 20], view: ItemView::default(), map_data: MapData::default(), map_view: MapView::default(), map: MapState::default(), book: None, book_words: (1.2, 0.12), page_words: None, style_masks: Vec::new(), display_focus: 0, display_page: 0, display_mods: 0, display_tab: 0, display_players: 2, display_found: 0, display_requests: Vec::new(), display_listen: None, controls_request: false, display_back: false, pointer: None, pointer_press: false, pointed_mote: false };
         f.default_focus(fe, &Ctx::default());
         f
     }
@@ -562,7 +564,7 @@ impl Flow {
             }
             Hit::Focus(k) => {
                 let list = items(fe, self.current);
-                let fits = (k < list.len() && item_ok(fe, list[k], self.current, ctx, self)) || (self.current == OPTIONS && (list.len()..list.len() + 4).contains(&k));
+                let fits = (k < list.len() && item_ok(fe, list[k], self.current, ctx, self)) || (self.current == OPTIONS && (list.len()..list.len() + 5).contains(&k));
                 if !fits || self.quit_box || self.card.is_some() {
                     return;
                 }
@@ -761,19 +763,20 @@ impl Flow {
             self.enter(fe, OPTIONS, &ctx);
             self.focus = items(fe, OPTIONS).len() + 3;
             self.controls_request = true;
-        } else if page.starts_with("display") || page == "gameplay" || page == "sound" || page.starts_with("multiplayer") {
+        } else if page.starts_with("display") || page == "gameplay" || page == "sound" || page.starts_with("multiplayer") || page.starts_with("mods") {
             self.enter(fe, OPTIONS, &ctx);
             self.open_display(match page {
                 "gameplay" => 1,
                 "sound" => crate::display::SOUND_PAGE,
                 p if p.starts_with("multiplayer") => 2,
+                p if p.starts_with("mods") => crate::display::MODS_PAGE,
                 _ => 0,
             });
-            // "multiplayer1", "display2" and so on: that tab of the page.
-            if let Some(t) = page.strip_prefix("multiplayer").or_else(|| page.strip_prefix("display")).and_then(|t| t.parse::<u8>().ok()) {
+            // "multiplayer1", "display2", "mods1" and so on: that tab of the page.
+            if let Some(t) = page.strip_prefix("multiplayer").or_else(|| page.strip_prefix("display")).or_else(|| page.strip_prefix("mods")).and_then(|t| t.parse::<u8>().ok()) {
                 let n = crate::display::tabs(self.display_page).len().max(1) as u8;
                 self.display_tab = t.min(n - 1);
-                let rows = crate::display::visible_rows(self.display_page, self.display_tab, self.display_players, self.display_found);
+                let rows = crate::display::visible_rows(self.display_page, self.display_tab, self.display_players, self.display_found, self.display_mods);
                 self.display_focus = rows.get(1).copied().unwrap_or(crate::display::TAB_FOCUS);
             }
             // NEOPETS_TRACE_LISTEN=k (diagnostic): the page waits for a controller for player k+1.
@@ -805,7 +808,7 @@ impl Flow {
         // A tabbed page opens on its first tab's first row.
         self.display_tab = 0;
         self.display_listen = None;
-        let rows = crate::display::visible_rows(page, self.display_tab, self.display_players, self.display_found);
+        let rows = crate::display::visible_rows(page, self.display_tab, self.display_players, self.display_found, self.display_mods);
         self.display_focus = rows.iter().copied().find(|&r| r != crate::display::TAB_FOCUS).unwrap_or(rows[0]);
     }
 
@@ -814,7 +817,7 @@ impl Flow {
     /// row. Changes are silent, as the option rows' are (SPEC-0035 Behavior 3).
     fn display_tick(&mut self, fe: &Frontend, edge: u16, ctx: &Ctx) {
         // The page's settings rows, then Back.
-        let page = crate::display::visible_rows(self.display_page, self.display_tab, self.display_players, self.display_found);
+        let page = crate::display::visible_rows(self.display_page, self.display_tab, self.display_players, self.display_found, self.display_mods);
         let at = page.iter().position(|&r| r == self.display_focus).unwrap_or(0);
         // Waiting for a controller's button (display.rs `listen_pads` ends it): no other input.
         if self.display_listen.is_some() {
@@ -837,7 +840,7 @@ impl Flow {
             if tab_step != 0 {
                 self.display_tab = (self.display_tab as i32 + tab_step).rem_euclid(n) as u8;
                 if !on_tabs {
-                    let rows = crate::display::visible_rows(self.display_page, self.display_tab, self.display_players, self.display_found);
+                    let rows = crate::display::visible_rows(self.display_page, self.display_tab, self.display_players, self.display_found, self.display_mods);
                     self.display_focus = rows.get(1).copied().unwrap_or(crate::display::TAB_FOCUS);
                 }
                 self.sounds.push(0x9A);
@@ -871,6 +874,18 @@ impl Flow {
                 // A controller row: Cross waits for a button on the controller to give that player.
                 self.display_listen = Some(self.display_focus - crate::display::PAD_ROWS[0]);
                 self.sounds.push(0x9A);
+            } else if edge & (L2 | R2) != 0 && crate::display::MOD_ROWS.contains(&self.display_focus) {
+                // A mod row on the Mods page: L2 moves the mod earlier in the load order, R2
+                // later, and the cursor goes with it.
+                let rows = crate::display::MOD_ROWS;
+                let k = self.display_focus - rows[0];
+                let earlier = edge & L2 != 0;
+                let n = self.display_mods.min(rows.len());
+                if (earlier && k > 0 && k < n) || (!earlier && k + 1 < n) {
+                    self.display_requests.push((self.display_focus, if earlier { crate::display::MOVE_EARLIER } else { crate::display::MOVE_LATER }));
+                    self.display_focus = rows[if earlier { k - 1 } else { k + 1 }];
+                    self.sounds.push(0x9A);
+                }
             } else if edge & LEFT != 0 {
                 self.display_requests.push((self.display_focus, -1));
             } else if edge & (RIGHT | CROSS) != 0 {
@@ -1401,7 +1416,7 @@ impl Flow {
         // The focused item: refocus to the first passing item when it fails; its focus state.
         let list = items(fe, self.current);
         // The Options page's added rows sit after its items: Display (index = item count), then
-        // Gameplay, Multiplayer and Keyboard & Gamepad.
+        // Gameplay, Multiplayer, Keyboard & Gamepad and Mods.
         let on_display_row = self.current == OPTIONS && self.focus >= list.len();
         if !on_display_row && list.get(self.focus).is_none_or(|&i| !item_ok(fe, i, self.current, ctx, self)) {
             self.focus = list.iter().position(|&i| item_ok(fe, i, self.current, ctx, self)).unwrap_or(0);
@@ -1411,18 +1426,20 @@ impl Flow {
         if result.is_none() && generic && self.pass >= 2 && self.current == OPTIONS {
             let passing: Vec<usize> = (0..list.len()).filter(|&k| item_ok(fe, list[k], self.current, ctx, self)).collect();
             let (first, last) = (passing.first().copied(), passing.last().copied());
-            let (display_row, keys_row) = (list.len(), list.len() + 3);
+            let (display_row, keys_row, mods_row) = (list.len(), list.len() + 3, list.len() + 4);
             if on_display_row {
                 if edge & CROSS != 0 {
                     self.sounds.push(0x98);
                     if self.focus == keys_row {
                         self.controls_request = true;
+                    } else if self.focus == mods_row {
+                        self.open_display(crate::display::MODS_PAGE);
                     } else {
                         self.open_display((self.focus - display_row) as u8);
                     }
                     return command;
                 } else if edge & DOWN != 0 {
-                    self.focus = if self.focus == keys_row { first.unwrap_or(0) } else { self.focus + 1 };
+                    self.focus = if self.focus == mods_row { first.unwrap_or(0) } else { self.focus + 1 };
                     moved = true;
                 } else if edge & UP != 0 {
                     self.focus = if self.focus == display_row { last.unwrap_or(0) } else { self.focus - 1 };
@@ -1432,7 +1449,7 @@ impl Flow {
                 self.focus = display_row;
                 moved = true;
             } else if edge & UP != 0 && Some(self.focus) == first {
-                self.focus = keys_row;
+                self.focus = mods_row;
                 moved = true;
             }
             if moved {
@@ -1847,13 +1864,14 @@ pub fn display_draws(fe: &Frontend, flow: &Flow) -> Vec<Draw> {
         let n = items(fe, OPTIONS).len();
         let colour = |k: usize| if flow.focus == k { focused } else { plain.colour };
         let keys = drawable(&["Keyboard & Gamepad".to_string(), "Keyboard and Gamepad".to_string()]);
-        // Four added rows at 0.8 of the item pitch, so the last stays clear of the button prompts.
-        let pitch = pitch * 0.8;
+        // Five added rows at 0.66 of the item pitch, so the last stays clear of the button prompts.
+        let pitch = pitch * 0.66;
         return vec![
             text("Display", ly + pitch, colour(n)),
             text("Gameplay", ly + pitch * 2.0, colour(n + 1)),
             text("Multiplayer", ly + pitch * 3.0, colour(n + 2)),
             text(&keys, ly + pitch * 4.0, colour(n + 3)),
+            text("Mods", ly + pitch * 5.0, colour(n + 4)),
         ];
     }
     // The Display page: the Options page without its item labels; the page's window is the

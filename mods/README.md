@@ -1,7 +1,49 @@
-# Local mods
+# Mods
 
-The data crate has a tested ordered file-override resolver. The app does not yet have mod discovery, a manifest, or a mod menu. Supply uppercase disc-style relative names to the resolver; later explicit mod roots win. Original files fall back to the user's ISO.
+Put each mod in its own folder here, then open **Options → Mods** in the game (or choose
+**Reload mods** there if the game is running). The Mods page lists every mod folder it finds,
+switches each one on or off, and sets the load order: where two mods change the same thing,
+the one lower in the list wins. A new folder joins the end of the list, switched off.
 
-Do not replace SYSTEM.CNF or boot-program identity validation with mod data. Individual GAMEFILE.DAT resources, GLB models, textures, and scripts need a future semantic asset layer before they can be used as game mods.
+Your choices are saved in `private/mods.txt`. Start the game with `--no-mods` to run once with
+every mod off (your choices are kept), for example when a mod stops the game from starting.
 
-This folder's user content is ignored by Git. Distribute only mods you have the right to share; do not bundle extracted original assets in the rewrite source.
+## mod.txt
+
+A folder is a mod when it has a `mod.txt`: plain text, one `key = value` per line, `#` starts a
+comment line. Only `name` is required.
+
+```
+name = Brighter Sky
+version = 1.0
+author = Your name
+description = A brighter blue sky over Meridell.
+type = cosmetic
+adds = texture
+```
+
+- `type`: `cosmetic` (changes only the look or the sound; the default) or `gameplay` (changes
+  how the game plays). Achievements and the leaderboard, when they come, will count a run with
+  a gameplay mod switched on as modded.
+- `adds`: what the mod adds, separated by commas. **This version cannot load anything a mod adds
+  yet**: the Mods page lists such mods and says so.
+
+The Mods page shows a mod as **Broken** (and keeps it off) when its `mod.txt` has no name, is not
+UTF-8 text, or is larger than 64 KB. Its help line lists any other problems it found.
+
+## Built-in mods
+
+Some mods come with the game and are on the Mods page's **Built-in** tab:
+
+- **Input display:** player 1's buttons and sticks on an Xbox-style controller in a corner of
+  the screen, lit while held, for videos and speedruns. Its corner, its size and what its face
+  buttons show (the Xbox letters or the PlayStation shapes) can be chosen there.
+
+## Rules
+
+- A mod holds files only. No code from a mod is run.
+- Never put anything taken from the game disc in a mod, and only share mods you have the right
+  to share. The game's own content always comes from your ISO.
+- Everything in this folder except this file is ignored by Git.
+
+None of this is in the original game.

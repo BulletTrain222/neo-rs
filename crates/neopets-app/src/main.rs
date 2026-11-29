@@ -21,6 +21,8 @@ mod story_run;
 mod states_menu;
 mod ui_fit;
 mod display;
+mod input_display;
+mod mod_manager;
 mod draw_order;
 mod perf;
 mod ground_shade;
@@ -725,6 +727,8 @@ fn main() {
     let mut smoke_test = false;
     let mut screenshot = None;
     let mut hide_hud = false;
+    // `--no-mods`: every mod off for this run (mod_manager.rs; the choices are kept).
+    let mut no_mods = false;
     // `--show-info`: in play, start with the developer info panel shown (F6 toggles it).
     let mut show_info = false;
     let mut catch_up = MAX_CATCH_UP;
@@ -862,6 +866,8 @@ fn main() {
             catch_up = 1;
         } else if arg == "--hide-hud" {
             hide_hud = true;
+        } else if arg == "--no-mods" {
+            no_mods = true;
         } else if arg == "--show-info" {
             show_info = true;
         } else if arg == "--screenshot-at" {
@@ -1076,6 +1082,12 @@ fn main() {
         .init_resource::<controls_page::ControlsPage>()
         .init_resource::<perf::PerfOverlay>()
         .insert_resource(display::DisplaySettings::load())
+        // The mods folder and the Mods page's choices (mod_manager.rs).
+        .insert_resource({
+            let mods = mod_manager::Mods::load(no_mods);
+            println!("{}", mods.summary());
+            mods
+        })
         .add_plugins(graphics::GraphicsPlugin)
         .add_plugins(fast_lit::FastLitPlugin)
         .add_plugins(gpu_skin::GpuSkinPlugin)
@@ -1117,6 +1129,8 @@ fn main() {
     app.add_systems(Update, (movie_view::collect, movie_view::sync_screen, movie_view::sync_skip, movie_view::sync_sound, movie_view::hush).chain().after(step_sim));
     app.add_systems(Update, ((display::window_mouse, display::slider_mouse, display::listen_pads).chain().before(step_sim), (display::show_window, display::show_sliders).after(step_sim)));
     app.add_systems(Update, controls_page::show_page.after(dev_menu::show_panel));
+    // The input display, a built-in mod (input_display.rs).
+    app.add_systems(Update, input_display::sync.after(step_sim));
     app.add_systems(Update, (controls_page::slider_mouse, controls_page::show_slider));
     app.add_systems(Update, dev_spawn::picker_show);
     app.init_resource::<book_view::BookView>();

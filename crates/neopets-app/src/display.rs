@@ -34,8 +34,8 @@ pub const ASPECTS: [(&str, Option<f32>); 5] = [("Fill window", None), ("4:3", So
 const MODES: [&str; 3] = ["Windowed", "Borderless", "Fullscreen"];
 /// Window sizes offered when the monitor lists no video modes.
 const FALLBACK_SIZES: [(u32, u32); 8] = [(3840, 2160), (2560, 1440), (1920, 1200), (1920, 1080), (1600, 900), (1280, 960), (1280, 720), (1024, 768)];
-/// The Display page's rows.
-pub const ROWS: usize = 68;
+/// The settings window's rows (the Display, Gameplay, Multiplayer, Sound and Mods pages').
+pub const ROWS: usize = 86;
 /// The Sound page's rows (page 3): Master, Music, Ambience, Sound effects, Voices, Jingles,
 /// Menu sounds, Movies.
 pub const SOUND_ROWS: [usize; 8] = [53, 54, 55, 56, 57, 58, 59, 60];
@@ -73,11 +73,12 @@ pub fn tabs(page: u8) -> &'static Tabs {
     match page {
         0 => &DISPLAY_TABS,
         2 => &MULTI_TABS,
+        MODS_PAGE => &MODS_TABS,
         _ => &[],
     }
 }
 /// The headings over groups of a tabbed page's rows: (the row they come before, text).
-pub const HEADINGS: [(usize, &str); 16] = [
+pub const HEADINGS: [(usize, &str); 18] = [
     (0, "Window"),
     (FOV_ROW, "Picture"),
     (16, "Speed"),
@@ -94,10 +95,12 @@ pub const HEADINGS: [(usize, &str); 16] = [
     (PASSWORD_ROW, "Both"),
     (COLOUR_ROWS[0], "Look"),
     (25, "Rules"),
+    (INPUT_ROW, "Input display"),
+    (MOD_ROWS[0], "Your mods (a later one wins)"),
 ];
 /// The rows drawn as a button (an action, not a choice): start or stop local co-op, host, join,
 /// remove the last joiner.
-pub const ACTION_ROWS: [usize; 8] = [COOP_ROW, HOST_ROW, JOIN_ROW, REMOVE_ROW, GAME_ROWS[0], GAME_ROWS[1], GAME_ROWS[2], GAME_ROWS[3]];
+pub const ACTION_ROWS: [usize; 10] = [COOP_ROW, HOST_ROW, JOIN_ROW, REMOVE_ROW, GAME_ROWS[0], GAME_ROWS[1], GAME_ROWS[2], GAME_ROWS[3], RELOAD_ROW, FOLDER_ROW];
 /// The game finder's rows (net.rs `Finder`): a game hosting on this home network each, a click
 /// joining it; the first row says "Looking..." while none has answered.
 pub const GAME_ROWS: [usize; 4] = [49, 50, 51, 52];
@@ -107,14 +110,17 @@ pub const TEXT_ROWS: [usize; 3] = [ADDRESS_ROW, PASSWORD_ROW, PORT_ROW];
 pub const TAB_FOCUS: usize = ROWS + 1;
 
 /// The rows a page shows, in order, with Back at the end; a tabbed page shows its tab bar first
-/// and its current tab's rows, and the Multiplayer page a controller row only for as many players
-/// as play.
-pub fn visible_rows(page: u8, tab: u8, players: usize, found: usize) -> Vec<usize> {
+/// and its current tab's rows, the Multiplayer page a controller row only for as many players
+/// as play, and the Mods page a row for each of the `mods` mods found.
+pub fn visible_rows(page: u8, tab: u8, players: usize, found: usize, mods: usize) -> Vec<usize> {
     let t = tabs(page);
     let mut v = if !t.is_empty() {
         let mut v = vec![TAB_FOCUS];
-        // A game finder row for each game found (the first shows while none has).
-        let shown = |r: &usize| !PAD_ROWS.iter().position(|p| p == r).is_some_and(|k| k >= players) && !GAME_ROWS.iter().position(|g| g == r).is_some_and(|k| k > 0 && k >= found);
+        // A game finder row for each game found (the first shows while none has); the same for
+        // the mods.
+        let shown = |r: &usize| {
+            !PAD_ROWS.iter().position(|p| p == r).is_some_and(|k| k >= players) && !GAME_ROWS.iter().position(|g| g == r).is_some_and(|k| k > 0 && k >= found) && !MOD_ROWS.iter().position(|g| g == r).is_some_and(|k| k > 0 && k >= mods)
+        };
         v.extend(t[(tab as usize).min(t.len() - 1)].1.iter().copied().filter(shown));
         v
     } else {
@@ -180,6 +186,22 @@ pub const FOV_RANGE: (u8, u8) = (40, 90);
 pub const ORIGINAL_FOV: u8 = 50;
 const FOV_STEP: i32 = 5;
 
+/// The Mods page (mod_manager.rs; this build's own feature, not in the original): its number,
+/// the built-in mods' rows (the input display: on or off, its corner, size and buttons), a row
+/// for each mod found in the mods folder (the first says when none is), Reload and Open folder.
+pub const MODS_PAGE: u8 = 4;
+pub const INPUT_ROW: usize = 68;
+pub const BUILT_IN_ROWS: [usize; 4] = [INPUT_ROW, 69, 70, 71];
+pub const MOD_ROWS: [usize; 12] = [72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83];
+pub const RELOAD_ROW: usize = 84;
+pub const FOLDER_ROW: usize = 85;
+const INSTALLED_ROWS: [usize; 14] = [72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, RELOAD_ROW, FOLDER_ROW];
+/// The Mods page's tabs.
+pub static MODS_TABS: [(&str, &[usize]); 2] = [("Built-in", &BUILT_IN_ROWS), ("Installed", &INSTALLED_ROWS)];
+/// A mod row's request to move that mod earlier (L2) or later (R2) in the load order.
+pub const MOVE_EARLIER: i32 = -100;
+pub const MOVE_LATER: i32 = 100;
+
 /// The follow camera's focal length for a Field of view in degrees (on the 480-line screen of
 /// SPEC-0027 Projection): 240 / tan(fov / 2); the original's 512 at ORIGINAL_FOV.
 pub fn focal_for(fov: u8) -> f32 {
@@ -196,13 +218,14 @@ pub fn is_slider(row: usize) -> bool {
 /// Split screen layouts.
 pub const SPLITS: [&str; 2] = ["Top and bottom", "Side by side"];
 
-/// The rows of the Display page (0), the Gameplay page (1), the Multiplayer page (2) or the Sound
-/// page (3), in the order shown.
+/// The rows of the Display page (0), the Gameplay page (1), the Multiplayer page (2), the Sound
+/// page (3) or the Mods page (4), in the order shown.
 pub fn page_rows(page: u8) -> Vec<usize> {
     match page {
         1 => GAMEPLAY_ROWS.to_vec(),
         2 => MULTI_ROWS.to_vec(),
         SOUND_PAGE => SOUND_ROWS.to_vec(),
+        MODS_PAGE => MODS_TABS.iter().flat_map(|t| t.1.iter().copied()).collect(),
         _ => DISPLAY_TABS.iter().flat_map(|t| t.1.iter().copied()).collect(),
     }
 }
@@ -759,6 +782,25 @@ impl DisplaySettings {
             // The Monitor row's words come from the monitors connected (show_window).
             ("Monitor".into(), if self.monitor.is_some() { "Chosen".into() } else { "Current".into() }),
             ("Field of view".into(), self.fov.to_string()),
+            // The Mods page (its values come from mod_manager.rs: show_window).
+            ("Input display".into(), String::new()),
+            ("Corner".into(), String::new()),
+            ("Size".into(), String::new()),
+            ("Buttons".into(), String::new()),
+            ("Mod 1".into(), String::new()),
+            ("Mod 2".into(), String::new()),
+            ("Mod 3".into(), String::new()),
+            ("Mod 4".into(), String::new()),
+            ("Mod 5".into(), String::new()),
+            ("Mod 6".into(), String::new()),
+            ("Mod 7".into(), String::new()),
+            ("Mod 8".into(), String::new()),
+            ("Mod 9".into(), String::new()),
+            ("Mod 10".into(), String::new()),
+            ("Mod 11".into(), String::new()),
+            ("Mod 12".into(), String::new()),
+            ("Look for mods again".into(), "Reload mods".into()),
+            ("Mods folder".into(), "Open the folder".into()),
         ]
     }
 
@@ -1032,6 +1074,7 @@ pub fn take_requests(
     mut net: ResMut<crate::net::Net>,
     mut address: ResMut<crate::net::JoinAddress>,
     mut coop: ResMut<crate::coop::Coop>,
+    mut mods: ResMut<crate::mod_manager::Mods>,
 ) {
     let _span = crate::perf::span("take_requests");
     let Some(mut menu) = menu else { return };
@@ -1044,9 +1087,15 @@ pub fn take_requests(
     if menu.flow.display_found != found {
         menu.flow.display_found = found;
     }
+    // The Mods page shows a row per mod found.
+    let installed = mods.installed.len();
+    if menu.flow.display_mods != installed {
+        menu.flow.display_mods = installed;
+    }
     if menu.flow.display_requests.is_empty() {
         return;
     }
+    let mut mods_changed = false;
     let sizes = sizes(&monitors, settings.monitor.as_deref());
     for (row, delta) in std::mem::take(&mut menu.flow.display_requests) {
         // The online rows act on the session (net.rs): host, join, or leave the one running.
@@ -1079,8 +1128,32 @@ pub fn take_requests(
                     net.request = Some(crate::net::Request::Remove);
                 }
             }
+            // The Mods page (mod_manager.rs): the built-in mods' settings, a mod switched on or
+            // off or moved in the load order, the mods folder looked at again or opened.
+            r if BUILT_IN_ROWS.contains(&r) => {
+                mods.change_built_in(r - INPUT_ROW, delta);
+                mods_changed = true;
+            }
+            r if MOD_ROWS.contains(&r) => {
+                let k = r - MOD_ROWS[0];
+                match delta {
+                    MOVE_EARLIER => mods.move_mod(k, true),
+                    MOVE_LATER => mods.move_mod(k, false),
+                    _ => mods.toggle(k),
+                }
+                mods_changed = true;
+            }
+            RELOAD_ROW => {
+                mods.scan(std::path::Path::new(crate::mod_manager::MODS_DIR));
+                println!("{}", mods.summary());
+                mods_changed = true;
+            }
+            FOLDER_ROW => crate::mod_manager::open_folder(),
             _ => settings.change(row, delta, &sizes),
         }
+    }
+    if mods_changed {
+        mods.save();
     }
     settings.save();
 }
@@ -1406,6 +1479,13 @@ const HELP: [&str; ROWS + 1] = [
     "Split screen on one computer: Full screen shows a story scene on the whole screen while it plays, and the split comes back after it. Player 1's view plays it in player 1's part only. Not in the original game.",
     "Which monitor the game is on. Current leaves it on the monitor its window is on; a numbered monitor (left to right, with its size) moves the window there, and fullscreen fills that monitor. Not in the original game.",
     "How much the camera sees, in degrees from the top of the picture to the bottom: higher is wider. 50 is the original game's view. Story scenes keep their own. Left and Right step by 5; drag the bar for single degrees. Not in the original game.",
+    "On: the buttons and sticks you press, drawn in a corner of the screen, for videos and speedruns. A built-in mod: it comes with the game. Not in the original game.",
+    "Which corner of the screen the input display sits in.",
+    "How big the input display is.",
+    "What the input display's buttons show: the Xbox letters (A, B, X, Y) or the PlayStation shapes. The controller is drawn in the Xbox style either way.",
+    "", "", "", "", "", "", "", "", "", "", "", "",
+    "Looks in the mods folder again: a new mod folder joins the end of the list (off), and a removed one leaves it. Your on and off choices and the order are kept.",
+    "Opens the mods folder beside the game in File Explorer. Each mod is a folder there with a mod.txt; mods/README.md says how to write one.",
     "Back to Options.",
 ];
 
@@ -1445,7 +1525,7 @@ pub fn spawn_window(mut commands: Commands) {
                     });
                 }
             });
-            let order: Vec<usize> = (0..=SOUND_PAGE).flat_map(page_rows).chain([ROWS]).collect();
+            let order: Vec<usize> = (0..=MODS_PAGE).flat_map(page_rows).chain([ROWS]).collect();
             for k in order {
                 let back = k == ROWS;
                 if let Some(&(_, text)) = HEADINGS.iter().find(|h| h.0 == k) {
@@ -1648,9 +1728,9 @@ pub fn show_window(
     mut help: Query<&mut Text, (With<DispHelp>, Without<DispLabel>, Without<DispValue>, Without<DispTitle>)>,
     mut titles: Query<&mut Text, (With<DispTitle>, Without<DispHelp>, Without<DispLabel>, Without<DispValue>)>,
     (net, address, password): (Res<crate::net::Net>, Res<crate::net::JoinAddress>, Res<crate::net::NetPassword>),
-    (coop, play, gamepads, monitors): (Res<crate::coop::Coop>, Option<Res<crate::PlayState>>, Query<Entity, With<Gamepad>>, Monitors),
+    (coop, play, gamepads, monitors, mods): (Res<crate::coop::Coop>, Option<Res<crate::PlayState>>, Query<Entity, With<Gamepad>>, Monitors, Res<crate::mod_manager::Mods>),
     mut tab_bar: Query<&mut Node, (With<DispTabs>, Without<DispWindow>, Without<DispRow>, Without<DispHeading>)>,
-    mut tab_chips: Query<(&DispTab, &Interaction, &mut BackgroundColor, &mut BorderColor), (Without<DispRow>, Without<DispStep>, Without<DispAction>, Without<DispInput>)>,
+    mut tab_chips: Query<(&DispTab, &Interaction, &mut BackgroundColor, &mut BorderColor, &mut Node), (Without<DispRow>, Without<DispStep>, Without<DispAction>, Without<DispInput>, Without<DispWindow>, Without<DispTabs>, Without<DispHeading>)>,
     mut headings: Query<(&DispHeading, &mut Node), (Without<DispWindow>, Without<DispRow>, Without<DispTabs>)>,
     mut actions: Query<(&DispAction, &Interaction, &mut BackgroundColor, &mut BorderColor), (Without<DispRow>, Without<DispStep>, Without<DispTab>, Without<DispInput>)>,
     (mut boxes, mut action_text, mut tab_text, mut keys): (
@@ -1673,6 +1753,25 @@ pub fn show_window(
     let focus = if flow.display_focus == TAB_FOCUS { TAB_FOCUS } else { flow.display_focus.min(ROWS) };
     let mut shown = settings.rows();
     shown[MONITOR_ROW].1 = monitor_label(settings.monitor.as_deref(), &screens(&monitors));
+    // The Mods page's rows (mod_manager.rs).
+    {
+        use crate::mod_manager as mm;
+        shown[INPUT_ROW].1 = match (mods.input_display, mods.safe) {
+            (true, true) => "Off this run".into(),
+            (true, false) => "On".into(),
+            (false, _) => "Off".into(),
+        };
+        shown[BUILT_IN_ROWS[1]].1 = mm::CORNERS[mods.input_corner].into();
+        shown[BUILT_IN_ROWS[2]].1 = mm::SIZES[mods.input_size].0.into();
+        shown[BUILT_IN_ROWS[3]].1 = mm::STYLES[mods.input_style].into();
+        for (k, &row) in MOD_ROWS.iter().enumerate() {
+            shown[row] = match mods.row(k) {
+                Some(r) => r,
+                None if k == 0 => ("No mods found".into(), String::new()),
+                None => (String::new(), String::new()),
+            };
+        }
+    }
     let mut action_colours: Vec<(usize, Color)> = Vec::new();
     {
         use crate::net::Role;
@@ -1788,7 +1887,7 @@ pub fn show_window(
             (false, f) => "*".repeat(password.0.len()) + if f { "_" } else { "" },
         };
     }
-    let page = visible_rows(flow.display_page, flow.display_tab, flow.display_players, flow.display_found);
+    let page = visible_rows(flow.display_page, flow.display_tab, flow.display_players, flow.display_found, flow.display_mods);
     for (i, r, mut bg, mut node) in &mut rows {
         bg.0 = if r.0 == focus { ROW_CURSOR } else if *i == Interaction::Hovered { ROW_HOVER } else { ROW };
         let d = if page.contains(&r.0) { Display::Flex } else { Display::None };
@@ -1805,7 +1904,12 @@ pub fn show_window(
             n.display = d;
         }
     }
-    for (t, i, mut bg, mut edge) in &mut tab_chips {
+    for (t, i, mut bg, mut edge, mut node) in &mut tab_chips {
+        // A page with fewer tabs than the bar has chips (the Mods page's two) hides the rest.
+        let d = if (t.0 as usize) < page_tabs.len() { Display::Flex } else { Display::None };
+        if node.display != d {
+            node.display = d;
+        }
         let on = t.0 == flow.display_tab;
         let want = if on {
             if focus == TAB_FOCUS { TAB_ON_HOT } else { TAB_ON }
@@ -1829,7 +1933,9 @@ pub fn show_window(
         }
         colour.0 = if t.0 == flow.display_tab { GOLD } else { DIM };
     }
-    let keys_line = if tabbed {
+    let keys_line = if flow.display_page == MODS_PAGE && flow.display_tab == 1 {
+        "Up/down pick, left/right switch a mod on or off, L2/R2 (Z/C) move it, L1/R1 switch tabs, Esc or B go back."
+    } else if tabbed {
         "Up/down pick, left/right change, L1/R1 switch tabs, Esc or B go back."
     } else if flow.display_page == SOUND_PAGE {
         "Up/down pick, left/right change, or drag a bar. Esc or B go back."
@@ -1847,7 +1953,7 @@ pub fn show_window(
             n.display = d;
         }
     }
-    let title = ["Display", "Gameplay", "Multiplayer", "Sound"][flow.display_page.min(SOUND_PAGE) as usize];
+    let title = ["Display", "Gameplay", "Multiplayer", "Sound", "Mods"][flow.display_page.min(MODS_PAGE) as usize];
     for mut t in &mut titles {
         if t.0 != title {
             t.0 = title.to_string();
@@ -1879,9 +1985,13 @@ pub fn show_window(
     }
     // On the Multiplayer page the session's status follows the help line.
     let listen_help = flow.display_listen.map(|k| format!("Press any button on the controller Player {} should use. Esc or a click cancels.", k + 1));
+    // A mod row's help is that mod's details (mod_manager.rs).
+    let mod_help = MOD_ROWS.iter().position(|&r| r == focus).map(|k| mods.details(k));
     let help_text = match (focus == TAB_FOCUS, flow.display_page) {
         _ if listen_help.is_some() => listen_help.as_deref().unwrap_or(""),
+        _ if mod_help.is_some() => mod_help.as_deref().unwrap_or(""),
         (true, 0) => "Screen: the window, picture size and frame rate. Graphics: the preset and the picture's detail and look. Shadows & distance: shadows and how far things are drawn.",
+        (true, MODS_PAGE) => "Built-in: the mods that come with the game. Installed: the mods in your mods folder, in load order (where two change the same thing, the later one wins). Not in the original game.",
         (true, _) => "This computer: split screen and controllers. Online: host or join. Players: colours and the rules for everyone.",
         _ => HELP[focus],
     };
@@ -1925,21 +2035,26 @@ mod tests {
         let mut want = page_rows(2);
         want.sort();
         assert_eq!(all, want);
-        assert_eq!(visible_rows(2, 0, 2, 0), [TAB_FOCUS, 37, 38, 26, CUTSCENE_ROW, 39, 40, ROWS]);
-        assert_eq!(visible_rows(2, 0, 4, 0).len(), 10);
+        assert_eq!(visible_rows(2, 0, 2, 0, 0), [TAB_FOCUS, 37, 38, 26, CUTSCENE_ROW, 39, 40, ROWS]);
+        assert_eq!(visible_rows(2, 0, 4, 0, 0).len(), 10);
         // The game finder: one row while none is found, a row a game after.
-        assert_eq!(visible_rows(2, 1, 2, 0).iter().filter(|r| GAME_ROWS.contains(r)).count(), 1);
-        assert_eq!(visible_rows(2, 1, 2, 3).iter().filter(|r| GAME_ROWS.contains(r)).count(), 3);
+        assert_eq!(visible_rows(2, 1, 2, 0, 0).iter().filter(|r| GAME_ROWS.contains(r)).count(), 1);
+        assert_eq!(visible_rows(2, 1, 2, 3, 0).iter().filter(|r| GAME_ROWS.contains(r)).count(), 3);
         // The Display page's tabs hold every row no other page has, once each.
         let mut display = page_rows(0);
         display.sort();
-        assert_eq!(display, (0..ROWS).filter(|k| !GAMEPLAY_ROWS.contains(k) && !MULTI_ROWS.contains(k) && !SOUND_ROWS.contains(k) && !RETIRED_ROWS.contains(k)).collect::<Vec<_>>());
-        assert_eq!(visible_rows(0, 1, 2, 0), [TAB_FOCUS, 5, 6, 7, 10, 9, 24, ROWS]);
-        assert!(tabs(1).is_empty() && visible_rows(1, 0, 2, 0)[0] == 17);
+        assert_eq!(display, (0..ROWS).filter(|k| !GAMEPLAY_ROWS.contains(k) && !MULTI_ROWS.contains(k) && !SOUND_ROWS.contains(k) && !RETIRED_ROWS.contains(k) && !page_rows(MODS_PAGE).contains(k)).collect::<Vec<_>>());
+        assert_eq!(visible_rows(0, 1, 2, 0, 0), [TAB_FOCUS, 5, 6, 7, 10, 9, 24, ROWS]);
+        assert!(tabs(1).is_empty() && visible_rows(1, 0, 2, 0, 0)[0] == 17);
         // Every heading comes before a row of a tabbed page.
-        assert!(HEADINGS.iter().all(|h| page_rows(0).contains(&h.0) || page_rows(2).contains(&h.0)));
+        assert!(HEADINGS.iter().all(|h| page_rows(0).contains(&h.0) || page_rows(2).contains(&h.0) || page_rows(MODS_PAGE).contains(&h.0)));
+        // The Mods page: the built-in rows, then a row per mod found (one while none is).
+        assert_eq!(visible_rows(MODS_PAGE, 0, 2, 0, 0), [TAB_FOCUS, 68, 69, 70, 71, ROWS]);
+        assert_eq!(visible_rows(MODS_PAGE, 1, 2, 0, 0), [TAB_FOCUS, 72, RELOAD_ROW, FOLDER_ROW, ROWS]);
+        assert_eq!(visible_rows(MODS_PAGE, 1, 2, 0, 3).iter().filter(|r| MOD_ROWS.contains(r)).count(), 3);
+        assert_eq!(HELP.len(), ROWS + 1);
         // The Screen tab: Monitor after Window, the Field of view first under Picture.
-        assert_eq!(visible_rows(0, 0, 2, 0), [TAB_FOCUS, 0, MONITOR_ROW, 1, 2, FOV_ROW, 3, 4, 16, 22, ROWS]);
+        assert_eq!(visible_rows(0, 0, 2, 0, 0), [TAB_FOCUS, 0, MONITOR_ROW, 1, 2, FOV_ROW, 3, 4, 16, 22, ROWS]);
         // 4:3 in a 16:9 window: pillarbox 1440 wide.
         assert_eq!(viewport(1920.0, 1080.0, Some(4.0 / 3.0)), (240.0, 0.0, 1440.0, 1080.0));
         // 21:9 in a 16:9 window: letterbox 823 high.

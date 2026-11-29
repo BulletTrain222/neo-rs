@@ -17,6 +17,8 @@ Bevy handles host input, rendering, audio, UI, and asset presentation. A native 
 
 ## Mods
 
-The implemented resolver takes an explicit ordered list of mod directories. Later entries win; missing files fall back to the ISO. Paths are normalized to uppercase disc-style paths. Parent traversal and resolved paths outside a mod root are rejected. This is a local file-replacement foundation, not sandboxed code execution.
+The mod manager (`neopets-app/src/mod_manager.rs`, the Options page's Mods page) finds each folder in `mods/` with a `mod.txt` (name, version, author, description, type cosmetic or gameplay, what it adds), lists them in a player-set load order with on/off switches kept in `private/mods.txt`, and holds the built-in mods that ship as code with the game (the input display, `input_display.rs`). `--no-mods` turns every mod off for one run. Mods are data only: no mod code runs. Nothing a mod adds is loaded yet. mods/README.md is the player's guide.
+
+The data crate's file resolver (below) is not used by the app yet. It takes an explicit ordered list of mod directories. Later entries win; missing files fall back to the ISO. Paths are normalized to uppercase disc-style paths. Parent traversal and resolved paths outside a mod root are rejected. This is a local file-replacement foundation, not sandboxed code execution.
 
 Next layer: semantic resource keys (outfit/world/material IDs), a versioned manifest and an explicit load-order UI, GLB/image replacements, and eventually scripting with bounded permissions. None of those later features is currently implemented. Do not build mods around mutable guest RAM addresses.
