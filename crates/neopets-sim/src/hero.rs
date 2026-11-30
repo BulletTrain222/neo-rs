@@ -152,8 +152,6 @@ fn flatten(v: Vec3) -> Vec3 {
 /// Hero Haste's fastest clip rate: past it the legs would blur.
 const HASTE_LEGS: f32 = 2.5;
 
-/// A full stick push over the stick scale 87.5 (SPEC-0036 Tor's sub-states 7 and 8).
-const STICK_FULL: f32 = 127.5 / 87.5;
 
 /// What the stick does in state 13 this tick; the attack driver of the host sets it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -546,11 +544,12 @@ impl Locomotion {
     }
 
     /// SPEC-0036 the stick step (Tor's sub-states 7, 8 and 10 in the attack window; Roberta's spins), with
-    /// the stick off centre: the pair's length L uncapped (a full push is 127.5 / 87.5), the velocity
-    /// the stick direction x L x 0.25 x 30. Tor's clears all three parts, Roberta's only x and z. Her
+    /// the stick off centre: the dead-zoned pair's length L uncapped (1.0 for one full axis, 1.414 for
+    /// a full diagonal; correction answered 2026-11-28, it was taken as 127.5 / 87.5 for a full push),
+    /// the velocity the stick direction x L x 0.25 x 30. Tor's clears all three parts, Roberta's only x and z. Her
     /// sub-state 14 turns the facing toward the stick at rate 0.35 and writes no velocity.
     fn attack_step(&mut self, input: &HeroInput) {
-        let l = (input.side * input.side + input.forward * input.forward).sqrt() * STICK_FULL;
+        let l = (input.side * input.side + input.forward * input.forward).sqrt();
         let d = self.target.map(|t| t * l * 0.25 * 30.0);
         match self.stick_step {
             StickStep::Off => {}
@@ -1494,7 +1493,7 @@ mod tests {
         let (c, left) = ([0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
         h.update(&HeroInput::default(), c, left, ClipState::default());
         assert_eq!(h.body.velocity, [1.0, -3.0, 1.0]);
-        let one = HeroInput { forward: 1.0 / STICK_FULL, ..HeroInput::default() };
+        let one = HeroInput { forward: 1.0, ..HeroInput::default() };
         h.update(&one, c, left, ClipState::default());
         assert!(h.body.velocity[0].abs() < 1e-5 && h.body.velocity[1] == 0.0 && (h.body.velocity[2] - 7.5).abs() < 1e-4, "{:?}", h.body.velocity);
         h.stick_step = StickStep::Horizontal;

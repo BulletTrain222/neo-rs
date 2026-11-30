@@ -439,10 +439,13 @@ impl Draik {
         }
         let per_hit = (0.025 * v.max_hp as f32) as i32;
         // The hit registration: the stuns of stages 1 and 3 (not during the reaction), any time
-        // in stage 5 (not in the reaction, the transition or death).
+        // in stage 5 (not in the transition or death; during the reaction with no damage).
+        // A touch in stage 5 during the hit reaction is accepted (it uses up the swing or the shot)
+        // with no damage (SPEC-0029 6.0 G6 and 6.4, correction answered 2026-11-28).
+        let blank = self.stage == 5 && matches!(self.state, State::Reaction(_));
         let counts = match (self.stage, self.state) {
             (1 | 3, State::Stun(_)) => true,
-            (5, st) => !matches!(st, State::Reaction(_) | State::Transition | State::Dead),
+            (5, st) => !matches!(st, State::Transition | State::Dead),
             _ => false,
         };
         if counts {
@@ -451,7 +454,9 @@ impl Draik {
             } else if (!self.latch || v.shots) && (v.melee_group || v.shot_group) {
                 self.latch = true;
                 a.consume_shot = v.shot_group;
-                if self.stage == 5 && v.hp - per_hit <= 0 {
+                if blank {
+                    // Accepted, no damage, the reaction goes on.
+                } else if self.stage == 5 && v.hp - per_hit <= 0 {
                     a.hp_loss = v.hp;
                     self.state = State::Dead;
                 } else {

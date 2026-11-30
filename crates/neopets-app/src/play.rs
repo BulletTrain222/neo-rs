@@ -1487,6 +1487,9 @@ pub struct Player {
     pub climb: Option<neopets_sim::block::Climb>,
     /// State 41 and the grab cooldown (Behavior 20) the jump off sets.
     pub ladder: Option<neopets_sim::ladder::Ladder>,
+    /// The action state the hero was in when the ladder took him: Stop Climbing returns to sneaking
+    /// (state 22) when it was 22, 39 or 40 (SPEC-0033 Behavior 13 Let go, the previous state word).
+    pub ladder_from: u8,
     pub grab_cooldown: u32,
     /// State 21 (SPEC-0033 Behavior 51).
     pub panel: Option<neopets_sim::climb::Climb>,
@@ -2685,6 +2688,7 @@ impl Play {
                 ledge_record: None,
                 climb: None,
                 ladder: None,
+                ladder_from: 0,
                 grab_cooldown: 0,
                 panel: None,
                 side_touch: false,
@@ -5606,6 +5610,19 @@ impl Play {
             self.player.hit_list.clear();
             self.player.swing_serial = self.player.swing_serial.wrapping_add(1);
         }
+        // SPEC-0036 Attack routine details (correction answered 2026-11-28): the swat (sub-state
+        // 5) plays weapon cue 0 and each spin cycle (6 and 7) weapon cue 1 when the counter reads
+        // 2; the air shot (11) plays weapon cue 16 on a release frame while unfired with MP left.
+        let cue_at = neopets_sim::sound::Play { emitter: Some(self.player.loco.position()), ..Default::default() };
+        let cue = match a.sub {
+            5 if a.f == 2 => Some(0),
+            6 | 7 if a.f == 2 => Some(1),
+            11 if !a.fired && self.player.hero_mp > 0 && self.player.hero.frame_bits() & 0x20 != 0 => Some(16),
+            _ => None,
+        };
+        if let Some(cue) = cue {
+            self.sound.play(neopets_sim::sound::WEAPON, cue, cue_at);
+        }
         // Sub-state 14 (ids 162, 169 and 171) pays at release.
         if before != 14 && a.sub == 14 {
             let (cost, q) = self.magic.roberta_full(mote);
@@ -6621,9 +6638,11 @@ impl Play {
         if self.player.loco.state == hero_states::CLIMB {
             return true;
         }
-        // State 30's let go: Square with label 20 while hanging (Behavior 44), to state 1.
+        // State 30's let go: Square with label 20 while hanging (Behavior 44), to state 1, offered
+        // only in sub-modes 3, 5 and 6 (not during the grab, the move to the hang point or the
+        // pull-up; SPEC-0033 correction pass, answered 2026-11-28; it was keyed to clip 73).
         if self.player.loco.state == hero_states::LEDGE {
-            if self.player.hero.clip_state().action == 73 {
+            if self.player.ledge.is_some_and(|l| matches!(l.sub, 3 | 5 | 6)) {
                 self.door_prompt = Some(20);
                 if self.square_now {
                     self.leave_ledge(hero_states::STANCE);
@@ -6906,6 +6925,7 @@ impl Play {
         let (a, b, c) = (0.9 - plane(r.normal, p), 0.8 - plane(r.u, p), up - plane(r.v, p));
         self.player.loco.body.position = std::array::from_fn(|i| p[i] + a * n[i] + b * u[i] + c * v[i]);
         self.player.loco.facing = [-n[0], 0.0, -n[2]];
+        self.player.ladder_from = self.player.loco.state;
         self.player.ladder = Some(neopets_sim::ladder::Ladder::new(k));
         self.player.loco.enter_state(hero_states::LADDER, 93);
     }
@@ -7221,7 +7241,10 @@ impl Play {
         self.player.ladder = None;
         self.player.loco.body.no_gravity = false;
         self.player.loco.body.no_snap = false;
-        self.player.loco.enter_state(hero_states::STANCE, 0);
+        // State 22 when the state before the ladder was 22, 39 or 40, else state 1 (correction
+        // answered 2026-11-28: the test reads the previous state, not the current one).
+        let back = if matches!(self.player.ladder_from, 22 | 39 | 40) { 22 } else { hero_states::STANCE };
+        self.player.loco.enter_state(back, 0);
     }
 
     /// SPEC-0033 Behaviors 13 and 22: the ladder grab test from the ground and while jumping
@@ -7249,6 +7272,7 @@ impl Play {
                 }
             }
             if let Some(k) = neopets_sim::ladder::grab(&self.world.rails, hero, self.player.loco.facing, stick, v, false) {
+                self.player.ladder_from = self.player.loco.state;
                 self.player.ladder = Some(neopets_sim::ladder::Ladder::new(k));
                 self.player.loco.enter_state(hero_states::LADDER, 93);
                 self.trace_edge("ladder", k, 0);
@@ -7314,6 +7338,7 @@ impl Play {
             let v = (self.player.loco.target[0].hypot(self.player.loco.target[2]) > 0.0) as u8 as f32;
             if let Some(k) = neopets_sim::ladder::grab(&self.world.rails, hero, self.player.loco.facing, self.player.loco.target, v, true) {
                 self.leave_ledge(hero_states::STANCE);
+                self.player.ladder_from = self.player.loco.state;
                 self.player.ladder = Some(neopets_sim::ladder::Ladder::new(k));
                 self.player.loco.enter_state(hero_states::LADDER, 93);
                 if self.player.weapon_drawn {
@@ -8935,8 +8960,11 @@ impl Play {
             // its element bonus).
             let own = c.own_hit_check();
             let power = if c.sister.is_some() || c.serpent.is_some() || c.gnarfas.is_some() { 1.0 } else { power };
-            let (damage, absorbed) = neopets_sim::mote::melee(power, stat_a as f32, mote, t, d_factor, e_factor, c.row.map_or(0.0, |r| r.defence), g);
-            if (damage > 0 || absorbed) && !own {
+            // The landing test is made before the cut: a figure above 0 that cuts to 0 lands with 0
+            // damage (SPEC-0036 Damage; correction answered 2026-11-28).
+            let (figure, absorbed) = neopets_sim::mote::melee_raw(power, stat_a as f32, mote, t, d_factor, e_factor, c.row.map_or(0.0, |r| r.defence), g);
+            let damage = figure as i32;
+            if (figure > 0.0 || absorbed) && !own {
                 landed += 1;
             }
             // A boss takes its hits through its own controller (SPEC-0015 counted hits).
@@ -15133,6 +15161,20 @@ impl Play {
                 (self.hero_index, self.weapon, self.shield) = (who, self.equipment.entries[0][who], self.equipment.entries[1][who]);
                 self.coop_running = true;
             }
+            // SPEC-0036 Spin and SPEC-0029 Behavior 10.2 (correction answered 2026-11-28): a
+            // spinning Roberta (sub-states 6 and 7) blocks a strike that is not unblockable from
+            // any side: no damage, no take-hit, no hit-list entry, only the block spark 221.
+            if !s.unblockable && self.hero_index == 1 && self.player.r_attack.as_ref().is_some_and(|a| matches!(a.sub, 6 | 7)) {
+                let h = self.player.loco.position();
+                let table = self.effect_table.clone();
+                self.effects.one_shot(&table, 221, [h[0], h[1] + 1.5, h[2]], neopets_sim::effect::IDENTITY, &mut self.rng);
+                if let Some(k) = other {
+                    (self.hero_index, self.weapon, self.shield) = saved;
+                    self.coop_running = false;
+                    self.swap_player(k);
+                }
+                continue;
+            }
             // SPEC-0036 Enemy attack damage to a hero: the shield block, the armour Mote and the
             // body item, by the attack's damage alignment (no petpet).
             let element = self.characters.iter().find(|c| c.id == at).and_then(|c| c.enemy.as_ref()).map_or(0, |e| e.p.slots[s.slot].alignment);
@@ -15143,12 +15185,29 @@ impl Play {
                 self.hero_status(neopets_sim::status::POISON as i32, -1);
             }
             let died = self.hero_hit(damage, s.knockback, s.blocked, f, format!("slot {}{}", s.slot, if s.blocked { ", blocked" } else { "" }));
+            // SPEC-0038 Behavior 13 and SPEC-0029 Behavior 35 (correction answered 2026-11-28): a
+            // landed strike (damage above 0) shows the hit spark 220 and every blocked result the
+            // block spark 221 at the contact point, so a damaging blocked strike shows both. The
+            // contact point here is the hero's chest, 1.5 up (an approximation: the spec's point
+            // is the middle of the hero's padded joint box at the weapon cylinder's height).
+            {
+                let h = self.player.loco.position();
+                let spark_at = [h[0], h[1] + 1.5, h[2]];
+                let table = self.effect_table.clone();
+                if damage > 0.0 {
+                    self.effects.one_shot(&table, 220, spark_at, neopets_sim::effect::IDENTITY, &mut self.rng);
+                }
+                if s.blocked {
+                    self.effects.one_shot(&table, 221, spark_at, neopets_sim::effect::IDENTITY, &mut self.rng);
+                }
+            }
             // SPEC-0029 Behavior 11a: a landed hit of a slot with the steal bit (0x04) and
             // selector 0 may take Neopoints, dropped at once as coins at the hero (the Thief, the
-            // Rogue and the Thug). A blocked hit is taken as failing the impact gate (Open
-            // question 157).
+            // Rogue and the Thug). A blocked strike whose blocked damage is above 0 still steals;
+            // a spin catch (no damage) does not (correction answered 2026-11-28).
             let slot = self.characters.iter().find(|c| c.id == at).and_then(|c| c.enemy.as_ref()).map(|e| e.p.slots[s.slot]);
-            if let Some(sl) = slot.filter(|sl| !s.blocked && sl.flags & 0x04 != 0 && sl.steal_selector == 0) {
+            let steals = !s.blocked || damage > 0.0;
+            if let Some(sl) = slot.filter(|sl| steals && sl.flags & 0x04 != 0 && sl.steal_selector == 0) {
                 if let Some(taken) = neopets_sim::items::steal_amount(sl.steal_chance, sl.steal_min, sl.steal_max, self.state.neopoints, &mut self.rng).filter(|&t| t > 0) {
                     self.state.neopoints -= taken;
                     let pack = self.world.pack;
@@ -15163,7 +15222,7 @@ impl Play {
             // SPEC-0029 Behavior 11b: selectors 1 to 3 take one held item of the selector's pair
             // instead; the enemy carries it for 180 ticks and its carried Neopoints grow by the
             // item's catalogue price. Selectors outside 0 to 3 end with no effect.
-            if let Some(sl) = slot.filter(|sl| !s.blocked && sl.flags & 0x04 != 0 && sl.steal_selector != 0) {
+            if let Some(sl) = slot.filter(|sl| steals && sl.flags & 0x04 != 0 && sl.steal_selector != 0) {
                 let items = &self.state.items;
                 if let Some(id) = neopets_sim::items::steal_item(sl.steal_selector, |id| items.get(&id).is_some_and(|&n| n > 0), &mut self.rng) {
                     let left = self.state.items.get(&id).copied().unwrap_or(0);

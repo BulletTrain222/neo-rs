@@ -849,8 +849,8 @@ impl Enemy {
     }
 
     /// Behavior 4: the desired distance from the approach band (f = int[20, 80] / 100), the
-    /// retreat distance, and one charge distance per slot from the selected slot's range (slot 0
-    /// when none is selected).
+    /// retreat distance, and one charge distance per slot with a charge type, from the selected
+    /// slot's range (slot 0 when none is selected).
     fn draw_distances(&mut self, rng: &mut Rng) {
         let p = &self.p;
         let (lo, hi) = match p.approach {
@@ -862,9 +862,13 @@ impl Enemy {
         let f = rng.range(20, 80) as f32 / 100.0;
         self.desired = lo + (hi - lo) * f;
         self.retreat = rng.frange(p.retreat.0, p.retreat.1);
+        // Only a slot with a charge type gets a draw, from the selected slot's range (correction
+        // answered 2026-11-28; it drew for all four).
         let s = p.slots[self.selected.unwrap_or(0)];
         for k in 0..4 {
-            self.charge[k] = rng.frange(s.charge_min, s.charge_max);
+            if p.slots[k].charge != 0 {
+                self.charge[k] = rng.frange(s.charge_min, s.charge_max);
+            }
         }
     }
 
@@ -1304,8 +1308,12 @@ impl Enemy {
         }
         self.previous = self.state;
         self.state = if self.p.display_default || self.visible { 2 } else { 21 };
-        self.search = rng.frange(self.p.search_min, self.p.search_max) as i32;
-        self.last_seen = hero;
+        // The countdown and the last-seen point are written only with state 2 (SPEC-0029
+        // Behavior 34, correction answered 2026-11-28).
+        if self.state == 2 {
+            self.search = rng.frange(self.p.search_min, self.p.search_max) as i32;
+            self.last_seen = hero;
+        }
         Some(18)
     }
 
@@ -1518,11 +1526,12 @@ impl Enemy {
     }
 
     /// The attacker's status scale G of a strike on a hero (SPEC-0036 Enemy attack damage to a
-    /// hero): 0.75 under curse, 1.5 under strength, 1.125 with both.
+    /// hero; SPEC-0040 Behavior 4): 0.5 under curse (non-heroes; a hero's is 0.75), 1.5 under
+    /// strength, 0.75 with both (correction answered 2026-11-28; it used the hero's 0.75).
     pub fn strike_scale(&self) -> f32 {
         let mut g = 1.0;
         if self.status(1) {
-            g *= 0.75;
+            g *= 0.5;
         }
         if self.status(4) {
             g *= 1.5;
@@ -3311,7 +3320,7 @@ mod tests {
         let mut e = Enemy::new(skeleton(), Spawn::default(), &mut rng);
         e.apply_status(1, -1, -1, -1);
         e.apply_status(4, -1, -1, -1);
-        assert_eq!((e.shot_scale(), e.strike_scale()), (0.75, 1.125));
+        assert_eq!((e.shot_scale(), e.strike_scale()), (0.75, 0.75));
     }
 
     #[test]

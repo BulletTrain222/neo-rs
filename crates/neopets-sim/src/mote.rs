@@ -140,6 +140,14 @@ pub struct AttackMote {
 /// A hero's melee hit (SPEC-0036 Damage): x = P A B C D E, y = (x - defence) x G, floored at 0
 /// and truncated. Returns (damage, absorbed); absorbed when x > 0 and x - defence <= 0.
 pub fn melee(p: f32, a: f32, mote: Option<AttackMote>, target_type: i32, d: f32, e: f32, defence: f32, g: f32) -> (i32, bool) {
+    let (y, absorbed) = melee_raw(p, a, mote, target_type, d, e, defence, g);
+    (y as i32, absorbed)
+}
+
+/// `melee` before the cut to a whole number: (y floored at 0, absorbed). A figure above 0 that
+/// cuts to 0 still lands (the swing pays its magic and charge and the target reacts with 0
+/// damage; SPEC-0036 Damage, correction answered 2026-11-28).
+pub fn melee_raw(p: f32, a: f32, mote: Option<AttackMote>, target_type: i32, d: f32, e: f32, defence: f32, g: f32) -> (f32, bool) {
     let (b, c) = match mote {
         Some(m) => {
             let c = if matches(m.kind, target_type) { add(1.0, mul(m.g, 0.01)) } else { 1.0 };
@@ -150,8 +158,7 @@ pub fn melee(p: f32, a: f32, mote: Option<AttackMote>, target_type: i32, d: f32,
     let x = mul(mul(mul(mul(mul(p, a), b), c), d), e);
     let y = sub(x, defence);
     let absorbed = x > 0.0 && y <= 0.0;
-    let y = mul(y, g).max(0.0);
-    (y as i32, absorbed)
+    (mul(y, g).max(0.0), absorbed)
 }
 
 /// 1 + v x 0.01 (factors B and C, and the charm C(id)).
@@ -244,6 +251,9 @@ mod tests {
         assert_eq!(melee(1.0, 4.0, None, 0, 1.0, 1.0, 5.0, 1.0), (0, true));
         // Unarmed: x = 0, nothing absorbed.
         assert_eq!(melee(1.0, 0.0, Some(m), 4, 1.0, 1.0, 0.0, 1.0), (0, false));
+        // A figure of 0.5 cuts to 0 damage but lands (correction 365).
+        assert_eq!(melee(1.0, 1.0, None, 0, 1.0, 1.0, 0.5, 1.0), (0, false));
+        assert!(melee_raw(1.0, 1.0, None, 0, 1.0, 1.0, 0.5, 1.0).0 > 0.0);
         // A matched target (T = 4 for kind 1) raises the hit through C.
         assert!(melee(1.0, 10.0, Some(m), 4, 1.0, 1.0, 0.0, 1.0).0 > melee(1.0, 10.0, Some(m), 0, 1.0, 1.0, 0.0, 1.0).0);
     }

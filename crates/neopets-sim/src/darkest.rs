@@ -573,7 +573,10 @@ impl Faerie {
                     let to = sub(s.position, v.hero);
                     let h = (to[0] * to[0] + to[2] * to[2]).sqrt().max(1e-6);
                     let faces = (v.hero_facing[0] * to[0] + v.hero_facing[2] * to[2]) / h > 0.5;
-                    if faces && (v.hero_kind == s.kind || v.hero_kind == 7) {
+                    // A block needs the guard as well as the facing and the matching or all-element
+                    // shield Mote; an unguarded hero is always hit (SPEC-0029 Behavior 19,
+                    // correction answered 2026-11-28).
+                    if v.hero_guard && faces && (v.hero_kind == s.kind || v.hero_kind == 7) {
                         s.ty = 2;
                     } else {
                         a.hero_damage.push(w.orb_damage);
@@ -707,12 +710,19 @@ mod tests {
         f.slots[0] = Some(Slot { ty: 0, kind: 3, position: [0.0, 1.75, 30.0 - 1.4] });
         let a = f.tick(&view(&no, &[], 30.0), &w, &mut rng);
         assert_eq!((a.hero_damage.clone(), f.slots[0]), (vec![10], None));
-        // A hero facing it with the matching kind (or 7) reflects it; its arrival stuns for 180.
+        // A guarding hero facing it with the matching kind (or 7) reflects it; its arrival stuns
+        // for 180. Without the guard the same hero is hit (correction answered 2026-11-28).
         let mut f = Faerie::default();
         f.cooldown = 1000;
         f.slots[0] = Some(Slot { ty: 0, kind: 3, position: [0.0, 1.75, 30.0 - 1.4] });
         let mut v = view(&no, &[], 30.0);
         v.hero_kind = 7;
+        let a = f.tick(&v, &w, &mut rng);
+        assert_eq!((a.hero_damage.clone(), f.slots[0]), (vec![10], None));
+        let mut f = Faerie::default();
+        f.cooldown = 1000;
+        f.slots[0] = Some(Slot { ty: 0, kind: 3, position: [0.0, 1.75, 30.0 - 1.4] });
+        v.hero_guard = true;
         f.tick(&v, &w, &mut rng);
         assert_eq!(f.slots[0].map(|s| s.ty), Some(2));
         for _ in 0..60 {

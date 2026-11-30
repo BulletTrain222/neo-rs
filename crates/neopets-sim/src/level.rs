@@ -17465,29 +17465,30 @@ pub fn move_hero_unprobed(pack: u32, locator: usize) -> bool {
 fn castle_rest(state: &mut GameState) -> Vec<Action> {
     // The press: control blocked, 1.5 s fade out, the current hero's hit points to full, locator 12.
     let mut v = vec![Action::HoldHero, Action::FadeOut { seconds: 1.5, wait: true }, Action::RefillHealth, Action::MoveHero { locator: 12 }];
-    let act1 = (!state.flag(22) && state.flag(152)) || (!state.flag(27) && state.flag(191)) || (!state.flag(29) && state.flag(204));
+    // The endings (SPEC-0045 1098 Rest-prompt trigger; correction answered 2026-11-28): the two
+    // scene cases end with the camera returned, a 2-tick sleep and a 1.0 s fade in not waited (the
+    // first sets 22, 642 and 153 after its scene; the second's fade out is 0.5 s); the movie-10
+    // case sleeps one tick and fades in over 1.5 s (waited); a plain rest waits 1.0 s and fades in
+    // over 1.5 s (waited).
+    let close = [release_camera(), Action::Sleep { ticks: 2 }, Action::FadeIn { seconds: 1.0, wait: false }];
     if !state.flag(22) && state.flag(152) {
-        for f in [22, 642, 153] {
-            state.set(f, true);
-        }
         v.push(Action::PlayFmv { movie: 7 });
         // Both loads go into slot A, one after the other (SPEC-0045 1098 rest prompt); slot 1 keeps its character.
-        v.extend([Action::LoadRegion { slot: 0, region: Some(1098 + 1 + 5) }, Action::WaitLoads, camera(9), Action::FadeIn { seconds: 0.5, wait: true }, Action::Message { line: 50 }, Action::FadeOut { seconds: 0.7, wait: true }, Action::LoadRegion { slot: 0, region: Some(1098 + 1 + 4) }, Action::WaitLoads, release_camera()]);
+        v.extend([Action::LoadRegion { slot: 0, region: Some(1098 + 1 + 5) }, Action::WaitLoads, camera(9), Action::FadeIn { seconds: 0.5, wait: true }, Action::Message { line: 50 }, Action::FadeOut { seconds: 0.7, wait: true }, Action::LoadRegion { slot: 0, region: Some(1098 + 1 + 4) }, Action::WaitLoads]);
+        v.extend(close);
+        v.extend([22, 642, 153].map(|flag| Action::SetFlag { flag, on: true }));
     } else if !state.flag(27) && state.flag(191) {
         state.set(27, true);
         state.set(193, true);
         // Both loads go into slot A, one after the other (SPEC-0045 1098 rest prompt); slot 1 keeps its character.
-        v.extend([Action::LoadRegion { slot: 0, region: Some(1098 + 1 + 5) }, Action::WaitLoads, camera(9), Action::FadeIn { seconds: 0.5, wait: true }, Action::Message { line: 376 }, Action::FadeOut { seconds: 0.7, wait: true }, Action::LoadRegion { slot: 0, region: Some(1098 + 1 + 4) }, Action::WaitLoads, release_camera()]);
+        v.extend([Action::LoadRegion { slot: 0, region: Some(1098 + 1 + 5) }, Action::WaitLoads, camera(9), Action::FadeIn { seconds: 0.5, wait: true }, Action::Message { line: 376 }, Action::FadeOut { seconds: 0.5, wait: true }, Action::LoadRegion { slot: 0, region: Some(1098 + 1 + 4) }, Action::WaitLoads]);
+        v.extend(close);
     } else if !state.flag(29) && state.flag(204) {
         for f in [29, 205, 63] {
             state.set(f, true);
         }
-        v.push(Action::PlayFmv { movie: 10 });
-    }
-    if act1 {
-        v.push(Action::FadeIn { seconds: 1.0, wait: true });
+        v.extend([Action::PlayFmv { movie: 10 }, Action::Sleep { ticks: 1 }, Action::FadeIn { seconds: 1.5, wait: true }]);
     } else {
-        // No Act 1 case: 1.0 s, then a 1.5 s fade in (SPEC-0045 1098 Stage 30 rest bed).
         v.extend([wait(1.0), Action::FadeIn { seconds: 1.5, wait: true }]);
     }
     v
@@ -23217,7 +23218,11 @@ mod tests {
         let call = TriggerCall { index: 0, state: 1, object: true, square: true, block: -1 };
         let out = on_trigger(1098, 1, call, &mut s);
         assert!(out.prompt == Some(32) && out.actions.contains(&Action::Message { line: 50 }));
-        assert!(s.flag(22) && s.flag(642) && s.flag(153));
+        // Flags 22, 642 and 153 are set after the scene, by its last calls.
+        assert!(out.actions.ends_with(&[22, 642, 153].map(|flag| Action::SetFlag { flag, on: true })));
+        for f in [22, 642, 153] {
+            s.set(f, true);
+        }
         s.blackboard.insert((2, 106), 90);
         assert_eq!(on_activate(1098, &mut s)[0], Action::MoveHero { locator: 1 });
         // Template W with 153 and a roll of 1: the first set of 26, 25, 24, 23 (none: b + 10).
