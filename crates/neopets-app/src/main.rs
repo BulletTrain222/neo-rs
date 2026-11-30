@@ -50,7 +50,6 @@ mod menus;
 mod cloud_fx;
 mod cloud_view;
 mod storm_arena;
-mod mesmerize_view;
 mod movie_view;
 mod placeholder;
 mod setup;
@@ -1145,7 +1144,6 @@ fn main() {
     app.insert_resource(goal_start.map_or_else(story_run::GoalWalk::default, story_run::GoalWalk::open));
     app.add_systems(Startup, story_run::spawn_goal_panel);
     // The Plague Serpent's mesmerize beams (a stand-in, request R-0286).
-    app.add_systems(Startup, mesmerize_view::setup).add_systems(Update, mesmerize_view::sync.after(step_sim));
     app.add_systems(Update, (story_run::goal_walk_step.before(play_frame), story_run::show_goal_panel));
     app.add_systems(PostUpdate, ui_fit::fit_to_window.after(bevy::ui::UiSystems::Layout));
     app.init_resource::<button_style::LastDevice>().add_systems(Update, (button_style::track_device, button_style::apply).chain());
@@ -4319,8 +4317,11 @@ fn sync_zones(
         let zone_ok = g.is_none_or(|g| no_zones || (g.0 != current && !settings.original_neighbour) || state.play.zone_visible(g.0, g.1));
         // A repeat of one current part, or a part whose box the current parts' boxes cover by
         // 90 percent together (the sum of the covered parts, overlaps counted twice): 696's town
-        // copy straddles several of 1023's parts.
-        let dup = s.is_some_and(|s| {
+        // copy straddles several of 1023's parts. Only with Neighbour world Full, which draws the
+        // neighbour ungated: with Original each copy follows its own zone gate and none is
+        // removed as a duplicate, as in the original (SPEC-0006 Binary grids, R-0289: pack 880's
+        // gated-off sides show from 702's copy).
+        let dup = !settings.original_neighbour && s.is_some_and(|s| {
             s.pack != current && *dups.2.entry(e).or_insert_with(|| mine.iter().any(|m| m.same(s)) || (dup_level() >= 4 && mine.iter().map(|m| m.contains(s)).sum::<f32>() >= 0.9))
         });
         // Skipped at D1 or more (squared values compared).
@@ -5250,7 +5251,7 @@ fn sync_effect_models(
     }
     // NEOPETS_TRACE_FXMODELS: the live model particles, by model, with their colours, every 120 ticks (diagnostic).
     if std::env::var_os("NEOPETS_TRACE_FXMODELS").is_some() && play.ticks % 120 == 0 && !shown.is_empty() {
-        let mut list: Vec<String> = shown.iter().map(|(k, v)| format!("{}:{} {:.2?}", k.0, k.1, v.1)).collect();
+        let mut list: Vec<String> = shown.iter().map(|(k, v)| format!("{}:{} {:.2?} at {:.1?} size {:.2} {:.2} {:.2}", k.0, k.1, v.1, v.0.w_axis.truncate().to_array(), v.0.x_axis.length(), v.0.y_axis.length(), v.0.z_axis.length())).collect();
         list.sort();
         println!("fx models on tick {}: {} live: {}", play.ticks, list.len(), list.join("; "));
     }

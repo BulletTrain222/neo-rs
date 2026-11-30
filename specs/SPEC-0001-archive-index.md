@@ -1,12 +1,18 @@
 # SPEC-0001: GAMEFILE.DAT archive index
 
-- Answers: R-0001; proactive (open close-out)
+- Answers: R-0001; proactive (open close-out); D142
 - Status: Draft
 - Disc build: SCUS-97367 v1.00. Check before trusting fixed locations:
   - `SCUS_973.67` SHA-256 = `a8cc770cf6157f7a67672eea71ed1b631bf780e7d684802956ccab24b71d8f25` (required)
   - `GAMEFILE.DAT` SHA-256 = `8a25924d197693052382380e52115b6c9f32f21a4d2eaef2f61ea4fdd5ad98c7` (optional; 1.9 GB, so slow)
   - `SYSTEM.CNF` SHA-256 = `436c88f3136e4b4d9a942653f0cedd7bbbfa6bdf79acf0fcf614c19c20b17f19` (optional, cheap)
 - Confidence: High (the layout matches the real bytes exactly; see Behavior). Medium for the edge cases.
+
+## Revision, 2026-11-28
+
+Changed since the copy in the clean side's specs folder:
+
+- (correction pass) Read queue: only whole-resource reads are queued (sound banks and streams are not); a blocking caller waits for the whole queue; the per-pass step pauses while a sound bank loads. The unchecked lookups include the size query; the one-past-the-end allowance belongs to a separate entry lookup used by the emote tables. The boot loader skips item-stream indices 0 and 2.
 
 ## Summary
 
@@ -51,15 +57,15 @@ Invariants on this build (good for self-checks):
   4. Reports `count[n] × 2048` as the number of bytes loaded.
 - Some callers ask only for the size (`count × 2048`) so they can reserve a buffer first. A few take the largest size over a range of resource numbers.
 - Sound banks and streamed audio use the same table. They take the resource's LBA and sector count from it and stream straight from the disc.
-- Reads go through a request queue. A request names the table, the resource number, a destination buffer and an optional completion callback. A blocking caller waits until its request finishes and gets the byte count back; a queued caller returns at once and the request advances one step per main-loop pass (start the read, poll it, run the callback). Streamed audio starts a stream instead of a block read. Every request reports `count[n] × 2048` taken from the index; the sector read itself is never compared with the buffer size the caller supplied, so callers size their buffers from the index (Medium).
+- Whole-resource reads go through a first-in, first-out request queue. A request names the table, the resource number, a destination buffer and an optional completion callback. A blocking caller waits until the whole queue is empty (its own request is the last one), stepping the queue once per vertical blank, and gets its byte count back; a queued caller returns at once and the queue advances one step per main-loop pass (start the head read, poll it, then run the callback and drop the request). A request started by the per-pass step uses a non-blocking sector read that is polled; one started while a blocking caller is waiting uses a blocking sector read. The per-pass step is skipped while a sound bank is being read from the disc. Sound banks and audio streams do not go through this queue (next bullets). Every request reports `count[n] × 2048` taken from the index; the sector read itself is never compared with the buffer size the caller supplied, so callers size their buffers from the index (High; the sound-bank hold Medium-High).
 - A sector read that fails is repeated until it succeeds: the game prints a message, waits for the drive to settle and issues the same read again. There is no give-up path (Medium).
-- Three smaller index tables of the same 8-byte form exist inside the path-record resource 533 (its three type-43 chunks, SPEC-0024). In file order they belong to resource 144, resource 145 and resource 576. A table's payload holds a u32 entry count at payload offset 0x100, followed from payload offset 0x104 by (start sector, sector count) pairs. Each start is relative to the first sector of its resource, not of GAMEFILE.DAT: the base is that resource's own start. Lookup is the same as for the main table, including the one-past-the-end allowance (Edge cases). What the entries address in each resource is specified with the emote banks (SPEC-0009) and the book records (SPEC-0024) (Medium for the use; High for the table construction).
+- Three smaller index tables of the same 8-byte form exist inside the path-record resource 533 (its three type-43 chunks, SPEC-0024). In file order they belong to resource 144, resource 145 and resource 576. A table's payload holds a u32 entry count at payload offset 0x100, followed from payload offset 0x104 by (start sector, sector count) pairs. Each start is relative to the first sector of its resource, not of GAMEFILE.DAT: the base is that resource's own start. Lookup works as for the main table; the emote-clip queue first uses the checked entry lookup (Edge cases) and ignores a position whose length is zero. What the entries address in each resource is specified with the emote banks (SPEC-0009) and the book records (SPEC-0024) (Medium for the use; High for the table construction).
 
 ## Edge cases and error handling
 
 - **Zero-count entries** (76 of them) are placeholders. Their start equals the next entry's start. Treat them as empty and never read bytes for them. Reading at their start would return the *next* resource's data.
 - **Cut stinger slots:** the run of 72 empty entries 275–346 are the slots of cut stingers. Stinger clip n is resource 256 + n (SPEC-0009), and records 19 to 90 of the stinger chooser table (classes 19 to 65; SPEC-0024, table 14) would map to resources 275–346. The game does request those stinger indices, but its stinger routine drops every index of 19 or more, so these entries are never loaded. A clean build must play nothing for them (High).
-- **Out-of-range numbers:** the game does not bounds-check the lookup it uses for reads. Its size and existence check accepts numbers up to and **including** 1434, which is one past the end. The clean side should reject any number ≥ 1434.
+- **Out-of-range numbers:** the game does not bounds-check the lookups it uses for reads, sizes and stream starts. One further entry lookup, used by the emote-clip queue and when the three smaller tables are set up, rejects only numbers greater than the entry count, so on the main table it accepts numbers up to and **including** 1434, one past the end. The clean side should reject any number ≥ 1434 (High).
 - **GAMEFILE.DAT missing:** the game prints a diagnostic message (text not recorded) and keeps going in a broken state: the table pointer, entry count and base sector of the archive stay zero, though it is marked open. The clean side should fail disc validation instead.
 - **Table location and size:** the table address and the entry count 1434 are passed together in the single start-up call that opens the archive, so the count really is a built-in constant (High).
 - The last sector of a resource is loaded in full, even when the payload ends earlier.
@@ -86,4 +92,4 @@ Synthetic, not taken from the disc:
 ## Open questions
 
 - Answered: resource numbers map to world-pack slots and character-region runs in SPEC-0006, model and character asset resources in SPEC-0004, and music banks and streams in SPEC-0009 (bank and sound-block formats in SPEC-0031). This spec covers the archive index itself.
-- Resolved (boot route) / default (other routes): the boot effect-group loader skips item-stream index 2, which would map to empty resource 8; in that route it reads resources 7 and 9. This does not rule out reads through other callers. No request for empty resources 4, 5, 6 or 8 is known, but a data-driven number cannot be excluded from the program alone. Default if unresolved (rewrite choice): a read of any empty entry returns no bytes and is not an error for the caller (needs a runtime check). Answered: the run 275–346 holds the slots of cut stingers, which are never loaded (Edge cases; SPEC-0024, table 14).
+- Resolved (boot route) / default (other routes): the boot item-stream loader runs indices 1 and 3 only and reads resources 7 and 9; it skips indices 0 and 2, which would map to the empty resources 6 and 8. This does not rule out reads through other callers. No request for empty resources 4, 5, 6 or 8 is known, but a data-driven number cannot be excluded from the program alone. Default if unresolved (rewrite choice): a read of any empty entry returns no bytes and is not an error for the caller (needs a runtime check). Answered: the run 275–346 holds the slots of cut stingers, which are never loaded (Edge cases; SPEC-0024, table 14).

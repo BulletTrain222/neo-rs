@@ -256,6 +256,9 @@ pub struct View<'a> {
     /// A navmesh route to the hero exists, and the hero is on the walk mesh.
     pub route: bool,
     pub hero_on_mesh: bool,
+    /// Outer 9's search goal (`Enemy::search_goal`) lies on a triangle of the enemy's current
+    /// navmesh (x and z only; SPEC-0038 Behavior 44 outer 9).
+    pub goal_on_mesh: bool,
     /// The current walk waypoint (leash, waypoint arrival tests).
     pub waypoint: Vec3,
     /// The blocked flag (0xCC4) and the enemy's speed this tick (units per tick).
@@ -543,6 +546,21 @@ fn hdir(a: Vec3, b: Vec3) -> Vec3 {
 
 fn hdist(a: Vec3, b: Vec3) -> f32 {
     (a[0] - b[0]).hypot(a[2] - b[2])
+}
+
+impl Enemy {
+    /// Outer 9's search goal (SPEC-0038 Behavior 44; R-0292): the last-seen point moved by the
+    /// row's desired minimum (approach 3) or strafe minimum (approach 4) along the horizontal unit
+    /// vector from the hero's current position to the enemy's, that is back toward the enemy
+    /// (before R-0292 this build moved it the other way); any other approach uses the point.
+    pub fn search_goal(&self, position: Vec3, hero: Vec3) -> Vec3 {
+        let back = hdir(hero, position);
+        match self.p.approach {
+            3 => along(self.last_seen, back, self.p.desired.0),
+            4 => along(self.last_seen, back, self.p.strafe.0),
+            _ => self.last_seen,
+        }
+    }
 }
 
 fn along(p: Vec3, d: Vec3, s: f32) -> Vec3 {
@@ -2581,22 +2599,19 @@ impl Enemy {
             2 => self.sequencer(d, v, rng, a),
             9 => {
                 if !v.sight {
-                    let mut pt = self.last_seen;
-                    match self.p.approach {
-                        3 => pt = along(pt, dir, self.p.desired.0),
-                        4 => pt = along(pt, dir, self.p.strafe.0),
-                        _ => {}
-                    }
+                    let pt = self.search_goal(v.position, v.hero);
                     // Within 0.5: the counter up and outer 0 (re-entered next tick); farther: gait
-                    // 2 to the point, the counter reset while a route exists (outer 9 stays), else
-                    // up by one and outer 0. Above 120 the enemy leaves agro.
+                    // 2 to the goal, the counter reset while the goal lies on the enemy's navmesh
+                    // (outer 9 stays), else up by one and outer 0. Above 120 the enemy leaves
+                    // agro (R-0292, answered 2026-11-28: the on-mesh test of the goal, not a
+                    // route to the hero).
                     let stay = if hdist(v.position, pt) < 0.5 {
                         self.counter += 1;
                         a.anim = Some(self.idle(false, v, rng));
                         false
                     } else {
                         self.walk(2, pt, v, a);
-                        if v.route {
+                        if v.goal_on_mesh {
                             self.counter = 0;
                             true
                         } else {
@@ -3139,6 +3154,7 @@ mod tests {
             summons_alive: 0,
             route: true,
             hero_on_mesh: true,
+            goal_on_mesh: true,
             waypoint: [0.0; 3],
             blocked: false,
             speed: 0.0,
@@ -3173,6 +3189,23 @@ mod tests {
             locate: None,
             mesh: None,
         }
+    }
+
+    #[test]
+    fn the_lost_sight_search_goal_is_moved_back_toward_the_enemy() {
+        // SPEC-0038 test vector (Search after lost sight; R-0292): approach 4, strafe minimum
+        // 3.0, last-seen point and hero at the origin; the enemy at x = 8 aims at (3, 0, 0),
+        // and so does an enemy at x = 1 (it flies away from the hero to the goal).
+        let mut rng = Rng::seeded(3);
+        let mut p = skeleton();
+        p.approach = 4;
+        p.strafe = (3.0, 6.0);
+        let mut e = Enemy::new(p, Spawn::default(), &mut rng);
+        e.last_seen = [0.0; 3];
+        assert_eq!(e.search_goal([8.0, 0.0, 0.0], [0.0; 3]), [3.0, 0.0, 0.0]);
+        assert_eq!(e.search_goal([1.0, 0.0, 0.0], [0.0; 3]), [3.0, 0.0, 0.0]);
+        e.p.approach = 1;
+        assert_eq!(e.search_goal([8.0, 0.0, 0.0], [0.0; 3]), [0.0; 3], "other approaches use the point itself");
     }
 
     #[test]

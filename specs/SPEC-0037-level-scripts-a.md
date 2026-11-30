@@ -1,15 +1,36 @@
 # SPEC-0037: Level scripts (set A)
 
-- Answers: proactive (talk survey); proactive (open question sweep, world and talk); R-0061, proactive (level script behavior; extends SPEC-0030 and SPEC-0032), R-0192 (1251 thread A item activation), R-0225 (1427 requests and the resident packs 1429 to 1431); proactive (spec consistency pass)
+- Answers: proactive (talk survey); proactive (open question sweep, world and talk); R-0061, proactive (level script behavior; extends SPEC-0030 and SPEC-0032), R-0192 (1251 thread A item activation), R-0225 (1427 requests and the resident packs 1429 to 1431); proactive (spec consistency pass), proactive (checklist pass 2026-11-29); D182
 - Status: Draft
 - Disc build: SCUS-97367 v1.00 (same fingerprint as SPEC-0001)
-- Confidence: per module (see the Confidence line in each section and the table below). Host call names, argument values and the order of calls: High unless marked. Slot ids: High for the stored-slot rule (the slot a load uses is the SlotCreate result that the module stores); the call path does not remap -1 (High); a load through a slot word that no code stores does nothing (High for 837; the slot word of 906 is stored by Init, so its load uses the stored slot). Branch conditions: Medium. Values not established: marked unknown and listed under Open questions.
+- Confidence: per module (see the Confidence line in each section and the table below). Host call names, argument values and the order of calls: High unless marked. Slot ids: High for the stored-slot rule (the slot a load uses is the SlotCreate result that the module stores); the call path does not remap -1 (High); a load through a slot word that no code stores does nothing (High for 837; the slot word of 906 is stored by Init, so its load uses the stored slot). Branch conditions: High unless a section says otherwise. Values not established: marked unknown and listed under Open questions.
+
+## Revision, 2026-11-28
+
+Changed since the copy in the clean side's specs folder:
+
+- (correction pass) Summary conventions: WAIT 0 means not waiting for the action; the hero-animation call still yields one tick.
+- (correction pass) Summary: module 799 tests only the shot word of the trigger record, not the attack word; only module 784 tests both. A dormant routine is one that nothing reaches, update and threads included (837 runs a routine from its update).
+- (correction pass) The 1251 item-ask callback never runs.
+- (correction pass) Item-ask routines of 856 (lines 6 to 9) are marked as never running; the edge cases list them together with 1251 line 24.
+- (correction pass) Atmosphere note: the default has a faint post-pass colour, not none.
+- (correction pass) 1238: thread T2 also ends once flag 568 is set, and it never restarts if flag 567 was clear when it first ran; the old text let it run while 567 stayed set.
+- (correction pass) 947: thread G reads flag 375 only once at the start; the death watch does not read it again.
+- (correction pass) 776: a third unused talk routine added (lines 0 to 3 by flag 68), which accounts for the lines the section said were never shown.
+- (correction pass) 837: all four unused loads sit in one routine that nothing refers to; the confidence of the finding is High.
+- (correction pass) Family table: 788, 787, 783 and 776 start no control thread (their unused routines are talk routines); 947 starts one thread or two, by flag 1.
+- (correction pass) Smaller corrections: not every slot load is followed by a diagnostic line (1225, 1220, 809, 1152); 784 branches on flag 543 before its other Init calls; the 787 teleport waits on both paths; MoveHero orient is true at every call; several branch confidences raised to High.
+- (correction pass) Pack 787: from a clean start flag 447 is never set, so Matkin only runs the rotation; the 500 Neopoint sale, flag 448 and item 64 are never reached.
+- (correction pass) Test vectors: the pack 787 flag 447 vector is marked synthetic.
+- (whole-area pass) 796: the button sequence of trigger 1 plays once per load (a once-word hides the prompt afterwards); the old text allowed repeats.
+- (whole-area pass) 784: summary row now says the thread always starts (only its load is conditional) and the trigger is registered only while flag 543 is clear.
+- (whole-area pass) 1259: the shared trigger reloads only when the volume's index differs from the set loaded last (kept in the module, -1 at load); the old text reloaded on every fire. Developer test world, not reached in play.
 
 ## Summary
 
 This spec describes the level script modules of 30 world packs: 1225, 1369, 1427, 908, 1299, 809, 1391, 1253, 1259, 796, 788, 799, 787, 789, 947, 1220, 783, 784, 837, 1238, 857, 776, 858, 906, 786, 1251, 855, 1152, 1429 and 856. The modules use the host API catalogue of SPEC-0030 and the trigger, thread and slot rules of SPEC-0030 and SPEC-0032. Each section lists the family, the init steps, every registered trigger, proximity, teleport and callback with its index and its actions, the control threads, the update and exit roles, and the edge cases.
 
-Times are seconds unless marked as ticks. One tick is 1/60 s (SPEC-0007). Argument conventions follow SPEC-0032: WAIT 0 returns at once, WAIT 1 waits until the action finishes; CONTROL and CAMERA_WAIT values are passed through as the same integers the module passes.
+Times are seconds unless marked as ticks. One tick is 1/60 s (SPEC-0007). Argument conventions follow SPEC-0032: WAIT 0 does not wait for the action to finish (PlayHeroAnim still yields one tick, SPEC-0030), WAIT 1 waits until the action finishes; CONTROL and CAMERA_WAIT values are passed through as the same integers the module passes.
 
 Mapping of notation used below:
 - "flag N" is game flag number N, read with the query call and set with the set call. A flag tested "set" is non-zero; "clear" is zero.
@@ -17,9 +38,10 @@ Mapping of notation used below:
 - "object N" is an animated object id, "locator N" a locator id, "entity N" an entity id, "line N" a dialogue line id of the world's text, "set N" a slot character set (see SPEC-0030 section 5), "track N" a camera track id, "stream N" a sound stream id, "sound N" a sound id.
 - "eW N" is a world identifier (area slot) passed to a world call. The pack and area name of each identifier used here are in Open question 4 (SPEC-0006 "Area names").
 - "fade black" is a colour of zero values (the colour buffer is cleared before the call).
-- "the trigger record" is the callback record of SPEC-0030 section 3: state word at +0x10, trigger index at +0x14, object pointer at +0x1C, shot word at +0x20 (1 when a hero shot fired the trigger) and attack word at +0x24 (1 when the selected hero's body fired it during a hit-window frame). Modules 784 and 799 test the last two: a test that both are zero ignores hero shots and attacking bodies (Open question 2).
+- "the trigger record" is the callback record of SPEC-0030 section 3: state word at +0x10, trigger index at +0x14, object pointer at +0x1C, shot word at +0x20 (1 when a hero shot fired the trigger) and attack word at +0x24 (1 when the selected hero's body fired it during a hit-window frame). Module 784 tests both of the last two, so its trigger ignores hero shots and attacking bodies; module 799 tests only the shot word, so its trigger ignores hero shots but not attacking bodies (Open question 2).
 - Calls shown as "Wait(T)" use seconds; "Sleep(N)" uses ticks.
-- "Dormant" means a routine that is present in the module but is not reached from init or from a registered callback. Its behavior is recorded for completeness; per-level notes must not run it unless stated. "Reachable" means statically reachable in the module's code from init, update, exit, the load and unload hooks, or a registered callback; whether play reaches a statically reachable routine depends on the flag gates stated in its section.
+- MoveHero's fourth argument (orient, below) is true at every call in these modules; the sections list only the locator, snap and CONTROL values (High).
+- "Dormant" means a routine that is present in the module but is not reached from init, update, exit, the load and unload hooks, a registered callback or a started thread. Its behavior is recorded for completeness; a reimplementation must not run it unless stated. "Reachable" means statically reachable in the module's code from init, update, exit, the load and unload hooks, or a registered callback; whether play reaches a statically reachable routine depends on the flag gates stated in its section.
 - Host-call behaviour that matters to the scripts (High):
   - Wait(T) yields the calling script thread for T times the tick rate, truncated to whole ticks, and returns at once when that is zero or less.
   - SlotLoad(W, slot, set, flag, start) blocks the calling thread: it unloads whatever the slot held, starts loading region number (pack number + 1 + set) into the slot, sleeps one tick at a time until the load is done, sleeps one more tick, and then, only when the slot holds a loaded region and the last argument is true, starts that region's own placements. ItemActivate(W, slot, ordinal, ...) does nothing unless the slot holds a loaded region.
@@ -48,18 +70,18 @@ Mapping of notation used below:
 | 1253 | Exterior | yes (empty) | 1 trigger, 1 activate-world | none |
 | 1259 | Exterior | yes (empty) | 50 triggers (index 0 to 49) | none |
 | 796 | Exterior | yes (empty) | 2 triggers (index 0, 1) | none |
-| 788 | Interior | no | 1 proximity, 1 teleport, 1 activate-world | dormant only |
+| 788 | Interior | no | 1 proximity, 1 teleport, 1 activate-world | none |
 | 799 | Transition | yes (empty) | 3 triggers (index 0, 1, 3) | none |
-| 787 | Interior | yes (empty) | 1 proximity, 1 teleport, 1 activate-world | dormant only |
+| 787 | Interior | yes (empty) | 1 proximity, 1 teleport, 1 activate-world | none |
 | 789 | Interior | no | 1 proximity, 1 teleport, 1 activate-world | none |
-| 947 | Exterior | yes (empty) | 1 teleport, 3 triggers (index 0, 1, 2) | 2 started |
+| 947 | Exterior | yes (empty) | 1 teleport, 3 triggers (index 0, 1, 2) | 1 or 2 (the second only while flag 1 is set) |
 | 1220 | Transition | yes (empty) | 1 trigger, 1 activate-world | 1 |
-| 783 | Interior | no | 1 proximity, 1 teleport, 1 activate-world | dormant only |
-| 784 | Interior | no | 1 proximity, 1 trigger | 1 started (conditional) |
+| 783 | Interior | no | 1 proximity, 1 teleport, 1 activate-world | none |
+| 784 | Interior | no | 1 proximity; 1 trigger only while flag 543 is clear | 1 (always started; its load is conditional) |
 | 837 | Transition | yes (empty) | none | none |
 | 1238 | Exterior | yes (empty) | 1 pickup callback | 1 or 2 |
 | 857 | Interior | yes (empty) | 1 proximity | 2 |
-| 776 | Interior | no | 1 proximity, 1 teleport, 1 activate-world | dormant only |
+| 776 | Interior | no | 1 proximity, 1 teleport, 1 activate-world | none |
 | 858 | Interior | yes (empty) | 1 proximity | 2 |
 | 906 | Exterior | yes (empty) | 3 script triggers, 1 activate-world, 1 pickup callback (all from Init) | 1 (started from Init) |
 | 786 | Interior | yes (empty) | 1 proximity, 1 teleport, 1 activate-world | none |
@@ -69,7 +91,7 @@ Mapping of notation used below:
 | 1429 | Interior | yes (empty) | 1 proximity, 1 teleport, 1 buy-item | 2 |
 | 856 | Interior | yes (empty) | 1 proximity, 3 item-ask, 1 buy-item | 2 |
 
-Exit is missing in 788, 789, 783, 784, 776 (Interior) and 1152 (Exterior). Update makes no host call in most modules. The exceptions are 906 (per-tick character navigation, see its section), 1427 (clears its internal once-flag each tick, see its section) and 837 (watches breakable 2 and, once the hero has broken it, runs its break sequence and sets flag 636, see its section).
+Exit is missing in 788, 789, 783, 784, 776 (Interior) and 1152 (Exterior). Update does nothing in most modules. The exceptions are 906 (per-tick character navigation, see its section), 1427 (clears its internal once-flag each tick, see its section) and 837 (watches breakable 2 and, once the hero has broken it, runs its break sequence and sets flag 636, see its section).
 
 ## Modules
 
@@ -78,7 +100,7 @@ Exit is missing in 788, 789, 783, 784, 776 (Interior) and 1152 (Exterior). Updat
 - Family: Transition.
 - Module data tables (module offsets, SPEC-0030 section 1.6): Slot tables (SlotCreate arrays; the values only size the buffer, SPEC-0030 row 207): 4 entries at 0x540, result word 0x404.
 - Init: SlotAllocate(W, 1). SlotCreate(W, 4 entries, slot table in module data); its return value is stored for the loads below. ControlThreadsAllocate(W, 1). ControlThreadStart(W, thread A, W).
-- Thread A (runs once, started by Init): tests flag 84, then 83, then 82, then 81. The first set flag selects a load: flag 84 -> SlotLoad(W, the stored slot, set 3, true, true); flag 83 -> set 2; flag 82 -> set 1; flag 81 -> set 0. Each load is followed by a diagnostic line (text not recorded). If none is set, nothing loads.
+- Thread A (runs once, started by Init): tests flag 84, then 83, then 82, then 81. The first set flag selects a load: flag 84 -> SlotLoad(W, the stored slot, set 3, true, true); flag 83 -> set 2; flag 82 -> set 1; flag 81 -> set 0. If none is set, nothing loads. (The diagnostic lines have no effect on play.)
 - Triggers, proximity, teleport: none.
 - Update: empty. Exit: empty.
 - Edge cases: the slot argument is the stored SlotCreate result in every load of this module, so the loads use a real slot. The fifth argument (activate) is true.
@@ -94,7 +116,7 @@ Exit is missing in 788, 789, 783, 784, 776 (Interior) and 1152 (Exterior). Updat
   - If pressed: the once-word is set to 1 first, so the sequence plays once per module load and the prompt is not shown again; then WalkHeroAndOrient(locator 1, WAIT 1, CONTROL 1); PlayHeroAnim(animation 140, WAIT 0, CONTROL 1); PlayAnim(object 1, WAIT 1, 1.0 s); PlayCamera(track 4, WAIT 0, CAMERA_WAIT 1, 1.0 s); PlayAnim(object 0, WAIT 1, 1.0 s); Wait(1.0 s); ReturnToNormalCamera(-1, true).
 - Threads: none. Update: empty. Exit: empty.
 - Edge cases: trigger index 1 acts on any engine call that has an object pointer. The engine gives a non-null object pointer only on the selected hero's own trigger-hit path (SPEC-0028, section 13; SPEC-0051), so the load starts only when the hero's body touches the volume, and it can be requested again on every tick the hero stays inside (High).
-- Confidence: High for the calls; Medium for the trigger state conditions.
+- Confidence: High for the calls and the trigger conditions.
 
 ### 1427: Transition, eight triggers that set the world load override once per tick
 
@@ -139,7 +161,7 @@ Exit is missing in 788, 789, 783, 784, 776 (Interior) and 1152 (Exterior). Updat
 - Threads: none. Update: empty. Exit: empty.
 - Arrival (High). Pack 1335's teleport 1 sets flag 242, posts value 80 for worlds 150 and 155, queues movie 26 and sets world 150 (this pack) as the return world (SPEC-0043). The activate-world routine reads that value, clears it to -1 and sets the normal camera at a distance of 10.0 units (angle 0, hero released; the first argument of the call is a distance, not a time, SPEC-0027). The arrival is by the movie hand-off with a return world, so the pack is made current at once with no engine fade, and the music restarts from the first segment of bank 122. The hero is not moved by the module: he stands at entry 0, (-106.3, 62.3, -51.5), 3.8 units from the plane of teleport 0 (centre (-103.6, 61.9, -48.8)), which is shut until flag 248 (line 0: the hero says she cannot go back and has to escape). The only exit is teleport 1, a plane at (-111.4, 8.4, -78.6), 8.8 wide: with flag 248 clear it sets flag 243 and loads world 154 (pack 1327; the hero arrives at that pack's locator 27, SPEC-0044); with flag 248 set it loads world 155 (pack 1335). Flag 243 is read by no module (journal only; Medium).
 - Content of the pack (High). No camera call, no music call, no placed effects, no item, no save point, no deadly ground; four keyless camera tracks that nothing plays (debug views); the follow camera is (distance 10.0, elevation 0.2), since all nine height patches are kind 0. Music: table offset 45 (flag-off bank 55, flag-on bank 122) with selector 7, so bank 122 plays in Act 2 (flags 92 set, 94 clear). Enemies: the pack's embedded character region holds three Evil Harris (common enemies, monster type 70, row 150: 75 HP, radius 1.0, height 2.0, strafing approach, no flight, two melee attacks of 10 damage with reach 5.0), default wander mode, at (-114.91, 27.14, -73.32), (-125.40, 29.28, -59.65) and (-141.49, 34.43, -74.80). They stand on the lap between the y 35.45 and y 18.25 passes (floors about y 25.0, 28.3 and 32.7 at those points), so the solution's route crosses them twice (before the first touch and between the third and fourth touch). They stream in within 280 units like any embedded enemy (SPEC-0006) and stay dead after a kill until the pack reloads. The pad puzzle shifts bound characters with the hero (SPEC-0028). Resolved (High for the rule, Medium-High for how the walk looks): the module never assigns a navigation mesh (the mesh-assign host call does not appear in it), but that is not the end of the story, because a Harris is a class-17 common enemy (monster-table row 150, default class 17, Can Fly 0) and the class-17 think loop looks for a mesh itself: on its first tick, if the character has none, it takes the first ground-kind (kind 1) mesh of the pack's list that has a triangle containing its position (horizontal test; SPEC-0029 Behavior 2). All three Harris home points lie inside ground mesh 0 of this pack (92 triangles), so each one gets mesh 0 and does wander: its goal is a point of the square of side 100 about the home point (x and z offsets each a whole number 0 to 99 minus 50), kept when it lies on mesh 0, otherwise moved halfway toward the Harris and tested again up to 10 times, then the home point; the walker steers by the mesh's route table and the mesh confines it (SPEC-0056, Wander; SPEC-0038 state 5). So the Harris do not stand at their placed points: they drift over mesh 0, turn to face the hero when they notice and chase over the mesh. The pad puzzle moves them only vertically (SPEC-0028). All three are bound for as long as the hero is in the pack (SPEC-0028).
-- Look and sound of the pack (High from the pack data; not run in the original). Music row: stream offset 12 (stream 158, or 213 with the run-time flag), bank 122 with the flag on, sound block 409, stream cap 700, bank level 750; the bank is a plain loop (no combat segment). One ambient sound record (kind 8, sub-kind 0): cue 1, centre (-127.9, 44.1, -77.2), outer radius 75, inner radius 60, factor 1.0, positioned; it starts on the third tick inside the sphere. No adventure zone, no placed effect, no atmosphere zone (the all-zero default applies, so no tint and no post-pass colour), sky dome 1, and the neighbour world is never drawn while this pack is current. One character light set with three directional lights (colours (155, 72, 255), (162, 128, 196) and (195, 140, 227) at strengths 0.3, 0.1 and 0.05) and one ambient term. No level material scrolls. The only scripted sound is the sting of trigger 0.
+- Look and sound of the pack (High from the pack data; not run in the original). Music row: stream offset 12 (stream 158, or 213 with the run-time flag), bank 122 with the flag on, sound block 409, stream cap 700, bank level 750; the bank is a plain loop (no combat segment). One ambient sound record (kind 8, sub-kind 0): cue 1, centre (-127.9, 44.1, -77.2), outer radius 75, inner radius 60, factor 1.0, positioned; it starts on the third tick inside the sphere. No adventure zone, no placed effect, no atmosphere zone (the built-in default applies: no screen tint, post-pass colour (206, 233, 255, 16); SPEC-0028 section 11), sky dome 1, and the neighbour world is never drawn while this pack is current. One character light set with three directional lights (colours (155, 72, 255), (162, 128, 196) and (195, 140, 227) at strengths 0.3, 0.1 and 0.05) and one ambient term. No level material scrolls. The only scripted sound is the sting of trigger 0.
 - Effects and sounds in Act 2 (events; High from the module, the pack data and the character tables; not run in the original).
   - Arrival (movie 26 hand-off, which stops all sound, or the exterior load from pack 1327): the music restarts from its first segment (flagged bank 122 plain loop, stream 213 or 158, area block 409). The pack has no placed effect and no effect call.
   - Script sound: trigger 0 (the volume at the stair head) requests stinger 18 at volume 1.0 each time the hero's body is inside it and the trigger state is 1 (no latch); it plays only if the music system runs and no earlier stinger is still sounding (SPEC-0030), and is not positioned. No other sound call; the two teleports play no cue.
@@ -153,7 +175,7 @@ Exit is missing in 788, 789, 783, 784, 776 (Interior) and 1152 (Exterior). Updat
 - Family: Transition.
 - Module data tables (module offsets, SPEC-0030 section 1.6): Slot tables (SlotCreate arrays; the values only size the buffer, SPEC-0030 row 207): 5 entries at 0x5f8, result word 0x484.
 - Init: tests the debug-mode query (SPEC-0030: returns false in play). Only when the query returns nonzero does Init first set flags 54, 55, 56 and 57 to true (SetGameState, in that order). These four flag writes are the only host calls in this module that the query controls. In play and in debug mode alike, Init then runs SlotAllocate(W, 1); SlotCreate(W, 5 entries, slot table in module data), storing its return value in the module's slot word; ControlThreadsAllocate(W, 1); ControlThreadStart(W, thread D, W).
-- Thread D (runs once, started by Init in play): tests flag 58, 57, 56, 55, 54 in that order. The first set flag loads: 58 -> SlotLoad(the stored slot, set 4, true, true); 57 -> set 3; 56 -> set 2; 55 -> set 1; 54 -> set 0. Each load has a diagnostic line. The slot is the stored SlotCreate result, read from the slot word that Init stores, and the activate argument is true.
+- Thread D (runs once, started by Init in play): tests flag 58, 57, 56, 55, 54 in that order. The first set flag loads: 58 -> SlotLoad(the stored slot, set 4, true, true); 57 -> set 3; 56 -> set 2; 55 -> set 1; 54 -> set 0. If none is set, nothing loads. The slot is the stored SlotCreate result, read from the slot word that Init stores, and the activate argument is true.
 - Triggers: none. Update: empty. Exit: empty.
 - Edge cases: thread D starts in play, so a character set loads whenever one of flags 54 to 58 is set in the game state. The debug flag writes do not run in play, so flags 54 to 57 are set in play only when the game state already holds them.
 - Confidence: High (the debug query is the SPEC-0030 query that returns false; the store of the slot result by Init is confirmed against the module code).
@@ -176,7 +198,7 @@ Exit is missing in 788, 789, 783, 784, 776 (Interior) and 1152 (Exterior). Updat
 - Trigger index 1 (S1): if object non-null: SetWorldLoadOverRide(165).
 - Threads: none. Update: empty. Exit: empty.
 - Edge cases: S0 does nothing; S1 has no state test.
-- Confidence: High for the calls and values; Medium for the poll structure.
+- Confidence: High for the calls, the values and the poll.
 
 ### 1253: Exterior, a teleport-like trigger and a blackboard-driven arrival
 
@@ -195,7 +217,7 @@ Exit is missing in 788, 789, 783, 784, 776 (Interior) and 1152 (Exterior). Updat
 - Family: Exterior.
 - Module data tables (module offsets, SPEC-0030 section 1.6): Slot tables (SlotCreate arrays; the values only size the buffer, SPEC-0030 row 207): 50 entries at 0x400, result word 0x388.
 - Init: stores the world handle in a module cell, then SlotAllocate(W, 1); SlotCreate(W, 50 entries, slot table in module data), its return value stored in the slot word. Then RegisterScriptTrigger(W, S, index i) once for each entry of that slot table, in table order: 50 registrations. The table entries are 0 to 49 in order, so the registered indices are 0 to 49. The same routine S serves all of them.
-- Trigger routine S: if the object pointer is non-null and the trigger record's index (+0x14) is not -1: SlotReset(W, the stored slot); SlotLoad(W, the stored slot, set = the trigger record's index, true, true).
+- Trigger routine S: the module keeps the number of the set it loaded last (file value -1). If the trigger record's index (+0x14) differs from that number and the object pointer is non-null: SlotReset(W, the stored slot); SlotLoad(W, the stored slot, set = the trigger record's index, true, true); the kept number then becomes the index. Further fires of the same volume therefore do nothing until another volume has loaded a different set. There is no state test (High).
 - No dormant routine: the one block that looks like an unreached routine starts at the slot table that Init passes to SlotCreate, so it is that table, not code (High: it holds the entries 0 to 49 described above).
 - Threads: none. Update: empty. Exit: empty.
 - Edge cases: the world handle used by the calls is read from the cell that Init stores before its SlotAllocate call (the world argument of Init). The slot word is read by the trigger routine after Init has stored it.
@@ -205,7 +227,7 @@ Exit is missing in 788, 789, 783, 784, 776 (Interior) and 1152 (Exterior). Updat
 
 - Family: Exterior.
 - Init: InitObjOn(object 1, false); InitObjOn(object 0, false); InitObjOn(object 17, false); RegisterScriptTrigger(W, S1, index 1); RegisterScriptTrigger(W, S0, index 0).
-- Trigger index 1 (S1): if the confirm button is not pressed: DisplaySquareButtonContext(context 4). If it is pressed:
+- Trigger index 1 (S1): a module once-word (cleared by Init) gates the whole routine: once it is set the volume does nothing, not even the prompt. While it is clear, if the confirm button is not pressed: DisplaySquareButtonContext(context 4). If it is pressed, the steps below run and the once-word is set after the last one, so the sequence plays once per load (High; no state or object test):
   1. WalkHeroAndOrient(locator 7, WAIT 0, CONTROL 0).
   2. PlayAnim(object 0, WAIT 1, 1.0 s).
   3. PlayAnim(object 17, WAIT 0, 1.0 s).
@@ -235,7 +257,7 @@ Exit is missing in 788, 789, 783, 784, 776 (Interior) and 1152 (Exterior). Updat
 - Dormant routine (not registered): a two-line alternation on one counter and no flag test: counter 0 shows line 2 and sets the counter to 1; counter 1 shows line 3 and sets it to 0; each with SetConversationTarget(argument, true); LevelMsg(line, W, true, WAIT 1); EndConversation(argument) (High).
 - Threads: none. Update: empty.
 - Edge cases: the teleport waits 3.0 s after the call in both branches; the StartLeaveInterior call happens only when the trigger index is 0.
-- Confidence: High for the calls; Medium for the teleport branch.
+- Confidence: High for the calls and the teleport branch.
 
 ### 799: Transition, a button-driven lever sequence and a query-only trigger
 
@@ -259,7 +281,8 @@ Exit is missing in 788, 789, 783, 784, 776 (Interior) and 1152 (Exterior). Updat
 - Proximity P (entity), one line per talk, each in the bracket SetConversationTarget(record entity, true); LevelMsg(line, W, true, WAIT 1); EndConversation:
   - Flag 447 set: m = GetNeopoints(). If m >= 500: SetGameState(flag 448, true), RemoveNeopoints(500), line 3. If m < 500: line 4. Flag 448 is not tested, so every talk with 500 or more Neopoints takes another 500.
   - Flag 447 clear: a rotation over lines 5, 6, 7, 8, 9 and 10 kept in a module counter (file value 0): the counter value c gives line 5 + c and then becomes (c + 1) mod 6. This is an interior, so the counter is 0 again on each entry and the first talk of a visit is line 5.
-- Teleport index 0 (T): diagnostic line; if the trigger index is 0: AddBlackboardMessage(type 2, value 30, eW 31) and StartLeaveInterior(eW 44, -1, -1, no colour); Wait(3.0 s).
+  - Reach (High): the only script write of flag 447 is in a pack 777 talk routine that nothing calls or registers (SPEC-0045, module 777), and no dialogue command, stage row or engine path writes it. From a clean start only the flag-447-clear rotation runs: no 500 Neopoints are taken, flag 448 stays off and item 64 (given by line 3) is never obtained.
+- Teleport index 0 (T): diagnostic line; if the trigger index is 0: AddBlackboardMessage(type 2, value 30, eW 31) and StartLeaveInterior(eW 44, -1, -1, no colour); then, in every case, Wait(3.0 s).
 - Activate-world A: diagnostic line; v = GetBlackboardMessageValue(type 2, eW 31). If v is 30: MoveHero(locator 0, true, CONTROL 1). If v is not -1: SetToNormalCamera(5.0, 0.0, true). Then, in every case: AddBlackboardMessage(type 2, value -1, eW 31).
 - Dormant routine: a three-line cycle on one counter and no flag test: counter 0 shows line 0 (counter becomes 1), counter 1 shows line 1 (becomes 2), counter 2 shows line 2 (becomes 0); each with SetConversationTarget(argument); LevelMsg(line, W, true, WAIT 1); EndConversation(argument) (High).
 - Threads: none. Update: empty. Exit: empty.
@@ -292,7 +315,7 @@ Exit is missing in 788, 789, 783, 784, 776 (Interior) and 1152 (Exterior). Updat
 - Trigger index 2 (S2): if object non-null: sets the module's "armed" word (file value 0) to 1. No host call.
 - Trigger index 0 (S0): if the armed word is non-zero, flag 375 is clear, the object is non-null and the state is 1: diagnostic line; LevelMsg(line 0, W, true, WAIT 1); then the armed word is cleared. So line 0 is shown once each time the hero passes through trigger 2 and then enters trigger 0, until flag 375 is set (by thread G).
 - Trigger index 1 (S1): if object non-null and state is 1: diagnostic line; StartExteriorReplacementLoad(eW 69, 0, no colour).
-- Thread G (runs once): if flag 375 is clear: SlotLoad(W, the stored slot, set 0, true, true); diagnostic line. Then it polls while flag 375 is clear: if IsAI_Dead(entity 3) is true: SetGameState(flag 375, true); LevelMsg(line 1, W, true, WAIT 1); LevelMsg(line 2, W, true, WAIT 1). Otherwise Sleep(1 tick) and poll again.
+- Thread G (runs once): flag 375 is read once, at the start. If it is set, the thread ends at once: no load and no watch. If it is clear: SlotLoad(W, the stored slot, set 0, true, true); diagnostic line. Then it tests IsAI_Dead(entity 3), once at once and then after each Sleep(1 tick), until it is true (flag 375 is not read again); then SetGameState(flag 375, true); LevelMsg(line 1, W, true, WAIT 1); LevelMsg(line 2, W, true, WAIT 1).
 - Thread H (started when flag 1 is set): each tick it reads GetHitPointsPercentage(-1). When the reading is below 0.2 (strictly less), it shows LevelMsg(line 3, W, true, WAIT 1) and the thread ends after that tick's Sleep(1 tick); otherwise Sleep(1 tick) and poll again. Line 3 is shown at most once per thread start. The provider of GetHitPointsPercentage is not described here (SPEC-0030).
 - Update: empty. Exit: empty.
 - Hit-point reading: GetHitPointsPercentage(-1) is the selected hero's current health divided by its maximum health, a fraction from 0 to 1, so the threshold 0.2 is one fifth of full health (High). The index -1 means the selected hero; any other index is the hero of that table position.
@@ -303,7 +326,7 @@ Exit is missing in 788, 789, 783, 784, 776 (Interior) and 1152 (Exterior). Updat
 - Family: Transition.
 - Module data tables (module offsets, SPEC-0030 section 1.6): Slot tables (SlotCreate arrays; the values only size the buffer, SPEC-0030 row 207): 4 entries at 0x7a0, result word 0x604.
 - Init: SlotAllocate(W, 1); SlotCreate(W, 4 entries, slot table in module data), its return value stored; ControlThreadsAllocate(W, 1); ControlThreadStart(W, thread A, W); RegisterScriptTrigger(W, S0, index 0); RegisterActivateWorldCallback(A2, W).
-- Thread A (runs once): flag 84 -> SlotLoad(W, the stored slot, set 3, true, true); flag 83 -> set 2; flag 82 -> set 1; flag 81 -> set 0 (first set flag wins; the stored slot is used in each load; each load is followed by a diagnostic line).
+- Thread A (runs once): flag 84 -> SlotLoad(W, the stored slot, set 3, true, true); flag 83 -> set 2; flag 82 -> set 1; flag 81 -> set 0 (first set flag wins; the stored slot is used in each load; with none set nothing loads).
 - Trigger index 0 (S0): if object non-null and state is 1:
   1. Diagnostic line.
   2. PlayCamera(track 5, WAIT 0, CAMERA_WAIT 1, 1.0 s).
@@ -311,7 +334,7 @@ Exit is missing in 788, 789, 783, 784, 776 (Interior) and 1152 (Exterior). Updat
   4. FadeScreenOut(fade black, 1.0 s, WAIT 1).
   5. MoveHero(locator 29, true, CONTROL 1).
   6. AddBlackboardMessage(type 3, value 1, eW 129).
-  Note: the order of steps 3 and 4 is as recorded (walk starts, then fade); the fade is set to wait.
+  The walk of step 3 does not wait, so the hero walks while the screen fades; the fade of step 4 waits until it ends.
 - Activate-world A2: diagnostic line; v = GetBlackboardMessageValue(type 3, eW 131). If v is 1:
   1. FadeScreenOut(fade black, 0.0 s, WAIT 0).
   2. Wait(1.0 s).
@@ -323,7 +346,7 @@ Exit is missing in 788, 789, 783, 784, 776 (Interior) and 1152 (Exterior). Updat
   8. ReturnToNormalCamera(-1, true).
   9. AddBlackboardMessage(type 3, value -1, eW 132).
 - Update: empty. Exit: empty.
-- Confidence: High for the calls; Medium for step order in A2.
+- Confidence: High for the calls and their order.
 
 ### 783: Interior, a line ladder on flags, a teleport and an arrival (no Exit)
 
@@ -341,15 +364,16 @@ Exit is missing in 788, 789, 783, 784, 776 (Interior) and 1152 (Exterior). Updat
 - Activate-world A: diagnostic line; v = GetBlackboardMessageValue(type 2, eW 31); diagnostic line; if v is 60: MoveHero(locator 0, true, CONTROL 1). Then, if v is not -1: SetToNormalCamera(5.0, 0.0, true). Then, in every case: AddBlackboardMessage(type 2, value -1, eW 31) (High).
 - Dormant routine: one counter shared by all cases, no marker, a two-line alternation (counter 0 shows the first line and sets 1; counter 1 shows the second and sets 0): flag 421 set gives lines 0 and 1; else flag 419 set gives lines 2 and 3; else lines 4 and 5. Each with the same bracket (High).
 - Threads: none. Update: empty.
-- Confidence: High for the calls; the dormant routine is Medium.
+- Confidence: High.
 
 ### 784: Interior, conditional thread, a proximity line and a trigger with a hero walk (no Exit)
 
 - Family: Interior. Exit is not exported.
 - Module data tables (module offsets, SPEC-0030 section 1.6): Slot tables (SlotCreate arrays; the values only size the buffer, SPEC-0030 row 207): 1 entry at 0x680, result word 0x600.
-- Init, in every case: SlotAllocate(W, 1); SlotCreate(W, 1 entry, slot table in module data), its return value stored; RegisterEntityProximityCallback(W, entity 0, P, true); ControlThreadsAllocate(W, 1); ControlThreadStart(W, thread K, W).
+- Init first branches on flag 543:
   - Flag 543 clear: InitObjOn(object 2, false) and RegisterScriptTrigger(W, S1, index 1).
   - Flag 543 set: InitObjOn(object 3, false) is the call on this side.
+- Init then, in every case: SlotAllocate(W, 1); SlotCreate(W, 1 entry, slot table in module data), its return value stored; RegisterEntityProximityCallback(W, entity 0, P, true); ControlThreadsAllocate(W, 1); ControlThreadStart(W, thread K, W).
 - Proximity P (entity; High): one counter, no branch marker (shared counter, SPEC-0022 Line rotation patterns), restarted on each entry; every line is shown with the usual conversation bracket. If flag 591 is set: lines 0, 1, 2 in turn. If flag 591 is clear: SetGameState(flag 591, true) and line 3 (no rotation); the next talk is in the 591 case, which starts at line 0 on a fresh entry. Test vector (fresh entry, flag 591 clear): talks show 3, 0, 1, 2, 0.
 - Thread K (runs once): if flag 590 is set and flag 591 is clear: SlotLoad(W, the stored slot, set 0, true, true); SetEntityUndamageable(entity 0, true, W).
 - Trigger index 1 (S1), on every fire (no state test). Nothing happens when the shot word is set. Otherwise, in order:
@@ -369,7 +393,7 @@ Exit is missing in 788, 789, 783, 784, 776 (Interior) and 1152 (Exterior). Updat
   - If flag 636 is clear: InitObjOn(object 0, false); SetBreakableActive(breakable 3, false, W); SetWorldCollisMask(W, 1); SetWorldDisplayMask(W, 1).
   - If flag 636 is set: SetWorldCollisMask(W, 2); SetWorldDisplayMask(W, 2).
 - No triggers or threads are registered.
-- Chooser (not reached on any path found): tests flag 58, then 57, then 56. Flag 58 -> SlotLoad(W, slot word (file value -1, never stored in reached code), set 1, true, true); flag 57 -> set 2; flag 56 -> set 3; none -> set 0. Each has a diagnostic line. The four loads sit in the module's first-code entry, which no named export or callback starts; the runtime never reaches that entry (Open question 14). Each load does nothing in the original (SPEC-0032 Slot rules).
+- Chooser (dormant): tests flag 58, then 57, then 56. Flag 58 -> SlotLoad(W, slot word (file value -1, never stored), set 1, true, true); flag 57 -> set 2; flag 56 -> set 3; none -> set 0. Each has a diagnostic line. The four loads sit in one routine at the start of the module's code that nothing in the module refers to, so the runtime never reaches it (High; Open question 14). Each load would do nothing in the original in any case (SPEC-0032 Slot rules).
 - Break routine (called from Update; see Update; live in play): PlaySound(sound 13, no position, false); PlayCamera(track 5, WAIT 0, CAMERA_WAIT 1, 1.0 s); MoveHero(locator 0, true, CONTROL 1); StartCameraShakeMode(shake type 2, 1.0, 1.0); Sleep(30); PlayAnim(object 0, WAIT 0, 0.8 s); WalkHero(locator 1, WAIT 0, CONTROL 0); Sleep(180); PlayCamera(track 6, WAIT 0, CAMERA_WAIT 1, 1.0 s); Sleep(40); StartCameraShakeMode(shake type 0, 1.0, 1.0); SetBreakableActive(breakable 3, true, W); Sleep(1); Break(breakable 3); SetWorldCollisMask(W, 2); SetWorldDisplayMask(W, 2); Wait(1.3 s); StartCameraShakeMode(shake type 0, 0.5, 1.0); Wait(2.0 s); ReturnToNormalCamera(-1, true).
 - Update (runs every tick), using a module "armed" word (file value 0, written only by Update):
   - If flag 636 is set: nothing.
@@ -390,7 +414,7 @@ Exit is missing in 788, 789, 783, 784, 776 (Interior) and 1152 (Exterior). Updat
   2. If flag 50 is clear: SlotLoad(W, the table A word, set 0, true, true), with diagnostic lines (flag 49 is tested only to choose the diagnostic text; the load is the same either way).
   3. Then, on both flag-50 paths: if flag 578 is set and flag 579 is clear, SlotLoad(W, the table C word, set 4, false, true), in addition to the loads above. Diagnostic line.
   Each load reads the stored slot of the table named here (the table A word for sets 0 and 3, the table B word for sets 1 and 2, the table C word for set 4).
-- Thread T2 (started only when flag 50 is set): while flag 567 is set: if flag 568 is clear and the hero holds at least four of item 82, SetGameState(flag 568, true); Sleep(1 tick). The loop ends when flag 567 is clear.
+- Thread T2 (started only when flag 50 is set): while flag 567 is set and flag 568 is clear: if the hero holds at least four of item 82, SetGameState(flag 568, true); then Sleep(1 tick). Both flags are tested before the first pass and after every pass, and the thread ends for good as soon as flag 567 is clear or flag 568 is set. So when flag 567 is clear as the thread first runs, it ends at once, and setting flag 567 later in the same visit does not restart the watch (High).
 - Update: empty. Exit: empty.
 - Edge cases: the table B word is stored only when flag 50 is set, and T1 loads through it only on the flag-50-set path, so every load reads a stored slot.
 - Confidence: High for Init, the pickup callback (flag 579), T1's set choice and T2 (the count test was confirmed against the module code).
@@ -418,7 +442,7 @@ Exit is missing in 788, 789, 783, 784, 776 (Interior) and 1152 (Exterior). Updat
   The routine shows exactly one line per visit. No test of this module shows line 0 or line 2 (see the dormant routines below).
 - Teleport index 0 (T): diagnostic line; if the trigger index is 0: AddBlackboardMessage(type 2, value 10, eW 31) and StartLeaveInterior(eW 44, -1, -1, no colour); then, in every case, Wait(3.0 s) (High).
 - Activate-world A: diagnostic line; v = GetBlackboardMessageValue(type 2, eW 31); if v is 10: MoveHero(locator 1, true, CONTROL 1). Then, if v is not -1: SetToNormalCamera(5.0, 0.0, true). Then, in every case: AddBlackboardMessage(type 2, value -1, eW 31) (High).
-- Dormant routines: two routines that nothing registers or starts, each taking the talking entity as its argument and using the conversation bracket. One shows line 4 when WhichHeroIsActive() returns 0, else line 5. The other shows line 7 when WhichHeroIsActive() returns 1, else line 6 (High).
+- Dormant routines: three routines that nothing registers or starts, each taking the talking entity as its argument and using the conversation bracket. One is a two-line alternation on its own counter, shared by both cases (counter 0 shows the first line and sets 1; counter 1 shows the second and sets 0): flag 68 set gives lines 0 and 1, flag 68 clear lines 2 and 3. The second shows line 4 when WhichHeroIsActive() returns 0, else line 5. The third shows line 7 when WhichHeroIsActive() returns 1, else line 6 (High).
 - Update: empty.
 - Confidence: High for the calls and the proximity order.
 
@@ -475,7 +499,7 @@ Exit is missing in 788, 789, 783, 784, 776 (Interior) and 1152 (Exterior). Updat
 - Activate-world A: diagnostic line; v = GetBlackboardMessageValue(type 2, eW 31); diagnostic line. If v is 20: MoveHero(locator 1, true, CONTROL 1). Then, if v is not -1: SetToNormalCamera(5.0, 0.0, true). Then, in every case: AddBlackboardMessage(type 2, value -1, eW 31) (High).
 - Dormant routine: one counter shared by all cases, no marker; every case is a two-line alternation (counter 0 shows the first line and sets 1; counter 1 shows the second and sets 0). Flag 425 set gives lines 0 and 1; else flag 423 set gives lines 2 and 3; else flag 76 set gives lines 4 and 5; else the line depends on WhichHeroIsActive(): counter 0 shows line 6 for hero 0 and line 7 otherwise, counter 1 shows line 8 for hero 0 and line 9 otherwise. With the bracket (High; every path is determined).
 - Update: empty. Exit: empty.
-- Confidence: High for the calls; Medium for the proximity chain.
+- Confidence: High for the calls and the proximity chain.
 
 ### 1251: Interior, an item-activation thread, an on-enter callback and an item-ask dialogue chain
 
@@ -485,7 +509,7 @@ Exit is missing in 788, 789, 783, 784, 776 (Interior) and 1152 (Exterior). Updat
 - Thread A (runs once): SlotLoad(W, the stored slot, set 0, true, false). Then ItemActivate(W, the stored slot, ordinal, snap false, placed true, no position override, no facing override), with ordinal 0 when flag 460 is set and 1 when it is clear; the result (the item handle) is kept in a module word. The first integer is the SlotCreate result (the stored slot, 0 in play), not a separate item slot, and the ordinal counts the item placements of the region that the load put in that slot (High). The load has activate false, so the region spawns none of its own placements; only the chosen one appears.
   - The region of set 0 holds two Witch's Wand (item 114) shop records at the same point (-21.669, 2.918, -0.756): ordinal 0 is priced 3000 Neopoints and ordinal 1 is priced 10000. So until the hand-in of proximity branch 3 (flag 460 clear) the wand is on sale at 10000, and once flag 460 is set it is on sale at 3000 (SPEC-0021 and SPEC-0050 describe the shop records). Snap false keeps the stored height 2.918 (no ground snap); placed true makes it a static placed item that never expires; with no override vectors it sits at the placement's own point and facing (High).
 - On-enter callback E (index 0): flag 460 set: line 18 when flag 273 is set, else line 19. Flag 460 clear and flag 457 set: line 20 when the hero holds item 49, else line 21. Both clear: line 22 when the hero holds item 49, else line 23. Each with the bracket SetConversationTarget(record entity, true); LevelMsg(line, W, true, WAIT 1); EndConversation.
-- Item-ask callback Q (item 154): LevelMsg(line 24, W, true, WAIT 1). No condition is recorded.
+- Item-ask callback Q (item 154): LevelMsg(line 24, W, true, WAIT 1). No condition is recorded. It never runs: item-ask callbacks never fire on disc (SPEC-0030, Item ask-about), so a rewrite must not show line 24.
 - Proximity P (entity): at most one line per talk, with the same bracket as E. The first branch that applies runs:
   1. Flag 585 set and flag 586 clear: RemoveAllOfItemFromHero(item 84); SetGameState(flag 586, true); line 28.
   2. Flag 460 set: flag 273 set -> line 29; else flag 270 set -> line 30; else the rotating pair 31, 32.
@@ -531,7 +555,7 @@ Exit is missing in 788, 789, 783, 784, 776 (Interior) and 1152 (Exterior). Updat
 - Teleport index 1 (T1): diagnostic line; AddBlackboardMessage(type 2, value 90, eW 106); StartExteriorReplacementLoad(eW 106, -1, no colour).
 - Teleport index 0 (T0): diagnostic line; AddBlackboardMessage(type 2, value 90, eW 126); StartExteriorReplacementLoad(eW 126, -1, no colour).
 - Activate-world A: v = GetBlackboardMessageValue(type 2, eW 119). If v is 110: MoveHero(locator 1, true, CONTROL 1); SetToNormalCamera(10.0, 0.0, true). Otherwise (any other value, including 90): MoveHero(locator 0, true, CONTROL 1); SetToNormalCamera(10.0, 0.0, true).
-- Thread S (runs once): if flag 31 is set: SlotLoad(W, the stored slot, set 2, true, true). Else if flag 30 is set: SlotLoad(the stored slot, set 1). Else SlotLoad(the stored slot, set 0). The activate argument is true in each load. Each has a diagnostic line in the original (not copied).
+- Thread S (runs once): if flag 31 is set: SlotLoad(W, the stored slot, set 2, true, true). Else if flag 30 is set: SlotLoad(the stored slot, set 1). Else SlotLoad(the stored slot, set 0). The activate argument is true in each load.
 - Update: empty. Exit: none exported.
 - Confidence: High.
 
@@ -543,7 +567,7 @@ Exit is missing in 788, 789, 783, 784, 776 (Interior) and 1152 (Exterior). Updat
 - Thread C (argument 0; runs once): if flag 93 is set: SetConversationTarget(argument); LevelMsg(line 0); EndConversation. Else if flag 92 is set: LevelMsg(line 3). Else LevelMsg(line 6). Each with the bracket. Lines 0, 3 and 6 are the first lines of three-line rotations (0, 1, 2; 3, 4, 5; 6, 7, 8) on one counter, so the later lines are never reached by a thread that runs once (High).
 - Thread K (runs once): SetToNormalCamera(5.0, 0.0, true).
 - Proximity P (entity): a rotating line with one counter in module data (file value 0) shared by all three sets and never reset on a change of set: flag 322 set -> lines 11, 12, 13; else flag 236 set -> lines 14, 15, 16; else lines 17, 18, 19. Counter c (0, 1 or 2) gives the set's line c + 1 (first, second, third) and becomes (c + 1) mod 3. With the bracket SetConversationTarget(record entity, true); LevelMsg(line, W, true, WAIT 1); EndConversation. This is an interior, so the counter is 0 on each entry.
-- Teleport index 0 (T): AddBlackboardMessage(type 2, value 60, eW 151); StartLeaveInterior(eW 156, -1, -1, no colour). (No diagnostic line and no wait recorded.)
+- Teleport index 0 (T): AddBlackboardMessage(type 2, value 60, eW 151); StartLeaveInterior(eW 156, -1, -1, no colour). The routine has no diagnostic line and no wait.
 - Buy-item callback B: if the item id (first word of the record) is 109 and flag 248 is clear, it writes 1 into the record's flag word and shows LevelMsg(line 20, W, true, WAIT 1). The nonzero flag word cancels the buy (SPEC-0030 row 260), so item 109 (Golden Shield) cannot be bought here while flag 248 is clear. Any other buy keeps the flag word 0 (the registration passes false) and goes through.
 - Update: empty. Exit: empty.
 - Edge cases: there is exactly one proximity registration. Two further routines are present but nothing registers or starts them (dormant): each shows one line in the conversation bracket, line 9 in the first and line 10 in the second, on the stored entity (High).
@@ -563,9 +587,10 @@ Exit is missing in 788, 789, 783, 784, 776 (Interior) and 1152 (Exterior). Updat
 - Thread C (argument 0; runs once): if flag 59 is set: SetConversationTarget(argument); LevelMsg(line 0); EndConversation. Else if flag 56 is set: LevelMsg(line 2). Else LevelMsg(line 4). With the bracket. As in 857, each is the first line of a two-line alternation that a thread running once cannot advance (High).
 - Thread K (runs once): SetToNormalCamera(5.0, 0.0, true).
 - Proximity P (entity; High): with the bracket; branch marker plus counter, restarted on each entry; each case is a three-line cycle that restarts at its first line when the case changes. Flag 59 set: lines 10, 11, 12 in turn. Else flag 56 set: lines 13, 14, 15 in turn. Else lines 16, 17, 18 in turn.
+- The three item-ask callbacks below never run in play (the host's item ask-about lookup finds no record for ids of 10 or more; SPEC-0030, Item ask-about; High). A rewrite must not show lines 6 to 9; they are listed for completeness only.
 - Item-ask Q1 (item 100): SetConversationTarget(0); LevelMsg(line 6); EndConversation.
 - Item-ask Q2 (item 107): SetConversationTarget(0); LevelMsg(line 7); EndConversation.
-- Item-ask Q3 (item 113): line 8 when WhichHeroIsActive() returns 0, else line 9, in the bracket SetConversationTarget(0); LevelMsg; EndConversation. (Item-ask callbacks never fire on disc; SPEC-0030 row 257.)
+- Item-ask Q3 (item 113): line 8 when WhichHeroIsActive() returns 0, else line 9, in the bracket SetConversationTarget(0); LevelMsg; EndConversation.
 - Buy-item callback B: if the item id is 113 and flag 220 is clear, it writes 1 into the record's flag word, which cancels the buy (SPEC-0030 row 260), and shows LevelMsg(line 19, W, true, WAIT 1). So item 113 (Enchanter's Wand) cannot be bought here while flag 220 is clear; other buys go through.
 - Update: empty. Exit: empty.
 - Confidence: High.
@@ -574,7 +599,7 @@ Exit is missing in 788, 789, 783, 784, 776 (Interior) and 1152 (Exterior). Updat
 
 - Null world registration: a registration whose world argument is null is refused and registers nothing (SPEC-0030). No module of this spec makes such a registration.
 - Trigger index not in the table: ignored (SPEC-0030).
-- Dormant routines: present in 788, 789, 783, 787, 776, 786, 1251 and 1429, and the chooser in 837 (not reached from init or from a registered callback; no reference to any of them exists in its module). A reimplementation must not run them. The routines of 906 registered or started by Init (button trigger, both long-fall triggers, activate-world A, pickup P, thread T) and the 837 break routine called from Update are live in play, not dormant.
+- Dormant routines: present in 788, 789, 783, 787, 776, 786, 1251 and 1429, and the chooser in 837 (not reached from init or from a registered callback; no reference to any of them exists in its module). A reimplementation must not run them. The routines of 906 registered or started by Init (button trigger, both long-fall triggers, activate-world A, pickup P, thread T) and the 837 break routine called from Update are live in play, not dormant. The item-ask callbacks of 856 (items 100, 107 and 113) and 1251 (item 154) are registered but never run (SPEC-0030, Item ask-about), so lines 6 to 9 of 856 and line 24 of 1251 are never shown.
 - Update work: 906 does per-tick work (navigation and villager calls). 837's Update arms a word while breakable 2 is intact and, when it is later found broken, runs its break routine and sets flag 636. 1427 clears its once-flag. All other modules have an empty Update.
 - Missing Exit: 788, 789, 783, 784, 776 and 1152 do not export Exit. Nothing is run for them on exit (SPEC-0030).
 - Slot ids: the loads in 1225, 809, 1259, 947, 1220, 784, 1238, 1251 and 1152 use the slot number that the module's SlotCreate stored (SPEC-0032 Slot rules). The loads through a slot word that no code stores are in 837 (4 loads, High); all four are in a dormant routine and do nothing in the original. The call path does not remap the file value. The 906 word is stored by Init (SlotCreate, count 1), so its load in the thread T routine uses that slot.
@@ -583,8 +608,8 @@ Exit is missing in 788, 789, 783, 784, 776 (Interior) and 1152 (Exterior). Updat
 - Diagnostic lines: diagnostic output has no game-state effect and may be skipped.
 - Blackboard value -1: used as a reset after a read (several modules write -1 back after reading the value).
 - Trigger fields +0x20 (shot word) and +0x24 (attack word): 784 S1 ignores a hero shot and needs a non-attacking body for its line and walk; 799 S0 ignores a hero shot (SPEC-0030 section 3).
-- Partly described line sets: only the 786 dormant routine; the 1251 on-enter lines and the 856 item-ask Q3 line are fully given in their sections.
-- Rotating line sets (787, 858, 1251, 1152, 1429) keep their set word and counter in module data; an interior restarts them at their file value 0 on each entry.
+- Line sets: every line choice of this spec, the unused routines included, is fully given in its section.
+- Rotating lines (787, 858, 1251, 1152, 1429) keep their counter, and for 858, 1251 and 1152 also a word naming the current set, in module data. An interior (all of these but 1152) restarts them at their file value 0 on each entry.
 - Buy refusals: 1429 (item 109 while flag 248 is clear) and 856 (item 113 while flag 220 is clear) cancel the buy by writing 1 into the buy record's flag word.
 
 ## Test vectors
@@ -593,16 +618,16 @@ Exit is missing in 788, 789, 783, 784, 776 (Interior) and 1152 (Exterior). Updat
 - 1427, the first trigger callback in a tick is index 0 and the override is 187; a second index 2 callback in the same tick does nothing.
 - 1152, activate-world with blackboard value 110 -> MoveHero(locator 1, true, CONTROL 1), then SetToNormalCamera(10.0, 0.0, true). Value 90 -> locator 0.
 - 1253, activate-world with value 20 -> MoveHero(locator 1, false, CONTROL 1), FadeScreenIn(0.5 s), StartHeroLongFall, PlayTrackHeroCamera(track 6, 1.0 s), Wait(1.5 s), ReturnToNormalCamera.
-- 1238, with flag 567 set and flag 568 clear, the hero holding four or more of item 82 sets flag 568 on the next tick.
+- 1238, loaded with flags 50 and 567 set and flag 568 clear: once the hero holds four or more of item 82, thread T2 sets flag 568 on its next tick and ends.
 - 809, with the debug-mode query returning false (play mode): SlotAllocate(W, 1), SlotCreate(W, 5 entries) with its return value stored, ControlThreadsAllocate(W, 1) and ControlThreadStart(W, thread D, W) run; no SetGameState call runs.
 - 857, thread A (argument -1) with flag 59 clear and flag 56 set -> LevelMsg(line 2).
-- 1259, trigger index 2 with the object pointer set -> SlotReset(W, the stored slot), then SlotLoad(W, the stored slot, set 2, true, true).
+- 1259, trigger index 2 with the object pointer set, the first fire after load -> SlotReset(W, the stored slot), then SlotLoad(W, the stored slot, set 2, true, true). Another fire of index 2 -> nothing; a fire of index 3 -> reset and set 3; index 2 again -> reset and set 2.
 - 837, flag 636 clear and the armed word 0: tick 1 with breakable 2 intact -> the armed word becomes 1, no other call. Tick 2 with breakable 2 still intact -> nothing. Tick 3 with breakable 2 broken -> the break routine runs, then SetGameState(flag 636, true); later ticks do nothing.
 - 799, trigger index 3 entered three times (object set, state 1, item 12 not held, flag 416 set), counter starting at 0 -> no line, LevelMsg(line 1), no line.
 - 947, thread H readings 0.5, 0.2, 0.19 on three ticks -> LevelMsg(line 3) on the third tick only, then the thread ends.
 - 906, pickup of item 24 -> SetGameState(flag 406, true); pickup of any other item -> nothing.
 - 1253, activate-world with value 30 -> MoveHero(locator 2, false, CONTROL 1), then the fall with PlayTrackHeroCamera(track 7). With no message (value -1) -> MoveHero(locator 0, false, CONTROL 1) and track 5.
-- 787, flag 447 set: talk with 520 Neopoints -> SetGameState(448, true), RemoveNeopoints(500), line 3; a second talk (20 left) -> line 4. Flag 447 clear, seven talks in one visit -> lines 5, 6, 7, 8, 9, 10, 5.
+- 787, flag 447 set (synthetic: a new game never sets it): talk with 520 Neopoints -> SetGameState(448, true), RemoveNeopoints(500), line 3; a second talk (20 left) -> line 4. Flag 447 clear, seven talks in one visit -> lines 5, 6, 7, 8, 9, 10, 5.
 - 784, trigger index 1 with flag 543 clear, flag 542 set, button pressed, object set, shot and attack words 0 -> WalkHeroAndOrient(2), PlayHeroAnim(140), PlayAnim(2), Wait(0.6 s), Wait(0.8 s), Sleep(15), LevelMsg(4), SetGameState(543, true). The same with the attack word 1 -> nothing. Button not pressed -> DisplaySquareButtonContext(4) only.
 - 858, flags 56 and 512 set, flag 514 clear, item 73 not held, flag 59 clear, four talks -> lines 11, 12, 13, 11. Then flag 59 set -> line 8 (the set changed, so the counter restarts).
 - 1251, flag 585 clear, flag 460 set, flags 273 and 270 clear, three talks -> lines 31, 32, 31. On a new visit with flag 460 clear, flag 457 set and item 49 not held, four talks -> lines 35, 36, 37, 35.
@@ -625,7 +650,7 @@ Exit is missing in 788, 789, 783, 784, 776 (Interior) and 1152 (Exterior). Updat
 11. Resolved: Init resets all 18 entries of the 906 nav-mesh table to -1, and the navigation routine writes each GetClosestNavMeshId result back into its slot's entry. Which values the host returns depends on the level's navigation meshes.
 12. The fifth argument of SlotLoad (activate) is established: true in every call of this spec whose value is determined except 1251 thread A (false). The ItemActivate fifth, sixth and seventh arguments are 1, 0 and 0 in 1251: placed true and no position or facing override, so the item appears at the placement's own point (resolved).
 13. Resolved: 1253 handles 20, 30 and 10 by locator and track and treats every other value like 10; the 1152 proximity chain is in its section; the 1429 buy-item callback cancels the buy of item 109 while flag 248 is clear (High).
-14. 837: the four chooser loads sit in the module's first-code entry, which no named export or callback starts. Two of the four loads are reached only from dormant routines and two from no root on any path found. Resolved (proactive (open close-out); Medium-High): the runtime does not reach that entry. The host runs only the load hook (its start list is empty in this module), the family Init, Update and Exit, and the callbacks and threads they register (SPEC-0030, Which level routines run in play), so the four loads are dead code and the no-op verdict stands.
+14. 837: Resolved (High): the four chooser loads sit in one routine at the start of the module's code, and nothing in the module (no call, address or data word) refers to it. The host runs only the load hook (its start list is empty in this module), the family Init, Update and Exit, and the callbacks and threads they register (SPEC-0030, Which level routines run in play), so the four loads are dead code and the no-op verdict stands.
 15. Resolved: 906 calls SlotAllocate(W, 1); its script triggers are index 2 (button routine), index 0 and index 1 (long-fall routines, no state condition); the pickup callback sets flag 406 for item 24; the activate-world callback is the fade-and-move sequence, with no blackboard test.
 16. Resolved: the helper called first in 906's Init resets the nav-mesh table to -1 and makes no host call; it does not change any later argument.
 17. Resolved: 837's Update arms a module word on the first tick that breakable 2 is intact; on a later tick with the word armed and breakable 2 no longer intact it runs the break routine and then sets flag 636.

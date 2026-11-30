@@ -1,10 +1,29 @@
 # SPEC-0050: Shops and economy
 
-- Answers: proactive (open question sweep, world and talk); proactive (open close-out), none requested (money, shop purchases and buy hooks); R-0225 (the shop copies beside 1427); R-0030 (points 1 to 3; Open question 29 resolved); proactive (open question sweep, script details); proactive (open question sweep, item pickup recheck); proactive (spec consistency pass); proactive (disassembly confirmation); R-0233, R-0236 (answered from the code; not run in the original); R-0277 (stall heal values; answered from the code), R-0281 (buy chooser reference point; answered from the code)
+- Answers: proactive (open question sweep, world and talk); proactive (open close-out), none requested (money, shop purchases and buy hooks); R-0225 (the shop copies beside 1427); R-0030 (points 1 to 3; Open question 29 resolved); proactive (open question sweep, script details); proactive (open question sweep, item pickup recheck); proactive (spec consistency pass); proactive (disassembly confirmation); R-0233, R-0236 (answered from the code; not run in the original); R-0277 (stall heal values; answered from the code), R-0281 (buy chooser reference point; answered from the code); test-vector pass 2026-11-28 (price test vectors; stock record locations and price range corrected); correction pass 2026-11-28 (correction pass: where shop stock lives); D112 (carry limit uses the obtained count, chain rewards, Negg totals); D155; D182
 - Status: Draft
 - Disc build: SCUS-97367 v1.00 (same fingerprint as SPEC-0001). Check the coin denomination and coin id words listed under "Where it lives on the disc" before trusting the coin values.
 - Confidence: per section. Checked against the disc: the coin denominations and coin ids, the wallet rules, the buy path order and messages, the buy-hook registrations, the price multiplier (call sites, gate, cap and the field it scales), the script spend amounts, the boot grant codes and the price caption. Coin ids, denominations and blank rows: High. Wallet rules: High. Buy path order and refusal messages: High; the queueing when a request slot is busy: High; the free-item path when the add is busy: Medium. Negative prices: Medium-High. Buy hooks: High for the registration gates and item tests; Medium for the meaning of the level-line ids. Price multiplier: High for the call sites, the gate, the cap and the field it scales; Medium for its effect on items without a set price and for repeat calls. Spend amounts: High for the packs listed. Grant codes: Medium (no known caller). Price caption: High for which line shows what. No selling: High, as a negative result from the code and the text. Shop stock and prices (flag-1 placements, price = placement fixed count, take or copy, carry limit, once-per-area items, treasure map numbers): High. Buy candidate choice: Medium. Multiplier timing and its flag setter: High for the setter, Medium-High for the order after spawn. Act and hero grouping of the shops: Medium-Low, except Market Town (act 3, reached before the Black Knight): High. New-game wallet and items: High. Wheel game: rules in SPEC-0059 (High). Conditional placement flags (section 12) and the large-stash triggers (section 12.1): High.
 - Settled (open close-out): a multiplier call is made once per build of the interior and never compounds (Open question 6). Grant code 12 is never reached in play, so the method it calls is moot (Open question 10). The act in which each non-Market-Town shop is first entered is a grouping label inferred from story stage ids; play does not use it (shop stock and prices are fixed per pack), so it is a presentation aid only (Open question 27).
+
+## Revision, 2026-11-28
+
+Changed since the copy in the clean side's specs folder:
+
+- (correction pass) Shop stock also lies in character-region resources the packs load.
+- (correction pass) Section 8 carry limit: sold-out removal and the spawn refusal use the obtained count, not the held count; the shop test vector reworded. Section 12: the two breakable-chain rewards are never awarded; power totals now count dialogue gives and Negg bushes (3 Golden areas, 9 health and 13 magic steps without conditional placements).
+- (correction pass) Boot grant codes: codes 1 to 8 add their 1,000 NP by plain addition, not the floored add; code 11 grants a map for every treasure row.
+- (correction pass) Pack 1397 coin spawns run once per game (flags 698 and 102), not once per visit.
+- (correction pass) Conditional placements: enemy drop ordinals name 1,235 of the 1,241 flag-3 placements (was 347), matching SPEC-0021.
+- (correction pass) Pack 1139 sale: one of five yes/no prompts drawn at random once per module load, not a five-option prompt; a zero removal cannot happen.
+- (correction pass) The routines that read flag 86 for item questions never run.
+- (correction pass) Shop table by group: the never-visited copies of the Vorsh stock were mixed into the act 2 and door-reached rows; they now have their own row (door-reached: 8 packs, 33 records, 20 to 2,500). The x4 act 3 total is about 127,900, and the Red Negg is also sold in pack 749.
+- (correction pass) Script spending: the per-pack call counts were wrong and packs 991 and 1353 were missing from the list; it now lists every removal that runs in play, with amounts.
+- (correction pass) Script spending: noted that the pack 787 payment of 500 is never reached from a clean start.
+- (correction pass) A purchase charges once the add passes its gates, even when the inventory then stores nothing; the delayed run after a pickup hook takes the nearest ready item at that moment.
+- (correction pass) Coin wallet values are fixed in the add routine, not read from the denomination words.
+- (correction pass) Script spending test vectors: the pack 787 vector is marked synthetic (flag 447 is never set in a new game).
+- (test vectors) Added price multiplier and need-more message test vectors; corrected the disc price range (201 records, 20 to 10,000 NP) and the largest multiplied price (26,000); said that some stock records are in separate character-region resources; stated that no discount exists and that only the multiplier changes a price.
 
 ## Summary
 
@@ -17,7 +36,7 @@ Related specs: SPEC-0021 (items, coins, pickups and the buyable object's layout)
 - Coin denominations: five 32-bit little-endian words in the boot program's data at virtual address 0x30F6F0, in order 100, 25, 10, 5, 1 (from disc).
 - Coin item ids: five 32-bit words at virtual address 0x30F708, in order 139, 138, 137, 136, 135 (from disc). Word i of the ids is the coin for word i of the denominations.
 - Coin and Tal rows: rows 135 to 144 of the item text table (SPEC-0021, Item text database). Their name and price fields are catalogue data. This spec does not use them to set coin values.
-- Shop stock and prices: kind-8 item placements with flag byte 1 in the world packs of section 10 (placement layout in SPEC-0006 and SPEC-0021). Each placement gives the item id (its key) and the price (its fixed count).
+- Shop stock and prices: kind-8 item placements with flag byte 1 in the world packs of section 10 and in the character-region resources those packs load (section 8; placement layout in SPEC-0006 and SPEC-0021). Each placement gives the item id (its key) and the price (its fixed count).
 - Carry limit and catalogue price: item text table rows, fields +0x08 and +0x0C (SPEC-0021, Item text database).
 - Wheel game pay-outs: data words of the level-script modules of packs 1023, 758 and 1358 (SPEC-0059).
 - Wallet and buyable object: run-time memory. They have no disc location.
@@ -39,7 +58,7 @@ Related specs: SPEC-0021 (items, coins, pickups and the buyable object's layout)
 | --- | --- | --- |
 | 135 | 1 per coin | Adds the coin's count, one per coin. |
 | 136 | 5 | |
-| 137 | 10 | Catalogue name blank and catalogue price 0. The value comes from the denomination word, not the catalogue. |
+| 137 | 10 | Catalogue name blank and catalogue price 0. The value is fixed in the add routine, as for ids 136, 138 and 139. |
 | 138 | 25 | |
 | 139 | 100 | |
 | 140 | 0 | Tal row. Catalogue price 1. Adds nothing. |
@@ -52,7 +71,7 @@ Related specs: SPEC-0021 (items, coins, pickups and the buyable object's layout)
 
 | Location | Size | Type | Meaning |
 | --- | --- | --- | --- |
-| buyable object +0x8A | 2 bytes | u16, read as signed | Buy price in NP. The buyable object is a spawned world-item record (next table), and this field is that record's copy of the placement's fixed count. A script price-setter call can overwrite it. The buy path reads it as signed, so a stored value of 0x8000 or more is negative. 0x7FFF is the never-affordable value. The price multiplier scales this field (section 5). |
+| buyable object +0x8A | 2 bytes | u16, read as signed | Buy price in NP. The buyable object is a spawned world-item record (next table), and this field is that record's copy of the placement's fixed count. In the shipped game only the price multiplier changes it (a price setter exists in the program, but no level module imports it and no boot code calls it; High). The buy path reads it as signed, so a stored value of 0x8000 or more is negative. 0x7FFF is the never-affordable value. The price multiplier scales this field (section 5). |
 | hero object +0x970 | 4 bytes | pointer | The current buyable object. Null when there is none. |
 | buy-info record, first word | 4 bytes | u32 | Item id of the item bought. Other fields are not described here. |
 
@@ -108,12 +127,13 @@ Steps of the buy action, in order:
 5. Otherwise (the price is no more than the balance), add the item to the hero's inventory by the same add routine that world pickups use, in shop mode.
    - The add is told whether to take the world item or copy it (section 8). It takes it when the item is equipment (config types 1 to 6), a stat-up item (stat A, B or C at least 1 under the SPEC-0021 stat-up type rule) or a treasure map (175). Otherwise it copies it.
    - If the add succeeds: the balance falls by the price. No message is shown. The stock rules of section 8 then apply.
+   - "Succeeds" means that the add passed its gates and reached the inventory. What the inventory then stores is not tested (High). So when the inventory stores nothing (an equipment id that is not greater than the one held in its family entry, a stat-up item already gained in this area, a treasure map already held, or no free list slot), the price is still taken, and a take-mode item is still removed from the level. The load-time vetoes of section 8 keep most such stock from spawning; the case needs a change after the stock spawned, for example a stat-up of the same id found in the area during the visit.
    - If the add fails: show the "can't buy that now" message. The balance does not change. Besides the add gate below, the add fails when the hero is occupied (an action state in the busy list, stun active, or a screen fade running; SPEC-0021, Auto-collect, step 3) and the item is not a coin or Mote, when the world item's no-pickup flag is set, when the id is 191 or more and the item is not a charm, or when a petpet has reserved the item (High).
    - The charge is a plain subtraction of the signed price from the balance, with no floor (the floor of section 1 belongs to the script remove only). It cannot go below 0 for a positive price, because the price was no more than the balance.
 
-Add gate. The add routine has its own hook check: the pickup hook of a level script (host row 265). When one is registered the add is handed to it and fails here, and the hook thread later runs the add again with the check skipped, with no price check and no charge. Five packs register a pickup hook, each in its init: 816, 893, 906, 1096 and 1238 (SPEC-0021, Auto-collect, step 4; High). The list is settled by the modules' import tables and call sites. None of the packs named has a flag-1 placement, so this free-item path cannot occur with the disc's data (High). An implementation may still keep the rule.
+Add gate. The add routine has its own hook check: the pickup hook of a level script (host row 265). When one is registered the add is handed to it and fails here, and the hook thread later runs the add again with the check skipped, with no price check and no charge. That later run takes (never copies) whatever ready world item is nearest the selected hero's pickup search point at that moment (SPEC-0021, Pickup), which need not be the item that was bought. Five packs register a pickup hook, each in its init: 816, 893, 906, 1096 and 1238 (SPEC-0021, Auto-collect, step 4; High). The list is settled by the modules' import tables and call sites. None of the packs named has a flag-1 placement, so this free-item path cannot occur with the disc's data (High). An implementation may still keep the rule.
 
-The three refusal messages are the never-affordable message (step 3), the need-more message (step 4) and the can't-buy-now message (step 5). Exact strings (High): "I could never afford that!"; "I need another " followed by the shortfall, the NeoPoints glyph and "!"; and "I can't buy that now!". The prompt is "Buy %s". All three are shown in the shared box with no wait, in the hero's name and colour; the hero goes to state 25, and stinger 9 plays on the same pass in all three. Refined 2026-11-11 (High): the buy routine itself sets no hero action state. It only requests stinger 9 and hands the text to the shared dialogue display call. The move to state 25 (only when the hero is not busy; SPEC-0022, LevelMsg) happens inside that display call, so it follows the message and is not part of the buy decision. The need-more message is the only one with a number. The buy routine's text references are not table lines, so the messages are fixed strings in that routine. The messages are spoken by the active hero: "Tor" for hero flag 0, and "Roberta" otherwise. The need-more message is the text "I need another " followed by the amount, then character code 36 and "!" (see Open question 29).
+The three refusal messages are the never-affordable message (step 3), the need-more message (step 4) and the can't-buy-now message (step 5). Exact strings (High): "I could never afford that!"; "I need another " followed by the shortfall, the NeoPoints glyph and "!"; and "I can't buy that now!". The prompt is "Buy %s". All three are shown in the shared box with no wait, in the hero's name and colour; the hero goes to state 25, and stinger 9 plays on the same pass in all three. Refined 2026-11-11 (High): the buy routine itself sets no hero action state. It only requests stinger 9 and hands the text to the shared dialogue display call. The move to state 25 (only when the hero is not busy; SPEC-0022, LevelMsg) happens inside that display call, so it follows the message and is not part of the buy decision. The need-more message is the only one with a number. The buy routine's text references are not table lines, so the messages are fixed strings in that routine. The messages are spoken by the active hero: "Tor" for hero flag 0, and "Roberta" otherwise. The need-more message is the text "I need another " followed by the amount, then character code 36 and "!" (see Open question 29). The amount is the price minus the balance, written in decimal with a comma before each group of three digits counted from the right ("I need another 7,250$!"; High).
 
 ### 4. Buy hooks
 
@@ -144,7 +164,7 @@ Five level-script modules (packs 1005, 1008, 1011, 1014 and 1020) each make one 
 
 - **Gate.** The level thread first loads the shopkeeper's character set (set 1 when flag 86 is set, else set 0); both sides of that branch reach the call. The call is made only when flag 298 is clear.
 - **Order (Medium-High).** World load spawns the region's items before the level thread runs, so the stock on display is already in the list and is scaled.
-- **When flag 298 is set.** The Black Knight arena script (pack 989) sets flags 298, 86 and 51 together after the fight's end movie. No shopkeeper line or other level script sets flag 86 (the ask-about lines only read it; pack 989 is the only module with a fixed-number set of 86, and the sites that take the flag number from a table carry other numbers; High), and flag 86 does not affect the price. The stage table also sets flags 298 and 86 for stage ids 2 and 3, but no dialogue line applies a stage and a plain new game applies none; only the start-point chooser applies them (Act 3 Start, Act 3 Middle and the later act starts; SPEC-0035). So these five interiors charge 4 times the placement price before the Black Knight is beaten and the plain price afterwards.
+- **When flag 298 is set.** The Black Knight arena script (pack 989) sets flags 298, 86 and 51 together after the fight's end movie. No shopkeeper line or other level script sets flag 86 (the item ask-about routines that test it only read it, and they never run, SPEC-0030; pack 989 is the only module with a fixed-number set of 86, and the sites that take the flag number from a table carry other numbers; High), and flag 86 does not affect the price. The stage table also sets flags 298 and 86 for stage ids 2 and 3, but no dialogue line applies a stage and a plain new game applies none; only the start-point chooser applies them (Act 3 Start, Act 3 Middle and the later act starts; SPEC-0035). So these five interiors charge 4 times the placement price before the Black Knight is beaten and the plain price afterwards.
 - **Reach before the Black Knight (High).** In a playthrough from a new game the x4 prices are seen. The Crossroads script (pack 880) opens its road into Market Town (pack 991) once flag 296 is set, which it sets when its three Dark Knights are dead. Market Town's script registers its eight doors on every visit with no story test: doors 0 to 3 lead into packs 1005, 1008, 1011 and 1014, doors 4 and 5 into the Trader's Guild (1017), door 6 into 1020 and door 7 back to the Crossroads (880). The Trader's Guild sets flag 297 (the start of the Black Knight quest), and the fight in the Black Keep (986 into 989) sets flag 298 later in the story. No other script sets flag 298. Market Town is first entered in act 3 with both heroes. A game started from the start-point chooser at Act 3 Start or later never sees the x4 prices, because flag 298 is already set.
 - **Prices before and after (High; placement fixed counts).**
 
@@ -178,19 +198,21 @@ Five level-script modules (packs 1005, 1008, 1011, 1014 and 1020) each make one 
 
 Confidence: High for the amounts and sites listed. Medium for the branch meanings.
 
-Level scripts remove fixed amounts with the RemoveNeopoints host call (section 1 rule) behind a prompt. A yes answer removes the amount; a no answer changes nothing. Examples of amounts by pack:
+Level scripts remove fixed amounts with the RemoveNeopoints host call (section 1 rule) behind a prompt. A yes answer removes the amount; a no answer changes nothing. These are all the removals that run in play, by pack (outside them the only calls are in debug-button code, and no module's give call runs in play):
 
-- Pack 722: 50 (ten sites), behind a four-option prompt (the betting race, SPEC-0059).
-- Pack 758: 25 (two sites; the wheel game fee, SPEC-0059).
-- Pack 1358: 100 (two sites), behind a yes/no prompt (the wheel game fee, SPEC-0059).
-- Pack 880: 250 (three sites), 300 (three sites) and 400 (two sites). No 500 is used. The amount is chosen by branch, which depends on which maps the hero holds.
-- Pack 1230: 250 (three sites), 300 (two sites) and 500 (one site), by branch in the same way.
-- Pack 1023: 15 (two sites; the wheel game fee, SPEC-0059), 200 (five sites), 300 (one site) or 1000 (one site), by branch in a cloak branch.
-- Pack 1139: 500 (five sites), behind a five-option prompt. Quoted prices 200/650/350/450/550, but 500 is tested and removed for each. It also has one call with amount 0.
-- Pack 787: 500, when flag 447 is set.
+- Pack 722: 50, behind a four-option prompt (the betting race, SPEC-0059).
+- Pack 758: 25 (the wheel game fee, SPEC-0059).
+- Pack 1358: 100, behind a yes/no prompt (the wheel game fee, SPEC-0059).
+- Pack 880: 250, 300 or 400. No 500 is used. The amount is chosen by branch, which depends on which maps the hero holds.
+- Pack 1230: 250, 300 or 500, by branch in the same way.
+- Pack 991: 300 (map 21), 350 (map 17) or 400 (map 35).
+- Pack 1353: 200 (maps 36 and 40) or 300 (map 38).
+- Pack 1023: 15 (the wheel game fee, SPEC-0059); 200 or 300 for its map offers, by branch; 1000 when the tattered cloak is worn and flag 304 is off.
+- Pack 1139: 500, behind one of five yes/no prompts (prompts 10 to 14, items 50, 152, 54, 55 and 56) drawn at random on the first run after the module loads; later runs offer nothing (SPEC-0056, Proximity callbacks and items). Quoted prices 200/650/350/450/550, but 500 is tested and removed for each.
+- Pack 787: 500, when flag 447 is set. Never reached from a clean start: nothing that runs sets flag 447 (SPEC-0037, pack 787; High).
 - Pack 1148: 100, when flag 140 is clear and flag 139 is set.
 
-Removal floors at 0. A removal larger than the balance leaves 0, not a debt. One prompt boundary is established: pack 722's 50-NP betting-race prompt sends a balance below 50 to line 75; exactly 50 reaches the paid branch and removes 50 (SPEC-0059, section 3.4; High). Every other script spending site that tests the balance uses the same strict rule: the purchase is refused when the balance is below the price, and a balance exactly equal to the price goes through and leaves 0 (High). The sites are packs 758 (25), 787 (500), 880, 991 (300, 350 and 400), 1023 (15, 1000 and the branch prices), 1139, 1148 (100), 1230, 1353 (200, 200 and 300) and 1358 (100); in packs 880, 1139 and 1230 the price is the branch's own amount. The wheel fee in packs 758, 1023 and 1358 is tested once, before the start prompt, and the removal after the yes answer repeats no test (SPEC-0059). Test vectors: pack 1148 with 99 Neopoints refuses, with 100 sells and leaves 0; pack 787 with flag 447 set refuses at 499 and sells at 500, setting flag 448.
+Removal floors at 0. A removal larger than the balance leaves 0, not a debt. One prompt boundary is established: pack 722's 50-NP betting-race prompt sends a balance below 50 to line 75; exactly 50 reaches the paid branch and removes 50 (SPEC-0059, section 3.4; High). Every other script spending site that tests the balance uses the same strict rule: the purchase is refused when the balance is below the price, and a balance exactly equal to the price goes through and leaves 0 (High). The sites are packs 758 (25), 787 (500), 880, 991 (300, 350 and 400), 1023 (15, 1000 and the branch prices), 1139, 1148 (100), 1230, 1353 (200, 200 and 300) and 1358 (100); in packs 880, 1139 and 1230 the price is the branch's own amount. The wheel fee in packs 758, 1023 and 1358 is tested once, before the start prompt, and the removal after the yes answer repeats no test (SPEC-0059). Test vectors: pack 1148 with 99 Neopoints refuses, with 100 sells and leaves 0; pack 787 with flag 447 set refuses at 499 and sells at 500, setting flag 448 (synthetic: a new game never sets flag 447, so no purchase happens there in play).
 
 ### 7. Boot grant codes (caller not found)
 
@@ -198,10 +220,10 @@ Confidence: Medium. The amounts and item grants were taken from the boot program
 
 The boot program's event handler, which is on the wallet object, changes the wallet and grants items for these event codes:
 
-- Codes 1 to 8: each adds 1,000 NP, by the add rule of section 1, and grants items. The item grants include ids 160 to 173 at a count of 10,000. The per-code item lists are not tabulated here.
+- Codes 1 to 8: each grants items and then adds 1,000 NP by a plain addition (no floor). The item grants include ids 160 to 173 at a count of 10,000. The per-code item lists are not tabulated here.
 - Code 9: adds 1,000 NP, by the add rule of section 1.
 - Code 10: grants 100 of item 56.
-- Code 11: grants item 175. No Neopoints are added.
+- Code 11: grants item 175 once for every row of the treasure table, with the row number as the count (so every treasure map). No Neopoints are added.
 - Code 12: adds 10,000 NP and grants item 98. It also calls one method on a sub-object; that purpose is not encoded anywhere readable and the whole handler is unreachable in play (Open question 10), so it needs no rewrite behaviour. No sound cue is played in the handler.
 
 No caller was found for any of these codes, in the boot program or in the level modules. Do not assume any code is reachable in play. Implement these only once a caller is established.
@@ -211,9 +233,10 @@ No caller was found for any of these codes, in the boot program or in the level 
 Confidence: High unless marked.
 
 - No sell routine, sell text or sell host call exists. No routine converts an owned item into Neopoints, and there is no buy-back. This is a negative result (High).
-- **Stock is placements.** There is no separate shop table. A shop's stock is the set of kind-8 item placements with flag byte 1 in its world pack. At region load each one spawns as a world item (unless a spawn veto below applies), its 48 data bytes are copied into the world-item record, and its fixed count becomes its price (Layout). On disc every flag-1 placement has a key of 0 or more, a price from 20 to 10,000 and no luck gate.
+- **No discount.** No rule, flag, luck value, quantity or hero lowers a price. The price charged is the record's current price field, and the only thing that changes that field after the spawn is the x4 multiplier of section 5, which raises it (High).
+- **Stock is placements.** There is no separate shop table. A shop's stock is the set of kind-8 item placements with flag byte 1 in its world pack's own regions and in the character-region resources it loads: of the 201 flag-1 records, some sit in the separate region resources 860, 1132, 1237, 1252, 1356, 1406, 1408, 1410, 1418, 1420, 1422 and 1426 (High for the record locations), so a reader that looks only at the pack's embedded region misses them. Section 10 counts each such resource with its pack (Medium for the pairing of resource to pack). At region load each one spawns as a world item (unless a spawn veto below applies), its 48 data bytes are copied into the world-item record, and its fixed count becomes its price (Layout). On disc every flag-1 placement has a key of 0 or more, a price from 20 to 10,000 and no luck gate.
 - **Take or copy.** A purchase of equipment (config types 1 to 6), a stat-up item (Golden, Red and Starry Neggs and the two clovers) or a treasure map (175) takes the world item: it is removed from the level for the rest of the visit. Every other purchase (potions, food, Silver, Speckled and Striped Neggs, Motes) adds a copy and leaves the world item in place, so it can be bought again and again.
-- **Carry limit Q.** Q is field +0x08 of the item's text-table row (SPEC-0021). Q = 0 means no limit. (a) An add never raises the held count above Q. (b) After a successful add (a purchase or a pickup), if the party holds at least Q of that item, every world item of that id in the current level is removed (sold out). (c) The world-item spawner does not spawn an item whose held count is already at least Q (Q above 0). On disc Q is 1 for every equipment item (98 to 133 and 176 to 180) and most quest items, 5 for items 70 and 78, 4 for 79 and 82, 3 for 80, and 0 for every consumable, Negg, Mote, coin and map. So equipment that is owned never shows in a shop again.
+- **Carry limit Q.** Q is field +0x08 of the item's text-table row (SPEC-0021). Q = 0 means no limit. (a) An add never raises the held count above Q. (b) After a successful add by a purchase or a pickup, if the item's obtained count (SPEC-0021, Inventory, Obtained counts; SPEC-0025, Count table) is at least Q, every world item of that id in the current level is removed (sold out). (c) The world-item spawner does not spawn an item whose obtained count is already at least Q (Q above 0). Neither (b) nor (c) looks at the held count. The obtained count only rises, once per item-obtained announcement, so an item with a limit stays refused after the party has used it or handed it over (High). On disc Q is 1 for every equipment item (98 to 133 and 176 to 180) and most quest items, 5 for items 70 and 78, 4 for 79 and 82, 3 for 80, and 0 for every consumable, Negg, Mote, coin and map. Bought or picked-up equipment therefore never shows in a shop again; equipment gained another way is also hidden by the upgrade rule below.
 - **Equipment that is not an upgrade (High).** Region load does not spawn an equipment item whose id is not greater than the id already held in its family entry (SPEC-0021, Pickup dispatch). The entry is fixed by the item's config type, not by the active hero: types 4 to 6 test Tor's entry and types 1 to 3 Roberta's. With Q = 1, shop equipment shows only upgrades not yet owned.
 - **Once per area.** Items 19 (Four-Leaf Clover), 20 (Twelve-Leaf Clover), 151 (Golden Negg), 154 (Starry Negg) and 174 (Red Negg) each keep a list of world ids. An add of one of them is refused when the current world id is already in its list; otherwise the world id is added to the list. Region load does not spawn them for a world id already in the list. A new game empties the five lists. So each of these is gained at most once per area, whether found or bought.
 - **Treasure maps.** A map bought from a shop gives map number (placement byte +0x2C) plus 1. A map placement is not spawned when that map is already held.
@@ -244,10 +267,11 @@ The disc holds 201 flag-1 item placements in 43 world packs. All 43 packs are in
 | Group | Hero | Packs | Placements | Price range (NP) | Sum of prices, one of each record (NP) |
 | --- | --- | --- | --- | --- | --- |
 | Act 1: Meridell village interiors, pack 984 and the pack 842 area interiors | Tor | 12 | 46 | 20 to 7,000 | about 30,400 |
-| Act 2: Fyora's Palace Gardens stalls (pack 1300) and the Vorsh shop (pack 1433); the Vorsh stock also appears in the never-visited copies | Roberta | 3 (1300, 1433 and one resident-only copy of the 1433 stock) | 22 (8 + 7 + 7) | 20 to 8,000 | about 59,000; the two shops the hero can stand in total 30,020 (1,020 + 29,000) |
-| Act 3: Meridell district interiors (five with the x4 multiplier), the treasure-map exchanges and the Werelupe area | both | 8 | 40 | 50 to 10,000 | about 45,300 (about 127,700 with x4 before the Black Knight) |
+| Act 2: Fyora's Palace Gardens stalls (pack 1300) and the Vorsh shop (pack 1433) | Roberta | 2 | 15 (8 + 7) | 20 to 8,000 | 30,020 (1,020 + 29,000) |
+| Act 3: Meridell district interiors (five with the x4 multiplier), the treasure-map exchanges and the Werelupe area | both | 8 | 40 | 50 to 10,000 | about 45,300 (about 127,900 with x4 before the Black Knight) |
 | Act 4: the city districts | both | 10 | 46 | 20 to 6,000 | about 34,200 |
-| Door-reached (act not inferred) | not inferred | 10 | 47 | 20 to 8,000 | |
+| Door-reached (act not inferred) | not inferred | 8 | 33 | 20 to 2,500 | 11,830 |
+| Resident-only copies of the 1433 stock (1429, 1430, 1431; never visited) | none | 3 | 21 (7 each) | 1,500 to 8,000 | 87,000 |
 
 Pack numbers by group: act 1: 855 to 859, 984, 1131, 1133, 1136, 1140, 1143 and 1172; act 2: 1300 and 1433; act 3: 880, 1005, 1008, 1011, 1014, 1020, 1230 and 1251; act 4: 1350, 1353, 1405, 1407, 1409, 1417, 1419, 1421, 1423 and 1425; door-reached, act not inferred: 745, 749, 750, 776, 783, 786, 787 and 789; never visited: 1429, 1430 and 1431.
 
@@ -257,7 +281,7 @@ What the stall items do for Roberta (heal = trunc(table x (percent x 0.01) + 1.0
 
 Act 2 income (High for the sources; the totals are expected values, not a measured play). There are no coins on the ground, no chest and no dig site in any Act 2 pack. The sources are: (1) the coin bush patch of pack 1300 (three bushes near (96, -131); each cut throws four coins of one kind, value v = floor(r / 2) + 3 x luck with r from 0 to 100: 1 NP coins when v is at most 30, 5 NP coins when v is 31 to 60, 25 NP coins above that; with luck 0 a cut pays 4 NP with chance 62/101 and 20 NP with chance 39/101, about 10.2 NP on average; a cut bush regrows after 4,400 ticks; Roberta can cut it only with her wand shots, so only after the wand exchange in the library; SPEC-0060 sections 6 and 7); (2) money rolls of defeated palace minions and library spellbooks (drop group 0: 50 percent, 25 to 75; group 2: 40 percent, 10 to 40; SPEC-0021): pack 1335's two minion regions hold 13 and 14 enemies, of which 3 and 2 use group 2, 10 and 10 use group 0 and two in the second region have no drop placement, about 280 and 270 Neopoints if every one is killed; the five Biting Spellbooks of the return visit to the library use group 2 (about 50 Neopoints in all); the nine minions of pack 1344 and the three Evil Harris of pack 1299 have no drop placement and pay nothing. The Vorsh shop can therefore only be afforded before the bed, by cutting the coin bush; after the bed pack 1300 cannot be entered again until the Act 3 start.
 
-What the groups sell (summary): every group sells potions and food, and the act 1, act 3 and act 4 groups also sell Motes. Equipment rises in step with the acts (SPEC-0021, Equipment families): act 1 shops sell the first sword, shield, armour, wand and dress upgrades; act 2 sells the Golden Shield, the Sorcerer's Wand and the Faerie Dress; act 3 sells the middle ladder steps (some at x4); act 4 sells the top swords, wands, armour, dresses and shield. Golden Negg is sold in act 1, act 2 and act 4 shops; Starry Negg in act 1 and act 3 shops; Red Negg in one act 3 shop. 21 placements sell treasure maps (section 8).
+What the groups sell (summary): every group sells potions and food, and the act 1, act 3 and act 4 groups also sell Motes. Equipment rises in step with the acts (SPEC-0021, Equipment families): act 1 shops sell the first sword, shield, armour, wand and dress upgrades; act 2 sells the Golden Shield, the Sorcerer's Wand and the Faerie Dress; act 3 sells the middle ladder steps (some at x4); act 4 sells the top swords, wands, armour, dresses and shield. Golden Negg is sold in act 1, act 2 and act 4 shops; Starry Negg in act 1 and act 3 shops; Red Negg in one act 3 shop (pack 1011) and in the door-reached pack 749. 21 placements sell treasure maps (section 8).
 
 ### 11. Income, new game and the wheel game
 
@@ -265,7 +289,7 @@ Confidence: High unless marked.
 
 - **New game.** The game reset clears the party inventory, sets the wallet to 0, and adds Farmer's Clothes (119) x1, Red Juppie (150) x3, Purple Juppie (149) x3 and Golden Negg (151) x1 through the inventory's normal add, the same add a pickup uses. That add consumes the Golden Negg as a stat-up item, so it is never held. Later steps of the same reset empty the five once-per-area lists (section 8) and set the pools to their start values, which undoes its stat-up and its list bit (Medium-High; SPEC-0021, Sources, New game).
 - **All income is coins.** Coins (ids 135 to 139) add their value on pickup (section 2). They come from drop placements (breakables, enemy deaths, scripted adds), fixed-count placements, the carried Neopoints of an enemy that stole an item (its catalogue price), the Neopoint steal's coin spawn at the hero (SPEC-0021), script coin spawns, the wheel game and the betting race (SPEC-0059). No script reaches the give host function in play (Open question 18). Dialogue lines pay too: 67 lines give item 135 (SPEC-0021, Neopoints, Sources).
-- **Pack 1397 coin spawns (act 4).** One trigger, a button press that opens a mechanism, spawns 21 coins of 100 NP (2,100 NP). A second trigger spawns 12 coins of 100 NP (1,200 NP) and sets flag 349. Each runs once per visit. Total 3,300 NP.
+- **Pack 1397 coin spawns (act 4).** One trigger, a Square press that opens a mechanism, spawns 21 coins of 100 NP (2,100 NP) and sets flag 698. A second trigger spawns 12 coins of 100 NP (1,200 NP) and sets flags 102 and 349. Each runs once per game: the pack registers the first only while flag 698 is clear and the second only while flag 102 is clear (High). Total 3,300 NP; coins not collected on that visit are not spawned again.
 - **Wheel game (packs 1023, 758 and 1358; High).** One rule set with fees of 15, 25 and 100 NP; its spin, stop, pay-out tables, flags and odds are specified in SPEC-0059, section 2. Its pay-outs are coins (ids 139 to 135 by the greedy split) given through the hero's add path. The betting race of pack 722 (SPEC-0059, section 4) also pays in coins (item 139).
 
 ### 12. Power growth
@@ -273,11 +297,11 @@ Confidence: High unless marked.
 Confidence: High for the rules; Medium-Low for the counts by act.
 
 - There are no experience points. Power grows only through (a) the stat-up items, Golden Negg (health and magic), Red Negg (health), Starry Negg (magic) and the two clovers (luck), with the pool steps of SPEC-0021 (Stat-up items) applied to both heroes, at most one of each item per area (section 8); and (b) equipment ladders bought in shops (section 10) or given by scripts (SPEC-0021, Sources).
-- Without the conditional placements, a hero can gain at most 5 health steps (four Golden Negg areas and one Red Negg area) and 8 magic steps (four Golden Negg areas and four Starry Negg areas). The cap of SPEC-0036 needs the conditional placements (Medium-Low).
+- Without the conditional placements (flag bytes 2 to 4), these areas can still give a step: Golden Negg, shop stock in packs 984, 1423 and 1433 (the placement in pack 796 is conditional); Red Negg, shop stock in 749 and 1011, Negg bushes in 714 and 909 (SPEC-0060) and dialogue gives in 842 and 858; Starry Negg, shop stock in 857, 1011 and 1251, a ground placement in 1358, Negg bushes in 1225, 1238 and 1253 and dialogue gives in 758, 786 and 777 (SPEC-0021, Stat-up Negg and shield placements). That is at most 9 health steps (3 Golden and 6 Red areas) and 13 magic steps (3 Golden and 10 Starry areas; 12 if the 777 line is never shown). Each hero's health and magic caps (SPEC-0025, Hero maxima and restore) lie 14 steps above the start values, so reaching any of them needs conditional placements (High for the disc sources; Medium-Low for reaching each one in play).
 - The conditional placements are a clean partition by flag byte (High; survey of every world pack's current region; SPEC-0021, Sources):
   - flag 2: breakable drops. 1,239 are named by a breakable's drop id; 2 are named by nothing.
-  - flag 3: enemy drops. 347 are named by an enemy spawn record's drop ordinal.
-  - flag 4: type-40 group rewards, all 226: 138 Square-press chests (kind 1), 39 element-sealed chests (kind 2), 47 dig sites (kind 6) and 2 breakable chains (kind 4).
+  - flag 3: enemy drops. 1,235 of the 1,241 are named by an enemy spawn record's drop ordinal (the other 6 by nothing).
+  - flag 4: type-40 group rewards, all 226: 138 Square-press chests (kind 1), 39 element-sealed chests (kind 2), 47 dig sites (kind 6) and 2 breakable chains (kind 4). The breakable-chain behaviour never reads its reward and nothing else names those two records (both item 169, pack 1080), so they are never awarded (High).
 
 ### 12.1 Large Neopoint stashes (High)
 
@@ -315,10 +339,11 @@ Every flag-4 Neopoint placement of 1,000 NP or more (key -1) has a named trigger
 - Price 0x7FFF is tested before the balance. A price of 0x7FFF is never affordable, even with a large balance.
 - A price stored as 0x8000 or above reads as negative. Such a price passes the balance test. If the add succeeds, the balance rises by the size of the price, and the price line shows the negative number (Medium-High).
 - A sum that passes the 32-bit limit wraps negative and the wallet becomes 0 (section 1).
-- A coin row with a blank name: show the item id when a name is needed. Do not invent a name. Its value still comes from the denomination word.
+- A coin row with a blank name: show the item id when a name is needed. Do not invent a name. Its wallet value is the fixed value of the table in Layout.
 - A multiplier on a negative price: the value is multiplied and is not clamped at the bottom. The clamp applies only at the top (Medium).
 - A multiplier call with no spawned-item list: nothing happens.
-- Disc price range: the 152 shop placements hold prices 20 to 8,000 NP (48 distinct values); the largest after the x4 multiplier is 32,000, so no disc price is negative or capped at 32,767 by one call (a second x4 call on 8,000 would cap at 32,767).
+- Disc price range: the 201 flag-1 placements hold prices 20 to 10,000 NP (54 distinct values). The single 10,000 record (a Witch's Wand, resource 1252) is outside the five multiplier interiors, whose largest price is 6,500 and so 26,000 after the x4 call. No disc price is negative or capped at 32,767.
+- The multiplier stores the low 16 bits of its result: a negative product below -32,768 (synthetic only; no disc price is negative) wraps to a positive number.
 - A buy-hook callback whose item id is not one of its four items: nothing happens.
 - The nearest ready world item has a flag byte other than 1: there is no buyable object, even when a flag-1 item is also in range (section 3).
 - Two flag-1 records of the same equipment id in one pack (for example two prices for one wand): buying either one reaches Q = 1 and removes both.
@@ -376,7 +401,7 @@ Price multiplier (factor 4.0; flag 298 clear):
 Stock (balance 500 unless stated):
 
 - Buying Speckled Negg (153, price 75): balance 425, and the item stays on display. A second buy: balance 350.
-- Pack 1251 holds two Witch's Wand (114) records priced 3000 and 10000. Buying either one (Q = 1) removes both.
+- Pack 1251 (in its region resource 1252) holds two Witch's Wand (114) records priced 3000 and 10000. Buying either one (Q = 1) removes both.
 - Buying Golden Negg (151) in pack 984 (its own world index, SPEC-0025) with enough NP: both heroes gain the health and magic steps, and the item is taken. Re-entering pack 984: no Golden Negg on display. Buying a Golden Negg in pack 1423 (another world id) works once more.
 - Pack 1136's map placement has byte +0x2C = 0x12, so buying it gives map 19. With map 19 already held, the item is not on display.
 
@@ -403,16 +428,52 @@ Pack 1005 (one of the five x4 interiors) holds three item points in its embedded
 - Spawn, record 3: the 48 data bytes are copied into the world-item record. Its flag byte (+0x80) is 1, its key (+0x84) is 109 and its buy price (+0x8A) is 2000. Item 109's text-table row has carry limit Q = 1 and catalogue price 3000; the catalogue price plays no part (the shop price is 2000, and for record 2 the catalogue price 7500 differs from the placement's 4500).
 - Multiplier with story flag 298 clear: the multiplier call (section 5) scales every flag-1 record: Golden Shield min(32767, trunc(2000 x 4.0)) = 8000; Royal Armour 4500 x 4.0 = 18000; Noble Dress 6500 x 4.0 = 26000. All three are below the cap, so none is clamped, and they match the before-the-Black-Knight prices of the table in section 5. With flag 298 set the call is not made and the prices are 2000, 4500 and 6500.
 - Shown: standing at the Golden Shield with balance 9000 and flag 298 clear, caption line 1 is 8000 in the default colour (160, 160, 90, 127), because 8000 is no more than 9000, and line 2 is 9000 in (128, 128, 128, 127).
-- Charged: confirming reads the price as a signed 16-bit value (8000, not 0x7FFF), which is no more than the balance. The item is equipment, so the add takes the world item; the add succeeds, the balance falls by 8000 to 1000 and no message is shown. The party now holds Q = 1 of item 109, so every world item of id 109 in the level is removed; records 1 and 2 stay.
+- Charged: confirming reads the price as a signed 16-bit value (8000, not 0x7FFF), which is no more than the balance. The item is equipment, so the add takes the world item; the add succeeds, the balance falls by 8000 to 1000 and no message is shown. The obtained count of item 109 is now 1, equal to its limit Q = 1, so every world item of id 109 in the level is removed; records 1 and 2 stay.
 - Balance 7999: line 1 shows 8000 in (128, 60, 90, 127) and confirming gives the need-more message for 8000 - 7999 = 1; the balance stays 7999.
 - Flag 298 set, balance 9000: the prompt shows 2000 and the purchase leaves 7000.
+
+### Test vectors: price multiplier arithmetic
+
+Computed from the code, not recorded from the running original (High). New price = factor x old price in single precision truncated toward zero (SPEC-0008), then truncated to a whole number, then lowered to 32,767 if above it, then stored as a signed 16-bit value. Only the factor 4.0 occurs on disc; the other factors are synthetic and separate truncating arithmetic from round-to-nearest.
+
+| Old price | Factor | Product (single) | Stored price |
+| --- | --- | --- | --- |
+| 20 | 4.0 | 80 | 80 |
+| 6500 | 4.0 | 26000 | 26000 |
+| 8191 | 4.0 | 32764 | 32764 |
+| 8192 | 4.0 | 32768 | 32767 |
+| 10000 | 4.0 | 40000 | 32767 |
+| -1 | 4.0 | -4 | -4 |
+| -8192 | 4.0 | -32768 | -32768 |
+| -8193 | 4.0 | -32772 | 32764 |
+| -10000 | 4.0 | -40000 | 25536 |
+| 10 | 0.7 | 6.9999995 | 6 (nearest gives 7) |
+| 5 | 1.4 | 6.9999995 | 6 (nearest gives 7) |
+| 100 | 0.29 | 28.999998 | 28 (nearest gives 29) |
+| 1000 | 0.7 | 699.99994 | 699 (nearest gives 700) |
+| 1000 | 1.15 | 1149.9999 | 1149 (nearest gives 1150) |
+| 3000 | 0.7 | 2099.9998 | 2099 (nearest gives 2100) |
+
+### Test vectors: need-more message
+
+Computed from the code (High). "$" is character code 36, drawn as the NeoPoints logo.
+
+| Price | Balance | Result |
+| --- | --- | --- |
+| 500 | 400 | "I need another 100$!" |
+| 8000 | 7999 | "I need another 1$!" |
+| 10000 | 9001 | "I need another 999$!" |
+| 8000 | 7000 | "I need another 1,000$!" |
+| 8000 | 750 | "I need another 7,250$!" |
+| 26000 | 1150 | "I need another 24,850$!" |
+| 32767 | 0 | "I could never afford that!" (tested first) |
 
 ## Open questions
 
 Numbers of removed questions are not reused.
 
 1. Section 3: The balance test runs before the add. An item whose price is above the balance is never added, so it is not kept. High.
-2. Resolved for the disc: A stored price of 0x8000 or more is negative. It passes the balance test, and a successful add raises the balance by the size of the price (Medium-High). No disc data reaches it: all 152 shop placements (the buyable kind, in 34 packs) carry fixed prices from 20 to 8,000 NP, and with the price multiplier of 4.0 the largest is 32,000, below both the 32,767 cap and the sign bit. The only script call that rewrites prices is the price multiplier (SPEC-0030 row 197), which caps at 32,767 and so cannot make a positive price negative; a negative price needs a negative multiplier, and no known call passes one (High for the disc prices).
+2. Resolved for the disc: A stored price of 0x8000 or more is negative. It passes the balance test, and a successful add raises the balance by the size of the price (Medium-High). No disc data reaches it: all 201 shop placements (the buyable kind) carry fixed prices from 20 to 10,000 NP, and with the price multiplier of 4.0 the largest price in the five multiplier interiors is 26,000, below both the 32,767 cap and the sign bit. The only script call that rewrites prices is the price multiplier (SPEC-0030 row 197), which caps at 32,767 and so cannot make a positive price negative; a negative price needs a negative multiplier, and no known call passes one (High for the disc prices).
 3. Resolved: step 2 is the buy hook; with a hook registered the purchase runs again after the hook unless the hook marks it handled, and no message is shown. The add's own check is the pickup hook, which no shop pack registers, so the free-item path does not occur with the disc's data (section 3; High).
 6. Resolved (High for the thread shape; Medium-High that a finished thread is never run again): in each of the five modules the thread that makes the multiplier call runs straight through with no loop. It queries the shopkeeper flag, loads the character set, queries flag 298 and, when that flag is clear, makes the call once, then returns. The module's Init starts that thread once and nothing else starts it, so the call is made once for each build of the interior, and records added to the list later are not reached by it. A shop re-entered later is built again and is scaled again from the placement price (section 5, Effect), so the factor never compounds.
 7. (Partly resolved) Buy-hook callbacks: the line repeats on each buy of the hook's item while its test flag is clear (section 4; Medium-High). Resolved (High): flag 220 is set by the Act 2 start (the act-start setup called with 2 by pack 1174, SPEC-0049, Act-start setup) and flag 248 by the Act 3 start (the same setup called with 3 by pack 1327), so in a normal game 220 is on from the start of Act 2 and 248 from the start of Act 3, and the four shop hooks (856, 859, 1140 and 1433) stop cancelling the purchase from those points. The stage table is a separate namespace: its stage 0 rows also set 220 and its stage 1 rows also set 248, but those rows are applied only by the developer start-point chooser (start indices 1, 2, 3, 6, 7 and 8 for stage 0, 2, 3, 6, 7 and 8 for stage 1), which the shipped title screen never opens. Pack 1174 also sets 220 when its trigger fires. No level script sets 248 with a flag call; the act start is its only setter in play (SPEC-0049, list of flags with no script setter). The trigger condition of pack 1174's set of flag 220 is tracked in SPEC-0049, section 4 (not this spec's item; flag 220 is also set by the act-start stage 0 row, so the shop hooks do not depend on it). Flag 248 also picks the find-game target set of pack 934 (SPEC-0059, section 6).

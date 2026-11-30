@@ -1,0 +1,16 @@
+Pre-flight scan of this outbox, 2026-11-28.
+Result: CLEAN
+Files scanned: 70
+Names checked against: 9894 (the list stays on the research computer)
+SPEC-CHECKLIST.md (the pack's own text with extra ticks) is checked for names and addresses only.
+  function or data name: 0
+  decompiler name: 0
+  code-range hex address: 0
+  bare code address: 0
+  forbidden word: 0
+  process wording: 0
+  research path: 0
+  code fence: 0
+  code-like line: 0
+  assembly instruction: 0
+  hex dump: 0

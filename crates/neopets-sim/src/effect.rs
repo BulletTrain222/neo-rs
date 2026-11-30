@@ -498,6 +498,7 @@ pub enum Op {
     Release { handle: usize },
     Target { handle: usize, at: V3 },
     Position { handle: usize, at: V3 },
+    Placement { handle: usize, frame: Frame, at: V3 },
 }
 
 /// The handle a muted add returns: no object has it, so later operations on it do nothing.
@@ -603,6 +604,18 @@ impl Effects {
         self.set_position_raw(handle, p)
     }
 
+    /// Set an object's frame and position in one write (3.16, the combined write; SPEC-0016 8B):
+    /// copied into the object and into every live spawner.
+    pub fn set_placement(&mut self, handle: usize, frame: Frame, p: V3) {
+        if !self.own(handle) {
+            if self.share.mute {
+                return;
+            }
+            self.log(Op::Placement { handle, frame, at: p });
+        }
+        self.set_placement_raw(handle, frame, p)
+    }
+
     /// The host's live gameplay effect objects as operations (an add and an update each), for a
     /// joiner arriving while they run (the world's placed effects are each side's own).
     pub fn snapshot(&self) -> Vec<Op> {
@@ -661,6 +674,11 @@ impl Effects {
             Op::Position { handle, at } => {
                 if let Some(&h) = map.get(&handle) {
                     self.set_position_raw(h, at);
+                }
+            }
+            Op::Placement { handle, frame, at } => {
+                if let Some(&h) = map.get(&handle) {
+                    self.set_placement_raw(h, frame, at);
                 }
             }
         }
@@ -761,6 +779,19 @@ impl Effects {
         for s in o.slots.iter().flatten() {
             if let Some(sp) = self.spawners[*s].as_mut() {
                 sp.target = t;
+            }
+        }
+    }
+
+    /// Set an object's frame and position: copied to every live spawner (3.16).
+    fn set_placement_raw(&mut self, handle: usize, frame: Frame, p: V3) {
+        let Some(Some(o)) = self.objects.get_mut(handle) else { return };
+        o.position = p;
+        o.frame = frame;
+        for s in o.slots.iter().flatten() {
+            if let Some(sp) = self.spawners[*s].as_mut() {
+                sp.position = p;
+                sp.frame = frame;
             }
         }
     }

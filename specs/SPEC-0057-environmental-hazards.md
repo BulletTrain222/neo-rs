@@ -1,9 +1,22 @@
 # SPEC-0057: Environmental hazards and damage zones
 
-- Answers: proactive (open close-out) (environmental damage and hazard rules; extends SPEC-0036, SPEC-0044, SPEC-0055); proactive (open question sweep, world details)
+- Answers: proactive (open close-out) (environmental damage and hazard rules; extends SPEC-0036, SPEC-0044, SPEC-0055); proactive (open question sweep, world details); correction pass 2026-11-28 (spec re-check); route re-check 2026-11-29 (1174 fire-line walls); game-code check 2026-11-29 (pack 864 vent and bubble damage, call counts, zone, other module hazards)
 - Status: Draft
 - Disc build: SCUS-97367 v1.00 (same fingerprint as SPEC-0001)
 - Confidence: per section. Confirmed on disc: the damage values (2, 3 and 10), the waits (0.5 s, 1.0 s, 0.3 s and 0.02 s), the 1.5 s cooldown, the poison and fire defaults, the status-apply defaults, and the object-to-slot map. No engine hazard volume type: High. Ground rules of the hero motion tick (deadly ground, hurting surface, deep overlay kill): High for the rules and the disc counts, Medium for the meaning of the surfaces (the deep overlay is probably water). Host-call counts per module: High for the reached counts and the import-list totals (see Behavior 1). Trigger callback rate (one callback thread per trigger record): High. Animated hazards in module 1091 (helper, mode map, slot flags, pool): High; High for the kill-branch outcome (the death clip plays at its normal rate; Behavior 2, Kill outcome). Script trigger routine and sweep in module 1091: High for the calls, the id ranges, the wait for the hero to leave and the one run per visit. Zone with cooldown (module 1174): High for the code, the clock unit (seconds), the object-word gate and the stamp reset. Zone helper (module 864): High for the calls, the constants, the caller, the zone lists and the 3-D distance; the exact tick of each hit is stated to within one tick. Status apply (one method per class, called by every source on the target; SPEC-0036): High. Per-tick poison: High for the period, the amount and the 1 HP floor; the hero's poison words are always -1 (High). No per-tick fire or confusion effect on a hero: High (SPEC-0036). No fall damage: High. Hits on a dead hero: High (SPEC-0055). Plague serpent cloud: High. Test vectors: synthetic.
+
+## Revision, 2026-11-28
+
+Changed since the copy in the clean side's specs folder:
+
+- (correction pass) Pack 864 has three live damage sites, not one: the vent triggers (1 HP) and the lava-bubble triggers (50 HP) were called dead. The six extra 1091 animated registrations are made at start; call counts corrected.
+- (correction pass) Pack 864 camera shake is off for the whole fight (start scene to end scene), not only during two scenes; one shake per zone pass, about every 10 ticks.
+- (correction pass) The two health-setting calls of module 1350 are reached (arena return); they were called unreached.
+- (correction pass) Test vector wording: the death voice is no longer named by a stinger number.
+- (correction pass) Per-tick status list: added the slow (0.75) and speed (1.85) scales, which also act every tick.
+- (correction pass) Module 1089 hazard thread: the height test was reversed; it is hero height minus locator height below 2.0.
+- (correction pass) Trigger callback rate: the fire step does not always write the trigger record; the write rule added (a callback still starts when no write happens, and a petpet's fire is refused).
+- (correction pass) Pack 1174 damage zones: noted that permanent solid volumes also close those lines, whether the zone group is on or off.
 
 ## Summary
 
@@ -50,22 +63,22 @@ Reached counts: call sites reachable from each module's entry points, deduplicat
 
 | Host call | Reached sites | Reached modules | Hazard use |
 | --- | --- | --- | --- |
-| DamageHero | 8 | 6 | 1091: 2 (animated-hazard helper and sweep). 864: 1 (zone helper). 1174: 1 (zone with cooldown). 1089: 1 (hazard thread, 1 HP). 1090: 2 (hurt-zone routines for the two banks, 20 HP). 1381: 1 (falling-hazard routine, 5 HP; Behavior 5A). |
+| DamageHero | 10 | 6 | 1091: 2 (animated-hazard helper and sweep). 864: 3 (zone helper, 10 HP; vent trigger routine, 1 HP; lava-bubble trigger routine, 50 HP; Behaviors 5 and 5B). 1174: 1 (zone with cooldown). 1089: 1 (hazard thread, 1 HP). 1090: 2 (hurt-zone routines for the two banks, 20 HP). 1381: 1 (falling-hazard routine, 5 HP; Behavior 5A). |
 | KillCurrentHero | 3 | 3 | 1091: 1 (animated-hazard helper, kill branch). 735: 1 (hero-death callback; SPEC-0055). 1089: 1 (timeout kill of the crusher sequence; Behavior 5A). |
 | SetHeroStatus | 1 | 1 | 1091: 1 (sweep; poison, status index 2, default duration). |
 | StartHeroLongFall | 14 | 12 | Falls, not damage. No fall deals damage (Behavior 6). |
-| SetHitPointsPercentage | 5 | 3 | Not a hazard call (boss and scripted health; SPEC-0036). |
-| RegisterScriptAnimatedTrigger | 13 | 3 | 1091: 8. 956: 1. 1089: 4 animated triggers to a shared handler that dispatches to its button/animation routine. |
-| RegisterScriptTrigger | 580 | 84 | All trigger kinds. Hazard callbacks among them: 1091, 1174, 1098, 735 and others not classified. |
+| SetHitPointsPercentage | 7 | 4 | Not a hazard call (boss and scripted health, and the arena returns of packs 1023 and 1350; SPEC-0036). |
+| RegisterScriptAnimatedTrigger | 21 | 5 | 1091: 14 (eight hazard triggers and six that cannot hurt; Behavior 2). 864: 1 (one site that registers the 21 lava-bubble triggers; Behavior 5B). 1089: 4 animated triggers to a shared handler that dispatches to its button/animation routine. 956: 1, and the same site in its identical copy in pack 970. |
+| RegisterScriptTrigger | 580 | 84 | All trigger kinds. Hazard callbacks among them: 864 (vents), 1091, 1174, 1098, 735 and others not classified. |
 
 Import-list totals. The module import lists also hold call sites that are not reached from any entry point. Totals over all listed sites:
-- DamageHero: 11 sites in 6 modules. Three sites are dead: two in module 864 (no routine that is registered, started or called reaches them) and one in module 1089 (a short body under the hazard word that nothing references). The other 8 are reached, 4 of them only behind tests of module data words that start at 0 and are set later in play (1089, 1090 and 1381; Behavior 5A). Counting only the call sites that a plain walk from the entry points lists would miss those four.
+- DamageHero: 11 sites in 6 modules. One site is dead, in module 1089 (a short body under the hazard word that nothing references). The other 10 are reached, 5 of them only behind tests of module data words that start at 0 and are set later in play (the 864 vent routine, 1089, 1090 and 1381; Behaviors 5A and 5B). Counting only the call sites that a plain walk from the entry points lists would miss those five (High).
 - KillCurrentHero: 3 sites in 3 modules, all reached. The 1089 site is the timeout kill, behind the same kind of test.
 - SetHeroStatus: 1 site, the only one listed.
 - StartHeroLongFall: 14 sites in 12 modules.
-- SetHitPointsPercentage: 7 sites. The 2 unreached sites are in module 1350.
+- SetHitPointsPercentage: 7 sites, all reached; the two in module 1350 are in its arena return routine (SPEC-0042) (High).
 - RegisterScriptAnimatedTrigger: 21 sites in 5 modules.
-- RegisterScriptTrigger: 704 sites in 95 modules.
+- RegisterScriptTrigger: 736 sites in the modules of 99 packs (704 in 95 when identical module copies count once). The other totals above count every pack.
 
 Caveats. Module 1089 registers four animated triggers from its initializer; their handler reaches a button/animation routine. One of its two DamageHero(1) calls is in a control thread that the initializer starts and the other is in the dead body named above; its KillCurrentHero call is in the per-tick update. Both live calls are gated by module words that are 0 at load, so a listing that decides those branches from the load-time value drops them; they run in play (Behavior 5A). No level module applies fire, slow, curse, confusion, strength or speed to the hero. The only status that level scripts apply is poison.
 
@@ -80,7 +93,7 @@ Not hazards, although they hurt or affect the hero:
 
 Confidence: High. This sets how often every hazard callback below runs.
 
-- Every trigger record (each script trigger, and each entry of an animated object's trigger list) has one callback thread handle. The fire step runs on every tick of overlap and always updates the record (actor, frame stamp, object word, state word). It starts the callback as a thread only when the record's handle is empty.
+- Every trigger record (each script trigger, and each entry of an animated object's trigger list) has one callback thread handle. The fire step runs on every tick of overlap. It writes the record (actor, frame stamp, object word, state word) only when the object word it brings is non-zero, or the record's state word is 0, or the record's object word is 0 and the caller passes a block number of 0 or above (the movable-block pass; SPEC-0030, Layout section 3). Whether or not it wrote the record, it starts the callback as a thread when the record's handle is empty. A fire by a petpet is refused entirely.
 - In step 2 of each tick's script step (SPEC-0030, section 3) every live trigger thread is resumed. When it has ended (returned), it is freed and its handle is emptied in that same step. A fire on a later tick then starts a new run.
 - So a callback never runs twice at once for one trigger. A fire while the callback is still running only updates the record.
 - A callback with no wait runs once per tick of overlap.
@@ -96,7 +109,7 @@ Test vectors:
 
 Eight animated triggers are reached, one for each object from 3 to 10. Each trigger runs one shared hazard helper with the slot for its object and a fixed mode. The object map is confirmed on disc.
 
-Module 1091 has fourteen animated registrations in total. The other six are not reached from the module's entry points. Each of their callbacks calls a routine that calls neither the damage operation nor the kill operation, so they cannot damage or kill the hero.
+Module 1091 has fourteen animated registrations in total. The other six are also made at module start (by a set-up routine that Init calls). Each of their callbacks calls a routine that calls neither the damage operation nor the kill operation, so they cannot damage or kill the hero (High).
 
 | Object | Slot | Mode | Result |
 | --- | --- | --- | --- |
@@ -128,7 +141,7 @@ Test vectors:
 - TV-A2: mode rule only (does not happen with disc data): with the slot flag of object 4 forced to 1, a touch takes the kill branch: KillCurrentHero, then wait 1.0 s, then the hero moves to locator 6.
 - TV-A3: the hero touches object 4 while its slot flag is clear. DamageHero(2), then wait 0.5 s.
 - TV-A4: object 4 touched after any number of moves of any objects: DamageHero(2), wait 0.5 s; never the kill branch.
-- TV-A5: object 7 touched by Tor at 40 HP, Roberta alive: state 16 and death voice 21 on tick t. At t + 60 the script callback attempts its move after the selected hero's update and animation pass. The clip has not reached 0.95 progress, so Tor moves to locator 6 in state 1 with 40 HP before the death gate passes.
+- TV-A5: object 7 touched by Tor at 40 HP, Roberta alive: state 16 and the death voice on tick t. At t + 60 the script callback attempts its move after the selected hero's update and animation pass. The clip has not reached 0.95 progress, so Tor moves to locator 6 in state 1 with 40 HP before the death gate passes.
 - TV-A6: eleven runs at once: the eleventh gets index 10, still damages, and changes no flag.
 - TV-A7: the hero stays on object 6 from tick 100: 2 HP on ticks 100, 131, 162, ...
 
@@ -172,6 +185,8 @@ Call rate (High). The callback has no wait, so (Behavior 1A) it runs on every ti
 
 The stamp is one word shared by every zone that uses this callback, not one per zone. A hit on one zone therefore blocks hits on the other zones for 1.5 s.
 
+The callback only damages; it never stops the hero. In pack 1174 the lines where the zones stand are also closed by permanent solid volumes that switching a zone group off does not remove (SPEC-0044, "Permanent walls at the fire lines"; High).
+
 Switching zones (High). A stage routine of the module switches a zone group on: it starts the group's effects and registers the damage callback on the group's trigger index. A zone group is switched off by registering an empty callback (one that does nothing) on the same trigger index. The first stage that raises zones (the first fight stage, groups of three records) also sets the shared stamp to the game clock at that moment, so no zone hit happens in the first 1.5 s after that stage; later stages do not reset the stamp.
 
 Test vectors (game clock in seconds):
@@ -196,7 +211,7 @@ First-hit phase. Init starts the list-building control thread in an earlier slot
 
 Rate. Within 2.0 of one object only: 10 HP on the first eligible scan and then every 19 eligible control-thread passes (the 18-tick wait plus the 1-tick sleep). Within 2.0 of k objects: k hits per loop, 18 ticks apart, then the 1-tick sleep.
 
-Sibling threads. Two other control threads of the module use the same three lists. One starts a camera shake when the hero is within 35 units of locator 0 of any listed object (only while a module word is set; the strength grows with 35 / d), then waits 0.05 s. The enable word is 1 in the module file, so the shake is on in normal play. Two scripted scenes clear it while they run and set it back to 1 at their end: the scene of script trigger 22 (it runs once, guarded by its own once-word; its end sets flags 288 and 289 and posts a blackboard message) and a scene run by another of the module's control threads when its level-state and game-state tests pass (its end starts effects and sets flag 293). So the shake is off only during those two scenes (Medium-High). The other moves effects 38 + i, 46 + i and 51 + i to locator 1 of each listed object every tick. Neither deals damage.
+Sibling threads. Two other control threads of the module use the same three lists. One takes zones A, B and C in turn: for a zone it starts one camera shake for the first listed object whose locator 0 is within 35 units (only while a module word is set; the strength grows with 35 / d) and then waits 0.05 s; after the three zones it sleeps 1 tick, so a hero near objects of only one zone gets a shake about every 10 ticks. The enable word is 1 in the module file, so the shake is on in normal play. It is cleared by the fight's start scene and set back only by the end scene, so the shake is off for the whole fight. It is also off during the exit scene of script trigger 22 (after flag 293; it runs once, sets flags 58 and 288 to 292, posts a blackboard message and loads the next area) (High). The other moves effects 38 + i, 46 + i and 51 + i to locator 1 of each listed object every tick. Neither deals damage.
 
 Test vectors:
 - TV-D1 (synthetic list): a zone with 8 object ids and the hero within 2.0 units of all of them. One pass deals 80 damage over 2.4 s (8 waits of 18 ticks).
@@ -204,14 +219,22 @@ Test vectors:
 - TV-D2a: on the first eligible control-thread pass after module 864 becomes current, zone A contains object 2 and the hero is 1.9 units from its locator 0, with no other object near: the first hit is on that pass; subsequent hits are 19 eligible control-thread passes apart.
 - TV-D3: the hero exactly 2.0 units away: no hit.
 - TV-D4: the hero within 2.0 of objects 0 and 5: hit (object 0), 18 ticks, hit (object 5), 18 ticks, 1 tick, repeat: 2 hits per 37 ticks.
-- TV-D5 (shake gate): the hero 20 units from object 0's locator 0 and more than 2.0 units from every listed object, in normal play: shakes start, about one every 0.05 s, with no damage. The same spot while the trigger 22 scene runs: no shake until that scene ends.
+- TV-D5 (shake gate): the hero 20 units from object 0's locator 0 and more than 2.0 units from every listed object, in normal play: shakes start, one about every 10 ticks when only that zone has an object within 35 units, with no damage. The same spot during the fight: no shake until the end scene has finished.
+
+### 5B. Pack 864 vents and lava bubbles
+
+Confidence: High for the two routines; the places, timing and reach are in SPEC-0014 (Mines).
+
+- **Vents.** Script triggers 4 to 9 share one callback. When the fight-active word and the burst word are both nonzero and the trigger record's object word is nonzero, it calls DamageHero(1) and waits 1 tick. So (Behavior 1A) a hero who stays in a vent during its 10-tick burst takes 1 HP every 2 ticks, about 5 HP per burst. With either word 0 it returns at once.
+- **Lava bubbles.** Module 864's Init registers one animated-trigger callback for animated objects 35 to 55. When the trigger record's object word is nonzero it calls DamageHero(50), then waits 100 ticks, so a hero who stayed inside would take 50 HP every 101 ticks.
+- TV-V1: the hero stands in vent 2 for the whole of its burst, fight active: about 5 HP lost. The same visit with the fight not active: none.
 
 ### 5A. Other module hazards (modules 1090, 1089 and 1381)
 
 Confidence: High for the calls, the gates and the constants; Medium for how often a player meets each one. The full module scripts are in SPEC-0041 (1090) and SPEC-0042 (1089, 1381).
 
 - **Module 1090, hurt zones.** Two banks of seven hazards each have a trigger. Threads started by the initializer fire the hazards in repeating four-step patterns (0.7 s per firing in bank A, 0.5 s in bank B; the steps follow each other with no rest, and a hazard that the next step arms again stays active without a break). While the hero stands in the trigger of a hazard that is firing, the zone routine calls DamageHero(20) and then Wait(1.0 s), and tests again one tick later: the hero loses 20 HP once every 61 ticks. A zone whose hazard is not firing does nothing.
-- **Module 1089, crusher hazard thread.** The first trigger of the module (index 0) starts the sequence and, after its setup scene and a 30-tick sleep, sets a module word that is 0 at load. While that word is set, a control thread started by the initializer checks 12 animated locators in turn and, for each locator whose straight-line (3-D) distance to the hero is below 6.0 (SPEC-0042, module 1089) and whose height is less than 2.0 above the hero's, calls DamageHero(1) and Wait(0.5 s). The word is cleared when the first object's animation time passes 18.4 s. If fewer than 4 button presses were counted, the update then calls KillCurrentHero when that time passes 19.9 s and moves the hero to locator 0 (the sequence can run again); with 4 or more presses the objects slow down and stop and nobody is killed. Outside death callbacks and the module 1091 kill objects, this is the only level-script path that kills a hero.
+- **Module 1089, crusher hazard thread.** The first trigger of the module (index 0) starts the sequence and, after its setup scene and a 30-tick sleep, sets a module word that is 0 at load. While that word is set, a control thread started by the initializer checks 12 animated locators in turn and, for each locator whose straight-line (3-D) distance to the hero is below 6.0 (SPEC-0042, module 1089) and for which the hero's height minus the locator's height is less than 2.0 (a hero any distance below the locator passes this test), calls DamageHero(1) and Wait(0.5 s). The word is cleared when the first object's animation time passes 18.4 s. If fewer than 4 button presses were counted, the update then calls KillCurrentHero when that time passes 19.9 s and moves the hero to locator 0 (the sequence can run again); with 4 or more presses the objects slow down and stop and nobody is killed. Outside death callbacks and the module 1091 kill objects, this is the only level-script path that kills a hero.
 - **Module 1381, falling hazards.** Six falling hazards bind their trigger to a damage routine for part of each cycle. The routine calls DamageHero(5) and then Wait(2.0 s), and only while a module word is set. That word is 0 at load and is set when the hero uses the warp pad with trigger index 3.
 - None of these calls checks the hero's health: damage equal to the health kills (Behavior 7).
 
@@ -252,7 +275,7 @@ Per-tick effects on a hero (each tick, after the timers are reduced; SPEC-0036, 
 - Poison: while the poison timer is active, when the post-decrement timer is a multiple of (period in seconds x 60), the hero takes poison damage through the take-hit with attacker id -2. The hero's poison words are -1 from its creation, and every source passes -1 for a hero, so hero poison is always 2 HP every 4 s (High). The damage is the amount when health minus the amount is at least 2, and health minus 1 otherwise, that is, the smaller of the amount and health minus 1: poison never kills a hero, and at 1 HP it deals 0.
 - Fire: no per-tick effect on a hero. A fire status on a hero, from SetHeroStatus(7, ...) or from an enemy attack, sets the fire timer, shows the fire effect and tint, counts down and expires; it deals no damage. The enemy per-tick routine deals fire damage (period 2 s and 2 HP by default, attacker id -1; SPEC-0029).
 - Confusion: the hero's method ignores it, so it has no effect on a hero from any source.
-- Other statuses that act each tick (SPEC-0036): stun puts the hero in state 1 and freezes its animation every tick; status 12 gives +2 HP and status 13 +2 MP on ticks where the status-12 timer is a multiple of 60 (status 13 reads the status-12 timer). None of these is a hazard effect.
+- Other statuses that act each tick (SPEC-0036): stun puts the hero in state 1 and freezes its animation every tick; slow multiplies the hero's speed scale by 0.75 while he is moving or attacking, and speed by 1.85 while he is moving; status 12 gives +2 HP and status 13 +2 MP on ticks where the status-12 timer is a multiple of 60 (status 13 reads the status-12 timer). None of these is a hazard effect.
 
 Damage deduction (applies to every hit). If the damage is less than the hero's health, the damage is subtracted. Otherwise health becomes 0 and the death handling runs. So damage equal to health kills the hero. Poison on a hero is limited first by the 1 HP floor above, so it never reaches this kill case; script damage (DamageHero), enemy hits and the hurting surface have no floor.
 
@@ -325,5 +348,5 @@ Numbers of removed questions are not reused.
 18. Repeated overlay kill. Resolved: the deep overlay and deadly-ground rules run on every tick the condition holds, and each kill of a hero already in the death state re-runs the default death (SPEC-0055, repeated death and section 8A). **[Medium-High]**
 19. Partly answered (Behavior 4, TV-C4; Behavior 5, first-hit phase): from a synthetic 20.0-second stamp, float32 accumulation of the fixed 1/60-second step first satisfies the strict 1.5-second cooldown after 91 passes. Other absolute clock values can shift the interval through rounding. In module 864, the earlier list-building control thread runs before the damage thread in slot order; the first scan therefore uses populated lists and can hit immediately on the first eligible pass after the pack becomes current. With one qualifying object, later hits are 19 eligible control-thread passes apart. Exact wall-clock delay still depends on when the pack becomes current and whether script stepping is frozen. Default if unresolved (rewrite choice): use the 91-pass interval from a 20.0-second stamp and count passes, not seconds (needs a runtime check for the real stamp values). **[High for scheduler and module order]**
 20. Resolved for the module-1091 default-death path: state 16 runs at R = 1 because the hero base scale is 1.0, the hero update resets the per-tick factor to 1.0, default death clears statuses, the state handler does not alter playback scale, and the module's callbacks do not set one. Action 34 selects a 17-frame one-shot with S = 2, advancing 0.25 frame/tick. With progress (c + t)/F, the 0.95 gate first passes at c = 15.75, t = 0.75, after 63 advances. The first 31-tick damage retry and the 60-tick kill-branch move both precede it; a repeated damage call on the already-dead hero has no effect, while the kill-branch move resets the hero to state 1 before the gate. External status application or world-pause changes are outside this module-specific result. **[High]**
-21. Camera-shake gate in 864. Resolved: the enable word is 1 in the module file, so the 35-unit shake is on in normal play; only the scene of script trigger 22 and the second scripted scene clear it, and each sets it back to 1 at its end (Behavior 5). **[Medium-High]**
+21. Camera-shake gate in 864. Resolved: the enable word is 1 in the module file, so the 35-unit shake is on in normal play; the fight's start scene clears it and the end scene sets it back, so it is off for the whole fight, and the exit scene of script trigger 22 also turns it off while it runs (Behavior 5). **[High]**
 

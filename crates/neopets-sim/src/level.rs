@@ -14854,7 +14854,11 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
             // Open question 29 gives the steps of these scenes; their fades in do not wait and
             // their walks run under the timed waits.
             let fade_on = || Action::FadeIn { seconds: FADE, wait: false };
-            let walk = |entity, locator| Action::WalkEntity { entity, locator, wait: false, orient: false, stop: 0.0 };
+            // R-0291 (answered 2026-11-28): every walk of these scenes has no wait, stop 1.1 and
+            // control 1; the walks to 16 (flag 117) and entity 45's to 23 turn to the locator's
+            // facing (WalkEntityAndOrient, row 108), the others do not (WalkEntity, row 106).
+            let walk = |entity, locator| Action::WalkEntity { entity, locator, wait: false, orient: false, stop: 1.1 };
+            let walk_orient = |entity, locator| Action::WalkEntity { entity, locator, wait: false, orient: true, stop: 1.1 };
             // Flag 114 (Hubert sends Tor for the pliers).
             if state.flag(114) && !state.flag(115) && !dialog {
                 state.set(115, true);
@@ -14869,18 +14873,16 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
             if state.flag(117) && !state.flag(118) && !dialog {
                 state.set(118, true);
                 state.set_word(pack, 3, 0);
-                // The walk to locator 16 turns Hubert to the locator's facing, toward the pump (a
-                // build choice, R-0291: the spec names the walk, not the call; the plain walk left
-                // him facing where Tor stood when he took the pliers, since he already stood at 16
-                // from the flag-114 scene: user report 169).
-                let to_pump = Action::WalkEntity { entity: 44, locator: 16, wait: false, orient: true, stop: 0.0 };
+                // The walk to locator 16 turns Hubert to the locator's facing, toward the pump
+                // (R-0291; before it, the plain walk left him facing where Tor stood: report 169).
+                let to_pump = walk_orient(44, 16);
                 out.extend([Action::HoldHero, fade_out(), Action::MoveHero { locator: 17 }, fade_on(), camera(12), to_pump, wait(2.0)]);
                 out.extend([Action::PlaySound { cue: 12, locator: None }, Action::EntityAnim { entity: 44, anim: 110, looped: false, wait: true }, wait(1.0)]);
                 out.extend([Action::PlayAnim { obj: 19, speed: -1.0, wait: false }, wait(0.5), Action::StopEffect { slot: 3 }, Action::StopEffect { slot: 4 }, wait(2.0), Action::Sleep { ticks: 1 }]);
                 out.extend([walk(44, 15), wait(3.0), fade_out()]);
                 out.extend([Action::LoadRegion { slot: 3, region: Some(926) }, Action::LoadRegion { slot: 3, region: Some(928) }, Action::WaitLoads]);
                 out.extend([Action::SetFlag { flag: 119, on: true }, Action::DeactivateObj { obj: 8 }, Action::DeactivateObj { obj: 7 }, Action::InitObjOn { obj: 6, end: false }]);
-                out.extend([Action::MoveEntity { entity: 45, locator: 21, face: true }, wait(0.1), camera(15), fade_on(), walk(45, 23), wait(3.0)]);
+                out.extend([Action::MoveEntity { entity: 45, locator: 21, face: true }, wait(0.1), camera(15), fade_on(), walk_orient(45, 23), wait(3.0)]);
                 out.extend([Action::PlayAnim { obj: 6, speed: 1.0, wait: true }, fade_out()]);
                 out.extend([Action::LoadRegion { slot: 3, region: None }, release_camera(), fade_on(), Action::InitObjOn { obj: 8, end: false }]);
             }
@@ -16086,7 +16088,8 @@ pub fn on_activate(pack: u32, state: &mut GameState) -> Vec<Action> {
                     for (entity, locator) in [(47, 10), (39, 11), (33, 9)] {
                         actions.push(Action::MoveEntity { entity, locator, face: true });
                     }
-                    actions.extend([camera(11), Action::WalkHero { locator: 14, wait: true, orient: false }, fade_out(), Action::InitObjOn { obj: 8, end: false }, release_camera(), fade_in()]);
+                    // R-0291: the hero's walk to 14 is WalkHeroAndOrient.
+                    actions.extend([camera(11), Action::WalkHero { locator: 14, wait: true, orient: true }, fade_out(), Action::InitObjOn { obj: 8, end: false }, release_camera(), fade_in()]);
                 }
                 Some(2) if !state.flag(147) && !state.flag(145) => {
                     state.set(145, true);
@@ -22747,7 +22750,7 @@ mod tests {
         assert!(scene(on_update(909, &mut s, true)).is_empty(), "the scene waits for the box to close");
         assert_eq!(
             scene(on_update(909, &mut s, false)),
-            vec![Action::LoadRegion { slot: 3, region: Some(927) }, Action::MoveEntity { entity: 44, locator: 15, face: true }, Action::WalkEntity { entity: 44, locator: 16, wait: false, orient: false, stop: 0.0 }]
+            vec![Action::LoadRegion { slot: 3, region: Some(927) }, Action::MoveEntity { entity: 44, locator: 15, face: true }, Action::WalkEntity { entity: 44, locator: 16, wait: false, orient: false, stop: 1.1 }]
         );
         // Without the pliers Hubert's line 98 sets 116; picking them up then sets 618.
         assert_eq!(talks(909, 1, &mut s, 1), vec![98]);
@@ -22766,10 +22769,12 @@ mod tests {
         let steps = on_update(909, &mut { let mut t = s.clone(); t.set(117, true); t }, false);
         let at = |a: &Action| steps.iter().position(|x| x == a).unwrap();
         assert!(at(&Action::EntityAnim { entity: 44, anim: 110, looped: false, wait: true }) < at(&Action::PlayAnim { obj: 19, speed: -1.0, wait: false }));
-        // Report 169 (build choice, R-0291): the walk to 16 turns him to the locator, toward the pump.
-        assert!(at(&Action::WalkEntity { entity: 44, locator: 16, wait: false, orient: true, stop: 0.0 }) < at(&Action::EntityAnim { entity: 44, anim: 110, looped: false, wait: true }));
-        assert!(at(&Action::PlayAnim { obj: 19, speed: -1.0, wait: false }) < at(&Action::WalkEntity { entity: 44, locator: 15, wait: false, orient: false, stop: 0.0 }));
-        assert!(at(&Action::WalkEntity { entity: 44, locator: 15, wait: false, orient: false, stop: 0.0 }) < at(&Action::SetFlag { flag: 119, on: true }));
+        // Report 169 and R-0291: the walk to 16 turns him to the locator, toward the pump; every
+        // walk stops at 1.1; entity 45's walk to 23 turns too.
+        assert!(at(&Action::WalkEntity { entity: 44, locator: 16, wait: false, orient: true, stop: 1.1 }) < at(&Action::EntityAnim { entity: 44, anim: 110, looped: false, wait: true }));
+        assert!(at(&Action::PlayAnim { obj: 19, speed: -1.0, wait: false }) < at(&Action::WalkEntity { entity: 44, locator: 15, wait: false, orient: false, stop: 1.1 }));
+        assert!(at(&Action::WalkEntity { entity: 44, locator: 15, wait: false, orient: false, stop: 1.1 }) < at(&Action::SetFlag { flag: 119, on: true }));
+        assert!(steps.contains(&Action::WalkEntity { entity: 45, locator: 23, wait: false, orient: true, stop: 1.1 }));
     }
 
     #[test]

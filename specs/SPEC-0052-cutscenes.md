@@ -1,9 +1,24 @@
 # SPEC-0052: In-engine cutscenes
 
-- Answers: proactive (open question sweep, round 10); none (proposed topic; cross-references SPEC-0027, SPEC-0028, SPEC-0030, SPEC-0033, SPEC-0040); proactive (open close-out); proactive (open question sweep, script details); proactive (open question sweep, round 6); proactive (spec consistency pass)
+- Answers: proactive (open question sweep, round 10); none (proposed topic; cross-references SPEC-0027, SPEC-0028, SPEC-0030, SPEC-0033, SPEC-0040); proactive (open close-out); proactive (open question sweep, script details); proactive (open question sweep, round 6); proactive (spec consistency pass); proactive (movie call sites re-check 2026-11-29); proactive (cell route check 2026-11-29); D155
 - Status: Draft
 - Disc build: SCUS-97367 v1.00. Check the serial, and check that the level modules named in the worked examples (archive resources 985 and 1217) load as level modules.
-- Confidence: High for the camera track layout, key sampling and play timing, the screen-effect object (fields, per-pass arithmetic, bar geometry, draw order), the request rules, frame counts as game ticks, the locator sample formula, the wait rules and the absence of any scene skip; Medium-High for the exact tick on which fades and bars finish (the add rule of SPEC-0008); Medium for the teleport curtain quirk, the pass on which a camera wait resumes, the look-at orientation of target plays, the tether and the control-lock restore; Low for the locator record fields other than the position. Movies in scenes: High for the fixed indices and for which routine of the final fight plays movies 78, 80 and 85; High for the finale gate; Medium-High for the movie 4 block; Medium for the reach of the other packs; Medium-High for movies 71 and 72 not playing. Per section.
+- Confidence: High for the camera track layout, key sampling and play timing, the screen-effect object (fields, per-pass arithmetic, bar geometry, draw order), the request rules, frame counts as game ticks, the locator sample formula, the wait rules and the absence of any scene skip; Medium-High for the exact tick on which fades and bars finish (the add rule of SPEC-0008); Medium for the teleport curtain quirk, the pass on which a camera wait resumes, the look-at orientation of target plays, the tether and the control-lock restore; Low for the locator record fields other than the position. Movies in scenes: High for the fixed indices and for which routine of the final fight plays movies 78, 80 and 85; High for the finale gate; High for the movie 4 block; Medium for the reach of the other packs; Medium-High for movies 71 and 72 not playing. Per section.
+
+## Revision, 2026-11-28
+
+Changed since the copy in the clean side's specs folder:
+
+- (correction pass) Teleport curtain: the 256 px heights are reset by a movie hand-off, a dialogue box or a world teardown, not by the game-over page or a save load (High, code).
+- (correction pass) Fade call-site counts: one counted site in pack 735 is in a routine nothing references; counts are 263 fade-outs and 245 fade-ins (508), with corrected duration splits (1.0 s 87, 0.5 s 78, 0.7 s 52; fade-in 0.7 s 49).
+- (correction pass) Control locks: MoveHero stores no CTL flag, it sets the hero state at once. Edge cases: LetterBoxOff is the one bar request that acts while bars are held.
+- (correction pass) Locator table: the w component takes 63 distinct values across all packs, not only the two seen in pack 985.
+- (correction pass) CloseLetterBox does not reset the bar progress; the curtain closes from the current value.
+- (correction pass) Camera track record: 6 keyed tracks do not fit the whole-number-of-thirtieths rule for the key interval, and the 72 odd static records hold a focal of about 0.0012, not 0.0. Track sampling vector: the no-sample time is stated as 1.9333335.
+- (correction pass) Final fight finale: movie 85 needs the open 15 s landed window and the hero on the finale volume, not a defeated boss.
+- (correction pass) Movie 4 start and last leg extra steps; movie 67 gate (four entities on navigation meshes 7 to 10); movie 70 steps and the exit trigger that returns to pack 1411; pack 753 is also loaded by pack 758's teleport 0; movie 37 follows movie 36 after about two ticks.
+- (correction pass) Pack 753 cell route: the neighbour links of packs 886, 704, 880, 702 and 753 confirmed from disc data.
+- (whole-area pass) Added that a scripted camera play resets the HUD and that the Mote panel and monster bar also hide the hint and journal icon.
 
 ## Summary
 
@@ -35,7 +50,7 @@ Array A record (0x50 bytes, one per locator):
 
 | Offset | Size | Type | Meaning | Confidence |
 | --- | --- | --- | --- | --- |
-| +0x30 | 16 bytes | 4 x float32 | position x, y, z, then w | High for position; Low for the meaning of w (seen values 0.625 and 4.76; it is carried into the sample's w, see Locator moves) |
+| +0x30 | 16 bytes | 4 x float32 | position x, y, z, then w | High for position; Low for the meaning of w (63 distinct values over the 4,964 locators of all packs, most often 0.625 and 1.235; pack 985 shows 0.625 and 4.76; it is carried into the sample's w, see Locator moves) |
 | other bytes | | | no encoded meaning (unknowable); small integers and 0xFFFFFFFF words occur; ignore | Low |
 
 Array B record (0x50 bytes, the ambient-sound and adventure-zone volumes of SPEC-0031 and SPEC-0009): byte +0x4F is the start-delay counter of an ambient loop. The loader clears it to 0 for each record. It has no effect on cutscenes (High).
@@ -55,10 +70,10 @@ Head (0x40 bytes):
 | +0x00 | 16 bytes | 4 x float32 | head quaternion (x, y, z, w). Used only when N = 0 (static shot). On every keyed track it is a placeholder, (0.7071, 0.7071, 0, 0) |
 | +0x10 | 16 bytes | 4 x float32 | head position, w = 1. Used only when N = 0. (0, 0, 0, 1) on every keyed track |
 | +0x20 | s32 | integer | N, key count. 0 on 1,681 records; 1 to 260 on the other 329 |
-| +0x24 | float32 | seconds | dt, the key interval. 1/15 s on 95 keyed tracks; on the others it is D / N with D a whole number of 1/30 s steps (61 keys over 4.0 s gives 0.065574) |
+| +0x24 | float32 | seconds | dt, the key interval. 1/15 s on 95 keyed tracks; on all but 6 of the others it is D / N with D a whole number of 1/30 s steps (61 keys over 4.0 s gives 0.065574). Use the stored value; never recompute it |
 | +0x28 | u8 | flag | 0 or 1 (1 on 764 records). No effect on play is known; see SPEC-0028 |
 | +0x2B | u8 | flag | per-key focal select. 0 on every record, so the track focal (+0x2C) is used |
-| +0x2C | float32 | pixels | focal length of the render camera while the track plays (640-wide frame, SPEC-0027). 791.45 on 299 keyed tracks; also 645.8 (8 tracks), 493.0 (7), 328.0 (5), 585.7 (4), 1071.1 (3), and 607.9, 513.4, 704.7 once each. 0.0 on 72 records, none of which the pack 985 scene plays |
+| +0x2C | float32 | pixels | focal length of the render camera while the track plays (640-wide frame, SPEC-0027). 791.45 on 299 keyed tracks; also 645.8 (8 tracks), 493.0 (7), 328.0 (5), 585.7 (4), 1071.1 (3), and 607.9, 513.4, 704.7 once each. 72 static records (N = 0) hold a tiny value, about 0.0012, instead (a near 180 degree view if applied); the pack 985 scene plays none of them |
 | +0x34 | u32 | offset | key array offset, relative to the start of this record. 0x40 on every keyed record (the keys follow the head); 0 when N = 0. Relocated at load by adding the record's own address |
 
 Key (0x30 bytes, N of them, contiguous):
@@ -204,7 +219,7 @@ The dialogue box host re-initialises the screen-effect object on its first pass:
 - **Bars up** (LetterBoxOn): nothing while bars are held. Otherwise target = 1; if progress is not already 1, done = 0, mode 0, step = 1 / frames.
 - **Bars down** (LetterBoxOff): nothing while bars are held. Otherwise target = 0; if progress is not already 0, done = 0, mode 0, step = -1 / frames. The target is written even when the step is not.
 - **OpenLetterBox**: nothing while held. Otherwise mode 1, progress 1, the delay, target 0, done 0, step -1 / frames; when a colour is given, the bar colour RGB and the bar colour alpha (current and target) are taken from it. The full curtain opens from the centre.
-- **CloseLetterBox**: nothing while held. The colour is taken as above; target 1, step 1 / frames; if the mode is 0 and progress is not 0 (letterbox bars are showing), mode 2 and target 2 (the letterbox-to-full-close sweep); otherwise mode 1 (the full curtain closes from progress 0). Then the delay is set and done = 0.
+- **CloseLetterBox**: nothing while held. The colour is taken as above; target 1, step 1 / frames; if the mode is 0 and progress is not 0 (letterbox bars are showing), mode 2 and target 2 (the letterbox-to-full-close sweep); otherwise mode 1 (the full curtain closes). The request does not reset the progress, so the curtain closes from the current value (0 when no bars are up; after an open request in the same tick the progress is already 1 and the screen is covered on the next update). Then the delay is set and done = 0.
 - **Auto-clear**: if bars are not held, an OpenLetterBox request of 1 frame with no colour, then progress = 0. Added 2026-11-09 (High): the request leaves mode 1, step -1.0, target 0 and done 0, so on the next update progress clamps to 0 and done becomes 1. The bar heights of the update that ran the auto-clear use the progress after the clear, so that pass draws no bars. The close request (CloseLetterBox) does not touch progress itself, and the delay is 0 in every caller (the script wrappers pass 0).
 - LetterBoxOn sets held = 1 after its request; LetterBoxOff clears held before its request. So a held state blocks every bar request except LetterBoxOff.
 - Waits: fade calls yield one tick per loop while alpha differs from the target; bar calls yield until the done flag is set. Neither has a timeout. A new fade started by another thread restarts a fade wait. When a LetterBoxOn request is ignored (bars held), the done flag keeps its old value, and the wait follows it.
@@ -219,10 +234,10 @@ The dialogue box host re-initialises the screen-effect object on its first pass:
     - First pair (before the track): OpenLetterBox with colour (0, 0, 128) and alpha 20, then CloseLetterBox with no colour, in the same tick. The bars are in mode 1 at progress 1, so they cover the whole screen (224 px each on a 448-line screen). The camera track plays under a dark blue tint blended at 20/128.
     - Second pair (after the camera returns): OpenLetterBox with colour (0, 0, 0) and alpha 0, then CloseLetterBox with no colour. On the next update the bar colour alpha is 0, so the bars auto-clear and the tint is gone.
     - Each of triggers 3 to 5 runs at most once while the module stays loaded. Init turns object 13, 15 or 17 on, so the first press turns object 12, 14 or 16 on, and the prompt does not show again.
-  - FadeScreenOut has 264 call sites in 54 modules (1.0 s at 82, 0.5 s at 77, 0.7 s at 49). FadeScreenIn has 246 in 51 modules (0.7 s at 44).
+  - FadeScreenOut has 263 call sites in 54 modules (1.0 s at 87, 0.5 s at 78, 0.7 s at 52, 0 s at 24). FadeScreenIn has 245 in 51 modules (0.5 s at 98, 1.0 s at 72, 0.7 s at 49).
   - Fade colours, over all of these sites (High for black and white; Medium-High for the 4 sites that clear the colour with a fill):
-    - FadeScreenOut, 264 sites: black 239, white 20, (62, 3, 73) purple 4, (255, 64, 32) orange 1.
-    - FadeScreenIn, 246 sites: black 224, white 17, purple 4, orange 1.
+    - FadeScreenOut, 263 sites: black 238, white 20, (62, 3, 73) purple 4, (255, 64, 32) orange 1.
+    - FadeScreenIn, 245 sites: black 223, white 17, purple 4, orange 1.
     - Every fade has a fixed colour, either a colour word in the module's data or a cleared colour (black). No fade computes its colour.
     - White fades are in modules 735, 777, 842, 1017, 1023, 1257, 1371, 1382, 1394, 1397, 1398 and 1411. The purple fades are in module 956 (and its repeat 970), under its update routine, and the orange pair is in module 864.
 
@@ -230,7 +245,7 @@ The dialogue box host re-initialises the screen-effect object on its first pass:
 
 Confidence High.
 
-- **HUD.** The monster bar, the D-pad hint and the journal icon are hidden while the effect is moving, or bar progress > 0, or trunc(fade alpha) > 0 (also while the quick panel is open; SPEC-0023). So bars held at rest also hide them.
+- **HUD.** The monster bar, the D-pad hint and the journal icon are hidden while the effect is moving, or bar progress > 0, or trunc(fade alpha) > 0 (also while the quick panel is open, and the hint and icon also while the Mote panel is open or the monster bar shows; SPEC-0023 section 4.1). So bars held at rest also hide them. Separately, the start of a PlayCamera-family play resets the whole HUD, so the health and equipment panels disappear until something re-arms them (SPEC-0023 section 4.1).
 - **Hero.** The hero busy predicate (SPEC-0033) is true while the effect is moving; while it is true the stick-walk step and the L2, L1, Cross and Square action routes do nothing. Bars held at rest do not lock the hero by themselves.
 - **Doors.** A door touch is refused while the effect is moving or while the game status code is not 0 (SPEC-0026, Game-state code).
 - **Camera plays.** While a camera play runs, the hero is held in state 0x21 with animation 0 (Camera track playback).
@@ -243,7 +258,7 @@ Confidence High.
 - BlockPlayerControl(hero): the hero argument picks the hero (-1 means the current hero; any other value picks that entry of the two-hero table). If that hero has a control record, the call first plays the active hero's one-shot animation 0 with the control flag set to 1 (this yields one tick and puts the active hero in state 0x33), and then sets the picked hero's state to 0x21. Without a control record nothing changes and nothing yields. With the current hero (the usual case) the net result is state 0x21 after one tick (High). The disc calls are assumed to pass the current hero (Medium).
 - RestorePlayerControl(hero): the hero argument picks the hero as for BlockPlayerControl. It sets that hero's state to 1 only if the hero has a loaded model and its state is currently 0x19, 0x37, 0x33 or 0x21. In any other state, including walking, nothing changes. So a block followed by a restore frees the hero, but a restore during a walk does nothing.
 - ReleaseEntityControl(entity): sets the entity state to 1 when the entity exists, with no check of its current state.
-- CTL argument of PlayEntityAnim, LoopEntityAnim, WalkHero and MoveHero: stored on the entity as a flag, set when CTL equals 1. For PlayEntityAnim, the state after the play is 1 when CTL equals 1, and 0x21 otherwise.
+- CTL argument of PlayEntityAnim, LoopEntityAnim and WalkHero: stored on the entity or hero as a flag, set when CTL equals 1. For PlayEntityAnim, the state after the play is 1 when CTL equals 1, and 0x21 otherwise. MoveHero stores no flag: it sets the hero state at once, 1 when CTL equals 1 and 0x21 otherwise (High).
 - The input lock during a scene has four layers: the script hold (state 0x21, from Block or Grab), the camera play's per-update hold (Camera track playback), the hero busy predicate while the screen effect moves, and the door refusal while the effect moves or the game status is not 0.
 
 ### Worked example: resource 985 (exterior scene)
@@ -278,32 +293,32 @@ The scene is a chain of: fade out to the colour over 0.7 second with wait (41 fr
 - **Final fight (pack 1432).** All three movies are under the fight's control thread (SPEC-0054 for the fight, SPEC-0055 for the ending).
   1. The entry sequence runs once. It plays movie 78, then starts the fight clock at 180 seconds (10,800 ticks).
   2. Timeout ending: if the clock reaches zero while the fight is not won, the ending plays movie 80, sets game over (SPEC-0026, Game over flag) and then holds. The full gate and step list are in SPEC-0055.
-  3. Finale: if the boss is defeated and the finale trigger fires with an object present, the finale plays movie 85 instead. The object field is filled by the hero's own contact: the selected hero's trigger-hit path fires the trigger with a nonzero object value. So movie 85 plays in normal play once the boss is defeated and the hero enters the finale trigger (High).
+  3. Finale: while the landed window is open (the 15 s, 900-tick window after her third stun, in which her fall ends at the finale volume; SPEC-0054) and the finale trigger fires with an object present, the finale plays movie 85. The object field is filled by the hero's own contact: the selected hero's trigger-hit path fires the trigger with a nonzero object value. So movie 85 plays in normal play when the hero reaches the finale volume during that window. A contact outside the window does nothing, and if the window closes first the fight cycle starts again (High).
   4. Movies 80 and 85 cannot both play in one fight.
 - **Movies 71 and 72 (pack 1411).** They play at the end of the elemental-pedestal chain (High):
-  - Flag 337 is set, with flag 98, in pack 1382 once all six elemental pedestals are lit (SPEC-0041). Movie 70 then plays and the hero returns to 1411.
+  - Flag 337 is set, with flag 98, in pack 1382 once all six elemental pedestals are lit (SPEC-0041). Movie 70 then plays, and the hero returns to 1411 through the exit trigger described under Movie 70.
   - In 1411, the movie 71 call runs while flag 337 is set and flag 338 is clear, and sets flag 338.
   - The movie 72 call runs while flag 338 is set. It returns the hero to the final-fight pack 1432 (SPEC-0049, Who writes the flags; SPEC-0058 step 46).
   - Both movies play in normal play.
-- **Movie 4 (pack 1023).** It plays at the end of an escort thread (Medium-High for the structure; High that it plays at most once per game):
-  - Start: the thread is started by script trigger 17 while flag 127 is off, or by the area's control thread while flag 127 is on, flags 10 and 11 are off, flag 136 is off and no world or character load is active.
+- **Movie 4 (pack 1023).** It plays at the end of an escort thread (High for the structure and that it plays at most once per game):
+  - Start: the thread is started by script trigger 17 while flag 127 is off (the trigger also sets flags 7 and 127, removes every copy of item 32 and requests hero animation 0), or by the area's control thread while flag 127 is on, flags 10 and 11 are off, flag 136 is off and no world or character load is active (it first places entity 0 at the locator of the leg to resume).
   - The thread does nothing when flag 136 is set.
   - Legs: it resumes at the first of eight leg flags (a list in the module's data) that is clear, then runs legs from there to leg 8. In each leg, entity 0 walks to the leg's locator. The thread then loops the entity's waiting animation, one of two chosen at random, until the hero is within 30 units of that locator. Legs 0 to 7 then set their leg flag.
-  - Leg 8 sets flag 136, then fades out to black over 1.0 s with wait and reloads a world slot. It gives the hero item 32, plays movie 4, restores player control and fades back in over 1.0 s.
+  - Leg 8 sets flag 136, requests hero animation 0 (no wait), fades out to black over 1.0 s with wait and reloads a world slot. It gives the hero item 32, plays movie 4, restores player control and fades back in over 1.0 s.
   - Flag 136 has this one setter in all level code. So once the block has run, it does not run again in that game.
-- **Movie 67 (pack 1398).** Plays from pack 1398, which a script transition enters (Medium).
-- **Movie 70 (pack 1382).** Plays only from pack 1382, which is entered only through the pending-area setter (SPEC-0006) (Medium).
+- **Movie 67 (pack 1398, entered by a script transition).** The module's per-tick update counts four listed entities that stand on navigation meshes 7 to 10. On the first tick all four do, it sets flag 724, queues movie 67, deactivates object 0, starts effect 15 and sets flags 356 and 106. With flag 724 on at area entry the test never runs again (High for the module's steps; Medium for the entry route).
+- **Movie 70 (pack 1382, entered only through the pending-area setter, SPEC-0006).** The end routine of the pedestal puzzle fades out to black over 1.0 s, waits 1.5 s, clears its scene entities, sets flags 98 and 337 and queues movie 70. It then deactivates object 28, starts effect 1 and registers script trigger 28. The movie call does not move the hero: touching that trigger fades out over 0.5 s and loads world 178 (pack 1411) (High for the routine and the trigger's load; Medium for the entry route).
 - **Movies in side packs.**
   - Movies 34 and 35 are played by pack 777 (King Hagan's castle interior), which is reached by a script load from pack 758 (SPEC-0058 step 30). Its trigger index 0 runs only while flag 252 is off:
     - The first fire plays movie 34 and sets a module latch, which is 0 when the module loads.
     - A later fire in the same module lifetime finds the latch set and plays movie 35. That call also sets flags 252 and 69.
     - Trigger index 4 sets flag 252 without testing it. When it fires first, movie 35 is skipped (SPEC-0058, open question 14).
   - Movie 65 is played by pack 1394's trigger 11 (the shrine room), on contact, while the room word is 0. The room word is clear at the start of every module lifetime, so a return visit plays movie 65 again (SPEC-0041, 1394).
-  - Movies 33, 36 and 37 are played by pack 753, which the hero reaches through cell exits (SPEC-0058 step 29):
-    - 33 at teleport index 0 while flag 68 is off;
-    - 36 by trigger 1, once (only while movie 36 has not played);
-    - 37 by the control thread while level state 1 is set and flag 258 is off.
-  - Confidence: High for the calls and gates; Medium for the pack 753 cell route. The full list is in SPEC-0026, Movie play sites.
+  - Movies 33, 36 and 37 are played by pack 753 (world 29). The hero reaches it through cell exits (SPEC-0058 step 29), or from pack 758 by that module's teleport 0, a script load of world 29 with plane index -1:
+    - 33 at teleport index 0 of pack 753 while flag 68 is off, with return world 31 (pack 758); with flag 68 on the same teleport loads world 31 with no movie;
+    - 36 by trigger 1, once (only while movie 36 has not played); the same routine moves the hero to locator 3, activates the scene character and sets level states 1 and 2;
+    - 37 by the control thread while level state 1 is set and flag 258 is off. After the trigger 1 route the thread first spends one tick clearing level state 2, then sets level state 0 and queues movie 37, so movie 37 follows movie 36 after about two game ticks. The routine deactivates the character and sets flag 258.
+  - Confidence: High for the calls, gates and script loads; Medium-High for the two-tick gap; High for the neighbour links of the pack 753 cell route (packs 886, 704, 880, 702 and 753 in that order: each pack's neighbour list names the next and its ground cells use those list positions, SPEC-0006), Medium that the ground can be walked from end to end. The full list is in SPEC-0026, Movie play sites.
 - **Act 2 movie sequences (High for the calls and order; from the code, not run in the original).**
   - Pack 1174 trigger 1 (the Act 2 start): fade out black 0.3 s with wait; movie 16 queued; the act 2 start call, which is synchronous and whose done test always answers yes, so the routine does not yield; movie 89 queued, flag 221 set, return world eW 151, movie 18 queued. The three movies play in order at that pass's movie step with the act 2 start already applied; no scene follows in the routine (pack 1300's own first-arrival thread runs after the reload).
   - Pack 1327 door 0 (the Act 3 start): no fade; movies 27 and 29 queued, the act 3 start run, movies 90 and 30 queued, return world eW 64. The four play in the order 27, 29, 90, 30.
@@ -344,10 +359,10 @@ Resolved: there is no discrepancy. SPEC-0033, SPEC-0040 and SPEC-0022 number her
 - RestorePlayerControl while the hero is walking: no change.
 - BlockPlayerControl without a control record on the hero: no change.
 - A block with no restore leaves the hero held indefinitely, unless an end-mode-0 or end-mode-2 camera play, or a return to the normal camera, frees it.
-- A bar request while bars are held: no change to progress.
+- A bar request while bars are held, other than LetterBoxOff (which clears the hold first): no change.
 - A fade request while a fade is running: the new request resets alpha to 0 (FadeScreenOut) or to 128 (FadeScreenIn) and replaces the old fade.
 - Bar ramps and equality: a progress sum that lands exactly on the target does not clamp, so the done flag can come one update after the nominal count (Test vectors).
-- **Teleport curtain (reproduce and flag; Medium).** When the focus hero is landed on a teleport plane (door touches into a resident world, and plane landings after a load; SPEC-0026, Teleport landing), the game sets both bar heights to 256 px, requests bars up over 10 ticks and then, in the same tick, bars down over 10 ticks. Progress is still 0, so the second request writes only the target 0, and the next update clamps progress back to 0: no curtain is ever visible. The 256 px heights stay until the next movie handoff, the game-over page or a return to the front end (each resets them to 32). A LetterBoxOn in that window sweeps two 256 px bars that together cover the whole 448 px screen. Not confirmed on screen.
+- **Teleport curtain (reproduce and flag; Medium).** When the focus hero is landed on a teleport plane (door touches into a resident world, and plane landings after a load; SPEC-0026, Teleport landing), the game sets both bar heights to 256 px, requests bars up over 10 ticks and then, in the same tick, bars down over 10 ticks. Progress is still 0, so the second request writes only the target 0, and the next update clamps progress back to 0: no curtain is ever visible. The 256 px heights stay until the next movie handoff, the first pass of a dialogue box or the world teardown of a quit or game over (each resets them to 32; the game-over page itself and loading a saved slot do not). A LetterBoxOn in that window sweeps two 256 px bars that together cover the whole 448 px screen. Not confirmed on screen.
 - Final fight: the timeout ending (movie 80) and the finale (movie 85) exclude each other; one fight plays at most one of them.
 - Movies 71 and 72: flag 337 is set in pack 1382 when all six pedestals are lit; the movie 71 call in pack 1411 (337 set, 338 clear) sets flag 338; movie 72 plays while 338 is set. Both play in normal play.
 
@@ -366,7 +381,7 @@ Synthetic values unless a pack is named.
 - Bars held (after LetterBoxOn), then OpenLetterBox(0.5 s): progress does not change.
 - Bar geometry: mode 1 at progress 0.5: both bars 112 px. Mode 2 at progress 1.5 with heights 32: both bars 128.5 px.
 - Teleport sequence: heights 256, bars up over 10 frames, then bars down over 10 frames in the same tick: after three updates progress is 0, nothing has been drawn and done is 1. A LetterBoxOn(0.5 s) afterwards: 128 px bars after update 15 and 256 px after update 30, covering rows 0 to 256 and 192 to 448 (the whole screen).
-- Track sampling, pack 985 track 25: t = 0 gives row0 (0.96582, 0, -0.2592), row3 (-645.898, 128.377, -597.216, 1) and focal 791.448; t = 1.0 gives row0 (0.93592, 0, -0.35221) and row3 (-645.100, 128.170, -593.178, 1); t = 1.93 is valid; t = 29/15 (1.9333334) and above give no sample.
+- Track sampling, pack 985 track 25: t = 0 gives row0 (0.96582, 0, -0.2592), row3 (-645.898, 128.377, -597.216, 1) and focal 791.448; t = 1.0 gives row0 (0.93592, 0, -0.35221) and row3 (-645.100, 128.170, -593.178, 1); t = 1.93 is valid; t = 1.9333335 (just above 29 x dt) and above give no sample.
 - Synthetic tracks: N = 1, any t: no sample. N = 0: the head pose and head focal at any t.
 - Quaternion lerp: qA = (0, 0, 0, 1), qB = (0, 0, 0, -1), f = 0.5: qB is flipped to (0, 0, 0, 1), so q = (0, 0, 0, 1) and the matrix is the identity.
 - Locator sample (flag 0): identity basis, P (10, 20, 30), V 0, L (1, 2, 3, 1): result (1, 2, 3, 1). Basis rows (0, 0, -1), (0, 1, 0), (1, 0, 0), P (10, 20, 30), V 0, L (11, 22, 33, 1): result (13, 22, 29, 1). Identity basis, P (10, 20, 30), V (5, 6, 7, 8), L (1, 2, 3, 1): result (6, 8, 10, 9). Basis scaled by 2, P (10, 20, 30), V 0, L (11, 22, 33, 1): result (12, 24, 36, 1). L.w = 0.625 with V 0: result w 0.625. In every case the target's second vector becomes (0, 0, 0, 1).
@@ -375,7 +390,7 @@ Synthetic values unless a pack is named.
 - Locator count 30: id 29 is valid, id 30 is not.
 - PlayCamera on a track with 0 keys, wait flag set: the thread does not yield for the wait.
 - FOV: focal 791.45 gives 2 atan(320 / 791.45) = 44.0 degrees; focal 512 gives 64.0 degrees.
-- Final fight (synthetic): entry plays movie 78 and sets the clock to 180 s (10,800 ticks). The clock reaches zero before the win: movie 80, then game over; movie 85 does not play. The boss is defeated first and the finale trigger fires with an object present: movie 85; movie 80 does not play.
+- Final fight (synthetic): entry plays movie 78 and sets the clock to 180 s (10,800 ticks). The clock reaches zero before the win: movie 80, then game over; movie 85 does not play. The landed window is open and the finale trigger fires with an object present: movie 85; movie 80 does not play. A contact with the window closed: nothing.
 - Movie 4 block (synthetic): flag 136 clear and leg flags 0 to 2 set: the thread starts at leg 3 and walks legs 3 to 8. After leg 8 flag 136 is set, item 32 is given and movie 4 is queued. On a later load with flag 136 set, the block does not run.
 - Module 990 tint: lever word -1, trigger 3 pressed with object 12 inactive: camera track 5 plays with no tint. One press at trigger 6 (word +1), then trigger 4 pressed with object 14 inactive: track 4 plays under bars in mode 1 at progress 1, colour (0, 0, 128) and alpha 20. On the first update after the camera returns, the bars auto-clear and progress is 0.
 - Fade colour word: bytes R 255, G 64, B 32 are passed as one colour word with R in the lowest byte, then G, then B, and 0 in the top byte.
@@ -399,11 +414,11 @@ Numbers of removed questions are not reused.
 13. Resolved: LevelMsg with wait value 1 yields while the dialogue box is active (Threads and waiting).
 14. Resolved: CloseLetterBox's target 2 is the mode 2 letterbox-to-full-close sweep (Screen effect: requests).
 15. Resolved: no. The static form MoveObjToLocator(object, locator, link) has no source object and does no sampling: with link 0 it sets the target's position to the locator record's four position floats (w included) and its second vector to (0, 0, 0, 1); with link nonzero it stores the locator link instead (Open question 5). Nothing from a source object's basis rows, vector or locator w is used (High). Test vector: locator (10, 2, -3, 1) with link 0 puts the target at (10, 2, -3, 1).
-16. Resolved: the object field comes from the selected hero's trigger-hit path, which fires with a nonzero object value, so movie 85 plays after the boss is defeated (Movies in scenes). **[High]**
+16. Resolved: the object field comes from the selected hero's trigger-hit path, which fires with a nonzero object value, so movie 85 plays when the hero reaches the volume during the landed window (Movies in scenes). **[High]**
 17. Resolved: flag 337 has an ordinary setter with a fixed flag number. Pack 1382 sets it with a fixed argument, together with flag 98, once all six elemental pedestals are lit. The setter sits behind a module counter that is 0 when the module loads. Movies 71 and 72 then play in pack 1411 as described in Movies in scenes (High).
 18. Resolved: the block ends an eight-leg escort thread, started by trigger 17 or by the area thread under flags 10, 11, 127 and 136. Flag 136 has no other setter, so it plays at most once per game (Movies in scenes). **[Medium-High]**
 19. Resolved (Medium-High): fades and bars finish on the update given in Test vectors (round toward zero; SPEC-0008, Platform arithmetic).
 20. The teleport curtain (Edge cases): the arithmetic of the two back-to-back requests is fixed by the screen-effect rules (progress stays 0, so no curtain is drawn; Medium-High), and only the on-screen look is unconfirmed (needs a runtime check). Default if unresolved (rewrite choice): implement the request arithmetic as specified in Edge cases and draw nothing for the curtain. Answers: proactive (open close-out).
 21. Resolved (High for the construction, Medium-High for the sign because the cross-product order was confirmed against the machine code of the vector unit): the look-at orientation of target plays uses the camera frame of SPEC-0027 (rows right, up, forward; the camera looks along its third row). forward = (target anchor - eye) normalised. A first side axis is the cross product (sampled up row x forward), normalised, where the sampled up row is the second row of the orientation the track key gives at that time. When the sum of that axis's |x| and |z| exceeds 0.01, its y is set to 0 (it is not renormalised here); otherwise it is kept as it is. Then up = (forward x side) normalised, and the stored right row = up x forward, so the three rows are orthonormal; the stored rows are right, up, forward, each with fourth lane 0. With a sampled up row of (0, 1, 0) the right row is (forward z, 0, -forward x) normalised, and up has a positive y. The sampled up row is not forced to world up: a key whose orientation is tilted gives a tilted frame. The type-28 head byte +0x28 has no encoded meaning (unknowable); ignore it.
-22. Resolved: every fade site has a fixed colour. Out of 510 sites, 463 are black, 37 white, 8 purple and 2 orange (Screen effect: requests). **[High]**
+22. Resolved: every fade site has a fixed colour. Out of 508 sites, 461 are black, 37 white, 8 purple and 2 orange (Screen effect: requests). **[High]**
 23. Resolved: triggers 3 to 5 with the prompt showing (object 12, 14 or 16 inactive), button 0 pressed and the lever word at +1. The first pair tints the camera track dark blue and the second clears it (Screen effect: requests). **[High]**

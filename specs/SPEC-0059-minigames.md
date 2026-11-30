@@ -1,10 +1,27 @@
 # SPEC-0059: Minigames and side activities
 
-- Answers: proactive (open close-out); proactive, none requested (the prize wheel, the betting race, the time trial, the find game, the delivery tasks, the walk-up greetings and fame lines, and a summary of the arena ladders and the wave trial)
+- Answers: proactive (open close-out); proactive, none requested (the prize wheel, the betting race, the time trial, the find game, the delivery tasks, the walk-up greetings and fame lines, and a summary of the arena ladders and the wave trial); test-vector pass 2026-11-28 (wheel spin test vectors; spin rate corrected); game-code check 2026-11-29 (arena return heals); game-code check 2026-11-29 (time-trial finish and clock vector, pack 1150 registrations); game-code check 2026-11-29 (arena first-win prize, fame lines of villagers 2 and 3, exact race chances, clock across a save load, find-game last catch)
 - Status: Draft
 - Disc build: SCUS-97367 v1.00 (same fingerprint as SPEC-0001). Check the pay-out words and cell-bit words of the three wheel copies (Where it lives) before trusting the values.
-- Confidence: per section. Prize wheel: High (one rule set in three modules; the values are module data). Spin timing: High (float32 accumulation of the turn rate). Wheel odds and expected returns: High (arithmetic from the rules, assuming a uniformly random stop). Greetings: High. Fame lines: High for the rule, High that all 31 registered routines follow it (two head forms that differ only in when the first draw is taken), Medium for the line of each arena rank. Betting race: High for the rules; Medium-High for the win chances (estimates from simulating the rule). Time trial: High. Find game: High for the rules and values; Medium for the three-target time-out placement and for the reload edge case. Delivery tasks: High, including the draw defect and the package source. Pack 1150 fame lines: High. Race first pass: High. Time-trial clock across areas: High. Find-game entity pairs: Medium-High. Arena ladders and wave trial: High (summary only; the bodies belong to SPEC-0041 and SPEC-0042). Lifetime of the game words: High (module lifetime rule, SPEC-0030).
+- Confidence: per section. Prize wheel: High (one rule set in three modules; the values are module data). Spin timing: High (float32 accumulation of the turn rate). Wheel odds and expected returns: High (arithmetic from the rules, assuming a uniformly random stop). Greetings: High. Fame lines: High for the rule, High that all 31 registered routines follow it (two head forms that differ only in when the first draw is taken), Medium for the line of each arena rank. Betting race: High for the rules and for the win chances (computed exactly from the rule, assuming uniform draws). Time trial: High. Find game: High for the rules and values; High for the three-target time-out placement, Medium for the reload edge case. Delivery tasks: High, including the draw defect and the package source. Pack 1150 fame lines: High. Race first pass: High. Time-trial clock across areas: High. Find-game entity pairs: Medium-High. Arena ladders and wave trial: High (summary only; the bodies belong to SPEC-0041 and SPEC-0042). Lifetime of the game words: High (module lifetime rule, SPEC-0030).
 - Related specs: SPEC-0023 (section 31, the on-screen timer), SPEC-0050 (coins, wallet, fees), SPEC-0021 (coin items and the add path), SPEC-0030 (host rows 100, 212 and 240; module lifetime), SPEC-0026 (area changes), SPEC-0007 (tick rate), SPEC-0022 (world text lines), SPEC-0029 (creature AI), SPEC-0041 (packs 1176 and 1371), SPEC-0042 (pack 1350), SPEC-0043 (pack 1358), SPEC-0044 (packs 722, 1056 and 1327), SPEC-0045 (packs 758, 934 and 1023), SPEC-0058 (story steps).
+
+## Revision, 2026-11-28
+
+Changed since the copy in the clean side's specs folder:
+
+- (correction pass) Find game: in the three-target game each target returns to its own locator (11, 12, 13), not all to locator 11, on a catch, a time-out or a quit; quit also moves the targets back.
+- (correction pass) Meridell first-win prize: 300 NP (line 63) is paid when the hero holds item 106 or item 107, not only 107; the Wooden Shield only when neither is held.
+- (correction pass) Fame lines: villagers 2 and 3 show a story cycle ahead of the fame choices while flag 138 is set and 141 clear; one test vector said both draws are always made.
+- (correction pass) Race win chances replaced by exact values computed from the rule (odds (1,2,4) and (2,3,4) differed by up to 0.002); race length given as a range.
+- (correction pass) The on-screen clock is hidden (value kept) when play starts from the load screen and when play is left; the text said save loads and new games never touch it. Time-trial and find-game reload cases adjusted.
+- (correction pass) Find game: the catch time is read before the catch line; after the last catch of three the last target is also sent home.
+- (correction pass) Pack 1150 Init registers five talk routines, not four; the fifth (entity 4) is a story talk outside the fame rule.
+- (correction pass) Time-trial finish: the script waits for the gate's forward animation to end before it reads the clock, so the stored time includes that animation.
+- (correction pass) Count-up timer vector: with the console's adds, 91 is reached on update 5461 and 181 on update 10862 (one later than stated).
+- (correction pass) The timer frame step is not stored in the program file; it is written at start-up.
+- (correction pass) Meridell and Altador arenas: the return is a full heal, not a 50 percent floor.
+- (test vectors) Corrected the full spin rate and the first stop angle to the console's truncating arithmetic; added spin, tick and pattern test vectors and a statement of what is random in the wheel game.
 
 ## Summary
 
@@ -26,7 +43,7 @@ None of these games is timed or scored by the host. All game state is module dat
 - Wheel game words (stage, round, angle, mask, lit cells): module data of the same modules, file value 0. Module offsets (1023 / 758 / 1358): stage 0x11934 / 0x7f38 / 0x3e8c; round 0x12e80 / 0x8f00 / 0x4380; mask 0x1195c / 0x7f64 / 0x3ec4; angle (float) 0x11960 / 0x7f68 / 0x3ec8; lit cells L[0..7], eight words, 0x13708 / 0x9ac0 / 0x4388.
 - Betting race: module data of pack 722: three racer entity words at 0x5450 (file values 0, 1 and 2), the pick word at 0x545c (file value -1), six reset locator words at 0x5520 (20 to 25) and three odds words at 0x7870 (zero-filled at load).
 - Find game: module data of pack 934: eight hiding-place locator words (3 to 10) at 0x5f90, eight navmesh words at 0x5fb0 (10, 11, 12, 13, 0, 14, 0, 15 in the file; the same index picks a place's locator and navmesh), and four colour bytes (220, 40, 40, 128) at 0x6080 for the low-time blink.
-- Boot program data: the timer frame step at virtual address 0x368FA8 (1/60, SPEC-0023) and the default timer colour at virtual address 0x2DD040 (0x80808080).
+- Boot program data: the timer frame step at virtual address 0x368FA8 (zero-filled in the program file; start-up writes 1/60 there, SPEC-0023) and the default timer colour at virtual address 0x2DD040 (0x80808080, stored in the file).
 - Line, prompt, locator, object, entity and sound numbers: the world data of each pack (SPEC-0022 for lines). Lines are named by index only.
 
 ## Layout
@@ -96,7 +113,7 @@ The fee check (step 1) comes before the start prompt.
 - otherwise show square-button context 4 and test for a Square press;
 - then add the rate to A; if A is now above 360, subtract 360; turn the wheel object to A (Layout); Sleep(1).
 
-The spin ends after the tick on which the press was seen, so that tick still advances A. In float32 the rate is 8.9999 after 90 additions, still below 9.0, so a 91st addition is made: the full rate is 9.0999985 degrees per tick (not 9.0). The full rate is reached on tick 91, by which point A has advanced 418.60 degrees; the stop prompt first shows, and a press is first accepted, on tick 92. At the full rate a 45-degree cell passes in about 4.95 ticks, so the player can aim. Then Wait(1.0 s) and the result.
+The spin ends after the tick on which the press was seen, so that tick still advances A. In float32 the rate is 8.9999 after 90 additions, still below 9.0, so a 91st addition is made: the full rate is 9.099987 degrees per tick (not 9.0; round-to-nearest arithmetic would give 9.0999985, which is not what the console computes, SPEC-0008). The full rate is reached on tick 91, by which point A has advanced 418.60 degrees; the stop prompt first shows, and a press is first accepted, on tick 92. At the full rate a 45-degree cell passes in about 4.95 ticks, so the player can aim. Then Wait(1.0 s) and the result.
 
 **Result.** The cell under the pointer is c = 7 - floor(A / 45) for 0 <= A < 360 (cell 7 for 0 to under 45, down to cell 0 for 315 to under 360). This index addresses the same cell whose mask bit controls the art, so the cell the player sees is the cell scored. If L[c] is 1: a win; L[c] = 0, mask write, G = 1, the win sound. Otherwise: a loss; G = -1, the loss sound.
 
@@ -121,6 +138,8 @@ The spin ends after the tick on which the press was seen, so that tick still adv
 
 Only "758, cash out after one win" returns more than its fee with a random stop. A player who aims at lit cells does better.
 
+**What is random (High).** The only random draws of a wheel game are the pattern draws (three cells, redrawn until each is new, so all sets of three dark cells are equally likely). No draw affects the stop: the angle at the stop is fixed by the starting angle A and the tick on which Square is pressed. Over press ticks 92 to 3,691 of a spin from A = 0 each of the eight cells comes up exactly 450 times, so a press timed without aim behaves like the uniform stop assumed above. All three copies use the same spin steps and constants.
+
 ### 3. Pack 1023 walk-up greetings (triggers 37 to 40) and fame lines
 
 Confidence: High for the greetings; High for the fame rule and for the list of routines that use it; Medium for the line of each arena rank.
@@ -131,10 +150,11 @@ Triggers 37 to 40 are not games. They are registered only when flags 64 and 11 a
 - **Arena master greeting.** Runs only while the arena-result word is 0. The arena return (SPEC-0045, 1023 activate-world routine) stores the posted result (1 or -1) in that word and also sets latch 37, so there is no arena-master greeting after an arena return until the module data resets. Line by the highest arena flag: 28 (385 set), 29 (384), 30 (383), 31 (382), 32 (381); else, with flag 380 set, lines 33 and 34 in turn; else lines 35 and 36 in turn.
 - **Wheel host greeting.** Two greetings per module life. The first shows line 1016 when flag 480 is set, else 1017 when flag 384 is set, else 1018 when 479 is set, else 1019 when 478 is set, else 1020. The second shows line 1021. Later greetings show nothing until the module data resets. Quirk: flag 384 is an arena flag (the fourth arena win), tested inside the wheel host's chain between 480 and 479. Reproduce it.
 - **Fame lines.** 31 villager talk routines of 1023 share one rule. They are registered for 39 villagers and are listed in SPEC-0045 as templates A, B and C. On each talk: A = the number of flags 381 to 385 that are set; d = Random(1, 6); then, when flag 480 is set, e = Random(1, 3) (drawn whether or not it is used). In ten of the routines (villagers 68, 77, 87, 79, 62, 95, 85, 92, 67, 84, 88, 91, 73, 59 and 96), d is drawn only when A > 0, so a talk with no arena win takes one draw fewer. The outcome is the same, because d is at least 1. Reproduce the draw count. If d < A: an arena-fame line chosen by the highest arena flag set (two- or three-line cycles). Else, if flag 480 is set and e = 1: a wheel-fame line (a three-line cycle). Else the routine's normal flag chain. Example, entity 69: wheel-fame lines 92, 93 and 94; arena-fame line 84 (highest 381), 85 (382), 86 (383), 87 and 88 (384), 89 to 91 (385). Since d is at least 1, an arena-fame line needs A >= 2, so its chance is (A - 1) / 6.
+- **Villagers 2 and 3 (template C; High).** Their two routines have one choice ahead of the rule above: while flag 138 is set and flag 141 is clear, each talk shows the next line of a three-line cycle (b + 14 to b + 16, with b = 336 for entity 2 and 310 for entity 3; showing b + 14 also sets flag 644 when it is clear), whatever the draws gave. The draws d and e are still made first.
 - The module also contains three more routines with this rule (lines 627 to 649, 771 to 799 and 900 to 928) that no villager is registered to. Those lines never show.
 - Shared routines (one routine, several villagers): 60/61, 76/78, 89/93, 62/95, 85/92, 59/96 and 84/88/91.
 - Flag 480 is set only by the 1023 prize wheel, after the fifth win in a row in one game: trigger 36, a won spin, yes to all four go-on prompts (lines 1027 to 1030), and a won fifth spin; the wheel then shows line 1031, pays 160 NP, resets its round and stage words and sets flag 480 (High). So the wheel-fame lines and the wheel host's line 1016 are reachable. The wheel host, these fame lines and four villager routines of pack 1150 (same rule, standard draw order) read it.
-- **Pack 1150 fame lines (High).** Pack 1150 is the interior entered from the 1023 teleport at index 1 while flag 10 is clear and flag 136 is set (SPEC-0045), so it is reachable. Its Init registers four talk routines without any gate: entity 0, 1, 2 and 3, with line bases b = 9, 38, 67 and 96. Each talk takes d = Random(1, 6) first and then, with flag 480 set, e = Random(1, 3) (the standard order). The choice:
+- **Pack 1150 fame lines (High).** Pack 1150 is the interior entered from the 1023 teleport at index 1 while flag 10 is clear and flag 136 is set (SPEC-0045), so it is reachable. Its Init registers five talk routines without any gate. Four of them, for entities 0, 1, 2 and 3, are the fame routines, with line bases b = 9, 38, 67 and 96; the fifth, for entity 4, is a story talk that takes items and does not use this rule. Each talk takes d = Random(1, 6) first and then, with flag 480 set, e = Random(1, 3) (the standard order). The choice:
   - d < A (A as above): the arena-fame line by the highest arena flag set: 381 gives line b, 382 gives b + 1, 383 gives b + 2, 384 cycles b + 3, b + 4, and 385 cycles b + 5, b + 6, b + 7.
   - Else, flag 480 set and e = 1: the wheel-fame cycle b + 8, b + 9, b + 10.
   - Else the normal chain by the highest of flags 202, 193, 150, 142 and 138 set: 202 cycles b + 26 to b + 28, 193 cycles b + 23 to b + 25, 150 cycles b + 20 to b + 22, 142 cycles b + 17 to b + 19, 138 cycles b + 14 to b + 16; none of them set cycles b + 11 to b + 13.
@@ -143,7 +163,7 @@ Triggers 37 to 40 are not games. They are registered only when flags 64 and 11 a
 
 ### 4. Pack 722 betting race
 
-Confidence: High for the rules; Medium-High for the win chances. Registrations and the race set-up and cameras: SPEC-0044.
+Confidence: High (rules and win chances). Registrations and the race set-up and cameras: SPEC-0044.
 
 - **Odds draw.** On each arrival with flags 76 and 562 set (after a 2.0 s wait), and after every race: the three odds are cleared; then for racer 0, 1 and 2 in turn, Random(1, 4) is drawn again until it differs from every odds value already drawn. S = the sum of the three (6 to 9). Odds 1 is the favourite.
 - **Bet** (triggers 0 to 2 for racers 0 to 2; flag 562 set; no bet being handled). Each tick: square-button context 4. On a Square press: the bet-in-progress marks are set; the prompt is line 67, 68, 69 or 70 for the racer's odds 1, 2, 3 or 4. Yes: if NP is below 50, line 75; otherwise pick = the racer, RemoveNeopoints(50), and the race starts. No: no bet. After either answer: Wait(1.0 s), and the marks are cleared.
@@ -151,7 +171,7 @@ Confidence: High for the rules; Medium-High for the win chances. Registrations a
 - **Previous racer (High).** The previous racer is set to none (-1) at the start of every race, so the first pass never redraws and makes no Random(1, 3) draw: its draws are Random(0, 2) and then Random(1, S). At the end of each pass the previous racer becomes the final r of that pass (after any redraw), whether or not r stepped.
 - **Result** (winner w): line 71, 72 or 73 for w = 0, 1 or 2; fade 0.7 s; spectators and racers reset (entity 15 to one of locators 20 to 25 by Random(0, 5)); if pick = w, the hero receives odds[w] items 139, so a winning 50 NP bet pays odds x 100 NP.
 - **Resets.** Counts per race. Odds per arrival and per race. The pick is not cleared after a race; the next bet overwrites it.
-- **Win chances** (odds of racers 0, 1, 2 -> chance each racer wins; expected NP gained per 50 NP bet on each). (1, 2, 3): 0.835, 0.157, 0.008; +33.5, -18.6, -47.6. (1, 2, 4): 0.810, 0.189, 0.001; +31.0, -12.2, -49.4. (1, 3, 4): 0.947, 0.046, 0.007; +44.7, -36.3, -47.0. (2, 3, 4): 0.754, 0.193, 0.054; +100.8, +7.8, -28.6. Other orders of the same odds give the same chances per odds value. A bet on the favourite always gains on average. A race takes about 50 passes and 34 steps.
+- **Win chances** (odds of racers 0, 1, 2 -> chance each racer wins; expected NP gained per 50 NP bet on each; computed exactly from the rule above with uniform draws, High). (1, 2, 3): 0.835, 0.157, 0.008; +33.5, -18.6, -47.6. (1, 2, 4): 0.808, 0.190, 0.001; +30.8, -11.9, -49.5. (1, 3, 4): 0.947, 0.045, 0.007; +44.7, -36.4, -47.0. (2, 3, 4): 0.753, 0.193, 0.054; +100.5, +7.9, -28.3. Other orders of the same odds give the same chances per odds value. A bet on the favourite always gains on average. A race takes about 48 to 55 passes and 33 to 37 steps on average.
 
 ### 5. Pack 758 time trial (keeper entities 26 and 28; triggers 13, 14 and 15)
 
@@ -159,17 +179,17 @@ Confidence: High. Trigger 15 is the finish, not the start: the clock starts at t
 
 - **Offer.** The keeper's line by the ladder flags: 147 (435 set; talk only, no race), else 148 (433 set), else 149 (431 set), else 150. Except with 435 set, that line is a yes/no prompt. No: line 158. Yes: line 159 and the start.
 - **Start.** ActivateTimer(0, limit 0, count up), which holds the clock at 0; player control blocked; fade out; the course reset (objects 6 and 3, breakables 17 to 20 restored, armed and finished cleared); hero to locator 150; normal camera; fade in; line 157; control restored; armed = 1; ActivateTimer(0, limit 600, count up). The clock now counts up from 0 and stops at 600 s.
-- **Trigger 15, the finish gate** (state 1): object 2 plays forward. If armed is 1 and finished is 0: finished = 1, T = the timer value, ActivateTimer(T, limit T, count down) so the clock shows T and stays there, and objects 6 and 3 play. Then wait until the hero leaves the trigger and play object 2 back.
+- **Trigger 15, the finish gate** (state 1): object 2 plays forward, and the script waits until that animation has ended (the clock keeps running meanwhile). Then, if armed is 1 and finished is 0: finished = 1, T = the timer value, ActivateTimer(T, limit T, count down) so the clock shows T and stays there, object 6 is started without a wait and object 3 is played with a wait. Then wait until the hero leaves the trigger and play object 2 back. So the stored time includes the length of object 2's forward animation (High).
 - **Trigger 14, the judge** (state 1, finished = 1): the hero walks to locator 148; t = T with the fraction dropped. The run qualifies when t <= 45, or t <= 90 with flag 433 clear, or t <= 180 with flag 431 clear (flag 433 is only set after 431 on a normal ladder, so this equals the three-step ladder). A qualifying run: with 433 set, set flag 435 and line 151; else with 431 set, set flag 433 and line 152; else set flag 431 and line 153. A failing run: line 154 (433 set), 155 (431 set) or 156. Then the camera returns, the course is reset and the clock is turned off.
 - So the three ladder steps need at most 180, 90 and 45 whole seconds. A fast first run (t <= 45 with no flags) still sets only 431.
 - **Trigger 13, the hint** (state 1, hint word 1): the keeper talks and the hint word is cleared; trigger 5 sets it again. The talk alternates two lines per rank group: lines 141 and 142 with flag 433 set; lines 143 and 144 with 433 clear and 431 set; lines 145 and 146 with neither. A mode word and a step word keep the alternation; changing group restarts it at the first line. Flag 435 is not tested (High).
 - **No reward.** No item or NP is given. Flags 431, 433 and 435 are read only by this module.
-- **The clock across areas (High).** The clock is one engine-wide HUD timer (SPEC-0023 section 31), not module data. Only the script timer calls change its visible flag and its value; no area load, interior entry or exit, transition, death, save load or new game writes them. It steps on every in-play tick while it is visible and running, in whatever world is current. So during a run the clock keeps counting while the hero is in an interior or another area. The armed and finished words are 758 module data, which an interior trip keeps (section 1), so after an interior trip the run goes on and the time spent inside counts. Leaving 758 for good does not stop the clock: the 758 Exit routine makes no timer call.
+- **The clock across areas (High).** The clock is one engine-wide HUD timer (SPEC-0023 section 31), not module data. Only the script timer calls change its value; no area load, interior entry or exit, transition or death writes the value or the visible flag. The game itself makes one timer call, the hide (Deactivate): when play starts from the load screen (a new game or a loaded save) and when the loaded worlds are shut down to leave play (quit from the pause page, the credits and the game-over page). The hide keeps the value and the running flag. It steps on every in-play tick while it is visible and running, in whatever world is current. So during a run the clock keeps counting while the hero is in an interior or another area. The armed and finished words are 758 module data, which an interior trip keeps (section 1), so after an interior trip the run goes on and the time spent inside counts. Leaving 758 for good does not stop the clock: the 758 Exit routine makes no timer call.
 - **Repeat.** Each start re-arms the course and restarts the clock from 0, so a run can be retried at once after a failed judgement. With flag 435 set the keeper only talks (line 147) and no further run is possible.
 
 ### 6. Pack 934 find game (Farm Road; SPEC-0058 step 36)
 
-Confidence: High for the rules and values; Medium-High for the entity pairs; Medium for the three-target time-out placement; Medium-High for the reload edge case; Medium for the lines chosen outside the game.
+Confidence: High for the rules and values; Medium-High for the entity pairs; High for the three-target time-out placement; Medium-High for the reload edge case; Medium for the lines chosen outside the game.
 
 - **Entity pairs (Medium-High).** Init registers the same talk routine for both ids of each pair in every load, without a gate: 9 and 42 (the offer, and the catch of that target), 1 and 43, 3 and 44, 0 and 40; entity 2 is registered twice to one routine. An id with no character in the loaded set never fires. Flag 248 picks the set: with 248 clear the find-game slot loads its one-character set (entity 9, one character activated); with 248 set it loads its three-character set (entities 42, 43 and 44, three characters activated). So entity 9 exists while 248 is clear and entities 42 to 44 while it is set.
 - **Hiding places.** Place k (0 to 7) is locator 3 + k with navmesh 10, 11, 12, 13, 0, 14, 0 or 15 in that order.
@@ -177,11 +197,11 @@ Confidence: High for the rules and values; Medium-High for the entity pairs; Med
 - **Start.** Fade out 0.7 s. The target or targets get AI behaviour 0 and are taken under control. One target: entity 9 goes to hiding place k = Random(0, 7). Three targets: entities 42, 43 and 44 go to three distinct hiding places (Random(0, 7) drawn again on a repeat). Each target loops animation 42 for 301 s. The caught marks are cleared. ActivateTimer(T, limit 0, count down). Flag 470 (one target) or 474 (three targets) is set. Fade in 0.7 s.
 - **Clock watch** (a thread running every tick for the module's life). t = the timer value.
   - While a game runs and t < 10: the timer colour is (220, 40, 40, 128) when floor(2t) is even and the default colour when it is odd, a blink every half second (High; a null colour restores the default). Example: t = 9.7 gives floor(19.4) = 19, odd, default; t = 9.2 gives 18, even, red.
-  - When a game runs and t = 0.0 (the time-out): busy = 1; line 60 (one target) or 56 (three targets); fade out; the game flag is cleared. One target: entity 9 goes back to locator 11 (navmesh 9) with AI behaviour 5. Three targets: only the targets already caught are placed at locator 11 with behaviour 5 again; the others stay at their hiding places (Medium). Hero to locator 14; fade in; then the replay prompt 59 (one target) or 57 (three targets), with T computed again from the flags: yes starts a new game; no shows line 61 or 58. Wait(1 s), busy = 0.
+  - When a game runs and t = 0.0 (the time-out): busy = 1; line 60 (one target) or 56 (three targets); fade out; the game flag is cleared. One target: entity 9 goes back to locator 11 (navmesh 9) with AI behaviour 5. Three targets: only the targets already caught are placed again, each at its own locator (entity 42 at 11, 43 at 12, 44 at 13, all navmesh 9), with behaviour 5; the others stay at their hiding places (High). Hero to locator 14; fade in; then the replay prompt 59 (one target) or 57 (three targets), with T computed again from the flags: yes starts a new game; no shows line 61 or 58. Wait(1 s), busy = 0.
   - On the first tick with no game running after a game, the timer is hidden.
-- **Catch, one target** (talking to entity 9 while flag 470 is set). Line 35, 36, 37 or 38 by the results before this game (none, 471, 472, 473, highest first). Then the time tier: t >= 120 sets flag 471; 60 <= t < 120 sets 472; t < 60 sets 473. The timer is hidden and flag 470 cleared. Then a fade, target and hero placed, and the result ladder, which sees the tier flag just set: 473 set: line 42 (set 473); else 472: line 41 (set 473); else 471: line 40 (set 472); else line 39 (set 471). So a first catch with t >= 120 leaves both 471 and 472 set, and the next offer has T = 180.
-- **Catch, three targets.** Talking to entity 42, 43 or 44 while flag 474 is set marks it caught. A target that is not the last is sent back (fade, locator 11, behaviour 5). On the last one: t >= 120 sets flag 475, 60 <= t < 120 sets 476, t < 60 sets 477; the timer is hidden; fade, hero to locator 14, flag 474 cleared.
-- **Quit** (teleport 0, or triggers 3, 4 and 5 at the edges of the area, while a game runs): prompt 211. Yes: line 213, fade out, timer stopped, reset and hidden, object 0 off, the game flag cleared (for 470 also entity 9 back to behaviour 5), fade in. No: line 212.
+- **Catch, one target** (talking to entity 9 while flag 470 is set). Line 35, 36, 37 or 38 by the results before this game (none, 471, 472, 473, highest first). Then the time tier: t >= 120 sets flag 471; 60 <= t < 120 sets 472; t < 60 sets 473. The timer is hidden and flag 470 cleared. Then a fade, target and hero placed, and the result ladder, which sees the tier flag just set: 473 set: line 42 (set 473); else 472: line 41 (set 473); else 471: line 40 (set 472); else line 39 (set 471). So a first catch with t >= 120 leaves both 471 and 472 set, and the next offer has T = 180. In both games the time t is read, and the clock hidden, on the catching talk before its line is shown (High).
+- **Catch, three targets.** Talking to entity 42, 43 or 44 while flag 474 is set marks it caught. A target that is not the last is sent back (fade, its own locator: 42 to 11, 43 to 12, 44 to 13, navmesh 9, behaviour 5). On the last one: t >= 120 sets flag 475, 60 <= t < 120 sets 476, t < 60 sets 477; the timer is hidden; fade, hero to locator 14, flag 474 cleared. The last target is sent to its own locator too (and entity 42 to locator 11 again), so all three end up at their locators (High).
+- **Quit** (teleport 0, or triggers 3, 4 and 5 at the edges of the area, while a game runs): prompt 211. Yes: line 213, fade out, timer stopped, reset and hidden, object 0 off, the game flag cleared, the target or targets sent back as on a time-out (for 470 entity 9 to locator 11 with behaviour 5; for 474 each caught target to its own locator), fade in. No: line 212.
 - **Exit** (module unload): StopTimer, ActivateTimer(0, 0), DeactivateTimer. The clock is engine-wide (section 5), so this also stops, zeroes and hides any clock another module left showing.
 - **No reward.** Flags 470 to 477 are the only output.
 
@@ -200,8 +220,8 @@ Confidence: High.
 
 Confidence: High. The full scripts are in SPEC-0041 (1176, 1371) and SPEC-0042 (1350).
 
-- **Meridell arena** (1023 entity 66, then pack 1176). The round is chosen by flags 381 to 384. Wins set 381, 382, 383, 384 and 385 in turn; a loss sets 380. On the return to 1023 the hero's hit points are raised to 50 percent when below it. Prize ladder (SPEC-0021, Neopoints): the first win gives the Wooden Shield (106), or 300 NP if the hero holds 107; then 500, 750, 1000, 2000, and 2000 again on every later win.
-- **Altador arena** (1350 entity 24, then pack 1371 branch A). The round is chosen by flags 596 to 599. Each win gives item 147 x2 and sets the next of 596 to 600; a loss sets 595. The challenge closes once 600 is set.
+- **Meridell arena** (1023 entity 66, then pack 1176). The round is chosen by flags 381 to 384. Wins set 381, 382, 383, 384 and 385 in turn; a loss sets 380. On every return to 1023, win or lose, Tor is restored to full hit points (SPEC-0063, What ends a round). Prize ladder (SPEC-0021, Neopoints): the first win gives the Wooden Shield (106), or 300 NP when the hero already holds item 106 or item 107 (lines 62 and 63); then 500, 750, 1000, 2000, and 2000 again on every later win.
+- **Altador arena** (1350 entity 24, then pack 1371 branch A). The round is chosen by flags 596 to 599. Each win gives item 147 x2 and sets the next of 596 to 600; a loss sets 595. The challenge closes once 600 is set. On every return to pack 1350, win or lose, both heroes are restored to full hit points (SPEC-0042, pack 1350 return).
 - **1371 wave trial** (branch B, flag 100 clear). Three gates open the waves in a fixed order, each only while the objects named are not animating:
   - trigger 2, with flags 342, 343 and 344 clear and object 1 not animating: hero to locator 23, object 1 plays, wave 1 (region index 6); clearing it sets flag 342;
   - trigger 4, with 342 set, 343 and 344 clear and object 1 not animating: locator 25, object 3, wave 2 (index 7); sets 343;
@@ -220,7 +240,7 @@ Confidence: High. The full scripts are in SPEC-0041 (1176, 1371) and SPEC-0042 (
 | Time trial | 758 keeper (entities 26, 28) | 0 | none | 431, 433, 435 | course per run |
 | Find game | 934 entity 9 or 42 | 0 | none | 470 to 477 | game flag per game; result flags permanent |
 | Delivery tasks | 1358 entity 20 | 0 | none (item 33 is given on accept and taken back on completion) | 604 to 612, 679 to 686 | permanent |
-| Meridell arena | 1023 entity 66 | 0 | prize ladder (section 8; SPEC-0021, Neopoints), and hit points to 50 percent | 380 to 385 | permanent |
+| Meridell arena | 1023 entity 66 | 0 | prize ladder (section 8; SPEC-0021, Neopoints), and a full heal on each return | 380 to 385 | permanent |
 | Altador arena | 1350 entity 24 | 0 | item 147 x2 per win | 595 to 600 | permanent |
 | Wave trial | 1371 triggers 1 to 4 | 0 | movie 61 | 342 to 345, 100 | permanent |
 
@@ -244,8 +264,8 @@ Confidence: High. The full scripts are in SPEC-0041 (1176, 1371) and SPEC-0042 (
 - Race, pick left from an earlier race: the race starts only through a bet, which sets the pick first, so a stale pick never pays.
 - Time trial, trigger 15 with armed 0 or finished 1: only the gate animation plays.
 - Time trial, no finish: the clock counts up to 600 and stays there; the judge does nothing until the finish gate is passed.
-- Time trial, 758 reloaded during a run (a hero death self-reload, a save load or a later driver load of the exterior): armed and finished return to their file values of 0, but the clock is untouched. It keeps counting up to 600 s and stays shown; the finish gate and the judge do nothing. The next start at the keeper restarts it from 0; unloading pack 934 also hides it (section 6, Exit).
-- Find game, game flag still set at load: this happens in normal play. Pack 934 has a save point, the search leaves the hero free and not busy, and the progress flags (470 and 474 among them) are saved and loaded with the slot. So a save made during a run, then loaded, starts in 934 with flag 470 or 474 set. The timer value is then 0 (the clock starts at 0 and every module exit sets it to 0), so the first tick of the clock watch runs the time-out sequence: line 60 or 56, the target or targets placed back, the hero to locator 14, then the replay prompt. In the three-target case no target is marked caught after a load, so none is placed at locator 11 (Medium-High).
+- Time trial, 758 reloaded during a run (a hero death self-reload, a save load or a later driver load of the exterior): armed and finished return to their file values of 0. After a death self-reload or another driver load the clock is untouched: it keeps counting up to 600 s and stays shown; after a save load from the load screen it is hidden (section 5), so it neither shows nor counts. Either way the finish gate and the judge do nothing. The next start at the keeper restarts it from 0; unloading pack 934 also stops, zeroes and hides it (section 6, Exit).
+- Find game, game flag still set at load: this happens in normal play. Pack 934 has a save point, the search leaves the hero free and not busy, and the progress flags (470 and 474 among them) are saved and loaded with the slot. So a save made during a run, then loaded, starts in 934 with flag 470 or 474 set. The timer value is then normally 0 (it is 0 at boot and the exit of pack 934 sets it to 0; only a timer that another script started afterwards in the same session leaves a different value, because starting play only hides the timer), so the first tick of the clock watch runs the time-out sequence: line 60 or 56, the target or targets placed back, the hero to locator 14, then the replay prompt. In the three-target case no target is marked caught after a load, so none is placed at locator 11 (Medium-High).
 - Delivery tasks, a list entry read past the list (section 7): no offer.
 - Delivery tasks, item 33: each completion removes all of it, whether or not the hero holds any.
 
@@ -255,9 +275,9 @@ All draws are synthetic.
 
 Prize wheel:
 
-- Spin from A = 0, press seen on tick 92 (the first tick it can be): after that tick A = 67.6998; cell 7 - floor(67.6998 / 45) = 6.
+- Spin from A = 0, press seen on tick 92 (the first tick it can be): after that tick A = 67.69912; cell 7 - floor(67.69912 / 45) = 6.
 - A = 10: cell 7. A = 300: cell 1. A = 359.9: cell 0. A = 45.0: cell 6.
-- Rate: after 90 additions 8.9999 (below 9.0); after 91 additions 9.0999985; no further additions.
+- Rate: after 90 additions 8.999988 (below 9.0); after 91 additions 9.099987; no further additions.
 - New pattern, draws 3, 3, 6, 0: cells 3, 6 and 0 dark; lit cells 1, 2, 4, 5 and 7. Mask in 758: bits 0, 3 and 6 set (M = 73). Mask in 1023: bits 2, 5 and 8 set (M = 292).
 - 1023, NP 100: fee 15 (85). Win spin 1, cash out (r = 0): line 1033, 20 NP as two items 137 (105), flag 479.
 - 1023, five wins in a row: line 1031, 160 NP as one item 139, two items 138 and one item 137; flag 480.
@@ -268,11 +288,45 @@ Prize wheel:
 - 1358, NP 99: line 109, nothing else.
 - 1358, cash out after two wins (r = 1): line 101, 180 NP as one item 139, three items 138 and one item 136.
 
+Spin angles (computed from the code, not recorded from the running original; High). Rate and A are single precision with the truncating add of SPEC-0008. Spin 1 starts at A = 0; "press" is the tick on which the new Square press is seen, which is also the last tick that advances A.
+
+| Start A | Press tick | End A | Cell |
+| --- | --- | --- | --- |
+| 0 | 92 | 67.699120 | 6 |
+| 0 | 93 | 76.799103 | 6 |
+| 0 | 94 | 85.899086 | 6 |
+| 0 | 95 | 94.999069 | 5 |
+| 0 | 100 | 140.49898 | 4 |
+| 0 | 105 | 185.99886 | 3 |
+| 0 | 110 | 231.49873 | 2 |
+| 0 | 115 | 276.99860 | 1 |
+| 0 | 120 | 322.49847 | 0 |
+| 0 | 125 | 7.9983521 | 7 |
+| 0 | 200 | 330.49677 | 0 |
+| 0 | 300 | 160.49469 | 4 |
+| 67.699120 (after press 92) | 92 | 135.39815 | 4 |
+| 135.39815 (after that) | 100 | 275.89679 | 1 |
+| 275.89679 (after that) | 120 | 238.39481 | 2 |
+
+Ticks within the first spin from A = 0 (same source):
+
+| Tick | Rate | A after the tick |
+| --- | --- | --- |
+| 1 | 0.10000000 | 0.10000000 |
+| 2 | 0.20000000 | 0.29999998 |
+| 10 | 0.99999982 | 5.4999986 |
+| 50 | 4.9999957 | 127.49983 |
+| 85 (first wrap) | 8.4999905 | 5.4992065 |
+| 90 | 8.9999876 | 49.499146 |
+| 91 | 9.0999870 | 58.599133 |
+
+Pattern draws with the generator of SPEC-0008, fresh stream, Random(0, 7) until three different cells (High): seed 1 draws 6, 2, 7 (cells 6, 2 and 7 dark; M = 196 in 758 and 784 in 1023); seed 4357 draws 5, 2, 3 (M = 44 and 176); seed 860282 draws 0, 0, 2, 5, where the second 0 is redrawn (M = 37 and 148).
+
 Greetings and fame lines (1023):
 
 - Flags 381, 382 and 383 set, 480 clear; draw d = 2: A = 3, 2 < 3: arena-fame line for rank 383. Draw d = 3: normal chain.
 - Flags 381 to 385 set and 480 set; draws d = 6, e = 1: A = 5, 6 is not below 5, e = 1: a wheel-fame line.
-- Flag 480 set, no arena flags; draws d = 1, e = 2: normal chain (both draws are made).
+- Flag 480 set, no arena flags; draws d = 1, e = 2: normal chain. Both draws are made, except in the ten routines of section 3 that skip d when A = 0: there only e is drawn.
 - Wheel host, flags 384 and 479 set, first greeting: line 1017. Second: line 1021. Third: nothing.
 
 Fame lines (1150):
@@ -293,13 +347,13 @@ Betting race (odds draw then passes):
 
 Time trial (758):
 
-- Count-up from 0: the whole-second value first reaches 46 on timer update 2761, 91 on update 5460 and 181 on update 10861.
+- Count-up from 0 (single-precision adds with the truncation and alignment rules of SPEC-0008): the whole-second value first reaches 46 on timer update 2761, 91 on update 5461 and 181 on update 10862 (values 46.016, 91.009 and 181.004).
 - No flags, T = 150.4: t = 150, qualifies (<= 180): flag 431, line 153.
 - Flag 431 set, T = 60.0: qualifies (<= 90 with 433 clear): flag 433, line 152.
 - Flag 433 set, T = 46.0: t = 46, fails: line 154.
 - No flags, T = 30.0: flag 431 only, line 153.
 - Flag 431 set, T = 120.0: fails: line 155.
-- Run started; after 1,200 in-play ticks (clock 20.0 s) the hero enters an interior, spends 1,800 in-play ticks there (no dialogue box, no pause) and returns: the clock reads about 50.0 s and the run is still armed. Passing the finish gate after another 600 ticks gives T of about 60.0, t = 60.
+- Run started; after 1,200 in-play ticks (clock 20.0 s) the hero enters an interior, spends 1,800 in-play ticks there (no dialogue box, no pause) and returns: the clock reads about 50.0 s and the run is still armed. Entering the finish gate after another 600 ticks gives T of about 60.0 plus the length of the gate's forward animation.
 - Run started, the hero dies on deadly ground and 758 reloads itself: armed = 0, finished = 0, the clock goes on counting and pins at 600.0; trigger 15 plays only the gate animation; trigger 14 does nothing.
 
 Find game (934):
@@ -329,7 +383,7 @@ Wave trial (1371, branch B):
 ## Open questions
 
 1. Resolved: 1358, the word read past the task list when n is below 8, has no fixed value: it is whatever the last script thread left at that depth of the shared script stack, so it depends on what ran before in the session and may by chance name a task 1 to 8 (section 7, Draw defect). The clean behaviour of section 7 treats it as no offer. (Medium)
-2. Resolved: the clock is engine-wide and only script timer calls change it, so it keeps counting through an interior visit or any area change, and no area load resets it; an interior trip keeps the run armed, and a driver reload of 758 drops the run but leaves the clock counting (section 5 and Edge cases; High).
+2. Resolved: the clock is engine-wide and only script timer calls change its value (the game itself only hides it when play starts from the load screen or play is left), so it keeps counting through an interior visit or any area change, and no area load resets it; an interior trip keeps the run armed, and a driver reload of 758 drops the run but leaves the clock counting (section 5 and Edge cases; High).
 3. Resolved (proactive open close-out): object-0 wedge masks in packs 758 and 1358 map script cells 0 through 7 in mask order (display mask is twice the script cell bit), confirming those copies use the same mask-to-sector crosswalk. Pack 758 also has a separate downward-pointing needle model at the wheel’s top rim; its static direction falls on a sector boundary, so at A = 0 the needle stands on the edge between two sectors, which matches the scoring rule (cell 7 for A from 0 up to 45, falling by one cell for each further 45 degrees as the wheel turns): the script's rule is the authority and the needle needs no further phase. For any A that is not a multiple of 45 the cell the player sees under the needle is the cell scored (Medium; the model-frame direction of the needle in packs 1358 and 1023 is not recorded in the data and is not needed for the rules). The on-screen alignment at the exact edges (A a multiple of 45) needs a runtime check (class C); default if unresolved (rewrite choice): score by the floor rule above.
 4. Resolved: both ids of each pair are registered in every load, and flag 248 picks the loaded set: entity 9 with 248 clear, entities 42 to 44 with 248 set (section 6, Entity pairs; Medium-High). Flag 470 or 474 survives to a reload in normal play, by saving at the 934 save point during a run and loading that slot; the first tick then runs the time-out (Edge cases; Medium-High).
 5. Resolved: pack 1150 is a reachable interior; its four routines (entities 0 to 3) use the standard draw order, and their lines and cycles are given in section 3 (High).

@@ -1,9 +1,89 @@
 # SPEC-0065: Common enemy build guides, part 2
 
-- Answers: R-0278 (grab gate is the touched flag, not a stun test); proactive (open question sweep, round 5); R-0158; R-0184; proactive (weapon box); proactive (common enemy AI); R-0124; proactive (enemy claim check pass 3); proactive (Crokabek freeze); proactive (timing pass); proactive (enemy reach pass); proactive (reach pass 2); proactive (movement pass); proactive (enemy sweep); proactive (enemy sweep); R-0150 (Giant Slorg against the first sword); R-0149 (player's answer per ranged kind); proactive (open close-out); R-0199 (the Crokabek lunge on a hero standing still); R-0200 (when the Park Shrine Harris load); R-0223 (how a Shrine Harris reaches the stage-4 column); proactive (open question sweep, round 6); proactive (timeline and reward check); proactive (open question sweep, round 10); proactive (open question sweep, round 12)
+- Answers: R-0278 (grab gate is the touched flag, not a stun test); proactive (open question sweep, round 5); R-0158; R-0184; proactive (weapon box); proactive (common enemy AI); R-0124; proactive (enemy claim check pass 3); proactive (Crokabek freeze); proactive (timing pass); proactive (enemy reach pass); proactive (reach pass 2); proactive (movement pass); proactive (enemy sweep); proactive (enemy sweep); R-0150 (Giant Slorg against the first sword); R-0149 (player's answer per ranged kind); proactive (open close-out); R-0199 (the Crokabek lunge on a hero standing still); R-0200 (when the Park Shrine Harris load); R-0223 (how a Shrine Harris reaches the stage-4 column); proactive (open question sweep, round 6); proactive (timeline and reward check); proactive (open question sweep, round 10); proactive (open question sweep, round 12); R-0285; R-0292 (lost-sight search point and counter; flyers and walls); G-024; test-vector pass 2026-11-28 (knock-down timing); correction pass 2026-11-28 (correction pass: lost-sight search point); whole-area pass 2026-11-28 (mirrored Crokabek sidestep entries); proactive (clip root travel recheck, 2026-11-29); correction pass 2026-11-29 (chest summon); proactive (Werelupe pit pad shape, 2026-11-29); proactive (table and state-rule recheck, 2026-11-29); proactive (sequencer and state-handler recheck, 2026-11-29); proactive (alarm timing wording 2026-11-29); proactive (crypt, Ixi and Werelupe recheck, 2026-11-29); D165
 - Status: Draft
 - Disc build: SCUS-97367 v1.00 (same fingerprint as SPEC-0001)
 - Confidence: High for the row values, animation tables, clip gate ticks, attack arithmetic and the notice, wake, hidden and alarm rules. Medium-High for the idle states (wander, patrol, sentry), the tick offsets of the sequencer and the grab machine. Medium for weapon contact geometry, hurt-shape geometry and the places a section marks Medium. Each kind states its own confidence.
+
+## Revision, 2026-11-28
+
+Changed since the copy in the clean side's specs folder:
+
+- (guesses) Tentacle retreat: while the hero is on its navmesh the hidden Tentacle travels toward him and rises within 5.0; it goes home only when he is off the mesh (follows SPEC-0038 Behavior 38).
+- (correction pass) Lost-sight search goes to the search point.
+- (correction pass) Swamp Tentacle grab: the hold rumble starts once and does not repeat; a failed seize then plays clip 0 (the missing recovery id replaces the strike clip) and the swing ends at s + 65, not s + 34; a set touched flag or blocked path also puts the hero in state 1 with velocity cleared.
+- (correction pass) Wait in line: only the first stand-off point uses the row radius; after each arrival the 600 to 800 tick pause starts and the next point is drawn in a 50 x 50 square for every kind (shared rule, Slorg, flyers, Ixi, Basher, Harris).
+- (correction pass) Group alarm cue: sound only (the shared stinger, no camera), and it plays only while the music stream is playing and no other stinger is.
+- (correction pass) Group alarm delay: a member reacts at its next alarm check, so 0 to 45 ticks after the first member enters agro (the 15 to 45 is the interval between checks, plus one tick), in every kind's text.
+- (correction pass) Swamp Tentacle: the retreat walk sees the idle pick on the same tick it reaches its target (open question 3 said the next tick); a waiting Tentacle turns toward its stand-off point until it arrives; a missing follow-through is not skipped, the strike clip runs on.
+- (correction pass) Tentacle open question 4: phase 1 of the retreat ends on its first tick when the Tentacle is already at its walk target (it said the next tick).
+- (correction pass) Giant Slorg charge: the speed word 1.3 applies only in sequencer states 6 and 7; after a hit (state 8) it runs at rate 1.0 and the recovery clip takes 96 ticks, not 74 (a missed charge takes 149 to 170 ticks, not 127 to 148).
+- (correction pass) Slorg movement table: the charge wind-up clip carries 0.30 units of net root travel (0.249 belongs to the spit clip).
+- (correction pass) Slorg and Giant Slorg: the bite counter also needs the hero inside the bite's 22.5 degree arc; the Giant's bolt flies at 1.2 per tick; missing follow-through clips are not skipped.
+- (correction pass) Victory pose: only a weapon swing or charge-run strike that leaves the hero dead asks for it; a kill by a bolt or other shot does not (Slorg edge cases).
+- (correction pass) Swamp Tentacle hero actions: a stunned hero stays attackable, so the enemy keeps choosing attacks (it said no new choice).
+- (correction pass) Flyer corpses never sink: the countdown (1 or 10) is released below 0 long before the sink threshold of timer minus 30.
+- (correction pass) Follow state flyers: the notice test is called every tick but passes only on the awareness-cycle tick.
+- (correction pass) Crokabek re-launch: the state 22 handler runs on the same tick the state is written (R + c + 1), so the later ticks of the worked example are one to two earlier.
+- (correction pass) Swamp Crokabek dud: the end path runs on c + 2 (state 5), not c + 3.
+- (correction pass) Crokabek waits: the grounded peck's approach state is also unbounded (it said no other state waited without a bound).
+- (correction pass) Strafe: a blocked flag also ends the back-off and sets the strafe lock to 120.
+- (correction pass) Swoop state 8 also ends on the blocked flag.
+- (correction pass) Flyers hero actions: a guard does block enemy shots (a quarter damage, or a reflection with a matching Mote); it said nothing blocks a missile.
+- (correction pass) Crokabek lunge: the wind-up aim follows a sidestep, so only sideways movement at the end of the wind-up or in the run makes it miss (it said any sidestep during the wind-up); the back-off also ends on the blocked flag; the peck hits at key 5.
+- (correction pass) Crypt ghosts: a Restless Spirit or Death Knight waking from the hidden state 8 comes out in the ghost phase (transparent, hits absorbed) until its first attack, a reveal or the countdown ends; the cycle text started every spirit solid.
+- (correction pass) Restless Spirit drain: the approach state runs on the choice tick, so with the hero in range the first drain is on c + 61, not c + 62.
+- (correction pass) Crypt wait-in-line rows: the row radius is the side of the square for the first point only; later points use 50.
+- (correction pass) Alarm wake delay wording: 0 to 46 ticks (checks every 16 to 46 ticks) wherever 15 to 45 or 0 to 45 was said.
+- (correction pass) A hit on a ghost in its ghost phase does more than reveal it: the struck enemy still becomes the one shown on the health panel (no damage, no reaction).
+- (correction pass) Same ghost-phase wording in the sentry rule.
+- (correction pass) Death Knight charge: the 100-tick limit is not a time after stopping; in the run state any tick after the 100th run tick without movement ends the run, and after a hit the blocked flag also ends it; a knight starting 12 away finishes 18 to 38 beyond a still hero (it said 20 to 40).
+- (correction pass) Death Knight quick cut: weapon live s + 14 to s + 20 (it said to s + 19); the fourth charge window runs to s + 102; kind-6 knockback is about 12.6 units by the gate (13.24 is the whole clip), also on the Restless Spirit.
+- (correction pass) Skull Spirit hit reaction pushes it about 17 units (it said about 16).
+- (correction pass) Missile dodge and block rolls of every kind are made again on every tick a shot is on course while the hold is below 1 (as SPEC-0038 says); hero-action rows that gave one chance per shot now say so.
+- (correction pass) Restless Spirit drain: no distance test precedes the damage tick; the swipe clip travels about 4.9 units in all; walking-hero notice chance is about 0.69 down to 0.33 (it said 0.34 to 0.65).
+- (correction pass) The row 239 Tentacle has its own hurt shapes (eight capsules on bones 0 to 7), not those of row 237.
+- (correction pass) Spirit Sword: the strike is stopped by the chase stop, only the slot-2 recovery clip can carry it onto the hero; the back-off also ends on a wall block.
+- (correction pass) Evil Harris: the next slot can be chosen on the second tick after the end path (a set-up tick comes between).
+- (correction pass) Ixi Spearman lunge against a wall: no blocked-flag exit; it stalls until the run counter passes 100 ticks without movement, or slides on.
+- (correction pass) Spirit Sword and Death Knight common port mistakes reworded (no state 21; quick and normal swing defence rates).
+- (correction pass) Basher and Ixi Spearman: during an attack a swing is defended only in sequencer states 0, 1 and 5 (the charge recovery 12 is not defended).
+- (correction pass) Archer: a swipe chosen above 10.0 walks in; only shots and lobs keep it still.
+- (correction pass) Bone Thrower throws about every 126 to 306 ticks; the Basher charge run lasts about 21 to 107 ticks; the counter lob of the Dark Ixi Archer leaves about 90 ticks after the hit; the Coliseum round 2 lunge hit tick is the no-push reference.
+- (correction pass) Bog creatures: the Bogshot Swamp placement records belong to four alternative character sets, so 10 Swamp Tentacles are present at a time (not 40) and each alarm group holds two (it had said groups of 4, 8 and 4, and a group of eight waking together); 4 of the 6 Village records are in a loaded set.
+- (correction pass) Flyer and Ixi placement tables now say their totals add up records of every character set and are not numbers of enemies present together.
+- (correction pass) Restless Spirit: the second reserved record of Crypt of the Sentries is released by the lock chest there, not left unbound.
+- (correction pass) Weapon reach: ranges that had covered only part of a long window were recomputed on every window tick: the Skull Spirit bite now reaches from 12.3 behind to 13.7 ahead (feet 5 below to 7 above), the Ixi lunge 2.5 behind to 6.7 ahead (1.9 behind to 7.3 ahead from its start), and the Mountain Crokabek lunge row reads -5.9 to 6.1 and 5.3 to 18.5.
+- (correction pass) Bog creatures, spawn record table: the patrol path index at +0xB8 is a 32-bit integer indexing the area's path list (it said a 16-bit path group).
+- (correction pass) Melee defence gates in the Tentacle, Slorg, flyer, Spirit, Skull, Sword and Knight sections: the 60-degree test is the hero facing the enemy (hero within 8.0), not the enemy facing the hero.
+- (correction pass) Tentacle counters: row 239's slam counter has a cooldown of int[0, 45] ticks (it said no cooldown).
+- (correction pass) Tentacle clip tables: the rush gait set asks for id 21 for both gait 0 and gait 2; id 24 (and 27) are not used by these rush rows.
+- (correction pass) Flyers: the melee block roll passes at or below its value (the note said strictly below); the unloaded Library block holds a fifth grouped Spellbook (group 0); Mountain Crokabek patrol paths 39 and 41 were missing from the list.
+- (correction pass) Slorg: chooser table row is now 6 < d <= 7 (at exactly 6 the Slorg's slot 2 is not eligible); the Giant's slot 2 counter band starts at 5, not 6, and the counter is practically (not strictly) unable to fire.
+- (correction pass) Notice and wake distance factor by hero action state: completed the list (0.5 in action states 21, 22 and 41, 0.3 in state 23; it had said 1.0 for every state not named).
+- (correction pass) Crokabek agro idle pick: the tables do hold id 141 (clip 23, the strafe-hold loop); it said the entry was missing and clip 0 played.
+- (correction pass) Mountain Crokabek table differences: id 46 (the unused slot 2) is also missing.
+- (correction pass) Biting Spellbook movement table: hide id 9 is a two-key loop (it was called a one-key pose).
+- (correction pass) Crypt kinds shared rules: the Death Knight does play a victory pose (id 163, 40 keys, gate 156), as its own section says; the shared rule said only the Spirit Sword does.
+- (correction pass) Waiting in state 8 (crypt kinds): completed the hero-state wake factor list.
+- (correction pass) Spirit Sword and Evil Harris state tables: the strafe roll 2 (inner 8, id 30) circles to the enemy's right and 3 (inner 9, id 29) to its left; the words were swapped against the shared strafe rules.
+- (correction pass) Ixi Spearman strafe: id 30 / roll 2 sidesteps to the right and id 29 / roll 3 to the left (swapped before); the patrol path word is a 32-bit index.
+- (correction pass) Werelupes and Evil Harris: the agro set-up plays idle id 1, not id 0; the Basher and Bone Thrower tables have no id 11; the Bone Thrower table does map the charge ids 38 to 41 (never requested) and differs in id 49; Harris's alert clip is 33 and his give-up window is 146 to 175 ticks; strafe id 30 circles right and 29 left.
+- (correction pass) Bone Thrower: the club rate is 84 % only below 10 units; from 10 to 12 the throw is tested first and the club follows on 43 % of ticks.
+- (correction pass) Werelupe Elite movement: the Burrows Basher walk meshes are rectangles (a second mention still said square).
+- (correction pass) Werelupe Elite drops: the Burrows ordinals are 21 to 24, 27 to 32 and 37 (it said 21 to 32 and 37).
+- (correction pass) Bog creatures shared row words: the two Tentacle rows store a blocking angle of 0.92388 (it said blocking angle 0 for all four); their block chances are 0 so nothing blocks. Giant Slorg clip table: ids 60 and 61 exist only on the Giant and are now listed.
+- (correction pass) The Swamp Tentacle's animation id 1 was listed as an unused hold; it is the agro idle pick. The Crokabek recovery clip's root speed now says it is the rate 1 value and gives the value at its play rate 0.7.
+- (whole-area pass) Grounded Crokabeks: ids 29, 30, 53 and 54 share one clip; the entries of 29 and 53 are mirrored, which gives the two directions.
+- (whole-area pass) Tentacle, Swamp Tentacle, Slorg, Crokabek peck, Restless Spirit, Spirit Sword, Death Knight, Ixi, Werelupe and Evil Harris reach rows and first-touch ticks recomputed with the current-key root step.
+- (whole-area pass) Ranged reach: Skull Spirit single shot (farthest hit 26.75, not 28.75), volley emit points, Slorg and Bone Thrower emit points recomputed with the current-key root step.
+- (whole-area pass) Crokabek family: wind-up root travel is about 0.4 units (not 0.7); plain Crokabek lunge limit about 16.8 (not 17.0), hit ticks and carry distances; swoop worked example (strike distances, travelled distance 1.64 on the strike tick, state 12 at c + 82, blocked case about c + 116) and connection odds; Mountain lunge band about 7.1 to 16.8; Swamp test vector now reaches the 10.0 test about 7 ticks into the run, not 2.
+- (whole-area pass) Werelupe pit pads are rectangles, not squares.
+- (whole-area pass) Death Knight and Restless Spirit are passable outside attacks; both ask for id 22 in the rush hold (Death Knight shows clip 1, not clip 0); Death Knight idle fidgets are ids 115 and 116; state-1 gait wording.
+- (whole-area pass) Dark Ixi Spearman slot 1 carries charge kind 0 with distance 0 to 0 (never runs), not "none"; Werelupe Basher counter wording corrected (it can missile dodge).
+- (test vectors) Corrected the Tentacle knock-down timing (get-up requested on tick 7, state 1 on tick 88).
+- (R-0285) Swamp Tentacle: added the target point (bone 5, offset 0.488), its movement during clips, which lock tests use it and which use the base position, the cone waiver after a melee hit, the knock-down rule per attack (lash only), and test vectors.
+- (R-0292) Meaning of "last seen + x" corrected; flyer search and counter wording corrected; note that flyers can cross walls that block their sight.
 
 ## Summary
 
@@ -18,8 +98,8 @@ Four kinds of water-bound creature fill the swamps, sewers, dungeons and vaults:
 #### What they have in common
 
 - **Visible kinds.** Every row has Display in default 1. The setter's default case therefore gives state 0 (not 23), the notice pass goes to the normal alerted search (state 2, never 21), and nothing is invisible by the Display rule. The only hiding is the ambush rule of state 8 and of the retreat state 14, below.
-- **Row words common to all four.** Class 17, hostile, approach routine 1 (rush), can fly 0 (never airborne), blocking angle and block chances 0 (no block, so nothing here ever plays a block clip), no steal, no socialize flag, no map search, no anger, no ghost, no reanimation, flying hit 0. Carried Neopoints are always 0. Target type T: Tentacle 2 (nature), Swamp Tentacle, Slorg and Giant Slorg 4 (water). An enemy ignores the status of its own element (SPEC-0036), so the Tentacle ignores poison and the three water kinds ignore stun; a Mote whose kind matches T (1 with 4, 5 with 2, and kind 7 with everything) adds the Mote bonus of SPEC-0036.
-- **Weights in the attack manager** (SPEC-0038 Behavior 45): Tentacle and Swamp Tentacle 8, Slorg and Giant Slorg 2. With the starting gear (capacity 0) only the first listed attacker may start an attack; every other enemy that would start one waits in line (outer sub-state 12). A waiting enemy walks with id 2 (the walk gait of gait set 2, not the rush id: Tentacle 7.15 u/s, Slorgs 2.90 u/s; the Swamp Tentacle has no id 2, so clip 0 plays, a one-shot with no root travel, and a waiting Swamp Tentacle stands where it is) to a stand-off point around the hero drawn in a square of side R = row +0xB0: 50 for both Tentacles (so a waiting Tentacle may wander up to 25 units from the hero), 10 for both Slorgs; it faces the hero, redraws its point every int[600, 800] ticks, and is released the tick the manager stops holding it.
+- **Row words common to all four.** Class 17, hostile, approach routine 1 (rush), can fly 0 (never airborne), block chances 0 (no block, so nothing here ever plays a block clip; the two Tentacle rows also store a blocking angle of 0.92388, the other rows 0), no steal, no socialize flag, no map search, no anger, no ghost, no reanimation, flying hit 0. Carried Neopoints are always 0. Target type T: Tentacle 2 (nature), Swamp Tentacle, Slorg and Giant Slorg 4 (water). An enemy ignores the status of its own element (SPEC-0036), so the Tentacle ignores poison and the three water kinds ignore stun; a Mote whose kind matches T (1 with 4, 5 with 2, and kind 7 with everything) adds the Mote bonus of SPEC-0036.
+- **Weights in the attack manager** (SPEC-0038 Behavior 45): Tentacle and Swamp Tentacle 8, Slorg and Giant Slorg 2. With the starting gear (capacity 0) only the first listed attacker may start an attack; every other enemy that would start one waits in line (outer sub-state 12). A waiting enemy walks with id 2 (the walk gait of gait set 2, not the rush id: Tentacle 7.15 u/s, Slorgs 2.90 u/s; the Swamp Tentacle has no id 2, so clip 0 plays, a one-shot with no root travel, and a waiting Swamp Tentacle stands where it is) to a stand-off point around the hero. The first point is drawn in a square of side R = row +0xB0 centred on the hero: 50 for both Tentacles (up to 25 units from him on each axis), 10 for both Slorgs. On arrival it plays id 73 once when its table has it, then draws int[600, 800] ticks and a new point in a square of side 50 (a fixed value for every kind, so a waiting Slorg may then go up to 25 units from the hero on each axis), stands facing the hero for those ticks and only then walks to the new point. It is released the tick the manager stops holding it.
 - **Death.** Death hook, then base state 16 and the death clip once (id 58); the disappear countdown starts when the clip reaches progress 0.95 and the corpse is released when it passes below 0: Swamp Tentacle 180, Tentacle 200, Slorg and Giant Slorg 300. The corpse sinks 1 unit in 180 ticks once the countdown is 30 ticks below its start. The killed enemy never returns (SPEC-0038 Behavior 47). Death clip lengths are in each kind's table.
 - **Drops.** The death hook pays the placement's drop ordinal (record offset 0xB0; -1 means none) by SPEC-0038 Behavior 34: -1 on 2 of 51 Swamp Tentacle, 4 of 25 Tentacle, 3 of 26 Slorg and 6 of 14 Giant Slorg placements in play.
 - **Hit reactions.** On a non-flyer the take-hit hook starts hit-reaction kind 0 (id 57; kind 5, id 127, exists in no table here). A hit while the enemy is not in agro is doubled and puts it in agro at once (SPEC-0038 Behavior 37). A blocked charge (Slorgs) is kind 3 (ids 62 then 64).
@@ -36,16 +116,18 @@ Counts are the placements the player can meet (confirmed or plausibly loaded), w
 | Slorg (229) | 0 | 9 | 7 | 2 | 8 | Meridell Sewers 8, Ancient Sewers 6, Black Keep Dungeon 5, Meridell Treasure Vault 4, Rathbone Family Crypts 3 |
 | Giant Slorg (230) | 0 | 6 | 6 | 2 | 0 | Secret Sewers 6, Meridell Treasure Vault 3, Black Keep Dungeon 2, Ancient Sewers 1, Bogshot Sinkholes 1, Werelupe Sinkholes 1 |
 
+The table counts placement records, not enemies present together. Regions 736 to 739 are the four character sets (0 to 3) of Bogshot Swamp (pack 735); each holds 10 Swamp Tentacles at the same or nearly the same spots, and the level script loads exactly one, chosen by flags (SPEC-0044, module 735), so the swamp has 10 at a time, not 40 (High). The 6 Bogshot Village records are in two character sets of pack 722: 4 in region 730 (set 7, loaded while flag 76 is clear) and 2 in region 731, for which no load is known (SPEC-0044, module 722; these are the 2 plausible ones, Medium). A port must not spawn all sets of a pack at once.
+
 The Giant Slorg of the Missing Kid errand (module 742, region 744; SPEC-0041) sits in an unreached pack and does not appear. Of the Tentacle 239 placements, the five in Shadowglen Woods are plausible rather than confirmed (their region is listed by a reached module but no load of it was found); they are described under the Tentacle.
 
-Alarm group byte (record offset 0xB7, 255 = none): Swamp Tentacle 35 of 51 have none; Bogshot Swamp group 1 holds 4 (emerge 3 or 4), group 2 holds 8 (emerge 5, 10 or 20) and group 5 holds 4 (emerge 12). Tentacle 237: Meridell Sewers group 2 holds 2 (emerge 1 and 40), group 3 holds 1 (emerge 5); Ancient Sewers group 3 holds 3 (emerge 1, 1, 5). Slorg: the two Treasure Vault state-8 Slorgs share group 1 (emerge 1). Giant Slorg: one Secret Sewers patrol Giant is in group 10. A group number only means something inside its area.
+Alarm group byte (record offset 0xB7, 255 = none): Swamp Tentacle 35 of 51 have none; the grouped Bogshot Swamp ones are pairs, because only one of the swamp's four character sets is loaded at a time (below): sets 0 and 1 (regions 736 and 737) each hold group 1, two Tentacles (emerge 3 and 4), and group 2, two (emerge 5 and 5); sets 2 and 3 (regions 738 and 739) each hold group 5, two (emerge 12 and 12), and group 2, two (emerge 10 and 20). Tentacle 237: Meridell Sewers group 2 holds 2 (emerge 1 and 40), group 3 holds 1 (emerge 5); Ancient Sewers group 3 holds 3 (emerge 1, 1, 5). Slorg: the two Treasure Vault state-8 Slorgs share group 1 (emerge 1). Giant Slorg: one Secret Sewers patrol Giant is in group 10. A group number only means something inside its area.
 
 #### Spawn record values that drive the field states
 
 | State | Record values | Meaning |
 |---|---|---|
 | 5 | float at +0xBC (R); integers at +0xC0 and +0xC4 (pause range, ticks); integer at +0xC8 (pause percent) | Wander square side R, pause chance and range |
-| 6 | s16 at +0xB8 (path group); integer at +0xBC (0 loop, nonzero ping-pong); integers +0xC4, +0xC8 (pause range at each point); +0xCC (percent), +0xD0, +0xD4 (mid-path stop range) | Patrol of a locator group |
+| 6 | 32-bit integer at +0xB8 (index into the area's path list; no route is set when it is negative or not below the path count); integer at +0xBC (0 loop, nonzero ping-pong); integers +0xC4, +0xC8 (pause range at each point); +0xCC (percent), +0xD0, +0xD4 (mid-path stop range) | Patrol of a path |
 | 7 | integer at +0xC4 (0 on every guard here) | 0: stand and fidget; nonzero: face the placed direction |
 | 8 | float at +0xC0 (emerge distance); integer +0xC4 (cue word); integer +0xC8 (emerge selector, 0 on every placement) | Wake rule of SPEC-0038 Behavior 40; the cue word 0 makes the hidden enemy untouchable (below) |
 
@@ -54,10 +136,10 @@ Values on disc. Tentacle 237 wanderers (Secret Sewers): R 20 with a pause of 60 
 #### Start of life, notice, wake and return (applies to every kind here)
 
 1. **Start.** The think loop enters hidden state 8 directly when the default word is 8, and otherwise runs the setter with 0, which for these visible kinds gives state 0; the pre-step turns state 0 into the default state on the same tick, so default 5, 6 and 7 are entered at once. Default 0 never leaves state 0 (it plays the idle pick) and wakes only by a hit or a group alarm.
-2. **Notice check** (states 5, 6, 7 and 2; SPEC-0038 Behavior 3). The awareness countdown reloads with the row's timer and runs once per tick, so the check can pass on one tick per cycle: 32 ticks for all four kinds (timer 30). On that tick roll A int[1, 100] must be at most awareness (100 for the Tentacles and the Giant, 60 for the Slorg); closer than the near edge times F1 of the hero's action state (0.7 standing, 0.75 slow walk, 1.5 walk, 1.75 run, 1.0 otherwise) is noticed with no further roll; farther than the far edge times F1 is never noticed; between them roll B int[1, 100] must be below the interpolated chance (given per kind), halved when the hero is outside the view cone and halved again under the Tattered Cloak. A blocked sight line replaces F1 by F2.
+2. **Notice check** (states 5, 6, 7 and 2; SPEC-0038 Behavior 3). The awareness countdown reloads with the row's timer and runs once per tick, so the check can pass on one tick per cycle: 32 ticks for all four kinds (timer 30). On that tick roll A int[1, 100] must be at most awareness (100 for the Tentacles and the Giant, 60 for the Slorg); closer than the near edge times F1 of the hero's action state (0.7 standing, 0.75 slow walk, 1.5 walk, 1.75 run, 0.5 in hero action states 21, 22 and 41, 0.3 in state 23, 1.0 otherwise) is noticed with no further roll; farther than the far edge times F1 is never noticed; between them roll B int[1, 100] must be below the interpolated chance (given per kind), halved when the hero is outside the view cone and halved again under the Tattered Cloak. A blocked sight line replaces F1 by F2.
 3. **Wake from 5, 6 or 7.** A pass moves the enemy to state 2: it stops, turns to the last-seen point (turn weight = the row's ground turn value, 1.0 here, so it faces the point at once) and plays id 16 (look) when the table has it, otherwise the idle pick. The notice check runs again in the same tick and then once per cycle. A pass while id 18 (alert) is not playing requests id 18 and the enemy enters agro when that clip reaches its gate; the alert then runs to its end even if later checks fail. With no pass, the search countdown (int of float[row +0x60, row +0x5C)) runs down, only while id 18 is not playing; at zero the enemy requests id 17 and, when it finishes, runs the setter with 0 (default state); a kind whose table has no id 17 runs that setter at once (a missing id 16 plays the idle pick, and a missing id 18 would send a notice pass straight to agro; all four tables here have id 18). So noticing is two stages: the first pass puts the enemy in search, a second pass within the search window starts the alert. The second stage has the same probability as the first, and it can try again on every later cycle tick while the search lasts (search countdown plus the id-17 clip). Numbers per kind below.
 4. **A hit at any time** (SPEC-0038 Behavior 37): damage doubled once when the state was not agro, state 19, hit reaction kind 0, the attacker is faced. This works from states 0, 2, 5, 6, 7, 8, 14 and 17, but not from a hidden state-8 enemy (below: it cannot be hit).
-5. **Group alarm.** When any member of an alarm group enters agro (every time it enters agro), every other member runs its alarm check at its next check tick (every int[15, 45] ticks): members in states 0, 3, 5, 6, 7 and 14 go to state 2 and request id 18 at once, then enter agro when it ends (no second pass needed); members in state 8 play their emerge clip (id 10) and enter agro whatever the hero's distance; members in any other state do nothing. When the cue word is 0 the emerging member also starts the ambush camera and sound cue (Medium).
+5. **Group alarm.** When any member of an alarm group enters agro (every time it enters agro), every other member runs its alarm check at its next check tick (checks come every 16 to 46 ticks, a countdown of int[15, 45] plus one, so 0 to 46 ticks after the entry): members in states 0, 3, 5, 6, 7 and 14 go to state 2 and request id 18 at once, then enter agro when it ends (no second pass needed); members in state 8 play their emerge clip (id 10) and enter agro whatever the hero's distance; members in any other state do nothing. When the cue word is 0 the emerging member also starts the shared alarm stinger (sound only, no camera; Swamp Tentacle open question 5).
 6. **Hidden state 8** (SPEC-0038 Behavior 40). Sub-state 0: if the row's distance-hide flag is nonzero (both Tentacles) the enemy stands where it is and plays the hide pick (id 9), never walking home; otherwise (both Slorgs) it walks home with the walk id when it is more than 0.35 from home, and stands there playing id 9. It wakes when the hero is closer than the emerge distance times F1 (a standing hero 0.7: distance 12 becomes 8.4, 16 becomes 11.2, 40 becomes 28; a walking hero 1.5; a running hero 1.75); a distance of 0.0 never wakes it. Sub-state 1 (the next tick) requests the emerge clip (id 10) and sets sub-state 2; the enemy enters agro when the emerge clip passes its gate. **Hidden and untouchable.** While the emerge sub-state is 0, the cue word is 0 and the playing animation is the hide pick (id 9), the enemy counts as hidden (SPEC-0029 Behavior 2b; SPEC-0036 Hit detection): it is not drawn, not hittable (hero swings, shots and Mote objects pass through it, so a hit cannot wake or double it), not auto-targetable, and it ignores the navmesh occupancy of others. It is visible and hittable from the first tick of the emerge request, through the whole emerge clip, and again for the whole of every other state except the second half of the retreat (below). With cue word 1 (one Tentacle 237 and one Slorg) it is never hidden: drawn and hittable while it hides, and a hit wakes it with doubled damage.
 7. **Return to the default state after losing the hero.** Three exits leave agro for the default state through the setter with 0: the leash (no route to the hero and the walk waypoint 15.0 or more from the hero for more than 180 ticks), the lost-sight search timing out (search counter above 120) and the victory pose after a killing blow. The Tentacles also leave agro by the distance-hide gate (state 14, below). Default 5 resumes wandering from the current spot, 6 resumes the patrol, 7 walks back to the post, 8 walks home (Slorgs) or stays put (Tentacles) and hides again, so the whole wake and emerge sequence repeats.
 
@@ -76,7 +158,7 @@ The wander (state 5), patrol (state 6) and guard (state 7) bodies are the common
 | Hits any non-agro enemy that is not hidden | Doubled damage, agro, hit reaction |
 | Hits a hidden-cue-1 enemy | Same; it is hittable |
 | Wears the Tattered Cloak | Halves the notice chance and blocks notice through a blocked sight line; it does not reveal a hidden Tentacle or Slorg (the cloak only matters to the Display-in-default-0 kinds) |
-| Fights one member of an alarm group | Every other member of the group in states 0, 3, 5, 6, 7, 14 (alert) or 8 (emerge) joins within 15 to 45 ticks |
+| Fights one member of an alarm group | Every other member of the group in states 0, 3, 5, 6, 7, 14 (alert) or 8 (emerge) joins at its next alarm check, 0 to 46 ticks later |
 
 ### Swamp Tentacle (row 238)
 
@@ -91,6 +173,7 @@ The Swamp Tentacle is the bog's ambusher: a 75-hit-point eight-bone tentacle tha
 | Hit points, body | 75; radius 2.0, height 4.0, weight 5.5; attack-manager weight 8; hostile |
 | Hurt shape | Eight chained capsules on bones 0 to 7: lengths 1.57, 1.79, 1.7, 1.67, 1.34, 1.69, 1.13, 1.09 and radii 1.12, 0.81, 0.59, 0.63, 0.87, 1.05, 0.37, 0.28 (model units; Medium). Row radius and height are used only for the chase stop and spacing |
 | Weapon volumes | Finite cylinders: weapon 1 radius 5.0 height 5.0; weapon 2 radius 2.0 height 1.5; weapon 3 radius 2.0 height 1.5; weapon 4 radius 1.5 height 3.0; weapon 5 radius 2.0 height 2.0. The lash and smash clips set all five weapon bits together; the grab does not use the weapon test |
+| Target point (lock, camera, aim) | Attach point 7 of its bone table: bone 5 (the sixth of the eight), offset (0, 0.488, 0) in bone space, no rotation (High). See Target point and hero lock |
 | Notice | View cosine 0.0 (a 90 degree half cone), awareness 100, timer 30 (cycle 32 ticks), near range 10 with chance 75, far range 40 with chance 25, no always-has-line-of-sight; chance(d) = 75 - 50 (d - 10) / 30 between the edges. Search countdown int of float[60, 240). Used only in state 2 (see Start and wake) |
 | Turn | Aim turn weight in the hold sub-states 1.0 |
 | Agro bands | Rush band 3.0 to 12.0 (hold between them); desired distance 3 + 9 f for f from 0.20 to 0.80 (4.8 to 10.2), redrawn after every normal attack choice |
@@ -123,10 +206,10 @@ Slots 0 and 1 have no cooldown, so a Swamp Tentacle in reach attacks again as so
 | 16 | search look | clip 20 (44 keys, one-shot), gate s + 172 |
 | 18 | alert | clip 10 (30 keys, loops), gate s + 116 |
 | 17, 68 | search end | clip 11 (50 keys, one-shot), gate s + 196 |
-| 21, 24 | rush walk (gait 0 and 2) | clip 13 (20 keys, loops, root travel 20.25 units per second = 0.3375 per tick) |
+| 21, 24 | rush walk: gaits 0 and 2 of the rush gait set both ask for id 21; id 24 belongs to the keep-distance gait set, which this rush row never uses | clip 13 (20 keys, loops, root travel 20.25 units per second = 0.3375 per tick) |
 | 22 | rush hold | clip 22 (16 keys, loops) |
 | 23, 26, 27 | back off | clip 12 (12 keys, loops, root travel -23.90 units per second = 0.398 per tick backward) |
-| 25, 1, 7 | keep-distance hold and unused holds | clip 15 (36 keys, speed byte 1, loops) |
+| 25, 1, 7 | 1: agro idle pick, requested at the agro set-up and whenever the idle pick is asked for in agro; 25: hold of the keep-distance gait set, which this rush row never uses; 7: no use known | clip 15 (36 keys, speed byte 1, loops) |
 | 125 | walk home (state 14) | clip 19 (20 keys, loops, 20.25 units per second) |
 | 34 | slot 0 strike (B) | clip 23 (23 keys, one-shot, all five weapon bits on keys 4 to 7) |
 | 39 | slot 1 strike (B) | clip 14 (30 keys, one-shot, all five bits on keys 9 to 14) |
@@ -141,13 +224,13 @@ Slots 0 and 1 have no cooldown, so a Swamp Tentacle in reach attacks again as so
 | 82 | rise | clip 1 (25 keys, one-shot, forward 0.33), gate s + 96 |
 | 2, 3, 4, 6 | wander and patrol walk and fidgets | none (unused: no Swamp Tentacle wanders) |
 | 53, 54 | missile dodge | none: the request plays clip 0 (24 keys, one-shot, no travel), gate s + 93 |
-| 33, 35, 37, 38, 40, 42, 43, 47 | wind-ups, follow-throughs of slots 0 and 1, recoveries | none: skipped in the same tick |
+| 33, 35, 37, 38, 40, 42, 43, 47 | wind-ups, follow-throughs of slots 0 and 1, recoveries | none: a missing wind-up or recovery is skipped in the same tick; with a missing follow-through the strike clip runs on to its end |
 
 #### Start and wake
 
 All 51 placements start in state 8 (hidden at home, hide pick id 9, never drawn or hit while the cue word is 0). The wake test (SPEC-0038 Behavior 40) compares the horizontal distance with the placement's emerge distance (3 to 20) times F1 of the hero's action state; sub-state 1 on the next tick requests the emerge clip 10 (156-tick gate), the Tentacle is visible and hittable from that request, and it enters agro when the gate passes. The first attack choice is possible two ticks after agro (set-up tick, then the first outer-1 tick). Emerge at wake tick w: request w + 1, agro w + 157, set-up w + 158, first choice w + 159.
 
-Group alarm (Bogshot Swamp groups 1, 2 and 5): when any member enters agro, every other member still in state 8 plays the emerge clip within 15 to 45 ticks and enters agro whatever its distance; every time a member enters agro (including after a sink and rise) the broadcast repeats. A member in the sink or home-walk phase of state 14 goes to state 2 (alerted search), requests 18 and enters agro when its gate passes (116 ticks later), whatever the hero's distance.
+Group alarm (Bogshot Swamp groups 1, 2 and 5): when any member enters agro, every other member still in state 8 plays the emerge clip at its next alarm check (0 to 46 ticks later) and enters agro whatever its distance; every time a member enters agro (including after a sink and rise) the broadcast repeats. A member in the sink or home-walk phase of state 14 goes to state 2 (alerted search), requests 18 and enters agro when its gate passes (116 ticks later), whatever the hero's distance.
 
 State 2 can also arise after an alarm during a sink. Its clips: 16 (look, 44 keys, gate 172) plays while the search runs, 18 (alert, gate 116) starts on a notice pass and runs to its end, 17 (search end, gate 196) plays when the search countdown (60 to 239 ticks) runs out and the enemy then returns to the default state (hide at home, then emerge when the hero comes near). A Swamp Tentacle never wanders, patrols or guards, so these are the only idle states it has.
 
@@ -166,14 +249,14 @@ As SPEC-0038 Behavior 44: recovery countdown, missile defence, melee defence, lo
 | Approach (inner 0) | 21 -> clip 13 | 20, loops | 20.25 units per second | Ends when d < desired (4.8 to 10.2) |
 | Back off (inner 2) | 23 -> clip 12 | 12, loops | 23.9 units per second backward | Toward the point hero - dir x 14.0; ends when d > desired |
 | Slot 0 lash (outer 2) | 34 -> clip 23 | 23, one-shot | wind-up 1.5 on the request tick, then 1.5 | Window opens s + 11; a still hero in front is first touched on s + 13 (swing started 3.2 to 4.0 away) or s + 14 (5.0 away); no contact: gate s + 59, end path s + 60; after a hit on s + 13: gate s + 82, end path s + 83 (hit on s + 14: gate s + 81, end path s + 82) |
-| Slot 1 smash | 39 -> clip 14 | 30, one-shot | 1.0 on the request tick, then 1.5 | Window opens s + 25; first touch on a still hero s + 26 (5.0 away), s + 27 (6.0) or s + 27 to s + 28 (6.7 to 7.0, the usual start: the band begins at the range and the walk-in overshoots by one step); no contact: gate s + 78, end path s + 79; after a hit on s + 28: gate s + 102, end path s + 103 (s + 26: gate s + 103, end path s + 104) |
+| Slot 1 smash | 39 -> clip 14 | 30, one-shot | 1.0 on the request tick, then 1.5 | Window opens s + 25; first touch on a still hero s + 26 (4.0 away), s + 27 (5.0 to 6.5) or s + 28 (6.7 to 7.0, the usual start: the band begins at the range and the walk-in overshoots by one step); no contact: gate s + 78, end path s + 79; after a hit on s + 28: gate s + 102, end path s + 103 (s + 26 or s + 27: gate s + 103, end path s + 104) |
 | Slot 2 grab | 44 -> clip 26 for one tick, then 45 -> clip 27 | 13 then 43 | 1.5 | Below |
 | Blocked lash (state 4) | 36 -> clip 8 | 22 | 1.0 | Lash blocked at s + 11: state 4 at s + 12, gate s + 97, end path s + 98 |
 | Melee dodge (outer 5) | 55 -> clip 24 | 15, one-shot | 1.0 | Gate s + 57, then the defence exit; the enemy is untouchable for the whole clip |
 | Missile dodge (outer 6) | 53 or 54 -> clip 0 | 24, one-shot | 1.0 | Gate s + 93, then the defence exit |
 | Hit reaction kind 0 (outer 10) | 57 -> clip 2 | 25, one-shot | 1.0 | Gate s + 96, then outer 0; every further hit restarts the clip |
 | Retreat, phase 0 (state 14) | 81 -> clip 4 | 23, one-shot | 1.0 | Gate s + 89; visible and hittable |
-| Retreat, phase 1 | 125 -> clip 19, or the idle pick when already home | 20, loops | 20.25 units per second | Hidden and untouchable; see Movement |
+| Retreat, phase 1 | 125 -> clip 19, or the idle pick when already at the walk target | 20, loops | 20.25 units per second | Hidden and untouchable; see Movement |
 | Retreat, phase 2 | 82 -> clip 1 | 25, one-shot | 1.0 | Gate s + 96; hero within 20.0: agro, else setter 0 (default state 8: hide) |
 | Victory pose | 73 -> clip 25 | 30 | 1.0 | Gate s + 116, then the default state |
 | Wait in line (outer 12) | 2, which this table lacks: clip 0 (24 keys, one-shot, no root travel), so the Tentacle stays where it is; idle pick while the countdown runs | | | Stand-off points in a 50 x 50 square about the hero; it never reaches one it is not already on, so 73 plays only when the drawn point lies at its feet |
@@ -204,8 +287,8 @@ Movement table (movement pass; shared rules in "Movement rules for every kind of
 | Rush approach (inner 0, gaits 0 and 2) and sequencer approach (state 0) | root | 0.3376 on every key | 20.25 | steering blend 0.3 / 0.1 | 21: clip 13, 20, loop | d below desired (3 + 9f, 4.8 to 10.2) or within the slot range |
 | Rush hold (inner 1) | none | 0 | 0 | aim weight 1.0 (snaps) | 22: clip 22, 16, loop | d below 3.0 or above 12.0 |
 | Back off (inner 2, gait 3) | root, backward | 0.398 average; per key 0.171 to 0.764 | 23.90 | faces the hero | 23: clip 12, 12, loop | d above desired; aims at the point 14.0 from the hero |
-| Retreat home (state 14 phase 1, hidden) | root | 0.3376 | 20.25 | steering | 125: clip 19, 20, loop | hero within 5.0, or home reached |
-| Wait in line (outer 12) | none | 0 | 0 | faces the hero | 2 missing: clip 0, 24-key one-shot, no root | manager releases it |
+| Retreat travel (state 14 phase 1, hidden; to the hero while he is on the mesh, else home) | root | 0.3376 | 20.25 | steering | 125: clip 19, 20, loop | hero within 5.0, or the target reached |
+| Wait in line (outer 12) | none | 0 | 0 | turns toward its stand-off point while it has not arrived; faces the hero once there and during the pause | 2 missing: clip 0, 24-key one-shot, no root | manager releases it |
 | Melee dodge (outer 5) | root, backward | 11.27 units over the clip (gate 57 ticks) | 11.27 (clip average) | none | 55: clip 24, 15 | gate |
 | Hit reaction kind 0 | none | 0 | 0 | facing snapped to the attacker | 57: clip 2, 25 | gate |
 | Death | root | 7.48 backward over the clip, then 0.057 u/t sideways while held | - | none | 58: clip 9, 25 | removal 180 ticks after progress 0.95 |
@@ -216,14 +299,14 @@ What a port most likely gets wrong (movement): letting it walk in the field (its
 
 Rules in words. The approach runs at 0.3376 per tick (20.25 units per second) while d is above the desired distance; the step is discarded within the sum of the radii (2.0 plus the hero's radius) during sequencer states 0 to 3 (chase stop). For a melee slot with d above the slot's range (slot 0 5.0, slot 1 7.0, slot 2 6.0) the sequencer starts in state 0: gait 0 (id 21) toward the hero until d is within the range, then state 1 on the next tick. Slot 1's band starts at its own range (7 < d), so every smash first closes the last fraction of a unit. The rush hold faces the hero each tick (turn weight 1.0). Back off at 0.398 per tick to the point 14 units from the hero. With no route the waypoint walk and leash of SPEC-0038 Behavior 23 apply.
 
-Retreat (state 14, after the gate fires). Phase 0 plays 81 (89 ticks) on the spot, still visible and hittable. Phase 1 (hidden and untouchable) sets the walk target to the home point and plays the walk-home id 125 (20.25 units per second). When the route test to the hero says no route and the Tentacle is within 3.0 of home, it jumps to the home point and enters state 8 (hidden, id 9) at once, skipping the rise. Otherwise phase 1 ends and phase 2 begins when the hero is within 5.0 (and the Tentacle stands on the mesh), or when the walker has reached home and played the idle pick (animation id 0 current): a Tentacle that never left home therefore moves on within one or two ticks of starting phase 1. Phase 2 plays 82 (96 ticks, visible), then enters agro when the hero is within 20.0, otherwise the default state (state 8: hide at home). Total from the gate to hiding again: about 89 + 2 + 96 = 187 ticks when the hero is far; with the hero between 10 and 20 units away the Tentacle goes sink, rise, agro, sink indefinitely (about 190 ticks per cycle), never retreating to hiding while the hero stays within 20.
+Retreat (state 14, after the gate fires). Phase 0 plays 81 (89 ticks) on the spot, still visible and hittable. Phase 1 (hidden and untouchable) plays the id 125 (20.25 units per second) and chooses its walk target every tick (High): the hero's position while that position lies on the Tentacle's navmesh, so the hidden Tentacle travels toward the hero; the home point only while the hero is off the mesh. With the hero off the mesh and the Tentacle within 3.0 of home, it jumps to the home point and enters state 8 (hidden, id 9) at once, skipping the rise. Otherwise phase 1 ends and phase 2 begins when, with the hero closer than 5.0, the Tentacle stands on its mesh, or, with the hero 5.0 or more away, the walker has played the idle pick (animation id 0 current; it does so within 0.25 of its target). So with the hero on the mesh the Tentacle surfaces within 5.0 of him. Phase 2 plays 82 (96 ticks, visible), then enters agro when the hero is within 20.0, otherwise the default state (state 8: hide at home). With the hero on the mesh the cycle is sink (89 ticks), travel toward him, rise (96 ticks), agro; it can then sink again when he is beyond the hide distance, so it keeps following him and does not return to hiding while he stays on its mesh. It returns to hiding when he is off the mesh (through the jump above), or after a rise that ends with him 20.0 or more away.
 
 #### Slot 2: grab and soft throw (Medium-High)
 
 1. Choice tick c: the sequencer starts in state 0. If d is above 6.0 the Tentacle walks (id 21) toward the hero until d is 6.0 or less; the first state-1 tick is s (s = c + 1 if d was already within 6.0).
 2. Tick s: state 1 (wind-up id 43 missing) requests B (id 44, clip 26) and enters state 2.
-3. Tick s + 1 (the grab machine's choose step runs from the strike test; the machine starts in its choose state): if the horizontal distance to the hero is below 6.0 and the facing dot toward the hero is above 0.5, the hero's touched flag is clear (no stun test; R-0278) and the straight path to the grab point is open, the hero is put in base state 53 (held; the hero cannot act and plays animation 143 each tick), a rumble of magnitude 0.7 for 1 second starts and repeats every 61 ticks while he is held, and in the same tick the machine requests C (id 45, clip 27), replacing B; the grab point used for the path test is attach point 0 (no point bits on the first frame of clip 26). The held hero is carried: on the seize tick and each hold tick he is placed at the enemy's attach point, minus 1.25 along its second basis row (SPEC-0038 Behavior 15; SPEC-0040 Behavior 8c). Otherwise the machine abandons the grab and goes to its recover state, which would request the recovery clip E (id 47) from s + 2; the table has no id 47, so B stays the current clip, the hero is not touched and the swing finishes as a whiff: B passes its gate at s + 33 and the end path runs at s + 34.
-4. Ticks s + 2 to s + 75: the clip plays at the strike word 1.5 (the sequencer stays in state 2, which writes the strike word each tick). Each tick the machine checks that the hero's touched flag is clear and the straight path from his last good position is open; if not, the hold ends (the hero returns to base state 1 at the last good position). The sequencer does not aim during the hold (the slot has no orient flag).
+3. Tick s + 1 (the grab machine's choose step runs from the strike test; the machine starts in its choose state): if the horizontal distance to the hero is below 6.0 and the facing dot toward the hero is above 0.5, the hero's touched flag is clear (no stun test; R-0278) and the straight path to the grab point is open, the hero is put in base state 53 (held; the hero cannot act and plays animation 143 each tick), a rumble of magnitude 0.7 for 1 second starts (once; it does not repeat while he is held, because the repeat counter is armed only by a machine step that common enemies never run), and in the same tick the machine requests C (id 45, clip 27), replacing B; the grab point used for the path test is attach point 0 (no point bits on the first frame of clip 26). The held hero is carried: on the seize tick and each hold tick he is placed at the enemy's attach point, minus 1.25 along its second basis row (SPEC-0038 Behavior 15; SPEC-0040 Behavior 8c). Otherwise the machine abandons the grab and goes to its recover state. A failed distance or facing test leaves the hero untouched; a set touched flag or a blocked path also puts him in base state 1 with his velocity cleared. On s + 2 the recover state requests the recovery clip E (id 47); the table has no id 47, and the request is still made, so the missing id starts clip 0 (24 keys, one-shot) and replaces B. The swing finishes as a whiff on that clip: at play rate 1.5 its gate passes at s + 64 and the end path runs at s + 65 (Medium-High).
+4. Ticks s + 2 to s + 75: the clip plays at the strike word 1.5 (the sequencer stays in state 2, which writes the strike word each tick). Each tick the machine checks that the hero's touched flag is clear and the straight path from his last good position is open; if not, the hold ends (the hero returns to base state 1 at the last good position with his velocity cleared, and the machine goes to its recover state, which starts clip 0 as in step 3). The sequencer does not aim during the hold (the slot has no orient flag).
 5. Tick s + 76: the release bit (0x20, key 28) is first seen. The hero's velocity is set to normalize(15 x facing + 8 x up) x 5.0 (a gentle toss; compare 15 to 17 for the Thug and the Brute), the machine ends, the strike test reports a hit and takes the hero into the take-hit with damage 0 (no health is lost; no knockback value is applied, the hero enters his landing state 48 with no velocity from the knockback rule, SPEC-0036), and no status is applied. In the next tick the sequencer is in state 3.
 6. State 3 plays C to its end at rate 1.0 (the strike word no longer applies): the gate passes at s + 131, state 5 on that tick and, because the slot has the grab flag, no recovery clip: the end path runs at s + 132 (recovery int[30, 120], slot-2 cooldown int[1800, 3600]).
 7. A hit on the Tentacle while it holds the hero frees the hero at once (take-hit step 4: grab phase 2 and hero in state 53) and starts the 96-tick reaction.
@@ -235,10 +318,20 @@ The hold lasts 75 ticks (about 1.25 seconds) and the whole cycle 132 ticks. The 
 | Attack | Window | Hits | Damage per hit before armour |
 |---|---|---|---|
 | Slot 0 lash | s + 11 to s + 21 | one, on the first touching tick: s + 13 for a still hero 3.2 to 4.0 away, s + 14 at 5.0 | 15, blockable, knockback 2 |
-| Slot 1 smash | s + 25 to s + 40 | one, on the first touching tick: s + 26 at 5.0, s + 27 to s + 28 at 6.0 to 7.0 | 25, unblockable |
+| Slot 1 smash | s + 25 to s + 40 | one, on the first touching tick: s + 26 at 4.0, s + 27 at 5.0 to 6.5, s + 28 at 6.7 to 7.0 | 25, unblockable |
 | Slot 2 grab | s + 1 (seize) and s + 76 (throw) | the throw counts as a hit | 0 |
 
 The windows hold for a hero inside the strike volume (contact follows the general rule of SPEC-0064, Shared field behaviour: Weapon contact and the hero's hurt shape, with no facing or distance gate; the distances are in the Weapon reach table below, and the volumes are larger than the bodies: weapon 1 has radius 5.0; stand-in for a port without attachment frames: the "at the tick" range of the slot's row). The after-hit rest of each swing runs at R = 1.0 (state 3 does not replace the play rate), so a connecting swing is longer than a whiff. The Tentacle can be struck in every state except a melee or missile dodge (outer 5 and 6), the second half of the retreat (state 14 phase 1), while hidden with cue word 0, and while dead. A hit while the Tentacle swings cancels the swing (hit reaction), except in sequencer state 4 when blocked.
+
+#### Target point and hero lock
+
+Confidence: High for the rules and the bone data; Medium-High for the posed positions.
+
+- **Target point.** The shared non-hero rule applies (SPEC-0040 Behavior 20 item 6): the point is attach point 7, T_7 = B_5 x (0, 0.488, 0), where B_5 is the current world matrix of bone 5 (SPEC-0004, Attach-point matrices). No controller code of this enemy replaces it. The point lies inside the hurt capsule of bone 5 (about 0.5 along its 1.69 length, radius 1.05), so it is a point on the upper body, not at the base and not at the tip. In the straight rest pose it is 6.09 above the character position.
+- **It swings.** The clips move that bone far from the base. Over the keys of the rush hold clip it sways up to 1.9 to either side at 4.9 to 5.3 up. During the lash it goes from 3.5 behind to 8.2 in front and drops from 5.5 up to 0.6 up; during the smash from 2.4 behind to 8.3 in front, from 6.6 up to 0.4 below the character position. A target point 2 to 8 units across from the base while it attacks is the original behaviour; do not damp it or move it to the body axis.
+- **What uses the point.** The hero's target point word and the camera that reads it, the attack turn (SPEC-0040 Behavior 20 item 7) and Roberta's shot launch (SPEC-0036) read this point, so they follow the swing. When a swing carries the point past the hero, Tor's turn follows the item 7 rule: no turn while the point is less than 4.0 away and not in front of him; at 4.0 or more he turns 0.25 of the way, even toward a point behind him.
+- **What uses the base position.** The candidate list's distance and alignment (items 2 and 3) and the target scan list's distance, cone and line of sight (SPEC-0053, section 3.9) use the character position. Before the hero has landed a melee hit on this Tentacle, facing away from its base by more than the cone (dot below 0.5) clears its scan-list candidate flag. After one registered melee hit the cone test is skipped while it is within 6.0 horizontally (the record counter of SPEC-0053), so at 4.0 away the flag no longer drops when the hero faces away. Shot hits do not give this waiver. The waiver is lost when the record is removed, for example during the hidden walk home. The candidate lock, once engaged, does not depend on facing and holds while the horizontal distance is below 20.0.
+- **Knock-down.** Only the lash (slot 0, knockback 2) knocks the hero: when its damage after shield and armour is above 0 (blocked or not) and the hero survives, the velocity becomes 1.2 along the Tentacle's facing and 1.6 up and the hero enters state 48. On flat ground the get-up clip is requested 7 ticks after the hit and he is back in state 1 88 ticks after it, sooner when the player mashes (SPEC-0036, Test vectors, Knockback distances). The smash (slot 1) has knockback 0: it gives only the ordinary hit reaction (state 17), never state 48. The grab ends in state 48 through its own throw (below). The knock does not clear the hero's lock lists.
 
 #### Weapon reach
 
@@ -246,15 +339,15 @@ Conventions are those of "Weapon reach tables" in SPEC-0064 (shared field behavi
 
 | Slot (phase, clip) | Weapons | Window ticks (level contact) | Centre forward / up / side | Tor ahead, at the tick | Tor ahead, from the start | Tor feet vs origin |
 |---|---|---|---|---|---|---|
-| 0 (B, clip 23) | w1 to w5 | s+11 to s+21 (s+11 to s+21) | -3.0 to 9.0 / -0.1 to 4.9 / -0.9 to 1.6 | -6.0 to 14.6 | -6.1 to 15.1 | -6.5 to 9.5 |
+| 0 (B, clip 23) | w1 to w5 | s+11 to s+21 (s+11 to s+21) | -3.0 to 9.0 / -0.1 to 4.9 / -0.9 to 1.6 | -6.0 to 14.6 | -6.1 to 14.9 | -6.5 to 9.5 |
 | 1 (B, clip 14) | w1 to w5 | s+25 to s+40 (s+25 to s+40) | -2.1 to 9.0 / -0.4 to 6.6 / -0.1 to 0.3 | -3.6 to 15.0 | -3.6 to 15.4 | -7.5 to 11.5 |
 
 Both blows reach 14.6 to 15.0 ahead of the Tentacle and 6.0 behind it; the Tentacle's own travel is about 0.5. Slot 2 (grab) has no weapon test.
 
 #### Defence and counters
 
-- Melee defence: once per hero swing, on the first tick the swing is active, only while the defence hold is below 1, the Tentacle is not in a hit reaction, not mid-sequence except sequencer states 0, 1 and 5, the hero is within 8.0 and inside 60 degrees in front. The block roll never passes. The dodge roll passes below 100 for every swing class (99 of 100): the dodge sets the hold to 60 and plays 55, an unhittable 57-tick hop of about 11 units backward away from the hero. After the exit the hold is int[15, 60], so the next swing is safe only if it starts when the hold is already below 1. A hero who swings in a rhythm of one swing per 70 ticks or slower is dodged on almost every swing.
-- Missile defence: for each live hero shot whose path within 60 ticks meets the body, int[1, 100] below 75 gives a dodge that plays clip 0 for 93 ticks (the table has no 53 or 54).
+- Melee defence: once per hero swing, on the first tick the swing is active, only while the defence hold is below 1, the Tentacle is not in a hit reaction, not mid-sequence except sequencer states 0, 1 and 5, the hero is within 8.0 and is facing the enemy within 60 degrees. The block roll never passes. The dodge roll passes below 100 for every swing class (99 of 100): the dodge sets the hold to 60 and plays 55, an unhittable 57-tick hop of about 11 units backward away from the hero. After the exit the hold is int[15, 60], so the next swing is safe only if it starts when the hold is already below 1. A hero who swings in a rhythm of one swing per 70 ticks or slower is dodged on almost every swing.
+- Missile defence: on every tick on which a live hero shot's path within 60 ticks meets the body (hold below 1), int[1, 100] below 75 gives a dodge that plays clip 0 for 93 ticks (the table has no 53 or 54).
 - No guard: every swing that reaches the capsule hits.
 - Hit reaction: kind 0 (id 57, 96 ticks); the reaction restarts on each further hit, so a combo can keep the Tentacle locked (it cannot attack while outer 10 runs unless a counter fires).
 - Counters (SPEC-0038 Behavior 14, every tick of a reaction or dodge): slot 0 (trigger 1) is eligible on any tick on which the hero's recover window is open (Tor's swings carry it; Roberta's never do), with 0 < d < 17 and the hero in front: a roll int[0, 100] below 25 (25 of 101) starts the lash. Slot 1 (trigger 5) needs the sequencer in its blocked state with L1 held and 7 < d < 17; a blocked lash happens at close range, so this counter is practically unreachable.
@@ -266,14 +359,14 @@ Both blows reach 14.6 to 15.0 ahead of the Tentacle and 6.0 behind it; the Tenta
 | Stands outside the emerge distance times F1 | Nothing; hidden and invisible |
 | Stands still 8 units away | Rises (156 ticks), then grabs (slot 2) or smashes |
 | Walks or runs near it | The wake distance is 1.5 or 1.75 times larger; the Tentacle rises sooner |
-| Moves beyond 10 units after it has risen | Sinks (75 percent a tick, but not before the chooser has failed on that tick), walks home, rises again if the hero is within 20 |
+| Moves beyond 10 units after it has risen | Sinks (75 percent a tick, but not before the chooser has failed on that tick), travels hidden toward him while he is on its mesh (home otherwise) and rises within 5.0 of him (Retreat) |
 | Quick or normal swing in front within 8 | Dodged 99 of 100 if the hold is below 1 |
 | Heavy swing | Dodged 99 of 100 as well (the heavy chance is 100 too); never when the hold is positive |
 | Tor's power step | Never dodged (it has no swing class) |
-| Roberta's shots | Dodged 74 of 100 when the path meets the body within 60 ticks; the dodge clip is 93 ticks |
+| Roberta's shots | A 74-in-100 roll on every tick the shot's path meets the body within 60 ticks while the hold is below 1, so a shot on course for several ticks is almost always dodged; the dodge clip is 93 ticks |
 | Blocks with L1 while facing it | Blocks the 15-damage lash; the smash and the grab ignore the shield |
 | A landed hit | Damage by SPEC-0036 (doubled if it was not in agro), 96-tick reaction, slot 0 counter on Tor |
-| Hero stunned, knocked down or dead | No new choice; cooldowns stop; a running swing continues |
+| Hero hurt, knocked down or dead | No new choice; cooldowns stop; a running swing continues. A stunned hero stays attackable (SPEC-0036, Hittable predicate), so choices go on |
 
 #### Edge cases for implementers
 
@@ -284,17 +377,17 @@ Both blows reach 14.6 to 15.0 ahead of the Tentacle and 6.0 behind it; the Tenta
 - The 1800 to 3600 tick cooldown of the grab starts at the choice and restarts at the end path; a fight rarely sees a second grab.
 - Slot 2 needs d < 6.0 at the seize tick. A Tentacle that starts walking at d = 10 can end at d = 6.0 exactly and whiff.
 - The retreat state does not run the attack manager entry; a Tentacle in state 14 is not in the manager's list (released the next frame) and does not take an attack turn.
-- Hidden Tentacles in the same alarm group wake together, so a hero passing a group of eight Bogshot Swamp Tentacles is met by all of them within 45 ticks, yet only one of them may start an attack at a time with the starting gear; the others wait in line where they rose (a waiting Swamp Tentacle has no walk clip, so it does not move to its stand-off point).
+- Hidden Tentacles in the same alarm group wake together: a hero passing one of a Bogshot Swamp pair (the largest swamp group in any loaded character set is two) meets the other within 46 ticks of the first agro entry, yet only one of them may start an attack at a time with the starting gear; the other waits in line where it rose (a waiting Swamp Tentacle has no walk clip, so it does not move to its stand-off point).
 
 #### What a port most likely gets wrong
 
-1. Drawing or hit-testing the hidden Tentacle. With cue word 0 it is invisible and untouchable until the emerge request, and again while it walks home underwater.
+1. Drawing or hit-testing the hidden Tentacle. With cue word 0 it is invisible and untouchable until the emerge request, and again while it travels underwater in the retreat.
 2. Treating the wake distance as the fight distance. Emerge is up to 20 units (28 for a running hero) but the Tentacle only stays up while the hero is within 10 units.
 3. Giving the grab damage or a hard throw: it does none (throw speed 5.0) and ends at s + 132.
 4. Using wind-up and recovery clips. None exist; the strike clip starts on the request tick and the end path comes the tick after its gate.
 5. Cooldowns: slots 0 and 1 have none, so the Tentacle swings again after int[30, 120] ticks.
 6. The 99 percent dodge as a flat rate: it is once per hold, and the hold is only 15 to 60 ticks after a dodge.
-7. Making it chase. It sinks and returns home, and keeps re-rising only while the hero is within 20.
+7. Walking it home while the hero is on its mesh. In the hidden retreat it heads for the hero and rises near him; it goes home only when he is off the mesh.
 8. Forgetting that the alarm group repeats on each re-entry to agro.
 
 #### Timeline test vector
@@ -314,19 +407,19 @@ Default 8, emerge distance 12, cue word 0, no group; the hero stands still facin
 | s + 133 + R to about s + 330 | Next choice with the hero at about 6 to 9 units: slot 1 (if d > 7) 49 percent a tick, slot 0 24 percent. Slot 0 (walks in to 5.0 first): hit at s' + 14 for 15, end path s' + 82. Slot 1 (walks in to 7.0): hit at s' + 27 to s' + 28 for 25, end path s' + 103 to s' + 104 |
 | 600 | A motionless hero with no armour has taken the grab (0 damage) and 1 to 3 swings (15 or 25 each): about 25 to 55 damage in total, depending on when the choices fall. A hero who walks away to 11 units: on each outer-1 tick the chooser fails with probability 20 percent and the gate then fires with 74 percent, so the Tentacle sinks on about 15 percent of those ticks and attacks on the rest |
 
-Hero at 11 units from the start (emerge 16, standing hero 11.2): wake, rise (156 ticks), first outer-1 tick 159: attack chosen 80 percent (slot 2 grab approach from 11 to 6), sink 15 percent (89 ticks, then phase 1, then 82 for 96 ticks, then agro again because the hero is within 20, and so on).
+Hero at 11 units from the start (emerge 16, standing hero 11.2): wake, rise (156 ticks), first outer-1 tick 159: attack chosen 80 percent (slot 2 grab approach from 11 to 6), sink 15 percent (89 ticks, then phase 1, travelling toward the hero until within 5.0, then 82 for 96 ticks, then agro again, and so on).
 
 #### Open questions
 
 1. Weapon contact geometry. The volumes hang from the clip's attach points; the sequencer only starts a swing at d at most the slot range. Resolved by the general rule (SPEC-0064, Shared field behaviour: Weapon contact and the hero's hurt shape); the distances are in the Weapon reach table; stand-in only for a port without attachment frames: a swing hits a level hero inside the "at the tick" range of the slot's row (6.0 behind to 14.6 ahead for slot 0, 3.6 behind to 15.0 ahead for slot 1).
-2. Whether the grab's choose step can run later when the first tick fails. Resolved (Medium-High; proactive (open close-out)): no; the choose step runs once, on the first tick of the machine, and a failure sends the machine to its recover state, so a failed first tick wastes the attack (the swing ends at s + 34).
-3. The tick on which the home-walk of state 14 sees animation 0 current. Resolved (Medium-High; proactive (open close-out)): the tick after the walker reaches home. A request made on tick t is started by that tick's animation pass, which follows the enemy's update, so the test sees the clip current from tick t + 1 (SPEC-0038 Behavior 50).
+2. Whether the grab's choose step can run later when the first tick fails. Resolved (Medium-High; proactive (open close-out)): no; the choose step runs once, on the first tick of the machine, and a failure sends the machine to its recover state, so a failed first tick wastes the attack (the swing ends at s + 65 on clip 0, step 3).
+3. The tick on which the walk of state 14 sees animation 0 current. Resolved (High; proactive (open close-out)): the tick on which the walker reaches its target. The walker requests the idle pick on that tick, the test that follows it in the same update reads the requested id, and phase 2 (id 82) is requested at once.
 4. Whether the rise (82) is skipped when a Tentacle returns to state 8 because no route to the hero exists. Resolved (High; proactive (open close-out)): yes; the Tentacle jumps to its home point and enters state 8 at once, as the Retreat rule says.
-5. The ambush camera and sound cue of an alarm emerge (cue word 0). Resolved (High; proactive (open close-out)): the cue is the shared stinger 4 only (SPEC-0009, Stinger and emote-clip playback), played at volume factor 1.0 and not again within 40 s of its last start; it starts when the group alarm wakes a state-8 member whose spawn record has cue word 0, and no camera is started. A wake by distance never starts it.
+5. The ambush camera and sound cue of an alarm emerge (cue word 0). Resolved (High; proactive (open close-out)): the cue is the shared stinger 4 only (SPEC-0009, Stinger and emote-clip playback), played at volume factor 1.0 and not again within 40 s of its last start; it starts when the group alarm wakes a state-8 member whose spawn record has cue word 0 (like every stinger, only while the music stream is playing and no other stinger still is), and no camera is started. A wake by distance never starts it.
 
 ### Tentacle (row 237, and the field placements of row 239)
 
-The sewer Tentacle is the same body and the same skeleton as the Juppie fight's minion (row 239, SPEC-0015) with a tougher row: 60 hit points instead of 18, smashes of 20 and 45 damage instead of 10, long cooldowns on the strong swings, a 99 percent melee dodge, and the search clips that the minion's table lacks. It lies hidden at home in the sewer channels (20 of its 25 placements), rises when the hero comes within its emerge distance, fights only while the hero is within 8 units, and otherwise sinks, walks home and hides. Five Secret Sewers Tentacles wander instead of hiding. This guide gives the row-237 numbers in full and a difference table for row 239 (which also has eight field placements: five in Shadowglen Woods and the three Juppie-fight bodies).
+The sewer Tentacle has the same eight-joint skeleton as the Juppie fight's minion (row 239, SPEC-0015), with its own model hurt shapes and a tougher row: 60 hit points instead of 18, smashes of 20 and 45 damage instead of 10, long cooldowns on the strong swings, a 99 percent melee dodge, and the search clips that the minion's table lacks. It lies hidden at home in the sewer channels (20 of its 25 placements), rises when the hero comes within its emerge distance, fights only while the hero is within 8 units, and otherwise sinks and travels hidden (toward the hero while he is on its mesh, else home to hide). Five Secret Sewers Tentacles wander instead of hiding. This guide gives the row-237 numbers in full and a difference table for row 239 (which also has eight field placements: five in Shadowglen Woods and the three Juppie-fight bodies).
 
 #### Identity and tunables
 
@@ -336,7 +429,7 @@ The sewer Tentacle is the same body and the same skeleton as the Juppie fight's 
 | Class, approach | 17, rush; T = 2 (nature: ignores poison); Display in default 1 | same, T = 2 |
 | Hit points | 60 | 18 |
 | Body | Radius 2.0, height 3.0, weight 5.5; manager weight 8; hostile | same |
-| Hurt shape | Seven chained capsules on bones 1 to 7: lengths 1.0, 0.98, 0.88, 0.8, 0.65, 0.57, 0.44; radii 0.33, 0.30, 0.27, 0.21, 0.18, 0.13, 0.10 (Medium) | same |
+| Hurt shape | Seven chained capsules on bones 1 to 7: lengths 1.0, 0.98, 0.88, 0.8, 0.65, 0.57, 0.44; radii 0.33, 0.30, 0.27, 0.21, 0.18, 0.13, 0.10 (Medium) | Its model differs: eight capsules on bones 0 to 7, lengths 0.88, 0.82, 0.85, 0.84, 0.71, 0.61, 0.50, 0.39, radii 0.63, 0.37, 0.25, 0.25, 0.21, 0.19, 0.16, 0.10 (Medium) |
 | Weapon volumes | Finite cylinders of height 1.5: weapons 1, 2, 3 and 5 radius 2.0, weapon 4 radius 1.5 | same |
 | Notice | View cosine 0.0, awareness 100, timer 30 (cycle 32 ticks), near range 5 (chance 90), far range 40 (chance 25), chance(d) = 90 - 65 (d - 5) / 35; search countdown int of float[15, 60) | same, except the table has no search clips |
 | Agro bands | Rush band 3.0 to 15.0, desired distance 3 + 12 f for f from 0.20 to 0.80 (5.4 to 12.6) | same |
@@ -369,7 +462,7 @@ Animation ids and clips (row 237 table; 166 entries). The clips are the same 30 
 | 6, 13 | patrol fidget | clip 10 (30 keys, loops) |
 | 14, 16 | chat, search look | clip 20 (44 keys, one-shot), gate s + 172 |
 | 17, 68 | search end | clip 11 (50 keys, one-shot), gate s + 196 |
-| 21, 24, 27 | rush walk | clip 18 (21 keys, loops, 7.14 units per second = 0.119 per tick) |
+| 21, 24, 27 | rush walk (the rush gait set asks for id 21 for both gait 0 and gait 2; 24 and 27 belong to gait words this rush row never uses) | clip 18 (21 keys, loops, 7.14 units per second = 0.119 per tick) |
 | 22, 25, 1, 7, 63 | rush hold and holds | clip 15 (36 keys, speed byte 1, loops) |
 | 23, 26 | back off | clip 12 (12 keys, loops, 23.9 units per second backward = 0.398 per tick) |
 | 125 | walk home | clip 19 (20 keys, loops, 20.25 units per second) |
@@ -410,13 +503,13 @@ As the Swamp Tentacle and SPEC-0038 Behavior 44; the outer switch is rush (outer
 | Rush approach (inner 0) | 21 -> clip 18 | 21, loops | 7.14 units per second | Until d < desired (5.4 to 12.6) |
 | Rush hold (inner 1) | 22 -> clip 15 | 36, loops | 0.5 keys per tick | d < 3.0: back off; d > 15.0: approach |
 | Back off (inner 2) | 23 -> clip 12 | 12, loops | 23.9 units per second backward | Toward the point hero - dir x 17.0; until d > desired |
-| Slot 2 smash (outer 2) | 44 -> clip 23 | 23 | 2.0 | Window opens s + 8; first touch on a still hero s + 10 (3.2 away), s + 11 (4.0 to 5.0) or s + 12 (6.0, the range) (45); whiff: gate s + 45, end path s + 46; after a hit on s + 10, 11 or 12: gate s + 78, 77 or 76, end path one tick later; blocked on the touch tick t: state 4 at t + 1, no D, end path t + 2 |
+| Slot 2 smash (outer 2) | 44 -> clip 23 | 23 | 2.0 | Window opens s + 8; first touch on a still hero s + 10 (3.2 to 3.5 away), s + 11 (4.0 to 4.5) or s + 12 (5.0 to 6.0, the range) (45); whiff: gate s + 45, end path s + 46; after a hit on s + 10, 11 or 12: gate s + 78, 77 or 76, end path one tick later; blocked on the touch tick t: state 4 at t + 1, no D, end path t + 2 |
 | Slot 1 | 39 -> clip 6 | 18 | 2.0 | Window opens s + 12; first touch s + 12 (3.2 away) or s + 13 (4.0, the range) (20); whiff: gate s + 35, end path s + 36; after a hit on s + 12 or 13: gate s + 56 or 55, end path one tick later; blocked on t: D (clip 8) requested t + 1, gate t + 86, end path t + 87 |
 | Slot 0 | 34 -> clip 14 | 30 | 2.0 | Window opens s + 18; first touch s + 20 (3.2 to 4.0 away) or s + 21 (5.0, the range) (10); whiff: gate s + 59, end path s + 60; after a hit on s + 20 or 21: gate s + 95 or 94, end path one tick later; blocked on t: D requested t + 1, gate t + 86, end path t + 87 |
 | Melee dodge (outer 5) | 55 -> clip 24 | 15 | 1.0 | Gate s + 57, then the defence exit (hold int[0, 120]) |
 | Missile dodge (outer 6) | 53 or 54 -> clip 4 | 23 | 1.0 | Gate s + 89, then the defence exit |
 | Hit reaction kind 0 (outer 10) | 57 -> clip 2 | 25 | 1.0 | Gate s + 96, then outer 0 |
-| Retreat (state 14) | 81 -> clip 4, then 125 -> clip 19, then 82 -> clip 1 | 23 / 20 / 25 | 1.0 | Phase 0 89 ticks (visible); phase 1 hidden, walk home at 20.25 units per second (or one tick if already home); phase 2 96 ticks (visible); then agro if the hero is within 20.0, else the default state |
+| Retreat (state 14) | 81 -> clip 4, then 125 -> clip 19, then 82 -> clip 1 | 23 / 20 / 25 | 1.0 | Phase 0 89 ticks (visible); phase 1 hidden, travel at 20.25 units per second toward the hero while he is on the mesh, else home (SPEC-0038 Behavior 38); phase 2 96 ticks (visible); then agro if the hero is within 20.0, else the default state |
 | Dead | 58 -> clip 9 | 25 | 1.0 | Plays once; disappear 200 from progress 0.95 |
 
 #### Attack chooser
@@ -443,17 +536,17 @@ Movement table (movement pass; speed byte 2 throughout):
 | Rush approach (inner 0) and sequencer approach | root | 0.1189 average; per key 0.080 to 0.176 | 7.14 | steering | 21: clip 18, 21, loop | d below desired (3 + 12f, 5.4 to 12.6) or within the slot range |
 | Rush hold (inner 1) | none | 0 | 0 | aim 1.0 | 22: clip 15, 36 keys (speed byte 1), loop | d below 3.0 or above 15.0 |
 | Back off (inner 2) | root, backward | 0.398 average; per key 0.171 to 0.764 | 23.90 | faces the hero | 23: clip 12, 12, loop | d above desired; point 17.0 from the hero |
-| Retreat home (state 14 phase 1, hidden) | root | 0.3376 | 20.25 | steering | 125: clip 19, 20, loop | hero within 5.0 or home reached |
+| Retreat travel (state 14 phase 1, hidden; to the hero while he is on the mesh, else home) | root | 0.3376 | 20.25 | steering | 125: clip 19, 20, loop | hero within 5.0 or the target reached |
 | Confused (outer 11) | root | 0.098 average | 5.87 | random-direction aim 0.05 | 69: clip 28, 40, loop | status ends |
 | Melee dodge (55) and blocked charge (62) | root, backward | 11.27 units over 57 ticks | - | none | clip 24, 15 | gate |
 | Hit reaction kind 0 | none | 0 | 0 | snapped to the attacker | 57: clip 2 | gate |
 | Death | root | 7.48 backward over the clip, then 0.057 u/t sideways while held | - | none | 58: clip 9, 25 | removal 200 ticks after progress 0.95 |
 
-Worked example. Hero standing 7.0 in front of an emerged Tentacle, desired distance drawn 5.4, no attack passing: inside the 3 to 15 hold band it does not walk in. With the hero at 16.0 the rush would approach at 0.119 u/t, but the hide gate (d above 8.0, roll below 100: 100 of 101 draws) sends it home on the first such tick, so the Tentacle's own approach covers at most the band 8.0 down to the desired distance (2.6 units at most, about 22 ticks). Its fast moves are the back-off (23.9 u/s) and the hidden walk home (20.25 u/s).
+Worked example. Hero standing 7.0 in front of an emerged Tentacle, desired distance drawn 5.4, no attack passing: inside the 3 to 15 hold band it does not walk in. With the hero at 16.0 the rush would approach at 0.119 u/t, but the hide gate (d above 8.0, roll below 100: 100 of 101 draws) sends it into the retreat on the first such tick, so the Tentacle's own approach covers at most the band 8.0 down to the desired distance (2.6 units at most, about 22 ticks). Its fast moves are the back-off (23.9 u/s) and the hidden walk home (20.25 u/s).
 
 What a port most likely gets wrong (movement): one speed for all its gaits (approach 7.14, back-off 23.9, walk home 20.25); a smooth approach (the rush clip's keys run 0.080 to 0.176 u/t); chasing beyond the 8.0 hide distance.
 
-Rules in words. Rush. Walk 0.119 per tick (7.14 units per second) while d is above the desired distance, hold facing the hero (turn weight 1.0), back off at 0.398 per tick to the point 17 units from the hero when d is below 3.0. The chase stop discards the step within 2.0 plus the hero's radius during sequencer states 0 to 3. Smash ranges: slot 2 6.0, slot 1 4.0, slot 0 5.0 (the sequencer walks until within the range). The retreat walks home at 20.25 units per second, much faster than the 7.14 of the approach.
+Rules in words. Rush. Walk 0.119 per tick (7.14 units per second) while d is above the desired distance, hold facing the hero (turn weight 1.0), back off at 0.398 per tick to the point 17 units from the hero when d is below 3.0. The chase stop discards the step within 2.0 plus the hero's radius during sequencer states 0 to 3. Smash ranges: slot 2 6.0, slot 1 4.0, slot 0 5.0 (the sequencer walks until within the range). The retreat travels at 20.25 units per second (toward the hero on the mesh, otherwise home), much faster than the 7.14 of the approach.
 
 #### Hit and hurt windows
 
@@ -472,16 +565,16 @@ Conventions are those of "Weapon reach tables" in SPEC-0064 (shared field behavi
 | Slot (phase, clip) | Weapons | Window ticks (level contact) | Centre forward / up / side | Tor ahead, at the tick | Tor ahead, from the start | Tor feet vs origin |
 |---|---|---|---|---|---|---|
 | 0 (B, clip 14) | w1 to w5 | s+18 to s+29 (s+18 to s+29) | -1.4 to 5.7 / -0.1 to 4.1 / -0.1 to 0.2 | -2.8 to 8.2 | -2.8 to 8.6 | -4.5 to 6.0 |
-| 1 (B, clip 6) | w1 to w5 | s+12 to s+17 (s+12 to s+17) | 0.2 to 5.6 / -0.1 to 2.4 / 0.0 to 1.7 | -1.8 to 8.2 | -1.5 to 8.7 | -5.0 to 3.5 |
+| 1 (B, clip 6) | w1 to w5 | s+12 to s+17 (s+12 to s+17) | 0.2 to 5.6 / -0.1 to 2.4 / 0.0 to 1.7 | -1.8 to 8.2 | -1.7 to 8.7 | -5.0 to 3.5 |
 | 2 (B, clip 23) | w1 to w5 | s+8 to s+15 (s+8 to s+15) | -1.9 to 5.7 / -0.1 to 2.9 / -0.5 to 1.1 | -3.4 to 8.2 | -3.5 to 8.7 | -5.0 to 4.5 |
 
 All three blows reach 8.2 ahead and 1.8 to 3.4 behind. The row 239 placements (field) have the same shape with the far reach 8.0 to 8.5.
 
 #### Defence and counters
 
-- Melee dodge: once per hero swing, on the first tick the swing is active, only with the hold below 1, not in a reaction, not in mid-sequence except states 0, 1 and 5, hero within 8.0 and in front. Block never; dodge below 100 for all three classes: 99 of 100 swings. A dodge sets the hold to 120 and plays 55 (57 ticks, an unhittable hop of 11 units back); at the exit the hold is int[0, 120]. The first swing at a fresh Tentacle (hold 0) is dodged 99 percent of the time; after a dodge the hero has on average 60 ticks (0 to 120) in which a swing cannot be dodged. Tor's power step is never dodged.
+- Melee dodge: once per hero swing, on the first tick the swing is active, only with the hold below 1, not in a reaction, not in mid-sequence except states 0, 1 and 5, hero within 8.0 and facing the Tentacle within 60 degrees. Block never; dodge below 100 for all three classes: 99 of 100 swings. A dodge sets the hold to 120 and plays 55 (57 ticks, an unhittable hop of 11 units back); at the exit the hold is int[0, 120]. The first swing at a fresh Tentacle (hold 0) is dodged 99 percent of the time; after a dodge the hero has on average 60 ticks (0 to 120) in which a swing cannot be dodged. Tor's power step is never dodged.
 - Missile dodge: a shot whose path within 120 ticks meets the body: roll below 100 gives outer 6 and the hold 120 (99 of 100); clip 4, 89 ticks. Roberta's quick shots are therefore dodged nearly always while the hold is below 1.
-- Counters: slot 1 (trigger 6, chance 5) is eligible on every tick of a hit reaction when its cooldown is below 1, 3 < d < 10 and the hero is in front: a roll int[0, 100] below 5 (5 of 101) per tick. A reaction lasts 96 ticks, so the 20-damage smash answers a hit with probability 99 percent (mean 20 ticks later) while slot 1 is off cooldown; its cooldown of 300 to 420 ticks means it does so about once per 6 seconds. Row 239 has chance 10 and no cooldown.
+- Counters: slot 1 (trigger 6, chance 5) is eligible on every tick of a hit reaction when its cooldown is below 1, 3 < d < 10 and the hero is in front: a roll int[0, 100] below 5 (5 of 101) per tick. A reaction lasts 96 ticks, so the 20-damage smash answers a hit with probability 99 percent (mean 20 ticks later) while slot 1 is off cooldown; its cooldown of 300 to 420 ticks means it does so about once per 6 seconds. Row 239 has chance 10 and a cooldown of only int[0, 45] ticks.
 - No guard: a swing that reaches the capsule hits.
 
 #### Hero actions against this enemy
@@ -492,7 +585,7 @@ All three blows reach 8.2 ahead and 1.8 to 3.4 behind. The row 239 placements (f
 | First quick swing at a fresh Tentacle | Dodged 99 of 100; 57-tick hop back, then a hold of 0 to 120 |
 | Hits it twice inside the hold window | Both land; reaction 96 ticks, slot 1 counter 99 percent |
 | Roberta's shots | Dodged 99 of 100 while the hold is below 1 |
-| Steps back beyond 8 units | Sinks (100 of 101 once the chooser fails), walks home hidden at 20 units per second, rises again if the hero is within 20 |
+| Steps back beyond 8 units | Sinks (100 of 101 once the chooser fails), travels hidden at 20 units per second toward the hero while he is on its mesh (home otherwise), rises within 5.0 of him (SPEC-0038 Behavior 38) |
 | Guards (L1) facing it | Blocks all three slots (none is unblockable); a blocked slot-2 smash ends two ticks after the block (s + 12 to s + 14), blocked slots 0 and 1 play the 85-tick blocked clip |
 | Hero hurt, knocked down or dead | No new choice; a running swing continues |
 
@@ -534,7 +627,7 @@ Wander variant: a Secret Sewers wanderer (R 30, pause 60 to 240 at 50 percent), 
 1. Whether a wanderer in the middle of a fidget (clip 22) is interrupted by the notice pass. Resolved (Medium-High; proactive (open close-out)): yes; the pass enters state 2 and the state-2 handler runs on that same tick and requests the search animation, which replaces the fidget request (SPEC-0038 Behavior 5, state 2).
 2. Weapon contact geometry (four volumes radius 2.0 and one radius 1.5, height 1.5). Resolved by the general rule (SPEC-0064, Shared field behaviour: Weapon contact and the hero's hurt shape); the distances are in the Weapon reach table; stand-in only for a port without attachment frames: a swing hits a level hero inside the "at the tick" range of the slot's row (2.8 behind to 8.2 ahead for slot 0, 1.8 behind to 8.2 ahead for slot 1, 3.4 behind to 8.2 ahead for slot 2).
 3. Whether the Meridell Sewers emerge-1 and emerge-3 placements can be woken by anything but the hero's standing within 0.7 or 2.1 units. Resolved (High; proactive (open close-out)): a waiting enemy leaves state 8 only by the emerge-distance test, the group alarm of its group, a script call that hands it to the alert state, a hit, or a socialize pull (SPEC-0038 Behavior 40). A placement with cue word 0 cannot be hit while it waits, the packs of these placements make no such script call, and these rows have no socialize flag, so only the hero's standing within the distance and the group alarm can wake them.
-4. The tick on which phase 1 of state 14 ends when the Tentacle is already home. Resolved (Medium-High; proactive (open close-out)): the tick after the idle pick request (request on tick t, clip current from tick t + 1; SPEC-0038 Behavior 50).
+4. The tick on which phase 1 of state 14 ends when the Tentacle is already at its walk target. Resolved (High; proactive (open close-out)): its first phase-1 tick. The walker requests the idle pick on that tick and the test that follows reads the requested id, so phase 2 is requested at once.
 
 ### Slorg and Giant Slorg (rows 229 and 230)
 
@@ -587,6 +680,7 @@ Slot 0 projectile: flight mode 0 (straight), launch speed 1.0 per tick (Giant 1.
 | 2, 21, 4 (G) | wander walk, rush walk, patrol walk | clip 0 (21 keys, loops, forward 2.90 units per second = 0.048 per tick) |
 | 3, 14 (G), 5 (G), 19 (G) | rest fidget | clip 3 (57 keys, one-shot), gate s + 224 |
 | 1, 22, 7 (G) | holds, guard stand (G) | clip 7 (18 keys, loops) |
+| 60, 61 (G) | (in the Giant's table only) | clip 19 (42 keys, loops), clip 20 (22 keys, one-shot) |
 | 6, 8, 15 (G) | patrol fidget, guard look (G) | clip 2 (30 keys), gate s + 116 |
 | 16 | search look, victory pose (Slorg 73) | clip 5 (32 keys, one-shot), gate s + 124 |
 | 18, 13 (G) | alert | clip 6 (10 keys, one-shot), gate s + 37 |
@@ -594,8 +688,8 @@ Slot 0 projectile: flight mode 0 (straight), launch speed 1.0 per tick (Giant 1.
 | 34 | slot 0 strike (B, the spit) | clip 9 (23 keys, one-shot, event word 0x24 on key 8 only), gate s + 89 |
 | 39 | slot 1 strike (B, the bite) | clip 10 (15 keys, one-shot, weapon-3 bit 0x4 on keys 5 to 7) |
 | 43 | slot 2 wind-up (A) | clip 11 (11 keys, one-shot, forward 0.41 units per second), gate s + 41 (Giant s + 32) |
-| 44 | slot 2 strike (B, the run) | clip 12 (7 keys, loops, weapon-1 bit 0x1 on every key, forward 27.56 units per second = 0.459 per tick; Giant at 1.3: 35.83 = 0.597 per tick) |
-| 47 | slot 2 recovery (E) | clip 13 (25 keys, one-shot, forward 2.03 units per second), gate s + 96 (Giant s + 74) |
+| 44 | slot 2 strike (B, the run) | clip 12 (7 keys, loops, weapon-1 bit 0x1 on every key, forward 27.56 units per second = 0.459 per tick; Giant at 1.3 while the sequencer is in state 7: 35.83 = 0.597 per tick; after a hit, in state 8, the Giant runs at rate 1.0) |
+| 47 | slot 2 recovery (E) | clip 13 (25 keys, one-shot, forward 2.03 units per second), gate s + 96 on both rows (sequencer state 12 stores no speed word, so the Giant's word 1.3 does not apply) |
 | 53 / 54 | missile dodge | clip 23 (15 keys, one-shot, sideways 3.23 units per second) / clip 14 (sideways -3.08), gate s + 57 |
 | 55 | melee dodge | clip 15 (15 keys, one-shot, backward 5.60 units per second), gate s + 57 |
 | 57, 62 | hit reaction kind 0, kind 3 first part | clip 16 (10 keys, one-shot), gate s + 37 |
@@ -606,14 +700,14 @@ Slot 0 projectile: flight mode 0 (straight), launch speed 1.0 per tick (Giant 1.
 | 73 | victory pose | Slorg clip 5 (gate s + 124); Giant clip 3 (gate s + 224) |
 | 81, 82 (G) | disappear, appear (unused by these rows: no Display-0 setter, no retreat) | clip 18 / clip 4 |
 | 17 | search end | none: when the search countdown runs out, the setter with 0 runs at once |
-| 33, 35, 36, 37, 38, 40, 41, 42, 45, 46 | wind-ups of slots 0 and 1, follow-throughs, blocked clips, recoveries of slots 0 and 1, charge follow-through and blocked | none: skipped in the same tick |
+| 33, 35, 36, 37, 38, 40, 41, 42, 45, 46 | wind-ups of slots 0 and 1, follow-throughs, blocked clips, recoveries of slots 0 and 1, charge follow-through and blocked | none: a missing wind-up, blocked clip or recovery is skipped with no clip; with a missing follow-through the strike clip runs on (to its gate, or in a charge until state 12) |
 | 4, 6, 7, 8 (Slorg only) | patrol walk, patrol fidget, guard stand and look | none: the request plays clip 0, the walk clip (see Edge cases) |
 
 #### Start and wake
 
 Slorg default states: 5 (wander) on 9, 6 (patrol) on 7, 7 (guard) on 2, 8 (hidden) on 8; Giant: 5 on 6, 6 on 6, 7 on 2, none hidden. Emerge distances (Slorg, state 8): 1 (2, the Treasure Vault pair in group 1), 5, 10 (3), 15 (cue word 1: never hidden) and 20; cue word 0 on the others.
 
-- **Hidden (state 8).** The Slorg stands at home playing id 9 (it walks home first at 2.9 units per second if displaced by more than 0.35), not drawn and not hittable. Wake test (SPEC-0038 Behavior 40) against emerge distance x F1 (a standing hero 0.7: 10 becomes 7.0, 20 becomes 14); emerge clip 10 (77 ticks); agro at w + 78; set-up w + 79; first choice w + 80. The Treasure Vault pair (emerge 1, group 1) is a pure ambush: each rises when the hero stands within 0.7 units or when the other has entered agro (15 to 45 ticks later).
+- **Hidden (state 8).** The Slorg stands at home playing id 9 (it walks home first at 2.9 units per second if displaced by more than 0.35), not drawn and not hittable. Wake test (SPEC-0038 Behavior 40) against emerge distance x F1 (a standing hero 0.7: 10 becomes 7.0, 20 becomes 14); emerge clip 10 (77 ticks); agro at w + 78; set-up w + 79; first choice w + 80. The Treasure Vault pair (emerge 1, group 1) is a pure ambush: each rises when the hero stands within 0.7 units or when the other has entered agro (0 to 46 ticks later).
 - **Wander, patrol, guard (5, 6, 7).** As the shared rules. A Slorg walks at 0.048 per tick, so a wander leg of 20 units takes 7 seconds; its rest fidget 3 plays for 224 ticks; the idle fidgets 115 and 116 add occasional clips.
 - **Search (state 2).** A notice pass plays 16 (look, 124 ticks); a pass while 18 is not playing requests 18 (10 keys, 37 ticks) and agro follows when its gate passes. With no pass the search countdown int[30, 119] runs; at zero the table has no id 17, so the setter with 0 runs at once and the Slorg returns to its default state. The Slorg's pass chance at distance d (standing hero, in the 90 degree front cone) is 1 inside 2.1 (3 x 0.7), roll A below 60 of 100, and chance(d) = 75 - 65 (d - 3) / 37 between 2.1 and 28, halved outside the cone. The Giant sees much farther: for a standing hero 3.5 to 49 units (spotted by a running hero at up to 122 units), chance 99 - 79 (d - 5) / 65, no cone (cosine 0.0).
 - **Return to the default** after losing the hero: the shared exits (leash, lost-sight search, victory pose). A Slorg whose default is 8 walks home and hides again; patrols and wanderers resume.
@@ -634,13 +728,13 @@ As SPEC-0038 Behavior 44: recovery countdown, missile defence, melee defence, lo
 | Approach (inner 0) | 21 -> clip 0 | 21, loops | 2.90 units per second | Until d < desired |
 | Back off (inner 2) | 23 -> clip 8 | 21, loops | 1.32 units per second backward | Toward hero - dir x 22.0 (Giant 27.0); until d > desired |
 | Spit (slot 0) | 34 -> clip 9 | 23 | 1.0 | Bolt launched on s + 32; B gate s + 89 (no C), end path s + 90 |
-| Bite (slot 1) | 39 -> clip 10 | 15 | wind-up 1.0 (request tick), strike 2.0 | Window opens s + 11. Slorg: first touch on a still hero s + 11 (any start from the chase stop 2.35 to the range 3.0); Giant: s + 14 (start 4.2 to 5.0; its chase stop is 4.175). Whiff: gate s + 29, end path s + 30; after a hit on s + 11: gate s + 46, end path s + 47 (Giant, hit on s + 14: gate s + 43, end path s + 44); blocked on the touch tick t: state 4 at t + 1, no D, end path t + 2 |
-| Charge (slot 2) | A 43 -> clip 11, B 44 -> clip 12, E 47 -> clip 13 | 11 / 7 / 25 | 1.0 (Giant 1.3) | State 6: A to its gate; state 7: run; state 12: E to its gate, end path |
+| Bite (slot 1) | 39 -> clip 10 | 15 | wind-up 1.0 (request tick), strike 2.0 | Window opens s + 11. Slorg: first touch on a still hero s + 11 to s + 13 by distance (s + 12 from the chase stop 2.35 to 2.7, s + 13 at 2.8, s + 11 at the range 3.0); Giant: s + 14 (start 4.2 to 5.0; its chase stop is 4.175). Whiff: gate s + 29, end path s + 30; after a hit on s + 11: gate s + 46, end path s + 47 (Giant, hit on s + 14: gate s + 43, end path s + 44); blocked on the touch tick t: state 4 at t + 1, no D, end path t + 2 |
+| Charge (slot 2) | A 43 -> clip 11, B 44 -> clip 12, E 47 -> clip 13 | 11 / 7 / 25 | 1.0 (Giant 1.3 in states 6 and 7 only; states 8 and 12 run at 1.0) | State 6: A to its gate; state 7: run; state 12: E to its gate, end path |
 | Melee dodge (outer 5) | 55 -> clip 15 | 15 | 1.0 | Gate s + 57, then the defence exit |
 | Missile dodge (outer 6) | 53 or 54 -> clip 23 / 14 | 15 | 1.0 | Gate s + 57, then the defence exit |
 | Hit reaction kind 0 (outer 10) | 57 -> clip 16 | 10 | 1.0 | Gate s + 37, then outer 0 |
 | Hit reaction kind 3 (blocked charge) | 62 -> clip 16, then 64 -> clip 20 | 10 / 22 | 1.0 | s + 37, then s + 85, then outer 0 (about 124 ticks) |
-| Wait in line (outer 12) | 2 -> clip 0 (the walk clip; the same clip as the rush id 21) | 21 | 2.90 units per second | Stand-off point in a 10 x 10 square around the hero; 73 on arrival |
+| Wait in line (outer 12) | 2 -> clip 0 (the walk clip; the same clip as the rush id 21) | 21 | 2.90 units per second | First stand-off point in a 10 x 10 square around the hero; 73 on arrival, then int[600, 800] ticks and a new point in a 50 x 50 square |
 | Victory pose | 73 | | 1.0 | Slorg gate s + 124; Giant s + 224 |
 | Dead | 58 -> clip 17 | 40 | 1.0 | Plays once; disappear 300 from progress 0.95 |
 
@@ -654,7 +748,7 @@ Slots tested 2, 1, 0 each tick under the usual gates (hero attackable, recovery 
 |---|---|---|
 | 0 < d <= 5 | 74 % (slot 1) | 74 % (slot 1) |
 | 5 < d < 6 | 93 % (slot 1 74, slot 0 19) | 87 % (slot 2 49, slot 1 38) |
-| 6 <= d <= 7 | 87 % (slot 2 49, slot 0 38) | 49 % (slot 2) |
+| 6 < d <= 7 | 87 % (slot 2 49, slot 0 38) | 49 % (slot 2) |
 | 7 < d < 20 | 87 % (slot 2 49, slot 0 38) | 87 % (slot 2 49, slot 0 38) |
 | 20 <= d < 30 | 49 % (slot 2) | 87 % (slot 2 49, slot 0 38) |
 | 30 <= d < 100 | 0 | 74 % (slot 0) |
@@ -670,16 +764,16 @@ Choice tick c: for a missile slot sequencer state 0 goes to state 1 at once (no 
 
 1. Choice tick c: sequencer state 6. Each tick of state 6 the enemy aims at the hero with weight 1.0 (turn value) and stores its own position as the run's start point. A (id 43, clip 11) is requested on c and plays to its gate at c + 41 (Giant c + 32). During A the enemy turns to the hero every tick, so it tracks a hero who circles.
 2. Tick c + 41 (Giant c + 32): A passes its gate, B (id 44, clip 12) is requested and state 7 is set with the tick counter 0. The enemy's heading is fixed from this tick on; the run never steers.
-3. State 7 from the next tick: the counter goes up by one, t = the distance run from the start point. Each tick the strike test runs against the weapon-1 volume (radius 2.0, height 4.0; the clip carries bit 0x1 on every key so the volume is live for the whole run). A hit goes to state 8; a blocked strike to state 9; t at least the drawn charge distance goes to state 12; more than 100 ticks with speed at most 0.001 also goes to 12. Per-tick travel 0.459 (Giant 0.597); the charge distance is a float[12, 25) drawn at the choice (the draw uses the selected slot's own range words, so it is the slot-2 range only when slot 2 was the slot just chosen), so the run lasts 27 to 55 ticks (Giant 21 to 42).
-4. State 8 (after a hit): kind 0 plays C (id 45), which is missing, so nothing changes; the run continues until t reaches the charge distance or the navmesh blocked flag is set, then state 12. The strike test is not run again, so a charge hits at most once. A hit deals 6 damage and knockback 3 (the hero goes to his knockdown state 48, SPEC-0036), then the Slorg runs on through him.
+3. State 7 from the next tick: the counter goes up by one, t = the distance run from the start point. Each tick the strike test runs against the weapon-1 volume (radius 2.0, height 4.0; the clip carries bit 0x1 on every key so the volume is live for the whole run). A hit goes to state 8; a blocked strike to state 9; t at least the drawn charge distance goes to state 12; more than 100 ticks with speed at most 0.001 also goes to 12. Per-tick travel 0.459 (Giant 0.597); the charge distance is a float[12, 25) drawn at the choice (the draw uses the selected slot's own range words, so it is the slot-2 range only when slot 2 was the slot just chosen), so a run that hits nothing lasts 27 to 55 ticks (Giant 21 to 42).
+4. State 8 (after a hit): kind 0 plays C (id 45), which is missing, so nothing changes; the run continues until t reaches the charge distance or the navmesh blocked flag is set, then state 12. The strike test is not run again, so a charge hits at most once. A hit deals 6 damage and knockback 3 (the hero goes to his knockdown state 48, SPEC-0036), then the Slorg runs on through him. State 8 stores no speed word, so from the tick after the hit both run at rate 1.0 (0.459 per tick): a Giant that hits slows down, and its run lasts longer than the figure above.
 5. State 9 (blocked): the slot's blocked-charge kind 4 is not 0, 1 or 2, so hit-reaction kind 3 starts (ids 62 then 64: 37 + 85 ticks of staggering, the Slorg has stopped its run). A hero holding L1 facing the Slorg (dot at most -0.5) blocks the charge. The shield absorbs the hit.
-6. State 12: E (id 47, clip 13) plays to its gate (96 ticks; Giant 74), then the end path (recovery int[60, 120], slot 2 cooldown int[30, 180]). Total: 41 + (27 to 55) + 96 = 164 to 192 ticks (Giant 32 + (21 to 42) + 74 = 127 to 148).
+6. State 12: E (id 47, clip 13) plays to its gate (96 ticks on both rows; E runs at rate 1.0), then the end path (recovery int[60, 120], slot 2 cooldown int[30, 180]). Total for a run that hits nothing: 41 + (27 to 55) + 96 = 164 to 192 ticks (Giant 32 + (21 to 42) + 96 = 149 to 170).
 
 A hero standing at distance D in front of the Slorg (measured when the run starts) is struck on the first run tick on which his centre is within about 3.8 ahead of the Slorg's centre (the "at the tick" reach of weapon 1, Weapon reach table), so the charge connects when the drawn distance exceeds about D - 3.8: for D = 12 always, for D = 20 with probability (25 - 16.2) / 13 = 68 percent, for D = 28 about 6 percent, from about 28.8 never (same rule for the Giant). Medium (level hero, straight line).
 
 #### Bite (slot 1)
 
-For d above 3.0 (Giant 5.0) the sequencer starts in state 0 and walks (id 21, 0.048 per tick) until within the range, then state 1 on the next tick; the chase stop discards a step within the sum of the radii (1.175 + hero radius; Giant 3.0 + hero radius). Because the band is 0 to 6, a Slorg at 5 units spends about 40 ticks walking in before it swings. The bite's window opens at s + 11 and weapon 3 (radius 5.0, height 3.0) touches a still hero from any distance the Slorg can start the swing from: on s + 11 for the Slorg (s + 12 for a hero at exactly 2.5 units), on s + 14 for the Giant (which starts 4.2 to 5.0 away); after a Giant's hit on s + 14 the gate is s + 43 and the end path s + 44. Damage 20 (Giant 25 and a stun of 6 to 8 seconds on 100 of 101 rolls). Whiff: gate s + 29, end path s + 30; after a hit: the clip finishes at rate 1.0, gate s + 46, end path s + 47 (gate s + 45 and end path s + 46 for the hit on s + 12). A blocked bite goes to state 4 at s + 12; D is missing, so state 5 follows and the end path is s + 13.
+For d above 3.0 (Giant 5.0) the sequencer starts in state 0 and walks (id 21, 0.048 per tick) until within the range, then state 1 on the next tick; the chase stop discards a step within the sum of the radii (1.175 + hero radius; Giant 3.0 + hero radius). Because the band is 0 to 6, a Slorg at 5 units spends about 40 ticks walking in before it swings. The bite's window opens at s + 11 and weapon 3 (radius 5.0, height 3.0) touches a still hero from any distance the Slorg can start the swing from: between s + 11 and s + 13 for the Slorg (s + 12 for a hero 2.35 to 2.7 away, s + 13 at 2.8, s + 11 at 3.0), on s + 14 for the Giant (which starts 4.2 to 5.0 away); after a Giant's hit on s + 14 the gate is s + 43 and the end path s + 44. Damage 20 (Giant 25 and a stun of 6 to 8 seconds on 100 of 101 rolls). Whiff: gate s + 29, end path s + 30; after a hit: the clip finishes at rate 1.0, gate s + 46, end path s + 47 (gate s + 45 and end path s + 46 for the hit on s + 12; s + 44 and s + 45 for one on s + 13). A blocked bite goes to state 4 at s + 12; D is missing, so state 5 follows and the end path is s + 13.
 
 #### Movement
 
@@ -691,8 +785,8 @@ Movement table (movement pass; both rows, the Giant's values in brackets where t
 | Rush hold (inner 1) | none | 0 | 0 | aim 1.0 | 22: clip 7, 18, loop | d below 5.0 (6.0) or above 20.0 (25.0) |
 | Back off (inner 2) | root, backward | 0.0220 | 1.32 | faces the hero | 23: clip 8, 21, loop | d above desired; point 22 (27) from the hero |
 | Emerge (state 8 wake) | root | 2.02 units forward over the clip | - | none | 10: clip 4, 20, one-shot | gate |
-| Charge wind-up (state 6) | root | 0.249 units over the clip at the wind-up word | - | aim 1.0 each tick | 43: clip 11 (Giant at word 1.3) | gate c + 41 (c + 32) |
-| Charge run (states 7, 8) | root x strike word | 0.459 (0.597) average | 27.56 (35.83) | none: the heading is fixed | 44: clip 12, 7, loop | charge distance float[12, 25); non-solid only on state-7 ticks (kind 0) |
+| Charge wind-up (state 6) | root | 0.30 units forward net over the clip's keys (first back, then forward) | - | aim 1.0 each tick | 43: clip 11 (Giant at word 1.3) | gate c + 41 (c + 32) |
+| Charge run (states 7, 8) | root x strike word in state 7; rate 1.0 in state 8 (after a hit) | 0.459 (0.597) average; the Giant 0.459 in state 8 | 27.56 (35.83; 27.56 in state 8) | none: the heading is fixed | 44: clip 12, 7, loop | charge distance float[12, 25); non-solid only on state-7 ticks (kind 0) |
 | Dodges | root | 53: 3.24 sideways, 54: 3.08 to the other side, 55: 5.60 backward over the clip | - | none | clips 23, 14, 15 (15 keys) | gate |
 | Hit reaction kind 0, kind 3 | none (64: 0.57 forward) | 0 | 0 | snapped to the attacker | 57, 62: clip 16; 64: clip 20 | gate |
 | Death | none | 0 | 0 | none | 58: clip 17 | removal |
@@ -707,8 +801,8 @@ Rules in words. Rush archetype at 2.90 units per second (0.048 per tick) while d
 
 | Attack | Window | Hits | Damage per hit before armour |
 |---|---|---|---|
-| Spit | launch tick s + 32 (bolt arrives distance/1.0 ticks later) | one bolt | 15 (Giant 25) |
-| Bite | s + 11 to s + 16 | one, on the first touching tick: s + 11 (Slorg), s + 14 (Giant) | 20 (Giant 25 and stun) |
+| Spit | launch tick s + 32 (bolt arrives distance/1.0 ticks later; Giant distance/1.2) | one bolt | 15 (Giant 25) |
+| Bite | s + 11 to s + 16 | one, on the first touching tick: s + 11 to s + 13 by distance (Slorg), s + 14 (Giant) | 20 (Giant 25 and stun) |
 | Charge | from the first run tick until contact | one | 6, knockback 3 |
 
 The Slorg can be struck in every state except a dodge (outer 5 and 6), while hidden with cue word 0, and while dead. A hit cancels a spit, a bite or a charge in progress (hit reaction), apart from a blocked bite.
@@ -719,19 +813,19 @@ Conventions are those of "Weapon reach tables" in SPEC-0064 (shared field behavi
 
 | Kind, slot (phase, clip) | Weapon | Window ticks (level contact) | Centre forward / up / side | Tor ahead, at the tick | Tor ahead, from the start | Tor feet vs origin |
 |---|---|---|---|---|---|---|
-| Slorg 1 bite (B, clip 10) | w3 (5.0 x 3.0) | s+11 to s+16 (s+11 to s+16) | -1.1 to 0.8 / 2.1 to 2.4 / 0.1 to 0.5 | -6.2 to 6.4 | -6.4 to 7.1 | -4.0 to 6.0 |
-| Slorg 2 charge (B, clip 12) | w1 (2.0 x 4.0) | s+1 to s+27 (s+1 to s+27) | -0.7 to 0.7 / -0.2 to 2.3 / 0.0 | -3.4 to 3.8 | -2.2 to 15.3 | -5.5 to 4.5 |
-| Giant Slorg 1 bite (B, clip 10) | w3 (5.0 x 3.0) | s+11 to s+16 (s+11 to s+16) | -1.2 to 1.4 / 2.7 to 3.5 / 0.1 to 0.7 | -6.4 to 7.2 | -6.6 to 7.9 | -3.0 to 7.0 |
+| Slorg 1 bite (B, clip 10) | w3 (5.0 x 3.0) | s+11 to s+16 (s+11 to s+16) | -1.1 to 0.8 / 2.1 to 2.4 / 0.1 to 0.5 | -6.2 to 6.4 | -6.5 to 7.0 | -4.0 to 6.0 |
+| Slorg 2 charge (B, clip 12) | w1 (2.0 x 4.0) | s+1 to s+27 (s+1 to s+27) | -0.7 to 0.7 / -0.2 to 2.3 / 0.0 | -3.4 to 3.8 | -2.2 to 15.4 | -5.5 to 4.5 |
+| Giant Slorg 1 bite (B, clip 10) | w3 (5.0 x 3.0) | s+11 to s+16 (s+11 to s+16) | -1.2 to 1.4 / 2.7 to 3.5 / 0.1 to 0.7 | -6.4 to 7.2 | -6.7 to 7.8 | -3.0 to 7.0 |
 | Giant Slorg 2 charge (B, clip 12) | w1 (2.0 x 4.0) | s+1 to s+21 (s+1 to s+21) | -0.7 to 0.7 / 0.1 to 3.3 / 0.0 | -3.4 to 3.8 | -2.2 to 15.6 | -5.0 to 5.5 |
 
-The bite reaches 6.4 ahead (Giant 7.2) and about the same behind; the charge volume is narrow (3.4 behind to 3.8 ahead at the tick) and its far figure (15.3, Giant 15.6) is the run's own travel, since the charge window opens on the first tick of the run.
+The bite reaches 6.4 ahead (Giant 7.2) and about the same behind; the charge volume is narrow (3.4 behind to 3.8 ahead at the tick) and its far figure (15.4, Giant 15.6) is the run's own travel, since the charge window opens on the first tick of the run.
 
 #### Defence and counters
 
-- Melee dodge (once per hero swing, hold below 1, not in a reaction, not mid-sequence except sequencer states 0, 1 and 5, hero within 8.0 and in front): the block roll never passes; the dodge roll passes below 50 for every class on the Slorg (49 of 100) and below 100 on the Giant (99 of 100). A dodge sets the hold to 60 and plays 55 (57 ticks, about 5.6 units backward); at the exit the hold is int[60, 120]. Tor's power step is never dodged.
-- Missile dodge: a hero shot whose path within 60 ticks meets the body: roll below 75 (Slorg, 74 of 100) or below 100 (Giant, 99 of 100) plays 53 or 54 (57 ticks, about 3 units to one side).
+- Melee dodge (once per hero swing, hold below 1, not in a reaction, not mid-sequence except sequencer states 0, 1 and 5, hero within 8.0 and facing the Slorg within 60 degrees): the block roll never passes; the dodge roll passes below 50 for every class on the Slorg (49 of 100) and below 100 on the Giant (99 of 100). A dodge sets the hold to 60 and plays 55 (57 ticks, about 5.6 units backward); at the exit the hold is int[60, 120]. Tor's power step is never dodged.
+- Missile dodge: on every tick on which a hero shot's path within 60 ticks meets the body (hold below 1): roll below 75 (Slorg, 74 of 100) or below 100 (Giant, 99 of 100) plays 53 or 54 (57 ticks, about 3 units to one side).
 - Hit reaction kind 0: 37 ticks (id 57, clip 16); restarts on each hit.
-- Counters. Slorg slot 1, trigger 1 (the active hero's recover window is open; Tor's swing clips carry it, Roberta's do not): a Slorg within 6 units and in front of Tor starts the 20-damage bite on any tick of the window with probability 50/101 (roll int[0, 100] below 50) in any outer sub-state (the counter choice has no sub-state gate, so it can replace a spit in progress with the bite), and then waits the bite's cooldown of 30 to 60 ticks; this makes close combat with Tor costly. The Giant's slot 1, trigger 6: on every tick of a hit reaction it rolls 20/101 for the bite, so a hit on a Giant inside 6 units in front of it is answered within a few ticks (probability about 99.97 percent over the 37-tick reaction; mean 4 ticks) unless the 300 to 600 tick cooldown is running: a 25-damage bite with a 6 to 8 second stun. Slot 2's trigger 5 needs a blocked bite and L1 held and a distance above 6, which a blocked bite cannot have, so it never fires.
+- Counters. Slorg slot 1, trigger 1 (the active hero's recover window is open; Tor's swing clips carry it, Roberta's do not): a Slorg with Tor within 6 units and inside the bite's arc (the Slorg faces him within 22.5 degrees) starts the 20-damage bite on any tick of the window with probability 50/101 (roll int[0, 100] below 50) in any outer sub-state (the counter choice has no sub-state gate, so it can replace a spit in progress with the bite), and then waits the bite's cooldown of 30 to 60 ticks; this makes close combat with Tor costly. The Giant's slot 1, trigger 6: on every tick of a hit reaction it rolls 20/101 for the bite, so a hit on a Giant from inside 6 units (it turns to the attacker, and the slot's arc is 22.5 degrees) is answered within a few ticks (probability about 99.97 percent over the 37-tick reaction; mean 4 ticks) unless the 300 to 600 tick cooldown is running: a 25-damage bite with a 6 to 8 second stun. Slot 2's trigger 5 needs a blocked bite with L1 held and a distance inside slot 2's band (above 6; Giant above 5), while a bite only starts within 3.0 (Giant 5.0), so it can fire only if the hero has moved out past that distance by the block (practically never).
 
 #### Hero actions against these enemies
 
@@ -746,17 +840,17 @@ The bite reaches 6.4 ahead (Giant 7.2) and about the same behind; the charge vol
 | Quick or normal swing in front within 8 | Dodged 49 of 100 | Dodged 99 of 100 |
 | Tor swings inside 6 units in front | Bite counter 50 of 101 a tick during the recover window | Not triggered by the swing |
 | Lands a hit | Damage by SPEC-0036, doubled if not in agro; 37-tick reaction | Damage minus 5; 37-tick reaction; bite counter about 99.97 percent unless on cooldown |
-| Roberta's shots | Dodged 74 of 100 | 99 of 100 |
+| Roberta's shots | 74-in-100 dodge roll on every tick a shot is on course while the hold is below 1 | 99 in 100, the same way |
 | Hero hurt, knocked down or dead | No new choice; cooldowns stop; a running swing or charge continues | same |
 
 #### Edge cases for implementers
 
 - Sentries and rests. The Slorg table has no ids 6, 7 or 8, so a Slorg guard (two placements) and a patrol fidget play clip 0, the walk clip, in place of the stand or look clip: its root travel (2.9 units per second) carries it off its post; when it is farther than 0.5 from home it walks home with the same clip. The result is a slow shuffle around the post. The Giant has all three ids.
-- The charge distance. Every normal attack choice redraws the stored distance of every charge slot from the range words of the slot just chosen. After choosing slot 0 or slot 1 the stored distance for slot 2 is a draw from float[0, 0) = 0, which would end a counter charge at once; because slot 2's counter cannot fire, only a normal choice of slot 2 (which redraws from slot 2's own range) ever runs a charge.
+- The charge distance. Every normal attack choice redraws the stored distance of every charge slot from the range words of the slot just chosen. After choosing slot 0 or slot 1 the stored distance for slot 2 is a draw from float[0, 0) = 0, which would end a counter charge at once; because slot 2's counter practically never fires (see Counters), in practice only a normal choice of slot 2 (which redraws from slot 2's own range) runs a charge.
 - A charge needs a route to the hero even at point-blank range; the spit and the bite do not (the bite needs d < 10 or a route).
-- Packs: the manager weight is 2, but with the starting gear (capacity 0) only the first listed attacker may start an attack; the other Slorgs of a pack wait in line (outer 12) in a 10 x 10 square about the hero and attack as the first one leaves agro or the capacity grows.
-- A killing blow on the hero sends the attacker to the victory pose (Slorg clip 5, 124 ticks; Giant clip 3, 224 ticks), then the default state.
-- The Slorg's alarm group (the two Treasure Vault ambushers) works as the shared rule: the second wakes within 15 to 45 ticks of the first entering agro.
+- Packs: the manager weight is 2, but with the starting gear (capacity 0) only the first listed attacker may start an attack; the other Slorgs of a pack wait in line (outer 12; first point in a 10 x 10 square about the hero, later points in a 50 x 50 square) and attack as the first one leaves agro or the capacity grows.
+- A killing bite or charge hit on the hero sends the attacker to the victory pose (Slorg clip 5, 124 ticks; Giant clip 3, 224 ticks), then the default state. A kill by the spit bolt does not: only the strike test of a weapon swing or charge run asks for the pose, for every kind.
+- The Slorg's alarm group (the two Treasure Vault ambushers) works as the shared rule: the second wakes at its next alarm check, 0 to 46 ticks after the first enters agro.
 - The Giant's damage reduction makes a weak sword hit worth 0: a product of 5 or less becomes 0 damage (the hit lands as absorbed).
 - A Giant's bite stun is a hero status: for 6 to 8 seconds the hero cannot act while the Giant keeps spitting and charging.
 
@@ -806,7 +900,7 @@ Five kinds make up the batch: the Biting Spellbook (monster type 60, variant 0, 
 
 - **Visible kinds.** Every row has Display in default 1, so none of the hidden-minion rules apply: no state 21, no decloak clip, no state 23 on the way home. A flyer is drawn and hittable in every state except the dodge sub-states (SPEC-0036, Hittable predicate) and, for one Crokabek placement, the hide pose of state 8 (see Start states). State 2 is the ordinary alerted search of SPEC-0038 Behavior 5.
 - **Element and status.** Target type T is 5 on all five rows. No melee slot of the batch carries a hero status. The only status in the batch is the curse of the Swamp Crokabek's missile slot, which can never fire (see that kind).
-- **Notice values (identical on all five).** View cosine 0.707 (45 degrees half-angle), awareness 50 (roll A: int[1, 100] at most 50), awareness timer 30 (a check can pass only on one tick in every 32), near-edge chance 80 at the near range and far-edge chance 10 at the far range, no always-has-line-of-sight. Near range 10 on all rows; far range 40 for the Spellbooks and 60 for the Crokabeks. The chance between the edges is 80 - 70 (d - 10) / (far - 10) over the unscaled band; both band edges are scaled by F1 of the hero's action state (0.7 standing, 0.75 slow walk, 1.5 walking, 1.75 running, 1.0 otherwise). Inside the scaled near edge the check passes after roll A alone (50 percent per check). The chance is halved when the hero is outside the view cone. Examples for a standing hero: Crokabek at 20 units chance 66, at 30 units 52, at 40 units 38 (far edge 42); Spellbook at 20 units chance 57, at 28 units 38 (far edge 28). Roll B must be strictly below the chance, so a chance of 66 passes on 65 of 100 draws.
+- **Notice values (identical on all five).** View cosine 0.707 (45 degrees half-angle), awareness 50 (roll A: int[1, 100] at most 50), awareness timer 30 (a check can pass only on one tick in every 32), near-edge chance 80 at the near range and far-edge chance 10 at the far range, no always-has-line-of-sight. Near range 10 on all rows; far range 40 for the Spellbooks and 60 for the Crokabeks. The chance between the edges is 80 - 70 (d - 10) / (far - 10) over the unscaled band; both band edges are scaled by F1 of the hero's action state (0.7 standing, 0.75 slow walk, 1.5 walking, 1.75 running, 0.5 in hero action states 21, 22 and 41, 0.3 in state 23, 1.0 otherwise). Inside the scaled near edge the check passes after roll A alone (50 percent per check). The chance is halved when the hero is outside the view cone. Examples for a standing hero: Crokabek at 20 units chance 66, at 30 units 52, at 40 units 38 (far edge 42); Spellbook at 20 units chance 57, at 28 units 38 (far edge 28). Roll B must be strictly below the chance, so a chance of 66 passes on 65 of 100 draws.
 - **Search state.** Crokabek rows search for 120 ticks (search timer 120 to 120), Spellbook rows for 0 ticks.
 - **Weights in the attack manager** (SPEC-0038 Behavior 45): Crokabek 0, Swamp Crokabek 0, Mountain Crokabek 5, both Spellbooks 5. All five are approach 4, so each can be held back into the wait in line (outer 12) when the manager says wait; the stand-off radius (row +0xB0) is 10 for the Crokabeks and 15 for the Spellbooks. At starting gear (capacity 0) the first listed attacker of any group never waits and every later entry waits when the weights of the entries before it sum to more than 0: weight-0 Crokabeks never make the ones behind them wait, one weight-5 flyer does.
 - **Socialize.** Row +0x40 is 0 on all five rows, so none of them chats (SPEC-0038 Behavior 10).
@@ -833,11 +927,11 @@ Five kinds make up the batch: the Biting Spellbook (monster type 60, variant 0, 
 | Death disappear timer | 10 | 10 | 1 | 1 | 1 |
 | Blocking angle, damage reduction | 0, 0 | 0, 0 | 0, 0 | 0, 0 | 0, 0 |
 
-(The percent chances are rolls strictly below the value, so 30 passes on 29 of 100 draws and 100 on 99 of 100 for the block and dodge rolls; SPEC-0038 Behavior 44.)
+(The dodge rolls and the missile block roll pass strictly below the value, so 30 passes on 29 of 100 draws and 100 on 99 of 100; the melee block roll passes at or below its value, which changes nothing here because every melee block chance of the five is 0; SPEC-0038 Behavior 44.)
 
 #### Where they stand: default states and counts
 
-Counts are placements the player can meet (confirmed or plausibly loaded), without the CUT test block of pack 1259; a Biting Spellbook block of 18 placements (region 1331 of the Library) has no loader in any module and is listed apart.
+Counts are placements the player can meet (confirmed or plausibly loaded), without the CUT test block of pack 1259; a Biting Spellbook block of 18 placements (region 1331 of the Library) has no loader in any module and is listed apart. These totals add up placement records of every character set, and some sets of a pack repeat the same spots (for example regions 1235 and 1236 hold six Crokabeks each at matching spots, and regions 1231 and 1232 share several with them), so they are not numbers of enemies present together: each pack's level script decides which set is loaded (Medium for the sets of packs other than 735).
 
 | Kind | State 0 | State 5 (wander) | State 6 (patrol) | State 7 (sentry) | State 8 (hover, wake) | State 9 (follow a named character) |
 |---|---|---|---|---|---|---|
@@ -847,7 +941,7 @@ Counts are placements the player can meet (confirmed or plausibly loaded), witho
 | Mountain Crokabek | 0 | 1 | 16 | 0 | 0 | 3 |
 | Swamp Crokabek | 0 | 2 | 0 | 0 | 12 | 0 |
 
-Main places: Biting Spellbook: Fyora's Library (5 wanderers in region 1330), Rathbone Family Crypts (8 hover-and-wake books, embedded in the pack). Shooting Spellbook: one, in Fyora's Library (region 1328). Crokabek: Meridell Plains (3 wander, 8 patrol, 13 wake), Meridell Castle Courtyard (9 sentries, 1 wake), Drackon Ridge (2 wander, 4 patrol), Brightvale Coast (1 patrol, 2 wake), Farm Road (1 wander, 2 wake), Meridell Outskirts (2 patrol). Mountain Crokabek: Cogham Steppes (15 patrols), Brightvale Outskirts (2 follow), Steppe Plateau (1 wander, 1 patrol), Crossroads (1 follow). Swamp Crokabek: Bogshot Swamp (2 wander, 7 wake), Werelupe Woods (5 wake). Alarm group (record byte 0xB7): 255 (none) everywhere except two Brightvale Coast Crokabeks (group 9), one Crossroads Mountain Crokabek (group 10) and four Library-block Spellbooks (group 1). Drop ordinals (record offset 0xB0 not -1): Biting Spellbook 31 of 31, Crokabek 30 of 48, Mountain 18 of 20, Swamp 14 of 14, Shooting Spellbook 0 of 1.
+Main places: Biting Spellbook: Fyora's Library (5 wanderers in region 1330), Rathbone Family Crypts (8 hover-and-wake books, embedded in the pack). Shooting Spellbook: one, in Fyora's Library (region 1328). Crokabek: Meridell Plains (3 wander, 8 patrol, 13 wake), Meridell Castle Courtyard (9 sentries, 1 wake), Drackon Ridge (2 wander, 4 patrol), Brightvale Coast (1 patrol, 2 wake), Farm Road (1 wander, 2 wake), Meridell Outskirts (2 patrol). Mountain Crokabek: Cogham Steppes (15 patrols), Brightvale Outskirts (2 follow), Steppe Plateau (1 wander, 1 patrol), Crossroads (1 follow). Swamp Crokabek: Bogshot Swamp (2 wander, 7 wake), Werelupe Woods (5 wake). Alarm group (record byte 0xB7): 255 (none) everywhere except two Brightvale Coast Crokabeks (group 9), one Crossroads Mountain Crokabek (group 10) and five Spellbooks of the unloaded Library block (four in group 1, one in group 0). Drop ordinals (record offset 0xB0 not -1): Biting Spellbook 31 of 31, Crokabek 30 of 48, Mountain 18 of 20, Swamp 14 of 14, Shooting Spellbook 0 of 1.
 
 Height of the placed Crokabeks above the ground under them (the spawn point against the ground probe, in units; the hero-relative height rule lifts a flyer to 0.2 x its distance from the hero, up to its max fly height, even while it is idle): Meridell Castle Courtyard sentries 0.1 to 3.3; Farm Road 1.9 to 3.2; Brightvale Coast 3.0 to 41.5; Brightvale Outskirts 10.9 to 11.7; Meridell Outskirts 12.0 to 18.1; Werelupe Woods 11.8 to 25.0; Drackon Ridge 15.7 to 60.8; Steppe Plateau 20.9 to 28.9; Meridell Plains 26.9 to 43.6; Bogshot Swamp -0.1 to 35.2; Cogham Steppes 47.6 to 56.2; Crossroads 126. No area name on the disc contains the word "view"; the fields with the most unusual terrain for a Crokabek are Steppe Plateau (no flying mesh), the Castle Courtyard (three sentries outside every mesh), Bogshot Swamp (flying mesh far larger than the ground mesh, over water) and Cogham Steppes (patrols 48 to 56 units above the ground; 37 flying triangles lie below the ground).
 
@@ -856,7 +950,7 @@ Spawn record values that drive the field states (SPEC-0006 kind 3):
 | State | Record values | On disc for this batch |
 |---|---|---|
 | 5 | float +0xBC (side R of the wander square, 0 = the whole navmesh); ints +0xC0, +0xC4 (rest range); int +0xC8 (rest percent) | Biting Spellbook R 50, no rest. Crokabek R 50 (3), 100 (2), 0 (1), no rest. Mountain R 0. Swamp R 85, rest int[0, 20] at 25 percent (2) |
-| 6 | s16 +0xB8 (path group); int +0xBC (0 loop, else ping-pong); ints +0xC4, +0xC8 (rest range at each point); int +0xCC (mid-path rest percent) | All loops (+0xBC = 0), no rest at the points, no mid-path rest. Crokabek groups 0, 1, 2, 3, 4, 10, 11, 14, 15; Mountain groups 0, 1, 5, 6, 8, 9, 19, 34, 35, 37, 38, 42 |
+| 6 | int +0xB8 (path index); int +0xBC (0 loop, else ping-pong); ints +0xC4, +0xC8 (rest range at each point); int +0xCC (mid-path rest percent) | All loops (+0xBC = 0), no rest at the points, no mid-path rest. Crokabek paths 0, 1, 2, 3, 4, 10, 11, 14, 15; Mountain paths 0, 1, 5, 6, 8, 9, 19, 34, 35, 37, 38, 39, 41, 42 (the same index means a different path in each area) |
 | 7 | int +0xC4 (0 fidget at home, else keep the placed facing) | 0 on all nine Crokabek sentries |
 | 8 | float +0xC0 (wake distance); int +0xC4 (1: no alarm stinger, and visible hover); int +0xC8 (hide pick selector) | Biting: 12 in the unloaded Library block (selector 0 on 15, 1 on 3), 8 with selector 2 at Rathbone (8). Crokabek: 20 (13), 5 (3), 50 (2); selector 1 on 3 records; one Courtyard Crokabek has +0xC4 = 0. Swamp: 10 (7), 12 (5) |
 | 9 | int +0xBC (the named character's list id); float +0xC0 (follow distance); int +0xC4 (1) | Mountain: id 0 at 10.0 (2), id 8 at 30.0 (1) |
@@ -870,7 +964,7 @@ The think loop starts a record whose default word is 8 in state 8, any other wor
 - **State 6 (patrol).** The locator group named by +0xB8 is flown in loop order with gait id 99; there is no rest at the points (+0xC4 = +0xC8 = 0) and no mid-path rest (+0xCC = 0), so the flyer circuits at the idle speed without stopping. Spellbooks have no patrol records.
 - **State 7 (sentry).** Fly home when farther than 0.5 from the home point, otherwise stand: animation 144 (clip 16, a 10-key hover) with fidget 145 (also clip 16) every int[60, 600] ticks, which is visually the same hover. Because no walk target is set while standing, a sentry keeps the height it had when it last set one: its spawn height, or the hero-relative height of its last homing flight (see Flight).
 - **State 8 (hover, wake).** The flyer hovers at home playing the hide pick (id 9 on every table; selector 1 gives 128, selector 2 gives 129; Crokabek: clip 5 for all of them, a 10-key hover; Biting Spellbook: id 9 is clip 5, a 2-key pose, id 128 is clip 17 and id 129 is clip 18, one-key poses). While the emerge sub-state is 0 the height goal is the home point's height (so a flyer returning to state 8 climbs or sinks back to its spawn height). The wake rule is SPEC-0038 Behavior 40: sub-state 0 tests the horizontal distance against the record's wake distance times F1 of the hero's action state (0.7 standing, so 20.0 wakes at 14.0; 1.5 walking: 30.0; 1.75 running: 35.0); on the tick after that test sub-state 1 requests the flyer emerge animation 165. **None of the five tables has a clip for id 165, so sub-state 1 enters agro in that same tick** (the emerge is skipped; there is no emerge clip and no vulnerable window beyond the doubled first hit). The wake happens one tick after the distance test; the agro machine first runs on the following tick (outer 0 sets the strafe archetype), and the first attack choice is possible the tick after. Except for one Courtyard Crokabek the flyer is not hidden while it hovers: the visibility rule for a row with Display in default 1 hides it only when the record's +0xC4 is 0 and the hide pose is playing, and +0xC4 is 1 on every other record. The visible hovering flyer is hittable; a hit in state 8 sends it to agro with the damage doubled (SPEC-0038 Behavior 37). A distance of 0 never wakes; a group alarm wakes a state-8 member into agro whatever its distance.
-- **State 9 (three Mountain Crokabeks).** Each tick the record's named character (list id in +0xBC) is looked up. When it is missing the flyer runs the wander state (state 5 handler). Otherwise it takes over that character's locomotion mode and flies toward it while it is at least the follow distance away (10.0 for the two in Brightvale Outskirts, 30.0 for the Crossroads one). Inside the follow distance, with +0xC4 = 1 (all three records), it keeps flying toward the character until it is closer than 6.0, and there plays animation 34 (no clip on this table, so clip 0 plays) while a 60-tick timer runs. The row speed applies as in any flight, so the flyer trails its character at the idle speed (6 units per second). The notice test of states 3 and 9 applies every tick (SPEC-0038 Behavior 2), so the usual state-2 chain starts when the hero is noticed. The ids are looked up by comparing with the id of each bound character of the world, the embedded block first and then the slot regions in order, and the first match wins; ids are record ordinals within a region (the Cogham Village followers show this). Read that way, the two Brightvale Outskirts flyers name record 0 of their own region, an unnamed Whinny, and the Crossroads flyer names record 8 of its region, an unnamed Mortog; the hero is not what they follow (Medium-High; needs a runtime check only for whether an earlier slot region supplies a character with the same id first).
+- **State 9 (three Mountain Crokabeks).** Each tick the record's named character (list id in +0xBC) is looked up. When it is missing the flyer runs the wander state (state 5 handler). Otherwise it takes over that character's locomotion mode and flies toward it while it is at least the follow distance away (10.0 for the two in Brightvale Outskirts, 30.0 for the Crossroads one). Inside the follow distance, with +0xC4 = 1 (all three records), it keeps flying toward the character until it is closer than 6.0, and there plays animation 34 (no clip on this table, so clip 0 plays) while a 60-tick timer runs. The row speed applies as in any flight, so the flyer trails its character at the idle speed (6 units per second). The notice test of states 3 and 9 is called every tick (SPEC-0038 Behavior 2) but, as in states 5 to 7, can pass only on the one awareness-cycle tick in 32; a pass starts the usual state-2 chain. The ids are looked up by comparing with the id of each bound character of the world, the embedded block first and then the slot regions in order, and the first match wins; ids are record ordinals within a region (the Cogham Village followers show this). Read that way, the two Brightvale Outskirts flyers name record 0 of their own region, an unnamed Whinny, and the Crossroads flyer names record 8 of its region, an unnamed Mortog; the hero is not what they follow (Medium-High; needs a runtime check only for whether an earlier slot region supplies a character with the same id first).
 
 **Returning to the default state** (leash, lost-sight search, victory pose, flyer re-launch): setter 0, then the default word one tick later. A state-8 flyer therefore flies home at the idle speed and hovers there again, hittable, with the wake rule live; a wanderer or patroller resumes its goals.
 
@@ -901,11 +995,13 @@ Worked heights. Hero standing at y = 0 on flat ground: a Crokabek 10 units away 
 
 **Gait modes and clips.** The flyer set is written when the archetype is entered (strafe: ids 103 to 106) and when the idle setter runs (wander 98, patrol 99, named-target 100, idle state 154). In the strafe archetype: gait 0 (fly toward the hero) plays 103, gait 3 (back off) plays 104, the two side gaits play 105 and 106. Crokabeks: 103 clip 1 (16 keys, loop), 104 clip 18 (8 keys), 105 clip 25 (10 keys), 106 clip 17 (10 keys), all with no root travel; hold 132 clip 23 (14 keys). Spellbooks: 103 clip 0 (9-key hover), 104 clip 21, 105 clip 9, 106 clip 8, hold 132 clip 0; the wander and patrol ids 98, 99, 100 are missing on the Spellbook tables, so a wandering book plays clip 0 (the 9-key hover; the request is still the gait id, so the row speed still applies). Because the clips carry no travel, the flight speed of a flyer in the strafe archetype is exactly the row speed.
 
+**Walls.** A flyer tests no wall segments, and its flying mesh may extend across them; it can then cross or hover on a wall that blocks its sight line, with no hysteresis in the sight test (SPEC-0056, Flyers and wall segments; SPEC-0038 Behavior 44, lost-sight test and outer 9).
+
 **Turning.** Flyers turn by the steering blend (SPEC-0038 Behavior 48). In the hold sub-states they aim at the hero with the row's flying turn weight: 0.5 for the Crokabeks, 1.0 for the Spellbooks (an instant turn).
 
 **Landing.** A can-fly-1 flyer lands in exactly two ways.
 1. **Hit reaction kind 7 (flying hit value 1: the three Crokabek rows).** On the tick that the reaction requests animation 76 the flying test grounds the enemy: the retarget countdown becomes int(float[ground timer min, ground timer max)), the navmesh is picked again (same rule) and the keeper stops. Gravity (128 units per second squared) pulls it down. The reaction waits until the motion record's ground gap (height above the ground under it, not the speed) is at most 2.0, then plays 74 to its end when the table has it, then the outer sub-state returns to 0. Every Crokabek table has both 76 and 74 and both name the same one-shot clip 13 (56 keys, speed byte 1, gate s + 110, root travel backward 3.64 units per second, about 6.8 units over the clip); the change from id 76 to id 74 does not restart the clip (a request for a clip that the main layer already holds starts nothing), so the slide lasts about 110 ticks counted from the tick that requested 76, and longer only while the ground gap stays above 2.0. The character is not hittable for as long as animation 76, 74 or 75 is the current animation (see Knock-down phases below). A flyer more than 2 units above the ground falls at 0.0178 n squared units after n ticks (4 units in 15 ticks, 10 in 24).
-2. **Death.** The death hook draws the same countdown and the corpse falls and (Spellbooks, timer 10) sinks 1/180 unit per tick once the clip passes 0.95.
+2. **Death.** The death hook draws the same countdown and the corpse falls. It does not sink: sinking starts only when the disappear countdown is more than 30 below its start value, and a flyer's timer (1 or 10) runs out long before that.
 
 **Grounded fight.** With the countdown positive, the flying test fails: the keeper and the row speed stop, the ground gait sets apply, the slots with trigger special 1 (airborne only) are blocked and the slots with special 2 (grounded only) open. For the Crokabeks that is the whole point of the knock-down: slot 1 is their ground attack. Further hits while grounded give hit reaction kind 0 (animation 57, Crokabek clip 33: 16 keys, gate 61, root 6.66 units per second backward, about 7.1 units) or kind 5 (animation 127, absent: clip 0) and do not extend the countdown. The countdown falls by 1 per tick in the pre-step. When it reaches 0 the flying test passes again (the keeper restarts that tick) and, unless the agro machine is in a block (outer 2 with sequencer state 0 to 3, or the attack-active latch), the pre-step picks the navmesh again and writes state 22 directly: animation 75 (Crokabek clip 24, 5 keys, gate 17 ticks, forward root 1.04 units per second) then the setter with 0. **A re-launching flyer leaves agro**: after the clip it is in its default state and must notice the hero again (state 22 does not go back to state 19). If the countdown reaches 0 during the blocked window it stays 0 (the flyer is airborne again) and the pick and the state 22 write happen on the first later tick that passes the gate.
 
@@ -924,13 +1020,13 @@ R is the tick on which the hit-reaction handler first runs after the hit (the sa
 | Fall | R until the ground gap is at most 2.0 | 76 (clip 13) | No | Gravity only; the keeper and the row speed are off; the root step of the clip is reversed while the gap is above 2.0 (edge guard, below) | The ground gap (height above the ground under the body, 0 while its floor flag is set) is at most 2.0. A Crokabek hovering at the floor height (2.0 above the ground, the usual height within 10 units of a hero on flat ground) passes on the next tick |
 | Slide | until clip 13 passes 0.99 of its length, 110 ticks after R | 74 (same clip, not restarted) | No | Clip 13 root travel backward at 3.64 units per second (about 6.8 units in all); gravity | Clip 13 finished. If it already is (the fall took 110 ticks or more) the next tick. Then outer sub-state 0 and the ground gait set |
 | Grounded fight | R + 111 to R + c | ground hold and gaits; 57 after a further hit | Yes, except in the dodge sub-states | Ground gaits, no row speed, slot 1 (peck) only | The countdown reaches 0 (value c - j on tick R + j) |
-| Re-launch | state 22 is written on R + c + 1; its handler runs from R + c + 2 | 75 (clip 24, 17 ticks) | No | The keeper restarts and lifts the body at 6 units per second toward the last goal height | Clip finished; setter 0; the default state follows one tick later |
+| Re-launch | state 22 is written on R + c + 1 and its handler runs from that same tick | 75 (clip 24, 17 ticks) | No | The keeper restarts and lifts the body at 6 units per second toward the last goal height | Clip finished; setter 0; the default state follows one tick later |
 
 - **The way out is independent of the reaction.** The countdown is stepped in the pre-step on every tick of every state. At 0 the pre-step picks the flying mesh again and writes state 22 directly, unless the Action-19 gate blocks (class state 19 with outer sub-state 2 and sequencer state 0 to 3; the knock-down is outer 10 and never blocks). While blocked the countdown stays at 0, the flying test passes (the body is airborne again) and the write happens on the first later tick that passes. So the longest a knock-down can hold a Crokabek is about c + 20 ticks (5 to 15 seconds), after which it re-launches into its default state.
 - **A further hit while grounded** gives hit-reaction kind 0 (animation 57, clip 33, 61 ticks), never kind 7, because the kind-7 choice needs a countdown below 1; the countdown is not redrawn. A hit during the fall, the slide or the re-launch cannot happen (not hittable). A hit on a Crokabek that is airborne again but still in agro (countdown 0 held by the gate) is kind 7 again and draws a new countdown.
 - **Ground that never gives a gap of 2.0 or less.** Over a pit the body falls until the ground probe's height meets it (a fall of n ticks covers 0.0178 n (n + 1) units: 50 units take about 53 ticks, 126 units about 84). Where the probe finds no ground cell at all it returns height 0.0 and the body lands on that plane. Where a cell has entries but none is sampled at the point, the probe returns its miss value of minus 1.0e9, the gap is about 1.0e9, the condition never holds, the body falls with growing speed for the rest of the countdown and, after the re-launch, climbs back at 0.1 per tick (Medium). On the flying meshes of the Crokabek fields such points are few: sampled at the centre of every flying triangle, 16 of 221 in Bogshot Swamp, 5 of 32 at Brightvale Coast, 7 of 215 in Brightvale Outskirts (plus 8 empty cells), 3 of 236 on Farm Road, 3 of 256 at Crossroads, 3 of 290 in Cogham Steppes, 1 of 293 in Werelupe Woods, none in Drackon Ridge, the Castle Courtyard, Meridell Outskirts or Meridell Plains. Elsewhere the flying mesh lies 3 to 60 units above real ground (median: Bogshot 6.8, Brightvale Coast 4.9, Meridell Plains 3.7, Courtyard 7.6, Crossroads 7.4, Cogham 10.6, Meridell Outskirts 11.2, Drackon Ridge 20.2, Farm Road 31.3, Brightvale Outskirts 38.3, Werelupe Woods 64.1), so a knock-down falls 3 to 60 units before the slide.
 - **Edge guard.** For a character that is not airborne in the flyer sense, a ground gap above 2.0 in size reverses that tick's root-motion step (the position becomes the tick's start position minus the step). It applies to a knocked-down Crokabek and not to an airborne one (the guard is skipped while either flying test holds), so hovering charges are not affected, while a grounded Crokabek cannot walk off an edge higher than 2.0 and is pushed back each tick instead.
-- **What can wait, and what cannot.** A missing action id never waits: the recovery ids of slots 0 and 2 (37, 47), the wind-up of slot 1 (38) and the emerge (165) are skipped in the same tick. A present id waits for the finished flag of its own clip, which is false while that clip is not on one of the four animation layers. The attack sequencer states that wait on distance are 7 (stall exit: tick counter above 100 with speed at most 0.001), 8 of the swoop (exits on distance travelled at least the charge distance, or on the wall flag that a bump into a mesh border raises for 120 ticks) and 9 of the swoop (distance only; no stall and no wall exit, so a flyer pressed against its mesh border after a blocked swoop waits there until it is hit). Every one of these states is hittable. No other state of the Crokabek waits without a bound.
+- **What can wait, and what cannot.** A missing action id never waits: the recovery ids of slots 0 and 2 (37, 47), the wind-up of slot 1 (38) and the emerge (165) are skipped in the same tick. A present id waits for the finished flag of its own clip, which is false while that clip is not on one of the four animation layers. The attack sequencer states that wait on distance are 7 (stall exit: tick counter above 100 with speed at most 0.001), 8 of the swoop (exits on distance travelled at least the charge distance, or on the wall flag that a bump into a mesh border raises for 120 ticks) and 9 of the swoop (distance only; no stall and no wall exit, so a flyer pressed against its mesh border after a blocked swoop waits there until it is hit). Every one of these states is hittable. The only other unbounded wait is state 0 of the grounded peck, which walks toward the hero until within 3.5 and has no timer (SPEC-0038 Behavior 13, state 0); it is hittable too.
 - **Frozen and unhittable in the original.** Only the fall wait: the body is not hittable (animation 76) and does not steer, for up to c ticks, then it re-launches. After a miss-value point it also falls out of reach. It cannot stay frozen for ever.
 
 #### Agro in the air
@@ -938,8 +1034,8 @@ R is the tick on which the hit-reaction handler first runs after the hit (the sa
 The agro machine of SPEC-0038 Behavior 44 runs with the strafe archetype (approach 4) and the flyer words.
 
 - **Entry.** Outer 0 sets the archetype: outer 4, inner 10, hold 0. The distances are drawn at creation and after every normal choice: desired = strafe lo + (hi - lo) f with f = int[20, 80] / 100.
-- **Strafe (outer 4).** The route flag is tested each tick. With no route: inner 10 near the waypoint, otherwise inner 7. Inner 7 (approach): gait 0, steer to the hero, until d < desired (then inner 10). Inner 10 (hold): hold animation 132, aim at the hero; while the hold timer is positive the distance tests apply; when it ends r = int[1, 3]: 1 stays in hold, 2 goes to inner 8 (stay in hold if the strafe lock is positive), 3 to inner 9 (same lock rule), and the hold timer is int[60, 180]. Inners 8 and 9 circle: the side gait steers to own position +/- 2.0 along the sideways direction, the hold counts down and ends the circle below 1; a blocked flag ends it at once and sets the strafe lock to 120. If d is above the band's hi value the flyer approaches (inner 7); if d is below the band's lo value and the lock is below 1 it backs off (inner 11, gait 3, toward the point hero - dir x hi) until d is above the desired distance. So the flyer hovers 3 to 16 units (Swamp Crokabek 10 to 30) from the hero, mostly facing it, drifting sideways for 60 to 180 ticks at a time at the agro row speed, and backing off when the hero walks up to it.
-- **Wait in line.** When the manager refuses an attack start and the approach is not 3, the enemy enters outer 12: gait set 2 (flyer id 98), stand-off point hero + (u - R/2, 0, v - R/2) with R = 10 (Crokabeks) or 15 (Spellbooks), idle pick while the wait counter is positive, victory-pose animation 163 once on arrival, then a new point (SPEC-0038 Behavior 45). The ids 98 and 163 are absent on the Spellbook tables (clip 0 plays; a missing 163 ends the pose at once).
+- **Strafe (outer 4).** The route flag is tested each tick. With no route: inner 10 near the waypoint, otherwise inner 7. Inner 7 (approach): gait 0, steer to the hero, until d < desired (then inner 10). Inner 10 (hold): hold animation 132, aim at the hero; while the hold timer is positive the distance tests apply; when it ends r = int[1, 3]: 1 stays in hold, 2 goes to inner 8 (stay in hold if the strafe lock is positive), 3 to inner 9 (same lock rule), and the hold timer is int[60, 180]. Inners 8 and 9 circle: the side gait steers to own position +/- 2.0 along the sideways direction, the hold counts down and ends the circle below 1; a blocked flag ends it at once and sets the strafe lock to 120. If d is above the band's hi value the flyer approaches (inner 7); if d is below the band's lo value and the lock is below 1 it backs off (inner 11, gait 3, toward the point hero - dir x hi) until d is above the desired distance; a blocked flag also ends the back-off (inner 10, hold 0) and sets the strafe lock to 120. So the flyer hovers 3 to 16 units (Swamp Crokabek 10 to 30) from the hero, mostly facing it, drifting sideways for 60 to 180 ticks at a time at the agro row speed, and backing off when the hero walks up to it.
+- **Wait in line.** When the manager refuses an attack start and the approach is not 3, the enemy enters outer 12: gait set 2 (flyer id 98), first stand-off point hero + (u - R/2, 0, v - R/2) with R = 10 (Crokabeks) or 15 (Spellbooks), victory-pose animation 163 once on arrival, then a wait of int[600, 800] ticks (idle pick, facing the hero) and a new point drawn with R = 50 (SPEC-0038 Behavior 45). The ids 98 and 163 are absent on the Spellbook tables (clip 0 plays; a missing 163 ends the pose at once).
 - **Normal choice.** Slots are tested from the highest down; the first that passes its tests and its roll starts. For approach 4 the roll threshold is int(int(chance) x backbiter) when dot(enemy facing, hero facing) is at most 0, i.e. when the hero is not looking away from the enemy. The backbiter is 1.0 on four rows and 0.0 on the Biting Spellbook (see that kind). Trigger special 1 (airborne only) passes only while the enemy is a can-fly-1 flyer in the air; special 2 (grounded only) passes only while its retarget countdown is positive. A can-fly-2 row (Minion Wizard, Magician, Restless Spirit, Death Knight) never passes special 1 and always passes special 2. A charge slot (charge type not -1) also needs a route to the hero; a missile slot never needs one; a non-charge melee slot needs a route or d below 10.
 - **Counters** (SPEC-0038 Behavior 14) apply only to the Spellbooks (see them).
 
@@ -949,19 +1045,19 @@ Every Crokabek slot and the Biting Spellbook's first slot is a charge: the seque
 
 - The run speed per tick is v / 30 + the clip's average root travel x the strike word. Crokabek slot 0: 0.267 + 0.292 = 0.559; slot 2: 0.267 + 0.365 = 0.632; Mountain slot 0: 0.200 + 0.365 = 0.565; Swamp slot 0: 0.267 + 0.438 = 0.705; Biting slot 0: 0.100 + 0.111 = 0.211. In state 8 the clip is a still hover or a pose, so the speed falls to the row speed alone (0.267, 0.200, 0.267, 0.100).
 - Kind 2 (slot 0 of the Crokabeks, slot 0 of the Biting Spellbook): no strike test in the run. State 7 goes to state 8 when the horizontal distance to the hero is within the slot's melee range (10.0 for the Crokabeks, 4.25 for the Biting Spellbook) and to state 12 when the distance travelled from the start point reaches the charge distance (6.5 for the Crokabeks, float[20, 30) for the Biting Spellbook), and also to state 12 if a tick counter above 100 meets a speed of at most 0.001. State 8 requests the C clip on its first tick and tests the strike every tick after that until C finishes. The flyer keeps flying forward during C.
-- Kind 1 (slot 2 of the plain Crokabek): the strike test runs every tick of the run (the B clip carries the weapon bit on every key). A hit goes to state 8 (play C while the distance travelled is below the charge distance float[6, 12), then state 12); a blocked strike goes to state 9 (blocked-charge kind 0: play D until the distance is reached); otherwise the run ends in state 12 when the distance travelled reaches the charge distance.
-- The tick counter, the start point and the charge distance are set in state 6; the charge distance is drawn on the choice tick. The start point is rewritten on every tick of state 6, so it is the body's position on the tick the wind-up clip passes its gate and the run is requested; what the wind-up clip moved the body (root travel of clip 22 is 0.62 units per second at rate 1, 0.81 at the wind-up word 1.3, about 0.7 units over the 53-tick wind-up) is not part of the distance travelled, but it does bring the body that much closer to the hero before the run starts.
+- Kind 1 (slot 2 of the plain Crokabek): the strike test runs every tick of the run (the B clip carries the weapon bit on every key). A hit goes to state 8 (play C while the distance travelled is below the charge distance float[6, 12) and the blocked flag is clear, then state 12); a blocked strike goes to state 9 (blocked-charge kind 0: play D until the distance is reached); otherwise the run ends in state 12 when the distance travelled reaches the charge distance.
+- The tick counter, the start point and the charge distance are set in state 6; the charge distance is drawn on the choice tick. The start point is rewritten on every tick of state 6, so it is the body's position on the tick the wind-up clip passes its gate and the run is requested; what the wind-up clip moved the body before that tick (about 0.3 units) is not part of the distance travelled, but it does bring the body that much closer to the hero before the run starts. The whole clip averages 0.62 units per second at rate 1 (0.81 at the wind-up word 1.3); over the 53-tick wind-up the root moves the body only about 0.4 units forward in all, because the final key's record is not played before the wind-up ends. The last 0.11 of that 0.4 is applied in the tick the run is requested and counts toward the distance travelled.
 - During states 7 to 12 the keeper's height target is the hero's y + 2.0, so a swooping flyer comes down to the hero's chest height at 6 units per second.
 
 #### Hit reactions and defence
 
 - **Flying hit value 1 (Crokabeks):** kind 7 as above, grounding the flyer. **Flying hit value 0 (Spellbooks):** kind 6: the enemy stops (its walk target is set to its own position), animation 152 plays to its end (Spellbook clip 3: 10 keys, gate s + 37, root travel backward 10.41 units per second, about 6.4 units of recoil) and the outer sub-state returns to 0. The Spellbooks are never grounded by a hit; the goal height is frozen during the reaction.
-- **Melee defence** is rolled once per hero swing under the SPEC-0038 Behavior 44 gates (hold below 1, hero within its reach and in front of the swing arc): block never passes (all block chances 0); the dodge roll passes below the row value for the swing's weight (table above). A dodge plays 140 to its end (Crokabek clip 18, an 8-key loop, gate s + 31, no root travel, so the flyer stays in place; Spellbook clip 7, 20 keys, gate s + 77, root travel backward 8.51 units per second, about 11 units). The enemy is not hittable during the dodge. After a defence the hold is int[defence timer min, max].
+- **Melee defence** is rolled once per hero swing under the SPEC-0038 Behavior 44 gates (hold below 1, hero within 8.0 and facing the flyer within 60 degrees): block never passes (all block chances 0); the dodge roll passes below the row value for the swing's weight (table above). A dodge plays 140 to its end (Crokabek clip 18, an 8-key loop, gate s + 31, no root travel, so the flyer stays in place; Spellbook clip 7, 20 keys, gate s + 77, root travel backward 8.51 units per second, about 11 units). The enemy is not hittable during the dodge. After a defence the hold is int[defence timer min, max].
 - **Missile defence:** for each live hero shot whose path from its position to its position + velocity x (missile defend time) meets the body capsule, one roll below the missile dodge percent starts a dodge: 138 or 139 (Crokabek clip 17, a 10-key loop, gate s + 39, no root; Spellbook clips 10 and 11, 16 keys, gate s + 61, sideways 5.46 units per second, about 5.5 units). With a missile defend time of 0 (Crokabek and Mountain Crokabek) the look-ahead path is a single point, so the dodge can only start when a shot is already inside the capsule at the enemy's check, which the shot's own hit test normally resolves first: treat those two kinds as never dodging shots (Medium).
 
 #### Death
 
-Death hook (SPEC-0038 Behavior 34): base state 16, the flyer is grounded (countdown drawn), the drop and payout run, all status timers clear. The death clip is 58 (the ground form, because the flying test now fails): Crokabeks clip 12 (2 keys, a still pose, 0.95 at s + 5), Spellbooks clip 4 (10 keys, 0.95 at s + 36). The corpse leaves after the death disappear countdown: Crokabeks about 7 ticks after death (timer 1), Spellbooks about 47 ticks (36 + 11). The body falls under gravity from its hover height (no keeper once dead) and sinks 1/180 unit per tick when its countdown is below the timer minus 30; the drop spawns at the enemy's position at the moment of death (in the air).
+Death hook (SPEC-0038 Behavior 34): base state 16, the flyer is grounded (countdown drawn), the drop and payout run, all status timers clear. The death clip is 58 (the ground form, because the flying test now fails): Crokabeks clip 12 (2 keys, a still pose, 0.95 at s + 5), Spellbooks clip 4 (10 keys, 0.95 at s + 36). The corpse leaves after the death disappear countdown: Crokabeks about 7 ticks after death (timer 1), Spellbooks about 47 ticks (36 + 11). The body falls under gravity from its hover height (no keeper once dead) and never sinks (the sink would need the countdown to fall below the timer minus 30, and it is released as soon as it is below 0); the drop spawns at the enemy's position at the moment of death (in the air).
 
 #### Hero actions against the flyers
 
@@ -975,7 +1071,7 @@ Death hook (SPEC-0038 Behavior 34): base state 16, the flyer is grounded (countd
 | First hit on a Spellbook | Reaction kind 6: it staggers back about 6.4 units for 37 ticks and stays in the air |
 | Hit on a flyer in state 8 or state 0 | Wakes it into agro, damage doubled, same reaction as above |
 | Hero stands behind the Biting Spellbook (looking away) | It starts its normal attacks; facing it prevents them (see that kind) |
-| Hero guards with L1 facing a flyer's melee swing | Blocks Crokabek and Spellbook swings (their slots are blockable) when the hero faces them (dot at most -0.5); nothing blocks a missile |
+| Hero guards with L1 facing a flyer's melee swing | Blocks Crokabek and Spellbook swings (their slots are blockable) when the hero faces them (dot at most -0.5). A guard facing an incoming shot also blocks it: it deals max(1, a quarter of the damage), or is reflected when the shield Mote matches (SPEC-0029 Behavior 9) |
 
 #### Edge cases shared by the five
 
@@ -988,7 +1084,7 @@ Death hook (SPEC-0038 Behavior 34): base state 16, the flyer is grounded (countd
 
 #### Leaving agro
 
-The leash: with no route to the hero and the walk waypoint at least 15 units from the hero, a counter runs and the enemy leaves agro on the 181st tick (SPEC-0038 Behavior 23). The route test uses the flyer's current flying mesh, so a hero who stands where the flying mesh does not reach (a ledge or an island outside it) is out of the flyer's reach. The lost-sight search (outer 9) walks to the last-seen point and gives up after 120 ticks. The victory pose (animation 163; Crokabek clip 28, 10 keys, gate 37; the Spellbooks have none and go to state 0) plays after a melee strike leaves the hero at 0 HP. The re-launch after a grounding also leaves agro.
+The leash: with no route to the hero and the walk waypoint at least 15 units from the hero, a counter runs and the enemy leaves agro on the 181st tick (SPEC-0038 Behavior 23). The route test uses the flyer's current flying mesh, so a hero who stands where the flying mesh does not reach (a ledge or an island outside it) is out of the flyer's reach. The lost-sight search (outer 9) goes to the search point (the last-seen point moved back toward the enemy by the row's strafe minimum) and leaves agro when its counter passes 120; the counter counts only blocked ticks within 0.5 of the point (or with the point off the mesh) since its last reset (SPEC-0038 Behavior 44). The victory pose (animation 163; Crokabek clip 28, 10 keys, gate 37; the Spellbooks have none and go to state 0) plays after a melee strike leaves the hero at 0 HP. The re-launch after a grounding also leaves agro.
 
 #### What a port most likely gets wrong, shared by the five
 
@@ -1060,7 +1156,7 @@ Speed words (wind-up / strike / recovery): slot 0 1.3 / 4.0 / 2.0; slot 1 1.0 / 
 | 2, 4, 11 | ground walk | clip 0 (12 keys, loop, root 1.25 per second) |
 | 28 | ground strafe forward | clip 3 (10 keys, loop, root 6.63 per second) |
 | 32, 55, 63 | ground strafe back | clip 2 (8 keys, loop, root -7.05 per second) |
-| 29, 30, 53, 54 | ground sidesteps | clip 4 (8 keys, loop, root 11.39 per second sideways) |
+| 29, 30, 53, 54 | ground sidesteps | clip 4 (8 keys, loop, root 11.39 per second sideways; the entries of ids 29 and 53 carry the mirror flag, so they move to +x and ids 30 and 54 to -x; High, from the disc) |
 | 31, 59 to 62, 64 | ground strafe hold | clip 29 (20 keys, loop) |
 | 33 / 43 | slot 0 / slot 2 wind-up (A) | clip 22 (18 keys, rate 1.3, gate s + 53) |
 | 34 / 44 | slot 0 / slot 2 run (B) | clip 11 (10 keys, loop; root 4.38 per second at rate 1; strike word 4.0 / 5.0) |
@@ -1070,7 +1166,7 @@ Speed words (wind-up / strike / recovery): slot 0 1.3 / 4.0 / 2.0; slot 1 1.0 / 
 | 39 | slot 1 strike (B) | clip 6 (7 keys, rate 3.0, bit 0x4 on keys 5 and 6) |
 | 40 | slot 1 follow-through (C) | clip 7 (1 key, bit 0x4) |
 | 41 | slot 1 blocked (D) | clip 33 (16 keys, gate s + 61) |
-| 42 | slot 1 recovery (E) | clip 8 (4 keys, rate 0.7, gate s + 18, forward root 5.77 per second) |
+| 42 | slot 1 recovery (E) | clip 8 (4 keys, rate 0.7, gate s + 18, forward root 5.77 per second at rate 1, 4.04 per second at the rate 0.7 it plays at) |
 | 37, 38, 47 | slot 0 / 1 / 2 recovery and wind-up | none: skipped in the same tick |
 | 165 | flyer emerge | none (state 8 enters agro at once) |
 
@@ -1082,10 +1178,10 @@ The shared flyer rules give the start (default states 5, 6, 7, 8) and the notice
 
 | State | Action id and clip | Keys | Gate / exits |
 |---|---|---|---|
-| Set-up (outer 0) | agro idle pick: 141 while flying (not in this table: clip 0), 1 on the ground (clip 21) | 10, loop | one tick, then outer 4 inner 10 |
+| Set-up (outer 0) | agro idle pick: 141 while flying (clip 23, the same loop as the strafe hold 132), 1 on the ground (clip 21) | 14 flying, 10 ground, loops | one tick, then outer 4 inner 10 |
 | Hold (inner 10) | 132 (clip 23) | 14, loop | hold int[60, 180], then the side-step draw; d above 15 gives approach, d below 3 gives back-off |
 | Approach (inner 7) | 103 (clip 1) | 16, loop | 16 units per second toward the hero; ends when d is below the desired distance |
-| Back-off (inner 11) | 104 (clip 18) | 8, loop | 16 units per second away; ends when d is above the desired distance |
+| Back-off (inner 11) | 104 (clip 18) | 8, loop | 16 units per second away; ends when d is above the desired distance or on the blocked flag |
 | Circle (inners 8, 9) | 105 or 106 (clip 25 or 17) | 10, loop | 16 units per second sideways while facing the hero; hold int[60, 180] |
 | Lunge, slot 0 | 33 (clip 22, rate 1.3), 34 (clip 11, rate 4.0), 35 (clip 9) | 18, 10, 18 | A gate c + 53; run from c + 54; hit window 52 to 69 ticks after the C request; end path after the C gate |
 | Swoop and steal, slot 2 | 43 (clip 22), 44 (clip 11, rate 5.0), 45 (clip 26) | 18, 10, 15 | A gate c + 53; run from c + 54 until contact or the charge distance |
@@ -1121,7 +1217,7 @@ Movement table (movement pass; the Mountain and Swamp Crokabeks use the same cli
 | Swoop run (slot 2, state 7) | row speed + root x 5.0 | 0.632 | 37.9 | none; not solid on run ticks | 44: clip 11 | contact or travelled float[6, 12) |
 | Melee dodge (outer 5), missile dodge (outer 6) | none | 0 | 0 | none | 140: clip 18; 138, 139: clip 17 | gate (31, 39 ticks) |
 | Knock-down fall and slide (kind 7) | gravity, then root backward (speed byte 1) | 3.64 u/s average over the clip's 112 ticks (gate 110), 6.80 units in all | 3.64 | none | 76 then 74: clip 13, 56 keys | clip finished |
-| Grounded: walk / strafe forward / back / sides | root (no row speed) | 0.0208 / 0.1105 / 0.1175 / 0.1898 | 1.25 / 6.63 / 7.05 / 11.39 | ground gaits; aim 0.5 in holds | 2, 4, 11: clip 0; 28: clip 3; 32, 55: clip 2; 29, 30: clip 4 (29 to +x, 30 to -x) | grounded countdown |
+| Grounded: walk / strafe forward / back / sides | root (no row speed) | 0.0208 / 0.1105 / 0.1175 / 0.1898 | 1.25 / 6.63 / 7.05 / 11.39 | ground gaits; aim 0.5 in holds | 2, 4, 11: clip 0; 28: clip 3; 32, 55: clip 2; 29, 30: clip 4 (29 to +x, because its table entry carries the mirror flag, SPEC-0005 Mirrored clips; 30 to -x, unmirrored) | grounded countdown |
 | Grounded hit reaction kind 0 | root backward | 7.11 units over 61 ticks | 6.66 | snapped to the attacker | 57: clip 33, 16 | gate |
 | Re-launch (state 22) | root + keeper | 0.35 units forward over 17 ticks | 1.04 | none | 75: clip 24, 5 | gate |
 | Death | none (falls under gravity) | 0 | 0 | none | 58: clip 12 | removal |
@@ -1132,16 +1228,16 @@ What a port most likely gets wrong (movement): giving its strafe clips root trav
 
 #### Hit and hurt windows
 
-- **Lunge (slot 0).** The wind-up A takes 53 ticks (rate 1.3) and state 6 holds the aim; the body drifts about 0.7 units forward during it. At c + 53 the run is requested (B, rate 4.0) and state 7 runs from c + 54 at 0.559 units per tick. If the horizontal distance is already at most 10.0 on the first state-7 tick (a hero closer than about 10.7 units at the choice), state 8 follows at once; otherwise the run goes on until the distance is 10.0 (a few ticks) or the travelled distance reaches 6.5 (a hero farther than about 17.0 units at the choice: the lunge ends in state 12 without a hit). State 8 requests C on its first tick (tick c8); weapon 3 (radius 4.0, height 4.0) is live from tick c8 + 52 to c8 + 69 (keys 13 to 17; the last key stays until the gate); one hit of 10 damage with no knockback; the gate passes at c8 + 69, state 12 follows, the recovery clip is missing, and the end path runs in the next tick. While C plays the body flies on at 0.267 units per tick, so at the first window tick it is 13.6 to 13.9 units ahead of where it was when C was requested and at the last about 18.1. **Resolved (movement pass): whether the lunge connects (Medium).** The earlier estimate here (a 5.2-unit sphere around the body; hits for a hero 9.4 to 17.2 units away at the choice) is withdrawn; the Weapon reach table below is right about the weapon, but neither decides the outcome alone, because the lunging body is solid (charge kind 2; shared Movement rules, item 10) and pushes the hero.
-  - Without the push, nothing is hit. For a hero standing still at D = 4 to 30 units, C is requested with the hero at most about 9.5 units ahead (the run stops at the 10.0 test, one more step follows), and at the first window tick the body is already 4.3 to 5.3 units past him; the weapon then reaches at most about 2.9 units behind the body, and later window ticks are further away. So a hero who is not in the body's path is never struck by the lunge.
-  - With the push, a hero who stands in the line is carried. The aim of state 6 (weight 0.5 per tick for 53 ticks) puts the line through the hero's position, so when the body arrives (row radius 1.0 + 1.175 = 2.175 between the centres, horizontally; the flyer's body at hero y + 2.0 overlaps the hero's height) the hero is pushed ahead of it by the full overlap every tick, stays 2.18 ahead, and is struck on the first window tick (c8 + 52, 10 damage). Example D = 12: c8 = c + 58, the body reaches the hero at about c + 83 and carries him about 7.4 units; hit on c + 110.
-  - A hero off the line by more than a little is pushed aside instead and the body passes him: the sideways part of each push grows every tick. Model results for a hero standing still with a sideways offset e at the choice (D 10 to 16): e up to about 0.05 is still carried and hit; e of 0.2 or more slides off, ends about 2.2 beside the path and is not hit. So a hero who sidesteps by a fraction of a unit during the 53-tick wind-up is missed, and a hero who does nothing is hit.
-  - A hero who flees straight away at walking speed after the wind-up is hit for D about 4 to 17; at running speed only from about 4 units; one who walks toward it is not hit (passed before the window).
+- **Lunge (slot 0).** The wind-up A takes 53 ticks (rate 1.3) and state 6 holds the aim; the clip's root moves the body about 0.4 units forward in all during it (first back, then forward). At c + 53 the run is requested (B, rate 4.0) and state 7 runs from c + 54 at 0.559 units per tick. If the horizontal distance is already at most 10.0 on the first state-7 tick (a hero closer than about 10.7 units at the choice), state 8 follows at once; otherwise the run goes on until the distance is 10.0 (a few ticks) or the travelled distance reaches 6.5 (a hero farther than about 16.8 units at the choice: the lunge ends in state 12 without a hit). State 8 requests C on its first tick (tick c8); weapon 3 (radius 4.0, height 4.0) is live from tick c8 + 52 to c8 + 69 (keys 13 to 17; the last key stays until the gate); one hit of 10 damage with no knockback; the gate passes at c8 + 69, state 12 follows, the recovery clip is missing, and the end path runs in the next tick. While C plays the body flies on at 0.267 units per tick, so at the first window tick it is 13.6 to 13.9 units ahead of where it was when C was requested and at the last about 18.1. **Resolved (movement pass): whether the lunge connects (Medium).** The earlier estimate here (a 5.2-unit sphere around the body; hits for a hero 9.4 to 17.2 units away at the choice) is withdrawn; the Weapon reach table below is right about the weapon, but neither decides the outcome alone, because the lunging body is solid (charge kind 2; shared Movement rules, item 10) and pushes the hero.
+  - Without the push, nothing is hit. For a hero standing still at D = 4 to 30 units, C is requested with the hero at most about 9.5 units ahead (the run stops at the 10.0 test, one more step follows), and at the first window tick the body is already at least about 4.7 units past him (about 4.7 to 5.4 for D from about 10 up, more for a closer hero); the weapon then reaches at most about 2.9 units behind the body, and later window ticks are further away. So a hero who is not in the body's path is never struck by the lunge.
+  - With the push, a hero who stands in the line is carried. The aim of state 6 (weight 0.5 per tick for 53 ticks) puts the line through the hero's position, so when the body arrives (row radius 1.0 + 1.175 = 2.175 between the centres, horizontally; the flyer's body at hero y + 2.0 overlaps the hero's height) the hero is pushed ahead of it by the full overlap every tick, stays 2.18 ahead, and is struck on the first window tick (c8 + 52, 10 damage). Example D = 12: c8 = c + 58, the body reaches the hero at about c + 83 and carries him about 7.3 units; hit on c + 110.
+  - A hero off the line by more than a little is pushed aside instead and the body passes him: the sideways part of each push grows every tick. Model results for a hero standing still with a sideways offset e from the line when the run starts (D 10 to 16): e up to about 0.05 is still carried and hit; e of 0.2 or more slides off, ends about 2.2 beside the path and is not hit. The wind-up aims at the hero on each of its ticks (weight 0.5, so a remaining error halves each tick), so a sidestep finished early in the wind-up is followed; only a hero who moves off the line in its last few ticks or during the run is missed this way, and a hero who does nothing is hit.
+  - A hero who flees straight away at walking speed after the wind-up is hit for D about 4 to 16.8; at running speed only from about 4 units; one who walks toward it is not hit (passed before the window).
 Default if unresolved (rewrite choice): implement the body push and the kind-2 solid rule exactly; the outcome then follows. Medium for the outcome (the hero pose is taken as the standing pose; the slide-off threshold depends on that, which only a play check can settle: needs a runtime check).
-  - **Answer for a hero standing still (Medium; High for the code facts: kind 2 never makes the body non-solid, and a standing hero is the body that gets moved).** The original does land the lunge, so a build whose lunge never connects on a hero who stands in the line is wrong. A hero standing still is never hit by the weapon volume alone (the volume opens with the body 4.3 to 5.3 units past him; it reaches at most 4.0 behind the body). The hit comes only from the carry: from the tick the body's circle (radius 1.0) touches the hero's (1.175) he is moved ahead every tick by the whole overlap and stays 2.18 ahead of the body's centre, so the first window tick finds him inside the weapon. The state-6 aim (0.5 per tick for 53 ticks) puts the line through his position, so the sideways offset is negligible for a hero who does not move. Hit tick by choice distance D (horizontal distance at the choice tick c; the wind-up starts on c; c8 is the tick the hit clip is requested): D from 7 to 10: c8 = c + 55, hit on c + 107; D 11: c8 = c + 56, hit c + 108; D 12: c + 58 and c + 110; D 13: c + 59 and c + 111; D 14: c + 61 and c + 113; D 15: c + 63 and c + 115; D 16: c + 65 and c + 117; D 17: c + 66 and c + 118. The hit is always on c8 + 52, 10 damage, no knockback, and the hero has been carried about 11 (D 7) down to 6 (D 17) units from where he stood, ending about 2.2 in front of the body (the body flies on at 0.267 per tick). For D above about 17.0 the 6.5-unit run ends with the hero still more than 10.0 away: state 12 on c + 66, no hit clip, no window, no damage. With the band 7 to 20 about 77 percent of the choices on a standing hero connect and the rest cannot. A hero off the line by 0.2 or more at the choice is pushed aside and missed; a hero walking toward the Crokabek is passed before the window. Test vector: hero standing 14.0 away, exactly in the line, level ground, Crokabek airborne in agro: choice on c = 0, wind-up requested 0, run requested on 53 (state 7 from 54), the 10.0 test passes on 60 so the hit clip is requested on c8 = 61, the body reaches the hero's circle at about tick 86 and carries him 2.18 ahead (7.4 units in all), the window opens on 113: 10 damage; the hit clip's gate passes on 130, state 12 on 131, end path on 132. Default if unresolved (rewrite choice): as above, implement the carry; if the carry cannot be built, count a standing hero inside the choice distances 7 to 17 as hit on c8 + 52, which gives the same outcomes for a hero who stands still.
-- **Swoop (slot 2).** The wind-up A takes 53 ticks and holds the aim; B (rate 5.0) runs from c + 54 at 0.632 units per tick with weapon 3 live on every tick. The first tick on which the hero's capsule meets the weapon volume ends the run; the run weapon sits 1.2 ahead of the body with a constant pose, so a hero level with the flyer or up to about 2 units below it (the swoop flies at the hero's height + 2.0) is touched once his centre is within about 6.2 units ahead (Weapon reach table; 6.0 when the flyer is 2.4 above his feet). On that tick: damage 2, knockback 0, the steal roll (below), then state 8 (C requested on the following tick) and the flyer keeps flying forward at 0.267 units per tick until the distance travelled reaches the charge distance float[6, 12); then state 12 and the end path. A swoop that never touches the hero ends in state 12 when the distance is reached (about 10 to 19 ticks after c + 54). The swoop connects when the drawn distance exceeds about D - 6.9, where D is the hero's distance at the choice (D less 0.7 of wind-up drift, less the 6.2 reach): always for D up to about 12.9, and at the band's far end (D = 15) on about 65 percent of the draws. The swoop is a kind-1 charge, so the body is not solid on its run ticks and passes through a hero it misses. (Replaces an earlier contact distance of 5.2, which was a stand-in.)
+  - **Answer for a hero standing still (Medium; High for the code facts: kind 2 never makes the body non-solid, and a standing hero is the body that gets moved).** The original does land the lunge, so a build whose lunge never connects on a hero who stands in the line is wrong. A hero standing still is never hit by the weapon volume alone (the volume opens with the body at least about 4.7 units past him; it reaches at most 4.0 behind the body). The hit comes only from the carry: from the tick the body's circle (radius 1.0) touches the hero's (1.175) he is moved ahead every tick by the whole overlap and stays 2.18 ahead of the body's centre, so the first window tick finds him inside the weapon. The state-6 aim (0.5 per tick for 53 ticks) puts the line through his position, so the sideways offset is negligible for a hero who does not move. Hit tick by choice distance D (horizontal distance at the choice tick c; the wind-up starts on c; c8 is the tick the hit clip is requested): D from 7 to 10: c8 = c + 55, hit on c + 107; D 11: c8 = c + 56, hit c + 108; D 12: c + 58 and c + 110; D 13: c + 60 and c + 112; D 14: c + 61 and c + 113; D 15: c + 63 and c + 115; D 16: c + 65 and c + 117; D 16.5 to 16.8: c + 66 and c + 118. The hit is always on c8 + 52, 10 damage, no knockback, and the hero has been carried about 10.6 (D 7) down to about 7 (D 10 and above) units from where he stood, ending about 2.2 in front of the body (the body flies on at 0.267 per tick). For D above about 16.8 the 6.5-unit run ends with the hero still more than 10.0 away: state 12 on c + 66, no hit clip, no window, no damage. With the band 7 to 20 about 75 percent of the choices on a standing hero connect and the rest cannot. A hero off the line by 0.2 or more when the run starts is pushed aside and missed; a hero walking toward the Crokabek is passed before the window. Test vector: hero standing 14.0 away, exactly in the line, level ground, Crokabek airborne in agro: choice on c = 0, wind-up requested 0, run requested on 53 (state 7 from 54), the 10.0 test passes on 60 so the hit clip is requested on c8 = 61, the body reaches the hero's circle at about tick 86 and carries him 2.18 ahead (about 6.9 units in all), the window opens on 113: 10 damage; the hit clip's gate passes on 130, state 12 on 131, end path on 132. Default if unresolved (rewrite choice): as above, implement the carry; if the carry cannot be built, count a standing hero inside the choice distances 7 to 16.8 as hit on c8 + 52, which gives the same outcomes for a hero who stands still.
+- **Swoop (slot 2).** The wind-up A takes 53 ticks and holds the aim; B (rate 5.0) runs from c + 54 at 0.632 units per tick with weapon 3 live on every tick. The first tick on which the hero's capsule meets the weapon volume ends the run; the run weapon sits 1.2 ahead of the body with a constant pose, so a hero level with the flyer or up to about 2 units below it (the swoop flies at the hero's height + 2.0) is touched once his centre is within about 6.2 units ahead (Weapon reach table; 6.0 when the flyer is 2.4 above his feet). On that tick: damage 2, knockback 0, the steal roll (below), then state 8 (C requested on the following tick) and the flyer keeps flying forward at 0.267 units per tick until the distance travelled reaches the charge distance float[6, 12); then state 12 and the end path. A swoop that never touches the hero ends in state 12 when the distance is reached (about 9 to 19 ticks after c + 54). The swoop connects when the drawn distance exceeds about D - 6.9, where D is the hero's distance at the choice (D less 0.3 of wind-up root before the start point, less the 6.26 reach, less up to one run step of 0.63 because the run only ends on the tick after the last strike test short of the distance): always for D up to about 12.6, and at the band's far end (D = 15) on about two draws in three. The swoop is a kind-1 charge, so the body is not solid on its run ticks and passes through a hero it misses. (Replaces an earlier contact distance of 5.2, which was a stand-in.)
 - **Steal.** On the hit tick a roll int[0, 100] strictly below 100 passes on 100 of the 101 draws; it takes one of the items 150 and 149 that the hero holds (a uniform choice among those he holds; nothing if he holds neither). The enemy carries the item for 180 ticks (drawn at 0.45 scale), its carried Neopoints grow by the item's catalogue price, and that amount is paid out as coins when it dies. The item is not returned.
-- **Ground peck (slot 1).** B (rate 3.0) hits on its fifth key at s + 8 (single hit, damage 2); a miss ends B at s + 10. Recovery clip E runs 18 ticks after being requested at s + 11. Blocked: state 4 (clip 33 as D, 61 ticks).
+- **Ground peck (slot 1).** B (rate 3.0) hits when it reaches key 5 (counted from 0) at s + 8 (single hit, damage 2); a miss ends B at s + 10. Recovery clip E runs 18 ticks after being requested at s + 11. Blocked: state 4 (clip 33 as D, 61 ticks).
 - **Hurt.** The Crokabek can be hit in every agro sub-state except the dodges (outer 5, 6), while dead, in state 8 for the hidden placement, and while animation 76, 74 or 75 is the current animation (the knock-down fall and slide, and the re-launch). Every attack phase of every slot is hittable; a hit during an attack abandons it (outer 10).
 
 #### Weapon reach
@@ -1151,7 +1247,7 @@ Conventions are those of "Weapon reach tables" in SPEC-0064 (shared field behavi
 | Slot (phase, clip) | Window ticks (level contact) | Centre forward / up / side | Tor ahead, at the tick | Tor ahead, from the start | Tor feet vs origin |
 |---|---|---|---|---|---|
 | 0 lunge (C, clip 9) | sC+52 to sC+69 (sC+52 to sC+69) | 0.5 to 1.9 / 0.6 to 3.0 / -0.6 to 0.0 | -4.0 to 6.6 | 10.7 to 23.7 | -5.0 to 6.5 |
-| 1 peck (B, clip 6) | s+8 to s+10 (s+8 to s+10) | 0.4 to 0.5 / 1.4 to 2.5 / -0.5 to -0.2 | -3.8 to 5.2 | -3.8 to 5.9 | -3.5 to 5.5 |
+| 1 peck (B, clip 6) | s+8 to s+10 (s+8 to s+10) | 0.4 to 0.5 / 1.4 to 2.5 / -0.5 to -0.2 | -3.8 to 5.2 | -3.8 to 5.6 | -3.5 to 5.5 |
 | 1 peck (C, clip 7) | sC+1 (sC+1) | 0.4 / 3.6 / -0.8 | -3.8 to 4.0 | -3.8 to 4.0 | -3.5 to 7.5 |
 | 2 swoop (B, clip 11) | s+1 to s+21 (s+1 to s+21) | 1.2 / 1.4 / 0.0 | -3.2 to 6.2 | -3.2 to 18.6 | -5.0 to 4.5 |
 
@@ -1159,7 +1255,7 @@ The weapon sits close to the body (0.5 to 1.9 ahead), so at a given tick the lun
 
 #### Defence and counters
 
-Melee dodge: once per hero swing, hold below 1, hero within its reach and in front; roll below 50 (quick, 49 of 100), 30 (normal), 20 (heavy). It plays 140 in place for 31 ticks and is unhittable meanwhile; after the exit the hold is int[60, 180]. The missile defence is effectively off (defend time 0). No counter slot is armed (codes -1, 0, -1).
+Melee dodge: once per hero swing, hold below 1, hero within 8.0 and facing it within 60 degrees; roll below 50 (quick, 49 of 100), 30 (normal), 20 (heavy). It plays 140 in place for 31 ticks and is unhittable meanwhile; after the exit the hold is int[60, 180]. The missile defence is effectively off (defend time 0). No counter slot is armed (codes -1, 0, -1).
 
 #### Hero actions against this enemy
 
@@ -1170,7 +1266,7 @@ See the shared table. In addition: the first hit drops the Crokabek and opens it
 - The attack bands overlap (swoop 0 to 15, lunge 7 to 20); the swoop is tested first.
 - A Crokabek of alarm group 9 (two at Brightvale Coast) is woken by its group's broadcast; it does not need to notice the hero.
 - A hit during the wind-up or the run abandons the attack (outer 10); the cooldown already drawn stays.
-- The wind-up phase aims; the run and the hit phase do not, so a hero who walks sideways during the 53-tick wind-up is missed completely.
+- The wind-up phase aims; the run and the hit phase do not. A hero who moves sideways during the wind-up is followed by the aim, so what makes the attack miss is sideways movement at the very end of the wind-up or during the run.
 - The drop ordinal is set on 30 of the 48 placements.
 - Grounded and slot 1: the peck is the only slot usable while grounded. It needs 0 < d < 10, a facing cosine above 0.9239 and a roll below 25 (24 percent per tick); after a use the cooldown is 60 ticks (drawn at the choice and again at the end path) and the recovery is int[30, 60].
 
@@ -1184,7 +1280,7 @@ See the shared table. In addition: the first hit drops the Crokabek and opens it
 
 #### Test vector
 
-Plain Crokabek (row 136), already in agro (t = 0 the setter tick), hero standing 12.0 units away at ground level in the Crokabek's view, holding items 150 and 149, hero not attacking, no other enemy. t = 1: set-up. From t = 2 the choice is 42 percent per tick (a swoop 24, a lunge 18). Swoop at c: wind-up requested c, gate c + 53, B requested at c + 53, run from c + 54 (distance 11.3 after the 0.7 wind-up drift); contact on c + 62, when the distance has fallen to about 6.2 (5.1 units travelled); damage 2 and a steal of item 150 or 149 (100 of 101); state 8 from that tick; the flyer flies on until it has travelled between 6 and 12 units from its start point, so the end path comes between c + 65 and c + 87; recovery int[30, 60]; slot 2's cooldown is redrawn at the end path (180 to 420 ticks). Lunge at c: A until c + 53, run from c + 54 at 0.559 per tick; from 12 units the distance is 11.3 on the first run tick and 9.6 after three ticks, so state 8 is set at about c + 57 and C is requested at c8 = c + 58; the window is c8 + 52 to c8 + 69; the solid body reaches the standing hero at about c + 83 and carries him ahead (2.18 between the centres), so the hit (10 damage) lands on the first window tick c8 + 52 = c + 110 with the hero about 7.4 units from where he stood; had the hero sidestepped by 0.2 or more during the wind-up, he would be pushed aside and the window would open with the body about 4.7 units past him: no hit; state 12 at c8 + 70, end path c8 + 71 (about c + 129). Over 600 ticks the Crokabek makes 3 to 4 attack starts (about 1 to 2 swoops, 1 to 2 lunges), each followed by recovery 30 to 60 ticks and the long slot cooldowns; the hero loses at most the two potions and about 2 to 10 HP.
+Plain Crokabek (row 136), already in agro (t = 0 the setter tick), hero standing 12.0 units away at ground level in the Crokabek's view, holding items 150 and 149, hero not attacking, no other enemy. t = 1: set-up. From t = 2 the choice is 42 percent per tick (a swoop 24, a lunge 18). Swoop at c: wind-up requested c, gate c + 53, B requested at c + 53, run from c + 54 (distance 11.3: about 0.4 of wind-up clip root and one tick of row speed); contact on c + 63, about 6.1 units travelled from the start point (on c + 62 the hero is 6.27 away, a hair outside the reach); damage 2 and a steal of item 150 or 149 (100 of 101); state 8 from that tick; the flyer flies on until it has travelled between 6 and 12 units from its start point, so the end path comes between c + 65 and c + 85; recovery int[30, 60]; slot 2's cooldown is redrawn at the end path (180 to 420 ticks). Lunge at c: A until c + 53, run from c + 54 at 0.559 per tick; from 12 units the distance is 11.3 on the first run tick and 9.6 after three ticks, so state 8 is set at about c + 57 and C is requested at c8 = c + 58; the window is c8 + 52 to c8 + 69; the solid body reaches the standing hero at about c + 83 and carries him ahead (2.18 between the centres), so the hit (10 damage) lands on the first window tick c8 + 52 = c + 110 with the hero about 7.3 units from where he stood; had the hero been 0.2 or more off the line when the run started, he would be pushed aside and the window would open with the body about 5.1 units past him: no hit; state 12 at c8 + 70, end path c8 + 71 (about c + 129). Over 600 ticks the Crokabek makes 3 to 4 attack starts (about 1 to 2 swoops, 1 to 2 lunges), each followed by recovery 30 to 60 ticks and the long slot cooldowns; the hero loses at most the two potions and about 2 to 10 HP.
 
 Hit sequence (Tor hits a Crokabek that is already in agro, hovering at the floor height 2.0 above flat ground, hero 4.5 units away, Crokabek at 25 hit points, hit damage below 25; ticks count from R, the tick on which the reaction handler first runs; the draw is c = 600 as an example):
 - Hit tick (R or the tick before): damage applies with no doubling (already in agro), outer sub-state 10 with kind 7, the force-start word is set, the alert flag is set, the Crokabek turns toward Tor. The animation is still the hold (132); it is hittable.
@@ -1195,26 +1291,26 @@ Hit sequence (Tor hits a Crokabek that is already in agro, hovering at the floor
 - R + 110: progress reaches 0.99; the flag is read on this tick or the next and the handler runs the outer entry (outer 0). R + 111 at the latest: outer 0 sets the strafe archetype with the ground gait set (hold clip 29, walk clip 3, side clip 4). The Crokabek is hittable again as soon as the current animation is no longer 74.
 - R + 112 to R + 600: grounded fight. Only slot 1 (peck: 0 < d < 10, facing cosine above 0.9239, 24 percent per tick, cooldown 60) can start. A hit now gives kind 0: animation 57 (clip 33, 61 ticks), no new countdown, hittable throughout. The countdown has value 600 - j on tick R + j.
 - R + 600: the pre-step leaves the value 0. R + 601: gate passes (outer is not 2 with sequencer 0 to 3), the mesh is picked again, state 22 is written and the value becomes -1. The flying test passes: the keeper lifts the body toward the last goal height at 6 units per second (0.1 per tick; 20 ticks for 2.0 units).
-- R + 602: state 22 handler requests 75 (clip 24); not hittable from here. R + 619: clip finished (17 ticks), setter 0, class state 0. R + 620: the default-state setter runs (wander, patrol, sentry or hover-and-wake according to the placement); the Crokabek is out of agro and must notice the hero again.
-Total time not hittable: R to R + 111 (about 112 ticks) and R + 602 to R + 620 (about 19 ticks).
+- Also on R + 601: the state 22 handler requests 75 (clip 24); not hittable from here. R + 618: clip finished (17 ticks), setter 0, class state 0. R + 619: the default-state setter runs (wander, patrol, sentry or hover-and-wake according to the placement); the Crokabek is out of agro and must notice the hero again.
+Total time not hittable: R to R + 111 (about 112 ticks) and R + 601 to about R + 618 (about 18 ticks).
 Same hit with the hero 20 units away and the hero standing on level ground: hover height 4.0 above the ground, gap 4.0; the handler waits until the fall has taken the gap down to 2.0: 0.0178 n (n + 1) at least 2.0 first holds at n = 11 ticks, so 74 is requested about 11 ticks later than in the first case (R + 13 instead of R + 2); the clip does not restart, so its end stays at about R + 110.
 
 Attack cycle with its exits (swoop, slot 2; hero standing still 8.0 units away on flat ground, holding item 150; the Crokabek hovers 2.0 above the ground; c is the choice tick; the charge distance drawn is 9.0 from [6, 12) as an example):
 - c: the roll below 25 passes (the swoop is tested before the lunge). The slot cooldown int[180, 420] and the desired strafe distance are drawn at once, the charge distance is drawn, outer sub-state 2, sequencer state 6. Animation 43 (clip 22, rate 1.3) is requested.
-- c to c + 52: wind-up. Every tick the Crokabek aims at the hero and rewrites the start point. It drifts about 0.7 units toward the hero (horizontal distance 7.3 at the end). It is hittable throughout.
-- c + 53: animation 43 passes its gate. The start point is the position on this tick. Animation 44 (clip 11, rate 5.0) is requested, state 7, tick counter 0.
-- c + 54 and c + 55: state 7 each tick: counter up, strike test (weapon 3 is live on every key of the run clip), straight run at 0.267 + 0.365 = 0.632 units per tick with no steering. The horizontal distance seen by the strike test runs 7.3, 6.67.
-- c + 56: the distance 6.04 is inside the swoop's reach of about 6.2: hit. Damage 2, no knockback; the steal roll int[0, 100] below 100 passes and item 150 is taken. State 8. Distance travelled t = 1.26; the motion of this tick still runs at the strike word (t = 1.90 after it).
-- c + 57: state 8 requests animation 45 (clip 26, 15 keys) and compares t with 9.0 on this and every later tick. From now on the play rate is 1.0: this tick's step is the run clip's root at rate 1.0 plus the row speed (0.34, t = 2.24); from c + 58 the body flies on at 0.267 units per tick (row speed only; clip 26 carries no travel).
-- c + 84: t has reached 9.0 (26 steps of 0.267 after c + 57): state 12. c + 85: recovery id 47 is missing, so the end path runs on this tick at once: outer 0, recovery int[30, 60] (say 45), slot 2 cooldown redrawn. The body ends about 1.8 units past the hero's position. The next attack choice is possible from about c + 130 (the swoop itself not before the cooldown ends). Medium for the exact ticks (per-key root variation of the run clip).
-- A hit by Tor on any tick from c to c + 84 abandons the attack (outer sub-state 10, kind 7 as above); the sequencer state is left as it was until the next choice rewrites it.
-- If instead Tor holds guard facing it (facing dot at most -0.5) on c + 56, the strike is blocked: state 9 with animation 46 (clip 27, 14 keys, backward root 10.56 units per second, so the net movement is slightly forward, about 0.09 units per tick while the clip plays, then 0.267). State 9 waits until t reaches 9.0 (about c + 120); there is no stall exit and no wall exit in this state (Medium), then state 12 and the end path as above.
-- The lunge (slot 0) differs in having no strike test in state 7: from distance 12 the run goes to state 8 at about c + 57 (horizontal distance 9.62 at most 10.0), animation 35 (clip 9, 18 keys) is requested at c + 58 and the weapon window is c + 110 to c + 127; its hit is tested in state 8 on every tick until the clip finishes (c + 127), then state 12, recovery id 37 missing, end path on c + 128.
+- c to c + 52: wind-up. Every tick the Crokabek aims at the hero and rewrites the start point. The clip's root takes it first back, then about 0.3 units toward the hero by c + 52. It is hittable throughout.
+- c + 53: animation 43 passes its gate. The start point is the position on this tick. Animation 44 (clip 11, rate 5.0) is requested, state 7, tick counter 0. This tick's motion (0.11 of wind-up clip root plus 0.267 of row speed) already counts toward the distance travelled, and the horizontal distance on c + 54 is 7.33.
+- c + 54 and c + 55: state 7 each tick: counter up, strike test (weapon 3 is live on every key of the run clip), straight run at 0.267 + 0.365 = 0.632 units per tick with no steering. The horizontal distance seen by the strike test runs 7.33, 6.70.
+- c + 56: the distance 6.06 is inside the swoop's reach of about 6.26: hit. Damage 2, no knockback; the steal roll int[0, 100] below 100 passes and item 150 is taken. State 8. Distance travelled t = 1.64; the motion of this tick still runs at the strike word (t = 2.28 after it).
+- c + 57: state 8 requests animation 45 (clip 26, 15 keys) and compares t with 9.0 on this and every later tick. From now on the play rate is 1.0: this tick's step is the run clip's root at rate 1.0 plus the row speed (0.34, t = 2.62); from c + 58 the body flies on at 0.267 units per tick (row speed only; clip 26 carries no travel).
+- c + 82: t has reached 9.0 (24 steps of 0.267 after the c + 57 step): state 12. c + 83: recovery id 47 is missing, so the end path runs on this tick at once: outer 0, recovery int[30, 60] (say 45), slot 2 cooldown redrawn. The body ends about 1.6 units past the hero's position. The next attack choice is possible from about c + 128 (the swoop itself not before the cooldown ends). Medium for the exact ticks.
+- A hit by Tor on any tick from c to c + 82 abandons the attack (outer sub-state 10, kind 7 as above); the sequencer state is left as it was until the next choice rewrites it.
+- If instead Tor holds guard facing it (facing dot at most -0.5) on c + 56, the strike is blocked: state 9 with animation 46 (clip 27, 14 keys, mean backward root 10.56 units per second; the root starts backward and turns forward in the last keys, so the net movement over the clip is slightly forward, about 0.07 units per tick on average; once the one-shot clip has finished and is held, its last key's step is doubled every tick, so the body then goes on at about 0.54 units per tick, root and row speed together). State 9 waits until t reaches 9.0 (about c + 116); there is no stall exit and no wall exit in this state (Medium), then state 12 and the end path as above.
+- The lunge (slot 0) differs in having no strike test in state 7: from distance 12 the run goes to state 8 at about c + 57 (horizontal distance 9.65 at most 10.0), animation 35 (clip 9, 18 keys) is requested at c + 58 and the weapon window is c + 110 to c + 127; its hit is tested in state 8 on every tick until the clip finishes (c + 127), then state 12, recovery id 37 missing, end path on c + 128.
 
 #### Open questions
 
 - Resolved (movement pass; Medium): the lunge range conflict between the earlier sphere estimate and the Weapon reach table. The table is right about the weapon; the outcome is decided by the solid body carrying the hero (Hit and hurt windows, Resolved). A still hero in the line is struck at the first window tick; a hero off the line by about 0.2 or more is pushed aside and missed.
-- Resolved (Medium; R-0199): whether the Crokabek lunge should connect on a hero standing still, and when. It does, whenever the choice distance is 17.0 or less, on the hit clip's first window tick (c8 + 52, which is c + 107 to c + 118), through the carry of the solid body; the figures are under Hit and hurt windows. A build that tests only the weapon volume never connects.
+- Resolved (Medium; R-0199): whether the Crokabek lunge should connect on a hero standing still, and when. It does, whenever the choice distance is about 16.8 or less, on the hit clip's first window tick (c8 + 52, which is c + 107 to c + 118), through the carry of the solid body; the figures are under Hit and hurt windows. A build that tests only the weapon volume never connects.
 - Weapon contact geometry: the anchor of attachment 2 relative to the body and the hero's capsule pose decide whether the lunge's late window can touch a hero it has flown past. Resolved by the general rule (SPEC-0064, Shared field behaviour: Weapon contact and the hero's hurt shape); the distances are in the Weapon reach table; stand-in only for a port without attachment frames: count a window as hitting when a level hero is inside the "at the tick" range of the slot's row (4.0 behind to 6.6 ahead for the lunge) and his feet are within the row's feet band.
 - Resolved: the id change from 76 to 74 does not restart clip 13 (the same clip is already on the main layer), so the knock-down slide lasts about 110 ticks from the tick that requests 76 (High).
 - Whether kind 5 (animation 127, absent) can occur on a grounded Crokabek. Resolved (High; proactive (open close-out)): no; kind 5 needs a stored flag that no routine of these kinds sets (SPEC-0038 Behavior 37, step 7), so only kind 0 occurs.
@@ -1233,11 +1329,11 @@ The Mountain Crokabek is the Crokabek's heavier form. It uses the same clip tabl
 | Defence | Missile dodge 100 with defend time 0 (never in practice); melee dodge 75, 50, 30 (74, 49 and 29 of 100); defence timer int[60, 180] |
 | Slots | Slot 0 (lunge, charge kind 2, distance 6.5): band 7 to 20, chance 50 (49 of 100), damage 25, delay int[120, 300], speed words 1.3 / 5.0 / 1.5. Slot 1 (ground peck): band 0 to 10, chance 50, arc 0.9239, range 3.5, special grounded only, damage 45, knockback 2.0, delay 60, speed words 1.0 / 3.0 / 0.7. Slot 2 and 3 unused (the steal data of slot 2 is ignored) |
 | Weapons | Weapon 3 radius 5.0, height 5.0; the others radius 3.0, height 2.0 (weapon 5 height 1.0) |
-| Table differences | The slot ids, the flyer gait ids, the dodge ids and the knock-down ids (76, 74, 75, 57, 58) are the Crokabek's. Missing: 59 to 61, 128 to 131 (so the hide pick of selector 1 is absent), 144, 145, 156, 164. Different: id 31 (ground strafe hold) is clip 15 (71 keys, one-shot), 64 and 66 are clip 14, 65 is clip 29, 81 is clip 5, 152 is clip 27 (14 keys, gate s + 53, backward root 10.56 per second; unused, kind 6 does not occur). Added: id 56 is clip 32 (18 keys) |
+| Table differences | The slot ids, the flyer gait ids, the dodge ids and the knock-down ids (76, 74, 75, 57, 58) are the Crokabek's. Missing: 46 (the unused slot 2), 59 to 61, 128 to 131 (so the hide pick of selector 1 is absent), 144, 145, 156, 164. Different: id 31 (ground strafe hold) is clip 15 (71 keys, one-shot), 64 and 66 are clip 14, 65 is clip 29, 81 is clip 5, 152 is clip 27 (14 keys, gate s + 53, backward root 10.56 per second; unused, kind 6 does not occur). Added: id 56 is clip 32 (18 keys) |
 | Start states | 16 patrols (loop, no rest), 3 follow a named character (state 9), 1 wander (R 0) |
 | Item steal | none (unused slot) |
 
-Run speeds: lunge 0.200 + 0.365 = 0.565 units per tick; the body flies on at 0.200 per tick in state 8, so it is 10.4 units ahead of its entry point at the first window tick and 13.8 at the last. Resolved (movement pass; Medium): the weapon (radius 5.0) and the slower run make this lunge connect where the plain Crokabek's misses. A hero standing still at 7.5 to 17 units at the choice is struck even when the body does not touch him; with the body push (radius 2.0 + 1.175 = 3.175 between the centres) a hero standing up to 3 units to the side of the line is also struck, within about 4 ticks of the first window tick, after being shoved about 6 units. A hero beyond about 17.2 is not reached (the run ends at the 6.5 travel limit). The earlier figure (contact radius 6.2, hero 4.9 to 17.2 at the choice) was a sphere estimate; the model above replaces it. Its first-hit reaction is kind 7 (knock down) as for the Crokabek; the grounded form bites for 45 damage with knockback 2.0 (the hero is thrown into state 48) at 49 percent per tick inside 10 units, delay 60.
+Run speeds: lunge 0.200 + 0.365 = 0.565 units per tick; the body flies on at 0.200 per tick in state 8, so it is 10.4 units ahead of its entry point at the first window tick and 13.8 at the last. Resolved (movement pass; Medium): the weapon (radius 5.0) and the slower run make this lunge connect where the plain Crokabek's misses. A hero standing still at about 7.1 to 16.8 units at the choice is struck even when the body does not touch him; with the body push (radius 2.0 + 1.175 = 3.175 between the centres) a hero standing up to 3 units to the side of the line is also struck, within about 4 ticks of the first window tick, after being shoved about 6 units. A hero beyond about 16.8 is not reached (the run ends at the 6.5 travel limit). The earlier figure (contact radius 6.2, hero 4.9 to 17.2 at the choice) was a sphere estimate; the model above replaces it. Its first-hit reaction is kind 7 (knock down) as for the Crokabek; the grounded form bites for 45 damage with knockback 2.0 (the hero is thrown into state 48) at 49 percent per tick inside 10 units, delay 60.
 
 Start, wake, state table, chooser, movement and defence follow the Crokabek's with these values. Attack chooser: slot 1 first (grounded only), then slot 0 (7 to 20, 49 percent per tick, route needed, airborne). The slot ids and clips of the lunge and of the ground peck are the Crokabek's (wind-up A clip 22 at rate 1.3, run B clip 11 at rate 5.0, hit C clip 9; ground peck B clip 6, C clip 7, E clip 8).
 
@@ -1247,11 +1343,11 @@ Conventions are those of "Weapon reach tables" in SPEC-0064 (shared field behavi
 
 | Slot (phase, clip) | Window ticks (level contact) | Centre forward / up / side | Tor ahead, at the tick | Tor ahead, from the start | Tor feet vs origin |
 |---|---|---|---|---|---|
-| 0 lunge (C, clip 9) | sC+52 to sC+69 (sC+52 to sC+69) | -0.4 to 0.0 / 0.8 to 2.8 / 0.0 | -5.8 to 6.0 | 5.4 to 18.4 | -7.5 to 8.0 |
+| 0 lunge (C, clip 9) | sC+52 to sC+69 (sC+52 to sC+69) | -0.4 to 0.0 / 0.8 to 2.8 / 0.0 | -5.9 to 6.1 | 5.3 to 18.5 | -7.5 to 8.0 |
 | 1 peck (B, clip 6) | s+8 to s+10 (s+8 to s+10) | 0.0 / 0.3 to 1.8 / 0.0 | -3.4 to 5.6 | -3.4 to 5.6 | -8.0 to 6.5 |
 | 1 peck (C, clip 7) | sC+1 (sC+1) | 0.0 / 3.6 / 0.0 | -2.6 to 4.8 | -2.6 to 4.8 | -5.0 to 9.0 |
 
-The weapon is centred on the body, so the lunge touches a hero from 5.8 behind to 6.0 ahead of the body at the tick, a wider band than the plain Crokabek's, and a hero 5.4 to 18.4 ahead of where state 8 began (the body flies about 10.4 to 13.8 during the window). It is the lunge that reaches a close hero, as stated above.
+The weapon is centred on the body, so the lunge touches a hero from 5.9 behind to 6.1 ahead of the body at the tick, a wider band than the plain Crokabek's, and a hero 5.3 to 18.5 ahead of where state 8 began (the body flies about 10.4 to 13.8 during the window). It is the lunge that reaches a close hero, as stated above.
 
 #### What a port most likely gets wrong
 
@@ -1262,7 +1358,7 @@ The weapon is centred on the body, so the lunge touches a hero from 5.8 behind t
 
 #### Test vector
 
-Mountain Crokabek in agro, hero standing 12 units away: t = 1 set-up; from t = 2 a lunge starts with 49 percent per tick (slot 1 is closed while airborne), so the first choice c is t = 2 with 49 percent, t = 3 with 25 percent, later otherwise. A gate c + 53, run from c + 54 at 0.565 per tick (distance 11.3 on the first run tick, inside 10.0 after 3 ticks), so c8 = c + 58; window c8 + 52 to c8 + 69; the hit of 25 lands at or within about 4 ticks of the first window tick (the solid body reaches the standing hero at about c + 86 and pushes him ahead, about 3.2 between the centres, about 6 units in all; without the push the weapon still reaches him, the body being about 1.8 past him at c8 + 52); end path c8 + 71, recovery 30 to 60, cooldown int[120, 300] redrawn at the end path. Over 600 ticks: 2 to 3 attack starts. The first hit on it drops it for 600 to 899 ticks, during which it bites for 45.
+Mountain Crokabek in agro, hero standing 12 units away: t = 1 set-up; from t = 2 a lunge starts with 49 percent per tick (slot 1 is closed while airborne), so the first choice c is t = 2 with 49 percent, t = 3 with 25 percent, later otherwise. A gate c + 53, run from c + 54 at 0.565 per tick (distance 11.4 on the first run tick, inside 10.0 after 3 ticks), so c8 = c + 58; window c8 + 52 to c8 + 69; the hit of 25 lands at or within about 4 ticks of the first window tick (the solid body reaches the standing hero at about c + 86 and pushes him ahead, about 3.2 between the centres, about 6 units in all; without the push the weapon still reaches him, the body being about 1.6 past him at c8 + 52); end path c8 + 71, recovery 30 to 60, cooldown int[120, 300] redrawn at the end path. Over 600 ticks: 2 to 3 attack starts. The first hit on it drops it for 600 to 899 ticks, during which it bites for 45.
 
 #### Open questions
 
@@ -1314,7 +1410,7 @@ The lunge touches a hero from 4.6 behind to 5.0 ahead of the body at the tick; m
 
 #### Test vector
 
-Swamp Crokabek in agro, hero standing 15 units away: t = 1 set-up; t = 2 slot 3 starts at 74 percent (else slot 0 at 24 percent in band, d 15 is inside 7 to 20): dud c, state 1 at c + 1, state 5 at c + 2, end path c + 3, recovery 30 to 60 to c + 63 at the latest, slot 3 closed until c + 303 to c + 603; then the lunge at 24 percent per tick: A until c' + 53, run 0.705 per tick from c' + 54, state 8 within 2 ticks, window c8 + 52 to c8 + 69 (a hit only on a hero carried ahead by the solid body: a still hero in the line, or one up to about 0.5 off it; Hit and hurt windows), end path c8 + 71. Over 600 ticks: 3 to 4 attack starts, one or two of them the dud and one or two a lunge.
+Swamp Crokabek in agro, hero standing 15 units away: t = 1 set-up; t = 2 slot 3 starts at 74 percent (else slot 0 at 24 percent in band, d 15 is inside 7 to 20): dud c (state 0 passes on that tick), state 1 at c + 1, state 5 and with it the end path at c + 2, recovery 30 to 60 to c + 62 at the latest, slot 3 closed until c + 302 to c + 602; then the lunge at 24 percent per tick: A until c' + 53, run 0.705 per tick from c' + 54 (the distance is 14.3 on c' + 54), the 10.0 test passes on c' + 61 and C is requested on c8 = c' + 62, window c8 + 52 to c8 + 69 (a hit only on a hero carried ahead by the solid body: a still hero in the line, or one up to about 0.5 off it; Hit and hurt windows), end path c8 + 71. Over 600 ticks: 3 to 4 attack starts, one or two of them the dud and one or two a lunge.
 
 #### Open questions
 
@@ -1406,7 +1502,7 @@ Movement table (movement pass; Can Fly 1, never grounded alive; speed byte 2):
 | Mode | Source | u/t | u/s | Turn | Clip (id: clip, keys, loop) | Exits |
 |---|---|---|---|---|---|---|
 | Wander (state 5), wait in line | row speed only (idle 1.0) | 0.0333 | 2.0 | steering 0.3 / 0.1 | 98 missing: clip 0, 9-key hover, no root (the gait id still counts as current, so the row speed applies) | goal reached |
-| Hover in state 8 | none | 0 | 0 | none | 9 / 129: one-key poses | wake |
+| Hover in state 8 | none | 0 | 0 | none | 9: clip 5, 2 keys, loop; 129: clip 18, a one-key pose | wake |
 | Strafe approach, back off, circles | row speed only (agro 3.0) | 0.100 | 6.0 | approach steers; back and circles face the hero | 103: clip 0; 104: clip 21 (no travel to speak of); 105: clip 9; 106: clip 8 | as the shared strafe rules |
 | Strafe hold | none | 0 | 0 | aim 1.0 (snaps) | 132: clip 0 | hold count |
 | Vertical | height keeper | 0.1 | 6.0 | - | - | hero y + min(20, 0.2 d), at least ground + 2.0; hero y + 2.0 in states 7 to 12 |
@@ -1536,7 +1632,7 @@ Four kinds: the Restless Spirit (monster type 86, row 222), the Skull Spirit (ty
 
 Five warnings before the details.
 1. All four rows have Display in default 1. None of them uses the hidden minion chain (state 21, decloak clip 82, state 23): they are drawn and hittable in every state except the two cases below, and a noticed enemy goes through the ordinary state 2 search (look clip, notice repeated, alert clip). The exceptions are the defence states (outer 5 and 6) and a waiting state-8 enemy whose cue word is 0 (see "Waiting in state 8").
-2. The Restless Spirit and the Death Knight are ghosts (SPEC-0029 Behavior 33). A Restless Spirit is in its ghost phase for 560 of every 621 to 650 ticks, a Death Knight for 120 to 240 of every 480 to 720. A hit in the ghost phase deals nothing and only reveals the enemy for 10 to 30 (Restless) or 60 to 180 (Death Knight) ticks.
+2. The Restless Spirit and the Death Knight are ghosts (SPEC-0029 Behavior 33). A Restless Spirit is in its ghost phase for 560 of every 621 to 650 ticks, a Death Knight for 120 to 240 of every 480 to 720. A hit in the ghost phase deals no damage and starts no reaction; it reveals the enemy for 10 to 30 (Restless) or 60 to 180 (Death Knight) ticks, and the struck enemy still becomes the one shown on the health panel (SPEC-0029 Behavior 33).
 3. The Restless Spirit's main attack (slot 0) is not a swing. It is a drain loop: it hovers within 5 units and deals 10 damage every 61 to 121 ticks for as long as the hero stays near, ignoring the hero's shield and without staggering the hero.
 4. The Death Knight has no clips for its dodge ids (138, 139, 140). Every dodge plays clip 0 of its table (a 20-key hover loop, 79 ticks), during which the knight cannot be hit.
 5. The Spirit Swords use the armoured-knight rig of the Dark Knight (Minion Corps B) but their own table: they have recovery clips the Dark Knight lacks, no slot 3 (row 140) or a slot 3 that can never be chosen (row 141), and row 141 blocks.
@@ -1554,7 +1650,7 @@ Counts are placements the player can meet (confirmed or plausibly loaded); cut p
 | Spirit Sword | 16 (row 140: 12, row 141: 4) | 0 | 0 | 5 | 11 | Knights Crypts 9, Crypt of the Sentries 4, Ancient Castle Spires 2, Dungeon Ruins 1 |
 | Death Knight | 6 | 0 | 0 | 2 | 4 | Knights Crypts 3, Ancient Castle Spires 2, Crypt of the Fallen 1 |
 
-Fourteen Restless Spirit records (13 sentries in three Ancient Castle Spires packs and one patrol in Black Keep Grounds) sit in packs that are brought in by the area loader rather than by a confirmed slot load (Medium). The four reserved Restless Spirit records (summon byte 1, spawn key 1816; three of them in state 8 and one a sentry) are never streamed in. They are released by breakables with spawn key 1816: one in Ruined Caves (one reserved record), one in Crypt of the Fallen (one) and one in Crypt of the Sentries (two reserved records, one breakable, so only the first can be released by it). A released spirit starts in agro (state 19) with animation 82 requested once, with the ghost state reset (SPEC-0029 Behavior 31, source 4).
+Fourteen Restless Spirit records (13 sentries in three Ancient Castle Spires packs and one patrol in Black Keep Grounds) sit in packs that are brought in by the area loader rather than by a confirmed slot load (Medium). The four reserved Restless Spirit records (summon byte 1, spawn key 1816; three of them in state 8 and one a sentry) are never streamed in. They are released by breakables with spawn key 1816: one in Ruined Caves (one reserved record), one in Crypt of the Fallen (one) and one in Crypt of the Sentries (two reserved records: one request comes from the breakable and one from the lock chest that is entry 0 of that pack, whose second reward value is key 1816, and each binds the first reserved record still unbound). A released spirit starts in agro (state 19) with animation 82 requested once, with the ghost state reset (SPEC-0029 Behavior 31, source 4).
 
 Alarm groups (spawn byte +0xB7, 255 = none): two Restless Spirits in Black Keep Dungeon share group 10 (both hidden, emerge distance 10); three Death Knights in Knights Crypts share group 1 (all hidden, emerge distances 1.0, 10.0 and 1.0). Every other record has no group. A group number only means something inside its area. Drop ordinal (+0xB0) is -1 (no placement drop) on 41 of 59 Restless Spirits, 4 of 12 Skull Spirits, 3 of 16 Spirit Swords and 2 of 6 Death Knights. None of the four rows steals.
 
@@ -1567,7 +1663,7 @@ Spawn record values that drive the start states (record offsets, SPEC-0006; mean
 ### Waiting in state 8 and the cue word
 
 A waiting state-8 enemy (class state 8, emerge sub-state 0) stands at home playing the hide pick (id 9 for all four kinds: Restless clip 25, Skull clip 5, Spirit Sword clip 19, Death Knight clip 24). The hidden predicate for a Display-1 row says it is hidden (not drawn, not hittable, not auto-targeted) while its cue word is 0 and the hide pick is current. So:
-- Restless Spirit (31 streamed records, cue 0), Death Knight (4, cue 0), Skull Spirit (2, cue 0) and Spirit Sword (5 of 11, cue 0) are invisible and untouchable until they wake. They wake when the hero comes closer than the emerge distance times F1 (0.7 standing, 0.75 slow walk, 1.5 walk, 1.75 run) or when an alarm-group member enters agro (up to 45 ticks later). A distance of 0 never wakes.
+- Restless Spirit (31 streamed records, cue 0), Death Knight (4, cue 0), Skull Spirit (2, cue 0) and Spirit Sword (5 of 11, cue 0) are invisible and untouchable until they wake. They wake when the hero comes closer than the emerge distance times F1 (0.7 standing, 0.75 slow walk, 1.5 walk, 1.75 run, 0.5 in hero action states 21, 22 and 41, 0.3 in state 23, 1.0 otherwise) or when an alarm-group member enters agro (0 to 46 ticks later). A distance of 0 never wakes.
 - Skull Spirit (5 of 7, cue 1) and Spirit Sword (6 of 11, cue 1) are drawn and hittable while they wait; a hit wakes them with doubled damage.
 - The emerge clip then runs: Death Knight id 165 (clip 27, 25 keys, gate 96) and Skull Spirit id 10 (clip 4, 30 keys, gate 116) play to their gate and go to agro. The Restless Spirit has no id 165 and the Spirit Sword no id 10: a missing emerge clip goes to agro at once, so these two appear in the middle of the room already fighting (the first tick of agro is the tick after the wake test).
 - The alarm-emerge cue is the shared stinger 4 only (SPEC-0009, Stinger and emote-clip playback), and it starts only when the group alarm wakes the enemy and the cue word is 0 (SPEC-0038 Behavior 3); it starts no camera, and a wake by distance never starts it.
@@ -1577,11 +1673,11 @@ A waiting state-8 enemy (class state 8, emerge sub-state 0) stands at home playi
 The start, wake and return rules are the settled rules of the Road and Ridge Brigands and Minion Corps A sections, with this batch's numbers:
 1. Start. Default word 8 enters state 8; default 5, 6 and 7 are entered on the first tick through state 0 (the setter's default case gives state 0 for a Display-1 row, and the pre-step runs the default state).
 2. States 5, 6, 7. The notice check runs on one tick of each awareness cycle (timer + 2 ticks). A pass moves the enemy to state 2: it stops, turns to the last-seen point, requests the look clip (flyer id 147, ground id 16), repeats the check on the same tick and then once per cycle. A pass while the alert clip is not playing requests the alert clip (flyer 149, ground 18) and the enemy goes to agro when it passes its 0.99 gate; a table without the alert id goes to agro on the pass. With no pass the search countdown float[search min, search max) runs (only while the alert clip is not playing); at zero the lose-interest clip (flyer 148, ground 17) plays to its gate and the enemy runs the setter with 0 (state 0, then the default state); a table without the lose-interest id runs the setter with 0 at once.
-3. Group alarm. A group member entering agro broadcasts; members in states 0, 3, 5, 6, 7 and 14 go to state 2 within int[15, 45] ticks and request the alert id directly (no second notice needed); members in state 8 emerge. Where the alert id has no clip (Spirit Sword), the request plays clip 0 of the table and the handler waits for that clip's gate (below).
+3. Group alarm. A group member entering agro broadcasts; members in states 0, 3, 5, 6, 7 and 14 go to state 2 at their next alarm check (0 to 46 ticks later; checks come int[15, 45] ticks plus one apart) and request the alert id directly (no second notice needed); members in state 8 emerge. Where the alert id has no clip (Spirit Sword), the request plays clip 0 of the table and the handler waits for that clip's gate (below).
 4. A hit at any time is a normal hit (doubled damage once, agro, a kind-0 or kind-6 reaction). A hit on a Skull Spirit or Spirit Sword in state 8 with cue word 1 wakes it the same way.
 5. Return. The three exits from agro (leash: no route and the walk waypoint 15.0 or more from the hero for more than 180 ticks; lost-sight search above 120; victory pose) run the setter with 0 and the enemy resumes its default state: 5 wanders on from where it stands, 6 resumes its patrol, 7 walks back to its post, 8 walks home and hides again (and the whole wake sequence repeats).
 6. Socialize applies only to the Skull Spirit (row socialize flag 1; see that section).
-7. The victory pose (a strike that leaves the hero at 0 HP): only the Spirit Sword has the clip (id 73, clip 24, 38 keys, gate 148); for the other three the state becomes 0 at once.
+7. The victory pose (a strike that leaves the hero at 0 HP): the Spirit Sword (id 73: clip 24, 38 keys, gate 148) and the Death Knight (a Can Fly 2 row asks for the flyer id 163: clip 11, 40 keys, gate 156) play it; for the Restless Spirit and the Skull Spirit, whose tables lack the id they ask for, the state becomes 0 at once.
 
 Notice numbers (the chance is interpolated linearly between the near and far chance over the unscaled range, halved outside the view cone, and roll B must be below it; roll A is the awareness value):
 
@@ -1607,7 +1703,9 @@ Flyer rules (Restless Spirit and Death Knight: Can fly 2, always airborne). They
 
 A lookup miss (a requested id the table lacks, outside the attack phases and fidgets that are checked first) plays clip 0 of the table's main set, not the idle: Restless Spirit and Death Knight clip 0 is a 20-key loop with no root travel (gate 79); Skull Spirit clip 0 is a 30-key one-shot (gate 116); Spirit Sword clip 0 is a 15-key loop that carries the knight forward at 10.0 units per second (gate 59).
 
-Ghost rule on this batch (SPEC-0029 Behavior 33 has the full per-tick rule). The "attacking" test that makes a ghost solid and targetable is true while the class state is agro, the outer sub-state is 2 (an attack) and the sequencer state is 0, 1, 2 or 3, and, as a separate test, while the sequencer state is 14 (the loop strike). It is false in the sequencer states 4 to 13 and 15, so a charging Death Knight (states 6 to 9, 12) or a Restless Spirit that is approaching for its drain (state 13) or ending it (state 15) is not attacking and keeps cycling through its ghost phase. A hit is absorbed only while the solid flag is 0 (the ghost phase, including its fade-out; the solid fade-in already has the flag set) and no reveal runs.
+Ghost rule on this batch (SPEC-0029 Behavior 33 has the full per-tick rule). The "attacking" test that makes a ghost solid and targetable is true while the class state is agro, the outer sub-state is 2 (an attack) and the sequencer state is 0, 1, 2 or 3, and, as a separate test, while the sequencer state is 14 (the loop strike). It is false in the sequencer states 4 to 13 and 15, so a charging Death Knight (states 6 to 9, 12) or a Restless Spirit that is approaching for its drain (state 13) or ending it (state 15) is not attacking and keeps cycling through its ghost phase. A hit is absorbed only while the solid flag is 0 (the ghost phase, including its fade-out; the solid fade-in already has the flag set) and no reveal runs. Waiting hidden clears the solid flag (SPEC-0029 Behavior 33, step 4), so a Restless Spirit or Death Knight that wakes from state 8 comes out in the ghost phase, at its row's minimum opacity (0.0 for the Spirit, 0.1 for the Knight) with hits absorbed, and stays so until its first attack (which makes it solid at once), a reveal, or the end of the ghost countdown drawn on its first visible tick (High).
+
+Bodies (High). The solid flag above is only about hits and targeting. In the character push a ghost row is passable on every tick on which its attack sequencer does not run, in the solid phase too: the hero and other characters walk through it and it is not pushed by them. It is collidable only while the outer sub-state is 2, except on the run ticks of a kind-0 or kind-1 charge (SPEC-0029 Behavior 33, step 1).
 
 ### Restless Spirit (row 222)
 
@@ -1623,7 +1721,7 @@ Monster type 86 variant 0, name "Restless Spirit"; one table of animation ids an
 | Turn | Flyer aim weight 0.7 (ground weight 1.0) |
 | Rush band | Rush minimum 3.0, maximum 5.0: desired distance 3 + 2 f (3.4 to 4.6, f from 0.2 to 0.8), redrawn after every normal attack choice. Hold between 3.0 and 5.0; below 3.0 back off toward the point 7.0 from the hero; above 5.0 approach |
 | Recovery after an attack | int[15, 60] ticks |
-| Missile defence | Hold 120, dodge 100 (99 of 100 per shot), block 0 |
+| Missile defence | Hold 120, dodge 100 (99 of 100 on every tick a shot is on course), block 0 |
 | Melee defence | Dodge 100 for quick, normal and heavy swings (99 of 100), block 0; defence timer int[30, 60] (the row stores 60 first and 30 second; the draw takes either order); Blocking Angle 0 (never guards) |
 | Hit reaction | Flyer kind 6: animation 152 = clip 35 (12 keys, gate 45, pushed back at 16.6 units per second), then outer 0 |
 | Death | Animation 153 = clip 30 (44 keys, gate 172); the corpse is gone 10 ticks after the clip reaches progress 0.95 (about 175 ticks after death); it never sinks (flyer) |
@@ -1651,8 +1749,8 @@ Speed words: slot 1 wind-up 3.0, strike 3.0, recovery 1.0; slot 0 all 1.0. Knock
 | 0 | idle pick outside agro | clip 36 (45 keys, loops); 97 absent |
 | 101 | rush approach, loop-attack pursuit | clip 28 (26 keys, loops, mode-0 clip, 2.56 per second forward root travel; with the row speed 6.56 per second) |
 | 102 | back off | clip 26 (15 keys, loops, -12.57 per second; with the row speed -16.57 per second) |
-| 155 | rush hold | clip 25 (30 keys, loops) |
-| 98, 99, 100, 154 | wander, patrol, named-target walk, timed approach | absent: clip 0 (20 keys, loops, no root travel); the row speed alone moves it (2.0 per second outside agro) |
+| 22 | rush hold (a Can Fly 2 row asks for the ground id; id 155 maps to the same clip but is never asked for) | clip 25 (30 keys, loops) |
+| 98, 99, 100, 154 | wander, patrol, named-target walk, timed flight (state 1, not met in play) | absent: clip 0 (20 keys, loops, no root travel); the row speed alone moves it (2.0 per second outside agro) |
 | 144, 145 | sentry stand, sentry fidget | absent: clip 0 |
 | 3, 6 | wander pause fidget, patrol pause fidget | clip 34 (40 keys, gate 156) |
 | 142 | patrol hold fidget | clip 12 (45 keys, gate 176) |
@@ -1671,9 +1769,9 @@ Speed words: slot 1 wind-up 3.0, strike 3.0, recovery 1.0; slot 0 all 1.0. Knock
 Start states and the wake sequence are the shared rules above with the Restless column of the notice table.
 1. Default 5 (3 records), 6 (8) and 7 (14) enter their idle state on the first tick. The wander, patrol and sentry gaits use ids that this table lacks (98, 99, 144, 145), so the spirit drifts at the row speed of 2.0 units per second while the hover loop (clip 0) plays; pauses and fidgets use id 3 or 6 (clip 34, a 156-tick clip). A sentry plays clip 0 and never turns unless its +0xC4 word is nonzero.
 2. A pass of the notice check enters state 2 (search countdown float[30, 120)): look clip 147 (176 ticks), second check on the same tick and then once per 62-tick cycle. A second pass requests the alert clip 149 (156 ticks) and the spirit enters agro when it passes its gate. Because the search countdown (30 to 119) is usually shorter than two cycles, the second check is mostly the same-tick repeat and one cycle tick: for a still hero 10 units away the chance of reaching agro after a first pass is about 0.67 + 0.33 x 0.63 x 0.67 = 0.81. If the countdown ends with no second pass, the lose-interest clip is absent, so the setter runs with 0 at once (state 0, then the default state).
-3. Waiting in state 8 (31 streamed records, all cue word 0): invisible and untouchable until the hero is closer than the emerge distance x F1 (distances 15, 20, 10, 9, 7, 2, 4, 40; 0 never). It then enters agro on the next tick with no appear animation (id 165 is absent). The two Black Keep Dungeon records of group 10 wake together within 45 ticks.
+3. Waiting in state 8 (31 streamed records, all cue word 0): invisible and untouchable until the hero is closer than the emerge distance x F1 (distances 15, 20, 10, 9, 7, 2, 4, 40; 0 never). It then enters agro on the next tick with no appear animation (id 165 is absent). The two Black Keep Dungeon records of group 10 wake together within 46 ticks.
 4. A released spirit (breakable key 1816) starts in agro with animation 82 requested once (clip 27, 25 keys); the agro idle pick replaces it at the next set-up tick.
-5. A hit at any time wakes it into agro with doubled damage and a kind-6 reaction, unless the ghost rule absorbs it (a ghost-phase hit only starts a reveal).
+5. A hit at any time wakes it into agro with doubled damage and a kind-6 reaction, unless the ghost rule absorbs it (a ghost-phase hit does no damage and starts a reveal; it still puts the enemy on the health panel).
 6. Return after losing the hero: the shared exits; the lost-sight search and the leash apply as usual (the spirit sees through walls for noticing, but the agro tail's route test still applies).
 
 #### Per-tick order (agro) and state table
@@ -1684,7 +1782,7 @@ Standard agro order (SPEC-0038 Behavior 44): recovery countdown, missile defence
 |---|---|---|---|
 | Set-up (outer 0) | 141 | 30 | one tick, then outer 1 inner 1 (hold) |
 | Approach (inner 0) | 101 -> clip 28 | 26, loops | 6.56 per second (0.109 per tick) toward the hero; d < desired (3.4 to 4.6) gives hold |
-| Hold (inner 1) | 155 -> clip 25 | 30, loops | faces the hero at weight 0.7; d < 3.0 gives back off; d > 5.0 gives approach |
+| Hold (inner 1) | 22 -> clip 25 | 30, loops | faces the hero at weight 0.7; d < 3.0 gives back off; d > 5.0 gives approach |
 | Back off (inner 2) | 102 -> clip 26 | 15, loops | 16.57 per second backward toward the point 7.0 from the hero; ends when d > desired |
 | Swipe (slot 1) | 39 -> clip 29 | 30 | s = c + 1; hit at s + 26; with a hit: B gate s + 62, end path s + 63; with no contact: B gate s + 39, end path s + 40 |
 | Drain approach (state 13) | 101 -> clip 28 | 26, loops | pursues while d > 4.0 (horizontal); at d <= 4.0 goes to state 14 with the countdown 60 |
@@ -1693,7 +1791,7 @@ Standard agro order (SPEC-0038 Behavior 44): recovery countdown, missile defence
 | Melee dodge (outer 5) | 140 -> clip 38 | 13 | gate 49, then the defence exit (outer 0, hold int[30, 60]) |
 | Missile dodge (outer 6) | 138 or 139 -> clip 31 / 32 | 12 | gate 45, then the defence exit |
 | Hit reaction kind 6 (outer 10) | 152 -> clip 35 | 12 | gate 45 after the last hit, then outer 0 |
-| Wait in line (outer 12) | 98 absent: clip 0 | 20, loops | stand-off point 10.0 from the hero (SPEC-0038 Behavior 45) |
+| Wait in line (outer 12) | 98 absent: clip 0 | 20, loops | first stand-off point in a 10 x 10 square about the hero, later ones 50 x 50 (SPEC-0038 Behavior 45) |
 | Victory pose | 163 absent | | state 0 |
 | Dead | 153 -> clip 30 | 44 | plays once |
 
@@ -1701,7 +1799,7 @@ Standard agro order (SPEC-0038 Behavior 44): recovery countdown, missile defence
 
 Each tick while the hero is attackable, the recovery countdown is below 1 and the outer sub-state is 1, 3, 4 or 11: slot 1 (cooldown below 1, 0 < d < 15, facing cosine above 0.966, roll below 50, route to the hero or d < 10), then slot 0 (0 < d < 15, facing above 0.707, roll below 50, same route rule). Slot 3 and slot 2 never pass. With the spirit facing the hero within 15 degrees and slot 1 off cooldown, the per-tick choice is slot 1 49 percent, slot 0 25.0 percent (0.51 x 0.49), nothing 26 percent; with slot 1 on cooldown, slot 0 49 percent. After a choice the slot cooldown is drawn (slot 1: int[60, 180], redrawn at the end path) and the desired distance is redrawn. A choice cannot be made before the end path has run, the recovery countdown (int[15, 60]) has run out and one tick of outer 0 has passed.
 
-The drain loop (slot 0 chosen at tick c): the sequencer starts in state 13 (loopable slot). Tick c + 1: d at most 4.0 sends it to state 14 with the countdown 60 (otherwise it pursues at 6.56 per second until it is within 4.0). From tick c + 2 each tick of state 14 plays clip 40; when the countdown is 0 the hero takes the drain hit and the countdown is redrawn int[60, 120]; otherwise it falls by 1. So the first drain lands on tick c + 62 and each later one 61 to 121 ticks after the previous one. When the horizontal distance exceeds 5.0, state 15 plays clip 34 (156 ticks) and the end path follows. Nothing else ends the loop: it does not time out, the hero's guard does not stop it, and the spirit keeps hovering through the hero's retreat as long as the hero stays within 5.0 (it does not chase in state 14).
+The drain loop (slot 0 chosen at tick c): the sequencer starts in state 13 (loopable slot) and runs on that same tick. On tick c: d at most 4.0 sends it to state 14 with the countdown 60 (otherwise it pursues at 6.56 per second until it is within 4.0). From tick c + 1 each tick of state 14 plays clip 40; when the countdown is 0 the hero takes the drain hit and the countdown is redrawn int[60, 120]; otherwise it falls by 1. So with the hero already in range the first drain lands on tick c + 61 and each later one 61 to 121 ticks after the previous one. When the horizontal distance exceeds 5.0, state 15 plays clip 34 (156 ticks) and the end path follows. Nothing else ends the loop: it does not time out, the hero's guard does not stop it, and the spirit keeps hovering through the hero's retreat as long as the hero stays within 5.0 (it does not chase in state 14).
 
 Drain hit rule (Medium-High). The damage is the enemy's attack damage to a hero (SPEC-0036: the slot damage 10, the hero's armour, the enemy's own curse and strength scale, no shield block, truncated) and it goes to the hero's take-hit with the blocked flag set (slot flag 0x20), so the hero shows the block reaction instead of the hurt state, keeps control unless he is in a busy state, takes the full damage, and receives no knockback (slot 0 knockback is 0). The hit list, the guard and the direction of the hero are not tested. Slot flag 0x01 (unblockable) has no effect on the loop.
 
@@ -1715,10 +1813,10 @@ Movement table (movement pass; speed byte 2; Can Fly 2 throughout, so only flyer
 |---|---|---|---|---|---|---|
 | Wander, patrol, walk home (states 5, 6, 7, 8) | row speed only (idle 1.0) | 0.0333 | 2.0 | steering 0.3 / 0.1 | 98, 99, 100 missing: clip 0, 20-key loop, no root (the requested id counts as current, so the row speed applies) | goal or point reached |
 | Rush approach (inner 0) and loop approach (sequencer 13) | root + row speed (agro 2.0) | 0.0427 + 0.0667 = 0.110 | 6.56 | steering | 101: clip 28, 26, loop (frame-stored root; shared Movement rules, item 3) | d below desired (3.4 to 4.6) or 4.0 for the loop |
-| Rush hold (inner 1) | none | 0 | 0 | aim 0.7 (flying weight) | 155: clip 25 | d below 3.0 or above 5.0 |
+| Rush hold (inner 1) | none | 0 | 0 | aim 0.7 (flying weight) | 22: clip 25 | d below 3.0 or above 5.0 |
 | Back off (inner 2) | root + row speed | 0.2095 + 0.0667 = 0.276 | 16.57 | faces the hero | 102: clip 26, 15, loop | d above desired; point 7.0 from the hero |
 | Vertical | keeper 0.1 per tick and gravity | - | - | - | - | goal = hero y, at most ground + 5.0 |
-| Kind-6 hit reaction | root backward | 13.24 units over 45 ticks | 16.6 | snapped to the attacker | 152: clip 35, 12 | gate |
+| Kind-6 hit reaction | root backward | about 12.6 units in the 45 ticks to the gate (13.24 over the whole 48-tick clip) | 16.6 | snapped to the attacker | 152: clip 35, 12 | gate |
 | Missile dodges 138, 139 | root sideways | 7.1 units over the clip's 48 ticks (gate 45) | 8.9 | none | clips 31, 32, 12 | gate |
 | Melee dodge 140 | none | 0 | 0 | none | clip 38 | gate |
 | Death | none (gravity) | 0 | 0 | none | 153: clip 30 | removal |
@@ -1729,8 +1827,8 @@ What a port most likely gets wrong (movement): decoding its approach clip from t
 
 #### Hit and hurt windows
 
-- Swipe: weapon 1 (radius 7.0, height 5.0) is live from s + 26 to s + 29 at rate 3.0, one hit of 60 per window; the clip's forward lunge (net about 2.5 units in its second half) carries the spirit toward the hero. Status 3 (slow) on a hit at 10 (a draw int[0, 100] below 10) for 1 to 3 seconds; knockback 3.0.
-- Drain: no volume; the hero must be within 5.0 horizontally of the spirit when the countdown reaches 0 (the loop exit test runs after the damage in the same tick).
+- Swipe: weapon 1 (radius 7.0, height 5.0) is live from s + 26 to s + 29 at rate 3.0, one hit of 60 per window; the clip's forward lunge (about 4.9 units over the whole clip, about 2 to 2.5 of them by the first hit tick) carries the spirit toward the hero. Status 3 (slow) on a hit at 10 (a draw int[0, 100] below 10) for 1 to 3 seconds; knockback 3.0.
+- Drain: no volume and no distance test before the damage: on the tick the countdown is 0 the hero is hit if the loop is still running (he was within 5.0 horizontally at the last exit test); the exit test runs after the damage in the same tick, so a hero who has just stepped out still takes that hit.
 - Hurt shapes (Medium): body capsule of length 3.55 radius 0.96 and limb capsules of radius 0.3 to 0.7. The spirit can be hit in every state except its two dodges (outer 5 and 6), while dead, while hidden in state 8 with cue word 0, and in the ghost phase (the hit is absorbed, below).
 
 #### Weapon reach
@@ -1739,33 +1837,33 @@ Conventions are those of "Weapon reach tables" in SPEC-0064 (shared field behavi
 
 | Slot (phase, clip) | Weapon | Window ticks (level contact) | Centre forward / up / side | Tor ahead, at the tick | Tor ahead, from the start | Tor feet vs origin |
 |---|---|---|---|---|---|---|
-| 1 swipe (B, clip 29) | w1 (7.0 x 5.0) | s+26 to s+29 (s+26 to s+29) | -0.4 to 4.1 / 2.1 to 5.9 / -3.1 to 2.8 | -6.2 to 11.4 | -4.8 to 14.3 | -5.5 to 9.0 |
+| 1 swipe (B, clip 29) | w1 (7.0 x 5.0) | s+26 to s+29 (s+26 to s+29) | -0.4 to 4.1 / 2.1 to 5.9 / -3.1 to 2.8 | -6.2 to 11.4 | -5.2 to 14.3 | -5.5 to 9.0 |
 
 A level hero is touched from 6.2 behind to 11.4 ahead of the spirit at the tick (14.3 from where it started, after its own 2.5 of forward travel). The hero's feet may be from 5.5 below to 9 above the spirit's origin.
 
 #### Ghost cycle
 
-Per tick (SPEC-0029 Behavior 33): reset gives solid, phase countdown -1, fade -1. Tick 1 draws the solid length int[1, 30]. At its end the ghost phase starts: a 60-tick fade-out (opacity 0.5 to 0.0, hits absorbed from the first tick), then the ghost length int[500, 500] is drawn, so the ghost phase lasts 560 ticks. Then the solid phase starts: a 60-tick fade-in (hits are real from the first tick, auto-targeting only after the fade), and then a solid length int[1, 30] again. One cycle is 621 to 650 ticks, of which 61 to 90 ticks are damageable by a swing and the rest absorb.
+Per tick (SPEC-0029 Behavior 33): reset gives solid, phase countdown -1, fade -1. A spirit placed in state 8 is hidden from its first tick, which clears the solid flag: on waking it starts in the ghost phase (fully transparent, a 500-tick ghost countdown, hits absorbed) and turns solid with its first swipe or drain loop or with a reveal; the cycle below is that of a spirit that did not wait hidden. Tick 1 draws the solid length int[1, 30]. At its end the ghost phase starts: a 60-tick fade-out (opacity 0.5 to 0.0, hits absorbed from the first tick), then the ghost length int[500, 500] is drawn, so the ghost phase lasts 560 ticks. Then the solid phase starts: a 60-tick fade-in (hits are real from the first tick, auto-targeting only after the fade), and then a solid length int[1, 30] again. One cycle is 621 to 650 ticks, of which 61 to 90 ticks are damageable by a swing and the rest absorb.
 - A hit in the ghost phase deals no damage, starts no reaction and sets the reveal countdown int[10, 30]. While the reveal runs the spirit takes normal hits and is auto-targetable; at its end the spirit is solid again with its phase countdown reset (the next solid length is drawn on the following tick). A swing that touches a ghost still counts as a hit on the hero's side (SPEC-0036 hit list).
 - While attacking (sequencer state 0 to 3 for the swipe, state 14 for the drain) the spirit is solid and targetable and the phase countdown is not touched; after the attack the remaining ghost countdown (up to 500) keeps counting as a solid countdown, so a spirit that has just attacked stays damageable for the rest of that countdown (up to 500 ticks) before its next fade-out. Approach (state 13) and drain end (state 15) are not attacking.
 - Opacity: alpha = trunc(128 x opacity), at most 64; the spirit always draws translucent.
 
 #### Defence and counters
 
-Melee: once per hero swing (hold below 1, not in a reaction, not mid-attack except sequencer states 0, 1 and 5, hero within 8.0 and in front within 60 degrees), a dodge on 99 of 100 swings of any class (clip 38, 49 ticks, no root travel), then a hold of 30 to 60 ticks with no further defence. A dodging spirit cannot be hit, so in the ghost phase the first swing of a combo is dodged and does not even reveal; the next swing after the hold is absorbed and reveals. Missile: for each live hero shot whose next 120 ticks of path meet the capsule, 99 of 100 give a dodge (clips 31 or 32, 45 ticks, sidestep about 6.7 units), then the same hold. Counters: slot 1 only, trigger 2 (after a dodge): eligible during outer 5 or 6 while Tor's recover window (table-B event bit 0x800 on any of his clips) is open, with slot 1 off cooldown, 0 < d < 15 and the facing above 0.966; one roll int[0, 100] below 25 per tick (25 of 101). A hit reaction triggers no counter. The drain loop is never a counter.
+Melee: once per hero swing (hold below 1, not in a reaction, not mid-attack except sequencer states 0, 1 and 5, hero within 8.0 and facing the Spirit within 60 degrees), a dodge on 99 of 100 swings of any class (clip 38, 49 ticks, no root travel), then a hold of 30 to 60 ticks with no further defence. A dodging spirit cannot be hit, so in the ghost phase the first swing of a combo is dodged and does not even reveal; the next swing after the hold is absorbed and reveals. Missile: for each live hero shot whose next 120 ticks of path meet the capsule, 99 of 100 give a dodge (clips 31 or 32, 45 ticks, sidestep about 6.7 units), then the same hold. Counters: slot 1 only, trigger 2 (after a dodge): eligible during outer 5 or 6 while Tor's recover window (table-B event bit 0x800 on any of his clips) is open, with slot 1 off cooldown, 0 < d < 15 and the facing above 0.966; one roll int[0, 100] below 25 per tick (25 of 101). A hit reaction triggers no counter. The drain loop is never a counter.
 
 #### Hero actions against this enemy
 
 | Hero action | Result |
 |---|---|
 | Stands still within 35 units in front | Noticed within one or two 62-tick cycles (0.56 to 0.70 per check); another 156 ticks of alert clip before the first attack |
-| Walks or runs | Noticed up to 75 or 87.5 units, with a chance 0.34 to 0.65 per check |
+| Walks or runs | Noticed up to 75 or 87.5 units, with a chance per check falling from about 0.69 near the near edge to 0.39 at 75 and 0.33 at 87.5 units |
 | Within 5 units of a drain | 10 damage every 61 to 121 ticks, unblockable by shield, no stagger; steps out of range (more than 5.0) end the loop |
 | Tor swings while the spirit is in the ghost phase | 99 percent dodged (no effect); the next swing after the 30 to 60 tick hold is absorbed and opens a 10 to 30 tick reveal in which the third swing lands |
 | Tor swings while it attacks or is revealed | Normal damage; HP 75, defence value 0, doubled once if the hit wakes it; reaction 45 ticks, cancels the swipe or drain |
 | Roberta's shots | Dodged on 99 of 100 shots that meet the capsule inside 120 ticks, absorbed (and reveal) in the ghost phase |
 | Guards (L1) | Does not stop the drain (flag 0x20 forces the block reaction but not a block of the damage) or the swipe (unblockable) |
-| Alarm group (Black Keep Dungeon) | Group members emerge within 45 ticks |
+| Alarm group (Black Keep Dungeon) | Group members emerge within 46 ticks |
 
 #### Edge cases for implementers
 
@@ -1776,8 +1874,8 @@ Melee: once per hero swing (hold below 1, not in a reaction, not mid-attack exce
 - Slot 0 flags 0x21: bit 0x01 has no reader in the loop, bit 0x20 selects the blocked flag of the direct damage. A port that treats bit 0x01 as "damage ignores armour" is wrong.
 - State 14 draws its next interval before it applies the damage, and tests the exit distance after: the tick on which the hero has just stepped out still receives the damage if the countdown is 0.
 - The sequencer does not aim in state 14, and the chase-stop (no step within the sum of the radii) applies only in sequencer states 0 to 3, so a spirit in state 13 or 14 may drift into the hero's position.
-- A hit in outer 10 abandons the loop (outer sub-state leaves 2); the next choice restarts in state 13 and the first drain is again 62 ticks after the choice.
-- The reserved records (breakable key 1816) are bound by the breakable, not by the chunk streaming; a second reserved record in the same block stays unbound.
+- A hit in outer 10 abandons the loop (outer sub-state leaves 2); the next choice restarts in state 13 and the first drain is again 61 ticks after the choice (with the hero in range).
+- The reserved records (spawn key 1816) are bound by a breakable or by the Crypt of the Sentries lock chest (SPEC-0029 Behavior 31, source 5), not by the chunk streaming.
 
 #### What a port most likely gets wrong
 
@@ -1793,7 +1891,7 @@ Melee: once per hero swing (hold below 1, not in a reaction, not mid-attack exce
 
 Restless Spirit in agro (t = 0 the tick the setter ran), hero standing still 4.0 units in front within 15 degrees, guard off, hero not attacking. t = 1 set-up. From t = 2 the per-tick choice is slot 1 49 percent, slot 0 25 percent, else nothing.
 - Slot 1 chosen at c: s = c + 1; hit at c + 27 (60 damage, slow at 10 percent for 1 to 3 s, hero knocked into the long-fall state); B gate c + 63; end path c + 64; recovery int[15, 60]; slot 1 cooldown int[60, 180]. If the hero has left the volume: gate c + 40, end path c + 41.
-- Slot 0 chosen at c: state 13 on c + 1 (d = 4.0 is within range), state 14 from c + 2; drain hits at c + 62 and then every 61 to 121 ticks (c + 123 to c + 183, ...), each 10 damage.
+- Slot 0 chosen at c: state 13 runs on c (d = 4.0 is within range), state 14 from c + 1; drain hits at c + 61 and then every 61 to 121 ticks (c + 122 to c + 182, ...), each 10 damage.
 - Over 600 ticks (20000 simulated runs, hero never moving or guarding, every window landing): mean 0.66 swipes and one drain loop, mean first damage at tick 41, about 5 to 7 drain hits; total damage about 100 (range 50 to 160). The hero's Tor swings are dodged 99 percent of the time while the hold is below 1.
 
 #### Open questions
@@ -1802,7 +1900,7 @@ Restless Spirit in agro (t = 0 the tick the setter ran), hero standing still 4.0
 - Whether the drain's exit distance is a horizontal or a 3D distance. Resolved (High; proactive (open close-out)): horizontal; the sequencer's exit test uses the shared distance helper, which drops the height difference.
 - The contact geometry of weapon 1 (radius 7.0) for the swipe. Resolved by the general rule (SPEC-0064, Shared field behaviour: Weapon contact and the hero's hurt shape); the distances are in the Weapon reach table; stand-in only for a port without attachment frames: a window hits a level hero from 6.2 behind to 11.4 ahead of the spirit.
 - Whether a flyer's row speed is added while a lookup-miss clip plays as its gait. Resolved (High; proactive (open close-out)): yes (2.0 units per second); the flyer step compares the requested animation id with the gait id of its class, not the clip that actually plays, and a lookup miss keeps the requested id.
-- Whether the second reserved record of Crypt of the Sentries can be released. Resolved (High; proactive (open close-out)): no; the breakable releases only the first reserved record, as the section above says.
+- Whether the second reserved record of Crypt of the Sentries can be released. Resolved (High): yes; the breakable makes one request and the lock chest at entry 0 of the pack makes another with the same key (SPEC-0048, Lock chests, step 6), so both records can be bound.
 - Whether a distance wake with the missing emerge clip starts the camera cue. Resolved (High; proactive (open close-out)): no; only the group alarm starts the cue, and it is the stinger sound alone (Open question 5 of the Swamp Tentacle).
 
 ### Skull Spirit (row 228)
@@ -1819,9 +1917,9 @@ Monster type 89 variant 0, name "Skull Spirit"; one table of animation ids and c
 | Turn | Hold aim weight 0.5 |
 | Rush band | Rush minimum 10.0, maximum 30.0: desired distance 10 + 20 f (14 to 26), redrawn after every normal attack choice. Hold between 10 and 30; below 10 back off toward the point 32 from the hero; above 30 approach (gait 2 beyond 60, the same id) |
 | Recovery after an attack | int[15, 30] ticks |
-| Missile defence | Hold 60, dodge 100 (99 of 100 per shot), block 0 |
+| Missile defence | Hold 60, dodge 100 (99 of 100 on every tick a shot is on course), block 0 |
 | Melee defence | Dodge 100, 100, 90 for quick, normal and heavy swings (99, 99 and 89 of 100), block 0; defence timer int[0, 30]; Blocking Angle 0.707 (never guards: block chance 0) |
-| Hit reaction | Ground kind 0: animation 57 = clip 14 (18 keys, gate 69, pushed back 14.2 per second, about 16 units), then outer 0 |
+| Hit reaction | Ground kind 0: animation 57 = clip 14 (18 keys, gate 69, pushed back 14.2 per second, about 17 units), then outer 0 |
 | Death | Animation 58 = clip 17 (65 keys, gate 256); the corpse is gone 60 ticks after progress 0.95; it sinks after the first 30 of them |
 | Socialize | Flag 1, pair radius 20.0 (separation at most 40), stop within 6.0 (fixed; the row's 5.0 is not read, SPEC-0038 Behavior 10), talk time float[120, 180), quiet countdown float[420, 480); chat ids 14 and 111 to 114 are absent and play the idle pick |
 | Other | No steal, no map search, no ghost, no anger. Weapon volumes: all five radius 2.0, height 2.0. Footstep shake class 0, rumble class 0 |
@@ -1885,7 +1983,7 @@ Standard agro order (SPEC-0038 Behavior 44). The outer switch starts at outer 0 
 | Melee dodge (outer 5) | 55 -> clip 15 | 15 | gate 57, then the defence exit (outer 0, hold int[0, 30]) |
 | Missile dodge (outer 6) | 53 or 54 -> clip 6 / 7 | 15 | gate 57, then the defence exit |
 | Hit reaction kind 0 (outer 10) | 57 -> clip 14 | 18 | gate 69 after the last hit, then outer 0 |
-| Wait in line (outer 12) | walk 2 -> clip 13 | 25, loops | stand-off point 10.0 from the hero |
+| Wait in line (outer 12) | walk 2 -> clip 13 | 25, loops | first stand-off point in a 10 x 10 square about the hero, later ones 50 x 50 |
 | Victory pose | 73 absent | | state 0 |
 | Dead | 58 -> clip 17 | 65 | plays once |
 
@@ -1897,7 +1995,7 @@ A bite chosen at d above 4.0 first walks toward the hero (state 0, id 21, 6.12 p
 
 #### Movement
 
-Rush archetype on the ground: approach 6.12 per second beyond 30, back off 9.03 per second below 10, hold in between. The hero out-walks it (13.5) and out-runs it. After a bite it is 4 units from the hero, so it backs off at 9.03 per second to the point 32 away until d exceeds its desired distance (14 to 26), taking 100 to 150 ticks; during that time slot 2 stays eligible (d < 20) and slot 1 stays eligible. A hit reaction pushes it back 14.2 per second for 69 ticks (about 16 units).
+Rush archetype on the ground: approach 6.12 per second beyond 30, back off 9.03 per second below 10, hold in between. The hero out-walks it (13.5) and out-runs it. After a bite it is 4 units from the hero, so it backs off at 9.03 per second to the point 32 away until d exceeds its desired distance (14 to 26), taking 100 to 150 ticks; during that time slot 2 stays eligible (d < 20) and slot 1 stays eligible. A hit reaction pushes it back 14.2 per second for 69 ticks (about 17 units).
 
 Movement table (movement pass; a ground kind, Can Fly 0, so its ids 98 to 108 are ground clips; speed byte 2):
 
@@ -1907,7 +2005,7 @@ Movement table (movement pass; a ground kind, Can Fly 0, so its ids 98 to 108 ar
 | Rush approach (inner 0) and sequencer approach | root | 0.102 average; per key 0.085 to 0.108 | 6.12 | steering | 21: clip 3, 25, loop | d below desired (10 + 20f, 14 to 26) |
 | Rush hold (inner 1) | none | 0 | 0 | aim 0.5 (halves the angle each tick) | 22: clip 1, 25, loop | d below 10 or above 30 |
 | Back off (inner 2) | root backward | 0.1505 average; per key -0.297 to +0.069 (one key steps forward) | 9.03 | faces the hero | 23: clip 2, 25, loop | d above desired; point 32 from the hero |
-| Hit reaction kind 0 | root backward | 17.08 units over 69 ticks | 14.24 | snapped to the attacker | 57: clip 14, 18 | gate |
+| Hit reaction kind 0 | root backward | about 17.0 units in the 69 ticks to the gate (17.08 over the whole 72-tick clip) | 14.24 | snapped to the attacker | 57: clip 14, 18 | gate |
 | Dodges 53 / 54, 55 | root | 10.26 sideways; 10.41 backward, over the clips' 60 ticks (gate 57) | 10.3; 10.4 | none | clips 6, 7, 15 | gate |
 | Emerge, death | none | 0 | 0 | none | 10: clip 4; 58: clip 17 | gate; removal |
 
@@ -1928,13 +2026,13 @@ Conventions are those of "Weapon reach tables" in SPEC-0064 (shared field behavi
 
 | Slot (phase, clip) | Weapons | Window ticks (level contact) | Centre forward / up / side | Tor ahead, at the tick | Tor ahead, from the start | Tor feet vs origin |
 |---|---|---|---|---|---|---|
-| 2 bite (B, clip 11) | w1 to w5 (each 2.0 x 2.0) | s+20 to s+83 (s+20 to s+83) | -10.3 to 11.4 / -0.4 to 8.6 / -7.7 to 9.2 | -8.0 to 9.4 | -8.0 to 9.4 | -5.0 to 6.5 |
+| 2 bite (B, clip 11) | w1 to w5 (each 2.0 x 2.0) | s+20 to s+83 (s+20 to s+83) | -10.3 to 11.4 / -0.4 to 8.6 / -7.7 to 9.2 | -12.3 to 13.7 | -12.3 to 13.7 | -5.0 to 7.0 |
 
-The five volumes sweep widely (about 10 either way from the body over the window), so over the whole window a level hero is touched from 8.0 behind to 9.4 ahead; at any single tick the band is much narrower. The skull does not travel.
+The five volumes sweep widely (about 10 either way from the body over the window), so over the whole window a level hero is touched from 12.3 behind to 13.7 ahead; at any single tick the band is much narrower, and the far ends are reached by one volume on a few ticks only. The skull does not travel.
 
 #### Defence and counters
 
-Melee: once per hero swing (hold below 1, not in a reaction, not mid-attack except sequencer states 0, 1 and 5, hero within 8.0 and in front): never a block (block chance 0); a dodge when int[1, 100] is below 100 (quick, normal) or 90 (heavy): 99, 99 and 89 of 100 (clip 15, 57 ticks, retreating about 10 units), then a hold of int[0, 30] ticks with no further defence. So a combat swing lands only in the 0 to 30 tick gap after a dodge or on a heavy swing in 1 of 9 cases. Missile: per live hero shot meeting the capsule inside 60 ticks, 99 of 100 give a dodge (clips 6 or 7, 57 ticks, sidestep about 9.7 units). No counters. A hit reaction triggers nothing.
+Melee: once per hero swing (hold below 1, not in a reaction, not mid-attack except sequencer states 0, 1 and 5, hero within 8.0 and facing the Skull within 60 degrees): never a block (block chance 0); a dodge when int[1, 100] is below 100 (quick, normal) or 90 (heavy): 99, 99 and 89 of 100 (clip 15, 57 ticks, retreating about 10 units), then a hold of int[0, 30] ticks with no further defence. So a combat swing lands only in the 0 to 30 tick gap after a dodge or on a heavy swing in 1 of 9 cases. Missile: per live hero shot meeting the capsule inside 60 ticks, 99 of 100 give a dodge (clips 6 or 7, 57 ticks, sidestep about 9.7 units). No counters. A hit reaction triggers nothing.
 
 #### Hero actions against this enemy
 
@@ -1942,7 +2040,7 @@ Melee: once per hero swing (hold below 1, not in a reaction, not mid-attack exce
 |---|---|
 | Stands still 30 units away in its cone | 26 percent per 32-tick cycle to be noticed; 268-tick look clip first, then agro 116 ticks after the second pass |
 | Within 20 | The Skull Spirit walks in and bites for 30 (59 percent per ready tick), then backs off to 14 to 26 units |
-| 20 to 50 away, standing | Shoots: single 30 damage shots about every 100 ticks (they reach a standing hero only within 28.75 units: the shot leaves 3.9 behind the skull and lives 31 units) and a five-shot 200-damage volley (standing target) every 270 ticks or so |
+| 20 to 50 away, standing | Shoots: single 30 damage shots about every 100 ticks (they reach a standing hero only within 26.75 units: the shot leaves 5.8 behind where the cast began and lives 31 units) and a five-shot 200-damage volley (standing target) every 270 ticks or so |
 | Quick or normal swing in reach | Dodged 99 of 100 (hold then 0 to 30 ticks); heavy swing 89 of 100 |
 | Roberta's shots | Dodged 99 of 100 per shot meeting its capsule |
 | Guards (L1) | The bite is blockable (hero facing the Skull within 60 degrees: the usual shield block); shots are blocked for a quarter |
@@ -1970,7 +2068,7 @@ Melee: once per hero swing (hold below 1, not in a reaction, not mid-attack exce
 #### Test vector
 
 Skull Spirit in agro (t = 0 the tick the setter ran), hero standing still 30 units in front, in the cone, guard off. t = 1 set-up. From t = 2: volley 39 percent, single shot 60 percent (0.61 x 0.99), nothing 1 percent per tick.
-- Single shot chosen at c: s = c + 1; shot leaves c + 37 from high above and behind the skull and expires on c + 67 without reaching a hero 30 units away (it reaches a standing hero only within 28.75; Distances table); from 25 units it would hit on c + 64 for 30 damage. B gate c + 97; end path c + 98; recovery int[15, 30].
+- Single shot chosen at c: s = c + 1; shot leaves c + 37 from high above and behind the skull and expires on c + 67 without reaching a hero 30 units away (it reaches a standing hero only within 26.75; Distances table); from 25 units it would hit on c + 66 for 30 damage. B gate c + 97; end path c + 98; recovery int[15, 30].
 - Volley chosen at c: shots leave at c + 125, 149, 177, 193, 217 and reach the hero (2.0 per tick; 14, 17, 16, 9 and 11 ticks after each release, because the emit point swings from behind the skull to in front of it) at c + 139, 166, 193, 202, 228 for 40 each; B gate c + 257; end path c + 258; cooldown int[30, 120].
 - The hero walks in to 15 units: the bite (59 percent per ready tick) walks in at 0.102 per tick: the bite is requested about 108 ticks after the choice and lands about 27 ticks later (first touch from about 3.9 units), 30 damage.
 - Over 600 ticks from 30 units (20000 simulated runs, hero standing): mean 4.0 attacks (1.3 volleys, 2.7 single shots); the single shots cannot reach a hero at 30 units, so only the volleys hurt: up to 200 per volley, about 260 on average if every volley shot lands; from 15 units: mean 3.9 attacks (2.8 bites, 0.7 volleys, 0.5 shots), mean 186.
@@ -1978,7 +2076,7 @@ Skull Spirit in agro (t = 0 the tick the setter ran), hero standing still 30 uni
 #### Open questions
 
 - Resolved: the shot launch points are the posed emit points of the strike clips, given in the Distances and ranged reach table (single shot 0.05 to the side, 7.88 up and 3.88 behind the skull's position; the volley's five points swing from behind to in front). Medium-High.
-- The bite's contact geometry (five 2.0 volumes). Resolved by the general rule (SPEC-0064, Shared field behaviour: Weapon contact and the hero's hurt shape); the distances are in the Weapon reach table; stand-in only for a port without attachment frames: hit when a level hero is from 8.0 behind to 9.4 ahead of the Skull Spirit at some tick of the window.
+- The bite's contact geometry (five 2.0 volumes). Resolved by the general rule (SPEC-0064, Shared field behaviour: Weapon contact and the hero's hurt shape); the distances are in the Weapon reach table; stand-in only for a port without attachment frames: hit when a level hero is from 12.3 behind to 13.7 ahead of the Skull Spirit at some tick of the window.
 - Whether static scenery stops the shots. Resolved (Medium-High; proactive (open close-out)): yes; the ground and the world collision stop a shot once it is more than 2.0 units from its start, and other characters never do (SPEC-0029 Behavior 9).
 - The reach of a 1000-unit roaming square on the real navmesh. Resolved (High for the rule; proactive (open close-out)): the pick follows the wander rule of SPEC-0038 (Behavior 5): a point in the square is accepted when it lies on the navmesh, otherwise it is moved halfway toward the enemy, up to 10 tries, and after 10 failures the goal is the home point (not the current position). How much of the square falls on the mesh is a property of each room's mesh.
 
@@ -2057,12 +2155,12 @@ Standard agro order (SPEC-0038 Behavior 44). The outer switch starts at outer 0 
 | State | Action id and clip | Keys | Gate and exits |
 |---|---|---|---|
 | Set-up (outer 0) | 1 | 20 | one tick, then outer 4 inner 10 |
-| Strafe hold (inner 10) | 31 -> clip 23 | 20, loops | hold counts down from int[60, 180]; at 0 a roll int[1, 3]: 1 stay, 2 circle left (inner 8), 3 circle right (inner 9) (a circle is refused to a stay while the strafe lock is above 0) |
+| Strafe hold (inner 10) | 31 -> clip 23 | 20, loops | hold counts down from int[60, 180]; at 0 a roll int[1, 3]: 1 stay, 2 circle to its right (inner 8), 3 circle to its left (inner 9) (a circle is refused to a stay while the strafe lock is above 0) |
 | Circle (inner 8 / 9) | 30 / 29 -> clip 2 / 1 | 12, loops | sideways about 4.5 / 4.2 per second; hold int[60, 180]; ends at hold 0, blocked (lock 120), d > 16 (approach) or d < 6 with the lock below 1 (back off) |
 | Approach (inner 7) | 28 -> clip 0 | 15, loops | 10.0 per second (0.167 per tick); ends when d < desired (8 to 14) |
-| Back off (inner 11) | 32 -> clip 7 | 12, loops | 6.0 per second backward toward the point 16 from the hero; ends when d > desired |
-| Slot 2 swing | 44 -> clip 10, then 47 -> clip 12 | 10, 10 | s = c + 1; window from s + 16; first touch on a still hero s + 18 (3.2 to 6.0 away) or s + 20 (9 to 10 away); B gate s + 37; E requested s + 38; E gate s + 75 = end path (hit or miss) |
-| Slot 1 swing | 39 -> clip 13, then 42 -> clip 15 | 20, 5 | s = c + 1; window from s + 48; first touch s + 48 (up to 2.5 away), s + 49 (3.0 to 9.0 away) or s + 50 (9.5 to 12.0 away); B gate s + 77; E requested s + 78; E gate s + 95 = end path |
+| Back off (inner 11) | 32 -> clip 7 | 12, loops | 6.0 per second backward toward the point 16 from the hero; ends when d > desired, or on a wall block (lock 120); either way hold 0, inner 10 |
+| Slot 2 swing | 44 -> clip 10, then 47 -> clip 12 | 10, 10 | s = c + 1; window from s + 16; first touch on a still hero s + 18 (3.2 to 6.5 away), s + 19 (7.0 to 8.0), s + 20 (8.5 to 9.0) or s + 21 (9.5 to 10.0); B gate s + 37; E requested s + 38; E gate s + 75 = end path (hit or miss) |
+| Slot 1 swing | 39 -> clip 13, then 42 -> clip 15 | 20, 5 | s = c + 1; window from s + 48; first touch s + 48 (up to 2.5 away), s + 49 (3.0 to 8.5 away, and at 12.0) or s + 50 (9.0 to 11.5 away); B gate s + 77; E requested s + 78; E gate s + 95 = end path |
 | Slot 0 swing | 33 -> clip 17 then 34 -> clip 18 | 10, 10 | A requested at s = c + 1 (after any approach to 13.0), gate s + 37; B requested then (rate 1.5); window s + 43 to s + 47; first touch on a still hero s + 44 (5.5 to 10.5 units away), s + 45 (3.5 to 5.0) and s + 47 (at 3.0 and at 11.0), none from 11.5 or more (the swing then whiffs although the range is 13); with a hit on s + 44 or s + 45 the end path is s + 71, after a hit on s + 47 s + 70, with none s + 63 (E absent) |
 | Blocked swing (state 4) | D 36 -> clip 9 (slot 0), D 46 -> clip 11 (slot 2); slot 1 is never blocked | 12, 10 | blocked on the hit tick; state 4 on the next tick; gates 45 and 37; then state 5 and the end path (slot 2 then plays E first) |
 | Melee dodge (outer 5) | 55 -> clip 27 | 10 | gate 37, then the defence exit (hold int[120, 300]) |
@@ -2070,7 +2168,7 @@ Standard agro order (SPEC-0038 Behavior 44). The outer switch starts at outer 0 
 | Melee block (outer 7, row 141) | 56 -> clip 33, base state 20; flash 126 -> clip 39 on a blocked hit | 1, 8 | while the hero swings; then the defence exit |
 | Missile block (outer 8, row 141) | 56 -> clip 33 | 1 | while a hero shot is live |
 | Hit reaction kind 0 (outer 10) | 57 -> clip 26 | 13 | gate 49 after the last hit, then outer 0 |
-| Wait in line (outer 12) | walk 2 -> clip 5 | 30, loops | stand-off point 15.0 from the hero (SPEC-0038 Behavior 45) |
+| Wait in line (outer 12) | walk 2 -> clip 5 | 30, loops | first stand-off point in a 15 x 15 square about the hero, later ones 50 x 50 (SPEC-0038 Behavior 45) |
 | Victory pose (state 10) | 73 -> clip 24 | 38 | gate 148, then the default state |
 | Dead | 58 -> clip 25 | 56 | plays once |
 
@@ -2097,7 +2195,7 @@ Movement table (movement pass; both rows; speed byte 2):
 | Hit reaction kind 0 | root backward | 4.72 units over 49 ticks | 5.45 | snapped to the attacker | 57: clip 26, 13 | gate |
 | Death | root backward | 1.33 units over the clip | - | none | 58: clip 25 | removal |
 
-Worked example (approach from 20). Hero standing 20 away, desired distance 11: the hold sees d above 16 and switches to inner 7; 9 units at 0.1668 per tick take 54 ticks, then it holds and the slot-0 band (below 16) is already live. From 9 units a slot-2 choice carries it to 3.2 from the hero in about 35 ticks of the strike clip.
+Worked example (approach from 20). Hero standing 20 away, desired distance 11: the hold sees d above 16 and switches to inner 7; 9 units at 0.1668 per tick take 54 ticks, then it holds and the slot-0 band (below 16) is already live. From 9 units a slot-2 choice carries it to 3.2 from the hero in about 28 ticks of the strike clip.
 
 What a port most likely gets wrong (movement): letting a strike's root travel carry it through the hero (the chase stop applies to the strike); giving its alarm alert no travel (the missing clip 18 plays the strafe-forward clip and walks it about 10 units).
 
@@ -2113,16 +2211,16 @@ Conventions are those of "Weapon reach tables" in SPEC-0064 (shared field behavi
 
 | Slot (phase, clip) | Weapon | Window ticks (level contact) | Centre forward / up / side | Tor ahead, at the tick | Tor ahead, from the start | Tor feet vs origin |
 |---|---|---|---|---|---|---|
-| 0 (B, clip 18) | w1 (6.0 x 2.0) | s+6 to s+10 (s+7 to s+10) | 3.3 to 4.9 / 1.2 to 4.0 / -3.1 to 2.9 | 3.0 to 9.4 | 4.8 to 11.1 | -7.0 to 9.0 |
-| 1 (B, clip 13) | w1 (6.0 x 2.0) | s+48 to s+77 (s+48 to s+77) | 1.4 to 4.4 / 0.1 to 5.2 / -2.4 to -0.6 | -4.0 to 10.8 | -0.8 to 15.1 | -8.5 to 10.0 |
-| 2 (B, clip 10) | w1 (6.0 x 2.0) | s+16 to s+37 (s+16 to s+37) | 0.3 to 4.6 / 1.1 to 2.5 / -2.6 to -0.6 | -0.4 to 6.4 | 2.6 to 13.7 | -8.0 to 8.0 |
+| 0 (B, clip 18) | w1 (6.0 x 2.0) | s+6 to s+10 (s+7 to s+10) | 3.3 to 4.9 / 1.2 to 4.0 / -3.1 to 2.9 | 3.0 to 9.4 | 4.9 to 11.3 | -7.0 to 9.0 |
+| 1 (B, clip 13) | w1 (6.0 x 2.0) | s+48 to s+77 (s+48 to s+77) | 1.4 to 4.4 / 0.1 to 5.2 / -2.4 to -0.6 | -4.0 to 10.8 | -0.9 to 15.0 | -8.5 to 10.0 |
+| 2 (B, clip 10) | w1 (6.0 x 2.0) | s+16 to s+37 (s+16 to s+37) | 0.3 to 4.6 / 1.1 to 2.5 / -2.6 to -0.6 | -0.4 to 6.4 | 1.8 to 13.5 | -8.0 to 8.0 |
 
-Slot 0 never touches a hero closer than 3.0 ahead; slot 1 reaches 10.8 ahead at the tick and 15.1 from where the sword started. Row 141's unreachable slot 3 is not tabulated.
+Slot 0 never touches a hero closer than 3.0 ahead; slot 1 reaches 10.8 ahead at the tick and 15.0 from where the sword started. Row 141's unreachable slot 3 is not tabulated.
 
 #### Defence and counters
 
-Row 140: once per hero swing (hold below 1, not in a reaction, not mid-attack except sequencer states 0, 1 and 5, hero within 8.0 and in front): a dodge on 74 of 100 swings of any class (clip 27, 37 ticks, then a hold of 120 to 300 ticks with no further defence). Missile: 74 of 100 per live shot meeting the capsule inside 60 ticks (clips 3 and 4, 49 ticks).
-Row 141: first r1 at most 75 gives a block (75 of 100 swings): the sword faces the hero and guards (base state 20) while the hero swings; a hero non-power swing at a guarding sword is blocked, with no damage, when dot(sword facing, hero facing) is below 0.0 (hero in front of the sword), and passes from behind; then r2 below 75 gives a dodge (74 of 100 of the remaining 25), so 93.5 percent of swings are answered. A missile: dodge 74 of 100, then block 74 of 100 overriding it. Hold int[120, 300] after either. A Tor power swing (sub-state 10 with a Mote) ignores the guard.
+Row 140: once per hero swing (hold below 1, not in a reaction, not mid-attack except sequencer states 0, 1 and 5, hero within 8.0 and facing the Sword within 60 degrees): a dodge on 74 of 100 swings of any class (clip 27, 37 ticks, then a hold of 120 to 300 ticks with no further defence). Missile: a 74-in-100 dodge roll on every tick a live shot's path meets the capsule inside 60 ticks while the hold is below 1, so a shot on course for several ticks is almost always dodged (clips 3 and 4, 49 ticks).
+Row 141: first r1 at most 75 gives a block (75 of 100 swings): the sword faces the hero and guards (base state 20) while the hero swings; a hero non-power swing at a guarding sword is blocked, with no damage, when dot(sword facing, hero facing) is below 0.0 (hero in front of the sword), and passes from behind; then r2 below 75 gives a dodge (74 of 100 of the remaining 25), so 93.5 percent of swings are answered. A missile (rolled on every tick it is on course while the hold is below 1): dodge 74 of 100, then block 74 of 100 overriding it. Hold int[120, 300] after either. A Tor power swing (sub-state 10 with a Mote) ignores the guard.
 Counters: slot 1 only, trigger 5 (above). The hit reaction triggers no counter.
 
 #### Hero actions against this enemy
@@ -2131,10 +2229,10 @@ Counters: slot 1 only, trigger 5 (above). The hit reaction triggers no counter.
 |---|---|
 | Stands still 12 units in front of a sentry | 49 percent per 12-tick cycle; look clip 156 ticks, then agro on the next pass |
 | Walks within 15 | Noticed on the next awareness tick (every cycle is 12 ticks) |
-| Closes inside 10 | Slot 2 (30, 59 percent per ready tick, hit 19 to 21 ticks after the choice) and slot 0 (15) |
+| Closes inside 10 | Slot 2 (30, 59 percent per ready tick, hit 19 to 22 ticks after the choice) and slot 0 (15) |
 | Quick, normal or heavy swing inside 8 (row 140) | Dodged on 74 of 100 swings, then no dodge for 120 to 300 ticks |
 | Same (row 141) | Blocked 75 percent, dodged 18.5 percent, hit 6.5 percent; a swing from behind is not blocked |
-| Roberta's shots | Row 140: dodged 74 of 100; row 141: dodged or blocked 93 of 100 |
+| Roberta's shots | Per tick a shot is on course: row 140 dodges 74 of 100, row 141 dodges or blocks 93 of 100; over several ticks almost every shot is answered while the hold is below 1 |
 | Guards (L1) | Slots 0 and 2 are blocked and may be answered by slot 1; slot 1 hits through the guard |
 | A landed hit | Damage (50 or 65 hit points, defence value 0, doubled once out of agro), reaction 49 ticks that cancels the swing, no counter |
 
@@ -2144,13 +2242,13 @@ Counters: slot 1 only, trigger 5 (above). The hit reaction triggers no counter.
 - Rows 140 and 141 have no cooldowns, so recovery int[60, 180] and the choice rolls set the pace; slot 2 at 59 percent dominates inside 10 units.
 - Row 141 slot 3 is a used slot with chance 0: the threshold int(0) = 0 means the roll never passes. A port that reads its damage 10 and knockback 3 as a live attack is wrong.
 - Row 141's guard needs the hero in front (dot below 0.0), so circling behind a blocking row-141 sword avoids the guard.
-- A swing's root travel is not a lunge the chase-stop can prevent: after the choice the sword may end up on top of the hero.
+- The chase stop (sequencer states 0 to 3) discards the strike's steps within 3.175 of the hero, but the recovery clip E of slot 2 plays in state 5, where the stop does not apply, and carries the sword a further 2.6 units forward, so it can end almost on top of a still hero.
 - The recovery clips E of slots 1 and 2 (17 and 37 ticks) lengthen those swings relative to the Dark Knight (Minion Corps B), which has none.
 
 #### What a port most likely gets wrong
 
 1. Treating row 141 as row 140: it guards and blocks 75 percent of swings.
-2. Giving the sword an alert clip or a hidden state.
+2. Giving the sword an alert clip or the hidden minion chain (state 21): a waiting cue-word-0 sword is invisible, but it has no decloak state.
 3. Forgetting the 74 percent dodge and its 120 to 300 tick quiet period.
 4. Using the slot order as a priority from slot 0: it starts at the highest slot (2 first), so the common close swing is the 30-damage slot 2.
 5. Missing the unblockable curse of slot 1 and its counter use after a blocked swing.
@@ -2160,8 +2258,8 @@ Counters: slot 1 only, trigger 5 (above). The hit reaction triggers no counter.
 #### Test vector
 
 Spirit Sword (row 140) in agro (t = 0 the tick the setter ran), hero standing still 12 units in front, guard off. t = 1 set-up. From t = 2 the per-tick chance of starting an attack is 56 percent (slot 1 14 percent, slot 0 42 percent), so the first choice is at t = 2 with 56 percent, t = 3 with 25 percent, later otherwise (mean 2.8).
-- Slot 0 at c: d = 12 is inside its range 13, so s = c + 1, A to s + 37 (the wind-up clip has no root travel), B requested at c + 38; the blade reaches at most about 11 units from where B starts (Weapon reach table: 9.6 at the tick plus B's own 2.2 of travel), so a still hero 12 away is never touched: whiff, end path c + 64. From 5.5 to 10.5 units the first touch is B + 7 (c + 45, 15 damage, no status) and the end path c + 72; at exactly 11 units the first touch is B + 10 (c + 48) and the end path c + 71.
-- Slot 1 at c: hit at c + 51 (first touch s + 50 at 12 units; 30 damage, and curse on 75 of 101 draws for 30 to 60 s), end path c + 96 (B gate c + 78, E requested, E gate c + 96).
+- Slot 0 at c: d = 12 is inside its range 13, so s = c + 1, A to s + 37 (the wind-up clip has no root travel), B requested at c + 38; the blade reaches at most about 11.3 units from where B starts (Weapon reach table, the from-the-start column), so a still hero 12 away is never touched: whiff, end path c + 64. From 5.5 to 10.5 units the first touch is B + 7 (c + 45, 15 damage, no status) and the end path c + 72; at exactly 11 units the first touch is B + 10 (c + 48) and the end path c + 71.
+- Slot 1 at c: hit at c + 50 (first touch s + 49 at 12 units; 30 damage, and curse on 75 of 101 draws for 30 to 60 s), end path c + 96 (B gate c + 78, E requested, E gate c + 96).
 - Recovery int[60, 180] follows the end path, then the next choice at the per-tick chances above (slot 2 added once the sword has closed inside 10), so one attack every 130 to 270 ticks.
 - Over 600 ticks (20000 simulated runs, hero standing at 12 units): mean 3.6 attacks (0.9 slot 1, 2.7 slot 0); only the slot-1 swings can touch a hero 12 units away, so the damage is about 27 on average (30 per slot-1 hit, 0 to 90); with the hero at 6 units: mean 4.1 attacks (3.1 slot 2, 1.0 slot 0), mean 104. Over the same window a Tor swing is dodged on 74 of 100 swings (row 141: 93.5 percent answered).
 
@@ -2186,7 +2284,7 @@ Monster type 65 variant 0, name "Death Knight"; one table of animation ids and c
 | Rush band | Rush minimum 5.0, maximum 15.0: desired distance 5 + 10 f (7 to 13), redrawn after every normal attack choice. Hold between 5 and 15; below 5 back off toward the point 17 from the hero; above 15 approach |
 | Recovery after an attack | int[15, 60] ticks |
 | Slot cooldowns | Slot 0 and slot 1 int[0, 30]; slot 2 int[30, 60] |
-| Missile defence | Hold 15, dodge 100 (99 of 100 per shot), block 0 |
+| Missile defence | Hold 15, dodge 100 (99 of 100 on every tick a shot is on course), block 0 |
 | Melee defence | Block 10, 50, 50 and dodge 90, 50, 50 for quick, normal and heavy swings; defence timer int[15, 30]; Blocking Angle 0.707 |
 | Hit reaction | Flyer kind 6: animation 152 = clip 35 (12 keys, gate 45, pushed back 16.6 per second), then outer 0 |
 | Death | Animation 153 = clip 30 (44 keys, gate 172); corpse gone 10 ticks after progress 0.95 (about 175 ticks after death); never sinks |
@@ -2200,7 +2298,7 @@ Attack slots (slots tested 2, 1, 0; slot 3 is unused):
 |---|---|---|---|---|---|---|
 | 2 | Charge (kind 0) | 10 to 20, 15 (14 of 100), arc 0.707; needs a route | melee range 8.0; charge distance float[30, 50); cooldown int[30, 60]; orient 0 | 10, blockable, knockback 5.0, slow (status 3) at 50 (50 of 101) for 3 to 5 s | trigger 2 (after a dodge), chance 75 | A absent; B 44 = clip 5 (28 keys, loops, 5.45 per second root travel at rate 1.0; weapon 1 live in two 8-tick windows every 56 ticks at rate 2.0); C absent; D 46 = clip 4 (15 keys, gate 57); E absent |
 | 1 | Heavy cut | 4 to 10, 50 (49 of 100), arc 0.707 | melee range 4.0; cooldown int[0, 30]; orient 1 | 60, unblockable (flag 0x1) | trigger 5 (sequencer blocked with L1 held), chance 100 | A absent; B 39 = clip 23 (21 keys, rate 2.0, gate 41, weapon 1 live s + 16 to s + 21); D 41 = clip 4; C, E absent |
-| 0 | Quick cut | 0 to 15, 75 (74 of 100), arc 0.707 | melee range 4.0; cooldown int[0, 30]; orient 1 | 30, blockable, slow (status 3) at 10 (10 of 101) for 1 to 3 s | trigger 6 (hit reaction), chance 50 | A absent; B 34 = clip 21 (29 keys, rate 3.0, weapon 1 live s + 14 to s + 19); D 36 = clip 22 (15 keys, gate 57); C, E absent |
+| 0 | Quick cut | 0 to 15, 75 (74 of 100), arc 0.707 | melee range 4.0; cooldown int[0, 30]; orient 1 | 30, blockable, slow (status 3) at 10 (10 of 101) for 1 to 3 s | trigger 6 (hit reaction), chance 50 | A absent; B 34 = clip 21 (29 keys, rate 3.0, weapon 1 live s + 14 to s + 20; the first tick of B plays at the wind-up word 1.0); D 36 = clip 22 (15 keys, gate 57); C, E absent |
 
 Speed words: slot 0 wind-up 1.0, strike 3.0, recovery 1.0; slot 1 wind-up 2.0, strike 2.0, recovery 1.2; slot 2 wind-up 1.0, strike 2.0, recovery 1.0. Phase ids not listed have no clip and are skipped in the same tick; no slot has a wind-up or recovery clip, so every strike clip is requested on the first sequencer tick.
 
@@ -2209,13 +2307,14 @@ Speed words: slot 0 wind-up 1.0, strike 3.0, recovery 1.0; slot 1 wind-up 2.0, s
 | Id | Use | Clip |
 |---|---|---|
 | 141 | agro idle pick | clip 1 (20 keys, loops) |
-| 0, 97 | idle pick outside agro | clip 15 (40 keys, loops); fidget 142 = clip 12 (45 keys, gate 176) |
+| 0 | idle pick outside agro (a Can Fly 2 row never asks for 97 or 142) | clip 15 (40 keys, loops); fidgets 115 = clip 11 (40 keys, gate 156), 116 = clip 12 (45 keys, gate 176); a draw of 117 to 119 finds no clip and only redraws the timer |
 | 101 | rush approach, pursuit before a cut | clip 3 (15 keys, loops, no root travel; the row speed 14.0 per second moves it) |
 | 102 | back off | clip 2 (15 keys, loops, -12.25 per second; with the row speed -26.25 per second) |
 | 98, 99, 100 | wander, patrol, named-target walk | clip 0 (20 keys, loops, no root travel; row speed 4.0 per second) |
 | 144, 145 | sentry stand, sentry fidget | clip 13 (40 keys, loops), clip 12 (45 keys, gate 176) |
 | 3, 6 | wander pause fidget, patrol pause fidget | clip 12 (gate 176), clip 11 (40 keys, gate 156) |
-| 138, 139, 140, 155 | missile dodge, melee dodge, rush hold | absent: clip 0 (20 keys, loops, gate 79) |
+| 138, 139, 140 | missile dodge, melee dodge | absent: clip 0 (20 keys, loops, gate 79) |
+| 22 | rush hold (a Can Fly 2 row asks for the ground id, not 155) | clip 1 (20 keys, loops) |
 | 150, 151 | block pose, block flash | clip 8 (1 key), clip 9 (8 keys, gate 29) |
 | 152 | hit reaction kind 6 | clip 35 (12 keys, gate 45) |
 | 153 | death | clip 30 (44 keys, gate 172) |
@@ -2229,7 +2328,7 @@ Speed words: slot 0 wind-up 1.0, strike 3.0, recovery 1.0; slot 1 wind-up 2.0, s
 
 Start states and the wake sequence are the shared rules with the Death Knight column of the notice table.
 1. Default 7 (2 records, Ancient Castle Spires): +0xC4 is 1, so the knight turns to the placed facing every tick and plays the stand clip (id 144, clip 13). Default 8 (4 records, all cue word 0): invisible and untouchable until the hero comes closer than the emerge distance x F1. Distances: 1.0 (two Knights Crypts records of group 1: 0.7 for a standing hero, 1.75 for a running one), 10.0 (group 1: 7 standing, 17.5 running) and 4.0 (Crypt of the Fallen: 2.8 and 7.0).
-2. Wake from state 8: id 165 (clip 27, 25 keys, 96 ticks) plays and the knight enters agro when it passes its gate; the knight is visible and hittable during the emerge clip (a hit during it is a normal hit: doubled damage, agro, reaction). The three group-1 knights emerge together: any member entering agro makes the others emerge within int[15, 45] ticks, at any distance.
+2. Wake from state 8: id 165 (clip 27, 25 keys, 96 ticks) plays and the knight enters agro when it passes its gate; the knight is visible and can be struck during the emerge clip, but it is still in the ghost phase it entered while hidden (Ghost rule on this batch): the first hit is normally absorbed and only opens a reveal (60 to 180 ticks); a hit while revealed, or after the ghost countdown (60 to 180 ticks from its first visible tick) has ended, is a normal hit (doubled damage, agro, reaction). The three group-1 knights emerge together: any member entering agro makes the others emerge at their next alarm check (0 to 46 ticks later), at any distance.
 3. Wake from state 7: a pass of the notice check enters state 2 (search float[60, 240)): look clip 147 (176 ticks), second check on the same tick and then once per 62-tick cycle; a second pass requests the alert clip 149 (116 ticks) and the knight enters agro at its gate; a countdown that ends with no second pass plays the lose-interest clip 148 (128 ticks) and runs the setter with 0 (state 0, then the default state, which turns the sentry back to its post).
 4. Chance of a pass per cycle for a still hero in the cone: 0.18 at 3 units, 0.36 at 5, 0.54 at 7, none beyond 7; 0.09 at 2; a walking or running hero from 15 or 17.5 units (every pass is certain beyond 10 once roll A passes, 0.9).
 5. A hit at any time wakes it into agro with doubled damage, unless the ghost rule absorbs it.
@@ -2243,10 +2342,10 @@ Standard agro order (SPEC-0038 Behavior 44). The ghost update runs before the ch
 |---|---|---|---|
 | Set-up (outer 0) | 141 | 20 | one tick, then outer 1 inner 1 (hold) |
 | Approach (inner 0) | 101 -> clip 3 | 15, loops | 14.0 per second (0.233 per tick); ends when d < desired (7 to 13) |
-| Hold (inner 1) | 155 absent: clip 0 | 20, loops | faces the hero at weight 1.0; d < 5.0 gives back off; d > 15 gives approach |
+| Hold (inner 1) | 22 -> clip 1 | 20, loops | faces the hero at weight 1.0; d < 5.0 gives back off; d > 15 gives approach |
 | Back off (inner 2) | 102 -> clip 2 | 15, loops | 26.25 per second backward toward the point 17 from the hero; ends when d > desired |
 | Quick cut (slot 0) | 34 -> clip 21 | 29 | pursuit to d <= 4.0 first (state 0); then s = request tick; hit at s + 14; with a hit: B gate s + 84, end path s + 85; with no contact: B gate s + 39, end path s + 40 |
-| Heavy cut (slot 1) | 39 -> clip 23 | 21 | s = c + 1 (pursuit if d > 4.0); window from s + 16; first touch on a still hero s + 20 (2.5 to 4.5 away; s + 19 from 5.0 or more; s + 18 at 1.0 to 1.5; no touch at 2.0); with a hit on s + 20: B gate s + 60, end path s + 61 (hit on s + 19: gate s + 61, end path s + 62; hit on s + 18: gate s + 62, end path s + 63); no contact: gate s + 41, end path s + 42 |
+| Heavy cut (slot 1) | 39 -> clip 23 | 21 | s = c + 1 (pursuit if d > 4.0); window from s + 16; first touch on a still hero s + 20 (2.5 to 4.5 away; s + 19 from 5.0 to 12.0; s + 18 at 1.0 to 1.5; no touch at 2.0); with a hit on s + 20: B gate s + 60, end path s + 61 (hit on s + 19: gate s + 61, end path s + 62; hit on s + 18: gate s + 62, end path s + 63); no contact: gate s + 41, end path s + 42 |
 | Charge (slot 2, states 6, 7, 8, 12) | 44 -> clip 5 | 28, loops | B requested c + 1 (state 6 aims at the hero once); state 7 from c + 2 at 24.9 per second (0.415 per tick); strike windows at B ticks 18 to 25, 38 to 45, then every 56 ticks; a hit goes to state 8 (runs on at 19.5 per second); the run ends when the travelled distance reaches the drawn 30 to 50 (state 12), end path next tick |
 | Blocked cut (state 4) | D 36 -> clip 22 (slot 0); slot 1 is never blocked | 15 | blocked on the hit tick; state 4 on the next tick; gate 57; then state 5 and the end path |
 | Blocked charge (state 9) | D 46 -> clip 4 | 15 | the blocked-charge kind is 0: plays D (backward 10 per second against the 14 per second row speed) until the distance is covered, then state 12 |
@@ -2255,7 +2354,7 @@ Standard agro order (SPEC-0038 Behavior 44). The ghost update runs before the ch
 | Melee block (outer 7) | 150 -> clip 8, base state 20; flash 151 -> clip 9 on a blocked hit | 1, 8 | while the hero swings; then the defence exit |
 | Missile block (outer 8) | 150 -> clip 8 | 1 | while a hero shot is live |
 | Hit reaction kind 6 (outer 10) | 152 -> clip 35 | 12 | gate 45 after the last hit, then outer 0 |
-| Wait in line (outer 12) | 98 -> clip 0 | 20, loops | stand-off point 20.0 from the hero |
+| Wait in line (outer 12) | 98 -> clip 0 | 20, loops | first stand-off point in a 20 x 20 square about the hero, later ones 50 x 50 |
 | Victory pose (state 10) | 163 -> clip 11 | 40 | gate 156, then the default state |
 | Dead | 153 -> clip 30 | 44 | plays once |
 
@@ -2267,7 +2366,7 @@ Each tick while the hero is attackable, the recovery countdown is below 1 and th
 
 Rush archetype with the flyer gaits: approach 14.0 per second, back off 26.25 per second, hold at 5 to 15 units. Corrected (movement pass): the knight is a Can Fly 2 row, so its goal height is the hero's own height (capped at 100 above the ground), gravity acts, and it moves at about the hero's foot level; the 0.2 x distance height, the 2.0 floor and the hero-height-plus-2.0 charge height of the Can Fly 1 rows do not apply to it. A hold distance of 7 to 13 sits inside the cut bands, so a knight waiting for its rolls is usually inside slot 0's band (and often slot 1's). A hit reaction pushes it back 16.6 per second for 45 ticks (about 12 units).
 
-The charge. Slot 2 is a kind-0 charge: at the choice tick the knight turns toward the hero once (state 6 aims), then runs in that fixed heading without steering. Its flying row speed adds 14.0 per second in the charge states, so the run covers 0.415 per tick (24.9 per second) while state 7 lasts and 0.324 per tick (19.5 per second, clip rate back to 1.0) in state 8. The run ends when the distance travelled from the start point reaches the drawn charge distance (30 to 50 units), or 100 ticks after it stopped moving; a hit does not end it. The knight finishes 20 to 40 units beyond a hero who stood still at 12 units and then turns back with the ordinary rush rules. On the run ticks (state 7) a kind-0 charger is not solid, so it passes through a hero it misses; in state 8 (after a hit) it is solid again (shared Movement rules, item 10).
+The charge. Slot 2 is a kind-0 charge: at the choice tick the knight turns toward the hero once (state 6 aims), then runs in that fixed heading without steering. Its flying row speed adds 14.0 per second in the charge states, so the run covers 0.415 per tick (24.9 per second) while state 7 lasts and 0.324 per tick (19.5 per second, clip rate back to 1.0) in state 8. The run ends when the distance travelled from the start point reaches the drawn charge distance (30 to 50 units); a hit does not end it. In state 7 it also ends on any tick after the 100th run tick on which the knight has not moved (speed at most 0.001); in state 8 it also ends when the navmesh blocked flag is set. A knight that started 12 units from a still hero finishes about 18 to 38 units beyond him and then turns back with the ordinary rush rules. On the run ticks (state 7) a kind-0 charger is not solid, so it passes through a hero it misses; in state 8 (after a hit) it is solid again (shared Movement rules, item 10).
 
 Movement table (movement pass; Can Fly 2; speed byte 2):
 
@@ -2275,18 +2374,18 @@ Movement table (movement pass; Can Fly 2; speed byte 2):
 |---|---|---|---|---|---|---|
 | Walk home (states 7, 8), wait in line | row speed only (idle 2.0) | 0.0667 | 4.0 | steering 0.3 / 0.1 | 98, 99: clip 0, no root | home reached |
 | Rush approach (inner 0) and sequencer approach | row speed only (agro 7.0); the clip has no travel | 0.233 | 14.0 | steering | 101: clip 3, 15, loop | d below desired (5 + 10f, 7 to 13) or the slot range |
-| Rush hold | none | 0 | 0 | aim 1.0 | 155 | d below 5 or above 15 |
+| Rush hold | none | 0 | 0 | aim 1.0 | 22: clip 1 | d below 5 or above 15 |
 | Back off (inner 2) | root + row speed | 0.204 + 0.233 = 0.437 | 26.25 | faces the hero | 102: clip 2, 15, loop | d above desired; point 17 from the hero |
 | Charge run (state 7) | row speed + root x 2.0 | 0.415 | 24.9 | none; not solid | 44: clip 5, 28, loop | travelled 30 to 50 |
 | Dodges 138, 139, 140 | none (missing ids: clip 0, no root; no row speed, a dodge is not a gait clip) | 0 | 0 | none | clip 0, 79 ticks | gate |
-| Kind-6 hit reaction | root backward | 13.24 units over 45 ticks | 16.6 | snapped to the attacker | 152: clip 35, 12 | gate |
+| Kind-6 hit reaction | root backward | about 12.6 units in the 45 ticks to the gate (13.24 over the whole 48-tick clip) | 16.6 | snapped to the attacker | 152: clip 35, 12 | gate |
 | Death | none | 0 | 0 | none | 153: clip 30 | removal |
 
 What a port most likely gets wrong (movement): hovering it above the hero (Can Fly 2); giving its approach clip travel (the 14.0 is all row speed); making the charge solid on the run ticks.
 
 #### Hit and hurt windows
 
-- Quick cut: weapon 1 (radius 7.0, height 1.0) live s + 14 to s + 19 at rate 3.0, one hit of 30 plus a slow roll; heavy cut: weapon 1 live s + 16 to s + 21, one hit of 60 (unblockable) on the first touching tick, s + 20 for a still hero 2.5 to 4.5 away and s + 19 from 5.0 (the knight stays at about the hero's foot level, so the level figures apply); charge: weapon 1 live in two windows per 56 ticks (B ticks 18 to 25 and 38 to 45, then 74 to 81 and 94 to 101, ...), tested each tick of state 7 only; the first contact ends the test (state 8) with one hit of 10 and knockback 5.0 (hero velocity 3.0 sideways-forward and 4.0 up, long-fall state), slow at 50 percent for 3 to 5 s.
+- Quick cut: weapon 1 (radius 7.0, height 1.0) live s + 14 to s + 20 at rate 3.0, one hit of 30 plus a slow roll; heavy cut: weapon 1 live s + 16 to s + 21, one hit of 60 (unblockable) on the first touching tick, s + 20 for a still hero 2.5 to 4.5 away and s + 19 from 5.0 (the knight stays at about the hero's foot level, so the level figures apply); charge: weapon 1 live in two windows per 56 ticks (B ticks 18 to 25 and 38 to 45, then 74 to 81 and 94 to 101, ...), tested each tick of state 7 only; the first contact ends the test (state 8) with one hit of 10 and knockback 5.0 (hero velocity 3.0 sideways-forward and 4.0 up, long-fall state), slow at 50 percent for 3 to 5 s.
 - Hit damage before armour and shield: 30, 60, 10. A guarding hero (L1, facing the knight) blocks slot 0 (state 4, no damage), blocks the charge (state 9, no damage) and not slot 1; blocking slot 0 at 4 < d < 10 opens slot 1 as a counter (chance 100 per tick of the blocked state, 57 ticks).
 - Hurt shapes (Medium): body capsule of length 3.55 radius 0.96 and limb capsules of radius 0.3 to 0.7. The knight can be hit in every state except its dodges (outer 5 and 6), while dead, while hidden in state 8 with cue word 0, and in the ghost phase (the hit is absorbed).
 
@@ -2296,18 +2395,18 @@ Conventions are those of "Weapon reach tables" in SPEC-0064 (shared field behavi
 
 | Slot (phase, clip) | Window ticks (level contact) | Centre forward / up / side | Tor ahead, at the tick | Tor ahead, from the start | Tor feet vs origin |
 |---|---|---|---|---|---|
-| 0 quick cut (B, clip 21) | s+14 to s+20 (s+14 to s+20) | -2.6 to 2.7 / 1.9 to 5.7 / -2.3 to 1.4 | -5.6 to 5.6 | -2.9 to 8.1 | -7.5 to 11.5 |
-| 1 heavy cut (B, clip 23) | s+16 to s+21 (s+18 to s+21) | -1.2 to 4.3 / 2.8 to 8.3 / -4.3 to 2.5 | 0.4 to 11.0 | 1.4 to 12.6 | -6.0 to 14.0 |
+| 0 quick cut (B, clip 21) | s+14 to s+20 (s+14 to s+20) | -2.6 to 2.7 / 1.9 to 5.7 / -2.3 to 1.4 | -5.6 to 5.6 | -3.2 to 8.0 | -7.5 to 11.5 |
+| 1 heavy cut (B, clip 23) | s+16 to s+21 (s+18 to s+21) | -1.2 to 4.3 / 2.8 to 8.3 / -4.3 to 2.5 | 0.4 to 11.0 | 1.1 to 12.3 | -6.0 to 14.0 |
 | 2 charge, pass 1 (B, clip 5) | s+19 to s+26 (s+19 to s+26) | -2.9 to 2.3 / 1.9 to 3.7 / -3.4 to 1.1 | -3.6 to 8.0 | 3.8 to 18.3 | -8.0 to 10.0 |
 | 2 charge, pass 2 (B, clip 5) | s+39 to s+46 (s+39 to s+46) | -1.4 to 2.9 / 1.9 to 4.9 / -3.3 to 0.9 | -7.6 to 5.8 | 10.2 to 23.2 | -7.0 to 12.0 |
 | 2 charge, pass 3 (B, clip 5) | s+75 to s+82 (s+75 to s+82) | -2.9 to 2.3 / 1.9 to 3.7 / -3.4 to 1.1 | -3.6 to 8.0 | 27.0 to 41.5 | -8.0 to 10.0 |
-| 2 charge, pass 4 (B, clip 5) | s+95 to s+100 (s+95 to s+100) | -1.3 to 2.9 / 1.9 to 4.9 / -3.3 to 0.9 | -7.6 to 5.8 | 33.4 to 46.4 | -7.0 to 12.0 |
+| 2 charge, pass 4 (B, clip 5) | s+95 to s+102 (the figures cover s+95 to s+100) | -1.3 to 2.9 / 1.9 to 4.9 / -3.3 to 0.9 | -7.6 to 5.8 | 33.4 to 46.4 | -7.0 to 12.0 |
 
 The quick cut touches from 5.6 behind to 6.0 ahead at the tick; the heavy cut never touches a level hero closer than 0.4 ahead and reaches 11.6. The charge's four passes cover up to 46 units from where it started, because the knight flies on between passes (flyer travel included); the contact test ends at the first contact. The vertical band is large (7.5 below to 13.5 above the knight's origin).
 
 #### Ghost cycle
 
-The rules of SPEC-0029 Behavior 33 with this row's words. Reset: solid, phase countdown -1; tick 1 draws the solid length int[300, 420]. At its end the ghost phase starts: a 60-tick fade-out (opacity 0.5 to 0.1, hits absorbed from the first tick), then the ghost length int[60, 180] is drawn: the ghost phase lasts 120 to 240 ticks. Then the solid phase: a 60-tick fade-in (hits are real from the first tick, auto-target after the fade) and a solid length int[300, 420]: a cycle is 480 to 720 ticks.
+The rules of SPEC-0029 Behavior 33 with this row's words. A knight that waits hidden in state 8 wakes in the ghost phase instead (Ghost rule on this batch); the following is the cycle of one that did not. Reset: solid, phase countdown -1; tick 1 draws the solid length int[300, 420]. At its end the ghost phase starts: a 60-tick fade-out (opacity 0.5 to 0.1, hits absorbed from the first tick), then the ghost length int[60, 180] is drawn: the ghost phase lasts 120 to 240 ticks. Then the solid phase: a 60-tick fade-in (hits are real from the first tick, auto-target after the fade) and a solid length int[300, 420]: a cycle is 480 to 720 ticks.
 - A hit in the ghost phase deals no damage and starts a reveal int[60, 180] in which normal hits land and the knight is auto-targetable; the hit also does not wake a sentry, because the absorb returns before the agro transition (it stays in its idle state until a hit lands or it notices the hero).
 - While attacking (sequencer state 0 to 3: the two cuts) the knight is solid and targetable. The charge states 6 to 9 and 12, the blocked-cut state 4 and the recovery state 5 are not attacking: a charging knight that is in its ghost phase absorbs hits.
 - The knight's defence still runs in the ghost phase: a Tor swing is blocked or dodged at the rates below, so the first swing of a combo may never reach the absorb test.
@@ -2315,7 +2414,7 @@ The rules of SPEC-0029 Behavior 33 with this row's words. Reset: solid, phase co
 
 #### Defence and counters
 
-Melee, once per hero swing (hold below 1, not in a reaction, not mid-attack except sequencer states 0, 1 and 5, hero within 8.0 and in front within 60 degrees): the block roll comes first (r1 at most 10 for quick, 50 for normal and heavy), then the dodge roll (r2 below 90 for quick, 50 for the others). Quick swing: block 10 percent, dodge 80.1 percent (0.90 x 0.89), hit 9.9 percent. Normal or heavy swing: block 50 percent, dodge 24.5 percent (0.5 x 0.49), hit 25.5 percent. A block faces the hero in base state 20 for the length of the swing (Blocking Angle 0.707: a non-power swing is blocked, with no damage, when dot(knight facing, hero facing) is below 0.707, so swings from behind or from the same heading land); a dodge plays clip 0 (id 140 is absent) for 79 ticks and the knight cannot be hit meanwhile. After either, the hold int[15, 30] means a second defence can follow almost at once. Tor's power swing ignores a block. Missile: for each live hero shot meeting the capsule inside 15 ticks (hold 15), 99 of 100 give a dodge (79 ticks, clip 0); no missile block.
+Melee, once per hero swing (hold below 1, not in a reaction, not mid-attack except sequencer states 0, 1 and 5, hero within 8.0 and facing the Knight within 60 degrees): the block roll comes first (r1 at most 10 for quick, 50 for normal and heavy), then the dodge roll (r2 below 90 for quick, 50 for the others). Quick swing: block 10 percent, dodge 80.1 percent (0.90 x 0.89), hit 9.9 percent. Normal or heavy swing: block 50 percent, dodge 24.5 percent (0.5 x 0.49), hit 25.5 percent. A block faces the hero in base state 20 for the length of the swing (Blocking Angle 0.707: a non-power swing is blocked, with no damage, when dot(knight facing, hero facing) is below 0.707, so swings from behind or from the same heading land); a dodge plays clip 0 (id 140 is absent) for 79 ticks and the knight cannot be hit meanwhile. After either, the hold int[15, 30] means a second defence can follow almost at once. Tor's power swing ignores a block. Missile: for each live hero shot meeting the capsule inside 15 ticks (hold 15), 99 of 100 give a dodge (79 ticks, clip 0); no missile block.
 Counters: slot 0, trigger 6: evaluated on every tick of a hit reaction, with 0 < d < 15, the knight facing the hero (cosine above 0.707) and slot 0 off cooldown (int[0, 30]): the roll int[0, 100] is below 50 on 50 of 101 draws per tick, so a hit on the knight is answered by a quick cut with near certainty within a few ticks of the reaction; slot 1, trigger 5: sequencer state 4 with L1 held (above); slot 2, trigger 2 (after a dodge, chance 75): needs 10 < d < 20 while a dodge runs, but the melee defence needs the hero within 8.0, so it can only fire after a missile dodge (outer 6) with Tor's recover window open, which no hero shot provides: effectively dead.
 
 #### Hero actions against this enemy
@@ -2328,7 +2427,7 @@ Counters: slot 0, trigger 6: evaluated on every tick of a hit reaction, with 0 <
 | Roberta's shots | Dodged on 99 of 100 shots that meet the capsule inside 15 ticks; absorbed in the ghost phase |
 | Hero hits the knight | 200 hit points, defence value 0, doubled once out of agro; reaction 45 ticks, pushed back 12 units; answered by a quick cut (30 and 10 percent slow) |
 | Guards (L1) | Quick and heavy cuts: the quick cut is blocked (and then answered by the unblockable heavy cut at 4 to 10 units); the heavy cut and the unblockable parts ignore the guard; the charge is blocked |
-| Alarm group (Knights Crypts) | All three knights emerge within 45 ticks of the first one entering agro |
+| Alarm group (Knights Crypts) | All three knights emerge within 46 ticks of the first one entering agro |
 
 #### Edge cases for implementers
 
@@ -2347,7 +2446,7 @@ Counters: slot 0, trigger 6: evaluated on every tick of a hit reaction, with 0 <
 3. Showing waiting knights and letting them be hit before they wake.
 4. Making the ghost phase absorb the knight's own attacks: cuts make it solid; the charge does not.
 5. Using the Dark Knight's strafe numbers: this knight is a rush flyer (approach 14.0, back off 26.25 per second).
-6. Forgetting that the quick-swing block and dodge rates (10 and 80 percent) are far higher than the normal-swing rates (50 and 25).
+6. Using one set of rates for every swing: a quick swing is blocked 10 and dodged 80 in 100, a normal or heavy swing blocked 50 and dodged about 25 in 100.
 7. Giving the notice check a range that shrinks with distance: the chance rises from 1 percent at 1 unit to 90 percent at 10, and the near/far ranges are tiny for a still hero.
 
 #### Test vector
@@ -2361,7 +2460,7 @@ Death Knight in agro (t = 0 the tick the setter ran), hero standing still 12 uni
 #### Open questions
 
 - Contact geometry of weapon 1 (radius 7.0, height 1.0) and of the charge. Resolved by the general rule (SPEC-0064, Shared field behaviour: Weapon contact and the hero's hurt shape); the distances are in the Weapon reach table; stand-in only for a port without attachment frames: a window hits a level hero inside the "at the tick" range of the slot's row (5.6 behind to 6.0 ahead for the quick cut, 0.4 to 11.6 ahead for the heavy cut) when his feet are inside the row's feet band.
-- Whether a charge through scenery is stopped. Resolved (High; proactive (open close-out)): a region character is confined to its navigation mesh (a border edge is a wall that sets the blocked flag, SPEC-0056, Navmesh confinement step), and its other world walls are the cell wall lists, so the charge obeys them; a knight that has not moved for the 100-tick limit goes to state 12.
+- Whether a charge through scenery is stopped. Resolved (High; proactive (open close-out)): a region character is confined to its navigation mesh (a border edge is a wall that sets the blocked flag, SPEC-0056, Navmesh confinement step), and its other world walls are the cell wall lists, so the charge obeys them; in state 7, once more than 100 run ticks have passed, a tick without movement goes to state 12, and in state 8 the blocked flag does.
 - Whether the lookup-miss dodge really plays for its 79 ticks. Resolved (High; proactive (open close-out)): yes; the request stores the missing id and clip 0 of the main set plays (the lookup-miss rule, SPEC-0040 Behavior 3D), whose gate is 79 ticks.
 - Whether a sentry knight (cue word irrelevant) turns at the blend 1.0 toward its post each tick. Resolved (Medium-High; proactive (open close-out)): the two Death Knight sentry records have +0xC4 = 1, so they turn toward their stored look point each tick with the row's ground aim turn weight (SPEC-0038 Behavior 5, state 7), and that weight is 1.0 on the Death Knight row.
 
@@ -2387,7 +2486,7 @@ Four kinds make up the Ixi soldiers of the Cogham region: the Ixi Spearman (mons
 
 #### Where they stand: default states and counts
 
-Placements in play (reached packs and confirmed or plausible slot loads; the unreached test block 1259, which holds two Archers and two Spearmen, is excluded), by the default-state word of the spawn record. The state meanings are those of the earlier batches: 0 idle until hit or alarmed, 5 wander, 6 patrol, 7 sentry, 8 hide and emerge, 9 follow a named character.
+Placements in play (reached packs and confirmed or plausible slot loads; the unreached test block 1259, which holds two Archers and two Spearmen, is excluded), by the default-state word of the spawn record. The state meanings are those of the earlier batches: 0 idle until hit or alarmed, 5 wander, 6 patrol, 7 sentry, 8 hide and emerge, 9 follow a named character. The totals count records over all character sets; sets that repeat a spot (for example one Ixi Spearman spot appears once in each of regions 838 to 841) are separate sets rather than extra enemies side by side, and the level script decides which is loaded (Medium).
 
 | Kind (row) | Total | 0 | 5 wander | 6 patrol | 7 sentry | 8 hidden | 9 follow | Where |
 |---|---|---|---|---|---|---|---|---|
@@ -2402,7 +2501,7 @@ Cogham Steppes is pack 822 (regions 823 to 836; the ordinary field) and pack 800
 
 #### Spawn record values that drive the field states
 
-Same record words as the other batches (SPEC-0006 kind 3, SPEC-0038 Layout): default word at +0x84; for state 5 the float at +0xBC (square side R), integers +0xC0 and +0xC4 (pause range) and +0xC8 (pause percent); for state 6 the s16 at +0xB8 (path), +0xBC (0 loop, other ping-pong), +0xC4/+0xC8 (pause at each point), +0xCC (percent) and +0xD0/+0xD4 (random stop range); for state 7 the integer +0xC4 (0 or 1); for state 8 the float +0xC0 (emerge distance), +0xC4 (cue word) and +0xC8 (selector, 0 everywhere here); for state 9 the integer +0xBC (id of the character to follow), the float +0xC0 (stay distance) and +0xC4 (0 or 1).
+Same record words as the other batches (SPEC-0006 kind 3, SPEC-0038 Layout): default word at +0x84; for state 5 the float at +0xBC (square side R), integers +0xC0 and +0xC4 (pause range) and +0xC8 (pause percent); for state 6 the 32-bit path index at +0xB8, +0xBC (0 loop, other ping-pong), +0xC4/+0xC8 (pause at each point), +0xCC (percent) and +0xD0/+0xD4 (random stop range); for state 7 the integer +0xC4 (0 or 1); for state 8 the float +0xC0 (emerge distance), +0xC4 (cue word) and +0xC8 (selector, 0 everywhere here); for state 9 the integer +0xBC (id of the character to follow), the float +0xC0 (stay distance) and +0xC4 (0 or 1).
 
 Values on disc:
 
@@ -2423,15 +2522,15 @@ These use the shared definitions of the other batches (wander, patrol and sentry
 
 - **Default 0 (idle).** The think loop sets state 0, which stays there: it plays the idle pick (base animation 0: Spearman clip 30, 50 keys, loops; Archer clip 13, 20 keys, loops; a fidget variant from ids 115 to 119 after int[120, 600] ticks when the table has it: Spearman 115 to 117 (clips 34, 33, 32), Archer 115 only (clip 8)). No notice check, no socialize. It leaves only by a hit (agro with doubled damage) or by its alarm group (its group byte is 255 on every default-0 Ixi in play, so only a hit). These are the six slot-loaded Archers of the Abandoned Mines transition (three Ixi Archers, three Dark Archers) and two plausible Dark Spearmen of the Cogham Steppes.
 - **Default 5 (wander).** Goal square of side R about the home point (R below 0.1: random triangle of the navmesh), walk id 2 (clip 20 Spearman, clip 23 Archer, 12 keys, loops, 5.0 units per second = 0.0833 per tick), pause rolls per the record, fidget id 3 once when the pause fidget timer expires (Spearman clip 32, Archer clip 8, 21 keys, gate 81). A pause plays the idle pick.
-- **Default 6 (patrol).** Locator route from the s16 at +0xB8, walk id 4 (same clip as id 2), pause at each point int[+0xC4, +0xC8] (fidget id 6: Spearman clip 34, Archer clip 14, 50 keys, gate 196) and a random stop of int[+0xD0, +0xD4] ticks on a roll below +0xCC on the one tick per awareness cycle when the countdown is 0.
+- **Default 6 (patrol).** Locator route from the path index at +0xB8, walk id 4 (same clip as id 2), pause at each point int[+0xC4, +0xC8] (fidget id 6: Spearman clip 34, Archer clip 14, 50 keys, gate 196) and a random stop of int[+0xD0, +0xD4] ticks on a roll below +0xCC on the one tick per awareness cycle when the countdown is 0.
 - **Default 7 (sentry).** Walks home when more than 0.5 away; at home with +0xC4 = 0 it stands id 7 for int[60, 600] ticks then plays the look clip id 8 once (the first thing a fresh sentry does is the look, because its look-in-progress word is -1 at creation) and repeats: Spearman ids 7 and 8 are both clip 32 (21 keys, one-shot, so the stand is a held last pose), Archer id 7 clip 11 (18 keys, loops) and id 8 clip 8 (21 keys, gate 81). With +0xC4 = 1 it turns to the stored look point every tick (blend = the row's aim weight: 0.7 on rows 156 and 157, 1.0 on the others) and plays id 7.
-- **Default 8 (hidden).** Stands at home on the hide pick id 9 (Spearman clip 31, 14 keys; Archer clip 0, 20 keys) and wakes when the hero is closer than the emerge distance times F1 of the hero's action state (0.7 standing, 0.75 slow walk, 1.5 walking, 1.75 running, 1.0 other). The next tick requests the emerge id 10 (Spearman clip 25; Archer clip 10; both 20 keys, gate 77, one-shot) and the enemy enters agro on the gate tick (request + 77); the agro machine's first run is the next tick and the first attack choice the tick after. The emerge is skipped by a hit (damage doubled, agro at once). The ambush cue (camera and sound) runs only when the cue word is 0 (the Abandoned Mines Dark Archer). A hidden Ixi with cue word 1 is hittable and drawn; with cue word 0 (the hide pick is its current animation) it is neither drawn nor hittable until the emerge request. An emerge distance of 0 never wakes it. Emerge 80.0 on that Dark Archer means 56 for a standing hero, 60 slow walking, 120 walking, 140 running.
+- **Default 8 (hidden).** Stands at home on the hide pick id 9 (Spearman clip 31, 14 keys; Archer clip 0, 20 keys) and wakes when the hero is closer than the emerge distance times F1 of the hero's action state (0.7 standing, 0.75 slow walk, 1.5 walking, 1.75 running, 0.5 in hero action states 21, 22 and 41, 0.3 in state 23, 1.0 otherwise). The next tick requests the emerge id 10 (Spearman clip 25; Archer clip 10; both 20 keys, gate 77, one-shot) and the enemy enters agro on the gate tick (request + 77); the agro machine's first run is the next tick and the first attack choice the tick after. The emerge is skipped by a hit (damage doubled, agro at once). The ambush cue (camera and sound) runs only when the cue word is 0 (the Abandoned Mines Dark Archer). A hidden Ixi with cue word 1 is hittable and drawn; with cue word 0 (the hide pick is its current animation) it is neither drawn nor hittable until the emerge request. An emerge distance of 0 never wakes it. Emerge 80.0 on that Dark Archer means 56 for a standing hero, 60 slow walking, 120 walking, 140 running.
 - **Default 9 (follow, Cogham Village Spearmen).** Each tick: look up the character whose id is the record's +0xBC; if it is gone, the wander body of state 5 runs in place on every tick (the class state stays 9; the goal square is the whole navmesh because the word that state 5 reads as the square side is the small integer id, and there are no pauses because the pause percent is 0), and following resumes if the character reappears. Otherwise adopt that character's gait number as its own gait, steer toward it and walk (walk id 11 = clip 20, 5.0 units per second for gait 0) while the horizontal distance is at least the stay distance (5.0). Closer than 5.0 with +0xC4 = 0 (all three): plays the idle pick and stops. So an escort shadows its villager along the villager's patrol, always ending 5 units behind it. The notice check runs in this state (a pass goes to state 2); the alarm-group check does not include state 9, so an escort never joins an alarm by itself, and socialize does not run in it.
 - **Returning to the default state.** Every exit from agro (leash, lost-sight search ending, victory pose) runs the setter with 0, giving state 0, which becomes the default state on the next tick: 5 resumes wandering from where it stands, 6 resumes the patrol, 7 walks home and stands, 8 walks home and hides (the whole wake and emerge repeats), 9 resumes following, 0 stands. The same applies after the search of state 2 gives up.
 
 #### Noticing the hero (two stages) and the alarm groups
 
-States 3, 5, 6, 7, 9 and 2 run the notice check (SPEC-0038 Behavior 3). The awareness countdown reloads with the row's timer and counts down once per tick, so a cycle is the timer plus 2 ticks (32 ticks for the Spearman rows, 62 for the Archer rows) and the check can pass only on the one tick per cycle on which the countdown is 0. On that tick roll A int[1, 100] must be at most Awareness; then the band (range 5 to the row maximum, both scaled by F1 of the hero's action state: 0.7 standing, 0.75 slow walk, 1.5 walking, 1.75 running) decides: nearer than the scaled near edge is noticed with no further roll, farther than the scaled far edge is never noticed, in between roll B int[1, 100] must be below the chance interpolated from the near chance at range 5 to the far chance at the row maximum (unscaled), halved when the hero is outside the view cone and halved again by the Tattered Cloak. A blocked sight line replaces F1 by F2 unless the row has "always has line of sight" (row 156 only). Values:
+States 3, 5, 6, 7, 9 and 2 run the notice check (SPEC-0038 Behavior 3). The awareness countdown reloads with the row's timer and counts down once per tick, so a cycle is the timer plus 2 ticks (32 ticks for the Spearman rows, 62 for the Archer rows) and the check can pass only on the one tick per cycle on which the countdown is 0. On that tick roll A int[1, 100] must be at most Awareness; then the band (range 5 to the row maximum, both scaled by F1 of the hero's action state: 0.7 standing, 0.75 slow walk, 1.5 walking, 1.75 running, 0.5 in hero action states 21, 22 and 41, 0.3 in state 23, 1.0 otherwise) decides: nearer than the scaled near edge is noticed with no further roll, farther than the scaled far edge is never noticed, in between roll B int[1, 100] must be below the chance interpolated from the near chance at range 5 to the far chance at the row maximum (unscaled), halved when the hero is outside the view cone and halved again by the Tattered Cloak. A blocked sight line replaces F1 by F2 unless the row has "always has line of sight" (row 156 only). Values:
 
 | Row | Awareness | Timer (cycle) | View cosine | Range | Chance near / far | Always LOS |
 |---|---|---|---|---|---|---|
@@ -2462,13 +2561,13 @@ A hero closer than 3.5 (standing) is noticed whenever roll A passes. A walking h
 
 So an Ixi that notices the hero on cycle tick t0 goes to agro on that same tick with probability p (the second roll on the same tick), and otherwise stands, plays the long search clip and gets one more chance every 32 or 62 ticks for the countdown (60 to 239 ticks) plus the 57 ticks of clip 17; if none of those chances passes it returns to its default state. The hero can therefore step out of sight after being noticed and the Ixi gives up after 117 to 296 ticks. The number of chances is the number of cycle ticks inside that window, about 4 to 9 for a Spearman row and 2 to 5 for an Archer row; a hero standing 10 units from a row 159 Spearman is noticed in the end with probability about 0.9 and a hero 25 units from it only through the walking-range bonus.
 
-**Alarm groups** (SPEC-0038 Behavior 3). The first group member to enter agro broadcasts. Every other member in state 0, 3, 5, 6, 7 or 14 goes, at its next alarm check (int[15, 45] ticks apart), to state 2 and requests id 18 directly. A group member in state 8 plays its emerge clip and enters agro on its gate. A member in state 9 and members in states 2, 19 and others do nothing. Because the Ixi tables lack id 18, the request plays clip 0 of the main set (the table-miss rule) while the current-id word still reads 18, and the state-2 handler waits for the gate of that clip before going to agro, with no notice roll: **Spearman: clip 0 is its jab swing (15 keys, one-shot), gate 57 ticks; Archer: clip 0 is its 20-key looping hold, gate 79 ticks.** An alarmed member therefore stands in its swing or hold pose for 57 or 79 ticks and then fights, wherever the hero is (the enemy may then walk across the area, or sit at the leash limit and drop back at once). The alarm check ignores an enemy already in state 2, 19 or any other state not listed.
+**Alarm groups** (SPEC-0038 Behavior 3). The first group member to enter agro broadcasts. Every other member in state 0, 3, 5, 6, 7 or 14 goes, at its next alarm check (checks 16 to 46 ticks apart, so 0 to 46 ticks later), to state 2 and requests id 18 directly. A group member in state 8 plays its emerge clip and enters agro on its gate. A member in state 9 and members in states 2, 19 and others do nothing. Because the Ixi tables lack id 18, the request plays clip 0 of the main set (the table-miss rule) while the current-id word still reads 18, and the state-2 handler waits for the gate of that clip before going to agro, with no notice roll: **Spearman: clip 0 is its jab swing (15 keys, one-shot), gate 57 ticks; Archer: clip 0 is its 20-key looping hold, gate 79 ticks.** An alarmed member therefore stands in its swing or hold pose for 57 or 79 ticks and then fights, wherever the hero is (the enemy may then walk across the area, or sit at the leash limit and drop back at once). The alarm check ignores an enemy already in state 2, 19 or any other state not listed.
 
 **Notice gate between groups.** The gate of SPEC-0038 Behavior 3 (step 1) applies only to Display-in-default 0 enemies, which none of these are; Ixi squads of different groups can all fight at once.
 
 #### Losing the hero
 
-Agro exits to the default state by the leash (no route to the hero for 181 consecutive ticks while the walk waypoint is 15.0 or more from the hero), the lost-sight search timing out (outer 9, counter above 120) and the victory pose after a killing blow (animation 73: Spearman clip 39, Archer clip 4; 37 keys, gate 144). There is no distance give-up: an Ixi with a route follows the hero indefinitely. The "always has line of sight" flag of row 156 affects only noticing; in agro the real sight-line test still starts the lost-sight search, so an Archer behind a wall walks to the last-seen point.
+Agro exits to the default state by the leash (no route to the hero for 181 consecutive ticks while the walk waypoint is 15.0 or more from the hero), the lost-sight search timing out (outer 9, counter above 120) and the victory pose after a killing blow (animation 73: Spearman clip 39, Archer clip 4; 37 keys, gate 144). There is no distance give-up: an Ixi with a route follows the hero indefinitely. The "always has line of sight" flag of row 156 affects only noticing; in agro the real sight-line test still starts the lost-sight search, so an Archer behind a wall walks to the search point (the last-seen point, for approach 3 and 4 rows moved back toward the Archer; SPEC-0038 Behavior 44, outer 9).
 
 #### Hero actions against the shared model
 
@@ -2479,7 +2578,7 @@ Agro exits to the default state by the leash (no route to the hero for 181 conse
 | Hits a sentry, wanderer, patroller, idle or hidden Ixi | Damage doubled, agro at once, hit reaction kind 0, no search stage |
 | Hits an Ixi during its search (state 2) | The same: doubled damage, agro |
 | Wears the Tattered Cloak | Noticed at half chance and never through a blocked sight line (the Ixi stay visible anyway) |
-| Fights one member of a group | Other members in states 0, 3, 5, 6, 7, 8 and 14 of that group commit within 15 to 45 ticks plus their pose time (57 or 79 ticks); escorts (state 9) stay out of it |
+| Fights one member of a group | Other members in states 0, 3, 5, 6, 7, 8 and 14 of that group commit within 0 to 46 ticks (their next alarm check) plus their pose time (57 or 79 ticks); escorts (state 9) stay out of it |
 | Kills a squad | Nothing special; corpses sink and vanish (about 410 to 460 ticks) |
 
 #### What a port most likely gets wrong, shared by the four kinds
@@ -2525,7 +2624,7 @@ Attack slots (k = table slot; "per tick" is the chance that one roll int[1, 100]
 | 159, 1 | melee | 7 to 12 | 0 (never) | 0.707 | 10.0 | int[30, 60] | none | 14, 0 | 1.0 | no |
 | 159, 2 | melee lunge | 0 to 30 | 25, 24 % | 0.966 | 5.0 | int[60, 120] | kind 2, distance float[15, 30) | 25, 1.0 | 1.0, 1.0, 1.0 | no |
 | 161, 0 | melee jab | 0 to 10 | 25, 24 % | 0.9239 | 4.0 | int[30, 60] | none | 25, 0 | 1.0 | yes |
-| 161, 1 | melee | 7 to 12 | 0 (never) | 0.707 | 10.0 | int[30, 60] | none | 35, 0 | 1.0 | no |
+| 161, 1 | melee | 7 to 12 | 0 (never) | 0.707 | 10.0 | int[30, 60] | kind 0, distance 0 to 0 (as on row 160; never runs) | 35, 0 | 1.0 | no |
 | 161, 2 | melee lunge | 0 to 50 | 25, 24 % | 0.966 | 5.0 | int[60, 120] | kind 2, distance float[10, 50) | 50, 1.0 | 1.0 | no |
 | 160, 0 / 2 | jab / lunge | 0 to 10 / 0 to 50 | 24 % / 24 % | 0.9239 / 0.966 | 4.0 / 5.0 | 30 to 60 / 60 to 120 | none / kind 2, 10 to 50 | 15, 0 / 35, 1.0 | 1.0 | no |
 
@@ -2544,7 +2643,7 @@ Slot 1 is dead data on all three rows (chance 0). The charge distance is drawn a
 | Chat | 14 | clip 36, 18 keys, loops | ids 111 to 114 absent |
 | Search idle / search end | 16 / 17 | clips 37 (30 keys, gate 116) / 38 (15 keys, gate 57) | id 18 absent |
 | Forward strafe gait | 28 | row 159: clip 26, 7 keys, loops, 20.0 units per second (0.3334 per tick). Rows 160 and 161: clip 22, 11 keys, loops, 5.67 units per second (0.0945 per tick) | the one table difference between row 159 and rows 160 and 161 (row 159 also maps id 19 to clip 25, unused) |
-| Sidesteps left / right | 30 / 29 | clips 28 / 27, 11 keys, loop, 5.67 per second sideways | |
+| Sidesteps right / left | 30 / 29 | clips 28 / 27, 11 keys, loop, 5.67 per second sideways | |
 | Back off | 32 | clip 29, 11 keys, loops, 9.56 per second backward (0.1593 per tick) | |
 | Hit reaction | 57 | clip 11, 13 keys, gate 49 | travels back 3.4 per second |
 | Melee dodge | 55 | clip 12, 16 keys, gate 61 | travels back 6.9 per second |
@@ -2566,7 +2665,7 @@ Field starts, notice, search and alarm behaviour are in the shared rules; the Sp
 
 | State | Id and clip | Gate / exits |
 |---|---|---|
-| Hold (outer 4, inner 10) | 31, clip 31 | no gate. Hold timer down by 1 per tick; while it is positive the distance tests apply (d > 20.0 gives approach, d < 10.0 with the lock below 1 gives back off); at 0 one roll r = int[1, 3] (1 stay, 2 sidestep left, 3 sidestep right; 2 and 3 become stay while the lock is up), the hold timer is redrawn int[60, 180] and then the distance tests run and win |
+| Hold (outer 4, inner 10) | 31, clip 31 | no gate. Hold timer down by 1 per tick; while it is positive the distance tests apply (d > 20.0 gives approach, d < 10.0 with the lock below 1 gives back off); at 0 one roll r = int[1, 3] (1 stay, 2 sidestep to its right, inner 8, 3 sidestep to its left, inner 9; 2 and 3 become stay while the lock is up), the hold timer is redrawn int[60, 180] and then the distance tests run and win |
 | Approach (inner 7) | 28 | until d is below the drawn desired distance (12 to 18): hold timer 0, inner 10 |
 | Sidestep (inner 8, 9) | 30, 29 | hold timer down by 1 per tick, at 0 inner 10; a wall block gives inner 10 with a 120-tick lock; then the distance tests |
 | Back off (inner 11) | 32 | until d exceeds the desired distance, or a wall block (lock 120) |
@@ -2629,12 +2728,12 @@ Conventions are those of "Weapon reach tables" in SPEC-0064 (shared field behavi
 
 | Slot (phase, clip) | Weapon | Window ticks (level contact) | Centre forward / up / side | Tor ahead, at the tick | Tor ahead, from the start | Tor feet vs origin |
 |---|---|---|---|---|---|---|
-| 0 jab (B, clip 0) | w1 (4.0 x 2.0) | s+20 to s+39 (s+20 to s+39) | 0.6 to 1.2 / 2.6 to 3.6 / -1.1 to -0.7 | -1.6 to 2.8 | 1.3 to 6.3 | -4.5 to 7.5 |
-| 1 (B, clip 13; row 159 only) | w4 (2.0 x 2.0) | s+48 to s+63 (s+48 to s+63) | -0.7 to 1.1 / 1.7 to 3.2 / 0.3 to 0.8 | -3.0 to 3.6 | -2.3 to 5.0 | -3.0 to 4.5 |
-| 1 (B, clip 13; row 159 only) | w5 (2.0 x 2.0) | s+48 to s+63 (s+48 to s+63) | -0.6 to 1.4 / 1.7 to 2.8 / -0.6 to 0.5 | -2.6 to 3.8 | -1.5 to 5.2 | -2.5 to 4.5 |
-| 2 lunge (C, clip 4) | w1 (4.0 x 2.0) | sC+24 to sC+47 (sC+24 to sC+39) | 0.0 to 2.7 / 2.2 to 2.6 / -1.7 to 3.4 | -2.4 to 5.6 | -1.9 to 6.1 | -4.5 to 6.5 |
+| 0 jab (B, clip 0) | w1 (4.0 x 2.0) | s+20 to s+39 (s+20 to s+39) | 0.6 to 1.2 / 2.6 to 3.6 / -1.1 to -0.7 | -1.6 to 2.8 | 0.9 to 6.2 | -4.5 to 7.5 |
+| 1 (B, clip 13; row 159 only) | w4 (2.0 x 2.0) | s+48 to s+63 (s+48 to s+63) | -0.7 to 1.1 / 1.7 to 3.2 / 0.3 to 0.8 | -3.0 to 3.6 | -2.1 to 5.0 | -3.0 to 4.5 |
+| 1 (B, clip 13; row 159 only) | w5 (2.0 x 2.0) | s+48 to s+63 (s+48 to s+63) | -0.6 to 1.4 / 1.7 to 2.8 / -0.6 to 0.5 | -2.6 to 3.8 | -1.7 to 5.2 | -2.5 to 4.5 |
+| 2 lunge (C, clip 4) | w1 (4.0 x 2.0) | sC+24 to sC+47 (sC+24 to sC+39) | 0.0 to 2.7 / 2.2 to 2.6 / -1.7 to 3.4 | -2.5 to 6.7 | -1.9 to 7.3 | -4.5 to 6.5 |
 
-The jab is short: it touches a level hero only from 1.6 behind to 2.8 ahead of the Ixi at the tick, and from 1.3 to 6.3 ahead of where the Ixi stood when the clip began (the clip steps it forward). The lunge reaches 5.8 ahead at the tick. Rows 160 and 161 have slot 1 as a charge with a drawn distance of 0 to 0, so their state 7 ends on its first tick and the slot 1 windows are not reached.
+The jab is short: it touches a level hero only from 1.6 behind to 2.8 ahead of the Ixi at the tick, and from 0.9 to 6.2 ahead of where the Ixi stood when the clip began (the clip steps it forward). The lunge reaches 6.7 ahead at the tick (7.3 ahead of where it stood when the lunge clip began). Rows 160 and 161 have slot 1 as a charge with a drawn distance of 0 to 0, so their state 7 ends on its first tick and the slot 1 windows are not reached.
 
 #### Defence and counter rules
 
@@ -2646,7 +2745,7 @@ Melee defence, once per hero swing, on the first Spearman tick that sees the swi
 | Normal (Tor 2, 3, 9; Roberta 2, 3, 8, 11, 12) | 25 % / 36.75 % / 38.25 % | 90 % / 8.9 % / 1.1 % | 80 % / 15.8 % / 4.2 % |
 | Heavy (Tor 4, 7, 8, 12; Roberta 4) | 50 % / 24.5 % / 25.5 % | 90 % / 8.9 % / 1.1 % | 80 % / 15.8 % / 4.2 % |
 
-After the defence ends (the swing is over, or the 61-tick dodge) the hold is redrawn int[60, 240]: no defence for that long. Tor's power step has no swing class and is never defended. A swing while the Spearman is winding up, running or striking (sequencer states 2 to 4, 6 to 8) is not defended. Missile defence (hero shots whose 60-tick look-ahead path meets the body): dodge if int[1, 100] is below the dodge value, then block if a second roll is below the block value (block wins): row 159: block 24 %, dodge only 56.2 %, none 19.8 %; row 161: block 74 %, dodge only 25.7 %, none 0.3 %; row 160: block 49 %, dodge only 40.3 %. A blocked hero shot is judged by the guard rule: it does nothing if the dot of the two facings is at or above the Blocking Angle 0.0. No Spearman row has a counter attack.
+After the defence ends (the swing is over, or the 61-tick dodge) the hold is redrawn int[60, 240]: no defence for that long. Tor's power step has no swing class and is never defended. A swing while the Spearman is in an attack is defended only in sequencer states 0, 1 and 5; in every other state (strike, follow-through, blocked, all charge states including the charge recovery 12) it is not. Missile defence (hero shots whose 60-tick look-ahead path meets the body, rolled again on every tick it does while the hold is below 1; the figures that follow are per roll): dodge if int[1, 100] is below the dodge value, then block if a second roll is below the block value (block wins): row 159: block 24 %, dodge only 56.2 %, none 19.8 %; row 161: block 74 %, dodge only 25.7 %, none 0.3 %; row 160: block 49 %, dodge only 40.3 %. A blocked hero shot is judged by the guard rule: it does nothing if the dot of the two facings is at or above the Blocking Angle 0.0. No Spearman row has a counter attack.
 
 #### Hero actions against these enemies
 
@@ -2657,7 +2756,7 @@ After the defence ends (the swing is over, or the 61-tick dodge) the hold is red
 | Swings during the 60 to 240 ticks after a defence ended | every swing lands: the defence hold blocks new defences | same |
 | Stands still 15 units away | lunge at 24 % per tick (hits for 25), approach at 20.0 per second | lunge from 50 units (hits for 50 with the probability above), approach at 5.67 |
 | Runs in circles | The lunge run does not steer: a sidestep wastes it | same |
-| Roberta's shots | 80 % avoided | 99.7 % avoided |
+| Roberta's shots | 80 % avoided per tick the shot is on course (so nearly every shot while the hold is below 1) | 99.7 % per tick |
 | Guards (L1) facing it | blocks the jab and the lunge, reduced damage, knockback 1.0 still applies on a lunge | same |
 | Kills it | 50 hit points: 13 undefended starting-sword hits of 4 | 170 hit points: 43 undefended hits of 4, so defence decides the fight |
 
@@ -2666,8 +2765,8 @@ After the defence ends (the swing is over, or the 61-tick dodge) the hold is red
 - **Row 159 runs.** Its forward strafe gait is the 20.0 units per second run clip; the other two rows use the 5.67 clip. The same id gives different travel, so the speed must come from the clip, not from the id.
 - **Slot 1 is dead data** on all rows (chance 0): the dormant 14, 35 and 21 damage values never apply. Slot 1's counter and trigger are absent.
 - **Recovery after the end path only.** A hit reaction abandons an attack; the next choice then waits only for the cooldown drawn at the choice (30 to 120 ticks), so a Spearman that is hit during its lunge run or jab can start another attack sooner than one that completed its swing.
-- **Wait in line.** The Spearman is a strafer: when the attack manager refuses it (not first in the list with starting gear) it plays the wait-in-line state (outer 12, walks to a stand-off point of radius 10 around the hero, faces it, re-picks every 600 to 800 ticks) and starts its swing only when released. A wandering group of Spearmen therefore fights one at a time at capacity 0, while Archers (approach 3) are never held back but still count their weight 8 in the budget.
-- **Lunge reach versus walls.** The run stops at the first wall block (blocked flag) as any gait does; a lunge into a wall ends in state 12.
+- **Wait in line.** The Spearman is a strafer: when the attack manager refuses it (not first in the list with starting gear) it plays the wait-in-line state (outer 12, walks to a first stand-off point within 5 units of the hero on each axis, plays the victory clip once on arrival, then stands facing the hero for 600 to 800 ticks and walks to a new point drawn within 25 units on each axis) and starts its swing only when released. A wandering group of Spearmen therefore fights one at a time at capacity 0, while Archers (approach 3) are never held back but still count their weight 8 in the budget.
+- **Lunge reach versus walls.** The charge run does not test the blocked flag. A lunge pinned against a wall keeps requesting the run until more than 100 run ticks have passed and a tick shows no movement (speed at most 0.001), then goes to state 12; a lunge that slides along the wall runs on until the 5.0 distance test or the charge distance ends it.
 - **Alarm pose.** An alarmed Spearman plays its 15-key jab clip once (57 ticks, with the weapon bit set on frames 5 to 9) before agro; no strike test runs in that state, so it deals no damage.
 
 #### What a port most likely gets wrong
@@ -2690,14 +2789,14 @@ After the defence ends (the swing is over, or the 61-tick dodge) the hold is red
 
 #### Open questions
 
-1. Weapon contact geometry: the jab window and C window assume the hero is inside weapon 1's cylinder (radius 4.0, height 2.0 about an attachment frame). Resolved by the general rule (SPEC-0064, Shared field behaviour: Weapon contact and the hero's hurt shape); the distances are in the Weapon reach table; stand-in only for a port without attachment frames: the strike touches a level hero inside the "at the tick" range of the slot's row (1.6 behind to 2.8 ahead for the jab, 2.4 behind to 5.8 ahead for the lunge).
+1. Weapon contact geometry: the jab window and C window assume the hero is inside weapon 1's cylinder (radius 4.0, height 2.0 about an attachment frame). Resolved by the general rule (SPEC-0064, Shared field behaviour: Weapon contact and the hero's hurt shape); the distances are in the Weapon reach table; stand-in only for a port without attachment frames: the strike touches a level hero inside the "at the tick" range of the slot's row (1.6 behind to 2.8 ahead for the jab, 2.5 behind to 6.7 ahead for the lunge).
 2. Resolved: the idle base clip (id 0, clip 30, 50 keys) is a frame-stored clip (mode 0; SPEC-0005) whose root record, the last eight bytes of each frame record, is zero at every key, so the idle pick has no travel (High). The same holds for the rig's id 13 (clip 35, 56 keys, the arena intro).
 3. Whether the Spearman's facing at the lunge choice is exact. Resolved (High; proactive (open close-out)): yes; on tick c state 6 aims at the hero with the row's aim turn weight, which is 1.0 on rows 159 and 161, before it requests the run clip, so the run starts along the horizontal direction to the hero as he stands on tick c.
 4. Distance metric of the hold and band tests. Resolved (High; proactive (open close-out)): horizontal, with the height difference dropped (the shared distance helper).
 
 ### Ixi Archer and Dark Ixi Archer (rows 156 and 158; Henchman archer row 157 for comparison)
 
-**Player's answer (R-0149).** Swings and shots timed to its dodge: it dodges quick, normal and heavy swings 79, 69 and 49 times in 100 and a shot 79 in 100, and each dodge opens a 60 to 120 tick window; it holds 10 to 40 units away and never closes in or gives up (SPEC-0038 Behavior 44).
+**Player's answer (R-0149).** Swings and shots timed to its dodge: it dodges quick, normal and heavy swings 79, 69 and 49 times in 100 and rolls 79 in 100 against a shot on every tick it is on course, and each dodge opens a 60 to 120 tick window; it holds 10 to 40 units away and never closes in or gives up (SPEC-0038 Behavior 44).
 
 The three Archer rows are one rig (26 clips, one table) and keep-distance fighters. The Henchman archer (row 157) is specified by SPEC-0014; row 156 is the same fighter without the lobbed shot and with different defence and notice values; row 158 is a different weapon: it never shoots straight and never clubs, it lobs a burning shell.
 
@@ -2794,7 +2893,7 @@ A missile slot needs no route. State 0 passes to state 1 as soon as the hero and
 
 #### Movement
 
-Keep-distance archetype: the hold is the normal state; beyond 40.0 the Archer walks forward at 5.0 units per second until closer than the drawn desired distance (16 to 34); inside 10.0 it backs off at 6.93 per second toward a point 40.0 from the hero until beyond the desired distance. Both gaits are slower than a walking hero (13.5 per second) and a running hero (19.3 per second), so the Archer cannot keep its distance against a hero who closes. During an attack (outer 2) the Archer stands still for 112 to 124 ticks; it moves only in the approach and back-off states between attacks, and it never strafes.
+Keep-distance archetype: the hold is the normal state; beyond 40.0 the Archer walks forward at 5.0 units per second until closer than the drawn desired distance (16 to 34); inside 10.0 it backs off at 6.93 per second toward a point 40.0 from the hero until beyond the desired distance. Both gaits are slower than a walking hero (13.5 per second) and a running hero (19.3 per second), so the Archer cannot keep its distance against a hero who closes. During a shot or lob (outer 2) the Archer stands still for 112 to 124 ticks; otherwise it moves only in the approach and back-off states and in a swipe's walk-in (a swipe chosen above 10.0), and it never strafes.
 
 Movement table (movement pass; rows 156, 157, 158; speed byte 2):
 
@@ -2830,7 +2929,7 @@ The swipe is short-ranged: 3.4 ahead (Dark 4.2) at most, though the sequencer st
 
 #### Defence and counter rules
 
-Melee defence (once per swing; within 8.0 of the hero, inside its 60-degree arc; not in outer 10; not in outer 2 unless the sequencer is in state 0, 1 or 5; hold below 1): no block (block values 0), dodge if int[1, 100] is below the dodge value: row 156: 79 % of quick swings, 69 % of normal, 49 % of heavy; rows 157 and 158: 89 %, 74 %, 59 %. Missile defence (look-ahead 180 ticks): dodge with probability 79 % (row 156), 89 % (row 157), 99 % (row 158); no block. A defence sets the hold to 180; at the defence exit it is redrawn int[60, 120], and no new defence starts while it is positive. A Dark Ixi Archer therefore avoids 99 % of the Roberta shots that reach it, but is open for 60 to 120 ticks after each dodge. Counters as above.
+Melee defence (once per swing; within 8.0 of the hero, inside its 60-degree arc; not in outer 10; not in outer 2 unless the sequencer is in state 0, 1 or 5; hold below 1): no block (block values 0), dodge if int[1, 100] is below the dodge value: row 156: 79 % of quick swings, 69 % of normal, 49 % of heavy; rows 157 and 158: 89 %, 74 %, 59 %. Missile defence (look-ahead 180 ticks, rolled on every tick the path meets the body while the hold is below 1): dodge with probability 79 % (row 156), 89 % (row 157), 99 % (row 158) per roll; no block. A defence sets the hold to 180; at the defence exit it is redrawn int[60, 120], and no new defence starts while it is positive. A Dark Ixi Archer therefore avoids 99 % of the Roberta shots that reach it, but is open for 60 to 120 ticks after each dodge. Counters as above.
 
 #### Hero actions against these enemies
 
@@ -2840,7 +2939,7 @@ Melee defence (once per swing; within 8.0 of the hero, inside its 60-degree arc;
 | Keeps moving | arrows miss (aimed at the position at the release tick, speed 2.0, 20 ticks), lobs land behind the hero | same; patches stay 300 ticks |
 | Closes inside 12 units | swipes at 99 % per tick (10, knockback 5.0) but only touches a hero inside about 3 units; backs off at 6.93 per second | still only lobs (49 % per tick, point-blank allowed) |
 | Hits it in melee | 79 / 69 / 49 % dodged; a hit starts reaction 49 ticks and a swipe counter at about 50 % per tick if 2 to 12 away | 89 / 74 / 59 % dodged; a hit answered by a lob counter at 25 % per tick |
-| Roberta's shots | 79 % avoided | 99 % avoided |
+| Roberta's shots | 79 % per tick the shot is on course (practically always avoided while the hold is below 1) | 99 % per tick |
 | Guard (L1) | blocks arrows and the swipe when the hero faces them (reduced damage, no status) | a lob that meets a guarding hero is a blocked hit: max(1, a quarter of 4), no fire, no patch |
 | Kills it | 65 hit points: 17 undefended starting-sword hits of 4 | 200 hit points: 50 hits |
 
@@ -2861,7 +2960,7 @@ Melee defence (once per swing; within 8.0 of the hero, inside its 60-degree arc;
 1. Treating the Dark Ixi Archer as a straight shooter or as a club fighter. It has one weapon: the burning lob, at any distance from 0 to 80.
 2. Instant fire. 77 ticks of wind-up come first, and the Archer is committed to the shot until its end path (it keeps turning toward the hero at the row's aim turn weight).
 3. Aiming the arrow along the Archer's facing. It is aimed at the hero's position at the release tick.
-4. Letting the Archer walk or back off during the sequencer. It stands still for 112 to 124 ticks.
+4. Letting the Archer walk or back off during a shot or lob. It stands still for 112 to 124 ticks (only the swipe has a walk-in, above 10.0).
 5. A hit reaction that does not counter. Rows 156 and 157 counter at 50 and 75 per cent per tick, row 158 at 25 per cent.
 6. Giving the Archers a block animation: none exists, block values are 0.
 7. Making the lob's area hurt at the wrong times: row 158's 300-tick area of radius 5.0 pulses first on the 61st tick after landing, then every 60 ticks (at most 4), only for a hero inside it and on the ground (SPEC-0029 Behavior 9, Area mode).
@@ -2874,7 +2973,7 @@ Melee defence (once per swing; within 8.0 of the hero, inside its 60-degree arc;
 
 **A3: Ixi Archer (row 156), hero standing 6.0 units in front.** t = 2 first choice: slot 1 at 99 % per tick (2 < 6 < 12). Take c = 2: d is already below 10.0, state 0 passes at once, s = 3, B 39 is requested on 3; the weapon window is ticks 40 to 52; the swipe touches the hero only if the hero is inside the 2.5-unit volume at the club (at 6 units it whiffs): gate on 65, end path on 66 (no contact; with contact gate 72 and end path 73). Afterwards the Archer backs off (d below 10) at 0.1155 per tick: it needs 87 to 242 ticks to reach 16 to 34 units; recovery 30 to 120 and cooldown 60 to 180 block the next choice meanwhile.
 
-**A4: counter.** A hero hits a Dark Ixi Archer 8 units away whose lob cooldown is spent: reaction (animation 57, 49 ticks) starts; on each reaction tick the counter roll succeeds with 25 of 101; the lob sequence starts on the first success (expected after 4 ticks), so the shell is released about 86 ticks after the hit.
+**A4: counter.** A hero hits a Dark Ixi Archer 8 units away whose lob cooldown is spent: reaction (animation 57, 49 ticks) starts; on each reaction tick the counter roll succeeds with 25 of 101; the lob sequence starts on the first success (expected after 4 ticks), so the shell is released about 90 ticks after the hit.
 
 #### Open questions
 
@@ -2906,7 +3005,7 @@ Records are in the order 0 to 5 as listed; they face the centre.
 
 **The fight at capacity 0 (starting gear).** All six fighters have weight 8 and enter the attack manager in agro in record order; the list is sorted by distance with the 5.0-unit hysteresis rule, and only the first entry (plus any entry whose predecessors weigh at most the capacity) may start a sequencer. The three Spearmen (approach 4) that are refused wait in line (walk to a stand-off point 10 units around the hero, face it); the three Archers (approach 3) are never refused but their weight counts, so while an Archer is nearest the hero's first-listed Spearmen cannot attack at all. In practice the Archers shoot throughout from 16 to 34 units (a lob every 112 plus 60 to 240 ticks each, so one shell is released roughly every 60 to 120 ticks), and the Spearmen lunge when they become entry 0, which happens as they close to 12 to 18 units and the Archers sit further out. With better gear (capacity 15 allows two weight-8 attackers, 39 allows five) more of the Spearmen attack together. Because a lunge from the ring (26.4 units) connects with probability (50 - 21.4) / 40 = 0.72, a hero who does not move after the wake takes 50 damage from the first Spearman to reach entry 0.
 
-**Round 2 timeline (hero standing at the centre of the ring, capacity 0).** Tick a: all six wake. a + 78: agro. a + 80: first choices; each Archer lobs at 49 % per tick (mean wait 2 ticks), the first Spearman in the list lunges at 24 % per tick; the others queue. The first shells are released about a + 166 (a + 80 + 86, plus the chooser wait) and land about 75 ticks later (a + 241; Distances table), hitting the hero if it still stands there (4 damage and fire for 8 to 12 s each). A lunge that reaches the hero (charge distance 21.4 or more, 65 run steps) hits on its choice tick + 95 (c + 30 + 65; the C window opens on + 91). In 600 ticks of a motionless hero: 6 to 9 shells, 2 to 4 lunges; a moving hero takes mostly fire patches.
+**Round 2 timeline (hero standing at the centre of the ring, capacity 0).** Tick a: all six wake. a + 78: agro. a + 80: first choices; each Archer lobs at 49 % per tick (mean wait 2 ticks), the first Spearman in the list lunges at 24 % per tick; the others queue. The first shells are released about a + 166 (a + 80 + 86, plus the chooser wait) and land about 75 ticks later (a + 241; Distances table), hitting the hero if it still stands there (4 damage and fire for 8 to 12 s each). A lunge with charge distance 21.4 or more reaches the hero after 65 run steps; its C window opens on the choice tick + 91 and the stationary no-push first touch is + 95 (the live hit tick depends on the body push, see the Spearman Lunge). In 600 ticks of a motionless hero: 6 to 9 shells, 2 to 4 lunges; a moving hero takes mostly fire patches.
 
 #### Open questions (round 2)
 
@@ -2931,7 +3030,7 @@ Four kinds are covered here. The Werelupe Basher (monster type 99 variant 0, row
 #### What they have in common
 
 - **Visible kinds.** Display in default is 1 on all three rows (and on Evil Harris). They are drawn and hittable in every state, they use the real state 2 (not state 21) when they notice the hero, and the setter's default case gives state 0, which the pre-step turns into the spawn record's default state on the same tick. There is no state 23 and no decloak clip. A hidden Werelupe (default 8) is drawn and can be hit while it hides, because every state-8 record on disc has cue word 1.
-- **Rows differ in values, and in three table entries.** The Basher and Elite tables are identical except that the Basher also has the chat ids 111 to 114 and the selector-1 hide and emerge ids (128, 129, 133, 134). The Bone Thrower table differs in the fidgets (ids 3 and 6 both play clip 16), the circle id 5 (clip 0), the id 32 back-off (clip 14) and its slot 2 (a throw clip instead of the three-hit swing); it has no charge clips. Clip ids and roles are in the table of each kind.
+- **Rows differ in values, and in three table entries.** The Basher and Elite tables are identical except that the Basher also has the chat ids 111 to 114 and the selector-1 hide and emerge ids (128, 129, 133, 134). The Bone Thrower table differs in the fidgets (ids 3 and 6 both play clip 16), the circle id 5 (clip 0), the id 32 back-off (clip 14) and its slot 2 (a throw clip instead of the three-hit swing); id 49 maps to clip 8 and ids 46 and 51 are absent. Its table still maps the charge ids 38 to 41 to the Basher's clips, but its row has no charge slot, so they are never requested. Clip ids and roles are in the table of each kind.
 - **Weights in the attack manager** (SPEC-0038 Behavior 45): Basher 8, Bone Thrower 8, Elite 12, Evil Harris 5. Refused enemies wait in line unless their approach routine is 3, so the Basher (rush, approach 1) and the Elite (strafe, approach 4) wait, and the Bone Thrower (keep distance, approach 3) never does. The wait-in-line stand-off radius (row +0xB0): Basher 10, Elite 10, Harris 10, Bone Thrower 50 (unused).
 - **Target type T (alignment).** 1 on all three Werelupe rows; 3 on Evil Harris. It is the element of every projectile the enemy fires (only the Bone Thrower fires one).
 - **Socialize.** All three Werelupe rows have the socialize flag set (row +0x40 = 1) with pair radius 20.0 (row +0x44). A pair needs a separation of at most the sum of both radii (40.0), the same navmesh, the peer's quiet countdown below 1 and the peer not in states 1, 2, 3, 19 or 21. In states 5, 6 and 7 the quiet countdown runs: float[row +0x58, row +0x54) = [420, 480) for the Basher and Elite and [360, 480) for the Bone Thrower; it is 0 at creation, so the first scan runs on the first idle tick. Both enemies then go to state 3 (walk toward each other, stop within 6.0, turn, chat for float[120, 180) ticks) and return to the default state. While the talk countdown is positive the notice band is halved. The chat clip is id 14 on a draw of 0 and ids 111 to 114 on draws 1 to 4. The Basher has all five (id 14 = clip 15, 30 keys, loops; 111 = clip 16 and 112 = clip 17, 30 keys, one-shot, gate 116; 113 = clip 22, 16 keys, gate 61; 114 = clip 40, 40 keys, gate 156); the Bone Thrower and Elite have only id 14, so four draws in five play the idle pick instead. Evil Harris does not socialize (flag 0).
@@ -2956,7 +3055,7 @@ The Glade records are the character set of the Glade before the Gnarfas fight (s
 
 #### Spawn record values that drive the field states
 
-Same words as the other batches (SPEC-0006 kind 3, SPEC-0038 Layout): default word at +0x84; state 5: float +0xBC (square side R; 0 means a random triangle of the whole navmesh), integers +0xC0 and +0xC4 (pause range) and +0xC8 (pause percent); state 6: s16 +0xB8 (path index), +0xBC (0 loop, other ping-pong), +0xC4 and +0xC8 (pause range at each point), +0xCC (percent), +0xD0 and +0xD4 (random-stop range); state 7: integer +0xC4 (0 or 1); state 8: float +0xC0 (emerge distance), +0xC4 (cue word), +0xC8 (selector).
+Same words as the other batches (SPEC-0006 kind 3, SPEC-0038 Layout): default word at +0x84; state 5: float +0xBC (square side R; 0 means a random triangle of the whole navmesh), integers +0xC0 and +0xC4 (pause range) and +0xC8 (pause percent); state 6: 32-bit path index at +0xB8, +0xBC (0 loop, other ping-pong), +0xC4 and +0xC8 (pause range at each point), +0xCC (percent), +0xD0 and +0xD4 (random-stop range); state 7: integer +0xC4 (0 or 1); state 8: float +0xC0 (emerge distance), +0xC4 (cue word), +0xC8 (selector).
 
 | Kind | State 5 (R; pause range; percent) | State 6 (loop or ping-pong; pause at points; random stop) | State 7 (+0xC4 = 0 / 1) | State 8 (emerge distance; cue; selector) |
 |---|---|---|---|---|
@@ -2971,9 +3070,9 @@ In every idle state the pre-step runs first each tick: awareness countdown, noti
 
 - **Default 0 (idle).** Stays in state 0 and plays the idle pick (base animation 0: Werelupe clip 5, 22 keys, loops; Harris clip 34, 60 keys, loops). No fidget variants exist in these tables (ids 115 to 119 are absent on the Werelupes; Harris has all five but is idle only once). No notice check. It leaves only by a hit (agro, damage doubled) or by its alarm group (a Harris of the Park Shrine has none).
 - **Default 5 (wander).** Goal square of side R about the home point (R below 0.1: centroid of a random triangle of the navmesh), walk id 2 (Werelupe clip 0, 11 keys, loops, 7.56 units per second = 0.126 per tick; Harris clip 5, 10 keys, loops, 7.50 per second = 0.125 per tick), pause rolls per the record (a pause plays the idle pick; fidget id 3 once when the pause fidget timer expires: Basher and Elite clip 17, Bone Thrower clip 16, 30 keys, gate 116). With the pause percent 0 (all Glade, Upper, Library and Shrine wanderers) the enemy never pauses and picks a new goal the tick it arrives.
-- **Default 6 (patrol).** Locator route from the s16 at +0xB8, walk id 4 (same clip as id 2), pause at each point int[+0xC4, +0xC8] (fidget id 6: Basher and Elite clip 20, 38 keys, gate 148; Bone Thrower clip 16, 30 keys, gate 116), random stop on a roll below +0xCC on the one tick per awareness cycle when the countdown is 0. A route index of -1 installs no route (one Elite; see below).
+- **Default 6 (patrol).** Locator route from the path index at +0xB8, walk id 4 (same clip as id 2), pause at each point int[+0xC4, +0xC8] (fidget id 6: Basher and Elite clip 20, 38 keys, gate 148; Bone Thrower clip 16, 30 keys, gate 116), random stop on a roll below +0xCC on the one tick per awareness cycle when the countdown is 0. A route index of -1 installs no route (one Elite; see below).
 - **Default 7 (sentry).** Walks home when more than 0.5 away; at home with +0xC4 = 0 it stands id 7 (clip 19, 22 keys, loops) for int[60, 600] ticks then plays the look clip id 8 once (clip 20, 38 keys, gate 148) and repeats; the first thing a fresh sentry does is the look, because its look-in-progress word is -1 at creation. With +0xC4 = 1 it turns to the home facing every tick (blend = the row's aim weight: 0.9 on the Basher and Bone Thrower, 1.0 on the Elite) and plays id 7.
-- **Default 8 (hidden).** Stands at home on the hide pick (selector 0: id 9, clip 32, 22 keys, loops; selector 1: id 128, clip 19, the same standing clip as id 7) and wakes when the hero is closer than the emerge distance times F1 of the hero's action state (0.7 standing, 0.75 slow walk, 1.5 walking, 1.75 running, 1.0 other). The next tick requests the emerge clip and the enemy enters agro on the gate tick. Selector 0: id 10, clip 33 (27 keys), gate 104. Selector 1 (the four Glade Bashers): id 133, clip 23 (the 13-key alert clip), gate 49. If the table lacks the clip the enemy enters agro at once (not the case here). Timeline from the wake test tick a: request a + 1, agro entry a + 1 + gate (a + 105 or a + 50), set-up the tick after, first attack choice the tick after that. The emerge is skipped by a hit (damage doubled, agro at once). Cue word 1 on every record: no camera or sound cue, and the enemy is drawn and hittable while it hides. Emerge distances: 40.0 means 28 for a standing hero, 30 slow walking, 60 walking, 70 running; 20.0 means 14, 15, 30, 35; 12.0 means 8.4, 9, 18, 21; 6.0 means 4.2, 4.5, 9, 10.5; 5.0 means 3.5, 3.75, 7.5, 8.75.
+- **Default 8 (hidden).** Stands at home on the hide pick (selector 0: id 9, clip 32, 22 keys, loops; selector 1: id 128, clip 19, the same standing clip as id 7) and wakes when the hero is closer than the emerge distance times F1 of the hero's action state (0.7 standing, 0.75 slow walk, 1.5 walking, 1.75 running, 0.5 in hero action states 21, 22 and 41, 0.3 in state 23, 1.0 otherwise). The next tick requests the emerge clip and the enemy enters agro on the gate tick. Selector 0: id 10, clip 33 (27 keys), gate 104. Selector 1 (the four Glade Bashers): id 133, clip 23 (the 13-key alert clip), gate 49. If the table lacks the clip the enemy enters agro at once (not the case here). Timeline from the wake test tick a: request a + 1, agro entry a + 1 + gate (a + 105 or a + 50), set-up the tick after, first attack choice the tick after that. The emerge is skipped by a hit (damage doubled, agro at once). Cue word 1 on every record: no camera or sound cue, and the enemy is drawn and hittable while it hides. Emerge distances: 40.0 means 28 for a standing hero, 30 slow walking, 60 walking, 70 running; 20.0 means 14, 15, 30, 35; 12.0 means 8.4, 9, 18, 21; 6.0 means 4.2, 4.5, 9, 10.5; 5.0 means 3.5, 3.75, 7.5, 8.75.
 - **Returning to the default state.** Every exit from agro (leash, lost-sight search ending, victory pose) runs the setter with 0, giving state 0, which becomes the default state on the next tick: 5 resumes wandering from where it stands, 6 resumes the patrol, 7 walks home and stands, 8 walks home and hides (the whole wake and emerge repeats), 0 stands. The same applies after the search of state 2 gives up.
 
 #### Noticing the hero and the alarm groups
@@ -3002,12 +3101,12 @@ A standing hero closer than 0.7 units is noticed whenever roll A passes. A walki
 
 1. If neither the alert clip (id 18) nor the search-end clip (id 17) is current, request the search idle id 16 (Werelupe clip 21, 40 keys, one-shot, gate 156; Harris clip 31, 45 keys, gate 176).
 2. Aim at the last-seen point with the row's aim weight; the enemy does not walk.
-3. Run the notice check again on the same tick (a new pair of rolls; the awareness countdown is still 0 on the entry tick). A pass while id 18 is not current requests id 18 (clip 23, 13 keys, gate 49 on all four rows) and the enemy enters agro when that clip passes its gate; the alert clip then plays to its end even if later checks fail.
+3. Run the notice check again on the same tick (a new pair of rolls; the awareness countdown is still 0 on the entry tick). A pass while id 18 is not current requests id 18 (Werelupe clip 23, Harris clip 33; 13 keys, gate 49 on all four rows) and the enemy enters agro when that clip passes its gate; the alert clip then plays to its end even if later checks fail.
 4. With no pass and id 18 not current, the search countdown goes down by 1 every tick. At 0 or below the enemy requests id 17 (Werelupe clip 22, 16 keys, gate 61; Harris clip 26, 30 keys, gate 116) and, when it has finished, runs the setter with 0 (default state). The notice check keeps running during clip 17 and a pass then still goes to alert and agro.
 
-So an enemy that notices the hero on cycle tick t0 has a second roll on the same tick and, if that fails, one chance every cycle (32 or 62 ticks) for the search countdown plus the end clip; if none passes it gives up after 121 to 300 ticks (Basher, Bone Thrower), 181 to 300 (Elite) or 91 to 120 (Harris). A pass is followed by 49 ticks of the alert pose before the first agro tick.
+So an enemy that notices the hero on cycle tick t0 has a second roll on the same tick and, if that fails, one chance every cycle (32 or 62 ticks) for the search countdown plus the end clip; if none passes it gives up after 121 to 300 ticks (Basher, Bone Thrower), 181 to 300 (Elite) or 146 to 175 (Harris). A pass is followed by 49 ticks of the alert pose before the first agro tick.
 
-**Alarm groups** (SPEC-0038 Behavior 3). The first group member to enter agro broadcasts. Every other member in state 0, 3, 5, 6, 7 or 14 goes, at its next alarm check (int[15, 45] ticks apart), to state 2 and requests id 18 directly; it stands in the 49-tick alert pose and then enters agro with no notice roll, wherever the hero is. A member in state 8 plays emerge id 10 (clip 33, 104 ticks) and enters agro on the gate; the alarm check always requests id 10, even for a selector-1 record (none of the selector-1 Bashers has a group), and no ambush cue plays (cue word 1). Members in any other state (agro, 2, 19) do nothing.
+**Alarm groups** (SPEC-0038 Behavior 3). The first group member to enter agro broadcasts. Every other member in state 0, 3, 5, 6, 7 or 14 goes, at its next alarm check (checks 16 to 46 ticks apart, so 0 to 46 ticks later), to state 2 and requests id 18 directly; it stands in the 49-tick alert pose and then enters agro with no notice roll, wherever the hero is. A member in state 8 plays emerge id 10 (clip 33, 104 ticks) and enters agro on the gate; the alarm check always requests id 10, even for a selector-1 record (none of the selector-1 Bashers has a group), and no ambush cue plays (cue word 1). Members in any other state (agro, 2, 19) do nothing.
 
 #### Losing the hero
 
@@ -3022,7 +3121,7 @@ Agro exits to the default state by the leash (no route to the hero for 181 conse
 | Hits a sentry, wanderer, patroller, idle or hidden enemy | Damage doubled, agro at once, hit reaction kind 0, no search stage |
 | Hits an enemy during its search (state 2) | The same |
 | Wears the Tattered Cloak | Noticed at half chance and never through a blocked sight line |
-| Fights one member of a group | Other members in states 0, 3, 5, 6, 7, 8 and 14 of that group commit within 15 to 45 ticks plus 49 (alert) or 104 (emerge) ticks |
+| Fights one member of a group | Other members in states 0, 3, 5, 6, 7, 8 and 14 of that group commit within 0 to 46 ticks (their next alarm check) plus 49 (alert) or 104 (emerge) ticks |
 | Kills a squad | Nothing special; Werelupe corpses sink and vanish about 375 ticks after death |
 
 ### Werelupe Basher (row 240)
@@ -3062,14 +3161,14 @@ Attack slots (k = table slot; "per tick" is the chance that one roll int[1, 100]
 | 1 | melee charge | 20 to 50 | 50, 49 % | 0.966 | 5.0 | int[30, 120] | kind 2, distance float[10, 50) | 15, 2.0 | 1.0, 1.0, 1.0 | blockable |
 | 2 | melee, three windows | 20 to 5 (empty: min above max) | 50 | 0.9239 | 5.0 | int[30, 120] | none | 25, 0 | 1.0, 1.0, 1.0 | unblockable (flag 0x1) |
 
-Slot 2 can never be chosen: its trigger band has the minimum (20) above the maximum (5), so no distance satisfies min < d < max, and its counter code (after a dodge) needs a dodge the Basher cannot make in melee. The other two slots are tested in the order 2, 1, 0.
+Slot 2 can never be chosen: its trigger band has the minimum (20) above the maximum (5), so no distance satisfies min < d < max, and the counter choice applies the same band, so its counter code (after a dodge) cannot fire either. Slot 0's after-a-dodge counter can fire only after a missile dodge (outer 6), because the Basher never dodges in melee. The other two slots are tested in the order 2, 1, 0.
 
 #### Animation ids and clips (speed byte 2 throughout)
 
 | Role | Id | Clip, keys | Notes |
 |---|---|---|---|
 | Idle base | 0 | clip 5, 22 keys, loops | |
-| Walk, patrol, wait-in-line walk | 2, 4, 11 | clip 0, 11 keys, loops | 7.56 units per second (0.126 per tick) |
+| Walk, patrol, wait-in-line walk | 2, 4 | clip 0, 11 keys, loops | 7.56 units per second (0.126 per tick); the table has no id 11 (no Werelupe follows a character) |
 | Rush approach (gaits 0, 1, 2) | 21 | clip 9, 8 keys, loops | 23.58 units per second (0.393 per tick) |
 | Rush hold | 22 | clip 24, 18 keys, loops | |
 | Back off (gait 3) | 23 | clip 11, 8 keys, loops | 23.58 units per second backward |
@@ -3096,7 +3195,7 @@ Field starts, notice, search, alarm and the hidden wake are in the shared rules.
 
 | State | Id and clip | Gate / exits |
 |---|---|---|
-| Set-up (outer 0) | idle pick id 0 (clip 5) | one tick, then outer 1 inner 1 |
+| Set-up (outer 0) | agro idle pick id 1 (clip 24, the hold loop) | one tick, then outer 1 inner 1 |
 | Rush hold (inner 1) | 22, clip 24 | no gate. Faces the hero (weight 0.9). d < 3.5 gives back off; d > 5.0 gives approach |
 | Approach (inner 0) | 21, clip 9 | gait 2 (same clip) when d > 10.0, else gait 0; ends when d < the drawn desired distance (3.8 to 4.7): inner 1. With no route: straight steer to the hero |
 | Back off (inner 2) | 23, clip 11 | steers to the point hero - dir x 7.0; ends when d > desired |
@@ -3155,13 +3254,13 @@ Conventions are those of "Weapon reach tables" in SPEC-0064 (shared field behavi
 
 | Slot (phase, clip) | Weapon | Window ticks (level contact) | Centre forward / up / side | Tor ahead, at the tick | Tor ahead, from the start | Tor feet vs origin |
 |---|---|---|---|---|---|---|
-| 0 jab (B, clip 8) | w1 | s+20 to s+31 (s+20 to s+31) | 0.4 to 2.5 / 1.6 to 3.0 / -1.6 to 1.9 | -1.4 to 5.0 | 1.9 to 8.1 | -2.0 to 3.5 |
-| 1 charge hit (C, clip 28) | w3 | sC+4 to sC+15 (sC+4 to sC+15) | 2.0 to 3.0 / 1.7 to 2.7 / -0.2 to 0.0 | 0.8 to 4.8 | 1.9 to 8.2 | -3.5 to 4.5 |
-| 2 three-hit swing, first (B, clip 7) | w1 | s+28 to s+43 (s+28 to s+43) | 0.2 to 2.9 / 1.2 to 3.0 / -2.1 to 3.0 | -1.0 to 5.4 | 1.7 to 9.0 | -2.0 to 4.0 |
-| 2 three-hit swing, second (B, clip 7) | w2 | s+52 to s+59 (s+52 to s+59) | 0.9 to 2.4 / 2.2 to 2.6 / -2.2 to 2.5 | 0.2 to 5.0 | 7.0 to 11.9 | -2.5 to 4.0 |
-| 2 three-hit swing, third (B, clip 7) | w1 | s+76 to s+83 (s+76 to s+83) | 0.3 to 2.1 / 0.8 to 4.8 / -1.6 to 0.0 | -0.8 to 4.8 | 9.1 to 16.3 | -4.0 to 6.5 |
+| 0 jab (B, clip 8) | w1 | s+20 to s+31 (s+20 to s+31) | 0.4 to 2.5 / 1.6 to 3.0 / -1.6 to 1.9 | -1.4 to 5.0 | 1.6 to 7.9 | -2.0 to 3.5 |
+| 1 charge hit (C, clip 28) | w3 | sC+4 to sC+15 (sC+4 to sC+15) | 2.0 to 3.0 / 1.7 to 2.7 / -0.2 to 0.0 | 0.8 to 4.8 | 2.0 to 8.7 | -3.5 to 4.5 |
+| 2 three-hit swing, first (B, clip 7) | w1 | s+28 to s+43 (s+28 to s+43) | 0.2 to 2.9 / 1.2 to 3.0 / -2.1 to 3.0 | -1.0 to 5.4 | 1.0 to 8.6 | -2.0 to 4.0 |
+| 2 three-hit swing, second (B, clip 7) | w2 | s+52 to s+59 (s+52 to s+59) | 0.9 to 2.4 / 2.2 to 2.6 / -2.2 to 2.5 | 0.2 to 5.0 | 6.7 to 11.6 | -2.5 to 4.0 |
+| 2 three-hit swing, third (B, clip 7) | w1 | s+76 to s+83 (s+76 to s+83) | 0.3 to 2.1 / 0.8 to 4.8 / -1.6 to 0.0 | -0.8 to 4.8 | 8.3 to 15.5 | -4.0 to 6.5 |
 
-Every blow reaches 4.8 to 5.4 ahead of the Werelupe at the tick, which is close to the 5.0 start range, and 1.4 behind or less; the three-hit swing carries the Werelupe forward during its 84 ticks (the second and third blows land 7 to 16 units ahead of where it started).
+Every blow reaches 4.8 to 5.4 ahead of the Werelupe at the tick, which is close to the 5.0 start range, and 1.4 behind or less; the three-hit swing carries the Werelupe forward during its 84 ticks (the second and third blows land about 7 to 15.5 units ahead of where it started).
 
 #### Defence and counter rules
 
@@ -3173,7 +3272,7 @@ Melee defence, once per hero swing, on the first Basher tick that sees the swing
 | Normal (Tor 2, 3, 9; Roberta 2, 3, 8, 11, 12) | 15 % | 85 % |
 | Heavy (Tor 4, 7, 8, 12; Roberta 4) | 5 % | 95 % |
 
-Tor's power step has no swing class and is never defended. While a Basher blocks, a non-power swing of the hero does nothing at all (no damage, no hit reaction); that includes swings from the side and behind, because the Blocking Angle is 0.0 and the swing is only "blocked" (block flash, no damage) when the dot of the two facings is below it. A swing while the Basher is winding up, running or striking (sequencer states 2 to 4, 6 to 8) is not defended. Missile defence (hero shots whose 60-tick look-ahead path meets the body): dodge if int[1, 100] is below 50 (49 %), block never; the dodge plays 53 or 54 for 49 ticks. Counters: slot 0 and slot 2 have counter code 2 (after a dodge, outer 5 or 6) with chance 25, and that code also needs the hero's recover window to be open (Tor's swing frames only). The only dodge the Basher can make is the missile dodge, which needs a live hero shot while the active hero is Tor in a swing; in practice the counter never fires. Slot 2's counter would not pass its band anyway.
+Tor's power step has no swing class and is never defended. While a Basher blocks, a non-power swing of the hero does nothing at all (no damage, no hit reaction); that includes swings from the side and behind, because the Blocking Angle is 0.0 and the swing is only "blocked" (block flash, no damage) when the dot of the two facings is below it. A swing while the Basher is in an attack is defended only in sequencer states 0, 1 and 5; in every other state (strike, follow-through, blocked, all charge states including the charge recovery 12) it is not. Missile defence (hero shots whose 60-tick look-ahead path meets the body, rolled on every such tick while the hold is below 1): dodge if int[1, 100] is below 50 (49 % per roll), block never; the dodge plays 53 or 54 for 49 ticks. Counters: slot 0 and slot 2 have counter code 2 (after a dodge, outer 5 or 6) with chance 25, and that code also needs the hero's recover window to be open (Tor's swing frames only). The only dodge the Basher can make is the missile dodge, which needs a live hero shot while the active hero is Tor in a swing; in practice the counter never fires. Slot 2's counter would not pass its band anyway.
 
 #### Hero actions against this enemy
 
@@ -3183,8 +3282,8 @@ Tor's power step has no swing class and is never defended. While a Basher blocks
 | Same swing while it jabs, charges or winds up | lands |
 | Swings during the 120 to 240 ticks after a block ended | every swing lands: the defence hold blocks new defences |
 | Stands still 30 units away | charge within two ticks (49 % per tick), connecting with probability 0.625 and dealing 15 plus a knock-down; then jabs for 25 about every 90 to 120 ticks |
-| Runs in circles | the charge run does not steer, so a sidestep during the 100-tick run wastes it |
-| Roberta's shots | 49 % dodged |
+| Runs in circles | the charge run does not steer, so a sidestep during the run (about 21 to 107 ticks) wastes it |
+| Roberta's shots | a 49 % dodge roll on every tick a shot is on course while the hold is below 1 (several ticks of approach make a dodge very likely) |
 | Guards (L1) facing it | blocks the jab and the charge, reduced damage; the charge's knockback still applies |
 | Kills it | 75 hit points: 19 undefended starting-sword hits of 4 |
 
@@ -3194,7 +3293,7 @@ Tor's power step has no swing class and is never defended. While a Basher blocks
 - **Fast approach, stationary strikes.** The same rush speed (23.58 per second) applies to the sequencer's forward walk (gait 0) for a melee choice made from afar, so a jab chosen at 11 units walks the Basher in at 0.393 per tick before it swings.
 - **Block timing.** The hold is 60 ticks at the start of a block and is redrawn to 120 to 240 only when the block ends (the defence exit), so the quiet period starts at the end of the hero's swing.
 - **Recovery after the end path only.** A hit reaction abandons an attack; the next choice then waits only for the cooldown drawn at the choice.
-- **Wait in line.** When the attack manager refuses a Basher (not first in the list with starting gear) it plays the wait-in-line state (outer 12, walks to a stand-off point within 5 units of the hero, faces it, plays the victory clip once, re-picks every 600 to 800 ticks) and starts its attack only when released. With capacity 0 a pack of Bashers fights one at a time.
+- **Wait in line.** When the attack manager refuses a Basher (not first in the list with starting gear) it plays the wait-in-line state (outer 12, walks to a first stand-off point within 5 units of the hero on each axis, plays the victory clip once on arrival, then stands facing the hero for 600 to 800 ticks and walks to a new point drawn within 25 units on each axis) and starts its attack only when released. With capacity 0 a pack of Bashers fights one at a time.
 - **Emerge by selector.** The four Glade Bashers read selector 1 and use ids 128 and 133 when they wake by distance; a port that always plays id 9 and 10 gives them the 104-tick emerge. (The alarm-group path always plays id 10; these four have no group.)
 - **Alert pose.** An alarmed Basher plays the 13-key alert clip for 49 ticks with no weapon bit set.
 
@@ -3268,7 +3367,7 @@ Missile words of slot 2: flight mode 0 (straight shot, kind 0), launch speed 2.0
 | Role | Id | Clip, keys | Notes |
 |---|---|---|---|
 | Idle base | 0 | clip 5, 22 keys, loops | |
-| Walk, patrol, wait-in-line walk | 2, 4, 11 | clip 0 | 7.56 units per second |
+| Walk, patrol, wait-in-line walk | 2, 4 | clip 0 | 7.56 units per second; the table has no id 11 |
 | Keep approach (gaits 0 to 2) | 24 | clip 9, 8 keys, loops | 23.58 per second |
 | Keep hold | 25 | clip 24, 18 keys, loops | |
 | Back off (gait 3) | 26 | clip 11, 8 keys, loops | 23.58 per second backward |
@@ -3294,7 +3393,7 @@ As the shared rules, with the Bone Thrower's numbers: notice cycle 62 ticks, awa
 
 | State | Id and clip | Gate / exits |
 |---|---|---|
-| Set-up (outer 0) | idle pick id 0 | one tick, then outer 3 inner 4 |
+| Set-up (outer 0) | agro idle pick id 1 (clip 24, the hold loop) | one tick, then outer 3 inner 4 |
 | Keep hold (inner 4) | 25, clip 24 | no gate. d > 50 gives approach (inner 3); d < 10 gives back off (inner 5) |
 | Approach (inner 3) | 24, clip 9 | steers to the hero; ends when d < desired (18 to 42): inner 4 |
 | Back off (inner 5) | 26, clip 11 | steers to the point hero - dir x 50; ends when d > desired |
@@ -3317,7 +3416,7 @@ Slot 2 is tested first: cooldown below 1, 10 < d < 75, facing cosine above 0.0 (
 
 #### Movement
 
-Keep-distance archetype (SPEC-0038 Behavior 44, outer 3): it holds between 10 and 50 units, approaches at 23.58 per second when the hero is beyond 50 until d is below the drawn desired distance (18 to 42), and backs off at 23.58 per second toward a point 50 units from the hero when the hero is closer than 10, until d is beyond the desired distance. It never wanders from this band by itself: a hero standing 30 units away is met with a motionless Thrower that throws every 150 to 300 ticks.
+Keep-distance archetype (SPEC-0038 Behavior 44, outer 3): it holds between 10 and 50 units, approaches at 23.58 per second when the hero is beyond 50 until d is below the drawn desired distance (18 to 42), and backs off at 23.58 per second toward a point 50 units from the hero when the hero is closer than 10, until d is beyond the desired distance. It never wanders from this band by itself: a hero standing 30 units away is met with a motionless Thrower that throws about every 126 to 306 ticks.
 
 Movement (movement pass): the Basher's table applies (same rig and clips), with the keep-distance ids: walk-in id 24 is the run clip (clip 9, 0.393 per tick, 23.58 u/s), back-off id 26 is the back-run clip (clip 11, 0.393 per tick), the keep hold blends 0.25 and then its row weight 0.9 (0.925 effective); the retreat state never runs (retreat band 0 to 0). Worked example: a hero walks up to 6 units from a Thrower whose desired distance is 30: it backs off at 0.393 per tick toward the point 50 from the hero; with the hero standing still it needs 24 units, 62 ticks (about 1 second), faster than the hero can follow on foot (13.5) or running (19.29). Mistake to avoid: a slow, cautious back-off; it sprints backward.
 
@@ -3331,21 +3430,21 @@ Conventions are those of "Weapon reach tables" in SPEC-0064 (shared field behavi
 
 | Slot (phase, clip) | Weapon | Window ticks (level contact) | Centre forward / up / side | Tor ahead, at the tick | Tor ahead, from the start | Tor feet vs origin |
 |---|---|---|---|---|---|---|
-| 0 club (B, clip 8) | w1 (2.0 x 2.0) | s+20 to s+31 (s+20 to s+31) | 0.4 to 2.5 / 1.6 to 3.0 / -1.6 to 1.9 | -1.4 to 5.0 | 1.9 to 8.1 | -2.0 to 3.5 |
+| 0 club (B, clip 8) | w1 (2.0 x 2.0) | s+20 to s+31 (s+20 to s+31) | 0.4 to 2.5 / 1.6 to 3.0 / -1.6 to 1.9 | -1.4 to 5.0 | 1.6 to 7.9 | -2.0 to 3.5 |
 
 #### Defence and counter rules
 
-Melee defence is the Basher's: block 50 / 15 / 5 percent by swing class, dodge never, hold int[60, 120] after a defence (shorter than the Basher's 120 to 240). Missile defence: 49 % dodge, no block. The slot-0 counter (code 2: after a dodge with the hero's recover window open, roll int[0, 100] below 25) can start a club swing after a missile dodge; it needs Tor swinging at the time, so it essentially never fires.
+Melee defence is the Basher's: block 50 / 15 / 5 percent by swing class, dodge never, hold int[60, 120] after a defence (shorter than the Basher's 120 to 240). Missile defence: a 49 % dodge roll on every tick a shot is on course, no block. The slot-0 counter (code 2: after a dodge with the hero's recover window open, roll int[0, 100] below 25) can start a club swing after a missile dodge; it needs Tor swinging at the time, so it essentially never fires.
 
 #### Hero actions against this enemy
 
 | Hero action | Result |
 |---|---|
-| Stands still 25 to 50 units away | the Thrower holds and throws at 49 % per tick once off cooldown: a bone every 150 to 300 ticks, 25 damage |
-| Runs at it | the Thrower backs off at 23.58 per second when the hero comes within 10; a hero that reaches 12 units gets clubbed at 84 % per tick |
+| Stands still 25 to 50 units away | the Thrower holds and throws at 49 % per tick once off cooldown: a bone about every 126 to 306 ticks, 25 damage |
+| Runs at it | the Thrower backs off at 23.58 per second when the hero comes within 10; between 10 and 12 units it is clubbed on 43 % of ready ticks (the throw is tested first), below 10 on 84 % |
 | Swing at it in front within 8 | blocked 50 % / 15 % / 5 % (quick / normal / heavy) |
 | Guards facing it | blocks the club and the bone |
-| Roberta's shots | 49 % dodged |
+| Roberta's shots | a 49 % dodge roll on every tick a shot is on course while the hold is below 1 |
 | Kills it | 85 hit points: 22 undefended starting-sword hits of 4 |
 
 #### Edge cases for implementers
@@ -3360,7 +3459,7 @@ Melee defence is the Basher's: block 50 / 15 / 5 percent by swing class, dodge n
 
 1. Giving it a lob or an area. It throws a straight bone: speed 2.0 per tick, range 100.
 2. Making it retreat to 50 units. It holds anywhere between 10 and 50 and backs off only below 10.
-3. Forgetting the club at 84 % per tick below 12 units.
+3. Forgetting the club: 84 % per tick below 10 units, and 43 % from 10 to 12, where the throw is tested first.
 4. Throwing on the choice tick: the bone leaves 40 ticks after the throw clip is requested.
 5. Using the Basher's defence hold (120 to 240) or the Elite's block numbers.
 6. Making it wait in line.
@@ -3371,12 +3470,12 @@ Melee defence is the Basher's: block 50 / 15 / 5 percent by swing class, dodge n
 
 **T2: hero standing 8.0 units from a Bone Thrower in agro.** t = 2: slot 2 not eligible (d below 10); slot 0 at 84 %: c = 2 + G (G mostly 0). The hold at t = 2 sees d below 10 and starts the back off (0.393 per tick); the sequencer (outer 2) takes over on the choice tick, so the Thrower walks in (gait 0) from 8.0 to 5.0 (8 steps), s about c + 10, hit at s + 20 (25), end path s + 58, then backs off to beyond 18 to 42 units during the recovery 30 to 120.
 
-**T3: defence.** A Roberta shot that crosses the Thrower's body within 60 ticks: r < 50 (49 %) gives outer 6 and clip 53 or 54 for 49 ticks, unhittable, then hold int[60, 120].
+**T3: defence.** A Roberta shot whose path meets the Thrower's body within 60 ticks: on each such tick with the hold at 0, r < 50 (49 %) gives outer 6 and clip 53 or 54 for 49 ticks, unhittable, then hold int[60, 120].
 
 #### Open questions
 
 1. Whether the bone's first contact with a hero standing in front of the camera is a direct hit or needs the aim offset. Resolved (High; proactive (open close-out)): a direct hit; the aim inaccuracy is 0, so inside the camera cone the bone is aimed straight at the hero's feet + (0, 2.5, 0) with no offset, and the projectile step tests the 0.5 sphere against the hero's capsule each tick (SPEC-0029 Behavior 9); the 5.0 offset applies only outside the cone.
-2. Where emit point 0 lies on the model. Resolved (Medium-High; proactive (open close-out)): at the release tick s + 40 it is at (-2.04, 2.80, 0.70) from the Thrower's feet (side, up, forward; Distances and ranged reach table).
+2. Where emit point 0 lies on the model. Resolved (Medium-High; proactive (open close-out)): at the release tick s + 40 it is at (-2.04, 2.80, 0.60) from the Thrower's feet position on the request tick (side, up, forward; Distances and ranged reach table).
 3. Resolved (proactive (open question sweep, round 5)): weapon contact geometry for the club is the general rule, as for the Basher (question 1); the distances are in this kind's Weapon reach table.
 
 ### Werelupe Elite in the field (row 242)
@@ -3388,19 +3487,19 @@ The Elite's full fight guide is SPEC-0063 Round 4 (identity, slots, clips, charg
 | Where | Meridell arena, region 1183, one record | Werelupe Burrows Lower: 11 records (10 hidden, 1 patrol); Coliseum round 5: 2 records; the arena record is counted in the 14 in play |
 | Start | scripted: intro scene, base state 33 until released, hero 30 units away | none: created in its default state by streaming (proximity, cap 12 live enemies in pack 1246) |
 | Default word, emerge distance, cue, selector | 8, 40.0, 1, 0 (the arena record; 0xBC = 20.0 unused) | 8, 12.0, 1, 0 in the Burrows (wake at 8.4 for a standing hero, 9.0 slow walk, 18 walking, 21 running); 8, 40.0, 1, 0 in the Coliseum |
-| Wake | hero idle inside 28 units at release | wake test of the shared rules; a group member's agro entry wakes the rest of its group 15 to 45 ticks later (check interval) with the same 104-tick emerge |
+| Wake | hero idle inside 28 units at release | wake test of the shared rules; a group member's agro entry wakes the rest of its group at each one's next alarm check (0 to 46 ticks later) with the same 104-tick emerge |
 | Notice before agro | not used (starts hidden) | awareness 100, cycle 32, cone 0.707, near chance 90 far 30 over 1 to 100 units, search int[120, 240); a walking hero is noticed out to 150 units (probability 0.29 per cycle in the cone at 100 units) |
 | Alarm groups | none | Burrows Lower group 1: three hidden Elites; group 2: two hidden Elites; group 3: one hidden Elite and the patrolling Elite; the other four Elites and the eight Bashers have no group |
-| Drop | none | drop ordinals 21 to 32 and 37 on the Burrows records (a placement of the region), -1 in the Coliseum and the arena |
+| Drop | none | drop ordinals 21 to 24, 27 to 32 and 37 on the eleven Burrows records (a placement of the region), -1 in the Coliseum and the arena |
 | Socialize | n/a | a patrolling Elite is the only one that can chat (flag 1, radius 20.0, quiet time [420, 480)); hidden Elites cannot |
 | Attack-manager list | alone | shared by every enemy in agro of every area (up to 20 entries, weight 12 for the Elite); stand-off radius 10 when it waits |
 | Victory pose | 73, then it walks home and hides again (default 8) | the same |
 
-The Burrows Lower Elites share the room with the eight sentry Bashers, two Bone Throwers and four tentacles. With starting gear (capacity 0) exactly one of all of them may start an attack at a time; every refused Elite or Basher plays the wait-in-line walk to a stand-off point within 5 units of the hero, so a woken group closes in on the hero and attacks in turns. The Bone Throwers are never held back. In pack 1246 each of the 8 Bashers stands on its own isolated square walk mesh beside the King's pit and cannot leave it.
+The Burrows Lower Elites share the room with the eight sentry Bashers, two Bone Throwers and four tentacles. With starting gear (capacity 0) exactly one of all of them may start an attack at a time; every refused Elite or Basher plays the wait-in-line walk to a stand-off point within 5 units of the hero, so a woken group closes in on the hero and attacks in turns. The Bone Throwers are never held back. In pack 1246 each of the 8 Bashers stands on its own isolated rectangular walk mesh (about 15.1 by 8.2) beside the King's pit and cannot leave it.
 
 **The patrolling Elite.** One Elite in the Lower Burrows (record ordinal 25 of region 1246, alarm group 3) is a patrol (default 6) with route index -1, ping-pong flag set, a point pause of 240 to 480 ticks and no random stop. A route index below 0 installs no route (the set-up step requires an index of 0 or more below the number of paths in the area). The patrol handler then walks to the point of the area's locator list with index 0 + the route counter (both 0), pauses 240 to 480 ticks on arrival and repeats, because no route advance happens without a route. Resolved (movement pass; Medium-High, by SPEC-0038 Behavior 49, Invalid index): the target is entry 0 of the pack's entry list, about 406 units from the placement, so this Elite walks there with its walk clip (id 4, clip 0: 0.1259 per tick, 7.56 u/s; about 3,220 ticks, nearly 54 seconds, on a straight line over the mesh), pauses 240 to 480 ticks, and then keeps pausing there; when that point is outside its mesh it stops at the mesh border (no stuck handling). It does not stand at home.
 
-**Movement (movement pass).** The field Elite moves with the Basher's clips (Werelupe Basher, Movement table) and the strafe ids of SPEC-0063 Round 4: strafe forward id 28 is the walk clip (7.56 u/s), the back-off id 32 is the back-run clip (23.58 u/s), the circles 4.04 u/s, the charge run 28.14 u/s; hold weight 1.0. A refused Elite walks to its stand-off point with id 2 (7.56 u/s). Each of the eight Burrows Bashers is confined to its own square mesh (navigation border), so it cannot follow the hero off it; a hero outside that square gives no route, and the leash ends the fight after 181 ticks while the hero is 15.0 or more from its walk waypoint.
+**Movement (movement pass).** The field Elite moves with the Basher's clips (Werelupe Basher, Movement table) and the strafe ids of SPEC-0063 Round 4: strafe forward id 28 is the walk clip (7.56 u/s), the back-off id 32 is the back-run clip (23.58 u/s), the circles 4.04 u/s, the charge run 28.14 u/s; hold weight 1.0. A refused Elite walks to its stand-off point with id 2 (7.56 u/s). Each of the eight Burrows Bashers is confined to its own rectangular walk mesh (navigation border), so it cannot follow the hero off it; a hero outside that rectangle gives no route, and the leash ends the fight after 181 ticks while the hero is 15.0 or more from its walk waypoint.
 
 **Weapon reach.** Conventions are those of "Weapon reach tables" in SPEC-0064 (shared field behaviour). The Elite's jab, charge hit and three-hit swing have the Basher's clips and weapon volumes; the rows (jab 1.4 behind to 5.0 ahead at the tick, charge hit 0.8 to 4.8, three-hit swing 1.0 behind to 5.4 ahead, 0.2 to 5.0 and 0.8 behind to 4.8 ahead) are in the Werelupe Basher's Weapon reach table. Medium.
 
@@ -3454,7 +3553,7 @@ Both roll thresholds are multiplied by the backbiter scale 0.0 whenever the dot 
 | Walk, patrol, wait-in-line walk | 2, 4, 11 | clip 5, 10 keys, loops | 7.50 units per second (0.125 per tick) |
 | Strafe forward (gaits 0 to 2) | 28 | clip 9, 10 keys, loops | 12.72 units per second (0.212 per tick) |
 | Strafe hold | 31 | clip 8, 15 keys, loops | |
-| Circle left / right | 30 / 29 | clip 7, 9 keys, loops (the same clip for both) | 8.42 units per second (0.140 per tick) |
+| Circle right / left | 30 / 29 | clip 7, 9 keys, loops (the same clip for both; the entry of id 29 is mirrored) | 8.42 units per second (0.140 per tick) |
 | Back off (gait 3) | 32 | clip 6, 10 keys, loops | 15.90 units per second backward (0.265 per tick) |
 | Stand / look | 7 / 8 | clip 8 / clip 21 (55 keys, gate 216) | |
 | Rest fidget / patrol fidget | 3 / 6 | clip 21 / clip 31 (45 keys, gate 176) | |
@@ -3482,13 +3581,13 @@ The idle and notice rules are the shared ones (wander only; no sentries or patro
 
 | State | Id and clip | Gate / exits |
 |---|---|---|
-| Set-up (outer 0) | idle pick id 0 | one tick, then outer 4 inner 10 |
-| Strafe hold (inner 10) | 31, clip 8 | hold timer down by 1 per tick; at 0 one roll r = int[1, 3] (1 stay, 2 circle left, 3 circle right; 2 and 3 become stay while the lock is up), the timer is redrawn int[60, 180], and the distance tests run and win: d > 14 gives approach; d < 7 with the lock below 1 gives back off |
+| Set-up (outer 0) | agro idle pick id 1 (clip 8, the strafe-hold loop) | one tick, then outer 4 inner 10 |
+| Strafe hold (inner 10) | 31, clip 8 | hold timer down by 1 per tick; at 0 one roll r = int[1, 3] (1 stay, 2 circle to its right, inner 8, 3 circle to its left, inner 9; 2 and 3 become stay while the lock is up), the timer is redrawn int[60, 180], and the distance tests run and win: d > 14 gives approach; d < 7 with the lock below 1 gives back off |
 | Approach (inner 7) | 28, clip 9 | until d < desired (8.4 to 12.6): hold 0, inner 10 |
-| Circle left / right (inner 8, 9) | 30 / 29, clip 7 | hold down by 1 per tick, at 0 inner 10; a wall block gives inner 10 with a 120-tick lock |
+| Circle right / left (inner 8, 9) | 30 / 29, clip 7 | hold down by 1 per tick, at 0 inner 10; a wall block gives inner 10 with a 120-tick lock |
 | Back off (inner 11) | 32, clip 6 | steers to the point hero - dir x 14; until d exceeds desired, or a wall block (lock 120) |
 | Slot 1 swing (outer 2) | B 39, clip 11 | window s + 32 to s + 43; one hit, on an idle level hero in front at s + 35 (10, knockback 1.0); gate s + 69; end path s + 70 |
-| Slot 0 swing (outer 2) | B 34, clip 10 | window s + 28 to s + 51; one hit, on an idle level hero in front at s + 28 (s + 30 when the swing starts 5.0 away) (10); gate s + 77; end path s + 78 |
+| Slot 0 swing (outer 2) | B 34, clip 10 | window s + 28 to s + 51; one hit, on an idle level hero in front at s + 28 (s + 31 when the swing starts 5.0 away) (10); gate s + 77; end path s + 78 |
 | Melee dodge (outer 5) | 55 | 45 ticks, unhittable |
 | Missile dodge (outer 6) | 53 or 54 | 57 ticks, unhittable |
 | Hit reaction (outer 10) | 57 | 116 ticks, then outer 0 |
@@ -3497,9 +3596,9 @@ The idle and notice rules are the shared ones (wander only; no sentries or patro
 
 #### Attack chooser
 
-Per SPEC-0038 Behavior 7: runs every agro tick in outer 1, 3, 4 and 11 while the recovery countdown (0 for Harris) is below 1 and the hero is attackable. Slots are tested 1, then 0. For each: cooldown below 1, 0 < d < 15, facing cosine above 0.9239 (the Harris faces the hero in the hold and while backing off, and its move direction while approaching), a route to the hero or d below 10 (melee), and a roll int[1, 100] below the threshold. **The threshold is int(50 x backbiter) = 0 whenever dot(Harris facing, hero facing) is at most 0.** The Harris turns to face the hero, so with the hero looking at it (the facings are opposite) the dot is negative and the threshold is 0: no roll can pass, and no normal attack ever starts. When the hero faces away from the Harris, so that both look the same way (dot above 0), the threshold is 50 and each slot passes at 49 % per tick: slot 1 first, then slot 0. A hero strafing around the Harris while still looking at it keeps the dot negative. There is no counter attack (no counter codes), so a Harris never reacts to a hit with an attack. On a choice the cooldown is drawn (slot 1 int[30, 120], slot 0 int[60, 300]) and drawn again at the end path; the recovery is 0, so the next slot can be chosen on the tick after the end path. The sequence after a back swing is therefore slot 1, then slot 0 straight after, then slot 1 again once its 30 to 120 tick cooldown ends, as long as the hero stays turned away.
+Per SPEC-0038 Behavior 7: runs every agro tick in outer 1, 3, 4 and 11 while the recovery countdown (0 for Harris) is below 1 and the hero is attackable. Slots are tested 1, then 0. For each: cooldown below 1, 0 < d < 15, facing cosine above 0.9239 (the Harris faces the hero in the hold and while backing off, and its move direction while approaching), a route to the hero or d below 10 (melee), and a roll int[1, 100] below the threshold. **The threshold is int(50 x backbiter) = 0 whenever dot(Harris facing, hero facing) is at most 0.** The Harris turns to face the hero, so with the hero looking at it (the facings are opposite) the dot is negative and the threshold is 0: no roll can pass, and no normal attack ever starts. When the hero faces away from the Harris, so that both look the same way (dot above 0), the threshold is 50 and each slot passes at 49 % per tick: slot 1 first, then slot 0. A hero strafing around the Harris while still looking at it keeps the dot negative. There is no counter attack (no counter codes), so a Harris never reacts to a hit with an attack. On a choice the cooldown is drawn (slot 1 int[30, 120], slot 0 int[60, 300]) and drawn again at the end path; the recovery is 0, so the next slot can be chosen on the second tick after the end path (one set-up tick of outer 0 comes between). The sequence after a back swing is therefore slot 1, then slot 0 straight after, then slot 1 again once its 30 to 120 tick cooldown ends, as long as the hero stays turned away.
 
-**Swing (either slot).** Choice tick c, sequencer state 0. With d above 5.0 the Harris walks forward with gait 0 (id 28, 0.212 per tick) until d is at most 5.0, then state 1 on the next tick (s). On s: A is missing, B is requested and state 2 begins on the same tick. Slot 0: weapon 2 on frames 7 to 9 and weapon 1 on frames 10 to 12 form one continuous window s + 28 to s + 51, one hit on the first window tick the weapon touches the hero (s + 28 for an idle level hero within 4 units, s + 29 at 4.5, s + 30 at 5.0; damage 10, knockback 0), gate s + 77, end path s + 78. Slot 1: weapons 1 and 2 on frames 8 to 10, window s + 32 to s + 43, one hit on the first touching tick, s + 35 for an idle level hero 2.0 or more in front (s + 34 at 1.5 units; damage 10, knockback 1.0, the hero goes into the long-fall state 48), gate s + 69, end path s + 70. The clips carry 4.29 (slot 0) and 6.26 (slot 1) units per second of forward travel. A hero blocking (L1, in front) takes the reduced damage and plays the blocked clip D (24 keys, gate 93).
+**Swing (either slot).** Choice tick c, sequencer state 0. With d above 5.0 the Harris walks forward with gait 0 (id 28, 0.212 per tick) until d is at most 5.0, then state 1 on the next tick (s). On s: A is missing, B is requested and state 2 begins on the same tick. Slot 0: weapon 2 on frames 7 to 9 and weapon 1 on frames 10 to 12 form one continuous window s + 28 to s + 51, one hit on the first window tick the weapon touches the hero (s + 28 for an idle level hero within 4 units, s + 30 at 4.5, s + 31 at 5.0; damage 10, knockback 0), gate s + 77, end path s + 78. Slot 1: weapons 1 and 2 on frames 8 to 10, window s + 32 to s + 43, one hit on the first touching tick, s + 35 for an idle level hero 2.0 or more in front (s + 34 at 1.5 units; damage 10, knockback 1.0, the hero goes into the long-fall state 48), gate s + 69, end path s + 70. The clips carry 4.29 (slot 0) and 6.26 (slot 1) units per second of forward travel. A hero blocking (L1, in front) takes the reduced damage and plays the blocked clip D (24 keys, gate 93).
 
 #### Movement
 
@@ -3533,12 +3632,12 @@ Conventions are those of "Weapon reach tables" in SPEC-0064 (shared field behavi
 
 | Slot (phase, clip) | Weapon | Window ticks (level contact) | Centre forward / up / side | Tor ahead, at the tick | Tor ahead, from the start | Tor feet vs origin |
 |---|---|---|---|---|---|---|
-| 0 (B, clip 10) | w2 | s+28 to s+39 (s+28 to s+39) | 0.1 to 1.4 / 1.6 to 3.6 / -0.6 to 0.9 | -1.8 to 3.8 | 1.0 to 6.6 | -3.0 to 5.0 |
-| 0 (B, clip 10) | w1 | s+40 to s+51 (s+40 to s+51) | -0.3 to 1.1 / 1.5 to 2.9 / -0.8 to 0.8 | -2.0 to 3.4 | 2.0 to 8.6 | -2.5 to 4.5 |
-| 1 (B, clip 11) | w1 | s+32 to s+43 (s+32 to s+43) | -0.2 to 1.2 / 0.1 to 5.0 / -0.5 to -0.2 | -2.0 to 3.8 | 3.4 to 9.5 | -5.0 to 6.5 |
-| 1 (B, clip 11) | w2 | s+32 to s+43 (s+34 to s+43) | -0.3 to 1.2 / 0.3 to 4.9 / 0.2 to 0.4 | -2.2 to 3.8 | 3.0 to 9.4 | -5.0 to 6.5 |
+| 0 (B, clip 10) | w2 | s+28 to s+39 (s+28 to s+39) | 0.1 to 1.4 / 1.6 to 3.6 / -0.6 to 0.9 | -1.8 to 3.8 | 0.8 to 6.2 | -3.0 to 5.0 |
+| 0 (B, clip 10) | w1 | s+40 to s+51 (s+40 to s+51) | -0.3 to 1.1 / 1.5 to 2.9 / -0.8 to 0.8 | -2.0 to 3.4 | 1.6 to 8.3 | -2.5 to 4.5 |
+| 1 (B, clip 11) | w1 | s+32 to s+43 (s+32 to s+43) | -0.2 to 1.2 / 0.1 to 5.0 / -0.5 to -0.2 | -2.0 to 3.8 | 2.9 to 9.3 | -5.0 to 6.5 |
+| 1 (B, clip 11) | w2 | s+32 to s+43 (s+34 to s+43) | -0.3 to 1.2 / 0.3 to 4.9 / 0.2 to 0.4 | -2.2 to 3.8 | 2.5 to 9.3 | -5.0 to 6.5 |
 
-The Harris reaches 3.4 to 3.8 ahead at the tick, less than its 5.0 start range, and carries itself forward 2 to 6 units during the swing (up to 9.4 from where it started).
+The Harris reaches 3.4 to 3.8 ahead at the tick, less than its 5.0 start range, and carries itself forward about 1.6 to 6 units during the swing (up to 9.3 from where it started).
 
 #### Defence and counter rules
 
@@ -3558,11 +3657,11 @@ Melee defence, once per hero swing (conditions as the other rows): r1 at most th
 #### Edge cases for implementers
 
 - **The backbiter is the whole AI.** The roll threshold is zero while the facings are opposed; do not reduce it to a chance, and do not use the dot of the direction to the hero.
-- **No recovery.** Slot 1 and slot 0 can follow each other on consecutive ticks after the end path; only the cooldowns (counting down while the hero is attackable) limit them.
+- **No recovery.** Slot 1 and slot 0 can follow each other on almost at once after the end path (one set-up tick of outer 0 comes between); only the cooldowns (counting down while the hero is attackable) limit them.
 - **Hit reaction.** The 116-tick clip is restarted by every hit and moves the Harris about 15 units back in all (7.54 units per second), so a chain of hits keeps it away from the hero.
 - **Death.** Clip 17 throws the body back 11.7 units over 45 ticks and the corpse vanishes 4 ticks after progress 0.95.
 - **Park Shrine.** The six Harris cannot die there (undamageable); a port that applies hit points to them breaks the stage scripts, which expect them alive.
-- **Wait in line.** A Harris refused by the manager plays the wait-in-line walk to a stand-off point within 5 units of the hero (it has no victory clip, so the 600 to 800-tick countdown is set at once).
+- **Wait in line.** A Harris refused by the manager plays the wait-in-line walk to a stand-off point within 5 units of the hero on each axis (it has no victory clip, so on arrival the 600 to 800-tick countdown is set at once, together with a new point drawn within 25 units on each axis).
 
 #### What a port most likely gets wrong
 
@@ -3662,16 +3761,16 @@ Confidence: High for the units and the clip arithmetic; Medium for the first-tou
 | --- | --- | --- | --- |
 | Werelupe Basher and Bone Thrower jab or club (slot 0) | s + 20 | s + 20 | Gate s + 57, end path s + 58, rate 1.0 throughout |
 | Werelupe Elite three-hit swing (slot 2) | s + 28, 52, 76 | s + 29, 53, 77 | Each window hits once; a window that reopens re-enters the strike state one tick after it opens |
-| Evil Harris slot 0 / slot 1 | s + 28 / s + 32 | s + 28 (to 4.0; s + 29 at 4.5, s + 30 from 5.0) / s + 35 (2.0 and more ahead; s + 34 at 1.5, s + 32 at 1.0) | One continuous window for slot 0 (weapons 2 then 1) |
+| Evil Harris slot 0 / slot 1 | s + 28 / s + 32 | s + 28 (to 4.0; s + 30 at 4.5, s + 31 at 5.0) / s + 35 (2.0 and more ahead; s + 34 at 1.5, s + 32 at 1.0) | One continuous window for slot 0 (weapons 2 then 1) |
 | Ixi Spearman, Dark Ixi Spearman jab | s + 20 | no touch on a still level hero straight ahead at the 3.175-unit chase stop | Exact reach at the tick is at most 2.8 units ahead; see the jab section |
 | Ixi Spearman family lunge (charge strike C) | c8 + 24 | rows 159, 160 and 161 exact fixed-pose, level, straight-ahead samples with no chase stop: c8+24 at 1.0–3.0, c8+27 at 3.5, c8+28 at 4.0–7.0 for each row; this is geometric contact only, not the live solid-body charge result | No chase stop in the charge states |
-| Death Knight overhead (slot 1) | s + 16 | s + 20 from 2.5 to 4.5 (s + 19 from 5.0 or more, s + 18 at 1.0 to 1.5, no touch at 2.0) | Can Fly 2 row: it stays at about the hero's foot level, so the level figures apply; after a hit on s + 20 the gate is s + 60 (end path s + 61), after a hit on s + 19 gate s + 61 (end path s + 62), on s + 18 gate s + 62 (end path s + 63) |
+| Death Knight overhead (slot 1) | s + 16 | s + 20 from 2.5 to 4.5 (s + 19 from 5.0 to 12.0, s + 18 at 1.0 to 1.5, no touch at 2.0) | Can Fly 2 row: it stays at about the hero's foot level, so the level figures apply; after a hit on s + 20 the gate is s + 60 (end path s + 61), after a hit on s + 19 gate s + 61 (end path s + 62), on s + 18 gate s + 62 (end path s + 63) |
 | Death Knight quick cut (slot 0) | s + 14 | s + 14 (2.7 to 4.0) | Gate s + 84 after the hit, s + 39 without |
-| Swamp Tentacle lash / smash (slots 0 / 1) | s + 11 / s + 25 | s + 13 (3.2 to 4.0), s + 14 (5.0) / s + 26 (5.0) to s + 28 (7.0) | Strike word 1.5 until the touch, 1.0 after |
+| Swamp Tentacle lash / smash (slots 0 / 1) | s + 11 / s + 25 | s + 13 (3.2 to 4.0), s + 14 (5.0) / s + 26 (4.0), s + 27 (5.0 to 6.5), s + 28 (6.7 to 7.0) | Strike word 1.5 until the touch, 1.0 after |
 | Tentacle slots 2 / 1 / 0 | s + 8 / s + 12 / s + 18 | s + 10 to 12 (3.2 to 6.0) / s + 12 to 13 (3.2 to 4.0) / s + 20 to 21 (3.2 to 5.0) | Strike word 2.0 until the touch |
-| Slorg / Giant Slorg bite | s + 11 | s + 11 (s + 12 at exactly 2.5 units) / s + 14 (the Giant starts 4.2 to 5.0 away) | |
+| Slorg / Giant Slorg bite | s + 11 | s + 12 (2.35 to 2.7 units), s + 13 (2.8), s + 11 (3.0) / s + 14 (the Giant starts 4.2 to 5.0 away) | |
 | Skull Spirit bite | s + 20 | s + 27 from the usual 3.9 (s + 25 from 3.6, s + 20 from 3.2; s + 28 at 4.5, s + 29 at 5.0) | Five volumes sweep around the skull |
-| Spirit Sword slots 2 / 1 / 0 | s + 16 / s + 48 / B + 6 (s + 43) | s + 18 (3.0 to 7.5), s + 19 (8.0 to 8.5), s + 20 (9 to 10) / s + 48 (to 2.5), s + 49 (3.0 to 9.0), s + 50 (9.5 to 12.0) / B + 7 (5.5 to 10.5), B + 8 (3.5 to 5.0), B + 10 (3.0 and 11.0), none from 11.5 | Slot 0 started 11.5 to 13 away whiffs |
+| Spirit Sword slots 2 / 1 / 0 | s + 16 / s + 48 / B + 6 (s + 43) | s + 18 (3.0 to 6.5), s + 19 (7.0 to 8.0), s + 20 (8.5 to 9.0), s + 21 (9.5 to 10.5) / s + 48 (to 2.5), s + 49 (3.0 to 8.5 and at 12.0), s + 50 (9.0 to 11.5) / B + 7 (5.5 to 10.5), B + 8 (3.5 to 5.0), B + 10 (3.0 and 11.0), none from 11.5 | Slot 0 started 11.5 to 13 away whiffs |
 | Restless Spirit swipe (slot 1) | s + 26 | s + 26 (2.7 to 6.0) | Rate 3.0 |
 | Crokabek-family ground peck (slot 1) | s + 8 | s + 8 | Grounded only |
 | Biting Spellbook bite / lunge hit | s + 7 / c8 + 8 | s + 7 / c8 + 8 (up to 4.25) | |
@@ -3707,22 +3806,22 @@ Confidence: High for the clip data (root records, key counts, speed bytes, loop 
 
 Confidence: High for the row values and the rules (SPEC-0038 Behaviors 3, 4, 7, 13, 23, 44 and 45; SPEC-0029 Behaviors 9, 13 and 13a); Medium-High for the emit points (posed strike clip of the most common record group, root travel included; the Ixi bows from the parent joint of the bow part at rest); Medium for the hit ticks of arcs (flat ground, hero standing still, feet level with the enemy's ground). The melee weapon reach is in each kind's own section and is not repeated here. The Ixi Henchman row 160, the Sludgy and the Werelupe Elite are in SPEC-0063.
 
-**Reading the tables.** As in SPEC-0064 (Distances and ranged reach): d is the distance to the selected hero; the notice band is scaled by 0.7 for a hero standing still and 1.75 for a running hero, and by F2 through a wall unless the row sees through walls; the sight cone only halves the notice chance; "walk-in target" is the drawn desired distance; "back-off point" is the point that far from the hero; "last seen + x" is the lost-sight search point moved x further along the enemy-to-hero line. Shared by every kind: holds and circles face the hero every tick with the row's turn weight; the strafe circle sidesteps toward a point 2.0 to the side every tick and so keeps roughly the current d; the only leash is 181 ticks with no route while the walk waypoint is 15.0 or more from the hero; the lost-sight search gives up after 121 ticks at its point; streaming releases an enemy beyond 280; the chase stop is the enemy's radius + 1.175; a confused enemy may attack at radius + 1.425. For the rush kinds with the distance-hide flag (the two Tentacles) the hide gate is a real give-up distance: above it, each tick's roll sends the enemy home (state 14), where it rises again when the hero comes within 5.0 and returns to agro if the hero is within 20.0 when it has risen.
+**Reading the tables.** As in SPEC-0064 (Distances and ranged reach): d is the distance to the selected hero; the notice band is scaled by 0.7 for a hero standing still and 1.75 for a running hero, and by F2 through a wall unless the row sees through walls; the sight cone only halves the notice chance; "walk-in target" is the drawn desired distance; "back-off point" is the point that far from the hero; "last seen + x" is the lost-sight search point: the last-seen point moved x back toward the enemy, along the horizontal line from the hero to the enemy (SPEC-0038 Behavior 44, outer 9). Shared by every kind: holds and circles face the hero every tick with the row's turn weight; the strafe circle sidesteps toward a point 2.0 to the side every tick and so keeps roughly the current d; the only leash is 181 ticks with no route while the walk waypoint is 15.0 or more from the hero; the lost-sight search gives up after 121 ticks at its point; streaming releases an enemy beyond 280; the chase stop is the enemy's radius + 1.175; a confused enemy may attack at radius + 1.425. For the rush kinds with the distance-hide flag (the two Tentacles) the hide gate is a real give-up distance: above it, each tick's roll sends the enemy home (state 14), where it rises again when the hero comes within 5.0 and returns to agro if the hero is within 20.0 when it has risen.
 
 **Ranged reach.** s is the tick the strike clip B is requested (for the Ixi archers, B is requested on the wind-up gate, 77 ticks after the wind-up request). Emit points are side, up and forward from the enemy's feet on the release tick (side is the model's x axis). Every shot aims once, at release, at the hero's feet + (0, 2.5, 0) (arcs: the feet), plus the row's scatter; there is no lead. The hit volume is the shot's sphere against the hero's body cylinder (radius 1.175, height 3.5, Tor and Roberta alike), tested after each move only. Stops: the hero, a facing guard, the ground and the world once 2.0 from the start, the lifetime; never other enemies. The area words of the arcs never deal damage (SPEC-0029 Behavior 9, Area mode). Worked examples: hero standing still at distance D, scatter 0, enemy facing him.
 
 | Kind, row, slot | Fires when | Release tick; emit point (side, up, forward) | Flight | Lifetime; travel; reach | Radius | Hero at D: tick of the hit |
 |---|---|---|---|---|---|---|
-| Slorg 229, slot 0 | 5 < d < 20, in front | s + 32; emit point 2 (-0.04, 2.28, -0.17) | straight 1.0 | 90; 91; 92.5 | 0.5 | 6: s + 36; 6.5: s + 36; 12: s + 42; 19: s + 49 |
-| Giant Slorg 230, slot 0 | 7 < d < 100, in front (aims at weight 1.0) | s + 32; emit point 2 (-0.07, 3.03, 0.18) | straight 1.2 | 75; 91.2; 93 | 0.5 | 8: s + 37; 30: s + 55; 60: s + 80; 99: expires on s + 107 |
+| Slorg 229, slot 0 | 5 < d < 20, in front | s + 32; emit point 2 (-0.04, 2.22, -0.29) | straight 1.0 | 90; 91; 92.25 | 0.5 | 6: s + 36; 6.5: s + 36; 12: s + 42; 19: s + 49 |
+| Giant Slorg 230, slot 0 | 7 < d < 100, in front (aims at weight 1.0) | s + 32; emit point 2 (-0.07, 2.97, 0.07) | straight 1.2 | 75; 91.2; 92.75 | 0.5 | 8: s + 37; 30: s + 55; 60: s + 80; 99: expires on s + 107 |
 | Shooting Spellbook 135, slot 0 | 10 < d < 100, in front, airborne | s + 12; (0, 0.21, 0), the book hovering min(20, 0.2 d) above the hero | straight 2.0 | 50; 102; 102 | 0.5 | 11: s + 16; 30: s + 26; 60: s + 41; 99: s + 61 |
-| Skull Spirit 228, slot 0 (single shot) | 7 < d < 40, in front | s + 36; (-0.05, 7.88, -3.88): high above and behind the skull | straight 1.0 | 30; 31; 28.75 | 1.0 | 8: s + 46; 20: s + 58; 25: s + 63; 29 to 40: never hit (it expires on s + 66) |
-| Skull Spirit 228, slot 1 (five-shot volley) | 0 < d < 50, within 22.5 deg | s + 124, 148, 176, 192, 216; emit point swings from (-3.01, 4.98, -1.59) through (0.09, 3.77, -6.33) and (2.24, 3.02, -5.79) to (0.53, 2.69, 8.09) and (-3.65, 2.51, 4.78) | straight 2.0 | 25; 52; 52.25 (first shot; the shots from behind reach about 45) | 1.0 | at 30: + 14, + 17, + 16, + 9, + 11 ticks after each release; first shot: 5: s + 126; 20: s + 133; 49: s + 148 |
+| Skull Spirit 228, slot 0 (single shot) | 7 < d < 40, in front | s + 36; (-0.05, 7.88, -5.84): high above and behind the skull | straight 1.0 | 30; 31; 26.75 | 1.0 | 8: s + 48; 20: s + 60; 25: s + 65; 27 to 40: never hit (it expires on s + 66) |
+| Skull Spirit 228, slot 1 (five-shot volley) | 0 < d < 50, within 22.5 deg | s + 124, 148, 176, 192, 216; emit point swings from (-3.01, 4.98, -1.68) through (0.09, 3.77, -6.39) and (2.24, 3.02, -5.80) to (0.53, 2.69, 8.11) and (-3.65, 2.51, 4.83) | straight 2.0 | 25; 52; 52.25 (first shot; the shots from behind reach about 45) | 1.0 | at 30: + 14, + 17, + 16, + 9, + 11 ticks after each release; first shot: 5: s + 126; 20: s + 133; 49: s + 148 |
 | Ixi Archer 156, slot 0 | 10 < d < 40, within 22.5 deg | s + 1; (-1.51, 2.22, 1.49) | straight 2.0, scatter U[0, 1] | 20; 42; 44.5 | 0.1 | 11: s + 5; 25: s + 12; 30: s + 14; 39: s + 19 |
 | Ixi Henchman 157, slot 0 | 10 < d < 40, within 22.5 deg | s + 1; as the Archer | straight 2.0, no scatter | 20; 42; 44.5 | 0.1 | as the Archer |
 | Ixi Henchman 157, slot 2 | 15 < d < 80, in front | s + 8; (-1.44, 2.92, 1.04) | arc, 0.3 at d 15 ramping to 1.0 at d 80 | lands | 0.1 | 16: s + 53; 40: s + 60; 79: s + 84 |
 | Dark Ixi Archer 158, slot 2 | 0 < d < 80, in front | s + 8; (-0.57, 1.71, -1.38) | arc, 0.001 at d 0 ramping to 0.6 at d 80 | lands | 0.5 | 5: s + 60; 20: s + 78; 40: s + 94; 79: s + 139 |
-| Werelupe Bone Thrower 241, slot 2 | 10 < d < 75, in front | s + 40; (-2.04, 2.80, 0.70) | straight 2.0 | 50; 102; 104 | 0.5 | 11: s + 44; 30: s + 53; 60: s + 68; 74: s + 75 |
+| Werelupe Bone Thrower 241, slot 2 | 10 < d < 75, in front | s + 40; (-2.04, 2.80, 0.60) | straight 2.0 | 50; 102; 104 | 0.5 | 11: s + 44; 30: s + 53; 60: s + 68; 74: s + 75 |
 
 Never fires: the Swamp Crokabek's slot 3 (no strike clip, so no spawn event). The Ixi Archer's scatter of up to 1.0 never makes it miss a standing hero (the body takes 1.275 sideways).
 
@@ -3884,7 +3983,7 @@ Never fires: the Swamp Crokabek's slot 3 (no strike clip, so no spawn event). Th
 | Notice band (x0.7 standing, x1.75 running) | 3.5 to 50 (2.45 to 35; 6.12 to 87.5) |
 | Sight cone half-angle | 22.5 deg |
 | Rush: hold band; walk-in target; back-off point | 10 to 30; 14 to 26; 32 |
-| Slot 0 | missile, 7 < d < 40, in front (hits only to 28.75) |
+| Slot 0 | missile, 7 < d < 40, in front (hits only to 26.75) |
 | Slot 1 | missile, 0 < d < 50, within 22.5 deg |
 | Slot 2 | melee, 0 < d < 20, within 22.5 deg, closes to 4 |
 | Lost-sight search point | last seen |
@@ -4033,7 +4132,7 @@ Never fires: the Swamp Crokabek's slot 3 (no strike clip, so no spawn event). Th
 | Chase stop; confused strike | 2.17; 2.42 |
 
 **What a port most likely gets wrong (distances).**
-1. Firing the Skull Spirit's single shot from the skull's centre. It leaves 7.9 up and 3.9 behind the skull and lives 31 units, so a standing hero beyond 28.75 is never hit although the slot is chosen out to 40.
+1. Firing the Skull Spirit's single shot from the skull's centre. It leaves 7.9 up and 5.8 behind where the cast began and lives 31 units, so a standing hero beyond 26.75 is never hit although the slot is chosen out to 40.
 2. Mistiming the Ixi lobs' fire patch. The Dark Ixi Archer's 300-tick area pulses first on the 61st tick after landing and then every 60 ticks (at most 4) while the hero is inside (SPEC-0029 Behavior 9, Area mode).
 3. Testing shots against bone capsules, or sweeping them (body cylinder at the post-move positions only).
 4. Treating the grab or the drain loop as weapon windows. The grab is a one-tick 60-degree disc test; the drain is a distance hold (at most 5.0) with direct damage.
@@ -4042,6 +4141,22 @@ Never fires: the Swamp Crokabek's slot 3 (no strike clip, so no spawn event). Th
 ## Test vectors
 
 Each kind has its own test vectors inside its section. The cross-kind vectors are in SPEC-0064.
+
+Swamp Tentacle target point (disc clips, whole keys, no blending; offsets (side, up, forward) from the character position in its own facing frame; the row's per-bone translation scale applied; Medium-High):
+
+| Pose | Key | Attach point 7 |
+|---|---|---|
+| Straight rest pose | none | (0.00, 6.09, 0.00) |
+| Rush hold (clip 22) | 3 | (-1.91, 4.89, -0.37) |
+| Rush hold (clip 22) | 11 | (1.88, 4.91, -0.37) |
+| Lash (clip 23) | 0 | (-0.14, 4.54, 0.45) |
+| Lash (clip 23) | 3 | (1.53, 3.15, -3.51) |
+| Lash (clip 23) | 6 | (-0.35, 0.58, 8.15) |
+| Smash (clip 14) | 3 | (-0.14, 6.59, -1.65) |
+| Smash (clip 14) | 11 | (-0.08, 0.23, 8.27) |
+| Smash (clip 14) | 15 | (-0.01, -0.40, 7.64) |
+
+Tor's attack turn on it (synthetic from the rows above): Tentacle at the origin facing +Z, Tor at (0, 0, 4) facing (0, 0, -1), the Tentacle held as the first scan record with its flag set. Lash key 0: horizontal offset to the point (-0.14, -3.55), distance 3.55, in front: instant turn to (-0.039, 0, -0.999). Lash key 5, point (-0.21, 2.16, 4.70): horizontal offset (-0.21, 0.70), distance 0.73, behind him: no turn.
 
 ## Open questions
 

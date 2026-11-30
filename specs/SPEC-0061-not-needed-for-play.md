@@ -1,9 +1,16 @@
 # SPEC-0061: What the rewrite does not need (code and data with no effect in shipped play)
 
-- Answers: proactive, none requested; proactive (verify pass)
+- Answers: proactive, none requested; proactive (verify pass); D157
 - Status: Draft
 - Disc build: SCUS-97367 v1.00
 - Confidence: per entry (High or Medium-High only; lower-confidence claims in the source specs are left out on purpose)
+
+## Revision, 2026-11-28
+
+Changed since the copy in the clean side's specs folder:
+
+- (correction pass) Lock-remove row: no single entry is removed during play, but the lock table is emptied when the world is set up (as SPEC-0048 states).
+- (correction pass) Time-of-day row reworded the same way.
 
 ## Summary
 
@@ -89,7 +96,7 @@ Each group is a table with the columns: what it is, why it never matters, pointe
 | Grab-door records | No door record on disc has the bit that would build one. | SPEC-0028 (Grab-door records) | High |
 | Volume kind 2 firing on the weapon-contact pass, and the 83 cone volumes | That pass never fires kind 2, and every cone has no fire bit. | SPEC-0028 (Open question 76; section 13) | High |
 | Pack 1299 puzzle state 6 | At state 5 a crossing to pad B is not teleported, so state 6 cannot be entered. | SPEC-0028 (Pack 1299 looping-door puzzle; Edge cases) | High |
-| Lock-remove routine for chests | It has no caller, so no lock entry is ever removed. | SPEC-0048 (Lock remove) | High |
+| Lock-remove routine for chests | It has no caller, so no single lock entry is removed during play; the world's lock table is still emptied each time that world is set up. | SPEC-0048 (Lock remove) | High |
 | Kind-12 script group entries of pack 1369 | No callback is registered for kind 12 in that pack. | SPEC-0048 (Edge cases) | Medium-High |
 | Inert foliage bush patches (76 patches whose main model is missing) | They have an inner distance of 0, so their logic never runs. | SPEC-0060 (Distances and fade bands; Edge cases) | High |
 | Mode-0 kill rule of hazard objects | No mode-0 object on disc ever kills, because their slot flags are never set. | SPEC-0057 (Behavior 2, Slot flags; Edge cases) | High |
@@ -114,7 +121,7 @@ Each group is a table with the columns: what it is, why it never matters, pointe
 | Cutscene skip checks and the L2 branch in 1217 | They sit behind the debug test, or the button test is constant false. No scene can be skipped. | SPEC-0052 (Skipping) | High |
 | Dead DamageHero sites (two in 864, one in 1089) | No registered, started or called routine reaches them. | SPEC-0057 (Host-call inventory) | High |
 | Hero-switch request fifth argument (fade in from black, skipping guards) | No caller passes it. | SPEC-0053 (Edge cases) | High |
-| Time-of-day tests, the hour and minute getters and the extra calendar-advance helper | They have no caller and are not in the script call table. The calendar itself still advances every pass (it feeds play-time totals), so keep that. | SPEC-0007 (In-game calendar and clock, Who reads the clock) | High |
+| Time-of-day tests, the hour and minute getters and the extra calendar-advance helper | Nothing runs them and they are not in the script call table (pointers to the getters are stored in each hero but read only by routines nothing calls). The calendar itself still advances every pass (it feeds play-time totals), so keep that. | SPEC-0007 (In-game calendar and clock, Who reads the clock) | High |
 
 ### 6. Effects and rendering
 

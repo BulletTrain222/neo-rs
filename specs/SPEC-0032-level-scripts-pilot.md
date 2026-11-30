@@ -1,20 +1,34 @@
 # SPEC-0032: Level scripts (pilot set)
 
-- Answers: proactive (level script behavior; pilot of 20 modules)
+- Answers: proactive (level script behavior; pilot of 20 modules), correction pass 2026-11-28, proactive (checklist pass 2026-11-29)
 - Status: Draft
 - Disc build: SCUS-97367 v1.00 (same fingerprint as SPEC-0001)
 - Confidence: per section. Host call names and argument order: High. Trigger record state values (1 = entered): Medium-High. Argument values listed per module: High unless marked. All host calls and arguments are as given by each module's host-call records. Slot rules: High for SlotCreate's return value, for the rejection of out-of-range slots and for the absence of any remap on the call path; a load through a slot word (file value -1, never written by any reachable part of the module) does nothing (High for 851). Remaining Medium items are the open questions below.
 
+## Revision, 2026-11-28
+
+Changed since the copy in the clean side's specs folder:
+
+- (correction pass) Host API: WAIT 0 means not waiting for the action; the hero-animation call still yields one tick with 0 (the old line said it returns at once).
+- (correction pass) Pack 699 is a Transition module (it exports the Transition entries), not an Exterior one. Trigger record: the object word is non-zero only for the selected hero's body contact, not a pointer naming whatever fired. Host calls are bound by name and link number; module data offsets are given.
+- (correction pass) Open question on flag names: flag 252, used here, is also a quest flag (done Audience with the King, start Need Research).
+- (correction pass) Host API: the object-pointer and state tests belong to the individual callbacks (685 and 1255 test neither); the old text required a non-null object for any trigger to act.
+- (correction pass) 950: the Interior exit is exported (it returns at once); the old text said it was not exported.
+- (correction pass) 1170: the arrival callback reads blackboard type 2 of area slot 123 (the room's own row); the old text called 123 a value id.
+- (correction pass) Open question 13: a slot below the created count always has a buffer; the open case is a slot from the created count up to the capacity.
+- (correction pass) Camera calls of packs 797, 950, 1055, 1080 and 1254: the first argument is a camera track index (the text called it a mode). Pack 950's SetToNormalCamera is the preset form (preset 10, hero not released), not a distance; pack 950 has no locator 10. Pack 1080's ReturnToNormalCamera preset 2 pulls the eye to locator 2.
+- (correction pass) Pack 1080 timing: the hero-animation call yields one tick, so the look-at camera lasts one tick before the shake and the preset-2 return end it.
+
 ## Summary
 
-Each world pack on the disc may carry one level script module (chunk type 37, "SNR2"). A module is a small linked program with three entry points: an init hook called when the world loads, an update hook called every game tick, and an exit hook called when the world unloads. Behavior is set up in init by registering triggers (volumes that fire on a hero or entity event), proximity and teleport callbacks, world-swap callbacks, and control threads (cooperative scripts that run one step per tick and yield while they wait). This spec describes 20 modules. Most of them only register a few triggers and call presentation APIs (camera, fade, dialogue line, hero walk, slot load). Several are empty no-op modules.
+Each world pack on the disc may carry one level script module (chunk type 37, "SNR2"). A module is a small linked program with three entry points: an init hook called when the world loads, an update hook run once per game tick while the world is current and play is not frozen (SPEC-0030, Per-tick script step), and an exit hook called when the world unloads. Behavior is set up in init by registering triggers (volumes that fire on a hero or entity event), proximity and teleport callbacks, world-swap callbacks, and control threads (cooperative scripts that run one step per tick and yield while they wait). This spec describes 20 modules. Most of them only register a few triggers and call presentation APIs (camera, fade, dialogue line, hero walk, slot load). Several are empty no-op modules.
 
 Times are seconds unless marked as ticks or frames. The game tick is 60 Hz (SPEC-0007), so 60 frames = 1 second.
 
 ## Where it lives on the disc
 
 - Each module is the level-script chunk (type 37) of a world-pack resource in GAMEFILE.DAT. The clean side finds it by resource number (SPEC-0004 and the world loader rules). Resource numbers below are world-pack resource numbers.
-- The module image is linked at load. Imported host calls are resolved by name against the host script table. Module-internal addresses are not part of this spec.
+- The module image is linked at load. Imported host calls are resolved at link time against the host script table, by name and link number together (SPEC-0030). Routine addresses inside a module are not part of this spec; module data tables are given as module offsets (SPEC-0030 section 1.6).
 - The three export names identify the family: Exterior, Interior or Transition. Each family has the same three hook roles (init with the world handle, update, exit). Some modules omit exit; treat a missing exit as a no-op.
 - Module data holds small integer tables (slot tables), debug strings and pointer cells. The clean side does not need these except for the slot tables (see Slot rules below).
 
@@ -27,12 +41,13 @@ Times are seconds unless marked as ticks or frames. The game tick is 60 Hz (SPEC
 ## Host API used by this set (names as in the host table)
 
 Argument conventions (from the host signatures, values from the modules):
-- WAIT mode: 0 = return at once, 1 = yield until the action finishes. Other values not seen.
+- The first argument of PlayCamera and PlayLookAtPlayerCamera is the index of a camera track of the world (SPEC-0030 rows 34 and 39).
+- WAIT mode: 0 = do not wait for the action to finish, 1 = yield until it finishes (the host tests it for non-zero). One exception to "returns at once": PlayHeroAnim always yields one tick first, also with 0 (SPEC-0030). Other values not seen.
 - CONTROL mode, CAMERA_WAIT mode: passed through as raw integers (values 0 and 1 in this set). CONTROL is compared with 1; CAMERA_WAIT is the end mode of a scripted camera play, 0, 1 or 2 on disc (SPEC-0030, Layout 2.1).
 - Sleep(frames): yields that many ticks. Wait(seconds): yields trunc(seconds × 60) ticks, one single-precision multiply by the tick rate 60 (SPEC-0030, Seconds to ticks).
 - Boolean arguments are 0 or 1.
 - WORLD handle: the value passed to init (or to the registration call) is passed through as the world argument of later calls.
-- Trigger callbacks receive a COLLIS record. Its state word (offset 0x10 in the record) is 1 when the hero or entity has entered, and its object pointer (offset 0x1C) must be non-null for the trigger to act. Several modules test whether the state is 1; others test whether it is not zero. Both are written per module.
+- Trigger callbacks receive a COLLIS record. Its state word (offset 0x10 in the record) is 1 on the first fire (the other values are in SPEC-0030, section 3). Its object word (offset 0x1C) is non-zero only when the selected hero's own body contact fired the trigger; it is zero for hero shots, other characters, movable blocks, projectiles and forced fires (High). The tests are the callback's own: most callbacks of this set act only when the object pointer is non-null, some testing whether the state is 1 and others whether it is not zero, as written per module; the callbacks of 685 and 1255 test neither.
 - Registration calls: RegisterScriptTrigger(world, callback, index), RegisterTeleportCallback(callback, index, context kind, world), RegisterScriptWorldSwap(world, callback), RegisterActivateWorldCallback(callback, world), RegisterHeroPickupItemCallback(world, callback, bool), RegisterTransitionMap(id).
 - Teleport context kind 13 (0xD) is the only one used in this set.
 
@@ -83,7 +98,7 @@ Each module section lists: family; init steps in order; each registered callback
 - Init: registers a world-swap callback (W1) on the world.
 - W1 (world swap, receives a record whose first word is an event code):
   - Always prints one debug line with the event code.
-  - If the event code is 1253: MoveHero(locator 0, flag 1, control 1, extra 1); PlayCamera(mode 6, wait 0, camera wait 0, 1.0 s); PlayHeroAnim(animation 136, wait 0, control 1); Wait(3.0 s); ReturnToNormalCamera(-1, flag 1).
+  - If the event code is 1253: MoveHero(locator 0, flag 1, control 1, extra 1); PlayCamera(track 6, wait 0, camera wait 0, 1.0 s); PlayHeroAnim(animation 136, wait 0, control 1); Wait(3.0 s); ReturnToNormalCamera(-1, flag 1).
   - Any other code: debug line only.
 - Update and exit: nothing.
 - Confidence: High (all calls and arguments).
@@ -168,13 +183,15 @@ Each module section lists: family; init steps in order; each registered callback
 - S2 (trigger 2): always prints a diagnostic line (text not given).
   - If the object is non-null and state is 1:
     1. Sleep(15 frames).
-    2. PlayLookAtPlayerCamera(mode 4, wait 0, camera wait 1, 1.0 s).
+    2. PlayLookAtPlayerCamera(track 4, wait 0, camera wait 1, 1.0 s).
     3. PlayHeroAnim(animation 137, wait 0, control 1).
     4. StartCameraShakeMode(shake type 0, duration 0.3 s, strength 0.3).
     5. ReturnToNormalCamera(2, flag 1).
   - If the object is null: ReturnToNormalCamera(2, flag 1) only.
   - If the object is non-null but state is not 1: ReturnToNormalCamera(2, flag 1) as well.
 - Update and exit: nothing.
+- Timing (High): after step 1 the only yield is inside step 3, because PlayHeroAnim always yields one tick, also with wait 0 (SPEC-0030). The look-at camera of step 2 therefore plays for one tick only; steps 4 and 5 run together on the next tick, where the shake starts, step 5 ends the camera play and the hero is put in state 1.
+- The 2 of ReturnToNormalCamera is a locator preset: pack 1080 has 31 locators, so on each of these calls the eye is pulled to locator 2's x and z at the focus height and the hero is released (SPEC-0030 row 35; SPEC-0027, ReturnToNormalCamera).
 - Edge cases: none (the value is 2 on every path).
 - Confidence: High for the entered sequence and for the calls on the other paths.
 
@@ -186,7 +203,7 @@ Each module section lists: family; init steps in order; each registered callback
   - If the event code is 1098:
     1. MoveHero(locator 1, flag 1, control 1, extra 1).
     2. ActivateObj(object 0, flag 0).
-    3. PlayCamera(mode 4, wait 0, camera wait 1, 1.0 s).
+    3. PlayCamera(track 4, wait 0, camera wait 1, 1.0 s).
     4. PlayAnim(object 0, wait 0, 1.0 s).
     5. Sleep(60 frames).
     6. WalkHero(locator 2, wait 1, control 1).
@@ -194,13 +211,13 @@ Each module section lists: family; init steps in order; each registered callback
   - Otherwise:
     1. MoveHero(locator 3, flag 1, control 1, extra 1).
     2. ActivateObj(object 0, flag 0).
-    3. PlayCamera(mode 5, wait 0, camera wait 1, 1.0 s).
+    3. PlayCamera(track 5, wait 0, camera wait 1, 1.0 s).
     4. PlayAnim(object 0, wait 0, 1.0 s).
     5. Sleep(60 frames).
     6. WalkHero(locator 0, wait 1, control 1).
     7. Sleep(60 frames).
 - Update and exit: nothing.
-- Confidence: High for both paths (the second path uses locator 3, camera mode 5 and a walk to locator 0, with the same flags as the first).
+- Confidence: High for both paths (the second path uses locator 3, camera track 5 and a walk to locator 0, with the same flags as the first).
 
 ### 1170: Interior, return trigger, teleport and blackboard-driven arrival
 
@@ -211,7 +228,7 @@ Each module section lists: family; init steps in order; each registered callback
   - StartLeaveInterior(eWorlds 107, -1, -1, no color).
 - T0 (teleport 0): prints one debug line, then AddBlackboardMessage(type 2, value 10, world 106), then StartLeaveInterior(eWorlds 107, -1, -1, no color).
 - A0 (activate world, when the world becomes active):
-  1. v = GetBlackboardMessageValue(type 2, value id 123, eWorlds).
+  1. v = GetBlackboardMessageValue(type 2, eWorlds 123). The second argument is an area slot, the row that is read; 123 is this room's own slot (pack 1170). The value is -1 when no entry matches (SPEC-0030 row 150).
   2. Prints one debug line with v.
   3. If v is 20: MoveHero(locator 1, flag 1, control 1, extra 1).
   4. Otherwise (v is 10 or any other value): MoveHero(locator 0, flag 1, control 1, extra 1).
@@ -220,9 +237,9 @@ Each module section lists: family; init steps in order; each registered callback
 - Test vectors: blackboard value 20 -> MoveHero locator 1. Value 10 -> locator 0. Value 7 -> locator 0.
 - Confidence: High.
 
-### 699: Exterior, world masks and two triggers
+### 699: Transition, world masks and two triggers
 
-- Family: Exterior.
+- Family: Transition (the module exports the Transition entries).
 - Init:
   1. Stores the world handle.
   2. If flag 265 is set: SetWorldDisplayMask(world, 2), SetGameState(flag 266, 1), base mask = 2.
@@ -244,7 +261,7 @@ Each module section lists: family; init steps in order; each registered callback
 - W1 (world swap, first word is the event code): always prints a diagnostic line (text not given).
   - If the event code is 753:
     1. Debug line.
-    2. PlayCamera(mode 4, wait 0, camera wait 0, 1.0 s).
+    2. PlayCamera(track 4, wait 0, camera wait 0, 1.0 s).
     3. MoveHero(locator 1, flag 1, control 1, extra 1).
     4. Debug line.
     5. ActivateObj(object 0, flag 0).
@@ -255,7 +272,7 @@ Each module section lists: family; init steps in order; each registered callback
     10. ReturnToNormalCamera(-1, flag 1).
   - Otherwise:
     1. Debug line.
-    2. PlayCamera(mode 5, wait 0, camera wait 0, 1.0 s).
+    2. PlayCamera(track 5, wait 0, camera wait 0, 1.0 s).
     3. MoveHero(locator 0, flag 1, control 1, extra 1).
     4. Debug line.
     5. ActivateObj(object 0, flag 0).
@@ -273,15 +290,15 @@ Each module section lists: family; init steps in order; each registered callback
 - Init: ControlThreadsAllocate(world, 1); ControlThreadStart(world, thread F, arg world); RegisterScriptTrigger(world, S0, index 0).
 - Thread F (runs once):
   1. StartHeroLongFall().
-  2. PlayCamera(mode 4, wait 1, camera wait 1, 0.5 s).
+  2. PlayCamera(track 4, wait 1, camera wait 1, 0.5 s).
   3. Wait(0.5 s).
-  4. SetToNormalCamera(10, flag 0).
+  4. SetToNormalCamera(preset 10, release 0). This is the two-argument form, which behaves as ReturnToNormalCamera (SPEC-0030 rows 33 and 35): the 10 is a locator preset, not a distance. Pack 950 has only 2 locators, so no preset applies; the play stops, the camera returns to the normal follow and this call does not release the hero.
   5. ReturnHeroAnimToIdle().
 - S0 (scripted trigger 0): if the object is non-null and state is 1:
   1. FadeScreenOut(color black (0,0,0), 0.5 s, wait 1).
   2. AddBlackboardMessage(type 2, value 30, world 68).
   3. StartLeaveInterior(eWorlds 5, -1, -1, no color).
-- Update and exit: nothing (Interior exit not exported).
+- Update and exit: nothing (the Interior exit is exported and returns at once).
 - Confidence: High.
 
 ### 1074: Exterior, world init with slots and an item check
@@ -371,9 +388,9 @@ Each module section lists: family; init steps in order; each registered callback
 5. Resolved: the trigger state values are 0 idle, 1 first fire, 2 repeated fire and 3 decaying toward 0 (SPEC-0030 Layout 3). The pilot uses only "1" (first tick of contact) and "non-zero", which is true for the ticks of contact and the short decay after the last fire (High).
 6. Resolved: the three codes are compared inside world-swap scene callbacks (registered by the transition packs 797, 908, 1055 and 1254), and those callbacks run only when a script starts a transition scene. No live script call does that, so the callbacks never run and the codes 1253, 753 and 1098 are never delivered in play (High; SPEC-0030 rows 268, 273 and 283). The numbers look like world-pack numbers (1098 is an exterior pack, 1253 sits next to the transition pack 1254), and the 1253 branch of pack 1254 reads as a sinkhole fall (hero to locator 0, camera 6, hero animation 136), but this is moot while the callbacks are unreachable (Medium).
 7. Module 851: Resolved (proactive (open close-out); Medium-High): no host path starts its chooser. The host runs only the load hook (whose start list is empty), the family Init, Update and Exit, and the callbacks and threads those register (SPEC-0030, Which level routines run in play); none of them reaches the routine that holds the three loads, so it is dead code and the no-op verdict stands. The intended slot id is not encoded anywhere (unknowable; the word is never stored).
-8. Resolved for quest flags: a flag that is a quest row's start or done flag takes that row's title (SPEC-0049 "Titles and flag glosses"). 259 = start Repair Brightvale Bridge; 265 = done Repair Brightvale Bridge; 273 = done Get Illusen's Charm; 481 = start A Magic Skull; 482 = done/start A Magic Skull; 516 = start Mayor's Broken Watch; 517 = done/start Mayor's Broken Watch (High). The other flags used here (e.g. 39, 53, 57, 58, 220, 258, 266, 274, 659) are not quest start or done flags and have no name source on disc.
+8. Resolved for quest flags: a flag that is a quest row's start or done flag takes that row's title (SPEC-0049 "Titles and flag glosses"). 252 = done Audience with the King, start Need Research; 259 = start Repair Brightvale Bridge; 265 = done Repair Brightvale Bridge; 273 = done Get Illusen's Charm; 481 = start A Magic Skull; 482 = done/start A Magic Skull; 516 = start Mayor's Broken Watch; 517 = done/start Mayor's Broken Watch (High). The other flags used here (e.g. 39, 53, 57, 58, 220, 258, 266, 274, 659) are not quest start or done flags and have no name source on disc.
 9. Resolved: module 1080 passes 2 to ReturnToNormalCamera on all three paths (object null, state not 1, entered); the value is set on every path, so no stale argument is involved (High).
 10. Resolved: transition map ids are map-area ids, the name the map page shows, not world ids (SPEC-0051 "Map area names"). 43 = Ruined Caves; 54 = Oubliette; 5 = Werelupe Burrows Upper; 7 = Werelupe Burrows Lower (High).
 11. SlotCreate's return value is the slot number of the buffer it reserves, in creation order, or -1 when no buffer is left (Slot rules). The call path does not remap -1 (High). A load through a slot word (file value -1) does nothing only where no reachable part of the module writes a slot-create result into that word (module 851, dormant). This also answers SPEC-0037 open question 1.
 12. The fifth argument of SlotLoad (activate) is 1 in every pilot load.
-13. A slot below the created count that has no SlotCreate buffer: the region read and its result are not covered here (Open).
+13. Every slot below the created count has a buffer, because the count rises only when SlotCreate reserves one. A slot number from the created count up to n - 1 (n as given to SlotAllocate) has no buffer, so a load into it has no read target; its result is not covered here (Open; SPEC-0030 row 205 and its Open question 28).

@@ -1985,6 +1985,10 @@ pub struct Play {
     /// the coin denominations, ids and motion words, enemy payouts due this tick, and the last
     /// pickup.
     pub pools: HashMap<u32, neopets_sim::items::ItemPool>,
+    /// The Plague Serpent's two beam effect objects (definition 413) and whether they run
+    /// (SPEC-0016 8B; `mesmerize_beams_step`).
+    serpent_beams: [Option<usize>; 2],
+    serpent_beams_on: bool,
     /// Each world item's effect object (SPEC-0034 3.15): (pack, slot) to (token, item id,
     /// handle).
     item_fx: HashMap<(u32, usize), (u32, u16, usize)>,
@@ -2957,6 +2961,8 @@ impl Play {
             last_hurt: String::new(),
             shots: Default::default(),
             pools: HashMap::new(),
+            serpent_beams: [None; 2],
+            serpent_beams_on: false,
             item_fx: HashMap::new(),
             item_lift: HashMap::new(),
             once: Default::default(),
@@ -3725,6 +3731,14 @@ impl Play {
 
     /// SPEC-0006 Make current: the new world's script runs its activate-world routine.
     fn activated(&mut self) {
+        // Step 11 (R-0287, answered 2026-11-28): every make-current call clears the door-confirm
+        // flag of every hero (every player's in co-op), so a hero placed inside an exit door's
+        // touch volume (pack 752's entry record 0, report 163) is asked again for a press.
+        self.confirm = false;
+        self.player.door_confirm = false;
+        for o in &mut self.others {
+            o.door_confirm = false;
+        }
         // The scripts now read and write this world's own level flags (SPEC-0030 row 152).
         self.state.switch_levels(self.world.pack);
         // An Update's per-tick undamageable set belongs to the world that was current.
@@ -8685,6 +8699,9 @@ impl Play {
     /// each bone capsule of every hittable character within 65.0 (static overlap, then the swept
     /// test), skipping the hit list; a hit deals the melee damage of SPEC-0036 (no Mote, no
     /// petpet or status factors). Uses this tick's poses (the original reads the previous pass).
+    /// Each character the swing registers (its id put in the hero's ten-entry hit list) also
+    /// raises its target-list counter (SPEC-0053 Layout +0xA70 +0x04; R-0285, answered
+    /// 2026-11-28), which waives the scan's cone test within 6.0: before this nothing raised it.
     fn hero_swing(&mut self) {
         // The air slash and the plunge run the same scan with their sub-states (SPEC-0033 Air attacks).
         let air = self.player.loco.air_sub;
@@ -8775,6 +8792,7 @@ impl Play {
             // nothing when hit).
             if c.class20.is_some() {
                 self.player.hit_list.push(c.id);
+                self.player.targets.hit(c.id);
                 self.class20_hits.push(c.id);
                 continue;
             }
@@ -8806,6 +8824,7 @@ impl Play {
                 if k.guarding() && !power_hit {
                     if c.facing[0] * hf[0] + c.facing[1] * hf[1] + c.facing[2] * hf[2] < 0.0 {
                         self.player.hit_list.push(c.id);
+                        self.player.targets.hit(c.id);
                         landed += 1;
                         knight_block = true;
                         k.blocked = true;
@@ -8820,6 +8839,7 @@ impl Play {
             if c.slot == CLOUD_SLOT {
                 if !power_hit && c.facing[0] * hf[0] + c.facing[1] * hf[1] + c.facing[2] * hf[2] < 0.0 {
                     self.player.hit_list.push(c.id);
+                    self.player.targets.hit(c.id);
                     landed += 1;
                     knight_block = true;
                 }
@@ -8833,6 +8853,7 @@ impl Play {
             if let Some(guarding) = guards {
                 if guarding && !power_hit {
                     self.player.hit_list.push(c.id);
+                    self.player.targets.hit(c.id);
                     landed += 1;
                     knight_block = true;
                 }
@@ -8843,6 +8864,7 @@ impl Play {
             if let Some(e) = c.enemy.as_mut().filter(|e| e.blocking && !power_hit) {
                 if c.facing[0] * hf[0] + c.facing[1] * hf[1] + c.facing[2] * hf[2] < e.p.defence.angle {
                     self.player.hit_list.push(c.id);
+                    self.player.targets.hit(c.id);
                     e.block_hit = true;
                     landed += 1;
                     // A blocked swing on any guarding target plays the impact cue and asks Tor's
@@ -8852,6 +8874,7 @@ impl Play {
                 continue;
             }
             self.player.hit_list.push(c.id);
+            self.player.targets.hit(c.id);
             // SPEC-0036 Damage: x = P A B C D E (P, B, C, E are 1 without a Mote or petpet), y = x
             // − defence, truncated; D by sub-state.
             let d_factor = match sub {
@@ -11292,12 +11315,8 @@ impl Play {
                 let (l, g) = self.world.entries.first().copied().unwrap_or(([0.0; 3], [1.0, 0.0, 0.0]));
                 let l = self.world.snap(l, 6.0);
                 self.arrive((l, g));
-                // This build's choice (report 163; request R-0287): the script door that started
-                // the job left the door-confirm flag set (SPEC-0006 Edge cases, stale confirm),
-                // and pack 752's entry record 0 lies 0.9 inside its exit door's touch zone, so the
-                // exit door consumed the flag on the first tick and sent the hero straight back
-                // out, every time. The flag is cleared on arrival, so an exit door asks first.
-                self.confirm = false;
+                // The door-confirm flag is cleared by the make-current step below (`activated`,
+                // R-0287; report 163).
                 self.last_door = format!("entered interior {} at entry record 0", self.world.pack);
                 self.activated();
             }
@@ -13155,6 +13174,7 @@ impl Play {
         self.with_boss_target(Self::faerie_step);
         self.with_boss_target(Self::fyora_step);
         self.with_boss_target(Self::serpent_step);
+        self.mesmerize_beams_step();
         self.mice_step();
         self.with_boss_target(Self::cloud_beast_step);
         self.enemies_step();
@@ -14639,6 +14659,8 @@ impl Play {
             // (user's report 51).
             let speed = wk.last_step;
             let mut v = enemy_view(p, wk, hero, hero_facing, bands, attackable, sight, (route, on_mesh), contact, speed, clip, &has);
+            // Outer 9's goal on the enemy's navmesh (R-0292).
+            v.goal_on_mesh = mesh.is_none_or(|m| m.locate_full(e.search_goal(p, hero)).is_some());
             // NEOPETS_TRACE_CHOICE=n: what each enemy's attack choice reads, every n ticks (diagnostic).
             if let Some(n) = std::env::var("NEOPETS_TRACE_CHOICE").ok().and_then(|s| s.parse::<u64>().ok()) {
                 let tick = TRACE_CHOICE_TICK.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -20162,11 +20184,10 @@ impl Play {
                 .filter(|(q, ..)| (q[0] - hero_at[0]).powi(2) + (q[1] - hero_at[1]).powi(2) + (q[2] - hero_at[2]).powi(2) < 400.0)
                 .collect()
         };
-        // The class 20 creatures in their shell, with the top of their hurt shapes in this pose:
-        // the body does not push then (SPEC-0047 Class 20 Body), and the hero can stand on the
-        // shell (this build's choice, report 164 and the user's memory of the original; R-0288
-        // asks what the two contact shapes the shell queues for the hero do).
-        let shells: Vec<(u64, Option<f32>)> = self.characters.iter().filter(|c| c.class20.as_ref().is_some_and(|k| k.in_shell())).map(|c| (c.id, c.hurt_top())).collect();
+        // The class 20 creatures in their shell (state 1 sub-steps 1 and 2), with their facing:
+        // the body does not push then (SPEC-0047 Class 20 Body); the shell queues its two shapes
+        // for the hero instead (Shell shapes, R-0288).
+        let shells: Vec<(u64, [f32; 3])> = self.characters.iter().filter(|c| c.class20.as_ref().is_some_and(|k| k.in_shell())).map(|c| (c.id, c.facing)).collect();
         // SPEC-0018 Breakable cylinders against characters (the list B walk; a cell's list only
         // narrows the same set): each state 1 or 3 breakable with an upright cylinder volume.
         let breakable_cylinders = if noclip { Vec::new() } else { self.world.breakable_cylinders(hero_at, 40.0) };
@@ -20344,17 +20365,41 @@ impl Play {
                     }
                     let (dx, dz) = (p[0] - q[0], p[2] - q[2]);
                     let d = dx.hypot(dz);
-                    // A class 20 creature in its shell: no push; a hero over it with his feet
-                    // within 1.0 under the shell top, or on it, stands on the top while not
-                    // rising (this build's choice, report 164), so its pop-up launches him.
-                    if let Some(&(_, shell)) = shells.iter().find(|s| s.0 == id) {
-                        let top = shell.unwrap_or(q[1] + 1.5);
-                        let up = top - p[1];
-                        if d < contact::HERO_RADIUS + r && up < 1.0 && up > -0.05 && vel[1] <= 0.0 {
-                            p[1] = p[1].max(top);
+                    // SPEC-0047 Class 20 Shell shapes (R-0288, answered 2026-11-28): a creature in
+                    // its shell does not push; it gives the hero (1) a floor face 1.5 above its
+                    // origin over the square s -1.675 to 1.175, z -0.675 to 2.175 in its side and
+                    // forward axes (each met by the feet or the feet minus velocity / 30), caught
+                    // when the feet are 1.2 to 1.65 up now or one step ahead: the downward motion
+                    // stops where he is (never moved onto it) and he stands; (2) a 0.5 sphere at
+                    // its origin that only pushes him out sideways. Before this, the build stood
+                    // him on the top of its hurt shapes (report 164).
+                    if let Some(&(_, f)) = shells.iter().find(|s| s.0 == id) {
+                        let fl = f[0].hypot(f[2]).max(1e-6);
+                        let fwd = [f[0] / fl, 0.0, f[2] / fl];
+                        let side = [fwd[2], 0.0, -fwd[0]];
+                        let axes = |pt: [f32; 3]| {
+                            let r = [pt[0] - q[0], pt[2] - q[2]];
+                            (r[0] * side[0] + r[1] * side[2], r[0] * fwd[0] + r[1] * fwd[2], pt[1] - q[1])
+                        };
+                        let back = |pt: [f32; 3]| [pt[0] - vel[0] / 30.0, pt[1] - vel[1] / 30.0, pt[2] - vel[2] / 30.0];
+                        let caught = |pt: [f32; 3]| {
+                            let ((s, z, h), (sb, zb, _)) = (axes(pt), axes(back(pt)));
+                            let s_in = |s: f32| (-1.675..=1.175).contains(&s);
+                            let z_in = |z: f32| (-0.675..=2.175).contains(&z);
+                            (s_in(s) || s_in(sb)) && (z_in(z) || z_in(zb)) && h > 1.2 && h < 1.65
+                        };
+                        // The point one step ahead, with this tick's gravity (SPEC-0047 test vector 72).
+                        let ahead = [p[0] + vel[0] / 30.0, p[1] + (vel[1] - 0.3733) / 30.0, p[2] + vel[2] / 30.0];
+                        if vel[1] < 0.1 && (caught(*p) || caught(ahead)) {
                             vel[1] = 0.0;
                             on_top = true;
                             touch_ids.borrow_mut().push(id);
+                        }
+                        let h = p[1] - q[1];
+                        let out = if (-3.5..=0.0).contains(&h) { Some(contact::HERO_RADIUS + 0.5) } else if h > 0.0 && h <= 0.5 { Some(contact::HERO_RADIUS + (0.25 - h * h).sqrt()) } else { None };
+                        if let Some(o) = out.filter(|&o| d < o && d > 1e-6) {
+                            p[0] = q[0] + dx / d * o;
+                            p[2] = q[2] + dz / d * o;
                         }
                         continue;
                     }
@@ -22076,11 +22121,9 @@ impl Play {
         }
     }
 
-    /// A stand-in of this build (user report 162, the user's choice; request R-0286 asks for the
-    /// real effects): while the Plague Serpent's mesmerize (bite sub 1) is past its 10-tick delay
-    /// (SPEC-0016 Sub 1: "two beam effects ... from the serpent's two hand joints (0x13 and 0x17)
-    /// to the hero's chest (hero position plus 1.5 up)"), the two hands, the chest and the ticks
-    /// since the beams began, for mesmerize_view.rs to draw.
+    /// While the Plague Serpent's mesmerize (bite sub 1) is past its 10-tick hold (SPEC-0016 8B:
+    /// from hold count 11): the two beam starts (its eye joints 19 and 23, 0x13 and 0x17), the
+    /// aim point (the hero's feet plus 1.5 up) and the ticks since the beams began.
     pub fn mesmerize_beams(&self) -> Option<([f32; 3], [f32; 3], [f32; 3], i32)> {
         use neopets_sim::serpent::{Bite, State};
         let c = self.characters.iter().find(|c| c.pack == self.world.pack && c.dying.is_none() && c.serpent.is_some())?;
@@ -22094,6 +22137,57 @@ impl Play {
         let b = place.mul(frames.get(0x17)?).t;
         let h = self.player.loco.position();
         Some((a, b, [h[0], h[1] + 1.5, h[2]], ticks - 10))
+    }
+
+    /// SPEC-0016 8B (R-0286, answered 2026-11-28): the serpent's two beams are two objects of
+    /// effect definition 413 (group 3), made once and kept. On each beam tick each is updated
+    /// with no listener (its emitter starts when it has none live), then given one combined
+    /// frame-and-position write: the frame's rows X = unit(d x up), Y = d, Z = -unit(X x d), with
+    /// d the unit direction from the eye to the hero's chest, at the eye. Both are stopped on the
+    /// tick the mesmerize ends (their rings in flight live out their 0.7 s). Before this the
+    /// build drew a stand-in of blue rings from the hands (report 162).
+    fn mesmerize_beams_step(&mut self) {
+        let table = self.effect_table.clone();
+        let serpent_here = self.characters.iter().any(|c| c.pack == self.world.pack && c.serpent.is_some());
+        let cross = |a: [f32; 3], b: [f32; 3]| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+        match self.mesmerize_beams() {
+            Some((a, b, chest, _)) => {
+                for (k, eye) in [a, b].into_iter().enumerate() {
+                    let live = self.serpent_beams[k].is_some_and(|h| self.effects.objects.get(h).is_some_and(|o| o.is_some()));
+                    let h = if live {
+                        self.serpent_beams[k].unwrap_or_default()
+                    } else {
+                        let h = self.effects.add_object(neopets_sim::effect::EffectObject::new(&table, 413, eye, neopets_sim::effect::IDENTITY));
+                        self.serpent_beams[k] = Some(h);
+                        h
+                    };
+                    self.effects.update(&table, h, None, &mut self.rng);
+                    let d = unit(sub_v(chest, eye));
+                    let x = unit(cross(d, [0.0, 1.0, 0.0]));
+                    let z = unit(cross(x, d)).map(|v| -v);
+                    self.effects.set_placement(h, [x, d, z], eye);
+                    // NEOPETS_TRACE_BEAMS: each beam's eye, aim point and the live particles, every 20 ticks (diagnostic).
+                    if std::env::var_os("NEOPETS_TRACE_BEAMS").is_some() && self.ticks % 20 == 0 {
+                        println!("BEAM tick {} beam {k} eye ({:.1}, {:.1}, {:.1}) chest ({:.1}, {:.1}, {:.1}) live particles {}", self.ticks, eye[0], eye[1], eye[2], chest[0], chest[1], chest[2], self.effects.live_particles());
+                    }
+                }
+                self.serpent_beams_on = true;
+            }
+            None if self.serpent_beams_on || !serpent_here => {
+                for k in 0..2 {
+                    if let Some(h) = self.serpent_beams[k] {
+                        self.effects.stop(&table, h);
+                        // The serpent gone (its world left): the objects go too.
+                        if !serpent_here {
+                            self.effects.release(h);
+                            self.serpent_beams[k] = None;
+                        }
+                    }
+                }
+                self.serpent_beams_on = false;
+            }
+            None => {}
+        }
     }
 
     /// The talk partner's main id and face override, for the trace.
@@ -23540,6 +23634,7 @@ fn enemy_view<'a>(
         sight,
         route,
         hero_on_mesh,
+        goal_on_mesh: true,
         waypoint: wk.waypoint(),
         blocked: wk.blocked,
         speed,
