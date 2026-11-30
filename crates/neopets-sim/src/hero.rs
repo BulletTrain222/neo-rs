@@ -1026,10 +1026,14 @@ impl Locomotion {
                     (self.air_armed, self.air_hold) = (true, 0);
                 }
             } else if self.air_armed {
+                // G-111 (answered 2026-11-28): the slash asks for a second main id, 25, beside
+                // the jump's; Tor has no clip for it, so the second layer plays clip 0, the two
+                // restart each other, the pose drifts toward clip 0 and no damage window ever
+                // opens; it ends at landing. Here: clip 0 for the rest of the jump.
                 self.air_armed = false;
                 self.air_used = true;
                 self.air_sub = 11;
-                self.request = 25;
+                self.request = 0;
             }
         } else if pressed && !matches!(self.phase, 7..=9) && (self.body.velocity[1] > 0.0 || self.body.gap >= 1.5) {
             self.plunge_start();
@@ -1093,10 +1097,9 @@ impl Locomotion {
         if matches!(self.phase, 8 | 9) {
             return self.plunge(clip);
         }
-        // The slash ends at progress 0.99 of its clip; the hero goes on falling.
-        if self.air_sub == 11 && playing(25) && clip.progress >= 0.99 {
-            self.air_sub = 0;
-            self.request = ANIM_FALL_MOVE;
+        // The slash holds clip 0 until the landing (G-111).
+        if self.air_sub == 11 && matches!(self.phase, 2..=5) {
+            self.request = 0;
         }
         if self.phase == -1 {
             // Launch: gain 1.0, velocity cleared, vertical 8.75, horizontal facing times S.
@@ -1160,6 +1163,9 @@ impl Locomotion {
             }
             5 => {
                 if gap <= LAND_GAP || self.body.floor {
+                    if self.air_sub == 11 {
+                        self.air_sub = 0;
+                    }
                     let fall = self.start_height - self.body.position[1];
                     self.phase = if fall > HARD_FALL {
                         10
@@ -1529,7 +1535,7 @@ mod tests {
         h.update(&press, c, left, ClipState::default());
         assert_eq!(h.air_sub, 0);
         h.update(&HeroInput::default(), c, left, ClipState::default());
-        assert_eq!((h.air_sub, h.request), (11, 25));
+        assert_eq!((h.air_sub, h.request), (11, 0), "G-111: clip 0, no damage window");
         // Held: the 12th tick gives the plunge.
         let mut h = Locomotion::spawn([0.0, 10.0, 0.0], FWD);
         h.air_ok = true;

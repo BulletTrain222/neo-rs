@@ -10,7 +10,7 @@
 //! 16 ticks apart). Not covered: Shadow 169 and Sun 171 (their radius is a live effect field),
 //! the effect objects, the status requests other than Lava's fire, and the breakable walks.
 //! Also Tor's Shadow 169 and Sun 171, and Roberta's objects (`spawn_roberta`).
-//! The family A centres are the spawn point (Water and Nova's attach points are taken there).
+//! The family A centres: Water at the hero raised 1.5, Nova and the Rock at the hero (G-219).
 
 use ps2_float::fpu::{add, mul, sub};
 
@@ -234,12 +234,14 @@ pub fn spawn_tor(id: u16, w: &Words, at: Vec3, hero: Vec3, angle: f32, scale: f3
         173 => vec![one(Shape::Cylinder { radius: w.nova_radius, height: NOVA_HEIGHT, follow: 1 }, at, ticks(CYLINDER_SECONDS), 0)],
         // The particle's life ends the object: age + 1/60 reaching the life, so 42 and 72 ticks
         // (rounded: 0.7 x 60 is just under 42 in single precision).
-        163 => vec![one(grow(WATER), at, particle(WATER.2), 0)],
-        172 => vec![one(grow(NOVA), at, particle(NOVA.2), 0)],
+        // G-219 (answered 2026-11-28): Water is centred on the hero raised 1.5, Nova on the
+        // hero, both fixed there; the Rock release point and the Shadow spawn are the hero too.
+        163 => vec![one(grow(WATER), [hero[0], add(hero[1], 1.5), hero[2]], particle(WATER.2), 0)],
+        172 => vec![one(grow(NOVA), hero, particle(NOVA.2), 0)],
         // Three stationary sub-shots at the release point, started on the Rock object's ticks
         // 1, 17 and 33, each living 36 ticks with its own hit list.
-        165 => (0..3).map(|k| one(grow(ROCK), at, particle(ROCK.2), k * ROCK_GAP)).collect(),
-        169 => vec![one(Shape::Sphere { radius: SPHERE_RADIUS }, at, SHADOW_TICKS, 0)],
+        165 => (0..3).map(|k| one(grow(ROCK), hero, particle(ROCK.2), k * ROCK_GAP)).collect(),
+        169 => vec![one(Shape::Sphere { radius: SPHERE_RADIUS }, hero, SHADOW_TICKS, 0)],
         171 => vec![one(Shape::Burst { radius: SPHERE_RADIUS }, [hero[0], add(hero[1], NOVA_LIFT), hero[2]], SUN_TICKS, 0)],
         _ => Vec::new(),
     };
@@ -255,7 +257,8 @@ pub fn spawn_tor(id: u16, w: &Words, at: Vec3, hero: Vec3, angle: f32, scale: f3
 pub fn spawn_roberta(id: u16, w: &Words, at: Vec3, hero: Vec3, angle: f32, scale: f32) -> Vec<Object> {
     let ticks = |s: f32| (mul(s, 60.0) as i64).max(0) as u32;
     let (shape, centre, life) = match id {
-        161 => (Shape::Grow { start: R_LAVA.0, rate: R_LAVA.1, life: R_LAVA.2 }, at, (R_LAVA.2 * 60.0).round() as u32),
+        // G-219: Roberta's Lava starts at the hero.
+        161 => (Shape::Grow { start: R_LAVA.0, rate: R_LAVA.1, life: R_LAVA.2 }, hero, (R_LAVA.2 * 60.0).round() as u32),
         164 => {
             let [start, top, rate, life, height] = w.leaf;
             (Shape::Ring { start, top, rate, height }, at, ticks(life))
@@ -549,7 +552,8 @@ mod tests {
     /// B at 12.0 untouched).
     #[test]
     fn tor_shadow_and_sun() {
-        let mut o = spawn_tor(169, &W, [1.0, 0.0, 0.0], [0.0; 3], 0.0, 1.0).remove(0);
+        // Cast at the hero (G-219).
+        let mut o = spawn_tor(169, &W, [5.0, 0.0, 0.0], [1.0, 0.0, 0.0], 0.0, 1.0).remove(0);
         for _ in 0..29 {
             assert!(o.tick([50.0, 0.0, 0.0], None));
         }
@@ -704,7 +708,8 @@ mod tests {
         for _ in 0..21 {
             o.tick([9.0; 3], None);
         }
-        assert!((o.radius() - 7.75).abs() < 1e-4 && o.centre == [0.0; 3], "{}", o.radius());
+        // Centred on the hero raised 1.5 (G-219).
+        assert!((o.radius() - 7.75).abs() < 1e-4 && o.centre == [0.0, 1.5, 0.0], "{}", o.radius());
         let mut ticks = 21;
         while o.tick([9.0; 3], None) {
             ticks += 1;

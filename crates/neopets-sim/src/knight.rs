@@ -206,13 +206,20 @@ pub struct Sword {
     pub count: i32,
     pub height: f32,
     lift: f32,
+    /// The homing flight's direction, taken on its first tick, and the distance flown.
+    aim: Vec3,
+    flown: f32,
 }
 
 impl Default for Sword {
     fn default() -> Self {
-        Self { sub: 5, position: [0.0; 3], angle: 0.0, bounce: 0.0, bounce_up: true, latch: false, returned: false, step: 0.0, rate: 0.0, path: 0.0, count: 0, height: 0.0, lift: 0.0 }
+        Self { sub: 5, position: [0.0; 3], angle: 0.0, bounce: 0.0, bounce_up: true, latch: false, returned: false, step: 0.0, rate: 0.0, path: 0.0, count: 0, height: 0.0, lift: 0.0, aim: [0.0; 3], flown: 0.0 }
     }
 }
+
+/// A homing sword that has flown this far without touching the hero turns back (this build's
+/// guard: the original's scene wall boxes stop it, and that test is not built for the sword).
+const HOMING_REACH: f32 = 100.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum State {
@@ -1117,6 +1124,12 @@ impl Knight {
                         return Some(s.position);
                     }
                     if s.count >= w.revolutions {
+                        // G-197 (answered 2026-11-28): the homing flight is a straight line toward
+                        // where the hero is on this tick, with no later steering.
+                        let to = [v.hero[0] - s.position[0], v.hero[1] + 1.5 - s.position[1], v.hero[2] - s.position[2]];
+                        let l = (to[0] * to[0] + to[1] * to[1] + to[2] * to[2]).sqrt().max(1e-6);
+                        s.aim = [to[0] / l, to[1] / l, to[2] / l];
+                        s.flown = 0.0;
                         s.sub = 3;
                     }
                 }
@@ -1129,12 +1142,15 @@ impl Knight {
                 Some(s.position)
             }
             3 => {
-                s.position = toward(s.position, [v.hero[0], v.hero[1] + 1.5, v.hero[2]], step).0;
+                s.position = [s.position[0] + s.aim[0] * step, s.position[1] + s.aim[1] * step, s.position[2] + s.aim[2] * step];
+                s.flown += step;
                 if (v.sword_hit)(s.position) {
                     if !s.latch {
                         a.hero_damage = Some((w.sword_damage, None));
                     }
                     s.latch = true;
+                    s.sub = 4;
+                } else if s.flown > HOMING_REACH {
                     s.sub = 4;
                 }
                 Some(s.position)
@@ -1439,14 +1455,15 @@ mod tests {
             if k.sword.sub == 3 && homing.is_none() {
                 homing = Some((t, k.sword.count));
             }
-            if k.sword.returned {
+            if k.sword.returned || homing.is_some_and(|(t0, _)| t > t0 + 40) {
                 break;
             }
         }
         let (_, count) = homing.expect("the sword homes");
         assert!((9..=14).contains(&count));
-        // The homing sword never touches the hero here, so it keeps homing (no return).
-        assert!(!k.sword.returned);
+        // The homing sword never touches the hero here, so it keeps flying straight (no return
+        // within 40 ticks, 50 units; G-197).
+        assert!(!k.sword.returned && k.sword.sub == 3);
         // A homing sword that touches the hero hits for 15 and returns; within 1.25 of the
         // return point it sets the flag.
         let touch = |_: Vec3| true;

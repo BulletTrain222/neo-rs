@@ -980,12 +980,15 @@ impl Enemy {
     }
 
     /// Behavior 38, state 14 (retreat home and hide), by its phase word: 0 plays 81 through; 1
-    /// walks home with 125, hides (state 8, snapped home) with no route to the hero within 3.0
-    /// of home, and plays 82 (phase 2) with the hero within 5.0 and a route, or animation 0
-    /// current; 2 waits for 82 and then goes to agro with the hero within 20.0, else the default.
+    /// walks hidden with 125, toward the hero while he is on its navmesh (so it surfaces near
+    /// him) and home otherwise, hides (state 8, snapped home) with no route to the hero within
+    /// 3.0 of home, and plays 82 (phase 2) when the hero is closer than 5.0 (its own position on
+    /// its mesh, taken as always true here) or else when animation 0 is current; 2 waits for 82
+    /// and then goes to agro with the hero within 20.0, else the default. Distances drop the
+    /// height difference (G-024, answered 2026-11-28; it was 3D and always walked home).
     fn retreat_step(&mut self, v: &View, rng: &mut Rng, a: &mut Act) {
         let home = self.spawn.home;
-        let d = len(sub(v.hero, v.position));
+        let d = hdist(v.hero, v.position);
         match self.hide_phase {
             0 => {
                 if self.through(81, v, a) {
@@ -996,13 +999,13 @@ impl Enemy {
                 if !v.route && hdist(v.position, home) <= 3.0 {
                     a.snap = Some(home);
                     self.set(8, v, rng, a);
-                } else if (d <= 5.0 && v.route) || v.clip.action == 0 {
+                } else if d < 5.0 || v.clip.action == 0 {
                     self.hide_phase = 2;
                     self.through = None;
                     self.through(82, v, a);
                 } else {
                     a.anim = Some(125);
-                    a.go = Some(Go::Toward(home));
+                    a.go = Some(Go::Toward(if v.hero_on_mesh { v.hero } else { home }));
                 }
             }
             _ => {
@@ -3621,10 +3624,15 @@ mod tests {
             e.state != 14
         }).count();
         assert!(n < 200 && e.state == 14 && e.hide_phase == 0);
-        // Phase 1 walks home with 125; within 3.0 of home with no route it hides there.
+        // Phase 1 walks hidden with 125: toward the hero while he is on its navmesh, home
+        // otherwise (G-024); within 3.0 of home with no route it hides there.
         e.hide_phase = 1;
         let mut v = view([8.0, 0.0, 0.0], &has);
         v.clip.action = 125;
+        let mut a = Act::default();
+        e.retreat_step(&v, &mut rng, &mut a);
+        assert_eq!((a.anim, a.go), (Some(125), Some(Go::Toward([8.0, 0.0, 0.0]))));
+        v.hero_on_mesh = false;
         let mut a = Act::default();
         e.retreat_step(&v, &mut rng, &mut a);
         assert_eq!((a.anim, a.go), (Some(125), Some(Go::Toward([-10.0, 0.0, 0.0]))));

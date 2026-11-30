@@ -1122,20 +1122,13 @@ impl Flow {
             // the world teardown, record 0) or Triangle (Resume: cue 0x99, the box closes and
             // the page stays), Square pages it, and the input block holds everything else.
             7 if self.quit_box => {
-                let mut answer = None;
-                if let Some(c) = self.card.as_mut() {
-                    c.text.update(false, edge & SQUARE != 0);
-                    answer = c.text.choose(edge & CIRCLE != 0, edge & TRIANGLE != 0);
-                }
-                if let Some(a) = answer {
-                    self.card = None;
+                // The answer's cue plays on the press; the box acts two passes later, as a
+                // card's answer does (G-204, answered 2026-11-28).
+                if let Some(a) = self.card_pass(edge) {
                     self.quit_box = false;
                     if a == 1 {
-                        self.sounds.push(0x98);
                         command = Some(Command::Quit);
                         result = Some(CARD);
-                    } else {
-                        self.sounds.push(0x99);
                     }
                 }
                 // The answer's pass is still blocked.
@@ -1879,8 +1872,9 @@ pub fn display_draws(fe: &Frontend, flow: &Flow) -> Vec<Draw> {
     draw_list(fe, OPTIONS, usize::MAX, pc).into_iter().filter(|d| !matches!(d, Draw::Label { node, .. } if under_item(fe, *node))).collect()
 }
 
-/// The credits rows of this pass: centred at x 256 in font 0 (the spec names no font; R-0023),
-/// in the colour of the row's style and set, with the roll's alpha.
+/// The credits rows of this pass: font 0 with spacing -2, centred at x 256, the row's y the
+/// baseline (G-203, answered 2026-11-28), in the colour of the row's style and set, with the
+/// roll's alpha.
 pub fn credits_draws(fe: &Frontend, flow: &Flow) -> Vec<Draw> {
     if flow.current != CREDITS {
         return Vec::new();
@@ -1892,8 +1886,8 @@ pub fn credits_draws(fe: &Frontend, flow: &Flow) -> Vec<Draw> {
             let (text, style, set) = flow.credit_rows.get(s.row)?;
             let text = text.as_ref()?;
             let c = flow.credit_colours.get(*set as usize * 8 + *style as usize).copied().unwrap_or([128; 4]);
-            let w = fe.fonts.get(font).map_or(0, |f| f.measure(text, 0));
-            Some(Draw::Text { font, text: text.clone(), spacing: 0, x: 256.0 - (w / 2) as f32, y: s.y, colour: [c[0], c[1], c[2], s.alpha as u8] })
+            let w = fe.fonts.get(font).map_or(0, |f| f.measure(text, -2));
+            Some(Draw::Text { font, text: text.clone(), spacing: -2, x: 256.0 - (w / 2) as f32, y: s.y, colour: [c[0], c[1], c[2], s.alpha as u8] })
         })
         .collect()
 }
@@ -2845,15 +2839,21 @@ mod tests {
         // Select is blocked while it is open.
         flow.tick(&f, SELECT, SELECT, &ctx);
         assert_eq!((flow.current, flow.quit_box), (PAUSE, true));
-        // Triangle: cue 0x99, the box closes, the pause page stays.
+        // Triangle: cue 0x99 on the press; two passes later the box closes, the pause page stays.
         flow.sounds.clear();
         assert_eq!(flow.tick(&f, TRIANGLE, TRIANGLE, &ctx), None);
-        assert_eq!((flow.current, flow.quit_box, flow.card.is_none(), flow.sounds.clone()), (PAUSE, false, true, vec![0x99]));
-        // Circle: cue 0x98, the teardown command and record 0.
+        assert_eq!((flow.quit_box, flow.sounds.clone()), (true, vec![0x99]));
+        flow.tick(&f, 0, 0, &ctx);
+        flow.tick(&f, 0, 0, &ctx);
+        assert_eq!((flow.current, flow.quit_box, flow.card.is_none()), (PAUSE, false, true));
+        // Circle: cue 0x98, then the teardown command and record 0 two passes later.
         open(&mut flow);
         flow.sounds.clear();
-        assert_eq!(flow.tick(&f, CIRCLE, CIRCLE, &ctx), Some(Command::Quit));
-        assert_eq!((flow.current, flow.quit_box, flow.sounds.clone()), (CARD, false, vec![0x98]));
+        assert_eq!(flow.tick(&f, CIRCLE, CIRCLE, &ctx), None);
+        assert_eq!(flow.sounds.clone(), vec![0x98]);
+        assert_eq!(flow.tick(&f, 0, 0, &ctx), None);
+        assert_eq!(flow.tick(&f, 0, 0, &ctx), Some(Command::Quit));
+        assert_eq!((flow.current, flow.quit_box), (CARD, false));
     }
 
     #[test]

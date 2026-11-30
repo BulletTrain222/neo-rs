@@ -1719,6 +1719,10 @@ pub struct Play {
     pub cut: Option<neopets_sim::scene::CameraPlay>,
     /// The target of a target play (SPEC-0027 Target plays): the pack and the target.
     cut_target: Option<(u32, neopets_sim::level::CameraTarget)>,
+    /// The hero was already held when the current camera play began, so an end mode 0 does not
+    /// free him (SPEC-0027 Scripted cameras: the play's hold is a scripted state; only the
+    /// camera goes back to the follow view).
+    cut_hold: bool,
     pub fade: neopets_sim::scene::Fade,
     pub bars: neopets_sim::scene::Bars,
     hero_walk: Option<([f32; 3], Option<[f32; 3]>, f32)>,
@@ -1864,6 +1868,9 @@ pub struct Play {
     /// pending save values, the bonus words and the low-time mark.
     pub petpet: Option<neopets_sim::petpet::Live>,
     pub(crate) pet_char: Option<u64>,
+    /// The hero arrived (a door, a landing, a load or a respawn): the petpet takes his world and
+    /// pose on its next tick (SPEC-0047 G5; G-011).
+    pet_rejoin: bool,
     pet_spawn: Option<[f32; 3]>,
     pub pet_pending: neopets_sim::petpet::Pending,
     pet_bonus: neopets_sim::petpet::Bonus,
@@ -2764,6 +2771,7 @@ impl Play {
             threads: Vec::new(),
             cut: None,
             cut_target: None,
+            cut_hold: false,
             fade: Default::default(),
             bars: Default::default(),
             hero_walk: None,
@@ -2922,6 +2930,7 @@ impl Play {
             last_summon: String::new(),
             petpet: None,
             pet_char: None,
+            pet_rejoin: false,
             pet_spawn: None,
             pet_pending: Default::default(),
             pet_bonus,
@@ -3396,6 +3405,7 @@ impl Play {
     /// Move the hero to a landing in the current world and put the camera behind it.
     fn arrive(&mut self, pose: ([f32; 3], [f32; 3])) {
         self.place_hero(pose);
+        self.pet_rejoin = true;
         let f = followed(&self.player.loco, &self.world);
         let trunks = self.near_trunks(self.player.camera.eye);
         let world = &self.world;
@@ -3442,6 +3452,8 @@ impl Play {
             self.player.loco.teleport(at, facing);
             self.player.loco.state = hero_states::STANCE;
             self.player.grab_cooldown = 60;
+            // The live petpet is moved to the hero too (G-102, answered 2026-11-28).
+            self.pet_rejoin = true;
         }
         let f = followed(&self.player.loco, &self.world);
         let trunks = self.near_trunks(self.player.camera.eye);
@@ -4093,6 +4105,7 @@ impl Play {
                     self.hud_reset();
                     self.cut = Some(neopets_sim::scene::CameraPlay::new(track, end, speed));
                     self.cut_target = None;
+                    self.cut_hold = self.held;
                     self.held = true;
                     return (wait && keyed).then_some(Wait::Camera);
                 }
@@ -4101,6 +4114,7 @@ impl Play {
                     self.hud_reset();
                     self.cut = Some(neopets_sim::scene::CameraPlay::new(track, end, speed));
                     self.cut_target = Some((pack, target));
+                    self.cut_hold = self.held;
                     self.held = true;
                     return (wait && keyed).then_some(Wait::Camera);
                 }
@@ -10705,9 +10719,10 @@ impl Play {
     }
 
     /// One petpet tick (SPEC-0047 class 34): the controller, its animation request and walk; T
-    /// counts down only in the in-play state (no dialogue box). The petpet follows the hero
-    /// from world to world: it is moved to the current world and, when it is more than 60 units
-    /// away (a new world), placed 7 units ahead of the hero (unverified; R-0035).
+    /// counts down only in the in-play state (no dialogue box). World switches, doors, loads and
+    /// respawns give the petpet the hero's world and pose (G-011, answered 2026-11-28); there is
+    /// no other catch-up (before, it was put 7 ahead whenever it was more than 60 away), but the
+    /// bumped recovery's (state 3, out of view).
     fn pet_step(&mut self) {
         let Some(id) = self.pet_char else { return };
         let food = self.characters.iter().find(|c| c.id == id).and_then(|c| self.nearest_food(c.position, false));
@@ -10718,11 +10733,10 @@ impl Play {
         let pack = self.world.pack;
         let Some(c) = self.characters.iter_mut().find(|c| c.id == id) else { return };
         let Some(live) = self.petpet.as_mut() else { return };
-        if c.pack != pack || neopets_sim::petpet::Live::far(c.position, hero) {
+        if c.pack != pack || std::mem::take(&mut self.pet_rejoin) {
             c.pack = pack;
-            let at = neopets_sim::petpet::spawn_point(hero, hf);
-            let y = self.world.ground_at(at[0], at[2], at[1] + 2.5).unwrap_or(hero[1]);
-            c.position = [at[0], y, at[2]];
+            c.position = hero;
+            c.facing = hf;
             c.walker = Some(neopets_sim::walker::Walker::new(c.position, hf, c.row.map_or(0.5, |r| r.radius), c.row.map_or(1.0, |r| r.weight.max(0.1)), id as u32));
         }
         let clip = c.anim.clip_state();
@@ -11216,10 +11230,11 @@ impl Play {
             if let Some((damage, push)) = act.hero_damage {
                 self.hero_hit(damage as f32, push, false, [-hf[0], 0.0, -hf[2]], "the Juppie's head slam".into());
             }
-            // R-0167: the shared hit flash 222 belongs to a counted hit of the stun loop, at the point
-            // where the hero's weapon touched the hit shape. The slam starts none.
+            // R-0167: the shared hit flash 222 belongs to a counted hit of the stun loop, at the far
+            // end of the hero's weapon axis as posed on that tick (G-108, answered 2026-11-28; it
+            // was the middle of the weapon segment). The slam starts none.
             if act.hp_loss > 0 && matches!(before, neopets_sim::juppie::Top::Slam(2)) {
-                let at = self.weapon_segment().map_or(head, |w| w.center);
+                let at = self.weapon_segment().map_or(head, |w| add(w.center, scale(w.axis, 0.5 * w.length)));
                 let table = self.effect_table.clone();
                 self.effects.one_shot(&table, 222, at, neopets_sim::effect::IDENTITY, &mut self.rng);
             }
@@ -12398,7 +12413,9 @@ impl Play {
         // SPEC-0027 Scripted cameras: the play is sampled and its end mode acts.
         if let Some(cut) = self.cut.as_mut() {
             if let neopets_sim::scene::PlayUpdate::Ended { idle, release } = cut.update(&self.world.tracks) {
-                if release {
+                // End mode 2 always frees the hero; end mode 0 only a hero the script was not
+                // already holding when the play began (G-201: the 909 pump's camera 27).
+                if release && (cut.end_mode == 2 || !self.cut_hold) {
                     self.held = false;
                 }
                 if idle {
@@ -16011,12 +16028,14 @@ impl Play {
             let busy = self.player.loco.state == 16;
             let st = self.player.loco.state;
             let c = &mut self.characters[i];
-            let body = c.row.map_or(1.0, |r| r.radius);
-            // A missile path (its point to point + n x velocity) against the body cylinder (radius
-            // r, 5.0 tall); the spec tests the bone cylinders.
+            // A missile path (its point to point + n x velocity) against his body cylinder,
+            // radius 2.5 and 7.0 tall (G-186, answered 2026-11-28: the shot-hit test's body; the
+            // missile reaction itself tests his bone cylinders, not built, and this body stands
+            // in for them).
+            let body = 2.5;
             let near = |n: f32| shots.iter().any(|&(p, v, r)| {
                 let end = add(p, scale(v, n));
-                let (a, b) = (c.position, add(c.position, [0.0, 5.0, 0.0]));
+                let (a, b) = (c.position, add(c.position, [0.0, 7.0, 0.0]));
                 neopets_sim::gnarfas::segment_distance(p, end, a, b) <= body + r
             });
             let (near10, near120) = (near(10.0), near(120.0));

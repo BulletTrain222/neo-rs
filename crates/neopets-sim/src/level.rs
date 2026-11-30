@@ -3548,6 +3548,8 @@ pub fn on_init(pack: u32, state: &mut GameState) -> Vec<Action> {
         // triggers 0 to 3 routine 10, 5 routine 11, 8 routine 7, and 7 routine 4 while 117 is
         // clear.
         909 => {
+            // Trigger 7's line 191 shows once per load (G-202): its module word is cleared.
+            state.set_word(909, 41, 0);
             let mut out = vec![Action::WhinnyPen { inner: 0, entrance: 5, locator: 8 }];
             // The object helper (every load): objects 18, 17, 20 and 19 and 7 and 8 at their
             // start pose, effects 3 and 4 stopped; by flag 122 objects 15 and 16 (start, with
@@ -3566,7 +3568,8 @@ pub fn on_init(pack: u32, state: &mut GameState) -> Vec<Action> {
             }
             if state.flag(110) {
                 out.extend([at(10, true), at(11, true), at(2, false)]);
-                state.set_word(pack, 5, 1);
+                // Bit 2: the step has ended (the flag-110 talk waits for it; G-201).
+                state.set_word(pack, 5, 3);
             } else {
                 out.extend([at(10, false), at(11, false), at(3, false)]);
             }
@@ -3937,12 +3940,16 @@ fn road_intro() -> Vec<Action> {
     let anim = |entity, anim| EntityAnim { entity, anim, looped: false, wait: false };
     let looped = |entity, anim| EntityAnim { entity, anim, looped: true, wait: false };
     let cam = |track| PlayCamera { track, wait: false, end: 1, speed: 1.0 };
+    // G-200 (answered 2026-11-28): cameras play with no wait at speed 1.0, but camera 4 at 0.5
+    // and camera 6 at 0.8; the first camera 14 and camera 15 are waited at 0.5, the second
+    // camera 14 and camera 18 waited at 1.0.
+    let cam_at = |track, wait, speed| PlayCamera { track, wait, end: 1, speed };
     let walk = |entity, locator, stop, wait| WalkEntity { entity, locator, wait, orient: true, stop };
     let mut v = vec![PlayStinger { id: 4, volume: 1.0 }, HoldHero, FadeOut { seconds: 1.0, wait: true }, WaitLoads];
     // Step 2.
     v.extend([LetterBox { on: true, seconds: 0.0, wait: false }, MoveHero { locator: 19 }, wait(0.5), cam(17), anim(0, 1)]);
     v.extend([FadeIn { seconds: 1.8, wait: false }, SetExcite { level: 80 }, wait(2.3), FadeOut { seconds: 1.0, wait: true }, wait(0.6)]);
-    v.extend([cam(4), FadeIn { seconds: 0.5, wait: false }, looped(3, 75), wait(2.3), FadeOut { seconds: 0.8, wait: true }, cam(11)]);
+    v.extend([cam_at(4, false, 0.5), FadeIn { seconds: 0.5, wait: false }, looped(3, 75), wait(2.3), FadeOut { seconds: 0.8, wait: true }, cam(11)]);
     v.push(FadeIn { seconds: 0.8, wait: false });
     // Step 3: the three walk to points 23, 22 and 21 (stop 0.35); S1 waits for all three.
     v.extend([walk(2, 23, 0.35, false), walk(1, 22, 0.35, false), Sleep { ticks: 15 }, walk(0, 21, 0.35, false), looped(3, 42)]);
@@ -3952,10 +3959,10 @@ fn road_intro() -> Vec<Action> {
     v.extend([walk(1, 26, 0.4, true), EntityAnim { entity: 1, anim: 3, looped: false, wait: true }, anim(1, 3), wait(1.0)]);
     v.extend([cam(8), walk(0, 25, 0.4, true), anim(0, 14), wait(1.0)]);
     // Step 5: the conversation.
-    v.extend([Converse { entity: 0, line: 3 }, cam(13), Sleep { ticks: 60 }, anim(0, 119), Message { line: 4 }, cam(14), anim(1, 112)]);
-    v.extend([Message { line: 5 }, cam(15), cam(16), looped(3, 111), Message { line: 6 }, ReleaseEntity { entity: 3 }, cam(6)]);
+    v.extend([Converse { entity: 0, line: 3 }, cam(13), Sleep { ticks: 60 }, anim(0, 119), Message { line: 4 }, cam_at(14, true, 0.5), wait(0.5), anim(1, 112)]);
+    v.extend([Message { line: 5 }, cam_at(15, true, 0.5), cam(16), looped(3, 111), Message { line: 6 }, ReleaseEntity { entity: 3 }, cam_at(6, false, 0.8)]);
     v.extend([Converse { entity: 0, line: 7 }, Sleep { ticks: 80 }, cam(19), anim(2, 115), anim(1, 115), anim(0, 115)]);
-    v.extend([Converse { entity: 0, line: 8 }, anim(1, 113), cam(14), cam(18), anim(2, 115), anim(1, 115), anim(0, 115)]);
+    v.extend([Converse { entity: 0, line: 8 }, anim(1, 113), cam_at(14, true, 1.0), cam_at(18, true, 1.0), anim(2, 115), anim(1, 115), anim(0, 115)]);
     // Step 6: the hand-over to the fight.
     v.extend([ReleaseEntity { entity: 3 }, ReleaseEntity { entity: 2 }, ReleaseEntity { entity: 1 }, ReleaseEntity { entity: 0 }]);
     v.extend([FadeOut { seconds: 0.7, wait: true }, LetterBox { on: false, seconds: 0.0, wait: false }, MoveHero { locator: 3 }]);
@@ -3970,21 +3977,24 @@ fn road_end(pack: u32) -> Vec<Action> {
     use Action::*;
     let anim = |entity, anim| EntityAnim { entity, anim, looped: false, wait: false };
     let cam = |track| PlayCamera { track, wait: false, end: 1, speed: 1.0 };
-    let walk = |entity, locator, wait| WalkEntity { entity, locator, wait, orient: false, stop: 0.0 };
-    let mut v = vec![HoldHero, Equip { on: false }, FadeOut { seconds: FADE, wait: true }];
+    // G-200 (answered 2026-11-28): no end-scene walk waits; the fades are out 1.0 s (waited),
+    // in 1.0 s, out 2.0 s (waited), in 1.0 s, then after line 1 a cut to camera 39 (out 0.7 s
+    // waited, in 0.4 s); the bars leave over 1.0 s.
+    let walk = |entity, locator, _wait: bool| WalkEntity { entity, locator, wait: false, orient: false, stop: 1.1 };
+    let mut v = vec![HoldHero, Equip { on: false }, FadeOut { seconds: 1.0, wait: true }];
     v.extend([MoveEntity { entity: 0, locator: 6, face: true }, MoveEntity { entity: 1, locator: 11, face: true }, MoveEntity { entity: 2, locator: 13, face: true }]);
     v.extend([Sleep { ticks: 30 }, MoveHero { locator: 7 }, LetterBox { on: true, seconds: 0.0, wait: false }, cam(20)]);
     v.extend([AiBehavior { entity: 1, code: 0 }, AiBehavior { entity: 2, code: 0 }, MoveType { entity: 1, kind: 2 }, MoveType { entity: 2, kind: 2 }]);
     v.extend([anim(1, 0), anim(2, 0), Sleep { ticks: 1 }, walk(1, 12, false), walk(2, 14, false), WalkHero { locator: 9, wait: false, orient: false }]);
-    v.extend([FadeIn { seconds: FADE, wait: false }, Sleep { ticks: 30 }, anim(0, 3), Sleep { ticks: 30 }, cam(21), anim(0, 17)]);
-    v.extend([Converse { entity: 0, line: 10 }, anim(0, 117), cam(22), Sleep { ticks: 20 }, walk(0, 4, true), FadeOut { seconds: FADE, wait: true }]);
+    v.extend([FadeIn { seconds: 1.0, wait: false }, Sleep { ticks: 30 }, anim(0, 3), Sleep { ticks: 30 }, cam(21), anim(0, 17)]);
+    v.extend([Converse { entity: 0, line: 10 }, anim(0, 117), cam(22), Sleep { ticks: 20 }, walk(0, 4, true), FadeOut { seconds: 2.0, wait: true }]);
     v.push(DeactivateEntity { entity: 0 });
     // Movie 3, the slot reset and the post-fight set 3; entity 10 waits.
     v.push(PlayFmv { movie: 3 });
     v.extend([LoadRegion { slot: 0, region: Some(pack + 1 + 3) }, WaitLoads, DeactivateEntity { entity: 10 }]);
-    v.extend([FadeIn { seconds: FADE, wait: false }, MoveHero { locator: 45 }, cam(38), WalkHero { locator: 46, wait: true, orient: false }]);
-    v.extend([Sleep { ticks: 60 }, Converse { entity: 9, line: 1 }, FadeOut { seconds: FADE, wait: true }, FadeIn { seconds: FADE, wait: true }]);
-    v.extend([DeactivateEntity { entity: 9 }, ReturnCamera { preset: -1, release: true }, Sleep { ticks: 45 }, LetterBox { on: false, seconds: 0.0, wait: false }]);
+    v.extend([FadeIn { seconds: 1.0, wait: false }, MoveHero { locator: 45 }, cam(38), WalkHero { locator: 46, wait: true, orient: false }]);
+    v.extend([Sleep { ticks: 60 }, Converse { entity: 9, line: 1 }, FadeOut { seconds: 0.7, wait: true }, cam(39), FadeIn { seconds: 0.4, wait: false }]);
+    v.extend([DeactivateEntity { entity: 9 }, ReturnCamera { preset: -1, release: true }, Sleep { ticks: 45 }, LetterBox { on: false, seconds: 1.0, wait: false }]);
     v.extend([wait(1.0), Message { line: 2 }, ActivateEntity { entity: 10 }, PlayStinger { id: 4, volume: 1.0 }]);
     v.extend([HitPointsPercent { entity: 10, percent: 25.0 }, EntityAnim { entity: 10, anim: 10, looped: false, wait: true }, Agro { entity: 10 }]);
     v
@@ -13128,7 +13138,10 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
                 state.set_word(pack, 3, 1);
                 // Locator 29 stands 4.7 above the ground; unprobed, the hero fell and his landing carried him 1.8 into the pump
                 // (user's report). The spec does not give this call's probe argument (R-0239).
-                out.actions.extend([Action::HoldHero, fade_out(), Action::MoveHeroProbed { locator: 29 }, Action::InitObjOn { obj: 9, end: false }, camera(27), fade_in(), wait(1.0)]);
+                // Camera 27 has end mode 0 (G-201, answered 2026-11-28): at its end the view goes
+                // back to the follow camera and the hero stays held.
+                let cam27 = Action::PlayCamera { track: 27, wait: false, end: 0, speed: 1.0 };
+                out.actions.extend([Action::HoldHero, fade_out(), Action::MoveHeroProbed { locator: 29 }, Action::InitObjOn { obj: 9, end: false }, cam27, fade_in(), wait(1.0)]);
                 out.actions.push(Action::PlaySound { cue: 9, locator: None });
                 out.actions.extend([Action::PlayAnim { obj: 18, speed: 1.0, wait: false }, Action::PlayAnim { obj: 20, speed: 1.0, wait: false }, Action::PlayAnim { obj: 17, speed: 1.0, wait: true }]);
                 out.actions.extend([Action::StopAnim { obj: 20 }, Action::DeactivateObj { obj: 20 }, Action::PlayAnim { obj: 19, speed: 1.0, wait: false }]);
@@ -13144,12 +13157,17 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
                     release_camera(),
                 ]);
             } else {
-                let line = if state.flag(112) { 165 } else if state.has_item(7) { 163 } else { 164 };
+                // G-202 (answered 2026-11-28): 165 when flag 111 is clear or 112 is set.
+                let line = if !state.flag(111) || state.flag(112) { 165 } else if state.has_item(7) { 163 } else { 164 };
                 out.actions.push(Action::Message { line });
             }
         }
-        // SPEC-0045 909 routine 4 (index 7): line 191 (the push and ladder hint).
-        (909, 4) if first => out.actions.push(Action::Message { line: 191 }),
+        // SPEC-0045 909 routine 4 (index 7): line 191 (the push and ladder hint), once per load
+        // (G-202; module word 41, cleared by the load).
+        (909, 4) if first && state.word(909, 41) == 0 => {
+            state.set_word(909, 41, 1);
+            out.actions.push(Action::Message { line: 191 });
+        }
         // SPEC-0045 909 routine 7 (index 8): enter world 71 (pack 950).
         (909, 7) if first => out.actions.push(Action::EnterInterior { slot: 71 }),
         // SPEC-0045 1023 signs: context 3 while inside; on the press the index's line.
@@ -14790,44 +14808,60 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
         // SPEC-0045 909 Update: the flag and item steps and the scenes.
         909 => {
             // The Act 1 start: 707 on and 1 off sets 1 and clears 706, fades out at once, makes
-            // the act-start 1 call (SPEC-0053 3.7), queues movies 88 then 1 and moves entity 31 to
-            // locator 69 (camera 30 is left out: no return of it is described, R-0025).
+            // the act-start 1 call (SPEC-0053 3.7), queues movies 88 then 1, plays camera 30 (no
+            // wait, end mode 1) and moves entity 31 to locator 69. Camera 30 is returned by the
+            // flag-107 talk below, which runs as soon as the herd is counted (G-201).
             if state.flag(707) && !state.flag(1) {
                 state.set(1, true);
                 state.set(706, false);
-                out.extend([Action::FadeOut { seconds: 0.0, wait: false }, Action::PlayFmv { movie: 88 }, Action::PlayFmv { movie: 1 }, Action::ActStart { stage: 1 }, Action::MoveEntity { entity: 31, locator: 69, face: true }]);
+                out.extend([Action::FadeOut { seconds: 0.0, wait: false }, Action::PlayFmv { movie: 88 }, Action::PlayFmv { movie: 1 }, Action::ActStart { stage: 1 }]);
+                out.extend([Action::PlayCamera { track: 30, wait: false, end: 1, speed: 1.0 }, Action::MoveEntity { entity: 31, locator: 69, face: true }]);
                 // The activation thread's arrival step comes after this first update, past its slot
                 // loads: 706 on again, then the fade-in (SPEC-0045 909 Arrival step).
                 out.extend([Action::SetFlag { flag: 706, on: true }, Action::WaitLoads, Action::FadeIn { seconds: 1.0, wait: false }]);
             }
-            // The talk thread (while 117 and 123 are clear): each round-up flag, the first time
-            // it is seen set in this visit (words 10 to 13, cleared at each activation), plays a
-            // talk with entity 31 (its cameras 30 and 31 are left out, R-0025).
-            if !state.flag(117) && !state.flag(123) {
-                for (k, f) in (107u16..=110).enumerate() {
-                    let w = 10 + k as u8;
-                    if state.flag(f) && state.word(pack, w) == 0 && !dialog {
-                        state.set_word(pack, w, 1);
-                        let talk = |line| Action::Converse { entity: 31, line };
-                        match f {
-                            107 => out.extend([talk(181), talk(182)]),
-                            108 => out.extend([Action::MoveEntity { entity: 31, locator: 69, face: true }, talk(183)]),
-                            109 => out.extend([Action::MoveEntity { entity: 31, locator: 69, face: true }, talk(184)]),
-                            _ => out.extend([Action::Sleep { ticks: 60 }, talk(185), talk(186), talk(187), talk(188)]),
-                        }
+            // The talk thread (while 117 and 123 are clear; G-201, answered 2026-11-28): each
+            // round-up flag whose module word (10 to 13) is clear plays its talk with entity 31
+            // and sets the word. The words are clear at each load of the pack, so a flag already
+            // set when a visit starts replays its talk. 107: line 181, the camera returned (this
+            // also returns the Act 1 start's camera 30), line 182. 108 and 109: camera 30
+            // (waited), entity 31 to locator 69, line 183 or 184, the camera returned. 110, once
+            // the flag-110 step has ended (bit 2 of its word) and 1 s more: camera 30 (waited),
+            // entity 31 to 69, line 185, camera 31, 15 ticks, line 186, camera 30 (waited), line
+            // 187, the camera returned, line 188. One talk at a time (the original's thread runs
+            // them in turn; here word 42 is set while one runs). Not reproduced: the parking of
+            // entity 31's control record and the 107 talk's partner flag.
+            if !state.flag(117) && !state.flag(123) && state.word(pack, 42) == 0 && !dialog {
+                let next = (107u16..=110).enumerate().find(|&(k, f)| state.flag(f) && state.word(pack, 10 + k as u8) == 0 && (f != 110 || state.word(pack, 5) & 2 != 0));
+                if let Some((k, f)) = next {
+                    state.set_word(pack, 10 + k as u8, 1);
+                    state.set_word(pack, 42, 1);
+                    let talk = |line| Action::Converse { entity: 31, line };
+                    let cam30 = Action::PlayCamera { track: 30, wait: true, end: 1, speed: 1.0 };
+                    let to69 = Action::MoveEntity { entity: 31, locator: 69, face: true };
+                    match f {
+                        107 => out.extend([talk(181), release_camera(), talk(182)]),
+                        108 | 109 => out.extend([cam30, to69, talk(if f == 108 { 183 } else { 184 }), release_camera()]),
+                        _ => out.extend([wait(1.0), cam30, to69, talk(185), camera(31), Action::Sleep { ticks: 15 }, talk(186), cam30, talk(187), release_camera(), talk(188)]),
                     }
+                    out.push(Action::Bits { word: 42, set: 0, clear: 1 });
                 }
             }
             // Flag 110 with its word clear (Init sets the word when 110 was set at load): hero
-            // to locator 7, camera 7, sound 5, objects 10 and 11 played, object 3 deactivated and
-            // object 2 activated. The keyed camera 7 is played with end mode 2, which frees the
-            // hero at its end (R-0025).
+            // to locator 7, camera 7 (end mode 1: it holds its last pose until the flag-110 talk
+            // returns the camera; G-201), sound 5, object 10 played and object 11 played and
+            // waited for, the word's bit 2 set (the step has ended), object 3 deactivated and
+            // object 2 activated. Should the talk thread not be running (117 or 123 set), the
+            // camera is returned here (this build's guard).
             if state.flag(110) && state.word(pack, 5) == 0 {
                 state.set_word(pack, 5, 1);
-                out.extend([Action::HoldHero, Action::MoveHero { locator: 7 }, Action::PlayCamera { track: 7, wait: false, end: 2, speed: 1.0 }]);
+                out.extend([Action::HoldHero, Action::MoveHero { locator: 7 }, Action::PlayCamera { track: 7, wait: false, end: 1, speed: 1.0 }]);
                 out.push(Action::PlaySound { cue: 5, locator: None });
-                out.extend([Action::PlayAnim { obj: 10, speed: 1.0, wait: false }, Action::PlayAnim { obj: 11, speed: 1.0, wait: false }]);
+                out.extend([Action::PlayAnim { obj: 10, speed: 1.0, wait: false }, Action::PlayAnim { obj: 11, speed: 1.0, wait: true }, Action::Bits { word: 5, set: 2, clear: 0 }]);
                 out.extend([Action::DeactivateObj { obj: 3 }, Action::InitObjOn { obj: 2, end: false }]);
+                if state.flag(117) || state.flag(123) {
+                    out.push(release_camera());
+                }
             }
             // The flag-122 step (its word set by Init when 122 was clear at load): sound 5,
             // objects 15 and 16 played, object 4 deactivated, object 5 activated, word cleared.
@@ -16038,6 +16072,9 @@ pub fn on_activate(pack: u32, state: &mut GameState) -> Vec<Action> {
                 for f in 107..=110 {
                     state.set(f, false);
                 }
+                // With the words of 108 and 109 (G-201).
+                state.set_word(pack, 11, 0);
+                state.set_word(pack, 12, 0);
             }
             let message = state.take_message(2, 68);
             let locator = match message {
@@ -16061,13 +16098,6 @@ pub fn on_activate(pack: u32, state: &mut GameState) -> Vec<Action> {
             if rope_scene {
                 actions.extend(rope_gun_scene());
             }
-            // The talk thread's round-up flags: one already set when the world becomes current
-            // counts as seen, so only a flag that rises during the visit plays its talk (the
-            // spec's "first time it is seen set in this visit"; R-0025).
-            for k in 0..4u8 {
-                let seen = state.flag(107 + k as u16);
-                state.set_word(pack, 10 + k, seen as i32);
-            }
             // The thread's arrival step: with 706 clear, set it, wait until no load is active
             // and fade in over 1 s.
             if !state.flag(706) && !(state.flag(707) && !state.flag(1)) {
@@ -16076,20 +16106,26 @@ pub fn on_activate(pack: u32, state: &mut GameState) -> Vec<Action> {
             }
             // Its stage events (the stage-6 scene is `rope_gun_scene`, above).
             match state.stage() {
-                // Stage 1 with 122 set and 123 clear: hero to locator 13, camera 10, entity 47
-                // says line 168 and entity 39 line 169, entities 47, 39 and 33 to locators 10,
-                // 11 and 9, camera 11, the hero walks to locator 14, a fade, camera returned
-                // (object 8 and the entity animations are not reproduced; the fade is taken as
-                // out then in, R-0025).
+                // Stage 1 with 122 set and 123 clear (SPEC-0045 909 stage events; G-201, answered
+                // 2026-11-28): object 8 off, hero to locator 13, camera 10, 0.5 s, entity 47 says
+                // line 168, 0.5 s, entity 39 line 169, one tick, entities 47, 39 and 33 to
+                // locators 10, 11 and 9, camera 11, the hero walks to locator 14 and turns (no
+                // wait; R-0291), 1.5 s, animation 30 on entity 39, 45 ticks later on 33, 10 ticks
+                // later on 47, 2.0 s, fade out 1.0 s (waited) and 1.0 s more, hero placed at
+                // locator 14, 1.0 s, object 8 on, camera returned, fade in 1.0 s (waited). The
+                // three entities' conversation targets are not reproduced.
                 Some(1) if state.flag(122) && !state.flag(123) => {
                     state.set(123, true);
-                    actions.extend([Action::WaitLoads, Action::DeactivateObj { obj: 8 }, Action::HoldHero, Action::MoveHero { locator: 13 }, camera(10)]);
-                    actions.extend([Action::Converse { entity: 47, line: 168 }, Action::Converse { entity: 39, line: 169 }]);
+                    actions.extend([Action::WaitLoads, Action::DeactivateObj { obj: 8 }, Action::HoldHero, Action::MoveHero { locator: 13 }, camera(10), wait(0.5)]);
+                    actions.extend([Action::Converse { entity: 47, line: 168 }, wait(0.5), Action::Converse { entity: 39, line: 169 }, Action::Sleep { ticks: 1 }]);
                     for (entity, locator) in [(47, 10), (39, 11), (33, 9)] {
                         actions.push(Action::MoveEntity { entity, locator, face: true });
                     }
-                    // R-0291: the hero's walk to 14 is WalkHeroAndOrient.
-                    actions.extend([camera(11), Action::WalkHero { locator: 14, wait: true, orient: true }, fade_out(), Action::InitObjOn { obj: 8, end: false }, release_camera(), fade_in()]);
+                    let anim30 = |entity| Action::EntityAnim { entity, anim: 30, looped: false, wait: false };
+                    actions.extend([camera(11), Action::WalkHero { locator: 14, wait: false, orient: true }, wait(1.5)]);
+                    actions.extend([anim30(39), Action::Sleep { ticks: 45 }, anim30(33), Action::Sleep { ticks: 10 }, anim30(47), wait(2.0)]);
+                    actions.extend([Action::FadeOut { seconds: 1.0, wait: true }, wait(1.0), Action::MoveHero { locator: 14 }, wait(1.0)]);
+                    actions.extend([Action::InitObjOn { obj: 8, end: false }, release_camera(), Action::FadeIn { seconds: 1.0, wait: true }]);
                 }
                 Some(2) if !state.flag(147) && !state.flag(145) => {
                     state.set(145, true);
@@ -22680,6 +22716,56 @@ mod tests {
             s.set(f, true);
         }
         assert_eq!(loads(on_activate(909, &mut s)), vec![load(0, Some(911)), load(1, Some(916)), load(2, Some(922)), load(3, Some(930))]);
+    }
+
+    #[test]
+    fn farm_roundup_talks_replay_one_at_a_time_and_the_last_waits_for_its_step() {
+        // G-201: round-up flags already set at a load replay their talks, one at a time (word 42
+        // is cleared by the talk's own last call, done by hand here).
+        let says = |v: &[Action], line| v.contains(&Action::Converse { entity: 31, line });
+        let mut s = GameState::default();
+        s.set(1, true);
+        for f in 107..=110 {
+            s.set(f, true);
+        }
+        s.reload_module(909);
+        on_init(909, &mut s);
+        on_activate(909, &mut s);
+        let first = on_update(909, &mut s, false);
+        assert!(says(&first, 181) && says(&first, 182) && !says(&first, 183));
+        let at = |v: &[Action], a: &Action| v.iter().position(|x| x == a).unwrap();
+        assert!(at(&first, &Action::Converse { entity: 31, line: 181 }) < at(&first, &Action::ReturnCamera { preset: -1, release: true }));
+        assert!(!says(&on_update(909, &mut s, false), 183), "one talk at a time");
+        s.set_word(909, 42, 0);
+        let second = on_update(909, &mut s, false);
+        assert_eq!(&second[..2], &[Action::PlayCamera { track: 30, wait: true, end: 1, speed: 1.0 }, Action::MoveEntity { entity: 31, locator: 69, face: true }]);
+        assert!(says(&second, 183));
+        s.set_word(909, 42, 0);
+        assert!(says(&on_update(909, &mut s, false), 184));
+        s.set_word(909, 42, 0);
+        // Flag 110 was set at load, so its step counts as ended: 1 s, then the talk.
+        let last = on_update(909, &mut s, false);
+        assert_eq!(last.first(), Some(&Action::Sleep { ticks: 60 }));
+        assert!((185..=188).all(|l| says(&last, l)));
+
+        // A flag 110 that rises during the visit: the step first (camera 7, end mode 1), and the
+        // talk only once the step has ended (bit 2 of its word, set by the step's own call).
+        let mut s = GameState::default();
+        s.set(1, true);
+        s.reload_module(909);
+        on_init(909, &mut s);
+        on_activate(909, &mut s);
+        for (k, f) in (107..=110).enumerate() {
+            s.set(f, true);
+            if f < 110 {
+                s.set_word(909, 10 + k as u8, 1);
+            }
+        }
+        let step = on_update(909, &mut s, false);
+        assert!(step.contains(&Action::PlayCamera { track: 7, wait: false, end: 1, speed: 1.0 }) && step.contains(&Action::Bits { word: 5, set: 2, clear: 0 }));
+        assert!(!says(&step, 185) && !says(&on_update(909, &mut s, false), 185));
+        s.set_word(909, 5, 3);
+        assert!(says(&on_update(909, &mut s, false), 185));
     }
 
     #[test]

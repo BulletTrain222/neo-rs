@@ -270,35 +270,39 @@ impl WallEdge {
 }
 
 impl WallEdge {
-    /// The hero's per-record wall contact (SPEC-0033 Behavior 51A item 2; SPEC-0018): a record
-    /// touches when the body is within r in front of its face (one-sided; type 6 from either
-    /// side), within −r ≤ s ≤ L + r along it, and its wall span holds the feet (the top, less
-    /// 0.25, more than 0.3 above them; the feet less than the hero height below its bottom). The
-    /// push puts the body r in front of the face. A body that crossed the face from the front
-    /// during this step (`from` in front, `p` less than r behind) is put back in front (this
-    /// build's guard against stepping through a wall in one tick).
+    /// The hero's per-record wall contact (SPEC-0033 Behavior 51A item 2; SPEC-0018; G-001 and
+    /// G-002, answered 2026-11-28): a record touches when the body is within r in front of its
+    /// face (the back side is ignored; a type-6 record faces the other way), the position or the
+    /// previous position (`from`) lies within -r <= s <= L + r along it, and the feet lie
+    /// strictly between (top - depth - 3.5) and (top - 0.3), top being the edge height at the
+    /// tested point less 0.25, tried at the position, then at the previous position: so a record
+    /// whose top is less than 0.55 above the feet at both is walked over, and the wall test never
+    /// raises the hero. No near-vertical gate. The push puts the body r in front of the face. A
+    /// body that crossed the face from the front during this step (`from` in front, `p` less
+    /// than r behind) is put back in front (this build's guard against stepping through a wall
+    /// in one tick).
     pub fn hero_push(&self, p: Vec3, r: f32, from: Vec3) -> Option<Vec3> {
         let n = [self.face[0], self.face[1], self.face[2]];
-        if n[1].abs() > 0.2 || self.length <= 0.0 || self.top[1] == 0.0 {
+        if self.length <= 0.0 || self.top[1] == 0.0 {
             return None;
         }
-        let a = plane(self.face, p);
-        let s = plane(self.run, p);
-        if !(-r..=self.length + r).contains(&s) || a >= r || a <= -r {
+        let flip = if self.kind == 6 { -1.0 } else { 1.0 };
+        let a = flip * plane(self.face, p);
+        let along = |q: Vec3| (-r..=self.length + r).contains(&plane(self.run, q));
+        if !(along(p) || along(from)) || a >= r || a <= -r {
             return None;
         }
-        let t = self.edge_height(p);
-        if p[1] >= t - 0.3 || p[1] <= t - self.height - crate::climb::HEIGHT {
-            return None;
-        }
-        let side = if self.kind == 6 {
-            if a < 0.0 { -1.0 } else { 1.0 }
-        } else if a >= 0.0 || plane(self.face, from) >= 0.0 {
-            1.0
-        } else {
-            return None;
+        let band = |q: Vec3| {
+            let t = self.edge_height(q);
+            q[1] < t - 0.3 && q[1] > t - self.height - crate::climb::HEIGHT
         };
-        let d = side * r - a;
+        if !(band(p) || band(from)) {
+            return None;
+        }
+        if a < 0.0 && flip * plane(self.face, from) < 0.0 {
+            return None;
+        }
+        let d = flip * (r - a);
         Some([n[0] * d, 0.0, n[2] * d])
     }
 }
