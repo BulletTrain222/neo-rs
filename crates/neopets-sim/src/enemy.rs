@@ -660,6 +660,10 @@ pub struct Enemy {
     /// Wait in line (outer 12): the countdown (0xBF8, not reset on entry) and the stand-off point.
     line_wait: i32,
     line_point: Vec3,
+    /// The arrived flag (0x9B8): set within 0.25 of the line point, cleared by a new point.
+    line_arrived: bool,
+    /// State 9's repeat timer (+0xB10) of the keep-close follower.
+    follow_timer: i32,
     /// State 14's phase word (+0xC04; Behavior 38).
     pub hide_phase: u8,
     hold: i32,
@@ -786,6 +790,8 @@ impl Enemy {
             joined: false,
             line_wait: 0,
             line_point: [0.0; 3],
+            line_arrived: false,
+            follow_timer: 0,
             hide_phase: 0,
             hold: 0,
             lock: 0,
@@ -1120,6 +1126,12 @@ impl Enemy {
     /// Behavior 8: the idle picker (base 0, or 97 while moving; variants 115 to 119, or 142
     /// while moving, after a hold of int[120, 600] ticks).
     fn idle(&mut self, moving: bool, v: &View, rng: &mut Rng) -> u32 {
+        // Step 1: in agro the pick is 1 (the flying form 141 is applied by `fly_step`), with no
+        // fidget and the timer left alone (SPEC-0038 Behavior 8; SPEC-0064 and SPEC-0065,
+        // corrections answered 2026-11-28: the agro idle id 1 plays, not 0).
+        if self.state == 19 {
+            return 1;
+        }
         let base = if moving { 97 } else { 0 };
         if let Some(id) = self.idle_variant {
             if v.clip.action == self.shown(id) && !v.clip.ended() {
@@ -1993,11 +2005,35 @@ impl Enemy {
             self.wander_step(v, rng, a);
             return;
         };
-        if hdist(at, v.position) >= self.spawn.emerge_distance {
+        let d = hdist(at, v.position);
+        let walk = |a: &mut Act| {
             a.anim = Some(if gait == 2 && (v.has)(21) { 21 } else { 11 });
             a.go = Some(Go::Toward(at));
-        } else {
+        };
+        if d >= self.spawn.emerge_distance {
+            walk(a);
+        } else if self.spawn.int(0xC4) == 0 {
             a.anim = Some(self.idle(false, v, rng));
+        } else if d < 6.0 {
+            // The keep-close flag (+0xC4 nonzero; SPEC-0038 State 9, SPEC-0064 Follow state,
+            // correction answered 2026-11-28): nearer than 6.0, animation 34 (slot 0's strike
+            // clip, with no attack, window or damage) and a 60-tick gap after it passes 0.99;
+            // the gap only counts down, and its end replays the clip.
+            if self.follow_timer > 0 {
+                self.follow_timer -= 1;
+                if self.follow_timer == 0 {
+                    a.anim = Some(34);
+                    a.force = true;
+                }
+            } else {
+                a.anim = Some(34);
+                if v.clip.action == 34 && v.clip.progress >= 0.99 {
+                    self.follow_timer = 60;
+                }
+            }
+        } else {
+            walk(a);
+            self.follow_timer = 0;
         }
     }
 
@@ -2311,6 +2347,7 @@ impl Enemy {
         if v.waits && self.p.approach != 3 {
             self.enter(12, 0);
             self.line_point = self.stand_off(self.p.standoff, v, rng);
+            self.line_arrived = false;
         } else {
             self.enter(2, start);
             self.grab = 1;
@@ -2341,23 +2378,27 @@ impl Enemy {
     /// the enemy no longer waits, outer 0 starts again.
     fn wait_in_line(&mut self, v: &View, rng: &mut Rng, a: &mut Act) {
         let p = self.line_point;
-        let arrived = hdist(v.position, p) <= 1.0;
+        // The arrived flag is set within 0.25 of P and stays until a new P (SPEC-0038 Behavior
+        // 45, corrected: the countdown does not walk; the turn uses the aim weight, row 0x84 or
+        // 0x88 for a flyer; the walk is gait word 0 of the set, 2, or 98 for flyers).
+        if hdist(v.position, p) <= 0.25 {
+            self.line_arrived = true;
+        }
         if self.line_wait >= 1 {
-            a.anim = Some(self.idle(!arrived, v, rng));
-            a.face = Some((v.hero, 0.3));
-            if !arrived {
-                a.go = Some(Go::Toward(p));
-            }
+            a.anim = Some(self.idle(false, v, rng));
+            let w = if self.p.can_fly != 0 { self.p.fly_turn } else { self.p.turn };
+            a.face = Some((v.hero, w));
             self.line_wait -= 1;
-        } else if arrived {
+        } else if self.line_arrived {
             let id = if self.airborne() { 163 } else { 73 };
             if self.through(id, v, a) {
                 self.through = None;
                 self.line_wait = rng.range(600, 800);
                 self.line_point = self.stand_off(50.0, v, rng);
+                self.line_arrived = false;
             }
         } else {
-            a.anim = Some(if self.airborne() { 98 } else { 97 });
+            a.anim = Some(2);
             a.go = Some(Go::Toward(p));
         }
         if !v.waits {
@@ -3422,6 +3463,46 @@ mod tests {
         let mut a = Act::default();
         e.follow_step(&v, &mut r, &mut a);
         assert_eq!(a.go, None);
+        // The keep-close flag (+0xC4 = 1) with stay distance 10.0: from 6.0 on it walks; nearer,
+        // animation 34 until it passes 0.99, then 60 ticks of nothing and a forced replay.
+        let mut spawn = Spawn { default_state: 9, emerge_distance: 10.0, ..Spawn::default() };
+        spawn.words[3] = 1;
+        let mut e = Enemy::new(Params::default(), spawn, &mut r);
+        e.state = 9;
+        v.followed = Some(([8.0, 0.0, 0.0], 0));
+        v.position = [0.0; 3];
+        let mut a = Act::default();
+        e.follow_step(&v, &mut r, &mut a);
+        assert_eq!((a.anim, a.go), (Some(11), Some(Go::Toward([8.0, 0.0, 0.0]))));
+        v.followed = Some(([3.0, 0.0, 0.0], 0));
+        let mut a = Act::default();
+        e.follow_step(&v, &mut r, &mut a);
+        assert_eq!((a.anim, a.go), (Some(34), None));
+        v.clip = Clip { action: 34, progress: 1.0, finished: true };
+        e.follow_step(&v, &mut r, &mut Act::default());
+        for _ in 0..59 {
+            let mut a = Act::default();
+            e.follow_step(&v, &mut r, &mut a);
+            assert_eq!(a.anim, None);
+        }
+        let mut a = Act::default();
+        e.follow_step(&v, &mut r, &mut a);
+        assert_eq!((a.anim, a.force), (Some(34), true));
+    }
+
+    #[test]
+    fn agro_idle_pick_is_one() {
+        // SPEC-0038 Behavior 8 step 1: in agro the idle pick is 1 with no fidget.
+        let mut r = Rng::seeded(3);
+        let mut e = Enemy::new(Params::default(), Spawn::default(), &mut r);
+        let has = |_: u32| true;
+        let v = view([5.0, 0.0, 0.0], &has);
+        e.state = 19;
+        for _ in 0..700 {
+            assert_eq!(e.idle(false, &v, &mut r), 1);
+        }
+        e.state = 0;
+        assert_eq!(e.idle(false, &v, &mut r), 0);
     }
 
     #[test]

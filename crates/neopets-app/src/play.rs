@@ -12913,6 +12913,7 @@ impl Play {
             self.state.hero.swapping = self.swap.is_some();
             let window = self.player.attack.is_some() && self.player.hero.frame_bits() & 1 != 0;
             self.state.hero.strike = window && !self.window_was;
+            self.state.hero.in_window = window;
             self.window_was = window;
             if self.state.carry.is_empty() {
                 self.state.carry = (0..=180u16).map(|id| self.design.carry_limit(id).unwrap_or(0)).collect();
@@ -15223,7 +15224,11 @@ impl Play {
             let damage = self.enemy_damage(s.damage, s.blocked, element, g);
             // Status 11 (poison attack): a landed melee hit also poisons the hero at the default
             // (SPEC-0029 Behavior 27.1), through the hero's apply.
-            if poison_attack && !s.blocked {
+            // SPEC-0063 Blocks (correction answered 2026-11-28): a blocked strike applies its
+            // status, knockback and theft only while the damage left after the shield and armour
+            // is above 0 (before the cut); at 0 the block plays and nothing else happens.
+            let lands = !s.blocked || damage > 0.0;
+            if poison_attack && lands {
                 self.hero_status(neopets_sim::status::POISON as i32, -1);
             }
             let died = self.hero_hit(damage, s.knockback, s.blocked, f, format!("slot {}{}", s.slot, if s.blocked { ", blocked" } else { "" }));
@@ -15248,7 +15253,7 @@ impl Play {
             // Rogue and the Thug). A blocked strike whose blocked damage is above 0 still steals;
             // a spin catch (no damage) does not (correction answered 2026-11-28).
             let slot = self.characters.iter().find(|c| c.id == at).and_then(|c| c.enemy.as_ref()).map(|e| e.p.slots[s.slot]);
-            let steals = !s.blocked || damage > 0.0;
+            let steals = lands;
             if let Some(sl) = slot.filter(|sl| steals && sl.flags & 0x04 != 0 && sl.steal_selector == 0) {
                 if let Some(taken) = neopets_sim::items::steal_amount(sl.steal_chance, sl.steal_min, sl.steal_max, self.state.neopoints, &mut self.rng).filter(|&t| t > 0) {
                     self.state.neopoints -= taken;
@@ -15283,7 +15288,7 @@ impl Play {
             }
             // SPEC-0038 Behavior 13 strike test: the status roll int[0, 100] strictly below the
             // chance, for int[int(range max), int(range min)] / 60 whole seconds.
-            if status.0 != -1 && !s.blocked {
+            if status.0 != -1 && lands {
                 let r = self.rng.range(0, 100);
                 if (r as f32) < status.1 {
                     let ticks = self.rng.range(status.2 .1 as i32, status.2 .0 as i32);
@@ -16066,7 +16071,10 @@ impl Play {
         if self.box_holds(self.running_seat()) || self.player.loco.state == hero_states::DEAD || self.cheats.god || self.net_follow {
             return false;
         }
-        let damage = damage.max(0.0).trunc() as i32;
+        // SPEC-0036 and SPEC-0063 Blocks (correction answered 2026-11-28): knockback needs the
+        // figure left after the shield and armour above 0 before the cut to a whole number.
+        let figure = damage.max(0.0);
+        let damage = figure.trunc() as i32;
         // SPEC-0040 Behavior 29 item 2: a hit (not a poison tick, attacker -2) with the weapon
         // sheathed draws Tor's weapon when he has one and raises the hero's shield.
         if !self.player.weapon_drawn && what != "poison" {
@@ -16087,7 +16095,11 @@ impl Play {
             self.player.loco.hurt(self.equipment.entries[0][0].is_some());
         }
         self.player.hero_hp -= damage;
-        self.player.hero_flash = HIT_FLASH;
+        // SPEC-0046 Per-frame draw order (correction answered 2026-11-28): a zero-damage hit
+        // starts no red flash; a new hit restarts the 14 frames.
+        if damage > 0 {
+            self.player.hero_flash = HIT_FLASH;
+        }
         self.last_hurt = format!("took {damage} ({what}) on tick {}, hp {}", self.ticks, self.player.hero_hp.max(0));
         // SPEC-0031 Hero impact: melee or projectile with no armour plays 170; the voice slot
         // plays hit big (1) on a fair draw of 0, else hit small (0).
@@ -16118,7 +16130,7 @@ impl Play {
             self.death_hook();
             return true;
         }
-        if damage > 0 && knockback > 0.0 {
+        if figure > 0.0 && knockback > 0.0 {
             let d = unit([9.0 * attacker_facing[0], 9.0 * attacker_facing[1] + 12.0, 9.0 * attacker_facing[2]]);
             self.player.attack = None;
             self.knock_hero(scale(d, knockback));
@@ -22171,7 +22183,9 @@ impl Play {
                 }
                 continue;
             }
-            if dist(a.centre) >= a.radius {
+            // The gate is the radius plus 1.0, as for kind 1 (SPEC-0031 Placed sound emitters,
+            // correction answered 2026-11-28).
+            if dist(a.centre) >= a.radius + 1.0 {
                 self.world.ambient_counters[i] = 0;
                 continue;
             }

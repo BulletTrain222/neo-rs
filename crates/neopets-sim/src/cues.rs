@@ -559,7 +559,14 @@ impl Effects {
                 (0, next)
             }
             29 => {
-                self.instances[k].bend = b[0] as i32 * 32767 / 127;
+                // The bend step adds to the instance's current bend, limited to the 16-bit
+                // range, and re-pitches its sounding voices: repeats add up (SPEC-0031 section 7,
+                // type 29; correction answered 2026-11-28: it set a fixed value).
+                let step = b[0] as i8 as i32 * 32767 / 127;
+                let bend = (self.instances[k].bend + step).clamp(-32768, 32767);
+                let id = self.instances[k].id;
+                self.instances[k].bend = bend;
+                self.synth.bend((id, 0), bend);
                 (0, next)
             }
             30 => {
@@ -793,6 +800,20 @@ mod tests {
         let mut e = Effects::default();
         e.play(2, s, 0, 1024, None);
         assert!(e.instances.first().is_none_or(|i| i.done && i.vars[3] == 4));
+    }
+
+    /// SPEC-0031 section 7, type 29: each bend step adds trunc(byte 0 x 32767 / 127) to the
+    /// instance's bend (258 for byte 0 = 1), held at 32767; a negative byte lowers it.
+    #[test]
+    fn bend_steps_add_up() {
+        let b = block(vec![cmd(29, [1, 0, 0], 0), cmd(29, [1, 0, 0], 0), cmd(29, [1, 0, 0], 0), cmd(20, [0; 3], 10_000)], vec![CueDef { volume: 120, count: 4, ..Default::default() }]);
+        let mut e = Effects::default();
+        e.play(1, b, 0, 1024, None);
+        assert_eq!(e.instances[0].bend, 3 * 258);
+        let b = block(vec![cmd(29, [255, 0, 0], 0), cmd(20, [0; 3], 10_000)], vec![CueDef { volume: 120, count: 2, ..Default::default() }]);
+        let mut e = Effects::default();
+        e.play(1, b, 0, 1024, None);
+        assert_eq!(e.instances[0].bend, -258);
     }
 
     #[test]

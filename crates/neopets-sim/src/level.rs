@@ -855,6 +855,9 @@ pub struct HeroView {
     pub swapping: bool,
     /// The hero's attack window (SPEC-0036, frame bit 0x1) opened this tick: a strike.
     pub strike: bool,
+    /// The trigger record's attack word: the selected hero is in a hit-window frame of an
+    /// attack this tick (SPEC-0030 section 3, +0x24; SPEC-0037 Summary).
+    pub in_window: bool,
     /// GetHitPoints(-1): the current hero's hit points, and its maximum (GetHitPointsPercentage
     /// is hp / hp_max).
     pub hp: i32,
@@ -12614,12 +12617,12 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
             state.blackboard.insert((2, 141), 40);
             out.actions.push(Action::ReplaceExterior { slot: 141, plane: -1 });
         }
-        // SPEC-0037 799 S0 (trigger 0; a hero shot is not modelled, so every fire runs it): the
-        // Square context 6; a press with 416 set takes every item 16, opens the lever (object 0
+        // SPEC-0037 799 S0 (trigger 0; a fire by a hero shot is ignored, an attacking body is
+        // not: correction answered 2026-11-28, only the shot word is tested): the Square context 6; a press with 416 set takes every item 16, opens the lever (object 0
         // off, objects 1 and 2 played forward, 2 with wait), sets 663, waits until the hero
         // leaves, 1.5 s, plays them backward and turns object 0 on; with 416 clear line 0. Word 0
         // keeps a running sequence from starting again.
-        (799, 0) if call.state != 0 && state.word(pack, 0) == 0 => {
+        (799, 0) if call.state != 0 && state.word(pack, 0) == 0 && !state.shot_hits.contains(&call.index) => {
             out.prompt = Some(6);
             if call.square && !state.talking {
                 if state.flag(416) {
@@ -12651,15 +12654,15 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
             }
             state.set_word(pack, 1, (c + 1) % 2);
         }
-        // SPEC-0037 784 S1 (trigger 1, every fire; a hero shot never fires it here, and the
-        // attack word is taken as 0): without the button and with 543 clear the Square context
+        // SPEC-0037 784 S1 (trigger 1, every fire but a hero shot's; the line and the walk need
+        // the attack word 0, a body that is not in a hit-window frame): without the button and with 543 clear the Square context
         // 4; with the button, 543 clear and the body: line 5 while 542 is clear, else the walk
         // to locator 2, hero animation 140, object 2 played, 0.6 s, 0.8 s, 15 ticks, line 4 and
         // 543 set (word 2 keeps it from starting twice).
-        (784, 1) if !state.flag(543) => {
+        (784, 1) if !state.flag(543) && !state.shot_hits.contains(&call.index) => {
             if !call.square {
                 out.prompt = Some(4);
-            } else if call.object && !state.talking && state.word(pack, 2) == 0 {
+            } else if call.object && !state.hero.in_window && !state.talking && state.word(pack, 2) == 0 {
                 if !state.flag(542) {
                     out.actions.push(Action::Message { line: 5 });
                 } else {
