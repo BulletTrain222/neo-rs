@@ -423,10 +423,12 @@ pub fn hero_contact(p: &mut Shot, facing: Vec3, guard: bool, shield: Option<i32>
     let f = facing;
     let blocked = guard && d[0] * f[0] + d[1] * f[1] + d[2] * f[2] < 0.0;
     let visual_ok = matches!(p.s.visual, 0..=5 | 7..=14 | 16 | 23);
-    // Behavior 9 rule 2 (R-0034): word 1 holds a Mote, and the shot's element is nonzero and
-    // equals that Mote's element kind, or the kind is 7. The build had it reversed (element 0
-    // only), so a fire shield never sent back the shield lesson's fireball (user's report 38).
-    let reflectable = blocked && matches!(p.s.kind, 0 | 10) && visual_ok && p.s.element != 0 && shield.is_some_and(|k| k == p.s.element || k == 7);
+    // Behavior 9 rule 2 (R-0034): word 1 holds a Mote, and the shot's element is 0, or equals
+    // that Mote's element kind, or the kind is 7 (correction answered 2026-11-28: a shot of
+    // element 0 is always reflected while a Mote is held; the build required a nonzero element
+    // after once having only element 0, which never sent back the shield lesson's fireball,
+    // user's report 38).
+    let reflectable = blocked && matches!(p.s.kind, 0 | 10) && visual_ok && shield.is_some_and(|k| p.s.element == 0 || k == p.s.element || k == 7);
     if reflectable {
         let speed = len(p.velocity);
         // At the owner + (0, 2, 0); a shot with no owner (the shield lesson's launcher, owner
@@ -822,14 +824,15 @@ mod tests {
         let ev: Vec<Event> = (0..10).flat_map(|_| pool.tick(&e)).collect();
         assert_eq!(ev, vec![Event::Hero { damage: 10.0, owner: Some(7), blocked: true, element: 0 }]);
         assert_eq!((taken(10.0, true), taken(2.0, true), taken(10.0, false)), (2.5, 1.0, 10.0));
-        // A fire shield Mote (kind 1): an element-0 shot is only blocked; an element-1 shot is
-        // sent back at its owner (at the origin); an element-4 shot is blocked; a Nova Mote
-        // (kind 7) sends back the element-4 shot (spec vector, Reflect permission).
+        // A fire shield Mote (kind 1): an element-0 shot is sent back too (any Mote reflects
+        // element 0); an element-1 shot is sent back at its owner (at the origin); an element-4
+        // shot is blocked; a Nova Mote (kind 7) sends back the element-4 shot (spec vector,
+        // Reflect permission).
         e.shield = Some(1);
         let mut pool = Pool::default();
         pool.submit(s);
         let ev: Vec<Event> = (0..10).flat_map(|_| pool.tick(&e)).collect();
-        assert_eq!(ev, vec![Event::Hero { damage: 10.0, owner: Some(7), blocked: true, element: 0 }]);
+        assert_eq!(ev.first(), Some(&Event::Reflected { element: 0 }));
         let mut fire = s;
         fire.element = 1;
         let mut pool = Pool::default();

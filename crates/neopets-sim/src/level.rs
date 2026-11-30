@@ -411,6 +411,10 @@ pub enum Action {
     QueryNavmesh { entity: usize, word: u8 },
     /// SetAnimObjPositionOffset's vertical part (ResetAnimObjOffsets is y = 0).
     ObjOffset { obj: usize, y: f32 },
+    /// The 1394 platform rise (SPEC-0041 1394, Platform rise): once per tick the object's
+    /// vertical offset grows by 0.046 from its current value until the object's world height
+    /// (its animated position plus the offset) reaches `height`; waited.
+    ObjRise { obj: usize, height: f32 },
     /// SPEC-0059 section 5, the 758 finish gate's freeze: T = the timer value, kept in word 3 as
     /// float bits, and the timer shown at T counting down to T.
     FreezeTrial,
@@ -11983,48 +11987,117 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
                 Action::ActivateTimer { start: 50.0, limit: 0.0, up: false },
             ]);
         }
-        // The checkpoint levers S1 to S4 (triggers 15, 18, 16, 17): once per load, while the busy
-        // word is clear; the Square context 4; a press stops the clock, moves the hero to the
-        // lever, plays hero animation 140 and the lever, its camera, swaps the hero, moves to the
-        // new checkpoint and re-arms the 50 s clock.
+        // The checkpoint levers S1 to S4 (triggers 15, 18, 16, 17; SPEC-0041 1394, rewritten to
+        // the whole-area pass of 2026-11-28): once per load, while the busy word is clear, the
+        // Square context 4. A press: the stop step (sound 5, the clock off), the hero to the
+        // lever's locator, hero animation 140, the lever object hidden and played (waited), its
+        // partner shown; the platform rise (the stop step again, camera 11, 1.0 s, sound 6, object
+        // 2 raised 0.046 a tick to height 0.2, sound 6 killed, 1.0 s); then each lever's scene. S1
+        // swaps to Roberta at locator 1; S3 and S2 swap to Tor or Roberta at 15 or 16 and open the
+        // door object 3 or 4 under camera 4 or 5; these three store their checkpoint and re-arm
+        // the 50 s clock. S4 (the final lever) plays the exit scene (objects 1, 7 and 8 shown,
+        // object 2 hidden, cameras 12, 7 and 6, the two walks), returns objects 5 and 6 to their
+        // start poses, ends in swap mode 5 then 2, sets the final word and does not re-arm.
         (1394, 15..=18) if call.state != 0 && state.word(pack, 4) == 0 && state.word(pack, routine - 10) == 0 => {
             out.prompt = Some(4);
             if call.square && !state.talking {
                 state.set_word(pack, routine - 10, 1);
-                let (a, b, hero, cp, track) = match routine {
-                    15 => (10, 11, 1, (1, 3), 11),
-                    16 => (12, 13, 0, (15, 4), 4),
-                    18 => (16, 17, 1, (16, 5), 5),
-                    _ => (14, 15, 0, (8, 4), 12),
+                let (a, b, cp) = match routine {
+                    15 => (10, 11, (1, 3)),
+                    16 => (12, 13, (15, 4)),
+                    18 => (16, 17, (16, 5)),
+                    _ => (14, 15, (8, 4)),
                 };
                 state.set_word(pack, 21, cp.0);
                 state.set_word(pack, 22, cp.1);
                 if routine == 17 {
                     state.set_word(pack, 3, 1);
                 }
+                let camera = |track: usize| Action::PlayCamera { track, wait: false, end: 1, speed: 1.0 };
+                let stop = [Action::PlaySoundNoRestart { cue: 5, locator: None }, Action::DeactivateTimer];
+                out.actions.push(Action::HoldHero);
+                out.actions.extend(stop.clone());
                 out.actions.extend([
-                    Action::HoldHero,
-                    Action::PlaySound { cue: 5, locator: None },
-                    Action::DeactivateTimer,
                     Action::MoveHero { locator: routine as usize },
                     Action::HeroAnim { anim: 140, wait: false },
-                    Action::PlayAnim { obj: a, speed: 1.0, wait: true },
                     Action::DeactivateObj { obj: a },
+                    Action::PlayAnim { obj: a, speed: 1.0, wait: true },
                     Action::InitObjOn { obj: b, end: false },
-                    Action::PlayCamera { track, wait: false, end: 1, speed: 1.0 },
-                    wait(1.0),
-                    Action::PlaySound { cue: 6, locator: None },
-                    Action::KillSound { cue: 6, locator: None },
-                    Action::FadeOut { seconds: 0.5, wait: true },
-                    Action::SwapMode { mode: 2 },
-                    Action::SwitchHero { hero, effects: false, flash: false },
-                    Action::SwapMode { mode: 3 },
-                    Action::MoveHero { locator: cp.0 as usize },
-                    Action::ReturnCamera { preset: cp.1, release: true },
-                    Action::FadeIn { seconds: 1.0, wait: true },
-                    Action::ObjOffset { obj: 2, y: 0.0 },
-                    Action::ActivateTimer { start: 50.0, limit: 0.0, up: false },
                 ]);
+                out.actions.extend(stop);
+                out.actions.extend([
+                    camera(11),
+                    wait(1.0),
+                    Action::PlaySoundNoRestart { cue: 6, locator: None },
+                    Action::ObjRise { obj: 2, height: 0.2 },
+                    Action::KillSound { cue: 6, locator: None },
+                    wait(1.0),
+                ]);
+                let rearm = Action::ActivateTimer { start: 50.0, limit: 0.0, up: false };
+                match routine {
+                    15 => out.actions.extend([
+                        Action::FadeOut { seconds: 0.5, wait: true },
+                        Action::SwapMode { mode: 2 },
+                        Action::SwitchHero { hero: 1, effects: false, flash: false },
+                        Action::SwapMode { mode: 3 },
+                        Action::MoveHero { locator: 1 },
+                        Action::ReturnCamera { preset: 3, release: true },
+                        wait(1.0),
+                        Action::FadeIn { seconds: 1.0, wait: true },
+                        rearm,
+                    ]),
+                    16 | 18 => {
+                        let (hero, at, track, door) = if routine == 16 { (0, 15, 4, 3) } else { (1, 16, 5, 4) };
+                        out.actions.extend([
+                            Action::FadeOut { seconds: 0.5, wait: true },
+                            Action::SwapMode { mode: 2 },
+                            Action::SwitchHero { hero, effects: false, flash: false },
+                            Action::SwapMode { mode: 3 },
+                            Action::MoveHero { locator: at },
+                            camera(track),
+                            wait(1.0),
+                            Action::FadeIn { seconds: 0.5, wait: true },
+                            wait(1.0),
+                            Action::PlayAnim { obj: door, speed: 1.0, wait: true },
+                            Action::ReturnCamera { preset: track as i32, release: true },
+                            rearm,
+                        ]);
+                    }
+                    _ => out.actions.extend([
+                        camera(12),
+                        Action::InitObjOn { obj: 1, end: false },
+                        Action::InitObjOn { obj: 7, end: false },
+                        Action::InitObjOn { obj: 8, end: false },
+                        Action::DeactivateObj { obj: 2 },
+                        Action::PlayAnim { obj: 7, speed: 1.0, wait: false },
+                        Action::PlayAnim { obj: 8, speed: 1.0, wait: true },
+                        wait(0.5),
+                        camera(7),
+                        Action::PlayAnim { obj: 6, speed: 1.0, wait: false },
+                        Action::WalkHero { locator: 7, wait: false, orient: true },
+                        wait(1.5),
+                        Action::FadeOut { seconds: 0.5, wait: true },
+                        Action::MoveHero { locator: 18 },
+                        Action::SwapMode { mode: 2 },
+                        Action::SwitchHero { hero: 0, effects: false, flash: false },
+                        Action::SwapMode { mode: 3 },
+                        camera(6),
+                        wait(1.0),
+                        Action::FadeIn { seconds: 0.5, wait: false },
+                        wait(1.0),
+                        Action::PlayAnim { obj: 5, speed: 1.0, wait: false },
+                        Action::WalkHero { locator: 6, wait: false, orient: true },
+                        wait(2.0),
+                        Action::FadeOut { seconds: 0.5, wait: true },
+                        Action::MoveHero { locator: 8 },
+                        Action::ReturnCamera { preset: -1, release: true },
+                        Action::PlayAnim { obj: 5, speed: -1.0, wait: false },
+                        Action::PlayAnim { obj: 6, speed: -1.0, wait: false },
+                        Action::FadeIn { seconds: 0.5, wait: true },
+                        Action::SwapMode { mode: 5 },
+                        Action::SwapMode { mode: 2 },
+                    ]),
+                }
             }
         }
         // SPEC-0045 934 area threads 9 to 11 (triggers 0 to 2, entering with the body): wait while
@@ -13095,8 +13168,9 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
         // context 4; a new press passes its own gate (17 and 20: stage 31; 18: flag 162 set and
         // 167 clear; 19: stage 30), then walks the hero to locator 100 to 103, plays hero
         // animation 140 and the object, and swaps it for 16, 18, 20 or 22; 17 also sets flag 15
-        // when clear and clears the teleport-6 word; 18 plays camera 7 and hero animation 0, 19
-        // camera 4, 20 object 7 and camera 5; then the camera returns. A failed gate: line 18.
+        // when clear and clears the teleport-6 word; 18 plays camera 7 and object 0 (no hero
+        // animation: corrected 2026-11-28), 19 camera 4, 20 object 7 and camera 5; then the camera
+        // returns. A failed gate: line 18.
         // Entering 19 stops effects 9 and 10.
         (1098, 17..=20) if call.state != 0 && call.object && state.word(pack, routine) == 0 => {
             let k = (routine - 17) as usize;
@@ -13128,7 +13202,7 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
                             state.set_word(pack, 0, 0);
                         }
                         // Lever 18: camera 7 (no wait), object 0 once with a wait, then 1.0 s.
-                        18 => out.actions.extend([Action::PlayCamera { track: 7, wait: false, end: 1, speed: 1.0 }, Action::HeroAnim { anim: 0, wait: false }, Action::PlayAnim { obj: 0, speed: 1.0, wait: true }, wait(1.0)]),
+                        18 => out.actions.extend([Action::PlayCamera { track: 7, wait: false, end: 1, speed: 1.0 }, Action::PlayAnim { obj: 0, speed: 1.0, wait: true }, wait(1.0)]),
                         // Lever 19: camera 4 starts, object 3 (the west gallery panels) plays once
                         // with a wait, then 1.0 s (SPEC-0067 16.3.1, SPEC-0045 1098).
                         19 => out.actions.extend([camera(4), Action::PlayAnim { obj: 3, speed: 1.0, wait: true }, wait(1.0)]),
@@ -21892,6 +21966,14 @@ mod tests {
         on_trigger(1394, 11, enter(11), &mut s);
         assert!(s.flag(104) && s.flag(353));
         assert_eq!(on_trigger(1394, 12, enter(12), &mut s).actions, vec![Action::ReplaceExterior { slot: 158, plane: -1 }]);
+        // Every lever raises the platform; S3 opens door 3. The final lever S4 (trigger 17) ends
+        // in swap mode 5 then 2 and does not re-arm the clock (SPEC-0041 1394, SPEC-0053).
+        assert!(out.actions.contains(&Action::ObjRise { obj: 2, height: 0.2 }) && out.actions.contains(&Action::PlayAnim { obj: 3, speed: 1.0, wait: true }));
+        s.set_word(1394, 4, 0);
+        let last = on_trigger(1394, 17, enter(17), &mut s).actions;
+        assert!(last.ends_with(&[Action::SwapMode { mode: 5 }, Action::SwapMode { mode: 2 }]), "{last:?}");
+        assert!(last.contains(&Action::ObjRise { obj: 2, height: 0.2 }) && !last.iter().any(|a| matches!(a, Action::ActivateTimer { .. })));
+        assert_eq!(s.word(1394, 3), 1);
     }
 
     #[test]
@@ -23322,13 +23404,14 @@ mod tests {
         assert_eq!(runs, [false, false, false, true]);
         assert!(s.flag(194));
         // Switch 18 (R-0113): with 162 clear a press shows line 18; with 162 set and 167 clear it
-        // swaps object 17 for 18 once (camera 7, hero animation 0). Switch 20 needs stage 31.
+        // swaps object 17 for 18 once (camera 7 and object 0, no hero animation 0). Switch 20
+        // needs stage 31.
         let press = |index| TriggerCall { index, state: 2, object: true, square: true, block: -1 };
         assert_eq!(on_trigger(1098, 18, press(18), &mut s).actions, vec![Action::Message { line: 18 }]);
         s.set(162, true);
         let a = on_trigger(1098, 18, press(18), &mut s).actions;
         assert!(a.contains(&Action::WalkHero { locator: 101, wait: true, orient: true }) && a.contains(&Action::InitObjOn { obj: 18, end: false }));
-        assert!(a.contains(&Action::HeroAnim { anim: 0, wait: false }));
+        assert!(!a.contains(&Action::HeroAnim { anim: 0, wait: false }) && a.contains(&Action::PlayAnim { obj: 0, speed: 1.0, wait: true }));
         assert!(on_trigger(1098, 18, press(18), &mut s).actions.is_empty());
         assert_eq!(on_trigger(1098, 20, press(20), &mut s).actions, vec![Action::Message { line: 18 }]);
         s.set(31, true);

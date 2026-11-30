@@ -1364,6 +1364,8 @@ enum Wait {
     Choice(u8),
     /// PlayAnim with WAIT: while the object is in play-once state.
     ObjAnim(u32, usize),
+    /// The platform rise: object `usize` of world `u32` until its world height reaches the f32.
+    ObjRise(u32, usize, f32),
     /// A wheel spin until it stops.
     WheelSpin,
     /// While a 1217 cage record is in state 4.
@@ -3977,6 +3979,7 @@ impl Play {
             Wait::Item(item) => self.state.has_item(item),
             Wait::Cage(i) => self.state.burrows.as_ref().and_then(|b| b.cages.get(i)).is_none_or(|c| c.state != 4),
             Wait::ObjAnim(pack, i) => [&self.world].into_iter().chain(self.other.as_ref()).find(|w| w.pack == pack).and_then(|w| w.object_anims.get(i)).is_none_or(|a| a.state != 2),
+            Wait::ObjRise(pack, i, h) => self.object_matrix(pack, i).is_none_or(|m| m[13] >= h),
         }
     }
 
@@ -3986,6 +3989,16 @@ impl Play {
         for t in &mut self.threads {
             if let Some(Wait::Ticks(n)) = t.wait.as_mut() {
                 *n = n.saturating_sub(1);
+            }
+        }
+        // SPEC-0041 1394 Platform rise: a rising object not yet at its height goes up 0.046.
+        let rising: Vec<(u32, usize, f32)> = self.threads.iter().filter_map(|t| match t.wait {
+            Some(Wait::ObjRise(pack, i, h)) => Some((pack, i, h)),
+            _ => None,
+        }).collect();
+        for (pack, i, h) in rising {
+            if !self.wait_done(Wait::ObjRise(pack, i, h)) {
+                *self.obj_offset.entry((pack, i)).or_insert(0.0) += 0.046;
             }
         }
         let mut i = 0;
@@ -5007,6 +5020,7 @@ impl Play {
                 Action::ObjOffset { obj, y } => {
                     self.obj_offset.insert((pack, obj), y);
                 }
+                Action::ObjRise { obj, height } => return Some(Wait::ObjRise(pack, obj, height)),
                 Action::FreezeTrial => {
                     let t = self.state.timer.value;
                     self.state.set_word(pack, 3, t.to_bits() as i32);
@@ -16326,9 +16340,11 @@ impl Play {
     /// SPEC-0019 per tick for the Werelupe King (class 32) in the current world: the host's
     /// measurements (the hit, the reach test, the hand point, the ground), the controller tick and
     /// its requests (the clip, the steering and travel, the hits, the rings, the phase events and
-    /// flag 273). The reach test's weapon cylinder (radius 2.5, length 7.0, from 1.5 behind the
-    /// anchor) is taken from a chest-high anchor along the facing, since the anchor is not given;
-    /// the hero's body records are taken as one 1.0 by 3.5 upright cylinder.
+    /// flag 273). The reach test's weapon cylinder (radius 2.5, length 7.0) is centred 1.5
+    /// behind attachment point 0 along its third axis, so it covers the hand - 5.0 to + 2.0
+    /// (SPEC-0019 Hit test and blocking, corrected 2026-11-28; a chest-high point along the
+    /// facing stands in when the model has no attachment 0); the hero's body records are taken
+    /// as one 1.0 by 3.5 upright cylinder, and the sweep from the previous pose is not built.
     /// SPEC-0014 per tick for the Ixi Chief (class 11) in the current world: the view (the hero's
     /// attack, guard and state; the missile contact of a hero shot's 120-tick path with the boss's
     /// body; the hits it took; the monster weapon tests of attach points 0 to 4 on the clip's
@@ -16531,9 +16547,9 @@ impl Play {
             let attacking = self.player.attack.is_some();
             let c = &mut self.characters[i];
             let fwd = unit([c.facing[0], 0.0, c.facing[2]]);
-            let anchor = add(c.position, [0.0, 2.0, 0.0]);
-            let p0 = add(anchor, scale(fwd, -1.5));
-            let e1 = add(p0, scale(fwd, 7.0));
+            let (anchor, axis) = Self::attach_frame(c, 0).map_or((add(c.position, [0.0, 2.0, 0.0]), fwd), |m| (m.t, unit(m.cols[2])));
+            let p0 = add(anchor, scale(axis, -5.0));
+            let e1 = add(anchor, scale(axis, 2.0));
             let dist3 = (0..3).map(|k| (hero[k] - c.position[k]).powi(2)).sum::<f32>().sqrt();
             let reach = dist3 <= 65.0 && neopets_sim::gnarfas::segment_distance(p0, e1, hero, add(hero, [0.0, 3.5, 0.0])) <= 2.5 + 1.0;
             let clip = c.anim.clip_state();
@@ -18129,7 +18145,9 @@ impl Play {
         }
     }
 
-    /// SPEC-0036 Health and death, step 3: state 16, the melee hit list cleared.
+    /// SPEC-0036 Health and death, step 3: state 16, the music excitement 0 and the statuses
+    /// off; the melee hit list is cleared only by leaving the attack state (corrected
+    /// 2026-11-28: the default death does not clear it itself).
     fn default_death(&mut self) {
         // SPEC-0055 Death cue test: sound event 3 (stinger 3, "Character Dies") while the other
         // hero is not dead (Roberta is not in this build and counts as alive).
@@ -18137,8 +18155,11 @@ impl Play {
         // The "knocked out" voice cue, at the hero, do-not-restart.
         let p = self.player.loco.position();
         self.sound.play(neopets_sim::sound::VOICE, 2, neopets_sim::sound::Play { emitter: Some(p), do_not_restart: true, ..Default::default() });
-        self.player.attack = None;
-        self.player.hit_list.clear();
+        if self.player.attack.take().is_some() {
+            self.player.hit_list.clear();
+        }
+        // SPEC-0009 Intensity inputs: a default death sets the excitement value to 0.
+        self.intensity.x = 0.0;
         self.player.statuses.clear_all();
         self.player.loco.die();
     }
@@ -19959,11 +19980,13 @@ impl Play {
     const HERO_DISPLAY: u64 = u64::MAX;
 
     /// The hero's status apply from a hit, a shot or a script, with the immunity block's
-    /// one-shot (SPEC-0036 Status display and cues) at the hero's origin (R-0045).
+    /// one-shot (SPEC-0036 Status display and cues) at attach point 7 (corrected 2026-11-28;
+    /// it was the hero's origin), the origin when the model has no point 7.
     fn hero_status(&mut self, code: i32, seconds: i32) -> bool {
         if let Some(fx) = self.player.statuses.immunity_block(code) {
             let table = self.effect_table.clone();
-            self.effects.one_shot(&table, fx, self.player.loco.position(), neopets_sim::effect::IDENTITY, &mut self.rng);
+            let at = self.hero_attach(7).map_or(self.player.loco.position(), |a| a.t);
+            self.effects.one_shot(&table, fx, at, neopets_sim::effect::IDENTITY, &mut self.rng);
         }
         self.player.statuses.apply(code, seconds)
     }
