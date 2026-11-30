@@ -3821,7 +3821,8 @@ impl Play {
         self.step_thread(i);
     }
 
-    /// A thread started by this trigger's callback is still running (it has calls left or waits).
+    /// A thread started by this trigger's (or door's) callback is still running (it has calls
+    /// left or waits).
     fn trigger_running(&self, key: (u32, u16)) -> bool {
         self.threads.iter().any(|t| t.trigger == Some(key) && (t.wait.is_some() || !t.calls.is_empty()))
     }
@@ -12316,18 +12317,24 @@ impl Play {
         if self.world.scripted_doors {
             // SPEC-0006 Doors, item 5: the registered callback decides. Context 0 starts on
             // contact; otherwise the door posts the context as its prompt and the callback starts
-            // on a Square press edge with the confirm flag set, which it never clears.
+            // on a Square press edge with the confirm flag set, which it never clears. A contact
+            // while the door's callback still runs posts no prompt and starts nothing (correction
+            // answered 2026-11-28).
+            let key = (self.world.pack, DOOR_THREAD + n as u16);
+            if self.trigger_running(key) {
+                return;
+            }
             match level::teleport_context(self.world.pack, n) {
                 None => self.last_door = format!("door {n}: script door of {} not described yet", self.world.pack),
                 Some(0) => {
                     let actions = level::on_teleport(self.world.pack, n, &mut self.state);
-                    self.apply(&actions);
+                    self.apply_for(&actions, Some(key));
                 }
                 Some(c) => {
                     self.door_prompt = Some(c);
                     if self.square_now && self.confirm {
                         let actions = level::on_teleport(self.world.pack, n, &mut self.state);
-                        self.apply(&actions);
+                        self.apply_for(&actions, Some(key));
                     }
                 }
             }
@@ -24046,6 +24053,10 @@ fn boot_string(boot: &[u8], va: u32) -> Vec<u8> {
 /// The hit flash: 14 frames (a 4-frame and a 10-frame stage) with colour-override slot 1 at
 /// (1.5, 0.5, 0.5) (SPEC-0046 Per-frame draw order, step 6).
 pub const HIT_FLASH: u8 = 14;
+
+/// The thread key base of script door callbacks (trigger keys are below it; animated-trigger
+/// records use 0x8000 and above).
+const DOOR_THREAD: u16 = 0x7000;
 /// `apart_door` when player 2 walked into the next area (no door).
 pub const WALKED_APART: usize = usize::MAX;
 pub const FLASH_COLOUR: [[f32; 3]; 15] = [[1.5, 0.5, 0.5]; 15];

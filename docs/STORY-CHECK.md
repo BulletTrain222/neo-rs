@@ -11,8 +11,8 @@ The run reached the end of the list (exit 0).
 | gameover | 1 | The hero died and the world was torn down |
 | manual | 37 | Kind not automated (minigames, pushes, climbs, shots) |
 | nocheck | 96 | Ran, but its Done condition is not machine-readable |
-| already | 34 | Done already held from earlier goals |
-| pass | 201 | Done condition reached |
+| already | 33 | Done already held from earlier goals |
+| pass | 202 | Done condition reached |
 
 ## Failed goals
 
