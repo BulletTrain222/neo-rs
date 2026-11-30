@@ -1339,6 +1339,10 @@ struct Thread {
     pack: u32,
     calls: std::collections::VecDeque<Action>,
     wait: Option<Wait>,
+    /// The script trigger whose callback started this thread (pack, record key): while it runs the
+    /// fire step starts no other (SPEC-0030 section 3: the callback starts only when the record's
+    /// thread handle is empty).
+    trigger: Option<(u32, u16)>,
 }
 
 /// What a blocking script call waits for.
@@ -3798,12 +3802,22 @@ impl Play {
     /// Start a handler's calls as a script thread and run it until it waits (SPEC-0030 section
     /// 4): calls without a wait take effect at once.
     pub fn apply(&mut self, actions: &[Action]) {
+        self.apply_for(actions, None);
+    }
+
+    /// `apply` for a trigger's callback: the thread carries the trigger's record key.
+    fn apply_for(&mut self, actions: &[Action], trigger: Option<(u32, u16)>) {
         if actions.is_empty() {
             return;
         }
-        self.threads.push(Thread { pack: self.world.pack, calls: actions.iter().copied().collect(), wait: None });
+        self.threads.push(Thread { pack: self.world.pack, calls: actions.iter().copied().collect(), wait: None, trigger });
         let i = self.threads.len() - 1;
         self.step_thread(i);
+    }
+
+    /// A thread started by this trigger's callback is still running (it has calls left or waits).
+    fn trigger_running(&self, key: (u32, u16)) -> bool {
+        self.threads.iter().any(|t| t.trigger == Some(key) && (t.wait.is_some() || !t.calls.is_empty()))
     }
 
     /// Run thread i until a call waits or its calls run out.
@@ -3844,6 +3858,20 @@ impl Play {
             if let Action::CyclePass { index, slot, candidates, next } = a {
                 for x in self.cycle_pass(index, slot, candidates, next).into_iter().rev() {
                     self.threads[i].calls.push_front(x);
+                }
+                continue;
+            }
+            // The 1081 wait loop: while any of the AIs is still there and not dead, each one not in
+            // agro (mode 19) is put on agro, one tick, and the test again.
+            if let Action::AgroWhileActive { entities } = a {
+                let here = |e: usize| self.characters.iter().find(|c| c.pack == pack && c.entity == Some(e));
+                let live: Vec<usize> = entities.into_iter().filter(|&e| here(e).is_some() && !self.killed.contains(&(pack, e))).collect();
+                if !live.is_empty() {
+                    let mut v: Vec<Action> = live.into_iter().filter(|&e| !here(e).and_then(|c| c.enemy.as_ref()).is_some_and(|x| x.state == 19)).map(|entity| Action::Agro { entity }).collect();
+                    v.extend([Action::Sleep { ticks: 1 }, a]);
+                    for x in v.into_iter().rev() {
+                        self.threads[i].calls.push_front(x);
+                    }
                 }
                 continue;
             }
@@ -4222,7 +4250,7 @@ impl Play {
                     self.apply(&[Action::PlaySound { cue: if won { win } else { loss }, locator: None }]);
                     self.last_fx = format!("wheel stopped at {:.1} on cell {}: {} on tick {}", w.angle, w.cell(), if won { "win" } else { "loss" }, self.ticks);
                 }
-                Action::WheelRound | Action::CyclePass { .. } => {}
+                Action::WheelRound | Action::CyclePass { .. } | Action::AgroWhileActive { .. } => {}
                 Action::WalkPath { entity, path, wait } => {
                     let route = [&self.world].into_iter().chain(self.other.as_ref()).find(|w| w.pack == pack).and_then(|w| w.route(path));
                     let c = self.entity_mut(pack, entity)?;
@@ -11579,6 +11607,12 @@ impl Play {
                 continue;
             }
             let Some(&routine) = self.world.routines.get(&i) else { continue };
+            // The callback starts only when no thread of it is running (the bed of 1335 pressed again
+            // during its fade started a second scene, and the fades held each other forever).
+            let key = (self.world.pack, i);
+            if self.trigger_running(key) {
+                continue;
+            }
             let call = level::TriggerCall { index: i, state: rec.state, object: rec.object, square, block: rec.block };
             self.state.talking = self.dialogue_open;
             if self.world.pack == 1066 {
@@ -11590,7 +11624,7 @@ impl Play {
             if out.prompt.is_some() && self.door_prompt.is_none() && !self.talk_prompt {
                 self.door_prompt = out.prompt;
             }
-            self.apply(&out.actions);
+            self.apply_for(&out.actions, Some(key));
         }
         for r in self.world.records.values_mut() {
             r.decay(frame);
@@ -11618,13 +11652,17 @@ impl Play {
             let rec = self.world.records.entry(BASE + (h as u16) * 64 + k).or_default();
             rec.fire(frame, true, -1);
             let rec = *rec;
+            let key = (pack, BASE + (h as u16) * 64 + k);
+            if self.trigger_running(key) {
+                continue;
+            }
             let call = level::TriggerCall { index: k, state: rec.state, object: rec.object, square, block: -1 };
             self.state.talking = self.dialogue_open;
             let out = level::on_trigger(pack, routine, call, &mut self.state);
             if out.prompt.is_some() && self.door_prompt.is_none() && !self.talk_prompt {
                 self.door_prompt = out.prompt;
             }
-            self.apply(&out.actions);
+            self.apply_for(&out.actions, Some(key));
         }
     }
 

@@ -69,6 +69,8 @@ def spots(g, depth=0):
         near = re.findall(r'(?:placed at|first load at|script group \d+: \w+ (?:base |centre )?|locator \d+ )\((-?[\d.]+), (-?[\d.]+), (-?[\d.]+)\)', g['target'] + ' ' + g['notes'])
         return [(float(a), float(b), float(c)) for a, b, c in near]
     ts = [(float(x), None if y in ('.', 'y') else float(y), float(z)) for x, y, z in TUPLE.findall(g['target'])]
+    # A facing such as (0.766, -0.643, 0.0) is a direction, not a place.
+    ts = [t for t in ts if not all(abs(c) <= 1.0 for c in (t[0], t[2]) + ((t[1],) if t[1] is not None else ()))]
     if g['kind'] == 'WALK' and ts:
         return ts[-1:]
     if g['kind'] == 'PICK' and ts:
@@ -111,10 +113,15 @@ def nums(s):
 
 # Rows that need an exact number of presses, from their own text: goal: (trigger, presses), in order.
 # Goal 532 presses its first button twice: the first can land before the warp in, and a button works once per load.
-PRESSES = {532: [(1, 2), (3, 1), (6, 1)], 533: [(18, 3), (19, 2), (20, 1), (21, 1)], 537: [(0, 2)], 538: [(1, 6)], 539: [(2, 7), (3, 1)]}
+PRESSES = {379: [(16, 1), (17, 1), (18, 1)], 532: [(1, 2), (3, 1), (6, 1)], 533: [(18, 3), (19, 2), (20, 1), (21, 1)], 537: [(0, 2)], 538: [(1, 6)], 539: [(2, 7), (3, 1)]}
 SWINGS = {54: [4], 122: [0], 123: [0], 127: [0]}
 # Points to stand on in turn: goal 77's slot B changes only when hall trigger 14 is entered again (SPEC-0045 1098).
-SPOTS = {77: '-70,-62,-128.1;0,0,-128.1'}
+# Goal 560: the middle of 1363's trigger 2 box (the row gives its corner, which lies on its edge). Goal 399: none, the
+# arrival scene puts the hero in the arena (the row's point lies elsewhere).
+SPOTS = {77: '-70,-62,-128.1;0,0,-128.1', 399: '', 427: '-208.8,-500.5,-0.6', 560: '0,68.05,29.9'}
+# Goals whose pack is loaded again at their start, for its load-time tests: the Faerie Sisters' arena thread runs only
+# with 320 and 31 on when 1122 loads (SPEC-0058 row 500), and the checker forces 320 when goal 447 fails.
+RELOAD = {449}
 lines = []
 for g in goals:
     if not first <= g['n'] <= last:
@@ -127,6 +134,11 @@ for g in goals:
                 lines.append('\t'.join([str(100000 + g['n'] * 100 + k), 'PRESS', str(pack), '', '', '', nums(n_['on']), nums(n_['off']), nums(n_['held']), '', '', '', '', '', '200', str(trigger), '', '']))
         g['kind'] = 'WAIT'
         g['needs'] = None
+    # A walk whose way out is a door rectangle (the 1078 exit): a door goal at that rectangle, pressed, in the pack
+    # being left.
+    door_walk = g['kind'] == 'WALK' and 'kind door' in g['target'] + ' ' + g['notes']
+    if door_walk:
+        g['kind'] = 'DOOR'
     # An exit trigger lies in the pack being left; other walks end in the last pack named.
     exits = g['done'] and g['done']['pack'] and re.search(r'[Ee]xit|[Tt]rigger', g['target']) and not re.search(r'[Ll]egs?', g['target'])
     pack = (g['packs'][-1] if g['kind'] == 'WALK' and not exits else g['packs'][0]) if g['packs'] else ''
@@ -152,7 +164,7 @@ for g in goals:
             name, ids = '', '6,7'
     # Fights that need a real attack of a given kind, not a defeat: the checker cannot perform them yet.
     # A chain of doors named in one row: the checker goes straight to its last pack.
-    if g['kind'] == 'DOOR' and g['target'].count(' to ') >= 2 and len(g['packs']) >= 2:
+    if g['kind'] == 'DOOR' and not door_walk and g['target'].count(' to ') >= 2 and len(g['packs']) >= 2:
         g['kind'] = 'WALK'
         g['target'] = ''
     # Lessons a plain combo can pass: beside the target, facing it, swinging.
@@ -176,6 +188,11 @@ for g in goals:
     if g['kind'] == 'TALK' and hall:
         visits = nums(range(int(hall.group(1)), int(hall.group(2) or hall.group(1)) + 1))
     trigger = tr.group(1) if tr and g['kind'] in ('SQUARE', 'WALK', 'DOOR') else ''
+    # A door row that names its door plane by index ("Door 0, Square"): the runner puts the hero in that plane.
+    dm = re.match(r'\s*Door(?: index)? (\d+)', g['target']) if g['kind'] == 'DOOR' else None
+    door = dm.group(1) if dm else ''
+    if g['kind'] == 'DOOR' and ('kind door' in g['target'] + ' ' + g['notes'] or door):
+        trigger = ''
     n, d = g['needs'] or dict(on=set(), off=set(), held=set()), g['done']
     done = []
     if d:
@@ -183,7 +200,12 @@ for g in goals:
     z = d or dict(on=set(), off=set(), held=set(), gone=set())
     place = ';'.join(f'{a},{c}' + (f',{b}' if b is not None else '') for a, b, c in spots(g))
     place = SPOTS.get(g['n'], place)
-    lines.append('\t'.join([str(g['n']), g['kind'], str(pack), place, name, ids, nums(n['on']), nums(n['off']), nums(n['held']), ','.join(done), nums(set(z['on']) | set(g['raised'])), nums(z['off']), nums(z['held']), nums(z['gone']), str(TICKS.get(g['kind'], 1500)), trigger, others, visits, re.sub(r'\s+', ' ', (g['target'] + ' ' + g['notes']).strip())[:600]]))
+    # A spot given here is where the hero stands; the trigger's own point is not used.
+    if g['n'] in SPOTS:
+        trigger = ''
+    if door:
+        place = ''
+    lines.append('\t'.join([str(g['n']), g['kind'], str(pack), place, name, ids, nums(n['on']), nums(n['off']), nums(n['held']), ','.join(done), nums(set(z['on']) | set(g['raised'])), nums(z['off']), nums(z['held']), nums(z['gone']), str(TICKS.get(g['kind'], 1500)), trigger, others, visits, re.sub(r'\s+', ' ', (g['target'] + ' ' + g['notes']).strip())[:600], door, '1' if g['n'] in RELOAD else '']))
 path = os.path.join(private, 'goals.tsv')
 open(path, 'w', encoding='utf-8', newline='\n').write('\n'.join(lines) + '\n')
 env = {k: v for k, v in os.environ.items() if not k.startswith('NEOPETS_')}

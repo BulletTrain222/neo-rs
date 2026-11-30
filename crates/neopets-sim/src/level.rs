@@ -317,6 +317,10 @@ pub enum Action {
     RegisterInstance { routine: u8, trigger: u16, group: usize },
     /// Wait until a module word of the thread's pack is 0.
     WaitWord { word: u8 },
+    /// The 1081 wait loop (SPEC-0042 1081 T2 step 4): while any of these AI characters is still
+    /// active (spawned and not dead), each one whose agro query is false (AI mode not 19) is put on
+    /// agro, one tick is slept and the test made again; the thread goes on once all are gone.
+    AgroWhileActive { entities: [usize; 3] },
     /// SetAnimObjAdditionRotY: the object's added yaw about its own Y axis, in degrees.
     ObjYaw { obj: usize, degrees: f32 },
     /// Wait, one tick at a time, until the hero holds an item.
@@ -9173,18 +9177,21 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
             }
         }
         // SPEC-0042 1081 T0 (trigger 0, the hero): the fade, 314 and 315, the load of eW 105.
-        // SPEC-0042 1081 T2 (trigger 2, entering, flag 41 clear): the hero to locator 2, object 6
-        // (its cue 5), camera 5, 0.5 s, shake (0.5 s, 0.3); group 1's effect; 1 s, camera 4, 2 s,
-        // a 0.5 s fade out, the camera back, object 4, a fade in. With AI 14, 13 and 12 none
-        // active (taken as all dead): the reward scene (the hero to locator 3, camera 8, group 0's
-        // effect, shake (2 s, 1), breakable 0 broken, object 3 played, the walk to locator 4, hero
-        // animations 178 and 164, camera 9, object 3 off, item 103, flag 313, the weapon drawn,
-        // camera 7, objects 6, 4 and 7 off, object 5 on and played (its cue 6), object 8 played,
-        // the camera back, a fade in, flag 41); otherwise those still active turn aggressive
-        // (Low for the branch order).
+        // SPEC-0042 1081 T2 (trigger 2, entering, flag 41 clear; story goal 431, answered
+        // 2026-11-28): 1. the hero to locator 2, object 6 (its cue 5), camera 5, 0.5 s, shake
+        // (0.5 s, 0.3); 2. group 1's effects; 3. 1 s, camera 4 (waited), 2 s, a 0.5 s fade out
+        // (waited), the normal camera at distance 5, object 4 (the wall that shuts the hero in), a
+        // 0.5 s fade in; 4. the wait loop: AI 14, 13 and 12 kept on agro until all three are gone;
+        // 5. a 0.5 s fade out, the hero to locator 3, a 0.5 s fade in, camera 8, group 0's effects,
+        // shake (2 s, 1), breakable 0 broken, object 3 played (waited), 2 s, the walk to locator 4
+        // (waited), hero animation 178 (waited), camera 9, object 3 off, item 103, flag 313, the
+        // weapon drawn, hero animation 164 (waited), 1 s, camera 7, object 6 off, object 5 on and
+        // played (its cue 6), object 8 played (waited), objects 4 and 7 off, a 0.5 s fade out
+        // (waited), the normal camera at distance 10, a 0.5 s fade in (waited) and flag 41 last, so
+        // a visit left before the three are gone repeats the sequence at the next load. The first
+        // fade of step 5 is taken as waited (the spec gives no wait).
         (1081, 2) if call.object && call.state == 1 && !state.flag(41) => {
-            let v = &mut out.actions;
-            v.extend([
+            out.actions.extend([
                 Action::MoveHero { locator: 2 },
                 Action::PlayAnim { obj: 6, speed: 1.0, wait: false },
                 Action::PlayCamera { track: 5, wait: false, end: 1, speed: 1.0 },
@@ -9192,46 +9199,43 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
                 Action::CameraShakeMode { kind: 0, duration: 0.5, strength: 0.3 },
                 Action::GroupEffects { group: 1 },
                 wait(1.0),
-                camera(4),
+                Action::PlayCamera { track: 4, wait: true, end: 1, speed: 1.0 },
                 wait(2.0),
                 Action::FadeOut { seconds: 0.5, wait: true },
-                release_camera(),
+                Action::NormalCamera { distance: 5.0, angle: 0.0, release: true },
                 Action::InitObjOn { obj: 4, end: false },
                 Action::FadeIn { seconds: 0.5, wait: false },
+                Action::AgroWhileActive { entities: [14, 13, 12] },
+                Action::FadeOut { seconds: 0.5, wait: true },
+                Action::MoveHero { locator: 3 },
+                Action::FadeIn { seconds: 0.5, wait: false },
+                camera(8),
+                Action::GroupEffects { group: 0 },
+                Action::CameraShakeMode { kind: 0, duration: 2.0, strength: 1.0 },
+                Action::Break { id: 0 },
+                Action::PlayAnim { obj: 3, speed: 1.0, wait: true },
+                wait(2.0),
+                Action::WalkHero { locator: 4, wait: true, orient: false },
+                Action::HeroAnim { anim: 178, wait: true },
+                camera(9),
+                Action::DeactivateObj { obj: 3 },
+                Action::GiveItem { item: 103, count: 1 },
+                Action::SetFlag { flag: 313, on: true },
+                Action::Equip { on: true },
+                Action::HeroAnim { anim: 164, wait: true },
+                wait(1.0),
+                camera(7),
+                Action::DeactivateObj { obj: 6 },
+                Action::InitObjOn { obj: 5, end: false },
+                Action::PlayAnim { obj: 5, speed: 1.0, wait: false },
+                Action::PlayAnim { obj: 8, speed: 1.0, wait: true },
+                Action::DeactivateObj { obj: 4 },
+                Action::DeactivateObj { obj: 7 },
+                Action::FadeOut { seconds: 0.5, wait: true },
+                Action::NormalCamera { distance: 10.0, angle: 0.0, release: true },
+                Action::FadeIn { seconds: 0.5, wait: true },
+                Action::SetFlag { flag: 41, on: true },
             ]);
-            let alive: Vec<usize> = [14, 13, 12].into_iter().filter(|e| !state.ai_dead.contains(e)).collect();
-            if alive.is_empty() {
-                state.set(313, true);
-                state.set(41, true);
-                v.extend([
-                    Action::FadeOut { seconds: 0.5, wait: true },
-                    Action::MoveHero { locator: 3 },
-                    Action::FadeIn { seconds: 0.5, wait: false },
-                    camera(8),
-                    Action::GroupEffects { group: 0 },
-                    Action::CameraShakeMode { kind: 0, duration: 2.0, strength: 1.0 },
-                    Action::Break { id: 0 },
-                    Action::PlayAnim { obj: 3, speed: 1.0, wait: false },
-                    Action::WalkHero { locator: 4, wait: true, orient: true },
-                    Action::HeroAnim { anim: 178, wait: true },
-                    Action::HeroAnim { anim: 164, wait: true },
-                    camera(9),
-                    Action::DeactivateObj { obj: 3 },
-                    Action::GiveItem { item: 103, count: 1 },
-                    Action::Equip { on: true },
-                    camera(7),
-                    Action::DeactivateObj { obj: 6 },
-                    Action::DeactivateObj { obj: 4 },
-                    Action::DeactivateObj { obj: 7 },
-                    Action::InitObjOn { obj: 5, end: false },
-                    Action::PlayAnim { obj: 5, speed: 1.0, wait: false },
-                    Action::PlayAnim { obj: 8, speed: 1.0, wait: false },
-                    release_camera(),
-                    Action::FadeIn { seconds: 1.0, wait: false },
-                ]);
-            } else {
-                v.extend(alive.into_iter().map(|entity| Action::Agro { entity }));
-            }
         }
         (1081, 0) if call.object && state.word(pack, 1) == 0 => {
             state.set_word(pack, 1, 1);
@@ -17103,6 +17107,10 @@ fn yard_update(s: &mut GameState, dialog: bool) -> Vec<Action> {
     let hit = |s: &GameState, e: usize| s.hero.hits.contains(&e);
     let mut activate_item = false;
     let mut talk_now = false;
+    // The lesson's opening talk (flag 154, 160, 169 or 188 still clear): it waits for the talk
+    // zone; every later talk starts wherever the hero stands (SPEC-0044 1056, two kinds of
+    // auto-talk; story goals 60 and 69, answered 2026-11-28).
+    let mut opening = false;
     let mut remark = 0;
     let fire_shield = matches!(s.hero.shield_mote, Some(160 | 161));
     if !s.flag(191) {
@@ -17115,6 +17123,7 @@ fn yard_update(s: &mut GameState, dialog: bool) -> Vec<Action> {
             if s.flag(190) {
             } else if !s.flag(188) {
                 talk_now = true;
+                opening = true;
             } else if !s.flag(189) {
                 if fire_shield {
                     s.set(189, true);
@@ -17144,6 +17153,7 @@ fn yard_update(s: &mut GameState, dialog: bool) -> Vec<Action> {
                 talk_now = true;
             } else if !s.flag(169) {
                 talk_now = true;
+                opening = true;
             } else {
                 // The lesson slot's item placement 0 activated once per module load (snap false,
                 // placed true), once the slot has arrived.
@@ -17171,6 +17181,7 @@ fn yard_update(s: &mut GameState, dialog: bool) -> Vec<Action> {
         } else if s.flag(23) {
             if !s.flag(160) {
                 talk_now = true;
+                opening = true;
             } else if !s.flag(161) {
                 let spin = matches!(sub, 7 | 8);
                 let mut marks = w(s, 1);
@@ -17201,6 +17212,7 @@ fn yard_update(s: &mut GameState, dialog: bool) -> Vec<Action> {
         } else if s.flag(22) {
             if !s.flag(154) {
                 talk_now = true;
+                opening = true;
             } else if !s.flag(155) {
                 if sub == 4 && hit(s, 4) {
                     s.set(155, true);
@@ -17257,13 +17269,13 @@ fn yard_update(s: &mut GameState, dialog: bool) -> Vec<Action> {
         10
     };
     let free = !dialog && !s.hero.occupied && !s.talking;
-    if talk_now && trainer >= 0 && free && inside(zone) {
+    // An opening talk needs the zone, a hero not occupied and not talking (its branch asks again
+    // every tick); a later talk needs only a hero not talking, and one skipped is not retried.
+    let go = if opening { free && inside(zone) } else { !dialog && !s.talking };
+    if talk_now && trainer >= 0 && go {
         let mut rot = s.rotations.get(&(1056, 0)).copied().unwrap_or_default();
         out.extend(trainer_talk(s, &mut rot));
         s.rotations.insert((1056, 0), rot);
-    } else if talk_now {
-        // Not in the talk zone yet: the talk waits.
-        s.set_word(1056, 9, 1);
     }
     // A pending remark is spoken on the first tick with no melee attack active.
     let pending = w(s, 3);
@@ -20274,6 +20286,22 @@ mod tests {
     }
 
     #[test]
+    fn module_1081_guardians_hold_the_sequence() {
+        // SPEC-0042 1081 test vector (story goal 431): entering trigger 2 with flag 41 clear sets
+        // nothing at once; the thread waits on AI 14, 13 and 12, then gives item 103, sets 313,
+        // and sets 41 as its last call.
+        let mut s = GameState::default();
+        let call = TriggerCall { index: 2, state: 1, object: true, square: false, block: -1 };
+        let v = on_trigger(1081, 2, call, &mut s).actions;
+        assert!(!s.flag(313) && !s.flag(41) && !s.has_item(103));
+        let at = |a: &Action| v.iter().position(|x| x == a).unwrap();
+        let wait = at(&Action::AgroWhileActive { entities: [14, 13, 12] });
+        assert!(wait < at(&Action::GiveItem { item: 103, count: 1 }) && wait > at(&Action::InitObjOn { obj: 4, end: false }));
+        assert!(at(&Action::GiveItem { item: 103, count: 1 }) < at(&Action::SetFlag { flag: 313, on: true }));
+        assert_eq!(v.last(), Some(&Action::SetFlag { flag: 41, on: true }));
+    }
+
+    #[test]
     fn module_1129_levers() {
         let mut s = GameState::default();
         let v = on_init(1129, &mut s);
@@ -23066,14 +23094,12 @@ mod tests {
         zone(&mut s, 5);
         s.hero.sub = 0;
         assert_eq!(on_update(1056, &mut s, false), vec![Action::Converse { entity: 5, line: 42 }]);
-        // A finisher hitting entity 4 sets 155; the talk waits for zone 10.
+        // A finisher hitting entity 4 sets 155 and starts the trainer's talk at once, outside the
+        // talk zone (a later lesson talk has no zone test; story goal 60, answered 2026-11-28).
         s.hero.sub = 4;
         s.hero.hits = vec![4];
-        assert!(on_update(1056, &mut s, false).is_empty() && s.flag(155));
-        s.hero = HeroView::default();
-        zone(&mut s, 10);
         assert_eq!(on_update(1056, &mut s, false), vec![Action::Converse { entity: 5, line: 36 }]);
-        assert!(s.flag(632));
+        assert!(s.flag(155) && s.flag(632));
         // Spin lesson: one spin (state 7) marking entities 7, 8 and 9 sets 161.
         let mut s = GameState::default();
         for f in [22, 23, 160] {
