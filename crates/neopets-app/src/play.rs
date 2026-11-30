@@ -23817,6 +23817,7 @@ fn params(r: &neopets_data::monster::Row, t: &neopets_data::monster::Tuning) -> 
         slots: t.slots.each_ref().map(slot),
         defence: enemy::Defence { hold: t.defend_time, missile: t.missile_defence, block: t.melee_block, dodge: t.melee_dodge, exit: t.defence_timer, angle: t.blocking_angle },
         social: t.social.map(|s| enemy::Social { pair: s.pair, talk: s.talk, quiet: s.quiet }),
+        chat_words: enemy::Social { pair: t.social_words.pair, talk: t.social_words.talk, quiet: t.social_words.quiet },
         map_search: t.map_search.map(|m| enemy::MapSearch { distance: m.distance, chance: m.chance, timer: m.timer, kind: m.kind, greedy: m.greedy }),
     }
 }

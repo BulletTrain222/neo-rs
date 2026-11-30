@@ -186,6 +186,10 @@ pub struct Tuning {
     /// range f32 0x168 (the search distance f32 0x120 limits only the enemy-target types).
     pub map_search: Option<MapSearch>,
     pub social: Option<Social>,
+    /// The same words read whatever the flag: an enemy whose own row has no socialize flag
+    /// still starts a chat with a flagged peer and draws its countdowns from its own row
+    /// (SPEC-0038 Behavior 10, High).
+    pub social_words: Social,
     /// Weapon N: (radius +4(N-1), full length +0x14 + 4(N-1)), clamped to 40.0.
     pub weapons: [(f32, f32); 5],
 }
@@ -355,6 +359,7 @@ impl MonsterTable {
             slots: std::array::from_fn(slot),
             map_search: (w(0x11C) != 0).then(|| MapSearch { distance: f(0x120), chance: f(0x124), timer: (w(0x128) as i32, w(0x12C) as i32), kind: w(0x130), greedy: f(0x168) }),
             social: (w(0x40) != 0).then(|| Social { pair: f(0x44), talk: (f(0x50), f(0x4C)), quiet: (f(0x58), f(0x54)) }),
+            social_words: Social { pair: f(0x44), talk: (f(0x50), f(0x4C)), quiet: (f(0x58), f(0x54)) },
             weapons: std::array::from_fn(|n| (f(4 * n).min(40.0), f(0x14 + 4 * n).min(40.0))),
         })
     }

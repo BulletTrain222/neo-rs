@@ -140,7 +140,12 @@ pub struct Params {
     /// The map search of the item types 0 and 1 (Behavior 9): chance, cooldown draw (min,
     /// max), type and the greedy hostile range; None when the row's flag is clear.
     pub map_search: Option<MapSearch>,
+    /// The socialize words when the row's flag (0x40) is set: only a flagged enemy is a peer.
     pub social: Option<Social>,
+    /// The row's own pair distance and countdown ranges, flag or not: every enemy in states 5
+    /// to 7 scans for a flagged peer and draws its own countdowns (SPEC-0038 Behavior 10,
+    /// correction answered 2026-11-28; the build let only flagged enemies start a chat).
+    pub chat_words: Social,
 }
 
 /// A row's socialize values (SPEC-0038 Behavior 10).
@@ -935,9 +940,8 @@ impl Enemy {
         // Behavior 10: entering an idle state from another redraws the quiet countdown (from 0,
         // the creation pass, it stays 0, so the first scan runs on the first tick).
         if matches!(s, 5..=7) && self.state != 0 {
-            if let Some(so) = self.p.social {
-                self.quiet = rng.frange(so.quiet.0, so.quiet.1) as i32;
-            }
+            let so = self.own_social();
+            self.quiet = rng.frange(so.quiet.0, so.quiet.1) as i32;
         }
         if s != 3 {
             self.talk = -1;
@@ -2043,7 +2047,7 @@ impl Enemy {
     /// peer in state 8 is pulled out with no emerge (route 6; R-0184); the host lists no script-held
     /// peer (R-0201).
     fn socialize(&mut self, v: &View, rng: &mut Rng, a: &mut Act) {
-        let Some(so) = self.p.social else { return };
+        let so = self.own_social();
         if self.airborne() {
             return;
         }
@@ -2060,9 +2064,14 @@ impl Enemy {
         }
     }
 
+    /// The enemy's own socialize words (the flagged set, else the row's words read anyway).
+    fn own_social(&self) -> Social {
+        self.p.social.unwrap_or(self.p.chat_words)
+    }
+
     /// Into state 3 with a partner: the talk and quiet countdowns are drawn.
     pub fn join_chat(&mut self, with: u64, rng: &mut Rng) {
-        let Some(so) = self.p.social else { return };
+        let so = self.own_social();
         self.talk = rng.frange(so.talk.0, so.talk.1) as i32;
         self.quiet = rng.frange(so.quiet.0, so.quiet.1) as i32;
         self.chat_with = Some(with);
@@ -2077,13 +2086,11 @@ impl Enemy {
     /// lacks it), then back to the default state with both countdowns drawn. A partner gone or no
     /// longer in state 3 breaks the pairing with the same draws. No walk limit (R-0194).
     fn chat_step(&mut self, v: &View, rng: &mut Rng, a: &mut Act) {
-        let so = self.p.social;
+        let so = self.own_social();
         let end = |e: &mut Self, rng: &mut Rng, a: &mut Act| {
             e.set(0, v, rng, a);
-            if let Some(so) = so {
-                e.talk = rng.frange(so.talk.0, so.talk.1) as i32;
-                e.quiet = rng.frange(so.quiet.0, so.quiet.1) as i32;
-            }
+            e.talk = rng.frange(so.talk.0, so.talk.1) as i32;
+            e.quiet = rng.frange(so.quiet.0, so.quiet.1) as i32;
         };
         let partner = self.chat_with.and_then(|id| v.peers.iter().find(|p| p.id == id)).filter(|p| p.state == 3);
         let Some(at) = partner.map(|p| p.position) else {
@@ -2098,9 +2105,7 @@ impl Enemy {
         a.face = Some((at, 0.1));
         // The pair has stopped: the talk time and the clip are drawn now.
         if self.chat_clip.is_none() {
-            if let Some(so) = so {
-                self.talk = rng.frange(so.talk.0, so.talk.1) as i32;
-            }
+            self.talk = rng.frange(so.talk.0, so.talk.1) as i32;
         }
         if self.talk < 1 {
             end(self, rng, a);
@@ -3520,6 +3525,25 @@ mod tests {
             e.alarm_check(&v, &mut r, &mut a);
             assert_eq!(a.sting, sting);
         }
+    }
+
+    #[test]
+    fn unflagged_enemy_starts_a_chat_with_a_flagged_peer() {
+        // SPEC-0038 Behavior 10: the scan runs whatever the initiator's own flag says; its own
+        // pair distance (here 0) adds to the peer's 20.
+        let mut p = Params::default();
+        p.chat_words = Social { pair: 0.0, talk: (0.0, 0.0), quiet: (0.0, 0.0) };
+        let mut r = Rng::seeded(2);
+        let mut e = Enemy::new(p, Spawn { default_state: 7, ..Spawn::default() }, &mut r);
+        e.state = 7;
+        let has = |_: u32| true;
+        let mut v = view([500.0, 0.0, 0.0], &has);
+        v.self_id = 1;
+        let list = [Peer { id: 2, position: [15.0, 0.0, 0.0], state: 5, quiet: 0, pair: 20.0, mesh: None }];
+        v.peers = &list;
+        let mut a = Act::default();
+        e.socialize(&v, &mut r, &mut a);
+        assert_eq!((a.chat, e.state), (Some(2), 3));
     }
 
     #[test]

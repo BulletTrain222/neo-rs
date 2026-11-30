@@ -6240,10 +6240,17 @@ fn arena_1428(s: &mut GameState) -> Vec<Action> {
     let p = 1428;
     let now = s.hero.tick as i32;
     let mut out = Vec::new();
-    // The pulse: level state 2 for one tick.
+    // The pulse: level state 2 for one tick (CB4 sets it again on each tick of its contact).
     let pulse = s.word(p, 4) != 0;
     s.set_level(2, pulse);
     s.set_word(p, 4, 0);
+    // CB4's follow-up (329 set, 330 clear): once more than 1.0 s has passed since the last
+    // touch, the next taunt 5 s later when the last taunt was under 3 s ago, else 0.5 s.
+    if s.flag(329) && !s.flag(330) && s.word(p, 24) > 0 && now - s.word(p, 24) > 60 && s.word(p, 25) == 0 {
+        s.set_word(p, 25, 1);
+        let last = s.word(p, 22);
+        s.set_word(p, 20, now + if last > 0 && now - last < 180 { 300 } else { 30 });
+    }
     // H13: ten shot hits on trigger 5 within 10 s set 328.
     if s.word(p, 2) != 0 && !s.flag(328) {
         if s.shot_hits.contains(&5) {
@@ -9779,23 +9786,25 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
             state.set_word(pack, 2, 1);
             state.set_word(pack, 20, state.hero.tick as i32 + 30);
         }
-        // CB4 (trigger 1, here on entry): 329 with 328 set; with 329 set and 330 clear the level
-        // state 2 pulse (the summons stop) and the taunt delay rule.
-        (1428, 4) if call.object && call.state == 1 => {
+        // CB4 (trigger 1; corrected 2026-11-28): on every tick of the contact, with no state
+        // test, the touch time (word 24) and the follow-up word (25) cleared; with 328 set and
+        // 329 clear, 329, the taunt count restarted and the next taunt 0.5 s later; else with
+        // 329 set and 330 clear the pulse word (level state 2 for as long as the contact lasts:
+        // the summons stop) and, after a switch press less than 5 s ago, the next taunt 20 s
+        // later. The update's follow-up replaces the delay 1.0 s after the last touch.
+        (1428, 4) if call.object => {
             let now = state.hero.tick as i32;
+            state.set_word(pack, 24, now);
+            state.set_word(pack, 25, 0);
             if state.flag(328) && !state.flag(329) {
                 state.set(329, true);
+                state.set_word(pack, 21, 0);
                 state.set_word(pack, 20, now + 30);
             } else if state.flag(329) && !state.flag(330) {
                 state.set_word(pack, 4, 1);
-                let wait = if now - state.word(pack, 23) < 300 && state.word(pack, 23) > 0 {
-                    1200
-                } else if now - state.word(pack, 22) < 180 && state.word(pack, 22) > 0 {
-                    300
-                } else {
-                    30
-                };
-                state.set_word(pack, 20, now + 60 + wait);
+                if state.word(pack, 23) > 0 && now - state.word(pack, 23) < 300 {
+                    state.set_word(pack, 20, now + 1200);
+                }
             }
         }
         // CB6 (trigger 3; R-0192): with 327 set and 328 clear the hero's next shot aims at locator 4.
@@ -20835,6 +20844,33 @@ mod tests {
         // The order: the fade, 16, the act start, 89, 221, 18, the return world.
         assert_eq!(&out[..3], &[Action::FadeOut { seconds: 0.3, wait: true }, Action::PlayFmv { movie: 16 }, Action::ActStart { stage: 2 }]);
         assert!(on_trigger(1174, 1, TriggerCall { index: 1, state: 2, object: true, square: false, block: -1 }, &mut s).actions.is_empty());
+    }
+
+    #[test]
+    fn module_1428_touch_pulse_and_follow_up() {
+        // SPEC-0041 1428 CB4 vector: 329 set, 330 clear, no recent taunt or switch press; the
+        // hero in trigger 1 from 10.0 to 12.0 s: level state 2 during the contact, the delay
+        // untouched until just after 13.0 s, then 0.5 s.
+        let mut s = GameState::default();
+        s.set(322, true);
+        on_init(1428, &mut s);
+        s.set(329, true);
+        s.set_word(1428, 20, 99_999);
+        let touch = TriggerCall { index: 1, state: 2, object: true, square: false, block: -1 };
+        for t in 600..=720u64 {
+            s.hero.tick = t;
+            on_trigger(1428, 4, touch, &mut s);
+            on_update(1428, &mut s, false);
+            assert!(s.level(2), "tick {t}");
+        }
+        for t in 721..=780u64 {
+            s.hero.tick = t;
+            on_update(1428, &mut s, false);
+            assert!(!s.level(2) && s.word(1428, 20) == 99_999, "tick {t}");
+        }
+        s.hero.tick = 781;
+        on_update(1428, &mut s, false);
+        assert_eq!(s.word(1428, 20), 811);
     }
 
     #[test]
