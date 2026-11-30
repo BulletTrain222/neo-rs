@@ -218,9 +218,10 @@ pub enum Action {
     RefillMagic,
     /// The hero's hit points refilled to the maximum (1327's practice steps 231 and 233).
     RefillHealth,
-    /// The hero's hit points raised to `percent` of the maximum when below it (1023's arena
-    /// return).
+    /// The hero's hit points raised to `percent` of the maximum when below it.
     HeroHpAtLeast { percent: f32 },
+    /// Both heroes' hit points to their maximum (the 1350 arena return).
+    RefillHealthBoth,
     /// SetEntityInvulnerable(entity, on) (SPEC-0030 row 132): while set the entity is never a
     /// hit candidate.
     SetInvulnerable { entity: usize, on: bool },
@@ -368,6 +369,12 @@ pub enum Action {
     /// StartEffect (bool true) for every effect id that script-group instance `group` of the
     /// thread's world lists.
     GroupEffects { group: usize },
+    /// The 1411 shrine light step for script-group instance `group` (SPEC-0044 1411 Light-statue
+    /// thread): sound 5 started, every object of the instance at its start pose and playing at
+    /// 1.2 (no wait), the sound stopped, then with `camera` the instance's first camera (not
+    /// waited) and 0.2 s, the instance's effects started, and with `camera` 1.0 s and the camera
+    /// returned.
+    GroupLight { group: usize, camera: bool },
     /// Wait, one tick at a time, while an object of the thread's world animates.
     WaitObj { obj: usize },
     /// This build's scripted ride (R-0259): the hero keeps his height above object `obj` each
@@ -1210,7 +1217,9 @@ pub fn on_teleport(pack: u32, door: usize, state: &mut GameState) -> Vec<Action>
         (956, 0) if !state.flag(67) && state.flag(64) => vec![Action::Message { line: 71 }],
         (956, 0) => {
             state.blackboard.insert((2, 74), 250);
-            vec![Action::EnterInterior { slot: 76 }]
+            // The routine waits 3.0 s after the enter call (SPEC-0043 956, correction answered
+            // 2026-11-28).
+            vec![Action::EnterInterior { slot: 76 }, wait(3.0)]
         }
         // SPEC-0045 777 teleport 0: with 252 set and a book flag of 253 to 256 clear line 235; else
         // in the quest state line 236; else value 70 for eW 31 and its load; then 3 s.
@@ -2750,7 +2759,9 @@ pub fn on_init(pack: u32, state: &mut GameState) -> Vec<Action> {
             let opp = 12 + r as usize;
             state.set_word(pack, 1, opp as i32);
             state.set_word(pack, 4, r);
-            let cut = [Action::FadeOut { seconds: FADE, wait: true }, Action::FadeIn { seconds: FADE, wait: true }];
+            // The fade cut: 0.7 s out (waited) and 0.7 s in (not waited), the next call issued as
+            // the fade in begins (SPEC-0041 1176, correction answered 2026-11-28).
+            let cut = [Action::FadeOut { seconds: 0.7, wait: true }, Action::FadeIn { seconds: 0.7, wait: false }];
             let cam = |track, wait| Action::PlayCamera { track, wait, end: 1, speed: 1.0 };
             let mut v = vec![
                 Action::FadeOut { seconds: 0.0, wait: false },
@@ -3041,9 +3052,16 @@ pub fn on_init(pack: u32, state: &mut GameState) -> Vec<Action> {
             }
             let mut v = vec![reg(3, 3), reg(0, 0), reg(17, 17), reg(16, 16), reg(1, 1), reg(18, 18)];
             v.extend((4..=15).map(|i| reg(i, 4)));
-            for (a, b) in [(100, 688), (102, 689), (106, 690), (104, 691)] {
-                if state.flag(a) && !state.flag(b) {
+            // The light-statue thread (SPEC-0044 1411; correction answered 2026-11-28): the
+            // effects of instances 2, 3, 4 and 1 stopped, then for each shrine whose flag is set
+            // its light step, with the camera shot the first time (688 to 691 then set): so a
+            // reload plays the shrine objects again from their start poses at 1.2.
+            v.extend([2, 3, 4, 1].map(|group| Action::GroupEffectsStop { group }));
+            for (a, b, group) in [(100, 688, 3), (102, 689, 4), (106, 690, 1), (104, 691, 2)] {
+                if state.flag(a) {
+                    let camera = !state.flag(b);
                     state.set(b, true);
+                    v.push(Action::GroupLight { group, camera });
                 }
             }
             if state.flag(98) {
@@ -3061,6 +3079,9 @@ pub fn on_init(pack: u32, state: &mut GameState) -> Vec<Action> {
         // per-flag object setups of both branches are not given in the spec.
         1398 => {
             let mut v = vec![reg(34, 1), reg(38, 2), reg(33, 3), reg(35, 4), reg(37, 5)];
+            // Right after the registrations every effect of script group instance 2 (effect 17
+            // alone) is stopped (SPEC-0043 1398, correction answered 2026-11-28).
+            v.push(Action::StopEffect { slot: 17 });
             state.set(355, true);
             v.extend((0..4).map(|i| Action::WhinnyPen { inner: 7 + i, entrance: 11 + i, locator: 61 + i }));
             if state.flag(106) {
@@ -3960,7 +3981,9 @@ fn road_intro() -> Vec<Action> {
     v.push(WaitWalks { entities: [2, 1, 0] });
     // Step 4.
     v.extend([cam(12), MoveEntity { entity: 2, locator: 27, face: true }, anim(2, 14), cam(16), anim(3, 75), cam(5)]);
-    v.extend([walk(1, 26, 0.4, true), EntityAnim { entity: 1, anim: 3, looped: false, wait: true }, anim(1, 3), wait(1.0)]);
+    // Animation 3 twice with Sleep(3) between (SPEC-0042 678 step 4, correction answered
+    // 2026-11-28).
+    v.extend([walk(1, 26, 0.4, true), anim(1, 3), Sleep { ticks: 3 }, anim(1, 3), wait(1.0)]);
     v.extend([cam(8), walk(0, 25, 0.4, true), anim(0, 14), wait(1.0)]);
     // Step 5: the conversation.
     v.extend([Converse { entity: 0, line: 3 }, cam(13), Sleep { ticks: 60 }, anim(0, 119), Message { line: 4 }, cam_at(14, true, 0.5), wait(0.5), anim(1, 112)]);
@@ -3999,7 +4022,8 @@ fn road_end(pack: u32) -> Vec<Action> {
     v.extend([FadeIn { seconds: 1.0, wait: false }, MoveHero { locator: 45 }, cam(38), WalkHero { locator: 46, wait: true, orient: false }]);
     v.extend([Sleep { ticks: 60 }, Converse { entity: 9, line: 1 }, FadeOut { seconds: 0.7, wait: true }, cam(39), FadeIn { seconds: 0.4, wait: false }]);
     v.extend([DeactivateEntity { entity: 9 }, ReturnCamera { preset: -1, release: true }, Sleep { ticks: 45 }, LetterBox { on: false, seconds: 1.0, wait: false }]);
-    v.extend([wait(1.0), Message { line: 2 }, ActivateEntity { entity: 10 }, PlayStinger { id: 4, volume: 1.0 }]);
+    // The last stinger at volume 1.2 (SPEC-0042 678 End scene, correction answered 2026-11-28).
+    v.extend([wait(1.0), Message { line: 2 }, ActivateEntity { entity: 10 }, PlayStinger { id: 4, volume: 1.2 }]);
     v.extend([HitPointsPercent { entity: 10, percent: 25.0 }, EntityAnim { entity: 10, anim: 10, looped: false, wait: true }, Agro { entity: 10 }]);
     v
 }
@@ -9392,34 +9416,70 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
         // of instance 2), then the stage chain armed.
         (800, 5) if call.object && call.state == 1 && !state.flag(55) && state.word(pack, 1) == 0 => {
             state.set_word(pack, 1, 1);
-            out.actions.extend([
+            // SPEC-0041 800 Stage A in the spec's order (correction answered 2026-11-28): the
+            // first slot reset (the three ambient Henchmen released), entity 10's animation 0
+            // twice before and after the cuts, the hero's walk, the cuts to cameras 13 (speed 1.6)
+            // and 11, lines 0 to 6 under cameras 11, 10, 8, 9, 8, 10, 11 (8 and 9 waited at speed
+            // 1.5) with lines 0, 3 and 6 spoken by entity 10, 2 and 4 by entity 11, and 1 and 5
+            // shown while entity 9 loops animation 31; then camera 7, the Henchmen's animations
+            // 10 and 44, the hero to locator 14, the camera back, SetAI_Agro on 10 and 11, the
+            // weapon ready, the letterbox off, 9, 10 and 11 back to idle and a 0.7 s fade in.
+            // The default idle animation calls and the 1.7 s and 1.5 s loop lengths are not
+            // reproduced (the loops are left to the return to idle).
+            let cut = |track, speed| [Action::FadeOut { seconds: 0.7, wait: true }, Action::PlayCamera { track, wait: false, end: 1, speed }, Action::FadeIn { seconds: 0.4, wait: true }];
+            let anim = |entity, anim, looped| Action::EntityAnim { entity, anim, looped, wait: false };
+            let v = &mut out.actions;
+            v.extend([
                 Action::HoldHero,
+                Action::FadeOut { seconds: 0.5, wait: true },
                 Action::BossFight { instance: 2 },
+                Action::LoadRegion { slot: 0, region: None },
                 Action::MoveEntity { entity: 10, locator: 25, face: true },
                 Action::MoveEntity { entity: 11, locator: 26, face: true },
+                anim(10, 0, false),
+                anim(10, 0, false),
                 Action::LetterBox { on: true, seconds: 1.0, wait: false },
-                Action::FadeOut { seconds: 0.7, wait: true },
+                Action::FadeIn { seconds: 0.3, wait: false },
                 Action::PlayCamera { track: 6, wait: false, end: 1, speed: 0.8 },
-                Action::FadeIn { seconds: 0.4, wait: true },
-                Action::PlayCamera { track: 13, wait: false, end: 1, speed: 1.6 },
-                Action::PlayCamera { track: 11, wait: false, end: 1, speed: 1.0 },
+                anim(9, 8, false),
                 Action::WalkHero { locator: 13, wait: true, orient: false },
+                wait(0.5),
             ]);
-            for (line, track) in (0..=6).zip([6, 10, 8, 9, 8, 10, 11]) {
-                out.actions.extend([Action::PlayCamera { track, wait: false, end: 1, speed: 1.0 }, Action::Converse { entity: 9, line }]);
+            v.extend(cut(13, 1.6));
+            v.extend([anim(10, 8, true), Action::Sleep { ticks: 45 }, anim(11, 8, true), wait(2.5)]);
+            v.extend(cut(11, 1.0));
+            v.extend([anim(10, 0, false), anim(10, 0, false)]);
+            for (line, track) in (0..=6u16).zip([11usize, 10, 8, 9, 8, 10, 11]) {
+                if line > 0 {
+                    let waited = matches!(track, 8 | 9);
+                    v.push(Action::PlayCamera { track, wait: waited, end: 1, speed: if waited { 1.5 } else { 1.0 } });
+                }
+                match line {
+                    0 | 3 | 6 => v.push(Action::Converse { entity: 10, line }),
+                    2 | 4 => v.push(Action::Converse { entity: 11, line }),
+                    _ => v.extend([anim(9, 31, true), Action::Message { line }, Action::ReleaseEntity { entity: 9 }]),
+                }
             }
-            // The end of stage A (SPEC-0041 800, Arena facts): the hero to locator 14 (position
-            // and facing, control 1), the camera returned with release, SetAI_Agro on 10 and 11,
-            // the letterbox off. The build left out the move and the agro, so entities 10 and 11
-            // stayed script-held in their idle pose (user's report 46).
-            out.actions.extend([
+            v.extend([
                 Action::PlayCamera { track: 7, wait: false, end: 1, speed: 1.0 },
-                Action::Sleep { ticks: 45 },
+                anim(10, 10, false),
+                Action::Sleep { ticks: 15 },
+                Action::EntityAnim { entity: 11, anim: 10, looped: false, wait: true },
+                anim(10, 44, true),
+                wait(0.2),
+                anim(11, 44, true),
+                wait(1.0),
+                Action::FadeOut { seconds: 0.5, wait: true },
                 Action::MoveHero { locator: 14 },
                 Action::ReturnCamera { preset: -1, release: true },
                 Action::Agro { entity: 10 },
                 Action::Agro { entity: 11 },
+                Action::Equip { on: true },
                 Action::LetterBox { on: false, seconds: 1.0, wait: false },
+                Action::ReleaseEntity { entity: 9 },
+                Action::ReleaseEntity { entity: 10 },
+                Action::ReleaseEntity { entity: 11 },
+                Action::FadeIn { seconds: 0.7, wait: false },
             ]);
         }
         // SPEC-0041 822 CB3 (trigger 2, entering, after the first arrival): object 7, value 50 for
@@ -13440,9 +13500,18 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
         864 => {
             let b = state.word(pack, 1);
             let has = |n: u32| b & (1 << n) != 0;
-            // The vents' shared callback: 1 damage a tick to a hero inside any sphere during any burst.
+            // The vents' shared callback: 1 damage to a hero inside any sphere during any burst,
+            // then a one-frame sleep, so a hit every 2 ticks (SPEC-0014 Mines; correction answered
+            // 2026-11-28; word 59 alternates).
             if state.word(pack, 13) != 0 && state.word(pack, 14) != 0 && state.word(pack, 16) != 0 {
-                out.push(Action::DamageHero { amount: 1 });
+                if state.word(pack, 59) == 0 {
+                    out.push(Action::DamageHero { amount: 1 });
+                    state.set_word(pack, 59, 1);
+                } else {
+                    state.set_word(pack, 59, 0);
+                }
+            } else {
+                state.set_word(pack, 59, 0);
             }
             if state.word(pack, 12) != 0 {
                 state.set_word(pack, 12, 0);
@@ -13558,41 +13627,57 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
             let w = |s: &GameState, k| s.word(800, k);
             if w(state, 1) == 1 && w(state, 2) == 0 && state.ai_dead.contains(&10) && state.ai_dead.contains(&11) {
                 state.set_word(pack, 2, 1);
-                // SPEC-0041 800 stage B in the spec's order: the idle loops on entity 9 (animation 8)
-                // around lines 7 and 8, the one-shot animation 4 at the end, the return to idle,
-                // then level state 0 (the Chieftain released), the letterbox off and the camera
-                // back. The build left out the animations and set level state 0 at the start
-                // (user's report 52).
+                // SPEC-0041 800 stage B in the spec's order (correction answered 2026-11-28): every
+                // cut is a 0.7 s fade out (waited), the camera, a 0.4 s fade in; entity 9's idle
+                // loops are 31 around line 7, 7 before line 8 and 8 after it; a cut back to camera
+                // 10 before his one-shot animation 4; the return to idle; level state 0 (the
+                // Chieftain released); a 0.5 s fade out, the letterbox off, the camera back and a
+                // 0.5 s fade in not waited (user's report 52 for the order).
+                let cut = |track| [Action::FadeOut { seconds: 0.7, wait: true }, Action::PlayCamera { track, wait: false, end: 1, speed: 1.0 }, Action::FadeIn { seconds: 0.4, wait: true }];
+                let looped = |anim| Action::EntityAnim { entity: 9, anim, looped: true, wait: false };
                 out.extend([
                     Action::FadeOut { seconds: 0.5, wait: true },
                     Action::LetterBox { on: true, seconds: 1.0, wait: false },
                     Action::PlayCamera { track: 10, wait: false, end: 1, speed: 1.0 },
                     Action::FadeIn { seconds: 0.5, wait: true },
-                    Action::EntityAnim { entity: 9, anim: 8, looped: true, wait: false },
+                    looped(31),
                     Action::Converse { entity: 9, line: 7 },
-                    Action::FadeOut { seconds: 0.7, wait: true },
-                    Action::PlayCamera { track: 14, wait: false, end: 1, speed: 1.0 },
-                    Action::FadeIn { seconds: 0.4, wait: true },
-                    Action::EntityAnim { entity: 9, anim: 8, looped: true, wait: false },
-                    Action::Converse { entity: 9, line: 8 },
+                ]);
+                out.extend(cut(14));
+                out.extend([looped(7), Action::Converse { entity: 9, line: 8 }, looped(8)]);
+                out.extend(cut(10));
+                out.extend([
                     Action::EntityAnim { entity: 9, anim: 4, looped: false, wait: true },
-                    // R-0253: his controller takes him down into the basin (SPEC-0014 phase 1).
-                    Action::EntityAnim { entity: 9, anim: 8, looped: true, wait: false },
-                    // SPEC-0014 (arena end-to-end, step 2): released into stage 1; the
-                    // animation calls above put him under script control in this build.
+                    // SPEC-0014 (arena end-to-end, step 2): the return to idle releases him into
+                    // stage 1.
                     Action::ReleaseEntity { entity: 9 },
                     Action::LevelState { flag: 0, on: true },
+                    Action::FadeOut { seconds: 0.5, wait: true },
                     Action::LetterBox { on: false, seconds: 1.0, wait: false },
                     Action::ReturnCamera { preset: -1, release: true },
+                    Action::FadeIn { seconds: 0.5, wait: false },
                 ]);
             } else if w(state, 2) == 1 && w(state, 3) == 0 && state.level(1) {
                 state.set_word(pack, 3, 1);
-                state.set_level(2, true);
-                out.extend([Action::FadeOut { seconds: 0.5, wait: true }, Action::MoveEntity { entity: 9, locator: 17, face: true }, Action::LoadRegion { slot: 3, region: Some(808) }, Action::FadeIn { seconds: FADE, wait: true }, Action::PlayCamera { track: 17, wait: false, end: 1, speed: 1.0 }, Action::Converse { entity: 9, line: 9 }, Action::FadeOut { seconds: 0.7, wait: true }, Action::PlayCamera { track: 15, wait: false, end: 1, speed: 1.0 }, Action::FadeIn { seconds: FADE, wait: true }]);
-                out.extend((12..=16).rev().zip(20..=24).map(|(entity, locator)| Action::WalkEntity { entity, locator, wait: false, orient: false, stop: 1.1 }));
-                out.push(Action::Converse { entity: 9, line: 10 });
+                // Stage C (SPEC-0041 800; correction answered 2026-11-28): a 0.6 s fade out, the
+                // hero to locator 14, entity 9 to 17 with set 7 loaded into the fourth slot, a 0.5 s
+                // fade in, camera 17, line 9, a cut to camera 15 at speed 1.5, the five walks to
+                // locators 20 to 24 started 5, 40, 25 and 5 ticks apart with the last one waited,
+                // line 10, entities 12 to 16 aggressive, 1 s, a 0.5 s fade out, the camera back,
+                // entity 9 released, a 0.5 s fade in not waited and level state 2 last.
+                let looped = |anim| Action::EntityAnim { entity: 9, anim, looped: true, wait: false };
+                out.extend([Action::FadeOut { seconds: 0.6, wait: true }, Action::MoveHero { locator: 14 }, looped(8), Action::MoveEntity { entity: 9, locator: 17, face: true }, Action::LoadRegion { slot: 3, region: Some(808) }]);
+                out.extend([Action::FadeIn { seconds: 0.5, wait: true }, Action::PlayCamera { track: 17, wait: false, end: 1, speed: 1.0 }, looped(31), Action::Converse { entity: 9, line: 9 }, looped(8)]);
+                out.extend([Action::FadeOut { seconds: 0.7, wait: true }, Action::PlayCamera { track: 15, wait: false, end: 1, speed: 1.5 }, Action::FadeIn { seconds: 0.4, wait: true }]);
+                for (k, (entity, locator)) in (12..=16).rev().zip(20..=24).enumerate() {
+                    if k > 0 {
+                        out.push(Action::Sleep { ticks: [5, 40, 25, 5][k - 1] });
+                    }
+                    out.push(Action::WalkEntity { entity, locator, wait: entity == 12, orient: false, stop: 1.1 });
+                }
+                out.extend([looped(31), Action::Converse { entity: 9, line: 10 }, looped(8)]);
                 out.extend((12..=16).map(|entity| Action::Agro { entity }));
-                out.extend([wait(1.0), Action::FadeOut { seconds: 0.5, wait: true }, Action::ReturnCamera { preset: -1, release: true }, Action::ReleaseEntity { entity: 9 }, Action::FadeIn { seconds: FADE, wait: true }]);
+                out.extend([wait(1.0), Action::FadeOut { seconds: 0.5, wait: true }, Action::ReturnCamera { preset: -1, release: true }, Action::ReleaseEntity { entity: 9 }, Action::FadeIn { seconds: 0.5, wait: false }, Action::LevelState { flag: 2, on: true }]);
             } else if w(state, 3) == 1 && w(state, 4) == 0 && state.level(3) {
                 state.set_word(pack, 4, 1);
                 state.set(55, true);
@@ -14123,8 +14208,9 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
                         Action::PlayCamera { track: 5, wait: false, end: 1, speed: 1.0 },
                         Action::HeroLoop { anim: 190, seconds: 4.0, control: false },
                         wait(3.0),
-                        Action::FadeOut { seconds: FADE, wait: true },
-                        Action::FadeIn { seconds: FADE, wait: true },
+                        // The fade cut (SPEC-0041 1176): 0.7 s out waited, 0.7 s in not waited.
+                        Action::FadeOut { seconds: 0.7, wait: true },
+                        Action::FadeIn { seconds: 0.7, wait: false },
                         Action::PlayCamera { track: 4, wait: false, end: 1, speed: 1.0 },
                         Action::EntityAnim { entity: opp as usize, anim: [71, 73, 73, 22, 73][r.min(4)], looped: false, wait: true },
                         Action::Message { line: 61 - r.min(4) as u16 },
@@ -14198,7 +14284,9 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
                         Action::LetterBox { on: true, seconds: 1.0, wait: false },
                         Action::PlayCamera { track: 22, wait: false, end: 1, speed: 1.0 },
                         Action::BossFight { instance: 10 },
-                        Action::FadeIn { seconds: 0.5, wait: true },
+                        // The fade in is not waited, so the serpent moves at 2.0 s from its start
+                        // (SPEC-0044 735, correction answered 2026-11-28).
+                        Action::FadeIn { seconds: 0.5, wait: false },
                         wait(2.0),
                         Action::MoveEntity { entity: 73, locator: 28, face: true },
                         Action::EntityAnim { entity: 73, anim: 3, looped: false, wait: true },
@@ -14652,15 +14740,17 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
                     Action::DeactivateObj { obj: 4 },
                 ]);
                 if [342, 343, 344].iter().all(|&f| state.flag(f)) {
+                    // The three-wave finale: four black fades of 1.0 s, each waited, and camera 9
+                    // at speed 1.0 (SPEC-0041 1371, correction answered 2026-11-28).
                     out.extend([
-                        Action::FadeOut { seconds: FADE, wait: true },
+                        Action::FadeOut { seconds: 1.0, wait: true },
                         Action::PlayCamera { track: 9, wait: false, end: 1, speed: 1.0 },
-                        Action::FadeIn { seconds: FADE, wait: true },
+                        Action::FadeIn { seconds: 1.0, wait: true },
                         Action::PlaySound { cue: 9, locator: None },
                         Action::PlayAnim { obj: 9, speed: 1.0, wait: true },
-                        Action::FadeOut { seconds: FADE, wait: true },
+                        Action::FadeOut { seconds: 1.0, wait: true },
                         Action::ReturnCamera { preset: -1, release: true },
-                        Action::FadeIn { seconds: FADE, wait: true },
+                        Action::FadeIn { seconds: 1.0, wait: true },
                     ]);
                 }
                 state.set_word(pack, 1, -1);
@@ -14944,7 +15034,9 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
                 let current = sum.unwrap_or(0);
                 if state.word(pack, 8) - current >= 31 {
                     state.set_word(pack, 1, 2);
-                    out = vec![Action::DeactivateObj { obj: 0 }, Action::DeactivateObj { obj: 1 }];
+                    // 1.0 s before objects 0 and 1 go (SPEC-0042 678 Fight-watch thread,
+                    // correction answered 2026-11-28).
+                    out = vec![wait(1.0), Action::DeactivateObj { obj: 0 }, Action::DeactivateObj { obj: 1 }];
                     out.extend(road_end(pack));
                     state.set(124, true);
                     state.set(126, true);
@@ -15782,7 +15874,9 @@ pub fn on_activate(pack: u32, state: &mut GameState) -> Vec<Action> {
                 20 => {
                     let r = state.take_message(1, 157);
                     state.set_word(1350, 1, r);
-                    out.extend([Action::MoveHero { locator: 6 }, Action::Equip { on: false }, Action::WaitLoads]);
+                    // Both heroes to full hit points (the same fraction mistake as 1023; SPEC-0042
+                    // 1350, correction answered 2026-11-28).
+                    out.extend([Action::RefillHealthBoth, Action::MoveHero { locator: 6 }, Action::Equip { on: false }, Action::WaitLoads]);
                     out.extend(round_result_1350(state, r));
                 }
                 _ => {}
@@ -16227,7 +16321,10 @@ fn arena_return_1023(s: &mut GameState) -> Vec<Action> {
     };
     vec![
         Action::FadeOut { seconds: 0.0, wait: false },
-        Action::HeroHpAtLeast { percent: 50.0 },
+        // The script tests the fraction against 50.0 and sets it to 50.0 in fractions where 1.0 is
+        // full, so the return heals Tor completely (SPEC-0045 1023, correction answered
+        // 2026-11-28; it was taken as a 50 percent floor).
+        Action::RefillHealth,
         Action::MoveHero { locator: 6 },
         // This build's choice (R-0294): the eye is placed 10 in front of the hero, as the 1023
         // world returns do (SPEC-0027 arrival table 1023), since MoveHero moves no camera and
@@ -17174,8 +17271,15 @@ fn yard_update(s: &mut GameState, dialog: bool) -> Vec<Action> {
                     s.set(658, true);
                     talk_now = true;
                 }
+                // The replacement step: from flag 170 on (658 and 173 clear), on a pass with no
+                // melee attack and no fire alignment, 171 cleared, then item 160 x100 when none is
+                // held and the hero is in the mote area (SPEC-0044 1056; correction answered
+                // 2026-11-28: the gift was made whenever the hero stood there without it).
                 if s.flag(170) && !s.flag(658) && sub == 0 && !fire(s.hero.attack_mote) {
                     s.set(171, false);
+                    if !s.has_item(160) && inside(7) {
+                        s.give(160, 100);
+                    }
                 }
             }
         } else if s.flag(23) {
@@ -17195,16 +17299,23 @@ fn yard_update(s: &mut GameState, dialog: bool) -> Vec<Action> {
                     marks = 0;
                 }
                 s.set_word(1056, 1, marks);
+                // Remarks (SPEC-0044 1056 spin lesson; correction answered 2026-11-28): every tick a
+                // spin is active makes remark 11 the pending one, replacing any other, wherever
+                // the hero stands; with no remark pending and the hero in the spin area, a chain
+                // gives 8, the last jab 7, attack state 12 9 and a lunge 10. A spin that marks all
+                // three dummies passes, and its pending remark is dropped.
                 if marks == 7 {
                     s.set(161, true);
                     s.set_word(1056, 9, 1);
-                } else if inside(6) {
+                    s.set_word(1056, 3, 0);
+                } else if spin {
+                    remark = 11;
+                } else if inside(6) && w(s, 3) == 0 {
                     remark = match sub {
                         4 if started => 8,
+                        0 if prev == 3 => 7,
                         12 if started => 9,
                         9 if started => 10,
-                        _ if ended && matches!(prev, 7 | 8) => 11,
-                        0 if prev == 3 => 7,
                         _ => 0,
                     };
                 }
@@ -17232,16 +17343,30 @@ fn yard_update(s: &mut GameState, dialog: bool) -> Vec<Action> {
                     if ended && prev == 4 {
                         s.set_word(1056, 4, 0);
                     }
-                    // The jab tracker: three starts of attack state 2 within 3.0 s.
-                    if started && sub == 2 {
-                        let t = s.hero.tick as i32;
-                        let (a, b) = (w(s, 5), w(s, 6));
-                        s.set_word(1056, 5, b);
-                        s.set_word(1056, 6, t);
-                        if a != 0 && t - a <= 180 {
-                            remark = 6;
-                        }
+                }
+                // The jab tracker (SPEC-0044 1056 chain lesson; correction answered 2026-11-28),
+                // anywhere in the pack: the clock times of the last three attack-state-2 starts
+                // after a tick with no melee attack (words 5, 6 and 8); a step from 2 into 3 or 6,
+                // or another melee attack begun after an idle tick, clears them and drops a
+                // pending remark 6; while all three are no more than 3.0 s old and no remark is
+                // pending, remark 6.
+                let t = s.hero.tick as i32;
+                if started && sub == 2 && prev == 0 {
+                    let (b, c) = (w(s, 6), w(s, 8));
+                    s.set_word(1056, 5, b);
+                    s.set_word(1056, 6, c);
+                    s.set_word(1056, 8, t);
+                } else if started && ((prev == 2 && matches!(sub, 3 | 6)) || prev == 0) {
+                    for k in [5, 6, 8] {
+                        s.set_word(1056, k, 0);
                     }
+                    if w(s, 3) == 6 {
+                        s.set_word(1056, 3, 0);
+                    }
+                }
+                let a = w(s, 5);
+                if a != 0 && w(s, 6) != 0 && w(s, 8) != 0 && t - a <= 180 && w(s, 3) == 0 && remark == 0 {
+                    remark = 6;
                 }
             }
         }
@@ -17303,12 +17428,9 @@ fn yard_update(s: &mut GameState, dialog: bool) -> Vec<Action> {
     if s.flag(26) && s.flag(188) && !s.flag(190) && inside(9) && !s.has_item(160) {
         s.give(160, 20);
     }
-    // The mote area: magic refilled; with no fire alignment and no item 160, 160 x100.
+    // The mote area: magic refilled (the item 160 gift is the lesson's replacement step, above).
     if s.flag(24) && !s.flag(191) && inside(7) {
         out.push(Action::RefillMagic);
-        if !matches!(s.hero.attack_mote, Some(160 | 161)) && !s.has_item(160) {
-            s.give(160, 100);
-        }
     }
     // The zone marks last one tick.
     s.set_word(1056, 0, 0);
@@ -20369,7 +20491,7 @@ mod tests {
         let mut s = GameState::default();
         on_init(800, &mut s);
         let enter = TriggerCall { index: 1, state: 1, object: true, square: false, block: -1 };
-        assert!(on_trigger(800, 5, enter, &mut s).actions.contains(&Action::Converse { entity: 9, line: 6 }));
+        assert!(on_trigger(800, 5, enter, &mut s).actions.contains(&Action::Converse { entity: 10, line: 6 }));
         assert!(on_trigger(800, 5, enter, &mut s).actions.is_empty());
         s.ai_dead.extend([10, 11]);
         let b = on_update(800, &mut s, false);
@@ -20377,10 +20499,19 @@ mod tests {
         assert!(b.contains(&Action::Converse { entity: 9, line: 8 }) && b.contains(&Action::EntityAnim { entity: 9, anim: 4, looped: false, wait: true }));
         // R-0253: no move; his controller takes him down.
         assert!(!b.contains(&Action::MoveEntity { entity: 9, locator: 17, face: true }));
-        assert!(b.ends_with(&[Action::ReleaseEntity { entity: 9 }, Action::LevelState { flag: 0, on: true }, Action::LetterBox { on: false, seconds: 1.0, wait: false }, Action::ReturnCamera { preset: -1, release: true }]));
+        assert!(b.ends_with(&[
+            Action::ReleaseEntity { entity: 9 },
+            Action::LevelState { flag: 0, on: true },
+            Action::FadeOut { seconds: 0.5, wait: true },
+            Action::LetterBox { on: false, seconds: 1.0, wait: false },
+            Action::ReturnCamera { preset: -1, release: true },
+            Action::FadeIn { seconds: 0.5, wait: false },
+        ]));
         s.set_level(0, true);
         s.set_level(1, true);
-        assert!(on_update(800, &mut s, false).contains(&Action::Agro { entity: 14 }));
+        // Stage C: level state 2 is its last call.
+        let c = on_update(800, &mut s, false);
+        assert!(c.contains(&Action::Agro { entity: 14 }) && c.last() == Some(&Action::LevelState { flag: 2, on: true }));
         s.set_level(3, true);
         let d = on_update(800, &mut s, false);
         assert!(s.flag(55) && s.flag(200));
@@ -22955,7 +23086,7 @@ mod tests {
         hp(&mut s, [54, 55, 50]);
         let end = on_update(691, &mut s, false);
         assert!(end.contains(&Action::LoadRegion { slot: 0, region: Some(695) }));
-        assert_eq!(end[..2], [Action::DeactivateObj { obj: 0 }, Action::DeactivateObj { obj: 1 }]);
+        assert_eq!(end[..3], [Action::Sleep { ticks: 60 }, Action::DeactivateObj { obj: 0 }, Action::DeactivateObj { obj: 1 }]);
         assert!(s.flag(125) && s.flag(126) && s.items[&170] == 100);
         // The intro does not run again; the next visit loads set 3 (thread A).
         assert!(on_trigger(691, 1, TriggerCall { index: 1, state: 1, object: true, square: false, block: -1 }, &mut s).actions.is_empty());

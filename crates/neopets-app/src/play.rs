@@ -1916,7 +1916,9 @@ pub struct Play {
     pub debris: neopets_sim::debris::Pool,
     /// The running breakable blasts (SPEC-0048 Break routes, blast chain): pack, centre,
     /// radius, final radius and ticks left; at most ten.
-    blasts: Vec<(u32, [f32; 3], f32, f32, i32)>,
+    /// The running blasts: pack, position, current radius, final radius, ticks left and whether
+    /// this blast has hit the hero.
+    blasts: Vec<(u32, [f32; 3], f32, f32, i32, bool)>,
     /// The attacker's point while an attack contact breaks things.
     break_from: Option<[f32; 3]>,
     /// State 38: the type-10 record of the drop in progress.
@@ -3859,6 +3861,31 @@ impl Play {
                 }
                 continue;
             }
+            // The 1411 shrine light step (SPEC-0044 1411 Light-statue thread), expanded with the
+            // instance's objects and first camera.
+            if let Action::GroupLight { group, camera } = a {
+                let w = [&self.world].into_iter().chain(self.other.as_ref()).find(|w| w.pack == pack);
+                let g = w.and_then(|w| w.groups.get(group));
+                let objects: Vec<usize> = g.map(|g| g.objects.iter().filter_map(|&o| usize::try_from(o).ok()).collect()).unwrap_or_default();
+                let track = g.and_then(|g| g.cameras.first()).and_then(|&c| usize::try_from(c).ok());
+                let mut v = vec![Action::PlaySound { cue: 5, locator: None }];
+                for obj in objects {
+                    v.extend([Action::InitObjOn { obj, end: false }, Action::PlayAnim { obj, speed: 1.2, wait: false }]);
+                }
+                v.push(Action::KillSound { cue: 5, locator: None });
+                let shot = camera.then_some(track).flatten();
+                if let Some(track) = shot {
+                    v.extend([Action::PlayCamera { track, wait: false, end: 1, speed: 1.0 }, Action::Sleep { ticks: 12 }]);
+                }
+                v.push(Action::GroupEffects { group });
+                if shot.is_some() {
+                    v.extend([Action::Sleep { ticks: 60 }, Action::ReturnCamera { preset: -1, release: true }]);
+                }
+                for x in v.into_iter().rev() {
+                    self.threads[i].calls.push_front(x);
+                }
+                continue;
+            }
             if let Action::CyclePass { index, slot, candidates, next } = a {
                 for x in self.cycle_pass(index, slot, candidates, next).into_iter().rev() {
                     self.threads[i].calls.push_front(x);
@@ -4254,7 +4281,7 @@ impl Play {
                     self.apply(&[Action::PlaySound { cue: if won { win } else { loss }, locator: None }]);
                     self.last_fx = format!("wheel stopped at {:.1} on cell {}: {} on tick {}", w.angle, w.cell(), if won { "win" } else { "loss" }, self.ticks);
                 }
-                Action::WheelRound | Action::CyclePass { .. } | Action::AgroWhileActive { .. } => {}
+                Action::WheelRound | Action::CyclePass { .. } | Action::AgroWhileActive { .. } | Action::GroupLight { .. } => {}
                 Action::WalkPath { entity, path, wait } => {
                     let route = [&self.world].into_iter().chain(self.other.as_ref()).find(|w| w.pack == pack).and_then(|w| w.route(path));
                     let c = self.entity_mut(pack, entity)?;
@@ -4688,6 +4715,12 @@ impl Play {
                 Action::LevelState { flag, on } => self.state.set_level(flag, on),
                 Action::RefillMagic => self.player.hero_mp = self.player.hero_mp_max,
                 Action::RefillHealth => self.player.hero_hp = self.player.hero_max,
+                Action::RefillHealthBoth => {
+                    self.player.hero_hp = self.player.hero_max;
+                    if let Some(p) = self.parked.as_mut() {
+                        p.hp = p.hp_max;
+                    }
+                }
                 Action::HeroHpAtLeast { percent } => {
                     let floor = (self.player.hero_max as f32 * percent / 100.0) as i32;
                     self.player.hero_hp = self.player.hero_hp.max(floor);
@@ -12933,7 +12966,9 @@ impl Play {
             self.apply(&actions);
             // The shared entity-control routine (SPEC-0043), called by the module's Update.
             let talking: Vec<usize> = self.characters.iter().filter(|c| c.pack == pack && self.dialogue_open && self.talk_with == Some(c.id)).filter_map(|c| c.entity).collect();
-            let walking: Vec<usize> = self.characters.iter().filter(|c| c.pack == pack && c.script_walk.is_some()).filter_map(|c| c.entity).collect();
+            // The walk-active query: the walk classes 23 to 26 and the path walk of class 35
+            // (SPEC-0043 Shared entity-control routine, correction answered 2026-11-28).
+            let walking: Vec<usize> = self.characters.iter().filter(|c| c.pack == pack && (c.script_walk.is_some() || c.path_walk.is_some())).filter_map(|c| c.entity).collect();
             let rng = &mut self.rng;
             if !swapping {
                 let cmds = level::entity_step(pack, &mut self.state, &|e| talking.contains(&e), &|e| walking.contains(&e), &mut |lo, hi| rng.range(lo, hi));
@@ -19609,7 +19644,11 @@ impl Play {
         v.push(Action::EffectAt { id: 791, at: fx, dir: d });
         v.extend(b(0).map(|id| Action::Break { id }));
         v.extend(o(1).map(|obj| Action::DeactivateObj { obj }));
+        // Objects 2 and 0 shown and object 2 looped at 1.0 (SPEC-0048 Element gate open step 6;
+        // correction answered 2026-11-28: the third object was left out).
+        v.extend(o(2).map(|obj| Action::InitObjOn { obj, end: false }));
         v.extend(o(0).map(|obj| Action::InitObjOn { obj, end: false }));
+        v.extend(o(2).map(|obj| Action::LoopAnim { obj, speed: 1.0 }));
         v.extend([Action::HeroAnim { anim: 192, wait: false }, secs(2.3), secs(1.0)]);
         v.extend(camera(1).map(|track| Action::PlayCamera { track, wait: false, end: 1, speed: 1.0 }));
         v.extend([Action::HeroAnim { anim: 186, wait: false }, Action::ChestReward { group: gi as u16 }, secs(2.0), Action::ReturnCamera { preset: -1, release: true }]);
@@ -19719,7 +19758,7 @@ impl Play {
         // world's ten blast slots is free (its visual effect is not known, Open question 11).
         if b.break_float > 0 && self.blasts.len() < 10 {
             let v = b.break_float as f32;
-            self.blasts.push((pack, at, 1.0, v, (v / 12.8 * 60.0) as i32));
+            self.blasts.push((pack, at, 1.0, v, (v / 12.8 * 60.0) as i32, false));
         }
         // Step 4: one emitter per piece record, from the entry's position and rows; an attack contact
         // pushes along the direction from the attacker to the entry (R-0187).
@@ -19768,13 +19807,28 @@ impl Play {
         let pack = self.world.pack;
         let mut k = 0;
         while k < self.blasts.len() {
-            let (p, centre, r, v, left) = self.blasts[k];
+            let (p, centre, r, v, left, mut hit_hero) = self.blasts[k];
             if p != pack {
                 self.blasts.remove(k);
                 continue;
             }
             let r = (r + 12.8 / 60.0).min(v);
-            self.blasts[k] = (p, centre, r, v, left - 1);
+            // The blast hurts the hero (SPEC-0048 Break routes, correction answered 2026-11-28),
+            // tested before the breakables: once per blast, a hittable hero whose body cylinder
+            // meets the blast's (horizontal distance at most r + 1.175, the hero's height from
+            // Y - 4.75 to Y + 1.75) loses exactly 5 hit points with no defence, reaction or
+            // knockback; at 0 his ordinary death starts.
+            let h = self.player.loco.position();
+            let roberta_leap = self.hero_index == 1 && self.player.r_attack.as_ref().is_some_and(|a| matches!(a.sub, 8 | 13));
+            let hittable = !matches!(self.player.loco.state, 16 | 17 | 25 | 33 | 36 | 48 | 50..=55 | 57 | 59 | 60) && !roberta_leap && !self.held && !self.dialogue_open;
+            if !hit_hero && hittable && (h[0] - centre[0]).hypot(h[2] - centre[2]) <= r + 1.175 && (centre[1] - 4.75..=centre[1] + 1.75).contains(&h[1]) {
+                hit_hero = true;
+                self.player.hero_hp = (self.player.hero_hp - 5).max(0);
+                if self.player.hero_hp == 0 && self.player.loco.state != hero_states::DEAD {
+                    self.default_death();
+                }
+            }
+            self.blasts[k] = (p, centre, r, v, left - 1, hit_hero);
             let hit: Vec<usize> = self
                 .world
                 .breakables

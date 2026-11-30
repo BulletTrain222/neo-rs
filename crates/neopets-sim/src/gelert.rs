@@ -478,10 +478,12 @@ impl Gelert {
                     self.enter(State::Deflect);
                 }
             }
+            // The melee reaction is tested once per swing, on the first tick of the hero's attack
+            // state (SPEC-0013 G7 and G12, correction answered 2026-11-28: it was retried on later
+            // ticks until the reach passed).
             if !v.hero_attacking {
                 self.melee_latch = false;
-            } else if v.melee_reach && !self.melee_latch && self.state.reacts() {
-                self.melee_latch = true;
+            } else if !self.melee_latch && std::mem::replace(&mut self.melee_latch, true) == false && v.melee_reach && self.state.reacts() {
                 let dodge = if self.clone { w.at(0x002D_AC70) } else { w.per(0x002D_AC60, p) };
                 let jump = if self.clone { w.at(0x002D_AC84) } else { w.per(0x002D_AC74, p) };
                 if roll(rng) < dodge {
