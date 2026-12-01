@@ -1214,14 +1214,16 @@ impl Character {
     }
 
     /// An enemy kind is also not hittable in its melee or missile dodge (agro outer sub-state 5
-    /// or 6) or, when not script-held, while animation 74, 75 or 76 plays (SPEC-0036 Hittable
+    /// or 6, whatever the class state: a Rogue whose coin detour cut a dodge short stays
+    /// unhittable until he enters attack mode again; SPEC-0063, corrected 2026-11-28) or, when
+    /// not script-held, while animation 74, 75 or 76 plays (SPEC-0036 Hittable
     /// predicate, tests 2 and 6). A townsfolk character (class 6) is never a hit candidate
     /// (test 1, the townsfolk flag; report 198: Shanra took hits and flashed).
     pub fn unhittable(&self) -> bool {
         self.pet_like()
             || self.townsfolk.is_some()
             || self.invulnerable
-            || self.enemy.as_ref().is_some_and(|e| e.lying() || e.lock_vetoed(self.anim.clip_state().action) || (e.state == 19 && matches!(e.outer, 5 | 6)) || (!self.held && matches!(self.anim.clip_state().action, 74..=76)))
+            || self.enemy.as_ref().is_some_and(|e| e.lying() || e.lock_vetoed(self.anim.clip_state().action) || matches!(e.outer, 5 | 6) || (!self.held && matches!(self.anim.clip_state().action, 74..=76)))
     }
 }
 
@@ -1879,6 +1881,8 @@ pub struct Play {
     pub fuses: Vec<neopets_sim::fuse::Fuse>,
     /// The Werelupe King's hand axis on the previous tick, by character (the sweep's D2).
     king_axis: HashMap<u64, [f32; 3]>,
+    /// The last consumable use was refused by the dispatch (the item screen's second cue).
+    use_refused: bool,
     /// SPEC-0048 sealed-chest prompt threads by group: (E_a read at the start, phase 0 = 29 or
     /// 30, 1 = 30 after the press on 29, 2 = done, the last tick it ran).
     seal_prompt: HashMap<usize, (i32, u8, u64)>,
@@ -2957,6 +2961,7 @@ impl Play {
             bubble_pause: 0,
             fuses: Vec::new(),
             king_axis: HashMap::new(),
+            use_refused: false,
             seal_prompt: HashMap::new(),
             fuse_template: None,
             load_colour: [0; 3],
@@ -4326,7 +4331,8 @@ impl Play {
                 Action::WalkPath { entity, path, wait } => {
                     let route = [&self.world].into_iter().chain(self.other.as_ref()).find(|w| w.pack == pack).and_then(|w| w.route(path));
                     let c = self.entity_mut(pack, entity)?;
-                    c.path_walk = Some(neopets_sim::npc::PathWalk::new(route?));
+                    // An invalid path index walks straight on (SPEC-0056 Path walk).
+                    c.path_walk = Some(route.map_or_else(neopets_sim::npc::PathWalk::straight, neopets_sim::npc::PathWalk::new));
                     return wait.then_some(Wait::EntityWalk(pack, entity));
                 }
                 // A slot borrowed by a scene keeps its characters: no district walks and no
@@ -9224,6 +9230,13 @@ impl Play {
             }
         }
         for (i, damage, own) in hits {
+            // SPEC-0029 Behavior 35 and SPEC-0036 Damage step 5: a landed swing plays the shared
+            // hit flash (effect 222) on the target. Its point is not given; this build uses the
+            // target's main attach point (7), else 1.5 above its feet.
+            if let Some(at) = self.characters.get(i).map(|c| Self::attach_point(c, 7).unwrap_or(add(c.position, [0.0, 1.5, 0.0]))) {
+                let table = self.effect_table.clone();
+                self.effects.one_shot(&table, 222, at, neopets_sim::effect::IDENTITY, &mut self.rng);
+            }
             self.character_take_hit(i, damage, hero_at, "");
             if let Some(r) = request.filter(|_| !own) {
                 self.character_status(i, r);
@@ -9252,8 +9265,10 @@ impl Play {
         if self.characters.get_mut(i).and_then(|c| c.ghost.as_mut()).is_some_and(|g| g.absorb(rng)) {
             return;
         }
-        // SPEC-0046 step 6: a hit through the enemy class's hit method starts the 14-frame flash.
-        if let Some(c) = self.characters.get_mut(i) {
+        // SPEC-0046 step 6 and SPEC-0038 Behavior 37: a hit through the enemy class's hit
+        // method starts the 14-frame flash, unless defence cancelled the damage (corrected
+        // 2026-11-28; a ghost's absorb returned above).
+        if let Some(c) = self.characters.get_mut(i).filter(|_| damage > 0) {
             c.flash = HIT_FLASH;
         }
         // SPEC-0029 Behavior 29: every hit restores a Target Dummy's hit points, so it cannot die.
@@ -12787,7 +12802,13 @@ impl Play {
             };
             if let (Some(c), Some(h)) = (self.talk_with.and_then(|id| self.characters.iter_mut().find(|c| c.id == id)), talker_at) {
                 let to_hero = [h[0] - c.position[0], 0.0, h[2] - c.position[2]];
-                c.facing = neopets_sim::hero::steer(c.facing, to_hero, 0.3);
+                // A busy partner (seated, lying or in another pose the emote consumer leaves
+                // alone) is not turned toward the hero (SPEC-0022 Conversations, correction
+                // answered 2026-11-28).
+                let busy = matches!(c.anim.emote_view().main, 65..=74 | 78 | 97 | 98 | 146 | 147);
+                if !busy {
+                    c.facing = neopets_sim::hero::steer(c.facing, to_hero, 0.3);
+                }
                 if self.talk_seat.is_none() {
                     self.player.loco.steer_toward(to_hero.map(|v| -v), 0.1);
                 }
@@ -13529,6 +13550,12 @@ impl Play {
                 mp_max: self.player.hero_mp_max,
                 poisoned: self.player.statuses.active(neopets_sim::status::POISON),
             };
+            // A busy dialogue box closes both quick panels as the box host takes over (SPEC-0035
+            // 6, correction answered 2026-11-28).
+            if self.dialogue_open {
+                self.quick.open = false;
+                self.mote_panel.open = false;
+            }
             self.hud.tick(v, self.quick.open, &self.hud_words);
             self.hud_loss_step();
             self.hud.tick_icons();
@@ -13631,6 +13658,15 @@ impl Play {
                         c.walk_ticks = 0;
                     }
                     neopets_sim::npc::PathStep::Next => c.walk_ticks = 0,
+                    neopets_sim::npc::PathStep::Straight => {
+                        if !walk_held(c, hero, scene_held) {
+                            let ahead = add(c.position, scale(c.facing, 10.0));
+                            walk_toward(c, ahead, 0.083_37, hero, world);
+                            if c.anim.clip_state().action != 1 {
+                                c.anim.play(1);
+                            }
+                        }
+                    }
                     neopets_sim::npc::PathStep::Walk(to) => {
                         if !walk_held(c, hero, scene_held) {
                             walk_toward(c, to, 0.083_37, hero, world);
@@ -15819,6 +15855,7 @@ impl Play {
         if let Some(ok) = applied {
             if !ok {
                 self.cue(162);
+                self.use_refused = true;
                 self.last_pickup = format!("use of item {id} refused on tick {}", self.ticks);
                 return;
             }
@@ -23660,7 +23697,13 @@ impl Play {
                 if level::on_hero_use_item(self.world.pack, &mut self.state.clone()).is_some() {
                     self.cue(0xA2);
                 }
-                self.use_item(id)
+                // A consumable the dispatch refuses requests cue 0xA2 twice in the pass: the
+                // dispatch's and the screen's (SPEC-0035 14.2, correction answered 2026-11-28).
+                self.use_refused = false;
+                self.use_item(id);
+                if self.use_refused {
+                    self.cue(0xA2);
+                }
             }
             Command::Marker(m) => {
                 self.quick.marker = m;

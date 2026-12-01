@@ -688,6 +688,40 @@ fn hud_pass<const VIEW: u8>(
         let ly = ((t.pos[1] as f32 - py) / psy.max(1e-6)).round() as i32;
         ov.insert(t.node, (lx, ly, node.scale_x as f32 / 4096.0));
     }
+    // SPEC-0023 section 3.1, the item-keyed centred scale of the quick-item effect emblems: rule
+    // A (the item's pool-A percentage) or B (pool-B), 0 for type codes 1 to 6 and 17; a value
+    // above 0, clamped to 8 to 100, gives s = 0.8 + (v - 8) / 92 (4.12 fixed point on both axes)
+    // and the element is centred on its unscaled centre. Every pass: A on 0x16 and 0x27 and B on
+    // 0x28 with the selection marker's item; with the quick panel open: A on 0x26 (entry 1), B
+    // on 0x25 (entry 2), and on the left cell A on 0xBC and B on 0xBD (entry 3), whose arts make
+    // the two sizes swapped there, as in the original. A value of 0 or below leaves the element
+    // as authored here (the original keeps the last written values).
+    {
+        let pct = |id: i32, b: bool| -> i32 {
+            let Some(it) = u16::try_from(id).ok().and_then(|i| p.items.get(i)) else { return 0 };
+            if (1..=6).contains(&it.kind) || it.kind == 17 { 0 } else { it.stats[if b { 5 } else { 4 }] as i32 }
+        };
+        let mut emblem = |k: u32, id: i32, b: bool| {
+            let v = pct(id, b);
+            let Some(n) = f.key(k).filter(|_| id >= 0 && v > 0) else { return };
+            let sc = 0.8 + (v.clamp(8, 100) as f32 - 8.0) * (1.8 - 0.8) / (100.0 - 8.0);
+            let fixed = (sc * 4096.0) as i32 as f32 / 4096.0;
+            let (w, h) = (f.nodes[n].width as f32, f.nodes[n].height as f32);
+            let (ox, oy) = ((w * 0.5 - (sc * w) * 0.5) as i32, (h * 0.5 - (sc * h) * 0.5) as i32);
+            ov.insert(n, (ox, oy, fixed));
+        };
+        let marker = p.quick.effective(&|id| count(id) > 0);
+        emblem(0x16, marker, false);
+        emblem(0x27, marker, false);
+        emblem(0x28, marker, true);
+        if p.quick.open {
+            let e = p.quick.entries;
+            emblem(0x26, e[1], false);
+            emblem(0x25, e[2], true);
+            emblem(0xBC, e[3], false);
+            emblem(0xBD, e[3], true);
+        }
+    }
     let xs: HashMap<usize, i32> = [
         (key(HEALTH_CAP), hud.health.cap_x),
         (key(POOL_CAP), hud.pool.cap_x),
@@ -696,8 +730,9 @@ fn hud_pass<const VIEW: u8>(
     ]
     .into_iter()
     .collect();
-    // The name plate group (the parent of the name text) shows only with a name.
-    let plate = f.key(MONSTER_NAME).and_then(|n| f.nodes[n].parent);
+    // The name plate group (the parent of the name text) has no draw gate: with an empty name
+    // its pieces are drawn with the 10-pixel centre piece and no text (SPEC-0023 section 10.1,
+    // corrected 2026-11-28; it was hidden).
     let in_monster = |n: usize| {
         let mut at = Some(n);
         while let Some(i) = at {
@@ -850,7 +885,6 @@ fn hud_pass<const VIEW: u8>(
         let mut at = Some(n);
         while let Some(i) = at {
             ok &= condition(f, i, &inputs);
-            ok &= !(Some(i) == plate && mb.name.is_empty());
             if i == top {
                 break;
             }

@@ -274,6 +274,9 @@ pub struct PathWalk {
     points: Vec<Vec3>,
     index: usize,
     reached: bool,
+    /// An invalid path: the walker stops steering but keeps its walk clip and walks straight on
+    /// (SPEC-0056 Path walk, correction answered 2026-11-28; no shipped call does this).
+    straight: bool,
 }
 
 /// One tick of a path walk.
@@ -283,17 +286,27 @@ pub enum PathStep {
     Walk(Vec3),
     /// The step to the next point (the walk resumes on the next tick).
     Next,
+    /// An invalid path: walk on along the facing, unsteered.
+    Straight,
     /// The class ends (no animation request).
     End,
 }
 
 impl PathWalk {
     pub fn new(points: Vec<Vec3>) -> Self {
-        Self { points, index: 0, reached: false }
+        Self { points, index: 0, reached: false, straight: false }
+    }
+
+    /// The walk of an invalid path index.
+    pub fn straight() -> Self {
+        Self { points: Vec::new(), index: 0, reached: false, straight: true }
     }
 
     /// The start of a tick.
     pub fn begin(&mut self) -> PathStep {
+        if self.straight {
+            return PathStep::Straight;
+        }
         if self.reached {
             if self.index + 1 >= self.points.len() {
                 return PathStep::End;

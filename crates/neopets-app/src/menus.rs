@@ -378,6 +378,12 @@ pub struct Flow {
     pub pointer_press: bool,
     /// The pointer moved the Charms tab's Mote selection this pass (sent to the game).
     pointed_mote: bool,
+    /// SPEC-0035 section 11, the sprite auto-animator by node: [frame, draw counter, loops done,
+    /// step] and the frame each sprite last showed; reset on every screen entry.
+    sprite_anim: std::collections::HashMap<usize, [i32; 4]>,
+    sprite_shown: std::collections::HashMap<usize, u8>,
+    anim_record: usize,
+    anim_reset: bool,
 }
 
 /// What the predicates read: the pass count, the option words of slots 66 to 68 (Vibration,
@@ -461,7 +467,7 @@ pub fn start_options() -> neopets_sim::options::Options {
 impl Flow {
     /// Front-end start-up: a direct set of record 0 (the card state).
     pub fn new(fe: &Frontend) -> Self {
-        let mut f = Self { current: CARD, movies: Vec::new(), stack: vec![CARD], pass: 0, focus: 0, attract_visits: 0, idle: 0, picker: Picker::default(), rows: RowWords::default(), card: None, quit_box: false, messages: Vec::new(), slots: Vec::new(), busy_hold: 120, sounds: Vec::new(), came_from: None, options: start_options(), held: 0, title_seen: false, bank_override: None, credit_rows: Vec::new(), credit_colours: Vec::new(), credit_words: None, roll: None, credits_shown: Vec::new(), credits_pending: false, item_tab: 0, item_cursor: 0, charm_cursor: 0, quest_cursor: 0, grid_ids: [-1; 20], view: ItemView::default(), map_data: MapData::default(), map_view: MapView::default(), map: MapState::default(), book: None, book_words: (1.2, 0.12), page_words: None, style_masks: Vec::new(), display_focus: 0, display_page: 0, display_mods: 0, display_tab: 0, display_players: 2, display_found: 0, display_requests: Vec::new(), display_listen: None, controls_request: false, display_back: false, pointer: None, pointer_press: false, pointed_mote: false };
+        let mut f = Self { current: CARD, movies: Vec::new(), stack: vec![CARD], pass: 0, focus: 0, attract_visits: 0, idle: 0, picker: Picker::default(), rows: RowWords::default(), card: None, quit_box: false, messages: Vec::new(), slots: Vec::new(), busy_hold: 120, sounds: Vec::new(), came_from: None, options: start_options(), held: 0, title_seen: false, bank_override: None, credit_rows: Vec::new(), credit_colours: Vec::new(), credit_words: None, roll: None, credits_shown: Vec::new(), credits_pending: false, item_tab: 0, item_cursor: 0, charm_cursor: 0, quest_cursor: 0, grid_ids: [-1; 20], view: ItemView::default(), map_data: MapData::default(), map_view: MapView::default(), map: MapState::default(), book: None, book_words: (1.2, 0.12), page_words: None, style_masks: Vec::new(), display_focus: 0, display_page: 0, display_mods: 0, display_tab: 0, display_players: 2, display_found: 0, display_requests: Vec::new(), display_listen: None, controls_request: false, display_back: false, pointer: None, pointer_press: false, pointed_mote: false, sprite_anim: std::collections::HashMap::new(), sprite_shown: std::collections::HashMap::new(), anim_record: usize::MAX, anim_reset: false };
         f.default_focus(fe, &Ctx::default());
         f
     }
@@ -1014,6 +1020,7 @@ impl Flow {
         }
         self.current = r;
         self.pass = 0;
+        self.anim_reset = true;
         self.default_focus(fe, ctx);
     }
 
@@ -1026,6 +1033,7 @@ impl Flow {
             let top = *self.stack.last().unwrap();
             self.current = top;
             self.pass = 0;
+            self.anim_reset = true;
             self.default_focus(fe, ctx);
         } else if code >= 0 {
             self.enter(fe, code as usize, ctx);
@@ -1039,6 +1047,37 @@ impl Flow {
         if items.get(self.focus).is_none_or(|&i| !item_ok(fe, i, self.current, ctx, self)) {
             self.focus = items.iter().position(|&i| item_ok(fe, i, self.current, ctx, self)).unwrap_or(0);
         }
+    }
+
+    /// SPEC-0035 section 11, the sprite auto-animator, once per front-end pass: on a screen
+    /// entry every sprite starts again (frame 0, counter 0, loops 0, step +1); then each sprite
+    /// quad the record's tree draws takes its current frame and steps its record: the draw
+    /// counter rises to D, the frame moves by the step, and past the loop (S + N) it counts a
+    /// loop and holds in the tail past the loop limit, restarts at S, or turns back (ping-pong).
+    /// So the menu highlight bars show frame 0 for two draws, then loop frames 1 to 4, two
+    /// draws each, while their item has focus.
+    pub fn animate(&mut self, fe: &Frontend) {
+        if self.anim_reset || self.anim_record != self.current {
+            self.sprite_anim.clear();
+            self.sprite_shown.clear();
+            self.anim_record = self.current;
+            self.anim_reset = false;
+        }
+        if matches!(self.current, PLAY | BOX_HOST) {
+            return;
+        }
+        for d in draw_list(fe, self.current, self.focus, self.pc()) {
+            let Draw::Sprite { node, .. } = d else { continue };
+            let Some(s) = fe.sprite(node) else { continue };
+            let st = self.sprite_anim.entry(node).or_insert([0, 0, 0, 1]);
+            self.sprite_shown.insert(node, st[0].clamp(0, 255) as u8);
+            sprite_step(st, s.anim);
+        }
+    }
+
+    /// The frame sprite `node` shows: the animator's, else its record's.
+    pub fn sprite_frame(&self, fe: &Frontend, node: usize) -> u8 {
+        self.sprite_shown.get(&node).copied().unwrap_or_else(|| fe.sprite(node).map_or(0, |s| s.frame))
     }
 
     /// One front-end pass. `edge` is the rising-edge menu word, `second` the button-only word.
@@ -1730,6 +1769,36 @@ fn page_of(fe: &Frontend, record: usize) -> Option<neopets_data::frontend::Page>
 /// The draw list of a record's tree (section 12): conditions with the nearest handler's
 /// predicate, the focused flag under the focused kind-4 item, row spacing over visible
 /// siblings, alignment by the node's width, and scale.
+/// One step of a sprite record's auto-animator (SPEC-0035 section 11): `st` is [frame, draw
+/// counter, loops done, step], `anim` the record's S, N, T, restart flag, loop limit and D.
+pub fn sprite_step(st: &mut [i32; 4], anim: [u8; 6]) {
+    let [sn, nn, tn, restart, limit, dd] = anim.map(|b| b as i32);
+    if sn == 0 && nn == 0 && tn == 0 {
+        return;
+    }
+    st[1] += 1;
+    if st[1] < dd {
+        return;
+    }
+    st[1] = 0;
+    st[0] += st[3];
+    let f = st[0];
+    if f < sn + nn && (st[3] > 0 || f >= sn) {
+        return;
+    }
+    if st[3] == 1 {
+        st[2] += 1;
+    }
+    if limit != 0 && st[2] > limit {
+        st[0] = st[0].min(sn + nn + tn - 1);
+    } else if restart != 0 {
+        st[0] = sn;
+    } else {
+        st[3] = -st[3];
+        st[0] += 2 * st[3];
+    }
+}
+
 pub fn draw_list(fe: &Frontend, record: usize, focus: usize, pc: Pc) -> Vec<Draw> {
     let mut out = Vec::new();
     let Some(root) = fe.screens.get(record).and_then(|s| s.node) else { return out };
@@ -2333,11 +2402,11 @@ pub fn map_draws(fe: &Frontend, flow: &Flow) -> Vec<Draw> {
     // angle with the 0.857142 factor on the C x term, its colour bytes the pulse's.
     let v = &flow.map_view;
     if v.hero_area == area {
-        if let (Some((x, y)), Some(node)) = (mappage::project(area, v.hero[0], v.hero[2]), fe.key(26)) {
+        if let (Some((x, y)), Some(node)) = (mappage::project_exact(area, v.hero[0], v.hero[2]), fe.key(26)) {
             let c = mappage::marker_channel(flow.map.pulses.bright);
             let alpha = fe.sprite(node).map_or(128, |s| s.colour[3]);
             let angle = mappage::marker_angle(area, mappage::facing_angle(v.facing));
-            out.push(Draw::Marker { node, x: x as f32, y: y as f32, angle, colour: [c, c, c, alpha] });
+            out.push(Draw::Marker { node, x, y, angle, colour: [c, c, c, alpha] });
         }
         // The other players (this build's multiplayer): the same marker in each one's tag colour
         // (P1 blue, P2 pink, P3 green, P4 yellow), with its number above it.
@@ -2359,13 +2428,14 @@ pub fn map_draws(fe: &Frontend, flow: &Flow) -> Vec<Draw> {
     let arts: Vec<usize> = fe.key(210).map(|g| fe.children(g).into_iter().take(3).collect()).unwrap_or_default();
     for (k, icon) in flow.map.icons.iter().enumerate() {
         let Some((x, y)) = mappage::project(area, icon.x, icon.z) else { continue };
+        let Some((fx, fy)) = mappage::project_exact(area, icon.x, icon.z) else { continue };
         let Some(&art) = arts.get(icon.kind as usize) else { continue };
         let nd = fe.nodes[art];
         let (w, h) = (nd.width.max(1) as f32, nd.height.max(1) as f32);
         let s = if k == flow.map.cursor { flow.map.pulses.scale as f32 / 4096.0 } else { 1.0 };
         let (dw, dh) = (w * s, h * s);
         let colour = fe.sprite(art).map_or([128; 4], |sp| sp.colour);
-        out.push(Draw::Sprite { node: art, x: (x as f32 - dw / 2.0).trunc(), y: (y as f32 - dh / 2.0).trunc(), w: dw, h: dh, colour, texels: [w as u32, h as u32] });
+        out.push(Draw::Sprite { node: art, x: fx - dw / 2.0, y: fy - dh / 2.0, w: dw, h: dh, colour, texels: [w as u32, h as u32] });
         if k == flow.map.cursor {
             let label = match icon.target {
                 Target::Quest(i) => d.quests.get(i).map(|q| q.title.clone()),
@@ -2640,14 +2710,38 @@ fn draw_node(fe: &Frontend, n: usize, t: (f32, f32, f32, f32), focused: bool, fo
             (0xCE..=0xD0, Some(k)) => k[(cn.key - 0xCE) as usize] as f32,
             _ => cn.x as f32,
         };
-        let cx = bx + x0 * bsx - shift;
-        let cy = by + (cn.y as f32 + node.spacing as f32 * rows as f32) * bsy;
+        // Offsets are added in canvas pixels; scales multiply only drawn sizes, own and
+        // inherited (SPEC-0035 J Node transform, corrected 2026-11-28: the offsets were scaled
+        // by the ancestors' scales, which moved the item screen's second health badges and the
+        // card page's black squares).
+        let cx = bx + x0 - shift;
+        let cy = by + cn.y as f32 + node.spacing as f32 * rows as f32;
         draw_node(fe, c, (cx, cy, bsx, bsy), child_focused, focus, pc, counter, out);
     }
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn highlight_bar_animates() {
+        // SPEC-0035 section 11: S 1, N 4, restart, D 2: frame 0 for two draws, then frames 1 to
+        // 4, two draws each, for ever; the spinner (S 0, N 10, restart, D 2) loops 0 to 9.
+        let mut st = [0, 0, 0, 1];
+        let shown: Vec<i32> = (0..14).map(|_| {
+            let f = st[0];
+            super::sprite_step(&mut st, [1, 4, 0, 1, 0, 2]);
+            f
+        }).collect();
+        assert_eq!(shown, [0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 1, 1, 2, 2]);
+        let mut st = [0, 0, 0, 1];
+        let shown: Vec<i32> = (0..22).map(|_| {
+            let f = st[0];
+            super::sprite_step(&mut st, [0, 10, 0, 1, 0, 2]);
+            f
+        }).collect();
+        assert_eq!(shown[18..], [9, 9, 0, 0]);
+    }
+
     use super::*;
     use neopets_data::frontend::{Node, Page, Screen, Target};
 

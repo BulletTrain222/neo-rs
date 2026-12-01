@@ -1772,7 +1772,9 @@ fn step_sim(
                 }
                 // SPEC-0025 Clean-side mapping of the card jobs: the scans read the save file,
                 // the write job writes the whole file at once.
-                match m.flow.tick(&a.f, std::mem::take(&mut edge), std::mem::take(&mut buttons), &ctx) {
+                let command = m.flow.tick(&a.f, std::mem::take(&mut edge), std::mem::take(&mut buttons), &ctx);
+                m.flow.animate(&a.f);
+                match command {
                     Some(menus::Command::Scan) => {
                         m.flow.scanned(read_save(&save_file_for(netr.following())));
                         // NEOPETS_TRACE_PICKER_CURSOR=k: the picker's cursor on slot k after the
@@ -1866,8 +1868,9 @@ fn step_sim(
                 if frozen && !play.play.menu_open {
                     play.play.hud_reset();
                 }
-                if m.flow.current == menus::PAUSE && !play.play.menu_open {
-                    // SPEC-0031: pause and unpause cues (148, 149).
+                // SPEC-0031: pause and unpause cues (148, 149); the Start opener of the item
+                // screens plays 148 (0x94) as well (SPEC-0023 G1, SPEC-0035 Controller map).
+                if (m.flow.current == menus::PAUSE || (3..=8).contains(&m.flow.current)) && !play.play.menu_open {
                     play.play.cue(148);
                 } else if m.flow.current == menus::PLAY && play.play.menu_open && m.flow.stack_was_pause() {
                     play.play.cue(149);

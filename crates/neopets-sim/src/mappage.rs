@@ -100,6 +100,13 @@ fn round(v: f32) -> i32 {
 
 /// The screen point of a world point in an area's picture (SPEC-0051 section 7); none for an
 /// area outside 0 to 76.
+/// The same point unrounded: the icons and the hero marker are drawn there, not snapped to
+/// whole pixels (SPEC-0051 section 7, corrected 2026-11-28).
+pub fn project_exact(area: i32, x: f32, z: f32) -> Option<(f32, f32)> {
+    let [a, b, c, d, tx, tz, _] = *PROJECTION.get(usize::try_from(area).ok()?)?;
+    Some((a * x + c * z + tx, b * x + d * z + tz))
+}
+
 pub fn project(area: i32, x: f32, z: f32) -> Option<(i32, i32)> {
     let [a, b, c, d, tx, tz, _] = *PROJECTION.get(usize::try_from(area).ok()?)?;
     Some((round(a * x + c * z + tx), round(b * x + d * z + tz)))

@@ -644,6 +644,8 @@ pub struct Enemy {
     charge: [f32; 4],
     search: i32,
     last_seen: Vec3,
+    /// The gait index of the last attack-mode walk step (state 17's movement keeps it).
+    last_walk: usize,
     approach_dir: Vec3,
     approach_timer: i32,
     pub outer: u32,
@@ -782,6 +784,7 @@ impl Enemy {
             charge: [0.0; 4],
             search: -1,
             last_seen: [0.0; 3],
+            last_walk: 0,
             approach_dir: [0.0; 3],
             approach_timer: 0,
             outer: 0,
@@ -1200,7 +1203,10 @@ impl Enemy {
         }]
     }
 
-    fn walk(&self, n: usize, to: Vec3, v: &View, a: &mut Act) {
+    fn walk(&mut self, n: usize, to: Vec3, v: &View, a: &mut Act) {
+        if self.state == 19 {
+            self.last_walk = n;
+        }
         a.anim = Some(self.gait(n));
         a.go = Some(if matches!(n, 3 | 5 | 6) { Go::Facing(v.hero) } else { Go::Toward(to) });
     }
@@ -2209,7 +2215,20 @@ impl Enemy {
                     self.map_target = None;
                     self.set(0, v, rng, a);
                 } else if self.gaits[0] != 0 {
-                    self.walk(0, at, v, a);
+                    // State 17 sets no movement mode or gait ids, so the enemy keeps those of its
+                    // last attack-mode walk (SPEC-0063 Stealing and the coin detour, Medium-High):
+                    // the forward gaits run to the item; the back-step backs toward it with its
+                    // face turned away. A side step is taken as the forward run here (which way
+                    // its sideways travel points is not given).
+                    let n = self.last_walk;
+                    if n == 3 {
+                        a.anim = Some(self.gait(3));
+                        a.go = Some(Go::Facing([2.0 * v.position[0] - at[0], v.position[1], 2.0 * v.position[2] - at[2]]));
+                    } else {
+                        let n = if matches!(n, 5 | 6) { 0 } else { n };
+                        a.anim = Some(self.gait(n));
+                        a.go = Some(Go::Toward(at));
+                    }
                 } else {
                     // No gait table yet (never in agro): the walk-home pick of state 8.
                     a.anim = Some(2);

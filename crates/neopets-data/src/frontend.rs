@@ -68,6 +68,9 @@ pub struct Sprite {
     pub rows: u8,
     pub frames: u8,
     pub frame: u8,
+    /// The auto-animator bytes +0x0E to +0x13 (SPEC-0035 section 11): first loop frame S, loop
+    /// length N, tail T, restart flag, loop limit, draws per frame D.
+    pub anim: [u8; 6],
 }
 
 /// A section K value-text record.
@@ -337,6 +340,7 @@ impl Frontend {
                     rows: p[r + 0x0D],
                     frames: g.iter().map(|&v| v as u32).sum::<u32>().min(255) as u8,
                     frame: p.get(r + 0x14).copied().ok_or_else(bad)?,
+                    anim: p.get(r + 0x0E..r + 0x14).ok_or_else(bad)?.try_into().unwrap(),
                 },
             );
         }
@@ -448,6 +452,12 @@ impl Frontend {
     /// The art of a sprite node: `width` x `height` texels from its frame cell's top-left,
     /// clamped at the sub-texture's edges (SPEC-0023: clamp on both axes).
     pub fn sprite_image(&self, mem: &GsMemory, node: usize, width: u32, height: u32) -> Option<Image> {
+        let frame = self.sprite(node)?.frame;
+        self.sprite_image_at(mem, node, width, height, frame)
+    }
+
+    /// The same at frame `frame` of the sprite's grid (the auto-animator's frame).
+    pub fn sprite_image_at(&self, mem: &GsMemory, node: usize, width: u32, height: u32, frame: u8) -> Option<Image> {
         let n = self.nodes.get(node)?;
         let s = self.sprite(node)?;
         if let Some(o) = self.sprite_overrides.get(&s.asset) {
@@ -468,7 +478,7 @@ impl Frontend {
         let sub = tex.entries.get(texture)?;
         let full = tex.decode(mem, texture, palette).ok()?;
         let cols = s.columns.max(1) as u32;
-        let f = s.frame as u32;
+        let f = frame as u32;
         let (cx, cy) = ((f % cols).min(cols - 1), (f / cols).min(s.rows.max(1) as u32 - 1));
         let (w0, h0) = (n.width.max(0) as u32, n.height.max(0) as u32);
         let (ox, oy) = (cx * w0, cy * h0);

@@ -259,7 +259,7 @@ pub struct MenuCache {
     edges: HashMap<(AssetId<Image>, bool), Option<Handle<Image>>>,
     /// The HUD art's button-picture count the sprites were made with.
     style: u32,
-    sprites: HashMap<(usize, u32, u32), Handle<Image>>,
+    sprites: HashMap<(usize, u32, u32, u8), Handle<Image>>,
     labels: HashMap<usize, (Handle<Image>, u32, u32, i32)>,
     texts: HashMap<(usize, Vec<u8>, i32, [u8; 4]), Option<(Handle<Image>, u32, u32, i32)>>,
     pictures: HashMap<u32, Option<neopets_data::texture::Image>>,
@@ -441,7 +441,8 @@ pub fn sync_menu(
         placed.push(match d.clone() {
             Draw::Sprite { node, x, y, w, h, colour, texels } => {
                 let [iw, ih] = texels;
-                let key = (node, iw, ih);
+                let frame = flow.sprite_frame(f, node);
+                let key = (node, iw, ih, frame);
                 if !cache.sprites.contains_key(&key) {
                     let asset = f.sprite(node).map(|sp| sp.asset);
                     let img = match asset.and_then(|a| f.assets.get(a as usize).copied()) {
@@ -463,7 +464,7 @@ pub fn sync_menu(
                                 neopets_data::texture::Image { width: iw, height: ih, rgba }
                             })
                         }
-                        _ => f.sprite_image(mem, node, iw, ih),
+                        _ => f.sprite_image_at(mem, node, iw, ih, frame),
                     };
                     if let Some(img) = img {
                         cache.sprites.insert(key, images.add(crate::rgba_image(img.width, img.height, img.rgba)));
