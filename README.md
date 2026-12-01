@@ -71,6 +71,25 @@ See [docs/STATUS.md](docs/STATUS.md) for the detailed list.
 
 ---
 
+## Reporting bugs
+
+Bug reports are very welcome; they are how this gets finished. The game makes them for you:
+
+1. Right when something goes wrong, press **End**. The game takes a picture and saves where you
+   are, what you were doing and the last minute of your input.
+2. Type what went wrong (what you did, what you expected) and press **Enter**.
+3. Press **Enter** again: the game packs the report into one file, `private\reports\NNN.zip`,
+   shows it in File Explorer, and opens the [bug report page](https://github.com/BulletTrain222/neo-rs/issues/new?template=bug_report.yml)
+   with your note, the game's version and how you were playing already filled in.
+4. Drag the zip into the page's "Bug report file" box and press **Create**.
+
+You need a free GitHub account to post it. The report holds nothing personal: no names,
+folders or files of yours, and nothing from the game disc except the picture of your screen.
+Please check the [open issues](https://github.com/BulletTrain222/neo-rs/issues) first in case
+it is already reported.
+
+---
+
 ## How it works
 
 - **Original game data at runtime.**

@@ -110,7 +110,10 @@ Playing
   players on one computer, and online play), and a Mods page: the input display, a speedrun
   timer, extra save slots, and the mods you put in the mods folder (mods\\README.txt says
   how).
-- End saves a bug report (a picture and the game's state) in private\\reports.
+- Found a bug? Press End right when it happens, type what went wrong and press Enter, then
+  Enter again: the game packs a report (private\\reports\\NNN.zip), shows it in File Explorer
+  and opens the bug report page on GitHub (a free account is needed). Drag the zip into the
+  page and press Create.
 - If the game closes by itself, private\\crash.log says why.
 
 WORK IN PROGRESS: this is not a finished game. You cannot play the whole game from start to

@@ -23,6 +23,7 @@ mod ui_fit;
 mod display;
 mod input_display;
 mod speedrun;
+mod report_send;
 mod mod_manager;
 mod draw_order;
 mod perf;

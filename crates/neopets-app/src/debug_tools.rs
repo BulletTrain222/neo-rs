@@ -246,6 +246,7 @@ pub fn save_report(
     settings: Res<crate::display::DisplaySettings>,
     meshes: Query<(&InheritedVisibility, Has<bevy::light::NotShadowCaster>, Has<crate::shadow_view::FaintCaster>, Has<crate::shadow_view::CasterOff>), With<Mesh3d>>,
     suns: Query<(&InheritedVisibility, &DirectionalLight, &bevy::light::Cascades), With<crate::shadow_view::Sun>>,
+    about: (Option<Res<bevy::render::renderer::RenderAdapterInfo>>, Option<Res<crate::net::Net>>, Res<crate::mod_manager::Mods>),
 ) {
     // NEOPETS_DEBUG holding "report": one report 9 s in, for checking this tool without a player.
     let elapsed = time.elapsed_secs();
@@ -295,7 +296,9 @@ pub fn save_report(
     let log: Vec<&str> = d.log.iter().map(String::as_str).collect();
     let (start, inputs) = p.recorder.export();
     let replay = format!("Replay in a trace (no window):\n  python scripts/replay.py {n}\nor by hand:\n  NEOPETS_REPLAY=private/reports/{n:03} target/release/neopets-app.exe --play-trace {} --pack {} --seed 1\n", p.recorder.len() + 30, p.recorder.start_pack(p.world.pack));
-    let writes = [("state.txt", text), ("events.txt", log.join("\n")), ("start.txt", start), ("input.csv", inputs), ("replay.txt", replay), ("history.csv", p.recorder.history_csv())];
+    let playing = playing(p, about.1.as_deref());
+    let about = about_text(p, &settings, about.0.as_deref(), &playing, &about.2);
+    let writes = [("state.txt", text), ("events.txt", log.join("\n")), ("start.txt", start), ("input.csv", inputs), ("replay.txt", replay), ("history.csv", p.recorder.history_csv()), ("about.txt", about)];
     for (name, body) in writes {
         if let Err(e) = std::fs::write(dir.join(name), body) {
             error!("Bug report: could not write {name}: {e}");
@@ -309,12 +312,60 @@ pub fn save_report(
     if auto && std::env::var_os("NEOPETS_TEST_NOTE").is_none() {
         dev.toast = Some((format!("Report {n} saved"), 240));
     } else {
-        d.note = Note { number: n, dir, text: String::new(), frames: 0, speed: dev.note_begin() };
+        d.note = Note { number: n, dir, text: String::new(), frames: 0, speed: dev.note_begin(), playing, ..default() };
         dev.debug.note_open = true;
     }
 }
 
-/// The note of the report just saved: what was typed goes into its note.txt.
+/// How the game was being played, for a report (about.txt and the bug form).
+fn playing(p: &crate::play::Play, net: Option<&crate::net::Net>) -> String {
+    let players = 1 + p.others.len();
+    match net.map(|n| n.role) {
+        Some(crate::net::Role::Host) => format!("online co-op, hosting ({players} players)"),
+        Some(crate::net::Role::Join) => "online co-op, joined".to_string(),
+        _ if players > 1 => format!("split-screen co-op ({players} players)"),
+        _ => "alone".to_string(),
+    }
+}
+
+/// The report's about.txt (report_send.rs): the version and build, Windows, the graphics card,
+/// how the game was being played, the built-in mods, and the display settings. Nothing about
+/// the player or their computer's files (no names, folders or the ISO's place).
+fn about_text(p: &crate::play::Play, settings: &crate::display::DisplaySettings, adapter: Option<&bevy::render::renderer::RenderAdapterInfo>, playing: &str, mods: &crate::mod_manager::Mods) -> String {
+    let on = |b: bool| if b { "on" } else { "off" };
+    let graphics = adapter.map_or("unknown".to_string(), |a| format!("{} ({:?}; driver {} {})", a.name, a.backend, a.driver, a.driver_info));
+    let installed = mods.installed.iter().filter(|m| m.on).count();
+    format!(
+        "neo-rs {}\nWindows {}\nGraphics {}\nPlaying {}\nWorld {} at tick {}\nMods: input display {}, speedrun timer {}, extra save slots {}, installed mods switched on {}\n\nDisplay settings:\n{}",
+        crate::report_send::build_id(),
+        windows_version(),
+        graphics,
+        playing,
+        p.world.pack,
+        p.ticks,
+        on(mods.input_display),
+        on(mods.speedrun),
+        on(mods.extra_saves),
+        installed,
+        settings.text()
+    )
+}
+
+/// The Windows version (the `ver` command's words), without a console window flashing up.
+fn windows_version() -> String {
+    let mut cmd = std::process::Command::new("cmd");
+    cmd.args(["/c", "ver"]);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    cmd.output().ok().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).filter(|s| !s.is_empty()).unwrap_or_else(|| "unknown".to_string())
+}
+
+/// The note of the report just saved: what was typed goes into its note.txt. Then, on a
+/// player's copy (report_send.rs), the report is packed into one zip (`stage` 1, once its picture
+/// is on disk) and the send offer shows (`stage` 2): Enter opens the bug form and shows the zip.
 #[derive(Default)]
 pub struct Note {
     number: usize,
@@ -322,6 +373,10 @@ pub struct Note {
     text: String,
     frames: u32,
     speed: usize,
+    stage: u8,
+    playing: String,
+    zip: Option<std::path::PathBuf>,
+    wait: u32,
 }
 
 #[derive(Component)]
@@ -340,6 +395,79 @@ pub fn note_input(
     use bevy::input::keyboard::Key;
     if !dev.debug.note_open {
         typed.clear();
+        return;
+    }
+    // After the note: packing the report, then the send offer.
+    if d.note.stage > 0 {
+        let mut answer = None;
+        for k in typed.read().filter(|k| k.state.is_pressed()) {
+            match &k.logical_key {
+                Key::Enter => answer = Some(true),
+                Key::Escape => answer = Some(false),
+                _ => {}
+            }
+        }
+        if gamepads.iter().any(|g| g.just_pressed(GamepadButton::South)) {
+            answer = Some(true);
+        }
+        if gamepads.iter().any(|g| g.just_pressed(GamepadButton::East)) {
+            answer = Some(false);
+        }
+        let n = d.note.number;
+        if d.note.stage == 1 {
+            // The picture is saved a few frames after the report; the zip waits for it (at most
+            // about 3 seconds).
+            d.note.wait += 1;
+            if d.note.dir.join("screen.png").exists() || d.note.wait > 180 {
+                match crate::report_send::pack(&d.note.dir) {
+                    Ok(z) => {
+                        info!("Bug report {n} packed: {}", z.display());
+                        d.note.zip = Some(z);
+                        d.note.stage = 2;
+                    }
+                    Err(e) => {
+                        error!("Bug report: could not pack it: {e}");
+                        answer = Some(false);
+                    }
+                }
+            }
+        }
+        // NEOPETS_TEST_NOTE: the offer is answered No by itself (the form's address goes to the
+        // log), so a test opens no browser.
+        if d.note.stage == 2 && std::env::var_os("NEOPETS_TEST_NOTE").is_some() {
+            let url = crate::report_send::issue_url(&d.note.text, &crate::report_send::build_id(), &d.note.playing);
+            info!("Bug report {n}: the bug form would open at {url}");
+            answer = Some(false);
+        }
+        // While packing only a No (Esc, or a failed pack) ends it.
+        let Some(send) = answer.filter(|&a| d.note.stage == 2 || !a) else {
+            let body = if d.note.stage == 1 {
+                format!("Packing bug report {n}...")
+            } else {
+                format!(
+                    "Bug report {n} is ready to send:\n{}\n\nEnter (or A): open the bug report page on GitHub (needs a free account).\nThe report's zip is shown in File Explorer: drag it into the page.\n\nEsc (or B): not now. The report stays in private\\reports.",
+                    d.note.zip.as_ref().map_or(String::new(), |z| z.display().to_string().replace('/', "\\"))
+                )
+            };
+            for (_, mut t) in &mut panels {
+                if t.0 != body {
+                    t.0 = body.clone();
+                }
+            }
+            return;
+        };
+        if send {
+            if let Some(z) = d.note.zip.clone() {
+                let url = crate::report_send::issue_url(&d.note.text, &crate::report_send::build_id(), &d.note.playing);
+                crate::report_send::send(&url, &z);
+            }
+        }
+        dev.debug.note_open = false;
+        dev.note_end(d.note.speed);
+        dev.toast = Some((format!("Report {n} {}", if send { "opened on GitHub: drag its zip into the page" } else { "saved" }), 300));
+        for (e, _) in &panels {
+            commands.entity(e).despawn();
+        }
         return;
     }
     let mut done = None;
@@ -374,6 +502,15 @@ pub fn note_input(
                 error!("Bug report: could not write its note: {e}");
             }
         }
+        // A player's copy goes on to pack the report and offer to send it (report_send.rs).
+        if !crate::report_send::developer_copy() {
+            d.note.stage = 1;
+            d.note.wait = 0;
+            if !saved {
+                d.note.text.clear();
+            }
+            return;
+        }
         dev.debug.note_open = false;
         dev.note_end(d.note.speed);
         dev.toast = Some((format!("Report {n} saved{}", if saved { " with its note" } else { "" }), 240));
@@ -385,7 +522,11 @@ pub fn note_input(
     if d.note.frames < 4 {
         return;
     }
-    let body = format!("Bug report {} saved. Type a note if you like:\n\n{}_\n\nEnter saves it, Esc skips", d.note.number, d.note.text);
+    let body = if crate::report_send::developer_copy() {
+        format!("Bug report {} saved. Type a note if you like:\n\n{}_\n\nEnter saves it, Esc skips", d.note.number, d.note.text)
+    } else {
+        format!("Bug report {} saved. What went wrong? What were you doing, and what did you expect?\n\n{}_\n\nEnter saves it, Esc skips the note", d.note.number, d.note.text)
+    };
     match panels.iter_mut().next() {
         Some((_, mut t)) => {
             if t.0 != body {

@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
+    build_commit();
     let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     let env = std::env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
     if os != "windows" || env != "msvc" {
@@ -52,6 +53,25 @@ fn main() {
         Ok(s) if s.success() => println!("cargo:rustc-link-arg-bins={}", res.display()),
         Ok(s) => println!("cargo:warning=rc.exe failed ({s}): the exe is built without its icon"),
         Err(e) => println!("cargo:warning=rc.exe did not run ({e}): the exe is built without its icon"),
+    }
+}
+
+/// The commit this build comes from, for bug reports (`report_send::build_id`): the short hash
+/// of git's HEAD as NEOPETS_BUILD, rebuilt when HEAD or its branch moves. With no git (a source
+/// download) nothing is set and reports say "unknown".
+fn build_commit() {
+    let git = |args: &[&str]| {
+        std::process::Command::new("git").args(args).output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+    };
+    if let Some(hash) = git(&["rev-parse", "--short", "HEAD"]).filter(|h| !h.is_empty()) {
+        println!("cargo:rustc-env=NEOPETS_BUILD={hash}");
+    }
+    if let Some(dir) = git(&["rev-parse", "--absolute-git-dir"]) {
+        let dir = Path::new(&dir);
+        println!("cargo:rerun-if-changed={}", dir.join("HEAD").display());
+        if let Some(r) = std::fs::read_to_string(dir.join("HEAD")).ok().and_then(|h| h.strip_prefix("ref: ").map(|r| r.trim().to_string())) {
+            println!("cargo:rerun-if-changed={}", dir.join(r).display());
+        }
     }
 }
 

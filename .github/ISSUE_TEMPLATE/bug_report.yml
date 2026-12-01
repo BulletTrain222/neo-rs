@@ -1,0 +1,60 @@
+name: Bug report
+description: Something in neo-rs went wrong
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping! neo-rs is a **work in progress**, so bugs are expected, and every good report helps fix them.
+
+        **The easiest way:** in the game, press **End** right when something goes wrong, type what happened, and press **Enter** twice. The game fills in this page for you and shows the report's zip (`private\reports\NNN.zip`) in File Explorer. Drag that zip into the "Bug report file" box below, then press **Create**.
+
+        Please check the [open issues](https://github.com/BulletTrain222/neo-rs/issues) first in case it is already reported.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What went wrong, as clearly as you can. A picture or a short video helps too.
+      placeholder: "Example: I walked through the wall behind the bar in the tavern and got stuck."
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect to happen?
+      placeholder: "Example: the wall should stop me."
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can it be made to happen again?
+      description: The steps, if you know them. "It happened once" is fine too.
+      placeholder: |
+        1. Go into the tavern in Meridell.
+        2. Walk into the end of the bar counter.
+  - type: textarea
+    id: report
+    attributes:
+      label: Bug report file
+      description: Drag the report's zip here (`private\reports\NNN.zip` in your neo-rs folder). It holds a picture, where you were and what you did, which is what makes a bug fixable. It holds nothing personal.
+      placeholder: Drop the .zip here.
+  - type: input
+    id: where
+    attributes:
+      label: Where in the game?
+      description: The place and roughly how far into the story.
+      placeholder: "Example: Meridell tavern, after becoming a squire."
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The game fills this in. If not, it is on the first line of README.txt in your neo-rs folder.
+      placeholder: "0.2.0 (build 28c0b5d)"
+    validations:
+      required: true
+  - type: input
+    id: playing
+    attributes:
+      label: How were you playing?
+      description: Alone, split-screen co-op, or online co-op (hosting or joined).
+      placeholder: alone
