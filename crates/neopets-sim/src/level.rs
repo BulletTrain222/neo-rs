@@ -34,6 +34,16 @@ use std::collections::{BTreeSet, HashMap};
 /// The treasure map item (SPEC-0021 Treasure maps).
 pub const TREASURE_MAP: u16 = 175;
 
+/// An operation on every character of a region group (`Action::SlotGroup`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum GroupOp {
+    Grab,
+    Release,
+    Deactivate,
+    /// The k-th member (only the living ones when `living`) to locator `first` + k, held.
+    MoveTo { first: usize, living: bool },
+}
+
 /// What a handler asks the host to do, in order.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Action {
@@ -48,6 +58,9 @@ pub enum Action {
     MoveHeroProbed { locator: usize },
     /// LevelMsg: show dialogue line n of the current world.
     Message { line: u16 },
+    /// A line shown with WAIT 0 (the script goes on while it is open; `WaitDialog` is the poll),
+    /// with entity e as the conversation target when given (SPEC-0042 678 S1 step 5).
+    Line { line: u16, entity: Option<usize> },
     /// LevelMsg with no wait: the thread goes on with the box open.
     MessageNoWait { line: u16 },
     /// The proximity talk frame around a line: SetConversationTarget(entity, 1), LevelMsg(line,
@@ -212,6 +225,12 @@ pub enum Action {
     HudReset,
     /// StartExteriorReplacementLoad of an eW slot, arriving on a plane (-1: entry record 0).
     ReplaceExterior { slot: usize, plane: i32 },
+    /// The load colour of the next replacement load: the post-load fade-in starts from it
+    /// (SPEC-0041 1382 exit, a white load; black when no colour is given).
+    LoadColour { colour: [u8; 3] },
+    /// The characters of a region group of the current world, in record order (SPEC-0041 1371
+    /// round scenes): grabbed, released, deactivated, or moved to consecutive locators.
+    SlotGroup { region: u32, op: GroupOp },
     /// SetMaxActiveAI (SPEC-0030 row 62): the embedded block's active cap, clamped to 15.
     MaxActiveAi { cap: usize },
     /// The hero's magic refilled (the 1056 mote area).
@@ -1684,29 +1703,47 @@ pub fn on_init(pack: u32, state: &mut GameState) -> Vec<Action> {
         // 1372 + t) into slot 0, then the round intro (here the fade in after the loads and line
         // H1; the scene's moves and cameras are Medium in the spec and not reproduced) and entity
         // 30's walk to locator 15 and loop 55. The hero-death callback is on_hero_death.
+        // Branch A (an arena round, value 20): the round's regions, then the round intro scene
+        // (SPEC-0041 1371 Helpers, High): the fighters and the hero held, the hero at locator 14,
+        // entity 30 at 15, the k-th fighter at 8 + k, the camera at distance 5, 1 tick, the fade in
+        // from black 0.7, camera 4, 3.6 s, a white cut (0.7 out waited, 0.7 in), camera 5, the H1
+        // line (waited), a 0.7 white fade out (waited), the fighters released, the camera at
+        // distance 12, the white fade in; then entity 30's walk and loop. Only the waited steps
+        // block. The fighters' poses from the module's table of six per round are not given.
         1371 if state.blackboard.get(&(2, 157)) == Some(&20) => {
             state.set_word(pack, 4, 1);
-            let t = [(599, 4), (598, 3), (597, 2), (596, 1)].into_iter().find(|&(f, _)| state.flag(f)).map_or(0, |(_, t)| t);
-            let mut v = vec![
+            let region = 1372 + round_1371(state);
+            let white = [255; 3];
+            vec![
                 Action::StopEffect { slot: 0 },
                 Action::InitObjOn { obj: 10, end: false },
                 Action::InitObjOn { obj: 9, end: false },
                 Action::InitObjOn { obj: 4, end: false },
                 Action::FadeOut { seconds: 0.1, wait: false },
                 Action::LoadRegion { slot: 1, region: Some(1377) },
-                Action::LoadRegion { slot: 0, region: Some(1372 + t) },
+                Action::LoadRegion { slot: 0, region: Some(region) },
                 Action::WaitLoads,
-                Action::FadeIn { seconds: 1.0, wait: true },
-            ];
-            if let Some(line) = [(599, 47), (598, 45), (597, 44), (596, 43)].into_iter().find(|&(f, _)| state.flag(f)).map(|(_, l)| l) {
-                v.push(Action::Message { line });
-            }
-            v.extend([
-                Action::ReturnCamera { preset: -1, release: true },
+                Action::SlotGroup { region, op: GroupOp::Grab },
+                Action::HoldHero,
+                Action::MoveHero { locator: 14 },
+                Action::MoveEntity { entity: 30, locator: 15, face: true },
+                Action::SlotGroup { region, op: GroupOp::MoveTo { first: 8, living: false } },
+                Action::NormalCamera { distance: 5.0, angle: 0.0, release: false },
+                Action::Sleep { ticks: 1 },
+                Action::FadeIn { seconds: 0.7, wait: false },
+                Action::PlayCamera { track: 4, wait: false, end: 1, speed: 1.0 },
+                wait(3.6),
+                Action::FadeColour { out: true, colour: white, seconds: 0.7, wait: true },
+                Action::FadeColour { out: false, colour: white, seconds: 0.7, wait: false },
+                Action::PlayCamera { track: 5, wait: false, end: 1, speed: 1.0 },
+                Action::Message { line: round_line_1371(state, 43, 47) },
+                Action::FadeColour { out: true, colour: white, seconds: 0.7, wait: true },
+                Action::SlotGroup { region, op: GroupOp::Release },
+                Action::NormalCamera { distance: 12.0, angle: 0.0, release: true },
+                Action::FadeColour { out: false, colour: white, seconds: 0.7, wait: false },
                 Action::WalkEntity { entity: 30, locator: 15, wait: true, orient: true, stop: 1.1 },
                 Action::EntityAnim { entity: 30, anim: 55, looped: true, wait: false },
-            ]);
-            v
+            ]
         }
         1371 => {
             state.set_word(pack, 1, -1);
@@ -2286,12 +2323,13 @@ pub fn on_init(pack: u32, state: &mut GameState) -> Vec<Action> {
             v.extend((17..=28).chain(70..=92).map(|obj| Action::InitObjOn { obj, end: false }));
             v.extend((29..=34).map(|obj| Action::DeactivateObj { obj }));
             // Threads 2 and 3: the crusher chains (speed 5.0) and the lava-field groups (0.2), looped with
-            // staggered times (their exact times are not listed, so each is drawn). The bubble thread's
-            // carriers 35 to 55 are looped the same way while the fight is not active, their spheres
-            // on routine 41 (50 damage, then 100 ticks).
-            for (objs, speed) in [(0..=14usize, 5.0f32), (61..=69, 0.2), (93..=158, 0.2), (35..=55, 1.0)] {
+            // staggered times (their exact times are not listed, so each is drawn). The bubble
+            // carriers 35 to 55 are shown here and played by the bubble thread (the host's
+            // bubbles_864), their spheres on routine 41 (50 damage, then 100 ticks).
+            for (objs, speed) in [(0..=14usize, 5.0f32), (61..=69, 0.2), (93..=158, 0.2)] {
                 v.extend(objs.flat_map(|obj| [Action::InitObjOn { obj, end: false }, Action::SetObjTimeRandom { obj }, Action::LoopAnim { obj, speed }]));
             }
+            v.extend((35..=55).map(|obj| Action::InitObjOn { obj, end: false }));
             v.extend((35..=55).map(|host| Action::RegisterAnimTrigger { host, index: 0, routine: 41 }));
             let done = state.flag(58);
             v.extend([15, 16].map(|obj| Action::InitObjOn { obj, end: done }));
@@ -3977,6 +4015,7 @@ fn road_intro() -> Vec<Action> {
     // camera 14 and camera 18 waited at 1.0.
     let cam_at = |track, wait, speed| PlayCamera { track, wait, end: 1, speed };
     let walk = |entity, locator, stop, wait| WalkEntity { entity, locator, wait, orient: true, stop };
+    let anim_w = |entity, anim| EntityAnim { entity, anim, looped: false, wait: true };
     let mut v = vec![PlayStinger { id: 4, volume: 1.0 }, HoldHero, FadeOut { seconds: 1.0, wait: true }, WaitLoads];
     // Step 2.
     v.extend([LetterBox { on: true, seconds: 0.0, wait: false }, MoveHero { locator: 19 }, wait(0.5), cam(17), anim(0, 1)]);
@@ -3986,17 +4025,23 @@ fn road_intro() -> Vec<Action> {
     // Step 3: the three walk to points 23, 22 and 21 (stop 0.35); S1 waits for all three.
     v.extend([walk(2, 23, 0.35, false), walk(1, 22, 0.35, false), Sleep { ticks: 15 }, walk(0, 21, 0.35, false), looped(3, 42)]);
     v.push(WaitWalks { entities: [2, 1, 0] });
-    // Step 4.
-    v.extend([cam(12), MoveEntity { entity: 2, locator: 27, face: true }, anim(2, 14), cam(16), anim(3, 75), cam(5)]);
-    // Animation 3 twice with Sleep(3) between (SPEC-0042 678 step 4, correction answered
-    // 2026-11-28).
-    v.extend([walk(1, 26, 0.4, true), anim(1, 3), Sleep { ticks: 3 }, anim(1, 3), wait(1.0)]);
-    v.extend([cam(8), walk(0, 25, 0.4, true), anim(0, 14), wait(1.0)]);
-    // Step 5: the conversation.
-    v.extend([Converse { entity: 0, line: 3 }, cam(13), Sleep { ticks: 60 }, anim(0, 119), Message { line: 4 }, cam_at(14, true, 0.5), wait(0.5), anim(1, 112)]);
-    v.extend([Message { line: 5 }, cam_at(15, true, 0.5), cam(16), looped(3, 111), Message { line: 6 }, ReleaseEntity { entity: 3 }, cam_at(6, false, 0.8)]);
-    v.extend([Converse { entity: 0, line: 7 }, Sleep { ticks: 80 }, cam(19), anim(2, 115), anim(1, 115), anim(0, 115)]);
-    v.extend([Converse { entity: 0, line: 8 }, anim(1, 113), cam_at(14, true, 1.0), cam_at(18, true, 1.0), anim(2, 115), anim(1, 115), anim(0, 115)]);
+    // Step 4: the entity animations are all waited; animation 3 twice with Sleep(3) between
+    // (SPEC-0042 678 step 4, corrections answered 2026-11-28).
+    v.extend([cam(12), MoveEntity { entity: 2, locator: 27, face: true }, anim_w(2, 14), cam(16), anim_w(3, 75), cam(5)]);
+    v.extend([walk(1, 26, 0.4, true), anim_w(1, 3), Sleep { ticks: 3 }, anim_w(1, 3), wait(1.0)]);
+    v.extend([cam(8), walk(0, 25, 0.4, true), anim_w(0, 14), wait(1.0)]);
+    // Step 5: the conversation. Lines 3, 4, 5, 7 and 8 do not hold the script (line 6 does);
+    // cameras, sleeps and animations run while a line is open, and the script waits for the
+    // open line only at the seven poll points (WaitDialog). Animations 119, 112 and 113 are not
+    // waited; of each group of three animations 115 only entity 0's is.
+    v.extend([Line { line: 3, entity: Some(0) }, cam(13), Sleep { ticks: 60 }, anim(0, 119), WaitDialog]);
+    v.extend([Line { line: 4, entity: None }, cam_at(14, true, 0.5), wait(0.5), anim(1, 112), WaitDialog]);
+    v.extend([Line { line: 5, entity: None }, cam_at(15, true, 0.5), WaitDialog]);
+    v.extend([cam(16), looped(3, 111), Message { line: 6 }, ReleaseEntity { entity: 3 }, cam_at(6, false, 0.8)]);
+    v.extend([Line { line: 7, entity: Some(0) }, Sleep { ticks: 80 }, cam(19), WaitDialog]);
+    v.extend([anim(2, 115), anim(1, 115), anim_w(0, 115), WaitDialog]);
+    v.extend([Line { line: 8, entity: Some(0) }, anim(1, 113), cam_at(14, true, 1.0), WaitDialog, cam_at(18, true, 1.0)]);
+    v.extend([anim(2, 115), anim(1, 115), anim_w(0, 115)]);
     // Step 6: the hand-over to the fight.
     v.extend([ReleaseEntity { entity: 3 }, ReleaseEntity { entity: 2 }, ReleaseEntity { entity: 1 }, ReleaseEntity { entity: 0 }]);
     v.extend([FadeOut { seconds: 0.7, wait: true }, LetterBox { on: false, seconds: 0.0, wait: false }, MoveHero { locator: 3 }]);
@@ -4281,6 +4326,7 @@ pub fn collide_entities(pack: u32) -> &'static [usize] {
 /// with argument 2. The six entities take SetAI_Behavior 0 and a move to one of locators 35 to 46
 /// at the start and 5 at the end. Entities 23 and 22 of the one-entry slot appear at the firer;
 /// 22 walks to locator 46 + count for 3.5 s, moves to 52 + count and walks to 46 + count again.
+/// The fade outs are waited and the fade ins are not (SPEC-0043 1398, corrected 2026-11-28).
 /// Not built: effect 17 runs at its placed point, not moved to the firer.
 fn pass_1398(firer: usize, s: &mut GameState) -> Vec<Action> {
     let p = 1398;
@@ -4298,7 +4344,7 @@ fn pass_1398(firer: usize, s: &mut GameState) -> Vec<Action> {
         Action::ActivateEntity { entity: 23 },
         Action::MoveEntityToEntity { entity: 23, to: firer },
         Action::PlayCamera { track: 7, wait: false, end: 1, speed: 1.0 },
-        Action::FadeIn { seconds: 0.2, wait: true },
+        Action::FadeIn { seconds: 0.2, wait: false },
         wait(0.5),
         Action::StartEffect { slot: 17, camera: false },
         Action::DeactivateEntity { entity: 23 },
@@ -4315,7 +4361,7 @@ fn pass_1398(firer: usize, s: &mut GameState) -> Vec<Action> {
     ]);
     v.extend(harrises(5));
     v.extend([
-        Action::FadeIn { seconds: 0.2, wait: true },
+        Action::FadeIn { seconds: 0.2, wait: false },
         Action::ReturnCamera { preset: -1, release: true },
         Action::Bits { word: 35, set: 0, clear: 1 },
     ]);
@@ -4949,8 +4995,10 @@ fn thread_985(s: &mut GameState) -> Vec<Action> {
         } else if s.flag(214) {
             if a & 2 != 0 && !s.movies.contains(&13) {
                 s.queue_movie(13);
+                // After movie 13 the screen goes black at once (a 0 s fade, waited; corrected
+                // 2026-11-28), then the 1.0 s fade in ends the step.
                 v.extend([
-                    Action::FadeOut { seconds: FADE, wait: true },
+                    Action::FadeOut { seconds: 0.0, wait: true },
                     Action::MoveHero { locator: 26 },
                     Action::DeactivateEntity { entity: 5 },
                     Action::ActivateEntity { entity: 6 },
@@ -6240,10 +6288,6 @@ fn arena_1428(s: &mut GameState) -> Vec<Action> {
     let p = 1428;
     let now = s.hero.tick as i32;
     let mut out = Vec::new();
-    // The pulse: level state 2 for one tick (CB4 sets it again on each tick of its contact).
-    let pulse = s.word(p, 4) != 0;
-    s.set_level(2, pulse);
-    s.set_word(p, 4, 0);
     // CB4's follow-up (329 set, 330 clear): once more than 1.0 s has passed since the last
     // touch, the next taunt 5 s later when the last taunt was under 3 s ago, else 0.5 s.
     if s.flag(329) && !s.flag(330) && s.word(p, 24) > 0 && now - s.word(p, 24) > 60 && s.word(p, 25) == 0 {
@@ -6273,6 +6317,11 @@ fn arena_1428(s: &mut GameState) -> Vec<Action> {
             out.push(Action::StartEffect { slot: 1, camera: false });
         }
     }
+    // The pulse, after the shot meter (SPEC-0041 1428 update order, corrected 2026-11-28):
+    // level state 2 for one tick (CB4 sets it again on each tick of its contact).
+    let pulse = s.word(p, 4) != 0;
+    s.set_level(2, pulse);
+    s.set_word(p, 4, 0);
     let bits = s.word(p, 1);
     if bits & 1 == 0 || s.word(p, 3) != 0 {
         return out;
@@ -6782,6 +6831,17 @@ fn beam_1324(s: &mut GameState, beam: usize, period: Option<f32>) -> Vec<Action>
     v
 }
 
+/// SPEC-0041 1371's round index t: 4 with flag 599, 3 with 598, 2 with 597, 1 with 596, else 0.
+fn round_1371(s: &GameState) -> u32 {
+    [(599, 4), (598, 3), (597, 2), (596, 1)].into_iter().find(|&(f, _)| s.flag(f)).map_or(0, |(_, t)| t)
+}
+
+/// SPEC-0041 1371 H1 and H2: flags 599, 598, 597 and 596 in that order give `base` to
+/// `base` + 3, none gives `none` (H1: 43 to 46, else 47; H2's loss lines: 49 to 52, else 53).
+fn round_line_1371(s: &GameState, base: u16, none: u16) -> u16 {
+    [599, 598, 597, 596].iter().position(|&f| s.flag(f)).map_or(none, |k| base + k as u16)
+}
+
 /// SPEC-0042 1397's statues: (object, start angle in degrees).
 const STATUES_1397: [(usize, i32); 4] = [(59, 0), (58, 90), (57, -180), (56, 270)];
 
@@ -6919,10 +6979,12 @@ fn station_1381(k: usize, s: &mut GameState) -> Vec<Action> {
     ]
 }
 
-fn hub_return_1381(s: &mut GameState) -> Vec<Action> {
+/// SPEC-0042 1381 return-to-hub routine: the 0.5 s wait applies only to the trigger volumes; a
+/// station-target hit starts the return at once (corrected 2026-11-28).
+fn hub_return_1381(s: &mut GameState, volume: bool) -> Vec<Action> {
     s.set_word(1381, 1, 0);
-    vec![
-        wait(0.5),
+    let mut v = if volume { vec![wait(0.5)] } else { Vec::new() };
+    v.extend([
         Action::PlaySound { cue: 5, locator: None },
         Action::PlaySound { cue: 5, locator: None },
         Action::PlaySound { cue: 5, locator: None },
@@ -6936,7 +6998,8 @@ fn hub_return_1381(s: &mut GameState) -> Vec<Action> {
         wait(1.5),
         // RestorePlayerControl: a return that places no eye frees the hero.
         Action::ReturnCamera { preset: -1, release: true },
-    ]
+    ]);
+    v
 }
 
 /// SPEC-0044 893's score S: flags 731, 726, 727, 728, 729 and 730 as bits 0 to 5.
@@ -8404,164 +8467,186 @@ fn apothecary_talk(entity: u8, s: &mut GameState) -> Vec<Action> {
 
 /// SPEC-0041 1130's water-lever puzzle. Words: junctions 1 and 2 (1, 2: 0 = a, 1 = b), junction
 /// 3 (3: 0 rest, 1 c, 2 d), levers 5, 6 and 7 pulled (5, 6, 7), the reset tail's first line (24),
-/// and 22 while a step runs. Routine 1 to 3 is lever 5 to 7, 4 the test button. The junction
-/// rules and the test are High in the spec; the call order of the objects is Medium (each step
-/// here: the walk, hero animation 140, the lever object, camera 6 with the outcome object, the
-/// normal camera).
+/// and 22 while a step runs. Routine 1 to 3 is lever 5 to 7, 4 the test button. Each routine
+/// follows the spec's call order (rewritten to the correction pass of 2026-11-28): a pull walks
+/// to the lever, plays hero animation 140, the pulled lever object, 0.7 s and sound 7; a push
+/// back plays hero animation 139, the rest object, 0.6 s and sound 7; camera 6 and the outcome
+/// object follow; a blocked pull springs the lever back (lever 5 with a waited clip and no
+/// sound, levers 6 and 7 with 0.6 s and sound 7). A solved test returns the camera and ends; a
+/// failed one plays the button back, sound 7 again and the reset tail.
 fn water_puzzle(routine: u8, s: &mut GameState) -> Vec<Action> {
     let p = 1130;
     let w = |s: &GameState, k: u8| s.word(p, k);
     let (j1, j2, j3) = (w(s, 1), w(s, 2), w(s, 3));
     let show = |obj: usize| [Action::InitObjOn { obj, end: false }, Action::PlayAnim { obj, speed: 1.0, wait: true }];
-    let mut v = vec![Action::HoldHero];
-    let walk_lever = |v: &mut Vec<Action>, locator: usize, rest: usize, pulled: usize, pull: bool| {
-        v.extend([
-            Action::WalkHero { locator, wait: true, orient: true },
-            Action::HeroAnim { anim: 140, wait: false },
-            Action::DeactivateObj { obj: if pull { rest } else { pulled } },
-            Action::InitObjOn { obj: if pull { pulled } else { rest }, end: false },
-            Action::PlayAnim { obj: if pull { pulled } else { rest }, speed: 1.0, wait: false },
-            Action::Sleep { ticks: 42 },
-            Action::PlaySound { cue: 7, locator: None },
-        ]);
+    let on = |obj: usize| Action::InitObjOn { obj, end: false };
+    let off = |obj: usize| Action::DeactivateObj { obj };
+    let play = |obj: usize| Action::PlayAnim { obj, speed: 1.0, wait: false };
+    let cam6 = Action::PlayCamera { track: 6, wait: false, end: 1, speed: 1.0 };
+    let ret = Action::ReturnCamera { preset: -1, release: true };
+    let sound = Action::PlaySound { cue: 7, locator: None };
+    // The shared object-deactivation helper: selector 1, 2 or 3.
+    let sel = |k: u8| -> Vec<Action> {
+        let objs: &[usize] = match k {
+            1 => &[7, 12, 13, 14],
+            2 => &[8, 9, 15, 16, 17],
+            _ => &[18, 19, 20, 21, 22, 10],
+        };
+        objs.iter().map(|&obj| Action::DeactivateObj { obj }).collect()
     };
+    let mut v = vec![Action::HoldHero];
     match routine {
-        // Lever 5 (junction 1): a pull with junction 3 not c sets b (object 12); a pull at c is
-        // blocked (13; the lever springs back); a push back sets a (14).
+        // Lever 5 (junction 1; objects 29 pulled, 30 rest): a pull with junction 3 not c sets b
+        // (object 12); at c it is blocked (13) and springs back; a push back sets a (14).
         1 => {
-            let pulled = w(s, 5) != 0;
-            walk_lever(&mut v, 5, 30, 29, !pulled);
-            v.extend([7, 12, 13, 14].map(|obj| Action::DeactivateObj { obj }));
-            v.push(Action::PlayCamera { track: 6, wait: false, end: 1, speed: 1.0 });
-            let obj = if pulled {
-                s.set_word(p, 1, 0);
-                s.set_word(p, 5, 0);
-                14
-            } else if j3 != 1 {
-                s.set_word(p, 1, 1);
+            if w(s, 5) == 0 {
                 s.set_word(p, 5, 1);
-                12
-            } else {
-                13
-            };
-            v.extend(show(obj));
-            if !pulled && obj == 13 {
-                v.extend([Action::DeactivateObj { obj: 29 }, Action::InitObjOn { obj: 30, end: false }]);
-            }
-        }
-        // Lever 6 (junction 2): a pull with junction 3 not rest sets b (15); at rest blocked (16);
-        // a push back sets a (17).
-        2 => {
-            let pulled = w(s, 6) != 0;
-            walk_lever(&mut v, 6, 32, 31, !pulled);
-            v.extend([8, 9, 15, 16, 17].map(|obj| Action::DeactivateObj { obj }));
-            v.push(Action::PlayCamera { track: 6, wait: false, end: 1, speed: 1.0 });
-            let obj = if pulled {
-                s.set_word(p, 2, 0);
-                s.set_word(p, 6, 0);
-                17
-            } else if j3 != 0 {
-                s.set_word(p, 2, 1);
-                s.set_word(p, 6, 1);
-                15
-            } else {
-                16
-            };
-            v.extend(show(obj));
-            if !pulled && obj == 16 {
-                v.extend([Action::DeactivateObj { obj: 31 }, Action::InitObjOn { obj: 32, end: false }]);
-            }
-        }
-        // Lever 7 (junction 3): a pull at rest sets c with junction 1 a (18) or is blocked with b
-        // (20); a pull at c or d only sets the lever (objects 18 to 22 and 10 off); a push back
-        // from c gives rest with junction 2 a (19) or d with b (21); from rest or d nothing.
-        3 => {
-            let pulled = w(s, 7) != 0;
-            walk_lever(&mut v, 7, 34, 33, !pulled);
-            v.extend([18, 19, 20, 21, 22, 10].map(|obj| Action::DeactivateObj { obj }));
-            let obj = if !pulled {
-                if j3 != 0 {
-                    s.set_word(p, 7, 1);
-                    None
-                } else if j1 == 0 {
-                    s.set_word(p, 3, 1);
-                    s.set_word(p, 7, 1);
-                    Some(18)
+                v.extend([Action::WalkHero { locator: 5, wait: true, orient: true }, Action::HeroAnim { anim: 140, wait: false }, off(30), on(29), play(29), wait(0.7), sound]);
+                v.extend(sel(1));
+                v.push(cam6);
+                if j3 != 1 {
+                    v.extend(show(12));
+                    s.set_word(p, 1, 1);
+                    v.push(ret);
                 } else {
-                    Some(20)
+                    v.extend(show(13));
+                    v.push(ret);
+                    v.extend(sel(1));
+                    v.extend([on(12), off(29), on(30), Action::PlayAnim { obj: 30, speed: 1.0, wait: true }]);
+                    s.set_word(p, 5, 0);
+                }
+            } else {
+                s.set_word(p, 5, 0);
+                v.extend([Action::WalkHero { locator: 5, wait: true, orient: true }, Action::HeroAnim { anim: 139, wait: false }, off(29), on(30), play(30), wait(0.6), sound, cam6]);
+                v.extend(sel(1));
+                v.extend(show(14));
+                s.set_word(p, 1, 0);
+                v.push(ret);
+            }
+        }
+        // Lever 6 (junction 2; objects 31 pulled, 32 rest): a pull with junction 3 not rest sets b
+        // (15); at rest it is blocked (16) and springs back; a push back sets a (17).
+        2 => {
+            if w(s, 6) == 0 {
+                s.set_word(p, 6, 1);
+                v.extend([off(32), on(31), Action::WalkHero { locator: 6, wait: true, orient: true }, Action::HeroAnim { anim: 140, wait: false }, play(31), wait(0.7), sound]);
+                v.extend(sel(2));
+                v.push(cam6);
+                if j3 != 0 {
+                    v.extend(sel(2));
+                    v.extend(show(15));
+                    s.set_word(p, 2, 1);
+                    v.push(ret);
+                } else {
+                    v.extend(show(16));
+                    v.push(ret);
+                    v.extend(sel(2));
+                    v.extend([on(15), off(31), on(32), play(32), wait(0.6), sound]);
+                    s.set_word(p, 6, 0);
+                }
+            } else {
+                s.set_word(p, 6, 0);
+                v.extend([off(31), on(32), Action::WalkHero { locator: 6, wait: true, orient: true }, Action::HeroAnim { anim: 139, wait: false }, play(32), wait(0.6), sound, cam6]);
+                v.extend(sel(2));
+                v.extend(show(17));
+                s.set_word(p, 2, 0);
+                v.push(ret);
+            }
+        }
+        // Lever 7 (junction 3; objects 33 pulled, 34 rest): a pull at rest sets c with junction 1
+        // a (18) or is blocked with b (20) and springs back; a pull at c or d only leaves the
+        // lever pulled; a push back from c gives rest with junction 2 a (19) or d with b (21);
+        // from rest or d nothing more.
+        3 => {
+            if w(s, 7) == 0 {
+                s.set_word(p, 7, 1);
+                v.extend([Action::WalkHero { locator: 7, wait: true, orient: true }, Action::HeroAnim { anim: 140, wait: false }, off(34), on(33), play(33), wait(0.7), sound]);
+                v.extend(sel(3));
+                if j3 == 0 && j1 == 0 {
+                    v.push(cam6);
+                    v.extend(sel(3));
+                    v.extend(show(18));
+                    s.set_word(p, 3, 1);
+                    v.push(ret);
+                } else if j3 == 0 {
+                    v.push(cam6);
+                    v.extend(show(20));
+                    v.push(ret);
+                    v.extend(sel(3));
+                    v.extend([on(18), off(33), on(34), play(34), wait(0.6), sound]);
+                    s.set_word(p, 7, 0);
                 }
             } else {
                 s.set_word(p, 7, 0);
+                v.extend([Action::WalkHero { locator: 7, wait: true, orient: true }, Action::HeroAnim { anim: 139, wait: false }, off(33), on(34), play(34), wait(0.6), sound]);
                 if j3 == 1 {
+                    v.push(cam6);
+                    v.extend(sel(3));
+                    v.extend(show(if j2 == 0 { 19 } else { 21 }));
                     s.set_word(p, 3, if j2 == 0 { 0 } else { 2 });
-                    Some(if j2 == 0 { 19 } else { 21 })
-                } else {
-                    None
-                }
-            };
-            if let Some(obj) = obj {
-                v.push(Action::PlayCamera { track: 6, wait: false, end: 1, speed: 1.0 });
-                v.extend(show(obj));
-                if !pulled && obj == 20 {
-                    v.extend([Action::DeactivateObj { obj: 33 }, Action::InitObjOn { obj: 34, end: false }]);
+                    v.push(ret);
                 }
             }
         }
-        // The test button: solved at b, b, d (flag 675; objects 7, 9, 10 and 11 shown and played,
-        // object 1 played, camera 4, object 0 off); else the partial outcome (junction 2 a: object
-        // 8; b without d: 9; b, d with junction 1 a: 9 and 10) and the reset tail (line 5 the
-        // first time, the start states restored, the levers played back to rest).
+        // The test button (objects 27 pressed, 28 up): solved at b, b, d (flag 675; selectors 1
+        // to 3; objects 7, 9, 10 and 11 shown and played, object 1 played, camera 4 waited, object
+        // 0 off, the camera back; nothing more); else camera 6, selector 2, the partial outcome
+        // (junction 2 a: object 8 at speed 2; b without d: 9 at speed 2; b and d with junction 1 a:
+        // selector 3, objects 9 and 10, 10 waited), the camera back, the button up, 0.6 s, sound 7
+        // again and the reset tail.
         _ => {
-            v.extend([
-                Action::DeactivateObj { obj: 28 },
-                Action::InitObjOn { obj: 27, end: false },
-                Action::WalkHero { locator: 4, wait: true, orient: true },
-                Action::HeroAnim { anim: 140, wait: false },
-                Action::PlayAnim { obj: 27, speed: 1.0, wait: false },
-                Action::Sleep { ticks: 42 },
-                Action::PlaySound { cue: 7, locator: None },
-            ]);
+            v.extend([off(28), on(27), Action::WalkHero { locator: 4, wait: true, orient: true }, Action::HeroAnim { anim: 140, wait: false }, play(27), wait(0.7), sound]);
             if (j1, j2, j3) == (1, 1, 2) {
                 s.set(675, true);
-                for obj in [7, 9, 10, 11] {
-                    v.extend([Action::InitObjOn { obj, end: false }, Action::PlayAnim { obj, speed: 1.0, wait: false }]);
+                for k in 1..=3 {
+                    v.extend(sel(k));
                 }
-                v.extend([
-                    Action::PlayAnim { obj: 1, speed: 1.0, wait: false },
-                    Action::PlayCamera { track: 4, wait: true, end: 0, speed: 1.0 },
-                    Action::DeactivateObj { obj: 0 },
-                    Action::ReturnCamera { preset: -1, release: true },
-                ]);
+                for obj in [7, 9, 10, 11] {
+                    v.extend([on(obj), play(obj)]);
+                }
+                v.extend([play(1), Action::PlayCamera { track: 4, wait: true, end: 0, speed: 1.0 }, off(0), ret]);
                 return v;
             }
-            v.extend([8, 9, 15, 16, 17].map(|obj| Action::DeactivateObj { obj }));
-            v.push(Action::PlayCamera { track: 6, wait: false, end: 1, speed: 1.0 });
-            let outcome: &[usize] = if j2 == 0 { &[8] } else if j3 != 2 { &[9] } else { &[9, 10] };
-            for &obj in outcome {
-                v.extend([Action::InitObjOn { obj, end: false }, Action::PlayAnim { obj, speed: 2.0, wait: true }]);
+            v.push(cam6);
+            v.extend(sel(2));
+            if j2 == 0 || j3 != 2 {
+                let obj = if j2 == 0 { 8 } else { 9 };
+                v.extend([on(obj), Action::PlayAnim { obj, speed: 2.0, wait: true }]);
+            } else {
+                v.extend(sel(3));
+                v.extend([on(9), on(10), play(9), Action::PlayAnim { obj: 10, speed: 1.0, wait: true }]);
             }
-            v.extend([
-                Action::ReturnCamera { preset: -1, release: true },
-                Action::DeactivateObj { obj: 27 },
-                Action::InitObjOn { obj: 28, end: false },
-                Action::PlayAnim { obj: 28, speed: 1.0, wait: false },
-                Action::Sleep { ticks: 36 },
-            ]);
+            v.extend([ret, off(27), on(28), play(28), wait(0.6), sound]);
+            // The reset tail (helper C): line 5 the first time; the markers off; one marker per
+            // junction by its state before the reset; the start states; each pulled lever played
+            // back to rest.
             if w(s, 24) == 0 {
                 s.set_word(p, 24, 1);
                 v.push(Action::Message { line: 5 });
             }
-            v.extend([7, 8, 9, 10, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22].map(|obj| Action::DeactivateObj { obj }));
-            v.push(Action::InitObjOn { obj: if j1 == 0 { 12 } else { 14 }, end: false });
-            v.push(Action::InitObjOn { obj: if j2 == 0 { 15 } else { 17 }, end: false });
-            v.push(Action::InitObjOn { obj: [18, 19, 22][j3.clamp(0, 2) as usize], end: false });
+            v.extend([7, 8, 9, 10, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22].map(off));
+            if j1 == 0 {
+                v.push(on(12));
+            } else {
+                v.extend(show(14));
+            }
+            if j2 == 0 {
+                v.push(on(15));
+            } else {
+                v.extend(show(17));
+            }
+            match j3 {
+                0 => v.extend([on(18), on(18)]),
+                1 => v.extend(show(19)),
+                _ => v.extend(show(22)),
+            }
             for k in 1..=3 {
                 s.set_word(p, k, 0);
             }
             for (word, pulled, rest) in [(5, 29, 30), (6, 31, 32), (7, 33, 34)] {
                 if w(s, word) != 0 {
                     s.set_word(p, word, 0);
-                    v.extend([Action::DeactivateObj { obj: pulled }, Action::InitObjOn { obj: rest, end: false }, Action::PlayAnim { obj: rest, speed: 1.0, wait: true }]);
+                    v.extend([off(pulled), on(rest), Action::PlayAnim { obj: rest, speed: 1.0, wait: true }]);
                 }
             }
         }
@@ -9962,11 +10047,11 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
                     if !state.flag(708 + k as u16) {
                         out.actions.extend(station_1381(k, state));
                     }
-                    out.actions.extend(hub_return_1381(state));
+                    out.actions.extend(hub_return_1381(state, false));
                 }
             }
         }
-        (1381, 4) if call.object => out.actions.extend(hub_return_1381(state)),
+        (1381, 4) if call.object => out.actions.extend(hub_return_1381(state, true)),
         // SPEC-0042 1397 T0 (trigger 0, a block's fire on its first tick, 687 clear): the solve.
         (1397, 50) if call.block >= 0 && call.state == 1 && !state.flag(687) => {
             state.set(687, true);
@@ -11779,11 +11864,16 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
                 Action::LoadRegion { slot: 1, region: Some(1390) },
             ]);
         }
-        // The exit routine (trigger 28, registered by the completion): a fade and the
-        // replacement load of eW 178 (pack 1411).
+        // The exit routine (trigger 28, registered by the completion): a 0.5 s fade to white
+        // (waited) and the replacement load of eW 178 (pack 1411) with the white load colour
+        // (SPEC-0041 1382, corrected 2026-11-28: the fade was black).
         (1382, 28) if call.object && state.word(pack, 6) == 0 => {
             state.set_word(pack, 6, 1);
-            out.actions.extend([Action::FadeOut { seconds: 0.5, wait: true }, Action::ReplaceExterior { slot: 178, plane: 0 }]);
+            out.actions.extend([
+                Action::FadeColour { out: true, colour: [255; 3], seconds: 0.5, wait: true },
+                Action::LoadColour { colour: [255; 3] },
+                Action::ReplaceExterior { slot: 178, plane: 0 },
+            ]);
         }
         // SPEC-0042 1350 T0 (trigger 0, entering): entity 24's line: 4 with 600, else 5 to 9 by
         // the first of 599 to 595, else 11.
@@ -11965,7 +12055,13 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
                 Action::ReturnCamera { preset: -1, release: true },
             ]);
         }
-        (1394, 12) if state.word(pack, 2) != 0 && call.object && call.state == 1 => out.actions.push(Action::ReplaceExterior { slot: 158, plane: -1 }),
+        // S12, the shrine exit: the hero held, a 0.5 s white fade (waited; every other fade of the
+        // module is black) and the load of eW 158 with no load colour (SPEC-0041 1394).
+        (1394, 12) if state.word(pack, 2) != 0 && call.object && call.state == 1 => out.actions.extend([
+            Action::HoldHero,
+            Action::FadeColour { out: true, colour: [255; 3], seconds: 0.5, wait: true },
+            Action::ReplaceExterior { slot: 158, plane: -1 },
+        ]),
         (1394, 13) if call.object && call.state == 1 && state.word(pack, 9) == 0 => {
             state.set_word(pack, 9, 1);
             state.set_word(pack, 20, 1);
@@ -12214,13 +12310,15 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
         // lever is up, else 1; a press walks the hero to its point and moves it (down: hero
         // animation 139, the down object swapped for the up one and played, camera 4; with the
         // other two up as well, camera 6 and flag 80; up: hero animation 140 and the reverse).
-        // Word 33 keeps a move from starting twice.
+        // Word 33 keeps a move from starting twice. The levers read a held Square on every tick
+        // the hero stays in the volume, not a new press, so a Square still held after a move
+        // moves the lever back (correction answered 2026-11-28).
         (1249, 6..=8) if call.object && call.state != 0 && state.word(pack, 33) == 0 => {
             let k = (routine - 6) as usize;
             let (upo, down, point) = [(47, 48, 22), (43, 44, 20), (45, 46, 21)][k];
             let up = state.word(pack, 30 + k as u8) != 0;
             out.prompt = Some(if up { 2 } else { 1 });
-            if call.square && !state.talking {
+            if (call.square || state.hero.square_held) && !state.talking {
                 state.set_word(pack, 33, 1);
                 state.set_word(pack, 30 + k as u8, (!up) as i32);
                 // SPEC-0041 1249 lever row: the moving object is shown and played (waited), then
@@ -12396,7 +12494,9 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
                 out.actions.push(Action::Message { line: 2 });
             }
             out.prompt = Some(4);
-            if call.square && !state.talking {
+            // The levers read a held Square, the test button a new press (SPEC-0041 1130 Input).
+            let pressed = call.square || (routine != 4 && state.hero.square_held);
+            if pressed && !state.talking {
                 state.set_word(pack, 22, 1);
                 out.actions.extend(water_puzzle(routine, state));
                 out.actions.push(Action::Bits { word: 22, set: 0, clear: 1 });
@@ -12764,37 +12864,48 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
                 }
             }
         }
-        // SPEC-0042 1171 levers L5 to L7 (triggers 5 to 7), once per load (words 5 to 7): the
-        // Square prompt (message 6) while inside; on Square the walk and orient to the walk
-        // point, the first lever object off and the second shown and played, hero animation
-        // 140, a 0.5 s fade out and in, the camera track, the lever's looping sound, the gate
-        // object played, 1 s, the sound killed, a fade out, the normal camera, a fade in.
+        // SPEC-0042 1171 levers L5 to L7 (triggers 5 to 7), once per load (words 5 to 7; High,
+        // rewritten to the correction of 2026-11-28): the Square prompt (message 6) while inside;
+        // a held Square (not a new press) walks the hero to the lever's point; L6 and L7 show
+        // their first lever object first; hero animation 140 while the first lever object plays
+        // (waited); it is swapped for the second; a 0.5 s fade out (waited) and in (not waited);
+        // the camera track (L6 waits for it); sound 11 looped at the lever's locator; the gate
+        // object played (waited); L5 and L7 stop the sound and wait 1.0 s, L6 waits 1.0 s and then
+        // stops it; a 0.5 s fade out, the normal camera and a 0.5 s fade in.
         (1171, 5..=7) if call.state != 0 && state.word(pack, routine) == 0 => {
-            let (a, b, walk, track, sound, gate) = match routine {
-                5 => (11, 12, 56, 4, 56, 2),
-                6 => (13, 14, 57, 7, 57, 0),
-                _ => (15, 16, 58, 6, 58, 1),
+            let (a, b, point, track, gate) = match routine {
+                5 => (11, 12, 56, 4, 2),
+                6 => (13, 14, 57, 7, 0),
+                _ => (15, 16, 58, 6, 1),
             };
             out.prompt = Some(6);
-            if call.square && !state.talking {
+            if (call.square || state.hero.square_held) && !state.talking {
                 state.set_word(pack, routine, 1);
+                let sound = Action::KillSound { cue: 11, locator: Some(point) };
+                out.actions.extend([Action::HoldHero, Action::WalkHero { locator: point, wait: true, orient: true }]);
+                if routine != 5 {
+                    out.actions.push(Action::InitObjOn { obj: a, end: false });
+                }
                 out.actions.extend([
-                    Action::HoldHero,
-                    Action::WalkHero { locator: walk, wait: true, orient: true },
+                    Action::HeroAnim { anim: 140, wait: false },
+                    Action::PlayAnim { obj: a, speed: 1.0, wait: true },
                     Action::DeactivateObj { obj: a },
                     Action::InitObjOn { obj: b, end: false },
-                    Action::PlayAnim { obj: b, speed: 1.0, wait: false },
-                    Action::HeroAnim { anim: 140, wait: false },
                     Action::FadeOut { seconds: 0.5, wait: true },
-                    Action::FadeIn { seconds: 0.5, wait: true },
-                    Action::PlayCamera { track, wait: false, end: 1, speed: 1.0 },
-                    Action::LoopSound { cue: sound, locator: None },
-                    Action::PlayAnim { obj: gate, speed: 1.0, wait: false },
-                    wait(1.0),
-                    Action::KillSound { cue: sound, locator: None },
+                    Action::FadeIn { seconds: 0.5, wait: false },
+                    Action::PlayCamera { track, wait: routine == 6, end: 1, speed: 1.0 },
+                    Action::LoopSound { cue: 11, locator: Some(point) },
+                    Action::PlayAnim { obj: gate, speed: 1.0, wait: true },
+                ]);
+                if routine == 6 {
+                    out.actions.extend([wait(1.0), sound]);
+                } else {
+                    out.actions.extend([sound, wait(1.0)]);
+                }
+                out.actions.extend([
                     Action::FadeOut { seconds: 0.5, wait: true },
                     Action::ReturnCamera { preset: -1, release: true },
-                    Action::FadeIn { seconds: 0.5, wait: true },
+                    Action::FadeIn { seconds: 0.5, wait: false },
                 ]);
             }
         }
@@ -13620,8 +13731,8 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
                     state.set_word(pack, 6, 1);
                     state.set_word(pack, 13, 1);
                     let tint = [255, 64, 32];
-                    // The bubble thread ends once the fight is active.
-                    out.extend((35..=55).map(|obj| Action::StopAnim { obj }));
+                    // The bubble thread (the host's bubbles_864) stops starting bubbles once
+                    // the fight-active word is set.
                     out.extend([
                         Action::HoldHero,
                         Action::PlayStinger { id: 4, volume: 1.0 },
@@ -13693,8 +13804,7 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
                         Action::ReturnCamera { preset: -1, release: true },
                         Action::Bits { word: 13, set: 0, clear: 1 },
                     ]);
-                    // The lava bubble thread starts again.
-                    out.extend((35..=55).map(|obj| Action::LoopAnim { obj, speed: 1.0 }));
+                    // The lava bubble thread starts again when word 13 is cleared above.
                     // The "32-object" sequence: placed effects 18 to 49, started in one tick.
                     out.extend((18..=49).map(|slot| Action::StartEffect { slot, camera: false }));
                     out.extend([Action::SetFlag { flag: 293, on: true }, Action::Bits { word: 6, set: 0, clear: 1 }]);
@@ -14787,15 +14897,39 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
         // H5, swap mode 2, the won result for eW 157 and its load (pack 1350). The loss (both
         // heroes dead) comes from the hero-death callback (on_hero_death, word 6).
         1371 if state.word(pack, 4) == 1 => {
-            // The round lost (both heroes down): 595, swap mode 2, the lost result for eW 157 and
-            // its load. The loss scene (Medium in the spec) is not reproduced.
+            let region = 1372 + round_1371(state);
+            let white = [255; 3];
+            // The round lost (both heroes down): the loss scene (SPEC-0041 1371 Helpers, High:
+            // the white fade, the hero at 14, the living fighters at 17, 18, ..., camera 7, 1.5 s,
+            // a white cut, camera 6, hero animation 190 looped, 3 s, the H2 loss line), then 595,
+            // swap mode 2, the lost result for eW 157 and its load. The survivors' poses from the
+            // module's table are not given.
             if state.word(pack, 5) == 0 && state.word(pack, 6) == 1 {
                 state.set_word(pack, 5, 1);
                 state.set(595, true);
                 state.blackboard.insert((2, 157), 20);
                 state.blackboard.insert((1, 157), -1);
-                out.extend([Action::FadeOut { seconds: 1.0, wait: true }, Action::SwapMode { mode: 2 }, Action::ReplaceExterior { slot: 157, plane: 0 }]);
+                out.extend([
+                    Action::HoldHero,
+                    Action::Equip { on: false },
+                    Action::FadeColour { out: true, colour: white, seconds: 0.7, wait: true },
+                    Action::MoveHero { locator: 14 },
+                    Action::SlotGroup { region, op: GroupOp::MoveTo { first: 17, living: true } },
+                    Action::FadeColour { out: false, colour: white, seconds: 0.7, wait: false },
+                    Action::PlayCamera { track: 7, wait: false, end: 1, speed: 1.0 },
+                    wait(1.5),
+                    Action::FadeColour { out: true, colour: white, seconds: 0.7, wait: true },
+                    Action::FadeColour { out: false, colour: white, seconds: 0.7, wait: false },
+                    Action::PlayCamera { track: 6, wait: false, end: 1, speed: 1.0 },
+                    Action::HeroLoop { anim: 190, seconds: 1000.0, control: false },
+                    wait(3.0),
+                    Action::Message { line: round_line_1371(state, 49, 53) },
+                    Action::SwapMode { mode: 2 },
+                    Action::ReplaceExterior { slot: 157, plane: 0 },
+                ]);
             }
+            // The win scene H5: the fades are white (corrected 2026-11-28) and the round group's
+            // characters are deactivated under the fade.
             if state.word(pack, 5) == 0 && state.slot_alive.get(&0) == Some(&0) {
                 state.set_word(pack, 5, 1);
                 state.blackboard.insert((2, 157), 20);
@@ -14804,9 +14938,10 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
                     wait(1.0),
                     Action::HoldHero,
                     Action::Equip { on: false },
-                    Action::FadeOut { seconds: 0.7, wait: true },
+                    Action::FadeColour { out: true, colour: white, seconds: 0.7, wait: true },
+                    Action::SlotGroup { region, op: GroupOp::Deactivate },
                     Action::MoveHero { locator: 14 },
-                    Action::FadeIn { seconds: 0.7, wait: false },
+                    Action::FadeColour { out: false, colour: white, seconds: 0.7, wait: false },
                     Action::PlayCamera { track: 6, wait: false, end: 1, speed: 1.0 },
                     Action::HeroAnim { anim: 182, wait: false },
                     Action::Message { line: 48 },
@@ -21929,6 +22064,23 @@ mod tests {
     }
 
     #[test]
+    fn module_1371_round_scenes() {
+        // SPEC-0041 1371 branch A: round 3 (flag 597) loads region 1374, the intro shows the H1
+        // line 45 with white cuts; the loss scene shows the H2 line 51.
+        let mut s = GameState::default();
+        s.set(597, true);
+        s.blackboard.insert((2, 157), 20);
+        let intro = on_init(1371, &mut s);
+        assert!(intro.contains(&Action::LoadRegion { slot: 0, region: Some(1374) }) && intro.contains(&Action::Message { line: 45 }));
+        assert!(intro.contains(&Action::FadeColour { out: true, colour: [255; 3], seconds: 0.7, wait: true }));
+        assert!(intro.contains(&Action::SlotGroup { region: 1374, op: GroupOp::MoveTo { first: 8, living: false } }));
+        s.set_word(1371, 6, 1);
+        let loss = on_update(1371, &mut s, false);
+        assert!(loss.contains(&Action::Message { line: 51 }) && loss.ends_with(&[Action::SwapMode { mode: 2 }, Action::ReplaceExterior { slot: 157, plane: 0 }]));
+        assert!(s.flag(595));
+    }
+
+    #[test]
     fn module_1371_wave_trial() {
         let mut s = GameState::default();
         on_init(1371, &mut s);
@@ -22001,7 +22153,7 @@ mod tests {
         // S11 then S12: flags 104 and 353, then the load of eW 158.
         on_trigger(1394, 11, enter(11), &mut s);
         assert!(s.flag(104) && s.flag(353));
-        assert_eq!(on_trigger(1394, 12, enter(12), &mut s).actions, vec![Action::ReplaceExterior { slot: 158, plane: -1 }]);
+        assert_eq!(on_trigger(1394, 12, enter(12), &mut s).actions.last(), Some(&Action::ReplaceExterior { slot: 158, plane: -1 }));
         // Every lever raises the platform; S3 opens door 3. The final lever S4 (trigger 17) ends
         // in swap mode 5 then 2 and does not re-arm the clock (SPEC-0041 1394, SPEC-0053).
         assert!(out.actions.contains(&Action::ObjRise { obj: 2, height: 0.2 }) && out.actions.contains(&Action::PlayAnim { obj: 3, speed: 1.0, wait: true }));
@@ -22900,7 +23052,10 @@ mod tests {
         let out = on_trigger(1171, 5, lever, &mut s);
         assert_eq!((out.prompt, out.actions.len()), (Some(6), 0));
         let run = on_trigger(1171, 5, TriggerCall { square: true, ..lever }, &mut s).actions;
-        assert!(run.contains(&Action::PlayCamera { track: 4, wait: false, end: 1, speed: 1.0 }) && run.contains(&Action::PlayAnim { obj: 2, speed: 1.0, wait: false }));
+        // L5: camera 4 not waited, the gate waited, sound 11 at locator 56 stopped before the 1 s.
+        assert!(run.contains(&Action::PlayCamera { track: 4, wait: false, end: 1, speed: 1.0 }) && run.contains(&Action::PlayAnim { obj: 2, speed: 1.0, wait: true }));
+        let k = run.iter().position(|a| *a == Action::KillSound { cue: 11, locator: Some(56) }).unwrap();
+        assert_eq!(run[k + 1], Action::Sleep { ticks: 60 });
         assert_eq!(on_trigger(1171, 5, TriggerCall { square: true, ..lever }, &mut s).prompt, None);
         // Entry 4's floating object (20, 21, 22): R on the entering fire only.
         let enter = TriggerCall { index: 30, state: 1, object: true, square: false, block: -1 };

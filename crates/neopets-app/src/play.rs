@@ -1871,6 +1871,18 @@ pub struct Play {
     /// SPEC-0026 flag B: armed by an exterior replacement load; counts non-busy passes and at 6
     /// fades the screen in over 5 frames from black.
     fade_in_after_load: Option<u32>,
+    /// SPEC-0044 864 thread 9: the next bubble object (0 to 20) and the pause in ticks.
+    bubble_cursor: usize,
+    bubble_pause: i32,
+    /// SPEC-0048 Proximity fuse: the current world's fuse slots (one per source entry, in list
+    /// order) and the template's 32 stage objects and shared breakable, when it has one.
+    pub fuses: Vec<neopets_sim::fuse::Fuse>,
+    /// SPEC-0048 sealed-chest prompt threads by group: (E_a read at the start, phase 0 = 29 or
+    /// 30, 1 = 30 after the press on 29, 2 = done, the last tick it ran).
+    seal_prompt: HashMap<usize, (i32, u8, u64)>,
+    fuse_template: Option<(Vec<usize>, Option<usize>)>,
+    /// The colour the post-load fade-in starts from (`Action::LoadColour`; black by default).
+    load_colour: [u8; 3],
     /// The last spawn-by-key request's outcome.
     pub last_summon: String,
     /// The live petpet (SPEC-0047 class 34), its character once its package has loaded, the
@@ -2939,6 +2951,12 @@ impl Play {
             last_boss: String::new(),
             boss_info: Vec::new(),
             fade_in_after_load: None,
+            bubble_cursor: 0,
+            bubble_pause: 0,
+            fuses: Vec::new(),
+            seal_prompt: HashMap::new(),
+            fuse_template: None,
+            load_colour: [0; 3],
             last_summon: String::new(),
             petpet: None,
             pet_char: None,
@@ -4156,6 +4174,12 @@ impl Play {
                     self.open_line(line);
                     return Some(Wait::Dialog);
                 }
+                Action::Line { line, entity } => {
+                    let partner = entity.and_then(|e| self.entity_mut(pack, e)).map(|c| (c.id, c.name.clone()));
+                    self.talk_with = partner.as_ref().map(|p| p.0);
+                    self.talk_partner = partner.map(|p| p.1);
+                    self.open_line(line);
+                }
                 Action::FadeOut { seconds, wait } => {
                     self.fade.out([0; 3], neopets_sim::scene::frames(seconds));
                     return wait.then_some(Wait::Fade);
@@ -4596,45 +4620,14 @@ impl Play {
                         t.active = on;
                     }
                 }
+                // SPEC-0030 row 64 (R-0116) and SPEC-0048 Proximity fuse: TriggerBaggus(i) fires
+                // fuse record i of the current world (an absent record, an unplaced one or a
+                // spent one does nothing); the cue, the break and item 145 need the shared
+                // template.
                 Action::TriggerBaggus { index } => {
-                    // SPEC-0030 row 64 (R-0116): one record per kind-3 group of the world's
-                    // type-40 list, in order; a group with a locator (+0x0C) places the next
-                    // record there, its height the ground below the locator's height + 4.0. The
-                    // list's shared model is present when a kind-3 group names a candidate
-                    // (+0x2C). Not built: the shared model's draw and move (the chunk-29
-                    // model-handle array is not specified; R-0119), the burst 2.0 above the
-                    // record (its effect is not named) and the breakable-object path. An
-                    // unplaced record (pack 735's sixth) spawns nothing here.
-                    let world = [&self.world].into_iter().chain(self.other.as_ref()).find(|w| w.pack == pack)?;
-                    let kind3: Vec<&neopets_data::trigger::ScriptGroup> = world.groups.iter().filter(|g| g.kind == 3).collect();
-                    if index >= kind3.len() {
-                        return None;
+                    if pack == self.world.pack {
+                        self.fuse_fire(index);
                     }
-                    let model = kind3.iter().any(|g| !g.breakables.is_empty());
-                    let placed: Vec<i32> = kind3.iter().filter_map(|g| g.locators.first().copied()).collect();
-                    let l = placed.get(index).and_then(|&i| world.entries.get(usize::try_from(i).ok()?)).map(|e| e.0);
-                    if model {
-                        self.cue(178);
-                    }
-                    let Some(l) = l else { return None };
-                    let y = self.ground_in(pack, l[0], l[2], l[1] + 4.0).unwrap_or(l[1]);
-                    let spawn = neopets_sim::items::Spawn {
-                        id: 145,
-                        point: [l[0], y, l[2]],
-                        placed: false,
-                        charm: false,
-                        s0: 0.25,
-                        s1: 1.0,
-                        delay: 0.0,
-                        larg: -1.0,
-                        direction: None,
-                        flag: 0,
-                        map: 0,
-                        price: 0,
-                    };
-                    let spawned = self.spawn_item(pack, spawn);
-                    let line = format!("bagguss {index} broken at {:.1},{:.1},{:.1} (item 145 spawned: {spawned}) on tick {}", l[0], y, l[2], self.ticks);
-                    self.last_fx = if self.last_fx.starts_with("bagguss") { format!("{}; {line}", self.last_fx) } else { line };
                 }
                 // SPEC-0030 row 119: a new code goes to the mode word's next pre-step; a townsfolk's
                 // mode is the code, and an enemy's state 0 steps to its default state, which is the
@@ -4782,6 +4775,27 @@ impl Play {
                 Action::HudReset => self.hud_reset(),
                 Action::MaxActiveAi { cap } => {
                     self.max_active.insert(pack, cap.min(BLOCK_OBJECTS));
+                }
+                Action::LoadColour { colour } => self.load_colour = colour,
+                Action::SlotGroup { region, op } => {
+                    let entities: Vec<usize> = (0..64).filter_map(|n| self.entity_of(pack, region, n)).collect();
+                    let mut k = 0;
+                    for e in entities {
+                        let one = match op {
+                            level::GroupOp::Grab => Action::GrabEntity { entity: e },
+                            level::GroupOp::Release => Action::ReleaseEntity { entity: e },
+                            level::GroupOp::Deactivate => Action::DeactivateEntity { entity: e },
+                            level::GroupOp::MoveTo { first, living } => {
+                                let alive = self.characters.iter().any(|c| c.pack == pack && c.entity == Some(e) && !c.inactive && c.dying.is_none() && c.hp > 0 && !c.enemy.as_ref().is_some_and(|x| x.is_dead()));
+                                if living && !alive {
+                                    continue;
+                                }
+                                k += 1;
+                                Action::MoveEntity { entity: e, locator: first + k - 1, face: true }
+                            }
+                        };
+                        let _ = self.execute(one, pack);
+                    }
                 }
                 Action::ReplaceExterior { slot, plane } => {
                     if let Some(&p) = self.boot.areas.packs.get(slot) {
@@ -7664,6 +7678,161 @@ impl Play {
         false
     }
 
+    /// SPEC-0048 Proximity fuse set-up, at each world load: the template entry (a kind-3 entry
+    /// with the 32 stage objects and the breakable) has its stage objects hidden and its
+    /// breakable disabled; each source entry (one locator, empty lists) takes the next slot, live
+    /// and armed with stages 0 to 2 shown, at the locator's x and z on the ground found from 4.0
+    /// above it. Without a template (pack 796) the slots stay at the origin, unreachable and
+    /// drawing nothing.
+    fn fuse_setup(&mut self) {
+        let pack = self.world.pack;
+        let kind3: Vec<neopets_data::trigger::ScriptGroup> = self.world.groups.iter().filter(|g| g.kind == 3).cloned().collect();
+        let template = kind3.iter().find(|g| !g.objects.is_empty()).map(|g| {
+            let objects: Vec<usize> = g.objects.iter().filter_map(|&o| usize::try_from(o).ok()).collect();
+            let breakable = g.breakables.first().and_then(|&b| usize::try_from(b).ok());
+            (objects, breakable)
+        });
+        if let Some((objects, breakable)) = &template {
+            for &o in objects {
+                if let Some(a) = self.world.object_anims.get_mut(o) {
+                    a.deactivate();
+                }
+            }
+            if let Some(b) = breakable.and_then(|b| self.world.breakables.get_mut(b)) {
+                b.state = 0;
+            }
+        }
+        self.fuses = kind3
+            .iter()
+            .filter(|g| g.objects.is_empty() && !g.locators.is_empty())
+            .map(|g| {
+                let at = template.as_ref().and_then(|_| {
+                    let (l, _) = self.world.entries.get(usize::try_from(*g.locators.first()?).ok()?).copied()?;
+                    Some([l[0], self.ground_in(pack, l[0], l[2], l[1] + 4.0).unwrap_or(l[1]), l[2]])
+                });
+                neopets_sim::fuse::Fuse::new(at.unwrap_or([0.0; 3]))
+            })
+            .collect();
+        self.fuse_template = template;
+    }
+
+    /// SPEC-0048 Proximity fuse, each world tick: every live, armed fuse of a world with a
+    /// template counts against the active hero (the squared 3-D distance and its action state).
+    fn fuse_step(&mut self) {
+        if self.fuse_template.is_none() || self.fuses.is_empty() {
+            return;
+        }
+        let h = self.player.loco.position();
+        let state = self.player.loco.state;
+        for i in 0..self.fuses.len() {
+            let p = self.fuses[i].position;
+            let d2 = (0..3).map(|k| (p[k] - h[k]).powi(2)).sum::<f32>();
+            if self.fuses[i].tick(d2, state, 1.0 / 60.0) {
+                self.fuse_fire(i);
+            }
+        }
+    }
+
+    /// The fire of fuse i (also TriggerBaggus i, SPEC-0030 row 64): stage 31 shown, disarmed;
+    /// with the shared breakable, cue 178 on the main slot, the breakable moved to the fuse and
+    /// broken (its drop and broken bit follow), and one item 145 spawned there with the ordinary
+    /// drop motion. The burst effect 2.0 above the fuse is not named and not started.
+    fn fuse_fire(&mut self, i: usize) {
+        let Some(f) = self.fuses.get_mut(i).filter(|f| f.armed) else { return };
+        f.fire();
+        let at = f.position;
+        let Some(b) = self.fuse_template.as_ref().and_then(|t| t.1) else { return };
+        self.cue(178);
+        let pack = self.world.pack;
+        if let Some(e) = self.world.breakables.get_mut(b) {
+            e.matrix[12] = at[0];
+            e.matrix[13] = at[1];
+            e.matrix[14] = at[2];
+            e.state = 1;
+        }
+        self.break_one(b);
+        let spawn = neopets_sim::items::Spawn { id: 145, point: at, placed: false, charm: false, s0: 1.0, s1: 1.0, delay: 0.0, larg: -1.0, direction: None, flag: 0, map: 0, price: 0 };
+        let spawned = self.spawn_item(pack, spawn);
+        self.last_fx = format!("fuse {i} fired at {:.1},{:.1},{:.1} (item 145 spawned: {spawned}) on tick {}", at[0], at[1], at[2], self.ticks);
+    }
+
+    /// The draw frame of fuse `slot`'s stage `stage` in the current world: the template stage
+    /// object's rest frame moved to the fuse, while that stage is shown.
+    pub fn fuse_matrix(&self, pack: u32, slot: usize, stage: usize) -> Option<[f32; 16]> {
+        if pack != self.world.pack {
+            return None;
+        }
+        let f = self.fuses.get(slot).filter(|f| f.stage_shown(stage))?;
+        let o = *self.fuse_template.as_ref()?.0.get(stage)?;
+        let mut m = self.world.objects.get(o)?.as_ref()?.rest;
+        m[12] = f.position[0];
+        m[13] = f.position[1];
+        m[14] = f.position[2];
+        Some(m)
+    }
+
+    /// Fuse `slot`'s red factor for its stage draw: 1 + 2 x the flicker value (the renderer's
+    /// doubled colour with 0.5 neutral; SPEC-0048 step 5).
+    pub fn fuse_red(&self, slot: usize) -> f32 {
+        self.fuses.get(slot).map_or(1.0, |f| 1.0 + 2.0 * f.shake)
+    }
+
+    /// SPEC-0044 864 threads 9 and 10, the lava bubbles (objects 35 to 55). Thread 9, while the
+    /// fight-active word (13) is clear: it visits the objects in turn; one that is not animating
+    /// is set to time 0, for 35 to 47 placed effect 3 + i is started, and it plays once at 1.0,
+    /// then the thread pauses int[0, 30] ticks; after object 55 it sleeps one tick and starts
+    /// over. Thread 10, every tick: effect 3 + i follows object 35 + i (to 47) at its locator 0
+    /// while it animates and is stopped when it does not; for objects 48 to 55 effect 16 + i
+    /// follows while animating, and an idle one stops effect 16, always 16 (a quirk of the
+    /// original; correction answered 2026-11-28).
+    fn bubbles_864(&mut self) {
+        const P: u32 = 864;
+        if self.world.pack != P {
+            return;
+        }
+        let animating = |s: &Self, obj: usize| s.world.object_anims.get(obj).is_some_and(|a| a.animating());
+        if self.state.word_of(P, 13) == 0 {
+            loop {
+                if self.bubble_pause > 0 {
+                    self.bubble_pause -= 1;
+                    break;
+                }
+                if self.bubble_cursor > 20 {
+                    self.bubble_cursor = 0;
+                    break;
+                }
+                let i = self.bubble_cursor;
+                self.bubble_cursor += 1;
+                let obj = 35 + i;
+                if animating(self, obj) {
+                    continue;
+                }
+                let _ = self.execute(Action::SetObjTime { obj, seconds: 0.0 }, P);
+                if i < 13 {
+                    self.start_placed(P, 3 + i, false);
+                }
+                let _ = self.execute(Action::PlayAnim { obj, speed: 1.0, wait: false }, P);
+                self.bubble_pause = self.rng.range(0, 30);
+            }
+        }
+        for i in 0..21usize {
+            let obj = 35 + i;
+            let slot = if i < 13 { 3 + i } else { 16 + (i - 13) };
+            if animating(self, obj) {
+                if let Some(at) = self.anim_locator(P, obj, 0, 0) {
+                    if let Some(h) = self.placed_object(P, slot) {
+                        self.effects.set_position(h, at);
+                        if let Some(Some(o)) = self.effects.objects.get_mut(h) {
+                            o.position = at;
+                        }
+                    }
+                }
+            } else {
+                let _ = self.execute(Action::StopEffect { slot: if i < 13 { slot } else { 16 } }, P);
+            }
+        }
+    }
+
     /// SPEC-0044 864 threads 5 to 7, one per crusher chain (objects 0 to 3, 4 to 8, 9 to 14): 10 damage with
     /// the hero within about 2.0 of an object's locator, then 0.3 s. Not built: their camera shake
     /// (its parameter set is not given) and keeping an effect on each object.
@@ -8308,6 +8477,7 @@ impl Play {
     /// for pack 1091, its module tables handed to the level state.
     fn before_init(&mut self) {
         self.revive_broken();
+        self.fuse_setup();
         if self.world.pack == 1091 {
             self.state.tables_1091 = self.world.module_tables.clone();
         }
@@ -11640,16 +11810,36 @@ impl Play {
                 self.dig_step(g, rec);
                 continue;
             }
-            // SPEC-0048 Element gate on hits, Prompt thread: on repeated fires of the sealed
-            // chest's trigger 0 while its body is intact, context prompt 29 while the seal's
-            // element and the slot-2 Mote's kind differ (Nova not exempt), else 30, until Square
-            // is held.
-            if let Some(g) = self.world.groups.iter().find(|g| g.kind == 2 && g.triggers.first() == Some(&(i as i32))).cloned() {
+            // SPEC-0048 Element gate on hits, Prompt thread (corrected 2026-11-28): the thread
+            // starts on a repeated fire of the sealed chest's trigger 0 and runs each tick while
+            // the hero stays and the body is intact. The slot-2 Mote's kind E_a is read once, at
+            // the start. With the mismatch (E_t not 0 and E_a not E_t; Nova not exempt) prompt
+            // 29 shows until Square has been held once, then prompt 30 (also shown with no
+            // mismatch) until Square has been held once while it shows; then nothing. Neither
+            // shows over another Square caption or on an occupied hero.
+            if let Some((gi, g)) = self.world.groups.iter().enumerate().find(|(_, g)| g.kind == 2 && g.triggers.first() == Some(&(i as i32))).map(|(k, g)| (k, g.clone())) {
                 let body = g.breakables.first().and_then(|&b| usize::try_from(b).ok()).and_then(|b| self.world.breakables.get(b));
                 let e_t = g.breakables.get(1).and_then(|&b| usize::try_from(b).ok()).and_then(|b| self.world.breakables.get(b)).map_or(0, |b| b.element as i32);
-                if rec.state == 2 && body.is_some_and(|b| matches!(b.state, 1 | 3)) && !square && self.door_prompt.is_none() && !self.talk_prompt {
-                    let e_a = neopets_sim::mote::element(self.equipment.motes[0][2]);
-                    self.door_prompt = Some(if e_t != 0 && e_a != e_t { 29 } else { 30 });
+                if rec.state == 2 && body.is_some_and(|b| matches!(b.state, 1 | 3)) {
+                    let fresh = self.seal_prompt.get(&gi).is_none_or(|t| t.2 + 1 != self.ticks);
+                    if fresh {
+                        let e_a = neopets_sim::mote::element(self.equipment.motes[0][2]);
+                        self.seal_prompt.insert(gi, (e_a, 0, self.ticks));
+                    }
+                    let (e_a, phase, _) = self.seal_prompt[&gi];
+                    let shown = match phase {
+                        0 if e_t != 0 && e_a != e_t => Some(29),
+                        0 | 1 => Some(30),
+                        _ => None,
+                    };
+                    let mut next = phase;
+                    if let Some(prompt) = shown.filter(|_| self.door_prompt.is_none() && !self.talk_prompt && !self.state.hero.occupied) {
+                        self.door_prompt = Some(prompt);
+                        if self.player.square_held {
+                            next = if prompt == 29 { 1 } else { 2 };
+                        }
+                    }
+                    self.seal_prompt.insert(gi, (e_a, next, self.ticks));
                 }
                 continue;
             }
@@ -13137,7 +13327,8 @@ impl Play {
             let n = if busy { 0 } else { n + 1 };
             if n >= 6 {
                 self.fade_in_after_load = None;
-                self.fade.fade_in([0; 3], 5);
+                // The load colour of a replacement load (SPEC-0041 1382: white), else black.
+                self.fade.fade_in(std::mem::take(&mut self.load_colour), 5);
             } else {
                 self.fade_in_after_load = Some(n);
             }
@@ -13290,6 +13481,8 @@ impl Play {
         self.debris.step();
         self.blast_step();
         self.chains_864();
+        self.bubbles_864();
+        self.fuse_step();
         let (a, b) = (self.world.pack, self.other.as_ref().map(|o| o.pack));
         self.debris.retain_packs(|p| p == a || Some(p) == b);
         self.ghost_step();

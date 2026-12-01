@@ -1121,6 +1121,7 @@ fn main() {
     // Closing the game while online: a goodbye, and the router's forward closed (net.rs).
     app.add_systems(Last, net::leave_on_exit);
     app.add_systems(Update, sync_blocks.after(sync_objects));
+    app.add_systems(Update, sync_fuses.after(sync_objects));
     app.add_systems(Update, send_rumble);
     app.add_systems(Update, sync_uv_flip);
     app.add_systems(Startup, (setup_movies, movie_view::spawn_screen));
@@ -3640,6 +3641,39 @@ fn sync_breakables(state: Option<Res<PlayState>>, mut roots: Query<(&BreakableRo
     }
 }
 
+/// A proximity fuse's copy of a template stage object, by (pack, fuse slot, stage) (SPEC-0048).
+#[derive(Component)]
+struct FuseRoot(u32, usize, usize);
+
+/// A fuse copy's mesh part: its fuse slot, its material's own colour and the red factor last set.
+#[derive(Component)]
+struct FusePart(usize, Color, f32);
+
+/// The fuse copies follow their fuses: drawn at the fuse while the stage is shown, and their
+/// own materials' red scaled by the fuse's flicker (SPEC-0048 Proximity fuse step 5).
+fn sync_fuses(state: Option<Res<PlayState>>, mut roots: Query<(&FuseRoot, &mut Transform, &mut Visibility)>, mut parts: Query<(&mut FusePart, &MeshMaterial3d<StandardMaterial>)>, mut materials: ResMut<Assets<StandardMaterial>>) {
+    let Some(state) = state else { return };
+    for (f, mut t, mut vis) in &mut roots {
+        match state.play.fuse_matrix(f.0, f.1, f.2) {
+            Some(m) => {
+                set_if(&mut t, Transform::from_matrix(Mat4::from_cols_array(&m)));
+                set_if(&mut vis, Visibility::Visible);
+            }
+            None => set_if(&mut vis, Visibility::Hidden),
+        }
+    }
+    for (mut p, mat) in &mut parts {
+        let red = state.play.fuse_red(p.0);
+        if (red - p.2).abs() > 1e-3 {
+            p.2 = red;
+            if let Some(mut m) = materials.get_mut(&mat.0) {
+                let c = p.1.to_linear();
+                m.base_color = Color::linear_rgba(c.red * red, c.green, c.blue, c.alpha);
+            }
+        }
+    }
+}
+
 fn sync_objects(state: Option<Res<PlayState>>, mut roots: Query<(&ObjectRoot, &mut Transform, &mut Visibility)>) {
     let _span = crate::perf::span("sync_objects");
     let Some(state) = state else { return };
@@ -3814,6 +3848,10 @@ fn sync_worlds(
                 }
                 Ok((out, breakables, blocks))
             });
+            // SPEC-0048 Proximity fuse: the template's stage objects and the number of source
+            // slots, for the fuse copies below.
+            let fuse_stages: Vec<usize> = world.and_then(|w| w.groups.iter().find(|g| g.kind == 3 && !g.objects.is_empty())).map(|g| g.objects.iter().filter_map(|&o| usize::try_from(o).ok()).collect()).unwrap_or_default();
+            let fuse_slots = world.map_or(0, |w| w.groups.iter().filter(|g| g.kind == 3 && g.objects.is_empty() && !g.locators.is_empty()).count());
             match built {
                 Ok((list, breakables, blocks)) => {
                     for (i, m) in blocks {
@@ -3855,6 +3893,36 @@ fn sync_worlds(
                     for (i, m) in list {
                         let parts = flip_parts(&m, part_assets(&m, &mut meshes, &mut materials, &mut images), &mut materials);
                         let second = pass1_assets(&m, &mut meshes, &mut pass1_materials, &mut images);
+                        // A template stage object: one copy per fuse slot, each with its own
+                        // materials so a fuse's flicker tints only its stages.
+                        if let Some(stage) = fuse_stages.iter().position(|&o| o == i) {
+                            for slot in 0..fuse_slots {
+                                let own: Vec<_> = parts
+                                    .iter()
+                                    .map(|(_, mesh, mat, flip)| {
+                                        let base = materials.get(mat).cloned();
+                                        let colour = base.as_ref().map_or(Color::WHITE, |b| b.base_color);
+                                        let mat = base.map_or_else(|| mat.clone(), |b| materials.add(b));
+                                        (mesh.clone(), mat, *flip, colour)
+                                    })
+                                    .collect();
+                                let second = second.clone();
+                                commands.spawn((Transform::IDENTITY, Visibility::Hidden, FuseRoot(pack, slot, stage), *part)).with_children(|c| {
+                                    for (mesh, material, flip, colour) in own {
+                                        let mut e = c.spawn((Mesh3d(mesh), MeshMaterial3d(material), Transform::IDENTITY, FusePart(slot, colour, 1.0)));
+                                        if let Some(f) = flip {
+                                            e.insert(UvFlip(f));
+                                        }
+                                    }
+                                    for (_, mesh, material, scroll) in second {
+                                        let mut e = c.spawn((Mesh3d(mesh), MeshMaterial3d(material), Transform::IDENTITY));
+                                        if let Some(s) = scroll {
+                                            e.insert(pass1::Pass1Scroll(s));
+                                        }
+                                    }
+                                });
+                            }
+                        }
                         commands.spawn((Transform::IDENTITY, Visibility::Visible, ObjectRoot(pack, i), *part)).with_children(|c| {
                             for (_, mesh, material, flip) in parts {
                                 let mut e = c.spawn((Mesh3d(mesh), MeshMaterial3d(material), Transform::IDENTITY));
