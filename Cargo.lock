@@ -3544,7 +3544,7 @@ dependencies = [
 
 [[package]]
 name = "neopets-app"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bevy",
  "neopets-data",
@@ -3555,14 +3555,14 @@ dependencies = [
 
 [[package]]
 name = "neopets-data"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "sha2",
 ]
 
 [[package]]
 name = "neopets-sim"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ps2-float",
 ]

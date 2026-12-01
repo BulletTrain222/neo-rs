@@ -107,8 +107,9 @@ Playing
   Esc pauses. Every input can be changed under Options, Keyboard & Gamepad; Xbox and
   PlayStation controllers work.
 - Options also has Display, Gameplay, Sound and Multiplayer pages (split screen for 2 to 4
-  players on one computer, and online play), and a Mods page: the input display, and the mods
-  you put in the mods folder (mods\\README.txt says how).
+  players on one computer, and online play), and a Mods page: the input display, a speedrun
+  timer, extra save slots, and the mods you put in the mods folder (mods\\README.txt says
+  how).
 - End saves a bug report (a picture and the game's state) in private\\reports.
 - If the game closes by itself, private\\crash.log says why.
 
