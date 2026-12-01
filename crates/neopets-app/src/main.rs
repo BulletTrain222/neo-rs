@@ -22,6 +22,7 @@ mod states_menu;
 mod ui_fit;
 mod display;
 mod input_display;
+mod speedrun;
 mod mod_manager;
 mod draw_order;
 mod perf;
@@ -1080,6 +1081,7 @@ fn main() {
         .init_resource::<menu_view::BoxHits>()
         .init_resource::<controls_page::ControlsPage>()
         .init_resource::<perf::PerfOverlay>()
+        .init_resource::<speedrun::Speedrun>()
         .insert_resource(display::DisplaySettings::load())
         // The mods folder and the Mods page's choices (mod_manager.rs).
         .insert_resource({
@@ -1131,6 +1133,7 @@ fn main() {
     app.add_systems(Update, controls_page::show_page.after(dev_menu::show_panel));
     // The input display, a built-in mod (input_display.rs).
     app.add_systems(Update, input_display::sync.after(step_sim));
+    app.add_systems(Update, (speedrun::step, speedrun::draw).chain().after(step_sim));
     app.add_systems(Update, (controls_page::slider_mouse, controls_page::show_slider));
     app.add_systems(Update, dev_spawn::picker_show);
     app.init_resource::<book_view::BookView>();
@@ -1681,6 +1684,9 @@ fn step_sim(
             }
         }
         let mut pending: Option<neopets_sim::save::Slot> = None;
+        // The pending slot is the session snapshot a game over's Continue applies (the speedrun
+        // timer's run goes on through it).
+        let mut continued = false;
         // Online (net.rs): a joined, left or lost line for the player; the host paused; a
         // joiner whose host left goes back to the title screen.
         // (About 5 seconds at 120 frames a second: a "Could not join" line is long.)
@@ -2648,6 +2654,7 @@ fn step_sim(
             }
             if std::mem::take(&mut play.play.reload_wanted) {
                 pending = play.play.snapshot.clone();
+                continued = true;
             }
             // SPEC-0026 Credits: the gate on story bit 368 opens record 14 with the pending flag.
             if std::mem::take(&mut play.play.credits_wanted) {
@@ -2857,9 +2864,15 @@ fn step_sim(
             }
         }
         if let (Some(slot), Some(archive)) = (pending, archive.as_deref_mut()) {
+            let eligible = play.play.speedrun_eligible;
             match load_game(archive, &play.play, &slot) {
                 Ok(new) => {
                     play.play = new;
+                    // A game over's Continue: a new game's speedrun goes on (speedrun.rs).
+                    if continued {
+                        play.play.speedrun_eligible = eligible;
+                        play.play.speedrun_continued = true;
+                    }
                     // Online (net.rs): the joiner follows the host's game from here, in play.
                     if net_load.is_some() {
                         play.play.net_follow = true;
@@ -6507,6 +6520,9 @@ fn play_trace(
     let cross_at: Vec<u64> = std::env::var("NEOPETS_TRACE_CROSS").unwrap_or_default().split(',').filter_map(|t| t.trim().parse().ok()).collect();
     let mut replay = debug_tools::Replay::from_env();
     let mut last_sun = String::new();
+    // NEOPETS_TRACE_SPEEDRUN: the speedrun timer over the trace (speedrun.rs), with its best
+    // times kept in memory only (never written): each split as it is taken.
+    let mut speedrun = speedrun::Speedrun::default();
     let switch_at: Vec<u64> = std::env::var("NEOPETS_TRACE_SWITCH").unwrap_or_default().split(',').filter_map(|t| t.trim().parse().ok()).collect();
     let mut flags_seen = play.state.flags.clone();
     // NEOPETS_TRACE_HOLD=n: the fight trace holds the attack n ticks (default 10; 50 or more
@@ -6784,6 +6800,23 @@ fn play_trace(
             if last_sun != now {
                 println!("SUN tick {}: {now}", play.ticks);
                 last_sun = now;
+            }
+        }
+        if std::env::var_os("NEOPETS_TRACE_SPEEDRUN").is_some() {
+            let before = speedrun.run.as_ref().map_or(0, |r| r.splits.len());
+            let started = speedrun.run.is_some();
+            speedrun::advance(&mut speedrun, &play, true, true, false, 0.0, true);
+            if !started && speedrun.run.is_some() {
+                let rows: Vec<String> = speedrun.quest_rows().iter().take(std::env::var("NEOPETS_TRACE_SPEEDRUN").ok().and_then(|v| v.parse().ok()).unwrap_or(8)).map(|(t, f)| format!("{t} {f:?}")).collect();
+                println!("SPEEDRUN tick {}: run started, {} quests, first {}", play.ticks, speedrun.quest_rows().len(), rows.join(" | "));
+            }
+            if let Some(r) = speedrun.run.as_ref() {
+                if r.splits.len() < before {
+                    println!("SPEEDRUN tick {}: a new run (the game state was replaced)", play.ticks);
+                }
+                for sp in r.splits.get(before..).unwrap_or(&r.splits[..]) {
+                    println!("SPEEDRUN tick {}: split \"{}\" at {} (clock {})", play.ticks, sp.name, speedrun::clock(sp.time), speedrun::clock(r.elapsed));
+                }
             }
         }
         // NEOPETS_TRACE_SETFLAG="tick:flag[,tick:flag...]": a story flag set on those ticks.

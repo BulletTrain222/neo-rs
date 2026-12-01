@@ -46,6 +46,13 @@ pub struct Movies {
     pub voice: Option<(u32, u16)>,
 }
 
+impl Movies {
+    /// A movie is playing (the speedrun timer counts it when cutscenes are included).
+    pub fn playing(&self) -> bool {
+        self.current.is_some()
+    }
+}
+
 struct Current {
     index: u16,
     frames: u32,

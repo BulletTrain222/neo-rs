@@ -1883,6 +1883,11 @@ pub struct Play {
     king_axis: HashMap<u64, [f32; 3]>,
     /// The last consumable use was refused by the dispatch (the item screen's second cue).
     use_refused: bool,
+    /// A new game (not a loaded save): the speedrun timer runs only for these.
+    pub speedrun_eligible: bool,
+    /// This game state is a game over's Continue (the session snapshot applied): the speedrun
+    /// timer's run goes on through it.
+    pub speedrun_continued: bool,
     /// SPEC-0048 sealed-chest prompt threads by group: (E_a read at the start, phase 0 = 29 or
     /// 30, 1 = 30 after the press on 29, 2 = done, the last tick it ran).
     seal_prompt: HashMap<usize, (i32, u8, u64)>,
@@ -2962,6 +2967,8 @@ impl Play {
             fuses: Vec::new(),
             king_axis: HashMap::new(),
             use_refused: false,
+            speedrun_eligible: true,
+            speedrun_continued: false,
             seal_prompt: HashMap::new(),
             fuse_template: None,
             load_colour: [0; 3],
@@ -10217,6 +10224,35 @@ impl Play {
                 format!("DUEL {} {} \"{}\" hp {}/{} {} in {} ticks hero lost {} engaged {} still {} blocks {} states {:?} {} emerge {:.1} alarm {:?}", r.pack, r.id, r.name, r.hp.max(0), r.start_hp, if r.killed { "killed" } else { "alive" }, took, r.hero_lost, r.engaged, r.longest_still, r.blocks, r.states, if flags.is_empty() { "ok".to_string() } else { flags.join(",") }, r.emerge, r.alarm)
             })
             .collect()
+    }
+
+    /// For the speedrun timer's boss split (speedrun.rs): whether a boss is beaten, or None for
+    /// a character that takes no boss split (not a boss, the Darkest Faerie, whose fight has no
+    /// health and ends at the credits, or a Gelert clone). Beaten is each controller's own
+    /// defeat where it keeps its health (the Black Knight's six weak points, the Juppie's death
+    /// sequence, which leaves it 1), its death state, else health 0 or the death fade for those
+    /// whose controllers read their health (the Plague Serpent, the Cloud Beast).
+    pub fn boss_beaten(c: &Character) -> Option<bool> {
+        use neopets_sim::{draik, gelert, gnarfas, ixi, juppie, werelupe};
+        if !Self::is_boss(c) || c.faerie.is_some() || c.gelert.as_ref().is_some_and(|g| g.clone) {
+            return None;
+        }
+        Some(if let Some(b) = &c.boss {
+            b.top == juppie::Top::Finale
+        } else if let Some(g) = &c.gelert {
+            g.state == gelert::State::Death
+        } else if let Some(k) = &c.knight {
+            k.defeated()
+        } else if let Some(s) = &c.sister {
+            s.dead()
+        } else if let Some(d) = &c.draik {
+            d.state == draik::State::Dead || d.stage >= 6
+        } else {
+            let state = c.gnarfas.as_ref().is_some_and(|g| matches!(g.state, gnarfas::State::Death { .. }))
+                || c.king.as_ref().is_some_and(|k| k.state == werelupe::State::Death)
+                || c.ixi.as_ref().is_some_and(|k| k.state == ixi::State::Death);
+            state || c.hp <= 0 || c.dying.is_some()
+        })
     }
 
     /// Whether a character runs one of the boss controllers.
@@ -22957,6 +22993,8 @@ impl Play {
     /// both heroes' pools, the swap mode, the equipped Motes, the per-world tables and the count
     /// table. The status words stay -1, as every saved slot holds.
     pub fn apply_slot(&mut self, s: &neopets_sim::save::Slot) {
+        // A loaded save makes no speedrun (speedrun.rs).
+        self.speedrun_eligible = false;
         use neopets_sim::save::{self as sv, Group, at};
         self.state.flags.clear();
         for n in 0..sv::FLAGS {

@@ -106,6 +106,14 @@ pub struct Mods {
     pub input_corner: usize,
     pub input_size: usize,
     pub input_style: usize,
+    /// The speedrun timer (speedrun.rs): on or off, and whether its clock counts the story
+    /// scenes and movies (on by default, the user's choice).
+    pub speedrun: bool,
+    pub speedrun_cutscenes: bool,
+    /// The Best times row was pressed once: a second press clears them (not saved).
+    pub clear_armed: bool,
+    /// A request to clear the best times, taken by the timer.
+    pub clear_best: bool,
     pub installed: Vec<Installed>,
     /// Started with `--no-mods`: every mod is off this run (the choices are kept).
     pub safe: bool,
@@ -113,7 +121,7 @@ pub struct Mods {
 
 impl Default for Mods {
     fn default() -> Self {
-        Self { input_display: false, input_corner: 0, input_size: 1, input_style: 0, installed: Vec::new(), safe: false }
+        Self { input_display: false, input_corner: 0, input_size: 1, input_style: 0, speedrun: false, speedrun_cutscenes: true, clear_armed: false, clear_best: false, installed: Vec::new(), safe: false }
     }
 }
 
@@ -135,6 +143,8 @@ impl Mods {
                 "input display corner" => s.input_corner = index(CORNERS.len(), s.input_corner),
                 "input display size" => s.input_size = index(SIZES.len(), s.input_size),
                 "input display buttons" => s.input_style = index(STYLES.len(), s.input_style),
+                "speedrun timer" => s.speedrun = v == "on",
+                "speedrun cutscenes" => s.speedrun_cutscenes = v != "off",
                 k @ ("mod on" | "mod off") if !v.is_empty() && !s.installed.iter().any(|m| m.folder == v) => {
                     s.installed.push(Installed { folder: v.to_string(), on: k == "mod on", manifest: None, problems: Vec::new() });
                 }
@@ -151,6 +161,8 @@ impl Mods {
         t += &format!("input display corner = {}\n", self.input_corner);
         t += &format!("input display size = {}\n", self.input_size);
         t += &format!("input display buttons = {}\n", self.input_style);
+        t += &format!("speedrun timer = {}\n", if self.speedrun { "on" } else { "off" });
+        t += &format!("speedrun cutscenes = {}\n", if self.speedrun_cutscenes { "on" } else { "off" });
         for m in &self.installed {
             t += &format!("mod {} = {}\n", if m.on { "on" } else { "off" }, m.folder);
         }
@@ -205,16 +217,31 @@ impl Mods {
     }
 
     /// Change built-in setting `which` (0 the input display, 1 its corner, 2 its size, 3 its
-    /// buttons) by `delta`, wrapping.
+    /// buttons, 4 the speedrun timer, 5 its cutscenes, 6 its best times: a first press arms the
+    /// clear, a second clears) by `delta`, wrapping.
     pub fn change_built_in(&mut self, which: usize, delta: i32) {
         let step = |i: usize, n: usize| (i as i32 + delta).rem_euclid(n as i32) as usize;
+        if which != 6 {
+            self.clear_armed = false;
+        }
         match which {
             0 => self.input_display = !self.input_display,
             1 => self.input_corner = step(self.input_corner, CORNERS.len()),
             2 => self.input_size = step(self.input_size, SIZES.len()),
             3 => self.input_style = step(self.input_style, STYLES.len()),
+            4 => self.speedrun = !self.speedrun,
+            5 => self.speedrun_cutscenes = !self.speedrun_cutscenes,
+            6 if self.clear_armed => {
+                self.clear_armed = false;
+                self.clear_best = true;
+            }
+            6 => self.clear_armed = true,
             _ => {}
         }
+    }
+
+    pub fn speedrun_on(&self) -> bool {
+        self.speedrun && !self.safe
     }
 
     /// Switch installed mod k on or off (a mod whose mod.txt cannot be used stays off).
@@ -350,6 +377,26 @@ mod tests {
         assert!(m.is_none() && p[0].starts_with("No name") && p.len() == 3, "{p:?}");
         let (m, _) = parse_manifest("Name = Hard Mode\nTYPE = Gameplay\n");
         assert!(m.is_some_and(|m| m.gameplay), "keys and the type ignore case");
+    }
+
+    #[test]
+    fn speedrun_settings_round_trip_and_clear_needs_two_presses() {
+        let mut s = Mods::default();
+        assert!(!s.speedrun && s.speedrun_cutscenes, "the timer is off and counts cutscenes by default");
+        s.change_built_in(4, 1);
+        s.change_built_in(5, 1);
+        let t = Mods::parse(&s.text());
+        assert!(t.speedrun && !t.speedrun_cutscenes);
+        s.change_built_in(6, 1);
+        assert!(s.clear_armed && !s.clear_best);
+        s.change_built_in(6, 1);
+        assert!(!s.clear_armed && s.clear_best);
+        // Another row in between disarms it.
+        s.clear_best = false;
+        s.change_built_in(6, 1);
+        s.change_built_in(5, 1);
+        s.change_built_in(6, 1);
+        assert!(s.clear_armed && !s.clear_best);
     }
 
     #[test]

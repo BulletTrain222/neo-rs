@@ -35,7 +35,7 @@ const MODES: [&str; 3] = ["Windowed", "Borderless", "Fullscreen"];
 /// Window sizes offered when the monitor lists no video modes.
 const FALLBACK_SIZES: [(u32, u32); 8] = [(3840, 2160), (2560, 1440), (1920, 1200), (1920, 1080), (1600, 900), (1280, 960), (1280, 720), (1024, 768)];
 /// The settings window's rows (the Display, Gameplay, Multiplayer, Sound and Mods pages').
-pub const ROWS: usize = 86;
+pub const ROWS: usize = 89;
 /// The Sound page's rows (page 3): Master, Music, Ambience, Sound effects, Voices, Jingles,
 /// Menu sounds, Movies.
 pub const SOUND_ROWS: [usize; 8] = [53, 54, 55, 56, 57, 58, 59, 60];
@@ -78,7 +78,7 @@ pub fn tabs(page: u8) -> &'static Tabs {
     }
 }
 /// The headings over groups of a tabbed page's rows: (the row they come before, text).
-pub const HEADINGS: [(usize, &str); 18] = [
+pub const HEADINGS: [(usize, &str); 19] = [
     (0, "Window"),
     (FOV_ROW, "Picture"),
     (16, "Speed"),
@@ -96,6 +96,7 @@ pub const HEADINGS: [(usize, &str); 18] = [
     (COLOUR_ROWS[0], "Look"),
     (25, "Rules"),
     (INPUT_ROW, "Input display"),
+    (TIMER_ROW, "Speedrun timer"),
     (MOD_ROWS[0], "Your mods (a later one wins)"),
 ];
 /// The rows drawn as a button (an action, not a choice): start or stop local co-op, host, join,
@@ -191,7 +192,10 @@ const FOV_STEP: i32 = 5;
 /// for each mod found in the mods folder (the first says when none is), Reload and Open folder.
 pub const MODS_PAGE: u8 = 4;
 pub const INPUT_ROW: usize = 68;
-pub const BUILT_IN_ROWS: [usize; 4] = [INPUT_ROW, 69, 70, 71];
+/// The speedrun timer's rows (speedrun.rs): on or off, its cutscenes, its best times (Clear).
+pub const TIMER_ROW: usize = 86;
+pub const TIMER_ROWS: [usize; 3] = [TIMER_ROW, 87, 88];
+pub const BUILT_IN_ROWS: [usize; 7] = [INPUT_ROW, 69, 70, 71, TIMER_ROW, 87, 88];
 pub const MOD_ROWS: [usize; 12] = [72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83];
 pub const RELOAD_ROW: usize = 84;
 pub const FOLDER_ROW: usize = 85;
@@ -801,6 +805,10 @@ impl DisplaySettings {
             ("Mod 12".into(), String::new()),
             ("Look for mods again".into(), "Reload mods".into()),
             ("Mods folder".into(), "Open the folder".into()),
+            // The speedrun timer (its values come from mod_manager.rs: show_window).
+            ("Speedrun timer".into(), String::new()),
+            ("Cutscenes".into(), String::new()),
+            ("Best times".into(), String::new()),
         ]
     }
 
@@ -1131,7 +1139,8 @@ pub fn take_requests(
             // The Mods page (mod_manager.rs): the built-in mods' settings, a mod switched on or
             // off or moved in the load order, the mods folder looked at again or opened.
             r if BUILT_IN_ROWS.contains(&r) => {
-                mods.change_built_in(r - INPUT_ROW, delta);
+                let which = BUILT_IN_ROWS.iter().position(|&b| b == r).unwrap_or(0);
+                mods.change_built_in(which, delta);
                 mods_changed = true;
             }
             r if MOD_ROWS.contains(&r) => {
@@ -1486,6 +1495,9 @@ const HELP: [&str; ROWS + 1] = [
     "", "", "", "", "", "", "", "", "", "", "", "",
     "Looks in the mods folder again: a new mod folder joins the end of the list (off), and a removed one leaves it. Your on and off choices and the order are kept.",
     "Opens the mods folder beside the game in File Explorer. Each mod is a folder there with a mod.txt; mods/README.md says how to write one.",
+    "On: a speedrun timer in the top right of the screen. A run starts with a new game and ends at the credits; loading a save makes no run, but Continue after a game over keeps it going. It splits when a quest is done and when a boss is beaten, each in green when faster than your best time for it and red when slower. A built-in mod: it comes with the game. Not in the original game.",
+    "Included: the clock runs through the story scenes and the movies too. Left out: it stops while a movie plays or a scene holds your hero, so only your play counts.",
+    "Forgets your best times (kept in private/speedrun.txt). Press twice: the first press asks.",
     "Back to Options.",
 ];
 
@@ -1764,6 +1776,13 @@ pub fn show_window(
         shown[BUILT_IN_ROWS[1]].1 = mm::CORNERS[mods.input_corner].into();
         shown[BUILT_IN_ROWS[2]].1 = mm::SIZES[mods.input_size].0.into();
         shown[BUILT_IN_ROWS[3]].1 = mm::STYLES[mods.input_style].into();
+        shown[TIMER_ROW].1 = match (mods.speedrun, mods.safe) {
+            (true, true) => "Off this run".into(),
+            (true, false) => "On".into(),
+            (false, _) => "Off".into(),
+        };
+        shown[TIMER_ROWS[1]].1 = if mods.speedrun_cutscenes { "Included".into() } else { "Left out".into() };
+        shown[TIMER_ROWS[2]].1 = if mods.clear_armed { "Press again to clear".into() } else { "Clear".into() };
         for (k, &row) in MOD_ROWS.iter().enumerate() {
             shown[row] = match mods.row(k) {
                 Some(r) => r,
@@ -2049,7 +2068,7 @@ mod tests {
         // Every heading comes before a row of a tabbed page.
         assert!(HEADINGS.iter().all(|h| page_rows(0).contains(&h.0) || page_rows(2).contains(&h.0) || page_rows(MODS_PAGE).contains(&h.0)));
         // The Mods page: the built-in rows, then a row per mod found (one while none is).
-        assert_eq!(visible_rows(MODS_PAGE, 0, 2, 0, 0), [TAB_FOCUS, 68, 69, 70, 71, ROWS]);
+        assert_eq!(visible_rows(MODS_PAGE, 0, 2, 0, 0), [TAB_FOCUS, 68, 69, 70, 71, TIMER_ROW, 87, 88, ROWS]);
         assert_eq!(visible_rows(MODS_PAGE, 1, 2, 0, 0), [TAB_FOCUS, 72, RELOAD_ROW, FOLDER_ROW, ROWS]);
         assert_eq!(visible_rows(MODS_PAGE, 1, 2, 0, 3).iter().filter(|r| MOD_ROWS.contains(r)).count(), 3);
         assert_eq!(HELP.len(), ROWS + 1);
