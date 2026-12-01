@@ -21187,15 +21187,19 @@ impl Play {
     }
 
     /// Diagnostic (NEOPETS_COOP_TALK): player 2 put 2.5 in front of the named character of the
-    /// current world, facing it, pressing Square once. Returns whether it was found.
+    /// current world, facing it, pressing Square once (`press`). Returns whether it was found.
     pub fn diag_p2_talk(&mut self, name: &str) -> bool {
+        self.diag_p2_talk_at(name, true)
+    }
+
+    pub fn diag_p2_talk_at(&mut self, name: &str, press: bool) -> bool {
         let pack = self.world.pack;
         let Some(c) = self.characters.iter().find(|c| c.pack == pack && c.name == name) else { return false };
         let (p, f) = (c.position, c.facing);
         let at = [p[0] + 2.5 * f[0], p[1], p[2] + 2.5 * f[2]];
         let Some(o) = self.others.first_mut() else { return false };
         o.loco.teleport(at, [-f[0], 0.0, -f[2]]);
-        self.diag_p2_square = 1;
+        self.diag_p2_square = press as u32;
         true
     }
 
@@ -21745,8 +21749,10 @@ impl Play {
             // Its talks (the user's report: only player 1 could talk), as player 1's chooser: a
             // townsperson near it shows Talk on its half and its Square starts the conversation
             // (which holds every player, as player 1's does); a talk candidate claims the press
-            // before the doors. Not for a joiner's player (online talks stay the host's).
-            let talked = free && !self.coop_remote && {
+            // before the doors. Online too: a joiner's player talks through the host's game,
+            // whose box goes to every joiner with its states (a viewer's report of 2026-12-01:
+            // "textboxes not appearing in co-op"; before, a joiner's Square started no talk).
+            let talked = free && {
                 let saved = (std::mem::replace(&mut self.talker, self.player.talker), std::mem::take(&mut self.talk_prompt));
                 let claimed = self.talk_step();
                 // NEOPETS_TRACE_COOPTALK: player 2's talk candidate, prompt and Square.

@@ -2158,6 +2158,19 @@ fn step_sim(
                         }
                     }
                 }
+                // NEOPETS_COOP_TALK="tick:name[:look]" in a window too (diagnostic, hosting or
+                // local co-op): player 2 (online, the joiner's) put in front of that character on
+                // that play tick, pressing Square (not with :look, which only shows its prompt).
+                if let Some((t, rest)) = std::env::var("NEOPETS_COOP_TALK").ok().as_deref().and_then(|v| v.split_once(':')).map(|(a, b)| (a.trim().parse::<u64>().ok(), b.to_string())) {
+                    if t == Some(play.play.ticks) {
+                        let (name, look) = match rest.strip_suffix(":look") {
+                            Some(n) => (n.to_string(), true),
+                            None => (rest, false),
+                        };
+                        let found = play.play.diag_p2_talk_at(&name, !look);
+                        info!("co-op test: player 2 at {name} on play tick {t:?}: {found}");
+                    }
+                }
                 // NEOPETS_BOSS_DEFEAT="tick" in a window too: the developer menu's defeat of
                 // every enemy and boss on that play tick (diagnostic, for a screenshot).
                 if let Some(k) = std::env::var("NEOPETS_BOSS_DEFEAT").ok().and_then(|v| v.split(',').next()?.trim().parse::<u64>().ok()) {

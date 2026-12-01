@@ -60,7 +60,9 @@ impl crate::play::Play {
             story: 0,
             has_story: true,
             panels: p2.map_or((false, [-1; 4], 4, -1, false, 255), |o| (o.quick.open, o.quick.entries, o.quick.selection as u8, o.quick.marker, o.mote_panel.open, o.mote_panel.selection)),
-            p2_prompt: p2.and_then(|o| o.captions.0),
+            // The joiner's Square caption: its talk prompt (label 8) over its door prompt, as
+            // player 1's chooser shows them (a joiner's player can talk now).
+            p2_prompt: p2.and_then(|o| if o.captions.1 { Some(8) } else { o.captions.0 }),
             world_rev: 0,
             world: Some(WorldSync {
                 pack: self.world.pack,
