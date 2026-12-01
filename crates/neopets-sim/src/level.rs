@@ -5316,9 +5316,11 @@ fn fight_1432(state: &mut GameState) -> Vec<Action> {
                     v.extend([Action::SwapMode { mode: 2 }, Action::SwitchHero { hero: 1, effects: true, flash: true }, Action::SwapMode { mode: 3 }]);
                 }
             } else if state.level(13) && state.hero.selected == 1 && !swapping {
+                // The landed-miss swap also sets swap modes 2 then 3 (SPEC-0054 Director,
+                // corrected 2026-11-28).
                 state.timer.running = false;
                 set(state, 7);
-                v.push(Action::SwitchHero { hero: 0, effects: true, flash: true });
+                v.extend([Action::SwapMode { mode: 2 }, Action::SwitchHero { hero: 0, effects: true, flash: true }, Action::SwapMode { mode: 3 }]);
             }
         }
         return v;

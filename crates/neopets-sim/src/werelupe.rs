@@ -502,7 +502,10 @@ impl King {
             State::Swing(id) => {
                 a.anim = Some(id);
                 shared(self, &mut a, w.swing_damage, id);
+                // The swing counter is zeroed again on the tick the swing state ends, so the gap
+                // is counted from the swing's end (SPEC-0019 Cooldown rule).
                 if ended(id) {
+                    self.counters[SWING_C] = 0;
                     self.state = State::Idle;
                 }
             }
@@ -523,7 +526,10 @@ impl King {
             State::Combo(id) => {
                 a.anim = Some(id);
                 if id == 1 {
+                    // The closing growl's gate tick also snaps him to the hero (SPEC-0019 Combo,
+                    // corrected 2026-11-28).
                     if ended(1) {
+                        a.face = Some(1.0);
                         self.state = State::Idle;
                     }
                 } else {

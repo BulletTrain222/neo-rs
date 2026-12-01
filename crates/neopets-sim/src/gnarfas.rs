@@ -555,7 +555,10 @@ impl Gnarfas {
                         }
                     }
                     1 | 2 | 5 => {
-                        a.anim = Some(if step == 2 && v.clip.0 != 0x0B && !ended(0x0C) { 0x0C } else { 0x0B });
+                        // Flights from a perch (steps 2 and 5) play the take-off clip 12 once, then
+                        // the flight loop 11; the first flight (step 1) loops 11 at once (SPEC-0020,
+                        // corrected 2026-11-28).
+                        a.anim = Some(if matches!(step, 2 | 5) && v.clip.0 != 0x0B && !ended(0x0C) { 0x0C } else { 0x0B });
                         let vel = [velocity[0], velocity[1] - w.gravity, velocity[2]];
                         let to = sub(target, v.position);
                         let to = if step == 2 { to } else { [to[0], 0.0, to[2]] };

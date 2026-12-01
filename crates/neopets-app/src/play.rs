@@ -1877,6 +1877,8 @@ pub struct Play {
     /// SPEC-0048 Proximity fuse: the current world's fuse slots (one per source entry, in list
     /// order) and the template's 32 stage objects and shared breakable, when it has one.
     pub fuses: Vec<neopets_sim::fuse::Fuse>,
+    /// The Werelupe King's hand axis on the previous tick, by character (the sweep's D2).
+    king_axis: HashMap<u64, [f32; 3]>,
     /// SPEC-0048 sealed-chest prompt threads by group: (E_a read at the start, phase 0 = 29 or
     /// 30, 1 = 30 after the press on 29, 2 = done, the last tick it ran).
     seal_prompt: HashMap<usize, (i32, u8, u64)>,
@@ -2954,6 +2956,7 @@ impl Play {
             bubble_cursor: 0,
             bubble_pause: 0,
             fuses: Vec::new(),
+            king_axis: HashMap::new(),
             seal_prompt: HashMap::new(),
             fuse_template: None,
             load_colour: [0; 3],
@@ -16291,7 +16294,12 @@ impl Play {
         }
         // A hit on a living hero ends an active stun.
         self.player.statuses.clear(neopets_sim::status::STUN);
-        let busy = self.player.attack.as_ref().is_some_and(|a| matches!(a.sub, 1 | 10));
+        // The hurt reaction is skipped in attack sub-state 1 or 10 (Tor) or 1 or 9 (Roberta)
+        // (SPEC-0036 Take-hit step 5: the code also tests equipment word 2 not 0, and an empty
+        // word holds -1, so in practice these sub-states always skip it; SPEC-0054's "with a
+        // Mote" reads the same test). Roberta's states were not tested before.
+        let h = self.hero_index.min(1);
+        let busy = if h == 0 { self.player.attack.as_ref().is_some_and(|a| matches!(a.sub, 1 | 10)) } else { self.player.r_attack.as_ref().is_some_and(|a| matches!(a.sub, 1 | 9)) };
         if !busy && blocked {
             // The shield slot's "block small".
             self.sound.play(neopets_sim::sound::SHIELD, 0, neopets_sim::sound::Play::default());
@@ -16466,22 +16474,24 @@ impl Play {
                 neopets_sim::gnarfas::Move::Still => {}
                 neopets_sim::gnarfas::Move::Steer { mode, target, weight } => {
                     let m = [target[0] - c.position[0], 0.0, target[2] - c.position[2]];
-                    if mode != 255 && (m[0] != 0.0 || m[2] != 0.0) {
+                    if matches!(mode, 5 | 6) && (m[0] != 0.0 || m[2] != 0.0) {
                         // The shared steering rule: modes 5 and 6 face across the move.
-                        let (dir, w) = match mode {
-                            5 => {
-                                let p = [m[2], 0.0, -m[0]];
-                                let l = p[0].hypot(p[2]).max(1e-6);
-                                (p, if (c.facing[0] * p[0] + c.facing[2] * p[2]) / l > 0.9 { 1.0 } else { 0.1 })
+                        let p = if mode == 5 { [m[2], 0.0, -m[0]] } else { [-m[2], 0.0, m[0]] };
+                        let l = p[0].hypot(p[2]).max(1e-6);
+                        let w = if (c.facing[0] * p[0] + c.facing[2] * p[2]) / l > 0.9 { 1.0 } else { 0.1 };
+                        c.facing = neopets_sim::hero::steer(c.facing, p, w);
+                    } else if mode != 255 && (m[0] != 0.0 || m[2] != 0.0) {
+                        // Walk and run go through the shared walk step: it turns 0.3 only when
+                        // settled in the goal's triangle and 0.1 otherwise (SPEC-0020 Facing by
+                        // locomotion mode, corrected 2026-11-28); with no mesh, the passed weight.
+                        match c.walker.as_mut() {
+                            Some(wk) if wk.mesh.is_some() => {
+                                wk.facing = c.facing;
+                                wk.nav_step(&world.navmeshes, target, hero);
+                                c.facing = wk.facing;
                             }
-                            6 => {
-                                let p = [-m[2], 0.0, m[0]];
-                                let l = p[0].hypot(p[2]).max(1e-6);
-                                (p, if (c.facing[0] * p[0] + c.facing[2] * p[2]) / l > 0.9 { 1.0 } else { 0.1 })
-                            }
-                            _ => (m, weight),
-                        };
-                        c.facing = neopets_sim::hero::steer(c.facing, dir, w);
+                            _ => c.facing = neopets_sim::hero::steer(c.facing, m, weight),
+                        }
                     }
                     let ground = &world.ground;
                     if let Some(wk) = c.walker.as_mut() {
@@ -16744,7 +16754,20 @@ impl Play {
             let p0 = add(anchor, scale(axis, -5.0));
             let e1 = add(anchor, scale(axis, 2.0));
             let dist3 = (0..3).map(|k| (hero[k] - c.position[k]).powi(2)).sum::<f32>().sqrt();
-            let reach = dist3 <= 65.0 && neopets_sim::gnarfas::segment_distance(p0, e1, hero, add(hero, [0.0, 3.5, 0.0])) <= 2.5 + 1.0;
+            // The secondary sweep after a static miss (SPEC-0019 Hit test and blocking step 4):
+            // the triangle of the base P0 = A - 1.5 D1, the previous tick's tip P0 + 7.0 D2 and
+            // this tick's tip P0 + 7.0 D1 against the hero's body (the 1.0 by 3.5 upright
+            // cylinder); it reaches 5.5 ahead of the hand where the static cylinder stops at 2.0.
+            let before = self.king_axis.insert(id, axis);
+            let base = add(anchor, scale(axis, -1.5));
+            let body = neopets_sim::combat::Cylinder::from_base(hero, [0.0, 1.0, 0.0], 1.0, 3.5);
+            let sweep = || {
+                before.is_some_and(|d2| {
+                    let (tip, was) = (add(base, scale(axis, 7.0)), add(base, scale(d2, 7.0)));
+                    tip != was && neopets_sim::combat::swept(base, was, tip, &body)
+                })
+            };
+            let reach = dist3 <= 65.0 && (neopets_sim::gnarfas::segment_distance(p0, e1, hero, add(hero, [0.0, 3.5, 0.0])) <= 2.5 + 1.0 || sweep());
             let clip = c.anim.clip_state();
             let v = neopets_sim::werelupe::View {
                 position: c.position,
@@ -22994,6 +23017,12 @@ impl Play {
         self.player.statuses.clear_all();
         for i in 0..14 {
             self.player.statuses.apply(i as i32, sv::restore_seconds(s.status(self.hero_index, i)));
+        }
+        // SPEC-0055 2A item 8 and SPEC-0025 Loading step 18: a selected hero saved at 0 HP takes
+        // the default death (its statuses off, the music excitement 0) before the arrival.
+        if self.player.hero_hp <= 0 {
+            self.player.statuses.clear_all();
+            self.intensity.x = 0.0;
         }
         // SPEC-0025 Per-world tables and Count table. The resident worlds read their rows again.
         self.kill_table.clear();

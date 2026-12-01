@@ -289,8 +289,14 @@ impl Faerie {
             self.b_state = if summon { 5 } else { 3 };
             self.b_flag = false;
         }
+        // State 5 turns toward the hero (0.25) until and including the release tick, then
+        // toward Queen Fyora at the same 0.25 (SPEC-0054 loop B).
         if self.b_state == 5 {
-            a.face = Some(0.25);
+            if self.b_flag {
+                a.turn_to = Some((fy, 0.25));
+            } else {
+                a.face = Some(0.25);
+            }
         } else {
             a.turn_to = Some((fy, 1.0));
         }
