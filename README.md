@@ -1,5 +1,15 @@
 # neo-rs
 
+> [!WARNING]
+> **WORK IN PROGRESS. This is not a finished game.**
+>
+> neo-rs is still being built, a piece at a time. You **cannot play the whole game from start to
+> finish yet**: you can play a good part of the story, but some areas, scenes and fights are
+> missing, unfinished or broken, and you will run into bugs. Please try it as an early test
+> build, not as a complete game.
+>
+> Found a problem? Press **End** in the game to save a bug report.
+
 Open-source Rust and Bevy recreation of **Neopets: The Darkest Faerie** (PlayStation 2), playing
 from your own copy of the game disc.
 
@@ -27,9 +37,10 @@ required.
 
 ## Project status
 
-neo-rs is **experimental and incomplete**. You can start a new game from the title screen,
-play through much of the story as Tor and Roberta, and save and load. Many parts are still
-unverified against the original, and some are missing. Full compatibility is **not** claimed.
+neo-rs is a **work in progress: experimental and incomplete**. You can start a new game from
+the title screen, play through much of the story as Tor and Roberta, and save and load, but
+**not the whole game**. Many parts are still unverified against the original, and some are
+missing or broken. Full compatibility is **not** claimed.
 
 | | |
 |---|---|
@@ -38,20 +49,23 @@ unverified against the original, and some are missing. Full compatibility is **n
 | Engine | Rust (stable, edition 2024) + Bevy 0.19.1 |
 | Needs | Your own disc image. No BIOS, emulator or extraction step. |
 
-**Working today (in outline):** the title screen, the front-end menus and 8 save slots; worlds
+**Working today (in outline):** the title screen, the front-end menus and 4 save slots (8 with
+the Mods page's Extra save slots); worlds
 streamed from the disc, with characters, animation, lighting, shadows, water and foliage; Tor
 and Roberta, with movement, climbing, ledges, ladders, ropes, combat, magic and
 switching heroes; common enemies and most bosses; the level scripts and story through all four
 acts; dialogue, the journal, the map page, shops, items and petpets; cutscenes and the
 original's Bink movies (with a custom decoder); music, sound effects and voices; local
 split-screen co-op for 2 to 4 players and online play for up to 4 (this build's own
-feature); display and graphics options; rebindable keyboard, mouse and gamepad controls.
+feature); display and graphics options; rebindable keyboard, mouse and gamepad controls; a
+Mods page with an input display, a speedrun timer and extra save slots (mods in the mods folder
+are listed and can be switched on, but what they add is not loaded yet).
 
 **Not there yet:** some boss and story details are still waiting on research. A headless run
-of the story's goals flags 40 of them for a closer look. The Cloud Beast is cut content: the disc
-has no model, animation or arena for it, so this build uses stand-ins. Mod support has a file
-resolver but no menu. Smooth motion above 60 Hz is not built. Online play between two real
-computers has not been tested yet.
+of the story's goals flags 40 of them for a closer look. Camera and door problems around Cogham
+have been reported and are not fixed yet. The Cloud Beast is cut content: the disc has no model,
+animation or arena for it, so this build uses stand-ins. Smooth motion above 60 Hz is not built.
+Online play between two real computers has not been tested yet.
 
 See [docs/STATUS.md](docs/STATUS.md) for the detailed list.
 

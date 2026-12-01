@@ -113,7 +113,9 @@ Playing
 - End saves a bug report (a picture and the game's state) in private\\reports.
 - If the game closes by itself, private\\crash.log says why.
 
-neo-rs is experimental: much of the story plays, some parts are missing or unverified.
+WORK IN PROGRESS: this is not a finished game. You cannot play the whole game from start to
+finish yet: much of the story plays, but some areas, scenes and fights are missing, unfinished
+or broken, and you will run into bugs.
 More, and the source: https://github.com/BulletTrain222/neo-rs
 
 neo-rs is an independent project, released under the 0BSD licence (LICENSE). Neopets is a
