@@ -2151,6 +2151,14 @@ fn step_sim(
                         }
                     }
                 }
+                // NEOPETS_BOSS_DEFEAT="tick" in a window too: the developer menu's defeat of
+                // every enemy and boss on that play tick (diagnostic, for a screenshot).
+                if let Some(k) = std::env::var("NEOPETS_BOSS_DEFEAT").ok().and_then(|v| v.split(',').next()?.trim().parse::<u64>().ok()) {
+                    if play.play.ticks == k {
+                        let n = play.play.diag_defeat_bosses();
+                        info!("developer defeat on play tick {k}: {n} acted on");
+                    }
+                }
             }
             // Players in separate worlds (net/apart.rs): the joiner going apart takes the door the
             // host handed over with its own game; while apart, each side's story changes go out

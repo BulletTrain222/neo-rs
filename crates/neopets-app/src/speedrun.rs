@@ -344,9 +344,10 @@ pub fn draw(mut commands: Commands, mods: Res<Mods>, sr: Res<Speedrun>, roots: Q
     let clock_colour = run.splits.last().filter(|s| run.finished && s.best.is_some()).map_or(WHITE, tint);
     let mut rows: Vec<(String, Color)> = vec![(clock(run.elapsed), clock_colour)];
     for s in &run.splits[start..] {
-        let colour = tint(s);
-        let d = s.delta().map_or(String::new(), |d| format!("  {}", delta(d)));
-        rows.push((format!("{}  {}{d}", short(&s.name), clock(s.time)), colour));
+        // Fixed columns (the font is monospaced): the name, the time, the difference ("-" with
+        // no best time yet).
+        let d = s.delta().map_or("-".to_string(), delta);
+        rows.push((format!("{:<24}{:>11}{:>8}", short(&s.name), clock(s.time), d), tint(s)));
     }
     for (line, mut text, mut colour, mut vis) in &mut lines {
         let (k, shadow) = (line.0 / 2, line.0 % 2 == 1);
@@ -368,7 +369,7 @@ pub fn draw(mut commands: Commands, mods: Res<Mods>, sr: Res<Speedrun>, roots: Q
 
 /// A split name cut to fit the column.
 fn short(name: &str) -> String {
-    const MAX: usize = 26;
+    const MAX: usize = 24;
     if name.chars().count() > MAX { format!("{}...", name.chars().take(MAX - 3).collect::<String>()) } else { name.to_string() }
 }
 
@@ -448,6 +449,6 @@ mod tests {
         assert_eq!(clock(3723.0), "1:02:03.00");
         assert_eq!(delta(-1.26), "-1.2");
         assert_eq!(delta(75.5), "+1:15.5");
-        assert_eq!(short("A quest title far too long to show whole"), "A quest title far too l...");
+        assert_eq!(short("A quest title far too long to show whole"), "A quest title far too...");
     }
 }
