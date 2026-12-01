@@ -9,7 +9,8 @@
 //! (its done flag set) and when a boss is beaten, and the last at the credits. Each split's time
 //! is compared with the best time for that split: green when faster (a new best, kept), red when
 //! slower. The best times are kept in private/speedrun.txt. It is drawn in the top right of the
-//! screen, with no background.
+//! screen, with no background: the clock, the best whole run, and the latest splits with their
+//! times, best times and differences.
 
 use crate::mod_manager::Mods;
 use crate::play::Play;
@@ -315,9 +316,11 @@ const NAME: Color = Color::srgba(0.85, 0.87, 0.9, 0.9);
 const GREEN: Color = Color::srgb(0.3, 0.9, 0.4);
 const RED: Color = Color::srgb(0.95, 0.3, 0.3);
 const SHADOW: Color = Color::srgba(0.0, 0.0, 0.0, 0.75);
+/// The column header, dimmer than the splits.
+const HEAD: Color = Color::srgba(0.75, 0.77, 0.8, 0.7);
 
-/// Draw the timer in the top right: the clock, then the latest splits (name, time and the
-/// difference from the best, green or red).
+/// Draw the timer in the top right: the clock, the best run, then the latest splits (name,
+/// time, best time and the difference from it, green or red).
 pub fn draw(mut commands: Commands, mods: Res<Mods>, sr: Res<Speedrun>, roots: Query<Entity, With<TimerRoot>>, mut lines: Query<(&TimerLine, &mut Text, &mut TextColor, &mut Visibility)>) {
     let show = mods.speedrun_on() && sr.run.is_some();
     if !show {
@@ -332,8 +335,9 @@ pub fn draw(mut commands: Commands, mods: Res<Mods>, sr: Res<Speedrun>, roots: Q
     }
     let Some(run) = sr.run.as_ref() else { return };
     // Line 0 the clock (white; green or red once finished, against the best run before it),
-    // then up to SHOWN splits, newest last: green when faster than their best, red when
-    // slower, grey the first time. Each line has a shadow copy (odd indices).
+    // line 1 the best whole run, then a column header and up to SHOWN splits, newest last:
+    // green when faster than their best, red when slower, grey the first time. Each line has
+    // a shadow copy (odd indices).
     let start = run.splits.len().saturating_sub(SHOWN);
     let tint = |s: &Split| match s.delta() {
         Some(d) if d < 0.0 => GREEN,
@@ -342,12 +346,15 @@ pub fn draw(mut commands: Commands, mods: Res<Mods>, sr: Res<Speedrun>, roots: Q
     };
     // A finished run's clock takes its last split's colour (the end against the best run).
     let clock_colour = run.splits.last().filter(|s| run.finished && s.best.is_some()).map_or(WHITE, tint);
-    let mut rows: Vec<(String, Color)> = vec![(clock(run.elapsed), clock_colour)];
+    let best_run = format!("Best run {:>11}", sr.best.run.map_or("-".to_string(), clock));
+    let mut rows: Vec<(String, Color)> = vec![(clock(run.elapsed), clock_colour), (best_run, NAME)];
+    if start < run.splits.len() {
+        rows.push((columns("Split", "Time", "Best", "+/-"), HEAD));
+    }
     for s in &run.splits[start..] {
-        // Fixed columns (the font is monospaced): the name, the time, the difference ("-" with
-        // no best time yet).
-        let d = s.delta().map_or("-".to_string(), delta);
-        rows.push((format!("{:<24}{:>11}{:>8}", short(&s.name), clock(s.time), d), tint(s)));
+        // The best time it was compared with, and the difference ("-" with no best time yet).
+        let (b, d) = (s.best.map_or("-".to_string(), clock), s.delta().map_or("-".to_string(), delta));
+        rows.push((columns(&short(&s.name), &clock(s.time), &b, &d), tint(s)));
     }
     for (line, mut text, mut colour, mut vis) in &mut lines {
         let (k, shadow) = (line.0 / 2, line.0 % 2 == 1);
@@ -367,6 +374,12 @@ pub fn draw(mut commands: Commands, mods: Res<Mods>, sr: Res<Speedrun>, roots: Q
     }
 }
 
+/// A split line in fixed columns (the font is monospaced): the name, the time, the best time,
+/// the difference.
+fn columns(name: &str, time: &str, best: &str, diff: &str) -> String {
+    format!("{name:<24}{time:>11}{best:>11}{diff:>8}")
+}
+
 /// A split name cut to fit the column.
 fn short(name: &str) -> String {
     const MAX: usize = 24;
@@ -381,10 +394,11 @@ fn spawn(commands: &mut Commands) {
             TimerRoot,
         ))
         .id();
-    for k in 0..=SHOWN {
+    // The clock, the best run, the column header and SHOWN splits.
+    for k in 0..SHOWN + 3 {
         let size = if k == 0 { 30.0 } else { 16.0 };
         // Each row: a shadow one pixel down and right, and the text over it.
-        let row = commands.spawn(Node { margin: UiRect::bottom(Val::Px(if k == 0 { 4.0 } else { 1.0 })), ..default() }).id();
+        let row = commands.spawn(Node { margin: UiRect::bottom(Val::Px(if k < 2 { 4.0 } else { 1.0 })), ..default() }).id();
         let shadow = commands
             .spawn((Text::new(""), TextFont { font_size: bevy::text::FontSize::Px(size), ..default() }, TextColor(SHADOW), Node { position_type: PositionType::Absolute, left: Val::Px(1.5), top: Val::Px(1.5), ..default() }, TimerLine(2 * k + 1), Visibility::Hidden))
             .id();
@@ -450,5 +464,10 @@ mod tests {
         assert_eq!(delta(-1.26), "-1.2");
         assert_eq!(delta(75.5), "+1:15.5");
         assert_eq!(short("A quest title far too long to show whole"), "A quest title far too...");
+        // Every split line and the header are the same width, so the columns line up.
+        let head = columns("Split", "Time", "Best", "+/-");
+        let line = columns(&short("A quest title far too long to show whole"), &clock(3723.0), &clock(83.456), &delta(-75.5));
+        assert_eq!((head.len(), line.len()), (54, 54));
+        assert_eq!(columns("Talk to Mum", "0:02.51", "0:01.50", "+1.0"), "Talk to Mum                 0:02.51    0:01.50    +1.0");
     }
 }

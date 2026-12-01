@@ -1495,7 +1495,7 @@ const HELP: [&str; ROWS + 1] = [
     "", "", "", "", "", "", "", "", "", "", "", "",
     "Looks in the mods folder again: a new mod folder joins the end of the list (off), and a removed one leaves it. Your on and off choices and the order are kept.",
     "Opens the mods folder beside the game in File Explorer. Each mod is a folder there with a mod.txt; mods/README.md says how to write one.",
-    "On: a speedrun timer in the top right of the screen. A run starts with a new game and ends at the credits; loading a save makes no run, but Continue after a game over keeps it going. It splits when a quest is done and when a boss is beaten, each in green when faster than your best time for it and red when slower. A built-in mod: it comes with the game. Not in the original game.",
+    "On: a speedrun timer in the top right of the screen. A run starts with a new game and ends at the credits; loading a save makes no run, but Continue after a game over keeps it going. It splits when a quest is done and when a boss is beaten, each with your best time for it, in green when faster and red when slower; your best whole run is under the clock. A built-in mod: it comes with the game. Not in the original game.",
     "Included: the clock runs through the story scenes and the movies too. Left out: it stops while a movie plays or a scene holds your hero, so only your play counts.",
     "Forgets your best times (kept in private/speedrun.txt). Press twice: the first press asks.",
     "Back to Options.",

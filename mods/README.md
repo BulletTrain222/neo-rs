@@ -41,8 +41,8 @@ Some mods come with the game and are on the Mods page's **Built-in** tab:
 - **Speedrun timer:** a clock in the top right of the screen, with no background. A run starts
   with a new game and ends at the credits. Loading a save makes no run, but Continue after a game
   over keeps the run going (the clock keeps its time). It splits when a quest
-  is done and when a boss is beaten; each split shows its time and the difference from your best
-  time for it, green when faster and red when slower. **Cutscenes** chooses whether the clock
+  is done and when a boss is beaten; each split shows its time, your best time for it and the
+  difference, green when faster and red when slower. Your best whole run is under the clock. **Cutscenes** chooses whether the clock
   runs through the story scenes and movies (Included, the default) or stops for them (Left out).
   **Best times** forgets your best times (press it twice). They are kept in
   `private/speedrun.txt`.
