@@ -382,6 +382,17 @@ impl Hud {
         }
     }
 
+    /// The health and pool bars' layout for values `v` (the pool's left as it was when there is
+    /// no pool). The item screens draw the bars with the timers held at 240 (SPEC-0035 section
+    /// 14), so their layout follows the live values there, not the last in-play tick's, which
+    /// only lays them out while C is above 0 (user report 201: a new game's item screen showed
+    /// empty bars until a health change armed C).
+    pub fn layout(&self, v: &Values, w: &Words) -> (Bar, Bar) {
+        let health = Self::bar(v.hp_max, v.hp, w.base.0, w.step.0, w);
+        let pool = if v.mp_max >= 1 { Self::bar(v.mp_max, v.mp, w.base.1, w.step.1, w) } else { self.pool };
+        (health, pool)
+    }
+
     fn bar(max: i32, cur: i32, base: i32, step: i32, w: &Words) -> Bar {
         let l = width(max);
         Bar { middle: l - w.inset, cap_x: l + w.inset + w.cap, fill: width(cur), dividers: if step > 0 { ((max - base) / step).max(0) } else { 0 } }

@@ -577,12 +577,14 @@ pub fn load_start(filled: [bool; SLOTS]) -> usize {
     filled.iter().position(|&f| f).unwrap_or(SLOTS)
 }
 
-/// One cursor move (section 7.1). Save mode moves by one within 0 to SLOTS - 1 (0 to 3 in the original); load mode skips empty
-/// slots and stays put when no filled slot lies that way.
-pub fn cursor_step(cursor: usize, down: bool, load: bool, filled: [bool; SLOTS]) -> usize {
-    let next = |c: usize| if down { c.checked_add(1).filter(|&n| n < SLOTS) } else { c.checked_sub(1) };
+/// One cursor move (section 7.1) over the first `count` slots (4 as in the original, or all 8
+/// with the Mods page's Extra save slots): save mode moves by one within 0 to count - 1; load mode
+/// skips empty slots and stays put when no filled slot lies that way.
+pub fn cursor_step(cursor: usize, down: bool, load: bool, filled: [bool; SLOTS], count: usize) -> usize {
+    let count = count.clamp(1, SLOTS);
+    let next = |c: usize| if down { c.checked_add(1).filter(|&n| n < count) } else { c.checked_sub(1) };
     if !load {
-        return next(cursor.min(SLOTS - 1)).unwrap_or(cursor);
+        return next(cursor.min(count - 1)).unwrap_or(cursor);
     }
     let mut at = cursor;
     while let Some(n) = next(at) {
@@ -864,18 +866,23 @@ mod tests {
         assert_eq!(load_start([false, false, true, true, false, false, false, false]), 2);
         assert_eq!(load_start([false; SLOTS]), SLOTS);
         // Load mode skips empty slots; with none that way the cursor stays.
-        assert_eq!(cursor_step(0, true, true, filled), 3);
-        assert_eq!(cursor_step(3, true, true, filled), 3);
+        assert_eq!(cursor_step(0, true, true, filled, SLOTS), 3);
+        assert_eq!(cursor_step(3, true, true, filled, SLOTS), 3);
         let mut late = filled;
         late[6] = true;
-        assert_eq!(cursor_step(3, true, true, late), 6);
-        assert_eq!(cursor_step(3, false, true, filled), 0);
-        assert_eq!(cursor_step(0, false, true, filled), 0);
+        assert_eq!(cursor_step(3, true, true, late, SLOTS), 6);
+        assert_eq!(cursor_step(3, false, true, filled, SLOTS), 0);
+        assert_eq!(cursor_step(0, false, true, filled, SLOTS), 0);
         // Save mode moves by one, bounded.
-        assert_eq!(cursor_step(0, true, false, filled), 1);
-        assert_eq!(cursor_step(3, true, false, filled), 4);
-        assert_eq!(cursor_step(7, true, false, filled), 7);
-        assert_eq!(cursor_step(0, false, false, filled), 0);
+        assert_eq!(cursor_step(0, true, false, filled, SLOTS), 1);
+        assert_eq!(cursor_step(3, true, false, filled, SLOTS), 4);
+        assert_eq!(cursor_step(7, true, false, filled, SLOTS), 7);
+        assert_eq!(cursor_step(0, false, false, filled, SLOTS), 0);
+        // The original's four slots (Extra save slots off, user report 213): save mode stops at
+        // slot 3 and load mode does not reach a save in slot 6.
+        assert_eq!(cursor_step(3, true, false, filled, 4), 3);
+        assert_eq!(cursor_step(3, true, true, late, 4), 3);
+        assert_eq!(cursor_step(9, false, false, filled, 4), 2);
     }
 
     #[test]

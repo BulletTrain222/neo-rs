@@ -396,33 +396,49 @@ pub fn radius(area: [f32; 4]) -> f32 {
     0.7072 * (area[1] - area[0]).max(area[3] - area[2])
 }
 
-/// A placed plant: position, yaw (radians), scale K and colour bytes.
+/// A placed plant: position, yaw (radians), scale K, colour bytes and up axis (the ground's
+/// surface normal for the families that take it, else world up).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Placed {
     pub position: [f32; 3],
     pub yaw: f32,
     pub scale: f32,
     pub colour: [u8; 4],
+    pub up: [f32; 3],
+}
+
+/// SPEC-0060 Placement step 5: the bushes other than models 198 and 223, the clover and rustle
+/// beds and the flowers let the ground probe write the surface normal into the plant's up axis;
+/// the others (models 198 and 223, trees, reeds, grass) keep world up.
+pub fn takes_normal(kind: &Kind) -> bool {
+    match kind.family {
+        Family::Bush => !matches!(kind.near, Some(198 | 223)),
+        Family::Bed | Family::Flowers => true,
+        _ => false,
+    }
 }
 
 /// Place plant `offset` of a row at `row` (Behavior 2 steps 3 to 8): jitter x and z in [-J, J],
-/// snap to the ground (`ground` returns None when there is no ground: the plant is not placed),
-/// a random yaw and a scale in [s0, max].
+/// snap to the ground (`ground` returns the height and surface normal, None when there is no
+/// ground: the plant is not placed), a random yaw and a scale in [s0, max]; the up axis is the
+/// surface normal for the families of `takes_normal` (user reports 205 and 206: beds stood upright
+/// on 696's slopes, their downhill side above the grass).
 #[allow(clippy::too_many_arguments)]
-pub fn place(kind: &Kind, area: [f32; 4], height: f32, row: f32, offset: f32, j: f32, colour: [u8; 4], ground: &dyn Fn(f32, f32) -> Option<f32>, r: &mut crate::rng::Rng) -> Option<Placed> {
+pub fn place(kind: &Kind, area: [f32; 4], height: f32, row: f32, offset: f32, j: f32, colour: [u8; 4], ground: &dyn Fn(f32, f32) -> Option<(f32, [f32; 3])>, r: &mut crate::rng::Rng) -> Option<Placed> {
     let mut x = area[0] + offset;
     let mut z = area[2] + row;
     if j > 0.0 {
         x += r.frange(-j, j);
         z += r.frange(-j, j);
     }
-    let y = if kind.snap { ground(x, z).filter(|&h| h > -1.0e8)? } else { height };
+    let (y, normal) = if kind.snap { ground(x, z).filter(|h| h.0 > -1.0e8)? } else { (height, UP) };
+    let up = if kind.snap && takes_normal(kind) { normalize(normal) } else { UP };
     // Step 6: the facing is the unnormalised horizontal vector of two uniform [-1, 1] draws
     // (x, then z), so its angle atan2(x, z) favours the diagonals.
     let (fx, fz) = (r.frange(-1.0, 1.0), r.frange(-1.0, 1.0));
     let yaw = fx.atan2(fz);
     let scale = r.frange(kind.s0, scale_max(kind));
-    Some(Placed { position: [x, y, z], yaw, scale, colour })
+    Some(Placed { position: [x, y, z], yaw, scale, colour, up })
 }
 
 /// A reed (Behavior 9; SPEC-0060 Reed angles, build guide): state 0 standing, 1 cut and
@@ -750,10 +766,21 @@ mod tests {
         // SPEC-0006 check: pack 678 record 0's plant 1 of row 0 lies at x = -1015.50 + 1.2959.
         let k = kind(9).unwrap();
         let mut r = crate::rng::Rng::seeded(1);
-        let p = place(&k, [-1015.5, -1012.81, 1320.54, 1325.01], 74.1661, 2.073, 1.2959, 0.0, [64, 64, 64, 128], &|_, _| Some(74.0), &mut r).unwrap();
+        let p = place(&k, [-1015.5, -1012.81, 1320.54, 1325.01], 74.1661, 2.073, 1.2959, 0.0, [64, 64, 64, 128], &|_, _| Some((74.0, [0.0, 2.0, 0.0])), &mut r).unwrap();
         assert!((p.position[0] + 1014.2041).abs() < 1e-3 && (p.position[2] - 1322.613).abs() < 1e-3);
         assert!((0.6..=1.0).contains(&p.scale));
+        assert_eq!(p.up, [0.0, 1.0, 0.0], "the normal is made unit");
         assert!(place(&k, [0.0; 4], 0.0, 0.0, 0.0, 0.0, [0; 4], &|_, _| None, &mut r).is_none());
+        // Step 5 (user reports 205 and 206): a bed or a flower takes the slope's normal as its up
+        // axis; a tree and a model-198 bush keep world up.
+        let slope = |_: f32, _: f32| Some((10.0, [0.0, 0.8, 0.6]));
+        let bed = place(&kind(14).unwrap(), [0.0, 1.0, 0.0, 1.0], 10.0, 0.0, 0.0, 0.0, [0; 4], &slope, &mut r).unwrap();
+        assert!((bed.up[1] - 0.8).abs() < 1e-6 && (bed.up[2] - 0.6).abs() < 1e-6);
+        let flower = place(&kind(1).unwrap(), [0.0, 1.0, 0.0, 1.0], 10.0, 0.0, 0.0, 0.0, [0; 4], &slope, &mut r).unwrap();
+        assert!((flower.up[2] - 0.6).abs() < 1e-6);
+        for key in [4, 5] {
+            assert_eq!(place(&kind(key).unwrap(), [0.0, 1.0, 0.0, 1.0], 10.0, 0.0, 0.0, 0.0, [0; 4], &slope, &mut r).unwrap().up, [0.0, 1.0, 0.0]);
+        }
     }
 
     /// Behavior 6: a cut shrinks the bush over 3,800 ticks, then it regrows over 600 and is

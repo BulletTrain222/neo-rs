@@ -619,12 +619,20 @@ fn hud_pass<const VIEW: u8>(
     // fade is up).
     let busy = p.bars.height() > 0.0 || p.fade.moving() || p.fade.opacity() > 0.0;
     let hint_ok = !p.quick.open && !(mb.t != 0 && !p.quick.open) && !busy;
+    // On the item screens the bars are laid out from the live values (user reports 201 and
+    // 212: a new game's item screen showed empty bars until a health change).
+    let (health, pool) = if items_open {
+        let v = neopets_sim::hud::Values { hp: p.player.hero_hp, hp_max: p.player.hero_max, mp: p.player.hero_mp, mp_max: p.player.hero_mp_max, poisoned: false };
+        hud.layout(&v, &p.hud_words)
+    } else {
+        (hud.health, hud.pool)
+    };
     let inputs = Inputs {
         c: if items_open { 240 } else { hud.c },
         g0: if items_open { 240 } else { hud.g0 },
         mp_max: p.player.hero_mp_max,
-        health_dividers: hud.health.dividers,
-        pool_dividers: hud.pool.dividers,
+        health_dividers: health.dividers,
+        pool_dividers: pool.dividers,
         // Each view's own (co-op on one PC: the bar is its player's, `Player::monster_bar`).
         monster: mb.t != 0 && !p.quick.open,
         square: p.square_caption().is_some(),
@@ -652,10 +660,10 @@ fn hud_pass<const VIEW: u8>(
     let key = |k: u32| f.key(k).unwrap_or(usize::MAX);
     let node_x = |k: u32| f.key(k).map_or(0, |n| f.nodes[n].x as i32);
     let ws: HashMap<usize, i32> = [
-        (key(HEALTH_FILL), hud.health.fill),
-        (key(POOL_FILL), hud.pool.fill),
-        (key(HEALTH_MIDDLE), hud.health.middle),
-        (key(POOL_MIDDLE), hud.pool.middle),
+        (key(HEALTH_FILL), health.fill),
+        (key(POOL_FILL), pool.fill),
+        (key(HEALTH_MIDDLE), health.middle),
+        (key(POOL_MIDDLE), pool.middle),
         (key(MONSTER_MIDDLE), mb.frame),
         (key(PLATE_CENTRE), mb.name_width),
         (key(MONSTER_FILL), mb.fill),
@@ -723,8 +731,8 @@ fn hud_pass<const VIEW: u8>(
         }
     }
     let xs: HashMap<usize, i32> = [
-        (key(HEALTH_CAP), hud.health.cap_x),
-        (key(POOL_CAP), hud.pool.cap_x),
+        (key(HEALTH_CAP), health.cap_x),
+        (key(POOL_CAP), pool.cap_x),
         (key(MONSTER_CAP), node_x(MONSTER_MIDDLE) + mb.frame - 5),
         (key(PLATE_RIGHT), node_x(PLATE_CENTRE) + mb.name_width - 5),
     ]

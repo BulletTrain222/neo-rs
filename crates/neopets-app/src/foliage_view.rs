@@ -19,6 +19,12 @@ pub struct BushPart {
 }
 
 /// Build the models one world's patches draw: each patch model and, for bushes, the cut model.
+/// A plant's frame: its yaw about up, then up turned onto its up axis (the ground normal for the
+/// families that take it; SPEC-0060 Placement step 5).
+fn plant_rotation(q: &neopets_sim::foliage::Placed) -> Quat {
+    Quat::from_rotation_arc(Vec3::Y, Vec3::from(q.up)) * Quat::from_rotation_y(q.yaw)
+}
+
 pub fn models(disc: &mut Disc, index: &ArchiveIndex, play: &Play, pack: u32) -> Result<HashMap<u16, neopets_data::model::ModelData>, String> {
     let Some(patches) = play.foliage.get(&pack) else { return Ok(HashMap::new()) };
     let mut ids: Vec<u16> = patches.iter().map(|p| p.model).collect();
@@ -205,7 +211,7 @@ pub fn spawn<C: Component + Copy>(
             };
             // A patch of plants that never move: one entity per model part for all its plants.
             if merge && !bush && !far_only {
-                let transforms: Vec<Transform> = p.plants.iter().map(|q| Transform::from_translation(Vec3::from(q.position)).with_rotation(Quat::from_rotation_y(q.yaw)).with_scale(Vec3::splat(q.scale))).collect();
+                let transforms: Vec<Transform> = p.plants.iter().map(|q| Transform::from_translation(Vec3::from(q.position)).with_rotation(plant_rotation(q)).with_scale(Vec3::splat(q.scale))).collect();
                 let whole = |mesh: &Handle<Mesh>, meshes: &mut Assets<Mesh>| meshes.get(mesh).and_then(|m| merged_copies(m, &transforms)).map(|m| meshes.add(m));
                 for (i, mesh, material) in &parts {
                     let Some(m) = whole(mesh, meshes) else { continue };
@@ -226,7 +232,7 @@ pub fn spawn<C: Component + Copy>(
                 continue;
             }
             for (k, q) in p.plants.iter().enumerate() {
-                let transform = Transform::from_translation(Vec3::from(q.position)).with_rotation(Quat::from_rotation_y(q.yaw)).with_scale(Vec3::splat(q.scale));
+                let transform = Transform::from_translation(Vec3::from(q.position)).with_rotation(plant_rotation(q)).with_scale(Vec3::splat(q.scale));
                 let visibility = if cut { Visibility::Hidden } else { Visibility::Visible };
                 for (i, mesh, material) in &parts {
                     let m = tinted

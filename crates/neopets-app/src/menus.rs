@@ -25,6 +25,8 @@ pub const ATTRACT: usize = 1;
 pub const PAUSE: usize = 2;
 pub const PLAY: usize = 9;
 pub const TITLE: usize = 10;
+/// The save slots shown without the Mods page's Extra save slots (the original's four).
+pub const SLOTS_SHOWN: usize = 4;
 pub const GAME_OVER: usize = 23;
 pub const LOGO: usize = 30;
 /// The load prompt (record 17, state 21) and the save prompt (record 18, state 22).
@@ -357,6 +359,9 @@ pub struct Flow {
     pub display_page: u8,
     /// The Mods page: how many mods the mods folder holds (display.rs `take_requests`).
     pub display_mods: usize,
+    /// How many save slots the load and save screens show (user report 213): the original's 4,
+    /// or all 8 of the file with the Mods page's Extra save slots (display.rs `take_requests`).
+    pub slots_shown: usize,
     /// The tab of a tabbed page (display.rs `tabs`: the Display and Multiplayer pages) and how
     /// many players play (the Multiplayer page's controller rows).
     pub display_tab: u8,
@@ -467,7 +472,7 @@ pub fn start_options() -> neopets_sim::options::Options {
 impl Flow {
     /// Front-end start-up: a direct set of record 0 (the card state).
     pub fn new(fe: &Frontend) -> Self {
-        let mut f = Self { current: CARD, movies: Vec::new(), stack: vec![CARD], pass: 0, focus: 0, attract_visits: 0, idle: 0, picker: Picker::default(), rows: RowWords::default(), card: None, quit_box: false, messages: Vec::new(), slots: Vec::new(), busy_hold: 120, sounds: Vec::new(), came_from: None, options: start_options(), held: 0, title_seen: false, bank_override: None, credit_rows: Vec::new(), credit_colours: Vec::new(), credit_words: None, roll: None, credits_shown: Vec::new(), credits_pending: false, item_tab: 0, item_cursor: 0, charm_cursor: 0, quest_cursor: 0, grid_ids: [-1; 20], view: ItemView::default(), map_data: MapData::default(), map_view: MapView::default(), map: MapState::default(), book: None, book_words: (1.2, 0.12), page_words: None, style_masks: Vec::new(), display_focus: 0, display_page: 0, display_mods: 0, display_tab: 0, display_players: 2, display_found: 0, display_requests: Vec::new(), display_listen: None, controls_request: false, display_back: false, pointer: None, pointer_press: false, pointed_mote: false, sprite_anim: std::collections::HashMap::new(), sprite_shown: std::collections::HashMap::new(), anim_record: usize::MAX, anim_reset: false };
+        let mut f = Self { current: CARD, movies: Vec::new(), stack: vec![CARD], pass: 0, focus: 0, attract_visits: 0, idle: 0, picker: Picker::default(), rows: RowWords::default(), card: None, quit_box: false, messages: Vec::new(), slots: Vec::new(), busy_hold: 120, sounds: Vec::new(), came_from: None, options: start_options(), held: 0, title_seen: false, bank_override: None, credit_rows: Vec::new(), credit_colours: Vec::new(), credit_words: None, roll: None, credits_shown: Vec::new(), credits_pending: false, item_tab: 0, item_cursor: 0, charm_cursor: 0, quest_cursor: 0, grid_ids: [-1; 20], view: ItemView::default(), map_data: MapData::default(), map_view: MapView::default(), map: MapState::default(), book: None, book_words: (1.2, 0.12), page_words: None, style_masks: Vec::new(), display_focus: 0, display_page: 0, display_mods: 0, slots_shown: SLOTS_SHOWN, display_tab: 0, display_players: 2, display_found: 0, display_requests: Vec::new(), display_listen: None, controls_request: false, display_back: false, pointer: None, pointer_press: false, pointed_mote: false, sprite_anim: std::collections::HashMap::new(), sprite_shown: std::collections::HashMap::new(), anim_record: usize::MAX, anim_reset: false };
         f.default_focus(fe, &Ctx::default());
         f
     }
@@ -590,7 +595,7 @@ impl Flow {
                 moved
             }
             Hit::Row(r) if state == 25 && r < self.map.rows.len() => std::mem::replace(&mut self.map.journal.cursor, r as i32) != r as i32,
-            Hit::Slot(k) if self.picker.rows && self.picker.stage == L_PICK && self.card.is_none() && k < save::SLOTS => std::mem::replace(&mut self.picker.cursor, k) != k,
+            Hit::Slot(k) if self.picker.rows && self.picker.stage == L_PICK && self.card.is_none() && k < self.slots_shown => std::mem::replace(&mut self.picker.cursor, k) != k,
             _ => return,
         };
         if moved {
@@ -710,8 +715,18 @@ impl Flow {
         self.picker.failed = file.is_none();
         self.picker.file = file.unwrap_or_default();
         if self.current == LOAD {
-            self.picker.cursor = save::load_start(self.picker.file.filled());
+            self.picker.cursor = save::load_start(self.shown_filled());
         }
+    }
+
+    /// The filled slots among those shown (a save in a slot past them is kept in the file but
+    /// not offered).
+    fn shown_filled(&self) -> [bool; save::SLOTS] {
+        let mut f = self.picker.file.filled();
+        for (k, v) in f.iter_mut().enumerate() {
+            *v &= k < self.slots_shown;
+        }
+        f
     }
 
     /// The write job's result: written (the box clears and two passes later play resumes), or
@@ -978,11 +993,11 @@ impl Flow {
 
     /// The picker's Down and Up (Down tested first); every move sets the pulse to its maximum.
     fn picker_moves(&mut self, edge: u16, load: bool) {
-        let filled = self.picker.file.filled();
+        let filled = self.shown_filled();
         let down = edge & DOWN != 0;
         if down || edge & UP != 0 {
             self.sounds.push(0x9A);
-            self.picker.cursor = save::cursor_step(self.picker.cursor, down, load, filled);
+            self.picker.cursor = save::cursor_step(self.picker.cursor, down, load, filled, self.slots_shown);
             self.picker.pulse = self.rows.pulse_max;
         }
     }
@@ -1335,7 +1350,7 @@ impl Flow {
                             if self.picker.failed {
                                 self.show(14, false);
                                 self.picker.stage = L_FAILED;
-                            } else if !self.picker.file.filled().contains(&true) {
+                            } else if !self.shown_filled().contains(&true) {
                                 self.back(fe, ctx);
                                 return command;
                             } else {
@@ -1350,7 +1365,7 @@ impl Flow {
                         self.pulse_tick();
                         self.picker_moves(edge, true);
                         if edge & CROSS != 0 {
-                            if self.picker.cursor < save::SLOTS {
+                            if self.picker.cursor < self.slots_shown {
                                 command = Some(Command::Load(self.picker.cursor));
                                 result = Some(PLAY);
                             }
@@ -1400,7 +1415,7 @@ impl Flow {
                         self.pulse_tick();
                         self.picker_moves(edge, false);
                         if edge & CROSS != 0 {
-                            let k = self.picker.cursor.min(save::SLOTS - 1);
+                            let k = self.picker.cursor.min(self.slots_shown.clamp(1, save::SLOTS) - 1);
                             let present = self.picker.file.slots[k].present();
                             command = Some(Command::Rebuild(k));
                             self.show(if present { 7 } else { 10 }, false);
@@ -2583,9 +2598,11 @@ fn picker_rows_into(fe: &Frontend, flow: &Flow, bars: &mut Vec<(usize, usize)>) 
         let next = p + 79f32.max(75.0 + line as f32 * shown as f32);
         (kind, line1, line2, lines, limit, shown, next)
     };
-    // The page fits about four rows; with eight slots (this build, not the original's four) the
-    // list starts at the earliest row that still keeps the cursor's row on the page.
-    let cursor = flow.picker.cursor.min(save::SLOTS - 1);
+    // The page fits about four rows; with eight slots (the Mods page's Extra save slots; the
+    // original has four) the list starts at the earliest row that still keeps the cursor's row
+    // on the page.
+    let count = flow.slots_shown.clamp(1, save::SLOTS);
+    let cursor = flow.picker.cursor.min(count - 1);
     let fits = |first: usize| {
         let mut p = 0.0f32;
         for k in first..=cursor {
@@ -2598,7 +2615,7 @@ fn picker_rows_into(fe: &Frontend, flow: &Flow, bars: &mut Vec<(usize, usize)>) 
     };
     let first = (0..=cursor).find(|&f| fits(f)).unwrap_or(cursor);
     let mut p = 0.0f32;
-    for k in first..save::SLOTS {
+    for k in first..count {
         let (kind, line1, line2, lines, limit, shown, next) = row(k, p);
         if next >= 360.0 {
             break;

@@ -45,14 +45,16 @@ pub struct StickDot {
 /// The controller's size at Medium.
 const W: f32 = 300.0;
 const H: f32 = 200.0;
-/// Its parts' colours: a button at rest, a well, a stick cap and its edge, lit (gold), a label.
-/// The body and the parts at rest are see-through (the user's request); a held input is solid.
-const OFF: Color = Color::srgba(0.2, 0.21, 0.24, 0.55);
-const WELL: Color = Color::srgba(0.06, 0.065, 0.075, 0.45);
-const CAP: Color = Color::srgba(0.27, 0.28, 0.31, 0.6);
-const CAP_EDGE: Color = Color::srgba(0.45, 0.46, 0.5, 0.75);
-const GOLD: Color = Color::srgb(0.96, 0.78, 0.3);
-const LABEL: Color = Color::srgba(0.9, 0.9, 0.93, 0.85);
+/// Its parts' colours, in the look of the user's reference picture (2026-12-01): a white
+/// controller with thin grey outlines, white sticks with grey rings, a dark D-pad cross and dark
+/// buttons with white symbols. The body stays a little see-through (the user's earlier request);
+/// a held input lights in its face colour, or orange.
+const WHITE: Color = Color::srgba(0.97, 0.97, 0.98, 0.9);
+const OUTLINE: Color = Color::srgba(0.52, 0.53, 0.57, 0.95);
+const DARK: Color = Color::srgba(0.12, 0.125, 0.14, 0.92);
+const DARK_LABEL: Color = Color::srgba(0.2, 0.21, 0.24, 1.0);
+const LIGHT_LABEL: Color = Color::srgba(0.98, 0.98, 1.0, 1.0);
+const LIT: Color = Color::srgb(1.0, 0.6, 0.12);
 /// The face buttons' colours: A, B, X, Y (Xbox), then Cross, Circle, Square, Triangle.
 const XBOX: [(char, Color); 4] = [('A', Color::srgb(0.43, 0.78, 0.27)), ('B', Color::srgb(0.92, 0.27, 0.24)), ('X', Color::srgb(0.27, 0.57, 0.94)), ('Y', Color::srgb(0.98, 0.78, 0.2))];
 const PS_COLOURS: [Color; 4] = [Color::srgb(0.49, 0.70, 0.91), Color::srgb(1.0, 0.42, 0.42), Color::srgb(1.0, 0.45, 0.93), Color::srgb(0.27, 0.88, 0.64)];
@@ -117,7 +119,7 @@ pub fn sync(
         }
     }
     for (r, mut edge) in &mut rings {
-        let c = BorderColor::all(if held(r.0) { GOLD } else { CAP_EDGE });
+        let c = BorderColor::all(if held(r.0) { LIT } else { OUTLINE });
         if *edge != c {
             *edge = c;
         }
@@ -178,11 +180,12 @@ fn spawn(commands: &mut Commands, key: (usize, usize, usize), pictures: &Picture
     let round = move |cx: f32, cy: f32, d: f32| at(cx - d / 2.0, cy - d / 2.0, d, d, d / 2.0);
     let line = move |w: f32| UiRect::all(Val::Px((w * s).max(1.0)));
     commands.spawn((root, GlobalZIndex(5002), InputRoot(key))).with_children(|ui| {
-        // A labelled part lit gold while held.
+        // A white, outlined part with a dark label (the triggers and bumpers), lit orange while
+        // held.
         let part = |ui: &mut ChildSpawnerCommands, action: usize, node: Node, text: &str, size: f32| {
-            ui.spawn((node, BackgroundColor(OFF), Lamp { action, lit: GOLD, off: OFF })).with_children(|c| {
+            ui.spawn((Node { border: line(1.5), ..node }, BackgroundColor(WHITE), BorderColor::all(OUTLINE), Lamp { action, lit: LIT, off: WHITE })).with_children(|c| {
                 if !text.is_empty() {
-                    c.spawn((Text::new(text), font(size), TextColor(LABEL), TextLayout::no_wrap()));
+                    c.spawn((Text::new(text), font(size), TextColor(DARK_LABEL), TextLayout::no_wrap()));
                 }
             });
         };
@@ -195,46 +198,55 @@ fn spawn(commands: &mut Commands, key: (usize, usize, usize), pictures: &Picture
         let bumper = |x: f32| Node { border_radius: BorderRadius { top_left: p(10.0), top_right: p(10.0), bottom_left: p(3.0), bottom_right: p(3.0) }, ..at(x, 21.0, 70.0, 15.0, 0.0) };
         part(ui, b::L1, bumper(34.0), lb, 10.0);
         part(ui, b::R1, bumper(W - 104.0), rb, 10.0);
-        // The guide button (not an input of the game: drawn, never lit).
-        ui.spawn((Node { border: line(2.0), ..round(150.0, 60.0, 22.0) }, BackgroundColor(WELL), BorderColor::all(CAP_EDGE)));
-        // View (Select) and Menu (Start).
-        for (action, cx) in [(b::SELECT, 124.0), (b::START, 176.0)] {
-            ui.spawn((round(cx, 90.0, 16.0), BackgroundColor(OFF), Lamp { action, lit: GOLD, off: OFF })).with_children(|c| {
+        // The guide button (not an input of the game: drawn, never lit): dark, with a plain light
+        // ring (no maker's logo).
+        ui.spawn((Node { border: line(1.5), ..round(150.0, 58.0, 24.0) }, BackgroundColor(DARK), BorderColor::all(OUTLINE))).with_children(|c| {
+            c.spawn((Node { border: line(1.5), border_radius: BorderRadius::all(p(6.0)), width: p(12.0), height: p(12.0), ..default() }, BorderColor::all(LIGHT_LABEL)));
+        });
+        // View (Select) and Menu (Start): small dark buttons with white symbols.
+        for (action, cx) in [(b::SELECT, 128.0), (b::START, 172.0)] {
+            ui.spawn((round(cx, 88.0, 15.0), BackgroundColor(DARK), Lamp { action, lit: LIT, off: DARK })).with_children(|c| {
                 if action == b::START {
                     // Menu: three short lines.
                     c.spawn(Node { flex_direction: FlexDirection::Column, row_gap: p(1.5), ..default() }).with_children(|m| {
                         for _ in 0..3 {
-                            m.spawn((Node { width: p(7.0), height: p(1.4), ..default() }, BackgroundColor(LABEL)));
+                            m.spawn((Node { width: p(7.0), height: p(1.4), ..default() }, BackgroundColor(LIGHT_LABEL)));
                         }
                     });
                 } else {
                     // View: two overlapping windows.
-                    c.spawn((Node { position_type: PositionType::Absolute, left: p(3.5), top: p(4.0), width: p(6.0), height: p(5.0), border: line(1.0), ..default() }, BorderColor::all(LABEL)));
-                    c.spawn((Node { position_type: PositionType::Absolute, left: p(6.0), top: p(6.5), width: p(6.0), height: p(5.0), border: line(1.0), ..default() }, BorderColor::all(LABEL)));
+                    c.spawn((Node { position_type: PositionType::Absolute, left: p(3.0), top: p(3.5), width: p(6.0), height: p(5.0), border: line(1.0), ..default() }, BorderColor::all(LIGHT_LABEL)));
+                    c.spawn((Node { position_type: PositionType::Absolute, left: p(5.5), top: p(6.0), width: p(6.0), height: p(5.0), border: line(1.0), ..default() }, BorderColor::all(LIGHT_LABEL)));
                 }
             });
         }
-        // The sticks: a dark well, and a cap that follows the stick (its edge lit while the
-        // stick is pressed in). The left stick high, the right stick low and in.
-        for (right, press, cx, cy) in [(false, b::L3, 76.0, 86.0), (true, b::R3, 192.0, 128.0)] {
-            ui.spawn((round(cx, cy, 46.0), BackgroundColor(WELL)));
-            ui.spawn((Node { border: line(2.5), ..round(cx, cy, 30.0) }, BackgroundColor(CAP), BorderColor::all(CAP_EDGE), StickRing(press), StickDot { right, centre: Vec2::new(cx, cy), travel: 9.0, size: 30.0 }));
+        // The sticks: a white well with a grey ring, and a white cap with two grey rings that
+        // follows the stick (its rim lit while the stick is pressed in). The left stick high,
+        // the right stick low and in.
+        for (right, press, cx, cy) in [(false, b::L3, 76.0, 84.0), (true, b::R3, 190.0, 128.0)] {
+            ui.spawn((Node { border: line(1.5), ..round(cx, cy, 48.0) }, BackgroundColor(WHITE), BorderColor::all(OUTLINE)));
+            ui.spawn((Node { border: line(2.0), ..round(cx, cy, 32.0) }, BackgroundColor(WHITE), BorderColor::all(OUTLINE), StickRing(press), StickDot { right, centre: Vec2::new(cx, cy), travel: 8.0, size: 32.0 }))
+                .with_children(|c| {
+                    c.spawn((Node { border: line(1.0), border_radius: BorderRadius::all(p(10.0)), width: p(20.0), height: p(20.0), ..default() }, BorderColor::all(OUTLINE)));
+                });
         }
-        // The D-pad, low and in on the left, round a centre that is never lit.
-        let (cx, cy) = (108.0, 128.0);
-        ui.spawn((round(cx, cy, 46.0), BackgroundColor(WELL)));
-        ui.spawn((at(cx - 7.0, cy - 7.0, 14.0, 14.0, 1.0), BackgroundColor(OFF)));
-        for (action, dx, dy) in [(b::UP, 0.0, -13.0), (b::DOWN, 0.0, 13.0), (b::LEFT, -13.0, 0.0), (b::RIGHT, 13.0, 0.0)] {
-            part(ui, action, at(cx - 7.0 + dx, cy - 7.0 + dy, 14.0, 14.0, 3.0), "", 0.0);
+        // The D-pad, low and in on the left: a dark cross in a white ring; its middle is never
+        // lit, each arm lights while its direction is held.
+        let (cx, cy) = (110.0, 128.0);
+        ui.spawn((Node { border: line(1.5), ..round(cx, cy, 48.0) }, BackgroundColor(WHITE), BorderColor::all(OUTLINE)));
+        ui.spawn((at(cx - 6.5, cy - 6.5, 13.0, 13.0, 0.0), BackgroundColor(DARK)));
+        for (action, x, y, w, h) in [(b::UP, -6.5, -19.5, 13.0, 13.5), (b::DOWN, -6.5, 6.0, 13.0, 13.5), (b::LEFT, -19.5, -6.5, 13.5, 13.0), (b::RIGHT, 6.0, -6.5, 13.5, 13.0)] {
+            ui.spawn((at(cx + x, cy + y, w, h, 2.5), BackgroundColor(DARK), Lamp { action, lit: LIT, off: DARK }));
         }
         // The face buttons, high on the right: A (Cross) at the bottom, B (Circle) right, X
-        // (Square) left, Y (Triangle) top.
-        let (fx, fy) = (224.0, 86.0);
-        for (k, (action, dx, dy)) in [(b::CROSS, 0.0, 18.0), (b::CIRCLE, 18.0, 0.0), (b::SQUARE, -18.0, 0.0), (b::TRIANGLE, 0.0, -18.0)].into_iter().enumerate() {
+        // (Square) left, Y (Triangle) top. Dark with a white letter (Xbox) or the shape in its
+        // colour (PlayStation); a held one fills with its colour.
+        let (fx, fy) = (224.0, 84.0);
+        for (k, (action, dx, dy)) in [(b::CROSS, 0.0, 19.0), (b::CIRCLE, 19.0, 0.0), (b::SQUARE, -19.0, 0.0), (b::TRIANGLE, 0.0, -19.0)].into_iter().enumerate() {
             let colour = if xbox { XBOX[k].1 } else { PS_COLOURS[k] };
-            ui.spawn((round(fx + dx, fy + dy, 22.0), BackgroundColor(WELL), Lamp { action, lit: colour, off: WELL })).with_children(|c| {
+            ui.spawn((round(fx + dx, fy + dy, 23.0), BackgroundColor(DARK), Lamp { action, lit: colour, off: DARK })).with_children(|c| {
                 if xbox {
-                    c.spawn((Text::new(XBOX[k].0.to_string()), font(13.0), TextColor(colour), TextLayout::no_wrap(), GlyphLamp { action, lit: Color::WHITE, off: colour }));
+                    c.spawn((Text::new(XBOX[k].0.to_string()), font(13.0), TextColor(LIGHT_LABEL), TextLayout::no_wrap()));
                 } else {
                     c.spawn((Node { width: p(15.0), height: p(15.0), ..default() }, ImageNode { image: pictures.0[k].clone(), color: colour, ..default() }, GlyphLamp { action, lit: Color::WHITE, off: colour }));
                 }
@@ -249,8 +261,9 @@ const BODY_TOP: f32 = 30.0;
 const BODY_W: usize = 600;
 const BODY_H: usize = 340;
 
-/// The controller body (this build's own drawing): a wide rounded top joined smoothly to two
-/// grips that splay down and out, dark with a lighter rim, a little lighter at the top.
+/// The controller body (this build's own drawing, in the look of the user's reference): a wide
+/// rounded top joined smoothly to two grips that splay down and out, white and a little
+/// see-through, with a grey outline and a faint faceplate line inside it.
 fn body() -> Vec<u8> {
     // In Medium units, with the body picture's top at 0.
     let (w, h) = (W, H - BODY_TOP);
@@ -281,13 +294,15 @@ fn body() -> Vec<u8> {
             if fill <= 0.0 {
                 continue;
             }
-            // A lighter, less see-through rim inside the edge, and a soft light from the top.
-            let rim = (1.0 - (-d - 2.5).abs() / 2.0).clamp(0.0, 1.0);
-            let light = 1.0 - (p.y / h).clamp(0.0, 1.0);
-            let base = 30.0 + 16.0 * light;
-            let c = base + (96.0 - base) * rim;
+            // The grey outline at the edge, a faint faceplate line 14 pixels inside it, and a
+            // white face a little darker toward the grips.
+            let edge = (1.0 - (-d - 1.5).abs() / 1.5).clamp(0.0, 1.0);
+            let plate = 0.45 * (1.0 - (-d - 14.0).abs() / 1.2).clamp(0.0, 1.0);
+            let line = edge.max(plate);
+            let face = 248.0 - 14.0 * (p.y / h).clamp(0.0, 1.0);
+            let c = face + (135.0 - face) * line;
             let i = (y * BODY_W + x) * 4;
-            px[i..i + 4].copy_from_slice(&[c as u8, (c + 1.0) as u8, (c + 5.0) as u8, (fill * (105.0 + 95.0 * rim)).round() as u8]);
+            px[i..i + 4].copy_from_slice(&[c as u8, c as u8, (c + 3.0).min(255.0) as u8, (fill * (205.0 + 45.0 * edge)).round() as u8]);
         }
     }
     px
@@ -358,8 +373,10 @@ mod tests {
     fn the_body_has_two_grips() {
         let px = body();
         let alpha = |x: f32, y: f32| px[((y * BODY_H as f32) as usize * BODY_W + (x * BODY_W as f32) as usize) * 4 + 3];
-        assert!((90..140).contains(&alpha(0.5, 0.3)), "the middle of the top is see-through");
-        assert!(alpha(0.15, 0.85) > 90 && alpha(0.85, 0.85) > 90, "the grips reach down");
+        assert!((190..230).contains(&alpha(0.5, 0.3)), "the middle of the top is a little see-through");
+        assert!(alpha(0.15, 0.85) > 190 && alpha(0.85, 0.85) > 190, "the grips reach down");
+        let red = |x: f32, y: f32| px[((y * BODY_H as f32) as usize * BODY_W + (x * BODY_W as f32) as usize) * 4];
+        assert!(red(0.5, 0.3) > 230, "white");
         assert_eq!(alpha(0.5, 0.97), 0, "clear between the grips");
         assert_eq!((alpha(0.01, 0.01), alpha(0.99, 0.01)), (0, 0), "the top corners are rounded off");
     }

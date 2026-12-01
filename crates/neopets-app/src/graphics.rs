@@ -89,6 +89,9 @@ pub struct GradeUniform {
     /// Vignette, the render scale (source texels per window pixel), the world's brightness lift
     /// (0 or 1: none), grade on (above 0.5).
     pub b: Vec4,
+    /// An ungated atmosphere zone's tint (SPEC-0046 step 10, draw 2): vector B's RGB (0 to 1,
+    /// display space) and its weight alpha_B / 128 (0: none).
+    pub tint: Vec4,
 }
 
 /// The 3D picture drawn into the window, with the colour grade.
@@ -109,8 +112,8 @@ impl UiMaterial for SceneGrade {
 
 pub fn grade_uniform(colour: usize, scale: f32) -> GradeUniform {
     let mut g = match colour {
-        1 => GradeUniform { a: Vec4::new(1.10, 1.06, 0.0, 0.25), b: Vec4::new(0.10, 0.0, 0.0, 1.0) },
-        2 => GradeUniform { a: Vec4::new(1.18, 1.10, 0.015, 0.30), b: Vec4::new(0.18, 0.0, 0.0, 1.0) },
+        1 => GradeUniform { a: Vec4::new(1.10, 1.06, 0.0, 0.25), b: Vec4::new(0.10, 0.0, 0.0, 1.0), tint: Vec4::ZERO },
+        2 => GradeUniform { a: Vec4::new(1.18, 1.10, 0.015, 0.30), b: Vec4::new(0.18, 0.0, 0.0, 1.0), tint: Vec4::ZERO },
         _ => GradeUniform::default(),
     };
     g.b.y = scale;
@@ -123,6 +126,7 @@ const GRADE_WGSL: &str = r#"
 struct Grade {
     a: vec4<f32>,
     b: vec4<f32>,
+    tint: vec4<f32>,
 }
 
 @group(1) @binding(0) var<uniform> grade: Grade;
@@ -166,6 +170,14 @@ fn fragment(in: UiVertexOutput) -> @location(0) vec4<f32> {
     if lift > 1.001 {
         let d = to_srgb(s.rgb);
         s = vec4<f32>(to_linear(d * lift / (vec3<f32>(1.0) + (lift - 1.0) * d)), s.a);
+    }
+    // SPEC-0046 step 10, draw 2, for an ungated atmosphere zone: vector B's RGB over the 3D
+    // picture with the weight alpha_B / 128, blended in the display's gamma space as the GS
+    // blends its frame bytes (user report 216: the same weight blended in linear light, as the
+    // UI overlay did, lifted a dark room's shadows into a grey haze).
+    if grade.tint.w > 0.0 {
+        let d = to_srgb(s.rgb);
+        s = vec4<f32>(to_linear(d + (grade.tint.rgb - d) * grade.tint.w), s.a);
     }
     if grade.b.w < 0.5 {
         return vec4<f32>(s.rgb, 1.0);
@@ -414,20 +426,36 @@ fn world_lift(pack: u32) -> f32 {
     }
 }
 
-fn apply_grade(settings: Res<DisplaySettings>, state: Option<Res<crate::PlayState>>, mut grades: ResMut<Assets<SceneGrade>>, mut last: Local<Option<(usize, usize, u32)>>) {
+/// The tint of an ungated atmosphere zone for the scene pass (SPEC-0046 step 10, draw 2): B's RGB
+/// and alpha_B / 128, when B's alpha byte is above 0 and the zone's blend factor is 0. A gated zone
+/// (blend above 0, the story hazes) stays with the UI overlay and its user-tuned weight
+/// (main.rs `sync_atmos_overlay`); Meridell's warm golds stay undrawn by the user's choice.
+pub fn atmosphere_tint(o: &neopets_sim::atmosphere::Output) -> Vec4 {
+    let byte = o.b[3].round().clamp(0.0, 128.0);
+    if o.blend > 0.0 || byte <= 0.0 || crate::warm_gold(o) || std::env::var_os("NEOPETS_NO_ATMOS").is_some() {
+        return Vec4::ZERO;
+    }
+    let c = |v: f32| v.clamp(0.0, 255.0) / 255.0;
+    Vec4::new(c(o.b[0]), c(o.b[1]), c(o.b[2]), byte / 128.0)
+}
+
+fn apply_grade(settings: Res<DisplaySettings>, state: Option<Res<crate::PlayState>>, mut grades: ResMut<Assets<SceneGrade>>, mut last: Local<Option<(usize, usize, u32, [u32; 4])>>) {
     let pack = state.as_ref().map_or(0, |s| s.play.world.pack);
-    if *last == Some((settings.colour, settings.scale, pack)) && !grades.is_changed() {
+    let tint = state.as_ref().map_or(Vec4::ZERO, |s| atmosphere_tint(&s.play.atmos_out));
+    let key = (settings.colour, settings.scale, pack, tint.to_array().map(f32::to_bits));
+    if *last == Some(key) && !grades.is_changed() {
         return;
     }
     let mut want = grade_uniform(settings.colour, crate::display::SCALES[settings.scale] as f32 / 100.0);
     want.b.z = world_lift(pack);
-    let ids: Vec<_> = grades.iter().filter(|(_, g)| g.grade.a != want.a || g.grade.b != want.b).map(|(id, _)| id).collect();
+    want.tint = tint;
+    let ids: Vec<_> = grades.iter().filter(|(_, g)| g.grade.a != want.a || g.grade.b != want.b || g.grade.tint != want.tint).map(|(id, _)| id).collect();
     for id in ids {
         if let Some(mut g) = grades.get_mut(id) {
             g.grade = want;
         }
     }
-    *last = Some((settings.colour, settings.scale, pack));
+    *last = Some(key);
 }
 
 #[cfg(test)]

@@ -217,6 +217,54 @@ pub fn upright_cylinder_push(p: Vec3, owner_r: f32, owner_h: f32, base: Vec3, le
     Some(([n[0] * depth, 0.0, n[2] * depth], n))
 }
 
+/// SPEC-0018 Cylinders (kind 3) against the hero for a record whose axis is not upright: contact
+/// is the general branch of the finite cylinder test (`combat::finite_overlap`, the record as
+/// shape A, the owner's upright body, feet `p`, radius `owner_r`, height `owner_h`, as shape B).
+/// The general branch's depth and normal outputs are not built (this build's push, user report
+/// 203: the zipline post's leaning legs let the hero through): the owner moves horizontally
+/// straight away from the record's axis point at its body's middle height, by the least distance
+/// (to about 0.001) that ends the overlap, and the normal points toward the axis as for an
+/// upright pole, so `cylinder_slide` keeps motion into it and the push holds the owner outside.
+pub fn tilted_cylinder_push(p: Vec3, owner_r: f32, owner_h: f32, base: Vec3, axis: Vec3, length: f32, radius: f32) -> Option<(Vec3, Vec3)> {
+    use crate::combat::{Cylinder, finite_overlap};
+    let record = Cylinder { center: std::array::from_fn(|k| base[k] + 0.5 * length * axis[k]), axis, radius, length: length.abs() };
+    let body = |q: Vec3| Cylinder { center: [q[0], q[1] + 0.5 * owner_h, q[2]], axis: [0.0, 1.0, 0.0], radius: owner_r, length: owner_h };
+    if !finite_overlap(&record, &body(p)) {
+        return None;
+    }
+    let mid = p[1] + 0.5 * owner_h;
+    let q = if axis[1].abs() > 1e-4 {
+        let t = ((mid - base[1]) / axis[1]).clamp(length.min(0.0), length.max(0.0));
+        std::array::from_fn(|k| base[k] + t * axis[k])
+    } else {
+        record.center
+    };
+    let (dx, dz) = (q[0] - p[0], q[2] - p[2]);
+    let l = dx.hypot(dz);
+    let n = if l > 1e-4 { [dx / l, 0.0, dz / l] } else { [1.0, 0.0, 0.0] };
+    let clear = |s: f32| !finite_overlap(&record, &body([p[0] - n[0] * s, p[1], p[2] - n[2] * s]));
+    let mut hi = radius + owner_r + 0.5;
+    for _ in 0..4 {
+        if clear(hi) {
+            break;
+        }
+        hi *= 2.0;
+    }
+    if !clear(hi) {
+        return None;
+    }
+    let mut lo = 0.0;
+    for _ in 0..14 {
+        let m = 0.5 * (lo + hi);
+        if clear(m) {
+            hi = m;
+        } else {
+            lo = m;
+        }
+    }
+    Some(([-n[0] * hi, 0.0, -n[2] * hi], n))
+}
+
 /// A wall edge (a frame record, SPEC-0018 and SPEC-0033 Behavior 37): the face plane (unit
 /// normal, offset), the run plane, the top plane, the length L and the height value H.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -272,7 +320,12 @@ impl WallEdge {
 impl WallEdge {
     /// The hero's per-record wall contact (SPEC-0033 Behavior 51A item 2; SPEC-0018; G-001 and
     /// G-002, answered 2026-11-28): a record touches when the body is within r in front of its
-    /// face (the back side is ignored; a type-6 record faces the other way), the position or the
+    /// face (the back side is ignored, except that a type-6 record is two-sided: with the body
+    /// behind it at the position and the previous position, its normal and both distances are
+    /// mirrored and the test goes on as if in front; SPEC-0018 Character frame test, the
+    /// two-sided mode; G-001's "type 6 flips it" is that mirror; user report 207: read as a
+    /// reversed one-sided face, it let the hero walk through the tavern's bar counter from the
+    /// room), the position or the
     /// previous position (`from`) lies within -r <= s <= L + r along it, and the feet lie
     /// strictly between (top - depth - 3.5) and (top - 0.3), top being the edge height at the
     /// tested point less 0.25, tried at the position, then at the previous position: so a record
@@ -286,8 +339,15 @@ impl WallEdge {
         if self.length <= 0.0 || self.top[1] == 0.0 {
             return None;
         }
-        let flip = if self.kind == 6 { -1.0 } else { 1.0 };
-        let a = flip * plane(self.face, p);
+        let (mut a, b) = (plane(self.face, p), plane(self.face, from));
+        let mut flip = 1.0;
+        if a < 0.0 && b < 0.0 {
+            if self.kind != 6 {
+                return None;
+            }
+            flip = -1.0;
+            a = -a;
+        }
         let along = |q: Vec3| (-r..=self.length + r).contains(&plane(self.run, q));
         if !(along(p) || along(from)) || a >= r || a <= -r {
             return None;
@@ -297,9 +357,6 @@ impl WallEdge {
             q[1] < t - 0.3 && q[1] > t - self.height - crate::climb::HEIGHT
         };
         if !(band(p) || band(from)) {
-            return None;
-        }
-        if a < 0.0 && flip * plane(self.face, from) < 0.0 {
             return None;
         }
         let d = flip * (r - a);
@@ -389,6 +446,23 @@ pub fn landing_cylinder(p: [f32; 3], r: f32, h: f32, base: [f32; 3], axis: [f32;
 #[cfg(test)]
 mod landing_tests {
     use super::*;
+
+    #[test]
+    fn tilted_pole_pushes_the_hero_out() {
+        // A leg leaning 33 degrees (report 203's zipline post): base at the origin, axis
+        // (0.549, 0.836, 0), length 5, radius 1. A hero whose body meets it is moved away along
+        // -x until clear and the normal points toward the leg.
+        let axis = [0.548_757, 0.835_652, 0.0];
+        let p = [0.3, 1.0, 0.0];
+        let (d, n) = tilted_cylinder_push(p, 1.175, 3.5, [0.0; 3], axis, 5.0, 1.0).expect("contact");
+        assert!(d[0] < -0.5 && d[1] == 0.0 && n[0] > 0.99);
+        let q = [p[0] + d[0], p[1], p[2]];
+        assert!(tilted_cylinder_push(q, 1.175, 3.5, [0.0; 3], axis, 5.0, 1.0).is_none());
+        // Far from it: nothing.
+        assert!(tilted_cylinder_push([-6.0, 1.0, 0.0], 1.175, 3.5, [0.0; 3], axis, 5.0, 1.0).is_none());
+        // Above its top end (top at y 4.18): nothing.
+        assert!(tilted_cylinder_push([2.7, 4.5, 0.0], 1.175, 3.5, [0.0; 3], axis, 5.0, 1.0).is_none());
+    }
 
     #[test]
     fn landing_break_vectors() {
@@ -580,6 +654,9 @@ mod tests {
         assert!((back[0] - 1.675).abs() < 1e-6, "crossed this step: back in front");
         let six = WallEdge { kind: 6, ..w }.hero_push([-0.5, 0.0, 5.0], r, [-0.5, 0.0, 5.0]).unwrap();
         assert!((six[0] + 0.675).abs() < 1e-6);
+        // Type 6 blocks from its stored front side too (report 207, the bar counter).
+        let front = WallEdge { kind: 6, ..w }.hero_push([0.5, 0.0, 5.0], r, [0.5, 0.0, 5.0]).unwrap();
+        assert!((front[0] - 0.675).abs() < 1e-6);
         // Lateral reach −r to L + r; the top must be 0.55 above the feet; the feet less than H
         // below the bottom.
         assert!(w.hero_push([0.5, 0.0, 11.0], r, [0.5, 0.0, 11.0]).is_some());

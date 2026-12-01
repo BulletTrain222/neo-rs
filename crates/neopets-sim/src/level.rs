@@ -3667,6 +3667,9 @@ pub fn on_init(pack: u32, state: &mut GameState) -> Vec<Action> {
                     state.remove_all(1);
                     state.give(0, 1);
                     state.set(148, true);
+                    // PlayFMV(movie 6, true): the parents sign the consent form (user report
+                    // 211: the movie was missing, so the form was signed with no scene).
+                    state.queue_movie(6);
                 } else if !state.flag(147) && !state.flag(2) && !state.flag(123) && (state.flag(121) || state.flag(119)) {
                     // SlotCreate(world, 3, ...) with j 1: region 953.
                     out.push(Action::LoadRegion { slot: 0, region: Some(953) });
@@ -3770,12 +3773,7 @@ fn village_init(state: &mut GameState) -> Vec<Action> {
     // Objects: 0 always; 5 on (end pose) or off by flags 150, 10 and 15; with 64 set and 248
     // clear, 1, 2 and 3 off. Then the wheel's new pattern (the three shuffle entries).
     out.push(Action::InitObjOn { obj: 0, end: false });
-    let (f150, f10, f15) = (state.flag(150), state.flag(10), state.flag(15));
-    if (f150 && !f10) || (!f150 && f15) || (f150 && f10 && f15) {
-        out.push(Action::InitObjOn { obj: 5, end: true });
-    } else if !f15 && (!f150 || f10) {
-        out.push(Action::InitObjOn { obj: 5, end: false });
-    }
+    out.extend(village_gate(state));
     if state.flag(64) && !state.flag(248) {
         out.extend([1, 2, 3].map(|obj| Action::InitObjOn { obj, end: false }));
     }
@@ -16462,11 +16460,30 @@ pub fn on_activate(pack: u32, state: &mut GameState) -> Vec<Action> {
             // activate-world; SPEC-0027 arrival table 1023).
             if !v.is_empty() {
                 v.push(Action::NormalCamera { distance: 10.0, angle: 0.0, release: true });
+                // This build's choice (user report 214, asked as R-0296): back from an interior,
+                // the gate takes its Init pose for the flags again, so becoming a squire in the
+                // Recruitment Centre (flag 150) raises it at once. The original runs no Init on
+                // the return (SPEC-0030), so its gate would wait for the next load of 1023.
+                v.extend(village_gate(state));
             }
             v.extend(arena_return_1023(state));
             v
         }
         _ => Vec::new(),
+    }
+}
+
+/// SPEC-0045 1023 Init, object 5 (the gate): at its end pose when (150 set and 10 clear) or (150
+/// clear and 15 set) or (150, 10 and 15 set); at its start pose when 15 is clear and (150 is clear
+/// or 10 is set).
+fn village_gate(state: &GameState) -> Option<Action> {
+    let (f150, f10, f15) = (state.flag(150), state.flag(10), state.flag(15));
+    if (f150 && !f10) || (!f150 && f15) || (f150 && f10 && f15) {
+        Some(Action::InitObjOn { obj: 5, end: true })
+    } else if !f15 && (!f150 || f10) {
+        Some(Action::InitObjOn { obj: 5, end: false })
+    } else {
+        None
     }
 }
 
@@ -23326,6 +23343,14 @@ mod tests {
         assert_eq!(on_talk(951, 2, &mut s), vec![Action::Talk { line: 58 }]);
         assert_eq!(on_talk(951, 0, &mut s), vec![Action::Talk { line: 3 }]);
         assert_eq!(on_teleport(951, 0, &mut s), vec![Action::LeaveInterior { slot: 5 }]);
+        // After the Juppie fight (147 on, 148 off): the letter is signed, 148 set and movie 6
+        // plays (report 211).
+        let mut t = GameState::default();
+        t.set(147, true);
+        t.give(1, 1);
+        on_init(951, &mut t);
+        assert!(t.flag(148) && t.has_item(0) && !t.has_item(1));
+        assert_eq!(t.movie_queue, vec![6]);
     }
 
     #[test]
@@ -23945,7 +23970,15 @@ mod tests {
         assert_eq!(proximity_routine(1023, 76), proximity_routine(1023, 78));
         // The return from the Recruitment Centre (eW 117) puts the hero at locator 11.
         s.last_pack = Some(1148);
-        assert_eq!(on_activate(1023, &mut s), vec![Action::MoveHero { locator: 11 }, Action::NormalCamera { distance: 10.0, angle: 0.0, release: true }]);
+        let back = on_activate(1023, &mut s);
+        assert_eq!(back[..2], [Action::MoveHero { locator: 11 }, Action::NormalCamera { distance: 10.0, angle: 0.0, release: true }]);
+        // Report 214 (this build's choice): the gate takes its Init pose for the flags again; a
+        // new squire (150 set, 10 clear) finds it raised.
+        let mut q = GameState { last_pack: Some(1148), ..Default::default() };
+        assert_eq!(on_activate(1023, &mut q)[2..], [Action::InitObjOn { obj: 5, end: false }]);
+        q.set(150, true);
+        assert_eq!(on_activate(1023, &mut q)[2..], [Action::InitObjOn { obj: 5, end: true }]);
+        assert!(back.len() <= 3);
     }
 
     #[test]

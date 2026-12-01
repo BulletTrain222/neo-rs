@@ -1870,6 +1870,13 @@ fn step_sim(
                 if m.flow.current == menus::JOURNAL {
                     play.play.hud.journal = false;
                 }
+                // A press a menu page took (Triangle closing the item screen, Cross choosing) is
+                // not kept for play: on a page, and on the frame a page closes, player 1's latched
+                // presses are dropped (user report 202: Y closing a menu also used the quick item).
+                if frozen || play.play.menu_open {
+                    play.play.panel_latch = Default::default();
+                    play.play.attack_latch = false;
+                }
                 // SPEC-0021 Panel visibility item 5 (R-0195): the Select and Start openers run the HUD reset.
                 if frozen && !play.play.menu_open {
                     play.play.hud_reset();
@@ -5224,7 +5231,7 @@ struct AtmosOverlay;
 /// An ungated warm-gold zone, left undrawn by the user's choice (user reports 134, 173 and 174:
 /// Meridell's (255, 214, 128) and its houses' (255, 204, 0)): red 250 or more, green 190 to 220,
 /// blue 130 or less, blend factor 0.
-fn warm_gold(o: &neopets_sim::atmosphere::Output) -> bool {
+pub(crate) fn warm_gold(o: &neopets_sim::atmosphere::Output) -> bool {
     o.blend <= 0.0 && o.b[0].round() >= 250.0 && (190.0..=220.0).contains(&o.b[1].round()) && o.b[2].round() <= 130.0
 }
 
@@ -5272,7 +5279,9 @@ fn sync_atmos_overlay(mut commands: Commands, state: Option<Res<PlayState>>, mut
     let colour = out.map(|o| Color::srgba(o.b[0].clamp(0.0, 255.0) / 255.0, o.b[1].clamp(0.0, 255.0) / 255.0, o.b[2].clamp(0.0, 255.0) / 255.0, wl));
     match overlays.iter_mut().next() {
         Some((mut bg, mut vis)) => {
-            set_if(&mut vis, if byte > 0.0 && std::env::var_os("NEOPETS_NO_ATMOS").is_none() { Visibility::Visible } else { Visibility::Hidden });
+            // An ungated zone (gate 0) is drawn by the scene pass instead, in gamma space at the
+            // spec's weight (graphics.rs `atmosphere_tint`; user report 216).
+            set_if(&mut vis, if byte > 0.0 && gate > 0.0 && std::env::var_os("NEOPETS_NO_ATMOS").is_none() { Visibility::Visible } else { Visibility::Hidden });
             if let Some(c) = colour {
                 if bg.0 != c {
                     bg.0 = c;

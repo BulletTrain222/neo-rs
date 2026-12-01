@@ -11,7 +11,7 @@ use crate::nav::NavMesh;
 use crate::rng::Rng;
 
 /// Animation ids that mark a pose for the greeting (SPEC-0056 Greeting).
-const POSES: [u32; 13] = [65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 78, 97, 98];
+const POSES: [u32; 15] = [65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 78, 97, 98, 146, 147];
 const GREET_RANGE: f32 = 6.0;
 
 #[derive(Clone, Debug, PartialEq)]

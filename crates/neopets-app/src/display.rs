@@ -35,7 +35,7 @@ const MODES: [&str; 3] = ["Windowed", "Borderless", "Fullscreen"];
 /// Window sizes offered when the monitor lists no video modes.
 const FALLBACK_SIZES: [(u32, u32); 8] = [(3840, 2160), (2560, 1440), (1920, 1200), (1920, 1080), (1600, 900), (1280, 960), (1280, 720), (1024, 768)];
 /// The settings window's rows (the Display, Gameplay, Multiplayer, Sound and Mods pages').
-pub const ROWS: usize = 89;
+pub const ROWS: usize = 90;
 /// The Sound page's rows (page 3): Master, Music, Ambience, Sound effects, Voices, Jingles,
 /// Menu sounds, Movies.
 pub const SOUND_ROWS: [usize; 8] = [53, 54, 55, 56, 57, 58, 59, 60];
@@ -78,7 +78,7 @@ pub fn tabs(page: u8) -> &'static Tabs {
     }
 }
 /// The headings over groups of a tabbed page's rows: (the row they come before, text).
-pub const HEADINGS: [(usize, &str); 19] = [
+pub const HEADINGS: [(usize, &str); 20] = [
     (0, "Window"),
     (FOV_ROW, "Picture"),
     (16, "Speed"),
@@ -97,6 +97,7 @@ pub const HEADINGS: [(usize, &str); 19] = [
     (25, "Rules"),
     (INPUT_ROW, "Input display"),
     (TIMER_ROW, "Speedrun timer"),
+    (SAVES_ROW, "Save slots"),
     (MOD_ROWS[0], "Your mods (a later one wins)"),
 ];
 /// The rows drawn as a button (an action, not a choice): start or stop local co-op, host, join,
@@ -195,7 +196,9 @@ pub const INPUT_ROW: usize = 68;
 /// The speedrun timer's rows (speedrun.rs): on or off, its cutscenes, its best times (Clear).
 pub const TIMER_ROW: usize = 86;
 pub const TIMER_ROWS: [usize; 3] = [TIMER_ROW, 87, 88];
-pub const BUILT_IN_ROWS: [usize; 7] = [INPUT_ROW, 69, 70, 71, TIMER_ROW, 87, 88];
+/// The Extra save slots row (user report 213).
+pub const SAVES_ROW: usize = 89;
+pub const BUILT_IN_ROWS: [usize; 8] = [INPUT_ROW, 69, 70, 71, TIMER_ROW, 87, 88, SAVES_ROW];
 pub const MOD_ROWS: [usize; 12] = [72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83];
 pub const RELOAD_ROW: usize = 84;
 pub const FOLDER_ROW: usize = 85;
@@ -809,6 +812,8 @@ impl DisplaySettings {
             ("Speedrun timer".into(), String::new()),
             ("Cutscenes".into(), String::new()),
             ("Best times".into(), String::new()),
+            // Extra save slots (user report 213; its value from mod_manager.rs).
+            ("Extra save slots".into(), String::new()),
         ]
     }
 
@@ -1099,6 +1104,11 @@ pub fn take_requests(
     let installed = mods.installed.len();
     if menu.flow.display_mods != installed {
         menu.flow.display_mods = installed;
+    }
+    // The load and save screens' slot count (Extra save slots, user report 213).
+    let slots = mods.save_slots();
+    if menu.flow.slots_shown != slots {
+        menu.flow.slots_shown = slots;
     }
     if menu.flow.display_requests.is_empty() {
         return;
@@ -1498,6 +1508,7 @@ const HELP: [&str; ROWS + 1] = [
     "On: a speedrun timer in the top right of the screen. A run starts with a new game and ends at the credits; loading a save makes no run, but Continue after a game over keeps it going. It splits when a quest is done and when a boss is beaten, each with your best time for it, in green when faster and red when slower; your best whole run is under the clock. A built-in mod: it comes with the game. Not in the original game.",
     "Included: the clock runs through the story scenes and the movies too. Left out: it stops while a movie plays or a scene holds your hero, so only your play counts.",
     "Forgets your best times (kept in private/speedrun.txt). Press twice: the first press asks.",
+    "On: the load and save screens show 8 save slots. Off: the original's 4. Saves in slots 5 to 8 stay in the save file while this is off and come back when it is on. A built-in mod.",
     "Back to Options.",
 ];
 
@@ -1783,6 +1794,11 @@ pub fn show_window(
         };
         shown[TIMER_ROWS[1]].1 = if mods.speedrun_cutscenes { "Included".into() } else { "Left out".into() };
         shown[TIMER_ROWS[2]].1 = if mods.clear_armed { "Press again to clear".into() } else { "Clear".into() };
+        shown[SAVES_ROW].1 = match (mods.extra_saves, mods.safe) {
+            (true, true) => "Off this run".into(),
+            (true, false) => "On (8 slots)".into(),
+            (false, _) => "Off (4 slots)".into(),
+        };
         for (k, &row) in MOD_ROWS.iter().enumerate() {
             shown[row] = match mods.row(k) {
                 Some(r) => r,
@@ -2068,7 +2084,7 @@ mod tests {
         // Every heading comes before a row of a tabbed page.
         assert!(HEADINGS.iter().all(|h| page_rows(0).contains(&h.0) || page_rows(2).contains(&h.0) || page_rows(MODS_PAGE).contains(&h.0)));
         // The Mods page: the built-in rows, then a row per mod found (one while none is).
-        assert_eq!(visible_rows(MODS_PAGE, 0, 2, 0, 0), [TAB_FOCUS, 68, 69, 70, 71, TIMER_ROW, 87, 88, ROWS]);
+        assert_eq!(visible_rows(MODS_PAGE, 0, 2, 0, 0), [TAB_FOCUS, 68, 69, 70, 71, TIMER_ROW, 87, 88, SAVES_ROW, ROWS]);
         assert_eq!(visible_rows(MODS_PAGE, 1, 2, 0, 0), [TAB_FOCUS, 72, RELOAD_ROW, FOLDER_ROW, ROWS]);
         assert_eq!(visible_rows(MODS_PAGE, 1, 2, 0, 3).iter().filter(|r| MOD_ROWS.contains(r)).count(), 3);
         assert_eq!(HELP.len(), ROWS + 1);

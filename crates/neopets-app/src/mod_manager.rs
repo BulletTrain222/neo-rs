@@ -110,6 +110,9 @@ pub struct Mods {
     /// scenes and movies (on by default, the user's choice).
     pub speedrun: bool,
     pub speedrun_cutscenes: bool,
+    /// Extra save slots (user report 213): the load and save screens show all 8 slots of the
+    /// file instead of the original's 4.
+    pub extra_saves: bool,
     /// The Best times row was pressed once: a second press clears them (not saved).
     pub clear_armed: bool,
     /// A request to clear the best times, taken by the timer.
@@ -121,7 +124,7 @@ pub struct Mods {
 
 impl Default for Mods {
     fn default() -> Self {
-        Self { input_display: false, input_corner: 0, input_size: 1, input_style: 0, speedrun: false, speedrun_cutscenes: true, clear_armed: false, clear_best: false, installed: Vec::new(), safe: false }
+        Self { input_display: false, input_corner: 0, input_size: 1, input_style: 0, speedrun: false, speedrun_cutscenes: true, extra_saves: false, clear_armed: false, clear_best: false, installed: Vec::new(), safe: false }
     }
 }
 
@@ -145,6 +148,7 @@ impl Mods {
                 "input display buttons" => s.input_style = index(STYLES.len(), s.input_style),
                 "speedrun timer" => s.speedrun = v == "on",
                 "speedrun cutscenes" => s.speedrun_cutscenes = v != "off",
+                "extra save slots" => s.extra_saves = v == "on",
                 k @ ("mod on" | "mod off") if !v.is_empty() && !s.installed.iter().any(|m| m.folder == v) => {
                     s.installed.push(Installed { folder: v.to_string(), on: k == "mod on", manifest: None, problems: Vec::new() });
                 }
@@ -163,6 +167,7 @@ impl Mods {
         t += &format!("input display buttons = {}\n", self.input_style);
         t += &format!("speedrun timer = {}\n", if self.speedrun { "on" } else { "off" });
         t += &format!("speedrun cutscenes = {}\n", if self.speedrun_cutscenes { "on" } else { "off" });
+        t += &format!("extra save slots = {}\n", if self.extra_saves { "on" } else { "off" });
         for m in &self.installed {
             t += &format!("mod {} = {}\n", if m.on { "on" } else { "off" }, m.folder);
         }
@@ -218,7 +223,7 @@ impl Mods {
 
     /// Change built-in setting `which` (0 the input display, 1 its corner, 2 its size, 3 its
     /// buttons, 4 the speedrun timer, 5 its cutscenes, 6 its best times: a first press arms the
-    /// clear, a second clears) by `delta`, wrapping.
+    /// clear, a second clears; 7 the extra save slots) by `delta`, wrapping.
     pub fn change_built_in(&mut self, which: usize, delta: i32) {
         let step = |i: usize, n: usize| (i as i32 + delta).rem_euclid(n as i32) as usize;
         if which != 6 {
@@ -236,8 +241,15 @@ impl Mods {
                 self.clear_best = true;
             }
             6 => self.clear_armed = true,
+            7 => self.extra_saves = !self.extra_saves,
             _ => {}
         }
+    }
+
+    /// How many save slots the load and save screens show: 8 with Extra save slots on (not in a
+    /// `--no-mods` run), else the original's 4.
+    pub fn save_slots(&self) -> usize {
+        if self.extra_saves && !self.safe { neopets_sim::save::SLOTS } else { crate::menus::SLOTS_SHOWN }
     }
 
     pub fn speedrun_on(&self) -> bool {

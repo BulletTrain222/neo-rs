@@ -1028,6 +1028,9 @@ pub struct Character {
     sound_blocks: Vec<u32>,
     /// The character's emote queues (cleared at spawn).
     emotes: neopets_sim::emote::Queues<(u32, u32, u32)>,
+    /// The talk's last body emote asked for a pose id (65 to 74, 78, 97, 98, 146, 147): this
+    /// build stands the character up when the talk ends (user report 210).
+    emote_pose: bool,
     /// The townsfolk routine (SPEC-0056) for class-6 characters; other classes only idle.
     pub townsfolk: Option<neopets_sim::npc::Townsfolk>,
     /// Class-7 Whinnies: their walker (motion record and navigation) and routine.
@@ -10827,6 +10830,7 @@ impl Play {
                 dying: None,
                 sound_action: None,
                 emotes: Default::default(),
+                emote_pose: false,
                 sound_blocks: anim.sound_blocks(),
                 row,
                 cloud: None,
@@ -10991,6 +10995,7 @@ impl Play {
             dying: None,
             sound_action: None,
             emotes: Default::default(),
+            emote_pose: false,
             sound_blocks: anim.sound_blocks(),
             row,
             cloud: None,
@@ -13724,6 +13729,15 @@ impl Play {
             }
             // Base state 25 (conversation) freezes the routine.
             if let (Some(t), false) = (c.townsfolk.as_mut(), talking == Some(c.id)) {
+                // This build's choice (user report 210, asked as R-0295): a talk that ended on a
+                // body emote with a pose id (Rognus's hammering, id 66, at the end of the sword
+                // trade line) leaves the character standing again. By the pose rules (SPEC-0040
+                // Behavior 22's busy test, SPEC-0056 Greeting) the pose would otherwise hold for
+                // as long as the hero stays in front, as nothing asks for the idle again.
+                if std::mem::take(&mut c.emote_pose) && !matches!(t.mode, 10..=12) && matches!(c.anim.clip_state().action, 65..=74 | 78 | 97 | 98 | 146 | 147) {
+                    c.anim.play(0);
+                    t.mode = 0;
+                }
                 let clip = c.anim.clip_state();
                 let mesh = c.walker.as_ref().and_then(|w| w.mesh).and_then(|m| world.navmeshes.get(m));
                 let arrived = c.walker.as_ref().is_some_and(|w| w.wander_edge(&world.navmeshes));
@@ -14561,7 +14575,7 @@ impl Play {
                         if px.hypot(pz) > clear {
                             let yaw = rng.frange(-std::f32::consts::PI, std::f32::consts::PI);
                             let scale = rng.frange(kind.s0, fo::scale_max(&kind));
-                            plants.push(fo::Placed { position: [px, 0.0, pz], yaw, scale, colour: [128, 128, 128, 128] });
+                            plants.push(fo::Placed { position: [px, 0.0, pz], yaw, scale, colour: [128, 128, 128, 128], up: [0.0, 1.0, 0.0] });
                         }
                         z += step;
                     }
@@ -18499,14 +18513,29 @@ impl Play {
                 }
                 let j = neopets_sim::foliage::jitter(kind.family, p.jitter, p.area[3] - p.area[2], p.rows.len());
                 let ceiling = neopets_sim::foliage::probe_ceiling(&kind).unwrap_or(neopets_sim::motion::PROBE_CEILING);
-                let ground = |x: f32, z: f32| world.ground_at(x, z, p.height + ceiling);
+                let ground = |x: f32, z: f32| {
+                    let h = world.probe(x, z, p.height + ceiling);
+                    h.found.then_some((h.height, h.normal))
+                };
                 let plants: Vec<_> = p
                     .rows
                     .iter()
                     .flat_map(|row| row.plants.iter().map(move |q| (row.offset, q)))
                     .filter_map(|(row, q)| neopets_sim::foliage::place(&kind, p.area, p.height, row, q.offset, j, q.colour, &ground, &mut rng))
                     .collect();
-                let bushes = if kind.family == neopets_sim::foliage::Family::Bush { plants.iter().map(|q| neopets_sim::foliage::Bush::new(q.scale, &mut rng)).collect() } else { Vec::new() };
+                // A bush starts along its plant's up axis (the ground normal; SPEC-0060 step 5).
+                let bushes = if kind.family == neopets_sim::foliage::Family::Bush {
+                    plants
+                        .iter()
+                        .map(|q| {
+                            let mut b = neopets_sim::foliage::Bush::new(q.scale, &mut rng);
+                            b.up = q.up;
+                            b
+                        })
+                        .collect()
+                } else {
+                    Vec::new()
+                };
                 let centre = [(p.area[0] + p.area[1]) / 2.0, p.height, (p.area[2] + p.area[3]) / 2.0];
                 let reeds = if kind.family == neopets_sim::foliage::Family::Reed { plants.iter().map(|q| neopets_sim::foliage::Reed::new(q.yaw)).collect() } else { Vec::new() };
                 built.push(LivePatch { kind, model, centre, plants, bushes, reeds, zone: p.zone as u8, on: true, overrides: p.overrides });
@@ -20713,6 +20742,21 @@ impl Play {
                 })
                 .collect()
         };
+        // The same records leaning (user report 203: the zipline post's legs), taken by the
+        // finite cylinder test's general branch (`contact::tilted_cylinder_push`).
+        let tilted_cylinders: Vec<([f32; 3], [f32; 3], f32, f32)> = if noclip {
+            Vec::new()
+        } else {
+            self.world
+                .solids
+                .iter()
+                .filter(|v| v.kind == 3 && v.solid(mask) && v.flags & 2 == 0)
+                .filter_map(|v| match v.shape {
+                    neopets_sim::trigger::Shape::Cylinder { base, axis, length, radius } if axis[1].abs() < 0.99 && (base[0] - hero_at[0]).hypot(base[2] - hero_at[2]) < 40.0 => Some((base, axis, length, radius)),
+                    _ => None,
+                })
+                .collect()
+        };
         // SPEC-0033 Behavior 43 for the placed objects' solid upright cylinders (the sealed
         // chests' object 0), with the hero's own body radius. The other primitives of an
         // object's header and the double turn of a rotated object are not built.
@@ -20851,6 +20895,11 @@ impl Play {
                 }
                 for &(base, length, radius) in object_cylinders.iter().chain(&static_cylinders) {
                     if let Some(hit) = contact::upright_cylinder_push(*p, contact::HERO_RADIUS, HERO_HEIGHT, base, length, radius) {
+                        slide(p, vel, hit);
+                    }
+                }
+                for &(base, axis, length, radius) in &tilted_cylinders {
+                    if let Some(hit) = contact::tilted_cylinder_push(*p, contact::HERO_RADIUS, HERO_HEIGHT, base, axis, length, radius) {
                         slide(p, vel, hit);
                     }
                 }
@@ -22609,6 +22658,9 @@ impl Play {
             let view = c.anim.emote_view();
             let busy = matches!(view.main, 65..=74 | 78 | 97 | 98 | 146 | 147);
             let out = c.emotes.consume(view, !busy);
+            if let Some(b) = out.request_main {
+                c.emote_pose = matches!(b, 65..=74 | 78 | 97 | 98 | 146 | 147);
+            }
             // NEOPETS_TRACE_EMOTES: each partner clip the consumer starts, with the main and face
             // ids it saw (diagnostic, for clips that repeat through a talk).
             if out.clip.is_some() && std::env::var_os("NEOPETS_TRACE_EMOTES").is_some() {
