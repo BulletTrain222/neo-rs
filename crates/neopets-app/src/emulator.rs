@@ -8,9 +8,11 @@ use neopets_sim::save::{self, SaveFile, Slot};
 /// The slots the original shows.
 const ROWS: usize = 4;
 
-/// The card image; NEOPETS_CARD_FILE moves it (diagnostic, so a test never touches the player's).
+/// The card image, under the name emulators give their second card (the user asked for it; the
+/// original reads only card slot 1, SPEC-0025, so it has to be put there). NEOPETS_CARD_FILE moves
+/// it (diagnostic, so a test never touches the player's).
 fn card_file() -> String {
-    std::env::var("NEOPETS_CARD_FILE").unwrap_or_else(|_| "private/emulator/neo-rs.ps2".to_string())
+    std::env::var("NEOPETS_CARD_FILE").unwrap_or_else(|_| "private/emulator/Mcd002.ps2".to_string())
 }
 
 /// The slot as the original can load it: key B must name one of its worlds (the hero starts there;
