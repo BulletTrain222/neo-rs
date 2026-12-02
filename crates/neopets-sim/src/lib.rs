@@ -55,6 +55,7 @@ pub mod sisters;
 pub mod stairs;
 pub mod summon;
 pub mod werelupe;
+pub mod memcard;
 pub mod miamouse;
 pub mod level;
 pub mod mappage;

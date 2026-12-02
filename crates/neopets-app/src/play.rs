@@ -1723,6 +1723,8 @@ pub struct Play {
     /// A door's world load in progress, and the pack T held when an interior was entered.
     pub job: Option<Job>,
     interior_t: Option<u32>,
+    /// The hero's place and facing as he last went into an interior (`outside`).
+    went_in: Option<([f32; 3], [f32; 3])>,
     /// What the last door did.
     pub last_door: String,
     /// Story flags, blackboard and items read by the level handlers.
@@ -2812,6 +2814,7 @@ impl Play {
             square_latch: false,
             job: None,
             interior_t: None,
+            went_in: None,
             last_door: String::new(),
             state: GameState::default(),
             message: None,
@@ -5250,6 +5253,11 @@ impl Play {
     /// letterbox, hold or scripted hero walk under way, so a scene is never cut in half.
     pub fn state_ready(&self) -> bool {
         self.cut.is_none() && self.fade.target == 0.0 && self.bars.target == 0.0 && !self.held && self.hero_walk.is_none() && self.player.loco.state != hero_states::LADDER
+    }
+
+    /// In an interior: where the hero stood in the exterior, and his facing, as he went in.
+    pub fn outside(&self) -> Option<([f32; 3], [f32; 3])> {
+        self.went_in.filter(|_| self.world.buffer == Buffer::Interior)
     }
 
     /// The hero at a save state's place and facing.
@@ -11672,6 +11680,7 @@ impl Play {
                 }
                 let exterior = std::mem::replace(&mut self.world, world);
                 self.other = Some(exterior);
+                self.went_in = Some((self.player.loco.position(), self.player.loco.facing));
                 self.state.switch_levels(self.world.pack);
                 self.drop_camera_play();
                 self.run_init();

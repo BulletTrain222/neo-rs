@@ -1,7 +1,8 @@
 //! A test tool of this build (the original has only save points): F9 opens the save-state list.
 //! The top row makes a new state under a name the player types; any other row loads its state
 //! (Enter) or deletes it (Delete twice). There is no limit on the count: each state is its own
-//! pair of files in the states folder (`crate::states_dir`). The game is paused while the list
+//! pair of files in the states folder (`crate::states_dir`). E puts the row's state (on the top row
+//! the save slots) on a memory card image for an emulator (`crate::emulator`). The game is paused while the list
 //! is up, and the hero and the game menus get no input.
 
 use bevy::input::keyboard::{Key, KeyboardInput};
@@ -215,6 +216,25 @@ pub fn states_menu(
                 }
                 None => menu.line = "No disc to load from".into(),
             }
+        } else if keys.just_pressed(KeyCode::KeyE) {
+            menu.confirm = None;
+            let ids = &play.play.world_keys.1;
+            let done = if menu.cursor == 0 {
+                crate::emulator::export_slots(ids).map(|(path, n)| {
+                    let n = n.iter().map(usize::to_string).collect::<Vec<_>>().join(", ");
+                    (path, format!("Save slots {n} are on the memory card"))
+                })
+            } else {
+                let e = &menu.entries[menu.cursor - 1];
+                crate::emulator::export_state(&e.id, ids).map(|path| (path, format!("\"{}\" is save 1 on the memory card", e.name)))
+            };
+            menu.line = match done {
+                Ok((path, what)) => {
+                    crate::emulator::show(&path);
+                    format!("{what}: {path}\nCopy that file into your emulator's memory card folder, put it in slot 1, then choose Load Game")
+                }
+                Err(e) => format!("No memory card made: {e}"),
+            };
         } else if menu.cursor > 0 && (keys.just_pressed(KeyCode::Delete) || pad(GamepadButton::West)) {
             let k = menu.cursor - 1;
             if menu.confirm == Some(k) {
@@ -262,6 +282,7 @@ pub fn states_menu(
             body.push_str("\n  (no save states yet)\n");
         }
         body.push_str("\nUp/Down pick, Enter makes or loads, Delete deletes, F9 or Esc closes");
+        body.push_str(if menu.cursor == 0 { "\nE puts your save slots on a memory card for your emulator" } else { "\nE puts this state on a memory card for your emulator" });
     }
     if !menu.line.is_empty() {
         body.push_str(&format!("\n\n{}", menu.line));

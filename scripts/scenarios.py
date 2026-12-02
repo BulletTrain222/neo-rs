@@ -6,7 +6,7 @@
 Each scenario gives the world, the switches and a test of the run's output. Add one for every bug fixed, so that it stays
 fixed. They need the ISO, so they are not part of Check.cmd.
 """
-import math, os, re, subprocess, sys
+import math, os, re, struct, subprocess, sys
 
 repo = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 os.chdir(repo)
@@ -70,6 +70,51 @@ def rose_runs(out):
     at = [tuple(map(float, m)) for m in re.findall(r'walk Rose of 842 .*?: at \((-?[\d.]+), (-?[\d.]+)\)', out)]
     far = sum(1 for a, b in zip(at, at[1:]) if math.hypot(b[0] - a[0], b[1] - a[1]) > 5.0)
     return None if len(at) > 20 and far > 0.8 * (len(at) - 1) else f'{far} of {len(at) - 1} half seconds were run'
+
+
+def card_first_row(path):
+    # The first save of the game folder on a memory card image, read by the public card layout (a
+    # second reader, so the writer is not only checked against itself): keys A, B, C and the place.
+    raw = open(os.path.join(repo, path), 'rb').read()
+    cluster = lambda c: b''.join(raw[528 * p:528 * p + 512] for p in (2 * c, 2 * c + 1))
+    word = lambda b, o: struct.unpack_from('<I', b, o)[0]
+    sb = cluster(0)
+    assert sb[:28] == b'Sony PS2 Memory Card Format ' and len(raw) == 8650752, 'not a card'
+
+    def chain(c, size):
+        out = b''
+        while len(out) < size:
+            assert c != 0xFFFFFFFF, 'a chain ends early'
+            out += cluster(word(sb, 0x34) + c)
+            fat = cluster(word(cluster(word(sb, 0x50)), 4 * (c // 256)))
+            c = word(fat, 4 * (c % 256))
+            assert c >> 31, 'a chain runs into a free cluster'
+            c = c if c == 0xFFFFFFFF else c & 0x7FFFFFFF
+        return out[:size]
+
+    def names(d):
+        return {d[k + 0x40:k + 0x60].split(b'\0')[0].decode(): (word(d, k + 4), word(d, k + 0x10)) for k in range(0, len(d), 512)}
+
+    top = names(chain(0, 512 * word(cluster(word(sb, 0x34)), 4)))
+    n, first = top['BASCUS-97367-0']
+    files = names(chain(first, 512 * n))
+    assert list(files) == ['.', '..', 'icon.sys', 'BASCUS-97367-0', 'icon1.ico', 'savegame.01'], files
+    size, first = files['savegame.01']
+    save = chain(first, size)
+    assert size == 0xC400
+    return struct.unpack_from('<3i', save, 0x24), struct.unpack_from('<3f', save, 0)
+
+
+def on_card(path, place):
+    # The first row of the card starts at that place (x, y, z), its world known and key C empty.
+    def test(out):
+        try:
+            keys, at = card_first_row(path)
+        except (AssertionError, KeyError, OSError, struct.error) as e:
+            return f'the card: {e!r}'
+        near = all(abs(a - b) < 0.5 for a, b in zip(at, place))
+        return None if near and keys[0] >= 0 and 0 <= keys[1] < 0xFFFF and keys[2] == -1 else f'the card has keys {keys} at {at}'
+    return test
 
 
 def count(pattern, want):
@@ -142,6 +187,8 @@ SCENARIOS = [
     ('a fire shield reflects the lesson fireball and ends the lesson', 'SPEC-0029 Behavior 9 rule 2; SPEC-0044 1056 shield lesson; build choice R-0246', 400, 1056, ['--give', '106', '--give', '99', '--start', '-20.5,423.9,19.5', '--flag', '22', '--flag', '23', '--flag', '24', '--flag', '26', '--flag', '180', '--flag', '185', '--flag', '187', '--flag', '188'], {'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_MOTE_AT': '50:1:160', 'NEOPETS_TRACE_FACE': '160:-54,421.5', 'NEOPETS_TRACE_GUARD': '162'}, has(r'flags on \[190')),
     ('the hero rides the 822 moving platform', 'SPEC-0018 riding (ground attach carry)', 400, 822, ['--flag', '621', '--start', '-206.7,2340.5,226'], {'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_PLACE': '20:-207,2340,0,232'}, has(r'400 pos \(\s+-2\d\d\.\d+\s+2[23]\d\.\d+\s+\d+\.\d+\) state  1')),
     ('a named save state saves and loads the hero back', 'this build (save states)', 260, 800, ['--start', '480,2380,297', '--flag', '55'], {'NEOPETS_STATES_DIR': 'target/states-scenario', 'NEOPETS_TRACE_STATE': 'save:test@60'}, has(r'save state on tick 60: ready true Ok\("s\d+(-\d+)?"\) at \[489\.07')),
+    ('a save state goes on a memory card for an emulator', 'this build (test tool); SPEC-0025 card files, World keys', 260, 800, ['--start', '480,2380,297', '--flag', '55'], {'NEOPETS_STATES_DIR': 'target/states-scenario', 'NEOPETS_CARD_FILE': 'target/states-scenario/card.ps2', 'NEOPETS_TRACE_STATE': 'card:test@60'}, both(has(r'state on a card on tick 60: Ok'), on_card('target/states-scenario/card.ps2', (489.07, 296.27, 2382.05)))),
+    ('a save state made indoors goes on the card at the place outside', 'this build (test tool); SPEC-0025 key C is not read', 400, 722, ['--start', '2624.8,-1015.3'], {'NEOPETS_TRACE_SQUARE': '20', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_STATES_DIR': 'target/states-scenario', 'NEOPETS_CARD_FILE': 'target/states-scenario/card2.ps2', 'NEOPETS_TRACE_STATE': 'card:test@390'}, both(has(r'state on a card on tick 390: Ok\(.*world 752 .*outside Some'), on_card('target/states-scenario/card2.ps2', (2624.8, 114.53, -1015.3)))),
     ('sound records match the spec', 'SPEC-0031 types 4 and 5', 1, 909, [], {'NEOPETS_TRACE_CUE_RECORDS': '1'}, has(r'CUE RECORDS type 4 81, type 5 24')),
     # Co-op (docs/MULTIPLAYER.md; this build's feature, not the original's).
     ('co-op: player 2 goes down and is revived beside player 1', 'this build (co-op rules)', 160, 909, [], {'NEOPETS_COOP': '1', 'NEOPETS_COOP_STILL': '1', 'NEOPETS_COOP_HP': '0', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_GOD': '1'}, both(has(r'COOP 30 p2 .* down Some'), has(r'COOP 150 p2 .* hp [1-9]\d* down None'))),

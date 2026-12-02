@@ -16,6 +16,7 @@ mod debug_tools;
 mod item_gallery;
 mod dev_menu;
 mod dev_spawn;
+mod emulator;
 mod stage_view;
 mod story_run;
 mod states_menu;
@@ -224,7 +225,13 @@ fn write_save(path: &str, file: &neopets_sim::save::SaveFile) -> Result<(), Stri
 /// daylight-saving offset have no counterpart here (a deviation; the original converts its
 /// real-time clock to local time).
 fn save_date() -> Vec<u8> {
-    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()) as i64;
+    let (year, month, day, hour, minute, _) = clock(0);
+    neopets_sim::save::date_text(month, day, year, hour, minute).into_bytes()
+}
+
+/// The system clock's year, month, day, hour, minute and second, `ahead` seconds east of UTC.
+fn clock(ahead: i64) -> (u32, u32, u32, u32, u32, u32) {
+    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()) as i64 + ahead;
     let (days, rem) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
     // Civil date from days since 1970-01-01 (proleptic Gregorian).
     let z = days + 719_468;
@@ -236,7 +243,7 @@ fn save_date() -> Vec<u8> {
     let day = doy - (153 * mp + 2) / 5 + 1;
     let month = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = yoe + era * 400 + (month <= 2) as i64;
-    neopets_sim::save::date_text(month as u32, day as u32, year as u32, (rem / 3600) as u32, (rem % 3600 / 60) as u32).into_bytes()
+    (year as u32, month as u32, day as u32, (rem / 3600) as u32, (rem % 3600 / 60) as u32, (rem % 60) as u32)
 }
 
 /// A 16-bit PCM WAV file image.
@@ -3056,6 +3063,12 @@ fn save_state(play: &play::Play, name: &str) -> Result<String, String> {
     let mut file = neopets_sim::save::SaveFile::default();
     let date = save_date();
     play.write_slot(&mut file.slots[0], &date);
+    // A load puts the hero in the exterior (SPEC-0025: key C is not read), so a state made indoors
+    // has the place outside where leaving would put him, not his place in the room.
+    if let Some((p, f)) = play.outside() {
+        file.slots[0].set_vec4(neopets_sim::save::at::POSITION, [p[0], p[1], p[2], 1.0]);
+        file.slots[0].set_vec4(neopets_sim::save::at::FACING, [f[0], f[1], f[2], 0.0]);
+    }
     let (p, f) = (play.player.loco.position(), play.player.loco.facing);
     let name = name.replace(['\n', '\r'], " ");
     let place = format!("{} {} {} {} {} {} {}\n{}\n{}\n", play.world.pack, p[0], p[1], p[2], f[0], f[1], f[2], name.trim(), String::from_utf8_lossy(&date));
@@ -7711,6 +7724,8 @@ fn play_trace(
         }
         // NEOPETS_TRACE_STATE="save:name@t,load:id@t": a save state named `name`, or the load of
         // state `id`, on those ticks (diagnostic; use NEOPETS_STATES_DIR to keep the player's).
+        // "card:name" also puts the new state (or the old one with that id) on the emulator's card
+        // (NEOPETS_CARD_FILE).
         if let Ok(v) = std::env::var("NEOPETS_TRACE_STATE") {
             for e in v.split(',') {
                 let Some((what, k)) = e.trim().split_once('@') else { continue };
@@ -7719,6 +7734,10 @@ fn play_trace(
                 }
                 if let Some(name) = what.strip_prefix("save:") {
                     println!("      save state on tick {}: ready {} {:?} at {:?}", play.ticks, play.state_ready(), save_state(&play, name), play.player.loco.position());
+                } else if let Some(name) = what.strip_prefix("card:") {
+                    let old = std::path::Path::new(&format!("{}/{name}.bin", states_dir())).exists();
+                    let card = if old { Ok(name.to_string()) } else { save_state(&play, name) }.and_then(|id| emulator::export_state(&id, &play.world_keys.1));
+                    println!("      state on a card on tick {}: {card:?}, world {} at {:?}, outside {:?}", play.ticks, play.world.pack, play.player.loco.position(), play.outside());
                 } else if let Some(r) = what.strip_prefix("load:").and_then(|id| load_state(&mut archive.disc, &archive.index, &play, id)) {
                     match r {
                         Ok(p) => {

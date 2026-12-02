@@ -129,13 +129,18 @@ pub fn pack(dir: &std::path::Path) -> std::io::Result<std::path::PathBuf> {
     Ok(zip)
 }
 
-/// Open the bug form in the player's web browser and show the zip in File Explorer (Windows).
-pub fn send(url: &str, zip: &std::path::Path) {
-    let full = std::env::current_dir().map(|d| d.join(zip)).unwrap_or_else(|_| zip.to_path_buf());
+/// A file shown selected in File Explorer (Windows).
+pub fn reveal(file: &std::path::Path) {
+    let full = std::env::current_dir().map(|d| d.join(file)).unwrap_or_else(|_| file.to_path_buf());
     let shown = full.display().to_string().replace('/', "\\");
     if let Err(e) = std::process::Command::new("explorer").arg(format!("/select,{shown}")).spawn() {
-        bevy::log::error!("Bug report: could not show the zip: {e}");
+        bevy::log::error!("Could not show {shown}: {e}");
     }
+}
+
+/// Open the bug form in the player's web browser and show the zip in File Explorer (Windows).
+pub fn send(url: &str, zip: &std::path::Path) {
+    reveal(zip);
     if let Err(e) = std::process::Command::new("explorer").arg(url).spawn() {
         bevy::log::error!("Bug report: could not open the bug form: {e}");
     }
