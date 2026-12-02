@@ -63,7 +63,7 @@ pub const NAMES: [&str; ACTIONS] = [
     "Item panel, back (Tri.)",
     "Guard, hero switch (L1)",
     "Run, hero switch (R1)",
-    "Page left (L2)",
+    "Face ahead, page left (L2)",
     "Attack, page right (R2)",
     "Show the HUD (L3)",
     "Centre camera (R3)",

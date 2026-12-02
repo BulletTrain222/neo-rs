@@ -213,7 +213,7 @@ to make one. Mods are not part of the original game.
 | Guard (L1) | `Q` |
 | Run (R1) | `Shift` |
 | Switch hero (L1 + R1) | `Q` + `Shift` |
-| Page left / page right, attack (L2 / R2) | `Z` / `C` |
+| Hold to keep facing ahead, page left (L2) / attack, page right (R2) | `Z` / `C` |
 | Show the HUD (L3) | `X` |
 | Centre the camera (R3) | `R` / middle click |
 | Item screen (Start) | `Tab` |

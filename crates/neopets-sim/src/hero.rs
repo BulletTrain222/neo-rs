@@ -291,7 +291,10 @@ pub struct Locomotion {
     pub l2_held: bool,
     pub roberta: bool,
     /// State 17 was entered from state 32.
-    hurt_from_strafe: bool,
+    /// States 17 and 20: the previous state was 32.
+    from_strafe: bool,
+    /// The right stick's X byte (the camera pad), for the strafe's turn codes.
+    pub right_x: u8,
     /// The air attack's sub-state word: 11 the slash, 12 the plunge, 0 none.
     pub air_sub: u8,
     /// Vertical speed kept through the next jump take-off (the class 20 launch's one-tick hold).
@@ -399,7 +402,8 @@ impl Locomotion {
             haste: 1.0,
             l2_held: false,
             roberta: false,
-            hurt_from_strafe: false,
+            from_strafe: false,
+            right_x: 128,
             air_sub: 0,
             launch_bonus: 0.0,
             air_used: false,
@@ -566,7 +570,7 @@ impl Locomotion {
     pub fn hurt(&mut self, armed: bool) {
         // The previous state word: a repeat hit in state 17 keeps what it held.
         if self.state != HURT {
-            self.hurt_from_strafe = self.state == STRAFE;
+            self.from_strafe = self.state == STRAFE;
         }
         self.state = HURT;
         self.request = if armed { ANIM_HURT } else { ANIM_HURT_UNARMED };
@@ -585,9 +589,13 @@ impl Locomotion {
     fn guard(&mut self, input: &HeroInput, stick: bool, clip: ClipState) {
         // L1 released: state 1 and the idle request, and the routine still runs its stick part
         // for this tick (it may request 119; SPEC-0033 4A.3, corrected from code).
+        // L2 held: the chain writes state 32, then L1 state 20 from it; with L1 released 32 stays.
+        self.from_strafe |= input.l2;
         if !input.guard {
-            self.state = STANCE;
+            self.state = if input.l2 { STRAFE } else { STANCE };
             self.request = 0;
+            self.strafe_id = 0;
+            self.strafe_stick = None;
         } else {
             let blocking = clip.action == ANIM_BLOCK && clip.progress < 0.99;
             if !blocking {
@@ -732,14 +740,9 @@ impl Locomotion {
         }
         let (f, s) = (input.forward, input.side);
         let p1 = self.p1;
-        // Item 9: h = normalise(0.75 h + 0.25 C), with a tie-break when they are nearly opposite.
-        let c = flatten(camera_forward);
-        let mut h: Vec3 = std::array::from_fn(|k| 0.75 * self.facing[k] + 0.25 * c[k]);
-        if dot(self.facing, c) < -0.99 {
-            let right = cross(self.facing, [0.0, 1.0, 0.0]);
-            h = std::array::from_fn(|k| h[k] + 0.1 * right[k]);
-        }
-        self.facing = normalise(h);
+        // Item 9: h = normalise(0.75 h + 0.25 C); an about-turn goes to the left.
+        self.facing = steer(self.facing, camera_forward, 0.25);
+        // Item 3: centred, the idle picker's id (`action`).
         self.strafe_id = if v == 0.0 {
             0
         } else if f.abs() * 0.25 < s.abs() {
@@ -765,16 +768,26 @@ impl Locomotion {
         } else {
             6
         };
+        // Item 7: no sideways push and the right stick off centre: a step on the spot.
+        if s == 0.0 {
+            match self.right_x {
+                168.. => self.strafe_id = 149,
+                ..=87 => self.strafe_id = 150,
+                _ => {}
+            }
+        }
         if v > 0.0 {
             self.strafe_stick = Some((s, f));
         }
         // Behavior 50, in strafe mode: pushed, the strafe jump by the current action; centred, state 7.
-        if input.jump && self.body.normal[1] >= 0.82 {
+        // (A turn code names no strafe jump: an id that is not in the list writes no state.)
+        if input.jump && self.body.normal[1] >= 0.82 && !(v > 0.0 && matches!(self.strafe_id, 149 | 150)) {
             self.strafe_stick = None;
             if v > 0.0 {
-                // SPEC-0033 Behavior 11: the stick in the hero's own frame, not the camera's.
-                let right = cross(self.facing, [0.0, 1.0, 0.0]);
-                let d: Vec3 = std::array::from_fn(|k| input.forward * self.facing[k] + input.side * right[k]);
+                // SPEC-0033 Behavior 11: the stick in the hero's own frame, not the camera's. Its side
+                // value is positive to the left, as the side row is (the jump went the other way before).
+                let left = basis(self.facing)[0];
+                let d: Vec3 = std::array::from_fn(|k| input.forward * self.facing[k] + input.side * left[k]);
                 self.jump_dir = normalise(d);
                 let state = match self.strafe_id {
                     6 | 11 => 45,
@@ -796,6 +809,7 @@ impl Locomotion {
             // Ids 7, 8 and 9 with the weapon out (P1; SPEC-0033 5.1).
             SLOW_WALK | WALK | RUN if self.slow_patch => 106,
             SLOW_WALK | WALK | RUN => self.state as u32 + if self.p1 { 5 } else { 0 },
+            STRAFE if self.strafe_still() => self.idle,
             STRAFE => self.strafe_id,
             43..=46 => self.request,
             // The get-up state 54 plays its clip 137 too (report 159: left out, the hero stood in
@@ -818,10 +832,15 @@ impl Locomotion {
     /// The hero update of one pass: stick direction from the camera's ground forward and
     /// screen-left vectors, then the state routine: on the ground the walk-off check, the jump
     /// chooser, the facing turn and the speed tiers; in the air the air routine.
-    /// SPEC-0027 Follow step 9, the camera-locked hero states: 32, 43 to 46, 17 and 20 from 32 (the guard is
-    /// not tracked here), and Roberta's state 13 with L2 held.
+    /// SPEC-0027 Follow step 9, the camera-locked hero states: 32, 43 to 46, 17 and 20 from 32, and
+    /// Roberta's state 13 with L2 held.
     pub fn camera_locked(&self) -> bool {
-        self.state == STRAFE || (43..=46).contains(&self.state) || (self.state == HURT && self.hurt_from_strafe) || (self.state == ATTACK && self.roberta && self.l2_held)
+        self.state == STRAFE || (43..=46).contains(&self.state) || (matches!(self.state, HURT | GUARD) && self.from_strafe) || (self.state == ATTACK && self.roberta && self.l2_held)
+    }
+
+    /// State 32 with nothing to step: the idle picker chooses the clip.
+    pub fn strafe_still(&self) -> bool {
+        self.state == STRAFE && self.strafe_id == 0
     }
 
     /// The air-attack-used flag: Roberta's air shot takes it through the host.
@@ -857,7 +876,7 @@ impl Locomotion {
                 // State 17: at progress 0.99 request 0 and go to state 1, or to state 32 when L2 is
                 // held and the previous state was 32.
                 if clip.action == self.request && clip.progress >= 0.99 {
-                    self.state = if input.l2 && self.hurt_from_strafe { STRAFE } else { STANCE };
+                    self.state = if input.l2 && self.from_strafe { STRAFE } else { STANCE };
                 }
                 return;
             }
@@ -920,11 +939,14 @@ impl Locomotion {
             }
             // Behavior 4A.3 entry from the button chain: L1 with a usable shield.
             if input.guard && self.shield {
+                self.from_strafe = self.state == STRAFE;
                 self.state = GUARD;
                 return self.guard(input, v > 0.0, clip);
             }
-            // Behavior 4: L2 held in idle enters state 32; the state-32 handler ends it.
-            if self.state == STRAFE || (self.state == STANCE && input.l2) {
+            // Behavior 1A, the L2 route: held, it writes state 32 from any state that is not busy, so also
+            // from a walk, a run and the sneak (from idle alone before, so LT did nothing to a moving
+            // hero: the user's report). The state-32 handler ends it.
+            if self.state == STRAFE || (input.l2 && matches!(self.state, STANCE | SLOW_WALK | WALK | RUN | SNEAK | SNEAK_REVERSE | SNEAK_WALK)) {
                 self.state = STRAFE;
                 self.strafe(input, v, camera_forward);
                 return;
@@ -1585,6 +1607,50 @@ mod tests {
         h.update(&HeroInput { l2: true, ..HeroInput::default() }, c, left, clip);
         assert_eq!((h.state, h.action()), (STRAFE, 0));
         h.update(&HeroInput::default(), c, left, clip);
+        assert_eq!(h.state, STANCE);
+    }
+
+    /// SPEC-0033 Behavior 1A (the L2 route), 4 and 50: held while the hero moves.
+    #[test]
+    fn l2_holds_the_heading_of_a_moving_hero() {
+        let clip = ClipState::default();
+        let mut h = Locomotion::spawn([0.0; 3], FWD);
+        h.body.normal = [0.0, 1.0, 0.0];
+        let left = HeroInput { side: 1.0, ..HeroInput::default() };
+        for _ in 0..20 {
+            h.update(&left, FWD, LEFT, clip);
+        }
+        assert!(h.state == WALK && dot(h.facing, LEFT) > 0.99, "walking to the left, he faces left");
+        let held = HeroInput { l2: true, ..left };
+        for _ in 0..20 {
+            h.update(&held, FWD, LEFT, clip);
+        }
+        assert!(h.state == STRAFE && h.camera_locked() && dot(h.facing, FWD) > 0.99, "with L2 he faces as the camera does");
+        let from = h.body.position;
+        h.travel([0.0, 0.0, 0.2]);
+        assert!(h.body.position[0] - from[0] > 0.19, "and still moves left");
+        // The side jump goes the way of the stick.
+        let mut j = h.clone();
+        j.update(&HeroInput { jump: true, ..held }, FWD, LEFT, clip);
+        j.update(&held, FWD, LEFT, clip);
+        assert!(j.state == 44 && j.body.velocity[0] > 8.9, "{:?}", j.body.velocity);
+        // An about-turn goes to the left; the right stick steps him round on the spot.
+        let mut t = Locomotion::spawn([0.0; 3], FWD);
+        t.body.normal = [0.0, 1.0, 0.0];
+        t.right_x = 200;
+        t.update(&HeroInput { l2: true, ..HeroInput::default() }, [0.0, 0.0, -1.0], [-1.0, 0.0, 0.0], clip);
+        assert!(t.facing[0] > 0.0 && t.action() == 149);
+        t.right_x = 128;
+        t.idle = 35;
+        t.update(&HeroInput { l2: true, ..HeroInput::default() }, FWD, LEFT, clip);
+        assert_eq!(t.action(), 35, "centred, the idle picker's id");
+        // The guard from the strafe keeps the camera locked, and its end goes back to the strafe.
+        h.shield = true;
+        h.update(&HeroInput { guard: true, ..held }, FWD, LEFT, clip);
+        assert!(h.state == GUARD && h.camera_locked());
+        h.update(&held, FWD, LEFT, clip);
+        assert_eq!(h.state, STRAFE);
+        h.update(&left, FWD, LEFT, clip);
         assert_eq!(h.state, STANCE);
     }
 

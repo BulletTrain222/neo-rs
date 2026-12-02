@@ -13063,7 +13063,8 @@ impl Play {
         // tick and never played).
         if !self.box_holds(None) && !self.net_follow {
             // SPEC-0033 Hero idle picker: the standing hero's base idle, long idle and fidgets.
-            if self.player.loco.state == hero_states::STANCE {
+            // (The strafe, state 32, asks it too while the stick is centred: Behavior 4 item 3.)
+            if self.player.loco.state == hero_states::STANCE || self.player.loco.strafe_still() {
                 let clip = self.player.hero.clip_state();
                 let rng = &mut self.rng;
                 self.player.loco.idle = self.player.idle.pick(self.player.weapon_drawn, input.l2, clip.action, clip.progress, &mut |lo, hi| rng.range(lo, hi));
@@ -21071,6 +21072,7 @@ impl Play {
     /// The running player's follow camera for this tick (SPEC-0027 Update order: the camera runs
     /// first, from the hero's previous pose). Each player runs it in turn (docs/MULTIPLAYER.md).
     fn camera_step(&mut self, pad: CameraPad) {
+        self.player.loco.right_x = pad.right_x;
         let w = &self.world;
         self.player.camera.negate_elevation = self.player.loco.state == hero_states::PANEL && self.player.panel.is_some_and(|c| c.sub == 4);
         // The hero's target, the nearest noticed enemy: the lock's head record.
