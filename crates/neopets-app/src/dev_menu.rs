@@ -27,7 +27,10 @@ pub struct DevMenu {
     pub open: bool,
     /// The save-state list (F9, `states_menu`) is up and has the keys.
     pub states_open: bool,
+    /// The row the keys are on. It stays where it was when the menu is closed and opened again, and
+    /// `CURSOR_FILE` keeps it for the next start of the game (the user's report 219).
     cursor: usize,
+    saved_cursor: usize,
     amount: usize,
     item: u16,
     flag: u16,
@@ -81,11 +84,20 @@ pub struct DevMenu {
 pub const SPEEDS: [f64; 6] = [0.0, 0.25, 0.5, 1.0, 2.0, 4.0];
 const NORMAL: usize = 3;
 
+/// Where the menu's row is kept between starts of the game.
+const CURSOR_FILE: &str = "private/dev-menu.txt";
+
+/// The kept row (the first row when there is none, or when this build's list is shorter).
+fn read_cursor(text: &str) -> usize {
+    text.trim().parse::<usize>().ok().filter(|&k| k < ENTRIES.len()).unwrap_or(0)
+}
+
 impl Default for DevMenu {
     fn default() -> Self {
         // NEOPETS_DEBUG holding "menu": the menu open from the start, for a picture of it.
         let open = std::env::var("NEOPETS_DEBUG").is_ok_and(|v| v.contains("menu"));
-        Self { debug: crate::debug_tools::Switches::from_env(), want_picker: false, picking: false, group_at: 0, group: None, extra_at: 0, warp_point: None, haste_drag: None, open, cursor: 0, amount: 0, item: 0, flag: 0, warp_at: 0, warp: None, boss_at: 0, boss: None, speed: NORMAL, step: false, start: 0, free: None, note: String::new(), toast: None, weapon_at: 0, armour_at: 0, shield_at: 0, states_open: false, clicked: false, click_step: 0, swallow: false, warp_names: Default::default(), quests: None }
+        let cursor = read_cursor(&std::fs::read_to_string(CURSOR_FILE).unwrap_or_default());
+        Self { debug: crate::debug_tools::Switches::from_env(), want_picker: false, picking: false, group_at: 0, group: None, extra_at: 0, warp_point: None, haste_drag: None, open, cursor, saved_cursor: cursor, amount: 0, item: 0, flag: 0, warp_at: 0, warp: None, boss_at: 0, boss: None, speed: NORMAL, step: false, start: 0, free: None, note: String::new(), toast: None, weapon_at: 0, armour_at: 0, shield_at: 0, states_open: false, clicked: false, click_step: 0, swallow: false, warp_names: Default::default(), quests: None }
     }
 }
 
@@ -526,21 +538,22 @@ Pad: LB+L3+A (rebindable) open/close, D-pad pick and change (LB/RB x10), LT/RT o
         });
 }
 
-/// The mouse on the menu: hovering a row moves the cursor to it; a click applies it, and a
-/// click on < or > steps its value. Runs before `dev_input`, which acts on the click.
-pub fn dev_mouse(sliders: Query<(&Interaction, &bevy::ui::RelativeCursorPosition, &DevSlider)>, mut dev: ResMut<DevMenu>, rows: Query<(&Interaction, &DevRow), Changed<Interaction>>, steps: Query<(&Interaction, &DevStep), Changed<Interaction>>) {
+/// The mouse on the menu: moving it over a row moves the cursor to it (a pointer lying still where
+/// the menu opens does not: it took the row the menu was left on, the user's report 219); a click
+/// applies it, and a click on < or > steps its value. Runs before `dev_input`, which acts on the click.
+pub fn dev_mouse(moved: Res<AccumulatedMouseMotion>, sliders: Query<(&Interaction, &bevy::ui::RelativeCursorPosition, &DevSlider)>, mut dev: ResMut<DevMenu>, rows: Query<(Ref<Interaction>, &DevRow)>, steps: Query<(&Interaction, &DevStep), Changed<Interaction>>) {
     let _span = crate::perf::span("dev_mouse");
     if !dev.open || dev.picking {
         return;
     }
     for (i, r) in &rows {
-        match i {
-            Interaction::Hovered => dev.cursor = r.0,
-            Interaction::Pressed => {
+        match *i {
+            Interaction::Hovered if moved.delta != Vec2::ZERO => dev.cursor = r.0,
+            Interaction::Pressed if i.is_changed() => {
                 dev.cursor = r.0;
                 dev.clicked = true;
             }
-            Interaction::None => {}
+            _ => {}
         }
     }
     for (i, s) in &steps {
@@ -565,6 +578,13 @@ pub fn dev_input(keys: Res<ButtonInput<KeyCode>>, gamepads: Query<&Gamepad>, bin
     let Some(mut play) = play else { return };
     if dev.picking || dev.debug.note_open {
         return;
+    }
+    // Closed on another row than the kept one (a diagnostic run keeps nothing).
+    if !dev.open && dev.saved_cursor != dev.cursor {
+        dev.saved_cursor = dev.cursor;
+        if std::env::var_os("NEOPETS_DEV").is_none() {
+            let _ = std::fs::write(CURSOR_FILE, format!("{}\n", dev.cursor));
+        }
     }
     if dev.open && dev.quests.is_none() {
         dev.quests = Some(play.play.map_tables().0);
@@ -611,6 +631,11 @@ pub fn dev_input(keys: Res<ButtonInput<KeyCode>>, gamepads: Query<&Gamepad>, bin
         // "row=K" and "flag=N": the menu cursor on row K and the story flag row at N (screenshots).
         if let Some(k) = v.split(',').find_map(|t| t.trim().strip_prefix("row=")?.parse::<usize>().ok()) {
             dev.cursor = k.min(ENTRIES.len() - 1);
+        }
+        // "kill=e:e:...": those entities of the current world defeated (diagnostic, for a fight's end in a window).
+        if let Some(list) = v.split(',').find_map(|t| t.trim().strip_prefix("kill=")) {
+            let n = play.play.dev_kill_entities(&list.split(':').filter_map(|e| e.parse().ok()).collect::<Vec<_>>());
+            info!("defeated {n} entities");
         }
         // "shield=k" (diagnostic): the Shield row's k-th shield put on (the list is logged).
         if let Some(k) = v.split(',').find_map(|t| t.trim().strip_prefix("shield=")?.parse::<usize>().ok()) {
@@ -1489,6 +1514,13 @@ mod tests {
         assert_eq!(other_column(2), LEFT + 2);
         assert_eq!(other_column(ENTRIES.len() - 1), (ENTRIES.len() - 1 - LEFT).min(LEFT - 1));
         assert_eq!(other_column(other_column(3)), 3);
+    }
+
+    #[test]
+    fn the_kept_row_is_read_back() {
+        assert_eq!(read_cursor("7\n"), 7);
+        assert_eq!(read_cursor(""), 0);
+        assert_eq!(read_cursor("9999"), 0);
     }
 
     #[test]

@@ -384,6 +384,42 @@ impl Ground {
     }
 }
 
+impl Ground {
+    /// Diagnostic: the entries of the pack's own model set in the cell at (x, z): index, sampled
+    /// height, whether the candidate list test passes, and the patch's corner and far corner.
+    pub fn entries_at(&self, x: f32, z: f32) -> Vec<(usize, Option<f32>, bool, [f32; 4])> {
+        let Some(rec) = self.cell_at(x, z) else { return Vec::new() };
+        let count = i32_at(&self.grid, rec + 0x08).unwrap_or(0).max(0) as usize;
+        let entries = rec + u32_at(&self.grid, rec + 0x0C).unwrap_or(0) as usize;
+        (0..count.min(MAX_ENTRIES))
+            .filter_map(|e| {
+                let at = entries + CELL_ENTRY * e;
+                let index = (i32_at(&self.grid, at)? == 0).then(|| i32_at(&self.grid, at + 4))?? as usize;
+                let p = self.patches.get(index)?.as_ref()?;
+                Some((index, sample_in(&self.set, p, x, z).map(|s| s.0), list_test_in(&self.set, p, x, z), [p.x0, p.z0, p.x0 + p.a as f32 * p.cell, p.z0 + p.b as f32 * p.cell]))
+            })
+            .collect()
+    }
+}
+
+impl Ground {
+    /// Diagnostic: the outline records of an entry of the pack's own set: start, first row, run
+    /// row, type byte, the z extent, and whether the record counts at (x, z).
+    pub fn outline_of(&self, index: usize, x: f32, z: f32) -> Vec<([f32; 3], [f32; 4], f32, u8, f32, bool)> {
+        let Some(p) = self.patches.get(index).and_then(|p| p.as_ref()) else { return Vec::new() };
+        let n = i32_at(&self.set, p.at + 0x50).unwrap_or(0).clamp(0, 4096) as usize;
+        let base = p.at + u32_at(&self.set, p.at + 0x54).unwrap_or(0) as usize;
+        let f = |o: usize| u32_at(&self.set, o).map_or(0.0, f32::from_bits);
+        (0..n)
+            .map(|k| {
+                let r = base + 0x70 * k;
+                let q = [f(r + 0x10), f(r + 0x14), f(r + 0x18), f(r + 0x1C)];
+                ([f(r), f(r + 4), f(r + 8)], q, f(r + 0x40), self.set.get(r + 0x4C).copied().unwrap_or(0), f(r + 0x68), outline_record_counts(x, z, f(r + 8), f(r + 0x68), [q[0], q[2], q[3]]))
+            })
+            .collect()
+    }
+}
+
 /// The candidate list test over the set payload `set`.
 fn list_test_in(set: &[u8], p: &Patch, x: f32, z: f32) -> bool {
     {

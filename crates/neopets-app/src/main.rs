@@ -6462,6 +6462,61 @@ fn play_trace(
             }
         }
     }
+    // NEOPETS_TRACE_DRAWN="x0,z0,x1,z1,step,top": the highest drawn surface under `top` at each point
+    // of that grid less the ground probed there, then the ground entries at the first point (diagnostic).
+    if let Some(v) = std::env::var("NEOPETS_TRACE_DRAWN").ok().map(|v| v.split(',').filter_map(|t| t.trim().parse::<f32>().ok()).collect::<Vec<f32>>()).filter(|v| v.len() == 6 && v[4] > 0.0) {
+        if let Ok(bytes) = archive.index.read(&mut archive.disc, play.world.pack) {
+            if let Ok(chain) = neopets_data::resource::walk_chunks(&bytes, None) {
+                if let Ok(m) = neopets_data::model::build_world(&bytes, &chain.chunks, u32::MAX) {
+                    let drawn = |x: f32, z: f32| {
+                        let mut best: Option<f32> = None;
+                        for q in &m.parts {
+                            for t in q.indices.chunks_exact(3) {
+                                let [a, b, c] = [0, 1, 2].map(|k| q.positions[t[k] as usize]);
+                                let d = (b[2] - c[2]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[2] - c[2]);
+                                if d.abs() < 1e-6 {
+                                    continue;
+                                }
+                                let u = ((b[2] - c[2]) * (x - c[0]) + (c[0] - b[0]) * (z - c[2])) / d;
+                                let w = ((c[2] - a[2]) * (x - c[0]) + (a[0] - c[0]) * (z - c[2])) / d;
+                                if u < 0.0 || w < 0.0 || u + w > 1.0 {
+                                    continue;
+                                }
+                                let y = u * a[1] + w * b[1] + (1.0 - u - w) * c[1];
+                                if y <= v[5] && best.is_none_or(|h| y > h) {
+                                    best = Some(y);
+                                }
+                            }
+                        }
+                        best
+                    };
+                    for e in play.ground_entries(v[0], v[1]) {
+                        println!("      ENTRY {e:.2?}");
+                        if std::env::var_os("NEOPETS_TRACE_OUTLINES").is_some() {
+                            for (k, r) in play.ground_outline(e.0, v[0], v[1]).iter().enumerate() {
+                                println!("        OUTLINE {} {k} {r:.2?}", e.0);
+                            }
+                        }
+                    }
+                    let mut z = v[1];
+                    while z <= v[3] {
+                        let mut row = format!("      DRAWN z {z:7.1}:");
+                        let mut x = v[0];
+                        while x <= v[2] {
+                            row.push_str(&match (drawn(x, z), play.world.ground_at(x, z, v[5])) {
+                                (Some(d), Some(g)) => format!(" {d:6.1}{:+5.1}", d - g),
+                                (Some(d), None) => format!(" {d:6.1}    ?"),
+                                _ => "           -".to_string(),
+                            });
+                            x += v[4];
+                        }
+                        println!("{row}");
+                        z += v[4];
+                    }
+                }
+            }
+        }
+    }
     // NEOPETS_TRACE_PART_VERTS=n: the scene parts of this world with n vertices: their vertex alpha, in tenths, and material (diagnostic).
     if let Some(n) = std::env::var("NEOPETS_TRACE_PART_VERTS").ok().and_then(|v| v.parse::<usize>().ok()) {
         if let Ok(bytes) = archive.index.read(&mut archive.disc, play.world.pack) {

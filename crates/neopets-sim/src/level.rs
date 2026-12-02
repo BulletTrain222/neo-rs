@@ -6479,6 +6479,203 @@ fn plate2_1324(index: u16, s: &mut GameState) -> Vec<Action> {
     v
 }
 
+/// A camera, an animation and a slot load of 842's scenes.
+fn cam_842(track: usize, wait: bool, speed: f32) -> Action {
+    Action::PlayCamera { track, wait, end: 1, speed }
+}
+
+fn anim_842(entity: usize, anim: u32, wait: bool) -> Action {
+    Action::EntityAnim { entity, anim, looped: false, wait }
+}
+
+fn slot_842(j: u32) -> [Action; 3] {
+    [Action::LoadRegion { slot: 0, region: None }, Action::LoadRegion { slot: 0, region: Some(843 + j) }, Action::WaitLoads]
+}
+
+/// SPEC-0045 842 trigger 1 with no stage (the raid's opening), after 53 is set.
+fn opening_842() -> Vec<Action> {
+    let mut v = vec![Action::HoldHero];
+    v.extend(props_842(Some(53)));
+    v.extend([
+        Action::FadeOut { seconds: 1.0, wait: true },
+        Action::Sleep { ticks: 60 },
+        Action::FadeIn { seconds: 2.0, wait: false },
+        Action::LetterBox { on: true, seconds: 1.5, wait: false },
+        cam_842(5, true, 0.5),
+        Action::Sleep { ticks: 120 },
+        Action::FadeOut { seconds: 1.0, wait: true },
+        Action::ReturnCamera { preset: -1, release: true },
+        Action::LetterBox { on: false, seconds: 1.0, wait: false },
+        Action::FadeIn { seconds: 0.5, wait: false },
+    ]);
+    v
+}
+
+/// SPEC-0045 842 AI-kill thread: the raiders are dead. The two Ixi left (entities 12 and 13) talk
+/// and leave, 54 and 198 are set and the villagers (set 1) come back; the stage props run once
+/// more at the end, which puts the fires out (the user's reports 222 and 223).
+fn raid_won_842() -> Vec<Action> {
+    let mut v = vec![
+        Action::HoldHero,
+        Action::FadeOut { seconds: 1.0, wait: true },
+        Action::Sleep { ticks: 60 },
+        Action::LetterBox { on: true, seconds: 0.0, wait: false },
+        Action::Sleep { ticks: 1 },
+        Action::MoveEntity { entity: 12, locator: 4, face: true },
+        Action::MoveEntity { entity: 13, locator: 5, face: true },
+        Action::FadeIn { seconds: 1.0, wait: false },
+        cam_842(4, true, 1.0),
+        cam_842(7, false, 1.0),
+        anim_842(12, 3, false),
+        anim_842(13, 14, true),
+        Action::Message { line: 198 },
+        anim_842(12, 5, false),
+        anim_842(13, 10, true),
+        Action::Message { line: 199 },
+        anim_842(12, 10, false),
+        Action::Sleep { ticks: 8 },
+        anim_842(13, 73, true),
+        Action::FadeOut { seconds: 2.0, wait: false },
+        Action::ReleaseEntity { entity: 12 },
+        Action::ReleaseEntity { entity: 13 },
+        // Both walks go to entity 12, so the second replaces the first (the module's own calls).
+        Action::WalkEntity { entity: 12, locator: 6, wait: false, orient: false, stop: 1.1 },
+        Action::WalkEntity { entity: 12, locator: 7, wait: false, orient: false, stop: 1.1 },
+        Action::Sleep { ticks: 120 },
+        Action::LetterBox { on: false, seconds: 1.0, wait: false },
+        Action::SetFlag { flag: 54, on: true },
+        Action::SetFlag { flag: 198, on: true },
+    ];
+    v.extend(slot_842(1));
+    v.extend([Action::ReturnCamera { preset: -1, release: true }, Action::FadeIn { seconds: 1.0, wait: false }]);
+    v.extend(props_842(Some(54)));
+    v
+}
+
+/// The start the two scenes of 842 trigger 2 share: set 7, the hero at locator 8, entity 48's
+/// greeting and line, his walk off with the hero after him, then the scene's `set` and the hero at
+/// locator 9.
+fn greeting_842(nod: bool, line: u16, set: u32) -> Vec<Action> {
+    let mut v = vec![Action::HoldHero, Action::FadeOut { seconds: 1.0, wait: true }];
+    v.extend(slot_842(7));
+    v.extend([
+        Action::MoveHero { locator: 8 },
+        Action::Equip { on: false },
+        Action::LetterBox { on: true, seconds: 0.0, wait: false },
+        Action::Sleep { ticks: 30 },
+        Action::FadeIn { seconds: 1.0, wait: false },
+        cam_842(9, false, 1.0),
+        Action::Sleep { ticks: 60 },
+    ]);
+    if nod {
+        v.extend([anim_842(48, 31, true), Action::Sleep { ticks: 1 }]);
+    }
+    v.extend([
+        Action::Converse { entity: 48, line },
+        Action::WalkEntity { entity: 48, locator: 12, wait: false, orient: false, stop: 1.1 },
+        Action::Sleep { ticks: 72 },
+        Action::WalkHero { locator: 12, wait: false, orient: false },
+        Action::FadeOut { seconds: 1.0, wait: true },
+    ]);
+    v.extend(slot_842(set));
+    v.extend([Action::MoveHero { locator: 9 }, Action::FadeIn { seconds: 1.5, wait: false }]);
+    v
+}
+
+/// SPEC-0045 842 trigger 2 with 55 set and 56 clear: the mayor takes the eye patch.
+fn mayor_842() -> Vec<Action> {
+    let mut v = greeting_842(true, 68, 2);
+    v.extend([
+        cam_842(20, true, 1.0),
+        Action::WalkHero { locator: 10, wait: true, orient: true },
+        Action::Sleep { ticks: 30 },
+        cam_842(27, true, 1.5),
+        cam_842(13, false, 1.0),
+        anim_842(22, 38, true),
+        Action::Sleep { ticks: 30 },
+        cam_842(14, false, 1.0),
+        anim_842(24, 38, true),
+        cam_842(15, false, 1.0),
+        Action::WalkHero { locator: 11, wait: true, orient: true },
+        // Entity 21's animation 99 is returned to idle in the same tick, so nothing shows.
+        Action::Sleep { ticks: 30 },
+        Action::HeroAnim { anim: 182, wait: true },
+        Action::HeroAnim { anim: 138, wait: false },
+        Action::Sleep { ticks: 45 },
+        cam_842(12, false, 1.0),
+        anim_842(21, 90, true),
+        anim_842(21, 92, true),
+        anim_842(21, 36, true),
+        // R-0255: line 168 ends with a give record for item 174 (Red Negg) count 1, so the
+        // dialogue engine gives it as the reveal reaches it; the scene makes no item call.
+        Action::Converse { entity: 21, line: 168 },
+        cam_842(15, true, 1.0),
+        anim_842(26, 36, true),
+    ]);
+    v.extend([(23, 17), (26, 18), (22, 19), (21, 20), (24, 21), (25, 22)].map(|(entity, locator)| Action::WalkEntity { entity, locator, wait: false, orient: false, stop: 1.1 }));
+    v.push(Action::FadeOut { seconds: 1.5, wait: true });
+    v.extend(slot_842(3));
+    v.extend([
+        Action::LetterBox { on: false, seconds: 0.0, wait: true },
+        Action::FadeIn { seconds: 1.0, wait: false },
+        Action::SetFlag { flag: 56, on: true },
+        Action::SetFlag { flag: 201, on: true },
+        Action::Sleep { ticks: 1 },
+        Action::ReturnCamera { preset: -1, release: true },
+    ]);
+    v
+}
+
+/// SPEC-0045 842 trigger 2 with 58 set and 59 clear: the miners' thanks and the tattered cloak.
+fn thanks_842() -> Vec<Action> {
+    // The module text names set 2 again, but every character this scene drives (35 to 40) is in set
+    // 5, which nothing else loads; this build loads set 5 (R-0297).
+    let mut v = greeting_842(false, 69, 5);
+    let looped = |entity, anim| Action::EntityAnim { entity, anim, looped: true, wait: false };
+    v.extend([(36, 109), (37, 109), (38, 108), (39, 109), (40, 108)].map(|(e, a)| looped(e, a)));
+    v.extend([Action::MoveHero { locator: 15 }, cam_842(22, false, 0.3333), Action::WalkHero { locator: 16, wait: true, orient: true }, cam_842(23, true, 1.0)]);
+    for (entity, ticks) in [(36, 20), (37, 5), (38, 12), (39, 24), (40, 0)] {
+        v.push(Action::ReleaseEntity { entity });
+        if ticks > 0 {
+            v.push(Action::Sleep { ticks });
+        }
+    }
+    v.extend([
+        Action::Converse { entity: 35, line: 164 },
+        cam_842(24, false, 1.0),
+        Action::HeroAnim { anim: 122, wait: false },
+        Action::Sleep { ticks: 120 },
+        Action::HeroAnim { anim: 0, wait: false },
+        cam_842(25, false, 1.0),
+        Action::Converse { entity: 35, line: 165 },
+        Action::GiveItem { item: 126, count: 1 },
+        cam_842(24, false, 1.0),
+        Action::HeroAnim { anim: 163, wait: true },
+        Action::HeroAnim { anim: 126, wait: false },
+        Action::Sleep { ticks: 90 },
+        cam_842(25, false, 1.0),
+        Action::Converse { entity: 35, line: 166 },
+        cam_842(24, false, 1.0),
+        Action::Message { line: 200 },
+        Action::HeroAnim { anim: 182, wait: true },
+        anim_842(36, 38, false),
+        Action::Sleep { ticks: 22 },
+        anim_842(37, 36, false),
+        Action::Sleep { ticks: 3 },
+        anim_842(38, 38, false),
+        Action::Sleep { ticks: 14 },
+        anim_842(39, 38, false),
+        Action::Sleep { ticks: 2 },
+        anim_842(40, 36, true),
+        Action::Sleep { ticks: 1 },
+    ]);
+    v.extend([(36, 19), (37, 17), (38, 18), (39, 21), (40, 22), (35, 19)].map(|(entity, locator)| Action::WalkEntity { entity, locator, wait: false, orient: false, stop: 1.2 }));
+    v.extend([Action::FadeOut { seconds: 1.0, wait: true }, Action::LetterBox { on: false, seconds: 1.0, wait: false }]);
+    v.extend(slot_842(6));
+    v.extend([Action::ReturnCamera { preset: -1, release: true }, Action::FadeIn { seconds: 1.0, wait: false }, Action::SetFlag { flag: 59, on: true }]);
+    v
+}
+
 /// SPEC-0045 842 stage props (object 0 with effect group 0), from the stage (the highest of
 /// flags 53 to 59): none or 53, the fires started and object 0 at its start; 54 or 57, the fires
 /// stopped and object 0 at its start; 55, 56, 58, 59, the fires stopped and object 0 off.
@@ -11227,91 +11424,50 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
         }
         (1335, 9) if state.flag(236) && !state.flag(402) => state.set(402, true),
         // SPEC-0045 842 trigger 1 (entering): with no stage 53 set and the opening camera 5; with
-        // stage 54 line 201.
-        (842, 1) if call.object && call.state == 1 => {
-            match stage_842(state) {
+        // stage 54 line 201, then 5 s.
+        (842, 1) if call.object && call.state == 1 => match stage_842(state) {
             None => {
                 state.set(53, true);
-                out.actions.extend([
-                    Action::HoldHero,
-                    Action::FadeOut { seconds: FADE, wait: true },
-                    Action::FadeIn { seconds: FADE, wait: true },
-                    Action::LetterBox { on: true, seconds: 1.0, wait: false },
-                    Action::PlayCamera { track: 5, wait: true, end: 1, speed: 1.0 },
-                    Action::FadeOut { seconds: FADE, wait: true },
-                    Action::ReturnCamera { preset: -1, release: true },
-                    Action::LetterBox { on: false, seconds: 1.0, wait: false },
-                    Action::FadeIn { seconds: FADE, wait: true },
-                ]);
+                out.actions.extend(opening_842());
             }
-            Some(54) => out.actions.push(Action::Message { line: 201 }),
+            Some(54) => out.actions.extend([Action::Message { line: 201 }, Action::Sleep { ticks: 300 }]),
             _ => {}
-            }
-            // Trigger 1 also re-applies the stage props, so they follow a stage change mid-visit
-            // (SPEC-0045 842 Linked object changes).
-            let s = stage_842(state);
-            out.actions.extend(props_842(s));
-        }
+        },
         // Trigger 0 (entering, 54 clear): line 197.
         (842, 0) if call.object && call.state == 1 && !state.flag(54) => out.actions.extend([Action::HoldHero, Action::Message { line: 197 }, Action::ReturnCamera { preset: -1, release: true }]),
         // Trigger 3 (54 set, 199 clear): entity 19's conversation, lines 206 to 212 on cameras 16
-        // and 17 in turn; 199.
+        // and 17 in turn; then 199. (A trigger starts nothing while its own scene runs.)
         (842, 3) if call.object && call.state != 0 && state.flag(54) && !state.flag(199) => {
-            state.set(199, true);
             out.actions.extend([
                 Action::HoldHero,
-                Action::FadeOut { seconds: FADE, wait: true },
-                Action::LetterBox { on: true, seconds: 1.0, wait: false },
+                Action::FadeOut { seconds: 1.0, wait: true },
+                Action::LetterBox { on: true, seconds: 0.0, wait: true },
                 Action::Equip { on: false },
                 Action::MoveHero { locator: 13 },
-                Action::PlayCamera { track: 16, wait: false, end: 1, speed: 1.0 },
-                Action::FadeIn { seconds: FADE, wait: true },
+                cam_842(16, false, 1.0),
+                Action::FadeIn { seconds: 1.0, wait: true },
+                Action::Sleep { ticks: 45 },
             ]);
             for (k, line) in (206..=212).enumerate() {
-                out.actions.extend([Action::PlayCamera { track: 16 + k % 2, wait: false, end: 1, speed: 1.0 }, Action::Converse { entity: 19, line }]);
+                if k > 0 {
+                    out.actions.push(cam_842(16 + k % 2, false, 1.0));
+                }
+                out.actions.push(Action::Converse { entity: 19, line });
             }
-            out.actions.extend([Action::LetterBox { on: false, seconds: 1.0, wait: false }, Action::ReturnCamera { preset: -1, release: true }]);
+            out.actions.extend([Action::LetterBox { on: false, seconds: 1.0, wait: false }, Action::ReturnCamera { preset: -1, release: true }, Action::SetFlag { flag: 199, on: true }]);
         }
-        // Trigger 2 (entering): with 55 set and 56 clear the first quest scene (sets 7, 2, 3;
-        // item 9 taken; lines 68 and 168; 56 and 201); else with 59 clear and 58 set the second
-        // (sets 7, 2, 6; lines 69, 164 to 166 and 200; item 126; 59). The entity animations,
-        // the walk-off locators of entities 35 to 40 and the fade ins (none listed after the fade
-        // outs) are not given; a fade in follows each move here.
+        // Trigger 2 (entering): with 55 set and 56 clear the mayor scene (item 9 taken; 56 and
+        // 201); else with 59 clear and 58 set the miners' thanks (item 126; 59). The flags are set
+        // at the scenes' ends. Item 9 goes at the start here (the module takes it as the hero hands
+        // it over; nothing shows it meanwhile).
         (842, 2) if call.object && call.state == 1 && state.flag(55) && !state.flag(56) => {
-            state.set(56, true);
-            state.set(201, true);
-            let slot = |j: u32| [Action::LoadRegion { slot: 0, region: None }, Action::LoadRegion { slot: 0, region: Some(843 + j) }];
-            let cam = |track| Action::PlayCamera { track, wait: false, end: 1, speed: 1.0 };
-            out.actions.extend([Action::HoldHero, Action::FadeOut { seconds: FADE, wait: true }]);
-            out.actions.extend(slot(7));
-            out.actions.extend([Action::MoveHero { locator: 8 }, Action::Equip { on: false }, Action::LetterBox { on: true, seconds: 1.0, wait: false }, cam(9), Action::FadeIn { seconds: FADE, wait: true }, Action::Message { line: 68 }]);
-            out.actions.extend([Action::WalkEntity { entity: 48, locator: 12, wait: false, orient: false, stop: 1.1 }, Action::WalkHero { locator: 12, wait: true, orient: false }, Action::FadeOut { seconds: FADE, wait: true }]);
-            out.actions.extend(slot(2));
-            out.actions.extend([Action::MoveHero { locator: 9 }, Action::FadeIn { seconds: FADE, wait: true }]);
-            out.actions.extend([20, 27, 13, 14, 15, 12].map(cam));
             if state.has_item(9) {
                 state.take(9, 1);
             }
-            out.actions.push(Action::Message { line: 168 });
-            // R-0255: line 168 ends with a give record for item 174 (Red Negg) count 1, so the
-            // dialogue engine gives it as the reveal reaches it; the scene makes no item call.
-            out.actions.extend((21..=26).map(|e| Action::WalkEntity { entity: e, locator: e - 4, wait: false, orient: false, stop: 1.1 }));
-            out.actions.extend(slot(3));
-            out.actions.extend([Action::LetterBox { on: false, seconds: 1.0, wait: false }, Action::ReturnCamera { preset: -1, release: true }]);
+            out.actions.extend(mayor_842());
         }
         (842, 2) if call.object && call.state == 1 && !state.flag(59) && state.flag(58) => {
-            state.set(59, true);
-            let slot = |j: u32| [Action::LoadRegion { slot: 0, region: None }, Action::LoadRegion { slot: 0, region: Some(843 + j) }];
-            let cam = |track| Action::PlayCamera { track, wait: false, end: 1, speed: 1.0 };
-            out.actions.push(Action::HoldHero);
-            out.actions.extend(slot(7));
-            out.actions.extend([Action::MoveHero { locator: 8 }, cam(9), Action::Message { line: 69 }]);
-            out.actions.extend(slot(2));
-            out.actions.extend([Action::MoveHero { locator: 9 }, Action::MoveHero { locator: 15 }]);
-            out.actions.extend([22, 23, 24, 25].map(cam));
-            out.actions.extend([Action::Message { line: 164 }, Action::Message { line: 165 }, Action::GiveItem { item: 126, count: 1 }, Action::Message { line: 166 }, Action::Message { line: 200 }, Action::LetterBox { on: false, seconds: 1.0, wait: false }]);
-            out.actions.extend(slot(6));
-            out.actions.push(Action::ReturnCamera { preset: -1, release: true });
+            out.actions.extend(thanks_842());
         }
         // Trigger 4 (entering, 286 clear, 57 set): the hero to locator 14, entity 34's line 90.
         (842, 4) if call.object && call.state == 1 && !state.flag(286) && state.flag(57) => {
@@ -13651,36 +13807,12 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
             }
         }
         // SPEC-0045 842: the AI-kill thread (armed at Init with 54 clear): while the stage is 53 or
-        // none, once AIs 4, 6, 8, 0, 1, 2 and 9 are all dead the scene (entities 12 and 13 to
-        // locators 4 and 5, cameras 4 and 7, lines 198 and 199, entity 12 off to locators 6 and
-        // 7), 54 and 198, set 1 into the slot. Update: with 198 object 1 off (once).
+        // none, once AIs 4, 6, 8, 0, 1, 2 and 9 are all dead the scene of `raid_won_842`. Update:
+        // with 198 object 1 off (once).
         842 => {
             if state.word(pack, 1) == 1 && matches!(stage_842(state), None | Some(53)) && [4, 6, 8, 0, 1, 2, 9].iter().all(|e| state.ai_dead.contains(e)) {
                 state.set_word(pack, 1, 2);
-                state.set(54, true);
-                state.set(198, true);
-                out.extend([
-                    Action::HoldHero,
-                    Action::FadeOut { seconds: FADE, wait: true },
-                    Action::LetterBox { on: true, seconds: 1.0, wait: false },
-                    Action::MoveEntity { entity: 12, locator: 4, face: true },
-                    Action::MoveEntity { entity: 13, locator: 5, face: true },
-                    Action::FadeIn { seconds: FADE, wait: true },
-                    Action::PlayCamera { track: 4, wait: false, end: 1, speed: 1.0 },
-                    Action::PlayCamera { track: 7, wait: false, end: 1, speed: 1.0 },
-                    Action::Message { line: 198 },
-                    Action::Message { line: 199 },
-                    Action::FadeOut { seconds: FADE, wait: true },
-                    Action::ReleaseEntity { entity: 12 },
-                    Action::ReleaseEntity { entity: 13 },
-                    Action::WalkEntity { entity: 12, locator: 6, wait: false, orient: false, stop: 1.1 },
-                    Action::WalkEntity { entity: 12, locator: 7, wait: false, orient: false, stop: 1.1 },
-                    Action::LetterBox { on: false, seconds: 1.0, wait: false },
-                    Action::LoadRegion { slot: 0, region: None },
-                    Action::LoadRegion { slot: 0, region: Some(844) },
-                    Action::ReturnCamera { preset: -1, release: true },
-                    Action::FadeIn { seconds: FADE, wait: true },
-                ]);
+                out.extend(raid_won_842());
             }
             if state.flag(198) && state.word(pack, 2) == 0 {
                 state.set_word(pack, 2, 1);
@@ -20230,8 +20362,16 @@ mod tests {
         s.ai_dead.extend([4, 6, 8, 0, 1, 2]);
         assert!(on_update(842, &mut s, false).is_empty());
         s.ai_dead.insert(9);
-        assert!(on_update(842, &mut s, false).contains(&Action::LoadRegion { slot: 0, region: Some(844) }));
-        assert!(s.flag(54) && s.flag(198));
+        // Entities 12 and 13 play their parts, and the stage props put the fires out at the end
+        // (reports 222 and 223); the scene runs once.
+        let won = on_update(842, &mut s, false);
+        assert!(won.contains(&Action::LoadRegion { slot: 0, region: Some(844) }));
+        assert!(won.contains(&Action::EntityAnim { entity: 13, anim: 73, looped: false, wait: true }));
+        let flag = won.iter().position(|a| *a == Action::SetFlag { flag: 54, on: true }).unwrap();
+        assert!(won.iter().rposition(|a| *a == Action::GroupEffectsStop { group: 0 }).unwrap() > flag);
+        assert!(on_update(842, &mut s, false).is_empty());
+        s.set(54, true);
+        s.set(198, true);
         // Template V for entity 15 (b = 43) at stage 54: 51, 52, 53.
         let r = proximity_routine(842, 15).unwrap();
         let got: Vec<_> = (0..3).map(|_| on_talk(842, r, &mut s)).collect();

@@ -794,6 +794,21 @@ fn plane_touched(pl: &TeleportPlane, p: [f32; 3], reach: f32) -> bool {
 /// The choice trace's count of enemy steps (NEOPETS_TRACE_CHOICE).
 static TRACE_CHOICE_TICK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+/// A townsfolk's walk step per tick (5.00 units a second).
+const WALK_STEP: f32 = 0.083_37;
+
+/// The step per tick and the clip id of a townsfolk's move type (SetAI_MovementType; SPEC-0040
+/// Behavior 14D item 8, SPEC-0056 Walk speed and movement type): run 6, fast run 5, types 3 and 4
+/// the idle id 3 with no travel. None for type 0, whose walk id is 1, or 8 on a patrol.
+fn townsfolk_gait(move_type: u8) -> Option<(f32, u32)> {
+    match move_type {
+        1 => Some((0.225_04, 6)),
+        2 => Some((0.321_60, 5)),
+        3 | 4 => Some((0.0, 3)),
+        _ => None,
+    }
+}
+
 /// One tick of an NPC's walk (SPEC-0056 Navigation step, Travel by root motion, Wall confinement):
 /// the navigation step over its mesh steers it, and the motion tick moves it by the walk clip's
 /// root step, kept on the mesh. A clip with no root travel moves at `speed` instead, so a walk
@@ -13611,6 +13626,7 @@ impl Play {
         let (current, other) = (&self.world, self.other.as_ref());
         let rng = &mut self.rng;
         let scene_held = self.held;
+        let trace_tick = self.ticks;
         for c in &mut self.characters {
             // A character walks its own world's meshes: its walker's mesh and triangle numbers mean nothing in the other's.
             let world = if c.pack == current.pack { current } else { other.filter(|o| o.pack == c.pack).unwrap_or(current) };
@@ -13644,14 +13660,7 @@ impl Play {
             if let Some((t, face, stop)) = c.script_walk {
                 let (dx, dz) = (t[0] - c.position[0], t[2] - c.position[2]);
                 let d = dx.hypot(dz);
-                // SPEC-0040 Behavior 14D item 8: the townsfolk speeds and walk ids by movement
-                // type (walk 1 at 0.08337 a tick, run 6 at 0.22504, fast run 5 at 0.32160).
-                let (speed, clip) = match c.move_type {
-                    1 => (0.225_04, 6),
-                    2 => (0.321_60, 5),
-                    3 | 4 => (0.0, 3),
-                    _ => (0.083_37, 1),
-                };
+                let (speed, clip) = townsfolk_gait(c.move_type).unwrap_or((WALK_STEP, 1));
                 if d >= stop {
                     if walk_held(c, hero, scene_held) {
                         c.root_step = c.anim.tick();
@@ -13744,15 +13753,27 @@ impl Play {
                 let view = neopets_sim::npc::View { position: c.position, hero, action: clip.action, progress: clip.progress, fidget_entry: c.anim.has(11), wander_fidget: c.anim.has(2), arrived };
                 // SPEC-0056 Walkers held at a mesh edge: the navigation step's arrival requests idle, over the patrol's
                 // walk request, so a patrol whose point cannot be reached stands where it arrived.
-                let walk = if c.anim.has(8) { 8 } else { 1 };
+                // SPEC-0056 Walk speed and movement type: a patrol (id 8) or a wander (id 1) with a
+                // move type plays that type's clip instead (the chased villagers of 842 at fast run).
+                let gait = townsfolk_gait(c.move_type);
+                let walk = gait.map_or(if c.anim.has(8) { 8 } else { 1 }, |g| g.1);
                 let held = c.walker.as_ref().is_some_and(|w| w.arrived);
                 let id = t.tick_on(&mut c.facing, view, rng, mesh);
                 if let Some(id) = id.filter(|&id| !(id == 8 && held)) {
                     // The patrol walk id 8 (speed code 6); a bank without it walks with id 1.
-                    c.anim.play(if id == 8 { walk } else { id });
+                    c.anim.play(match id {
+                        8 => walk,
+                        1 => gait.map_or(1, |g| g.1),
+                        _ => id,
+                    });
                 }
                 if let Some(to) = t.walk_to {
-                    let idle = walk_toward(c, to, 0.083_37, hero, world);
+                    let idle = walk_toward(c, to, gait.map_or(WALK_STEP, |g| g.0), hero, world);
+                    // NEOPETS_TRACE_PATROL: each patrolling townsfolk's position, target and walker
+                    // every 60 ticks (or the variable's number).
+                    if let Some(n) = std::env::var("NEOPETS_TRACE_PATROL").ok().map(|v| v.parse::<u64>().unwrap_or(60).max(1)).filter(|n| trace_tick % n == 0) {
+                        println!("      walk {} of {} tick {trace_tick} (every {n}): at ({:.1}, {:.1}) to ({:.1}, {:.1}) action {} idle {idle} {}", c.name, c.pack, c.position[0], c.position[2], to[0], to[2], c.anim.clip_state().action, c.walker.as_ref().map_or(String::new(), |w| format!("steer {:?} {}", w.waypoint().map(f32::round), w.debug())));
+                    }
                     if id == Some(8) {
                         if idle {
                             c.anim.play(0);
@@ -19657,6 +19678,16 @@ impl Play {
     /// each panel's kind and whether it is off (LU -200).
     pub fn panel_owners(&self) -> Vec<(usize, usize, i8, bool)> {
         self.world.climb_rest.as_ref().map_or(Vec::new(), |r| r.panel_owner.iter().enumerate().filter_map(|(k, o)| o.map(|o| (k, o, self.world.panels[k].kind, self.world.panels[k].lu <= -200.0))).collect())
+    }
+
+    /// Diagnostic: an entry's outline records (`Ground::outline_of`).
+    pub fn ground_outline(&self, index: usize, x: f32, z: f32) -> Vec<([f32; 3], [f32; 4], f32, u8, f32, bool)> {
+        self.world.ground.as_ref().map_or(Vec::new(), |g| g.outline_of(index, x, z))
+    }
+
+    /// Diagnostic: the ground entries of the cell at (x, z) (`Ground::entries_at`).
+    pub fn ground_entries(&self, x: f32, z: f32) -> Vec<(usize, Option<f32>, bool, [f32; 4])> {
+        self.world.ground.as_ref().map_or(Vec::new(), |g| g.entries_at(x, z))
     }
 
     /// Diagnostic: the frame records of the cell at (x, z) whose plane lies within r of the point.

@@ -6,7 +6,7 @@
 Each scenario gives the world, the switches and a test of the run's output. Add one for every bug fixed, so that it stays
 fixed. They need the ISO, so they are not part of Check.cmd.
 """
-import os, re, subprocess, sys
+import math, os, re, subprocess, sys
 
 repo = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 os.chdir(repo)
@@ -63,6 +63,13 @@ def players_apart(tick, least):
         d = ((x2 - x1) ** 2 + (z2 - z1) ** 2) ** 0.5
         return None if d >= least else 'players %.2f apart, wanted %.2f or more' % (d, least)
     return test
+
+
+def rose_runs(out):
+    # Rose covers the ring (locators 23 to 35) at the run of movement type 2: 9 units or more in half a second.
+    at = [tuple(map(float, m)) for m in re.findall(r'walk Rose of 842 .*?: at \((-?[\d.]+), (-?[\d.]+)\)', out)]
+    far = sum(1 for a, b in zip(at, at[1:]) if math.hypot(b[0] - a[0], b[1] - a[1]) > 5.0)
+    return None if len(at) > 20 and far > 0.8 * (len(at) - 1) else f'{far} of {len(at) - 1} half seconds were run'
 
 
 def count(pattern, want):
@@ -180,6 +187,10 @@ SCENARIOS = [
     ('the tavern bar counter blocks the hero from the room side (report 207)', 'SPEC-0018 Character frame test, the two-sided mode (type 6); G-001', 120, 1150, ['--start', '-1.5,7.0'], {'NEOPETS_TRACE_PUSH': '5.7,-0.4', 'NEOPETS_TRACE_GOD': '1'}, has(r'(?m)^ +120 pos \( +-?0\.\d+ ')),
     ('the tavern booth wall keeps the hero out of the gap behind it (reports 208 and 209: stuck forever)', 'SPEC-0018 Character frame test, the two-sided mode (type 6); G-001', 150, 1150, ['--start', '-16,9'], {'NEOPETS_TRACE_PUSH': '-22.5,10.5', 'NEOPETS_TRACE_GOD': '1'}, has(r'(?m)^ +150 pos \( +-19\.\d+ ')),
     ('the smith stands up again after the sword trade talk (report 210)', 'this build choice (R-0295); SPEC-0040 Behavior 22, SPEC-0056 Greeting', 900, 1133, ['--flag', '138', '--give', '40', '--give', '41', '--give', '42', '--give', '43', '--start', '1.33,-9.38'], {'NEOPETS_TRACE_FACING': 'Rognus', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_NOTALK': '1', 'NEOPETS_TRACE_SQUARE': '60'}, both(has(r'FACING \d+ \S+ \S+ \S+ clip 66 '), has(r'FACING 89\d \S+ \S+ \S+ clip 0 '))),
+    ('the Cogham villagers run round their tree with an Ixi Spearman behind them (reports 220 and 221)', 'SPEC-0056 Walk speed and movement type; SPEC-0045 842 slot thread (movement type 2); SPEC-0029 2b step 1', 1501, 842, ['--flag', '53', '--flag', '197', '--start', '171,1430'], {'NEOPETS_TRACE_PATROL': '30', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_NOAUTO': '1'}, rose_runs),
+    ('the scene after the Cogham raid plays its animations and lines, sets 54 and 198 and puts the fires out (reports 222 and 223)', 'SPEC-0045 842 AI-kill thread, stage props', 1101, 842, ['--flag', '53', '--flag', '197'], {'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_PLACED': '842:6-54', 'NEOPETS_DEV_KILL_ENTITY': '100:0,1,2,4,6,8,9'}, both(both(has(r'PLACED tick 900 world 842: 49 active'), has(r'PLACED tick 1000 world 842: 0 active')), both(has(r'action 73\) on Ixi Spearman'), has(r'flags on \[54, 198\]')))),
+    ('the Cogham mayor takes the eye patch: the whole scene plays and ends', 'SPEC-0045 842 trigger 2, first scene; R-0255 (the Red Negg)', 1900, 842, ['--flag', '53', '--flag', '54', '--flag', '55', '--flag', '199', '--give', '9', '--start', '190,1690'], {'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_GOD': '1'}, both(has(r'stat-up item 174'), has(r'flags on \[56, 201\] off \[\] on tick 1\d\d\d'))),
+    ('the Cogham thanks scene shows the villagers it moves and gives the cloak', 'SPEC-0045 842 trigger 2, second scene; this build choice R-0297 (set 5)', 1900, 842, ['--flag', '53', '--flag', '54', '--flag', '55', '--flag', '56', '--flag', '57', '--flag', '58', '--flag', '199', '--flag', '286', '--start', '190,1690'], {'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_GOD': '1'}, both(both(has(r'region 848 for slot 0'), has(r'entity walks \[35, 36, 37, 38, 39, 40\]')), both(has(r'Held items at the end: \[\(126, 1\)\]'), has(r'flags on \[59\] off \[\] on tick 1\d\d\d')))),
 ]
 
 

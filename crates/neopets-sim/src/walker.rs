@@ -200,22 +200,25 @@ impl Walker {
         self.facing = steer(self.facing, if self.reverse { d.map(|v| -v) } else { d }, w);
     }
 
-    /// The goal latch (SPEC-0029 2b): the goal triangle and point for this tick.
-    fn goal(&mut self, m: &NavMesh, w: Vec3) -> (Option<usize>, Vec3) {
+    /// The goal latch (SPEC-0029 2b): the goal triangle and point for this tick. `w` is the walk target, under which the
+    /// triangle is searched, and `g` the look-ahead's point, which only the steering and the arrival test use
+    /// (SPEC-0029 2b step 1: the route still leads to the triangle under the walk target).
+    fn goal(&mut self, m: &NavMesh, w: Vec3, g: Vec3) -> (Option<usize>, Vec3) {
         match m.locate_full(w) {
             Some(t) => {
                 self.latch = true;
                 self.misses = 0;
-                self.last_goal = Some(w);
-                (Some(t), w)
+                self.last_goal = Some(g);
+                (Some(t), g)
             }
             None if self.latch => {
                 self.misses += 1;
                 if self.misses >= m.len().div_ceil(50) {
                     self.latch = false;
                 }
+                // The last-valid triangle is the goal triangle of the last step that had one (SPEC-0029 Layout 1).
                 match (self.last_goal, self.last_valid) {
-                    (Some(g), t) => (m.locate_full(g).or(t), g),
+                    (Some(g), t) => (self.t0.filter(|&t| t < m.len()).or_else(|| m.locate_full(g)).or(t), g),
                     (None, Some(t)) => (Some(t), m.centroid(t)),
                     (None, None) => (None, w),
                 }
@@ -286,8 +289,8 @@ impl Walker {
             }
             return Gait::Move;
         };
-        let w = if self.avoid.is_empty() { w } else { look_ahead(p, w, hero, &self.avoid, self.avoid_id, |q| m.locate(None, q).is_some()) };
-        let (t, g) = self.goal(m, w);
+        let aside = if self.avoid.is_empty() { w } else { look_ahead(p, w, hero, &self.avoid, self.avoid_id, |q| m.locate(None, q).is_some()) };
+        let (t, g) = self.goal(m, w, aside);
         let Some(t) = t else { return Gait::Idle };
         let d = hdist(p, g);
         if self.c0 == Some(c) && t == c {
@@ -473,11 +476,24 @@ mod tests {
         let m = NavMesh { neighbours: vec![[-1, -1, -1]; 2], triangles: vec![tri(0.0), tri(100.0)], ..Default::default() };
         let mut w = Walker::new([101.0, 0.0, 1.0], [0.0, 0.0, 1.0], 1.0, 1.0, 10);
         let inside = [101.0, 0.0, 1.0];
-        assert_eq!(w.goal(&m, inside).1, inside);
+        let off = [-50.0, 0.0, 1.0];
+        assert_eq!(w.goal(&m, inside, inside).1, inside);
         // One miss for a mesh of two triangles, with the last good goal kept.
-        assert_eq!(w.goal(&m, [-50.0, 0.0, 1.0]).1, inside);
+        assert_eq!(w.goal(&m, off, off).1, inside);
         // Then the centroid of the triangle nearest the goal, far from the walker.
-        assert_eq!(w.goal(&m, [-50.0, 0.0, 1.0]).1, m.centroid(0));
+        assert_eq!(w.goal(&m, off, off).1, m.centroid(0));
+    }
+
+    /// SPEC-0029 2b step 1: the look-ahead's shifted point is steered to, but the route leads to
+    /// the triangle under the walk target, also when the shifted point is off the mesh.
+    #[test]
+    fn a_shifted_goal_keeps_the_targets_triangle() {
+        let tri = |x: f32| [[x, 0.0, 0.0], [x + 3.0, 0.0, 0.0], [x, 0.0, 3.0]];
+        let m = NavMesh { neighbours: vec![[-1, -1, -1]; 2], triangles: vec![tri(0.0), tri(100.0)], ..Default::default() };
+        let mut w = Walker::new([1.0, 0.0, 1.0], [0.0, 0.0, 1.0], 1.0, 1.0, 10);
+        let (target, off) = ([101.0, 0.0, 1.0], [101.0, 0.0, -6.0]);
+        assert_eq!(w.goal(&m, target, off), (Some(1), off));
+        assert_eq!(w.goal(&m, target, [1.0, 0.0, 1.0]), (Some(1), [1.0, 0.0, 1.0]));
     }
 
     /// TV-0056-R194e: a reach needs the next edge too.
