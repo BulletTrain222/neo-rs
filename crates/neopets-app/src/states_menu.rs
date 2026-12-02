@@ -1,8 +1,9 @@
 //! A test tool of this build (the original has only save points): F9 opens the save-state list.
 //! The top row makes a new state under a name the player types; any other row loads its state
 //! (Enter) or deletes it (Delete twice). There is no limit on the count: each state is its own
-//! pair of files in the states folder (`crate::states_dir`). E puts the row's state (on the top row
-//! the save slots) on a memory card image for an emulator (`crate::emulator`). The game is paused while the list
+//! pair of files in the states folder (`crate::states_dir`). Under the list are the four saves of a
+//! memory card image for an emulator (`crate::emulator`): 1 to 4 put the row's state on one, with
+//! Shift they empty it, S twice puts the save slots there and E shows the card's file. The game is paused while the list
 //! is up, and the hero and the game menus get no input.
 
 use bevy::input::keyboard::{Key, KeyboardInput};
@@ -29,6 +30,10 @@ pub struct StatesMenu {
     confirm: Option<usize>,
     /// The game speed to give back on close.
     speed: usize,
+    /// The memory card's four saves, as shown.
+    card: Vec<String>,
+    /// S was pressed once: a second press puts the save slots on the card.
+    slots_confirm: bool,
     /// A line under the list (the last thing that happened).
     line: String,
     /// NEOPETS_TEST_STATES opened the list once (diagnostic, for a screenshot).
@@ -71,6 +76,12 @@ fn read_entries() -> Vec<Entry> {
     };
     v.sort_by(|a, b| key(&b.id).cmp(&key(&a.id)));
     v
+}
+
+impl StatesMenu {
+    fn read_card(&mut self, ids: &[u32]) {
+        self.card = crate::emulator::card_lines(self.entries.iter().map(|e| (e.id.as_str(), e.name.as_str())), ids);
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -131,6 +142,8 @@ pub fn states_menu(
             menu.speed = dev.note_begin();
             dev.states_open = true;
             menu.entries = read_entries();
+            menu.read_card(&play.play.world_keys.1);
+            menu.slots_confirm = false;
             menu.cursor = 0;
             menu.naming = None;
             menu.confirm = None;
@@ -216,24 +229,47 @@ pub fn states_menu(
                 }
                 None => menu.line = "No disc to load from".into(),
             }
-        } else if keys.just_pressed(KeyCode::KeyE) {
-            menu.confirm = None;
+        } else if let Some(row) = [(KeyCode::Digit1, KeyCode::Numpad1), (KeyCode::Digit2, KeyCode::Numpad2), (KeyCode::Digit3, KeyCode::Numpad3), (KeyCode::Digit4, KeyCode::Numpad4)]
+            .iter()
+            .position(|&(a, b)| keys.just_pressed(a) || keys.just_pressed(b))
+        {
+            (menu.confirm, menu.slots_confirm) = (None, false);
             let ids = &play.play.world_keys.1;
-            let done = if menu.cursor == 0 {
-                crate::emulator::export_slots(ids).map(|(path, n)| {
-                    let n = n.iter().map(usize::to_string).collect::<Vec<_>>().join(", ");
-                    (path, format!("Save slots {n} are on the memory card"))
-                })
+            let n = row + 1;
+            let done = if keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight) {
+                crate::emulator::empty_row(row).map(|_| format!("Save {n} of the memory card is empty now"))
+            } else if menu.cursor == 0 {
+                Err(format!("pick a save state first, then press {n}"))
             } else {
                 let e = &menu.entries[menu.cursor - 1];
-                crate::emulator::export_state(&e.id, ids).map(|path| (path, format!("\"{}\" is save 1 on the memory card", e.name)))
+                crate::emulator::put_state(&e.id, row, ids).map(|_| format!("\"{}\" is save {n} of the memory card", e.name))
             };
             menu.line = match done {
-                Ok((path, what)) => {
+                Ok(what) => format!("{what}. E shows the file to copy"),
+                Err(e) => format!("Card not changed: {e}"),
+            };
+            menu.read_card(ids);
+        } else if keys.just_pressed(KeyCode::KeyS) {
+            menu.confirm = None;
+            if std::mem::replace(&mut menu.slots_confirm, true) {
+                menu.slots_confirm = false;
+                let ids = &play.play.world_keys.1;
+                menu.line = match crate::emulator::put_slots(ids) {
+                    Ok((_, n)) => format!("The memory card has your save slots {}. E shows the file to copy", n.iter().map(usize::to_string).collect::<Vec<_>>().join(", ")),
+                    Err(e) => format!("Card not changed: {e}"),
+                };
+                menu.read_card(ids);
+            } else {
+                menu.line = "Press S again to put your save slots on the card over all four of its saves".into();
+            }
+        } else if keys.just_pressed(KeyCode::KeyE) {
+            (menu.confirm, menu.slots_confirm) = (None, false);
+            menu.line = match crate::emulator::made() {
+                Some(path) => {
                     crate::emulator::show(&path);
-                    format!("{what}: {path}\nCopy that file into your emulator's memory card folder, put it in slot 1, then choose Load Game")
+                    format!("Copy {path} into your emulator's memory card folder and put it in slot 1")
                 }
-                Err(e) => format!("No memory card made: {e}"),
+                None => "There is no memory card yet: pick a save state and press 1 to 4".into(),
             };
         } else if menu.cursor > 0 && (keys.just_pressed(KeyCode::Delete) || pad(GamepadButton::West)) {
             let k = menu.cursor - 1;
@@ -267,22 +303,26 @@ pub fn states_menu(
     } else {
         let row = |k: usize, text: String| format!("{} {text}\n", if menu.cursor == k { ">" } else { " " });
         body.push_str(&row(0, "+ New save state".into()));
-        // Up to 15 rows around the cursor, so a long list scrolls.
-        let first = menu.cursor.saturating_sub(8).min(menu.entries.len().saturating_sub(15));
+        // Up to 10 rows around the cursor, so a long list scrolls.
+        let first = menu.cursor.saturating_sub(5).min(menu.entries.len().saturating_sub(10));
         if first > 0 {
             body.push_str("   ...\n");
         }
-        for (k, e) in menu.entries.iter().enumerate().skip(first).take(15) {
+        for (k, e) in menu.entries.iter().enumerate().skip(first).take(10) {
             body.push_str(&row(k + 1, format!("{}   (world {}, {})", e.name, e.pack, e.date)));
         }
-        if first + 15 < menu.entries.len() {
+        if first + 10 < menu.entries.len() {
             body.push_str("   ...\n");
         }
         if menu.entries.is_empty() {
             body.push_str("\n  (no save states yet)\n");
         }
         body.push_str("\nUp/Down pick, Enter makes or loads, Delete deletes, F9 or Esc closes");
-        body.push_str(if menu.cursor == 0 { "\nE puts your save slots on a memory card for your emulator" } else { "\nE puts this state on a memory card for your emulator" });
+        body.push_str("\n\nMEMORY CARD FOR YOUR EMULATOR\n\n");
+        for l in &menu.card {
+            body.push_str(&format!("  {l}\n"));
+        }
+        body.push_str("\n1 to 4 put the picked state on that save, Shift + 1 to 4 empties it\nS puts your save slots on the card, E shows the card's file");
     }
     if !menu.line.is_empty() {
         body.push_str(&format!("\n\n{}", menu.line));
@@ -299,7 +339,7 @@ pub fn states_menu(
                 TextFont { font_size: bevy::text::FontSize::Px(16.0), ..default() },
                 TextColor(Color::srgb(1.0, 0.95, 0.75)),
                 BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.85)),
-                Node { position_type: PositionType::Absolute, left: percent(20), right: percent(20), top: percent(15), padding: UiRect::all(px(14)), ..default() },
+                Node { position_type: PositionType::Absolute, left: percent(20), right: percent(20), top: percent(8), padding: UiRect::all(px(14)), ..default() },
                 GlobalZIndex(5000),
                 StatesPanel,
             ));

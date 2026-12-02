@@ -250,7 +250,7 @@ See [docs/MULTIPLAYER.md](docs/MULTIPLAYER.md) for the rules and every option.
 | `F3` | Performance overlay |
 | `F4` / `F5` | Pause / step one tick |
 | `F7` | Autopilot |
-| `F9` | Named save states (`E` on one puts it on a memory card file for a PS2 emulator) |
+| `F9` | Named save states (`1` to `4` on one puts it on a memory card file for a PS2 emulator; `E` shows the file) |
 | `F12` | Name what is at the centre of the screen |
 | `End` | Save a bug report (screenshot, game state, recent input and the hero's last 10 seconds) to `private/reports/` |
 

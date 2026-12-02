@@ -72,8 +72,8 @@ def rose_runs(out):
     return None if len(at) > 20 and far > 0.8 * (len(at) - 1) else f'{far} of {len(at) - 1} half seconds were run'
 
 
-def card_first_row(path):
-    # The first save of the game folder on a memory card image, read by the public card layout (a
+def card_row(path, row=1):
+    # Save `row` of the game folder on a memory card image, read by the public card layout (a
     # second reader, so the writer is not only checked against itself): keys A, B, C and the place.
     raw = open(os.path.join(repo, path), 'rb').read()
     cluster = lambda c: b''.join(raw[528 * p:528 * p + 512] for p in (2 * c, 2 * c + 1))
@@ -102,14 +102,15 @@ def card_first_row(path):
     size, first = files['savegame.01']
     save = chain(first, size)
     assert size == 0xC400
-    return struct.unpack_from('<3i', save, 0x24), struct.unpack_from('<3f', save, 0)
+    at = (row - 1) * 0x3100
+    return struct.unpack_from('<3i', save, at + 0x24), struct.unpack_from('<3f', save, at)
 
 
-def on_card(path, place):
-    # The first row of the card starts at that place (x, y, z), its world known and key C empty.
+def on_card(path, place, row=1):
+    # That save of the card starts at that place (x, y, z), its world known and key C empty.
     def test(out):
         try:
-            keys, at = card_first_row(path)
+            keys, at = card_row(path, row)
         except (AssertionError, KeyError, OSError, struct.error) as e:
             return f'the card: {e!r}'
         near = all(abs(a - b) < 0.5 for a, b in zip(at, place))
@@ -189,6 +190,7 @@ SCENARIOS = [
     ('a named save state saves and loads the hero back', 'this build (save states)', 260, 800, ['--start', '480,2380,297', '--flag', '55'], {'NEOPETS_STATES_DIR': 'target/states-scenario', 'NEOPETS_TRACE_STATE': 'save:test@60'}, has(r'save state on tick 60: ready true Ok\("s\d+(-\d+)?"\) at \[489\.07')),
     ('L2 held while the hero walks keeps him facing ahead and he side-steps (the report on LT)', 'SPEC-0033 Behavior 1A the L2 route, Behavior 4', 200, 800, ['--start', '480,2380,297', '--flag', '55'], {'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_L2': '120', 'NEOPETS_TRACE_STICK': '30:1,0;130:0,1'}, both(has(r' 119 pos .* state  3 .*action   3 '), both(has(r' 121 pos .* state 32 .*action   3 '), has(r' 140 pos .* state 32 .*action 152 ')))),
     ('a save state goes on a memory card for an emulator', 'this build (test tool); SPEC-0025 card files, World keys', 260, 800, ['--start', '480,2380,297', '--flag', '55'], {'NEOPETS_STATES_DIR': 'target/states-scenario', 'NEOPETS_CARD_FILE': 'target/states-scenario/card.ps2', 'NEOPETS_TRACE_STATE': 'card:test@60'}, both(has(r'state on a card on tick 60: Ok'), on_card('target/states-scenario/card.ps2', (489.07, 296.27, 2382.05)))),
+    ('a save state goes on save 3 of the card and leaves save 1 as it was', 'this build (test tool)', 260, 800, ['--start', '480,2380,297', '--flag', '55'], {'NEOPETS_STATES_DIR': 'target/states-scenario', 'NEOPETS_CARD_FILE': 'target/states-scenario/card.ps2', 'NEOPETS_TRACE_STATE': 'card:test@60,card:test>3@240'}, both(on_card('target/states-scenario/card.ps2', (489.07, 296.27, 2382.05)), both(has(r'state on a card on tick 240: Ok'), lambda out: on_card('target/states-scenario/card.ps2', tuple(map(float, re.search(r'on tick 240: Ok.*? at \[(-?[\d.]+), (-?[\d.]+), (-?[\d.]+)\]', out).groups())), 3)(out)))),
     ('a save state made indoors goes on the card at the place outside', 'this build (test tool); SPEC-0025 key C is not read', 400, 722, ['--start', '2624.8,-1015.3'], {'NEOPETS_TRACE_SQUARE': '20', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_STATES_DIR': 'target/states-scenario', 'NEOPETS_CARD_FILE': 'target/states-scenario/card2.ps2', 'NEOPETS_TRACE_STATE': 'card:test@390'}, both(has(r'state on a card on tick 390: Ok\(.*world 752 .*outside Some'), on_card('target/states-scenario/card2.ps2', (2624.8, 114.53, -1015.3)))),
     ('sound records match the spec', 'SPEC-0031 types 4 and 5', 1, 909, [], {'NEOPETS_TRACE_CUE_RECORDS': '1'}, has(r'CUE RECORDS type 4 81, type 5 24')),
     # Co-op (docs/MULTIPLAYER.md; this build's feature, not the original's).

@@ -7724,8 +7724,8 @@ fn play_trace(
         }
         // NEOPETS_TRACE_STATE="save:name@t,load:id@t": a save state named `name`, or the load of
         // state `id`, on those ticks (diagnostic; use NEOPETS_STATES_DIR to keep the player's).
-        // "card:name" also puts the new state (or the old one with that id) on the emulator's card
-        // (NEOPETS_CARD_FILE).
+        // "card:name>k" also puts the new state (or the old one with that id) on the emulator's card
+        // (NEOPETS_CARD_FILE) as its save k (1 with none).
         if let Ok(v) = std::env::var("NEOPETS_TRACE_STATE") {
             for e in v.split(',') {
                 let Some((what, k)) = e.trim().split_once('@') else { continue };
@@ -7735,8 +7735,9 @@ fn play_trace(
                 if let Some(name) = what.strip_prefix("save:") {
                     println!("      save state on tick {}: ready {} {:?} at {:?}", play.ticks, play.state_ready(), save_state(&play, name), play.player.loco.position());
                 } else if let Some(name) = what.strip_prefix("card:") {
+                    let (name, row) = name.split_once('>').map_or((name, 0), |(n, k)| (n, k.parse::<usize>().map_or(0, |k| k.max(1) - 1)));
                     let old = std::path::Path::new(&format!("{}/{name}.bin", states_dir())).exists();
-                    let card = if old { Ok(name.to_string()) } else { save_state(&play, name) }.and_then(|id| emulator::export_state(&id, &play.world_keys.1));
+                    let card = if old { Ok(name.to_string()) } else { save_state(&play, name) }.and_then(|id| emulator::put_state(&id, row, &play.world_keys.1));
                     println!("      state on a card on tick {}: {card:?}, world {} at {:?}, outside {:?}", play.ticks, play.world.pack, play.player.loco.position(), play.outside());
                 } else if let Some(r) = what.strip_prefix("load:").and_then(|id| load_state(&mut archive.disc, &archive.index, &play, id)) {
                     match r {
