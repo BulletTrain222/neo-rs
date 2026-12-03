@@ -9781,10 +9781,22 @@ impl Play {
             .filter(|c| !c.enemy.as_ref().is_some_and(|e| e.is_dead() || e.hidden(c.anim.clip_state().action)))
             .map(|c| (c.slot, Obstacle { point: c.position, radius: OBSTACLE_RADIUS, length: OBSTACLE_LENGTH, owner: c.walker.as_ref().map_or(0, |w| w.avoid_id), both_lanes: false }))
             .collect();
+        // SPEC-0038 state 9, the pairs of follower and followed (the first record with the named id, as the follow finds
+        // it): neither is an obstacle to the other. This build's choice, asked as R-0304: an Ixi Spearman at his stay
+        // distance behind Rose turned her aside from her round of the tree (report 230).
+        let mut pairs: Vec<(u64, u64)> = Vec::new();
+        for c in self.characters.iter().filter(|c| c.pack == pack) {
+            let Some(target) = c.enemy.as_ref().filter(|e| e.state == 9).map(|e| e.spawn.words[1] as usize) else { continue };
+            let first = self.characters.iter().filter(|t| t.pack == pack && !t.inactive && t.dying.is_none() && t.ordinal == target).min_by_key(|t| (t.slot != EMBEDDED_SLOT, t.slot));
+            pairs.extend(first.filter(|t| t.id != c.id).map(|t| (c.id, t.id)));
+        }
+        let ids: HashMap<u64, u32> = if pairs.is_empty() { HashMap::new() } else { self.characters.iter().filter_map(|c| Some((c.id, c.walker.as_ref()?.avoid_id))).collect() };
         let mut by_slot: HashMap<u8, std::sync::Arc<Vec<Obstacle>>> = HashMap::new();
         for c in self.characters.iter_mut().filter(|c| c.pack == pack) {
             let slot = c.slot;
+            let other = pairs.iter().find_map(|&(a, b)| if a == c.id { Some(b) } else if b == c.id { Some(a) } else { None });
             if let Some(w) = c.walker.as_mut() {
+                w.avoid_not = other.and_then(|o| ids.get(&o).copied()).unwrap_or(0);
                 w.avoid = by_slot
                     .entry(slot)
                     .or_insert_with(|| {

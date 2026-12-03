@@ -1066,7 +1066,8 @@ fn main() {
                     })
                     .unwrap_or((1000, 600))
                     .into(),
-                visible: !smoke_test,
+                // NEOPETS_HIDDEN_WINDOW: no window on the screen and no sound, for a --screenshot run (diagnostic).
+                visible: !smoke_test && !hidden_window(),
                 // NEOPETS_PERF_NOVSYNC: no vsync, to measure the real frame cost (diagnostic).
                 present_mode: if std::env::var_os("NEOPETS_PERF_NOVSYNC").is_some() { bevy::window::PresentMode::AutoNoVsync } else { bevy::window::PresentMode::AutoVsync },
                 ..default()
@@ -1090,7 +1091,13 @@ fn main() {
         .init_resource::<controls_page::ControlsPage>()
         .init_resource::<perf::PerfOverlay>()
         .init_resource::<speedrun::Speedrun>()
-        .insert_resource(display::DisplaySettings::load())
+        .insert_resource({
+            let mut d = display::DisplaySettings::load();
+            if hidden_window() {
+                (d.mode, d.sound.master) = (0, 0);
+            }
+            d
+        })
         // The mods folder and the Mods page's choices (mod_manager.rs).
         .insert_resource({
             let mods = mod_manager::Mods::load(no_mods);
@@ -1186,6 +1193,11 @@ struct ScreenshotPath(String, f32);
 
 /// Capture one frame once rendering has settled, then exit; for reviewing the window.
 static SERIES_TAKEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// NEOPETS_HIDDEN_WINDOW (diagnostic): a run that shows no window and plays no sound.
+fn hidden_window() -> bool {
+    std::env::var_os("NEOPETS_HIDDEN_WINDOW").is_some()
+}
 
 /// Waits on real time, not frames: render pipelines compile asynchronously after startup,
 /// and meshes are simply not drawn until theirs are ready.
@@ -6457,6 +6469,71 @@ fn play_trace(
             }
         }
     }
+    // NEOPETS_TRACE_CORES="pack,pack,...": each world's flat fading parts: their triangles, the ones solid at all three
+    // corners, and the ones drawn as solid ground (diagnostic; `scene_merge::flat_core`, user report 233).
+    for k in std::env::var("NEOPETS_TRACE_CORES").unwrap_or_default().split(',').filter_map(|t| t.trim().parse::<u32>().ok()) {
+        let Ok(bytes) = archive.index.read(&mut archive.disc, k) else { continue };
+        let Ok(chain) = neopets_data::resource::walk_chunks(&bytes, None) else { continue };
+        let Ok(m) = neopets_data::model::build_world(&bytes, &chain.chunks, u32::MAX) else { continue };
+        let started = std::time::Instant::now();
+        let cores = scene_merge::flat_cores(&m);
+        println!("CORES of {k}: {} flat fading parts of {}, {:.1} ms", cores.len(), m.parts.len(), started.elapsed().as_secs_f64() * 1000.0);
+        for (i, [all, solid, core], at) in cores {
+            println!("CORE {k} part {i}: {all} triangles, {solid} solid, {core} ground{}", at.map_or(String::new(), |p| format!(" at {:.1},{:.1},{:.1}", p.x, p.y, p.z)));
+        }
+    }
+    // NEOPETS_TRACE_RAY="ex,ey,ez,dx,dy,dz": every scene triangle of this world that the ray meets, nearest first, for
+    // finding what a report's picture shows at a pixel (diagnostic; run it with --pack for each world in sight).
+    for v in std::env::var("NEOPETS_TRACE_RAY").unwrap_or_default().split(';').map(|v| v.split(',').filter_map(|t| t.trim().parse::<f32>().ok()).collect::<Vec<f32>>()).filter(|v| v.len() == 6) {
+        let (e, d) = ([v[0], v[1], v[2]], [v[3], v[4], v[5]]);
+        let Ok(bytes) = archive.index.read(&mut archive.disc, play.world.pack) else { continue };
+        let Ok(chain) = neopets_data::resource::walk_chunks(&bytes, None) else { continue };
+        let Ok(m) = neopets_data::model::build_world(&bytes, &chain.chunks, u32::MAX) else { continue };
+        let sub = |a: [f32; 3], b: [f32; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+        let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        let cross = |a: [f32; 3], b: [f32; 3]| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+        let mut hits: Vec<(f32, String)> = Vec::new();
+        for (i, q) in m.parts.iter().enumerate() {
+            for t in q.indices.chunks_exact(3) {
+                let k = [t[0] as usize, t[1] as usize, t[2] as usize];
+                let [a, b, c] = k.map(|k| q.positions[k]);
+                let (e1, e2) = (sub(b, a), sub(c, a));
+                let h = cross(d, e2);
+                let det = dot(e1, h);
+                if det.abs() < 1e-9 {
+                    continue;
+                }
+                let s = sub(e, a);
+                let u = dot(s, h) / det;
+                let g = cross(s, e1);
+                let (w, at) = (dot(d, g) / det, dot(e2, g) / det);
+                if u < 0.0 || w < 0.0 || u + w > 1.0 || at <= 0.0 {
+                    continue;
+                }
+                let mix = |f: &dyn Fn(usize) -> f32| (1.0 - u - w) * f(k[0]) + u * f(k[1]) + w * f(k[2]);
+                let uv = [mix(&|k| q.uvs[k][0]), mix(&|k| q.uvs[k][1])];
+                let colour: [f32; 4] = std::array::from_fn(|n| mix(&|k| q.colors[k][n]));
+                let shown = q.zone.is_none_or(|z| play.zone_visible(play.world.pack, z));
+                hits.push((at, format!("part {i} {} pass {} bucket {:?} alpha {:x?} tex {:?} uv {uv:.2?} colour {colour:.2?} zone {:?} shown {shown} cull {:?} corners {a:.1?} {b:.1?} {c:.1?}", if det > 0.0 { "front" } else { "back" }, q.pass, q.bucket, q.alpha, q.texture, q.zone, q.cull)));
+            }
+        }
+        // The plants whose place is within 12 units of the ray, seen from above.
+        for (pi, p) in play.foliage.get(&play.world.pack).into_iter().flatten().enumerate() {
+            for (k, q) in p.plants.iter().enumerate() {
+                let (x, z) = (q.position[0] - e[0], q.position[2] - e[2]);
+                let l = d[0].hypot(d[2]).max(1e-6);
+                let (along, off) = ((x * d[0] + z * d[2]) / l, (x * d[2] - z * d[0]) / l);
+                if along > 0.0 && off.abs() < 12.0 {
+                    hits.push((along / l, format!("plant {k} of patch {pi} model {} at {:.1?} scale {:.2} off the ray by {off:.1}", p.model, q.position, q.scale)));
+                }
+            }
+        }
+        hits.sort_by(|a, b| a.0.total_cmp(&b.0));
+        println!("RAY in {} from {e:.1?} along {d:.3?}: {} triangles", play.world.pack, hits.len());
+        for (at, line) in hits.iter().take(12) {
+            println!("      at {at:.2} ({:.1}, {:.1}, {:.1}): {line}", e[0] + at * d[0], e[1] + at * d[1], e[2] + at * d[2]);
+        }
+    }
     // NEOPETS_TRACE_PARTS="x0,z0,x1,z1": the scene parts of this world inside that box (diagnostic).
     if let Some(v) = std::env::var("NEOPETS_TRACE_PARTS").ok().map(|v| v.split(',').filter_map(|t| t.trim().parse::<f32>().ok()).collect::<Vec<f32>>()).filter(|v| v.len() == 4) {
         if let Ok(bytes) = archive.index.read(&mut archive.disc, play.world.pack) {
@@ -6653,6 +6730,8 @@ fn play_trace(
     let mut story_order = story_run::Order::default();
     // NEOPETS_TRACE_QUIT=n: Quit's world teardown on tick n (diagnostic; the pause page's Quit).
     let mut quit_at: Option<u64> = std::env::var("NEOPETS_TRACE_QUIT").ok().and_then(|v| v.trim().parse().ok());
+    // NEOPETS_TRACE_VOICES: the sound blocks' driver runs in the trace too (silent), and its running cues are printed.
+    let mut voices = std::env::var_os("NEOPETS_TRACE_VOICES").map(|_| audio_view::EffectsLink::default());
     // NEOPETS_TRACE_SPREAD: (ticks, sum of helper distances to player 1, sum between helpers, pairs, ticks on the same target).
     let mut spread: (u64, f64, f64, u64, u64) = (0, 0.0, 0.0, 0, 0);
     for _ in 0..ticks {
@@ -8454,7 +8533,12 @@ fn play_trace(
         // requests are printed (one-shot plays only).
         let slots: Vec<u32> = play.sound.slots.iter().flatten().copied().collect();
         play.sound.loaded.extend(slots);
-        let plays: Vec<String> = std::mem::take(&mut play.sound.requests)
+        let requests = play.sound.requests.clone();
+        if let Some(v) = voices.as_mut() {
+            v.trace_pass(&mut play, archive);
+        }
+        play.sound.requests.clear();
+        let plays: Vec<String> = requests
             .into_iter()
             .filter_map(|r| match r {
                 neopets_sim::sound::Request::Play { block, cue, volume, pan, .. } => Some(format!("{block}:{cue} at {volume}{}", pan.map_or(String::new(), |p| format!(" pan {p}")))),

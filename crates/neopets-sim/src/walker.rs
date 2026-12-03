@@ -26,45 +26,82 @@ pub struct Obstacle {
 pub const OBSTACLE_RADIUS: f32 = 5.0;
 pub const OBSTACLE_LENGTH: f32 = 20.0;
 
-/// A segment against a vertical cylinder centred on its point (flat ends).
+/// The lane's segment against an obstacle's upright cylinder: the finite-cylinder line test (SPEC-0018 Line against
+/// cylinder), which counts only a crossing of the surface strictly inside the segment. So a lane that starts and ends
+/// within the cylinder meets nothing: a walker beside its own target, with its chaser there too, goes straight to it
+/// (report 230: Rose circled an Ixi Spearman standing at her route point for good). This build's reading that the
+/// look-ahead uses this test, asked as R-0304.
 fn segment_meets(a: Vec3, b: Vec3, o: &Obstacle) -> bool {
-    let (dx, dz) = (b[0] - a[0], b[2] - a[2]);
-    let l = (dx * dx + dz * dz).max(1e-9);
-    let t = (((o.point[0] - a[0]) * dx + (o.point[2] - a[2]) * dz) / l).clamp(0.0, 1.0);
-    let (ex, ez) = (a[0] + t * dx - o.point[0], a[2] + t * dz - o.point[2]);
-    let y = a[1] + t * (b[1] - a[1]);
-    (ex * ex + ez * ez).sqrt() <= o.radius && (y - o.point[1]).abs() <= 0.5 * o.length
+    let base = [o.point[0], o.point[1] - 0.5 * o.length, o.point[2]];
+    crate::eye_pass::segment_cylinder(a, b, base, [0.0, 1.0, 0.0], o.length, o.radius)
+}
+
+/// The answer of one call of the batched walk probe (SPEC-0018 Incremental locate, probe form).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Probe {
+    On,
+    /// Not found, with the scan cursor left set: the search goes on with the next call.
+    Later,
+    /// Not found, with the cursor clear: the whole mesh has been searched.
+    Off,
 }
 
 /// SPEC-0029 2a: the goal point for the walk target w. The two lanes one unit to each side of the straight line are
 /// tested against the obstacles; of the hits, the one nearest p is passed on the side given by the hero's position
-/// relative to it, by R + 5.0, on the mesh, or else w.
-pub fn look_ahead(p: Vec3, w: Vec3, hero: Vec3, avoid: &[Obstacle], own: u32, on_mesh: impl Fn(Vec3) -> bool) -> Vec3 {
+/// relative to it, by R + 5.0, on the mesh, or else w. While the mesh search of the first side is still going on, w is
+/// kept for the tick. `skip`: the walker itself and the other of its follow pair. Also returns the obstacle met, for the
+/// debug line.
+pub fn look_ahead(p: Vec3, w: Vec3, hero: Vec3, avoid: &[Obstacle], skip: [u32; 2], mut probe: impl FnMut(Vec3) -> Probe) -> (Vec3, Option<Obstacle>) {
     let (dx, dz) = (w[0] - p[0], w[2] - p[2]);
     let l = dx.hypot(dz);
     if l <= 1e-6 {
-        return w;
+        return (w, None);
     }
     // s = unit(d x up).
     let s = [-dz / l, 0.0, dx / l];
     let lane = |k: f32, q: Vec3| [q[0] + k * s[0], q[1], q[2] + k * s[2]];
     let hit = avoid
         .iter()
-        .filter(|o| o.owner != own || own == 0)
+        .filter(|o| o.owner == 0 || !skip.contains(&o.owner))
         .filter(|o| segment_meets(lane(1.0, p), lane(1.0, w), o) || (o.both_lanes && segment_meets(lane(-1.0, p), lane(-1.0, w), o)))
         .min_by(|a, b| hdist(a.point, p).total_cmp(&hdist(b.point, p)));
-    let Some(o) = hit else { return w };
+    let Some(&o) = hit else { return (w, None) };
     let (ux, uz) = (o.point[0] - hero[0], o.point[2] - hero[2]);
     let m = ux.hypot(uz).max(1e-6);
     let n = [-uz / m, 0.0, ux / m];
     let d = o.radius + 5.0;
     let first = [o.point[0] + d * n[0], w[1], o.point[2] + d * n[2]];
-    if on_mesh(first) {
-        return first;
-    }
     let second = [o.point[0] - d * n[0], w[1], o.point[2] - d * n[2]];
-    if on_mesh(second) { second } else { w }
+    let to = match probe(first) {
+        Probe::On => first,
+        Probe::Later => w,
+        Probe::Off if probe(second) == Probe::On => second,
+        Probe::Off => w,
+    };
+    (to, Some(o))
 }
+
+/// One call of the probe form (SPEC-0018 Incremental locate): the cached goal triangle, then up to 50 triangles from the
+/// cursor. A cursor past the end is cleared, and that call finds nothing.
+pub fn probe_locate(m: &NavMesh, cached: Option<usize>, cursor: &mut Option<usize>, q: Vec3) -> Probe {
+    if cached.is_some_and(|t| t < m.len() && m.contains(t, q)) {
+        return Probe::On;
+    }
+    let from = cursor.unwrap_or(0);
+    if from >= m.len() {
+        *cursor = None;
+        return Probe::Off;
+    }
+    if (from..m.len().min(from + PROBE_BATCH)).any(|t| m.contains(t, q)) {
+        *cursor = None;
+        return Probe::On;
+    }
+    *cursor = Some(from + PROBE_BATCH);
+    Probe::Later
+}
+
+/// Triangles tested in one call of the probe form.
+pub const PROBE_BATCH: usize = 50;
 
 /// What the navigation step asks of the character's animation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -91,6 +128,8 @@ pub struct Walker {
     /// The obstacles of the steering look-ahead this tick (the host's list), and its own id there.
     pub avoid: std::sync::Arc<Vec<Obstacle>>,
     pub avoid_id: u32,
+    /// The id of the character this one follows (SPEC-0038 state 9), or is followed by: no obstacle to it (0: none).
+    pub avoid_not: u32,
     /// Navigation-mesh index (None: no mesh) and the triangles of the step.
     pub mesh: Option<usize>,
     current: Option<usize>,
@@ -103,6 +142,9 @@ pub struct Walker {
     /// it clears after ceil(T / 50) misses, the batch that ends at the mesh's last triangle (SPEC-0056 TV-0056-R228a).
     misses: usize,
     last_goal: Option<Vec3>,
+    /// The probe form's scan cursor (SPEC-0018; 0 at set-up), and the obstacle the look-ahead met this tick (debug).
+    probe_cursor: Option<usize>,
+    met: Option<Obstacle>,
     pub arrived: bool,
     /// Blocked flag and timer (set to 120 by the confinement).
     pub blocked: bool,
@@ -148,6 +190,8 @@ impl Walker {
             latch: true,
             misses: 0,
             last_goal: None,
+            probe_cursor: Some(0),
+            met: None,
             arrived: false,
             blocked: false,
             blocked_timer: 0,
@@ -159,6 +203,7 @@ impl Walker {
             id,
             avoid: Default::default(),
             avoid_id: id,
+            avoid_not: 0,
         }
     }
 
@@ -253,7 +298,7 @@ impl Walker {
 
     /// The debug tools' inspector line.
     pub fn debug(&self) -> String {
-        format!("mesh {:?} triangle {:?} goal latch {} misses {} last goal {:?} arrived {} blocked {} timer {} contact {}", self.mesh, self.current, self.latch, self.misses, self.last_goal, self.arrived, self.blocked, self.blocked_timer, self.contact)
+        format!("mesh {:?} triangle {:?} goal latch {} misses {} last goal {:?} arrived {} blocked {} timer {} contact {} met {:?}", self.mesh, self.current, self.latch, self.misses, self.last_goal, self.arrived, self.blocked, self.blocked_timer, self.contact, self.met.map(|o| (o.point, o.radius, o.owner)))
     }
 
     /// SPEC-0056 Wander step 3: the walker is settled (its goal in its own triangle) within 2.5 of the
@@ -302,7 +347,9 @@ impl Walker {
             }
             return Gait::Move;
         };
-        let aside = if self.avoid.is_empty() { w } else { look_ahead(p, w, hero, &self.avoid, self.avoid_id, |q| m.locate(None, q).is_some()) };
+        let (cached, mut cursor) = (self.t0, self.probe_cursor);
+        let (aside, met) = look_ahead(p, w, hero, &self.avoid, [self.avoid_id, self.avoid_not], |q| probe_locate(m, cached, &mut cursor, q));
+        (self.probe_cursor, self.met) = (cursor, met);
         let (t, g) = self.goal(m, w, aside);
         let Some(t) = t else { return Gait::Idle };
         let d = hdist(p, g);
@@ -653,16 +700,48 @@ mod tests {
         let o = |x: f32, z: f32, owner: u32| Obstacle { point: [x, 0.0, z], radius: OBSTACLE_RADIUS, length: OBSTACLE_LENGTH, owner, both_lanes: true };
         let (p, w, hero) = ([0.0; 3], [0.0, 0.0, 30.0], [0.0, 0.0, 40.0]);
         // Clear lanes: w unchanged.
-        assert_eq!(look_ahead(p, w, hero, &[o(20.0, 15.0, 2)], 1, |_| true), w);
+        let on = |q: bool| if q { Probe::On } else { Probe::Off };
+        let look = |avoid: &[Obstacle], own: u32, f: &dyn Fn(Vec3) -> Probe| look_ahead(p, w, hero, avoid, [own, 0], f).0;
+        assert_eq!(look(&[o(20.0, 15.0, 2)], 1, &|_| Probe::On), w);
         // Nearest of two; u = (0, -1) from the hero's side, n = (1, 0): the first candidate is O + 10 n.
-        assert_eq!(look_ahead(p, w, hero, &[o(0.0, 20.0, 2), o(0.0, 10.0, 3)], 1, |_| true), [10.0, 0.0, 10.0]);
+        assert_eq!(look(&[o(0.0, 20.0, 2), o(0.0, 10.0, 3)], 1, &|_| Probe::On), [10.0, 0.0, 10.0]);
         // Off the mesh: the second, then w.
-        assert_eq!(look_ahead(p, w, hero, &[o(0.0, 10.0, 3)], 1, |q| q[0] < 0.0), [-10.0, 0.0, 10.0]);
-        assert_eq!(look_ahead(p, w, hero, &[o(0.0, 10.0, 3)], 1, |_| false), w);
+        assert_eq!(look(&[o(0.0, 10.0, 3)], 1, &|q| on(q[0] < 0.0)), [-10.0, 0.0, 10.0]);
+        assert_eq!(look(&[o(0.0, 10.0, 3)], 1, &|_| Probe::Off), w);
+        // The first side's search still going on: w for this tick, and the second side is not tried.
+        assert_eq!(look(&[o(0.0, 10.0, 3)], 1, &|q| if q[0] < 0.0 { Probe::On } else { Probe::Later }), w);
         // Its own entry is skipped; so is one above the lanes.
-        assert_eq!(look_ahead(p, w, hero, &[o(0.0, 10.0, 1)], 1, |_| true), w);
+        assert_eq!(look(&[o(0.0, 10.0, 1)], 1, &|_| Probe::On), w);
+        // Nor is the one it follows, or is followed by.
+        assert_eq!(look_ahead(p, w, hero, &[o(0.0, 10.0, 3)], [1, 3], |_| Probe::On).0, w);
+        // A lane that leaves the cylinder meets it; one that starts and ends inside does not.
+        assert_ne!(look(&[o(0.0, 3.0, 3)], 1, &|_| Probe::On), w);
+        assert_eq!(look_ahead(p, [0.0, 0.0, 3.0], hero, &[o(0.0, 2.0, 3)], [1, 0], |_| Probe::On).0, [0.0, 0.0, 3.0]);
         let high = Obstacle { point: [0.0, 30.0, 10.0], radius: 5.0, length: 20.0, owner: 2, both_lanes: true };
-        assert_eq!(look_ahead(p, w, hero, &[high], 1, |_| true), w);
+        assert_eq!(look(&[high], 1, &|_| Probe::On), w);
+    }
+
+    /// SPEC-0018 test vectors: 120 triangles, 50 a call.
+    #[test]
+    fn walk_probe_scans_fifty_triangles_a_call() {
+        let tri = |k: usize| {
+            let x = 10.0 * k as f32;
+            [[x, 0.0, 0.0], [x, 0.0, 4.0], [x + 4.0, 0.0, 0.0]]
+        };
+        let m = NavMesh { kind: 1, triangles: (0..120).map(tri).collect(), neighbours: vec![[-1; 3]; 120], table: Vec::new() };
+        let m = if m.contains(0, [1.0, 0.0, 1.0]) { m } else { NavMesh { triangles: m.triangles.iter().map(|t| [t[0], t[2], t[1]]).collect(), ..m } };
+        let at = |k: usize| [10.0 * k as f32 + 1.0, 0.0, 1.0];
+        let mut c = Some(0);
+        assert_eq!((probe_locate(&m, None, &mut c, at(75)), c), (Probe::Later, Some(50)));
+        assert_eq!((probe_locate(&m, None, &mut c, at(75)), c), (Probe::On, None));
+        let off = [1.0, 0.0, 50.0];
+        for want in [Some(50), Some(100), Some(150)] {
+            assert_eq!((probe_locate(&m, None, &mut c, off), c), (Probe::Later, want));
+        }
+        assert_eq!((probe_locate(&m, None, &mut c, off), c), (Probe::Off, None));
+        assert_eq!((probe_locate(&m, None, &mut c, off), c), (Probe::Later, Some(50)));
+        // The cached triangle holds it: the cursor is left as it was.
+        assert_eq!((probe_locate(&m, Some(75), &mut c, at(75)), c), (Probe::On, Some(50)));
     }
 
     #[test]

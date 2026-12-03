@@ -48,13 +48,27 @@ def brendel(out):
 
 def ixi_keep_moving(out):
     # Report 224: of the ticks on which a wall pushed an Ixi back while it moved, those with no
-    # movement at all (the build before the fix: 281 of 481).
-    rows = re.findall(r'^STUCK .* asked (\S+) made (\S+) .* timer 120 ', out, re.M)
+    # movement at all, and the stretches of 20 ticks or more in which one asked for steps and
+    # hardly moved. One run says little, so the limits come from ten seeds each: the build before
+    # the fix held still on 48 to 99 of 100 wall ticks and was stuck for up to 2294 ticks in all
+    # (989 on seed 2, which this uses); the builds since, on 0 to 24 and for up to 132.
+    rows = re.findall(r'^STUCK .* asked (\S+) made (\S+) .* timer 120\b', out, re.M)
     pushed = [(float(a), float(b)) for a, b in rows if float(a) > 0.03]
     held = sum(b < 0.1 * a for a, b in pushed)
     if len(re.findall('^STUCK ', out, re.M)) < 5000 or len(pushed) < 50:
         return f'the Ixi barely fought or never met a wall ({len(pushed)} ticks at one)'
-    return None if held * 10 <= len(pushed) else f'held still on {held} of {len(pushed)} ticks at a wall'
+    if held * 10 > len(pushed) * 3:
+        return f'held still on {held} of {len(pushed)} ticks at a wall'
+    runs, stuck = {}, 0
+    for t, who, a, b in re.findall(r'^STUCK (\d+) (\d+) .*? asked (\S+) made (\S+) ', out, re.M):
+        t, a, b = int(t), float(a), float(b)
+        if a > 0.03 and b < 0.25 * a:
+            runs.setdefault(who, [t, t])[1] = t
+        elif who in runs and (a > 0.03 or t - runs[who][1] > 10):
+            first, last = runs.pop(who)
+            stuck += (last - first) * (last - first >= 20)
+    stuck += sum(l - f for f, l in runs.values() if l - f >= 20)
+    return None if stuck <= 200 else f'stuck for {stuck} ticks in stretches of 20 or more'
 
 
 def clear_of_pole(out):
@@ -81,6 +95,28 @@ def rose_runs(out):
     at = [tuple(map(float, m)) for m in re.findall(r'walk Rose of 842 .*?: at \((-?[\d.]+), (-?[\d.]+)\)', out)]
     far = sum(1 for a, b in zip(at, at[1:]) if math.hypot(b[0] - a[0], b[1] - a[1]) > 5.0)
     return None if len(at) > 20 and far > 0.8 * (len(at) - 1) else f'{far} of {len(at) - 1} half seconds were run'
+
+
+def rose_laps(out):
+    # Rose's legs from point to point of the ring, sampled every 10 ticks: with no detour the longest takes 90.
+    at = [(int(t), p) for t, p in re.findall(r'walk Rose of 842 tick (\d+).*? to (\([^)]*\))', out)]
+    turns = [b[0] for a, b in zip(at, at[1:]) if a[1] != b[1]]
+    longest = max((b - a for a, b in zip(turns, turns[1:])), default=9999)
+    return None if len(turns) >= 40 and longest <= 120 else f'{len(turns)} legs, the longest {longest} ticks'
+
+
+def quiet_after_quit(out):
+    # The Ixi marching cues (bank 373) play before Quit and none is left once the title scene runs.
+    if 'Quit on tick 400' not in out:
+        return 'no Quit'
+    before, after = out.split('Quit on tick 400', 1)
+    lines = re.findall(r'VOICES tick \d+ [^\n]*', after)
+    if '"373:17 ' not in before:
+        return 'no Ixi march before Quit'
+    if len(lines) < 5:
+        return f'{len(lines)} voice lines after Quit'
+    bad = sum('"373:' in l for l in lines)
+    return f'{bad} of {len(lines)} voice lines after Quit have an Ixi cue' if bad else None
 
 
 def card_row(path, row=1):
@@ -279,6 +315,9 @@ SCENARIOS = [
     ('the raiders of Cogham come in by the hero, six at a time, and Giovanni starts at his own place (report 227)', 'SPEC-0006 Character activation, Per tick, streaming block; SPEC-0045 842 slot thread (keep true)', 60, 842, ['--flag', '53', '--flag', '197', '--start', '171,1430'], {'NEOPETS_TRACE_BIND': '1', 'NEOPETS_TRACE_PLACE': '20:110,1660,140', **STILL}, both(both(count(r'stream 842 slot 0 tick 1: ', 6), count(r'stream 842 slot 0 tick \d+: Giovanni', 1)), has(r'stream 842 slot 0 tick 21: Giovanni the Explorer \(entity Some\(7\)\) at \(82\.9, 1645\.5\), 6 bound of 14'))),
     ('Rose runs with her Ixi Spearman in at the same time when Cogham is walked into from the road (report 228)', 'SPEC-0045 842 slot thread (movement type 2); this build choice R-0303 (the first fill)', 1101, 851, ['--flag', '33', '--start', '250,1257'], {'NEOPETS_TRACE_BIND': '1', 'NEOPETS_TRACE_PATROL': '30', 'NEOPETS_TRACE_PLACE': '60:197,1277,120;160:174,1300,120;400:174,1349,120;700:186,1395,120', **STILL}, both(rose_runs, has(r'stream 842 slot 0 tick (\d+): Ixi Spearman \(entity Some\(4\)\)[^\n]*\n[^\n]*stream 842 slot 0 tick \1: Rose '))),
     ('Rose still runs when the hero comes back from the far side of Cogham', 'this build choice R-0303 (the movement type kept over a release)', 901, 842, ['--flag', '53', '--flag', '197', '--start', '171,1430'], {'NEOPETS_TRACE_BIND': '1', 'NEOPETS_TRACE_PATROL': '30', 'NEOPETS_TRACE_PLACE': '60:60,1740,140;160:171,1430,140', **STILL}, both(count(r'stream 842 slot 0 tick \d+: Rose ', 2), rose_runs)),
+    ('Rose runs round her tree with no detours (report 230)', 'SPEC-0018 Incremental locate (probe form); SPEC-0029 2a step 4; this build choice R-0304', 3000, 842, ['--flag', '53', '--flag', '197', '--start', '171,1430'], {'NEOPETS_TRACE_PATROL': '10', **STILL}, rose_laps),
+    ('the Ixi march goes quiet on Quit and on loading another save (reports 229 and 231)', 'this build choice: a new game cuts off what the old one left playing', 900, 842, ['--flag', '53', '--flag', '197', '--start', '171,1430'], {'NEOPETS_TRACE_VOICES': '1', 'NEOPETS_TRACE_QUIT': '400', **STILL}, quiet_after_quit),
+    ('the meadow of 717 and the ledge of 1130 are solid ground, the path strips of 934 are layers (report 233)', 'SPEC-0003 TEST', 1, 717, [], {'NEOPETS_TRACE_CORES': '717,934,1130'}, both(both(has(r'CORE 717 part 0: .* [1-9]\d* ground at'), has(r'CORE 1130 part 30: .* [1-9]\d* ground at')), both(has(r'CORE 934 part 440: .* 0 ground'), has(r'CORE 934 part 437: .* 0 ground')))),
     ('the Cogham mayor takes the eye patch: the whole scene plays and ends', 'SPEC-0045 842 trigger 2, first scene; R-0255 (the Red Negg)', 1900, 842, ['--flag', '53', '--flag', '54', '--flag', '55', '--flag', '199', '--give', '9', '--start', '190,1690'], {'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_GOD': '1'}, both(has(r'stat-up item 174'), has(r'flags on \[56, 201\] off \[\] on tick 1\d\d\d'))),
     ('the Cogham thanks scene shows the villagers it moves and gives the cloak', 'SPEC-0045 842 trigger 2, second scene; this build choice R-0297 (set 5)', 1900, 842, ['--flag', '53', '--flag', '54', '--flag', '55', '--flag', '56', '--flag', '57', '--flag', '58', '--flag', '199', '--flag', '286', '--start', '190,1690'], {'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_GOD': '1'}, both(both(has(r'region 848 for slot 0'), has(r'entity walks \[(?=[^]]*35)(?=[^]]*36)(?=[^]]*37)(?=[^]]*38)(?=[^]]*39)[^]]*40')), both(has(r'Held items at the end: \[\(126, 1\)\]'), has(r'flags on \[59\] off \[\] on tick 1\d\d\d')))),
     scene('the 1397 statue puzzle: four levers, the lift and flag 700', 'SPEC-0041 1397', 3400, 1397, '441,-37,-2', (), {'TRACE_SQUARE': '30,270,510,780,1020,1290,1560', 'TRACE_PLACE': '750:590,-37,-2;1260:589,37,-2;1530:620,0,0'}, 'c7', 'c7', 'c8', 'f700'),
@@ -317,7 +356,7 @@ SCENARIOS = [
     ('1017: a guild member speaks', 'SPEC-0043 1017 proximity routines', 200, 1017, ['--flag', '85', '--flag', '297', '--start', '5.3,-12'], {'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_PUSH': '5.3,-19.1', 'NEOPETS_TRACE_SQUARE': '60,70,80'}, has(r'LevelMsg line 28 on')),
     ('777: the three captive guards hold animation 53', 'SPEC-0045 777 thread 12', 300, 777, ['--flag', '592'], {'NEOPETS_TRACE_FACING': 'Burhold', **STILL}, has(r'FACING 299 .* clip 53 ')),
     ('991: a sign is read with Square', 'SPEC-0045 991 sign routine', 120, 991, ['--start', '1159,-246,59'], {'NEOPETS_TRACE_SQUARE': '30,60', **STILL}, has(r'LevelMsg line 3 on')),
-    ('224: Ixi pushed into walls and houses slide along them', 'SPEC-0056 Wall confinement, Navigation step', 6000, 842, ['--flag', '1'], {'NEOPETS_TRACE_STUCK': 'Ixi', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_DUEL': '1500'}, ixi_keep_moving),
+    ('224: Ixi pushed into walls and houses slide along them', 'SPEC-0056 Wall confinement, Navigation step', 6000, 842, ['--seed', '2', '--flag', '1'], {'NEOPETS_TRACE_STUCK': 'Ixi', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_DUEL': '1500'}, ixi_keep_moving),
     ('1096: the tower base door stands open after the Draik', 'SPEC-0041 1096 CB11', 110, 1096, ['--flag', '45'], {'NEOPETS_TRACE_OBJS': '100,1-1', **STILL}, has(r'obj 1: .*anim Some\(\(8, ')),
     ('864: the exit doors stand open after the fight (58)', 'SPEC-0044 864 Init', 110, 864, ['--flag', '58'], {'NEOPETS_TRACE_OBJS': '100,93-94', **STILL}, both(has(r'obj 93: .*anim Some\(\(8, '), has(r'obj 94: .*anim Some\(\(8, '))),
     ('1056: the yard objects stand there', 'SPEC-0044 1056 thread A', 110, 1056, ['--flag', '22'], {'NEOPETS_TRACE_OBJS': '100,1-10', **STILL}, both(has(r'obj 5: drawn at Some'), has(r'obj 10: drawn at Some'))),
@@ -334,7 +373,7 @@ def main():
     for name, spec, ticks, pack, args, env, test in SCENARIOS:
         if words and not any(w in name for w in words):
             continue
-        cmd = [exe, '--play-trace', str(ticks), '--pack', str(pack), '--seed', '1'] + args
+        cmd = [exe, '--play-trace', str(ticks), '--pack', str(pack)] + ([] if '--seed' in args else ['--seed', '1']) + args
         try:
             r = subprocess.run(cmd, env=dict(env0, **env), capture_output=True, text=True, errors='replace', stdin=subprocess.DEVNULL, timeout=400)
             problem = test(r.stdout + r.stderr)

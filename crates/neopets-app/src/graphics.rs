@@ -410,20 +410,16 @@ fn apply_textures(settings: Res<DisplaySettings>, mut images: ResMut<Assets<Imag
     }
 }
 
-/// The colour grade from the settings.
-/// A world's brightness lift, by the user's choice: the night swamp 722 was too dark to play
-/// under its story haze (user reports 140 and 141; this build's presentation, not in any spec).
-/// NEOPETS_WORLD_LIFT="pack:lift" adds or overrides one (diagnostic; lift 1 is none).
+/// A world's brightness lift (this build's presentation, not in any spec): none now. The night
+/// swamp 722 had 1.8 by the user's choice (reports 140 and 141) until the user took it back
+/// (report 232). NEOPETS_WORLD_LIFT="pack:lift" adds one (diagnostic; lift 1 is none).
 fn world_lift(pack: u32) -> f32 {
     if let Some((p, l)) = std::env::var("NEOPETS_WORLD_LIFT").ok().and_then(|v| v.split_once(':').and_then(|(a, b)| Some((a.trim().parse::<u32>().ok()?, b.trim().parse::<f32>().ok()?)))) {
         if p == pack {
             return l;
         }
     }
-    match pack {
-        722 => 1.8,
-        _ => 1.0,
-    }
+    1.0
 }
 
 /// The tint of an ungated atmosphere zone for the scene pass (SPEC-0046 step 10, draw 2): B's RGB
@@ -461,6 +457,12 @@ fn apply_grade(settings: Res<DisplaySettings>, state: Option<Res<crate::PlayStat
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// User report 232: the night swamp 722 is drawn as dark as the rest again.
+    #[test]
+    fn no_world_is_brightened() {
+        assert!([722, 842, 909].iter().all(|&k| world_lift(k) == 1.0));
+    }
 
     #[test]
     fn mipmaps_halve_down_to_one_texel() {

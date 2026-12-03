@@ -188,6 +188,8 @@ pub struct EffectsLink {
     engine: Arc<Mutex<neopets_sim::cues::Effects>>,
     blocks: HashMap<u32, Option<Arc<neopets_sim::cues::BlockDef>>>,
     spawned: bool,
+    /// The game (`Play::generation`) whose voices the engine is playing.
+    generation: u32,
 }
 
 /// Load the blocks the slots want, pass the game's cue requests to the engine, and report the
@@ -201,6 +203,7 @@ pub fn sync_effects(
 ) {
     let _span = crate::perf::span("sync_effects");
     let Some(mut state) = state else { return };
+    let link = &mut *link;
     if !link.spawned {
         link.spawned = true;
         let h = sources.add(EffectsSource { engine: link.engine.clone() });
@@ -208,61 +211,85 @@ pub fn sync_effects(
         // sample to start over from (it grew about 21 MB a minute for good).
         commands.spawn((AudioPlayer(h), PlaybackSettings::ONCE));
     }
-    let p = &mut state.play;
-    let mut wanted: Vec<u32> = p.sound.slots.iter().flatten().copied().collect();
-    for r in &p.sound.requests {
-        if let neopets_sim::sound::Request::Play { block, .. } = r {
-            if !wanted.contains(block) {
-                wanted.push(*block);
+    link.pass(&mut state.play, archive.as_deref_mut());
+}
+
+impl EffectsLink {
+    /// The headless trace's audio side (NEOPETS_TRACE_VOICES): one pass, then a tick's sound.
+    pub fn trace_pass(&mut self, p: &mut crate::play::Play, archive: &mut crate::Archive) {
+        self.pass(p, Some(archive));
+        if let Ok(mut e) = self.engine.lock() {
+            e.render(&mut vec![0.0; 2 * neopets_sim::synth::RATE as usize / 60]);
+        }
+    }
+
+    fn pass(&mut self, p: &mut crate::play::Play, mut archive: Option<&mut crate::Archive>) {
+        let link = self;
+        // A new game in place of the old one (a save or save state loaded, a warp, Quit): its voice
+        // list is new, so nothing would ever stop what the old game left playing, and its ids start
+        // again (reports 229 and 231: an Ixi's walk loop went on for good).
+        // NEOPETS_KEEP_OLD_VOICES: as before (diagnostic, for measuring it).
+        if std::mem::replace(&mut link.generation, p.generation) != p.generation && std::env::var_os("NEOPETS_KEEP_OLD_VOICES").is_none() {
+            if let Ok(mut e) = link.engine.lock() {
+                e.clear();
+            }
+            p.sound_finished.clear();
+        }
+        let mut wanted: Vec<u32> = p.sound.slots.iter().flatten().copied().collect();
+        for r in &p.sound.requests {
+            if let neopets_sim::sound::Request::Play { block, .. } = r {
+                if !wanted.contains(block) {
+                    wanted.push(*block);
+                }
             }
         }
-    }
-    for b in wanted {
-        if !link.blocks.contains_key(&b) {
-            let def = archive.as_deref_mut().and_then(|a| {
-                let crate::Archive { disc, index } = a;
-                let bytes = index.read(disc, b).ok()?;
-                match neopets_data::block::Block::parse(&bytes) {
-                    Ok(blk) => Some(Arc::new(block_def(b, &blk))),
-                    Err(e) => {
-                        error!("Block {b}: {e}");
-                        None
+        for b in wanted {
+            if !link.blocks.contains_key(&b) {
+                let def = archive.as_mut().and_then(|a| {
+                    let crate::Archive { disc, index } = &mut **a;
+                    let bytes = index.read(disc, b).ok()?;
+                    match neopets_data::block::Block::parse(&bytes) {
+                        Ok(blk) => Some(Arc::new(block_def(b, &blk))),
+                        Err(e) => {
+                            error!("Block {b}: {e}");
+                            None
+                        }
                     }
-                }
-            });
-            link.blocks.insert(b, def);
-        }
-        if link.blocks.get(&b).is_some_and(Option::is_some) {
-            p.sound.loaded.insert(b);
-        }
-    }
-    let requests = std::mem::take(&mut p.sound.requests);
-    let mut not_started = Vec::new();
-    if let Ok(mut e) = link.engine.lock() {
-        for r in requests {
-            match r {
-                neopets_sim::sound::Request::Play { id, block, cue, volume, pan } => {
-                    let started = match link.blocks.get(&block) {
-                        Some(Some(def)) => e.play(id, def.clone(), cue, volume, pan),
-                        _ => false,
-                    };
-                    // A voice the engine never started is forgotten by the sim too.
-                    if !started {
-                        not_started.push(id);
-                    }
-                }
-                neopets_sim::sound::Request::Set { id, volume, pan } => e.set(id, volume, pan),
-                neopets_sim::sound::Request::Stop { id } => e.stop(id, false),
+                });
+                link.blocks.insert(b, def);
+            }
+            if link.blocks.get(&b).is_some_and(Option::is_some) {
+                p.sound.loaded.insert(b);
             }
         }
-        p.sound_finished.extend(e.take_finished());
-        // NEOPETS_TRACE_VOICES: the engine's running cues once a second, with the game's voice
-        // count (a test tool of this build, for sounds that do not stop).
-        if p.ticks % 60 == 0 && std::env::var_os("NEOPETS_TRACE_VOICES").is_some() {
-            println!("VOICES tick {} ({} kept by the game): {:?}; synth {:?}; streams {:?}; bank {:?} at {}; stinger {}", p.ticks, p.sound.voices(), e.describe(), e.synth.describe(), p.music.channels, p.bank_music.playing, p.bank_music.volume, p.stinger_playing);
+        let requests = std::mem::take(&mut p.sound.requests);
+        let mut not_started = Vec::new();
+        if let Ok(mut e) = link.engine.lock() {
+            for r in requests {
+                match r {
+                    neopets_sim::sound::Request::Play { id, block, cue, volume, pan } => {
+                        let started = match link.blocks.get(&block) {
+                            Some(Some(def)) => e.play(id, def.clone(), cue, volume, pan),
+                            _ => false,
+                        };
+                        // A voice the engine never started is forgotten by the sim too.
+                        if !started {
+                            not_started.push(id);
+                        }
+                    }
+                    neopets_sim::sound::Request::Set { id, volume, pan } => e.set(id, volume, pan),
+                    neopets_sim::sound::Request::Stop { id } => e.stop(id, false),
+                }
+            }
+            p.sound_finished.extend(e.take_finished());
+            // NEOPETS_TRACE_VOICES: the engine's running cues once a second, with the game's voice
+            // count (a test tool of this build, for sounds that do not stop).
+            if p.ticks % 60 == 0 && std::env::var_os("NEOPETS_TRACE_VOICES").is_some() {
+                println!("VOICES tick {} ({} kept by the game): {:?}; synth {:?}; streams {:?}; bank {:?} at {}; stinger {}", p.ticks, p.sound.voices(), e.describe(), e.synth.describe(), p.music.channels, p.bank_music.playing, p.bank_music.volume, p.stinger_playing);
+            }
         }
+        p.sound.not_started(&not_started);
     }
-    p.sound.not_started(&not_started);
 }
 
 /// The Sound page's volumes, handed to the game each frame (play.rs `sound_levels`), and the

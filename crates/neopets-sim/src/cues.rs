@@ -392,6 +392,14 @@ impl Effects {
         std::mem::take(&mut self.finished)
     }
 
+    /// Everything silent at once: the sound driver's reset of a world teardown (SPEC-0026 Quit teardown, "the sound ...
+    /// replaced by a new game's"). What ended is not reported: the ids belong to the game that is gone.
+    pub fn clear(&mut self) {
+        self.synth.clear();
+        self.instances.clear();
+        self.finished.clear();
+    }
+
     pub fn playing(&self, id: usize) -> bool {
         self.instances.iter().any(|i| i.id == id)
     }
@@ -712,6 +720,21 @@ mod tests {
         assert!(!e.play(8, b.clone(), 5, 1024, None));
         assert!(!e.play(8, b.clone(), -1, 1024, None));
         assert!(!e.play(8, b, 0, 0, None));
+    }
+
+    /// Reports 229 and 231: an endless cue of a game that was replaced (a save load, Quit).
+    #[test]
+    fn clear_silences_an_endless_cue() {
+        let mut b = block(vec![cmd(1, [0; 3], 0), cmd(43, [0; 3], 0)], vec![CueDef { volume: 120, count: 2, ..Default::default() }]);
+        Arc::get_mut(&mut b).unwrap().voices.get_mut(&0).unwrap().2.loop_start = Some(0);
+        let mut e = Effects::default();
+        assert!(e.play(7, b, 0, 1024, None));
+        let mut out = vec![0.0; 2 * 48_000];
+        e.render(&mut out);
+        assert!(e.playing(7), "the sample loops");
+        e.clear();
+        assert!(!e.playing(7) && e.synth.active() == 0);
+        assert!(e.take_finished().is_empty());
     }
 
     #[test]

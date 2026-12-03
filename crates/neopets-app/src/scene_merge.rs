@@ -182,6 +182,53 @@ fn split_fading(p: &neopets_data::model::MeshPart) -> (Vec<u32>, Vec<u32>) {
     (solid, faded)
 }
 
+/// Whether a texture has soft alpha (see `Built::soft`).
+fn soft_texture(t: &neopets_data::model::ModelTexture) -> bool {
+    std::env::var_os("NEOPETS_NO_SOFT").is_none() && t.image.rgba.chunks_exact(4).any(|q| (16..240).contains(&q[3]))
+}
+
+/// The solid core of a flat fading part (`i`): for each triangle, whether it is solid at all three
+/// corners and is itself the ground there, with nothing solid lying just under it. Such a triangle
+/// writes depth (SPEC-0003 TEST); a meadow whose edge alone fades is ground, not a layer over it.
+/// In user report 233 all of the 717 meadow (part 0) was drawn blended, writing none, and the black
+/// posts of the mine 180 units behind and below it drew over it. A strip over other ground stays a
+/// layer: the ground under it writes the depth. `soft` and `fading` are the parts so made, and
+/// `layered` the triangles already left as layers, so two level triangles cannot both be.
+fn flat_core(m: &neopets_data::model::ModelData, tris: &TriGrid, i: usize, soft: &[bool], fading: &[bool], layered: &[Vec<bool>]) -> Vec<bool> {
+    let solid = |j: usize, t: usize| m.parts[j].indices[t * 3..t * 3 + 3].iter().all(|&v| m.parts[j].colors.get(v as usize).is_some_and(|c| c[3] >= 120.0 / 128.0));
+    let over = ground_under(m, tris, i, &|j, t| soft[j] || (fading[j] && !solid(j, t)) || layered[j].get(t).copied().unwrap_or(false), 0.02);
+    over.iter().enumerate().map(|(t, &o)| !o && solid(i, t)).collect()
+}
+
+/// The flat fading parts of a world and, for each, its triangles, those solid at all three corners
+/// and those of its core (see `flat_core`), and the middle of the core's widest; for the trace.
+pub fn flat_cores(m: &neopets_data::model::ModelData) -> Vec<(usize, [usize; 3], Option<Vec3>)> {
+    let tris = TriGrid::new(m);
+    let fading: Vec<bool> = m.parts.iter().map(crate::vertex_fades).collect();
+    let soft: Vec<bool> = m.parts.iter().map(|q| q.texture.is_some_and(|t| soft_texture(&m.textures[t]))).collect();
+    let mut layered = vec![Vec::new(); m.parts.len()];
+    let mut out = Vec::new();
+    for (i, p) in m.parts.iter().enumerate() {
+        if fading[i] && !soft[i] && has_flat_core(p) {
+            let core = flat_core(m, &tris, i, &soft, &fading, &layered);
+            let area = |t: &[u32]| {
+                let [a, b, c] = [t[0], t[1], t[2]].map(|k| Vec3::from(p.positions[k as usize]));
+                ((b - a).cross(c - a).length(), (a + b + c) / 3.0)
+            };
+            let widest = p.indices.chunks_exact(3).zip(&core).filter(|(_, c)| **c).map(|(t, _)| area(t)).max_by(|a, b| a.0.total_cmp(&b.0));
+            out.push((i, [core.len(), split_fading(p).0.len() / 3, core.iter().filter(|&&c| c).count()], widest.map(|w| w.1)));
+            layered[i] = core.iter().map(|c| !c).collect();
+        }
+    }
+    out
+}
+
+/// Whether a fading part is one `flat_core` is for: flat, blended the ordinary way (ALPHA 0x44; a
+/// pool of light adds), and neither scrolling, stepped nor an environment map.
+fn has_flat_core(p: &neopets_data::model::MeshPart) -> bool {
+    lies_flat(p) && p.alpha.is_none_or(|a| a & 0xff == 0x44) && p.scroll.is_none() && !p.env_map && p.flipbook.is_none()
+}
+
 /// A built scene kept for a respawn: its model, its pass-0 part signatures, its materials and
 /// which parts were spawned as twins of another drawn scene.
 pub struct Built {
@@ -214,7 +261,7 @@ impl Built {
         let shared = vec![false; model.parts.len()];
         let mut opaque = HashMap::new();
         let mut blend = HashMap::new();
-        let soft: Vec<bool> = model.textures.iter().map(|t| std::env::var_os("NEOPETS_NO_SOFT").is_none() && t.image.rgba.chunks_exact(4).any(|q| (16..240).contains(&q[3]))).collect();
+        let soft: Vec<bool> = model.textures.iter().map(soft_texture).collect();
         let mut cut = HashMap::new();
         for p in &model.parts {
             if let Some(t) = p.texture.filter(|&t| p.flipbook.is_none() && !p.env_map && p.scroll.is_none() && soft[t] && !crate::vertex_fades(p)) {
@@ -347,6 +394,12 @@ pub fn spawn(
     // no depth).
     let soft_or_fading: Vec<bool> = m.parts.iter().map(|q| q.texture.is_some_and(|t| b.soft[t]) || crate::vertex_fades(q)).collect();
     let not_ground = |j: usize| soft_or_fading[j];
+    // For `flat_core`, and the triangles of fading parts left as layers.
+    let fading: Vec<bool> = m.parts.iter().map(crate::vertex_fades).collect();
+    let soft_textured: Vec<bool> = m.parts.iter().map(|q| q.texture.is_some_and(|t| b.soft[t])).collect();
+    let mut layered: Vec<Vec<bool>> = vec![Vec::new(); m.parts.len()];
+    // NEOPETS_FLAT_LAYERS: flat fading parts are layers through and through, as before (diagnostic).
+    let no_flat_core = std::env::var_os("NEOPETS_FLAT_LAYERS").is_some();
     // NEOPETS_NO_OVERLAY: flat parts over other ground stay in the depth prepass (diagnostic).
     let no_overlay = std::env::var_os("NEOPETS_NO_OVERLAY");
     // Each part's triangles already drawn outside the prepass (empty: none).
@@ -483,7 +536,8 @@ pub fn spawn(
         // solid at all three corners draw as solid, so that what lies behind them stays hidden (user's F8 view 16); the rest
         // blend. Done by triangle, as Bevy's prepass does not see vertex alpha (see `vertex_fades`).
         // A flat fading strip (a path edge) is drawn only blended, with no solid core, so ambient
-        // occlusion draws no crease along it (user's F8 view 20). A flat part that is soft only
+        // occlusion draws no crease along it (user's F8 view 20), but for the triangles that are
+        // the ground themselves (`flat_core`, user report 233). A flat part that is soft only
         // through its texture keeps the cut core of SPEC-0003: without it the 758 street wrote no
         // depth and the water drawn after it showed through (user report 115).
         // NEOPETS_SOFT_LAYER brings back the layer for those too (diagnostic).
@@ -499,12 +553,28 @@ pub fn spawn(
         if (layer || core_out) && std::env::var_os("NEOPETS_TRACE_LAYER").is_some() {
             println!("LAYER {pack} part {i} tex {:?} fades {fades} soft {soft} core outside {core_out}", p.texture);
         }
-        let split = (fades && !layer && !scrolling && env.is_none()).then(|| split_fading(p)).filter(|(solid, _)| !solid.is_empty());
+        let split = if !fades || scrolling || env.is_some() {
+            None
+        } else if !layer {
+            Some(split_fading(p))
+        } else if no_flat_core || soft_textured[i] || !has_flat_core(p) {
+            None
+        } else {
+            let core = flat_core(m, &tris, i, &soft_textured, &fading, &layered);
+            let pick = |side: bool| p.indices.chunks_exact(3).zip(&core).filter(|(_, c)| **c == side).flat_map(|(t, _)| t.iter().copied()).collect::<Vec<u32>>();
+            let sides = (pick(true), pick(false));
+            layered[i] = core.iter().map(|c| !c).collect();
+            Some(sides)
+        }
+        .filter(|(solid, _)| !solid.is_empty());
         let mesh = match &split {
             Some((solid, faded)) => {
                 let t = p.texture.unwrap_or(0);
                 let mut e = commands.spawn((Mesh3d(meshes.add(part_mesh(&neopets_data::model::MeshPart { indices: solid.clone(), ..p.clone() }))), MeshMaterial3d(b.textures[t].clone()), Transform::IDENTITY, part, b.sigs[i]));
                 count += 1;
+                if layer {
+                    e.insert(bevy::light::NotShadowCaster);
+                }
                 if let Some(z) = p.zone {
                     e.insert(ZoneGate(pack, z));
                 }
@@ -630,4 +700,42 @@ pub fn spawn(
         }
     }
     count
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use neopets_data::model::{MeshPart, ModelData};
+
+    /// A flat strip of two triangles at height `y` from `x` to `x + 8`, its corners solid, and a
+    /// third triangle beyond it that fades out.
+    fn strip(x: f32, y: f32) -> MeshPart {
+        let positions = vec![[x, y, 0.0], [x + 8.0, y, 0.0], [x, y, 8.0], [x + 8.0, y, 8.0], [x + 16.0, y, 0.0]];
+        let mut colors = vec![[1.0; 4]; 5];
+        colors[4][3] = 0.0;
+        MeshPart { normals: vec![[0.0, 1.0, 0.0]; 5], uvs: vec![[0.0; 2]; 5], raw_colors: vec![[128; 4]; 5], colors, positions, indices: vec![0, 1, 2, 1, 3, 2, 1, 4, 3], alpha: Some(0x44), scroll: None, env_map: false, flipbook: None, ..crate::placeholder::part() }
+    }
+
+    fn cores(parts: Vec<MeshPart>) -> Vec<Vec<bool>> {
+        let m = ModelData { parts, ..Default::default() };
+        let tris = TriGrid::new(&m);
+        let (soft, fading) = (vec![false; m.parts.len()], vec![true; m.parts.len()]);
+        let mut layered = vec![Vec::new(); m.parts.len()];
+        for i in 0..m.parts.len() {
+            let core = flat_core(&m, &tris, i, &soft, &fading, &layered);
+            layered[i] = core.iter().map(|c| !c).collect();
+        }
+        layered.iter().map(|l| l.iter().map(|c| !c).collect()).collect()
+    }
+
+    /// User report 233: ground that fades only at its edge is solid inside, with or without
+    /// something far below; a strip just over it stays a layer.
+    #[test]
+    fn fading_ground_is_solid_inside_and_a_strip_over_it_is_a_layer() {
+        assert_eq!(cores(vec![strip(0.0, 0.0)]), [[true, true, false]]);
+        assert_eq!(cores(vec![strip(0.0, 0.0), strip(0.0, -40.0)]), [[true, true, false], [true, true, false]]);
+        assert_eq!(cores(vec![strip(0.0, 0.0), strip(0.0, 0.07)]), [[true, true, false], [false, false, false]]);
+        // Two level ones: only one is left as a layer, so one of them writes the depth.
+        assert_eq!(cores(vec![strip(0.0, 0.0), strip(0.0, 0.0)]), [[false, false, false], [true, true, false]]);
+    }
 }

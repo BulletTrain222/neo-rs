@@ -15,7 +15,7 @@ pub const CLOUD_HOVER: f32 = 2.0;
 /// rig contract's bone 11 is not recoverable; this is the stand-in's choice).
 pub const COMPANION_RIDE: f32 = CLOUD_HOVER + 4.9;
 
-fn part() -> MeshPart {
+pub(crate) fn part() -> MeshPart {
     MeshPart {
         tree: 0,
         leaf_offset: 0,
