@@ -1309,12 +1309,18 @@ struct StreamRec {
     tuning: Option<neopets_data::monster::Tuning>,
     drop: Option<neopets_data::region::ItemPoint>,
     bound: Option<u64>,
+    /// The movement type a script gave a character of a streaming slot, kept over a release (this
+    /// build's choice, R-0303).
+    move_type: u8,
 }
 
 /// SPEC-0006 streaming constants: the bind and release range (squared, 280 units), the swap
 /// margin (added to a squared distance, a quirk kept) and the most objects a block owns.
 const STREAM_RANGE: f32 = 78_400.0;
 const STREAM_MARGIN: f32 = 20.0;
+/// This build's choice (R-0303): how near the first of a set has to be (squared, 250 units) before a
+/// streaming slot of the world ahead takes its characters in.
+const STREAM_FIRST: f32 = 62_500.0;
 const BLOCK_OBJECTS: usize = 15;
 
 /// A flash of the Cloud Beast's effects (this build's own look): where, the ticks left of its
@@ -1412,6 +1418,8 @@ enum Wait {
     Bars,
     Dialog,
     Loads,
+    /// The streaming slots of a world have taken their first characters in (WaitFilled).
+    Filled(u32),
     /// The hero within a horizontal distance of a point.
     HeroNear([f32; 3], f32),
     /// A LevelPrompt's answer, then `on_answer` of the pack's routine.
@@ -1916,6 +1924,8 @@ pub struct Play {
     /// embedded caps SetMaxActiveAI set (default 6).
     blocks: HashMap<(u32, u8), Vec<StreamRec>>,
     max_active: HashMap<u32, usize>,
+    /// Streaming slots whose first characters are still to come in (`stream_pack`).
+    unfilled: std::collections::HashSet<(u32, u8)>,
     /// The duel's shared slots (SPEC-0029 Behavior 19), its words, and the loop-B summons.
     duel: neopets_sim::fyora::Slots,
     duel_words: neopets_sim::fyora::Words,
@@ -3013,6 +3023,7 @@ impl Play {
             cycle_walk: false,
             blocks: HashMap::new(),
             max_active: HashMap::new(),
+            unfilled: Default::default(),
             duel: [None; 4],
             duel_words,
             serpent_words,
@@ -4066,6 +4077,7 @@ impl Play {
             }
             Wait::Dialog => !self.dialogue_open,
             Wait::Loads => self.region_wanted.is_empty() && self.loads_out == 0,
+            Wait::Filled(pack) => !self.unfilled.iter().any(|&(p, _)| p == pack),
             Wait::WheelSpin => self.wheel_spin.is_none(),
             Wait::HeroFree => !self.hero_busy(),
             Wait::HeroOneShot => self.player.loco.state != neopets_sim::hero::ONE_SHOT,
@@ -4946,6 +4958,7 @@ impl Play {
                 }
                 Action::Sleep { ticks } => return Some(Wait::Ticks(ticks)),
                 Action::WaitLoads => return Some(Wait::Loads),
+                Action::WaitFilled => return Some(Wait::Filled(pack)),
                 Action::WaitDialog => return Some(Wait::Dialog),
                 Action::GroupEffectsStop { group } => {
                     let w = [&self.world].into_iter().chain(self.other.as_ref()).find(|w| w.pack == pack);
@@ -5328,6 +5341,7 @@ impl Play {
                     self.slot_arrived.remove(&(pack, slot));
                     self.characters.retain(|c| !(c.pack == pack && c.slot == slot));
                     self.blocks.remove(&(pack, slot));
+                    self.unfilled.remove(&(pack, slot));
                     match region {
                         Some(r) => {
                             self.slot_regions.insert((pack, slot), r);
@@ -10754,9 +10768,12 @@ impl Play {
                     continue;
                 }
                 let drop = usize::try_from(pl.drop).ok().and_then(|i| items.get(i).copied());
-                recs.push(StreamRec { pl, model, anim, row, tuning, drop, bound: None });
+                recs.push(StreamRec { pl, model, anim, row, tuning, drop, bound: None, move_type: 0 });
             }
             self.blocks.insert((pack, slot), recs);
+            if slot != EMBEDDED_SLOT {
+                self.unfilled.insert((pack, slot));
+            }
             self.stream_pack(pack, slot);
             return;
         }
@@ -10865,6 +10882,17 @@ impl Play {
         // The eligible, gated records within range, nearest first (the earlier record wins a tie).
         let mut near: Vec<(usize, f32)> = recs.iter().enumerate().filter(|&(i, r)| eligible(i, r)).map(|(i, r)| (i, d2(r.pl.position))).filter(|&(i, d)| d < STREAM_RANGE && cell(recs[i].pl.position)).collect();
         near.sort_by(|a, b| a.1.total_cmp(&b.1));
+        // This build's choice (R-0303): a set loaded for the world ahead comes in together, once the
+        // hero is 30 units inside the range of its nearest record. The original reads the pack and
+        // the set from the disc while the hero walks on; this build has them at once, with the hero
+        // still at the edge of the range, so Cogham's Ixi came in 52 ticks before the villager he
+        // chases and the script's movement type found nobody (user report 228).
+        if self.unfilled.contains(&(pack, slot)) {
+            if pack != self.world.pack && near.first().is_none_or(|n| n.1 > STREAM_FIRST) {
+                return;
+            }
+            self.unfilled.remove(&(pack, slot));
+        }
         let mut near = near.into_iter().peekable();
         let mut binds = Vec::new();
         if let (Some((far, fd)), Some(&(i, d))) = (farthest, near.peek()) {
@@ -10882,8 +10910,12 @@ impl Play {
         // the record, and a rebind starts from them (SPEC-0056 Release and rebind, corrected
         // 2026-11-09).
         let left: Vec<(u64, [f32; 3], [f32; 3])> = self.characters.iter().filter(|c| release.contains(&c.id) && c.enemy.as_ref().is_none_or(|e| e.state != 7)).map(|c| (c.id, c.position, c.facing)).collect();
+        let gaits: Vec<(u64, u8)> = self.characters.iter().filter(|c| slot != EMBEDDED_SLOT && release.contains(&c.id)).map(|c| (c.id, c.move_type)).collect();
         let recs = self.blocks.get_mut(&(pack, slot)).unwrap_or_else(|| unreachable!());
         for (r, &f) in recs.iter_mut().zip(&free) {
+            if let Some(&(_, kind)) = r.bound.and_then(|id| gaits.iter().find(|g| g.0 == id)) {
+                r.move_type = kind;
+            }
             if let Some(&(_, at, facing)) = r.bound.and_then(|id| left.iter().find(|l| l.0 == id)) {
                 r.pl.position = at;
                 r.pl.facing = facing;
@@ -10905,6 +10937,10 @@ impl Play {
             }
             if let Some(r) = self.blocks.get_mut(&(pack, slot)).and_then(|b| b.get_mut(i)) {
                 r.bound = Some(id);
+                let kind = r.move_type;
+                if let Some(c) = self.characters.iter_mut().find(|c| c.id == id && kind != 0) {
+                    c.move_type = kind;
+                }
             }
         }
     }
@@ -13746,6 +13782,7 @@ impl Play {
         self.borrowed.retain(|(pack, _), _| resident.contains(pack));
         self.blocks.retain(|(pack, _), _| resident.contains(pack));
         self.max_active.retain(|pack, _| resident.contains(pack));
+        self.unfilled.retain(|(pack, _)| resident.contains(pack));
         // A released world's script threads end with its module (SPEC-0030 Lifetime: the
         // module's threads last until its buffer is released).
         self.threads.retain(|t| resident.contains(&t.pack));

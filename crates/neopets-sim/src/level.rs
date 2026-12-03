@@ -158,6 +158,9 @@ pub enum Action {
     Sleep { ticks: u32 },
     /// Wait until no world or character load is active.
     WaitLoads,
+    /// Wait until the world's streaming slots have taken their first characters in (this build's
+    /// choice, R-0303: the disc's read time, which the original has and this build has not).
+    WaitFilled,
     /// Wait until no dialogue box is up.
     WaitDialog,
     /// PlayEntityAnim (row 105; WAIT waits for its end) or, with `looped`, LoopEntityAnim
@@ -3152,7 +3155,7 @@ pub fn on_init(pack: u32, state: &mut GameState) -> Vec<Action> {
             if !state.flag(198) {
                 v.push(Action::InitObjOn { obj: 1, end: false });
             }
-            v.push(Action::WaitLoads);
+            v.extend([Action::WaitLoads, Action::WaitFilled]);
             v.extend([3, 5, 7].map(|entity| Action::MoveType { entity, kind: 2 }));
             v
         }
