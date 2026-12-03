@@ -152,6 +152,13 @@ pub fn spawn<C: Component + Copy>(
         let distances = neopets_sim::foliage::Distances::of(p.overrides, lod_of(p.kind.near), p.kind.far.is_some());
         if std::env::var_os("NEOPETS_TRACE_FOLIAGE_MODELS").is_some() {
             println!("foliage patch {pi}: models {:?}/{:?}, overrides {:?}, near lod {:?}, distances {:?}", p.kind.near, p.kind.far, p.overrides, lod_of(p.kind.near), distances);
+            let colours: std::collections::BTreeSet<[u8; 4]> = p.plants.iter().map(|q| q.colour).collect();
+            let scales = p.plants.iter().fold((f32::MAX, f32::MIN), |(l, h), q| (l.min(q.scale), h.max(q.scale)));
+            let tex = p.kind.far.and_then(|f| models.get(&f)).map(|m| {
+                let t: Vec<_> = m.textures.iter().map(|t| (t.image.width, t.image.height, t.image.rgba.chunks(4).fold((255u8, 0u8), |(l, h), c| (l.min(c[3]), h.max(c[3]))))).collect();
+                (m.min, m.max, t, m.parts.iter().map(|q| (q.alpha, q.program, q.positions.len(), q.colors.clone())).collect::<Vec<_>>())
+            });
+            println!("  {} plants, colours {colours:?}, scales {scales:.2?}, far model box, textures (w, h, alpha range), parts (ALPHA, program, vertices) {tex:?}", p.plants.len());
         }
         let lod = |role: Role, plane_x: bool| FoliageLod { distances, near: p.kind.near.is_some(), far: p.kind.far.is_some(), role, plane_x };
         // A family with both models also has its far sprites, shown only by the original's
@@ -162,13 +169,14 @@ pub fn spawn<C: Component + Copy>(
                 let parts = assets.entry(f).or_insert_with(|| crate::part_assets(model, meshes, materials, images)).clone();
                 for q in &p.plants {
                     let transform = Transform::from_translation(Vec3::from(q.position)).with_scale(Vec3::splat(q.scale));
-                    for (_, mesh, material) in &parts {
+                    for (i, mesh, material) in &parts {
                         let m = tinted
                             .entry((material.id(), q.colour))
                             .or_insert_with(|| {
                                 let mut base = materials.get(material).cloned().unwrap_or_default();
                                 let k = q.colour.map(|b| (b as f32 / 128.0).min(2.0));
-                                base.base_color = Color::srgba(k[0].min(1.0), k[1].min(1.0), k[2].min(1.0), k[3].min(1.0));
+                                let f = gamma_blend_factor(model, *i, q.colour);
+                                base.base_color = Color::srgba(k[0].min(1.0), k[1].min(1.0), k[2].min(1.0), (k[3].min(1.0) * f).min(1.0));
                                 base.alpha_mode = AlphaMode::Blend;
                                 materials.add(base)
                             })
@@ -231,8 +239,9 @@ pub fn spawn<C: Component + Copy>(
                 count += p.plants.len();
                 continue;
             }
+            let shape = if far_only { sprite_shape(model, quad_in_x(model)) } else { Vec3::ONE };
             for (k, q) in p.plants.iter().enumerate() {
-                let transform = Transform::from_translation(Vec3::from(q.position)).with_rotation(plant_rotation(q)).with_scale(Vec3::splat(q.scale));
+                let transform = Transform::from_translation(Vec3::from(q.position)).with_rotation(plant_rotation(q)).with_scale(Vec3::splat(q.scale) * shape);
                 let visibility = if cut { Visibility::Hidden } else { Visibility::Visible };
                 for (i, mesh, material) in &parts {
                     let m = tinted
@@ -243,10 +252,15 @@ pub fn spawn<C: Component + Copy>(
                             // model ignores the colour word (the fixed default colour, opaque); one
                             // drawn only by its far sprite takes it as the GS vertex colour with
                             // MODULATE: each channel byte / 128 (64 grey draws at half brightness)
-                            // and the alpha byte / 128 as its opacity.
+                            // and the alpha byte / 128 as its opacity, weighted for the GS's
+                            // gamma-space blend (`gamma_blend_factor`).
                             if far_only {
                                 let k = q.colour.map(|b| (b as f32 / 128.0).min(2.0));
-                                base.base_color = Color::srgba(k[0].min(1.0), k[1].min(1.0), k[2].min(1.0), k[3].min(1.0));
+                                let f = gamma_blend_factor(model, *i, q.colour);
+                                if std::env::var_os("NEOPETS_TRACE_FOLIAGE_MODELS").is_some() {
+                                    println!("  far sprite colour {:?}: opacity factor {f:.3}, sprite shape {shape:?}", q.colour);
+                                }
+                                base.base_color = Color::srgba(k[0].min(1.0), k[1].min(1.0), k[2].min(1.0), (k[3].min(1.0) * f).min(1.0));
                                 base.alpha_mode = AlphaMode::Blend;
                             }
                             materials.add(base)
@@ -435,5 +449,84 @@ pub fn sync_bushes(
     }
     if trace {
         println!("foliage on tick {}: {near_shown} near parts, {far_shown} far parts shown (original {original})", state.play.ticks);
+    }
+}
+
+/// A grass sprite's shape on its model quad (SPEC-0060 Behavior 4, Far sprite size): the sprite is
+/// 2 x the half-width max(max x, max z) / 2 wide, so a centred quad is drawn at half its own width
+/// (the grass quad 283 is 9 units wide in its box and 4.5 as a sprite; user reports 248 and 249).
+/// Its height is the box's (the grass box starts at y 0, so its top and bottom extents are its
+/// own). Grass only: a tree or reed far sprite takes its size from the near model's box.
+fn sprite_shape(m: &neopets_data::model::ModelData, plane_x: bool) -> Vec3 {
+    let (lo, hi) = if plane_x { (m.min[2], m.max[2]) } else { (m.min[0], m.max[0]) };
+    let width = hi - lo;
+    let f = if width > 1e-4 { (m.max[0].max(m.max[2]) / width).clamp(0.0, 1.0) } else { 1.0 };
+    if plane_x { Vec3::new(1.0, 1.0, f) } else { Vec3::new(f, 1.0, 1.0) }
+}
+
+/// The floor a far sprite's blend is matched over, as a display byte / 255 (this build's choice):
+/// 51, the low end of the mid-tones. NEOPETS_SPRITE_FLOOR=byte sets another and "linear" draws
+/// the GS weight unchanged in linear light (diagnostics).
+fn sprite_floor() -> Option<f32> {
+    match std::env::var("NEOPETS_SPRITE_FLOOR").ok().as_deref().map(str::trim) {
+        Some("linear") => None,
+        Some(v) => Some(v.parse::<f32>().map_or(0.2, |b| (b / 255.0).clamp(0.0, 1.0))),
+        None => Some(0.2),
+    }
+}
+
+/// The factor on a far sprite's opacity that gives, in Bevy's linear-light blend, the GS's result.
+/// SPEC-0060 Behavior 4 (Sprite material state): the ordinary blend Cs x As + Cd x (1 - As), with
+/// As the texel alpha x A / 128. The GS applies it to the frame's display bytes, in gamma space;
+/// over a dark floor the same weight in linear light lifts it several times as much (user reports
+/// 248 and 249, 1244's "fog clouds everywhere": a floor byte of 20 went to 63, where the GS's blend
+/// of the same sprites gives about 30). This build's choice: the weight exact over the floor of
+/// `sprite_floor` for the sprite's alpha-weighted mean colour at its peak opacity. Over a darker
+/// floor the sprite still lifts a little more than on the GS, over a brighter one a little less.
+fn gamma_blend_factor(m: &neopets_data::model::ModelData, part: usize, colour: [u8; 4]) -> f32 {
+    let Some(floor) = sprite_floor() else { return 1.0 };
+    let Some(img) = m.parts.get(part).and_then(|p| p.texture).and_then(|t| m.textures.get(t)).map(|t| &t.image) else { return 1.0 };
+    let (mut w, mut c, mut top) = (0.0f32, 0.0f32, 0.0f32);
+    for px in img.rgba.chunks_exact(4) {
+        let a = px[3] as f32 / 255.0;
+        w += a;
+        c += a * (px[0] as f32 + px[1] as f32 + px[2] as f32) / (3.0 * 255.0);
+        top = top.max(a);
+    }
+    if w <= 0.0 {
+        return 1.0;
+    }
+    let k = colour.map(|b| (b as f32 / 128.0).min(1.0));
+    let c = (c / w * (k[0] + k[1] + k[2]) / 3.0).clamp(0.0, 1.0);
+    linear_weight(c, (top * k[3]).clamp(0.0, 1.0), floor)
+}
+
+/// For a colour c drawn at opacity a over a floor d (display values 0 to 1), the factor f such that
+/// the linear-light blend at f x a gives the gamma-space blend's result: the sRGB curve of
+/// d + (c - d) x a, in linear light, over d. 1 when there is no difference to match.
+fn linear_weight(c: f32, a: f32, d: f32) -> f32 {
+    let lin = |x: f32| if x <= 0.04045 { x / 12.92 } else { ((x + 0.055) / 1.055).powf(2.4) };
+    let (lc, ld) = (lin(c), lin(d));
+    if a <= 1e-4 || (lc - ld).abs() < 1e-4 {
+        return 1.0;
+    }
+    ((lin(d + (c - d) * a) - ld) / (lc - ld) / a).clamp(0.0, 1.0 / a)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::linear_weight;
+
+    #[test]
+    fn a_faint_white_sprite_over_a_dark_floor_takes_about_a_quarter_of_its_weight() {
+        // White at the grass's peak opacity 0.0265 over a floor of 0.2: the gamma-space blend
+        // gives 0.2212, linear 0.0401 over the floor's 0.0331, which is 0.27 x the weight.
+        let f = linear_weight(1.0, 0.0265, 0.2);
+        assert!((f - 0.273).abs() < 0.005, "{f}");
+        // An opaque sprite keeps its weight, and a darker floor takes less of it.
+        assert!((linear_weight(1.0, 1.0, 0.2) - 1.0).abs() < 1e-4);
+        assert!(linear_weight(1.0, 0.0265, 0.08) < f);
+        // A dark sprite over a brighter floor darkens more in gamma space than in linear light.
+        assert!(linear_weight(0.0, 0.1, 0.5) > 1.0);
     }
 }

@@ -116,6 +116,13 @@ pub fn blend_of(alpha: Option<u64>) -> (u32, f32) {
     }
 }
 
+/// SPEC-0003 Effect model particles: an effect model part that is textured and carries the
+/// ordinary blend (Cs - Cd) x As + Cd draws alpha-blended, its opacity the texel alpha times the
+/// particle's draw alpha, never cut by a mask (user report 251: the flame ring at alpha 0.38).
+pub fn effect_part_blends(textured: bool, alpha: Option<u64>) -> bool {
+    textured && alpha.is_some() && blend_of(alpha).0 == 2
+}
+
 /// A pass-1 part's scroll speeds per pass (UV mode 2).
 #[derive(Component, Clone, Copy)]
 pub struct Pass1Scroll(pub [f32; 2]);
@@ -222,5 +229,16 @@ mod tests {
         assert_eq!(blend_of(Some(0x58)), (0, 1.0));
         assert_eq!(blend_of(Some(0x44)), (2, 1.0));
         assert_eq!(blend_of(None), (2, 1.0));
+    }
+
+    #[test]
+    fn a_textured_effect_part_with_the_ordinary_blend_draws_blended() {
+        // Report 251: the flame ring's part, textured with 0x44, is blended; the additive kinds,
+        // a part with no ALPHA register and an untextured part keep the material they had.
+        assert!(effect_part_blends(true, Some(0x44)));
+        assert!(!effect_part_blends(true, Some(0x48)));
+        assert!(!effect_part_blends(true, Some(0x68 | (64 << 32))));
+        assert!(!effect_part_blends(true, None));
+        assert!(!effect_part_blends(false, Some(0x44)));
     }
 }

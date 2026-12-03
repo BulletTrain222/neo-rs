@@ -175,6 +175,21 @@ def shut_out(out):
     return None if stopped > 5 and not met else f'{stopped} shots stopped by the gate, hits on ticks {met}'
 
 
+def shield_shows(out):
+    # Report 247: Roberta's guard with shield 176 makes her shield effect (762), started on its 13th pass; it ends with the guard.
+    seen = re.findall(r'\[fx\] tick (\d+): shield (Some\(\((\d+), \d+\)\)|None) passes (\d+) live (\w+)', out)
+    on = [int(t) for t, _, i, n, live in seen if i == '762' and n == '13' and live == 'true']
+    off = [int(t) for t, w, *_ in seen if w == 'None' and on and int(t) > on[0]]
+    return None if on and off else f'shield lines {seen[:6]}'
+
+
+def king_bar(out):
+    # Report 250: a hit on the Werelupe King shows him in the monster health bar.
+    bars = re.findall(r'BARS tick (\d+): player 1 \(Some\(\d+\), "Werelupe King", (\d+)\)', out)
+    hits = re.findall(r'hit the Werelupe King|Werelupe King .* -> Flinch', out)
+    return None if bars else f'no bar for the King ({len(hits)} hits seen)'
+
+
 def own_trails(*named):
     # Report 237: the swing trails by holder. Tor has one, and of the enemies that strike only the named (those whose clip lists start one).
     def test(out):
@@ -408,6 +423,8 @@ SCENARIOS = [
     ('1247: the Death Knight blocks and dodges, and a dodge runs its length (report 242)', 'SPEC-0038 Defence, SPEC-0029 Layout 2', 1500, 1247, ['--give', '100', '--start', '-135.0,-137.6,17'], {'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_DEFENCE': '1', 'NEOPETS_TRACE_FACING': 'Death Knight', 'NEOPETS_TRACE_PRESSES': '10,70', **STILL}, knight_dodges),
     ('1249: the closed gate stops the archers behind it (reports 243 to 245)', 'SPEC-0029 Behavior 9 World collision', 2000, 1249, ['--give', '100', '--start', '287,104,-15'], {'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_SHOT_STOPS': '1', 'NEOPETS_TRACE_PLACE': '20:289,107,-15;60:306,91,-15;100:317,135,-15;140:333,119,-15;400:270,70,-15;700:250,49.5,-15'}, shut_out),
     ('1249: the plate scene looks at the door it opens (report 246)', 'SPEC-0041 1249 CB2 to CB5, SPEC-0027', 110, 1249, ['--start', '194.8,25.2,-15'], {'NEOPETS_TRACE_EYE': '1', **STILL}, looks_at(250.0, -21.0, -35.0)),
+    ('Roberta guarding with a shield shows her shield effect, and it ends with the guard (report 247)', "SPEC-0034 3.7 Roberta's shield effect", 400, 696, ['--flag', '220', '--give', '176'], {'NEOPETS_TRACE_SWITCHKEY': '60', 'NEOPETS_TRACE_GUARD': '150-300', 'NEOPETS_TRACE_FX': '1', **STILL}, shield_shows),
+    ('the Werelupe King shows in the monster health bar when hit (report 250)', 'SPEC-0023 10.1 (the take-hit arms the bar); SPEC-0019 Hurt side', 900, 1246, [], {'NEOPETS_TRACE_BOSS': '7', 'NEOPETS_TRACE_BARS': '1', 'NEOPETS_TRACE_PLACE': '700:737,-2134,10', 'NEOPETS_TRACE_FACE': '701:737,-2128', 'NEOPETS_TRACE_PRESSES': '10,40,70,100', **STILL}, king_bar),
     ('934: the Crokabeks have the swing trails of their clip lists (report 237)', 'SPEC-0034 1.1 and 3.8', 6000, 934, ['--give', '100'], {'NEOPETS_TRACE_DUEL': '900', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_TRAILS': '1', 'NEOPETS_TRACE_ATTACKS': '1'}, own_trails('Crokabek')),
     scene('790: the arrival fades, shows camera 4 and the hero walks in', 'SPEC-0041 790 trigger 0', 500, 790, '2252,-855,63', (), {}, 'b', 'c4', 'w'),
     scene('950: the ring camera at the start of the fight', 'SPEC-0041 950 trigger 0', 300, 950, ' -17,-5,19', (), {}, 'c4'),

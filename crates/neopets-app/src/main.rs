@@ -138,7 +138,7 @@ fn check_effects(disc: &mut Disc, index: &ArchiveIndex) -> Result<(), String> {
         for &n in &def.nodes {
             let node = &table.nodes[n];
             let a = &table.a[node.a];
-            println!("    node {n}: rates {:?} thresholds {:?} B {:?} gate {} size {:?} per_burst {} period {} cycles {} life {} looped {} material {:?} child {} factors {:?} ring {} fill {} preset {} birth {} transform {:?} c {:?}", a.size_rates, a.thresholds, table.b[node.b], a.gate, a.size, a.per_burst, a.period, a.cycles, a.life, a.looped, node.material, node.child, node.factors, node.ring, node.ring_fill, node.preset, a.birth_mode, node.transform, table.c[node.c]);
+            println!("    node {n}: rates {:?} thresholds {:?} B {:?} gate {} size {:?} per_burst {} period {} cycles {} life {} looped {} material {:?} child {} (byte {:#x}) factors {:?} ring {} fill {} preset {} birth {} transform {:?} c {:?}", a.size_rates, a.thresholds, table.b[node.b], a.gate, a.size, a.per_burst, a.period, a.cycles, a.life, a.looped, node.material, node.child, node.child_gate, node.factors, node.ring, node.ring_fill, node.preset, a.birth_mode, node.transform, table.c[node.c]);
         }
     }
     for id in [0xFA2, 0xFA3].into_iter().chain(extra) {
@@ -1510,7 +1510,12 @@ fn step_sim(
             square: false,
             square_held: vpad.held(bindings::SQUARE),
             cross_held: vpad.held(bindings::CROSS),
-            guard: vpad.held(bindings::L1),
+            // NEOPETS_TRACE_GUARD="n-m" holds the guard here too, as in the trace (diagnostic).
+            guard: vpad.held(bindings::L1)
+                || std::env::var("NEOPETS_TRACE_GUARD").ok().is_some_and(|v| {
+                    let (a, b) = v.split_once('-').unwrap_or((v.as_str(), ""));
+                    a.trim().parse::<u64>().is_ok_and(|n| play.play.ticks >= n) && b.trim().parse::<u64>().map_or(true, |m| play.play.ticks <= m)
+                }),
             attack_held: vpad.held(bindings::CIRCLE) || vpad.held(bindings::R2),
             attack: false,
             r2_held: vpad.held(bindings::R2),
@@ -1529,6 +1534,11 @@ fn step_sim(
             l.right |= vpad.pressed(bindings::RIGHT);
             l.down |= vpad.pressed(bindings::DOWN);
             l.triangle |= vpad.pressed(bindings::TRIANGLE);
+        }
+        // NEOPETS_TRACE_SWITCHKEY="tick,...": the Switch hero input on those ticks here too
+        // (diagnostic).
+        if std::env::var("NEOPETS_TRACE_SWITCHKEY").unwrap_or_default().split(',').filter_map(|t| t.trim().parse::<u64>().ok()).any(|k| k == play.play.ticks + 1) {
+            play.play.switch_latch = true;
         }
         // NEOPETS_TRACE_EFFECT="id": a diagnostic one-shot of that effect 3 units in front of
         // the hero every 120 play ticks.
@@ -5417,6 +5427,20 @@ fn sync_effect_models(
         made.insert((model, slot));
         if std::env::var_os("NEOPETS_TRACE_FX").is_some() {
             println!("effect model {model} slot {slot}: {:?} parts", data.as_ref().map(|m| m.parts.len()));
+            // Each part: its bounds, vertex colour range, program, ALPHA register and blend, and texture alpha range.
+            for (i, p) in data.iter().flat_map(|m| m.parts.iter().enumerate()) {
+                let span = |k: usize| p.positions.iter().fold((f32::MAX, f32::MIN), |(l, h), v| (l.min(v[k]), h.max(v[k])));
+                let colour = |k: usize| p.colors.iter().fold((f32::MAX, f32::MIN), |(l, h), c| (l.min(c[k]), h.max(c[k])));
+                let tex = p.texture.and_then(|t| data.as_ref()?.textures.get(t)).map(|t| {
+                    let a = t.image.rgba.chunks(4).fold((255u8, 0u8), |(l, h), c| (l.min(c[3]), h.max(c[3])));
+                    let rgb = t.image.rgba.chunks(4).fold(0u8, |h, c| h.max(c[0]).max(c[1]).max(c[2]));
+                    (t.image.width, t.image.height, a, rgb)
+                });
+                println!(
+                    "  part {i}: x {:.2?} y {:.2?} z {:.2?} vertices {} rgb {:.2?} {:.2?} {:.2?} a {:.2?} program {:?} alpha {:#x?} blend {:?} texture {:?}",
+                    span(0), span(1), span(2), p.positions.len(), colour(0), colour(1), colour(2), colour(3), p.program, p.alpha, crate::pass1::blend_of(p.alpha), tex
+                );
+            }
         }
         let Some(m) = data.as_ref() else { continue };
         let parts = part_assets(m, &mut meshes, &mut materials, &mut images);
@@ -5427,6 +5451,13 @@ fn sync_effect_models(
             own.unlit = true;
             own.cull_mode = None;
             if own.alpha_mode == AlphaMode::Opaque {
+                own.alpha_mode = AlphaMode::Blend;
+            }
+            // SPEC-0003 Effect model particles: a part with the ordinary blend (Cs - Cd) x As + Cd
+            // is alpha-blended, its opacity the texel alpha times the particle's draw alpha. The
+            // world parts' 0.5 mask cut it away whole once that alpha fell below 0.5: the Werelupe
+            // King's flame ring (effect 415, model 12 at alpha 0.38) was never seen (user report 251).
+            if crate::pass1::effect_part_blends(m.parts[i].texture.is_some(), m.parts[i].alpha) {
                 own.alpha_mode = AlphaMode::Blend;
             }
             let h = materials.add(own);

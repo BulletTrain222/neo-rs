@@ -9603,6 +9603,14 @@ impl Play {
         if let Some(c) = self.characters.get_mut(i).filter(|c| c.king.is_some()) {
             // Status ticks (poison, fire) hurt it in any state (G14).
             let Some(k) = c.king.as_mut().filter(|k| k.hittable() || by.starts_with("status")) else { return };
+            // SPEC-0023 10.1: its take-hit arms the monster bar before the damage, as every
+            // region character's does (the King is not among the bosses with their own arm), except
+            // in death (user report 250: the King showed no bar).
+            if k.state != neopets_sim::werelupe::State::Death {
+                let width = self.name_font.as_ref().map_or(10, |(f, sp)| f.measure(c.name.as_bytes(), *sp));
+                let max = c.row.map_or(c.hp.max(1), |r| r.hit_points as i32);
+                self.monster_bar.arm(c.id, &c.name, width, c.hp.max(0), max, &self.monster_words);
+            }
             let damage = k.hit_damage(damage);
             c.hp -= damage;
             c.pending_hit = Some(damage);
@@ -13356,6 +13364,7 @@ impl Play {
         }
         self.roberta_displays_step();
         self.attack_fx_step();
+        self.shield_fx_step();
         self.shot_fx_step();
         self.items_flags_step();
         let force = self.attack_step(&input, repeat);
@@ -19591,6 +19600,10 @@ impl Play {
             burst: [t(0x0031_5328), t(0x0031_5360)],
             hold: [t(0x0031_52B8), t(0x0031_52F0)],
             light: t(0x0031_5588),
+            // SPEC-0034 3.7: Roberta's shield effects by shield id - 176 (5 words) and the shield
+            // Mote effects by Mote id - 160.
+            shield: neopets_data::archive::boot_u32_table(boot, 0x0031_54B0, 5).map(|w| std::array::from_fn(|k| w[k] as i32)).unwrap_or([-1; 5]),
+            shield_mote: t(0x0031_55C0),
         };
         // SPEC-0034 Roberta's shot visuals.
         {
@@ -19718,6 +19731,90 @@ impl Play {
             if now != fx.trace {
                 eprintln!("[fx] tick {}: {now}", self.ticks);
                 self.attack_fx.trace = now;
+            }
+        }
+    }
+
+    /// SPEC-0034 3.7, once per pass for the selected hero, after the attack driver's roles.
+    /// Roberta's shield effect: while she guards without spinning (state 20 or the guard timer
+    /// running, not attack sub-state 6 or 7) with a shield 176 to 180, the effect her shield picks
+    /// from the boot table (762 to 766) is placed 0.5 along her body forward F from the midpoint
+    /// of attach point 0 and the weapon tip (no step toward the eye), with axes (S, F, -unit(S x
+    /// F)), S = unit(F x up). From the 13th such pass (0.2 s) it is also updated with no listener,
+    /// which starts its emitters, and keep-alive cue 3 plays on the shield slot. When the gate
+    /// fails or the effect changes, its spawners are stopped and released and the count restarts.
+    /// The shield Mote effect (2100 to 2106 by the shield Mote word): Tor's while his shield is
+    /// raised (a shield, the party flag, no cloak) at attach point 5's whole frame; Roberta's while
+    /// her shield effect has a live spawner, at its frame. Kept, moved and updated every pass.
+    fn shield_fx_step(&mut self) {
+        let table = self.effect_table.clone();
+        let h = self.hero_index.min(1);
+        let tb = self.attack_fx.tables;
+        let spinning = self.player.r_attack.as_ref().is_some_and(|a| matches!(a.sub, 6 | 7));
+        let guarding = self.player.loco.state == hero_states::GUARD || self.player.guard_timer > 0;
+        let shield = self.equipment.entries[1][h];
+        let want = shield
+            .filter(|_| h == 1 && guarding && !spinning)
+            .and_then(|id| usize::try_from(i32::from(id) - 176).ok())
+            .and_then(|k| tb.shield.get(k).copied())
+            .filter(|&id| id >= 0);
+        // Her frame and point.
+        let f = {
+            let fc = self.player.loco.facing;
+            let v = unit([fc[0], 0.0, fc[2]]);
+            if v == [0.0; 3] { [0.0, 0.0, 1.0] } else { v }
+        };
+        let s = unit(cross(f, [0.0, 1.0, 0.0]));
+        let her_frame: neopets_sim::effect::Frame = [s, f, scale(unit(cross(s, f)), -1.0)];
+        let pos = self.player.loco.position();
+        let her_at = self.weapon_line().map_or(pos, |(base, z0)| add(add(base, scale(z0, 0.5 * self.weapon_reach())), scale(f, 0.5)));
+        if self.attack_fx.shield.map(|(id, _)| id) != want {
+            if let Some((_, hd)) = self.attack_fx.shield.take() {
+                self.effects.stop(&table, hd);
+                self.effects.release(hd);
+            }
+            self.attack_fx.shield_passes = 0;
+            if let Some(id) = want {
+                let hd = self.effects.add_object(neopets_sim::effect::EffectObject::new(&table, id, her_at, her_frame));
+                self.attack_fx.shield = Some((id, hd));
+            }
+        }
+        if let Some((_, hd)) = self.attack_fx.shield {
+            self.effects.set_placement(hd, her_frame, her_at);
+            self.attack_fx.shield_passes += 1;
+            if self.attack_fx.shield_passes >= 13 {
+                self.effects.update(&table, hd, None, &mut self.rng);
+                self.sound.keep_alive(neopets_sim::sound::SHIELD, 3, None);
+            }
+        }
+        let her_live = self.attack_fx.shield.is_some_and(|(_, hd)| self.effects.objects.get(hd).and_then(|o| o.as_ref()).is_some_and(|o| o.live()));
+        let mote = self.equipment.motes[h][1].and_then(|m| usize::try_from(i32::from(m) - 160).ok()).and_then(|k| tb.shield_mote.get(k).copied()).filter(|&id| id >= 0);
+        let placed = if h == 0 {
+            let up = shield.is_some() && self.player.shield_raised && self.equipment.entries[2][0] != Some(126);
+            up.then(|| self.hero_attach(5)).flatten().map(|a| ([a.cols[0], a.cols[1], a.cols[2]], a.t))
+        } else {
+            her_live.then_some((her_frame, her_at))
+        };
+        let want = mote.filter(|_| placed.is_some());
+        if self.attack_fx.shield_mote.map(|(id, _)| id) != want {
+            if let Some((_, hd)) = self.attack_fx.shield_mote.take() {
+                self.effects.stop(&table, hd);
+                self.effects.release(hd);
+            }
+            if let (Some(id), Some((frame, at))) = (want, placed) {
+                let hd = self.effects.add_object(neopets_sim::effect::EffectObject::new(&table, id, at, frame));
+                self.attack_fx.shield_mote = Some((id, hd));
+            }
+        }
+        if let (Some((_, hd)), Some((frame, at))) = (self.attack_fx.shield_mote, placed) {
+            self.effects.set_placement(hd, frame, at);
+            self.effects.update(&table, hd, None, &mut self.rng);
+        }
+        if std::env::var_os("NEOPETS_TRACE_FX").is_some() {
+            let now = format!("shield {:?} passes {} live {her_live} shield mote {:?}", self.attack_fx.shield, self.attack_fx.shield_passes.min(13), self.attack_fx.shield_mote);
+            if now != self.attack_fx.shield_trace {
+                eprintln!("[fx] tick {}: {now} at {her_at:?}", self.ticks);
+                self.attack_fx.shield_trace = now;
             }
         }
     }
@@ -24559,6 +24656,10 @@ fn add(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
     [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
 }
 
+fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+}
+
 fn sub_v(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
@@ -25447,11 +25548,13 @@ struct AttackTables {
     burst: [[i32; 14]; 2],
     hold: [[i32; 14]; 2],
     light: [i32; 14],
+    shield: [i32; 5],
+    shield_mote: [i32; 14],
 }
 
 impl Default for AttackTables {
     fn default() -> Self {
-        Self { line: [-1; 14], aura: [-1; 14], charge: [-1; 14], burst: [[-1; 14]; 2], hold: [[-1; 14]; 2], light: [-1; 14] }
+        Self { line: [-1; 14], aura: [-1; 14], charge: [-1; 14], burst: [[-1; 14]; 2], hold: [[-1; 14]; 2], light: [-1; 14], shield: [-1; 5], shield_mote: [-1; 14] }
     }
 }
 
@@ -25477,6 +25580,12 @@ struct AttackFx {
     burst_done: bool,
     burst: Option<i32>,
     trace: String,
+    /// SPEC-0034 3.7: Roberta's shield effect (its id and handle) with its passes so far, and the
+    /// shield Mote effect of the selected hero.
+    shield: Option<(i32, usize)>,
+    shield_passes: u32,
+    shield_mote: Option<(i32, usize)>,
+    shield_trace: String,
 }
 
 /// One driver role: start (or replace) its effect when the wanted id changes, stop and release it
