@@ -167,6 +167,8 @@ def scene(name, spec, ticks, pack, start, flags, env, *steps, free=True):
     return name, spec, ticks, pack, args + more, dict({'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_GOD': '1'}, **{'NEOPETS_' + k: v for k, v in env.items()}), test
 
 
+STILL = {'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_GOD': '1'}
+
 SCENARIOS = [
     ('brendel rests at his centroid', 'SPEC-0056 TV-0056-R228a', 2600, 1066, ['--start', '-640,660,40'], {'NEOPETS_TRACE_FACING': 'Brendel'}, brendel),
     ('farm road spore monster grows nothing', 'SPEC-0064 Seed spawn step 8', 1500, 934, [], {'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_PLACE': '30:-1266,977,60'}, count(r'summoned key 619', 0)),
@@ -289,6 +291,24 @@ SCENARIOS = [
     scene('893: Korvin speaks when the hero comes near', 'SPEC-0044 893 trigger 4', 200, 893, '1072,1043,67', (494,), {}, 'l3'),
     scene('777: a library book shows camera 6 and its line', 'SPEC-0044 777 library', 600, 777, ' -139,-126,52', (), {'TRACE_SQUARE': '30,60'}, 'c6', 'l237'),
     scene('1096: a lever takes Square, the walk and all its clips', 'SPEC-0041 1096 CB1', 1000, 1096, '459,-615,-1554', (), {'TRACE_SQUARE': '30,60,300'}, 'm10', 'w'),
+    # Live changes: something the hero does changes the place there and then (the user's question after the burning house).
+    ('home: only Father is in while Tor has no potatoes', 'SPEC-0041 951 thread step 2', 110, 951, ['--flag', '119', '--flag', '120'], {'NEOPETS_TRACE_CHARS': '100', **STILL}, both(has(r'char Hubert.* deactivated false'), has(r'char Patricia.* deactivated true'))),
+    ('home: opening the chest brings Mother and Sister in', 'SPEC-0041 951 Update step 1', 110, 951, ['--flag', '119', '--flag', '120', '--give', '15'], {'NEOPETS_TRACE_CHEST': '30:0', 'NEOPETS_TRACE_CHARS': '100', **STILL}, both(has(r'char Patricia.* deactivated false'), has(r'char Lucy.* deactivated false'))),
+    ('758: the race village loads its people zone by zone', 'SPEC-0006 Asset-swap tables (module 758)', 60, 758, ['--start', '2269,95,93'], STILL, has(r'region 768 for slot')),
+    ('758: a zone of two volumes loads its people once', 'SPEC-0030 row 261', 60, 758, ['--start', '1864,-11,93'], STILL, both(has(r'region 760 for slot 0'), lacks(r'region 760 for slot 1'))),
+    ('1230: the swamp road has its people after the Werelupe quest (flag 20)', 'SPEC-0039 1230 thread 1', 10, 1230, ['--flag', '20'], STILL, has(r'region 1235 for slot 0')),
+    ('1421: the hall has its resident', 'SPEC-0041 1421 Init', 60, 1421, ['--flag', '102'], STILL, has(r'region 1422 for slot 0')),
+    ('1423: the fruitery has its keeper', 'SPEC-0041 1423 Init', 60, 1423, ['--flag', '106'], STILL, has(r'region 1424 for slot 0')),
+    ('1017: a guild member speaks', 'SPEC-0043 1017 proximity routines', 200, 1017, ['--flag', '85', '--flag', '297', '--start', '5.3,-12'], {'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_PUSH': '5.3,-19.1', 'NEOPETS_TRACE_SQUARE': '60,70,80'}, has(r'LevelMsg line 28 on')),
+    ('777: the three captive guards hold animation 53', 'SPEC-0045 777 thread 12', 300, 777, ['--flag', '592'], {'NEOPETS_TRACE_FACING': 'Burhold', **STILL}, has(r'FACING 299 .* clip 53 ')),
+    ('991: a sign is read with Square', 'SPEC-0045 991 sign routine', 120, 991, ['--start', '1159,-246,59'], {'NEOPETS_TRACE_SQUARE': '30,60', **STILL}, has(r'LevelMsg line 3 on')),
+    ('1096: the tower base door stands open after the Draik', 'SPEC-0041 1096 CB11', 110, 1096, ['--flag', '45'], {'NEOPETS_TRACE_OBJS': '100,1-1', **STILL}, has(r'obj 1: .*anim Some\(\(8, ')),
+    ('864: the exit doors stand open after the fight (58)', 'SPEC-0044 864 Init', 110, 864, ['--flag', '58'], {'NEOPETS_TRACE_OBJS': '100,93-94', **STILL}, both(has(r'obj 93: .*anim Some\(\(8, '), has(r'obj 94: .*anim Some\(\(8, '))),
+    ('1056: the yard objects stand there', 'SPEC-0044 1056 thread A', 110, 1056, ['--flag', '22'], {'NEOPETS_TRACE_OBJS': '100,1-10', **STILL}, both(has(r'obj 5: drawn at Some'), has(r'obj 10: drawn at Some'))),
+    scene('822: the Mines gate opens before the hero walks in', 'SPEC-0041 822 CB3', 400, 822, ' -120,2141,242', (1, 55, 56, 57, 621), {'TRACE_PLACE': '20:-120,2141'}, 'w', r'slot 60 \(pack 864\)', free=False),
+    scene('956: at the lift top without the rope gun the hero says what is missing', 'SPEC-0043 956 trigger 10', 300, 956, ' -721,-834,4', (248,), {}, 'l64'),
+    scene('1129: a lever walks the hero up, shows camera 7 and returns', 'SPEC-0042 1077 lever 22', 900, 1129, ' -548,504,5', (), {'TRACE_SQUARE': '30,60'}, 'w', 'b', 'c7', 'b', free=False),
+    scene('735: the Assassin of the first scene comes in after the hero has walked up', 'SPEC-0044 735 sequence S1', 600, 735, '3228,-600,109', (), {'TRACE_CHARS': '90'}, 'b', 'm21', r'entity Some\(74\) .* deactivated true', 'c7', 'c8', free=False),
 ]
 
 

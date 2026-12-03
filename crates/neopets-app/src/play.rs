@@ -101,6 +101,11 @@ pub struct World {
     /// per-frame copy; the per-tick update of a playing or looping follower, InitObjOn and
     /// SetObjToTime re-pose it from the host's locator).
     pub link_base: std::collections::HashMap<usize, [f32; 3]>,
+    /// Objects turned by AlignAxisToVectorToHero, with their rest blocks: the next pose evaluation
+    /// (a script call that starts or sets the clip) puts the block back.
+    pub aligned: std::collections::HashMap<usize, [f32; 16]>,
+    /// AttachEffectToMovableBlock: placed effect to (block, height above it).
+    pub block_effects: std::collections::BTreeMap<usize, (usize, f32)>,
     /// RegisterScriptAnimatedTrigger: record index to (host object, routine).
     /// RegisterScriptAnimatedTrigger records by (host object, record index): the routine.
     pub anim_routines: std::collections::BTreeMap<(usize, u16), u8>,
@@ -180,6 +185,10 @@ pub struct World {
     /// Script-group type registrations: trigger index to its owner group (SPEC-0048 Script
     /// groups, type registration); a later RegisterTrigger on the index replaces it.
     group_routes: HashMap<u16, usize>,
+    /// Members of kind-7 groups registered as an instance trigger (RegisterInstance): the index
+    /// to the group's first one, on whose record every member's fire is written (SPEC-0030 row
+    /// 261). A later registration of an index ends it.
+    members: HashMap<u16, u16>,
     /// Triggers of deactivated script groups (DeactivateScriptGroup): they start nothing.
     disabled_triggers: std::collections::HashSet<u16>,
     records: HashMap<u16, neopets_sim::trigger::Record>,
@@ -255,6 +264,8 @@ impl World {
             headers: Vec::new(),
             obj_links: Default::default(),
             link_base: Default::default(),
+            aligned: Default::default(),
+            block_effects: Default::default(),
             anim_routines: Default::default(),
             patches: Vec::new(),
             lights: Vec::new(),
@@ -295,6 +306,7 @@ impl World {
             camera_prims: Vec::new(),
             routines: HashMap::new(),
             group_routes: HashMap::new(),
+            members: HashMap::new(),
             disabled_triggers: Default::default(),
             records: HashMap::new(),
             groups: Vec::new(),
@@ -343,6 +355,8 @@ impl World {
                 let at = match pack {
                     1091 => 0x4118..0x4990,
                     1371 => 0x21C0..0x22B0,
+                    // SPEC-0006 Asset-swap tables: 758's seven zone rows (bytes 32224 to 32391).
+                    758 => 32224..32392,
                     _ => 0..0,
                 };
                 neopets_data::travel::module_payload(&bytes, &chain.chunks).filter(|_| !at.is_empty()).and_then(|m| m.get(at)).map(<[u8]>::to_vec).unwrap_or_default()
@@ -375,6 +389,8 @@ impl World {
             headers: Vec::new(),
             obj_links: Default::default(),
             link_base: Default::default(),
+            aligned: Default::default(),
+            block_effects: Default::default(),
             anim_routines: Default::default(),
             children: neopets_data::model::find_trees(&bytes, &chain.chunks).0.iter().filter(|t| t.depth > 0).map(|t| t.role_id).collect(),
             ground: Ground::of(&bytes, &chain.chunks, CellOrder::XMajor),
@@ -420,6 +436,7 @@ impl World {
             camera_prims: Vec::new(),
             routines: HashMap::new(),
             group_routes: HashMap::new(),
+            members: HashMap::new(),
             disabled_triggers: Default::default(),
             records: HashMap::new(),
             groups: neopets_data::trigger::script_groups(&bytes, &chain.chunks),
@@ -3967,7 +3984,7 @@ impl Play {
                 continue;
             }
             if let Action::CyclePass { index, slot, candidates, next } = a {
-                for x in self.cycle_pass(index, slot, candidates, next).into_iter().rev() {
+                for x in self.cycle_pass(pack, index, slot, candidates, next).into_iter().rev() {
                     self.threads[i].calls.push_front(x);
                 }
                 continue;
@@ -4000,8 +4017,7 @@ impl Play {
     /// This build also waits for the region's load before the 150 ticks (its loads are not
     /// immediate). A slot borrowed by the 1023 chase scene keeps the scene's region: the pass's
     /// loads are passed over until the scene returns it (`Action::BorrowSlot`).
-    fn cycle_pass(&mut self, index: u16, slot: u8, candidates: [i32; 3], next: usize) -> Vec<Action> {
-        let pack = 1023;
+    fn cycle_pass(&mut self, pack: u32, index: u16, slot: u8, candidates: [i32; 3], next: usize) -> Vec<Action> {
         if self.world.pack != pack || self.world.records.get(&index).is_none_or(|r| r.state == 0) {
             return vec![Action::LoadRegion { slot, region: None }, Action::Bits { word: 30 + slot, set: 0, clear: 1 }];
         }
@@ -4085,6 +4101,14 @@ impl Play {
             i += 1;
         }
         self.threads.retain(|t| t.wait.is_some() || !t.calls.is_empty());
+        // The effects attached to movable blocks stand where the blocks are now.
+        let attached: Vec<(usize, [f32; 3])> = self.world.block_effects.iter().filter_map(|(&slot, &(b, h))| {
+            let p = self.world.blocks.get(b)?.position;
+            Some((slot, [p[0], p[1] + h, p[2]]))
+        }).collect();
+        for (slot, at) in attached {
+            self.move_placed(self.world.pack, slot, at);
+        }
         // With no scene left the hero is not held by a thread that never released it.
         if self.threads.is_empty() && self.cut.is_none() && self.hero_walk.is_none() {
             self.held = false;
@@ -4327,6 +4351,11 @@ impl Play {
                         self.obj_yaw.remove(&(pack, obj));
                     }
                     let w = if self.world.pack == pack { &mut self.world } else { self.other.as_mut().unwrap() };
+                    if matches!(a, Action::InitObjOn { .. } | Action::PlayAnim { .. } | Action::LoopAnim { .. }) {
+                        if let (Some(rest), Some(Some(o))) = (w.aligned.remove(&obj), w.objects.get_mut(obj)) {
+                            o.rest = rest;
+                        }
+                    }
                     let (m, o) = (&w.motions[obj], &mut w.object_anims[obj]);
                     match a {
                         Action::InitObjOn { end, .. } => {
@@ -4421,8 +4450,11 @@ impl Play {
                 Action::AlignObj { obj, t } => {
                     let hero = self.player.loco.position();
                     let w = if self.world.pack == pack { Some(&mut self.world) } else { self.other.as_mut().filter(|o| o.pack == pack) };
-                    if let Some(Some(o)) = w.and_then(|w| w.objects.get_mut(obj)) {
-                        o.rest = align_z_to(o.rest, hero, t.clamp(0.0, 1.0));
+                    if let Some(w) = w {
+                        if let Some(Some(o)) = w.objects.get_mut(obj) {
+                            w.aligned.entry(obj).or_insert(o.rest);
+                            o.rest = align_z_to(o.rest, hero, t.clamp(0.0, 1.0));
+                        }
                     }
                 }
                 Action::MoveObjLocator { obj, locator } => {
@@ -4448,23 +4480,25 @@ impl Play {
                     let fx: Vec<usize> = w.and_then(|w| w.groups.get(group)).map(|g| g.effects.iter().filter_map(|&e| usize::try_from(e).ok()).collect()).unwrap_or_default();
                     for (j, slot) in fx.into_iter().enumerate() {
                         if let Some(at) = self.anim_locator(pack, host, locator + j, 0) {
-                            if let Some(h) = self.placed_object(pack, slot) {
-                                self.effects.set_position(h, at);
-                                if let Some(Some(o)) = self.effects.objects.get_mut(h) {
-                                    o.position = at;
-                                }
-                            }
+                            self.move_placed(pack, slot, at);
                         }
                     }
                 }
                 Action::EffectsToObjLocators { count, host } => {
                     for k in 0..count {
-                        if let (Some(at), Some(h)) = (self.anim_locator(pack, host, k, 0), self.placed_object(pack, k)) {
-                            self.effects.set_position(h, at);
-                            if let Some(Some(o)) = self.effects.objects.get_mut(h) {
-                                o.position = at;
-                            }
+                        if let Some(at) = self.anim_locator(pack, host, k, 0) {
+                            self.move_placed(pack, k, at);
                         }
+                    }
+                }
+                Action::EffectToObjLocator { slot, host, locator } => {
+                    if let Some(at) = self.anim_locator(pack, host, locator, 0) {
+                        self.move_placed(pack, slot, at);
+                    }
+                }
+                Action::EffectToBlock { slot, block, height } => {
+                    if pack == self.world.pack && block < self.world.blocks.len() {
+                        self.world.block_effects.insert(slot, (block, height));
                     }
                 }
                 Action::SpeedFactor { obj, factor } => {
@@ -4488,13 +4522,7 @@ impl Play {
                         _ => return None,
                     };
                     if let Some(at) = at {
-                        let h = self.placed_object(pack, slot);
-                        if let Some(h) = h {
-                            self.effects.set_position(h, at);
-                            if let Some(Some(o)) = self.effects.objects.get_mut(h) {
-                                o.position = at;
-                            }
-                        }
+                        self.move_placed(pack, slot, at);
                     }
                 }
                 // SPEC-0034 section 6: StopEffect clears the record's active word and drains it, so the zone pass leaves it
@@ -4939,6 +4967,7 @@ impl Play {
                         if (index as usize) < self.world.capacity {
                             self.world.routines.insert(index, routine);
                             self.world.group_routes.remove(&index);
+                            self.world.members.remove(&index);
                         }
                     }
                 }
@@ -4947,6 +4976,7 @@ impl Play {
                     if (index as usize) < self.world.capacity {
                         self.world.routines.insert(index, routine);
                         self.world.group_routes.remove(&index);
+                        self.world.members.remove(&index);
                     }
                 }
                 Action::RegisterGroupType { kind } => {
@@ -5169,14 +5199,20 @@ impl Play {
                     self.apply(&setup);
                 }
                 Action::RegisterInstance { routine, trigger, group } => {
+                    let all = self.world.groups.get(group).is_some_and(|g| g.kind == 7);
                     let triggers: Vec<u16> = match self.world.groups.get(group) {
                         Some(g) if g.kind == 7 => g.triggers.iter().filter_map(|&t| u16::try_from(t).ok()).collect(),
                         Some(_) => vec![trigger],
                         None => Vec::new(),
                     };
+                    let first = triggers.first().copied().filter(|&t| all && (t as usize) < self.world.capacity);
                     for t in triggers.into_iter().filter(|&t| (t as usize) < self.world.capacity) {
                         self.world.routines.insert(t, routine);
                         self.world.group_routes.remove(&t);
+                        match first {
+                            Some(f) => self.world.members.insert(t, f),
+                            None => self.world.members.remove(&t),
+                        };
                     }
                 }
                 Action::LockChest { id, key, message } => {
@@ -7884,6 +7920,48 @@ impl Play {
     /// follows while animating, and an idle one stops effect 16, always 16 (a quirk of the
     /// original; correction answered 2026-11-28).
     fn bubbles_864(&mut self) {
+        self.bubbles_864_step();
+    }
+
+    /// SPEC-0042 1397 ambient thread B: script groups 3, 2, 1, 4 and 5 each keep one of their own
+    /// placed effects on and change it every 10 to 30 ticks, never to the one just shown. A draw
+    /// one past the group's list (Random includes n) starts nothing here (the word it would name is
+    /// not known). Words: 100 + k the countdown, 105 + k the effect shown (+1; 0 none).
+    fn ambient_1397(&mut self) {
+        const P: u32 = 1397;
+        if self.world.pack != P {
+            return;
+        }
+        for (k, group) in [3usize, 2, 1, 4, 5].into_iter().enumerate() {
+            let (count, shown) = (100 + k as u8, 105 + k as u8);
+            let left = self.state.word_of(P, count);
+            if left > 0 {
+                self.state.set_word(P, count, left - 1);
+                continue;
+            }
+            let list: Vec<i32> = self.world.groups.get(group).map(|g| g.effects.iter().map(|&e| e as i32).filter(|&e| e >= 0).collect()).unwrap_or_default();
+            if list.is_empty() {
+                continue;
+            }
+            let was = self.state.word_of(P, shown) - 1;
+            let new = loop {
+                let e = list.get(self.rng.range(0, list.len() as i32).max(0) as usize).copied().unwrap_or(-1);
+                if e != was {
+                    break e;
+                }
+            };
+            if let Ok(slot) = usize::try_from(was) {
+                self.apply(&[Action::StopEffect { slot }]);
+            }
+            if let Ok(slot) = usize::try_from(new) {
+                self.start_placed(P, slot, true);
+            }
+            self.state.set_word(P, shown, new + 1);
+            self.state.set_word(P, count, self.rng.range(10, 30) - 1);
+        }
+    }
+
+    fn bubbles_864_step(&mut self) {
         const P: u32 = 864;
         if self.world.pack != P {
             return;
@@ -7932,14 +8010,33 @@ impl Play {
     }
 
     /// SPEC-0044 864 threads 5 to 7, one per crusher chain (objects 0 to 3, 4 to 8, 9 to 14): 10 damage with
-    /// the hero within about 2.0 of an object's locator, then 0.3 s. Not built: their camera shake
-    /// (its parameter set is not given) and keeping an effect on each object.
+    /// the hero within about 2.0 of an object's locator, then 0.3 s. Each chain keeps its placed effects
+    /// (from 38, 46 and 51) on its objects, one each (the pairing and locator 0 are Medium), but not
+    /// while the fight is active (word 13), when the Update holds them stopped. Thread 11: every 3.0 s
+    /// sound 14 at each of the objects 0 to 14. Not built: their camera shake (its parameter set is
+    /// not given).
     fn chains_864(&mut self) {
         const P: u32 = 864;
         if self.world.pack != P {
             return;
         }
         let hero = self.player.loco.position();
+        if self.state.word_of(P, 13) == 0 {
+            for (first, base) in [(0..=3usize, 38), (4..=8, 46 - 4), (9..=14, 51 - 9)] {
+                for o in first {
+                    if let Some(at) = self.anim_locator(P, o, 0, 0) {
+                        self.move_placed(P, base + o, at);
+                    }
+                }
+            }
+        }
+        if self.ticks % 180 == 0 {
+            for o in 0..=14 {
+                if let Some(at) = self.anim_locator(P, o, 0, 0) {
+                    self.sound.play(neopets_sim::sound::AREA, 14, neopets_sim::sound::Play { emitter: Some(at), ..Default::default() });
+                }
+            }
+        }
         for (k, objs) in [0..=3usize, 4..=8, 9..=14].into_iter().enumerate() {
             let w = 90 + k as u8;
             let ready = self.ticks as i32 >= self.state.word_of(P, w);
@@ -8578,6 +8675,9 @@ impl Play {
         self.fuse_setup();
         if self.world.pack == 1091 {
             self.state.tables_1091 = self.world.module_tables.clone();
+        }
+        if self.world.pack == 758 {
+            self.state.zones_758 = self.world.module_tables.clone();
         }
         // NEOPETS_TRACE_1091: pack 1091's button, rope and chest rows as read from the module (diagnostic).
         if self.world.pack == 1091 && std::env::var_os("NEOPETS_TRACE_1091").is_some() {
@@ -11827,6 +11927,11 @@ impl Play {
         // SPEC-0018 Breakable cylinders: a flag-9 volume fires its number on a body contact (a
         // chest's is a stale number that starts nothing).
         fired.extend(std::mem::take(&mut self.breakable_hits));
+        // SPEC-0030 row 261: a fire of a kind-7 group's member is written on the first member's
+        // record and starts its callback, so the group's volumes act as one trigger.
+        let members = self.world.members.clone();
+        let record = |i: u16| members.get(&i).copied().unwrap_or(i);
+        fired.iter_mut().for_each(|i| *i = record(*i));
         // SPEC-0028 Book station: on each tick the body overlaps one, the pending book index
         // takes its book value.
         for (v, value) in &self.world.books {
@@ -11841,7 +11946,7 @@ impl Play {
         }
         // SPEC-0028 Hero shot pass: each live shot fires the volumes its point and radius touch,
         // with object 0 (the shot word set); a shot can fire several triggers in one tick.
-        let mut shot: Vec<u16> = self.player.hero_shots.iter().flat_map(|s| self.world.shot_volumes.iter().filter(|v| v.shot_hits(s.position, s.radius)).map(|v| v.index)).collect();
+        let mut shot: Vec<u16> = self.player.hero_shots.iter().flat_map(|s| self.world.shot_volumes.iter().filter(|v| v.shot_hits(s.position, s.radius)).map(|v| record(v.index))).collect();
         shot.sort_unstable();
         shot.dedup();
         for &i in &shot {
@@ -11880,8 +11985,8 @@ impl Play {
             if b.testing {
                 b.last_fired = None;
                 for v in self.world.all_volumes.iter().filter(|v| v.fires_on_block(mask) && v.block_hits(b.position, b.size, b.height)) {
-                    by_block.push((v.index, k as i32));
-                    b.last_fired = Some(v.index);
+                    by_block.push((record(v.index), k as i32));
+                    b.last_fired = Some(record(v.index));
                 }
             } else if let Some(i) = b.last_fired {
                 by_block.push((i, k as i32));
@@ -11901,10 +12006,11 @@ impl Play {
         for &e in level::collide_entities(pack) {
             let Some(c) = self.characters.iter().find(|c| c.pack == pack && c.entity == Some(e) && !c.inactive && c.dying.is_none()) else { continue };
             for v in self.world.volumes.iter().filter(|v| v.touches(c.position)) {
-                self.world.records.entry(v.index).or_default().fire(frame, false, -1);
-                firers.entry(v.index).or_insert(e);
-                if !fired.contains(&v.index) {
-                    fired.push(v.index);
+                let i = record(v.index);
+                self.world.records.entry(i).or_default().fire(frame, false, -1);
+                firers.entry(i).or_insert(e);
+                if !fired.contains(&i) {
+                    fired.push(i);
                 }
             }
         }
@@ -13303,6 +13409,10 @@ impl Play {
             self.state.hero.deflected = self.shots.deflected();
             self.state.hero.tick = self.ticks;
             self.state.hero.position = self.player.loco.position();
+            self.state.watch_dot = level::watching_object(pack).and_then(|o| self.object_matrix(pack, o)).map_or(0.0, |m| {
+                let (u, d) = (unit([m[8], m[9], m[10]]), unit(sub_v(self.player.loco.position(), [m[12], m[13], m[14]])));
+                u[0] * d[0] + u[1] * d[1] + u[2] * d[2]
+            });
             self.state.obj_times = self.world.object_anims.iter().enumerate().map(|(i, a)| (i, a.time)).collect();
             self.state.anim_locators = level::tracked_locators(pack)
                 .iter()
@@ -13633,6 +13743,7 @@ impl Play {
         self.blast_step();
         self.chains_864();
         self.bubbles_864();
+        self.ambient_1397();
         self.fuse_step();
         let (a, b) = (self.world.pack, self.other.as_ref().map(|o| o.pack));
         self.debris.retain_packs(|p| p == a || Some(p) == b);
@@ -22248,6 +22359,16 @@ impl Play {
             (eye, unit([focus[0] - eye[0], focus[1] - eye[1], focus[2] - eye[2]]))
         });
         self.effects.update(&table, h, listener, &mut self.rng);
+    }
+
+    /// Placed effect `slot` of world `pack` and its running object moved to `at`.
+    fn move_placed(&mut self, pack: u32, slot: usize, at: [f32; 3]) {
+        if let Some(h) = self.placed_object(pack, slot) {
+            self.effects.set_position(h, at);
+            if let Some(Some(o)) = self.effects.objects.get_mut(h) {
+                o.position = at;
+            }
+        }
     }
 
     /// Placed record `slot` of world `pack` as an effect object (made on first use): bound to its
