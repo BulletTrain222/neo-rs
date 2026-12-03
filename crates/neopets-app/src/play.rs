@@ -338,7 +338,15 @@ impl World {
             pack,
             kind,
             buffer,
-            module_tables: if pack == 1091 { neopets_data::travel::module_payload(&bytes, &chain.chunks).and_then(|m| m.get(0x4118..0x4990)).map(<[u8]>::to_vec).unwrap_or_default() } else { Vec::new() },
+            // 1091's tables, and 1371's two animation tables (SPEC-0041 1371 Helpers).
+            module_tables: {
+                let at = match pack {
+                    1091 => 0x4118..0x4990,
+                    1371 => 0x21C0..0x22B0,
+                    _ => 0..0,
+                };
+                neopets_data::travel::module_payload(&bytes, &chain.chunks).filter(|_| !at.is_empty()).and_then(|m| m.get(at)).map(<[u8]>::to_vec).unwrap_or_default()
+            },
             placed_effects: neopets_data::effect::placed(&bytes, &chain.chunks),
             patches: neopets_data::foliage::patches(&bytes, &chain.chunks),
             lights: neopets_data::light::light_sets(&bytes, &chain.chunks).iter().map(light_record).collect(),
@@ -1090,6 +1098,10 @@ pub struct Character {
     /// Under script control (PlayEntityAnim, LoopEntityAnim, script walks): its AI does not
     /// run until a release (SPEC-0030 section 4).
     pub held: bool,
+    /// The scripted clip is a LoopEntityAnim (base state 55), which asks for no idle at its end.
+    script_loop: bool,
+    /// SetDefaultEntityIdleAnim (SPEC-0030 row 120).
+    idle: u32,
     /// Not drawn, not run, not hit: deactivated (DeactivateEntity, until ActivateEntity) or
     /// with its cell flag 0 this tick (SPEC-0006 Cell flag).
     pub inactive: bool,
@@ -1193,6 +1205,11 @@ impl Character {
         let r = self.row.map_or(3.0, |r| r.radius);
         let h = self.row.map_or(3.5, |r| r.height);
         Some(neopets_sim::combat::Cylinder { center: add(self.position, [0.0, crate::placeholder::CLOUD_HOVER + 0.5 * h, 0.0]), axis: [0.0, 1.0, 0.0], radius: r, length: h })
+    }
+
+    /// A boss, whose own controller picks its clips.
+    fn boss_like(&self) -> bool {
+        self.boss.is_some() || self.gnarfas.is_some() || self.king.is_some() || self.knight.is_some() || self.gelert.is_some() || self.sister.is_some() || self.draik.is_some() || self.faerie.is_some() || self.serpent.is_some() || self.ixi.is_some()
     }
 
     /// SPEC-0047 Layout / SPEC-0036 Hittable predicate tests 4 and 5: a character whose pet type
@@ -1388,10 +1405,12 @@ enum Wait {
     ObjRise(u32, usize, f32),
     /// A wheel spin until it stops.
     WheelSpin,
-    /// While a 1217 cage record is in state 4.
-    Cage(usize),
+    /// Until a 1217 main record is in inner state 2 (no record: at once).
+    Inner(usize),
     /// PlayHeroAnim with WAIT: while the hero stays in the one-shot state.
     HeroOneShot,
+    /// While the hero is occupied (IsHeroOccupied).
+    HeroFree,
     /// While the current world's trigger record stays non-zero.
     Inside(u16),
     /// Until a module word of a pack is 0.
@@ -1756,6 +1775,8 @@ pub struct Play {
     cut_hold: bool,
     pub fade: neopets_sim::scene::Fade,
     pub bars: neopets_sim::scene::Bars,
+    /// The letterbox's colour over the whole picture (SPEC-0052 module 990 tint), 0 to 1.
+    pub tint: [f32; 4],
     hero_walk: Option<([f32; 3], Option<[f32; 3]>, f32)>,
     pub held: bool,
     pub loads_out: usize,
@@ -1853,7 +1874,7 @@ pub struct Play {
     /// binding order, not a game rule), applied when the entity is bound. 985's thread grabs the Werelupe King
     /// (entity 8) on its first tick, before the King's region has bound it (SPEC-0041 985 CB3
     /// rule 4); without this the hold was lost and the King fought beside Gnarfas.
-    pending_holds: std::collections::HashMap<(u32, usize), (u32, u64)>,
+    pending_holds: std::collections::HashMap<(u32, usize), (u32, bool, u64)>,
     /// Slot navmesh assignments waiting for their character to arrive: (pack, slot, index, mesh).
     pending_navmesh: Vec<(u32, u8, usize, i32)>,
     /// The Juppie tuning words and the boss hits of this tick's swing (character id, damage).
@@ -2830,6 +2851,7 @@ impl Play {
             cut_hold: false,
             fade: Default::default(),
             bars: Default::default(),
+            tint: [0.0; 4],
             hero_walk: None,
             held: false,
             loads_out: 0,
@@ -3530,6 +3552,7 @@ impl Play {
         // stay up after the movie (SPEC-0026 hand-off step 3, corrected 2026-11-09).
         if !self.bars.held {
             self.bars = Default::default();
+            self.tint = [0.0; 4];
         }
         // The hand-off re-opens the dialogue box with default arguments, which clears any box.
         self.textbox = Default::default();
@@ -4027,11 +4050,12 @@ impl Play {
             Wait::Dialog => !self.dialogue_open,
             Wait::Loads => self.region_wanted.is_empty() && self.loads_out == 0,
             Wait::WheelSpin => self.wheel_spin.is_none(),
+            Wait::HeroFree => !self.hero_busy(),
             Wait::HeroOneShot => self.player.loco.state != neopets_sim::hero::ONE_SHOT,
             Wait::Inside(i) => self.world.records.get(&i).is_none_or(|r| r.state == 0),
             Wait::Word(pack, w) => self.state.word_of(pack, w) == 0,
             Wait::Item(item) => self.state.has_item(item),
-            Wait::Cage(i) => self.state.burrows.as_ref().and_then(|b| b.cages.get(i)).is_none_or(|c| c.state != 4),
+            Wait::Inner(i) => self.state.burrows.as_ref().and_then(|b| b.mains.get(i)).is_none_or(|m| m.inner.state == 2),
             Wait::ObjAnim(pack, i) => [&self.world].into_iter().chain(self.other.as_ref()).find(|w| w.pack == pack).and_then(|w| w.object_anims.get(i)).is_none_or(|a| a.state != 2),
             Wait::ObjRise(pack, i, h) => self.object_matrix(pack, i).is_none_or(|m| m[13] >= h),
         }
@@ -4392,7 +4416,7 @@ impl Play {
                 Action::BurrowsStagger => self.apply(&level::burrows_stagger()),
                 Action::ChestReward { group } => self.chest_reward(group as usize),
                 Action::DigStep { group, step } => self.dig_thread_step(group as usize, step),
-                Action::WaitCage { index } => return Some(Wait::Cage(index as usize)),
+                Action::WaitInner { index } => return Some(Wait::Inner(index as usize)),
                 Action::SleepRandom { lo, hi } => return Some(Wait::Ticks(self.rng.range(lo as i32, hi as i32).max(0) as u32)),
                 Action::AlignObj { obj, t } => {
                     let hero = self.player.loco.position();
@@ -4454,8 +4478,16 @@ impl Play {
                         self.world.anim_routines.insert((host, index), routine);
                     }
                 }
-                Action::MoveEffect { slot, locator } => {
-                    if let Some((at, _)) = self.locator(pack, locator) {
+                Action::MoveEffect { .. } | Action::EffectToEntity { .. } => {
+                    let (slot, at) = match a {
+                        Action::EffectToEntity { slot, entity, height } => {
+                            let c = self.characters.iter().find(|c| c.pack == pack && c.entity == Some(entity));
+                            (slot, c.map(|c| [c.position[0], height, c.position[2]]))
+                        }
+                        Action::MoveEffect { slot, locator } => (slot, self.locator(pack, locator).map(|(at, _)| at)),
+                        _ => return None,
+                    };
+                    if let Some(at) = at {
                         let h = self.placed_object(pack, slot);
                         if let Some(h) = h {
                             self.effects.set_position(h, at);
@@ -4486,6 +4518,7 @@ impl Play {
                     c.script_walk = None;
                     // CTL 1 leaves the entity free (SPEC-0030 row 112).
                     c.held = !free;
+                    c.script_loop = false;
                     if face {
                         c.facing = g;
                     }
@@ -4595,24 +4628,34 @@ impl Play {
                     let a = anims[self.rng.range(0, 6).clamp(0, 6) as usize];
                     let c = self.entity_mut(pack, entity)?;
                     c.held = true;
+                    c.script_loop = true;
                     c.anim.play(a);
                 }
                 Action::RandomLoop { entity, anims } => {
                     let a = anims[(self.rng.range(1, 2) - 1).clamp(0, 1) as usize];
                     let c = self.entity_mut(pack, entity)?;
                     c.held = true;
+                    c.script_loop = true;
                     c.anim.play(a);
                 }
-                Action::EntityAnim { entity, anim, looped: _, wait } => {
+                Action::ActorTable { set } => {
+                    let cmds = level::actor_table(pack, set, &mut self.state);
+                    self.entity_commands(pack, cmds);
+                }
+                Action::WaitCamera => return Some(Wait::Camera),
+                Action::WaitHeroFree => return Some(Wait::HeroFree),
+                Action::DefaultIdle { entity, anim } => self.entity_mut(pack, entity)?.idle = anim,
+                Action::EntityAnim { entity, anim, looped, wait } => {
                     // The clip plays as the character's animation (loops repeat as its clip
                     // does); the entity is under script control. An entity not bound yet takes
                     // the hold when it is.
                     if self.entity_mut(pack, entity).is_none() {
-                        self.pending_holds.insert((pack, entity), (anim, self.ticks + 120));
+                        self.pending_holds.insert((pack, entity), (anim, looped, self.ticks + 120));
                         return None;
                     }
                     let c = self.entity_mut(pack, entity)?;
                     c.held = true;
+                    c.script_loop = looped;
                     c.script_walk = None;
                     c.anim.play(anim);
                     return wait.then_some(Wait::EntityAnim(pack, entity, anim));
@@ -4620,6 +4663,7 @@ impl Play {
                 Action::GrabEntity { entity } => {
                     let c = self.entity_mut(pack, entity)?;
                     c.held = true;
+                    c.script_loop = false;
                     c.script_walk = None;
                 }
                 Action::ReleaseEntity { entity } => {
@@ -4637,9 +4681,8 @@ impl Play {
                     // townsfolk. A boss's controller picks its own clips (the Juppie's 0 is a
                     // death clip, and playing it at the intro's release made the hub sink it
                     // again; SPEC-0015 Start of the fight), so a boss keeps its clip.
-                    let boss = c.boss.is_some() || c.gnarfas.is_some() || c.king.is_some() || c.knight.is_some() || c.gelert.is_some() || c.sister.is_some() || c.draik.is_some() || c.faerie.is_some() || c.serpent.is_some() || c.ixi.is_some();
-                    if !boss {
-                        c.anim.play(0);
+                    if !c.boss_like() {
+                        c.anim.play(c.idle);
                     }
                 }
                 Action::Agro { entity } => {
@@ -4830,6 +4873,15 @@ impl Play {
                                 k += 1;
                                 Action::MoveEntity { entity: e, locator: first + k - 1, face: true }
                             }
+                            level::GroupOp::Anims { first, living, looped } => {
+                                if living && !self.characters.iter().any(|c| c.pack == pack && c.entity == Some(e) && !c.inactive && c.dying.is_none() && c.hp > 0 && !c.enemy.as_ref().is_some_and(|x| x.is_dead())) {
+                                    continue;
+                                }
+                                k += 1;
+                                let at = 4 * (first + k - 1);
+                                let Some(anim) = self.world.module_tables.get(at..at + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]])) else { continue };
+                                Action::EntityAnim { entity: e, anim, looped, wait: false }
+                            }
                         };
                         let _ = self.execute(one, pack);
                     }
@@ -4847,6 +4899,10 @@ impl Play {
                     let c = self.entity_mut(pack, entity)?;
                     let max = c.row.map_or(1, |r| r.hit_points as i32);
                     c.hp = (max as f32 * percent / 100.0) as i32;
+                }
+                Action::ScreenTint { colour, alpha } => {
+                    let c = colour.map(|v| v as f32 / 255.0);
+                    self.tint = [c[0], c[1], c[2], alpha as f32 / 128.0];
                 }
                 Action::LetterBox { on, seconds, wait } => {
                     self.box_bars = false;
@@ -10809,6 +10865,8 @@ impl Play {
                 path_index: pl.words[0] as i32,
                 path_walk: None,
                 move_type: 0,
+                script_loop: false,
+                idle: 0,
                 // SPEC-0016 Start of the fight (rewrite choice): the Plague Serpent's controller
                 // starts at the intro's release with its initial values, so it is held from load.
                 held: row.is_some_and(|r| r.class == Some(2)),
@@ -10981,6 +11039,8 @@ impl Play {
             path_index: -1,
             path_walk: None,
             move_type: 0,
+            script_loop: false,
+            idle: 0,
             held: false,
             inactive: false,
             deactivated: false,
@@ -13433,12 +13493,13 @@ impl Play {
         // Script holds waiting for their entity: applied once it is bound.
         if !self.pending_holds.is_empty() {
             let now = self.ticks;
-            self.pending_holds.retain(|_, (_, lapse)| *lapse >= now);
-            let due: Vec<((u32, usize), u32)> = self.pending_holds.iter().filter(|((p, e), _)| self.characters.iter().any(|c| c.pack == *p && c.entity == Some(*e))).map(|(&k, &(a, _))| (k, a)).collect();
-            for ((p, e), anim) in due {
+            self.pending_holds.retain(|_, (_, _, lapse)| *lapse >= now);
+            let due: Vec<((u32, usize), u32, bool)> = self.pending_holds.iter().filter(|((p, e), _)| self.characters.iter().any(|c| c.pack == *p && c.entity == Some(*e))).map(|(&k, &(a, l, _))| (k, a, l)).collect();
+            for ((p, e), anim, looped) in due {
                 self.pending_holds.remove(&(p, e));
                 if let Some(c) = self.entity_mut(p, e) {
                     c.held = true;
+                    c.script_loop = looped;
                     c.script_walk = None;
                     c.anim.play(anim);
                 }
@@ -13698,9 +13759,10 @@ impl Play {
                     c.facing = neopets_sim::hero::steer(c.facing, g, 0.1);
                 } else {
                     c.script_walk = None;
+                    c.script_loop = false;
                     c.walk_ticks = 0;
                     c.walk_hold = None;
-                    c.anim.play(0);
+                    c.anim.play(c.idle);
                 }
                 if let Some(wk) = c.walker.as_mut() {
                     wk.body.position = c.position;
@@ -13744,6 +13806,14 @@ impl Play {
             }
             if c.held {
                 c.root_step = c.anim.tick();
+                // SPEC-0030 section 4, Script control: in the script hold an NPC whose clip is over
+                // asks for its default idle. The bosses, a flyer in the air and the contest and
+                // pet creatures keep their clip (this build: their ids are not the NPC ones).
+                let k = c.anim.clip_state();
+                let own = c.boss_like() || c.mortog.is_some() || c.pet_like() || c.enemy.as_ref().is_some_and(|e| e.airborne() || e.is_dead());
+                if !c.script_loop && !own && k.progress >= 0.99 && k.action != c.idle && talking != Some(c.id) {
+                    c.anim.play(c.idle);
+                }
                 continue;
             }
             // Base state 25 (conversation) freezes the routine.
@@ -14572,6 +14642,7 @@ impl Play {
         // A fade or letterbox the dropped world's scene had started would never be undone.
         self.fade = Default::default();
         self.bars = Default::default();
+        self.tint = [0.0; 4];
         // The flat world has no region of its own to load.
         self.slot_regions.insert((pack, EMBEDDED_SLOT), pack);
         self.arrive(([0.0; 3], [0.0, 0.0, 1.0]));

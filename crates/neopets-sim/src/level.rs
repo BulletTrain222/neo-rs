@@ -42,6 +42,9 @@ pub enum GroupOp {
     Deactivate,
     /// The k-th member (only the living ones when `living`) to locator `first` + k, held.
     MoveTo { first: usize, living: bool },
+    /// The k-th member (only the living ones when `living`) plays word `first` + k of the module's
+    /// data table (the disc's, `Scene::module_tables`).
+    Anims { first: usize, living: bool, looped: bool },
 }
 
 /// What a handler asks the host to do, in order.
@@ -182,10 +185,21 @@ pub enum Action {
     /// CharacterActivate / CharacterDeactivate (rows 211 and 213) of character `n` of the slot
     /// holding character region `region`; the host maps it to that record's entity.
     SlotCharacter { region: u32, n: usize, on: bool },
+    /// The module's entity-control table cleared and refilled with set `set` (`actor_table`).
+    ActorTable { set: u16 },
+    /// The script waits until the camera play has ended (polls IsAnimatedCameraActiveAndFinished).
+    WaitCamera,
+    /// The script waits while the hero is occupied (IsHeroOccupied).
+    WaitHeroFree,
+    /// SetDefaultEntityIdleAnim (row 120): the clip the entity stands in under script control.
+    DefaultIdle { entity: usize, anim: u32 },
     /// SetAI_HitPointsPercentage (row 49).
     HitPointsPercent { entity: usize, percent: f32 },
     /// LetterBoxOn and LetterBoxOff (rows 140 and 139).
     LetterBox { on: bool, seconds: f32, wait: bool },
+    /// The letterbox opened with a colour and closed in the same tick (SPEC-0052 module 990 tint):
+    /// `colour` over the whole picture at alpha / 128; alpha 0 ends it.
+    ScreenTint { colour: [u8; 3], alpha: u8 },
     /// Sleep one tick at a time while any of these entities is still walking.
     WaitWalks { entities: [usize; 3] },
     /// WalkEntityAlongPath(entity, path, WAIT, CTL) (SPEC-0030 row 111): class 35 on a path of the
@@ -277,6 +291,8 @@ pub enum Action {
     /// MoveEffect(slot, locator, face off) (SPEC-0030 row 28): the placed effect's position
     /// becomes the locator's (entry record) position.
     MoveEffect { slot: usize, locator: usize },
+    /// MoveEffect to an entity's x and z at a given height.
+    EffectToEntity { slot: usize, entity: usize, height: f32 },
     /// The animated-object calls of SPEC-0030 rows 1 to 4, 9 and 11 on the thread's world:
     /// InitObjOn and ActivateObj (start or end pose), PlayAnim (with WAIT the thread waits while
     /// the object plays once), LoopAnim, StopAnim and DeactivateObj.
@@ -311,7 +327,8 @@ pub enum Action {
     BurrowsRequest { kind: u8, index: u8, request: i8, inner: i8 },
     BurrowsClose { index: u8 },
     BurrowsStagger,
-    WaitCage { index: u8 },
+    /// 1217: while main record `index` is not in inner state 2 (the single pass after a clip).
+    WaitInner { index: u8 },
     /// A lock chest's reward step (SPEC-0048 Lock chests, step 6): the drop action on group g's
     /// reward placement, the character of reward [1], and its collected entry set.
     ChestReward { group: u16 },
@@ -723,7 +740,9 @@ pub fn burrows_request(s: &mut GameState, a: Action) {
     match a {
         Action::BurrowsRequest { kind: 0, index, request, inner } => {
             if let Some(m) = b.mains.get_mut(index as usize) {
-                m.request = request as i32;
+                if request >= 0 {
+                    m.request = request as i32;
+                }
                 if inner >= 0 {
                     m.inner.request = inner as i32;
                 }
@@ -1083,18 +1102,18 @@ pub fn on_teleport(pack: u32, door: usize, state: &mut GameState) -> Vec<Action>
         (934, 0) if state.flag(374) => {
             let mut v = Vec::new();
             if state.word(934, 13) == 0 {
-                state.set_word(934, 13, 1);
                 v.extend([
                     Action::HoldHero,
                     Action::PlayCamera { track: 4, wait: false, end: 1, speed: 1.0 },
                     Action::MoveHero { locator: 2 },
-                    Action::HeroAnim { anim: 162, wait: true },
+                    Action::HeroAnim { anim: 162, wait: false },
                     Action::PlaySound { cue: 9, locator: None },
                     Action::PlayAnim { obj: 10, speed: 1.0, wait: false },
                     Action::PlayAnim { obj: 11, speed: 1.0, wait: true },
                     // Then 1.5 s before the camera returns (SPEC-0045 934 cellar doors).
                     wait(1.5),
                     Action::ReturnCamera { preset: -1, release: true },
+                    Action::Bits { word: 13, set: 1, clear: 0 },
                 ]);
             }
             v.push(Action::ReplaceExterior { slot: 70, plane: -1 });
@@ -1728,6 +1747,7 @@ pub fn on_init(pack: u32, state: &mut GameState) -> Vec<Action> {
                 Action::MoveHero { locator: 14 },
                 Action::MoveEntity { entity: 30, locator: 15, face: true },
                 Action::SlotGroup { region, op: GroupOp::MoveTo { first: 8, living: false } },
+                Action::SlotGroup { region, op: GroupOp::Anims { first: 6 * (region as usize - 1372), living: false, looped: true } },
                 Action::NormalCamera { distance: 5.0, angle: 0.0, release: false },
                 Action::Sleep { ticks: 1 },
                 Action::FadeIn { seconds: 0.7, wait: false },
@@ -2527,43 +2547,61 @@ pub fn on_init(pack: u32, state: &mut GameState) -> Vec<Action> {
             v.extend([reg(4, 4), reg(5, 5), reg(8, 5), reg(6, 6), reg(7, 7)]);
             v
         }
-        // SPEC-0042 1397 Init: solved (687) objects 7 (start), 3, 0 and 2 (end) and trigger 0;
-        // unsolved: effects 0 to 12 stopped, blocks 1 to 3 activated, entities 0 to 4 off, 5 to 7
-        // at locators 77 to 79, trigger 0 (the solve), and each sub-puzzle while its flag is
-        // clear (698: 7 and 8; 699: the buttons 1 to 6; 700: the statues 17 to 21; 102: 12 and 9
-        // to 11), with 13 on both 102 paths. The teleports are on_teleport. The object-setup
-        // groups (given only by example) are not reproduced.
+        // SPEC-0042 1397 Init: the block room's pose by 687 (the rest runs on every load), then each
+        // sub-puzzle's objects and triggers by its own flag (698 the coin room, 699 the buttons, 700
+        // the statues, 102 the strong box), effects 0 to 11 stopped, entities 0 to 4 off and 5 to 7
+        // at locators 77 to 79. The teleports are on_teleport.
         1397 => {
             let mut v = Vec::new();
+            let on = |obj| Action::InitObjOn { obj, end: false };
+            let end = |obj| Action::InitObjOn { obj, end: true };
             state.set_word(pack, 30, state.flag(102) as i32);
             if state.flag(687) {
-                v.extend([Action::InitObjOn { obj: 7, end: false }, Action::InitObjOn { obj: 3, end: true }, Action::InitObjOn { obj: 0, end: true }, Action::InitObjOn { obj: 2, end: true }, reg(0, 50)]);
-                return v;
+                v.extend([on(7), end(3), end(0), end(2)]);
+            } else {
+                v.extend([6, 3, 0, 1].map(on));
             }
-            v.extend((0..=12).map(|slot| Action::StopEffect { slot }));
-            v.extend((1..=3).map(|block| Action::ActivateBlock { block, on: true }));
-            v.extend((0..=4).map(|entity| Action::DeactivateEntity { entity }));
-            v.extend((5..=7).map(|entity| Action::MoveEntity { entity, locator: 72 + entity, face: true }));
             v.push(reg(0, 50));
-            if !state.flag(698) {
-                v.extend([reg(7, 7), reg(8, 8)]);
+            if state.flag(698) {
+                v.extend([on(47), end(25), end(27)]);
+                state.set_word(pack, 44, 3);
+            } else {
+                v.extend([on(45), on(25), on(27), reg(8, 8), reg(7, 7)]);
             }
-            if !state.flag(699) {
+            if state.flag(699) {
+                v.extend([24, 22, 20, 18, 16, 14].map(on));
+            } else {
+                v.extend([23, 21, 19, 17, 15, 13].map(on));
                 v.extend((1..=6).map(|i| reg(i, 1)));
+                v.extend([8, 9, 10, 11].map(on));
             }
-            if !state.flag(700) {
-                v.extend((17..=21).map(|i| reg(i, i as u8)));
+            if state.flag(700) {
+                v.extend([end(41), end(48)]);
+                v.extend([61, 63, 65, 67, 69].map(on));
+                state.set_word(pack, 21, 1);
+                state.set_word(pack, 31, 60);
+            } else {
                 state.set_word(pack, 20, 1);
+                v.extend([41, 59, 58, 57, 56, 48, 40, 60, 62, 64, 66, 68].map(on));
+                v.extend((17..=21).map(|i| reg(i, i as u8)));
                 for (k, a) in STATUES_1397.iter().enumerate() {
                     state.set_word(pack, 10 + k as u8, a.1);
                     state.set_word(pack, 14 + k as u8, a.1);
                     v.push(Action::ObjYaw { obj: a.0, degrees: a.1 as f32 });
                 }
             }
-            if !state.flag(102) {
-                v.extend([reg(12, 12), reg(9, 9), reg(10, 9), reg(11, 9)]);
+            v.extend((0..=11).map(|slot| Action::StopEffect { slot }));
+            if state.flag(102) {
+                v.push(reg(13, 13));
+                v.extend([29, 30, 31].map(end));
+                v.extend((1..=3).map(|block| Action::ActivateBlock { block, on: false }));
+            } else {
+                v.extend([reg(9, 9), reg(11, 9), reg(10, 9)]);
+                v.extend([29, 30, 31].map(on));
+                v.extend([Action::StopEffect { slot: 12 }, reg(12, 12), reg(13, 13), on(35)]);
             }
-            v.push(reg(13, 13));
+            v.extend((0..=4).map(|entity| Action::DeactivateEntity { entity }));
+            v.extend((5..=7).map(|entity| Action::MoveEntity { entity, locator: 72 + entity, face: true }));
             v
         }
         // SPEC-0044 1091 Init: the animated hazards (objects 3 to 10, each its own group's record
@@ -3083,8 +3121,8 @@ pub fn on_init(pack: u32, state: &mut GameState) -> Vec<Action> {
         // SPEC-0044 1411 Init: 95 (with 99, 105, 101 and 103) on the first visit; 96 and 335 once
         // 100, 102, 104 and 106 are all set; the triggers (3 exit, 0 mosaic, 17, 16, 1, the signs
         // 4 to 15, 18); the mosaic-camera thread (each set story flag of 100, 102, 106, 104 sets
-        // 688, 689, 690 or 691; its group camera is not played); the slot thread (98: set 0, else
-        // with 96 set 1; region 1412 + set). The six object setups are not given in the spec.
+        // 688, 689, 690 or 691); the slot thread (98: set 0, else with 96 set 1; region 1412 +
+        // set); the object setups by 334 and 336, and effect 0 stopped while 338 is clear.
         1411 => {
             if !state.flag(95) {
                 for f in [95, 99, 105, 101, 103] {
@@ -3097,6 +3135,16 @@ pub fn on_init(pack: u32, state: &mut GameState) -> Vec<Action> {
             }
             let mut v = vec![reg(3, 3), reg(0, 0), reg(17, 17), reg(16, 16), reg(1, 1), reg(18, 18)];
             v.extend((4..=15).map(|i| reg(i, 4)));
+            if state.flag(334) {
+                v.extend([2, 3, 4].map(|obj| Action::InitObjOn { obj, end: false }));
+            }
+            v.push(Action::InitObjOn { obj: 0, end: state.flag(334) });
+            if !state.flag(336) {
+                v.push(Action::InitObjOn { obj: 1, end: false });
+            }
+            if !state.flag(338) {
+                v.push(Action::StopEffect { slot: 0 });
+            }
             // The light-statue thread (SPEC-0044 1411; correction answered 2026-11-28): the
             // effects of instances 2, 3, 4 and 1 stopped, then for each shrine whose flag is set
             // its light step, with the camera shot the first time (688 to 691 then set): so a
@@ -3468,31 +3516,33 @@ pub fn on_init(pack: u32, state: &mut GameState) -> Vec<Action> {
             // Thread K2, the opening cutscene (once, with 297 clear).
             if !state.flag(297) {
                 state.set(297, true);
-                let cam = |track| Action::PlayCamera { track, wait: false, end: 1, speed: 1.0 };
-                let walk = |entity, locator| Action::WalkEntity { entity, locator, wait: false, orient: true, stop: 1.1 };
-                v.extend([Action::WaitLoads, Action::HoldHero, Action::FadeOut { seconds: 0.7, wait: true }, Action::LetterBox { on: true, seconds: 1.0, wait: false }, cam(4), Action::FadeIn { seconds: 0.7, wait: false }, wait(2.5)]);
-                v.extend([walk(3, 7), walk(2, 6), walk(1, 4), Action::WaitWalks { entities: [3, 2, 1] }, cam(5)]);
-                v.extend([Action::EntityAnim { entity: 0, anim: 82, looped: false, wait: true }, cam(7), Action::WalkHero { locator: 8, wait: true, orient: false }, Action::EntityAnim { entity: 0, anim: 82, looped: false, wait: true }]);
+                let cam = |track, wait, speed| Action::PlayCamera { track, wait, end: 1, speed };
+                let walk = |entity, locator, stop| Action::WalkEntity { entity, locator, wait: false, orient: true, stop };
+                let anim = |entity, anim, wait| Action::EntityAnim { entity, anim, looped: false, wait };
+                let ten = Action::Sleep { ticks: 10 };
+                v.extend([Action::WaitLoads, Action::HoldHero, Action::FadeOut { seconds: 0.7, wait: true }, Action::LetterBox { on: true, seconds: 0.0, wait: false }, cam(4, false, 0.7), Action::FadeIn { seconds: 0.7, wait: false }, wait(2.5)]);
+                v.extend([walk(3, 7, 1.1), ten, walk(2, 6, 1.1), ten, walk(1, 4, 1.1), wait(2.0), cam(5, false, 1.0), anim(0, 82, true), wait(0.5), cam(7, false, 1.0)]);
+                v.extend([Action::WalkHero { locator: 8, wait: false, orient: false }, anim(0, 82, false), anim(1, 55, false), anim(2, 54, true), anim(3, 55, true), wait(0.5)]);
                 for (k, (track, entity)) in [(8, 1), (9, 2), (10, 3), (6, 0), (8, 1), (9, 2), (10, 3), (6, 0)].into_iter().enumerate() {
-                    v.extend([cam(track), Action::Converse { entity, line: k as u16 }]);
+                    v.extend([cam(track, true, 1.0), Action::Converse { entity, line: k as u16 }]);
                 }
-                v.extend([Action::ReturnCamera { preset: -1, release: true }, walk(1, 5), Action::LetterBox { on: false, seconds: 1.0, wait: false }]);
+                v.extend([Action::ReturnCamera { preset: -1, release: false }, walk(1, 5, 1.3), Action::LetterBox { on: false, seconds: 1.0, wait: false }, Action::ReturnCamera { preset: -1, release: true }]);
                 v.extend((1..=3).map(|entity| Action::ReleaseEntity { entity }));
             }
-            // Thread K3: the guild's celebration after the Black Knight (the default idle 24 of
-            // entities 4 to 7 is not stored: their animations follow one another here).
+            // Thread K3: the guild's celebration after the Black Knight.
             if state.flag(298) && !state.flag(300) {
-                state.set(300, true);
                 let cam = |track| Action::PlayCamera { track, wait: false, end: 1, speed: 1.0 };
                 let anim = |entity, anim, wait| Action::EntityAnim { entity, anim, looped: false, wait };
-                v.extend([Action::WaitLoads, Action::HoldHero, Action::FadeOut { seconds: 0.7, wait: true }, Action::LetterBox { on: true, seconds: 0.0, wait: false }, Action::FadeIn { seconds: 0.7, wait: false }]);
-                v.extend((4..=7).map(|entity| anim(entity, 24, false)));
+                v.extend([Action::WaitLoads, Action::HoldHero, Action::FadeOut { seconds: 1.0, wait: true }, Action::LetterBox { on: true, seconds: 0.0, wait: false }, Action::FadeIn { seconds: 0.7, wait: false }]);
+                v.extend((4..=7).map(|entity| Action::DefaultIdle { entity, anim: 24 }));
                 v.extend([Action::Sleep { ticks: 1 }, cam(7)]);
                 v.extend([anim(5, 64, false), anim(6, 36, false), anim(4, 30, false), anim(7, 37, true), anim(5, 37, false), anim(6, 43, false), anim(4, 30, false), anim(7, 30, true)]);
                 v.extend([cam(5), anim(4, 30, true), cam(6), anim(4, 50, true), anim(4, 64, true)]);
-                v.extend([Action::FadeOut { seconds: 0.7, wait: true }, Action::ReturnCamera { preset: -1, release: true }, Action::LetterBox { on: false, seconds: 0.0, wait: false }]);
-                v.extend([Action::MoveEntity { entity: 5, locator: 5, face: true }, Action::MoveHero { locator: 4 }, Action::FadeIn { seconds: 0.7, wait: false }, Action::WalkHero { locator: 9, wait: true, orient: false }]);
+                v.extend([Action::FadeOut { seconds: 0.5, wait: true }, Action::ReturnCamera { preset: -1, release: true }, Action::LetterBox { on: false, seconds: 0.0, wait: false }]);
+                v.extend([Action::MoveEntity { entity: 5, locator: 5, face: true }, Action::MoveHero { locator: 4 }, Action::Sleep { ticks: 1 }, Action::FadeIn { seconds: 0.5, wait: false }]);
+                v.extend([Action::WalkHero { locator: 9, wait: true, orient: false }, wait(1.0)]);
                 v.extend((5..=7).map(|entity| Action::ReleaseEntity { entity }));
+                v.push(Action::SetFlag { flag: 300, on: true });
             }
             v
         }
@@ -3660,6 +3710,7 @@ pub fn on_init(pack: u32, state: &mut GameState) -> Vec<Action> {
                 state.set(120, true);
                 state.queue_movie(2);
                 state.give(15, 1);
+                out.push(Action::FadeIn { seconds: 2.0, wait: false });
             }
             // The first case that holds, unless 220 is set: 2 set and 147 clear does nothing.
             if !state.flag(220) && !(state.flag(2) && !state.flag(147)) {
@@ -3675,8 +3726,10 @@ pub fn on_init(pack: u32, state: &mut GameState) -> Vec<Action> {
                     out.push(Action::LoadRegion { slot: 0, region: Some(953) });
                 }
             }
-            // Thread step 3, in every case: SetToNormalCamera(10.0, 0.0, true) (SPEC-0041 951).
-            out.push(Action::NormalCamera { distance: 10.0, angle: 0.0, release: true });
+            // Thread step 3, with 220 clear: SetToNormalCamera(10.0, 0.0, true) (SPEC-0041 951).
+            if !state.flag(220) {
+                out.push(Action::NormalCamera { distance: 10.0, angle: 0.0, release: true });
+            }
             out
         }
         678 | 686 | 691 => road_init(pack, state),
@@ -3840,25 +3893,27 @@ fn cloak_watch_1023(s: &mut GameState) -> Vec<Action> {
     s.set_word(1023, W1023_CLOAK, worn);
     let [a, b] = CLOAK_SLOTS_1023;
     let mut v = vec![
-        Action::FadeOut { seconds: FADE, wait: true },
+        Action::FadeOut { seconds: 1.0, wait: true },
         Action::LoadRegion { slot: a, region: None },
         Action::LoadRegion { slot: b, region: None },
         Action::LoadRegion { slot: a, region: Some(1023 + 1 + 5) },
         Action::WaitLoads,
         Action::ActivateEntity { entity: 30 },
         Action::PlayCamera { track: 6, wait: false, end: 1, speed: 1.0 },
-        Action::FadeIn { seconds: FADE, wait: true },
+        Action::FadeIn { seconds: 1.0, wait: true },
         Action::Message { line: if worn == 1 { 21 } else { 20 } },
-        Action::FadeOut { seconds: FADE, wait: true },
+        Action::FadeOut { seconds: 1.0, wait: true },
         Action::LoadRegion { slot: a, region: None },
         Action::ReturnCamera { preset: -1, release: true },
         Action::LoadRegion { slot: a, region: None },
         Action::LoadRegion { slot: b, region: None },
-        Action::FadeIn { seconds: FADE, wait: true },
     ];
+    // With the cloak off set 4 goes to the second cloak slot and set 3 to the first, before the
+    // closing fade in.
     if worn == 0 {
-        v.extend([Action::LoadRegion { slot: a, region: Some(1023 + 1 + 4) }, Action::LoadRegion { slot: b, region: Some(1023 + 1 + 3) }]);
+        v.extend([Action::LoadRegion { slot: b, region: Some(1023 + 1 + 4) }, Action::LoadRegion { slot: a, region: Some(1023 + 1 + 3) }]);
     }
+    v.push(Action::FadeIn { seconds: 1.0, wait: true });
     v
 }
 
@@ -3912,7 +3967,8 @@ fn chase_start(state: &mut GameState) -> Vec<Action> {
     // and walks again for 502 (the scene's calls), then step 2 sets entity 0 to fast run for the
     // chase.
     v.extend([MoveHero { locator: 488 }, Equip { on: false }, FadeIn { seconds: 1.0, wait: false }, cam(8), WalkHero { locator: 489, wait: false, orient: false }, wait(2.8)]);
-    v.extend(cut(9));
+    // Camera 9 alone plays at speed 0.3.
+    v.extend([FadeOut { seconds: 0.7, wait: true }, PlayCamera { track: 9, wait: false, end: 1, speed: 0.3 }, FadeIn { seconds: 0.4, wait: false }]);
     v.extend([MoveHero { locator: 490 }, WalkHero { locator: 491, wait: true, orient: true }, HeroAnim { anim: 158, wait: true }]);
     v.extend(cut(10));
     v.extend([wait(2.5), cam(11), anim(1, 41, true), anim(1, 49, true), PlayCamera { track: 12, wait: true, end: 1, speed: 1.0 }, wait(1.0)]);
@@ -3930,7 +3986,7 @@ fn chase_start(state: &mut GameState) -> Vec<Action> {
     v.extend([SetObjTime { obj: 4, seconds: 0.0 }, MoveObjLocator { obj: 4, locator: 498 }, SetObjTime { obj: 4, seconds: 0.0 }]);
     v.push(wait(1.0));
     v.extend(cut(19));
-    v.extend([Message { line: 25 }, cam(20), Converse { entity: 1, line: 26 }]);
+    v.extend([Converse { entity: 1, line: 25 }, cam(20), Converse { entity: 1, line: 26 }]);
     v.extend(cut(18));
     v.extend([MoveEntity { entity: 0, locator: 499, face: true }, MoveType { entity: 0, kind: 2 }, wait(0.2), walk(0, 500), wait(0.6)]);
     v.extend(quick(2));
@@ -4042,39 +4098,41 @@ fn road_intro() -> Vec<Action> {
     v.extend([anim(2, 115), anim(1, 115), anim_w(0, 115)]);
     // Step 6: the hand-over to the fight.
     v.extend([ReleaseEntity { entity: 3 }, ReleaseEntity { entity: 2 }, ReleaseEntity { entity: 1 }, ReleaseEntity { entity: 0 }]);
-    v.extend([FadeOut { seconds: 0.7, wait: true }, LetterBox { on: false, seconds: 0.0, wait: false }, MoveHero { locator: 3 }]);
+    v.extend([FadeOut { seconds: 0.7, wait: true }, LetterBox { on: false, seconds: 0.0, wait: false }, MoveHero { locator: 3 }, Equip { on: true }]);
     v.extend([ReturnCamera { preset: -1, release: true }, FadeIn { seconds: 0.7, wait: false }, Message { line: 22 }]);
     // SPEC-0056 SetAI_Behavior: entities 1 and 2 take code 7 after the scene, then aggression.
-    v.extend([AiBehavior { entity: 1, code: 7 }, AiBehavior { entity: 2, code: 7 }, Agro { entity: 1 }, Agro { entity: 2 }, PlayStinger { id: 4, volume: 1.0 }]);
+    v.extend([AiBehavior { entity: 1, code: 7 }, AiBehavior { entity: 2, code: 7 }, Agro { entity: 1 }, Agro { entity: 2 }, SetFlag { flag: 124, on: true }, PlayStinger { id: 4, volume: 1.0 }]);
     v
 }
 
 /// SPEC-0042 678 end scene, run by the fight watch once the raiders have lost 31 hit points.
 fn road_end(pack: u32) -> Vec<Action> {
     use Action::*;
-    let anim = |entity, anim| EntityAnim { entity, anim, looped: false, wait: false };
+    let anim = |entity, anim| EntityAnim { entity, anim, looped: false, wait: true };
     let cam = |track| PlayCamera { track, wait: false, end: 1, speed: 1.0 };
     // G-200 (answered 2026-11-28): no end-scene walk waits; the fades are out 1.0 s (waited),
     // in 1.0 s, out 2.0 s (waited), in 1.0 s, then after line 1 a cut to camera 39 (out 0.7 s
     // waited, in 0.4 s); the bars leave over 1.0 s.
-    let walk = |entity, locator, _wait: bool| WalkEntity { entity, locator, wait: false, orient: false, stop: 1.1 };
+    let walk = |entity, locator| WalkEntity { entity, locator, wait: false, orient: false, stop: 1.1 };
     let mut v = vec![HoldHero, Equip { on: false }, FadeOut { seconds: 1.0, wait: true }];
     v.extend([MoveEntity { entity: 0, locator: 6, face: true }, MoveEntity { entity: 1, locator: 11, face: true }, MoveEntity { entity: 2, locator: 13, face: true }]);
     v.extend([Sleep { ticks: 30 }, MoveHero { locator: 7 }, LetterBox { on: true, seconds: 0.0, wait: false }, cam(20)]);
     v.extend([AiBehavior { entity: 1, code: 0 }, AiBehavior { entity: 2, code: 0 }, MoveType { entity: 1, kind: 2 }, MoveType { entity: 2, kind: 2 }]);
-    v.extend([anim(1, 0), anim(2, 0), Sleep { ticks: 1 }, walk(1, 12, false), walk(2, 14, false), WalkHero { locator: 9, wait: false, orient: false }]);
+    v.extend([Sleep { ticks: 1 }, walk(1, 12), walk(2, 14), WalkHero { locator: 9, wait: false, orient: false }]);
     v.extend([FadeIn { seconds: 1.0, wait: false }, Sleep { ticks: 30 }, anim(0, 3), Sleep { ticks: 30 }, cam(21), anim(0, 17)]);
-    v.extend([Converse { entity: 0, line: 10 }, anim(0, 117), cam(22), Sleep { ticks: 20 }, walk(0, 4, true), FadeOut { seconds: 2.0, wait: true }]);
+    v.extend([Converse { entity: 0, line: 10 }, anim(0, 117), cam(22), Sleep { ticks: 20 }, walk(0, 4), FadeOut { seconds: 2.0, wait: true }]);
     v.push(DeactivateEntity { entity: 0 });
-    // Movie 3, the slot reset and the post-fight set 3; entity 10 waits.
-    v.push(PlayFmv { movie: 3 });
+    // Flags 124 and 126, movie 3, the slot reset and the post-fight set 3; entity 10 waits.
+    v.extend([SetFlag { flag: 124, on: true }, SetFlag { flag: 126, on: true }, PlayFmv { movie: 3 }]);
     v.extend([LoadRegion { slot: 0, region: Some(pack + 1 + 3) }, WaitLoads, DeactivateEntity { entity: 10 }]);
     v.extend([FadeIn { seconds: 1.0, wait: false }, MoveHero { locator: 45 }, cam(38), WalkHero { locator: 46, wait: true, orient: false }]);
-    v.extend([Sleep { ticks: 60 }, Converse { entity: 9, line: 1 }, FadeOut { seconds: 0.7, wait: true }, cam(39), FadeIn { seconds: 0.4, wait: false }]);
+    v.extend([Sleep { ticks: 60 }, Converse { entity: 9, line: 1 }, GiveItem { item: 170, count: 100 }, FadeOut { seconds: 0.7, wait: true }, cam(39), FadeIn { seconds: 0.4, wait: false }]);
     v.extend([DeactivateEntity { entity: 9 }, ReturnCamera { preset: -1, release: true }, Sleep { ticks: 45 }, LetterBox { on: false, seconds: 1.0, wait: false }]);
     // The last stinger at volume 1.2 (SPEC-0042 678 End scene, correction answered 2026-11-28).
     v.extend([wait(1.0), Message { line: 2 }, ActivateEntity { entity: 10 }, PlayStinger { id: 4, volume: 1.2 }]);
     v.extend([HitPointsPercent { entity: 10, percent: 25.0 }, EntityAnim { entity: 10, anim: 10, looped: false, wait: true }, Agro { entity: 10 }]);
+    // The fight watch sets 125 once the scene has ended.
+    v.push(SetFlag { flag: 125, on: true });
     v
 }
 
@@ -4324,8 +4382,8 @@ pub fn collide_entities(pack: u32) -> &'static [usize] {
 /// with argument 2. The six entities take SetAI_Behavior 0 and a move to one of locators 35 to 46
 /// at the start and 5 at the end. Entities 23 and 22 of the one-entry slot appear at the firer;
 /// 22 walks to locator 46 + count for 3.5 s, moves to 52 + count and walks to 46 + count again.
-/// The fade outs are waited and the fade ins are not (SPEC-0043 1398, corrected 2026-11-28).
-/// Not built: effect 17 runs at its placed point, not moved to the firer.
+/// The fade outs (0.2 and 0.5 s) are waited and the fade ins (0.5 s) are not (SPEC-0043 1398).
+/// Effect 17 runs for one tick at the firer (entity 23 stands there) at height 10.151.
 fn pass_1398(firer: usize, s: &mut GameState) -> Vec<Action> {
     let p = 1398;
     let count = s.word(p, 36) + 1;
@@ -4342,9 +4400,13 @@ fn pass_1398(firer: usize, s: &mut GameState) -> Vec<Action> {
         Action::ActivateEntity { entity: 23 },
         Action::MoveEntityToEntity { entity: 23, to: firer },
         Action::PlayCamera { track: 7, wait: false, end: 1, speed: 1.0 },
-        Action::FadeIn { seconds: 0.2, wait: false },
+        Action::FadeIn { seconds: 0.5, wait: false },
         wait(0.5),
+        Action::EffectToEntity { slot: 17, entity: 23, height: 10.151 },
         Action::StartEffect { slot: 17, camera: false },
+        Action::Sleep { ticks: 1 },
+        Action::EffectToEntity { slot: 17, entity: 23, height: 10.151 },
+        Action::StopEffect { slot: 17 },
         Action::DeactivateEntity { entity: 23 },
         Action::ActivateEntity { entity: 22 },
         Action::MoveEntityToEntity { entity: 22, to: firer },
@@ -4354,23 +4416,25 @@ fn pass_1398(firer: usize, s: &mut GameState) -> Vec<Action> {
         Action::WalkEntity { entity: 22, locator: to, wait: false, orient: false, stop: 1.1 },
         Action::PlayCamera { track: if count <= 3 { 9 } else { 8 }, wait: false, end: 1, speed: 1.0 },
         wait(5.0),
-        Action::FadeOut { seconds: 0.2, wait: true },
+        Action::Sleep { ticks: 1 },
+        Action::StopEffect { slot: 17 },
+        Action::FadeOut { seconds: 0.5, wait: true },
         Action::DeactivateEntity { entity: 22 },
     ]);
     v.extend(harrises(5));
     v.extend([
-        Action::FadeIn { seconds: 0.2, wait: false },
+        Action::FadeIn { seconds: 0.5, wait: false },
         Action::ReturnCamera { preset: -1, release: true },
         Action::Bits { word: 35, set: 0, clear: 1 },
     ]);
     if count == 6 {
-        s.set_word(p, 24, 1);
-        s.set(723, true);
         v.extend([
+            Action::Bits { word: 24, set: 1, clear: 0 },
             Action::PlayCamera { track: 11, wait: false, end: 1, speed: 1.0 },
             Action::DeactivateObj { obj: 8 },
             Action::PlayAnim { obj: 7, speed: 1.0, wait: false },
             Action::PlayAnim { obj: 9, speed: 1.0, wait: true },
+            Action::SetFlag { flag: 723, on: true },
         ]);
         v.extend(thread6_1398(2));
         v.push(Action::ReturnCamera { preset: -1, release: true });
@@ -4954,7 +5018,11 @@ fn loader_822(s: &GameState) -> Vec<Action> {
             _ => 8 + k,
         }
     };
-    vec![Action::LoadRegion { slot: 0, region: Some(823 + set) }]
+    let mut v = vec![Action::LoadRegion { slot: 0, region: Some(823 + set) }];
+    if set == 3 {
+        v.extend([Action::Sleep { ticks: 1 }, Action::DefaultIdle { entity: 26, anim: 117 }, Action::EntityAnim { entity: 26, anim: 117, looped: true, wait: false }]);
+    }
+    v
 }
 
 /// SPEC-0041 985's threads: CB3 (the Gnarfas fight; 281 clear at load) and CB6 (the glade fight's
@@ -4973,14 +5041,13 @@ fn thread_985(s: &mut GameState) -> Vec<Action> {
         v.push(Action::Bits { word: 4, set: 0, clear: 1 });
     };
     let cam = |track, wait| Action::PlayCamera { track, wait, end: 1, speed: 1.0 };
-    let anim = |anim| Action::EntityAnim { entity: 0, anim, looped: false, wait: true };
     if s.word(p, 9) == 1 {
         let a = s.word(p, 1);
         if l(s, 0) && !l(s, 1) {
             s.queue_movie(12);
             s.set(213, true);
             s.set_level(1, true);
-            v.extend([Action::MoveHero { locator: 10 }, Action::MoveEntityFree { entity: 7, locator: 12, face: true }, Action::ReturnCamera { preset: -1, release: true }, Action::Sleep { ticks: 30 }, Action::Message { line: 14 }]);
+            v.extend([Action::MoveHero { locator: 10 }, Action::MoveEntityFree { entity: 7, locator: 12, face: true }, Action::NormalCamera { distance: 3.0, angle: std::f32::consts::PI, release: true }, Action::Sleep { ticks: 30 }, Action::Message { line: 14 }]);
             busy(s, &mut v);
         } else if l(s, 2) && a & 1 == 0 {
             s.set(214, true);
@@ -5001,7 +5068,7 @@ fn thread_985(s: &mut GameState) -> Vec<Action> {
                     Action::DeactivateEntity { entity: 5 },
                     Action::ActivateEntity { entity: 6 },
                     Action::EntityAnim { entity: 6, anim: 3, looped: true, wait: false },
-                    Action::ReturnCamera { preset: -1, release: true },
+                    Action::NormalCamera { distance: 10.0, angle: 0.0, release: true },
                     Action::FadeIn { seconds: 1.0, wait: true },
                 ]);
                 busy(s, &mut v);
@@ -5019,59 +5086,58 @@ fn thread_985(s: &mut GameState) -> Vec<Action> {
         return v;
     }
     let b = s.word(p, 2);
-    let scene = |line_cam: &[(u16, usize)], a1: u32, a2: u32| {
-        let mut v = vec![
-            Action::FadeOut { seconds: FADE, wait: true },
-            Action::LetterBox { on: true, seconds: 1.0, wait: false },
+    let play = |anim, looped, wait| Action::EntityAnim { entity: 0, anim, looped, wait };
+    let half = Action::Sleep { ticks: 30 };
+    let say = |line| Action::Converse { entity: 0, line };
+    // Camera 29, waited with end mode 2: at its end the hero is freed.
+    let last = Action::PlayCamera { track: 29, wait: true, end: 2, speed: 1.0 };
+    let bars_off = Action::LetterBox { on: false, seconds: 1.0, wait: false };
+    // The stage scenes' common start (SPEC-0041 985 H11 to H14).
+    let open = || {
+        vec![
+            Action::HoldHero,
+            Action::FadeOut { seconds: 1.0, wait: true },
+            Action::LetterBox { on: true, seconds: 0.0, wait: false },
             Action::MoveEntity { entity: 0, locator: 27, face: true },
             Action::MoveHero { locator: 28 },
-            Action::FadeIn { seconds: FADE, wait: true },
-            anim(25),
-            cam(31, false),
-            anim(a1),
-        ];
-        for &(line, track) in line_cam {
-            if track > 0 {
-                v.push(cam(track, false));
-            }
-            v.push(Action::Converse { entity: 0, line });
-        }
-        v.extend([anim(a2), Action::LetterBox { on: false, seconds: 1.0, wait: false }, cam(29, false), Action::ReleaseEntity { entity: 0 }, Action::ReturnCamera { preset: -1, release: true }]);
-        v
+            Action::FadeIn { seconds: 0.7, wait: false },
+            play(25, false, false),
+            cam(31, true),
+        ]
     };
     if !l(s, 0) && b & 1 != 0 {
-        // Level state 0, which releases the boss (SPEC-0013 G1 and G9), is the opening scene's
-        // last call, after the dialogue, camera 29 and the releases (SPEC-0013 Arena build guide
-        // 4 and item 6); the busy word keeps the stage from rerunning meanwhile.
-        v.extend([Action::LetterBox { on: true, seconds: 1.0, wait: false }, Action::MoveHero { locator: 9 }, Action::BossFight { instance: 5 }, Action::FadeIn { seconds: FADE, wait: true }, Action::HoldHero, cam(25, true), anim(25)]);
-        for (line, track) in (0..=5).zip([26, 27, 28, 29, 30, 33]) {
-            v.extend([cam(track, false), Action::Converse { entity: 0, line }]);
-        }
-        v.extend([anim(1), anim(3), anim(4), anim(2), Action::Equip { on: true }, wait(0.5), Action::LetterBox { on: false, seconds: 1.0, wait: false }, Action::ReturnCamera { preset: -1, release: true }, Action::ReleaseEntity { entity: 0 }, Action::LevelState { flag: 0, on: true }]);
+        // H10, the opening (SPEC-0013 G9, SPEC-0052 worked example 985). Level state 0, which
+        // releases the boss (SPEC-0013 G1), is its last call; the busy word keeps the stage from
+        // rerunning meanwhile.
+        v.extend([Action::LetterBox { on: true, seconds: 0.0, wait: false }, Action::MoveHero { locator: 9 }, Action::Sleep { ticks: 1 }, Action::EntityAnim { entity: 6, anim: 3, looped: true, wait: false }]);
+        v.extend([Action::BossFight { instance: 5 }, Action::FadeIn { seconds: 1.0, wait: false }, Action::HoldHero, cam(25, false), half, play(25, false, false), Action::WaitCamera, half]);
+        v.extend([cam(26, false), half, play(1, true, false), say(0), cam(27, false), say(1), cam(26, false), Action::Sleep { ticks: 20 }, play(3, true, false), say(2), say(3)]);
+        v.extend([play(4, false, false), Action::Sleep { ticks: 1 }, cam(30, false), play(2, false, true), cam(33, false), say(4), cam(28, false), say(5), last]);
+        v.extend([Action::Equip { on: true }, wait(0.5), bars_off, Action::ReturnCamera { preset: -1, release: true }, Action::ReleaseEntity { entity: 0 }, Action::LevelState { flag: 0, on: true }]);
         busy(s, &mut v);
     } else if l(s, 1) && !l(s, 2) {
         // Stages 1, 3 and 5: the boss waits in its stance until the scene's last call sets the
         // stage's level state (SPEC-0013 Arena build guide 4, item 3).
-        v.extend(scene(&[(8, 0)], 4, 23));
-        v.push(Action::LevelState { flag: 2, on: true });
+        v.extend(open());
+        v.extend([play(4, false, true), half, say(8), play(23, false, false), bars_off, last, Action::ReleaseEntity { entity: 0 }, Action::LevelState { flag: 2, on: true }]);
         busy(s, &mut v);
     } else if l(s, 3) && !l(s, 4) {
-        v.extend(scene(&[(9, 0)], 5, 23));
-        v.push(Action::LevelState { flag: 4, on: true });
+        v.extend(open());
+        v.extend([play(5, true, false), half, say(9), play(22, false, false), bars_off, last, Action::ReleaseEntity { entity: 0 }, Action::LevelState { flag: 4, on: true }]);
         busy(s, &mut v);
     } else if l(s, 5) && !l(s, 6) {
-        v.extend(scene(&[(10, 0), (11, 32), (12, 26)], 6, 23));
-        v.push(Action::LevelState { flag: 6, on: true });
+        v.extend(open());
+        v.extend([play(6, true, false), half, say(10), cam(32, false), say(11), cam(26, false), say(12), bars_off, last, Action::ReleaseEntity { entity: 0 }, Action::LevelState { flag: 6, on: true }]);
         busy(s, &mut v);
     } else if l(s, 7) && !l(s, 8) {
-        s.set(284, true);
-        s.set(301, true);
-        v.extend([Action::LetterBox { on: true, seconds: 1.0, wait: false }, anim(7), Action::Converse { entity: 0, line: 13 }, anim(24), Action::FadeOut { seconds: FADE, wait: true }, Action::ReturnCamera { preset: -1, release: true }]);
-        // The finale clears bit 1 only (world mask word 2; SPEC-0041 985 Arena facts and H14).
+        // H14. The finale clears bit 1 only (world mask word 2; SPEC-0041 985 Arena facts and H14).
+        v.extend(open());
+        v.extend([play(7, true, false), half, say(13), play(24, false, false), wait(0.3), Action::FadeOut { seconds: 0.7, wait: true }, Action::ReturnCamera { preset: -1, release: true }]);
+        v.extend([284, 301].map(|flag| Action::SetFlag { flag, on: true }));
         v.push(Action::CollisMask { mask: 2 });
         v.extend((0..=4).map(|entity| Action::DeactivateEntity { entity }));
         v.extend((7..=12).map(|slot| Action::StopEffect { slot }));
-        v.extend([Action::LetterBox { on: false, seconds: 1.0, wait: false }, Action::FadeIn { seconds: FADE, wait: true }, Action::LevelState { flag: 8, on: true }]);
+        v.extend([Action::LetterBox { on: false, seconds: 1.0, wait: false }, Action::FadeIn { seconds: 0.7, wait: false }, Action::LevelState { flag: 8, on: true }]);
         busy(s, &mut v);
     } else if l(s, 0) && s.flag(284) {
         if b & 2 != 0 && b & 4 == 0 {
@@ -5467,7 +5533,7 @@ fn race_722(s: &mut GameState) -> Vec<Action> {
             }
             v.push(Action::AiBehavior { entity: 15, code: 0 });
             s.entity_tables.insert(p, table);
-            v.extend([Action::FadeIn { seconds: 0.7, wait: false }, camera(4), wait(4.5), Action::FadeOut { seconds: 0.7, wait: true }, Action::FadeIn { seconds: 0.7, wait: true }, camera(5), idle]);
+            v.extend([Action::FadeIn { seconds: 0.7, wait: false }, camera(4), wait(4.5), Action::FadeOut { seconds: 0.7, wait: true }, Action::FadeIn { seconds: 0.7, wait: false }, camera(5), idle]);
             v
         }
         2 => {
@@ -6100,10 +6166,8 @@ fn tiles_1174(s: &mut GameState) -> Vec<Action> {
         v.extend((9..=12).flat_map(|obj| [Action::InitObjOn { obj, end: false }, Action::PlayAnim { obj, speed: 1.0, wait: false }]));
         v.push(Action::PlaySound { cue: 8, locator: Some(79) });
     } else if rail == 1 && now > s.word(1174, 163) + 1 && !(9..=12).any(|obj| s.animating.contains(&obj)) {
+        // State 2 switches nothing: the fallen pieces stay at their end poses.
         s.set_word(1174, 161, 2);
-    } else if rail == 2 {
-        s.set_word(1174, 161, 3);
-        v.extend([6, 9, 10, 11, 12].map(|obj| Action::DeactivateObj { obj }));
     }
     // The two-hit barrier: past 2.5 s from the break (the longest piece ends at 2.133 s), stage bit
     // 17 and all four objects hidden. The alpha ramp is not drawn.
@@ -6212,7 +6276,7 @@ fn stage_1174(s: &mut GameState) -> Vec<Action> {
         for g in [0, 1, 6] {
             v.extend(barrier_1174(s, g, false));
         }
-        v.extend([Action::LetterBox { on: true, seconds: 1.0, wait: false }, Action::MoveHero { locator: 3 }, Action::PlayCamera { track: 7, wait: false, end: 1, speed: 1.0 }, Action::FadeIn { seconds: 0.5, wait: true }, Action::WalkHero { locator: 4, wait: true, orient: false }]);
+        v.extend([Action::LetterBox { on: true, seconds: 1.0, wait: false }, Action::MoveHero { locator: 3 }, Action::PlayCamera { track: 7, wait: false, end: 1, speed: 1.0 }, Action::FadeIn { seconds: 0.5, wait: false }, Action::WalkHero { locator: 4, wait: true, orient: false }]);
         v.extend(barrier_1174(s, 4, true));
         v.extend([Action::HeroAnim { anim: 32, wait: false }, wait(2.0)]);
         // SPEC-0044 1174: the Sisters are moved (placed) to their scene locators, not walked
@@ -6249,7 +6313,7 @@ fn stage_1174(s: &mut GameState) -> Vec<Action> {
             v.extend(barrier_1174(s, g, g == 5));
         }
         v.extend(gates_1174(s, true));
-        v.extend([Action::HeroAnim { anim: 32, wait: true }]);
+        v.extend([Action::HeroAnim { anim: 32, wait: true }, Action::HeroLoop { anim: 5, seconds: 5.0, control: false }]);
         v.extend((1..=3).map(|entity| Action::EntityAnim { entity, anim: 4, looped: false, wait: false }));
         v.extend([wait(0.5), wait(4.5), Action::ReturnCamera { preset: -1, release: true }, Action::LetterBox { on: false, seconds: 1.0, wait: false }, lvl4(false)]);
         v.extend((1..=3).map(|entity| Action::ReleaseEntity { entity }));
@@ -6889,7 +6953,7 @@ fn trigger_1393(call: TriggerCall, s: &mut GameState) -> Vec<Action> {
                 wait(1.5),
                 cam(10, false),
                 wait(1.0),
-                Action::WalkHero { locator: 5, wait: true, orient: true },
+                Action::WalkHero { locator: 5, wait: true, orient: false },
                 play(r.entry, 0.75),
                 play(r.entry, -0.75),
                 wait(1.0),
@@ -6901,6 +6965,9 @@ fn trigger_1393(call: TriggerCall, s: &mut GameState) -> Vec<Action> {
                 Action::DeactivateObj { obj: 50 },
                 Action::PlayAnim { obj: 49, speed: 1.0, wait: false },
                 Action::PlayAnim { obj: 51, speed: 1.0, wait: false },
+                // Room 0's gate-state becomes 1 here, so its plate and alarm handlers are live once
+                // the opening ends (SPEC-0044 1393, corrected).
+                Action::Bits { word: W1393_GATE, set: 1, clear: 0 },
                 wait(3.0),
                 cam(9, false),
                 wait(1.0),
@@ -6921,12 +6988,8 @@ fn trigger_1393(call: TriggerCall, s: &mut GameState) -> Vec<Action> {
                 }
                 v.push(Action::AiBehavior { entity, code: 6 });
             }
-            v.push(Action::SetFlag { flag: 697, on: true });
-            // The raw store of trigger 0: room 0's gate-state becomes 1, so its plate and alarm
-            // handlers are live once the opening ends (SPEC-0044 1393, corrected).
-            s.set_word(1393, W1393_GATE, 1);
-            // Trigger 0 also sets the area-active word when it ends.
-            s.set_word(1393, W1393_AREA, 1);
+            // The area-active word and flag 697 come last, so no room thread runs in the opening.
+            v.extend([Action::Bits { word: W1393_AREA, set: 1, clear: 0 }, Action::SetFlag { flag: 697, on: true }]);
             v
         }
         12 if call.object => {
@@ -7037,6 +7100,120 @@ fn round_1371(s: &GameState) -> u32 {
 /// `base` + 3, none gives `none` (H1: 43 to 46, else 47; H2's loss lines: 49 to 52, else 53).
 fn round_line_1371(s: &GameState, base: u16, none: u16) -> u16 {
     [599, 598, 597, 596].iter().position(|&f| s.flag(f)).map_or(none, |k| base + k as u16)
+}
+
+/// SPEC-0042 1397: the ticks of one "wait until it stops" for the lift going from `a` to `b`
+/// (hundredths): read every 10 ticks until two readings agree, at 0.25 a tick.
+fn lift_wait_1397(a: i32, b: i32) -> Action {
+    let steps = ((a - b).unsigned_abs()).div_ceil(25);
+    Action::Sleep { ticks: 10 * (steps.div_ceil(10) + 1) }
+}
+
+/// A word of the current pack set to a value in the thread's order.
+fn put(word: u8, value: i32) -> Action {
+    Action::Bits { word, set: value, clear: !value }
+}
+
+/// SPEC-0042 1397 trigger 21, the statue check: the lever (objects 68 and 69), then each statue in
+/// order under camera 7. A right one sends the lift to its second depth and spins the statues and
+/// object 40 once (word 29, stepped by Update); the first wrong one sends it to the first depth and
+/// back to 0. All four: object 40 off, camera 8, object 41's rise armed (word 27), the lift to
+/// +10.0, the puzzle closed, 700 and the solved mark. The waits for the lift are counted here,
+/// because only this scene moves it.
+fn statue_check_1397(s: &GameState) -> Vec<Action> {
+    let cam = |track| Action::PlayCamera { track, wait: false, end: 1, speed: 1.0 };
+    let sound = |cue| Action::PlaySound { cue, locator: None };
+    let kill = |cue| Action::KillSound { cue, locator: None };
+    let mut v = vec![
+        Action::MoveHero { locator: 85 },
+        Action::HeroAnim { anim: 140, wait: false },
+        Action::PlayAnim { obj: 68, speed: 1.0, wait: false },
+        wait(0.6),
+        sound(12),
+        Action::InitObjOn { obj: 69, end: false },
+        Action::DeactivateObj { obj: 68 },
+        wait(0.5),
+    ];
+    let mut at = 0;
+    let mut go = |v: &mut Vec<Action>, to: i32| {
+        v.extend([put(25, to), lift_wait_1397(at, to)]);
+        at = to;
+    };
+    let mut all = true;
+    for (k, (first, second)) in [(-1200, -1600), (-1760, -2100), (-2280, -2620), (-2820, -3160)].into_iter().enumerate() {
+        v.push(cam(7));
+        if s.word(1397, 10 + k as u8).rem_euclid(360) != 0 {
+            go(&mut v, first);
+            v.extend([sound(8), wait(1.0)]);
+            go(&mut v, 0);
+            all = false;
+            break;
+        }
+        v.push(sound(6));
+        go(&mut v, second);
+        v.extend([kill(6), wait(0.5), sound(9), put(29, if k % 2 == 0 { -120 } else { 120 }), Action::Sleep { ticks: 120 }, kill(9), wait(0.5)]);
+    }
+    v.push(wait(1.0));
+    if all {
+        v.extend([Action::DeactivateObj { obj: 40 }, cam(8), wait(0.8), sound(15), put(27, 1)]);
+        go(&mut v, 1000);
+        v.extend([kill(15), wait(1.0), put(20, 0), Action::SetFlag { flag: 700, on: true }, put(21, 1), Action::ReturnCamera { preset: -1, release: true }]);
+    } else {
+        v.extend([
+            Action::Sleep { ticks: 10 },
+            wait(1.0),
+            Action::ReturnCamera { preset: -1, release: false },
+            Action::PlayAnim { obj: 69, speed: 1.0, wait: true },
+            Action::InitObjOn { obj: 68, end: false },
+            Action::DeactivateObj { obj: 69 },
+            Action::ReturnCamera { preset: -1, release: true },
+        ]);
+    }
+    v
+}
+
+/// SPEC-0042 1397 B7 and B8, the coin room's levers: the lever swapped for its twin, a fade, the
+/// old room object off and the turning set (55, 49 to 54) on, the plate's camera, then each tick
+/// the six objects turned about the vertical by 0.15 degrees more (a fade out from 30 degrees), the
+/// new room object, and B7's coins and 698. The hero is held by the camera until it returns (this
+/// build's rule; the original frees him when animation 140 ends).
+fn coin_room_1397(b7: bool) -> Vec<Action> {
+    let on = |obj| Action::InitObjOn { obj, end: false };
+    let off = |obj| Action::DeactivateObj { obj };
+    let (spot, lever, old, new, track, ticks) = if b7 { (15, 25, 46, 47, 6, 300) } else { (16, 27, 45, 46, 5, 401) };
+    let turning = [(49, -1.0), (50, 1.0), (51, -2.0), (52, 1.0), (53, -1.0), (54, 0.0)];
+    let mut v = vec![
+        Action::MoveHero { locator: spot },
+        Action::HeroAnim { anim: 140, wait: false },
+        Action::PlayAnim { obj: lever, speed: 1.0, wait: false },
+        wait(0.6),
+        Action::PlaySound { cue: 12, locator: None },
+        on(lever + 1),
+        off(lever),
+        Action::FadeOut { seconds: 1.0, wait: true },
+        off(old),
+        on(55),
+    ];
+    v.extend(turning.map(|(obj, _)| on(obj)));
+    v.extend([Action::PlayCamera { track, wait: false, end: 1, speed: 1.0 }, Action::FadeIn { seconds: 1.0, wait: false }, Action::LoopSound { cue: 73, locator: Some(5) }]);
+    for n in 0..ticks {
+        let a = n as f32 * 0.15;
+        v.extend(turning.map(|(obj, by)| Action::ObjYaw { obj, degrees: by * a }));
+        if n == 200 {
+            v.push(Action::FadeOut { seconds: 1.0, wait: false });
+        }
+        v.push(Action::Sleep { ticks: 1 });
+    }
+    v.extend([Action::KillSound { cue: 73, locator: Some(5) }, Action::ReturnCamera { preset: -1, release: true }, on(new), off(55)]);
+    v.extend(turning.map(|(obj, _)| off(obj)));
+    v.extend(turning.map(|(obj, _)| Action::ObjYaw { obj, degrees: 0.0 }));
+    v.push(Action::Bits { word: 44, set: if b7 { 1 } else { 2 }, clear: 0 });
+    if b7 {
+        v.extend([36, 38, 40, 42, 43, 45, 47, 49, 51, 53, 55, 57, 59, 60, 62, 63, 64, 66, 68, 69, 71].map(|locator| Action::AddItem { locator, item: 139 }));
+        v.push(Action::SetFlag { flag: 698, on: true });
+    }
+    v.extend([wait(0.2), Action::FadeIn { seconds: 0.6, wait: true }]);
+    v
 }
 
 /// SPEC-0042 1397's statues: (object, start angle in degrees).
@@ -7275,9 +7452,8 @@ fn talk_893(routine: u8, s: &mut GameState) -> Vec<Action> {
             talk(&[22])
         }
         41 if !s.flag(526) => {
-            s.set(526, true);
             let mut v = talk(&[1, 0]);
-            v.extend([Action::FadeOut { seconds: FADE, wait: true }, Action::LoadRegion { slot: 1, region: None }, Action::FadeIn { seconds: FADE, wait: true }]);
+            v.extend([Action::SetFlag { flag: 526, on: true }, Action::FadeOut { seconds: 1.0, wait: true }, Action::LoadRegion { slot: 1, region: None }, Action::FadeIn { seconds: 1.0, wait: false }]);
             v
         }
         58 if s.flag(150) => cycle_in(s, 893, 58, 1, &[65, 66, 67]),
@@ -7407,29 +7583,30 @@ fn arena_1246(s: &mut GameState) -> Vec<Action> {
     } else if s.level(7) || (s.level(5) && !s.level(6)) || (s.level(3) && !s.level(4) && !s.level(5) && !s.level(6)) {
         return Vec::new();
     } else if s.level(6) {
-        s.set_level(7, true);
         v.extend([
-            Action::FadeOut { seconds: FADE, wait: true },
-            Action::LetterBox { on: true, seconds: 1.0, wait: false },
+            Action::GrabEntity { entity: 16 },
+            Action::FadeOut { seconds: 0.7, wait: true },
+            Action::LetterBox { on: true, seconds: 0.0, wait: false },
             Action::MoveHero { locator: 6 },
             Action::MoveEntity { entity: 16, locator: 7, face: true },
-            Action::FadeIn { seconds: FADE, wait: true },
+            Action::FadeIn { seconds: 0.5, wait: false },
             Action::PlayCamera { track: 6, wait: false, end: 1, speed: 1.0 },
-            wait(0.8),
+            wait(0.7),
             Action::EntityAnim { entity: 16, anim: 17, looped: false, wait: true },
-            wait(0.8),
+            wait(1.0),
             Action::ReleaseEntity { entity: 16 },
             Action::ReturnCamera { preset: -1, release: true },
             Action::LetterBox { on: false, seconds: 1.0, wait: false },
+            Action::LevelState { flag: 7, on: true },
         ]);
     } else if s.level(4) {
-        s.set_level(5, true);
         v.extend([
-            Action::FadeOut { seconds: FADE, wait: true },
-            Action::LetterBox { on: true, seconds: 1.0, wait: false },
+            Action::GrabEntity { entity: 16 },
+            Action::FadeOut { seconds: 0.7, wait: true },
+            Action::LetterBox { on: true, seconds: 0.0, wait: false },
             Action::MoveHero { locator: 6 },
             Action::MoveEntity { entity: 16, locator: 7, face: true },
-            Action::FadeIn { seconds: FADE, wait: true },
+            Action::FadeIn { seconds: 0.5, wait: false },
             Action::PlayCamera { track: 5, wait: false, end: 1, speed: 1.0 },
             wait(0.8),
             Action::EntityAnim { entity: 16, anim: 16, looped: false, wait: true },
@@ -7437,33 +7614,34 @@ fn arena_1246(s: &mut GameState) -> Vec<Action> {
             Action::Message { line: 0 },
             Action::LetterBox { on: false, seconds: 1.0, wait: false },
             Action::ReleaseEntity { entity: 16 },
+            Action::LevelState { flag: 5, on: true },
             Action::ReturnCamera { preset: -1, release: true },
         ]);
     } else if s.level(2) {
         // The intro: the gates (objects 1, 0 on, 5 off, 4 on), entity 21 off during it, camera
         // 4, the King's animation 18, entity 21 back, then SetMaxActiveAI(12) (SPEC-0019 step 6).
-        s.set_level(3, true);
         v.extend([
             Action::InitObjOn { obj: 1, end: false },
             Action::InitObjOn { obj: 0, end: false },
             Action::DeactivateObj { obj: 5 },
             Action::InitObjOn { obj: 4, end: false },
             Action::DeactivateEntity { entity: 21 },
-            Action::PlayCamera { track: 4, wait: false, end: 1, speed: 1.0 },
-            Action::LetterBox { on: true, seconds: 1.0, wait: false },
+            Action::PlayCamera { track: 4, wait: false, end: 0, speed: 1.0 },
+            Action::LetterBox { on: true, seconds: 0.0, wait: false },
             Action::MoveEntity { entity: 16, locator: 7, face: true },
-            Action::FadeIn { seconds: FADE, wait: true },
+            Action::FadeIn { seconds: 0.7, wait: false },
             Action::Sleep { ticks: 30 },
-            Action::WalkHero { locator: 8, wait: true, orient: false },
+            Action::WalkHero { locator: 8, wait: false, orient: false },
             Action::EntityAnim { entity: 16, anim: 18, looped: false, wait: true },
-            wait(0.5),
-            Action::FadeOut { seconds: FADE, wait: true },
+            wait(1.0),
+            Action::FadeOut { seconds: 0.5, wait: true },
             Action::ReturnCamera { preset: -1, release: true },
-            Action::LetterBox { on: false, seconds: 1.0, wait: false },
+            Action::LetterBox { on: false, seconds: 0.0, wait: false },
             Action::ActivateEntity { entity: 21 },
-            Action::FadeIn { seconds: FADE, wait: true },
+            Action::FadeIn { seconds: 0.5, wait: false },
             Action::MaxActiveAi { cap: 12 },
             Action::ReleaseEntity { entity: 16 },
+            Action::LevelState { flag: 3, on: true },
         ]);
     } else {
         if s.movies.contains(&41) {
@@ -8109,23 +8287,28 @@ fn put_out_1382(s: &mut GameState, r: usize) -> Vec<Action> {
 /// forward with loop sound 5, 1 s, the camera back to preset 11 + g) or close (backward with
 /// loop sound 6).
 fn gate_1392(g: u8, open: bool) -> Vec<Action> {
+    let word = 10 + g;
     let g = g as usize;
     let anim = 10 + 2 * g;
+    let at = Some(1 + g);
     if !open {
         return vec![
-            Action::LoopSound { cue: 6, locator: None },
+            Action::DeactivateObj { obj: 11 + 2 * g },
+            Action::LoopSound { cue: 6, locator: at },
             Action::PlayAnim { obj: anim, speed: -1.0, wait: true },
-            Action::KillSound { cue: 6, locator: None },
+            Action::KillSound { cue: 6, locator: at },
+            Action::Bits { word, set: 0, clear: 1 },
         ];
     }
     vec![
         Action::DeactivateObj { obj: 11 + 2 * g },
         Action::PlayCamera { track: 5 + 2 * g, wait: false, end: 1, speed: 1.0 },
-        Action::LoopSound { cue: 5, locator: None },
+        Action::LoopSound { cue: 5, locator: at },
         Action::PlayAnim { obj: anim, speed: 1.0, wait: true },
-        Action::KillSound { cue: 5, locator: None },
+        Action::KillSound { cue: 5, locator: at },
         wait(1.0),
         Action::ReturnCamera { preset: 11 + g as i32, release: true },
+        Action::Bits { word, set: 1, clear: 0 },
     ]
 }
 
@@ -8135,10 +8318,10 @@ fn gate_1392(g: u8, open: bool) -> Vec<Action> {
 fn respawn_1394(s: &mut GameState) -> Vec<Action> {
     let p = 1394;
     if s.word(p, 3) != 0 {
-        return vec![Action::FadeOut { seconds: 0.8, wait: true }, Action::MoveHero { locator: 8 }, Action::FadeIn { seconds: 1.0, wait: true }];
+        return vec![Action::FadeOut { seconds: 1.0, wait: true }, Action::MoveHero { locator: 8 }, wait(1.0), Action::FadeIn { seconds: 1.0, wait: true }];
     }
     let mut v = vec![
-        Action::PlaySound { cue: 5, locator: None },
+        Action::PlaySoundNoRestart { cue: 5, locator: None },
         Action::DeactivateTimer,
         Action::Sleep { ticks: 1 },
         Action::FadeOut { seconds: 0.8, wait: true },
@@ -9649,17 +9832,18 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
         }
         // T1 (a strike inside, 89 clear at load): camera 5, hero animation 12, objects 2 off and
         // 1 played, mask bit 0 set, 89.
-        (986, 1) if call.state != 0 && state.hero.strike && state.word(pack, 13) == 0 && !state.flag(89) => {
-            state.set(89, true);
+        (986, 1) if call.state != 0 && state.hero.strike && state.word(pack, 13) == 0 => {
             out.actions.extend([
                 Action::PlayCamera { track: 5, wait: false, end: 1, speed: 1.0 },
                 Action::HeroAnim { anim: 12, wait: false },
                 Action::DeactivateObj { obj: 2 },
                 Action::InitObjOn { obj: 1, end: false },
-                Action::PlayAnim { obj: 1, speed: 1.0, wait: false },
+                Action::PlayAnim { obj: 1, speed: 1.0, wait: true },
                 Action::CollisMask { mask: 1 },
                 Action::DisplayMask { mask: 1 },
                 Action::ReturnCamera { preset: -1, release: true },
+                Action::SetFlag { flag: 89, on: true },
+                Action::Bits { word: 13, set: 1, clear: 0 },
             ]);
         }
         // T2 and T3 (any fire, not while running): camera 7; the first run with 88 clear removes
@@ -9667,12 +9851,12 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
         // animation 136, moves the hero to locator 11 and starts the long fall.
         (986, 2) if state.word(pack, 20) == 0 => {
             state.set_word(pack, 20, 1);
-            out.actions.extend([Action::PlayCamera { track: 7, wait: false, end: 1, speed: 1.0 }, Action::Sleep { ticks: 10 }]);
+            out.actions.extend([Action::PlayCamera { track: 7, wait: false, end: 1, speed: 0.5 }, Action::Sleep { ticks: 10 }]);
             let first = state.word(pack, 12) == 0;
             if first {
                 out.actions.extend([Action::Break { id: 0 }, Action::DeactivateObj { obj: 7 }]);
             }
-            out.actions.extend([Action::HeroAnim { anim: 136, wait: true }, wait(2.0), Action::MoveHero { locator: 11 }, Action::Sleep { ticks: 1 }, Action::LongFall, Action::ReturnCamera { preset: -1, release: true }]);
+            out.actions.extend([Action::HeroAnim { anim: 136, wait: false }, wait(2.0), Action::MoveHero { locator: 11 }, Action::Sleep { ticks: 1 }, Action::LongFall, Action::ReturnCamera { preset: -1, release: true }]);
             if first {
                 state.set_word(pack, 12, 1);
                 out.actions.push(Action::SetFlag { flag: 88, on: true });
@@ -9682,18 +9866,18 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
         // T6 (entering, once per load): the walk to point 13, camera 9, the camera preset 14.
         (986, 6) if call.state == 1 && state.word(pack, 21) == 0 => {
             state.set_word(pack, 21, 1);
-            out.actions.extend([Action::HoldHero, Action::WalkHero { locator: 13, wait: true, orient: false }, Action::PlayCamera { track: 9, wait: true, end: 0, speed: 1.0 }, Action::ReturnCamera { preset: 14, release: true }]);
+            out.actions.extend([Action::HoldHero, Action::WalkHero { locator: 13, wait: true, orient: false }, Action::PlayCamera { track: 9, wait: true, end: 0, speed: 1.0 }]);
+            out.actions.extend([Action::ReturnCamera { preset: 14, release: true }, Action::Sleep { ticks: 1 }, Action::ReturnCamera { preset: 14, release: true }]);
         }
         // T7 (87 clear at load; context 4): the lever (point 96, hero animation 140, objects 8, 3,
         // 4, 5, 6, camera 6) and 87.
         (986, 7) if call.state != 0 && state.word(pack, 11) == 0 => {
-            if call.square && !state.talking {
-                state.set(87, true);
+            if (call.square || state.hero.square_held) && !state.talking {
                 out.actions.extend([
                     Action::HoldHero,
                     Action::WalkHero { locator: 96, wait: true, orient: true },
                     Action::HeroAnim { anim: 140, wait: false },
-                    Action::PlayAnim { obj: 8, speed: 1.0, wait: false },
+                    Action::PlayAnim { obj: 8, speed: 1.0, wait: true },
                     Action::InitObjOn { obj: 3, end: false },
                     Action::InitObjOn { obj: 4, end: false },
                     Action::DeactivateObj { obj: 5 },
@@ -9702,6 +9886,8 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
                     Action::PlayAnim { obj: 4, speed: 1.0, wait: false },
                     Action::PlayCamera { track: 6, wait: true, end: 0, speed: 1.0 },
                     Action::ReturnCamera { preset: -1, release: true },
+                    Action::SetFlag { flag: 87, on: true },
+                    Action::Bits { word: 11, set: 1, clear: 0 },
                 ]);
             } else {
                 out.prompt = Some(4);
@@ -9722,7 +9908,7 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
             // weapon ready, the letterbox off, 9, 10 and 11 back to idle and a 0.7 s fade in.
             // The default idle animation calls and the 1.7 s and 1.5 s loop lengths are not
             // reproduced (the loops are left to the return to idle).
-            let cut = |track, speed| [Action::FadeOut { seconds: 0.7, wait: true }, Action::PlayCamera { track, wait: false, end: 1, speed }, Action::FadeIn { seconds: 0.4, wait: true }];
+            let cut = |track, speed| [Action::FadeOut { seconds: 0.7, wait: true }, Action::PlayCamera { track, wait: false, end: 1, speed }, Action::FadeIn { seconds: 0.4, wait: false }];
             let anim = |entity, anim, looped| Action::EntityAnim { entity, anim, looped, wait: false };
             let v = &mut out.actions;
             v.extend([
@@ -9823,17 +10009,19 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
                 Action::LetterBox { on: true, seconds: 1.0, wait: false },
                 Action::HoldHero,
                 Action::PlayCamera { track: 8, wait: true, end: 1, speed: 1.0 },
+                Action::Sleep { ticks: 1 },
                 Action::PlayCamera { track: 9, wait: false, end: 1, speed: 1.0 },
                 Action::Converse { entity: 24, line: 6 },
                 Action::Converse { entity: 25, line: 7 },
-                Action::PlayCamera { track: 10, wait: false, end: 1, speed: 1.0 },
                 Action::EntityAnim { entity: 24, anim: 10, looped: false, wait: false },
+                Action::Sleep { ticks: 12 },
                 Action::EntityAnim { entity: 25, anim: 10, looped: false, wait: true },
+                Action::PlayCamera { track: 10, wait: false, end: 1, speed: 1.0 },
                 Action::WalkEntity { entity: 24, locator: 11, wait: false, orient: false, stop: 1.1 },
-                Action::WalkEntity { entity: 25, locator: 12, wait: false, orient: false, stop: 1.1 },
+                Action::WalkEntity { entity: 25, locator: 12, wait: true, orient: false, stop: 1.1 },
+                Action::ReturnCamera { preset: -1, release: true },
                 Action::Agro { entity: 24 },
                 Action::Agro { entity: 25 },
-                Action::ReturnCamera { preset: -1, release: true },
                 Action::LetterBox { on: false, seconds: 1.0, wait: false },
             ]);
         }
@@ -9912,18 +10100,31 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
         // C emptied, flags 58 and 288 to 292, value 50 for eW 50 and the load of eW 50 (pack 822).
         (864, 22) if call.object && call.state != 0 && state.flag(293) && state.word(pack, 7) == 0 => {
             state.set_word(pack, 7, 1);
-            for f in [58, 292, 291, 290, 289, 288] {
-                state.set(f, true);
-            }
             state.blackboard.insert((2, 50), 50);
             out.actions.extend([
                 Action::HoldHero,
+                Action::LetterBox { on: true, seconds: 1.0, wait: false },
+                Action::MoveHero { locator: 55 },
+                Action::Equip { on: false },
+                Action::StopEffect { slot: 35 },
+                Action::PlayAnim { obj: 94, speed: 1.0, wait: false },
+                Action::PlayAnim { obj: 93, speed: 1.0, wait: false },
                 Action::PlayCamera { track: 16, wait: true, end: 1, speed: 1.0 },
+                Action::Sleep { ticks: 20 },
+                Action::WalkEntity { entity: 43, locator: 54, wait: true, orient: false, stop: 1.1 },
                 Action::PlayCamera { track: 17, wait: false, end: 1, speed: 1.0 },
-                Action::Message { line: 3 },
+                Action::Converse { entity: 43, line: 3 },
+                Action::EntityAnim { entity: 43, anim: 30, looped: false, wait: true },
+                Action::Sleep { ticks: 1 },
+                Action::WalkEntity { entity: 43, locator: 56, wait: false, orient: false, stop: 1.1 },
+                Action::FadeOut { seconds: 1.0, wait: true },
                 Action::LoadRegion { slot: 2, region: None },
-                Action::ReplaceExterior { slot: 50, plane: -1 },
+                Action::LetterBox { on: false, seconds: 1.0, wait: false },
+                Action::ReturnCamera { preset: -1, release: true },
+                Action::FadeIn { seconds: 1.0, wait: true },
             ]);
+            out.actions.extend([58, 292, 291, 290, 289, 288].map(|flag| Action::SetFlag { flag, on: true }));
+            out.actions.push(Action::ReplaceExterior { slot: 50, plane: -1 });
         }
         // Trigger 24 (the plain exit; entering, after an arrival): value 50 for eW 50 and its load.
         // The hero first walks to point 3 with orientation and waits 0.5 s (SPEC-0044 864).
@@ -9935,30 +10136,35 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
         // B1 with the hero.
         (985, 2) => state.set_word(pack, 1, state.word(pack, 1) | 4),
         (985, 5) if call.object => state.set_word(pack, 2, state.word(pack, 2) | 2),
-        // SPEC-0041 1096 CB1 (13 to 15; context 4): the lever walks (points 15 to 17, hero
-        // animation 140, objects 31, 33 or 35 and the rest) and the word that arms CB2's index 0
-        // (word 1; the spec leaves which branch sets it Medium).
+        // SPEC-0041 1096 CB1 (13 to 15; context 4): the walk to the lever's point (15 to 17), its
+        // clip (31, 33 or 35), hero animation 140 (waited) and the lever's scene, every clip
+        // waited. Lever 13 sets the word that arms CB2's index 0 (word 1). No camera and no hold
+        // beyond the walk's own.
         (1096, 1) if call.object && call.state != 0 && state.word(pack, 10 + call.index as u8) == 0 => {
             if call.square && !state.talking {
                 state.set_word(pack, 10 + call.index as u8, 1);
-                state.set_word(pack, 1, 1);
-                let (point, anims): (usize, &[usize]) = match call.index {
-                    13 => (15, &[31, 6, 16, 15, 17]),
-                    14 => (16, &[33, 17]),
-                    _ => (17, &[35, 19]),
-                };
-                out.actions.extend([Action::HoldHero, Action::WalkHero { locator: point, wait: true, orient: true }, Action::HeroAnim { anim: 140, wait: false }]);
                 if call.index == 13 {
-                    out.actions.push(Action::DeactivateObj { obj: 16 });
+                    state.set_word(pack, 1, 1);
                 }
-                out.actions.extend(anims.iter().map(|&obj| Action::PlayAnim { obj, speed: 1.0, wait: false }));
-                out.actions.push(Action::ReturnCamera { preset: -1, release: true });
+                let play = |obj, speed| Action::PlayAnim { obj, speed, wait: true };
+                let (point, clip, scene) = match call.index {
+                    13 => (15, 31, vec![play(16, 1.0), play(6, 0.7), Action::DeactivateObj { obj: 16 }, play(15, 1.0)]),
+                    14 => (16, 33, vec![play(17, 1.0)]),
+                    _ => (17, 35, vec![play(19, 1.0)]),
+                };
+                out.actions.extend([
+                    Action::WalkHero { locator: point, wait: true, orient: true },
+                    Action::PlayAnim { obj: clip, speed: 1.0, wait: false },
+                    Action::HeroAnim { anim: 140, wait: true },
+                    Action::ReturnCamera { preset: -1, release: true },
+                ]);
+                out.actions.extend(scene);
             } else {
                 out.prompt = Some(4);
             }
         }
-        // CB2 (0 to 4, entering; by index): the normal camera, the hero held 0.3 s, the case's
-        // animations at speed 0.7, control back. 0 needs CB1's word; 2 needs index 3's word (2).
+        // CB2 (0 to 4, entering; by index): once the hero is not occupied the normal camera (3, 0),
+        // the hold, 0.3 s, the case's animations at speed 0.7, control back. 0 needs CB1's word; 2 needs index 3's word (2).
         (1096, 2) if call.object && call.state == 1 => {
             let play = |obj, wait| Action::PlayAnim { obj, speed: 0.7, wait };
             let case: Vec<Action> = match call.index {
@@ -9973,7 +10179,7 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
                 _ => Vec::new(),
             };
             if !case.is_empty() {
-                out.actions.extend([Action::ReturnCamera { preset: -1, release: false }, Action::HoldHero, wait(0.3)]);
+                out.actions.extend([Action::WaitHeroFree, Action::NormalCamera { distance: 3.0, angle: 0.0, release: true }, Action::HoldHero, wait(0.3)]);
                 out.actions.extend(case);
                 out.actions.push(Action::ReturnCamera { preset: -1, release: true });
             }
@@ -10250,27 +10456,28 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
         }
         (1381, 4) if call.object => out.actions.extend(hub_return_1381(state, true)),
         // SPEC-0042 1397 T0 (trigger 0, a block's fire on its first tick, 687 clear): the solve.
-        (1397, 50) if call.block >= 0 && call.state == 1 && !state.flag(687) => {
-            state.set(687, true);
-            out.actions.extend([
-                Action::HoldHero,
-                Action::FadeOut { seconds: 0.5, wait: true },
-                Action::ActivateBlock { block: call.block as usize, on: false },
-                Action::PlayCamera { track: 0, wait: false, end: 1, speed: 1.0 },
-                Action::DeactivateObj { obj: 1 },
-                Action::InitObjOn { obj: 2, end: false },
-                Action::FadeIn { seconds: 0.5, wait: false },
-                wait(1.0),
-                Action::LoopSound { cue: 72, locator: None },
-                Action::PlayAnim { obj: 3, speed: 0.5, wait: false },
-                Action::PlayAnim { obj: 0, speed: 0.5, wait: false },
-                Action::PlayAnim { obj: 2, speed: 0.5, wait: true },
-                Action::KillSound { cue: 72, locator: None },
-                Action::InitObjOn { obj: 7, end: false },
-                Action::DeactivateObj { obj: 6 },
-                Action::ReturnCamera { preset: -1, release: true },
-            ]);
-        }
+        (1397, 50) if call.block >= 0 && call.state == 1 && !state.flag(687) => out.actions.extend([
+            Action::HoldHero,
+            Action::FadeOut { seconds: 0.5, wait: true },
+            Action::ActivateBlock { block: call.block as usize, on: false },
+            Action::PlayCamera { track: 0, wait: false, end: 1, speed: 1.0 },
+            Action::DeactivateObj { obj: 1 },
+            Action::InitObjOn { obj: 2, end: false },
+            Action::FadeIn { seconds: 0.5, wait: false },
+            wait(1.0),
+            Action::LoopSound { cue: 72, locator: Some(4) },
+            Action::PlayAnim { obj: 3, speed: 0.5, wait: false },
+            Action::PlayAnim { obj: 0, speed: 0.5, wait: false },
+            Action::PlayAnim { obj: 2, speed: 0.5, wait: true },
+            Action::KillSound { cue: 72, locator: Some(4) },
+            Action::InitObjOn { obj: 7, end: false },
+            Action::DeactivateObj { obj: 6 },
+            wait(1.0),
+            Action::SetFlag { flag: 687, on: true },
+            Action::FadeOut { seconds: 0.5, wait: true },
+            Action::ReturnCamera { preset: -1, release: true },
+            Action::FadeIn { seconds: 0.5, wait: false },
+        ]),
         // 1397 buttons (triggers 1 to 6, once each per load; word 2 the used bits, 3 the raised
         // marks, 4 the wrong presses): context 4; Square: the hero to locator 8 + i, button object
         // 11 + 2i, hero animation 140, 0.6 s, sound 12, camera 1. Right (1, 3, 6) raises object 9,
@@ -10281,77 +10488,96 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
                 let i = call.index as usize;
                 state.set_word(pack, 2, state.word(pack, 2) | (1 << i));
                 out.actions.extend([
-                    Action::HoldHero,
                     Action::MoveHero { locator: 8 + i },
                     Action::PlayAnim { obj: 11 + 2 * i, speed: 1.0, wait: false },
-                    Action::HeroAnim { anim: 140, wait: true },
+                    Action::HeroAnim { anim: 140, wait: false },
                     wait(0.6),
                     Action::PlaySound { cue: 12, locator: None },
                     camera(1),
                 ]);
                 if let Some(k) = [1, 3, 6].iter().position(|&b| b == i) {
                     state.set_word(pack, 3, state.word(pack, 3) | (1 << k));
-                    out.actions.extend([Action::PlayAnim { obj: 9 + k, speed: 1.0, wait: false }, Action::PlaySound { cue: 13, locator: None }, wait(1.0)]);
+                    out.actions.extend([
+                        Action::PlayAnim { obj: 9 + k, speed: 1.0, wait: false },
+                        Action::PlaySound { cue: 13, locator: None },
+                        wait(1.0),
+                        Action::KillSound { cue: 13, locator: None },
+                    ]);
                     if state.word(pack, 3) == 7 {
-                        state.set(699, true);
-                        out.actions.extend([Action::PlayAnim { obj: 8, speed: 1.0, wait: false }, Action::PlaySound { cue: 14, locator: None }, wait(1.0), Action::KillSound { cue: 13, locator: None }, Action::KillSound { cue: 14, locator: None }, Action::DeactivateObj { obj: 8 }]);
+                        out.actions.extend([
+                            Action::SetFlag { flag: 699, on: true },
+                            Action::PlaySound { cue: 14, locator: None },
+                            Action::PlayAnim { obj: 8, speed: 1.0, wait: false },
+                            wait(1.0),
+                            Action::KillSound { cue: 14, locator: None },
+                            wait(1.0),
+                            Action::DeactivateObj { obj: 8 },
+                        ]);
                     }
                 } else {
                     let n = state.word(pack, 4);
                     state.set_word(pack, 4, n + 1);
                     let (ai, at) = [(0, 19), (1, 18), (2, 17)][n.min(2) as usize];
-                    out.actions.extend([Action::PlaySound { cue: 7, locator: None }, Action::MoveEntity { entity: ai, locator: at, face: true }, Action::ActivateEntity { entity: ai }, Action::Agro { entity: ai }]);
+                    out.actions.extend([
+                        Action::PlaySound { cue: 7, locator: None },
+                        camera(1),
+                        wait(0.6),
+                        Action::MoveEntity { entity: ai, locator: at, face: true },
+                        Action::ActivateEntity { entity: ai },
+                        Action::DisableInvisibility { entity: ai },
+                        Action::Agro { entity: ai },
+                        Action::DisableInvisibility { entity: ai },
+                        wait(2.0),
+                    ]);
                 }
                 out.actions.push(Action::ReturnCamera { preset: -1, release: true });
             } else {
                 out.prompt = Some(4);
             }
         }
-        // 1397 statues (triggers 17 to 20, the puzzle open): context 4; Square adds 90 degrees to
-        // the statue's target (words 14 + k; the thread turns word 10 + k a degree a tick).
+        // 1397 statues (triggers 17 to 20, the puzzle open): context 4; Square pulls the lever
+        // (objects 60, 62, 64 and 66 and their twins), the statue turns 90 degrees under camera 7
+        // (its target, word 14 + k; Update turns word 10 + k a degree a tick, so the original's
+        // 10-tick samples end after 100) and the lever goes back.
         (1397, 17..=20) if call.object && call.state != 0 && state.word(pack, 20) != 0 => {
             if call.square && !state.talking {
-                let k = (routine - 17) as u8;
-                state.set_word(pack, 14 + k, state.word(pack, 14 + k) + 90);
+                let k = (routine - 17) as usize;
+                let (rest, pulled) = (60 + 2 * k, 61 + 2 * k);
+                let word = 14 + k as u8;
+                let cue = |cue| Action::PlaySound { cue, locator: None };
+                out.actions.extend([
+                    Action::MoveHero { locator: 81 + k },
+                    Action::HeroAnim { anim: 140, wait: false },
+                    Action::PlayAnim { obj: rest, speed: 1.0, wait: false },
+                    wait(0.6),
+                    cue(12),
+                    Action::InitObjOn { obj: pulled, end: false },
+                    Action::DeactivateObj { obj: rest },
+                    wait(0.5),
+                    cue(6),
+                    camera(7),
+                    put(word, state.word(pack, word) + 90),
+                    Action::Sleep { ticks: 100 },
+                    Action::KillSound { cue: 6, locator: None },
+                    wait(0.5),
+                    Action::ReturnCamera { preset: -1, release: false },
+                    Action::PlayAnim { obj: pulled, speed: 1.0, wait: false },
+                    wait(0.6),
+                    cue(12),
+                    Action::InitObjOn { obj: rest, end: false },
+                    Action::DeactivateObj { obj: pulled },
+                    Action::ReturnCamera { preset: -1, release: true },
+                ]);
             } else {
                 out.prompt = Some(4);
             }
         }
-        // 1397 K21 (entering, the puzzle open): the statues in order; each right one (a multiple
-        // of 360) lowers the lift to its depth; the first wrong one ends the check with the lift
-        // back to 0; all four: 700 set, the puzzle closed (the ambient bursts armed, word 21).
-        (1397, 21) if call.object && call.state == 1 && state.word(pack, 20) != 0 => {
-            let mut depth = 0.0;
-            let mut all = true;
-            for (k, d) in [-16.0f32, -21.0, -26.2, -31.6].into_iter().enumerate() {
-                if state.word(pack, 10 + k as u8).rem_euclid(360) == 0 {
-                    depth = d;
-                } else {
-                    all = false;
-                    depth = 0.0;
-                    break;
-                }
-            }
-            state.set_word(pack, 23, (depth * 100.0) as i32);
-            // The passage of each correct statue (SPEC-0042, R-0091/R-0101): static camera 7 and
-            // 120 one-tick steps turning object 40 by 3 degrees x the step, negative, positive,
-            // negative, positive for statues 59, 58, 57 and 56. (The stored statue angles'
-            // +-3-degree swing, which ends where it began, is not reproduced.)
-            let right = (0..4u8).take_while(|&k| state.word(pack, 10 + k).rem_euclid(360) == 0).count();
-            if right > 0 {
-                out.actions.push(Action::PlayCamera { track: 7, wait: false, end: 1, speed: 1.0 });
-                for k in 0..right {
-                    let sign = if k % 2 == 0 { -1.0 } else { 1.0 };
-                    for step in 1..=120 {
-                        out.actions.extend([Action::ObjYaw { obj: 40, degrees: sign * 3.0 * step as f32 }, Action::Sleep { ticks: 1 }]);
-                    }
-                }
-                out.actions.push(Action::ReturnCamera { preset: -1, release: true });
-            }
-            if all {
-                state.set(700, true);
-                state.set_word(pack, 20, 0);
-                state.set_word(pack, 21, 1);
+        // 1397 K21 (the puzzle open; context 4): the statue check.
+        (1397, 21) if call.object && call.state != 0 && state.word(pack, 20) != 0 => {
+            if call.square && !state.talking {
+                out.actions = statue_check_1397(state);
+            } else {
+                out.prompt = Some(4);
             }
         }
         // SPEC-0042 1397 handler G (triggers 9 to 11), the block-plate lift scene: only a block's
@@ -10372,11 +10598,14 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
             if call.block == block && !(call.index == 11 && state.word(pack, once) != 0) {
                 state.set_word(pack, once, 1);
                 state.set_word(pack, 43, 1);
+                // The solved mark (word 21) is saved and cleared while the scene runs.
+                let solved = state.word(pack, 21);
                 out.actions.extend([
                     Action::HoldHero,
                     Action::GrabEntity { entity: 5 },
                     Action::GrabEntity { entity: 6 },
                     Action::GrabEntity { entity: 7 },
+                    put(21, 0),
                     Action::PlayCamera { track, wait: false, end: 1, speed: 1.0 },
                     wait(1.0),
                     Action::PlaySound { cue: 11, locator: None },
@@ -10386,10 +10615,11 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
                     Action::PlayAnim { obj: lift, speed: 0.2, wait: false },
                     wait(4.0),
                     wait(1.0),
-                    Action::StopEffect { slot: effects.0 },
+                    Action::StopEffect { slot: 0 },
                     wait(1.0),
                     Action::StopEffect { slot: effects.1 },
                     wait(1.0),
+                    Action::StopEffect { slot: effects.0 },
                 ]);
                 if let Some(f) = floor {
                     out.actions.extend([32, 33, 34].map(|obj| Action::DeactivateObj { obj }));
@@ -10403,39 +10633,48 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
                     Action::ReleaseEntity { entity: 5 },
                     Action::ReleaseEntity { entity: 6 },
                     Action::ReleaseEntity { entity: 7 },
+                    put(21, solved),
                     Action::Bits { word: 43, set: 0, clear: 1 },
                 ]);
             }
         }
         // 1397 E12 (entering): the movie-63 scene (counted), object 35 off, effect 12, 102 and
         // 349, item 139 at locators 24 to 35, the fade in, control back; word 30 for X13.
-        (1397, 12) if call.object && call.state == 1 && !state.flag(102) => {
-            state.queue_movie(63);
-            state.set(102, true);
-            state.set(349, true);
+        (1397, 12) if call.object && call.state == 1 && state.word(pack, 30) == 0 => {
             state.set_word(pack, 30, 1);
-            out.actions.extend([Action::FadeOut { seconds: 0.4, wait: true }, Action::HoldHero, Action::MoveHero { locator: 22 }, Action::Sleep { ticks: 1 }, Action::DeactivateObj { obj: 35 }, Action::StartEffect { slot: 12, camera: true }]);
+            out.actions.extend([
+                Action::FadeOut { seconds: 0.4, wait: true },
+                Action::HoldHero,
+                Action::MoveHero { locator: 22 },
+                Action::PlayFmv { movie: 63 },
+                Action::Sleep { ticks: 1 },
+                Action::DeactivateObj { obj: 35 },
+                Action::StartEffect { slot: 12, camera: true },
+                Action::SetFlag { flag: 102, on: true },
+                Action::SetFlag { flag: 349, on: true },
+            ]);
             out.actions.extend((24..=35).map(|locator| Action::AddItem { locator, item: 139 }));
             out.actions.extend([Action::FadeIn { seconds: 1.0, wait: true }, Action::ReturnCamera { preset: -1, release: true }]);
         }
-        // 1397 B7 (once, 698 clear): objects 49 to 54 spin, item 139 at its 21 locators, 698. B8:
-        // the spin with lever object 27 swapped for 28 (Medium).
-        (1397, 7) if call.object && call.state == 1 && !state.flag(698) => {
-            state.set(698, true);
-            out.actions.extend((49..=54).map(|obj| Action::PlayAnim { obj, speed: 1.0, wait: false }));
-            out.actions.extend([36, 38, 40, 42, 43, 45, 47, 49, 51, 53, 55, 57, 59, 60, 62, 63, 64, 66, 68, 69, 71].map(|locator| Action::AddItem { locator, item: 139 }));
+        // 1397 B7 and B8 (triggers 7 and 8; each once per load, word 44; context 4).
+        (1397, 7 | 8) if call.object && call.state != 0 && state.word(pack, 44) & (if routine == 7 { 1 } else { 2 }) == 0 => {
+            if call.square && !state.talking {
+                out.actions = coin_room_1397(routine == 7);
+            } else {
+                out.prompt = Some(4);
+            }
         }
-        (1397, 8) if call.object && call.state == 1 => {
-            out.actions.extend([Action::DeactivateObj { obj: 27 }, Action::InitObjOn { obj: 28, end: false }]);
-            out.actions.extend((49..=54).map(|obj| Action::PlayAnim { obj, speed: 1.0, wait: false }));
-        }
-        // 1397 X13 (the word set: 102 at load or E12 run; the trigger state equal to it): the
-        // fade, control held, value 60 for eW 159 and the replacement load (its colour is module
-        // data, not reproduced).
+        // 1397 X13 (word 30 set: 102 at load or E12 run; the first tick inside): a white fade of
+        // 0.4 s, value 60 for eW 159 and its load (no load colour here).
         (1397, 13) if call.object && state.word(pack, 30) == 1 && call.state == 1 => {
             state.set_word(pack, 30, 2);
             state.blackboard.insert((2, 159), 60);
-            out.actions.extend([Action::FadeOut { seconds: 0.5, wait: false }, Action::HoldHero, Action::Sleep { ticks: 1 }, Action::ReplaceExterior { slot: 159, plane: -1 }]);
+            out.actions.extend([
+                Action::FadeColour { out: true, colour: [255; 3], seconds: 0.4, wait: false },
+                Action::HoldHero,
+                wait(0.4),
+                Action::ReplaceExterior { slot: 159, plane: -1 },
+            ]);
         }
         // SPEC-0057 pattern A (1091 animated hazards, routines 13 to 20 for objects 3 to 10): a
         // run at a time per object (word 10 + object): objects 7 and 8 kill (KillCurrentHero, 1 s,
@@ -10894,9 +11133,9 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
         (956, 15) if call.object && call.state == 1 => {
             if state.flag(212) && !state.flag(214) {
                 state.queue_movie(11);
-                out.actions.push(Action::ReplaceExterior { slot: 77, plane: -1 });
+                out.actions.extend([Action::ReplaceExterior { slot: 77, plane: -1 }, wait(3.0)]);
             } else if state.flag(66) && !state.flag(283) {
-                out.actions.extend([Action::FadeOut { seconds: FADE, wait: true }, Action::ReplaceExterior { slot: 77, plane: -1 }, Action::FadeIn { seconds: FADE, wait: true }]);
+                out.actions.extend([Action::FadeOut { seconds: 1.0, wait: true }, Action::ReplaceExterior { slot: 77, plane: -1 }, wait(3.0), Action::FadeIn { seconds: 2.0, wait: true }]);
             }
         }
         // Trigger 14 (214 set, 216 clear): objects 3 to 5 off; movie 13 counted.
@@ -10945,14 +11184,13 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
         // not shown.
         (777, 13) if call.object && call.state == 1 && !state.flag(252) => {
             let first = state.word(pack, 3) == 0;
-            state.queue_movie(if first { 34 } else { 35 });
+            let (movie, locator) = if first { (34, 2) } else { (35, 3) };
+            out.actions.extend([Action::FadeOut { seconds: 0.5, wait: true }, Action::PlayFmv { movie }, Action::MoveHero { locator }]);
             if first {
-                state.set_word(pack, 3, 1);
+                out.actions.push(Action::Bits { word: 3, set: 1, clear: 0 });
             } else {
-                state.set(252, true);
-                state.set(69, true);
+                out.actions.extend([252, 69].map(|flag| Action::SetFlag { flag, on: true }));
             }
-            out.actions.extend([Action::FadeOut { seconds: 0.5, wait: true }, Action::MoveHero { locator: if first { 2 } else { 3 } }]);
             out.actions.push(Action::FadeIn { seconds: 0.5, wait: false });
             // R-0226: under the fade-in the pairs (3, 4) and (5, 6) swing open, the routine waits for object 6, and the pair
             // (1, 2) stays shut until the next load.
@@ -10978,8 +11216,11 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
                     state.set_word(pack, 4, 1);
                     out.actions.extend([Action::PlaySound { cue: 8, locator: None }, Action::PlayAnim { obj: 7, speed: 1.0, wait: true }]);
                 }
-                state.set(flag, true);
-                out.actions.extend([Action::Sleep { ticks: 1 }, Action::WaitDialog, Action::StopEffect { slot: effect }]);
+                // Only the four books wait a tick and for an open dialogue; the flag comes last.
+                if k != 0 {
+                    out.actions.extend([Action::Sleep { ticks: 1 }, Action::WaitDialog]);
+                }
+                out.actions.push(Action::StopEffect { slot: effect });
                 out.actions.extend(objs.iter().map(|&obj| Action::PlayAnim { obj, speed: 1.0, wait: false }));
                 if let Some(track) = camera {
                     out.actions.extend([Action::Sleep { ticks: 1 }, Action::PlaySound { cue: 9, locator: None }, Action::PlayCamera { track, wait: true, end: 1, speed: 1.0 }]);
@@ -10988,7 +11229,7 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
                 if k == 2 {
                     out.actions.extend([Action::InitObjOn { obj: 15, end: false }, Action::DeactivateObj { obj: 14 }]);
                 }
-                out.actions.push(Action::KillSound { cue: 9, locator: None });
+                out.actions.extend([Action::KillSound { cue: 9, locator: None }, Action::SetFlag { flag, on: true }]);
                 out.actions.extend(line.map(|line| Action::Message { line }));
             }
         }
@@ -11001,13 +11242,19 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
                 if !state.flag(d.flag) && state.word(pack, 40 + r as u8) == 0 {
                     state.set_word(pack, 40 + r as u8, 1);
                     out.actions.extend([Action::WaitObj { obj: d.plate.1 }, Action::DeactivateObj { obj: d.plate.1 }, Action::InitObjOn { obj: d.plate.0, end: false }, Action::PlayAnim { obj: d.plate.0, speed: 1.0, wait: false }, Action::GroupEffects { group: d.group }]);
-                    out.actions.extend(open_1078(d));
-                    if state.word(pack, 50 + r as u8) == 0 {
-                        state.set_word(pack, 50 + r as u8, 1);
-                        state.set_word(pack, 60 + r as u8, 1);
-                        out.actions.extend([Action::PlayCamera { track: d.cameras[0], wait: false, end: 1, speed: 1.0 }, wait(1.5), Action::ReturnCamera { preset: -1, release: true }]);
-                    } else {
-                        state.set_word(pack, 60 + r as u8, 0);
+                    // Door A opens under its camera for 1.5 s, then door B (record 5 has a camera
+                    // for it too), and the camera returns; the shown word (50 + r) is set only when
+                    // a closing that showed a camera ends, so a lever pulled first shows it again.
+                    let show = state.word(pack, 50 + r as u8) == 0;
+                    state.set_word(pack, 60 + r as u8, show as i32);
+                    for (k, door) in open_1078(d).chunks(3).enumerate() {
+                        out.actions.extend_from_slice(door);
+                        if show && (k == 0 || d.cameras[1] != d.cameras[0]) {
+                            out.actions.extend([Action::PlayCamera { track: d.cameras[k.min(1)], wait: false, end: 1, speed: 1.0 }, wait(1.5)]);
+                        }
+                    }
+                    if show {
+                        out.actions.push(Action::ReturnCamera { preset: -1, release: true });
                     }
                     // Word 40 + r: 1 open, 2 waiting for Update to close.
                     out.actions.extend([Action::WaitInside { index: call.index }, Action::Bits { word: 40 + r as u8, set: 2, clear: 1 }]);
@@ -11048,6 +11295,7 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
                 wait(1.0),
                 Action::PlayAnim { obj: 1, speed: 1.0, wait: false },
                 wait(0.3),
+                Action::CameraShakeMode { kind: 0, duration: 0.5, strength: 1.0 },
                 Action::GroupEffects { group: 15 },
                 wait(1.0),
                 Action::ReturnCamera { preset: -1, release: true },
@@ -11110,37 +11358,48 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
             out.actions.extend([
                 Action::HoldHero,
                 Action::FadeOut { seconds: 0.7, wait: true },
-                Action::LetterBox { on: true, seconds: 0.7, wait: false },
                 Action::LoadRegion { slot: 1, region: None },
                 Action::LoadRegion { slot: 1, region: Some(741) },
+                Action::WaitLoads,
+                Action::LetterBox { on: true, seconds: 0.0, wait: false },
                 Action::MoveHero { locator: 21 },
+                Action::FadeIn { seconds: 0.7, wait: false },
                 cam(6, false),
-                Action::FadeIn { seconds: 0.7, wait: true },
+                Action::Sleep { ticks: 1 },
                 Action::WalkHero { locator: 22, wait: true, orient: false },
-                anim(112, true, false),
+                Action::DefaultIdle { entity: 74, anim: 112 },
                 cam(7, false),
-                Action::WalkHero { locator: 23, wait: true, orient: true },
+                Action::WalkHero { locator: 23, wait: false, orient: true },
                 anim(103, false, true),
                 anim(112, true, false),
                 cam(8, false),
                 Action::Message { line: 0 },
+                anim(112, true, false),
                 cam(9, false),
-                anim(102, false, false),
+                Action::Sleep { ticks: 60 },
+                anim(102, false, true),
                 wait(1.0),
                 cam(10, false),
                 Action::TriggerBaggus { index: 3 },
+                Action::Sleep { ticks: 10 },
                 Action::TriggerBaggus { index: 4 },
+                Action::Sleep { ticks: 10 },
                 Action::TriggerBaggus { index: 5 },
+                Action::Sleep { ticks: 10 },
                 Action::TriggerBaggus { index: 6 },
+                Action::Sleep { ticks: 10 },
                 Action::TriggerBaggus { index: 7 },
+                wait(1.0),
                 cam(8, false),
                 Action::Message { line: 1 },
+                Action::Sleep { ticks: 30 },
                 anim(104, false, true),
+                Action::DeactivateEntity { entity: 74 },
                 Action::Agro { entity: 12 },
                 Action::Agro { entity: 51 },
                 Action::Agro { entity: 50 },
                 Action::FadeOut { seconds: 1.0, wait: true },
-                Action::LetterBox { on: false, seconds: 0.7, wait: false },
+                Action::LetterBox { on: false, seconds: 0.0, wait: false },
                 Action::ReturnCamera { preset: -1, release: true },
                 Action::FadeIn { seconds: 0.5, wait: true },
                 Action::LoadRegion { slot: 1, region: None },
@@ -11150,35 +11409,49 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
         (735, 4 | 5) if call.object && call.state == 1 && !state.flag(263) && state.word(pack, 26 + routine) == 0 && state.has_item(if routine == 4 { 5 } else { 4 }) => {
             state.set_word(pack, 26 + routine, 1);
             out.actions.extend([Action::WaitDialog, Action::Sleep { ticks: 5 }, Action::HoldHero, Action::HeroAnim { anim: 0, wait: true }]);
+            out.actions.extend([Action::FadeOut { seconds: 0.5, wait: true }, Action::LetterBox { on: true, seconds: 0.0, wait: false }]);
+            let cam = |track| Action::PlayCamera { track, wait: false, end: 1, speed: 1.0 };
+            let clear = Action::FadeIn { seconds: 0.5, wait: false };
             if routine == 4 {
                 out.actions.extend([
                     Action::MoveHero { locator: 6 },
+                    Action::InitObjOn { obj: 3, end: false },
+                    Action::InitObjOn { obj: 4, end: false },
+                    clear,
+                    cam(11),
                     Action::PlayAnim { obj: 3, speed: 1.0, wait: false },
-                    Action::PlayAnim { obj: 4, speed: 1.0, wait: false },
-                    Action::PlayCamera { track: 11, wait: false, end: 1, speed: 1.0 },
                     Action::StartEffect { slot: 2, camera: false },
+                    Action::PlayAnim { obj: 4, speed: 1.0, wait: false },
+                    Action::PlayAnim { obj: 2, speed: 1.0, wait: false },
                     Action::Sleep { ticks: 180 },
                     Action::StopEffect { slot: 2 },
+                    wait(1.0),
+                    Action::DeactivateObj { obj: 3 },
+                    Action::DeactivateObj { obj: 4 },
                 ]);
             } else {
                 out.actions.extend([
-                    Action::PlayAnim { obj: 1, speed: 1.0, wait: false },
-                    Action::PlayCamera { track: 12, wait: true, end: 1, speed: 1.0 },
-                    Action::PlayCamera { track: 13, wait: false, end: 1, speed: 1.0 },
+                    Action::InitObjOn { obj: 1, end: false },
+                    clear,
+                    cam(12),
+                    Action::PlayAnim { obj: 1, speed: 1.3, wait: false },
+                    Action::Sleep { ticks: 80 },
                     Action::StartEffect { slot: 1, camera: false },
+                    cam(13),
                     wait(2.5),
                     Action::StopEffect { slot: 1 },
+                    wait(2.0),
+                    Action::DeactivateObj { obj: 1 },
                 ]);
             }
-            out.actions.push(Action::ReturnCamera { preset: -1, release: true });
+            out.actions.extend([Action::LetterBox { on: false, seconds: 1.0, wait: false }, Action::ReturnCamera { preset: -1, release: true }]);
         }
         // SPEC-0039 1246 handler 1 (trigger 1, the entrance; entering, level state 0 clear):
-        // level state 0, the walk to locator 10, the fade, the hero at locator 11 and movie 41 the
-        // first time (counted as played; not shown), with the boss-fight refill (instance 14).
+        // level state 0, the walk to locator 10, the fade, the hero at locator 11, the boss-fight
+        // refill (instance 14) and then movie 41 the first time.
         // SetHeroStartPos is not built.
         (1246, 1) if call.state == 1 && !state.level(0) => {
             state.set_level(0, true);
-            state.queue_movie(41);
             out.actions.extend([
                 Action::HoldHero,
                 Action::WalkHero { locator: 10, wait: false, orient: false },
@@ -11187,6 +11460,9 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
                 Action::Sleep { ticks: 1 },
                 Action::BossFight { instance: 14 },
             ]);
+            if !state.movies.contains(&41) {
+                out.actions.push(Action::PlayFmv { movie: 41 });
+            }
         }
         // Handler 2 (trigger 0, the arena; any fire, not while it runs: word 1).
         (1246, 2) if state.word(pack, 1) == 0 => out.actions.extend(arena_1246(state)),
@@ -11222,29 +11498,37 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
         // to locator 33 and the hero to 34; entity 16's line 169; thread T3 (cameras 20 and 21,
         // set 13 into slot 4 and out again), with the entities' path walks.
         (1300, 39) if call.object && call.state == 1 && state.flag(222) && !state.flag(397) => {
-            for f in [397, 396, 398] {
-                state.set(f, true);
-            }
+            state.set(397, true);
+            state.set(396, true);
             out.actions.extend([
                 Action::HoldHero,
                 Action::HeroAnim { anim: 0, wait: false },
                 Action::Message { line: 177 },
+                Action::SetFlag { flag: 398, on: true },
                 Action::FadeOut { seconds: 1.0, wait: true },
                 Action::MoveEntity { entity: 0, locator: 33, face: true },
                 Action::MoveHero { locator: 34 },
                 Action::FadeIn { seconds: 1.0, wait: true },
                 Action::Converse { entity: 16, line: 169 },
+                // Thread T3.
+                Action::FadeOut { seconds: 1.0, wait: true },
                 Action::PlayCamera { track: 20, wait: false, end: 1, speed: 1.0 },
+                Action::FadeIn { seconds: 1.0, wait: false },
                 Action::WalkPath { entity: 16, path: 9, wait: false },
                 wait(3.0),
+                Action::FadeOut { seconds: 1.0, wait: true },
                 Action::LoadRegion { slot: 4, region: None },
                 Action::LoadRegion { slot: 6, region: None },
                 Action::LoadRegion { slot: 4, region: Some(1314) },
-                Action::WaitLoads,
                 Action::PlayCamera { track: 21, wait: false, end: 1, speed: 1.0 },
+                Action::WaitLoads,
+                wait(0.5),
+                Action::FadeIn { seconds: 1.0, wait: false },
                 Action::WalkPath { entity: 17, path: 10, wait: true },
+                Action::FadeOut { seconds: 1.0, wait: true },
                 Action::ReturnCamera { preset: -1, release: true },
                 Action::LoadRegion { slot: 4, region: None },
+                Action::FadeIn { seconds: 1.0, wait: false },
             ]);
         }
         // Routine 44 (trigger 2; 366 set, 367 clear): 367, the fade, set 21 into slot 0, movie
@@ -11254,13 +11538,13 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
             out.actions.extend([
                 Action::FadeOut { seconds: 1.0, wait: true },
                 Action::LoadRegion { slot: 0, region: None },
+                Action::PlayFmv { movie: 79 },
                 Action::LoadRegion { slot: 0, region: Some(1322) },
                 Action::WaitLoads,
-                Action::PlayFmv { movie: 79 },
                 Action::EntityAnim { entity: 76, anim: 26, looped: true, wait: false },
                 Action::SetInvulnerable { entity: 76, on: true },
                 wait(0.5),
-                Action::FadeIn { seconds: 1.0, wait: true },
+                Action::FadeIn { seconds: 1.0, wait: false },
             ]);
         }
         // Routine 45 (trigger 3; 367 set, 368 clear): the fade out, movie 83 and 368 (the credits
@@ -11286,8 +11570,6 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
         // Routine 35 (trigger 1, entering, 222 clear; R-0192): the council arrival (entities 10, 11 and
         // 14, cameras 7 to 19, lines 178 to 184), threads T1 and T2 in line, 222 and 396.
         (1300, 35) if call.object && call.state == 1 && !state.flag(222) => {
-            state.set(222, true);
-            state.set(396, true);
             let cam = |track| Action::PlayCamera { track, wait: false, end: 1, speed: 1.0 };
             let anim = |entity, anim| Action::EntityAnim { entity, anim, looped: false, wait: false };
             out.actions.extend([
@@ -11295,7 +11577,7 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
                 Action::WalkEntity { entity: 10, locator: 37, wait: true, orient: true, stop: 1.1 },
                 Action::FadeOut { seconds: 0.7, wait: true },
                 cam(7),
-                Action::FadeIn { seconds: 0.4, wait: true },
+                Action::FadeIn { seconds: 0.4, wait: false },
                 Action::MoveHero { locator: 35 },
                 Action::Sleep { ticks: 45 },
                 Action::HeroAnim { anim: 182, wait: true },
@@ -11309,11 +11591,12 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
                 Action::Converse { entity: 11, line: 181 },
                 cam(9),
                 Action::HeroAnim { anim: 182, wait: true },
+                Action::Sleep { ticks: 1 },
                 Action::WalkEntity { entity: 11, locator: 40, wait: false, orient: false, stop: 1.1 },
                 Action::Sleep { ticks: 15 },
                 Action::FadeOut { seconds: 0.7, wait: true },
                 cam(11),
-                Action::FadeIn { seconds: 0.4, wait: true },
+                Action::FadeIn { seconds: 0.4, wait: false },
                 Action::LoadRegion { slot: 2, region: None },
                 wait(0.4),
                 Action::Converse { entity: 10, line: 182 },
@@ -11338,6 +11621,8 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
                 Action::WalkHero { locator: 36, wait: false, orient: true },
                 Action::WalkEntity { entity: 14, locator: 39, wait: true, orient: true, stop: 1.0 },
                 Action::Converse { entity: 14, line: 184 },
+                Action::SetFlag { flag: 222, on: true },
+                Action::SetFlag { flag: 396, on: true },
                 // Thread T2, run on after the routine: entity 14 walks path 6, then 15 of set 11 path 7.
                 Action::FadeOut { seconds: 1.0, wait: true },
                 cam(18),
@@ -11485,9 +11770,9 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
         // SPEC-0044 1411 trigger 0, the mosaic (entering): with 333 clear 333 set and movie 59 (in
         // play 333 is always set here); with 334 clear each held piece of 25, 26 and 27
         // is placed (removed, object 2, 3 or 4 on, the count word 1 up) with camera 5; at 3 the
-        // mosaic completes (334, a fade, camera 4 with sound 6, movie 60); below 3
-        // line 63.
-        (1411, 0) if call.object && call.state == 1 => {
+        // mosaic completes (334, a fade, camera 4 with sound 6 while object 0 plays, a second fade,
+        // movie 60); line 63 on entry while 334 is clear.
+        (1411, 0) if call.object && call.state != 0 => {
             if !state.flag(333) {
                 state.queue_movie(59);
             }
@@ -11507,17 +11792,18 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
                     state.set(334, true);
                     out.actions.extend([2, 3, 4].map(|obj| Action::InitObjOn { obj, end: false }));
                     out.actions.extend([
-                        Action::FadeOut { seconds: FADE, wait: true },
+                        Action::FadeOut { seconds: 0.5, wait: true },
+                        Action::FadeIn { seconds: 0.5, wait: false },
                         Action::PlayCamera { track: 4, wait: false, end: 1, speed: 1.0 },
-                        Action::FadeIn { seconds: FADE, wait: true },
                         Action::PlaySound { cue: 6, locator: None },
-                        Action::Sleep { ticks: 60 },
-                        Action::FadeOut { seconds: FADE, wait: true },
-                        Action::PlayFmv { movie: 60 },
+                        Action::PlayAnim { obj: 0, speed: 1.0, wait: true },
+                        Action::KillSound { cue: 6, locator: None },
+                        Action::FadeOut { seconds: 0.5, wait: true },
+                        Action::FadeIn { seconds: 0.5, wait: false },
                         Action::ReturnCamera { preset: -1, release: true },
-                        Action::FadeIn { seconds: FADE, wait: true },
+                        Action::PlayFmv { movie: 60 },
                     ]);
-                } else {
+                } else if call.state == 1 {
                     out.actions.push(Action::Message { line: 63 });
                 }
             }
@@ -11526,7 +11812,25 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
         (1411, 17) if state.flag(335) && !state.flag(336) => {
             state.set(336, true);
             state.set(97, true);
-            out.actions.extend([Action::PlayCamera { track: 13, wait: false, end: 1, speed: 1.0 }, Action::Message { line: 66 }, Action::PlayFmv { movie: 69 }, Action::ReturnCamera { preset: -1, release: true }]);
+            let tick = Action::Sleep { ticks: 1 };
+            out.actions.extend([
+                Action::DeactivateObj { obj: 1 },
+                Action::PlayFmv { movie: 69 },
+                tick,
+                Action::PlayCamera { track: 13, wait: false, end: 1, speed: 1.0 },
+                tick,
+                Action::WalkHero { locator: 4, wait: true, orient: true },
+                tick,
+                Action::Message { line: 66 },
+                tick,
+                Action::Equip { on: true },
+                tick,
+                Action::WalkEntity { entity: 10, locator: 2, wait: true, orient: false, stop: 1.1 },
+                tick,
+                Action::HeroAnim { anim: 164, wait: true },
+                wait(1.0),
+                Action::ReturnCamera { preset: -1, release: true },
+            ]);
         }
         // Trigger 16 (337 set, 338 clear): 338 and movie 71.
         (1411, 16) if state.flag(337) && !state.flag(338) => {
@@ -11538,9 +11842,29 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
         (1411, 1) if call.state == 1 && state.flag(338) => out.actions.extend([Action::PlayFmv { movie: 72 }, Action::ReplaceExterior { slot: 191, plane: -1 }]),
         // Trigger 18 (entering, 703 clear): cameras 6, 7 and 8 with lines 64 and 65, 703.
         (1411, 18) if call.object && call.state == 1 && !state.flag(703) => {
-            state.set(703, true);
-            let cam = |track| Action::PlayCamera { track, wait: false, end: 1, speed: 1.0 };
-            out.actions.extend([cam(6), Action::Message { line: 64 }, cam(7), Action::Message { line: 65 }, cam(8), Action::ReturnCamera { preset: -1, release: true }]);
+            let cam = |track, speed| Action::PlayCamera { track, wait: false, end: 1, speed };
+            let white = |out, seconds, wait| Action::FadeColour { out, colour: [255; 3], seconds, wait };
+            out.actions.extend([
+                Action::HoldHero,
+                white(true, 1.0, true),
+                Action::LetterBox { on: true, seconds: 0.0, wait: false },
+                Action::Equip { on: false },
+                Action::MoveHero { locator: 3 },
+                white(false, 0.7, false),
+                cam(6, 1.0),
+                Action::Sleep { ticks: 45 },
+                Action::Message { line: 64 },
+                cam(7, 0.75),
+                Action::Message { line: 65 },
+                cam(8, 1.0),
+                Action::Sleep { ticks: 60 },
+                Action::FadeOut { seconds: 0.7, wait: true },
+                Action::ReturnCamera { preset: -1, release: true },
+                Action::LetterBox { on: false, seconds: 0.0, wait: false },
+                Action::Sleep { ticks: 1 },
+                Action::FadeIn { seconds: 0.5, wait: false },
+                Action::SetFlag { flag: 703, on: true },
+            ]);
         }
         // Trigger 3, the exit (button): value 10 for eW 160 and the load of eW 160 (pack 1363).
         (1411, 3) if call.object && call.state != 0 && call.square && !state.talking => {
@@ -11567,7 +11891,7 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
             out.actions.extend([
                 Action::DeactivateObj { obj: 11 },
                 Action::InitObjOn { obj: 10, end: false },
-                Action::PlayAnim { obj: 10, speed: 1.0, wait: false },
+                Action::PlayAnim { obj: 10, speed: 1.0, wait: true },
                 Action::DeactivateObj { obj: 3 },
                 Action::DeactivateObj { obj: 4 },
                 Action::InitObjOn { obj: 1, end: false },
@@ -11592,25 +11916,26 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
             out.actions.extend(thread6_1398(3));
         }
         // Routine 4 (trigger 35, entering): stage 4 armed: camera 10, object 8 played to its
-        // end, 1 s, the camera back, thread 7 (thread 6 with argument 4). The shake's values and
-        // the avoidance points are not given or not built.
+        // end with a shake after 0.3 s, 1 s, the camera back, thread 7 (thread 6 with argument 4),
+        // the armed word last. The avoidance points do nothing in the original and are not built.
         (1398, 4) if call.state == 1 && state.word(pack, 30) == 0 => {
-            state.set_word(pack, 30, 1);
             out.actions.extend([
                 Action::PlayCamera { track: 10, wait: false, end: 1, speed: 1.0 },
                 Action::PlayAnim { obj: 8, speed: 1.0, wait: false },
                 wait(0.3),
+                Action::CameraShakeMode { kind: 0, duration: 0.7, strength: 0.3 },
                 Action::WaitObj { obj: 8 },
                 wait(1.0),
                 Action::ReturnCamera { preset: -1, release: true },
             ]);
             out.actions.extend(thread6_1398(4));
+            out.actions.push(Action::Bits { word: 30, set: 1, clear: 0 });
         }
-        // Routine 5 (trigger 37, here on entry): with 356 the fade to locator 34 and effect 16.
+        // Routine 5 (trigger 37, here on entry): with 356 the white fade to locator 34 and effect 16.
         (1398, 5) if call.state == 1 && state.flag(356) => out.actions.extend([
-            Action::FadeOut { seconds: 0.5, wait: true },
+            Action::FadeColour { out: true, colour: [255; 3], seconds: 0.5, wait: true },
             Action::MoveHero { locator: 34 },
-            Action::FadeIn { seconds: 0.5, wait: true },
+            Action::FadeColour { out: false, colour: [255; 3], seconds: 0.5, wait: false },
             Action::StartEffect { slot: 16, camera: false },
             // SetToNormalCamera (SPEC-0043 1398 trigger 37: (15.0, 3.14159)).
             Action::NormalCamera { distance: 15.0, angle: std::f32::consts::PI, release: true },
@@ -11714,10 +12039,10 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
         }
         // Handler 1 (trigger 0, entering, 665 clear): camera 4 at 0.85 to its end, the fade, 665.
         (757, 1) if call.object && call.state == 1 && !state.flag(665) => {
-            state.set(665, true);
             out.actions.extend([
                 Action::PlayCamera { track: 4, wait: true, end: 1, speed: 0.85 },
                 Action::FadeOut { seconds: 1.0, wait: true },
+                Action::SetFlag { flag: 665, on: true },
                 Action::ReturnCamera { preset: -1, release: true },
                 Action::FadeIn { seconds: 1.0, wait: true },
             ]);
@@ -11738,16 +12063,15 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
             if !state.flag(77) && call.state == 1 {
                 if state.has_item(29) {
                     state.remove_all(29);
-                    state.set(77, true);
                     let fx = |slot| Action::StartEffect { slot, camera: false };
                     let cam = |track| Action::PlayCamera { track, wait: true, end: 1, speed: 1.0 };
                     out.actions.extend([
                         Action::HoldHero,
-                        Action::LetterBox { on: true, seconds: 1.0, wait: false },
+                        Action::LetterBox { on: true, seconds: 0.5, wait: false },
                         Action::DeactivateObj { obj: 8 },
                         Action::InitObjOn { obj: 7, end: false },
                         Action::MoveHero { locator: 4 },
-                        Action::CameraShakeMode { kind: 1, duration: 1.0, strength: 5.0 },
+                        Action::CameraShakeMode { kind: 1, duration: 5.0, strength: 1.0 },
                         Action::PlayAnim { obj: 7, speed: 1.0, wait: false },
                         cam(6),
                         fx(0),
@@ -11769,9 +12093,10 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
                         Action::DeactivateObj { obj: 7 },
                         Action::InitObjOn { obj: 8, end: false },
                         Action::Message { line: 6 },
+                        Action::SetFlag { flag: 77, on: true },
                         Action::DeactivateObj { obj: 0 },
                         Action::Sleep { ticks: 1 },
-                        Action::LetterBox { on: false, seconds: 1.0, wait: false },
+                        Action::LetterBox { on: false, seconds: 0.5, wait: true },
                         Action::ReturnCamera { preset: -1, release: true },
                     ]);
                 } else {
@@ -11797,7 +12122,7 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
                     Action::InitObjOn { obj: 7, end: false },
                     Action::MoveHero { locator: 4 },
                     Action::InitObjOn { obj: 0, end: false },
-                    Action::CameraShakeMode { kind: 1, duration: 1.0, strength: 5.0 },
+                    Action::CameraShakeMode { kind: 1, duration: 5.0, strength: 1.0 },
                     Action::PlayAnim { obj: 7, speed: -1.0, wait: false },
                     Action::PlayCamera { track: 6, wait: true, end: 1, speed: 1.0 },
                     Action::WaitObj { obj: 7 },
@@ -11821,29 +12146,30 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
             state.set_level(0, true);
             out.actions.push(Action::Message { line: 0 });
         }
-        // Handler 7 (trigger 0, entering, 676 clear): the ambush scene, then 676. The two
-        // CharacterActivate and CharacterDeactivate calls (their character comes from module
-        // data) are not reproduced.
-        (1257, 7) if call.state == 1 && !state.flag(676) => {
-            state.set(676, true);
+        // Handler 7 (trigger 0, entering, 676 clear): the ambush scene, then 676.
+        (1257, 7) if call.state == 1 && call.object && !state.flag(676) => {
+            let white = |out, seconds, wait| Action::FadeColour { out, colour: [255; 3], seconds, wait };
             let cam = |track, wait| Action::PlayCamera { track, wait, end: 1, speed: 1.0 };
             let anim = |entity, anim, looped, wait| Action::EntityAnim { entity, anim, looped, wait };
             out.actions.extend([
                 Action::HoldHero,
-                Action::FadeOut { seconds: 1.0, wait: true },
+                white(true, 1.0, true),
                 Action::LetterBox { on: true, seconds: 0.0, wait: false },
                 Action::MoveHero { locator: 4 },
-                Action::FadeIn { seconds: 0.7, wait: false },
+                white(false, 0.7, false),
+                Action::SlotCharacter { region: 1258, n: 0, on: true },
                 Action::Sleep { ticks: 2 },
+                Action::DefaultIdle { entity: 0, anim: 112 },
                 anim(0, 112, true, false),
                 cam(4, false),
                 Action::WalkHero { locator: 5, wait: true, orient: false },
                 Action::Sleep { ticks: 30 },
                 Action::Message { line: 17 },
+                Action::Sleep { ticks: 30 },
                 cam(5, false),
                 Action::Converse { entity: 0, line: 18 },
                 cam(6, true),
-                cam(8, false),
+                cam(8, true),
                 anim(2, 10, false, true),
                 anim(2, 1, true, false),
                 cam(7, false),
@@ -11851,13 +12177,17 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
                 Action::WalkEntity { entity: 0, locator: 6, wait: false, orient: false, stop: 1.1 },
                 anim(3, 10, false, true),
                 Action::Agro { entity: 3 },
-                Action::Message { line: 19 },
+                cam(5, false),
+                Action::Converse { entity: 0, line: 19 },
                 anim(0, 104, false, true),
+                cam(7, false),
+                Action::SlotCharacter { region: 1258, n: 0, on: false },
                 anim(1, 10, false, false),
                 Action::Agro { entity: 1 },
                 Action::Agro { entity: 2 },
                 Action::LetterBox { on: false, seconds: 1.0, wait: false },
                 Action::ReturnCamera { preset: -1, release: true },
+                Action::SetFlag { flag: 676, on: true },
             ]);
         }
         // SPEC-0041 1363 trigger A, the pressure plate (puzzle not done): object 2 down to step
@@ -12066,8 +12396,8 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
                 Action::HoldHero,
                 Action::FadeOut { seconds: 1.0, wait: true },
                 Action::DeactivateObj { obj: 8 },
-                Action::StartEffect { slot: 0, camera: false },
                 Action::PlayFmv { movie: 61 },
+                Action::StartEffect { slot: 0, camera: false },
                 Action::FadeIn { seconds: 1.0, wait: true },
                 Action::Bits { word: 3, set: 1, clear: 0 },
             ]);
@@ -12120,14 +12450,11 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
             let pulled = state.word(pack, 20 + g) != 0;
             if routine == last {
                 if open {
-                    state.set_word(pack, 10 + g, 0);
                     out.actions.extend(gate_1392(g, false));
-                    if pulled {
-                        out.actions.push(Action::InitObjOn { obj: 11 + 2 * g as usize, end: false });
-                    }
                 }
-            } else if !open && (routine != first || !pulled) {
-                state.set_word(pack, 10 + g, 1);
+            } else if routine != first || !pulled {
+                // The open triggers do not test the open word: crossed again while the platform is
+                // down, the whole opening runs again.
                 out.actions.extend(gate_1392(g, true));
             }
         }
@@ -12175,13 +12502,26 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
                     Action::HoldHero,
                     Action::MoveHero { locator },
                     Action::PlayCamera { track, wait: false, end: 1, speed: 1.0 },
+                    wait(1.0),
                     Action::HeroAnim { anim: 141, wait: false },
+                    wait(0.5),
                     Action::PlayAnim { obj: lever, speed: 1.0, wait: false },
+                    wait(1.0),
                     Action::PlaySound { cue: 13, locator: None },
                     Action::PlayAnim { obj, speed: 1.0, wait: true },
                     Action::KillSound { cue: 13, locator: None },
-                    Action::ReturnCamera { preset: -1, release: true },
+                    wait(0.5),
                 ]);
+                let guard = match routine {
+                    31 => Some(14),
+                    30 => Some(13),
+                    29 => Some(12),
+                    28 => Some(11),
+                    32 => Some(15),
+                    _ => None,
+                };
+                out.actions.extend(guard.map(|entity| Action::AiBehavior { entity, code: 8 }));
+                out.actions.push(Action::ReturnCamera { preset: -1, release: true });
             }
         }
         // SPEC-0041 1394 triggers. Words: 1 exit open, 2 room, 3 final, 4 busy, 5 to 8 the lever
@@ -12194,7 +12534,6 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
             out.actions.extend([Action::DeactivateTimer, Action::SwapMode { mode: 2 }, Action::Sleep { ticks: 10 }]);
         }
         (1394, 11) if state.word(pack, 2) == 0 && call.object && call.state == 1 => {
-            state.set_word(pack, 2, 1);
             state.set_word(pack, 20, 0);
             state.set(104, true);
             state.set(353, true);
@@ -12205,10 +12544,12 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
                 Action::FadeOut { seconds: 0.5, wait: true },
                 Action::MoveHero { locator: 9 },
                 Action::PlayFmv { movie: 65 },
+                Action::Sleep { ticks: 1 },
                 Action::DeactivateObj { obj: 9 },
                 Action::StartEffect { slot: 3, camera: false },
                 Action::FadeIn { seconds: 1.0, wait: true },
                 Action::ReturnCamera { preset: -1, release: true },
+                Action::Bits { word: 2, set: 1, clear: 0 },
             ]);
         }
         // S12, the shrine exit: the hero held, a 0.5 s white fade (waited; every other fade of the
@@ -12219,33 +12560,45 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
             Action::ReplaceExterior { slot: 158, plane: -1 },
         ]),
         (1394, 13) if call.object && call.state == 1 && state.word(pack, 9) == 0 => {
-            state.set_word(pack, 9, 1);
-            state.set_word(pack, 20, 1);
+            let slow = |track| Action::PlayCamera { track, wait: false, end: 1, speed: 0.5 };
             out.actions.extend([
-                Action::FadeOut { seconds: 0.5, wait: true },
+                Action::FadeOut { seconds: 0.5, wait: false },
                 Action::HoldHero,
-                Action::PlayCamera { track: 9, wait: true, end: 1, speed: 1.0 },
-                Action::PlayCamera { track: 10, wait: false, end: 1, speed: 1.0 },
+                wait(0.5),
+                slow(9),
+                Action::FadeIn { seconds: 0.3, wait: false },
+                wait(1.6),
+                slow(10),
+                wait(1.0),
                 Action::Message { line: 2 },
-                Action::PlayCamera { track: 12, wait: false, end: 1, speed: 1.0 },
-                Action::Message { line: 3 },
-                Action::Message { line: 4 },
-                Action::PlayAnim { obj: 7, speed: 1.0, wait: false },
-                Action::PlayAnim { obj: 8, speed: 1.0, wait: false },
-                Action::PlayAnim { obj: 2, speed: 1.0, wait: true },
+                slow(12),
+                Action::MessageNoWait { line: 3 },
+                wait(2.0),
+                Action::PlayAnim { obj: 7, speed: -1.0, wait: false },
+                Action::PlayAnim { obj: 8, speed: -1.0, wait: true },
+                wait(2.0),
+                Action::InitObjOn { obj: 2, end: false },
                 Action::DeactivateObj { obj: 1 },
                 Action::DeactivateObj { obj: 7 },
                 Action::DeactivateObj { obj: 8 },
-                Action::InitObjOn { obj: 2, end: false },
+                Action::PlayAnim { obj: 2, speed: 1.0, wait: false },
+                wait(0.5),
+                Action::PlaySoundNoRestart { cue: 4, locator: None },
+                Action::MessageNoWait { line: 4 },
+                wait(9.0),
+                Action::FadeOut { seconds: 0.5, wait: false },
                 Action::SwapMode { mode: 2 },
                 Action::SwitchHero { hero: 0, effects: false, flash: false },
                 Action::SwapMode { mode: 3 },
                 Action::Message { line: 5 },
+                Action::Bits { word: 9, set: 1, clear: 0 },
                 Action::MoveHero { locator: 0 },
-                Action::FadeIn { seconds: 0.3, wait: false },
                 Action::ReturnCamera { preset: 2, release: true },
+                Action::FadeIn { seconds: 0.5, wait: false },
                 Action::ObjOffset { obj: 2, y: 0.0 },
                 Action::ActivateTimer { start: 50.0, limit: 0.0, up: false },
+                Action::Bits { word: 20, set: 1, clear: 0 },
+                Action::KillSound { cue: 4, locator: None },
             ]);
         }
         // The checkpoint levers S1 to S4 (triggers 15, 18, 16, 17; SPEC-0041 1394, rewritten to
@@ -12556,13 +12909,13 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
         (1130, 7) if call.state == 1 && call.object && !state.movies.contains(&50) && !state.hero.occupied => {
             out.actions.push(Action::PlayFmv { movie: 50 });
         }
-        // SPEC-0042 990 handler F (trigger 2, entering): camera 7 (no wait), the hero's long
-        // fall, 1 s and the normal camera (Medium).
+        // SPEC-0042 990 handler F (trigger 2, entering): camera 7 (waited), the hero's long
+        // fall, 1 s and the normal camera (15.0, 3.14159).
         (990, 2) if call.state == 1 => out.actions.extend([
-            Action::PlayCamera { track: 7, wait: false, end: 1, speed: 1.0 },
+            Action::PlayCamera { track: 7, wait: true, end: 1, speed: 1.0 },
             Action::LongFall,
             wait(1.0),
-            Action::ReturnCamera { preset: -1, release: true },
+            Action::NormalCamera { distance: 15.0, angle: 3.14159, release: true },
         ]),
         // 990 handler P (triggers 3 to 8, while the object is present): 3 to 5 show context 1
         // while object 12, 14 or 16 is inactive, 6 to 8 always context 4. A press: the walk to
@@ -12570,8 +12923,8 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
         // animation 140 and 0.7 s (139 and 0.6 s when the odd member was not active), sound 4;
         // 6 to 8 then the lever: the word negated, sound 6 (+1) or 7 (-1), the twelve records on,
         // object 0 played at the word's speed and waited, the records off again when it is -1;
-        // 3 to 5 then their scene objects and camera, with the letterbox around it while the
-        // lever word is not -1 (its tint is not built). SPEC-0042 990.
+        // 3 to 5 then their scene objects and camera, under a dark blue tint while the lever word
+        // is not -1 (SPEC-0052: the bars cover the whole screen). SPEC-0042 990.
         (990, 3) if call.object && call.state != 0 && (3..=8).contains(&call.index) => {
             let i = call.index as usize;
             let even = 12 + 2 * (i - 3);
@@ -12615,11 +12968,11 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
                     out.actions.extend([Action::DeactivateObj { obj: off }, Action::InitObjOn { obj: on, end: false }]);
                     let tinted = state.word(pack, 0) != -1;
                     if tinted {
-                        out.actions.push(Action::LetterBox { on: true, seconds: 1.0, wait: false });
+                        out.actions.push(Action::ScreenTint { colour: [0, 0, 128], alpha: 20 });
                     }
-                    out.actions.extend([Action::PlayCamera { track, wait: true, end: 1, speed: 1.0 }, Action::ReturnCamera { preset: -1, release: true }]);
+                    out.actions.extend([Action::PlayCamera { track, wait: true, end: 0, speed: 1.0 }, Action::ReturnCamera { preset: -1, release: true }]);
                     if tinted {
-                        out.actions.push(Action::LetterBox { on: false, seconds: 1.0, wait: false });
+                        out.actions.push(Action::ScreenTint { colour: [0; 3], alpha: 0 });
                     }
                 }
             }
@@ -12705,20 +13058,12 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
                 3 => (9, 39, 41, 7, 4, 6, 2),
                 _ => (10, 35, 37, 12, 3, 4, 0),
             };
-            let cam = |track| Action::PlayCamera { track, wait: false, end: 1, speed: 1.0 };
-            out.actions.extend([
-                Action::HoldHero,
-                cam(c1),
-                Action::PlayAnim { obj: a, speed: 1.0, wait: false },
-                Action::PlayAnim { obj: b, speed: 1.0, wait: true },
-                cam(c2),
-                Action::PlayAnim { obj: o1, speed: 1.0, wait: true },
-                Action::DeactivateObj { obj: o1 },
-                cam(c3),
-                Action::PlayAnim { obj: o2, speed: 1.0, wait: true },
-                Action::DeactivateObj { obj: o2 },
-                Action::ReturnCamera { preset: -1, release: true },
-            ]);
+            let eye = match routine { 5 => 27, 3 => 29, _ => 28 };
+            let look = |track, obj| Action::PlayTarget { track, wait: false, end: 0, speed: 1.0, target: CameraTarget::Object(obj) };
+            let go = |obj| Action::PlayAnim { obj, speed: 1.0, wait: false };
+            out.actions.extend([look(c1, eye), go(a), Action::PlayAnim { obj: b, speed: 1.0, wait: true }, wait(0.5)]);
+            out.actions.extend([look(c2, o1), go(o1), wait(0.8), Action::DeactivateObj { obj: o1 }]);
+            out.actions.extend([look(c3, o2), go(o2), wait(0.8), Action::DeactivateObj { obj: o2 }, Action::ReturnCamera { preset: -1, release: true }]);
         }
         (1248, 7) if call.state == 1 && call.object && state.word(pack, 1) == 0 && !state.flag(269) => {
             state.set_word(pack, 1, 1);
@@ -12764,14 +13109,16 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
         // press plays the lever sequence (camera 9, the walk to locator 48 or 49, hero animation
         // 140, object 18 or 20 (wait), camera 6 or 7, object 1 or 2 (wait), the lever off, object
         // 19 or 21 on, the normal camera). Word 1 or 2 keeps it from starting twice.
-        (790, 2 | 3) if call.state != 0 && call.object && state.word(pack, routine) == 0 => {
+        (790, 2 | 3) if call.state != 0 && state.word(pack, routine) == 0 => {
             out.prompt = Some(6);
-            if call.square && !state.talking {
+            // A held Square counts, and only trigger 14 has camera 9 before the walk.
+            if (call.square || state.hero.square_held) && !state.talking {
                 state.set_word(pack, routine, 1);
                 let (walk, lever, track, obj, after) = if routine == 2 { (48, 18, 6, 1, 19) } else { (49, 20, 7, 2, 21) };
+                if routine == 2 {
+                    out.actions.push(Action::PlayCamera { track: 9, wait: false, end: 0, speed: 1.0 });
+                }
                 out.actions.extend([
-                    Action::HoldHero,
-                    Action::PlayCamera { track: 9, wait: false, end: 0, speed: 1.0 },
                     Action::WalkHero { locator: walk, wait: true, orient: true },
                     Action::HeroAnim { anim: 140, wait: false },
                     Action::PlayAnim { obj: lever, speed: 1.0, wait: true },
@@ -12785,8 +13132,7 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
         }
         // 790 handler 4 (trigger 0, entering): fade out, bars on, fade in, the walk to locator 6,
         // camera 4 (wait), bars off, the normal camera.
-        (790, 4) if call.state == 1 => out.actions.extend([
-            Action::HoldHero,
+        (790, 4) if call.state == 1 && state.word(pack, 62) == 0 => out.actions.extend([
             Action::FadeOut { seconds: 0.5, wait: true },
             Action::Sleep { ticks: 3 },
             Action::LetterBox { on: true, seconds: 0.0, wait: true },
@@ -12795,6 +13141,8 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
             Action::PlayCamera { track: 4, wait: true, end: 0, speed: 1.0 },
             Action::LetterBox { on: false, seconds: 1.0, wait: false },
             Action::ReturnCamera { preset: -1, release: true },
+            // The latch: once per module life.
+            Action::Bits { word: 62, set: 1, clear: 0 },
         ]),
         // 790 handler 5 (trigger 8: side 1; 16 and 17: side 0), entering with the body: when the
         // side differs from the last one (word 0 holds side + 1), slot 0 is reset and loaded with
@@ -13096,10 +13444,14 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
             out.actions.extend((0..=10).map(|line| Action::Message { line }));
             out.actions.extend([
                 Action::MoveHero { locator: 14 },
+                Action::Sleep { ticks: 1 },
                 camera(11),
+                Action::Sleep { ticks: 1 },
                 Action::Message { line: 11 },
-                Action::LetterBox { on: false, seconds: 0.0, wait: false },
+                Action::LetterBox { on: false, seconds: 1.0, wait: false },
+                Action::Sleep { ticks: 1 },
                 Action::ReturnCamera { preset: 19, release: true },
+                Action::Sleep { ticks: 1 },
                 Action::SwapMode { mode: 1 },
             ]);
         }
@@ -13111,7 +13463,7 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
         }
         // Trigger 4 (handler 4), 272 and level state 0 clear: level state 0, Roberta's walk to
         // locator 20 with lines 14 to 16 under cameras 12, 13 and 16, and the walk to 21.
-        (1244, 4) if call.state != 0 && !state.flag(272) && !state.level(0) => {
+        (1244, 4) if call.state == 1 && call.object && !state.flag(272) && !state.level(0) => {
             state.set_level(0, true);
             out.actions.extend([
                 Action::HoldHero,
@@ -13120,10 +13472,12 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
                 Action::PlayCamera { track: 12, wait: true, end: 1, speed: 1.0 },
                 Action::Message { line: 14 },
                 camera(13),
+                Action::Sleep { ticks: 10 },
                 Action::Message { line: 15 },
                 camera(16),
-                Action::Message { line: 16 },
                 Action::WalkHero { locator: 21, wait: false, orient: false },
+                Action::Sleep { ticks: 10 },
+                Action::Message { line: 16 },
                 Action::LetterBox { on: false, seconds: 1.0, wait: false },
                 release_camera(),
             ]);
@@ -13134,7 +13488,7 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
         // locator 12 in mode 0, and 272, which ends the module's triggers for good.
         (1244, 5) if first && !state.flag(272) => {
             out.actions.extend([
-                Action::LetterBox { on: true, seconds: 0.0, wait: false },
+                Action::LetterBox { on: true, seconds: 1.0, wait: false },
                 Action::HoldHero,
                 Action::MoveHero { locator: 22 },
                 Action::Equip { on: false },
@@ -13144,6 +13498,7 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
                 Action::PlaySound { cue: 7, locator: None },
                 Action::PlayAnim { obj: 5, speed: 1.0, wait: true },
                 Action::KillSound { cue: 7, locator: None },
+                Action::CameraShakeMode { kind: 0, duration: 0.5, strength: 1.0 },
                 Action::PlaySound { cue: 8, locator: None },
                 Action::Break { id: 17 },
                 Action::Break { id: 18 },
@@ -13159,7 +13514,7 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
                 Action::HoldHero,
                 Action::Sleep { ticks: 10 },
                 camera(16),
-                Action::PlayHeroSound { hero: -1, cue: 1, locator: None, do_not_restart: false },
+                Action::PlayHeroSound { hero: 1, cue: 0, locator: None, do_not_restart: false },
                 Action::Message { line: 18 },
                 Action::DeactivateObj { obj: 5 },
                 Action::DeactivateObj { obj: 4 },
@@ -13171,7 +13526,7 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
                 camera(16),
                 Action::Message { line: 19 },
                 Action::Sleep { ticks: 1 },
-                fade_out(),
+                Action::FadeOut { seconds: 1.0, wait: true },
                 Action::MoveHero { locator: 12 },
                 camera(5),
                 Action::FadeIn { seconds: FADE, wait: false },
@@ -13180,11 +13535,11 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
                 Action::Message { line: 20 },
                 Action::Message { line: 21 },
                 Action::SetFlag { flag: 272, on: true },
-                fade_out(),
-                Action::LetterBox { on: false, seconds: 0.0, wait: false },
+                Action::FadeOut { seconds: 0.7, wait: true },
+                Action::LetterBox { on: false, seconds: 0.0, wait: true },
                 release_camera(),
                 Action::Sleep { ticks: 30 },
-                Action::FadeIn { seconds: FADE, wait: false },
+                Action::FadeIn { seconds: 0.7, wait: false },
             ]);
         }
         // SPEC-0059 section 3, the 1023 walk-up greetings: trigger 37 (the arena master, entity
@@ -13291,7 +13646,7 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
             out.actions.extend([
                 Action::HoldHero,
                 Action::DeactivateObj { obj: 12 },
-                Action::PlayCamera { track: 5, wait: false, end: 1, speed: 1.0 },
+                Action::PlayTarget { track: 5, wait: false, end: 1, speed: 1.0, target: CameraTarget::Object(12) },
                 Action::MoveHero { locator: 2 },
                 Action::InitObjOn { obj: 10, end: false },
                 Action::PlayAnim { obj: 10, speed: 1.0, wait: true },
@@ -13300,13 +13655,14 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
             ]);
         }
         (1249, 9) if call.object && call.state == 1 => {
+            // The original returns the camera on every tick the volume is held; here on entry.
             state.set_word(pack, 35, 0);
             out.actions.extend([
                 Action::HoldHero,
-                Action::PlayCamera { track: 7, wait: false, end: 1, speed: 1.0 },
+                Action::PlayTarget { track: 7, wait: false, end: 1, speed: 1.0, target: CameraTarget::Hero },
                 Action::DeactivateObj { obj: 12 },
                 Action::InitObjOn { obj: 10, end: false },
-                Action::ReturnCamera { preset: -1, release: true },
+                Action::ReturnCamera { preset: 7, release: true },
             ]);
         }
         // SPEC-0042 1184 trigger 0 (E0): with 145 set, the first time (645), line 14.
@@ -13367,30 +13723,23 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
         }
         // Trigger 1 (30 and 31 clear at load): line 51 when the hero is not talking.
         (1098, 2) if first && !state.talking => out.actions.push(Action::Message { line: 51 }),
-        // SPEC-0045 1098 story triggers (Medium for the order inside each cutscene). Trigger 5
-        // (203 clear): the fade, letterbox, cameras 25 to 27 with entity 22's lines 43 and 45
-        // and entity 36's line 44, entity 44 to locator 13, flags 203 and 151, movie 8, the
-        // letterbox off and the camera returned (the placements of entities 22, 36 and 44 name
-        // no locators and are left out; the fade in after the movie stands in for the reload).
+        // SPEC-0045 1098 story triggers. Trigger 5 (203 clear): lines 43 to 45 under cameras 25 to
+        // 29, flags 203 and 151, movie 8. Trigger 4 (below): movie 9 and the four actors' walk.
         (1098, 5) if first && !state.flag(203) => {
-            state.set(203, true);
-            state.set(151, true);
-            out.actions.extend([
-                Action::HoldHero,
-                Action::FadeOut { seconds: FADE, wait: true },
-                Action::LetterBox { on: true, seconds: 1.0, wait: false },
-                camera(25),
-                Action::FadeIn { seconds: FADE, wait: false },
-                Action::Converse { entity: 22, line: 43 },
-                camera(26),
-                Action::Converse { entity: 36, line: 44 },
-                camera(27),
-                Action::Converse { entity: 22, line: 45 },
-                Action::MoveEntity { entity: 44, locator: 13, face: true },
-                Action::PlayFmv { movie: 8 },
-                Action::LetterBox { on: false, seconds: 0.0, wait: false },
-                release_camera(),
-            ]);
+            let dark = Action::FadeOut { seconds: 0.7, wait: true };
+            let light = Action::FadeIn { seconds: 0.4, wait: false };
+            let place = |entity, locator| Action::MoveEntity { entity, locator, face: true };
+            let sit = Action::EntityAnim { entity: 22, anim: 65, looped: true, wait: false };
+            let tick = Action::Sleep { ticks: 1 };
+            let v = &mut out.actions;
+            v.extend([Action::ActorTable { set: 0 }, Action::HoldHero, dark, Action::Equip { on: false }, Action::LetterBox { on: true, seconds: 0.0, wait: true }, sit, Action::MoveHero { locator: 82 }]);
+            v.extend([Action::NavmeshAssign { entity: 36, mesh: 4 }, tick, place(36, 83), Action::NavmeshAssign { entity: 44, mesh: 4 }, place(44, 87)]);
+            v.extend([Action::FadeIn { seconds: 0.5, wait: false }, Action::PlayCamera { track: 25, wait: true, end: 1, speed: 1.0 }, dark, camera(28), light]);
+            v.extend([Action::Converse { entity: 22, line: 43 }, sit, camera(26), place(36, 84), wait(1.5), camera(27), Action::Converse { entity: 36, line: 44 }]);
+            v.extend([dark, camera(29), light, place(22, 85), Action::WalkEntity { entity: 22, locator: 86, wait: false, orient: false, stop: 1.1 }, wait(1.5), Action::Converse { entity: 22, line: 45 }]);
+            v.extend([dark, light, Action::NavmeshAssign { entity: 44, mesh: 0 }, place(44, 13), tick]);
+            v.extend([203, 151].map(|flag| Action::SetFlag { flag, on: true }));
+            v.extend([Action::PlayFmv { movie: 8 }, Action::ActorTable { set: 0 }, Action::LetterBox { on: false, seconds: 0.0, wait: true }, release_camera()]);
         }
         // Trigger 4 (204 clear, 203 set): the fade, 204, movie 9, navmesh 10 for entities 23, 24,
         // 25 and 36, the letterbox, the hero to locator 94, the four entities placed at 96 to 99
@@ -13398,23 +13747,24 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
         // the hero to locator 95, the camera returned, the letterbox off and the fade in. A fade
         // in before camera 30 stands in for the movie's return.
         (1098, 4) if first && state.flag(203) && !state.flag(204) => {
-            state.set(204, true);
-            let four = [23, 24, 25, 36];
-            out.actions.extend([Action::HoldHero, Action::FadeOut { seconds: FADE, wait: true }, Action::PlayFmv { movie: 9 }]);
-            out.actions.extend(four.map(|entity| Action::NavmeshAssign { entity, mesh: 10 }));
-            out.actions.extend([Action::LetterBox { on: true, seconds: 1.0, wait: false }, Action::MoveHero { locator: 94 }]);
-            out.actions.extend(four.iter().enumerate().map(|(k, &entity)| Action::MoveEntity { entity, locator: 96 + k, face: true }));
-            out.actions.extend(four.iter().enumerate().map(|(k, &entity)| Action::WalkEntity { entity, locator: 90 + k, wait: false, orient: true, stop: 1.1 }));
-            out.actions.extend([
-                Action::FadeIn { seconds: FADE, wait: false },
-                Action::PlayCamera { track: 30, wait: true, end: 1, speed: 1.0 },
-                Action::FadeOut { seconds: FADE, wait: true },
+            let walk = |entity, locator| Action::WalkEntity { entity, locator, wait: false, orient: false, stop: 1.1 };
+            let sleep = |ticks| Action::Sleep { ticks };
+            let v = &mut out.actions;
+            v.extend([Action::ActorTable { set: 0 }, Action::HoldHero, Action::FadeOut { seconds: 1.0, wait: true }, Action::Equip { on: false }, Action::SetFlag { flag: 204, on: true }, Action::PlayFmv { movie: 9 }]);
+            v.extend([23, 24, 25, 36].map(|entity| Action::NavmeshAssign { entity, mesh: 10 }));
+            v.extend([sleep(1), Action::LetterBox { on: true, seconds: 0.0, wait: false }, Action::FadeIn { seconds: 0.5, wait: false }, Action::MoveHero { locator: 94 }]);
+            v.extend([(23, 99), (24, 98), (25, 97), (36, 96)].map(|(entity, locator)| Action::MoveEntity { entity, locator, face: true }));
+            v.extend([sleep(1), camera(30), walk(23, 93), sleep(10), walk(24, 92), walk(25, 91), sleep(8), walk(36, 90), wait(2.5)]);
+            v.extend([
+                Action::FadeOut { seconds: 0.5, wait: true },
                 Action::LoadRegion { slot: 0, region: None },
                 Action::LoadRegion { slot: 0, region: Some(1098 + 1 + 6) },
                 Action::MoveHero { locator: 95 },
-                release_camera(),
-                Action::LetterBox { on: false, seconds: 0.0, wait: false },
-                Action::FadeIn { seconds: FADE, wait: false },
+                sleep(1),
+                Action::NormalCamera { distance: 10.0, angle: 0.0, release: true },
+                Action::LetterBox { on: false, seconds: 0.0, wait: true },
+                Action::FadeIn { seconds: 0.5, wait: false },
+                Action::ActorTable { set: 14 },
             ]);
         }
         // Trigger 6 (entering, 216 set, 218 clear): 218, movie 15, the hero to locator 11 and the
@@ -13429,14 +13779,17 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
         (1098, 9) if call.state == 1 && castle_stage(state) == 28 && !state.flag(622) && state.flag(202) => {
             state.set(622, true);
             out.actions.extend([
+                Action::ActorTable { set: 0 },
                 Action::MoveHero { locator: 14 },
                 Action::PlayAnim { obj: 10, speed: 1.0, wait: false },
                 Action::PlayAnim { obj: 11, speed: 1.0, wait: false },
                 Action::DeactivateObj { obj: 14 },
                 camera(6),
-                Action::WalkEntity { entity: 44, locator: 13, wait: false, orient: true, stop: 1.1 },
-                Action::WalkHero { locator: 15, wait: true, orient: true },
+                Action::WalkEntity { entity: 44, locator: 13, wait: false, orient: false, stop: 1.1 },
+                Action::Sleep { ticks: 30 },
+                Action::WalkHero { locator: 15, wait: true, orient: false },
                 release_camera(),
+                Action::ActorTable { set: 14 },
             ]);
         }
         // Triggers 17 to 20, the switches (SPEC-0045 1098, R-0113; High for the gates): while the
@@ -13473,10 +13826,7 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
                         Action::InitObjOn { obj: obj + 1, end: false },
                     ]);
                     match routine {
-                        17 => {
-                            state.set(15, true);
-                            state.set_word(pack, 0, 0);
-                        }
+                        17 => out.actions.extend([Action::SetFlag { flag: 15, on: true }, Action::Bits { word: 0, set: 0, clear: -1 }]),
                         // Lever 18: camera 7 (no wait), object 0 once with a wait, then 1.0 s.
                         18 => out.actions.extend([Action::PlayCamera { track: 7, wait: false, end: 1, speed: 1.0 }, Action::PlayAnim { obj: 0, speed: 1.0, wait: true }, wait(1.0)]),
                         // Lever 19: camera 4 starts, object 3 (the west gallery panels) plays once
@@ -13491,19 +13841,18 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
                 }
             }
         }
-        // Trigger 10 (state non-zero, object set), on every fourth such pass (word 2 counts): with
+        // Trigger 10 (state non-zero, object set), on the fourth such pass (word 2 counts): with
         // 193 set and 194 clear the cutscene and 194; else with 205 set and 206 clear camera 14,
         // the hero to locator 80, entity 39's line 3, 206 and the camera returned.
         (1098, 10) if call.state != 0 && call.object => {
-            let n = state.word(pack, 2) + 1;
+            // The fourth tick of an unbroken contact.
+            let n = if call.state == 1 { 1 } else { state.word(pack, 2) + 1 };
             state.set_word(pack, 2, n);
-            if n % 4 == 0 && !state.talking {
+            if n == 4 && !state.talking {
                 if state.flag(193) && !state.flag(194) {
-                    state.set(194, true);
                     out.actions.extend(castle_scene_10());
                 } else if state.flag(205) && !state.flag(206) {
-                    state.set(206, true);
-                    out.actions.extend([camera(14), Action::MoveHero { locator: 80 }, Action::Converse { entity: 39, line: 3 }, release_camera()]);
+                    out.actions.extend([camera(14), Action::MoveHero { locator: 80 }, Action::Converse { entity: 39, line: 3 }, Action::SetFlag { flag: 206, on: true }, release_camera()]);
                 }
             }
         }
@@ -13515,7 +13864,7 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
             state.set_word(1217, 0, w | 1);
         }
         // SPEC-0045 909 trigger routine 10 (indices 0 to 3): words A (0) and B (1), the line-192
-        // once-word (2). Cameras 5 and 6 are not played.
+        // once-word (2); camera 5 or 6 waited and returned from with the same preset.
         (909, 10) if first => {
             match call.index {
                 0 => state.set_word(pack, 0, 1),
@@ -13526,13 +13875,17 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
                 }
             }
             if state.word(pack, 0) != 0 && state.word(pack, 1) != 0 {
+                let shot = |track| Action::PlayCamera { track, wait: true, end: 1, speed: 1.0 };
                 if call.index == 0 {
+                    out.actions.push(shot(5));
                     if state.word(pack, 2) == 0 && !state.flag(220) {
                         out.actions.push(Action::Message { line: 192 });
                         state.set_word(pack, 2, 1);
                     }
+                    out.actions.push(Action::ReturnCamera { preset: 5, release: true });
                     state.set_word(pack, 1, 0);
                 } else if call.index == 1 {
+                    out.actions.extend([shot(6), Action::ReturnCamera { preset: 6, release: true }]);
                     state.set_word(pack, 0, 0);
                 }
             }
@@ -13558,7 +13911,9 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
                 // Camera 27 has end mode 0 (G-201, answered 2026-11-28): at its end the view goes
                 // back to the follow camera and the hero stays held.
                 let cam27 = Action::PlayCamera { track: 27, wait: false, end: 0, speed: 1.0 };
-                out.actions.extend([Action::HoldHero, fade_out(), Action::MoveHeroProbed { locator: 29 }, Action::InitObjOn { obj: 9, end: false }, cam27, fade_in(), wait(1.0)]);
+                // Neither fade is waited: the picture cuts to black and comes back over 0.5 s.
+                let (dark, light) = (Action::FadeOut { seconds: 0.5, wait: false }, Action::FadeIn { seconds: 0.5, wait: false });
+                out.actions.extend([Action::HoldHero, dark, Action::MoveHeroProbed { locator: 29 }, Action::InitObjOn { obj: 9, end: false }, cam27, light, wait(1.0)]);
                 out.actions.push(Action::PlaySound { cue: 9, locator: None });
                 out.actions.extend([Action::PlayAnim { obj: 18, speed: 1.0, wait: false }, Action::PlayAnim { obj: 20, speed: 1.0, wait: false }, Action::PlayAnim { obj: 17, speed: 1.0, wait: true }]);
                 out.actions.extend([Action::StopAnim { obj: 20 }, Action::DeactivateObj { obj: 20 }, Action::PlayAnim { obj: 19, speed: 1.0, wait: false }]);
@@ -13623,13 +13978,10 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
         }
         // S1 (index 1): the intro, once (flag 124 is the guard); it ends by setting 124 and
         // starting the fight (the fight watch runs in Update).
-        (678 | 686 | 691, 1) if first && !state.flag(124) => {
-            out.actions = road_intro();
-            state.set(124, true);
-        }
-        // N (indices 2, 3, 5 and 6): after the fight has started (word 1), each index's line
+        (678 | 686 | 691, 1) if first && !state.flag(124) => out.actions = road_intro(),
+        // N (indices 2, 3, 5 and 6): while the fight is on (word 1 is 1), each index's line
         // once per load (words 2 to 6): 9 for 2 and 3, 20 for 5 and 6.
-        (678 | 686 | 691, 2) if first && state.word(pack, 1) != 0 && state.word(pack, 2 + call.index as u8) == 0 => {
+        (678 | 686 | 691, 2) if first && state.word(pack, 1) == 1 && state.word(pack, 2 + call.index as u8) == 0 => {
             state.set_word(pack, 2 + call.index as u8, 1);
             out.actions.push(Action::Message { line: if call.index <= 3 { 9 } else { 20 } });
         }
@@ -13868,7 +14220,7 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
                     out.extend([
                         Action::HoldHero,
                         Action::PlayStinger { id: 4, volume: 1.0 },
-                        Action::FadeColour { out: true, colour: tint, seconds: FADE, wait: true },
+                        Action::FadeColour { out: true, colour: tint, seconds: 1.0, wait: true },
                         Action::LetterBox { on: true, seconds: 0.0, wait: false },
                         Action::MoveHero { locator: 45 },
                         // The boss stays free: level state 3 is what holds it (its hold plays
@@ -13876,7 +14228,7 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
                         Action::MoveEntityFree { entity: 44, locator: 46, face: true },
                         Action::Equip { on: true },
                         Action::BossFight { instance: 8 },
-                        Action::FadeColour { out: false, colour: tint, seconds: FADE, wait: false },
+                        Action::FadeColour { out: false, colour: tint, seconds: 1.0, wait: false },
                         Action::PlayCamera { track: 8, wait: false, end: 1, speed: 1.0 },
                         Action::Message { line: 6 },
                         Action::PlayCamera { track: 10, wait: false, end: 1, speed: 1.0 },
@@ -13904,15 +14256,14 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
                     state.set_word(pack, 1, (b | 16) & !4);
                     state.set_word(pack, 6, 1);
                     let shake = Action::CameraShakeMode { kind: 0, duration: 1.0, strength: 3.0 };
-                    let white = [255, 255, 255];
                     out.extend([
                         Action::HoldHero,
                         Action::LevelState { flag: 3, on: true },
-                        Action::FadeColour { out: true, colour: white, seconds: FADE, wait: true },
+                        Action::FadeOut { seconds: 1.0, wait: true },
                         Action::LetterBox { on: true, seconds: 0.0, wait: false },
                         Action::MoveHero { locator: 47 },
                         Action::MoveEntity { entity: 44, locator: 46, face: true },
-                        Action::FadeColour { out: false, colour: white, seconds: FADE, wait: false },
+                        Action::FadeIn { seconds: 1.0, wait: false },
                         Action::PlayCamera { track: 10, wait: false, end: 1, speed: 1.0 },
                         Action::Sleep { ticks: 30 },
                         Action::EntityAnim { entity: 44, anim: 1, looped: false, wait: true },
@@ -13961,7 +14312,7 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
                 // 10 before his one-shot animation 4; the return to idle; level state 0 (the
                 // Chieftain released); a 0.5 s fade out, the letterbox off, the camera back and a
                 // 0.5 s fade in not waited (user's report 52 for the order).
-                let cut = |track| [Action::FadeOut { seconds: 0.7, wait: true }, Action::PlayCamera { track, wait: false, end: 1, speed: 1.0 }, Action::FadeIn { seconds: 0.4, wait: true }];
+                let cut = |track| [Action::FadeOut { seconds: 0.7, wait: true }, Action::PlayCamera { track, wait: false, end: 1, speed: 1.0 }, Action::FadeIn { seconds: 0.4, wait: false }];
                 let looped = |anim| Action::EntityAnim { entity: 9, anim, looped: true, wait: false };
                 out.extend([
                     Action::FadeOut { seconds: 0.5, wait: true },
@@ -13996,7 +14347,7 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
                 let looped = |anim| Action::EntityAnim { entity: 9, anim, looped: true, wait: false };
                 out.extend([Action::FadeOut { seconds: 0.6, wait: true }, Action::MoveHero { locator: 14 }, looped(8), Action::MoveEntity { entity: 9, locator: 17, face: true }, Action::LoadRegion { slot: 3, region: Some(808) }]);
                 out.extend([Action::FadeIn { seconds: 0.5, wait: true }, Action::PlayCamera { track: 17, wait: false, end: 1, speed: 1.0 }, looped(31), Action::Converse { entity: 9, line: 9 }, looped(8)]);
-                out.extend([Action::FadeOut { seconds: 0.7, wait: true }, Action::PlayCamera { track: 15, wait: false, end: 1, speed: 1.5 }, Action::FadeIn { seconds: 0.4, wait: true }]);
+                out.extend([Action::FadeOut { seconds: 0.7, wait: true }, Action::PlayCamera { track: 15, wait: false, end: 1, speed: 1.5 }, Action::FadeIn { seconds: 0.4, wait: false }]);
                 for (k, (entity, locator)) in (12..=16).rev().zip(20..=24).enumerate() {
                     if k > 0 {
                         out.push(Action::Sleep { ticks: [5, 40, 25, 5][k - 1] });
@@ -14008,18 +14359,24 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
                 out.extend([wait(1.0), Action::FadeOut { seconds: 0.5, wait: true }, Action::ReturnCamera { preset: -1, release: true }, Action::ReleaseEntity { entity: 9 }, Action::FadeIn { seconds: 0.5, wait: false }, Action::LevelState { flag: 2, on: true }]);
             } else if w(state, 3) == 1 && w(state, 4) == 0 && state.level(3) {
                 state.set_word(pack, 4, 1);
-                state.set(55, true);
                 state.set(200, true);
                 // SPEC-0041 800 stage D in the spec's order: the archers' idle loops (animation
                 // 1), the Chieftain and the hero placed, the shots and line 11, the archers' walk
                 // out, then the slot reset that removes them (slot 3, set 7), line 12 and the
                 // Chieftain's one-shot animation 2 (user's report 55: the archers stayed and the
                 // Chieftain stood as in the fight). Entity 9's idle loop is animation 32 (R-0254).
+                let cut = |track| [Action::FadeOut { seconds: 0.7, wait: true }, Action::PlayCamera { track, wait: false, end: 1, speed: 1.0 }, Action::FadeIn { seconds: 0.4, wait: false }];
                 out.push(Action::FadeOut { seconds: 1.0, wait: true });
                 out.extend((12..=16).map(|entity| Action::EntityAnim { entity, anim: 1, looped: true, wait: false }));
-                out.extend([Action::MoveEntity { entity: 9, locator: 17, face: true }, Action::MoveHero { locator: 14 }, Action::EntityAnim { entity: 9, anim: 32, looped: true, wait: false }, Action::PlayCamera { track: 13, wait: false, end: 1, speed: 1.0 }, Action::FadeIn { seconds: FADE, wait: true }, Action::Converse { entity: 9, line: 11 }, Action::PlayCamera { track: 19, wait: false, end: 1, speed: 1.0 }, wait(1.0)]);
+                out.extend([Action::MoveEntity { entity: 9, locator: 17, face: true }, Action::MoveHero { locator: 14 }, Action::EntityAnim { entity: 9, anim: 32, looped: true, wait: false }, Action::FadeIn { seconds: 0.5, wait: false }, Action::PlayCamera { track: 13, wait: true, end: 1, speed: 1.0 }]);
+                out.extend(cut(17));
+                out.push(Action::Converse { entity: 9, line: 11 });
+                out.extend(cut(19));
+                out.push(wait(1.0));
                 out.extend((12..=16).zip(27..=31).map(|(entity, locator)| Action::WalkEntity { entity, locator, wait: false, orient: false, stop: 1.1 }));
-                out.extend([wait(1.5), Action::LoadRegion { slot: 3, region: None }, Action::Converse { entity: 9, line: 12 }, Action::EntityAnim { entity: 9, anim: 2, looped: false, wait: false }, Action::Sleep { ticks: 55 }, Action::ItemActivate { slot: 1, ordinal: 0, snap: true, placed: true }]);
+                out.push(wait(1.5));
+                out.extend(cut(17));
+                out.extend([Action::LoadRegion { slot: 3, region: None }, Action::Converse { entity: 9, line: 12 }, Action::EntityAnim { entity: 9, anim: 2, looped: false, wait: false }, Action::Sleep { ticks: 55 }, Action::ItemActivate { slot: 1, ordinal: 0, snap: true, placed: true }]);
                 // R-0254: camera 20 behind a 0.7 s fade out (waited) and a 0.4 s fade in (not
                 // waited); then the reset of the Chieftain's own slot releases him (not a kill)
                 // while the screen is still dark, 55 + 42 ticks after animation 2 started. This
@@ -14037,6 +14394,7 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
                     Action::InitObjOn { obj: 0, end: false },
                     Action::FadeIn { seconds: 0.5, wait: false },
                     Action::ReturnCamera { preset: -1, release: true },
+                    Action::SetFlag { flag: 55, on: true },
                 ]);
             }
         }
@@ -14142,9 +14500,9 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
                     // SetToNormalCamera (SPEC-0041 1096 finale: (5.0, 3.14)).
                     out.extend([wait(4.0), Action::SetFlag { flag: 45, on: true }, Action::SetFlag { flag: 316, on: true }, Action::NormalCamera { distance: 5.0, angle: std::f32::consts::PI, release: true }, Action::LevelState { flag: 14, on: true }]);
                 }
-            } else if state.flag(45) && l(15) && !l(16) && !dialog {
-                state.set_level(16, true);
-                state.set(317, true);
+            } else if state.flag(45) && l(15) && !l(16) && !dialog && state.word(pack, 4) == 0 {
+                // Word 4 (this build's): the helper is running (it blocks the original's thread).
+                state.set_word(pack, 4, 1);
                 out.extend([
                     wait(0.7),
                     Action::PlayCamera { track: 4, wait: false, end: 1, speed: 1.0 },
@@ -14154,6 +14512,8 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
                     Action::Sleep { ticks: 60 },
                     Action::PlayCamera { track: 7, wait: true, end: 1, speed: 1.0 },
                     Action::Sleep { ticks: 60 },
+                    Action::LevelState { flag: 16, on: true },
+                    Action::SetFlag { flag: 317, on: true },
                     // SetToNormalCamera (SPEC-0041 1096 dialog and camera helper: (5.0, 3.14)).
                     Action::NormalCamera { distance: 5.0, angle: std::f32::consts::PI, release: true },
                     // R-0192: the Rope Gun anchor comes back after the item 117 scene.
@@ -14282,9 +14642,24 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
             }
             if state.word(pack, 1) == 1 && state.word(pack, 2) == 1 && state.entity_hp.get(&39).is_some_and(|&hp| hp < 50) {
                 state.set_word(pack, 1, 2);
-                state.set(495, true);
+                // SPEC-0044 893 boss-check thread, in order.
+                out.extend([Action::FadeOut { seconds: 0.7, wait: true }, Action::HoldHero]);
                 out.extend((36..=38).map(|entity| Action::DeactivateEntity { entity }));
-                out.extend([Action::PlayCamera { track: 4, wait: false, end: 1, speed: 1.0 }, Action::Message { line: 4 }, Action::LoadRegion { slot: 0, region: None }, Action::ReturnCamera { preset: -1, release: true }]);
+                out.extend([
+                    wait(1.0),
+                    Action::MoveEntity { entity: 39, locator: 5, face: true },
+                    Action::WalkEntity { entity: 39, locator: 5, wait: true, orient: false, stop: 1.1 },
+                    Action::MoveHero { locator: 0 },
+                    Action::EntityAnim { entity: 39, anim: 17, looped: true, wait: false },
+                    Action::PlayCamera { track: 4, wait: false, end: 1, speed: 1.0 },
+                    Action::FadeIn { seconds: 0.7, wait: true },
+                    Action::SetFlag { flag: 495, on: true },
+                    Action::Message { line: 4 },
+                    Action::FadeOut { seconds: 0.7, wait: true },
+                    Action::LoadRegion { slot: 0, region: None },
+                    Action::FadeIn { seconds: 0.7, wait: true },
+                    Action::ReturnCamera { preset: -1, release: true },
+                ]);
             }
         }
         // SPEC-0044 722 the race thread, started by a bet.
@@ -14445,6 +14820,7 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
                     Action::FadeOut { seconds: 0.5, wait: true },
                     Action::ActivateEntity { entity: 28 },
                     Action::FadeIn { seconds: 0.5, wait: false },
+                    Action::MoveType { entity: 28, kind: 7 },
                     Action::WalkEntity { entity: 28, locator: 46, wait: false, orient: false, stop: 1.5 },
                     cam(33, true, 1.0),
                     Action::Sleep { ticks: 30 },
@@ -14466,12 +14842,11 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
         777 => {
             if state.word(pack, 2) == 1 && (6..=10).all(|e| state.ai_dead.contains(&e)) {
                 state.set_word(pack, 2, 2);
-                state.set(593, true);
                 out.extend([Action::HoldHero, Action::FadeOut { seconds: 0.7, wait: true }]);
                 out.extend([4, 3, 5, 6, 1, 2].map(|obj| Action::InitObjOn { obj, end: true }));
                 out.extend([Action::DeactivateObj { obj: 0 }, Action::LoadRegion { slot: 1, region: None }, Action::LoadRegion { slot: 1, region: Some(782) }, Action::MoveHero { locator: 15 }]);
                 out.extend([(13, 9), (1, 10), (0, 11), (11, 12), (2, 13)].map(|(entity, locator)| Action::MoveEntity { entity, locator, face: true }));
-                out.extend([wait(1.0), Action::FadeIn { seconds: 0.7, wait: true }, Action::ReturnCamera { preset: -1, release: true }, Action::Message { line: 105 }, Action::GiveItem { item: 152, count: 1 }]);
+                out.extend([wait(1.0), Action::FadeIn { seconds: 0.7, wait: true }, Action::ReturnCamera { preset: -1, release: true }, Action::SetFlag { flag: 593, on: true }, Action::Message { line: 105 }, Action::GiveItem { item: 152, count: 1 }]);
             }
         }
         // SPEC-0041 1078 Update: with 670 set, 40; a plate whose firer has left closes its doors
@@ -14495,7 +14870,7 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
                     let cam = state.word(pack, 60 + r as u8) != 0;
                     for (k, &(closed, open)) in d.doors.iter().enumerate() {
                         out.extend([Action::WaitObj { obj: open }, Action::DeactivateObj { obj: open }, Action::InitObjOn { obj: closed, end: false }, Action::PlayAnim { obj: closed, speed: 1.0, wait: false }]);
-                        if cam {
+                        if cam && (k == 0 || d.cameras[1] != d.cameras[0]) {
                             out.push(Action::PlayCamera { track: d.cameras[k.min(1)], wait: false, end: 1, speed: 1.0 });
                         }
                     }
@@ -14506,8 +14881,8 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
                         Action::PlayAnim { obj: d.plate.1, speed: 1.0, wait: false },
                         Action::GroupEffectsStop { group: d.group },
                     ]);
-                    if state.word(pack, 60 + r as u8) != 0 {
-                        out.extend([wait(1.5), Action::ReturnCamera { preset: -1, release: true }]);
+                    if cam {
+                        out.extend([wait(1.5), Action::ReturnCamera { preset: -1, release: true }, Action::Bits { word: 50 + r as u8, set: 1, clear: 0 }]);
                     }
                 }
             }
@@ -14598,11 +14973,7 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
             }
             if !state.flag(263) && state.word(pack, 1) == 0 {
                 if state.level(8) && !state.level(9) {
-                    state.set_level(13, true);
-                    state.set_level(9, true);
                     state.set_word(pack, 1, 1);
-                    state.set_word(pack, 3, state.hero.hp);
-                    state.set_word(pack, 5, state.entity_hp.get(&73).copied().unwrap_or(0));
                     out.extend([
                         Action::HoldHero,
                         Action::FadeOut { seconds: 1.0, wait: true },
@@ -14620,6 +14991,7 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
                         Action::EntityAnim { entity: 73, anim: 3, looped: false, wait: true },
                         Action::DeactivateObj { obj: 54 },
                         Action::DeactivateObj { obj: 12 },
+                        Action::LevelState { flag: 13, on: true },
                         Action::MakeBreakable { id: 0, on: true },
                         Action::Break { id: 0 },
                         wait(1.0),
@@ -14629,6 +15001,7 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
                         Action::LetterBox { on: false, seconds: 1.0, wait: false },
                         Action::ReturnCamera { preset: -1, release: true },
                         Action::ReleaseEntity { entity: 73 },
+                        Action::LevelState { flag: 9, on: true },
                         Action::Bits { word: 1, set: 0, clear: 1 },
                     ]);
                 } else if state.level(11) && !state.level(12) {
@@ -14651,6 +15024,12 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
                         Action::ReturnCamera { preset: -1, release: true },
                     ]);
                 } else if state.level(9) {
+                    // The hit points the line-3 hint compares with are stored as the intro ends.
+                    if state.word(pack, 9) == 0 {
+                        state.set_word(pack, 9, 1);
+                        state.set_word(pack, 3, state.hero.hp);
+                        state.set_word(pack, 5, state.entity_hp.get(&73).copied().unwrap_or(0));
+                    }
                     if state.ai_dead.contains(&73) {
                         state.set_level(11, true);
                     } else if state.word(pack, 7) == 0 {
@@ -14756,14 +15135,15 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
                 }
             }
         }
-        // SPEC-0043 1398 Update: the stage 1 trap (a hit-point drop since the last tick trips
-        // it; the five entities' hit reactions are not listed in the spec), stage 2 (AI 13 to 15
+        // SPEC-0043 1398 Update: the stage 1 trap (a hit-point drop since the last tick or a hit
+        // taken by one of entities 0 to 4 trips it), stage 2 (AI 13 to 15
         // dead on the tick before), stage 3 (four Miamice caged), and entities 16 to 18 at full
         // hit points while stage 4 is armed and not done.
         1398 => {
             let hp = state.hero.hp;
-            if state.word(pack, 31) != 0 && state.word(pack, 21) == 0 && hp < state.word(pack, 32) {
-                state.set_word(pack, 31, 0);
+            if state.word(pack, 31) == 1 && state.word(pack, 21) == 0 && (hp < state.word(pack, 32) || (0..5).any(|e| state.hit_now.contains(&e))) {
+                // 2: tripped, its scene still running (disarmed at the scene's end).
+                state.set_word(pack, 31, 2);
                 out.extend([
                     Action::DeactivateObj { obj: 1 },
                     Action::DeactivateObj { obj: 2 },
@@ -14777,14 +15157,15 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
                     Action::DeactivateObj { obj: 10 },
                     Action::InitObjOn { obj: 11, end: false },
                     Action::PlayAnim { obj: 11, speed: 1.0, wait: true },
+                    Action::Bits { word: 31, set: 0, clear: 3 },
                 ]);
             }
             state.set_word(pack, 32, hp);
             if state.word(pack, 22) == 0 {
                 if state.word(pack, 33) == 3 {
                     state.set_word(pack, 22, 1);
-                    state.set(721, true);
                     out.extend([Action::PlayCamera { track: 5, wait: false, end: 1, speed: 1.0 }, Action::PlayAnim { obj: 5, speed: 1.0, wait: false }, Action::PlayAnim { obj: 6, speed: 1.0, wait: true }]);
+                    out.push(Action::SetFlag { flag: 721, on: true });
                     out.extend(thread6_1398(1));
                     out.extend([wait(1.0), Action::ReturnCamera { preset: -1, release: true }, Action::MiamouseInit { field: 15, cage: 16 }]);
                 }
@@ -14792,11 +15173,11 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
             }
             if state.word(pack, 23) == 0 && state.miamice_caged == 4 {
                 state.set_word(pack, 23, 1);
-                state.set(722, true);
                 out.extend([
-                    Action::PlayCamera { track: 6, wait: true, end: 1, speed: 1.0 },
+                    Action::PlayCamera { track: 6, wait: false, end: 1, speed: 1.0 },
                     Action::DeactivateObj { obj: 8 },
                     Action::PlayAnim { obj: 7, speed: 1.0, wait: true },
+                    Action::SetFlag { flag: 722, on: true },
                     wait(1.0),
                     Action::ReturnCamera { preset: -1, release: true },
                 ]);
@@ -14842,13 +15223,36 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
                 out.push(Action::GroupEffectsToObjLocators { group, host, locator: 0 });
             }
             if state.word(pack, 20) != 0 {
-                for (k, &(obj, _)) in STATUES_1397.iter().enumerate() {
-                    let (cur, target) = (state.word(pack, 10 + k as u8), state.word(pack, 14 + k as u8));
-                    if cur < target {
-                        state.set_word(pack, 10 + k as u8, cur + 1);
-                        out.push(Action::ObjYaw { obj, degrees: ((cur + 1).rem_euclid(360)) as f32 });
-                    }
+                // The statue and lift thread: each statue turns a degree a tick toward its target
+                // (wrapping at 360); the lift (word 24, hundredths) goes 0.25 a tick to its target
+                // (word 25); object 41 rises 0.25 on the lift's full steps once armed (word 27), to
+                // 25.1 (word 28); the check's spin (word 29).
+                let spin = state.word(pack, 29);
+                let turned = 3.0 * (121 - spin.abs()) as f32;
+                if spin != 0 {
+                    state.set_word(pack, 29, spin - spin.signum());
+                    out.push(Action::ObjYaw { obj: 40, degrees: if spin < 0 { -turned } else { turned } });
                 }
+                let (lift, to) = (state.word(pack, 24), state.word(pack, 25));
+                let full = (to - lift).abs() > 25;
+                let lift = if full { lift + 25 * (to - lift).signum() } else { to };
+                state.set_word(pack, 24, lift);
+                if full && state.word(pack, 27) != 0 {
+                    state.set_word(pack, 28, (state.word(pack, 28) + 25).min(2510));
+                }
+                for (k, &(obj, _)) in STATUES_1397.iter().enumerate() {
+                    let (cur, target) = (10 + k as u8, 14 + k as u8);
+                    if state.word(pack, cur) < state.word(pack, target) {
+                        state.set_word(pack, cur, state.word(pack, cur) + 1);
+                        if state.word(pack, cur) >= 360 {
+                            state.set_word(pack, cur, state.word(pack, cur) - 360);
+                            state.set_word(pack, target, state.word(pack, target) - 360);
+                        }
+                    }
+                    let swing = if spin == 0 { 0.0 } else if k % 2 == 0 { -turned } else { turned };
+                    out.extend([Action::ObjYaw { obj, degrees: state.word(pack, cur) as f32 + swing }, Action::ObjOffset { obj, y: lift as f32 / 100.0 }]);
+                }
+                out.extend([Action::ObjOffset { obj: 48, y: lift as f32 / 100.0 }, Action::ObjOffset { obj: 41, y: state.word(pack, 28) as f32 / 100.0 }]);
             }
             if state.word(pack, 21) != 0 {
                 let raw = state.trigger_raw;
@@ -14869,20 +15273,19 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
                 }
             }
             if state.hero.tick % 10 == 0 {
-                for (k, ai) in (5..=7usize).enumerate() {
-                    if state.word(pack, 40 + k as u8) != 0 && state.ai_dead.contains(&ai) && state.word(pack, 45 + k as u8) == 0 {
-                        state.set_word(pack, 45 + k as u8, 1);
-                        out.extend([
-                            Action::DeactivateEntity { entity: ai },
-                            Action::Sleep { ticks: 1 },
-                            Action::MoveEntity { entity: ai, locator: 72 + ai, face: true },
-                            Action::ActivateEntity { entity: ai },
-                            Action::EntityAnim { entity: ai, anim: 82, looped: false, wait: false },
-                            Action::Sleep { ticks: 1 },
-                            Action::Agro { entity: 5 },
-                            Action::Bits { word: 45 + k as u8, set: 0, clear: 1 },
-                        ]);
-                    }
+                // The AI respawn thread: one at a time (word 34), AI 5 by plate 11, 6 by 10, 7 by 9.
+                if let Some(ai) = (5..=7usize).find(|ai| state.word(pack, (47 - ai) as u8) != 0 && state.ai_dead.contains(ai)).filter(|_| state.word(pack, 34) == 0) {
+                    state.set_word(pack, 34, 1);
+                    out.extend([
+                        Action::DeactivateEntity { entity: ai },
+                        wait(5.0),
+                        Action::MoveEntity { entity: ai, locator: 72 + ai, face: true },
+                        Action::ActivateEntity { entity: ai },
+                        Action::EntityAnim { entity: ai, anim: 82, looped: false, wait: false },
+                        wait(1.5),
+                        Action::Agro { entity: 5 },
+                        Action::Bits { word: 34, set: 0, clear: 1 },
+                    ]);
                 }
             }
         }
@@ -14927,10 +15330,12 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
                     fwd(4),
                     fwd(5),
                     Action::PlayCamera { track: 7, wait: false, end: 1, speed: 1.0 },
+                    Action::Sleep { ticks: 20 },
                     fwd(2),
                     Action::PlayAnim { obj: 3, speed: 1.0, wait: true },
-                    Action::SetFlag { flag: 664, on: true },
+                    Action::Sleep { ticks: 20 },
                     Action::ReturnCamera { preset: -1, release: true },
+                    Action::SetFlag { flag: 664, on: true },
                 ]);
             }
         }
@@ -15034,8 +15439,8 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
             // The round lost (both heroes down): the loss scene (SPEC-0041 1371 Helpers, High:
             // the white fade, the hero at 14, the living fighters at 17, 18, ..., camera 7, 1.5 s,
             // a white cut, camera 6, hero animation 190 looped, 3 s, the H2 loss line), then 595,
-            // swap mode 2, the lost result for eW 157 and its load. The survivors' poses from the
-            // module's table are not given.
+            // swap mode 2, the lost result for eW 157 and its load. Taking the second table by the
+            // survivor's place in line is this build's reading.
             if state.word(pack, 5) == 0 && state.word(pack, 6) == 1 {
                 state.set_word(pack, 5, 1);
                 state.set(595, true);
@@ -15049,6 +15454,7 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
                     Action::SlotGroup { region, op: GroupOp::MoveTo { first: 17, living: true } },
                     Action::FadeColour { out: false, colour: white, seconds: 0.7, wait: false },
                     Action::PlayCamera { track: 7, wait: false, end: 1, speed: 1.0 },
+                    Action::SlotGroup { region, op: GroupOp::Anims { first: 30 + 6 * (region as usize - 1372), living: true, looped: false } },
                     wait(1.5),
                     Action::FadeColour { out: true, colour: white, seconds: 0.7, wait: true },
                     Action::FadeColour { out: false, colour: white, seconds: 0.7, wait: false },
@@ -15117,7 +15523,7 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
                 // Step 4's SetToNormalCamera(10, flag 0) is the (int, bool) record, row 33, which is
                 // ReturnToNormalCamera(10, false) (SPEC-0032 950 thread F; SPEC-0030 SetToNormalCamera
                 // overloads): release off.
-                out.extend([Action::LongFall, Action::PlayCamera { track: 4, wait: true, end: 1, speed: 1.0 }, wait(0.5), Action::ReturnCamera { preset: 10, release: false }]);
+                out.extend([Action::LongFall, Action::PlayCamera { track: 4, wait: true, end: 1, speed: 0.5 }, wait(0.5), Action::ReturnCamera { preset: 10, release: false }, Action::HeroIdle]);
             }
         }
         // SPEC-0041 1392 Update, the fall-in (once per load while 696 is clear): the hero to
@@ -15136,8 +15542,10 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
             }
         }
         // SPEC-0041 1394 Update, the countdown: while armed and the exit closed, object 2 sinks by
-        // (50 - t) x 0.46; at 0 (busy word 4) the clock is stopped, sound 5, the run-out scene
-        // (object 2 off, object 0 shown, camera 11, object 0 played), and the respawn.
+        // (50 - t) x 0.46; at 0 (busy word 4) the hero is held, the stop step (sound 5, the clock
+        // off) and the run-out scene: object 0 in place of object 2 under camera 11, then the hero
+        // at the checkpoint and the clock again. Not built: the clock's warning colour (its value
+        // is not in the spec).
         1394 => {
             if state.word(pack, 20) != 0 && state.word(pack, 1) == 0 && state.timer.visible {
                 let t = state.timer.value;
@@ -15146,16 +15554,24 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
                     state.set_word(pack, 4, 1);
                     out.extend([
                         Action::HoldHero,
-                        Action::StopTimer,
-                        Action::PlaySound { cue: 5, locator: None },
+                        Action::PlaySoundNoRestart { cue: 5, locator: None },
+                        Action::DeactivateTimer,
+                        Action::FadeOut { seconds: 0.5, wait: true },
                         Action::DeactivateObj { obj: 2 },
                         Action::InitObjOn { obj: 0, end: false },
                         Action::PlayCamera { track: 11, wait: false, end: 1, speed: 1.0 },
+                        Action::FadeIn { seconds: 1.0, wait: true },
                         Action::PlayAnim { obj: 0, speed: 1.0, wait: true },
-                        Action::ReturnCamera { preset: -1, release: true },
+                        Action::InitObjOn { obj: 2, end: false },
+                        Action::DeactivateObj { obj: 0 },
+                        Action::FadeOut { seconds: 1.0, wait: true },
+                        Action::MoveHero { locator: state.word(pack, 21).max(0) as usize },
+                        Action::ReturnCamera { preset: state.word(pack, 22), release: true },
+                        Action::FadeIn { seconds: 2.0, wait: true },
+                        Action::ObjOffset { obj: 2, y: 0.0 },
+                        Action::ActivateTimer { start: 50.0, limit: 0.0, up: false },
+                        Action::Bits { word: 4, set: 0, clear: 1 },
                     ]);
-                    out.extend(respawn_1394(state));
-                    out.push(Action::Bits { word: 4, set: 0, clear: 1 });
                 }
             }
         }
@@ -15183,11 +15599,11 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
             out.push(if running { Action::InitObjOn { obj: 0, end: false } } else { Action::DeactivateObj { obj: 0 } });
             if running {
                 state.set_word(pack, 12, 1);
-                // Below 10 s the clock blinks: (220, 40, 40, 128) when floor(2t) is odd, else the
-                // default colour (SetTimerColor).
+                // Below 10 s the clock blinks: (220, 40, 40, 128) when floor(2t) is even, else the
+                // default colour (SetTimerColor; SPEC-0059 section 6 Clock watch).
                 let t = state.timer.value;
                 if t < 10.0 {
-                    state.timer.colour = if (2.0 * t).floor() as i64 % 2 == 1 { [220, 40, 40, 128] } else { crate::timer::DEFAULT_COLOUR };
+                    state.timer.colour = if (2.0 * t).floor() as i64 % 2 == 0 { [220, 40, 40, 128] } else { crate::timer::DEFAULT_COLOUR };
                 }
                 if state.timer.visible && state.timer.value <= 0.0 && state.word(pack, 11) == 0 {
                     state.set_word(pack, 11, 1);
@@ -15373,8 +15789,7 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
         }
         // SPEC-0042 678 fight watch: with 124 set by the intro it marks the fight started
         // (word 1), stores the start sum of entities 0, 2 and 1's hit points (word 8), then
-        // waits until they have lost 31 or more in total; the end scene follows and 125, 124
-        // and 126 are set; item 170 x100 is Kell's gift in the end scene.
+        // waits until they have lost 31 or more in total; the end scene follows.
         678 | 686 | 691 => {
             let sum: Option<i32> = [0, 2, 1].iter().map(|e| state.entity_hp.get(e).copied()).sum();
             if state.flag(124) && !state.flag(125) && state.word(pack, 1) == 0 {
@@ -15391,10 +15806,6 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
                     // correction answered 2026-11-28).
                     out = vec![wait(1.0), Action::DeactivateObj { obj: 0 }, Action::DeactivateObj { obj: 1 }];
                     out.extend(road_end(pack));
-                    state.set(124, true);
-                    state.set(126, true);
-                    state.give(170, 100);
-                    state.set(125, true);
                 }
             }
         }
@@ -15431,7 +15842,7 @@ pub fn chest_press(locks: &[(i32, i32, i32)], id: i32, state: &mut GameState) ->
 /// The setup helper of a module's shared entity-control table (SPEC-0043, Shared entity-control
 /// routine, Records per module), run at its Init: the table is reset and its records added
 /// under their gates. Returns the adds' idle-loop requests. Modules whose records follow story
-/// stages or are parked during their cutscenes (909, 1098) are not set up here.
+/// stages are not set up here (1098's are `actor_table`; 909's are not built).
 pub fn entity_setup(pack: u32, state: &mut GameState) -> Vec<crate::entityctl::Command> {
     use crate::entityctl::{Point, Table};
     let mut t = Table::default();
@@ -15472,8 +15883,7 @@ pub fn entity_setup(pack: u32, state: &mut GameState) -> Vec<crate::entityctl::C
         951 => add(&mut t, 4, 83, (5.0, 7.0), dwell, &[(80, 2.5), (74, 2.5)], &[]),
         // SPEC-0043 records of 1163 (Init, no gate): entities 15, 6, 8, 13 and 14 (idle 65;
         // animations 67 and 68; their animation draws) and entity 7 (idle 0; 40 and 96); no
-        // waypoints. The Harlag cutscene's parking of entity 15 is not built (its cutscene runs as
-        // its lines only).
+        // waypoints. The Harlag cutscene takes entity 15's record out and puts it back (`actor_table`).
         1163 => {
             for (e, a) in [(15, (4.0, 7.0)), (6, (3.0, 7.0)), (8, (6.0, 8.0)), (13, (6.0, 8.0)), (14, (5.0, 9.0))] {
                 add(&mut t, e, 65, a, dwell, &[(67, 2.5), (68, 2.5)], &[]);
@@ -15523,10 +15933,11 @@ pub fn entity_setup(pack: u32, state: &mut GameState) -> Vec<crate::entityctl::C
             add(&mut t, 0, 0, (1.0, 3.0), dwell, &[(54, 2.5), (49, 2.5), (52, 2.5), (62, 2.5), (55, 2.5)], &points);
         }
         1407 => add(&mut t, 0, 0, (8.0, 14.0), (5.0, 7.0), &std3, &[]),
-        // SPEC-0044 1411: eleven adds (entity 0 idle 50); the nine-record limit refuses 3 and 5.
+        // SPEC-0044 1411: one of two sets by 98 (entity 0 idle 50).
         1411 => {
             let anims = [(51, 2.5), (40, 2.5), (95, 2.5), (96, 2.5), (42, 2.5), (41, 2.5)];
-            for e in [0, 1, 2, 4, 6, 7, 8, 9, 10, 3, 5] {
+            let set: &[usize] = if state.flag(98) { &[4, 1, 0, 2, 3, 5] } else { &[10, 6, 7, 8, 9] };
+            for &e in set {
                 add(&mut t, e, if e == 0 { 50 } else { 0 }, (8.0, 12.0), dwell, &anims, &[]);
             }
         }
@@ -15535,6 +15946,44 @@ pub fn entity_setup(pack: u32, state: &mut GameState) -> Vec<crate::entityctl::C
         1425 if state.flag(106) => add(&mut t, 0, 0, (8.0, 15.0), (5.0, 7.0), &std4, &[]),
         1423 if state.flag(106) => add(&mut t, 0, 0, (8.0, 15.0), (5.0, 7.0), &std4, &[]),
         _ => return Vec::new(),
+    }
+    state.entity_tables.insert(pack, t);
+    out
+}
+
+/// A script's change of its module's table (`Action::ActorTable`): cleared, then set `set` added
+/// (0: none). SPEC-0045 1098, Idle-actor records.
+pub fn actor_table(pack: u32, set: u16, state: &mut GameState) -> Vec<crate::entityctl::Command> {
+    use crate::entityctl::{Point, Table};
+    // SPEC-0045 1163's Harlag cutscene: entity 15's record parked (15), then woken again (0; the
+    // table is made again, so its intervals are drawn again).
+    if pack == 1163 {
+        if set == 0 {
+            return entity_setup(pack, state);
+        }
+        if let Some(t) = state.entity_tables.get_mut(&pack) {
+            t.records.retain(|r| r.entity != set as usize);
+        }
+        return Vec::new();
+    }
+    /// Entity, idle clip, animation interval, animations, points.
+    type Actor = (usize, u32, (f32, f32), &'static [u32], &'static [usize]);
+    let actors: &[Actor] = match (pack, set) {
+        (1098, 11) => &[(12, 65, (4.0, 7.0), &[], &[]), (13, 65, (4.0, 7.0), &[], &[]), (14, 65, (4.0, 7.0), &[], &[]), (15, 0, (2.0, 3.0), &[], &[16, 17, 18, 19])],
+        (1098, 12) => &[(46, 0, (6.0, 10.0), &[40, 41], &[]), (45, 42, (4.0, 11.0), &[96, 46, 44], &[])],
+        (1098, 14) => &[(40, 0, (4.0, 6.0), &[40, 41, 95], &[54, 55, 56, 57]), (19, 65, (8.0, 12.0), &[72, 66], &[]), (22, 65, (8.0, 12.0), &[72, 66], &[])],
+        _ => &[],
+    };
+    let mut t = Table::default();
+    let mut out = Vec::new();
+    for &(e, idle, anim, anims, points) in actors {
+        out.extend(t.add(e, idle, anim, (3.0, 4.0)));
+        for &a in anims {
+            t.add_anim(e, a, 2.5);
+        }
+        for &l in points {
+            t.add_point(e, Point::new(l, true, true));
+        }
     }
     state.entity_tables.insert(pack, t);
     out
@@ -15827,7 +16276,17 @@ pub fn on_activate(pack: u32, state: &mut GameState) -> Vec<Action> {
         // SPEC-0042 1250 A: value 40 for eW 141 moves the hero to locator 26 with the normal
         // camera.
         // SetToNormalCamera (SPEC-0042 1250 A).
-        1250 if state.take_message(2, 141) == 40 => vec![Action::MoveHero { locator: 26 }, Action::NormalCamera { distance: 10.0, angle: 0.0, release: true }],
+        1250 => {
+            let v = state.take_message(2, 141);
+            let mut out = Vec::new();
+            if v == 40 {
+                out.push(Action::MoveHero { locator: 26 });
+            }
+            if v != -1 {
+                out.push(Action::NormalCamera { distance: 10.0, angle: 0.0, release: true });
+            }
+            out
+        }
         // SPEC-0039 1257 handler 6: value 20, 10 or 30 for eW 147 moves the hero to locator 2, 0
         // or 1; then any value but -1 sets the normal camera (distance 15). The value is reset.
         1257 => {
@@ -15968,7 +16427,8 @@ pub fn on_activate(pack: u32, state: &mut GameState) -> Vec<Action> {
             v
         }
         // SPEC-0041 1096 arrival: with 45 clear CB8 (the boss slot, objects 0 to 5, movie 51
-        // counted, the hero at locator 10, object 14 off, entity 0, the fade in); with 45 set CB11
+        // counted, the hero at locator 10, object 14 (the wall in the west doorway) on, entity 0,
+        // the 2.0 s fade in); with 45 set CB11
         // (object 1). The boss slot's set (region 1097 taken) is open.
         1096 if state.flag(45) => vec![Action::InitObjOn { obj: 1, end: false }],
         1096 => {
@@ -15978,7 +16438,7 @@ pub fn on_activate(pack: u32, state: &mut GameState) -> Vec<Action> {
             // R-0192: aim target 1, a Rope Gun anchor, is off for the fight.
             v.push(Action::TargetActive { target: 1, on: false });
             // SetToNormalCamera (SPEC-0041 1096 CB8 step 9: (5.0, 3.14)).
-            v.extend([Action::FadeOut { seconds: 0.0, wait: true }, Action::MoveHero { locator: 10 }, Action::NormalCamera { distance: 5.0, angle: std::f32::consts::PI, release: true }, Action::DeactivateObj { obj: 14 }, Action::ActivateEntity { entity: 0 }, Action::BossFight { instance: 6 }]);
+            v.extend([Action::FadeOut { seconds: 0.0, wait: false }, Action::MoveHero { locator: 10 }, Action::NormalCamera { distance: 5.0, angle: std::f32::consts::PI, release: true }, Action::InitObjOn { obj: 14, end: false }, Action::ActivateEntity { entity: 0 }, Action::BossFight { instance: 6 }]);
             // The two item dispensers of CB7 enabled: nothing placed or picked yet.
             state.set_word(1096, 40, 1);
             for k in 0..2u8 {
@@ -15986,7 +16446,7 @@ pub fn on_activate(pack: u32, state: &mut GameState) -> Vec<Action> {
                 state.set_word(1096, 43 + k, 0);
                 state.set_word(1096, 45 + k, -1);
             }
-            v.push(Action::FadeIn { seconds: FADE, wait: false });
+            v.push(Action::FadeIn { seconds: 2.0, wait: false });
             v
         }
         // SPEC-0044 1174 arrival: the floor tiles (solid on, pieces off), section 0 current, effects
@@ -16025,12 +16485,16 @@ pub fn on_activate(pack: u32, state: &mut GameState) -> Vec<Action> {
         }
         // SPEC-0042 1397 A: the value for eW 173, read and cleared: 60 the hero to locator 1, 40 to
         // locator 0, else the normal camera.
-        1397 => match state.take_message(2, 173) {
-            60 => vec![Action::MoveHero { locator: 1 }],
-            40 => vec![Action::MoveHero { locator: 0 }],
-            // SetToNormalCamera (SPEC-0042 1397 A).
-            _ => vec![Action::NormalCamera { distance: 15.0, angle: 0.0, release: true }],
-        },
+        1397 => {
+            let mut v = match state.take_message(2, 173) {
+                60 => vec![Action::MoveHero { locator: 1 }],
+                40 => vec![Action::MoveHero { locator: 0 }],
+                _ => Vec::new(),
+            };
+            // SetToNormalCamera, whatever the value was (SPEC-0042 1397 A).
+            v.push(Action::NormalCamera { distance: 15.0, angle: 0.0, release: true });
+            v
+        }
         // SPEC-0032 1170 A0: the value for eW 123 (20: the hero to locator 1, else 0) and the
         // normal camera.
         1170 => {
@@ -16112,7 +16576,12 @@ pub fn on_activate(pack: u32, state: &mut GameState) -> Vec<Action> {
         777 => {
             let v = state.take_message(2, 31);
             // SetToNormalCamera (SPEC-0045 777).
-            if v == 70 { vec![Action::MoveHero { locator: 0 }, Action::NormalCamera { distance: 15.0, angle: 0.0, release: true }] } else { Vec::new() }
+            let camera = Action::NormalCamera { distance: 15.0, angle: 0.0, release: true };
+            match v {
+                70 => vec![Action::MoveHero { locator: 0 }, camera],
+                -1 => Vec::new(),
+                _ => vec![camera],
+            }
         }
         // SPEC-0044 735 arrival (eW 22): 10, 20, 30, 40, 60 and 70 move the hero to locator 10, 12,
         // 14, 8, 9 and 7 with the normal camera and a fade in; 80 to locator 4 with the long fall;
@@ -16244,7 +16713,14 @@ pub fn on_activate(pack: u32, state: &mut GameState) -> Vec<Action> {
         // SPEC-0041 1371 W: value 60 for eW 163 moves the hero to locator 16 and returns the
         // camera; the value is reset.
         // SetToNormalCamera (SPEC-0041 1371 W).
-        1371 if state.take_message(2, 163) == 60 => vec![Action::MoveHero { locator: 16 }, Action::NormalCamera { distance: 15.0, angle: 0.0, release: true }],
+        1371 => {
+            let camera = Action::NormalCamera { distance: 15.0, angle: 0.0, release: true };
+            match state.take_message(2, 163) {
+                60 => vec![Action::MoveHero { locator: 16 }, camera],
+                -1 => Vec::new(),
+                _ => vec![camera],
+            }
+        }
         // SPEC-0045 758 activate-world: the value for eW 31 moves the hero to its return locator
         // (10: 8, 20: 9, 30: 10, 40: 6, 50: 7, 60: 11, 70: 12, 80: 13); any value but -1 returns
         // the camera.
@@ -16272,9 +16748,13 @@ pub fn on_activate(pack: u32, state: &mut GameState) -> Vec<Action> {
         // the hero at locator 0 with the normal camera.
         1247 | 1249 => {
             let want = if pack == 1247 { 10 } else { 30 };
-            if state.take_message(2, 147) == want {
-                // SetToNormalCamera (SPEC-0027 arrival table 1247 and 1249).
-                vec![Action::MoveHero { locator: 0 }, Action::NormalCamera { distance: 15.0, angle: 0.0, release: true }]
+            let v = state.take_message(2, 147);
+            // SetToNormalCamera (SPEC-0027 arrival table 1247 and 1249).
+            let camera = Action::NormalCamera { distance: 15.0, angle: 0.0, release: true };
+            if v == want {
+                vec![Action::MoveHero { locator: 0 }, camera]
+            } else if v != -1 && pack == 1249 {
+                vec![camera]
             } else {
                 Vec::new()
             }
@@ -16578,6 +17058,8 @@ pub fn on_activate(pack: u32, state: &mut GameState) -> Vec<Action> {
                     actions.extend([Action::FadeOut { seconds: 1.0, wait: true }, wait(1.0), Action::MoveHero { locator: 14 }, wait(1.0)]);
                     actions.extend([Action::InitObjOn { obj: 8, end: false }, release_camera(), Action::FadeIn { seconds: 1.0, wait: true }]);
                 }
+                // Stage 1 with 126 set: 2.0 s, then the camera back to normal.
+                Some(1) if state.flag(126) => actions.extend([Action::WaitLoads, wait(2.0), release_camera()]),
                 Some(2) if !state.flag(147) && !state.flag(145) => {
                     state.set(145, true);
                     state.queue_movie(5);
@@ -16989,7 +17471,7 @@ fn woods_activate(state: &mut GameState) -> Vec<Action> {
         1 => vec![
             Action::MoveHero { locator: 45 },
             Action::FadeIn { seconds: 0.5, wait: false },
-            Action::PlayCamera { track: 10, wait: false, end: 1, speed: 1.0 },
+            Action::PlayCamera { track: 10, wait: false, end: 1, speed: 0.65 },
             Action::WalkHero { locator: 46, wait: true, orient: false },
             release_camera(),
         ],
@@ -17040,12 +17522,13 @@ fn kitchen_init(state: &mut GameState) -> Vec<Action> {
 /// otherwise catching is turned off. Then the type-2 value for eW 122 places the hero.
 fn kitchen_activate(state: &mut GameState) -> Vec<Action> {
     let mut out = if !state.flag(30) && !state.flag(31) && !state.flag(158) && state.flag(156) { mice_start(state) } else { vec![Action::MiamouseDisable] };
-    match state.take_message(2, 122) {
-        // SetToNormalCamera (SPEC-0045 1163).
-        50 => out.extend([Action::MoveHero { locator: 15 }, Action::NormalCamera { distance: 10.0, angle: 0.0, release: true }]),
-        // SetToNormalCamera (SPEC-0045 1163).
-        100 => out.extend([Action::MoveHero { locator: 0 }, Action::NormalCamera { distance: 10.0, angle: 0.0, release: true }]),
-        _ => {}
+    let v = state.take_message(2, 122);
+    if let Some(locator) = [(50, 15), (100, 0)].iter().find(|r| r.0 == v).map(|r| r.1) {
+        out.push(Action::MoveHero { locator });
+    }
+    // SetToNormalCamera unless the value was 140 (SPEC-0045 1163).
+    if v != 140 {
+        out.push(Action::NormalCamera { distance: 10.0, angle: 0.0, release: true });
     }
     out
 }
@@ -17374,7 +17857,6 @@ fn kitchen_talk(r: u8, s: &mut GameState, rot: &mut Rotation) -> Vec<Action> {
             } else if s.flag(195) {
                 talk(rot.pick(1, &three(84)))
             } else if s.flag(194) {
-                s.set(195, true);
                 harlag_scene()
             } else {
                 talk(rot.pick(2, &three(87)))
@@ -17814,13 +18296,13 @@ fn yard_update(s: &mut GameState, dialog: bool) -> Vec<Action> {
 /// clear). Word 1 is the forced word for slot B while entity 35 walks off.
 fn castle_scene_10() -> Vec<Action> {
     use Action::*;
-    let mut v = vec![HoldHero, FadeOut { seconds: 0.5, wait: true }, Equip { on: false }, LetterBox { on: true, seconds: 1.0, wait: false }];
+    let mut v = vec![HoldHero, FadeOut { seconds: 0.5, wait: true }, Equip { on: false }, LetterBox { on: true, seconds: 0.0, wait: false }];
     v.extend([MoveHero { locator: 77 }, MoveEntity { entity: 35, locator: 75, face: true }, camera(15), FadeIn { seconds: 0.5, wait: false }]);
-    v.extend([WalkHero { locator: 76, wait: true, orient: true }, Converse { entity: 35, line: 19 }, camera(13), Converse { entity: 35, line: 20 }]);
+    v.extend([WalkHero { locator: 76, wait: true, orient: true }, Converse { entity: 35, line: 19 }, camera(13), Message { line: 20 }]);
     v.extend([camera(16), Sleep { ticks: 60 }, camera(14), Converse { entity: 35, line: 21 }, camera(13), Converse { entity: 35, line: 22 }]);
     v.extend([camera(11), Converse { entity: 35, line: 23 }, Sleep { ticks: 1 }, Bits { word: 1, set: 1, clear: 0 }]);
     v.extend([WalkEntity { entity: 35, locator: 80, wait: false, orient: true, stop: 1.1 }, FadeOut { seconds: 1.2, wait: true }, LoadRegion { slot: 1, region: None }]);
-    v.extend([Bits { word: 1, set: 0, clear: 1 }, LetterBox { on: false, seconds: 0.0, wait: false }, release_camera(), FadeIn { seconds: 1.0, wait: false }]);
+    v.extend([Bits { word: 1, set: 0, clear: 1 }, LetterBox { on: false, seconds: 0.0, wait: false }, release_camera(), FadeIn { seconds: 1.0, wait: false }, SetFlag { flag: 194, on: true }]);
     v
 }
 
@@ -17856,6 +18338,10 @@ fn castle_hall(index: u16, s: &GameState) -> Vec<Action> {
         v.push(Action::RequestRegion { slot: 0, region: a });
     }
     v.extend([Action::RequestRegion { slot: 1, region: b }, Action::RequestRegion { slot: 2, region: Some(1118) }]);
+    // The idle-actor records: triggers 13 and 15 leave the table as it is.
+    if matches!(index, 11 | 12 | 14) {
+        v.push(Action::ActorTable { set: index });
+    }
     v
 }
 
@@ -18027,7 +18513,7 @@ fn castle_routine(e: usize) -> Option<u8> {
 fn castle_scene_39() -> Vec<Action> {
     use Action::*;
     let mut v = vec![HoldHero, FadeOut { seconds: 0.5, wait: true }, Equip { on: false }, LetterBox { on: true, seconds: 0.0, wait: false }];
-    v.extend([MoveHero { locator: 80 }, FadeIn { seconds: 0.5, wait: false }, camera(20), Sleep { ticks: 20 }]);
+    v.extend([MoveHero { locator: 80 }, FadeIn { seconds: 0.5, wait: false }, PlayCamera { track: 20, wait: true, end: 1, speed: 0.5 }, Sleep { ticks: 20 }]);
     for (line, track) in (30u16..=41).zip([22, 21, 23, 21, 22, 24, 22, 21, 23, 21, 22, 21]) {
         v.extend([camera(track), Converse { entity: 39, line }]);
     }
@@ -18038,12 +18524,13 @@ fn castle_scene_39() -> Vec<Action> {
 /// SPEC-0045 1163's Harlag cutscene: lines 21 to 26 under cameras 6 and 5 in turn.
 fn harlag_scene() -> Vec<Action> {
     use Action::*;
-    let mut v = vec![HoldHero, FadeOut { seconds: 0.5, wait: true }, LetterBox { on: true, seconds: 0.0, wait: false }, MoveHero { locator: 27 }];
-    v.extend([EntityAnim { entity: 15, anim: 67, looped: true, wait: false }, FadeIn { seconds: 0.5, wait: false }, WalkHero { locator: 26, wait: true, orient: false }]);
-    v.extend([PlayCamera { track: 4, wait: true, end: 1, speed: 1.0 }, wait(1.0), FadeOut { seconds: 0.7, wait: true }, camera(6), FadeIn { seconds: 0.4, wait: false }]);
+    let mut v = vec![HoldHero, FadeOut { seconds: 0.5, wait: true }, LetterBox { on: true, seconds: 0.0, wait: false }, MoveHero { locator: 27 }, ActorTable { set: 15 }];
+    v.extend([DefaultIdle { entity: 15, anim: 67 }, EntityAnim { entity: 15, anim: 67, looped: true, wait: false }, FadeIn { seconds: 0.5, wait: false }, WalkHero { locator: 26, wait: false, orient: false }]);
+    v.extend([PlayCamera { track: 4, wait: true, end: 1, speed: 0.5 }, wait(1.0), FadeOut { seconds: 0.7, wait: true }, camera(6), FadeIn { seconds: 0.4, wait: false }]);
     v.extend([Converse { entity: 15, line: 21 }, camera(5), EntityAnim { entity: 15, anim: 71, looped: false, wait: true }, Converse { entity: 15, line: 22 }]);
     v.extend([camera(6), Converse { entity: 15, line: 23 }, camera(5), Converse { entity: 15, line: 24 }, camera(6), Converse { entity: 15, line: 25 }, camera(5), Converse { entity: 15, line: 26 }]);
-    v.extend([FadeOut { seconds: 0.5, wait: true }, LetterBox { on: false, seconds: 0.0, wait: false }, release_camera(), ReleaseEntity { entity: 15 }, FadeIn { seconds: 0.5, wait: false }]);
+    v.extend([FadeOut { seconds: 0.5, wait: true }, LetterBox { on: false, seconds: 0.0, wait: false }, release_camera(), ReleaseEntity { entity: 15 }, ActorTable { set: 0 }, FadeIn { seconds: 0.5, wait: false }]);
+    v.push(SetFlag { flag: 195, on: true });
     v
 }
 
@@ -18056,7 +18543,10 @@ fn rope_gun_scene() -> Vec<Action> {
     for (line, track) in (175u16..=179).zip([21, 23, 24, 25, 26]) {
         v.extend([camera(track), Message { line }]);
     }
-    v.extend([GiveItem { item: 36, count: 1 }, release_camera()]);
+    v.extend([GiveItem { item: 36, count: 1 }, FadeOut { seconds: FADE, wait: true }, release_camera()]);
+    let load = |slot, region| LoadRegion { slot, region };
+    v.extend([load(1, None), load(2, None), load(3, None), load(2, Some(920)), load(3, Some(926)), load(1, Some(914)), WaitLoads, FadeIn { seconds: FADE, wait: false }]);
+    v.extend([load(0, None), load(0, Some(912))]);
     v
 }
 
@@ -18072,8 +18562,9 @@ fn castle_talk(r: u8, s: &mut GameState, rot: &mut Rotation) -> Vec<Action> {
         }
         0 if s.flag(196) => talk(rot.pick(0, &three(0))),
         0 => {
-            s.set(196, true);
-            castle_scene_39()
+            let mut v = castle_scene_39();
+            v.push(Action::SetFlag { flag: 196, on: true });
+            v
         }
         1 => {
             if s.flag(204) {
@@ -18088,7 +18579,6 @@ fn castle_talk(r: u8, s: &mut GameState, rot: &mut Rotation) -> Vec<Action> {
             } else if s.flag(194) {
                 talk(rot.pick(0, &three(8)))
             } else if s.flag(193) {
-                s.set(194, true);
                 castle_scene_10()
             } else if s.flag(152) {
                 talk(rot.pick(1, &three(11)))
@@ -18236,12 +18726,14 @@ fn burrows_init(state: &mut GameState) -> Vec<Action> {
         out.extend((0..7).map(off));
         out.extend([
             Action::MoveHero { locator: 1 },
-            Action::PlayCamera { track: 18, wait: false, end: 1, speed: 1.0 },
+            Action::PlayCamera { track: 18, wait: false, end: 1, speed: 0.0 },
             Action::LongFall,
             Action::FadeIn { seconds: 0.5, wait: false },
-            Action::PlayTarget { track: 8, wait: true, end: 1, speed: 1.0, target: CameraTarget::Hero },
+            Action::PlayTarget { track: 8, wait: false, end: 1, speed: 1.0, target: CameraTarget::Hero },
             wait(1.5),
+            Action::FadeIn { seconds: 0.5, wait: false },
             Action::ReturnCamera { preset: -1, release: true },
+            Action::Bits { word: 0, set: 1 << 1, clear: 0 },
         ]);
     } else {
         state.burrows = None;
@@ -18295,9 +18787,7 @@ fn burrows_spawn(n: u8) -> Vec<Action> {
 /// SPEC-0045 1217 fight controller, one step per pass while no controller scene runs: the intro
 /// (A in Act 1, B in Act 3), the win with its outro, the stage starts, the stage scenes (Act 3
 /// starts the stage at once), the fight monitor and, in Act 3, the defeat check.
-/// The skip intro (button 5 at the intro's start) is not read; the main records' scenes are
-/// not played (they are object animations), so the death step of the records counts as done
-/// when the entities are dead.
+/// (No intro can be skipped: the button query in front of the skip routine is always false.)
 fn burrows_fight(state: &mut GameState, dialog: bool) -> Vec<Action> {
     use Action::*;
     let w = state.word(1217, 0);
@@ -18309,20 +18799,25 @@ fn burrows_fight(state: &mut GameState, dialog: bool) -> Vec<Action> {
     let busy = |state: &mut GameState| state.set_word(1217, 0, w | BUSY);
     let done = |b: i32| Bits { word: 0, set: 1 << b, clear: BUSY };
     let cut = |track| [FadeOut { seconds: 0.7, wait: true }, PlayCamera { track, wait: false, end: 1, speed: 1.0 }, FadeIn { seconds: 0.4, wait: false }];
-    let cam_wait = |track| PlayCamera { track, wait: true, end: 1, speed: 1.0 };
+    let cam_wait = |track, speed| PlayCamera { track, wait: true, end: 1, speed };
     let anim = |anim, wait| EntityAnim { entity: 7, anim, looped: false, wait };
     // 1. The intro (B, Act 3): the records' requests at once, the fall and the cameras.
     if !bit(1) && bit(0) && act3 {
         busy(state);
         let mut v: Vec<Action> = (0..11u8).map(|index| BurrowsRequest { kind: 0, index, request: 2, inner: 2 }).collect();
         v.extend([BurrowsRequest { kind: 1, index: 0, request: 2, inner: -1 }, BurrowsRequest { kind: 1, index: 1, request: 2, inner: -1 }]);
-        v.extend([HoldHero, FadeOut { seconds: 0.5, wait: true }, WaitLoads, ActivateEntity { entity: 8 }, wait(0.5), EntityAnim { entity: 8, anim: 2, looped: true, wait: false }]);
-        v.extend([Sleep { ticks: 3 }, camera(18), LetterBox { on: true, seconds: 1.0, wait: false }, BossFight { instance: 9 }, MoveHero { locator: 1 }, LongFall, FadeIn { seconds: 0.5, wait: false }]);
-        v.extend([PlayTarget { track: 8, wait: true, end: 1, speed: 1.0, target: CameraTarget::Hero }, wait(0.5), camera(18)]);
+        // Camera 18 plays at speed 0.0 (held on its first pose); 1.0 s before the first call, 1.5 s
+        // after the hero camera and after each of cameras 19 to 21. The wait before entity 8's loop
+        // is not given (0.5 s is this build's).
+        let held = PlayCamera { track: 18, wait: false, end: 1, speed: 0.0 };
+        v.extend([wait(1.0), HoldHero, FadeOut { seconds: 0.5, wait: true }, WaitLoads, ActivateEntity { entity: 8 }, wait(0.5), EntityAnim { entity: 8, anim: 2, looped: true, wait: false }]);
+        v.extend([Sleep { ticks: 3 }, held, LetterBox { on: true, seconds: 1.0, wait: false }, BossFight { instance: 9 }, MoveHero { locator: 1 }, LongFall, FadeIn { seconds: 0.5, wait: false }]);
+        v.extend([PlayTarget { track: 8, wait: false, end: 1, speed: 1.0, target: CameraTarget::Hero }, wait(1.5), held]);
         v.extend([EntityAnim { entity: 8, anim: 21, looped: false, wait: true }, Equip { on: true }, EntityAnim { entity: 8, anim: 6, looped: false, wait: true }]);
         v.extend([EntityAnim { entity: 8, anim: 7, looped: false, wait: false }, ReleaseEntity { entity: 8 }, Sleep { ticks: 60 }]);
         v.extend(burrows_spawn(1));
-        v.extend([cam_wait(19), cam_wait(20), cam_wait(21), FadeOut { seconds: 0.5, wait: true }, LetterBox { on: false, seconds: 0.0, wait: false }, release_camera()]);
+        v.extend([19, 20, 21].into_iter().flat_map(|t| [camera(t), wait(1.5)]));
+        v.extend([FadeOut { seconds: 0.5, wait: true }, LetterBox { on: false, seconds: 0.0, wait: false }, release_camera()]);
         v.extend([FadeIn { seconds: 0.5, wait: false }, done(1)]);
         return v;
     }
@@ -18333,13 +18828,13 @@ fn burrows_fight(state: &mut GameState, dialog: bool) -> Vec<Action> {
         let mut v = vec![req(1, 0, 1), req(1, 1, 1), req(2, 0, 2)];
         v.extend([HoldHero, FadeOut { seconds: 0.5, wait: true }, BossFight { instance: 0 }, WaitLoads, ActivateEntity { entity: 7 }, LetterBox { on: true, seconds: 1.0, wait: false }]);
         v.extend([MoveHero { locator: 88 }, Equip { on: false }, FadeIn { seconds: 0.5, wait: false }, camera(4), BurrowsStagger, WalkHero { locator: 89, wait: true, orient: true }]);
-        v.extend([Sleep { ticks: 30 }, cam_wait(7)]);
+        v.extend([Sleep { ticks: 30 }, cam_wait(7, 0.5)]);
         v.extend(cut(10));
-        v.extend([wait(3.0), cam_wait(8), Sleep { ticks: 60 }]);
+        v.extend([wait(3.0), cam_wait(8, 2.0), Sleep { ticks: 60 }]);
         v.extend(cut(6));
         v.extend([Message { line: 6 }, MoveHero { locator: 90 }, Equip { on: true }]);
         v.extend(cut(9));
-        v.extend([wait(0.5), anim(5, true), EntityAnim { entity: 7, anim: 2, looped: true, wait: false }, wait(1.0), cam_wait(12)]);
+        v.extend([wait(0.5), anim(5, true), EntityAnim { entity: 7, anim: 2, looped: true, wait: false }, wait(1.0), cam_wait(12, 1.0)]);
         v.extend([HeroAnim { anim: 158, wait: false }, Sleep { ticks: 120 }]);
         v.extend(cut(11));
         v.extend([Sleep { ticks: 60 }, anim(6, true), anim(7, false), ReleaseEntity { entity: 7 }]);
@@ -18357,20 +18852,21 @@ fn burrows_fight(state: &mut GameState, dialog: bool) -> Vec<Action> {
         for f in [278, 84, 5, 6] {
             state.set(f, true);
         }
-        let mut v = vec![FadeOut { seconds: 0.5, wait: true }, LetterBox { on: true, seconds: 1.0, wait: false }, camera(14), HoldHero, FadeIn { seconds: 0.5, wait: false }];
+        let mut v = vec![FadeOut { seconds: 1.0, wait: true }, LetterBox { on: true, seconds: 1.0, wait: false }, camera(14), HoldHero, FadeIn { seconds: 0.5, wait: false }, wait(0.5)];
         v.extend([EntityAnim { entity: 8, anim: 0, looped: false, wait: true }, LevelState { flag: 18, on: true }, Sleep { ticks: 20 }, camera(10)]);
         v.extend((0..11u8).flat_map(|index| [BurrowsClose { index }, Sleep { ticks: 15 }]));
-        v.extend([BurrowsRequest { kind: 1, index: 1, request: 4, inner: -1 }, wait(1.0), DeactivateEntity { entity: 8 }]);
+        v.extend([wait(2.0), DeactivateEntity { entity: 8 }]);
+        // Each cage holds its camera for 60 ticks (the module's wait on the record never waits).
         for (k, track) in [(0u8, 19), (1, 20), (2, 21)] {
-            v.extend([BurrowsRequest { kind: 2, index: k, request: 4, inner: -1 }, camera(track), Sleep { ticks: 1 }, WaitCage { index: k }, Sleep { ticks: 60 }]);
+            v.extend([BurrowsRequest { kind: 2, index: k, request: 4, inner: -1 }, camera(track), Sleep { ticks: 60 }]);
         }
         v.extend(cut(14));
-        v.extend([FadeOut { seconds: 0.5, wait: true }, MoveHero { locator: 92 }]);
-        for (entity, locator) in [(4, 22), (6, 24), (5, 23)] {
-            v.extend([MoveEntity { entity, locator, face: true }, WalkEntity { entity, locator, wait: false, orient: true, stop: 1.1 }]);
-        }
+        v.extend([BurrowsRequest { kind: 1, index: 1, request: 4, inner: -1 }, wait(3.0), FadeOut { seconds: 0.7, wait: true }, MoveHeroProbed { locator: 92 }]);
+        let farmers = [(4, 22), (6, 24), (5, 23)];
+        v.extend(farmers.map(|(entity, locator)| MoveEntity { entity, locator, face: true }));
+        v.extend(farmers.map(|(entity, locator)| WalkEntity { entity, locator, wait: true, orient: true, stop: 1.1 }));
         v.extend([FadeIn { seconds: 0.5, wait: false }, camera(22), Converse { entity: 4, line: 0 }, Converse { entity: 5, line: 1 }, Converse { entity: 6, line: 4 }]);
-        v.extend([FadeOut { seconds: 0.5, wait: true }, DeactivateEntity { entity: 6 }, DeactivateEntity { entity: 5 }, DeactivateEntity { entity: 4 }, release_camera()]);
+        v.extend([FadeOut { seconds: 0.7, wait: true }, DeactivateEntity { entity: 6 }, DeactivateEntity { entity: 5 }, DeactivateEntity { entity: 4 }, release_camera()]);
         v.extend([Equip { on: false }, LetterBox { on: false, seconds: 0.0, wait: false }, FadeIn { seconds: 0.5, wait: false }, done(3)]);
         return v;
     }
@@ -18384,7 +18880,7 @@ fn burrows_fight(state: &mut GameState, dialog: bool) -> Vec<Action> {
         // The eleven main records closed one at a time; gate 1 and the cage are closed after
         // them (their place in the outro is not given; Medium).
         v.extend((0..11u8).flat_map(|index| [BurrowsClose { index }, Sleep { ticks: 15 }]));
-        v.extend([BurrowsRequest { kind: 1, index: 1, request: 4, inner: -1 }, BurrowsRequest { kind: 2, index: 0, request: 4, inner: -1 }, Sleep { ticks: 1 }, WaitCage { index: 0 }]);
+        v.extend([BurrowsRequest { kind: 1, index: 1, request: 4, inner: -1 }, BurrowsRequest { kind: 2, index: 0, request: 4, inner: -1 }]);
         v.extend([wait(2.0), DeactivateEntity { entity: 7 }, camera(15), WalkHero { locator: 94, wait: true, orient: false }, wait(2.0)]);
         v.extend(cut(17));
         v.extend([MoveHero { locator: 92 }, MoveEntity { entity: 3, locator: 91, face: true }, Converse { entity: 3, line: 10 }, camera(16)]);
@@ -18399,23 +18895,43 @@ fn burrows_fight(state: &mut GameState, dialog: bool) -> Vec<Action> {
     for (req, flag, bits) in [(11, 1, (4, 5)), (12, 5, (6, 7)), (13, 10, (8, 9))] {
         if bit(req) {
             state.set_word(1217, 0, (w | (1 << bits.0) | (1 << bits.1)) & !(1 << req));
-            return vec![LevelState { flag, on: true }];
-        }
-    }
-    // A stage scene (Act 1): fade, camera, letterbox, the line, then the stage start. Which of
-    // cameras 10 and 6 each scene uses is not given (R-0036): 10 for the first, 6 after.
-    for (req, partner, line, flag, track) in [(4, 5, 7, 1, 10), (6, 7, 8, 5, 6), (8, 9, 9, 10, 6)] {
-        if bit(req) && !bit(partner) && act3 {
-            state.set_word(1217, 0, w | (1 << partner));
-            return vec![LevelState { flag, on: true }];
-        }
-        if bit(req) && !bit(partner) {
-            busy(state);
-            let mut v = vec![HoldHero, FadeOut { seconds: 0.7, wait: true }, camera(track), LetterBox { on: true, seconds: 1.0, wait: false }, FadeIn { seconds: 0.4, wait: false }];
-            v.extend([Message { line }, LetterBox { on: false, seconds: 1.0, wait: false }, release_camera(), LevelState { flag, on: true }]);
-            v.push(Bits { word: 0, set: 1 << partner, clear: BUSY });
+            let mut v = vec![LevelState { flag, on: true }];
+            // Stage 1 again after a set-back: record 0's death step.
+            if req == 11 && bit(5) {
+                v.push(BurrowsRequest { kind: 0, index: 0, request: -1, inner: 4 });
+            }
             return v;
         }
+    }
+    // A stage scene (Act 1; in Act 3 only record 0's death step of the first one), then the stage
+    // start. The first: camera 10 on record 0 (inner request 3, its single pass in state 2, inner
+    // request 4: the fallen Tentacle's remains), then camera 6 with line 7. The others: camera 6
+    // and the line. The waits of the last two and the first one's second cut are not given
+    // (0.7 s and the cut's times are this build's).
+    for (req, partner, line, flag) in [(4, 5, 7, 1), (6, 7, 8, 5), (8, 9, 9, 10)] {
+        if !bit(req) || bit(partner) {
+            continue;
+        }
+        busy(state);
+        let death = [BurrowsRequest { kind: 0, index: 0, request: -1, inner: 3 }, WaitInner { index: 0 }, BurrowsRequest { kind: 0, index: 0, request: -1, inner: 4 }];
+        let open = |track| [FadeOut { seconds: 0.7, wait: true }, camera(track), LetterBox { on: true, seconds: 1.0, wait: false }, FadeIn { seconds: 0.5, wait: false }, wait(0.7)];
+        let mut v = Vec::new();
+        match (act3, req) {
+            (true, 4) => v.extend(death),
+            (true, _) => {}
+            (false, 4) => {
+                v.extend(open(10));
+                v.extend(death);
+                v.extend(cut(6));
+                v.extend([Message { line }, FadeOut { seconds: 0.7, wait: true }, FadeIn { seconds: 0.4, wait: false }, LetterBox { on: false, seconds: 1.0, wait: false }, release_camera()]);
+            }
+            (false, _) => {
+                v.extend(open(6));
+                v.extend([Message { line }, LetterBox { on: false, seconds: 1.0, wait: false }, release_camera()]);
+            }
+        }
+        v.extend([LevelState { flag, on: true }, Bits { word: 0, set: 1 << partner, clear: BUSY }]);
+        return v;
     }
     // 3. The fight monitor.
     let mut v = Vec::new();
@@ -18473,7 +18989,8 @@ fn burrows_fight(state: &mut GameState, dialog: bool) -> Vec<Action> {
                 if hits.contains(&e) && b.mains[r].state == 2 {
                     b.mains[r].request = 3;
                 }
-                if dead[e] && !matches!(b.mains[r].inner.state, 4 | 6) {
+                // (Before stage 1 the scene gives record 0 its death step.)
+                if dead[e] && stage != 1 && !matches!(b.mains[r].inner.state, 4 | 6) {
                     b.mains[r].inner.request = 4;
                 }
             }
@@ -18486,7 +19003,7 @@ fn burrows_fight(state: &mut GameState, dialog: bool) -> Vec<Action> {
         None => rs.iter().all(|&(_, e)| state.entity_dead(e)),
     };
     if stage == 1 {
-        if bit(10) && complete(state, records) {
+        if bit(10) && state.entity_dead(0) {
             set(state, if bit(4) { 11 } else { 4 });
         }
     } else if stage == 2 {
@@ -19495,7 +20012,6 @@ pub fn on_talk(pack: u32, routine: u8, state: &mut GameState) -> Vec<Action> {
             47 => (1, 13, 51, 50, 289),
             _ => (5, 14, 53, 52, 292),
         };
-        state.set(flag, true);
         let e = routine as usize;
         return vec![
             Action::Talk { line },
@@ -19503,10 +20019,11 @@ pub fn on_talk(pack: u32, routine: u8, state: &mut GameState) -> Vec<Action> {
             Action::MoveHero { locator: at },
             Action::EntityAnim { entity: e, anim: 30, looped: false, wait: true },
             Action::WalkEntity { entity: e, locator: walk, wait: false, orient: false, stop: 1.1 },
-            Action::FadeOut { seconds: FADE, wait: true },
+            Action::FadeOut { seconds: 1.0, wait: true },
+            Action::SetFlag { flag, on: true },
             Action::LoadRegion { slot: 2, region: None },
             Action::ReturnCamera { preset: -1, release: true },
-            Action::FadeIn { seconds: FADE, wait: true },
+            Action::FadeIn { seconds: 0.7, wait: false },
         ];
     }
     // SPEC-0043 1122: entity 10 by flags 29, 28 and 27 (lines 1 to 10); entities 7, 8 and 9 by
@@ -20051,7 +20568,10 @@ mod tests {
         assert!(on_trigger(1393, 0, fire(0, 1), &mut s).actions.is_empty());
         // The opening arms room 0 and sets the area word. Room 1's plate is dead until its entry
         // arms it (gate-state 0 at load; SPEC-0044 1393, corrected).
-        assert_eq!(s.word(1393, W1393_AREA), 1);
+        for word in [W1393_GATE, W1393_AREA] {
+            assert!(s.word(1393, word) == 0 && a.contains(&Action::Bits { word, set: 1, clear: 0 }));
+            s.set_word(1393, word, 1);
+        }
         let mut r1 = s.clone();
         assert!(on_trigger(1393, 8, fire(8, 1), &mut r1).actions.is_empty());
         on_trigger(1393, 7, fire(7, 1), &mut r1);
@@ -20176,16 +20696,22 @@ mod tests {
         let fire = TriggerCall { index: 0, state: 2, object: true, square: false, block: -1 };
         // Before movie 41 nothing happens; the entrance marks it played.
         assert!(on_trigger(1246, 2, fire, &mut s).actions.is_empty() && !s.level(2));
-        on_trigger(1246, 1, TriggerCall { index: 1, state: 1, object: true, square: false, block: -1 }, &mut s);
+        let a = on_trigger(1246, 1, TriggerCall { index: 1, state: 1, object: true, square: false, block: -1 }, &mut s).actions;
+        assert_eq!(a.last(), Some(&Action::PlayFmv { movie: 41 }));
+        s.movies.insert(41);
         // Vector 1: one fire sets level state 2 and nothing else; the next runs the intro (3).
         assert!(on_trigger(1246, 2, fire, &mut s).actions.is_empty() && s.level(2));
-        assert!(on_trigger(1246, 2, fire, &mut s).actions.contains(&Action::PlayCamera { track: 4, wait: false, end: 1, speed: 1.0 }));
-        assert!(s.level(3) && on_trigger(1246, 2, fire, &mut s).actions.is_empty());
+        let a = on_trigger(1246, 2, fire, &mut s).actions;
+        assert!(a.contains(&Action::PlayCamera { track: 4, wait: false, end: 0, speed: 1.0 }) && a.contains(&Action::LevelState { flag: 3, on: true }));
+        assert!(on_trigger(1246, 2, fire, &mut s).actions.is_empty());
+        s.set_level(3, true);
         s.set_word(1246, 1, 0);
         assert!(on_trigger(1246, 2, fire, &mut s).actions.is_empty());
         // Vector 2: level states 3 and 4: the camera-5 cutscene and level state 5.
         s.set_level(4, true);
-        assert!(on_trigger(1246, 2, fire, &mut s).actions.contains(&Action::Message { line: 0 }) && s.level(5));
+        let a = on_trigger(1246, 2, fire, &mut s).actions;
+        assert!(a.contains(&Action::Message { line: 0 }) && a.contains(&Action::LevelState { flag: 5, on: true }));
+        s.set_level(5, true);
         // Vector 3: 273 set, 8 clear: item 14 once, swap mode 2, level state 8, locator 9.
         s.set_word(1246, 1, 0);
         s.set(273, true);
@@ -20414,10 +20940,13 @@ mod tests {
         s.set(100, true);
         s.set(104, true);
         assert_eq!(on_update(1411, &mut s, false), vec![Action::GroupEffects { group: 4 }, Action::GroupEffects { group: 3 }]);
-        // The villager table keeps nine records.
-        let mut s = GameState::default();
-        entity_setup(1411, &mut s);
-        assert_eq!(s.entity_tables[&1411].records.len(), 9);
+        // The villager records of one set, by 98.
+        for (on, n) in [(false, 5), (true, 6)] {
+            let mut s = GameState::default();
+            s.set(98, on);
+            entity_setup(1411, &mut s);
+            assert_eq!(s.entity_tables[&1411].records.len(), n);
+        }
     }
 
     #[test]
@@ -20438,8 +20967,10 @@ mod tests {
             assert!(a.contains(&Action::DeactivateEntity { entity: e }));
             assert!(on_trigger(1398, 1, call(false), &mut s).actions.is_empty(), "a pass runs");
             s.set_word(1398, 35, 0);
-            assert_eq!(s.flag(723), k == 5);
+            assert_eq!(a.contains(&Action::SetFlag { flag: 723, on: true }), k == 5);
             if k == 5 {
+                s.set(723, true);
+                s.set_word(1398, 24, 1);
                 assert!(a.contains(&Action::LoadRegion { slot: 0, region: Some(1401) }));
             }
         }
@@ -20467,6 +20998,8 @@ mod tests {
         assert!(on_update(1398, &mut s, false).is_empty());
         s.hero.hp = 18;
         assert!(on_update(1398, &mut s, false).contains(&Action::PlayAnim { obj: 11, speed: 1.0, wait: true }));
+        assert!(on_trigger(1398, 2, enter(38), &mut s).actions.is_empty(), "the trap's scene is running");
+        s.set_word(1398, 31, 0);
         assert!(!on_trigger(1398, 2, enter(38), &mut s).actions.is_empty());
         // Routine 3 ends stage 1 (720) and loads set 3 (region 1402).
         assert!(on_trigger(1398, 3, enter(33), &mut s).actions.contains(&Action::LoadRegion { slot: 0, region: Some(1402) }));
@@ -20474,12 +21007,12 @@ mod tests {
         // Stage 2: three dead are seen on one tick and acted on the next.
         s.ai_dead.extend([13, 14, 15]);
         assert!(on_update(1398, &mut s, false).is_empty());
-        assert!(on_update(1398, &mut s, false).contains(&Action::MiamouseInit { field: 15, cage: 16 }));
-        assert!(s.flag(721));
+        let a = on_update(1398, &mut s, false);
+        assert!(a.contains(&Action::MiamouseInit { field: 15, cage: 16 }) && a.contains(&Action::SetFlag { flag: 721, on: true }));
         // Stage 3: four caged.
         s.miamice_caged = 4;
-        assert!(on_update(1398, &mut s, false).contains(&Action::DeactivateObj { obj: 8 }));
-        assert!(s.flag(722));
+        let a = on_update(1398, &mut s, false);
+        assert!(a.contains(&Action::DeactivateObj { obj: 8 }) && a.contains(&Action::SetFlag { flag: 722, on: true }));
         // With 720 to 722 set a reload starts at stage 5's set (argument 2, region 1401).
         let mut t = GameState::default();
         for f in [720, 721, 722] {
@@ -20616,7 +21149,9 @@ mod tests {
         }
         s.give(29, 2);
         let out = on_trigger(1250, 0, enter(0), &mut s).actions;
-        assert!(out.contains(&Action::Message { line: 6 }) && s.flag(77) && !s.has_item(29));
+        let at = |a: Action| out.iter().position(|x| *x == a).unwrap();
+        assert!(at(Action::Message { line: 6 }) < at(Action::SetFlag { flag: 77, on: true }) && !s.has_item(29));
+        s.set(77, true);
         // With 273 the flag-275 scene runs once.
         s.set(273, true);
         assert!(on_trigger(1250, 0, enter(0), &mut s).actions.contains(&Action::WaitObj { obj: 7 }));
@@ -20643,7 +21178,8 @@ mod tests {
         assert!(on_init(1257, &mut s).contains(&Action::LoadRegion { slot: 0, region: Some(1258) }));
         let enter = |i| TriggerCall { index: i, state: 1, object: true, square: false, block: -1 };
         let out = on_trigger(1257, 7, enter(0), &mut s).actions;
-        assert!(out.contains(&Action::Converse { entity: 0, line: 18 }) && s.flag(676));
+        assert!(out.contains(&Action::Converse { entity: 0, line: 18 }) && out.last() == Some(&Action::SetFlag { flag: 676, on: true }));
+        s.set(676, true);
         assert!(on_trigger(1257, 7, enter(0), &mut s).actions.is_empty());
         s.set(459, true);
         assert_eq!(on_trigger(1257, 1, enter(17), &mut s).actions, vec![Action::Message { line: 0 }]);
@@ -20857,7 +21393,8 @@ mod tests {
         let fire = |i| TriggerCall { index: i, state: 2, object: true, square: false, block: -1 };
         assert!(on_trigger(986, 1, fire(1), &mut s).actions.is_empty());
         s.hero.strike = true;
-        assert!(on_trigger(986, 1, fire(1), &mut s).actions.contains(&Action::CollisMask { mask: 1 }) && s.flag(89));
+        let a = on_trigger(986, 1, fire(1), &mut s).actions;
+        assert!(a.contains(&Action::CollisMask { mask: 1 }) && a.contains(&Action::SetFlag { flag: 89, on: true }));
         let first = on_trigger(986, 2, fire(2), &mut s).actions;
         assert!(first.contains(&Action::DeactivateObj { obj: 7 }) && first.contains(&Action::SetFlag { flag: 88, on: true }));
         assert!(on_trigger(986, 2, fire(3), &mut s).actions.is_empty());
@@ -20894,7 +21431,7 @@ mod tests {
         assert!(c.contains(&Action::Agro { entity: 14 }) && c.last() == Some(&Action::LevelState { flag: 2, on: true }));
         s.set_level(3, true);
         let d = on_update(800, &mut s, false);
-        assert!(s.flag(55) && s.flag(200));
+        assert!(d.last() == Some(&Action::SetFlag { flag: 55, on: true }) && s.flag(200));
         // Stage D: the archers' walk out comes before their slot reset, then the Chieftain's
         // one-shot animation 2.
         let at = |a: &Action| d.iter().position(|x| x == a).unwrap();
@@ -20903,7 +21440,7 @@ mod tests {
         assert!(reset < at(&Action::EntityAnim { entity: 9, anim: 2, looped: false, wait: false }));
         assert!(d.contains(&Action::MoveHero { locator: 14 }));
         // R-0254: the Chieftain goes at the end of camera 20's 0.7 s fade out, after the sleep.
-        assert!(at(&Action::FadeOut { seconds: 0.7, wait: true }) + 1 == at(&Action::DeactivateEntity { entity: 9 }));
+        assert!(d[at(&Action::DeactivateEntity { entity: 9 }) - 1] == Action::FadeOut { seconds: 0.7, wait: true });
         assert!(d.contains(&Action::EntityAnim { entity: 9, anim: 32, looped: true, wait: false }));
         on_exit(800, &mut s, &|_| false);
         assert!(s.has_item(9));
@@ -20919,7 +21456,8 @@ mod tests {
         assert!(on_trigger(822, 9, enter(5), &mut s).actions.contains(&Action::LoadRegion { slot: 0, region: Some(823) }));
         assert!(on_trigger(822, 9, enter(5), &mut s).actions.is_empty());
         s.set(57, true);
-        assert_eq!(loader_822(&s), vec![Action::LoadRegion { slot: 0, region: Some(826) }]);
+        assert_eq!(loader_822(&s)[0], Action::LoadRegion { slot: 0, region: Some(826) });
+        assert!(loader_822(&s).contains(&Action::DefaultIdle { entity: 26, anim: 117 }));
         // The exit opens after the first arrival; the arrival from 864 (50 for eW 50) walks the
         // hero and marks the scene done, so CB7 does not run.
         assert!(on_trigger(822, 3, enter(2), &mut s).actions.is_empty());
@@ -20958,11 +21496,11 @@ mod tests {
         assert!(start.contains(&Action::Message { line: 6 }) && s.level(3));
         // SPEC-0014 Start positions: the placements under the fade, before the cameras.
         let at = |v: &[Action], a: Action| v.iter().position(|x| *x == a).unwrap();
-        let fade = at(&start, Action::FadeColour { out: true, colour: [255, 64, 32], seconds: FADE, wait: true });
+        let fade = at(&start, Action::FadeColour { out: true, colour: [255, 64, 32], seconds: 1.0, wait: true });
         assert!(at(&start, Action::HoldHero) < fade && start.contains(&Action::PlayStinger { id: 4, volume: 1.0 }));
         let placed = at(&start, Action::MoveEntityFree { entity: 44, locator: 46, face: true });
         let tint = [255, 64, 32];
-        assert!(fade < at(&start, Action::MoveHero { locator: 45 }) && placed < at(&start, Action::FadeColour { out: false, colour: tint, seconds: FADE, wait: false }));
+        assert!(fade < at(&start, Action::MoveHero { locator: 45 }) && placed < at(&start, Action::FadeColour { out: false, colour: tint, seconds: 1.0, wait: false }));
         assert!(start.contains(&Action::CameraShakeMode { kind: 2, duration: 3.0, strength: 1.5 }));
         assert_eq!(start.iter().filter(|a| matches!(a, Action::PlayAnim { obj: 70..=92, .. })).count(), 23);
         let cam = start.iter().position(|a| matches!(a, Action::PlayCamera { track: 11, .. })).unwrap();
@@ -21018,8 +21556,10 @@ mod tests {
         assert_eq!(on_activate(864, &mut a), vec![Action::MoveHero { locator: 3 }, Action::Sleep { ticks: 1 }, Action::NormalCamera { distance: 5.0, angle: 0.0, release: true }, Action::WalkHero { locator: 4, wait: true, orient: false }]);
         assert!(on_activate(864, &mut a).is_empty());
         // The story exit: flags 58 and 288 to 292 and the load of eW 50.
-        assert!(on_trigger(864, 22, inside(22), &mut s).actions.contains(&Action::ReplaceExterior { slot: 50, plane: -1 }));
-        assert!(s.flag(58) && s.flag(290));
+        let exit = on_trigger(864, 22, inside(22), &mut s).actions;
+        assert_eq!(exit.last(), Some(&Action::ReplaceExterior { slot: 50, plane: -1 }));
+        assert!([58, 288, 289, 290, 291, 292].iter().all(|&flag| exit.contains(&Action::SetFlag { flag, on: true })));
+        assert!(exit.contains(&Action::WalkEntity { entity: 43, locator: 54, wait: true, orient: false, stop: 1.1 }));
         // P47: line 1, flag 289.
         assert_eq!(on_talk(864, 47, &mut s)[0], Action::Talk { line: 1 });
     }
@@ -21058,7 +21598,8 @@ mod tests {
         s.set_word(985, 4, 0);
         s.set_level(7, true);
         let finale = on_update(985, &mut s, false);
-        assert!(s.flag(284) && finale.last() == Some(&Action::Bits { word: 4, set: 0, clear: 1 }));
+        assert!(finale.contains(&Action::SetFlag { flag: 284, on: true }) && finale.last() == Some(&Action::Bits { word: 4, set: 0, clear: 1 }));
+        s.set(284, true);
         assert!(finale.contains(&Action::LevelState { flag: 8, on: true }) && finale.contains(&Action::CollisMask { mask: 2 }));
         // The scene's last call (applied by the host).
         s.set_level(8, true);
@@ -21076,7 +21617,7 @@ mod tests {
         assert_eq!(on_activate(956, &mut s), vec![Action::MoveHero { locator: 45 }, Action::NormalCamera { distance: 5.0, angle: 0.0, release: true }]);
         assert!(on_activate(956, &mut s).is_empty());
         // SPEC-0032 950 thread F: SetToNormalCamera(10, flag 0) is ReturnToNormalCamera(10, false).
-        assert_eq!(on_update(950, &mut GameState::default(), false).last(), Some(&Action::ReturnCamera { preset: 10, release: false }));
+        assert!(on_update(950, &mut GameState::default(), false).ends_with(&[Action::ReturnCamera { preset: 10, release: false }, Action::HeroIdle]));
     }
 
     #[test]
@@ -21100,7 +21641,8 @@ mod tests {
         // After the fight: the item 117 pickup and the camera step (317).
         s.set(45, true);
         on_pickup(1096, 117, &mut s);
-        assert!(on_update(1096, &mut s, false).contains(&Action::PlayCamera { track: 7, wait: true, end: 1, speed: 1.0 }) && s.flag(317));
+        assert!(on_update(1096, &mut s, false).contains(&Action::SetFlag { flag: 317, on: true }));
+        assert!(!on_update(1096, &mut s, false).contains(&Action::SetFlag { flag: 317, on: true }));
         // CB4: the exit to eW 126.
         assert_eq!(on_trigger(1096, 4, enter(6), &mut s).actions, vec![Action::ReplaceExterior { slot: 126, plane: -1 }]);
     }
@@ -21991,8 +22533,10 @@ mod tests {
         s.set(252, true);
         on_init(777, &mut s);
         let press = |i| TriggerCall { index: i, state: 1, object: true, square: true, block: -1 };
-        assert!(on_trigger(777, 11, press(8), &mut s).actions.contains(&Action::Message { line: 240 }));
-        assert!(s.flag(256) && on_trigger(777, 11, press(5), &mut s).actions.is_empty());
+        let book = on_trigger(777, 11, press(8), &mut s).actions;
+        assert!(book.ends_with(&[Action::SetFlag { flag: 256, on: true }, Action::Message { line: 240 }]));
+        s.set(256, true);
+        assert!(on_trigger(777, 11, press(5), &mut s).actions.is_empty());
         assert_eq!(on_teleport(777, 0, &mut s)[0], Action::Message { line: 235 });
         // Books in order: 5 then 6 (object 15 shown, 14 hidden).
         let mut s = GameState::default();
@@ -22005,7 +22549,8 @@ mod tests {
         s.set(592, true);
         assert!(on_init(777, &mut s).contains(&Action::LoadRegion { slot: 2, region: Some(781) }));
         s.ai_dead.extend(6..=10);
-        assert!(on_update(777, &mut s, false).contains(&Action::GiveItem { item: 152, count: 1 }) && s.flag(593));
+        let end = on_update(777, &mut s, false);
+        assert!(end.contains(&Action::SetFlag { flag: 593, on: true }) && end.last() == Some(&Action::GiveItem { item: 152, count: 1 }));
         // Routine 4 with 258: the five-line cycle.
         let mut s = GameState::default();
         s.set(258, true);
@@ -22030,6 +22575,8 @@ mod tests {
         assert!(out.contains(&Action::PlayAnim { obj: 21, speed: 1.0, wait: false }) && out.contains(&Action::PlayCamera { track: 8, wait: false, end: 1, speed: 1.0 }));
         s.set_word(1078, 42, 2);
         assert!(on_update(1078, &mut s, false).contains(&Action::InitObjOn { obj: 16, end: false }));
+        // The closing that showed a camera sets the shown word as it ends.
+        s.set_word(1078, 52, 1);
         // A second press shows no camera; a lever pull (28) sets 673 and keeps the doors open.
         assert!(!on_trigger(1078, 3, enter(5), &mut s).actions.contains(&Action::PlayCamera { track: 8, wait: false, end: 1, speed: 1.0 }));
         assert!(on_trigger(1078, 26, enter(28), &mut s).actions.contains(&Action::WalkHero { locator: 19, wait: true, orient: true }));
@@ -22083,9 +22630,16 @@ mod tests {
         // victory, which clears the post-fight word.
         s.hero.hp = 20;
         s.entity_hp.insert(73, 50);
-        assert!(on_update(735, &mut s, false).contains(&Action::LoadRegion { slot: 1, region: Some(740) }));
-        assert!(s.level(9) && s.word(735, 3) == 20);
+        let intro = on_update(735, &mut s, false);
+        assert!(intro.contains(&Action::LoadRegion { slot: 1, region: Some(740) }));
+        for flag in [13, 9] {
+            assert!(intro.contains(&Action::LevelState { flag, on: true }) && !s.level(flag));
+        }
+        s.set_level(9, true);
         s.set_word(735, 1, 0);
+        on_update(735, &mut s, false);
+        assert_eq!(s.word(735, 3), 20);
+        s.set_level(13, true);
         // Line 3 once, 5 s after the hero is hurt while AI 73 is not.
         s.hero.hp = 18;
         s.hero.tick = 1000;
@@ -22180,7 +22734,7 @@ mod tests {
         for _ in 0..302 {
             seen.extend(super::cloak_watch_1023(&mut s));
         }
-        assert!(seen.contains(&Action::Message { line: 20 }) && seen.contains(&Action::LoadRegion { slot: 5, region: Some(1027) }));
+        assert!(seen.contains(&Action::Message { line: 20 }) && seen.contains(&Action::LoadRegion { slot: 4, region: Some(1027) }) && seen.contains(&Action::LoadRegion { slot: 5, region: Some(1028) }));
     }
 
     #[test]
@@ -22289,8 +22843,10 @@ mod tests {
         // Gate A: trigger 1 opens (object 11 off, camera 5, object 10 forward); 6 closes.
         let open = on_trigger(1392, 1, enter(1), &mut s).actions;
         assert_eq!(open[..2], [Action::DeactivateObj { obj: 11 }, Action::PlayCamera { track: 5, wait: false, end: 1, speed: 1.0 }]);
+        assert!(on_trigger(1392, 6, enter(6), &mut s).actions.is_empty(), "not open before the sequence ends");
+        s.set_word(1392, 10, 1);
         assert!(on_trigger(1392, 6, enter(6), &mut s).actions.contains(&Action::PlayAnim { obj: 10, speed: -1.0, wait: true }));
-        assert!(on_trigger(1392, 6, enter(6), &mut s).actions.is_empty());
+        assert!(!on_trigger(1392, 3, enter(3), &mut s).actions.is_empty(), "the opening runs again while open");
     }
 
     #[test]
@@ -22299,7 +22855,8 @@ mod tests {
         on_init(1394, &mut s);
         // The intro arms the 50 s clock; at 25 s left object 2 is 11.5 down.
         let enter = |i| TriggerCall { index: i, state: 1, object: true, square: true, block: -1 };
-        on_trigger(1394, 13, enter(13), &mut s);
+        assert!(on_trigger(1394, 13, enter(13), &mut s).actions.contains(&Action::ActivateTimer { start: 50.0, limit: 0.0, up: false }));
+        s.set_word(1394, 20, 1);
         s.timer.activate(25.0, 0.0, false);
         assert!(on_update(1394, &mut s, false).contains(&Action::ObjOffset { obj: 2, y: -11.5 }));
         // Lever S3 (trigger 16): hero 0, checkpoint (15, 4); a second press does nothing; a kill
@@ -22310,7 +22867,8 @@ mod tests {
         let kill = on_trigger(1394, 0, enter(3), &mut s).actions;
         assert!(kill.contains(&Action::MoveHero { locator: 15 }) && kill.contains(&Action::ReturnCamera { preset: 4, release: true }));
         // S11 then S12: flags 104 and 353, then the load of eW 158.
-        on_trigger(1394, 11, enter(11), &mut s);
+        assert_eq!(on_trigger(1394, 11, enter(11), &mut s).actions.last(), Some(&Action::Bits { word: 2, set: 1, clear: 0 }));
+        s.set_word(1394, 2, 1);
         assert!(s.flag(104) && s.flag(353));
         assert_eq!(on_trigger(1394, 12, enter(12), &mut s).actions.last(), Some(&Action::ReplaceExterior { slot: 158, plane: -1 }));
         // Every lever raises the platform; S3 opens door 3. The final lever S4 (trigger 17) ends
@@ -22989,30 +23547,66 @@ mod tests {
         // The spec's button vector: 2, 1, 4, 3, 6: AI 0 at 19, AI 1 at 18; 699 after the 6.
         let presses: Vec<Vec<Action>> = [2, 1, 4, 3, 6].into_iter().map(|i| on_trigger(1397, 1, at(i, true), &mut s).actions).collect();
         assert!(presses[0].contains(&Action::MoveEntity { entity: 0, locator: 19, face: true }) && presses[2].contains(&Action::MoveEntity { entity: 1, locator: 18, face: true }));
-        assert!(s.flag(699) && presses[4].contains(&Action::DeactivateObj { obj: 8 }));
+        assert!(presses[4].contains(&Action::SetFlag { flag: 699, on: true }) && presses[4].contains(&Action::DeactivateObj { obj: 8 }));
         assert!(on_trigger(1397, 1, at(2, true), &mut s).actions.is_empty());
+        // The host's part of the calls this test follows.
+        fn run(actions: &[Action], s: &mut GameState) {
+            for a in actions {
+                match *a {
+                    Action::Bits { word, set, clear } => s.set_word(1397, word, (s.word(1397, word) | set) & !clear),
+                    Action::SetFlag { flag, on } => s.set(flag, on),
+                    _ => {}
+                }
+            }
+        }
         // Statues: presses 0, 3, 2 and 1 on triggers 17 to 20, turned by the thread, then K21.
         for (k, n) in [0, 3, 2, 1].into_iter().enumerate() {
             for _ in 0..n {
-                on_trigger(1397, 17 + k as u8, at(17 + k as u16, true), &mut s);
+                let a = on_trigger(1397, 17 + k as u8, at(17 + k as u16, true), &mut s).actions;
+                run(&a, &mut s);
             }
         }
-        on_trigger(1397, 21, at(21, false), &mut s);
-        assert!(!s.flag(700));
+        assert_eq!(on_trigger(1397, 21, at(21, false), &mut s).prompt, Some(4));
+        // Before the statues have turned: 59 is right (the lift to -16), 58 is not (-17.6 and back).
+        let a = on_trigger(1397, 21, at(21, true), &mut s).actions;
+        let lifts: Vec<i32> = a.iter().filter_map(|a| if let Action::Bits { word: 25, set, .. } = a { Some(*set) } else { None }).collect();
+        assert_eq!(lifts, vec![-1600, -1760, 0]);
+        // 64 steps of 0.25 are read as stopped after 80 ticks (a multiple of 10).
+        assert!(a.contains(&Action::Sleep { ticks: 80 }) && !a.contains(&Action::SetFlag { flag: 700, on: true }));
         for t in 0..300 {
             s.hero.tick = t;
             on_update(1397, &mut s, false);
         }
-        on_trigger(1397, 21, at(21, false), &mut s);
-        assert!(s.flag(700) && s.word(1397, 23) == -3160);
+        let a = on_trigger(1397, 21, at(21, true), &mut s).actions;
+        assert!(a.contains(&Action::SetFlag { flag: 700, on: true }) && a.contains(&Action::PlayCamera { track: 8, wait: false, end: 1, speed: 1.0 }));
+        // The lift to +10 with object 41 armed: 25.1 up on the lift's full steps.
+        s.set_word(1397, 24, -3160);
+        s.set_word(1397, 25, 1000);
+        s.set_word(1397, 27, 1);
+        for _ in 0..170 {
+            on_update(1397, &mut s, false);
+        }
+        assert!(s.word(1397, 24) == 1000 && s.word(1397, 28) == 2510);
+        run(&a, &mut s);
+        assert!(s.word(1397, 20) == 0 && s.word(1397, 21) == 1);
         assert!(on_update(1397, &mut s, false).contains(&Action::ObjOffset { obj: 41, y: 25.1 }));
+        // The coin room: B7 pays the coins and sets 698, once; B8 pays nothing.
+        assert_eq!(on_trigger(1397, 7, at(7, false), &mut s).prompt, Some(4));
+        let b7 = on_trigger(1397, 7, at(7, true), &mut s).actions;
+        assert!(b7.contains(&Action::SetFlag { flag: 698, on: true }) && b7.iter().filter(|a| matches!(a, Action::AddItem { .. })).count() == 21);
+        run(&b7, &mut s);
+        assert!(on_trigger(1397, 7, at(7, true), &mut s).actions.is_empty());
+        assert!(!on_trigger(1397, 8, at(8, true), &mut s).actions.iter().any(|a| matches!(a, Action::AddItem { .. })));
         // T0: a block's first fire solves the room once.
         let block = TriggerCall { index: 0, state: 1, object: false, square: false, block: 1 };
         assert!(on_trigger(1397, 50, block, &mut s).actions.contains(&Action::ActivateBlock { block: 1, on: false }));
-        assert!(s.flag(687) && on_trigger(1397, 50, block, &mut s).actions.is_empty());
+        s.set(687, true);
+        assert!(on_trigger(1397, 50, block, &mut s).actions.is_empty());
+        // The other puzzles' triggers are registered in the solved room too.
+        assert!(on_init(1397, &mut GameState { ..s.clone() }).contains(&Action::RegisterTrigger { index: 12, routine: 12 }));
         // The arrival: 60 -> locator 1, read once.
         s.blackboard.insert((2, 173), 60);
-        assert_eq!(on_activate(1397, &mut s), vec![Action::MoveHero { locator: 1 }]);
+        assert_eq!(on_activate(1397, &mut s)[0], Action::MoveHero { locator: 1 });
         assert_eq!(on_activate(1397, &mut s), vec![Action::NormalCamera { distance: 15.0, angle: 0.0, release: true }]);
     }
 
@@ -23385,22 +23979,25 @@ mod tests {
     fn farm_camera_pair_vectors() {
         // SPEC-0045 routine 10: fires 1, 0, 0: line 192 on the second fire, B cleared; the third
         // plays nothing. A new load with fires 0, 1, 0: the third shows line 192.
+        let shot = |track| vec![Action::PlayCamera { track, wait: true, end: 1, speed: 1.0 }, Action::ReturnCamera { preset: track as i32, release: true }];
+        let mut with_line = shot(5);
+        with_line.insert(1, Action::Message { line: 192 });
         let mut s = GameState::default();
         assert!(fire(&mut s, 10, 1, false).actions.is_empty());
-        assert_eq!(fire(&mut s, 10, 0, false).actions, vec![Action::Message { line: 192 }]);
+        assert_eq!(fire(&mut s, 10, 0, false).actions, with_line);
         assert!(fire(&mut s, 10, 0, false).actions.is_empty());
         s.reload_module(909);
         assert!(fire(&mut s, 10, 0, false).actions.is_empty());
-        assert!(fire(&mut s, 10, 1, false).actions.is_empty(), "camera 6, A cleared");
-        assert_eq!(fire(&mut s, 10, 0, false).actions, vec![Action::Message { line: 192 }]);
-        // Once per load: a further 1, 0 crossing shows nothing.
+        assert_eq!(fire(&mut s, 10, 1, false).actions, shot(6), "camera 6, A cleared");
+        assert_eq!(fire(&mut s, 10, 0, false).actions, with_line);
+        // Once per load: a further 1, 0 crossing shows the camera alone.
         fire(&mut s, 10, 1, false);
-        assert!(fire(&mut s, 10, 0, false).actions.is_empty());
+        assert_eq!(fire(&mut s, 10, 0, false).actions, shot(5));
         // With flag 220 set the line never shows.
         let mut s = GameState::default();
         s.set(220, true);
         fire(&mut s, 10, 1, false);
-        assert!(fire(&mut s, 10, 0, false).actions.is_empty());
+        assert_eq!(fire(&mut s, 10, 0, false).actions, shot(5));
     }
 
     #[test]
@@ -23464,7 +24061,7 @@ mod tests {
         let mut s = GameState::default();
         s.set(119, true);
         let init = on_init(951, &mut s);
-        assert_eq!(init, vec![Action::LockChest { id: 0, key: 15, message: 124 }, Action::InitObjOn { obj: 0, end: false }, Action::LoadRegion { slot: 0, region: Some(953) }, Action::NormalCamera { distance: 10.0, angle: 0.0, release: true }]);
+        assert_eq!(init, vec![Action::LockChest { id: 0, key: 15, message: 124 }, Action::InitObjOn { obj: 0, end: false }, Action::FadeIn { seconds: 2.0, wait: false }, Action::LoadRegion { slot: 0, region: Some(953) }, Action::NormalCamera { distance: 10.0, angle: 0.0, release: true }]);
         assert!(s.flag(120) && s.has_item(15));
         assert!(!on_init(951, &mut s).is_empty() && s.items[&15] == 1, "item 15 once");
         // The leave door holds Tor in with line 126 until the parcel.
@@ -23518,7 +24115,8 @@ mod tests {
         assert!(init.contains(&Action::LoadRegion { slot: 0, region: Some(692) }));
         assert!(init.contains(&Action::RegisterTrigger { index: 1, routine: 1 }));
         let intro = on_trigger(691, 1, TriggerCall { index: 1, state: 1, object: true, square: false, block: -1 }, &mut s);
-        assert!(s.flag(124) && intro.actions.contains(&Action::Agro { entity: 1 }));
+        assert!(intro.actions.contains(&Action::Agro { entity: 1 }) && intro.actions.contains(&Action::Equip { on: true }));
+        s.set(124, true);
         let hp = |s: &mut GameState, v: [i32; 3]| s.entity_hp = [(0, v[0]), (2, v[1]), (1, v[2])].into_iter().collect();
         hp(&mut s, [80, 60, 50]);
         // The fight start activates objects 0 and 1.
@@ -23530,7 +24128,13 @@ mod tests {
         let end = on_update(691, &mut s, false);
         assert!(end.contains(&Action::LoadRegion { slot: 0, region: Some(695) }));
         assert_eq!(end[..3], [Action::Sleep { ticks: 60 }, Action::DeactivateObj { obj: 0 }, Action::DeactivateObj { obj: 1 }]);
-        assert!(s.flag(125) && s.flag(126) && s.items[&170] == 100);
+        // The gift follows line 1, and 125 is set once the scene has ended.
+        let at = |a: Action| end.iter().position(|x| *x == a).unwrap();
+        assert!(at(Action::SetFlag { flag: 126, on: true }) < at(Action::PlayFmv { movie: 3 }));
+        assert_eq!(at(Action::GiveItem { item: 170, count: 100 }), at(Action::Converse { entity: 9, line: 1 }) + 1);
+        assert_eq!(end.last(), Some(&Action::SetFlag { flag: 125, on: true }));
+        s.set(125, true);
+        s.set(126, true);
         // The intro does not run again; the next visit loads set 3 (thread A).
         assert!(on_trigger(691, 1, TriggerCall { index: 1, state: 1, object: true, square: false, block: -1 }, &mut s).actions.is_empty());
         s.reload_module(691);
@@ -23718,7 +24322,7 @@ mod tests {
         let at = |index, square| TriggerCall { index, state: 2, object: true, square, block: -1 };
         assert_eq!(on_trigger(990, 3, at(3, false), &mut s).prompt, Some(1));
         let a = on_trigger(990, 3, at(3, true), &mut s).actions;
-        assert!(a.contains(&Action::InitObjOn { obj: 12, end: false }) && a.contains(&Action::PlayCamera { track: 5, wait: true, end: 1, speed: 1.0 }));
+        assert!(a.contains(&Action::InitObjOn { obj: 12, end: false }) && a.contains(&Action::PlayCamera { track: 5, wait: true, end: 0, speed: 1.0 }));
         let after = on_trigger(990, 3, at(3, true), &mut s);
         assert!(after.prompt.is_none() && after.actions.is_empty());
         assert_eq!(on_trigger(990, 3, at(7, false), &mut s).prompt, Some(4));
@@ -23750,17 +24354,17 @@ mod tests {
         let enter = |index| TriggerCall { index, state: 1, object: true, square: false, block: -1 };
         assert!(on_trigger(1098, 4, enter(4), &mut s).actions.is_empty(), "trigger 4 waits for 203");
         let a = on_trigger(1098, 5, enter(5), &mut s).actions;
-        assert!(s.flag(203) && s.flag(151) && a.contains(&Action::PlayFmv { movie: 8 }));
+        assert!(a.contains(&Action::SetFlag { flag: 203, on: true }) && a.contains(&Action::PlayFmv { movie: 8 }));
+        s.set(203, true);
         let b = on_trigger(1098, 4, enter(4), &mut s).actions;
-        assert!(s.flag(204) && b.contains(&Action::PlayFmv { movie: 9 }) && b.contains(&Action::LoadRegion { slot: 0, region: Some(1105) }));
+        assert!(b.contains(&Action::SetFlag { flag: 204, on: true }) && b.contains(&Action::PlayFmv { movie: 9 }) && b.contains(&Action::LoadRegion { slot: 0, region: Some(1105) }));
         s.set(216, true);
         assert_eq!(on_trigger(1098, 6, enter(6), &mut s).actions.last(), Some(&Action::ReplaceExterior { slot: 127, plane: -1 }));
         assert!(on_trigger(1098, 6, enter(6), &mut s).actions.is_empty());
-        // Trigger 10 acts on every fourth pass.
+        // Trigger 10 acts on the fourth tick of a contact, and not on the eighth.
         s.set(193, true);
-        let runs: Vec<bool> = (0..4).map(|_| !on_trigger(1098, 10, enter(10), &mut s).actions.is_empty()).collect();
-        assert_eq!(runs, [false, false, false, true]);
-        assert!(s.flag(194));
+        let runs: Vec<bool> = (0..8).map(|k| !on_trigger(1098, 10, TriggerCall { state: if k == 0 { 1 } else { 2 }, ..enter(10) }, &mut s).actions.is_empty()).collect();
+        assert_eq!(runs, [false, false, false, true, false, false, false, false]);
         // Switch 18 (R-0113): with 162 clear a press shows line 18; with 162 set and 167 clear it
         // swaps object 17 for 18 once (camera 7 and object 0, no hero animation 0). Switch 20
         // needs stage 31.
@@ -23831,20 +24435,15 @@ mod tests {
                 s.set_word(1217, word, (w | set) & !clear);
             }
         }
-        // Entity 0 dead before stage 1: the death step (record 0's inner request 4, stepped by
-        // the host's record thread to inner state 6), the scene request (bit 4), then its scene
-        // (line 7 and level state 1).
+        // Entity 0 dead before stage 1: the scene request (bit 4) at once, then its scene: camera
+        // 10 with record 0's inner requests 3 and 4, camera 6 with line 7, level state 1.
         s.entity_hp.insert(0, 0);
         assert!(on_update(1217, &mut s, false).is_empty());
-        let mut b = s.burrows.take().unwrap();
-        for t in [0, 1, 40] {
-            b.step(&|_| false, t);
-        }
-        assert_eq!(b.mains[0].inner.state, 6);
-        s.burrows = Some(b);
-        assert!(on_update(1217, &mut s, false).is_empty());
         let scene = on_update(1217, &mut s, false);
-        assert!(scene.contains(&Action::Message { line: 7 }) && scene.contains(&Action::LevelState { flag: 1, on: true }));
+        let at = |a: &Action| scene.iter().position(|x| x == a).unwrap_or_else(|| panic!("{a:?}"));
+        let inner = |inner| Action::BurrowsRequest { kind: 0, index: 0, request: -1, inner };
+        let order = [at(&camera(10)), at(&inner(3)), at(&Action::WaitInner { index: 0 }), at(&inner(4)), at(&camera(6)), at(&Action::Message { line: 7 }), at(&Action::LevelState { flag: 1, on: true })];
+        assert!(order.is_sorted(), "{order:?}");
         for a in &scene {
             match *a {
                 Action::Bits { word, set, clear } => {
@@ -23887,12 +24486,17 @@ mod tests {
         }
         // A stage request starts the stage at once (no scene); the win sets 278, 84, 5 and 6.
         s.set_word(1217, 0, s.word(1217, 0) | 1 << 4);
-        assert_eq!(on_update(1217, &mut s, false), vec![Action::LevelState { flag: 1, on: true }]);
+        // (The first one only after record 0's death step.)
+        let start = on_update(1217, &mut s, false);
+        assert!(start.len() == 5 && start[1] == Action::WaitInner { index: 0 } && start[3] == Action::LevelState { flag: 1, on: true });
+        if let Action::Bits { word, set, clear } = start[4] {
+            s.set_word(1217, word, (s.word(1217, word) | set) & !clear);
+        }
         s.set_level(14, true);
         on_update(1217, &mut s, false);
         let outro = on_update(1217, &mut s, false);
         assert!(s.flag(278) && s.flag(84) && s.flag(5) && s.flag(6));
-        assert!(outro.contains(&Action::Converse { entity: 6, line: 4 }) && outro.contains(&Action::WaitCage { index: 2 }));
+        assert!(outro.contains(&Action::Converse { entity: 6, line: 4 }) && outro.contains(&Action::WalkEntity { entity: 5, locator: 23, wait: true, orient: true, stop: 1.1 }));
         // Not due (278 set): the gates only and thread routine 9's fall.
         let mut s = GameState::default();
         s.set(83, true);

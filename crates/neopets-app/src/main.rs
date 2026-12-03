@@ -8960,10 +8960,13 @@ fn sync_fade(
     }
     let f = &state.play.fade;
     for (mut colour, mut vis) in &mut overlay {
-        let a = f.opacity();
-        set_if(&mut vis, if a > 0.0 { Visibility::Inherited } else { Visibility::Hidden });
         let c = f.colour.map(|v| v as f32 / 255.0);
-        let want = Color::srgba(c[0], c[1], c[2], a);
+        // A fade is drawn over the bars' tint; with none, the tint alone.
+        let want = if f.opacity() > 0.0 { Color::srgba(c[0], c[1], c[2], f.opacity()) } else { {
+            let [r, g, b, a] = state.play.tint;
+            Color::srgba(r, g, b, a)
+        } };
+        set_if(&mut vis, if want.alpha() > 0.0 { Visibility::Inherited } else { Visibility::Hidden });
         if colour.0 != want {
             colour.0 = want;
         }

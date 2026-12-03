@@ -144,6 +144,29 @@ def both(a, b):
 
 
 # name, spec, ticks, pack, extra arguments, environment, test.
+def scene(name, spec, ticks, pack, start, flags, env, *steps, free=True):
+    """A cutscene: its steps come in this order ('c7' camera 7, 'l17' line 17, 'm4' the hero moved to locator 4, 'w' and 'W43' the
+    hero or an entity walking, 'b' the screen faded out, 'f54' flag 54 set, else a pattern) and the hero is free at the end."""
+    def test(out):
+        at = 0
+        for s in steps:
+            n = s[1:]
+            p = (rf'camera Some\(\({n}, ' if s[0] == 'c' and n.isdigit() else rf'LevelMsg line {n} on' if s[0] == 'l' and n.isdigit() else rf'hero moved to locator {n} of' if s[0] == 'm' and n.isdigit()
+                 else r'hero walk true' if s == 'w' else rf'entity walks \[{n}\]' if s[0] == 'W' and n.isdigit() else r'fade to 128' if s == 'b' else rf'flags on \[[^\]]*\b{n}\b' if s[0] == 'f' and n.isdigit() else s)
+            m = re.compile(p).search(out, at)
+            if not m:
+                return f'no {s} after the steps before it'
+            # A step may be on the line of the one before it.
+            at = m.start() + 1 if p.startswith(('hero walk', 'entity')) else m.end()
+        last = re.findall(r'scene on tick (\d+): (camera .*)', out)
+        if free and not (last and re.match(r'camera None fade to 0 bars 0 held false hero walk false', last[-1][1])):
+            return f'the hero is not free at the end: {last[-1:]}'
+        return None
+    args = (['--start', start] if start else []) + [a for f in flags for a in ('--flag', str(f))]
+    more = env.pop('args', [])
+    return name, spec, ticks, pack, args + more, dict({'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_GOD': '1'}, **{'NEOPETS_' + k: v for k, v in env.items()}), test
+
+
 SCENARIOS = [
     ('brendel rests at his centroid', 'SPEC-0056 TV-0056-R228a', 2600, 1066, ['--start', '-640,660,40'], {'NEOPETS_TRACE_FACING': 'Brendel'}, brendel),
     ('farm road spore monster grows nothing', 'SPEC-0064 Seed spawn step 8', 1500, 934, [], {'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_PLACE': '30:-1266,977,60'}, count(r'summoned key 619', 0)),
@@ -218,7 +241,7 @@ SCENARIOS = [
     ('house 752 in pack 722 can be entered, not left at once (report 163)', 'SPEC-0006 Make current step 11: every make-current clears the door-confirm flag (R-0287)', 400, 722, ['--start', '2624.8,-1015.3'], {'NEOPETS_TRACE_SQUARE': '20', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_NOAUTO': '1'}, both(has(r'entered interior 752'), lacks(r'left the interior'))),
     ('the hero stands on the hidden shell petpet and is thrown up when it pops out (report 164)', 'SPEC-0047 Class 20 Shell shapes (the floor face 1.5 above it) and the launch; R-0288', 560, 1056, ['--give', '99', '--start', '73.5,709,23'], {'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_FACE': '2:76,709;90:76,709;159:76,709', 'NEOPETS_TRACE_STICK': '2:1,0;80:0,0', 'NEOPETS_TRACE_ATTACK': '100,101', 'NEOPETS_TRACE_PLACE': '240:76,709,0,26'}, both(has(r'  320 pos \(\s+76\.000\s+24\.4\d+\s+709\.000\) state  1'), has(r'pos \(\s+76\.000\s+3[3-9]\.\d+\s+709\.000\) state  7'))),
     ('walking forward on the 1066 bridge keeps the camera behind the hero, never flipped in front (report 168)', 'SPEC-0027 Recentre pass, the two blocked tests (the line test is the segment query alone)', 320, 1066, ['--start', '-700.6,755.8,50', '--look', '-690,748'], {'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_EYE': '1', 'NEOPETS_TRACE_STICK': '120:0.7,0;128:0,0;170:0.7,0;178:0,0;220:0.7,0;228:0,0;270:0.7,0;278:0,0'}, both(has(r'EYE 61 .* recentre \(2, 0\)'), lacks(r'recentre \(\d, 1\)'))),
-    ('Hubert faces the pump while he repairs it, wherever Tor stood to hand over the pliers (report 169)', 'SPEC-0045 question 29, flag-117 scene A; build choice R-0291 (the walk to locator 16 orients)', 900, 909, ['--flag', '110', '--flag', '114', '--give', '34'], {'NEOPETS_TRACE_FACING': 'Hubert', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_PLACE': '320:-1953.6,1068.0,50', 'NEOPETS_TRACE_FACE': '321:-1953.75,1064.13', 'NEOPETS_TRACE_SQUARE': '340,370,400,430,460,490,520,550'}, has(r'FACING 700 \S+ \S+ -?1?\d\.\d clip 110 ')),
+    ('Hubert faces the pump while he repairs it, wherever Tor stood to hand over the pliers (report 169)', 'SPEC-0045 question 29, flag-117 scene A; build choice R-0291 (the walk to locator 16 orients)', 900, 909, ['--flag', '110', '--flag', '114', '--give', '34'], {'NEOPETS_TRACE_FACING': 'Hubert', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_PLACE': '320:-1953.6,1068.0,50', 'NEOPETS_TRACE_FACE': '321:-1953.75,1064.13', 'NEOPETS_TRACE_SQUARE': '340,370,400,430,460,490,520,550'}, has(r'FACING 620 \S+ \S+ -?1?\d\.\d clip 110 ')),
     ('the sword pickup pose plays through, not restarted by the box (report 170)', 'SPEC-0040 Behavior 22 (the consumer runs only in the talking state); SPEC-0021 Item showcase', 300, 951, ['--flag', '1', '--flag', '107', '--flag', '108', '--flag', '109', '--flag', '110', '--flag', '111', '--flag', '112', '--flag', '113', '--flag', '114', '--flag', '115', '--flag', '116', '--flag', '117', '--flag', '118', '--flag', '119', '--flag', '120', '--flag', '706', '--flag', '707', '--give', '15', '--start', '-14.97,-20.5'], {'NEOPETS_TRACE_HEROCLIP': '10', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_FACE': '2:-15,-24.8', 'NEOPETS_TRACE_SQUARE': '30'}, has(r'HEROCLIP 250 state 51 action 164 progress 0\.[3-9]')),
     ('the new sword is in the hand of Tor through its showcase and after it, not on his back (report 179)', 'SPEC-0021 Full-showcase task; SPEC-0040 Behavior 29 (a talk clears the flags, the showcase box does not)', 300, 951, ['--flag', '1', '--flag', '107', '--flag', '108', '--flag', '109', '--flag', '110', '--flag', '111', '--flag', '112', '--flag', '113', '--flag', '114', '--flag', '115', '--flag', '116', '--flag', '117', '--flag', '118', '--flag', '119', '--flag', '120', '--flag', '706', '--flag', '707', '--give', '15', '--start', '-14.97,-20.5'], {'NEOPETS_TRACE_HEROCLIP': '10', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_FACE': '2:-15,-24.8', 'NEOPETS_TRACE_SQUARE': '30'}, both(has(r'HEROCLIP 250 state 51 action 164 progress \S+ drawn true'), has(r'HEROCLIP 290 state 1 action \d+ progress \S+ drawn true'))),
     ('a flying Crokabek keeps one wing voice while it moves (report 171)', 'SPEC-0031 Cue playback rule 6 (the same-voice test), Keep-alive animation cue', 1501, 1066, ['--flag', '1', '--flag', '16', '--flag', '107', '--flag', '108', '--flag', '109', '--flag', '110', '--flag', '111', '--flag', '112', '--flag', '113', '--flag', '114', '--flag', '115', '--flag', '116', '--flag', '117', '--flag', '118', '--flag', '119', '--flag', '120', '--flag', '121', '--flag', '122', '--flag', '123', '--flag', '706', '--flag', '707', '--start', '-757.6,808.6'], {'NEOPETS_TRACE_CREATURE_SOUNDS': '2', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STAND': '1'}, has(r'CREATURE VOICES tick 1500: \d+ playing, [1-9]?\d started')),
@@ -241,6 +264,31 @@ SCENARIOS = [
     ('the scene after the Cogham raid plays its animations and lines, sets 54 and 198 and puts the fires out (reports 222 and 223)', 'SPEC-0045 842 AI-kill thread, stage props', 1101, 842, ['--flag', '53', '--flag', '197'], {'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_PLACED': '842:6-54', 'NEOPETS_DEV_KILL_ENTITY': '100:0,1,2,4,6,8,9'}, both(both(has(r'PLACED tick 900 world 842: 49 active'), has(r'PLACED tick 1000 world 842: 0 active')), both(has(r'action 73\) on Ixi Spearman'), has(r'flags on \[54, 198\]')))),
     ('the Cogham mayor takes the eye patch: the whole scene plays and ends', 'SPEC-0045 842 trigger 2, first scene; R-0255 (the Red Negg)', 1900, 842, ['--flag', '53', '--flag', '54', '--flag', '55', '--flag', '199', '--give', '9', '--start', '190,1690'], {'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_GOD': '1'}, both(has(r'stat-up item 174'), has(r'flags on \[56, 201\] off \[\] on tick 1\d\d\d'))),
     ('the Cogham thanks scene shows the villagers it moves and gives the cloak', 'SPEC-0045 842 trigger 2, second scene; this build choice R-0297 (set 5)', 1900, 842, ['--flag', '53', '--flag', '54', '--flag', '55', '--flag', '56', '--flag', '57', '--flag', '58', '--flag', '199', '--flag', '286', '--start', '190,1690'], {'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_GOD': '1'}, both(both(has(r'region 848 for slot 0'), has(r'entity walks \[35, 36, 37, 38, 39, 40\]')), both(has(r'Held items at the end: \[\(126, 1\)\]'), has(r'flags on \[59\] off \[\] on tick 1\d\d\d')))),
+    scene('the 1397 statue puzzle: four levers, the lift and flag 700', 'SPEC-0041 1397', 3400, 1397, '441,-37,-2', (), {'TRACE_SQUARE': '30,270,510,780,1020,1290,1560', 'TRACE_PLACE': '750:590,-37,-2;1260:589,37,-2;1530:620,0,0'}, 'c7', 'c7', 'c8', 'f700'),
+    scene('a 1397 statue lever: the hero at it, its camera and control back', 'SPEC-0041 1397', 700, 1397, '441,37,-2', (), {'TRACE_SQUARE': '30,60'}, 'm81', 'c7'),
+    scene('the 1394 opening: cameras 9, 10 and 12, lines 2 to 5, both heroes', 'SPEC-0041 1394 S4 to S6, the intro', 1400, 1394, ' -44,-1190,20', (), {}, 'b', 'c9', 'c10', 'l2', 'l3', 'c12', 'l4', 'l5', 'm0'),
+    scene('the 1394 respawn fades and puts the hero back', 'SPEC-0041 1394 S11', 400, 1394, ' -43,-1673,7', (), {}, 'b', 'm9'),
+    scene('the 1398 trap: its camera, then control back, then the stage 4 pass', 'SPEC-0041 1398', 440, 1398, ' -44,1044,20', (), {}, 'c10', r'camera None fade to 0 bars 0 held false', 'b', 'c7', free=False),
+    scene('the 1246 entrance: the walk in, the bars and camera 4', 'SPEC-0041 1246', 600, 1246, '868,-2147,6', (), {}, 'b', 'w', 'm11', 'c4', 'b'),
+    scene('the 986 floor gives way: camera 7, the fall and locator 11', 'SPEC-0041 986 T2 and T3', 400, 986, '912,-16,143', (), {'DEV_FIRE': '20:2:1'}, 'c7', 'm11'),
+    scene('the 986 lever of trigger 7 takes Square, the walk and camera 6', 'SPEC-0041 986 T7', 700, 986, '934,43,105', (), {'TRACE_SQUARE': '30'}, 'w', 'c6'),
+    scene('1411: the hero sees the Darkest Faerie (lines 64 and 65)', 'SPEC-0045 1411 trigger 18', 400, 1411, ' -54,129,146', (), {}, 'b', 'c6', 'l64', 'l65', 'c7', 'c8', 'b'),
+    scene('1411: Altador gives his sword (line 66) and the hero walks to it', 'SPEC-0045 1411 trigger 17', 600, 1411, ' -75,42', (335,), {}, 'c13', 'w', 'l66'),
+    scene('790: the arrival fades, shows camera 4 and the hero walks in', 'SPEC-0041 790 trigger 0', 500, 790, '2252,-855,63', (), {}, 'b', 'c4', 'w'),
+    scene('950: the ring camera at the start of the fight', 'SPEC-0041 950 trigger 0', 300, 950, ' -17,-5,19', (), {}, 'c4'),
+    scene('1257: the Gelert Assassin scene plays to its end (lines 17 to 19, six cameras)', 'SPEC-0041 1257 trigger 0', 1200, 1257, '1654,-1830,140', (), {}, 'b', 'm4', 'c4', 'l17', 'l18', 'c5', 'c6', 'c8', 'c7', 'W0', 'l19', 'c5'),
+    scene('1078: a plate opens its doors under camera 11', 'SPEC-0041 1078 triggers 3 to 8', 300, 1078, ' -412,-666,1', (), {}, 'c11'),
+    scene('800: the Ixi Chieftain scene plays its lines 0 to 6 and cameras 6 to 13', 'SPEC-0041 800 trigger 1', 900, 800, '452,2360,307', (), {}, 'b', 'c6', 'c13', 'l0', 'c11', 'l1', 'c10', 'c8', 'l2', 'c9', 'l3', 'l4', 'l5', 'l6', 'c11', 'c7', free=False),
+    scene('864: the story exit: Jurgin walks up, line 3, then pack 822', 'SPEC-0044 864 trigger 22', 1700, 864, ' -899,2150', (1, 55, 107, 108, 109, 117, 123, 285, 286, 287, 293, 706), {'DEV_FIRE': '60:22:1'}, 'm55', 'c16', 'W43', 'l3', 'c17', 'b', r'slot 50 \(pack 822\)'),
+    scene('735: the first short scene (item 5)', 'SPEC-0044 735 triggers 4 and 5', 600, 735, '3168,-190,113', (), {'args': ['--give', '5']}, 'b', 'c11', 'm6'),
+    scene('735: the second short scene (item 4)', 'SPEC-0044 735 triggers 4 and 5', 700, 735, '3480,-934,117', (), {'args': ['--give', '4']}, 'b', 'c12', 'c13'),
+    scene('1098: King Skarl receives the hero (lines 43 to 45, cameras 25 to 29)', 'SPEC-0045 1098 trigger 5', 800, 1098, '0,105,-126', (), {'DEV_FIRE': '20:5:1'}, 'b', 'm82', 'c25', 'l43', 'c28', 'c26', 'l44', 'c27', 'c29', 'l45'),
+    scene('1248: a lamp trigger shows its eye and its two doors', 'SPEC-0039 1248 triggers 16 to 18', 400, 1248, ' -97,0,-1', (), {'DEV_FIRE': '20:16:1'}, 'c8', 'c7', 'c5'),
+    scene('1392: the fall in, then a gate lever with its camera', 'SPEC-0041 1392 triggers 0 and 25', 1300, 1392, ' -18.6,-218.5', (), {'TRACE_PLACE': '700:-18.6,-218.5', 'TRACE_SQUARE': '730,760'}, 'c10', 'm0', 'm16', 'c4'),
+    scene('985: the hero is warned that Gnarfas is fire aligned', 'SPEC-0041 985 CB1', 1100, 985, ' -598,-514,134', (), {}, 'm9', 'm10', 'l14'),
+    scene('893: Korvin speaks when the hero comes near', 'SPEC-0044 893 trigger 4', 200, 893, '1072,1043,67', (494,), {}, 'l3'),
+    scene('777: a library book shows camera 6 and its line', 'SPEC-0044 777 library', 600, 777, ' -139,-126,52', (), {'TRACE_SQUARE': '30,60'}, 'c6', 'l237'),
+    scene('1096: a lever takes Square, the walk and all its clips', 'SPEC-0041 1096 CB1', 1000, 1096, '459,-615,-1554', (), {'TRACE_SQUARE': '30,60,300'}, 'm10', 'w'),
 ]
 
 

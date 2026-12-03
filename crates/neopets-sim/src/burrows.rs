@@ -349,8 +349,6 @@ impl Burrows {
 impl Inner {
     fn step(&mut self, animating: &dyn Fn(usize) -> bool, tick: u64) -> Vec<Action> {
         let mut out = Vec::new();
-        let request = self.request;
-        let from = self.state;
         let entry = take(&mut self.state, &mut self.request);
         let all = |s: &Inner| {
             let mut v = vec![s.p, s.q, s.r[0], s.r[1], s.t];
@@ -373,12 +371,11 @@ impl Inner {
                 }
             }
             2 => {
-                if entry && request == 2 {
-                    out.extend(off(&all(self)));
-                    self.state = 0;
-                } else if entry || matches!(from, 1 | 3) {
-                    out.extend(on(&self.r, false));
-                }
+                // A request 2, or the pass after the clip that ended in state 2: everything off,
+                // state 0, the R pair on again. So state 2 lasts one pass.
+                out.extend(off(&all(self)));
+                out.extend(on(&self.r, false));
+                self.state = 0;
             }
             3 => {
                 if entry {

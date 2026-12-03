@@ -7,12 +7,12 @@ The run reached the end of the list (exit 0).
 | Result | Goals | Meaning |
 | --- | --- | --- |
 | notrun | 0 | Not reached |
-| fail | 26 | The Done condition never held |
+| fail | 25 | The Done condition never held |
 | gameover | 1 | The hero died and the world was torn down |
 | manual | 37 | Kind not automated (minigames, pushes, climbs, shots) |
 | nocheck | 96 | Ran, but its Done condition is not machine-readable |
-| already | 33 | Done already held from earlier goals |
-| pass | 202 | Done condition reached |
+| already | 31 | Done already held from earlier goals |
+| pass | 205 | Done condition reached |
 
 ## Failed goals
 
@@ -21,7 +21,6 @@ The run reached the end of the list (exit 0).
 - Act 2 goal 123 SWING (1327): Lesson 2: after the scene, shoot the target so that it reacts to a hit. Done: 231 on.
 - Act 2 goal 127 SWING (1327): Destroy the respawned target (entity 0). Roberta's health is refilled every tick during the lesson. Done: 234, 235 on; movie 19; pack 1300 current at locator 9 (0.0, 1538.2, -2.
 - Act 3 goal 328 FIGHT (735): The Plague Serpent (boss instance 10, AI 73; SPEC-0016). Its only damage route is one strike on the head while Done: 263, 75, 50 and 70 on (set by the victory scene).
-- Act 3 goal 340 DOOR (1017 to 991): Pack 1017 door 0, centre (31.6, 13.5, -0.2), 10.7 wide (or door 1, centre (-33.3, -0.4, -0.2), 10.2 wide). Sta Done: pack 991 current at locator 8 (door 0) or 7 (door 1).
 - Act 3 goal 370 TALK (1251): The witch (the room's only talker). Optional: nothing later reads what this talk sets. Done: 457 on (the first talk with 460 and 457 clear); 460 is set only by a l.
 - Act 3 goal 375 PICK (1247): The fang necklace, item 29 (a drop placed at the altar; the necklace holder is AI 10). Walk to the altar volum Done: item 29 held.
 - Act 3 goal 391 WAIT (1246): Death scene: movie 42 (first time), swap mode 2, entities deactivated, item 14 given, hero moved to locator 9. Done: item 14 held; swap mode 2.
