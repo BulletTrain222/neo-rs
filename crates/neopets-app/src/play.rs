@@ -15375,7 +15375,7 @@ impl Play {
             let outer_before = e.outer;
             let before = (e.outer, e.inner, e.seq, e.selected);
             let state_before = e.state;
-            let act = e.tick(&v, &mut self.rng);
+            let mut act = e.tick(&v, &mut self.rng);
             // NEOPETS_TRACE_ATTACKS: each notice, attack choice, strike and shot of a common enemy
             // with the distance to the hero (3D, as the slot's band reads it) and the row's values
             // (diagnostic; scripts/enemy_check.py groups them by enemy).
@@ -15439,17 +15439,20 @@ impl Play {
                     self.shots.submit(setup);
                 }
             }
-            if let Some(id) = act.anim {
-                anim.request(id, act.force);
-            }
-            anim.set_rate(act.rate.unwrap_or(1.0));
             match act.go {
+                // The walking step picks the clip: the walk, or the idle when it arrived.
                 Some(enemy::Go::Toward(t)) => {
-                    wk.nav_step(&world.navmeshes, t, hero);
+                    if wk.nav_step(&world.navmeshes, t, hero) == neopets_sim::walker::Gait::Idle {
+                        e.arrive(&mut act);
+                    }
                 }
                 Some(enemy::Go::Facing(t)) => wk.steer_to(t, 0.3),
                 None => {}
             }
+            if let Some(id) = act.anim {
+                anim.request(id, act.force);
+            }
+            anim.set_rate(act.rate.unwrap_or(1.0));
             if let Some((t, w)) = act.face {
                 wk.steer_to(t, w.clamp(0.0, 1.0));
             }
@@ -15483,6 +15486,17 @@ impl Play {
                 step = [0.0; 3];
             }
             wk.motion_tick(step, &world.navmeshes, |x, z, cl| ground.as_ref().map_or((0.0, UP), |g| g.probe_normal(x, z, cl)));
+            // NEOPETS_TRACE_STUCK=name: each tick, the enemies of that name in agro: where they are,
+            // the root step asked for and the step made (diagnostic; scripts/stuck.py groups them).
+            if e.state == 19 && std::env::var("NEOPETS_TRACE_STUCK").is_ok_and(|n| name.contains(n.as_str())) {
+                let q = wk.position();
+                println!("STUCK {} {} at {:.3} {:.3} {:.3} asked {:.3} made {:.3} anim {:?} outer {} inner {} seq {} hero {:.1} face {:.2} {:.2} go {} | {}", self.ticks, *id, q[0], q[1], q[2], step[0].hypot(step[2]), (q[0] - p[0]).hypot(q[2] - p[2]), anim.clip_state().action, e.outer, e.inner, e.seq, (hero[0] - q[0]).hypot(hero[2] - q[2]), wk.facing[0], wk.facing[2], match act.go { Some(enemy::Go::Toward(_)) => "toward", Some(enemy::Go::Facing(_)) => "facing", None => "none" }, wk.debug());
+                if wk.fresh_block() && (q[0] - p[0]).hypot(q[2] - p[2]) < 0.1 * step[0].hypot(step[2]) {
+                    if let Some((m, t)) = wk.mesh.and_then(|m| world.navmeshes.get(m)).zip(wk.triangle()) {
+                        println!("HELD {} {} from {:.4} {:.4} step {:.3} {:.3} {:.3} facing {:.3} {:.3} triangle {:?} neighbours {:?}", self.ticks, *id, p[0], p[2], step[0], step[1], step[2], wk.facing[0], wk.facing[2], m.triangles.get(t).map(|t| t.map(|v| [v[0], v[2]])), m.neighbours.get(t));
+                    }
+                }
+            }
             *position = wk.position();
             *facing = wk.facing;
             if let Some(g) = act.grab {
@@ -24447,6 +24461,7 @@ fn enemy_view<'a>(
         goal_on_mesh: true,
         waypoint: wk.waypoint(),
         blocked: wk.blocked,
+        fresh_block: wk.fresh_block(),
         speed,
         gap: 0.0,
         contact,

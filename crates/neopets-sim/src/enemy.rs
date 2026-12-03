@@ -266,8 +266,11 @@ pub struct View<'a> {
     pub goal_on_mesh: bool,
     /// The current walk waypoint (leash, waypoint arrival tests).
     pub waypoint: Vec3,
-    /// The blocked flag (0xCC4) and the enemy's speed this tick (units per tick).
+    /// The blocked flag (0xCC4), a fresh block (its timer at 120: a border pushed the enemy on
+    /// the last motion step; SPEC-0056 Blocked flag) and the enemy's speed this tick (units per
+    /// tick).
     pub blocked: bool,
+    pub fresh_block: bool,
     pub speed: f32,
     /// The ground gap: position height minus the ground height under it (hit kind 7's landing).
     pub gap: f32,
@@ -703,11 +706,10 @@ pub struct Enemy {
     idle_timer: i32,
     idle_variant: Option<u32>,
     /// The idle states (SPEC-0038 states 5 and 7): the wander goal, the pause timer, the fidget
-    /// counter and the stuck counter; the sentry's stand timer and its look-in-progress word.
+    /// counter; the sentry's stand timer and its look-in-progress word.
     goal: Option<Vec3>,
     pause: i32,
     fidget: i32,
-    stuck: i32,
     stand: i32,
     /// State 6's route (SPEC-0038 state 6; the path named by +0xB8), None when the path index
     /// names no path.
@@ -834,7 +836,6 @@ impl Enemy {
             goal: None,
             pause: 0,
             fidget: 0,
-            stuck: 0,
             stand: 0,
             patrol: None,
             looking: true,
@@ -1171,6 +1172,19 @@ impl Enemy {
             141
         } else {
             fly_anim(id)
+        }
+    }
+
+    /// The walking step arrived, or had nowhere to go (SPEC-0029 Behavior 25, SPEC-0056 Navigation
+    /// step: within 0.25 of the goal point, or a fresh block in the goal's triangle): it asks for
+    /// the idle clip in place of the walking clip `a` holds, agro 1 (flying 141), else the base
+    /// idle 0 (97). Without this an enemy that could come no nearer, its hero standing off its
+    /// mesh, kept running on the spot against the wall (user report 224). Not built: the idle
+    /// pick's fidgets on those ticks.
+    pub fn arrive(&self, a: &mut Act) {
+        if a.anim.is_some_and(|id| matches!(id, 2 | 4 | 11 | 20 | 21 | 24 | 28 | 69 | 98..=101 | 103 | 107 | 125 | 154)) {
+            a.anim = Some(self.shown(u32::from(self.state == 19)));
+            a.fly = None;
         }
     }
 
@@ -1837,8 +1851,10 @@ impl Enemy {
     /// percent (+0xC8). The pause timer counts down; with no goal one is chosen (R below 0.1:
     /// a random triangle's centroid of the navmesh; else a whole-number point in the square of
     /// side R about home, accepted on the navmesh, otherwise moved halfway toward the enemy, up
-    /// to 10 tries, then home). While not paused the enemy walks to it (gait 2); within 0.5, or
-    /// blocked for 120 ticks, the goal is dropped and a roll below the percent starts a pause
+    /// to 10 tries, then home). While not paused the enemy walks to it (gait 2); within 0.5, on a
+    /// fresh block (SPEC-0056 Blocked flag, Readers; this build first counted 120 blocked ticks,
+    /// so it walked at the wall for two seconds) or with the goal off its mesh (no route), the
+    /// goal is dropped and a roll below the percent starts a pause
     /// (pause and fidget drawn from the range) in the idle pick, with animation 3 played once
     /// each time the fidget counter runs out (the counter runs only when the table has 3).
     fn wander_step(&mut self, v: &View, rng: &mut Rng, a: &mut Act) {
@@ -1868,13 +1884,11 @@ impl Enemy {
                 found
             };
             self.goal = Some(goal.unwrap_or(s.home));
-            self.stuck = 0;
         }
         if self.pause < 1 {
             let goal = self.goal.unwrap_or(s.home);
-            self.stuck = if v.blocked { self.stuck + 1 } else { 0 };
             let d = (goal[0] - v.position[0]).hypot(goal[2] - v.position[2]);
-            if d < 0.5 || self.stuck >= 120 {
+            if d < 0.5 || v.fresh_block || v.locate.is_some_and(|f| !f(goal)) {
                 self.goal = None;
                 let (lo, hi) = (s.int(0xC0), s.int(0xC4));
                 if rng.range(1, 100) < s.int(0xC8) {
@@ -3234,6 +3248,7 @@ mod tests {
             goal_on_mesh: true,
             waypoint: [0.0; 3],
             blocked: false,
+            fresh_block: false,
             speed: 0.0,
             gap: 0.0,
             contact: false,
@@ -4212,6 +4227,22 @@ mod tests {
         assert_eq!(e.state, 0);
     }
 
+    /// The walking step's arrival swaps the walking clip for the idle, and no other clip.
+    #[test]
+    fn an_arrived_walk_idles() {
+        let mut rng = Rng::seeded(5);
+        let mut e = Enemy::new(skeleton(), Spawn::default(), &mut rng);
+        let of = |e: &Enemy, id: u32| {
+            let mut a = Act { anim: Some(id), ..Act::default() };
+            e.arrive(&mut a);
+            a.anim
+        };
+        e.state = 19;
+        assert_eq!((of(&e, 21), of(&e, 28), of(&e, 2), of(&e, 34)), (Some(1), Some(1), Some(1), Some(34)));
+        e.state = 6;
+        assert_eq!((of(&e, 4), of(&e, 9)), (Some(0), Some(9)));
+    }
+
     #[test]
     fn wander_and_sentry() {
         let has = |_| true;
@@ -4232,6 +4263,16 @@ mod tests {
         v.position = goal;
         e.tick(&v, &mut rng);
         assert_eq!((e.goal, e.pause), (None, 30));
+        // A border that pushed it back on the last step ends the walk too, at once; an older
+        // block (the flag without the fresh timer) does not.
+        e.pause = 0;
+        v.blocked = true;
+        e.tick(&v, &mut rng);
+        let goal = e.goal.unwrap();
+        v.position = [goal[0] + 3.0, 0.0, goal[2]];
+        assert_eq!(e.tick(&v, &mut rng).go, Some(Go::Toward(goal)));
+        v.fresh_block = true;
+        assert_eq!((e.tick(&v, &mut rng).go, e.goal, e.pause), (None, None, 30));
         // Sentry: at home it looks first (8), then stands (7).
         let mut e = Enemy::new(skeleton(), Spawn { default_state: 7, ..Spawn::default() }, &mut rng);
         e.state = 7;

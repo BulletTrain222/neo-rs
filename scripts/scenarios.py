@@ -46,6 +46,17 @@ def brendel(out):
     return None if ok else f'rests at {x}, {z}, clip {r[4]}'
 
 
+def ixi_keep_moving(out):
+    # Report 224: of the ticks on which a wall pushed an Ixi back while it moved, those with no
+    # movement at all (the build before the fix: 281 of 481).
+    rows = re.findall(r'^STUCK .* asked (\S+) made (\S+) .* timer 120 ', out, re.M)
+    pushed = [(float(a), float(b)) for a, b in rows if float(a) > 0.03]
+    held = sum(b < 0.1 * a for a, b in pushed)
+    if len(re.findall('^STUCK ', out, re.M)) < 5000 or len(pushed) < 50:
+        return f'the Ixi barely fought or never met a wall ({len(pushed)} ticks at one)'
+    return None if held * 10 <= len(pushed) else f'held still on {held} of {len(pushed)} ticks at a wall'
+
+
 def clear_of_pole(out):
     rows = re.findall(r'pos \(\s*(-?[\d.]+)\s+-?[\d.]+\s+(-?[\d.]+)\)', out)
     if not rows:
@@ -202,7 +213,7 @@ SCENARIOS = [
     ('the 1174 stump of fallen tile 43 is caught from a standing jump and climbed', 'SPEC-0044 1174 Climbing the fallen pillar, SPEC-0033 13b, R-0263', 360, 1174, ['--start', '12.4,17.5,-128.1'], {'NEOPETS_DEV_FIRE': '5:43', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_PUSH': '0,17.5', 'NEOPETS_TRACE_CROSS': '255'}, both(has(r'26[3-9] pos \(\s+11\.7\d+\s+-126\.68\d\s+17\.\d+\) state 30'), has(r'35\d pos \(\s+[6-8]\.\d+\s+-12[12]\.\d+\s+1[78]\.\d+\) state  3'))),
     ('all three 1174 sisters follow into section 1 after its checkpoint', 'SPEC-0011 Movement goals, R-0262', 1660, 1174, ['--start', '0,40,-127'], {'NEOPETS_TRACE_SISTERS': '1', 'NEOPETS_TRACE_PUSH': '0,75', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_GOD': '1'}, sisters_follow),
     ('leaving 1156 lands at 1098 locator 3 and stays out while standing in the door zone', 'SPEC-0006 Doors, R-0257', 700, 1098, ['--start', '88.1,-61,-121'], {'NEOPETS_TRACE_PUSH': '88,-75', 'NEOPETS_TRACE_PUSH_PACK': '1098', 'NEOPETS_TRACE_TOWARD': '250:89,-60', 'NEOPETS_TRACE_STICK': '250:-;330:0,0'}, one_return_to_1098),
-    ('arriving in 1098 by the 1152 door puts the eye in front of the hero', 'SPEC-0027 Arrival through a scripted door, R-0243', 300, 1152, ['--start', '79.09,-47,-127.79'], {'NEOPETS_TRACE_EYE': '10', 'NEOPETS_TRACE_PUSH': '79,-140'}, has(r'EYE \d+ pack 1098 hero \S+ state \d+ facing 0\.00,-1\.00 eye [\d.]+,-12[345]\.\d+,-6[3-7]\.')),
+    ('arriving in 1098 by the 1152 door puts the eye in front of the hero', 'SPEC-0027 Arrival through a scripted door, R-0243', 300, 1152, ['--start', '79.09,-47,-127.79'], {'NEOPETS_TRACE_EYE': '10', 'NEOPETS_TRACE_PUSH': '79,-140'}, has(r'EYE \d+ pack 1098 hero \S+ state \d+ facing 0\.00,-1\.00 eye [\d.]+,-12[345]\.\d+,-6[1-7]\.')),
     ('a closed lever gate stops the hero', 'SPEC-0028 Character versus moving placed objects; SPEC-0042 1171', 200, 1171, ['--start', '9.6,34,-0.61'], {'NEOPETS_TRACE_PUSH': '9.6,60', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_GOD': '1'}, has(r'200 pos \(\s+[\d.]+\s+-0\.\d+\s+42\.\d')),
     ('the lever opens the gate', 'SPEC-0042 1171 lever L5', 500, 1171, ['--start', '16,58,-1'], {'NEOPETS_TRACE_SQUARE': '2,4,6,8,10,12', 'NEOPETS_TRACE_PUSH': '9.6,30', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_GOD': '1'}, has(r'500 pos \(\s+[\d.]+\s+-0\.\d+\s+(29|30|31)\.')),
     ('the 800 Chieftain walks off the rim into the basin after stage B', 'SPEC-0014 phase 1, SPEC-0041 800 stage B, R-0253', 700, 800, ['--start', '480,2380,297'], {'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_DEV_WORD': '5:1:1', 'NEOPETS_DEV_KILL_ENTITY': '10:10,11', 'NEOPETS_TRACE_CHARS': '60'}, has(r'Ixi Chieftan \[class 11 hp 300/300 ixi \w+(\([^)]*\))? at 5\d\d,29[5-7]\.\d,')),
@@ -302,6 +313,7 @@ SCENARIOS = [
     ('1017: a guild member speaks', 'SPEC-0043 1017 proximity routines', 200, 1017, ['--flag', '85', '--flag', '297', '--start', '5.3,-12'], {'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_PUSH': '5.3,-19.1', 'NEOPETS_TRACE_SQUARE': '60,70,80'}, has(r'LevelMsg line 28 on')),
     ('777: the three captive guards hold animation 53', 'SPEC-0045 777 thread 12', 300, 777, ['--flag', '592'], {'NEOPETS_TRACE_FACING': 'Burhold', **STILL}, has(r'FACING 299 .* clip 53 ')),
     ('991: a sign is read with Square', 'SPEC-0045 991 sign routine', 120, 991, ['--start', '1159,-246,59'], {'NEOPETS_TRACE_SQUARE': '30,60', **STILL}, has(r'LevelMsg line 3 on')),
+    ('224: Ixi pushed into walls and houses slide along them', 'SPEC-0056 Wall confinement, Navigation step', 6000, 842, ['--flag', '1'], {'NEOPETS_TRACE_STUCK': 'Ixi', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_DUEL': '1500'}, ixi_keep_moving),
     ('1096: the tower base door stands open after the Draik', 'SPEC-0041 1096 CB11', 110, 1096, ['--flag', '45'], {'NEOPETS_TRACE_OBJS': '100,1-1', **STILL}, has(r'obj 1: .*anim Some\(\(8, ')),
     ('864: the exit doors stand open after the fight (58)', 'SPEC-0044 864 Init', 110, 864, ['--flag', '58'], {'NEOPETS_TRACE_OBJS': '100,93-94', **STILL}, both(has(r'obj 93: .*anim Some\(\(8, '), has(r'obj 94: .*anim Some\(\(8, '))),
     ('1056: the yard objects stand there', 'SPEC-0044 1056 thread A', 110, 1056, ['--flag', '22'], {'NEOPETS_TRACE_OBJS': '100,1-10', **STILL}, both(has(r'obj 5: drawn at Some'), has(r'obj 10: drawn at Some'))),

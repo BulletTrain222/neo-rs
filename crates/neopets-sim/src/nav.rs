@@ -98,6 +98,40 @@ impl NavMesh {
         None
     }
 
+    /// The mesh point nearest to p, with its triangle, when p is off the mesh by no more than
+    /// `limit`: among triangle `t`, its neighbours and theirs (so a floor above or below is never
+    /// taken), a hair inside the triangle so that it counts as on the mesh. This build's own help
+    /// for the wall confinement (R-0300).
+    pub fn beside(&self, t: usize, p: Vec3, limit: f32) -> Option<(usize, Vec3)> {
+        let around = |t: usize| self.neighbours.get(t).into_iter().flatten().filter(|&&n| n >= 0).map(|&n| n as usize);
+        let mut best: Option<(f32, usize, Vec3)> = None;
+        for t in std::iter::once(t).chain(around(t)).chain(around(t).flat_map(around)) {
+            let Some(tri) = self.triangles.get(t) else { continue };
+            let c = self.centroid(t);
+            for k in 0..3 {
+                let (a, b) = (tri[k], tri[(k + 1) % 3]);
+                let e = [b[0] - a[0], b[2] - a[2]];
+                let l = e[0] * e[0] + e[1] * e[1];
+                if l == 0.0 {
+                    continue;
+                }
+                let u = (((p[0] - a[0]) * e[0] + (p[2] - a[2]) * e[1]) / l).clamp(0.0, 1.0);
+                let q = [a[0] + u * e[0], a[2] + u * e[1]];
+                let d = (q[0] - p[0]).hypot(q[1] - p[2]);
+                if d > limit || best.is_some_and(|b| b.0 <= d) {
+                    continue;
+                }
+                let to = [c[0] - q[0], c[2] - q[1]];
+                let s = (0.002 / to[0].hypot(to[1]).max(0.002)).min(1.0);
+                let q = [q[0] + s * to[0], p[1], q[1] + s * to[1]];
+                if self.contains(t, q) {
+                    best = Some((d, t, q));
+                }
+            }
+        }
+        best.map(|(_, t, q)| (t, q))
+    }
+
     /// A full-scan locate: the first triangle containing p.
     pub fn locate_full(&self, p: Vec3) -> Option<usize> {
         (0..self.len()).find(|&t| self.contains(t, p))

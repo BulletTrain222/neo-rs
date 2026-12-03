@@ -28,7 +28,7 @@ fn dot(a: Vec3, b: Vec3) -> f32 {
 pub struct Body {
     pub position: Vec3,
     pub velocity: Vec3,
-    force: Vec3,
+    pub(crate) force: Vec3,
     pub weight: f32,
     /// Gravity gain G (1.0 after reset).
     pub gain: f32,

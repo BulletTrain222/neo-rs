@@ -82,6 +82,9 @@ pub struct Walker {
     /// How far the last motion tick moved the character across the ground (after the navmesh
     /// confinement): the enemy's speed of SPEC-0038 sequencer state 7 (R-0252).
     pub last_step: f32,
+    /// What the last confinement did (the debug line): a bit for each boundary edge that answered
+    /// at the position (1, 2, 4) or ahead (8, 16, 32), and 64 for the put-back.
+    pub contact: u8,
     /// Facing (B3) and the move direction the steering writes (the facing follows it).
     pub facing: Vec3,
     pub radius: f32,
@@ -136,6 +139,7 @@ impl Walker {
             radius,
             mesh: None,
             last_step: 0.0,
+            contact: 0,
             current: None,
             last_valid: None,
             c0: None,
@@ -172,6 +176,11 @@ impl Walker {
     /// The current walk waypoint (the steer point of the route step).
     pub fn waypoint(&self) -> Vec3 {
         self.steer_point
+    }
+
+    /// The navmesh triangle it stands in (for the traces).
+    pub fn triangle(&self) -> Option<usize> {
+        self.current
     }
 
     /// A fresh block: the confinement pushed during the previous tick.
@@ -227,8 +236,12 @@ impl Walker {
                 let j = (self.id % 20) as f32 * 0.2 - 2.0;
                 let q = if self.id % 2 == 0 { [w[0] + j, w[1], w[2]] } else { [w[0], w[1], w[2] + j] };
                 match m.nearest(q) {
+                    // The spec stores this triangle as the one under the character too. The wall
+                    // confinement reads that word, and a triangle near the goal's edge lines
+                    // pushed a character 22 units across the map, or off the mesh and back each
+                    // tick, so it stood still whenever the hero was off its mesh (user report
+                    // 224). This build keeps the located triangle (R-0300).
                     Some(t) => {
-                        self.current = Some(t);
                         self.last_valid = Some(t);
                         (Some(t), m.centroid(t))
                     }
@@ -240,7 +253,7 @@ impl Walker {
 
     /// The debug tools' inspector line.
     pub fn debug(&self) -> String {
-        format!("mesh {:?} triangle {:?} goal latch {} misses {} last goal {:?} arrived {} blocked {} timer {}", self.mesh, self.current, self.latch, self.misses, self.last_goal, self.arrived, self.blocked, self.blocked_timer)
+        format!("mesh {:?} triangle {:?} goal latch {} misses {} last goal {:?} arrived {} blocked {} timer {} contact {}", self.mesh, self.current, self.latch, self.misses, self.last_goal, self.arrived, self.blocked, self.blocked_timer, self.contact)
     }
 
     /// SPEC-0056 Wander step 3: the walker is settled (its goal in its own triangle) within 2.5 of the
@@ -372,9 +385,10 @@ impl Walker {
     }
 
     /// SPEC-0056 navmesh confinement: the blocked timer; boundary edges of the current triangle
-    /// push the position back to the edge's reach (the push removes the into-wall part of the
-    /// step); the off-mesh restore puts the character back at its saved position.
+    /// push the position back to the edge's reach (`respond`); the off-mesh restore puts the
+    /// character back at its saved position.
     fn confine(&mut self, meshes: &[NavMesh], step: Vec3) {
+        self.contact = 0;
         if self.blocked {
             self.blocked_timer = self.blocked_timer.saturating_sub(1);
             if self.blocked_timer < 1 {
@@ -407,20 +421,15 @@ impl Walker {
             let p = self.position();
             let (d, u) = (signed(p), along(p));
             if d <= rho && (0.0..=len).contains(&u) {
-                let depth = (d - rho).abs();
-                let v = self.body.velocity;
-                // Within 0.05 with nothing moving into the wall, the response changes nothing.
-                if depth > 0.05 || step[0] * n[0] + step[2] * n[2] < 0.0 || v[0] * n[0] + v[2] * n[2] < 0.0 {
-                    self.body.position[0] += n[0] * depth;
-                    self.body.position[2] += n[2] * depth;
-                    self.remove_into_wall(n);
-                }
+                self.respond(n, (d - rho).abs(), true, step);
+                self.contact |= 1 << k;
                 self.blocked = true;
                 self.blocked_timer = 120;
-            } else if (step[0] * step[0] + step[2] * step[2]).sqrt() > 0.1 {
+            } else if (step[0] * step[0] + step[1] * step[1] + step[2] * step[2]).sqrt() > 0.1 {
                 let q = [p[0] + 0.5 * step[0], p[1], p[2] + 0.5 * step[2]];
                 if signed(q) <= rho && (0.0..=len).contains(&along(q)) {
-                    self.remove_into_wall(n);
+                    self.respond(n, 0.0, false, step);
+                    self.contact |= 8 << k;
                     self.blocked = true;
                     self.blocked_timer = 120;
                 }
@@ -432,8 +441,18 @@ impl Walker {
                 self.current = Some(t);
                 self.saved = p;
             }
+            // An edge's push lands on its line to a rounding step, outside it half the time, and
+            // a corner between two triangles has no edge that answers. A character put back for
+            // that made no headway at all while it kept walking the same way. This build slides
+            // it along the border instead and puts back only what is further off (R-0300).
             None if !self.lock => {
-                self.body.position = self.saved;
+                let (t, q) = m.beside(c, p, 0.5).map_or((None, self.saved), |(t, q)| (Some(t), q));
+                if t.is_some() {
+                    self.current = t;
+                    self.saved = q;
+                }
+                self.body.position = q;
+                self.contact |= 64;
                 self.blocked = true;
                 self.blocked_timer = 120;
             }
@@ -441,12 +460,30 @@ impl Walker {
         }
     }
 
-    fn remove_into_wall(&mut self, n: Vec3) {
-        let v = self.body.velocity;
-        let into = v[0] * n[0] + v[2] * n[2];
-        if into < 0.0 {
-            self.body.velocity[0] -= into * n[0];
-            self.body.velocity[2] -= into * n[2];
+    /// SPEC-0018 Slide response against a wall of horizontal normal `n` (push, then the clips).
+    /// With the velocity plus this tick's step into the wall, a step longer than 0.1 is taken
+    /// back along n: a character that leaps or runs at a mesh edge ends inside it and slides
+    /// along. Without the take-back it ended on or past the edge line, off the mesh, and was put
+    /// back where it had been on every tick (user report 224: Ixi stuck on walls and houses).
+    fn respond(&mut self, n: Vec3, depth: f32, push: bool, step: Vec3) {
+        let dot = |a: Vec3| a[0] * n[0] + a[2] * n[2];
+        let (v, l, f) = (dot(self.body.velocity), dot(step), dot(self.body.force));
+        if v + l >= 0.0 && f >= 0.0 && depth <= 0.05 {
+            return;
+        }
+        let mut shift = if push { depth } else { 0.0 };
+        if v + l < 0.0 {
+            self.body.velocity[0] -= v * n[0];
+            self.body.velocity[2] -= v * n[2];
+            if (step[0] * step[0] + step[1] * step[1] + step[2] * step[2]).sqrt() > 0.1 {
+                shift -= l;
+            }
+        }
+        self.body.position[0] += shift * n[0];
+        self.body.position[2] += shift * n[2];
+        if f < 0.0 {
+            self.body.force[0] -= f * n[0];
+            self.body.force[2] -= f * n[2];
         }
     }
 }
@@ -509,6 +546,89 @@ mod tests {
             assert_eq!(w.blocked, pushed, "next {next}");
             assert_eq!(w.position()[2] > 101.0, pushed, "next {next}");
         }
+    }
+
+    /// TV-0056-15 to 18: the confinement's edge push, the take-back of the predicted test, the
+    /// off-mesh restore and the far triangle's reach.
+    #[test]
+    fn confinement_test_vectors() {
+        let one = |t: [Vec3; 3]| [NavMesh { neighbours: vec![[-1, -1, -1]], triangles: vec![t], ..Default::default() }];
+        let near = one([[-50.0, 0.0, -50.0], [50.0, 0.0, -50.0], [-50.0, 0.0, 50.0]]);
+        let far = one([[100.0, 0.0, 100.0], [200.0, 0.0, 100.0], [100.0, 0.0, 200.0]]);
+        let run = |m: &[NavMesh], p: Vec3, saved: Vec3, step: Vec3| {
+            let mut w = Walker::new(p, [0.0, 0.0, 1.0], 1.175, 1.0, 0);
+            (w.mesh, w.current, w.saved) = (Some(0), Some(0), saved);
+            w.confine(m, step);
+            (w.position(), w.blocked)
+        };
+        let close = |a: Vec3, b: Vec3| (0..3).all(|k| (a[k] - b[k]).abs() < 1e-3);
+        let still = [0.0; 3];
+        assert_eq!(run(&near, [-49.5, 0.0, 0.0], still, still), ([-49.5, 0.0, 0.0], false));
+        let (p, b) = run(&near, [-51.0, 0.0, 0.0], still, still);
+        assert!(close(p, [-50.0, 0.0, 0.0]) && b);
+        let (p, b) = run(&near, [-49.9, 0.0, 0.0], still, [-0.3, 0.0, 0.0]);
+        assert!(close(p, [-49.6, 0.0, 0.0]) && b, "{p:?}");
+        let (p, b) = run(&near, [-51.0, 0.0, -51.0], [-45.0, 0.0, 0.0], still);
+        assert!(close(p, [-45.0, 0.0, 0.0]) && b);
+        for x in [101.0, 99.5] {
+            let (p, b) = run(&far, [x, 0.0, 150.0], still, still);
+            assert!(close(p, [101.175, 0.0, 150.0]) && b, "{p:?}");
+        }
+    }
+
+    /// A leap along a wall slides: the step's part along the edge is kept on every tick.
+    #[test]
+    fn a_leap_at_an_edge_slides_along_it() {
+        let meshes = [square()];
+        let f = std::f32::consts::FRAC_1_SQRT_2;
+        let mut w = Walker::new([9.0, 0.0, 1.0], [f, 0.0, f], 1.0, 5.5, 1);
+        w.assign_mesh(Some(0), &meshes);
+        for _ in 0..20 {
+            w.motion_tick([0.0, 0.0, 0.386], &meshes, flat);
+        }
+        // 20 steps of 0.273 along z from 1.0.
+        assert!(w.position()[2] > 6.0 && w.position()[0] <= 10.0, "{:?}", w.position());
+    }
+
+    /// A slow walk at a slant into an edge slides along it at any map coordinate, round its
+    /// corner too (R-0300; user report 224).
+    #[test]
+    fn a_slant_walk_slides_along_the_edge() {
+        for (ox, oz) in [(0.0, 0.0), (112.28, 1549.31), (-839.08, 2282.72), (1017.3, -1923.7)] {
+            let v = |x: f32, z: f32| [ox + x, 0.0, oz + z];
+            let m = [NavMesh { neighbours: vec![[-1, -1, 1], [0, -1, -1]], triangles: vec![[v(0.0, 0.0), v(31.0, 4.3), v(0.0, 40.0)], [v(0.0, 40.0), v(-20.0, 13.0), v(0.0, 0.0)]], ..Default::default() }];
+            // Shoved out past the edge on every tick too, as by a hero who keeps pushing.
+            for (step, shove) in [(0.083, 0.0), (0.25, 0.0), (0.083, 0.3), (0.25, 0.3)] {
+                let mut w = Walker::new(v(25.0, 4.0), [-0.8, 0.0, -0.6], 1.0, 5.5, 0);
+                (w.mesh, w.current, w.saved) = (Some(0), Some(0), w.position());
+                let mut held = 0;
+                let ticks = (20.0 / step) as usize;
+                for _ in 0..ticks {
+                    let p = w.position();
+                    if w.blocked && p[0] > ox + 3.0 {
+                        w.body.position[2] -= shove;
+                    }
+                    w.motion_tick([0.0, 0.0, step], &m, flat);
+                    held += usize::from(hdist(p, w.position()) < 0.1 * step);
+                }
+                assert!(held == 0 && w.blocked, "{held} of {ticks} at ({ox}, {oz}) step {step} shove {shove}");
+                assert!(m[0].locate_full(w.position()).is_some());
+            }
+        }
+    }
+
+    /// A goal off the mesh does not make a far triangle's edges the character's walls (R-0300).
+    #[test]
+    fn an_off_mesh_goal_keeps_the_own_triangle() {
+        let tri = |x: f32| [[x, 0.0, 0.0], [x + 10.0, 0.0, 0.0], [x, 0.0, 10.0]];
+        let meshes = [NavMesh { neighbours: vec![[-1, -1, -1]; 2], triangles: vec![tri(0.0), tri(100.0)], ..Default::default() }];
+        let mut w = Walker::new([2.0, 0.0, 2.0], [0.0, 0.0, 1.0], 1.0, 5.5, 10);
+        w.assign_mesh(Some(0), &meshes);
+        for _ in 0..10 {
+            w.nav_step(&meshes, [120.0, 0.0, 2.0], [120.0, 0.0, 2.0]);
+            w.motion_tick([0.0; 3], &meshes, flat);
+        }
+        assert!(hdist(w.position(), [2.0, 0.0, 2.0]) < 1e-3 && !w.blocked, "{:?}", w.position());
     }
 
     fn square() -> NavMesh {
