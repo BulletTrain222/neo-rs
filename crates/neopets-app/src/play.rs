@@ -1436,8 +1436,10 @@ enum Wait {
     HeroOneShot,
     /// While the hero is occupied (IsHeroOccupied).
     HeroFree,
-    /// While the current world's trigger record stays non-zero.
+    /// WaitTillLeaveTrigger: while the current world's trigger record reads neither 0 nor 3.
     Inside(u16),
+    /// While the current world's trigger record reads anything but exactly 0.
+    Idle(u16),
     /// Until a module word of a pack is 0.
     Word(u32, u8),
     /// Until the hero holds an item.
@@ -3704,6 +3706,22 @@ impl Play {
         out
     }
 
+    /// SPEC-0028 Projectile versus placed objects: each drawn placed object's own solid header
+    /// volumes with its pose, for the enemy shots (index, pose, volumes in the rest frame). Without
+    /// it the Skeleton Archers of 1249 shot through the closed gate (user reports 243 to 245). The
+    /// 150-unit gate is not read: what point of the object it measures from is not given.
+    fn shot_objects(&self) -> Vec<(usize, ground::OwnerPose, Vec<neopets_sim::trigger::Volume>)> {
+        let w = &self.world;
+        let solid = |h: &neopets_data::trigger::ObjectHeader| -> Vec<_> { h.volumes.iter().map(sim_volume).filter(|v| v.solid_for_shot(w.collis_mask)).collect() };
+        w.headers
+            .iter()
+            .enumerate()
+            .filter_map(|(i, h)| Some((i, solid(h.as_ref()?))))
+            .filter(|(_, v)| !v.is_empty())
+            .filter_map(|(i, v)| Some((i, ground::OwnerPose { current: self.object_matrix(w.pack, i)?, rest: w.objects.get(i)?.as_ref()?.rest }, v)))
+            .collect()
+    }
+
     /// Diagnostic (NEOPETS_TRACE_EYE_LINE): what blocks player 1's camera sight line, from the
     /// eye to the focus.
     pub fn debug_eye_line(&self) -> String {
@@ -4034,7 +4052,7 @@ impl Play {
     /// immediate). A slot borrowed by the 1023 chase scene keeps the scene's region: the pass's
     /// loads are passed over until the scene returns it (`Action::BorrowSlot`).
     fn cycle_pass(&mut self, pack: u32, index: u16, slot: u8, candidates: [i32; 3], next: usize) -> Vec<Action> {
-        if self.world.pack != pack || self.world.records.get(&index).is_none_or(|r| r.state == 0) {
+        if self.world.pack != pack || self.world.records.get(&index).is_none_or(|r| matches!(r.state, 0 | 3)) {
             return vec![Action::LoadRegion { slot, region: None }, Action::Bits { word: 30 + slot, set: 0, clear: 1 }];
         }
         // A slot borrowed by a scene (the 1023 chase start) is left alone, its walks too: the
@@ -4085,7 +4103,8 @@ impl Play {
             Wait::WheelSpin => self.wheel_spin.is_none(),
             Wait::HeroFree => !self.hero_busy(),
             Wait::HeroOneShot => self.player.loco.state != neopets_sim::hero::ONE_SHOT,
-            Wait::Inside(i) => self.world.records.get(&i).is_none_or(|r| r.state == 0),
+            Wait::Inside(i) => self.world.records.get(&i).is_none_or(|r| matches!(r.state, 0 | 3)),
+            Wait::Idle(i) => self.world.records.get(&i).is_none_or(|r| r.state == 0),
             Wait::Word(pack, w) => self.state.word_of(pack, w) == 0,
             Wait::Item(item) => self.state.has_item(item),
             Wait::Inner(i) => self.state.burrows.as_ref().and_then(|b| b.mains.get(i)).is_none_or(|m| m.inner.state == 2),
@@ -5032,6 +5051,7 @@ impl Play {
                     self.apply(&[Action::SetObjTime { obj, seconds: (r as f64 / 100.0) as f32 }]);
                 }
                 Action::WaitInside { index } => return Some(Wait::Inside(index)),
+                Action::WaitIdle { index } => return Some(Wait::Idle(index)),
                 Action::WaitWord { word } => return Some(Wait::Word(pack, word)),
                 Action::WaitItem { item } => return Some(Wait::Item(item)),
                 Action::ActivateTimer { start, limit, up } => self.state.timer.activate(start, limit, up),
@@ -5400,11 +5420,20 @@ impl Play {
         )
     }
 
-    /// A target play's anchor point: the hero at half its height, or an animated object's origin.
+    /// A target play's anchor point: the hero at half its height, or an animated object's look-at
+    /// anchor (+0x190), the rest translation plus the mesh's low corner, set at load and not moved
+    /// by its poses (SPEC-0028 section 7.1 Setup, SPEC-0027 Starting a play). The bare origin of
+    /// 1249's doors is the middle of the world at ceiling height, and the plate cameras showed the
+    /// ceiling (user report 246).
     fn target_anchor(&self, pack: u32, t: neopets_sim::level::CameraTarget) -> Option<[f32; 3]> {
         match t {
             neopets_sim::level::CameraTarget::Hero => Some(add(self.player.loco.position(), [0.0, 0.5 * HERO_HEIGHT, 0.0])),
-            neopets_sim::level::CameraTarget::Object(i) => self.object_matrix(pack, i).map(|m| [m[12], m[13], m[14]]),
+            neopets_sim::level::CameraTarget::Object(i) => {
+                let w = [&self.world].into_iter().chain(self.other.as_ref()).find(|w| w.pack == pack)?;
+                let o = w.objects.get(i)?.as_ref()?;
+                let corner = o.mesh_box.unwrap_or_default().0;
+                Some(std::array::from_fn(|k| o.rest[12 + k] + corner[k]))
+            }
         }
     }
 
@@ -5466,8 +5495,7 @@ impl Play {
         // A joiner (net.rs) shows the host's cameras, not its own game's scripted ones.
         match self.cut.filter(|c| c.state != 0 && !self.net_follow).and_then(|c| c.last) {
             Some(p) => match self.cut_target.and_then(|(pack, t)| self.target_anchor(pack, t)) {
-                // The hero's anchor is taken at half its height and an object's at its origin
-                // (the anchors are not given).
+                // The hero's anchor is taken at half its height (it is not given).
                 Some(at) => {
                     let (f, u) = neopets_sim::scene::look_at(p.eye, at);
                     (p.eye, f, u, p.focal)
@@ -12320,6 +12348,14 @@ impl Play {
             }
             self.apply_for(&out.actions, Some(key));
         }
+    }
+
+    /// The decay of the trigger records, after the threads are resumed (SPEC-0030 Layout section 3
+    /// and Behavior 1 step 2). Before them, a thread waiting for exactly 0 saw the one tick in
+    /// which a plate that the hero leaves and a block still holds reads 0: 1247's gate closed and
+    /// opened again, with its scene (user report 238).
+    fn trigger_decay(&mut self) {
+        let frame = self.ticks as i64;
         for r in self.world.records.values_mut() {
             r.decay(frame);
         }
@@ -13552,6 +13588,7 @@ impl Play {
                 }
             }
         }
+        let mut stepped = false;
         if self.job.is_none() {
             self.state.hero.swap_mode = self.swap_mode;
             self.state.hero.selected = self.hero_index;
@@ -13582,6 +13619,7 @@ impl Play {
             let swapping = self.swap.is_some();
             if !swapping {
                 self.trigger_step();
+                stepped = true;
             }
             let pack = self.world.pack;
             self.state.entity_hp = self.characters.iter().filter(|c| c.pack == pack).filter_map(|c| Some((c.entity?, c.hp.max(0)))).collect();
@@ -13637,6 +13675,9 @@ impl Play {
         }
         if self.swap.is_none() {
             self.run_threads();
+        }
+        if stepped {
+            self.trigger_decay();
         }
         if std::env::var_os("NEOPETS_TRACE_NPCWALK").is_some() {
             self.npc_audit_step();
@@ -13712,12 +13753,16 @@ impl Play {
                 }
             }
             // SPEC-0031 Animated-object sounds: a slot's start plays once (do-not-restart) on
-            // the area slot at the object (its rest position stands in for the reference centre),
+            // the area slot at the object (its reference centre, +0x180, taken at its rest
+            // translation: the low corner of its mesh plus half the size, SPEC-0028 section 7.1),
             // and its end stops that cue there; only the current world's area slot sounds.
             if w.pack == current {
                 for (i, o) in w.object_anims.iter().enumerate() {
                     if o.sound_start.is_some() || o.sound_stop.is_some() {
-                        let at = w.objects.get(i).and_then(|ob| ob.as_ref()).map(|ob| [ob.rest[12], ob.rest[13], ob.rest[14]]);
+                        let at = w.objects.get(i).and_then(|ob| ob.as_ref()).map(|ob| {
+                            let (corner, size) = ob.mesh_box.unwrap_or_default();
+                            std::array::from_fn(|k| ob.rest[12 + k] + corner[k] + 0.5 * size[k])
+                        });
                         // NEOPETS_TRACE_AREA: each animated-object sound start and stop (diagnostic).
                         if std::env::var_os("NEOPETS_TRACE_AREA").is_some() {
                             println!("AREA tick {}: object {i} of {} sound start {:?} stop {:?} at {at:?} (state {}, time {:.3})", self.ticks, w.pack, o.sound_start, o.sound_stop, o.state, o.time);
@@ -15763,12 +15808,36 @@ impl Play {
         let gap = self.player.loco.body.gap;
         // The shield-Mote slot's element kind (SPEC-0029 Behavior 9 rule 2).
         let shield = self.equipment.motes[self.hero_index.min(1)][1].map(|m| neopets_sim::mote::element(Some(m)));
+        let objects = if self.shots.live() > 0 { self.shot_objects() } else { Vec::new() };
         let events = {
             let world = &self.world;
             let owner_exists = |id: u64| owners.contains_key(&id);
             let owner_body = |id: u64| owners.get(&id).copied();
             let ground = |x: f32, z: f32, c: f32| world.ground_at(x, z, c);
-            let wall = |a: [f32; 3], b: [f32; 3]| world.ground.as_ref().is_some_and(|g| !g.segment_clear(a, b, true));
+            // SPEC-0029 Behavior 9 World collision, with a grid cell under the shot: the trailing
+            // segment against every frame record of that cell (SPEC-0018: no type or gate filter,
+            // and no raised points: this is not the segment query), then the solid primitives, the
+            // movable blocks and the placed objects, each in its rest frame.
+            let cell = |p: [f32; 3]| world.ground.as_ref().filter(|g| g.has_cell(p[0], p[2]));
+            // NEOPETS_TRACE_SHOT_STOPS: what stops each enemy shot, and the hits on the hero.
+            let trace = std::env::var_os("NEOPETS_TRACE_SHOT_STOPS").is_some();
+            let wall = |a: [f32; 3], b: [f32; 3]| {
+                let hit = cell(b).and_then(|g| g.frames_at(b[0], b[2]).into_iter().find(|f| f.crossed_by(a, b)));
+                if let (true, Some(f)) = (trace, &hit) {
+                    println!("      shot stopped at ({:.2}, {:.2}, {:.2}) by a wall of type {}", b[0], b[1], b[2], f.kind);
+                }
+                hit.is_some()
+            };
+            let solid = |a: [f32; 3], b: [f32; 3], r: f32| {
+                let prim = || cell(b).is_some() && world.solids.iter().any(|v| v.solid_for_shot(world.collis_mask) && v.stops_shot(a, b, r));
+                let block = || world.blocks.iter().any(|k| k.active != 0 && contact::push(b, &k.shape(), r).is_some());
+                let object = || objects.iter().find(|(_, pose, vols)| vols.iter().any(|v| v.stops_shot(rest_point(pose, a), rest_point(pose, b), r))).map(|o| o.0);
+                let by = if prim() { Some("a solid primitive".to_string()) } else if block() { Some("a block".to_string()) } else { object().map(|i| format!("object {i}")) };
+                if let (true, Some(by)) = (trace, &by) {
+                    println!("      shot stopped at ({:.2}, {:.2}, {:.2}) by {by}", b[0], b[1], b[2]);
+                }
+                by.is_some()
+            };
             let env = neopets_sim::projectile::Env {
                 hero,
                 hero_radius: contact::HERO_RADIUS,
@@ -15783,6 +15852,7 @@ impl Play {
                 target_body: &owner_body,
                 ground: &ground,
                 wall: &wall,
+                solid: &solid,
             };
             self.shots.tick(&env)
         };
@@ -15791,6 +15861,9 @@ impl Play {
         for ev in events {
             match ev {
                 neopets_sim::projectile::Event::Hero { damage, blocked, element, .. } => {
+                    if std::env::var_os("NEOPETS_TRACE_SHOT_STOPS").is_some() {
+                        println!("      shot met the hero on tick {}: damage {damage} blocked {blocked}", self.ticks);
+                    }
                     // SPEC-0029 Behavior 9: D = max(0, F(damage - S)) with the shield block, the
                     // armour and the body item of SPEC-0036 (the curse and strength scale was
                     // applied at spawn), then the blocked quarter.

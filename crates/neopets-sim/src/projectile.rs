@@ -5,9 +5,8 @@
 //!
 //! Not covered: the effects and trails (SPEC-0034), the hold word, the mote eater's drain (built by the host from the event), the
 //! status roll on the owner after a reflection (enemy statuses are not built), the summon of a lobbed shot (Behavior 31), the owner's own block query after a reflection (enemies do not guard
-//! here), the shield Mote's charge, and the world
-//! test against static meshes, primitives and moving objects: the build tests the segment
-//! against the cell's frame-record walls instead (R-0016).
+//! here), and the shield Mote's charge. The world itself (walls, primitives, blocks, placed
+//! objects) is tested by the host (`Env::wall`, `Env::solid`).
 
 use crate::hero::Vec3;
 use crate::rng::Rng;
@@ -119,8 +118,11 @@ pub struct Env<'a> {
     pub target_body: &'a dyn Fn(u64) -> Option<(Vec3, f32, f32)>,
     /// Ground height under (x, z), probed from a ceiling.
     pub ground: &'a dyn Fn(f32, f32, f32) -> Option<f32>,
-    /// A wall lies on the segment.
+    /// A frame record of the cell under the second point lies on the segment.
     pub wall: &'a dyn Fn(Vec3, Vec3) -> bool,
+    /// A solid primitive, movable block or placed object stops a shot of this radius that came
+    /// from the first point to the second this tick.
+    pub solid: &'a dyn Fn(Vec3, Vec3, f32) -> bool,
 }
 
 fn sub(a: Vec3, b: Vec3) -> Vec3 {
@@ -396,11 +398,13 @@ impl Pool {
                             continue;
                         }
                     }
-                } else if !p.s.ignore_world {
-                    let flown = (p.s.lifetime - p.life) as f32;
-                    let back = flown.min(5.0);
+                } else {
+                    // The trailing segment is |v| x |v| x min(ticks flown, 5) long (|v| twice, a
+                    // quirk of the original); the ignore-world flag skips this test alone.
+                    let back = len(p.velocity) * ((p.s.lifetime - p.life) as f32).min(5.0);
                     let a = std::array::from_fn(|k| p.position[k] - p.velocity[k] * back);
-                    if (env.wall)(a, p.position) {
+                    let before = sub(p.position, p.velocity);
+                    if (!p.s.ignore_world && (env.wall)(a, p.position)) || (env.solid)(before, p.position, p.s.radius) {
                         release(p, &mut out);
                         *slot = None;
                         continue;
@@ -606,6 +610,42 @@ mod tests {
             target_body: &|_| None,
             ground,
             wall,
+            solid: &|_, _, _| false,
+        }
+    }
+
+    #[test]
+    fn solids_stop_a_shot_and_the_trailing_segment_is_short() {
+        // SPEC-0029 Behavior 9 World collision step 2, with its test vector: velocity 0.5 along x,
+        // 10 ticks flown: the segment from (10, 2, 5) back to (8.75, 2, 5).
+        let (o, g) = (|_| true, |_, _, _| None);
+        let seen = std::cell::RefCell::new(Vec::new());
+        let w = |a: Vec3, b: Vec3| {
+            seen.borrow_mut().push((a, b));
+            false
+        };
+        let shot = |ignore_world| {
+            let mut pool = Pool::default();
+            pool.submit(Setup { kind: 0, start: [0.0, 2.0, 5.0], velocity: [0.5, 0.0, 0.0], lifetime: 100, radius: 0.5, ignore_world, ..spell(0, 1, 0, [0.0; 3], [1.0, 0.0, 0.0], 0) });
+            let mut p = pool.slots[0].unwrap();
+            (p.position, p.life) = ([9.5, 2.0, 5.0], 90);
+            pool.slots[0] = Some(p);
+            pool
+        };
+        let far = [500.0, 0.0, 500.0];
+        let mut pool = shot(false);
+        pool.tick(&env(far, &o, &g, &w));
+        assert_eq!(seen.borrow().as_slice(), &[([8.75, 2.0, 5.0], [10.0, 2.0, 5.0])]);
+        assert_eq!(pool.live(), 1);
+        // A closed gate (user report 243) ends it, and one with the ignore-world flag too, which
+        // skips only the segment.
+        for flag in [false, true] {
+            let mut pool = shot(flag);
+            let mut e = env(far, &o, &g, &w);
+            e.solid = &|a, b, r| a == [9.5, 2.0, 5.0] && b == [10.0, 2.0, 5.0] && r == 0.5;
+            seen.borrow_mut().clear();
+            pool.tick(&e);
+            assert_eq!((pool.live(), seen.borrow().len()), (0, usize::from(!flag)));
         }
     }
 
@@ -767,6 +807,7 @@ mod tests {
             target_body: &|_| None,
             ground: &g,
             wall: &w,
+            solid: &|_, _, _| false,
         };
         // It lands once past 2.0 from the start (tick 2); the first pulse comes 61 ticks later,
         // then one every 60 (the timer is set to 60 and counts down the same tick).

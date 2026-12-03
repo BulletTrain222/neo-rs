@@ -1154,7 +1154,7 @@ impl Enemy {
             return base;
         }
         let id = if moving { 142 } else { 115 + rng.index(5) };
-        if (v.has)(id) {
+        if (v.has)(self.shown(id)) {
             self.idle_variant = Some(id);
             id
         } else {
@@ -1164,15 +1164,24 @@ impl Enemy {
     }
 
     /// The id that plays for a requested id: its flying form while airborne (`fly_step`; 141
-    /// for the agro idle), else the id itself.
+    /// for the agro idle), else the id itself. A Can Fly 2 row (the Restless Spirit and the Death
+    /// Knight among them) keeps the ground ids of the rush and strafe holds (22 and 31), of the
+    /// idle outside agro and of its fidgets (SPEC-0038 Behavior 44 and Behavior 8).
     fn shown(&self, id: u32) -> u32 {
         if !self.airborne() {
             id
         } else if self.state == 19 && matches!(id, 0 | 1) {
             141
+        } else if self.p.can_fly == 2 && matches!(id, 0 | 22 | 31 | 115..=119) {
+            id
         } else {
             fly_anim(id)
         }
+    }
+
+    /// The aim weight of the holds: row 0x84, for a flyer 0x88 (SPEC-0038 Behavior 44).
+    fn hold_turn(&self) -> f32 {
+        if self.airborne() { self.p.fly_turn } else { self.p.turn }
     }
 
     /// The walking step arrived, or had nowhere to go (SPEC-0029 Behavior 25, SPEC-0056 Navigation
@@ -1196,10 +1205,19 @@ impl Enemy {
     /// restart it, so a follow-through asked for on a strike's last frames read as ended at once,
     /// and waiting to see it playing froze the Crokabek in the air (user's report 30).
     fn through(&mut self, id: u32, v: &View, a: &mut Act) -> bool {
-        let shown = self.shown(id);
-        if !(v.has)(shown) {
+        if !(v.has)(self.shown(id)) {
             return true;
         }
+        self.asked(id, v, a)
+    }
+
+    /// The same for an ordinary request, which is made without a table test: an id the table
+    /// lacks plays clip 0 of the main set, and the wait is for that clip's end (SPEC-0038
+    /// Behavior 44 Melee defence, SPEC-0040 Behavior 3D). Only the attack phases, the fidgets and
+    /// a few others are tested first (`through`). A Death Knight has no dodge clip: skipped, his
+    /// dodge ended on the tick it began, and the swing he had dodged hit him (user report 242).
+    fn asked(&mut self, id: u32, v: &View, a: &mut Act) -> bool {
+        let shown = self.shown(id);
         a.anim = Some(id);
         if self.through != Some(id) {
             self.through = Some(id);
@@ -1670,25 +1688,21 @@ impl Enemy {
         a
     }
 
-    /// The flying forms and the row speed (SPEC-0040 Behavior 14D item 7): the animation's flying
-    /// id (141 for the agro idle), then F = v / 30 along the movement class axis while a flying
-    /// locomotion id plays (v the agro velocity in state 19, else the idle velocity); the
-    /// sequencer's states 7, 8, 9 and 12 push forward whatever the animation; the dodges 53, 54,
-    /// 138 and 139 stop it.
+    /// The flying forms and the row speed (SPEC-0040 Behavior 14D item 7): the id that plays
+    /// (`shown`), then F = v / 30 along the movement class axis while a flying locomotion id plays
+    /// (v the agro velocity in state 19, else the idle velocity). In the sequencer's states 7, 8, 9
+    /// and 12 any other animation gets F forward: for Can Fly 1 only during the attack (agro outer
+    /// sub-state 2), for Can Fly 2 by the sequencer word alone, which keeps its value after the
+    /// attack, so a Death Knight that has charged drifts on until his next attack (SPEC-0038
+    /// Behavior 13 Flyers). The missile dodges 138 and 139 (Can Fly 1) or 53 and 54 (Can Fly 2)
+    /// stop it.
     fn fly_step(&self, a: &mut Act) {
-        if let Some(id) = a.anim {
-            a.anim = Some(if self.state == 19 && matches!(id, 0 | 1) { 141 } else { fly_anim(id) });
-        }
+        a.anim = a.anim.map(|id| self.shown(id));
         let v = if self.state == 19 { self.p.fly_agro } else { self.p.fly_idle } / 30.0;
-        let axis = if self.state == 19 && self.outer == 2 && matches!(self.seq, 7..=9 | 12) {
-            Some([0.0, 0.0, 1.0])
-        } else {
-            a.anim.and_then(fly_axis)
-        };
-        a.fly = match a.anim {
-            Some(53 | 54 | 138 | 139) => None,
-            _ => axis.map(|d| d.map(|c| c * v)),
-        };
+        let pushed = matches!(self.seq, 7..=9 | 12) && (self.p.can_fly == 2 || (self.state == 19 && self.outer == 2));
+        let axis = a.anim.and_then(fly_axis).or(pushed.then_some([0.0, 0.0, 1.0]));
+        let dodge = if self.p.can_fly == 2 { matches!(a.anim, Some(53 | 54)) } else { matches!(a.anim, Some(138 | 139)) };
+        a.fly = axis.filter(|_| !dodge).map(|d| d.map(|c| c * v));
     }
 
     /// The goal height for the host's height keeper (SPEC-0040 Behavior 14D item 7): can-fly 1
@@ -2424,12 +2438,11 @@ impl Enemy {
         }
         if self.line_wait >= 1 {
             a.anim = Some(self.idle(false, v, rng));
-            let w = if self.p.can_fly != 0 { self.p.fly_turn } else { self.p.turn };
-            a.face = Some((v.hero, w));
+            a.face = Some((v.hero, self.hold_turn()));
             self.line_wait -= 1;
         } else if self.line_arrived {
             let id = if self.airborne() { 163 } else { 73 };
-            if self.through(id, v, a) {
+            if self.asked(id, v, a) {
                 self.through = None;
                 self.line_wait = rng.range(600, 800);
                 self.line_point = self.stand_off(50.0, v, rng);
@@ -2456,13 +2469,19 @@ impl Enemy {
         let d = self.p.defence;
         // The melee latch (0xB88): set whenever the hero swings with the defence hold below 1
         // (even when the reach or arc test then fails), cleared when the swing ends, so a swing
-        // is judged once, on its first tick with the hold run out.
+        // is judged once. The whole check, the latch with it, runs on no barred tick (outer 10, or
+        // an attack past its wind-up): a swing that began while the enemy was cutting is judged on
+        // the first tick he is free. It was used up unjudged before, and a Death Knight, who
+        // attacks nearly without a pause, hardly ever defended (user report 242).
         let swinging = v.hero_swing.is_some();
-        let edge = swinging && !self.swing_latch && self.defence_hold < 1;
-        if !swinging {
-            self.swing_latch = false;
-        } else if self.defence_hold < 1 {
-            self.swing_latch = true;
+        let barred = self.outer == 10 || (self.outer == 2 && ![0, 1, 5].contains(&self.seq));
+        let edge = !barred && swinging && !self.swing_latch && self.defence_hold < 1;
+        if !barred {
+            if !swinging {
+                self.swing_latch = false;
+            } else if self.defence_hold < 1 {
+                self.swing_latch = true;
+            }
         }
         if self.outer != 10 && !(self.outer == 2 && self.seq == 5) && self.defence_hold < 1 && v.missile_threat {
             // Every slot whose path meets the body rolls both chances, with no break after the
@@ -2481,8 +2500,7 @@ impl Enemy {
                 return;
             }
         }
-        let gate = self.outer != 10 && !(self.outer == 2 && ![0, 1, 5].contains(&self.seq)) && self.defence_hold < 1;
-        if let (true, true, Some(class)) = (edge, gate, v.hero_swing) {
+        if let (true, Some(class)) = (edge, v.hero_swing) {
             let off = sub(v.position, v.hero);
             let reach = len(off) < DEFENCE_REACH && dot(v.hero_facing, unit(off)) > DEFENCE_ARC;
             if reach {
@@ -2531,7 +2549,7 @@ impl Enemy {
                     }
                 }
                 let id = if self.outer == 5 { 55 } else { self.inner };
-                if self.through(id, v, a) {
+                if self.asked(id, v, a) {
                     self.defence_exit(rng);
                 }
             }
@@ -2616,7 +2634,7 @@ impl Enemy {
                         }
                     }
                     1 => {
-                        self.hold_anim(22, self.p.turn, v, a);
+                        self.hold_anim(22, self.hold_turn(), v, a);
                         if self.route {
                             if d < rmin {
                                 self.inner = 2;
@@ -2650,8 +2668,7 @@ impl Enemy {
                             // The 0.25 blend, then the class handler's aim at the row hold weight
                             // (0x84; 0x88 for a flyer): an effective 1 - 0.75 (1 - w) (SPEC-0038
                             // outer 3 inner 4).
-                            let w = if self.p.can_fly != 0 { self.p.fly_turn } else { self.p.turn };
-                            self.hold_anim(25, 1.0 - 0.75 * (1.0 - w), v, a);
+                            self.hold_anim(25, 1.0 - 0.75 * (1.0 - self.hold_turn()), v, a);
                             if d > dmax {
                                 self.inner = 3;
                             } else if d < dmin {
@@ -2799,7 +2816,7 @@ impl Enemy {
                 tests(self);
             }
             10 => {
-                self.hold_anim(31, self.p.turn, v, a);
+                self.hold_anim(31, self.hold_turn(), v, a);
                 self.hold -= 1;
                 if self.hold <= 0 {
                     let r = rng.range(1, 3);
@@ -2850,7 +2867,7 @@ impl Enemy {
                     a.anim = Some(60);
                     self.stun <= 0
                 }
-                _ => self.through(first, v, a),
+                _ => self.asked(first, v, a),
             };
             if !done {
                 return;
@@ -3335,6 +3352,88 @@ mod tests {
         v.hero_swing = Some(0);
         e.tick(&v, &mut rng);
         assert_ne!(e.outer, 7, "8.0 is not within the reach");
+    }
+
+    #[test]
+    fn a_swing_begun_while_the_defence_is_barred_is_judged_afterwards() {
+        // SPEC-0038 Behavior 44 Melee defence, the latch (user report 242).
+        let has = |_| true;
+        let mut rng = Rng::seeded(3);
+        let mut p = skeleton();
+        p.defence = Defence { hold: 30, block: [100.0; 3], exit: (5.0, 5.0), ..Defence::default() };
+        let mut e = Enemy::new(p, Spawn::default(), &mut rng);
+        (e.state, e.outer, e.seq) = (19, 2, 3);
+        let mut v = view([4.0, 0.0, 0.0], &has);
+        v.hero_swing = Some(0);
+        e.defend(&v, &mut rng);
+        assert_eq!((e.outer, e.swing_latch), (2, false), "barred mid-attack: nothing is judged or latched");
+        e.outer = 1;
+        e.defend(&v, &mut rng);
+        assert_eq!((e.outer, e.swing_latch), (7, true), "the same swing is judged once he is free");
+        // A swing that ends and one that begins while the check is barred count as one.
+        (e.outer, e.seq, e.defence_hold) = (2, 3, 0);
+        v.hero_swing = None;
+        e.defend(&v, &mut rng);
+        v.hero_swing = Some(0);
+        e.outer = 1;
+        e.defend(&v, &mut rng);
+        assert_eq!(e.outer, 1);
+    }
+
+    #[test]
+    fn a_dodge_without_a_clip_plays_clip_0_to_its_end() {
+        // The Death Knight (Can Fly 2) lacks 138, 139 and 140 (SPEC-0065 rule 4; user report 242).
+        let has = |id: u32| !matches!(id, 53..=55 | 138..=140);
+        let mut rng = Rng::seeded(3);
+        let mut p = skeleton();
+        p.can_fly = 2;
+        p.defence = Defence { hold: 30, dodge: [101.0; 3], exit: (5.0, 5.0), ..Defence::default() };
+        let mut e = Enemy::new(p, Spawn::default(), &mut rng);
+        (e.state, e.outer, e.recovery) = (19, 1, 1000);
+        let mut v = view([4.0, 0.0, 0.0], &has);
+        v.hero_swing = Some(0);
+        assert_eq!((e.tick(&v, &mut rng).anim, e.outer), (Some(140), 5));
+        v.hero_swing = None;
+        v.clip = Clip { action: 140, progress: 0.5, finished: false };
+        for _ in 0..77 {
+            e.tick(&v, &mut rng);
+            assert_eq!(e.outer, 5);
+        }
+        v.clip.progress = 1.0;
+        e.tick(&v, &mut rng);
+        assert_eq!(e.outer, 0);
+        // An attack phase without a clip is still skipped.
+        let mut a = Act::default();
+        assert!(e.through(55, &v, &mut a) && a.anim.is_none());
+    }
+
+    #[test]
+    fn can_fly_2_keeps_some_ground_ids_and_drifts_after_a_charge() {
+        // SPEC-0038 Behaviors 8, 13 (Flyers) and 44.
+        let mut rng = Rng::seeded(3);
+        let mut p = skeleton();
+        (p.can_fly, p.fly_idle, p.fly_agro) = (2, 2.0, 6.0);
+        let mut e = Enemy::new(p, Spawn::default(), &mut rng);
+        assert_eq!([0, 115, 22, 31, 25, 21, 55].map(|id| e.shown(id)), [0, 115, 22, 31, 156, 101, 140]);
+        e.state = 19;
+        assert_eq!([0, 1, 22].map(|id| e.shown(id)), [141, 141, 22]);
+        let step = |e: &Enemy, id: u32| {
+            let mut a = Act { anim: Some(id), ..Act::default() };
+            e.fly_step(&mut a);
+            a.fly
+        };
+        // Outside the charge states only a gait clip moves him.
+        assert_eq!((step(&e, 22), step(&e, 21)), (None, Some([0.0, 0.0, 0.2])));
+        // After one (the word stays 12): forward on every other clip; the back-off keeps its axis,
+        // a missing missile dodge (138) does not stop it, and the ground ids 53 and 54 do.
+        (e.seq, e.outer) = (12, 1);
+        assert_eq!([22, 23, 140, 53].map(|id| step(&e, id)), [Some([0.0, 0.0, 0.2]), Some([0.0, 0.0, -0.2]), Some([0.0, 0.0, 0.2]), Some([0.0, 0.0, 0.2])]);
+        // A Can Fly 1 row only during the attack itself, and not in its dodge.
+        e.p.can_fly = 1;
+        assert_eq!(step(&e, 22), None);
+        e.outer = 2;
+        assert_eq!((step(&e, 44), step(&e, 53)), (Some([0.0, 0.0, 0.2]), None));
+        assert_eq!([0, 115, 22, 31].map(|id| e.shown(id)), [141, 142, 155, 132]);
     }
 
     #[test]

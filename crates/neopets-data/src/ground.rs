@@ -449,6 +449,11 @@ impl Ground {
         self.cell_at(x, z).and_then(|rec| u32_at(&self.grid, rec + 0x18)).map_or(-1, |w| (w & 0xFFFF) as i32)
     }
 
+    /// Whether the grid has a cell under (x, z).
+    pub fn has_cell(&self, x: f32, z: f32) -> bool {
+        self.cell_at(x, z).is_some()
+    }
+
     /// SPEC-0018 Segment query: both endpoints raised by 1.5 in height first (step 1, the
     /// vertical coordinate; the raised points are the ones tested), then blocked when the
     /// endpoints differ in height by more than 50, or when the segment crosses a frame record of

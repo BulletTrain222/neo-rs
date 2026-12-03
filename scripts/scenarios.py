@@ -129,6 +129,52 @@ def camera_back(out):
     return None if near > 8.0 else f'the camera is {near:.2f} from the hero after the scene'
 
 
+def scene_starts(n):
+    # How many times a scripted camera takes the view (NEOPETS_TRACE_EYE=1).
+    def test(out):
+        on = [int(t) for t, a, b in re.findall(r'^EYE (\d+) .* scene (true|false)\n(?=(?:(?!EYE ).*\n)*EYE \d+ .* scene (true|false)$)', out, re.M) if (a, b) == ('false', 'true')]
+        return None if len(on) == n else f'{len(on)} scenes, not {n} (ticks {on})'
+    return test
+
+
+def looks_at(x, y, z, within=10.0):
+    # The scripted camera's last view (SCENEVIEW) points at (x, y, z), within that many degrees.
+    def test(out):
+        seen = re.findall(r'^SCENEVIEW (\d+) eye ([-\d.]+),([-\d.]+),([-\d.]+) along ([-\d.]+),([-\d.]+),([-\d.]+)$', out, re.M)
+        if not seen:
+            return 'no scripted camera'
+        v = [float(n) for n in seen[-1][1:]]
+        to, f = [x - v[0], y - v[1], z - v[2]], v[3:]
+        size = lambda a: sum(n * n for n in a) ** 0.5
+        angle = math.degrees(math.acos(max(-1.0, min(1.0, sum(a * b for a, b in zip(to, f)) / (size(to) * size(f))))))
+        return None if angle <= within else f'the camera looks {angle:.0f} degrees past it'
+    return test
+
+
+def knight_waits(out):
+    # 1247's Death Knight: hidden in his coffin (clip 9) from tick 2 on.
+    clips = {c for t, c in re.findall(r'^ *FACING (\d+) .* clip (-?\d+) world 1247', out, re.M) if int(t) > 1}
+    return None if clips == {'9'} else f'his clips are {sorted(clips)}'
+
+
+def knight_dodges(out):
+    # 1247's Death Knight against a swing every 60 ticks: he defends at least five times, and a dodge (clips 138 to 140) runs to its end.
+    n = len(re.findall(r'defence: Death Knight enters outer [57]', out))
+    runs, last = [], None
+    for t, c in ((int(a), int(b)) for a, b in re.findall(r'^ *FACING (\d+) .* clip (-?\d+) world 1247', out, re.M)):
+        if c in (138, 139, 140):
+            runs = runs[:-1] + [runs[-1] + 1] if last == t - 1 else runs + [1]
+            last = t
+    return None if n >= 5 and max(runs, default=0) >= 75 else f'{n} defences, dodges of {runs} ticks'
+
+
+def shut_out(out):
+    # 1249's archers behind the closed gate (object 10): it stops their shots, and none reaches the hero after it has shut (tick 800).
+    met = [int(t) for t in re.findall(r'hero took \d+ \(a shot\) on tick (\d+)', out) if int(t) > 800]
+    stopped = len(re.findall(r'shot stopped at .* by object 10$', out, re.M))
+    return None if stopped > 5 and not met else f'{stopped} shots stopped by the gate, hits on ticks {met}'
+
+
 def own_trails(*named):
     # Report 237: the swing trails by holder. Tor has one, and of the enemies that strike only the named (those whose clip lists start one).
     def test(out):
@@ -356,6 +402,12 @@ SCENARIOS = [
     ('1257: the stick pushed down during the Gelert Assassin scene does not put the camera in the hero (report 234)', 'this build choice R-0305 (SPEC-0027 follow step 1)', 1200, 1257, ['--start', '1654,-1830,140'], {'NEOPETS_TRACE_EYE': '1', 'NEOPETS_TRACE_CAMSTICK': '70:128,255;600:128,128', **STILL}, camera_back),
     scene('1248: the stone eye turns to the hero and the scene ends (reports 235 and 236)', 'SPEC-0039 1248 trigger 4, SPEC-0030 row 179', 400, 1248, '-29.59,121.10,5', (), {}, 'c11', r'camera None fade to 0 bars 0 held false'),
     ('947: Tor has a swing trail and the Spyders, rolling or not, have none (report 237)', 'SPEC-0034 3.8', 4000, 947, ['--give', '100'], {'NEOPETS_TRACE_DUEL': '900', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_TRAILS': '1', 'NEOPETS_TRACE_ATTACKS': '1'}, own_trails()),
+    ('1247: a plate held by a block opens its door in one scene, whoever steps on and off it (report 238)', 'SPEC-0041 1247 CB2 to CB6', 1100, 1247, ['--start', '-14,25,3'], {'NEOPETS_TRACE_EYE': '1', 'NEOPETS_TRACE_SLIDE': '100:0:-12,34.1', 'NEOPETS_TRACE_PLACE': '700:-12,34.1;800:-14,25', **STILL}, scene_starts(1)),
+    ('1247: the Death Knight stays hidden until the hero is at his coffin (reports 239 and 240)', 'SPEC-0041 1247 CB7', 600, 1247, ['--start', '-130,-20,17'], {'NEOPETS_TRACE_FACING': 'Death Knight', 'NEOPETS_TRACE_PLACE': '60:-135,-60,17;90:-136,-80,17;120:-136,-95,17;150:-136,-106,17;700:-134.8,-124.8,17', 'NEOPETS_TRACE_GOD': '1', **STILL}, knight_waits),
+    ('1247: the Death Knight has the swing trail of his clip list (report 241)', 'SPEC-0034 1.1 and 3.8', 1500, 1247, ['--give', '100', '--start', '-135.0,-137.6,17'], {'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_TRAILS': '1', 'NEOPETS_TRACE_ATTACKS': '1', 'NEOPETS_TRACE_PRESSES': '10,70', **STILL}, own_trails('Death Knight')),
+    ('1247: the Death Knight blocks and dodges, and a dodge runs its length (report 242)', 'SPEC-0038 Defence, SPEC-0029 Layout 2', 1500, 1247, ['--give', '100', '--start', '-135.0,-137.6,17'], {'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_DEFENCE': '1', 'NEOPETS_TRACE_FACING': 'Death Knight', 'NEOPETS_TRACE_PRESSES': '10,70', **STILL}, knight_dodges),
+    ('1249: the closed gate stops the archers behind it (reports 243 to 245)', 'SPEC-0029 Behavior 9 World collision', 2000, 1249, ['--give', '100', '--start', '287,104,-15'], {'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_SHOT_STOPS': '1', 'NEOPETS_TRACE_PLACE': '20:289,107,-15;60:306,91,-15;100:317,135,-15;140:333,119,-15;400:270,70,-15;700:250,49.5,-15'}, shut_out),
+    ('1249: the plate scene looks at the door it opens (report 246)', 'SPEC-0041 1249 CB2 to CB5, SPEC-0027', 110, 1249, ['--start', '194.8,25.2,-15'], {'NEOPETS_TRACE_EYE': '1', **STILL}, looks_at(250.0, -21.0, -35.0)),
     ('934: the Crokabeks have the swing trails of their clip lists (report 237)', 'SPEC-0034 1.1 and 3.8', 6000, 934, ['--give', '100'], {'NEOPETS_TRACE_DUEL': '900', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_TRAILS': '1', 'NEOPETS_TRACE_ATTACKS': '1'}, own_trails('Crokabek')),
     scene('790: the arrival fades, shows camera 4 and the hero walks in', 'SPEC-0041 790 trigger 0', 500, 790, '2252,-855,63', (), {}, 'b', 'c4', 'w'),
     scene('950: the ring camera at the start of the fight', 'SPEC-0041 950 trigger 0', 300, 950, ' -17,-5,19', (), {}, 'c4'),

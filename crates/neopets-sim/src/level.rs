@@ -350,8 +350,12 @@ pub enum Action {
     /// registration): the host registers the first trigger of every entry of that kind (with
     /// its group as owner, replacing an earlier registration) and runs `group_init` for each.
     RegisterGroupType { kind: u32 },
-    /// Wait while the trigger record `index` stays non-zero (the firer is still inside).
+    /// WaitTillLeaveTrigger: wait while the trigger record `index` reads neither 0 nor 3 (the firer
+    /// is still inside).
     WaitInside { index: u16 },
+    /// Wait until the trigger record `index` reads exactly 0: one tick later than `WaitInside`, and
+    /// not at all while another firer (a block on the plate) takes the record over.
+    WaitIdle { index: u16 },
     /// RegisterScriptInstanceTrigger(W, routine, t, i) (SPEC-0030 row 261): for a kind-7 entry i
     /// every member trigger is registered (t ignored) and all of them act as one trigger, on the
     /// first member's record; otherwise trigger t.
@@ -11247,6 +11251,7 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
                         Action::WaitObj { obj: b },
                         Action::WaitInside { index: call.index },
                         wait(1.5),
+                        Action::WaitIdle { index: call.index },
                         Action::InitObjOn { obj: c, end: false },
                         Action::DeactivateObj { obj: b },
                         Action::InitObjOn { obj: a, end: false },
@@ -11708,7 +11713,7 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
                         out.actions.push(Action::ReturnCamera { preset: -1, release: true });
                     }
                     // Word 40 + r: 1 open, 2 waiting for Update to close.
-                    out.actions.extend([Action::WaitInside { index: call.index }, Action::Bits { word: 40 + r as u8, set: 2, clear: 1 }]);
+                    out.actions.extend([Action::WaitIdle { index: call.index }, Action::Bits { word: 40 + r as u8, set: 2, clear: 1 }]);
                 }
             }
         }
@@ -13375,9 +13380,11 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
         // CB10, Medium-High): nothing is done.
         (1249, 10) => {}
         // SPEC-0041 1247 CB7 (trigger 4): holding item 29 sets 78, 269 and 270 at once; else on the
-        // first fire object 5 off, 4 on, camera 8, object 4 played, the normal camera, SetAI_Agro
-        // on 10 (no effect on a dead AI), the wait for item 29, 1.8 s, object 4 off, 5 on, camera
-        // 8, object 5 played, the three flags and the normal camera.
+        // first fire object 5 off, 4 on, camera 8, object 4 played, the normal camera, the wait for
+        // item 29, 1.8 s, object 4 off, 5 on, camera 8, object 5 played, the three flags and the
+        // normal camera. The original calls SetAI_Agro on 10 only when that AI is dead, where it has
+        // no effect, so it is left out: called on the living Death Knight it woke him at the altar,
+        // before the hero came up to his coffin (user reports 239 and 240).
         (1247, 7) if state.has_item(29) => {
             for f in [78, 269, 270] {
                 state.set(f, true);
@@ -13392,7 +13399,6 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
                 cam,
                 Action::PlayAnim { obj: 4, speed: 1.0, wait: true },
                 Action::ReturnCamera { preset: -1, release: true },
-                Action::Agro { entity: 10 },
                 Action::WaitItem { item: 29 },
                 wait(1.8),
                 Action::DeactivateObj { obj: 4 },
@@ -18234,8 +18240,8 @@ pub fn plate_triggers(pack: u32, routine: u8) -> (u16, Option<u16>) {
 
 /// SPEC-0041's plate scenes, flat call lists. `own` and `other` are the live state words of the plate's
 /// record and of the other plate. Phase 0 the start and Part A, 1 the re-read after the first
-/// animation (released, 3 or 0, is a contact of at most 18 ticks: the quick exit), 2 Part B after the
-/// wait.
+/// animation (released, 3 or 0, is a contact of at most 19 ticks: the quick exit), 2 Part B after the
+/// wait (1247 until the record reads exactly 0, 1249 until it reads 3 or 0).
 pub fn plate_step(pack: u32, routine: u8, phase: u8, own: u8, other: u8, s: &mut GameState) -> Vec<Action> {
     let cam = |track: usize| Action::PlayCamera { track, wait: false, end: 1, speed: 1.0 };
     let look = |track: usize, obj: usize| Action::PlayTarget { track, wait: false, end: 1, speed: 1.0, target: CameraTarget::Object(obj) };
@@ -18281,7 +18287,8 @@ pub fn plate_step(pack: u32, routine: u8, phase: u8, own: u8, other: u8, s: &mut
         (1249, 5) => Some(PlateScene { a_off: &[25, 24], a_on: &[23, 22], plate: 22, up: 24, fx: 0..=3, stop: 0..=3, inside: vec![look(4, 23), wait_anim(23), normal], b_off: &[23, 22], b_on: &[25, 24], b_play: &[24, 25] }),
         _ => None,
     };
-    let wait_then_b = |v: &mut Vec<Action>| v.extend([Action::WaitInside { index }, next(2)]);
+    let wait = if pack == 1247 { Action::WaitIdle { index } } else { Action::WaitInside { index } };
+    let wait_then_b = |v: &mut Vec<Action>| v.extend([wait, next(2)]);
     let mut v = Vec::new();
     if let Some(t) = table {
         match phase {

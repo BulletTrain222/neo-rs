@@ -6946,6 +6946,11 @@ fn play_trace(
         if std::env::var("NEOPETS_TRACE_EYE").ok().and_then(|v| v.trim().parse::<u64>().ok()).is_some_and(|n| play.ticks % n == 0) {
             let h = play.player.loco.position();
             println!("EYE {} pack {} hero {:.2},{:.2},{:.2} state {} facing {:.2},{:.2} eye {:.2},{:.2},{:.2} focus {:.2},{:.2},{:.2} polar {:?} recentre {:?} stuck {} scene {}", play.ticks, play.world.pack, h[0], h[1], h[2], play.player.loco.state, play.player.loco.facing[0], play.player.loco.facing[2], play.player.camera.eye[0], play.player.camera.eye[1], play.player.camera.eye[2], play.player.camera.focus[0], play.player.camera.focus[1], play.player.camera.focus[2], play.player.camera.current, play.player.camera.last_recentre, play.player.camera.eye_state.stuck, play.scene_camera());
+            // A scripted camera's own view: its eye and where it looks (report 246).
+            if play.scene_camera() {
+                let (e, f, ..) = play.view();
+                println!("SCENEVIEW {} eye {:.2},{:.2},{:.2} along {:.3},{:.3},{:.3}", play.ticks, e[0], e[1], e[2], f[0], f[1], f[2]);
+            }
             if play.ticks % 500 == 0 {
                 println!("FRONTPICKS {} {}", play.ticks, play.player.camera.front_picks);
             }

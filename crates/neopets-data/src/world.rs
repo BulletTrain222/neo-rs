@@ -145,6 +145,9 @@ fn instances(p: &[u8], base: usize, scene: &mut Scene) {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Object {
     pub tree: Option<Range<usize>>,
+    /// The mesh's box, from its root node: low corner (+0x10) and size (+0x20), in the object's
+    /// own frame (SPEC-0028 section 7.1, Setup).
+    pub mesh_box: Option<([f32; 3], [f32; 3])>,
     pub rest: Matrix,
     pub scale: [f32; 3],
     pub state: i32,
@@ -180,11 +183,15 @@ pub fn objects(bytes: &[u8], top: &[Chunk]) -> Vec<Option<Object>> {
             let rest = matrix_at(p, obj + OBJECT_MATRIX)?;
             let f = |at: usize| u32_at(p, obj + at).map(f32::from_bits).unwrap_or(1.0);
             let tree = u32_at(p, obj + OBJECT_TREE).filter(|&t| t != 0).and_then(|t| inline_chunk(p, t as usize)).map(|r| base + r.start..base + r.end);
+            let mesh_box = tree.as_ref().and_then(|t: &Range<usize>| {
+                let v = |at: usize| -> Option<[f32; 3]> { Some([u32_at(bytes, t.start + at)?, u32_at(bytes, t.start + at + 4)?, u32_at(bytes, t.start + at + 8)?].map(f32::from_bits)) };
+                Some((v(0x10)?, v(0x20)?))
+            });
             let keys = u16::from_le_bytes([p[obj + 0x1E4], p[obj + 0x1E5]]);
             let stream = u32_at(p, obj + 0x1E8).map(|o| o as usize).filter(|&o| o != 0 && o < p.len()).map(|o| base + o..base + p.len());
             let inline = |at: usize| u32_at(p, obj + at).filter(|&t| t != 0).and_then(|t| inline_chunk(p, t as usize)).map(|r| base + r.start..base + r.end);
             let (model_set, header) = (inline(0x1D4), inline(0x1D8));
-            Some(Object { tree, rest, scale: [f(0x140), f(0x144), f(0x148)], state: u32_at(p, obj + 0x1A0).unwrap_or(3) as i32, keys, stream, zone: p.get(obj + 0x1B8).copied().unwrap_or(0), model_set, header, panel_groups })
+            Some(Object { tree, mesh_box, rest, scale: [f(0x140), f(0x144), f(0x148)], state: u32_at(p, obj + 0x1A0).unwrap_or(3) as i32, keys, stream, zone: p.get(obj + 0x1B8).copied().unwrap_or(0), model_set, header, panel_groups })
         })
         .collect()
 }

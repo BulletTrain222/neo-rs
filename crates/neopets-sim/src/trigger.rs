@@ -109,6 +109,43 @@ impl Volume {
         }
     }
 
+    /// Whether an enemy shot of radius `r` that flew from `from` to `p` this tick meets the volume
+    /// (SPEC-0029 Behavior 9 World collision). A moving rectangle is a point test at `p`: the box
+    /// grown by r on the sides and below, its top less 0.1; only a flat one is swept, along the
+    /// tick's movement (SPEC-0044, World projectiles and the tiles). A cylinder takes the flat-ended
+    /// rule of SPEC-0018; a sphere the distance (the last two are this build's reading for shots).
+    pub fn stops_shot(&self, from: [f32; 3], p: [f32; 3], r: f32) -> bool {
+        match self.shape {
+            Shape::Sphere { centre, radius } => {
+                let d = sub(p, centre);
+                dot(d, d).sqrt() < radius + r
+            }
+            Shape::Cylinder { base, axis, length, radius } => {
+                let d = sub(p, base);
+                let h = dot(d, axis);
+                let l = (dot(d, d) - h * h).max(0.0).sqrt();
+                match (-h).max(h - length) {
+                    gap if gap <= 0.0 => l < radius + r,
+                    gap if l <= radius => gap <= r,
+                    gap => (l - radius).hypot(gap) <= r,
+                }
+            }
+            Shape::Rectangle { origin, axes, extents } if extents[2] > 0.0 => crate::contact::push(p, &crate::contact::BoxShape { origin, axes, extents }, r).is_some(),
+            Shape::Rectangle { origin, axes, extents } => {
+                let (a, b) = (sub(from, origin), sub(p, origin));
+                let (da, db) = (dot(a, axes[2]), dot(b, axes[2]));
+                if da * db > 0.0 {
+                    return false;
+                }
+                let t = if da == db { 0.0 } else { da / (da - db) };
+                [0, 1].iter().all(|&k| {
+                    let x = dot(a, axes[k]) + t * (dot(b, axes[k]) - dot(a, axes[k]));
+                    x >= extents[k].min(0.0) && x <= extents[k].max(0.0)
+                })
+            }
+        }
+    }
+
     /// The movable-block fire gate (SPEC-0048 Trigger volumes): a sphere or a cylinder with
     /// flag bit 3, a static rectangle (kind 4, switch value 0 or below) with bit 8, a moving one
     /// with bit 5, and the gate mask against the world's gate word. Kinds 2 and 7 never fire.
@@ -426,6 +463,23 @@ impl Record {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_enemy_shot_meets_solids() {
+        let solid = |shape| Volume { kind: 4, flags: 1, mask: 0, index: 0, surface: 0, shape };
+        // The box of SPEC-0044's test vector: x 0 to 5, y 0 to 35, z 0 to 5, a ball of radius 1.0.
+        let tile = solid(Shape::Rectangle { origin: [0.0; 3], axes: [[0.0, 1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]], extents: [35.0, 5.0, 5.0] });
+        let at = |p| tile.stops_shot(p, p, 1.0);
+        assert_eq!([[-0.9, 20.0, 2.0], [-1.1, 20.0, 2.0], [2.0, 34.95, 2.0]].map(at), [true, false, false]);
+        // SPEC-0018's flat-ended cylinder: R 1, H 4, r 0.5.
+        let post = solid(Shape::Cylinder { base: [0.0; 3], axis: [0.0, 1.0, 0.0], length: 4.0, radius: 1.0 });
+        let at = |p| post.stops_shot(p, p, 0.5);
+        assert_eq!([[1.2, 4.3, 0.0], [1.0, 4.6, 0.0], [1.4, 3.9, 0.0]].map(at), [true, false, true]);
+        // A flat rectangle only when the tick's movement crosses it.
+        let flat = solid(Shape::Rectangle { origin: [0.0; 3], axes: [[0.0, 1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]], extents: [10.0, 10.0, 0.0] });
+        assert!(flat.stops_shot([5.0, 5.0, -0.3], [5.0, 5.0, 0.3], 0.5));
+        assert!(!flat.stops_shot([5.0, 5.0, 0.1], [5.0, 5.0, 0.7], 0.5) && !flat.stops_shot([12.0, 5.0, -0.3], [12.0, 5.0, 0.3], 0.5));
+    }
 
     #[test]
     fn blade_recoil_maps_and_tests() {
