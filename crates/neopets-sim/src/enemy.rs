@@ -405,6 +405,9 @@ pub struct Act {
     pub go: Option<Go>,
     /// Turn toward a point with a weight.
     pub face: Option<(Vec3, f32)>,
+    /// Turn toward each live hero shot's position in slot order with this weight, after `face`
+    /// (the missile block, outer 8).
+    pub face_shots: Option<f32>,
     pub strike: Option<Strike>,
     /// The grab machine's request to the host (SPEC-0029 Behavior 23).
     pub grab: Option<Grab>,
@@ -2570,8 +2573,16 @@ impl Enemy {
                 }
             }
             _ => {
+                // Outer 8, the missile block (SPEC-0038 Missile defence): while a hero shot is
+                // live it turns toward each shot's position with the aim-turn weight, plays the
+                // block 56 (flyers 150) and sets base state 20, so a shot meets it as a guarding
+                // target and bounces off (SPEC-0036 Quick shot meets a guarding target). Base
+                // state 20 was never set here, and Roberta's shots hit a blocking Dark Ixi
+                // Spearman instead of bouncing (user report 255).
                 if v.hero_shot_live {
+                    self.blocking = true;
                     a.anim = Some(56);
+                    a.face_shots = Some(self.p.turn);
                 } else {
                     self.defence_exit(rng);
                 }
@@ -3315,6 +3326,33 @@ mod tests {
         assert_eq!(e.search_goal([1.0, 0.0, 0.0], [0.0; 3]), [3.0, 0.0, 0.0]);
         e.p.approach = 1;
         assert_eq!(e.search_goal([8.0, 0.0, 0.0], [0.0; 3]), [0.0; 3], "other approaches use the point itself");
+    }
+
+    #[test]
+    fn the_missile_block_guards_and_turns_toward_the_shots() {
+        // SPEC-0038 Missile defence, outer 8: base state 20 (a guarding target for the shot),
+        // the block 56 and a turn toward each live shot; the defence exit once none is live.
+        let has = |_| true;
+        let mut rng = Rng::seeded(3);
+        let mut p = skeleton();
+        p.defence = Defence { hold: 30, missile: (0.0, 101.0), exit: (5.0, 5.0), ..Defence::default() };
+        let mut e = Enemy::new(p, Spawn::default(), &mut rng);
+        e.state = 19;
+        e.outer = 1;
+        let mut v = view([10.0, 0.0, 0.0], &has);
+        (v.missile_threat, v.missile_hits, v.missile_last, v.hero_shot_live) = (true, 1, true, true);
+        let mut a = e.tick(&v, &mut rng);
+        if e.outer == 8 && a.face_shots.is_none() {
+            a = e.tick(&v, &mut rng);
+        }
+        assert_eq!(e.outer, 8, "a missile block chance above every roll blocks");
+        assert!(e.blocking, "the block is base state 20");
+        assert_eq!(a.anim, Some(56));
+        assert_eq!(a.face_shots, Some(e.p.turn));
+        (v.missile_threat, v.missile_hits, v.missile_last, v.hero_shot_live) = (false, 0, false, false);
+        e.tick(&v, &mut rng);
+        assert_eq!(e.outer, 0, "no live shot: the defence exit");
+        assert!(!e.blocking);
     }
 
     #[test]

@@ -6302,6 +6302,9 @@ impl Play {
                 }
                 if s.class < 3 {
                     s.bounce(&mut self.rng);
+                    if std::env::var_os("NEOPETS_TRACE_SHOTBOUNCE").is_some() {
+                        println!("SHOTBOUNCE a quick shot bounced off {} on tick {}", self.characters[i].name, self.ticks);
+                    }
                     keep.push(s);
                     continue;
                 }
@@ -15741,6 +15744,11 @@ impl Play {
             if let Some((t, w)) = act.face {
                 wk.steer_to(t, w.clamp(0.0, 1.0));
             }
+            if let Some(w) = act.face_shots {
+                for &(s, _) in shot_paths.iter() {
+                    wk.steer_to(s, w.clamp(0.0, 1.0));
+                }
+            }
             let mut step = if act.stop { [0.0; 3] } else { *root_step };
             let ground = &world.ground;
             // SPEC-0040 Behavior 14D item 7: a flyer adds the row speed along its class axis and
@@ -15752,6 +15760,18 @@ impl Play {
             // variable's number).
             if e.state == 6 && e.patrol.is_some() && self.ticks % std::env::var("NEOPETS_TRACE_PATROL").ok().and_then(|v| v.parse::<u64>().ok()).unwrap_or(60).max(1) == 0 && std::env::var_os("NEOPETS_TRACE_PATROL").is_some() {
                 println!("      patrol {name} home {:.1} tick {}: at ({:.1}, {:.1}) blocked {} target {:?} anim {:?} go {:?}", e.spawn.home[0], self.ticks, p[0], p[2], wk.blocked, e.patrol.as_ref().and_then(|r| r.target()), act.anim, act.go);
+            }
+            // NEOPETS_TRACE_ENEMYMESH=n (diagnostic): every n ticks (default 30), each enemy within
+            // 40 of the hero: its mesh and the mesh's kind, its triangle's corners and neighbours,
+            // every mesh holding its position, its outer and inner sub-states and the
+            // confinement's contact bits.
+            if let Some(n) = std::env::var("NEOPETS_TRACE_ENEMYMESH").ok().map(|v| v.trim().parse::<u64>().unwrap_or(30).max(1)) {
+                if self.ticks % n == 0 && (p[0] - hero[0]).hypot(p[2] - hero[2]) < 40.0 {
+                    let m = wk.mesh.and_then(|i| world.navmeshes.get(i));
+                    let t = wk.triangle().and_then(|t| m.and_then(|m| Some((t, *m.triangles.get(t)?, *m.neighbours.get(t)?))));
+                    let holding: Vec<(usize, u32)> = world.navmeshes.iter().enumerate().filter(|(_, m)| m.first_holding(p).is_some()).map(|(i, m)| (i, m.kind)).collect();
+                    println!("ENEMYMESH tick {} {name} at ({:.2}, {:.2}, {:.2}) mesh {:?} kind {:?} triangle {:?} held by {:?} outer {} inner {} contact {} blocked {}", self.ticks, p[0], p[1], p[2], wk.mesh, m.map(|m| m.kind), t, holding, e.outer, e.inner, wk.contact, wk.blocked);
+                }
             }
             // NEOPETS_TRACE_FLY: each flyer's height, its goal and the ground every 15 ticks.
             if row.can_fly != 0 && self.ticks % 15 == 0 && std::env::var_os("NEOPETS_TRACE_FLY").is_some() {

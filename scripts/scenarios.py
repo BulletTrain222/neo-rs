@@ -214,6 +214,16 @@ def otto_violet(out):
     return None if skin and mask else f'skin line {bool(skin)}, override mask {bool(mask)}'
 
 
+def ixi_meshes(out):
+    # Report 255: the Dark Ixi that come near the hero at the report's place keep off mesh 17's triangle 12, whose three
+    # equal corners hold every point (they hold mesh 20 there, the closest by height).
+    seen = re.findall(r'^ENEMYMESH tick \d+ Dark Ixi \w+ at .* mesh Some\((\d+)\) kind Some\(\d\) triangle Some\(\((\d+),', out, re.M)
+    if len(seen) < 3:
+        return f'only {len(seen)} Ixi samples near the hero'
+    bad = sum(1 for m in seen if m == ('17', '12'))
+    return None if bad == 0 else f'{bad} of {len(seen)} samples on mesh 17 triangle 12'
+
+
 def own_trails(*named):
     # Report 237: the swing trails by holder. Tor has one, and of the enemies that strike only the named (those whose clip lists start one).
     def test(out):
@@ -484,6 +494,9 @@ SCENARIOS = [
     ('864: the exit doors stand open after the fight (58)', 'SPEC-0044 864 Init', 110, 864, ['--flag', '58'], {'NEOPETS_TRACE_OBJS': '100,93-94', **STILL}, both(has(r'obj 93: .*anim Some\(\(8, '), has(r'obj 94: .*anim Some\(\(8, '))),
     ('1056: the yard objects stand there', 'SPEC-0044 1056 thread A', 110, 1056, ['--flag', '22'], {'NEOPETS_TRACE_OBJS': '100,1-10', **STILL}, both(has(r'obj 5: drawn at Some'), has(r'obj 10: drawn at Some'))),
     scene('822: the Mines gate opens before the hero walks in', 'SPEC-0041 822 CB3', 400, 822, ' -120,2141,242', (1, 55, 56, 57, 621), {'TRACE_PLACE': '20:-120,2141'}, 'w', r'slot 60 \(pack 864\)', free=False),
+    ('after the lift into 864 the hero walks off it and stays in 864 (reports 256 and 257)', 'SPEC-0044 864 activate-world arrival (the trigger 24 latch cleared after the waited walk) and trigger 24', 1300, 822, ['--start', '-120,2141,242', '--flag', '1', '--flag', '55', '--flag', '56', '--flag', '57', '--flag', '621'], dict(STILL, NEOPETS_TRACE_PLACE='20:-120,2141'), both(has(r'hero moved to locator 3 of 864'), lacks(r'slot 50 \(pack 822\)'))),
+    ('822: the Dark Ixi by the rocks are held to their closest navmesh, not to mesh 17 (report 255)', 'SPEC-0041 822 Update (the navmesh step); SPEC-0030 row 122; SPEC-0018 Edge cases (the degenerate triangle)', 900, 822, ['--flag', '1', '--flag', '55', '--flag', '56', '--flag', '57', '--flag', '621', '--start', '-265.1,2247.0,213.7'], dict(STILL, NEOPETS_TRACE_ENEMYMESH='30'), ixi_meshes),
+    ("a Dark Ixi Spearman's missile block bounces Roberta's shots (report 255)", 'SPEC-0038 Missile defence (outer 8 sets base state 20); SPEC-0036 Quick shot meets a guarding target', 1500, 822, ['--flag', '1', '--flag', '55', '--flag', '56', '--flag', '57', '--flag', '621', '--flag', '220', '--give', '111'], dict(STILL, NEOPETS_TRACE_DEFENCE='1', NEOPETS_TRACE_SHOTBOUNCE='1', NEOPETS_TRACE_SWITCHKEY='60', NEOPETS_TRACE_PLACE='120:-128,2058,140', NEOPETS_TRACE_FACE='121:-142,2063', NEOPETS_TRACE_PRESSES='0,20,40,60,80,100'), both(has(r'defence: Dark Ixi Spearman enters outer 8'), has(r'SHOTBOUNCE a quick shot bounced off Dark Ixi Spearman'))),
     scene('956: at the lift top without the rope gun the hero says what is missing', 'SPEC-0043 956 trigger 10', 300, 956, ' -721,-834,4', (248,), {}, 'l64'),
     scene('1129: a lever walks the hero up, shows camera 7 and returns', 'SPEC-0042 1077 lever 22', 900, 1129, ' -548,504,5', (), {'TRACE_SQUARE': '30,60'}, 'w', 'b', 'c7', 'b', free=False),
     scene('735: the Assassin of the first scene comes in after the hero has walked up', 'SPEC-0044 735 sequence S1', 600, 735, '3228,-600,109', (), {'TRACE_CHARS': '90'}, 'b', 'm21', r'entity Some\(74\) .* deactivated true', 'c7', 'c8', free=False),

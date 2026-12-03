@@ -2328,7 +2328,8 @@ pub fn on_init(pack: u32, state: &mut GameState) -> Vec<Action> {
         // to 17 looped, and object 6 while 57 is clear (after step 8);
         // step 8 (621 set and 57 clear: objects 5 and 4 with the loops; 57: effects 55 to 60
         // stopped; both clear: the loops at speed 0 and the effects stopped); the slot loader.
-        // Words: 2 the zone (-1 at load), 3 the last zone, 4 the scene-done word, 5 the exit open.
+        // Words: 2 the zone (-1 at load), 3 the last zone, 4 the scene-done word, 5 the exit open,
+        // 150 to 217 the navigation table (Update).
         822 => {
             let mut v = vec![Action::InitObjOn { obj: 7, end: false }];
             let objs: [usize; 5] = if state.flag(55) { [18, 1, 2, 3, 14] } else { [18, 19, 20, 21, 14] };
@@ -5335,8 +5336,8 @@ pub enum CameraTarget {
 /// is the table's reset value -1).
 const NAV_TABLE: usize = 150;
 
-/// The per-tick navigation pass of 906, 956 and 986 (SPEC-0037 906; SPEC-0043 956; SPEC-0042
-/// 986): each of the first n entities whose table entry is unassigned asks for its closest mesh
+/// The per-tick navigation pass of 822, 906, 956 and 986 (SPEC-0041 822; SPEC-0037 906; SPEC-0043
+/// 956; SPEC-0042 986): each of the first n entities whose table entry is unassigned asks for its closest mesh
 /// (the host's answer lands for the next tick), and each assigned one is assigned that mesh
 /// every tick. DisableVillagerSocialize is left out: the villager pair is never formed on disc.
 fn nav_pass(state: &GameState, pack: u32, n: usize) -> Vec<Action> {
@@ -15270,6 +15271,12 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
         906 => out.extend(nav_pass(state, pack, 18)),
         // SPEC-0042 986 Update: the navigation pass over 28 entities.
         986 => out.extend(nav_pass(state, pack, 28)),
+        // SPEC-0041 822 Update: the navmesh and villager step over entities 0 to 67 (words 150 to
+        // 217), so every character of 822 is held to its closest navmesh by height. It was not
+        // built: a Dark Ixi then took the first mesh holding it, mesh 17, whose degenerate
+        // triangle 12 holds every point (SPEC-0018 Edge cases), and walked into the rocks (user
+        // report 255).
+        822 => out.extend(nav_pass(state, pack, 68)),
         // SPEC-0043 1335 Update: CharacterNavmeshAssign(36, 4) and SetAI_MovementType(36, 1) each
         // tick. The line-37 thread (Init starts it with 239 clear; it ends once 239 is
         // set): once movie 22 has played, line 37 every 3608 ticks (3600, the line, then 4 and
@@ -17008,15 +17015,23 @@ pub fn on_activate(pack: u32, state: &mut GameState) -> Vec<Action> {
         }
         // SPEC-0044 864 arrival: the value for eW 60 is read and reset; 50 (up from eW 50) puts the
         // hero at locator 3, one tick, SetToNormalCamera(5.0, 0.0) and the walk to point 4 (wait,
-        // control); any other value but -1 only the normal camera; the plain exit is armed.
+        // control); any other value but -1 only the normal camera; the plain exit is armed last.
+        // After the lift the exit is armed only once the waited walk has ended: locator 3 lies in
+        // trigger 24's cylinder, and armed at once the exit fired while the hero still stood
+        // there and sent it straight back to 822 (user reports 256 and 257).
         864 => {
             let v = state.take_message(2, 60);
-            state.set_word(864, 5, 1);
             let camera = Action::NormalCamera { distance: 5.0, angle: 0.0, release: true };
             match v {
-                50 => vec![Action::MoveHero { locator: 3 }, Action::Sleep { ticks: 1 }, camera, Action::WalkHero { locator: 4, wait: true, orient: false }],
-                -1 => Vec::new(),
-                _ => vec![camera],
+                50 => vec![Action::MoveHero { locator: 3 }, Action::Sleep { ticks: 1 }, camera, Action::WalkHero { locator: 4, wait: true, orient: false }, Action::Bits { word: 5, set: 1, clear: 0 }],
+                -1 => {
+                    state.set_word(864, 5, 1);
+                    Vec::new()
+                }
+                _ => {
+                    state.set_word(864, 5, 1);
+                    vec![camera]
+                }
             }
         }
         // SPEC-0027 arrival table 956: value 250 (back from interior eW 76, pack 984; posted by the
@@ -22241,6 +22256,12 @@ mod tests {
         let inside = |i| TriggerCall { index: i, state: 1, object: true, square: false, block: -1 };
         // The plain exit needs an arrival first.
         assert!(on_trigger(864, 24, inside(24), &mut s).actions.is_empty());
+        // Up from 822 (value 50): the exit is armed only by the arrival's last action, after the
+        // waited walk to point 4 (reports 256 and 257).
+        s.blackboard.insert((2, 60), 50);
+        let arrival = on_activate(864, &mut s);
+        assert_eq!(arrival[3..], [Action::WalkHero { locator: 4, wait: true, orient: false }, Action::Bits { word: 5, set: 1, clear: 0 }]);
+        assert!(on_trigger(864, 24, inside(24), &mut s).actions.is_empty(), "still in the lift's cylinder during the walk");
         on_activate(864, &mut s);
         assert_eq!(on_trigger(864, 24, inside(24), &mut s).actions.last(), Some(&Action::ReplaceExterior { slot: 50, plane: -1 }));
         // The fight: start, then the boss's level state 0 marks the end (293) and the end stage.
@@ -22304,10 +22325,11 @@ mod tests {
         assert_eq!([17, 19, 21, 23, 25, 27].map(|o| tick_of(carrier(o))), [39, 59, 79, 99, 131, 151]);
         assert_eq!(tick_of(Action::SetObjTime { obj: 25, seconds: 0.0 }), 210);
         assert_eq!(tick_of(Action::InitObjOn { obj: 34, end: false }), 242);
-        // The arrival from eW 50 (value 50): locator 3, one tick, the normal camera, the walk to 4.
+        // The arrival from eW 50 (value 50): locator 3, one tick, the normal camera, the walk to 4,
+        // and only then the plain exit's latch cleared (reports 256 and 257).
         let mut a = GameState::default();
         a.blackboard.insert((2, 60), 50);
-        assert_eq!(on_activate(864, &mut a), vec![Action::MoveHero { locator: 3 }, Action::Sleep { ticks: 1 }, Action::NormalCamera { distance: 5.0, angle: 0.0, release: true }, Action::WalkHero { locator: 4, wait: true, orient: false }]);
+        assert_eq!(on_activate(864, &mut a), vec![Action::MoveHero { locator: 3 }, Action::Sleep { ticks: 1 }, Action::NormalCamera { distance: 5.0, angle: 0.0, release: true }, Action::WalkHero { locator: 4, wait: true, orient: false }, Action::Bits { word: 5, set: 1, clear: 0 }]);
         assert!(on_activate(864, &mut a).is_empty());
         // The story exit: flags 58 and 288 to 292 and the load of eW 50.
         let exit = on_trigger(864, 22, inside(22), &mut s).actions;
@@ -22863,6 +22885,9 @@ mod tests {
         s.set_word(906, 150, 3);
         assert_eq!(on_update(906, &mut s, false)[0], Action::NavmeshAssign { entity: 0, mesh: 2 });
         assert!(on_update(1335, &mut s, false).contains(&Action::NavmeshAssign { entity: 36, mesh: 4 }));
+        // SPEC-0041 822 Update: the pass over entities 0 to 67 (report 255).
+        let v = on_update(822, &mut s, false);
+        assert_eq!((v.first(), v.len()), (Some(&Action::QueryNavmesh { entity: 0, word: 150 }), 68));
         let v = on_update(1122, &mut s, false);
         assert!(v.contains(&Action::NavmeshAssign { entity: 9, mesh: 4 }) && v.contains(&Action::NavmeshAssign { entity: 18, mesh: 1 }));
         assert!(!v.iter().any(|a| matches!(a, Action::NavmeshAssign { entity: 10, .. })));
