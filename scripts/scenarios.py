@@ -119,6 +119,29 @@ def quiet_after_quit(out):
     return f'{bad} of {len(lines)} voice lines after Quit have an Ixi cue' if bad else None
 
 
+def camera_back(out):
+    # The follow camera's distance from the hero's focus on the first tick after the last scripted camera, and 100 ticks on.
+    at = [(float(d), on == 'true') for d, on in re.findall(r'^EYE \d+ .*? polar \[([\d.]+), .* scene (true|false)$', out, re.M)]
+    last = max((i for i, (_, on) in enumerate(at) if on), default=None)
+    if last is None or last + 101 >= len(at):
+        return 'no scripted camera, or the run ends too soon after it'
+    near = min(at[last + 1][0], at[last + 101][0])
+    return None if near > 8.0 else f'the camera is {near:.2f} from the hero after the scene'
+
+
+def own_trails(*named):
+    # Report 237: the swing trails by holder. Tor has one, and of the enemies that strike only the named (those whose clip lists start one).
+    def test(out):
+        held = set(re.findall(r'step [\d.]+ \d+ of ([^;\n]+?)(?: clip \d+)?(?=;|$)', '\n'.join(re.findall(r'trails on tick .*', out)), re.M)) - {'let go'}
+        struck = set(re.findall(r'^ATK strike "([^"]+)"', out, re.M))
+        if 'hero' not in held or not struck:
+            return f'the hero has no trail, or nobody struck ({held}, {struck})'
+        wrong = held - {'hero'} - set(named)
+        missing = set(named) - held
+        return f'trails of {sorted(wrong)}, none of {sorted(missing)}' if wrong or missing else None
+    return test
+
+
 def card_row(path, row=1):
     # Save `row` of the game folder on a memory card image, read by the public card layout (a
     # second reader, so the writer is not only checked against itself): keys A, B, C and the place.
@@ -330,6 +353,10 @@ SCENARIOS = [
     scene('the 986 lever of trigger 7 takes Square, the walk and camera 6', 'SPEC-0041 986 T7', 700, 986, '934,43,105', (), {'TRACE_SQUARE': '30'}, 'w', 'c6'),
     scene('1411: the hero sees the Darkest Faerie (lines 64 and 65)', 'SPEC-0045 1411 trigger 18', 400, 1411, ' -54,129,146', (), {}, 'b', 'c6', 'l64', 'l65', 'c7', 'c8', 'b'),
     scene('1411: Altador gives his sword (line 66) and the hero walks to it', 'SPEC-0045 1411 trigger 17', 600, 1411, ' -75,42', (335,), {}, 'c13', 'w', 'l66'),
+    ('1257: the stick pushed down during the Gelert Assassin scene does not put the camera in the hero (report 234)', 'this build choice R-0305 (SPEC-0027 follow step 1)', 1200, 1257, ['--start', '1654,-1830,140'], {'NEOPETS_TRACE_EYE': '1', 'NEOPETS_TRACE_CAMSTICK': '70:128,255;600:128,128', **STILL}, camera_back),
+    scene('1248: the stone eye turns to the hero and the scene ends (reports 235 and 236)', 'SPEC-0039 1248 trigger 4, SPEC-0030 row 179', 400, 1248, '-29.59,121.10,5', (), {}, 'c11', r'camera None fade to 0 bars 0 held false'),
+    ('947: Tor has a swing trail and the Spyders, rolling or not, have none (report 237)', 'SPEC-0034 3.8', 4000, 947, ['--give', '100'], {'NEOPETS_TRACE_DUEL': '900', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_TRAILS': '1', 'NEOPETS_TRACE_ATTACKS': '1'}, own_trails()),
+    ('934: the Crokabeks have the swing trails of their clip lists (report 237)', 'SPEC-0034 1.1 and 3.8', 6000, 934, ['--give', '100'], {'NEOPETS_TRACE_DUEL': '900', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_TRAILS': '1', 'NEOPETS_TRACE_ATTACKS': '1'}, own_trails('Crokabek')),
     scene('790: the arrival fades, shows camera 4 and the hero walks in', 'SPEC-0041 790 trigger 0', 500, 790, '2252,-855,63', (), {}, 'b', 'c4', 'w'),
     scene('950: the ring camera at the start of the fight', 'SPEC-0041 950 trigger 0', 300, 950, ' -17,-5,19', (), {}, 'c4'),
     scene('1257: the Gelert Assassin scene plays to its end (lines 17 to 19, six cameras)', 'SPEC-0041 1257 trigger 0', 1200, 1257, '1654,-1830,140', (), {}, 'b', 'm4', 'c4', 'l17', 'l18', 'c5', 'c6', 'c8', 'c7', 'W0', 'l19', 'c5'),

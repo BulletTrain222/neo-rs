@@ -216,6 +216,14 @@ impl HeroAnim {
         self.effect_lists.get(i).map(|l| (i, l.as_slice()))
     }
 
+    /// The actions whose effect list starts a swing trail (+0x48 = 0), with its window as
+    /// fractions of the clip (diagnostic).
+    pub fn trail_actions(&self) -> Vec<(usize, f32, f32)> {
+        let Some(f) = self.families.first() else { return Vec::new() };
+        let of = |a: u32| self.effect_lists.get(((a >> 14) & 0xFF) as usize).into_iter().flatten().filter(|e| e.trail).map(|e| (e.start, e.end)).collect::<Vec<_>>();
+        f.data.actions.iter().enumerate().flat_map(|(i, &a)| of(a).into_iter().map(move |(s, e)| (i, s, e))).collect()
+    }
+
     /// The main layer's cursor t, the clip's frame count D and the speed L in frames per tick.
     pub fn layer0_window(&self) -> Option<(f32, f32, f32)> {
         let f = self.families.first()?;

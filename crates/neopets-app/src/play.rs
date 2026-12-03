@@ -101,8 +101,8 @@ pub struct World {
     /// per-frame copy; the per-tick update of a playing or looping follower, InitObjOn and
     /// SetObjToTime re-pose it from the host's locator).
     pub link_base: std::collections::HashMap<usize, [f32; 3]>,
-    /// Objects turned by AlignAxisToVectorToHero, with their rest blocks: the next pose evaluation
-    /// (a script call that starts or sets the clip) puts the block back.
+    /// Objects turned by AlignAxisToVectorToHero, with their turned blocks, which stand until the
+    /// next pose evaluation (a script call that starts or sets the clip, or the clip's own update).
     pub aligned: std::collections::HashMap<usize, [f32; 16]>,
     /// AttachEffectToMovableBlock: placed effect to (block, height above it).
     pub block_effects: std::collections::BTreeMap<usize, (usize, f32)>,
@@ -2164,9 +2164,12 @@ pub struct Play {
     /// The screen-anchored showcase of modes 1 to 3 (SPEC-0021 Item showcase).
     pub corner: Option<Corner>,
     /// The ids picked up before, for the first-pickup text.
-    /// The swing-trail manager (SPEC-0034 3.8), the hero's held-weapon trail and each enemy's.
+    /// The swing-trail manager (SPEC-0034 3.8), and the trails the characters hold: the Black
+    /// Knight's and the Werelupes' markers by (character, 0 or 1), the clip lists' by (character,
+    /// entry). A hero's is `Player::hero_trail`.
     pub trails: neopets_sim::trail::Trails,
-    enemy_trails: HashMap<u64, usize>,
+    enemy_trails: HashMap<(u64, usize), usize>,
+    clip_trails: HashMap<(u64, usize), usize>,
     dust_ids: Vec<i32>,
     /// The flight effect objects (ids 0 and 1) of each projectile slot, with the shot's start
     /// point that tells a new shot in the same slot.
@@ -2900,6 +2903,7 @@ impl Play {
             showcase: None,
             corner: None,
             enemy_trails: HashMap::new(),
+            clip_trails: HashMap::new(),
             dust_ids,
             shot_fx: vec![None; neopets_sim::projectile::SLOTS],
             clip_fx: HashMap::new(),
@@ -4365,9 +4369,7 @@ impl Play {
                     }
                     let w = if self.world.pack == pack { &mut self.world } else { self.other.as_mut().unwrap() };
                     if matches!(a, Action::InitObjOn { .. } | Action::PlayAnim { .. } | Action::LoopAnim { .. }) {
-                        if let (Some(rest), Some(Some(o))) = (w.aligned.remove(&obj), w.objects.get_mut(obj)) {
-                            o.rest = rest;
-                        }
+                        w.aligned.remove(&obj);
                     }
                     let (m, o) = (&w.motions[obj], &mut w.object_anims[obj]);
                     match a {
@@ -4461,12 +4463,14 @@ impl Play {
                 Action::WaitInner { index } => return Some(Wait::Inner(index as usize)),
                 Action::SleepRandom { lo, hi } => return Some(Wait::Ticks(self.rng.range(lo as i32, hi as i32).max(0) as u32)),
                 Action::AlignObj { obj, t } => {
+                    // SPEC-0030 row 179 turns the object's current block. It turned the rest block
+                    // until user report 235, which an object with a clip never shows: 1248's watcher
+                    // turned for ever and the scene that waits for it never ended.
                     let hero = self.player.loco.position();
-                    let w = if self.world.pack == pack { Some(&mut self.world) } else { self.other.as_mut().filter(|o| o.pack == pack) };
-                    if let Some(w) = w {
-                        if let Some(Some(o)) = w.objects.get_mut(obj) {
-                            w.aligned.entry(obj).or_insert(o.rest);
-                            o.rest = align_z_to(o.rest, hero, t.clamp(0.0, 1.0));
+                    if let Some(m) = self.object_pose(pack, obj, 0) {
+                        let w = if self.world.pack == pack { Some(&mut self.world) } else { self.other.as_mut().filter(|o| o.pack == pack) };
+                        if let Some(w) = w {
+                            w.aligned.insert(obj, align_z_to(m, hero, t.clamp(0.0, 1.0)));
                         }
                     }
                 }
@@ -5018,6 +5022,7 @@ impl Play {
                     let w = if self.world.pack == pack { Some(&mut self.world) } else { self.other.as_mut().filter(|o| o.pack == pack) };
                     if let Some(w) = w.filter(|w| obj < w.object_anims.len()) {
                         w.object_anims[obj].set_time(&w.motions[obj], seconds);
+                        w.aligned.remove(&obj);
                         self.repose_link(pack, obj);
                     }
                 }
@@ -5484,6 +5489,11 @@ impl Play {
                 ([e[0], e[1], e[2]], [f[0] - e[0], f[1] - e[1], f[2] - e[2]], [0.0, 1.0, 0.0], self.follow_focal)
             }
         }
+    }
+
+    /// Whether a scripted camera play poses the view.
+    pub fn scene_camera(&self) -> bool {
+        self.cut.is_some_and(|c| c.state != 0)
     }
 
     /// The camera as an effect's listener (SPEC-0034 3.16): its place and its forward axis.
@@ -6364,11 +6374,15 @@ impl Play {
     /// (s = start x D, or L for a start of 0) and stops it while t is in [e, e + L) (e = end x
     /// D, at most D - 1); a new list stops every effect of the old one. The point is attach
     /// slot A's frame applied to the entry's offset, with the ground rules of +0x3C and +0x3D;
-    /// running effects follow it. Matrix slot k is taken as attach point k (R-0044). Trails,
-    /// the positional sound, shake and rumble are not reproduced.
+    /// running effects follow it. Matrix slot k is taken as attach point k (R-0044). An entry
+    /// with +0x48 = 0 keeps a swing trail of the attacker's element going from its start to its
+    /// end instead (3.8; `clip_trail`). The positional sound and shake are not reproduced, nor
+    /// the pool's ten elements.
     fn clip_effects_step(&mut self) {
         let table = self.effect_table.clone();
         let live: std::collections::HashSet<u64> = self.characters.iter().map(|c| c.id).collect();
+        self.clip_trails.retain(|k, _| live.contains(&k.0));
+        self.enemy_trails.retain(|k, _| live.contains(&k.0));
         let gone: Vec<u64> = self.clip_fx.keys().filter(|id| !live.contains(id)).copied().collect();
         for id in gone {
             if let Some((_, handles)) = self.clip_fx.remove(&id) {
@@ -6389,6 +6403,7 @@ impl Play {
             let id = c.id;
             let entry = self.clip_fx.entry(id).or_insert((None, Vec::new()));
             if entry.0 != key {
+                self.clip_trails.retain(|k, _| k.0 != id);
                 let old = std::mem::take(&mut entry.1);
                 entry.0 = key;
                 entry.1 = vec![None; list.as_ref().map_or(0, |l| l.1.len())];
@@ -6410,10 +6425,13 @@ impl Play {
                         self.player.rumble.request(&self.rumble_presets, 0, e.rumble_seconds, m);
                     }
                 }
+                let end = if e.end * d >= d { d - 1.0 } else { e.end * d };
+                if e.trail {
+                    self.clip_trail(i, j, e, t >= s && t < s + l, t >= end && t < end + l);
+                }
                 if e.id == -1 || e.trail {
                     continue;
                 }
-                let end = if e.end * d >= d { d - 1.0 } else { e.end * d };
                 let handle = self.clip_fx.get(&id).and_then(|x| x.1.get(j).copied().flatten());
                 let (point, frame) = self.clip_point(i, e);
                 if handle.is_none() && t >= s && t < s + l {
@@ -6436,6 +6454,37 @@ impl Play {
                 }
             }
         }
+    }
+
+    /// SPEC-0034 3.8, the clip-list start: entry j of character i, in the pass of its start window,
+    /// takes a new trail with the record of the attacker's element (its selected attack slot's
+    /// damage alignment, else its row's target type, 0 for a character with no row); each later
+    /// pass appends one sample, and the end window lets it go. Point 1 is slot A's frame on the
+    /// first offset, point 2 slot B's on the second.
+    fn clip_trail(&mut self, i: usize, j: usize, e: &neopets_data::region::EffectEntry, starts: bool, ends: bool) {
+        use neopets_sim::trail;
+        let c = &self.characters[i];
+        let key = (c.id, j);
+        if ends && !starts {
+            self.clip_trails.remove(&key);
+            return;
+        }
+        let held = self.clip_trails.get(&key).copied();
+        if e.slot_b.is_none() || (!starts && held.is_none()) {
+            return;
+        }
+        let edge = |slot: Option<u8>, offset| slot.and_then(|k| Self::attach_frame(c, k.into())).unwrap_or_else(|| placement(c.position, c.facing)).apply(offset);
+        let (p1, p2) = (edge(e.slot_a, e.offset_a), edge(e.slot_b, e.offset_b));
+        let slot = c.enemy.as_ref().and_then(|e| e.p.slots.get(e.selected?)).map(|s| s.alignment);
+        let kind = slot.unwrap_or_else(|| c.row.filter(|_| c.townsfolk.is_none()).map_or(0, |r| r.target_type.into()));
+        let held = match held.filter(|_| !starts) {
+            Some(h) => self.trails.append(h, p1, p2).then_some(h),
+            None => self.trails.start(trail::record_for(kind), p1, p2),
+        };
+        match held {
+            Some(h) => self.clip_trails.insert(key, h),
+            None => self.clip_trails.remove(&key),
+        };
     }
 
     /// An entry's point 1 and frame on character i (SPEC-0034 5.1 and 1.1).
@@ -9111,41 +9160,62 @@ impl Play {
         Some((s.id, s.pack, [p[0] + 1.1 * f[0], p[1] + 2.8, p[2] + 1.1 * f[2]], s.angle))
     }
 
-    /// SPEC-0034 3.8, held-weapon trails: on every tick with the hero's attack-active bit (event
-    /// bit 0x1) its trail is kept going with the held-weapon record, from attach point 0 (base
-    /// B, direction D its third axis) with L = 0.6 W; an enemy's on every tick with any of event
-    /// bits 0x1 to 0x10, with L = 1.5. Then every trail ages once. Not covered: the clip-list
-    /// trails of +0x48 = 0 entries (element-coloured) and the Black Knight's own trail.
+    /// SPEC-0034 3.8, the hero's held-weapon trail: Tor's alone (Roberta never asks for one), kept
+    /// going on every tick with his attack-active bit (event bit 0x1) from attach point 0 (base B,
+    /// direction D its third axis) with L = 0.6 W. Each player runs it in turn.
+    fn hero_trail_step(&mut self) {
+        use neopets_sim::trail;
+        if self.hero_index != 0 || self.player.hero.frame_bits() & 1 == 0 {
+            return;
+        }
+        let place = placement(self.player.loco.position(), self.player.loco.facing);
+        let frames = self.player.hero.bone_frames();
+        if let Some(&(Some(bone), angles, offset)) = self.player.hero.bones().attach.first() {
+            if let Some(bw) = frames.get(bone) {
+                let w = place.mul(bw).mul(&attach_rotation(offset, angles));
+                let (p1, p2) = trail::held_points(w.t, unit(w.cols[2]), 0.6 * self.weapon_reach());
+                self.player.hero_trail = self.trails.hold(self.player.hero_trail, trail::HELD, p1, p2);
+            }
+        }
+    }
+
+    /// SPEC-0034 3.8: player 1's trail, then the two kinds an enemy keeps going on ticks with any
+    /// of event bits 0x1 to 0x10: the Black Knight's sword (SPEC-0012 Effects, L = 8.0; the flying
+    /// sword's is not built, as its blade axis is not) and the red marker pair of the four
+    /// Werelupe kinds. No other enemy has a trail but its clip list's (`clip_trail`): until user
+    /// report 237 every enemy was given Tor's, the rolling spiders too. Then every trail ages once.
     fn trail_step(&mut self) {
         use neopets_sim::trail;
-        if self.player.hero.frame_bits() & 1 != 0 {
-            let place = placement(self.player.loco.position(), self.player.loco.facing);
-            let frames = self.player.hero.bone_frames();
-            if let Some(&(Some(bone), angles, offset)) = self.player.hero.bones().attach.first() {
-                if let Some(bw) = frames.get(bone) {
-                    let w = place.mul(bw).mul(&attach_rotation(offset, angles));
-                    let (p1, p2) = trail::held_points(w.t, unit(w.cols[2]), 0.6 * self.weapon_reach());
-                    self.player.hero_trail = self.trails.hold(self.player.hero_trail, trail::HELD, p1, p2);
+        self.hero_trail_step();
+        let pack = self.world.pack;
+        let marked = |c: &Character| trail::marked(c.record_key.into()) && (c.enemy.is_some() || c.king.is_some());
+        for c in self.characters.iter().filter(|c| c.pack == pack && !c.inactive && (c.knight.is_some() || marked(c))) {
+            let spin = c.knight.as_ref().is_some_and(|k| matches!(k.state, neopets_sim::knight::State::Spin(..)));
+            let asked = c.anim.frame_bits() & 0x1F != 0 && !spin;
+            let (record, points) = if c.knight.is_some() {
+                (trail::HELD, [Self::attach_frame(c, 0).map(|f| trail::held_points(f.t, unit(f.cols[2]), 8.0)), None])
+            } else {
+                let mark = |k: usize, l: f32| Self::attach_frame(c, k).map(|f| (f.t, add(f.t, scale(unit(f.cols[0]), l))));
+                (trail::MARKER, [mark(0, -1.0), mark(1, 1.0)])
+            };
+            for (k, p) in points.into_iter().enumerate() {
+                // With no request the ready mark is cleared: the next one starts a new trail.
+                let held = self.enemy_trails.remove(&(c.id, k));
+                if let Some(h) = p.filter(|_| asked).and_then(|(p1, p2)| self.trails.hold(held, record, p1, p2)) {
+                    self.enemy_trails.insert((c.id, k), h);
                 }
             }
         }
-        let pack = self.world.pack;
-        for c in self.characters.iter().filter(|c| c.pack == pack && !c.inactive && c.enemy.is_some() && c.anim.frame_bits() & 0x1F != 0) {
-            let Some(&(Some(bone), angles, offset)) = c.anim.bones().attach.first() else { continue };
-            let frames = c.anim.bone_frames();
-            let Some(f) = frames.get(bone) else { continue };
-            let w = placement(c.position, c.facing).mul(f).mul(&attach_rotation(offset, angles));
-            let (p1, p2) = trail::held_points(w.t, unit(w.cols[2]), 1.5);
-            match self.trails.hold(self.enemy_trails.get(&c.id).copied(), trail::HELD, p1, p2) {
-                Some(h) => self.enemy_trails.insert(c.id, h),
-                None => self.enemy_trails.remove(&c.id),
-            };
-        }
         self.trails.tick();
-        // NEOPETS_TRACE_TRAILS: the live trails and their live samples (diagnostic).
+        // NEOPETS_TRACE_TRAILS: the live trails, their drawn pairs and samples, the longest step
+        // between two samples drawn together, and the holder (diagnostic).
         if std::env::var_os("NEOPETS_TRACE_TRAILS").is_some() && self.trails.iter().next().is_some() {
-            let t: Vec<String> = self.trails.iter().map(|t| format!("{}/{}", t.segments().count(), t.samples.len())).collect();
-            println!("      trails on tick {}: {}", self.ticks, t.join(" "));
+            let who = |id: usize| {
+                let of = |m: &HashMap<(u64, usize), usize>| m.iter().find(|(_, h)| **h == id).and_then(|(k, _)| self.characters.iter().find(|c| c.id == k.0)).map(|c| format!("{} clip {}", c.name, c.anim.clip_state().action));
+                if self.player.hero_trail == Some(id) { "hero".into() } else { of(&self.enemy_trails).or_else(|| of(&self.clip_trails)).unwrap_or_else(|| "let go".into()) }
+            };
+            let t: Vec<String> = self.trails.iter().map(|t| format!("{}/{} step {:.2} {} of {}", t.segments().count(), t.samples.len(), t.longest(), t.id, who(t.id))).collect();
+            println!("      trails on tick {}: {}", self.ticks, t.join("; "));
         }
     }
 
@@ -12297,6 +12367,9 @@ impl Play {
         let w = [&self.world].into_iter().chain(self.other.as_ref()).find(|w| w.pack == pack)?;
         let obj = w.objects.get(i)?.as_ref()?;
         let a = w.object_anims.get(i)?;
+        if let Some(m) = w.aligned.get(&i) {
+            return Some(*m);
+        }
         let base = self.obj_base(pack, i, depth);
         let m = w.motions.get(i)?;
         if !a.scripted || m.keys == 0 {
@@ -13627,6 +13700,8 @@ impl Play {
                 for (o, m) in w.object_anims.iter_mut().zip(&w.motions) {
                     o.tick(m);
                 }
+                let anims = &w.object_anims;
+                w.aligned.retain(|&i, _| !anims.get(i).is_some_and(|a| a.animating()));
             }
             // A linked object that plays or loops is re-posed by its update this tick.
             if w.pack == current {
@@ -16714,6 +16789,8 @@ impl Play {
         // figure left after the shield and armour above 0 before the cut to a whole number.
         let figure = damage.max(0.0);
         let damage = figure.trunc() as i32;
+        // SPEC-0036 Take-hit step 5: the weapon-trail-ready word is cleared.
+        self.player.hero_trail = None;
         // SPEC-0040 Behavior 29 item 2: a hit (not a poison tick, attacker -2) with the weapon
         // sheathed draws Tor's weapon when he has one and raises the hero's shield.
         if !self.player.weapon_drawn && what != "poison" {
@@ -20594,6 +20671,10 @@ impl Play {
         // objects with ground or walls are invisible and passable until a scene first calls them. NEOPETS_NO_GATE_ALL shows
         // them in the packs outside the old list (diagnostic).
         let gated = std::env::var_os("NEOPETS_NO_GATE_ALL").is_none() || level::objects_scripted(pack) || (pack == 1217 && neopets_sim::burrows::named(i));
+        // AlignAxisToVectorToHero's turned block, until the next pose evaluation.
+        if let Some(m) = w.aligned.get(&i).filter(|_| a.visible() || (!a.scripted && (!gated || grouped))) {
+            return Some(*m);
+        }
         // The 758 wheel turns even while no script has touched it (its pack's objects are drawn
         // at rest).
         if !a.scripted && (!gated || grouped) && !(pack == 758 && i == 0) {
@@ -20938,6 +21019,8 @@ impl Play {
         let mut force = false;
         if self.hero_index == 0 && self.player.attack.is_none() && (input.attack || repeat) && (1..=6).contains(&self.player.loco.state) {
             self.player.attack = Some(neopets_sim::attack::TorAttack::start_with(self.player.gesture.mode));
+            // SPEC-0036 sub-state 0 clears the weapon-trail-ready word: the next trail is a new one.
+            self.player.hero_trail = None;
             self.draw_items(true);
         }
         // SPEC-0036 Tor's flick lunge: the point is kept while the touched flag is clear; on contact he is held
@@ -21382,8 +21465,24 @@ impl Play {
 
     /// The running player's follow camera for this tick (SPEC-0027 Update order: the camera runs
     /// first, from the hero's previous pose). Each player runs it in turn (docs/MULTIPLAYER.md).
-    fn camera_step(&mut self, pad: CameraPad) {
+    fn camera_step(&mut self, mut pad: CameraPad) {
         self.player.loco.right_x = pad.right_x;
+        // While a scripted camera hides this player's follow camera, the stick, the mouse and R3 do
+        // not reach it: in user report 234 the stick, pushed down during the 1257 scene, left it
+        // inside the hero's head when the scene ended. SPEC-0027 follow step 1 goes further and
+        // skips the whole follow update. This build keeps it going (its choice, asked as R-0305):
+        // skipped, the eye stayed pinned to a wall it remembered, up to 57 units from a hero the
+        // scene had moved. Another player's own view (Cutscenes: Player 1's view) is not hidden.
+        // NEOPETS_CAMERA_IN_SCENES=follow: the stick reaches it, as before; =skip: the spec's rule
+        // (diagnostics, for measuring).
+        let hidden = if self.net_follow { self.net_cut.is_some() } else { self.scene_camera() && (!self.coop_running || self.coop_scene_full) };
+        if hidden {
+            match std::env::var("NEOPETS_CAMERA_IN_SCENES").as_deref() {
+                Ok("follow") => {}
+                Ok("skip") => return,
+                _ => pad = CameraPad::default(),
+            }
+        }
         let w = &self.world;
         self.player.camera.negate_elevation = self.player.loco.state == hero_states::PANEL && self.player.panel.is_some_and(|c| c.sub == 4);
         // The hero's target, the nearest noticed enemy: the lock's head record.
@@ -22026,6 +22125,7 @@ impl Play {
             let force = self.attack_step(&input, repeat);
             self.hero_swing();
             self.blade_recoil();
+            self.hero_trail_step();
             self.shots_step();
             // Player 2's statuses (poison, stun, the health and magic trickle) and the guard
             // timer's threat sense, as player 1's.

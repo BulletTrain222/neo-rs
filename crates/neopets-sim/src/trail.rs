@@ -3,10 +3,12 @@
 //! samples. A sample takes colour A, moves to B over c updates and to C by the cap n, and is
 //! retired at age n + 1; its alpha is also multiplied each update by its fade factor F, set
 //! from how far the next sample's points moved (0 at or below d0, 1 at or above d1). A trail
-//! ends when none of its samples is live.
+//! ends when none of its samples is live. The manager gives each trail a number of its own, so a
+//! holder whose trail has ended never reaches the trail that took its slot.
 //!
-//! Not covered: the u wrap of the draw (+0x48, 0 in every record) and the override colour
-//! (never set). The newest sample's F, before a later sample sets it, is taken as 1.
+//! Not covered: the override colour (never set) and the subdivision (never called). The first
+//! sample's F is 0; a later newest sample's, which the original leaves at whatever the slot held
+//! until a successor sets it, is taken as 1.
 
 use crate::hero::Vec3;
 use std::collections::VecDeque;
@@ -27,17 +29,27 @@ pub struct Record {
     pub d1: f32,
     pub steps: i32,
     pub u_step: f32,
+    /// The effect manager's material group: 11 (common object 297) or 12 (298).
+    pub group: usize,
 }
 
 const fn grey(a: f32, b: f32, c: f32, steps: i32, u_step: f32, cap: i32) -> Record {
-    Record { a: [128.0, 128.0, 128.0, a], b: [128.0, 128.0, 128.0, b], c: [128.0, 128.0, 128.0, c], count: 2, cap, d0: 0.02, d1: 0.3, steps, u_step }
+    Record { a: [128.0, 128.0, 128.0, a], b: [128.0, 128.0, 128.0, b], c: [128.0, 128.0, 128.0, c], count: 2, cap, d0: 0.02, d1: 0.3, steps, u_step, group: 11 }
 }
 
-/// The held-weapon record (0x392790; SPEC-0034 3.8 Records).
+/// The held-weapon record (0x392790; SPEC-0034 3.8 Records): Tor's and the Black Knight's.
 pub const HELD: Record = grey(32.0, 10.0, 0.0, 1, 2.8, 14);
 
+/// The two-trail marker's record (0x3704F0): red, the four Werelupe kinds'.
+pub const MARKER: Record = Record { a: [255.0, 0.0, 0.0, 0.0], b: [255.0, 0.0, 0.0, 78.0], c: [255.0, 0.0, 0.0, 0.0], count: 2, cap: 9, d0: 0.02, d1: 0.3, steps: 2, u_step: 0.09, group: 12 };
+
+/// The kind keys that carry the marker: Werelupe Basher, Bone Thrower, Elite and King.
+pub fn marked(key: i32) -> bool {
+    matches!(key, 2320..=2322 | 2325)
+}
+
 const fn element(rgb: [f32; 3]) -> Record {
-    Record { a: [rgb[0], rgb[1], rgb[2], 48.0], b: [rgb[0], rgb[1], rgb[2], 40.0], c: [rgb[0], rgb[1], rgb[2], 2.0], count: 2, cap: 14, d0: 0.02, d1: 0.3, steps: 1, u_step: 2.8 }
+    Record { a: [rgb[0], rgb[1], rgb[2], 48.0], b: [rgb[0], rgb[1], rgb[2], 40.0], c: [rgb[0], rgb[1], rgb[2], 2.0], count: 2, cap: 14, d0: 0.02, d1: 0.3, steps: 1, u_step: 2.8, group: 11 }
 }
 
 /// The eight element records of section 18 (records 0 to 7, by record number).
@@ -49,7 +61,7 @@ pub const ELEMENT: [Record; 8] = [
     element([0.0, 128.0, 128.0]),
     element([128.0, 0.0, 128.0]),
     element([128.0, 128.0, 0.0]),
-    Record { a: [128.0, 0.0, 0.0, 48.0], b: [0.0, 128.0, 0.0, 40.0], c: [0.0, 0.0, 128.0, 2.0], count: 8, cap: 14, d0: 0.02, d1: 0.3, steps: 1, u_step: 2.8 },
+    Record { a: [128.0, 0.0, 0.0, 48.0], b: [0.0, 128.0, 0.0, 40.0], c: [0.0, 0.0, 128.0, 2.0], count: 8, cap: 14, d0: 0.02, d1: 0.3, steps: 1, u_step: 2.8, group: 11 },
 ];
 
 /// The record of a trail kind (the attacker's element; 3.8 step 2): kinds 0 to 7 take records
@@ -73,6 +85,8 @@ pub struct Sample {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Trail {
+    /// The manager's number for this trail, never used again.
+    pub id: usize,
     pub record: Record,
     pub samples: VecDeque<Sample>,
     appended: bool,
@@ -84,8 +98,10 @@ fn dist(a: Vec3, b: Vec3) -> f32 {
 
 impl Trail {
     pub fn new(record: Record, p1: Vec3, p2: Vec3) -> Self {
-        let mut t = Self { record, samples: VecDeque::with_capacity(RING), appended: false };
+        let mut t = Self { id: 0, record, samples: VecDeque::with_capacity(RING), appended: false };
         t.append(p1, p2);
+        // The reset clears the first sample's factor (3.8 Samples and colour).
+        t.samples[0].fade = 0.0;
         t
     }
 
@@ -140,9 +156,14 @@ impl Trail {
         self.samples.iter().any(|s| s.age >= 0)
     }
 
-    /// The quads to draw: consecutive pairs of live samples.
+    /// The quads to draw: consecutive pairs of samples, but those with both retired.
     pub fn segments(&self) -> impl Iterator<Item = (&Sample, &Sample)> {
-        self.samples.iter().zip(self.samples.iter().skip(1)).filter(|(a, b)| a.age >= 0 && b.age >= 0)
+        self.samples.iter().zip(self.samples.iter().skip(1)).filter(|(a, b)| a.age >= 0 || b.age >= 0)
+    }
+
+    /// The longest step between two samples drawn together (diagnostic).
+    pub fn longest(&self) -> f32 {
+        self.segments().map(|(a, b)| dist(a.p1, b.p1).max(dist(a.p2, b.p2))).fold(0.0, f32::max)
     }
 }
 
@@ -150,22 +171,24 @@ impl Trail {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Trails {
     slots: Vec<Option<Trail>>,
+    next: usize,
 }
 
 impl Trails {
-    /// Take a free trail and start it; None when all 12 are in use.
+    /// Take a free trail and start it, giving its number; None when all 12 are in use.
     pub fn start(&mut self, record: Record, p1: Vec3, p2: Vec3) -> Option<usize> {
         if self.slots.len() < TRAILS {
             self.slots.resize(TRAILS, None);
         }
         let k = self.slots.iter().position(Option::is_none)?;
-        self.slots[k] = Some(Trail::new(record, p1, p2));
-        Some(k)
+        self.next += 1;
+        self.slots[k] = Some(Trail { id: self.next, ..Trail::new(record, p1, p2) });
+        Some(self.next)
     }
 
     /// Append to trail `h` when it is still going; false when it has ended.
     pub fn append(&mut self, h: usize, p1: Vec3, p2: Vec3) -> bool {
-        match self.slots.get_mut(h).and_then(Option::as_mut) {
+        match self.slots.iter_mut().flatten().find(|t| t.id == h) {
             Some(t) => {
                 t.append(p1, p2);
                 true
@@ -236,6 +259,7 @@ mod tests {
         // Record 0, F = 1, one step per update: alpha 44, 40, then 21 at age 8, 2 at age 14;
         // retired at 15 with alpha 2, and the trail ends.
         let mut t = Trail::new(ELEMENT[0], [0.0; 3], [0.0, 1.0, 0.0]);
+        t.samples[0].fade = 1.0;
         let alpha = |t: &Trail| t.samples[0].colour[3];
         t.age();
         assert!((alpha(&t) - 44.0).abs() < 1e-4);
@@ -272,6 +296,34 @@ mod tests {
         assert_eq!(t.samples[0].fade, 0.0);
         t.append([0.5, 0.0, 0.0], [0.0, 1.0, 0.0]);
         assert_eq!(t.samples[1].fade, 1.0);
+    }
+
+    #[test]
+    fn first_sample_draws_nothing_alone() {
+        // SPEC-0034 3.8 test vector: F = 0 before its successor, so alpha 48 draws as 0.
+        let mut t = Trail::new(ELEMENT[0], [0.0; 3], [0.0, 1.0, 0.0]);
+        assert_eq!(t.samples[0].fade, 0.0);
+        t.age();
+        assert_eq!(t.samples[0].colour[3], 0.0);
+        assert_eq!((MARKER.group, HELD.group), (12, 11));
+        assert!(marked(2320) && marked(2325) && !marked(2323) && !marked(0));
+    }
+
+    #[test]
+    fn an_ended_trail_never_reaches_the_next_holder_of_its_slot() {
+        // User report 237: the hero's old handle wrote into the enemy's trail in the same slot,
+        // and one ribbon ran from one to the other.
+        let mut m = Trails::default();
+        let hero = m.hold(None, HELD, [0.0; 3], [0.0, 1.0, 0.0]);
+        for _ in 0..20 {
+            m.tick();
+        }
+        let enemy = m.hold(None, HELD, [50.0, 0.0, 0.0], [50.0, 1.0, 0.0]);
+        assert_ne!(hero, enemy);
+        let again = m.hold(hero, HELD, [0.0; 3], [0.0, 1.0, 0.0]);
+        assert_ne!(again, enemy);
+        assert_eq!(m.iter().count(), 2);
+        assert!(m.iter().all(|t| t.samples.len() == 1));
     }
 
     #[test]

@@ -6101,7 +6101,8 @@ fn play_trace(
     (guard, save_test): (bool, bool),
 ) {
     let Archive { disc, index } = &mut *archive;
-    // NEOPETS_TRACE_REGIONS="a-b": the character names of regions a to b (diagnostic).
+    // NEOPETS_TRACE_REGIONS="a-b": the character names of regions a to b, and the actions of each
+    // whose effect list starts a swing trail (diagnostic).
     if let Some((a, b)) = std::env::var("NEOPETS_TRACE_REGIONS").ok().and_then(|v| {
         let (a, b) = v.split_once('-')?;
         Some((a.trim().parse::<u32>().ok()?, b.trim().parse::<u32>().ok()?))
@@ -6112,7 +6113,12 @@ fn play_trace(
         };
         for r in a..=b {
             match load_region(disc, index, &table, r) {
-                Ok((list, _)) => println!("      region {r}: {:?}", list.iter().map(|c| match c.3.map_or(0, |row| row.can_fly) { 0 => c.0.name.clone(), f => format!("{} (fly {f})", c.0.name) }).collect::<Vec<_>>()),
+                Ok((list, _)) => {
+                    println!("      region {r}: {:?}", list.iter().map(|c| match c.3.map_or(0, |row| row.can_fly) { 0 => c.0.name.clone(), f => format!("{} (fly {f})", c.0.name) }).collect::<Vec<_>>());
+                    for c in list.iter().filter(|c| !c.2.trail_actions().is_empty()) {
+                        println!("      region {r}: {} (key {}) swing trails {:?}", c.0.name, c.0.key, c.2.trail_actions());
+                    }
+                }
                 Err(e) => println!("      region {r}: {e}"),
             }
         }
@@ -6939,7 +6945,7 @@ fn play_trace(
         // NEOPETS_TRACE_EYE=n: the camera every n ticks.
         if std::env::var("NEOPETS_TRACE_EYE").ok().and_then(|v| v.trim().parse::<u64>().ok()).is_some_and(|n| play.ticks % n == 0) {
             let h = play.player.loco.position();
-            println!("EYE {} pack {} hero {:.2},{:.2},{:.2} state {} facing {:.2},{:.2} eye {:.2},{:.2},{:.2} focus {:.2},{:.2},{:.2} polar {:?} recentre {:?} stuck {}", play.ticks, play.world.pack, h[0], h[1], h[2], play.player.loco.state, play.player.loco.facing[0], play.player.loco.facing[2], play.player.camera.eye[0], play.player.camera.eye[1], play.player.camera.eye[2], play.player.camera.focus[0], play.player.camera.focus[1], play.player.camera.focus[2], play.player.camera.current, play.player.camera.last_recentre, play.player.camera.eye_state.stuck);
+            println!("EYE {} pack {} hero {:.2},{:.2},{:.2} state {} facing {:.2},{:.2} eye {:.2},{:.2},{:.2} focus {:.2},{:.2},{:.2} polar {:?} recentre {:?} stuck {} scene {}", play.ticks, play.world.pack, h[0], h[1], h[2], play.player.loco.state, play.player.loco.facing[0], play.player.loco.facing[2], play.player.camera.eye[0], play.player.camera.eye[1], play.player.camera.eye[2], play.player.camera.focus[0], play.player.camera.focus[1], play.player.camera.focus[2], play.player.camera.current, play.player.camera.last_recentre, play.player.camera.eye_state.stuck, play.scene_camera());
             if play.ticks % 500 == 0 {
                 println!("FRONTPICKS {} {}", play.ticks, play.player.camera.front_picks);
             }
