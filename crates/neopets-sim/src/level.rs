@@ -2389,7 +2389,7 @@ pub fn on_init(pack: u32, state: &mut GameState) -> Vec<Action> {
             // 1 s of the 6.7 s loop bunched each pair, and the chains had gaps, report 260). The
             // bubble carriers 35 to 55 are shown here and played by the bubble thread (the host's
             // bubbles_864), their spheres on routine 41 (50 damage, then 100 ticks).
-            // The carts loop at a third of the spec's 5.0, at the user's request while R-0308 is
+            // The carts loop at a sixth of the spec's 5.0, at the user's request while R-0308 is
             // open (at 5.0 a cart moved 6 to 11 units a tick; report 258).
             v.extend((0..=14usize).flat_map(|obj| [Action::InitObjOn { obj, end: false }, Action::SetObjTimeRandom { obj }, Action::LoopAnim { obj, speed: CART_SPEED_864 }]));
             for objs in [61..=69usize, 95..=158] {
@@ -4826,8 +4826,9 @@ fn sequencer_1091(s: &mut GameState) -> Vec<Action> {
 }
 
 /// The loop speed of 864's minecarts (objects 0 to 14). SPEC-0044 864 thread 2 gives 5.0; the user
-/// asked for a third of it for now (report 258), while R-0308 asks whether 5.0 is right.
-pub const CART_SPEED_864: f32 = 5.0 / 3.0;
+/// asked for a sixth of it for now (report 258: a third, then half of that), while R-0308 asks
+/// whether 5.0 is right.
+pub const CART_SPEED_864: f32 = 5.0 / 6.0;
 
 /// SPEC-0014 Hazards (R-0161): one run of the six-drop sequence and its chains, as one timeline. Drop k
 /// starts at tick 20k and ends 39 later, when its carrier plays for 79; 2 ticks after that the burst
@@ -22258,7 +22259,7 @@ mod tests {
     }
 
     /// Report 260: 864's bucket chains are shown, spread over their loop, then looped at 0.2; the
-    /// cart chains keep a drawn time each and loop at a third of 5.0 (the user's request, report 258).
+    /// cart chains keep a drawn time each and loop at a sixth of 5.0 (the user's request, report 258).
     #[test]
     fn module_864_buckets_are_spread_before_they_loop() {
         let mut s = GameState::default();
@@ -22269,7 +22270,7 @@ mod tests {
             assert!(at(&Action::InitObjOn { obj: last, end: false }) < spread);
             assert!(spread < at(&Action::LoopAnim { obj: first, speed: 0.2 }));
         }
-        assert!(at(&Action::SetObjTimeRandom { obj: 9 }) < at(&Action::LoopAnim { obj: 9, speed: 5.0 / 3.0 }));
+        assert!(at(&Action::SetObjTimeRandom { obj: 9 }) < at(&Action::LoopAnim { obj: 9, speed: 5.0 / 6.0 }));
         assert!(!v.contains(&Action::SetObjTimeRandom { obj: 95 }));
     }
 
