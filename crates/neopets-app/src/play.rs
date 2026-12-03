@@ -1911,9 +1911,10 @@ pub struct Play {
     reserves: Vec<Reserve>,
     /// The 1023 module's walk word (SPEC-0006 Cycle load): 1 while a cycle zone's walkers walk.
     cycle_walk: bool,
-    /// The embedded block of each resident world while streaming (SPEC-0006), and the caps
-    /// SetMaxActiveAI set (default 6).
-    blocks: HashMap<u32, Vec<StreamRec>>,
+    /// The streaming character blocks of the resident worlds by world and slot (SPEC-0006): the
+    /// embedded block and the slots loaded with the keep flag (`level::slot_streams`), and the
+    /// embedded caps SetMaxActiveAI set (default 6).
+    blocks: HashMap<(u32, u8), Vec<StreamRec>>,
     max_active: HashMap<u32, usize>,
     /// The duel's shared slots (SPEC-0029 Behavior 19), its words, and the loop-B summons.
     duel: neopets_sim::fyora::Slots,
@@ -4539,6 +4540,7 @@ impl Play {
                 }
                 Action::MoveEntity { entity, locator, face } | Action::MoveEntityFree { entity, locator, face } => {
                     let free = matches!(a, Action::MoveEntityFree { .. });
+                    self.stream_call(pack, entity);
                     let (l, g) = self.locator(pack, locator)?;
                     let y = self.ground_in(pack, l[0], l[2], l[1] + 4.0).unwrap_or(l[1]);
                     let c = self.entity_mut(pack, entity)?;
@@ -5325,6 +5327,7 @@ impl Play {
                     }
                     self.slot_arrived.remove(&(pack, slot));
                     self.characters.retain(|c| !(c.pack == pack && c.slot == slot));
+                    self.blocks.remove(&(pack, slot));
                     match region {
                         Some(r) => {
                             self.slot_regions.insert((pack, slot), r);
@@ -5436,9 +5439,13 @@ impl Play {
         self.hud_prev = values;
     }
 
-    pub fn view(&self) -> ([f32; 3], [f32; 3], [f32; 3], f32) {
+    /// The camera, without the shake: the eye, the forward axis (not of unit length), up and the
+    /// focal length. The game has one camera object, which the cutscene cameras move too (SPEC-0060
+    /// Behavior 4), and the sound, the effects and the foliage read it unshaken (SPEC-0027 Update
+    /// order).
+    pub fn camera(&self) -> ([f32; 3], [f32; 3], [f32; 3], f32) {
         // A joiner (net.rs) shows the host's cameras, not its own game's scripted ones.
-        let (eye, forward, up, focal) = match self.cut.filter(|c| c.state != 0 && !self.net_follow).and_then(|c| c.last) {
+        match self.cut.filter(|c| c.state != 0 && !self.net_follow).and_then(|c| c.last) {
             Some(p) => match self.cut_target.and_then(|(pack, t)| self.target_anchor(pack, t)) {
                 // The hero's anchor is taken at half its height and an object's at its origin
                 // (the anchors are not given).
@@ -5462,7 +5469,18 @@ impl Play {
                 let e = self.showcase.as_ref().filter(|s| s.seat == self.running_seat()).map_or([self.player.camera.eye[0], self.player.camera.eye[1], self.player.camera.eye[2]], |s| s.eye);
                 ([e[0], e[1], e[2]], [f[0] - e[0], f[1] - e[1], f[2] - e[2]], [0.0, 1.0, 0.0], self.follow_focal)
             }
-        };
+        }
+    }
+
+    /// The camera as an effect's listener (SPEC-0034 3.16): its place and its forward axis.
+    fn camera_listener(&self) -> ([f32; 3], [f32; 3]) {
+        let (eye, forward, ..) = self.camera();
+        (eye, unit(forward))
+    }
+
+    /// The drawn view: the camera with the frame's shake.
+    pub fn view(&self) -> ([f32; 3], [f32; 3], [f32; 3], f32) {
+        let (eye, forward, up, focal) = self.camera();
         // SPEC-0027 Per-frame use of the shake: the view (not the camera) moves by the frame's
         // amounts along its level right axis and the world up; with an aim distance it keeps
         // looking at the point that far ahead of the unshaken eye.
@@ -6371,7 +6389,7 @@ impl Play {
                 // preset 0 for its duration with the intensity by the camera's distance.
                 let s = if e.start * d == 0.0 { l } else { e.start * d };
                 if e.positional == 0 && t >= s && t < s + l {
-                    let (c, eye) = (self.characters[i].position, self.player.camera.eye);
+                    let (c, eye) = (self.characters[i].position, self.camera().0);
                     let d2 = (0..3).map(|k| (c[k] - eye[k]) * (c[k] - eye[k])).sum::<f32>();
                     let m = neopets_sim::rumble::falloff(e.intensity, e.inner, e.outer, d2);
                     if m > 0.0 {
@@ -8495,7 +8513,7 @@ impl Play {
     fn weapon_tip(&self) -> Option<[f32; 3]> {
         let (base, z0) = self.weapon_line()?;
         let p = add(base, scale(z0, self.weapon_reach()));
-        Some(add(p, scale(unit(sub_v(self.player.camera.eye, p)), 0.2)))
+        Some(add(p, scale(unit(sub_v(self.camera().0, p)), 0.2)))
     }
 
     /// The drawn weapon's base point and long axis: its frame's third axis, in the hand or stowed.
@@ -10728,7 +10746,7 @@ impl Play {
         // SPEC-0006 streaming: the embedded block keeps its records and binds the nearest
         // eligible ones up to its cap, every tick (`stream_step`); NEOPETS_NO_STREAM binds them
         // all at load as before (diagnostic).
-        if slot == EMBEDDED_SLOT && !rebind && std::env::var_os("NEOPETS_NO_STREAM").is_none() {
+        if (slot == EMBEDDED_SLOT || level::slot_streams(pack)) && !rebind && std::env::var_os("NEOPETS_NO_STREAM").is_none() {
             let mut recs = Vec::new();
             for (pl, model, anim, row, tuning) in loaded {
                 if pl.summon {
@@ -10738,8 +10756,8 @@ impl Play {
                 let drop = usize::try_from(pl.drop).ok().and_then(|i| items.get(i).copied());
                 recs.push(StreamRec { pl, model, anim, row, tuning, drop, bound: None });
             }
-            self.blocks.insert(pack, recs);
-            self.stream_pack(pack);
+            self.blocks.insert((pack, slot), recs);
+            self.stream_pack(pack, slot);
             return;
         }
         for (pl, model, anim, row, tuning) in loaded {
@@ -10768,31 +10786,33 @@ impl Play {
             let id = self.bind_character(pack, slot, region, pl, (model, anim, row, tuning), drop);
             // A forced bind takes its record's place in the streaming block.
             if rebind {
-                if let Some(r) = self.blocks.get_mut(&pack).and_then(|b| b.iter_mut().find(|r| r.pl.ordinal == ordinal)) {
+                if let Some(r) = self.blocks.get_mut(&(pack, slot)).and_then(|b| b.iter_mut().find(|r| r.pl.ordinal == ordinal)) {
                     r.bound = Some(id);
                 }
             }
         }
     }
 
-    /// SPEC-0006 streaming, every tick: each resident world's embedded block.
+    /// SPEC-0006 streaming, every tick: each resident world's embedded block, then its streaming slots.
     fn stream_step(&mut self) {
-        let packs: Vec<u32> = self.blocks.keys().copied().collect();
-        for pack in packs {
+        let mut blocks: Vec<(u32, u8)> = self.blocks.keys().copied().collect();
+        blocks.sort_unstable_by_key(|&(p, s)| (p, s != EMBEDDED_SLOT, s));
+        for (pack, slot) in blocks {
             self.kills_load(pack);
-            self.stream_pack(pack);
+            self.stream_pack(pack, slot);
         }
     }
 
-    /// One streaming pass of a world's embedded block (SPEC-0006 Per tick, streaming block):
+    /// One streaming pass of a world's character block (SPEC-0006 Per tick, streaming block):
     /// (1) release a bound character in a disabled cell or beyond 280 units (a dead one leaves
     /// with its countdown, and its kill memory keeps it from binding again) and note the
     /// farthest kept; (2) with one kept, swap the farthest for the nearest eligible record when
     /// that is nearer by the margin (one swap a tick); (3) fill free places up to min(cap, the
     /// block's objects) with the nearest eligible records within 280 units.
-    fn stream_pack(&mut self, pack: u32) {
+    fn stream_pack(&mut self, pack: u32, slot: u8) {
         let Some(world) = [&self.world].into_iter().chain(self.other.as_ref()).find(|w| w.pack == pack) else { return };
-        let Some(recs) = self.blocks.get(&pack) else { return };
+        let Some(recs) = self.blocks.get(&(pack, slot)) else { return };
+        let Some(region) = (if slot == EMBEDDED_SLOT { Some(pack) } else { self.slot_regions.get(&(pack, slot)).copied() }) else { return };
         let hero = self.player.loco.position();
         let d2 = |p: [f32; 3]| (p[0] - hero[0]).powi(2) + (p[1] - hero[1]).powi(2) + (p[2] - hero[2]).powi(2);
         let (grid, zones) = (self.world.zones.as_ref(), self.zones);
@@ -10809,6 +10829,12 @@ impl Play {
         // A deactivated character (kept hidden here; released with its kill bit in the
         // original) takes no place.
         for c in self.characters.iter().filter(|c| bound_ids.contains(&c.id) && !c.deactivated) {
+            // This build's choice (R-0301): a slot's character that a script holds or walks keeps its
+            // place, so no scene loses an actor.
+            if slot != EMBEDDED_SLOT && (c.held || c.script_walk.is_some() || c.path_walk.is_some()) {
+                kept += 1;
+                continue;
+            }
             let d = d2(c.position);
             if !cell(c.position) || d > STREAM_RANGE {
                 release.push(c.id);
@@ -10821,20 +10847,21 @@ impl Play {
         }
         let live_type = self.petpet.as_ref().map(|p| p.type_id);
         let eligible = |i: usize, r: &StreamRec| {
-            if !free[i] || level::admits(pack, r.pl.ordinal, &self.state) == Some(false) {
+            if !free[i] || (slot == EMBEDDED_SLOT && level::admits(pack, r.pl.ordinal, &self.state) == Some(false)) {
                 return false;
             }
-            let entity = self.entity_of(pack, pack, r.pl.ordinal);
+            let entity = self.entity_of(pack, region, r.pl.ordinal);
             if entity.is_some_and(|e| self.pending_off.contains(&(pack, e))) {
                 return false;
             }
             if r.tuning.as_ref().is_some_and(|t| t.reanimate.is_some()) {
                 return true;
             }
-            let killed = entity.is_some_and(|e| self.killed.contains(&(pack, e))) || self.kill_live.contains(&(pack, r.pl.ordinal as u16));
+            let killed = entity.is_some_and(|e| self.killed.contains(&(pack, e))) || self.kill_bit(pack, slot, region, r.pl.ordinal).is_some_and(|b| self.kill_live.contains(&(pack, b)));
             !killed && live_type != Some(r.pl.key as i32)
         };
-        let cap = self.max_active.get(&pack).copied().unwrap_or(6).min(recs.len().min(BLOCK_OBJECTS));
+        // A slot's cap is the 6 its release sets; SetMaxActiveAI reaches the embedded block only.
+        let cap = if slot == EMBEDDED_SLOT { self.max_active.get(&pack).copied().unwrap_or(6) } else { 6 }.min(recs.len().min(BLOCK_OBJECTS));
         // The eligible, gated records within range, nearest first (the earlier record wins a tie).
         let mut near: Vec<(usize, f32)> = recs.iter().enumerate().filter(|&(i, r)| eligible(i, r)).map(|(i, r)| (i, d2(r.pl.position))).filter(|&(i, d)| d < STREAM_RANGE && cell(recs[i].pl.position)).collect();
         near.sort_by(|a, b| a.1.total_cmp(&b.1));
@@ -10855,7 +10882,7 @@ impl Play {
         // the record, and a rebind starts from them (SPEC-0056 Release and rebind, corrected
         // 2026-11-09).
         let left: Vec<(u64, [f32; 3], [f32; 3])> = self.characters.iter().filter(|c| release.contains(&c.id) && c.enemy.as_ref().is_none_or(|e| e.state != 7)).map(|c| (c.id, c.position, c.facing)).collect();
-        let recs = self.blocks.get_mut(&pack).unwrap_or_else(|| unreachable!());
+        let recs = self.blocks.get_mut(&(pack, slot)).unwrap_or_else(|| unreachable!());
         for (r, &f) in recs.iter_mut().zip(&free) {
             if let Some(&(_, at, facing)) = r.bound.and_then(|id| left.iter().find(|l| l.0 == id)) {
                 r.pl.position = at;
@@ -10867,12 +10894,40 @@ impl Play {
         }
         self.characters.retain(|c| !release.contains(&c.id));
         for i in binds {
-            let r = &self.blocks[&pack][i];
+            let r = &self.blocks[&(pack, slot)][i];
             let (pl, parts, drop) = (r.pl.clone(), (r.model.clone(), r.anim.clone(), r.row, r.tuning), r.drop);
-            let id = self.bind_character(pack, EMBEDDED_SLOT, pack, pl, parts, drop);
-            if let Some(r) = self.blocks.get_mut(&pack).and_then(|b| b.get_mut(i)) {
+            let id = self.bind_character(pack, slot, region, pl, parts, drop);
+            // NEOPETS_TRACE_BIND: each character a streaming block binds (diagnostic).
+            if std::env::var_os("NEOPETS_TRACE_BIND").is_some() {
+                if let Some(c) = self.characters.iter().find(|c| c.id == id) {
+                    println!("      stream {pack} slot {slot} tick {}: {} (entity {:?}) at ({:.1}, {:.1}), {} bound of {}", self.ticks, c.name, c.entity, c.position[0], c.position[2], self.characters.iter().filter(|c| c.pack == pack && c.slot == slot).count(), self.blocks[&(pack, slot)].len());
+                }
+            }
+            if let Some(r) = self.blocks.get_mut(&(pack, slot)).and_then(|b| b.get_mut(i)) {
                 r.bound = Some(id);
             }
+        }
+    }
+
+    /// This build's choice (R-0301): a script's MoveEntity binds a living record of a streaming slot
+    /// that is not among the bound ones. The original's lookup finds no character then and the call
+    /// does nothing (SPEC-0030 Note on entity ids), so the two Ixi of the scene after the Cogham raid
+    /// could be missing by where the hero ended it.
+    fn stream_call(&mut self, pack: u32, entity: usize) {
+        if self.characters.iter().any(|c| c.pack == pack && c.entity == Some(entity)) || self.killed.contains(&(pack, entity)) {
+            return;
+        }
+        let slots: Vec<u8> = self.blocks.keys().filter(|&&(p, s)| p == pack && s != EMBEDDED_SLOT).map(|k| k.1).collect();
+        for slot in slots {
+            let Some(&region) = self.slot_regions.get(&(pack, slot)) else { continue };
+            let Some(i) = self.blocks[&(pack, slot)].iter().position(|r| self.entity_of(pack, region, r.pl.ordinal) == Some(entity)) else { continue };
+            let r = &self.blocks[&(pack, slot)][i];
+            let (pl, parts, drop) = (r.pl.clone(), (r.model.clone(), r.anim.clone(), r.row, r.tuning), r.drop);
+            let id = self.bind_character(pack, slot, region, pl, parts, drop);
+            if let Some(r) = self.blocks.get_mut(&(pack, slot)).and_then(|b| b.get_mut(i)) {
+                r.bound = Some(id);
+            }
+            return;
         }
     }
 
@@ -10916,6 +10971,12 @@ impl Play {
             if std::env::var_os("NEOPETS_TRACE_PATROL").is_some() {
                 let r = world.and_then(|w| w.route(pl.words[0] as i32));
                 eprintln!("PATROL bind pack {pack} {:?} code {} class {:?} path {} words {:?} points {} first {:?}", pl.name, pl.ai_code, row.and_then(|r| r.class), pl.words[0] as i32, pl.words, r.as_ref().map_or(0, |r| r.len()), r.as_ref().and_then(|r| r.first().copied()));
+                // Each route point with the meshes that hold it, after the mesh the placement stands on.
+                if let (Some(w), Some(r)) = (world, r) {
+                    let on = |p: [f32; 3]| (0..w.navmeshes.len()).filter(|&m| w.navmeshes[m].first_holding(p).is_some()).collect::<Vec<_>>();
+                    let list: Vec<String> = r.iter().map(|&p| format!("({:.1}, {:.1}, {:.1}) {:?}", p[0], p[1], p[2], on(p))).collect();
+                    eprintln!("PATROL route of {:?} at ({:.1}, {:.1}) {:?}: {}", pl.name, position[0], position[2], on(position), list.join("; "));
+                }
             }
             self.characters.push(Character {
                 id: self.next_character,
@@ -13306,9 +13367,10 @@ impl Play {
                 self.seal_open(g);
             }
         }
-        // NEOPETS_DEV_FIRE="tick:index[:object][;...]" (diagnostic, window or trace): on that tick the
-        // current world's routine for that trigger runs once with state 1 (object word 0 unless
-        // ":1"), as a shot or touch would fire it, so a scene can be tested without its striker.
+        // NEOPETS_DEV_FIRE="tick:index[:object[:entity]][;...]" (diagnostic, window or trace): on that
+        // tick the current world's routine for that trigger runs once with state 1 (object word 0
+        // unless ":1"), as a shot, a touch or that entity would fire it, so a scene can be tested
+        // without its striker.
         // NEOPETS_DEV_WORD="tick:word:value[;...]" (diagnostic): a module word of the current
         // world set on that tick, to reach a stage of a level's script in a trace.
         for v in std::env::var("NEOPETS_DEV_WORD").unwrap_or_default().split(';') {
@@ -13323,7 +13385,12 @@ impl Play {
                 let index = n[1] as u16;
                 if let Some(&routine) = self.world.routines.get(&index) {
                     let call = level::TriggerCall { index, state: 1, object: n.get(2) == Some(&1), square: false, block: -1 };
+                    let was = self.state.trigger_firer;
+                    if let Some(&e) = n.get(3) {
+                        self.state.trigger_firer = Some(e as usize);
+                    }
                     let out = level::on_trigger(self.world.pack, routine, call, &mut self.state);
+                    self.state.trigger_firer = was;
                     self.apply(&out.actions);
                 }
             }
@@ -13677,7 +13744,7 @@ impl Play {
         }
         self.slot_regions.retain(|(pack, _), _| resident.contains(pack));
         self.borrowed.retain(|(pack, _), _| resident.contains(pack));
-        self.blocks.retain(|pack, _| resident.contains(pack));
+        self.blocks.retain(|(pack, _), _| resident.contains(pack));
         self.max_active.retain(|pack, _| resident.contains(pack));
         // A released world's script threads end with its module (SPEC-0030 Lifetime: the
         // module's threads last until its buffer is released).
@@ -16489,8 +16556,7 @@ impl Play {
         if live.is_empty() {
             return;
         }
-        let (eye, focus) = (self.player.camera.eye, self.player.camera.focus);
-        let listener = Some((eye, unit([focus[0] - eye[0], focus[1] - eye[1], focus[2] - eye[2]])));
+        let listener = Some(self.camera_listener());
         for (key, token, id, effect, at) in live {
             let h = match self.item_fx.get(&key) {
                 Some(&(t, d, h)) if t == token && d == id && self.effects.objects.get(h).is_some_and(|o| o.is_some()) => h,
@@ -18776,8 +18842,8 @@ impl Play {
                 p.on = self.zones.query(self.world.zones.as_ref(), p.zone as i32, key);
             }
         }
-        // The bush logic.
-        let eye = self.player.camera.eye;
+        // The bush logic, from the eye of the camera in use (SPEC-0060 Behavior 4).
+        let eye = self.camera().0;
         let hero = self.player.loco.position();
         // The hero's speed for the bush bend: this build takes its movement this tick (units
         // per second), as root motion moves the hero rather than the body velocity.
@@ -20750,7 +20816,7 @@ impl Play {
     /// and the camera eye.
     pub fn placed_gates(&self) -> String {
         let w = &self.world;
-        let eye = self.player.camera.eye;
+        let eye = self.camera().0;
         let list: Vec<String> = w
             .placed_effects
             .iter()
@@ -22368,10 +22434,7 @@ impl Play {
             return;
         }
         let Some(h) = self.placed_object(pack, slot) else { return };
-        let listener = camera.then(|| {
-            let (eye, focus) = (self.player.camera.eye, self.player.camera.focus);
-            (eye, unit([focus[0] - eye[0], focus[1] - eye[1], focus[2] - eye[2]]))
-        });
+        let listener = camera.then(|| self.camera_listener());
         self.effects.update(&table, h, listener, &mut self.rng);
     }
 
@@ -22448,8 +22511,10 @@ impl Play {
 
     fn placed_zone_step_own(&mut self) {
         let table = self.effect_table.clone();
-        let (eye, focus) = (self.player.camera.eye, self.player.camera.focus);
-        let listener = (eye, unit([focus[0] - eye[0], focus[1] - eye[1], focus[2] - eye[2]]));
+        // The camera in use: a cutscene's while one plays. The follow camera behind the hero was
+        // read here, so the raid's opening showed only the fires that camera faced (reports 225
+        // and 226).
+        let listener = self.camera_listener();
         let mut on: Vec<(u32, usize)> = self.placed_on.iter().copied().collect();
         on.sort_unstable();
         for (pack, slot) in on {
@@ -22480,6 +22545,43 @@ impl Play {
                 }
             }
         }
+    }
+
+    /// Diagnostic: of the placed records of `pack` from `a` to `b` in front of the camera and within
+    /// 150 of it, those with a running spawner, how many there are, and each that is not running
+    /// with its zone's state, its distance and what its definition starts on this side of its
+    /// near/far distance. The last entry is the pools: the free spawners and particles.
+    pub fn diag_placed_seen(&self, pack: u32, a: usize, b: usize) -> (usize, usize, Vec<String>) {
+        let (eye, f) = self.camera_listener();
+        let Some(w) = [&self.world].into_iter().chain(self.other.as_ref()).find(|w| w.pack == pack) else { return (0, 0, Vec::new()) };
+        let seen: Vec<usize> = (a..=b)
+            .filter(|&k| {
+                w.placed_effects.get(k).is_some_and(|r| {
+                    let d: [f32; 3] = std::array::from_fn(|i| r.position[i] - eye[i]);
+                    let l = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+                    l < 150.0 && d[0] * f[0] + d[1] * f[1] + d[2] * f[2] > 0.8 * l
+                })
+            })
+            .collect();
+        let runs = |k: usize| self.placed_fx.get(&(pack, k)).and_then(|&h| self.effects.objects.get(h)).and_then(|o| o.as_ref()).is_some_and(|o| o.slots.iter().flatten().next().is_some());
+        let off = seen
+            .iter()
+            .filter(|&&k| !runs(k))
+            .map(|&k| {
+                let r = &w.placed_effects[k];
+                let d = (0..3).map(|i| (r.position[i] - eye[i]).powi(2)).sum::<f32>().sqrt();
+                let shown = self.zones.query(self.world.zones.as_ref(), (r.zone & 0xFF) as i32, w.world_id);
+                let starts = self.effect_table.definitions.iter().find(|e| e.id == r.id).map_or(0, |e| {
+                    let state = u8::from(d * d > e.threshold);
+                    e.nodes.iter().filter(|&&n| self.effect_table.a[self.effect_table.nodes[n].a].gate == state).count()
+                });
+                let cull = self.placed_fx.get(&(pack, k)).and_then(|&h| self.effects.objects.get(h)).and_then(|o| o.as_ref()).and_then(|o| o.cull).or_else(|| self.effect_table.find(r.id).map(|i| self.effect_table.definitions[i].cull));
+                format!("{k} (effect {}, zone {} {}, {d:.0} away, cull {cull:?}, {starts} emitters for that distance)", r.id, r.zone & 0xFF, if shown { "shown" } else { "hidden" })
+            })
+            .collect::<Vec<_>>();
+        let live = seen.len() - off.len();
+        let free = (self.effects.spawners.iter().filter(|s| s.is_none()).count(), self.effects.particles.iter().filter(|p| p.is_none()).count());
+        (live, seen.len(), off.into_iter().chain([format!("free spawners {} and particles {}", free.0, free.1)]).collect())
     }
 
     /// Diagnostic: the placed records of `pack` from `a` to `b` that are active.
@@ -22556,10 +22658,9 @@ impl Play {
             }
         }
         if let Some((_, objects)) = self.save_glow {
-            let (eye, focus) = (self.player.camera.eye, self.player.camera.focus);
-            let forward = unit([focus[0] - eye[0], focus[1] - eye[1], focus[2] - eye[2]]);
+            let listener = self.camera_listener();
             for h in objects {
-                self.effects.update(&table, h, Some((eye, forward)), &mut self.rng);
+                self.effects.update(&table, h, Some(listener), &mut self.rng);
             }
         }
     }
@@ -22569,6 +22670,14 @@ impl Play {
     /// the grounded hero, the low-health cue, then the voice update.
     fn sound_step(&mut self) {
         use neopets_sim::sound as snd;
+        // The listener's camera: the one in use, a cutscene's while one plays (SPEC-0031 Positional
+        // volume and pan; SPEC-0027 Update order). An online joiner keeps its own.
+        let (eye, f) = if self.net_follow {
+            let (eye, focus) = (self.player.camera.eye, self.player.camera.focus);
+            (eye, unit([focus[0] - eye[0], focus[1] - eye[1], focus[2] - eye[2]]))
+        } else {
+            self.camera_listener()
+        };
         let s = &mut self.sound;
         // The selected hero's blocks (SPEC-0031 Slot map): Tor's voice 348, weapon 461 + (sword
         // - 98) and shield 455 + (shield - 105); Roberta's voice 349, weapon 469 + (wand - 111)
@@ -22592,8 +22701,6 @@ impl Play {
             }
         }
         // The listener: the camera position plus 5 x its forward axis; rows right, up, forward.
-        let (eye, focus) = (self.player.camera.eye, self.player.camera.focus);
-        let f = unit([focus[0] - eye[0], focus[1] - eye[1], focus[2] - eye[2]]);
         let r = unit([f[1] * UP[2] - f[2] * UP[1], f[2] * UP[0] - f[0] * UP[2], f[0] * UP[1] - f[1] * UP[0]]);
         let u = [r[1] * f[2] - r[2] * f[1], r[2] * f[0] - r[0] * f[2], r[0] * f[1] - r[1] * f[0]];
         s.listener = snd::Listener::from_camera(eye, [r, u, f]);
@@ -23473,6 +23580,10 @@ impl Play {
         let targets: Vec<usize> = (0..self.characters.len()).filter(|&i| self.characters[i].pack == pack && self.characters[i].entity.is_some_and(|e| entities.contains(&e))).collect();
         for &i in &targets {
             self.character_take_hit(i, 1_000_000, hero, "the developer kill ");
+        }
+        // A record that no streaming block has bound is marked killed.
+        for &e in entities.iter().filter(|&&e| !self.characters.iter().any(|c| c.pack == pack && c.entity == Some(e))) {
+            self.killed.insert((pack, e));
         }
         targets.len()
     }

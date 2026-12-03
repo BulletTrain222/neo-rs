@@ -16604,6 +16604,15 @@ pub fn entity_step(pack: u32, state: &mut GameState, talking: &dyn Fn(usize) -> 
     state.entity_tables.get_mut(&pack).map(|t| t.step(talking, walking, random)).unwrap_or_default()
 }
 
+/// SPEC-0030 row 205 (SlotLoad): whether the slot loads of a pack's module pass keep true, so that the
+/// slot streams as the embedded block does (SPEC-0006 Character activation: the six eligible records
+/// nearest the hero within 280 units). 352 of the disc's 384 loads do. This build has taken the flag
+/// from the module's section for pack 842 only (SPEC-0045 842 slot thread; user report 227); every
+/// other slot still binds all its records at load.
+pub fn slot_streams(pack: u32) -> bool {
+    pack == 842
+}
+
 /// A pack's AI-player activate callback (the streaming filter of its embedded block, asked with a
 /// record ordinal): Some(false) refuses the record. None: the pack registers no filter.
 /// SPEC-0041 985: flag 281 clear admits ordinals 5 (Illusen), 7 (Gnarfas) and 8 (the Werelupe
