@@ -212,6 +212,7 @@ pub fn region_character(
     bytes: &[u8],
     region: &neopets_data::region::Region,
     placement: &neopets_data::region::Placement,
+    skin_override: bool,
 ) -> Result<(ModelData, crate::character::HeroAnim), String> {
     use neopets_data::anim::{BoneTable, FamilyData};
     let set = usize::try_from(placement.model_set)
@@ -226,8 +227,9 @@ pub fn region_character(
         .filter(|c| !(c.kind == 18 && bytes[c.payload.clone()].starts_with(b"IDM")) || c.payload == set.payload)
         .cloned()
         .collect();
-    // SPEC-0004 3a: a region character draws with the region's mask, bit 30 (the colour
-    // override that selects bit 31 needs the world's variant key, whose writer is open).
+    // SPEC-0004 3a: a region character draws with its block's mask, bit 30, or bit 31 while the
+    // block's colour override is on (SPEC-0040 Behavior 26 item 5; user report 254: Otto the Old
+    // Miner's model swaps a part in the occupied mines).
     // SPEC-0046 Second walk and attachment slots: a child with role 10 + k is the set's
     // attachment model k, drawn at its own attach point, not part of the body.
     let (trees, _) = model::find_trees(bytes, &chain);
@@ -240,9 +242,10 @@ pub fn region_character(
     // 1216 and 1265) is never drawn. Drawing it put a black ball on every Spyder (user's report
     // 50). A set with no role-1 child keeps its other children as before.
     let body: Vec<u16> = if roles.contains(&1) { vec![1] } else { roles.iter().copied().filter(|r| !(10..=20).contains(r)).collect() };
-    let mut model = model::build_masked(bytes, &chain, None, Some(&body), Some(model::REGION_MASK))?;
+    let mask = if skin_override { model::REGION_OVERRIDE_MASK } else { model::REGION_MASK };
+    let mut model = model::build_masked(bytes, &chain, None, Some(&body), Some(mask))?;
     for r in roles.iter().copied().filter(|r| (10..=20).contains(r)) {
-        let m = model::build_masked(bytes, &chain, None, Some(&[r]), Some(model::REGION_MASK))?;
+        let m = model::build_masked(bytes, &chain, None, Some(&[r]), Some(mask))?;
         if !m.parts.is_empty() {
             model.attachments.push(((r - 10) as u8, m));
         }
@@ -296,6 +299,12 @@ pub fn region_character(
             println!("        part {i}: layout {:?} verts {} tex {:?} prog {:?} group {:?} lit {} pass1 {:?} env {} bones max {:?} weights0 {:?} box {:?}", p.layout, p.positions.len(), p.texture, p.program, p.group, p.lit, p.pass1.as_ref().map(|q| q.texture), p.env_map, bmax, p.weights.first(), p.positions.iter().fold(([f32::MAX; 3], [f32::MIN; 3]), |(a, b), v| (std::array::from_fn(|k| a[k].min(v[k])), std::array::from_fn(|k| b[k].max(v[k])))));
         }
         println!("        textures {}, placement colour words {:08X?}, colour {:?}", model.textures.len(), placement.colours, placement.colour);
+        // The parts the other draw mask (bit 31 or bit 30) would draw instead (SPEC-0004 3a).
+        let other = if skin_override { model::REGION_MASK } else { model::REGION_OVERRIDE_MASK };
+        if let Ok(alt) = model::build_masked(bytes, &chain, None, Some(&body), Some(other)) {
+            let verts = |m: &ModelData| m.parts.iter().map(|p| p.positions.len()).sum::<usize>();
+            println!("        draw mask {mask:#x}: {} parts, {} vertices (mask {other:#x}: {} parts, {} vertices)", model.parts.len(), verts(&model), alt.parts.len(), verts(&alt));
+        }
     }
     let mut anim = crate::character::HeroAnim::with_roles(bones, families);
     anim.set_scale_set(placement.scale_set);

@@ -1094,6 +1094,9 @@ pub struct Character {
     /// The 15 colour slots (SPEC-0040 Behavior 26): (red, green, blue) / 255 of the record's
     /// colour words; a part draws with the slot of its material group.
     pub slots: [[f32; 3]; 15],
+    /// The colour override flag (+0xC58; SPEC-0040 Behavior 26 item 5): set when its block was
+    /// loaded with the world's variant test true; the two skin slots draw violet.
+    pub skin_override: bool,
     /// The hit flash's frames left (SPEC-0046 Per-frame draw order, step 6): while above 0
     /// every part draws with (1.5, 0.5, 0.5) in place of its slot colour.
     pub flash: u8,
@@ -11132,6 +11135,14 @@ impl Play {
                     eprintln!("PATROL route of {:?} at ({:.1}, {:.1}) {:?}: {}", pl.name, position[0], position[2], on(position), list.join("; "));
                 }
             }
+            // SPEC-0040 Behavior 26 item 5: a block loads with the override flag of the world's
+            // variant test (flag 216 and the key check of the pack's sound selector, SPEC-0022
+            // Variant key check), set on every character of the block (user report 254: Otto the
+            // Old Miner kept his own skin in the occupied mines).
+            let skin_override = self.skin_override_for(pack, slot);
+            if std::env::var_os("NEOPETS_TRACE_SKIN").is_some() {
+                println!("SKIN {:?} of pack {pack} slot {slot}: selector {:?}, override {skin_override}", pl.name, world.and_then(|w| w.music).map(|m| m.1));
+            }
             self.characters.push(Character {
                 id: self.next_character,
                 pack,
@@ -11173,7 +11184,8 @@ impl Play {
                 walk_ticks: 0,
                 meshed: false,
                 monster_type: pl.monster_type,
-                slots: slot_colours(&pl.colours),
+                slots: with_skin_override(slot_colours(&pl.colours), skin_override),
+                skin_override,
                 flash: 0,
                 root_step: [0.0; 3],
                 script_walk: None,
@@ -11348,6 +11360,7 @@ impl Play {
             meshed: false,
             monster_type: pl.monster_type,
             slots: slot_colours(&pl.colours),
+            skin_override: false,
             flash: 0,
             root_step: [0.0; 3],
             script_walk: None,
@@ -11429,6 +11442,18 @@ impl Play {
     }
 
     /// Diagnostic: load a region into a slot of the current world (trace only).
+    /// SPEC-0040 Behavior 26 item 5: the colour override a character block loaded into `pack`
+    /// takes now, the world's variant test: flag 216 and the key check of its sound selector
+    /// (SPEC-0022). The petpet's block is left out (this build's choice: the spec names the
+    /// character blocks).
+    pub fn skin_override_for(&self, pack: u32, slot: u8) -> bool {
+        if slot == PET_SLOT {
+            return false;
+        }
+        let world = [&self.world].into_iter().chain(self.other.as_ref()).find(|w| w.pack == pack);
+        world.and_then(|w| w.music).is_some_and(|(_, selector)| neopets_sim::music::runtime_flag(selector, &|n| self.state.flag(n)))
+    }
+
     pub fn diag_load_region(&mut self, slot: u8, region: u32) {
         let pack = self.world.pack;
         self.slot_regions.insert((pack, slot), region);
@@ -14257,10 +14282,17 @@ impl Play {
 
     fn lock_step(&mut self) {
         let pack = self.world.pack;
+        // SPEC-0040 Behavior 20 item 1 and SPEC-0053 3.9: the candidate test of both lists is
+        // alive, not hidden (the class-state eligibility gate), not a reanimating enemy while its
+        // countdown runs and not a petpet of the primary table. It is not the hittable predicate
+        // of SPEC-0036: an enemy in its melee or missile dodge (outer 5 or 6) cannot be hit but
+        // stays listed, first and pinned when it was. It used to drop out on every dodge and come
+        // back last, so Roberta's aim left a Minion Wizard each time it dodged her shots (user
+        // report 252). The script's invulnerable word still keeps a character off (unchanged).
         let chars: Vec<(u64, [f32; 3])> = self
             .characters
             .iter()
-            .filter(|c| c.pack == pack && !c.inactive && c.dying.is_none() && c.hp > 0 && !c.enemy.as_ref().is_some_and(|e| e.is_dead() || e.lock_vetoed(c.anim.clip_state().action)) && c.townsfolk.is_none() && c.row.is_some() && !c.unhittable() && c.ghost.as_ref().is_none_or(|g| g.targetable))
+            .filter(|c| c.pack == pack && !c.inactive && c.dying.is_none() && c.hp > 0 && !c.enemy.as_ref().is_some_and(|e| e.is_dead() || e.lock_vetoed(c.anim.clip_state().action)) && c.townsfolk.is_none() && c.row.is_some() && neopets_sim::petpet::kind(c.pet_type).is_none() && !c.invulnerable && c.ghost.as_ref().is_none_or(|g| g.targetable))
             .map(|c| (c.id, c.position))
             .collect();
         let attacking = self.player.loco.state == hero_states::ATTACK;
@@ -14309,6 +14341,14 @@ impl Play {
         let mut targets = std::mem::take(&mut self.player.targets);
         targets.tick(&chars, hero, self.player.loco.facing, self.hero_index.min(1), clear);
         self.player.targets = targets;
+        // NEOPETS_TRACE_TARGETS=1 (diagnostic): each tick, every enemy within 30 (horizontal) in
+        // its melee or missile dodge, and whether the target list holds it and where.
+        if std::env::var_os("NEOPETS_TRACE_TARGETS").is_some() {
+            for c in self.characters.iter().filter(|c| c.pack == pack && c.enemy.as_ref().is_some_and(|e| matches!(e.outer, 5 | 6)) && (c.position[0] - hero[0]).hypot(c.position[2] - hero[2]) < 30.0) {
+                let at = self.player.targets.records.iter().position(|r| r.id == c.id);
+                println!("TARGETS tick {}: {} id {} dodging (outer {}) listed {:?} head {:?}", self.ticks, c.name, c.id, c.enemy.as_ref().map_or(0, |e| e.outer), at, self.player.targets.records.first().map(|r| (r.id, r.flag)));
+            }
+        }
         if let Some(name) = std::env::var("NEOPETS_TRACE_LOCKWHY").ok().filter(|_| self.ticks % 30 == 0) {
             for &(id, p) in points.iter().filter(|(id, _)| self.characters.iter().any(|c| c.id == *id && c.name == name)) {
                 println!("LOCKWHY tick {}: id {id} aim point {:?} (position {:?}) from {:?}: clear {}", self.ticks, p.map(|v| (v * 10.0).round() / 10.0), chars.iter().find(|c| c.0 == id).map(|c| c.1.map(|v| (v * 10.0).round() / 10.0)), eye.map(|v| (v * 10.0).round() / 10.0), clear(id));
@@ -15941,7 +15981,8 @@ impl Play {
                             (6, e) => {
                                 let p = self.rng.range(1, 6) as usize;
                                 if let Some(&preset) = self.colour_presets.get(p - 1) {
-                                    c.slots = preset;
+                                    // The next per-tick push restores the override (Behavior 26 item 5).
+                                    c.slots = with_skin_override(preset, c.skin_override);
                                 }
                                 let picked = self.monster_table.as_ref().and_then(|t| t.row(c.monster_type, p as u16 - 1).zip(t.tuning(c.monster_type, p as u16 - 1)));
                                 if let Some((row, tuning)) = picked {
@@ -21308,14 +21349,15 @@ impl Play {
         let breakable_hits = RefCell::new(Vec::new());
         // SPEC-0036 Leap, step 1: in the leap Roberta is left out of the character body contacts.
         let leaping = self.hero_index == 1 && self.player.r_attack.as_ref().is_some_and(|a| a.sub == 8);
-        let bodies: Vec<([f32; 3], f32, f32, u64)> = if noclip || leaping || matches!(hero_state, 33 | 53) {
+        // Each body: position, radius, height, id and the townsfolk flag (+0xC54).
+        let bodies: Vec<([f32; 3], f32, f32, u64, bool)> = if noclip || leaping || matches!(hero_state, 33 | 53) {
             Vec::new()
         } else {
             self.characters
                 .iter()
                 // The carried Miamouse sits in his hands: its body pushing him made him wander (user's report 18).
                 .filter(|c| self.pack_drawn(c.pack) && !c.inactive && c.dying.is_none() && c.hp > 0 && !c.enemy.as_ref().is_some_and(|e| e.is_dead()) && Some(c.id) != self.pet_char && Some(c.id) != self.player.carried)
-                .filter_map(|c| c.row.map(|r| (c.position, r.radius, r.height, c.id)))
+                .filter_map(|c| c.row.map(|r| (c.position, r.radius, r.height, c.id, c.townsfolk.is_some())))
                 .filter(|(q, ..)| (q[0] - hero_at[0]).powi(2) + (q[1] - hero_at[1]).powi(2) + (q[2] - hero_at[2]).powi(2) < 400.0)
                 .collect()
         };
@@ -21510,8 +21552,9 @@ impl Play {
                 }
                 let mut pushed = false;
                 let mut on_top = false;
-                let mut latch = (0..3).any(|k| (p[k] - entry[k]).abs() > 1e-5) || matches!(hero_state, 50 | 52 | 21 | 41);
-                for &(q, r, h, id) in &bodies {
+                let state_moves_other = matches!(hero_state, 50 | 52 | 21 | 41);
+                let mut latch = (0..3).any(|k| (p[k] - entry[k]).abs() > 1e-5) || state_moves_other;
+                for &(q, r, h, id, townsfolk) in &bodies {
                     // The flat-ended cylinder overlap's parallel branch (both bodies upright):
                     // the height ranges and the radius sum compare inclusively (SPEC-0040
                     // Behavior 11, corrected 2026-11-09).
@@ -21583,7 +21626,14 @@ impl Play {
                     if d <= min {
                         let (ux, uz) = if d > 1e-4 { (dx / d, dz / d) } else { (1.0, 0.0) };
                         touch_ids.borrow_mut().push(id);
-                        if latch {
+                        // SPEC-0040 Behavior 11: a townsfolk candidate (+0xC54) cancels the latch
+                        // selection, so the hero is pushed out of it even after a wall contact;
+                        // only the states 50, 52, 21 and 41 still move it. Tor shoved Otto the Old
+                        // Miner along his rocks in 822 (user report 253).
+                        if if townsfolk { state_moves_other } else { latch } {
+                            if std::env::var_os("NEOPETS_TRACE_BODYPUSH").is_some() {
+                                println!("BODYPUSH the hero pushed character {id} {:.3}", min - d);
+                            }
                             shoved.borrow_mut().push((id, [-ux * (min - d), -uz * (min - d)]));
                         } else {
                             if std::env::var_os("NEOPETS_TRACE_BODYPUSH").is_some() {
@@ -25298,6 +25348,16 @@ pub fn slot_colours(words: &[u32; 15]) -> [[f32; 3]; 15] {
     words.map(|w| [(w & 0xFF) as f32 / 255.0, ((w >> 8) & 0xFF) as f32 / 255.0, ((w >> 16) & 0xFF) as f32 / 255.0])
 }
 
+/// SPEC-0040 Behavior 26 item 5: with the override flag set, slots 1 and 2 (the two skin colours)
+/// take the override set's (155, 123, 193) and (101, 81, 126); the other slots keep their own.
+pub fn with_skin_override(mut slots: [[f32; 3]; 15], on: bool) -> [[f32; 3]; 15] {
+    if on {
+        slots[1] = [155.0 / 255.0, 123.0 / 255.0, 193.0 / 255.0];
+        slots[2] = [101.0 / 255.0, 81.0 / 255.0, 126.0 / 255.0];
+    }
+    slots
+}
+
 /// A light-set record of the disc as the sim's record (SPEC-0028 section 2).
 fn light_record(r: &neopets_data::light::LightRecord) -> neopets_sim::charlight::Record {
     let e = |x: &neopets_data::light::LightEntry| neopets_sim::charlight::Entry {
@@ -25416,6 +25476,20 @@ mod tests {
         let out = s[1].map(|c| (128.0 * 1.25 * c) as u32);
         assert_eq!(out, [160, 95, 52]);
         assert_eq!(s[0].map(|c| (128.0 * 1.25 * c) as u32), [160, 160, 160]);
+    }
+
+    #[test]
+    fn the_skin_override_recolours_only_the_two_skin_slots() {
+        let mut words = [0x80FF_FFFFu32; 15];
+        words[1] = 255 | (152 << 8) | (83 << 16);
+        words[3] = 150 | (105 << 8) | (190 << 16);
+        let plain = slot_colours(&words);
+        assert_eq!(with_skin_override(plain, false), plain);
+        let s = with_skin_override(plain, true);
+        assert_eq!(s[1].map(|c| (c * 255.0).round() as u32), [155, 123, 193]);
+        assert_eq!(s[2].map(|c| (c * 255.0).round() as u32), [101, 81, 126]);
+        assert_eq!(s[3], plain[3]);
+        assert_eq!(s[0], plain[0]);
     }
 }
 

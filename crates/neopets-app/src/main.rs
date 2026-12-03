@@ -412,7 +412,7 @@ struct Streamer {
     results: std::sync::Mutex<std::sync::mpsc::Receiver<(u32, bool, Result<(play::World, Option<neopets_data::model::ModelData>), String>)>>,
     in_flight: std::collections::HashSet<u32>,
     scenes: std::collections::HashMap<u32, neopets_data::model::ModelData>,
-    regions: std::sync::mpsc::Sender<(u32, u8, u32)>,
+    regions: std::sync::mpsc::Sender<(u32, u8, u32, bool)>,
     #[allow(clippy::type_complexity)]
     region_results: std::sync::Mutex<std::sync::mpsc::Receiver<(u32, u8, u32, Result<RegionLoad, String>)>>,
     /// Region loads sent and not yet received.
@@ -433,7 +433,7 @@ type RegionLoad = (Vec<RegionCharacter>, Vec<neopets_data::region::ItemPoint>);
 /// Read a region resource and build each placed character, and each summon-reserved record (its
 /// summon byte set; kept by the host for spawn by key). Records with no position that are not
 /// reserved are left out.
-fn load_region(disc: &mut Disc, index: &ArchiveIndex, table: &neopets_data::monster::MonsterTable, region: u32) -> Result<RegionLoad, String> {
+fn load_region(disc: &mut Disc, index: &ArchiveIndex, table: &neopets_data::monster::MonsterTable, region: u32, skin_override: bool) -> Result<RegionLoad, String> {
     let file = index.read(disc, region)?;
     let chain = neopets_data::resource::walk_chunks(&file, None)?;
     // A world pack's own characters are its embedded region: the chain inside its type-32
@@ -451,7 +451,7 @@ fn load_region(disc: &mut Disc, index: &ArchiveIndex, table: &neopets_data::mons
     let lists = std::sync::Arc::new(r.records.effect_lists.clone());
     let mut out = Vec::new();
     for pl in r.records.placements.iter().filter(|p| p.summon || p.position != [0.0; 3]) {
-        match archive_view::region_character(disc, index, &bytes, &r, pl) {
+        match archive_view::region_character(disc, index, &bytes, &r, pl, skin_override) {
             Ok((model, mut anim)) => {
                 anim.set_effect_lists(lists.clone());
                 out.push((pl.clone(), model, anim, table.row(pl.monster_type, pl.variant), table.tuning(pl.monster_type, pl.variant)))
@@ -490,7 +490,8 @@ impl Streamer {
                 }
             }
         });
-        let (regions, region_jobs) = std::sync::mpsc::channel::<(u32, u8, u32)>();
+        // Each job: pack, block slot, region and the block's colour override (its draw mask).
+        let (regions, region_jobs) = std::sync::mpsc::channel::<(u32, u8, u32, bool)>();
         let (region_done, region_results) = std::sync::mpsc::channel();
         if let Ok(mut disc) = second {
             std::thread::spawn(move || {
@@ -499,8 +500,8 @@ impl Streamer {
                     (Ok(a), Ok(b)) => neopets_data::monster::MonsterTable::parse(&a, &b).unwrap_or_default(),
                     _ => Default::default(),
                 };
-                for (pack, slot, region) in region_jobs {
-                    let result = load_region(&mut disc, &region_index, &table, region);
+                for (pack, slot, region, skin_override) in region_jobs {
+                    let result = load_region(&mut disc, &region_index, &table, region, skin_override);
                     if region_done.send((pack, slot, region, result)).is_err() {
                         break;
                     }
@@ -534,8 +535,9 @@ impl Streamer {
                 let _ = self.requests.send((pack, transitions, any, true));
             }
         }
-        for (pack, slot, region) in p.region_wanted.drain(..) {
-            if self.regions.send((pack, slot, region)).is_ok() {
+        let wanted: Vec<_> = p.region_wanted.drain(..).collect();
+        for (pack, slot, region) in wanted {
+            if self.regions.send((pack, slot, region, p.skin_override_for(pack, slot))).is_ok() {
                 self.regions_out += 1;
             }
         }
@@ -6143,7 +6145,7 @@ fn play_trace(
             _ => Default::default(),
         };
         for r in a..=b {
-            match load_region(disc, index, &table, r) {
+            match load_region(disc, index, &table, r, false) {
                 Ok((list, _)) => {
                     println!("      region {r}: {:?}", list.iter().map(|c| match c.3.map_or(0, |row| row.can_fly) { 0 => c.0.name.clone(), f => format!("{} (fly {f})", c.0.name) }).collect::<Vec<_>>());
                     for c in list.iter().filter(|c| !c.2.trail_actions().is_empty()) {

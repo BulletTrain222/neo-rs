@@ -190,6 +190,30 @@ def king_bar(out):
     return None if bars else f'no bar for the King ({len(hits)} hits seen)'
 
 
+def dodger_listed(out):
+    # Report 252: a Minion Wizard dodging Roberta's shots (outer 5 or 6) stays on her target list.
+    rows = re.findall(r'LOCKWHY tick (\d+): Minion Wizard id (\d+) d ([\d.]+) .*?outer Some\(\((\d+), (\d+)\)\).*?\| lock \S+ targets (\[.*?\])$', out, re.M)
+    dodging = [(t, i, targets) for t, i, d, _, outer, targets in rows if outer in ('5', '6') and float(d) < 30]
+    gone = [(t, i, targets) for t, i, targets in dodging if f'({i},' not in targets]
+    return None if dodging and not gone else f'dodging samples {dodging[:4]}, off the list {gone[:4]}'
+
+
+def otto_still(out):
+    # Report 253: walking into Otto the Old Miner beside his rocks never moves him.
+    pts = [(float(x), float(z)) for x, z in re.findall(r'FACING \d+ (-?[\d.]+) (-?[\d.]+) ', out)]
+    if len(pts) < 600:
+        return f'{len(pts)} Otto lines'
+    moved = max(math.hypot(x - pts[0][0], z - pts[0][1]) for x, z in pts)
+    return None if moved < 0.01 else f'Otto moved {moved:.2f}'
+
+
+def otto_violet(out):
+    # Report 254: in the occupied mines (flags 216 and 57) Otto's block loads with the colour override and its draw mask.
+    skin = re.search(r'SKIN "Otto the Old Miner" of pack 822 slot \d+: selector Some\(4\), override true', out)
+    mask = re.search(r'rig Otto the Old Miner.*?draw mask 0x80000000: 15 parts', out, re.S)
+    return None if skin and mask else f'skin line {bool(skin)}, override mask {bool(mask)}'
+
+
 def own_trails(*named):
     # Report 237: the swing trails by holder. Tor has one, and of the enemies that strike only the named (those whose clip lists start one).
     def test(out):
@@ -425,6 +449,9 @@ SCENARIOS = [
     ('1249: the plate scene looks at the door it opens (report 246)', 'SPEC-0041 1249 CB2 to CB5, SPEC-0027', 110, 1249, ['--start', '194.8,25.2,-15'], {'NEOPETS_TRACE_EYE': '1', **STILL}, looks_at(250.0, -21.0, -35.0)),
     ('Roberta guarding with a shield shows her shield effect, and it ends with the guard (report 247)', "SPEC-0034 3.7 Roberta's shield effect", 400, 696, ['--flag', '220', '--give', '176'], {'NEOPETS_TRACE_SWITCHKEY': '60', 'NEOPETS_TRACE_GUARD': '150-300', 'NEOPETS_TRACE_FX': '1', **STILL}, shield_shows),
     ('the Werelupe King shows in the monster health bar when hit (report 250)', 'SPEC-0023 10.1 (the take-hit arms the bar); SPEC-0019 Hurt side', 900, 1246, [], {'NEOPETS_TRACE_BOSS': '7', 'NEOPETS_TRACE_BARS': '1', 'NEOPETS_TRACE_PLACE': '700:737,-2134,10', 'NEOPETS_TRACE_FACE': '701:737,-2128', 'NEOPETS_TRACE_PRESSES': '10,40,70,100', **STILL}, king_bar),
+    ("a Minion Wizard dodging Roberta's shots stays on her target list (report 252)", 'SPEC-0053 3.9 Target scan; SPEC-0040 Behavior 20 item 1 (not the hittable predicate)', 900, 1230, ['--flag', '19', '--flag', '220', '--give', '111'], {'NEOPETS_TRACE_SWITCHKEY': '60', 'NEOPETS_TRACE_PLACE': '120:10,-45,42', 'NEOPETS_TRACE_FACE': '121:12,-60', 'NEOPETS_TRACE_PRESSES': '0,20,40,60,80,100', 'NEOPETS_TRACE_LOCKWHY': 'Minion Wizard', **STILL}, dodger_listed),
+    ('Tor walking into Otto the Old Miner by his rocks does not push him (report 253)', 'SPEC-0040 Behavior 11 (a townsfolk candidate cancels the latch selection)', 710, 822, ['--flag', '216', '--flag', '57', '--start', '-287.15,2280.33,206.42'], {'NEOPETS_TRACE_FACING': 'Otto', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_TOWARD': '60:-281.6,2276.3', 'NEOPETS_TRACE_STICK': '60:1,0'}, otto_still),
+    ('Otto the Old Miner takes the colour override in the occupied mines (report 254)', 'SPEC-0040 Behavior 26 item 5; SPEC-0022 Variant key check; SPEC-0004 3a', 60, 822, ['--flag', '216', '--flag', '57', '--start', '-287.15,2280.33,206.42'], {'NEOPETS_TRACE_SKIN': '1', 'NEOPETS_TRACE_RIG': '1', **STILL}, otto_violet),
     ('934: the Crokabeks have the swing trails of their clip lists (report 237)', 'SPEC-0034 1.1 and 3.8', 6000, 934, ['--give', '100'], {'NEOPETS_TRACE_DUEL': '900', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_TRAILS': '1', 'NEOPETS_TRACE_ATTACKS': '1'}, own_trails('Crokabek')),
     scene('790: the arrival fades, shows camera 4 and the hero walks in', 'SPEC-0041 790 trigger 0', 500, 790, '2252,-855,63', (), {}, 'b', 'c4', 'w'),
     scene('950: the ring camera at the start of the fight', 'SPEC-0041 950 trigger 0', 300, 950, ' -17,-5,19', (), {}, 'c4'),
