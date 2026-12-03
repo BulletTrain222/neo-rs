@@ -289,6 +289,21 @@ impl SoundManager {
         }
     }
 
+    /// Move the emitter of every voice of `owner` to `at`. A voice started with a pointer to a
+    /// moving point keeps the pointer and reads it on each update (SPEC-0030 row 223), so a cue
+    /// played at an animated object's reference centre (row 26) follows the object, and the
+    /// voice update stops it once the object is out of range (SPEC-0031 Per-frame voice update).
+    pub fn move_owned(&mut self, owner: u64, at: [f32; 3]) {
+        for v in self.voices.iter_mut().filter(|v| v.owner == Some(owner)) {
+            v.emitter = Some(at);
+        }
+    }
+
+    /// The emitters of `owner`'s voices (diagnostic).
+    pub fn owned_emitters(&self, owner: u64) -> Vec<[f32; 3]> {
+        self.voices.iter().filter(|v| v.owner == Some(owner)).filter_map(|v| v.emitter).collect()
+    }
+
     /// VisitLoopSound: refresh the matching voice's keep-alive counter; starts nothing.
     pub fn refresh(&mut self, slot: usize, cue: i32, emitter: Option<[f32; 3]>) {
         let block = self.slots.get(slot).copied().flatten();
@@ -388,6 +403,27 @@ mod tests {
     fn level() -> Listener {
         // A camera at the origin facing +z (rows right, up, forward) puts the listener 5 ahead.
         Listener::from_camera([0.0, 0.0, -5.0], [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]])
+    }
+
+    /// Report 259: a cue played at a moving object's centre follows it, and stops once the
+    /// object is out of range; another owner's voice stays where it is.
+    #[test]
+    fn an_owned_voice_follows_its_point() {
+        let mut m = SoundManager { listener: level(), ..Default::default() };
+        m.loaded.insert(347);
+        assert!(m.play(MAIN, 5, Play { emitter: Some([10.0, 0.0, 0.0]), owner: Some(7), ..Default::default() }));
+        assert!(m.play(MAIN, 5, Play { emitter: Some([20.0, 0.0, 0.0]), owner: Some(8), ..Default::default() }));
+        m.update(&[]);
+        assert_eq!(m.voices(), 2);
+        m.move_owned(7, [0.0, 0.0, 150.0]);
+        assert_eq!((m.owned_emitters(7), m.owned_emitters(8)), (vec![[0.0, 0.0, 150.0]], vec![[20.0, 0.0, 0.0]]));
+        m.update(&[]);
+        assert_eq!(m.voices(), 2, "150 from the camera is still in range");
+        m.move_owned(7, [0.0, 0.0, 300.0]);
+        m.requests.clear();
+        m.update(&[]);
+        assert_eq!(m.voices(), 1);
+        assert!(m.requests.iter().any(|r| matches!(r, Request::Stop { .. })));
     }
 
     /// A looping voice the driver never started is forgotten (no volume and pan sent for it

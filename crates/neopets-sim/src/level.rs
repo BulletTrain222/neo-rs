@@ -346,6 +346,10 @@ pub enum Action {
     SetObjTime { obj: usize, seconds: f32 },
     /// SetObjToTime(obj, r / 100) with r = Random(0, 100), both ends included (the host draws).
     SetObjTimeRandom { obj: usize },
+    /// Objects `first` to `last` that share a rest translation and a clip are spread over the
+    /// loop: the k-th of n (in index order) is set to time k x D / n, D its clip's length. This
+    /// build's choice for "staggered times" where the spec gives none (864's buckets).
+    SpreadObjTimes { first: usize, last: usize },
     /// RegisterScriptGroupType(W, kind, run, init) (SPEC-0048 Script groups, type
     /// registration): the host registers the first trigger of every entry of that kind (with
     /// its group as owner, replacing an earlier registration) and runs `group_init` for each.
@@ -2378,11 +2382,18 @@ pub fn on_init(pack: u32, state: &mut GameState) -> Vec<Action> {
             v.extend((17..=28).chain(70..=92).map(|obj| Action::InitObjOn { obj, end: false }));
             v.extend((29..=34).map(|obj| Action::DeactivateObj { obj }));
             // Threads 2 and 3: the crusher chains (speed 5.0) and the lava-field groups (0.2), looped with
-            // staggered times (their exact times are not listed, so each is drawn). The bubble
-            // carriers 35 to 55 are shown here and played by the bubble thread (the host's
+            // staggered times (their exact times are not listed; R-0308 asks). The chains' times
+            // are drawn. The groups of 61 to 158 are the two bucket chains: on disc the buckets of
+            // a column stand two to a rest point, one rest point every 1/16 of the lift, so each
+            // pair is spread half a loop apart (this build's choice; before, a drawn time of 0 to
+            // 1 s of the 6.7 s loop bunched each pair, and the chains had gaps, report 260). The
+            // bubble carriers 35 to 55 are shown here and played by the bubble thread (the host's
             // bubbles_864), their spheres on routine 41 (50 damage, then 100 ticks).
-            for (objs, speed) in [(0..=14usize, 5.0f32), (61..=69, 0.2), (95..=158, 0.2)] {
-                v.extend(objs.flat_map(|obj| [Action::InitObjOn { obj, end: false }, Action::SetObjTimeRandom { obj }, Action::LoopAnim { obj, speed }]));
+            v.extend((0..=14usize).flat_map(|obj| [Action::InitObjOn { obj, end: false }, Action::SetObjTimeRandom { obj }, Action::LoopAnim { obj, speed: 5.0 }]));
+            for objs in [61..=69usize, 95..=158] {
+                v.extend(objs.clone().map(|obj| Action::InitObjOn { obj, end: false }));
+                v.push(Action::SpreadObjTimes { first: *objs.start(), last: *objs.end() });
+                v.extend(objs.map(|obj| Action::LoopAnim { obj, speed: 0.2 }));
             }
             v.extend((35..=55).map(|obj| Action::InitObjOn { obj, end: false }));
             v.extend((35..=55).map(|host| Action::RegisterAnimTrigger { host, index: 0, routine: 41 }));
@@ -22238,6 +22249,22 @@ mod tests {
         let init = on_init(822, &mut s);
         assert!([10, 13, 15, 17].iter().all(|&obj| init.contains(&Action::LoopAnim { obj, speed: 1.0 })) && init.contains(&Action::InitObjOn { obj: 6, end: false }));
         assert!(on_trigger(822, 5, enter(8), &mut s).actions.contains(&Action::WalkHero { locator: 242, wait: true, orient: true }) && s.flag(621));
+    }
+
+    /// Report 260: 864's bucket chains are shown, spread over their loop, then looped at 0.2; the
+    /// cart chains keep a drawn time each and loop at 5.0.
+    #[test]
+    fn module_864_buckets_are_spread_before_they_loop() {
+        let mut s = GameState::default();
+        let v = on_init(864, &mut s);
+        let at = |a: &Action| v.iter().position(|x| x == a).unwrap();
+        for (first, last) in [(61, 69), (95, 158)] {
+            let spread = at(&Action::SpreadObjTimes { first, last });
+            assert!(at(&Action::InitObjOn { obj: last, end: false }) < spread);
+            assert!(spread < at(&Action::LoopAnim { obj: first, speed: 0.2 }));
+        }
+        assert!(at(&Action::SetObjTimeRandom { obj: 9 }) < at(&Action::LoopAnim { obj: 9, speed: 5.0 }));
+        assert!(!v.contains(&Action::SetObjTimeRandom { obj: 95 }));
     }
 
     #[test]

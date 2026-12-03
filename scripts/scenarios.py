@@ -214,6 +214,34 @@ def otto_violet(out):
     return None if skin and mask else f'skin line {bool(skin)}, override mask {bool(mask)}'
 
 
+def cart_voices(out):
+    # Report 259: each cart voice of sound 14 is at its cart's centre now (the voice follows it).
+    seen = re.findall(r'^CARTSOUND tick \d+ object \d+: voice ([\d.]+) from', out, re.M)
+    if len(seen) < 3:
+        return f'only {len(seen)} cart voices seen'
+    off = [d for d in seen if float(d) > 0.01]
+    return None if not off else f'{len(off)} of {len(seen)} voices away from their carts'
+
+
+def bucket_pair(out):
+    # Report 260: buckets 95 and 103 share a rest point; spread half a loop apart they stand about 96 apart.
+    y = dict(re.findall(r'^OBJLOC tick 0 world 864 obj (95|103): .* centre Some\(\[[-\d.]+, ([-\d.]+), ', out, re.M))
+    if len(y) < 2:
+        return 'no bucket centres'
+    d = abs(float(y['103']) - float(y['95']))
+    return None if 90.0 <= d <= 100.0 else f'buckets 95 and 103 stand {d:.1f} apart'
+
+
+def jurgin_rides(out):
+    # Report 261: Mayor Jurgin comes down with the lift floor before his walk starts.
+    walk = re.search(r'entity walks \[43\]', out)
+    before = out[:walk.start()] if walk else out
+    ys = [float(y) for y in re.findall(r'char Mayor Jurgin 864 entity Some\(43\) at \([-\d.]+, ([-\d.]+), ', before)]
+    if not ys:
+        return 'no Jurgin samples before the walk'
+    return None if min(ys) <= 49.0 else f'Jurgin stays at {min(ys):.1f} or above until his walk'
+
+
 def ixi_meshes(out):
     # Report 255: the Dark Ixi that come near the hero at the report's place keep off mesh 17's triangle 12, whose three
     # equal corners hold every point (they hold mesh 20 there, the closest by height).
@@ -495,6 +523,9 @@ SCENARIOS = [
     ('1056: the yard objects stand there', 'SPEC-0044 1056 thread A', 110, 1056, ['--flag', '22'], {'NEOPETS_TRACE_OBJS': '100,1-10', **STILL}, both(has(r'obj 5: drawn at Some'), has(r'obj 10: drawn at Some'))),
     scene('822: the Mines gate opens before the hero walks in', 'SPEC-0041 822 CB3', 400, 822, ' -120,2141,242', (1, 55, 56, 57, 621), {'TRACE_PLACE': '20:-120,2141'}, 'w', r'slot 60 \(pack 864\)', free=False),
     ('after the lift into 864 the hero walks off it and stays in 864 (reports 256 and 257)', 'SPEC-0044 864 activate-world arrival (the trigger 24 latch cleared after the waited walk) and trigger 24', 1300, 822, ['--start', '-120,2141,242', '--flag', '1', '--flag', '55', '--flag', '56', '--flag', '57', '--flag', '621'], dict(STILL, NEOPETS_TRACE_PLACE='20:-120,2141'), both(has(r'hero moved to locator 3 of 864'), lacks(r'slot 50 \(pack 822\)'))),
+    ('864: the cart sound follows its cart (report 259)', 'SPEC-0030 rows 26 and 223 (the emitter pointer); SPEC-0031 Per-frame voice update', 400, 864, ['--start', '-638.98,1884.68,51.9'], dict(STILL, NEOPETS_TRACE_CARTSOUND='60'), cart_voices),
+    ("864: a bucket pair stands half a loop apart (report 260)", 'SPEC-0044 864 Init thread 3 (staggered times; the spread is a choice of this build, R-0308)', 2, 864, ['--start', '-638.98,1884.68,51.9'], dict(STILL, NEOPETS_TRACE_OBJLOC='95-110:1000'), bucket_pair),
+    ('864: Mayor Jurgin rides the lift floor down in the exit scene (report 261)', 'SPEC-0040 item 6b; SPEC-0018 (the platform carry); SPEC-0044 864 trigger 22', 700, 864, ['--start', ' -899,2150', '--flag', '1', '--flag', '55', '--flag', '107', '--flag', '108', '--flag', '109', '--flag', '117', '--flag', '123', '--flag', '285', '--flag', '286', '--flag', '287', '--flag', '293', '--flag', '706'], dict(STILL, NEOPETS_DEV_FIRE='60:22:1', NEOPETS_TRACE_CHARS='every:40'), jurgin_rides),
     ('822: the Dark Ixi by the rocks are held to their closest navmesh, not to mesh 17 (report 255)', 'SPEC-0041 822 Update (the navmesh step); SPEC-0030 row 122; SPEC-0018 Edge cases (the degenerate triangle)', 900, 822, ['--flag', '1', '--flag', '55', '--flag', '56', '--flag', '57', '--flag', '621', '--start', '-265.1,2247.0,213.7'], dict(STILL, NEOPETS_TRACE_ENEMYMESH='30'), ixi_meshes),
     ("a Dark Ixi Spearman's missile block bounces Roberta's shots (report 255)", 'SPEC-0038 Missile defence (outer 8 sets base state 20); SPEC-0036 Quick shot meets a guarding target', 1500, 822, ['--flag', '1', '--flag', '55', '--flag', '56', '--flag', '57', '--flag', '621', '--flag', '220', '--give', '111'], dict(STILL, NEOPETS_TRACE_DEFENCE='1', NEOPETS_TRACE_SHOTBOUNCE='1', NEOPETS_TRACE_SWITCHKEY='60', NEOPETS_TRACE_PLACE='120:-128,2058,140', NEOPETS_TRACE_FACE='121:-142,2063', NEOPETS_TRACE_PRESSES='0,20,40,60,80,100'), both(has(r'defence: Dark Ixi Spearman enters outer 8'), has(r'SHOTBOUNCE a quick shot bounced off Dark Ixi Spearman'))),
     scene('956: at the lift top without the rope gun the hero says what is missing', 'SPEC-0043 956 trigger 10', 300, 956, ' -721,-834,4', (248,), {}, 'l64'),

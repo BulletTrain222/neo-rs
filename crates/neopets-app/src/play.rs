@@ -1046,6 +1046,9 @@ pub enum Job {
 pub struct Character {
     /// While carried: its basis rows, drawn in place of the upright facing (SPEC-0040 Behavior 8c).
     pub carry_rows: Option<[[f32; 3]; 3]>,
+    /// The placed object whose patch it stood on last tick, with that object's rotation and
+    /// translation then (the platform carry of a standing character).
+    ground_ride: Option<(u32, usize, [f32; 4], [f32; 3])>,
     pub id: u64,
     pub pack: u32,
     pub slot: u8,
@@ -5053,6 +5056,41 @@ impl Play {
                     let r = self.rng.range(0, 100);
                     self.apply(&[Action::SetObjTime { obj, seconds: (r as f64 / 100.0) as f32 }]);
                 }
+                Action::SpreadObjTimes { first, last } => {
+                    let w = if self.world.pack == pack { Some(&self.world) } else { self.other.as_ref().filter(|o| o.pack == pack) };
+                    let mut times = Vec::new();
+                    if let Some(w) = w {
+                        // Grouped by rest translation and clip (key count and end root), each within
+                        // 0.05 (the buckets of a pair differ by 0.01 in places), in index order.
+                        let mut groups: Vec<(([f32; 3], usize, [f32; 3]), Vec<usize>)> = Vec::new();
+                        let near = |a: [f32; 3], b: [f32; 3]| (0..3).all(|k| (a[k] - b[k]).abs() <= 0.05);
+                        for obj in first..=last.min(w.object_anims.len().saturating_sub(1)) {
+                            let (Some(Some(o)), Some(m)) = (w.objects.get(obj), w.motions.get(obj)) else { continue };
+                            if m.keys == 0 {
+                                continue;
+                            }
+                            let end = m.sample(m.duration()).1;
+                            let key = ([o.rest[12], o.rest[13], o.rest[14]], m.keys, end);
+                            match groups.iter_mut().find(|g| g.0 .1 == key.1 && near(g.0 .0, key.0) && near(g.0 .2, key.2)) {
+                                Some(g) => g.1.push(obj),
+                                None => groups.push((key, vec![obj])),
+                            }
+                        }
+                        for (_, objs) in &groups {
+                            let n = objs.len() as f32;
+                            for (k, &obj) in objs.iter().enumerate() {
+                                times.push((obj, k as f32 * w.motions[obj].duration() / n));
+                            }
+                        }
+                    }
+                    // NEOPETS_TRACE_SPREAD: each object's spread time (diagnostic).
+                    if std::env::var_os("NEOPETS_TRACE_SPREAD").is_some() {
+                        println!("SPREAD {pack} {first}-{last}: {times:?}");
+                    }
+                    for (obj, seconds) in times {
+                        self.apply(&[Action::SetObjTime { obj, seconds }]);
+                    }
+                }
                 Action::WaitInside { index } => return Some(Wait::Inside(index)),
                 Action::WaitIdle { index } => return Some(Wait::Idle(index)),
                 Action::WaitWord { word } => return Some(Wait::Word(pack, word)),
@@ -8124,12 +8162,104 @@ impl Play {
         }
     }
 
+    /// SPEC-0040 item 6b and SPEC-0018 (the platform carry): a character standing on a placed
+    /// object's patch keeps its vertical contact with it and is moved sideways with it (x and z
+    /// each clamped to 1.5 a tick, from the tick after landing). Here for the characters that
+    /// stand: no walk of their own (a walk probes its ground each step), not carried, not
+    /// flying, no boss or creature routine. Before, a standing character kept its height while
+    /// its platform moved: Mayor Jurgin hung in the air while 864's cage came down, then
+    /// dropped to the floor when his walk began (report 261).
+    fn platform_step(&mut self) {
+        let pack = self.world.pack;
+        let still = |c: &Character| {
+            c.pack == pack
+                && !c.inactive
+                && !c.deactivated
+                && !c.held
+                && c.carry_rows.is_none()
+                && c.dying.is_none()
+                && c.script_walk.is_none()
+                && c.path_walk.is_none()
+                && c.enemy.is_none()
+                && c.whinny.is_none()
+                && c.mortog.is_none()
+                && c.faerie.is_none()
+                && c.cloud.is_none()
+                && c.boss.is_none()
+                && c.miamouse.is_none()
+                && c.ghost.is_none()
+                && c.dummy.is_none()
+                && c.gnarfas.is_none()
+                && c.king.is_none()
+                && c.ixi.is_none()
+                && c.sister.is_none()
+                && c.draik.is_none()
+                && c.fyora.is_none()
+                && c.serpent.is_none()
+                && c.wild.is_none()
+                && c.knight.is_none()
+                && c.gelert.is_none()
+                && c.row.map_or(0, |r| r.can_fly) == 0
+        };
+        if !self.characters.iter().any(still) {
+            return;
+        }
+        self.refresh_owner_poses();
+        let sets = self.world.ground.as_ref().map_or(Vec::new(), |g| g.object_sets());
+        for i in 0..self.characters.len() {
+            if !still(&self.characters[i]) {
+                self.characters[i].ground_ride = None;
+                continue;
+            }
+            let (p, facing, ride) = { let c = &self.characters[i]; (c.position, c.facing, c.ground_ride) };
+            let platform = |at: [f32; 3]| {
+                let hit = self.world.probe(at[0], at[2], at[1] + 2.5);
+                let o = hit.patch.filter(|pt| pt.owner != 0 && hit.kind != Some(2)).and_then(|pt| sets.iter().find(|s| s.0 == pt.owner).map(|s| s.1));
+                (hit, o)
+            };
+            let (_, owner) = platform(p);
+            let now = owner.and_then(|o| self.object_matrix(pack, o).map(|m| (o, m)));
+            let mut q = p;
+            let mut f = facing;
+            if let (Some((o, m)), Some((wp, po, q_prev, t_prev))) = (now, ride) {
+                if wp == pack && po == o {
+                    let (d, turned) = neopets_sim::ride::carry(p, facing, &m, q_prev, t_prev, false);
+                    q = [p[0] + d[0], p[1], p[2] + d[2]];
+                    let l = turned[0].hypot(turned[2]);
+                    if l > 1e-4 {
+                        f = [turned[0] / l, 0.0, turned[2] / l];
+                    }
+                }
+            }
+            if now.is_some() {
+                let (hit, o) = platform([q[0], p[1], q[2]]);
+                if o == owner && hit.found {
+                    q[1] = hit.height;
+                }
+            }
+            // NEOPETS_TRACE_PLATFORM: each move of a standing character by its platform (diagnostic).
+            if std::env::var_os("NEOPETS_TRACE_PLATFORM").is_some() && (q != p) && self.ticks % 20 == 0 {
+                println!("PLATFORM tick {} {} on object {:?}: ({:.2}, {:.2}, {:.2}) -> ({:.2}, {:.2}, {:.2})", self.ticks, self.characters[i].name, owner, p[0], p[1], p[2], q[0], q[1], q[2]);
+            }
+            let c = &mut self.characters[i];
+            c.position = q;
+            c.facing = f;
+            if let Some(wk) = c.walker.as_mut() {
+                wk.body.position = q;
+                wk.facing = f;
+            }
+            c.ground_ride = now.map(|(o, m)| (pack, o, neopets_sim::ride::rotation_of(&m), [m[12], m[13], m[14]]));
+        }
+    }
+
     /// SPEC-0044 864 threads 5 to 7, one per crusher chain (objects 0 to 3, 4 to 8, 9 to 14): 10 damage with
     /// the hero within about 2.0 of an object's locator, then 0.3 s. Each chain keeps its placed effects
     /// (from 38, 46 and 51) on its objects, one each (the pairing and locator 0 are Medium), but not
     /// while the fight is active (word 13), when the Update holds them stopped. Thread 11: every 3.0 s
-    /// sound 14 at each of the objects 0 to 14. Not built: their camera shake (its parameter set is
-    /// not given).
+    /// sound 14 at each of the objects 0 to 14, at the object's position pointer (its reference
+    /// centre, SPEC-0030 row 26), which the voice keeps and reads on each update (row 223): the
+    /// sound follows its object and stops once the object is out of range. Not built: their
+    /// camera shake (its parameter set is not given).
     fn chains_864(&mut self) {
         const P: u32 = 864;
         if self.world.pack != P {
@@ -8145,10 +8275,33 @@ impl Play {
                 }
             }
         }
+        // Report 259: before, each voice kept the point where its object was when it started, so
+        // a cue that loops until stopped (cue 14: three looping voices, then a 120-tick loop)
+        // went on at full volume after its object had gone.
+        let centres: Vec<Option<[f32; 3]>> = (0..=14).map(|o| self.obj_centre(P, o)).collect();
+        for (o, c) in centres.iter().enumerate() {
+            if let Some(c) = *c {
+                self.sound.move_owned(object_owner(P, o), c);
+            }
+        }
         if self.ticks % 180 == 0 {
-            for o in 0..=14 {
-                if let Some(at) = self.anim_locator(P, o, 0, 0) {
-                    self.sound.play(neopets_sim::sound::AREA, 14, neopets_sim::sound::Play { emitter: Some(at), ..Default::default() });
+            for (o, c) in centres.iter().enumerate() {
+                if let Some(c) = *c {
+                    self.sound.play(neopets_sim::sound::AREA, 14, neopets_sim::sound::Play { emitter: Some(c), owner: Some(object_owner(P, o)), ..Default::default() });
+                }
+            }
+        }
+        // NEOPETS_TRACE_CARTSOUND=n: every n ticks, each object's voices of sound 14 and how far
+        // their emitters are from the object's centre now (diagnostic).
+        if let Some(n) = std::env::var("NEOPETS_TRACE_CARTSOUND").ok().and_then(|v| v.parse::<u64>().ok()).filter(|&n| n > 0) {
+            if self.ticks % n == 0 {
+                for (o, c) in centres.iter().enumerate() {
+                    let Some(c) = *c else { continue };
+                    for e in self.sound.owned_emitters(object_owner(P, o)) {
+                        let d = sub(e, c).iter().map(|v| v * v).sum::<f32>().sqrt();
+                        let h = sub(e, self.sound.listener.point).iter().map(|v| v * v).sum::<f32>().sqrt();
+                        println!("CARTSOUND tick {} object {o}: voice {d:.2} from the object's centre, {h:.1} from the listener", self.ticks);
+                    }
                 }
             }
         }
@@ -11181,6 +11334,7 @@ impl Play {
                 carried_np: 0,
                 carried_item: None,
             carry_rows: None,
+            ground_ride: None,
                 colour: pl.colour,
                 ordinal: pl.ordinal,
                 walk_hold: None,
@@ -11356,6 +11510,7 @@ impl Play {
             carried_np: 0,
             carried_item: None,
             carry_rows: None,
+            ground_ride: None,
             colour: pl.colour,
             ordinal: pl.ordinal,
             walk_hold: None,
@@ -12482,6 +12637,48 @@ impl Play {
 
     /// Formula A (SPEC-0030 Note on animated locators): the current position of locator k of
     /// host h, P = T + r + R (L - T) with T the rest translation.
+    /// NEOPETS_TRACE_OBJLOC (diagnostic): each object of a..=b of the current world, its script
+    /// state, clip time, clip length (keys and seconds), speed and locator 0.
+    /// Diagnostic: objects a to b's clip root translation sampled n times over the clip.
+    pub fn diag_obj_path(&self, a: usize, b: usize, n: usize) -> Vec<String> {
+        let w = &self.world;
+        (a..=b)
+            .filter_map(|i| {
+                let m = w.motions.get(i)?;
+                let d = m.duration();
+                let rows: Vec<String> = (0..=n).map(|k| {
+                    let (_, r, _) = m.sample(d * k as f32 / n as f32);
+                    format!("({:.1},{:.1},{:.1})", r[0], r[1], r[2])
+                }).collect();
+                Some(format!("obj {i}: {} keys over {d:.2} s: {}", m.keys, rows.join(" ")))
+            })
+            .collect()
+    }
+
+    pub fn diag_obj_motion(&self, a: usize, b: usize) -> Vec<String> {
+        let w = &self.world;
+        (a..=b)
+            .map(|i| {
+                let st = w.object_anims.get(i).map(|o| (o.state, o.time, o.speed));
+                let m = w.motions.get(i).map(|m| (m.keys, m.duration()));
+                let at = self.anim_locator(w.pack, i, 0, 0).map(|p| p.map(|v| (v * 100.0).round() / 100.0));
+                let c = self.obj_centre(w.pack, i).map(|p| p.map(|v| (v * 100.0).round() / 100.0));
+                let rest = w.objects.get(i).and_then(|o| o.as_ref()).map(|o| [o.rest[12], o.rest[13], o.rest[14]].map(|v| (v * 100.0).round() / 100.0));
+                format!("obj {i}: (state, time, speed) {st:?} (keys, seconds) {m:?} locator 0 {at:?} centre {c:?} rest {rest:?}")
+            })
+            .collect()
+    }
+
+    /// An animated object's reference centre (+0x180, SPEC-0028 section 7.1 step 6): its current
+    /// position plus its mesh corner and half its mesh size, the corner not rotated; with no mesh,
+    /// the position.
+    fn obj_centre(&self, pack: u32, i: usize) -> Option<[f32; 3]> {
+        let w = [&self.world].into_iter().chain(self.other.as_ref()).find(|w| w.pack == pack)?;
+        let m = self.object_pose(pack, i, 0)?;
+        let (corner, size) = w.objects.get(i)?.as_ref()?.mesh_box.unwrap_or_default();
+        Some(std::array::from_fn(|k| m[12 + k] + corner[k] + 0.5 * size[k]))
+    }
+
     fn anim_locator(&self, pack: u32, h: usize, k: usize, depth: u8) -> Option<[f32; 3]> {
         let w = [&self.world].into_iter().chain(self.other.as_ref()).find(|w| w.pack == pack)?;
         let l = w.headers.get(h)?.as_ref()?.locators.get(k)?.0;
@@ -14014,6 +14211,7 @@ impl Play {
         self.drop_refuse = (self.drop_refuse - 1).max(0);
         self.debris.step();
         self.blast_step();
+        self.platform_step();
         self.chains_864();
         self.bubbles_864();
         self.ambient_1397();
@@ -25006,6 +25204,12 @@ fn clock_seed() -> u32 {
     let (s, m, h) = ((secs % 60) as u8, (secs / 60 % 60) as u8, (secs / 3600 % 24) as u8);
     let days = secs / 86_400;
     neopets_sim::rng::Rng::clock_seed(s, m, h, (days % 28 + 1) as u8, (days / 30 % 12 + 1) as u8, (1970 + days / 365 % 100) as u8)
+}
+
+/// The sound owner of an animated object of a pack: a voice played at the object's position
+/// pointer, found again to move its emitter (tagged apart from character ids).
+fn object_owner(pack: u32, object: usize) -> u64 {
+    (0x4F42u64 << 48) | (u64::from(pack) << 16) | object as u64
 }
 
 /// The hero as the camera sees it, with the ground kind of the patch under its feet (the same

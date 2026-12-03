@@ -6346,6 +6346,22 @@ fn play_trace(
             println!("CUE RECORDS type 4 {four}, type 5 {five}; targets 0 to 6 {targets:?}; shapes 0 to 5 {shapes:?}");
         }
     }
+    // NEOPETS_TRACE_CUE="block:cue": that cue's record and its commands (diagnostic).
+    if let Some((number, cue)) = std::env::var("NEOPETS_TRACE_CUE").ok().and_then(|v| {
+        let (a, b) = v.split_once(':')?;
+        Some((a.trim().parse::<u32>().ok()?, b.trim().parse::<usize>().ok()?))
+    }) {
+        if let Ok(mut second) = disc.reopen() {
+            if let Ok(b) = index.read(&mut second, number).and_then(|b| neopets_data::block::Block::parse(&b)) {
+                if let Some(c) = b.cues.get(cue) {
+                    println!("CUE {number}:{cue} {c:?}");
+                    for (k, cmd) in b.commands.iter().enumerate().skip(c.first).take(c.count as usize) {
+                        println!("CUE {number}:{cue} command {k}: {cmd:?} voice {:?}", b.voices.get(&cmd.value()));
+                    }
+                }
+            }
+        }
+    }
     // NEOPETS_TRACE_DOORS=1: this world's doors with their script context, or none where a scripted door has no rule (diagnostic).
     if std::env::var_os("NEOPETS_TRACE_DOORS").is_some() {
         let doors: Vec<Option<u16>> = (0..play.world.planes.len()).map(|n| neopets_sim::level::teleport_context(play.world.pack, n)).collect();
@@ -7653,6 +7669,32 @@ fn play_trace(
                 }
             }
         }
+        // NEOPETS_TRACE_OBJLOC="a-b:n": every n ticks, objects a to b of the current world: script
+        // state, clip time, length and speed, and locator 0 (diagnostic).
+        if let Some((a, b, n)) = std::env::var("NEOPETS_TRACE_OBJLOC").ok().and_then(|v| {
+            let (r, n) = v.split_once(':').unwrap_or((v.as_str(), "1"));
+            let (a, b) = r.split_once('-')?;
+            Some((a.trim().parse::<usize>().ok()?, b.trim().parse::<usize>().ok()?, n.trim().parse::<u64>().ok()?.max(1)))
+        }) {
+            if play.ticks % n == 0 {
+                for line in play.diag_obj_motion(a, b) {
+                    println!("OBJLOC tick {} world {} {line}", play.ticks, play.world.pack);
+                }
+            }
+        }
+        // NEOPETS_TRACE_OBJPATH="a-b:n": on tick 0, objects a to b's clip root translation at n + 1
+        // even times over the clip (diagnostic).
+        if play.ticks == 0 {
+            if let Some((a, b, n)) = std::env::var("NEOPETS_TRACE_OBJPATH").ok().and_then(|v| {
+                let (r, n) = v.split_once(':')?;
+                let (a, b) = r.split_once('-')?;
+                Some((a.trim().parse::<usize>().ok()?, b.trim().parse::<usize>().ok()?, n.trim().parse::<usize>().ok()?.max(1)))
+            }) {
+                for line in play.diag_obj_path(a, b, n) {
+                    println!("OBJPATH world {} {line}", play.world.pack);
+                }
+            }
+        }
         // NEOPETS_TRACE_PROBE="tick,x0,z0,x1,z1,step,ceiling": the ground probe on a grid of the
         // current world on that tick: each point's height (or "-" for none) (diagnostic).
         if let Some(v) = std::env::var("NEOPETS_TRACE_PROBE").ok().map(|v| v.split(',').filter_map(|t| t.trim().parse::<f32>().ok()).collect::<Vec<f32>>()).filter(|v| v.len() == 7) {
@@ -7700,7 +7742,12 @@ fn play_trace(
             }
         }
         // NEOPETS_TRACE_CHARS=tick: each character's name, position and activity (diagnostic).
-        if std::env::var("NEOPETS_TRACE_CHARS").ok().and_then(|v| v.parse::<u64>().ok()) == Some(play.ticks) {
+        // NEOPETS_TRACE_CHARS=every:n: the same every n ticks.
+        let every = std::env::var("NEOPETS_TRACE_CHARS").ok().and_then(|v| v.strip_prefix("every:").and_then(|n| n.parse::<u64>().ok())).filter(|&n| n > 0);
+        if std::env::var("NEOPETS_TRACE_CHARS").ok().and_then(|v| v.parse::<u64>().ok()) == Some(play.ticks) || every.is_some_and(|n| play.ticks % n == 0) {
+            if every.is_some() {
+                println!("CHARS tick {} world {}", play.ticks, play.world.pack);
+            }
             for c in &play.characters {
                 let world = [&play.world].into_iter().chain(play.other.as_ref()).find(|w| w.pack == c.pack);
                 let ground = world.and_then(|w| w.ground_at(c.position[0], c.position[2], c.position[1] + 5.0));
