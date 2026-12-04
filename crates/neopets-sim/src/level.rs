@@ -5131,7 +5131,8 @@ fn loader_822(s: &GameState) -> Vec<Action> {
 /// SPEC-0041 985's threads: CB3 (the Gnarfas fight; 281 clear at load) and CB6 (the glade fight's
 /// level-state chain; 281 set). The cutscene helpers' cameras and entity animations are Medium in
 /// the spec and given in order; the collision masks follow SPEC-0041 985's reload behaviour; the
-/// boss-fight tweaks and navmesh assignments are not built.
+/// navmesh assignments are H7 (entity 7, mesh 1) and H15 (entities 0 to 4, mesh 0); the
+/// boss-fight tweaks and the activation filter's own mesh assignment are not built.
 fn thread_985(s: &mut GameState) -> Vec<Action> {
     let p = 985;
     if s.word(p, 4) != 0 {
@@ -5182,9 +5183,13 @@ fn thread_985(s: &mut GameState) -> Vec<Action> {
                 v.push(Action::ReplaceExterior { slot: 74, plane: -1 });
                 busy(s, &mut v);
             }
-        } else if s.word(p, 3) != 0 {
-            s.set_word(p, 3, 0);
-            v.extend([Action::Sleep { ticks: 1 }, Action::MoveEntityFree { entity: 7, locator: 11, face: true }, Action::EntityAnim { entity: 8, anim: 0, looped: false, wait: false }]);
+        } else {
+            if s.word(p, 3) != 0 {
+                s.set_word(p, 3, 0);
+                v.extend([Action::Sleep { ticks: 1 }, Action::MoveEntityFree { entity: 7, locator: 11, face: true }, Action::EntityAnim { entity: 8, anim: 0, looped: false, wait: false }]);
+            }
+            // Rule 4, in every case: H7, walk mesh 1 for Gnarfas (entity 7).
+            v.push(Action::NavmeshAssign { entity: 7, mesh: 1 });
         }
         return v;
     }
@@ -5242,6 +5247,11 @@ fn thread_985(s: &mut GameState) -> Vec<Action> {
         v.extend((7..=12).map(|slot| Action::StopEffect { slot }));
         v.extend([Action::LetterBox { on: false, seconds: 1.0, wait: false }, Action::FadeIn { seconds: 0.7, wait: false }, Action::LevelState { flag: 8, on: true }]);
         busy(s, &mut v);
+    } else if l(s, 0) && !s.flag(284) {
+        // No stage applies and the fight runs: H15, walk mesh 0 for entities 0 to 4 (the boss and
+        // its four clones) on every pass. Without it the boss had no mesh, so no arena edge held
+        // him and a dodge could carry him off the floor for good (user's reports 276 and 277).
+        v.extend((0..=4).map(|entity| Action::NavmeshAssign { entity, mesh: 0 }));
     } else if l(s, 0) && s.flag(284) {
         if b & 2 != 0 && b & 4 == 0 {
             s.set_word(p, 2, b | 4 | 8);
@@ -22406,6 +22416,8 @@ mod tests {
         // SPEC-0041 985 reload behaviour: the walls (mask 3) while 214 is clear; the fight end
         // clears bit 1 only (mask 2); an arrival with 214 set has no wall call.
         assert!(on_activate(985, &mut s).contains(&Action::CollisMask { mask: 3 }));
+        // Rule 4: H7, walk mesh 1 for Gnarfas (entity 7) on every pass.
+        assert!(on_update(985, &mut s.clone(), false).contains(&Action::NavmeshAssign { entity: 7, mesh: 1 }));
         s.set_level(0, true);
         assert!(on_update(985, &mut s, false).contains(&Action::Message { line: 14 }) && s.flag(213));
         s.set_word(985, 4, 0);
@@ -22429,6 +22441,10 @@ mod tests {
         assert_eq!(intro[release + 1], Action::LevelState { flag: 0, on: true });
         s.set_level(0, true);
         s.set_word(985, 4, 0);
+        // H15: with level state 0, no stage and 284 clear, walk mesh 0 for the boss and its four
+        // clones on every pass (reports 276 and 277: without a mesh a dodge carried him off).
+        let h15 = on_update(985, &mut s, false);
+        assert!((0..=4).all(|entity| h15.contains(&Action::NavmeshAssign { entity, mesh: 0 })));
         s.set_level(7, true);
         let finale = on_update(985, &mut s, false);
         assert!(finale.contains(&Action::SetFlag { flag: 284, on: true }) && finale.last() == Some(&Action::Bits { word: 4, set: 0, clear: 1 }));

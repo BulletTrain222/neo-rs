@@ -311,6 +311,15 @@ def on_card(path, place, row=1):
     return test
 
 
+def gelert_on_floor(out):
+    # Reports 276 and 277: 985's Gelert Assassin dodging Roberta's shots stays on walk mesh 0 at the arena's floor height.
+    dodges = len(re.findall(r'Gelert Assassin \S+ -> DodgeMissile', out))
+    rows = [(int(t), m, float(y)) for t, m, y in re.findall(r'gelerts on tick (\d+): \[id \d+ entity Some\(0\) [^]]*walker (\S+) at \(\S+, (\S+),', out)]
+    late = [(t, m, y) for t, m, y in rows if t >= 900]
+    off = [(t, m, y) for t, m, y in late if m != 'Some(Some(0))' or abs(y - 121.4) > 0.5]
+    return None if dodges >= 3 and late and not off else f'{dodges} dodges, {len(late)} samples, off the floor or mesh {off[:4]}'
+
+
 def count(pattern, want):
     def test(out):
         n = len(re.findall(pattern, out))
@@ -502,7 +511,7 @@ SCENARIOS = [
     scene('1098: King Skarl receives the hero (lines 43 to 45, cameras 25 to 29)', 'SPEC-0045 1098 trigger 5', 800, 1098, '0,105,-126', (), {'DEV_FIRE': '20:5:1'}, 'b', 'm82', 'c25', 'l43', 'c28', 'c26', 'l44', 'c27', 'c29', 'l45'),
     scene('1248: a lamp trigger shows its eye and its two doors', 'SPEC-0039 1248 triggers 16 to 18', 400, 1248, ' -97,0,-1', (), {'DEV_FIRE': '20:16:1'}, 'c8', 'c7', 'c5'),
     scene('1392: the fall in, then a gate lever with its camera', 'SPEC-0041 1392 triggers 0 and 25', 1300, 1392, ' -18.6,-218.5', (), {'TRACE_PLACE': '700:-18.6,-218.5', 'TRACE_SQUARE': '730,760'}, 'c10', 'm0', 'm16', 'c4'),
-    scene('985: the hero is warned that Gnarfas is fire aligned', 'SPEC-0041 985 CB1', 1100, 985, ' -598,-514,134', (), {}, 'm9', 'm10', 'l14'),
+    scene('985: the hero is warned that Gnarfas is fire aligned', 'SPEC-0041 985 CB1', 1100, 985, '', (), {}, 'm9', 'm10', 'l14'),
     scene('893: Korvin speaks when the hero comes near', 'SPEC-0044 893 trigger 4', 200, 893, '1072,1043,67', (494,), {}, 'l3'),
     scene('777: a library book shows camera 6 and its line', 'SPEC-0044 777 library', 600, 777, ' -139,-126,52', (), {'TRACE_SQUARE': '30,60'}, 'c6', 'l237'),
     scene('1096: a lever takes Square, the walk and all its clips', 'SPEC-0041 1096 CB1', 1000, 1096, '459,-615,-1554', (), {'TRACE_SQUARE': '30,60,300'}, 'm10', 'w'),
@@ -532,6 +541,7 @@ SCENARIOS = [
     ('1225: after one hit the vine door still stops the hero (report 267)', 'SPEC-0018 Breakable cylinders against characters (list B, kinds 4 and 7 to the box response); SPEC-0048 Breakable entry (type-4 flags 0x21) and Switch groups', 250, 1225, ['--flag', '220', '--give', '111', '--start', '-960.5,-113.7,50'], dict(STILL, NEOPETS_TRACE_SWITCHKEY='60', NEOPETS_TRACE_PLACE='120:-960.5,-113.7,50;235:-968.5,-118.9,50', NEOPETS_TRACE_FACE='121:-968.5,-118.9', NEOPETS_TRACE_PRESSES='40'), both(has(r'breakable 25 of 1225 broken on tick'), has(r'240 pos \(\s+-972\.\d+\s+\S+\s+-121\.'))),
     ('1225: after two hits the vine door lets the hero through (report 267)', 'SPEC-0048 Switch groups (pack 1225 chain 25 to 27: the last stage has no volume)', 250, 1225, ['--flag', '220', '--give', '111', '--start', '-960.5,-113.7,50'], dict(STILL, NEOPETS_TRACE_SWITCHKEY='60', NEOPETS_TRACE_PLACE='120:-960.5,-113.7,50;235:-968.5,-118.9,50', NEOPETS_TRACE_FACE='121:-968.5,-118.9', NEOPETS_TRACE_PRESSES='40,80'), both(has(r'breakable 26 of 1225 broken on tick'), has(r'249 pos \(\s+-968\.\d+\s+\S+\s+-119\.'))),
     ('1217: the Act 3 Juppie uses the stage-1 fruit, and unhurt in the dazed loop starts the stage again (report 274)', 'SPEC-0015 Stages (the stage-complete marker counts locator uses; the executor sets back when the fraction is above the threshold)', 2300, 1217, [], {'NEOPETS_TRACE_BOSS': '5', 'NEOPETS_TRACE_AUTO': '2', 'NEOPETS_TRACE_GOD': '1'}, both(has(r'Juppie Slam\(1\) -> Slam\(6\) \(stage 1, hp 400\)'), has(r'Juppie Free -> Hub \{ played: false \} \(stage 0, hp 400\)'))),
+    ('985: the Gelert Assassin dodging Roberta' + "'" + 's shots stays on walk mesh 0 and on the floor (reports 276 and 277)', 'SPEC-0041 985 H15 (CB6: walk mesh 0 for entities 0 to 4 while level state 0 is set and 284 is clear); SPEC-0056 confinement', 3000, 985, [], {'NEOPETS_TRACE_BOSS': '8', 'NEOPETS_TRACE_ROBERTA': '1', 'NEOPETS_TRACE_AUTO': '2', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_GELERT': '1', 'NEOPETS_TRACE_ATTACK': ','.join(str(t) for t in range(900, 3000, 15))}, gelert_on_floor),
     ('822: the Dark Ixi by the rocks are held to their closest navmesh, not to mesh 17 (report 255)', 'SPEC-0041 822 Update (the navmesh step); SPEC-0030 row 122; SPEC-0018 Edge cases (the degenerate triangle)', 900, 822, ['--flag', '1', '--flag', '55', '--flag', '56', '--flag', '57', '--flag', '621', '--start', '-265.1,2247.0,213.7'], dict(STILL, NEOPETS_TRACE_ENEMYMESH='30'), ixi_meshes),
     ("a Dark Ixi Spearman's missile block bounces Roberta's shots (report 255)", 'SPEC-0038 Missile defence (outer 8 sets base state 20); SPEC-0036 Quick shot meets a guarding target', 1500, 822, ['--flag', '1', '--flag', '55', '--flag', '56', '--flag', '57', '--flag', '621', '--flag', '220', '--give', '111'], dict(STILL, NEOPETS_TRACE_DEFENCE='1', NEOPETS_TRACE_SHOTBOUNCE='1', NEOPETS_TRACE_SWITCHKEY='60', NEOPETS_TRACE_PLACE='120:-128,2058,140', NEOPETS_TRACE_FACE='121:-142,2063', NEOPETS_TRACE_PRESSES='0,20,40,60,80,100'), both(has(r'defence: Dark Ixi Spearman enters outer 8'), has(r'SHOTBOUNCE a quick shot bounced off Dark Ixi Spearman'))),
     scene('956: at the lift top without the rope gun the hero says what is missing', 'SPEC-0043 956 trigger 10', 300, 956, ' -721,-834,4', (248,), {}, 'l64'),
