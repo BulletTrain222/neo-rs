@@ -2362,6 +2362,9 @@ pub struct Play {
     /// The bank music's game side and the intensity inputs (SPEC-0009).
     pub bank_music: neopets_sim::music::BankMusic,
     pub intensity: neopets_sim::music::Intensity,
+    /// The music controller's two reverb sends (SPEC-0009 Reverb): [0] the music bank's core,
+    /// [1] the sound blocks'.
+    pub reverb_sends: neopets_sim::reverb::Sends,
     /// The cue call's game side (SPEC-0031): slots, voices and requests for the audio side;
     /// the instances the driver finished since the last pass; the footstep rule's remembered
     /// (clip, frame) and the last tick's hero state (for landings).
@@ -3214,6 +3217,7 @@ impl Play {
             music: Default::default(),
             music_selection: None,
             bank_music: Default::default(),
+            reverb_sends: Default::default(),
             intensity: Default::default(),
             sound: Default::default(),
             sound_finished: Vec::new(),
@@ -5860,6 +5864,9 @@ impl Play {
     /// voice stopped, so the music starts again from child 0. The sound blocks stay loaded here.
     fn world_audio_reset(&mut self) {
         self.bank_music.restart();
+        // Both cached reverb types cleared (a synchronous world load or a movie): the next row's
+        // pairs are sent in full.
+        self.reverb_sends.clear();
         self.music = Default::default();
         self.sound.stop_all();
     }
@@ -7516,6 +7523,18 @@ impl Play {
             self.player.panel = None;
             let ground = (1..=6).contains(&self.player.loco.state);
             let jumping = (7..=10).contains(&self.player.loco.state) || (43..=46).contains(&self.player.loco.state);
+            // NEOPETS_TRACE_CLIMB also prints the wall-panel grab test of each type -2 panel near the
+            // hero (diagnostic).
+            if std::env::var_os("NEOPETS_TRACE_CLIMB").is_some() {
+                for (k, r) in self.world.panels.iter().enumerate().filter(|(_, r)| r.kind == -2) {
+                    let pl = |q: [f32; 4]| q[0] * hero[0] + q[1] * hero[1] + q[2] * hero[2] + q[3];
+                    let (d, x, y) = (pl(r.normal), pl(r.u), pl(r.v));
+                    if d.abs() < 3.0 && x > -2.0 && x < r.lu + 2.0 && y > -3.0 && y < r.lv + 2.0 {
+                        let n = [r.normal[0], r.normal[1], r.normal[2]];
+                        println!("      panel grab test tick {} panel {k} d {d:.2} x {x:.2} y {y:.2} lu {:.1} lv {:.1} links {:?} facing.n {:.2} stick.n {:.2} speed {:.2} cooldown {}", self.ticks, r.lu, r.lv, r.links, dot(self.player.loco.facing, n), dot(self.player.loco.target, n), neopets_sim::hero::speed_value(input), self.player.grab_cooldown);
+                    }
+                }
+            }
             if self.player.grab_cooldown > 0 || !(ground || jumping) || self.world.panels.is_empty() {
                 return;
             }
@@ -20788,6 +20807,12 @@ impl Play {
                 };
                 (c[0] - x).hypot(c[2] - z) < r + 6.0
             }).map(|v| format!("SOLID kind {} flags {:#x} mask {:#x} {:?}", v.kind, v.flags, v.mask, v.shape)))
+            .chain(self.world.panels.iter().enumerate().filter_map(|(k, p)| {
+                // The panel's origin (u = v = 0 on its plane) and its far corner.
+                let o: [f32; 3] = std::array::from_fn(|j| -p.normal[3] * p.normal[j] - p.u[3] * p.u[j] - p.v[3] * p.v[j]);
+                let c: [f32; 3] = std::array::from_fn(|j| o[j] + 0.5 * p.lu * p.u[j] + 0.5 * p.lv * p.v[j]);
+                ((c[0] - x).hypot(c[2] - z) < r + 0.5 * p.lu.abs().max(p.lv.abs())).then(|| format!("PANEL {k} kind {} origin {:.2?} normal {:.2?} u {:.2?} v {:.2?} lu {:.2} lv {:.2} links {:?}", p.kind, o, p.normal, p.u, p.v, p.lu, p.lv, p.links))
+            }))
             .collect()
     }
 
@@ -21978,6 +22003,44 @@ impl Play {
                             }
                             touched.set(true);
                         }
+                    }
+                }
+                // SPEC-0018 Hero object walls, the type-10 group loop (SPEC-0040 Behavior 14A item
+                // 1; SPEC-0033 Climbables, Solidity): every climb panel and every ladder face is a
+                // one-sided wall for the hero, ladder top records skipped; the loop is skipped in
+                // states 21, 38 and 41 and the ladders alone in state 30. A touch at the position
+                // slides him (r - S along the normal, the velocity into it removed); a miss there
+                // is tried at the predicted point (P + v/30), whose touch removes the velocity into
+                // the face only (push 0). User's reports 301 and 302: walking up 986's vine wall
+                // beside the grab window took the hero through it and off the walkway's end.
+                // Not built: the floor branch (top faces, ceilings), the deeper +10 copy of state
+                // 13, the edge offer and the ladder object-wall flag; the panels of moving objects.
+                if !noclip && !matches!(hero_state, 21 | 38 | 41) {
+                    let r = contact::HERO_RADIUS;
+                    for panel in &world.panels {
+                        if panel.kind == -3 && (hero_state == 30 || panel.normal[1].abs() >= 0.9) {
+                            continue;
+                        }
+                        let n = [panel.normal[0], panel.normal[1], panel.normal[2]];
+                        let earlier: [f32; 3] = std::array::from_fn(|k| p[k] - vel[k] / 30.0);
+                        let wall = |q: [f32; 3], b: [f32; 3]| contact::panel_wall_depth(panel.normal, panel.u, panel.v, panel.lu, panel.lv, panel.kind, q, b, r);
+                        let vn = n[0] * vel[0] + n[1] * vel[1] + n[2] * vel[2];
+                        if let Some(depth) = wall(*p, earlier).filter(|&d| d > 0.0) {
+                            for k in 0..3 {
+                                p[k] += n[k] * depth;
+                            }
+                        } else {
+                            let ahead: [f32; 3] = std::array::from_fn(|k| p[k] + vel[k] / 30.0);
+                            if wall(ahead, *p).is_none() {
+                                continue;
+                            }
+                        }
+                        if vn < 0.0 {
+                            for k in 0..3 {
+                                vel[k] -= vn * n[k];
+                            }
+                        }
+                        touched.set(true);
                     }
                 }
                 // SPEC-0033 Behavior 13: the box push does nothing for a hero in state 21, 38 or 41.
@@ -24043,6 +24106,7 @@ impl Play {
         let state = &self.state;
         let flag = neopets_sim::music::runtime_flag(selector, &|n| state.flag(n));
         let bank = bank_override.unwrap_or(r.bank + if flag { 67 } else { 0 });
+        self.reverb_step(&r, bank);
         let duck = if self.stinger_playing { 0.7 } else { 1.0 };
         let music = self.sound_levels.music();
         if pause {
@@ -24090,6 +24154,7 @@ impl Play {
         // The bank: the row's offset with the flag's +67 (added to negative offsets too).
         let duck = if self.stinger_playing { 0.7 } else { 1.0 };
         self.bank_music.tick(r.bank + if flag { 67 } else { 0 }, r.level, self.sound_levels.music() * duck);
+        self.reverb_step(&r, r.bank + if flag { 67 } else { 0 });
         // A progress flag that rose since the last tick plays its table-2 stinger (v - 1).
         let risen: Vec<u16> = self.state.flags.difference(&self.flags_seen).copied().collect();
         self.flags_seen = self.state.flags.clone();
@@ -24107,6 +24172,19 @@ impl Play {
         // Intensity: k counts the characters in AI state 19 (agro) that are not dead.
         let k = self.characters.iter().filter(|c| c.enemy.as_ref().is_some_and(|e| e.state == 19 && !e.is_dead())).count();
         self.intensity.tick(k, self.player.hero_hp, self.player.hero_max);
+    }
+
+    /// SPEC-0009 Reverb, the controller's two sends: pair 1 from the row when the effective bank
+    /// offset is 0 or more, pair 2 when the row's block offset is 0 or more, each sent only when
+    /// its type differs from the type last sent. Not built: the one-shot reverb overrides of
+    /// OverRideMidiSettings, and the wait for the music voice or the block slot to be ready.
+    fn reverb_step(&mut self, r: &neopets_data::audio::MusicRow, bank: i32) {
+        if bank >= 0 {
+            self.reverb_sends.tick(0, r.reverb[0]);
+        }
+        if r.block >= 0 {
+            self.reverb_sends.tick(1, r.reverb[1]);
+        }
     }
 
     /// The location a save names: the current world's map area, else the last named one, else

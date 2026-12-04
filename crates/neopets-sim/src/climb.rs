@@ -52,15 +52,16 @@ pub const HEIGHT: f32 = 3.5;
 
 /// The wall-panel grab (Behavior 22A): the first type -2 record whose face the hero's facing and
 /// stick direction both point into (dot below -0.8), with the hero within -r to 1.25 r of the
-/// plane, a to LU - b along U (a = 1.0, or -1.0 with a link below; b = 1.0, or -1.0 with a link
-/// on the u = 0 side) and -1.0 to LV - 1.0 along V, and the stick pushed above 0.5.
+/// plane, a to LU - b along U (a = 1.0, or -1.0 with link 1, the neighbour on the u = LU side;
+/// b = 1.0, or -1.0 with link 3, the neighbour on the u = 0 side: the pairing is crossed, as the
+/// spec says) and -1.0 to LV - 1.0 along V, and the stick pushed above 0.5.
 pub fn grab_wall(panels: &[Panel], hero: Vec3, facing: Vec3, stick: Vec3, speed: f32) -> Option<usize> {
     if speed <= 0.5 {
         return None;
     }
     panels.iter().position(|r| {
         let n = r.n();
-        let a = if r.links[0].is_some() { -1.0 } else { 1.0 };
+        let a = if r.links[1].is_some() { -1.0 } else { 1.0 };
         let b = if r.links[3].is_some() { -1.0 } else { 1.0 };
         let (d, x, y) = (plane(r.normal, hero), plane(r.u, hero), plane(r.v, hero));
         r.kind == -2 && dot3(facing, n) < -0.8 && dot3(stick, n) < -0.8 && -RADIUS < d && d < 1.25 * RADIUS && a <= x && x <= r.lu - b && (-1.0..=r.lv - 1.0).contains(&y)
@@ -71,7 +72,7 @@ pub fn grab_wall(panels: &[Panel], hero: Vec3, facing: Vec3, stick: Vec3, speed:
 /// below -0.99 with 0 < d < H + 1.0, a to LU - b along U and -1.0 to LV - 1.0 along V. No facing or stick test.
 pub fn grab_ceiling(panels: &[Panel], hero: Vec3) -> Option<usize> {
     panels.iter().position(|r| {
-        let a = if r.links[0].is_some() { -1.0 } else { 1.0 };
+        let a = if r.links[1].is_some() { -1.0 } else { 1.0 };
         let b = if r.links[3].is_some() { -1.0 } else { 1.0 };
         let (d, x, y) = (plane(r.normal, hero), plane(r.u, hero), plane(r.v, hero));
         r.normal[1] < -0.99 && 0.0 < d && d < HEIGHT + 1.0 && a <= x && x <= r.lu - b && -1.0 <= y && y <= r.lv - 1.0
@@ -717,6 +718,16 @@ mod tests {
         assert_eq!(grab_wall(&w, [-2.0, 0.0, 1.6], into, into, 1.0), None);
         assert_eq!(grab_wall(&w, [-0.5, 0.0, 1.0], into, into, 1.0), None);
         assert_eq!(grab_wall(&w, [-2.0, 0.0, 1.0], into, into, 0.5), None);
+        // Vector 125: x = 0.5 passes with link 1 (the u = LU neighbour) set, lower bound -1.0, and
+        // fails with it clear; a panel below (link 0) does not relax it.
+        let at = |w: &[Panel], x: f32| grab_wall(w, [x, 3.0, 1.0], into, into, 1.0);
+        let x0 = -w[0].u[3];
+        let mut linked = w.clone();
+        linked[0].links = [None, Some(0), None, None];
+        assert_eq!(at(&linked, x0 + 0.5 * w[0].u[0]), Some(0));
+        assert_eq!(at(&w, x0 + 0.5 * w[0].u[0]), None);
+        linked[0].links = [Some(0), None, None, None];
+        assert_eq!(at(&linked, x0 + 0.5 * w[0].u[0]), None);
     }
 
     #[test]

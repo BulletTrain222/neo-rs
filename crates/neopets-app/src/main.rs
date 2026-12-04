@@ -1058,7 +1058,7 @@ fn main() {
         .init_resource::<SceneSigs>()
         .init_resource::<TextureView>()
         .init_resource::<ModelView>()
-        .insert_resource(ClearColor(Color::srgb(0.025, 0.035, 0.06)))
+        .insert_resource(ClearColor(Color::srgb(graphics::CLEAR[0], graphics::CLEAR[1], graphics::CLEAR[2])))
         .add_plugins(DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
                 title: "neo-rs • Neopets: The Darkest Faerie".into(),
@@ -1135,7 +1135,7 @@ fn main() {
                 (controls_page::page_mouse, controls_page::page_input, controls_page::grab_cursor, bindings::read_pad, dev_spawn::picker_input, dev_menu::dev_mouse, dev_menu::dev_input, menu_view::menu_mouse, read_input, coop::read_coop, net::type_address, net::net_step, step_sim, stream_worlds).chain(),
                 (browse_resources, cycle_textures, toggle_view, choose_action, orbit_camera, toggle_hud, toggle_autopilot, sync_haze, sync_atmos_overlay),
                 (show_sim, show_browser),
-                (apply_texture, apply_model, skin_hero, sync_worlds, sync_zones, sync_uv_scroll, (play_frame, coop::draw_others, coop::split_cameras, coop::main_view_layer, coop::player_tags, sync_hero_items, sync_hero_glows, sync_effect_models, debris_view::sync_debris).chain(), (sync_characters, sync_attachments).chain(), (sync_shots, sync_aim_marker, cloud_fx::sync, arc_view::sync, cloud_view::sync_golem, storm_arena::animate, stage_view::drift_wisps, shadow_view::sync_shadows, shadow_view::sync_sun, shadow_view::mark_faint, shadow_view::sync_casters, shadow_view::heroes_unshadowed), (effect_view::sync_effects, effect_view::sync_trails), foliage_view::sync_bushes, sync_objects, sync_items, (hud_view::sync_hud::<0>, hud_view::sync_hud::<1>, hud_view::sync_hud::<2>, hud_view::sync_hud::<3>).chain(), hud_view::sync_textbox, menu_view::sync_menu, sync_fade, dev_menu::free_camera, (dev_menu::show_panel, dev_menu::show_toast, show_boss_box, show_auto_box), perf::perf_overlay).chain(),
+                (apply_texture, apply_model, skin_hero, sync_worlds, sync_zones, sync_uv_scroll, (play_frame, coop::draw_others, coop::split_cameras, coop::main_view_layer, coop::player_tags, sync_hero_items, sync_hero_glows, sync_effect_models, debris_view::sync_debris).chain(), (sync_characters, sync_attachments).chain(), (sync_shots, sync_aim_marker, cloud_fx::sync, arc_view::sync, arc_view::sync_rainbow, cloud_view::sync_golem, storm_arena::animate, stage_view::drift_wisps, shadow_view::sync_shadows, shadow_view::sync_sun, shadow_view::mark_faint, shadow_view::sync_casters, shadow_view::heroes_unshadowed), (effect_view::sync_effects, effect_view::sync_trails), foliage_view::sync_bushes, sync_objects, sync_items, (hud_view::sync_hud::<0>, hud_view::sync_hud::<1>, hud_view::sync_hud::<2>, hud_view::sync_hud::<3>).chain(), hud_view::sync_textbox, menu_view::sync_menu, sync_fade, dev_menu::free_camera, (dev_menu::show_panel, dev_menu::show_toast, show_boss_box, show_auto_box), perf::perf_overlay).chain(),
             )
                 .chain(),
         );
@@ -8673,7 +8673,8 @@ fn play_trace(
         );
         // In state 27: the rope phase, the prompt shown and the held models (reports 286, 287).
         if play.player.loco.state == neopets_sim::rope::STATE {
-            println!("      rope phase {:?} prompt {:?} held {:?}", play.player.rope_hero.map(|h| h.phase), play.prompt_shown, play.hero_items().iter().map(|i| i.0).collect::<Vec<_>>());
+            let line = play.rope_line().map(|(m, q)| format!(" muzzle {:.2?} end {:.2?}", m, q)).unwrap_or_default();
+            println!("      rope phase {:?} prompt {:?} held {:?}{line}", play.player.rope_hero.map(|h| h.phase), play.prompt_shown, play.hero_items().iter().map(|i| i.0).collect::<Vec<_>>());
         }
         // NEOPETS_TRACE_FACING: the facing, the stick target and the body velocity too.
         if std::env::var_os("NEOPETS_TRACE_FACING").is_some() {

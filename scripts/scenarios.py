@@ -10,7 +10,8 @@ import math, os, re, struct, subprocess, sys
 
 repo = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 os.chdir(repo)
-exe = os.path.join('target', 'release', 'neopets-app.exe')
+# NEOPETS_SCEN_EXE runs a copy instead, so the build can go on while the checks run.
+exe = os.path.abspath(os.environ.get('NEOPETS_SCEN_EXE') or os.path.join('target', 'release', 'neopets-app.exe'))
 env0 = {k: v for k, v in os.environ.items() if not k.startswith('NEOPETS_')}
 
 
@@ -386,6 +387,30 @@ def sw_wall_holds(out):
     return None if low is not None and low > 1.1 and held >= 100 else f'closest {low}, {held} ticks at the wall'
 
 
+def vine_wall_holds(out):
+    # Reports 301 and 302: walked east along 986's walkway at the vine wall (climb panel 7, its face at
+    # x about 971.3; on this line the grab refuses, u = 6.35 past 6.2), the hero is held the body radius in
+    # front of it and does not walk past it and fall.
+    rows = [(int(t), float(x), float(y), int(st)) for t, x, y, st in re.findall(r'^\s*(\d+) pos \(\s*(\S+)\s+(\S+)\s+\S+\) state +(\d+)', out, re.M)]
+    late = [(x, y, st) for t, x, y, st in rows if t >= 90]
+    held = sum(1 for x, y, st in late if 970.3 < x < 971.1 and abs(y - 157.69) < 0.2)
+    falls = sorted({st for _, _, st in late if st in (30, 37, 4, 5)})
+    return None if late and held >= 60 and not falls and max(x for x, _, _ in late) < 971.1 else f'{held} ticks at the wall, furthest x {max((x for x, _, _ in late), default=None)}, fall states {falls}'
+
+
+def rope_ends_by_the_anchor(out):
+    # Report 305: the Rope Gun at 956's anchor 2 (-720.7, 34.7, -838.2) reels the hero up and the hang
+    # (phase 4, SPEC-0033 State 27) leaves him beside the post under it, not hanging 6 units away.
+    rows = [(int(t), float(x), float(y), float(z), int(st)) for t, x, y, z, st in re.findall(r'^\s*(\d+) pos \(\s*(\S+)\s+(\S+)\s+(\S+)\) state +(\d+)', out, re.M)]
+    hang = any(re.search(r'^ *rope phase Some\(4\)', out, re.M) for _ in [0])
+    end = [r for r in rows if r[0] >= 480]
+    if not end:
+        return 'no rows'
+    t, x, y, z, st = end[-1]
+    d = ((x + 720.7) ** 2 + (z + 838.2) ** 2) ** 0.5
+    return None if hang and st == 27 and d < 2.5 and y > 26.5 else f'hang {hang}, state {st}, {d:.2f} from the anchor at height {y:.2f}'
+
+
 def gelert_slip_untouched(out):
     # Report 281: swings that touch the Gelert Assassin while it cannot be hit (the slip among them) reach
     # no hit; only hits in its hittable states reach its controller.
@@ -647,6 +672,8 @@ SCENARIOS = [
     ('985: the Gelert Assassin dodging Roberta' + "'" + 's shots stays on walk mesh 0 and on the floor (reports 276 and 277)', 'SPEC-0041 985 H15 (CB6: walk mesh 0 for entities 0 to 4 while level state 0 is set and 284 is clear); SPEC-0056 confinement', 3000, 985, [], {'NEOPETS_TRACE_BOSS': '8', 'NEOPETS_TRACE_ROBERTA': '1', 'NEOPETS_TRACE_AUTO': '2', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_GELERT': '1', 'NEOPETS_TRACE_ATTACK': ','.join(str(t) for t in range(900, 3000, 15))}, gelert_on_floor),
     ('822: the Dark Ixi by the rocks are held to their closest navmesh, not to mesh 17 (report 255)', 'SPEC-0041 822 Update (the navmesh step); SPEC-0030 row 122; SPEC-0018 Edge cases (the degenerate triangle)', 900, 822, ['--flag', '1', '--flag', '55', '--flag', '56', '--flag', '57', '--flag', '621', '--start', '-265.1,2247.0,213.7'], dict(STILL, NEOPETS_TRACE_ENEMYMESH='30'), ixi_meshes),
     ("a Dark Ixi Spearman's missile block bounces Roberta's shots (report 255)", 'SPEC-0038 Missile defence (outer 8 sets base state 20); SPEC-0036 Quick shot meets a guarding target', 1500, 822, ['--flag', '1', '--flag', '55', '--flag', '56', '--flag', '57', '--flag', '621', '--flag', '220', '--give', '111'], dict(STILL, NEOPETS_TRACE_DEFENCE='1', NEOPETS_TRACE_SHOTBOUNCE='1', NEOPETS_TRACE_SWITCHKEY='60', NEOPETS_TRACE_PLACE='120:-128,2058,140', NEOPETS_TRACE_FACE='121:-142,2063', NEOPETS_TRACE_PRESSES='0,20,40,60,80,100'), both(has(r'defence: Dark Ixi Spearman enters outer 8'), has(r'SHOTBOUNCE a quick shot bounced off Dark Ixi Spearman'))),
+    ('986: walking along the walkway at the vine wall, the hero is held in front of it (reports 301 and 302)', 'SPEC-0018 Hero object walls (type-10 panels, the wall branch); SPEC-0040 14A item 1', 160, 986, ['--start', '966.4,240.8,160'], {'NEOPETS_TRACE_WALKTO': '30:990,240.8', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_GOD': '1'}, vine_wall_holds),
+    ("956: the Rope Gun's hang leaves the hero beside the post under the anchor (report 305)", 'SPEC-0033 State 27 phases 3 and 4 (the reel along the rope axis; the hang pulls the muzzle to the end lowered by 2.5)', 500, 956, ['--flag', '220', '--flag', '248', '--flag', '64', '--give', '36', '--give', '98'], {'NEOPETS_TRACE_ROPE': '2@200', **STILL}, rope_ends_by_the_anchor),
     scene('956: at the lift top without the rope gun the hero says what is missing', 'SPEC-0043 956 trigger 10', 300, 956, ' -721,-834,4', (248,), {}, 'l64'),
     scene('1129: a lever walks the hero up, shows camera 7 and returns', 'SPEC-0042 1077 lever 22', 900, 1129, ' -548,504,5', (), {'TRACE_SQUARE': '30,60'}, 'w', 'b', 'c7', 'b', free=False),
     scene('735: the Assassin of the first scene comes in after the hero has walked up', 'SPEC-0044 735 sequence S1', 600, 735, '3228,-600,109', (), {'TRACE_CHARS': '90'}, 'b', 'm21', r'entity Some\(74\) .* deactivated true', 'c7', 'c8', free=False),

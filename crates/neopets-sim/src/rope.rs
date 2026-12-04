@@ -19,8 +19,8 @@ pub const SCORE: f32 = 0.998;
 pub const SIGHT_DROP: f32 = 1.5;
 /// The rope's stored target: the anchor pulled back toward the muzzle by 0.935.
 pub const TARGET_BACK: f32 = 0.935;
-/// The reel pull per tick, the arrival distance |Q - M|, phase 4's aim drop, its vertical gate
-/// and its pull.
+/// The reel pull per tick, the arrival distance |Q - M|, phase 4's drop of the rope end, its
+/// length gate and its pull (SPEC-0033 State 27, phases 3 and 4).
 pub const REEL: f32 = 0.8;
 pub const ARRIVE: f32 = 3.0;
 pub const HANG_DROP: f32 = 2.5;
@@ -278,24 +278,35 @@ impl RopeHero {
                 }
             }
             3 => {
+                // The rope axis D = unit(Q - M), from the muzzle to the rope end (not from the
+                // hero to G); at |Q - M| of 3.0 or less phase 4 and nothing added. In both cases
+                // the touched flag lets go.
                 s.face = Some((flat, 1.0));
                 s.request = Some(REEL_CLIP);
                 s.no_gravity = true;
-                let u = unit(sub(rope.g, v.p));
-                s.push = [REEL * u[0], REEL * u[1], REEL * u[2]];
                 if rope.arrived(v.m) {
                     self.phase = 4;
-                    s.push = [0.0; 3];
-                } else if v.touched {
+                } else {
+                    let u = unit(sub(rope.q, v.m));
+                    s.push = [REEL * u[0], REEL * u[1], REEL * u[2]];
+                }
+                if v.touched {
                     s.exit = true;
                 }
             }
             _ => {
+                // The vector from the muzzle M to the rope end Q lowered by 2.5 (Q lies about
+                // 0.935 short of the anchor): while it is longer than 0.35 the hero moves 0.15 a
+                // tick along it, so he ends with the muzzle about 2.5 under the rope end. No
+                // steering and no touched test (user's report 305: the earlier reading, the
+                // vertical part of the direction from the hero's feet to the anchor, stopped the
+                // pull with the hero still out in the air).
                 s.request = Some(HANG_CLIP);
                 s.no_gravity = true;
-                let aim = unit(sub([rope.a[0], rope.a[1] - HANG_DROP, rope.a[2]], v.p));
-                if aim[1] > HANG_GATE {
-                    s.push = [HANG_PULL * aim[0], HANG_PULL * aim[1], HANG_PULL * aim[2]];
+                let d = sub([rope.q[0], rope.q[1] - HANG_DROP, rope.q[2]], v.m);
+                if len(d) > HANG_GATE {
+                    let u = unit(d);
+                    s.push = [HANG_PULL * u[0], HANG_PULL * u[1], HANG_PULL * u[2]];
                 }
                 if v.square {
                     s.exit = true;
@@ -376,12 +387,35 @@ mod tests {
         v.p = sub(v.m, [0.0, 1.0, 0.0]);
         h.tick(v, &mut rope);
         assert_eq!(h.phase, 4);
-        // Below the anchor's drop point by enough: the pull up; Square lets go and resets.
-        v.p = [0.0, 10.0, 19.0];
+        // The muzzle well below the rope end's drop point: the pull up; Square lets go and resets.
+        v.m = [0.0, 10.0, 19.0];
         assert!(h.tick(v, &mut rope).push[1] > 0.0);
         v.square = true;
         assert!(h.tick(v, &mut rope).exit);
         assert_eq!(rope, Rope::default());
+    }
+
+    #[test]
+    fn reel_and_hang_vectors() {
+        // SPEC-0033 State 27 phase 3: M = (0, 0, 0), Q = (0, 8, 6): L = 10, D = (0, 0.8, 0.6), added
+        // motion (0, 0.64, 0.48); at L = 3.0 nothing is added and the phase becomes 4.
+        let mut rope = Rope { state: RopeState::Attached, anchor: Some(0), q: [0.0, 8.0, 6.0], ..Rope::default() };
+        let mut h = RopeHero { phase: 3, fired: true };
+        let mut v = View { p: [0.0, -1.0, 0.0], m: [0.0; 3], ..View::default() };
+        let s = h.tick(v, &mut rope);
+        assert!(len(sub(s.push, [0.0, 0.64, 0.48])) < 1e-5 && h.phase == 3);
+        rope.q = [0.0, 3.0, 0.0];
+        let s = h.tick(v, &mut rope);
+        assert_eq!((s.push, h.phase), ([0.0; 3], 4));
+        // Phase 4: M to the lowered endpoint (0, 2, 0) adds (0, 0.15, 0); (0.3, 0, 0) adds nothing.
+        rope.q = [0.0, 4.5, 0.0];
+        let s = h.tick(v, &mut rope);
+        assert!(len(sub(s.push, [0.0, 0.15, 0.0])) < 1e-5);
+        rope.q = [0.3, 2.5, 0.0];
+        assert_eq!(h.tick(v, &mut rope).push, [0.0; 3]);
+        // The hero's own position plays no part: far out to the side, the same muzzle, no pull.
+        v.p = [-20.0, -1.0, 0.0];
+        assert_eq!(h.tick(v, &mut rope).push, [0.0; 3]);
     }
 
     #[test]

@@ -7,9 +7,14 @@
 //! (section 7) use the same voices with the block form of the volume step, key 60 and an
 //! instance's request volume and pan, which follow the emitter each frame.
 //!
+//! The effect send (SPEC-0031 flag word bit 0, Layout section 4 and step g): a voice with bit 0
+//! of its flag word feeds the core's effect at its full dry level, and bit 0x10 would remove it
+//! from the dry mix (never set on disc); `send` gives the frame's effect input, which the
+//! caller runs through `reverb::Reverb`.
+//!
 //! Deviations: samples are read with linear interpolation (the SPU2 uses a 4-point Gaussian
 //! filter); the music volume scales the mix instead of each voice's level (the truncation order
-//! of A differs); reverb is not rendered.
+//! of A differs).
 
 use std::sync::Arc;
 
@@ -228,6 +233,8 @@ struct Voice {
 pub struct Synth {
     voices: Vec<Option<Voice>>,
     clock: u64,
+    /// The last frame's effect input (the voices with flag bit 0).
+    send: (i32, i32),
 }
 
 /// A channel's state as a note-on reads it.
@@ -241,7 +248,7 @@ pub struct ChannelState {
 
 impl Synth {
     pub fn new() -> Self {
-        Self { voices: vec![None; VOICES], clock: 0 }
+        Self { voices: vec![None; VOICES], clock: 0, send: (0, 0) }
     }
 
     /// The voice allocator (range 1): the first free voice, else steal a candidate whose
@@ -401,9 +408,16 @@ impl Synth {
         self.voices.iter().flatten().filter(|v| !v.env.off()).count()
     }
 
-    /// Mix one 48 kHz stereo frame (levels in 1/32768).
+    /// The last frame's effect input: the voices whose flag word has bit 0, at their dry level.
+    pub fn send(&self) -> (i32, i32) {
+        self.send
+    }
+
+    /// Mix one 48 kHz stereo frame (levels in 1/32768): the dry mix (every voice without flag
+    /// bit 0x10); the effect input of the same frame is kept for `send`.
     pub fn frame(&mut self) -> (i32, i32) {
         let (mut l, mut r) = (0i64, 0i64);
+        let (mut sl, mut sr) = (0i64, 0i64);
         for slot in &mut self.voices {
             let Some(v) = slot.as_mut() else { continue };
             if v.env.off() {
@@ -424,8 +438,15 @@ impl Synth {
             };
             let s = (pcm[i] as f64 * (1.0 - frac) + next * frac) as i64;
             let e = v.env.level as i64;
-            l += s * e / 0x8000 * v.left as i64 / 0x4000;
-            r += s * e / 0x8000 * v.right as i64 / 0x4000;
+            let (vl, vr) = (s * e / 0x8000 * v.left as i64 / 0x4000, s * e / 0x8000 * v.right as i64 / 0x4000);
+            if v.def.flags & 0x10 == 0 {
+                l += vl;
+                r += vr;
+            }
+            if v.def.flags & 1 != 0 {
+                sl += vl;
+                sr += vr;
+            }
             v.env.step();
             v.pos += v.step;
             if v.pos >= v.sample.pcm.len() as f64 {
@@ -435,6 +456,7 @@ impl Synth {
                 }
             }
         }
+        self.send = (sl.clamp(-0x7FFF_FFFF, 0x7FFF_FFFF) as i32, sr.clamp(-0x7FFF_FFFF, 0x7FFF_FFFF) as i32);
         (l.clamp(-0x7FFF_FFFF, 0x7FFF_FFFF) as i32, r.clamp(-0x7FFF_FFFF, 0x7FFF_FFFF) as i32)
     }
 }
@@ -485,6 +507,29 @@ mod tests {
             m += 1;
         }
         assert!(e.off());
+    }
+
+    #[test]
+    fn effect_send_follows_flag_bit_0() {
+        // SPEC-0031 flag word: bit 0 feeds the effect at the full dry level; bit 0x10 leaves the
+        // dry mix; a voice with neither is dry only.
+        let pcm = Arc::new(vec![1000i16; 1000]);
+        let v = |flags: u16| VoiceDef { volume: 127, centre: 0xBC, low: 0, high: 127, adsr1: 0x00FF, adsr2: 0x1FC0, sample: 0, flags, ..Default::default() };
+        let run = |flags: u16| {
+            let inst = Instruments { groups: vec![GroupDef { volume: 127, pan: 0, voices: vec![v(flags)] }], samples: vec![Sample { pcm: pcm.clone(), loop_start: Some(0) }] };
+            let mut s = Synth::new();
+            s.note_on(&inst, (1, 0), ChannelState { program: 0, volume: 127, pan: 0, bend: 0 }, 60, 127);
+            for _ in 0..100 {
+                s.frame();
+            }
+            (s.frame(), s.send())
+        };
+        let (dry, send) = run(0);
+        assert!(dry.0 > 0 && send == (0, 0));
+        let (dry1, send1) = run(1);
+        assert!(dry1 == dry && send1 == dry);
+        let (dry2, send2) = run(0x11);
+        assert!(dry2 == (0, 0) && send2 == dry);
     }
 
     #[test]

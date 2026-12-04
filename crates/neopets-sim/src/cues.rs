@@ -179,11 +179,14 @@ pub struct Effects {
     clock: u64,
     /// Instances that ended since the last `take_finished`.
     finished: Vec<usize>,
+    /// The first core's effect (reverb pair 2 of the music row; SPEC-0009 Reverb), fed by the
+    /// voices with flag bit 0.
+    pub reverb: crate::reverb::Reverb,
 }
 
 impl Default for Effects {
     fn default() -> Self {
-        Self { synth: Synth::new(), instances: Vec::new(), counters: HashMap::new(), rng: 0x1234_5678, next_child: usize::MAX / 2, frame: 0, clock: 0, finished: Vec::new() }
+        Self { synth: Synth::new(), instances: Vec::new(), counters: HashMap::new(), rng: 0x1234_5678, next_child: usize::MAX / 2, frame: 0, clock: 0, finished: Vec::new(), reverb: Default::default() }
     }
 }
 
@@ -680,9 +683,11 @@ impl Effects {
             }
             self.frame = (self.frame + 1) % crate::sequencer::FRAMES_PER_TICK;
             let (l, r) = self.synth.frame();
-            pair[0] = (l as f32 / 32768.0).clamp(-1.0, 1.0);
+            let (sl, sr) = self.synth.send();
+            let (wl, wr) = self.reverb.process(sl as f32, sr as f32);
+            pair[0] = ((l as f32 + wl) / 32768.0).clamp(-1.0, 1.0);
             if pair.len() > 1 {
-                pair[1] = (r as f32 / 32768.0).clamp(-1.0, 1.0);
+                pair[1] = ((r as f32 + wr) / 32768.0).clamp(-1.0, 1.0);
             }
         }
     }

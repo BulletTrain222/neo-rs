@@ -536,6 +536,31 @@ pub fn landing_cylinder(p: [f32; 3], r: f32, h: f32, base: [f32; 3], axis: [f32;
     (p[0] - base[0]).hypot(p[2] - base[2]) <= r + radius && p[1] <= high && p[1] + h >= low
 }
 
+/// The hero's object-panel wall test of a type-10 record (SPEC-0018 Hero object walls and the
+/// Hero object-panel test, wall branch): the face plane `normal`, the run plane `u` with extent
+/// `lu`, the top plane `v` with extent D' (`lv`, less 1.1 for a type of 0 or more). S is the
+/// signed distance of the position `p` and t that of the earlier point `b`; with both behind the
+/// face the test refuses (one-sided). It touches when the crossing gate holds ((S <= r and r < t),
+/// (r <= S and t < r) or |S| <= r), p or b lies in [-r, L + r] along u and p or b in
+/// [-r, D' - 0.01] along v. Returns the depth r - S. A record with |n.y| above 0.9 (a top face or
+/// a ceiling) gives None: the floor branch is not built.
+pub fn panel_wall_depth(normal: [f32; 4], u: [f32; 4], v: [f32; 4], lu: f32, lv: f32, kind: i8, p: Vec3, b: Vec3, r: f32) -> Option<f32> {
+    if normal[1].abs() > 0.9 {
+        return None;
+    }
+    let (s, t) = (plane(normal, p), plane(normal, b));
+    if s < 0.0 && t < 0.0 {
+        return None;
+    }
+    if !((s <= r && r < t) || (r <= s && t < r) || s.abs() <= r) {
+        return None;
+    }
+    let d = if kind >= 0 { lv - 1.1 } else { lv };
+    let run = |q: Vec3| (-r..=lu + r).contains(&plane(u, q));
+    let up = |q: Vec3| (-r..=d - 0.01).contains(&plane(v, q));
+    ((run(p) || run(b)) && (up(p) || up(b))).then_some(r - s)
+}
+
 /// A flat rectangle (kinds 4 and 7 with a third extent of zero or less) as a wall for a moving
 /// character (SPEC-0018 Zero-radius contact of a character; One-face test of a moving body, wall
 /// branch, with the refuse flag set): the face plane runs through `origin` with normal `axes[2]`;
@@ -843,6 +868,25 @@ mod tests {
         // A side push sets no floor flag.
         let mut q = [-0.5, 1.0, 2.0];
         assert_eq!(resolve_floor(&mut q, &[b], HERO_RADIUS), (true, false));
+    }
+
+    #[test]
+    fn panel_walls_hold_from_the_front_only() {
+        // A climb panel facing -x at x = 10, 7.2 wide along z from 0, 22.5 tall from y = 0
+        // (SPEC-0018 Hero object walls): a hero 0.5 in front is pushed to r; one beside its run
+        // (z 9) or 2 under its bottom is not; from behind it refuses.
+        let (n, u, v) = ([-1.0, 0.0, 0.0, 10.0], [0.0, 0.0, 1.0, 0.0], [0.0, 1.0, 0.0, 0.0]);
+        let r = HERO_RADIUS;
+        let at = |p: Vec3, b: Vec3| panel_wall_depth(n, u, v, 7.2, 22.5, -2, p, b, r);
+        let d = at([9.5, 0.0, 6.35], [9.4, 0.0, 6.35]).unwrap();
+        assert!((d - (r - 0.5)).abs() < 1e-5);
+        assert_eq!(at([9.5, 0.0, 9.0], [9.4, 0.0, 9.0]), None);
+        assert_eq!(at([9.5, -2.0, 3.0], [9.4, -2.0, 3.0]), None);
+        assert_eq!(at([10.5, 0.0, 3.0], [10.4, 0.0, 3.0]), None);
+        // Stepped through in one tick (S -0.3 behind, t 0.2 in front): touched, put back in front.
+        assert!((at([10.3, 0.0, 3.0], [9.8, 0.0, 3.0]).unwrap() - (r + 0.3)).abs() < 1e-5);
+        // A top face (normal up) is not a wall here.
+        assert_eq!(panel_wall_depth([0.0, 1.0, 0.0, 0.0], u, [1.0, 0.0, 0.0, 0.0], 7.2, 3.0, -2, [1.0, 0.5, 1.0], [1.0, 0.5, 1.0], r), None);
     }
 
     #[test]

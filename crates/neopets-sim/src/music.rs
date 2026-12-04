@@ -9,7 +9,11 @@
 //! level from the agro count, the adventure counter C, register 2 and the global excite G; and a
 //! render engine that runs the sequencer at 240 ticks per second over the synth at 48 kHz.
 //!
-//! Not covered: reverb, the sound block, overrides, stinger ducking, the adventure zones and the
+//! The bank's effect (SPEC-0009 Reverb): the voices' effect send through the second core's
+//! reverb (`reverb::Reverb`, this build's own stereo reverb within the spec's span rule), added
+//! to the dry mix before the music volume.
+//!
+//! Not covered: the sound block, overrides, stinger ducking, the adventure zones and the
 //! wait for a bank change to settle before a stream starts.
 
 /// Selector tests (Run-time flag): (bit that must be set, bit that must be clear).
@@ -228,12 +232,14 @@ pub struct Engine {
     pub synth: crate::synth::Synth,
     /// The volume sent to the driver (0 to 127).
     pub volume: i32,
+    /// The second core's effect (reverb pair 1 of the music row).
+    pub reverb: crate::reverb::Reverb,
     frame: usize,
 }
 
 impl Engine {
     pub fn new(instruments: std::sync::Arc<crate::synth::Instruments>, tracks: Vec<crate::sequencer::Track>) -> Self {
-        Self { instruments, sequencer: crate::sequencer::Sequencer::new(tracks), synth: crate::synth::Synth::new(), volume: 0, frame: 0 }
+        Self { instruments, sequencer: crate::sequencer::Sequencer::new(tracks), synth: crate::synth::Synth::new(), volume: 0, reverb: Default::default(), frame: 0 }
     }
 
     /// Render stereo frames into `out` (interleaved, -1 to 1).
@@ -244,10 +250,12 @@ impl Engine {
             }
             self.frame = (self.frame + 1) % crate::sequencer::FRAMES_PER_TICK;
             let (l, r) = self.synth.frame();
+            let (sl, sr) = self.synth.send();
+            let (wl, wr) = self.reverb.process(sl as f32, sr as f32);
             let g = self.volume as f32 / 127.0 / 32768.0;
-            pair[0] = (l as f32 * g).clamp(-1.0, 1.0);
+            pair[0] = ((l as f32 + wl) * g).clamp(-1.0, 1.0);
             if pair.len() > 1 {
-                pair[1] = (r as f32 * g).clamp(-1.0, 1.0);
+                pair[1] = ((r as f32 + wr) * g).clamp(-1.0, 1.0);
             }
         }
     }

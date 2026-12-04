@@ -70,6 +70,7 @@ pub mod npc;
 pub mod object;
 pub mod options;
 pub mod petpet;
+pub mod reverb;
 pub mod rng;
 pub mod rumble;
 pub mod roberta;

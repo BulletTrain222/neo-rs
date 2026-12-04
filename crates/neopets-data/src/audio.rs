@@ -149,7 +149,9 @@ pub fn kpv(b: &[u8]) -> Result<Pcm, String> {
 }
 
 /// A music row of design table 4 (SPEC-0024; SPEC-0009 Track row): stream, bank and block
-/// offsets, the stream cap, the bank level and the cue scale.
+/// offsets, the stream cap, the bank level, the cue scale and the two reverb pairs (effect type,
+/// effect return volume): pair 1 (+0x18, +0x1C) for the second SPU core, which the music bank
+/// plays on, and pair 2 (+0x20, +0x24) for the first, the sound block's (SPEC-0009 Reverb).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MusicRow {
     pub stream: i32,
@@ -158,15 +160,16 @@ pub struct MusicRow {
     pub cap: i32,
     pub level: i32,
     pub scale: i32,
+    pub reverb: [(i32, i32); 2],
 }
 
 impl MusicRow {
     /// The defaults for row ids 193 and above.
-    pub const DEFAULT: MusicRow = MusicRow { stream: -1, bank: 1, block: 1, cap: 0, level: 1024, scale: 1024 };
+    pub const DEFAULT: MusicRow = MusicRow { stream: -1, bank: 1, block: 1, cap: 0, level: 1024, scale: 1024, reverb: [(0, 0); 2] };
 
     pub fn from_record(r: &[u8]) -> Option<Self> {
         let w = |at: usize| le32(r, at).map(|v| v as i32);
-        Some(Self { stream: w(0)?, bank: w(4)?, block: w(8)?, cap: w(0x0C)?, level: w(0x10)?, scale: w(0x14)? })
+        Some(Self { stream: w(0)?, bank: w(4)?, block: w(8)?, cap: w(0x0C)?, level: w(0x10)?, scale: w(0x14)?, reverb: [(w(0x18)?, w(0x1C)?), (w(0x20)?, w(0x24)?)] })
     }
 }
 
@@ -267,11 +270,13 @@ mod tests {
     #[test]
     fn music_rows() {
         let mut r = vec![0u8; 40];
-        for (k, v) in [14i32, 18, 16, 700, 650, 1024].iter().enumerate() {
+        for (k, v) in [14i32, 18, 16, 700, 650, 1024, 5, 15185, 3, 800].iter().enumerate() {
             r[4 * k..4 * k + 4].copy_from_slice(&v.to_le_bytes());
         }
         let row = MusicRow::from_record(&r).unwrap();
         assert_eq!((row.stream + 146, row.bank + 10, row.block + 395), (160, 28, 411));
+        assert_eq!(row.reverb, [(5, 15185), (3, 800)]);
         assert_eq!(MusicRow::DEFAULT.bank + 10, 11);
+        assert_eq!(MusicRow::DEFAULT.reverb, [(0, 0); 2]);
     }
 }

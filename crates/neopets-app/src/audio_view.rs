@@ -235,6 +235,11 @@ impl EffectsLink {
             }
             p.sound_finished.clear();
         }
+        // The first core's effect, the sound blocks': reverb pair 2 as last sent (SPEC-0009 Reverb).
+        if let Ok(mut e) = link.engine.lock() {
+            let (kind, volume) = p.reverb_sends.sent[1];
+            e.reverb.set(kind, volume);
+        }
         let mut wanted: Vec<u32> = p.sound.slots.iter().flatten().copied().collect();
         for r in &p.sound.requests {
             if let neopets_sim::sound::Request::Play { block, .. } = r {
@@ -467,6 +472,9 @@ pub fn sync_bank(
     if let Ok(mut slot) = link.engine.lock() {
         if let Some(e) = slot.as_mut() {
             e.volume = bm.sent();
+            // The second core's effect: reverb pair 1 as last sent (SPEC-0009 Reverb).
+            let (kind, volume) = p.reverb_sends.sent[0];
+            e.reverb.set(kind, volume);
             if send {
                 e.sequencer.registers[2] = values.0.min(127);
                 e.sequencer.excite = values.1.min(127);
