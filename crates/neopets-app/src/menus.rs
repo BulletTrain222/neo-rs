@@ -1672,8 +1672,11 @@ fn predicate(slot: i16, arg: u8, pc: Pc) -> i32 {
         4 => if it.tab == 0 && a < 20 { it.grid[a] } else { 0 },
         5 | 7 => (it.selected >= 0 && it.tab != 2) as i32,
         6 => (it.selected >= 0 && it.selected == v.marker) as i32,
-        8 => v.cloak as i32,
-        9 => if a == 1 { (!v.cloak) as i32 } else { 1 },
+        // Slots 8 and 9 test the cloak entry on the Items tab only: on the Charms and
+        // Quest-items tabs the strip's body icon stays shown (SPEC-0035 14.1; it was hidden on
+        // the Charms tab while the cloak was owned, user's report 288).
+        8 => (it.tab == 0 && v.cloak) as i32,
+        9 => if a == 1 { (!(it.tab == 0 && v.cloak)) as i32 } else { 1 },
         13 => (a < 3 && v.equipped[a]) as i32,
         14 => (v.hero == 0) as i32,
         52 => (v.hero == 1) as i32,
@@ -2817,6 +2820,25 @@ mod tests {
         f.targets.insert(3, Target { target: -3, state: -1 });
         f.targets.insert(4, Target { target: 11, state: -1 });
         f
+    }
+
+    #[test]
+    fn cloak_slots_items_tab_only() {
+        // SPEC-0035 9c slots 8 and 9 and 14.1: with the cloak owned, the strip's body icon
+        // (slot 9, argument 1) is hidden and the cloak group (slot 8) shown on the Items tab
+        // only; on the Charms and Quest-items tabs the body icon stays shown (report 288).
+        let mut pc = Pc::default();
+        pc.items.view.cloak = true;
+        let at = |pc: Pc, tab: usize| {
+            let mut pc = pc;
+            pc.items.tab = tab;
+            (predicate(8, 0, pc), predicate(9, 1, pc), predicate(9, 0, pc))
+        };
+        assert_eq!(at(pc, 0), (1, 0, 1));
+        assert_eq!(at(pc, 1), (0, 1, 1));
+        assert_eq!(at(pc, 2), (0, 1, 1));
+        pc.items.view.cloak = false;
+        assert_eq!(at(pc, 0), (0, 1, 1));
     }
 
     #[test]

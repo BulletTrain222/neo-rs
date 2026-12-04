@@ -47,9 +47,10 @@ fn on(display: &crate::display::DisplaySettings) -> bool {
 }
 
 /// The worlds whose water takes no reflection: the Meridell sewers (SPEC-0058 walkthrough step
-/// 12: packs 1152 and 1171), whose murky water the mirror painted pale (user report 215). This
-/// build's own choice for its own option.
-pub const NO_REFLECTIONS: [u32; 2] = [1152, 1171];
+/// 12: packs 1152 and 1171), whose murky water the mirror painted pale (user report 215), and
+/// the Market Town square (pack 991), whose fountain basins it painted pale too (user report
+/// 295). This build's own choice for its own option.
+pub const NO_REFLECTIONS: [u32; 3] = [1152, 1171, 991];
 
 /// How near the water's edge the camera must be for the mirror to draw, in world units.
 const NEAR: f32 = 150.0;

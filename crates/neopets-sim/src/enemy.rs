@@ -4443,9 +4443,10 @@ mod tests {
         // The route starts at point 1, with the patrol gait.
         let a = e.tick(&v, &mut rng);
         assert_eq!((a.anim, a.go), (Some(4), Some(Go::Toward([10.0, 0.0, 0.0]))));
-        // Within 0.5 of it: the pause, no walk, for 20 ticks; then on to point 2.
+        // Within 0.5 of it: the arrival tick still walks (Behavior 49), then a pause of P - 1 =
+        // 19 ticks with no walk; then on to point 2.
         v.position = [9.8, 0.0, 0.0];
-        assert_eq!(e.tick(&v, &mut rng).go, None);
+        assert_eq!(e.tick(&v, &mut rng).go, Some(Go::Toward([10.0, 0.0, 0.0])));
         for _ in 0..19 {
             assert_eq!(e.tick(&v, &mut rng).go, None);
         }
@@ -4456,6 +4457,28 @@ mod tests {
             e.tick(&v, &mut rng);
         }
         assert_eq!(e.tick(&v, &mut rng).go, Some(Go::Toward([0.0; 3])));
+    }
+
+    #[test]
+    fn a_random_stop_of_zero_ticks_keeps_walking() {
+        // SPEC-0038 Behavior 49 and the Dark Knight vector: chance 50, stop range 0 to 0. The
+        // roll is made on each awareness-cycle tick, but a stop of length 0 changes nothing: every
+        // tick walks with the patrol gait (report 294: the knight dropped out of its walk clip).
+        let has = |_| true;
+        let mut rng = Rng::seeded(5);
+        let mut words = [0u32; 8];
+        words[1] = 1;
+        (words[3], words[4], words[5]) = (150, 300, 50);
+        let spawn = Spawn { default_state: 6, words, ..Spawn::default() };
+        let mut e = Enemy::new(skeleton(), spawn, &mut rng);
+        e.patrol = Some(crate::npc::Patrol::new(vec![[0.0; 3], [100.0, 0.0, 0.0]], words));
+        e.state = 6;
+        let mut v = view([500.0, 0.0, 500.0], &has);
+        for k in 0..240 {
+            v.position = [k as f32 * 0.05, 0.0, 0.0];
+            let a = e.tick(&v, &mut rng);
+            assert_eq!((a.anim, a.go), (Some(4), Some(Go::Toward([100.0, 0.0, 0.0]))), "tick {k}");
+        }
     }
 
     #[test]

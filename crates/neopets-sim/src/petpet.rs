@@ -9,9 +9,10 @@
 //!
 //! Class 20's state 1 (the hero reaction and launch) takes its item test as the hero's swing
 //! touching the creature (the host's melee test); its shot-slot branch is not built.
-//! Not covered: the bumped recovery of class 34
-//! state 3 (it holds animation 0) and the nearby-character response of state 1 (its filter is
-//! open).
+//! Class 34's bumped state 3 holds until the petpet is out of the camera's view and the ground
+//! 10 units from the hero toward the camera is near the hero's height, then it is placed there
+//! (the host gives the camera, that ground height and the touched flag of its wall pass).
+//! Not covered: the nearby-character response of state 1 (its filter is open).
 
 use crate::rng::Rng;
 
@@ -242,7 +243,13 @@ pub struct View {
     pub hero_idle: bool,
     /// The game-state code is 0 (T counts down).
     pub counting: bool,
+    /// The body touched something on the previous motion step (the touched flag).
     pub contact: bool,
+    /// The camera: its position and its unit forward row (the look direction).
+    pub camera: Option<(Vec3, Vec3)>,
+    /// The ground height at `behind_point` (probed from 8 above it); None with no ground or no
+    /// such point.
+    pub behind_ground: Option<f32>,
     /// The playing clip and whether it has ended.
     pub clip_action: u32,
     pub clip_done: bool,
@@ -264,6 +271,25 @@ pub struct Act {
     pub eat: Option<(u32, u16)>,
     /// Turn toward a point with a rate (no walk).
     pub turn: Option<(Vec3, f32)>,
+    /// The bumped recovery: the petpet is placed here (position, facing).
+    pub place: Option<(Vec3, Vec3)>,
+}
+
+/// SPEC-0047 Class 34 state 3: the candidate point of the bumped recovery, the hero's position
+/// plus 10 units along the normalised horizontal negative camera forward (toward the camera).
+pub fn behind_point(hero: Vec3, forward: Vec3) -> Option<Vec3> {
+    let l = forward[0].hypot(forward[2]);
+    (l > 1e-6).then(|| [hero[0] - 10.0 * forward[0] / l, hero[1], hero[2] - 10.0 * forward[2] / l])
+}
+
+/// The camera dot of states 3 and 5: the forward row against the unit direction from the camera
+/// to the petpet; below 0.5 the petpet is more than 60 degrees off the line of sight. None
+/// without a camera or with the petpet at the camera.
+fn camera_dot(camera: Option<(Vec3, Vec3)>, at: Vec3) -> Option<f32> {
+    let (eye, f) = camera?;
+    let d = [at[0] - eye[0], at[1] - eye[1], at[2] - eye[2]];
+    let l = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+    (l > 1e-6).then(|| (f[0] * d[0] + f[1] * d[1] + f[2] * d[2]) / l)
 }
 
 /// The summoned petpet (class 34).
@@ -346,9 +372,14 @@ impl Live {
     /// One class 34 tick: the state choice, then the state body, then T falls by 1 while the
     /// game-state code is 0.
     pub fn tick(&mut self, v: &View, low_mark: i32, rng: &mut Rng) -> Act {
-        // State choice.
-        if v.contact && self.state != 5 {
-            self.state = 3;
+        // State choice (rules 0 to 3): state 3 is left only by its own recovery; a touch sends
+        // the petpet to state 3 unless it is leaving, and a touched leaving one keeps state 5
+        // with nothing else chosen (the pending event is not read).
+        if self.state == 3 {
+        } else if v.contact {
+            if self.state != 5 {
+                self.state = 3;
+            }
         } else if std::mem::take(&mut self.pending_event) {
             self.state = 4;
         } else if !matches!(self.state, 4 | 6) {
@@ -372,7 +403,22 @@ impl Live {
         match self.state {
             1 => self.follow_idle(v, low_mark, rng, &mut a),
             2 => self.follow_moving(v, &mut a),
-            3 => a.anim = Some(0),
+            3 => {
+                // Bumped: animation 0, no movement, until the petpet is off the line of sight
+                // (camera dot below 0.5) and the ground at the candidate is within 2.0 of the
+                // hero's height; then it is placed there at the hero's height, facing the hero,
+                // and state 1 resumes with the idle point kept.
+                a.anim = Some(0);
+                let out = camera_dot(v.camera, v.position).is_some_and(|d| d < 0.5);
+                if let (true, Some((_, f)), Some(g)) = (out, v.camera, v.behind_ground) {
+                    if let Some(c) = behind_point(v.hero, f).filter(|_| (g - v.hero[1]).abs() < 2.0) {
+                        let to = [v.hero[0] - c[0], 0.0, v.hero[2] - c[2]];
+                        let l = to[0].hypot(to[2]).max(1e-6);
+                        a.place = Some((c, [to[0] / l, 0.0, to[2] / l]));
+                        self.state = 1;
+                    }
+                }
+            }
             4 => match v.food {
                 // Strike step 3: the timer is read before this tick's reservation, so the test
                 // passes and the petpet eats where it stands; when the clip ends the food is
@@ -393,13 +439,16 @@ impl Live {
                 }
             },
             5 => {
-                let to = [v.hero[0] - v.position[0], 0.0, v.hero[2] - v.position[2]];
-                let l = (to[0] * to[0] + to[2] * to[2]).sqrt().max(1e-6);
-                let dot = (v.facing[0] * to[0] + v.facing[2] * to[2]) / l;
-                // Removed once it faces away from the hero or touches something; how it turns
-                // away is not given, so it holds animation 0 until then.
-                a.leave = dot < 0.5 || v.contact;
-                a.anim = Some(0);
+                // Leave: removed when off the line of sight (camera dot below 0.5) or touched;
+                // otherwise it turns toward the horizontal negative camera forward with weight
+                // 0.1 and runs (animation 3).
+                a.leave = v.contact || camera_dot(v.camera, v.position).is_some_and(|d| d < 0.5);
+                if !a.leave {
+                    if let Some((_, f)) = v.camera {
+                        a.toward = Some(([v.position[0] - f[0], v.position[1], v.position[2] - f[2]], 0.1));
+                    }
+                    a.anim = Some(3);
+                }
             }
             6 => {
                 a.anim = Some(7);
@@ -982,6 +1031,8 @@ mod tests {
             hero_idle: true,
             counting: true,
             contact: false,
+            camera: None,
+            behind_ground: None,
             clip_action: 0,
             clip_done: false,
             food: None,
@@ -1009,6 +1060,80 @@ mod tests {
         let t = p.t;
         p.tick(&View { counting: false, ..v }, 1800, &mut rng);
         assert_eq!(p.t, t);
+    }
+
+    #[test]
+    fn a_bumped_petpet_reappears_behind_the_hero_once_out_of_view() {
+        // Build guide vector 3: hero at (0, 0, 80), camera eye at (0, 10, 30) looking along +Z
+        // and down, petpet at (-30, 0, 20): dot -0.24; ground at (0, y, 70) within 2.0 of the
+        // hero's height: placed at (0, hero y, 70) facing +Z, state 1 with its old idle point.
+        let mut rng = Rng::seeded(5);
+        let f = {
+            let d: Vec3 = [0.0, -10.0, 50.0];
+            let l = (d[1] * d[1] + d[2] * d[2]).sqrt();
+            [0.0, d[1] / l, d[2] / l]
+        };
+        let v = View {
+            position: [-30.0, 0.0, 20.0],
+            facing: [0.0, 0.0, 1.0],
+            hero: [0.0, 0.0, 80.0],
+            hero_facing: [0.0, 0.0, 1.0],
+            hero_right: [1.0, 0.0, 0.0],
+            hero_idle: true,
+            counting: true,
+            contact: true,
+            camera: Some(([0.0, 10.0, 30.0], f)),
+            behind_ground: Some(0.5),
+            clip_action: 0,
+            clip_done: false,
+            food: None,
+        };
+        assert!((camera_dot(v.camera, v.position).unwrap() + 0.24).abs() < 0.01);
+        assert_eq!(behind_point(v.hero, f), Some([0.0, 0.0, 70.0]));
+        let mut p = Live::new(450, 20000, 27000).unwrap();
+        p.point = Some([4.0, 0.0, 84.0]);
+        // The touch (rule 1): state 3, still standing in view this tick (the camera at the pet).
+        let a = p.tick(&View { position: [0.0, 0.0, 40.0], ..v }, 1800, &mut rng);
+        assert_eq!((p.state, a.anim, a.place, a.toward), (3, Some(0), None, None));
+        // In view, no touch: it stays bumped (rule 0), and a pending event is not read.
+        p.pending_event = true;
+        let a = p.tick(&View { position: [0.0, 0.0, 40.0], contact: false, ..v }, 1800, &mut rng);
+        assert_eq!((p.state, a.place, p.pending_event), (3, None, true));
+        // Out of view but the ground there is 2.0 off the hero's height: it stays.
+        let a = p.tick(&View { contact: false, behind_ground: Some(2.0), ..v }, 1800, &mut rng);
+        assert_eq!((p.state, a.place), (3, None));
+        // Out of view with ground near the hero's height: placed, facing +Z, state 1, point kept.
+        let a = p.tick(&View { contact: false, ..v }, 1800, &mut rng);
+        assert_eq!((p.state, a.place, p.point), (1, Some(([0.0, 0.0, 70.0], [0.0, 0.0, 1.0])), Some([4.0, 0.0, 84.0])));
+    }
+
+    #[test]
+    fn a_leaving_petpet_runs_toward_the_camera_until_out_of_view() {
+        let mut rng = Rng::seeded(6);
+        let v = View {
+            position: [0.0, 0.0, 40.0],
+            facing: [0.0, 0.0, 1.0],
+            hero: [0.0, 0.0, 42.0],
+            hero_facing: [0.0, 0.0, 1.0],
+            hero_right: [1.0, 0.0, 0.0],
+            hero_idle: true,
+            counting: true,
+            contact: false,
+            camera: Some(([0.0, 0.0, 30.0], [0.0, 0.0, 1.0])),
+            behind_ground: None,
+            clip_action: 0,
+            clip_done: false,
+            food: None,
+        };
+        let mut p = Live::new(450, 0, 27000).unwrap();
+        p.low_done = true;
+        p.state = 5;
+        // In view: it turns toward -Z (the camera) with weight 0.1 and runs.
+        let a = p.tick(&v, 1800, &mut rng);
+        assert_eq!((a.leave, a.anim, a.toward), (false, Some(3), Some(([0.0, 0.0, 39.0], 0.1))));
+        // A touch removes it, and so does leaving the camera's view.
+        assert!(p.tick(&View { contact: true, ..v }, 1800, &mut rng).leave);
+        assert!(p.tick(&View { position: [0.0, 0.0, 29.0], ..v }, 1800, &mut rng).leave);
     }
 
     #[test]
@@ -1078,7 +1203,7 @@ mod tests {
         // Vector 41: a pending event with food 8.0 away: animation 4 without moving; at the
         // clip's end the food is eaten.
         let mut rng = Rng::seeded(1);
-        let v = View { position: [0.0; 3], facing: [0.0, 0.0, 1.0], hero: [0.0, 0.0, 3.0], hero_facing: [0.0, 0.0, 1.0], hero_right: [1.0, 0.0, 0.0], hero_idle: true, counting: true, contact: false, clip_action: 0, clip_done: false, food: Some(([8.0, 0.0, 0.0], 146, 9)) };
+        let v = View { position: [0.0; 3], facing: [0.0, 0.0, 1.0], hero: [0.0, 0.0, 3.0], hero_facing: [0.0, 0.0, 1.0], hero_right: [1.0, 0.0, 0.0], hero_idle: true, counting: true, contact: false, camera: None, behind_ground: None, clip_action: 0, clip_done: false, food: Some(([8.0, 0.0, 0.0], 146, 9)) };
         let mut p = Live::new(450, 5000, 27000).unwrap();
         p.pending_event = true;
         let a = p.tick(&v, 1800, &mut rng);

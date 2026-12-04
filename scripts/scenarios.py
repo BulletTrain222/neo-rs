@@ -321,6 +321,52 @@ def rope_with_sword(out):
     return None if first is not None and first <= 207 and top is not None and top > 25 and not swung else f'rope state from tick {first}, highest {top}, swing ticks {swung[:3]}'
 
 
+def rope_let_go(out):
+    # Reports 286 and 287: the Rope Gun (model 575) is drawn in the hand in state 27, the hang at the rope's end (phase 4)
+    # offers Let go (label 20), and Square on tick 560 lets go (state 1).
+    rope = re.findall(r'^ *rope phase Some\((\d)\) prompt (\S+) held \[([^\]]*)\]', out, re.M)
+    held = sum('575' in h for _, _, h in rope)
+    prompt = any(ph == '4' and pr == 'Some(20)' for ph, pr, _ in rope)
+    rows = [(int(t), int(st)) for t, st in re.findall(r'^ *(\d+) pos \(.*?\) state +(\d+)', out, re.M)]
+    after = [st for t, st in rows if t >= 570]
+    return None if held > 20 and prompt and after and 27 not in after else f'{len(rope)} rope ticks, gun drawn on {held}, let go prompt {prompt}, states after the press {sorted(set(after))}'
+
+
+def charm_trigger_off(out):
+    # Report 290: a save made in 706 with flag 248 and Illusen's Charm (item 14), loaded: 706's Init sees the charm, so its
+    # trigger 0 ("Don't you think we might need Illusen's Charm...") is not registered; triggers 1 and 2 are.
+    m = re.search(r'loaded slot 4: world (\d+), .*script triggers \[([^\]]*)\]', out)
+    if not m:
+        return 'the slot did not load'
+    got = [int(x) for x in m.group(2).split(',') if x.strip()]
+    return None if m.group(1) == '706' and 0 not in got and 1 in got else f'world {m.group(1)}, triggers {got}'
+
+
+def guild_faces_marl(out):
+    # Reports 296 to 298: in 1017's opening scene each guildsman's own talk target is Guildmaster Marl, so while speaking
+    # it turns to him (rate 0.3), not to the hero; Marl turns to entity 1 and then entity 3 for his lines.
+    rows = re.findall(r'^TALKFACE tick (\d+) (.+?) own target (\w+) faces it (\S+) faces the hero (\S+)', out, re.M)
+    guild = {}
+    for t, name, own, it, hero in rows:
+        if name.startswith('Guildsman') and own == 'true':
+            guild[name] = max(guild.get(name, -2.0), float(it))
+    marl = [float(it) for t, name, own, it, hero in rows if 'Marl' in name and own == 'true']
+    ok = len(guild) >= 3 and all(v > 0.95 for v in guild.values()) and marl and max(marl) > 0.95
+    return None if ok else f'{len(rows)} talk ticks; best facing to the target by guildsman {guild}, Marl {max(marl, default=None)}'
+
+
+def petpet_follows_down(out):
+    # Report 299: the hero, with a kind 7 petpet, stands on 986's trapdoor floor (object 7, height 143.4) when it gives
+    # way; MoveHero puts him at the pit's bottom (101.8). The petpet has no edge guard (it falls through the opened floor)
+    # and its bumped recovery brings it near him, so it does not stay on the floor above, where the horizontal feed test
+    # still reached it. Its height on tick 600 must be near the hero's.
+    m = re.search(r'^PETSTEP tick 600 state \d+ at \(\S+, (\S+), \S+\) hero \(\S+, (\S+), \S+\)', out, re.M)
+    if not m:
+        return 'no petpet line on tick 600'
+    pet, hero = float(m.group(1).rstrip(',')), float(m.group(2).rstrip(','))
+    return None if abs(pet - hero) < 2.0 and hero < 110.0 else f'petpet at height {pet}, hero at {hero}'
+
+
 def gelert_on_floor(out):
     # Reports 276 and 277: 985's Gelert Assassin dodging Roberta's shots stays on walk mesh 0 at the arena's floor height.
     dodges = len(re.findall(r'Gelert Assassin \S+ -> DodgeMissile', out))
@@ -570,6 +616,7 @@ SCENARIOS = [
     ('1230: the swamp road has its people after the Werelupe quest (flag 20)', 'SPEC-0039 1230 thread 1', 10, 1230, ['--flag', '20'], STILL, has(r'region 1235 for slot 0')),
     ('1421: the hall has its resident', 'SPEC-0041 1421 Init', 60, 1421, ['--flag', '102'], STILL, has(r'region 1422 for slot 0')),
     ('1423: the fruitery has its keeper', 'SPEC-0041 1423 Init', 60, 1423, ['--flag', '106'], STILL, has(r'region 1424 for slot 0')),
+    ('1017: in the opening scene the guildsmen face Guildmaster Marl as they speak (reports 296 to 298)', "SPEC-0044 1017 thread K2 (each speaker's AI conversation target); SPEC-0030 row 123; SPEC-0022 Conversations rule 4", 2400, 1017, ['--flag', '85'], dict(STILL, NEOPETS_TRACE_TALKFACE='1'), guild_faces_marl),
     ('1017: a guild member speaks', 'SPEC-0043 1017 proximity routines', 200, 1017, ['--flag', '85', '--flag', '297', '--start', '5.3,-12'], {'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_PUSH': '5.3,-19.1', 'NEOPETS_TRACE_SQUARE': '60,70,80'}, has(r'LevelMsg line 28 on')),
     ('777: the three captive guards hold animation 53', 'SPEC-0045 777 thread 12', 300, 777, ['--flag', '592'], {'NEOPETS_TRACE_FACING': 'Burhold', **STILL}, has(r'FACING 299 .* clip 53 ')),
     ('991: a sign is read with Square', 'SPEC-0045 991 sign routine', 120, 991, ['--start', '1159,-246,59'], {'NEOPETS_TRACE_SQUARE': '30,60', **STILL}, has(r'LevelMsg line 3 on')),
@@ -589,6 +636,10 @@ SCENARIOS = [
     ('1225: after two hits the vine door lets the hero through (report 267)', 'SPEC-0048 Switch groups (pack 1225 chain 25 to 27: the last stage has no volume)', 250, 1225, ['--flag', '220', '--give', '111', '--start', '-960.5,-113.7,50'], dict(STILL, NEOPETS_TRACE_SWITCHKEY='60', NEOPETS_TRACE_PLACE='120:-960.5,-113.7,50;235:-968.5,-118.9,50', NEOPETS_TRACE_FACE='121:-968.5,-118.9', NEOPETS_TRACE_PRESSES='40,80'), both(has(r'breakable 26 of 1225 broken on tick'), has(r'249 pos \(\s+-968\.\d+\s+\S+\s+-119\.'))),
     ('1217: the Act 3 Juppie uses the stage-1 fruit, and unhurt in the dazed loop starts the stage again (report 274)', 'SPEC-0015 Stages (the stage-complete marker counts locator uses; the executor sets back when the fraction is above the threshold)', 2300, 1217, [], {'NEOPETS_TRACE_BOSS': '5', 'NEOPETS_TRACE_AUTO': '2', 'NEOPETS_TRACE_GOD': '1'}, both(has(r'Juppie Slam\(1\) -> Slam\(6\) \(stage 1, hp 400\)'), has(r'Juppie Free -> Hub \{ played: false \} \(stage 0, hp 400\)'))),
     ('956: C (R2, also the attack button) fires the Rope Gun with a sword in hand (report 278)', 'SPEC-0036 Attack routine details (aim exit first: R2 held, aim mode on and an anchor selected go to state 27); SPEC-0033 Behavior 51', 500, 956, ['--flag', '220', '--flag', '248', '--flag', '64', '--give', '36', '--give', '98'], {'NEOPETS_TRACE_ROPE': '2@200', 'NEOPETS_TRACE_PRESSES': '85', **STILL}, rope_with_sword),
+    ("706: a save with flag 248 and Illusen's Charm, for the next check (report 290)", 'SPEC-0025 Saving', 30, 706, ['--flag', '248', '--give', '14', '--save-test'], {'NEOPETS_TRACE_SAVE_SLOT': '3', **STILL}, has(r'Saved slot 0: keys')),
+    ('706: loading it, 706' + "'" + 's Init sees the charm and arms no "we might need Illusen' + "'" + 's Charm" trigger (report 290)', 'SPEC-0025 Loading (steps 7 and 8 before the posted world loads complete); SPEC-0039 706 Init item 3', 30, 909, [], {'NEOPETS_SAVE_FILE': 'private/saves/trace.bin', 'NEOPETS_LOAD_SLOT': '4', **STILL}, charm_trigger_off),
+    ('986: when the trapdoor floor gives way the petpet does not stay on the floor above the hero (report 299)', 'SPEC-0047 G6 Ledges (no edge guard) and Walls, Class 34 state 3 (the bumped recovery); SPEC-0018 Petpet frame-record wall pass; SPEC-0042 986 triggers 2 and 3', 620, 986, ['--start', '912,-16,143'], {'NEOPETS_TRACE_PET': '2090,30000', 'NEOPETS_TRACE_PLACE': '20:900,-13,150', 'NEOPETS_DEV_FIRE': '120:2:1', 'NEOPETS_TRACE_PETSTEP': '1', **STILL}, petpet_follows_down),
+    ("956: the Rope Gun is drawn in the hand, and the hang at the rope's end offers Let go (reports 286 and 287)", 'SPEC-0046 Held items step 3 (item 36, resource 575); SPEC-0022 Square chooser (state 27, rope phase 4: label 20); SPEC-0033 State 27 Let go', 700, 956, ['--flag', '220', '--flag', '248', '--flag', '64', '--give', '36', '--give', '98'], {'NEOPETS_TRACE_ROPE': '2@200', 'NEOPETS_TRACE_SQUARE': '560', **STILL}, rope_let_go),
     ('985: walking straight at the south-west sealing wall, the hero is held in front of it (report 279)', 'SPEC-0018 Zero-radius contact of a character (one-face test, wall branch); SPEC-0013 1 and 3 (wall SW, gate 2); SPEC-0041 985 CB4 (mask 3)', 1100, 985, [], {'NEOPETS_TRACE_BOSS': '8', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_WARP': '900:-640.4,-572,130', 'NEOPETS_TRACE_WALKTO': '905:-645.5,-590'}, sw_wall_holds),
     ('985: sword swings in the Gelert Assassin' + "'" + 's shadow slip do nothing (report 281)', 'SPEC-0013 Hero actions (sword swing; not hittable: no effect), 4.13, G4 state F', 4000, 985, ['--give', '98'], {'NEOPETS_TRACE_BOSS': '8', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_GELERT': '1', 'NEOPETS_TRACE_NEARBOSS': '3', 'NEOPETS_TRACE_ATTACK': ','.join(str(t) for t in range(900, 4000, 15))}, gelert_slip_untouched),
     ('985: the light arc' + "'" + 's beam hits a hero standing in its path (reports 280 and 282)', 'SPEC-0013 4.8 Light arc (balls, then the beam of radius 1.0); SPEC-0034 19.2', 2600, 985, [], {'NEOPETS_TRACE_BOSS': '8', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_BOSSHP': '900:380'}, arc_beam_hits),

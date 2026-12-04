@@ -297,7 +297,9 @@ fn load_game_from(disc: &mut Disc, index: &ArchiveIndex, old: &play::Play, slot:
     // flags (before, E's Init ran with a new game's flags and T's never ran, so the road
     // module of 691 never loaded its bandits).
     let saved: Vec<u16> = (0..neopets_sim::save::FLAGS).filter(|&n| slot.flag(n)).collect();
-    let mut play = play::Play::load_with_flags(disc, index, current, PLAY_OUTFIT, &saved)?;
+    // The slot's items are restored before the Inits as well (SPEC-0025 Loading steps 7 and 8
+    // come before the posted loads complete; report 290).
+    let mut play = play::Play::load_saved(disc, index, current, PLAY_OUTFIT, &saved, Some(slot))?;
     if let Some(t) = t.filter(|&t| t != current && play.other.as_ref().is_none_or(|o| o.pack != t)) {
         play.load_other(disc, index, t)?;
     }
@@ -1906,9 +1908,13 @@ fn step_sim(
                 // A press a menu page took (Triangle closing the item screen, Cross choosing) is
                 // not kept for play: on a page, and on the frame a page closes, player 1's latched
                 // presses are dropped (user report 202: Y closing a menu also used the quick item).
+                // The hero switch chord's L1 and R1 edges too: L1 and R1 change the item
+                // screen's tab, and those presses, kept until the page closed, made a chord there
+                // (user's report 289: L1 and R1 pressed at any time switched heroes on leaving).
                 if frozen || play.play.menu_open {
                     play.play.panel_latch = Default::default();
                     play.play.attack_latch = false;
+                    (play.play.l1_latch, play.play.r1_latch, play.play.switch_latch) = (false, false, false);
                 }
                 // SPEC-0021 Panel visibility item 5 (R-0195): the Select and Start openers run the HUD reset.
                 if frozen && !play.play.menu_open {
@@ -1957,6 +1963,7 @@ fn step_sim(
                 right = Vec2::ZERO;
                 let p = &mut play.play;
                 (p.jump_latch, p.square_latch, p.attack_latch, p.r3_latch, p.l3_latch) = (false, false, false, false, false);
+                (p.l1_latch, p.r1_latch, p.switch_latch) = (false, false, false);
                 p.panel_latch = Default::default();
             }
             input.jump = std::mem::take(&mut play.play.jump_latch);
@@ -5106,9 +5113,10 @@ fn sync_hero_items(
     let mut archive = archive;
     let mut shown = std::collections::HashSet::new();
     // SPEC-0046 Light slots and the lit draw: the focus hero's held items are lit from his own
-    // light state, following their rotation.
+    // light state, following their rotation. The held entry (the Rope Gun) passes no light
+    // context, so it is not relit.
     for (key, res, frame, _) in &items {
-        if let (true, Some((m, handles))) = (key == res, lit.get(res)) {
+        if let (true, Some((m, handles))) = (key == res && *res != play::ROPE_GUN_MODEL, lit.get(res)) {
             relight_model(m, handles, frame, &state.play.lights(None, frame.t), &mut meshes);
         }
     }
@@ -6174,7 +6182,9 @@ fn play_trace(
             Some(slot) => match load_game_from(disc, index, &play, &slot) {
                 Ok(p) => {
                     play = p;
-                    println!("      loaded slot {k}: world {}, hero at {:?}", play.world.pack, play.player.loco.position());
+                    let mut routines: Vec<u16> = play.world.routines.keys().copied().collect();
+                    routines.sort_unstable();
+                    println!("      loaded slot {k}: world {}, hero at {:?}, script triggers {routines:?}", play.world.pack, play.player.loco.position());
                 }
                 Err(e) => eprintln!("Slot {k} could not load: {e}"),
             },
@@ -8661,6 +8671,10 @@ fn play_trace(
             play.ticks, p[0], p[1], p[2], play.player.loco.state, play.player.loco.phase, play.player.loco.action(), b.gap, b.velocity[1],
             b.normal[0], b.normal[1], b.normal[2]
         );
+        // In state 27: the rope phase, the prompt shown and the held models (reports 286, 287).
+        if play.player.loco.state == neopets_sim::rope::STATE {
+            println!("      rope phase {:?} prompt {:?} held {:?}", play.player.rope_hero.map(|h| h.phase), play.prompt_shown, play.hero_items().iter().map(|i| i.0).collect::<Vec<_>>());
+        }
         // NEOPETS_TRACE_FACING: the facing, the stick target and the body velocity too.
         if std::env::var_os("NEOPETS_TRACE_FACING").is_some() {
             println!("      facing {:?} target {:?} velocity {:?} root {:?} camera rows {:?}", play.player.loco.facing, play.player.loco.target, b.velocity, play.player.root_step, play.player.camera.rows()); println!("      eye {:?} focus {:?}", play.player.camera.eye, play.player.camera.focus);

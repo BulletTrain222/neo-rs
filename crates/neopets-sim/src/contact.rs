@@ -364,6 +364,99 @@ impl WallEdge {
     }
 }
 
+impl WallEdge {
+    /// SPEC-0018 Character frame test for a wall record (|n.y| at most 0.9): radius r, height
+    /// band h, position P and previous position B. With both behind the face a one-sided call
+    /// misses and a two-sided one mirrors the normal and both distances. A plane hit needs dP at
+    /// most r with dB above r, dP at least r with dB below r, or |dP| at most r; the run position
+    /// of P or of B within [-r, L + r]; and the feet strictly between top - depth - h and
+    /// top - 0.3 (top: the edge height less 0.25) at P, else at B. Returns the (possibly
+    /// mirrored) normal and the distance r - dP. Near-horizontal records are not taken (none
+    /// on the disc takes that branch, SPEC-0040).
+    pub fn character_test(&self, p: Vec3, b: Vec3, r: f32, h: f32, two_sided: bool) -> Option<(Vec3, f32)> {
+        let mut n = [self.face[0], self.face[1], self.face[2]];
+        if n[1].abs() > 0.9 || self.length <= 0.0 || self.top[1] == 0.0 {
+            return None;
+        }
+        let (mut dp, mut db) = (plane(self.face, p), plane(self.face, b));
+        if dp < 0.0 && db < 0.0 {
+            if !two_sided {
+                return None;
+            }
+            n = n.map(|c| -c);
+            (dp, db) = (-dp, -db);
+        }
+        if !((dp <= r && db > r) || (dp >= r && db < r) || dp.abs() <= r) {
+            return None;
+        }
+        let along = |q: Vec3| (-r..=self.length + r).contains(&plane(self.run, q));
+        if !(along(p) || along(b)) {
+            return None;
+        }
+        let window = |q: Vec3| {
+            let t = self.edge_height(q);
+            q[1] < t - 0.3 && q[1] > t - self.height - h
+        };
+        if !(window(p) || window(b)) {
+            return None;
+        }
+        Some((n, r - dp))
+    }
+
+    /// The working copy of the petpet wall pass (SPEC-0018 Petpet frame-record wall pass): the
+    /// top edge 10 units higher. This build keeps the bottom where it was (the depth grows by
+    /// the same 10), so a wall's foot still meets the petpet and the pass's ground rules decide.
+    pub fn raised(&self, by: f32) -> Self {
+        Self { height: self.height + by * self.top[1], ..*self }
+    }
+}
+
+/// SPEC-0018 Petpet frame-record wall pass, for one body of radius r and height h that moved from
+/// `from` to `p` this tick with velocity `v`, facing `facing`: each record's raised copy (top +10)
+/// is tested two-sided; a hit is pushed (the slide response, push 1, floor 1) when the ground
+/// 2 units ahead is missing (`ground` gives None), differs from the ground at P by more than 0.5,
+/// or, on near-level ground, when P.y + 0.25 is strictly below the unraised record's edge height
+/// at P (its top: the edge height plus the 0.25 that `edge_height` takes off; this build's
+/// reading). `ground(x, z, ceiling)` probes with an 8-unit ceiling above P. Reports whether a
+/// response was applied (the touched flag).
+pub fn pet_walls(p: &mut Vec3, v: &mut Vec3, from: Vec3, facing: Vec3, walls: &[WallEdge], r: f32, h: f32, ground: &dyn Fn(f32, f32, f32) -> Option<f32>) -> bool {
+    let mut touched = false;
+    for w in walls {
+        let Some((n, depth)) = w.raised(10.0).character_test(*p, from, r, h, true) else { continue };
+        let ceiling = p[1] + 8.0;
+        let g0 = ground(p[0], p[2], ceiling);
+        let g1 = ground(p[0] + 2.0 * facing[0], p[2] + 2.0 * facing[2], ceiling);
+        let push = match (g0, g1) {
+            (_, None) => true,
+            (Some(a), Some(b)) if (a - b).abs() > 0.5 => true,
+            (None, Some(_)) => true,
+            _ => p[1] + 0.25 < w.edge_height(*p) + 0.25,
+        };
+        if !push {
+            continue;
+        }
+        // The slide response: no change when neither the velocity plus the step nor the force
+        // moves into the face and the depth is at most 0.05; else the position moves out by the
+        // depth and the velocity loses its part into the face.
+        let step = [p[0] - from[0], p[1] - from[1], p[2] - from[2]];
+        let into = (0..3).map(|k| (v[k] + step[k]) * n[k]).sum::<f32>();
+        if into >= 0.0 && depth <= 0.05 {
+            continue;
+        }
+        for k in 0..3 {
+            p[k] += n[k] * depth;
+        }
+        let vn = (0..3).map(|k| v[k] * n[k]).sum::<f32>();
+        if vn < 0.0 {
+            for k in 0..3 {
+                v[k] -= vn * n[k];
+            }
+        }
+        touched = true;
+    }
+    touched
+}
+
 /// The hero's wall contact over a list of records (`WallEdge::hero_push`), in order, with the
 /// slide response's velocity clip (SPEC-0018 Slide response step 3): a velocity `v` into a
 /// pushing face loses its component along the face normal. Reports whether any record pushed.
@@ -750,5 +843,47 @@ mod tests {
         // A side push sets no floor flag.
         let mut q = [-0.5, 1.0, 2.0];
         assert_eq!(resolve_floor(&mut q, &[b], HERO_RADIUS), (true, false));
+    }
+
+    #[test]
+    fn character_frame_test_vector() {
+        // SPEC-0018 Character frame test vector (pack 1353): two-sided hit at distance 0.021,
+        // one-sided miss; out of reach; feet at -0.54 above the window.
+        let w = WallEdge { face: [-0.70412, 0.0, -0.71008, 98.26883], run: [-0.71008, 0.0, 0.70412, 325.16263], top: [0.0, 1.0, 0.0, 120.0], length: 16.138, height: 120.0, kind: 3 };
+        let p = [294.038, -0.690, -151.554];
+        let (n, d) = w.character_test(p, p, 1.175, 7.0, true).unwrap();
+        assert!((d - 0.021).abs() < 0.002 && (n[0] - 0.70412).abs() < 1e-5, "{d} {n:?}");
+        assert_eq!(w.character_test(p, p, 1.175, 7.0, false), None);
+        let q = [295.050, -0.690, -152.050];
+        assert_eq!(w.character_test(q, q, 1.175, 7.0, true), None);
+        let high = [294.038, -0.54, -151.554];
+        assert_eq!(w.character_test(high, high, 1.175, 7.0, true), None);
+    }
+
+    #[test]
+    fn petpet_walls_stop_at_walls_and_drops_but_not_at_curbs() {
+        // A wall 5 high at x = 0 (bottom y 0) on level ground: the petpet walking into it
+        // from +x is pushed back out to r and touched.
+        let flat = |_x: f32, _z: f32, _c: f32| Some(0.0f32);
+        let (r, h) = (1.175, 3.5);
+        let mut p = [1.0, 0.0, 5.0];
+        let mut v = [-3.0, 0.0, 0.0];
+        assert!(pet_walls(&mut p, &mut v, [1.3, 0.0, 5.0], [-1.0, 0.0, 0.0], &[wall()], r, h, &flat));
+        assert!((p[0] - r).abs() < 1e-5 && v[0] == 0.0, "{p:?} {v:?}");
+        // From behind too (two-sided).
+        let mut p = [-1.0, 0.0, 5.0];
+        let mut v = [3.0, 0.0, 0.0];
+        assert!(pet_walls(&mut p, &mut v, [-1.3, 0.0, 5.0], [1.0, 0.0, 0.0], &[wall()], r, h, &flat));
+        assert!((p[0] + r).abs() < 1e-5);
+        // A curb 0.2 high on level ground: the raised copy meets it, but the feet are not
+        // 0.25 below its top, so no push and no touch.
+        let curb = WallEdge { height: 0.2, ..wall() };
+        let mut p = [1.0, 0.0, 5.0];
+        let mut v = [-3.0, 0.0, 0.0];
+        assert!(!pet_walls(&mut p, &mut v, [1.3, 0.0, 5.0], [-1.0, 0.0, 0.0], &[curb], r, h, &flat));
+        assert_eq!(p, [1.0, 0.0, 5.0]);
+        // The same curb at a drop (no ground 2 ahead): pushed.
+        let drop = |x: f32, _z: f32, _c: f32| (x > 0.0).then_some(0.0f32);
+        assert!(pet_walls(&mut p, &mut v, [1.3, 0.0, 5.0], [-1.0, 0.0, 0.0], &[curb], r, h, &drop));
     }
 }

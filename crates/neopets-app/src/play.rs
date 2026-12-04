@@ -181,7 +181,7 @@ pub struct World {
     /// Every list-A primitive of kinds 1, 3, 4 and 7, for the camera's line-of-sight sweep
     /// (SPEC-0027; its class and mask gates are applied there).
     camera_prims: Vec<neopets_sim::trigger::Volume>,
-    routines: HashMap<u16, u8>,
+    pub routines: HashMap<u16, u8>,
     /// Script-group type registrations: trigger index to its owner group (SPEC-0048 Script
     /// groups, type registration); a later RegisterTrigger on the index replaces it.
     group_routes: HashMap<u16, usize>,
@@ -1818,6 +1818,9 @@ pub struct Play {
     pub talk_partner: Option<String>,
     /// The character in the conversation (base state 25), by id.
     talk_with: Option<u64>,
+    /// SetAI_ConversationTarget (SPEC-0030 row 123): the speaking character and the character
+    /// it turns toward in place of the hero, while it is the talk partner.
+    talk_face: Option<(u64, u64)>,
     /// The shared dialogue box is open (SPEC-0022: it closes only on a Square press; the hero
     /// stays in the talking state meanwhile).
     pub dialogue_open: bool,
@@ -2006,6 +2009,9 @@ pub struct Play {
     /// The hero arrived (a door, a landing, a load or a respawn): the petpet takes his world and
     /// pose on its next tick (SPEC-0047 G5; G-011).
     pet_rejoin: bool,
+    /// The live petpet's touched flag: its wall pass applied a response this tick (SPEC-0047
+    /// Class 34 rule 1 reads it on the next tick).
+    pet_touched: bool,
     pet_spawn: Option<[f32; 3]>,
     pub pet_pending: neopets_sim::petpet::Pending,
     pet_bonus: neopets_sim::petpet::Bonus,
@@ -2454,6 +2460,12 @@ impl Play {
     /// As `load`, with story flags set before the start world's Init (a diagnostic stand-in for
     /// a start point's flags).
     pub fn load_with_flags(disc: &mut Disc, index: &ArchiveIndex, pack: u32, outfit: u32, flags: &[u16]) -> Result<Self, String> {
+        Self::load_saved(disc, index, pack, outfit, flags, None)
+    }
+
+    /// As `load_with_flags`, with a loaded slot's items restored before the Inits run
+    /// (`restore_items`).
+    pub fn load_saved(disc: &mut Disc, index: &ArchiveIndex, pack: u32, outfit: u32, flags: &[u16], slot: Option<&neopets_sim::save::Slot>) -> Result<Self, String> {
         let model = crate::archive_view::model(disc, index, outfit)?.ok_or("Outfit has no model")?;
         let hero = crate::archive_view::hero(disc, index, outfit)?.ok_or("Not a hero outfit (504–519)")?;
         // Roberta (outfit 512, her first; which outfit the save selects is not read) waits parked
@@ -2916,6 +2928,7 @@ impl Play {
             talk_prompt: false,
             talk_partner: None,
             talk_with: None,
+            talk_face: None,
             dialogue_open: false,
             threads: Vec::new(),
             cut: None,
@@ -3093,6 +3106,7 @@ impl Play {
             petpet: None,
             pet_char: None,
             pet_rejoin: false,
+            pet_touched: false,
             pet_spawn: None,
             pet_pending: Default::default(),
             pet_bonus,
@@ -3221,6 +3235,9 @@ impl Play {
         play.state.set(707, true);
         for &f in flags {
             play.state.set(f, true);
+        }
+        if let Some(slot) = slot {
+            play.restore_items(slot);
         }
         // NEOPETS_START_FLAGS: see `run_init`.
         for f in std::env::var("NEOPETS_START_FLAGS").unwrap_or_default().split(',').filter_map(|x| x.trim().parse::<u16>().ok()) {
@@ -4346,8 +4363,17 @@ impl Play {
                     self.open_line(line);
                     return Some(Wait::Dialog);
                 }
+                Action::TalkTarget { entity, target } => {
+                    let speaker = self.entity_mut(pack, entity).map(|c| c.id);
+                    let target = target.and_then(|t| self.entity_mut(pack, t).map(|c| c.id));
+                    self.talk_face = speaker.zip(target);
+                }
                 Action::Converse { entity, line } => {
                     let partner = self.entity_mut(pack, entity).map(|c| (c.id, c.name.clone()));
+                    // A talk target set for another speaker no longer applies.
+                    if self.talk_face.is_some_and(|(s, _)| Some(s) != partner.as_ref().map(|p| p.0)) {
+                        self.talk_face = None;
+                    }
                     self.talk_with = partner.as_ref().map(|p| p.0);
                     self.talk_partner = partner.map(|p| p.1);
                     self.open_line(line);
@@ -5863,6 +5889,7 @@ impl Play {
                 self.talk_partner = Some(self.characters[i].name.clone());
                 self.talk_with = Some(self.characters[i].id);
                 self.talk_seat = self.running_seat();
+                self.talk_face = None;
                 // SetConversationTarget clears both characters' emote queues.
                 self.hero_emotes.clear();
                 self.characters[i].emotes.clear();
@@ -8861,6 +8888,15 @@ impl Play {
                 }
             }
         }
+        // SPEC-0046 Held items step 3 and SPEC-0033 State 27: while the hero is in state 27 the
+        // held entry is the Rope Gun (item 36, resource 575), drawn while the weapon is put away
+        // at Q, with the axes (Z0, Y0, -X0) and the origin T0 of attach point 0 (the hand). It
+        // was not drawn, only the rope (user's reports 286 and 287).
+        if self.player.loco.state == neopets_sim::rope::STATE && !self.player.weapon_drawn && self.state.has_item(neopets_sim::rope::ITEM) {
+            if let Some(a) = self.hero_attach(0) {
+                out.push((ROPE_GUN_MODEL, neopets_data::anim::Affine { cols: [a.cols[2], a.cols[1], neg(a.cols[0])], t: a.t }, HeroItemScale::None));
+            }
+        }
         out
     }
 
@@ -11561,8 +11597,19 @@ impl Play {
             None => at,
         };
         let facing = self.player.loco.facing;
-        let (radius, weight) = row.map_or((0.5, 1.0), |r| (r.radius, r.weight.max(0.1)));
         anim.play(6);
+        // NEOPETS_TRACE_PETDRAW: the petpet model's parts as it spawns (diagnostic, report 299).
+        if std::env::var_os("NEOPETS_TRACE_PETDRAW").is_some() {
+            let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
+            for p in model.parts.iter().flat_map(|q| &q.positions) {
+                for k in 0..3 {
+                    lo[k] = lo[k].min(p[k]);
+                    hi[k] = hi[k].max(p[k]);
+                }
+            }
+            let parts: Vec<String> = model.parts.iter().map(|q| format!("slot {} verts {} tex {:?} alpha {:?} lit {} max vertex alpha {:.2}", q.colour_slot, q.positions.len(), q.texture, q.alpha, q.lit, q.colors.iter().map(|c| c[3]).fold(0.0f32, f32::max))).collect();
+            println!("PETDRAW record {:?} colour {:?} colours {:x?} bounds {lo:?} to {hi:?} bones {} parts {parts:?}", pl.name, pl.colour, pl.colours, anim.skin_matrices().len());
+        }
         self.pet_char = Some(self.next_character);
         self.characters.push(Character {
             id: self.next_character,
@@ -11573,7 +11620,7 @@ impl Play {
             position,
             facing,
             townsfolk: None,
-            walker: Some(neopets_sim::walker::Walker::new(position, facing, radius, weight, self.next_character as u32)),
+            walker: Some(pet_walker(position, facing, row, self.next_character)),
             whinny: None,
             enemy: None,
             weapons: [(0.0, 0.0); 5],
@@ -11716,13 +11763,18 @@ impl Play {
         let idle = matches!(self.player.loco.state, hero_states::STANCE);
         let counting = !self.dialogue_open;
         let pack = self.world.pack;
+        // State 3's camera gates (SPEC-0047 Class 34): the camera and the ground 10 units from the
+        // hero toward it, probed from 8 above.
+        let camera = self.camera_listener();
+        let behind_ground = neopets_sim::petpet::behind_point(hero, camera.1).and_then(|q| self.world.ground_at(q[0], q[2], q[1] + 8.0));
+        let contact = std::mem::take(&mut self.pet_touched);
         let Some(c) = self.characters.iter_mut().find(|c| c.id == id) else { return };
         let Some(live) = self.petpet.as_mut() else { return };
         if c.pack != pack || std::mem::take(&mut self.pet_rejoin) {
             c.pack = pack;
             c.position = hero;
             c.facing = hf;
-            c.walker = Some(neopets_sim::walker::Walker::new(c.position, hf, c.row.map_or(0.5, |r| r.radius), c.row.map_or(1.0, |r| r.weight.max(0.1)), id as u32));
+            c.walker = Some(pet_walker(c.position, hf, c.row, id));
         }
         let clip = c.anim.clip_state();
         let v = neopets_sim::petpet::View {
@@ -11733,12 +11785,25 @@ impl Play {
             hero_right: [hf[2], 0.0, -hf[0]],
             hero_idle: idle,
             counting,
-            contact: false,
+            contact,
+            camera: Some(camera),
+            behind_ground,
             clip_action: clip.action,
             clip_done: clip.progress >= 0.99,
             food,
         };
         let act = live.tick(&v, self.pet_low, &mut self.rng);
+        if std::env::var_os("NEOPETS_TRACE_PETSTEP").is_some() {
+            println!("PETSTEP tick {} state {} at ({:.1}, {:.1}, {:.1}) hero ({:.1}, {:.1}, {:.1}) contact {contact} eye ({:.1}, {:.1}, {:.1}) behind {behind_ground:?} place {:?} toward {:?}", self.ticks, live.state, c.position[0], c.position[1], c.position[2], hero[0], hero[1], hero[2], camera.0[0], camera.0[1], camera.0[2], act.place, act.toward);
+        }
+        // The bumped recovery: placed at the candidate at the hero's height, facing the hero
+        // (gravity and the ground constraint settle it).
+        if let Some((at, facing)) = act.place {
+            c.position = at;
+            c.facing = facing;
+            c.walker = Some(pet_walker(at, facing, c.row, id));
+            self.last_pet = format!("petpet bumped back to the hero at {at:?} on tick {}", self.ticks);
+        }
         if let Some(t) = act.reserve {
             self.pet_reserve.reserve(t);
         }
@@ -11753,7 +11818,28 @@ impl Play {
             }
             let world = &self.world;
             let ground = &world.ground;
+            let from = wk.body.position;
             wk.motion_tick(c.root_step, &world.navmeshes, |x, z, cl| ground.as_ref().map_or((0.0, UP), |g| g.probe_normal(x, z, cl)));
+            // SPEC-0018 Petpet frame-record wall pass (driver branch 2; SPEC-0047 G6 Walls): the
+            // map's frame records of its cell; a response sets the touched flag that sends it to
+            // state 3 on the next tick. No navmesh, object-wall or list A pass (list A is not
+            // built for it here).
+            if let Some(g) = ground.as_ref() {
+                let p = wk.body.position;
+                let walls: Vec<WallEdge> = g.pet_frames_at(p[0], p[2]).into_iter().map(|f| WallEdge { face: f.face, run: f.run, top: f.top, length: f.length, height: f.height, kind: f.kind }).collect();
+                let (r, h) = c.row.map_or((PET_RADIUS, PET_HEIGHT), |r| (r.radius, r.height));
+                let (mut q, mut v) = (p, wk.body.velocity);
+                if contact::pet_walls(&mut q, &mut v, from, wk.facing, &walls, r, h, &|x, z, cl| world.ground_at(x, z, cl)) {
+                    // NEOPETS_TRACE_PETSTEP: each wall response of the live petpet (diagnostic).
+                    if std::env::var_os("NEOPETS_TRACE_PETSTEP").is_some() {
+                        let hit: Vec<String> = walls.iter().filter_map(|w| w.raised(10.0).character_test(p, from, r, h, true).map(|(n, d)| format!("n ({:.2},{:.2}) d {d:.2} top {:.1}", n[0], n[2], w.edge_height(p) + 0.25))).collect();
+                        println!("PETWALL tick {} at ({:.1}, {:.1}, {:.1}) -> ({:.1}, {:.1}) walls {hit:?}", self.ticks, p[0], p[1], p[2], q[0], q[2]);
+                    }
+                    wk.body.position = q;
+                    wk.body.velocity = v;
+                    self.pet_touched = true;
+                }
+            }
             c.position = wk.position();
             c.facing = wk.facing;
         }
@@ -11823,8 +11909,13 @@ impl Play {
         // The live petpet's range is 2.5, or 4.5 while its time T is below 45 s, with no food
         // reserved; wild petpets 4.5 (SPEC-0047 Prompt and meter).
         let own = if self.petpet.as_ref().is_some_and(|p| p.t < 2700) { 4.5 } else { 2.5 };
+        // All three tests need no pending food reservation, and the class-20 one the hero's
+        // position on that creature's navmesh (SPEC-0047 Hero state 49; its own walk mesh, none
+        // assigned yet passes).
         let reserved = self.pet_reserve.food.is_some();
-        let near = self.characters.iter().any(|c| c.pack == pack && !c.inactive && ((c.class20.is_some() && front(c.position, 25.0)) || (Some(c.id) == pet && !reserved && front(c.position, own)) || (c.wild.is_some() && front(c.position, 4.5)) || (c.class20.is_some() && front(c.position, 25.0))));
+        let world = &self.world;
+        let on_mesh = |c: &Character| c.walker.as_ref().and_then(|w| w.mesh).and_then(|m| world.navmeshes.get(m)).is_none_or(|m| m.locate_full(hero).is_some());
+        let near = !reserved && self.characters.iter().any(|c| c.pack == pack && !c.inactive && ((Some(c.id) == pet && front(c.position, own)) || (c.wild.is_some() && front(c.position, 4.5)) || (c.class20.is_some() && front(c.position, 25.0) && on_mesh(c))));
         if !near {
             return;
         }
@@ -13575,14 +13666,28 @@ impl Play {
                 Some(k) => self.others.get(k).map(|o| o.loco.position()),
                 None => Some(self.player.loco.position()),
             };
+            // SetAI_ConversationTarget: a partner with its own talk target turns toward that
+            // character instead (1017's opening: the guildsmen face Guildmaster Marl).
+            let face_at = self.talk_face.filter(|&(s, _)| Some(s) == self.talk_with).and_then(|(_, t)| self.characters.iter().find(|c| c.id == t)).map(|c| c.position);
             if let (Some(c), Some(h)) = (self.talk_with.and_then(|id| self.characters.iter_mut().find(|c| c.id == id)), talker_at) {
                 let to_hero = [h[0] - c.position[0], 0.0, h[2] - c.position[2]];
+                let goal = face_at.unwrap_or(h);
+                let to_goal = [goal[0] - c.position[0], 0.0, goal[2] - c.position[2]];
                 // A busy partner (seated, lying or in another pose the emote consumer leaves
                 // alone) is not turned toward the hero (SPEC-0022 Conversations, correction
                 // answered 2026-11-28).
                 let busy = matches!(c.anim.emote_view().main, 65..=74 | 78 | 97 | 98 | 146 | 147);
                 if !busy {
-                    c.facing = neopets_sim::hero::steer(c.facing, to_hero, 0.3);
+                    c.facing = neopets_sim::hero::steer(c.facing, to_goal, 0.3);
+                }
+                // NEOPETS_TRACE_TALKFACE: the partner's facing against its talk target and the
+                // hero, each tick of a line (diagnostic; reports 296 to 298).
+                if self.dialogue_open && std::env::var_os("NEOPETS_TRACE_TALKFACE").is_some() {
+                    let cos = |d: [f32; 3]| {
+                        let l = (d[0] * d[0] + d[2] * d[2]).sqrt().max(1e-6);
+                        (c.facing[0] * d[0] + c.facing[2] * d[2]) / l
+                    };
+                    println!("TALKFACE tick {} {} own target {} faces it {:.2} faces the hero {:.2}", self.ticks, c.name, face_at.is_some(), cos(to_goal), cos(to_hero));
                 }
                 if self.talk_seat.is_none() {
                     self.player.loco.steer_toward(to_hero.map(|v| -v), 0.1);
@@ -19889,6 +19994,12 @@ impl Play {
         let view = rp::View { p: self.player.loco.position(), m, clip: (c.action, c.progress), frame_bits: self.player.hero.frame_bits(), touched: self.player.touched, square: input.square };
         let step = h.tick(view, &mut self.rope);
         self.player.rope_hero = Some(h);
+        // SPEC-0022 Square chooser: state 27 in rope phase 4 offers "Let go" (label 20), whose
+        // Square edge is phase 4's let go (to state 1). Without the prompt the hanging hero
+        // looked stuck at the rope's end (user's reports 286 and 287).
+        if h.phase == 4 && !step.exit {
+            self.door_prompt = Some(20);
+        }
         if step.holster {
             self.set_weapon_drawn(false);
         }
@@ -24183,18 +24294,13 @@ impl Play {
     /// placement at vectors A and B, the options with their apply rule, the stash, the petpet,
     /// both heroes' pools, the swap mode, the equipped Motes, the per-world tables and the count
     /// table. The status words stay -1, as every saved slot holds.
-    pub fn apply_slot(&mut self, s: &neopets_sim::save::Slot) {
-        // A loaded save makes no speedrun (speedrun.rs).
-        self.speedrun_eligible = false;
-        use neopets_sim::save::{self as sv, Group, at};
-        self.state.flags.clear();
-        for n in 0..sv::FLAGS {
-            if s.flag(n) {
-                self.state.flags.insert(n);
-            }
-        }
-        self.state.movies = (0..92u16).filter(|&m| s.u32(at::MOVIES + 4 * m as usize) != 0).collect();
-        self.state.movie_queue.clear();
+    /// SPEC-0025 Loading steps 7 to 9: both containers cleared, their wallets set, the slot's
+    /// entries re-added by kind and the cloak step. A load runs it before the worlds' Inits too
+    /// (`load_with_flags`), as the original restores the containers before its posted world
+    /// loads complete: 706's Init armed its "we might need Illusen's Charm" trigger for a hero
+    /// who held the charm, because the items came back only after the Inits (user's report 290).
+    pub fn restore_items(&mut self, s: &neopets_sim::save::Slot) {
+        use neopets_sim::save::{Group, at};
         self.state.items.clear();
         self.weapon = None;
         self.shield = None;
@@ -24227,6 +24333,21 @@ impl Play {
         let active = s.u32(at::ACTIVE_HERO).min(1) as usize;
         self.cloak_worn = s.0[at::CLOAK] != 0 && s.0[at::CLOAK + 1 + active] != 0;
         self.state.cloak_worn = self.cloak_worn;
+    }
+
+    pub fn apply_slot(&mut self, s: &neopets_sim::save::Slot) {
+        // A loaded save makes no speedrun (speedrun.rs).
+        self.speedrun_eligible = false;
+        use neopets_sim::save::{self as sv, at};
+        self.state.flags.clear();
+        for n in 0..sv::FLAGS {
+            if s.flag(n) {
+                self.state.flags.insert(n);
+            }
+        }
+        self.state.movies = (0..92u16).filter(|&m| s.u32(at::MOVIES + 4 * m as usize) != 0).collect();
+        self.state.movie_queue.clear();
+        self.restore_items(s);
         self.once.clear();
         for (set, &id) in ONCE_ITEMS.iter().enumerate() {
             for w in 0..sv::WORLDS {
@@ -25190,6 +25311,9 @@ fn unit(a: [f32; 3]) -> [f32; 3] {
     if l > 0.0 { scale(a, 1.0 / l) } else { a }
 }
 
+/// The Rope Gun's held model (item 36; SPEC-0046 Held items step 3).
+pub const ROPE_GUN_MODEL: u32 = 575;
+
 /// The rescale of a stowed hero item (SPEC-0046 Held items): the shield's axes by 1.6 / |bx -
 /// sx| and the sheathed weapon's by min(2.6 / |bz - sz|, 0.6), from the model's box minimum and
 /// size along X or Z.
@@ -25812,6 +25936,19 @@ pub const BOSSES: &[BossStart] = &[
     BossStart { name: "Cloud Beast (cut, flat test stage)", pack: 1217, start: 2, flags: &[249, 250, 276, 277, 278, 84, 5, 6], items: &[], roberta: false, place: Place::Entry(0), cloud: true },
 ];
 
+
+/// The petpet's body cylinder without a monster row (SPEC-0047 build guide: radius 1.175,
+/// height 3.5).
+const PET_RADIUS: f32 = 1.175;
+const PET_HEIGHT: f32 = 3.5;
+
+/// The live petpet's walker: no edge guard (SPEC-0047 G6 Ledges: it walks off any open ledge
+/// and falls; only a frame wall at a drop stops it) and no navmesh.
+fn pet_walker(at: [f32; 3], facing: [f32; 3], row: Option<neopets_data::monster::Row>, id: u64) -> neopets_sim::walker::Walker {
+    let mut w = neopets_sim::walker::Walker::new(at, facing, row.map_or(0.5, |r| r.radius), row.map_or(1.0, |r| r.weight.max(0.1)), id as u32);
+    w.edge_guard = false;
+    w
+}
 
 pub fn slot_colours(words: &[u32; 15]) -> [[f32; 3]; 15] {
     words.map(|w| [(w & 0xFF) as f32 / 255.0, ((w >> 8) & 0xFF) as f32 / 255.0, ((w >> 16) & 0xFF) as f32 / 255.0])

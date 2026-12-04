@@ -155,7 +155,8 @@ impl Patrol {
     /// point counts as reached within 0.5 and starts a pause of int[+0xC4, +0xC8] ticks; while
     /// walking, `may_stop` (the tick the awareness countdown is 0) allows the roll below +0xCC
     /// that stops for int[+0xD0, +0xD4] ticks. Returns the point to walk to (None while paused)
-    /// and, on the tick a pause starts, its range (for the fidget counter).
+    /// and, on the tick a pause is drawn (still a walking tick), its range (for the fidget
+    /// counter).
     pub fn enemy_step(&mut self, position: Vec3, may_stop: bool, rng: &mut Rng) -> (Option<Vec3>, Option<(i32, i32)>) {
         if self.points.is_empty() {
             return (None, None);
@@ -176,14 +177,19 @@ impl Patrol {
             return (None, None);
         }
         let target = self.points[self.index];
+        // Behavior 49: the arrival tick and the random-stop tick are both walking ticks (the
+        // navigation step and the gait request still run); the hold starts on the next tick, so a
+        // stop range of 0 to 0 changes nothing. Both returned no point, so a patrolling Dark
+        // Knight (chance 50, stop 0 to 0) dropped out of its walk clip for a tick about every
+        // 24 ticks (user's report 294).
         if horizontal(position, target).0 < 0.5 {
             self.reached = true;
             self.pause = draw(self.hold, rng);
-            return (None, Some(self.hold));
+            return (Some(target), Some(self.hold));
         }
         if may_stop && rng.range(1, 100) < self.chance {
             self.pause = draw(self.stop, rng);
-            return (None, Some(self.stop));
+            return (Some(target), Some(self.stop));
         }
         (Some(target), None)
     }

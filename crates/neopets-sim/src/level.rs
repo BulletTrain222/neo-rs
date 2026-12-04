@@ -154,6 +154,10 @@ pub enum Action {
     MoveType { entity: usize, kind: u8 },
     /// SetConversationTarget(entity), LevelMsg(line, WAIT 1), EndConversation(entity).
     Converse { entity: usize, line: u16 },
+    /// SetAI_ConversationTarget(entity, t) (SPEC-0030 row 123): the entity's own talk target,
+    /// another entity (Some) or the selected hero (None); in the talking state it turns toward it
+    /// with rate 0.3. Set before the line of a `Converse` with that entity.
+    TalkTarget { entity: usize, target: Option<usize> },
     /// Sleep(n ticks).
     Sleep { ticks: u32 },
     /// Wait until no world or character load is active.
@@ -3604,8 +3608,11 @@ pub fn on_init(pack: u32, state: &mut GameState) -> Vec<Action> {
                 v.extend([Action::WaitLoads, Action::HoldHero, Action::FadeOut { seconds: 0.7, wait: true }, Action::LetterBox { on: true, seconds: 0.0, wait: false }, cam(4, false, 0.7), Action::FadeIn { seconds: 0.7, wait: false }, wait(2.5)]);
                 v.extend([walk(3, 7, 1.1), ten, walk(2, 6, 1.1), ten, walk(1, 4, 1.1), wait(2.0), cam(5, false, 1.0), anim(0, 82, true), wait(0.5), cam(7, false, 1.0)]);
                 v.extend([Action::WalkHero { locator: 8, wait: false, orient: false }, anim(0, 82, false), anim(1, 55, false), anim(2, 54, true), anim(3, 55, true), wait(0.5)]);
-                for (k, (track, entity)) in [(8, 1), (9, 2), (10, 3), (6, 0), (8, 1), (9, 2), (10, 3), (6, 0)].into_iter().enumerate() {
-                    v.extend([cam(track, true, 1.0), Action::Converse { entity, line: k as u16 }]);
+                // Each line's speaker has its own AI conversation target: Guildmaster Marl (entity
+                // 0) for speakers 1 to 3, entity 1 for Marl's line 3 and entity 3 for his line 7,
+                // so the guildsmen face Marl, not the hero (user's reports 296 to 298).
+                for (k, (track, entity, faces)) in [(8, 1, 0), (9, 2, 0), (10, 3, 0), (6, 0, 1), (8, 1, 0), (9, 2, 0), (10, 3, 0), (6, 0, 3)].into_iter().enumerate() {
+                    v.extend([cam(track, true, 1.0), Action::TalkTarget { entity, target: Some(faces) }, Action::Converse { entity, line: k as u16 }]);
                 }
                 v.extend([Action::ReturnCamera { preset: -1, release: false }, walk(1, 5, 1.3), Action::LetterBox { on: false, seconds: 1.0, wait: false }, Action::ReturnCamera { preset: -1, release: true }]);
                 v.extend((1..=3).map(|entity| Action::ReleaseEntity { entity }));
@@ -22996,6 +23003,12 @@ mod tests {
         let mut s = GameState::default();
         let v = on_init(1017, &mut s);
         assert!(s.flag(297) && v.contains(&Action::Converse { entity: 0, line: 7 }) && v.contains(&Action::Converse { entity: 1, line: 0 }));
+        // Each speaker's own talk target comes before its line: Marl for the guildsmen, entity 1
+        // for Marl's line 3 and entity 3 for his line 7 (reports 296 to 298).
+        let at = |line: u16| v.iter().position(|a| matches!(a, Action::Converse { line: l, .. } if *l == line)).unwrap();
+        for (line, entity, faces) in [(0, 1, 0), (1, 2, 0), (2, 3, 0), (3, 0, 1), (7, 0, 3)] {
+            assert_eq!(v[at(line) - 1], Action::TalkTarget { entity, target: Some(faces) }, "line {line}");
+        }
         assert_eq!(on_init(1017, &mut s).len(), 1, "no second run");
         assert_eq!(block_sound(947), Some(7));
         // 947's thread H: once below 20 %.

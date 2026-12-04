@@ -1154,7 +1154,7 @@ impl Ground {
     /// 7.2: frame records are rewritten in world space at the end of every pose evaluation).
     pub fn object_frames_world(&self, x: f32, z: f32, owner: &dyn Fn(usize) -> Option<OwnerPose>) -> Vec<(usize, FrameRecord)> {
         let mut out = Vec::new();
-        for (id, frames) in self.cell_frames(x, z, &|id| (id != 0).then(|| self.owned.iter().find(|o| o.id == id).map(|o| &o.set[..])).flatten()) {
+        for (id, frames) in self.cell_frames(x, z, &|id| (id != 0).then(|| self.owned.iter().find(|o| o.id == id).map(|o| &o.set[..])).flatten(), true) {
             let Some(o) = self.owned.iter().find(|o| o.id == id) else { continue };
             let Some(pose) = owner(o.object) else { continue };
             out.extend(frames.iter().map(|f| (o.object, pose.frame_to_world(f))));
@@ -1165,7 +1165,26 @@ impl Ground {
     /// The frame records named by the items of the cell containing (x, z), for the pack's own
     /// model set (patch id 0).
     pub fn frames_at(&self, x: f32, z: f32) -> Vec<FrameRecord> {
-        self.cell_frames(x, z, &|id| (id == 0).then_some(&self.set[..])).into_iter().flat_map(|(_, f)| f).collect()
+        self.cell_frames(x, z, &|id| (id == 0).then_some(&self.set[..]), true).into_iter().flat_map(|(_, f)| f).collect()
+    }
+
+    /// SPEC-0018 Petpet frame-record wall pass: the pack's own frame records at (x, z), with the
+    /// filter (+0x42 of the resolved model-set entry) read once, from the cell's first entry:
+    /// zero passes, else it must share a bit with the world mask. When it fails no record of the
+    /// cell is used; when it passes every entry's records are, whatever their own filters.
+    pub fn pet_frames_at(&self, x: f32, z: f32) -> Vec<FrameRecord> {
+        let Some(rec) = self.cell_at(x, z) else { return Vec::new() };
+        if i32_at(&self.grid, rec + 0x08).unwrap_or(0) <= 0 {
+            return Vec::new();
+        }
+        let first = rec + u32_at(&self.grid, rec + 0x0C).unwrap_or(0) as usize;
+        let (Some(id), Some(index)) = (i32_at(&self.grid, first), i32_at(&self.grid, first + 4)) else { return Vec::new() };
+        let set = if id == 0 { Some(&self.set[..]) } else { self.owned.iter().find(|o| o.id == id).map(|o| &o.set[..]) };
+        let entry = set.and_then(|set| u32_at(set, u32_at(set, 8).unwrap_or(0) as usize + 4 * index.max(0) as usize).map(|e| (set, e as usize)));
+        if !entry.is_some_and(|(set, e)| gate_passes(set, e, self.mask)) {
+            return Vec::new();
+        }
+        self.cell_frames(x, z, &|id| (id == 0).then_some(&self.set[..]), false).into_iter().flat_map(|(_, f)| f).collect()
     }
 
     /// The frame records of the placed objects' inline model sets named in the cell containing
@@ -1173,7 +1192,7 @@ impl Ground {
     /// frame (SPEC-0028 Character versus moving placed objects; SPEC-0018 Who walks what, item 4).
     pub fn object_frames_at(&self, x: f32, z: f32, owner: &dyn Fn(usize) -> Option<OwnerPose>) -> Vec<(OwnerPose, Vec<FrameRecord>)> {
         let mut out: Vec<(usize, OwnerPose, Vec<FrameRecord>)> = Vec::new();
-        for (id, frames) in self.cell_frames(x, z, &|id| (id != 0).then(|| self.owned.iter().find(|o| o.id == id).map(|o| &o.set[..])).flatten()) {
+        for (id, frames) in self.cell_frames(x, z, &|id| (id != 0).then(|| self.owned.iter().find(|o| o.id == id).map(|o| &o.set[..])).flatten(), true) {
             let Some(o) = self.owned.iter().find(|o| o.id == id) else { continue };
             let Some(pose) = owner(o.object) else { continue };
             match out.iter_mut().find(|e| e.0 == o.object) {
@@ -1186,7 +1205,9 @@ impl Ground {
 
     /// The frame records of each cell entry whose patch id `set_of` maps to a model set, by
     /// patch id; an entry whose gate fails gives none (SPEC-0018).
-    fn cell_frames<'a>(&'a self, x: f32, z: f32, set_of: &dyn Fn(i32) -> Option<&'a [u8]>) -> Vec<(i32, Vec<FrameRecord>)> {
+    /// The frame records of the cell at (x, z) by entry, for the entries whose model set `set_of`
+    /// gives; with `gated` each entry's own filter must pass (the hero's walk).
+    fn cell_frames<'a>(&'a self, x: f32, z: f32, set_of: &dyn Fn(i32) -> Option<&'a [u8]>, gated: bool) -> Vec<(i32, Vec<FrameRecord>)> {
         let Some(rec) = self.cell_at(x, z) else {
             return Vec::new();
         };
@@ -1201,7 +1222,7 @@ impl Ground {
             let Some(set) = set_of(id) else { continue };
             let table = u32_at(set, 8).unwrap_or(0) as usize;
             let Some(entry) = u32_at(set, table + 4 * index as usize).map(|v| v as usize) else { continue };
-            if !gate_passes(set, entry, self.mask) {
+            if gated && !gate_passes(set, entry, self.mask) {
                 continue;
             }
             let gate = set.get(entry + 0x42..entry + 0x44).map_or(0, |b| u16::from_le_bytes([b[0], b[1]]));
