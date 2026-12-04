@@ -276,6 +276,19 @@ impl Ground {
             .collect()
     }
 
+    /// A linked overlay entry at (x, z) (SPEC-0018 Ground attach, Linked overlay): None when the
+    /// index names no entry of the pack's own model set or the entry fails its outline parity
+    /// test there (an empty outline passes) or has no height sample there; else its height and
+    /// normal (the probe's sampler) and its surface word (+0x40).
+    pub fn overlay_at(&self, index: u16, x: f32, z: f32) -> Option<(f32, [f32; 3], u16)> {
+        let p = self.patches.get(index as usize)?.as_ref()?;
+        if !list_test_in(&self.set, p, x, z) {
+            return None;
+        }
+        let (h, n) = sample_in(&self.set, p, x, z)?;
+        Some((h, n, self.set.get(p.at + 0x40..p.at + 0x42).map_or(0, |b| u16::from_le_bytes([b[0], b[1]]))))
+    }
+
     /// The probe with the chosen entry's ground kind (the u32 at entry +0x38, which selects
     /// the camera profile in SPEC-0027).
     pub fn probe_hit(&self, x: f32, z: f32, c: f32) -> ProbeHit {
@@ -373,7 +386,7 @@ impl Ground {
     /// into the object's rest frame and the height raised by the frames' height difference.
     pub fn probe_owned(&self, x: f32, z: f32, c: f32, owner: &dyn Fn(usize) -> Option<OwnerPose>) -> ProbeHit {
         const UP: [f32; 3] = [0.0, 1.0, 0.0];
-        let none = |height| ProbeHit { height, normal: UP, kind: None, found: false, respawn: None, surface: None, zone: None, patch: None };
+        let none = |height| ProbeHit { height, normal: UP, kind: None, found: false, respawn: None, surface: None, zone: None, patch: None, overlay: None };
         let Some(rec) = self.cell_at(x, z) else {
             return none(0.0);
         };
@@ -421,6 +434,7 @@ impl Ground {
                 surface: set.get(p.at + 0x40..p.at + 0x42).map(|b| u16::from_le_bytes([b[0], b[1]])),
                 zone: set.get(p.at + 0x0C).copied(),
                 patch: Some(PatchId { owner: id, index: index as u32 }),
+                overlay: set.get(p.at + 0x0E..p.at + 0x10).map(|b| i16::from_le_bytes([b[0], b[1]])).and_then(|v| u16::try_from(v).ok()),
             };
             if h > best.height && h <= c {
                 best = hit;
@@ -1033,6 +1047,9 @@ pub struct ProbeHit {
     /// accepted; SPEC-0018 Ground probe step 8): what a block placement keeps as its footprint
     /// patch (SPEC-0048 Placement step 1). None when no candidate was sampled.
     pub patch: Option<PatchId>,
+    /// The entry's linked overlay entry (+0x0E, s16; SPEC-0057 Layout): an index into the pack's
+    /// own top-level model set, None when negative.
+    pub overlay: Option<u16>,
 }
 
 /// A ground patch: the patch id of its model set (0 the pack's own, else a placed object's)

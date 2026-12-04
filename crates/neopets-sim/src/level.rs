@@ -50,6 +50,9 @@ pub enum GroupOp {
 /// What a handler asks the host to do, in order.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Action {
+    /// OverRideSecondaryHeight (SPEC-0030 row 58): a one-shot reference height for the
+    /// selected hero's next ground attach that finds a ground entry (SPEC-0018 Ground attach).
+    OverrideSecondaryHeight { height: f32 },
     /// StartEnterInterior(eW slot, -1, -1): only while E is current; entry record 0.
     EnterInterior { slot: usize },
     /// StartLeaveInterior(eW slot, -1, -1): only while I is current; E's entry record 0, then
@@ -939,6 +942,9 @@ pub struct HeroView {
     pub fire_held: bool,
     /// The selected hero's position.
     pub position: [f32; 3],
+    /// GetHeroHeightPatchType (SPEC-0030 row 177): the ground kind (+0x38) of the selected
+    /// hero's ground entry, None with none (-1).
+    pub ground_kind: Option<u32>,
     /// Square held this tick.
     pub square_held: bool,
     /// A reflected shot is live in the enemy pool's first ten slots (SPEC-0044 1056).
@@ -1604,6 +1610,8 @@ pub fn watching_object(pack: u32) -> Option<usize> {
 pub fn tracked_locators(pack: u32) -> &'static [usize] {
     match pack {
         1089 => &[7],
+        // SPEC-0042 1077 (pack 1129) thread B: locator 0 of platform 24.
+        1077 | 1129 => &[24],
         _ => &[],
     }
 }
@@ -14998,6 +15006,14 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
         985 => out.extend(thread_985(state)),
         // SPEC-0042 1077 (pack 1129): the module's Update is empty; threads A and D run from here.
         1077 | 1129 => {
+            // Thread B: on kind-7 ground (GetHeroHeightPatchType), OverRideSecondaryHeight with
+            // the current height of animated locator 0 of platform 24 plus 0.3, so the hero's
+            // reference height (the deep overlay rule) follows the rising water (-8.97 to -5.27).
+            if state.hero.ground_kind == Some(7) {
+                if let Some(l) = state.anim_locators.get(&24).and_then(|v| v.first()) {
+                    out.push(Action::OverrideSecondaryHeight { height: l[1] + 0.3 });
+                }
+            }
             // First: a list is one thread, so what follows a wait would come late.
             out.extend(rocks_tick(1129, state, 0));
             out.extend(thread_1129(state, pack));
@@ -22192,6 +22208,14 @@ mod tests {
         assert_eq!(d0.last(), Some(&Action::DeactivateObj { obj: 23 }));
         s.set_word(1129, 12, 2);
         assert!(on_update(1129, &mut s, false).contains(&Action::PlayAnim { obj: 11, speed: 0.1, wait: false }));
+        // Thread B: on kind-7 ground the posted height is locator 0 of platform 24 plus 0.3,
+        // first in the list; on other ground nothing is posted.
+        s.anim_locators.insert(24, vec![[-1110.0, -7.0, 527.0]]);
+        s.hero.ground_kind = Some(7);
+        assert_eq!(on_update(1129, &mut s, false)[0], Action::OverrideSecondaryHeight { height: -6.7 });
+        s.hero.ground_kind = Some(0);
+        assert!(!on_update(1129, &mut s, false).iter().any(|a| matches!(a, Action::OverrideSecondaryHeight { .. })));
+        assert_eq!(tracked_locators(1129), &[24]);
         // Lever 22 clears the cycle word: no new cycle after the running one ends.
         on_trigger(1129, 22, press(22), &mut s);
         s.set_word(1129, 11, 0);

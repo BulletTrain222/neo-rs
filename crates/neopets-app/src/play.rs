@@ -599,6 +599,12 @@ impl World {
         self.ground.as_ref().map_or(Vec::new(), |g| g.probe_steps(x, z, &|o| self.owner_poses.get(&o).copied()))
     }
 
+    /// A linked overlay entry of the pack's own model set at (x, z): its height and surface
+    /// word, when it passes its outline test and has a sample there (SPEC-0018 Linked overlay).
+    pub fn overlay_at(&self, index: u16, x: f32, z: f32) -> Option<(f32, u16)> {
+        self.ground.as_ref()?.overlay_at(index, x, z).map(|(h, _, s)| (h, s))
+    }
+
     /// Diagnostic: the probed ground height at (x, z) under ceiling c, when found.
     pub fn ground_at(&self, x: f32, z: f32, c: f32) -> Option<f32> {
         let h = self.probe(x, z, c);
@@ -720,9 +726,9 @@ impl World {
     pub fn probe(&self, x: f32, z: f32, c: f32) -> ProbeHit {
         // The test stage: one level floor everywhere, found from at or above it.
         if let Some(h) = self.flat.filter(|&h| c >= h - 0.5) {
-            return ProbeHit { height: h, normal: UP, kind: None, found: true, respawn: None, surface: None, zone: None, patch: None };
+            return ProbeHit { height: h, normal: UP, kind: None, found: true, respawn: None, surface: None, zone: None, patch: None, overlay: None };
         }
-        self.ground.as_ref().map_or(ProbeHit { height: ground::MISS, normal: UP, kind: None, found: false, respawn: None, surface: None, zone: None, patch: None }, |g| g.probe_owned(x, z, c, &|o| self.owner_poses.get(&o).copied()))
+        self.ground.as_ref().map_or(ProbeHit { height: ground::MISS, normal: UP, kind: None, found: false, respawn: None, surface: None, zone: None, patch: None, overlay: None }, |g| g.probe_owned(x, z, c, &|o| self.owner_poses.get(&o).copied()))
     }
 }
 
@@ -1132,7 +1138,7 @@ pub struct Character {
     /// every part draws with (1.5, 0.5, 0.5) in place of its slot colour.
     pub flash: u8,
     /// The kind-8 record its drop placement ordinal names (SPEC-0038 Behavior 34, part B).
-    drop: Option<neopets_data::region::ItemPoint>,
+    pub(crate) drop: Option<neopets_data::region::ItemPoint>,
     /// The carried Neopoints (SPEC-0038 Behavior 34 part D; enemy 0xC28) and the stolen item
     /// with its carry timer in ticks (SPEC-0029 Behavior 11b).
     carried_np: i32,
@@ -1406,6 +1412,10 @@ pub struct Parked {
     pub mp: i32,
     pub hp_max: i32,
     pub mp_max: i32,
+    /// Killed by the motion update's kill-both rule while parked (SPEC-0055 8A step 3, the deep
+    /// overlay of section 9): in the death state with its health kept, so a switch to it is
+    /// refused. Cleared by a refill or a slot load.
+    pub down: bool,
 }
 
 /// A built foliage patch (SPEC-0060 Behavior 1 and 2): its family, the model drawn (the near
@@ -1525,6 +1535,13 @@ pub struct Player {
     /// This player's rumble manager (SPEC-0033 Behavior 1C) and the motor send of its last tick
     /// (player 1's goes to `Play::motor`).
     pub rumble: neopets_sim::rumble::Rumble,
+    /// SPEC-0018 Ground attach, Linked overlay: the overlay the hero keeps as its second surface
+    /// record, as its reference height and surface word; the one-shot posted height
+    /// (OverRideSecondaryHeight, SPEC-0030 row 58) that the next attach finding ground uses; and
+    /// the ground kind (+0x38) of this tick's ground entry (GetHeroHeightPatchType, row 177).
+    pub overlay: Option<(f32, u16)>,
+    pub posted_height: Option<f32>,
+    pub ground_kind: Option<u32>,
     pub motor: Option<neopets_sim::rumble::Send>,
     /// Down (co-op, not player 1): the ticks since this player went down, and the ticks player 1
     /// has stood close by reviving it.
@@ -2752,7 +2769,7 @@ impl Play {
         );
         let world_keys = (words(0x0031_EFA8, 193)?, words(0x0031_F2B0, 193)?);
         let growth = neopets_sim::save::Growth::from_words(&words(neopets_data::item::HEALTH_TOR, 12)?).unwrap_or_default();
-        let parked = roberta.map(|(model, anim)| Parked { anim, model, hp: growth.start[1], mp: growth.start[3], hp_max: growth.start[1], mp_max: growth.start[3] });
+        let parked = roberta.map(|(model, anim)| Parked { anim, model, hp: growth.start[1], mp: growth.start[3], hp_max: growth.start[1], mp_max: growth.start[3], down: false });
         let (world, bytes) = World::load(disc, index, &boot, pack)?;
         let chain = resource::walk_chunks(&bytes, None)?;
         let (spawn, facing) = ground::spawn(&bytes, &chain.chunks).unwrap_or(([0.0; 3], [1.0, 0.0, 0.0]));
@@ -2790,6 +2807,9 @@ impl Play {
                 captions: Default::default(),
                 door_confirm: false,
                 rumble: Default::default(),
+                overlay: None,
+                posted_height: None,
+                ground_kind: None,
                 motor: None,
                 down: None,
                 revive: 0,
@@ -4994,8 +5014,10 @@ impl Play {
                     self.player.hero_hp = self.player.hero_max;
                     if let Some(p) = self.parked.as_mut() {
                         p.hp = p.hp_max;
+                        p.down = false;
                     }
                 }
+                Action::OverrideSecondaryHeight { height } => self.player.posted_height = Some(height),
                 Action::HeroHpAtLeast { percent } => {
                     let floor = (self.player.hero_max as f32 * percent / 100.0) as i32;
                     self.player.hero_hp = self.player.hero_hp.max(floor);
@@ -5221,6 +5243,7 @@ impl Play {
                     let refill_parked = |p: &mut Parked| {
                         p.hp = p.hp_max;
                         p.mp = p.mp_max;
+                        p.down = false;
                     };
                     if instance <= 3 {
                         if self.hero_index == 0 {
@@ -6728,13 +6751,13 @@ impl Play {
         // is always accepted and never blocked); the gate is the in-play controls gate.
         let forced = std::mem::take(&mut self.forced_switch);
         let accepted = forced || neopets_sim::swap::allowed(self.swap_mode, self.hero_index);
-        let blocked = !forced && parked.hp <= 0;
+        let blocked = !forced && (parked.hp <= 0 || parked.down);
         // The in-play controls gate (SPEC-0053 3.13), as far as this build tracks it: state not
         // 0x19, no box (dialogue) or menu, and game-state code 0 (no swap or door job running).
         // Group A (3.12) is not tested here.
         let gate = self.player.loco.state != 25 && !self.dialogue_open && !self.menu_open && self.swap.is_none() && self.job.is_none();
         self.hud.swing.start(if self.hero_index == 0 { 1 } else { 0 }, accepted, blocked, gate);
-        if self.swap.is_some() || !neopets_sim::swap::allowed(self.swap_mode, self.hero_index) || parked.hp <= 0 {
+        if self.swap.is_some() || !neopets_sim::swap::allowed(self.swap_mode, self.hero_index) || parked.hp <= 0 || parked.down {
             self.last_swap = format!("switch refused (mode {}) on tick {}", self.swap_mode, self.ticks);
             return false;
         }
@@ -6849,6 +6872,7 @@ impl Play {
             } else if let Some(p) = self.parked.as_mut() {
                 p.hp = p.hp_max;
                 p.mp = p.mp_max;
+                p.down = false;
             }
         }
         if matches!(stage, 1 | 2) {
@@ -12938,7 +12962,7 @@ impl Play {
                 let at = self.anim_locator(w.pack, i, 0, 0).map(|p| p.map(|v| (v * 100.0).round() / 100.0));
                 let c = self.obj_centre(w.pack, i).map(|p| p.map(|v| (v * 100.0).round() / 100.0));
                 let rest = w.objects.get(i).and_then(|o| o.as_ref()).map(|o| [o.rest[12], o.rest[13], o.rest[14]].map(|v| (v * 100.0).round() / 100.0));
-                format!("obj {i}: (state, time, speed) {st:?} (keys, seconds) {m:?} locator 0 {at:?} centre {c:?} rest {rest:?}")
+                format!("obj {i}: (state, time, speed) {st:?} (keys, seconds) {m:?} locator 0 {at:?} centre {c:?} rest {rest:?} drawn {}", self.object_matrix(w.pack, i).is_some())
             })
             .collect()
     }
@@ -13998,7 +14022,40 @@ impl Play {
             .then(|| neopets_sim::death::Deadly { respawn: hp.respawn.unwrap_or(0xFF), surface: hp.surface.unwrap_or(0) });
         // The probed gap (a block top under the hero is not deadly ground).
         let probed_gap = self.player.loco.position()[1] - hp.height;
-        if neopets_sim::death::deadly_kill(deadly, probed_gap) {
+        // SPEC-0018 Ground attach, Linked overlay: a ground entry with a linked overlay that
+        // passes its outline test here gives the hero its reference height (the overlay's own
+        // height, or once a posted height that is not below the probe's); a tick with no ground
+        // keeps the old one; either is dropped when below the probe's height. A posted height is
+        // used up by any attach that finds ground.
+        let at = self.player.loco.position();
+        self.player.ground_kind = hp.found.then_some(hp.kind).flatten();
+        if hp.found {
+            let posted = self.player.posted_height.take();
+            self.player.overlay = hp.overlay.and_then(|i| self.world.overlay_at(i, at[0], at[2])).map(|(h, surface)| match posted {
+                Some(v) if v >= hp.height => (v, surface),
+                Some(_) => (hp.height, surface),
+                None => (h, surface),
+            });
+        }
+        self.player.overlay = self.player.overlay.filter(|&(r, _)| r >= hp.height);
+        // SPEC-0057 7A rule 3 (SPEC-0055 section 9): only a ground entry that is neither deadly
+        // nor a hurting surface takes the overlay test. More than 2.3 under the reference height
+        // kills both heroes (the 1129 sewer water once it rises over the hero, user report 331);
+        // a shallower overlay with surface word 2 hurts with no height test.
+        let overlay = self.player.overlay.filter(|_| hp.found && hp.overlay.is_some() && deadly.is_none() && hp.surface != Some(2));
+        let deep = overlay.is_some_and(|(r, _)| neopets_sim::death::deep_overlay_kill(r, at[1]));
+        let overlay_hurts = overlay.is_some_and(|(_, surface)| surface == 2) && neopets_sim::death::hurt_phase(self.ticks as f32 / 60.0, 1.0 / 60.0);
+        if deep {
+            // The kill-both rule of deadly ground with no index: the partner first (it stays in
+            // the death state, so no switch can save the game), then the hero, both with the
+            // gate allowed (the partner's death callback is not consulted here). No health
+            // change, no death effect (it is not deadly ground).
+            if let Some(p) = self.parked.as_mut() {
+                p.down = true;
+            }
+            self.last_fx = format!("deep overlay kill on tick {}: reference {:.2}, hero y {:.2}", self.ticks, overlay.map_or(0.0, |o| o.0), at[1]);
+            self.death_hook();
+        } else if neopets_sim::death::deadly_kill(deadly, probed_gap) {
             // The death effect of the surface (0x81 hot burst, 0xBC water splash; SPEC-0055 8A,
             // SPEC-0034 section 37) when the hero enters the death state.
             if self.player.loco.state != hero_states::DEAD {
@@ -14009,10 +14066,10 @@ impl Play {
             }
             self.death_hook();
         } else if self.player.loco.state != hero_states::DEAD
-            && neopets_sim::death::hurting_tick(hp.found.then_some(hp.surface).flatten(), deadly.is_some(), self.player.loco.body.gap, self.ticks as f32 / 60.0, 1.0 / 60.0)
+            && (overlay_hurts || neopets_sim::death::hurting_tick(hp.found.then_some(hp.surface).flatten(), deadly.is_some(), self.player.loco.body.gap, self.ticks as f32 / 60.0, 1.0 / 60.0))
         {
-            // SPEC-0057 7A rule 2: a normal hit of 10 with no knockback (overlay rule 3 is not
-            // built: the overlay entry's point test is not read).
+            // SPEC-0057 7A rule 2 (and rule 3's shallow surface-2 overlay): a normal hit of 10
+            // with no knockback.
             let f = self.player.loco.facing;
             self.hero_hit(neopets_sim::death::HURT_DAMAGE, 0.0, false, f, "a hurting surface".into());
         }
@@ -14114,7 +14171,7 @@ impl Play {
         if self.job.is_none() {
             self.state.hero.swap_mode = self.swap_mode;
             self.state.hero.selected = self.hero_index;
-            let parked_dead = self.parked.as_ref().is_some_and(|p| p.hp <= 0);
+            let parked_dead = self.parked.as_ref().is_some_and(|p| p.hp <= 0 || p.down);
             let live_dead = self.player.loco.state == hero_states::DEAD;
             self.state.hero.dead = if self.hero_index == 0 { [live_dead, parked_dead] } else { [parked_dead, live_dead] };
             self.state.hero.swapping = self.swap.is_some();
@@ -14157,6 +14214,7 @@ impl Play {
             self.state.hero.deflected = self.shots.deflected();
             self.state.hero.tick = self.ticks;
             self.state.hero.position = self.player.loco.position();
+            self.state.hero.ground_kind = self.player.ground_kind;
             self.state.watch_dot = level::watching_object(pack).and_then(|o| self.object_matrix(pack, o)).map_or(0.0, |m| {
                 let (u, d) = (unit([m[8], m[9], m[10]]), unit(sub_v(self.player.loco.position(), [m[12], m[13], m[14]])));
                 u[0] * d[0] + u[1] * d[1] + u[2] * d[2]
@@ -19538,8 +19596,11 @@ impl Play {
     /// 2026-11-28: the default death does not clear it itself).
     fn default_death(&mut self) {
         // SPEC-0055 Death cue test: sound event 3 (stinger 3, "Character Dies") while the other
-        // hero is not dead (Roberta is not in this build and counts as alive).
-        self.stinger(3);
+        // hero is not dead (with no parked hero it counts as alive). After the kill-both rule the
+        // partner is already dead, so the repeated deaths request nothing.
+        if !self.parked.as_ref().is_some_and(|p| p.hp <= 0 || p.down) {
+            self.stinger(3);
+        }
         // The "knocked out" voice cue, at the hero, do-not-restart.
         let p = self.player.loco.position();
         self.sound.play(neopets_sim::sound::VOICE, 2, neopets_sim::sound::Play { emitter: Some(p), do_not_restart: true, ..Default::default() });
@@ -24588,6 +24649,7 @@ impl Play {
             let (hp, mp) = s.pools(1);
             (p.hp_max, p.mp_max) = (m[1][0], m[1][1]);
             (p.hp, p.mp) = (hp.min(p.hp_max), mp.min(p.mp_max));
+            p.down = false;
         }
         self.swap_mode = s.u32(at::SWAP_MODE);
         self.swap = None;
@@ -25043,6 +25105,7 @@ impl Play {
         if let Some(p) = self.parked.as_mut() {
             p.hp = p.hp_max;
             p.mp = p.mp_max;
+            p.down = false;
         }
     }
 

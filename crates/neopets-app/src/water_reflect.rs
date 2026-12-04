@@ -1,7 +1,8 @@
 //! Water reflections (this build's option, the Display page's Water reflections; not in the
 //! original game).
 //! A planar mirror: a second 3D camera renders the scene from the main camera's position mirrored
-//! under the nearest flat water surface into a texture, with Bevy's oblique near plane clipping
+//! in the plane of the nearest water surface below (fitted to the water ahead of the camera, so it
+//! tilts down a sloping river) into a texture, with Bevy's oblique near plane clipping
 //! everything below the water (so the river bed does not block the view). Each flat water
 //! surface (a scrolling, blended scene part whose normals point up: SPEC-0046 level water) gets
 //! a twin drawn over it in its own render layer, which blends that texture in by a Fresnel term
@@ -85,6 +86,54 @@ impl Surface {
     fn height_near(&self, at: Vec2) -> f32 {
         self.points.iter().min_by(|a, b| Vec2::new(a.x, a.z).distance_squared(at).total_cmp(&Vec2::new(b.x, b.z).distance_squared(at))).map_or(self.height, |p| p.y)
     }
+
+    /// The water's plane near a point across, as a point on it and its normal (up): a
+    /// least-squares fit y = a x + b z + c of the vertices weighted by nearness to `at` (a
+    /// Gaussian of 25 units), its slope at most 0.6; level at `height_near` when too few vertices
+    /// lie near or they lie along a line. 880's river runs down a slope (113 to 123 over 40
+    /// units at (1520, -712)), where a level mirror matched only a strip of it (user report 329).
+    fn plane_near(&self, at: Vec2) -> (Vec3, Vec3) {
+        let h = self.height_near(at);
+        let level = (Vec3::new(at.x, h, at.y), Vec3::Y);
+        const SIGMA: f64 = 25.0;
+        // Sums of w, w x, w z, w y, w x x, w x z, w z z, w x y, w z y, in coordinates about (at, h).
+        let mut m = [0f64; 9];
+        for p in &self.points {
+            let (x, z, y) = ((p.x - at.x) as f64, (p.z - at.y) as f64, (p.y - h) as f64);
+            let w = (-(x * x + z * z) / (2.0 * SIGMA * SIGMA)).exp();
+            for (k, v) in [1.0, x, z, y, x * x, x * z, z * z, x * y, z * y].into_iter().enumerate() {
+                m[k] += w * v;
+            }
+        }
+        if m[0] < 3.0 {
+            return level;
+        }
+        // The normal equations [xx xz x; xz zz z; x z 1] (a, b, c) = (xy, zy, y), by Cramer's rule.
+        let a = [[m[4], m[5], m[1]], [m[5], m[6], m[2]], [m[1], m[2], m[0]]];
+        let r = [m[7], m[8], m[3]];
+        let det3 = |a: [[f64; 3]; 3]| a[0][0] * (a[1][1] * a[2][2] - a[1][2] * a[2][1]) - a[0][1] * (a[1][0] * a[2][2] - a[1][2] * a[2][0]) + a[0][2] * (a[1][0] * a[2][1] - a[1][1] * a[2][0]);
+        let d = det3(a);
+        // The vertices must spread across in both directions (the smaller spread at least 1/500
+        // of the larger): vertices along one line leave the slope across it open.
+        let (cxx, czz, cxz) = (m[4] / m[0] - (m[1] / m[0]).powi(2), m[6] / m[0] - (m[2] / m[0]).powi(2), m[5] / m[0] - m[1] * m[2] / (m[0] * m[0]));
+        if cxx * czz - cxz * cxz < 0.002 * (cxx + czz).powi(2) || d.abs() < 1e-9 {
+            return level;
+        }
+        let with = |k: usize| {
+            let mut b = a;
+            for (row, v) in b.iter_mut().zip(r) {
+                row[k] = v;
+            }
+            det3(b) / d
+        };
+        let (mut ga, mut gb, c) = (with(0), with(1), with(2));
+        let g = (ga * ga + gb * gb).sqrt();
+        if g > 0.6 {
+            ga *= 0.6 / g;
+            gb *= 0.6 / g;
+        }
+        (Vec3::new(at.x, h + c as f32, at.y), Vec3::new(-ga as f32, 1.0, -gb as f32).normalize())
+    }
 }
 
 #[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
@@ -95,6 +144,10 @@ pub struct ReflectMaterial {
     #[texture(1)]
     #[sampler(2)]
     image: Handle<Image>,
+    /// The mirror's plane: its normal and minus the normal's dot with a point on it (the twins
+    /// fade away from it).
+    #[uniform(3)]
+    plane: Vec4,
 }
 
 static SHADER: std::sync::OnceLock<Handle<Shader>> = std::sync::OnceLock::new();
@@ -173,16 +226,20 @@ fn find_water(
         }
         let world: Vec<Vec3> = p.iter().map(|q| at.transform_point(Vec3::from(*q))).collect();
         let (lo, hi) = world.iter().fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |(a, b), q| (a.min(*q), b.max(*q)));
-        // Up to 3 units: some water parts climb the bank a little at one side (1023's moat at
-        // (157, 442) and (36, 467) reach from 22.7 to 25.0, user reports 135 and 136).
-        if hi.y - lo.y > 3.0 {
+        // Up to 40 units: some water parts climb the bank a little at one side (1023's moat at
+        // (157, 442) and (36, 467) reach from 22.7 to 25.0, user reports 135 and 136), and 880's
+        // river runs down in rapids (109.6 to 122.9 at (1520, -712), 123.5 to 157.8 upstream; it
+        // had no reflection, user report 329). The mirror is a plane fitted to the water ahead of
+        // the camera (plane_near), and the shader fades the reflection out on water 1 to 3 units
+        // off that plane.
+        if hi.y - lo.y > 40.0 {
             if trace {
                 println!("water skip: not flat ({:.1} to {:.1} at ({:.0}, {:.0}))", lo.y, hi.y, (lo.x + hi.x) / 2.0, (lo.z + hi.z) / 2.0);
             }
             continue;
         }
         let image = mirror.image.get_or_insert_with(|| images.add(Image::new_target_texture(16, 16, TextureFormat::Rgba8UnormSrgb, None))).clone();
-        let mat = mirror.material.get_or_insert_with(|| reflect.add(ReflectMaterial { params: Vec4::new(tuning().0.strength, 0.0, 0.0, 0.0), image })).clone();
+        let mat = mirror.material.get_or_insert_with(|| reflect.add(ReflectMaterial { params: Vec4::new(tuning().0.strength, 0.0, 0.0, 0.0), image, plane: Vec4::Y })).clone();
         let centre = (lo + hi) / 2.0;
         // NEOPETS_TRACE_WATER: each water surface found (diagnostic).
         if std::env::var_os("NEOPETS_TRACE_WATER").is_some() {
@@ -283,16 +340,18 @@ fn place_mirror(
         }
         return;
     }
-    // The nearest drawn surface below the camera.
+    // The nearest drawn surface below the camera: the nearest across (0 inside its extent) plus
+    // how far below the eye it lies, so 880's river under the camera wins over the sea 80 units
+    // below whose 3000-unit extent also takes the camera in (user report 329: the mirror stood
+    // at the sea's height and the river took no reflection).
     let eye = at.translation;
-    let near = surfaces
-        .iter()
-        .filter(|(s, v)| v.get() && s.height < eye.y)
-        .min_by(|(a, _), (b, _)| (Vec2::new(eye.x, eye.z).distance(a.centre) - a.radius).total_cmp(&(Vec2::new(eye.x, eye.z).distance(b.centre) - b.radius)));
+    let across = |s: &Surface| Vec2::new(eye.x, eye.z).distance(s.centre) - s.radius;
+    let rank = |s: &Surface| across(s).max(0.0) + (eye.y - s.height_near(Vec2::new(eye.x, eye.z)));
+    let near = surfaces.iter().filter(|(s, v)| v.get() && s.height_near(Vec2::new(eye.x, eye.z)) < eye.y).min_by(|(a, _), (b, _)| rank(a).total_cmp(&rank(b)));
     // The mirror draws only within NEAR of the water's edge (off past NEAR + 20, so it does not
     // flicker at the edge): its cost is a second view of the scene, about 1.1 ms a frame whatever
     // its size, and water farther off is a sliver whose reflection cannot be told apart.
-    let gap = near.map(|(s, _)| Vec2::new(eye.x, eye.z).distance(s.centre) - s.radius);
+    let gap = near.map(|(s, _)| across(s));
     *near_water = gap.is_some_and(|g| g < if *near_water { NEAR + 20.0 } else { NEAR });
     let (Some((s, _)), true) = (near, *near_water) else {
         if mc.is_active {
@@ -305,25 +364,49 @@ fn place_mirror(
         mc.is_active = true;
     }
     show_twins(true);
-    let h = if std::env::var_os("NEOPETS_WATER_ONE_HEIGHT").is_some() { s.height } else { s.height_near(Vec2::new(eye.x, eye.z)) };
+    let f = at.forward().as_vec3();
+    let u = at.up().as_vec3();
+    // The mirror's plane: the water's, fitted about 20 units ahead of the camera across (where
+    // its picture is seen), so it follows a sloping river; level under the camera when the
+    // camera would not be well above it.
+    let level = (Vec3::new(eye.x, s.height_near(Vec2::new(eye.x, eye.z)), eye.z), Vec3::Y);
+    let (p0, n) = if std::env::var_os("NEOPETS_WATER_ONE_HEIGHT").is_some() {
+        (Vec3::new(eye.x, s.height, eye.z), Vec3::Y)
+    } else {
+        let ahead = Vec2::new(f.x, f.z).normalize_or_zero() * 20.0;
+        let (q, m) = s.plane_near(Vec2::new(eye.x, eye.z) + ahead);
+        if (eye - q).dot(m) > 1.0 { (q, m) } else { level }
+    };
+    let h = p0.y;
+    // The plane for the shader's fade: one mirror picture is shared by every water surface's
+    // twin, so water at another height (880's small pool at 123.2 beside the river at 110)
+    // showed a picture made for a different plane, pale sky or black (user reports 328 and 329);
+    // the twins now fade out from 1 to 3 units off this plane.
+    let plane = n.extend(-n.dot(p0));
+    if let Some(handle) = mirror.material.clone() {
+        if reflect.get(&handle).is_some_and(|m| m.plane.distance(plane) > 0.001) {
+            if let Some(mut m) = reflect.get_mut(&handle) {
+                m.plane = plane;
+            }
+        }
+    }
     // NEOPETS_TRACE_WATER: the mirror's surface and size about once a second (diagnostic).
     if std::env::var_os("NEOPETS_TRACE_WATER").is_some() && (eye.x * 7.0 + eye.z).fract().abs() < 1.0 {
         static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         if N.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % 60 == 0 {
-            println!("mirror: water at {h:.1} centre {:?}, eye {eye:?}, target {:?}, active {}", s.centre, mirror.size, mc.is_active);
+            println!("mirror: water at {h:.1} normal {n:.3?} centre {:?}, eye {eye:?}, target {:?}, active {}", s.centre, mirror.size, mc.is_active);
         }
     }
-    let f = at.forward().as_vec3();
-    let u = at.up().as_vec3();
-    let flip = |v: Vec3| Vec3::new(v.x, -v.y, v.z);
-    let t = Transform::from_translation(Vec3::new(eye.x, 2.0 * h - eye.y, eye.z)).looking_to(flip(f), flip(u));
+    // The camera reflected in the plane.
+    let flip = |v: Vec3| v - 2.0 * v.dot(n) * n;
+    let t = Transform::from_translation(eye - 2.0 * (eye - p0).dot(n) * n).looking_to(flip(f), flip(u));
     // Bevy's oblique near plane: the water plane in the mirror's view space, its normal up (away
     // from the mirror, toward what it keeps), a little above the surface so the water itself is
     // left out of its own reflection.
     let view = t.to_matrix().inverse();
-    let n = (t.rotation.inverse() * Vec3::Y).normalize();
-    let q = view.transform_point3(Vec3::new(eye.x, h + 0.1, eye.z));
-    let plane = n.extend(-n.dot(q));
+    let nv = (t.rotation.inverse() * n).normalize();
+    let q = view.transform_point3(p0 + n * 0.1);
+    let plane = nv.extend(-nv.dot(q));
     let mut p = match projection {
         Projection::Perspective(p) => p.clone(),
         _ => PerspectiveProjection::default(),
@@ -343,6 +426,7 @@ const WGSL: &str = r#"
 @group(#{MATERIAL_BIND_GROUP}) @binding(0) var<uniform> params: vec4<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(1) var mirror: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(2) var mirror_sampler: sampler;
+@group(#{MATERIAL_BIND_GROUP}) @binding(3) var<uniform> plane: vec4<f32>;
 
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
@@ -363,6 +447,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let v = normalize(view.world_position - in.world_position.xyz);
     let c = clamp(abs(v.y), 0.0, 1.0);
     let fres = 0.15 + 0.85 * pow(1.0 - c, 4.0);
-    return vec4<f32>(r, clamp(params.x * fres, 0.0, 1.0));
+    // Only water near the mirror's plane takes its picture: full within 1 unit of it, none past
+    // 3 (the mirror is one plane; water at other heights would show a picture made for another
+    // plane).
+    let near_plane = 1.0 - smoothstep(1.0, 3.0, abs(dot(plane.xyz, in.world_position.xyz) + plane.w));
+    return vec4<f32>(r, clamp(params.x * fres, 0.0, 1.0) * near_plane);
 }
 "#;

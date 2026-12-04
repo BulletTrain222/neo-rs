@@ -3947,16 +3947,17 @@ fn sync_worlds(
                 Ok((list, breakables, blocks)) => {
                     for (i, m) in blocks {
                         let parts = flip_parts(&m, part_assets(&m, &mut meshes, &mut materials, &mut images), &mut materials);
+                        let ranks = draw_order::ranks(&m);
                         let second = pass1_assets(&m, &mut meshes, &mut pass1_materials, &mut images);
                         commands.spawn((Transform::IDENTITY, Visibility::Visible, BlockRoot(pack, i), *part)).with_children(|c| {
-                            for (_, mesh, material, flip) in parts {
-                                let mut e = c.spawn((Mesh3d(mesh), MeshMaterial3d(material), Transform::IDENTITY));
+                            for (k, mesh, material, flip) in parts {
+                                let mut e = c.spawn((Mesh3d(mesh), MeshMaterial3d(material), Transform::IDENTITY, draw_order::PartOrder(ranks.get(k).copied().unwrap_or(0))));
                                 if let Some(f) = flip {
                                     e.insert(UvFlip(f));
                                 }
                             }
-                            for (_, mesh, material, scroll) in second {
-                                let mut e = c.spawn((Mesh3d(mesh), MeshMaterial3d(material), Transform::IDENTITY));
+                            for (k, mesh, material, scroll) in second {
+                                let mut e = c.spawn((Mesh3d(mesh), MeshMaterial3d(material), Transform::IDENTITY, draw_order::PartOrder(ranks.get(k).copied().unwrap_or(0) + 1)));
                                 if let Some(s) = scroll {
                                     e.insert(pass1::Pass1Scroll(s));
                                 }
@@ -3965,16 +3966,17 @@ fn sync_worlds(
                     }
                     for (i, matrix, m) in breakables {
                         let parts = flip_parts(&m, part_assets(&m, &mut meshes, &mut materials, &mut images), &mut materials);
+                        let ranks = draw_order::ranks(&m);
                         let second = pass1_assets(&m, &mut meshes, &mut pass1_materials, &mut images);
                         commands.spawn((Transform::from_matrix(Mat4::from_cols_array(&matrix)), Visibility::Visible, BreakableRoot(pack, i), *part)).with_children(|c| {
-                            for (_, mesh, material, flip) in parts {
-                                let mut e = c.spawn((Mesh3d(mesh), MeshMaterial3d(material), Transform::IDENTITY));
+                            for (k, mesh, material, flip) in parts {
+                                let mut e = c.spawn((Mesh3d(mesh), MeshMaterial3d(material), Transform::IDENTITY, draw_order::PartOrder(ranks.get(k).copied().unwrap_or(0))));
                                 if let Some(f) = flip {
                                     e.insert(UvFlip(f));
                                 }
                             }
-                            for (_, mesh, material, scroll) in second {
-                                let mut e = c.spawn((Mesh3d(mesh), MeshMaterial3d(material), Transform::IDENTITY));
+                            for (k, mesh, material, scroll) in second {
+                                let mut e = c.spawn((Mesh3d(mesh), MeshMaterial3d(material), Transform::IDENTITY, draw_order::PartOrder(ranks.get(k).copied().unwrap_or(0) + 1)));
                                 if let Some(s) = scroll {
                                     e.insert(pass1::Pass1Scroll(s));
                                 }
@@ -3983,6 +3985,7 @@ fn sync_worlds(
                     }
                     for (i, m) in list {
                         let parts = flip_parts(&m, part_assets(&m, &mut meshes, &mut materials, &mut images), &mut materials);
+                        let ranks = draw_order::ranks(&m);
                         let second = pass1_assets(&m, &mut meshes, &mut pass1_materials, &mut images);
                         // A template stage object: one copy per fuse slot, each with its own
                         // materials so a fuse's flicker tints only its stages.
@@ -4015,14 +4018,14 @@ fn sync_worlds(
                             }
                         }
                         commands.spawn((Transform::IDENTITY, Visibility::Visible, ObjectRoot(pack, i), *part)).with_children(|c| {
-                            for (_, mesh, material, flip) in parts {
-                                let mut e = c.spawn((Mesh3d(mesh), MeshMaterial3d(material), Transform::IDENTITY));
+                            for (k, mesh, material, flip) in parts {
+                                let mut e = c.spawn((Mesh3d(mesh), MeshMaterial3d(material), Transform::IDENTITY, draw_order::PartOrder(ranks.get(k).copied().unwrap_or(0))));
                                 if let Some(f) = flip {
                                     e.insert(UvFlip(f));
                                 }
                             }
-                            for (_, mesh, material, scroll) in second {
-                                let mut e = c.spawn((Mesh3d(mesh), MeshMaterial3d(material), Transform::IDENTITY));
+                            for (k, mesh, material, scroll) in second {
+                                let mut e = c.spawn((Mesh3d(mesh), MeshMaterial3d(material), Transform::IDENTITY, draw_order::PartOrder(ranks.get(k).copied().unwrap_or(0) + 1)));
                                 if let Some(s) = scroll {
                                     e.insert(pass1::Pass1Scroll(s));
                                 }
@@ -4873,8 +4876,8 @@ struct ItemPart;
 
 /// World items are drawn with their registry model (`item_model`), turned by their spin angle,
 /// scaled by their drawn scale and faded by their life value (SPEC-0021 Ring layout and item
-/// draw). Items with no registry model here are drawn as small plain markers (blue for charms,
-/// green for other items) as a diagnostic stand-in.
+/// draw). Items with no registry model draw nothing; NEOPETS_ITEM_MARKERS=1 draws small plain
+/// markers for them instead (gold for coins, blue for charms, green for other items; diagnostic).
 #[allow(clippy::too_many_arguments)]
 fn sync_items(
     mut commands: Commands,
@@ -5095,14 +5098,22 @@ fn sync_items(
                     });
                 }
                 None => {
-                    let k = if neopets_sim::items::is_coin(it.id) {
-                        0
-                    } else if it.charm {
-                        1
+                    // SPEC-0021 Item model registry and World-item slot: an id with no registered
+                    // model draws nothing. Item 148 (no name), which 990's skeletons drop, is one:
+                    // its slot load registers potion 50's model under 50, never under 148. This
+                    // build drew a plain green marker for it (user's report 325).
+                    if std::env::var_os("NEOPETS_ITEM_MARKERS").is_some() {
+                        let k = if neopets_sim::items::is_coin(it.id) {
+                            0
+                        } else if it.charm {
+                            1
+                        } else {
+                            2
+                        };
+                        commands.spawn((root, Mesh3d(mesh.clone()), MeshMaterial3d(mats[k].clone())));
                     } else {
-                        2
-                    };
-                    commands.spawn((root, Mesh3d(mesh.clone()), MeshMaterial3d(mats[k].clone())));
+                        commands.spawn(root);
+                    }
                 }
             }
         }
@@ -6567,6 +6578,29 @@ fn play_trace(
     if std::env::var_os("NEOPETS_TRACE_PATCHES").is_some() {
         for p in &play.world.patches {
             println!("      PATCH key {} area {:?} height {} ground {:?}", p.key, p.area, p.height, play.world.ground_at((p.area[0] + p.area[1]) / 2.0, (p.area[2] + p.area[3]) / 2.0, 1.0e4));
+        }
+    }
+    // NEOPETS_TRACE_ITEM_MODELS=1: the item ids 1 to 190 with no model for a world item spawned
+    // in this pack (drawn as a plain marker; diagnostic).
+    if std::env::var_os("NEOPETS_TRACE_ITEM_MODELS").is_some() {
+        let mut boot = None;
+        let missing: Vec<String> = (1..=190u32)
+            .filter(|&id| !matches!(item_model(&mut archive.disc, &archive.index, &mut boot, id, play.world.pack), Ok(Some(_))))
+            .map(|id| format!("{id} {}", play.item_label(id as u16)))
+            .collect();
+        println!("ITEM MODELS {}: no model for {missing:?}", play.world.pack);
+        // The drop sub-tables' items among them (what an enemy or breakable roll can give).
+        let mut rolled: Vec<u16> = play.items.sub_tables.iter().flatten().map(|e| e.0).collect();
+        rolled.sort();
+        rolled.dedup();
+        let rolled_missing: Vec<String> = rolled.iter().filter(|&&id| id <= 190 && !matches!(item_model(&mut archive.disc, &archive.index, &mut boot, id as u32, play.world.pack), Ok(Some(_)))).map(|&id| format!("{id} {}", play.item_label(id))).collect();
+        println!("ITEM MODELS {}: drop-table items {rolled:?}; with no model {rolled_missing:?}", play.world.pack);
+        // The characters' own drop placements with a direct item key.
+        for c in play.characters.iter().filter(|c| c.pack == play.world.pack) {
+            if let Some(d) = c.drop.filter(|d| d.key >= 0) {
+                let has = matches!(item_model(&mut archive.disc, &archive.index, &mut boot, d.key as u32, play.world.pack), Ok(Some(_)));
+                println!("ITEM MODELS {}: {} at ({:.1}, {:.1}, {:.1}) drops item {} {} (model {has})", play.world.pack, c.name, c.position[0], c.position[1], c.position[2], d.key, play.item_label(d.key as u16));
+            }
         }
     }
     // NEOPETS_TRACE_ATMOS=1: the type-41 atmosphere zones of the pack (diagnostic).
@@ -8803,6 +8837,16 @@ fn play_trace(
         println!("{r}");
     }
     println!("Held items at the end: {held:?}; {} NP; weapon {:?}, shield {:?}, entries {:?}", play.state.neopoints, play.weapon, play.shield, play.equipment.entries);
+    // NEOPETS_TRACE_ITEM_MODELS: the world items left in each pool, and whether each has a model.
+    if std::env::var_os("NEOPETS_TRACE_ITEM_MODELS").is_some() {
+        let mut boot = None;
+        for (pack, pool) in &play.pools {
+            for it in pool.slots.iter().flatten() {
+                let has = matches!(item_model(&mut archive.disc, &archive.index, &mut boot, it.id as u32, *pack), Ok(Some(_)));
+                println!("ITEM MODELS world item {} {} in {pack} at ({:.1}, {:.1}, {:.1}) model {has}", it.id, play.item_label(it.id), it.position[0], it.position[1], it.position[2]);
+            }
+        }
+    }
     if save_test {
         let path = "private/saves/trace.bin";
         let mut file = read_save(path).unwrap_or_default();

@@ -1,12 +1,13 @@
 //! Hero death flow (SPEC-0055 sections 4, 8 and 8A): the death-state handler (death clip by
 //! ground, death mode, the partner test at clip progress 0.95), timers E (game over) and F
-//! (deadly-ground respawn) with their 1.5 s rule, the deadly-ground kill test, the state-60
-//! penalty, and the game-over page's pass counter and exit test.
+//! (deadly-ground respawn) with their 1.5 s rule, the deadly-ground kill test, the hurting
+//! surface and deep overlay tests (section 9), the state-60 penalty, and the game-over page's
+//! pass counter and exit test.
 //!
 //! Death callbacks are level::on_hero_death. Not covered: the partner (Roberta is not
 //! playable, so the switch request is always refused), the death camera (mode 8), effects and
-//! sounds, the hurting surface and the deep overlay, and the front end behind the game-over page
-//! (the card state, countdown, attract and title; the session snapshot of Continue).
+//! sounds, and the front end behind the game-over page (the card state, countdown, attract and
+//! title; the session snapshot of Continue).
 
 use crate::hero::ClipState;
 
@@ -162,8 +163,22 @@ pub fn respawn_penalty(health: i32) -> i32 {
 /// hurts while the gap is below 0.2, on each tick where clock - trunc(clock x 0.4) x 2.5 < dt
 /// (once every 2.5 s of game clock, phased by the clock), for 10 HP.
 pub fn hurting_tick(surface: Option<u16>, deadly: bool, gap: f32, clock: f32, dt: f32) -> bool {
+    surface == Some(2) && !deadly && gap < 0.2 && hurt_phase(clock, dt)
+}
+
+/// The hurting tick's clock phase: clock - trunc(clock x 0.4) x 2.5 < dt (once every 2.5 s).
+pub fn hurt_phase(clock: f32, dt: f32) -> bool {
     use ps2_float::fpu::{mul, sub};
-    surface == Some(2) && !deadly && gap < 0.2 && sub(clock, mul((mul(clock, 0.4) as i32) as f32, 2.5)) < dt
+    sub(clock, mul((mul(clock, 0.4) as i32) as f32, 2.5)) < dt
+}
+
+/// The deep overlay's height limit (the data word 0x2DD43C; SPEC-0057 Layout).
+pub const DEEP_OVERLAY: f32 = 2.3;
+
+/// SPEC-0057 7A rule 3 (SPEC-0055 section 9): a linked overlay whose reference height is more
+/// than 2.3 above the hero's y (strict) kills both heroes.
+pub fn deep_overlay_kill(reference: f32, y: f32) -> bool {
+    reference - y > DEEP_OVERLAY
 }
 
 /// The hurting surface's hit.
@@ -175,6 +190,17 @@ mod tests {
 
     fn clip(action: u32, progress: f32) -> ClipState {
         ClipState { action, progress, finished: false }
+    }
+
+    #[test]
+    fn a_deep_overlay_kills_past_two_point_three() {
+        // SPEC-0057 TV-G4: the hero at y 0 under an overlay at 2.4 dies; at 2.3 he does not.
+        assert!(deep_overlay_kill(2.4, 0.0));
+        assert!(!deep_overlay_kill(2.3, 0.0));
+        // 1129's kind-7 floor at -9.74 under the posted height of its rising water (-8.97 to
+        // -5.27, SPEC-0042 1077 thread B): harmless at rest, deadly once it is 2.3 above.
+        assert!(!deep_overlay_kill(-8.97, -9.74));
+        assert!(deep_overlay_kill(-5.27, -9.74));
     }
 
     #[test]

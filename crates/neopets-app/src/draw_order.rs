@@ -40,22 +40,38 @@ fn order<B: PartialEq>(leaves: &[(B, u8)]) -> Vec<u32> {
     out
 }
 
+/// A placed object's part (or a block's or breakable's): its rank within the object's own draw,
+/// by the same rule (buckets in order of first use, then the pass byte, then queue order; a second
+/// pass straight after its first). The object still sorts by its distance among the other
+/// objects; within it the parts keep this order, so two layers of one object (1129's moving
+/// water, platform 24: a blended layer and an additive one at the same height, parts 405 and
+/// 409) no longer trade places from frame to frame as the object moves (user report 330).
+#[derive(Component, Clone, Copy, Debug)]
+pub struct PartOrder(pub u32);
+
+/// The sort value one rank adds within an object: small beside any distance between objects.
+const PART_STEP: f32 = 1.0e-4;
+
 pub fn ranks(m: &ModelData) -> Vec<u32> {
     let leaves: Vec<((usize, u8), u8)> = m.parts.iter().map(|p| (p.bucket, p.pass)).collect();
     order(&leaves)
 }
 
-/// The sort value of each ranked entity this frame.
+/// The sort value of each ranked entity this frame, and each object part's rank.
 #[derive(Resource, Default)]
-struct SortValues(HashMap<Entity, f32>);
+struct SortValues(HashMap<Entity, f32>, HashMap<Entity, u32>);
 
 /// Below every distance a world's draws reach; the worlds' ranges stay apart.
 const FIRST: f32 = -1.0e6;
 const WORLD_SPAN: f32 = 2.0e5;
 
-fn extract(mut values: ResMut<SortValues>, parts: Extract<Query<(Entity, &DrawRank)>>, play: Extract<Option<Res<crate::PlayState>>>) {
+fn extract(mut values: ResMut<SortValues>, parts: Extract<Query<(Entity, &DrawRank)>>, object_parts: Extract<Query<(Entity, &PartOrder)>>, play: Extract<Option<Res<crate::PlayState>>>) {
     let current = play.as_ref().map(|p| p.play.world.pack);
     values.0.clear();
+    values.1.clear();
+    for (e, r) in &object_parts {
+        values.1.insert(e, r.0);
+    }
     for (e, r) in &parts {
         let world = match r.pack {
             None => 0.0,
@@ -74,6 +90,8 @@ fn apply(views: Query<&ExtractedView>, mut phases: ResMut<ViewSortedRenderPhases
         for item in phase.items.values_mut() {
             if let Some(&v) = values.0.get(&item.entity.1.id()) {
                 item.sorting_info = TransparentSortingInfo3d::Sorted { mesh_center: eye, depth_bias: v };
+            } else if let (Some(&r), TransparentSortingInfo3d::Sorted { mesh_center, .. }) = (values.1.get(&item.entity.1.id()), item.sorting_info) {
+                item.sorting_info = TransparentSortingInfo3d::Sorted { mesh_center, depth_bias: r as f32 * PART_STEP };
             }
         }
     }
