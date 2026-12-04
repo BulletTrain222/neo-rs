@@ -7890,6 +7890,23 @@ fn play_trace(
                 play.diag_ladder(f[1].parse().unwrap_or(0), f[2].parse().unwrap_or(0.0));
             }
         }
+        // NEOPETS_TRACE_FOLIAGE_AT="x,z": on tick 2, the foliage patches whose box holds the point.
+        if play.ticks == 2 {
+            if let Some((x, z)) = std::env::var("NEOPETS_TRACE_FOLIAGE_AT").ok().as_deref().and_then(|v| v.split_once(',')).and_then(|(a, b)| Some((a.trim().parse::<f32>().ok()?, b.trim().parse::<f32>().ok()?))) {
+                for line in play.diag_foliage_at(x, z) {
+                    println!("{line}");
+                }
+            }
+        }
+        // NEOPETS_TRACE_HURT="tick:damage[,...]": an unblocked hit on the hero on those ticks
+        // (diagnostic).
+        for g in std::env::var("NEOPETS_TRACE_HURT").unwrap_or_default().split(',') {
+            if let Some((t, d)) = g.split_once(':') {
+                if t.trim().parse::<u64>().ok() == Some(play.ticks) {
+                    play.diag_hurt(d.trim().parse().unwrap_or(1.0));
+                }
+            }
+        }
         // NEOPETS_TRACE_WALKERS=1: the characters on a scripted walk with their clips, every 15 ticks (diagnostic).
         if std::env::var_os("NEOPETS_TRACE_WALKERS").is_some() && play.ticks % 15 == 0 && !play.walkers().is_empty() {
             println!("      WALKERS tick {}: {:?}", play.ticks, play.walkers());

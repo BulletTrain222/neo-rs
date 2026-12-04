@@ -567,7 +567,15 @@ impl Locomotion {
     }
 
     /// SPEC-0036 Taking a hit, step 5: the hit-reaction state 17 with its clip.
+    /// SPEC-0036 (the hero update, and A knock in a hold state): the update zeroes the no-gravity
+    /// and no-snap words every tick before the state switch, and only a hold state's own step sets
+    /// them again, so a hold's gravity switch-off never outlives the hold. This build keeps the
+    /// words between ticks, so leaving a hold by a hit clears them here; a hero hit on a ladder
+    /// otherwise kept no gravity, stood on air and rose for ever after a jump (user's reports 322
+    /// to 324).
     pub fn hurt(&mut self, armed: bool) {
+        self.body.no_gravity = false;
+        self.body.no_snap = false;
         // The previous state word: a repeat hit in state 17 keeps what it held.
         if self.state != HURT {
             self.from_strafe = self.state == STRAFE;
@@ -578,6 +586,9 @@ impl Locomotion {
 
     /// SPEC-0036 Health and death, step 3: the death state 16 (request 34 on ordinary ground).
     pub fn die(&mut self) {
+        // As for the hit above: a death in a hold state does not keep its no-gravity word.
+        self.body.no_gravity = false;
+        self.body.no_snap = false;
         self.state = DEAD;
         self.request = ANIM_DEATH;
     }
@@ -1690,6 +1701,22 @@ mod tests {
         assert_eq!(f.shown, 0.0);
         f.tick(-1.0, 8);
         assert!(f.shown < 0.0);
+    }
+
+    #[test]
+    fn a_hit_or_death_in_a_no_gravity_hold_falls() {
+        // A hit (state 17) or a death (16) on a ladder leaves the hold; gravity must act again.
+        for die in [false, true] {
+            let mut h = Locomotion::spawn([0.0, 10.0, 0.0], FWD);
+            h.body.no_gravity = true;
+            h.body.no_snap = true;
+            if die { h.die() } else { h.hurt(true) }
+            assert!(!h.body.no_gravity && !h.body.no_snap);
+            for _ in 0..30 {
+                tick(&mut h, &HeroInput::default(), |_, _, _| (-100.0, [0.0, 1.0, 0.0]));
+            }
+            assert!(h.body.position[1] < 10.0, "die {die}: y {}", h.body.position[1]);
+        }
     }
 
     #[test]

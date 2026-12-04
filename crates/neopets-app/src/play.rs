@@ -7386,6 +7386,31 @@ impl Play {
 
     /// Diagnostic: the hero put on ladder `k` (state 41, the mount), 0.9 out from its face and
     /// `up` above its base.
+    /// NEOPETS_TRACE_FOLIAGE_AT="x,z": the foliage patches of the resident worlds whose box holds
+    /// the point (key, family, models, box, plant count; diagnostic).
+    pub fn diag_foliage_at(&self, x: f32, z: f32) -> Vec<String> {
+        let mut out = Vec::new();
+        for w in [&self.world].into_iter().chain(self.other.as_ref()) {
+            for (i, p) in w.patches.iter().enumerate() {
+                let [x0, x1, z0, z1] = p.area;
+                if x >= x0 - 2.0 && x <= x1 + 2.0 && z >= z0 - 2.0 && z <= z1 + 2.0 {
+                    let kind = neopets_sim::foliage::kind(p.key);
+                    let n: usize = p.rows.iter().map(|r| r.plants.len()).sum();
+                    out.push(format!("FOLIAGE pack {} patch {i}: key {} {:?} box {:?} height {} zone {} plants {n} built {}", w.pack, p.key, kind.map(|k| (k.family, k.near, k.far)), p.area, p.height, p.zone, kind.and_then(|k| k.near.or(k.far)).is_some_and(|m| (283..=320).contains(&m) || w.children.contains(&m))));
+                    // The live patch built from it (the built list skips the records that build nothing).
+                    let live = self.world.patches.iter().take(i + 1).filter(|r| neopets_sim::foliage::kind(r.key).and_then(|k| k.near.or(k.far)).is_some_and(|m| (283..=320).contains(&m) || w.children.contains(&m))).count();
+                    if let Some(l) = self.foliage.get(&w.pack).and_then(|v| live.checked_sub(1).and_then(|j| v.get(j))) {
+                        out.push(format!("  live: model {} on {} centre {:?}", l.model, l.on, l.centre));
+                        for (q, b) in l.plants.iter().zip(l.bushes.iter()) {
+                            out.push(format!("  plant ({:.2}, {:.2}, {:.2}) scale {:.2} hittable {}", q.position[0], q.position[1], q.position[2], q.scale, b.hittable()));
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+
     pub fn diag_ladder(&mut self, k: usize, up: f32) {
         let Some(r) = self.world.rails.get(k).copied() else { return };
         let n = [r.normal[0], r.normal[1], r.normal[2]];
@@ -7736,7 +7761,13 @@ impl Play {
         let hero = self.player.loco.position();
         let v = neopets_sim::hero::speed_value(input);
         if self.player.loco.state != hero_states::LADDER {
-            self.player.ladder = None;
+            // Left by another route than the ladder's own exits (a hit, a script): the ladder's
+            // no-gravity and no-snap end with it (SPEC-0036, the hero update's per-tick clear;
+            // user's reports 322 to 324).
+            if self.player.ladder.take().is_some() {
+                self.player.loco.body.no_gravity = false;
+                self.player.loco.body.no_snap = false;
+            }
             let ground = (1..=6).contains(&self.player.loco.state);
             let jumping = (7..=10).contains(&self.player.loco.state) || (43..=46).contains(&self.player.loco.state);
             if self.player.grab_cooldown > 0 || !(ground || jumping) || self.world.rails.is_empty() {
@@ -17446,6 +17477,9 @@ impl Play {
                 self.player.attack = None;
                 self.player.r_attack = None;
                 self.player.loco.state = hero_states::DEAD;
+                // A player who goes down on a ladder or other hold drops (reports 322 to 324).
+                self.player.loco.body.no_gravity = false;
+                self.player.loco.body.no_snap = false;
                 self.player.loco.set_death_clip(neopets_sim::death::death_clip(None).0);
             }
             return false;
@@ -19587,7 +19621,15 @@ impl Play {
                 } else {
                     Vec::new()
                 };
-                let centre = [(p.area[0] + p.area[1]) / 2.0, p.height, (p.area[2] + p.area[3]) / 2.0];
+                // SPEC-0060 Placement step 1: in the families that snap to the ground the centre's
+                // height is the highest ground at or below the patch height + 8 under it; the
+                // distance gates and the draw bound use this snapped centre. Taken unsnapped, a
+                // patch whose record height is far above its ground never ran its bush logic: 880's
+                // key-20 bushes by the bridge (record height 225.8, ground 84) could not be cut
+                // (user's report 321).
+                let (cx, cz) = ((p.area[0] + p.area[1]) / 2.0, (p.area[2] + p.area[3]) / 2.0);
+                let cy = if kind.snap { Some(world.probe(cx, cz, p.height + 8.0)).filter(|h| h.found).map_or(p.height, |h| h.height) } else { p.height };
+                let centre = [cx, cy, cz];
                 let reeds = if kind.family == neopets_sim::foliage::Family::Reed { plants.iter().map(|q| neopets_sim::foliage::Reed::new(q.yaw)).collect() } else { Vec::new() };
                 built.push(LivePatch { kind, model, centre, plants, bushes, reeds, zone: p.zone as u8, on: true, overrides: p.overrides });
             }
@@ -19668,6 +19710,11 @@ impl Play {
                     if b.hittable() {
                         for (at, _, weapon, shots, ..) in &players {
                             let near = (q.position[0] - at[0]).powi(2) + (q.position[1] - at[1]).powi(2) + (q.position[2] - at[2]).powi(2) < 25.0;
+                            // NEOPETS_TRACE_BUSH: each bush within 5 of a player with a weapon segment, and the test.
+                            if near && std::env::var_os("NEOPETS_TRACE_BUSH").is_some() {
+                                let bush = neopets_sim::combat::Cylinder::from_base(q.position, [0.0, 1.0, 0.0], 0.5, 6.0);
+                                println!("      bush tick {} model {} at ({:.2}, {:.2}, {:.2}) player ({:.2}, {:.2}, {:.2}) weapon {:?} overlap {}", self.ticks, p.model, q.position[0], q.position[1], q.position[2], at[0], at[1], at[2], weapon.as_ref().map(|w| (w.center, w.axis, w.length, w.radius)), weapon.as_ref().is_some_and(|w| neopets_sim::combat::overlap(w, &bush)));
+                            }
                             if let (true, Some(w)) = (near, weapon.as_ref()) {
                                 let bush = neopets_sim::combat::Cylinder::from_base(q.position, [0.0, 1.0, 0.0], 0.5, 6.0);
                                 if neopets_sim::combat::overlap(w, &bush) {
