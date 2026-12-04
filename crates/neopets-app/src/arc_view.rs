@@ -30,11 +30,11 @@ const STRIPS: usize = 4;
 const FLARE: f32 = 3.2;
 
 /// Sparkles alive at once, each one's life in ticks, sparkles started per dashing boss per tick.
-const SPARKS: usize = 240;
+const SPARKS: usize = 360;
 const SPARK_LIFE: u64 = 30;
-const SPARKS_PER_TICK: usize = 3;
+const SPARKS_PER_TICK: usize = 4;
 /// A sparkle's full width when new.
-const SPARK_SIZE: f32 = 0.55;
+const SPARK_SIZE: f32 = 0.75;
 /// Its colours as it ages, newest first.
 const RAINBOW: [[f32; 3]; 6] = [[1.0, 0.95, 0.55], [0.95, 0.9, 0.25], [0.45, 1.0, 0.4], [0.3, 0.95, 1.0], [0.35, 0.5, 1.0], [0.75, 0.35, 1.0]];
 
@@ -133,8 +133,10 @@ fn star_image() -> Image {
     for y in 0..N {
         for x in 0..N {
             let (dx, dy) = (((x as f32 + 0.5) / N as f32 - 0.5).abs() * 2.0, ((y as f32 + 0.5) / N as f32 - 0.5).abs() * 2.0);
-            let ray = |a: f32, b: f32| (1.0 - a).max(0.0).powi(2) * (-b * b / 0.004).exp();
-            let core = (-(dx * dx + dy * dy) / 0.02).exp();
+            let ray = |a: f32, b: f32| (1.0 - a).max(0.0).powi(2) * (-b * b / 0.006).exp();
+            let r2 = dx * dx + dy * dy;
+            // A bright centre with a soft glow round it (the user's pictures of the original).
+            let core = (-r2 / 0.02).exp() + 0.3 * (-r2 / 0.09).exp();
             let a = (ray(dx, dy) + ray(dy, dx) + core).min(1.0);
             rgba.extend([255, 255, 255, (a * 255.0) as u8]);
         }
@@ -274,7 +276,7 @@ pub fn sync_rainbow(
         for (j, p) in dashing.iter().enumerate() {
             for n in 0..SPARKS_PER_TICK {
                 let i = j * SPARKS_PER_TICK + n;
-                let at = *p + Vec3::new(0.9 * jitter(tick, i, 0, 1), 1.7 + 1.5 * jitter(tick, i, 0, 2), 0.9 * jitter(tick, i, 0, 3));
+                let at = *p + Vec3::new(0.9 * jitter(tick, i, 0, 1), 1.9 + 1.2 * jitter(tick, i, 0, 2), 0.9 * jitter(tick, i, 0, 3));
                 let k = trail.next;
                 trail.sparks[k] = Sparkle { at, born: tick, phase: 3.0 * jitter(tick, i, 0, 4) };
                 trail.next = (k + 1) % SPARKS;
@@ -297,7 +299,9 @@ pub fn sync_rainbow(
             material.0 = made.rainbow[colour].clone();
         }
         let twinkle = 0.75 + 0.25 * (age as f32 * 0.9 + s.phase).sin();
-        let size = SPARK_SIZE * (1.0 - f * f) * twinkle;
+        // The stars keep most of their size to the end of the trail, so its purple tail shows as
+        // in the user's pictures of the original (report 307), and shrink away in the last tenth.
+        let size = SPARK_SIZE * (1.0 - 0.3 * f) * ((1.0 - f) / 0.1).min(1.0) * twinkle;
         set_if(&mut t, Transform::from_translation(s.at + Vec3::Y * 0.01 * age as f32).with_rotation(turn).with_scale(Vec3::new(size, size, 1.0)));
         set_if(&mut vis, Visibility::Visible);
     }

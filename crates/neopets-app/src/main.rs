@@ -1979,7 +1979,7 @@ fn step_sim(
                     input.attack = play.play.ticks % 40 == 0;
                 }
             }
-            let pad = neopets_sim::camera::CameraPad {
+            let mut pad = neopets_sim::camera::CameraPad {
                 // SPEC-0035 Behavior 3: the invert flags complement the right-stick bytes.
                 right_x: if play.play.options.invert.0 { 255 - byte(right.x) } else { byte(right.x) },
                 right_y: if play.play.options.invert.1 { 255 - byte(-right.y) } else { byte(-right.y) },
@@ -2005,6 +2005,7 @@ fn step_sim(
             // scripts drive the window's hero by play tick, so a traced moment can be pictured.
             if std::env::var_os("NEOPETS_DEV_SCRIPT").is_some() {
                 dev_script(&mut play.play, &mut input);
+                rope_script(&mut play.play, &mut input, &mut pad);
             }
             // NEOPETS_SHOT_BOSS's companions: NEOPETS_TRACE_AUTO, _BOSSHP and _LEVEL, as in the
             // trace, on those play ticks (diagnostic).
@@ -6238,6 +6239,11 @@ fn play_trace(
             }
         }
     }
+    // NEOPETS_TRACE_CELLS="x0,z0,x1,z1,step": the current world's cell exit values over that box
+    // and the packs they name (diagnostic, user report 314).
+    if let Some(n) = std::env::var("NEOPETS_TRACE_CELLS").ok().map(|v| v.split(',').filter_map(|t| t.trim().parse::<f32>().ok()).collect::<Vec<f32>>()).filter(|n| n.len() == 5) {
+        println!("      CELLS of {}:\n{}", play.world.pack, play.diag_cells(n[0], n[1], n[2], n[3], n[4]));
+    }
     // NEOPETS_TRACE_NP=n: the wallet starts at n Neopoints (diagnostic).
     if let Some(n) = std::env::var("NEOPETS_TRACE_NP").ok().and_then(|v| v.trim().parse::<i32>().ok()) {
         play.state.neopoints = n;
@@ -8153,25 +8159,8 @@ fn play_trace(
                 }
             }
         }
-        // NEOPETS_TRACE_ROPE="k@t": from tick t the aim scan looks straight at aim target k, the
-        // right stick is pushed up on tick t (aim mode) and R2 is held from t + 5 to t + 15, with
-        // the attack press and hold that come with it (R2 is the attack button; report 278).
         let mut pad = neopets_sim::camera::CameraPad::default();
-        if let Some((k, t)) = std::env::var("NEOPETS_TRACE_ROPE").ok().and_then(|v| {
-            let (k, t) = v.split_once('@')?;
-            Some((k.trim().parse::<usize>().ok()?, t.trim().parse::<u64>().ok()?))
-        }) {
-            if play.ticks >= t {
-                play.rope_aim = Some(k);
-            }
-            if play.ticks == t {
-                pad.right_y = 0;
-            }
-            let held = (t + 5..t + 15).contains(&play.ticks);
-            input.r2_held = held;
-            input.attack_held |= held;
-            input.attack |= play.ticks == t + 5;
-        }
+        rope_script(&mut play, &mut input, &mut pad);
         // NEOPETS_TRACE_MOUSE="tick:yaw,elevation;...": a mouse look turn (radians) on those ticks
         // (diagnostic).
         for (k, yaw, elevation) in std::env::var("NEOPETS_TRACE_MOUSE").unwrap_or_default().split(';').filter_map(|e| {
@@ -9212,6 +9201,29 @@ fn sync_fade(
             colour.0 = want;
         }
     }
+}
+
+/// NEOPETS_TRACE_ROPE="k@t" (diagnostic; in a window with NEOPETS_DEV_SCRIPT too): from tick t the
+/// aim scan looks straight at aim target k, the right stick is pushed up on tick t (aim mode) and
+/// R2 is held from t + 5 to t + 15, with the attack press and hold that come with it (R2 is the
+/// attack button; report 278).
+fn rope_script(play: &mut play::Play, input: &mut neopets_sim::hero::HeroInput, pad: &mut neopets_sim::camera::CameraPad) {
+    let Some((k, t)) = std::env::var("NEOPETS_TRACE_ROPE").ok().and_then(|v| {
+        let (k, t) = v.split_once('@')?;
+        Some((k.trim().parse::<usize>().ok()?, t.trim().parse::<u64>().ok()?))
+    }) else {
+        return;
+    };
+    if play.ticks >= t {
+        play.rope_aim = Some(k);
+    }
+    if play.ticks == t {
+        pad.right_y = 0;
+    }
+    let held = (t + 5..t + 15).contains(&play.ticks);
+    input.r2_held = held;
+    input.attack_held |= held;
+    input.attack |= play.ticks == t + 5;
 }
 
 /// The window's dev script (NEOPETS_DEV_SCRIPT): the trace's stick (raw forward and side, from

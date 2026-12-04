@@ -1056,8 +1056,10 @@ pub enum Job {
     /// landed on at door `plane` (reversed by `reverse`); anything else is entered as an
     /// interior (no plane, entry record 0).
     FromExterior { pack: u32, plane: i32, reverse: bool },
-    /// Replace the exterior with D, arriving on plane p.
-    Replace(u32, i32),
+    /// Replace the exterior with D, arriving on plane p. `all`: the door replacement's "unload
+    /// all", which releases every buffer; a script replacement releases E only (SPEC-0006
+    /// Exterior replacement).
+    Replace(u32, i32, bool),
     /// Reload T with the pack it held when the interior was entered.
     ReloadTransition(u32),
     /// A script's StartEnterInterior: enter the pack as an interior at entry record 0.
@@ -3549,6 +3551,35 @@ impl Play {
         self.world.pack == pack || self.other.as_ref().is_some_and(|o| o.pack == pack)
     }
 
+    /// Diagnostic (NEOPETS_TRACE_CELLS="x0,z0,x1,z1,step"): the cell exit values over that box of
+    /// the current world, each with its cell count, a sample point, the pack it names and whether
+    /// that pack pairs with the current one (SPEC-0006 Pending step).
+    pub fn diag_cells(&self, x0: f32, z0: f32, x1: f32, z1: f32, step: f32) -> String {
+        let Some(g) = self.world.ground.as_ref() else { return "no ground".into() };
+        let mut seen: std::collections::BTreeMap<i32, (usize, [f32; 2])> = Default::default();
+        let (mut x, step) = (x0, step.max(0.5));
+        while x <= x1 {
+            let mut z = z0;
+            while z <= z1 {
+                if g.has_cell(x, z) {
+                    seen.entry(g.cell_value(x, z)).or_insert((0, [x, z])).0 += 1;
+                }
+                z += step;
+            }
+            x += step;
+        }
+        let areas = &self.boot.areas;
+        seen.iter()
+            .map(|(&v, &(n, p))| {
+                let id = self.world.neighbours.get(v);
+                let pack = areas.world_ids.iter().position(|&w| id >= 0 && w == id as u32).map(|s| areas.packs[s]);
+                let paired = pack.is_some_and(|t| self.boot.paired(self.world.pack, t));
+                format!("value {v}: {n} cells (first at {:.0}, {:.0}), world id {id}, pack {pack:?}, paired {paired}", p[0], p[1])
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
     /// SPEC-0006 Pending step: the cell value under the hero names a neighbour (tag 0x0B, then
     /// tables B and A); a pair with the current pack stops it; otherwise it is streamed into
     /// the other buffer when the buffer rule allows and it is not resident there already.
@@ -5048,7 +5079,7 @@ impl Play {
                         // A load handed off after a movie arrives with no fade (SPEC-0026 flag B
                         // is not armed; SPEC-0067 section 2 step 4).
                         self.replace_after_movie = !self.state.movie_queue.is_empty();
-                        self.job = Some(Job::Replace(p, plane));
+                        self.job = Some(Job::Replace(p, plane, false));
                         self.last_door = format!("script: replacing the exterior with slot {slot} (pack {p}), plane {plane}");
                     }
                 }
@@ -5698,7 +5729,7 @@ impl Play {
                     self.job = Some(Job::FromExterior { pack: d, plane: e, reverse });
                     format!("door {n}: loading {d} to enter it")
                 } else {
-                    self.job = Some(Job::Replace(d, e));
+                    self.job = Some(Job::Replace(d, e, true));
                     format!("door {n}: replacing the exterior with {d}, arriving at door {e}")
                 }
             }
@@ -12393,7 +12424,7 @@ impl Play {
     /// The pack a pending door job wants loaded.
     pub fn job_pack(&self) -> Option<u32> {
         match self.job? {
-            Job::FromExterior { pack: p, .. } | Job::Replace(p, _) | Job::ReloadTransition(p) | Job::EnterInterior(p) | Job::ReturnTransition(p) => Some(p),
+            Job::FromExterior { pack: p, .. } | Job::Replace(p, _, _) | Job::ReloadTransition(p) | Job::EnterInterior(p) | Job::ReturnTransition(p) => Some(p),
         }
     }
 
@@ -12431,15 +12462,24 @@ impl Play {
                 self.last_door = format!("entered interior {} at entry record 0", self.world.pack);
                 self.activated();
             }
-            Job::Replace(_, plane) => {
+            Job::Replace(_, plane, all) => {
                 self.world_audio_reset();
-                let released: Vec<u32> = [&self.world].into_iter().chain(self.other.as_ref()).map(|w| w.pack).collect();
+                // SPEC-0006 Exterior replacement: the script calls do not set "unload all", so
+                // only E is released and T (or I) stays resident, to be replaced later by the
+                // streaming step when E's cells name another neighbour; the door replacement
+                // releases every buffer. Before, both were released here, so 705 (the keep gate's
+                // transition, streamed in for the Black Knight's fight) was gone on the return to
+                // 986 and its shore and sea were never drawn again (user reports 313 and 314).
+                let keep = !all && self.world.buffer == Buffer::Exterior && self.other.as_ref().is_some_and(|o| o.pack != world.pack);
+                let released: Vec<u32> = [&self.world].into_iter().chain(self.other.as_ref().filter(|_| !keep)).map(|w| w.pack).collect();
                 for p in released {
                     self.kills_store(p);
                 }
                 self.kills_loaded.remove(&world.pack);
                 self.world = world;
-                self.other = None;
+                if !keep {
+                    self.other = None;
+                }
                 self.state.switch_levels(self.world.pack);
                 self.drop_camera_play();
                 self.run_init();

@@ -398,6 +398,17 @@ def vine_wall_holds(out):
     return None if late and held >= 60 and not falls and max(x for x, _, _ in late) < 971.1 else f'{held} ticks at the wall, furthest x {max((x for x, _, _ in late), default=None)}, fall states {falls}'
 
 
+def keeps_705_back_in_986(out):
+    # Report 314: the Black Knight's defeat replaces the exterior with 986 by script; only E is released
+    # (SPEC-0006 Exterior replacement), so 705, streamed into T in the arena, is still the other world.
+    worlds = re.findall(r'WORLDS \(SPEC-0006\): current (\d+) \(\w+\), other (none|\d+)', out)
+    if not worlds:
+        return 'no WORLDS lines'
+    arena = any(c == '989' and o == '705' for c, o in worlds)
+    cur, other = worlds[-1]
+    return None if arena and cur == '986' and other == '705' else f'arena with 705 {arena}; last: current {cur}, other {other}'
+
+
 def rope_ends_by_the_anchor(out):
     # Report 305: the Rope Gun at 956's anchor 2 (-720.7, 34.7, -838.2) reels the hero up and the hang
     # (phase 4, SPEC-0033 State 27) leaves him beside the post under it, not hanging 6 units away.
@@ -673,6 +684,7 @@ SCENARIOS = [
     ('822: the Dark Ixi by the rocks are held to their closest navmesh, not to mesh 17 (report 255)', 'SPEC-0041 822 Update (the navmesh step); SPEC-0030 row 122; SPEC-0018 Edge cases (the degenerate triangle)', 900, 822, ['--flag', '1', '--flag', '55', '--flag', '56', '--flag', '57', '--flag', '621', '--start', '-265.1,2247.0,213.7'], dict(STILL, NEOPETS_TRACE_ENEMYMESH='30'), ixi_meshes),
     ("a Dark Ixi Spearman's missile block bounces Roberta's shots (report 255)", 'SPEC-0038 Missile defence (outer 8 sets base state 20); SPEC-0036 Quick shot meets a guarding target', 1500, 822, ['--flag', '1', '--flag', '55', '--flag', '56', '--flag', '57', '--flag', '621', '--flag', '220', '--give', '111'], dict(STILL, NEOPETS_TRACE_DEFENCE='1', NEOPETS_TRACE_SHOTBOUNCE='1', NEOPETS_TRACE_SWITCHKEY='60', NEOPETS_TRACE_PLACE='120:-128,2058,140', NEOPETS_TRACE_FACE='121:-142,2063', NEOPETS_TRACE_PRESSES='0,20,40,60,80,100'), both(has(r'defence: Dark Ixi Spearman enters outer 8'), has(r'SHOTBOUNCE a quick shot bounced off Dark Ixi Spearman'))),
     ('986: walking along the walkway at the vine wall, the hero is held in front of it (reports 301 and 302)', 'SPEC-0018 Hero object walls (type-10 panels, the wall branch); SPEC-0040 14A item 1', 160, 986, ['--start', '966.4,240.8,160'], {'NEOPETS_TRACE_WALKTO': '30:990,240.8', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_GOD': '1'}, vine_wall_holds),
+    ('986: back from the Black Knight' + "'" + 's arena, 705 (the keep gate' + "'" + 's transition) is still resident (report 314)', 'SPEC-0006 Exterior replacement (the script calls release E only; T stays); SPEC-0012 Exit (705 streamed into T in the arena)', 1500, 989, [], {'NEOPETS_TRACE_BOSS': '4', 'NEOPETS_BOSS_DEFEAT': '120', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_GOD': '1'}, keeps_705_back_in_986),
     ("956: the Rope Gun's hang leaves the hero beside the post under the anchor (report 305)", 'SPEC-0033 State 27 phases 3 and 4 (the reel along the rope axis; the hang pulls the muzzle to the end lowered by 2.5)', 500, 956, ['--flag', '220', '--flag', '248', '--flag', '64', '--give', '36', '--give', '98'], {'NEOPETS_TRACE_ROPE': '2@200', **STILL}, rope_ends_by_the_anchor),
     scene('956: at the lift top without the rope gun the hero says what is missing', 'SPEC-0043 956 trigger 10', 300, 956, ' -721,-834,4', (248,), {}, 'l64'),
     scene('1129: a lever walks the hero up, shows camera 7 and returns', 'SPEC-0042 1077 lever 22', 900, 1129, ' -548,504,5', (), {'TRACE_SQUARE': '30,60'}, 'w', 'b', 'c7', 'b', free=False),
