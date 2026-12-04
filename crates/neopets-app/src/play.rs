@@ -20197,6 +20197,17 @@ impl Play {
                 eprintln!("[fx] glow {id}: {}", nodes.join(" | "));
             }
         }
+        // NEOPETS_TRACE_EFFECTDEF="id,...": those definitions' nodes: timing, size, start colour,
+        // motion, material group and blend (diagnostic).
+        for id in std::env::var("NEOPETS_TRACE_EFFECTDEF").unwrap_or_default().split(',').filter_map(|v| v.trim().parse::<i32>().ok()) {
+            let Some(d) = self.effect_table.definitions.iter().find(|d| d.id == id) else { continue };
+            for &n in &d.nodes {
+                let node = &self.effect_table.nodes[n];
+                let (a, b, c) = (&self.effect_table.a[node.a], &self.effect_table.b[node.b], &self.effect_table.c[node.c]);
+                let blend = node.material.and_then(|g| self.effect_images.get(g)).map(|g| (g.additive, g.image.as_ref().map(|i| (i.width, i.height))));
+                eprintln!("[fx] def {id} node {n}: period {} per burst {} cycles {} end gate {} looped {} life {} size {:?} gate {} follow {} light {} | colour start {:?} alpha keys {:?} | speed {:?} accel {} drag {} cone {}..{} | ring {} factors {:?} group {:?} additive and image {:?}", a.period, a.per_burst, a.cycles, a.end_gate, a.looped, a.life, a.size, a.gate, a.follow, a.light, b.rows[0], b.alpha_keys, c.speed, c.accel, c.drag, c.cone_lower, c.cone_upper, node.ring, node.factors, node.material, blend);
+            }
+        }
     }
 
     /// SPEC-0034 3.17, once per pass for the active hero: the near-hand point N = position + 0.48

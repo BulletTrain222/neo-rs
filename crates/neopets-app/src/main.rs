@@ -6578,6 +6578,16 @@ fn play_trace(
                 }
             }
         }
+        // The dome's layer A: per part, its vertex alpha bytes and its texels' alpha range (the
+        // frame alpha the dome leaves for SPEC-0046 step 10 draw 1).
+        let d = neopets_data::area::dome_for_slot(None);
+        if let Ok(Some(m)) = archive_view::dome(&mut archive.disc, &archive.index, d) {
+            for (i, q) in m.parts.iter().enumerate() {
+                let (lo, hi) = q.raw_colors.iter().fold((u8::MAX, 0u8), |(lo, hi), c| (lo.min(c[3]), hi.max(c[3])));
+                let tex = q.texture.and_then(|t| m.textures.get(t)).map(|t| { let a: Vec<u8> = t.image.rgba.chunks_exact(4).map(|p| p[3]).collect(); (t.image.width, t.image.height, a.iter().copied().min(), a.iter().copied().max()) });
+                println!("ATMOS dome {d} part {i}: verts {} vertex alpha bytes {lo}..{hi} colour alpha {:?} tex {:?} pass {} bucket {:?} alpha {:x?}", q.positions.len(), q.colors.first().map(|c| c[3]), tex, q.pass, q.bucket, q.alpha);
+            }
+        }
     }
     // NEOPETS_TRACE_INSTANCES=1: the type-20 instances of this world: tree, translation, axis lengths, zone, D1, the ground under it (diagnostic).
     if std::env::var_os("NEOPETS_TRACE_INSTANCES").is_some() {
