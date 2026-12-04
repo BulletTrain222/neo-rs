@@ -311,6 +311,16 @@ def on_card(path, place, row=1):
     return test
 
 
+def rope_with_sword(out):
+    # Report 278: Tor with a sword, aim mode on anchor 2 of 956, presses C (R2, also the attack button) on tick 205: the press
+    # goes to the rope (state 27) at once, not into a swing, and the rope pulls him up beside the anchor (height 34.7).
+    rows = [(int(t), float(y), int(st)) for t, y, st in re.findall(r'^ *(\d+) pos \( *\S+ +(\S+) +\S+\) state +(\d+)', out, re.M)]
+    first = next((t for t, y, st in rows if st == 27), None)
+    top = max((y for t, y, st in rows if st == 27), default=None)
+    swung = [t for t, y, st in rows if st == 13 and 205 <= t <= 215]
+    return None if first is not None and first <= 207 and top is not None and top > 25 and not swung else f'rope state from tick {first}, highest {top}, swing ticks {swung[:3]}'
+
+
 def gelert_on_floor(out):
     # Reports 276 and 277: 985's Gelert Assassin dodging Roberta's shots stays on walk mesh 0 at the arena's floor height.
     dodges = len(re.findall(r'Gelert Assassin \S+ -> DodgeMissile', out))
@@ -541,6 +551,7 @@ SCENARIOS = [
     ('1225: after one hit the vine door still stops the hero (report 267)', 'SPEC-0018 Breakable cylinders against characters (list B, kinds 4 and 7 to the box response); SPEC-0048 Breakable entry (type-4 flags 0x21) and Switch groups', 250, 1225, ['--flag', '220', '--give', '111', '--start', '-960.5,-113.7,50'], dict(STILL, NEOPETS_TRACE_SWITCHKEY='60', NEOPETS_TRACE_PLACE='120:-960.5,-113.7,50;235:-968.5,-118.9,50', NEOPETS_TRACE_FACE='121:-968.5,-118.9', NEOPETS_TRACE_PRESSES='40'), both(has(r'breakable 25 of 1225 broken on tick'), has(r'240 pos \(\s+-972\.\d+\s+\S+\s+-121\.'))),
     ('1225: after two hits the vine door lets the hero through (report 267)', 'SPEC-0048 Switch groups (pack 1225 chain 25 to 27: the last stage has no volume)', 250, 1225, ['--flag', '220', '--give', '111', '--start', '-960.5,-113.7,50'], dict(STILL, NEOPETS_TRACE_SWITCHKEY='60', NEOPETS_TRACE_PLACE='120:-960.5,-113.7,50;235:-968.5,-118.9,50', NEOPETS_TRACE_FACE='121:-968.5,-118.9', NEOPETS_TRACE_PRESSES='40,80'), both(has(r'breakable 26 of 1225 broken on tick'), has(r'249 pos \(\s+-968\.\d+\s+\S+\s+-119\.'))),
     ('1217: the Act 3 Juppie uses the stage-1 fruit, and unhurt in the dazed loop starts the stage again (report 274)', 'SPEC-0015 Stages (the stage-complete marker counts locator uses; the executor sets back when the fraction is above the threshold)', 2300, 1217, [], {'NEOPETS_TRACE_BOSS': '5', 'NEOPETS_TRACE_AUTO': '2', 'NEOPETS_TRACE_GOD': '1'}, both(has(r'Juppie Slam\(1\) -> Slam\(6\) \(stage 1, hp 400\)'), has(r'Juppie Free -> Hub \{ played: false \} \(stage 0, hp 400\)'))),
+    ('956: C (R2, also the attack button) fires the Rope Gun with a sword in hand (report 278)', 'SPEC-0036 Attack routine details (aim exit first: R2 held, aim mode on and an anchor selected go to state 27); SPEC-0033 Behavior 51', 500, 956, ['--flag', '220', '--flag', '248', '--flag', '64', '--give', '36', '--give', '98'], {'NEOPETS_TRACE_ROPE': '2@200', 'NEOPETS_TRACE_PRESSES': '85', **STILL}, rope_with_sword),
     ('985: the Gelert Assassin dodging Roberta' + "'" + 's shots stays on walk mesh 0 and on the floor (reports 276 and 277)', 'SPEC-0041 985 H15 (CB6: walk mesh 0 for entities 0 to 4 while level state 0 is set and 284 is clear); SPEC-0056 confinement', 3000, 985, [], {'NEOPETS_TRACE_BOSS': '8', 'NEOPETS_TRACE_ROBERTA': '1', 'NEOPETS_TRACE_AUTO': '2', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_GELERT': '1', 'NEOPETS_TRACE_ATTACK': ','.join(str(t) for t in range(900, 3000, 15))}, gelert_on_floor),
     ('822: the Dark Ixi by the rocks are held to their closest navmesh, not to mesh 17 (report 255)', 'SPEC-0041 822 Update (the navmesh step); SPEC-0030 row 122; SPEC-0018 Edge cases (the degenerate triangle)', 900, 822, ['--flag', '1', '--flag', '55', '--flag', '56', '--flag', '57', '--flag', '621', '--start', '-265.1,2247.0,213.7'], dict(STILL, NEOPETS_TRACE_ENEMYMESH='30'), ixi_meshes),
     ("a Dark Ixi Spearman's missile block bounces Roberta's shots (report 255)", 'SPEC-0038 Missile defence (outer 8 sets base state 20); SPEC-0036 Quick shot meets a guarding target', 1500, 822, ['--flag', '1', '--flag', '55', '--flag', '56', '--flag', '57', '--flag', '621', '--flag', '220', '--give', '111'], dict(STILL, NEOPETS_TRACE_DEFENCE='1', NEOPETS_TRACE_SHOTBOUNCE='1', NEOPETS_TRACE_SWITCHKEY='60', NEOPETS_TRACE_PLACE='120:-128,2058,140', NEOPETS_TRACE_FACE='121:-142,2063', NEOPETS_TRACE_PRESSES='0,20,40,60,80,100'), both(has(r'defence: Dark Ixi Spearman enters outer 8'), has(r'SHOTBOUNCE a quick shot bounced off Dark Ixi Spearman'))),

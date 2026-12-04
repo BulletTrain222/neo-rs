@@ -19810,9 +19810,21 @@ impl Play {
             } else {
                 self.rope.select(None);
             }
-            if !(self.player.aim.on && has && self.rope.anchor.is_some() && input.r2_held && self.player.loco.state == hero_states::STANCE) {
+            // SPEC-0036 Attack routine details, "aim exit first": the R2 press enters the attack
+            // step (state 13), whose first act, with R2 held, aim mode on and an anchor selected,
+            // is state 27; nothing else of the attack runs. The attack step runs before this one
+            // in a tick, so the press has already made state 13 here; only state 1 was taken
+            // before, and C (R2, the attack button) never fired the rope (user's report 278).
+            let state = self.player.loco.state;
+            if !(self.player.aim.on && has && self.rope.anchor.is_some() && input.r2_held && (state == hero_states::STANCE || state == hero_states::ATTACK)) {
                 return false;
             }
+            if self.hero_index == 0 {
+                self.player.attack = None;
+            } else {
+                self.player.r_attack = None;
+            }
+            self.player.hero_trail = None;
             self.player.rope_hero = Some(rp::RopeHero::default());
             self.player.loco.enter_state(rp::STATE, rp::FIRE_CLIP);
             self.trace_edge("rope", self.rope.anchor.unwrap_or(0), 0);

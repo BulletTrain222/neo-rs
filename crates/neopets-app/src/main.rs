@@ -8120,7 +8120,8 @@ fn play_trace(
             }
         }
         // NEOPETS_TRACE_ROPE="k@t": from tick t the aim scan looks straight at aim target k, the
-        // right stick is pushed up on tick t (aim mode) and R2 is held from t + 5 to t + 15.
+        // right stick is pushed up on tick t (aim mode) and R2 is held from t + 5 to t + 15, with
+        // the attack press and hold that come with it (R2 is the attack button; report 278).
         let mut pad = neopets_sim::camera::CameraPad::default();
         if let Some((k, t)) = std::env::var("NEOPETS_TRACE_ROPE").ok().and_then(|v| {
             let (k, t) = v.split_once('@')?;
@@ -8132,7 +8133,10 @@ fn play_trace(
             if play.ticks == t {
                 pad.right_y = 0;
             }
-            input.r2_held = (t + 5..t + 15).contains(&play.ticks);
+            let held = (t + 5..t + 15).contains(&play.ticks);
+            input.r2_held = held;
+            input.attack_held |= held;
+            input.attack |= play.ticks == t + 5;
         }
         // NEOPETS_TRACE_MOUSE="tick:yaw,elevation;...": a mouse look turn (radians) on those ticks
         // (diagnostic).
