@@ -242,6 +242,10 @@ pub enum Action {
     HudReset,
     /// StartExteriorReplacementLoad of an eW slot, arriving on a plane (-1: entry record 0).
     ReplaceExterior { slot: usize, plane: i32 },
+    /// SetReturnTransitionForFMV (SPEC-0030 row 146): the eW slot whose pack the next movie
+    /// hand-off reloads into the transition buffer, landing on its entry record 0 and making it
+    /// current, when the exterior is current (SPEC-0026 Playback and handoff, steps 2 and 6).
+    ReturnTransition { slot: usize },
     /// The load colour of the next replacement load: the post-load fade-in starts from it
     /// (SPEC-0041 1382 exit, a white load; black when no colour is given).
     LoadColour { colour: [u8; 3] },
@@ -14234,12 +14238,15 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
             state.set(645, true);
             out.actions.push(Action::Message { line: 14 });
         }
-        // E7 (220 set, 277 clear): 277, the fade, movie 40, type 3 value 1 for eW
-        // 131, the hero to locator 44.
+        // E7 (220 set, 277 clear): 277, the fade, the return transition eW 131 (pack 1220),
+        // movie 40, type 3 value 1 for eW 131, the hero to locator 44. The movie's hand-off then
+        // reloads T with 1220 at its entry record 0 and makes it current, and 1220's arrival
+        // (value 1) puts the hero at its locator 25. Without the return transition the hero stayed
+        // in 1184 at locator 44, where 1184 has no ground (user's reports 269 to 271).
         (1184, 3) if first && !state.flag(277) => {
             state.set(277, true);
             state.blackboard.insert((3, 131), 1);
-            out.actions.extend([Action::FadeOut { seconds: 0.25, wait: true }, Action::PlayFmv { movie: 40 }, Action::MoveHero { locator: 44 }]);
+            out.actions.extend([Action::FadeOut { seconds: 0.25, wait: true }, Action::ReturnTransition { slot: 131 }, Action::PlayFmv { movie: 40 }, Action::MoveHero { locator: 44 }]);
         }
         // E9 (220 set): type 3 value 1 for eW 130 and the replacement load without a fade.
         (1184, 5) if first => {
@@ -17018,16 +17025,21 @@ pub fn on_activate(pack: u32, state: &mut GameState) -> Vec<Action> {
         // SPEC-0041 822 CB2: value 1 for eW 60 puts the hero at locator 2 with the camera; else 50
         // for eW 50 puts it at locator 6 walking to point 8 (each marks the scene done); both
         // values reset; the exit opened.
+        // From the mines the walk is waited and the exit opened only after it, a choice of this
+        // build while R-0309 asks (as 864's arrival does, reports 256 and 257): locator 6 lies in
+        // trigger 2's volume on the lift floor, and opened at once the exit fired on the next tick
+        // and took the hero straight back down to 864 (user's report 263).
         822 => {
             let (v60, v50) = (state.take_message(2, 60), state.take_message(2, 50));
-            state.set_word(822, 5, 1);
             if v60 == 1 {
+                state.set_word(822, 5, 1);
                 state.set_word(822, 4, 1);
                 vec![Action::MoveHero { locator: 2 }, Action::ReturnCamera { preset: -1, release: true }]
             } else if v50 == 50 {
                 state.set_word(822, 4, 1);
-                vec![Action::MoveHero { locator: 6 }, Action::WalkHero { locator: 8, wait: false, orient: false }]
+                vec![Action::MoveHero { locator: 6 }, Action::WalkHero { locator: 8, wait: true, orient: false }, Action::Bits { word: 5, set: 1, clear: 0 }]
             } else {
+                state.set_word(822, 5, 1);
                 Vec::new()
             }
         }
@@ -19147,10 +19159,16 @@ fn castle_activate(state: &mut GameState) -> Vec<Action> {
 /// SPEC-0030 row 156 survey: the MoveHero calls made with the probe off. The two whose locator
 /// comes from data (956 and 970's record field, 1324 and 1392's argument) are listed by the
 /// locators the spec names.
+///
+/// 822's CB2 (the arrival from the mines, locator 6) is also taken with the probe off, a choice
+/// of this build while R-0309 asks for the call's probe argument. Locator 6 lies exactly on the z
+/// of a corner shared by two outline records of the lift floor (object 7, patch set 8), so the
+/// floor's list test counts an even number there (SPEC-0018 Ground probe step 3) and a probe
+/// falls through to the shaft's foot, 166 below, in the walls (user's report 263).
 pub fn move_hero_unprobed(pack: u32, locator: usize) -> bool {
     matches!(
         (pack, locator),
-        (732, 4 | 5) | (735, 4) | (956 | 970, 2) | (1077 | 1129 | 1217, 1) | (1220, 25) | (1253, 0..=2) | (1382 | 1392, 0)
+        (732, 4 | 5) | (735, 4) | (822, 6) | (956 | 970, 2) | (1077 | 1129 | 1217, 1) | (1220, 25) | (1253, 0..=2) | (1382 | 1392, 0)
     )
 }
 
@@ -22247,7 +22265,12 @@ mod tests {
         // hero and marks the scene done, so CB7 does not run.
         assert!(on_trigger(822, 3, enter(2), &mut s).actions.is_empty());
         s.blackboard.insert((2, 50), 50);
-        assert_eq!(on_activate(822, &mut s)[0], Action::MoveHero { locator: 6 });
+        let arrival = on_activate(822, &mut s);
+        assert_eq!(arrival[0], Action::MoveHero { locator: 6 });
+        // Report 263: the walk to point 8 is waited, and only then is the exit opened.
+        assert_eq!(arrival[1..], [Action::WalkHero { locator: 8, wait: true, orient: false }, Action::Bits { word: 5, set: 1, clear: 0 }]);
+        assert!(on_trigger(822, 3, enter(2), &mut s).actions.is_empty());
+        s.set_word(822, 5, 1);
         let out = on_trigger(822, 3, enter(2), &mut s).actions;
         assert!(out.contains(&Action::PlayAnim { obj: 7, speed: 1.0, wait: false }) && out.last() == Some(&Action::ReplaceExterior { slot: 60, plane: -1 }));
         assert!(on_trigger(822, 7, enter(4), &mut s).actions.is_empty());

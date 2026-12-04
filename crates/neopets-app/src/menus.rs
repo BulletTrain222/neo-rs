@@ -443,6 +443,9 @@ pub struct ItemView {
     /// for none).
     pub equipped_ids: [i32; 3],
     pub cloak: bool,
+    /// The cloak group's two icons (SPEC-0035 G.12, Cloak group, cloak owned): the hero's cloak
+    /// entry and its body entry (-1 for none).
+    pub cloak_ids: [i32; 2],
     pub mote_counts: [u32; 14],
     /// The shared Mote selection (0 to 13, 255 "No Mote") and the boot direction table of the
     /// second quick panel (SPEC-0021), which the Charms tab runs.
@@ -452,7 +455,7 @@ pub struct ItemView {
 
 impl Default for ItemView {
     fn default() -> Self {
-        Self { grid_counts: [0; 20], neopoints: 0, charms: [-1; 14], quests: [-1; 60], marker: -1, hero: 0, motes: [-1; 3], equipped: [false; 3], equipped_ids: [-1; 3], cloak: false, mote_counts: [0; 14], mote_selection: 255, mote_table: [255; 120] }
+        Self { grid_counts: [0; 20], neopoints: 0, charms: [-1; 14], quests: [-1; 60], marker: -1, hero: 0, motes: [-1; 3], equipped: [false; 3], equipped_ids: [-1; 3], cloak: false, cloak_ids: [-1; 2], mote_counts: [0; 14], mote_selection: 255, mote_table: [255; 120] }
     }
 }
 
@@ -2047,7 +2050,8 @@ pub fn item_draws(fe: &Frontend, flow: &Flow, lines: &[Vec<u8>; 2]) -> Vec<Draw>
             dump(fe, n, 0);
         }
     }
-    // NEOPETS_TRACE_NODES=n,m: the subtrees of nodes n and m, once (diagnostic).
+    // NEOPETS_TRACE_NODES=n,m: the subtrees of nodes n and m (or kXX, of section C key XX), once
+    // (diagnostic).
     static NODES_DUMPED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     if let Ok(v) = std::env::var("NEOPETS_TRACE_NODES") {
         if !NODES_DUMPED.swap(true, std::sync::atomic::Ordering::Relaxed) {
@@ -2058,7 +2062,12 @@ pub fn item_draws(fe: &Frontend, flow: &Flow, lines: &[Vec<u8>; 2]) -> Vec<Draw>
                     dump(fe, c, depth + 1);
                 }
             }
-            for n in v.split(',').filter_map(|t| t.trim().parse::<usize>().ok()).filter(|&n| n < fe.nodes.len()) {
+            // "kC2" names the node of section C key 0xC2.
+            let node_of = |t: &str| match t.trim().strip_prefix('k') {
+                Some(k) => u32::from_str_radix(k, 16).ok().and_then(|k| fe.key(k)),
+                None => t.trim().parse::<usize>().ok(),
+            };
+            for n in v.split(',').filter_map(node_of).filter(|&n| n < fe.nodes.len()) {
                 dump(fe, n, 0);
             }
         }
@@ -2138,6 +2147,28 @@ pub fn item_draws(fe: &Frontend, flow: &Flow, lines: &[Vec<u8>; 2]) -> Vec<Draw>
     let art: Vec<usize> = fe.key(0x9F).map(|g| fe.children(g)).unwrap_or_default();
     let art_of = |id: i32| usize::try_from(id).ok().and_then(|i| art.get(i).copied());
     let equip_icons: Vec<usize> = fe.key(0xBE).map(|g| fe.children(g)).unwrap_or_default();
+    // The cloak group (SPEC-0035 G.12, Cloak group, cloak owned): the slot-8 group of element
+    // 0xC2 shown while the cloak is owned holds two ringed icons (handler 9), at left edges 105
+    // and 82. The spec names them "the cloak's icon and the current body item's icon", taken here
+    // in that order: the first holds the cloak entry, the second the body entry, so the cloak
+    // swap trades their art. Their disc art is a wand, which both showed (user's reports 264 and
+    // 265).
+    let cloak_icons: Vec<usize> = {
+        fn walk(fe: &Frontend, n: usize, out: &mut Vec<usize>) {
+            out.push(n);
+            for c in fe.children(n) {
+                walk(fe, c, out);
+            }
+        }
+        let mut sub = Vec::new();
+        if let Some(g) = fe.key(0xC2) {
+            walk(fe, g, &mut sub);
+        }
+        sub.iter()
+            .find(|&&n| fe.nodes[n].handler == 8 && fe.nodes[n].mode == 2)
+            .map(|&g| fe.children(g).into_iter().filter(|&c| fe.nodes[c].handler == 9).collect())
+            .unwrap_or_default()
+    };
     out = out
         .into_iter()
         .filter_map(|d| match d {
@@ -2150,6 +2181,8 @@ pub fn item_draws(fe: &Frontend, flow: &Flow, lines: &[Vec<u8>; 2]) -> Vec<Draw>
                 }
                 let id = if let Some(k) = equip_icons.iter().position(|&c| c == node) {
                     Some(pc.items.view.equipped_ids.get(k).copied().unwrap_or(-1))
+                } else if let Some(k) = cloak_icons.iter().position(|&c| c == node) {
+                    Some(pc.items.view.cloak_ids.get(k).copied().unwrap_or(-1))
                 } else if tab == 2 && nd.handler == 2 && (nd.arg as usize) < 20 {
                     // A cell past the owned quest items is empty: no icon. (The grid's 0 means
                     // empty, but item 0 is a real quest item, a note, so the id alone drew that

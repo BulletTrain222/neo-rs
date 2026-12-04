@@ -315,6 +315,58 @@ impl Ground {
         self.owned.iter().map(|o| (o.id, o.object)).collect()
     }
 
+    /// Diagnostic: each entry the probe at (x, z) tries, with what it found (patch id, object,
+    /// pose, gate, list test, sampled height).
+    pub fn probe_steps(&self, x: f32, z: f32, owner: &dyn Fn(usize) -> Option<OwnerPose>) -> Vec<String> {
+        let Some(rec) = self.cell_at(x, z) else { return vec!["no cell".into()] };
+        let count = i32_at(&self.grid, rec + 0x08).unwrap_or(0).max(0) as usize;
+        let entries = rec + u32_at(&self.grid, rec + 0x0C).unwrap_or(0) as usize;
+        let mut out = Vec::new();
+        for e in 0..count.min(MAX_ENTRIES) {
+            let at = entries + CELL_ENTRY * e;
+            let (Some(id), Some(index)) = (i32_at(&self.grid, at), i32_at(&self.grid, at + 4)) else { continue };
+            let (set, patches, pose, object) = if id == 0 {
+                (&self.set[..], &self.patches, None, None)
+            } else {
+                let Some(o) = self.owned.iter().find(|o| o.id == id) else {
+                    out.push(format!("entry {e}: id {id} index {index}: no owner"));
+                    continue;
+                };
+                let Some(pose) = owner(o.object) else {
+                    out.push(format!("entry {e}: id {id} index {index} object {}: no pose", o.object));
+                    continue;
+                };
+                (&o.set[..], &o.patches, Some(pose), Some(o.object))
+            };
+            let Some(Some(p)) = patches.get(index as usize) else {
+                out.push(format!("entry {e}: id {id} index {index}: no patch"));
+                continue;
+            };
+            let (sx, sz, raise) = pose.map_or((x, z, 0.0), |q| q.map(x, z));
+            if object.is_some() {
+                let n = i32_at(set, p.at + 0x50).unwrap_or(0).clamp(0, 4096) as usize;
+                let base = p.at + u32_at(set, p.at + 0x54).unwrap_or(0) as usize;
+                let f = |o: usize| u32_at(set, o).map_or(0.0, f32::from_bits);
+                for k in 0..n {
+                    let r = base + 0x70 * k;
+                    let q = [f(r + 0x10), f(r + 0x18), f(r + 0x1C)];
+                    let counts = outline_record_counts(sx, sz, f(r + 8), f(r + 0x68), q);
+                    let dz = sz - f(r + 8);
+                    if counts || dz.abs() < 3.0 || (dz - f(r + 0x68)).abs() < 3.0 {
+                        out.push(format!("  record {k}: origin ({:.3}, {:.3}) z extent {:.3} row {q:?} side {:.4} counts {counts}", f(r), f(r + 8), f(r + 0x68), sx * q[0] + sz * q[1] + q[2]));
+                    }
+                }
+            }
+            out.push(format!(
+                "entry {e}: id {id} index {index} object {object:?} gate {} list {} sample {:?} raise {raise}",
+                gate_passes(set, p.at, self.mask),
+                count < 2 || list_test_in(set, p, sx, sz),
+                sample_in(set, p, sx, sz).map(|s| s.0)
+            ));
+        }
+        out
+    }
+
     /// The probe with placed-object patches (SPEC-0018 Ground probe steps 2 and 4): an entry
     /// whose patch id names a placed object's inline model set is tried only while `owner`
     /// gives that object's pose (the object drawn, its draw-test byte set); the point is mapped

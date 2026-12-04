@@ -5324,8 +5324,11 @@ fn sync_atmos_overlay(mut commands: Commands, state: Option<Res<PlayState>>, mut
     let spec_w = out.map_or(0.0, |o| 0.6 * o.b[3].clamp(0.0, 128.0) / 128.0);
     // The gated haze is then scaled to 0.7 by the user's choice (user report 140: the night
     // swamp 722 went nearly black under it; "lighter everywhere"), about 0.43 at full gate.
+    // In 696 the user asked for a stronger purple instead (user report 266, "I can barely notice
+    // it"): its scale is 1.15, about 0.71 at full gate, so 722 keeps the lighter haze of report 140.
     // NEOPETS_HAZE_SCALE overrides the scale (diagnostic).
-    let scale = std::env::var("NEOPETS_HAZE_SCALE").ok().and_then(|v| v.trim().parse::<f32>().ok()).unwrap_or(0.7);
+    let base = if state.as_ref().is_some_and(|s| s.play.world.pack == 696) { 1.15 } else { 0.7 };
+    let scale = std::env::var("NEOPETS_HAZE_SCALE").ok().and_then(|v| v.trim().parse::<f32>().ok()).unwrap_or(base);
     let wl = if gate > 0.0 { scale * (1.0 - (1.0 - (w * gate).clamp(0.0, 1.0)).powf(1.4)) } else { spec_w };
     let colour = out.map(|o| Color::srgba(o.b[0].clamp(0.0, 255.0) / 255.0, o.b[1].clamp(0.0, 255.0) / 255.0, o.b[2].clamp(0.0, 255.0) / 255.0, wl));
     match overlays.iter_mut().next() {
@@ -7250,6 +7253,11 @@ fn play_trace(
             for (gi, g) in play.world.groups.iter().enumerate().filter(|(_, g)| g.kind == 4) {
                 let members: Vec<(i32, [f32; 3], i32)> = g.breakables.iter().map(|&m| (m, usize::try_from(m).ok().and_then(|m| play.world.breakables.get(m)).map_or([0.0; 3], |b| b.position()), usize::try_from(m).ok().and_then(|m| play.world.breakables.get(m)).map_or(-1, |b| b.state))).collect();
                 println!("      switch group {gi}: {members:?}");
+                for &m in &g.breakables {
+                    if let Some(v) = usize::try_from(m).ok().and_then(|m| play.world.breakables.get(m)).and_then(|b| b.volume) {
+                        println!("        member {m} volume kind {} centre {:?} axes {:?} extents {:?} radius {} height {}", v.kind, v.centre, v.axes, v.extents, v.radius, v.height);
+                    }
+                }
             }
         }
         // NEOPETS_TRACE_DROP=n: the developer menu's coin drop (with item 160) on tick n.
@@ -7699,6 +7707,10 @@ fn play_trace(
         // current world on that tick: each point's height (or "-" for none) (diagnostic).
         if let Some(v) = std::env::var("NEOPETS_TRACE_PROBE").ok().map(|v| v.split(',').filter_map(|t| t.trim().parse::<f32>().ok()).collect::<Vec<f32>>()).filter(|v| v.len() == 7) {
             if v[0] as u64 == play.ticks {
+                println!("      probe at ({}, {}) ceiling {}: {:?}; mask {:?}; posed {:?}", v[1], v[2], v[6], play.world.probe(v[1], v[2], v[6]), play.world.collis_mask, play.world.owner_poses.keys().collect::<Vec<_>>());
+                for line in play.world.probe_steps(v[1], v[2]) {
+                    println!("        {line}");
+                }
                 let mut z = v[2];
                 while z <= v[4] {
                     let mut row = format!("      probe z {z:7.1}:");
@@ -8154,6 +8166,15 @@ fn play_trace(
             r.apply(&mut play, &mut input);
         }
         play.tick(&input, pad);
+        // NEOPETS_TRACE_MOVIES: a trace has no movie player; with this switch the queued movies
+        // count as played at once and the hand-off runs (diagnostic).
+        if std::env::var_os("NEOPETS_TRACE_MOVIES").is_some() && !play.state.movie_queue.is_empty() {
+            for m in std::mem::take(&mut play.state.movie_queue) {
+                play.state.movies.insert(m);
+                println!("      movie {m} played (trace) on tick {}", play.ticks);
+            }
+            play.after_movies();
+        }
         // NEOPETS_COOP=1 (diagnostic): player 2 joins on tick 1 and walks ahead, jumping every 90
         // ticks; its position is printed every 30 ticks (docs/MULTIPLAYER.md step 2).
         if std::env::var_os("NEOPETS_COOP").is_some() {

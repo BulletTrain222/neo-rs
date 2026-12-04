@@ -130,7 +130,7 @@ pub struct World {
     push_spheres: Vec<([f32; 3], f32)>,
     all_spheres: Vec<(u16, [f32; 3], f32)>,
     /// SetWorldCollisMask's gate word (0 at load).
-    collis_mask: u16,
+    pub collis_mask: u16,
     neighbours: Neighbours,
     /// Teleport planes (doors), the arrival-door list (tag 0x0E) and the entry records.
     pub planes: Vec<TeleportPlane>,
@@ -594,6 +594,11 @@ impl World {
         self.planes.iter().position(|pl| plane_touched(pl, p, reach))
     }
 
+    /// Diagnostic: each cell entry the ground probe at (x, z) tries.
+    pub fn probe_steps(&self, x: f32, z: f32) -> Vec<String> {
+        self.ground.as_ref().map_or(Vec::new(), |g| g.probe_steps(x, z, &|o| self.owner_poses.get(&o).copied()))
+    }
+
     /// Diagnostic: the probed ground height at (x, z) under ceiling c, when found.
     pub fn ground_at(&self, x: f32, z: f32, c: f32) -> Option<f32> {
         let h = self.probe(x, z, c);
@@ -666,6 +671,24 @@ impl World {
                 let low = if v.axis[1] * v.height < 0.0 { v.centre[1] - v.height.abs() } else { v.centre[1] };
                 ([v.centre[0], low, v.centre[2]], v.height.abs(), v.radius, v.number)
             })
+            .collect()
+    }
+
+    /// The state 1 or 3 breakables' box volumes that push the hero, within `reach` of `at` plus
+    /// the box's size: (box, trigger number). SPEC-0018 Breakable cylinders against characters:
+    /// the list B walk sends kinds 4 and 7 to the list-A box handlers, the box response when the
+    /// third extent (+0x2C) is above 0. SPEC-0048 Breakable entry: the load sets a type-4
+    /// volume's flags word to 0x21 and any other to 9, so by the moving-rectangle rule a type-4
+    /// box pushes and a type-7 one does not. Pack 1225's vine door (switch group 25 to 27) is
+    /// such a box; without it the door never stopped the hero (user's report 267).
+    fn breakable_boxes(&self, at: [f32; 3], reach: f32) -> Vec<(BoxShape, u16)> {
+        self.breakables
+            .iter()
+            .filter(|b| matches!(b.state, 1 | 3))
+            .filter_map(|b| b.volume)
+            .filter(|v| matches!(v.kind, 4 | 7) && ground::moving_rect_pushes(if v.kind == 4 { 0x21 } else { 9 }) && v.extents[2] > 0.0)
+            .filter(|v| (v.centre[0] - at[0]).hypot(v.centre[2] - at[2]) < reach + v.extents.iter().map(|e| e.abs()).sum::<f32>())
+            .map(|v| (BoxShape { origin: v.centre, axes: v.axes, extents: v.extents }, v.number))
             .collect()
     }
 
@@ -1039,6 +1062,9 @@ pub enum Job {
     ReloadTransition(u32),
     /// A script's StartEnterInterior: enter the pack as an interior at entry record 0.
     EnterInterior(u32),
+    /// The movie hand-off with a return transition (SPEC-0026 Playback and handoff, steps 2 and
+    /// 6): T reloaded with the pack, landed on at its entry record 0 and made current.
+    ReturnTransition(u32),
 }
 
 /// A region character standing in a world (SPEC-0006 kind-3 placement): drawn at its
@@ -2294,6 +2320,8 @@ pub struct Play {
     other_marker: i32,
     /// The pending exterior replacement was requested with movies queued.
     replace_after_movie: bool,
+    /// SetReturnTransitionForFMV's pack, kept until the next movie hand-off (SPEC-0030 row 146).
+    return_transition: Option<u32>,
     /// The Mote colour rows (SPEC-0023 section 25; 0x2DCA60, one RGB row per Mote 160 to 173).
     mote_glow_rgb: [[u8; 3]; 14],
     landing_rumble: (usize, f32, f32),
@@ -3145,6 +3173,7 @@ impl Play {
             rumble_presets: Vec::new(),
             other_marker: -1,
             replace_after_movie: false,
+            return_transition: None,
             mote_glow_rgb: [[0; 3]; 14],
             landing_rumble: (5, 0.0, 0.0),
             motor: None,
@@ -3573,8 +3602,13 @@ impl Play {
         self.cut = None;
         self.cut_target = None;
         // A joiner's reload after a movie is the host's (a new welcome follows it).
+        // Step 2: with the exterior current, a return transition is reloaded into T in place of
+        // T's own pack (and made current, step 6); the return transition is cleared either way.
+        let back = self.return_transition.take().filter(|_| self.world.buffer == Buffer::Exterior);
         if self.job.is_none() && !self.net_follow {
-            if let Some(pack) = self.other.as_ref().map(|o| o.pack) {
+            if let Some(pack) = back {
+                self.job = Some(Job::ReturnTransition(pack));
+            } else if let Some(pack) = self.other.as_ref().map(|o| o.pack) {
                 self.job = Some(Job::ReloadTransition(pack));
             }
             let (at, facing) = (self.player.loco.position(), self.player.loco.facing);
@@ -4250,9 +4284,20 @@ impl Play {
                 // probe results kept as they come (0.0 off the grid, a rejected candidate above
                 // the ceiling): with no accepted ground the locator's own y is kept.
                 Action::MoveHero { locator } => {
+                    // The probe sees the objects as they stand now: an object set by InitObjOn has
+                    // its ground live in the same tick (SPEC-0028 section 7.1), and on the tick a
+                    // world loads the poses of its objects were not yet taken.
+                    self.refresh_owner_poses();
                     if let Some(&(l, g)) = self.world.entries.get(locator) {
                         let p = self.world.pack;
                         let y = if level::move_hero_unprobed(p, locator) { l[1] } else { self.ground_in(p, l[0], l[2], l[1] + 4.0).unwrap_or(l[1]) };
+                        // NEOPETS_TRACE_MOVEHERO: the height MoveHero takes, with the objects that
+                        // own ground and those with a pose (diagnostic).
+                        if std::env::var_os("NEOPETS_TRACE_MOVEHERO").is_some() {
+                            let sets = self.world.ground.as_ref().map_or(Vec::new(), |g| g.object_sets());
+                            let anims: Vec<_> = sets.iter().map(|&(_, o)| (o, self.world.object_anims.get(o).map(|a| (a.state, a.scripted, a.drawn)), self.object_matrix(p, o).is_some())).collect();
+                            println!("      MOVEHERO locator {locator} of {p} at {l:?}: y {y}; owners (object, anim, matrix) {anims:?}; posed {:?}; mask {:?}; probe {:?}", self.world.owner_poses.iter().map(|(k, q)| (*k, [q.current[12], q.current[13], q.current[14]], q.current[5])).collect::<Vec<_>>(), self.world.ground.as_ref().map(|g| g.mask), self.world.probe(l[0], l[2], l[1] + 4.0));
+                        }
                         // MoveHero moves no camera (SPEC-0027 Return to normal): the script's
                         // SetToNormalCamera places it, or the follow camera glides in.
                         self.place_hero(([l[0], y, l[2]], g));
@@ -4271,6 +4316,7 @@ impl Play {
                     }
                 }
                 Action::MoveHeroProbed { locator } => {
+                    self.refresh_owner_poses();
                     if let Some(&(l, g)) = self.world.entries.get(locator) {
                         let y = self.ground_in(pack, l[0], l[2], l[1] + 4.0).unwrap_or(l[1]);
                         self.place_hero(([l[0], y, l[2]], g));
@@ -4374,6 +4420,9 @@ impl Play {
                 Action::ActStart { stage } => self.act_start(stage),
                 Action::PlayFmv { movie } => {
                     self.state.queue_movie(movie);
+                }
+                Action::ReturnTransition { slot } => {
+                    self.return_transition = self.boot.areas.packs.get(slot).copied();
                 }
                 Action::StartEffect { slot, camera } => self.start_placed(pack, slot, camera),
                 Action::SwitchEffect { slot, on } => self.switch_placed(pack, slot, on),
@@ -12212,7 +12261,7 @@ impl Play {
     /// The pack a pending door job wants loaded.
     pub fn job_pack(&self) -> Option<u32> {
         match self.job? {
-            Job::FromExterior { pack: p, .. } | Job::Replace(p, _) | Job::ReloadTransition(p) | Job::EnterInterior(p) => Some(p),
+            Job::FromExterior { pack: p, .. } | Job::Replace(p, _) | Job::ReloadTransition(p) | Job::EnterInterior(p) | Job::ReturnTransition(p) => Some(p),
         }
     }
 
@@ -12274,6 +12323,28 @@ impl Play {
                 if !std::mem::take(&mut self.replace_after_movie) {
                     self.fade_in_after_load = Some(0);
                 }
+            }
+            Job::ReturnTransition(_) => {
+                // The resident T is released; the new T runs its Init, the hero lands on its
+                // entry record 0 (plane -1) and it is made current, so its activate-world runs.
+                // The load takes the immediate path: no post-load fade-in (step 7).
+                if let Some(old) = self.other.as_ref().map(|o| o.pack) {
+                    self.forget_world(old);
+                }
+                self.other = Some(world);
+                self.init_other();
+                let landing = self.other.as_ref().and_then(|o| {
+                    o.landing(-1, false, false).or_else(|| {
+                        let (l, g) = o.entries.first().copied()?;
+                        Some((o.snap(l, 8.0), g))
+                    })
+                });
+                if let Some(o) = self.other.take() {
+                    self.other = Some(std::mem::replace(&mut self.world, o));
+                }
+                self.arrive(landing.unwrap_or(([0.0; 3], [1.0, 0.0, 0.0])));
+                self.last_door = format!("after the movie: transition {} made current at entry record 0", self.world.pack);
+                self.activated();
             }
             Job::ReloadTransition(_) => {
                 // SPEC-0026 (the world reload): the reloaded pack's Init runs at load
@@ -14103,11 +14174,17 @@ impl Play {
         self.state.aggressive = self.characters.iter().filter(|c| c.pack == pack && !c.inactive && c.dying.is_none() && c.enemy.as_ref().is_some_and(|e| e.state == 19 && !e.is_dead())).filter_map(|c| c.entity).collect();
         self.slot_arrived.retain(|(p, _)| *p == pack || self.other.as_ref().is_some_and(|o| o.pack == *p));
         // The switch-group stages whose 0.4 s has passed become breakable.
-        let (now, cur) = (self.ticks, self.world.pack);
-        let due: Vec<usize> = self.chain_arms.iter().filter(|a| a.0 == cur && a.2 <= now).map(|a| a.1).collect();
-        self.chain_arms.retain(|a| a.0 == cur && a.2 > now);
-        for i in due {
-            if let Some(b) = self.world.breakables.get_mut(i).filter(|b| b.state == 3) {
+        // The wait runs on when the other resident world becomes current in the meantime (pack
+        // 1225's vine door stands by its border with 1184): it had been dropped then, leaving the
+        // stage in state 3 for good, where every hit is swallowed (found while looking at user's
+        // report 267; the report's events show no swap in that window). A stage whose world is
+        // no longer resident is left to the reload's start-mode pass.
+        let now = self.ticks;
+        let due: Vec<(u32, usize)> = self.chain_arms.iter().filter(|a| a.2 <= now).map(|a| (a.0, a.1)).collect();
+        self.chain_arms.retain(|a| a.2 > now);
+        for (p, i) in due {
+            let w = if p == self.world.pack { Some(&mut self.world) } else { self.other.as_mut().filter(|o| o.pack == p) };
+            if let Some(b) = w.and_then(|w| w.breakables.get_mut(i)).filter(|b| b.state == 3) {
                 b.state = 1;
             }
         }
@@ -21586,6 +21663,7 @@ impl Play {
         // SPEC-0018 Breakable cylinders against characters (the list B walk; a cell's list only
         // narrows the same set): each state 1 or 3 breakable with an upright cylinder volume.
         let breakable_cylinders = if noclip { Vec::new() } else { self.world.breakable_cylinders(hero_at, 40.0) };
+        let breakable_boxes = if noclip { Vec::new() } else { self.world.breakable_boxes(hero_at, 40.0) };
         // SPEC-0018 Cylinders (kind 3) against the hero (R-0238): bit 1 skips the record, bit 0
         // makes it solid (the trigger group's bits 3, 8 and 6 push only with bit 0, which no
         // record on disc has with them). Bit 2's world-surface test is not built (no record has
@@ -21720,6 +21798,18 @@ impl Play {
                     // the feet never enter the top gate (the build's R-0244 rule is gone). A top
                     // face sets the floor flag, so a box top holds the hero (user report 100).
                     box_floor |= contact::resolve_floor(p, &world.boxes, contact::HERO_RADIUS).1;
+                    // The intact breakables' boxes (`breakable_boxes`), with the hero's own
+                    // radius; a contact also reports the volume's trigger number, as a breakable
+                    // cylinder's does.
+                    for (b, number) in &breakable_boxes {
+                        if let Some((face, n, dist)) = contact::push(*p, b, contact::HERO_RADIUS) {
+                            for k in 0..3 {
+                                p[k] += n[k] * dist;
+                            }
+                            box_floor |= face == 1 && n[1].abs() > 0.9;
+                            breakable_hits.borrow_mut().push(*number);
+                        }
+                    }
                 }
                 // SPEC-0028 Character versus moving placed objects: into each object's rest frame,
                 // its boxes and spheres, the push back to world space.
@@ -24709,6 +24799,18 @@ impl Play {
         v.equipped = [e[0][h].is_some(), e[2][h].is_some(), e[1][h].is_some()];
         v.equipped_ids = [e[0][h], e[2][h], e[1][h]].map(|x| x.map_or(-1, |id| id as i32));
         v.cloak = count(126) > 0;
+        // The cloak swap exchanges the body entry and the cloak entry (SPEC-0021 Tattered Cloak);
+        // this build keeps the body item in place and a worn flag, so the two entries are
+        // derived: while worn the body entry is the cloak and the cloak entry the body item. The
+        // strip's body icon shows the body entry (SPEC-0035 14.1, it changes at once on a swap).
+        let body = v.equipped_ids[1];
+        if v.cloak {
+            v.cloak_ids = if self.cloak_worn { [body, 126] } else { [126, body] };
+            if self.cloak_worn {
+                v.equipped_ids[1] = 126;
+                v.equipped[1] = true;
+            }
+        }
         v.mote_counts = std::array::from_fn(|k| count(160 + k as i32));
         v.mote_selection = self.mote_panel.selection;
         v.mote_table = self.mote_table;
