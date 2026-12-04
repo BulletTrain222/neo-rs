@@ -1135,7 +1135,7 @@ fn main() {
                 (controls_page::page_mouse, controls_page::page_input, controls_page::grab_cursor, bindings::read_pad, dev_spawn::picker_input, dev_menu::dev_mouse, dev_menu::dev_input, menu_view::menu_mouse, read_input, coop::read_coop, net::type_address, net::net_step, step_sim, stream_worlds).chain(),
                 (browse_resources, cycle_textures, toggle_view, choose_action, orbit_camera, toggle_hud, toggle_autopilot, sync_haze, sync_atmos_overlay),
                 (show_sim, show_browser),
-                (apply_texture, apply_model, skin_hero, sync_worlds, sync_zones, sync_uv_scroll, (play_frame, coop::draw_others, coop::split_cameras, coop::main_view_layer, coop::player_tags, sync_hero_items, sync_hero_glows, sync_effect_models, debris_view::sync_debris).chain(), (sync_characters, sync_attachments).chain(), (sync_shots, sync_aim_marker, cloud_fx::sync, arc_view::sync, arc_view::sync_rainbow, cloud_view::sync_golem, storm_arena::animate, stage_view::drift_wisps, shadow_view::sync_shadows, shadow_view::sync_sun, shadow_view::mark_faint, shadow_view::sync_casters, shadow_view::heroes_unshadowed), (effect_view::sync_effects, effect_view::sync_trails), foliage_view::sync_bushes, sync_objects, sync_items, (hud_view::sync_hud::<0>, hud_view::sync_hud::<1>, hud_view::sync_hud::<2>, hud_view::sync_hud::<3>).chain(), hud_view::sync_textbox, menu_view::sync_menu, sync_fade, dev_menu::free_camera, (dev_menu::show_panel, dev_menu::show_toast, show_boss_box, show_auto_box), perf::perf_overlay).chain(),
+                (apply_texture, apply_model, skin_hero, sync_worlds, sync_zones, sync_uv_scroll, (play_frame, coop::draw_others, coop::split_cameras, coop::main_view_layer, coop::player_tags, sync_hero_items, sync_hero_glows, sync_effect_models, debris_view::sync_debris).chain(), (sync_characters, sync_attachments).chain(), (sync_shots, sync_rope, sync_aim_marker, cloud_fx::sync, arc_view::sync, arc_view::sync_rainbow, cloud_view::sync_golem, storm_arena::animate, stage_view::drift_wisps, shadow_view::sync_shadows, shadow_view::sync_sun, shadow_view::mark_faint, shadow_view::sync_casters, shadow_view::heroes_unshadowed), (effect_view::sync_effects, effect_view::sync_trails), foliage_view::sync_bushes, sync_objects, sync_items, (hud_view::sync_hud::<0>, hud_view::sync_hud::<1>, hud_view::sync_hud::<2>, hud_view::sync_hud::<3>).chain(), hud_view::sync_textbox, menu_view::sync_menu, sync_fade, dev_menu::free_camera, (dev_menu::show_panel, dev_menu::show_toast, show_boss_box, show_auto_box), perf::perf_overlay).chain(),
             )
                 .chain(),
         );
@@ -4521,11 +4521,15 @@ fn sync_zones(
 #[derive(Component)]
 struct ShotMarker(usize);
 
-/// The Rope Gun's strand from the muzzle to the rope's endpoint (SPEC-0033 State 27). The disc
-/// draws repeated segments of resource 7's model key 159, whose draw size and joins the spec
-/// leaves open; this is this build's stand-in: one thin gold cylinder.
+/// One segment record of the Rope Gun's rope, by its index (SPEC-0046 Held items, item 36).
 #[derive(Component)]
-struct RopeStrand;
+struct RopeSegment(usize);
+
+/// The rope manager's segment records (SPEC-0046 Held items, item 36).
+const ROPE_SEGMENTS: usize = 200;
+/// The segment model's registry key: resource 7's boot model with header 61, a five-sided gold
+/// and tan striped prism one unit long along its local X (SPEC-0046 Held items, item 36).
+const ROPE_SEGMENT_KEY: u32 = 159;
 
 /// The aim-view marker (SPEC-0033 section 23; R-0280 resolved): registry model 312, the role 29
 /// child of resource 9's model container, a flat eight-pointed star outline with a white texture,
@@ -4642,6 +4646,69 @@ fn sync_aim_marker(
 #[derive(Component)]
 struct ShotTrail(usize, u64, i32);
 
+/// The Rope Gun's rope (SPEC-0046 Held items, item 36; SPEC-0040 Rope Gun cord): the rope
+/// manager's 200 segment records, each the registry model 159 read from the disc. Segment k sits
+/// at the hero-side end (the muzzle) plus k units along the rope axis, with the model's X axis
+/// along the rope; the records whose index is below the span are drawn, the one at the span's
+/// integer part shortened along X to the leftover, so the rope has its exact length. The roll
+/// about the rope comes from a basis built here (world up, then the side), not the hero's rows.
+/// Like the held Rope Gun, the segments pass no light context and are not relit. Before, the
+/// rope was this build's own plain gold cylinder, with no texture (the user's question).
+#[allow(clippy::too_many_arguments)]
+fn sync_rope(
+    mut commands: Commands,
+    state: Option<Res<PlayState>>,
+    archive: Option<ResMut<Archive>>,
+    mut segments: Query<(&RopeSegment, &mut Transform, &mut Visibility)>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut images: ResMut<Assets<Image>>,
+    mut made: Local<bool>,
+) {
+    let _span = crate::perf::span("sync_rope");
+    let Some(state) = state else { return };
+    if !*made {
+        let Some(mut archive) = archive else { return };
+        *made = true;
+        let Archive { disc, index } = &mut *archive;
+        let model = match item_model(disc, index, &mut None, ROPE_SEGMENT_KEY, state.play.world.pack) {
+            Ok(Some(m)) => m,
+            Ok(None) => return error!("rope segment model {ROPE_SEGMENT_KEY}: not found"),
+            Err(e) => return error!("rope segment model {ROPE_SEGMENT_KEY}: {e}"),
+        };
+        let parts = part_assets(&model, &mut meshes, &mut materials, &mut images);
+        for k in 0..ROPE_SEGMENTS {
+            commands.spawn((RopeSegment(k), Transform::default(), Visibility::Hidden)).with_children(|c| {
+                for (_, mesh, material) in &parts {
+                    c.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(material.clone()), bevy::light::NotShadowCaster));
+                }
+            });
+        }
+        return;
+    }
+    let line = state.play.rope_line().map(|(a, b)| (Vec3::from(a), Vec3::from(b) - Vec3::from(a))).filter(|(_, d)| d.length() > 1e-3);
+    for (seg, mut t, mut vis) in &mut segments {
+        let Some((start, d)) = line else {
+            set_if(&mut vis, Visibility::Hidden);
+            continue;
+        };
+        let span = d.length();
+        let k = seg.0 as f32;
+        if k >= span {
+            set_if(&mut vis, Visibility::Hidden);
+            continue;
+        }
+        let x = d / span;
+        let side = x.cross(Vec3::Y).try_normalize().unwrap_or(Vec3::X);
+        let up = side.cross(x);
+        // The last record is shortened along X to the leftover length.
+        let length = (span - k).min(1.0);
+        let m = Mat4::from_cols((x * length).extend(0.0), up.extend(0.0), side.extend(0.0), (start + x * k).extend(1.0));
+        set_if(&mut t, Transform::from_matrix(m));
+        set_if(&mut vis, Visibility::Visible);
+    }
+}
+
 /// Enemy projectiles of visual kind below 5 draw their trail model part, the owner's extra
 /// model part of the shot's table entry, at the shot position with the shot's frame (its
 /// forward axis and the world up vector); a shot with flight effects is drawn by them. A shot
@@ -4651,9 +4718,8 @@ struct ShotTrail(usize, u64, i32);
 fn sync_shots(
     mut commands: Commands,
     state: Option<Res<PlayState>>,
-    mut markers: Query<(&ShotMarker, &mut Transform, &mut Visibility), (Without<RopeStrand>, Without<ShotTrail>)>,
-    mut strand: Query<(&mut Transform, &mut Visibility), (With<RopeStrand>, Without<ShotMarker>, Without<ShotTrail>)>,
-    mut trails: Query<(Entity, &ShotTrail, &mut Transform, &mut Visibility), (Without<RopeStrand>, Without<ShotMarker>)>,
+    mut markers: Query<(&ShotMarker, &mut Transform, &mut Visibility), Without<ShotTrail>>,
+    mut trails: Query<(Entity, &ShotTrail, &mut Transform, &mut Visibility), Without<ShotMarker>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
@@ -4669,26 +4735,7 @@ fn sync_shots(
         for i in 0..neopets_sim::projectile::SLOTS + 8 {
             commands.spawn((ShotMarker(i), Mesh3d(mesh.clone()), MeshMaterial3d(material.clone()), Transform::default(), Visibility::Hidden, bevy::light::NotShadowCaster));
         }
-        let rope = meshes.add(Cylinder::new(0.06, 1.0));
-        let gold = materials.add(StandardMaterial { base_color: Color::srgb(0.85, 0.68, 0.36), perceptual_roughness: 0.8, ..default() });
-        commands.spawn((RopeStrand, Mesh3d(rope), MeshMaterial3d(gold), Transform::default(), Visibility::Hidden, bevy::light::NotShadowCaster));
         return;
-    }
-    for (mut t, mut vis) in &mut strand {
-        match state.play.rope_line() {
-            Some((a, b)) => {
-                let (a, b) = (Vec3::from(a), Vec3::from(b));
-                let d = b - a;
-                let l = d.length();
-                if l < 1e-3 {
-                    set_if(&mut vis, Visibility::Hidden);
-                    continue;
-                }
-                set_if(&mut t, Transform::from_translation((a + b) * 0.5).with_rotation(Quat::from_rotation_arc(Vec3::Y, d / l)).with_scale(Vec3::new(1.0, l, 1.0)));
-                set_if(&mut vis, Visibility::Visible);
-            }
-            None => *vis = Visibility::Hidden,
-        }
     }
     // The trail parts: (slot, owner, entry, position, velocity) of each live shot that has one.
     let p = &state.play;
