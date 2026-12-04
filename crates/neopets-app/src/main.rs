@@ -1054,6 +1054,7 @@ fn main() {
         .insert_resource(BossBoxOn(std::env::var_os("NEOPETS_BOSS_BOX").is_some()))
         // `--autoplay`: the autopilot turns on once play has started.
         .insert_resource(AutoplayStart(autoplay))
+        .add_systems(PreUpdate, press_keys.after(bevy::input::InputSystems))
         .init_resource::<BrowserView>()
         .init_resource::<SceneSigs>()
         .init_resource::<TextureView>()
@@ -3131,13 +3132,48 @@ fn load_state(disc: &mut Disc, index: &ArchiveIndex, old: &play::Play, id: &str)
 #[derive(Resource)]
 struct AutoplayStart(bool);
 
+/// NEOPETS_PRESS="F1@4,F3@4.5" (diagnostic): each function key pressed for one frame that many
+/// seconds after the start, for checks of the developer keys (Dev mode) in a hidden window.
+fn press_keys(time: Res<Time<bevy::time::Real>>, mut keys: ResMut<ButtonInput<KeyCode>>, mut plan: Local<Option<Vec<(KeyCode, f32, u8)>>>) {
+    const F: [KeyCode; 12] = [KeyCode::F1, KeyCode::F2, KeyCode::F3, KeyCode::F4, KeyCode::F5, KeyCode::F6, KeyCode::F7, KeyCode::F8, KeyCode::F9, KeyCode::F10, KeyCode::F11, KeyCode::F12];
+    let plan = plan.get_or_insert_with(|| {
+        std::env::var("NEOPETS_PRESS")
+            .unwrap_or_default()
+            .split(',')
+            .filter_map(|w| {
+                let (k, at) = w.trim().split_once('@')?;
+                let n: usize = k.trim().strip_prefix('F')?.parse().ok()?;
+                Some((*F.get(n.checked_sub(1)?)?, at.trim().parse().ok()?, 0))
+            })
+            .collect()
+    });
+    let now = time.elapsed_secs();
+    for (k, at, state) in plan.iter_mut() {
+        if *state == 1 {
+            keys.release(*k);
+            *state = 2;
+        } else if *state == 0 && now >= *at {
+            keys.press(*k);
+            info!("NEOPETS_PRESS: {k:?} pressed at {now:.1} s");
+            *state = 1;
+        }
+    }
+}
+
 /// F7 turns the autopilot (this build's test tool) on or off; in local co-op it steps through
 /// every player, players 2 to 4 only (you play player 1) and off.
-fn toggle_autopilot(keys: Res<ButtonInput<KeyCode>>, play: Option<ResMut<PlayState>>, mut start: ResMut<AutoplayStart>) {
+fn toggle_autopilot(keys: Res<ButtonInput<KeyCode>>, play: Option<ResMut<PlayState>>, mut start: ResMut<AutoplayStart>, settings: Res<display::DisplaySettings>, mut was_on: Local<bool>) {
     let Some(mut play) = play else { return };
+    // F7 is a developer tool: only in Dev mode (the Gameplay page); turning Dev mode off ends a
+    // running autopilot (--autoplay still starts it, as a launch switch).
+    if std::mem::replace(&mut *was_on, settings.dev_mode) && !settings.dev_mode && (play.play.autopilot.is_some() || play.play.autoplay_helpers) {
+        play.play.autopilot = None;
+        play.play.autoplay_helpers = false;
+        info!("Autopilot off (Dev mode off)");
+    }
     // NEOPETS_AUTO_HELPERS (diagnostic): --autoplay starts with players 2 to 4 only.
     let helpers = start.0 && std::env::var_os("NEOPETS_AUTO_HELPERS").is_some();
-    if keys.just_pressed(KeyCode::F7) || std::mem::take(&mut start.0) {
+    if (settings.dev_mode && keys.just_pressed(KeyCode::F7)) || std::mem::take(&mut start.0) {
         play.play.toggle_autopilot();
         if helpers && play.play.autopilot.is_some() {
             play.play.autopilot = None;
@@ -3210,8 +3246,18 @@ fn show_boss_box(mut commands: Commands, on: Res<BossBoxOn>, play: Option<Res<Pl
 
 /// F6 shows or hides the developer info panel (Tab is the game's Start key); during a boss
 /// fight it toggles the small boss box instead.
-fn toggle_hud(keys: Res<ButtonInput<KeyCode>>, mut huds: Query<&mut Node, With<Hud>>, play: Option<Res<PlayState>>, mut boss_box: ResMut<BossBoxOn>) {
+fn toggle_hud(keys: Res<ButtonInput<KeyCode>>, mut huds: Query<&mut Node, With<Hud>>, play: Option<Res<PlayState>>, mut boss_box: ResMut<BossBoxOn>, settings: Res<display::DisplaySettings>, mut was_on: Local<bool>) {
     let _span = crate::perf::span("toggle_hud");
+    // F6 is a developer tool: only in Dev mode (the Gameplay page); turning it off hides both.
+    if std::mem::replace(&mut *was_on, settings.dev_mode) && !settings.dev_mode {
+        boss_box.0 = false;
+        for mut node in &mut huds {
+            node.display = Display::None;
+        }
+    }
+    if !settings.dev_mode {
+        return;
+    }
     if keys.just_pressed(KeyCode::F6) && play.as_ref().is_some_and(|p| !p.play.boss_lines().is_empty()) {
         boss_box.0 = !boss_box.0;
         return;

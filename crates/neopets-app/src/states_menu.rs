@@ -96,6 +96,7 @@ pub fn states_menu(
     archive: Option<ResMut<crate::Archive>>,
     mut panels: Query<(Entity, &mut Text), With<StatesPanel>>,
     mut movies: Option<ResMut<crate::movie_view::Movies>>,
+    settings: Res<crate::display::DisplaySettings>,
 ) {
     let typed: Vec<Key> = typed.read().filter(|k| k.state.is_pressed()).map(|k| k.logical_key.clone()).collect();
     let Some(mut play) = play else { return };
@@ -137,7 +138,8 @@ pub fn states_menu(
     if !dev.states_open {
         // F9 opens the list, unless the report note or the developer menu has the keys.
         let test = !menu.tested && std::env::var_os("NEOPETS_TEST_STATES").is_some() && play.play.ticks > 120;
-        if (keys.just_pressed(KeyCode::F9) || test) && !dev.debug.note_open && !dev.open {
+        // F9 is a developer tool: only in Dev mode (the Gameplay page).
+        if ((settings.dev_mode && keys.just_pressed(KeyCode::F9)) || test) && !dev.debug.note_open && !dev.open {
             menu.tested = true;
             menu.speed = dev.note_begin();
             dev.states_open = true;

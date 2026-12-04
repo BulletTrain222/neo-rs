@@ -573,7 +573,7 @@ pub fn dev_mouse(moved: Res<AccumulatedMouseMotion>, sliders: Query<(&Interactio
 }
 
 /// The menu's keys and actions, before the game reads its input.
-pub fn dev_input(keys: Res<ButtonInput<KeyCode>>, gamepads: Query<&Gamepad>, bindings: Res<crate::bindings::Bindings>, page: Res<crate::controls_page::ControlsPage>, mut dev: ResMut<DevMenu>, play: Option<ResMut<PlayState>>, cameras: Query<&Transform, With<Orbit>>, mut perf: ResMut<crate::perf::PerfOverlay>, (mut frames, mut warped): (Local<u32>, Local<bool>)) {
+pub fn dev_input(keys: Res<ButtonInput<KeyCode>>, gamepads: Query<&Gamepad>, bindings: Res<crate::bindings::Bindings>, page: Res<crate::controls_page::ControlsPage>, mut dev: ResMut<DevMenu>, play: Option<ResMut<PlayState>>, cameras: Query<&Transform, With<Orbit>>, mut perf: ResMut<crate::perf::PerfOverlay>, (mut frames, mut warped): (Local<u32>, Local<bool>), (settings, mut was_on): (Res<crate::display::DisplaySettings>, Local<bool>)) {
     let _span = crate::perf::span("dev_input");
     let Some(mut play) = play else { return };
     if dev.picking || dev.debug.note_open {
@@ -821,10 +821,26 @@ pub fn dev_input(keys: Res<ButtonInput<KeyCode>>, gamepads: Query<&Gamepad>, bin
     // The chord: every one of its buttons held, the last pressed this frame (not while the
     // bindings page is up, where the chord is being set).
     let chord_fired = !page.open && gamepads.iter().any(|g| crate::bindings::chord_fired(&bindings.dev_chord, |b| g.pressed(b), |b| g.just_pressed(b)));
+    // Dev mode (the Gameplay page; this build's option): the developer tools' keys work only
+    // while it is on. Turning it off closes the menu, ends the free camera, the pause, the
+    // performance overlay and the cheats (diagnostic switches such as NEOPETS_FREECAM still
+    // work with it off: they are set at the start, not by a key).
+    let on = settings.dev_mode;
+    if std::mem::replace(&mut *was_on, on) && !on {
+        dev.open = false;
+        dev.free = None;
+        dev.speed = NORMAL;
+        dev.step = false;
+        perf.on = false;
+        play.play.cheats = Default::default();
+        info!("Dev mode off: the developer tools are closed and the cheats are off");
+    }
+    let keys_on = |k: KeyCode| on && keys.just_pressed(k);
+    let chord_fired = on && chord_fired;
     // F8: the view to private/views.txt (the world, the hero's position and the drawn camera),
     // one numbered line per press, for reproducing what the player sees (a test tool of this
     // build). NEOPETS_VIEW=n (or "last") starts there again.
-    if keys.just_pressed(KeyCode::F8) {
+    if keys_on(KeyCode::F8) {
         if let Some(t) = cameras.iter().next() {
             let fc = dev.free.unwrap_or_else(|| FreeCam::from_transform(t));
             let h = play.play.player.loco.position();
@@ -878,7 +894,7 @@ pub fn dev_input(keys: Res<ButtonInput<KeyCode>>, gamepads: Query<&Gamepad>, bin
             }
         }
     }
-    if keys.just_pressed(KeyCode::F1) || chord_fired {
+    if keys_on(KeyCode::F1) || chord_fired {
         dev.open = !dev.open;
         dev.swallow = true;
         if chord_fired {
@@ -890,7 +906,7 @@ pub fn dev_input(keys: Res<ButtonInput<KeyCode>>, gamepads: Query<&Gamepad>, bin
         dev.swallow = true;
         return;
     }
-    if keys.just_pressed(KeyCode::F2) {
+    if keys_on(KeyCode::F2) {
         toggle_free(&mut dev);
     }
     // B ends the free camera while the menu is closed.
@@ -913,10 +929,10 @@ pub fn dev_input(keys: Res<ButtonInput<KeyCode>>, gamepads: Query<&Gamepad>, bin
             dev.toast = Some(("No ground under the camera".into(), 90));
         }
     }
-    if keys.just_pressed(KeyCode::F4) {
+    if keys_on(KeyCode::F4) {
         dev.speed = if dev.speed == 0 { NORMAL } else { 0 };
     }
-    if keys.just_pressed(KeyCode::F5) && dev.speed == 0 {
+    if keys_on(KeyCode::F5) && dev.speed == 0 {
         dev.step = true;
     }
     if !dev.open {

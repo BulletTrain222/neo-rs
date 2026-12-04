@@ -106,7 +106,8 @@ fn describe(world: &World, e: Entity) -> String {
 
 pub fn pick(world: &mut World, mut fired: Local<bool>) {
     let mut at: Vec<(f32, f32)> = Vec::new();
-    if world.resource::<ButtonInput<KeyCode>>().just_pressed(KeyCode::F12) {
+    // F12 is a developer tool: only in Dev mode (the Gameplay page).
+    if world.resource::<crate::display::DisplaySettings>().dev_mode && world.resource::<ButtonInput<KeyCode>>().just_pressed(KeyCode::F12) {
         at.push((0.5, 0.5));
     }
     if !*fired && world.resource::<Time<bevy::time::Real>>().elapsed_secs() > 7.0 {

@@ -35,7 +35,7 @@ const MODES: [&str; 3] = ["Windowed", "Borderless", "Fullscreen"];
 /// Window sizes offered when the monitor lists no video modes.
 const FALLBACK_SIZES: [(u32, u32); 8] = [(3840, 2160), (2560, 1440), (1920, 1200), (1920, 1080), (1600, 900), (1280, 960), (1280, 720), (1024, 768)];
 /// The settings window's rows (the Display, Gameplay, Multiplayer, Sound and Mods pages').
-pub const ROWS: usize = 90;
+pub const ROWS: usize = 91;
 /// The Sound page's rows (page 3): Master, Music, Ambience, Sound effects, Voices, Jingles,
 /// Menu sounds, Movies.
 pub const SOUND_ROWS: [usize; 8] = [53, 54, 55, 56, 57, 58, 59, 60];
@@ -43,7 +43,11 @@ pub const SOUND_ROWS: [usize; 8] = [53, 54, 55, 56, 57, 58, 59, 60];
 pub const SOUND_PAGE: u8 = 3;
 /// The rows on the Gameplay page, which shares the Display page's window and settings file; the
 /// other rows are the Display page's.
-pub const GAMEPLAY_ROWS: [usize; 6] = [17, 18, 19, 20, ATTACK_TURN_ROW, CAMERA_TURN_ROW];
+pub const GAMEPLAY_ROWS: [usize; 7] = [17, 18, 19, 20, ATTACK_TURN_ROW, CAMERA_TURN_ROW, DEV_MODE_ROW];
+/// The Gameplay page's Dev mode row (this build's option, the user's request of 2026-12-04): on,
+/// the developer tools' keys work (README "Developer tools": F1 and the pad chord, F2 to F9 and
+/// F12); off (the default), they do nothing. End's bug report works either way.
+pub const DEV_MODE_ROW: usize = 90;
 /// The Gameplay page's Attack turn row (this build's option).
 pub const ATTACK_TURN_ROW: usize = 44;
 /// The Gameplay page's Camera turning row (this build's option).
@@ -466,6 +470,9 @@ pub struct DisplaySettings {
     /// to its bottom (`FOV_RANGE`; ORIGINAL_FOV by default, the original's view). Camera plays
     /// (story scenes) keep their own.
     pub fov: u8,
+    /// The Gameplay page's Dev mode (`DEV_MODE_ROW`; off by default). NEOPETS_DEV_MODE=1 turns
+    /// it on for a run (diagnostic).
+    pub dev_mode: bool,
     /// The Display page's Monitor (this build's option): the monitor's name the window is put on
     /// (`Screen::id`), or None for Current (the monitor the window is on, as before).
     pub monitor: Option<String>,
@@ -475,7 +482,7 @@ pub struct DisplaySettings {
 
 impl Default for DisplaySettings {
     fn default() -> Self {
-        Self { mode: 0, size: (1000, 600), aspect: 0, scale: 4, smooth: true, aa: 2, sharp_textures: true, bloom: 0, colour: 1, ao: true, original_foliage: false, char_shadows: 1, world_shadows: false, shadow_quality: 2, shadow_distance: 2, fps: 2, movies: true, buttons: 0, dpad_hud: true, menu_edges: true, original_neighbour: false, graphics_api: 0, light_shafts: false, water_reflections: false, coop_revive: true, coop_split: 0, coop_partner: true, upnp: false, net_port: crate::net::PORT, coop_together: true, coop_doors_alone: false, coop_range: 60, coop_keep_playing: false, coop_bump: false, coop_scene_full: true, coop_players: 2, coop_pads: [0; 4], coop_tags: true, steady_turn: true, camera_waits: true, coop_colours: [0, 1, 2, 3], fov: ORIGINAL_FOV, monitor: None, sound: SoundLevels::default() }
+        Self { mode: 0, size: (1000, 600), aspect: 0, scale: 4, smooth: true, aa: 2, sharp_textures: true, bloom: 0, colour: 1, ao: true, original_foliage: false, char_shadows: 1, world_shadows: false, shadow_quality: 2, shadow_distance: 2, fps: 2, movies: true, buttons: 0, dpad_hud: true, menu_edges: true, original_neighbour: false, graphics_api: 0, light_shafts: false, water_reflections: false, coop_revive: true, coop_split: 0, coop_partner: true, upnp: false, net_port: crate::net::PORT, coop_together: true, coop_doors_alone: false, coop_range: 60, coop_keep_playing: false, coop_bump: false, coop_scene_full: true, coop_players: 2, coop_pads: [0; 4], coop_tags: true, steady_turn: true, camera_waits: true, coop_colours: [0, 1, 2, 3], fov: ORIGINAL_FOV, dev_mode: false, monitor: None, sound: SoundLevels::default() }
     }
 }
 
@@ -535,6 +542,7 @@ impl DisplaySettings {
                 "coop tags" => s.coop_tags = v != "false",
                 "attack turn" => s.steady_turn = v != "original",
                 "camera turning" => s.camera_waits = v != "original",
+                "dev mode" => s.dev_mode = v == "on",
                 "field of view" => s.fov = v.parse::<u8>().map_or(s.fov, |d| d.clamp(FOV_RANGE.0, FOV_RANGE.1)),
                 "monitor" => s.monitor = (!v.is_empty() && v != "current").then(|| v.to_string()),
                 "coop colours" => {
@@ -610,10 +618,15 @@ impl DisplaySettings {
             self.fov,
             self.monitor.as_deref().unwrap_or("current")
         ) + &SoundLevels::NAMES.iter().enumerate().map(|(k, n)| format!("{} = {}\n", n.0, self.sound.get(k))).collect::<String>()
+            + if self.dev_mode { "dev mode = on\n" } else { "dev mode = off\n" }
     }
 
     pub fn load() -> Self {
         let mut s = std::fs::read_to_string(SETTINGS_FILE).map(|t| Self::parse(&t)).unwrap_or_default();
+        // NEOPETS_DEV_MODE=1: Dev mode on for this run (diagnostic; not saved unless changed).
+        if std::env::var("NEOPETS_DEV_MODE").is_ok_and(|v| v.trim() == "1") {
+            s.dev_mode = true;
+        }
         // NEOPETS_GFX="aa,textures,bloom,colour,ao[,foliage]" (0/1 for the switches): the graphics options
         // for this run (diagnostic, for screenshot comparisons; not saved unless changed).
         // NEOPETS_SHADOWS="char,world[,quality]": the shadow settings for this run (diagnostic).
@@ -814,6 +827,7 @@ impl DisplaySettings {
             ("Best times".into(), String::new()),
             // Extra save slots (user report 213; its value from mod_manager.rs).
             ("Extra save slots".into(), String::new()),
+            ("Dev mode".into(), if self.dev_mode { "On".into() } else { "Off".into() }),
         ]
     }
 
@@ -880,6 +894,7 @@ impl DisplaySettings {
             TAGS_ROW => self.coop_tags = !self.coop_tags,
             ATTACK_TURN_ROW => self.steady_turn = !self.steady_turn,
             CAMERA_TURN_ROW => self.camera_waits = !self.camera_waits,
+            DEV_MODE_ROW => self.dev_mode = !self.dev_mode,
             BUMP_ROW => self.coop_bump = !self.coop_bump,
             CUTSCENE_ROW => self.coop_scene_full = !self.coop_scene_full,
             // Left narrower, Right wider, by 5 degrees (no wrap); the mouse sets single degrees.
@@ -1509,6 +1524,7 @@ const HELP: [&str; ROWS + 1] = [
     "Included: the clock runs through the story scenes and the movies too. Left out: it stops while a movie plays or a scene holds your hero, so only your play counts.",
     "Forgets your best times (kept in private/speedrun.txt). Press twice: the first press asks.",
     "On: the load and save screens show 8 save slots. Off: the original's 4. Saves in slots 5 to 8 stay in the save file while this is off and come back when it is on. A built-in mod.",
+    "On: the developer tools work: F1 (or LB + L3 + A) the developer menu, F2 the free camera, F3 the performance overlay, F4 and F5 pause and step, F6 the info panel, F7 the autopilot, F8 save a view, F9 save states, F12 name what is in the middle of the screen. Off: those keys do nothing, and turning it off closes the tools and ends the cheats. End's bug report works either way.",
     "Back to Options.",
 ];
 
@@ -2046,13 +2062,21 @@ mod tests {
     fn viewport_fits_the_aspect() {
         assert_eq!(viewport(1920.0, 1080.0, None), (0.0, 0.0, 1920.0, 1080.0));
         // The two pages share the rows between them.
-        assert_eq!(page_rows(1), [17, 18, 19, 20, 44, 63]);
+        assert_eq!(page_rows(1), [17, 18, 19, 20, 44, 63, 90]);
         // The Camera turning row: Free by default, kept in the settings file.
         let mut c = DisplaySettings::default();
         assert!(c.camera_waits && c.rows()[CAMERA_TURN_ROW].1 == "Free");
         c.change(CAMERA_TURN_ROW, 1, &[]);
         assert!(!c.camera_waits && c.rows()[CAMERA_TURN_ROW].1 == "Original");
         assert!(!DisplaySettings::parse(&c.text()).camera_waits, "the choice is saved");
+        // The Dev mode row: Off by default (and in a settings file from before it), kept.
+        let mut c = DisplaySettings::default();
+        assert!(!c.dev_mode && c.rows()[DEV_MODE_ROW].1 == "Off");
+        assert!(!DisplaySettings::parse("camera turning = free\n").dev_mode);
+        c.change(DEV_MODE_ROW, 1, &[]);
+        assert!(c.dev_mode && c.rows()[DEV_MODE_ROW].0 == "Dev mode" && c.rows()[DEV_MODE_ROW].1 == "On");
+        assert!(DisplaySettings::parse(&c.text()).dev_mode, "the choice is saved");
+        assert!(!HELP[DEV_MODE_ROW].is_empty() && HELP[ROWS] == "Back to Options.");
         assert_eq!(page_rows(2), [37, 38, 26, 65, 39, 40, 41, 42, 28, 31, 33, 49, 50, 51, 52, 29, 30, 32, 34, 36, 45, 46, 47, 48, 43, 25, 35, 61, 62, 64]);
         // The Cutscenes row: Full screen by default, kept in the settings file.
         let mut c = DisplaySettings::default();

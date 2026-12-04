@@ -243,13 +243,18 @@ See [docs/MULTIPLAYER.md](docs/MULTIPLAYER.md) for the rules and every option.
 
 ### Developer tools
 
+These keys work only with **Dev mode** on (Options, Gameplay; off by default). `End` works
+either way.
+
 | Key | Tool |
 |---|---|
 | `F1` (pad: LB + L3 + A) | Developer menu: cheats, warps, boss teleports, story flags, character spawner, debug views |
 | `F2` | Free camera |
 | `F3` | Performance overlay |
 | `F4` / `F5` | Pause / step one tick |
+| `F6` | Info panel (in a boss fight: the boss box) |
 | `F7` | Autopilot |
+| `F8` | Save the view to `private/views.txt` |
 | `F9` | Named save states (`1` to `4` on one puts it on a memory card file for a PS2 emulator; `E` shows the file) |
 | `F12` | Name what is at the centre of the screen |
 | `End` | Save a bug report (screenshot, game state, recent input and the hero's last 10 seconds) to `private/reports/` |

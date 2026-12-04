@@ -115,13 +115,14 @@ pub fn perf_overlay(
     mut bodies: Query<(&mut Text, &PerfBody)>,
     mut bars: Query<(&mut Node, &mut BackgroundColor, &PerfBar), Without<PerfPanel>>,
     net: Option<Res<crate::net::Net>>,
-    mut started: Local<bool>,
+    (mut started, settings): (Local<bool>, Res<crate::display::DisplaySettings>),
 ) {
     // NEOPETS_F3=1 (diagnostic): the view on from the start (for a screenshot).
     if !std::mem::replace(&mut *started, true) && std::env::var_os("NEOPETS_F3").is_some() {
         overlay.on = true;
     }
-    if keys.just_pressed(KeyCode::F3) {
+    // F3 is a developer tool: only in Dev mode (the Gameplay page).
+    if settings.dev_mode && keys.just_pressed(KeyCode::F3) {
         overlay.on = !overlay.on;
     }
     let dt = time.delta_secs();
