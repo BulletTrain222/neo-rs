@@ -515,6 +515,18 @@ impl Ground {
         self.cell_at(x, z).and_then(|rec| u32_at(&self.grid, rec + 0x18)).map_or(-1, |w| (w & 0xFFFF) as i32)
     }
 
+    /// The distinct exit values of every cell of the grid, in ascending order.
+    pub fn cell_values(&self) -> Vec<i32> {
+        let mut out = std::collections::BTreeSet::new();
+        for index in 0..(self.nx.max(0) * self.nz.max(0)) as usize {
+            let rec = u32_at(&self.grid, self.table + 4 * index).filter(|&r| r != 0);
+            if let Some(w) = rec.and_then(|r| u32_at(&self.grid, r as usize + 0x18)) {
+                out.insert((w & 0xFFFF) as i32);
+            }
+        }
+        out.into_iter().collect()
+    }
+
     /// Whether the grid has a cell under (x, z).
     pub fn has_cell(&self, x: f32, z: f32) -> bool {
         self.cell_at(x, z).is_some()
@@ -794,6 +806,15 @@ mod tests {
         assert!((spawn_height(&g, [2.5, 3.0, 5.0]) - 2.5).abs() < 1e-5);
         // A probe result below -1e-7 keeps the record's y.
         assert_eq!(spawn_height(&g, [15.0, 3.0, 5.0]), 0.0, "0.0 is not below -1e-7");
+    }
+
+    #[test]
+    fn cell_values_list_each_record_once() {
+        // Cell 0's record holds exit value 0 (the low half of +0x18); cell 1 has no record.
+        let g = ground();
+        assert_eq!(g.cell_value(5.0, 5.0), 0);
+        assert_eq!(g.cell_value(15.0, 5.0), -1);
+        assert_eq!(g.cell_values(), vec![0]);
     }
 }
 

@@ -6250,6 +6250,18 @@ fn play_trace(
             None => eprintln!("Slot {k} is empty or the save file is unreadable"),
         }
     }
+    // NEOPETS_TRACE_OTHER=pack: that pack is loaded into the other buffer at the start, as a
+    // slot load restores its saved T (diagnostic; 990 with 705 after the Black Knight).
+    if let Some(t) = std::env::var("NEOPETS_TRACE_OTHER").ok().and_then(|v| v.trim().parse::<u32>().ok()) {
+        if let Err(e) = play.load_other(disc, index, t) {
+            eprintln!("NEOPETS_TRACE_OTHER: {t} could not load: {e}");
+        }
+    }
+    // NEOPETS_TRACE_PAIRS: the area pairs, and the packs the start world's cells name (the door
+    // rule for keeping a transition T; reports 326 and 327).
+    if std::env::var_os("NEOPETS_TRACE_PAIRS").is_some() {
+        println!("      PAIRS area pairs {:?}; cells of {} name {:?}", play.boot.area_pairs, play.world.pack, play.cell_packs(&play.world));
+    }
     // NEOPETS_TRACE_GOD: the developer menu's god mode from the start (diagnostic).
     if std::env::var_os("NEOPETS_TRACE_GOD").is_some() {
         play.cheats.god = true;

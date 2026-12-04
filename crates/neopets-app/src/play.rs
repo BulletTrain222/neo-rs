@@ -3630,6 +3630,24 @@ impl Play {
         }
     }
 
+    /// The packs the cells of world `w` name (a world id with a row in table B, then table A at
+    /// that slot; SPEC-0006 Pending step), as `door_target` reads one cell; ascending.
+    pub(crate) fn cell_packs(&self, w: &World) -> Vec<u32> {
+        let Some(g) = w.ground.as_ref() else { return Vec::new() };
+        let mut packs: Vec<u32> = g
+            .cell_values()
+            .into_iter()
+            .filter_map(|v| {
+                let id = w.neighbours.get(v);
+                let slot = self.boot.areas.world_ids.iter().position(|&x| id >= 0 && x == id as u32)?;
+                self.boot.areas.packs.get(slot).copied()
+            })
+            .collect();
+        packs.sort_unstable();
+        packs.dedup();
+        packs
+    }
+
     /// The neighbour pack the cell under the hero names, pairs included (the door rule's D).
     fn door_target(&self) -> Option<u32> {
         let p = self.player.loco.position();
@@ -12525,7 +12543,19 @@ impl Play {
                 // releases every buffer. Before, both were released here, so 705 (the keep gate's
                 // transition, streamed in for the Black Knight's fight) was gone on the return to
                 // 986 and its shore and sea were never drawn again (user reports 313 and 314).
-                let keep = !all && self.world.buffer == Buffer::Exterior && self.other.as_ref().is_some_and(|o| o.pack != world.pack);
+                //
+                // This build's choice until R-0315 is answered (user reports 326 and 327): the
+                // door replacement keeps T as well when T is a transition that no cell of the
+                // exterior being left names (it came with the destination, by a script call's
+                // replacement) and no cell of the new exterior names a world (nothing could stream
+                // it back). 990's door 0 back to 986 after the Black Knight is the one case: 990's
+                // cells name only 986 and 986's name no world, so releasing 705 there left the
+                // hero held in 986 and 990 ("it should be the same world as the other bug": as
+                // the script call's return). Every other paired door unloads all, as written.
+                let door_keeps = all
+                    && self.other.as_ref().is_some_and(|o| o.kind == Kind::Transition && !self.cell_packs(&self.world).contains(&o.pack))
+                    && self.cell_packs(&world).is_empty();
+                let keep = (!all || door_keeps) && self.world.buffer == Buffer::Exterior && self.other.as_ref().is_some_and(|o| o.pack != world.pack);
                 let released: Vec<u32> = [&self.world].into_iter().chain(self.other.as_ref().filter(|_| !keep)).map(|w| w.pack).collect();
                 for p in released {
                     self.kills_store(p);

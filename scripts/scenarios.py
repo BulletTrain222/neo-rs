@@ -409,6 +409,18 @@ def keeps_705_back_in_986(out):
     return None if arena and cur == '986' and other == '705' else f'arena with 705 {arena}; last: current {cur}, other {other}'
 
 
+def keeps_705_through_990s_door(out):
+    # Reports 326 and 327 (this build's choice until R-0315): 990's door 0 is a paired replacement
+    # with 986, whose cells name no world, so T (705) is kept as the script call's return keeps it.
+    if not re.search(r'door 0: replacing the exterior with 986', out):
+        return 'door 0 did not replace the exterior with 986'
+    worlds = re.findall(r'WORLDS \(SPEC-0006\): current (\d+) \(\w+\), other (none|\d+)', out)
+    if not worlds:
+        return 'no WORLDS lines'
+    cur, other = worlds[-1]
+    return None if cur == '986' and other == '705' else f'last: current {cur}, other {other}'
+
+
 def spin_glow_ends(out):
     # Reports 275 and 310: Roberta's spin glow 242 is a continuous emitter; it is stopped when the
     # spin ends (SPEC-0034 3.17, like the leap glow of SPEC-0036 Timed glow), so no 242 spawner is
@@ -703,6 +715,7 @@ SCENARIOS = [
     ('986: walking along the walkway at the vine wall, the hero is held in front of it (reports 301 and 302)', 'SPEC-0018 Hero object walls (type-10 panels, the wall branch); SPEC-0040 14A item 1', 160, 986, ['--start', '966.4,240.8,160'], {'NEOPETS_TRACE_WALKTO': '30:990,240.8', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_GOD': '1'}, vine_wall_holds),
     ('986: Roberta' + "'" + 's spin glow ends with the spin (reports 275 and 310)', 'SPEC-0034 3.17 (the spin glow 242 at T on every pass of sub-states 6 and 7); SPEC-0036 Timed glow (the same driver stops its leap glow when the sub-state ends)', 600, 986, [], {'NEOPETS_TRACE_GIVE': '10:111:1', 'NEOPETS_TRACE_USE': '20:111', 'NEOPETS_TRACE_ROBERTA': '1', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_FX': '1', 'NEOPETS_TRACE_SPAWNERS': '1', 'NEOPETS_TRACE_STICK': '200:0.7,-0.7;204:0.7,0.7;208:-0.7,0.7;212:-0.7,-0.7;216:0.7,-0.7;222:0,0', 'NEOPETS_TRACE_ATTACK': '219,232,248,264,280'}, spin_glow_ends),
     ('986: back from the Black Knight' + "'" + 's arena, 705 (the keep gate' + "'" + 's transition) is still resident (report 314)', 'SPEC-0006 Exterior replacement (the script calls release E only; T stays); SPEC-0012 Exit (705 streamed into T in the arena)', 1500, 989, [], {'NEOPETS_TRACE_BOSS': '4', 'NEOPETS_BOSS_DEFEAT': '120', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_GOD': '1'}, keeps_705_back_in_986),
+    ('990: its door 0 back to 986 after the Black Knight keeps 705 (the keep gate' + "'" + 's transition) resident (reports 326 and 327)', 'SPEC-0006 Exterior replacement and Doors (the paired case); this build' + "'" + 's choice until R-0315 (a door replacement into an exterior whose cells name no world keeps T)', 250, 990, ['--flag', '298', '--trace-to', 'door'], {'NEOPETS_TRACE_OTHER': '705', 'NEOPETS_TRACE_DOOR': '0', 'NEOPETS_TRACE_GOD': '1'}, keeps_705_through_990s_door),
     ('1171: a hit on the ladder drops the hero to the floor (reports 322 to 324)', 'SPEC-0036 Taking a hit and A knock in a hold state (the hero update clears the no-gravity word every tick)', 160, 1171, ['--start', '-374.98,3.12,-9.79'], {'NEOPETS_TRACE_CLIMB': '1', 'NEOPETS_TRACE_HURT': '120:5'}, both(has(r'  120 pos \( -374\.\d+\s+-4\.\d+.* state 41'), has(r'  140 pos \( -374\.\d+\s+-9\.\d+.* state 17'))),
     ('880: the key-20 bushes by the bridge are cut by the sword (report 321)', 'SPEC-0060 Placement step 1 (the snapped centre gates the bush logic); Behavior 6 Weapon', 200, 880, ['--start', '1343.25,-654.51,84.57', '--look', '1344.5,-650'], {'NEOPETS_TRACE_GIVE': '5:101:1', 'NEOPETS_TRACE_USE': '8:101', 'NEOPETS_TRACE_PRESSES': '40,80,120'}, has(r'bush cut at 134\d\.\d,-64\d\.\d')),
     ('1129: the sewer water, risen more than 2.3 over the hero on the kind-7 floor, kills both heroes (report 331)', 'SPEC-0057 7A rule 3 and SPEC-0055 section 9 (the deep overlay kill); SPEC-0042 1077 thread B (OverRideSecondaryHeight from platform 24); SPEC-0018 Linked overlay', 60, 1129, ['--start', '-1110.94,527.37,-9.80'], {}, both(has(r'deep overlay kill on tick 2: reference -5\.\d+, hero y -9\.7'), has(r'\n\s+3 pos \(.* state 16 '))),
