@@ -172,7 +172,12 @@ pub struct Act {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Juppie {
     pub stage: u8,
-    pub marker: Option<u8>,
+    /// The stage-complete marker (SPEC-0015 Stages): one word that a stage start sets to 0, each
+    /// locator use raises by 1 and a stun or dazed HP exit sets to the stage; the stage is
+    /// complete when it equals the stage. It had counted only the HP exits, so a stage whose
+    /// locators were all used without the HP threshold was never set back and the boss could no
+    /// longer be hurt (user's report 274, Act 3 stage 3 at 96 HP).
+    pub marker: u8,
     pub top: Top,
     cooldown: i32,
     stun: i32,
@@ -197,7 +202,7 @@ pub struct Juppie {
 
 impl Default for Juppie {
     fn default() -> Self {
-        Self { stage: 0, marker: None, top: Top::Hub { played: false }, cooldown: 0, stun: 0, counted: 0, slam_latch: false, once: false, uses: 0, started: false, spit: false, dazed: 0, spit_wait: -1, spit_count: 0, spit_done: 0, spit_fired: false, dev_death: false }
+        Self { stage: 0, marker: 0, top: Top::Hub { played: false }, cooldown: 0, stun: 0, counted: 0, slam_latch: false, once: false, uses: 0, started: false, spit: false, dazed: 0, spit_wait: -1, spit_count: 0, spit_done: 0, spit_fired: false, dev_death: false }
     }
 }
 
@@ -284,7 +289,7 @@ impl Juppie {
                 };
                 if let Some(s) = next {
                     self.stage = s;
-                    self.marker = None;
+                    self.marker = 0;
                     self.top = Top::StageStart;
                 }
             }
@@ -356,18 +361,19 @@ impl Juppie {
     /// rate 1.0 and the cadence.
     fn free(&mut self, v: &View, w: &Words, rng: &mut Rng, a: &mut Act) {
         let f = Self::fraction(v);
-        if let Some(stage) = self.marker {
-            self.marker = None;
-            match stage {
+        if self.stage > 0 && self.marker == self.stage {
+            match self.stage {
                 1 if f <= THRESHOLDS[0] => a.set_level.push(3),
                 1 => {
                     self.stage = 0;
+                    self.marker = 0;
                     a.set_level.push(0xF);
                     a.clear_level.push(1);
                 }
                 2 if f <= THRESHOLDS[1] => a.set_level.push(8),
                 2 => {
                     self.stage = 1;
+                    self.marker = 0;
                     a.set_level.push(0x10);
                     a.clear_level.push(5);
                 }
@@ -377,6 +383,7 @@ impl Juppie {
                 }
                 _ => {
                     self.stage = 2;
+                    self.marker = 0;
                     a.set_level.push(0x11);
                     a.clear_level.push(10);
                 }
@@ -413,7 +420,10 @@ impl Juppie {
         self.top = Top::Finale;
     }
 
-    /// The stage events of a slam: the first usable locator of the stage whose flag is clear.
+    /// The stage events of a slam: the first usable locator of the stage whose flag is clear,
+    /// in front (dot above 0.9) and with the head point within 10.0 of it horizontally (the
+    /// locators hang 12.5 to 15.2 above the ground, so a distance with the height in it missed
+    /// most of them: user's report 274). A use raises the stage-complete marker by 1.
     fn stage_events(&mut self, v: &View, w: &Words, a: &mut Act) -> bool {
         let Some(list) = LOCATORS.get((self.stage.max(1) - 1) as usize) else { return false };
         for &(id, flag) in *list {
@@ -427,10 +437,11 @@ impl Juppie {
                 continue;
             }
             let dot = (dx * v.facing[0] + dz * v.facing[2]) / l;
-            let head = ((v.head[0] - p[0]).powi(2) + (v.head[1] - p[1]).powi(2) + (v.head[2] - p[2]).powi(2)).sqrt();
+            let head = (v.head[0] - p[0]).hypot(v.head[2] - p[2]);
             if dot > w.cone && head < w.locator_distance {
                 a.set_level.push(flag);
                 self.uses += 1;
+                self.marker = self.marker.saturating_add(1);
                 return true;
             }
         }
@@ -484,7 +495,7 @@ impl Juppie {
                     if f > self.threshold() {
                         self.top = Top::Slam(3);
                     } else {
-                        self.marker = Some(self.stage);
+                        self.marker = self.stage;
                         self.top = Top::Slam(4);
                     }
                     return;
@@ -533,7 +544,7 @@ impl Juppie {
                 if f <= 0.0 {
                     self.death(a);
                 } else if f <= self.threshold() {
-                    self.marker = Some(self.stage);
+                    self.marker = self.stage;
                     self.top = Top::Free;
                 }
             }
@@ -720,7 +731,7 @@ mod tests {
         v.hp = 160;
         v.hero_hit = Some(1);
         j.tick(&v, &w, &mut rng);
-        assert_eq!((j.marker, j.top), (Some(1), Top::Slam(4)));
+        assert_eq!((j.marker, j.top), (1, Top::Slam(4)));
         // Recover, then free with the marker: f <= 5/6 sets level flag 3, back to the hub.
         j.tick(&view(&flags, &loc, (0x11, 1.0, true)), &w, &mut rng);
         let mut v = view(&flags, &loc, (7, 0.1, false));
@@ -741,13 +752,13 @@ mod tests {
         let none = |_: usize| None;
         let flags = |_: u16| false;
         // Stage 2 at 0.51: back to 1, level flag 0x10 set and 5 cleared.
-        let mut j = Juppie { stage: 2, marker: Some(2), top: Top::Free, ..Juppie::default() };
+        let mut j = Juppie { stage: 2, marker: 2, top: Top::Free, ..Juppie::default() };
         let mut v = view(&flags, &none, (7, 0.1, false));
         v.hp = 97;
         let a = j.tick(&v, &w, &mut rng);
         assert_eq!((j.stage, a.set_level, a.clear_level), (1, vec![0x10], vec![5]));
         // Stage 3 at 0: the death sequence (flag 0xE, finale); level flag 18 then the idle hold.
-        let mut j = Juppie { stage: 3, marker: Some(3), top: Top::Free, ..Juppie::default() };
+        let mut j = Juppie { stage: 3, marker: 3, top: Top::Free, ..Juppie::default() };
         let mut v = view(&flags, &none, (7, 0.1, false));
         v.hp = 0;
         let a = j.tick(&v, &w, &mut rng);
@@ -755,5 +766,40 @@ mod tests {
         let f18 = |f: u16| f == 18;
         j.tick(&view(&f18, &none, (7, 0.1, false)), &w, &mut rng);
         assert_eq!(j.top, Top::Idle);
+    }
+
+    /// Report 274: the locator uses count toward the stage-complete marker, and the range test
+    /// is horizontal.
+    #[test]
+    fn locator_uses_complete_the_stage() {
+        let mut rng = Rng::seeded(5);
+        let w = words();
+        let flags = |_: u16| false;
+        // Locator 104 hangs 14 above the head and 2 in front of it horizontally: used.
+        let high = |id: usize| (id == 104).then_some([0.0, 17.0, 5.0]);
+        let mut j = Juppie { stage: 3, marker: 2, top: Top::Slam(1), spit: true, ..Juppie::default() };
+        let mut v = view(&flags, &high, (0x12, 0.4, false));
+        v.hero = [0.0, 0.0, 40.0];
+        let a = j.tick(&v, &w, &mut rng);
+        assert_eq!((a.set_level, j.marker), (vec![0xB], 3));
+        // The dazed loop runs out with the boss alive (96 of 400): free, then the set-back to
+        // stage 2 (level flag 0x11 set, 10 cleared), back to the hub.
+        j.tick(&view(&flags, &high, (0x12, 1.0, true)), &w, &mut rng);
+        j.tick(&view(&flags, &high, (0x11, 1.0, true)), &w, &mut rng);
+        assert_eq!(j.top, Top::Slam(5));
+        j.dazed = 0;
+        let mut v = view(&flags, &high, (3, 0.5, false));
+        (v.hp, v.max_hp) = (96, 400);
+        j.tick(&v, &w, &mut rng);
+        assert_eq!(j.top, Top::Free);
+        let a = j.tick(&v, &w, &mut rng);
+        assert_eq!((j.stage, j.marker, a.set_level, a.clear_level, j.top), (2, 0, vec![0x11], vec![10], Top::Hub { played: false }));
+        // In stage 2 the first use leaves the stage running (marker 1 of 2).
+        let mut j = Juppie { stage: 2, top: Top::Free, ..Juppie::default() };
+        j.marker = 1;
+        let mut v = view(&flags, &high, (2, 0.5, false));
+        (v.hp, v.max_hp) = (300, 400);
+        j.tick(&v, &w, &mut rng);
+        assert_eq!((j.stage, j.top == Top::Free || matches!(j.top, Top::Slam(0) | Top::Spit(0))), (2, true));
     }
 }

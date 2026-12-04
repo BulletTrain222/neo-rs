@@ -12165,7 +12165,7 @@ impl Play {
                         let (dx, dz) = (p[0] - c.position[0], p[2] - c.position[2]);
                         let l = dx.hypot(dz).max(1e-6);
                         let dot = (dx * c.facing[0] + dz * c.facing[2]) / l;
-                        let h = ((head[0] - p[0]).powi(2) + (head[1] - p[1]).powi(2) + (head[2] - p[2]).powi(2)).sqrt();
+                        let h = (head[0] - p[0]).hypot(head[2] - p[2]);
                         Some(format!("{k}: {l:.1} dot {dot:.2} head {h:.1}"))
                     })
                     .collect();
@@ -23434,6 +23434,10 @@ impl Play {
                 let frames = self.player.hero.bone_frames();
                 let at = frames.get(joint).map_or(p, |f| placement(p, self.player.loco.facing).mul(f).t);
                 let table = self.effect_table.clone();
+                // NEOPETS_TRACE_STEPS: the footstep's dust effect, its surface code and place.
+                if std::env::var_os("NEOPETS_TRACE_STEPS").is_some() {
+                    println!("STEP DUST tick {} effect {id} (entry {entry:?}, surface {code:?}) at {at:?}; ids {:?}", self.ticks, self.dust_ids);
+                }
                 self.effects.one_shot(&table, id, at, neopets_sim::effect::IDENTITY, &mut self.rng);
             }
         }
@@ -24974,6 +24978,48 @@ impl Play {
         }
         if self.effects.live_spawners() > 0 || self.effects.live_particles() > 0 {
             names.push(format!("effects [{} spawners, {} particles]", self.effects.live_spawners(), self.effects.live_particles()));
+            // NEOPETS_TRACE_SPAWNERS: the live spawners by effect definition id (count, kept by
+            // an object or not, and the first one's place), for effects that pile up (report 275).
+            if std::env::var_os("NEOPETS_TRACE_SPAWNERS").is_some() {
+                let mut by: std::collections::BTreeMap<i32, (usize, usize, [f32; 3])> = std::collections::BTreeMap::new();
+                for s in self.effects.spawners.iter().flatten() {
+                    let id = self.effect_table.definitions.iter().find(|d| d.nodes.contains(&s.node)).map_or(-1, |d| d.id);
+                    let e = by.entry(id).or_insert((0, 0, s.position));
+                    e.0 += 1;
+                    e.1 += s.owner.is_some() as usize;
+                }
+                // Each effect's first live particle: place, size, life, colour and image group.
+                let mut seen = std::collections::BTreeSet::new();
+                for q in self.effects.particles.iter().flatten() {
+                    let id = self.effect_table.definitions.iter().find(|d| d.nodes.contains(&q.node)).map_or(-1, |d| d.id);
+                    if seen.insert(id) {
+                        let node = &self.effect_table.nodes[q.node];
+                        let group = node.material.map(|g| (g, self.effect_images.get(g).is_some_and(|i| i.image.is_some())));
+                        names.push(format!("particle of {id}: at ({:.1}, {:.1}, {:.1}) size {:?} life {:.2}/{:.2} colour {:?} group {group:?}", q.position[0], q.position[1], q.position[2], q.size, q.elapsed, q.life, q.bytes()));
+                    }
+                }
+                let list: Vec<String> = by.iter().map(|(id, (n, kept, p))| format!("{id}: {n} ({kept} kept) at {:.1},{:.1},{:.1}", p[0], p[1], p[2])).collect();
+                names.push(format!("spawners by effect [{}]", list.join("; ")));
+                // The effect objects at the world origin and who holds them.
+                let held: Vec<String> = self.effects.objects.iter().enumerate().filter_map(|(h, o)| {
+                    let o = o.as_ref()?;
+                    (o.position == [0.0; 3]).then_some(())?;
+                    let id = o.def.map_or(-1, |d| self.effect_table.definitions[d].id);
+                    let by = if self.clip_fx.values().any(|v| v.1.contains(&Some(h))) {
+                        "clip"
+                    } else if self.item_fx.values().any(|v| v.2 == h) {
+                        "item"
+                    } else if let Some((p, k)) = self.placed_fx.iter().find(|&(_, &v)| v == h).map(|(k, _)| *k) {
+                        return Some(format!("{h}: {id} by placed {p}:{k}"));
+                    } else if self.shot_fx.iter().flatten().any(|v| v.1.contains(&Some(h))) {
+                        "shot"
+                    } else {
+                        "other"
+                    };
+                    Some(format!("{h}: {id} by {by}"))
+                }).collect();
+                names.push(format!("origin objects [{}]", held.join("; ")));
+            }
         }
         let roundup: Vec<u16> = (107..=110).filter(|&f| self.state.flag(f)).collect();
         if !roundup.is_empty() {
