@@ -20187,6 +20187,15 @@ impl Play {
         }
         if std::env::var_os("NEOPETS_TRACE_FX").is_some() {
             eprintln!("[fx] tables {:?}", self.attack_fx.tables);
+            // The immediate-id glows' emitter timing: whether a released one ends on its own.
+            for id in [230, 239, 241, 242, 243, 244, 246] {
+                let Some(d) = self.effect_table.definitions.iter().find(|d| d.id == id) else { continue };
+                let nodes: Vec<String> = d.nodes.iter().map(|&n| {
+                    let a = &self.effect_table.a[self.effect_table.nodes[n].a];
+                    format!("period {} jitter {} cycles {} end gate {} looped {} per burst {} life {} gate {}", a.period, a.period_jitter, a.cycles, a.end_gate, a.looped, a.per_burst, a.life, a.gate)
+                }).collect();
+                eprintln!("[fx] glow {id}: {}", nodes.join(" | "));
+            }
         }
     }
 
@@ -20262,21 +20271,31 @@ impl Play {
             self.effects.one_shot(&table, burst, t, frame, &mut self.rng);
         }
         // The swing glows (Tor) and the spin glow (Roberta): on a sub-state change the timer and
-        // the started flag reset and the old glow is released to play out; the glow starts once
-        // its time is reached and follows T while the sub-state lasts.
+        // the started flag reset and the old glow is released; the glow starts once its time is
+        // reached and follows T while the sub-state lasts. Tor's glows are single bursts and play
+        // out. The spin glow is "at T on every pass of sub-states 6 and 7" (SPEC-0034 3.17), and
+        // its two emitters are continuous (a burst every 0.01 s, end gate -1): released alone they
+        // ran on for ever where the spin ended (user reports 275 and 310). Like the leap glow of
+        // the same driver (SPEC-0036 Timed glow, stopped on any pass with another sub-state), it is
+        // stopped on the first pass outside sub-states 6 and 7 of Roberta's attack, so no new
+        // particles are born and those alive fade out (R-0313 asks the original's stop).
         let glow = match (h, sub) {
             (0, 2) => Some((0.25, 244)),
             (0, 3) => Some((0.2, 243)),
             (0, 4) => Some((0.25, 246)),
-            (1, 6 | 7) => Some((0.0, 242)),
+            (1, 6 | 7) => Some((0.0, SPIN_GLOW)),
             _ => None,
         };
         let fx = &mut self.attack_fx;
-        if fx.glow_sub != sub {
+        let spin_left = fx.glow.is_some_and(|(id, _)| id == SPIN_GLOW) && glow.is_none_or(|(_, id)| id != SPIN_GLOW);
+        if fx.glow_sub != sub || spin_left {
             fx.glow_sub = sub;
             fx.glow_timer = 0.0;
             fx.glow_started = false;
-            if let Some(hd) = fx.glow.take() {
+            if let Some((id, hd)) = fx.glow.take() {
+                if id == SPIN_GLOW {
+                    self.effects.stop(&table, hd);
+                }
                 self.effects.release(hd);
             }
         }
@@ -20286,9 +20305,9 @@ impl Play {
                 fx.glow_started = true;
                 let hd = self.effects.add_object(neopets_sim::effect::EffectObject::new(&table, id, t, frame));
                 self.effects.update(&table, hd, None, &mut self.rng);
-                fx.glow = Some(hd);
+                fx.glow = Some((id, hd));
             }
-            if let Some(hd) = fx.glow {
+            if let Some((_, hd)) = fx.glow {
                 self.effects.set_position(hd, t);
             }
         }
@@ -26356,6 +26375,9 @@ impl Default for AttackTables {
     }
 }
 
+/// Roberta's spin glow (SPEC-0034 3.17), a continuous emitter that is stopped when the spin ends.
+const SPIN_GLOW: i32 = 242;
+
 /// The driver's live effects: (effect id, handle) per role, the glow of the current sub-state
 /// with its timer and started flag, and the burst latch of sub-state 1.
 #[derive(Default)]
@@ -26371,7 +26393,8 @@ struct AttackFx {
     aura: Option<(i32, usize)>,
     charge: Option<(i32, usize)>,
     hold: Option<(i32, usize)>,
-    glow: Option<usize>,
+    /// The swing or spin glow (its id and handle).
+    glow: Option<(i32, usize)>,
     glow_sub: u8,
     glow_timer: f32,
     glow_started: bool,

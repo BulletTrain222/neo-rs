@@ -409,6 +409,23 @@ def keeps_705_back_in_986(out):
     return None if arena and cur == '986' and other == '705' else f'arena with 705 {arena}; last: current {cur}, other {other}'
 
 
+def spin_glow_ends(out):
+    # Reports 275 and 310: Roberta's spin glow 242 is a continuous emitter; it is stopped when the
+    # spin ends (SPEC-0034 3.17, like the leap glow of SPEC-0036 Timed glow), so no 242 spawner is
+    # left in the listings after it (it was released alone and ran on at the spot for ever).
+    if 'glow Some((242' not in out:
+        return 'no spin glow started'
+    lists = re.findall(r'spawners by effect \[([^\]]*)\]', out)
+    if not lists:
+        return 'no spawner listings'
+    seen = [('242:' in l) for l in lists]
+    if not any(seen):
+        return 'no 242 spawner listed during the spin'
+    last = max(i for i, v in enumerate(seen) if v)
+    left = len(lists) - 1 - last
+    return None if left >= 3 else f'242 still listed {len(lists) - 1 - last} listings before the end: {lists[last]}'
+
+
 def rope_ends_by_the_anchor(out):
     # Report 305: the Rope Gun at 956's anchor 2 (-720.7, 34.7, -838.2) reels the hero up and the hang
     # (phase 4, SPEC-0033 State 27) leaves him beside the post under it, not hanging 6 units away.
@@ -684,6 +701,7 @@ SCENARIOS = [
     ('822: the Dark Ixi by the rocks are held to their closest navmesh, not to mesh 17 (report 255)', 'SPEC-0041 822 Update (the navmesh step); SPEC-0030 row 122; SPEC-0018 Edge cases (the degenerate triangle)', 900, 822, ['--flag', '1', '--flag', '55', '--flag', '56', '--flag', '57', '--flag', '621', '--start', '-265.1,2247.0,213.7'], dict(STILL, NEOPETS_TRACE_ENEMYMESH='30'), ixi_meshes),
     ("a Dark Ixi Spearman's missile block bounces Roberta's shots (report 255)", 'SPEC-0038 Missile defence (outer 8 sets base state 20); SPEC-0036 Quick shot meets a guarding target', 1500, 822, ['--flag', '1', '--flag', '55', '--flag', '56', '--flag', '57', '--flag', '621', '--flag', '220', '--give', '111'], dict(STILL, NEOPETS_TRACE_DEFENCE='1', NEOPETS_TRACE_SHOTBOUNCE='1', NEOPETS_TRACE_SWITCHKEY='60', NEOPETS_TRACE_PLACE='120:-128,2058,140', NEOPETS_TRACE_FACE='121:-142,2063', NEOPETS_TRACE_PRESSES='0,20,40,60,80,100'), both(has(r'defence: Dark Ixi Spearman enters outer 8'), has(r'SHOTBOUNCE a quick shot bounced off Dark Ixi Spearman'))),
     ('986: walking along the walkway at the vine wall, the hero is held in front of it (reports 301 and 302)', 'SPEC-0018 Hero object walls (type-10 panels, the wall branch); SPEC-0040 14A item 1', 160, 986, ['--start', '966.4,240.8,160'], {'NEOPETS_TRACE_WALKTO': '30:990,240.8', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_GOD': '1'}, vine_wall_holds),
+    ('986: Roberta' + "'" + 's spin glow ends with the spin (reports 275 and 310)', 'SPEC-0034 3.17 (the spin glow 242 at T on every pass of sub-states 6 and 7); SPEC-0036 Timed glow (the same driver stops its leap glow when the sub-state ends)', 600, 986, [], {'NEOPETS_TRACE_GIVE': '10:111:1', 'NEOPETS_TRACE_USE': '20:111', 'NEOPETS_TRACE_ROBERTA': '1', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_FX': '1', 'NEOPETS_TRACE_SPAWNERS': '1', 'NEOPETS_TRACE_STICK': '200:0.7,-0.7;204:0.7,0.7;208:-0.7,0.7;212:-0.7,-0.7;216:0.7,-0.7;222:0,0', 'NEOPETS_TRACE_ATTACK': '219,232,248,264,280'}, spin_glow_ends),
     ('986: back from the Black Knight' + "'" + 's arena, 705 (the keep gate' + "'" + 's transition) is still resident (report 314)', 'SPEC-0006 Exterior replacement (the script calls release E only; T stays); SPEC-0012 Exit (705 streamed into T in the arena)', 1500, 989, [], {'NEOPETS_TRACE_BOSS': '4', 'NEOPETS_BOSS_DEFEAT': '120', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_GOD': '1'}, keeps_705_back_in_986),
     ("956: the Rope Gun's hang leaves the hero beside the post under the anchor (report 305)", 'SPEC-0033 State 27 phases 3 and 4 (the reel along the rope axis; the hang pulls the muzzle to the end lowered by 2.5)', 500, 956, ['--flag', '220', '--flag', '248', '--flag', '64', '--give', '36', '--give', '98'], {'NEOPETS_TRACE_ROPE': '2@200', **STILL}, rope_ends_by_the_anchor),
     scene('956: at the lift top without the rope gun the hero says what is missing', 'SPEC-0043 956 trigger 10', 300, 956, ' -721,-834,4', (248,), {}, 'l64'),

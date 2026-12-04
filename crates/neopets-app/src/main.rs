@@ -9355,6 +9355,15 @@ fn dev_script(play: &mut play::Play, input: &mut neopets_sim::hero::HeroInput) {
             }
         }
     }
+    // NEOPETS_TRACE_USE="tick:id[,...]": the item use step on those ticks, as in the trace (to equip a weapon).
+    for g in std::env::var("NEOPETS_TRACE_USE").unwrap_or_default().split(',') {
+        let n: Vec<u64> = g.split(':').filter_map(|x| x.trim().parse().ok()).collect();
+        if let [k, id] = n[..] {
+            if k == t {
+                play.diag_use(id as u16);
+            }
+        }
+    }
     if let Some((k, c)) = std::env::var("NEOPETS_TRACE_CEILING").ok().as_deref().and_then(|v| v.split_once(':')).and_then(|(a, b)| Some((a.parse::<u64>().ok()?, b.parse::<usize>().ok()?))) {
         if k == t {
             play.diag_ceiling(c);
