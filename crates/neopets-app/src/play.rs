@@ -1836,7 +1836,7 @@ pub struct Play {
     pub bars: neopets_sim::scene::Bars,
     /// The letterbox's colour over the whole picture (SPEC-0052 module 990 tint), 0 to 1.
     pub tint: [f32; 4],
-    hero_walk: Option<([f32; 3], Option<[f32; 3]>, f32)>,
+    pub hero_walk: Option<([f32; 3], Option<[f32; 3]>, f32)>,
     pub held: bool,
     pub loads_out: usize,
     /// The pack last made current (the "last active world" of the next activation).
@@ -2029,6 +2029,11 @@ pub struct Play {
     knight_words: Option<neopets_sim::knight::Words>,
     /// The Gelert Assassin's tuning words and data constants (SPEC-0013).
     gelert_words: Option<neopets_sim::gelert::Words>,
+    /// Each Gelert's running heal aura 428 (character id, effect handle): SPEC-0013 4.9.
+    gelert_aura: Vec<(u64, usize)>,
+    /// The live light arcs' ball pairs this tick (A, B), for this build's stand-in drawing of the
+    /// arc (SPEC-0013 4.8 does not name the arc's effect; R-0310).
+    pub gelert_arcs: Vec<([f32; 3], [f32; 3])>,
     /// The live Mote power-attack objects and their boot words (SPEC-0036 Charm attack hits).
     /// The Undead Draik's spit flight effects (fire, ice).
     spit_fx: [Option<usize>; 2],
@@ -3102,6 +3107,8 @@ impl Play {
             borrowed: std::collections::HashMap::new(),
             knight_words,
             gelert_words,
+            gelert_aura: Vec::new(),
+            gelert_arcs: Vec::new(),
             reed_point: None,
             thrown_frame: Default::default(),
             head_look: Default::default(),
@@ -6320,7 +6327,7 @@ impl Play {
             // SPEC-0036 Hit on characters: a candidate passes the eligibility test, or guards
             // while the shot is armed (a guarding target is tested even when not hittable).
             let armed = s.armed();
-            let hit = self.characters.iter().enumerate().filter(|(_, c)| c.pack == pack && !c.inactive && c.dying.is_none() && !c.enemy.as_ref().is_some_and(|e| e.is_dead()) && c.townsfolk.is_none() && c.row.is_some()).filter(|(_, c)| (c.guards() && armed) || (!c.guards() && !c.unhittable() && c.knight.is_none() && c.boss.is_none() && c.faerie.is_none() && c.king.as_ref().is_none_or(|k| k.hittable()))).find_map(|(i, c)| {
+            let hit = self.characters.iter().enumerate().filter(|(_, c)| c.pack == pack && !c.inactive && c.dying.is_none() && !c.enemy.as_ref().is_some_and(|e| e.is_dead()) && c.townsfolk.is_none() && c.row.is_some()).filter(|(_, c)| (c.guards() && armed) || (!c.guards() && !c.unhittable() && c.knight.is_none() && c.boss.is_none() && c.faerie.is_none() && c.king.as_ref().is_none_or(|k| k.hittable()) && c.gelert.as_ref().is_none_or(|g| g.state.hittable()))).find_map(|(i, c)| {
                 let place = placement(c.position, c.facing);
                 let frames = c.anim.bone_frames();
                 let touches = c.anim.bones().hurt.iter().zip(&frames).any(|(&(base, length, radius), f)| {
@@ -9653,6 +9660,16 @@ impl Play {
                     continue;
                 }
             }
+            // SPEC-0013 Hero actions: a swing that reaches the Gelert Assassin while it cannot be
+            // hit has no effect at all: not landed and no hit-list entry, so no hit sound and no
+            // flash (the user's report 281: swings in its shadow slip sounded and flashed). The
+            // block against its deflect clip (blocked with a spark) is not built.
+            if let Some(g) = c.gelert.as_ref().filter(|g| !g.state.hittable()) {
+                if std::env::var_os("NEOPETS_TRACE_GELERT").is_some() {
+                    println!("GELERTPASS a swing touched the Gelert Assassin in {:?} (not hittable) on tick {}", g.state, self.ticks);
+                }
+                continue;
+            }
             // SPEC-0010 Hurt side: the Cloud Beast and its companion reach the swing only in the
             // reaction state, in the guard stance (Blocking Angle 0): a non-power swing from the
             // front (dot of the facings below 0) is blocked (counted as landed, the block
@@ -9854,6 +9871,9 @@ impl Play {
             // G7: a melee contact takes the tick; otherwise the last overlapping shot's damage
             // stands (each slot is still removed).
             let shot = by.contains("shot");
+            if std::env::var_os("NEOPETS_TRACE_GELERT").is_some() {
+                println!("GELERTHIT {by}hit the Gelert Assassin in {:?} (hittable {}) for {damage} on tick {}", c.gelert.as_ref().map(|g| g.state), c.gelert.as_ref().is_some_and(|g| g.state.hittable()), self.ticks);
+            }
             if !(shot && c.gelert_hit.is_some_and(|(_, s)| !s)) {
                 c.gelert_hit = Some((damage.max(0), shot));
             }
@@ -10029,7 +10049,9 @@ impl Play {
                 }
             }
             let rock = matches!(o.shape, neopets_sim::charm::Shape::Rock(_));
-            for (i, c) in self.characters.iter().enumerate().filter(|(_, c)| c.pack == pack && !c.inactive && c.dying.is_none() && !c.enemy.as_ref().is_some_and(|e| e.is_dead()) && !c.unhittable() && !c.own_hit_check()) {
+            // SPEC-0013 Hero actions: the Mote objects act only on targets that pass the hittable
+            // query, which the Gelert Assassin never does (no damage, no status).
+            for (i, c) in self.characters.iter().enumerate().filter(|(_, c)| c.pack == pack && !c.inactive && c.dying.is_none() && !c.enemy.as_ref().is_some_and(|e| e.is_dead()) && !c.unhittable() && !c.own_hit_check() && c.gelert.is_none()) {
                 let Some(r) = c.row else { continue };
                 let base = c.stand_in_body().map_or(c.position, |b| [b.center[0], b.center[1] - 0.5 * b.length, b.center[2]]);
                 if !o.touches(base, r.radius, r.height) || !o.list(c.id) {
@@ -18064,6 +18086,20 @@ impl Play {
         let hero = self.player.loco.position();
         let hf = self.player.loco.facing;
         let Some(words) = self.gelert_words.clone() else { return };
+        // The heal aura 428 runs from the start of animation 32 until healing phase 2 or 3 starts
+        // (SPEC-0013 4.9; its emitters never end by themselves, the user's reports 284 and 285).
+        // This build's own: an aura whose Gelert is gone, deactivated or out of phases 0 and 1 by
+        // any other way is stopped too.
+        let table = self.effect_table.clone();
+        for (gid, h) in std::mem::take(&mut self.gelert_aura) {
+            if self.characters.iter().any(|c| c.id == gid && c.pack == pack && !c.deactivated && c.gelert.as_ref().is_some_and(|g| matches!(g.state, ge::State::Heal(0 | 1)))) {
+                self.gelert_aura.push((gid, h));
+            } else {
+                self.effects.stop(&table, h);
+                self.effects.release(h);
+            }
+        }
+        self.gelert_arcs.clear();
         // A deactivated Gelert (DeactivateEntity, or 753's slot character before CharacterActivate)
         // does not run (user's report 119: its hit-count event ended the meeting early).
         let ids: Vec<u64> = self.characters.iter().filter(|c| c.pack == pack && c.gelert.is_some() && !c.held && !c.deactivated).map(|c| c.id).collect();
@@ -18108,6 +18144,7 @@ impl Play {
         let mut walls: Vec<([f32; 3], [f32; 3])> = Vec::new();
         let mut effects: Vec<(u32, [f32; 3])> = Vec::new();
         let mut levels: Vec<u16> = Vec::new();
+        let mut auras: Vec<(u64, bool, [f32; 3])> = Vec::new();
         for id in ids {
             let Some(i) = self.characters.iter().position(|c| c.id == id) else { continue };
             let c = &mut self.characters[i];
@@ -18179,7 +18216,10 @@ impl Play {
             let Some(g) = c.gelert.as_mut() else { continue };
             // NEOPETS_TRACE_GELERT: the regime, level state 0 and the state every 30 ticks.
             if std::env::var_os("NEOPETS_TRACE_GELERT").is_some() && self.ticks % 30 == 0 && !g.clone {
-                println!("      gelert tick {}: scripted {} level 0 {} state {:?}", self.ticks, g.scripted, self.state.level(0), g.state);
+                // With the running spawners of the heal aura 428 (kept or detached).
+                let nodes = self.effect_table.find(428).map(|d| self.effect_table.definitions[d].nodes.clone()).unwrap_or_default();
+                let aura = self.effects.spawners.iter().flatten().filter(|s| s.state == neopets_sim::effect::SpawnerState::Running && nodes.contains(&s.node)).count();
+                println!("      gelert tick {}: scripted {} level 0 {} state {:?} aura spawners {aura} hp {}", self.ticks, g.scripted, self.state.level(0), g.state, c.hp);
             }
             let before = g.state;
             // G7: damage only when the hit makes the boss flinch, times the time factor.
@@ -18262,7 +18302,7 @@ impl Play {
                 effects.push((e, c.position));
             }
             if let Some(on) = act.aura {
-                effects.push((if on { 428 } else { 0 }, c.position));
+                auras.push((id, on, c.position));
             }
             levels.extend(act.set_level.iter().copied());
             if let Some(d) = act.hero_damage {
@@ -18325,13 +18365,23 @@ impl Play {
         for s in new_shots {
             self.shots.submit(s);
         }
+        self.gelert_arcs = walls.clone();
         for (a, b) in walls {
             self.player.hero_shots.retain(|s| !ge::wall_stops(a, b, s.position, scale(s.dir, s.speed / 60.0)));
         }
-        let table = self.effect_table.clone();
         for (e, p) in effects {
-            if e != 0 {
-                self.effects.one_shot(&table, e as i32, p, neopets_sim::effect::IDENTITY, &mut self.rng);
+            self.effects.one_shot(&table, e as i32, p, neopets_sim::effect::IDENTITY, &mut self.rng);
+        }
+        for (gid, on, p) in auras {
+            let old = self.gelert_aura.iter().position(|&(g, _)| g == gid);
+            if on && old.is_none() {
+                let h = self.effects.add_object(neopets_sim::effect::EffectObject::new(&table, 428, p, neopets_sim::effect::IDENTITY));
+                self.effects.update(&table, h, None, &mut self.rng);
+                self.gelert_aura.push((gid, h));
+            } else if let (false, Some(k)) = (on, old) {
+                let (_, h) = self.gelert_aura.remove(k);
+                self.effects.stop(&table, h);
+                self.effects.release(h);
             }
         }
         for (damage, from) in hero_hits {
@@ -21652,6 +21702,16 @@ impl Play {
         // callback (a common enemy's attack mode 2) are not built.
         let hero_at = self.player.loco.position();
         let touch_ids = RefCell::new(Vec::new());
+        // The flat rectangle walls near the hero (SPEC-0018 Zero-radius contact of a character).
+        let flat_walls: Vec<([f32; 3], [[f32; 3]; 3], [f32; 3])> = world
+            .camera_prims
+            .iter()
+            .filter(|v| matches!(v.kind, 4 | 7) && v.flags & 0x41 != 0 && v.flags & 2 == 0 && (v.mask == 0 || v.mask & world.collis_mask != 0))
+            .filter_map(|v| match v.shape {
+                neopets_sim::trigger::Shape::Rectangle { origin, axes, extents } if extents[2] <= 0.0 && (origin[0] - hero_at[0]).hypot(origin[2] - hero_at[2]) < 60.0 + extents[0].abs() + extents[1].abs() => Some((origin, axes, extents)),
+                _ => None,
+            })
+            .collect();
         let shoved = RefCell::new(Vec::new());
         let breakable_hits = RefCell::new(Vec::new());
         // SPEC-0036 Leap, step 1: in the leap Roberta is left out of the character body contacts.
@@ -21781,6 +21841,31 @@ impl Play {
                             for k in 0..3 {
                                 p[k] += d[k];
                             }
+                        }
+                    }
+                }
+                // SPEC-0018 Zero-radius contact of a character, after the frame records (list A):
+                // each flat rectangle wall of the world (kinds 4 and 7, third extent 0 or less,
+                // class bit 0 or 6 and not bit 1, its gate mask passing the world word) that
+                // touches by the one-face test slides the hero: the position moves r - S along its
+                // normal and the velocity into it is removed (the user's report 279: 985's
+                // south-west sealing wall let him through). The earlier point is the tick's start;
+                // not built: floors and ceilings, the predicted-point retry, a depth of 0 or less
+                // (the gate's second case) and the last-displacement correction.
+                if wall_contact {
+                    for (origin, axes, extents) in &flat_walls {
+                        if let Some(depth) = contact::flat_wall_depth(*origin, *axes, *extents, *p, hero_at, contact::HERO_RADIUS).filter(|&d| d > 0.0) {
+                            let n = axes[2];
+                            for k in 0..3 {
+                                p[k] += n[k] * depth;
+                            }
+                            let vn = n[0] * vel[0] + n[1] * vel[1] + n[2] * vel[2];
+                            if vn < 0.0 {
+                                for k in 0..3 {
+                                    vel[k] -= vn * n[k];
+                                }
+                            }
+                            touched.set(true);
                         }
                     }
                 }

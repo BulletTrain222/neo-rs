@@ -330,6 +330,43 @@ def gelert_on_floor(out):
     return None if dodges >= 3 and late and not off else f'{dodges} dodges, {len(late)} samples, off the floor or mesh {off[:4]}'
 
 
+def sw_wall_holds(out):
+    # Report 279: walked straight at 985's south-west sealing wall (gate 2, face normal about
+    # (0.423, 0, 0.906) through (-656.19, -568.09)), the hero stays the body radius in front of it.
+    rows = [(int(t), float(x), float(z)) for t, x, z in re.findall(r'^\s*(\d+) pos \(\s*(\S+)\s+\S+\s+(\S+)\)', out, re.M)]
+    side = [(t, 0.423 * (x + 656.19) + 0.906 * (z + 568.09)) for t, x, z in rows if t > 905]
+    held = sum(1 for _, d in side if d < 1.3)
+    low = min((d for _, d in side), default=None)
+    return None if low is not None and low > 1.1 and held >= 100 else f'closest {low}, {held} ticks at the wall'
+
+
+def gelert_slip_untouched(out):
+    # Report 281: swings that touch the Gelert Assassin while it cannot be hit (the slip among them) reach
+    # no hit; only hits in its hittable states reach its controller.
+    slips = len(re.findall(r'GELERTPASS a swing touched the Gelert Assassin in Slip', out))
+    bad = re.findall(r'GELERTHIT .*\(hittable false\).*', out)
+    hits = len(re.findall(r'GELERTHIT .*\(hittable true\)', out))
+    return None if slips >= 10 and hits >= 1 and not bad else f'{slips} slip touches, {hits} hits, unhittable hits {bad[:3]}'
+
+
+def arc_beam_hits(out):
+    # Reports 280 and 282: a hero standing in the light arc's path is hit by the beam between the balls,
+    # which ends the loop before its 200 ticks (the balls alone diverge from him).
+    starts = {int(t): 0 for t in re.findall(r'Gelert Assassin LightArc\(1\) -> LightArc\(2\) .* on tick (\d+)', out)}
+    ends = [int(t) for t in re.findall(r'Gelert Assassin LightArc\(2\) -> LightArc\(3\) .* on tick (\d+)', out)]
+    loops = [e - max(s for s in starts if s < e) for e in ends if any(s < e for s in starts)]
+    return None if loops and all(n < 200 for n in loops) else f'arc loops {loops}'
+
+
+def heal_aura_stops(out):
+    # Reports 284 and 285: the heal aura 428 runs in healing phases 0 and 1 and is stopped when phase 3 starts.
+    rows = [(st, int(n)) for st, n in re.findall(r'gelert tick \d+: .* state (\S+) aura spawners (\d+)', out)]
+    during = [n for st, n in rows if st in ('Heal(0)', 'Heal(1)')]
+    after = [n for st, n in rows if st not in ('Heal(0)', 'Heal(1)')]
+    healed = re.search(r'Gelert Assassin Heal\(1\) -> Heal\(3\)', out)
+    return None if healed and during and min(during) > 0 and after and max(after) == 0 else f'healed {bool(healed)}, during {during}, after max {max(after, default=None)}'
+
+
 def count(pattern, want):
     def test(out):
         n = len(re.findall(pattern, out))
@@ -552,6 +589,10 @@ SCENARIOS = [
     ('1225: after two hits the vine door lets the hero through (report 267)', 'SPEC-0048 Switch groups (pack 1225 chain 25 to 27: the last stage has no volume)', 250, 1225, ['--flag', '220', '--give', '111', '--start', '-960.5,-113.7,50'], dict(STILL, NEOPETS_TRACE_SWITCHKEY='60', NEOPETS_TRACE_PLACE='120:-960.5,-113.7,50;235:-968.5,-118.9,50', NEOPETS_TRACE_FACE='121:-968.5,-118.9', NEOPETS_TRACE_PRESSES='40,80'), both(has(r'breakable 26 of 1225 broken on tick'), has(r'249 pos \(\s+-968\.\d+\s+\S+\s+-119\.'))),
     ('1217: the Act 3 Juppie uses the stage-1 fruit, and unhurt in the dazed loop starts the stage again (report 274)', 'SPEC-0015 Stages (the stage-complete marker counts locator uses; the executor sets back when the fraction is above the threshold)', 2300, 1217, [], {'NEOPETS_TRACE_BOSS': '5', 'NEOPETS_TRACE_AUTO': '2', 'NEOPETS_TRACE_GOD': '1'}, both(has(r'Juppie Slam\(1\) -> Slam\(6\) \(stage 1, hp 400\)'), has(r'Juppie Free -> Hub \{ played: false \} \(stage 0, hp 400\)'))),
     ('956: C (R2, also the attack button) fires the Rope Gun with a sword in hand (report 278)', 'SPEC-0036 Attack routine details (aim exit first: R2 held, aim mode on and an anchor selected go to state 27); SPEC-0033 Behavior 51', 500, 956, ['--flag', '220', '--flag', '248', '--flag', '64', '--give', '36', '--give', '98'], {'NEOPETS_TRACE_ROPE': '2@200', 'NEOPETS_TRACE_PRESSES': '85', **STILL}, rope_with_sword),
+    ('985: walking straight at the south-west sealing wall, the hero is held in front of it (report 279)', 'SPEC-0018 Zero-radius contact of a character (one-face test, wall branch); SPEC-0013 1 and 3 (wall SW, gate 2); SPEC-0041 985 CB4 (mask 3)', 1100, 985, [], {'NEOPETS_TRACE_BOSS': '8', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_WARP': '900:-640.4,-572,130', 'NEOPETS_TRACE_WALKTO': '905:-645.5,-590'}, sw_wall_holds),
+    ('985: sword swings in the Gelert Assassin' + "'" + 's shadow slip do nothing (report 281)', 'SPEC-0013 Hero actions (sword swing; not hittable: no effect), 4.13, G4 state F', 4000, 985, ['--give', '98'], {'NEOPETS_TRACE_BOSS': '8', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_GELERT': '1', 'NEOPETS_TRACE_NEARBOSS': '3', 'NEOPETS_TRACE_ATTACK': ','.join(str(t) for t in range(900, 4000, 15))}, gelert_slip_untouched),
+    ('985: the light arc' + "'" + 's beam hits a hero standing in its path (reports 280 and 282)', 'SPEC-0013 4.8 Light arc (balls, then the beam of radius 1.0); SPEC-0034 19.2', 2600, 985, [], {'NEOPETS_TRACE_BOSS': '8', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_BOSSHP': '900:380'}, arc_beam_hits),
+    ('985: the Gelert Assassin' + "'" + 's heal aura stops when healing ends (reports 284 and 285)', 'SPEC-0013 4.9 Heal aura (428 from animation 32 until phase 2 or 3)', 3700, 985, ['--seed', '2'], {'NEOPETS_TRACE_BOSS': '8', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_GELERT': '1', 'NEOPETS_TRACE_BOSSHP': '900:250'}, heal_aura_stops),
     ('985: the Gelert Assassin dodging Roberta' + "'" + 's shots stays on walk mesh 0 and on the floor (reports 276 and 277)', 'SPEC-0041 985 H15 (CB6: walk mesh 0 for entities 0 to 4 while level state 0 is set and 284 is clear); SPEC-0056 confinement', 3000, 985, [], {'NEOPETS_TRACE_BOSS': '8', 'NEOPETS_TRACE_ROBERTA': '1', 'NEOPETS_TRACE_AUTO': '2', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_GELERT': '1', 'NEOPETS_TRACE_ATTACK': ','.join(str(t) for t in range(900, 3000, 15))}, gelert_on_floor),
     ('822: the Dark Ixi by the rocks are held to their closest navmesh, not to mesh 17 (report 255)', 'SPEC-0041 822 Update (the navmesh step); SPEC-0030 row 122; SPEC-0018 Edge cases (the degenerate triangle)', 900, 822, ['--flag', '1', '--flag', '55', '--flag', '56', '--flag', '57', '--flag', '621', '--start', '-265.1,2247.0,213.7'], dict(STILL, NEOPETS_TRACE_ENEMYMESH='30'), ixi_meshes),
     ("a Dark Ixi Spearman's missile block bounces Roberta's shots (report 255)", 'SPEC-0038 Missile defence (outer 8 sets base state 20); SPEC-0036 Quick shot meets a guarding target', 1500, 822, ['--flag', '1', '--flag', '55', '--flag', '56', '--flag', '57', '--flag', '621', '--flag', '220', '--give', '111'], dict(STILL, NEOPETS_TRACE_DEFENCE='1', NEOPETS_TRACE_SHOTBOUNCE='1', NEOPETS_TRACE_SWITCHKEY='60', NEOPETS_TRACE_PLACE='120:-128,2058,140', NEOPETS_TRACE_FACE='121:-142,2063', NEOPETS_TRACE_PRESSES='0,20,40,60,80,100'), both(has(r'defence: Dark Ixi Spearman enters outer 8'), has(r'SHOTBOUNCE a quick shot bounced off Dark Ixi Spearman'))),

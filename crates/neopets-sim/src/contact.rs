@@ -443,6 +443,33 @@ pub fn landing_cylinder(p: [f32; 3], r: f32, h: f32, base: [f32; 3], axis: [f32;
     (p[0] - base[0]).hypot(p[2] - base[2]) <= r + radius && p[1] <= high && p[1] + h >= low
 }
 
+/// A flat rectangle (kinds 4 and 7 with a third extent of zero or less) as a wall for a moving
+/// character (SPEC-0018 Zero-radius contact of a character; One-face test of a moving body, wall
+/// branch, with the refuse flag set): the face plane runs through `origin` with normal `axes[2]`;
+/// the first in-plane axis is `axes[1]` with extent `extents[1]`, the second `axes[0]` with
+/// `extents[0]`. S is the signed distance of the position `p` from the face and t that of the
+/// earlier point `q`. With both behind the face and n.y below 0.9 the test refuses (the wall is
+/// one-sided); otherwise it touches when the crossing gate holds ((S <= r and r < t), (r <= S and
+/// t < r) or |S| <= r), p or q lies in [-r, E1 + r] on the first axis and p or q in
+/// [-r, E2 - 0.01] on the second. Returns the depth r - S. A face with |n.y| above 0.9 (a floor or
+/// a ceiling) gives None here: those branches are not built.
+pub fn flat_wall_depth(origin: Vec3, axes: [Vec3; 3], extents: [f32; 3], p: Vec3, q: Vec3, r: f32) -> Option<f32> {
+    let n = axes[2];
+    if n[1].abs() > 0.9 {
+        return None;
+    }
+    let rel = |x: Vec3| [x[0] - origin[0], x[1] - origin[1], x[2] - origin[2]];
+    let (s, t) = (dot(rel(p), n), dot(rel(q), n));
+    if s < 0.0 && t < 0.0 && n[1] < 0.9 {
+        return None;
+    }
+    if !((s <= r && r < t) || (r <= s && t < r) || s.abs() <= r) {
+        return None;
+    }
+    let within = |axis: Vec3, hi: f32| [p, q].iter().any(|&x| (-r..=hi).contains(&dot(rel(x), axis)));
+    (within(axes[1], extents[1] + r) && within(axes[0], extents[0] - 0.01)).then_some(r - s)
+}
+
 #[cfg(test)]
 mod landing_tests {
     use super::*;
@@ -482,6 +509,22 @@ mod landing_tests {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn flat_wall_vectors() {
+        // SPEC-0018 wall test vector: N = (0, 0, 1), the plane at z = 10, A extent 20 from x = 0,
+        // V extent 5 from y = 0, r = 1.175; P = (5, 0.5, 10.9), Q = (5, 0.5, 11.2): S = 0.9,
+        // t = 1.2, a hit with depth 0.275. From behind (P z 9.5, Q z 9.2): no hit.
+        let wall = |p: [f32; 3], q: [f32; 3]| super::flat_wall_depth([0.0, 0.0, 10.0], [[0.0, 1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]], [5.0, 20.0, 0.0], p, q, 1.175);
+        let d = wall([5.0, 0.5, 10.9], [5.0, 0.5, 11.2]).expect("hit");
+        assert!((d - 0.275).abs() < 1e-5);
+        assert_eq!(wall([5.0, 0.5, 9.5], [5.0, 0.5, 9.2]), None);
+        // A step through the face from in front (t 1.5, S -0.5): a hit that puts the body r in front.
+        assert!((wall([5.0, 0.5, 9.5], [5.0, 0.5, 11.5]).expect("crossing") - 1.675).abs() < 1e-5);
+        // Beyond the end (x 22) or above the top (y 5.0, past E2 - 0.01): no hit.
+        assert_eq!(wall([22.0, 0.5, 10.9], [22.0, 0.5, 11.2]), None);
+        assert_eq!(wall([5.0, 5.0, 10.9], [5.0, 5.0, 11.2]), None);
+    }
+
     #[test]
     fn mouth_sphere_push() {
         // R-0272: a 4.0 sphere at (0, 2, 0); hero feet at (3, 0, 0) moving toward it: pushed

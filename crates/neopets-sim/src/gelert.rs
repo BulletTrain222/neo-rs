@@ -13,6 +13,7 @@
 //! walkable test of a landing point and the rainbow locators. The dormant settle rule (4.14) and
 //! the unreachable shadow thrust-lunge are left out.
 
+use crate::combat::{finite_overlap, Cylinder};
 use crate::rng::Rng;
 
 type Vec3 = [f32; 3];
@@ -293,6 +294,8 @@ pub struct Gelert {
     arc_start: Vec3,
     arc_ticks: i32,
     arc_hit: bool,
+    /// The beam's centre as last drawn (the midpoint of the balls one loop tick ago).
+    arc_mid: Option<Vec3>,
     order: [usize; 8],
     rainbow_hit: bool,
     pub clone_mode: bool,
@@ -346,6 +349,7 @@ impl Gelert {
             arc_start: [0.0; 3],
             arc_ticks: 0,
             arc_hit: false,
+            arc_mid: None,
             order: [0, 1, 2, 3, 4, 5, 6, 7],
             rainbow_hit: false,
             clone_mode: false,
@@ -933,12 +937,22 @@ impl Gelert {
                     self.arc_start = [v.position[0], v.position[1] + w.arc_height, v.position[2]];
                     self.arc_ticks = 0;
                     self.arc_hit = false;
+                    self.arc_mid = None;
                     self.state = State::LightArc(2);
                     self.started = false;
                 }
             }
             2 => {
                 a.anim = Some(38);
+                // The loop counts its ticks from 1. A hit already reported, or a count above the
+                // loop length, ends the arc (its objects are freed); otherwise both balls move
+                // and the missile wall runs (4.8; SPEC-0034 19.1).
+                self.arc_ticks += 1;
+                if self.arc_hit || self.arc_ticks > w.arc_loop {
+                    self.state = State::LightArc(3);
+                    self.started = false;
+                    return;
+                }
                 let (dd, l) = (self.arc_dir, [-self.arc_dir[2], 0.0, self.arc_dir[0]]);
                 let s = std::f32::consts::FRAC_1_SQRT_2;
                 let ua = [(dd[0] + l[0]) * s, 0.0, (dd[2] + l[2]) * s];
@@ -948,16 +962,18 @@ impl Gelert {
                 let ball = |u: Vec3| [self.arc_start[0] + k * u[0], self.arc_start[1], self.arc_start[2] + k * u[2]];
                 let (pa, pb) = (ball(ua), ball(ub));
                 a.arc = Some((pa, pb));
-                // Each ball a sphere of radius 2.0 against the hero's body cylinder.
+                // The three shapes in order (SPEC-0034 19.2): each ball a sphere of radius 2.0
+                // against the hero's body cylinder, then the beam, a cylinder of radius 1.0 along
+                // A to B of this tick's length, whose centre is the one drawn a loop tick ago.
                 let touches = |p: Vec3| hdist(p, v.hero) <= 2.0 + v.hero_radius && p[1] + 2.0 >= v.hero[1] && p[1] - 2.0 <= v.hero[1] + v.hero_height;
-                if !self.arc_hit && (touches(pa) || touches(pb)) {
+                let ab = [pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]];
+                let length = (ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2]).sqrt();
+                let body = Cylinder { center: [v.hero[0], v.hero[1] + 0.5 * v.hero_height, v.hero[2]], axis: [0.0, 1.0, 0.0], radius: v.hero_radius, length: v.hero_height };
+                let beam = self.arc_mid.filter(|_| length > 0.0).is_some_and(|c| finite_overlap(&body, &Cylinder { center: c, axis: [ab[0] / length, ab[1] / length, ab[2] / length], radius: 1.0, length }));
+                self.arc_mid = Some([0.5 * (pa[0] + pb[0]), 0.5 * (pa[1] + pb[1]), 0.5 * (pa[2] + pb[2])]);
+                if touches(pa) || touches(pb) || beam {
                     self.arc_hit = true;
                     a.hero_damage = Some(w.at(0x002D_AD50));
-                }
-                self.arc_ticks += 1;
-                if self.arc_hit || self.arc_ticks >= w.arc_loop {
-                    self.state = State::LightArc(3);
-                    self.started = false;
                 }
             }
             _ => {
@@ -1294,6 +1310,48 @@ mod tests {
         assert!(!wall_stops(a, b, [5.0, 1.0, 2.0], [0.0, 0.0, -0.1]));
         assert!(!wall_stops(a, b, [5.0, 1.0, -2.0], [0.0, 0.0, 0.5]));
         assert!(wall_stops(a, b, [50.0, 1.0, 2.0], [0.0, 0.0, -0.5]));
+    }
+
+    #[test]
+    fn light_arc_balls_and_beam() {
+        // SPEC-0013 4.8 vectors: a level hero (radius 1.175, height 3.5) standing on the launch
+        // line at distance s: a ball hits on loop tick 1 at s = 3, tick 2 at 3.5, tick 5 at 4; the
+        // beam on tick 14 at s = 5, 35 at 10, 56 at 15, 77 at 20, 120 at 30, 162 at 40, 192 at 47; nothing
+        // at 50, where the arc ends on
+        // loop tick 201. Ball paths: after 30 loop ticks A = (-7.071, 11.5, 7.071).
+        let w = words();
+        let (lv, wk) = (|_: u16| true, |_: Vec3| true);
+        let ended = |_: u32| false;
+        let run = |s: f32| -> (Option<i32>, i32, Vec<(Vec3, Vec3)>) {
+            let mut rng = Rng::seeded(3);
+            let mut g = Gelert::new(&w, false, false, &mut rng);
+            g.state = State::LightArc(2);
+            g.arc_dir = [0.0, 0.0, 1.0];
+            g.arc_start = [0.0, 11.5, 0.0];
+            let v = View { position: [0.0, 10.0, 0.0], hero: [0.0, 10.0, s], hero_radius: 1.175, ..view(&lv, &wk) };
+            let (mut hit, mut balls) = (None, Vec::new());
+            for t in 1..=400 {
+                let mut a = Act::default();
+                g.light_arc(&v, &w, &mut rng, 2, &mut a, false, &ended);
+                balls.extend(a.arc);
+                if a.hero_damage.is_some() {
+                    assert_eq!(a.hero_damage, Some(20));
+                    hit = Some(t);
+                }
+                if g.state != State::LightArc(2) {
+                    return (hit, t, balls);
+                }
+            }
+            (hit, 0, balls)
+        };
+        for (s, tick) in [(3.0, 1), (3.5, 2), (4.0, 5), (5.0, 14), (10.0, 35), (15.0, 56), (20.0, 77), (30.0, 120), (40.0, 162), (47.0, 192)] {
+            let (hit, end, _) = run(s);
+            assert_eq!((hit, end), (Some(tick), tick + 1), "s = {s}");
+        }
+        let (hit, end, balls) = run(50.0);
+        assert_eq!((hit, end, balls.len()), (None, 201, 200));
+        let (pa, pb) = balls[29];
+        assert!((pa[0] + 7.071).abs() < 1e-3 && (pa[2] - 7.071).abs() < 1e-3 && pa[1] == 11.5 && (pb[0] - 7.071).abs() < 1e-3, "{pa:?} {pb:?}");
     }
 
     #[test]

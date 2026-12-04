@@ -50,6 +50,7 @@ mod book_view;
 mod menu_view;
 mod pick_view;
 mod menus;
+mod arc_view;
 mod cloud_fx;
 mod cloud_view;
 mod storm_arena;
@@ -1132,7 +1133,7 @@ fn main() {
                 (controls_page::page_mouse, controls_page::page_input, controls_page::grab_cursor, bindings::read_pad, dev_spawn::picker_input, dev_menu::dev_mouse, dev_menu::dev_input, menu_view::menu_mouse, read_input, coop::read_coop, net::type_address, net::net_step, step_sim, stream_worlds).chain(),
                 (browse_resources, cycle_textures, toggle_view, choose_action, orbit_camera, toggle_hud, toggle_autopilot, sync_haze, sync_atmos_overlay),
                 (show_sim, show_browser),
-                (apply_texture, apply_model, skin_hero, sync_worlds, sync_zones, sync_uv_scroll, (play_frame, coop::draw_others, coop::split_cameras, coop::main_view_layer, coop::player_tags, sync_hero_items, sync_hero_glows, sync_effect_models, debris_view::sync_debris).chain(), (sync_characters, sync_attachments).chain(), (sync_shots, sync_aim_marker, cloud_fx::sync, cloud_view::sync_golem, storm_arena::animate, stage_view::drift_wisps, shadow_view::sync_shadows, shadow_view::sync_sun, shadow_view::mark_faint, shadow_view::sync_casters, shadow_view::heroes_unshadowed), (effect_view::sync_effects, effect_view::sync_trails), foliage_view::sync_bushes, sync_objects, sync_items, (hud_view::sync_hud::<0>, hud_view::sync_hud::<1>, hud_view::sync_hud::<2>, hud_view::sync_hud::<3>).chain(), hud_view::sync_textbox, menu_view::sync_menu, sync_fade, dev_menu::free_camera, (dev_menu::show_panel, dev_menu::show_toast, show_boss_box, show_auto_box), perf::perf_overlay).chain(),
+                (apply_texture, apply_model, skin_hero, sync_worlds, sync_zones, sync_uv_scroll, (play_frame, coop::draw_others, coop::split_cameras, coop::main_view_layer, coop::player_tags, sync_hero_items, sync_hero_glows, sync_effect_models, debris_view::sync_debris).chain(), (sync_characters, sync_attachments).chain(), (sync_shots, sync_aim_marker, cloud_fx::sync, arc_view::sync, cloud_view::sync_golem, storm_arena::animate, stage_view::drift_wisps, shadow_view::sync_shadows, shadow_view::sync_sun, shadow_view::mark_faint, shadow_view::sync_casters, shadow_view::heroes_unshadowed), (effect_view::sync_effects, effect_view::sync_trails), foliage_view::sync_bushes, sync_objects, sync_items, (hud_view::sync_hud::<0>, hud_view::sync_hud::<1>, hud_view::sync_hud::<2>, hud_view::sync_hud::<3>).chain(), hud_view::sync_textbox, menu_view::sync_menu, sync_fade, dev_menu::free_camera, (dev_menu::show_panel, dev_menu::show_toast, show_boss_box, show_auto_box), perf::perf_overlay).chain(),
             )
                 .chain(),
         );
@@ -7417,6 +7418,29 @@ fn play_trace(
                     play.player.loco.teleport([n[0], y, n[1]], f);
                     println!("      hero warped to ({:.2}, {y:.2}, {:.2}) on tick {}", n[0], n[1], play.ticks);
                 }
+            }
+        }
+        // NEOPETS_TRACE_WALKTO="tick:x,z" (diagnostic): on that tick the hero starts the scripted
+        // stick walk toward (x, z), so a wall in the way is met head on (the user's report 279).
+        if let Some((k, p)) = std::env::var("NEOPETS_TRACE_WALKTO").ok().as_deref().and_then(|v| v.split_once(':')).and_then(|(k, p)| Some((k.trim().parse::<u64>().ok()?, p.split_once(',')?))) {
+            if let (true, Ok(x), Ok(z)) = (k == play.ticks, p.0.trim().parse::<f32>(), p.1.trim().parse::<f32>()) {
+                let y = play.player.loco.position()[1];
+                play.hero_walk = Some(([x, y, z], None, f32::MAX));
+            }
+        }
+        // NEOPETS_TRACE_NEARBOSS=d (diagnostic): every tick the hero's x and z are put d units from
+        // the primary Gelert Assassin along the line between them, facing it; the hero's state is
+        // kept, so swings run on (the user's report 281: swings in its slip).
+        if let Some(d) = std::env::var("NEOPETS_TRACE_NEARBOSS").ok().and_then(|v| v.trim().parse::<f32>().ok()) {
+            let h = play.player.loco.position();
+            let pack = play.world.pack;
+            if let Some(b) = play.characters.iter().find(|c| c.pack == pack && !c.inactive && c.gelert.as_ref().is_some_and(|g| !g.clone)).map(|c| c.position) {
+                let (dx, dz) = (h[0] - b[0], h[2] - b[2]);
+                let l = dx.hypot(dz).max(1e-3);
+                play.player.loco.body.position[0] = b[0] + dx / l * d;
+                play.player.loco.body.position[2] = b[2] + dz / l * d;
+                play.player.loco.facing = [-dx / l, 0.0, -dz / l];
+                play.player.loco.target = play.player.loco.facing;
             }
         }
         // NEOPETS_BOSS_HP="tick:hp;tick:hp": every boss of the current world set to that health on
