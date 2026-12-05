@@ -579,6 +579,11 @@ pub(super) fn write_op(w: &mut Writer, op: &neopets_sim::effect::Op) {
             write_frame(w, frame);
             w.v3(*at);
         }
+        Op::HoldAge { handle, age } => {
+            w.u8(18);
+            w.u32(*handle as u32);
+            w.f32(*age);
+        }
     }
 }
 
@@ -607,6 +612,7 @@ pub(super) fn read_op(kind: u8, r: &mut Reader) -> Option<neopets_sim::effect::O
         15 => Op::Target { handle: r.u32()? as usize, at: r.v3()? },
         16 => Op::Position { handle: r.u32()? as usize, at: r.v3()? },
         17 => Op::Placement { handle: r.u32()? as usize, frame: read_frame(r)?, at: r.v3()? },
+        18 => Op::HoldAge { handle: r.u32()? as usize, age: r.f32()? },
         _ => return None,
     })
 }
@@ -747,7 +753,7 @@ impl Event {
             1 => Event::Sound(Request::Play { id: r.u32()? as usize, block: r.u32()?, cue: r.i32()?, volume: r.i32()?, pan: read_pan(r)? }),
             2 => Event::Sound(Request::Set { id: r.u32()? as usize, volume: r.i32()?, pan: read_pan(r)? }),
             3 => Event::Sound(Request::Stop { id: r.u32()? as usize }),
-            k @ 10..=17 => Event::Fx(read_op(k, r)?),
+            k @ 10..=18 => Event::Fx(read_op(k, r)?),
             20 => Event::Stinger(r.i32()?),
             21 => Event::Emote(r.u32()?, r.u32()?, r.u32()?),
             22 => Event::Movie(r.u16()?),

@@ -2068,6 +2068,12 @@ pub struct Play {
     npc_audit: HashMap<u64, ([f32; 3], u32, f32, u32, u32, u32, u32)>,
     /// The Darkest Faerie's cast glow.
     faerie_glow: Option<usize>,
+    /// SPEC-0054 Orb visuals and SPEC-0029 Behavior 19: the flight effect (id, handle) of each of
+    /// the Darkest Faerie's own four slots (0) and of the duel's shared four (1).
+    orb_fx: [[Option<(i32, usize)>; 4]; 2],
+    /// SPEC-0054 throw burst: the 5001 and 5002 objects of the main controller and loop A (0) and
+    /// of loop B (1).
+    burst_fx: [[Option<usize>; 2]; 2],
     /// The summoner of the next spawn-by-key request (SPEC-0029 Behavior 31).
     summon_owner: Option<u64>,
     /// The breakables' flying pieces (SPEC-0048 Piece flight).
@@ -2146,6 +2152,8 @@ pub struct Play {
     /// SPEC-0011 Thorn hits: the five-record hazard pool, its contact radius, and the thorn
     /// shots' positions by pool slot as of the last tick.
     thorns: neopets_sim::thorn::Pool,
+    /// Each hazard record's effect object (definition 467), while the record is in use.
+    thorn_fx: [Option<usize>; neopets_sim::thorn::RECORDS],
     thorn_radius: f32,
     thorn_shots: [Option<[f32; 3]>; neopets_sim::projectile::SLOTS],
     /// The last hit, for the status line.
@@ -2315,6 +2323,8 @@ pub struct Play {
     /// Status displays by character (the hero is u64::MAX): the display, its effect object and
     /// last tick's active statuses.
     displays: HashMap<u64, (neopets_sim::status::Display, Option<usize>, [bool; 14])>,
+    /// Fire's two more effect instances, at attach points 0 and 1 (SPEC-0034 5.4).
+    status_extra: HashMap<u64, [Option<usize>; 2]>,
     /// Colour-override slot 0 per display (SPEC-0046 draw step 6; SPEC-0034 section 21).
     overrides: HashMap<u64, neopets_sim::status::Override>,
     /// The resident worlds' foliage (SPEC-0060), by pack.
@@ -3016,6 +3026,7 @@ impl Play {
             wheel_spin: None,
             display_mask: HashMap::new(),
             displays: HashMap::new(),
+            status_extra: HashMap::new(),
             overrides: HashMap::new(),
             foliage: HashMap::new(),
             stage_foliage: None,
@@ -3039,6 +3050,8 @@ impl Play {
             spit_fx: [None; 2],
             npc_audit: Default::default(),
             faerie_glow: None,
+            orb_fx: [[None; 4]; 2],
+            burst_fx: [[None; 2]; 2],
             grab_rumble: -1,
             drop_refuse: 0,
             showcase_fx: None,
@@ -3166,6 +3179,7 @@ impl Play {
             attack_mgr: Default::default(),
             alarms: HashMap::new(),
             thorns: Default::default(),
+            thorn_fx: [None; neopets_sim::thorn::RECORDS],
             thorn_radius,
             thorn_shots: [None; neopets_sim::projectile::SLOTS],
             last_hit: String::new(),
@@ -4062,6 +4076,9 @@ impl Play {
         // The pool's slots are reset when a world starts (here: when a world is made current).
         self.shots.reset();
         self.thorns.reset();
+        for h in self.thorn_fx.iter_mut().filter_map(Option::take) {
+            self.effects.release(h);
+        }
         self.thorn_shots = [None; neopets_sim::projectile::SLOTS];
         // SPEC-0025: the region reset clears the remembered glow indices; a named map area is
         // the location a save names.
@@ -6315,15 +6332,16 @@ impl Play {
         body
     }
 
-    /// SPEC-0036 Roberta full-charge hold effect and Timed glow: effect 239 at the hero's frame
-    /// (started, then updated there each pass) and effect 0xF1 at the hero + (0, 0.5, 0) on its
-    /// flat facing (started when not live, then moved); each stops when its timer says so.
+    /// SPEC-0036 Roberta full-charge hold effect and Timed glow: effect 239 at the weapon tip T
+    /// (started, then updated there each pass; only while the wand is drawn, SPEC-0034 3.17) and
+    /// effect 0xF1 at the hero + (0, 0.5, 0) on its flat facing (started when not live, then
+    /// moved); each stops when its timer says so.
     fn roberta_displays_step(&mut self) {
         let (sub, f) = match (self.hero_index, self.player.r_attack.as_ref()) {
             (1, Some(a)) => (a.sub, a.f),
             _ => (0, 0),
         };
-        let shown = self.r_displays.step(sub, f);
+        let shown = self.r_displays.step(sub, f, self.player.weapon_drawn);
         let table = self.effect_table.clone();
         let p = self.player.loco.position();
         let fw = unit([self.player.loco.facing[0], 0.0, self.player.loco.facing[2]]);
@@ -14621,6 +14639,7 @@ impl Play {
         self.with_boss_target(Self::draik_step);
         self.with_boss_target(Self::faerie_step);
         self.with_boss_target(Self::fyora_step);
+        self.orb_effects_step();
         self.with_boss_target(Self::serpent_step);
         self.mesmerize_beams_step();
         self.mice_step();
@@ -18927,8 +18946,10 @@ impl Play {
     /// height from the ground probe started 8 above (Medium-Low). The hazards then tick: contact
     /// with the hero's body (radius word 0x2DCB20) deals the thorn damage (10) and waits 120
     /// ticks; after the 60-tick growth each swing whose weapon volume (radius 1.0, length 2.5
-    /// from the grip) reaches one counts a strike, and the third removes it. Not built: any
-    /// drawn hazard (the spec names no model or effect).
+    /// from the grip) reaches one counts a strike, and the third removes it. The hazard is drawn
+    /// as effect definition 467, started at its position when claimed and its particle held at
+    /// age 1.0 s once the growth ends; the removal releases it and plays 470 there (SPEC-0011
+    /// Thorn hits, G-021).
     fn thorn_step(&mut self, hero: [f32; 3]) {
         let pack = self.world.pack;
         let malice = self.characters.iter().any(|c| c.pack == pack && c.dying.is_none() && c.sister.as_ref().is_some_and(|s| s.class == 13 && !s.dead()));
@@ -18937,7 +18958,17 @@ impl Play {
             if let (Some(last), None) = (self.thorn_shots[k], slot.as_ref()) {
                 if malice {
                     let y = self.world.ground_at(last[0], last[2], last[1] + 8.0).unwrap_or(last[1]);
-                    self.thorns.spawn([last[0], y, last[2]]);
+                    let at = [last[0], y, last[2]];
+                    if let Some(r) = self.thorns.spawn(at) {
+                        let table = self.effect_table.clone();
+                        if let Some(old) = self.thorn_fx[r].take() {
+                            self.effects.release(old);
+                        }
+                        let h = self.effects.add_object(neopets_sim::effect::EffectObject::new(&table, neopets_sim::thorn::EFFECT, at, neopets_sim::effect::IDENTITY));
+                        self.effects.update(&table, h, None, &mut self.rng);
+                        self.thorn_fx[r] = Some(h);
+                        self.last_fx = format!("thorn hazard {r}: effect {} at ({:.1}, {:.1}, {:.1}), definition {} on tick {}", neopets_sim::thorn::EFFECT, at[0], at[1], at[2], if table.find(neopets_sim::thorn::EFFECT).is_some() { "found" } else { "missing" }, self.ticks);
+                    }
                 }
             }
             self.thorn_shots[k] = now;
@@ -18953,14 +18984,30 @@ impl Play {
         });
         let reaches = move |p: [f32; 3]| blade.is_some_and(|(a, b)| neopets_sim::combat::segment_distance(a, b, p, p) <= 1.0);
         let swing = blade.map(|_| (self.player.swing_serial, &reaches as &dyn Fn([f32; 3]) -> bool));
+        let at: Vec<Option<[f32; 3]>> = (0..neopets_sim::thorn::RECORDS).map(|k| self.thorns.get(k).map(|h| h.position)).collect();
         let events = self.thorns.tick(&touches, swing, self.sister_words.thorn_max_hits);
+        let grown: Vec<usize> = self.thorns.grown().collect();
+        for k in grown {
+            if let Some(h) = self.thorn_fx[k] {
+                self.effects.hold_age(h, 1.0);
+            }
+        }
         for ev in events {
             match ev {
                 neopets_sim::thorn::Event::Contact(_) => {
                     let d = self.enemy_damage(self.sister_words.special_damage[0] as f32, false, -1, 1.0);
                     self.hero_hit(d, 0.0, false, [0.0, 0.0, 1.0], "a thorn".into());
                 }
-                neopets_sim::thorn::Event::Removed(i) => self.last_boss = format!("thorn hazard {i} removed on tick {}", self.ticks),
+                neopets_sim::thorn::Event::Removed(i) => {
+                    if let Some(h) = self.thorn_fx[i].take() {
+                        self.effects.release(h);
+                    }
+                    if let Some(p) = at[i] {
+                        let table = self.effect_table.clone();
+                        self.effects.one_shot(&table, neopets_sim::thorn::REMOVED_EFFECT, p, neopets_sim::effect::IDENTITY, &mut self.rng);
+                    }
+                    self.last_boss = format!("thorn hazard {i} removed on tick {}", self.ticks);
+                }
             }
         }
     }
@@ -19354,6 +19401,9 @@ impl Play {
             for &(fx, at) in &act.impacts {
                 self.effects.one_shot(&table, fx, at, neopets_sim::effect::IDENTITY, &mut self.rng);
             }
+            if act.burst {
+                self.burst_start(usize::from(duel), from);
+            }
             for &(burst, at) in &act.summons {
                 // The burst by the slot-1 key facing her forward; the bolt by the slot-0 key
                 // facing away from her; both drop item 172.
@@ -19374,6 +19424,74 @@ impl Play {
                 let at = add(self.player.loco.position(), p.offset);
                 self.player.loco.body.position = at;
                 self.knock_hero(p.velocity);
+            }
+        }
+    }
+
+    /// SPEC-0054 Sounds and effects, throw burst: pair `k` (0 the main controller and loop A, 1
+    /// loop B) is moved to the new place, 5001 at 0.5 and 5002 at 2.5 above `at`; an emitter still
+    /// alive is not started again (the update starts only an object with nothing live).
+    fn burst_start(&mut self, k: usize, at: [f32; 3]) {
+        let table = self.effect_table.clone();
+        for (j, (id, up)) in neopets_sim::darkest::BURST.into_iter().enumerate() {
+            let p = [at[0], at[1] + up, at[2]];
+            let h = match self.burst_fx[k][j].filter(|&h| self.effects.objects.get(h).is_some_and(|o| o.is_some())) {
+                Some(h) => h,
+                None => self.effects.add_object(neopets_sim::effect::EffectObject::new(&table, id, p, neopets_sim::effect::IDENTITY)),
+            };
+            self.effects.set_position(h, p);
+            self.effects.update(&table, h, None, &mut self.rng);
+            self.burst_fx[k][j] = Some(h);
+        }
+        self.last_fx = format!("throw burst 5001/5002 (pair {k}) on tick {}", self.ticks);
+    }
+
+    /// The orb flight effects, once per tick after the boss steps: SPEC-0054 Orb visuals (each of
+    /// the Darkest Faerie's slots shows its kind's flight effect from the launch and moved with
+    /// it; when the slot clears the effect is drained; the impact is her own act's) and SPEC-0029
+    /// Behavior 19 (the duel's slots: types 0, 1 and 3 effect 1119, type 2 2127). Also the throw
+    /// burst's tail: 5002 is stopped once 5001 has ended. With no Faerie in the current world her
+    /// slots draw nothing; the duel's slots are cleared by the Fyora step when she is gone.
+    fn orb_effects_step(&mut self) {
+        let pack = self.world.pack;
+        let own: [Option<(i32, [f32; 3])>; 4] = self
+            .characters
+            .iter()
+            .find(|c| c.pack == pack && c.faerie.is_some())
+            .and_then(|c| c.faerie.as_ref())
+            .map_or([None; 4], |f| f.slots.map(|s| s.map(|s| (neopets_sim::darkest::KIND_EFFECTS[s.kind.min(6) as usize].0, s.position))));
+        let duel: [Option<(i32, [f32; 3])>; 4] = self.duel.map(|s| s.map(|s| (neopets_sim::darkest::DUEL_FLIGHT[usize::from(s.ty == 2)], s.position)));
+        let table = self.effect_table.clone();
+        for (g, want) in [own, duel].into_iter().enumerate() {
+            for (k, w) in want.into_iter().enumerate() {
+                let have = self.orb_fx[g][k].filter(|&(_, h)| self.effects.objects.get(h).is_some_and(|o| o.is_some()));
+                match (w, have) {
+                    (Some((id, p)), Some((was, h))) if was == id => self.effects.set_position(h, p),
+                    (Some((id, p)), old) => {
+                        if let Some((_, h)) = old {
+                            self.effects.stop(&table, h);
+                            self.effects.release(h);
+                        }
+                        let h = self.effects.add_object(neopets_sim::effect::EffectObject::new(&table, id, p, neopets_sim::effect::IDENTITY));
+                        self.effects.update(&table, h, None, &mut self.rng);
+                        self.orb_fx[g][k] = Some((id, h));
+                        self.last_fx = format!("orb flight effect {id} ({} slot {k}), definition {} on tick {}", if g == 0 { "Faerie" } else { "duel" }, if table.find(id).is_some() { "found" } else { "missing" }, self.ticks);
+                    }
+                    (None, Some((_, h))) => {
+                        self.effects.stop(&table, h);
+                        self.effects.release(h);
+                        self.orb_fx[g][k] = None;
+                    }
+                    (None, None) => self.orb_fx[g][k] = None,
+                }
+            }
+        }
+        for k in 0..2 {
+            let first_live = self.burst_fx[k][0].is_some_and(|h| self.effects.objects.get(h).is_some_and(|o| o.as_ref().is_some_and(|o| o.live())));
+            if let (false, Some(h)) = (first_live, self.burst_fx[k][1]) {
+                if self.effects.objects.get(h).is_some_and(|o| o.as_ref().is_some_and(|o| o.live())) {
+                    self.effects.stop(&table, h);
+                }
             }
         }
     }
@@ -20390,6 +20508,7 @@ impl Play {
             keep(&mut fx.light, idx.filter(|_| drawn).map(|k| tb.light[k]), t, None);
             keep(&mut fx.aura, None, pos, None);
             keep(&mut fx.charge, None, pos, None);
+            keep(&mut fx.constant, None, pos, None);
         } else {
             keep(&mut fx.line, None, n, None);
             keep(&mut fx.light, None, t, None);
@@ -20397,6 +20516,9 @@ impl Play {
             // the wand is drawn (they were at the hero's feet: user report 101).
             keep(&mut fx.aura, idx.filter(|_| drawn).map(|k| tb.aura[k]), t, None);
             keep(&mut fx.charge, idx.filter(|_| drawn && !charged).map(|k| tb.charge[k]), t, None);
+            // Her constant glow 230 at T on every pass while the wand is drawn, in every sub-state
+            // and with or without a Mote (G-207).
+            keep(&mut fx.constant, Some(neopets_sim::roberta::CONSTANT_GLOW).filter(|_| drawn), t, None);
         }
         // The full-charge burst and the charged-hold loop.
         if sub == 1 && charged && !fx.burst_done {
@@ -21658,14 +21780,16 @@ impl Play {
     /// became active this tick runs the display start (codes 8 to 10 play their one-shot), the
     /// rotation steps, the shown status's effect follows the character (curse 1.5 above), and a
     /// stun that ended plays 0xCD. The effects sit at the character's main attach point, point 7
-    /// (SPEC-0034 5.4; R-0045); fire's two more instances at points 0 and 1 are not built.
+    /// (SPEC-0034 5.4; R-0045); fire (shown code 7) runs all three: two more instances at attach
+    /// points 0 and 1, started, moved and stopped with the main one.
     fn status_display_step(&mut self) {
         let table = self.effect_table.clone();
         let hero_point = self.hero_attach(7).map(|a| a.t);
-        let mut who: Vec<(u64, [bool; 14], [f32; 3])> = vec![(Self::HERO_DISPLAY, std::array::from_fn(|c| self.player.statuses.active(c)), hero_point.unwrap_or(self.player.loco.position()))];
+        let hero_more = [0, 1].map(|k| self.hero_attach(k).map(|a| a.t));
+        let mut who: Vec<(u64, [bool; 14], [f32; 3], [Option<[f32; 3]>; 2])> = vec![(Self::HERO_DISPLAY, std::array::from_fn(|c| self.player.statuses.active(c)), hero_point.unwrap_or(self.player.loco.position()), hero_more)];
         for c in &self.characters {
             if let Some(e) = c.enemy.as_ref().filter(|e| !e.is_dead() && !c.inactive) {
-                who.push((c.id, std::array::from_fn(|k| e.status(k)), Self::attach_point(c, 7).unwrap_or(c.position)));
+                who.push((c.id, std::array::from_fn(|k| e.status(k)), Self::attach_point(c, 7).unwrap_or(c.position), [0, 1].map(|k| Self::attach_point(c, k))));
             }
         }
         let live: std::collections::HashSet<u64> = who.iter().map(|w| w.0).collect();
@@ -21676,8 +21800,12 @@ impl Play {
                 self.effects.stop(&table, h);
                 self.effects.release(h);
             }
+            for h in self.status_extra.remove(&k).into_iter().flatten().flatten() {
+                self.effects.stop(&table, h);
+                self.effects.release(h);
+            }
         }
-        for (id, active, at) in who {
+        for (id, active, at, more) in who {
             let (mut d, mut h, prev) = self.displays.get(&id).copied().unwrap_or_default();
             let mut changed = false;
             for code in 0..14 {
@@ -21730,6 +21858,28 @@ impl Play {
                 }
             } else if let Some(o) = h {
                 self.effects.set_position(o, point);
+            }
+            // Fire: the two more instances at attach points 0 and 1 (the main point when a model
+            // has no such point).
+            let extra = self.status_extra.entry(id).or_default();
+            if changed {
+                for hd in extra.iter_mut().filter_map(Option::take) {
+                    self.effects.stop(&table, hd);
+                    self.effects.release(hd);
+                }
+                if let Some(e) = neopets_sim::status::display_effect(d.shown).filter(|_| d.shown == 7) {
+                    for (k, p) in more.into_iter().enumerate() {
+                        let o = self.effects.add_object(neopets_sim::effect::EffectObject::new(&table, e, p.unwrap_or(point), neopets_sim::effect::IDENTITY));
+                        self.effects.update(&table, o, None, &mut self.rng);
+                        extra[k] = Some(o);
+                    }
+                }
+            } else {
+                for (k, p) in more.into_iter().enumerate() {
+                    if let Some(o) = extra[k] {
+                        self.effects.set_position(o, p.unwrap_or(point));
+                    }
+                }
             }
             self.displays.insert(id, (d, h, active));
         }
@@ -26543,6 +26693,8 @@ struct AttackFx {
     light: Option<(i32, usize)>,
     aura: Option<(i32, usize)>,
     charge: Option<(i32, usize)>,
+    /// Roberta's constant glow 230 (SPEC-0034 3.17).
+    constant: Option<(i32, usize)>,
     hold: Option<(i32, usize)>,
     /// The swing or spin glow (its id and handle).
     glow: Option<(i32, usize)>,

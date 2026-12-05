@@ -78,6 +78,14 @@ pub fn deflect(slots: &mut Slots, ty: u8, forward: Vec3, rng: &mut Rng) -> Optio
     Some(s.position)
 }
 
+/// SPEC-0029 Behavior 19 Orb visuals: a deflect's burst (4007 or 4008) is built at the
+/// deflecting character's position plus 3.9 up and 2.4 along her facing (the facing frame and
+/// the later emitters moved to the orb are not built).
+pub fn burst_point(at: Vec3, facing: Vec3) -> Vec3 {
+    let l = facing[0].hypot(facing[2]).max(1e-6);
+    [at[0] + 2.4 * facing[0] / l, at[1] + 3.9, at[2] + 2.4 * facing[2] / l]
+}
+
 /// What the slots did this tick.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Events {
@@ -191,8 +199,8 @@ impl Fyora {
                 a.anim = Some(23);
                 if current(23) && !v.clip.1 && !self.flag {
                     self.flag = true;
-                    if let Some(p) = deflect(slots, 0, forward, rng) {
-                        a.effects.push((4007, p));
+                    if deflect(slots, 0, forward, rng).is_some() {
+                        a.effects.push((4007, burst_point(v.position, v.facing)));
                     }
                 }
                 if current(23) && v.clip.1 && self.flag {

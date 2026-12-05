@@ -586,16 +586,20 @@ pub struct Displays {
 
 /// Effect 239 (the charge-up hold, while not yet charged) and 0xF1 (the leap glow).
 pub const HOLD_EFFECT: i32 = 239;
+/// SPEC-0034 3.17: Roberta's constant glow, kept at T on every pass while the wand is drawn
+/// (Medium in the spec).
+pub const CONSTANT_GLOW: i32 = 230;
 pub const GLOW_EFFECT: i32 = 0xF1;
 
 impl Displays {
     /// One driver pass: returns (hold shown, glow shown). The hold shows from the pass on which
     /// the accumulator of sub-state 1 with F at or below 80 (not yet charged) reaches 0.8 s,
-    /// and stops (the accumulator to 0) once F is above 80 or the sub-state ends; the glow while
-    /// the accumulator of sub-state 8 is in [0.5, 0.8).
-    pub fn step(&mut self, sub: u8, f: u32) -> (bool, bool) {
+    /// and stops (the accumulator to 0) once F is above 80, the sub-state ends or the wand is not
+    /// drawn (SPEC-0034 3.17: stopped with the constant glow 230); the glow while the accumulator
+    /// of sub-state 8 is in [0.5, 0.8).
+    pub fn step(&mut self, sub: u8, f: u32, drawn: bool) -> (bool, bool) {
         let dt = 1.0f32 / 60.0;
-        if sub == 1 && f <= 80 {
+        if sub == 1 && f <= 80 && drawn {
             self.hold = ps2_float::fpu::add(self.hold, dt);
         } else {
             self.hold = 0.0;
@@ -820,25 +824,32 @@ mod tests {
     #[test]
     fn hold_and_glow_timers() {
         let mut d = Displays::default();
-        let shown: Vec<bool> = (1..=80).map(|f| d.step(1, f).0).collect();
+        let shown: Vec<bool> = (1..=80).map(|f| d.step(1, f, true).0).collect();
         assert!(!shown[47] && shown[48] && shown[79]);
-        assert!(!d.step(1, 81).0);
+        assert!(!d.step(1, 81, true).0);
         assert_eq!(d.hold, 0.0);
-        assert!(!d.step(1, 82).0);
+        assert!(!d.step(1, 82, true).0);
         let mut d = Displays::default();
         for f in 1..=60 {
-            d.step(1, f);
+            d.step(1, f, true);
         }
-        assert!(!d.step(13, 60).0);
+        assert!(!d.step(13, 60, true).0);
         let mut d = Displays::default();
-        let glow: Vec<bool> = (1..=49).map(|_| d.step(8, 0).1).collect();
+        let glow: Vec<bool> = (1..=49).map(|_| d.step(8, 0, true).1).collect();
         assert!(!glow[29] && glow[30] && glow[47] && !glow[48]);
         let mut d = Displays::default();
         for _ in 0..40 {
-            d.step(8, 0);
+            d.step(8, 0, true);
         }
-        assert_eq!(d.step(13, 0), (false, false));
+        assert_eq!(d.step(13, 0, true), (false, false));
         assert_eq!(d.glow, 0.0);
+        // SPEC-0034 3.17: a wand that is not drawn stops 239 and its timer.
+        let mut d = Displays::default();
+        for f in 1..=60 {
+            d.step(1, f, true);
+        }
+        assert!(d.step(1, 61, true).0 && !d.step(1, 62, false).0);
+        assert_eq!(d.hold, 0.0);
     }
 
     #[test]

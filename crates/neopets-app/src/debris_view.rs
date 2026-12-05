@@ -129,8 +129,13 @@ pub fn sync_debris(
                 let (x, y) = (u * half[2], if v > 0.0 { half[0] } else { -half[1] });
                 positions.push((centre + right * (x * c - y * s) + up * (x * s + y * c)).to_array());
                 uvs.push([(u + 1.0) * 0.5, (1.0 - v) * 0.5]);
-                // Colour (0.5, 0.5, 0.5) is 128 on the GS scale, which is 1.0.
-                colours.push([1.0, 1.0, 1.0, q.alpha]);
+                // SPEC-0048 Size and colour (G-110): the particle sprite rule of SPEC-0034, each
+                // byte the channel x 127 cut to a whole number on the scale where 128 is full, so
+                // (0.5, 0.5, 0.5) is (63, 63, 63), about half brightness, and alpha 1.0 is 127
+                // (type 3's 0.8 is 101). Linear for Bevy like the effect sprites.
+                let byte = |x: f32| (x * 127.0).max(0.0).trunc() / 128.0;
+                let grey = byte(0.5).powf(2.2);
+                colours.push([grey, grey, grey, byte(q.alpha)]);
             }
             indices.extend([base, base + 1, base + 2, base, base + 2, base + 3]);
         }

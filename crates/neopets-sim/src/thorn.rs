@@ -7,6 +7,10 @@ pub type Vec3 = [f32; 3];
 
 /// The pool size (SPEC-0029 Layout 1a).
 pub const RECORDS: usize = 5;
+/// SPEC-0011 Thorn hits: the hazard's look (effect definition 467 of group 3) and its removal
+/// effect (470).
+pub const EFFECT: i32 = 467;
+pub const REMOVED_EFFECT: i32 = 470;
 /// Ticks of growth before swings count.
 pub const GROW: i32 = 60;
 /// Ticks after a contact hit before the next.
@@ -41,11 +45,22 @@ pub enum Event {
 }
 
 impl Pool {
-    /// Claims the first free record at `at`; false (nothing spawned) when all five are in use.
-    pub fn spawn(&mut self, at: Vec3) -> bool {
-        let Some(r) = self.records.iter_mut().find(|r| r.is_none()) else { return false };
-        *r = Some(Hazard { position: at, age: 0, wait: 0, strikes: 0, swing: None });
-        true
+    /// Claims the first free record at `at`: its index, or None (nothing spawned) when all five
+    /// are in use.
+    pub fn spawn(&mut self, at: Vec3) -> Option<usize> {
+        let k = self.records.iter().position(|r| r.is_none())?;
+        self.records[k] = Some(Hazard { position: at, age: 0, wait: 0, strikes: 0, swing: None });
+        Some(k)
+    }
+
+    /// Record `k`, if in use.
+    pub fn get(&self, k: usize) -> Option<&Hazard> {
+        self.records.get(k)?.as_ref()
+    }
+
+    /// The records in use whose growth has ended (the effect's particle is held at age 1.0 s).
+    pub fn grown(&self) -> impl Iterator<Item = usize> + '_ {
+        self.records.iter().enumerate().filter(|(_, r)| r.is_some_and(|h| h.age > GROW)).map(|(k, _)| k)
     }
 
     pub fn reset(&mut self) {
@@ -94,7 +109,7 @@ mod tests {
     #[test]
     fn three_swings_remove_after_growth() {
         let mut p = Pool::default();
-        assert!(p.spawn([0.0; 3]));
+        assert!(p.spawn([0.0; 3]).is_some());
         let no = |_: Vec3| false;
         let yes = |_: Vec3| true;
         // A swing during the growth does not count.
@@ -121,8 +136,8 @@ mod tests {
         let hits = (0..=REHIT + 1).filter(|_| !p.tick(&yes, None, 3).is_empty()).count();
         assert_eq!(hits, 2);
         for _ in 1..RECORDS {
-            assert!(p.spawn([1.0; 3]));
+            assert!(p.spawn([1.0; 3]).is_some());
         }
-        assert!(!p.spawn([2.0; 3]));
+        assert!(p.spawn([2.0; 3]).is_none());
     }
 }

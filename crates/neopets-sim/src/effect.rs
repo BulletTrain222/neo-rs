@@ -499,6 +499,7 @@ pub enum Op {
     Target { handle: usize, at: V3 },
     Position { handle: usize, at: V3 },
     Placement { handle: usize, frame: Frame, at: V3 },
+    HoldAge { handle: usize, age: f32 },
 }
 
 /// The handle a muted add returns: no object has it, so later operations on it do nothing.
@@ -681,6 +682,31 @@ impl Effects {
                     self.set_placement_raw(h, frame, at);
                 }
             }
+            Op::HoldAge { handle, age } => {
+                if let Some(&h) = map.get(&handle) {
+                    self.hold_age_raw(h, age);
+                }
+            }
+        }
+    }
+
+    /// Set the age of every live particle of an object's spawners (SPEC-0011 Thorn hits: the
+    /// grown thorn's particle is held at age 1.0 s on every tick).
+    pub fn hold_age(&mut self, handle: usize, age: f32) {
+        if !self.own(handle) {
+            if self.share.mute {
+                return;
+            }
+            self.log(Op::HoldAge { handle, age });
+        }
+        self.hold_age_raw(handle, age)
+    }
+
+    fn hold_age_raw(&mut self, handle: usize, age: f32) {
+        let Some(Some(o)) = self.objects.get(handle) else { return };
+        let spawners: Vec<usize> = o.slots.iter().flatten().copied().collect();
+        for p in self.particles.iter_mut().flatten().filter(|p| spawners.contains(&p.spawner)) {
+            p.elapsed = age.min(p.life);
         }
     }
 

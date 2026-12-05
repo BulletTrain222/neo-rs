@@ -146,7 +146,18 @@ pub struct Act {
     pub glow: Option<Option<u8>>,
     /// Turn toward a point at a weight (loop B's turn toward Queen Fyora).
     pub turn_to: Option<(Vec3, f32)>,
+    /// SPEC-0054 Sounds and effects, throw burst: the pair 5001 and 5002 starts this tick
+    /// (0.5 and 2.5 above her): on tick 0 of each shove, on loop A's throw and on every loop B
+    /// throwing tick.
+    pub burst: bool,
 }
+
+/// The throw burst pair (SPEC-0054 Sounds and effects): 5001 at 0.5 above her, 5002 a further 2.0
+/// up (word 0x2DCAC0).
+pub const BURST: [(i32, f32); 2] = [(5001, 0.5), (5002, 2.5)];
+/// SPEC-0029 Behavior 19 Orb visuals: the duel slots' flight effects, types 0 and 1 (and a
+/// deflected type 3, which keeps its slot's effect) 1119, type 2 2127.
+pub const DUEL_FLIGHT: [i32; 2] = [1119, 2127];
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Faerie {
@@ -306,8 +317,8 @@ impl Faerie {
                 a.anim = Some(10);
                 if current(10) && !v.clip.1 && !self.b_flag {
                     self.b_flag = true;
-                    if let Some(p) = fyora::deflect(slots, 1, v.facing, rng) {
-                        a.impacts.push((4008, p));
+                    if fyora::deflect(slots, 1, v.facing, rng).is_some() {
+                        a.impacts.push((4008, fyora::burst_point(v.position, v.facing)));
                     }
                 }
                 if current(10) && v.clip.1 && self.b_flag {
@@ -333,6 +344,7 @@ impl Faerie {
                     p.offset = [0.0; 3];
                     p.state = 48;
                     a.push = Some(p);
+                    a.burst = true;
                 }
                 if current(9) && v.clip.1 {
                     self.b_state = 0;
@@ -354,6 +366,7 @@ impl Faerie {
             let mut p = shove(v.position, v.hero, v.radius + v.hero_radius, 1.5 * w.dive_speed);
             p.state = 48;
             a.push = Some(p);
+            a.burst = true;
         }
         a
     }
@@ -434,6 +447,7 @@ impl Faerie {
             2 => {
                 if v.clip.0 != 9 {
                     a.anim = Some(9);
+                    a.burst = true;
                 } else if !v.clip.1 {
                     a.anim = Some(9);
                     if !self.fired {
