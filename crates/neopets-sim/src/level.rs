@@ -3188,8 +3188,10 @@ pub fn on_init(pack: u32, state: &mut GameState) -> Vec<Action> {
         // SPEC-0045 842 Init: the slot thread's set by stage (59: 6, 58: 7, 57: 4, 56: 3, 55: 7,
         // 54: 1, else 0; region 843 + j); the AI-kill watch armed when 54 is clear (word 1);
         // triggers 0 to 4; object 0 by stage; 197; the signs 5 to 8; object 1 while 198 is
-        // clear; after the load, movement type 2 for entities 3, 5 and 7 (the villagers the Ixi
-        // Spearmen follow). The villager socialising call does nothing here: no pair ever forms.
+        // clear; after the load, only for the raiders' set (j 0), movement type 2 for entities 3,
+        // 5 and 7 (the villagers the Ixi Spearmen follow); no other stage makes the call (SPEC-0045
+        // 842 slot thread, High). The villager socialising call does nothing here: no pair ever
+        // forms.
         842 => {
             let s = stage_842(state);
             let j = match s {
@@ -3215,7 +3217,9 @@ pub fn on_init(pack: u32, state: &mut GameState) -> Vec<Action> {
                 v.push(Action::InitObjOn { obj: 1, end: false });
             }
             v.extend([Action::WaitLoads, Action::WaitFilled]);
-            v.extend([3, 5, 7].map(|entity| Action::MoveType { entity, kind: 2 }));
+            if j == 0 {
+                v.extend([3, 5, 7].map(|entity| Action::MoveType { entity, kind: 2 }));
+            }
             v
         }
         // SPEC-0044 1411 Init: 95 (with 99, 105, 101 and 103) on the first visit; 96 and 335 once
@@ -25348,6 +25352,18 @@ mod tests {
         assert!(a.contains(&Action::StopEffect { slot: 0 }) && a.contains(&start(3)));
         s.set(632, true);
         assert!(on_update(1098, &mut s, false).contains(&Action::StopEffect { slot: 3 }));
+    }
+
+    #[test]
+    fn cogham_movement_type_only_for_the_raiders_set() {
+        // SPEC-0045 842 slot thread: movement type 2 for entities 3, 5 and 7 only in the "none"
+        // case (the raiders' set, j 0); no other stage makes the call.
+        let moved = |a: &[Action]| a.iter().filter(|x| matches!(x, Action::MoveType { kind: 2, .. })).count();
+        let mut s = GameState::default();
+        assert_eq!(moved(&on_init(842, &mut s)), 3);
+        let mut s = GameState::default();
+        s.set(54, true);
+        assert_eq!(moved(&on_init(842, &mut s)), 0, "stage 54 loads set 1");
     }
 
     #[test]

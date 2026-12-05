@@ -49,9 +49,9 @@ pub enum Probe {
 /// SPEC-0029 2a: the goal point for the walk target w. The two lanes one unit to each side of the straight line are
 /// tested against the obstacles; of the hits, the one nearest p is passed on the side given by the hero's position
 /// relative to it, by R + 5.0, on the mesh, or else w. While the mesh search of the first side is still going on, w is
-/// kept for the tick. `skip`: the walker itself and the other of its follow pair. Also returns the obstacle met, for the
-/// debug line.
-pub fn look_ahead(p: Vec3, w: Vec3, hero: Vec3, avoid: &[Obstacle], skip: [u32; 2], mut probe: impl FnMut(Vec3) -> Probe) -> (Vec3, Option<Obstacle>) {
+/// kept for the tick. `own`: the walker's own entry, skipped (SPEC-0029 2a: no follow-pair exemption; R-0304 (c)). Also
+/// returns the obstacle met, for the debug line.
+pub fn look_ahead(p: Vec3, w: Vec3, hero: Vec3, avoid: &[Obstacle], own: u32, mut probe: impl FnMut(Vec3) -> Probe) -> (Vec3, Option<Obstacle>) {
     let (dx, dz) = (w[0] - p[0], w[2] - p[2]);
     let l = dx.hypot(dz);
     if l <= 1e-6 {
@@ -62,7 +62,7 @@ pub fn look_ahead(p: Vec3, w: Vec3, hero: Vec3, avoid: &[Obstacle], skip: [u32; 
     let lane = |k: f32, q: Vec3| [q[0] + k * s[0], q[1], q[2] + k * s[2]];
     let hit = avoid
         .iter()
-        .filter(|o| o.owner == 0 || !skip.contains(&o.owner))
+        .filter(|o| o.owner == 0 || o.owner != own)
         .filter(|o| segment_meets(lane(1.0, p), lane(1.0, w), o) || (o.both_lanes && segment_meets(lane(-1.0, p), lane(-1.0, w), o)))
         .min_by(|a, b| hdist(a.point, p).total_cmp(&hdist(b.point, p)));
     let Some(&o) = hit else { return (w, None) };
@@ -128,8 +128,6 @@ pub struct Walker {
     /// The obstacles of the steering look-ahead this tick (the host's list), and its own id there.
     pub avoid: std::sync::Arc<Vec<Obstacle>>,
     pub avoid_id: u32,
-    /// The id of the character this one follows (SPEC-0038 state 9), or is followed by: no obstacle to it (0: none).
-    pub avoid_not: u32,
     /// Navigation-mesh index (None: no mesh) and the triangles of the step.
     pub mesh: Option<usize>,
     current: Option<usize>,
@@ -203,7 +201,6 @@ impl Walker {
             id,
             avoid: Default::default(),
             avoid_id: id,
-            avoid_not: 0,
         }
     }
 
@@ -348,7 +345,7 @@ impl Walker {
             return Gait::Move;
         };
         let (cached, mut cursor) = (self.t0, self.probe_cursor);
-        let (aside, met) = look_ahead(p, w, hero, &self.avoid, [self.avoid_id, self.avoid_not], |q| probe_locate(m, cached, &mut cursor, q));
+        let (aside, met) = look_ahead(p, w, hero, &self.avoid, self.avoid_id, |q| probe_locate(m, cached, &mut cursor, q));
         (self.probe_cursor, self.met) = (cursor, met);
         let (t, g) = self.goal(m, w, aside);
         let Some(t) = t else { return Gait::Idle };
@@ -701,7 +698,7 @@ mod tests {
         let (p, w, hero) = ([0.0; 3], [0.0, 0.0, 30.0], [0.0, 0.0, 40.0]);
         // Clear lanes: w unchanged.
         let on = |q: bool| if q { Probe::On } else { Probe::Off };
-        let look = |avoid: &[Obstacle], own: u32, f: &dyn Fn(Vec3) -> Probe| look_ahead(p, w, hero, avoid, [own, 0], f).0;
+        let look = |avoid: &[Obstacle], own: u32, f: &dyn Fn(Vec3) -> Probe| look_ahead(p, w, hero, avoid, own, f).0;
         assert_eq!(look(&[o(20.0, 15.0, 2)], 1, &|_| Probe::On), w);
         // Nearest of two; u = (0, -1) from the hero's side, n = (1, 0): the first candidate is O + 10 n.
         assert_eq!(look(&[o(0.0, 20.0, 2), o(0.0, 10.0, 3)], 1, &|_| Probe::On), [10.0, 0.0, 10.0]);
@@ -712,11 +709,9 @@ mod tests {
         assert_eq!(look(&[o(0.0, 10.0, 3)], 1, &|q| if q[0] < 0.0 { Probe::On } else { Probe::Later }), w);
         // Its own entry is skipped; so is one above the lanes.
         assert_eq!(look(&[o(0.0, 10.0, 1)], 1, &|_| Probe::On), w);
-        // Nor is the one it follows, or is followed by.
-        assert_eq!(look_ahead(p, w, hero, &[o(0.0, 10.0, 3)], [1, 3], |_| Probe::On).0, w);
         // A lane that leaves the cylinder meets it; one that starts and ends inside does not.
         assert_ne!(look(&[o(0.0, 3.0, 3)], 1, &|_| Probe::On), w);
-        assert_eq!(look_ahead(p, [0.0, 0.0, 3.0], hero, &[o(0.0, 2.0, 3)], [1, 0], |_| Probe::On).0, [0.0, 0.0, 3.0]);
+        assert_eq!(look_ahead(p, [0.0, 0.0, 3.0], hero, &[o(0.0, 2.0, 3)], 1, |_| Probe::On).0, [0.0, 0.0, 3.0]);
         let high = Obstacle { point: [0.0, 30.0, 10.0], radius: 5.0, length: 20.0, owner: 2, both_lanes: true };
         assert_eq!(look(&[high], 1, &|_| Probe::On), w);
     }

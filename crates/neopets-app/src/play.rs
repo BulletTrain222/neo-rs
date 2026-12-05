@@ -10419,8 +10419,8 @@ impl Play {
     }
 
     /// SPEC-0029 2a, the obstacles: the solid upright cylinders, each active movable block and each other character
-    /// of the world that is neither hidden nor dead. Not built: the grid entries of type 1 or 3 (the spec names no
-    /// reader for them here).
+    /// of the world's active list that is not hidden and not emerging (a dead one counts). Not built: the grid entries
+    /// of type 1 or 3 (the spec names no reader for them here).
     fn avoid_step(&mut self) {
         use neopets_sim::walker::{OBSTACLE_LENGTH, OBSTACLE_RADIUS, Obstacle};
         let pack = self.world.pack;
@@ -10437,30 +10437,20 @@ impl Play {
         // The character source is the world's active character list (SPEC-0029 2a; R-0279 answered, High): every
         // present character of every loaded region of the current world, whichever region it was spawned in, the
         // walker itself skipped by its own id. The three world buffers' own regions of the other worlds are not
-        // added here (their characters stand in their own worlds).
+        // added here (their characters stand in their own worlds). The only other exclusions are a nonzero emerge
+        // sub-state and the hidden test: no dead-character test, and no exemption for a state-9 follower and the
+        // character it follows (R-0304 (c) answered, SPEC-0029 2a; this build exempted the pair after report 230).
         let people: Vec<(u8, Obstacle)> = self
             .characters
             .iter()
-            .filter(|c| c.pack == pack && !c.inactive && c.dying.is_none() && c.hp > 0)
-            .filter(|c| !c.enemy.as_ref().is_some_and(|e| e.is_dead() || e.hidden(c.anim.clip_state().action)))
+            .filter(|c| c.pack == pack && !c.inactive)
+            .filter(|c| !c.enemy.as_ref().is_some_and(|e| e.emerge != 0 || e.hidden(c.anim.clip_state().action)))
             .map(|c| (c.slot, Obstacle { point: c.position, radius: OBSTACLE_RADIUS, length: OBSTACLE_LENGTH, owner: c.walker.as_ref().map_or(0, |w| w.avoid_id), both_lanes: false }))
             .collect();
-        // SPEC-0038 state 9, the pairs of follower and followed (the first record with the named id, as the follow finds
-        // it): neither is an obstacle to the other. This build's choice, asked as R-0304: an Ixi Spearman at his stay
-        // distance behind Rose turned her aside from her round of the tree (report 230).
-        let mut pairs: Vec<(u64, u64)> = Vec::new();
-        for c in self.characters.iter().filter(|c| c.pack == pack) {
-            let Some(target) = c.enemy.as_ref().filter(|e| e.state == 9).map(|e| e.spawn.words[1] as usize) else { continue };
-            let first = self.characters.iter().filter(|t| t.pack == pack && !t.inactive && t.dying.is_none() && t.ordinal == target).min_by_key(|t| (t.slot != EMBEDDED_SLOT, t.slot));
-            pairs.extend(first.filter(|t| t.id != c.id).map(|t| (c.id, t.id)));
-        }
-        let ids: HashMap<u64, u32> = if pairs.is_empty() { HashMap::new() } else { self.characters.iter().filter_map(|c| Some((c.id, c.walker.as_ref()?.avoid_id))).collect() };
         list.extend(people.into_iter().map(|p| p.1));
         let all = std::sync::Arc::new(list);
         for c in self.characters.iter_mut().filter(|c| c.pack == pack) {
-            let other = pairs.iter().find_map(|&(a, b)| if a == c.id { Some(b) } else if b == c.id { Some(a) } else { None });
             if let Some(w) = c.walker.as_mut() {
-                w.avoid_not = other.and_then(|o| ids.get(&o).copied()).unwrap_or(0);
                 w.avoid = all.clone();
             }
         }
@@ -11492,8 +11482,11 @@ impl Play {
         // A deactivated character (kept hidden here; released with its kill bit in the
         // original) takes no place.
         for c in self.characters.iter().filter(|c| bound_ids.contains(&c.id) && !c.deactivated) {
-            // This build's choice (R-0301): a slot's character that a script holds or walks keeps its
-            // place, so no scene loses an actor.
+            // This build's choice (R-0301 (c)): a slot's character that a script holds or walks keeps
+            // its place, so no scene loses an actor. The spec releases it by distance like any other
+            // (SPEC-0006 Character activation: only the tracking word gates the release; answered
+            // 2026-11-28); kept while this build's fill differs (R-0303 (a) open), since without it
+            // the scene after the Cogham raid loses its Ixi Spearman (reports 222 and 223).
             if slot != EMBEDDED_SLOT && (c.held || c.script_walk.is_some() || c.path_walk.is_some()) {
                 kept += 1;
                 continue;
@@ -11591,10 +11584,11 @@ impl Play {
         }
     }
 
-    /// This build's choice (R-0301): a script's MoveEntity binds a living record of a streaming slot
-    /// that is not among the bound ones. The original's lookup finds no character then and the call
-    /// does nothing (SPEC-0030 Note on entity ids), so the two Ixi of the scene after the Cogham raid
-    /// could be missing by where the hero ended it.
+    /// This build's choice (R-0301 (a)): a script's MoveEntity binds a living record of a streaming
+    /// slot that is not among the bound ones. The spec has the original's lookup find no character
+    /// then, so the call does nothing (SPEC-0030 Note on entity ids, answered 2026-11-28); kept
+    /// because this build's streaming fill is not yet the original's (R-0303 (a) open), and without
+    /// it the scene after the Cogham raid loses its Ixi Spearman (reports 222 and 223).
     fn stream_call(&mut self, pack: u32, entity: usize) {
         if self.characters.iter().any(|c| c.pack == pack && c.entity == Some(entity)) || self.killed.contains(&(pack, entity)) {
             return;
@@ -13901,11 +13895,6 @@ impl Play {
         }
         // SPEC-0027 Update order: the camera runs first, from the hero's previous pose.
         self.camera_step(pad);
-        // SPEC-0028 section 11: the atmosphere zones of the current world, picked from the eye.
-        {
-            let flags = &self.state.flags;
-            self.atmos_out = self.atmos_sel.select(self.world.pack, &self.world.atmos, self.player.camera.eye, &|f| flags.contains(&f));
-        }
         // SPEC-0027 Scripted cameras: the play is sampled and its end mode acts.
         if let Some(cut) = self.cut.as_mut() {
             if let neopets_sim::scene::PlayUpdate::Ended { idle, release } = cut.update(&self.world.tracks) {
@@ -13918,6 +13907,14 @@ impl Play {
                     self.cut = None;
                 }
             }
+        }
+        // SPEC-0028 section 11: the atmosphere zones of the current world, picked from the eye
+        // of the one camera object, a scripted play's eye included (R-0302 answered: SPEC-0028
+        // Q is this tick's unshaken eye, SPEC-0027 Update order; SPEC-0060 one camera object).
+        {
+            let eye = self.camera().0;
+            let flags = &self.state.flags;
+            self.atmos_out = self.atmos_sel.select(self.world.pack, &self.world.atmos, eye, &|f| flags.contains(&f));
         }
         let (forward, left) = self.player.camera.rows();
         // The interaction chooser shows the prompt posted on the previous tick and sets the
