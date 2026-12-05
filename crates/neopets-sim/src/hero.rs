@@ -320,6 +320,9 @@ pub struct Locomotion {
     /// A world-space displacement added to the next record tick's motion after the travel
     /// step (the Rope Gun's pulls, SPEC-0033 State 27), then cleared.
     pub extra: Vec3,
+    /// The reference point's offset (+0x270's Y lane, SPEC-0033 Behavior 9): added to the
+    /// position for the next record tick's contacts only, then cleared (it lasts one tick).
+    pub ref_lift: f32,
     request: u32,
     run_counter: u32,
     /// The hero holds a usable shield (the guard's entry gate).
@@ -423,6 +426,7 @@ impl Locomotion {
             start_height: position[1],
             last_motion: [0.0; 3],
             extra: [0.0; 3],
+            ref_lift: 0.0,
             request: 0,
             run_counter: RUN_RESTART,
             shield: false,
@@ -1266,13 +1270,13 @@ impl Locomotion {
     }
 
     /// The motion-record tick (SPEC-0040 Behavior 14, cadence): the ground step, the root
-    /// travel, the ground constraint, gravity, the contacts (`contacts` moves the position) and
-    /// the integrator.
+    /// travel, the ground constraint, gravity, the contacts (`contacts` moves the position; its
+    /// third argument is the block pass's predicted-point lead, `Body::lead`) and the integrator.
     pub fn record_tick(
         &mut self,
         root_step: Vec3,
         probe: impl Fn(f32, f32, f32) -> (f32, Vec3),
-        contacts: impl FnOnce(&mut Vec3, &mut Vec3) -> bool,
+        contacts: impl FnOnce(&mut Vec3, &mut Vec3, Vec3) -> bool,
     ) {
         let start = self.body.position;
         self.body.measure(probe);
@@ -1285,11 +1289,19 @@ impl Locomotion {
             self.body.position[k] += self.extra[k];
         }
         self.extra = [0.0; 3];
+        let moved: Vec3 = std::array::from_fn(|k| self.body.position[k] - start[k]);
         self.body.constrain();
         self.body.gravity();
         // The driver clears the floor-contact flag, then a floor contact sets it.
         self.body.floor = inside;
-        if contacts(&mut self.body.position, &mut self.body.velocity) {
+        let lead = self.body.lead(moved);
+        // The contacts test the reference point, the position plus the one-tick offset; the
+        // position itself is not moved by it.
+        let lift = std::mem::take(&mut self.ref_lift);
+        self.body.position[1] += lift;
+        let hit = contacts(&mut self.body.position, &mut self.body.velocity, lead);
+        self.body.position[1] -= lift;
+        if hit {
             self.body.floor_contact();
         }
         self.body.integrate();
@@ -1698,7 +1710,28 @@ mod tests {
     /// One tick on flat ground with no root motion: hero update, then the record tick.
     fn tick(h: &mut Locomotion, input: &HeroInput, probe: impl Fn(f32, f32, f32) -> (f32, Vec3)) {
         h.update(input, FWD, LEFT, ClipState::default());
-        h.record_tick([0.0; 3], probe, |_, _| false);
+        h.record_tick([0.0; 3], probe, |_, _, _| false);
+    }
+
+    #[test]
+    fn the_reference_point_offset_lasts_one_tick() {
+        let mut h = Locomotion::spawn([0.0; 3], FWD);
+        h.record_tick([0.0; 3], flat, |_, _, _| false);
+        // The reference-point offset: the contacts see the lifted point for one tick only, and
+        // a push they make is kept.
+        let y = h.body.position[1];
+        h.ref_lift = 3.0;
+        h.record_tick([0.0; 3], flat, |p, _, _| {
+            assert!((p[1] - (y + 3.0)).abs() < 1e-4);
+            p[0] += 0.25;
+            false
+        });
+        assert_eq!(h.ref_lift, 0.0);
+        assert!(h.body.position[1] < y + 1.0 && (h.body.position[0] - 0.25).abs() < 1e-4, "{:?}", h.body.position);
+        h.record_tick([0.0; 3], flat, |p, _, _| {
+            assert!(p[1] < y + 1.0);
+            false
+        });
     }
 
     fn angle(a: Vec3, b: Vec3) -> f32 {

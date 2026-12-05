@@ -149,6 +149,28 @@ pub fn sphere_push(feet: &mut Vec3, velocity: &mut Vec3, centre: Vec3, sphere_r:
     true
 }
 
+/// `resolve_floor` with the predicted-point retry (SPEC-0018 the box push; G-214): a box the
+/// first test misses is tried again at p + `lead` (`Body::lead`); a hit there pushes nothing
+/// (push 0) and a top face sets the floor flag (floor 1). A hero pushed up to the strict bound,
+/// 0.1 under a box top, misses the first test on the next tick and is held there by the retry.
+/// The retry's clip of the velocity into a side face is not built.
+pub fn resolve_floor_retry(p: &mut Vec3, boxes: &[BoxShape], r: f32, lead: Vec3) -> (bool, bool) {
+    let (mut hit, mut floor) = (false, false);
+    for b in boxes {
+        if let Some((face, n, dist)) = push(*p, b, r) {
+            for k in 0..3 {
+                p[k] += n[k] * dist;
+            }
+            hit = true;
+            floor |= face == 1 && n[1].abs() > 0.9;
+        } else if let Some((face, n, _)) = push([p[0] + lead[0], p[1] + lead[1], p[2] + lead[2]], b, r) {
+            hit = true;
+            floor |= face == 1 && n[1].abs() > 0.9;
+        }
+    }
+    (hit, floor)
+}
+
 /// Push a point out of every box it is inside, in order, and report whether any pushed.
 pub fn resolve(p: &mut Vec3, boxes: &[BoxShape], r: f32) -> bool {
     resolve_floor(p, boxes, r).0
@@ -591,6 +613,22 @@ pub fn flat_wall_depth(origin: Vec3, axes: [Vec3; 3], extents: [f32; 3], p: Vec3
 #[cfg(test)]
 mod landing_tests {
     use super::*;
+
+    /// SPEC-0048 Standing on a block, the same rule for the box push (SPEC-0018): the 1056 cube
+    /// (extent 5.452, strict top bound 5.352). Feet at 5.30 are pushed to 5.352 with the floor
+    /// flag; at 5.352 the first test misses and the retry at 5.352 - 176 / 5.5 / 900 = 5.3164 hits
+    /// the top with no push.
+    #[test]
+    fn the_box_retry_holds_a_hero_on_the_bound() {
+        let cube = BoxShape { origin: [0.0; 3], axes: [[0.0, 1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]], extents: [5.452; 3] };
+        let lead = [0.0, -176.0 / 5.5 / 900.0, 0.0];
+        let mut p = [2.7, 5.30, 2.7];
+        assert_eq!(resolve_floor_retry(&mut p, &[cube], HERO_RADIUS, lead), (true, true));
+        assert!((p[1] - 5.352).abs() < 1e-4, "{p:?}");
+        assert_eq!(resolve_floor(&mut p.clone(), &[cube], HERO_RADIUS), (false, false));
+        assert_eq!(resolve_floor_retry(&mut p, &[cube], HERO_RADIUS, lead), (true, true));
+        assert!((p[1] - 5.352).abs() < 1e-4, "no push by the retry: {p:?}");
+    }
 
     #[test]
     fn tilted_pole_pushes_the_hero_out() {

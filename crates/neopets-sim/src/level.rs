@@ -194,10 +194,15 @@ pub enum Action {
     /// TriggerBaggus(i) (row 64): break Bagguss record i of the current world's list (the kind-3
     /// script groups in order; an out-of-range index does nothing).
     TriggerBaggus { index: usize },
-    /// SetAI_Behavior(entity, code, patrol data) (row 119). The data block's words are not
-    /// recovered (SPEC-0044 1393: one shared, zeroed record); the host takes it as the end of
+    /// SetAI_Behavior(entity, code, patrol data) (row 119). The host takes it as the end of
     /// script control and of any agro (the code change resets the mode word to 0).
     AiBehavior { entity: usize, code: i16 },
+    /// The same call with its data block: the 28 bytes (seven words) copied over the entity's AI
+    /// block (+0xBC to +0xD7) whether or not the code changes (SPEC-0030 row 119). Only pack
+    /// 1393's calls are known to pass one: a shared record zeroed at Init (SPEC-0044 1393). The
+    /// call does nothing else in the spec; the host still ends script control here, its stand-in
+    /// for the script control argument until R-0318 is answered.
+    AiBehaviorBlock { entity: usize, code: i16, block: [u32; 7] },
     /// DeactivateEntity (row 114) and ActivateEntity (row 116).
     DeactivateEntity { entity: usize },
     ActivateEntity { entity: usize },
@@ -7149,6 +7154,9 @@ const ROOMS_1393: [Room1393; 5] = [
 /// 0; the plate and alarm handlers need 1; SPEC-0044 1393, corrected) and the first-alarm latch;
 /// then the thread counter.
 const W1393_LATCH: u8 = 0;
+/// The guards' SetAI_Behavior data block: the shared record zeroed at Init with no later writer
+/// (SPEC-0044 1393): loop mode, no point pause, no random stop.
+const GUARD_BLOCK_1393: [u32; 7] = [0; 7];
 const W1393_AREA: u8 = 1;
 const W1393_OPEN: u8 = 10;
 const W1393_PLATE: u8 = 20;
@@ -7218,7 +7226,7 @@ fn entry_1393(i: usize, s: &mut GameState) -> Vec<Action> {
         if s.cloak_worn {
             v.push(Action::EntityAnim { entity, anim: 82, looped: false, wait: false });
         }
-        v.push(Action::AiBehavior { entity, code: 6 });
+        v.push(Action::AiBehaviorBlock { entity, code: 6, block: GUARD_BLOCK_1393 });
     }
     s.set_word(1393, W1393_PLATE + i as u8, 0);
     v
@@ -7314,7 +7322,7 @@ fn trigger_1393(call: TriggerCall, s: &mut GameState) -> Vec<Action> {
             let play = |obj, speed| Action::PlayAnim { obj, speed, wait: true };
             let mut v = vec![Action::FadeOut { seconds: 0.5, wait: true }];
             for &(entity, locator) in r.guards {
-                v.extend([Action::Agro { entity }, Action::AiBehavior { entity, code: 6 }, Action::MoveEntity { entity, locator, face: true }, Action::DeactivateEntity { entity }]);
+                v.extend([Action::Agro { entity }, Action::AiBehaviorBlock { entity, code: 6, block: GUARD_BLOCK_1393 }, Action::MoveEntity { entity, locator, face: true }, Action::DeactivateEntity { entity }]);
             }
             v.extend([
                 Action::MoveHero { locator: 4 },
@@ -7357,7 +7365,7 @@ fn trigger_1393(call: TriggerCall, s: &mut GameState) -> Vec<Action> {
                 if s.cloak_worn {
                     v.push(Action::EntityAnim { entity, anim: 82, looped: false, wait: false });
                 }
-                v.push(Action::AiBehavior { entity, code: 6 });
+                v.push(Action::AiBehaviorBlock { entity, code: 6, block: GUARD_BLOCK_1393 });
             }
             // The area-active word and flag 697 come last, so no room thread runs in the opening.
             v.extend([Action::Bits { word: W1393_AREA, set: 1, clear: 0 }, Action::SetFlag { flag: 697, on: true }]);
@@ -12847,9 +12855,12 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
                 state.set_word(pack, 30 + r as u8, armed as i32);
             }
         }
-        // CB1 (strike): a strike or a shot while armed; the weapon Mote of the pedestal's element
-        // lights it after 0.5 s, anything else drops its lesser Mote once per load.
-        (1382, 1) if matches!(call.state, 1 | 2) && (state.hero.strike || state.shot_hits.contains(&call.index)) => {
+        // CB1 (strike): while armed, the hero's body in the box on any tick of an open attack
+        // window (G-180: the fire writes the attack word on every overlapping tick, so walking
+        // in mid-swing counts; a run still alive blocks the next), or a shot; the weapon Mote of
+        // the pedestal's element lights it after 0.5 s, anything else drops its lesser Mote once
+        // per load.
+        (1382, 1) if matches!(call.state, 1 | 2) && (state.hero.in_window || state.shot_hits.contains(&call.index)) => {
             if let Some(r) = PEDESTALS_1382.iter().position(|p| p.strike == call.index) {
                 let p = &PEDESTALS_1382[r];
                 if state.word(pack, 30 + r as u8) != 0 {
@@ -22127,7 +22138,8 @@ mod tests {
         let fire = |i| TriggerCall { index: i, state: 2, object: true, square: false, block: -1 };
         let strike = |s: &mut GameState, mote: Option<u16>| {
             s.hero.attack_mote = mote;
-            s.hero.strike = true;
+            // G-180: any tick of an open attack window counts, not only its first.
+            (s.hero.strike, s.hero.in_window) = (false, true);
             on_trigger(1382, 2, fire(27), s);
             on_trigger(1382, 1, fire(21), s).actions
         };

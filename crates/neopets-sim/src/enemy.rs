@@ -1355,6 +1355,15 @@ impl Enemy {
         self.awareness = -1;
     }
 
+    /// SetAI_Behavior's block copy (SPEC-0030 row 119): the AI block (+0xBC to +0xD7) over the
+    /// placement words the wander and patrol read; the new values act at their next use.
+    pub fn set_ai_block(&mut self, block: [u32; 7]) {
+        self.spawn.words[1..8].copy_from_slice(&block);
+        if let Some(p) = self.patrol.as_mut() {
+            p.set_block(block);
+        }
+    }
+
     /// SetAI_Agro (SPEC-0030 row 115): a living enemy goes to state 2, the alerted search (21
     /// when the row's Display in Default word is 0), with the search countdown drawn from the
     /// row's search range and the last-seen point at the hero. Returns the animation it
@@ -1712,6 +1721,12 @@ impl Enemy {
     /// in sequencer states 7 to 9 and 12 aims at the hero's height + 2.0, otherwise the goal of
     /// Behavior 21 (the move goal is taken as the enemy's own position).
     pub fn fly_target(&self, v: &View, ground: Option<f32>) -> f32 {
+        // Behavior 21 item 1 (first, whatever the Can Fly value): in the kind-6 hit reaction the
+        // walk target is the character's own position, its height only capped at Max Fly Height
+        // (an absolute height).
+        if self.reaction_goal() {
+            return v.position[1].min(self.p.max_fly);
+        }
         if self.p.can_fly == 1 && self.state == 19 && self.outer == 2 && matches!(self.seq, 7..=9 | 12) {
             return v.hero[1] + 2.0;
         }
@@ -1719,6 +1734,13 @@ impl Enemy {
         // that left state 8 without the emerge is not held at home.
         let ambush = if self.ambush == 0 && self.state != 8 { -1 } else { self.ambush };
         fly_goal(self.p.can_fly, self.p.max_fly, v.hero, v.position, self.spawn.home, ambush, ground)
+    }
+
+    /// The kind-6 hit reaction (agro sub-state word 10, reaction kind 6; SPEC-0040 Behavior 21
+    /// item 1 tests these two words only): its walk target, set each tick, is the character's own
+    /// position, so the host sets the flyer goal height on each of its ticks.
+    pub fn reaction_goal(&self) -> bool {
+        self.outer == 10 && self.react == 6
     }
 
     fn think(&mut self, v: &View, rng: &mut Rng) -> Act {
@@ -4294,6 +4316,23 @@ mod tests {
         // Vector 156 (Can Fly 2, H 4, ground 10, ambush 1).
         assert_eq!(fly_goal(2, 4.0, [0.0, 20.0, 0.0], [0.0; 3], [0.0; 3], 1, Some(10.0)), 14.0);
         assert_eq!(fly_goal(2, 4.0, [0.0, 8.0, 0.0], [0.0; 3], [0.0; 3], 1, Some(10.0)), 8.0);
+        // Behavior 21 item 1: in the kind-6 hit reaction the goal is the flyer's own height,
+        // capped at Max Fly Height as an absolute height, whatever the Can Fly value.
+        let has = |_: u32| true;
+        let mut rng = Rng::seeded(1);
+        let mut p = skeleton();
+        (p.can_fly, p.max_fly) = (1, 10.0);
+        let mut e = Enemy::new(p, Spawn::default(), &mut rng);
+        let mut v = view([30.0, 0.0, 0.0], &has);
+        v.position = [0.0, 14.0, 0.0];
+        assert_eq!(e.fly_target(&v, Some(3.0)), 6.0, "Can Fly 1 outside the reaction");
+        (e.outer, e.react) = (10, 6);
+        assert!(e.reaction_goal());
+        assert_eq!(e.fly_target(&v, Some(3.0)), 10.0);
+        v.position[1] = 7.0;
+        assert_eq!(e.fly_target(&v, Some(3.0)), 7.0);
+        e.react = 5;
+        assert!(!e.reaction_goal());
     }
 
     #[test]

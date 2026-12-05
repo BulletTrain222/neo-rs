@@ -54,6 +54,13 @@ impl Wander {
         Self { home, radius: f32::from_bits(words[1]), pause_range: (a.min(b), a.max(b)), chance: words[4] as i32, point: None, pause: 0, fidget: 0, asked: false, walking: false }
     }
 
+    /// SetAI_Behavior's block copy (SPEC-0030 row 119): the AI block (+0xBC to +0xD7) replaced;
+    /// the new values act at their next use.
+    pub fn set_block(&mut self, block: [u32; 7]) {
+        let (a, b) = (block[1] as i32, block[2] as i32);
+        (self.radius, self.pause_range, self.chance) = (f32::from_bits(block[0]), (a.min(b), a.max(b)), block[3] as i32);
+    }
+
     /// Form H of the spawn point search (SPEC-0056): a whole-number point in the square of side
     /// r about home, moved halfway toward the character while off the mesh; the 10th retry gives
     /// home. With r below 0.1, a random cell's centroid.
@@ -149,6 +156,14 @@ impl Patrol {
     pub fn new(points: Vec<Vec3>, words: [u32; 8]) -> Self {
         let w = |i: usize| words[i] as i32;
         Self { points, looping: w(1) == 0, hold: (w(3), w(4)), chance: w(5), stop: (w(6), w(7)), index: 0, forward: true, reached: false, started: false, pause: 0, fidget: 0, fidget_asked: false }
+    }
+
+    /// SetAI_Behavior's block copy (SPEC-0030 row 119): the AI block (+0xBC to +0xD7, the
+    /// placement words 1 to 7) replaced; the route and its place on it stay. An all-zero block
+    /// (SPEC-0044 1393) gives loop mode, no point pause and no random stop.
+    pub fn set_block(&mut self, block: [u32; 7]) {
+        let w = |i: usize| block[i] as i32;
+        (self.looping, self.hold, self.chance, self.stop) = (w(0) == 0, (w(2), w(3)), w(4), (w(5), w(6)));
     }
 
     /// The common-enemy form of the route (SPEC-0038 state 6): the route starts at point 1, a
@@ -375,6 +390,16 @@ impl Townsfolk {
         }
     }
 
+    /// SetAI_Behavior's block copy: the wander's and the patrol's values from the new AI block.
+    pub fn set_block(&mut self, block: [u32; 7]) {
+        if let Some(w) = self.wander.as_mut() {
+            w.set_block(block);
+        }
+        if let Some(p) = self.patrol.as_mut() {
+            p.set_block(block);
+        }
+    }
+
     /// One tick with no navigation mesh (a wander then stands).
     pub fn tick(&mut self, facing: &mut Vec3, v: View, rng: &mut Rng) -> Option<u32> {
         self.tick_on(facing, v, rng, None)
@@ -456,6 +481,18 @@ impl Townsfolk {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// SPEC-0030 row 119 and SPEC-0044 1393: the zeroed block makes a patrol loop with no point
+    /// pause and no random stop; the route and its place stay.
+    #[test]
+    fn the_block_copy_resets_the_patrol_values() {
+        let mut p = Patrol::new(vec![[0.0; 3], [5.0, 0.0, 0.0]], [3, 1, 0, 30, 60, 50, 10, 20]);
+        assert!(!p.looping && p.hold == (30, 60) && p.chance == 50 && p.stop == (10, 20));
+        p.index = 1;
+        p.set_block([0; 7]);
+        assert!(p.looping && p.hold == (0, 0) && p.chance == 0 && p.stop == (0, 0));
+        assert_eq!((p.index, p.points.len()), (1, 2));
+    }
 
     fn view(hero: Vec3, action: u32, progress: f32) -> View {
         View { position: [0.0; 3], hero, action, progress, fidget_entry: true, wander_fidget: true, arrived: false }

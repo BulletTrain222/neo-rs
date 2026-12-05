@@ -290,6 +290,21 @@ impl RobertaAttack {
     }
 }
 
+/// SPEC-0036 World contact, the thick box of kinds 4 and 7 and a movable block (Per tick step
+/// 5): the shot centre c lies inside the box grown by the shot radius r, strictly between -r and
+/// extent + r on both horizontal axes and strictly between -r and height - 0.1 on the up axis
+/// (the top is not grown). The box's axes and extents are (up, A, B). No motion is used.
+pub fn thick_box_point(b: &crate::contact::BoxShape, c: Vec3, r: f32) -> bool {
+    let d = [c[0] - b.origin[0], c[1] - b.origin[1], c[2] - b.origin[2]];
+    let along = |k: usize| d[0] * b.axes[k][0] + d[1] * b.axes[k][1] + d[2] * b.axes[k][2];
+    let up = along(0);
+    let side = |k: usize| {
+        let (e, x) = (b.extents[k], along(k));
+        x > e.min(0.0) - r && x < e.max(0.0) + r
+    };
+    up > -r && up < b.extents[0] - 0.1 && side(1) && side(2)
+}
+
 /// A hero shot's world-contact cue, first collider list, by the collider's surface byte
 /// (SPEC-0036 World contact): 2 gives 8; 4, 8, 11, 16, 18 give 7; 5 gives 15; 6 gives 14; 7
 /// gives 13; 9, 14 give 25; 12, 13 give 20; 15 gives 19; 17 gives 26; others give 6.
@@ -644,6 +659,17 @@ mod tests {
     }
 
     use super::*;
+
+    /// SPEC-0036 Shape test vectors: a thick box or movable block with corner (0, 0, 0),
+    /// horizontal extents 4 and height 2, r = 1.
+    #[test]
+    fn thick_box_point_vectors() {
+        let b = crate::contact::BoxShape { origin: [0.0; 3], axes: [[0.0, 1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]], extents: [2.0, 4.0, 4.0] };
+        assert!(thick_box_point(&b, [2.0, 1.85, 2.0], 1.0));
+        assert!(thick_box_point(&b, [-0.99, 1.0, 2.0], 1.0));
+        assert!(!thick_box_point(&b, [2.0, 1.95, 2.0], 1.0));
+        assert!(!thick_box_point(&b, [-1.0, 1.0, 2.0], 1.0));
+    }
 
     /// SPEC-0036 the spin: a press after progress 0.2 replays the cycle at the next wrap; with none, the end clip.
     #[test]

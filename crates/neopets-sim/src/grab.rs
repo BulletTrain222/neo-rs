@@ -9,7 +9,8 @@
 //! first half, plus 0.5, counts), is ahead of A along the flattened axis, within 1.5 of the hero
 //! sideways, and inside the height band for that side offset (1.5 to 4.0 above the hero up to
 //! 1.0 sideways, 1.0 to 4.5 up to 1.25, -0.5 to 6.0 up to 1.5). Not built: the exact-plane case
-//! (side offset below 0.001) and the +0x270 lift while 113 plays (its role is not established).
+//! (side offset below 0.001). The host lifts the hero's contact reference point by `LIFT` on
+//! the slide's ticks while 113 plays (SPEC-0033 Behavior 9).
 //! The leap to a parallel line (modes 2 and 3), request 113 with Cross held, and (in the host)
 //! cue 141 and the touched-flag exit to state 48 are built.
 
@@ -21,6 +22,8 @@ pub const STEP: f32 = 0.5;
 pub const DROP: f32 = 3.25;
 /// The cooldown after the attach and the let-go (the frame-rate word).
 pub const COOLDOWN: u32 = 60;
+/// The Y-lane add to the reference-point offset on each slide tick while 113 plays.
+pub const LIFT: f32 = 3.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Line {

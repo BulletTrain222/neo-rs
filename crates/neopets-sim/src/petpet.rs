@@ -12,7 +12,7 @@
 //! Class 34's bumped state 3 holds until the petpet is out of the camera's view and the ground
 //! 10 units from the hero toward the camera is near the hero's height, then it is placed there
 //! (the host gives the camera, that ground height and the touched flag of its wall pass).
-//! Not covered: the nearby-character response of state 1 (its filter is open).
+//! The class 34 state 1 enemy notice takes the host's first agro character (`View::agro`).
 
 use crate::rng::Rng;
 
@@ -255,7 +255,14 @@ pub struct View {
     pub clip_done: bool,
     /// The nearest world item of category 12 (position, item id, token).
     pub food: Option<(Vec3, u16, u32)>,
+    /// The enemy notice's candidate (SPEC-0047 G5): the first region character, in list order,
+    /// in the agro state (class state 19) within 10.0 horizontal units of the petpet whose id is
+    /// not `Live::noticed`.
+    pub agro: Option<u64>,
 }
+
+/// The class 34 state 1 notice clip (SPEC-0047 G5, Enemy notice).
+pub const NOTICE_ANIM: u32 = 8;
 
 /// What the controller asks for this tick.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -306,6 +313,37 @@ pub struct Live {
     wait: Option<i32>,
     point: Option<Vec3>,
     pub pending_event: bool,
+    /// The last noticed enemy's id (it survives state changes; never the same one twice in a
+    /// row).
+    pub noticed: Option<u64>,
+}
+
+/// A character the hero's feed can choose (SPEC-0047 Feeding a petpet): the own petpet, a
+/// wild petpet or a class-20 creature of the current world, in list order.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FeedCandidate {
+    pub id: u64,
+    pub at: Vec3,
+    pub own: bool,
+    pub class20: bool,
+}
+
+/// SPEC-0047 Feeding a petpet, at progress 0.99: the recipient and whether the 25-unit class-20
+/// pass chose it. Distances are three-dimensional with no facing test. With the own pet within
+/// 10.5, the last other candidate closer than the pet wins (else the pet); with no own pet in
+/// range, the first candidate within 10.5 in list order; with none, the first class-20 creature
+/// within 25.
+pub fn feed_choice(hero: Vec3, list: &[FeedCandidate]) -> Option<(u64, bool)> {
+    let d = |c: &FeedCandidate| ((c.at[0] - hero[0]).powi(2) + (c.at[1] - hero[1]).powi(2) + (c.at[2] - hero[2]).powi(2)).sqrt();
+    if let Some(pet) = list.iter().find(|c| c.own && d(c) <= 10.5) {
+        let near = d(pet);
+        let pick = list.iter().filter(|c| !c.own && d(c) < near).last().unwrap_or(pet);
+        return Some((pick.id, false));
+    }
+    if let Some(c) = list.iter().find(|c| !c.own && d(c) <= 10.5) {
+        return Some((c.id, false));
+    }
+    list.iter().find(|c| c.class20 && d(c) <= 25.0).map(|c| (c.id, true))
 }
 
 /// The low-time mark: the word 0x2DB1D8 (0.5 minute) x 60 x 60.
@@ -337,7 +375,7 @@ fn hdist(a: Vec3, b: Vec3) -> f32 {
 
 impl Live {
     pub fn new(type_id: i32, t: i32, f: i32) -> Option<Self> {
-        Some(Self { type_id, kind: kind(type_id)?, t, f, state: 0, low_done: false, gait: 0, wait: None, point: None, pending_event: false })
+        Some(Self { type_id, kind: kind(type_id)?, t, f, state: 0, low_done: false, gait: 0, wait: None, point: None, pending_event: false, noticed: None })
     }
 
     /// A petpet more than 60 units from the hero (after a world change) is placed again.
@@ -420,10 +458,12 @@ impl Live {
                 }
             }
             4 => match v.food {
+                // Strike step 1: the Bagguss nearest, nothing more this tick; the state stays 4.
+                Some((_, BAGGUSS, _)) => {}
                 // Strike step 3: the timer is read before this tick's reservation, so the test
                 // passes and the petpet eats where it stands; when the clip ends the food is
                 // applied and the reservation cleared.
-                Some((_, id, token)) if id != BAGGUSS => {
+                Some((_, id, token)) => {
                     a.reserve = Some(token);
                     a.anim = Some(4);
                     if v.clip_action == 4 && v.clip_done {
@@ -464,10 +504,22 @@ impl Live {
         a
     }
 
-    /// State 1: walk to the stored point while 1.0 or more away (animation 2, weight 0.1, the
-    /// wait cleared); below 1.0 wait 180 to 600 ticks, then pick a new point 3 to 10 units off
-    /// the hero on each horizontal axis with random signs.
+    /// State 1: first the enemy notice (SPEC-0047 G5): while the notice clip 8 plays nothing else
+    /// runs, and when it has finished 0 is requested (the walk resumes on the next tick); a new
+    /// agro character is recorded and 8 requested. Then walk to the stored point while 1.0 or
+    /// more away (animation 2, weight 0.1, the wait cleared); below 1.0 wait 180 to 600 ticks,
+    /// then pick a new point 3 to 10 units off the hero on each horizontal axis with random signs
+    /// (nothing requested on that tick).
     fn follow_idle(&mut self, v: &View, low_mark: i32, rng: &mut Rng, a: &mut Act) {
+        if v.clip_action == NOTICE_ANIM {
+            a.anim = Some(if v.clip_done { 0 } else { NOTICE_ANIM });
+            return;
+        }
+        if let Some(id) = v.agro {
+            self.noticed = Some(id);
+            a.anim = Some(NOTICE_ANIM);
+            return;
+        }
         let point = *self.point.get_or_insert_with(|| Self::near(v.hero, rng));
         if hdist(v.position, point) >= 1.0 {
             a.toward = Some((point, 0.1));
@@ -485,9 +537,9 @@ impl Live {
                 if w < 1 {
                     self.point = Some(Self::near(v.hero, rng));
                     self.wait = None;
-                } else {
-                    self.wait = Some(w);
+                    return;
                 }
+                self.wait = Some(w);
                 let r = self.t as f32 / low_mark.max(1) as f32;
                 a.anim = Some(if r < 1.0 {
                     7
@@ -532,17 +584,26 @@ pub struct WildView {
     pub position: Vec3,
     pub facing: Vec3,
     pub hero: Vec3,
-    /// The roam centre: the configured reference object (SPEC-0047, R-0094), not the hero.
+    /// The roam centre: the pet's home point, its placement position (SPEC-0047 Class 33
+    /// roaming), not the hero.
     pub centre: Vec3,
-    /// The nearest world item of category 12 (position, item id, token) and whether the
-    /// petpet can reach it (its point located in the pet's current navmesh neighbourhood).
+    /// The nearest world item of category 12, the anchor (Bagguss) included (position, item id,
+    /// token), by three-dimensional distance, and whether its point lies in the pet's navmesh
+    /// (the point-location test).
     pub food: Option<(Vec3, u16, u32)>,
     pub reachable: bool,
-    /// The nearest anchor (a Bagguss on the ground).
-    pub anchor: Option<Vec3>,
+    /// The body touched something on the previous motion step (the roam walk's exit).
+    pub touched: bool,
     pub clip_action: u32,
     pub clip_done: bool,
 }
+
+fn dist(a: Vec3, b: Vec3) -> f32 {
+    ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
+}
+
+/// The wild roam's wait after each arrival: always 60 ticks (SPEC-0047 Class 33 roaming).
+pub const ROAM_WAIT: i32 = 60;
 
 /// A wild petpet's class 33 loop (State selection, States, Strike).
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -553,11 +614,13 @@ pub struct Wild {
     /// The remaining time its meal gave (ticks), carried into the live petpet when it joins.
     pub t: i32,
     point: Option<Vec3>,
-    wait: Option<i32>,
+    wait: i32,
     eating: bool,
     one_shot: bool,
-    /// The configured reference object's point the host gives as the roam centre (taken as
-    /// the wild petpet's spawn point; its identity is Medium in the spec).
+    /// Hover's goal and its once-only mark (cleared when the selector enters hover).
+    goal: Option<Vec3>,
+    mark: bool,
+    /// The home point the host gives as the roam centre (the placement position).
     pub home: Option<Vec3>,
 }
 
@@ -567,80 +630,79 @@ impl Wild {
         self.tick_on(v, rng, &|_| true)
     }
 
-    /// The tick with the navmesh point test of the roam picker.
+    /// The tick with the navmesh point test of the roam picker and the roam walk's exit.
     pub fn tick_on(&mut self, v: &WildView, rng: &mut Rng, on_mesh: &dyn Fn(Vec3) -> bool) -> Act {
-        let near_food = v.food.filter(|&(p, id, _)| id != BAGGUSS && self.fed && v.reachable && hdist(p, v.position) <= 10.0);
+        // State selection (SPEC-0047): the hero distance is taken horizontally, the item tests
+        // three-dimensionally (this build's reading; the eat, hover and class 20 tests are given
+        // as three-dimensional).
         if hdist(v.position, v.hero) >= 10.0 {
-            // Rule 1 (the test for state 2 on this branch always fails).
+            // Rule 1 (the test for state 2 on this branch always fails); the fed flag is not read.
             if !matches!(self.state, 4 | 5) {
                 self.state = 3;
             }
-        } else if near_food.is_some() {
-            self.state = 4;
-        } else if v.anchor.is_some_and(|p| hdist(p, v.position) <= 5.0) {
-            self.state = 5;
-        } else if !matches!(self.state, 1 | 4) {
-            self.state = 1;
-            self.one_shot = true;
+        } else {
+            // The food test reads and clears the fed flag every time it runs.
+            let fed = std::mem::take(&mut self.fed);
+            let food = fed && v.food.is_some_and(|(p, id, _)| id != BAGGUSS && v.reachable && dist(p, v.position) < 10.0);
+            let anchor = v.food.is_some_and(|(p, id, _)| id == BAGGUSS && v.reachable && dist(p, v.position) < 5.0);
+            if food {
+                self.state = 4;
+            } else if anchor {
+                if self.state != 5 {
+                    self.mark = false;
+                }
+                self.state = 5;
+            } else if !matches!(self.state, 1 | 4) {
+                self.state = 1;
+                self.one_shot = true;
+            }
+        }
+        if self.state != 4 {
+            self.eating = false;
         }
         let mut a = Act::default();
         match self.state {
             1 => {
-                // Animation 9 once, then idle.
-                if self.one_shot {
+                // Each tick it turns toward the hero (horizontal, weight 0.1). The one-shot asks
+                // for animation 9 once; while 9 is not the clip nothing more happens within 10
+                // units of the hero (state 0 beyond); when 9 has finished, 0 is requested.
+                a.turn = Some((v.hero, 0.1));
+                if std::mem::take(&mut self.one_shot) {
                     a.anim = Some(9);
-                    if v.clip_action == 9 && v.clip_done {
-                        self.one_shot = false;
+                } else if v.clip_action != 9 {
+                    if hdist(v.position, v.hero) >= 10.0 {
+                        self.state = 0;
                     }
-                } else {
+                } else if v.clip_done {
                     a.anim = Some(0);
                 }
             }
             3 => self.roam(v, rng, &mut a, on_mesh),
             4 => self.strike(v, &mut a),
-            5 => {
-                // Hold about 10 units from the anchor (the point after arrival is not
-                // recorded).
-                let Some(c) = v.anchor else {
-                    self.state = 1;
-                    a.anim = Some(0);
-                    return a;
-                };
-                let d = [v.position[0] - c[0], 0.0, v.position[2] - c[2]];
-                let l = (d[0] * d[0] + d[2] * d[2]).sqrt().max(1e-6);
-                let p = [c[0] + 10.0 * d[0] / l, v.position[1], c[2] + 10.0 * d[2] / l];
-                if hdist(p, v.position) >= 1.0 {
-                    a.toward = Some((p, 0.1));
-                    a.anim = Some(2);
-                } else {
-                    a.anim = Some(0);
-                }
-            }
+            5 => self.hover(v, &mut a),
             _ => a.anim = Some(0),
         }
         a
     }
 
-    /// State 3: a point within 40 units of the roam centre (the configured reference object)
-    /// and a wait of 1 to 5 s (60 to 300 ticks); idle while the wait runs, then walk to the
-    /// point; on arrival a new point and wait (SPEC-0047 Class 33 roaming).
+    /// State 3 (SPEC-0047 Class 33 roaming): the wait, when above 0, falls by 1; with no point
+    /// held one is picked around the home point (the Roam point rule; the first wait is 0, so the
+    /// first walk starts at once); while the wait is still above 0 the pet idles. Then it walks
+    /// to the point (animation 2) until it is less than 2.5 units away horizontally, it touched
+    /// something, or the point fails the navmesh point test: the point is cleared and the wait set
+    /// to 60. Animation 0 on that tick is this build's choice (the spec requests nothing new).
     fn roam(&mut self, v: &WildView, rng: &mut Rng, a: &mut Act, on_mesh: &dyn Fn(Vec3) -> bool) {
-        let point = match self.point {
-            Some(p) => p,
-            None => {
-                let p = roam_point(v.centre, v.position, rng, on_mesh);
-                self.point = Some(p);
-                self.wait = Some(rng.range(60, 300));
-                p
-            }
-        };
-        if let Some(w) = self.wait.filter(|&w| w > 0) {
-            self.wait = Some(w - 1);
+        if self.wait > 0 {
+            self.wait -= 1;
+        }
+        let point = *self.point.get_or_insert_with(|| roam_point(v.centre, v.position, rng, on_mesh));
+        if self.wait > 0 {
             a.anim = Some(0);
             return;
         }
-        if hdist(v.position, point) < 1.0 {
+        if hdist(v.position, point) < 2.5 || v.touched || !on_mesh(point) {
             self.point = None;
+            self.wait = ROAM_WAIT;
             a.anim = Some(0);
             return;
         }
@@ -648,45 +710,77 @@ impl Wild {
         a.anim = Some(2);
     }
 
-    /// State 4 (Strike, steps 1, 2 and 4): reserve the nearest food each tick; eat when facing
-    /// it (dot above 0.8) less than 2.0 away, else walk toward it (2.0 or more away, when it can
-    /// be reached) or turn toward it (rate 0.1). The eat clip is animation 4; at its end the
-    /// food is eaten and the petpet joins.
+    /// State 4 (Strike, steps 1, 2 and 4): the nearest category-12 item each tick: none sets
+    /// state 0; the Bagguss does nothing more (the state stays 4); any other food is reserved,
+    /// and a point off the pet's navmesh does nothing more (the reservation stays). The pet eats
+    /// when it faces the food (dot of its facing with the unit direction above 0.8) less than 2.0
+    /// away, both three-dimensional (vector 69); else it walks toward it (2.0 or more away) or
+    /// turns toward it (rate 0.1). The eat clip is animation 4; at its end the food is eaten and
+    /// the petpet joins.
     fn strike(&mut self, v: &WildView, a: &mut Act) {
-        let Some((p, id, token)) = v.food.filter(|&(_, id, _)| id != BAGGUSS) else {
-            // No food: nothing happens in the step; the petpet goes back to idle (the exit is
-            // not given; Medium).
+        let Some((p, id, token)) = v.food else {
             self.eating = false;
-            self.state = 1;
+            self.state = 0;
             a.anim = Some(0);
             return;
         };
+        if id == BAGGUSS {
+            return;
+        }
         a.reserve = Some(token);
+        if !v.reachable {
+            return;
+        }
         if self.eating {
             a.anim = Some(4);
             if v.clip_action == 4 && v.clip_done {
                 self.eating = false;
-                self.fed = false;
                 a.eat = Some((token, id));
             }
             return;
         }
-        let to = [p[0] - v.position[0], 0.0, p[2] - v.position[2]];
-        let d = (to[0] * to[0] + to[2] * to[2]).sqrt();
-        let dot = if d > 0.0 { (v.facing[0] * to[0] + v.facing[2] * to[2]) / d } else { 1.0 };
+        let to = [p[0] - v.position[0], p[1] - v.position[1], p[2] - v.position[2]];
+        let d = (to[0] * to[0] + to[1] * to[1] + to[2] * to[2]).sqrt();
+        let dot = if d > 0.0 { (v.facing[0] * to[0] + v.facing[1] * to[1] + v.facing[2] * to[2]) / d } else { 1.0 };
         if dot > 0.8 && d < 2.0 {
             self.eating = true;
             a.anim = Some(4);
         } else if d >= 2.0 {
-            if v.reachable {
-                a.toward = Some((p, 0.1));
-                a.anim = Some(2);
-            } else {
-                a.anim = Some(0);
-            }
+            a.toward = Some((p, 0.1));
+            a.anim = Some(2);
         } else {
             a.turn = Some((p, 0.1));
             a.anim = Some(0);
+        }
+    }
+
+    /// State 5, Hover (SPEC-0047): with no category-12 item the state is 0 at once. While the
+    /// once-only mark is clear and the nearest item is the anchor, the goal is the anchor plus
+    /// 10.0 along the unit vector from it to the pet (three axes) and the mark is set. The pet
+    /// runs (animation 3) toward the goal while it is 2.0 or more away (three-dimensional);
+    /// below 2.0 the state is 0.
+    fn hover(&mut self, v: &WildView, a: &mut Act) {
+        let Some((c, id, _)) = v.food else {
+            self.state = 0;
+            a.anim = Some(0);
+            return;
+        };
+        if !self.mark && id == BAGGUSS {
+            let d = [v.position[0] - c[0], v.position[1] - c[1], v.position[2] - c[2]];
+            let l = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+            let u = if l > 1e-6 { [d[0] / l, d[1] / l, d[2] / l] } else { [0.0; 3] };
+            self.goal = Some([c[0] + 10.0 * u[0], c[1] + 10.0 * u[1], c[2] + 10.0 * u[2]]);
+            self.mark = true;
+        }
+        match self.goal.filter(|&g| dist(g, v.position) >= 2.0) {
+            Some(g) => {
+                a.toward = Some((g, 0.1));
+                a.anim = Some(3);
+            }
+            None => {
+                self.state = 0;
+                a.anim = Some(0);
+            }
         }
     }
 
@@ -1036,6 +1130,7 @@ mod tests {
             clip_action: 0,
             clip_done: false,
             food: None,
+            agro: None,
         };
         // Vector 34: T = 1 keeps following; the next counting tick T = 0 and the pet leaves.
         let mut p = Live::new(450, 1, 27000).unwrap();
@@ -1060,6 +1155,23 @@ mod tests {
         let t = p.t;
         p.tick(&View { counting: false, ..v }, 1800, &mut rng);
         assert_eq!(p.t, t);
+        // The enemy notice (G5): a new agro character is recorded and 8 requested; while 8
+        // plays nothing else runs; at its end 0 is requested; the walk resumes after.
+        let mut p = Live::new(450, 5000, 27000).unwrap();
+        p.low_done = true;
+        let a = p.tick(&View { agro: Some(42), ..v }, 1800, &mut rng);
+        assert_eq!((p.state, a.anim, a.toward, p.noticed), (1, Some(NOTICE_ANIM), None, Some(42)));
+        let a = p.tick(&View { clip_action: NOTICE_ANIM, ..v }, 1800, &mut rng);
+        assert_eq!((a.anim, a.toward), (Some(NOTICE_ANIM), None));
+        let a = p.tick(&View { clip_action: NOTICE_ANIM, clip_done: true, ..v }, 1800, &mut rng);
+        assert_eq!((a.anim, a.toward), (Some(0), None));
+        let a = p.tick(&v, 1800, &mut rng);
+        assert!(a.toward.is_some(), "{a:?}");
+        // Strike step 1: the Bagguss nearest, the live petpet does nothing and stays in 4.
+        let mut p = Live::new(450, 5000, 27000).unwrap();
+        p.pending_event = true;
+        let a = p.tick(&View { food: Some(([1.0, 0.0, 0.0], BAGGUSS, 4)), ..v }, 1800, &mut rng);
+        assert_eq!((p.state, a), (4, Act::default()));
     }
 
     #[test]
@@ -1087,6 +1199,7 @@ mod tests {
             clip_action: 0,
             clip_done: false,
             food: None,
+            agro: None,
         };
         assert!((camera_dot(v.camera, v.position).unwrap() + 0.24).abs() < 0.01);
         assert_eq!(behind_point(v.hero, f), Some([0.0, 0.0, 70.0]));
@@ -1124,6 +1237,7 @@ mod tests {
             clip_action: 0,
             clip_done: false,
             food: None,
+            agro: None,
         };
         let mut p = Live::new(450, 0, 27000).unwrap();
         p.low_done = true;
@@ -1158,7 +1272,7 @@ mod tests {
     #[test]
     fn class_33_wild_petpet() {
         let mut rng = Rng::seeded(5);
-        let v = WildView { position: [0.0; 3], facing: [0.0, 0.0, 1.0], hero: [0.0, 0.0, 8.0], centre: [0.0; 3], food: None, reachable: true, anchor: None, clip_action: 0, clip_done: false };
+        let v = WildView { position: [0.0; 3], facing: [0.0, 0.0, 1.0], hero: [0.0, 0.0, 8.0], centre: [0.0; 3], food: None, reachable: true, touched: false, clip_action: 0, clip_done: false };
         // Vector 21: 10.0 from the hero roams; 9.9 idles; a fed petpet with food 9 away strikes.
         let mut w = Wild::default();
         w.tick(&WildView { hero: [0.0, 0.0, 10.0], ..v }, &mut rng);
@@ -1175,9 +1289,69 @@ mod tests {
         w.tick(&WildView { food, ..v }, &mut rng);
         assert_eq!(w.state, 1);
         // Vector 22: an anchor 4 away hovers.
+        let anchor = Some(([4.0, 0.0, 0.0], BAGGUSS, 5));
         let mut w = Wild::default();
-        w.tick(&WildView { anchor: Some([4.0, 0.0, 0.0]), ..v }, &mut rng);
+        w.tick(&WildView { food: anchor, ..v }, &mut rng);
         assert_eq!(w.state, 5);
+        // Vector 64: fed, the nearest item the Bagguss 3 away: the food test fails and clears the
+        // flag, the anchor test passes; a non-anchor food nearest later does not strike.
+        let mut w = Wild { fed: true, ..Wild::default() };
+        w.tick(&WildView { food: Some(([3.0, 0.0, 0.0], BAGGUSS, 5)), ..v }, &mut rng);
+        assert_eq!((w.state, w.fed), (5, false));
+        w.tick(&WildView { food: Some(([0.0, 0.0, 6.0], 146, 3)), ..v }, &mut rng);
+        assert_ne!(w.state, 4);
+        // Vector 65: 10.2 from the hero, fed: roam with the flag kept; at 9.5 with food 6 away:
+        // strike, the flag cleared; back out at 12: still 4.
+        let mut w = Wild { fed: true, ..Wild::default() };
+        let far = WildView { hero: [0.0, 0.0, 10.2], ..v };
+        w.tick(&far, &mut rng);
+        assert_eq!((w.state, w.fed), (3, true));
+        w.tick(&WildView { hero: [0.0, 0.0, 9.5], food: Some(([6.0, 0.0, 0.0], 146, 3)), ..v }, &mut rng);
+        assert_eq!((w.state, w.fed), (4, false));
+        w.tick(&WildView { hero: [0.0, 0.0, 12.0], food: Some(([6.0, 0.0, 0.0], 146, 3)), ..v }, &mut rng);
+        assert_eq!(w.state, 4);
+        // Vector 66: hover from (3, 0, 4) about an anchor at the origin: goal (6, 0, 8), run
+        // (animation 3); within 2.0 of it the state is 0; a goal 1.9 away horizontally but 2.5
+        // higher (3.14) is not reached.
+        let o = Some(([0.0; 3], BAGGUSS, 5));
+        let mut w = Wild { state: 5, ..Wild::default() };
+        // (The hero 20 away: the selector keeps hover; nearer, the anchor 5.0 away fails the
+        // strict test and the pet would go to state 1.)
+        let hv = WildView { position: [3.0, 0.0, 4.0], hero: [3.0, 0.0, 24.0], food: o, ..v };
+        let a = w.tick(&hv, &mut rng);
+        assert_eq!((w.state, a.anim), (5, Some(3)));
+        let g = a.toward.unwrap().0;
+        assert!((g[0] - 6.0).abs() < 1e-5 && g[1].abs() < 1e-5 && (g[2] - 8.0).abs() < 1e-5, "{g:?}");
+        let a = w.tick(&WildView { position: [6.0 - 1.9, -2.5, 8.0], ..hv }, &mut rng);
+        assert_eq!((w.state, a.anim), (5, Some(3)));
+        let a = w.tick(&WildView { position: [6.0, 0.0, 6.1], ..hv }, &mut rng);
+        assert_eq!((w.state, a.anim), (0, Some(0)));
+        // Vector 68: state 1 turns 0.1 toward the hero each tick and asks for 9 once; when 9 has
+        // finished, 0.
+        let mut w = Wild::default();
+        let a = w.tick(&WildView { hero: [0.0, 0.0, 9.0], ..v }, &mut rng);
+        assert_eq!((w.state, a.anim, a.turn), (1, Some(9), Some(([0.0, 0.0, 9.0], 0.1))));
+        let a = w.tick(&WildView { hero: [0.0, 0.0, 9.0], clip_action: 9, ..v }, &mut rng);
+        assert_eq!((a.anim, a.turn.is_some()), (None, true));
+        let a = w.tick(&WildView { hero: [0.0, 0.0, 9.0], clip_action: 9, clip_done: true, ..v }, &mut rng);
+        assert_eq!(a.anim, Some(0));
+        // Vector 53, 62 and 67: roam walks at once (first wait 0); arrival below 2.5 clears the
+        // point and waits exactly 60 ticks: 59 idle ticks, the walk on the 60th.
+        let mut w = Wild::default();
+        let r = WildView { hero: [0.0, 0.0, 50.0], centre: [100.0, 0.0, 100.0], ..v };
+        let a = w.tick(&r, &mut rng);
+        assert_eq!((w.state, a.anim), (3, Some(2)));
+        let p = w.point.unwrap();
+        let a = w.tick(&WildView { position: [p[0] + 2.4, 0.0, p[2]], ..r }, &mut rng);
+        assert_eq!((a.anim, w.point, w.wait), (Some(0), None, ROAM_WAIT));
+        let idle = (1..=59).all(|_| w.tick(&r, &mut rng).anim == Some(0));
+        assert!(idle && w.wait == 1);
+        let a = w.tick(&r, &mut rng);
+        assert!(a.toward.is_some(), "{a:?}");
+        // A touch ends the walk too.
+        let mut w = Wild { state: 3, point: Some([10.0, 0.0, 10.0]), ..Wild::default() };
+        let a = w.tick(&WildView { touched: true, ..r }, &mut rng);
+        assert_eq!((w.point, w.wait, a.toward), (None, ROAM_WAIT, None));
         // Vector 42: 1.5 away facing (dot 0.9) eats; dot 0.7 turns; 3.0 away walks.
         let at = |x: f32, z: f32| Some(([x, 0.0, z], 146u16, 3u32));
         let mut w = Wild { fed: true, ..Wild::default() };
@@ -1191,6 +1365,18 @@ mod tests {
         let mut w = Wild { fed: true, ..Wild::default() };
         let a = w.tick(&WildView { food: at(0.0, 3.0), ..v }, &mut rng);
         assert!(a.toward.is_some() && !w.eating);
+        // Vector 69: food 1.9 away horizontally and 2.5 higher (3.14): no eat, a walk toward it.
+        let mut w = Wild { fed: true, ..Wild::default() };
+        let a = w.tick(&WildView { food: Some(([0.0, 2.5, 1.9], 146, 3)), ..v }, &mut rng);
+        assert!(a.toward.is_some() && !w.eating && a.eat.is_none());
+        // Off the pet's navmesh: reserved, nothing more.
+        let mut w = Wild { fed: true, ..Wild::default() };
+        let a = w.tick(&WildView { food: at(0.0, 3.0), ..v }, &mut rng);
+        let a2 = w.tick(&WildView { food: at(0.0, 3.0), reachable: false, ..v }, &mut rng);
+        assert!(a.toward.is_some() && w.state == 4 && a2 == Act { reserve: Some(3), ..Act::default() });
+        // No food at all: state 0.
+        w.tick(&v, &mut rng);
+        assert_eq!(w.state, 0);
         // Vector 37: a kind 0 petpet fed a Chokato gets 27000 ticks.
         let f = Food { base: [2.0, 5.0, 10.0, 2.0, 5.0, 10.0, 10.0, 30.0, 60.0], sets: sets() };
         let mut w = Wild::default();
@@ -1199,11 +1385,29 @@ mod tests {
     }
 
     #[test]
+    fn the_feed_choice_is_not_a_true_nearest() {
+        let c = |id: u64, z: f32, own: bool, class20: bool| FeedCandidate { id, at: [0.0, 0.0, z], own, class20 };
+        let hero = [0.0; 3];
+        // Vector 36: the own pet at 9.0, another at 12.0: the pet.
+        assert_eq!(feed_choice(hero, &[c(1, 12.0, false, false), c(2, 9.0, true, false)]), Some((2, false)));
+        // A class-20 creature at 20.0 with nothing nearer: chosen by the 25-unit pass.
+        assert_eq!(feed_choice(hero, &[c(3, 20.0, false, true)]), Some((3, true)));
+        // No own pet in range: the first in range wins, not the nearest.
+        assert_eq!(feed_choice(hero, &[c(1, 9.0, false, false), c(4, 2.0, false, false)]), Some((1, false)));
+        // With the own pet in range, the last candidate closer than the pet wins.
+        assert_eq!(feed_choice(hero, &[c(1, 2.0, false, false), c(2, 8.0, true, false), c(4, 6.0, false, false), c(5, 9.0, false, false)]), Some((4, false)));
+        // Three-dimensional: 10.0 across and 3.0 up is 10.44 (in), 10.0 across and 4.0 up 10.77 (out).
+        let up = |id: u64, y: f32| FeedCandidate { id, at: [10.0, y, 0.0], own: false, class20: false };
+        assert_eq!(feed_choice(hero, &[up(6, 3.0)]), Some((6, false)));
+        assert_eq!(feed_choice(hero, &[up(6, 4.0)]), None);
+    }
+
+    #[test]
     fn class_34_eats_in_place() {
         // Vector 41: a pending event with food 8.0 away: animation 4 without moving; at the
         // clip's end the food is eaten.
         let mut rng = Rng::seeded(1);
-        let v = View { position: [0.0; 3], facing: [0.0, 0.0, 1.0], hero: [0.0, 0.0, 3.0], hero_facing: [0.0, 0.0, 1.0], hero_right: [1.0, 0.0, 0.0], hero_idle: true, counting: true, contact: false, camera: None, behind_ground: None, clip_action: 0, clip_done: false, food: Some(([8.0, 0.0, 0.0], 146, 9)) };
+        let v = View { position: [0.0; 3], facing: [0.0, 0.0, 1.0], hero: [0.0, 0.0, 3.0], hero_facing: [0.0, 0.0, 1.0], hero_right: [1.0, 0.0, 0.0], hero_idle: true, counting: true, contact: false, camera: None, behind_ground: None, clip_action: 0, clip_done: false, food: Some(([8.0, 0.0, 0.0], 146, 9)), agro: None };
         let mut p = Live::new(450, 5000, 27000).unwrap();
         p.pending_event = true;
         let a = p.tick(&v, 1800, &mut rng);

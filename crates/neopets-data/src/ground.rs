@@ -252,7 +252,8 @@ impl Ground {
     }
 
     /// The grid cell record containing (x, z), if the cell is not empty.
-    fn cell_at(&self, x: f32, z: f32) -> Option<usize> {
+    /// The index of the grid cell under (x, z); None outside the grid.
+    pub fn cell_at(&self, x: f32, z: f32) -> Option<usize> {
         let cx = ((x - self.x_min) / self.cell).floor() as i64;
         let cz = ((z - self.z_min) / self.cell).floor() as i64;
         if cx < 0 || cz < 0 || cx >= self.nx as i64 || cz >= self.nz as i64 {
@@ -570,9 +571,14 @@ impl Ground {
     /// segment (a counter starts at 0 and grows by 5.0 after each probe, the probe point moving
     /// by the direction times the new counter: 0, 5, 15, 30, 50 ...), while the counter is below
     /// the segment length; each probed cell's frame records (no type exclusion) are tested
-    /// against the whole segment. Not built: the class-3 volume test (radius above 4.0, tested
-    /// with radius + 2.0). Returns true when clear.
+    /// against the whole segment. Returns true when clear.
     pub fn aim_sight_clear(&self, p0: [f32; 3], p1: [f32; 3]) -> bool {
+        self.aim_sight_clear_with(p0, p1, &|_| false)
+    }
+
+    /// `aim_sight_clear` with the caller's test of each probed cell's second list (`cell_blocks`
+    /// is given the cell index; SPEC-0018 Other cell-entry readers, step 2).
+    pub fn aim_sight_clear_with(&self, p0: [f32; 3], p1: [f32; 3], cell_blocks: &dyn Fn(usize) -> bool) -> bool {
         let d = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
         let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
         let mut cells = Vec::new();
@@ -584,7 +590,7 @@ impl Ground {
                 continue;
             }
             cells.push(c);
-            if self.frames_at(x, z).iter().any(|f| f.crossed_by(p0, p1)) {
+            if self.frames_at(x, z).iter().any(|f| f.crossed_by(p0, p1)) || c.is_some_and(cell_blocks) {
                 return false;
             }
         }

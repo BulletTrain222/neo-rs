@@ -65,6 +65,13 @@ impl Body {
         }
     }
 
+    /// The second block test's lead (SPEC-0048 Solid for characters step 4): (v + F / W x k) x k,
+    /// plus half the tick's displacement `moved` when it is longer than 0.1.
+    pub fn lead(&self, moved: Vec3) -> Vec3 {
+        let half = if dot(moved, moved).sqrt() > 0.1 { 0.5 } else { 0.0 };
+        std::array::from_fn(|i| (self.velocity[i] + self.force[i] / self.weight * TIME_SCALE) * TIME_SCALE + half * moved[i])
+    }
+
     /// A contact resolved against a floor (|n.y| > 0.9, pushing up): the flag is set, the gap
     /// reads 0, and the downward parts of the velocity and the force are removed (the contact
     /// response's into-face parts).

@@ -1460,6 +1460,12 @@ struct Thread {
     /// fire step starts no other (SPEC-0030 section 3: the callback starts only when the record's
     /// thread handle is empty).
     trigger: Option<(u32, u16)>,
+    /// Stepped whatever world is current: the activate-world and on-enter callbacks (special
+    /// threads 6 and 7, SPEC-0030 section 1 step 1) and a world's Init calls (a plain call in the
+    /// original, run to its end at load). Every other thread of a world that is not current is
+    /// frozen: its sleep does not count down and it resumes where it stopped when its world is
+    /// current again.
+    free: bool,
 }
 
 /// What a blocking script call waits for.
@@ -3870,6 +3876,13 @@ impl Play {
         out
     }
 
+    /// NEOPETS_TRACE_SHOT_STOPS (diagnostic): what ended one of the hero's shots.
+    fn trace_shot_stop(&self, at: [f32; 3], by: &str) {
+        if std::env::var_os("NEOPETS_TRACE_SHOT_STOPS").is_some() {
+            println!("      hero shot stopped at ({:.2}, {:.2}, {:.2}) by {by} on tick {}", at[0], at[1], at[2], self.ticks);
+        }
+    }
+
     /// SPEC-0028 Projectile versus placed objects: each drawn placed object's own solid header
     /// volumes with its pose, for the enemy shots (index, pose, volumes in the rest frame). Without
     /// it the Skeleton Archers of 1249 shot through the closed gate (user reports 243 to 245). The
@@ -3935,7 +3948,7 @@ impl Play {
         self.before_init();
         let mut init = level::on_init(self.world.pack, &mut self.state);
         init.extend(self.group_setup());
-        self.apply(&init);
+        self.apply_free(&init);
         self.entity_setup();
     }
 
@@ -4038,7 +4051,7 @@ impl Play {
                 println!("      Init of other world {}: {} actions", self.world.pack, init.len());
             }
             init.extend(self.group_setup());
-            self.apply(&init);
+            self.apply_free(&init);
             self.entity_setup();
             self.other = Some(std::mem::replace(&mut self.world, current));
             self.state.switch_levels(self.world.pack);
@@ -4076,10 +4089,10 @@ impl Play {
             self.seen_pack = self.world.pack;
         }
         let actions = level::on_activate(self.world.pack, &mut self.state);
-        self.apply(&actions);
+        self.apply_free(&actions);
         // RegisterOnEnterCallback (SPEC-0030 row 255): right after the activate-world callback.
         let actions = level::on_enter(self.world.pack, &mut self.state);
-        self.apply(&actions);
+        self.apply_free(&actions);
         // SPEC-0047 Scene start restore.
         match self.pet_pending.scene_start() {
             neopets_sim::petpet::Restore::Spawn { type_id, t, f } => self.activate_pet(type_id, t, f),
@@ -4110,12 +4123,27 @@ impl Play {
 
     /// `apply` for a trigger's callback: the thread carries the trigger's record key.
     fn apply_for(&mut self, actions: &[Action], trigger: Option<(u32, u16)>) {
+        self.start_thread(actions, trigger, false);
+    }
+
+    /// `apply` for a thread stepped whatever world is current (`Thread::free`).
+    fn apply_free(&mut self, actions: &[Action]) {
+        self.start_thread(actions, None, true);
+    }
+
+    fn start_thread(&mut self, actions: &[Action], trigger: Option<(u32, u16)>, free: bool) {
         if actions.is_empty() {
             return;
         }
-        self.threads.push(Thread { pack: self.world.pack, calls: actions.iter().copied().collect(), wait: None, trigger });
+        self.threads.push(Thread { pack: self.world.pack, calls: actions.iter().copied().collect(), wait: None, trigger, free });
         let i = self.threads.len() - 1;
         self.step_thread(i);
+    }
+
+    /// SPEC-0030 section 1 (Threads of a world that is not current): a thread is stepped while
+    /// its world is current, or when it is free.
+    fn thread_stepped(&self, t: &Thread) -> bool {
+        t.free || t.pack == self.world.pack
     }
 
     /// A thread started by this trigger's (or door's) callback is still running (it has calls
@@ -4280,16 +4308,18 @@ impl Play {
         }
     }
 
-    /// The script step: each thread's sleep counts down, then every thread runs on until it
-    /// waits; finished threads are freed.
+    /// The script step: each stepped thread's sleep counts down, then every stepped thread runs
+    /// on until it waits; finished threads are freed. A thread of a world that is not current is
+    /// frozen unless it is free (`Thread::free`).
     fn run_threads(&mut self) {
-        for t in &mut self.threads {
+        let current = self.world.pack;
+        for t in self.threads.iter_mut().filter(|t| t.free || t.pack == current) {
             if let Some(Wait::Ticks(n)) = t.wait.as_mut() {
                 *n = n.saturating_sub(1);
             }
         }
         // SPEC-0041 1394 Platform rise: a rising object not yet at its height goes up 0.046.
-        let rising: Vec<(u32, usize, f32)> = self.threads.iter().filter_map(|t| match t.wait {
+        let rising: Vec<(u32, usize, f32)> = self.threads.iter().filter(|t| self.thread_stepped(t)).filter_map(|t| match t.wait {
             Some(Wait::ObjRise(pack, i, h)) => Some((pack, i, h)),
             _ => None,
         }).collect();
@@ -4300,7 +4330,9 @@ impl Play {
         }
         let mut i = 0;
         while i < self.threads.len() {
-            self.step_thread(i);
+            if self.thread_stepped(&self.threads[i]) {
+                self.step_thread(i);
+            }
             i += 1;
         }
         self.threads.retain(|t| t.wait.is_some() || !t.calls.is_empty());
@@ -4312,8 +4344,9 @@ impl Play {
         for (slot, at) in attached {
             self.move_placed(self.world.pack, slot, at);
         }
-        // With no scene left the hero is not held by a thread that never released it.
-        if self.threads.is_empty() && self.cut.is_none() && self.hero_walk.is_none() {
+        // With no scene left the hero is not held by a thread that never released it (a frozen
+        // thread of a world that is not current does not count).
+        if self.threads.iter().all(|t| !self.thread_stepped(t)) && self.cut.is_none() && self.hero_walk.is_none() {
             self.held = false;
         }
     }
@@ -5001,6 +5034,26 @@ impl Play {
                         t.set_code(code);
                     }
                     if let Some(e) = c.enemy.as_mut() {
+                        if e.default_state != code as u16 {
+                            e.default_state = code as u16;
+                            e.calm();
+                        }
+                    }
+                }
+                // SPEC-0030 row 119 with its data block: the block copy, and a new code's mode
+                // reset. The spec's call ends no script control (SPEC-0044 1393); this build still
+                // takes it as the end of the hold, as `AiBehavior` does, until the CTL values of
+                // the scripted calls before it are known (R-0318).
+                Action::AiBehaviorBlock { entity, code, block } => {
+                    let c = self.entity_mut(pack, entity)?;
+                    c.held = false;
+                    c.script_walk = None;
+                    if let Some(t) = c.townsfolk.as_mut() {
+                        t.set_code(code);
+                        t.set_block(block);
+                    }
+                    if let Some(e) = c.enemy.as_mut() {
+                        e.set_ai_block(block);
                         if e.default_state != code as u16 {
                             e.default_state = code as u16;
                             e.calm();
@@ -6269,7 +6322,7 @@ impl Play {
                         let l = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
                         (l < 110.0 && l > 0.0).then(|| ((forward[0] * d[0] + forward[1] * d[1] + forward[2] * d[2]) / l, c))
                     })
-                    .filter(|(_, c)| world.ground.as_ref().is_none_or(|g| g.aim_sight_clear(low, c.position)))
+                    .filter(|(_, c)| aim_sight_clear(world, low, c.position))
                     .max_by(|a, b| a.0.total_cmp(&b.0));
                 match best {
                     Some((score, c)) if score > 0.998 => {
@@ -6539,12 +6592,40 @@ impl Play {
                     let g = self.world.ground.as_ref()?;
                     g.frames_at(s.position[0], s.position[2]).into_iter().filter(|f| f.kind != 6 && f.crossed_by(before, s.position)).last().map(|f| (neopets_sim::roberta::surface_cue(f.surface as u32), s.position))
                 };
-                match collider.or_else(record) {
-                    Some((cue, at)) => {
-                        self.sound.play(neopets_sim::sound::WEAPON, cue, neopets_sim::sound::Play { emitter: Some(at), ..Default::default() });
-                    }
-                    None => keep.push(s),
+                if let Some((cue, at)) = collider.or_else(record) {
+                    self.sound.play(neopets_sim::sound::WEAPON, cue, neopets_sim::sound::Play { emitter: Some(at), ..Default::default() });
+                    continue;
                 }
+                // Per tick step 5: the first active movable block whose box (as the block pass
+                // last wrote it) holds the centre, grown by the radius with the top 0.1 lower
+                // and not grown, disarms the shot, with no cue of its own.
+                if self.world.blocks.iter().any(|b| b.active != 0 && neopets_sim::roberta::thick_box_point(&b.shape(), s.position, s.radius)) {
+                    self.trace_shot_stop(s.position, "a movable block");
+                    continue;
+                }
+                // Step 6: each placed object with solid volumes, the shot carried into its rest
+                // frame and tested with the first list's shapes; the first contact in an object
+                // disarms the shot and plays that volume's surface cue at its stored base point,
+                // which is in the object's own frame (reproduced). The 150-unit gate and the
+                // object volumes' triggers are not built.
+                let objects = self.shot_objects();
+                let contact = objects.iter().find_map(|(i, pose, vols)| {
+                    let local = rest_point(pose, s.position);
+                    vols.iter().find(|v| v.shot_hits(local, s.radius)).map(|v| {
+                        let at = match v.shape {
+                            neopets_sim::trigger::Shape::Sphere { centre, .. } => centre,
+                            neopets_sim::trigger::Shape::Cylinder { base, .. } => base,
+                            neopets_sim::trigger::Shape::Rectangle { origin, .. } => origin,
+                        };
+                        (*i, neopets_sim::roberta::collider_cue(v.surface), at)
+                    })
+                });
+                if let Some((i, cue, at)) = contact {
+                    self.trace_shot_stop(s.position, &format!("object {i}"));
+                    self.sound.play(neopets_sim::sound::WEAPON, cue, neopets_sim::sound::Play { emitter: Some(at), ..Default::default() });
+                    continue;
+                }
+                keep.push(s);
                 continue;
             };
             // SPEC-0036 Quick shot meets a guarding target: it bounces (no damage, nothing paid)
@@ -7835,6 +7916,12 @@ impl Play {
         }
         self.player.loco.body.no_gravity = true;
         self.player.loco.body.velocity = [0.0; 3];
+        // SPEC-0033 Behavior 9, mode 1: while 113 plays this tick's contact tests are made 3.0
+        // above the hero (the reference-point offset; the proximity and pad-warp tests do not
+        // read it here).
+        if h.mode == 1 && h.playing == 113 {
+            self.player.loco.ref_lift = grab::LIFT;
+        }
         self.player.loco.steer_toward([line.u[0], 0.0, line.u[2]], 1.0);
         if let Some(p) = step.place {
             self.player.loco.body.position = p;
@@ -8674,12 +8761,18 @@ impl Play {
         for c in self.characters.iter_mut().filter(|c| c.pack == pack) {
             let Some(wk) = c.walker.as_mut() else { continue };
             let mut p = wk.body.position;
-            if neopets_sim::block::contact(blocks, &mut p).hit {
+            // The pass runs after their integrator here (the spec has it before): the lead is the
+            // velocity's next step alone, and a floor hit removes the velocity into the face.
+            let hit = neopets_sim::block::contact(blocks, &mut p, wk.body.lead([0.0; 3]));
+            if hit.hit {
                 if std::env::var_os("NEOPETS_TRACE_BLOCK").is_some() {
                     println!("      character {} ({}) against a block on tick {} at {:?}", c.id, c.name, self.ticks, p);
                 }
                 wk.body.position = p;
                 c.position = p;
+                if hit.floor {
+                    wk.body.velocity[1] = wk.body.velocity[1].max(0.0);
+                }
             }
         }
     }
@@ -11936,7 +12029,18 @@ impl Play {
     /// bumped recovery's (state 3, out of view).
     fn pet_step(&mut self) {
         let Some(id) = self.pet_char else { return };
-        let food = self.characters.iter().find(|c| c.id == id).and_then(|c| self.nearest_food(c.position, false));
+        let food = self.characters.iter().find(|c| c.id == id).and_then(|c| self.nearest_food(c.position));
+        // The enemy notice's candidate (SPEC-0047 G5): the first region character in list order
+        // in the agro state (class state 19) within 10.0 horizontal units of the petpet and not
+        // the last noticed one.
+        let noticed = self.petpet.as_ref().and_then(|p| p.noticed);
+        let agro = self.characters.iter().find(|c| c.id == id).map(|c| c.position).and_then(|at| {
+            let pack = self.world.pack;
+            self.characters
+                .iter()
+                .find(|c| c.pack == pack && !c.inactive && c.id != id && Some(c.id) != noticed && c.enemy.as_ref().is_some_and(|e| e.state == 19) && (c.position[0] - at[0]).hypot(c.position[2] - at[2]) <= 10.0)
+                .map(|c| c.id)
+        });
         let hero = self.player.loco.position();
         let hf = self.player.loco.facing;
         let idle = matches!(self.player.loco.state, hero_states::STANCE);
@@ -11970,6 +12074,7 @@ impl Play {
             clip_action: clip.action,
             clip_done: clip.progress >= 0.99,
             food,
+            agro,
         };
         let act = live.tick(&v, self.pet_low, &mut self.rng);
         if std::env::var_os("NEOPETS_TRACE_PETSTEP").is_some() {
@@ -12036,16 +12141,17 @@ impl Play {
         }
     }
 
-    /// The nearest world item of category 12 in the current world (position, id, token); with
-    /// `anchor`, the nearest Bagguss (145) only.
-    fn nearest_food(&self, at: [f32; 3], anchor: bool) -> Option<([f32; 3], u16, u32)> {
+    /// The nearest world item of category 12 in the current world (position, id, token), the
+    /// anchor (Bagguss, 145) included (SPEC-0047 Strike step 1, State selection), by
+    /// three-dimensional distance (this build's reading, as the class 20 search's).
+    fn nearest_food(&self, at: [f32; 3]) -> Option<([f32; 3], u16, u32)> {
         let pool = self.pools.get(&self.world.pack)?;
         let items = &self.items;
         pool.slots
             .iter()
             .flatten()
-            .filter(|it| items.get(it.id).is_some_and(|i| i.kind == 12) && (it.id == neopets_sim::petpet::BAGGUSS) == anchor)
-            .map(|it| (it.position, it.id, it.token, (it.position[0] - at[0]).hypot(it.position[2] - at[2])))
+            .filter(|it| items.get(it.id).is_some_and(|i| i.kind == 12))
+            .map(|it| (it.position, it.id, it.token, ((it.position[0] - at[0]).powi(2) + (it.position[1] - at[1]).powi(2) + (it.position[2] - at[2]).powi(2)).sqrt()))
             .min_by(|a, b| a.3.total_cmp(&b.3))
             .map(|(p, id, t, _)| (p, id, t))
     }
@@ -12120,10 +12226,10 @@ impl Play {
         }
     }
 
-    /// SPEC-0047 Feeding, at progress 0.99 of clip 138: the fed flag goes to the nearest of the
-    /// own petpet and the wild petpets within 10.5 (a wild one also sends the live petpet away,
-    /// T = -1); one of the food is dropped 2.8 units in front of the hero at model scale 0.45,
-    /// reserved and not collectable, and one is removed from the inventory.
+    /// SPEC-0047 Feeding, at progress 0.99 of clip 138: the fed flag goes to the recipient of
+    /// `feed_choice` (a recipient other than the own pet chosen by the 10.5 pass also sends the
+    /// live petpet away, T = -1); one of the food is dropped 2.8 units in front of the hero at
+    /// model scale 0.45, reserved and not collectable, and one is removed from the inventory.
     fn feed_finish(&mut self) {
         let Some(food) = self.feeding else { return };
         let clip = self.player.hero.clip_state();
@@ -12138,24 +12244,26 @@ impl Play {
         let (hero, f) = (self.player.loco.position(), self.player.loco.facing);
         let pack = self.world.pack;
         let pet = self.pet_char;
-        let best = self
+        let candidates: Vec<neopets_sim::petpet::FeedCandidate> = self
             .characters
             .iter()
             .filter(|c| c.pack == pack && !c.inactive && (Some(c.id) == pet || c.wild.is_some() || c.class20.is_some()))
-            .map(|c| (c.id, (c.position[0] - hero[0]).hypot(c.position[2] - hero[2]), c.class20.is_some()))
-            .filter(|&(_, d, far)| d <= if far { 25.0 } else { 10.5 })
-            .min_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(id, ..)| id);
-        match best {
-            Some(id) if Some(id) == pet => {
+            .map(|c| neopets_sim::petpet::FeedCandidate { id: c.id, at: c.position, own: Some(c.id) == pet, class20: c.class20.is_some() })
+            .collect();
+        let choice = neopets_sim::petpet::feed_choice(hero, &candidates);
+        let best = choice.map(|(id, _)| id);
+        match choice {
+            Some((id, _)) if Some(id) == pet => {
                 if let Some(p) = self.petpet.as_mut() {
                     p.pending_event = true;
                 }
             }
-            Some(id) => {
+            Some((id, by_far_pass)) => {
                 // A class-20 creature has no fed rule of its own: it comes to the dropped food.
                 if let Some(w) = self.characters.iter_mut().find(|c| c.id == id).and_then(|c| c.wild.as_mut()) {
                     w.fed = true;
+                }
+                if !by_far_pass {
                     if let Some(p) = self.petpet.as_mut() {
                         p.t = -1;
                     }
@@ -12230,8 +12338,9 @@ impl Play {
                     .iter()
                     .flatten()
                     .filter(|it| it.id != neopets_sim::petpet::BAGGUSS)
-                    .map(|it| (it.position, it.token, (it.position[0] - at[0]).hypot(it.position[2] - at[2])))
-                    .filter(|o| o.2 <= 25.0)
+                    .map(|it| (it.position, it.token, ((it.position[0] - at[0]).powi(2) + (it.position[1] - at[1]).powi(2) + (it.position[2] - at[2]).powi(2)).sqrt()))
+                    // SPEC-0047 vector 70: three-dimensional and strict.
+                    .filter(|o| o.2 < 25.0)
                     .min_by(|a, b| a.2.total_cmp(&b.2))
                     .map(|(p, t, _)| (p, t))
             });
@@ -12283,8 +12392,8 @@ impl Play {
     /// SPEC-0047 class 33 for each wild petpet of the current world: the loop, its animation,
     /// walk and turn, the food reservation, and on eating the join (Activation by id): its
     /// meal's time becomes the live petpet's T and F, it is removed from the world, and the
-    /// live petpet spawns at its place. Whether the food can be reached is not tested (every
-    /// food counts as reachable).
+    /// live petpet spawns at its place. The food's reach and the roam point's test are the point
+    /// located in the pet's navmesh.
     fn wild_step(&mut self) {
         let pack = self.world.pack;
         let hero = self.player.loco.position();
@@ -12292,7 +12401,7 @@ impl Play {
         for id in ids {
             let Some(i) = self.characters.iter().position(|c| c.id == id) else { continue };
             let at = self.characters[i].position;
-            let (food, anchor) = (self.nearest_food(at, false), self.nearest_food(at, true).map(|f| f.0));
+            let food = self.nearest_food(at);
             let world = &self.world;
             let c = &mut self.characters[i];
             let clip = c.anim.clip_state();
@@ -12306,9 +12415,13 @@ impl Play {
             // navmesh; no line of sight, and the next-nearest food is not tried.
             let reachable = food.is_some_and(|f| c.walker.as_ref().and_then(|w| w.mesh).and_then(|m| world.navmeshes.get(m)).is_some_and(|m| m.first_holding(f.0).is_some()));
             let home = *c.wild.as_mut().map(|w| w.home.get_or_insert(c.position)).unwrap_or(&mut c.position);
-            let v = neopets_sim::petpet::WildView { position: c.position, facing: c.facing, hero, centre: home, food, reachable, anchor, clip_action: clip.action, clip_done: clip.progress >= 0.99 };
+            // The roam walk's touch: the previous motion step's contact (the navmesh border push).
+            let touched = c.walker.as_ref().is_some_and(|wk| wk.contact != 0);
+            let v = neopets_sim::petpet::WildView { position: c.position, facing: c.facing, hero, centre: home, food, reachable, touched, clip_action: clip.action, clip_done: clip.progress >= 0.99 };
+            let mesh = c.walker.as_ref().and_then(|w| w.mesh).and_then(|m| world.navmeshes.get(m));
+            let on_mesh = |p: [f32; 3]| mesh.is_none_or(|m| m.first_holding(p).is_some());
             let Some(w) = c.wild.as_mut() else { continue };
-            let act = w.tick(&v, &mut self.rng);
+            let act = w.tick_on(&v, &mut self.rng, &on_mesh);
             if let Some(a) = act.anim {
                 if clip.action != a {
                     c.anim.play(a);
@@ -16350,8 +16463,9 @@ impl Play {
             }
             // The flyer's goal height (SPEC-0040 Behavior 21), with the ground under it.
             // The ground floor term probes from 8.0 above the goal point. The goal is set with a
-            // walk target (a step that moves the enemy); other steps keep the last one.
-            if e.airborne() && (act.go.is_some() || e.goal_y.is_none()) {
+            // walk target (a step that moves the enemy, or the kind-6 hit reaction's own-position
+            // target); other steps keep the last one.
+            if e.airborne() && (act.go.is_some() || e.goal_y.is_none() || e.reaction_goal()) {
                 e.goal_y = Some(e.fly_target(&v, world.ground_at(p[0], p[2], e.fly_target(&v, None) + 8.0)));
             }
             let fly_y = if e.airborne() { e.goal_y } else { None };
@@ -16603,18 +16717,26 @@ impl Play {
                         }
                     }
                 }
-                neopets_sim::projectile::Event::Owner { id, damage } => {
-                    // A reflected shot: the owner's take-hit, then its death hook at 0 HP.
+                neopets_sim::projectile::Event::Owner { id, damage, hit, status } => {
+                    // A reflected shot: the owner's take-hit (not for kind 10), then its death hook
+                    // at 0 HP, then the status roll (SPEC-0029 Behavior 9: int[0, 100] at most the
+                    // chance; a dead owner refuses it, an unhittable one does not).
                     if let Some(c) = self.characters.iter_mut().find(|c| c.id == id) {
                         if let Some(e) = c.enemy.as_mut() {
-                            let (applied, _) = e.take_hit(damage.trunc() as i32, hero, &mut self.rng);
-                            c.hp -= applied;
-                            if c.hp <= 0 && !e.is_dead() {
-                                c.hp = 0;
-                                e.die(&mut self.rng);
-                                self.payouts.push((c.pack, c.position, c.drop, std::mem::take(&mut c.carried_np)));
+                            if hit {
+                                let (applied, _) = e.take_hit(damage.trunc() as i32, hero, &mut self.rng);
+                                c.hp -= applied;
+                                if c.hp <= 0 && !e.is_dead() {
+                                    c.hp = 0;
+                                    e.die(&mut self.rng);
+                                    self.payouts.push((c.pack, c.position, c.drop, std::mem::take(&mut c.carried_np)));
+                                }
+                                self.last_hit = format!("reflected shot hit {} for {applied} (hp {})", c.name, c.hp);
                             }
-                            self.last_hit = format!("reflected shot hit {} for {applied} (hp {})", c.name, c.hp);
+                            let (code, chance, seconds) = status;
+                            if code != -1 && self.rng.range(0, 100) <= chance && e.apply_status(code, seconds, -1, -1) {
+                                self.last_status = format!("status {code} on {} ({seconds} s) from its own reflected shot on tick {}", c.name, self.ticks);
+                            }
                         }
                     }
                 }
@@ -20246,7 +20368,7 @@ impl Play {
                     continue;
                 }
                 let score = (forward[0] * d[0] + forward[1] * d[1] + forward[2] * d[2]) / l;
-                if score > best && self.world.ground.as_ref().is_none_or(|g| g.aim_sight_clear(low, c.position)) {
+                if score > best && aim_sight_clear(&self.world, low, c.position) {
                     best = score;
                     hit |= score > av::character_threshold(l);
                     if self.ticks % 30 == 0 && std::env::var_os("NEOPETS_TRACE_AIM").is_some() {
@@ -22411,7 +22533,7 @@ impl Play {
                 }
                 (hit.height, hit.normal)
             },
-            |p, vel| {
+            |p, vel, lead| {
                 let entry = *p;
                 // SPEC-0040 Behavior 14A driver branch 0, in order: the cell's frame records
                 // (walls), then the box primitives, spheres and breakable and object cylinders,
@@ -22540,7 +22662,7 @@ impl Play {
                     // SPEC-0018 Pack 1056 stairs: the plain push; with the true tilted ramp normal
                     // the feet never enter the top gate (the build's R-0244 rule is gone). A top
                     // face sets the floor flag, so a box top holds the hero (user report 100).
-                    box_floor |= contact::resolve_floor(p, &world.boxes, contact::HERO_RADIUS).1;
+                    box_floor |= contact::resolve_floor_retry(p, &world.boxes, contact::HERO_RADIUS, lead).1;
                     // The intact breakables' boxes (`breakable_boxes`), with the hero's own
                     // radius; a contact also reports the volume's trigger number, as a breakable
                     // cylinder's does.
@@ -22559,7 +22681,9 @@ impl Play {
                 for (pose, boxes, spheres) in &object_solids {
                     let local = rest_point(pose, *p);
                     let mut q = local;
-                    let (hit, top) = contact::resolve_floor(&mut q, boxes, contact::HERO_RADIUS);
+                    let ahead = rest_point(pose, [p[0] + lead[0], p[1] + lead[1], p[2] + lead[2]]);
+                    let local_lead = [ahead[0] - local[0], ahead[1] - local[1], ahead[2] - local[2]];
+                    let (hit, top) = contact::resolve_floor_retry(&mut q, boxes, contact::HERO_RADIUS, local_lead);
                     box_floor |= top && world_vector(pose, [0.0, 1.0, 0.0])[1] > 0.9;
                     let hit = hit | contact::resolve_spheres(&mut q, spheres);
                     if hit {
@@ -22571,7 +22695,7 @@ impl Play {
                 }
                 // SPEC-0048 Solid for characters: the movable blocks' boxes; a top face sets the
                 // floor-contact flag and a side face of a block 1 to 5 taller the side-touch latch.
-                let c = if block_contact { neopets_sim::block::contact(&world.blocks, p) } else { Default::default() };
+                let c = if block_contact { neopets_sim::block::contact(&world.blocks, p, lead) } else { Default::default() };
                 side_touch.set(c.side_touch);
                 // SPEC-0018 Sphere contact: out of the pushing spheres to r + 1.25.
                 if !noclip {
@@ -26262,6 +26386,31 @@ fn camera_prim_blocks(v: &neopets_sim::trigger::Volume, a: [f32; 3], c: [f32; 3]
         }
         _ => false,
     }
+}
+
+/// SPEC-0018 Other cell-entry readers, the right-stick aim scan's sight probe: each probed
+/// cell's frame records (`Ground::aim_sight_clear_with`), then the cell's list-A cylinders of
+/// kind 3 with class bit 3 clear and a radius strictly above 4.0, tested as a flat-ended
+/// cylinder of radius + 2.0 against the whole segment. This build has no per-cell list A: a
+/// cylinder belongs to the cell its centre (base + axis x length / 2) lies in. Clear with no
+/// ground.
+fn aim_sight_clear(world: &World, p0: [f32; 3], p1: [f32; 3]) -> bool {
+    use neopets_sim::trigger::Shape;
+    let Some(g) = world.ground.as_ref() else { return true };
+    let cylinders: Vec<(usize, [f32; 3], [f32; 3], f32, f32)> = world
+        .camera_prims
+        .iter()
+        .filter(|v| v.kind == 3 && v.flags & 0b1000 == 0)
+        .filter_map(|v| match v.shape {
+            Shape::Cylinder { base, axis, length, radius } if radius > 4.0 => {
+                let (base, length) = if length < 0.0 { (std::array::from_fn(|k| base[k] + axis[k] * length), -length) } else { (base, length) };
+                let centre: [f32; 3] = std::array::from_fn(|k| base[k] + axis[k] * length * 0.5);
+                Some((g.cell_at(centre[0], centre[2])?, base, axis, length, radius + 2.0))
+            }
+            _ => None,
+        })
+        .collect();
+    g.aim_sight_clear_with(p0, p1, &|cell| cylinders.iter().any(|&(c, base, axis, length, r)| c == cell && neopets_sim::eye_pass::segment_cylinder(p0, p1, base, axis, length, r)))
 }
 
 /// The primitives of the follow camera's eye pass at the eye (SPEC-0027 Walls and the stuck

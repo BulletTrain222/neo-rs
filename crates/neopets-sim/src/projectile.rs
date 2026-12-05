@@ -4,7 +4,7 @@
 //! hero hit test, the ground test), and the straight, homing, ballistic and lobbed launches.
 //!
 //! Not covered: the effects and trails (SPEC-0034), the hold word, the mote eater's drain (built by the host from the event), the
-//! status roll on the owner after a reflection (enemy statuses are not built), the summon of a lobbed shot (Behavior 31), the owner's own block query after a reflection (enemies do not guard
+//! summon of a lobbed shot (Behavior 31), the owner's own block query after a reflection (enemies do not guard
 //! here), and the shield Mote's charge. The world itself (walls, primitives, blocks, placed
 //! objects) is tested by the host (`Env::wall`, `Env::solid`).
 
@@ -77,8 +77,11 @@ pub enum Event {
     Reflected { element: i32 },
     /// After an unblocked hero hit: the status roll (status id, chance, value in seconds).
     Status { code: i32, chance: i32, seconds: i32 },
-    /// A reflected shot hits its owner for trunc(damage).
-    Owner { id: u64, damage: f32 },
+    /// A reflected shot hits its owner: trunc(damage) through its hit call when `hit` (every kind
+    /// but 10, whose hit call is not made at all), then the status roll (id, chance, value; id -1
+    /// none). Neither asks the owner's hittable test; only a dead owner refuses the status
+    /// (SPEC-0029 Behavior 9, Hit on the owner).
+    Owner { id: u64, damage: f32, hit: bool, status: (i32, i32, i32) },
     /// A spell (kinds 2 to 7) touched its target, stored in the key (SPEC-0038 Behavior 43).
     SpellHit { kind: i32, target: u64 },
     /// A kind-8 release: the keyed summon (not spawned yet).
@@ -360,7 +363,7 @@ impl Pool {
                             // The owner's impact effect: slot 3 (an unblocked owner; enemies do
                             // not guard here) (SPEC-0029 Behavior 9).
                             effect(p, 3, p.position, &mut out);
-                            out.push(Event::Owner { id: o, damage: p.s.damage.max(0.0) });
+                            out.push(Event::Owner { id: o, damage: p.s.damage.max(0.0), hit: p.s.kind != 10, status: p.s.status });
                             *slot = None;
                             continue;
                         }
@@ -879,7 +882,14 @@ mod tests {
         let mut pool = Pool::default();
         pool.submit(fire);
         let ev: Vec<Event> = (0..30).flat_map(|_| pool.tick(&e)).collect();
-        assert_eq!(ev, vec![Event::Reflected { element: 1 }, Event::Owner { id: 7, damage: 10.0 }]);
+        assert_eq!(ev, vec![Event::Reflected { element: 1 }, Event::Owner { id: 7, damage: 10.0, hit: true, status: (7, 100, 20) }]);
+        // A reflected kind-10 shot with a status: no hit call, only the status roll.
+        let mut ball = fire;
+        (ball.kind, ball.status) = (10, (0, 100, 3));
+        let mut pool = Pool::default();
+        pool.submit(ball);
+        let ev: Vec<Event> = (0..30).flat_map(|_| pool.tick(&e)).collect();
+        assert_eq!(ev.last(), Some(&Event::Owner { id: 7, damage: 0.0, hit: false, status: (0, 100, 3) }));
         let mut ice = s;
         ice.element = 4;
         let mut pool = Pool::default();

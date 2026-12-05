@@ -7,7 +7,7 @@
 //! The push start's footprint step (SPEC-0048 Push start step 2; R-0131) reads the floor patch
 //! the placement's ground probe chose, through the caller's `Footing`.
 //!
-//! Not covered: the predicted-position second contact test, the block-slide cue and the side-touch latch, the trigger-volume fires of a
+//! Not covered: the block-slide cue, the trigger-volume fires of a
 //! moving block, the attached effects and the sound index, the climb onto a block (state 58) and
 //! the block-edge hang (state 19).
 
@@ -338,29 +338,45 @@ pub struct Contact {
     pub side_touch: bool,
 }
 
-/// The block contact pass for one character (SPEC-0048 Solid for characters, steps 1 to 3):
-/// the active blocks within 10, nearest first, each pushing the reference point out of its box
-/// grown by 0.75. A top-face push leaves the point 0.01 inside the face's test bound, so a
-/// character standing on a block keeps touching it every tick (not from the spec: the box test
-/// is strict at the bound).
-pub fn contact(blocks: &[Block], p: &mut Vec3) -> Contact {
+/// The block contact pass for one character (SPEC-0048 Solid for characters, steps 1 to 4):
+/// the active blocks within 10, nearest first. The first test pushes the reference point out of
+/// each box grown by 0.75 (a top face to the strict bound, 0.1 under the top, exactly); when it
+/// misses, the second test (G-214) tries the predicted point p + `lead` (`Body::lead`): a hit on
+/// a face whose normal rises above 0.1 gives only the velocity, force and floor part of the
+/// response (no push), any other face pushes as the first test does. So a character standing on
+/// a block, which rests on the bound where the first test misses, keeps its floor flag through
+/// the second test and stays 0.1 under the top.
+pub fn contact(blocks: &[Block], p: &mut Vec3, lead: Vec3) -> Contact {
     let mut near: Vec<(f32, &Block)> = blocks.iter().filter(|b| b.active != 0).map(|b| (horizontal_distance(b.position, *p), b)).filter(|(d, _)| d * d < SCAN_RADIUS * SCAN_RADIUS).collect();
     near.sort_by(|a, b| a.0.total_cmp(&b.0));
     let mut out = Contact::default();
     for (_, b) in near.into_iter().take(100) {
-        let Some((_, n, dist)) = contact::push(*p, &b.shape(), CONTACT_RADIUS) else { continue };
-        for k in 0..3 {
-            p[k] += n[k] * dist;
-        }
-        out.hit = true;
-        if n[1].abs() > 0.9 {
-            out.floor = true;
-            if n[1] > 0.0 {
-                p[1] -= 0.01;
+        let shape = b.shape();
+        if let Some((_, n, dist)) = contact::push(*p, &shape, CONTACT_RADIUS) {
+            for k in 0..3 {
+                p[k] += n[k] * dist;
             }
-        } else if n[1].abs() < 0.1 {
+            out.hit = true;
+            if n[1] > 0.9 {
+                out.floor = true;
+            } else if n[1].abs() < 0.1 {
+                let above = b.top() - p[1];
+                out.side_touch |= above > 1.0 && above < 5.0;
+            }
+            continue;
+        }
+        let q: Vec3 = std::array::from_fn(|k| p[k] + lead[k]);
+        let Some((_, n, dist)) = contact::push(q, &shape, CONTACT_RADIUS) else { continue };
+        out.hit = true;
+        if n[1] > 0.1 {
+            out.floor |= n[1] > 0.9;
+        } else {
+            // The side-touch window runs for every normal at or below 0.1 in the second test.
             let above = b.top() - p[1];
             out.side_touch |= above > 1.0 && above < 5.0;
+            for k in 0..3 {
+                p[k] += n[k] * dist;
+            }
         }
     }
     out
@@ -801,15 +817,24 @@ mod tests {
     fn contact_pushes_out() {
         let v = vec![block(0.0, 0.0, 2.0)];
         let mut p = [1.0, 0.5, -0.5];
-        let c = contact(&v, &mut p);
+        let c = contact(&v, &mut p, [0.0; 3]);
         assert!(c.hit && !c.floor && c.side_touch);
         assert!(p[2] <= -0.75 + 1e-4, "pushed out of the near face: {p:?}");
-        // Standing on the top (2.0): pushed up to just under the bound, the floor flag set, and
-        // again on the next tick.
+        // Standing on the top (2.0): pushed up to the bound (0.1 under the top), the floor flag
+        // set; on the next tick the first test misses at the bound and the second test, with
+        // gravity's lead (-32 / 900), hits the top with no push (SPEC-0048 vectors, G-214).
         let mut p = [1.0, 1.85, 1.0];
-        let c = contact(&v, &mut p);
-        assert!(c.floor && (p[1] - 1.89).abs() < 1e-4, "{p:?}");
-        assert!(contact(&v, &mut p).floor);
+        let c = contact(&v, &mut p, [0.0; 3]);
+        assert!(c.floor && (p[1] - 1.9).abs() < 1e-4, "{p:?}");
+        let lead = [0.0, -32.0 / 900.0, 0.0];
+        let c = contact(&v, &mut p, lead);
+        assert!(c.floor && (p[1] - 1.9).abs() < 1e-4, "{p:?}");
+        // With no lead the second test misses too: no contact.
+        assert!(!contact(&v, &mut p, [0.0; 3]).hit);
+        // A predicted point into a side face pushes the character out by the second test.
+        let mut p = [-0.76, 0.5, 1.0];
+        let c = contact(&v, &mut p, [0.05, 0.0, 0.0]);
+        assert!(c.hit && !c.floor && p[0] < -0.76, "{p:?}");
     }
 
     #[test]
