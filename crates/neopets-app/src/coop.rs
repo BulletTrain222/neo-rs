@@ -419,9 +419,13 @@ pub fn draw_others(
                 if !model.parts[k].weights.is_empty() {
                     if let Some(mut m) = meshes.get_mut(mesh) {
                         gpu_skin::prepare_mesh(&mut m, &model.parts[k], bones);
+                        if gpu_skin::highlighted(&model.parts[k]) && !model.parts[k].env_map {
+                            gpu_skin::prepare_highlight(&mut m, &model.parts[k], bones);
+                        }
                     }
                 }
             }
+            let highlights: std::collections::HashMap<usize, Handle<crate::pass1::Pass1Material>> = crate::highlight_materials(&model, &mut images, &mut pass1_materials).into_iter().collect();
             let mut joints = Vec::new();
             let root = commands
                 .spawn((Transform::from_translation(Vec3::from(at)).with_rotation(rotation), Visibility::Visible, OtherHero))
@@ -440,7 +444,10 @@ pub fn draw_others(
                         }
                     }
                     for (k, mesh, material) in parts {
-                        let mut e = c.spawn((Mesh3d(mesh), MeshMaterial3d(material), Transform::IDENTITY));
+                        let mut e = match highlights.get(&k) {
+                            Some(h) => c.spawn((Mesh3d(mesh), MeshMaterial3d(h.clone()), Transform::IDENTITY)),
+                            None => c.spawn((Mesh3d(mesh), MeshMaterial3d(material), Transform::IDENTITY)),
+                        };
                         if let Some(s) = skin(k) {
                             e.insert(s);
                         }
@@ -458,7 +465,7 @@ pub fn draw_others(
         }
         let lights = p.lights(None, at);
         let tint = p.draw_tint(None, at);
-        let look = gpu_skin::Look { light_rotation: rotation, lights: &lights, tint: tint.unwrap_or([1.0; 3]), slots: if o.hero_flash > 0 { &crate::play::FLASH_COLOUR } else { &[[1.0; 3]; 15] }, ghost: 1.0 };
+        let look = gpu_skin::Look { light_rotation: rotation, lights: &lights, tint: tint.unwrap_or([1.0; 3]), slots: if o.hero_flash > 0 { &crate::play::FLASH_COLOUR } else { &[[1.0; 3]; 15] }, ghost: 1.0, at };
         let root = Transform::from_translation(Vec3::from(at)).with_rotation(rotation).compute_affine();
         for (e, m) in d.joints.iter().zip(gpu_skin::joint_matrices(&root, &o.hero.skin_matrices(), &look)) {
             if let Ok(mut g) = joint_query.get_mut(*e) {

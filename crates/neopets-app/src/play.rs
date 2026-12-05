@@ -56,6 +56,9 @@ const START_EXTERIOR: u32 = 909;
 const START_TRANSITION: u32 = 691;
 
 /// A world pack resident in a buffer: what the hero's update and the camera read of it.
+/// The colour bytes every placed object gets at load (SPEC-0028 Setup; Draw gate).
+pub const OBJECT_COLOUR: [u8; 4] = [128, 128, 128, 255];
+
 pub struct World {
     pub pack: u32,
     /// Pack 1091's module data tables (module bytes 0x4118 to 0x498F: the wall-button, rope-target
@@ -92,6 +95,11 @@ pub struct World {
     pub block_meshes: Vec<Option<std::ops::Range<usize>>>,
     pub motions: Vec<neopets_sim::object::Motion>,
     pub object_anims: Vec<neopets_sim::object::ObjAnim>,
+    /// Each object's colour bytes (+0x1A4 to +0x1A7; SPEC-0028 Draw gate): (128, 128, 128, 255)
+    /// from the load, written by SetAnimObjColorMultiplier and put back by DeactivateObj.
+    pub object_colour: Vec<[u8; 4]>,
+    /// An object's alpha ramp (ObjFadeIn): the tick it started and its length in ticks.
+    pub object_ramp: std::collections::HashMap<usize, (u64, u64)>,
     /// The placed objects' inline type-11 headers (+0x1D8): their trigger volumes (rest frame)
     /// and locators.
     pub headers: Vec<Option<neopets_data::trigger::ObjectHeader>>,
@@ -261,6 +269,8 @@ impl World {
             block_meshes: Vec::new(),
             motions: Vec::new(),
             object_anims: Vec::new(),
+            object_colour: Vec::new(),
+            object_ramp: Default::default(),
             headers: Vec::new(),
             obj_links: Default::default(),
             link_base: Default::default(),
@@ -386,6 +396,8 @@ impl World {
             block_meshes: Vec::new(),
             motions: Vec::new(),
             object_anims: Vec::new(),
+            object_colour: Vec::new(),
+            object_ramp: Default::default(),
             headers: Vec::new(),
             obj_links: Default::default(),
             link_base: Default::default(),
@@ -498,6 +510,7 @@ impl World {
             .map(|o| o.as_ref().and_then(|o| neopets_sim::object::Motion::parse(&bytes[o.stream.clone()?], o.keys as usize)).unwrap_or_default())
             .collect();
         world.object_anims = vec![Default::default(); world.objects.len()];
+        world.object_colour = vec![OBJECT_COLOUR; world.objects.len()];
         world.headers = world.objects.iter().map(|o| o.as_ref().and_then(|o| o.header.clone()).map(|r| neopets_data::trigger::object_header(&bytes[r]))).collect();
         let (ambients, spheres) = ground::sound_emitters(&bytes, &chain.chunks);
         world.ambient_counters = vec![0; ambients.len()];
@@ -4582,10 +4595,35 @@ impl Play {
                         }
                         Action::LoopAnim { speed, .. } => o.looped(speed),
                         Action::StopAnim { .. } => o.stop(),
-                        _ => o.deactivate(),
+                        _ => {
+                            o.deactivate();
+                            // DeactivateObj puts the colour bytes back (SPEC-0028 Run-time object changes).
+                            if let Some(c) = w.object_colour.get_mut(obj) {
+                                *c = OBJECT_COLOUR;
+                            }
+                            w.object_ramp.remove(&obj);
+                        }
                     }
                 }
                 Action::InitObjOn { .. } | Action::PlayAnim { .. } | Action::LoopAnim { .. } | Action::StopAnim { .. } | Action::DeactivateObj { .. } => {}
+                Action::ObjColour { obj, rgba } => {
+                    // NEOPETS_TRACE_OBJCOLOUR (diagnostic): each colour call.
+                    if std::env::var_os("NEOPETS_TRACE_OBJCOLOUR").is_some() {
+                        println!("      object colour {pack}:{obj} = {rgba:?} on tick {}", self.ticks);
+                    }
+                    let w = if self.world.pack == pack { Some(&mut self.world) } else { self.other.as_mut().filter(|o| o.pack == pack) };
+                    if let Some(c) = w.and_then(|w| w.object_colour.get_mut(obj)) {
+                        *c = rgba;
+                    }
+                }
+                Action::ObjFadeIn { obj, seconds } => {
+                    let now = self.ticks;
+                    let w = if self.world.pack == pack { Some(&mut self.world) } else { self.other.as_mut().filter(|o| o.pack == pack) };
+                    if let Some(w) = w.filter(|w| obj < w.object_colour.len()) {
+                        w.object_colour[obj] = [128, 128, 128, 0];
+                        w.object_ramp.insert(obj, (now, (seconds * 60.0).max(1.0) as u64));
+                    }
+                }
                 Action::RewindObj { obj } => {
                     let w = if self.world.pack == pack { Some(&mut self.world) } else { self.other.as_mut().filter(|o| o.pack == pack) };
                     if let Some(w) = w.filter(|w| obj < w.object_anims.len() && w.object_anims[obj].time > 0.0) {
@@ -14369,6 +14407,16 @@ impl Play {
                 for (o, m) in w.object_anims.iter_mut().zip(&w.motions) {
                     o.tick(m);
                 }
+                // ObjFadeIn: one colour call per tick, alpha 255 x elapsed / length, until full.
+                let now = self.ticks;
+                let colours = &mut w.object_colour;
+                w.object_ramp.retain(|&i, &mut (start, len)| {
+                    let a = (255 * now.saturating_sub(start) / len.max(1)).min(255) as u8;
+                    if let Some(c) = colours.get_mut(i) {
+                        *c = [128, 128, 128, a];
+                    }
+                    a < 255
+                });
                 let anims = &w.object_anims;
                 w.aligned.retain(|&i, _| !anims.get(i).is_some_and(|a| a.animating()));
             }
@@ -21674,6 +21722,14 @@ impl Play {
         }
     }
 
+    /// An object's draw opacity from its colour bytes (SPEC-0028 Draw gate): (a + 1) / 256, so
+    /// 255 is 1.0 and 0 is nearly clear but still drawn. The colour channels (128 on every disc
+    /// call, neutral) are not applied.
+    pub fn object_opacity(&self, pack: u32, i: usize) -> f32 {
+        let w = [&self.world].into_iter().chain(self.other.as_ref()).find(|w| w.pack == pack);
+        w.and_then(|w| w.object_colour.get(i)).map_or(1.0, |c| (c[3] as f32 + 1.0) / 256.0)
+    }
+
     pub fn object_matrix(&self, pack: u32, i: usize) -> Option<[f32; 16]> {
         let w = [&self.world].into_iter().chain(self.other.as_ref()).find(|w| w.pack == pack)?;
         let obj = w.objects.get(i)?.as_ref()?;
@@ -25475,6 +25531,16 @@ impl Play {
         v.mote_selection = self.mote_panel.selection;
         v.mote_table = self.mote_table;
         v
+    }
+
+    /// An item's name or (with `description`) its description from the front-end database
+    /// (SPEC-0021 item text; the HUD quick-item panel's two lines, SPEC-0023 section 11.2).
+    pub fn item_text(&self, id: u16, description: bool) -> Option<Vec<u8>> {
+        if description {
+            self.design.item_description(id)
+        } else {
+            self.design.item_name(id)
+        }
     }
 
     /// The item screen's two text lines for the selected entry (SPEC-0035 section 14.1); the

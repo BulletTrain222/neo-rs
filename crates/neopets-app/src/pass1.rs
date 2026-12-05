@@ -100,6 +100,15 @@ pub fn env_base_for(texture: Handle<Image>, alpha: Option<u64>) -> Pass1Material
     Pass1Material { params: Pass1Params { mode: Vec4::new(1.0, kind as f32, fix, 0.0), offset: Vec4::ZERO }, texture, blend: false, mask: false }
 }
 
+/// The material of a highlighted program-6 part (SPEC-0046 Specular alpha term of program 6;
+/// `gpu_skin::highlighted`): texture function highlight 2, so the colour is texel x vertex
+/// colour plus the vertex alpha (the additive highlight, in the GS's gamma space, clamped at
+/// full), the alpha is the texel's alone, and the surface is solid where the texel alpha
+/// passes the mask (128 in every hero texel).
+pub fn highlight(texture: Handle<Image>) -> Pass1Material {
+    Pass1Material { params: Pass1Params { mode: Vec4::new(0.0, 4.0, 1.0, 0.0), offset: Vec4::ZERO }, texture, blend: false, mask: true }
+}
+
 /// The blend kind and FIX scale of an ALPHA register value (fields A, B, C, D in bits 0 to 7,
 /// FIX in bits 32 to 39): (kind, fix) with kind 0 add by source alpha, 1 add by FIX, 2 blend.
 pub fn blend_of(alpha: Option<u64>) -> (u32, f32) {
@@ -194,6 +203,21 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         uv = vec2<f32>(0.5 * (1.0 - r.z), 0.5 * (1.0 + r.y));
     }
     let t = textureSample(pass1_texture, pass1_sampler, uv);
+    // Program 6's highlight 2 (mode y 4): texel x colour + the vertex alpha per channel, in the
+    // GS's gamma space and clamped at full; solid where the texel alpha passes the mask.
+    if pass1.mode.y > 3.5 {
+        if t.a < 0.5 {
+            discard;
+        }
+        var lit = t.rgb;
+        var add = 0.0;
+#ifdef VERTEX_COLORS
+        lit = lit * in.color.rgb;
+        add = in.color.a;
+#endif
+        let g = min(pow(max(lit, vec3<f32>(0.0)), vec3<f32>(1.0 / 2.2)) + vec3<f32>(add), vec3<f32>(1.0));
+        return vec4<f32>(pow(g, vec3<f32>(2.2)), 1.0);
+    }
     var c = t.rgb * sun_factor(in);
     var a = t.a;
 #ifdef VERTEX_COLORS

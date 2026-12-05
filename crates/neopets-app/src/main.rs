@@ -1145,6 +1145,7 @@ fn main() {
     app.add_systems(Last, net::leave_on_exit);
     app.add_systems(Update, sync_blocks.after(sync_objects));
     app.add_systems(Update, sync_fuses.after(sync_objects));
+    app.add_systems(Update, sync_object_fades.after(sync_objects));
     app.add_systems(Update, send_rumble);
     app.add_systems(Update, sync_uv_flip);
     app.add_systems(Startup, (setup_movies, movie_view::spawn_screen));
@@ -3811,6 +3812,51 @@ fn sync_fuses(state: Option<Res<PlayState>>, mut roots: Query<(&FuseRoot, &mut T
     }
 }
 
+/// A placed object's pass-0 part, for its draw opacity (SPEC-0028 Draw gate; SetAnimObjColorMultiplier,
+/// SPEC-0030 row 21): its own material, a blended copy made on its first fade, and the opacity
+/// last drawn.
+#[derive(Component)]
+struct ObjFade {
+    pack: u32,
+    obj: usize,
+    own: Handle<StandardMaterial>,
+    twin: Option<Handle<StandardMaterial>>,
+    opacity: f32,
+}
+
+/// Each frame: an object whose colour bytes give an opacity below 1 ((a + 1) / 256) is drawn
+/// with a blended copy of each part's material at that opacity; back at 255 the part takes its
+/// own material again. The pass-1 layers of a fading object are not faded (not built).
+/// NEOPETS_NO_OBJ_FADE: no fades drawn (diagnostic).
+fn sync_object_fades(state: Option<Res<PlayState>>, mut parts: Query<(&mut ObjFade, &mut MeshMaterial3d<StandardMaterial>)>, mut materials: ResMut<Assets<StandardMaterial>>) {
+    let Some(state) = state else { return };
+    if std::env::var_os("NEOPETS_NO_OBJ_FADE").is_some() {
+        return;
+    }
+    for (mut f, mut mat) in &mut parts {
+        let want = state.play.object_opacity(f.pack, f.obj);
+        if (want - f.opacity).abs() < 1e-4 {
+            continue;
+        }
+        f.opacity = want;
+        if want >= 1.0 {
+            if mat.0 != f.own {
+                mat.0 = f.own.clone();
+            }
+            continue;
+        }
+        let own = f.own.clone();
+        let base = materials.get(&own).map_or(Color::WHITE, |m| m.base_color);
+        let twin = f.twin.get_or_insert_with(|| blend_twin(&mut materials, &own)).clone();
+        if let Some(mut m) = materials.get_mut(&twin) {
+            m.base_color = base.with_alpha(base.alpha() * want);
+        }
+        if mat.0 != twin {
+            mat.0 = twin;
+        }
+    }
+}
+
 fn sync_objects(state: Option<Res<PlayState>>, mut roots: Query<(&ObjectRoot, &mut Transform, &mut Visibility)>) {
     let _span = crate::perf::span("sync_objects");
     let Some(state) = state else { return };
@@ -4065,7 +4111,8 @@ fn sync_worlds(
                         }
                         commands.spawn((Transform::IDENTITY, Visibility::Visible, ObjectRoot(pack, i), *part)).with_children(|c| {
                             for (k, mesh, material, flip) in parts {
-                                let mut e = c.spawn((Mesh3d(mesh), MeshMaterial3d(material), Transform::IDENTITY, draw_order::PartOrder(ranks.get(k).copied().unwrap_or(0))));
+                                let fade = ObjFade { pack, obj: i, own: material.clone(), twin: None, opacity: 1.0 };
+                                let mut e = c.spawn((Mesh3d(mesh), MeshMaterial3d(material), Transform::IDENTITY, draw_order::PartOrder(ranks.get(k).copied().unwrap_or(0)), fade));
                                 if let Some(f) = flip {
                                     e.insert(UvFlip(f));
                                 }
@@ -4332,30 +4379,88 @@ fn flip_parts(
 #[derive(Component, Clone, Copy)]
 struct UvFlip(neopets_data::material::Flipbook);
 
-/// Each frame: a flipbook part's UV offset is its cell at the render frame counter (the play
-/// tick, which holds under a pause as the cells do).
-fn sync_uv_flip(state: Option<Res<PlayState>>, parts: Query<(&UvFlip, &MeshMaterial3d<StandardMaterial>)>, mut materials: ResMut<Assets<StandardMaterial>>) {
+/// Each frame: a flipbook part shows its cell at the render frame counter (the play tick, which
+/// holds under a pause as the cells do). SPEC-0003 Sub-texture frame addressing (G-016): region
+/// repeat wraps every texel inside the current cell, so the cell tiles across the mesh, u' =
+/// cell x / width + frac(u x columns) / columns and likewise for v (the stored UVs are not kept
+/// inside one cell). Here each cell of the sheet is its own image with a repeating sampler; the
+/// part's material takes the current cell's image and its UVs are scaled by (columns, rows), so
+/// the filtered neighbours wrap inside the cell too. NEOPETS_FLIP_OFFSET: the cell offset added
+/// to the stored UVs instead, as before (diagnostic).
+#[allow(clippy::type_complexity)]
+fn sync_uv_flip(
+    state: Option<Res<PlayState>>,
+    parts: Query<(&UvFlip, &MeshMaterial3d<StandardMaterial>)>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut images: ResMut<Assets<Image>>,
+    mut sheets: Local<std::collections::HashMap<AssetId<StandardMaterial>, Option<Handle<Image>>>>,
+    mut cells: Local<std::collections::HashMap<(AssetId<Image>, i32, i32), Vec<Handle<Image>>>>,
+) {
     let _span = crate::perf::span("sync_uv_flip");
     if std::env::var_os("NEOPETS_PERF_NOSCROLL").is_some() {
         return;
     }
     let Some(state) = state else { return };
     let n = state.play.ticks as u16;
-    // NEOPETS_TRACE_FLIP: the flipbook parts and their offsets every 60 ticks (diagnostic).
+    let offset_only = std::env::var_os("NEOPETS_FLIP_OFFSET").is_some();
+    // NEOPETS_TRACE_FLIP: the flipbook parts and their cells every 60 ticks (diagnostic).
     if std::env::var_os("NEOPETS_TRACE_FLIP").is_some() && n % 60 == 0 {
-        println!("flipbooks on tick {n}: {} parts, offsets {:?}", parts.iter().count(), parts.iter().map(|(f, _)| f.0.offset(n)).collect::<Vec<_>>());
+        println!("flipbooks on tick {n}: {} parts, cells {:?}", parts.iter().count(), parts.iter().map(|(f, _)| f.0.cell(n)).collect::<Vec<_>>());
     }
-    // Performance: only a changed offset is written (a get_mut marks the material changed,
-    // which the renderer prepares again).
+    // Performance: only a changed cell is written (a get_mut marks the material changed, which
+    // the renderer prepares again).
     for (f, m) in &parts {
-        let off = f.0.offset(n);
-        let want = bevy::math::Affine2::from_translation(Vec2::new(off[0], off[1]));
-        if materials.get(&m.0).is_some_and(|mat| mat.uv_transform != want) {
+        let fb = f.0;
+        let Some(mat) = materials.get(&m.0) else { continue };
+        let sheet = sheets.entry(m.0.id()).or_insert_with(|| mat.base_color_texture.clone()).clone();
+        let list = match (&sheet, offset_only) {
+            (Some(h), false) => cells.entry((h.id(), fb.rows, fb.cols)).or_insert_with(|| flip_cells(&mut images, h, fb)).clone(),
+            _ => Vec::new(),
+        };
+        let (texture, uv) = match list.is_empty() {
+            true => {
+                let off = fb.offset(n);
+                (sheet.clone(), bevy::math::Affine2::from_translation(Vec2::new(off[0], off[1])))
+            }
+            false => {
+                let (c, r) = fb.cell(n);
+                let k = (r * fb.cols.max(1) + c) as usize;
+                (list.get(k).cloned().or_else(|| sheet.clone()), bevy::math::Affine2::from_scale(Vec2::new(fb.cols.max(1) as f32, fb.rows.max(1) as f32)))
+            }
+        };
+        let Some(mat) = materials.get(&m.0) else { continue };
+        if mat.uv_transform != uv || mat.base_color_texture != texture {
             if let Some(mut mat) = materials.get_mut(&m.0) {
-                mat.uv_transform = want;
+                mat.uv_transform = uv;
+                mat.base_color_texture = texture;
             }
         }
     }
+}
+
+/// A flipbook sheet cut into its cells (row by row), each its own image with a repeating
+/// sampler; empty when the sheet's pixels are not at hand or a cell would be empty.
+fn flip_cells(images: &mut Assets<Image>, sheet: &Handle<Image>, fb: neopets_data::material::Flipbook) -> Vec<Handle<Image>> {
+    let Some(img) = images.get(sheet) else { return Vec::new() };
+    let (w, h) = (img.width(), img.height());
+    let (cols, rows) = (fb.cols.max(1) as u32, fb.rows.max(1) as u32);
+    let (cw, ch) = (w / cols, h / rows);
+    let Some(data) = img.data.as_ref().filter(|d| d.len() >= (w * h * 4) as usize) else { return Vec::new() };
+    if cw == 0 || ch == 0 {
+        return Vec::new();
+    }
+    let mut tiles = Vec::new();
+    for r in 0..rows {
+        for c in 0..cols {
+            let mut rgba = Vec::with_capacity((cw * ch * 4) as usize);
+            for y in 0..ch {
+                let at = (((r * ch + y) * w + c * cw) * 4) as usize;
+                rgba.extend_from_slice(&data[at..at + (cw * 4) as usize]);
+            }
+            tiles.push(neopets_data::model::ModelTexture { image: neopets_data::texture::Image { width: cw, height: ch, rgba }, repeat_u: true, repeat_v: true });
+        }
+    }
+    tiles.iter().map(|t| images.add(model_texture(t))).collect()
 }
 
 /// A world part's UV scroll speeds per pass (SPEC-0003 UV mode 2).
@@ -5819,6 +5924,8 @@ fn sync_characters(
                     Some((i, pass1_materials.add(pass1::env_base_for(image, q.alpha))))
                 })
                 .collect();
+            // SPEC-0046 Specular alpha term of program 6: the highlighted parts' material.
+            let env: std::collections::HashMap<usize, Handle<pass1::Pass1Material>> = env.into_iter().chain(highlight_materials(&c.model, &mut images, &mut pass1_materials)).collect();
             let mut list = Vec::new();
             let mut spawned = Vec::new();
             // GPU skinning (gpu_skin.rs): the skinned parts keep their rest vertices and draw from
@@ -5832,6 +5939,9 @@ fn sync_characters(
                     if !part.weights.is_empty() {
                         if let Some(mut m) = meshes.get_mut(mesh) {
                             gpu_skin::prepare_mesh(&mut m, part, bones);
+                            if gpu_skin::highlighted(part) && !part.env_map {
+                                gpu_skin::prepare_highlight(&mut m, part, bones);
+                            }
                         }
                     }
                 }
@@ -5874,6 +5984,13 @@ fn sync_characters(
                                 rigid.entry(c.id).or_default().0.push((mesh.clone(), i));
                             }
                         }
+                        // A flipbook part (the Undead Draik's variant-2 groups) steps its own copy of
+                        // the material (SPEC-0003 Variant 2, G-016).
+                        let flip = c.model.parts[i].flipbook.filter(|_| !env.contains_key(&i));
+                        let material = match flip {
+                            Some(_) => materials.get(&material).cloned().map_or(material, |m| materials.add(m)),
+                            None => material,
+                        };
                         let mut e = match env.get(&i) {
                             Some(m) => ch.spawn((Mesh3d(mesh), MeshMaterial3d(m.clone()), Transform::IDENTITY)),
                             None => {
@@ -5882,6 +5999,9 @@ fn sync_characters(
                                 ch.spawn((Mesh3d(mesh), MeshMaterial3d(material), Transform::IDENTITY))
                             }
                         };
+                        if let Some(f) = flip {
+                            e.insert(UvFlip(f));
+                        }
                         if let Some(k) = skin_of(&joints).filter(|_| skinned_part) {
                             e.insert(k);
                         }
@@ -5943,7 +6063,9 @@ fn sync_characters(
             }
             *stamp = Some(now);
             let lights = p.lights(Some(c.id), c.position);
+            let root = character_root_transform(p, c).compute_affine();
             let look = gpu_skin::Look {
+                at: Vec3::from(root.translation).to_array(),
                 light_rotation: rotation,
                 lights: &lights,
                 tint: p.draw_tint(Some(c.id), c.position).unwrap_or([1.0; 3]),
@@ -5951,7 +6073,6 @@ fn sync_characters(
                 // SPEC-0029 Behavior 33 (R-0202): a ghost blends at its level / 128.
                 ghost: c.ghost.as_ref().map_or(1.0, |g| ((g.opacity * 128.0) as i32).clamp(0, 128) as f32 / 128.0),
             };
-            let root = character_root_transform(p, c).compute_affine();
             // NEOPETS_REST_POSE="name" (diagnostic): characters of that name drawn in their rest
             // pose (identity skin matrices), to tell a mesh fault from a pose fault.
             let mut skin = c.anim.skin_matrices();
@@ -5977,6 +6098,11 @@ fn sync_characters(
             let (pos, nrm) = character::skin_part(&matrices, &part.positions, &part.normals, &part.weights, &part.bones);
             let slots = if c.flash > 0 { &play::FLASH_COLOUR } else { &c.slots };
             let mut colours = tinted(part, relight(part, &nrm, rotation, &lights), tint, Some(slots));
+            if gpu_skin::highlighted(part) {
+                if let (Some(al), Some(col)) = (highlight_alphas(part, &pos, &nrm, rotation, c.position, p.view().0, &lights), colours.as_mut()) {
+                    col.iter_mut().zip(al).for_each(|(q, a)| q[3] = a);
+                }
+            }
             // SPEC-0029 Behavior 33 (R-0202): a ghost blends at its level / 128 (level = opacity x 128).
             if let (Some(g), Some(col)) = (c.ghost.as_ref(), colours.as_mut()) {
                 let level = ((g.opacity * 128.0) as i32).clamp(0, 128) as f32 / 128.0;
@@ -6029,7 +6155,9 @@ pub(crate) fn part_assets(
             // SPEC-0046 (R-0128): program 6 draws with texture function highlight 2, so its
             // vertex alpha is an additive highlight, never the opacity: a program-6 part is solid
             // wherever its texture is (the Black Knight's armour and legs had alpha 0 and were
-            // cut away). The highlight itself is not drawn.
+            // cut away). A skinned character's program-6 part is drawn with the highlight
+            // material instead (`highlight_materials`); here, on every other model (placed
+            // objects, items), the highlight is not drawn.
             let solid;
             let part = if part.program == Some(6) && part.colors.iter().any(|c| c[3] < 1.0) {
                 let mut q = part.clone();
@@ -6173,6 +6301,48 @@ fn tinted(part: &neopets_data::model::MeshPart, lit: Option<Vec<[f32; 4]>>, tint
     let g = gs_unit(part);
     let t = [t[0] * s[0] * g, t[1] * s[1] * g, t[2] * s[2] * g].map(|c| c.max(0.0).powf(2.2));
     Some(base.into_iter().map(|c| [c[0] * t[0], c[1] * t[1], c[2] * t[2], c[3]]).collect())
+}
+
+/// The highlight material of each highlighted program-6 part of a model (`gpu_skin::highlighted`,
+/// SPEC-0046 Specular alpha term of program 6), by part index.
+pub(crate) fn highlight_materials(m: &neopets_data::model::ModelData, images: &mut Assets<Image>, pass1_materials: &mut Assets<pass1::Pass1Material>) -> Vec<(usize, Handle<pass1::Pass1Material>)> {
+    let mut textures: std::collections::HashMap<usize, Handle<Image>> = std::collections::HashMap::new();
+    m.parts
+        .iter()
+        .enumerate()
+        .filter(|(_, q)| gpu_skin::highlighted(q) && !q.env_map)
+        .filter_map(|(i, q)| {
+            let t = q.texture?;
+            let tex = m.textures.get(t)?;
+            let image = textures.entry(t).or_insert_with(|| images.add(model_texture(tex))).clone();
+            Some((i, pass1_materials.add(pass1::highlight(image))))
+        })
+        .collect()
+}
+
+/// The CPU path's program-6 highlight (SPEC-0046 Specular alpha term of program 6): per vertex
+/// of a highlighted part, the additive byte / 255. The skinned positions and normals are in
+/// the root's frame (turned by `rotation`, placed at `at`); the view vector is
+/// normalize(C - Q - P) with P in world space (Open question 92); where X <= 0 the lit alpha
+/// byte is kept. None for any other part.
+fn highlight_alphas(part: &neopets_data::model::MeshPart, pos: &[[f32; 3]], nrm: &[[f32; 3]], rotation: Quat, at: [f32; 3], camera: [f32; 3], lights: &neopets_data::light::Lights) -> Option<Vec<f32>> {
+    let [p, z] = part.specular.filter(|_| gpu_skin::highlighted(part) && !part.env_map)?;
+    let (axis, f) = (lights.specular_axis(), lights.brightness());
+    Some(
+        pos.iter()
+            .zip(nrm)
+            .zip(&part.raw_colors)
+            .map(|((q, n), raw)| {
+                let world = (rotation * Vec3::from(*q) + Vec3::from(at)).to_array();
+                let n = (rotation * Vec3::from(*n)).to_array();
+                let v = neopets_data::light::specular_view(camera, at, world);
+                match neopets_data::light::specular_alpha(n, v, axis, p, z, f) {
+                    Some(a) => a as f32 / 255.0,
+                    None => (128.0 * raw[3] as f32 / 16.0).min(255.0).trunc() / 255.0,
+                }
+            })
+            .collect(),
+    )
 }
 
 /// Relight a lit part from its skinned normals turned into world space by `rotation`, with a
@@ -9169,7 +9339,7 @@ fn play_frame(
         // SPEC-0046 (R-0128): program 6 draws with texture function highlight 2, so its vertex
         // alpha is an additive highlight, never the opacity: every program-6 part of the hero
         // is drawn solid (Roberta's head dome among them, whose base alpha is 0). The additive
-        // highlight itself is not drawn.
+        // highlight is drawn by the highlight material (`highlight_materials`).
         {
             for part in state.play.player.model.parts.iter_mut().filter(|p| p.program == Some(6) || (!p.colors.is_empty() && p.colors.iter().all(|c| c[3] < 0.5))) {
                 for c in &mut part.colors {
@@ -9218,11 +9388,15 @@ fn play_frame(
                 if !part.weights.is_empty() {
                     if let Some(mut m) = meshes.get_mut(mesh) {
                         gpu_skin::prepare_mesh(&mut m, part, bones);
+                        if gpu_skin::highlighted(part) && !part.env_map {
+                            gpu_skin::prepare_highlight(&mut m, part, bones);
+                        }
                     }
                 }
             }
         }
         let skin = gpu.then(|| skin_assets.bindposes.clone());
+        let highlights: std::collections::HashMap<usize, Handle<pass1::Pass1Material>> = highlight_materials(drawn, &mut images, &mut pass1_materials).into_iter().collect();
         let mut joints = Vec::new();
         commands
             .spawn((Transform::from_translation(Vec3::from(p)).with_rotation(rotation), Visibility::Visible, HeroRoot))
@@ -9249,7 +9423,10 @@ fn play_frame(
                     if skinned_part && !gpu {
                         skinned.push((mesh.clone(), i));
                     }
-                    let mut e = c.spawn((Mesh3d(mesh), MeshMaterial3d(material), Transform::IDENTITY));
+                    let mut e = match highlights.get(&i) {
+                        Some(h) => c.spawn((Mesh3d(mesh), MeshMaterial3d(h.clone()), Transform::IDENTITY)),
+                        None => c.spawn((Mesh3d(mesh), MeshMaterial3d(material), Transform::IDENTITY)),
+                    };
                     if let Some(k) = skin_of(&joints).filter(|_| skinned_part) {
                         e.insert(k);
                     }
@@ -9281,7 +9458,7 @@ fn play_frame(
     let tint = state.play.draw_tint(None, p);
     let lights = state.play.lights(None, p);
     if fresh && !hero_joints.is_empty() {
-        let look = gpu_skin::Look { light_rotation: rotation, lights: &lights, tint: tint.unwrap_or([1.0; 3]), slots: if state.play.player.hero_flash > 0 { &play::FLASH_COLOUR } else { &[[1.0; 3]; 15] }, ghost: 1.0 };
+        let look = gpu_skin::Look { light_rotation: rotation, lights: &lights, tint: tint.unwrap_or([1.0; 3]), slots: if state.play.player.hero_flash > 0 { &play::FLASH_COLOUR } else { &[[1.0; 3]; 15] }, ghost: 1.0, at: p };
         let root = Transform::from_translation(Vec3::from(p)).with_rotation(rotation).compute_affine();
         for (e, m) in hero_joints.iter().zip(gpu_skin::joint_matrices(&root, &matrices, &look)) {
             if let Ok(mut g) = joint_query.get_mut(*e) {
@@ -9289,11 +9466,15 @@ fn play_frame(
             }
         }
     }
+    let camera = state.play.view().0;
     for (handle, i) in state.skinned.iter().filter(|_| fresh) {
         let part = &state.coloured.as_ref().unwrap_or(&state.play.player.model).parts[*i];
         let (pos, nrm) = character::skin_part(&matrices, &part.positions, &part.normals, &part.weights, &part.bones);
         let flash = (state.play.player.hero_flash > 0).then_some(&play::FLASH_COLOUR);
-        let colours = tinted(part, relight(part, &nrm, rotation, &lights), tint, flash);
+        let mut colours = tinted(part, relight(part, &nrm, rotation, &lights), tint, flash);
+        if let (Some(al), Some(col)) = (highlight_alphas(part, &pos, &nrm, rotation, p, camera, &lights), colours.as_mut()) {
+            col.iter_mut().zip(al).for_each(|(q, a)| q[3] = a);
+        }
         if let Some(mut mesh) = meshes.get_mut(handle) {
             mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, pos);
             mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, nrm);
@@ -9528,5 +9709,36 @@ fn dev_script(play: &mut play::Play, input: &mut neopets_sim::hero::HeroInput) {
     }
     if std::env::var("NEOPETS_TRACE_SQUARE").is_ok_and(|v| v.split(',').any(|x| x.trim().parse::<u64>().ok() == Some(t))) {
         input.square = true;
+    }
+}
+
+#[cfg(test)]
+mod flip_tests {
+    use super::*;
+
+    #[test]
+    fn a_flipbook_sheet_is_cut_into_repeating_cells_row_by_row() {
+        // A 4 x 2 sheet of 2 columns by 2 rows: each 2 x 1 cell holds its own number in red.
+        let (w, h) = (4u32, 2u32);
+        let mut rgba = vec![0u8; (w * h * 4) as usize];
+        for y in 0..h {
+            for x in 0..w {
+                let cell = (y * 2 + x / 2) as u8;
+                let at = ((y * w + x) * 4) as usize;
+                rgba[at..at + 4].copy_from_slice(&[cell * 50, 0, 0, 255]);
+            }
+        }
+        let mut images = Assets::<Image>::default();
+        let sheet = images.add(rgba_image(w, h, rgba));
+        let fb = neopets_data::material::Flipbook { count: 4, rows: 2, cols: 2, divisor: 1, width: w, height: h };
+        let cells = flip_cells(&mut images, &sheet, fb);
+        assert_eq!(cells.len(), 4);
+        for (k, c) in cells.iter().enumerate() {
+            let img = images.get(c).unwrap();
+            assert_eq!((img.width(), img.height()), (2, 1));
+            let data = img.data.as_ref().unwrap();
+            // The base level's two texels are the cell's colour.
+            assert_eq!((data[0], data[4]), (k as u8 * 50, k as u8 * 50));
+        }
     }
 }

@@ -124,9 +124,13 @@ pub struct MeshPart {
     /// Pass 0's UV mode is 1, the environment map (SPEC-0003 UV modes): its UVs are generated
     /// from the view each frame, not the stored ones.
     pub env_map: bool,
-    /// Pass 0's variant-1 flipbook (a variant-2 group always shows cell 0, its mesh UVs as
-    /// stored; SPEC-0003 Sub-texture frame addressing).
+    /// Pass 0's flipbook (SPEC-0003 Sub-texture frame addressing): variant 1 steps through the
+    /// cells; a variant-2 group is given count 1, so it always shows cell 0 (its table entry is
+    /// 0 for every user on disc), its UVs still wrapped inside that cell (G-016).
     pub flipbook: Option<material::Flipbook>,
+    /// Program 6's specular power p and offset z (SPEC-0046 Specular alpha term of program 6),
+    /// None for every other part.
+    pub specular: Option<[f32; 2]>,
     pub positions: Vec<[f32; 3]>,
     /// Layout B has no normals; its parts get +Y placeholders (it is drawn unlit).
     pub normals: Vec<[f32; 3]>,
@@ -406,11 +410,13 @@ impl Builder {
                 bucket: (key, group.map_or(0, |g| g.texture_chunk)),
                 scroll: group.filter(|g| g.uv_mode == 2 && g.uv_speed() != [0.0; 2]).map(|g| g.uv_speed()),
                 env_map: group.is_some_and(|g| g.uv_mode == 1),
-                flipbook: group.filter(|g| g.animator == 1 && g.grid()[0] as i32 > 0).and_then(|g| {
+                flipbook: group.filter(|g| matches!(g.animator, 1 | 2) && g.grid()[0] as i32 > 0).and_then(|g| {
                     let t = g.tex0?;
                     let [count, rows, cols, d] = g.grid().map(|f| f as i32);
+                    let (count, d) = if g.animator == 2 { (1, 1) } else { (count, d) };
                     Some(material::Flipbook { count, rows, cols, divisor: d, width: 1 << t.tw.min(10), height: 1 << t.th.min(10) })
                 }),
+                specular: group.and_then(|g| g.specular()),
                 positions: Vec::new(),
                 normals: Vec::new(),
                 uvs: Vec::new(),

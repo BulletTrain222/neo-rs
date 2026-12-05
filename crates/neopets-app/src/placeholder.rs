@@ -29,6 +29,7 @@ pub(crate) fn part() -> MeshPart {
         scroll: None,
         env_map: false,
         flipbook: None,
+        specular: None,
         positions: Vec::new(),
         normals: Vec::new(),
         uvs: Vec::new(),

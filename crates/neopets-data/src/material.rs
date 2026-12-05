@@ -42,6 +42,9 @@ pub struct Group {
     pub uv_mode: u32,
     /// The speeds' float bits (see `uv_speed`).
     pub uv_speed_bits: [u32; 2],
+    /// Lanes 3 and 4 of pass 0's UV-mode data (group offsets 0x68 and 0x6C), the float bits of
+    /// z and p of program 6's specular term (SPEC-0046 Specular alpha term of program 6).
+    pub specular_bits: [u32; 2],
     /// TEX0 of the first register set (render pass 0), when the state block is well formed.
     pub tex0: Option<Tex0>,
     /// TEX0 of the second register set (render pass 1, mode 2 only).
@@ -91,11 +94,23 @@ impl Flipbook {
         if self.count <= 0 || self.rows <= 0 || self.cols <= 0 {
             return [0.0; 2];
         }
-        let l = self.count.min(self.rows * self.cols).max(1);
-        let i = (n as i32 / self.divisor.max(1)) % l;
-        let (col, row) = (i % self.cols, i / self.cols);
+        let (col, row) = self.cell(n);
         let (cw, ch) = (self.width as i32 / self.cols, self.height as i32 / self.rows);
         [(col * cw) as f32 / self.width.max(1) as f32, (row * ch) as f32 / self.height.max(1) as f32]
+    }
+}
+
+impl Flipbook {
+    /// The cell (column, row) shown at render frame N: index floor(N / D) mod L, L = min(count,
+    /// rows x columns); (0, 0) for an empty grid. A variant-2 group is built with count 1, so it
+    /// always shows cell 0 (SPEC-0003 Variant 2: every user's table entry is 0).
+    pub fn cell(&self, n: u16) -> (i32, i32) {
+        if self.count <= 0 || self.rows <= 0 || self.cols <= 0 {
+            return (0, 0);
+        }
+        let l = self.count.min(self.rows * self.cols).max(1);
+        let i = (n as i32 / self.divisor.max(1)) % l;
+        (i % self.cols, i / self.cols)
     }
 }
 
@@ -138,6 +153,13 @@ impl Group {
     /// Pass 0's grid record as floats (frame count, rows, columns, divisor or key).
     pub fn grid(&self) -> [f32; 4] {
         self.grid_bits.map(f32::from_bits)
+    }
+
+    /// Program 6's specular power p and offset z (SPEC-0046 Specular alpha term of program 6):
+    /// None for another program, and when both lanes are 0 (the term is inert).
+    pub fn specular(&self) -> Option<[f32; 2]> {
+        let [z, p] = self.specular_bits.map(f32::from_bits);
+        (self.program == 6 && (p != 0.0 || z != 0.0)).then_some([p, z])
     }
 
     /// Pass 1's scroll speeds (su, sv).
@@ -228,6 +250,7 @@ impl ShaderList {
                     colour_slot: group[0x27].min(14),
                     uv_mode: u32_at(group, 0x4C).unwrap_or(0),
                     uv_speed_bits: [u32_at(group, 0x60).unwrap_or(0), u32_at(group, 0x64).unwrap_or(0)],
+                    specular_bits: [u32_at(group, 0x68).unwrap_or(0), u32_at(group, 0x6C).unwrap_or(0)],
                     tex0: regs.tex0,
                     tex0_pass1: regs.tex0_pass1,
                     clamp: regs.clamp,
@@ -346,6 +369,10 @@ mod tests {
         let b = super::Flipbook { count: 16, rows: 4, cols: 4, divisor: 2, width: 128, height: 128 };
         assert_eq!(b.offset(9), [0.0, 0.25]);
         assert_eq!(b.offset(33), [0.0, 0.0]);
+        assert_eq!((a.cell(9), b.cell(9)), ((1, 1), (0, 1)));
+        // A variant-2 group (count 1) stays in cell 0.
+        let c = super::Flipbook { count: 1, rows: 1, cols: 8, divisor: 1, width: 256, height: 32 };
+        assert_eq!((c.cell(0), c.cell(77)), ((0, 0), (0, 0)));
     }
 
 

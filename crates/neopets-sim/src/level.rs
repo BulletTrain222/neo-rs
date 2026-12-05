@@ -109,6 +109,15 @@ pub enum Action {
     /// An object whose current frame is above 0 plays backward at -1.0 with no wait (jumping
     /// to its end pose first); an object at frame 0 is left alone (SPEC-0045 758 course reset).
     RewindObj { obj: usize },
+    /// SetAnimObjColorMultiplier (SPEC-0030 row 21): the object's four colour bytes. The draw
+    /// takes r, g and b over 256 (128 is neutral; every disc call passes 128) and (a + 1) / 256
+    /// as its opacity (SPEC-0028 Draw gate); draw-only, it still collides. DeactivateObj and a
+    /// reload put back (128, 128, 128, 255).
+    ObjColour { obj: usize, rgba: [u8; 4] },
+    /// An alpha ramp of an object's colour bytes from 0 to 255 over `seconds` (255 x elapsed /
+    /// seconds, colour 128), one colour call per tick until full (SPEC-0045 1300 entity 18: the
+    /// painted canvas over 5 s of system time).
+    ObjFadeIn { obj: usize, seconds: f32 },
     KillSound { cue: i32, locator: Option<usize> },
     /// PlayHeroSound(h, cue, locator, do-not-restart) on the selected hero's voice slot, only
     /// when h is -1 or the selected hero's flag (0 Tor).
@@ -6326,6 +6335,27 @@ fn tile_1174(i: u16) -> (usize, std::ops::RangeInclusive<usize>, usize, bool, (i
     }
 }
 
+/// The fade group of a 1174 floor tile (SPEC-0044 1174 Pillar tiles, the Fade column): a long
+/// tile's ten pieces after the stump; tiles 42, 43 and 46 their listed ranges.
+fn tile_fade_1174(i: u16) -> std::ops::RangeInclusive<usize> {
+    match i {
+        42 => 111..=116,
+        43 => 122..=130,
+        46 => 159..=165,
+        _ => {
+            let (_, pieces, _, _, _, _) = tile_1174(i);
+            pieces.start() + 1..=*pieces.end()
+        }
+    }
+}
+
+/// The colour call of a fading 1174 piece (SPEC-0044 Tile fade colour call): on each pass with
+/// f < t <= f + length, colour (128, 128, 128) and alpha byte trunc(clamp((1 - (t - f) /
+/// length) x 255, 0, 255)); None on every other pass.
+fn fade_byte_1174(t: f32, f: f32, length: f32) -> Option<u8> {
+    (t > f && t <= f + length).then(|| ((1.0 - (t - f) / length) * 255.0).clamp(0.0, 255.0) as u8)
+}
+
 /// DFS_Act1_SetTriggerData's update form (SPEC-0030 row 81).
 fn act1_update(s: &mut GameState, index: u16, value: bool) {
     if let Some(p) = s.act1_map.iter_mut().find(|p| p.0 == index) {
@@ -6384,9 +6414,9 @@ fn tile_fire(s: &mut GameState, i: u16) -> Vec<Action> {
     v
 }
 
-/// SPEC-0044 1174 thread W2, the floor tiles: the timed sounds and the end of each crumble (only
-/// the rest piece or the fallen object stays; the fade's alpha ramp is not drawn, the pieces go at
-/// its end), and the links: tile 43 adds 4 to the collision mask and stage bit 8, and drops tile 42
+/// SPEC-0044 1174 thread W2, the floor tiles: the timed sounds, the fade group's alpha ramp
+/// (Tile fade colour call), the end of each crumble (only the rest piece or the fallen object
+/// stays), and the links: tile 43 adds 4 to the collision mask and stage bit 8, and drops tile 42
 /// 1.7 s on; tile 53 starts the object 17 scene; tile 42 starts object 6's timer record. Then the
 /// two-hit barrier's finish, the gates and thread W3.
 fn tiles_1174(s: &mut GameState) -> Vec<Action> {
@@ -6406,6 +6436,9 @@ fn tiles_1174(s: &mut GameState) -> Vec<Action> {
             if !short {
                 v.push(Action::PlaySound { cue: 7, locator: Some(73 + k as usize) });
             }
+        }
+        if let Some(a) = fade_byte_1174(t, fade, 0.5) {
+            v.extend(tile_fade_1174(i).map(|obj| Action::ObjColour { obj, rgba: [128, 128, 128, a] }));
         }
         if i == 43 {
             if s.word(1174, 1) & 1 << 8 == 0 {
@@ -6457,8 +6490,14 @@ fn tiles_1174(s: &mut GameState) -> Vec<Action> {
         // State 2 switches nothing: the fallen pieces stay at their end poses.
         s.set_word(1174, 161, 2);
     }
-    // The two-hit barrier: past 2.5 s from the break (the longest piece ends at 2.133 s), stage bit
-    // 17 and all four objects hidden. The alpha ramp is not drawn.
+    // The two-hit barrier: from 1.5 s to 2.5 s after the break the broken pair 15 and 16 fade
+    // (alpha byte trunc(clamp((1 - (t - 1.5) / 1.0) x 255))); past 2.5 s (the longest piece ends
+    // at 2.133 s), stage bit 17 and all four objects hidden.
+    if s.word(1174, 174) == 1 {
+        if let Some(a) = fade_byte_1174((now - s.word(1174, 175)) as f32 / 60.0, 1.5, 1.0) {
+            v.extend((15..=16).map(|obj| Action::ObjColour { obj, rgba: [128, 128, 128, a] }));
+        }
+    }
     if s.word(1174, 174) == 1 && now - s.word(1174, 175) > 150 {
         s.set_word(1174, 174, 2);
         s.set_word(1174, 1, s.word(1174, 1) | 1 << 17);
@@ -8315,9 +8354,9 @@ fn talk_1300(routine: u8, s: &mut GameState) -> Vec<Action> {
         // The reward scene: object 5 shown (its colour ramp is not built) and object 4 off.
         5 => {
             s.set(400, true);
-            // Hero animation 0, line 104, 1.0 s fades, camera 4, the canvas (object 5) over 5 s
-            // with object 4 off when that ramp ends (the alpha ramp itself is not drawn), the
-            // normal camera with control released (SPEC-0045 1300 entity 18).
+            // Hero animation 0, line 104, 1.0 s fades, camera 4, the canvas (object 5) faded in
+            // over 5 s with object 4 off when that ramp ends, the normal camera with control
+            // released (SPEC-0045 1300 entity 18).
             vec![
                 Action::HeroAnim { anim: 0, wait: false },
                 Action::Talk { line: 104 },
@@ -8325,6 +8364,7 @@ fn talk_1300(routine: u8, s: &mut GameState) -> Vec<Action> {
                 Action::PlayCamera { track: 4, wait: false, end: 1, speed: 1.0 },
                 Action::FadeIn { seconds: 1.0, wait: true },
                 Action::InitObjOn { obj: 5, end: false },
+                Action::ObjFadeIn { obj: 5, seconds: 5.0 },
                 wait(5.0),
                 Action::DeactivateObj { obj: 4 },
                 Action::FadeOut { seconds: 1.0, wait: true },
@@ -15754,7 +15794,8 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
         }
         // SPEC-0045 1300 Update: items 11, 10 and 62 held set 225, 226 and 227. The petpet ritual:
         // while its word runs, object 2 fades in over 5.0 s (SPEC-0047) and at full 594 is set and
-        // the trigger's end runs. The colour multiplier itself is not drawn (the object just shows).
+        // the trigger's end runs. Each tick object 2's colour is (128, 128, 128) with alpha 255 x
+        // elapsed / 5 s.
         1300 => {
             for (item, flag) in [(11, 225), (10, 226), (62, 227)] {
                 if state.has_item(item) && !state.flag(flag) {
@@ -15769,6 +15810,8 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
                 if n == 1 {
                     out.push(Action::InitObjOn { obj: 2, end: false });
                 }
+                let a = (255 * (n - 1) / RITUAL_TICKS).clamp(0, 255) as u8;
+                out.push(Action::ObjColour { obj: 2, rgba: [128, 128, 128, a] });
                 if n >= RITUAL_TICKS {
                     state.set_word(pack, W1300_RITUAL, 0);
                     state.set(594, true);

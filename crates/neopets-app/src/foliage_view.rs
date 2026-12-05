@@ -9,6 +9,27 @@ use neopets_data::Disc;
 use neopets_data::archive::ArchiveIndex;
 use std::collections::HashMap;
 
+/// A grass plant's sway (SPEC-0060 section 5): its number in build order, the patch's plant
+/// count and its scale at rest (the top extent H is the scale's height on the sprite quad).
+#[derive(Component, Clone, Copy)]
+pub struct Sway {
+    plant: usize,
+    count: usize,
+    base: Vec3,
+}
+
+impl Sway {
+    /// SPEC-0060 section 5, Sway (High): g = i / 12, j = i mod 12, G = count / 12 + 1; the angle
+    /// a = 2 pi (t mod 12) / 12 + j pi / 6 + g 2 pi / G and the top extent H (1 + 0.3 sin a).
+    /// One full swing takes 12 s; the bottom edge and the width do not change.
+    pub fn top_factor(plant: usize, count: usize, t: f32) -> f32 {
+        use std::f32::consts::PI;
+        let (g, j, groups) = (plant / 12, plant % 12, count / 12 + 1);
+        let a = 2.0 * PI * t.rem_euclid(12.0) / 12.0 + j as f32 * PI / 6.0 + g as f32 * 2.0 * PI / groups as f32;
+        1.0 + 0.3 * a.sin()
+    }
+}
+
 /// A bush plant's part: (pack, patch, plant, whether it is the cut model).
 #[derive(Component, Clone, Copy)]
 pub struct BushPart {
@@ -278,6 +299,10 @@ pub fn spawn<C: Component + Copy>(
                     if role == Role::Far {
                         e.insert(bevy::light::NotShadowCaster);
                     }
+                    // Grass (a far-only sprite, not a bush or reed) sways (SPEC-0060 section 5).
+                    if far_only && !bush {
+                        e.insert(Sway { plant: k, count: p.plants.len(), base: transform.scale });
+                    }
                 }
                 for (_, mesh, material, scroll) in &second {
                     let mut e = commands.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(material.clone()), transform, visibility, tag, PatchPart { pack, patch: pi }, lod(Role::Near, false), bevy::light::NotShadowCaster));
@@ -351,7 +376,7 @@ pub fn sync_bushes(
     state: Option<Res<crate::PlayState>>,
     settings: Res<crate::display::DisplaySettings>,
     cameras: Query<&GlobalTransform, (With<Camera3d>, Without<crate::water_reflect::MirrorCam>)>,
-    mut parts: Query<(&PatchPart, Option<&BushPart>, Option<&FoliageLod>, &mut Transform, &mut Visibility), Without<Camera3d>>,
+    mut parts: Query<(&PatchPart, Option<&BushPart>, Option<&FoliageLod>, Option<&Sway>, &mut Transform, &mut Visibility), Without<Camera3d>>,
 ) {
     let _span = crate::perf::span("sync_bushes");
     let Some(state) = state else { return };
@@ -360,7 +385,12 @@ pub fn sync_bushes(
     // NEOPETS_TRACE_FOLIAGE_LOD: the shown near and far plant parts every 60 ticks (diagnostic).
     let trace = std::env::var_os("NEOPETS_TRACE_FOLIAGE_LOD").is_some() && state.play.ticks % 60 == 0;
     let (mut near_shown, mut far_shown) = (0, 0);
-    for (p, b, lod, mut t, mut vis) in &mut parts {
+    // SPEC-0060 section 5: the patch time t gains 1/60 on each logic step; here the play ticks
+    // (the original's t starts at 0 with each patch's build and runs only while its logic runs,
+    // so the phase can differ; the swing itself is the same). NEOPETS_NO_SWAY: none (diagnostic).
+    let sway_t = (state.play.ticks % 720) as f32 / 60.0;
+    let no_sway = std::env::var_os("NEOPETS_NO_SWAY").is_some();
+    for (p, b, lod, sway, mut t, mut vis) in &mut parts {
         let mut on = state.play.patch_on(p.pack, p.patch);
         // Performance: a transform is written only when it changes (a write marks the entity
         // changed, and Bevy then propagates and prepares it again), and a far sprite turns to the
@@ -435,6 +465,14 @@ pub fn sync_bushes(
         if let (true, Some(f)) = (shown, facing) {
             if t.rotation != f {
                 t.rotation = f;
+            }
+        }
+        // The sway changes only the height (the sprite quad stands on y 0, so the scale's height
+        // moves the top edge alone), every step and whatever the distance; written while drawn.
+        if let (true, Some(s), false) = (shown, sway, no_sway) {
+            let scale = Vec3::new(s.base.x, s.base.y * Sway::top_factor(s.plant, s.count, sway_t), s.base.z);
+            if t.scale != scale {
+                t.scale = scale;
             }
         }
         if trace && shown {
@@ -516,6 +554,18 @@ fn linear_weight(c: f32, a: f32, d: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::linear_weight;
+
+    #[test]
+    fn grass_sway_matches_the_test_vector() {
+        // SPEC-0060 section 5: H = 1.5, 5 plants (G = 1), t = 0: plant 0 has top 1.5, plant 3
+        // (a = 90 degrees) 1.95; at t = 3 s plant 0 has 1.95.
+        let top = |i: usize, t: f32| 1.5 * super::Sway::top_factor(i, 5, t);
+        assert!((top(0, 0.0) - 1.5).abs() < 1e-5);
+        assert!((top(3, 0.0) - 1.95).abs() < 1e-5);
+        assert!((top(0, 3.0) - 1.95).abs() < 1e-5);
+        // A full swing is 12 s.
+        assert!((top(2, 13.0) - top(2, 1.0)).abs() < 1e-5);
+    }
 
     #[test]
     fn a_faint_white_sprite_over_a_dark_floor_takes_about_a_quarter_of_its_weight() {

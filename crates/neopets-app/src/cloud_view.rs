@@ -291,7 +291,7 @@ pub fn sync_golem(
     let root = bevy::math::Affine3A::from_scale_rotation_translation(Vec3::splat(v.scale), Quat::from_rotation_y(v.facing[0].atan2(v.facing[2])) * Quat::from_rotation_x(v.lean), Vec3::from(v.position) + Vec3::Y * v.bob);
     let lights = neopets_data::light::Lights { ambient: [1.0; 3], directional: [([0.0, 1.0, 0.0], [0.0; 3]); 3] };
     let slots = if v.flash { crate::play::FLASH_COLOUR } else { v.slots };
-    let look = gpu_skin::Look { light_rotation: Quat::IDENTITY, lights: &lights, tint: [1.0; 3], slots: &slots, ghost: 1.0 };
+    let look = gpu_skin::Look { light_rotation: Quat::IDENTITY, lights: &lights, tint: [1.0; 3], slots: &slots, ghost: 1.0, at: v.position };
     for (j, m) in js.iter().zip(gpu_skin::joint_matrices(&root, &local, &look)) {
         if let Ok(mut g) = joints.get_mut(*j) {
             *g = m;

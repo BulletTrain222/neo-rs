@@ -570,8 +570,9 @@ fn hud_pass<const VIEW: u8>(
         commands.entity(root).add_child(text);
         let caption = commands.spawn((Node { position_type: PositionType::Absolute, ..default() }, ImageNode::default(), Visibility::Hidden, HudCaption, HudOf::<VIEW>)).id();
         commands.entity(root).add_child(caption);
-        // Lines 0 and 1 are the price caption; 2 is the countdown timer text (element 0xD8).
-        for line in 0..3 {
+        // Lines 0 and 1 are the price caption; 2 is the countdown timer text (element 0xD8); 3 and
+        // 4 the quick-item panel's name and description of the selected entry's item.
+        for line in 0..5 {
             let price = commands.spawn((Node { position_type: PositionType::Absolute, ..default() }, ImageNode::default(), Visibility::Hidden, HudPrice(line), HudOf::<VIEW>)).id();
             commands.entity(root).add_child(price);
         }
@@ -1057,6 +1058,40 @@ fn hud_pass<const VIEW: u8>(
     // else the nine-cell number in (160, 160, 90) or (128, 60, 90) above the balance; line 2 the
     // balance in (128, 128, 128).
     for (line, mut node, mut image, mut vis) in &mut prices {
+        // SPEC-0023 section 11.2: while the quick-item panel is drawn and the selected entry's
+        // count is above 0, its item's name (font 0, baseline (30, 405)) and description (font 1,
+        // (30, 424)), left-aligned, from the front-end database (the colour is not given: neutral).
+        if line.0 >= 3 {
+            let item = p.quick.entries.get(p.quick.selection).copied().and_then(|id| u16::try_from(id).ok());
+            let held = item.map_or(0, |id| p.state.items.get(&id).copied().unwrap_or(0));
+            let text = item.filter(|_| p.quick.open && held > 0).and_then(|id| p.item_text(id, line.0 == 4));
+            let Some(text) = text.filter(|t| !t.is_empty()) else {
+                *vis = Visibility::Hidden;
+                continue;
+            };
+            let font = line.0 - 3;
+            let colour = [128, 128, 128, 128];
+            let key = (9000 + line.0, String::from_utf8_lossy(&text).into_owned());
+            if !value_images.contains_key(&key) {
+                if let Some((img, base)) = f.text_image(mem, font, &text, 0, colour) {
+                    let (w, h) = (img.width, img.height);
+                    value_images.insert(key.clone(), (images.add(crate::rgba_image(w, h, img.rgba)), w, h, base));
+                }
+            }
+            match value_images.get(&key) {
+                Some((handle, w, h, base)) => {
+                    let y = if line.0 == 3 { 405 } else { 424 };
+                    node.left = Val::Px(30.0 * s - ox);
+                    node.top = Val::Px((y - base) as f32 * s - oy);
+                    node.width = Val::Px(*w as f32 * s);
+                    node.height = Val::Px(*h as f32 * s);
+                    image.image = handle.clone();
+                    *vis = Visibility::Inherited;
+                }
+                None => *vis = Visibility::Hidden,
+            }
+            continue;
+        }
         // SPEC-0023 section 13: element 0xD8 shows the countdown timer as M:SS:CC while it is
         // visible, right-aligned at x 436 with its baseline at y 77, in the element's value-text
         // font (font 0 when it has none) and the timer's colour word.

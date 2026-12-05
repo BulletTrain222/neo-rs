@@ -30,9 +30,11 @@ const MESH_PATH: &str = "embedded://bevy_pbr/render/mesh.wgsl";
 /// A marker in the replacement source, to tell it from Bevy's.
 const MARKER: &str = "neopets gpu skin";
 /// Data joints after the bones: D0 lighting rotation and ghost level, D1 and D2 the light
-/// block and the status tint, D3 to D6 the fifteen slot colours. One identity joint follows,
-/// for a bone index outside the character's table (the CPU path's identity fallback).
-pub const DATA_JOINTS: usize = 7;
+/// block and the status tint, D3 to D6 the fifteen slot colours, D7 the character's world
+/// position and the light block's brightness factor (program 6's specular term). One identity
+/// joint follows, for a bone index outside the character's table (the CPU path's identity
+/// fallback).
+pub const DATA_JOINTS: usize = 8;
 /// Bevy's joint limit per skin.
 const MAX_JOINTS: usize = 256;
 
@@ -93,6 +95,24 @@ fn flags(slot: u8, lit: bool, textured: bool) -> f32 {
     (slot.min(14) as u32 | (lit as u32) << 4 | (textured as u32) << 5) as f32
 }
 
+/// Whether a part is drawn with the highlight material (SPEC-0046 Specular alpha term of
+/// program 6): a skinned, lit, textured program-6 part whose p and z are not both 0. Its vertex
+/// alpha is then the additive highlight byte / 255, never the opacity. NEOPETS_NO_HIGHLIGHT:
+/// none (diagnostic; the parts draw solid with no highlight, as before).
+pub fn highlighted(part: &neopets_data::model::MeshPart) -> bool {
+    static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    part.specular.is_some() && part.texture.is_some() && part.lit && !part.weights.is_empty() && !*OFF.get_or_init(|| std::env::var_os("NEOPETS_NO_HIGHLIGHT").is_some())
+}
+
+/// After `prepare_mesh`, for a highlighted part: flag bit 6 and its p and z in the tangent
+/// attribute, so the shader works out the specular term per vertex.
+pub fn prepare_highlight(mesh: &mut Mesh, part: &neopets_data::model::MeshPart, bones: usize) {
+    let Some([p, z]) = part.specular else { return };
+    let data = [bones as f32, flags(part.colour_slot, part.lit, part.texture.is_some()) + 64.0];
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_1, vec![data; part.positions.len()]);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_TANGENT, vec![[p, z, 0.0, 1.0]; part.positions.len()]);
+}
+
 /// The joint indices of a part's vertices (three bones and an unused fourth); a bone outside
 /// the table points at the identity joint.
 fn joint_indices(bones_of: &[[u16; 3]], bones: usize) -> Vec<[u16; 4]> {
@@ -125,6 +145,8 @@ pub struct Look<'a> {
     pub tint: [f32; 3],
     pub slots: &'a [[f32; 3]; 15],
     pub ghost: f32,
+    /// The character's world position Q (program 6's reference point is the camera minus Q).
+    pub at: [f32; 3],
 }
 
 fn joint(c: [[f32; 3]; 4]) -> GlobalTransform {
@@ -153,6 +175,7 @@ pub fn joint_matrices(root: &bevy::math::Affine3A, matrices: &[neopets_data::ani
         let s = |i: usize| look.slots.get(4 * k + i).copied().unwrap_or([1.0; 3]);
         out.push(joint([s(0), s(1), s(2), s(3)]));
     }
+    out.push(joint([look.at, [l.brightness(), 0.0, 0.0], [0.0; 3], [0.0; 3]]));
     out.push(GlobalTransform::IDENTITY);
     out
 }
@@ -166,6 +189,7 @@ const SOURCE: &str = r#"// MARKER
     morph::{morph_position, morph_normal, morph_tangent},
     forward_io::{Vertex, VertexOutput},
     view_transformations::position_world_to_clip,
+    mesh_view_bindings::view,
 }
 
 #ifdef MORPH_TARGETS
@@ -291,11 +315,29 @@ fn vertex(vertex_no_morph: Vertex) -> VertexOutput {
                 + clamp(dot(n, d2[1].xyz), 0.0, 1.0) * d2[2].xyz;
             rgb = gamma(min(vec3<f32>(255.0), floor(l * vertex.color.rgb / 16.0)) / 128.0);
             a = min(min(255.0, floor(128.0 * vertex.color.a / 16.0)) / 128.0, 1.0);
+#ifdef VERTEX_TANGENTS
+            // neopets: program 6's specular term (SPEC-0046), the additive highlight byte / 255:
+            // V = normalize(C - Q - P), L' = -(T1.x, T2.x, T3.x), c = 2 (n.V)(n.L') - V.L',
+            // X = F(trunc(p I(c) + z)) and A = trunc(255 f min(1, X)) when X > 0, else the lit
+            // alpha byte. p and z ride in the tangent, Q and f in D7.
+            if (flags & 64u) != 0u {
+                a = min(255.0, floor(128.0 * vertex.color.a / 16.0)) / 255.0;
+                let d7 = skin_joint(base + 7u, ii);
+                let v = normalize(view.world_position - d7[0].xyz - out.world_position.xyz);
+                let lp = -vec3<f32>(d1[1].x, d1[3].x, d2[1].x);
+                let c = 2.0 * dot(n, v) * dot(n, lp) - dot(v, lp);
+                let x = vertex.tangent.x * f32(bitcast<i32>(c)) + vertex.tangent.y;
+                let bits = i32(clamp(x, -2147483648.0, 2147483520.0));
+                if bits > 0 {
+                    a = floor(255.0 * d7[1].x * bitcast<f32>(min(bits, 1065353216))) / 255.0;
+                }
+            }
+#endif
         } else {
             rgb = gamma(vertex.color.rgb);
             a = min(vertex.color.a, 1.0);
         }
-        out.color = vec4<f32>(rgb * t, a * d0[3].x);
+        out.color = vec4<f32>(rgb * t, select(a * d0[3].x, a, (flags & 64u) != 0u));
     }
 #endif
 #endif
@@ -335,7 +377,7 @@ mod tests {
         let lights = neopets_data::light::Lights { ambient: [1.0, 2.0, 3.0], directional: [([0.0, 1.0, 0.0], [4.0, 5.0, 6.0]), ([1.0, 0.0, 0.0], [7.0, 8.0, 9.0]), ([0.0, 0.0, 1.0], [10.0, 11.0, 12.0])] };
         let mut slots = [[1.0; 3]; 15];
         slots[5] = [0.5, 0.25, 0.125];
-        let look = Look { light_rotation: Quat::IDENTITY, lights: &lights, tint: [0.9, 0.8, 0.7], slots: &slots, ghost: 0.5 };
+        let look = Look { light_rotation: Quat::IDENTITY, lights: &lights, tint: [0.9, 0.8, 0.7], slots: &slots, ghost: 0.5, at: [3.0, 4.0, 5.0] };
         let bone = neopets_data::anim::Affine { cols: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]], t: [0.0, 1.0, 0.0] };
         let root = bevy::math::Affine3A::from_translation(Vec3::new(10.0, 0.0, 0.0));
         let j = joint_matrices(&root, &[bone, bone], &look);
@@ -355,6 +397,10 @@ mod tests {
         assert_eq!(Vec3::from(m(4).translation), Vec3::new(0.9, 0.8, 0.7));
         // Slot 5 is the second column of the second slot joint (D4).
         assert_eq!(Vec3::from(m(6).matrix3.y_axis), Vec3::new(0.5, 0.25, 0.125));
+        // D7: the character's position and the brightness factor (every m nonzero, b = 7.5 / 128
+        // under 0.2, so f = 0.3).
+        assert_eq!(Vec3::from(m(9).matrix3.x_axis), Vec3::new(3.0, 4.0, 5.0));
+        assert!((m(9).matrix3.y_axis.x - 0.3).abs() < 1e-6);
         // The last joint is the identity.
         assert_eq!(j[j.len() - 1], GlobalTransform::IDENTITY);
     }

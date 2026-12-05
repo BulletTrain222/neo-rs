@@ -46,6 +46,33 @@ impl Lights {
         l
     }
 
+    /// SPEC-0046 Brightness factor: for the ambient and the three slot colours m = max(red,
+    /// blue) (green is ignored, an original quirk); with K the number of nonzero m and S their
+    /// sum, f = 0.3 when K = 0, else b = S / (128 K) and f = 0.3 below 0.2, 1.0 above 0.6 and
+    /// 0.3 + 1.75 (b - 0.2) between. Only program 6 reads it.
+    pub fn brightness(&self) -> f32 {
+        let m = [self.ambient, self.directional[0].1, self.directional[1].1, self.directional[2].1].map(|c| c[0].max(c[2]));
+        let k = m.iter().filter(|&&v| v != 0.0).count();
+        if k == 0 {
+            return 0.3;
+        }
+        let b = m.iter().sum::<f32>() / (128.0 * k as f32);
+        if b < 0.2 {
+            0.3
+        } else if b > 0.6 {
+            1.0
+        } else {
+            0.3 + 1.75 * (b - 0.2)
+        }
+    }
+
+    /// L' of program 6's specular term (SPEC-0046 step 2): the negated first vector of the
+    /// transposed light block, -(T1.x, T2.x, T3.x), the x components of the three light
+    /// directions and not a light direction (an original quirk).
+    pub fn specular_axis(&self) -> [f32; 3] {
+        [-self.directional[0].0[0], -self.directional[1].0[0], -self.directional[2].0[0]]
+    }
+
     /// Lit vertex output (programs 1, 2 and 6, draw colour scale 1): RGB = min(255, L × byte
     /// / 16) and alpha = min(255, 128 × alpha byte / 16), truncated.
     pub fn vertex(&self, n: [f32; 3], colour: [u8; 4]) -> [u8; 4] {
@@ -53,6 +80,28 @@ impl Lights {
         let ch = |k: usize| (l[k] * colour[k] as f32 / 16.0).min(255.0) as u8;
         [ch(0), ch(1), ch(2), (128.0 * colour[3] as f32 / 16.0).min(255.0) as u8]
     }
+}
+
+/// The view vector of program 6's specular term (SPEC-0046 step 1 and Open question 92): the
+/// reference point is the camera C minus the character's position Q, and the skinned position
+/// P is in world space, so V = normalize(C - Q - P), not the vector toward the camera (the
+/// original's frames; the shine depends on where the character stands).
+pub fn specular_view(camera: [f32; 3], at: [f32; 3], p: [f32; 3]) -> [f32; 3] {
+    normalise([camera[0] - at[0] - p[0], camera[1] - at[1] - p[1], camera[2] - at[2] - p[2]])
+}
+
+/// SPEC-0046 Specular alpha term of program 6, steps 3 to 5: with the normal n, the view vector
+/// v, the axis l (`Lights::specular_axis`), power p, offset z and brightness f: c = 2 (n.v)(n.l)
+/// - v.l and X = F(trunc(p I(c) + z)) (I the float's bits as a signed integer, F the reverse,
+/// single-precision arithmetic, the truncation saturating). When X > 0 (the integer's sign and
+/// zero bits) the alpha is A = trunc(255 f min(1, X)); otherwise None (the lit alpha is kept).
+pub fn specular_alpha(n: [f32; 3], v: [f32; 3], l: [f32; 3], p: f32, z: f32, f: f32) -> Option<u8> {
+    let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let c = 2.0 * dot(n, v) * dot(n, l) - dot(v, l);
+    let x = p * (c.to_bits() as i32) as f32 + z;
+    // Rust's float-to-integer cast truncates toward zero and saturates (NaN gives 0).
+    let bits = x as i32;
+    (bits > 0).then(|| (255.0 * f * f32::from_bits(bits as u32).min(1.0)).max(0.0) as u8)
 }
 
 /// The light-set chunk of a world pack (SPEC-0028 section 2).
@@ -194,6 +243,54 @@ mod tests {
         assert_eq!(lights.vertex([0.0, -1.0, 0.0], [16; 4])[..3], [50, 50, 50]);
         // SPEC-0046: the slot colours are strength × colour.
         assert_eq!(lights.directional[0].1, [63.75, 63.75, 48.75]);
+    }
+
+    #[test]
+    fn brightness_factor_matches_the_spec_table() {
+        let all = |c: [f32; 3]| Lights { ambient: c, directional: [([0.0; 3], c); 3] };
+        let near = |a: f32, b: f32| (a - b).abs() < 1e-5;
+        assert!(near(all([128.0; 3]).brightness(), 1.0));
+        assert!(near(all([32.0, 200.0, 32.0]).brightness(), 0.3875));
+        assert!(near(all([51.2, 0.0, 0.0]).brightness(), 0.65));
+        assert!(near(all([0.0, 255.0, 0.0]).brightness(), 0.3));
+        let mixed = Lights { ambient: [64.0, 0.0, 0.0], directional: [([0.0; 3], [0.0; 3]), ([0.0; 3], [0.0; 3]), ([0.0; 3], [64.0; 3])] };
+        assert!(near(mixed.brightness(), 0.825));
+    }
+
+    #[test]
+    fn specular_alpha_matches_the_spec_vectors() {
+        // SPEC-0046 test vectors, p = 3 and z = -2134851328: c is set by n = v = l = up scaled.
+        let (p, z) = (3.0, -2134851328.0);
+        let up = [0.0, 1.0, 0.0];
+        // With n = v = up and l = (0, c, 0): c = 2 c - c = c.
+        let a = |c: f32, f: f32| specular_alpha(up, up, [0.0, c, 0.0], p, z, f);
+        assert_eq!((a(1.0, 1.0), a(1.0, 0.3875)), (Some(192), Some(74)));
+        assert_eq!((a(0.9, 1.0), a(0.9, 0.3875)), (Some(121), Some(47)));
+        assert_eq!((a(0.5, 1.0), a(0.5, 0.3875)), (Some(24), Some(9)));
+        assert_eq!(a(0.1, 1.0), Some(0));
+        assert_eq!((a(0.0, 1.0), a(-0.5, 1.0)), (None, None));
+        // p = z = 0 is inert.
+        assert_eq!(specular_alpha(up, up, up, 0.0, 0.0, 1.0), None);
+    }
+
+    #[test]
+    fn specular_alpha_follows_where_the_hero_stands() {
+        // SPEC-0046 position test vector (pack 1098 entry 0): camera offset C - Q, a vertex
+        // 3 up and 0.3 along z from the hero's origin, L' = (1, 0, 0), f = 1.
+        let n = [0.29994, 0.79984, 0.51990];
+        let at = |q: [f32; 3]| {
+            let c = [q[0], q[1] + 5.44, q[2] - 9.55];
+            let p = [q[0], q[1] + 3.0, q[2] + 0.3];
+            specular_alpha(n, specular_view(c, q, p), [1.0, 0.0, 0.0], 3.0, -2134851328.0, 1.0)
+        };
+        let q1 = [0.0, -127.348, -98.918];
+        assert_eq!(at(q1), Some(30));
+        assert_eq!(at([100.0, q1[1], q1[2]]), Some(132));
+        assert_eq!(at([0.0, q1[1], q1[2] + 100.0]), Some(15));
+        assert_eq!(at([0.0; 3]), None);
+        // Open question 92's vector: C (10, 5, 0), Q (4, 0, 0), P (4, 1, 0.5).
+        let v = specular_view([10.0, 5.0, 0.0], [4.0, 0.0, 0.0], [4.0, 1.0, 0.5]);
+        assert!((v[0] - 0.444).abs() < 1e-3 && (v[1] - 0.889).abs() < 1e-3 && (v[2] + 0.111).abs() < 1e-3);
     }
 
     #[test]
