@@ -7519,13 +7519,14 @@ impl Play {
         self.characters.iter().filter(|c| c.script_walk.is_some()).map(|c| (c.name.clone(), c.anim.clip_state().action, c.anim.clip_state().progress, c.townsfolk.is_some())).collect()
     }
 
-    /// Diagnostic: objects in a disc state of 3 or 4, untouched by a script, that are shown at rest anyway.
-    pub fn undrawn_but_shown(&self) -> Vec<(usize, u8, bool)> {
+    /// Diagnostic: objects in a disc state of 3 or 4, untouched by a script, that are shown at rest
+    /// anyway: index, state, whether it owns ground or walls, and the kinds of its groups.
+    pub fn undrawn_but_shown(&self) -> Vec<(usize, u8, bool, Vec<u32>)> {
         let pack = self.world.pack;
         let owners: Vec<usize> = self.world.ground.as_ref().map_or(Vec::new(), |g| g.object_sets().into_iter().map(|(_, o)| o).collect());
         (0..self.world.object_anims.len())
             .filter(|&i| !self.world.object_anims[i].scripted && !self.world.object_anims[i].visible() && self.object_matrix(pack, i).is_some())
-            .map(|i| (i, self.world.object_anims[i].state as u8, owners.contains(&i)))
+            .map(|i| (i, self.world.object_anims[i].state as u8, owners.contains(&i), self.world.groups.iter().filter(|g| g.objects.contains(&(i as i32))).map(|g| g.kind).collect()))
             .collect()
     }
 
@@ -10433,9 +10434,10 @@ impl Play {
             }
         }
         list.extend(self.world.blocks.iter().filter(|b| b.active != 0).map(|b| Obstacle { point: b.position, radius: OBSTACLE_RADIUS, length: OBSTACLE_LENGTH, owner: 0, both_lanes: false }));
-        // The character source is "the region's character list" (SPEC-0029 2a), read as the walker's own region
-        // load, as SPEC-0030 uses the words (this build's reading, asked as R-0279): a walker steers round the
-        // characters of its own region slot only, not those of the world's other regions.
+        // The character source is the world's active character list (SPEC-0029 2a; R-0279 answered, High): every
+        // present character of every loaded region of the current world, whichever region it was spawned in, the
+        // walker itself skipped by its own id. The three world buffers' own regions of the other worlds are not
+        // added here (their characters stand in their own worlds).
         let people: Vec<(u8, Obstacle)> = self
             .characters
             .iter()
@@ -10453,24 +10455,16 @@ impl Play {
             pairs.extend(first.filter(|t| t.id != c.id).map(|t| (c.id, t.id)));
         }
         let ids: HashMap<u64, u32> = if pairs.is_empty() { HashMap::new() } else { self.characters.iter().filter_map(|c| Some((c.id, c.walker.as_ref()?.avoid_id))).collect() };
-        let mut by_slot: HashMap<u8, std::sync::Arc<Vec<Obstacle>>> = HashMap::new();
+        list.extend(people.into_iter().map(|p| p.1));
+        let all = std::sync::Arc::new(list);
         for c in self.characters.iter_mut().filter(|c| c.pack == pack) {
-            let slot = c.slot;
             let other = pairs.iter().find_map(|&(a, b)| if a == c.id { Some(b) } else if b == c.id { Some(a) } else { None });
             if let Some(w) = c.walker.as_mut() {
                 w.avoid_not = other.and_then(|o| ids.get(&o).copied()).unwrap_or(0);
-                w.avoid = by_slot
-                    .entry(slot)
-                    .or_insert_with(|| {
-                        let mut own = list.clone();
-                        own.extend(people.iter().filter(|p| p.0 == slot).map(|p| p.1));
-                        std::sync::Arc::new(own)
-                    })
-                    .clone();
+                w.avoid = all.clone();
             }
         }
-        list.extend(people.into_iter().map(|p| p.1));
-        self.avoid = std::sync::Arc::new(list);
+        self.avoid = all;
     }
 
     /// SPEC-0036 Aimed timed object, tick step 3: during the cloud's 6 s, with the countdown run out, every actor
@@ -21943,28 +21937,26 @@ impl Play {
             return None;
         }
         let a = w.object_anims.get(i)?;
-        // An object a type-40 group names (the group kinds whose setup is not built) is also
-        // drawn at rest until a script touches it. A lock chest's set-up poses only its object 0
-        // (SPEC-0048 Set-up poses by kind), so its other objects keep the disc state 3 and are
-        // not drawn (SPEC-0028 Draw gate) until a script turns them on.
-        // In every pack, an object of a group whose set-up is built (kinds 1, 5 and 6) that the
-        // set-up did not pose keeps the disc state 3 and is not drawn until a script turns it on
-        // (a lock chest's lid block, a dig site's dug pieces).
+        // An object of a group whose set-up is built (kinds 1, 2, 5 and 6) that the set-up did
+        // not pose keeps the disc state 3 and is not drawn until a script turns it on (a lock
+        // chest's lid block, a dig site's dug pieces; SPEC-0048 Set-up poses by kind).
         if !a.scripted && w.groups.iter().any(|g| matches!(g.kind, 1 | 2 | 5 | 6) && g.objects.contains(&(i as i32))) {
             return None;
         }
-        let grouped = w.groups.iter().any(|g| g.objects.contains(&(i as i32)) && !(g.kind == 1 && g.objects.first() != Some(&(i as i32))));
-        // SPEC-0028 Draw gate (High): in every pack an object in state 3 or 4 is not drawn until a call turns it on; about 70
-        // objects with ground or walls are invisible and passable until a scene first calls them. NEOPETS_NO_GATE_ALL shows
-        // them in the packs outside the old list (diagnostic).
+        // SPEC-0028 Draw gate (High; G-218): an object in state 3 or 4 is not drawn until a call turns it on, in
+        // every pack and whatever its groups: the set-up of kinds 0, 3, 4, 7 and 12 poses nothing, so there is no
+        // at-rest drawing (about 70 objects with ground or walls are invisible and passable until a scene first
+        // calls them). The exception is an object whose draw-gate byte is still the disc's 0 (objects 1 to 6 of
+        // pack 1298): it draws whatever its state until a script writes the byte. NEOPETS_NO_GATE_ALL shows the
+        // untouched objects of the packs outside the old list at rest (diagnostic).
         let gated = std::env::var_os("NEOPETS_NO_GATE_ALL").is_none() || level::objects_scripted(pack) || (pack == 1217 && neopets_sim::burrows::named(i));
+        let ungated = !a.scripted && (!gated || obj.gate == 0);
         // AlignAxisToVectorToHero's turned block, until the next pose evaluation.
-        if let Some(m) = w.aligned.get(&i).filter(|_| a.visible() || (!a.scripted && (!gated || grouped))) {
+        if let Some(m) = w.aligned.get(&i).filter(|_| a.visible() || ungated) {
             return Some(*m);
         }
-        // The 758 wheel turns even while no script has touched it (its pack's objects are drawn
-        // at rest).
-        if !a.scripted && (!gated || grouped) && !(pack == 758 && i == 0) {
+        // The 758 wheel turns even while no script has touched it.
+        if ungated && !a.visible() && !(pack == 758 && i == 0) {
             return Some(obj.rest);
         }
         // SPEC-0059 Layout: the 1358 and 758 wheels are object 0 turned to A about locator 1's

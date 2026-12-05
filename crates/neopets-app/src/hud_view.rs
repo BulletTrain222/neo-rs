@@ -55,6 +55,12 @@ pub struct HudArt {
     name: Option<(String, Handle<Image>, u32, u32, i32)>,
     /// Counts the button-picture changes, so the dialogue box and the menus rebuild their icons.
     pub style: u32,
+    /// SPEC-0035 sections M and N: each running animation slot's start clock and remaining
+    /// repeats, by node; whether play's screen record has been entered (its bit-0 slots
+    /// started); and the clock's zero.
+    anim: HashMap<usize, (f64, i32)>,
+    anim_entered: bool,
+    epoch: std::time::Instant,
 }
 
 /// Shared read access to the front-end database and its texture memory.
@@ -70,7 +76,7 @@ impl HudArt {
 
     pub fn new(f: Frontend) -> Option<Self> {
         let mem = f.memory()?;
-        Some(Self { f, mem, images: HashMap::new(), name: None, style: 0 })
+        Some(Self { f, mem, images: HashMap::new(), name: None, style: 0, anim: HashMap::new(), anim_entered: false, epoch: std::time::Instant::now() })
     }
 
     /// Put art in place of sheet assets (the button pictures) and drop the cached sprites.
@@ -228,10 +234,11 @@ fn edge_shift(c: f32, len: f32, margin: f32) -> f32 {
     }
 }
 
-fn place(f: &Frontend, n: usize, xs: &HashMap<usize, i32>, ws: &HashMap<usize, i32>, ov: &HashMap<usize, (i32, i32, f32)>) -> (f32, f32, f32, f32) {
+/// `anim` holds the track value of each node whose animation slot is running.
+fn place(f: &Frontend, n: usize, xs: &HashMap<usize, i32>, ws: &HashMap<usize, i32>, ov: &HashMap<usize, (i32, i32, f32)>, anim: &HashMap<usize, f32>) -> (f32, f32, f32, f32) {
     let node = f.nodes[n];
     let (px, py, psx, psy) = match node.parent {
-        Some(p) if !node.absolute => place(f, p, xs, ws, ov),
+        Some(p) if !node.absolute => place(f, p, xs, ws, ov, anim),
         _ => (0.0, 0.0, 1.0, 1.0),
     };
     let x = *xs.get(&n).unwrap_or(&(node.x as i32)) as f32;
@@ -256,7 +263,17 @@ fn place(f: &Frontend, n: usize, xs: &HashMap<usize, i32>, ws: &HashMap<usize, i
         2 => w * sx,
         _ => 0.0,
     };
-    (px + x * psx - shift, py + y * psy, sx, sy)
+    // SPEC-0035 Node transform (refined 2026-11-11, High): while one of the node's animation
+    // slots runs, its track value multiplies the scale, and the node also translates by minus
+    // half of its width (and height) times (s - 1), s the accumulated x scale, so it scales
+    // about its centre.
+    let (mut ax, mut ay) = (0.0, 0.0);
+    if let Some(&k) = anim.get(&n) {
+        (sx, sy) = (sx * k, sy * k);
+        ax = -0.5 * w * (sx - 1.0);
+        ay = -0.5 * node.height as f32 * (sx - 1.0);
+    }
+    (px + x * psx - shift + ax, py + y * psy + ay, sx, sy)
 }
 
 /// The values the HUD's predicates read this frame.
@@ -386,13 +403,24 @@ fn hud_pass<const VIEW: u8>(
     mut prices: HudQ<(&HudPrice, &mut Node, &mut ImageNode, &mut Visibility), (Without<HudCanvas>, Without<HudSprite>, Without<HudText>, Without<HudCaption>, Without<HudValue>), VIEW>,
 ) {
     let (Some(state), Some(mut art)) = (state, art) else { return };
-    let HudArt { f, mem, images: cache, name: name_image, .. } = &mut *art;
+    let HudArt { f, mem, images: cache, name: name_image, anim: anim_start, anim_entered, epoch, .. } = &mut *art;
     let f: &Frontend = f;
     // NEOPETS_TRACE_HUDNODES=1: once, the equipment Mote icon nodes (keys 164, 166, 162) and the
     // Mote panel cells under node 392 with their subtrees (diagnostic).
     static DUMPED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     if std::env::var_os("NEOPETS_TRACE_HUDNODES").is_some() && !DUMPED.swap(true, std::sync::atomic::Ordering::Relaxed) {
         let show = |n: usize| { let d = f.nodes[n]; format!("node {n} key {} kind {} handler {} mode {} arg {} data {} at ({},{}) {}x{} sprite {:?}", d.key, d.kind, d.handler, d.mode, d.arg, d.data, d.x, d.y, d.width, d.height, f.sprite(n).map(|s| (s.asset, s.frames, s.frame, s.columns, s.rows))) };
+        // (The UI animation tracks and slots, and every node with a slot, with its ancestors.)
+        for (k, t) in f.tracks.iter().enumerate() {
+            println!("HUDNODE track {k}: {t:?}");
+        }
+        for (k, s) in f.slots.iter().enumerate() {
+            println!("HUDNODE slot {k}: {s:?} plays {:?}", f.slot_tracks(k));
+        }
+        for n in (0..f.nodes.len()).filter(|&n| f.nodes[n].slot.is_some()) {
+            let chain: Vec<String> = std::iter::successors(f.nodes[n].parent, |&a| f.nodes[a].parent).map(|a| format!("{a}(key {} kind {})", f.nodes[a].key, f.nodes[a].kind)).collect();
+            println!("HUDNODE animated {} slot {:?} ancestors {}", show(n), f.nodes[n].slot, chain.join(" < "));
+        }
         // (Also the equipment panels 0x1C to 0x1E, the Mote icon list 0xBA, and every node with
         // the words' handlers 17, 19 and 20.)
         for n in (0..f.nodes.len()).filter(|&n| matches!(f.nodes[n].handler, 17 | 19 | 20)) {
@@ -445,7 +473,7 @@ fn hud_pass<const VIEW: u8>(
         let zero: HashMap<usize, i32> = HashMap::new();
         let none: HashMap<usize, (i32, i32, f32)> = HashMap::new();
         let canvas = |n: usize| {
-            let (x, y, _, _) = place(f, n, &zero, &zero, &none);
+            let (x, y, _, _) = place(f, n, &zero, &zero, &none, &HashMap::new());
             [x, y]
         };
         let requests = std::mem::take(&mut state.play.hud.tween_requests);
@@ -690,7 +718,7 @@ fn hud_pass<const VIEW: u8>(
     for t in &tweened {
         let node = f.nodes[t.node];
         let (px, py, psx, psy) = match node.parent {
-            Some(par) if !node.absolute => place(f, par, &HashMap::new(), &HashMap::new(), &ov),
+            Some(par) if !node.absolute => place(f, par, &HashMap::new(), &HashMap::new(), &ov, &HashMap::new()),
             _ => (0.0, 0.0, 1.0, 1.0),
         };
         let lx = ((t.pos[0] as f32 - px) / psx.max(1e-6)).round() as i32;
@@ -757,6 +785,34 @@ fn hud_pass<const VIEW: u8>(
         subtree(f, t, &mut tinted);
     }
     let shown = p.spawned && !p.dialogue_open && p.death.page.is_none() && !p.menu_open;
+    // SPEC-0035 sections M and N (the UI animation tracks and slots): play's screen record becomes
+    // current when play is entered or a front-end page over it closes, and its key mask with bit 0
+    // then starts every bit-0 slot at the clock (seconds): the 18 looping slots, the quick panel's
+    // four highlights on track 0 and the Mote panel's 14 cells on track 8, 4 s a run, forever. A
+    // running slot's track value scales its node about its centre (place()). Its run is tested
+    // only on passes that draw the node (the sprite loop below). Only a node's first slot is read
+    // (every node on disc has one), and the bit-4 slots (nodes 560 and 566) are not started (no
+    // key mask with bit 4 is built).
+    let clock = epoch.elapsed().as_secs_f64();
+    if !p.spawned || p.menu_open {
+        *anim_entered = false;
+        anim_start.clear();
+    } else if !*anim_entered {
+        *anim_entered = true;
+        for n in (0..f.nodes.len()).filter(|&n| f.nodes[n].slot.is_some_and(|s| f.slots[s].bit == 0)) {
+            let slot = f.nodes[n].slot.unwrap_or(0);
+            anim_start.insert(n, (clock, f.slots[slot].repeats));
+        }
+    }
+    let anim: HashMap<usize, f32> = anim_start
+        .iter()
+        .filter_map(|(&n, &(t0, _))| Some((n, f.slot_scale(f.nodes[n].slot?, (clock - t0) as f32).unwrap_or(1.0))))
+        .collect();
+    if std::env::var_os("NEOPETS_TRACE_HUDNODES").is_some() && p.ticks % 15 == 0 {
+        for (n, k) in anim.iter().filter(|e| *e.1 != 1.0) {
+            println!("HUDANIM tick {} node {n} scale {k:.3}", p.ticks);
+        }
+    }
     // SPEC-0023 section 11: the item id each icon element shows, and its art node (the child of
     // key 0x9F at that id; none past the last child).
     let icon_children: Vec<usize> = f.key(0x9F).map(|g| f.children(g)).unwrap_or_default();
@@ -911,7 +967,20 @@ fn hud_pass<const VIEW: u8>(
             continue;
         }
         let art = art.unwrap_or(n);
-        let (mut x, mut y, mut sx, sy) = place(f, n, &xs, &ws, &ov);
+        // Drawn this pass: its animation slot's run is tested. When the run is over, the slot
+        // stops if remaining - 1 is below 1 and remaining is not -1, else it restarts at the
+        // clock with remaining lowered by 1 when above 0 (SPEC-0035 Section N).
+        let ended = anim_start.get(&n).filter(|&&(t0, _)| f.nodes[n].slot.is_some_and(|s| clock - t0 >= f.slot_length(s) as f64)).map(|&(_, left)| left);
+        match ended {
+            Some(left) if left - 1 < 1 && left != -1 => {
+                anim_start.remove(&n);
+            }
+            Some(left) => {
+                anim_start.insert(n, (clock, if left > 0 { left - 1 } else { left }));
+            }
+            None => {}
+        }
+        let (mut x, mut y, mut sx, sy) = place(f, n, &xs, &ws, &ov, &anim);
         if items_open {
             x += 60.0;
             y += 23.0;
@@ -939,7 +1008,7 @@ fn hud_pass<const VIEW: u8>(
             while let Some(par) = f.nodes[a].parent.filter(|&par| par != bars) {
                 a = par;
             }
-            let (ax, ay, ..) = place(f, a, &xs, &ws, &ov);
+            let (ax, ay, ..) = place(f, a, &xs, &ws, &ov, &anim);
             if a == n || !in_bars(n) { (x, y) } else { (ax, ay) }
         };
         // The equipment panels belong with the Mote panel (they sit just right of its button
@@ -1018,7 +1087,7 @@ fn hud_pass<const VIEW: u8>(
                 }
             }
             if let Some((_, handle, w, h, base)) = name_image.as_ref() {
-                let (x, y, sx, sy) = place(f, nn, &xs, &ws, &ov);
+                let (x, y, sx, sy) = place(f, nn, &xs, &ws, &ov, &anim);
                 // With the monster bar at the window's left edge.
                 node.left = Val::Px(x * s - ox);
                 node.top = Val::Px((y - *base as f32 * sy) * s + oy);
@@ -1217,7 +1286,7 @@ fn hud_pass<const VIEW: u8>(
             }
         }
         let Some((handle, w, h, base)) = value_images.get(&key) else { continue };
-        let (x, y, sx, sy) = place(f, n, &xs, &ws, &ov);
+        let (x, y, sx, sy) = place(f, n, &xs, &ws, &ov, &anim);
         // With its panel: the Mote panel's and the equipment panels' stay centred (report 187),
         // another panel's goes to the left edge, and one outside a panel by the third of the
         // canvas it lies in.

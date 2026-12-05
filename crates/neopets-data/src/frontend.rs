@@ -3,8 +3,8 @@
 //! UI node tree J, value-text records K and asset paths O) and its type-4 texture sheet, whose
 //! sub-textures the sheet assets name by their TEX0 words (SPEC-0023 HUD screen and art).
 //! The fonts of the tail (SPEC-0022 Fonts) are read, with a measure and a text renderer, and
-//! the strings (A and T), label bindings (G), pages (H) and item targets (I). Animation tracks
-//! and slots are not read yet.
+//! the strings (A and T), label bindings (G), pages (H) and item targets (I), and the UI
+//! animation tracks (M) and slots (N).
 
 use crate::resource::{self, Chunk};
 use crate::gsmem::GsMemory;
@@ -57,6 +57,37 @@ pub struct Node {
     pub absolute: bool,
     pub align: u8,
     pub arg: u8,
+    /// The node's first animation slot (+0x10, a section N record).
+    pub slot: Option<usize>,
+}
+
+/// A section M UI animation track (112 bytes; SPEC-0035 Section M).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Track {
+    /// 1 or 2 scale, 3 colour (the byte tween; no slot reaches one on disc).
+    pub kind: u32,
+    /// The window, t0 and t1 in seconds.
+    pub t0: f32,
+    pub t1: f32,
+    /// The start and end scale (a colour track's bytes are not kept).
+    pub from: f32,
+    pub to: f32,
+    /// The next sibling (+0x58) and the first child (+0x64), which runs after this window.
+    pub next: Option<usize>,
+    pub child: Option<usize>,
+}
+
+/// A section N animation slot (32 bytes; SPEC-0035 Section N).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Slot {
+    /// The key-mask bit that starts it (section 9b; bit 0 at every screen entry).
+    pub bit: u32,
+    /// The end handler, a table B index; -1 none (every slot on disc).
+    pub handler: i32,
+    pub track: Option<usize>,
+    /// The repeat count, -1 forever.
+    pub repeats: i32,
+    pub next: Option<usize>,
 }
 
 /// A section E sprite record.
@@ -257,9 +288,58 @@ pub struct Frontend {
     /// Art the caller puts in place of a sheet asset (by asset index), drawn instead of the
     /// disc's sprite at any requested size (the player's button-picture choice).
     pub sprite_overrides: HashMap<u32, Image>,
+    /// Sections M and N: the UI animation tracks and slots.
+    pub tracks: Vec<Track>,
+    pub slots: Vec<Slot>,
 }
 
 impl Frontend {
+    /// The tracks a slot plays, in order (SPEC-0035 Section M, High): its own track, then its
+    /// children one after another (the first child at +0x64 and that child's +0x58 siblings),
+    /// each followed by its own children, since a child runs after its parent's window (on disc
+    /// the steps are chained as nested children: 0, 1, 2, 3). The own track's sibling link is
+    /// not followed.
+    pub fn slot_tracks(&self, slot: usize) -> Vec<usize> {
+        fn walk(f: &Frontend, t: usize, out: &mut Vec<usize>) {
+            if out.contains(&t) || t >= f.tracks.len() {
+                return;
+            }
+            out.push(t);
+            let mut c = f.tracks[t].child;
+            while let Some(k) = c.filter(|k| !out.contains(k)) {
+                walk(f, k, out);
+                c = f.tracks.get(k).and_then(|x| x.next);
+            }
+        }
+        let mut out = Vec::new();
+        if let Some(own) = self.slots.get(slot).and_then(|s| s.track) {
+            walk(self, own, &mut out);
+        }
+        out
+    }
+
+    /// One run of a slot, `t` seconds after it began: the scale factor of the scale track whose
+    /// window is open (a + (t / (t1 - t0)) x (b - a), t from that window's start), and None once
+    /// the run is over (every window passed). Colour tracks give 1.0 here.
+    pub fn slot_scale(&self, slot: usize, t: f32) -> Option<f32> {
+        let mut start = 0.0;
+        for k in self.slot_tracks(slot) {
+            let tr = self.tracks[k];
+            let len = tr.t1 - tr.t0;
+            if len > 0.0 && t >= start && t < start + len {
+                let u = (t - start) / len;
+                return Some(if matches!(tr.kind, 1 | 2) { tr.from + u * (tr.to - tr.from) } else { 1.0 });
+            }
+            start += len.max(0.0);
+        }
+        None
+    }
+
+    /// The length in seconds of one run of a slot (the sum of its tracks' windows).
+    pub fn slot_length(&self, slot: usize) -> f32 {
+        self.slot_tracks(slot).iter().map(|&k| (self.tracks[k].t1 - self.tracks[k].t0).max(0.0)).sum()
+    }
+
     /// Parse resource 532's chunk chain.
     pub fn parse(bytes: &[u8]) -> Result<Self, String> {
         let chain = resource::walk_chunks(bytes, None)?;
@@ -284,6 +364,38 @@ impl Frontend {
             let off = off as usize;
             (off >= j0 && (off - j0) % NODE == 0 && (off - j0) / NODE < n_j).then(|| (off - j0) / NODE)
         };
+        // Sections M (112-byte tracks, count +0x48) and N (32-byte slots, count +0x4C); their
+        // links are payload offsets (zero for none).
+        let (n_m, n_n) = (count(0x48).unwrap_or(0), count(0x4C).unwrap_or(0));
+        let (m0, n0) = (start(12).unwrap_or(0), start(13).unwrap_or(0));
+        let record_of = |off: u32, base: usize, size: usize, n: usize| -> Option<usize> {
+            let off = off as usize;
+            (off != 0 && off >= base && (off - base) % size == 0 && (off - base) / size < n).then(|| (off - base) / size)
+        };
+        let track_of = |off: u32| record_of(off, m0, 112, n_m);
+        let slot_of = |off: u32| record_of(off, n0, 32, n_n);
+        let f32_at = |at: usize| u32_at(p, at).map(f32::from_bits).unwrap_or(0.0);
+        let tracks: Vec<Track> = (0..n_m)
+            .map(|i| {
+                let r = m0 + 112 * i;
+                Track {
+                    kind: u32_at(p, r).unwrap_or(0),
+                    t0: f32_at(r + 0x0C),
+                    t1: f32_at(r + 0x10),
+                    from: f32_at(r + 0x14),
+                    to: f32_at(r + 0x18),
+                    next: u32_at(p, r + 0x58).and_then(track_of),
+                    child: u32_at(p, r + 0x64).and_then(track_of),
+                }
+            })
+            .collect();
+        let slots: Vec<Slot> = (0..n_n)
+            .map(|i| {
+                let r = n0 + 32 * i;
+                let int = |o: usize| u32_at(p, r + o).unwrap_or(0) as i32;
+                Slot { bit: int(0) as u32, handler: int(4), track: u32_at(p, r + 8).and_then(track_of), repeats: int(0x0C), next: u32_at(p, r + 0x14).and_then(slot_of) }
+            })
+            .collect();
         let mut nodes = Vec::with_capacity(n_j);
         for i in 0..n_j {
             let r = j0 + NODE * i;
@@ -311,6 +423,7 @@ impl Frontend {
                 absolute: b(0x2D)? != 0,
                 align: b(0x2E)?,
                 arg: b(0x2F)?,
+                slot: slot_of(w(0x10)?),
             });
         }
         let mut keys = HashMap::new();
@@ -413,7 +526,7 @@ impl Frontend {
                 targets.insert(n, Target { target: i16_at(p, r + 4).ok_or_else(bad)?, state: i16_at(p, r + 6).ok_or_else(bad)? });
             }
         }
-        Ok(Self { nodes, keys, screens, sprites, values, assets, fonts, labels, pages, targets, texture: None, sprite_overrides: HashMap::new() })
+        Ok(Self { nodes, keys, screens, sprites, values, assets, fonts, labels, pages, targets, texture: None, sprite_overrides: HashMap::new(), tracks, slots })
     }
 
     /// The node a section C key names.
@@ -742,5 +855,49 @@ mod tests {
         assert_eq!(f.children(0), vec![1]);
         p[0x12] = 6;
         assert!(Frontend::parse_database(&p).is_err(), "version 1.06 is refused");
+    }
+
+    #[test]
+    fn animation_tracks_and_slots() {
+        // Synthetic sections M (scale tracks 0 with child 1, 1 with child 2 as on disc, and 3 the
+        // own track's sibling, not played) and N (one slot on track 0, forever), and a node naming
+        // the slot.
+        let mut p = vec![0u8; 0x800];
+        p[0x10..0x12].copy_from_slice(&1u16.to_le_bytes());
+        p[0x12..0x14].copy_from_slice(&5u16.to_le_bytes());
+        let put32 = |p: &mut Vec<u8>, at: usize, v: u32| p[at..at + 4].copy_from_slice(&v.to_le_bytes());
+        let (j0, m0, n0) = (0x100usize, 0x200, 0x500);
+        put32(&mut p, 0x2C, 1);
+        put32(&mut p, 0x48, 4);
+        put32(&mut p, 0x4C, 1);
+        for (i, s) in [(9, j0), (12, m0), (13, n0)] {
+            put32(&mut p, 0x54 + 4 * i, s as u32);
+        }
+        put32(&mut p, j0 + 0x10, n0 as u32);
+        let track = |p: &mut Vec<u8>, k: usize, t1: f32, a: f32, b: f32, next: u32, child: u32| {
+            let r = m0 + 112 * k;
+            put32(p, r, 2);
+            put32(p, r + 0x10, t1.to_bits());
+            put32(p, r + 0x14, a.to_bits());
+            put32(p, r + 0x18, b.to_bits());
+            put32(p, r + 0x58, next);
+            put32(p, r + 0x64, child);
+        };
+        track(&mut p, 0, 1.0, 1.0, 0.85, (m0 + 336) as u32, (m0 + 112) as u32);
+        track(&mut p, 1, 1.0, 0.85, 0.95, 0, (m0 + 224) as u32);
+        track(&mut p, 2, 0.5, 0.95, 1.0, 0, 0);
+        track(&mut p, 3, 9.0, 1.0, 2.0, 0, 0);
+        put32(&mut p, n0 + 8, m0 as u32);
+        put32(&mut p, n0 + 0x0C, u32::MAX);
+        put32(&mut p, n0 + 4, u32::MAX);
+        let f = Frontend::parse_database(&p).unwrap();
+        assert_eq!(f.nodes[0].slot, Some(0));
+        assert_eq!((f.slots[0].track, f.slots[0].repeats, f.slots[0].handler), (Some(0), -1, -1));
+        assert_eq!(f.slot_tracks(0), vec![0, 1, 2]);
+        assert_eq!(f.slot_length(0), 2.5);
+        assert!((f.slot_scale(0, 0.5).unwrap() - 0.925).abs() < 1e-6);
+        assert!((f.slot_scale(0, 1.5).unwrap() - 0.9).abs() < 1e-6);
+        assert!((f.slot_scale(0, 2.25).unwrap() - 0.975).abs() < 1e-6);
+        assert_eq!(f.slot_scale(0, 2.5), None, "the run is over");
     }
 }
