@@ -4,13 +4,16 @@
 //! The motion record (SPEC-0040 Behavior 14A, `motion::Body`) carries the hero: gravity, the
 //! walk-off fall (SPEC-0033 9A) and the jumps, air phases, steering and landings of Behavior 50.
 //! Strafe is state 32 with its jumps 43 to 46 (Behaviors 4 and 11). Not covered here: reverse walk
-//! (state 6) and the backward jump 11, the plunge's effect within 12.0 of the ground, the landing
+//! (state 6) and the backward jump 11, the landing
 //! event windows (Cross chain, L1 guard, the hard landing's early exit), the floor-contact flag,
 //! the in-air ledge and block-edge choosers, and the displayed-height lag of Behavior 7.
 
 use crate::motion::{Body, HERO_WEIGHT};
 
 pub type Vec3 = [f32; 3];
+
+/// The plunge sound's ground gap (SPEC-0033 Behavior 50; word 0x2DD810).
+pub const PLUNGE_SOUND_GAP: f32 = 12.0;
 
 /// Hero action states used here (SPEC-0033 Behavior 3): 1 stance, 2 slow walk, 3 walk, 4 run.
 pub const STANCE: u8 = 1;
@@ -297,6 +300,9 @@ pub struct Locomotion {
     pub right_x: u8,
     /// The air attack's sub-state word: 11 the slash, 12 the plunge, 0 none.
     pub air_sub: u8,
+    /// The plunge asked for its sound this tick (descending within 12.0 of the ground; the host
+    /// takes it: weapon-slot cue 10 at the hero, with the restart guard).
+    pub plunge_sound: bool,
     /// Vertical speed kept through the next jump take-off (the class 20 launch's one-tick hold).
     pub launch_bonus: f32,
     air_used: bool,
@@ -405,6 +411,7 @@ impl Locomotion {
             from_strafe: false,
             right_x: 128,
             air_sub: 0,
+            plunge_sound: false,
             launch_bonus: 0.0,
             air_used: false,
             air_armed: false,
@@ -1089,8 +1096,14 @@ impl Locomotion {
             }
             self.body.no_gravity = false;
             self.body.gain = 0.3;
-            if self.body.velocity[1] > -8.0 {
+            // A strafe jump's plunge (states 43 to 46) is not forced to -8.0: it falls from the
+            // rise's zero velocity under the 0.3 gain (SPEC-0033 Behavior 11).
+            if self.body.velocity[1] > -8.0 && !(43..=46).contains(&self.state) {
                 self.body.velocity[1] = -8.0;
+            }
+            // Descending within 12.0 of the ground (word 0x2DD810): the plunge sound (R-0209).
+            if self.body.gap <= PLUNGE_SOUND_GAP {
+                self.plunge_sound = true;
             }
             if self.body.gap <= 1.0 {
                 self.phase = 9;
@@ -1581,6 +1594,16 @@ mod tests {
         }
         h.update(&held, c, left, ClipState::default());
         assert_eq!(h.phase, 8);
+        // Its fall is not forced to -8.0 (Behavior 11), and the plunge sound is asked for within
+        // 12.0 of the ground (R-0209).
+        let clip = ClipState { action: 23, progress: 0.5, finished: false };
+        h.body.velocity = [0.0; 3];
+        h.update(&HeroInput::default(), c, left, clip);
+        assert!(h.body.velocity[1] > -1.0, "{:?}", h.body.velocity);
+        assert!(!std::mem::take(&mut h.plunge_sound));
+        h.body.gap = 12.0;
+        h.update(&HeroInput::default(), c, left, clip);
+        assert!(h.plunge_sound);
     }
 
     /// SPEC-0033 Behavior 4 and its test vector, and Behavior 11's jump.

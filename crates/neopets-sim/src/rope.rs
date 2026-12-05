@@ -6,9 +6,11 @@
 //! falls by 0.5 / (2 |A - M|) a step (floor 0.01); the endpoint is M + the old direction x the
 //! stored length + unit(G - endpoint) x s; it attaches within 0.5 of G. Stand-ins: phases 3 and 4 hold
 //! the hero without gravity (the spec adds the pulls to the hero's motion and names no gravity
-//! rule for them). Not built: the reticle and the aim view object (whose marker model is absent
-//! from the disc), the behaviour-record release gate, cue 185's span gate, the character aim
-//! candidates of the scan (the shot aim point is kept by the existing shot finder).
+//! rule for them). The Tattered Cloak lets go before the phase step (`View::cloak`); the reel
+//! sound, cue 185, is asked for while the reeling rope is longer than 3.0 (`Rope::reel_cue`).
+//! Not built: the reticle and the aim view object (whose marker model is absent from the disc),
+//! the character aim candidates of the scan (the shot aim point is kept by the existing shot
+//! finder).
 
 pub type Vec3 = [f32; 3];
 
@@ -39,6 +41,8 @@ pub const HANG_CLIP: u32 = 171;
 pub const REEL_CLIP: u32 = 172;
 pub const CUE_FIRE: i32 = 183;
 pub const CUE_ATTACH: i32 = 184;
+/// The reel sound the manager keeps asking for while the reeling rope is longer than 3.0.
+pub const CUE_REEL: i32 = 185;
 
 fn sub(a: Vec3, b: Vec3) -> Vec3 {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
@@ -149,6 +153,8 @@ pub struct Rope {
     pub ds: f32,
     pub length: f32,
     pub dir: Vec3,
+    /// Reeling: set at the end of phase 2, cleared by the reset.
+    pub reeling: bool,
 }
 
 impl Rope {
@@ -204,6 +210,12 @@ impl Rope {
         len(sub(self.q, m)) <= ARRIVE
     }
 
+    /// SPEC-0033 State 27 phase 3: while the rope is reeling and L = |Q - M| is above 3.0, the
+    /// manager's update keeps main-bank cue 185 playing.
+    pub fn reel_cue(&self, m: Vec3) -> bool {
+        self.reeling && len(sub(self.q, m)) > ARRIVE
+    }
+
     pub fn reset(&mut self) {
         *self = Self::default();
     }
@@ -220,6 +232,8 @@ pub struct View {
     /// The touched flag (+0x238) of the last motion step.
     pub touched: bool,
     pub square: bool,
+    /// The hero wears the Tattered Cloak (item 126 in his body slot).
+    pub cloak: bool,
 }
 
 /// What state 27 asks of the host this tick.
@@ -245,6 +259,12 @@ pub struct RopeHero {
 impl RopeHero {
     pub fn tick(&mut self, v: View, rope: &mut Rope) -> Step {
         let mut s = Step::default();
+        // Before the phase step: the Tattered Cloak lets go, and the tick ends.
+        if v.cloak {
+            s.exit = true;
+            rope.reset();
+            return s;
+        }
         let toward = unit(sub(rope.a, v.p));
         let flat = [toward[0], 0.0, toward[2]];
         match self.phase {
@@ -274,6 +294,7 @@ impl RopeHero {
                 s.face = Some((flat, 0.25));
                 s.request = Some(ATTACHED_CLIP);
                 if v.clip.0 == ATTACHED_CLIP && v.clip.1 >= 0.99 {
+                    rope.reeling = true;
                     self.phase = 3;
                 }
             }
@@ -323,6 +344,21 @@ impl RopeHero {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_cloak_lets_go_and_the_reel_sound_needs_more_than_3() {
+        // SPEC-0033 State 27: the cloak test runs before the phase step and ends the tick.
+        let mut rope = Rope { state: RopeState::Attached, reeling: true, q: [0.0, 8.0, 6.0], ..Default::default() };
+        let mut h = RopeHero { phase: 3, fired: true };
+        // L = 10: the reel cue; at 3.0 exactly, none.
+        assert!(rope.reel_cue([0.0; 3]));
+        assert!(!rope.reel_cue([0.0, 8.0, 3.0]));
+        let s = h.tick(View { cloak: true, ..Default::default() }, &mut rope);
+        assert!(s.exit);
+        assert_eq!(s.push, [0.0; 3]);
+        assert_eq!(rope, Rope::default());
+        assert!(!rope.reel_cue([0.0; 3]));
+    }
 
     #[test]
     fn scan_range_and_score() {

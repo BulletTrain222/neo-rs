@@ -131,6 +131,9 @@ struct Voice {
     mode: Mode,
     counter: i32,
     group: usize,
+    /// Told to stop: the voice updates since (SPEC-0031 Per-frame voice update: the record
+    /// stays allocated, and counts for the same-voice test, until the driver reports its end).
+    stopped: Option<u32>,
 }
 
 /// How a cue is played.
@@ -152,6 +155,11 @@ pub struct Play {
     /// EFFECTS).
     pub group: Option<usize>,
 }
+
+/// The voice updates a stopped voice's record waits for the driver's end report before it is
+/// freed anyway (this build's guard; the stop record of a cue is a one-shot of well under a
+/// second, so a running driver reports first).
+pub const STOP_HOLD: u32 = 30;
 
 #[derive(Clone, Debug)]
 pub struct SoundManager {
@@ -250,7 +258,7 @@ impl SoundManager {
         };
         let id = self.next;
         self.next += 1;
-        self.voices.push(Voice { id, slot, block, cue, emitter: how.emitter, owner: how.owner, base, r, r0, mode, counter: 4, group });
+        self.voices.push(Voice { id, slot, block, cue, emitter: how.emitter, owner: how.owner, base, r, r0, mode, counter: 4, group, stopped: None });
         self.requests.push(Request::Play { id, block, cue, volume, pan });
         true
     }
@@ -261,7 +269,8 @@ impl SoundManager {
         self.voices.iter().any(|v| Some(v.block) == block && v.cue == cue && (emitter.is_none() || v.emitter == emitter))
     }
 
-    /// A keep-alive refresh: the matching voice's counter goes up by 1; with none, a start.
+    /// A keep-alive refresh: the matching voice's counter goes up by 1; with none, a start. A
+    /// matching voice that has been told to stop takes the refresh and starts nothing.
     pub fn keep_alive(&mut self, slot: usize, cue: i32, emitter: Option<[f32; 3]>) {
         let block = self.slots.get(slot).copied().flatten();
         match self.voices.iter_mut().find(|v| Some(v.block) == block && v.cue == cue && (emitter.is_none() || v.emitter == emitter)) {
@@ -299,6 +308,23 @@ impl SoundManager {
         }
     }
 
+    /// The owners of the voices whose owner lies in `range` (each once).
+    pub fn owners_in(&self, range: std::ops::Range<u64>) -> Vec<u64> {
+        let mut out: Vec<u64> = self.voices.iter().filter_map(|v| v.owner).filter(|o| range.contains(o)).collect();
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+
+    /// Stop the first voice of a slot and cue that belongs to `owner` (KillSound with a moving
+    /// emitter: the voice is found by its owner, wherever the point is now).
+    pub fn stop_owned(&mut self, slot: usize, cue: i32, owner: u64) {
+        let block = self.slots.get(slot).copied().flatten();
+        if let Some(k) = self.voices.iter().position(|v| v.stopped.is_none() && Some(v.block) == block && v.cue == cue && v.owner == Some(owner)) {
+            self.stop_voice(k);
+        }
+    }
+
     /// The emitters of `owner`'s voices (diagnostic).
     pub fn owned_emitters(&self, owner: u64) -> Vec<[f32; 3]> {
         self.voices.iter().filter(|v| v.owner == Some(owner)).filter_map(|v| v.emitter).collect()
@@ -315,10 +341,17 @@ impl SoundManager {
     /// Stop the first matching voice of a slot (KillSound; the same-voice test).
     pub fn stop(&mut self, slot: usize, cue: i32, emitter: Option<[f32; 3]>) {
         let block = self.slots.get(slot).copied().flatten();
-        if let Some(k) = self.voices.iter().position(|v| Some(v.block) == block && v.cue == cue && (emitter.is_none() || v.emitter == emitter)) {
-            let id = self.voices.remove(k).id;
-            self.requests.push(Request::Stop { id });
+        if let Some(k) = self.voices.iter().position(|v| v.stopped.is_none() && Some(v.block) == block && v.cue == cue && (emitter.is_none() || v.emitter == emitter)) {
+            self.stop_voice(k);
         }
+    }
+
+    /// Tell voice `k` to stop: the stop request, and the record kept until the driver reports
+    /// the end (SPEC-0031 Per-frame voice update).
+    fn stop_voice(&mut self, k: usize) {
+        let v = &mut self.voices[k];
+        v.stopped = Some(0);
+        self.requests.push(Request::Stop { id: v.id });
     }
 
     /// Stop every voice (SPEC-0009 World-load audio reset).
@@ -362,7 +395,15 @@ impl SoundManager {
         // positioned ones are resent below every pass).
         let remix = mix != self.mix_sent;
         self.mix_sent = mix;
+        // A stopped voice's record stays until the driver reports its end (SPEC-0031); a record
+        // with no report after STOP_HOLD updates is freed (this build's guard for a driver that
+        // never answers, such as a run with no audio device; the original frees a stop on a
+        // voice with no driver sound after its third retry).
         for v in &mut self.voices {
+            if let Some(n) = &mut v.stopped {
+                *n += 1;
+                continue;
+            }
             if v.mode == Mode::KeepAlive {
                 v.counter -= 1;
                 if v.counter < 1 {
@@ -381,7 +422,10 @@ impl SoundManager {
                 sets.push((v.id, heard, None));
             }
         }
-        self.voices.retain(|v| !stops.contains(&v.id));
+        self.voices.retain(|v| v.stopped.is_none_or(|n| n < STOP_HOLD));
+        for v in self.voices.iter_mut().filter(|v| stops.contains(&v.id)) {
+            v.stopped = Some(0);
+        }
         self.requests.extend(stops.into_iter().map(|id| Request::Stop { id }));
         self.requests.extend(sets.into_iter().map(|(id, volume, pan)| Request::Set { id, volume, pan }));
     }
@@ -391,8 +435,9 @@ impl SoundManager {
         self.next
     }
 
+    /// The voices not told to stop.
     pub fn voices(&self) -> usize {
-        self.voices.len()
+        self.voices.iter().filter(|v| v.stopped.is_none()).count()
     }
 }
 
@@ -539,6 +584,41 @@ mod tests {
     }
 
     #[test]
+    fn a_stopped_voice_blocks_a_restart_until_its_end_is_reported() {
+        // SPEC-0031 Per-frame voice update and the rope-gun reel loop: a refresh with an emitter
+        // never matches the voice started with none, so the voice stops on its fourth update;
+        // until the driver reports the end, the do-not-restart start makes nothing.
+        let mut m = SoundManager { listener: level(), ..Default::default() };
+        m.loaded.insert(347);
+        let reel = |m: &mut SoundManager| {
+            m.refresh(MAIN, 185, Some([1.0, 0.0, 0.0]));
+            m.play(MAIN, 185, Play { do_not_restart: true, keep_alive: true, ..Default::default() })
+        };
+        assert!(reel(&mut m));
+        let id = m.next - 1;
+        for _ in 0..3 {
+            m.update(&[]);
+            assert!(!reel(&mut m));
+        }
+        m.update(&[]);
+        assert_eq!(m.voices(), 0, "stopped on the fourth update");
+        assert!(m.requests.contains(&Request::Stop { id }));
+        assert!(!reel(&mut m), "the stopped record still counts");
+        m.update(&[]);
+        assert!(!reel(&mut m));
+        m.update(&[id]);
+        assert!(reel(&mut m), "the end report frees it");
+        // With no report, the guard frees it.
+        let id = m.next - 1;
+        m.stop(MAIN, 185, None);
+        for _ in 0..STOP_HOLD {
+            assert!(!reel(&mut m));
+            m.update(&[]);
+        }
+        assert!(reel(&mut m), "freed after {STOP_HOLD} updates (voice {id})");
+    }
+
+    #[test]
     fn cue_call_rules_and_keep_alive() {
         let mut m = SoundManager { listener: level(), ..Default::default() };
         // Not loaded, a negative cue, an empty slot: nothing plays.
@@ -547,6 +627,7 @@ mod tests {
         assert!(!m.play(MAIN, -1, Play::default()));
         assert!(!m.play(WEAPON, 0, Play::default()));
         assert!(m.play(MAIN, 5, Play::default()));
+        let five = m.next - 1;
         // Do not restart while a matching voice plays.
         assert!(!m.play(MAIN, 5, Play { do_not_restart: true, ..Default::default() }));
         // Out of range does not start.
@@ -570,6 +651,11 @@ mod tests {
         assert_eq!(m.voices(), 1, "a different emitter does not match");
         m.stop(MAIN, 5, None);
         assert_eq!(m.voices(), 0);
+        // The stopped records go when the driver reports their ends.
+        let ended: Vec<usize> = (0..m.next).collect();
+        m.update(&ended);
+        assert_eq!(m.voices.len(), 0);
+        let _ = five;
         // A refresh each pass keeps it.
         m.keep_alive(MAIN, 168, None);
         for _ in 0..10 {

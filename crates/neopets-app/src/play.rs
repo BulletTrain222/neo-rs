@@ -14059,6 +14059,7 @@ impl Play {
         self.player.loco.slow_patch = matches!(self.world.probe(feet[0], feet[2], feet[1] + 2.5).kind, Some(1 | 6));
         let arriving = self.player.loco.state == hero_states::ARRIVAL;
         self.player.loco.update(&input, forward, left, self.player.hero.clip_state());
+        self.plunge_sound();
         // SPEC-0040 state 59: music stinger 0 plays when the arrival clip ends (the death effect
         // the state also spawns is not identified).
         if arriving && self.player.loco.state == hero_states::STANCE {
@@ -14429,21 +14430,12 @@ impl Play {
                 }
             }
             // SPEC-0031 Animated-object sounds: a slot's start plays once (do-not-restart) on
-            // the area slot at the object (its reference centre, +0x180, taken at its rest
-            // translation: the low corner of its mesh plus half the size, SPEC-0028 section 7.1),
-            // and its end stops that cue there; only the current world's area slot sounds.
+            // the area slot at the object, and its end stops that cue; only the current world's
+            // area slot sounds. The point is placed after the loop (`object_centre`).
             if w.pack == current {
                 for (i, o) in w.object_anims.iter().enumerate() {
                     if o.sound_start.is_some() || o.sound_stop.is_some() {
-                        let at = w.objects.get(i).and_then(|ob| ob.as_ref()).map(|ob| {
-                            let (corner, size) = ob.mesh_box.unwrap_or_default();
-                            std::array::from_fn(|k| ob.rest[12 + k] + corner[k] + 0.5 * size[k])
-                        });
-                        // NEOPETS_TRACE_AREA: each animated-object sound start and stop (diagnostic).
-                        if std::env::var_os("NEOPETS_TRACE_AREA").is_some() {
-                            println!("AREA tick {}: object {i} of {} sound start {:?} stop {:?} at {at:?} (state {}, time {:.3})", self.ticks, w.pack, o.sound_start, o.sound_stop, o.state, o.time);
-                        }
-                        object_sounds.push((o.sound_start, o.sound_stop, at));
+                        object_sounds.push((w.pack, i, o.sound_start, o.sound_stop, o.state, o.time));
                     }
                 }
             }
@@ -14453,12 +14445,28 @@ impl Play {
         for i in relink {
             self.repose_link(current, i);
         }
-        for (start, stop, at) in object_sounds {
+        // G-015: the emitter is the object's moving reference centre (+0x180: its current
+        // position plus its unrotated mesh corner plus half the mesh size, rewritten at every
+        // pose update), and the voice follows it, so volume and pan track a moving lift,
+        // platform or door. Each object's voices carry it as their owner.
+        for (pack, i, start, stop, state, time) in object_sounds {
+            let at = self.obj_centre(pack, i);
+            let owner = object_owner(pack, i);
+            // NEOPETS_TRACE_AREA: each animated-object sound start and stop (diagnostic).
+            if std::env::var_os("NEOPETS_TRACE_AREA").is_some() {
+                println!("AREA tick {}: object {i} of {pack} sound start {start:?} stop {stop:?} at {at:?} (state {state}, time {time:.3})", self.ticks);
+            }
             if let Some(cue) = start {
-                self.sound.play(neopets_sim::sound::AREA, cue, neopets_sim::sound::Play { emitter: at, do_not_restart: true, radius: Some((200.0, 0.0)), ..Default::default() });
+                self.sound.play(neopets_sim::sound::AREA, cue, neopets_sim::sound::Play { emitter: at, owner: Some(owner), do_not_restart: true, radius: Some((200.0, 0.0)), ..Default::default() });
             }
             if let Some(cue) = stop {
-                self.sound.stop(neopets_sim::sound::AREA, cue, at);
+                self.sound.stop_owned(neopets_sim::sound::AREA, cue, owner);
+            }
+        }
+        for owner in self.sound.owners_in(OBJECT_OWNERS) {
+            let (pack, i) = ((owner >> 16) as u32, (owner & 0xFFFF) as usize);
+            if let Some(at) = self.obj_centre(pack, i) {
+                self.sound.move_owned(owner, at);
             }
         }
         for w in [&mut self.world].into_iter().chain(self.other.as_mut()) {
@@ -17575,6 +17583,12 @@ impl Play {
         if self.box_holds(self.running_seat()) || self.player.loco.state == hero_states::DEAD || self.cheats.god || self.net_follow {
             return false;
         }
+        // SPEC-0033 State 27 and SPEC-0036: a hit past the hit-processing gate lets go of the
+        // rope before the attacker's own processing (whether or not it deals damage). A poison
+        // tick is not a hit callback.
+        if what != "poison" {
+            self.rope_let_go();
+        }
         // SPEC-0036 and SPEC-0063 Blocks (correction answered 2026-11-28): knockback needs the
         // figure left after the shield and armour above 0 before the cut to a whole number.
         let figure = damage.max(0.0);
@@ -17723,6 +17737,12 @@ impl Play {
                 None
             };
             let gap = world.ground_at(c.position[0], c.position[2], c.position[1] + 2.5).map_or(0.0, |g| c.position[1] - g);
+            // SPEC-0020 Orbit: the previous tick's contact (the navmesh border push of his motion
+            // record; walls and character pushes are not counted) and the off-mesh test of the
+            // side point against his walk mesh.
+            let touched = c.walker.as_ref().is_some_and(|wk| wk.contact != 0);
+            let mesh = c.walker.as_ref().and_then(|wk| wk.mesh).and_then(|m| world.navmeshes.get(m));
+            let on_mesh = |p: [f32; 3]| mesh.is_none_or(|m| m.locate_full(p).is_some());
             let v = neopets_sim::gnarfas::View {
                 position: c.position,
                 facing: c.facing,
@@ -17745,6 +17765,8 @@ impl Play {
                 level: &level,
                 trees,
                 ground_gap: gap,
+                touched,
+                on_mesh: &on_mesh,
             };
             let Some(g) = c.gnarfas.as_mut() else { continue };
             let before = g.state;
@@ -20255,6 +20277,30 @@ impl Play {
         Some((at, forward, v.spin.value, v.scale.value, v.rgba()))
     }
 
+    /// SPEC-0033 State 27, Let go (the hit callback's caller): in state 27 state 1; in every
+    /// case gravity back on, the phase cleared and the rope manager reset.
+    fn rope_let_go(&mut self) {
+        if self.player.rope_hero.take().is_some() || self.player.loco.state == neopets_sim::rope::STATE {
+            if self.player.loco.state == neopets_sim::rope::STATE {
+                self.player.loco.enter_state(hero_states::STANCE, 0);
+                self.trace_edge("rope off", 0, 0);
+            }
+            self.player.loco.body.no_gravity = false;
+            self.player.loco.extra = [0.0; 3];
+            self.rope.reset();
+        }
+    }
+
+    /// SPEC-0033 Behavior 50 (R-0209): the plunge's sound, taken from the hero's step: Tor's
+    /// weapon-slot cue 10 (the jump attack) at his body position, with the restart guard, so
+    /// it starts once a plunge while it still sounds. Nothing on an unloaded weapon slot.
+    fn plunge_sound(&mut self) {
+        if std::mem::take(&mut self.player.loco.plunge_sound) && self.hero_index == 0 {
+            let at = self.player.loco.position();
+            self.sound.play(neopets_sim::sound::WEAPON, 10, neopets_sim::sound::Play { emitter: Some(at), owner: Some(HERO_SOUND_OWNER), do_not_restart: true, ..Default::default() });
+        }
+    }
+
     /// SPEC-0036 Right-stick aim mode and SPEC-0033 State 27, after the hero update: the aim
     /// mode and, while it is on with item 36 held, the anchor pass of the aim scan (from the
     /// camera eye, the sight line from 1.5 below it, stopped 1.0 short of the target); R2 in
@@ -20353,8 +20399,20 @@ impl Play {
         };
         let m = self.rope_muzzle();
         self.rope.update(m);
+        // SPEC-0033 State 27 phase 3 and SPEC-0031 Rope-gun reel loop (reproduced): while the
+        // reeling rope is longer than 3.0 the manager calls cue 185 on every update: a refresh
+        // with an emitter, which never matches the voice its start made with none, then the
+        // do-not-restart keep-alive start with no emitter. So the voice lapses on its fourth
+        // update and starts again only after its stop has ended: pulses, not a steady loop.
+        if self.rope.reel_cue(m) {
+            use neopets_sim::sound::{Play, MAIN};
+            self.sound.refresh(MAIN, rp::CUE_REEL, Some(m));
+            self.sound.play(MAIN, rp::CUE_REEL, Play { do_not_restart: true, keep_alive: true, ..Default::default() });
+        }
         let c = self.player.hero.clip_state();
-        let view = rp::View { p: self.player.loco.position(), m, clip: (c.action, c.progress), frame_bits: self.player.hero.frame_bits(), touched: self.player.touched, square: input.square };
+        // The cloak test: the Tattered Cloak (item 126) in the active hero's body slot.
+        let cloak = self.equipment.entries[2][self.hero_index.min(1)] == Some(126);
+        let view = rp::View { p: self.player.loco.position(), m, clip: (c.action, c.progress), frame_bits: self.player.hero.frame_bits(), touched: self.player.touched, square: input.square, cloak };
         let step = h.tick(view, &mut self.rope);
         self.player.rope_hero = Some(h);
         // SPEC-0022 Square chooser: state 27 in rope phase 4 offers "Let go" (label 20), whose
@@ -23070,6 +23128,7 @@ impl Play {
         let force = if swings || self.player.attack.is_some() { self.attack_step(&mv, repeat) } else { false };
         let clip = self.player.hero.clip_state();
         self.player.loco.update(&mv, forward, left, clip);
+        self.player.loco.plunge_sound = false;
         self.held_step();
         let id = self.player.loco.action();
         self.player.hero.request(id, force);
@@ -23365,6 +23424,7 @@ impl Play {
             let air_before = self.player.loco.air_sub;
             let clip = self.player.hero.clip_state();
             self.player.loco.update(&input, forward, left, clip);
+            self.plunge_sound();
             if air_before == 0 && self.player.loco.air_sub != 0 {
                 self.player.hit_list.clear();
                 self.player.swing_serial = self.player.swing_serial.wrapping_add(1);
@@ -26084,6 +26144,12 @@ fn clock_seed() -> u32 {
 fn object_owner(pack: u32, object: usize) -> u64 {
     (0x4F42u64 << 48) | (u64::from(pack) << 16) | object as u64
 }
+
+/// Every `object_owner` (packs below 2^32, objects below 2^16).
+const OBJECT_OWNERS: std::ops::Range<u64> = (0x4F42u64 << 48)..(0x4F43u64 << 48);
+
+/// The hero's own sound owner (the plunge cue's restart guard: "the same cue from the hero").
+const HERO_SOUND_OWNER: u64 = 0x4845_524F << 32;
 
 /// The hero as the camera sees it, with the ground kind of the patch under its feet (the same
 /// probe as its ground step, 2.5 above the feet).

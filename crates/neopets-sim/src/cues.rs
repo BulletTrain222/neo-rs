@@ -205,6 +205,12 @@ impl Effects {
     /// `volume` (1,024 = 1.0) and pan angle `pan` (None: the cue's default pan). Returns false
     /// when nothing plays (bad cue, no commands, or refused at the instance limit).
     pub fn play(&mut self, id: usize, block: Arc<BlockDef>, cue: i32, volume: i32, pan: Option<i32>) -> bool {
+        self.play_with(id, block, cue, volume, pan, |_| {})
+    }
+
+    /// `play` with the new instance adjusted by `setup` before its first records run (a child
+    /// cue's parent, cue volume, bend and variables).
+    fn play_with(&mut self, id: usize, block: Arc<BlockDef>, cue: i32, volume: i32, pan: Option<i32>, setup: impl FnOnce(&mut Instance)) -> bool {
         let Some(def) = usize::try_from(cue).ok().and_then(|c| block.cues.get(c)).copied() else { return false };
         if def.count == 0 || volume < 1 {
             return false;
@@ -257,6 +263,8 @@ impl Effects {
             mods: Mods::default(),
             parent: None,
         };
+        let mut inst = inst;
+        setup(&mut inst);
         self.instances.push(inst);
         let k = self.instances.len() - 1;
         if self.instances[k].countdown <= 0 {
@@ -305,7 +313,9 @@ impl Effects {
         }
     }
 
-    /// A new request volume and pan (the per-pass positional update).
+    /// A new request volume and pan (the per-pass positional update). The instance's child cues
+    /// follow (SPEC-0031 type 5, G-118): request volume trunc(Vp x Cp / 127) again and the same
+    /// pan.
     pub fn set(&mut self, id: usize, volume: i32, pan: Option<i32>) {
         for k in 0..self.instances.len() {
             if self.instances[k].id == id {
@@ -314,6 +324,11 @@ impl Effects {
                     self.instances[k].pan = p;
                 }
                 self.apply_levels(k);
+                let (cp, p) = (self.instances[k].cue_volume, self.instances[k].pan);
+                let children: Vec<usize> = self.instances.iter().filter(|c| c.parent == Some(id) && !c.done).map(|c| c.id).collect();
+                for c in children {
+                    self.set(c, volume * cp / 127, Some(p));
+                }
             }
         }
     }
@@ -331,7 +346,7 @@ impl Effects {
         if self.instances[k].channels.iter().all(Option::is_none) {
             return;
         }
-        let cue_volume = self.instances[k].block.cues[self.instances[k].cue].volume as i32;
+        let cue_volume = self.instances[k].cue_volume;
         let before = self.instances[k].mods;
         for n in 0..4 {
             let Some(mut c) = self.instances[k].channels[n] else { continue };
@@ -492,9 +507,11 @@ impl Effects {
                 }
                 (0, next)
             }
-            // SPEC-0031 type 5: another cue of this block, only while the cue volume is not 0. Its level and pan come from
-            // the record; the parent's request volume also scales it, so a far emitter's child stays quiet (this build's
-            // reading: the spec gives only the record's level).
+            // SPEC-0031 type 5 (G-118): another cue of this block, only while the cue volume is not 0. The child's cue
+            // volume is the record's level; its request volume is trunc(Vp x Cp / 127) (the parent's request and cue
+            // volumes); its pan is the parent's current pan (the record's pan only stands for a parent pan of -1 or -2,
+            // which a playing instance never has); it takes the parent's bend and variables. The parent's later
+            // positional updates reach it (`set`).
             5 => {
                 let i = &self.instances[k];
                 if i.cue_volume != 0 {
@@ -502,15 +519,16 @@ impl Effects {
                         let word = |at: usize| r.get(at..at + 4).map_or(0, |b| i32::from_le_bytes([b[0], b[1], b[2], b[3]]));
                         let select = |x: i32| if x < 0 { var(i, (-x - 1) as u8) } else { x };
                         let level = select(word(0)).abs().min(127);
-                        let pan = select(word(4));
-                        let (block, cue, volume, parent) = (i.block.clone(), word(12), i.volume * level / 127, i.id);
+                        let (block, cue, volume, parent) = (i.block.clone(), word(12), i.volume * i.cue_volume / 127, i.id);
+                        let (pan, bend, vars) = (i.pan, i.bend, i.vars);
                         self.next_child += 1;
                         let id = self.next_child;
-                        if self.play(id, block, cue, volume, Some(pan)) {
-                            if let Some(c) = self.instances.iter_mut().find(|c| c.id == id) {
-                                c.parent = Some(parent);
-                            }
-                        }
+                        self.play_with(id, block, cue, volume, Some(pan), |c| {
+                            c.parent = Some(parent);
+                            c.cue_volume = level;
+                            c.bend = bend;
+                            c.vars = vars;
+                        });
                     }
                 }
                 (0, next)
@@ -796,6 +814,8 @@ mod tests {
         e.play(1, b, 0, 1024, None);
         assert_eq!(e.instances.len(), 2);
         assert_eq!(e.instances[1].parent, Some(1));
+        // G-118: the child's request volume is trunc(Vp x Cp / 127), its cue volume the level.
+        assert_eq!((e.instances[1].volume, e.instances[1].cue_volume), (1024 * 120 / 127, 127));
         let (mut low, mut high) = (0, -200);
         for _ in 0..60 {
             e.update();
@@ -807,6 +827,28 @@ mod tests {
         // Stopping the parent stops the child.
         e.stop(1, false);
         assert!(e.instances.iter().all(|i| i.done));
+    }
+
+    /// SPEC-0031 type 5 test vector (G-118): parent request 768, cue volume 120, record level 127: child request 725,
+    /// cue volume 127, the parent's pan; a later parent request of 256 sets the child to 241.
+    #[test]
+    fn a_child_cue_follows_its_parent() {
+        let mut child = vec![0u8; 32];
+        child[0] = 127;
+        child[4] = 200;
+        child[12] = 1;
+        let mut records = HashMap::new();
+        records.insert(32, child);
+        let cue = |first, count| CueDef { volume: 120, count, first, ..Default::default() };
+        let commands = vec![cmd(5, [32, 0, 0], 0), cmd(20, [0; 3], 10_000), cmd(20, [0; 3], 10_000)];
+        let b = Arc::new(BlockDef { number: 1, cues: vec![cue(0, 2), cue(2, 1)], commands, voices: HashMap::new(), records });
+        let mut e = Effects::default();
+        e.play(1, b, 0, 768, Some(90));
+        let c = e.instances.iter().find(|i| i.parent == Some(1)).unwrap();
+        assert_eq!((c.volume, c.cue_volume, c.pan), (725, 127, 90));
+        e.set(1, 256, Some(45));
+        let c = e.instances.iter().find(|i| i.parent == Some(1)).unwrap();
+        assert_eq!((c.volume, c.pan), (241, 45));
     }
 
     /// SPEC-0031 Pan pull's vectors.

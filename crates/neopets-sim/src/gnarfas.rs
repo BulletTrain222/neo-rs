@@ -183,6 +183,12 @@ pub struct View<'a> {
     pub trees: [Option<Vec3>; 4],
     /// Height above the ground.
     pub ground_gap: f32,
+    /// The motion record's touched flag as the previous tick's motion pass left it (a contact
+    /// response ran: a wall, a navigation-mesh border or another character; SPEC-0020 Orbit,
+    /// Side flip).
+    pub touched: bool,
+    /// Whether a point is a valid position on his walk mesh (the orbit's off-mesh test).
+    pub on_mesh: &'a dyn Fn(Vec3) -> bool,
 }
 
 /// How the host moves the boss this tick.
@@ -511,11 +517,29 @@ impl Gnarfas {
                 }
             }
             State::Orbit { side } => {
+                // SPEC-0020 Orbit, Side flip (G-187): a contact on the previous tick's motion flips
+                // the side, at most once every 30 ticks (the flip timer, counted down with the
+                // others at the top of the tick).
+                let side = if v.touched && self.flip < 1 {
+                    self.flip = 30;
+                    let s = side ^ 1;
+                    self.state = State::Orbit { side: s };
+                    s
+                } else {
+                    side
+                };
                 // The move point 3 units to the side, across the hero direction.
                 let perp = if side == 0 { [to_hero[2], 0.0, -to_hero[0]] } else { [-to_hero[2], 0.0, to_hero[0]] };
                 let target = [v.position[0] + 3.0 * perp[0], v.position[1], v.position[2] + 3.0 * perp[2]];
-                a.anim = Some(if side == 0 { 0x0D } else { 0x0E });
-                a.travel = Move::Steer { mode: 5 + side, target, weight: 0.1 };
+                if (v.on_mesh)(target) {
+                    a.anim = Some(if side == 0 { 0x0D } else { 0x0E });
+                    a.travel = Move::Steer { mode: 5 + side, target, weight: 0.1 };
+                } else {
+                    // Off-mesh fallback: walk (mode 0, the walk clip 5) at the hero this tick,
+                    // still in orbit.
+                    a.anim = Some(5);
+                    a.travel = Move::Steer { mode: 0, target: v.hero, weight: 0.3 };
+                }
             }
             State::DodgeMissile => {
                 a.anim = Some(0x10);
@@ -524,8 +548,11 @@ impl Gnarfas {
                 }
             }
             State::BlockMissile => {
-                a.anim = Some(3);
-                a.travel = Move::Still;
+                // G-186: the block makes no animation request (the clip already playing stays,
+                // with its root motion; G-187); it only writes the guard base state 20 each tick,
+                // which this state stands for. Mode 255: the root motion with no turn.
+                a.anim = None;
+                a.travel = Move::Steer { mode: 255, target: v.position, weight: 0.0 };
                 if !v.missile_ahead {
                     self.state = State::Idle;
                 }
@@ -658,7 +685,62 @@ mod tests {
             level,
             trees: [None; 4],
             ground_gap: 0.0,
+            touched: false,
+            on_mesh: &anywhere,
         }
+    }
+
+    fn anywhere(_: Vec3) -> bool {
+        true
+    }
+
+    fn nowhere(_: Vec3) -> bool {
+        false
+    }
+
+    #[test]
+    fn orbit_flips_on_contact_once_per_30_ticks_and_walks_at_the_hero_off_the_mesh() {
+        // SPEC-0020 Orbit (G-187): a touched flag flips the side at most once every 30 ticks.
+        let w = words();
+        let mut rng = Rng::seeded(5);
+        let mut g = Gnarfas::new(&w, &mut rng);
+        let none = |_: u16| false;
+        let mut v = view(&none, [0.0, 0.0, 5.5]);
+        (g.whip, g.rapid, g.butt, g.power) = (9999, 9999, 9999, 9999);
+        g.state = State::Orbit { side: 0 };
+        v.touched = true;
+        let a = g.tick(&v, &w, &mut rng);
+        assert_eq!(g.state, State::Orbit { side: 1 });
+        assert!(matches!(a.travel, Move::Steer { mode: 6, .. }));
+        for _ in 0..29 {
+            g.tick(&v, &w, &mut rng);
+            assert_eq!(g.state, State::Orbit { side: 1 }, "no second flip inside 30 ticks");
+        }
+        g.tick(&v, &w, &mut rng);
+        assert_eq!(g.state, State::Orbit { side: 0 }, "30 ticks later it flips again");
+        // Off the mesh: the walk clip toward the hero, still in orbit.
+        v.touched = false;
+        v.on_mesh = &nowhere;
+        let a = g.tick(&v, &w, &mut rng);
+        assert!(matches!(g.state, State::Orbit { .. }));
+        assert_eq!(a.anim, Some(5));
+        assert_eq!(a.travel, Move::Steer { mode: 0, target: v.hero, weight: 0.3 });
+    }
+
+    #[test]
+    fn the_missile_block_requests_no_animation() {
+        // G-186: the block only writes the guard base state; the clip already playing stays.
+        let w = words();
+        let mut rng = Rng::seeded(6);
+        let mut g = Gnarfas::new(&w, &mut rng);
+        (g.whip, g.rapid, g.butt, g.power) = (9999, 9999, 9999, 9999);
+        g.state = State::BlockMissile;
+        let none = |_: u16| false;
+        let mut v = view(&none, [0.0, 0.0, 7.0]);
+        v.missile_ahead = true;
+        let a = g.tick(&v, &w, &mut rng);
+        assert_eq!(g.state, State::BlockMissile);
+        assert_eq!(a.anim, None);
     }
 
     #[test]
