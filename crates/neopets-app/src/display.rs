@@ -35,7 +35,7 @@ const MODES: [&str; 3] = ["Windowed", "Borderless", "Fullscreen"];
 /// Window sizes offered when the monitor lists no video modes.
 const FALLBACK_SIZES: [(u32, u32); 8] = [(3840, 2160), (2560, 1440), (1920, 1200), (1920, 1080), (1600, 900), (1280, 960), (1280, 720), (1024, 768)];
 /// The settings window's rows (the Display, Gameplay, Multiplayer, Sound and Mods pages').
-pub const ROWS: usize = 91;
+pub const ROWS: usize = 93;
 /// The Sound page's rows (page 3): Master, Music, Ambience, Sound effects, Voices, Jingles,
 /// Menu sounds, Movies.
 pub const SOUND_ROWS: [usize; 8] = [53, 54, 55, 56, 57, 58, 59, 60];
@@ -43,7 +43,14 @@ pub const SOUND_ROWS: [usize; 8] = [53, 54, 55, 56, 57, 58, 59, 60];
 pub const SOUND_PAGE: u8 = 3;
 /// The rows on the Gameplay page, which shares the Display page's window and settings file; the
 /// other rows are the Display page's.
-pub const GAMEPLAY_ROWS: [usize; 7] = [17, 18, 19, 20, ATTACK_TURN_ROW, CAMERA_TURN_ROW, DEV_MODE_ROW];
+pub const GAMEPLAY_ROWS: [usize; 9] = [17, 18, 19, 20, ATTACK_TURN_ROW, CAMERA_TURN_ROW, DIFFICULTY_ROW, CHART_ROW, DEV_MODE_ROW];
+/// The Gameplay page's Difficulty row: this build's optional co-op difficulty scaling (the
+/// user's request of 2026-12-05; neopets_sim::difficulty; not in the original game). Normal, the
+/// default, keeps the original game's enemies; 2, 3 or 4 players scale hostile enemies and
+/// bosses up; Auto follows the players in the game. Online, the host's applies.
+pub const DIFFICULTY_ROW: usize = 91;
+/// The Gameplay page's Difficulty chart button: a box with what each level does.
+pub const CHART_ROW: usize = 92;
 /// The Gameplay page's Dev mode row (this build's option, the user's request of 2026-12-04): on,
 /// the developer tools' keys work (README "Developer tools": F1 and the pad chord, F2 to F9 and
 /// F12); off (the default), they do nothing. End's bug report works either way.
@@ -106,7 +113,7 @@ pub const HEADINGS: [(usize, &str); 20] = [
 ];
 /// The rows drawn as a button (an action, not a choice): start or stop local co-op, host, join,
 /// remove the last joiner.
-pub const ACTION_ROWS: [usize; 10] = [COOP_ROW, HOST_ROW, JOIN_ROW, REMOVE_ROW, GAME_ROWS[0], GAME_ROWS[1], GAME_ROWS[2], GAME_ROWS[3], RELOAD_ROW, FOLDER_ROW];
+pub const ACTION_ROWS: [usize; 11] = [COOP_ROW, HOST_ROW, JOIN_ROW, REMOVE_ROW, GAME_ROWS[0], GAME_ROWS[1], GAME_ROWS[2], GAME_ROWS[3], RELOAD_ROW, FOLDER_ROW, CHART_ROW];
 /// The game finder's rows (net.rs `Finder`): a game hosting on this home network each, a click
 /// joining it; the first row says "Looking..." while none has answered.
 pub const GAME_ROWS: [usize; 4] = [49, 50, 51, 52];
@@ -473,6 +480,10 @@ pub struct DisplaySettings {
     /// The Gameplay page's Dev mode (`DEV_MODE_ROW`; off by default). NEOPETS_DEV_MODE=1 turns
     /// it on for a run (diagnostic).
     pub dev_mode: bool,
+    /// The Gameplay page's Difficulty (`DIFFICULTY_ROW`; neopets_sim::difficulty's levels,
+    /// Normal by default). NEOPETS_DIFFICULTY (normal, 2 players, 3 players, 4 players or auto)
+    /// sets it for a run (diagnostic, coop.rs).
+    pub difficulty: u8,
     /// The Display page's Monitor (this build's option): the monitor's name the window is put on
     /// (`Screen::id`), or None for Current (the monitor the window is on, as before).
     pub monitor: Option<String>,
@@ -482,7 +493,7 @@ pub struct DisplaySettings {
 
 impl Default for DisplaySettings {
     fn default() -> Self {
-        Self { mode: 0, size: (1000, 600), aspect: 0, scale: 4, smooth: true, aa: 2, sharp_textures: true, bloom: 0, colour: 1, ao: true, original_foliage: false, char_shadows: 1, world_shadows: false, shadow_quality: 2, shadow_distance: 2, fps: 2, movies: true, buttons: 0, dpad_hud: true, menu_edges: true, original_neighbour: false, graphics_api: 0, light_shafts: false, water_reflections: false, coop_revive: true, coop_split: 0, coop_partner: true, upnp: false, net_port: crate::net::PORT, coop_together: true, coop_doors_alone: false, coop_range: 60, coop_keep_playing: false, coop_bump: false, coop_scene_full: true, coop_players: 2, coop_pads: [0; 4], coop_tags: true, steady_turn: true, camera_waits: true, coop_colours: [0, 1, 2, 3], fov: ORIGINAL_FOV, dev_mode: false, monitor: None, sound: SoundLevels::default() }
+        Self { mode: 0, size: (1000, 600), aspect: 0, scale: 4, smooth: true, aa: 2, sharp_textures: true, bloom: 0, colour: 1, ao: true, original_foliage: false, char_shadows: 1, world_shadows: false, shadow_quality: 2, shadow_distance: 2, fps: 2, movies: true, buttons: 0, dpad_hud: true, menu_edges: true, original_neighbour: false, graphics_api: 0, light_shafts: false, water_reflections: false, coop_revive: true, coop_split: 0, coop_partner: true, upnp: false, net_port: crate::net::PORT, coop_together: true, coop_doors_alone: false, coop_range: 60, coop_keep_playing: false, coop_bump: false, coop_scene_full: true, coop_players: 2, coop_pads: [0; 4], coop_tags: true, steady_turn: true, camera_waits: true, coop_colours: [0, 1, 2, 3], fov: ORIGINAL_FOV, dev_mode: false, difficulty: neopets_sim::difficulty::NORMAL, monitor: None, sound: SoundLevels::default() }
     }
 }
 
@@ -543,6 +554,7 @@ impl DisplaySettings {
                 "attack turn" => s.steady_turn = v != "original",
                 "camera turning" => s.camera_waits = v != "original",
                 "dev mode" => s.dev_mode = v == "on",
+                "difficulty" => s.difficulty = neopets_sim::difficulty::parse(v).unwrap_or(s.difficulty),
                 "field of view" => s.fov = v.parse::<u8>().map_or(s.fov, |d| d.clamp(FOV_RANGE.0, FOV_RANGE.1)),
                 "monitor" => s.monitor = (!v.is_empty() && v != "current").then(|| v.to_string()),
                 "coop colours" => {
@@ -619,6 +631,7 @@ impl DisplaySettings {
             self.monitor.as_deref().unwrap_or("current")
         ) + &SoundLevels::NAMES.iter().enumerate().map(|(k, n)| format!("{} = {}\n", n.0, self.sound.get(k))).collect::<String>()
             + if self.dev_mode { "dev mode = on\n" } else { "dev mode = off\n" }
+            + &format!("difficulty = {}\n", neopets_sim::difficulty::key(self.difficulty))
     }
 
     pub fn load() -> Self {
@@ -828,6 +841,9 @@ impl DisplaySettings {
             // Extra save slots (user report 213; its value from mod_manager.rs).
             ("Extra save slots".into(), String::new()),
             ("Dev mode".into(), if self.dev_mode { "On".into() } else { "Off".into() }),
+            // The Difficulty row's value (show_window adds the recommendation and Auto's level).
+            ("Difficulty".into(), neopets_sim::difficulty::label(self.difficulty).into()),
+            ("Difficulty chart".into(), "Show the chart".into()),
         ]
     }
 
@@ -895,6 +911,9 @@ impl DisplaySettings {
             ATTACK_TURN_ROW => self.steady_turn = !self.steady_turn,
             CAMERA_TURN_ROW => self.camera_waits = !self.camera_waits,
             DEV_MODE_ROW => self.dev_mode = !self.dev_mode,
+            DIFFICULTY_ROW => self.difficulty = step(self.difficulty as usize, neopets_sim::difficulty::LEVELS as usize) as u8,
+            // The chart button opens the chart (take_requests); it changes no setting.
+            CHART_ROW => {}
             BUMP_ROW => self.coop_bump = !self.coop_bump,
             CUTSCENE_ROW => self.coop_scene_full = !self.coop_scene_full,
             // Left narrower, Right wider, by 5 degrees (no wrap); the mouse sets single degrees.
@@ -1183,6 +1202,7 @@ pub fn take_requests(
                 mods_changed = true;
             }
             FOLDER_ROW => crate::mod_manager::open_folder(),
+            CHART_ROW => menu.flow.display_chart = true,
             _ => settings.change(row, delta, &sizes),
         }
     }
@@ -1410,6 +1430,19 @@ pub struct DispInput(usize);
 pub struct DispSlider(usize);
 #[derive(Component)]
 pub struct DispFill(usize);
+/// The Gameplay page's Difficulty chart (this build's optional co-op difficulty scaling): a box
+/// over the window with what each level does. A click, Cross, Triangle, Circle or Back closes it.
+#[derive(Component)]
+pub struct DispChart;
+/// A chart row's texts (its player count, 1 to 4), gold on the scale in use.
+#[derive(Component)]
+pub struct DispChartRow(u32);
+/// The chart's line with the scale in use and the one recommended.
+#[derive(Component)]
+pub struct DispChartNow;
+/// The chart's backdrop and Close button: a click closes it.
+#[derive(Component)]
+pub struct DispChartClose;
 
 /// A slider bar's track and its edge, plain and while selected or under the mouse.
 const TRACK: Color = Color::srgb(0.03, 0.03, 0.04);
@@ -1525,6 +1558,8 @@ const HELP: [&str; ROWS + 1] = [
     "Forgets your best times (kept in private/speedrun.txt). Press twice: the first press asks.",
     "On: the load and save screens show 8 save slots. Off: the original's 4. Saves in slots 5 to 8 stay in the save file while this is off and come back when it is on. A built-in mod.",
     "On: the developer tools work: F1 (or LB + L3 + A) the developer menu, F2 the free camera, F3 the performance overlay, F4 and F5 pause and step, F6 the info panel, F7 the autopilot, F8 save a view, F9 save states, F12 name what is in the middle of the screen. Off: those keys do nothing, and turning it off closes the tools and ends the cheats. End's bug report works either way.",
+    "Optional co-op difficulty scaling, not in the original game. Normal (the default) keeps the original game's enemies. 2, 3 or 4 players: for each player past the first, hostile enemies get +50% health and +3% damage, bosses +85% health and +10% damage. Auto follows the players in the game. Online, the host's setting applies.",
+    "Shows the chart of each difficulty's enemy and boss health and damage.",
     "Back to Options.",
 ];
 
@@ -1642,6 +1677,182 @@ pub fn spawn_window(mut commands: Commands) {
             }
             ui.spawn((Text::default(), font(13.0), TextColor(TEXT), Node { margin: UiRect::top(px(10)), min_height: px(54), ..default() }, DispHelp));
         });
+    spawn_chart(&mut commands);
+}
+
+/// A percentage for the chart (1.03 is "103%").
+fn chart_pct(f: f32) -> String {
+    format!("{}%", (f * 100.0).round() as i32)
+}
+
+/// The Difficulty chart's box (`DispChart`), hidden until asked for.
+fn spawn_chart(commands: &mut Commands) {
+    use neopets_sim::difficulty as dif;
+    commands
+        .spawn((
+            Button,
+            Node { position_type: PositionType::Absolute, left: px(0), top: px(0), width: percent(100), height: percent(100), justify_content: JustifyContent::Center, align_items: AlignItems::Center, display: Display::None, ..default() },
+            BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.7)),
+            GlobalZIndex(5004),
+            DispChart,
+            DispChartClose,
+        ))
+        .with_children(|back| {
+            back.spawn((Node { width: px(580), flex_direction: FlexDirection::Column, padding: UiRect::all(px(16)), row_gap: px(4), border: UiRect::all(px(1)), ..default() }, BackgroundColor(PANEL), BorderColor::all(ACTION.1))).with_children(|ui| {
+                ui.spawn((Text::new("Difficulty chart"), font(22.0), TextColor(GOLD)));
+                ui.spawn((
+                    Text::new("Optional co-op difficulty scaling. This build's own: the original game has no difficulty setting, and Normal is its enemies as they are."),
+                    font(13.0),
+                    TextColor(DIM),
+                    Node { margin: UiRect::bottom(px(8)), ..default() },
+                ));
+                let line = |ui: &mut ChildSpawnerCommands, cells: [String; 5], size: f32, colour: Color, tag: Option<u32>| {
+                    ui.spawn((Node { flex_direction: FlexDirection::Row, padding: UiRect::axes(px(4), px(3)), ..default() }, BackgroundColor(ROW))).with_children(|r| {
+                        for (k, c) in cells.into_iter().enumerate() {
+                            r.spawn(Node { width: px(if k == 0 { 100.0 } else { 110.0 }), justify_content: if k == 0 { JustifyContent::FlexStart } else { JustifyContent::Center }, ..default() }).with_children(|cell| {
+                                let mut e = cell.spawn((Text::new(c), font(size), TextColor(colour), TextLayout::no_wrap()));
+                                if let Some(n) = tag {
+                                    e.insert(DispChartRow(n));
+                                }
+                            });
+                        }
+                    });
+                };
+                line(ui, ["Players".into(), "Enemy health".into(), "Enemy damage".into(), "Boss health".into(), "Boss damage".into()], 13.0, ACCENT, None);
+                for n in 1..=dif::MAX_PLAYERS {
+                    let name = if n == 1 { "1 (Normal)".to_string() } else { n.to_string() };
+                    line(ui, [name, chart_pct(dif::health(false, n)), chart_pct(dif::damage(false, n)), chart_pct(dif::health(true, n)), chart_pct(dif::damage(true, n))], 15.0, TEXT, Some(n));
+                }
+                ui.spawn((Text::default(), font(14.0), TextColor(TEXT), Node { margin: UiRect::top(px(8)), ..default() }, DispChartNow));
+                ui.spawn((
+                    Text::new(format!(
+                        "Each player past the first adds +{}% health and +{}% damage to hostile enemies, and +{}% health and +{}% damage to bosses; the steps add up, they do not multiply. Only hits, shots and boss attacks hit harder: poison, burns, falls, traps and story damage stay the same, and townsfolk, petpets and the training dummy are not changed.",
+                        (dif::ENEMY_HEALTH * 100.0).round(),
+                        (dif::ENEMY_DAMAGE * 100.0).round(),
+                        (dif::BOSS_HEALTH * 100.0).round(),
+                        (dif::BOSS_DAMAGE * 100.0).round()
+                    )),
+                    font(12.0),
+                    TextColor(DIM),
+                    Node { margin: UiRect::top(px(4)), ..default() },
+                ));
+                ui.spawn((
+                    Button,
+                    Node { align_self: AlignSelf::Center, width: px(160), height: px(28), margin: UiRect::top(px(10)), justify_content: JustifyContent::Center, align_items: AlignItems::Center, border: UiRect::all(px(1)), ..default() },
+                    BackgroundColor(ACTION_HOT.0),
+                    BorderColor::all(ACTION_HOT.1),
+                    DispChartClose,
+                ))
+                .with_children(|b| {
+                    b.spawn((Text::new("Close"), font(15.0), TextColor(ACTION_HOT.2), TextLayout::no_wrap()));
+                });
+            });
+        });
+}
+
+/// NEOPETS_SHOT_DISPLAY="page" or "page:chart" (diagnostic, to picture the window): two seconds
+/// in, the settings window opens on that page (1 Gameplay), with the Difficulty chart open.
+pub fn shot_display(menu: Option<ResMut<crate::menu_view::Menu>>, time: Res<Time>, mut waited: Local<f32>, mut done: Local<bool>) {
+    if *done {
+        return;
+    }
+    let Some(v) = std::env::var("NEOPETS_SHOT_DISPLAY").ok() else {
+        *done = true;
+        return;
+    };
+    let Some(mut menu) = menu else { return };
+    *waited += time.delta_secs();
+    if *waited < 2.0 {
+        return;
+    }
+    *done = true;
+    let (page, chart) = v.split_once(':').map_or((v.as_str(), false), |(p, c)| (p, c.trim() == "chart"));
+    menu.flow.diag_open_display(page.trim().parse().unwrap_or(1), chart);
+}
+
+/// The players in the game, for the Difficulty row's recommendation: those playing now, or, with
+/// local co-op on but not yet in play, as many as the Players row asks for.
+fn party_size(play: Option<&crate::play::Play>, coop_wanted: bool, coop_players: usize) -> usize {
+    let now = play.map_or(1, |p| 1 + p.others.len());
+    if coop_wanted && now == 1 { coop_players.clamp(2, 4) } else { now }
+}
+
+/// The Difficulty row's value: the level, "(recommended)" on the level that matches the players
+/// in the game, Auto with the scale it uses now, or on a joiner the host's scale.
+fn difficulty_value(level: u8, party: usize, host: Option<u32>) -> String {
+    use neopets_sim::difficulty as dif;
+    let scale = |n: u32| if n <= 1 { "Normal".to_string() } else { format!("{n} players") };
+    match host {
+        Some(n) => format!("Host's: {}", scale(n)),
+        None if level == dif::AUTO => format!("Auto: {}", scale(dif::players(level, party))),
+        None if level == dif::recommended(party) => format!("{} (recommended)", dif::label(level)),
+        None => dif::label(level).into(),
+    }
+}
+
+/// The Difficulty chart: shown while asked for on the Gameplay page (closed when the page goes),
+/// the scale in use in gold, and a click on it closes it.
+#[allow(clippy::type_complexity)]
+pub fn chart_window(
+    menu: Option<ResMut<crate::menu_view::Menu>>,
+    settings: Res<DisplaySettings>,
+    (play, coop, net): (Option<Res<crate::PlayState>>, Res<crate::coop::Coop>, Res<crate::net::Net>),
+    mut nodes: Query<&mut Node, With<DispChart>>,
+    mut cells: Query<(&DispChartRow, &mut TextColor)>,
+    mut now: Query<&mut Text, With<DispChartNow>>,
+    closes: Query<&Interaction, (With<DispChartClose>, Changed<Interaction>)>,
+    mut frames: Local<u32>,
+) {
+    use neopets_sim::difficulty as dif;
+    let Some(mut menu) = menu else { return };
+    let flow = &mut menu.flow;
+    if flow.display_chart && (flow.current != crate::menus::DISPLAY || flow.display_page != 1) {
+        flow.display_chart = false;
+    }
+    let open = flow.display_chart;
+    for mut n in &mut nodes {
+        let d = if open { Display::Flex } else { Display::None };
+        if n.display != d {
+            n.display = d;
+        }
+    }
+    if !open {
+        *frames = 0;
+        return;
+    }
+    // The press that opened it is not a close.
+    *frames += 1;
+    if *frames > 1 && closes.iter().any(|i| *i == Interaction::Pressed) {
+        flow.display_chart = false;
+        return;
+    }
+    let p = play.as_ref().map(|p| &p.play);
+    let party = party_size(p, coop.wanted, settings.coop_players);
+    let host = p.and_then(|p| p.difficulty_host).filter(|_| net.role == crate::net::Role::Join);
+    let used = host.unwrap_or_else(|| dif::players(settings.difficulty, party));
+    for (r, mut c) in &mut cells {
+        let want = if r.0 == used { GOLD } else { TEXT };
+        if c.0 != want {
+            c.0 = want;
+        }
+    }
+    let scale = |n: u32| if n <= 1 { "Normal".to_string() } else { format!("{n} players") };
+    let line = match host {
+        Some(n) => format!("Online, the host's setting applies: {} (in gold).", scale(n)),
+        None => format!(
+            "In use: {}{} (in gold). {} player{} in the game: {} is recommended.",
+            dif::label(settings.difficulty),
+            if settings.difficulty == dif::AUTO { format!(", now {}", scale(used)) } else { String::new() },
+            party,
+            if party == 1 { "" } else { "s" },
+            dif::label(dif::recommended(party))
+        ),
+    };
+    for mut t in &mut now {
+        if t.0 != line {
+            t.0 = line.clone();
+        }
+    }
 }
 
 /// The mouse on the Display window: hovering a row focuses it, a click on < or > changes it (a
@@ -1650,7 +1861,7 @@ pub fn window_mouse(menu: Option<ResMut<crate::menu_view::Menu>>, rows: Query<(&
     let _span = crate::perf::span("window_mouse");
     let Some(mut menu) = menu else { return };
     let flow = &mut menu.flow;
-    if flow.current != crate::menus::DISPLAY {
+    if flow.current != crate::menus::DISPLAY || flow.display_chart {
         return;
     }
     // Waiting for a controller's button: a click anywhere cancels.
@@ -1938,6 +2149,12 @@ pub fn show_window(
             (false, f) => "*".repeat(password.0.len()) + if f { "_" } else { "" },
         };
     }
+    // The Gameplay page's Difficulty: the recommendation for the players in the game.
+    {
+        let p = play.as_ref().map(|p| &p.play);
+        let host = p.and_then(|p| p.difficulty_host).filter(|_| net.role == crate::net::Role::Join);
+        shown[DIFFICULTY_ROW].1 = difficulty_value(settings.difficulty, party_size(p, coop.wanted, settings.coop_players), host);
+    }
     let page = visible_rows(flow.display_page, flow.display_tab, flow.display_players, flow.display_found, flow.display_mods);
     for (i, r, mut bg, mut node) in &mut rows {
         bg.0 = if r.0 == focus { ROW_CURSOR } else if *i == Interaction::Hovered { ROW_HOVER } else { ROW };
@@ -2062,7 +2279,7 @@ mod tests {
     fn viewport_fits_the_aspect() {
         assert_eq!(viewport(1920.0, 1080.0, None), (0.0, 0.0, 1920.0, 1080.0));
         // The two pages share the rows between them.
-        assert_eq!(page_rows(1), [17, 18, 19, 20, 44, 63, 90]);
+        assert_eq!(page_rows(1), [17, 18, 19, 20, 44, 63, DIFFICULTY_ROW, CHART_ROW, 90]);
         // The Camera turning row: Free by default, kept in the settings file.
         let mut c = DisplaySettings::default();
         assert!(c.camera_waits && c.rows()[CAMERA_TURN_ROW].1 == "Free");
@@ -2077,6 +2294,29 @@ mod tests {
         assert!(c.dev_mode && c.rows()[DEV_MODE_ROW].0 == "Dev mode" && c.rows()[DEV_MODE_ROW].1 == "On");
         assert!(DisplaySettings::parse(&c.text()).dev_mode, "the choice is saved");
         assert!(!HELP[DEV_MODE_ROW].is_empty() && HELP[ROWS] == "Back to Options.");
+        // The Difficulty row: Normal by default (and in a settings file from before it), steps
+        // through the levels and Auto, kept; the chart row is a button.
+        use neopets_sim::difficulty as dif;
+        let mut c = DisplaySettings::default();
+        assert!(c.difficulty == dif::NORMAL && c.rows()[DIFFICULTY_ROW] == ("Difficulty".to_string(), "Normal".to_string()));
+        assert_eq!(DisplaySettings::parse("dev mode = off\n").difficulty, dif::NORMAL);
+        c.change(DIFFICULTY_ROW, -1, &[]);
+        assert_eq!((c.difficulty, c.rows()[DIFFICULTY_ROW].1.as_str()), (dif::AUTO, "Auto"));
+        assert_eq!(DisplaySettings::parse(&c.text()).difficulty, dif::AUTO, "the choice is saved");
+        c.change(DIFFICULTY_ROW, 1, &[]);
+        c.change(DIFFICULTY_ROW, 1, &[]);
+        assert_eq!(DisplaySettings::parse(&c.text()).difficulty, dif::TWO);
+        assert!(ACTION_ROWS.contains(&CHART_ROW) && GAMEPLAY_ROWS.ends_with(&[DIFFICULTY_ROW, CHART_ROW, DEV_MODE_ROW]));
+        assert!(HELP[DIFFICULTY_ROW].starts_with("Optional co-op difficulty scaling"));
+        // The value: recommended on the level of the players in the game, Auto with its scale.
+        assert_eq!(difficulty_value(dif::NORMAL, 1, None), "Normal (recommended)");
+        assert_eq!(difficulty_value(dif::NORMAL, 2, None), "Normal");
+        assert_eq!(difficulty_value(dif::TWO, 2, None), "2 players (recommended)");
+        assert_eq!(difficulty_value(dif::AUTO, 3, None), "Auto: 3 players");
+        assert_eq!(difficulty_value(dif::FOUR, 2, Some(1)), "Host's: Normal");
+        assert_eq!(party_size(None, true, 3), 3);
+        assert_eq!(party_size(None, false, 3), 1);
+        assert_eq!(chart_pct(dif::health(true, 4)), "355%");
         assert_eq!(page_rows(2), [37, 38, 26, 65, 39, 40, 41, 42, 28, 31, 33, 49, 50, 51, 52, 29, 30, 32, 34, 36, 45, 46, 47, 48, 43, 25, 35, 61, 62, 64]);
         // The Cutscenes row: Full screen by default, kept in the settings file.
         let mut c = DisplaySettings::default();

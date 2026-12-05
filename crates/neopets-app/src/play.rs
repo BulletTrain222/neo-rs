@@ -1234,9 +1234,21 @@ pub struct Character {
     pub gelert_hit: Option<(i32, bool)>,
     /// SetEntityInvulnerable (SPEC-0030 row 132; +0x7F0): never a hit candidate while set.
     pub invulnerable: bool,
+    /// This build's optional co-op difficulty (`Play::apply_difficulty`): the row's own hit
+    /// points and the health factor written into `row.hit_points` (None until first seen).
+    pub hp_scale: Option<(i32, f32)>,
 }
 
 impl Character {
+    /// The row's own hit points, before this build's optional co-op difficulty scaled them.
+    pub fn disc_hp(&self) -> i32 {
+        let full = self.row.map_or(1, |r| r.hit_points as i32);
+        match self.hp_scale {
+            Some((base, f)) if scaled_full(base, f) == full => base,
+            _ => full,
+        }
+    }
+
     /// The Cloud Beast stand-in's body (it has no rig): a cylinder of the row's radius and
     /// height around the floating cloud, the base raised by the hover. None for anyone else.
     /// The body a hero swing (`shot` false) or a hero shot (`shot` true) is tested against
@@ -1699,6 +1711,9 @@ pub struct Player {
     /// voice (local co-op, not player 1, whose are `Play::foot_frame` and `last_state`).
     pub foot_frame: Option<(usize, i32)>,
     pub last_state: u8,
+    /// This player's carry of the optional co-op difficulty's damage bonus (whole points only
+    /// reach the health; the fractions add up here).
+    pub damage_carry: neopets_sim::difficulty::Carry,
     /// This player's talker list and talk candidate (local co-op, not player 1, whose are
     /// `Play::talkers` and `talker`): it talks to townsfolk on its own.
     pub talkers: neopets_sim::lock::TalkerList,
@@ -1720,6 +1735,11 @@ pub struct Play {
     /// revived (else a fall is game over at once), and player 2 is the partner hero when one waits.
     pub coop_revive: bool,
     pub coop_partner: bool,
+    /// The Gameplay page's Difficulty (coop.rs sets it each frame; neopets_sim::difficulty):
+    /// this build's optional co-op scaling of hostile enemies and bosses, Normal by default. A
+    /// joiner uses its host's player count, which comes with each state.
+    pub difficulty: u8,
+    pub difficulty_host: Option<u32>,
     /// The Multiplayer page's Stay together (on by default): player 2 is brought back beside
     /// player 1 when far away; off, each goes where they like in the loaded area.
     pub coop_together: bool,
@@ -2866,6 +2886,7 @@ impl Play {
                 autopilot: None,
                 foot_frame: None,
                 last_state: 1,
+                damage_carry: Default::default(),
                 talkers: Default::default(),
                 talker: None,
                 monster_bar: Default::default(),
@@ -2918,6 +2939,8 @@ impl Play {
             coop_seat: 0,
             coop_revive: true,
             coop_partner: true,
+            difficulty: neopets_sim::difficulty::NORMAL,
+            difficulty_host: None,
             coop_together: true,
             coop_range: 60.0,
             coop_keep_playing: false,
@@ -11132,6 +11155,102 @@ impl Play {
         c.boss.is_some() || c.gnarfas.is_some() || c.king.is_some() || c.ixi.is_some() || c.sister.is_some() || c.draik.is_some() || c.faerie.is_some() || c.serpent.is_some() || c.knight.is_some() || c.gelert.is_some() || c.cloud.is_some()
     }
 
+    /// Whether this build's optional co-op difficulty scales a character: a boss, or a hostile
+    /// enemy (not a petpet, the Target Dummy, townsfolk or another friendly character).
+    pub fn scaled_foe(c: &Character) -> bool {
+        Self::is_boss(c) || (c.row.is_some_and(|r| r.hostile) && !c.pet_like() && c.dummy.is_none() && c.townsfolk.is_none())
+    }
+
+    /// The player count this build's optional co-op difficulty scales for: the Gameplay page's
+    /// level (Auto: the players in the game), or, on a joiner, its host's.
+    pub fn scale_players(&self) -> u32 {
+        if let Some(n) = self.difficulty_host.filter(|_| self.net_follow || self.net_apart) {
+            return n.clamp(1, neopets_sim::difficulty::MAX_PLAYERS);
+        }
+        neopets_sim::difficulty::players(self.difficulty, 1 + self.others.len())
+    }
+
+    /// This build's optional co-op difficulty (docs/MULTIPLAYER.md; not the original's): each
+    /// scaled character's full health (its row's hit points, which every health rule reads)
+    /// follows the level, and a change mid-fight keeps each one's share of its health. The
+    /// Black Knight's six weak points scale the same way. A joiner takes its characters' health
+    /// from the host and only scales the full health its bars read.
+    fn apply_difficulty(&mut self) {
+        use neopets_sim::difficulty as dif;
+        // NEOPETS_TRACE_DIFFICULTY=1 (diagnostic): each change of a character's scale, and the
+        // scaled bosses' health every 5 seconds. NEOPETS_TRACE_DIFFICULTY_AT=tick:level: the level
+        // changes on that tick (a mid-fight change).
+        let trace = std::env::var_os("NEOPETS_TRACE_DIFFICULTY").is_some();
+        if let Some((t, l)) = std::env::var("NEOPETS_TRACE_DIFFICULTY_AT").ok().and_then(|v| v.split_once(':').and_then(|(t, l)| Some((t.trim().parse::<u64>().ok()?, dif::parse(l)?)))) {
+            if self.ticks == t {
+                self.difficulty = l;
+            }
+        }
+        let n = self.scale_players();
+        let follow = self.net_follow;
+        let words = self.knight_words;
+        let ticks = self.ticks;
+        for c in &mut self.characters {
+            if !Self::scaled_foe(c) {
+                continue;
+            }
+            let boss = Self::is_boss(c);
+            let Some(full) = c.row.map(|r| r.hit_points as i32) else { continue };
+            let (base, had) = match c.hp_scale {
+                Some((b, f)) if scaled_full(b, f) == full => (b, f),
+                _ => (full, 1.0),
+            };
+            let want = dif::health(boss, n);
+            if trace && boss && ticks % 300 == 0 {
+                println!("DIFFICULTY tick {ticks}: {} id {} hp {} of {full} (disc {base})", c.name, c.id, c.hp);
+            }
+            if had != want {
+                let new_full = scaled_full(base, want);
+                if trace {
+                    println!("DIFFICULTY tick {ticks}: {} id {} {} players: full {full} -> {new_full} (disc {base}), hp {} -> {}", c.name, c.id, n, c.hp, if follow { c.hp } else { dif::rescale(c.hp, full, new_full) });
+                }
+                if !follow {
+                    c.hp = dif::rescale(c.hp, full, new_full);
+                    if let (Some(k), Some(w)) = (c.knight.as_mut(), words) {
+                        for (part, base) in k.parts.iter_mut().zip(w.parts) {
+                            *part = dif::rescale(*part, scaled_full(base, had), scaled_full(base, want));
+                        }
+                    }
+                }
+                if let Some(r) = c.row.as_mut() {
+                    r.hit_points = new_full as u16;
+                }
+            }
+            c.hp_scale = Some((base, want));
+        }
+    }
+
+    /// This build's optional co-op difficulty: an attacker's damage factor (a boss's or a
+    /// hostile enemy's; 1 for script launchers and anything it does not scale).
+    fn foe_damage_factor(&self, attacker: Option<u64>) -> f32 {
+        let n = self.scale_players();
+        match attacker.and_then(|id| self.characters.iter().find(|c| c.id == id)) {
+            Some(c) if Self::scaled_foe(c) => neopets_sim::difficulty::damage(Self::is_boss(c), n),
+            _ => 1.0,
+        }
+    }
+
+    /// An enemy's damage figure after a difficulty factor, through this player's carry.
+    fn foe_scale(&mut self, damage: f32, factor: f32) -> f32 {
+        let out = self.player.damage_carry.scale(damage, factor);
+        if factor != 1.0 && std::env::var_os("NEOPETS_TRACE_DIFFICULTY").is_some() {
+            println!("DIFFICULTY hit tick {}: {damage} x {factor} -> {out}", self.ticks);
+        }
+        out
+    }
+
+    /// A boss attack on the hero, after the optional co-op difficulty's boss damage factor.
+    fn boss_hit(&mut self, damage: f32, knockback: f32, blocked: bool, attacker_facing: [f32; 3], what: String) -> bool {
+        let f = neopets_sim::difficulty::damage(true, self.scale_players());
+        let damage = self.foe_scale(damage, f);
+        self.hero_hit(damage, knockback, blocked, attacker_facing, what)
+    }
+
     /// NEOPETS_BOSS_DEFEAT (diagnostic): the developer menu's defeat of every enemy and boss of
     /// the current world. Returns how many it acted on.
     pub fn diag_defeat_bosses(&mut self) -> usize {
@@ -11754,6 +11873,7 @@ impl Play {
                 gelert_hit: None,
                 deflects: false,
                 invulnerable: false,
+                hp_scale: None,
                 hp: row.map_or(1, |r| r.hit_points as i32),
                 dying: None,
                 sound_action: None,
@@ -11934,6 +12054,7 @@ impl Play {
             gelert_hit: None,
             deflects: false,
             invulnerable: false,
+            hp_scale: None,
             hp: row.map_or(1, |r| r.hit_points as i32),
             dying: None,
             sound_action: None,
@@ -12580,7 +12701,7 @@ impl Play {
                 }
             }
             if let Some((damage, push)) = act.hero_damage {
-                self.hero_hit(damage as f32, push, false, [-hf[0], 0.0, -hf[2]], "the Juppie's head slam".into());
+                self.boss_hit(damage as f32, push, false, [-hf[0], 0.0, -hf[2]], "the Juppie's head slam".into());
             }
             // R-0167: the shared hit flash 222 belongs to a counted hit of the stun loop, at the far
             // end of the hero's weapon axis as posed on that tick (G-108, answered 2026-11-28; it
@@ -13815,6 +13936,7 @@ impl Play {
         for c in &mut self.characters {
             c.flash = c.flash.saturating_sub(1);
         }
+        self.apply_difficulty();
         // Developer cheats: full health and magic every tick.
         if self.cheats.god {
             self.player.hero_hp = self.player.hero_max;
@@ -15534,7 +15656,7 @@ impl Play {
             match h {
                 neopets_sim::cloudbeast::Hit::Damage(d) => {
                     self.cloud_burst(chest, 18, BurstKind::Hurt);
-                    self.hero_hit(d as f32, 0.0, false, facing, "the Cloud Beast".into());
+                    self.boss_hit(d as f32, 0.0, false, facing, "the Cloud Beast".into());
                 }
                 neopets_sim::cloudbeast::Hit::Blocked => {
                     self.cloud_burst(shield, 18, BurstKind::Block);
@@ -16013,7 +16135,7 @@ impl Play {
                 // once a second, as the pool gives player 1.
                 if p.area {
                     if *cool == 0 && grounded && (at[0] - p.position[0]).hypot(at[2] - p.position[2]) < p.s.area_radius {
-                        area_hits.push((p.s.damage.max(0.0), p.s.element));
+                        area_hits.push((p.s.damage.max(0.0), p.s.element, p.s.owner));
                         *cool = 60;
                     }
                     continue;
@@ -16030,14 +16152,18 @@ impl Play {
                     }
                 }
             }
-            for (damage, element) in area_hits {
+            for (damage, element, owner) in area_hits {
+                let f = self.foe_damage_factor(owner);
+                let damage = self.foe_scale(damage, f);
                 let d = self.enemy_damage(damage, false, element, 1.0);
                 self.hero_hit(d, 0.0, false, facing, "a shot".into());
             }
             for ev in events {
                 use neopets_sim::projectile::Event;
                 match ev {
-                    Event::Hero { damage, blocked, element, .. } => {
+                    Event::Hero { damage, owner, blocked, element } => {
+                        let f = self.foe_damage_factor(owner);
+                        let damage = self.foe_scale(damage, f);
                         let d = self.enemy_damage(damage, blocked, element, 1.0);
                         self.hero_hit(neopets_sim::projectile::taken(d, blocked), 0.0, blocked, facing, "a shot".into());
                     }
@@ -16685,7 +16811,10 @@ impl Play {
         self.coop_shots();
         for ev in events {
             match ev {
-                neopets_sim::projectile::Event::Hero { damage, blocked, element, .. } => {
+                neopets_sim::projectile::Event::Hero { damage, owner, blocked, element } => {
+                    // This build's optional co-op difficulty: the shooter's damage factor.
+                    let f = self.foe_damage_factor(owner);
+                    let damage = self.foe_scale(damage, f);
                     if std::env::var_os("NEOPETS_TRACE_SHOT_STOPS").is_some() {
                         println!("      shot met the hero on tick {}: damage {damage} blocked {blocked}", self.ticks);
                     }
@@ -16769,9 +16898,16 @@ impl Play {
                                     c.slots = with_skin_override(preset, c.skin_override);
                                 }
                                 let picked = self.monster_table.as_ref().and_then(|t| t.row(c.monster_type, p as u16 - 1).zip(t.tuning(c.monster_type, p as u16 - 1)));
-                                if let Some((row, tuning)) = picked {
+                                if let Some((mut row, tuning)) = picked {
                                     if let Some(e) = e {
                                         e.p = params(&row, &tuning);
+                                    }
+                                    // This build's optional co-op difficulty: the new row keeps
+                                    // the scaled full health.
+                                    if let Some((_, f)) = c.hp_scale {
+                                        let base = row.hit_points as i32;
+                                        row.hit_points = scaled_full(base, f) as u16;
+                                        c.hp_scale = Some((base, f));
                                     }
                                     c.row = Some(row);
                                 }
@@ -16842,7 +16978,10 @@ impl Play {
             // SPEC-0036 Enemy attack damage to a hero: the shield block, the armour Mote and the
             // body item, by the attack's damage alignment (no petpet).
             let element = self.characters.iter().find(|c| c.id == at).and_then(|c| c.enemy.as_ref()).map_or(0, |e| e.p.slots[s.slot].alignment);
-            let damage = self.enemy_damage(s.damage, s.blocked, element, g);
+            // This build's optional co-op difficulty: the attacker's damage factor first.
+            let factor = self.foe_damage_factor(Some(at));
+            let raw = self.foe_scale(s.damage, factor);
+            let damage = self.enemy_damage(raw, s.blocked, element, g);
             // Status 11 (poison attack): a landed melee hit also poisons the hero at the default
             // (SPEC-0029 Behavior 27.1), through the hero's apply.
             // SPEC-0063 Blocks (correction answered 2026-11-28): a blocked strike applies its
@@ -17981,7 +18120,7 @@ impl Play {
                 self.effects.one_shot(&table, 710, p, neopets_sim::effect::IDENTITY, &mut self.rng);
             }
             if let Some((damage, blocked, s)) = act.hero_damage {
-                self.hero_hit(damage as f32, self.gnarfas_words.push * s, blocked, d, "Gnarfas".into());
+                self.boss_hit(damage as f32, self.gnarfas_words.push * s, blocked, d, "Gnarfas".into());
             }
             if let Some(s) = act.knockback {
                 let k = unit([9.0 * d[0], 12.0, 9.0 * d[2]]);
@@ -18174,7 +18313,7 @@ impl Play {
                 [dx / l, 0.0, dz / l]
             };
             if let Some((damage, blocked)) = act.hero_damage {
-                self.hero_hit(damage as f32, 0.0, blocked, d, "the Ixi Chief".into());
+                self.boss_hit(damage as f32, 0.0, blocked, d, "the Ixi Chief".into());
             }
             if let Some(p) = act.push {
                 self.player.attack = None;
@@ -18322,10 +18461,10 @@ impl Play {
                 self.effects.one_shot(&table, 415, *centre, neopets_sim::effect::IDENTITY, &mut self.rng);
             }
             if let Some((damage, blocked)) = act.hero_damage {
-                self.hero_hit(damage as f32, 0.0, blocked, d, "the Werelupe King".into());
+                self.boss_hit(damage as f32, 0.0, blocked, d, "the Werelupe King".into());
             }
             for &damage in &act.raw_damage {
-                self.hero_hit(damage as f32, 0.0, false, d, "the Werelupe King's flame or boomerang".into());
+                self.boss_hit(damage as f32, 0.0, false, d, "the Werelupe King's flame or boomerang".into());
             }
         }
     }
@@ -18562,7 +18701,7 @@ impl Play {
                     let l = dx.hypot(dz).max(1e-6);
                     [dx / l, 0.0, dz / l]
                 };
-                if self.hero_hit(damage as f32, 0.0, false, d, "the Black Knight".into()) {
+                if self.boss_hit(damage as f32, 0.0, false, d, "the Black Knight".into()) {
                     if let Some(kv) = knock {
                         self.player.loco.body.velocity = kv;
                     }
@@ -18895,7 +19034,7 @@ impl Play {
                 let l = dx.hypot(dz).max(1e-6);
                 [dx / l, 0.0, dz / l]
             };
-            self.hero_hit(damage as f32, 0.0, false, d, "the Gelert Assassin".into());
+            self.boss_hit(damage as f32, 0.0, false, d, "the Gelert Assassin".into());
         }
     }
 
@@ -19195,7 +19334,11 @@ impl Play {
         for ev in events {
             match ev {
                 neopets_sim::thorn::Event::Contact(_) => {
-                    let d = self.enemy_damage(self.sister_words.special_damage[0] as f32, false, -1, 1.0);
+                    // This build's optional co-op difficulty: the Faerie Sisters' thorns are a
+                    // boss attack.
+                    let f = neopets_sim::difficulty::damage(true, self.scale_players());
+                    let raw = self.foe_scale(self.sister_words.special_damage[0] as f32, f);
+                    let d = self.enemy_damage(raw, false, -1, 1.0);
                     self.hero_hit(d, 0.0, false, [0.0, 0.0, 1.0], "a thorn".into());
                 }
                 neopets_sim::thorn::Event::Removed(i) => {
@@ -19342,6 +19485,7 @@ impl Play {
                 hero,
                 hp: c.hp,
                 max_hp: c.row.map_or(1, |r| r.hit_points as i32),
+                hit_hp: c.disc_hp(),
                 mouth,
                 chest: point(1),
                 melee: swing.is_some(),
@@ -19458,10 +19602,10 @@ impl Play {
                 [dx / l, 0.0, dz / l]
             };
             for damage in spit_hits {
-                self.hero_hit(damage as f32, 0.0, false, d, "the Undead Draik's spit".into());
+                self.boss_hit(damage as f32, 0.0, false, d, "the Undead Draik's spit".into());
             }
             for (damage, throw) in act.hero_damage {
-                self.hero_hit(damage as f32, 0.0, false, d, "the Undead Draik".into());
+                self.boss_hit(damage as f32, 0.0, false, d, "the Undead Draik".into());
                 if let Some((u, speed)) = throw {
                     // R-0066: the throw is speed x unit((0, 12, 0) + 9 u).
                     self.player.attack = None;
@@ -19617,7 +19761,7 @@ impl Play {
                 [dx / l, 0.0, dz / l]
             };
             for &damage in &act.hero_damage {
-                self.hero_hit(damage as f32, 0.0, false, d, "the Darkest Faerie's orb".into());
+                self.boss_hit(damage as f32, 0.0, false, d, "the Darkest Faerie's orb".into());
             }
             if let Some(p) = act.push {
                 self.player.attack = None;
@@ -19929,7 +20073,7 @@ impl Play {
                     let l = dx.hypot(dz).max(1e-6);
                     [dx / l, 0.0, dz / l]
                 };
-                if self.hero_hit(damage as f32, 0.0, false, d, "the Plague Serpent's lunge".into()) {
+                if self.boss_hit(damage as f32, 0.0, false, d, "the Plague Serpent's lunge".into()) {
                     let table = self.effect_table.clone();
                     self.effects.one_shot(&table, 222, add(hero, [0.0, 1.5, 0.0]), neopets_sim::effect::IDENTITY, &mut self.rng);
                 }
@@ -27095,4 +27239,9 @@ impl Predict {
     pub fn at(&self, seq: u32) -> Option<[f32; 3]> {
         self.history.iter().find(|e| e.0 == seq).map(|e| e.1)
     }
+}
+
+/// A full health scaled by this build's optional co-op difficulty, within the row's 16 bits.
+fn scaled_full(base: i32, factor: f32) -> i32 {
+    neopets_sim::difficulty::full_health(base, factor).min(u16::MAX as i32)
 }

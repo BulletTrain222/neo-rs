@@ -227,8 +227,8 @@ Menus also work with the mouse, and `Esc` closes them.
 Beyond the original's options, the Options menu has **Display** (window, resolution, aspect
 ratio, render scale, graphics preset, Vulkan or DX12, frame-rate limit, shadows, ambient
 occlusion, water reflections and more), **Gameplay** (movie cutscenes, button pictures, attack
-turning), **Sound** (a volume for each kind of sound) and **Multiplayer**. Settings are saved in
-`private/display.txt`.
+turning, co-op difficulty), **Sound** (a volume for each kind of sound) and **Multiplayer**.
+Settings are saved in `private/display.txt`.
 
 ### Multiplayer (this build's feature)
 
@@ -240,6 +240,34 @@ turning), **Sound** (a volume for each kind of sound) and **Multiplayer**. Setti
   game through the Windows firewall on **Private networks**.
 
 See [docs/MULTIPLAYER.md](docs/MULTIPLAYER.md) for the rules and every option.
+
+### Co-op difficulty (optional difficulty scaling)
+
+This is an **optional difficulty scaling** for co-op, added by this build. The original game has
+no difficulty setting. It is off unless you choose it: the default, **Normal**, keeps every enemy
+as it is in the original game.
+
+Set it under **Options → Gameplay → Difficulty**. The levels are **Normal**, **2 players**,
+**3 players**, **4 players** and **Auto**. **Auto** follows the number of players in the game.
+The level that matches your players is marked **(recommended)**. When co-op starts below it, a
+reminder shows at the top of the screen. Online, the host's setting applies to everyone.
+
+**Difficulty chart** (the row under it) opens this chart in the game:
+
+| Players | Enemy health | Enemy damage | Boss health | Boss damage |
+|---|---|---|---|---|
+| 1 (Normal) | 100% | 100% | 100% | 100% |
+| 2 | 150% | 103% | 185% | 110% |
+| 3 | 200% | 106% | 270% | 120% |
+| 4 | 250% | 109% | 355% | 130% |
+
+- **Each extra player adds** +50% health and +3% damage to hostile enemies, and +85% health and
+  +10% damage to bosses. The steps add up; they do not multiply.
+- **Only hits, shots and boss attacks hit harder.** Poison, burns, falls, crushers, hurting
+  floors and story damage stay the same.
+- **Not changed:** townsfolk, petpets, the training dummy and breakable objects.
+- **Changing the level mid-fight** takes effect at once. Each enemy keeps the same share of its
+  health, so a boss at half health stays at half health.
 
 ### Developer tools
 

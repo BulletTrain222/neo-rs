@@ -1151,7 +1151,7 @@ fn main() {
     app.add_systems(Startup, (setup_movies, movie_view::spawn_screen));
     app.init_resource::<HeroItemFrames>();
     app.add_systems(Update, (movie_view::collect, movie_view::sync_screen, movie_view::sync_skip, movie_view::sync_sound, movie_view::hush).chain().after(step_sim));
-    app.add_systems(Update, ((display::window_mouse, display::slider_mouse, display::listen_pads).chain().before(step_sim), (display::show_window, display::show_sliders).after(step_sim)));
+    app.add_systems(Update, ((display::shot_display, display::window_mouse, display::slider_mouse, display::listen_pads).chain().before(step_sim), (display::show_window, display::show_sliders, display::chart_window).after(step_sim)));
     app.add_systems(Update, controls_page::show_page.after(dev_menu::show_panel));
     // The input display, a built-in mod (input_display.rs).
     app.add_systems(Update, input_display::sync.after(step_sim));
@@ -6699,6 +6699,9 @@ fn play_trace(
     play.steady_turn = std::env::var("NEOPETS_ATTACK_TURN").as_deref() != Ok("original");
     play.camera_waits = std::env::var("NEOPETS_CAMERA_TURN").as_deref() != Ok("original");
     play.coop_bump = std::env::var("NEOPETS_COOP_BUMP").as_deref() == Ok("1");
+    // NEOPETS_DIFFICULTY (diagnostic): the optional co-op difficulty's level for the trace
+    // (normal, 2 players, 3 players, 4 players or auto).
+    play.difficulty = std::env::var("NEOPETS_DIFFICULTY").ok().and_then(|v| neopets_sim::difficulty::parse(&v)).unwrap_or(neopets_sim::difficulty::NORMAL);
     // NEOPETS_TRACE_TARGET=<name>: the fight trace fights only characters with that name.
     play.fight_target = std::env::var("NEOPETS_TRACE_TARGET").ok().filter(|n| !n.is_empty());
     // NEOPETS_TRACE_CHEATS="god,magic,charge": the developer menu's cheats from the start.

@@ -109,6 +109,7 @@ impl crate::play::Play {
                 shake: self.shake_now.map(|o| (o.side, o.up, o.aim)),
             },
             page: if self.death.page.is_some() || self.death.flag_e { 2 } else { 0 },
+            difficulty: self.scale_players() as u8,
             rtt: 0,
             cmd_ack: 0,
             input_seq: 0,
@@ -150,6 +151,8 @@ impl crate::play::Play {
     /// Joiner: the host's state after this side's tick. Player 1 is the host's hero; player 2
     /// (`others[0]`) is this side's, followed by the camera.
     pub fn apply_net_state(&mut self, s: &State) {
+        // The host's optional co-op difficulty (its enemies' full health for the bars here).
+        self.difficulty_host = Some(s.difficulty.max(1) as u32);
         let put = |p: &mut crate::play::Player, h: &HeroState| {
             p.loco.teleport(h.position, h.facing);
             p.loco.state = h.state;

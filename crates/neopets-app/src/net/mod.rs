@@ -36,7 +36,7 @@ pub use codec::{Event, State};
 /// The UDP port the host listens on.
 pub const PORT: u16 = 47817;
 const MAGIC: [u8; 4] = *b"NPCO";
-const PROTOCOL: u16 = 39;
+const PROTOCOL: u16 = 40;
 /// The host's queue of a joiner's controls (`Net::feed_inputs`): ticks waiting before play
 /// starts (at first, and at most: it grows a tick each time the queue runs dry, and shrinks a
 /// tick after IN_STEADY ticks without), more than the cushion waiting before catching up, ticks
@@ -2752,6 +2752,7 @@ mod tests {
             world: Some(WorldSync { pack: 909, breakables: vec![1, 2, 0], items: vec![(909, 3, NetItem { id: 160, position: [1.0, 2.0, 3.0], state: 1, angle: 0.5, scale: 1.0, direction: [0.0, 0.0, 1.0], price: -2, reference: 0.2 })], chars: vec![(909, 1, 0), (909, 2, 3)], objects: vec![(4, 2, 1.5, 3)], reeds: vec![(909, 2, 5, vec![0b1001_0001, 0b10])] }),
             anim_times: vec![(4, 0.75)],
             page: 2,
+            difficulty: 3,
             rtt: 31,
             cmd_ack: 3,
             input_seq: 9,

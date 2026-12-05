@@ -137,6 +137,19 @@ Bosses go after whichever standing player is nearer. Each player has their own h
 magic, shield (blocks and reflections), camera, item and Mote panels, and rumble. A player who
 lands in lava or water comes back beside the other, a little hurt.
 
+**Co-op difficulty (optional difficulty scaling; 2026-12-05).** Options, Gameplay, Difficulty:
+Normal (the default: the original game's enemies), 2 players, 3 players, 4 players or Auto (the
+players in the game). Each player past the first adds +50% health and +3% damage to hostile
+enemies, and +85% health and +10% damage to the 11 bosses; the steps add up, not multiply. Only
+hits, shots and boss attacks scale (a player's damage carries its fractions, so a +3% bonus on
+small hits still adds up). Poison, burns, falls, crushers, hurting floors, scripted damage,
+townsfolk, petpets, the training dummy and breakables do not. A change mid-fight keeps each
+enemy's share of its health. The row marks the level that matches the players "(recommended)",
+a reminder shows when co-op starts below it, and the Difficulty chart row opens the chart.
+Online, the host's level applies: its player count comes with each state (protocol 40), so a
+joiner's health bars use the same full health. The rules are in neopets_sim::difficulty; the
+scenario "co-op difficulty: two players on Auto..." checks them in the Gnarfas fight.
+
 **Not yet.** Playing over the internet has not been tried (the UPnP row was tried only against
 a stand-in router), nor everything on screen with two real computers.
 

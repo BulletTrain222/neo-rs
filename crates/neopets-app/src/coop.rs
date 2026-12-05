@@ -60,6 +60,8 @@ pub struct Coop {
     /// Local co-op is on: the other players are kept in play (added again after a load).
     pub wanted: bool,
     started: bool,
+    /// The players in the game when the Difficulty reminder last looked.
+    party_seen: usize,
 }
 
 impl Coop {
@@ -244,6 +246,23 @@ pub fn read_coop(
             play.play.keep_players(want);
             info!("co-op: {} players now", want + 1);
         }
+    }
+    // The Gameplay page's Difficulty (this build's optional co-op difficulty scaling;
+    // NEOPETS_DIFFICULTY, diagnostic, for traces too), and a reminder when the game gains a player
+    // and the level scales for fewer players than are in the game (the host's; a joiner uses its
+    // host's level).
+    use neopets_sim::difficulty as dif;
+    play.play.difficulty = std::env::var("NEOPETS_DIFFICULTY").ok().and_then(|v| dif::parse(&v)).unwrap_or(settings.difficulty);
+    let party = 1 + play.play.others.len();
+    if party != coop.party_seen {
+        if party > coop.party_seen.max(1) && !play.play.net_follow && dif::below(play.play.difficulty, party) {
+            let line = format!("Difficulty: {}. With {party} players in the game, {} is recommended (Options, Gameplay).", dif::label(play.play.difficulty), dif::label(dif::recommended(party)));
+            dev.toast = Some(match dev.toast.take() {
+                Some((t, f)) if f > 60 && !t.starts_with("Difficulty:") => (format!("{t} {line}"), f.max(480)),
+                _ => (line, 480),
+            });
+        }
+        coop.party_seen = party;
     }
     let local = if remote { 0 } else { play.play.others.len() };
     for (i, s) in coop.seats.iter_mut().enumerate() {

@@ -372,6 +372,9 @@ pub struct Flow {
     /// The Multiplayer page waits for a button on a controller to give to this player (0 to 3;
     /// display.rs `listen_pads`); the page takes no other input meanwhile.
     pub display_listen: Option<usize>,
+    /// The Gameplay page's Difficulty chart is open (display.rs `chart_window`): Cross,
+    /// Triangle, Circle, Select or Back close it, and the page takes no other input meanwhile.
+    pub display_chart: bool,
     /// The Options page's "Keyboard & Gamepad" row was chosen: the host opens the bindings page
     /// (this build; controls_page.rs).
     pub controls_request: bool,
@@ -475,7 +478,7 @@ pub fn start_options() -> neopets_sim::options::Options {
 impl Flow {
     /// Front-end start-up: a direct set of record 0 (the card state).
     pub fn new(fe: &Frontend) -> Self {
-        let mut f = Self { current: CARD, movies: Vec::new(), stack: vec![CARD], pass: 0, focus: 0, attract_visits: 0, idle: 0, picker: Picker::default(), rows: RowWords::default(), card: None, quit_box: false, messages: Vec::new(), slots: Vec::new(), busy_hold: 120, sounds: Vec::new(), came_from: None, options: start_options(), held: 0, title_seen: false, bank_override: None, credit_rows: Vec::new(), credit_colours: Vec::new(), credit_words: None, roll: None, credits_shown: Vec::new(), credits_pending: false, item_tab: 0, item_cursor: 0, charm_cursor: 0, quest_cursor: 0, grid_ids: [-1; 20], view: ItemView::default(), map_data: MapData::default(), map_view: MapView::default(), map: MapState::default(), book: None, book_words: (1.2, 0.12), page_words: None, style_masks: Vec::new(), display_focus: 0, display_page: 0, display_mods: 0, slots_shown: SLOTS_SHOWN, display_tab: 0, display_players: 2, display_found: 0, display_requests: Vec::new(), display_listen: None, controls_request: false, display_back: false, pointer: None, pointer_press: false, pointed_mote: false, sprite_anim: std::collections::HashMap::new(), sprite_shown: std::collections::HashMap::new(), anim_record: usize::MAX, anim_reset: false };
+        let mut f = Self { current: CARD, movies: Vec::new(), stack: vec![CARD], pass: 0, focus: 0, attract_visits: 0, idle: 0, picker: Picker::default(), rows: RowWords::default(), card: None, quit_box: false, messages: Vec::new(), slots: Vec::new(), busy_hold: 120, sounds: Vec::new(), came_from: None, options: start_options(), held: 0, title_seen: false, bank_override: None, credit_rows: Vec::new(), credit_colours: Vec::new(), credit_words: None, roll: None, credits_shown: Vec::new(), credits_pending: false, item_tab: 0, item_cursor: 0, charm_cursor: 0, quest_cursor: 0, grid_ids: [-1; 20], view: ItemView::default(), map_data: MapData::default(), map_view: MapView::default(), map: MapState::default(), book: None, book_words: (1.2, 0.12), page_words: None, style_masks: Vec::new(), display_focus: 0, display_page: 0, display_mods: 0, slots_shown: SLOTS_SHOWN, display_tab: 0, display_players: 2, display_found: 0, display_requests: Vec::new(), display_listen: None, display_chart: false, controls_request: false, display_back: false, pointer: None, pointer_press: false, pointed_mote: false, sprite_anim: std::collections::HashMap::new(), sprite_shown: std::collections::HashMap::new(), anim_record: usize::MAX, anim_reset: false };
         f.default_focus(fe, &Ctx::default());
         f
     }
@@ -820,6 +823,16 @@ impl Flow {
         }
     }
 
+    /// NEOPETS_SHOT_DISPLAY (diagnostic, display.rs `shot_display`): a settings page opened at
+    /// once, with the Difficulty chart open on the Gameplay page when asked.
+    pub fn diag_open_display(&mut self, page: u8, chart: bool) {
+        self.open_display(page);
+        if chart && page == 1 {
+            self.display_focus = crate::display::CHART_ROW;
+            self.display_chart = true;
+        }
+    }
+
     /// Open the Display, Gameplay or Multiplayer page from its row on the Options page.
     fn open_display(&mut self, page: u8) {
         self.came_from = Some(self.current);
@@ -845,6 +858,15 @@ impl Flow {
         let at = page.iter().position(|&r| r == self.display_focus).unwrap_or(0);
         // Waiting for a controller's button (display.rs `listen_pads` ends it): no other input.
         if self.display_listen.is_some() {
+            self.pass = (self.pass + 1).min(9999);
+            return;
+        }
+        // The Difficulty chart (display.rs): its close buttons only.
+        if self.display_chart {
+            if std::mem::take(&mut self.display_back) || edge & (CROSS | TRIANGLE | CIRCLE | SELECT) != 0 {
+                self.display_chart = false;
+                self.sounds.push(0x99);
+            }
             self.pass = (self.pass + 1).min(9999);
             return;
         }

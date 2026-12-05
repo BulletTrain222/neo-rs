@@ -202,6 +202,10 @@ pub struct View<'a> {
     pub hero: Vec3,
     pub hp: i32,
     pub max_hp: i32,
+    /// The full health the per-hit 2.5% is taken from: the row's own hit points (equal to
+    /// `max_hp` but under this build's optional co-op difficulty, where a scaled Draik takes
+    /// more hits).
+    pub hit_hp: i32,
     /// The mouth and chest points (the beam start and the reflected ball's end).
     pub mouth: Vec3,
     pub chest: Vec3,
@@ -437,7 +441,7 @@ impl Draik {
             self.broken = [true; 9];
             self.state = State::Idle;
         }
-        let per_hit = (0.025 * v.max_hp as f32) as i32;
+        let per_hit = (0.025 * v.hit_hp as f32) as i32;
         // The hit registration: the stuns of stages 1 and 3 (not during the reaction), any time
         // in stage 5 (not in the transition or death; during the reaction with no damage).
         // A touch in stage 5 during the hit reaction is accepted (it uses up the swing or the shot)
@@ -805,6 +809,7 @@ mod tests {
             hero: [0.0, 0.0, d],
             hp: 1000,
             max_hp: 1000,
+            hit_hp: 1000,
             mouth: [0.0, 4.0, 1.0],
             chest: [0.0, 3.0, 0.0],
             melee: false,

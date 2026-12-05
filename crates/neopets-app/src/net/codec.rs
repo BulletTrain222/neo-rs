@@ -213,6 +213,9 @@ pub struct State {
     /// The host's page while its states run: 0 play, 2 the game-over page (a paused host
     /// sends pings instead).
     pub page: u8,
+    /// The host's optional co-op difficulty: the player count its enemies scale for (1 Normal;
+    /// play.rs `scale_players`), for the joiner's health bars.
+    pub difficulty: u8,
     /// The receiving joiner's seat (0: player 2), for the players' numbers it shows.
     pub seat: u8,
     /// The round trip the host measures, in milliseconds (shown on both sides).
@@ -916,6 +919,7 @@ impl State {
             w.f32(t);
         }
         w.u8(self.page);
+        w.u8(self.difficulty);
         w.u8(self.seat);
         w.u16(self.rtt);
         w.u8(self.cmd_ack);
@@ -1035,6 +1039,7 @@ impl State {
             anim_times.push((r.u16()?, r.f32()?));
         }
         let page = r.u8()?;
+        let difficulty = r.u8()?;
         let seat = r.u8()?;
         let rtt = r.u16()?;
         let cmd_ack = r.u8()?;
@@ -1062,7 +1067,7 @@ impl State {
         let blocks = (0..n).map(|_| Some((r.u16()?, r.v3()?))).collect::<Option<Vec<_>>>()?;
         let colours = [r.u8()?, r.u8()?, r.u8()?, r.u8()?];
         let pings = [r.u16()?, r.u16()?, r.u16()?, r.u16()?];
-        Some(Self { tick, generation, pack, heroes, more, eye, focus, characters, flags, items, neopoints, talk, cut, events, shots, show, story, has_story, panels, p2_prompt, world_rev, world, moving, anim_times, page, seat, rtt, cmd_ack, input_seq, input_extra, equip, pet, blocks, colours, pings })
+        Some(Self { tick, generation, pack, heroes, more, eye, focus, characters, flags, items, neopoints, talk, cut, events, shots, show, story, has_story, panels, p2_prompt, world_rev, world, moving, anim_times, page, difficulty, seat, rtt, cmd_ack, input_seq, input_extra, equip, pet, blocks, colours, pings })
     }
 }
 

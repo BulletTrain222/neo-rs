@@ -184,6 +184,32 @@ def shield_shows(out):
     return None if on and off else f'shield lines {seen[:6]}'
 
 
+def coop_difficulty(out):
+    # This build's optional co-op difficulty (Auto, two players in local co-op): Gnarfas's full
+    # health is the disc's +85%, his hits +10% (whole points, the fractions carried per player),
+    # and the switch to Normal on tick 2000 keeps his share of health and ends the scaling.
+    up = re.search(r'DIFFICULTY tick \d+: Gnarfas id \d+ 2 players: full (\d+) -> (\d+) \(disc (\d+)\)', out)
+    if not up:
+        return 'Gnarfas was not scaled for two players'
+    new, disc = int(up[2]), int(up[3])
+    if new != round(disc * 1.85):
+        return f'full health {new} for disc health {disc}'
+    hits = [(float(a), float(b)) for t, a, b in re.findall(r'DIFFICULTY hit tick (\d+): ([\d.]+) x 1\.1 -> ([\d.]+)', out) if int(t) < 2000]
+    if len(hits) < 3:
+        return f'{len(hits)} scaled hits'
+    base, got = sum(a for a, _ in hits), sum(b for _, b in hits)
+    if not all(a <= b <= a * 1.1 + 1 for a, b in hits) or abs(got - base * 1.1) > 2:
+        return f'hits {hits}'
+    down = re.search(r'DIFFICULTY tick 2000: Gnarfas id \d+ 1 players: full (\d+) -> (\d+) \(disc \d+\), hp (\d+) -> (\d+)', out)
+    if not down:
+        return 'no switch to Normal on tick 2000'
+    f0, f1, h0, h1 = map(int, down.groups())
+    if f1 != disc or abs(h1 / f1 - h0 / f0) > 0.01:
+        return f'the switch made {h0}/{f0} {h1}/{f1}'
+    late = [t for t in re.findall(r'DIFFICULTY hit tick (\d+)', out) if int(t) >= 2000]
+    return f'hits scaled after the switch to Normal (ticks {late})' if late else None
+
+
 def king_bar(out):
     # Report 250: a hit on the Werelupe King shows him in the monster health bar.
     bars = re.findall(r'BARS tick (\d+): player 1 \(Some\(\d+\), "Werelupe King", (\d+)\)', out)
@@ -655,6 +681,7 @@ SCENARIOS = [
     ('1249: the closed gate stops the archers behind it (reports 243 to 245)', 'SPEC-0029 Behavior 9 World collision', 2000, 1249, ['--give', '100', '--start', '287,104,-15'], {'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_SHOT_STOPS': '1', 'NEOPETS_TRACE_PLACE': '20:289,107,-15;60:306,91,-15;100:317,135,-15;140:333,119,-15;400:270,70,-15;700:250,49.5,-15'}, shut_out),
     ('1249: the plate scene looks at the door it opens (report 246)', 'SPEC-0041 1249 CB2 to CB5, SPEC-0027', 110, 1249, ['--start', '194.8,25.2,-15'], {'NEOPETS_TRACE_EYE': '1', **STILL}, looks_at(250.0, -21.0, -35.0)),
     ('Roberta guarding with a shield shows her shield effect, and it ends with the guard (report 247)', "SPEC-0034 3.7 Roberta's shield effect", 400, 696, ['--flag', '220', '--give', '176'], {'NEOPETS_TRACE_SWITCHKEY': '60', 'NEOPETS_TRACE_GUARD': '150-300', 'NEOPETS_TRACE_FX': '1', **STILL}, shield_shows),
+    ('co-op difficulty: two players on Auto give Gnarfas +85% health and +10% hits; Normal mid-fight keeps his share', 'this build (optional co-op difficulty scaling; neopets_sim::difficulty)', 2600, 985, ['--give', '98', '--give', '106'], {'NEOPETS_COOP': '1', 'NEOPETS_DIFFICULTY': 'auto', 'NEOPETS_TRACE_DIFFICULTY': '1', 'NEOPETS_TRACE_DIFFICULTY_AT': '2000:normal', 'NEOPETS_TRACE_HP': '9999', 'NEOPETS_TRACE_BOSS': '2', 'NEOPETS_TRACE_AUTO': '2'}, coop_difficulty),
     ('the Werelupe King shows in the monster health bar when hit (report 250)', 'SPEC-0023 10.1 (the take-hit arms the bar); SPEC-0019 Hurt side', 900, 1246, [], {'NEOPETS_TRACE_BOSS': '7', 'NEOPETS_TRACE_BARS': '1', 'NEOPETS_TRACE_PLACE': '700:737,-2134,10', 'NEOPETS_TRACE_FACE': '701:737,-2128', 'NEOPETS_TRACE_PRESSES': '10,40,70,100', **STILL}, king_bar),
     ("a Minion Wizard dodging Roberta's shots stays on her target list (report 252)", 'SPEC-0053 3.9 Target scan; SPEC-0040 Behavior 20 item 1 (not the hittable predicate)', 900, 1230, ['--flag', '19', '--flag', '220', '--give', '111'], {'NEOPETS_TRACE_SWITCHKEY': '60', 'NEOPETS_TRACE_PLACE': '120:10,-45,42', 'NEOPETS_TRACE_FACE': '121:12,-60', 'NEOPETS_TRACE_PRESSES': '0,20,40,60,80,100', 'NEOPETS_TRACE_LOCKWHY': 'Minion Wizard', **STILL}, dodger_listed),
     ('Tor walking into Otto the Old Miner by his rocks does not push him (report 253)', 'SPEC-0040 Behavior 11 (a townsfolk candidate cancels the latch selection)', 710, 822, ['--flag', '216', '--flag', '57', '--start', '-287.15,2280.33,206.42'], {'NEOPETS_TRACE_FACING': 'Otto', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_TOWARD': '60:-281.6,2276.3', 'NEOPETS_TRACE_STICK': '60:1,0'}, otto_still),
