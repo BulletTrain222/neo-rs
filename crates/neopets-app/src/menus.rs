@@ -2433,12 +2433,11 @@ fn objective_font(fe: &Frontend) -> Option<(usize, i32)> {
 /// The players' tag colours on the map (coop.rs tags; 128 is full), players 1 to 4.
 const PLAYER_MAP_COLOURS: [[u8; 3]; 4] = [[58, 96, 128], [128, 64, 83], [70, 128, 70], [128, 115, 51]];
 
-/// The map page's own parts (SPEC-0051 sections 4, 7 and 8): the icons at their projected
-/// points (the cursor icon scaled by the integer pulse), the cursor icon's label 14 pixels above
-/// it, the hero marker when the hero's area is shown, and the area name. The icon, marker and
-/// label art, fonts and the name's place are not identified (R-0070): the icons and marker are
-/// placeholder squares in the journal's row colours, the labels use the objective font, and
-/// the name sits at a placeholder point.
+/// The map page's own parts (SPEC-0051 sections 4, 7 and 8): the hero marker (node key 26)
+/// when the hero's area is shown, the icons (the children of the group node with key 210) at
+/// their projected points with the cursor icon scaled by the integer pulse, the cursor icon's
+/// label (font 2) 14 pixels above it, the overlay group (key 214) and the area name (font 0,
+/// centred at x 256, baseline 40).
 pub fn map_draws(fe: &Frontend, flow: &Flow) -> Vec<Draw> {
     let mut out = Vec::new();
     if !(MAPS..MAPS + mappage::AREAS).contains(&flow.current) {

@@ -4,8 +4,8 @@
 //! 1 aim mode, 2 Tor in aim mode, 3 a character aimed at, 4 a rope anchor aimed at). It holds a
 //! spin angle, a model scale M and a four-lane colour, each gliding toward a target over a
 //! remaining time. Placement: 10 units in front of the camera (S, never written), no side or up
-//! offset (V1, V2, never written). The marker's model (registry 312) is not found on the disc
-//! (R-0280), so what the app draws with this state is a stand-in.
+//! offset (V1, V2, never written). The marker's model (registry 312) is the role 29 star of
+//! common effect resource 9 (R-0280); the app draws it with this state.
 
 /// The item that allows modes 2 and 4: the Rope Gun.
 pub const ROPE_GUN: u16 = 36;

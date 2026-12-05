@@ -7,9 +7,9 @@
 //! The push start's footprint step (SPEC-0048 Push start step 2; R-0131) reads the floor patch
 //! the placement's ground probe chose, through the caller's `Footing`.
 //!
-//! Not covered: the block-slide cue, the trigger-volume fires of a
-//! moving block, the attached effects and the sound index, the climb onto a block (state 58) and
-//! the block-edge hang (state 19).
+//! The host builds the rest: the push cue and the registered sound index, the trigger-volume
+//! fires of a moving block, the attached effects, the climb onto a block (state 58) and the
+//! block-edge hang (state 19).
 
 use crate::contact::{self, BoxShape};
 use crate::hero::Vec3;

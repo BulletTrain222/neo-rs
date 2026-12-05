@@ -31,6 +31,10 @@ pub struct Record {
     pub timer: u32,
     pub points: Vec<Point>,
     pub index: usize,
+    /// The order mode: 0 cycle, 1 ping-pong, 2 random (Setup steps: neither add nor reset
+    /// writes it) and the ping-pong direction.
+    pub order: u8,
+    pub backward: bool,
     pub anim_range: (f32, f32),
     pub dwell_range: (f32, f32),
     /// None until the first step draws it (the original draws it at the add).
@@ -49,12 +53,26 @@ pub enum Command {
     Play { entity: usize, anim: u32 },
     /// LoopEntityAnim for `seconds` (0 = the idle loop asked for again).
     Loop { entity: usize, anim: u32, seconds: f32 },
+    /// SetAI_MovementType made by a record builder (SPEC-0043 Pack 909 record sets).
+    MoveType { entity: usize, kind: u8 },
 }
 
-/// The table (at most nine records: an add is refused when count + 1 is not below 10).
+/// What a slot keeps across a reset (SPEC-0043 Setup steps, Slot reuse): its order mode,
+/// ping-pong direction, point index and anim timer.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Left {
+    order: u8,
+    backward: bool,
+    index: usize,
+    timer: u32,
+}
+
+/// The table (at most nine records: an add is refused when count + 1 is not below 10). A new
+/// table is the module load's (its static constructor clears every slot).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Table {
     pub records: Vec<Record>,
+    left: [Left; 10],
 }
 
 fn ticks(s: f32) -> i32 {
@@ -68,6 +86,7 @@ impl Table {
         if self.records.len() + 1 >= 10 {
             return None;
         }
+        let left = self.left[self.records.len()];
         self.records.push(Record {
             entity,
             active: true,
@@ -75,9 +94,11 @@ impl Table {
             anims: Vec::new(),
             idle,
             current: None,
-            timer: 0,
+            timer: left.timer,
             points: Vec::new(),
-            index: 0,
+            index: left.index,
+            order: left.order,
+            backward: left.backward,
             anim_range: anim,
             dwell_range: dwell,
             anim_delay: None,
@@ -86,6 +107,22 @@ impl Table {
             move_clock: 0,
         });
         Some(Command::Loop { entity, anim: idle, seconds: 30.0 })
+    }
+
+    /// Reset: every record cleared and the count 0; each slot keeps its order mode, direction,
+    /// point index and anim timer for the next record added into it (Slot reuse).
+    pub fn reset(&mut self) {
+        for (k, r) in self.records.iter().enumerate() {
+            self.left[k] = Left { order: r.order, backward: r.backward, index: r.index, timer: r.timer };
+        }
+        self.records.clear();
+    }
+
+    /// A module's write of a record's order mode (0 cycle, 1 ping-pong, 2 random).
+    pub fn set_order(&mut self, entity: usize, mode: u8) {
+        if let Some(r) = self.record(entity) {
+            r.order = mode;
+        }
     }
 
     fn record(&mut self, entity: usize) -> Option<&mut Record> {
@@ -132,7 +169,27 @@ impl Table {
             let path = !r.points.is_empty();
             if path && r.move_clock >= r.move_delay {
                 r.move_clock = 0;
-                r.index = (r.index + 1) % r.points.len();
+                let n = r.points.len();
+                r.index = if r.index >= n {
+                    // An index inherited from another record past this one's points: start
+                    // from index 0 (SPEC-0043 Pack 909 record sets, the rewrite default).
+                    0
+                } else {
+                    match r.order {
+                        1 => {
+                            if r.index + 1 == n {
+                                r.backward = true;
+                            }
+                            if r.index == 0 {
+                                r.backward = false;
+                            }
+                            let next = if r.backward { r.index.wrapping_sub(1) } else { r.index + 1 };
+                            if next >= n { 0 } else { next }
+                        }
+                        2 => random(0, n as i32 - 1).clamp(0, n as i32 - 1) as usize,
+                        _ => (r.index + 1) % n,
+                    }
+                };
                 let p = r.points[r.index];
                 r.move_delay = if p.dwell { random(ticks(r.dwell_range.0), ticks(r.dwell_range.1)).max(0) as u32 } else { 0 };
                 r.timer += 1;
@@ -142,7 +199,8 @@ impl Table {
                 r.anim_clock += 1;
                 r.move_clock += 1;
             }
-            let point_anim = if path { r.points[r.index].anim } else { None };
+            // (An index inherited past the points reads no point animation.)
+            let point_anim = if path { r.points.get(r.index).and_then(|p| p.anim) } else { None };
             if r.hold == 0 && r.anim_clock >= r.anim_delay.unwrap_or(0) && (!r.anims.is_empty() || point_anim.is_some()) {
                 r.anim_delay = Some(random(ticks(r.anim_range.0), ticks(r.anim_range.1)).max(0) as u32);
                 r.anim_clock = 0;
@@ -170,6 +228,60 @@ impl Table {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Order modes and slot reuse: ping-pong walks 1, 2, 1, 0, 1; random draws its index; after
+    /// a reset a record added into the slot takes the old order mode, direction and index.
+    #[test]
+    fn order_modes_and_slot_reuse() {
+        let mut t = Table::default();
+        t.add(37, 0, (2.0, 4.0), (0.0, 0.0));
+        for l in [42, 43, 44] {
+            t.add_point(37, Point::new(l, false, true));
+        }
+        t.set_order(37, 1);
+        let mut seen = Vec::new();
+        let mut random = |lo: i32, _: i32| lo;
+        for _ in 0..200 {
+            for c in t.step(&|_| false, &|_| false, &mut random) {
+                if let Command::Walk { locator, .. } = c {
+                    seen.push(locator);
+                }
+            }
+            if seen.len() >= 5 {
+                break;
+            }
+        }
+        assert_eq!(&seen[..5], &[43, 44, 43, 42, 43]);
+        // The reset keeps slot 0's ping-pong state for the next record added into it.
+        let (index, backward) = (t.records[0].index, t.records[0].backward);
+        t.reset();
+        assert!(t.records.is_empty());
+        t.add(31, 0, (2.0, 4.0), (0.0, 0.0));
+        assert_eq!((t.records[0].order, t.records[0].index, t.records[0].backward), (1, index, backward));
+        // An inherited index past the record's points starts from index 0.
+        let mut t = Table::default();
+        t.add(1, 0, (2.0, 4.0), (0.0, 0.0));
+        for l in 0..5 {
+            t.add_point(1, Point::new(l, false, false));
+        }
+        t.records[0].index = 4;
+        t.reset();
+        t.add(2, 0, (2.0, 4.0), (0.0, 0.0));
+        for l in [10, 11] {
+            t.add_point(2, Point::new(l, false, false));
+        }
+        let walks: Vec<Command> = (0..50).flat_map(|_| t.step(&|_| false, &|_| false, &mut |lo, _| lo)).filter(|c| matches!(c, Command::Walk { .. })).collect();
+        assert!(matches!(walks.first(), Some(Command::Walk { locator: 10, .. })), "{walks:?}");
+        // Random: the drawn index.
+        let mut t = Table::default();
+        t.add(0, 0, (2.0, 4.0), (0.0, 0.0));
+        for l in [3, 4, 5, 6] {
+            t.add_point(0, Point::new(l, false, false));
+        }
+        t.set_order(0, 2);
+        let walks: Vec<Command> = (0..50).flat_map(|_| t.step(&|_| false, &|_| false, &mut |_, hi| hi)).filter(|c| matches!(c, Command::Walk { .. })).take(2).collect();
+        assert!(walks.iter().all(|c| matches!(c, Command::Walk { locator: 6, .. })), "{walks:?}");
+    }
 
     /// SPEC-0043 vector: 745 entity 3 (anims 51 (2.5 s) and 147 (1.2 s), anim 2 to 5 s, dwell 5
     /// to 7 s, points 8, 9, 7 with dwell and orient).

@@ -1308,7 +1308,7 @@ fn row_text(e: Entry, dev: &DevMenu, p: &crate::play::Play) -> (String, String) 
         Entry::Wireframe => ("Wireframe (Enter to change)".into(), crate::debug_tools::wireframe_name(dev.debug.wireframe).into()),
         Entry::EventLog => ("Event log".into(), on(dev.debug.log)),
         Entry::HideHud => ("Hide HUD".into(), on(dev.debug.hide_hud)),
-        Entry::AimMarker => ("Aim marker (stand-in, R-0280)".into(), on(!dev.debug.no_aim_marker)),
+        Entry::AimMarker => ("Aim marker".into(), on(!dev.debug.no_aim_marker)),
         Entry::Neopoints => (format!("Add Neopoints ({} now)", p.state.neopoints), format!("+{}", AMOUNTS[dev.amount])),
         Entry::Flag => {
             let q = flag_quests(dev, dev.flag);

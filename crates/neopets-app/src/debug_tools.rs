@@ -41,7 +41,7 @@ pub struct Switches {
     pub wireframe: u8,
     pub log: bool,
     pub hide_hud: bool,
-    /// The stand-in aim marker is not drawn (R-0280).
+    /// The aim-view marker is not drawn (a developer switch; the marker is model 312, R-0280).
     pub no_aim_marker: bool,
     pub report: bool,
 }

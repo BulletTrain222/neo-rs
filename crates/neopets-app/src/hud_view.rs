@@ -1175,8 +1175,8 @@ fn hud_pass<const VIEW: u8>(
             }
         } else if under_node(f, n, 392) && f.values.get(&f.nodes[n].data).is_some_and(|v| v.variable == 11) {
             // SPEC-0021 Second quick panel item 5: the label shows the owned count of the selected
-            // Mote, and nothing for "No Mote" (the name beside it is not built: its format in the
-            // label is not given).
+            // Mote, and nothing for "No Mote" (the name beside it is not built: SPEC-0023 11.2
+            // and SPEC-0021 disagree on what that label shows; R-0317).
             let Some(v) = f.values.get(&f.nodes[n].data).copied() else { continue };
             let sel = inputs.mote_selection;
             let text = if sel == 255 { String::new() } else { inputs.mote_counts.get(sel as usize).copied().unwrap_or(0).to_string() };

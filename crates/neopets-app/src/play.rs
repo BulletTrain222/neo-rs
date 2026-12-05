@@ -771,7 +771,7 @@ impl Recorder {
     const KEEP: usize = 3600;
     const HISTORY: usize = 600;
     /// The columns of history.csv.
-    pub const HISTORY_HEADER: &'static str = "tick,pack,x,y,z,vx,vy,vz,state,phase,action,progress,gap,floor,no_gravity,no_snap,platform_dy,ride,ledge,hp,mp,attack,dialogue";
+    pub const HISTORY_HEADER: &'static str = "tick,pack,x,y,z,vx,vy,vz,state,phase,action,progress,gap,floor,no_gravity,no_snap,platform_dy,ledge,hp,mp,attack,dialogue";
 
     fn note(&mut self, row: String) {
         self.history.push_back(row);
@@ -1637,12 +1637,10 @@ pub struct Player {
     /// The hero's ground object on the last tick (SPEC-0018 riding): world, object index, its
     /// rotation and translation then.
     pub ride: Option<(u32, usize, neopets_sim::ride::Quat, [f32; 3])>,
-    /// A script's ride (RideObj, R-0259): the object and the hero's height above its origin.
-    pub ride_lock: Option<(usize, f32)>,
     /// The Rope Gun (SPEC-0036 Right-stick aim mode; SPEC-0033 State 27): the aim mode, the
     /// world's rope manager, state 27's phases and the right stick's converted Y this tick.
     pub aim: neopets_sim::rope::AimMode,
-    /// The aim-view marker object (SPEC-0033 section 23), drawn with a stand-in (R-0280).
+    /// The aim-view marker object (SPEC-0033 section 23), drawn with model 312 (R-0280).
     pub aim_view: neopets_sim::aimview::AimView,
     pub rope_hero: Option<neopets_sim::rope::RopeHero>,
     pub rope_y: f32,
@@ -2901,7 +2899,6 @@ impl Play {
                 face_count: 0,
                 stick_centred: true,
                 ride: None,
-                ride_lock: None,
                 aim: Default::default(),
                 aim_view: neopets_sim::aimview::AimView { lock_scale: 0.6, ..Default::default() },
                 rope_hero: None,
@@ -3968,6 +3965,7 @@ impl Play {
             let a = match c {
                 Command::Walk { entity, locator, stop, orient } => Action::WalkEntity { entity, locator, wait: false, orient, stop },
                 Command::Play { entity, anim } => Action::EntityAnim { entity, anim, looped: false, wait: false },
+                Command::MoveType { entity, kind } => Action::MoveType { entity, kind },
                 Command::Loop { entity, anim, seconds } => {
                     let playing = self.characters.iter().find(|ch| ch.pack == pack && ch.entity == Some(entity)).is_some_and(|ch| ch.anim.clip_state().action == anim);
                     if seconds == 0.0 && playing {
@@ -4576,6 +4574,11 @@ impl Play {
                     self.swap_mode = mode;
                     self.last_swap = format!("script: swap mode {mode} on tick {}", self.ticks);
                 }
+                Action::NeedHeroAlive { hero } => {
+                    if self.need_hero_alive(hero) {
+                        self.last_swap = format!("script: NeedHeroAlive({hero}) revived the partner on tick {}", self.ticks);
+                    }
+                }
                 Action::SwitchHero { hero, effects, flash } => self.script_switch(hero, effects, flash),
                 Action::ActivateHero { hero, locator, block, fade, cue } => {
                     if let Some(&e) = self.world.entries.get(locator) {
@@ -4955,6 +4958,11 @@ impl Play {
                 Action::ActorTable { set } => {
                     let cmds = level::actor_table(pack, set, &mut self.state);
                     self.entity_commands(pack, cmds);
+                }
+                Action::ActorActive { entity, on } => {
+                    if let Some(t) = self.state.entity_tables.get_mut(&pack) {
+                        t.set_active(entity, on);
+                    }
                 }
                 Action::WaitCamera => return Some(Wait::Camera),
                 Action::WaitHeroFree => return Some(Wait::HeroFree),
@@ -5428,16 +5436,6 @@ impl Play {
                     }
                 }
                 Action::WaitObj { obj } => return Some(Wait::ObjAnim(pack, obj)),
-                Action::RideObj { obj } => {
-                    // The ride's end gives gravity and the ground snap back, as leaving a ladder
-                    // does; they stayed off and a jump after the lift never came down (user's
-                    // report 65).
-                    if self.player.ride_lock.is_some() {
-                        self.player.loco.body.no_gravity = false;
-                        self.player.loco.body.no_snap = false;
-                    }
-                    self.player.ride_lock = obj.and_then(|o| self.object_pose(pack, o, 0).map(|m| (o, self.player.loco.position()[1] - m[13])));
-                }
                 Action::GroupEffects { group } => {
                     let w = [&self.world].into_iter().chain(self.other.as_ref()).find(|w| w.pack == pack);
                     let fx: Vec<usize> = w.and_then(|w| w.groups.get(group)).map(|g| g.effects.iter().filter_map(|&e| usize::try_from(e).ok()).collect()).unwrap_or_default();
@@ -5626,7 +5624,26 @@ impl Play {
                     self.quiet_slots.insert((pack, slot));
                     return self.execute(Action::LoadRegion { slot, region: Some(region) }, pack);
                 }
-                Action::BorrowSlot { slot, region } => {
+                Action::BorrowSlot { region, second } => {
+                    // The free-slot finder (SPEC-0045 question 27): a zone slot whose record runs
+                    // a cycle zone (a thread of the world with a cycle pass pending on it, not
+                    // waiting for its record), slot 0 first, slot 1 only with `second`.
+                    let cycling = |s: u8| {
+                        self.threads.iter().any(|t| t.pack == pack && t.calls.iter().take_while(|c| !matches!(c, Action::WaitWord { .. })).any(|c| matches!(c, Action::CyclePass { slot, .. } if *slot == s)))
+                    };
+                    let found = if cycling(0) {
+                        Some(0)
+                    } else if second && cycling(1) {
+                        Some(1)
+                    } else {
+                        None
+                    };
+                    let Some(slot) = found else {
+                        if std::env::var_os("NEOPETS_TRACE_BIND").is_some() {
+                            println!("      the free-slot finder found no slot of {pack} running a cycle zone: region {region} is not loaded");
+                        }
+                        return None;
+                    };
                     let saved = self.slot_regions.get(&(pack, slot)).copied();
                     self.borrowed.remove(&(pack, slot));
                     let r = self.execute(Action::LoadRegion { slot, region: Some(region) }, pack);
@@ -5647,8 +5664,9 @@ impl Play {
                         }
                     }
                 }
-                Action::ReturnSlot { slot } => {
-                    if let Some(saved) = self.borrowed.remove(&(pack, slot)) {
+                Action::ReturnSlot => {
+                    if let Some(slot) = self.borrowed.keys().filter(|k| k.0 == pack).map(|k| k.1).min() {
+                        let saved = self.borrowed.remove(&(pack, slot)).flatten();
                         return self.execute(Action::LoadRegion { slot, region: saved }, pack);
                     }
                 }
@@ -5924,10 +5942,10 @@ impl Play {
         let Some(pool) = self.pools.get(&pack) else { return false };
         let slots: Vec<(usize, neopets_sim::items::WorldItem)> = pool.slots.iter().enumerate().filter_map(|(i, s)| Some((i, (*s)?))).collect();
         let cands: Vec<neopets_sim::shop::Candidate> = slots.iter().map(|(_, it)| neopets_sim::shop::Candidate { position: it.position, flag: it.flag, ready: it.ready() }).collect();
-        // The chooser's point is the hero's position (SPEC-0050 section 3 measures distance and
-        // facing "toward the item" from the hero; R-0281 asks which point). It was the pickup
-        // search point 2.0 ahead, which put an item close in front behind the point, so the
-        // facing test failed unless the hero stood exactly in line (user report 99).
+        // The chooser's point is the hero's own position, for every test, the vertical gap
+        // included (SPEC-0050 section 3; R-0281 answered). It was the pickup search point 2.0
+        // ahead, which put an item close in front behind the point, so the facing test failed
+        // unless the hero stood exactly in line (user report 99).
         // NEOPETS_TRACE_BUY (diagnostic): the stock and the pick every 30 ticks.
         if std::env::var_os("NEOPETS_TRACE_BUY").is_some() && self.ticks % 30 == 0 {
             let h = self.player.loco.position();
@@ -11249,7 +11267,6 @@ impl Play {
         Some([w.position[0] + 3.5 * dx / len, w.position[2] + 3.5 * dz / len])
     }
 
-    /// Diagnostic: put the hero at (x, z) on the current world's ground, probed from height c.
     /// SPEC-0018 riding (the ground attach's carry): the hero's ground object is the placed
     /// object whose inline patch the probe at the feet (ceiling + 2.5) chose (not deadly ground).
     /// When it is the same object as on the last tick and the hero is at most 0.25 above the
@@ -11258,32 +11275,11 @@ impl Play {
     /// this a moving platform slid out from under him (user's report 45). The climb and hang
     /// records' owners are not built.
     fn ride_step(&mut self) {
-        // NEOPETS_TRACE_RIDE=obj: that object's pose and drawn heights and the ride lock, every 25 ticks (diagnostic).
+        // NEOPETS_TRACE_RIDE=obj: that object's pose and drawn heights, every 25 ticks (diagnostic).
         if let Some(o) = std::env::var("NEOPETS_TRACE_RIDE").ok().and_then(|v| v.trim().parse::<usize>().ok()) {
             if self.ticks % 25 == 0 {
                 let pack = self.world.pack;
-                println!("      RIDE tick {} pose {:?} drawn {:?} lock {:?} anim {:?}", self.ticks, self.object_pose(pack, o, 0).map(|m| m[13]), self.object_matrix(pack, o).map(|m| m[13]), self.player.ride_lock, self.world.object_anims.get(o).map(|a| (a.state, a.time)));
-            }
-        }
-        // A script's ride: the hero's height follows the object, with no gravity or ground snap.
-        if let Some((o, dy)) = self.player.ride_lock {
-            match self.object_pose(self.world.pack, o, 0) {
-                Some(m) => {
-                    self.player.loco.body.position[1] = m[13] + dy;
-                    self.player.loco.body.velocity = [0.0; 3];
-                    self.player.loco.body.no_gravity = true;
-                    self.player.loco.body.no_snap = true;
-                    // The carry starts afresh after the ride: its last pose of the platform is
-                    // from before the move, and its jump threw the hero into the sky.
-                    self.player.ride = None;
-                    self.player.loco.body.platform_dy = None;
-                    return;
-                }
-                None => {
-                    self.player.ride_lock = None;
-                    self.player.loco.body.no_gravity = false;
-                    self.player.loco.body.no_snap = false;
-                }
+                println!("      RIDE tick {} pose {:?} drawn {:?} anim {:?}", self.ticks, self.object_pose(pack, o, 0).map(|m| m[13]), self.object_matrix(pack, o).map(|m| m[13]), self.world.object_anims.get(o).map(|a| (a.state, a.time)));
             }
         }
         // The probe of an object's patch uses the object's pose of this tick, as the carry does;
@@ -13786,7 +13782,7 @@ impl Play {
             let (p, v, b) = (self.player.loco.position(), self.player.loco.body.velocity, &self.player.loco.body);
             let c = self.player.hero.clip_state();
             let row = format!(
-                "{},{},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{},{},{},{:.2},{:.3},{},{},{},{},{},{},{},{},{},{}",
+                "{},{},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{},{},{},{:.2},{:.3},{},{},{},{},{},{},{},{},{}",
                 self.ticks,
                 self.world.pack,
                 p[0],
@@ -13804,7 +13800,6 @@ impl Play {
                 b.no_gravity as u8,
                 b.no_snap as u8,
                 b.platform_dy.map_or(String::new(), |d| format!("{d:.3}")),
-                self.player.ride_lock.map_or(String::new(), |r| r.0.to_string()),
                 self.player.ledge.as_ref().map_or(String::new(), |l| format!("{:?}", l.state)),
                 self.player.hero_hp,
                 self.player.hero_mp,
@@ -14075,11 +14070,12 @@ impl Play {
         if let Some(id) = used {
             self.use_item(id as u16);
         }
-        // No attack without a weapon (the user's report and this build's rule, pending R-0132:
-        // SPEC-0036 lets an unarmed hero swing for 0 damage, but the attack selector's "attack
-        // kind 0 or 1" gate of SPEC-0033 is not defined): the attack input is dropped while the
-        // active hero's weapon-family entry (Tor's sword, Roberta's wand) is empty.
-        if self.equipment.entries[0][self.hero_index.min(1)].is_none() {
+        // No attack without a weapon (SPEC-0033 Behavior 1A, "Attack press without a weapon";
+        // R-0132 answered): with the weapons sheathed, R2 and Circle do nothing while the active
+        // hero's weapon-family entry (Tor's sword, Roberta's wand) is empty; with the weapons
+        // drawn the entry is not tested. This build drops the input; the selector's "handled"
+        // report that stops the rest of the chain on that tick is not reproduced.
+        if !self.player.weapon_drawn && self.equipment.entries[0][self.hero_index.min(1)].is_none() {
             input.attack = false;
             repeat = false;
         }
@@ -17077,6 +17073,27 @@ impl Play {
         if mp > 0 {
             self.player.hero_mp = (self.player.hero_mp + mp).min(self.player.hero_mp_max);
         }
+    }
+
+    /// NeedHeroAlive(h) (SPEC-0055 section 7): only for h 0 or 1 with that hero in the death
+    /// state (the selected hero in the death state; a parked hero at 0 HP or killed while
+    /// parked). The revive helper then acts on the partner of the active hero, never on h as
+    /// such: in swap mode 2 with the partner dead it goes to idle with its health at the maximum.
+    /// Returns whether it revived.
+    fn need_hero_alive(&mut self, hero: u8) -> bool {
+        let parked_dead = self.parked.as_ref().is_some_and(|p| p.hp <= 0 || p.down);
+        let named_dead = match hero {
+            0 | 1 if hero as usize == self.hero_index => self.player.loco.state == hero_states::DEAD,
+            0 | 1 => parked_dead,
+            _ => false,
+        };
+        if !named_dead || self.swap_mode != 2 || !parked_dead {
+            return false;
+        }
+        let Some(p) = self.parked.as_mut() else { return false };
+        p.hp = p.hp_max;
+        p.down = false;
+        true
     }
 
     /// SPEC-0021 item 57, the Starlight Potion: the one item-effect object, placed 2.0 ahead of the
@@ -20720,7 +20737,7 @@ impl Play {
         let eye = self.player.camera.eye;
         let toward = |p: [f32; 3]| add(p, scale(unit(sub_v(eye, p)), 0.2));
         // The base point and axis of the held weapon: attach point 0 (SPEC-0036 Attack-id spawn dispatch). A sheathed
-        // sword has no line or tip light: the user's report of the game; the driver's words leave it open (R-0227).
+        // sword has no line or tip light (SPEC-0034 3.17; R-0227 answered, G-117: only while the weapon is drawn).
         let drawn = self.player.weapon_drawn;
         let (base, z0) = self.weapon_line().unwrap_or((pos, z0));
         let n = toward(add(base, scale(z0, 0.48)));
@@ -22410,9 +22427,7 @@ impl Play {
     fn hero_contacts(&mut self, primary: bool) -> bool {
         let (world, other) = (&self.world, self.other.as_ref());
         let search_other = buffers::may_swap(world.buffer, self.boot.neighbour_ok(world.pack, world.kind, world.pack));
-        // A script's ride (R-0259) moves the hero with its object: no wall, box or ceiling push
-        // takes him off it (pack 956's lift shaft held him at 46.6 while the platform went on).
-        let noclip = self.cheats.noclip || self.player.ride_lock.is_some();
+        let noclip = self.cheats.noclip;
         let hero_state = self.player.loco.state;
         let block_contact = !noclip && !matches!(self.player.loco.state, 18 | 19 | 30 | 41 | 58);
         let wall_contact = !noclip && !matches!(self.player.loco.state, 21 | 23 | 30 | 35 | 37 | 38 | 41 | 47);
@@ -22970,7 +22985,7 @@ impl Play {
         }
         let _ = seat;
         (p.hold, p.hang, p.line_hang, p.ledge, p.ledge_record, p.climb, p.ladder, p.panel) = (None, None, None, None, None, None, None, None);
-        (p.ride, p.ride_lock, p.rope_hero, p.r_attack, p.carried, p.lock, p.held_at) = (None, None, None, None, None, None, None);
+        (p.ride, p.rope_hero, p.r_attack, p.carried, p.lock, p.held_at) = (None, None, None, None, None, None);
         p.hero_shots.clear();
         p.hero_flash = 0;
         p.hero_trail = None;

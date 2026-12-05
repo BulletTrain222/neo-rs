@@ -1,6 +1,6 @@
 //! Movies: the boot program's movie name table (SPEC-0026 Movie name table) and the Bink file
-//! header (SPEC-0008 Movie files). The frame data is not decoded: no spec describes the Bink
-//! stream yet (specs/REQUESTS.md R-0112).
+//! header (SPEC-0008 Movie files). The frames are decoded by `crate::bink` (SPEC-0008 Movie
+//! decoder build guide).
 use crate::{Disc, elf};
 
 /// SPEC-0026: 92 pointers to NUL-terminated names, in the boot program's data.

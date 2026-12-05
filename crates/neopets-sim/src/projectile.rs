@@ -3,10 +3,12 @@
 //! the per-tick update (owner check, area mode, lifetime, motion with gravity and homing, the
 //! hero hit test, the ground test), and the straight, homing, ballistic and lobbed launches.
 //!
-//! Not covered: the effects and trails (SPEC-0034), the hold word, the mote eater's drain (built by the host from the event), the
-//! summon of a lobbed shot (Behavior 31), the owner's own block query after a reflection (enemies do not guard
-//! here), and the shield Mote's charge. The world itself (walls, primitives, blocks, placed
-//! objects) is tested by the host (`Env::wall`, `Env::solid`).
+//! The host carries out what the events ask: the shot's effects (`Event::Effect`; the flight
+//! effects and the trail entry are drawn by the host, SPEC-0034), the mote eater's drain, the
+//! summon of a lobbed shot (`Event::Summon`, Behavior 31) and the shield Mote's charge on a
+//! reflection (`Event::Reflected`). Not covered: the hold word and the owner's own block query
+//! after a reflection (enemies do not guard here). The world itself (walls, primitives, blocks,
+//! placed objects) is tested by the host (`Env::wall`, `Env::solid`).
 
 use crate::hero::Vec3;
 use crate::rng::Rng;
@@ -84,7 +86,7 @@ pub enum Event {
     Owner { id: u64, damage: f32, hit: bool, status: (i32, i32, i32) },
     /// A spell (kinds 2 to 7) touched its target, stored in the key (SPEC-0038 Behavior 43).
     SpellHit { kind: i32, target: u64 },
-    /// A kind-8 release: the keyed summon (not spawned yet).
+    /// A kind-8 release: the keyed summon (spawned by the host).
     Summon { key: i32, at: Vec3, owner: Option<u64> },
     /// One of the shot's effect ids plays at a point (ids 2 to 5; -1 is not sent).
     Effect { id: i32, at: Vec3 },

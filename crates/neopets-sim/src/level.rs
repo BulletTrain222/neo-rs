@@ -81,13 +81,17 @@ pub enum Action {
     /// (ItemActivate can still place them; SPEC-0041 800 stage D).
     LoadRegionQuiet { slot: u8, region: u32 },
     /// The 1023 chase start's slot-swap thread with argument 0 (SPEC-0045 question 27, R-0028):
-    /// the region the slot holds is saved and `region` loaded in its place. While borrowed, the
-    /// district zones' loads leave the slot alone (this build's hold; the user's report 189: a
-    /// zone took the slot back mid-scene and Heermedjet vanished before the camera reached him).
-    BorrowSlot { slot: u8, region: u32 },
+    /// the free-slot finder picks zone slot 0 when it runs a cycle zone, else zone slot 1 when it
+    /// runs one and `second` (the set-0 enable) holds, else none, and then nothing is loaded
+    /// (G-199). The region the slot holds is saved and `region` loaded in its place. While
+    /// borrowed, the district zones' loads leave the slot alone (this build's hold, R-0293; the
+    /// user's report 189: a zone took the slot back mid-scene and Heermedjet vanished before the
+    /// camera reached him).
+    BorrowSlot { region: u32, second: bool },
     /// The slot-swap thread with argument 1 at the scene's end: the saved region is loaded back
-    /// (the slot emptied when it held none) and the slot is the zones' again.
-    ReturnSlot { slot: u8 },
+    /// (the slot emptied when it held none) and the slot is the zones' again. Nothing when the
+    /// finder found no slot (what the original's restore then does is not established).
+    ReturnSlot,
     /// A zone reload (SPEC-0045 1023, the chase's catch): when one of the zone slots holds
     /// trigger `index`'s plain zone, that slot is reset and reloaded with the zone's replacement
     /// test applied now (`village_zone_regions`); when none holds it, nothing loads.
@@ -211,6 +215,9 @@ pub enum Action {
     SlotCharacter { region: u32, n: usize, on: bool },
     /// The module's entity-control table cleared and refilled with set `set` (`actor_table`).
     ActorTable { set: u16 },
+    /// Set active(entity, on) of the module's entity-control table: parks or wakes a record
+    /// (SPEC-0043 Setup steps).
+    ActorActive { entity: usize, on: bool },
     /// The script waits until the camera play has ended (polls IsAnimatedCameraActiveAndFinished).
     WaitCamera,
     /// The script waits while the hero is occupied (IsHeroOccupied).
@@ -299,6 +306,11 @@ pub enum Action {
     MiamouseDisable,
     /// SetHeroSwapMode (SPEC-0030 row 167; SPEC-0053 3.1).
     SwapMode { mode: u32 },
+    /// NeedHeroAlive(h) (SPEC-0030 row 178; SPEC-0055 section 7): when hero h (0 Tor, 1 Roberta)
+    /// is in the death state, the revive helper runs: in swap mode 2 a dead partner of the active
+    /// hero (whatever h is) goes to idle at full health. Emitted for both heroes in turn; the
+    /// script's IsHeroDead test before each call is the call's own death gate.
+    NeedHeroAlive { hero: u8 },
     /// SwitchHero(h, a, b) (row 173; SPEC-0053 3.2 and 3.5): a request to hero h with a as the
     /// first flag (swap sound and effects), b as the second (the white flash) and extra flag 0;
     /// no request when h is -1 or already selected.
@@ -450,9 +462,6 @@ pub enum Action {
     GroupLight { group: usize, camera: bool },
     /// Wait, one tick at a time, while an object of the thread's world animates.
     WaitObj { obj: usize },
-    /// This build's scripted ride (R-0259): the hero keeps his height above object `obj` each
-    /// tick until `None`; for a lift whose platform owns no ground patch the carry can follow.
-    RideObj { obj: Option<usize> },
     /// StopTimer (running off; SPEC-0030 row 248).
     StopTimer,
     /// StartHeroLongFall (SPEC-0030 row 280): the active hero to state 48.
@@ -1875,10 +1884,12 @@ pub fn on_init(pack: u32, state: &mut GameState) -> Vec<Action> {
         // SPEC-0041 1394 Init: objects 3 to 6, 10, 12, 14, 16 and 1 off, 7 and 8 at their end; the
         // kill zones (S0, 0 to 10), S11 to S14, the levers (15, 18, 16, 17); flag 0 is clear in
         // play: object 9 off, effect 3 stopped, swap mode 3. Checkpoint words 21 and 22 start at
-        // locator 0 and camera 2; the sounds of objects 3 and 4 (13, 0.0 to 1.0). The dead-hero
-        // revive is not reproduced; the hero-death callback is on_hero_death.
+        // locator 0 and camera 2; the sounds of objects 3 and 4 (13, 0.0 to 1.0). First a dead
+        // parked hero is revived (NeedHeroAlive for hero 0, then hero 1; SPEC-0055 section 7);
+        // the hero-death callback is on_hero_death.
         1394 => {
-            let mut v: Vec<Action> = [3, 4, 5, 6, 10, 12, 14, 16, 1].map(|obj| Action::InitObjOn { obj, end: false }).to_vec();
+            let mut v = vec![Action::NeedHeroAlive { hero: 0 }, Action::NeedHeroAlive { hero: 1 }];
+            v.extend([3, 4, 5, 6, 10, 12, 14, 16, 1].map(|obj| Action::InitObjOn { obj, end: false }));
             v.extend([7, 8].map(|obj| Action::InitObjOn { obj, end: true }));
             v.extend([3, 4].map(|obj| Action::AddAnimObjSound { obj, cue: 13, a: 0.0, b: 1.0 }));
             v.extend((0..=10).map(|i| reg(i, 0)));
@@ -4079,9 +4090,11 @@ fn chase_start(state: &mut GameState) -> Vec<Action> {
     // The thief (entity 0, region 1024 record 0 per SPEC-0058 step 6) and Heermedjet (entity 1,
     // region 1025) for the scene; which set the slot-swap thread loads is R-0028.
     let quick = |ticks: u32| [FadeColour { out: true, colour: [255, 255, 255], seconds: ticks as f32 / 60.0, wait: true }, FadeColour { out: false, colour: [255, 255, 255], seconds: 0.0, wait: false }];
-    // Heermedjet's slot is borrowed for the scene (slot 1, the free-slot finder's usual pick) and
-    // handed back at its end (`ReturnSlot` before step 2).
-    let mut v = vec![HoldHero, HeroAnim { anim: 0, wait: false }, FadeOut { seconds: 1.0, wait: true }, BorrowSlot { slot: 1, region: 1023 + 1 + 1 }, LoadRegion { slot: 2, region: Some(1024) }, WaitLoads];
+    // Heermedjet's slot is borrowed for the scene (the free-slot finder's pick; zone slot 1 is
+    // enabled in set 0, flags 10 and 11 clear) and handed back at its end (`ReturnSlot` before
+    // step 2). The first direct slot (slot 2 in set 0) is reset and given the thief.
+    let second = !state.flag(10) && !state.flag(11);
+    let mut v = vec![HoldHero, HeroAnim { anim: 0, wait: false }, FadeOut { seconds: 1.0, wait: true }, BorrowSlot { region: 1023 + 1 + 1, second }, LoadRegion { slot: 2, region: Some(1024) }, WaitLoads];
     // SetAI_MovementType: entity 1 runs fast for its walk to 495, entity 0 for its walk to 500,
     // and walks again for 502 (the scene's calls), then step 2 sets entity 0 to fast run for the
     // chase.
@@ -4112,7 +4125,7 @@ fn chase_start(state: &mut GameState) -> Vec<Action> {
     v.extend([DeactivateObj { obj: 4 }, cam(21), Converse { entity: 1, line: 27 }]);
     v.extend([walk(1, 499), wait(1.0), cam(22), MoveEntity { entity: 0, locator: 501, face: true }, MoveType { entity: 0, kind: 0 }, walk(0, 502), wait(1.5)]);
     v.extend([FadeOut { seconds: 2.0, wait: true }, LetterBox { on: false, seconds: 0.0, wait: false }, MoveEntity { entity: 0, locator: 477, face: true }]);
-    v.extend([EntityAnim { entity: 0, anim: 48, looped: true, wait: false }, ReturnSlot { slot: 1 }, ReturnCamera { preset: -1, release: true }, FadeIn { seconds: 1.0, wait: true }]);
+    v.extend([EntityAnim { entity: 0, anim: 48, looped: true, wait: false }, ReturnSlot, ReturnCamera { preset: -1, release: true }, FadeIn { seconds: 1.0, wait: true }]);
     // Step 2: SetAI_MovementType(0, 2), the parcel is taken and the chase starts.
     v.extend([MoveType { entity: 0, kind: 2 }, NavmeshAssign { entity: 0, mesh: 6 }]);
     state.remove_all(32);
@@ -11204,7 +11217,8 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
             }
         }
         // 1397 X13 (word 30 set: 102 at load or E12 run; the first tick inside): a white fade of
-        // 0.4 s, value 60 for eW 159 and its load (no load colour here).
+        // 0.4 s, value 60 for eW 159 and its load with the white load colour (SPEC-0042, the
+        // whole-area pass's exit fade colour).
         (1397, 13) if call.object && state.word(pack, 30) == 1 && call.state == 1 => {
             state.set_word(pack, 30, 2);
             state.blackboard.insert((2, 159), 60);
@@ -11212,6 +11226,7 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
                 Action::FadeColour { out: true, colour: [255; 3], seconds: 0.4, wait: false },
                 Action::HoldHero,
                 wait(0.4),
+                Action::LoadColour { colour: [255; 3] },
                 Action::ReplaceExterior { slot: 159, plane: -1 },
             ]);
         }
@@ -14073,9 +14088,12 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
         }
         // SPEC-0039 1244 trigger 0 (handler 1): the first fire with 272 clear in swap mode 2, the
         // story switch to Roberta at locator 16 and her scene; it ends locked to Roberta (mode
-        // 1). NeedHeroAlive and the weapon sheathe sound are not reproduced.
+        // 1). First a dead parked hero is revived (NeedHeroAlive for hero 0, then hero 1;
+        // SPEC-0055 section 7). The weapon sheathe sound is not reproduced.
         (1244, 1) if first && !state.flag(272) && state.hero.swap_mode == 2 => {
             out.actions.extend([
+                Action::NeedHeroAlive { hero: 0 },
+                Action::NeedHeroAlive { hero: 1 },
                 Action::HoldHero,
                 Action::Equip { on: false },
                 Action::FadeOut { seconds: 1.0, wait: true },
@@ -16426,8 +16444,9 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
             // the flag-110 step has ended (bit 2 of its word) and 1 s more: camera 30 (waited),
             // entity 31 to 69, line 185, camera 31, 15 ticks, line 186, camera 30 (waited), line
             // 187, the camera returned, line 188. One talk at a time (the original's thread runs
-            // them in turn; here word 42 is set while one runs). Not reproduced: the parking of
-            // entity 31's control record and the 107 talk's partner flag.
+            // them in turn; here word 42 is set while one runs). The 108, 109 and 110 talks park
+            // entity 31's control record before the move and wake it after the talk. Not
+            // reproduced: the 107 talk's partner flag.
             if !state.flag(117) && !state.flag(123) && state.word(pack, 42) == 0 && !dialog {
                 let next = (107u16..=110).enumerate().find(|&(k, f)| state.flag(f) && state.word(pack, 10 + k as u8) == 0 && (f != 110 || state.word(pack, 5) & 2 != 0));
                 if let Some((k, f)) = next {
@@ -16436,10 +16455,11 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
                     let talk = |line| Action::Converse { entity: 31, line };
                     let cam30 = Action::PlayCamera { track: 30, wait: true, end: 1, speed: 1.0 };
                     let to69 = Action::MoveEntity { entity: 31, locator: 69, face: true };
+                    let (park, wake) = (Action::ActorActive { entity: 31, on: false }, Action::ActorActive { entity: 31, on: true });
                     match f {
                         107 => out.extend([talk(181), release_camera(), talk(182)]),
-                        108 | 109 => out.extend([cam30, to69, talk(if f == 108 { 183 } else { 184 }), release_camera()]),
-                        _ => out.extend([wait(1.0), cam30, to69, talk(185), camera(31), Action::Sleep { ticks: 15 }, talk(186), cam30, talk(187), release_camera(), talk(188)]),
+                        108 | 109 => out.extend([cam30, park, to69, talk(if f == 108 { 183 } else { 184 }), release_camera(), wake]),
+                        _ => out.extend([wait(1.0), cam30, park, to69, talk(185), camera(31), Action::Sleep { ticks: 15 }, talk(186), cam30, talk(187), release_camera(), talk(188), wake]),
                     }
                     out.push(Action::Bits { word: 42, set: 0, clear: 1 });
                 }
@@ -16455,7 +16475,7 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
                 out.extend([Action::HoldHero, Action::MoveHero { locator: 7 }, Action::PlayCamera { track: 7, wait: false, end: 1, speed: 1.0 }]);
                 out.push(Action::PlaySound { cue: 5, locator: None });
                 out.extend([Action::PlayAnim { obj: 10, speed: 1.0, wait: false }, Action::PlayAnim { obj: 11, speed: 1.0, wait: true }, Action::Bits { word: 5, set: 2, clear: 0 }]);
-                out.extend([Action::DeactivateObj { obj: 3 }, Action::InitObjOn { obj: 2, end: false }]);
+                out.extend([Action::DeactivateObj { obj: 3 }, Action::InitObjOn { obj: 2, end: false }, Action::ActorTable { set: 1 }]);
                 if state.flag(117) || state.flag(123) {
                     out.push(release_camera());
                 }
@@ -16475,6 +16495,7 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
                 if !(state.stage() == Some(2) && !state.flag(147)) {
                     out.push(Action::MoveType { entity: 31, kind: 1 });
                 }
+                out.push(Action::ActorTable { set: 1 });
             }
             if !state.flag(111) && state.has_item(6) && state.flag(110) {
                 state.set(111, true);
@@ -16493,9 +16514,11 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
             // Flag 114 (Hubert sends Tor for the pliers).
             if state.flag(114) && !state.flag(115) && !dialog {
                 state.set(115, true);
-                out.extend([Action::HoldHero, fade_out(), Action::LoadRegion { slot: 3, region: Some(927) }, Action::WaitLoads]);
+                // The control table reset as it starts and the records rebuilt before its last
+                // fade in (SPEC-0045 909 Pump-stage record).
+                out.extend([Action::HoldHero, Action::ActorTable { set: 0 }, fade_out(), Action::LoadRegion { slot: 3, region: Some(927) }, Action::WaitLoads]);
                 out.extend([Action::MoveEntity { entity: 44, locator: 15, face: true }, fade_on(), camera(12), wait(0.5)]);
-                out.extend([walk(44, 16), wait(4.0), fade_out(), release_camera(), fade_on()]);
+                out.extend([walk(44, 16), wait(4.0), fade_out(), release_camera(), Action::ActorTable { set: 1 }, fade_on()]);
             }
             // Flag 117 (the pliers handed over). Part A: Hubert repairs the pump (his animation
             // 110, object 19 run backward, the leaks' effects 3 and 4 stopped) and walks back.
@@ -16507,11 +16530,12 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
                 // The walk to locator 16 turns Hubert to the locator's facing, toward the pump
                 // (R-0291; before it, the plain walk left him facing where Tor stood: report 169).
                 let to_pump = walk_orient(44, 16);
-                out.extend([Action::HoldHero, fade_out(), Action::MoveHero { locator: 17 }, fade_on(), camera(12), to_pump, wait(2.0)]);
+                out.extend([Action::HoldHero, Action::ActorTable { set: 0 }, fade_out(), Action::MoveHero { locator: 17 }, fade_on(), camera(12), to_pump, wait(2.0)]);
                 out.extend([Action::PlaySound { cue: 12, locator: None }, Action::EntityAnim { entity: 44, anim: 110, looped: false, wait: true }, wait(1.0)]);
                 out.extend([Action::PlayAnim { obj: 19, speed: -1.0, wait: false }, wait(0.5), Action::StopEffect { slot: 3 }, Action::StopEffect { slot: 4 }, wait(2.0), Action::Sleep { ticks: 1 }]);
                 out.extend([walk(44, 15), wait(3.0), fade_out()]);
-                out.extend([Action::LoadRegion { slot: 3, region: Some(926) }, Action::LoadRegion { slot: 3, region: Some(928) }, Action::WaitLoads]);
+                // The end of part A: slot R with j 16 and the records rebuilt; then region 928.
+                out.extend([Action::LoadRegion { slot: 3, region: Some(926) }, Action::ActorTable { set: 1 }, Action::LoadRegion { slot: 3, region: Some(928) }, Action::WaitLoads]);
                 out.extend([Action::SetFlag { flag: 119, on: true }, Action::DeactivateObj { obj: 8 }, Action::DeactivateObj { obj: 7 }, Action::InitObjOn { obj: 6, end: false }]);
                 out.extend([Action::MoveEntity { entity: 45, locator: 21, face: true }, wait(0.1), camera(15), fade_on(), walk_orient(45, 23), wait(3.0)]);
                 out.extend([Action::PlayAnim { obj: 6, speed: 1.0, wait: true }, fade_out()]);
@@ -16662,11 +16686,16 @@ pub fn entity_setup(pack: u32, state: &mut GameState) -> Vec<crate::entityctl::C
             add(&mut t, 1, 74, (5.0, 8.0), dwell, &[(146, 2.5), (147, 2.5)], &[]);
             add(&mut t, 3, 0, (2.0, 5.0), (5.0, 7.0), &[(51, 2.5), (147, 1.2)], &[(8, true, true), (9, true, true), (7, true, true)]);
         }
+        // SPEC-0043 1173: its points taken in random order (mode 2).
         1173 => {
             let points = [(3, true, true), (4, true, false), (5, false, false), (6, false, false)];
             add(&mut t, 0, 0, (1.0, 3.0), dwell, &[(54, 2.5), (49, 2.5), (52, 2.5), (62, 2.5), (55, 2.5)], &points);
+            t.set_order(0, 2);
         }
         1407 => add(&mut t, 0, 0, (8.0, 14.0), (5.0, 7.0), &std3, &[]),
+        // 909's and 1098's records come from their scripts (`actor_table`); their tables start
+        // empty at each load (the static constructor).
+        909 | 1098 => {}
         // SPEC-0044 1411: one of two sets by 98 (entity 0 idle 50).
         1411 => {
             let anims = [(51, 2.5), (40, 2.5), (95, 2.5), (96, 2.5), (42, 2.5), (41, 2.5)];
@@ -16685,20 +16714,18 @@ pub fn entity_setup(pack: u32, state: &mut GameState) -> Vec<crate::entityctl::C
     out
 }
 
-/// A script's change of its module's table (`Action::ActorTable`): cleared, then set `set` added
-/// (0: none). SPEC-0045 1098, Idle-actor records.
+/// A script's change of its module's table (`Action::ActorTable`): reset (each slot keeps its
+/// order mode, direction, index and anim timer: SPEC-0043 Slot reuse), then set `set` added (0:
+/// none). SPEC-0045 1098, Idle-actor records (a record with points takes them in random order);
+/// 909's one record builder is set 1 (`farm_records`).
 pub fn actor_table(pack: u32, set: u16, state: &mut GameState) -> Vec<crate::entityctl::Command> {
-    use crate::entityctl::{Point, Table};
-    // SPEC-0045 1163's Harlag cutscene: entity 15's record parked (15), then woken again (0; the
-    // table is made again, so its intervals are drawn again).
-    if pack == 1163 {
-        if set == 0 {
-            return entity_setup(pack, state);
-        }
-        if let Some(t) = state.entity_tables.get_mut(&pack) {
-            t.records.retain(|r| r.entity != set as usize);
-        }
-        return Vec::new();
+    use crate::entityctl::Point;
+    let mut t = state.entity_tables.remove(&pack).unwrap_or_default();
+    t.reset();
+    if pack == 909 {
+        let out = if set == 1 { farm_records(state, &mut t) } else { Vec::new() };
+        state.entity_tables.insert(pack, t);
+        return out;
     }
     /// Entity, idle clip, animation interval, animations, points.
     type Actor = (usize, u32, (f32, f32), &'static [u32], &'static [usize]);
@@ -16708,7 +16735,6 @@ pub fn actor_table(pack: u32, set: u16, state: &mut GameState) -> Vec<crate::ent
         (1098, 14) => &[(40, 0, (4.0, 6.0), &[40, 41, 95], &[54, 55, 56, 57]), (19, 65, (8.0, 12.0), &[72, 66], &[]), (22, 65, (8.0, 12.0), &[72, 66], &[])],
         _ => &[],
     };
-    let mut t = Table::default();
     let mut out = Vec::new();
     for &(e, idle, anim, anims, points) in actors {
         out.extend(t.add(e, idle, anim, (3.0, 4.0)));
@@ -16718,9 +16744,52 @@ pub fn actor_table(pack: u32, set: u16, state: &mut GameState) -> Vec<crate::ent
         for &l in points {
             t.add_point(e, Point::new(l, true, true));
         }
+        if !points.is_empty() {
+            t.set_order(e, 2);
+        }
     }
     state.entity_tables.insert(pack, t);
     out
+}
+
+/// SPEC-0043 Pack 909 record sets (SPEC-0045 909 Pump-stage record, Order mode of entity 37):
+/// the stage is the highest set flag of 6 to 1. Stage 2 with flag 147 clear: entities 40 and 48
+/// only. Otherwise: with flag 111, SetAI_MovementType(31, 1) and entity 31; always entity 37;
+/// then with 114 set and 117 clear entity 44 (Hubert at the pump) and entity 37 in random order,
+/// else entity 43 and entity 37 in ping-pong order. Points have the dwell and orient flags unless
+/// marked; the table was reset by the caller.
+fn farm_records(state: &GameState, t: &mut crate::entityctl::Table) -> Vec<crate::entityctl::Command> {
+    use crate::entityctl::{Command, Point};
+    let mut out = Vec::new();
+    let mut add = |t: &mut crate::entityctl::Table, e: usize, idle: u32, anim: (f32, f32), dwell: (f32, f32), anims: &[(u32, f32)], points: &[(usize, bool)]| {
+        out.extend(t.add(e, idle, anim, dwell));
+        for &(a, s) in anims {
+            t.add_anim(e, a, s);
+        }
+        for &(l, d) in points {
+            t.add_point(e, Point::new(l, d, true));
+        }
+    };
+    if state.stage() == Some(2) && !state.flag(147) {
+        add(t, 40, 78, (6.0, 12.0), (3.0, 4.0), &[(76, 2.5), (83, 2.5)], &[]);
+        add(t, 48, 76, (10.0, 12.0), (3.0, 4.0), &[(96, 2.5)], &[]);
+        return out;
+    }
+    let mut first = Vec::new();
+    if state.flag(111) {
+        first.push(Command::MoveType { entity: 31, kind: 1 });
+        add(t, 31, 0, (2.0, 4.0), (3.0, 5.0), &[(25, 2.0), (27, 2.0), (28, 2.0), (48, 2.0), (96, 2.0)], &[(37, true), (36, true), (35, true), (32, true)]);
+    }
+    add(t, 37, 0, (2.0, 4.0), (3.0, 6.0), &[(80, 1.2), (95, 2.5), (91, 2.5), (51, 2.5)], &[(42, true), (43, true), (44, true), (45, true), (46, true)]);
+    if state.flag(114) && !state.flag(117) {
+        add(t, 44, 0, (5.0, 7.0), (3.0, 4.0), &[(41, 1.0), (51, 2.5), (25, 3.0)], &[(16, true)]);
+        t.set_order(37, 2);
+    } else {
+        add(t, 43, 0, (2.0, 4.0), (5.0, 7.0), &[(91, 2.5), (54, 2.5), (41, 1.2)], &[(55, true), (56, false), (57, true)]);
+        t.set_order(37, 1);
+    }
+    first.extend(out);
+    first
 }
 
 /// One tick of a module's shared entity-control table (its Update's call).
@@ -17834,6 +17903,9 @@ pub fn on_activate(pack: u32, state: &mut GameState) -> Vec<Action> {
                 }
                 _ => {}
             }
+            // The thread ends with the entity-control record builder in every stage (SPEC-0043
+            // Pack 909 record sets).
+            actions.push(Action::ActorTable { set: 1 });
             actions
         }
         1023 => {
@@ -19341,12 +19413,12 @@ fn castle_scene_39() -> Vec<Action> {
 /// SPEC-0045 1163's Harlag cutscene: lines 21 to 26 under cameras 6 and 5 in turn.
 fn harlag_scene() -> Vec<Action> {
     use Action::*;
-    let mut v = vec![HoldHero, FadeOut { seconds: 0.5, wait: true }, LetterBox { on: true, seconds: 0.0, wait: false }, MoveHero { locator: 27 }, ActorTable { set: 15 }];
+    let mut v = vec![HoldHero, FadeOut { seconds: 0.5, wait: true }, LetterBox { on: true, seconds: 0.0, wait: false }, MoveHero { locator: 27 }, ActorActive { entity: 15, on: false }];
     v.extend([DefaultIdle { entity: 15, anim: 67 }, EntityAnim { entity: 15, anim: 67, looped: true, wait: false }, FadeIn { seconds: 0.5, wait: false }, WalkHero { locator: 26, wait: false, orient: false }]);
     v.extend([PlayCamera { track: 4, wait: true, end: 1, speed: 0.5 }, wait(1.0), FadeOut { seconds: 0.7, wait: true }, camera(6), FadeIn { seconds: 0.4, wait: false }]);
     v.extend([Converse { entity: 15, line: 21 }, camera(5), EntityAnim { entity: 15, anim: 71, looped: false, wait: true }, Converse { entity: 15, line: 22 }]);
     v.extend([camera(6), Converse { entity: 15, line: 23 }, camera(5), Converse { entity: 15, line: 24 }, camera(6), Converse { entity: 15, line: 25 }, camera(5), Converse { entity: 15, line: 26 }]);
-    v.extend([FadeOut { seconds: 0.5, wait: true }, LetterBox { on: false, seconds: 0.0, wait: false }, release_camera(), ReleaseEntity { entity: 15 }, ActorTable { set: 0 }, FadeIn { seconds: 0.5, wait: false }]);
+    v.extend([FadeOut { seconds: 0.5, wait: true }, LetterBox { on: false, seconds: 0.0, wait: false }, release_camera(), ReleaseEntity { entity: 15 }, ActorActive { entity: 15, on: true }, FadeIn { seconds: 0.5, wait: false }]);
     v.push(SetFlag { flag: 195, on: true });
     v
 }
@@ -23439,7 +23511,7 @@ mod tests {
         // The ride (animated trigger 9, routine 30) from the bottom: walk to 43, held over
         // object 9 for the move up; the plain calls stay out until its end clears word 5.
         let ride = on_trigger(956, 30, enter(0), &mut s).actions;
-        assert!(ride.contains(&Action::WalkHero { locator: 43, wait: false, orient: true }) && !ride.iter().any(|a| matches!(a, Action::RideObj { .. })) && ride.contains(&Action::PlayAnim { obj: 9, speed: 1.0, wait: false }));
+        assert!(ride.contains(&Action::WalkHero { locator: 43, wait: false, orient: true }) && ride.contains(&Action::PlayAnim { obj: 9, speed: 1.0, wait: false }));
         assert!(on_trigger(956, 8, enter(8), &mut s).actions.is_empty() && on_trigger(956, 30, enter(0), &mut s).actions.is_empty());
         s.set_word(956, 5, 0);
         assert!(on_trigger(956, 30, enter(0), &mut s).actions.contains(&Action::WalkHero { locator: 44, wait: false, orient: true }));
@@ -23769,7 +23841,8 @@ mod tests {
         assert!(s.flag(595) && s.blackboard.get(&(1, 157)) == Some(&-1));
         // 1394: flag 0 and the checkpoint respawn; a second death while it runs starts nothing.
         let mut s = GameState::default();
-        on_init(1394, &mut s);
+        let init = on_init(1394, &mut s);
+        assert_eq!(&init[..2], &[Action::NeedHeroAlive { hero: 0 }, Action::NeedHeroAlive { hero: 1 }], "the revive comes first");
         let (flag, v) = on_hero_death(1394, 0, &mut s).unwrap();
         assert!(!flag && v.contains(&Action::MoveHero { locator: 0 }));
         assert!(on_hero_death(1394, 0, &mut s).unwrap().1.is_empty());
@@ -24997,7 +25070,9 @@ mod tests {
         assert!(!says(&on_update(909, &mut s, false), 183), "one talk at a time");
         s.set_word(909, 42, 0);
         let second = on_update(909, &mut s, false);
-        assert_eq!(&second[..2], &[Action::PlayCamera { track: 30, wait: true, end: 1, speed: 1.0 }, Action::MoveEntity { entity: 31, locator: 69, face: true }]);
+        // Entity 31's control record is parked before the move and woken after the talk.
+        assert_eq!(&second[..3], &[Action::PlayCamera { track: 30, wait: true, end: 1, speed: 1.0 }, Action::ActorActive { entity: 31, on: false }, Action::MoveEntity { entity: 31, locator: 69, face: true }]);
+        assert!(at(&second, &Action::ActorActive { entity: 31, on: true }) > at(&second, &Action::Converse { entity: 31, line: 183 }));
         assert!(says(&second, 183));
         s.set_word(909, 42, 0);
         assert!(says(&on_update(909, &mut s, false), 184));
@@ -25289,6 +25364,8 @@ mod tests {
         let a = on_trigger(1244, 1, call, &mut s).actions;
         assert!(a.contains(&Action::ActivateHero { hero: 1, locator: 16, block: false, fade: false, cue: false }));
         assert_eq!(a.last(), Some(&Action::SwapMode { mode: 1 }));
+        // First a dead parked hero is revived (NeedHeroAlive for hero 0, then hero 1).
+        assert_eq!(&a[..3], &[Action::NeedHeroAlive { hero: 0 }, Action::NeedHeroAlive { hero: 1 }, Action::HoldHero]);
         // The break scene ends on Tor in mode 0 and sets 272, which closes triggers 0, 3 and 4.
         let b = on_trigger(1244, 5, TriggerCall { index: 3, ..call }, &mut s).actions;
         let mode = b.iter().position(|x| *x == Action::SwapMode { mode: 0 }).unwrap();

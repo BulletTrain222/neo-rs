@@ -35,8 +35,7 @@ pub fn movement(keyboard: Vec2, sticks: impl IntoIterator<Item = Vec2>) -> Playe
     }
 }
 
-/// Resource number picked in the browser shell. Nothing is decoded until the archive specs
-/// (R-0001, R-0002) are approved and implemented.
+/// Resource number picked in the browser shell.
 #[derive(Resource, Default, Debug, PartialEq, Eq)]
 pub struct Browser {
     pub selected: u32,
