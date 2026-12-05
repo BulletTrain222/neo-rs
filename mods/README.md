@@ -46,7 +46,8 @@ Some mods come with the game and are on the Mods page's **Built-in** tab:
   runs through the story scenes and movies (Included, the default) or stops for them (Left out).
   **Best times** forgets your best times (press it twice). They are kept in
   `private/speedrun.txt`.
-- **Extra save slots:** the load and save screens show 8 save slots instead of the original's 4.
+- **Extra save slots:** the load and save screens show 8 save slots instead of the original's 4,
+  and 4 more each time they are all used, with no limit.
   Saves in slots 5 to 8 stay in the save file while it is off and come back when it is on.
 
 ## Rules

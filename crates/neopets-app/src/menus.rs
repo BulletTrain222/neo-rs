@@ -601,7 +601,7 @@ impl Flow {
                 moved
             }
             Hit::Row(r) if state == 25 && r < self.map.rows.len() => std::mem::replace(&mut self.map.journal.cursor, r as i32) != r as i32,
-            Hit::Slot(k) if self.picker.rows && self.picker.stage == L_PICK && self.card.is_none() && k < self.slots_shown => std::mem::replace(&mut self.picker.cursor, k) != k,
+            Hit::Slot(k) if self.picker.rows && self.picker.stage == L_PICK && self.card.is_none() && k < self.slot_count() => std::mem::replace(&mut self.picker.cursor, k) != k,
             _ => return,
         };
         if moved {
@@ -721,16 +721,28 @@ impl Flow {
         self.picker.failed = file.is_none();
         self.picker.file = file.unwrap_or_default();
         if self.current == LOAD {
-            self.picker.cursor = save::load_start(self.shown_filled());
+            self.picker.cursor = save::load_start(&self.shown_filled());
+        }
+    }
+
+    /// The slots the load and save screens show: the original's four, or with the Mods page's
+    /// Extra save slots as many as `save::shown_slots` gives for the file (at least 8, growing by
+    /// 4 as they fill; user reports 213 and 336).
+    pub fn slot_count(&self) -> usize {
+        if self.slots_shown > SLOTS_SHOWN {
+            save::shown_slots(&self.picker.file.filled())
+        } else {
+            self.slots_shown
         }
     }
 
     /// The filled slots among those shown (a save in a slot past them is kept in the file but
     /// not offered).
-    fn shown_filled(&self) -> [bool; save::SLOTS] {
+    fn shown_filled(&self) -> Vec<bool> {
+        let count = self.slot_count();
         let mut f = self.picker.file.filled();
         for (k, v) in f.iter_mut().enumerate() {
-            *v &= k < self.slots_shown;
+            *v &= k < count;
         }
         f
     }
@@ -1022,7 +1034,7 @@ impl Flow {
         let down = edge & DOWN != 0;
         if down || edge & UP != 0 {
             self.sounds.push(0x9A);
-            self.picker.cursor = save::cursor_step(self.picker.cursor, down, load, filled, self.slots_shown);
+            self.picker.cursor = save::cursor_step(self.picker.cursor, down, load, &filled, self.slot_count());
             self.picker.pulse = self.rows.pulse_max;
         }
     }
@@ -1390,7 +1402,7 @@ impl Flow {
                         self.pulse_tick();
                         self.picker_moves(edge, true);
                         if edge & CROSS != 0 {
-                            if self.picker.cursor < self.slots_shown {
+                            if self.picker.cursor < self.slot_count() {
                                 command = Some(Command::Load(self.picker.cursor));
                                 result = Some(PLAY);
                             }
@@ -1440,8 +1452,8 @@ impl Flow {
                         self.pulse_tick();
                         self.picker_moves(edge, false);
                         if edge & CROSS != 0 {
-                            let k = self.picker.cursor.min(self.slots_shown.clamp(1, save::SLOTS) - 1);
-                            let present = self.picker.file.slots[k].present();
+                            let k = self.picker.cursor.min(self.slot_count().max(1) - 1);
+                            let present = self.picker.file.slot(k).is_some_and(|s| s.present());
                             command = Some(Command::Rebuild(k));
                             self.show(if present { 7 } else { 10 }, false);
                             self.picker.stage = S_ASK;
@@ -2643,11 +2655,9 @@ fn picker_rows_into(fe: &Frontend, flow: &Flow, bars: &mut Vec<(usize, usize)>) 
     // A row's text and the page offset after it, from the offset before it.
     let slots = &flow.picker.file.slots;
     let row = |k: usize, p: f32| {
-        let slot = &slots[k];
-        let (kind, line1, line2): (usize, &[u8], &[u8]) = if slot.is_empty() {
-            (7, b"Empty", b"")
-        } else {
-            ((slot.tier() as i32 + 2).clamp(0, 7) as usize, slot.location(), slot.date())
+        let (kind, line1, line2): (usize, &[u8], &[u8]) = match slots.get(k).filter(|s| !s.is_empty()) {
+            None => (7, b"Empty", b""),
+            Some(slot) => ((slot.tier() as i32 + 2).clamp(0, 7) as usize, slot.location(), slot.date()),
         };
         let lines = fe.wrap(text_font, line2, w.wrap, text_spacing);
         let limit = ((360.0 - (128.0 + p)) / line as f32).trunc() as i32 + 2;
@@ -2655,10 +2665,10 @@ fn picker_rows_into(fe: &Frontend, flow: &Flow, bars: &mut Vec<(usize, usize)>) 
         let next = p + 79f32.max(75.0 + line as f32 * shown as f32);
         (kind, line1, line2, lines, limit, shown, next)
     };
-    // The page fits about four rows; with eight slots (the Mods page's Extra save slots; the
+    // The page fits about four rows; with more slots (the Mods page's Extra save slots; the
     // original has four) the list starts at the earliest row that still keeps the cursor's row
     // on the page.
-    let count = flow.slots_shown.clamp(1, save::SLOTS);
+    let count = flow.slot_count().max(1);
     let cursor = flow.picker.cursor.min(count - 1);
     let fits = |first: usize| {
         let mut p = 0.0f32;

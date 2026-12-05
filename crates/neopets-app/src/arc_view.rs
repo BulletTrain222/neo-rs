@@ -185,7 +185,8 @@ pub fn sync(
     let (eye, turn) = (camera.translation(), camera.compute_transform().rotation);
     let seed = play.ticks / 2;
     for (part, mut t, mut vis, mut material) in &mut parts {
-        let Some(&(a, b)) = play.gelert_arcs.get(part.arc) else {
+        // With the disc's lightning beams drawn (`Play::arc_look`), the stand-in band is not.
+        let Some(&(a, b)) = play.gelert_arcs.get(part.arc).filter(|_| play.gelert_beams.is_empty()) else {
             set_if(&mut vis, Visibility::Hidden);
             continue;
         };

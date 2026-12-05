@@ -10,6 +10,7 @@ pub mod autogoal;
 pub mod camera;
 pub mod chain;
 pub mod climb;
+pub mod cloak;
 pub mod ledge;
 pub mod block;
 pub mod book;

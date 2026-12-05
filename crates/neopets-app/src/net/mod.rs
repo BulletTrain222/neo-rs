@@ -2758,7 +2758,7 @@ mod tests {
             input_seq: 9,
             input_extra: 2,
             pet: Some((450, 30, 40)),
-            equip: ([[Some(1), None], [None, Some(2)], [None, None]], [[Some(160), None, Some(161)], [None; 3]], true),
+            equip: ([[Some(1), None], [None, Some(2)], [None, None]], [[Some(160), None, Some(161)], [None; 3]], [false, true]),
             moving: vec![(909, 4, [0.0, 1.0, 0.0], 0.25)],
             flags: vec![1, 500],
             items: vec![(57, 2)],

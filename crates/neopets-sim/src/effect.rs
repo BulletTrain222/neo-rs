@@ -268,6 +268,18 @@ impl EffectTable {
 
 /// The effect step, 1/60 s (Where it lives: the step word at 0x2ECCC4).
 pub const DT: f32 = 1.0 / 60.0;
+/// The model a model-particle node draws (4.7, the child rule of 2.3). A low child byte names
+/// common object byte + 283, which is resource-9 model byte; a byte of 0x80 or more names the
+/// group's own child chunk +0x60 (0 to 49), returned as CHILD_MODEL + k (2.1 step 3, Resolved
+/// 148: the save point's rays are child chunks 8 and 9, not resource-9 models 8 and 9).
+pub fn node_model(node: &Node) -> Option<u16> {
+    match node.child_gate {
+        g @ 0..=0x27 => Some(g as u16),
+        0x28..=0x7F => None,
+        _ => Some(CHILD_MODEL + u16::try_from(node.child).ok().filter(|&c| c <= 49)?),
+    }
+}
+
 /// The shared group's pools (Where it lives, Pools).
 pub const SPAWNERS: usize = 300;
 pub const PARTICLES: usize = 800;
@@ -1178,15 +1190,7 @@ impl Effects {
             if table.a[node.a].light || node.material.is_some() {
                 return None;
             }
-            // A low child byte names common object byte + 283, which is resource-9 model byte;
-            // a byte of 0x80 or more names the group's own child chunk +0x60 (0 to 49), returned
-            // as CHILD_MODEL + k (2.1 step 3, Resolved 148: the save point's rays are child
-            // chunks 8 and 9, not resource-9 models 8 and 9).
-            let model = match node.child_gate {
-                g @ 0..=0x27 => g as u16,
-                0x28..=0x7F => return None,
-                _ => CHILD_MODEL + u16::try_from(node.child).ok().filter(|&c| c <= 49)?,
-            };
+            let model = node_model(node)?;
             let c = &table.c[node.c];
             Some((model, p.position, p.draw_frame(c.orient, c.spin_axis), p.colour))
         })

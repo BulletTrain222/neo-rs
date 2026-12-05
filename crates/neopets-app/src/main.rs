@@ -1822,11 +1822,11 @@ fn step_sim(
                         // NEOPETS_TRACE_PICKER_CURSOR=k: the picker's cursor on slot k after the
                         // scan (diagnostic, for a screenshot of the scrolled list).
                         if let Some(k) = std::env::var("NEOPETS_TRACE_PICKER_CURSOR").ok().and_then(|v| v.trim().parse::<usize>().ok()) {
-                            m.flow.picker.cursor = k.min(neopets_sim::save::SLOTS - 1);
+                            m.flow.picker.cursor = k.min(m.flow.slot_count().max(1) - 1);
                         }
                     }
                     Some(menus::Command::Rebuild(k)) => {
-                        play.play.write_slot(&mut m.flow.picker.file.slots[k], &save_date());
+                        play.play.write_slot(m.flow.picker.file.slot_mut(k), &save_date());
                         // The snapshot and the pending flag are set at the confirm, before the
                         // write's question and result.
                         play.play.snapshot = Some(m.flow.picker.file.slots[k].clone());
@@ -2008,6 +2008,16 @@ fn step_sim(
                 dev_script(&mut play.play, &mut input);
                 rope_script(&mut play.play, &mut input, &mut pad);
             }
+            // NEOPETS_SHOT_CLOAK="on,off" (diagnostic): from play tick `on` the active hero wears
+            // the Tattered Cloak; from tick `off` its removal sequence runs, as a hit starts it.
+            if let Ok(v) = std::env::var("NEOPETS_SHOT_CLOAK") {
+                let t: Vec<u64> = v.split(',').filter_map(|s| s.trim().parse().ok()).collect();
+                let (on, off) = (t.first().copied().unwrap_or(0), t.get(1).copied().unwrap_or(u64::MAX));
+                let now = play.play.ticks;
+                if now >= on {
+                    play.play.diag_cloak(now >= off);
+                }
+            }
             // NEOPETS_SHOT_BOSS's companions: NEOPETS_TRACE_AUTO, _BOSSHP and _LEVEL, as in the
             // trace, on those play ticks (diagnostic).
             if std::env::var_os("NEOPETS_SHOT_BOSS").is_some() {
@@ -2027,6 +2037,31 @@ fn step_sim(
                 if let Some((a, b)) = std::env::var("NEOPETS_SHOT_BREAK").ok().as_deref().and_then(|v| v.split_once(':')).and_then(|(a, b)| Some((a.trim().parse::<u64>().ok()?, b.trim().parse::<u64>().ok()?))) {
                     if play.play.ticks >= a && (play.play.ticks - a) % b.max(1) == 0 {
                         play.play.diag_break_nearest();
+                    }
+                }
+                // NEOPETS_SHOT_LOOKBOSS="dist": when the Gelert Assassin winds up his light arc
+                // (LightArc 0), the hero is put dist units from him on the hero's side, facing him,
+                // with the camera behind, so the shot frames the arc; a negative dist puts the hero
+                // that far behind him when the loop starts (LightArc 2), out of the beam's way
+                // (diagnostic, for its look).
+                if let Some(dist) = std::env::var("NEOPETS_SHOT_LOOKBOSS").ok().and_then(|v| v.trim().parse::<f32>().ok()) {
+                    let p = &mut play.play;
+                    let pack = p.world.pack;
+                    let when = neopets_sim::gelert::State::LightArc(if dist < 0.0 { 2 } else { 0 });
+                    if let Some((b, facing)) = p.characters.iter().find(|c| c.pack == pack && c.gelert.as_ref().is_some_and(|g| !g.clone && g.state == when)).map(|c| (c.position, c.facing)) {
+                        let h = p.player.loco.position();
+                        let l = (b[0] - h[0]).hypot(b[2] - h[2]).max(1e-6);
+                        let mut f = [(b[0] - h[0]) / l, 0.0, (b[2] - h[2]) / l];
+                        if dist < 0.0 {
+                            let n = facing[0].hypot(facing[2]).max(1e-6);
+                            f = [facing[0] / n, 0.0, facing[2] / n];
+                        }
+                        let dist = dist.abs();
+                        if (l - dist).abs() > 0.5 {
+                            let at = [b[0] - f[0] * dist, b[2] - f[2] * dist];
+                            let y = p.world.ground_at(at[0], at[1], b[1] + 5.0).unwrap_or(b[1]);
+                            p.diag_arrive([at[0], y, at[1]], f);
+                        }
                     }
                 }
                 // NEOPETS_SHOT_WARP="tick:x,z,y": the hero placed on the ground below y.
@@ -5616,7 +5651,8 @@ fn sync_effect_models(
     let mut archive = archive;
     let mut counts: std::collections::HashMap<u16, usize> = std::collections::HashMap::new();
     let mut shown: std::collections::HashMap<(u16, usize), (Mat4, [f32; 4])> = std::collections::HashMap::new();
-    for (model, at, rows, colour) in play.effects.models(&play.effect_table) {
+    // The light arcs' beams (this build's own look, `Play::arc_look`) draw as model particles too.
+    for (model, at, rows, colour) in play.effects.models(&play.effect_table).chain(play.gelert_beams.iter().copied()) {
         let slot = counts.entry(model).or_insert(0);
         let v = |r: [f32; 3], w: f32| Vec4::new(r[0], r[1], r[2], w);
         shown.insert((model, *slot), (Mat4::from_cols(v(rows[0], 0.0), v(rows[1], 0.0), v(rows[2], 0.0), v(at, 1.0)), colour));
@@ -6573,9 +6609,9 @@ fn play_trace(
     if let Some(id) = std::env::var("NEOPETS_TRACE_QUICK").ok().and_then(|v| v.parse::<i32>().ok()) {
         play.quick.marker = id;
     }
-    // NEOPETS_TRACE_CLOAK: the hero starts wearing the Tattered Cloak (trace only).
+    // NEOPETS_TRACE_CLOAK: the active hero starts wearing the Tattered Cloak (trace only).
     if std::env::var_os("NEOPETS_TRACE_CLOAK").is_some() {
-        play.cloak_worn = true;
+        play.cloak_worn[play.hero_index.min(1)] = true;
         play.state.cloak_worn = true;
     }
     // NEOPETS_TRACE_ROOTS="a,b,...": each hero clip's key count and summed root records.
@@ -8079,6 +8115,24 @@ fn play_trace(
                     while x <= v[3] {
                         let h = play.world.ground_at(x, z, v[6]);
                         row.push_str(&h.map_or("      -".to_string(), |h| format!(" {h:6.1}")));
+                        x += v[5];
+                    }
+                    println!("{row}");
+                    z += v[5];
+                }
+            }
+        }
+        // NEOPETS_TRACE_ZONEMAP="tick,x0,z0,x1,z1,step,y": the zone of the current world's ground
+        // entry at each point of a grid on that tick ("." for none, "-" for no entry) (diagnostic).
+        if let Some(v) = std::env::var("NEOPETS_TRACE_ZONEMAP").ok().map(|v| v.split(',').filter_map(|t| t.trim().parse::<f32>().ok()).collect::<Vec<f32>>()).filter(|v| v.len() == 7) {
+            if v[0] as u64 == play.ticks {
+                let mut z = v[2];
+                while z <= v[4] {
+                    let mut row = format!("      zonemap z {z:7.1}:");
+                    let mut x = v[1];
+                    while x <= v[3] {
+                        let hit = play.world.probe(x, z, v[6]);
+                        row.push_str(&if !hit.found { "  -".to_string() } else { hit.zone.map_or("  .".to_string(), |k| format!(" {k:2}")) });
                         x += v[5];
                     }
                     println!("{row}");

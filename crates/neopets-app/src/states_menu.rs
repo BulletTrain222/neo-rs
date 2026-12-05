@@ -17,6 +17,8 @@ struct Entry {
     name: String,
     date: String,
     pack: String,
+    /// The place name the state's save holds, as the emulator section shows it (report 334).
+    place: String,
 }
 
 /// The list's state while it is up.
@@ -46,6 +48,15 @@ pub struct StatesMenu {
 pub struct StatesPanel;
 
 /// The states in the folder, newest first.
+impl Entry {
+    /// Its row in the list: the name, then the place name (as the emulator section shows a
+    /// card's save), the world number and the date.
+    fn line(&self) -> String {
+        let place = if self.place.is_empty() || self.place == "Empty" { String::new() } else { format!("{}, ", self.place) };
+        format!("{}   ({place}world {}, {})", self.name, self.pack, self.date)
+    }
+}
+
 fn read_entries() -> Vec<Entry> {
     let dir = crate::states_dir();
     let mut v: Vec<Entry> = std::fs::read_dir(&dir)
@@ -66,7 +77,8 @@ fn read_entries() -> Vec<Entry> {
             let pack = lines.next().and_then(|l| l.split_whitespace().next()).unwrap_or("?").to_string();
             let name = lines.next().unwrap_or("").to_string();
             let date = lines.next().unwrap_or("").to_string();
-            Some(Entry { id, name, date, pack })
+            let place = crate::read_save(&format!("{dir}/{id}.bin")).and_then(|f| f.slots.into_iter().next()).map(|s| String::from_utf8_lossy(s.location()).trim().to_string()).unwrap_or_default();
+            Some(Entry { id, name, date, pack, place })
         })
         .collect();
     // The ids are "s" and the save's Unix seconds (and "-k" for a second one in that second).
@@ -311,7 +323,7 @@ pub fn states_menu(
             body.push_str("   ...\n");
         }
         for (k, e) in menu.entries.iter().enumerate().skip(first).take(10) {
-            body.push_str(&row(k + 1, format!("{}   (world {}, {})", e.name, e.pack, e.date)));
+            body.push_str(&row(k + 1, e.line()));
         }
         if first + 10 < menu.entries.len() {
             body.push_str("   ...\n");
@@ -346,5 +358,19 @@ pub fn states_menu(
                 StatesPanel,
             ));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_row_names_the_place_like_the_emulator_section() {
+        let e = |place: &str| Entry { id: "s1".into(), name: "boss".into(), date: "12.05.26 10:00".into(), pack: "985".into(), place: place.into() };
+        assert_eq!(e("Here").line(), "boss   (Here, world 985, 12.05.26 10:00)");
+        // A save with no place name (or the empty slot's "Empty") shows the world alone.
+        assert_eq!(e("").line(), "boss   (world 985, 12.05.26 10:00)");
+        assert_eq!(e("Empty").line(), "boss   (world 985, 12.05.26 10:00)");
     }
 }

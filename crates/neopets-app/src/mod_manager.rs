@@ -110,8 +110,8 @@ pub struct Mods {
     /// scenes and movies (on by default, the user's choice).
     pub speedrun: bool,
     pub speedrun_cutscenes: bool,
-    /// Extra save slots (user report 213): the load and save screens show all 8 slots of the
-    /// file instead of the original's 4.
+    /// Extra save slots (user reports 213 and 336): the load and save screens show 8 slots
+    /// instead of the original's 4, and 4 more each time all of them are in use (no limit).
     pub extra_saves: bool,
     /// The Best times row was pressed once: a second press clears them (not saved).
     pub clear_armed: bool,
@@ -178,6 +178,9 @@ impl Mods {
     pub fn load(safe: bool) -> Self {
         let mut s = std::fs::read_to_string(MODS_FILE).map(|t| Self::parse(&t)).unwrap_or_default();
         s.safe = safe;
+        // NEOPETS_EXTRA_SAVES=1 (diagnostic): Extra save slots on for this run (not saved unless
+        // the Mods page is changed).
+        s.extra_saves |= std::env::var_os("NEOPETS_EXTRA_SAVES").is_some();
         s.scan(Path::new(MODS_DIR));
         s
     }
@@ -246,8 +249,8 @@ impl Mods {
         }
     }
 
-    /// How many save slots the load and save screens show: 8 with Extra save slots on (not in a
-    /// `--no-mods` run), else the original's 4.
+    /// The load and save screens' mode: 8 with Extra save slots on (not in a `--no-mods` run),
+    /// which `Flow::slot_count` grows with the file, else the original's 4.
     pub fn save_slots(&self) -> usize {
         if self.extra_saves && !self.safe { neopets_sim::save::SLOTS } else { crate::menus::SLOTS_SHOWN }
     }

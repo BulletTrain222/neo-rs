@@ -49,8 +49,8 @@ missing or broken. Full compatibility is **not** claimed.
 | Engine | Rust (stable, edition 2024) + Bevy 0.19.1 |
 | Needs | Your own disc image. No BIOS, emulator or extraction step. |
 
-**Working today (in outline):** the title screen, the front-end menus and 4 save slots (8 with
-the Mods page's Extra save slots); worlds
+**Working today (in outline):** the title screen, the front-end menus and 4 save slots (as many as
+you need with the Mods page's Extra save slots); worlds
 streamed from the disc, with characters, animation, lighting, shadows, water and foliage; Tor
 and Roberta, with movement, climbing, ledges, ladders, ropes, combat, magic and
 switching heroes; common enemies and most bosses; the level scripts and story through all four
@@ -195,8 +195,10 @@ title screen; with no usable ISO it opens the Setup window first (`--setup` open
 ## Playing
 
 The game reads a virtual PS2 controller. Every button can be rebound for keyboard, mouse and
-gamepad under **Options → Keyboard & Gamepad**. Xbox and PlayStation pads work, and the
-on-screen button pictures can show PlayStation, Xbox or keyboard keys.
+gamepad under **Options → Keyboard & Gamepad**. Xbox and PlayStation pads work. The
+on-screen button pictures switch by themselves (Auto, the default): Xbox buttons while you use a
+gamepad, your keyboard keys while you use the keyboard. You can also keep PlayStation, Xbox or
+keyboard pictures.
 
 **Options → Mods** holds the input display (your buttons and sticks on screen, for videos and
 speedruns) and the mods you put in the `mods/` folder; [mods/README.md](mods/README.md) says how

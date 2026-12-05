@@ -1714,6 +1714,8 @@ pub struct Player {
     /// This player's carry of the optional co-op difficulty's damage bonus (whole points only
     /// reach the health; the fractions add up here).
     pub damage_carry: neopets_sim::difficulty::Carry,
+    /// This player's Tattered Cloak removal task (SPEC-0021 removal sequence), while it runs.
+    pub cloak_off: Option<neopets_sim::cloak::Removal>,
     /// This player's talker list and talk candidate (local co-op, not player 1, whose are
     /// `Play::talkers` and `talker`): it talks to townsfolk on its own.
     pub talkers: neopets_sim::lock::TalkerList,
@@ -1920,8 +1922,9 @@ pub struct Play {
     /// The heroes' family entries and Mote words (SPEC-0021 Party inventory lists, Equipment
     /// slots); `weapon` and `shield` mirror Tor's entries for the combat code.
     pub equipment: neopets_sim::inventory::Equipment,
-    /// The Tattered Cloak is worn (the cloak swap; SPEC-0021 Tattered Cloak, partly).
-    pub cloak_worn: bool,
+    /// Each hero wears the Tattered Cloak (the cloak swap for hero h; SPEC-0021 Tattered Cloak:
+    /// this build keeps the body item in place and a worn flag per hero).
+    pub cloak_worn: [bool; 2],
     /// The outfit model resource each hero is drawn with now (504 to 519; SPEC-0021 Outfit items).
     pub outfits: [u32; 2],
     /// The box host's last state and whether the bars up are its own (SPEC-0035 state 23).
@@ -2096,6 +2099,13 @@ pub struct Play {
     /// The live light arcs' ball pairs this tick (A, B), for this build's stand-in drawing of the
     /// arc (SPEC-0013 4.8 does not name the arc's effect; R-0310).
     pub gelert_arcs: Vec<([f32; 3], [f32; 3])>,
+    /// This build's own look of the light arc (reports 337 and 339; R-0310): each Gelert's live
+    /// arc keeps effect 4009 running on him and on balls A and B (character id, the three handles).
+    gelert_arc_fx: Vec<(u64, [usize; 3])>,
+    /// The arcs' beams: 4009's lightning model stretched from ball A to ball B, the frame of
+    /// SPEC-0034 19.1 (second row A to B with the length, the others from world up), drawn with
+    /// the effect model particles (model, centre, rows, colour).
+    pub gelert_beams: Vec<(u16, [f32; 3], [[f32; 3]; 3], [f32; 4])>,
     /// The live Mote power-attack objects and their boot words (SPEC-0036 Charm attack hits).
     /// The Undead Draik's spit flight effects (fire, ice).
     spit_fx: [Option<usize>; 2],
@@ -2887,6 +2897,7 @@ impl Play {
                 foot_frame: None,
                 last_state: 1,
                 damage_carry: Default::default(),
+                cloak_off: None,
                 talkers: Default::default(),
                 talker: None,
                 monster_bar: Default::default(),
@@ -3016,7 +3027,7 @@ impl Play {
             loads_out: 0,
             seen_pack: 0,
             equipment: Default::default(),
-            cloak_worn: false,
+            cloak_worn: [false; 2],
             outfits: [outfit, 512],
             buyable: None,
             buy_caption: None,
@@ -3200,6 +3211,8 @@ impl Play {
             gelert_words,
             gelert_aura: Vec::new(),
             gelert_arcs: Vec::new(),
+            gelert_arc_fx: Vec::new(),
+            gelert_beams: Vec::new(),
             reed_point: None,
             thrown_frame: Default::default(),
             head_look: Default::default(),
@@ -3708,6 +3721,11 @@ impl Play {
         let id = self.world.neighbours.get(v);
         let slot = self.boot.areas.world_ids.iter().position(|&w| id >= 0 && w == id as u32)?;
         Some(self.boot.areas.packs[slot])
+    }
+
+    /// Diagnostic: the hero put at a pose with the camera behind him (window shots).
+    pub fn diag_arrive(&mut self, at: [f32; 3], facing: [f32; 3]) {
+        self.arrive((at, facing));
     }
 
     /// Move the hero to a landing in the current world and put the camera behind it.
@@ -6160,7 +6178,7 @@ impl Play {
             && (7..=11).contains(&self.player.loco.state)
             && !matches!(self.player.loco.phase, 6 | 7 | 9)
             && self.player.loco.air_free()
-            && self.equipment.entries[2][1] != Some(126)
+            && !self.wears_cloak(1)
             && self.equipment.entries[0][1].is_some()
         {
             self.player.loco.use_air();
@@ -6845,6 +6863,18 @@ impl Play {
                     continue;
                 }
                 let handle = self.clip_fx.get(&id).and_then(|x| x.1.get(j).copied().flatten());
+                // This build's own (reports 337 and 339): while a Gelert's arc keeps 4009 on him,
+                // his clip's own 4009 entry stays off (the arc's copy stands for it).
+                if e.id == neopets_sim::gelert::ARC_FX && self.gelert_arc_fx.iter().any(|x| x.0 == id) {
+                    if let Some(h) = handle {
+                        self.effects.stop(&table, h);
+                        self.effects.release(h);
+                        if let Some(x) = self.clip_fx.get_mut(&id).and_then(|x| x.1.get_mut(j)) {
+                            *x = None;
+                        }
+                    }
+                    continue;
+                }
                 let (point, frame) = self.clip_point(i, e);
                 if handle.is_none() && t >= s && t < s + l {
                     let h = self.effects.add_object(neopets_sim::effect::EffectObject::new(&table, e.id, point, frame));
@@ -7090,6 +7120,89 @@ impl Play {
         }
     }
 
+    /// SPEC-0021 Tattered Cloak: hero h wears the cloak (the wearing query, and the tests of the
+    /// shield draw, the L1 guard, the held items, the air attacks and enemy perception).
+    pub fn wears_cloak(&self, h: usize) -> bool {
+        self.cloak_worn[h.min(1)]
+    }
+
+    /// SPEC-0021 Tattered Cloak, the cloak swap for hero h: the cloak goes on or comes off. Put
+    /// on, the party weapon-drawn and shield-raised flags clear (the sheathe sound plays when
+    /// the weapon was drawn). The callers play their own cue.
+    fn cloak_swap(&mut self, h: usize) {
+        let h = h.min(1);
+        self.cloak_worn[h] = !self.cloak_worn[h];
+        if self.cloak_worn[h] {
+            self.set_weapon_drawn(false);
+            self.player.shield_raised = false;
+        }
+        self.state.cloak_worn = self.wears_cloak(self.hero_index);
+    }
+
+    /// Diagnostic (NEOPETS_SHOT_CLOAK): the active hero wears the Tattered Cloak, or (with
+    /// `hit`) its removal sequence starts as a hit would start it.
+    pub fn diag_cloak(&mut self, hit: bool) {
+        let h = self.hero_index.min(1);
+        if !hit {
+            if !self.wears_cloak(h) && self.player.cloak_off.is_none() {
+                self.cloak_swap(h);
+            }
+        } else if self.wears_cloak(h) && self.player.cloak_off.is_none() {
+            self.player.cloak_off = Some(neopets_sim::cloak::Removal::default());
+        }
+    }
+
+    /// SPEC-0021 Tattered Cloak, the removal sequence (neopets_sim::cloak), after the hero's
+    /// motion, edge and rope steps: an attack start (state 13) while the hero wears the cloak
+    /// starts it (the hurt reaction starts it in `hero_hit`), then its step of this tick. The
+    /// rope gun, entered from the attack step, has left state 13 by now, so it keeps the cloak
+    /// on: this build's choice (user's report 333).
+    fn cloak_step(&mut self) {
+        use neopets_sim::cloak::{self, Step};
+        let h = self.hero_index.min(1);
+        if self.player.cloak_off.is_none() && self.wears_cloak(h) && self.player.loco.state == hero_states::ATTACK {
+            self.player.cloak_off = Some(cloak::Removal::default());
+        }
+        let Some(mut task) = self.player.cloak_off.take() else { return };
+        let one_shot = self.player.loco.state == neopets_sim::hero::ONE_SHOT;
+        let fade_done = self.fade.alpha == self.fade.target;
+        match task.tick(one_shot, fade_done) {
+            Some(Step::Start) => {
+                // No attack happens (SPEC-0021 check 83: the hero ends in state 1 with no attack).
+                self.player.attack = None;
+                self.player.r_attack = None;
+                self.player.hero_trail = None;
+                let table = self.effect_table.clone();
+                let at = self.player.loco.position();
+                self.effects.one_shot(&table, cloak::EFFECT, at, neopets_sim::effect::IDENTITY, &mut self.rng);
+                self.cue(cloak::CUE);
+                self.fade.out([255; 3], cloak::FADE_OUT_TICKS);
+                // The one-shot 0xB1 in state 0x33, when the hero's rig has the clip (an id with no
+                // clip would play clip 0, which may never reach its end; then no one-shot runs).
+                if self.player.loco.state != hero_states::DEAD && self.player.hero.root_sum(cloak::ONE_SHOT_CUE).is_some() {
+                    self.player.loco.play_one_shot(cloak::ONE_SHOT_CUE, true);
+                    self.player.hero.request(cloak::ONE_SHOT_CUE, true);
+                }
+                self.last_fx = format!("cloak removal started on tick {}", self.ticks);
+            }
+            Some(Step::Swap) => {
+                if self.wears_cloak(h) {
+                    self.cloak_swap(h);
+                }
+            }
+            Some(Step::Done) => {
+                self.fade.fade_in([255; 3], cloak::FADE_BACK_TICKS);
+                if self.player.loco.state != hero_states::DEAD {
+                    self.player.loco.state = hero_states::STANCE;
+                }
+                self.last_fx = format!("cloak removal done on tick {}", self.ticks);
+                return;
+            }
+            None => {}
+        }
+        self.player.cloak_off = Some(task);
+    }
+
     /// SPEC-0021 Outfit items (body family): the outfit model resource hero h should wear. Hero
     /// 0's outfit k is item 119 + k and hero 1's is 127 + k; an empty body entry gives outfit 0;
     /// item 126 (the Tattered Cloak, worn by the cloak swap) gives outfit 7 for either hero. Outfit
@@ -7098,7 +7211,7 @@ impl Play {
         let h = h.min(1);
         let base: u32 = if h == 0 { 504 } else { 512 };
         let first: i32 = if h == 0 { 119 } else { 127 };
-        let k = if self.cloak_worn {
+        let k = if self.cloak_worn[h] {
             7
         } else {
             match self.equipment.entries[2][h] {
@@ -9172,7 +9285,7 @@ impl Play {
 
     pub fn hero_items(&self) -> Vec<(u32, neopets_data::anim::Affine, HeroItemScale)> {
         let mut out = Vec::new();
-        if self.equipment.entries[2][self.hero_index] == Some(126) || self.player.loco.state == hero_states::DEAD {
+        if self.wears_cloak(self.hero_index) || self.player.loco.state == hero_states::DEAD {
             return out;
         }
         let neg = |v: [f32; 3]| v.map(|c| -c);
@@ -11155,6 +11268,17 @@ impl Play {
         c.boss.is_some() || c.gnarfas.is_some() || c.king.is_some() || c.ixi.is_some() || c.sister.is_some() || c.draik.is_some() || c.faerie.is_some() || c.serpent.is_some() || c.knight.is_some() || c.gelert.is_some() || c.cloud.is_some()
     }
 
+    /// This build's choice (user's report 338): a boss that no script holds ignores the cell
+    /// gate of SPEC-0006 (Cell flag): it stays updated and drawn, and a streaming block does not
+    /// release it for its cell. In 985 the probe at the edge of a hole in the arena floor finds
+    /// the forest floor below (zone 17, which the arena's zone 14 does not see), so the Gelert
+    /// Assassin was released mid-fight, his record kept that spot and no fill bound him again; a
+    /// hero over such a hole released the whole fight, which came back at full HP. The distance
+    /// release (280 units) still applies. Asked as R-0321.
+    pub fn cell_kept(c: &Character) -> bool {
+        Self::is_boss(c) && !c.held
+    }
+
     /// Whether this build's optional co-op difficulty scales a character: a boss, or a hostile
     /// enemy (not a petpet, the Target Dummy, townsfolk or another friendly character).
     pub fn scaled_foe(c: &Character) -> bool {
@@ -11611,7 +11735,7 @@ impl Play {
                 continue;
             }
             let d = d2(c.position);
-            if !cell(c.position) || d > STREAM_RANGE {
+            if (!cell(c.position) && !Self::cell_kept(c)) || d > STREAM_RANGE {
                 release.push(c.id);
                 continue;
             }
@@ -11680,6 +11804,11 @@ impl Play {
             }
             if f || r.bound.is_some_and(|id| release.contains(&id)) {
                 r.bound = None;
+            }
+        }
+        if std::env::var_os("NEOPETS_TRACE_BIND").is_some() {
+            for c in self.characters.iter().filter(|c| release.contains(&c.id)) {
+                println!("      stream {pack} slot {slot} tick {}: released {} (entity {:?}) at ({:.1}, {:.1}, {:.1})", self.ticks, c.name, c.entity, c.position[0], c.position[1], c.position[2]);
             }
         }
         self.characters.retain(|c| !release.contains(&c.id));
@@ -14251,13 +14380,14 @@ impl Play {
                 self.sound.play(neopets_sim::sound::WEAPON, 14, neopets_sim::sound::Play::default());
             }
         }
-        self.player.loco.shield = self.shield.is_some();
+        // SPEC-0021 Tattered Cloak: the shield draw and the L1 guard need a held shield and no cloak.
+        self.player.loco.shield = self.shield.is_some() && !self.wears_cloak(self.hero_index);
         self.status_step();
         self.starlight_step();
         self.guard_step();
         self.player.loco.p1 = self.player.weapon_drawn;
         self.player.loco.roberta = self.hero_index == 1;
-        self.player.loco.air_ok = self.hero_index == 0 && self.equipment.entries[2][self.hero_index] != Some(126);
+        self.player.loco.air_ok = self.hero_index == 0 && !self.wears_cloak(self.hero_index);
         // SPEC-0036 the stick step: Tor's 7 and 8 in the attack window; his power step 10 only with
         // Mote 162 (0xA2) in word 2 and the stick off centre, with no window test (corrected
         // 2026-11-09); Roberta's spins until the end clip, and her sub-state 14's turn.
@@ -14295,6 +14425,7 @@ impl Play {
         }
         self.held_step();
         self.hold_step(&input);
+        self.cloak_step();
         self.pending_step();
         // While a conversation runs the emote consumer owns the hero's main id. A joiner's
         // player 1 is the host's hero: its clip comes only with the host's state (this side's
@@ -14537,7 +14668,7 @@ impl Play {
             if matches!(pack, 1096 | 1397 | 1023 | 722 | 776 | 1363 | 1419) {
                 self.state.trigger_raw = self.rng.next_u32();
             }
-            self.state.cloak_worn = self.cloak_worn;
+            self.state.cloak_worn = self.wears_cloak(self.hero_index);
             self.state.hero.hp_fraction = self.player.hero_hp as f32 / self.player.hero_max.max(1) as f32;
             let actions = if swapping { Vec::new() } else { level::on_update(self.world.pack, &mut self.state, self.dialogue_open) };
             // NEOPETS_TRACE_WORDS: the current module's words, object 0's time and the hero
@@ -16360,7 +16491,7 @@ impl Play {
             }
         }
         // SPEC-0036 Invisible-kind rule: the Tattered Cloak in the active hero's outfit slot.
-        let cloak = self.equipment.entries[2][self.hero_index] == Some(126);
+        let cloak = self.wears_cloak(self.hero_index);
         for e in self.characters.iter_mut().filter_map(|c| c.enemy.as_mut()) {
             e.hero_cloak = cloak;
         }
@@ -17887,6 +18018,11 @@ impl Play {
             self.player.attack = None;
             // The 32/192 flinch reads Tor's weapon entry for both heroes (SPEC-0036 state 17).
             self.player.loco.hurt(self.equipment.entries[0][0].is_some());
+            // SPEC-0021 Tattered Cloak: a hit reaction while cloaked starts the removal sequence
+            // (it runs from the next hero step; user's report 332).
+            if self.wears_cloak(h) && self.player.cloak_off.is_none() {
+                self.player.cloak_off = Some(neopets_sim::cloak::Removal::default());
+            }
         }
         self.player.hero_hp -= damage;
         // SPEC-0046 Per-frame draw order (correction answered 2026-11-28): a zero-damage hit
@@ -18744,6 +18880,18 @@ impl Play {
             }
         }
         self.gelert_arcs.clear();
+        self.gelert_beams.clear();
+        // The arc's 4009 objects of a Gelert that is gone, deactivated or out of the loop.
+        for (gid, hs) in std::mem::take(&mut self.gelert_arc_fx) {
+            if self.characters.iter().any(|c| c.id == gid && c.pack == pack && !c.deactivated && c.gelert.as_ref().is_some_and(|g| g.state == ge::State::LightArc(2))) {
+                self.gelert_arc_fx.push((gid, hs));
+            } else {
+                for h in hs {
+                    self.effects.stop(&table, h);
+                    self.effects.release(h);
+                }
+            }
+        }
         // A deactivated Gelert (DeactivateEntity, or 753's slot character before CharacterActivate)
         // does not run (user's report 119: its hit-count event ended the meeting early).
         let ids: Vec<u64> = self.characters.iter().filter(|c| c.pack == pack && c.gelert.is_some() && !c.held && !c.deactivated).map(|c| c.id).collect();
@@ -18789,6 +18937,7 @@ impl Play {
         let mut effects: Vec<(u32, [f32; 3])> = Vec::new();
         let mut levels: Vec<u16> = Vec::new();
         let mut auras: Vec<(u64, bool, [f32; 3])> = Vec::new();
+        let mut lit: Vec<(u64, [f32; 3], ([f32; 3], [f32; 3]))> = Vec::new();
         for id in ids {
             let Some(i) = self.characters.iter().position(|c| c.id == id) else { continue };
             let c = &mut self.characters[i];
@@ -18954,6 +19103,7 @@ impl Play {
             }
             if let Some(ab) = act.arc {
                 walls.push(ab);
+                lit.push((id, c.position, ab));
             }
             if act.wake_clones {
                 wake = Some((c.position, c.facing));
@@ -19010,6 +19160,7 @@ impl Play {
             self.shots.submit(s);
         }
         self.gelert_arcs = walls.clone();
+        self.arc_look(&lit, words.arc_height);
         for (a, b) in walls {
             self.player.hero_shots.retain(|s| !ge::wall_stops(a, b, s.position, scale(s.dir, s.speed / 60.0)));
         }
@@ -19035,6 +19186,66 @@ impl Play {
                 [dx / l, 0.0, dz / l]
             };
             self.boss_hit(damage as f32, 0.0, false, d, "the Gelert Assassin".into());
+        }
+    }
+
+    /// This build's own look of the light arc (user's reports 337 and 339; the arc's own effect is
+    /// asked as R-0310): effect 4009, the purple lightning his windup clip starts on him, keeps
+    /// running on him (raised by the arc height) and on balls A and B while the arc lives, and the
+    /// beam is 4009's lightning model stretched from A to B with the frame of SPEC-0034 19.1
+    /// (second row A to B scaled by the length, the first and third from world up; the card's
+    /// height is the size of 4009's first emitter): both of 4009's models at once, each flipped
+    /// upside down every 3 ticks in turn so the bolts flicker. An arc that has ended (a hit, the
+    /// loop's end) stops its objects.
+    fn arc_look(&mut self, lit: &[(u64, [f32; 3], ([f32; 3], [f32; 3]))], height: f32) {
+        use neopets_sim::gelert::ARC_FX;
+        let table = self.effect_table.clone();
+        for (gid, hs) in std::mem::take(&mut self.gelert_arc_fx) {
+            if lit.iter().any(|l| l.0 == gid) {
+                self.gelert_arc_fx.push((gid, hs));
+            } else {
+                for h in hs {
+                    self.effects.stop(&table, h);
+                    self.effects.release(h);
+                }
+                self.last_fx = format!("light arc lightning {ARC_FX} stopped on tick {}", self.ticks);
+            }
+        }
+        let Some(d) = table.find(ARC_FX) else { return };
+        let nodes = &table.definitions[d].nodes;
+        let models: Vec<u16> = nodes.iter().filter_map(|&n| neopets_sim::effect::node_model(&table.nodes[n])).collect();
+        let card = nodes.first().map_or(4.0, |&n| table.a[table.nodes[n].a].size[0]);
+        for &(gid, boss, (a, b)) in lit {
+            let points = [[boss[0], boss[1] + height, boss[2]], a, b];
+            match self.gelert_arc_fx.iter().find(|x| x.0 == gid).map(|x| x.1) {
+                Some(hs) => {
+                    for (h, p) in hs.into_iter().zip(points) {
+                        self.effects.set_position(h, p);
+                    }
+                }
+                None => {
+                    let hs = points.map(|p| {
+                        let h = self.effects.add_object(neopets_sim::effect::EffectObject::new(&table, ARC_FX, p, neopets_sim::effect::IDENTITY));
+                        self.effects.update(&table, h, None, &mut self.rng);
+                        h
+                    });
+                    self.gelert_arc_fx.push((gid, hs));
+                    self.last_fx = format!("light arc lightning {ARC_FX} on him and both balls from tick {}", self.ticks);
+                }
+            }
+            let ab = sub_v(b, a);
+            let length = (ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2]).sqrt();
+            if models.is_empty() || length < 1e-3 {
+                continue;
+            }
+            let along = scale(ab, 1.0 / length);
+            let side = unit(cross(along, [0.0, 1.0, 0.0]));
+            let up = cross(side, along);
+            let centre = scale(add(a, b), 0.5);
+            for (k, &model) in models.iter().enumerate() {
+                let flip = if (self.ticks / 3 + k as u64) % 2 == 0 { card } else { -card };
+                self.gelert_beams.push((model, centre, [side, ab, scale(up, flip)], [0.5, 0.5, 0.5, 1.0]));
+            }
         }
     }
 
@@ -20684,8 +20895,10 @@ impl Play {
             self.sound.play(MAIN, rp::CUE_REEL, Play { do_not_restart: true, keep_alive: true, ..Default::default() });
         }
         let c = self.player.hero.clip_state();
-        // The cloak test: the Tattered Cloak (item 126) in the active hero's body slot.
-        let cloak = self.equipment.entries[2][self.hero_index.min(1)] == Some(126);
+        // The cloak test (SPEC-0033 State 27: the Tattered Cloak lets go of the rope) is left
+        // off: this build's choice, the rope gun works while cloaked and the cloak stays on
+        // (user's report 333).
+        let cloak = false;
         let view = rp::View { p: self.player.loco.position(), m, clip: (c.action, c.progress), frame_bits: self.player.hero.frame_bits(), touched: self.player.touched, square: input.square, cloak };
         let step = h.tick(view, &mut self.rope);
         self.player.rope_hero = Some(h);
@@ -21028,7 +21241,7 @@ impl Play {
         let her_live = self.attack_fx.shield.is_some_and(|(_, hd)| self.effects.objects.get(hd).and_then(|o| o.as_ref()).is_some_and(|o| o.live()));
         let mote = self.equipment.motes[h][1].and_then(|m| usize::try_from(i32::from(m) - 160).ok()).and_then(|k| tb.shield_mote.get(k).copied()).filter(|&id| id >= 0);
         let placed = if h == 0 {
-            let up = shield.is_some() && self.player.shield_raised && self.equipment.entries[2][0] != Some(126);
+            let up = shield.is_some() && self.player.shield_raised && !self.wears_cloak(0);
             up.then(|| self.hero_attach(5)).flatten().map(|a| ([a.cols[0], a.cols[1], a.cols[2]], a.t))
         } else {
             her_live.then_some((her_frame, her_at))
@@ -22363,7 +22576,7 @@ impl Play {
         for c in &mut self.characters {
             let Some(w) = [&self.world].into_iter().chain(self.other.as_ref()).find(|w| w.pack == c.pack) else { continue };
             let hit = w.probe(c.position[0], c.position[2], c.position[1] + 2.5);
-            let cell = Some(c.id) == pet || hit.zone.filter(|_| hit.found).is_none_or(|z| zones.query(grid, z as i32, w.world_id));
+            let cell = Some(c.id) == pet || Self::cell_kept(c) || hit.zone.filter(|_| hit.found).is_none_or(|z| zones.query(grid, z as i32, w.world_id));
             c.inactive = c.deactivated || !cell;
         }
     }
@@ -23675,10 +23888,10 @@ impl Play {
             // timer's threat sense, as player 1's.
             self.status_step();
             self.guard_step();
-            self.player.loco.shield = self.shield.is_some();
+            self.player.loco.shield = self.shield.is_some() && !self.wears_cloak(who);
             self.player.loco.p1 = self.player.weapon_drawn;
             self.player.loco.roberta = who == 1;
-            self.player.loco.air_ok = who == 0 && self.equipment.entries[2][who] != Some(126);
+            self.player.loco.air_ok = who == 0 && !self.wears_cloak(who);
             let stick_off = input.forward != 0.0 || input.side != 0.0;
             self.player.loco.stick_step = {
                 use neopets_sim::hero::StickStep::*;
@@ -23713,6 +23926,7 @@ impl Play {
             // loads stay player 1's.
             self.held_step();
             self.hold_step(&input);
+            self.cloak_step();
             let id = self.player.loco.action();
             self.player.hero.request(id, force);
             self.player.hero.set_rate(self.player.loco.rate);
@@ -25103,9 +25317,8 @@ impl Play {
         }
         s.set_u32(at::SWAP_MODE, self.swap_mode);
         let cloak = self.state.items.get(&126).is_some_and(|&n| n > 0);
-        // 0x3081 + h: hero h wears the cloak (this build keeps one worn flag, the active hero's).
-        let mut worn = [0u8; 2];
-        worn[self.hero_index.min(1)] = (cloak && self.cloak_worn) as u8;
+        // 0x3081 + h: hero h wears the cloak.
+        let worn = self.cloak_worn.map(|w| (cloak && w) as u8);
         s.0[at::CLOAK..at::CLOAK + 3].copy_from_slice(&[cloak as u8, worn[0], worn[1]]);
         // A copy of the live options block (SPEC-0025 Options block).
         s.0[at::OPTIONS..at::OPTIONS + 32].copy_from_slice(&self.options.block.to_bytes());
@@ -25155,8 +25368,8 @@ impl Play {
             self.state.items.insert(126, 1);
         }
         let active = s.u32(at::ACTIVE_HERO).min(1) as usize;
-        self.cloak_worn = s.0[at::CLOAK] != 0 && s.0[at::CLOAK + 1 + active] != 0;
-        self.state.cloak_worn = self.cloak_worn;
+        self.cloak_worn = [0, 1].map(|h| s.0[at::CLOAK] != 0 && s.0[at::CLOAK + 1 + h] != 0);
+        self.state.cloak_worn = self.cloak_worn[active];
     }
 
     pub fn apply_slot(&mut self, s: &neopets_sim::save::Slot) {
@@ -25853,8 +26066,8 @@ impl Play {
         // strip's body icon shows the body entry (SPEC-0035 14.1, it changes at once on a swap).
         let body = v.equipped_ids[1];
         if v.cloak {
-            v.cloak_ids = if self.cloak_worn { [body, 126] } else { [126, body] };
-            if self.cloak_worn {
+            v.cloak_ids = if self.wears_cloak(h) { [body, 126] } else { [126, body] };
+            if self.wears_cloak(h) {
                 v.equipped_ids[1] = 126;
                 v.equipped[1] = true;
             }
@@ -25927,8 +26140,10 @@ impl Play {
                 }
             }
             Command::Cloak => {
-                self.cloak_worn = !self.cloak_worn;
-                self.state.cloak_worn = self.cloak_worn;
+                // SPEC-0021 caller 1: Square on the Items tab swaps for the active hero, cue 0xA1.
+                let h = self.hero_index.min(1);
+                self.cloak_swap(h);
+                self.cue(neopets_sim::cloak::CUE);
             }
             _ => {}
         }

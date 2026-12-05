@@ -419,10 +419,11 @@ impl Slot {
     }
 }
 
-/// The whole save image: four slots in order.
+/// The whole save image: its slots in order (at least `SLOTS`; this build's Extra save slots
+/// can add more, user report 336).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SaveFile {
-    pub slots: [Slot; SLOTS],
+    pub slots: Vec<Slot>,
 }
 
 impl Default for SaveFile {
@@ -432,32 +433,63 @@ impl Default for SaveFile {
 }
 
 impl SaveFile {
-    /// Four empty slots (start-up, and before each scan).
+    /// Eight empty slots (start-up, and before each scan).
     pub fn empty() -> Self {
-        Self { slots: std::array::from_fn(|_| Slot::empty()) }
+        Self { slots: vec![Slot::empty(); SLOTS] }
     }
 
     /// A read must give exactly the eight-slot size or the original 0xC400 bytes (Validity
-    /// rules; record 14 otherwise); a four-slot file's other slots are empty.
+    /// rules; record 14 otherwise); a four-slot file's other slots are empty. This build's
+    /// choice (user report 336): a longer file of whole slots, which Extra save slots writes
+    /// once a save goes past slot 8, reads too.
     pub fn parse(bytes: &[u8]) -> Result<Self, String> {
-        if bytes.len() != FILE_SIZE && bytes.len() != ORIGINAL_FILE_SIZE {
+        let longer = bytes.len() > FILE_SIZE && bytes.len() % SLOT_SIZE == 0;
+        if bytes.len() != FILE_SIZE && bytes.len() != ORIGINAL_FILE_SIZE && !longer {
             return Err(format!("Save file is {} bytes, not {FILE_SIZE} or {ORIGINAL_FILE_SIZE}", bytes.len()));
         }
         let n = bytes.len() / SLOT_SIZE;
-        Ok(Self { slots: std::array::from_fn(|k| if k < n { Slot(bytes[k * SLOT_SIZE..(k + 1) * SLOT_SIZE].to_vec()) } else { Slot::empty() }) })
+        Ok(Self { slots: (0..n.max(SLOTS)).map(|k| if k < n { Slot(bytes[k * SLOT_SIZE..(k + 1) * SLOT_SIZE].to_vec()) } else { Slot::empty() }).collect() })
     }
 
+    /// The image: the eight slots, and any slot past them up to the last one in use (so a file
+    /// that never used more stays the eight-slot size).
     pub fn to_bytes(&self) -> Vec<u8> {
-        self.slots.iter().flat_map(|s| s.0.iter().copied()).collect()
+        let mut n = self.slots.len();
+        while n > SLOTS && self.slots[n - 1].is_empty() {
+            n -= 1;
+        }
+        self.slots[..n].iter().flat_map(|s| s.0.iter().copied()).collect()
     }
 
-    /// A slot by index; 4 or more has no slot.
+    /// A slot by index; past the file's slots there is none.
     pub fn slot(&self, k: usize) -> Option<&Slot> {
         self.slots.get(k)
     }
 
-    pub fn filled(&self) -> [bool; SLOTS] {
-        std::array::from_fn(|k| !self.slots[k].is_empty())
+    /// Slot `k` to write, with empty slots added up to it when the file is shorter (Extra save
+    /// slots past slot 8).
+    pub fn slot_mut(&mut self, k: usize) -> &mut Slot {
+        if self.slots.len() <= k {
+            self.slots.resize(k + 1, Slot::empty());
+        }
+        &mut self.slots[k]
+    }
+
+    pub fn filled(&self) -> Vec<bool> {
+        self.slots.iter().map(|s| !s.is_empty()).collect()
+    }
+}
+
+/// This build's Extra save slots (user reports 213 and 336): how many slots the load and save
+/// screens show for a file. At least 8; then whole pages of 4 up to the last slot in use; and 4
+/// more once every slot shown is in use, so there is always a free one.
+pub fn shown_slots(filled: &[bool]) -> usize {
+    let last = filled.iter().rposition(|&f| f).map_or(0, |k| k + 1);
+    let shown = SLOTS.max(last.div_ceil(4) * 4);
+    if filled.iter().take(shown).filter(|&&f| f).count() >= shown {
+        shown + 4
+    } else {
+        shown
     }
 }
 
@@ -573,22 +605,22 @@ pub fn restore_luck(saved: i32) -> i32 {
 }
 
 /// The load screen's starting cursor (SPEC-0035 section 7.2): the first filled slot, or SLOTS (4 in the original).
-pub fn load_start(filled: [bool; SLOTS]) -> usize {
+pub fn load_start(filled: &[bool]) -> usize {
     filled.iter().position(|&f| f).unwrap_or(SLOTS)
 }
 
-/// One cursor move (section 7.1) over the first `count` slots (4 as in the original, or all 8
-/// with the Mods page's Extra save slots): save mode moves by one within 0 to count - 1; load mode
-/// skips empty slots and stays put when no filled slot lies that way.
-pub fn cursor_step(cursor: usize, down: bool, load: bool, filled: [bool; SLOTS], count: usize) -> usize {
-    let count = count.clamp(1, SLOTS);
+/// One cursor move (section 7.1) over the first `count` slots (4 as in the original, or
+/// `shown_slots` with the Mods page's Extra save slots): save mode moves by one within 0 to
+/// count - 1; load mode skips empty slots and stays put when no filled slot lies that way.
+pub fn cursor_step(cursor: usize, down: bool, load: bool, filled: &[bool], count: usize) -> usize {
+    let count = count.max(1);
     let next = |c: usize| if down { c.checked_add(1).filter(|&n| n < count) } else { c.checked_sub(1) };
     if !load {
         return next(cursor.min(count - 1)).unwrap_or(cursor);
     }
     let mut at = cursor;
     while let Some(n) = next(at) {
-        if filled[n] {
+        if filled.get(n).copied().unwrap_or(false) {
             return n;
         }
         at = n;
@@ -743,6 +775,17 @@ mod tests {
         assert!(g.slot(7).is_some() && g.slot(8).is_none());
         // Size check.
         assert!(SaveFile::parse(&gb).is_ok());
+        // Extra save slots (report 336): a save in slot 10 makes the file ten slots long, which
+        // reads back; emptied again, the file is the eight-slot size.
+        let mut h = g.clone();
+        h.slot_mut(9).set_key(0, 12);
+        let long = h.to_bytes();
+        assert_eq!(long.len(), 10 * SLOT_SIZE);
+        let back = SaveFile::parse(&long).unwrap();
+        assert_eq!((back.slots.len(), back.slots[9].key(0), back.slots[8].is_empty()), (10, 12, true));
+        h.slots[9] = Slot::empty();
+        assert_eq!(h.to_bytes().len(), FILE_SIZE);
+        assert!(SaveFile::parse(&long[..9 * SLOT_SIZE + 1]).is_err());
         assert!(SaveFile::parse(&gb[..50_175]).is_err());
         let mut long = gb.clone();
         long.push(0);
@@ -862,27 +905,46 @@ mod tests {
     #[test]
     fn picker_cursor() {
         let filled = [true, false, false, true, false, false, false, false];
-        assert_eq!(load_start(filled), 0);
-        assert_eq!(load_start([false, false, true, true, false, false, false, false]), 2);
-        assert_eq!(load_start([false; SLOTS]), SLOTS);
+        assert_eq!(load_start(&filled), 0);
+        assert_eq!(load_start(&[false, false, true, true, false, false, false, false]), 2);
+        assert_eq!(load_start(&[false; SLOTS]), SLOTS);
         // Load mode skips empty slots; with none that way the cursor stays.
-        assert_eq!(cursor_step(0, true, true, filled, SLOTS), 3);
-        assert_eq!(cursor_step(3, true, true, filled, SLOTS), 3);
+        assert_eq!(cursor_step(0, true, true, &filled, SLOTS), 3);
+        assert_eq!(cursor_step(3, true, true, &filled, SLOTS), 3);
         let mut late = filled;
         late[6] = true;
-        assert_eq!(cursor_step(3, true, true, late, SLOTS), 6);
-        assert_eq!(cursor_step(3, false, true, filled, SLOTS), 0);
-        assert_eq!(cursor_step(0, false, true, filled, SLOTS), 0);
+        assert_eq!(cursor_step(3, true, true, &late, SLOTS), 6);
+        assert_eq!(cursor_step(3, false, true, &filled, SLOTS), 0);
+        assert_eq!(cursor_step(0, false, true, &filled, SLOTS), 0);
         // Save mode moves by one, bounded.
-        assert_eq!(cursor_step(0, true, false, filled, SLOTS), 1);
-        assert_eq!(cursor_step(3, true, false, filled, SLOTS), 4);
-        assert_eq!(cursor_step(7, true, false, filled, SLOTS), 7);
-        assert_eq!(cursor_step(0, false, false, filled, SLOTS), 0);
+        assert_eq!(cursor_step(0, true, false, &filled, SLOTS), 1);
+        assert_eq!(cursor_step(3, true, false, &filled, SLOTS), 4);
+        assert_eq!(cursor_step(7, true, false, &filled, SLOTS), 7);
+        assert_eq!(cursor_step(0, false, false, &filled, SLOTS), 0);
         // The original's four slots (Extra save slots off, user report 213): save mode stops at
         // slot 3 and load mode does not reach a save in slot 6.
-        assert_eq!(cursor_step(3, true, false, filled, 4), 3);
-        assert_eq!(cursor_step(3, true, true, late, 4), 3);
-        assert_eq!(cursor_step(9, false, false, filled, 4), 2);
+        assert_eq!(cursor_step(3, true, false, &filled, 4), 3);
+        assert_eq!(cursor_step(3, true, true, &late, 4), 3);
+        assert_eq!(cursor_step(9, false, false, &filled, 4), 2);
+        // Past the file's slots (12 shown, 8 in the file): save mode reaches slot 11.
+        assert_eq!(cursor_step(10, true, false, &filled, 12), 11);
+        assert_eq!(cursor_step(11, true, false, &filled, 12), 11);
+    }
+
+    #[test]
+    fn extra_save_slots_grow_by_four() {
+        let used = |n: usize, len: usize| (0..len).map(|k| k < n).collect::<Vec<bool>>();
+        // At least 8; with all 8 in use, 12; with all 12, 16 (user report 336).
+        assert_eq!(shown_slots(&used(0, 8)), 8);
+        assert_eq!(shown_slots(&used(7, 8)), 8);
+        assert_eq!(shown_slots(&used(8, 8)), 12);
+        assert_eq!(shown_slots(&used(11, 12)), 12);
+        assert_eq!(shown_slots(&used(12, 12)), 16);
+        // A save in slot 10 with free slots before it: pages of 4 up to it, no more.
+        let mut gap = used(8, 10);
+        gap[3] = false;
+        gap[9] = true;
+        assert_eq!(shown_slots(&gap), 12);
     }
 
     #[test]

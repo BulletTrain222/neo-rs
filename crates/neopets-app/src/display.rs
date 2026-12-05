@@ -409,9 +409,9 @@ pub struct DisplaySettings {
     /// Movie cutscenes played (on) or passed over at once, as if skipped (this build's testing
     /// option, not in the original).
     pub movies: bool,
-    /// Button pictures (`BUTTON_PICTURES`): the game's PlayStation icons (default), Xbox-style
-    /// A, B, X and Y, keyboard keys, or Auto (Xbox after a gamepad press, keys after a key or
-    /// click) (button_style.rs; this build's option).
+    /// Button pictures (`BUTTON_PICTURES`): the game's PlayStation icons, Xbox-style A, B, X and
+    /// Y, keyboard keys, or Auto (the default since the user's report 335: Xbox while a gamepad
+    /// is used, keys while the keyboard or mouse is) (button_style.rs; this build's option).
     pub buttons: usize,
     /// The HUD's D-pad hint drawn (default) or hidden (this build's option, not in the original).
     pub dpad_hud: bool,
@@ -493,7 +493,7 @@ pub struct DisplaySettings {
 
 impl Default for DisplaySettings {
     fn default() -> Self {
-        Self { mode: 0, size: (1000, 600), aspect: 0, scale: 4, smooth: true, aa: 2, sharp_textures: true, bloom: 0, colour: 1, ao: true, original_foliage: false, char_shadows: 1, world_shadows: false, shadow_quality: 2, shadow_distance: 2, fps: 2, movies: true, buttons: 0, dpad_hud: true, menu_edges: true, original_neighbour: false, graphics_api: 0, light_shafts: false, water_reflections: false, coop_revive: true, coop_split: 0, coop_partner: true, upnp: false, net_port: crate::net::PORT, coop_together: true, coop_doors_alone: false, coop_range: 60, coop_keep_playing: false, coop_bump: false, coop_scene_full: true, coop_players: 2, coop_pads: [0; 4], coop_tags: true, steady_turn: true, camera_waits: true, coop_colours: [0, 1, 2, 3], fov: ORIGINAL_FOV, dev_mode: false, difficulty: neopets_sim::difficulty::NORMAL, monitor: None, sound: SoundLevels::default() }
+        Self { mode: 0, size: (1000, 600), aspect: 0, scale: 4, smooth: true, aa: 2, sharp_textures: true, bloom: 0, colour: 1, ao: true, original_foliage: false, char_shadows: 1, world_shadows: false, shadow_quality: 2, shadow_distance: 2, fps: 2, movies: true, buttons: 3, dpad_hud: true, menu_edges: true, original_neighbour: false, graphics_api: 0, light_shafts: false, water_reflections: false, coop_revive: true, coop_split: 0, coop_partner: true, upnp: false, net_port: crate::net::PORT, coop_together: true, coop_doors_alone: false, coop_range: 60, coop_keep_playing: false, coop_bump: false, coop_scene_full: true, coop_players: 2, coop_pads: [0; 4], coop_tags: true, steady_turn: true, camera_waits: true, coop_colours: [0, 1, 2, 3], fov: ORIGINAL_FOV, dev_mode: false, difficulty: neopets_sim::difficulty::NORMAL, monitor: None, sound: SoundLevels::default() }
     }
 }
 
@@ -1139,7 +1139,7 @@ pub fn take_requests(
     if menu.flow.display_mods != installed {
         menu.flow.display_mods = installed;
     }
-    // The load and save screens' slot count (Extra save slots, user report 213).
+    // The load and save screens' slot mode (Extra save slots, user reports 213 and 336).
     let slots = mods.save_slots();
     if menu.flow.slots_shown != slots {
         menu.flow.slots_shown = slots;
@@ -1496,7 +1496,7 @@ const HELP: [&str; ROWS + 1] = [
     "How far from the camera those shadows reach. Shorter is faster; shadows end at this distance.",
     "The most frames drawn each second; Uncapped draws as fast as it can. Exclusive full screen may tear. The game's speed does not change.",
     "Off passes over every movie cutscene at once, as if skipped (for testing). Not in the original game.",
-    "The button pictures in boxes and menus: the game's PlayStation ones, Xbox A, B, X and Y, your keyboard keys, or Auto (Xbox after a gamepad press, keys after a key or click).",
+    "The button pictures in boxes and menus. Auto (the default) switches by what you play with: Xbox A, B, X and Y as soon as you press a gamepad button or push a stick, your keyboard keys as soon as you press a key or click. Or pick one to keep: the game's PlayStation ones, Xbox, or your keyboard keys.",
     "The D-pad picture on the HUD during play, with the quest symbol that flashes on it when the journal has news. Off hides both; the D-pad still works.",
     "How menus fill a wide window. Extended carries each picture's edge colours out to the sides; Original keeps the 512 x 448 frame with bars.",
     "Full always draws the whole of the next area beside you; Original hides some of its pieces from parts of this area, as the PS2 game does.",
@@ -1556,7 +1556,7 @@ const HELP: [&str; ROWS + 1] = [
     "On: a speedrun timer in the top right of the screen. A run starts with a new game and ends at the credits; loading a save makes no run, but Continue after a game over keeps it going. It splits when a quest is done and when a boss is beaten, each with your best time for it, in green when faster and red when slower; your best whole run is under the clock. A built-in mod: it comes with the game. Not in the original game.",
     "Included: the clock runs through the story scenes and the movies too. Left out: it stops while a movie plays or a scene holds your hero, so only your play counts.",
     "Forgets your best times (kept in private/speedrun.txt). Press twice: the first press asks.",
-    "On: the load and save screens show 8 save slots. Off: the original's 4. Saves in slots 5 to 8 stay in the save file while this is off and come back when it is on. A built-in mod.",
+    "On: the load and save screens show 8 save slots, and 4 more each time they are all used, with no limit. Off: the original's 4. Saves past slot 4 stay in the save file while this is off and come back when it is on. A built-in mod.",
     "On: the developer tools work: F1 (or LB + L3 + A) the developer menu, F2 the free camera, F3 the performance overlay, F4 and F5 pause and step, F6 the info panel, F7 the autopilot, F8 save a view, F9 save states, F12 name what is in the middle of the screen. Off: those keys do nothing, and turning it off closes the tools and ends the cheats. End's bug report works either way.",
     "Optional co-op difficulty scaling, not in the original game. Normal (the default) keeps the original game's enemies. 2, 3 or 4 players: for each player past the first, hostile enemies get +50% health and +3% damage, bosses +85% health and +10% damage. Auto follows the players in the game. Online, the host's setting applies.",
     "Shows the chart of each difficulty's enemy and boss health and damage.",
@@ -2468,8 +2468,9 @@ mod tests {
         assert_eq!(SCALES[s.scale], 150);
         s.change(4, 1, &sizes);
         assert!(!s.smooth);
+        assert!(s.buttons == 3 && s.rows()[18].1 == "Auto", "Auto by default (report 335)");
         s.change(18, 1, &sizes);
-        assert!(s.buttons == 1 && s.rows()[18].1 == "Xbox");
+        assert!(s.buttons == 0 && s.rows()[18].1 == "PlayStation", "Right wraps from Auto");
         s.change(17, 1, &sizes);
         assert!(!s.movies && s.rows()[17].1 == "Off", "Movie cutscenes off");
         s.change(19, 1, &sizes);

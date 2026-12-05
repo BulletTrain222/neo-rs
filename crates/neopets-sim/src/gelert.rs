@@ -32,6 +32,15 @@ pub const ARC_LOOP_AT: u32 = 0x002D_AD88;
 pub const ARC_HEIGHT_AT: u32 = 0x002D_AD8C;
 pub const RAINBOW_DAMAGE_AT: u32 = 0x002D_AD90;
 
+/// This build's own (user's reports 337 and 339; asked as R-0310 and R-0320): the
+/// light arc is drawn with the effect its windup clip starts on him, 4009, purple lightning. It
+/// runs on him for the whole loop and on each ball, and its lightning model is the beam.
+pub const ARC_FX: i32 = 4009;
+/// The reach of the lightning around him (4009's bolts fly at 5 units per second for 0.6 s): a
+/// sphere of this radius at his position raised by the arc height is the arc's fourth hit shape,
+/// tested like the balls (this build's own, report 339; asked as R-0320 (c)).
+pub const ARC_AURA: f32 = 3.0;
+
 /// The locomotion slot values (12, 12, 12, -1, -1, 15, 14): approach entry 12, strafe right
 /// (mode 5) entry 14, strafe left (mode 6) entry 15.
 pub const SLOTS: [i32; 7] = [12, 12, 12, -1, -1, 15, 14];
@@ -971,7 +980,11 @@ impl Gelert {
                 let body = Cylinder { center: [v.hero[0], v.hero[1] + 0.5 * v.hero_height, v.hero[2]], axis: [0.0, 1.0, 0.0], radius: v.hero_radius, length: v.hero_height };
                 let beam = self.arc_mid.filter(|_| length > 0.0).is_some_and(|c| finite_overlap(&body, &Cylinder { center: c, axis: [ab[0] / length, ab[1] / length, ab[2] / length], radius: 1.0, length }));
                 self.arc_mid = Some([0.5 * (pa[0] + pb[0]), 0.5 * (pa[1] + pb[1]), 0.5 * (pa[2] + pb[2])]);
-                if touches(pa) || touches(pb) || beam {
+                // This build's own (user's report 339): the lightning around him is part of the
+                // arc, a sphere of radius ARC_AURA at his position raised by the arc height.
+                let o = [v.position[0], v.position[1] + w.arc_height, v.position[2]];
+                let aura = hdist(o, v.hero) <= ARC_AURA + v.hero_radius && o[1] + ARC_AURA >= v.hero[1] && o[1] - ARC_AURA <= v.hero[1] + v.hero_height;
+                if touches(pa) || touches(pb) || beam || aura {
                     self.arc_hit = true;
                     a.hero_damage = Some(w.at(0x002D_AD50));
                 }
@@ -1344,7 +1357,10 @@ mod tests {
             }
             (hit, 0, balls)
         };
-        for (s, tick) in [(3.0, 1), (3.5, 2), (4.0, 5), (5.0, 14), (10.0, 35), (15.0, 56), (20.0, 77), (30.0, 120), (40.0, 162), (47.0, 192)] {
+        // This build's aura (reports 337 and 339; ARC_AURA 3.0 plus the hero's radius around him)
+        // hits a hero within 4.175 on loop tick 1: the spec's ball hits at 3.5 (tick 2) and 4.0
+        // (tick 5) come on tick 1 here.
+        for (s, tick) in [(3.0, 1), (3.5, 1), (4.0, 1), (5.0, 14), (10.0, 35), (15.0, 56), (20.0, 77), (30.0, 120), (40.0, 162), (47.0, 192)] {
             let (hit, end, _) = run(s);
             assert_eq!((hit, end), (Some(tick), tick + 1), "s = {s}");
         }

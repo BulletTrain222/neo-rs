@@ -229,7 +229,7 @@ pub struct State {
     pub input_extra: u8,
     /// The party's equipment (each hero's weapon, shield and armour, each hero's Motes) and the
     /// cloak, for the joiner's item screen.
-    pub equip: ([[Option<u16>; 2]; 3], [[Option<u16>; 3]; 2], bool),
+    pub equip: ([[Option<u16>; 2]; 3], [[Option<u16>; 3]; 2], [bool; 2]),
     /// The host's live petpet (type, time left T, full time F): the joiner keeps the same one.
     pub pet: Option<(i32, i32, i32)>,
     /// The current world's movable blocks away from their home (index, position): moving ones
@@ -936,7 +936,7 @@ impl State {
                 opt(&mut w, v);
             }
         }
-        w.u8(self.equip.2 as u8);
+        w.u8(self.equip.2[0] as u8 | (self.equip.2[1] as u8) << 1);
         match self.pet {
             Some((ty, t, f)) => {
                 w.u8(1);
@@ -1058,7 +1058,8 @@ impl State {
                 *v = opt()?;
             }
         }
-        let equip = (entries, motes, r.u8()? != 0);
+        let worn = r.u8()?;
+        let equip = (entries, motes, [worn & 1 != 0, worn & 2 != 0]);
         let pet = match r.u8()? {
             0 => None,
             _ => Some((r.i32()?, r.i32()?, r.i32()?)),
