@@ -513,12 +513,18 @@ pub fn sync_music(
     mut pcms: ResMut<Assets<Pcm>>,
     mut voices: Query<(Entity, &StreamVoice, Option<&mut AudioSink>)>,
     mut cache: Local<HashMap<u32, MusicLoad>>,
+    mut last_scale: Local<Option<f32>>,
 ) {
     let _span = crate::perf::span("sync_music");
     let Some(state) = state else { return };
     let channels = state.play.music.channels;
     // The Sound page's Ambience level, applied here so a change is heard at once (report 342).
     let scale = state.play.stream_scale();
+    // NEOPETS_TRACE_VOICES: each change of the streams' level, with the tick (a test tool).
+    if *last_scale != Some(scale) && std::env::var_os("NEOPETS_TRACE_VOICES").is_some() {
+        println!("STREAM LEVEL tick {}: {scale:.3} (streams {:?})", state.play.ticks, channels.map(|c| (c.stream, c.volume)));
+    }
+    *last_scale = Some(scale);
     for (e, v, sink) in &mut voices {
         let ch = channels[v.0];
         if ch.stream != Some(v.1) {
