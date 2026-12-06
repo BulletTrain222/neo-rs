@@ -461,11 +461,19 @@ pub struct EffectObject {
     /// A placed record's own motion scale S (+0x80), used instead of the definition's
     /// (SPEC-0034 section 6, R-0267).
     pub scale: Option<f32>,
+    /// Start only this emitter slot of the definition (SPEC-0013 L1: the light arc starts each of
+    /// definition 426's emitters on its own point, one spawner per call).
+    pub only: Option<usize>,
+    /// The anchor chain's per-tick write to this object's model particles (SPEC-0034 19.1): the
+    /// draw frame's rows, the size of the second lane and the position. Written into each of its
+    /// spawners' particles after every effect tick, so a looping particle's restart (which puts
+    /// its birth size back) is drawn at the written length (SPEC-0013 L9).
+    pub stretch: Option<(Frame, f32, V3)>,
 }
 
 impl EffectObject {
     pub fn new(table: &EffectTable, id: i32, position: V3, frame: Frame) -> Self {
-        Self { def: table.find(id), position, frame, state: 0, slots: [None; 5], cull: None, scale: None }
+        Self { def: table.find(id), position, frame, state: 0, slots: [None; 5], cull: None, scale: None, only: None, stretch: None }
     }
 
     pub fn live(&self) -> bool {
@@ -503,7 +511,7 @@ pub struct Share {
 /// One effect operation, as the host made it (handles are the host's).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Op {
-    Add { handle: usize, def: Option<usize>, position: V3, frame: Frame, state: u8, cull: Option<f32>, scale: Option<f32> },
+    Add { handle: usize, def: Option<usize>, position: V3, frame: Frame, state: u8, cull: Option<f32>, scale: Option<f32>, only: Option<usize> },
     OneShot { id: i32, position: V3, frame: Frame },
     Update { handle: usize, listener: Option<(V3, V3)> },
     Stop { handle: usize },
@@ -512,6 +520,7 @@ pub enum Op {
     Position { handle: usize, at: V3 },
     Placement { handle: usize, frame: Frame, at: V3 },
     HoldAge { handle: usize, age: f32 },
+    Stretch { handle: usize, frame: Frame, length: f32, at: V3 },
 }
 
 /// The handle a muted add returns: no object has it, so later operations on it do nothing.
@@ -543,10 +552,10 @@ impl Effects {
         if self.share.mute {
             return NO_HANDLE;
         }
-        let op = (o.def, o.position, o.frame, o.state, o.cull, o.scale);
+        let op = (o.def, o.position, o.frame, o.state, o.cull, o.scale, o.only);
         let h = self.add_object_raw(o);
         self.share.local_handles.remove(&h);
-        self.log(Op::Add { handle: h, def: op.0, position: op.1, frame: op.2, state: op.3, cull: op.4, scale: op.5 });
+        self.log(Op::Add { handle: h, def: op.0, position: op.1, frame: op.2, state: op.3, cull: op.4, scale: op.5, only: op.6 });
         h
     }
 
@@ -635,7 +644,7 @@ impl Effects {
         let mut ops = Vec::new();
         for (h, o) in self.objects.iter().enumerate() {
             let Some(o) = o.as_ref().filter(|o| o.live() && !self.share.local_handles.contains(&h)) else { continue };
-            ops.push(Op::Add { handle: h, def: o.def, position: o.position, frame: o.frame, state: o.state, cull: o.cull, scale: o.scale });
+            ops.push(Op::Add { handle: h, def: o.def, position: o.position, frame: o.frame, state: o.state, cull: o.cull, scale: o.scale, only: o.only });
             ops.push(Op::Update { handle: h, listener: None });
         }
         ops
@@ -646,7 +655,7 @@ impl Effects {
     /// (an add records its new handle; a release forgets it).
     pub fn apply(&mut self, table: &EffectTable, op: &Op, map: &mut std::collections::HashMap<usize, usize>, r: &mut impl Uniform) {
         match *op {
-            Op::Add { handle, def, position, frame, state, cull, scale } => {
+            Op::Add { handle, def, position, frame, state, cull, scale, only } => {
                 // Online, a damaged or hostile message: a definition this table lacks, or more
                 // objects than any game makes, is passed over.
                 if def.is_some_and(|d| d >= table.definitions.len()) || (self.objects.len() >= MAX_NET_OBJECTS && self.objects.iter().all(Option::is_some)) {
@@ -656,7 +665,7 @@ impl Effects {
                 if let Some(old) = map.remove(&handle) {
                     self.release_raw(old);
                 }
-                let o = EffectObject { def, position, frame, state, slots: [None; 5], cull, scale };
+                let o = EffectObject { def, position, frame, state, slots: [None; 5], cull, scale, only, stretch: None };
                 let h = self.add_object_raw(o);
                 self.share.local_handles.remove(&h);
                 map.insert(handle, h);
@@ -697,6 +706,49 @@ impl Effects {
             Op::HoldAge { handle, age } => {
                 if let Some(&h) = map.get(&handle) {
                     self.hold_age_raw(h, age);
+                }
+            }
+            Op::Stretch { handle, frame, length, at } => {
+                if let Some(&h) = map.get(&handle) {
+                    self.stretch_raw(h, frame, length, at);
+                }
+            }
+        }
+    }
+
+    /// The anchor chain's write to an object's model particles (SPEC-0034 19.1): from the next
+    /// effect tick on, each of its spawners' particles is drawn with `frame`, its second size lane
+    /// `length`, at `at` (the spawners move to `at` now).
+    pub fn stretch(&mut self, handle: usize, frame: Frame, length: f32, at: V3) {
+        if !self.own(handle) {
+            if self.share.mute {
+                return;
+            }
+            self.log(Op::Stretch { handle, frame, length, at });
+        }
+        self.stretch_raw(handle, frame, length, at)
+    }
+
+    fn stretch_raw(&mut self, handle: usize, frame: Frame, length: f32, at: V3) {
+        let Some(Some(o)) = self.objects.get_mut(handle) else { return };
+        o.position = at;
+        o.stretch = Some((frame, length, at));
+        for s in o.slots.iter().flatten() {
+            if let Some(sp) = self.spawners[*s].as_mut() {
+                sp.position = at;
+            }
+        }
+    }
+
+    /// The stretches of `stretch`, written into the particles after an effect tick.
+    fn apply_stretches(&mut self) {
+        for o in self.objects.iter().flatten() {
+            let Some((frame, length, at)) = o.stretch else { continue };
+            for &s in o.slots.iter().flatten() {
+                for p in self.particles.iter_mut().flatten().filter(|p| p.spawner == s) {
+                    p.frame = frame;
+                    p.size[1] = length;
+                    p.position = at;
                 }
             }
         }
@@ -847,13 +899,13 @@ impl Effects {
 
     /// 3.4: try the emitter slots below n whose A gate equals the state; stop after the first
     /// start when the multi-emitter flag is 0. A spawner is kept in a slot only for a base period
-    /// of zero or more.
+    /// of zero or more. An object with `only` set tries that slot alone.
     fn start_emitters(&mut self, table: &EffectTable, o: &mut EffectObject, handle: Option<usize>, r: &mut impl Uniform) {
         let Some(d) = o.def.map(|d| &table.definitions[d]) else { return };
         for (k, &n) in d.nodes.iter().enumerate() {
             let node = &table.nodes[n];
             let a = &table.a[node.a];
-            if a.gate != o.state {
+            if a.gate != o.state || o.only.is_some_and(|only| only != k) {
                 continue;
             }
             let Some(slot) = self.spawners.iter().position(|s| s.is_none()) else { continue };
@@ -909,7 +961,7 @@ impl Effects {
     }
 
     /// One effect tick: every spawner steps (3.2), then every live particle runs its motion and
-    /// curves (4.6).
+    /// curves (4.6); then the anchor chain's stretches are written (`stretch`).
     pub fn tick(&mut self, table: &EffectTable, r: &mut impl Uniform) {
         for i in 0..self.spawners.len() {
             self.step_spawner(table, i, r);
@@ -917,6 +969,7 @@ impl Effects {
         for i in 0..self.particles.len() {
             self.step_particle(table, i, r);
         }
+        self.apply_stretches();
     }
 
     fn step_spawner(&mut self, table: &EffectTable, i: usize, r: &mut impl Uniform) {
@@ -1345,6 +1398,47 @@ mod tests {
             children: 0,
             child_chunks: Vec::new(),
         }
+    }
+
+    /// SPEC-0013 L1, L3 and L9 (R-0322, the light arc): an object started on one emitter slot runs
+    /// that emitter alone; its looping model particle shows its birth frame on the tick it is
+    /// born, then from the next tick the written frame, length and position, with no stub on its
+    /// loop restarts; stopped, it is gone on the next tick.
+    #[test]
+    fn one_emitter_and_the_beam_stretch() {
+        let mut t = table(record_a(0.2, 3, 0.3, false), [1.0; 4]);
+        let mut beam = record_a(1.0, 1, 1.0, true);
+        beam.size = [5.0, 2.0, 5.0, 1.0];
+        t.a.push(beam);
+        let mut node = t.nodes[0].clone();
+        (node.a, node.material, node.child) = (1, None, 34);
+        t.nodes.push(node);
+        t.nodes.push(t.nodes[0].clone());
+        t.definitions[0].nodes = vec![0, 1, 2];
+        let mut fx = Effects::new();
+        let mut o = EffectObject::new(&t, 500, [0.0; 3], IDENTITY);
+        o.only = Some(1);
+        let h = fx.add_object(o);
+        fx.update(&t, h, None, &mut Midpoint);
+        assert_eq!(fx.objects[h].as_ref().unwrap().slots, [None, Some(0), None, None, None]);
+        fx.tick(&t, &mut Midpoint);
+        let drawn = |fx: &Effects| fx.models(&t).map(|(m, at, rows, _)| (m, at, rows)).collect::<Vec<_>>();
+        let bar = [[5.0, 0.0, 0.0], [0.0, 2.0, 0.0], [0.0, 0.0, 5.0]];
+        assert_eq!(drawn(&fx), [(CHILD_MODEL + 34, [0.0; 3], bar)]);
+        let rows = [[0.0, 1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, -1.0]];
+        fx.stretch(h, rows, 9.0, [4.0, 1.5, 0.0]);
+        assert_eq!(drawn(&fx)[0].2, bar, "written from the next tick");
+        let mut restarts = 0;
+        for tick in 2..=130 {
+            let before = fx.particles.iter().flatten().next().unwrap().elapsed;
+            fx.tick(&t, &mut Midpoint);
+            restarts += usize::from(fx.particles.iter().flatten().next().unwrap().elapsed < before);
+            assert_eq!(drawn(&fx), [(CHILD_MODEL + 34, [4.0, 1.5, 0.0], [[0.0, 5.0, 0.0], [9.0, 0.0, 0.0], [0.0, 0.0, -5.0]])], "tick {tick}");
+        }
+        assert_eq!((restarts, fx.live_spawners()), (2, 1));
+        fx.stop(&t, h);
+        fx.tick(&t, &mut Midpoint);
+        assert_eq!(fx.live_particles(), 0);
     }
 
     /// Edge cases: a 0.1 s period bursts on ticks 1, 8, 14, 20 in single precision.

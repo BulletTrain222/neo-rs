@@ -1,6 +1,6 @@
 # SPEC-0037: Level scripts (set A)
 
-- Answers: proactive (talk survey); proactive (open question sweep, world and talk); R-0061, proactive (level script behavior; extends SPEC-0030 and SPEC-0032), R-0192 (1251 thread A item activation), R-0225 (1427 requests and the resident packs 1429 to 1431); proactive (spec consistency pass), proactive (checklist pass 2026-11-29); D182
+- Answers: R-0318 (CTL per site, packs 906 and 908); proactive (talk survey); proactive (open question sweep, world and talk); R-0061, proactive (level script behavior; extends SPEC-0030 and SPEC-0032), R-0192 (1251 thread A item activation), R-0225 (1427 requests and the resident packs 1429 to 1431); proactive (spec consistency pass), proactive (checklist pass 2026-11-29); D182; D369
 - Status: Draft
 - Disc build: SCUS-97367 v1.00 (same fingerprint as SPEC-0001)
 - Confidence: per module (see the Confidence line in each section and the table below). Host call names, argument values and the order of calls: High unless marked. Slot ids: High for the stored-slot rule (the slot a load uses is the SlotCreate result that the module stores); the call path does not remap -1 (High); a load through a slot word that no code stores does nothing (High for 837; the slot word of 906 is stored by Init, so its load uses the stored slot). Branch conditions: High unless a section says otherwise. Values not established: marked unknown and listed under Open questions.
@@ -13,6 +13,7 @@ Changed since the copy in the clean side's specs folder:
 - (correction pass) Summary: module 799 tests only the shot word of the trigger record, not the attack word; only module 784 tests both. A dormant routine is one that nothing reaches, update and threads included (837 runs a routine from its update).
 - (correction pass) The 1251 item-ask callback never runs.
 - (correction pass) Item-ask routines of 856 (lines 6 to 9) are marked as never running; the edge cases list them together with 1251 line 24.
+- (correction pass) Checked the trigger record offsets, the 1259 reload trigger, the 1429 buy refusal, the slot-to-pack identifiers of the world list, and the 947, 784, 799 and 906 sections against the module code; no wording change was needed.
 - (correction pass) Atmosphere note: the default has a faint post-pass colour, not none.
 - (correction pass) 1238: thread T2 also ends once flag 568 is set, and it never restarts if flag 567 was clear when it first ran; the old text let it run while 567 stayed set.
 - (correction pass) 947: thread G reads flag 375 only once at the start; the death watch does not read it again.
@@ -25,6 +26,10 @@ Changed since the copy in the clean side's specs folder:
 - (whole-area pass) 796: the button sequence of trigger 1 plays once per load (a once-word hides the prompt afterwards); the old text allowed repeats.
 - (whole-area pass) 784: summary row now says the thread always starts (only its load is conditional) and the trigger is registered only while flag 543 is clear.
 - (whole-area pass) 1259: the shared trigger reloads only when the volume's index differs from the set loaded last (kept in the module, -1 at load); the old text reloaded on every fire. Developer test world, not reached in play.
+- (U1) Added the control value (CTL) of the hero call and its release for modules 796 and 837 (hold ends at the camera return with release); the other interior modules of this share already state CONTROL 1 at every call.
+- (U2) Packs 906 and 908: added the CTL value of every hero call (all pass 1).
+- (U3) Modules 1152 and 1220 now state the control value of every hero call (all CTL 1).
+- (U4) Modules 1253 and 1369 sections: added the control argument of their hero calls (all 1).
 
 ## Summary
 
@@ -108,6 +113,8 @@ Exit is missing in 788, 789, 783, 784, 776 (Interior) and 1152 (Exterior). Updat
 
 ### 1369: Exterior, two triggers with a button-gated walk
 
+- Control argument (CTL) of the hero and entity calls (R-0318; High): both sites pass CTL 1 (callback 1): WalkHeroAndOrient (wait) and PlayHeroAnim (no wait). No CTL 0 site.
+
 - Family: Exterior.
 - Init: InitObjOn(W, object 0, false); InitObjOn(W, object 1, false); AddBlackboardMessage(type 2, value 10, eW 157); RegisterScriptTrigger(W, T1, index 1); RegisterScriptTrigger(W, T0, index 0).
 - Trigger index 1 (T1): if the trigger record's object pointer is non-null, StartExteriorReplacementLoad(eW 157, fade -1, no colour). This trigger has no state test and no once-word: the only test is the object pointer (High).
@@ -138,6 +145,7 @@ Exit is missing in 788, 789, 783, 784, 776 (Interior) and 1152 (Exterior). Updat
 ### 908: Transition, world-swap with a camera and a hero walk
 
 - Family: Transition.
+- CTL values (R-0318; High): the world-swap routine places the hero and then walks him, once on each of its two paths (four calls); all four pass CTL 1. No CTL 0 call exists in this module.
 - Init: RegisterScriptWorldSwap(W, W1). InitObjOn(object 4, false); InitObjOn(object 0, false); InitObjOn(object 1, false); InitObjOn(object 2, false).
 - World-swap W1 (first word of the record is an event code e):
   - Diagnostic line, then one of two paths.
@@ -202,6 +210,8 @@ Exit is missing in 788, 789, 783, 784, 776 (Interior) and 1152 (Exterior). Updat
 
 ### 1253: Exterior, a teleport-like trigger and a blackboard-driven arrival
 
+- Control argument (CTL) of the hero and entity calls (R-0318; High): both sites are MoveHero calls in the activate-world callback, CTL 1. No CTL 0 site.
+
 - Family: Exterior.
 - Init: RegisterActivateWorldCallback(A, W); RegisterScriptTrigger(W, S0, index 0).
 - Trigger index 0 (S0): if object non-null and state is 1: AddBlackboardMessage(type 2, value 40, eW 141); StartExteriorReplacementLoad(eW 141, -1, no colour).
@@ -228,7 +238,7 @@ Exit is missing in 788, 789, 783, 784, 776 (Interior) and 1152 (Exterior). Updat
 - Family: Exterior.
 - Init: InitObjOn(object 1, false); InitObjOn(object 0, false); InitObjOn(object 17, false); RegisterScriptTrigger(W, S1, index 1); RegisterScriptTrigger(W, S0, index 0).
 - Trigger index 1 (S1): a module once-word (cleared by Init) gates the whole routine: once it is set the volume does nothing, not even the prompt. While it is clear, if the confirm button is not pressed: DisplaySquareButtonContext(context 4). If it is pressed, the steps below run and the once-word is set after the last one, so the sequence plays once per load (High; no state or object test):
-  1. WalkHeroAndOrient(locator 7, WAIT 0, CONTROL 0).
+  1. WalkHeroAndOrient(locator 7, WAIT 0, CONTROL 0). This is the module's only hero or entity call. CTL 0 holds the hero (state 0x21) from the call; the hero is freed by the ReturnToNormalCamera of step 10, whose release flag is true (R-0318, High).
   2. PlayAnim(object 0, WAIT 1, 1.0 s).
   3. PlayAnim(object 17, WAIT 0, 1.0 s).
   4. DeactivateScriptGroup(group 19, W).
@@ -323,6 +333,8 @@ Exit is missing in 788, 789, 783, 784, 776 (Interior) and 1152 (Exterior). Updat
 
 ### 1220: Transition, slot ladder, a camera-and-walk trigger and a blackboard arrival
 
+- Control options (CTL; R-0318; High; SPEC-0030 Layout section 2.1). All three sites pass CTL 1: the trigger's walk (not waited) and hero move, and the activate-world routine's hero move. Nothing is left in script hold.
+
 - Family: Transition.
 - Module data tables (module offsets, SPEC-0030 section 1.6): Slot tables (SlotCreate arrays; the values only size the buffer, SPEC-0030 row 207): 4 entries at 0x7a0, result word 0x604.
 - Init: SlotAllocate(W, 1); SlotCreate(W, 4 entries, slot table in module data), its return value stored; ControlThreadsAllocate(W, 1); ControlThreadStart(W, thread A, W); RegisterScriptTrigger(W, S0, index 0); RegisterActivateWorldCallback(A2, W).
@@ -394,7 +406,7 @@ Exit is missing in 788, 789, 783, 784, 776 (Interior) and 1152 (Exterior). Updat
   - If flag 636 is set: SetWorldCollisMask(W, 2); SetWorldDisplayMask(W, 2).
 - No triggers or threads are registered.
 - Chooser (dormant): tests flag 58, then 57, then 56. Flag 58 -> SlotLoad(W, slot word (file value -1, never stored), set 1, true, true); flag 57 -> set 2; flag 56 -> set 3; none -> set 0. Each has a diagnostic line. The four loads sit in one routine at the start of the module's code that nothing in the module refers to, so the runtime never reaches it (High; Open question 14). Each load would do nothing in the original in any case (SPEC-0032 Slot rules).
-- Break routine (called from Update; see Update; live in play): PlaySound(sound 13, no position, false); PlayCamera(track 5, WAIT 0, CAMERA_WAIT 1, 1.0 s); MoveHero(locator 0, true, CONTROL 1); StartCameraShakeMode(shake type 2, 1.0, 1.0); Sleep(30); PlayAnim(object 0, WAIT 0, 0.8 s); WalkHero(locator 1, WAIT 0, CONTROL 0); Sleep(180); PlayCamera(track 6, WAIT 0, CAMERA_WAIT 1, 1.0 s); Sleep(40); StartCameraShakeMode(shake type 0, 1.0, 1.0); SetBreakableActive(breakable 3, true, W); Sleep(1); Break(breakable 3); SetWorldCollisMask(W, 2); SetWorldDisplayMask(W, 2); Wait(1.3 s); StartCameraShakeMode(shake type 0, 0.5, 1.0); Wait(2.0 s); ReturnToNormalCamera(-1, true).
+- Break routine (called from Update; see Update; live in play): PlaySound(sound 13, no position, false); PlayCamera(track 5, WAIT 0, CAMERA_WAIT 1, 1.0 s); MoveHero(locator 0, true, CONTROL 1); StartCameraShakeMode(shake type 2, 1.0, 1.0); Sleep(30); PlayAnim(object 0, WAIT 0, 0.8 s); WalkHero(locator 1, WAIT 0, CONTROL 0); Sleep(180); PlayCamera(track 6, WAIT 0, CAMERA_WAIT 1, 1.0 s); Sleep(40); StartCameraShakeMode(shake type 0, 1.0, 1.0); SetBreakableActive(breakable 3, true, W); Sleep(1); Break(breakable 3); SetWorldCollisMask(W, 2); SetWorldDisplayMask(W, 2); Wait(1.3 s); StartCameraShakeMode(shake type 0, 0.5, 1.0); Wait(2.0 s); ReturnToNormalCamera(-1, true). CTL (R-0318; High): MoveHero passes CTL 1 and WalkHero (not waited) passes CTL 0, so the hero is held from the walk call until the final ReturnToNormalCamera, whose release flag is true, puts the hero back in state 1; these are the only two hero or entity calls of the module.
 - Update (runs every tick), using a module "armed" word (file value 0, written only by Update):
   - If flag 636 is set: nothing.
   - Else, if the armed word is 0: if IsBreakableIntact(breakable 2) is true, the armed word becomes 1. Nothing else happens on this tick.
@@ -465,6 +477,7 @@ Exit is missing in 788, 789, 783, 784, 776 (Interior) and 1152 (Exterior). Updat
 ### 906: Exterior, a per-tick navigation pass over 18 character slots, with routines registered from Init
 
 - Family: Exterior.
+- CTL values (R-0318; High): the only hero or entity call that takes CTL is the hero placement of the activate-world routine, with CTL 1. No CTL 0 call exists in this module.
 - Module data tables (module offsets, SPEC-0030 section 1.6): navigation table at 0x800: 18 words, one per entity number 0 to 17 (the unit of the per-tick pass), zero in the file; Init sets all 18 to -1, and the pass replaces a -1 by the closest navmesh id once the host returns one. World pointer at 0x700. Slot tables (SlotCreate arrays; the values only size the buffer, SPEC-0030 row 207): 1 entry at 0x7d8, result word 0x704.
 - Init (no branch; every call runs on every load, High), in order: the world pointer W is kept in a module word; the table reset (below); RegisterActivateWorldCallback(A, W); RegisterScriptTrigger(W, button routine, index 2); RegisterScriptTrigger(W, long-fall routine L0, index 0); RegisterScriptTrigger(W, long-fall routine L1, index 1); SlotAllocate(W, 1); SlotCreate(W, 1 entry, slot table in module data), its return value stored in the slot word; RegisterHeroPickupItemCallback(W, pickup P, false); ControlThreadsAllocate(W, 1); ControlThreadStart(W, thread T, argument 0).
 - Table reset (first step of Init): sets all 18 entries of the nav-mesh table (module data) to -1 (unassigned). No host call.
@@ -541,6 +554,8 @@ Exit is missing in 788, 789, 783, 784, 776 (Interior) and 1152 (Exterior). Updat
 - Confidence: High.
 
 ### 1152: Exterior, a proximity ladder, two teleports, a world-activate branch and a slot choice
+
+- Control options (CTL; R-0318; High; SPEC-0030 Layout section 2.1). Both sites, the hero moves of the activate-world routine, pass CTL 1. Nothing is left in script hold.
 
 - Family: Exterior. Exit is not exported.
 - Module data tables (module offsets, SPEC-0030 section 1.6): Slot tables (SlotCreate arrays; the values only size the buffer, SPEC-0030 row 207): 3 entries at 0x830, result word 0x78c.

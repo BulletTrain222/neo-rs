@@ -383,10 +383,12 @@ pub enum Action {
     SetObjTime { obj: usize, seconds: f32 },
     /// SetObjToTime(obj, r / 100) with r = Random(0, 100), both ends included (the host draws).
     SetObjTimeRandom { obj: usize },
-    /// Objects `first` to `last` that share a rest translation and a clip are spread over the
-    /// loop: the k-th of n (in index order) is set to time k x D / n, D its clip's length. This
-    /// build's choice for "staggered times" where the spec gives none (864's buckets).
-    SpreadObjTimes { first: usize, last: usize },
+    /// SetObjToTime(obj, k x L / n) with L the object's clip length (GetObjMaxTime), in single
+    /// precision (SPEC-0044 864 threads 2 and 3).
+    SetObjTimeShare { obj: usize, k: u16, n: u16 },
+    /// LoopObjAnim(obj, L / lap) with L the object's clip length: one lap in `lap` seconds
+    /// (SPEC-0044 864 thread 2, rate L / (5.0 x n)).
+    LoopAnimLap { obj: usize, lap: f32 },
     /// RegisterScriptGroupType(W, kind, run, init) (SPEC-0048 Script groups, type
     /// registration): the host registers the first trigger of every entry of that kind (with
     /// its group as owner, replacing an earlier registration) and runs `group_init` for each.
@@ -2422,21 +2424,35 @@ pub fn on_init(pack: u32, state: &mut GameState) -> Vec<Action> {
             v.extend((4..10).map(|t| reg(t, 40)));
             v.extend((17..=28).chain(70..=92).map(|obj| Action::InitObjOn { obj, end: false }));
             v.extend((29..=34).map(|obj| Action::DeactivateObj { obj }));
-            // Threads 2 and 3: the crusher chains (speed 5.0) and the lava-field groups (0.2), looped with
-            // staggered times (their exact times are not listed; R-0308 asks). The chains' times
-            // are drawn. The groups of 61 to 158 are the two bucket chains: on disc the buckets of
-            // a column stand two to a rest point, one rest point every 1/16 of the lift, so each
-            // pair is spread half a loop apart (this build's choice; before, a drawn time of 0 to
-            // 1 s of the 6.7 s loop bunched each pair, and the chains had gaps, report 260). The
-            // bubble carriers 35 to 55 are shown here and played by the bubble thread (the host's
+            // Thread 2 (R-0308): three chains of carts on rails, 0 to 3, 4 to 8 and 9 to 14, each
+            // on one clip of length L. The 5.0 is the seconds between one cart and the next, so
+            // cart j of a chain of n starts at j x L / n and every cart loops at L / (5.0 x n): a
+            // lap of 20, 25 and 30 s. (Before the answer, a drawn start time and a sixth of 5.0 as
+            // the rate, the user's request in report 258.)
+            for chain in [0..=3usize, 4..=8, 9..=14] {
+                let n = chain.clone().count() as u16;
+                for (j, obj) in chain.enumerate() {
+                    v.push(Action::InitObjOn { obj, end: false });
+                    if j > 0 {
+                        v.push(Action::SetObjTimeShare { obj, k: j as u16, n });
+                    }
+                    v.push(Action::LoopAnimLap { obj, lap: 5.0 * n as f32 });
+                }
+            }
+            // Thread 3 (R-0308 (c)): the 72 bucket objects of four columns, looped at 0.2; per
+            // column the pair (a, b) and the runs c to d and e to f, where b and e to f are first
+            // set to half their clip (half a lap behind), so each pair of buckets at a rest point
+            // stands half a lap apart (report 260). Objects 69 to 94 are not touched. The bubble
+            // carriers 35 to 55 are shown here and played by the bubble thread (the host's
             // bubbles_864), their spheres on routine 41 (50 damage, then 100 ticks).
-            // The carts loop at a sixth of the spec's 5.0, at the user's request while R-0308 is
-            // open (at 5.0 a cart moved 6 to 11 units a tick; report 258).
-            v.extend((0..=14usize).flat_map(|obj| [Action::InitObjOn { obj, end: false }, Action::SetObjTimeRandom { obj }, Action::LoopAnim { obj, speed: CART_SPEED_864 }]));
-            for objs in [61..=69usize, 95..=158] {
-                v.extend(objs.clone().map(|obj| Action::InitObjOn { obj, end: false }));
-                v.push(Action::SpreadObjTimes { first: *objs.start(), last: *objs.end() });
-                v.extend(objs.map(|obj| Action::LoopAnim { obj, speed: 0.2 }));
+            for (a, c) in [(61usize, 95usize), (63, 111), (65, 127), (67, 143)] {
+                let half = std::iter::once(a + 1).chain(c + 8..c + 16);
+                for obj in std::iter::once(a).chain(c..c + 8) {
+                    v.extend([Action::InitObjOn { obj, end: false }, Action::LoopAnim { obj, speed: 0.2 }]);
+                }
+                for obj in half {
+                    v.extend([Action::InitObjOn { obj, end: false }, Action::SetObjTimeShare { obj, k: 1, n: 2 }, Action::LoopAnim { obj, speed: 0.2 }]);
+                }
             }
             v.extend((35..=55).map(|obj| Action::InitObjOn { obj, end: false }));
             v.extend((35..=55).map(|host| Action::RegisterAnimTrigger { host, index: 0, routine: 41 }));
@@ -4874,11 +4890,6 @@ fn sequencer_1091(s: &mut GameState) -> Vec<Action> {
     }
     v
 }
-
-/// The loop speed of 864's minecarts (objects 0 to 14). SPEC-0044 864 thread 2 gives 5.0; the user
-/// asked for a sixth of it for now (report 258: a third, then half of that), while R-0308 asks
-/// whether 5.0 is right.
-pub const CART_SPEED_864: f32 = 5.0 / 6.0;
 
 /// SPEC-0014 Hazards (R-0161): one run of the six-drop sequence and its chains, as one timeline. Drop k
 /// starts at tick 20k and ends 39 later, when its carrier plays for 79; 2 ticks after that the burst
@@ -8809,6 +8820,10 @@ fn gate_1392(g: u8, open: bool, pulled: bool) -> Vec<Action> {
         Action::Bits { word, set: 1, clear: 0 },
     ]
 }
+
+/// The 1394 clock's warning colour, red, green, blue, alpha (SPEC-0041 1394, The 50 second
+/// countdown; R-0299).
+const WARNING_1394: [u8; 4] = [220, 40, 40, 128];
 
 /// SPEC-0041 1394's respawn (kill zones and the run-out): with the final word a fade to locator 8;
 /// else the clock stopped and hidden, a fade, the platform offset reset, the hero at the
@@ -16300,14 +16315,19 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
         // SPEC-0041 1394 Update, the countdown: while armed and the exit closed, object 2 sinks by
         // (50 - t) x 0.46; at 0 (busy word 4) the hero is held, the stop step (sound 5, the clock
         // off) and the run-out scene: object 0 in place of object 2 under camera 11, then the hero
-        // at the checkpoint and the clock again. Not built: the clock's warning colour (its value
-        // is not in the spec).
+        // at the checkpoint and the clock again. The clock's warning colour (R-0299): red
+        // (220, 40, 40, 128) at 10 s or less, and from 5 s it alternates with the default colour
+        // each eighth of a second (red while floor(8t) is even); the stop step sets the default.
         1394 => {
             if state.word(pack, 20) != 0 && state.word(pack, 1) == 0 && state.timer.visible {
                 let t = state.timer.value;
                 out.push(Action::ObjOffset { obj: 2, y: (50.0 - t) * -0.46 });
+                if t <= 10.0 {
+                    state.timer.colour = if t > 5.0 || (8.0 * t).floor() as i64 % 2 == 0 { WARNING_1394 } else { crate::timer::DEFAULT_COLOUR };
+                }
                 if t <= 0.0 && state.word(pack, 4) == 0 && state.timer.running {
                     state.set_word(pack, 4, 1);
+                    state.timer.colour = crate::timer::DEFAULT_COLOUR;
                     out.extend([
                         Action::HoldHero,
                         Action::PlaySoundNoRestart { cue: 5, locator: None },
@@ -22453,20 +22473,25 @@ mod tests {
         assert!(on_trigger(822, 5, enter(8), &mut s).actions.contains(&Action::WalkHero { locator: 242, wait: true, orient: true }) && s.flag(621));
     }
 
-    /// Report 260: 864's bucket chains are shown, spread over their loop, then looped at 0.2; the
-    /// cart chains keep a drawn time each and loop at a sixth of 5.0 (the user's request, report 258).
+    /// R-0308 (reports 258 and 260): 864's carts start evenly spaced round their loop and lap in
+    /// 5.0 s per cart; the buckets of a pair stand half a lap apart and loop at 0.2.
     #[test]
-    fn module_864_buckets_are_spread_before_they_loop() {
+    fn module_864_carts_and_buckets_from_r0308() {
         let mut s = GameState::default();
         let v = on_init(864, &mut s);
         let at = |a: &Action| v.iter().position(|x| x == a).unwrap();
-        for (first, last) in [(61, 69), (95, 158)] {
-            let spread = at(&Action::SpreadObjTimes { first, last });
-            assert!(at(&Action::InitObjOn { obj: last, end: false }) < spread);
-            assert!(spread < at(&Action::LoopAnim { obj: first, speed: 0.2 }));
+        for (first, n) in [(0, 4u16), (4, 5), (9, 6)] {
+            assert!(!v.iter().any(|a| matches!(a, Action::SetObjTimeShare { obj, .. } if *obj == first)));
+            for j in 1..n {
+                let obj = first + j as usize;
+                assert!(at(&Action::SetObjTimeShare { obj, k: j, n }) < at(&Action::LoopAnimLap { obj, lap: 5.0 * n as f32 }));
+            }
         }
-        assert!(at(&Action::SetObjTimeRandom { obj: 9 }) < at(&Action::LoopAnim { obj: 9, speed: 5.0 / 6.0 }));
-        assert!(!v.contains(&Action::SetObjTimeRandom { obj: 95 }));
+        assert!(at(&Action::SetObjTimeShare { obj: 103, k: 1, n: 2 }) < at(&Action::LoopAnim { obj: 103, speed: 0.2 }));
+        assert!(v.contains(&Action::LoopAnim { obj: 95, speed: 0.2 }) && v.contains(&Action::SetObjTimeShare { obj: 62, k: 1, n: 2 }));
+        assert!(!v.iter().any(|a| matches!(a, Action::SetObjTimeShare { obj: 61 | 95 | 102 | 143, .. })));
+        assert_eq!(v.iter().filter(|a| matches!(a, Action::LoopAnim { speed, .. } if *speed == 0.2)).count(), 72);
+        assert!(!v.iter().any(|a| matches!(a, Action::LoopAnim { obj: 69, .. } | Action::SetObjTimeRandom { .. })));
     }
 
     #[test]
@@ -23941,6 +23966,14 @@ mod tests {
         s.set_word(1394, 20, 1);
         s.timer.activate(25.0, 0.0, false);
         assert!(on_update(1394, &mut s, false).contains(&Action::ObjOffset { obj: 2, y: -11.5 }));
+        assert_eq!(s.timer.colour, crate::timer::DEFAULT_COLOUR);
+        // The warning colour (R-0299): red from 10 s, then from 5 s red while floor(8t) is even.
+        for (t, red) in [(9.0, true), (5.0, true), (4.9, false), (4.8, true), (4.74, false), (0.01, true)] {
+            s.timer.value = t;
+            on_update(1394, &mut s, false);
+            assert_eq!(s.timer.colour == WARNING_1394, red, "{t}");
+        }
+        s.timer.activate(25.0, 0.0, false);
         // Lever S3 (trigger 16): hero 0, checkpoint (15, 4); a second press does nothing; a kill
         // zone then returns the hero to locator 15 with camera 4.
         let out = on_trigger(1394, 16, enter(16), &mut s);

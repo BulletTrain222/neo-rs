@@ -40,6 +40,7 @@ mod water_reflect;
 mod gpu_skin;
 mod ui_lazy;
 mod graphics;
+mod haze;
 mod pass1;
 mod shadow_view;
 mod orbit;
@@ -51,7 +52,6 @@ mod book_view;
 mod menu_view;
 mod pick_view;
 mod menus;
-mod arc_view;
 mod cloud_fx;
 mod cloud_view;
 mod storm_arena;
@@ -1127,6 +1127,7 @@ fn main() {
             mods
         })
         .add_plugins(graphics::GraphicsPlugin)
+        .add_plugins(haze::HazePlugin)
         .add_plugins(fast_lit::FastLitPlugin)
         .add_plugins(gpu_skin::GpuSkinPlugin)
         .add_plugins(godrays::GodRaysPlugin)
@@ -1150,9 +1151,9 @@ fn main() {
             Update,
             (
                 (controls_page::page_mouse, controls_page::page_input, controls_page::grab_cursor, bindings::read_pad, dev_spawn::picker_input, dev_menu::dev_mouse, dev_menu::dev_input, menu_view::menu_mouse, read_input, coop::read_coop, net::type_address, net::net_step, step_sim, stream_worlds).chain(),
-                (browse_resources, cycle_textures, toggle_view, choose_action, orbit_camera, toggle_hud, toggle_autopilot, sync_haze, sync_atmos_overlay),
+                (browse_resources, cycle_textures, toggle_view, choose_action, orbit_camera, toggle_hud, toggle_autopilot, sync_haze),
                 (show_sim, show_browser),
-                (apply_texture, apply_model, skin_hero, sync_worlds, sync_zones, sync_uv_scroll, (play_frame, coop::draw_others, coop::split_cameras, coop::main_view_layer, coop::player_tags, sync_hero_items, sync_hero_glows, sync_effect_models, debris_view::sync_debris).chain(), (sync_characters, sync_attachments).chain(), (sync_shots, sync_rope, sync_aim_marker, cloud_fx::sync, arc_view::sync, arc_view::sync_rainbow, cloud_view::sync_golem, storm_arena::animate, stage_view::drift_wisps, shadow_view::sync_shadows, shadow_view::sync_sun, shadow_view::mark_faint, shadow_view::sync_casters, shadow_view::heroes_unshadowed), (effect_view::sync_effects, effect_view::sync_trails), foliage_view::sync_bushes, sync_objects, sync_items, (hud_view::sync_hud::<0>, hud_view::sync_hud::<1>, hud_view::sync_hud::<2>, hud_view::sync_hud::<3>).chain(), hud_view::sync_textbox, menu_view::sync_menu, sync_fade, dev_menu::free_camera, (dev_menu::show_panel, dev_menu::show_toast, show_boss_box, show_auto_box), perf::perf_overlay).chain(),
+                (apply_texture, apply_model, skin_hero, sync_worlds, sync_zones, sync_uv_scroll, (play_frame, coop::draw_others, coop::split_cameras, coop::main_view_layer, coop::player_tags, sync_hero_items, sync_hero_glows, sync_effect_models, debris_view::sync_debris).chain(), (sync_characters, sync_attachments).chain(), (sync_shots, sync_rope, sync_aim_marker, cloud_fx::sync, cloud_view::sync_golem, storm_arena::animate, stage_view::drift_wisps, shadow_view::sync_shadows, shadow_view::sync_sun, shadow_view::mark_faint, shadow_view::sync_casters, shadow_view::heroes_unshadowed), (effect_view::sync_effects, effect_view::sync_trails), foliage_view::sync_bushes, sync_objects, sync_items, (hud_view::sync_hud::<0>, hud_view::sync_hud::<1>, hud_view::sync_hud::<2>, hud_view::sync_hud::<3>).chain(), hud_view::sync_textbox, menu_view::sync_menu, sync_fade, dev_menu::free_camera, (dev_menu::show_panel, dev_menu::show_toast, show_boss_box, show_auto_box), perf::perf_overlay).chain(),
             )
                 .chain(),
         );
@@ -4760,6 +4761,13 @@ const ROPE_SEGMENTS: usize = 200;
 /// The segment model's registry key: resource 7's boot model with header 61, a five-sided gold
 /// and tan striped prism one unit long along its local X (SPEC-0046 Held items, item 36).
 const ROPE_SEGMENT_KEY: u32 = 159;
+/// The rope manager's claw, registry key 158: the item model of item record 158, a four-pronged
+/// grapnel about its local X (SPEC-0046 Held items, item 36; R-0312).
+const ROPE_CLAW_KEY: u32 = 158;
+
+/// The rope manager's claw record.
+#[derive(Component)]
+struct RopeClaw;
 
 /// The aim-view marker (SPEC-0033 section 23; R-0280 resolved): registry model 312, the role 29
 /// child of resource 9's model container, a flat eight-pointed star outline with a white texture,
@@ -4883,13 +4891,16 @@ struct ShotTrail(usize, u64, i32);
 /// integer part shortened along X to the leftover, so the rope has its exact length. The roll
 /// about the rope comes from a basis built here (world up, then the side), not the hero's rows.
 /// Like the held Rope Gun, the segments pass no light context and are not relit. Before, the
-/// rope was this build's own plain gold cylinder, with no texture (the user's question).
+/// rope was this build's own plain gold cylinder, with no texture (the user's question). The
+/// claw (registry key 158) is drawn at the rope's end whenever the Rope Gun is held, at the
+/// muzzle while the manager is idle (R-0312; before, no end model was drawn).
 #[allow(clippy::too_many_arguments)]
 fn sync_rope(
     mut commands: Commands,
     state: Option<Res<PlayState>>,
     archive: Option<ResMut<Archive>>,
-    mut segments: Query<(&RopeSegment, &mut Transform, &mut Visibility)>,
+    mut segments: Query<(&RopeSegment, &mut Transform, &mut Visibility), Without<RopeClaw>>,
+    mut claws: Query<(&mut Transform, &mut Visibility), With<RopeClaw>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
@@ -4914,7 +4925,30 @@ fn sync_rope(
                 }
             });
         }
+        match item_model(disc, index, &mut None, ROPE_CLAW_KEY, state.play.world.pack) {
+            Ok(Some(claw)) => {
+                let parts = part_assets(&claw, &mut meshes, &mut materials, &mut images);
+                commands.spawn((RopeClaw, Transform::default(), Visibility::Hidden)).with_children(|c| {
+                    for (_, mesh, material) in &parts {
+                        c.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(material.clone()), bevy::light::NotShadowCaster));
+                    }
+                });
+            }
+            Ok(None) => error!("rope claw model {ROPE_CLAW_KEY}: not found"),
+            Err(e) => error!("rope claw model {ROPE_CLAW_KEY}: {e}"),
+        }
         return;
+    }
+    let claw = state.play.rope_claw();
+    for (mut t, mut vis) in &mut claws {
+        match claw {
+            Some((at, [x, y, z])) => {
+                let m = Mat4::from_cols(Vec3::from(x).extend(0.0), Vec3::from(y).extend(0.0), Vec3::from(z).extend(0.0), Vec3::from(at).extend(1.0));
+                set_if(&mut t, Transform::from_matrix(m));
+                set_if(&mut vis, Visibility::Visible);
+            }
+            None => set_if(&mut vis, Visibility::Hidden),
+        }
     }
     let line = state.play.rope_line().map(|(a, b)| (Vec3::from(a), Vec3::from(b) - Vec3::from(a))).filter(|(_, d)| d.length() > 1e-3);
     for (seg, mut t, mut vis) in &mut segments {
@@ -5570,84 +5604,11 @@ fn sync_hero_glows(
     }
 }
 
-/// The atmosphere overlay (SPEC-0046 step 10, SPEC-0028 section 11 vector B).
-#[derive(Component)]
-struct AtmosOverlay;
-
 /// An ungated warm-gold zone, left undrawn by the user's choice (user reports 134, 173 and 174:
 /// Meridell's (255, 214, 128) and its houses' (255, 204, 0)): red 250 or more, green 190 to 220,
 /// blue 130 or less, blend factor 0.
 pub(crate) fn warm_gold(o: &neopets_sim::atmosphere::Output) -> bool {
     o.blend <= 0.0 && o.b[0].round() >= 250.0 && (190.0..=220.0).contains(&o.b[1].round()) && o.b[2].round() <= 130.0
-}
-
-/// SPEC-0046 step 10: when vector B's alpha byte is nonzero, its RGB is drawn over the frame.
-/// The spec's blend is (1 - Ad) x Cs + Ad x Cd with the destination alpha Ad, which this build
-/// has no frame alpha for; this build's choice (R-0260) weights the colour by the alpha byte /
-/// 128 (the gated zones carry 28, Meridell's ungated one 10), under the HUD (user's report 71:
-/// the purple haze of the gated zones was missing).
-fn sync_atmos_overlay(mut commands: Commands, state: Option<Res<PlayState>>, mut overlays: Query<(&mut BackgroundColor, &mut Visibility), With<AtmosOverlay>>) {
-    let out = state.as_ref().map(|s| s.play.atmos_out);
-    // Drawn whenever vector B's alpha byte is above 0 (SPEC-0046 step 10, draw 2). A gated zone
-    // with its blend factor above 0 keeps the user-tuned weight below; an ungated zone (blend
-    // 0, such as the 1335 palace's (160, 84, 171) at 16: user report 108, the purple was
-    // missing) takes the spec's weight alpha / 128. It had been left out by the user's choice
-    // for Meridell's warm (255, 214, 128) at 10, when its weight was far stronger.
-    // Meridell's warm ungated zone (255, 214, 128) stays undrawn by the user's choice: they found
-    // it wrong as an 8 percent wash and again at the spec's weight (user report 134, "really bad
-    // golden haze"). So do the other ungated golds, such as the Meridell houses' (255, 204, 0) at
-    // 6 (1136 and 1148: user reports 173 and 174, "I dont want this golden haze thing"): red 250
-    // or more, green 190 to 220, blue 130 or less. Other ungated zones (the 1335 palace's purple,
-    // report 108) are drawn.
-    let warm = out.is_some_and(|o| warm_gold(&o));
-    let byte = if warm { 0.0 } else { out.map_or(0.0, |o| o.b[3].round().clamp(0.0, 255.0)) };
-    // The weight is 1 - Ad with Ad the frame alpha an opaque draw leaves, 0x80, normalized over
-    // 255: about 0.5 (the source alpha byte is only the gate). NEOPETS_ATMOS_WEIGHT overrides it
-    // (diagnostic). The alpha-byte / 128 weight (0.22) left the land with no haze (user's report 72).
-    let w = std::env::var("NEOPETS_ATMOS_WEIGHT").ok().and_then(|v| v.trim().parse::<f32>().ok()).unwrap_or(1.0 - 128.0 / 255.0);
-    let gate = out.map_or(0.0, |o| o.blend.min(1.0));
-    // The GS blends in gamma space; the UI blends in linear light, where the same weight darkens
-    // far less (a bright roof lost a third, not half: user's report 73). Over a dark overlay
-    // colour, out = (1 - w) x Cd in gamma is (1 - w)^2.2 x Cd in linear, so the linear alpha is
-    // 1 - (1 - w)^2.2 (about 0.78 for w = 0.5).
-    // The user found the full gamma-space weight (0.78) too strong and 0.5 too weak; this build
-    // uses the exponent 1.4 (about 0.62), between the two (R-0260).
-    // The ungated weight a = alpha / 128 is a gamma-space blend toward B. The UI blends in linear
-    // light, where a brighter overlay lifts dark pixels far more (the 1344 cellar went solid
-    // purple); 0.6 a matches the gamma-space result for mid-tones (encoded 50 to 100) over
-    // (160, 84, 171): a = 0.125 gives about 0.075.
-    let spec_w = out.map_or(0.0, |o| 0.6 * o.b[3].clamp(0.0, 128.0) / 128.0);
-    // The gated haze is then scaled to 0.7 by the user's choice (user report 140: the night
-    // swamp 722 went nearly black under it; "lighter everywhere"), about 0.43 at full gate.
-    // In 696 the user asked for a stronger purple instead (user report 266, "I can barely notice
-    // it"): its scale is 1.15, about 0.71 at full gate, so 722 keeps the lighter haze of report 140.
-    // NEOPETS_HAZE_SCALE overrides the scale (diagnostic).
-    let base = if state.as_ref().is_some_and(|s| s.play.world.pack == 696) { 1.15 } else { 0.7 };
-    let scale = std::env::var("NEOPETS_HAZE_SCALE").ok().and_then(|v| v.trim().parse::<f32>().ok()).unwrap_or(base);
-    let wl = if gate > 0.0 { scale * (1.0 - (1.0 - (w * gate).clamp(0.0, 1.0)).powf(1.4)) } else { spec_w };
-    let colour = out.map(|o| Color::srgba(o.b[0].clamp(0.0, 255.0) / 255.0, o.b[1].clamp(0.0, 255.0) / 255.0, o.b[2].clamp(0.0, 255.0) / 255.0, wl));
-    match overlays.iter_mut().next() {
-        Some((mut bg, mut vis)) => {
-            // An ungated zone (gate 0) is drawn by the scene pass instead, in gamma space at the
-            // spec's weight (graphics.rs `atmosphere_tint`; user report 216).
-            set_if(&mut vis, if byte > 0.0 && gate > 0.0 && std::env::var_os("NEOPETS_NO_ATMOS").is_none() { Visibility::Visible } else { Visibility::Hidden });
-            if let Some(c) = colour {
-                if bg.0 != c {
-                    bg.0 = c;
-                }
-            }
-        }
-        None if state.is_some() => {
-            commands.spawn((
-                Node { position_type: PositionType::Absolute, left: px(0), right: px(0), top: px(0), bottom: px(0), ..default() },
-                BackgroundColor(colour.unwrap_or(Color::NONE)),
-                Visibility::Hidden,
-                GlobalZIndex(1),
-                AtmosOverlay,
-            ));
-        }
-        None => {}
-    }
 }
 
 /// A part of the sky dome's role-10 layer and its own material (SPEC-0046 Sky domes).
@@ -5693,7 +5654,6 @@ fn sync_effect_models(
     let mut archive = archive;
     let mut counts: std::collections::HashMap<u16, usize> = std::collections::HashMap::new();
     let mut shown: std::collections::HashMap<(u16, usize), (Mat4, [f32; 4])> = std::collections::HashMap::new();
-    // The light arcs' beams (this build's own look, `Play::arc_look`) draw as model particles too.
     for (model, at, rows, colour) in play.effects.models(&play.effect_table) {
         let slot = counts.entry(model).or_insert(0);
         let v = |r: [f32; 3], w: f32| Vec4::new(r[0], r[1], r[2], w);

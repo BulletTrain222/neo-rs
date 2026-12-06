@@ -530,7 +530,7 @@ pub(super) fn read_opt_f32(r: &mut Reader) -> Option<Option<f32>> {
 pub(super) fn write_op(w: &mut Writer, op: &neopets_sim::effect::Op) {
     use neopets_sim::effect::Op;
     match op {
-        Op::Add { handle, def, position, frame, state, cull, scale } => {
+        Op::Add { handle, def, position, frame, state, cull, scale, only } => {
             w.u8(10);
             w.u32(*handle as u32);
             w.u32(def.map_or(u32::MAX, |d| d as u32));
@@ -539,6 +539,7 @@ pub(super) fn write_op(w: &mut Writer, op: &neopets_sim::effect::Op) {
             w.u8(*state);
             write_opt_f32(w, *cull);
             write_opt_f32(w, *scale);
+            w.u8(only.map_or(u8::MAX, |k| k.min(4) as u8));
         }
         Op::OneShot { id, position, frame } => {
             w.u8(11);
@@ -587,6 +588,13 @@ pub(super) fn write_op(w: &mut Writer, op: &neopets_sim::effect::Op) {
             w.u32(*handle as u32);
             w.f32(*age);
         }
+        Op::Stretch { handle, frame, length, at } => {
+            w.u8(19);
+            w.u32(*handle as u32);
+            write_frame(w, frame);
+            w.f32(*length);
+            w.v3(*at);
+        }
     }
 }
 
@@ -601,6 +609,7 @@ pub(super) fn read_op(kind: u8, r: &mut Reader) -> Option<neopets_sim::effect::O
             state: r.u8()?,
             cull: read_opt_f32(r)?,
             scale: read_opt_f32(r)?,
+            only: Some(r.u8()?).filter(|&k| k < 5).map(usize::from),
         },
         11 => Op::OneShot { id: r.i32()?, position: r.v3()?, frame: read_frame(r)? },
         12 => Op::Update {
@@ -616,6 +625,7 @@ pub(super) fn read_op(kind: u8, r: &mut Reader) -> Option<neopets_sim::effect::O
         16 => Op::Position { handle: r.u32()? as usize, at: r.v3()? },
         17 => Op::Placement { handle: r.u32()? as usize, frame: read_frame(r)?, at: r.v3()? },
         18 => Op::HoldAge { handle: r.u32()? as usize, age: r.f32()? },
+        19 => Op::Stretch { handle: r.u32()? as usize, frame: read_frame(r)?, length: r.f32()?, at: r.v3()? },
         _ => return None,
     })
 }
@@ -756,7 +766,7 @@ impl Event {
             1 => Event::Sound(Request::Play { id: r.u32()? as usize, block: r.u32()?, cue: r.i32()?, volume: r.i32()?, pan: read_pan(r)? }),
             2 => Event::Sound(Request::Set { id: r.u32()? as usize, volume: r.i32()?, pan: read_pan(r)? }),
             3 => Event::Sound(Request::Stop { id: r.u32()? as usize }),
-            k @ 10..=18 => Event::Fx(read_op(k, r)?),
+            k @ 10..=19 => Event::Fx(read_op(k, r)?),
             20 => Event::Stinger(r.i32()?),
             21 => Event::Emote(r.u32()?, r.u32()?, r.u32()?),
             22 => Event::Movie(r.u16()?),

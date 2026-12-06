@@ -2096,12 +2096,13 @@ pub struct Play {
     gelert_words: Option<neopets_sim::gelert::Words>,
     /// Each Gelert's running heal aura 428 (character id, effect handle): SPEC-0013 4.9.
     gelert_aura: Vec<(u64, usize)>,
-    /// The live light arcs' ball pairs this tick (A, B), for this build's stand-in drawing of the
-    /// arc (SPEC-0013 4.8 does not name the arc's effect; R-0310).
-    pub gelert_arcs: Vec<([f32; 3], [f32; 3])>,
-    /// This build's own look of the light arc (reports 337 and 339; R-0310): each Gelert's live
-    /// arc keeps effect 4009 running on him and on balls A and B (character id, the three handles).
-    gelert_arc_fx: Vec<(u64, [usize; 3])>,
+    /// Each Gelert's live light arc (character id, the handles of `arc_look`): effect 4009 on him
+    /// (this build's own, reports 337 and 339), then effect 426's glow on balls A and B, its beam,
+    /// and its trail on A and B (SPEC-0013 L1).
+    gelert_arc_fx: Vec<(u64, [usize; 6])>,
+    /// Each dashing Gelert's rainbow sparkles, effect 429 (character id, handle; SPEC-0013 4.8
+    /// Rainbow sparkles).
+    gelert_rainbow: Vec<(u64, usize)>,
     /// The live Mote power-attack objects and their boot words (SPEC-0036 Charm attack hits).
     /// The Undead Draik's spit flight effects (fire, ice).
     spit_fx: [Option<usize>; 2],
@@ -3206,8 +3207,8 @@ impl Play {
             knight_words,
             gelert_words,
             gelert_aura: Vec::new(),
-            gelert_arcs: Vec::new(),
             gelert_arc_fx: Vec::new(),
+            gelert_rainbow: Vec::new(),
             reed_point: None,
             thrown_frame: Default::default(),
             head_look: Default::default(),
@@ -3920,15 +3921,20 @@ impl Play {
     /// volumes with its pose, for the enemy shots (index, pose, volumes in the rest frame). Without
     /// it the Skeleton Archers of 1249 shot through the closed gate (user reports 243 to 245). The
     /// 150-unit gate is not read: what point of the object it measures from is not given.
-    fn shot_objects(&self) -> Vec<(usize, ground::OwnerPose, Vec<neopets_sim::trigger::Volume>)> {
+    /// The drawn placed objects with solid volumes for a shot at `at`: only those whose reference
+    /// centre is less than 150 units away (squared distance below 22500; R-0306 (a)), with their
+    /// volumes' gate tested against `mask` (u16::MAX: no gate, an enemy shot's rule, R-0306 (c)).
+    /// (None: every one, each with its reference centre for the caller's own test.)
+    fn shot_objects(&self, at: Option<[f32; 3]>, mask: u16) -> Vec<(usize, ground::OwnerPose, Vec<neopets_sim::trigger::Volume>, [f32; 3])> {
         let w = &self.world;
-        let solid = |h: &neopets_data::trigger::ObjectHeader| -> Vec<_> { h.volumes.iter().map(sim_volume).filter(|v| v.solid_for_shot(w.collis_mask)).collect() };
+        let solid = |h: &neopets_data::trigger::ObjectHeader| -> Vec<_> { h.volumes.iter().map(sim_volume).filter(|v| v.solid_for_shot(mask)).collect() };
         w.headers
             .iter()
             .enumerate()
             .filter_map(|(i, h)| Some((i, solid(h.as_ref()?))))
             .filter(|(_, v)| !v.is_empty())
-            .filter_map(|(i, v)| Some((i, ground::OwnerPose { current: self.object_matrix(w.pack, i)?, rest: w.objects.get(i)?.as_ref()?.rest }, v)))
+            .filter_map(|(i, v)| Some((i, ground::OwnerPose { current: self.object_matrix(w.pack, i)?, rest: w.objects.get(i)?.as_ref()?.rest }, v, self.obj_centre(w.pack, i)?)))
+            .filter(|o| at.is_none_or(|p| shot_near(o.3, p)))
             .collect()
     }
 
@@ -5365,39 +5371,16 @@ impl Play {
                     let r = self.rng.range(0, 100);
                     self.apply(&[Action::SetObjTime { obj, seconds: (r as f64 / 100.0) as f32 }]);
                 }
-                Action::SpreadObjTimes { first, last } => {
+                Action::SetObjTimeShare { obj, k, n } => {
                     let w = if self.world.pack == pack { Some(&self.world) } else { self.other.as_ref().filter(|o| o.pack == pack) };
-                    let mut times = Vec::new();
-                    if let Some(w) = w {
-                        // Grouped by rest translation and clip (key count and end root), each within
-                        // 0.05 (the buckets of a pair differ by 0.01 in places), in index order.
-                        let mut groups: Vec<(([f32; 3], usize, [f32; 3]), Vec<usize>)> = Vec::new();
-                        let near = |a: [f32; 3], b: [f32; 3]| (0..3).all(|k| (a[k] - b[k]).abs() <= 0.05);
-                        for obj in first..=last.min(w.object_anims.len().saturating_sub(1)) {
-                            let (Some(Some(o)), Some(m)) = (w.objects.get(obj), w.motions.get(obj)) else { continue };
-                            if m.keys == 0 {
-                                continue;
-                            }
-                            let end = m.sample(m.duration()).1;
-                            let key = ([o.rest[12], o.rest[13], o.rest[14]], m.keys, end);
-                            match groups.iter_mut().find(|g| g.0 .1 == key.1 && near(g.0 .0, key.0) && near(g.0 .2, key.2)) {
-                                Some(g) => g.1.push(obj),
-                                None => groups.push((key, vec![obj])),
-                            }
-                        }
-                        for (_, objs) in &groups {
-                            let n = objs.len() as f32;
-                            for (k, &obj) in objs.iter().enumerate() {
-                                times.push((obj, k as f32 * w.motions[obj].duration() / n));
-                            }
-                        }
+                    if let Some(len) = w.and_then(|w| w.motions.get(obj)).filter(|m| m.keys > 0 && n > 0).map(|m| m.duration()) {
+                        self.apply(&[Action::SetObjTime { obj, seconds: k as f32 * len / n as f32 }]);
                     }
-                    // NEOPETS_TRACE_SPREAD: each object's spread time (diagnostic).
-                    if std::env::var_os("NEOPETS_TRACE_SPREAD").is_some() {
-                        println!("SPREAD {pack} {first}-{last}: {times:?}");
-                    }
-                    for (obj, seconds) in times {
-                        self.apply(&[Action::SetObjTime { obj, seconds }]);
+                }
+                Action::LoopAnimLap { obj, lap } => {
+                    let w = if self.world.pack == pack { Some(&self.world) } else { self.other.as_ref().filter(|o| o.pack == pack) };
+                    if let Some(len) = w.and_then(|w| w.motions.get(obj)).filter(|m| m.keys > 0 && lap > 0.0).map(|m| m.duration()) {
+                        self.apply(&[Action::LoopAnim { obj, speed: len / lap }]);
                     }
                 }
                 Action::WaitInside { index } => return Some(Wait::Inside(index)),
@@ -6660,10 +6643,11 @@ impl Play {
                 // Step 6: each placed object with solid volumes, the shot carried into its rest
                 // frame and tested with the first list's shapes; the first contact in an object
                 // disarms the shot and plays that volume's surface cue at its stored base point,
-                // which is in the object's own frame (reproduced). The 150-unit gate and the
-                // object volumes' triggers are not built.
-                let objects = self.shot_objects();
-                let contact = objects.iter().find_map(|(i, pose, vols)| {
+                // which is in the object's own frame (reproduced). Only objects whose reference
+                // centre is within 150 units are tested (R-0306). The object volumes' triggers are
+                // not built.
+                let objects = self.shot_objects(Some(s.position), self.world.collis_mask);
+                let contact = objects.iter().find_map(|(i, pose, vols, _)| {
                     let local = rest_point(pose, s.position);
                     vols.iter().find(|v| v.shot_hits(local, s.radius)).map(|v| {
                         let at = match v.shape {
@@ -12941,19 +12925,11 @@ impl Play {
                 // releases every buffer. Before, both were released here, so 705 (the keep gate's
                 // transition, streamed in for the Black Knight's fight) was gone on the return to
                 // 986 and its shore and sea were never drawn again (user reports 313 and 314).
-                //
-                // This build's choice until R-0315 is answered (user reports 326 and 327): the
-                // door replacement keeps T as well when T is a transition that no cell of the
-                // exterior being left names (it came with the destination, by a script call's
-                // replacement) and no cell of the new exterior names a world (nothing could stream
-                // it back). 990's door 0 back to 986 after the Black Knight is the one case: 990's
-                // cells name only 986 and 986's name no world, so releasing 705 there left the
-                // hero held in 986 and 990 ("it should be the same world as the other bug": as
-                // the script call's return). Every other paired door unloads all, as written.
-                let door_keeps = all
-                    && self.other.as_ref().is_some_and(|o| o.kind == Kind::Transition && !self.cell_packs(&self.world).contains(&o.pack))
-                    && self.cell_packs(&world).is_empty();
-                let keep = (!all || door_keeps) && self.world.buffer == Buffer::Exterior && self.other.as_ref().is_some_and(|o| o.pack != world.pack);
+                // The door replacement releases T too, even after 990's door 0 back to 986 (R-0315):
+                // 986's cells name 705 (the single byte at cell record +0x18; read as 16 bits it
+                // was 257, no world, which held the hero in 986 and 990, user reports 326 and 327),
+                // so the pending step streams 705 back in.
+                let keep = !all && self.world.buffer == Buffer::Exterior && self.other.as_ref().is_some_and(|o| o.pack != world.pack);
                 let released: Vec<u32> = [&self.world].into_iter().chain(self.other.as_ref().filter(|_| !keep)).map(|w| w.pack).collect();
                 for p in released {
                     self.kills_store(p);
@@ -16886,7 +16862,9 @@ impl Play {
         let gap = self.player.loco.body.gap;
         // The shield-Mote slot's element kind (SPEC-0029 Behavior 9 rule 2).
         let shield = self.equipment.motes[self.hero_index.min(1)][1].map(|m| neopets_sim::mote::element(Some(m)));
-        let objects = if self.shots.live() > 0 { self.shot_objects() } else { Vec::new() };
+        // The placed objects for the enemy shots: no gate on their volumes, and each tested only
+        // within 150 units of its reference centre (R-0306 (a) and (c)).
+        let objects = if self.shots.live() > 0 { self.shot_objects(None, u16::MAX) } else { Vec::new() };
         let events = {
             let world = &self.world;
             let owner_exists = |id: u64| owners.contains_key(&id);
@@ -16909,7 +16887,7 @@ impl Play {
             let solid = |a: [f32; 3], b: [f32; 3], r: f32| {
                 let prim = || cell(b).is_some() && world.solids.iter().any(|v| v.solid_for_shot(world.collis_mask) && v.stops_shot(a, b, r));
                 let block = || world.blocks.iter().any(|k| k.active != 0 && contact::push(b, &k.shape(), r).is_some());
-                let object = || objects.iter().find(|(_, pose, vols)| vols.iter().any(|v| v.stops_shot(rest_point(pose, a), rest_point(pose, b), r))).map(|o| o.0);
+                let object = || objects.iter().find(|(_, pose, vols, centre)| shot_near(*centre, b) && vols.iter().any(|v| v.stops_shot(rest_point(pose, a), rest_point(pose, b), r))).map(|o| o.0);
                 let by = if prim() { Some("a solid primitive".to_string()) } else if block() { Some("a block".to_string()) } else { object().map(|i| format!("object {i}")) };
                 if let (true, Some(by)) = (trace, &by) {
                     println!("      shot stopped at ({:.2}, {:.2}, {:.2}) by {by}", b[0], b[1], b[2]);
@@ -18875,7 +18853,6 @@ impl Play {
                 self.effects.release(h);
             }
         }
-        self.gelert_arcs.clear();
         // The arc's 4009 objects of a Gelert that is gone, deactivated or out of the loop.
         for (gid, hs) in std::mem::take(&mut self.gelert_arc_fx) {
             if self.characters.iter().any(|c| c.id == gid && c.pack == pack && !c.deactivated && c.gelert.as_ref().is_some_and(|g| g.state == ge::State::LightArc(2))) {
@@ -18885,6 +18862,18 @@ impl Play {
                     self.effects.stop(&table, h);
                     self.effects.release(h);
                 }
+            }
+        }
+        // The rainbow sparkles of a Gelert that is gone, deactivated or no longer dashing: from the
+        // first tick of the end clip (Rainbow(8), animation 45) the object is detached and stops
+        // emitting; the sprites already born finish their 0.3 s.
+        for (gid, h) in std::mem::take(&mut self.gelert_rainbow) {
+            if self.characters.iter().any(|c| c.id == gid && c.pack == pack && !c.deactivated && c.gelert.as_ref().is_some_and(|g| matches!(g.state, ge::State::Rainbow(k) if k < 8))) {
+                self.gelert_rainbow.push((gid, h));
+            } else {
+                self.effects.stop(&table, h);
+                self.effects.release(h);
+                self.last_fx = format!("rainbow sparkles {} stopped on tick {}", ge::RAINBOW_FX, self.ticks);
             }
         }
         // A deactivated Gelert (DeactivateEntity, or 753's slot character before CharacterActivate)
@@ -18933,6 +18922,7 @@ impl Play {
         let mut levels: Vec<u16> = Vec::new();
         let mut auras: Vec<(u64, bool, [f32; 3])> = Vec::new();
         let mut lit: Vec<(u64, [f32; 3], ([f32; 3], [f32; 3]))> = Vec::new();
+        let mut dashing: Vec<(u64, [f32; 3])> = Vec::new();
         for id in ids {
             let Some(i) = self.characters.iter().position(|c| c.id == id) else { continue };
             let c = &mut self.characters[i];
@@ -19100,6 +19090,11 @@ impl Play {
                 walls.push(ab);
                 lit.push((id, c.position, ab));
             }
+            // The dash's ticks: from its first (the one that builds the visiting order) to the
+            // last before the end clip.
+            if matches!(before, ge::State::Rainbow(k) if k < 8) {
+                dashing.push((id, c.position));
+            }
             if act.wake_clones {
                 wake = Some((c.position, c.facing));
             }
@@ -19154,8 +19149,26 @@ impl Play {
         for s in new_shots {
             self.shots.submit(s);
         }
-        self.gelert_arcs = walls.clone();
         self.arc_look(&lit, words.arc_height);
+        // SPEC-0013 4.8 Rainbow sparkles (R-0310 (b)): effect 429 starts on the dash's first tick;
+        // every tick of the dash its position is his and its emitter target that raised by the
+        // rise word (its sprites are born along the segment between, a column over him).
+        if table.find(ge::RAINBOW_FX).is_some() {
+            for (gid, p) in dashing {
+                let h = match self.gelert_rainbow.iter().find(|x| x.0 == gid) {
+                    Some(&(_, h)) => h,
+                    None => {
+                        let h = self.effects.add_object(neopets_sim::effect::EffectObject::new(&table, ge::RAINBOW_FX, p, neopets_sim::effect::IDENTITY));
+                        self.effects.update(&table, h, None, &mut self.rng);
+                        self.gelert_rainbow.push((gid, h));
+                        self.last_fx = format!("rainbow sparkles {} on him from tick {}", ge::RAINBOW_FX, self.ticks);
+                        h
+                    }
+                };
+                self.effects.set_position(h, p);
+                self.effects.set_target(h, [p[0], p[1] + words.rainbow_rise, p[2]]);
+            }
+        }
         for (a, b) in walls {
             self.player.hero_shots.retain(|s| !ge::wall_stops(a, b, s.position, scale(s.dir, s.speed / 60.0)));
         }
@@ -19184,13 +19197,21 @@ impl Play {
         }
     }
 
-    /// This build's own look of the light arc (user's reports 337 and 339; the arc's own effect is
-    /// asked as R-0310): effect 4009, the purple lightning his windup clip starts on him, keeps
-    /// running on him (raised by the arc height) and on balls A and B while the arc lives. The beam
-    /// between the balls is `arc_view`'s flame band (the user's pictures of the original, 2026-12-06),
-    /// not 4009's models. An arc that has ended (a hit, the loop's end) stops its objects.
+    /// The light arc's look (SPEC-0013 "Light-arc beam: how it looks", L1 to L9; SPEC-0034 19.1;
+    /// R-0322). Effect definition 426 starts five spawners, each its own object here: emitter slot
+    /// 0 (the glow) on ball A and on ball B, slot 1 (the beam, child model 34) between them, and
+    /// slot 2 (the trail) on A and on B. Each tick the glows and trails move with their balls and
+    /// the beam is stretched from A to B: rows up, A to B and up x (A to B) (back toward him),
+    /// second size lane the distance A to B, at the midpoint (`Effects::stretch`, written after
+    /// each effect tick, so the tick that starts the beam draws its birth frame, a vertical bar
+    /// 2.0 tall, and a loop restart draws no stub). This build's own besides (user's reports 337
+    /// and 339): effect 4009, the purple lightning of his windup clip, runs on him (raised by the
+    /// arc height) for the whole arc; R-0320 (b) has it on him only, never on a ball or the beam.
+    /// An arc that has ended (a hit, the loop's end) stops and releases its objects: the beam goes
+    /// at once, the glow and trail sprites live out their lives.
     fn arc_look(&mut self, lit: &[(u64, [f32; 3], ([f32; 3], [f32; 3]))], height: f32) {
-        use neopets_sim::gelert::ARC_FX;
+        use neopets_sim::effect::{EffectObject, IDENTITY};
+        use neopets_sim::gelert::{ARC_EFFECT, ARC_FX};
         let table = self.effect_table.clone();
         for (gid, hs) in std::mem::take(&mut self.gelert_arc_fx) {
             if lit.iter().any(|l| l.0 == gid) {
@@ -19200,28 +19221,43 @@ impl Play {
                     self.effects.stop(&table, h);
                     self.effects.release(h);
                 }
-                self.last_fx = format!("light arc lightning {ARC_FX} stopped on tick {}", self.ticks);
+                self.last_fx = format!("light arc effects {ARC_FX} and {ARC_EFFECT} stopped on tick {}", self.ticks);
             }
         }
-        if table.find(ARC_FX).is_none() {
+        if table.find(ARC_FX).is_none() && table.find(ARC_EFFECT).is_none() {
             return;
         }
         for &(gid, boss, (a, b)) in lit {
-            let points = [[boss[0], boss[1] + height, boss[2]], a, b];
+            let him = [boss[0], boss[1] + height, boss[2]];
+            let mid = [0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1]), 0.5 * (a[2] + b[2])];
+            // Him, glow A, glow B, the beam, trail A, trail B.
+            let points = [him, a, b, mid, a, b];
             match self.gelert_arc_fx.iter().find(|x| x.0 == gid).map(|x| x.1) {
                 Some(hs) => {
-                    for (h, p) in hs.into_iter().zip(points) {
-                        self.effects.set_position(h, p);
+                    for k in [0, 1, 2, 4, 5] {
+                        self.effects.set_position(hs[k], points[k]);
+                    }
+                    let ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+                    let length = (ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2]).sqrt();
+                    if length > 1e-6 {
+                        let u = ab.map(|x| x / length);
+                        let back = [u[2], 0.0, -u[0]];
+                        let l = (back[0] * back[0] + back[2] * back[2]).sqrt().max(1e-6);
+                        self.effects.stretch(hs[3], [[0.0, 1.0, 0.0], u, back.map(|x| x / l)], length, mid);
                     }
                 }
                 None => {
-                    let hs = points.map(|p| {
-                        let h = self.effects.add_object(neopets_sim::effect::EffectObject::new(&table, ARC_FX, p, neopets_sim::effect::IDENTITY));
+                    // The beam starts at his arc point (O, where both balls start).
+                    let starts = [(ARC_FX, None, him), (ARC_EFFECT, Some(0), a), (ARC_EFFECT, Some(0), b), (ARC_EFFECT, Some(1), him), (ARC_EFFECT, Some(2), a), (ARC_EFFECT, Some(2), b)];
+                    let hs = starts.map(|(id, only, p)| {
+                        let mut o = EffectObject::new(&table, id, p, IDENTITY);
+                        o.only = only;
+                        let h = self.effects.add_object(o);
                         self.effects.update(&table, h, None, &mut self.rng);
                         h
                     });
                     self.gelert_arc_fx.push((gid, hs));
-                    self.last_fx = format!("light arc lightning {ARC_FX} on him and both balls from tick {}", self.ticks);
+                    self.last_fx = format!("light arc effects {ARC_FX} on him and {ARC_EFFECT} on both balls from tick {}", self.ticks);
                 }
             }
         }
@@ -20669,13 +20705,34 @@ impl Play {
     /// or the hero's position 1.2 up when the frame is missing.
     fn rope_muzzle(&self) -> [f32; 3] {
         let p = self.player.loco.position();
-        let frame = (|| {
-            let place = placement(p, self.player.loco.facing);
-            let frames = self.player.hero.bone_frames();
-            let &(Some(bone), angles, offset) = self.player.hero.bones().attach.first()? else { return None };
-            Some(place.mul(frames.get(bone)?).mul(&attach_rotation(offset, angles)))
-        })();
-        frame.map_or(add(p, [0.0, 1.2, 0.0]), |w| sub(add(w.t, scale(unit(w.cols[2]), 0.37)), unit(w.cols[0])))
+        self.rope_hand().map_or(add(p, [0.0, 1.2, 0.0]), |w| sub(add(w.t, scale(unit(w.cols[2]), 0.37)), unit(w.cols[0])))
+    }
+
+    /// The hero's first attachment frame (the hand that holds the Rope Gun).
+    fn rope_hand(&self) -> Option<neopets_data::anim::Affine> {
+        let place = placement(self.player.loco.position(), self.player.loco.facing);
+        let frames = self.player.hero.bone_frames();
+        let &(Some(bone), angles, offset) = self.player.hero.bones().attach.first()? else { return None };
+        Some(place.mul(frames.get(bone)?).mul(&attach_rotation(offset, angles)))
+    }
+
+    /// The rope manager's claw (SPEC-0046 Held items, item 36; R-0312): drawn whenever the Rope
+    /// Gun is held, at the end point Q with its X axis along the rope (muzzle toward Q) and Y and
+    /// Z the rope basis's other rows (as the segments: up, then side); idle, at the muzzle with
+    /// the hand's negated first row as X and its other two rows. Origin and the X, Y, Z axes.
+    pub fn rope_claw(&self) -> Option<([f32; 3], [[f32; 3]; 3])> {
+        if !self.hero_items().iter().any(|i| i.0 == ROPE_GUN_MODEL) {
+            return None;
+        }
+        let len = |a: [f32; 3]| (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt();
+        if let Some((m, q)) = self.rope_line().filter(|(m, q)| len(sub(*q, *m)) > 1e-3) {
+            let x = unit(sub(q, m));
+            let side = unit(cross(x, [0.0, 1.0, 0.0]));
+            let side = if len(side) > 0.5 { side } else { [1.0, 0.0, 0.0] };
+            return Some((q, [x, cross(side, x), side]));
+        }
+        let w = self.rope_hand()?;
+        Some((self.rope_muzzle(), [scale(unit(w.cols[0]), -1.0), unit(w.cols[1]), unit(w.cols[2])]))
     }
 
     /// The rope's drawn strand: the muzzle M and the endpoint Q while the manager is out or
@@ -26440,6 +26497,12 @@ impl Play {
             _ => String::new(),
         }
     }
+}
+
+/// A placed object is tested against a shot only while the shot is less than 150 units from its
+/// reference centre (squared distance below 22500, SPEC-0029 Behavior 9 World collision; R-0306).
+fn shot_near(centre: [f32; 3], at: [f32; 3]) -> bool {
+    (0..3).map(|k| (centre[k] - at[k]) * (centre[k] - at[k])).sum::<f32>() < 22500.0
 }
 
 fn add(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {

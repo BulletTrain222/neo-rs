@@ -599,8 +599,9 @@ fn hud_pass<const VIEW: u8>(
         let caption = commands.spawn((Node { position_type: PositionType::Absolute, ..default() }, ImageNode::default(), Visibility::Hidden, HudCaption, HudOf::<VIEW>)).id();
         commands.entity(root).add_child(caption);
         // Lines 0 and 1 are the price caption; 2 is the countdown timer text (element 0xD8); 3 and
-        // 4 the quick-item panel's name and description of the selected entry's item.
-        for line in 0..5 {
+        // 4 the quick-item panel's name and description of the selected entry's item; 5 the Mote
+        // panel's description of the selected Mote.
+        for line in 0..6 {
             let price = commands.spawn((Node { position_type: PositionType::Absolute, ..default() }, ImageNode::default(), Visibility::Hidden, HudPrice(line), HudOf::<VIEW>)).id();
             commands.entity(root).add_child(price);
         }
@@ -1130,26 +1131,34 @@ fn hud_pass<const VIEW: u8>(
         // SPEC-0023 section 11.2: while the quick-item panel is drawn and the selected entry's
         // count is above 0, its item's name (font 0, baseline (30, 405)) and description (font 1,
         // (30, 424)), left-aligned, from the front-end database (the colour is not given: neutral).
+        // Line 5: the Mote panel's description of the selected Mote (font 1, baseline (30, 423)),
+        // blank while it is not owned (SPEC-0023 section 11.2; R-0317).
         if line.0 >= 3 {
-            let item = p.quick.entries.get(p.quick.selection).copied().and_then(|id| u16::try_from(id).ok());
+            let (item, open, y) = if line.0 == 5 {
+                (Some(160 + u16::from(p.mote_panel.selection)).filter(|_| p.mote_panel.selection < 14), p.mote_panel.open, 423)
+            } else {
+                (p.quick.entries.get(p.quick.selection).copied().and_then(|id| u16::try_from(id).ok()), p.quick.open, if line.0 == 3 { 405 } else { 424 })
+            };
             let held = item.map_or(0, |id| p.state.items.get(&id).copied().unwrap_or(0));
-            let text = item.filter(|_| p.quick.open && held > 0).and_then(|id| p.item_text(id, line.0 == 4));
+            let text = item.filter(|_| open && held > 0).and_then(|id| p.item_text(id, line.0 != 3));
             let Some(text) = text.filter(|t| !t.is_empty()) else {
                 *vis = Visibility::Hidden;
                 continue;
             };
-            let font = line.0 - 3;
+            let font = if line.0 == 3 { 0 } else { 1 };
             let colour = [128, 128, 128, 128];
             let key = (9000 + line.0, String::from_utf8_lossy(&text).into_owned());
             if !value_images.contains_key(&key) {
-                if let Some((img, base)) = f.text_image(mem, font, &text, 0, colour) {
+                // With the text's control codes (a colour change, SPEC-0022 Text layout rule 11):
+                // the Motes' descriptions name their magic in colour, and the plain draw showed
+                // the code bytes as letters.
+                if let Some((img, base)) = f.draw_lines(mem, font, &text, &[(0, text.len())], 0, usize::MAX, 0, colour) {
                     let (w, h) = (img.width, img.height);
                     value_images.insert(key.clone(), (images.add(crate::rgba_image(w, h, img.rgba)), w, h, base));
                 }
             }
             match value_images.get(&key) {
                 Some((handle, w, h, base)) => {
-                    let y = if line.0 == 3 { 405 } else { 424 };
                     node.left = Val::Px(30.0 * s - ox);
                     node.top = Val::Px((y - base) as f32 * s - oy);
                     node.width = Val::Px(*w as f32 * s);
@@ -1243,13 +1252,15 @@ fn hud_pass<const VIEW: u8>(
                 None => continue,
             }
         } else if under_node(f, n, 392) && f.values.get(&f.nodes[n].data).is_some_and(|v| v.variable == 11) {
-            // SPEC-0021 Second quick panel item 5: the label shows the owned count of the selected
-            // Mote, and nothing for "No Mote" (the name beside it is not built: SPEC-0023 11.2
-            // and SPEC-0021 disagree on what that label shows; R-0317).
+            // SPEC-0023 section 11.2 (R-0317): node 393 shows the selected Mote's name while its
+            // owned count is above 0, and is blank for a Mote not owned and for "No Mote" (it
+            // showed the owned count before the answer). The count belongs to the selected cell
+            // (not built).
             let Some(v) = f.values.get(&f.nodes[n].data).copied() else { continue };
             let sel = inputs.mote_selection;
-            let text = if sel == 255 { String::new() } else { inputs.mote_counts.get(sel as usize).copied().unwrap_or(0).to_string() };
-            (text, v.font as usize, v.spacing as i32, v.colour, inputs.mote_open && sel != 255)
+            let owned = inputs.mote_counts.get(sel as usize).is_some_and(|&c| c > 0);
+            let text = p.item_text(160 + u16::from(sel), false).filter(|_| owned).map(|t| String::from_utf8_lossy(&t).into_owned()).unwrap_or_default();
+            (text, v.font as usize, v.spacing as i32, v.colour, inputs.mote_open && owned)
         } else {
             let Some(v) = f.values.get(&f.nodes[n].data).copied() else { continue };
             let number = match f.nodes[n].handler {

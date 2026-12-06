@@ -31,11 +31,19 @@ pub const SWING_DAMAGE_AT: u32 = 0x002D_AD84;
 pub const ARC_LOOP_AT: u32 = 0x002D_AD88;
 pub const ARC_HEIGHT_AT: u32 = 0x002D_AD8C;
 pub const RAINBOW_DAMAGE_AT: u32 = 0x002D_AD90;
+/// The rainbow sparkles' emitter target height above him (SPEC-0013 4.8 Rainbow sparkles).
+pub const RAINBOW_RISE_AT: u32 = 0x002D_CA4C;
+/// The rainbow dash's sparkles (SPEC-0013 4.8 Rainbow sparkles; R-0310 (b)): effect definition
+/// 429, a column of colour-cycling sprites over him from the dash's first tick until the end clip.
+pub const RAINBOW_FX: i32 = 429;
 
-/// This build's own (user's reports 337 and 339; asked as R-0310 and R-0320): the
-/// light arc is drawn with the effect its windup clip starts on him, 4009, purple lightning. It
-/// runs on him for the whole loop and on each ball, and its lightning model is the beam.
+/// This build's own (user's reports 337 and 339): the effect his windup clip starts on him, 4009,
+/// purple lightning, runs on him for the whole loop (R-0320 (a): the original's stops at loop
+/// tick 77; (b): on him only, never on a ball or the beam).
 pub const ARC_FX: i32 = 4009;
+/// The light arc's own effect (SPEC-0013 L1; R-0322): definition 426 (group 3 key 0x1AA), its
+/// glow (emitter slot 0) and trail (slot 2) on each ball and its beam (slot 1) between them.
+pub const ARC_EFFECT: i32 = 426;
 /// The reach of the lightning around him (4009's bolts fly at 5 units per second for 0.6 s): a
 /// sphere of this radius at his position raised by the arc height is the arc's fourth hit shape,
 /// tested like the balls (this build's own, report 339; asked as R-0320 (c)).
@@ -58,6 +66,7 @@ pub struct Words {
     pub arc_loop: i32,
     pub arc_height: f32,
     pub rainbow_damage: i32,
+    pub rainbow_rise: f32,
 }
 
 impl Words {
@@ -77,6 +86,7 @@ impl Words {
             arc_loop: word(ARC_LOOP_AT)? as i32,
             arc_height: f32::from_bits(word(ARC_HEIGHT_AT)?),
             rainbow_damage: word(RAINBOW_DAMAGE_AT)? as i32,
+            rainbow_rise: f32::from_bits(word(RAINBOW_RISE_AT)?),
         })
     }
 
@@ -1190,7 +1200,7 @@ mod tests {
         set(0x002D_AD54, 40);
         set(0x002D_AD58, 8);
         set(0x002D_AD0C, 6);
-        Words { tuning: t, hit_limit: 2, hero_ratio: 0.55, dagger_speed: 1.5, dagger_damage: 10, lunge_damage: 25, swing_damage: 20, arc_loop: 200, arc_height: 1.5, rainbow_damage: 15 }
+        Words { tuning: t, hit_limit: 2, hero_ratio: 0.55, dagger_speed: 1.5, dagger_damage: 10, lunge_damage: 25, swing_damage: 20, arc_loop: 200, arc_height: 1.5, rainbow_damage: 15, rainbow_rise: 4.0 }
     }
 
     fn view<'a>(level: &'a dyn Fn(u16) -> bool, walk: &'a dyn Fn(Vec3) -> bool) -> View<'a> {

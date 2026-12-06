@@ -36,7 +36,7 @@ pub use codec::{Event, State};
 /// The UDP port the host listens on.
 pub const PORT: u16 = 47817;
 const MAGIC: [u8; 4] = *b"NPCO";
-const PROTOCOL: u16 = 40;
+const PROTOCOL: u16 = 41;
 /// The host's queue of a joiner's controls (`Net::feed_inputs`): ticks waiting before play
 /// starts (at first, and at most: it grows a tick each time the queue runs dry, and shrinks a
 /// tick after IN_STEADY ticks without), more than the cushion waiting before catching up, ticks
@@ -2767,9 +2767,10 @@ mod tests {
                 (5, Event::Sound(Request::Play { id: 3, block: 9, cue: -1, volume: 1000, pan: Some(-20) })),
                 (6, Event::Sound(Request::Set { id: 3, volume: 10, pan: None })),
                 (7, Event::Sound(Request::Stop { id: 3 })),
-                (8, Event::Fx(neopets_sim::effect::Op::Add { handle: 4, def: Some(2), position: [1.0, 2.0, 3.0], frame: neopets_sim::effect::IDENTITY, state: 1, cull: None, scale: Some(0.5) })),
+                (8, Event::Fx(neopets_sim::effect::Op::Add { handle: 4, def: Some(2), position: [1.0, 2.0, 3.0], frame: neopets_sim::effect::IDENTITY, state: 1, cull: None, scale: Some(0.5), only: Some(1) })),
                 (9, Event::Fx(neopets_sim::effect::Op::Update { handle: 4, listener: Some(([0.0; 3], [0.0, 0.0, 1.0])) })),
                 (10, Event::Fx(neopets_sim::effect::Op::Release { handle: 4 })),
+                (10, Event::Fx(neopets_sim::effect::Op::Stretch { handle: 4, frame: neopets_sim::effect::IDENTITY, length: 9.5, at: [4.0, 5.0, 6.0] })),
                 (11, Event::Voice { id: 3, emitter: [1.0, 2.0, 3.0], base: 1024, r: 200.0, r0: 10.0 }),
                 (12, Event::Rumble(200, 45)),
                 (13, Event::Notice(NOTICE_SAVED)),

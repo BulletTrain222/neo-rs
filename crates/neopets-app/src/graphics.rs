@@ -78,7 +78,7 @@ impl Plugin for GraphicsPlugin {
     fn build(&self, app: &mut App) {
         let handle = app.world_mut().resource_mut::<Assets<Shader>>().add(Shader::from_wgsl(GRADE_WGSL, "neopets/scene_grade.wgsl"));
         let _ = GRADE_SHADER.set(handle);
-        app.add_plugins(UiMaterialPlugin::<SceneGrade>::default()).add_systems(Update, (apply_camera, apply_materials, apply_textures, apply_grade, apply_clear));
+        app.add_plugins(UiMaterialPlugin::<SceneGrade>::default()).add_systems(Update, (apply_camera, apply_materials, apply_textures, apply_grade));
     }
 }
 
@@ -422,47 +422,24 @@ fn world_lift(pack: u32) -> f32 {
     1.0
 }
 
-/// The tint of an ungated atmosphere zone for the scene pass (SPEC-0046 step 10, draw 2): B's RGB
-/// and alpha_B / 128, when B's alpha byte is above 0 and the zone's blend factor is 0. A gated zone
-/// (blend above 0, the story hazes) stays with the UI overlay and its user-tuned weight
-/// (main.rs `sync_atmos_overlay`); Meridell's warm golds stay undrawn by the user's choice.
+/// The atmosphere's late tint for the scene pass (SPEC-0046 step 10, draw 2): vector B's RGB and
+/// alpha_B / 128, when B's alpha byte is above 0, blended in the display's gamma space after the
+/// depth haze (draw 1, haze.rs). Gated zones (the story hazes) take it too since draw 1 is built;
+/// before, a UI overlay with a user-tuned weight stood in for both draws (reports 72, 73, 140 and
+/// 266). Meridell's warm golds stay undrawn by the user's choice (reports 134, 173 and 174).
 pub fn atmosphere_tint(o: &neopets_sim::atmosphere::Output) -> Vec4 {
     let byte = o.b[3].round().clamp(0.0, 128.0);
-    if o.blend > 0.0 || byte <= 0.0 || crate::warm_gold(o) || std::env::var_os("NEOPETS_NO_ATMOS").is_some() {
+    if byte <= 0.0 || crate::warm_gold(o) || std::env::var_os("NEOPETS_NO_ATMOS").is_some() {
         return Vec4::ZERO;
     }
     let c = |v: f32| v.clamp(0.0, 255.0) / 255.0;
     Vec4::new(c(o.b[0]), c(o.b[1]), c(o.b[2]), byte / 128.0)
 }
 
-/// The 3D views' clear colour where no atmosphere colours it (this build's own; the frame's clear
-/// colour is not in the specs).
+/// The 3D views' clear colour (this build's own; the frame's clear colour is not in the specs).
+/// The atmosphere's depth haze (haze.rs) moves it toward vector A, as the original's draw 1 does
+/// with every pixel that holds no depth (reports 311 and 313).
 pub const CLEAR: [f32; 3] = [0.025, 0.035, 0.06];
-
-/// SPEC-0046 frame order step 10, draw 1, on the empty background (SPEC-0028 section 11, vector
-/// A): the frame copy, tinted by A at weight alpha_A / 128, is drawn back with the blend
-/// (Cd - Cs) x Ad + Cs, so where nothing was drawn (no frame alpha) the background shows the
-/// tinted copy, and the dome's horizon band, whose vertex alpha ramps to 0, fades into it. This
-/// build has no frame alpha; it tints the clear colour instead, in the encoded byte space as the
-/// GS blends (reports 311 and 313: 986's sea band showed this build's dark clear colour where the
-/// original shows the zone's grey-green A). Not built: draw 1 on drawn pixels whose alpha is below
-/// 128 (translucent fringes), and its depth test.
-pub fn atmosphere_clear(o: &neopets_sim::atmosphere::Output) -> [f32; 3] {
-    if std::env::var_os("NEOPETS_NO_ATMOS").is_some() {
-        return CLEAR;
-    }
-    let k = (o.a[3].round() / 128.0).clamp(0.0, 1.0);
-    std::array::from_fn(|i| CLEAR[i] + (o.a[i].clamp(0.0, 255.0) / 255.0 - CLEAR[i]) * k)
-}
-
-fn apply_clear(state: Option<Res<crate::PlayState>>, mut clear: ResMut<ClearColor>, mut last: Local<Option<[u32; 3]>>) {
-    let c = state.as_ref().map_or(CLEAR, |s| atmosphere_clear(&s.play.atmos_out));
-    let key = c.map(f32::to_bits);
-    if *last != Some(key) {
-        clear.0 = Color::srgb(c[0], c[1], c[2]);
-        *last = Some(key);
-    }
-}
 
 fn apply_grade(settings: Res<DisplaySettings>, state: Option<Res<crate::PlayState>>, mut grades: ResMut<Assets<SceneGrade>>, mut last: Local<Option<(usize, usize, u32, [u32; 4])>>) {
     let pack = state.as_ref().map_or(0, |s| s.play.world.pack);
@@ -486,20 +463,6 @@ fn apply_grade(settings: Res<DisplaySettings>, state: Option<Res<crate::PlayStat
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Reports 311 and 313: 986's base zone A (106, 114, 107, 128) replaces the clear colour; the
-    /// start-up default record's A (206, 233, 255, 16) moves it an eighth of the way.
-    #[test]
-    fn atmosphere_a_tints_the_background() {
-        let mut o = neopets_sim::atmosphere::Output { a: [106.0, 114.0, 107.0, 128.0], ..Default::default() };
-        let c = atmosphere_clear(&o);
-        assert!((c[0] - 106.0 / 255.0).abs() < 1e-5 && (c[2] - 107.0 / 255.0).abs() < 1e-5);
-        o.a = [206.0, 233.0, 255.0, 16.0];
-        let c = atmosphere_clear(&o);
-        assert!((c[2] - (CLEAR[2] + (1.0 - CLEAR[2]) * 0.125)).abs() < 1e-5);
-        o.a[3] = 0.0;
-        assert_eq!(atmosphere_clear(&o), CLEAR);
-    }
 
     /// User report 232: the night swamp 722 is drawn as dark as the rest again.
     #[test]

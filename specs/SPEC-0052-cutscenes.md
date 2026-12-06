@@ -1,6 +1,6 @@
 # SPEC-0052: In-engine cutscenes
 
-- Answers: proactive (open question sweep, round 10); none (proposed topic; cross-references SPEC-0027, SPEC-0028, SPEC-0030, SPEC-0033, SPEC-0040); proactive (open close-out); proactive (open question sweep, script details); proactive (open question sweep, round 6); proactive (spec consistency pass); proactive (movie call sites re-check 2026-11-29); proactive (cell route check 2026-11-29); D155
+- Answers: proactive (open question sweep, round 10); none (proposed topic; cross-references SPEC-0027, SPEC-0028, SPEC-0030, SPEC-0033, SPEC-0040); proactive (open close-out); proactive (open question sweep, script details); proactive (open question sweep, round 6); proactive (spec consistency pass); proactive (movie call sites re-check 2026-11-29); proactive (cell route check 2026-11-29); D155; D422
 - Status: Draft
 - Disc build: SCUS-97367 v1.00. Check the serial, and check that the level modules named in the worked examples (archive resources 985 and 1217) load as level modules.
 - Confidence: High for the camera track layout, key sampling and play timing, the screen-effect object (fields, per-pass arithmetic, bar geometry, draw order), the request rules, frame counts as game ticks, the locator sample formula, the wait rules and the absence of any scene skip; Medium-High for the exact tick on which fades and bars finish (the add rule of SPEC-0008); Medium for the teleport curtain quirk, the pass on which a camera wait resumes, the look-at orientation of target plays, the tether and the control-lock restore; Low for the locator record fields other than the position. Movies in scenes: High for the fixed indices and for which routine of the final fight plays movies 78, 80 and 85; High for the finale gate; High for the movie 4 block; Medium for the reach of the other packs; Medium-High for movies 71 and 72 not playing. Per section.
@@ -17,6 +17,7 @@ Changed since the copy in the clean side's specs folder:
 - (correction pass) Camera track record: 6 keyed tracks do not fit the whole-number-of-thirtieths rule for the key interval, and the 72 odd static records hold a focal of about 0.0012, not 0.0. Track sampling vector: the no-sample time is stated as 1.9333335.
 - (correction pass) Final fight finale: movie 85 needs the open 15 s landed window and the hero on the finale volume, not a defeated boss.
 - (correction pass) Movie 4 start and last leg extra steps; movie 67 gate (four entities on navigation meshes 7 to 10); movie 70 steps and the exit trigger that returns to pack 1411; pack 753 is also loaded by pack 758's teleport 0; movie 37 follows movie 36 after about two ticks.
+- (correction pass) Locator table header: the example values for the two array start offsets are now given (array A at 0x2C30 and array B at 0x60 in pack 985); the two arrays can be in either order (array B first in all but ten of the 189 packs with this chunk), so both start offsets must be read. Array B stride 0x50 confirmed on all 2,589 records.
 - (correction pass) Pack 753 cell route: the neighbour links of packs 886, 704, 880, 702 and 753 confirmed from disc data.
 - (whole-area pass) Added that a scripted camera play resets the HUD and that the Mote panel and monster bar also hide the hint and journal icon.
 
@@ -43,8 +44,10 @@ Header fields (payload-relative offsets, relocated at load). Values shown are fr
 | --- | --- | --- | --- | --- |
 | +0x24 | u32 | count | number of locators in array A; valid ids are 0 to count minus 1 | 30 |
 | +0x2C | u32 | count | number of records in array B | 6 |
-| +0x4C | u32 | offset | start of array A | not stated |
-| +0x54 | u32 | offset | start of array B | not stated |
+| +0x4C | u32 | offset | start of array A | 0x2C30 |
+| +0x54 | u32 | offset | start of array B | 0x60 |
+
+The two arrays are placed freely inside the chunk: pack 985 stores array B first and array A after it, and across the 189 packs that have this chunk the layout differs (array B comes first in all but ten of them). Always read both start offsets; never assume an order. Every array B record of all packs ends inside its chunk, and the same stride of 0x50 bytes holds throughout (High).
 
 Array A record (0x50 bytes, one per locator):
 

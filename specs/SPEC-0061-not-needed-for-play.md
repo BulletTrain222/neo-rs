@@ -1,6 +1,6 @@
 # SPEC-0061: What the rewrite does not need (code and data with no effect in shipped play)
 
-- Answers: proactive, none requested; proactive (verify pass); D157
+- Answers: proactive, none requested; proactive (verify pass); D157; D291; D294
 - Status: Draft
 - Disc build: SCUS-97367 v1.00
 - Confidence: per entry (High or Medium-High only; lower-confidence claims in the source specs are left out on purpose)
@@ -10,6 +10,9 @@
 Changed since the copy in the clean side's specs folder:
 
 - (correction pass) Lock-remove row: no single entry is removed during play, but the lock table is emptied when the world is set up (as SPEC-0048 states).
+- (correction pass) Audio table Removed the row calling the pickup showcase task a track selector for music requests (tracks 163 to 166); the task runs and is now listed under things that look dormant but run
+- (correction pass) Look dormant but run Added the pickup showcase task row, with pointers to the item showcase, camera and audio specs; list now has 18 entries
+- (correction pass) Answers header Added D291 and D294
 - (correction pass) Time-of-day row reworded the same way.
 
 ## Summary
@@ -179,7 +182,6 @@ Each group is a table with the columns: what it is, why it never matters, pointe
 | What | Why it never matters | Pointer | Conf. |
 | --- | --- | --- | --- |
 | SetMusic host call | No level module imports it and the boot code has no call to it. | SPEC-0009 (SetMusic host call) | High |
-| Track selector for music requests (tracks 163 to 166) | Nothing calls it or points to it. | SPEC-0009 (Track selector) | High |
 | Sound-bank registers that are never set (seven cases in the soundtrack tree) | Children that depend on them never switch. | SPEC-0009 (Interactive segments) | High |
 | Sound flag bits for dry-mix removal, allocator lock and the priority modes | They are not set on any disc entry. | SPEC-0031 (Layout, voice record flag word) | High |
 | Sound commands after a stop-type command (for example the record after type 43, and the type-1 record at voice offset 96) | The earlier record ends the cue first. | SPEC-0031 (Test vectors; cue examples) | High |
@@ -207,7 +209,7 @@ Each group is a table with the columns: what it is, why it never matters, pointe
 
 ## Behavior
 
-Entry counts per group: Cut content 11; Hero states and moves 14; Enemies and bosses 18; World and objects 12; Level scripts and flags 17; Effects and rendering 23; UI and debug 18; Audio 9; Data fields to ignore 12. The list of things that look dormant but run has 17 entries.
+Entry counts per group: Cut content 11; Hero states and moves 14; Enemies and bosses 18; World and objects 12; Level scripts and flags 17; Effects and rendering 23; UI and debug 18; Audio 8; Data fields to ignore 12. The list of things that look dormant but run has 18 entries.
 
 ### Things that look dormant but do run (do not skip these)
 
@@ -232,6 +234,7 @@ Several audits found text or code that looked unused, but the shipped game does 
 | Wild petpets (placed petpet characters) | The statue puzzle-object pool looks like a companion pool that nothing creates, so petpet code can look dormant. | Placed wild petpets run the class 33 loop; feeding one makes it the hero's live petpet. Only the built-in statue puzzle-object pool is empty, and it is not a petpet system. | SPEC-0047 (Acquisition (joining), Placed pet copies, Statue puzzle objects) |
 | Gnarfas maniacal laugh after a body slam | The chain power attack that also ends in a laugh never starts. | A body slam that hits is followed by a maniacal laugh when a roll below 30 passes, so the laugh state is live. Only the chain power route to it is dead. | SPEC-0020 (States; Body slam) |
 | Registrar calls under the debug test (module 986 and similar) | The registrar stores nothing in play. | Only the stores are skipped. The calls themselves run, and so do the control threads started around them. | SPEC-0042 (986, Init); SPEC-0030 (Edge cases) |
+| Pickup showcase task (earlier text called it a track selector for tracks 163 to 166) | Nothing calls it and no table holds it, so a search for callers finds none. | The item-obtain announcement builds its address and starts it as a task when a full showcase shows. The task plays the hero's showcase pose animation (codes 163 to 166 are poses, not music tracks) and the showcase stinger. Reproduce it as the showcase. | SPEC-0021 (Item showcase); SPEC-0036 (the showcase task correction); SPEC-0009 (Pickup showcase task) |
 
 ## Edge cases and error handling
 

@@ -1,6 +1,6 @@
 # SPEC-0039: Level scripts B
 
-- Answers: proactive (talk survey); proactive (level script behavior; 30 modules, follows SPEC-0030 and SPEC-0032), R-0054, R-0029 (points 1 to 4 answered: flag 496 has no writer on the disc; Open question 19 resolved), R-0064 (what activates the King in 1246), R-0096, R-0103 (886 thread-3 invisibility call); proactive (arena pass 4); R-0148 (Gil the Fence, Drool and Lump of 1139 are idle talkers), R-0182 (the line choosers of 1136, 1140, 1143 and 1172: rotations, arrival tables and trades), R-0186 (hall dialogue of 1405, 1417, 1419 and 1425: rotations and item-ask lines), R-0169 (1246: what releases the King and why he idles with a standing hero), R-0192 (790 trigger 1 branches; triggers 14 and 15 latches), R-0217 (874 Thread 3: three stores, three independent tests), R-0219 (886 Init: flag 249 only when movie 30 has not played; flag 250 gates only the InitObjOn; the thread always starts); R-0224 (1246: the start pose, the fight-start refill and the dead Update call); proactive (checklist pass 2026-11-29); proactive (open question sweep, story flags); proactive (spec consistency pass), story check 2026-11-28 (story check, goals 317 and 336), test-vector pass 2026-11-28 (pack 1246 death wait is 77 ticks), whole-area pass 2026-11-29 (pack 1432 returning Grunts), proactive (module completeness pass 2026-11-29), proactive (module presentation pass 2026-11-29)
+- Answers: V3 (release paths and trigger tests left Medium); R-0318 (CTL per site, packs 874 and 880); proactive (talk survey); proactive (level script behavior; 30 modules, follows SPEC-0030 and SPEC-0032), R-0054, R-0029 (points 1 to 4 answered: flag 496 has no writer on the disc; Open question 19 resolved), R-0064 (what activates the King in 1246), R-0096, R-0103 (886 thread-3 invisibility call); proactive (arena pass 4); R-0148 (Gil the Fence, Drool and Lump of 1139 are idle talkers), R-0182 (the line choosers of 1136, 1140, 1143 and 1172: rotations, arrival tables and trades), R-0186 (hall dialogue of 1405, 1417, 1419 and 1425: rotations and item-ask lines), R-0169 (1246: what releases the King and why he idles with a standing hero), R-0192 (790 trigger 1 branches; triggers 14 and 15 latches), R-0217 (874 Thread 3: three stores, three independent tests), R-0219 (886 Init: flag 249 only when movie 30 has not played; flag 250 gates only the InitObjOn; the thread always starts); R-0224 (1246: the start pose, the fight-start refill and the dead Update call); proactive (checklist pass 2026-11-29); proactive (open question sweep, story flags); proactive (spec consistency pass), story check 2026-11-28 (story check, goals 317 and 336), test-vector pass 2026-11-28 (pack 1246 death wait is 77 ticks), whole-area pass 2026-11-29 (pack 1432 returning Grunts), proactive (module completeness pass 2026-11-29), proactive (module presentation pass 2026-11-29); V2; D371
 - Status: Draft
 - Disc build: SCUS-97367 v1.00 (same fingerprint as SPEC-0001)
 - Confidence: per module (High, Medium or Low) and per section. Host call names, argument order and numeric arguments: High unless marked. Slot ids: High for the stored-slot rule (every SlotLoad and SlotReset in this spec that goes through a module word uses the slot number that the module's SlotCreate stored); two loads take a SlotCreate return value directly (1230 and 1257; Medium); the call path does not remap -1 (High); the one case in this spec where a slot load passes a word that its module stores only on the other flag path is module 1344 (see that section); no slot result in this spec is stored by a debug-gated helper, because the debug query gates no slot or record store here. Branch conditions written in words: Medium where the module's flags nest deeply. Each module section has a "Coverage" line. Module 732 uses switch dispatch (a computed value selects one of several branches); its cases are given in full (High).
@@ -19,6 +19,7 @@ Changed since the copy in the clean side's specs folder:
 - (correction pass) Open question 8: the entity-control record fields are no longer listed as open; the shared routine of SPEC-0043 covers them.
 - (correction pass) Line counters of a transition restart on each load of the pack, not on each walk back into it.
 - (correction pass) Pack 880 road box ground centre corrected.
+- (correction pass) Edge cases: a slot number of -1 (or outside the allocated range) passed to SlotLoad loads and activates nothing, but the call still yields one tick before it returns. Open question 1: the hero selector of BlockPlayerControl and RestorePlayerControl is ignored by both calls (they always act on the active hero), so the selectors 0 and 1 used elsewhere behave the same.
 - (correction pass) Pack 1344: the talk of entity 27 is a three-line cycle (lines 0, 1, 2), not line 0 every time; no play effect, since that entity is never placed.
 - (correction pass) Pack 790: the second lever scene has no opening camera before the hero's walk (unlike the first); its call order is now written out.
 - (correction pass) Load and unload plumbing: in packs 1405, 1407, 1417, 1419 and 1425 the load hook is not empty; it empties the shared entity-control table.
@@ -46,6 +47,12 @@ Changed since the copy in the clean side's specs folder:
 - (whole-area pass) Pack 880: added that its single control-thread entry can drop a reload start, with no visible difference.
 - (whole-area pass) Pack 1432 thread B: the move does nothing for a killed and removed Grunt, which comes back where its body was removed.
 - (test vectors) The 1.3 s wait of the pack 1246 death scene is 77 ticks, not 78.
+- (U1) Added control-value notes and releases for modules 732, 753, 757 and 790 (every call CTL 1 except the single CTL 0 hero walk of 757, which the camera return with release frees).
+- (U2) Packs 874 and 880: added the CTL values; the one CTL 0 call (the hero placement of the entity 7 talk) is released by the closing camera return on every run.
+- (U3) Modules 1139, 1148, 1244, 1246 and 1248 now state the control value of every hero and entity call and the call that frees each held character; the hero walk in 1148 is held until the closing return-to-idle call, and every CTL 0 call in 1246 is freed inside its own branch.
+- (U4) Modules 1257, 1405, 1407, 1417, 1419, 1425 and 1432 sections: added the control argument of each hero and entity call and the release of every hold (1257: opening scene holds end with the closing camera return or the removal of the character; the others pass 1 everywhere).
+- (V2) Host API data-word lifetime: a transition module is fresh on every load of its pack (it is a chunk of the pack file used in place) and is not reloaded when the hero walks between a resident transition and an adjoining exterior, so the line counters keep their values then; this replaces the wording that said transitions are fresh on every entry. Open question 8 already resolved (High).
+- (V3) Pack 1257: the aggression call at the end of the opening scene frees entity 2 (it sets base state 1 first); confidence raised to High.
 
 ## Summary
 
@@ -67,7 +74,7 @@ Times are seconds unless marked as ticks. Sleep(n) yields n ticks; Wait(s) yield
 
 - As in SPEC-0032, each module has a load hook that runs a start list and an unload hook that runs a stop list. In 25 of the 30 modules both lists are empty at load. In 1405, 1407, 1417, 1419 and 1425 the start list holds one routine, which empties the module's shared entity-control table (record count 0, every record's entity word -1; the Reset rule of SPEC-0043) before Init adds its record; their stop lists are empty (High, from the module code and data). A rewrite that starts the table empty on every load needs nothing more.
 - Exit is missing only in module 793 (Transition). The clean side treats a missing Exit as a no-op.
-- Lifetime of module data words (SPEC-0030, Module lifetime; High): every load reads the pack afresh from the disc, so Init always sees the file values, except the words a load hook has already written (the entity-control tables above). The words then last until their world buffer is released. For an exterior (E buffer) they survive entering and leaving an interior, swaps between E and the transition buffer T, streaming steps whose target pack is already resident, and a movie played with no return world while the exterior is current. They return to their file values on any driver load of E (a replacement load of the area, a script reloading its own pack, the after-movie reload of E, loading a save), on streaming to a different exterior, and on a new game. Interior and transition modules are fresh on every entry. While an exterior is resident but not current, its Update, triggers and control threads do not advance.
+- Lifetime of module data words (SPEC-0030, Module lifetime; High): every load reads the pack afresh from the disc, so Init always sees the file values, except the words a load hook has already written (the entity-control tables above). The words then last until their world buffer is released. For an exterior (E buffer) they survive entering and leaving an interior, swaps between E and the transition buffer T, streaming steps whose target pack is already resident, and a movie played with no return world while the exterior is current. They return to their file values on any driver load of E (a replacement load of the area, a script reloading its own pack, the after-movie reload of E, loading a save), on streaming to a different exterior, and on a new game. An interior module is fresh on every entry; a transition module is fresh on every load of its pack (the module is one chunk of the pack file and is used in place, so only a load rewrites it), and a walk between a resident transition and an adjoining exterior loads nothing, so the transition's words then keep their values (High). While an exterior is resident but not current, its Update, triggers and control threads do not advance.
 
 ## Host API used by this spec
 
@@ -125,6 +132,7 @@ Conventions used below:
   1. AddBlackboardMessage(type 2, v, eWorlds 22) with v = 70 for index 0, 60 for index 1 and 40 for index 2 (any other index would give -1).
   2. IsButtonPressed(0, 1, 0) is read. The prompt DisplaySquareButtonContext(context 13) is shown only when the button is not pressed and the index is not 0, 1 or 2, which never holds for the registered indices.
   3. So every contact runs the exit at once, with no button needed: FadeScreenOut(0.5 s, black, WAIT 1); then MoveHero(locator 0, 1, 1, 1).
+- Control options (CTL; R-0318; High): the module has three hero calls and no entity call, all MoveHero with CTL 1 (the exit move above and the two moves of the activate-world case table), so none leaves the hero in hold and nothing needs a release.
 - Update and exit: none.
 - Coverage: described.
 - Confidence: High.
@@ -147,6 +155,7 @@ Conventions used below:
 - Teleport 0 (handler 6), for index 0: AddBlackboardMessage(type 2, value 80, eWorlds 31 (pack 758)). If flag 68 is clear: SetReturnWorldForFMV(eWorlds 31) and PlayFMV(33, true), so the world change happens when the movie ends. If flag 68 is set: StartExteriorReplacementLoad(eWorlds 31, -1, no colour) and Wait(3.0 s). For any other index, only the wait (High).
 - Activate-world (handler 7): reads the blackboard value of type 2 for eWorlds 31. Value 80: MoveHero(locator 0, 1, 1, 1), Sleep(30); if flag 660 is clear, LevelMsg(34), LevelMsg(35) and SetGameState(660, 1). Any value other than -1: SetToNormalCamera(5.0, 0.0, flag 1). Then AddBlackboardMessage(type 2, value -1, eWorlds 31) and the event-gate test helper (its result is not used) (High). Reachability boundary: Init registers this handler and the index-0 teleport handler unconditionally; that teleport handler posts value 80 for eWorlds 31 (pack 758), and pack 753 is part of the documented Brightvale Castle route (SPEC-0058 step 29). Therefore the value-80 flag-660 setter has a source-supported route in play. Static support here does not establish exact callback timing or flag 660 wider story meaning.
 - Trigger 0 (handler 8, registered only when flag 252 was clear), entered with object present: if flag 252 is clear, LevelMsg(36).
+- Control options (CTL; R-0318; High): the two hero calls (trigger 1's move to locator 3 and the activate-world move to locator 0) are MoveHero with CTL 1; the module has no entity call. Nothing is left in hold.
 - Update and exit: none.
 - Coverage: fully described.
 - Confidence: High, except where marked.
@@ -156,7 +165,7 @@ Conventions used below:
 - Family: Exterior.
 - Init: InitObjOn(objects 2, 3, 4, 5; flag 1). RegisterScriptTrigger(handler 1, index 0); RegisterScriptTrigger(handler 2, index 1); RegisterScriptTrigger(handler 3, indices 4 to 10, one registration each).
 - Trigger 1 (handler 2), when flag 664 is clear, object present and state 1:
-  1. BlockPlayerControl(hero -1, the active hero); LetterBoxOn(1.0 s, wait 0); WalkHero(locator 4, wait 0, control 0).
+  1. BlockPlayerControl(hero -1, the active hero); LetterBoxOn(1.0 s, wait 0); WalkHero(locator 4, wait 0, control 0). The only hero or entity call of the module passes CTL 0 (R-0318, High): the hero stays in script hold from the block and the walk until the ReturnToNormalCamera with release flag 1 of step 4 puts it back in state 1, so the hero fights free (no later release is needed; the later camera return of step 6 only restores the camera).
   2. ActivateObj(0, false); ActivateObj(1, false); Sleep(1).
   3. PlayAnim(object 4, wait 0, speed -1); PlayAnim(object 5, wait 0, speed -1); PlayCamera(5, wait 1, camera wait 1, 1.0 s); PlayAnim(2, wait 0, speed -1); PlayAnim(3, wait 0, speed -1).
   4. SetAI_Agro(14, 15, 16); PlayCamera(6, wait 1, camera wait 1, 1.0 s); LetterBoxOff(1.0 s, wait 0); ReturnToNormalCamera(-1, flag 1).
@@ -184,6 +193,7 @@ Conventions used below:
 - Handler 5 is registered for trigger 8 (RegisterScriptTrigger) and through RegisterScriptInstanceTrigger(handler 5, t = 0, script group 6). Script group 6 of pack 790 is a kind-7 entry with trigger list 16, 17, so triggers 16 and 17 get handler 5 with owner value 6, and t is ignored (trigger 0 keeps handler 4).
 - Handler 5: the record's owner value (+0x30) is -1 for trigger 8, which then uses its own record; for 16 and 17 it is 6, and the handler uses GetScriptGroupMainTrigger(6, 0), the record of trigger 16. On that record it needs state 1 and the object present. Index 8 gives a = 1 and index 16 gives a = 0 (any other index: debug text only). A module word holds the last a (file value -1): when a equals it, only debug text runs; otherwise the word takes a and ControlThreadStart(thread 6, a) runs.
 - Thread 6: a = 1 (trigger 8): SlotReset(the stored slot), then SlotLoad(the stored slot, set 0, true, true). a = 0 (triggers 16 and 17): SlotReset(the stored slot), then SlotLoad(the stored slot, set 1, true, true). So the slot set changes only when the hero crosses from one side to the other; re-entering the same side reloads nothing. The module has one control-thread entry: a crossing made while the previous load thread is still running updates the held word but starts nothing (SPEC-0030, Control threads; High).
+- Control options (CTL; R-0318; High): all five hero calls pass CTL 1 (the two walk-and-orient calls and the two hero animations 140 of triggers 14 and 15, and the walk of trigger 0), so each frees the hero when it ends; there is no entity call and no CTL 0 site.
 - Update and exit: none.
 - Coverage: described.
 - Reload behaviour (class b, gameplay-visible but repeatable; Medium): the two lever scenes (triggers 14 and 15) hide lever object 18 (20), show object 19 (21) and play object 1 (2). They write no flag, and their one-shot words are module words that start at 0. After any reload of the pack (game load, continue after a defeat, an exterior replacement load, or leaving for another exterior and coming back; an interior visit does not reload the exterior and keeps the state) Init draws lever 18 (20) again, objects 19 and 21 are not drawn, objects 1 and 2 are at their start pose, and each lever can be pulled once more. The player cannot get stuck and no content is skipped; the scene has to be repeated. Keep this quirk. A rewrite that stores the lever result would show levers 19 and 21 and objects 1 and 2 in their end state after a reload, which differs. What objects 1 and 2 block or open is not measured.
@@ -204,6 +214,7 @@ Conventions used below:
 ### 874: Transition, two entity talks, a camera and a slot thread
 
 - Family: Transition.
+- CTL values (R-0318; release rule in SPEC-0030, section 2.1; High): the entity 6 and entity 7 handlers pass CTL 1 on both entity calls (the animation and the walk). The one CTL 0 call is the hero placement of the entity 7 handler (locator 2): the hero stays in script hold from there to the handler's closing ReturnToNormalCamera(-1, true), which releases him on every run (same path, no branch between). The entity 6 handler places no hero.
 - Module data tables (module offsets, SPEC-0030 section 1.6): fade colour triple at 0x788: three bytes 0, 0, 0 (black), never written. Slot tables (SlotCreate arrays; the values only size the buffer, SPEC-0030 row 207): 2 entries at 0x860, result word 0x78c; 1 entry at 0x868, result word 0x790; 1 entry at 0x870, result word 0x794.
 - Init: RegisterEntityProximityCallback(entity 6, handler 1, flag 1); (entity 7, handler 2, flag 1). SlotAllocate(3). SlotCreate(2, table 1,0); SlotCreate(1, table 2); SlotCreate(1, table 3), with the return values stored: the first call returns slot 0 (store A), the second slot 1 (store B) and the third slot 2 (store C). The world pointer is also kept in a module word for the thread. ControlThreadsAllocate(1). ControlThreadStart(thread 3, argument world).
 - Entity 6 proximity (handler 1): SetConversationTarget(record); LevelMsg(1); EndConversation(record); PlayCamera(5, wait 0, camera wait 1, 1.0 s); PlayEntityAnim(entity 6, animation 30, wait 1, control 1); WalkEntity(entity 6 to locator 3, wait 0, speed 1.1, control 1); FadeScreenOut(black, 1.0 s, wait 1); SetGameState(291, 1); SlotReset(store B); ReturnToNormalCamera(-1, 1); FadeScreenIn(black, 0.7 s, wait 0). Store B holds set 2 (Otto the Old Miner), so the talk removes him.
@@ -218,6 +229,7 @@ Conventions used below:
 ### 880: Exterior, boss-entry triggers, a treasure-map exchange and a slot thread
 
 - Family: Exterior.
+- CTL values (R-0318; High): the only hero or entity call that takes CTL is the hero placement of the activate-world routine, with CTL 1. No CTL 0 call exists in this module.
 - Module data tables (module offsets, SPEC-0030 section 1.6): Slot tables (SlotCreate arrays; the values only size the buffer, SPEC-0030 row 207): 5 entries at 0x1078, result word 0xd98; 1 entry at 0x1088, result word 0xd9c. Words written by the proximity, on-enter and item-ask routines (in the common line rotation the lower word of a pair is the line counter and the next the branch marker or mode; other writes are latches; all 0 in the file): entity 3 at 0xd90 and 0xd94.
 - Init:
   1. SlotAllocate(2); SlotCreate(5, table 0,1,2,3,4); SlotCreate(1, table 4), with the return values stored. Then InitObjOn(objects 0 and 1; flag 0).
@@ -322,6 +334,8 @@ Conventions used below:
 
 ### 1139: Exterior, a teleport with a blackboard value and an entity dialogue
 
+- Control options (CTL; R-0318; High; SPEC-0030 Layout section 2.1). Both sites, the hero moves of the activate-world routine, pass CTL 1. Nothing is left in script hold.
+
 - Family: Exterior.
 - Module data tables (module offsets, SPEC-0030 section 1.6): the offered-item word of entity 2's one-time sale is at 0x10a8 (file value -1; set once to the chosen item id 50, 152, 54, 55 or 56). Words written by the proximity, on-enter and item-ask routines (in the common line rotation the lower word of a pair is the line counter and the next the branch marker or mode; other writes are latches; file values 0 except 0x10a8=-1): entity 3 at 0x1098 and 0x109c; entity 2 at 0x10a0 and 0x10a4 and 0x10a8; entity 0 at 0x10ac and 0x10b0; entity 4 at 0x10b4 and 0x10b8; entity 1 at 0x10bc and 0x10c0.
 - Init: the debug query is read once and no branch tests its result, so the module makes no debug-only call. RegisterEntityProximityCallback(entity 0, handler 1, flag 1); (entity 1, handler 2, flag 1); (entity 2, handler 3, flag 1); (entity 3, handler 4, flag 1); (entity 4, handler 5, flag 1). RegisterActivateWorldCallback(handler 6). Each handler shows its line with SetConversationTarget(record), LevelMsg(line), EndConversation(record).
@@ -367,6 +381,8 @@ Conventions used below:
 - Confidence: Medium.
 
 ### 1148: Interior, dialogue with item trades, a camera and a walk-to-entity pattern
+
+- Control options (CTL; R-0318; High; SPEC-0030 Layout section 2.1). Five sites, all in the walk-back sequence of handler 4. The hero's walk and orient to locator 4 passes CTL 0; the four entity walks and orients (entity 3 to locator 3, entity 0 to locators 6, 5 and 7) pass CTL 1. The hero's hold ends at the sequence's last call, ReturnHeroAnimToIdle, which follows with no test between (High); the hero is therefore held for the whole sequence, including the two waited entity walks, the two lines and the item gift.
 
 - Family: Interior.
 - Module data tables (module offsets, SPEC-0030 section 1.6): Slot tables (SlotCreate arrays; the values only size the buffer, SPEC-0030 row 207): 1 entry at 0xfb8, result word 0xea8. Words written by the proximity, on-enter and item-ask routines (in the common line rotation the lower word of a pair is the line counter and the next the branch marker or mode; other writes are latches; file values 0 except 0xe94=99): entity 1 at 0xe8c and 0xe90; entity 3 at 0xe94 and 0xe98 and 0xe9c; entity 0 at 0xea0 and 0xea4.
@@ -427,6 +443,8 @@ Conventions used below:
 
 ### 1244: Exterior, a hero swap with dialogue, an entity talk and a break sequence
 
+- Control options (CTL; R-0318; High; SPEC-0030 Layout section 2.1). Eight sites. CTL 0: trigger 0's MoveHero(locator 14); trigger 4's WalkHero(locator 21); trigger 3's MoveHero(locator 22). CTL 1: the walks of triggers 1 and 2 (locators 13 and 14), trigger 4's walk and orient to locator 20, trigger 3's waited hero animation 125 and its MoveHero(locator 12). Releases: trigger 0 and trigger 4 end with ReturnToNormalCamera(release true), after the CTL 0 call with no test between (High); in trigger 3 the CTL 1 animation 125 of step 3 frees the hero, the BlockPlayerControl that follows it holds the hero again, and the CTL 1 MoveHero of step 5 and the camera return of step 6 free it (High; the hold from the first CTL 0 call lasts through steps 1 and 2).
+
 - Family: Exterior.
 - Module data tables (module offsets, SPEC-0030 section 1.6): fade colour triple at 0xe08: three bytes 0, 0, 0 (black), never written.
 - Init: SetGameState(271, 1). If flag 273 is clear: InitObjOn(5, false), InitObjOn(0, false), InitObjOn(1, false), InitObjOn(4, false); RegisterScriptTrigger(handler 1, index 0); (handler 2, index 1); (handler 3, index 2); (handler 4, index 4); (handler 5, index 3).
@@ -448,6 +466,14 @@ Conventions used below:
 - Confidence: High for the calls and order; Medium for argument roles not named above.
 
 ### 1246: Exterior, the Werelupe King arena: an entry walk, a level-state fight cascade and the reward
+
+- Control options (CTL; R-0318; High for the values and the releases; SPEC-0030 Layout section 2.1). 13 sites.
+  - Trigger 1 (arena entrance): the walk to locator 10 and MoveHero(locator 11) pass CTL 1.
+  - Trigger 0, death scene (branch 2): the King's loop of animation 27 has duration 0 (forever), so its CTL 0 is never applied; the King is removed in the same run. MoveHero(locator 9) passes CTL 0 and the run's ReturnToNormalCamera(-1, release true) frees the hero.
+  - Level state 6 cutscene: MoveHero(locator 6) and the King's placement at locator 7 pass CTL 0; the waited animation 17 on the King passes CTL 1 (state 1 at the clip's end), and the explicit release of the King and the camera return with release true follow. The hero is freed by the camera return.
+  - Level state 4 cutscene: MoveHero(locator 6), the King's placement and its waited animation 16 pass CTL 0 (the animation ends in hold); ReleaseEntityControl(16) frees the King and the camera return with release true frees the hero, both after a line the player closes (High).
+  - Level state 2 intro: the King's placement passes CTL 1; WalkHero(locator 8, not waited) passes CTL 0, the King's waited animation 18 passes CTL 1; the camera return with release true frees the hero and ReleaseEntityControl(16) frees the King (High).
+  - Every CTL 0 call in the module is followed in its own branch by its release with no test between.
 
 - Family: Exterior.
 - Module data tables (module offsets, SPEC-0030 section 1.6): fade colour triple at 0xc08: three bytes 0, 0, 0 (black), never written.
@@ -489,6 +515,8 @@ Conventions used below:
 
 ### 1248: Exterior, a multi-object sequence with sound and a dialogue exit state
 
+- Control options (CTL; R-0318; High; SPEC-0030 Layout section 2.1). The only CTL call is the activate-world hero move, which passes CTL 1. Nothing is left in script hold.
+
 - Family: Exterior.
 - Init: if flag 79 is clear: InitObjOn for objects 3, 4, 5, 2, 0, 1 (flag 0 each). In both cases: InitObjOn for objects 30, 29, 28, 27, 43, 45, 41, 41, 37, 37, 33, 33, 25 and 26 (flag 0 each), which is 20 object calls when flag 79 is clear and 14 when it is set; objects 41, 37 and 33 are each set twice. LoopAnim(30, 29, 28, 27; speed 1.0); AddAnimObjSound(objects 3, 4, 5, 2, 0, 1; sound 16, 0.1 s, 1.0 s). RegisterScriptTrigger(handler 1, index 4); (handler 2, index 27); (handler 3, index 18); (handler 4, index 17); (handler 5, index 16); (handler 6, indices 1, 2, 3); (handler 7, index 0). RegisterTeleportCallback(handler 8, index 0, context 13, world). RegisterActivateWorldCallback(handler 9).
 - Exit: IsObjActive(0), IsObjActive(2) and IsObjActive(1). If objects 0 and 2 are inactive and 1 is active: SetGameState(79, 1).
@@ -510,6 +538,8 @@ Conventions used below:
 - Confidence: High for init, exit, triggers 0 and 16 to 18, the teleport and the activate-world handler; Medium or lower for the rest.
 
 ### 1257: Exterior, a long trigger table, a teleport pair and a shop-style world swap
+
+- Control argument (CTL) of the hero and entity calls (R-0318; High for the values; High for the hero release and for the entity holds). Handler 7 (the opening scene, when flag 676 is clear): CTL 0 are MoveHero, WalkHero (wait), LoopEntityAnim of entity 0 (animation 112) and of entity 2 (animation 1), WalkEntity of entity 0, and PlayEntityAnim of entity 0 (animation 104, wait); CTL 1 are PlayEntityAnim of entities 2, 3 and 1. The hero hold ends at the scene's last step, ReturnToNormalCamera(-1, true). Entity 0 is removed by the CharacterDeactivate that follows its last call, so its hold ends with the removal. Entity 2 is freed by SetAI_Agro(2) at the scene's end: for a living entity the call first sets its base state to 1 (free) and only then starts the alerted search, so the script hold (state 33) ends with that call (High). Its CTL 0 idle loop (animation 1, duration 0, forever) never applies a control value anyway, and the entity is alive at that point. Handler 6 (activate-world): two MoveHero calls, CTL 1.
 
 - Family: Exterior.
 - Module data tables (module offsets, SPEC-0030 section 1.6): (1) trigger-number list at 0xc10: 13 words in line order (entry p gives line p + 1); first value 3, last 12, sum 118, 13 distinct values; file values, read by handler 2 to find the position of the fired trigger. (2) Fade colour triple at 0xc08: three bytes 255, 255, 255 (white), never written.
@@ -558,6 +588,8 @@ Conventions used below:
 
 ### 1405: Interior, a long entity-control helper with treasure-map and item-ask lines
 
+- Control argument (CTL) of the hero and entity calls (R-0318; High): every site passes CTL 1: the idle LoopEntityAnim of entity 0 in the setup helper and the six calls of the shared per-tick entity-control routine (WalkEntityAlongPath, WalkEntityAndOrient, WalkEntity, two LoopEntityAnim and one PlayEntityAnim, SPEC-0043). No CTL 0 site.
+
 - Family: Interior.
 - Module data tables (module offsets, SPEC-0030 section 1.6): Slot tables (SlotCreate arrays; the values only size the buffer, SPEC-0030 row 207): 1 entry at 0x1480, result word 0x1404. Words written by the proximity, on-enter and item-ask routines (in the common line rotation the lower word of a pair is the line counter and the next the branch marker or mode; other writes are latches; all 0 in the file): on-enter routine 0 at 0x1408; entity 0 at 0x140c.
 - Init: SlotAllocate(1); SlotCreate(1, table 0), with the return value stored; ControlThreadsAllocate(1); ControlThreadStart(thread 5, argument world). These run in every case. Before them, when flag 104 is set, Init runs two helpers in turn: the registration helper (RegisterOnEnterCallback(handler 1, index 0), RegisterEntityProximityCallback(entity 0, handler 2, flag 1), RegisterItemAskAboutCallback(item 125, handler 3, flag 1) and (item 133, handler 4, flag 1)) and then the entity-control setup helper (the shared routine's add step: its Random and GetNumberOfFramesPerSecond draws, and the start of the idle loop LoopEntityAnim(entity 0, animation 0, 30.0 s, control 1)). When flag 104 is clear, neither runs, and the module registers no callback (High).
@@ -572,6 +604,8 @@ Conventions used below:
 
 ### 1407: Interior, the same long entity-control helper as 1405, with a different dialogue
 
+- Control argument (CTL) of the hero and entity calls (R-0318; High): as in 1405, every site passes CTL 1 (the idle loop of entity 0 and the six calls of the shared per-tick routine). No CTL 0 site.
+
 - Family: Interior.
 - Module data tables (module offsets, SPEC-0030 section 1.6): Slot tables (SlotCreate arrays; the values only size the buffer, SPEC-0030 row 207): 1 entry at 0x1480, result word 0x1404. Words written by the proximity, on-enter and item-ask routines (in the common line rotation the lower word of a pair is the line counter and the next the branch marker or mode; other writes are latches; all 0 in the file): on-enter routine 0 at 0x1408; entity 0 at 0x140c.
 - Init: SetGameState(100, 1). Then flag 100 is tested; since Init has just set it, the test always passes, and Init runs the registration helper (RegisterOnEnterCallback(handler 1, index 0), RegisterEntityProximityCallback(entity 0, handler 2, flag 1), RegisterItemAskAboutCallback(item 105, handler 3, flag 1) and (item 118, handler 4, flag 1)) and then the entity-control setup helper (the shared routine's add step, which also starts the idle loop LoopEntityAnim(entity 0, animation 0, 30.0 s, control 1)). SlotAllocate, SlotCreate of one set from table 0 (return value stored), ControlThreadsAllocate and ControlThreadStart of thread 5 follow in every case (High).
@@ -584,6 +618,8 @@ Conventions used below:
 - Confidence: High.
 
 ### 1417: Interior, an on-enter dialogue, a random line and a long entity-control helper
+
+- Control argument (CTL) of the hero and entity calls (R-0318; High): as in 1405, every site passes CTL 1. No CTL 0 site.
 
 - Family: Interior.
 - Module data tables (module offsets, SPEC-0030 section 1.6): Slot tables (SlotCreate arrays; the values only size the buffer, SPEC-0030 row 207): 1 entry at 0x1380, result word 0x1304. Words written by the proximity, on-enter and item-ask routines (in the common line rotation the lower word of a pair is the line counter and the next the branch marker or mode; other writes are latches; all 0 in the file): on-enter routine 0 at 0x1308; entity 0 at 0x130c.
@@ -598,6 +634,8 @@ Conventions used below:
 
 ### 1419: Interior, an on-enter dialogue, a random line and a long entity-control helper
 
+- Control argument (CTL) of the hero and entity calls (R-0318; High): as in 1405, every site passes CTL 1. No CTL 0 site.
+
 - Family: Interior.
 - Module data tables (module offsets, SPEC-0030 section 1.6): Slot tables (SlotCreate arrays; the values only size the buffer, SPEC-0030 row 207): 1 entry at 0x1400, result word 0x1384. Words written by the proximity, on-enter and item-ask routines (in the common line rotation the lower word of a pair is the line counter and the next the branch marker or mode; other writes are latches; all 0 in the file): on-enter routine 0 at 0x1388; entity 0 at 0x138c.
 - Init: SlotAllocate, SlotCreate of one set (table 0, return value stored), ControlThreadsAllocate(1) and ControlThreadStart(thread 3) run in every case. Before them, when flag 100 is set, Init runs the registration helper (RegisterOnEnterCallback(handler 1, index 0) and RegisterEntityProximityCallback(entity 0, handler 2, flag 1)) and then the entity-control setup helper (the shared routine's add step, which also starts the idle loop LoopEntityAnim(entity 0, animation 0, 30.0 s, control 1)). When flag 100 is clear, neither runs (High).
@@ -611,6 +649,8 @@ Conventions used below:
 
 ### 1425: Interior, a blackboard value on init, an on-enter dialogue and a long entity-control helper
 
+- Control argument (CTL) of the hero and entity calls (R-0318; High): as in 1405, every site passes CTL 1. No CTL 0 site.
+
 - Family: Interior.
 - Module data tables (module offsets, SPEC-0030 section 1.6): Slot tables (SlotCreate arrays; the values only size the buffer, SPEC-0030 row 207): 1 entry at 0x1400, result word 0x1384. Words written by the proximity, on-enter and item-ask routines (in the common line rotation the lower word of a pair is the line counter and the next the branch marker or mode; other writes are latches; all 0 in the file): on-enter routine 0 at 0x1388; entity 0 at 0x138c.
 - Init: AddBlackboardMessage(type 2, value 50, eWorlds 160). SlotAllocate(1); SlotCreate(1, table 0), with the return value stored; ControlThreadsAllocate(1); ControlThreadStart(thread 3, argument world) run in every case. Before them, when flag 106 is set, Init runs the registration helper (RegisterOnEnterCallback(handler 1, index 0) and RegisterEntityProximityCallback(entity 0, handler 2, flag 1)) and then the entity-control setup helper (the shared routine's add step, which also starts the idle loop LoopEntityAnim(entity 0, animation 0, 30.0 s, control 1)). When flag 106 is clear, neither runs (High).
@@ -623,6 +663,8 @@ Conventions used below:
 - Confidence: High.
 
 ### 1432: Exterior, the final fight (hero swaps, fight clock, finale and timeout ending)
+
+- Control argument (CTL) of the hero and entity calls (R-0318; High): all four sites pass CTL 1: a MoveEntity of the entity named by a module word in the fight control thread, and in thread B two MoveHero calls (one conditional, one on every pass) and a MoveEntity of entity 0. No CTL 0 site.
 
 - Family: Exterior. This is the final fight with the Darkest Faerie. Its full behavior (rules, timings, level states, script-local flags, the fight clock and both endings) is specified in SPEC-0054, sections "Finale (script pack 1432)" and "Fight flow (script pack 1432)". This section lists the module's calls by routine and does not repeat those rules. Every routine below runs in play (High).
 - Module data tables (module offsets, SPEC-0030 section 1.6): the AI-activate refusal list for handler 7 is 3 words at 0x1108 (values 7, 6, 5 in that order; sum 18), never written. Medium: the routine that reads it is reached only by address, so its use of the list is taken from the address it loads.
@@ -653,7 +695,7 @@ Conventions used below:
 - Repeated registration on the same index: 1344 registers index 3 and 4 once each; 1257 registers index 1 to 16 once each. Where a module registers the same index twice (none in this spec with two different callbacks), the later one is assumed to replace the earlier one (Medium, as SPEC-0032).
 - Callbacks that test a state of 1 and callbacks that test non-zero: both kinds appear (for example trigger 14 in 790 tests non-zero state; most triggers test state 1). The clean side must use the same test per callback as written in the module descriptions.
 - The thread argument -1 (1172, thread 2) is passed as written; module 732 starts its thread with argument 0. Thread arguments 0 and 1 are used as flags by the thread body in 790. In 1131, 1133 and 1136 the argument of the dialogue thread is the entity it talks to (entity 0, or entity 1 or 0 by flag 10).
-- Slot ids: on the paths found, every SlotLoad and SlotReset in this spec passes the slot number that the module's SlotCreate stored on the same path (SPEC-0032 Slot rules). The extra-slot load of module 1230 and the load of module 1257 pass the SlotCreate return value directly (see their sections). The one case with no stored value is module 1344 (sets 0 to 3, see that section), which can pass the file value -1. A slot of -1 would do nothing in the original (the call path does not remap -1; High).
+- Slot ids: on the paths found, every SlotLoad and SlotReset in this spec passes the slot number that the module's SlotCreate stored on the same path (SPEC-0032 Slot rules). The extra-slot load of module 1230 and the load of module 1257 pass the SlotCreate return value directly (see their sections). The one case with no stored value is module 1344 (sets 0 to 3, see that section), which can pass the file value -1. A slot of -1 (or any slot number outside the allocated range) passed to SlotLoad loads nothing and activates nothing in the original, but the call still yields one tick before it returns 0 (the call path does not remap -1; High).
 - Dialogue lines that depend on module data words: the line rotation (Conventions) is listed in each module's section; every section gives all the lines of each mode.
 - Random values, GetNeopoints results and several entity or hero ids are read from fields of the record or from other calls; they are not fixed values (see Open questions).
 - Dormant routines (nothing references them, so they never run and the clean side omits them): in 1139, a routine that would register a script trigger for index 0, and a fade routine; in 886, a trigger body that would set flag 251 after a camera, slot and entity-walk scene; in 1230, a thread body that would set flag 530 when flag 529 is set and the hero holds at least 5 of item 78; in 1133, a small callback-shaped routine that would run the arrival chooser for the entity of its record; in 1405, 1407, 1417, 1419 and 1425, the unused upkeep routines of the shared entity-control table (remove or clear records, add waypoints, change a record's settings), one of which returns an entity's animation to idle. Every other script routine of the 30 modules runs in play, except the item-ask callbacks of 984, 1131, 1133, 1140, 1405 and 1407 (Conventions) and thread 2 of 1143, which is started but refused (see its section); all routines of 1244, 880, 1248 and 1432 run (High).
@@ -694,7 +736,7 @@ Conventions used below:
 
 Default if unresolved (a rewrite choice, not a worked-out fact), module 1246: bind the King on the first streaming pass after the entrance script places the hero at locator 11, and treat movie 41 as pausing the world update. The exact tick order of the movie, the first trigger run and the streaming pass is Medium.
 
-1. Resolved: the WAIT, CONTROL and CAMERA_WAIT values and the hero selector are in SPEC-0030 (Layout 2.1, Open question 5). A hero selector of -1 (BlockPlayerControl in 757, 1244 and 1257; RestorePlayerControl in 1432) is the active (selected) hero, not "all heroes". The first argument of ReturnToNormalCamera is not a hero selector: -1 means no camera preset, and any other value places the follow camera at that locator (SPEC-0030 row 35; High).
+1. Resolved: the WAIT, CONTROL and CAMERA_WAIT values and the hero selector are in SPEC-0030 (Layout 2.1, Open question 5). A hero selector of -1 (BlockPlayerControl in 757, 1244 and 1257; RestorePlayerControl in 1432) is the active (selected) hero, not "all heroes"; both calls ignore the selector altogether and always act on the active hero, so the selectors 0 and 1 that other modules of this spec pass behave the same (High). The first argument of ReturnToNormalCamera is not a hero selector: -1 means no camera preset, and any other value places the follow camera at that locator (SPEC-0030 row 35; High).
 2. Resolved for the first main-story entry to module 1344: pack 1335 sets flag 92 before this transition (SPEC-0058, steps 24–25). Init therefore creates and stores the three-set slot; thread 7 checks flags 94, 93 and then 92 before its final 239/240 branch, so the established entry loads set 2 from the slot created on that same Init. Resolved (proactive (open close-out); Medium-High): the state "flag 92 clear but 93 or 94 set" cannot arise. In play, 92 is set at the bed rest in pack 1335 (before 93, which pack 1122 and pack 1327 set, and before 94, which the final-fight module sets). In the start-point stage table, flag 93 is set only by stages 2 and 3, flag 94 by none, and flag 92 by stage 1; every start index that applies stage 2 or 3 (3, 6, 7, 8) also applies stage 1, and indices 4 and 5 set none of the three. So sets 0 and 1 always read the slot stored by the flag-92-set create, and the -1 case never occurs. SlotCreate returns its reserved slot number or -1 if no slot is free, and the call path does not remap -1 (SPEC-0032 Slot rules; High).
 3. The fifth argument of SlotLoad (activate) is true in every resolved call of this spec; the rule of SPEC-0032 is confirmed.
 4. Resolved for module 874: all of its fade calls use black (RGB zero). Resolved for 1244: every fade reads one colour word in the module's data that holds zero and is never written, so all its fades are black (High). Resolved for 1257: handler 7 reads a colour word that holds 255, 255, 255 and is never written, so its fades are white (High).

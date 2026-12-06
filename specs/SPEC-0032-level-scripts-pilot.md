@@ -1,6 +1,6 @@
 # SPEC-0032: Level scripts (pilot set)
 
-- Answers: proactive (level script behavior; pilot of 20 modules), correction pass 2026-11-28, proactive (checklist pass 2026-11-29)
+- Answers: R-0318 (CTL per site, pack 1055); proactive (level script behavior; pilot of 20 modules), correction pass 2026-11-28, proactive (checklist pass 2026-11-29), D370
 - Status: Draft
 - Disc build: SCUS-97367 v1.00 (same fingerprint as SPEC-0001)
 - Confidence: per section. Host call names and argument order: High. Trigger record state values (1 = entered): Medium-High. Argument values listed per module: High unless marked. All host calls and arguments are as given by each module's host-call records. Slot rules: High for SlotCreate's return value, for the rejection of out-of-range slots and for the absence of any remap on the call path; a load through a slot word (file value -1, never written by any reachable part of the module) does nothing (High for 851). Remaining Medium items are the open questions below.
@@ -12,12 +12,16 @@ Changed since the copy in the clean side's specs folder:
 - (correction pass) Host API: WAIT 0 means not waiting for the action; the hero-animation call still yields one tick with 0 (the old line said it returns at once).
 - (correction pass) Pack 699 is a Transition module (it exports the Transition entries), not an Exterior one. Trigger record: the object word is non-zero only for the selected hero's body contact, not a pointer naming whatever fired. Host calls are bound by name and link number; module data offsets are given.
 - (correction pass) Open question on flag names: flag 252, used here, is also a quest flag (done Audience with the King, start Need Research).
+- (correction pass) Added a table of the game-state flags each pilot module reads and sets (every write is a set to 1), and the fact that no update or exit hook of the 20 modules calls any host function. All 20 module sections were re-read against the module code; no call, argument or condition differed.
 - (correction pass) Host API: the object-pointer and state tests belong to the individual callbacks (685 and 1255 test neither); the old text required a non-null object for any trigger to act.
 - (correction pass) 950: the Interior exit is exported (it returns at once); the old text said it was not exported.
 - (correction pass) 1170: the arrival callback reads blackboard type 2 of area slot 123 (the room's own row); the old text called 123 a value id.
 - (correction pass) Open question 13: a slot below the created count always has a buffer; the open case is a slot from the created count up to the capacity.
 - (correction pass) Camera calls of packs 797, 950, 1055, 1080 and 1254: the first argument is a camera track index (the text called it a mode). Pack 950's SetToNormalCamera is the preset form (preset 10, hero not released), not a distance; pack 950 has no locator 10. Pack 1080's ReturnToNormalCamera preset 2 pulls the eye to locator 2.
 - (correction pass) Pack 1080 timing: the hero-animation call yields one tick, so the look-at camera lasts one tick before the shake and the preset-2 return end it.
+- (U2) Pack 1055: added the CTL value of every hero call (all four pass 1).
+- (U3) Modules 1080, 1159 and 1170 now state the control value of every hero and entity call that plays reach (all CTL 1; the loop in 1159 is a forever loop, so its value is never applied).
+- (U4) Module 1254 section: added the control argument of its hero calls (both 1).
 
 ## Summary
 
@@ -93,6 +97,8 @@ Each module section lists: family; init steps in order; each registered callback
 - Confidence: High.
 
 ### 1254: Transition, sinkhole world-swap
+
+- Control argument (CTL) of the hero and entity calls (R-0318; High): the world-swap routine's MoveHero and its PlayHeroAnim (no wait) both pass CTL 1. No CTL 0 site.
 
 - Family: Transition.
 - Init: registers a world-swap callback (W1) on the world.
@@ -178,6 +184,8 @@ Each module section lists: family; init steps in order; each registered callback
 
 ### 1080: Exterior, hole trigger with a camera shake
 
+- Control options (CTL; R-0318; High; SPEC-0030 Layout section 2.1). The only CTL call is the trigger's hero animation (not waited), which passes CTL 1. Nothing is left in script hold.
+
 - Family: Exterior.
 - Init: stores the world handle; SetGameState(flag 39, 1); RegisterScriptTrigger(world, S2, index 2).
 - S2 (trigger 2): always prints a diagnostic line (text not given).
@@ -198,6 +206,7 @@ Each module section lists: family; init steps in order; each registered callback
 ### 1055: Transition, world swap with two paths
 
 - Family: Transition.
+- CTL values (R-0318; High): the world-swap routine places the hero and then walks him, once on each of its two paths (four calls); all four pass CTL 1. No CTL 0 call exists in this module.
 - Init: debug line; InitObjOn(world, object 0, flag 0); RegisterScriptWorldSwap(world, W1).
 - W1 (world swap, first word is the event code):
   - If the event code is 1098:
@@ -220,6 +229,8 @@ Each module section lists: family; init steps in order; each registered callback
 - Confidence: High for both paths (the second path uses locator 3, camera track 5 and a walk to locator 0, with the same flags as the first).
 
 ### 1170: Interior, return trigger, teleport and blackboard-driven arrival
+
+- Control options (CTL; R-0318; High; SPEC-0030 Layout section 2.1). Both sites, the hero moves of the activate-world routine, pass CTL 1. Nothing is left in script hold.
 
 - Family: Interior (no exit export).
 - Init: stores the world handle; RegisterTeleportCallback(T0, index 0, kind 13, world); RegisterScriptTrigger(world, S0, index 0); RegisterActivateWorldCallback(A0, world).
@@ -349,6 +360,8 @@ Each module section lists: family; init steps in order; each registered callback
 
 ### 1159: Interior, teleport, slot chooser and a looping entity animation
 
+- Control options (CTL; R-0318; High; SPEC-0030 Layout section 2.1). The only CTL call is the thread's loop of entity 0 (animation 97, duration 0 = forever), which passes CTL 1; with a forever loop the CTL value is never applied (SPEC-0030 row 104). Nothing is left in script hold.
+
 - Family: Interior (no exit export).
 - Module data tables (module offsets, SPEC-0030 section 1.6): Slot tables (SlotCreate arrays; the values only size the buffer, SPEC-0030 row 207): 3 entries at 0x498, result word 0x404.
 - Init: stores the world handle; SlotAllocate(world, 1); SlotCreate(world, 3, slot table T3), with the returned slot number stored in a module cell; ControlThreadsAllocate(world, 1); ControlThreadStart(world, thread C, arg world); RegisterTeleportCallback(T0, index 0, kind 13, world).
@@ -360,6 +373,23 @@ Each module section lists: family; init steps in order; each registered callback
   - Then SetToNormalCamera(10.0, 0.0, flag 1).
 - Update: nothing.
 - Confidence: High.
+
+## Game-state flags touched by this set
+
+Flag numbers are game-state flag ids (SPEC-0049). Read means a branch on the flag; set means a write of 1. High for every row.
+
+| Pack | Reads | Sets |
+| --- | --- | --- |
+| 699 | 265, 220, 259, 258, 659 | 266 (init, when 265 is set), 259 (trigger 0), 659 (trigger 1) |
+| 702 | 252 | none |
+| 816 | 516, 517 | 517 (pickup of item 76) |
+| 851 (dormant) | 58, 57, 53 | none |
+| 1074 | 481, 482 | 482 (item watch, when item 69 is held) |
+| 1080 | none | 39 (init, unconditional) |
+| 1156 and 1159 | 31, 30 | none |
+| 1255 | 273, 274 | 274 (init, when 273 is set and 274 is clear) |
+
+No other pilot module reads or writes a flag. No module of this set clears a flag: every write is a set to 1. No update or exit hook of any of the 20 modules calls any host function; all behavior comes from init, the callbacks it registers and the threads it starts.
 
 ## Edge cases and error handling
 

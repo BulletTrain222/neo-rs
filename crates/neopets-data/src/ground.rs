@@ -510,10 +510,11 @@ fn list_test_in(set: &[u8], p: &Patch, x: f32, z: f32) -> bool {
 }
 
 impl Ground {
-    /// The exit value of the cell under (x, z): the low 16 bits of the word at cell record
-    /// +0x18 (SPEC-0006 Pending step), or -1 when there is no cell.
+    /// The exit value of the cell under (x, z): the single byte at cell record +0x18 (SPEC-0006
+    /// Pending step; R-0315: the byte after it is another field, so a 16-bit read gave 257 for
+    /// pack 986's cells), or -1 when there is no cell.
     pub fn cell_value(&self, x: f32, z: f32) -> i32 {
-        self.cell_at(x, z).and_then(|rec| u32_at(&self.grid, rec + 0x18)).map_or(-1, |w| (w & 0xFFFF) as i32)
+        self.cell_at(x, z).and_then(|rec| self.grid.get(rec + 0x18)).map_or(-1, |&b| i32::from(b))
     }
 
     /// The distinct exit values of every cell of the grid, in ascending order.
@@ -521,8 +522,8 @@ impl Ground {
         let mut out = std::collections::BTreeSet::new();
         for index in 0..(self.nx.max(0) * self.nz.max(0)) as usize {
             let rec = u32_at(&self.grid, self.table + 4 * index).filter(|&r| r != 0);
-            if let Some(w) = rec.and_then(|r| u32_at(&self.grid, r as usize + 0x18)) {
-                out.insert((w & 0xFFFF) as i32);
+            if let Some(&b) = rec.and_then(|r| self.grid.get(r as usize + 0x18)) {
+                out.insert(i32::from(b));
             }
         }
         out.into_iter().collect()
@@ -816,11 +817,16 @@ mod tests {
 
     #[test]
     fn cell_values_list_each_record_once() {
-        // Cell 0's record holds exit value 0 (the low half of +0x18); cell 1 has no record.
+        // Cell 0's record holds exit value 0 (the byte at +0x18); cell 1 has no record.
         let g = ground();
         assert_eq!(g.cell_value(5.0, 5.0), 0);
         assert_eq!(g.cell_value(15.0, 5.0), -1);
         assert_eq!(g.cell_values(), vec![0]);
+        // Only the byte at +0x18 is the value: a record holding 1 in both bytes names world 1, not
+        // 257 (pack 986's cells; R-0315).
+        let mut g = ground();
+        g.grid[0x58..0x5A].copy_from_slice(&[1, 1]);
+        assert_eq!((g.cell_value(5.0, 5.0), g.cell_values()), (1, vec![1]));
     }
 }
 
