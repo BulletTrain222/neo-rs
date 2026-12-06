@@ -2064,6 +2064,24 @@ fn step_sim(
                         }
                     }
                 }
+                // NEOPETS_SHOT_ARCCAM="back,up,ahead": when the light arc's loop starts (LightArc 2),
+                // the free camera back units behind the Gelert Assassin and up units above him,
+                // looking at the floor ahead units in front of him, where the beam sweeps
+                // (diagnostic, for its pictures; the free camera holds the hero's input).
+                if dev.free.is_none() {
+                    if let Some(n) = std::env::var("NEOPETS_SHOT_ARCCAM").ok().map(|v| v.split(',').filter_map(|x| x.trim().parse::<f32>().ok()).collect::<Vec<f32>>()).filter(|n| n.len() == 3) {
+                        let p = &play.play;
+                        let pack = p.world.pack;
+                        let looping = neopets_sim::gelert::State::LightArc(2);
+                        if let Some((b, facing)) = p.characters.iter().find(|c| c.pack == pack && c.gelert.as_ref().is_some_and(|g| !g.clone && g.state == looping)).map(|c| (c.position, c.facing)) {
+                            let l = facing[0].hypot(facing[2]).max(1e-6);
+                            let f = [facing[0] / l, facing[2] / l];
+                            let cam = Vec3::new(b[0] - f[0] * n[0], b[1] + n[1], b[2] - f[1] * n[0]);
+                            let at = Vec3::new(b[0] + f[0] * n[2], b[1], b[2] + f[1] * n[2]);
+                            dev.free = Some(dev_menu::FreeCam::looking(cam, at));
+                        }
+                    }
+                }
                 // NEOPETS_SHOT_WARP="tick:x,z,y": the hero placed on the ground below y.
                 if let Some((k, r)) = std::env::var("NEOPETS_SHOT_WARP").ok().as_deref().and_then(|v| v.split_once(':')).map(|(a, b)| (a.to_string(), b.to_string())) {
                     let n: Vec<f32> = r.split(',').filter_map(|t| t.trim().parse().ok()).collect();

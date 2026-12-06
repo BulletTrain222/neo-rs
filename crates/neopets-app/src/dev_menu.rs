@@ -160,6 +160,12 @@ impl FreeCam {
     fn forward(&self) -> Vec3 {
         Vec3::new(self.yaw.sin() * self.pitch.cos(), self.pitch.sin(), self.yaw.cos() * self.pitch.cos())
     }
+
+    /// A free camera at pos looking at the point at (diagnostic shots).
+    pub fn looking(pos: Vec3, at: Vec3) -> Self {
+        let d = at - pos;
+        Self { pos, yaw: d.x.atan2(d.z), pitch: d.y.atan2(d.x.hypot(d.z)) }
+    }
 }
 
 #[derive(Component)]
@@ -889,11 +895,13 @@ pub fn dev_input(keys: Res<ButtonInput<KeyCode>>, gamepads: Query<&Gamepad>, bin
                 }
             }
         }
-        // NEOPETS_FREECAM="x,y,z,yaw,pitch": the free camera there (diagnostic, for screenshots
-        // of a place without a saved view).
-        if let Some(v) = std::env::var("NEOPETS_FREECAM").ok() {
-            let n: Vec<f32> = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
-            if n.len() == 5 {
+    }
+    // NEOPETS_FREECAM="x,y,z,yaw,pitch[,frame]": the free camera there (diagnostic, for screenshots
+    // of a place without a saved view), from frame 60 or the frame given. A later frame lets a
+    // scene's dialog close first, since the free camera holds back the hero's input.
+    if *frames >= 60 {
+        if let Some(n) = std::env::var("NEOPETS_FREECAM").ok().map(|v| v.split(',').filter_map(|x| x.trim().parse::<f32>().ok()).collect::<Vec<f32>>()) {
+            if matches!(n.len(), 5 | 6) && *frames == n.get(5).map_or(60, |&f| f as u32) {
                 dev.free = Some(FreeCam { pos: Vec3::new(n[0], n[1], n[2]), yaw: n[3], pitch: n[4] });
             }
         }
