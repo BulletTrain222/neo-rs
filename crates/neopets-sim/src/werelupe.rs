@@ -208,6 +208,13 @@ impl Default for Act {
 #[derive(Clone, Debug, PartialEq)]
 pub struct King {
     pub state: State,
+    /// The developer menu's attack request (an index into `DEV_ATTACKS`), taken on his next tick
+    /// that is free and holding the boomerang, before the attack rolls (this build's own tool).
+    pub dev_attack: Option<u8>,
+    /// Ticks since the boss last reached its free point (the developer menu's request): a
+    /// request waits until the boss has been free a whole tick, so the last move's clip hands
+    /// over first (the same clip asked again would otherwise read as ended at once).
+    dev_gap: u8,
     /// The phase field: 0, 1, 2 for phases 1 to 3.
     pub phase: usize,
     pub ready: bool,
@@ -226,6 +233,10 @@ pub struct King {
     /// The first damaging hero hit has been doubled.
     doubled: bool,
 }
+
+/// The attacks the developer menu can ask for (this build's own tool, not in the original), by
+/// `King::dev_attack` index.
+pub const DEV_ATTACKS: &[&str] = &["Boomerang throw", "Flame wave", "Swing", "Lunge", "Combo", "Jump", "Roll"];
 
 /// The attack counters: boomerang, flame wave, swing, lunge, combo.
 const BOOMERANG: usize = 0;
@@ -255,7 +266,7 @@ fn roll(rng: &mut Rng) -> i32 {
 impl King {
     /// The controller start: idle, ready, phase 1, home at the start position, the rings empty.
     pub fn new(home: Vec3) -> Self {
-        Self { state: State::Idle, phase: 0, ready: true, home, boomerang: None, rings: [Ring::default(); 5], counters: [0; 5], once: false, swing_toggle: false, hop_timer: 0, trigger_was: false, started: true, blocked: false, doubled: false }
+        Self { state: State::Idle, dev_attack: None, dev_gap: 0, phase: 0, ready: true, home, boomerang: None, rings: [Ring::default(); 5], counters: [0; 5], once: false, swing_toggle: false, hop_timer: 0, trigger_was: false, started: true, blocked: false, doubled: false }
     }
 
     /// Hurt side (SPEC-0019 G11, G14): the King cannot be hit during the flinch, the catch, the
@@ -298,8 +309,15 @@ impl King {
         w.jump_chance.0 as f32 + (d - 15.0) / 13.0 * (w.jump_chance.1 - w.jump_chance.0) as f32
     }
 
+    /// Whether a pending developer request waits this tick (called at the free point).
+    fn dev_wait(&mut self) -> bool {
+        let settled = std::mem::replace(&mut self.dev_gap, 0) <= 1;
+        self.dev_attack.is_some() && !settled
+    }
+
     /// One tick.
     pub fn tick(&mut self, v: &View, w: &Words, rng: &mut Rng) -> Act {
+        self.dev_gap = self.dev_gap.saturating_add(1);
         let mut a = Act::default();
         let _ = self.started;
         let d = hdist(v.position, v.hero);
@@ -352,6 +370,39 @@ impl King {
         }
         // The attacks: boomerang, flame wave, swing, lunge, combo.
         let open = |s: &Self| s.free() && s.ready;
+        // A pending request held a tick holds the attack rolls too.
+        let hold = open(self) && self.dev_wait();
+        let open = |s: &Self| s.free() && s.ready && !hold;
+        // The developer menu's request (this build's own tool), with each attack's own start.
+        if open(self) {
+            if let Some(k) = self.dev_attack.take() {
+                self.once = false;
+                self.state = match k {
+                    0 => State::Throw,
+                    1 => {
+                        for r in &mut self.rings {
+                            r.hit = false;
+                        }
+                        State::Flame { wave: 0, wait: 0, fired: false, playing: true }
+                    }
+                    2 => {
+                        self.counters[SWING_C] = 0;
+                        self.swing_toggle = !self.swing_toggle;
+                        State::Swing(if self.swing_toggle { 0x17 } else { 0x16 })
+                    }
+                    3 => {
+                        self.counters[LUNGE_C] = 0;
+                        State::Lunge
+                    }
+                    4 => {
+                        self.counters[COMBO_C] = 0;
+                        State::Combo(0x16)
+                    }
+                    5 => State::Jump { part: 0, velocity: [0.0; 3] },
+                    _ => State::Roll(if rng.range(0, 1) == 0 { 9 } else { 10 }),
+                };
+            }
+        }
         if open(self) && self.counters[BOOMERANG] > w.boomerang_cooldown * 60 && d > w.boomerang_range.0 && d < w.boomerang_range.1 && roll(rng) < w.boomerang_chance[p] {
             self.state = State::Throw;
         }
@@ -991,5 +1042,23 @@ mod tests {
             k.tick(&view([0.0, 0.0, 20.0], 100), &w, &mut rng);
             assert!(!matches!(k.state, State::Flame { .. }));
         }
+    }
+
+    #[test]
+    fn developer_attack_requests() {
+        // This build's developer tool: taken when he is free and holds the boomerang.
+        let w = words();
+        let mut rng = Rng::seeded(1);
+        for (k, want) in [(0, State::Throw), (3, State::Lunge), (4, State::Combo(0x16)), (5, State::Jump { part: 0, velocity: [0.0; 3] })] {
+            let mut g = King::new([0.0; 3]);
+            g.dev_attack = Some(k);
+            g.tick(&view([0.0, 0.0, 20.0], 1000), &w, &mut rng);
+            assert!(std::mem::discriminant(&g.state) == std::mem::discriminant(&want) && g.dev_attack.is_none(), "{}: {:?}", DEV_ATTACKS[k as usize], g.state);
+        }
+        let mut g = King::new([0.0; 3]);
+        g.ready = false;
+        g.dev_attack = Some(1);
+        g.tick(&view([0.0, 0.0, 20.0], 1000), &w, &mut rng);
+        assert_eq!(g.dev_attack, Some(1), "without the boomerang it waits");
     }
 }

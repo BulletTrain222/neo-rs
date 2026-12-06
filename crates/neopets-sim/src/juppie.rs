@@ -169,6 +169,10 @@ pub struct Act {
     pub absorbed: Vec<usize>,
 }
 
+/// The attacks the developer menu can ask for (this build's own tool, not in the original), by
+/// `Juppie::dev_attack` index; the spit only with the spit flag (Act 3, `Juppie::dev_allowed`).
+pub const DEV_ATTACKS: &[&str] = &["Head slam", "Spit"];
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Juppie {
     pub stage: u8,
@@ -198,11 +202,19 @@ pub struct Juppie {
     spit_fired: bool,
     /// The developer menu's defeat, run on the next tick (`dev_defeat`).
     dev_death: bool,
+    /// The developer menu's attack request (an index into `DEV_ATTACKS`), taken on its next
+    /// free tick in a stage, in place of the cooldown and the rolls (this build's own tool, not
+    /// in the original).
+    pub dev_attack: Option<u8>,
+    /// Ticks since the boss last reached its free point (the developer menu's request): a
+    /// request waits until the boss has been free a whole tick, so the last move's clip hands
+    /// over first (the same clip asked again would otherwise read as ended at once).
+    dev_gap: u8,
 }
 
 impl Default for Juppie {
     fn default() -> Self {
-        Self { stage: 0, marker: 0, top: Top::Hub { played: false }, cooldown: 0, stun: 0, counted: 0, slam_latch: false, once: false, uses: 0, started: false, spit: false, dazed: 0, spit_wait: -1, spit_count: 0, spit_done: 0, spit_fired: false, dev_death: false }
+        Self { stage: 0, marker: 0, top: Top::Hub { played: false }, cooldown: 0, stun: 0, counted: 0, slam_latch: false, once: false, uses: 0, started: false, spit: false, dazed: 0, spit_wait: -1, spit_count: 0, spit_done: 0, spit_fired: false, dev_death: false, dev_attack: None, dev_gap: 0 }
     }
 }
 
@@ -229,7 +241,6 @@ impl Juppie {
         v.clip.0 == id && v.clip.2
     }
 
-    /// One tick.
     /// Developer menu (this build's tool): the death sequence on the next tick, as a lethal
     /// blow in the stun or dazed loop runs it (the boss's HP is checked only there, so HP 0
     /// alone does nothing while it is free). Returns whether it was armed.
@@ -238,7 +249,15 @@ impl Juppie {
         self.dev_death
     }
 
+    /// Whether a pending developer request waits this tick (called at the free point).
+    fn dev_wait(&mut self) -> bool {
+        let settled = std::mem::replace(&mut self.dev_gap, 0) <= 1;
+        self.dev_attack.is_some() && !settled
+    }
+
+    /// One tick.
     pub fn tick(&mut self, v: &View, w: &Words, rng: &mut Rng) -> Act {
+        self.dev_gap = self.dev_gap.saturating_add(1);
         let mut a = Act::default();
         if std::mem::take(&mut self.dev_death) {
             self.death(&mut a);
@@ -359,6 +378,11 @@ impl Juppie {
     /// The free state (state 1, free and facing; R-0122): the stage rules when the stage is
     /// complete (the hub, the free handler not run), else action 2 turning toward the hero at
     /// rate 1.0 and the cadence.
+    /// Whether developer attack k is one this fight has (the spit needs the spit flag).
+    pub fn dev_allowed(&self, k: u8) -> bool {
+        k == 0 || (k == 1 && self.spit)
+    }
+
     fn free(&mut self, v: &View, w: &Words, rng: &mut Rng, a: &mut Act) {
         let f = Self::fraction(v);
         if self.stage > 0 && self.marker == self.stage {
@@ -393,6 +417,24 @@ impl Juppie {
         }
         a.anim = Some(2);
         a.face = Some(1.0);
+        // The developer menu's request (this build's own tool): the attack now, with a new cooldown.
+        // A request before the first stage waits; one this fight lacks is dropped.
+        if self.dev_wait() {
+            return;
+        }
+        if let Some(k) = (self.stage > 0).then(|| self.dev_attack.take()).flatten().filter(|&k| self.dev_allowed(k)) {
+            let (lo, hi) = w.cooldown[(self.stage.max(1) - 1) as usize];
+            self.cooldown = rng.range(ticks(lo), ticks(hi));
+            if k == 0 {
+                self.top = Top::Slam(0);
+            } else {
+                self.spit_count = rng.range(3, 5);
+                self.spit_done = 0;
+                self.spit_wait = -1;
+                self.top = Top::Spit(0);
+            }
+            return;
+        }
         if self.stage == 0 || self.cooldown > 0 {
             self.cooldown = (self.cooldown - 1).max(0);
             return;
@@ -801,5 +843,28 @@ mod tests {
         (v.hp, v.max_hp) = (300, 400);
         j.tick(&v, &w, &mut rng);
         assert_eq!((j.stage, j.top == Top::Free || matches!(j.top, Top::Slam(0) | Top::Spit(0))), (2, true));
+    }
+
+    #[test]
+    fn developer_attack_requests() {
+        // This build's developer tool: taken on a free tick of a stage, in place of the cooldown
+        // and the rolls; the spit only with the spit flag.
+        let mut rng = Rng::seeded(1);
+        let w = words();
+        let none = |_: usize| None;
+        let flag1 = |f: u16| f == 1;
+        let mut j = Juppie { stage: 1, top: Top::Free, cooldown: 500, ..Juppie::default() };
+        j.dev_attack = Some(0);
+        j.tick(&view(&flag1, &none, (7, 0.5, false)), &w, &mut rng);
+        assert_eq!((j.top, j.dev_attack), (Top::Slam(0), None));
+        let mut j = Juppie { stage: 1, top: Top::Free, cooldown: 500, ..Juppie::default() };
+        assert!(!j.dev_allowed(1));
+        j.dev_attack = Some(1);
+        j.tick(&view(&flag1, &none, (7, 0.5, false)), &w, &mut rng);
+        assert_eq!((j.top, j.dev_attack), (Top::Free, None), "no spit in Act 1: dropped");
+        let mut j = Juppie { stage: 1, top: Top::Free, cooldown: 500, spit: true, ..Juppie::default() };
+        j.dev_attack = Some(1);
+        j.tick(&view(&flag1, &none, (7, 0.5, false)), &w, &mut rng);
+        assert_eq!(j.top, Top::Spit(0));
     }
 }

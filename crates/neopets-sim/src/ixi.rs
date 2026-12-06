@@ -236,6 +236,13 @@ pub struct Ixi {
     /// take-hit doubles the first one, as the boss is never in agro; SPEC-0014 Hero actions).
     shared_doubled: bool,
     pub state: State,
+    /// The developer menu's attack request (an index into `DEV_ATTACKS`), taken on his next free
+    /// tick, before the chooser (this build's own tool, not in the original).
+    pub dev_attack: Option<u8>,
+    /// Ticks since the boss last reached its free point (the developer menu's request): a
+    /// request waits until the boss has been free a whole tick, so the last move's clip hands
+    /// over first (the same clip asked again would otherwise read as ended at once).
+    dev_gap: u8,
     pub mode: u8,
     pub stage: u8,
     pub scale: f32,
@@ -247,6 +254,11 @@ pub struct Ixi {
     orbit_timer: i32,
     retreat: f32,
 }
+
+/// The attacks the developer menu can ask for (this build's own tool, not in the original), by
+/// `Ixi::dev_attack` index. The whirl is the Act 3 chieftain's (mode 1); asked of the raider
+/// leader it plays as well.
+pub const DEV_ATTACKS: &[&str] = &["Charge", "Forward swipe", "Wide swipe", "Buck kick", "Whirl", "Counter"];
 
 const MISSILE: usize = 0;
 const CHARGE: usize = 1;
@@ -284,7 +296,7 @@ impl Ixi {
     /// otherwise); mode 0 starts in the dormant hold.
     pub fn new(mode: u8, w: &Words) -> Self {
         let scale = if mode == 0 { w.base_scale } else { 1.0 };
-        Self { shared_doubled: false, state: if mode == 0 { State::Hold } else { State::Idle }, mode, stage: 0, scale, lava: [false; 2], cool: [0; 5], hit: false, melee: false, orbit_dir: 0, orbit_timer: 30, retreat: 0.0 }
+        Self { shared_doubled: false, state: if mode == 0 { State::Hold } else { State::Idle }, dev_attack: None, dev_gap: 0, mode, stage: 0, scale, lava: [false; 2], cool: [0; 5], hit: false, melee: false, orbit_dir: 0, orbit_timer: 30, retreat: 0.0 }
     }
 
     fn free(&self) -> bool {
@@ -299,10 +311,17 @@ impl Ixi {
         self.state = s;
     }
 
+    /// Whether a pending developer request waits this tick (called at the free point).
+    fn dev_wait(&mut self) -> bool {
+        let settled = std::mem::replace(&mut self.dev_gap, 0) <= 1;
+        self.dev_attack.is_some() && !settled
+    }
+
     /// One tick (SPEC-0014 Each tick, in order).
     /// One tick; while it travels by a locomotion mode without its own clip, the clip is the
     /// mode's slot entry (SLOTS, R-0067).
     pub fn tick(&mut self, v: &View, w: &Words, rng: &mut Rng) -> Act {
+        self.dev_gap = self.dev_gap.saturating_add(1);
         let mut a = self.tick_inner(v, w, rng);
         if let (None, Some((mode, _))) = (a.anim, a.travel) {
             a.anim = crate::enemy::slot_entry(&SLOTS, mode);
@@ -375,7 +394,7 @@ impl Ixi {
                 self.enter(State::GetHit);
             }
         }
-        if self.free() {
+        if self.free() && !self.dev_wait() {
             self.choose(v, w, d, rng);
         }
         if self.free() {
@@ -454,6 +473,21 @@ impl Ixi {
     }
 
     fn choose(&mut self, v: &View, w: &Words, d: f32, rng: &mut Rng) {
+        if let Some(k) = self.dev_attack.take() {
+            let s = match k {
+                0 => {
+                    self.retreat = rng.frange(w.retreat.0, w.retreat.1);
+                    State::Charge(0, v.position)
+                }
+                1 => State::ForwardSwipe,
+                2 => State::WideSwipe,
+                3 => State::BuckKick,
+                4 => State::Whirl,
+                _ => State::Counter,
+            };
+            self.hit = false;
+            return self.enter(s);
+        }
         let behind = dot(v.facing, hdir(v.position, v.hero)) < -0.5;
         let strafing = matches!(v.hero_state, 0x20 | 0x2B..=0x2E);
         let next = if v.hero_attacking && d < 6.0 {
@@ -925,5 +959,33 @@ mod tests {
         v.hero_state = 0x10;
         k.tick(&v, &w, &mut rng);
         assert_ne!(k.state, State::WideSwipe);
+    }
+
+    #[test]
+    fn developer_attack_requests() {
+        // This build's developer tool: taken by the chooser on a free tick.
+        let w = words();
+        let mut rng = Rng::seeded(1);
+        let valid = |_: Vec3| true;
+        let no = |_: u16| false;
+        for k in 0..DEV_ATTACKS.len() as u8 {
+            let mut x = Ixi::new(1, &w);
+            x.dev_attack = Some(k);
+            x.tick(&view(&valid, &no, 100), &w, &mut rng);
+            let ok = match k {
+                0 => matches!(x.state, State::Charge(..)),
+                1 => x.state == State::ForwardSwipe,
+                2 => x.state == State::WideSwipe,
+                3 => x.state == State::BuckKick,
+                4 => x.state == State::Whirl,
+                _ => x.state == State::Counter,
+            };
+            assert!(ok && x.dev_attack.is_none(), "{}: {:?}", DEV_ATTACKS[k as usize], x.state);
+        }
+        // The raider leader's dormant hold: it waits.
+        let mut x = Ixi::new(0, &w);
+        x.dev_attack = Some(1);
+        x.tick(&view(&valid, &no, 100), &w, &mut rng);
+        assert_eq!((x.state, x.dev_attack), (State::Hold, Some(1)));
     }
 }

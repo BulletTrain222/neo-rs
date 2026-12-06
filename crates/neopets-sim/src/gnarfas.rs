@@ -235,9 +235,20 @@ impl Move {
     pub const Root: Move = Move::Steer { mode: 255, target: [0.0; 3], weight: 0.0 };
 }
 
+/// The attacks the developer menu can ask for (this build's own tool, not in the original), by
+/// `Gnarfas::dev_attack` index.
+pub const DEV_ATTACKS: &[&str] = &["Whip", "Rapid strikes", "Power strike", "Head butt", "Jump", "Ground slam"];
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Gnarfas {
     pub state: State,
+    /// The developer menu's attack request (an index into `DEV_ATTACKS`), taken on his next free
+    /// tick, before the reactions and the attack order (this build's own tool).
+    pub dev_attack: Option<u8>,
+    /// Ticks since the boss last reached its free point (the developer menu's request): a
+    /// request waits until the boss has been free a whole tick, so the last move's clip hands
+    /// over first (the same clip asked again would otherwise read as ended at once).
+    dev_gap: u8,
     pub phase2: bool,
     rage: bool,
     pub strikes: i32,
@@ -276,7 +287,7 @@ impl Gnarfas {
         let whip = draw(rng, w.whip_cooldown);
         let power = draw(rng, w.power_cooldown);
         let rapid = draw(rng, w.rapid_cooldown);
-        Self { state: State::Idle, phase2: false, rage: false, strikes: 0, whip, rapid, power, butt, jump_timer: ticks(w.jump_time), exhaust: 0, reaction: 0, flip: 0 }
+        Self { state: State::Idle, dev_attack: None, dev_gap: 0, phase2: false, rage: false, strikes: 0, whip, rapid, power, butt, jump_timer: ticks(w.jump_time), exhaust: 0, reaction: 0, flip: 0 }
     }
 
     fn free(&self) -> bool {
@@ -291,8 +302,15 @@ impl Gnarfas {
         State::Jump { step: 0, target: v.position, velocity: [0.0; 3], wait: 0, tree: 0 }
     }
 
+    /// Whether a pending developer request waits this tick (called at the free point).
+    fn dev_wait(&mut self) -> bool {
+        let settled = std::mem::replace(&mut self.dev_gap, 0) <= 1;
+        self.dev_attack.is_some() && !settled
+    }
+
     /// One tick.
     pub fn tick(&mut self, v: &View, w: &Words, rng: &mut Rng) -> Act {
+        self.dev_gap = self.dev_gap.saturating_add(1);
         let mut a = Act::default();
         let d = hdist(v.position, v.hero);
         let phase = self.phase2 as usize;
@@ -328,7 +346,18 @@ impl Gnarfas {
         }
         // The reactions, the attack order and the movement (free states only).
         if self.free() {
-            if self.reaction == 0 && v.missile_near {
+            if self.dev_wait() {
+                // Held a tick: the last move's clip hands over first.
+            } else if let Some(k) = self.dev_attack.take() {
+                self.state = match k {
+                    0 => State::Whip { hit: false },
+                    1 => State::Rapid { hit: false },
+                    2 => State::Power { hit: false },
+                    3 => State::Butt { hit: false },
+                    4 => Self::jump(v),
+                    _ => State::Slam { hit: false },
+                };
+            } else if self.reaction == 0 && v.missile_near {
                 self.state = if roll(rng, w.block_chance[phase]) {
                     State::BlockMissile
                 } else if roll(rng, w.dodge_chance) {
@@ -870,5 +899,34 @@ mod tests {
         assert!(bone_hits([1.0, 1.0, 0.0], [0.0, 1.0, 0.0], [0.0; 3]));
         assert!(!bone_hits([2.0, 1.0, 0.0], [0.0, 1.0, 0.0], [0.0; 3]));
         assert!(!bone_hits([0.0, 5.0, 0.0], [0.0, 1.0, 0.0], [0.0; 3]));
+    }
+
+    #[test]
+    fn developer_attack_requests() {
+        // This build's developer tool: a request is taken on his next free tick, in place of the
+        // attack order; while he is busy it waits.
+        let w = words();
+        let mut rng = Rng::seeded(2);
+        let none = |_: u16| false;
+        for (k, want) in [(0, State::Whip { hit: false }), (1, State::Rapid { hit: false }), (2, State::Power { hit: false }), (3, State::Butt { hit: false }), (5, State::Slam { hit: false })] {
+            let mut g = Gnarfas::new(&w, &mut rng);
+            g.dev_attack = Some(k);
+            g.tick(&view(&none, [0.0, 0.0, 20.0]), &w, &mut rng);
+            assert_eq!((g.state, g.dev_attack), (want, None), "{}", DEV_ATTACKS[k as usize]);
+        }
+        // The jump needs a tree to jump to (with none it goes back to idle, its own rule).
+        let mut g = Gnarfas::new(&w, &mut rng);
+        g.dev_attack = Some(4);
+        let mut v = view(&none, [0.0, 0.0, 20.0]);
+        v.trees[0] = Some([10.0, 0.0, 10.0]);
+        g.tick(&v, &w, &mut rng);
+        assert!(matches!(g.state, State::Jump { step: 0, .. }), "{:?}", g.state);
+        let mut g = Gnarfas::new(&w, &mut rng);
+        g.state = State::Exhaust;
+        g.exhaust = 100;
+        g.dev_attack = Some(0);
+        g.tick(&view(&none, [0.0, 0.0, 20.0]), &w, &mut rng);
+        assert_eq!((g.state, g.dev_attack), (State::Exhaust, Some(0)), "busy: the request waits");
+        assert_eq!(DEV_ATTACKS.len(), 6);
     }
 }

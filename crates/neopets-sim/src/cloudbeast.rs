@@ -252,9 +252,16 @@ pub struct Act {
     pub bursts: Vec<Vec3>,
 }
 
+/// The attacks the developer menu can ask for (this build's own tool, not in the original), by
+/// `Cloud::dev_attack` index.
+pub const DEV_ATTACKS: &[&str] = &["Shock", "Air flow", "Rapid air", "Lightning", "Bouncing balls"];
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Cloud {
     pub state: State,
+    /// The developer menu's attack request (an index into `DEV_ATTACKS`), taken on its next idle
+    /// tick in place of the decision (this build's own tool).
+    pub dev_attack: Option<u8>,
     pub stage: u8,
     sub: u8,
     hesitation: i32,
@@ -316,6 +323,7 @@ impl Cloud {
         let (lo, hi) = w.hesitation[0];
         Self {
             state: State::Idle,
+            dev_attack: None,
             stage: 1,
             sub: 0,
             hesitation: rng.range((60.0 * lo) as i32, (60.0 * hi) as i32),
@@ -458,8 +466,15 @@ impl Cloud {
             }
             skip = true;
         }
-        // 5. Decide.
-        if self.state == State::Idle {
+        // 5. Decide (the developer menu's request first, this build's own tool).
+        let forced = if self.state == State::Idle { self.dev_attack.take() } else { None };
+        if let Some(k) = forced {
+            let s = [State::Shock, State::AirFlow, State::Rapid, State::Lightning, State::Bouncing][(k as usize).min(4)];
+            // Back to the idle clip first, so the attack's clip restarts even when the last move
+            // played the same one.
+            self.play(4);
+            self.begin(s, w, rng);
+        } else if self.state == State::Idle {
             self.decide(w, rng);
             if self.state == State::Idle && hdist(v.position, v.hero) < w.shock_range {
                 self.state = State::Shock;
@@ -515,13 +530,18 @@ impl Cloud {
         let (lo, hi) = w.hesitation[if self.stage == 1 { 0 } else { 1 }];
         self.hesitation = rng.range((60.0 * lo) as i32, (60.0 * hi) as i32);
         if let Some(s) = choice {
-            self.start(s, w, rng);
-            if s == State::Lightning {
-                match self.stage {
-                    1 => self.sub_timer = (60.0 * w.windup[0]) as i32,
-                    2 => self.sub_timer = (60.0 * w.windup[1]) as i32,
-                    _ => {}
-                }
+            self.begin(s, w, rng);
+        }
+    }
+
+    /// A decided state's start, with the lightning's wind-up by stage.
+    fn begin(&mut self, s: State, w: &Words, rng: &mut Rng) {
+        self.start(s, w, rng);
+        if s == State::Lightning {
+            match self.stage {
+                1 => self.sub_timer = (60.0 * w.windup[0]) as i32,
+                2 => self.sub_timer = (60.0 * w.windup[1]) as i32,
+                _ => {}
             }
         }
     }
@@ -1063,5 +1083,21 @@ mod tests {
         }
         assert!((290..=330).contains(&ticks), "{ticks}");
         assert_eq!(a.bursts.len(), 1);
+    }
+
+    #[test]
+    fn developer_attack_requests() {
+        // This build's developer tool: taken on an idle tick in place of the decision (and its
+        // hesitation and cooldowns).
+        let w = words();
+        let mut rng = Rng::seeded(1);
+        let g = |_: f32, _: f32, _: f32| 0.0;
+        let nw = |_: Vec3, _: Vec3| None;
+        for (k, want) in [(1, State::AirFlow), (3, State::Lightning), (4, State::Bouncing)] {
+            let mut c = Cloud::new(&w, &mut rng);
+            c.dev_attack = Some(k);
+            c.tick(&view([0.0, 0.0, 30.0], &g, &nw), &w, &mut rng);
+            assert_eq!((c.state, c.dev_attack), (want, None), "{}", DEV_ATTACKS[k as usize]);
+        }
     }
 }

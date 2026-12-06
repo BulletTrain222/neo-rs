@@ -315,12 +315,20 @@ pub struct Act {
     pub sword: Option<Vec3>,
 }
 
+/// The attacks the developer menu can ask for (this build's own tool, not in the original), by
+/// `Knight::dev_attack` index. The phase's own gates (its range, the parts still standing) are
+/// skipped.
+pub const DEV_ATTACKS: &[&str] = &["Kick", "Slow swing", "Angry swing", "Charge", "High swing", "Floor strike", "Spin"];
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Knight {
     /// The knight's start point (its position on its first tick), for the high swing's test of
     /// its own distance from it (SPEC-0012 G6 item 6).
     pub start: Option<Vec3>,
     pub state: State,
+    /// The developer menu's attack request (an index into `DEV_ATTACKS`), taken by the attack
+    /// selection on its next ready tick (this build's own tool, not in the original).
+    pub dev_attack: Option<u8>,
     pub phase: u8,
     pub speed: f32,
     counter: bool,
@@ -377,6 +385,7 @@ impl Knight {
         Self {
             start: None,
             state: State::Idle,
+            dev_attack: None,
             phase: 0,
             speed: 1.0,
             counter: true,
@@ -588,6 +597,17 @@ impl Knight {
     }
 
     fn choose(&mut self, v: &View, w: &Words, d: f32, to_hero: Vec3, rng: &mut Rng) {
+        if let Some(k) = self.dev_attack.take() {
+            return self.select(match k {
+                0 => State::Kick,
+                1 => State::SlowSwing { blocked: false },
+                2 => State::AngrySwing { blocked: false },
+                3 => State::Charge(0),
+                4 => State::HighSwing(0),
+                5 => State::FloorStrike(0),
+                _ => State::Spin(0),
+            });
+        }
         if self.counter {
             self.counter = false;
             if roll(rng, w.counter) {
@@ -1478,5 +1498,22 @@ mod tests {
         assert!(k.sword.returned);
         k.tick(&view(&no, &miss, &nosword, 30.0), &w, &mut rng);
         assert_eq!(k.state, State::Spin(2));
+    }
+
+    #[test]
+    fn developer_attack_requests() {
+        // This build's developer tool: the attack selection takes it first, past the phase's gates.
+        let w = words();
+        let mut rng = Rng::seeded(1);
+        let no = |_: u16| false;
+        let miss = |_: usize| false;
+        let nosword = |_: Vec3| false;
+        for (k, want) in [(0, State::Kick), (3, State::Charge(0)), (6, State::Spin(0))] {
+            let mut x = Knight::new(&w);
+            x.counter = false;
+            x.dev_attack = Some(k);
+            x.tick(&view(&no, &miss, &nosword, 30.0), &w, &mut rng);
+            assert!(std::mem::discriminant(&x.state) == std::mem::discriminant(&want) && x.dev_attack.is_none(), "{}: {:?}", DEV_ATTACKS[k as usize], x.state);
+        }
     }
 }

@@ -14066,6 +14066,7 @@ impl Play {
             c.flash = c.flash.saturating_sub(1);
         }
         self.apply_difficulty();
+        self.dev_env_boss_attack();
         // Developer cheats: full health and magic every tick.
         if self.cheats.god {
             self.player.hero_hp = self.player.hero_max;
@@ -25592,6 +25593,133 @@ impl Play {
             }
         }
         targets.len() + knights + gelerts + bosses
+    }
+
+    /// The developer menu's boss attacks (this build's own tool, not in the original): which
+    /// controller a character runs, as a kind number and its module's `DEV_ATTACKS`, when it is a
+    /// boss still fighting that can be asked (not dying or beaten; not a Gelert clone).
+    fn dev_boss_kind(c: &Character) -> Option<(u8, &'static [&'static str])> {
+        use neopets_sim::{cloudbeast, darkest, draik, gelert, gnarfas, ixi, juppie, knight, serpent, sisters, werelupe};
+        if !Self::is_boss(c) || c.dying.is_some() || c.gelert.as_ref().is_some_and(|g| g.clone) || Self::boss_beaten(c) == Some(true) {
+            return None;
+        }
+        Some(if c.boss.is_some() {
+            (0, juppie::DEV_ATTACKS)
+        } else if c.gnarfas.is_some() {
+            (1, gnarfas::DEV_ATTACKS)
+        } else if c.king.is_some() {
+            (2, werelupe::DEV_ATTACKS)
+        } else if c.ixi.is_some() {
+            (3, ixi::DEV_ATTACKS)
+        } else if c.sister.is_some() {
+            (4, sisters::DEV_ATTACKS)
+        } else if c.draik.is_some() {
+            (5, draik::DEV_ATTACKS)
+        } else if c.faerie.is_some() {
+            (6, darkest::DEV_ATTACKS)
+        } else if c.serpent.is_some() {
+            (7, serpent::DEV_ATTACKS)
+        } else if c.knight.is_some() {
+            (8, knight::DEV_ATTACKS)
+        } else if c.gelert.is_some() {
+            (9, gelert::DEV_ATTACKS)
+        } else if c.cloud.is_some() {
+            (10, cloudbeast::DEV_ATTACKS)
+        } else {
+            return None;
+        })
+    }
+
+    /// The boss the developer menu asks: the first boss of the current world that can be asked
+    /// and no script holds (so not the Werelupe King watching the Gnarfas fight), else the first
+    /// held one (a boss in its intro, whose request waits until it is free); its kind, name and
+    /// attack list.
+    fn dev_boss_target(&self) -> Option<(u8, String, &'static [&'static str])> {
+        let pack = self.world.pack;
+        let mut found = self.characters.iter().filter(|c| c.pack == pack).filter_map(|c| Some((c, Self::dev_boss_kind(c)?)));
+        let first = found.clone().find(|(c, _)| !c.held).or_else(|| found.next())?;
+        let (c, (kind, list)) = first;
+        Some((kind, if c.name.is_empty() { "the boss".to_string() } else { c.name.clone() }, list))
+    }
+
+    /// The developer menu's boss attacks: the name and attack list of the boss it asks.
+    pub fn dev_boss_attacks(&self) -> Option<(String, &'static [&'static str])> {
+        self.dev_boss_target().map(|(_, name, list)| (name, list))
+    }
+
+    /// NEOPETS_DEV_BOSS_ATTACK="attack@tick[,attack@tick...]" (diagnostic): the developer menu's
+    /// boss attack row on those ticks, in a window or a trace. The attack is its number in the
+    /// boss's list (from 0) or a part of its name ("light arc").
+    fn dev_env_boss_attack(&mut self) {
+        let Ok(v) = std::env::var("NEOPETS_DEV_BOSS_ATTACK") else { return };
+        for (what, at) in v.split(',').filter_map(|e| e.rsplit_once('@')) {
+            if at.trim().parse::<u64>().ok() != Some(self.ticks) {
+                continue;
+            }
+            let what = what.trim().to_lowercase();
+            let k = what.parse::<usize>().ok().or_else(|| self.dev_boss_attacks().and_then(|(_, list)| list.iter().position(|n| n.to_lowercase().contains(&what))));
+            let note = match k {
+                _ if self.dev_boss_target().is_none() => "No boss to ask here".to_string(),
+                Some(k) => self.dev_boss_attack(k).1,
+                None => format!("no attack named {what}"),
+            };
+            println!("      developer boss attack on tick {}: {note}", self.ticks);
+        }
+    }
+
+    /// The developer menu asks the boss here (every one of its kind, so all three Faerie
+    /// Sisters) for attack k of its list. Each controller starts it at its next free moment, in
+    /// place of its own choice. Returns whether a boss took the request, and the menu's note. The
+    /// Juppie's spit (Act 3 only) and the Undead Draik's attacks of other stages are refused.
+    pub fn dev_boss_attack(&mut self, k: usize) -> (bool, String) {
+        let pack = self.world.pack;
+        let Some((kind, name, list)) = self.dev_boss_target() else { return (false, "No boss to ask here".into()) };
+        let Some(&attack) = list.get(k) else { return (false, format!("{name} has no attack {}", k + 1)) };
+        let k8 = k as u8;
+        let mut asked = 0;
+        for c in self.characters.iter_mut().filter(|c| c.pack == pack) {
+            if Self::dev_boss_kind(c).map(|(n, _)| n) != Some(kind) {
+                continue;
+            }
+            // The Juppie and the Undead Draik refuse what their fight or stage lacks.
+            let allowed = c.boss.as_ref().is_none_or(|b| b.dev_allowed(k8)) && c.draik.as_ref().is_none_or(|d| d.dev_allowed(k8));
+            let slot = if let Some(b) = c.boss.as_mut() {
+                &mut b.dev_attack
+            } else if let Some(d) = c.draik.as_mut() {
+                &mut d.dev_attack
+            } else if let Some(g) = c.gnarfas.as_mut() {
+                &mut g.dev_attack
+            } else if let Some(g) = c.king.as_mut() {
+                &mut g.dev_attack
+            } else if let Some(g) = c.ixi.as_mut() {
+                &mut g.dev_attack
+            } else if let Some(g) = c.sister.as_mut() {
+                &mut g.dev_attack
+            } else if let Some(g) = c.faerie.as_mut() {
+                &mut g.dev_attack
+            } else if let Some(g) = c.serpent.as_mut() {
+                &mut g.dev_attack
+            } else if let Some(g) = c.knight.as_mut() {
+                &mut g.dev_attack
+            } else if let Some(g) = c.gelert.as_mut() {
+                &mut g.dev_attack
+            } else if let Some(g) = c.cloud.as_mut() {
+                &mut g.dev_attack
+            } else {
+                continue;
+            };
+            if allowed {
+                *slot = Some(k8);
+            }
+            asked += allowed as usize;
+        }
+        let note = match asked {
+            0 if kind == 0 => format!("{name} has no {attack} in this fight (Act 3 only)"),
+            0 => format!("{name} has no {attack} in this stage"),
+            1 => format!("{name}: {attack} next (when free)"),
+            n => format!("{name} ({n}): {attack} next (when free)"),
+        };
+        (asked > 0, note)
     }
 
     /// Developer menu: the current world's start points, and a move to start point k.

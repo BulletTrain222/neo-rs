@@ -278,7 +278,7 @@ either way.
 
 | Key | Tool |
 |---|---|
-| `F1` (pad: LB + L3 + A) | Developer menu: cheats, warps, boss teleports, story flags, character spawner, debug views |
+| `F1` (pad: LB + L3 + A) | Developer menu: cheats, warps, boss teleports, boss attacks on demand, story flags, character spawner, debug views |
 | `F2` | Free camera |
 | `F3` | Performance overlay |
 | `F4` / `F5` | Pause / step one tick |

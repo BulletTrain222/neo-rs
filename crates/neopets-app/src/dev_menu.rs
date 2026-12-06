@@ -40,6 +40,8 @@ pub struct DevMenu {
     /// The boss list's cursor, and a boss fight the host builds after this frame's ticks.
     boss_at: usize,
     pub boss: Option<usize>,
+    /// The boss attack row's cursor (an index into the attack list of the boss here).
+    attack_at: usize,
     /// The game speed (an index into SPEEDS; 0 is paused) and a one-tick step asked for.
     speed: usize,
     pub step: bool,
@@ -97,7 +99,7 @@ impl Default for DevMenu {
         // NEOPETS_DEBUG holding "menu": the menu open from the start, for a picture of it.
         let open = std::env::var("NEOPETS_DEBUG").is_ok_and(|v| v.contains("menu"));
         let cursor = read_cursor(&std::fs::read_to_string(CURSOR_FILE).unwrap_or_default());
-        Self { debug: crate::debug_tools::Switches::from_env(), want_picker: false, picking: false, group_at: 0, group: None, extra_at: 0, warp_point: None, haste_drag: None, open, cursor, saved_cursor: cursor, amount: 0, item: 0, flag: 0, warp_at: 0, warp: None, boss_at: 0, boss: None, speed: NORMAL, step: false, start: 0, free: None, note: String::new(), toast: None, weapon_at: 0, armour_at: 0, shield_at: 0, states_open: false, clicked: false, click_step: 0, swallow: false, warp_names: Default::default(), quests: None }
+        Self { debug: crate::debug_tools::Switches::from_env(), want_picker: false, picking: false, group_at: 0, group: None, extra_at: 0, warp_point: None, haste_drag: None, open, cursor, saved_cursor: cursor, amount: 0, item: 0, flag: 0, warp_at: 0, warp: None, boss_at: 0, boss: None, attack_at: 0, speed: NORMAL, step: false, start: 0, free: None, note: String::new(), toast: None, weapon_at: 0, armour_at: 0, shield_at: 0, states_open: false, clicked: false, click_step: 0, swallow: false, warp_names: Default::default(), quests: None }
     }
 }
 
@@ -215,6 +217,7 @@ enum Entry {
     Spawn,
     CloudBeast,
     BossFight,
+    BossAttack,
     Report,
     Inspector,
     Gallery,
@@ -234,13 +237,13 @@ const SECTIONS: [(&str, &[Entry]); 8] = [
     ("TIME AND CAMERA", &[Entry::Speed, Entry::FreeCam, Entry::ToCamera]),
     ("TRAVEL", &[Entry::Warp, Entry::Start, Entry::Extra, Entry::Group, Entry::ReedField]),
     ("DEBUG TOOLS", &[Entry::Report, Entry::Inspector, Entry::Wireframe, Entry::EventLog, Entry::HideHud, Entry::AimMarker]),
-    ("HERO", &[Entry::Heal, Entry::Hero, Entry::Kill, Entry::Spawn, Entry::BossFight, Entry::CloudBeast]),
+    ("HERO", &[Entry::Heal, Entry::Hero, Entry::Kill, Entry::Spawn, Entry::BossFight, Entry::BossAttack, Entry::CloudBeast]),
     ("ITEMS AND MONEY", &[Entry::Weapon, Entry::Shield, Entry::Armour, Entry::Item, Entry::Drop, Entry::Motes, Entry::Maps, Entry::Neopoints, Entry::Gallery]),
     ("STORY", &[Entry::Flag]),
     ("COLLISION VIEW", &[Entry::Collision, Entry::CollisionLayer]),
 ];
 
-const ENTRIES: [Entry; 39] = [
+const ENTRIES: [Entry; 40] = [
     Entry::God,
     Entry::Noclip,
     Entry::Swarm,
@@ -267,6 +270,7 @@ const ENTRIES: [Entry; 39] = [
     Entry::Kill,
     Entry::Spawn,
     Entry::BossFight,
+    Entry::BossAttack,
     Entry::CloudBeast,
     Entry::Weapon,
     Entry::Shield,
@@ -322,7 +326,7 @@ fn other_column(i: usize) -> usize {
 fn kind(e: Entry) -> Kind {
     match e {
         Entry::God | Entry::Noclip | Entry::Swarm | Entry::Spin | Entry::Magic | Entry::Charge | Entry::FreeCam | Entry::Inspector | Entry::Collision | Entry::Wireframe | Entry::EventLog | Entry::HideHud | Entry::AimMarker => Kind::Toggle,
-        Entry::Haste | Entry::Extra | Entry::Group | Entry::Speed | Entry::Warp | Entry::Start | Entry::Weapon | Entry::Shield | Entry::Armour | Entry::Item | Entry::Neopoints | Entry::Flag | Entry::BossFight | Entry::CollisionLayer => Kind::Choice,
+        Entry::Haste | Entry::Extra | Entry::Group | Entry::Speed | Entry::Warp | Entry::Start | Entry::Weapon | Entry::Shield | Entry::Armour | Entry::Item | Entry::Neopoints | Entry::Flag | Entry::BossFight | Entry::BossAttack | Entry::CollisionLayer => Kind::Choice,
         _ => Kind::Action,
     }
 }
@@ -992,6 +996,10 @@ pub fn dev_input(keys: Res<ButtonInput<KeyCode>>, gamepads: Query<&Gamepad>, bin
                 dev.warp_at = (dev.warp_at as i32 + delta).rem_euclid(n) as usize;
             }
             Entry::BossFight => dev.boss_at = (dev.boss_at as i32 + delta.signum()).rem_euclid(crate::play::BOSSES.len() as i32) as usize,
+            Entry::BossAttack => {
+                let n = play.play.dev_boss_attacks().map_or(1, |(_, list)| list.len().max(1)) as i32;
+                dev.attack_at = ((dev.attack_at as i32).rem_euclid(n) + delta.signum()).rem_euclid(n) as usize;
+            }
             Entry::Speed => dev.speed = (dev.speed as i32 + delta.signum()).clamp(0, SPEEDS.len() as i32 - 1) as usize,
             Entry::Start => {
                 let n = play.play.dev_start_points().max(1) as i32;
@@ -1127,6 +1135,17 @@ pub fn dev_input(keys: Res<ButtonInput<KeyCode>>, gamepads: Query<&Gamepad>, bin
             dev.open = false;
             dev.swallow = true;
             format!("Starting the {} fight (world pack {})", b.name, b.pack)
+        }
+        // Once a boss takes it the menu closes, so the attack is seen (the press is not passed to
+        // play); a refusal stays open with its note.
+        Entry::BossAttack => {
+            let n = p.dev_boss_attacks().map_or(1, |(_, list)| list.len().max(1));
+            let (taken, note) = p.dev_boss_attack(dev.attack_at % n);
+            if taken {
+                dev.open = false;
+                dev.swallow = true;
+            }
+            note
         }
         Entry::Drop => format!("Dropped {} world items", p.dev_drop(dev.item, 6.0)),
         Entry::Start => {
@@ -1281,6 +1300,13 @@ fn row_text(e: Entry, dev: &DevMenu, p: &crate::play::Play) -> (String, String) 
             let n = crate::play::BOSSES.len();
             (format!("Boss fight: {}", crate::play::BOSSES[dev.boss_at % n].name), format!("{} of {n}", dev.boss_at % n + 1))
         }
+        Entry::BossAttack => match p.dev_boss_attacks() {
+            Some((_, list)) if !list.is_empty() => {
+                let n = list.len();
+                (format!("Boss attack: {}", list[dev.attack_at % n]), format!("{} of {n}", dev.attack_at % n + 1))
+            }
+            _ => ("Boss attack (no boss here)".into(), "-".into()),
+        },
         Entry::Weapon => {
             let w = weapons(p);
             match w.get(dev.weapon_at) {

@@ -217,9 +217,20 @@ impl Default for Act {
     }
 }
 
+/// The attacks the developer menu can ask for (this build's own tool, not in the original), by
+/// `Sister::dev_attack` index; each living sister takes the request.
+pub const DEV_ATTACKS: &[&str] = &["Energy ball", "Status shot", "Special shot"];
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Sister {
     pub class: u8,
+    /// The developer menu's attack request (an index into `DEV_ATTACKS`), taken by the main
+    /// loop's chooser when she is idle or moving (this build's own tool, not in the original).
+    pub dev_attack: Option<u8>,
+    /// Ticks since the boss last reached its free point (the developer menu's request): a
+    /// request waits until the boss has been free a whole tick, so the last move's clip hands
+    /// over first (the same clip asked again would otherwise read as ended at once).
+    dev_gap: u8,
     /// The kind selector: 0, 1 or 2 for classes 13, 15 and 16.
     pub kind: u8,
     pub state: State,
@@ -303,7 +314,7 @@ impl Sister {
             16 => 2,
             _ => 0,
         };
-        Self { class, kind, state: State::Idle, energy: 0, status: 0, special: 0, dodge: 0, radius: None, dir: 1.0, taken: 0, alternate: false, aim_at: None, started: false, group: 0, avoid: None }
+        Self { class, dev_attack: None, dev_gap: 0, kind, state: State::Idle, energy: 0, status: 0, special: 0, dodge: 0, radius: None, dir: 1.0, taken: 0, alternate: false, aim_at: None, started: false, group: 0, avoid: None }
     }
 
     /// The controller start (R-0065): energy, status, group and special drawn in that order by
@@ -324,8 +335,15 @@ impl Sister {
         self.state == State::Dead
     }
 
+    /// Whether a pending developer request waits this tick (called at the free point).
+    fn dev_wait(&mut self) -> bool {
+        let settled = std::mem::replace(&mut self.dev_gap, 0) <= 1;
+        self.dev_attack.is_some() && !settled
+    }
+
     /// One tick of the sister's class routine. `owner` is the sister's id for her projectiles.
     pub fn tick(&mut self, v: &View, g: &mut Group, w: &mut Words, owner: u64, rng: &mut Rng) -> Act {
+        self.dev_gap = self.dev_gap.saturating_add(1);
         let mut a = Act::default();
         let f = if v.max_hp > 0 { v.hp as f32 / v.max_hp as f32 } else { 0.0 };
         a.rate = 2.0 - f;
@@ -380,9 +398,11 @@ impl Sister {
                 self.dodge = 60 * rng.range(1, 3);
             }
         }
-        // The chooser (idle or move).
-        if matches!(self.state, State::Idle | State::Move) {
-            let next = if f < 0.33 && self.special <= 0 {
+        // The chooser (idle or move); the developer menu's request first.
+        if matches!(self.state, State::Idle | State::Move) && !self.dev_wait() {
+            let next = if let Some(k) = self.dev_attack.take() {
+                [State::Ball { fired: false }, State::Status { fired: false }, State::Special { fired: false }][(k as usize).min(2)]
+            } else if f < 0.33 && self.special <= 0 {
                 State::Special { fired: false }
             } else if f < 0.66 && self.status < 1 {
                 State::Status { fired: false }
@@ -987,5 +1007,21 @@ mod tests {
         let mut s = Sister::new(15);
         assert!(!s.tick(&view(&zero, 100), &mut g, &mut w, 1, &mut rng).override_words);
         assert_eq!(g.alive, 2);
+    }
+
+    #[test]
+    fn developer_attack_requests() {
+        // This build's developer tool: the main loop's chooser takes it when she is idle or
+        // moving, in place of the cooldowns.
+        let mut w = Words::read(&block(), 50).unwrap();
+        let mut rng = Rng::seeded(1);
+        let no = |_: u16| false;
+        for (k, want) in [(0, State::Ball { fired: false }), (1, State::Status { fired: false }), (2, State::Special { fired: false })] {
+            let mut g = Group::default();
+            let mut s = Sister::new(13);
+            s.dev_attack = Some(k);
+            s.tick(&view(&no, 100), &mut g, &mut w, 1, &mut rng);
+            assert_eq!((s.state, s.dev_attack), (want, None), "{}", DEV_ATTACKS[k as usize]);
+        }
     }
 }

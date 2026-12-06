@@ -3168,7 +3168,8 @@ fn load_state(disc: &mut Disc, index: &ArchiveIndex, old: &play::Play, id: &str)
 struct AutoplayStart(bool);
 
 /// NEOPETS_PRESS="F1@4,F3@4.5" (diagnostic): each function key pressed for one frame that many
-/// seconds after the start, for checks of the developer keys (Dev mode) in a hidden window.
+/// seconds after the start, for checks of the developer keys (Dev mode) in a hidden window. Up,
+/// Down, Left, Right and Enter are taken too, to work the developer menu's rows.
 fn press_keys(time: Res<Time<bevy::time::Real>>, mut keys: ResMut<ButtonInput<KeyCode>>, mut plan: Local<Option<Vec<(KeyCode, f32, u8)>>>) {
     const F: [KeyCode; 12] = [KeyCode::F1, KeyCode::F2, KeyCode::F3, KeyCode::F4, KeyCode::F5, KeyCode::F6, KeyCode::F7, KeyCode::F8, KeyCode::F9, KeyCode::F10, KeyCode::F11, KeyCode::F12];
     let plan = plan.get_or_insert_with(|| {
@@ -3177,8 +3178,15 @@ fn press_keys(time: Res<Time<bevy::time::Real>>, mut keys: ResMut<ButtonInput<Ke
             .split(',')
             .filter_map(|w| {
                 let (k, at) = w.trim().split_once('@')?;
-                let n: usize = k.trim().strip_prefix('F')?.parse().ok()?;
-                Some((*F.get(n.checked_sub(1)?)?, at.trim().parse().ok()?, 0))
+                let key = match k.trim() {
+                    "Up" => KeyCode::ArrowUp,
+                    "Down" => KeyCode::ArrowDown,
+                    "Left" => KeyCode::ArrowLeft,
+                    "Right" => KeyCode::ArrowRight,
+                    "Enter" => KeyCode::Enter,
+                    k => *F.get(k.strip_prefix('F')?.parse::<usize>().ok()?.checked_sub(1)?)?,
+                };
+                Some((key, at.trim().parse().ok()?, 0))
             })
             .collect()
     });

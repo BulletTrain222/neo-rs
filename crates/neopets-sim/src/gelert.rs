@@ -145,6 +145,24 @@ pub enum State {
     CloneWake,
 }
 
+/// The attacks the developer menu can ask for (this build's own tool, not in the original), by
+/// `Gelert::dev_attack` index: the four plain attacks, then a shadow slip that reappears with the
+/// named shadow attack (the chooser and its pattern gates are skipped; the landing search still
+/// runs, so a failed search still turns it into just appear).
+pub const DEV_ATTACKS: &[&str] = &[
+    "Sword swing",
+    "Thrust lunge",
+    "Jump thrust",
+    "Dagger throw",
+    "Slip: just appear",
+    "Slip: back stab",
+    "Slip: shadow dagger",
+    "Slip: light arc",
+    "Slip: heal",
+    "Slip: mirror clones",
+    "Slip: rainbow dash",
+];
+
 /// The shadow attacks the chooser picks.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Shadow {
@@ -282,6 +300,9 @@ pub struct Act {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Gelert {
     pub state: State,
+    /// The developer menu's attack request (an index into `DEV_ATTACKS`), taken on his next
+    /// decision-ready tick (this build's own tool, not in the original).
+    pub dev_attack: Option<u8>,
     pub pattern: u8,
     pub clone: bool,
     pub scripted: bool,
@@ -337,6 +358,7 @@ impl Gelert {
         let t_attack = timer(rng, w.pair(0x002D_AC18, 1));
         Self {
             state: if clone { State::CloneWait } else { State::Idle },
+            dev_attack: None,
             pattern: 1,
             clone,
             scripted,
@@ -507,6 +529,21 @@ impl Gelert {
             }
         } else {
             self.melee_latch = false;
+        }
+        // The developer menu's request (this build's own tool): on a decision-ready tick, before
+        // the attack choice.
+        if self.state.ready() && !self.clone {
+            if let Some(k) = self.dev_attack.take() {
+                let shadow = [Shadow::JustAppear, Shadow::BackStab, Shadow::Dagger, Shadow::LightArc, Shadow::Heal, Shadow::Mirror, Shadow::Rainbow];
+                let s = match k {
+                    0 => State::SwordSwing,
+                    1 => State::ThrustLunge,
+                    2 => State::JumpThrust,
+                    3 => State::DaggerThrow,
+                    k => State::Slip(0, shadow[(k as usize - 4).min(shadow.len() - 1)]),
+                };
+                self.enter(s);
+            }
         }
         // 5. The attack choice.
         if self.state.ready() && self.t_attack == 0 {
@@ -826,11 +863,12 @@ impl Gelert {
             0 => {
                 a.anim = Some(24);
                 if !first && ended(24) {
-                    self.state = State::Slip(1, Shadow::None);
+                    // A slip entered with an attack (the developer menu's) carries it on.
+                    self.state = State::Slip(1, chosen);
                 }
             }
             1 => {
-                let mut pick = self.choose(v, w, rng);
+                let mut pick = if chosen == Shadow::None { self.choose(v, w, rng) } else { chosen };
                 // The landing point.
                 let range = |pick: Shadow| match pick {
                     Shadow::Dagger => (w.at(0x002D_AD14), w.at(0x002D_AD14)),
@@ -1385,5 +1423,30 @@ mod tests {
             order.push(i);
         }
         assert_eq!(order, vec![3, 1, 4, 0, 6, 7, 2, 5]);
+    }
+
+    #[test]
+    fn developer_attack_requests() {
+        // This build's developer tool: on a decision-ready tick the request replaces the choice;
+        // a slip carries its shadow attack past the chooser (pattern 1 alone gives just appear).
+        let w = words();
+        let (lv, wk) = (|_: u16| true, |_: Vec3| true);
+        let mut rng = Rng::seeded(3);
+        for (k, want) in [(0, State::SwordSwing), (1, State::ThrustLunge), (2, State::JumpThrust), (3, State::DaggerThrow), (7, State::Slip(0, Shadow::LightArc)), (10, State::Slip(0, Shadow::Rainbow))] {
+            let mut g = Gelert::new(&w, false, false, &mut rng);
+            g.dev_attack = Some(k);
+            g.tick(&View { hero: [0.0, 0.0, 18.0], ..view(&lv, &wk) }, &w, &mut rng);
+            assert_eq!((g.state, g.dev_attack), (want, None), "{}", DEV_ATTACKS[k as usize]);
+        }
+        let mut g = Gelert::new(&w, false, false, &mut rng);
+        g.state = State::Slip(1, Shadow::LightArc);
+        g.tick(&View { hero: [0.0, 0.0, 18.0], ..view(&lv, &wk) }, &w, &mut rng);
+        assert_eq!(g.state, State::Slip(2, Shadow::LightArc));
+        // A clone never takes it.
+        let mut g = Gelert::new(&w, false, true, &mut rng);
+        g.state = State::Idle;
+        g.dev_attack = Some(0);
+        g.tick(&View { hero: [0.0, 0.0, 18.0], ..view(&lv, &wk) }, &w, &mut rng);
+        assert_eq!(g.dev_attack, Some(0));
     }
 }

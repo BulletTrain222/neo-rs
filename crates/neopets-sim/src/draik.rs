@@ -262,9 +262,21 @@ impl Default for Act {
     }
 }
 
+/// The attacks the developer menu can ask for (this build's own tool, not in the original), by
+/// `Draik::dev_attack` index. Each stage has only some of them (`Draik::dev_allowed`).
+pub const DEV_ATTACKS: &[&str] = &["Fire breath", "Ice breath", "Fire spit", "Ice spit", "Claw", "Wind", "Stomp", "Bite"];
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Draik {
     pub stage: u8,
+    /// The developer menu's attack request (an index into `DEV_ATTACKS`), taken on its next free
+    /// tick before the stage's choice; dropped when its stage has no such attack (this build's
+    /// own tool, not in the original).
+    pub dev_attack: Option<u8>,
+    /// Ticks since the boss last reached its free point (the developer menu's request): a
+    /// request waits until the boss has been free a whole tick, so the last move's clip hands
+    /// over first (the same clip asked again would otherwise read as ended at once).
+    dev_gap: u8,
     pub state: State,
     pub cooldown: [i32; COOLDOWNS],
     pub broken: [bool; 9],
@@ -345,7 +357,7 @@ impl Draik {
     /// Setup: stage 1, every cooldown drawn from the stage-1 range.
     pub fn new(w: &Words, rng: &mut Rng) -> Self {
         let cooldown = std::array::from_fn(|k| draw(rng, w.cooldown[k][0]));
-        Self { stage: 1, state: State::Idle, cooldown, broken: [false; 9], hazards: Vec::new(), latch: false, spits: [None; 2] }
+        Self { stage: 1, dev_attack: None, dev_gap: 0, state: State::Idle, cooldown, broken: [false; 9], hazards: Vec::new(), latch: false, spits: [None; 2] }
     }
 
     fn s(&self) -> usize {
@@ -367,6 +379,29 @@ impl Draik {
 
     fn set(&mut self, k: usize, w: &Words, rng: &mut Rng) {
         self.cooldown[k] = draw(rng, w.cooldown[k][self.s()]);
+    }
+
+    /// Whether the current stage has developer attack k (6.3's lists: stage 1 the breaths, the
+    /// spits and the claw; stage 3 the breaths, the spits, the wind and the stomp; stage 5 the
+    /// spits, the stomp and the bite).
+    pub fn dev_allowed(&self, k: u8) -> bool {
+        match self.stage {
+            1 => matches!(k, 0..=4),
+            3 => matches!(k, 0..=3 | 5 | 6),
+            5 => matches!(k, 2 | 3 | 6 | 7),
+            _ => false,
+        }
+    }
+
+    fn dev_state(k: u8) -> State {
+        match k {
+            0 | 1 => State::Breath { ice: k == 1, step: Breath::Standoff(None) },
+            2 | 3 => State::Spit { ice: k == 3, fired: false },
+            4 => State::Claw { hit: false },
+            5 => State::Wind { step: 0, timer: 0, spawned: false },
+            6 => State::Stomp { close: false },
+            _ => State::Bite { close: false, hit: false },
+        }
     }
 
     /// The attack choice of the stage (6.3), when one starts.
@@ -422,8 +457,15 @@ impl Draik {
         }
     }
 
+    /// Whether a pending developer request waits this tick (called at the free point).
+    fn dev_wait(&mut self) -> bool {
+        let settled = std::mem::replace(&mut self.dev_gap, 0) <= 1;
+        self.dev_attack.is_some() && !settled
+    }
+
     /// One tick.
     pub fn tick(&mut self, v: &View, w: &Words, _owner: u64, rng: &mut Rng) -> Act {
+        self.dev_gap = self.dev_gap.saturating_add(1);
         let mut a = Act::default();
         let d = hdist(v.position, v.hero);
         let to = [v.hero[0] - v.position[0], 0.0, v.hero[2] - v.position[2]];
@@ -471,8 +513,9 @@ impl Draik {
             }
         }
         // The free states: the attack choice, else the movement.
-        if self.free() {
-            if let Some(next) = self.choose(d, w, rng) {
+        if self.free() && !self.dev_wait() {
+            let forced = self.dev_attack.take().filter(|&k| self.dev_allowed(k)).map(Self::dev_state);
+            if let Some(next) = forced.or_else(|| self.choose(d, w, rng)) {
                 self.state = next;
             } else if d >= w.approach[s / 2] {
                 self.state = State::Approach;
@@ -1039,5 +1082,38 @@ mod tests {
         assert!(k2.tick(&falling, &w, 1, &mut rng).hero_damage.is_empty());
         k.tick(&v, &w, 1, &mut rng);
         assert!((k.hazards[0].position[2] - 10.1).abs() < 1e-4);
+    }
+
+    #[test]
+    fn developer_attack_requests() {
+        // This build's developer tool: taken on a free tick when the stage has the attack, and
+        // dropped when it has not.
+        let w = Words::read(&block()).unwrap();
+        let mut rng = Rng::seeded(1);
+        let no = |_: u16| false;
+        let touch = |_: Vec3, _: Vec3| false;
+        let mut k = Draik::new(&w, &mut rng);
+        k.dev_attack = Some(4);
+        k.tick(&view(&no, &touch, 30.0), &w, 1, &mut rng);
+        assert_eq!((k.state, k.dev_attack), (State::Claw { hit: false }, None));
+        let mut k = Draik::new(&w, &mut rng);
+        k.dev_attack = Some(7);
+        k.tick(&view(&no, &touch, 30.0), &w, 1, &mut rng);
+        assert!(!matches!(k.state, State::Bite { .. }) && k.dev_attack.is_none(), "stage 1 has no bite");
+        // A claw asked during a claw waits a tick after it ends, so clip 7 restarts rather than
+        // reading as ended at once.
+        let mut k = Draik::new(&w, &mut rng);
+        k.state = State::Claw { hit: true };
+        k.dev_attack = Some(4);
+        let mut v = view(&no, &touch, 30.0);
+        v.clip = (7, true);
+        k.tick(&v, &w, 1, &mut rng);
+        assert_eq!(k.state, State::Idle);
+        k.tick(&v, &w, 1, &mut rng);
+        assert_eq!((k.state, k.dev_attack), (State::Idle, Some(4)), "held while clip 7 reads as ended");
+        v.clip = (1, false);
+        k.tick(&v, &w, 1, &mut rng);
+        assert_eq!((k.state, k.dev_attack), (State::Claw { hit: false }, None));
+        assert!([1u8, 3, 5].iter().all(|&s| (0..8).filter(|&a| Draik { stage: s, ..Draik::new(&w, &mut rng) }.dev_allowed(a)).count() >= 4));
     }
 }

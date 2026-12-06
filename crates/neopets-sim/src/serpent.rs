@@ -165,9 +165,21 @@ impl Default for Act {
     }
 }
 
+/// The attacks the developer menu can ask for (this build's own tool, not in the original), by
+/// `Serpent::dev_attack` index: the belch, the bite with its own choice, and the bite's two
+/// branches.
+pub const DEV_ATTACKS: &[&str] = &["Poison belch", "Bite", "Bite: mesmerize", "Bite: wind-up and lunge"];
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Serpent {
     pub state: State,
+    /// The developer menu's attack request (an index into `DEV_ATTACKS`), taken when it is idle or
+    /// belching, before the engagement (this build's own tool, not in the original).
+    pub dev_attack: Option<u8>,
+    /// Ticks since the boss last reached its free point (the developer menu's request): a
+    /// request waits until the boss has been free a whole tick, so the last move's clip hands
+    /// over first (the same clip asked again would otherwise read as ended at once).
+    dev_gap: u8,
     /// The six neck angles (SPEC-0016 6A), stepped by the host in state 0, else 0.
     pub neck: [f32; 6],
     pub phase: i32,
@@ -181,7 +193,7 @@ pub struct Serpent {
 
 impl Default for Serpent {
     fn default() -> Self {
-        Self { state: State::Idle, neck: [0.0; 6], phase: 1, slot: 0, flag: 0, variant: 0, stored: [None, None], belch: 0, struck: false }
+        Self { state: State::Idle, dev_attack: None, dev_gap: 0, neck: [0.0; 6], phase: 1, slot: 0, flag: 0, variant: 0, stored: [None, None], belch: 0, struck: false }
     }
 }
 
@@ -234,8 +246,15 @@ impl Serpent {
         }
     }
 
+    /// Whether a pending developer request waits this tick (called at the free point).
+    fn dev_wait(&mut self) -> bool {
+        let settled = std::mem::replace(&mut self.dev_gap, 0) <= 1;
+        self.dev_attack.is_some() && !settled
+    }
+
     /// One tick (SPEC-0016 Behavior 1).
     pub fn tick(&mut self, v: &View, w: &Words, rng: &mut Rng) -> Act {
+        self.dev_gap = self.dev_gap.saturating_add(1);
         let mut a = Act::default();
         if self.belch > 0 {
             self.belch -= 1;
@@ -261,8 +280,21 @@ impl Serpent {
                 self.state = State::Phase { pass: if self.stored[0].is_some() { 0 } else { 1 }, step: 0 };
             }
         }
+        // The developer menu's request (this build's own tool); a request held a tick holds
+        // the engagement too.
+        let hold = self.free() && self.dev_wait();
+        if self.free() && !hold {
+            if let Some(k) = self.dev_attack.take() {
+                self.state = match k {
+                    0 => State::Belch { fired: false },
+                    1 => State::Bite(Bite::Decide),
+                    2 => State::Bite(Bite::Mesmerize { ticks: 0 }),
+                    _ => State::Bite(Bite::Windup { drawback: rng.frange(w.drawback[0].0, w.drawback[0].1), blocks: 0 }),
+                };
+            }
+        }
         // The engagement (idle or belching; nothing while biting).
-        if self.free() {
+        if self.free() && !hold {
             let d = hdist(v.position, v.hero);
             let suppressed = self.slot == 0 || (self.slot == 3 && self.phase != 4);
             if v.hero[1] > 115.0 && d < 20.0 && !suppressed {
@@ -693,5 +725,27 @@ mod tests {
             s.tick(&v, &w, &mut rng);
         }
         assert!(matches!(s.state, State::Phase { pass: 1, .. }));
+    }
+
+    #[test]
+    fn developer_attack_requests() {
+        // This build's developer tool: taken when idle or belching, before the engagement.
+        let w = words();
+        let mut rng = Rng::seeded(1);
+        let no = |_: u16| false;
+        let ground = |_: f32, _: f32, _: f32| Some(118.0);
+        let far = [80.0, 115.0, 19.0];
+        let mut s = Serpent { slot: 2, belch: 500, ..Serpent::default() };
+        s.dev_attack = Some(0);
+        s.tick(&view(&no, &ground, far), &w, &mut rng);
+        assert_eq!((s.state, s.dev_attack), (State::Belch { fired: false }, None));
+        let mut s = Serpent { slot: 2, belch: 500, ..Serpent::default() };
+        s.dev_attack = Some(2);
+        s.tick(&view(&no, &ground, far), &w, &mut rng);
+        assert!(matches!(s.state, State::Bite(Bite::Mesmerize { .. })), "{:?}", s.state);
+        let mut s = Serpent { slot: 2, belch: 500, ..Serpent::default() };
+        s.dev_attack = Some(3);
+        s.tick(&view(&no, &ground, far), &w, &mut rng);
+        assert!(matches!(s.state, State::Bite(Bite::Windup { .. })), "{:?}", s.state);
     }
 }

@@ -159,9 +159,17 @@ pub const BURST: [(i32, f32); 2] = [(5001, 0.5), (5002, 2.5)];
 /// deflected type 3, which keeps its slot's effect) 1119, type 2 2127.
 pub const DUEL_FLIGHT: [i32; 2] = [1119, 2127];
 
+/// The attacks the developer menu can ask for (this build's own tool, not in the original), by
+/// `Faerie::dev_attack` index (the main controller only; the duel with Queen Fyora is not asked).
+pub const DEV_ATTACKS: &[&str] = &["Shove", "Orb volley", "Aimed bolt"];
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Faerie {
     pub code: u8,
+    /// The developer menu's attack request (an index into `DEV_ATTACKS`), taken by the main
+    /// controller's chooser when it could choose (no hold; idle, the absorb window, the descent or
+    /// codes 11 and up), in place of the near shove and the rolls (this build's own tool).
+    pub dev_attack: Option<u8>,
     first: bool,
     step: u8,
     pub timer: i32,
@@ -219,7 +227,7 @@ pub fn shove(from: Vec3, hero: Vec3, radii: f32, speed: f32) -> Push {
 
 impl Default for Faerie {
     fn default() -> Self {
-        Self { code: 0, first: true, step: 0, timer: 0, cooldown: 0, kind: 1, absorbs: 0, hold: 0, stuns: 0, hold_flag: false, flinch: false, flinching: false, fired: false, slots: [None; 4], countdown: 0, b_state: 0, b_cool: 0, b_flag: false }
+        Self { code: 0, dev_attack: None, first: true, step: 0, timer: 0, cooldown: 0, kind: 1, absorbs: 0, hold: 0, stuns: 0, hold_flag: false, flinch: false, flinching: false, fired: false, slots: [None; 4], countdown: 0, b_state: 0, b_cool: 0, b_flag: false }
     }
 }
 
@@ -379,7 +387,13 @@ impl Faerie {
         if (v.level)(10) || !v.progress {
             self.enter(1);
         }
-        if !self.hold_flag {
+        let forced = if !self.hold_flag && matches!(self.code, 0 | 7 | 8 | 11..) { self.dev_attack.take() } else { None };
+        if let Some(k) = forced {
+            if k == 1 {
+                self.kind = rng.range(1, 6) as u8;
+            }
+            self.enter([2, 3, 4][(k as usize).min(2)]);
+        } else if !self.hold_flag {
             if self.cooldown > 0 {
                 self.cooldown -= 1;
             }
@@ -899,5 +913,20 @@ mod tests {
         let p = a.push.unwrap();
         assert!((len(p.velocity) - 15.0).abs() < 1e-4 && p.state == 48);
         assert!(f.tick(&v, &w, &mut rng).push.is_none());
+    }
+
+    #[test]
+    fn developer_attack_requests() {
+        // This build's developer tool: the main controller's chooser takes it in place of the
+        // near shove and the rolls.
+        let w = words();
+        let mut rng = Rng::seeded(1);
+        let no = |_: u16| false;
+        for (k, want, d) in [(0, 2, 30.0), (1, 3, 5.0), (2, 4, 5.0)] {
+            let mut f = Faerie { cooldown: 500, ..Faerie::default() };
+            f.dev_attack = Some(k);
+            f.tick(&view(&no, &[], d), &w, &mut rng);
+            assert_eq!((f.code, f.dev_attack), (want, None), "{}", DEV_ATTACKS[k as usize]);
+        }
     }
 }
