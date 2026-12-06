@@ -3,7 +3,9 @@
 //! usable ISO (or with `--setup`). The player chooses their ISO (the Windows file window, or a
 //! file dropped on the window); it is checked at once (`Disc::verify_neopets`); Play saves its
 //! place in private/iso-path.txt (as Set-ISO.cmd does), makes the chosen shortcuts and starts
-//! the game again as a new process, which then opens the disc.
+//! the game again as a new process, which then opens the disc. Import PS2 saves (or a memory
+//! card dropped on the window) copies the original's saves from PCSX2 into empty save slots
+//! (import_save.rs; the user's request of 2026-12-06).
 
 use bevy::prelude::*;
 use std::path::{Path, PathBuf};
@@ -47,6 +49,8 @@ struct Setup {
     start_menu: bool,
     /// Play's failure, if any.
     message: Option<String>,
+    /// The last PS2 save import's report (Err: nothing could be read).
+    imported: Option<Result<Vec<String>, String>>,
 }
 
 enum Back {
@@ -55,6 +59,11 @@ enum Back {
 }
 
 impl Setup {
+    /// Import the original's saves from `from` (None: every PCSX2 card) into the save file.
+    fn import(&mut self, from: Option<PathBuf>) {
+        self.imported = Some(crate::import_save::run(from, Path::new(&crate::save_file())));
+    }
+
     /// Check `path` on a thread of its own (the disc's SYSTEM.CNF and boot file).
     fn check(&mut self, path: PathBuf) {
         self.iso = Some(path.clone());
@@ -79,6 +88,7 @@ enum SetupButton {
     Browse,
     Desktop,
     StartMenu,
+    Import,
     Play,
     Quit,
 }
@@ -89,6 +99,7 @@ enum SetupText {
     Status,
     Desktop,
     StartMenu,
+    Import,
     Message,
 }
 
@@ -113,7 +124,7 @@ fn font(size: f32) -> TextFont {
 /// or `--setup`); it ends the process, starting the game first when Play is chosen.
 pub fn run(render: bevy::render::settings::WgpuSettings) {
     let saved = std::fs::read_to_string(ISO_FILE).ok().map(|t| t.trim().trim_start_matches('\u{feff}').to_string()).filter(|t| !t.is_empty()).map(PathBuf::from);
-    let mut setup = Setup { iso: None, check: None, browsing: false, back: Arc::new(Mutex::new(Vec::new())), desktop: true, start_menu: true, message: None };
+    let mut setup = Setup { iso: None, check: None, browsing: false, back: Arc::new(Mutex::new(Vec::new())), desktop: true, start_menu: true, message: None, imported: None };
     if let Some(p) = saved {
         setup.check(p);
     }
@@ -121,14 +132,14 @@ pub fn run(render: bevy::render::settings::WgpuSettings) {
         .add_plugins(
             DefaultPlugins
                 .set(WindowPlugin {
-                    primary_window: Some(Window { title: "neo-rs setup".into(), resolution: (760u32, 560u32).into(), ..default() }),
+                    primary_window: Some(Window { title: "neo-rs setup".into(), resolution: (760u32, 720u32).into(), visible: !crate::hidden_window(), ..default() }),
                     ..default()
                 })
                 .set(bevy::render::RenderPlugin { render_creation: render.into(), ..default() }),
         )
         .insert_resource(setup)
         .add_systems(Startup, spawn)
-        .add_systems(Update, (crate::win_shell::window_icon, take_back, drops, buttons, keys, show))
+        .add_systems(Update, (crate::win_shell::window_icon, take_back, drops, buttons, keys, show, shot))
         .run();
 }
 
@@ -174,6 +185,12 @@ fn spawn(mut commands: Commands) {
                         });
                     });
                 }
+                heading(p, "SAVES FROM YOUR PS2 EMULATOR");
+                p.spawn(Node { flex_direction: FlexDirection::Row, column_gap: px(12), align_items: AlignItems::Center, ..default() }).with_children(|r| {
+                    button(r, "Import PS2 saves", SetupButton::Import, 200.0);
+                    r.spawn((Text::new("Copies your saves from PCSX2's memory cards into empty save slots; none is written over. Or drop a card (.ps2) here."), font(13.0), TextColor(DIM), Node { flex_shrink: 1.0, ..default() }));
+                });
+                p.spawn((Text::default(), font(13.0), TextColor(DIM), SetupText::Import));
                 p.spawn((Text::new(format!("Your saves and settings are kept in {folder}{}private.", std::path::MAIN_SEPARATOR)), font(13.0), TextColor(DIM), Node { margin: UiRect::top(px(6)), ..default() }));
                 p.spawn(Node { flex_direction: FlexDirection::Row, column_gap: px(12), margin: UiRect::top(px(14)), ..default() }).with_children(|r| {
                     button(r, "Play", SetupButton::Play, 160.0);
@@ -191,7 +208,7 @@ fn heading(p: &mut ChildSpawnerCommands, text: &str) {
 fn button(p: &mut ChildSpawnerCommands, text: &str, which: SetupButton, width: f32) {
     p.spawn((
         Button,
-        Node { width: px(width), height: px(32), justify_content: JustifyContent::Center, align_items: AlignItems::Center, border: UiRect::all(px(1)), ..default() },
+        Node { width: px(width), height: px(32), flex_shrink: 0.0, justify_content: JustifyContent::Center, align_items: AlignItems::Center, border: UiRect::all(px(1)), ..default() },
         BackgroundColor(BUTTON.0),
         BorderColor::all(BUTTON.1),
         which,
@@ -224,11 +241,17 @@ fn take_back(mut setup: ResMut<Setup>) {
     }
 }
 
-/// A file dropped onto the window is checked as the ISO.
+/// A file dropped onto the window is checked as the ISO; a memory card (a `.ps2` file or a
+/// folder card) or a `savegame.01` has its saves imported instead.
 fn drops(mut dropped: MessageReader<bevy::window::FileDragAndDrop>, mut setup: ResMut<Setup>) {
     for d in dropped.read() {
         if let bevy::window::FileDragAndDrop::DroppedFile { path_buf, .. } = d {
-            setup.check(path_buf.clone());
+            let card = path_buf.is_dir() || path_buf.extension().is_some_and(|x| x.eq_ignore_ascii_case("ps2")) || path_buf.file_name().is_some_and(|n| n.eq_ignore_ascii_case("savegame.01"));
+            if card {
+                setup.import(Some(path_buf.clone()));
+            } else {
+                setup.check(path_buf.clone());
+            }
         }
     }
 }
@@ -242,6 +265,7 @@ fn buttons(mut presses: Query<(&Interaction, &SetupButton), Changed<Interaction>
             SetupButton::Browse => browse(&mut setup),
             SetupButton::Desktop => setup.desktop = !setup.desktop,
             SetupButton::StartMenu => setup.start_menu = !setup.start_menu,
+            SetupButton::Import => setup.import(None),
             SetupButton::Play => play(&mut setup, &mut exit),
             SetupButton::Quit => {
                 exit.write(AppExit::Success);
@@ -322,6 +346,25 @@ fn play(setup: &mut Setup, exit: &mut MessageWriter<AppExit>) {
     }
 }
 
+/// NEOPETS_SETUP_SHOT=png (diagnostic): the Setup screen captured after 3 s, then closed; with
+/// NEOPETS_SETUP_IMPORT (a card's path, or empty for every PCSX2 card) Import runs first.
+fn shot(mut commands: Commands, time: Res<Time<Real>>, mut setup: ResMut<Setup>, mut step: Local<u8>, mut exit: MessageWriter<AppExit>) {
+    use bevy::render::view::screenshot::{save_to_disk, Screenshot};
+    let Some(path) = std::env::var_os("NEOPETS_SETUP_SHOT") else { return };
+    let t = time.elapsed_secs();
+    if *step == 0 {
+        *step = 1;
+        if let Some(from) = std::env::var_os("NEOPETS_SETUP_IMPORT") {
+            setup.import((!from.is_empty()).then(|| PathBuf::from(from)));
+        }
+    } else if *step == 1 && t >= 3.0 {
+        *step = 2;
+        commands.spawn(Screenshot::primary_window()).observe(save_to_disk(PathBuf::from(path)));
+    } else if *step == 2 && t >= 5.0 {
+        exit.write(AppExit::Success);
+    }
+}
+
 #[allow(clippy::type_complexity)]
 fn show(setup: Res<Setup>, mut texts: Query<(&SetupText, &mut Text, &mut TextColor)>, mut looks: Query<(&SetupButton, &Interaction, &mut BackgroundColor, &mut BorderColor)>) {
     for (t, mut text, mut colour) in &mut texts {
@@ -336,6 +379,12 @@ fn show(setup: Res<Setup>, mut texts: Query<(&SetupText, &mut Text, &mut TextCol
             },
             SetupText::Desktop => ((if setup.desktop { "On" } else { "Off" }).into(), GOLD),
             SetupText::StartMenu => ((if setup.start_menu { "On" } else { "Off" }).into(), GOLD),
+            SetupText::Import => match &setup.imported {
+                None => (String::new(), DIM),
+                Some(Ok(lines)) => (lines.join("
+"), GOLD),
+                Some(Err(e)) => (e.clone(), BAD),
+            },
             SetupText::Message => (setup.message.clone().unwrap_or_default(), BAD),
         };
         if text.0 != want {

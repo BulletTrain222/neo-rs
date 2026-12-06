@@ -478,6 +478,26 @@ impl SaveFile {
     pub fn filled(&self) -> Vec<bool> {
         self.slots.iter().map(|s| !s.is_empty()).collect()
     }
+
+    /// This build's import of the original's saves (the user's request of 2026-12-06): each
+    /// filled slot of `other` (the original's four-slot file) goes, whole and unchanged, to the
+    /// first empty slot here, past slot 8 when those are full (Extra save slots); a slot here is
+    /// never overwritten. A slot already here byte for byte (imported before) is skipped. The
+    /// slot holds no slot number (Layout, Slot field map), so a slot may move. Returns, for each
+    /// filled slot of `other` in order, its index there and where it went (None: skipped).
+    pub fn import(&mut self, other: &SaveFile) -> Vec<(usize, Option<usize>)> {
+        let mut placed = Vec::new();
+        for (k, slot) in other.slots.iter().enumerate().filter(|(_, s)| !s.is_empty()) {
+            if self.slots.contains(slot) {
+                placed.push((k, None));
+                continue;
+            }
+            let to = self.slots.iter().position(Slot::is_empty).unwrap_or(self.slots.len());
+            *self.slot_mut(to) = slot.clone();
+            placed.push((k, Some(to)));
+        }
+        placed
+    }
 }
 
 /// This build's Extra save slots (user reports 213 and 336): how many slots the load and save
@@ -707,6 +727,38 @@ impl SavePoints {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn import_fills_empty_slots_and_skips_a_repeat() {
+        let filled = |place: &[u8]| {
+            let mut slot = Slot::empty();
+            slot.set_key(0, 7);
+            slot.set_location(place);
+            slot
+        };
+        // The original's file: slots 0 and 2 filled.
+        let mut original = SaveFile::parse(&vec![0; ORIGINAL_FILE_SIZE]).unwrap();
+        original.slots.truncate(4);
+        original.slots.iter_mut().for_each(|s| *s = Slot::empty());
+        original.slots[0] = filled(b"Farm Road");
+        original.slots[2] = filled(b"Meridell Village");
+        // This build's file: slot 0 and 1 filled, slot 2 empty, slot 3 filled.
+        let mut ours = SaveFile::empty();
+        ours.slots[0] = filled(b"Ours 1");
+        ours.slots[1] = filled(b"Ours 2");
+        ours.slots[3] = filled(b"Ours 4");
+        assert_eq!(ours.import(&original), vec![(0, Some(2)), (2, Some(4))]);
+        assert_eq!(ours.slots[2].location(), b"Farm Road");
+        assert_eq!(ours.slots[4].location(), b"Meridell Village");
+        assert_eq!(ours.slots[3].location(), b"Ours 4");
+        // Again: both are already here.
+        assert_eq!(ours.import(&original), vec![(0, None), (2, None)]);
+        // Full: the import goes past slot 8 and the file grows by whole slots.
+        let mut full = SaveFile::empty();
+        full.slots.iter_mut().enumerate().for_each(|(k, s)| *s = filled(format!("Full {k}").as_bytes()));
+        assert_eq!(full.import(&original), vec![(0, Some(8)), (2, Some(9))]);
+        assert_eq!(full.to_bytes().len(), 10 * SLOT_SIZE);
+    }
 
     #[test]
     fn per_world_rows_sit_at_their_offsets() {

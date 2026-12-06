@@ -232,6 +232,17 @@ occlusion, water reflections and more), **Gameplay** (movie cutscenes, button pi
 turning, co-op difficulty), **Sound** (a volume for each kind of sound) and **Multiplayer**.
 Settings are saved in `private/display.txt`.
 
+### Saves from your PS2 emulator
+
+The original's saves on a PCSX2 memory card can be brought over: the save layout is the same, so
+nothing is converted. In the Setup window (`Setup.cmd`, or `--setup`) choose **Import PS2
+saves** to read every card in PCSX2's memory card folder (`Documents\PCSX2\memcards`), or drop
+one card (`.ps2`) onto the window. Each save goes into the first empty save slot; none of your
+saves is written over, a save already brought over is skipped, and your save file as it was is
+kept beside it as `savegame-before-import.bin`. Slots past 4 show on the load screen with
+**Extra save slots** on (**Options → Mods**). Cards are only read. A save from a USA copy of the
+game (`BASCUS-97367-0`) is expected.
+
 ### Multiplayer (this build's feature)
 
 - **One computer:** 2 to 4 players in split screen. Open **Options → Multiplayer**, set
@@ -294,7 +305,8 @@ either way.
 | Option | Meaning |
 |---|---|
 | (none) | Start the game at its title screen (the Setup window first when there is no usable ISO) |
-| `--setup` | Open the Setup window: choose the ISO, make the Desktop and Start Menu shortcuts |
+| `--setup` | Open the Setup window: choose the ISO, make the Desktop and Start Menu shortcuts, import PS2 saves |
+| `--import-save [card]` | Copy the original's saves from a PS2 memory card (a PCSX2 `.ps2` file, a folder card or `savegame.01`; with none, every PCSX2 card) into empty save slots, print what went where and exit |
 | `--viewer` | Open the resource viewer |
 | `--play` | Start in the game (with other options) instead of the resource viewer |
 | `--title` | Start at the title screen (with `--play`) |

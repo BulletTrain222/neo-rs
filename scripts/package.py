@@ -98,6 +98,10 @@ First start
 After that, start the game from a shortcut or neopets-app.exe. To choose another ISO or make
 the shortcuts again, double-click Setup.cmd.
 
+Saves from PCSX2: in the Setup window choose Import PS2 saves (or drop a .ps2 memory card onto
+it). Your PS2 saves go into empty save slots; none of your saves is written over. Slots past 4
+show on the load screen with Extra save slots on (Options, Mods).
+
 Your saves, settings and the ISO's place are kept in the private folder here: copy it to keep
 them when you move to a newer version.
 

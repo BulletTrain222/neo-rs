@@ -46,6 +46,7 @@ mod orbit;
 mod pattern;
 mod audio_view;
 mod hud_view;
+mod import_save;
 mod book_view;
 mod menu_view;
 mod pick_view;
@@ -762,6 +763,7 @@ fn main() {
     // `--save-test`: at the end of a trace, save slot 0 to private/saves/trace.bin, read it back
     // and load it into a rebuilt game.
     let mut save_test = false;
+    let mut import_save: Option<Option<std::path::PathBuf>> = None;
     let mut render: Option<(u32, u32, u32, u32)> = None;
     let mut render_cue: Option<(u32, i32)> = None;
     // `--effects-check`: run SPEC-0034's per-tick vectors 70 to 72 on the disc's records.
@@ -858,6 +860,10 @@ fn main() {
             guard = true;
         } else if arg == "--save-test" {
             save_test = true;
+        } else if arg == "--import-save" {
+            // `--import-save [card or file]`: copy the original's saves from a PS2 memory card
+            // (with no place, every PCSX2 card) into the save file, then exit (import_save.rs).
+            import_save = Some(args.next().map(std::path::PathBuf::from));
         } else if arg == "--title" {
             title = true;
         } else if arg == "--autoplay" {
@@ -897,6 +903,16 @@ fn main() {
             eprintln!("Unknown argument: {arg}");
             std::process::exit(2);
         }
+    }
+    if let Some(from) = import_save {
+        match import_save::run(from, std::path::Path::new(&save_file())) {
+            Ok(lines) => lines.iter().for_each(|l| println!("{l}")),
+            Err(e) => {
+                eprintln!("{e}");
+                std::process::exit(1)
+            }
+        }
+        return;
     }
     if bare {
         play_mode = true;
