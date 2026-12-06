@@ -97,12 +97,15 @@ pub struct Hud {
     /// The icon tween pool (section 11.1; six slots) and the requests not yet turned into tweens.
     pub tweens: Vec<Tween>,
     pub tween_requests: Vec<TweenRequest>,
+    /// The old Mote whose picture each equipment word's spare icon node carries during its
+    /// fly-out (section 11.1; words 0, 1 and 2).
+    pub spare: [Option<u16>; 3],
 }
 
 impl Default for Hud {
     fn default() -> Self {
         // The full reset after a load: all timers 0, C = -1.
-        Self { c: -1, g0: 0, g1: 0, g: [0; 3], panel_alpha: [128; 4], watched: [-1; 4], seen: None, pulse: None, tint: [128; 4], bars_alpha: 128, health: Bar::default(), pool: Bar::default(), d: 0, journal: false, journal_phase: 0.0, swing: Swing::default(), tweens: Vec::new(), tween_requests: Vec::new() }
+        Self { c: -1, g0: 0, g1: 0, g: [0; 3], panel_alpha: [128; 4], watched: [-1; 4], seen: None, pulse: None, tint: [128; 4], bars_alpha: 128, health: Bar::default(), pool: Bar::default(), d: 0, journal: false, journal_phase: 0.0, swing: Swing::default(), tweens: Vec::new(), tween_requests: Vec::new(), spare: [None; 3] }
     }
 }
 
@@ -193,6 +196,10 @@ pub enum TweenRequest {
     /// A Mote equipped from the Mote panel's selection into equipment word k: its icon flies in
     /// from the panel cell to the word's equipment icon.
     Mote { selection: u8, word: usize },
+    /// Equipment word k held Mote `old` with a count above 0 before a Mote panel press that
+    /// replaced or cleared it: the slot's spare third node takes the old Mote's picture and flies
+    /// from the slot up 30 at 100, fading from alpha 200 to 0.
+    MoteOut { word: usize, old: u16 },
 }
 
 /// Fly-in and fly-out speeds, canvas units per second (0x2DCE2C, 0x2DCED0).

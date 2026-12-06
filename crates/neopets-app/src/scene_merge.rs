@@ -614,8 +614,13 @@ pub fn spawn(
         // it stays hidden; the blended draw below writes none. A cut core that scrolls with it
         // writes that depth (user report 105: the 1335 waterfalls showed the plants and lattices
         // behind them in front).
+        // The test reads the fragment's alpha, the texel's times the vertex alpha (128 = 1.0), so
+        // a part whose vertex alpha is low never passes it: 986's window rays (parts 74 and 75,
+        // additive 0x48, opaque texels, vertex alpha 6 to 12) write no depth. Before, only the
+        // texel was tested, and the rays became solid slabs that hid the windows behind them and
+        // thinned the haze there (user reports 308, 309, 318, 340 and 341).
         if let (true, None, Some(t), Some(speed)) = (scrolling, env, p.texture, p.scroll) {
-            if std::env::var_os("NEOPETS_NO_SCROLL_CORE").is_none() && m.textures[t].image.rgba.chunks_exact(4).any(|q| q[3] >= 240) {
+            if std::env::var_os("NEOPETS_NO_SCROLL_CORE").is_none() && scroll_core_passes(&m.textures[t].image.rgba, &p.raw_colors) {
                 let core = materials.add(StandardMaterial { base_color_texture: Some(images.add(model_texture(&m.textures[t]))), unlit: true, alpha_mode: AlphaMode::Mask(120.0 / 128.0), cull_mode: None, ..default() });
                 let mut c = commands.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(core), Transform::IDENTITY, part, b.sigs[i], UvScroll(speed), bevy::light::NotShadowCaster));
                 count += 1;
@@ -627,12 +632,24 @@ pub fn spawn(
                 }
             }
         }
+        let adds = scrolling && env.is_none() && p.alpha.is_some() && pass1::blend_of(p.alpha).0 == 0;
         let mut e = match env {
             // An environment-mapped pass 0 is drawn by the pass-1 shader with view-generated UVs
             // (pass1.rs), its texture shared per model texture.
             Some(t) => {
                 let image = env_textures.entry(t).or_insert_with(|| images.add(model_texture(&m.textures[t]))).clone();
                 commands.spawn((Mesh3d(mesh), MeshMaterial3d(pass1_materials.add(pass1::env_base_for(image, p.alpha))), Transform::IDENTITY, part))
+            }
+            // A scrolling part's own blend: an additive ALPHA (Cs x As + Cd, 0x48) adds over what
+            // lies behind it, in display space (`pass1::gamma_add`); any other blends by alpha.
+            // Before, every scrolling part blended by alpha.
+            None if adds => {
+                let image = images.add(model_texture(&m.textures[p.texture.unwrap_or(0)]));
+                let mut e = commands.spawn((Mesh3d(mesh), MeshMaterial3d(pass1_materials.add(pass1::gamma_add(image))), Transform::IDENTITY, part, bevy::light::NotShadowCaster));
+                if let Some(speed) = p.scroll {
+                    e.insert(pass1::Pass1Scroll(speed));
+                }
+                e
             }
             None if scrolling => {
                 let own = materials.add(StandardMaterial { base_color_texture: Some(images.add(model_texture(&m.textures[p.texture.unwrap_or(0)]))), unlit: true, alpha_mode: AlphaMode::Blend, cull_mode: None, ..default() });
@@ -656,7 +673,7 @@ pub fn spawn(
             e.insert(UvScroll(speed));
         }
         // A variant-1 flipbook steps its own copy of the material through the cells.
-        if let (Some(fb), None) = (p.flipbook, env) {
+        if let (Some(fb), None, false) = (p.flipbook, env, adds) {
             if let Some(own) = materials.get(&material).cloned() {
                 e.insert((MeshMaterial3d(materials.add(own)), UvFlip(fb)));
             }
@@ -702,10 +719,31 @@ pub fn spawn(
     count
 }
 
+/// SPEC-0003 TEST for a scrolling part's cut core: some fragment passes at 120 of 128, the
+/// fragment's alpha being the texel's (255 = 128) times the part's largest vertex alpha
+/// (128 = 1.0). 986's window rays (opaque texels, vertex alpha 6 to 12) never pass.
+fn scroll_core_passes(rgba: &[u8], raw_colors: &[[u8; 4]]) -> bool {
+    let vertex_alpha = raw_colors.iter().map(|c| u32::from(c[3])).max().unwrap_or(128);
+    rgba.chunks_exact(4).any(|q| u32::from(q[3]) * vertex_alpha >= 240 * 128)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use neopets_data::model::{MeshPart, ModelData};
+
+    /// User reports 308, 309, 318, 340 and 341: a scrolling part with opaque texels but a low
+    /// vertex alpha (the 986 window rays) gets no cut core; a waterfall's (report 105) keeps it.
+    #[test]
+    fn a_faint_scrolling_part_writes_no_depth() {
+        let opaque = [255u8; 8];
+        assert!(!scroll_core_passes(&opaque, &[[128, 128, 128, 12], [128, 128, 128, 6]]));
+        assert!(scroll_core_passes(&opaque, &[[128, 128, 128, 128]]));
+        assert!(scroll_core_passes(&opaque, &[]));
+        // A texel just under the test with a full vertex alpha stays out; one at it passes.
+        assert!(!scroll_core_passes(&[0, 0, 0, 239], &[[128; 4]]));
+        assert!(scroll_core_passes(&[0, 0, 0, 240], &[[128; 4]]));
+    }
 
     /// A flat strip of two triangles at height `y` from `x` to `x + 8`, its corners solid, and a
     /// third triangle beyond it that fades out.

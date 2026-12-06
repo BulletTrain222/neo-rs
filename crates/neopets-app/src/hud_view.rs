@@ -155,6 +155,17 @@ fn group_alpha(f: &Frontend, n: usize, pushed: &[u8; 4]) -> u8 {
 }
 
 /// The node's condition (mode 0 draws; 2 while the predicate is nonzero; 3 while it is zero).
+/// SPEC-0035 9c predicate 15: the Mote selection equals the argument (255 none); an argument of
+/// 100 or more compares modulo 100 and passes only while the selected Mote's owned count is above
+/// 0 (the cells' count texts, arguments 100 to 113).
+fn mote_selected(arg: u8, selection: u8, counts: &[i32]) -> bool {
+    match arg {
+        255 => selection == 255,
+        100..=254 => selection == arg % 100 && counts.get(selection as usize).is_some_and(|&c| c > 0),
+        a => selection == a,
+    }
+}
+
 fn condition(f: &Frontend, n: usize, p: &Inputs) -> bool {
     let node = f.nodes[n];
     let value = match node.handler {
@@ -198,8 +209,13 @@ fn condition(f: &Frontend, n: usize, p: &Inputs) -> bool {
         // SPEC-0035 9c: 37 the Mote panel is open (the camera word is not modelled); 15 the
         // selection equals the argument (255 none); 16 the owned count of Mote 160 + argument.
         37 => p.mote_open,
-        15 => node.arg < 100 && p.mote_selection == node.arg || node.arg == 255 && p.mote_selection == 255,
+        // An argument of 100 or more (not 255) compares modulo 100 and passes only while the
+        // selected Mote's owned count is above 0 (the cells' count texts, arguments 100 to 113).
+        15 => mote_selected(node.arg, p.mote_selection, &p.mote_counts),
         16 => p.mote_counts.get(node.arg as usize).is_some_and(|&c| c > 0),
+        // SPEC-0035 9c slot 18 (R3): a live tween belongs to the spare third node of the slot of
+        // the argument (0 the weapon slot, word 2; 1 armour, word 0; 2 shield, word 1).
+        18 => p.spare_live.get(node.arg as usize).copied().unwrap_or(false),
         62 => p.hint,
         65 => p.journal,
         57 => p.available[0],
@@ -321,6 +337,9 @@ struct Inputs {
     mote_open: bool,
     mote_selection: u8,
     mote_counts: [i32; 14],
+    /// Predicate slot 18 by argument: a fly-out tween is live on the spare node of the weapon,
+    /// armour or shield slot (keys 183, 184 and 185).
+    spare_live: [bool; 3],
 }
 
 /// Which player a HUD piece belongs to (0: player 1's HUD; 1: player 2's, local co-op).
@@ -462,7 +481,7 @@ fn hud_pass<const VIEW: u8>(
         if f.nodes.len() > 392 {
             let mut sub = Vec::new();
             subtree(f, 392, &mut sub);
-            for m in sub.into_iter().take(80) { println!("HUDNODE panel: {}", show(m)); }
+            for m in sub { println!("HUDNODE panel: {} value {:?}", show(m), f.values.get(&f.nodes[m].data)); }
         }
     }
     // SPEC-0023 section 11.1: the host's tween requests become tweens between two nodes' canvas
@@ -491,6 +510,20 @@ fn hud_pass<const VIEW: u8>(
                     let cell = cells.into_iter().find(|&n| f.nodes[n].handler == 15 && f.nodes[n].arg == selection);
                     let icon = [164u32, 166, 162].get(word).and_then(|&k| f.key(k));
                     cell.zip(icon).map(|(a, b)| neopets_sim::hud::Tween::new(b, canvas(a), canvas(b), neopets_sim::hud::FLY_IN, [128; 4], [128; 4]))
+                }
+                // The fly-out moves the slot's spare third node (keys 184, 185 and 183 for words 0,
+                // 1 and 2), which takes the old Mote's picture, from the anchor (165, 167, 163) up
+                // 30 at 100, alpha 200 to 0 (held at 128 by the limit for the first 0.108 s).
+                neopets_sim::hud::TweenRequest::MoteOut { word, old } => {
+                    let anchor = [165u32, 167, 163].get(word).and_then(|&k| f.key(k));
+                    let spare = [184u32, 185, 183].get(word).and_then(|&k| f.key(k));
+                    if spare.is_some() {
+                        state.play.hud.spare[word] = Some(old);
+                    }
+                    anchor.zip(spare).map(|(a, b)| {
+                        let at = canvas(a);
+                        neopets_sim::hud::Tween::new(b, at, [at[0], at[1] - 30.0], neopets_sim::hud::FLY_OUT, [128, 128, 128, 200], [128, 128, 128, 0])
+                    })
                 }
             };
             if let Some(t) = made {
@@ -612,7 +645,8 @@ fn hud_pass<const VIEW: u8>(
         if f.nodes.len() > 392 {
             subtree(f, 392, &mut mote_texts);
         }
-        for &n in panel_nodes.iter().chain(mote_texts.iter().filter(|&&n| f.nodes[n].kind == 2 || f.nodes[n].kind == 6 && f.values.get(&f.nodes[n].data).is_some_and(|v| v.variable == 11))).filter(|&&n| matches!(f.nodes[n].kind, 2 | 6)) {
+        // (And the cells' count texts, variable 3, SPEC-0023 section 11.2.)
+        for &n in panel_nodes.iter().chain(mote_texts.iter().filter(|&&n| f.nodes[n].kind == 2 || f.nodes[n].kind == 6 && f.values.get(&f.nodes[n].data).is_some_and(|v| matches!(v.variable, 3 | 11)))).filter(|&&n| matches!(f.nodes[n].kind, 2 | 6)) {
             let child = commands.spawn((Node { position_type: PositionType::Absolute, ..default() }, ImageNode::default(), Visibility::Hidden, HudValue(n), HudOf::<VIEW>)).id();
             commands.entity(root).add_child(child);
         }
@@ -681,6 +715,7 @@ fn hud_pass<const VIEW: u8>(
         mote_open: p.mote_panel.open,
         mote_selection: p.mote_panel.selection,
         mote_counts: std::array::from_fn(|k| count(160 + k as i32)),
+        spare_live: [183u32, 184, 185].map(|k| f.key(k).is_some_and(|n| hud.tweens.iter().any(|t| t.live && t.node == n))),
         available: hud.swing.available,
         dead: p.state.hero.dead,
         words: std::array::from_fn(|w| p.equipment.motes[p.hero_index.min(1)][w].map_or(-1, i32::from)).map(count),
@@ -846,6 +881,13 @@ fn hud_pass<const VIEW: u8>(
                 19 => 0,
                 20 => 1,
                 17 => 2,
+                // A spare fly-out node (slot 18) carries the old Mote's picture.
+                18 => {
+                    let word = [2usize, 0, 1].get(f.nodes[n].arg as usize).copied();
+                    let k = word.and_then(|w| hud.spare[w]).and_then(|id| (id as usize).checked_sub(160));
+                    icon_art.insert(n, k.and_then(|k| list.get(k).copied()).filter(|&m| f.sprite(m).is_some()));
+                    continue;
+                }
                 _ => continue,
             };
             icon_art.insert(n, art_of(word));
@@ -1254,13 +1296,20 @@ fn hud_pass<const VIEW: u8>(
         } else if under_node(f, n, 392) && f.values.get(&f.nodes[n].data).is_some_and(|v| v.variable == 11) {
             // SPEC-0023 section 11.2 (R-0317): node 393 shows the selected Mote's name while its
             // owned count is above 0, and is blank for a Mote not owned and for "No Mote" (it
-            // showed the owned count before the answer). The count belongs to the selected cell
-            // (not built).
+            // showed the owned count before the answer). The count is the selected cell's own text
+            // (below).
             let Some(v) = f.values.get(&f.nodes[n].data).copied() else { continue };
             let sel = inputs.mote_selection;
             let owned = inputs.mote_counts.get(sel as usize).is_some_and(|&c| c > 0);
             let text = p.item_text(160 + u16::from(sel), false).filter(|_| owned).map(|t| String::from_utf8_lossy(&t).into_owned()).unwrap_or_default();
             (text, v.font as usize, v.spacing as i32, v.colour, inputs.mote_open && owned)
+        } else if under_node(f, n, 392) && f.values.get(&f.nodes[n].data).is_some_and(|v| v.variable == 3) {
+            // SPEC-0023 section 11.2: each cell's count text (font 1, centred) shows the selected
+            // Mote's owned count, drawn only while its cell is selected and the count is above 0
+            // (its group's slot 15 with argument 100 + k). Before, not drawn.
+            let Some(v) = f.values.get(&f.nodes[n].data).copied() else { continue };
+            let owned = inputs.mote_counts.get(inputs.mote_selection as usize).copied().unwrap_or(0);
+            (owned.to_string(), v.font as usize, v.spacing as i32, v.colour, inputs.mote_open && owned > 0)
         } else {
             let Some(v) = f.values.get(&f.nodes[n].data).copied() else { continue };
             let number = match f.nodes[n].handler {
@@ -1545,5 +1594,25 @@ pub fn sync_textbox(
             BoxPart::Frame => Color::srgba(colour[0] as f32 / 128.0, colour[1] as f32 / 128.0, colour[2] as f32 / 128.0, 45.0 / 128.0),
             _ => Color::WHITE,
         };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_mote_cells_count_text_shows_only_for_an_owned_selection() {
+        let mut counts = [0i32; 14];
+        counts[3] = 2;
+        // The cell highlight (argument 3) follows the selection alone.
+        assert!(mote_selected(3, 3, &counts));
+        assert!(mote_selected(4, 4, &counts));
+        // The count text (argument 103) needs the selected Mote owned.
+        assert!(mote_selected(103, 3, &counts));
+        assert!(!mote_selected(104, 4, &counts));
+        assert!(!mote_selected(103, 4, &counts));
+        assert!(mote_selected(255, 255, &counts));
+        assert!(!mote_selected(255, 3, &counts));
     }
 }

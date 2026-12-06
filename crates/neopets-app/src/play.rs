@@ -7350,6 +7350,21 @@ impl Play {
                 if flash {
                     self.fade.out([255; 3], 37);
                 }
+                // Step 3, the outgoing one-shot (SPEC-0053 3.4, V6): a living outgoing hero hears
+                // 0xB0 a second time on the same tick (a second voice of the same cue, no
+                // duplicate check: a doubled sound) when the first flag is set, then plays the
+                // one-shot 0xB1 in state 0x33. A dead one plays no exit one-shot. Before, this
+                // build had no step 3.
+                if self.player.loco.state != hero_states::DEAD {
+                    if effects {
+                        self.cue(0xB0);
+                    }
+                    let exit = neopets_sim::cloak::ONE_SHOT_CUE;
+                    if self.player.hero.root_sum(exit).is_some() {
+                        self.player.loco.play_one_shot(exit, true);
+                        self.player.hero.request(exit, true);
+                    }
+                }
             }
             Some(neopets_sim::swap::Step::Exchange) => self.exchange_heroes(),
             Some(neopets_sim::swap::Step::EndFlags { flash, effects }) => {
@@ -9123,14 +9138,23 @@ impl Play {
             if r.moved {
                 self.cue_fixed(0x9A);
             }
+            // SPEC-0023 section 11.1: when the pressed slot held a Mote with a count above 0
+            // before the press (replaced or cleared), its old icon flies out of the slot.
+            let old = r.word.and_then(|(k, _)| words.get(k).copied().flatten()).filter(|&id| held(id));
             match r.word {
                 Some((k, Some(id))) => {
                     self.item_command(&crate::menus::Command::EquipMote { word: k, id });
                     self.hud.tween_requests.push(neopets_sim::hud::TweenRequest::Mote { selection: self.mote_panel.selection, word: k });
+                    if let Some(old) = old {
+                        self.hud.tween_requests.push(neopets_sim::hud::TweenRequest::MoteOut { word: k, old });
+                    }
                 }
                 Some((k, None)) => {
                     if self.equipment.clear_mote(h, k) {
                         self.cue_fixed(0xA4);
+                    }
+                    if let Some(old) = old {
+                        self.hud.tween_requests.push(neopets_sim::hud::TweenRequest::MoteOut { word: k, old });
                     }
                 }
                 None => {}
@@ -9531,8 +9555,8 @@ impl Play {
     /// Inventory), shared by every give: below 1 nothing; a map marks its number; a coin goes to
     /// the wallet with cue 0xA5 and the caption's running total; a once-per-area item already found
     /// here is refused; a stat-up raises both heroes with cue 0x9F and is not stored; anything else
-    /// is stored, capped at its carry limit Q, and at Q the world items of that id in the current
-    /// level are removed. Returns whether anything was added.
+    /// is stored, capped at its carry limit Q (the removal of world copies belongs to the pickup,
+    /// `remove_world_copies`). Returns whether anything was added.
     fn party_add(&mut self, id: u16, n: i32) -> bool {
         if n < 1 {
             return false;
@@ -9583,16 +9607,26 @@ impl Play {
         }
         self.state.give(id, n as u32);
         self.equipment_step();
+        true
+    }
+
+    /// SPEC-0021 Auto-collect step 7: after a pickup's add and its popup (which raised the
+    /// obtained count), when the carry limit Q is above 0 and the obtained count is Q or more,
+    /// every world item of that id in the world is removed (a dropped important copy's removal
+    /// gives it). Before, every give tested the held count, so a Black Feather (Q 5, 2 a pickup)
+    /// left the map at the third pickup instead of the fifth.
+    fn remove_world_copies(&mut self, pack: u32, id: u16) {
         let q = self.state.carry.get(id as usize).copied().unwrap_or(0);
-        if q > 0 && self.state.items.get(&id).is_some_and(|&held| held >= q) {
-            if let Some(pool) = self.pools.get_mut(&pack) {
-                let at_limit: Vec<usize> = pool.slots.iter().enumerate().filter(|(_, s)| s.is_some_and(|it| it.id == id)).map(|(i, _)| i).collect();
-                for i in at_limit {
-                    pool.take(i);
-                }
+        if q == 0 || u32::from(self.item_counts.get(&id).copied().unwrap_or(0)) < q {
+            return;
+        }
+        if let Some(pool) = self.pools.get_mut(&pack) {
+            let at_limit: Vec<usize> = pool.slots.iter().enumerate().filter(|(_, s)| s.is_some_and(|it| it.id == id)).map(|(i, _)| i).collect();
+            for i in at_limit {
+                pool.take(i);
             }
         }
-        true
+        self.reset_gives(pack);
     }
 
     /// SPEC-0021 Item showcase, start with quiet 0: when the item has showcase text and the
@@ -13673,7 +13707,7 @@ impl Play {
         let (p, f) = (self.player.loco.position(), unit(self.player.loco.facing));
         let pack = self.world.pack;
         let at = [p[0] + 5.5 * f[0], p[1] + 1.0, p[2] + 5.5 * f[2]];
-        let spawned = self.spawn_item(pack, neopets_sim::items::Spawn { id, point: at, placed: true, charm: false, s0: 1.0, s1: 1.0, delay: 0.0, larg: -1.0, direction: Some(f), flag: 0, map: 0, price: 0 });
+        let spawned = self.spawn_item_any(pack, neopets_sim::items::Spawn { id, point: at, placed: true, charm: false, s0: 1.0, s1: 1.0, delay: 0.0, larg: -1.0, direction: Some(f), flag: 0, map: 0, price: 0 });
         println!("placed item {id} at {at:?}: {spawned}");
     }
 
@@ -17691,7 +17725,26 @@ impl Play {
         }
     }
 
+    /// SPEC-0021 Spawning step 2, the carry-limit veto: an item whose carry limit Q is above 0
+    /// and whose obtained count (times obtained, the save's count table) has reached Q does not
+    /// spawn, so a quest item handed over or used stays gone after a reload (before, this build
+    /// spawned it again). This build's exception: the mosaic pieces 25 to 27 while the mosaic is
+    /// unfinished (flag 334 clear). In the original a piece placed in a visit that does not place
+    /// all three is gone for good, as the placed pieces are not saved and the veto refuses it
+    /// (SPEC-0044 U10), so the mosaic can never be finished; here the piece lies on the map again.
+    fn at_carry_limit(&self, id: u16) -> bool {
+        carry_limit_reached(id, self.state.flag(334), self.state.carry.get(id as usize).copied().unwrap_or(0), self.item_counts.get(&id).copied().unwrap_or(0))
+    }
+
     fn spawn_item(&mut self, pack: u32, s: neopets_sim::items::Spawn) -> bool {
+        if self.at_carry_limit(s.id) {
+            return false;
+        }
+        self.spawn_item_any(pack, s)
+    }
+
+    /// The spawn with no carry-limit veto (the developer menu's drop and the diagnostics).
+    fn spawn_item_any(&mut self, pack: u32, s: neopets_sim::items::Spawn) -> bool {
         let world = [&self.world].into_iter().chain(self.other.as_ref()).find(|w| w.pack == pack);
         let ground = |x: f32, z: f32, c: f32| world.and_then(|w| w.ground_at(x, z, c));
         let rng = &mut self.rng;
@@ -17945,6 +17998,7 @@ impl Play {
             self.apply(&hook);
             // The world-item pickup starts the showcase with quiet 0.
             self.start_showcase(it.id, pack);
+            self.remove_world_copies(pack, it.id);
         }
     }
 
@@ -26032,13 +26086,13 @@ impl Play {
         };
         let mut n = 0;
         for id in neopets_sim::items::coin_split(141, &self.coins.0, &self.coins.1) {
-            n += self.spawn_item(pack, spawn(id, false)) as usize;
+            n += self.spawn_item_any(pack, spawn(id, false)) as usize;
         }
         if item == 0 {
             return n;
         }
         let charm = self.item_kind(item) == 17;
-        n + self.spawn_item(pack, spawn(item, charm)) as usize
+        n + self.spawn_item_any(pack, spawn(item, charm)) as usize
     }
 
     /// Developer menu: both heroes to full health and magic.
@@ -27347,6 +27401,30 @@ mod tests {
         assert_eq!(s[3], plain[3]);
         assert_eq!(s[0], plain[0]);
     }
+
+    #[test]
+    fn the_spawner_vetoes_an_item_at_its_carry_limit() {
+        // A quest item (limit 1) once obtained is not placed again; a Venom Vial (5) until 5.
+        assert!(carry_limit_reached(40, false, 1, 1));
+        assert!(!carry_limit_reached(40, false, 1, 0));
+        assert!(!carry_limit_reached(70, false, 5, 4));
+        assert!(carry_limit_reached(70, false, 5, 5));
+        // No limit, no veto.
+        assert!(!carry_limit_reached(70, false, 0, 9));
+        // The mosaic pieces lie on the map again until the mosaic is finished (SPEC-0044 U10).
+        assert!(!carry_limit_reached(26, false, 1, 1));
+        assert!(carry_limit_reached(26, true, 1, 1));
+    }
+}
+
+/// SPEC-0044 V8, the spawner's veto: an item with a carry limit (`limit` above 0) is not placed
+/// once the obtained count reaches it. The mosaic pieces (25 to 27) are exempt until flag 334
+/// (the mosaic finished), this build's fix of the original's soft-lock (SPEC-0044 U10).
+fn carry_limit_reached(id: u16, mosaic_done: bool, limit: u32, obtained: u8) -> bool {
+    if (25..=27).contains(&id) && !mosaic_done {
+        return false;
+    }
+    limit > 0 && u32::from(obtained) >= limit
 }
 
 fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {

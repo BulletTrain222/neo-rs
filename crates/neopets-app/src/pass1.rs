@@ -30,8 +30,9 @@ impl Plugin for Pass1Plugin {
 
 #[derive(Clone, Copy, Debug, Default, ShaderType)]
 pub struct Pass1Params {
-    /// x: 1 for an environment map; y: 0 add by source alpha, 1 add by FIX, 2 alpha blend;
-    /// z: FIX / 128.
+    /// x: 1 for an environment map; y: 0 add by source alpha, 1 add by FIX, 2 alpha blend, 3
+    /// opaque (mask), 4 program 6's highlight, 5 add in display space (`gamma_add`); z: FIX /
+    /// 128.
     pub mode: Vec4,
     /// The scroll offset (u, v).
     pub offset: Vec4,
@@ -107,6 +108,18 @@ pub fn env_base_for(texture: Handle<Image>, alpha: Option<u64>) -> Pass1Material
 /// passes the mask (128 in every hero texel).
 pub fn highlight(texture: Handle<Image>) -> Pass1Material {
     Pass1Material { params: Pass1Params { mode: Vec4::new(0.0, 4.0, 1.0, 0.0), offset: Vec4::ZERO }, texture, blend: false, mask: true }
+}
+
+/// The material of a scrolling world part with an additive ALPHA (Cs x As + Cd, 0x48; 986's
+/// window rays, parts 74 and 75): the GS adds on the frame's display-space bytes, so a vertex
+/// alpha of 12 / 128 over a dark wall adds about 18 of 255. Added in linear light the same term
+/// lit the dark room's walls red (about 70 of 255; user reports 340 and 341: the original's
+/// rays are faint shafts). The add here is (r + g)^2.2 - r^2.2 with g the display-space source
+/// term (texel x vertex colour x As) and r a dark reference of 0.05 (this build's stand-in for
+/// the destination, which a fixed blend cannot read): exact on black, a little under the GS on
+/// brighter pixels.
+pub fn gamma_add(texture: Handle<Image>) -> Pass1Material {
+    Pass1Material { params: Pass1Params { mode: Vec4::new(0.0, 5.0, 0.0, 0.0), offset: Vec4::ZERO }, texture, blend: false, mask: false }
 }
 
 /// The blend kind and FIX scale of an ALPHA register value (fields A, B, C, D in bits 0 to 7,
@@ -203,6 +216,19 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         uv = vec2<f32>(0.5 * (1.0 - r.z), 0.5 * (1.0 + r.y));
     }
     let t = textureSample(pass1_texture, pass1_sampler, uv);
+    // Mode y 5 (`gamma_add`): an additive world part added in the GS's display space against a
+    // dark reference r: (r + g)^2.2 - r^2.2, g = gamma(texel x colour) x As.
+    if pass1.mode.y > 4.5 {
+        var lin = t.rgb;
+        var a = t.a;
+#ifdef VERTEX_COLORS
+        lin = lin * in.color.rgb;
+        a = a * in.color.a;
+#endif
+        let r = vec3<f32>(0.05);
+        let g = pow(max(lin, vec3<f32>(0.0)), vec3<f32>(1.0 / 2.2)) * a;
+        return vec4<f32>(pow(r + g, vec3<f32>(2.2)) - pow(r, vec3<f32>(2.2)), 0.0);
+    }
     // Program 6's highlight 2 (mode y 4): texel x colour + the vertex alpha per channel, in the
     // GS's gamma space and clamped at full; solid where the texel alpha passes the mask.
     if pass1.mode.y > 3.5 {
@@ -264,5 +290,13 @@ mod tests {
         assert!(!effect_part_blends(true, Some(0x68 | (64 << 32))));
         assert!(!effect_part_blends(true, None));
         assert!(!effect_part_blends(false, Some(0x44)));
+    }
+
+    #[test]
+    fn the_gamma_add_material_adds_without_depth() {
+        // Reports 340 and 341: the 986 window rays add in display space and write no depth.
+        let m = gamma_add(Handle::default());
+        assert_eq!(m.params.mode.y, 5.0);
+        assert!(!m.blend && !m.mask);
     }
 }
