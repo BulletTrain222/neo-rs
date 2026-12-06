@@ -8,8 +8,9 @@
 //! 0x33, then two ticks, then until the fade reaches its target; then the cloak swap (the
 //! cloak comes off); two more ticks; a fade back to clear over 8 ticks; the hero's state 1.
 //!
-//! This build's choice (user's report 333): the rope gun, which the original enters from the
-//! attack step, does not start the task; the host leaves it out.
+//! This build's choices: the rope gun, which the original enters from the attack step, does not
+//! start the task (user's report 333), and neither does an attack: the hero attacks and guards
+//! under the cloak and keeps it on (the user's request); only the hit reaction takes it off.
 
 /// The effect started at the hero (effect bank 3).
 pub const EFFECT: i32 = 0xFB8;

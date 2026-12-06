@@ -6154,14 +6154,14 @@ impl Play {
             self.player.r_attack = Some(if self.player.gesture.mode == 0 && locked.is_some_and(|d| d < 5.0) { RobertaAttack::start_at(5) } else { RobertaAttack::start_with(self.player.gesture.mode) });
             self.draw_items(true);
         }
-        // The air attack: in states 7 to 11, not phases 6, 7 or 9, used once a jump, with no Tattered Cloak
-        // and a wand in her own entry.
+        // The air attack: in states 7 to 11, not phases 6, 7 or 9, used once a jump, and a wand in
+        // her own entry. (The original also needs no Tattered Cloak; here the weapons work under
+        // it: this build's choice, the user's request.)
         if self.player.r_attack.is_none()
             && (input.attack || input.circle_held)
             && (7..=11).contains(&self.player.loco.state)
             && !matches!(self.player.loco.phase, 6 | 7 | 9)
             && self.player.loco.air_free()
-            && !self.wears_cloak(1)
             && self.equipment.entries[0][1].is_some()
         {
             self.player.loco.use_air();
@@ -7105,7 +7105,8 @@ impl Play {
     }
 
     /// SPEC-0021 Tattered Cloak: hero h wears the cloak (the wearing query, and the tests of the
-    /// shield draw, the L1 guard, the held items, the air attacks and enemy perception).
+    /// held items and enemy perception; the original's tests of the shield draw, the L1 guard
+    /// and the air attacks are left off here, the weapons working under the cloak).
     pub fn wears_cloak(&self, h: usize) -> bool {
         self.cloak_worn[h.min(1)]
     }
@@ -7137,16 +7138,13 @@ impl Play {
     }
 
     /// SPEC-0021 Tattered Cloak, the removal sequence (neopets_sim::cloak), after the hero's
-    /// motion, edge and rope steps: an attack start (state 13) while the hero wears the cloak
-    /// starts it (the hurt reaction starts it in `hero_hit`), then its step of this tick. The
-    /// rope gun, entered from the attack step, has left state 13 by now, so it keeps the cloak
-    /// on: this build's choice (user's report 333).
+    /// motion, edge and rope steps: its step of this tick (the hurt reaction starts it in
+    /// `hero_hit`). In the original an attack start (state 13) while the hero wears the cloak
+    /// starts it too; here the hero attacks and guards under the cloak and keeps it on (this
+    /// build's choice, the user's request; the rope gun already kept it, report 333).
     fn cloak_step(&mut self) {
         use neopets_sim::cloak::{self, Step};
         let h = self.hero_index.min(1);
-        if self.player.cloak_off.is_none() && self.wears_cloak(h) && self.player.loco.state == hero_states::ATTACK {
-            self.player.cloak_off = Some(cloak::Removal::default());
-        }
         let Some(mut task) = self.player.cloak_off.take() else { return };
         let one_shot = self.player.loco.state == neopets_sim::hero::ONE_SHOT;
         let fade_done = self.fade.alpha == self.fade.target;
@@ -9253,8 +9251,10 @@ impl Play {
     /// SPEC-0046 Held items, focus hero, steps 1 and 2: the shield (resource 560 + s; on the arm
     /// at W5 while raised, else stowed on the back with axes (-X8, Z8, Y8) at T8, Tor only) and
     /// the weapon (resource 544 + w; in the hand at W0 while drawn, else sheathed with axes (Y6,
-    /// Z6, X6) at T6, which only Tor has). Nothing while the cloak is worn or the hero is not
-    /// drawn. Each entry: the resource, the frame and the rescale rule of the stowed forms.
+    /// Z6, X6) at T6, which only Tor has). Nothing while the hero is not drawn. Under the
+    /// Tattered Cloak (the original draws nothing while it is worn) the weapon and shield show
+    /// only while out: the drawn weapon in the hand and the raised shield on the arm, nothing on
+    /// the back or in the sheath (this build's choice, the user's request). Each entry: the resource, the frame and the rescale rule of the stowed forms.
     /// SPEC-0046 Hero-item effect matrices; SPEC-0023 section 25: Tor's weapon and shield Mote
     /// glow. With Tor selected and a Mote in word 2 (weapon) or word 1 (shield), common model
     /// 299 + (weapon id - 98) for weapons 98 to 105, or 307 + (shield id - 106), at the item's
@@ -9293,15 +9293,18 @@ impl Play {
 
     pub fn hero_items(&self) -> Vec<(u32, neopets_data::anim::Affine, HeroItemScale)> {
         let mut out = Vec::new();
-        if self.wears_cloak(self.hero_index) || self.player.loco.state == hero_states::DEAD {
+        if self.player.loco.state == hero_states::DEAD {
             return out;
         }
+        let cloak = self.wears_cloak(self.hero_index);
         let neg = |v: [f32; 3]| v.map(|c| -c);
         if let (Some(id), 0) = (self.shield, self.hero_index) {
             let s = id as i32 - 106;
             if (0..=4).contains(&s) {
                 let frame = if self.player.shield_raised {
                     self.hero_attach(5).map(|w| (w, HeroItemScale::None))
+                } else if cloak {
+                    None
                 } else {
                     self.hero_attach(8).map(|w| (neopets_data::anim::Affine { cols: [neg(w.cols[0]), w.cols[2], w.cols[1]], t: w.t }, HeroItemScale::Shield))
                 };
@@ -9315,6 +9318,8 @@ impl Play {
             if (0..=15).contains(&w) {
                 let frame = if self.player.weapon_drawn {
                     self.hero_attach(0).map(|a| (a, HeroItemScale::None))
+                } else if cloak {
+                    None
                 } else {
                     self.hero_attach(6).map(|a| (neopets_data::anim::Affine { cols: [a.cols[1], a.cols[2], a.cols[0]], t: a.t }, HeroItemScale::Weapon))
                 };
@@ -14391,14 +14396,16 @@ impl Play {
                 self.sound.play(neopets_sim::sound::WEAPON, 14, neopets_sim::sound::Play::default());
             }
         }
-        // SPEC-0021 Tattered Cloak: the shield draw and the L1 guard need a held shield and no cloak.
-        self.player.loco.shield = self.shield.is_some() && !self.wears_cloak(self.hero_index);
+        // SPEC-0021 Tattered Cloak: the shield draw and the L1 guard need a held shield and, in the
+        // original, no cloak; here they work under the cloak (this build's choice, the user's
+        // request), as do the attacks.
+        self.player.loco.shield = self.shield.is_some();
         self.status_step();
         self.starlight_step();
         self.guard_step();
         self.player.loco.p1 = self.player.weapon_drawn;
         self.player.loco.roberta = self.hero_index == 1;
-        self.player.loco.air_ok = self.hero_index == 0 && !self.wears_cloak(self.hero_index);
+        self.player.loco.air_ok = self.hero_index == 0;
         // SPEC-0036 the stick step: Tor's 7 and 8 in the attack window; his power step 10 only with
         // Mote 162 (0xA2) in word 2 and the stick off centre, with no window test (corrected
         // 2026-11-09); Roberta's spins until the end clip, and her sub-state 14's turn.
@@ -21289,7 +21296,7 @@ impl Play {
     /// which starts its emitters, and keep-alive cue 3 plays on the shield slot. When the gate
     /// fails or the effect changes, its spawners are stopped and released and the count restarts.
     /// The shield Mote effect (2100 to 2106 by the shield Mote word): Tor's while his shield is
-    /// raised (a shield, the party flag, no cloak) at attach point 5's whole frame; Roberta's while
+    /// raised (a shield, the party flag; under the cloak too, this build) at attach point 5's whole frame; Roberta's while
     /// her shield effect has a live spawner, at its frame. Kept, moved and updated every pass.
     fn shield_fx_step(&mut self) {
         let table = self.effect_table.clone();
@@ -21335,7 +21342,7 @@ impl Play {
         let her_live = self.attack_fx.shield.is_some_and(|(_, hd)| self.effects.objects.get(hd).and_then(|o| o.as_ref()).is_some_and(|o| o.live()));
         let mote = self.equipment.motes[h][1].and_then(|m| usize::try_from(i32::from(m) - 160).ok()).and_then(|k| tb.shield_mote.get(k).copied()).filter(|&id| id >= 0);
         let placed = if h == 0 {
-            let up = shield.is_some() && self.player.shield_raised && !self.wears_cloak(0);
+            let up = shield.is_some() && self.player.shield_raised;
             up.then(|| self.hero_attach(5)).flatten().map(|a| ([a.cols[0], a.cols[1], a.cols[2]], a.t))
         } else {
             her_live.then_some((her_frame, her_at))
@@ -23982,10 +23989,10 @@ impl Play {
             // timer's threat sense, as player 1's.
             self.status_step();
             self.guard_step();
-            self.player.loco.shield = self.shield.is_some() && !self.wears_cloak(who);
+            self.player.loco.shield = self.shield.is_some();
             self.player.loco.p1 = self.player.weapon_drawn;
             self.player.loco.roberta = who == 1;
-            self.player.loco.air_ok = who == 0 && !self.wears_cloak(who);
+            self.player.loco.air_ok = who == 0;
             let stick_off = input.forward != 0.0 || input.side != 0.0;
             self.player.loco.stick_step = {
                 use neopets_sim::hero::StickStep::*;
