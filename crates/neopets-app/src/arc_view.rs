@@ -1,33 +1,34 @@
 //! This build's stand-in drawings of two Gelert Assassin effects that the specs do not name (asked
-//! as R-0310 (a) and (b)). Both looks are this build's own, made from textures drawn here (none are
-//! read from the disc), and shaped after the user's screenshots of the original.
+//! as R-0310 (a) and (b)). Both looks are this build's own, made here (nothing is read from the
+//! disc for them).
 //!
-//! - The light arc's beam (SPEC-0013 4.8; reports 280, 282 and 306): for now a solid beam from
-//!   ball A to ball B (the user's request of 2026-12-06, until R-0322 says how the original draws
-//!   it): one straight band, laid as pieces of about 3 units each turned about the beam's axis to
-//!   face the camera, a white core fading to a magenta edge, about twice as wide as the beam's hit
-//!   cylinder (radius 1.0), steady (no flicker). A round flare of the same colours sits on each ball. It is drawn from
-//!   `Play::gelert_arcs`, the live arcs' ball pairs of this tick; effect 4009 runs on him and on
-//!   both balls besides (`Play::arc_look`).
+//! - The light arc's beam (SPEC-0013 4.8; reports 280, 282 and 306): for now a solid cylinder
+//!   from ball A to ball B (the user's requests of 2026-12-06, until R-0322 says how the original
+//!   draws it), opaque and steady, with flat round ends. Its side is white down the middle and
+//!   magenta toward its outline as the camera sees it (the cylinder is turned about its own axis
+//!   each frame so its colours line up with the camera; a cylinder looks the same at any turn),
+//!   and each end is white in the middle and magenta at the rim. It is thicker than the beam's
+//!   hit cylinder (radius 1.0), about as thick as the band the user's pictures of the original
+//!   show. It is drawn from `Play::gelert_arcs`, the live arcs' ball pairs of this tick; effect
+//!   4009 runs on him and on both balls besides (`Play::arc_look`).
 //! - The rainbow dash (SPEC-0013 4.8, state 17 with clips 44 and 45; reports 283 and 307):
 //!   four-point star sparkles left in the air behind the boss while he runs between the rainbow
 //!   locators (points 0 to 7, not the end clip), each living 30 ticks and turning from yellow
-//!   through green, cyan and blue to purple as it ages.
+//!   through green, cyan and blue to purple as it ages; shaped after the user's screenshots of
+//!   the original.
 
+use bevy::asset::RenderAssetUsages;
+use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 
 use crate::{set_if, PlayState};
 
 /// Arcs drawn at once (the boss and, in principle, a clone).
 const ARCS: usize = 2;
-/// Beam pieces per arc and the length of each (a longer arc stretches its pieces).
-const PIECES: usize = 48;
-const PIECE: f32 = 3.0;
-/// The beam's full width (the hit cylinder is 2.0 across; the user's pictures of the original
-/// show a band about twice that).
-const WIDTH: f32 = 4.2;
-/// The flare drawn on each ball (its full width).
-const FLARE: f32 = 3.2;
+/// The beam cylinder's radius (the hit cylinder's is 1.0; the band in the user's pictures of the
+/// original looks about 3.6 across) and the sides around it.
+const RADIUS: f32 = 1.8;
+const SIDES: usize = 48;
 
 /// Sparkles alive at once, each one's life in ticks, sparkles started per dashing boss per tick.
 const SPARKS: usize = 360;
@@ -38,24 +39,15 @@ const SPARK_SIZE: f32 = 0.75;
 /// Its colours as it ages, newest first.
 const RAINBOW: [[f32; 3]; 6] = [[1.0, 0.95, 0.55], [0.95, 0.9, 0.25], [0.45, 1.0, 0.4], [0.3, 0.95, 1.0], [0.35, 0.5, 1.0], [0.75, 0.35, 1.0]];
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Kind {
-    Beam(usize),
-    Flare(usize),
-}
-
-/// One drawn piece of arc `arc`.
+/// The beam cylinder of an arc (its index in `Play::gelert_arcs`).
 #[derive(Component)]
-pub struct ArcPart {
-    arc: usize,
-    kind: Kind,
-}
+pub struct ArcBeam(usize);
 
 /// One pooled rainbow sparkle quad.
 #[derive(Component)]
 pub struct Spark(usize);
 
-/// A small integer hash to a value in -1..1 (flicker and placement; no game RNG is used).
+/// A small integer hash to a value in -1..1 (placement and twinkle; no game RNG is used).
 fn jitter(seed: u64, a: usize, i: usize, axis: u64) -> f32 {
     let mut x = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ (a as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F) ^ (i as u64).wrapping_mul(0x1656_67B1_9E37_79F9) ^ axis.wrapping_mul(0x27D4_EB2F_1656_67C5);
     x ^= x >> 31;
@@ -69,49 +61,66 @@ fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-const WHITE: [f32; 3] = [1.0, 0.92, 1.0];
+const WHITE: [f32; 3] = [1.0, 1.0, 1.0];
 const MAGENTA: [f32; 3] = [0.88, 0.22, 0.95];
 
-/// Colour and alpha at distance d from the centre, where 1 is the edge: white in the middle,
-/// magenta toward the edge, fading out over its last part.
-fn glow_texel(d: f32) -> [u8; 4] {
-    let m = smoothstep(0.34, 0.8, d);
-    let a = 1.0 - smoothstep(0.6, 1.0, d);
+/// The beam's colour at distance `d` from its middle as the camera sees it (0 the middle, 1 the
+/// outline): white, turning magenta toward the outline, as linear vertex colour.
+fn beam_colour(d: f32) -> [f32; 4] {
+    let m = smoothstep(0.4, 0.92, d);
     let c: [f32; 3] = std::array::from_fn(|k| WHITE[k] + (MAGENTA[k] - WHITE[k]) * m);
-    [(c[0] * 255.0) as u8, (c[1] * 255.0) as u8, (c[2] * 255.0) as u8, (a * 255.0) as u8]
+    Color::srgb(c[0], c[1], c[2]).to_linear().to_f32_array()
 }
 
-/// The solid beam: the same across its whole length (u), the glow across it (v).
-fn beam_image() -> Image {
-    const W: u32 = 4;
-    const H: u32 = 64;
-    let mut rgba = Vec::with_capacity((W * H * 4) as usize);
-    for y in 0..H {
-        let dv = ((y as f32 + 0.5) / H as f32 - 0.5).abs();
-        for _ in 0..W {
-            rgba.extend(glow_texel(dv / 0.46));
+/// The beam's cylinder: length 1 along x (from -0.5 to 0.5), radius 1, closed with a flat end at
+/// each side. Angle 0 around it is +z, the side turned to the camera, so a point at angle a looks
+/// sin a from the middle.
+fn beam_mesh() -> Mesh {
+    let (mut positions, mut normals, mut uvs, mut colours, mut indices) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let ring = |k: usize| {
+        let angle = std::f32::consts::TAU * k as f32 / SIDES as f32;
+        (angle.sin(), angle.cos())
+    };
+    // The side: a pair of vertices (one at each end) for each step around.
+    for k in 0..=SIDES {
+        let (y, z) = ring(k);
+        for x in [-0.5f32, 0.5] {
+            positions.push([x, y, z]);
+            normals.push([0.0, y, z]);
+            uvs.push([x + 0.5, k as f32 / SIDES as f32]);
+            colours.push(beam_colour(y.abs()));
         }
     }
-    let mut image = crate::rgba_image(W, H, rgba);
-    image.sampler = bevy::image::ImageSampler::linear();
-    image
-}
-
-/// The ball flare: a round flame of the same colours with ragged lobes.
-fn flare_image() -> Image {
-    const N: u32 = 64;
-    let mut rgba = Vec::with_capacity((N * N * 4) as usize);
-    for y in 0..N {
-        for x in 0..N {
-            let (dx, dy) = ((x as f32 + 0.5) / N as f32 - 0.5, (y as f32 + 0.5) / N as f32 - 0.5);
-            let angle = dy.atan2(dx);
-            let reach = 0.36 + 0.06 * (5.0 * angle).sin() + 0.04 * (9.0 * angle + 1.3).sin();
-            rgba.extend(glow_texel((dx * dx + dy * dy).sqrt() / reach));
+    for k in 0..SIDES as u32 {
+        let (l0, r0, l1, r1) = (2 * k, 2 * k + 1, 2 * k + 2, 2 * k + 3);
+        indices.extend([l0, r0, l1, r0, r1, l1]);
+    }
+    // The ends: a fan from a white middle to a magenta rim.
+    for x in [-0.5f32, 0.5] {
+        let centre = positions.len() as u32;
+        positions.push([x, 0.0, 0.0]);
+        normals.push([x.signum(), 0.0, 0.0]);
+        uvs.push([0.5, 0.5]);
+        colours.push(beam_colour(0.0));
+        for k in 0..=SIDES {
+            let (y, z) = ring(k);
+            positions.push([x, y, z]);
+            normals.push([x.signum(), 0.0, 0.0]);
+            uvs.push([0.5 + 0.5 * y, 0.5 + 0.5 * z]);
+            colours.push(beam_colour(1.0));
+        }
+        for k in 0..SIDES as u32 {
+            let (p, q) = (centre + 1 + k, centre + 2 + k);
+            indices.extend(if x > 0.0 { [centre, q, p] } else { [centre, p, q] });
         }
     }
-    let mut image = crate::rgba_image(N, N, rgba);
-    image.sampler = bevy::image::ImageSampler::linear();
-    image
+    let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colours);
+    mesh.insert_indices(Indices::U32(indices));
+    mesh
 }
 
 /// A four-point star: a soft centre and two thin crossed rays, white (the material tints it).
@@ -134,68 +143,47 @@ fn star_image() -> Image {
     image
 }
 
-fn additive(images: &mut Assets<Image>, materials: &mut Assets<StandardMaterial>, image: Image, colour: Color) -> Handle<StandardMaterial> {
-    materials.add(StandardMaterial { base_color: colour, base_color_texture: Some(images.add(image)), unlit: true, alpha_mode: AlphaMode::Add, double_sided: true, cull_mode: None, ..default() })
-}
-
 #[derive(Default)]
 pub struct Made {
     ready: bool,
     rainbow: Vec<Handle<StandardMaterial>>,
 }
 
-#[allow(clippy::too_many_arguments)]
+/// The light arc's beam: see the module notes.
 pub fn sync(
     mut commands: Commands,
     state: Option<Res<PlayState>>,
     cameras: Query<&GlobalTransform, (With<Camera3d>, Without<crate::water_reflect::MirrorCam>)>,
-    mut parts: Query<(&ArcPart, &mut Transform, &mut Visibility)>,
+    mut beams: Query<(&ArcBeam, &mut Transform, &mut Visibility)>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    mut images: ResMut<Assets<Image>>,
     mut made: Local<Made>,
 ) {
     let Some(state) = state else { return };
     if !made.ready {
         made.ready = true;
-        let quad = meshes.add(Rectangle::new(1.0, 1.0));
-        let beam = additive(&mut images, &mut materials, beam_image(), Color::WHITE);
-        let flare = additive(&mut images, &mut materials, flare_image(), Color::WHITE);
+        let cylinder = meshes.add(beam_mesh());
+        let beam = materials.add(StandardMaterial { base_color: Color::WHITE, unlit: true, ..default() });
         for arc in 0..ARCS {
-            for kind in (0..PIECES).map(Kind::Beam).chain((0..2).map(Kind::Flare)) {
-                let material = if matches!(kind, Kind::Beam(_)) { beam.clone() } else { flare.clone() };
-                commands.spawn((ArcPart { arc, kind }, Mesh3d(quad.clone()), MeshMaterial3d(material), Transform::default(), Visibility::Hidden, bevy::light::NotShadowCaster));
-            }
+            commands.spawn((ArcBeam(arc), Mesh3d(cylinder.clone()), MeshMaterial3d(beam.clone()), Transform::default(), Visibility::Hidden, bevy::light::NotShadowCaster));
         }
         return;
     }
     let play = &state.play;
     let Some(camera) = cameras.iter().next() else { return };
-    let (eye, turn) = (camera.translation(), camera.compute_transform().rotation);
-    let seed = play.ticks / 2;
-    for (part, mut t, mut vis) in &mut parts {
-        let Some(&(a, b)) = play.gelert_arcs.get(part.arc) else {
-            set_if(&mut vis, Visibility::Hidden);
-            continue;
-        };
-        let (a, b) = (Vec3::from(a), Vec3::from(b));
-        let length = a.distance(b);
-        let placed = match part.kind {
-            Kind::Beam(i) => {
-                let step = (length / PIECES as f32).max(PIECE);
-                let (from, to) = (i as f32 * step, ((i + 1) as f32 * step).min(length));
-                (to > from + 1e-3).then(|| {
-                    let along = (b - a) / length;
-                    let mid = a + along * (from + to) * 0.5;
-                    let width = along.cross(eye - mid).try_normalize().unwrap_or(Vec3::Y);
-                    Transform::from_translation(mid).with_rotation(Quat::from_mat3(&Mat3::from_cols(along, width, along.cross(width)))).with_scale(Vec3::new(to - from, WIDTH, 1.0))
-                })
-            }
-            Kind::Flare(k) => {
-                let spin = Quat::from_rotation_z(std::f32::consts::PI * jitter(seed, part.arc, k, 9));
-                Some(Transform::from_translation(if k == 0 { a } else { b }).with_rotation(turn * spin).with_scale(Vec3::splat(FLARE)))
-            }
-        };
+    let eye = camera.translation();
+    for (beam, mut t, mut vis) in &mut beams {
+        let placed = play.gelert_arcs.get(beam.0).and_then(|&(a, b)| {
+            let (a, b) = (Vec3::from(a), Vec3::from(b));
+            let length = a.distance(b);
+            (length > 1e-3).then(|| {
+                // The cylinder along A to B, its angle 0 (+z) turned to the camera.
+                let along = (b - a) / length;
+                let mid = (a + b) * 0.5;
+                let toward = (eye - mid).reject_from_normalized(along).try_normalize().unwrap_or_else(|| along.any_orthonormal_vector());
+                Transform::from_translation(mid).with_rotation(Quat::from_mat3(&Mat3::from_cols(along, toward.cross(along), toward))).with_scale(Vec3::new(length, RADIUS, RADIUS))
+            })
+        });
         match placed {
             Some(p) => {
                 set_if(&mut t, p);
