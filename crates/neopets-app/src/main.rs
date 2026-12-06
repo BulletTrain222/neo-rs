@@ -8536,6 +8536,17 @@ fn play_trace(
         if std::env::var("NEOPETS_TRACE_ATTACK").is_ok_and(|v| v.split(',').any(|t| t.trim().parse::<u64>().ok() == Some(play.ticks))) {
             input.attack = true;
         }
+        // NEOPETS_TRACE_ATTACK_HOLD="n-m": the attack pressed on tick n and held through tick m
+        // (the hold and power sub-states; diagnostic).
+        if let Some((a, b)) = std::env::var("NEOPETS_TRACE_ATTACK_HOLD").ok().and_then(|v| {
+            let (a, b) = v.split_once('-')?;
+            Some((a.trim().parse::<u64>().ok()?, b.trim().parse::<u64>().ok()?))
+        }) {
+            if (a..=b).contains(&play.ticks) {
+                input.attack |= play.ticks == a;
+                input.attack_held = true;
+            }
+        }
         input.square |= story_order.square;
         input.jump |= story_order.jump;
         input.attack |= story_order.attack;

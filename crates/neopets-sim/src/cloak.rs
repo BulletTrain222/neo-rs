@@ -10,7 +10,8 @@
 //!
 //! This build's choices: the rope gun, which the original enters from the attack step, does not
 //! start the task (user's report 333), and neither does an attack: the hero attacks and guards
-//! under the cloak and keeps it on (the user's request); only the hit reaction takes it off.
+//! under the cloak and keeps it on (the user's request); only a hit takes it off, and every
+//! unblocked hit does, also one landing in the attack sub-states that skip the hit reaction.
 
 /// The effect started at the hero (effect bank 3).
 pub const EFFECT: i32 = 0xFB8;

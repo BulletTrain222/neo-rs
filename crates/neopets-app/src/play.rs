@@ -18058,11 +18058,14 @@ impl Play {
             self.player.attack = None;
             // The 32/192 flinch reads Tor's weapon entry for both heroes (SPEC-0036 state 17).
             self.player.loco.hurt(self.equipment.entries[0][0].is_some());
-            // SPEC-0021 Tattered Cloak: a hit reaction while cloaked starts the removal sequence
-            // (it runs from the next hero step; user's report 332).
-            if self.wears_cloak(h) && self.player.cloak_off.is_none() {
-                self.player.cloak_off = Some(neopets_sim::cloak::Removal::default());
-            }
+        }
+        // SPEC-0021 Tattered Cloak: a hit reaction while cloaked starts the removal sequence (it
+        // runs from the next hero step; user's report 332). This build's choice (the user's
+        // request, 2026-12-06: the cloak comes off only when the hero is hit, and then always):
+        // an unblocked hit starts it in the attack sub-states that skip the hurt reaction too,
+        // and the sequence's start ends the attack. A blocked hit (and a poison tick) keeps it.
+        if !blocked && self.wears_cloak(h) && self.player.cloak_off.is_none() {
+            self.player.cloak_off = Some(neopets_sim::cloak::Removal::default());
         }
         self.player.hero_hp -= damage;
         // SPEC-0046 Per-frame draw order (correction answered 2026-11-28): a zero-damage hit
