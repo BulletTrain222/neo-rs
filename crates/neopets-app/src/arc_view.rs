@@ -2,14 +2,13 @@
 //! as R-0310 (a) and (b)). Both looks are this build's own, made from textures drawn here (none are
 //! read from the disc), and shaped after the user's screenshots of the original.
 //!
-//! - The light arc's beam (SPEC-0013 4.8; reports 280, 282 and 306, and the user's pictures of the
-//!   original of 2026-12-06): a flame band from ball A to ball B, a lavender-white core streaked
-//!   with magenta and a magenta fringe whose edges billow and peak like flames, about twice as wide
-//!   as the beam's hit cylinder (radius 1.0). It is laid as pieces of about 3 units, each a quad
-//!   turned about the beam's axis to face the camera; one flame strip runs on across eight pieces,
-//!   and the whole band re-picks one of four strips every 2 ticks so it flickers. A flare of the
-//!   same colours sits on each ball. It is drawn from `Play::gelert_arcs`, the live arcs' ball
-//!   pairs of this tick; effect 4009 runs on him and on both balls besides (`Play::arc_look`).
+//! - The light arc's beam (SPEC-0013 4.8; reports 280, 282 and 306): for now a solid beam from
+//!   ball A to ball B (the user's request of 2026-12-06, until R-0322 says how the original draws
+//!   it): one straight band, laid as pieces of about 3 units each turned about the beam's axis to
+//!   face the camera, a white core fading to a magenta edge, about twice as wide as the beam's hit
+//!   cylinder (radius 1.0), steady (no flicker). A round flare of the same colours sits on each ball. It is drawn from
+//!   `Play::gelert_arcs`, the live arcs' ball pairs of this tick; effect 4009 runs on him and on
+//!   both balls besides (`Play::arc_look`).
 //! - The rainbow dash (SPEC-0013 4.8, state 17 with clips 44 and 45; reports 283 and 307):
 //!   four-point star sparkles left in the air behind the boss while he runs between the rainbow
 //!   locators (points 0 to 7, not the end clip), each living 30 ticks and turning from yellow
@@ -21,17 +20,12 @@ use crate::{set_if, PlayState};
 
 /// Arcs drawn at once (the boss and, in principle, a clone).
 const ARCS: usize = 2;
-/// Flame pieces per arc and the length of each (a longer arc stretches its pieces).
+/// Beam pieces per arc and the length of each (a longer arc stretches its pieces).
 const PIECES: usize = 48;
 const PIECE: f32 = 3.0;
-/// The band's full width (the hit cylinder is 2.0 across; the user's pictures of the original
+/// The beam's full width (the hit cylinder is 2.0 across; the user's pictures of the original
 /// show a band about twice that).
 const WIDTH: f32 = 4.2;
-/// Flame strips to flicker between.
-const STRIPS: usize = 4;
-/// Pieces one strip spans: each piece shows its eighth of the strip, so the flame's lobes run on
-/// across the pieces with no repeat at each piece's ends.
-const SPAN: usize = 8;
 /// The flare drawn on each ball (its full width).
 const FLARE: f32 = 3.2;
 
@@ -46,7 +40,7 @@ const RAINBOW: [[f32; 3]; 6] = [[1.0, 0.95, 0.55], [0.95, 0.9, 0.25], [0.45, 1.0
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
-    Piece(usize),
+    Beam(usize),
     Flare(usize),
 }
 
@@ -78,50 +72,24 @@ fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
 const WHITE: [f32; 3] = [1.0, 0.92, 1.0];
 const MAGENTA: [f32; 3] = [0.88, 0.22, 0.95];
 
-/// Colour and alpha at distance d from the centre, where 1 is the flame's edge; streak (0 to 1)
-/// mixes magenta into the core as well.
-fn flame_texel(d: f32, streak: f32) -> [u8; 4] {
-    let m = smoothstep(0.34, 0.8, d).max(0.8 * streak);
+/// Colour and alpha at distance d from the centre, where 1 is the edge: white in the middle,
+/// magenta toward the edge, fading out over its last part.
+fn glow_texel(d: f32) -> [u8; 4] {
+    let m = smoothstep(0.34, 0.8, d);
     let a = 1.0 - smoothstep(0.6, 1.0, d);
     let c: [f32; 3] = std::array::from_fn(|k| WHITE[k] + (MAGENTA[k] - WHITE[k]) * m);
     [(c[0] * 255.0) as u8, (c[1] * 255.0) as u8, (c[2] * 255.0) as u8, (a * 255.0) as u8]
 }
 
-/// Flame strip s, spanning `SPAN` pieces: u runs along the beam, v across it (0 the top edge).
-/// Each edge's reach is a sum of whole-period waves, so the strip's ends meet and it repeats along
-/// a long beam without a seam. The top edge licks higher than the bottom. The waves run from one
-/// to eight pieces long down to about a third of a piece, so the edges billow in uneven soft lobes
-/// as in the user's pictures of the original.
-fn flame_strip(s: usize) -> Image {
-    const W: u32 = 128 * SPAN as u32;
+/// The solid beam: the same across its whole length (u), the glow across it (v).
+fn beam_image() -> Image {
+    const W: u32 = 4;
     const H: u32 = 64;
-    let edge = |u: f32, side: u64, base: f32, amp: f32| {
-        let mut e = base;
-        for (j, k) in [1.0f32, 3.0, 5.0, 8.0, 13.0, 21.0, 34.0].into_iter().enumerate() {
-            let phase = std::f32::consts::PI * jitter(s as u64, j, 0, side);
-            let w = amp * (0.5 + 0.5 * jitter(s as u64, j, 1, side).abs()) / (1.0 + j as f32 * 0.35);
-            e += w * (std::f32::consts::TAU * k * u + phase).sin();
-        }
-        e.clamp(0.2, 0.5)
-    };
     let mut rgba = Vec::with_capacity((W * H * 4) as usize);
     for y in 0..H {
-        let dv = (y as f32 + 0.5) / H as f32 - 0.5;
-        for x in 0..W {
-            let u = x as f32 / W as f32;
-            let reach = if dv < 0.0 { edge(u, 0, 0.38, 0.16) } else { edge(u, 1, 0.34, 0.11) };
-            // Magenta streaks drawn out along the beam through the white core (the user's
-            // pictures): five thin lanes across the band, each wandering a little in v and broken
-            // into dashes of about one to three units along it.
-            let streak = (0..5usize)
-                .map(|l| {
-                    let k = [3.0f32, 5.0, 7.0, 9.0, 11.0][l];
-                    let lane = (l as f32 - 2.0) * 0.1 + 0.035 * (std::f32::consts::TAU * k * u + std::f32::consts::PI * jitter(s as u64, l, 3, 0)).sin();
-                    let on = (std::f32::consts::TAU * (k + 1.0) * u + std::f32::consts::PI * jitter(s as u64, l, 4, 0)).sin().max(0.0);
-                    (-((dv - lane) / 0.03).powi(2)).exp() * on
-                })
-                .fold(0.0f32, f32::max);
-            rgba.extend(flame_texel(dv.abs() / reach, streak));
+        let dv = ((y as f32 + 0.5) / H as f32 - 0.5).abs();
+        for _ in 0..W {
+            rgba.extend(glow_texel(dv / 0.46));
         }
     }
     let mut image = crate::rgba_image(W, H, rgba);
@@ -138,7 +106,7 @@ fn flare_image() -> Image {
             let (dx, dy) = ((x as f32 + 0.5) / N as f32 - 0.5, (y as f32 + 0.5) / N as f32 - 0.5);
             let angle = dy.atan2(dx);
             let reach = 0.36 + 0.06 * (5.0 * angle).sin() + 0.04 * (9.0 * angle + 1.3).sin();
-            rgba.extend(flame_texel((dx * dx + dy * dy).sqrt() / reach, 0.0));
+            rgba.extend(glow_texel((dx * dx + dy * dy).sqrt() / reach));
         }
     }
     let mut image = crate::rgba_image(N, N, rgba);
@@ -172,7 +140,7 @@ fn additive(images: &mut Assets<Image>, materials: &mut Assets<StandardMaterial>
 
 #[derive(Default)]
 pub struct Made {
-    strips: Vec<Handle<StandardMaterial>>,
+    ready: bool,
     rainbow: Vec<Handle<StandardMaterial>>,
 }
 
@@ -181,36 +149,22 @@ pub fn sync(
     mut commands: Commands,
     state: Option<Res<PlayState>>,
     cameras: Query<&GlobalTransform, (With<Camera3d>, Without<crate::water_reflect::MirrorCam>)>,
-    mut parts: Query<(&ArcPart, &mut Transform, &mut Visibility, &mut MeshMaterial3d<StandardMaterial>)>,
+    mut parts: Query<(&ArcPart, &mut Transform, &mut Visibility)>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
     mut made: Local<Made>,
 ) {
     let Some(state) = state else { return };
-    if made.strips.is_empty() {
+    if !made.ready {
+        made.ready = true;
         let quad = meshes.add(Rectangle::new(1.0, 1.0));
-        // Piece j of a span shows the strip's u from j / SPAN to (j + 1) / SPAN.
-        let spans: Vec<Handle<Mesh>> = (0..SPAN)
-            .map(|j| {
-                let mut mesh = Mesh::from(Rectangle::new(1.0, 1.0));
-                if let Some(bevy::mesh::VertexAttributeValues::Float32x2(uv)) = mesh.attribute_mut(Mesh::ATTRIBUTE_UV_0) {
-                    for t in uv.iter_mut() {
-                        t[0] = (j as f32 + t[0]) / SPAN as f32;
-                    }
-                }
-                meshes.add(mesh)
-            })
-            .collect();
-        made.strips = (0..STRIPS).map(|s| additive(&mut images, &mut materials, flame_strip(s), Color::WHITE)).collect();
+        let beam = additive(&mut images, &mut materials, beam_image(), Color::WHITE);
         let flare = additive(&mut images, &mut materials, flare_image(), Color::WHITE);
         for arc in 0..ARCS {
-            for kind in (0..PIECES).map(Kind::Piece).chain((0..2).map(Kind::Flare)) {
-                let (mesh, material) = match kind {
-                    Kind::Flare(_) => (quad.clone(), flare.clone()),
-                    Kind::Piece(i) => (spans[i % SPAN].clone(), made.strips[0].clone()),
-                };
-                commands.spawn((ArcPart { arc, kind }, Mesh3d(mesh), MeshMaterial3d(material), Transform::default(), Visibility::Hidden, bevy::light::NotShadowCaster));
+            for kind in (0..PIECES).map(Kind::Beam).chain((0..2).map(Kind::Flare)) {
+                let material = if matches!(kind, Kind::Beam(_)) { beam.clone() } else { flare.clone() };
+                commands.spawn((ArcPart { arc, kind }, Mesh3d(quad.clone()), MeshMaterial3d(material), Transform::default(), Visibility::Hidden, bevy::light::NotShadowCaster));
             }
         }
         return;
@@ -219,7 +173,7 @@ pub fn sync(
     let Some(camera) = cameras.iter().next() else { return };
     let (eye, turn) = (camera.translation(), camera.compute_transform().rotation);
     let seed = play.ticks / 2;
-    for (part, mut t, mut vis, mut material) in &mut parts {
+    for (part, mut t, mut vis) in &mut parts {
         let Some(&(a, b)) = play.gelert_arcs.get(part.arc) else {
             set_if(&mut vis, Visibility::Hidden);
             continue;
@@ -227,21 +181,13 @@ pub fn sync(
         let (a, b) = (Vec3::from(a), Vec3::from(b));
         let length = a.distance(b);
         let placed = match part.kind {
-            Kind::Piece(i) => {
+            Kind::Beam(i) => {
                 let step = (length / PIECES as f32).max(PIECE);
                 let (from, to) = (i as f32 * step, ((i + 1) as f32 * step).min(length));
                 (to > from + 1e-3).then(|| {
                     let along = (b - a) / length;
-                    let (p, q) = (a + along * from, a + along * to);
-                    let mid = (p + q) * 0.5;
-                    // The band's top edge (the higher licks) kept upward.
+                    let mid = a + along * (from + to) * 0.5;
                     let width = along.cross(eye - mid).try_normalize().unwrap_or(Vec3::Y);
-                    let width = if width.y < 0.0 { -width } else { width };
-                    // One strip for the whole band at a time, so its lobes run on from piece to piece.
-                    let strip = (jitter(seed, part.arc, 0, 7).abs() * STRIPS as f32) as usize % STRIPS;
-                    if material.0 != made.strips[strip] {
-                        material.0 = made.strips[strip].clone();
-                    }
                     Transform::from_translation(mid).with_rotation(Quat::from_mat3(&Mat3::from_cols(along, width, along.cross(width)))).with_scale(Vec3::new(to - from, WIDTH, 1.0))
                 })
             }
