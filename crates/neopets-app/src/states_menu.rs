@@ -57,6 +57,22 @@ impl Entry {
     }
 }
 
+/// Whole wheel notches from this frame's wheel turns ((line units, y) each; up is positive):
+/// lines count one each, pixels 40 to a row, the remainder kept in `rest`.
+fn wheel_steps(turns: impl Iterator<Item = (bool, f32)>, rest: &mut f32) -> i32 {
+    let mut steps = 0.0;
+    for (lines, y) in turns {
+        if lines {
+            steps += y;
+        } else {
+            *rest += y / 40.0;
+        }
+    }
+    let whole = rest.trunc();
+    *rest -= whole;
+    (steps + whole).round() as i32
+}
+
 fn read_entries() -> Vec<Entry> {
     let dir = crate::states_dir();
     let mut v: Vec<Entry> = std::fs::read_dir(&dir)
@@ -109,8 +125,13 @@ pub fn states_menu(
     mut panels: Query<(Entity, &mut Text), With<StatesPanel>>,
     mut movies: Option<ResMut<crate::movie_view::Movies>>,
     settings: Res<crate::display::DisplaySettings>,
+    mut wheel: MessageReader<bevy::input::mouse::MouseWheel>,
+    mut wheel_rest: Local<f32>,
 ) {
     let typed: Vec<Key> = typed.read().filter(|k| k.state.is_pressed()).map(|k| k.logical_key.clone()).collect();
+    // The mouse wheel moves the cursor a row a notch (user report 343); a touchpad's pixels add
+    // up to rows of 40. Read every frame, so turns made while the list is shut are dropped.
+    let notches = wheel_steps(wheel.read().map(|w| (w.unit == bevy::input::mouse::MouseScrollUnit::Line, w.y)), &mut wheel_rest);
     let Some(mut play) = play else { return };
     // NEOPETS_LOAD_STATE=name (or id): that save state loaded once, as soon as play has run a
     // few ticks (over a new game's opening movies, which are dropped), as the list's Enter does
@@ -207,6 +228,11 @@ pub fn states_menu(
         }
         if keys.just_pressed(KeyCode::ArrowUp) || pad(GamepadButton::DPadUp) {
             menu.cursor = (menu.cursor + rows - 1) % rows;
+            menu.confirm = None;
+        }
+        // The wheel: up moves up the list, down moves down; it stops at the ends.
+        if notches != 0 {
+            menu.cursor = (menu.cursor as i32 - notches).clamp(0, rows as i32 - 1) as usize;
             menu.confirm = None;
         }
         let enter = typed.contains(&Key::Enter) || pad(GamepadButton::South);
@@ -364,6 +390,17 @@ pub fn states_menu(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_wheel_moves_a_row_a_notch() {
+        let mut rest = 0.0;
+        assert_eq!(wheel_steps([(true, 1.0), (true, 1.0)].into_iter(), &mut rest), 2);
+        assert_eq!(wheel_steps([(true, -1.0)].into_iter(), &mut rest), -1);
+        // A touchpad: 30 pixels make no row, 30 more make one, with 20 kept.
+        assert_eq!(wheel_steps([(false, 30.0)].into_iter(), &mut rest), 0);
+        assert_eq!(wheel_steps([(false, 30.0)].into_iter(), &mut rest), 1);
+        assert!((rest - 0.5).abs() < 1e-6);
+    }
 
     #[test]
     fn a_row_names_the_place_like_the_emulator_section() {

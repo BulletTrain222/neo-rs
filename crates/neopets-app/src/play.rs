@@ -2396,6 +2396,10 @@ pub struct Play {
     pub generation: u32,
     /// A front-end page other than play is up (the world is frozen and the HUD hidden).
     pub menu_open: bool,
+    /// A page was up on the last frame, frozen or not: a page a co-op player opens while the game
+    /// plays on (`coop::live_page`) leaves `menu_open` off, so the pause cue keys on this
+    /// (user reports 346 to 348: the cue played again every tick in split screen).
+    pub page_shown: bool,
     /// SPEC-0033 Behavior 1C: the rumble manager, its presets and Tor's leap-landing request
     /// (preset, seconds, magnitude) from the boot program, and the motor send of this tick for
     /// the window to pass to the first controller's large motor.
@@ -3278,6 +3282,7 @@ impl Play {
             spawned: false,
             generation: 0,
             menu_open: false,
+            page_shown: false,
             rumble_presets: Vec::new(),
             other_marker: -1,
             replace_after_movie: false,
@@ -25183,6 +25188,19 @@ impl Play {
         self.sound.play(neopets_sim::sound::MAIN, cue, neopets_sim::sound::Play::default());
     }
 
+    /// The streams' voice level for the Sound page's Ambience level: the stream step's ceiling
+    /// holds the original's default gain (`STREAM_GAIN`), so the voices are scaled by the level
+    /// over it (1.0 at the default 75%).
+    pub fn stream_scale(&self) -> f32 {
+        self.sound_levels.ambience() / STREAM_GAIN
+    }
+
+    /// A cue at the default volume on the Sound page's Menu sounds level (the pause and unpause
+    /// cues: user report 348, they followed the Sound effects level).
+    pub fn cue_menu(&mut self, cue: i32) {
+        self.sound.play(neopets_sim::sound::MAIN, cue, neopets_sim::sound::Play { group: Some(neopets_sim::sound::MENU), ..Default::default() });
+    }
+
     /// SPEC-0009 Per-tick controller, the parts this build has: the current world's music row
     /// (its type-1001 key looked up in the value table; 193, the default row, when absent), the
     /// run-time flag, and the stream step with the ceiling trunc(Cap x Sound-effects gain). The
@@ -25194,9 +25212,12 @@ impl Play {
         let state = &self.state;
         let flag = neopets_sim::music::runtime_flag(selector, &|n| state.flag(n));
         let s = neopets_sim::music::select(r.bank, r.stream, r.block, flag);
-        // The stream ceiling trunc(Cap x gain): the original's Sound-effects gain is the Sound
-        // page's Ambience level here (the streams are the looping background tracks).
-        self.music.tick(s.stream, s.stop, r.cap, self.sound_levels.ambience());
+        // The stream ceiling trunc(Cap x gain), with the original's Sound-effects gain at its
+        // default (0.75); the Sound page's Ambience level scales the streams' voices as they play
+        // (audio_view `sync_music`), so a change is heard at once, on the pause page too, where
+        // this step does not run (user report 342: before, the level was this gain, and a change
+        // made on the pause page waited for play to resume).
+        self.music.tick(s.stream, s.stop, r.cap, STREAM_GAIN);
         // The default cue volume (trunc(row Scale)) and the mixer levels.
         self.set_cue_levels(r.scale);
         self.music_selection = Some(s);
@@ -27706,3 +27727,8 @@ impl Predict {
 fn scaled_full(base: i32, factor: f32) -> i32 {
     neopets_sim::difficulty::full_health(base, factor).min(u16::MAX as i32)
 }
+
+/// The original's Sound-effects gain at its default level (75 of 100, SPEC-0009 Gains): the
+/// stream step's ceiling is trunc(Cap x this); the Sound page's Ambience level is applied to the
+/// voices (`Play::stream_scale`).
+pub const STREAM_GAIN: f32 = 0.75;

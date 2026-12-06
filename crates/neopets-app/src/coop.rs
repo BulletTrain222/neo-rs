@@ -98,7 +98,8 @@ pub fn assign<T: Copy + PartialEq>(connected: &[T], choice: [u8; MAX_PLAYERS], p
     let mut out = [None; MAX_PLAYERS];
     let mut used: Vec<T> = Vec::new();
     for k in 0..n {
-        if let Some(&e) = (choice[k] as usize).checked_sub(1).and_then(|c| connected.get(c)) {
+        // (Player 1's keyboard-alone choice, past the controllers, takes none.)
+        if let Some(&e) = (choice[k] as usize).checked_sub(1).filter(|&c| c < crate::display::PAD_CHOICES as usize).and_then(|c| connected.get(c)) {
             if !used.contains(&e) {
                 out[k] = Some(e);
                 used.push(e);
@@ -275,7 +276,9 @@ pub fn read_coop(
     let live = menu.as_ref().is_some_and(|m| live_page(&play.play, &m.flow));
     let page_seat = if live { play.play.menu_player.checked_sub(1) } else { None };
     *exclude = if in_play || live {
-        bindings::PadExclude { only: pads[0].filter(|_| settings.coop_pads[0] != 0), others: coop.seats.iter().filter_map(|s| s.pad).collect() }
+        // Player 1 on the keyboard alone (report 344): no controller drives it.
+        let others = if settings.coop_pads[0] == crate::display::PAD_KEYBOARD { connected.clone() } else { coop.seats.iter().filter_map(|s| s.pad).collect() };
+        bindings::PadExclude { only: pads[0].filter(|_| settings.coop_pads[0] != 0), others }
     } else {
         bindings::PadExclude::default()
     };
@@ -688,6 +691,8 @@ mod tests {
         assert_eq!(assign(&[10, 11], [0, 4, 1, 0], 3), [Some(11), None, Some(10), None]);
         // Fewer controllers than players: the last ones have none.
         assert_eq!(assign(&[10], [0; 4], 4), [Some(10), None, None, None]);
+        // Player 1 on the keyboard alone (report 344) takes no controller, even a fifth.
+        assert_eq!(assign(&[10, 11, 12, 13, 14], [crate::display::PAD_KEYBOARD, 1, 0, 0], 3), [None, Some(10), Some(11), None]);
     }
 
     #[test]

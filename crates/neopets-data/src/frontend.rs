@@ -571,9 +571,15 @@ impl Frontend {
 
     /// The same at frame `frame` of the sprite's grid (the auto-animator's frame).
     pub fn sprite_image_at(&self, mem: &GsMemory, node: usize, width: u32, height: u32, frame: u8) -> Option<Image> {
+        self.sprite_image_at_with(mem, node, width, height, frame, &self.sprite_overrides)
+    }
+
+    /// The same with another set of art in place of sheet assets (`sprite_overrides` is the
+    /// default set).
+    pub fn sprite_image_at_with(&self, mem: &GsMemory, node: usize, width: u32, height: u32, frame: u8, overrides: &HashMap<u32, Image>) -> Option<Image> {
         let n = self.nodes.get(node)?;
         let s = self.sprite(node)?;
-        if let Some(o) = self.sprite_overrides.get(&s.asset) {
+        if let Some(o) = overrides.get(&s.asset) {
             // Nearest texel from the override, scaled to the requested size.
             let (width, height) = (width.clamp(1, 1024), height.clamp(1, 1024));
             let mut rgba = Vec::with_capacity((width * height * 4) as usize);

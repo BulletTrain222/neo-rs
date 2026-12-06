@@ -259,6 +259,8 @@ pub struct MenuCache {
     edges: HashMap<(AssetId<Image>, bool), Option<Handle<Image>>>,
     /// The HUD art's button-picture count the sprites were made with.
     style: u32,
+    /// The sprites were made with the controller pictures (another local player's page).
+    pad: bool,
     sprites: HashMap<(usize, u32, u32, u8), Handle<Image>>,
     labels: HashMap<usize, (Handle<Image>, u32, u32, i32)>,
     texts: HashMap<(usize, Vec<u8>, i32, [u8; 4]), Option<(Handle<Image>, u32, u32, i32)>>,
@@ -339,8 +341,11 @@ pub fn sync_menu(
     let in_play = state.as_ref().is_some_and(|s| s.play.spawned);
     let _span = crate::perf::span("sync_menu");
     let (Some(_state), Some(menu), Some(art)) = (state, menu, art) else { return };
-    if cache.style != art.style {
+    // Another local player's item screen draws its controller's pictures (user report 345).
+    let pad_page = _state.play.menu_player >= 1 && !_state.play.net_follow;
+    if cache.style != art.style || cache.pad != pad_page {
         cache.style = art.style;
+        cache.pad = pad_page;
         cache.sprites.clear();
     }
     let Some(window) = windows.iter().next() else { return };
@@ -464,7 +469,7 @@ pub fn sync_menu(
                                 neopets_data::texture::Image { width: iw, height: ih, rgba }
                             })
                         }
-                        _ => f.sprite_image_at(mem, node, iw, ih, frame),
+                        _ => f.sprite_image_at_with(mem, node, iw, ih, frame, if pad_page { &art.pad_overrides } else { &f.sprite_overrides }),
                     };
                     if let Some(img) = img {
                         cache.sprites.insert(key, images.add(crate::rgba_image(img.width, img.height, img.rgba)));

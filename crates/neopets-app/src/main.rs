@@ -1940,11 +1940,18 @@ fn step_sim(
                 }
                 // SPEC-0031: pause and unpause cues (148, 149); the Start opener of the item
                 // screens plays 148 (0x94) as well (SPEC-0023 G1, SPEC-0035 Controller map).
-                if (m.flow.current == menus::PAUSE || (3..=8).contains(&m.flow.current)) && !play.play.menu_open {
-                    play.play.cue(148);
-                } else if m.flow.current == menus::PLAY && play.play.menu_open && m.flow.stack_was_pause() {
-                    play.play.cue(149);
+                // Keyed on the page shown last frame, frozen or not: a co-op player's own page
+                // with the game playing on leaves `menu_open` off, and 148 started again every
+                // tick (user reports 346 to 348). Both play on the Menu sounds level (348).
+                if let Some(c) = page_cue(m.flow.current, play.play.page_shown, m.flow.stack_was_pause()) {
+                    play.play.cue_menu(c);
+                    // NEOPETS_TRACE_VOICES: the page's cue with its tick (a test tool; a window
+                    // with no sound starts no voices).
+                    if std::env::var_os("NEOPETS_TRACE_VOICES").is_some() {
+                        println!("PAGE CUE tick {}: cue {c} page {} live {live}", play.play.ticks, m.flow.current);
+                    }
                 }
+                play.play.page_shown = frozen || live;
                 // Menu-table sounds play at the fixed 1,024; the save-complete cue at the default.
                 for c in std::mem::take(&mut m.flow.sounds) {
                     if c == 0xA9 {
@@ -9798,5 +9805,36 @@ mod flip_tests {
             // The base level's two texels are the cell's colour.
             assert_eq!((data[0], data[4]), (k as u8 * 50, k as u8 * 50));
         }
+    }
+}
+
+/// SPEC-0031's pause and unpause cues for this frame's page: 148 when the pause page or an item
+/// screen comes up, 149 back in play from the pause page; `shown` is whether a page was up on the
+/// last frame, frozen or not (user reports 346 to 348: a co-op player's page with the game
+/// playing on started 148 again every tick).
+fn page_cue(current: usize, shown: bool, from_pause: bool) -> Option<i32> {
+    if (current == menus::PAUSE || (3..=8).contains(&current)) && !shown {
+        Some(148)
+    } else if current == menus::PLAY && shown && from_pause {
+        Some(149)
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod page_cue_tests {
+    use super::*;
+
+    #[test]
+    fn the_pause_cue_plays_once_per_opening() {
+        // Opening an item screen: 148 on the first frame only, live page or not.
+        assert_eq!(page_cue(3, false, false), Some(148));
+        assert_eq!(page_cue(3, true, false), None);
+        assert_eq!(page_cue(menus::PAUSE, false, false), Some(148));
+        // Back in play from the pause page: 149 once.
+        assert_eq!(page_cue(menus::PLAY, true, true), Some(149));
+        assert_eq!(page_cue(menus::PLAY, false, true), None);
+        assert_eq!(page_cue(menus::PLAY, true, false), None);
     }
 }

@@ -302,9 +302,11 @@ pub struct LastDevice {
 }
 
 /// Keep `LastDevice`: a gamepad button press or a stick pushed past half marks the pad; a key or
-/// mouse button press marks the keyboard (mouse motion alone does not).
-pub fn track_device(keys: Res<ButtonInput<KeyCode>>, mouse: Res<ButtonInput<MouseButton>>, pads: Query<&Gamepad>, mut last: ResMut<LastDevice>) {
-    let pad = pads.iter().any(|g| g.get_just_pressed().next().is_some() || g.left_stick().length() > 0.5 || g.right_stick().length() > 0.5);
+/// mouse button press marks the keyboard (mouse motion alone does not). Only player 1's
+/// controllers count: in local co-op the other players' own controllers (`PadExclude`) left
+/// player 1's keyboard pictures for the pad's (user report 345).
+pub fn track_device(keys: Res<ButtonInput<KeyCode>>, mouse: Res<ButtonInput<MouseButton>>, pads: Query<(Entity, &Gamepad)>, exclude: Res<crate::bindings::PadExclude>, mut last: ResMut<LastDevice>) {
+    let pad = pads.iter().filter(|(e, _)| exclude.p1(*e)).any(|(_, g)| g.get_just_pressed().next().is_some() || g.left_stick().length() > 0.5 || g.right_stick().length() > 0.5);
     let board = keys.get_just_pressed().next().is_some() || mouse.get_just_pressed().next().is_some();
     if pad && !last.pad {
         last.pad = true;
@@ -341,7 +343,7 @@ pub fn apply(
     }
     *last = Some(want.clone());
     let (shown, labels) = want;
-    art.set_overrides(HashMap::new());
+    art.set_overrides(HashMap::new(), HashMap::new());
     let fits: HashMap<u32, Fit> = {
         let parts = art.parts();
         let f = parts.f;
@@ -353,8 +355,11 @@ pub fn apply(
             })
             .collect()
     };
+    // The players on controllers (players 2 to 4 in local co-op): the PlayStation icons when
+    // chosen, else the Xbox-style ones (user report 345).
+    let pad = overrides(shown != 0, |a| fits.get(&a).copied());
     if shown != 2 {
-        art.set_overrides(overrides(shown == 1, |a| fits.get(&a).copied()));
+        art.set_overrides(overrides(shown == 1, |a| fits.get(&a).copied()), pad);
         return;
     }
     // The keys: each label in the game's dialogue font (font 0, bolder than the prompts' font 1).
@@ -368,7 +373,7 @@ pub fn apply(
             })
             .collect()
     };
-    art.set_overrides(keys);
+    art.set_overrides(keys, pad);
 }
 
 #[cfg(test)]

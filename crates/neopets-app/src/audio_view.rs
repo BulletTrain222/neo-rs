@@ -268,6 +268,14 @@ impl EffectsLink {
             }
         }
         let requests = std::mem::take(&mut p.sound.requests);
+        // NEOPETS_TRACE_VOICES also lists each cue started, with its tick (a test tool).
+        if std::env::var_os("NEOPETS_TRACE_VOICES").is_some() {
+            for r in &requests {
+                if let neopets_sim::sound::Request::Play { block, cue, volume, .. } = r {
+                    println!("CUE tick {}: block {block} cue {cue} volume {volume}", p.ticks);
+                }
+            }
+        }
         let mut not_started = Vec::new();
         if let Ok(mut e) = link.engine.lock() {
             for r in requests {
@@ -509,12 +517,14 @@ pub fn sync_music(
     let _span = crate::perf::span("sync_music");
     let Some(state) = state else { return };
     let channels = state.play.music.channels;
+    // The Sound page's Ambience level, applied here so a change is heard at once (report 342).
+    let scale = state.play.stream_scale();
     for (e, v, sink) in &mut voices {
         let ch = channels[v.0];
         if ch.stream != Some(v.1) {
             commands.entity(e).despawn();
         } else if let Some(mut sink) = sink {
-            sink.set_volume(Volume::Linear(ch.volume as f32 / 1024.0));
+            sink.set_volume(Volume::Linear(ch.volume as f32 / 1024.0 * scale));
         }
     }
     for (k, ch) in channels.iter().enumerate() {
@@ -559,7 +569,7 @@ pub fn sync_music(
         }
         if let MusicLoad::Ready(Some(h)) = load {
             // Once: the stream loops in its own decoder (one copy kept, not two).
-            commands.spawn((AudioPlayer(h.clone()), PlaybackSettings::ONCE.with_volume(Volume::Linear(ch.volume as f32 / 1024.0)), StreamVoice(k, r)));
+            commands.spawn((AudioPlayer(h.clone()), PlaybackSettings::ONCE.with_volume(Volume::Linear(ch.volume as f32 / 1024.0 * scale)), StreamVoice(k, r)));
         }
     }
 }

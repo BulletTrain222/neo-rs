@@ -158,6 +158,10 @@ pub const COLOUR_ROWS: [usize; 4] = [45, 46, 47, 48];
 pub const TAGS_ROW: usize = 43;
 /// A controller choice: Auto, or controller 1 to this many (in the order they were connected).
 pub const PAD_CHOICES: u8 = 4;
+
+/// Player 1's controller choice past the controllers: the keyboard alone, no controller (user
+/// report 344; a key pressed while the row waits for a button chooses it).
+pub const PAD_KEYBOARD: u8 = PAD_CHOICES + 1;
 /// The Multiplayer page's online rows (net.rs): host, the join address, join.
 pub const HOST_ROW: usize = 28;
 pub const ADDRESS_ROW: usize = 29;
@@ -565,7 +569,8 @@ impl DisplaySettings {
                 "coop players" => s.coop_players = v.parse().unwrap_or(2).clamp(2, 4),
                 "coop pads" => {
                     for (k, n) in v.split(',').take(4).enumerate() {
-                        s.coop_pads[k] = n.trim().parse::<u8>().unwrap_or(0).min(PAD_CHOICES);
+                        let v = n.trim().parse::<u8>().unwrap_or(0);
+                        s.coop_pads[k] = if k == 0 && v == PAD_KEYBOARD { v } else { v.min(PAD_CHOICES) };
                     }
                 }
                 "net port" => s.net_port = v.parse().ok().filter(|&p: &u16| p > 0).unwrap_or(crate::net::PORT),
@@ -930,7 +935,9 @@ impl DisplaySettings {
             }
             r if PAD_ROWS.contains(&r) => {
                 let k = r - PAD_ROWS[0];
-                self.coop_pads[k] = step(self.coop_pads[k] as usize, PAD_CHOICES as usize + 1) as u8;
+                // Player 1's choices go on to the keyboard alone (report 344).
+                let last = if k == 0 { PAD_KEYBOARD } else { PAD_CHOICES };
+                self.coop_pads[k] = step(self.coop_pads[k] as usize, last as usize + 1) as u8;
             }
             _ => {}
         }
@@ -958,7 +965,11 @@ impl DisplaySettings {
 
 /// A controller choice as shown: Auto, or Controller k.
 pub fn pad_name(n: u8) -> String {
-    if n == 0 { "Auto".into() } else { format!("Controller {n}") }
+    match n {
+        0 => "Auto".into(),
+        PAD_KEYBOARD => "Keyboard".into(),
+        n => format!("Controller {n}"),
+    }
 }
 
 /// The frame rate limit: the frame waits out the rest of its time (the last millisecond by
@@ -1236,9 +1247,12 @@ pub fn listen_pads(menu: Option<ResMut<crate::menu_view::Menu>>, mut settings: R
     let cancel = *since > LISTEN_SECONDS || keys.just_pressed(KeyCode::Escape) || keys.just_pressed(KeyCode::Backspace);
     let mut connected: Vec<(Entity, &Gamepad)> = pads.iter().collect();
     connected.sort_by_key(|(e, _)| *e);
-    let pressed = if *since < LISTEN_GRACE { None } else { connected.iter().position(|(_, g)| g.get_just_pressed().next().is_some()) };
-    if let Some(n) = pressed {
-        let choice = n as u8 + 1;
+    let pressed = if *since < LISTEN_GRACE { None } else { connected.iter().position(|(_, g)| g.get_just_pressed().next().is_some()).map(|n| n as u8 + 1) };
+    // Player 1's row: a key (not Esc or Backspace, which cancel) chooses the keyboard alone
+    // (user report 344). Another player's row waits for a controller.
+    let key = k == 0 && *since >= LISTEN_GRACE && !cancel && keys.get_just_pressed().any(|c| !matches!(c, KeyCode::Escape | KeyCode::Backspace));
+    let pressed = pressed.or(key.then_some(PAD_KEYBOARD));
+    if let Some(choice) = pressed {
         settings.coop_pads = give_pad(settings.coop_pads, k, choice);
         settings.save();
         flow.sounds.push(0x9A);
@@ -1517,7 +1531,7 @@ const HELP: [&str; ROWS + 1] = [
     "Both: a door anyone takes moves everyone. Only you: a joiner can go through a door alone into a world of its own, and comes back when they walk into the host's world.",
     "Starts (or stops) play on this computer: players 2 to 4 join beside player 1, each with a part of the screen. Not while online.",
     "Players on this computer: 2, 3 or 4. Three or four share the screen in quarters (with three, player 1 has the top half).",
-    "Player 1's controller: Cross or a click, then press a button on it. Auto: the keyboard and every controller no other player has. Player 1 always has the keyboard.",
+    "Player 1's controller: Cross or a click, then press a button on it, or a key for the keyboard alone. Auto: the keyboard and every controller no other player has. Player 1 always has the keyboard.",
     "Player 2's controller: Cross or a click, then press a button on it. Left and right step through Auto and Controllers 1 to 4.",
     "Player 3's controller: Cross or a click, then press a button on it. Auto: the next free controller.",
     "Player 4's controller: Cross or a click, then press a button on it. Auto: the next free controller.",
@@ -2115,6 +2129,7 @@ pub fn show_window(
             shown[row].1 = match (k, choice, number) {
                 _ if k >= count => format!("{} (not playing)", pad_name(choice)),
                 (0, 0, _) => "Auto (keyboard + rest)".into(),
+                (0, PAD_KEYBOARD, _) => "Keyboard".into(),
                 (_, 0, Some(n)) => format!("Auto (Controller {n})"),
                 // A player with no controller: Cross or a click, then a button on one, gives it.
                 (_, _, None) => "Press a button".into(),
@@ -2501,6 +2516,9 @@ mod tests {
         s.change(PAD_ROWS[3], 1, &sizes);
         assert_eq!(DisplaySettings::parse(&s.text()), s);
         assert_eq!(DisplaySettings::parse("coop pads = 9,x,2").coop_pads, [4, 0, 2, 0]);
+        // Player 1's keyboard-alone choice is kept; another player's becomes the last controller.
+        assert_eq!(DisplaySettings::parse("coop pads = 5,5").coop_pads, [PAD_KEYBOARD, 4, 0, 0]);
+        assert_eq!((pad_name(PAD_KEYBOARD), pad_name(0), pad_name(2)), ("Keyboard".to_string(), "Auto".to_string(), "Controller 2".to_string()));
         // A pressed controller goes to the waiting player; one who had it takes the old choice.
         assert_eq!(give_pad([0, 0, 0, 0], 1, 2), [0, 2, 0, 0]);
         assert_eq!(give_pad([0, 3, 2, 0], 1, 2), [0, 2, 3, 0]);

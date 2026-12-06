@@ -51,6 +51,12 @@ pub struct HudArt {
     pub f: Frontend,
     mem: GsMemory,
     images: HashMap<(usize, u32, u32), Handle<Image>>,
+    /// The button pictures of the players on controllers (players 2 to 4 in local co-op, who
+    /// always hold one): with Auto or Keys chosen, the Xbox-style icons, whatever player 1 used
+    /// last (user report 345: player 2's HUD showed the keys while player 1 played on the
+    /// keyboard). Their HUDs and their item screens draw with these, cached apart.
+    pub pad_overrides: HashMap<u32, neopets_data::texture::Image>,
+    pad_images: HashMap<(usize, u32, u32), Handle<Image>>,
     /// The monster name's text image (name, image, baseline).
     name: Option<(String, Handle<Image>, u32, u32, i32)>,
     /// Counts the button-picture changes, so the dialogue box and the menus rebuild their icons.
@@ -76,13 +82,16 @@ impl HudArt {
 
     pub fn new(f: Frontend) -> Option<Self> {
         let mem = f.memory()?;
-        Some(Self { f, mem, images: HashMap::new(), name: None, style: 0, anim: HashMap::new(), anim_entered: false, epoch: std::time::Instant::now() })
+        Some(Self { f, mem, images: HashMap::new(), pad_overrides: HashMap::new(), pad_images: HashMap::new(), name: None, style: 0, anim: HashMap::new(), anim_entered: false, epoch: std::time::Instant::now() })
     }
 
-    /// Put art in place of sheet assets (the button pictures) and drop the cached sprites.
-    pub fn set_overrides(&mut self, overrides: HashMap<u32, neopets_data::texture::Image>) {
+    /// Put art in place of sheet assets (the button pictures; `pad` those of the players on
+    /// controllers) and drop the cached sprites.
+    pub fn set_overrides(&mut self, overrides: HashMap<u32, neopets_data::texture::Image>, pad: HashMap<u32, neopets_data::texture::Image>) {
         self.f.sprite_overrides = overrides;
+        self.pad_overrides = pad;
         self.images.clear();
+        self.pad_images.clear();
         self.style += 1;
     }
 }
@@ -422,8 +431,10 @@ fn hud_pass<const VIEW: u8>(
     mut prices: HudQ<(&HudPrice, &mut Node, &mut ImageNode, &mut Visibility), (Without<HudCanvas>, Without<HudSprite>, Without<HudText>, Without<HudCaption>, Without<HudValue>), VIEW>,
 ) {
     let (Some(state), Some(mut art)) = (state, art) else { return };
-    let HudArt { f, mem, images: cache, name: name_image, anim: anim_start, anim_entered, epoch, .. } = &mut *art;
+    let HudArt { f, mem, images: main_images, pad_images, pad_overrides, name: name_image, anim: anim_start, anim_entered, epoch, .. } = &mut *art;
     let f: &Frontend = f;
+    // Another local player's HUD: the controller pictures (user report 345).
+    let (cache, overrides) = if VIEW >= 1 { (pad_images, &*pad_overrides) } else { (main_images, &f.sprite_overrides) };
     // NEOPETS_TRACE_HUDNODES=1: once, the equipment Mote icon nodes (keys 164, 166, 162) and the
     // Mote panel cells under node 392 with their subtrees (diagnostic).
     static DUMPED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -1366,7 +1377,7 @@ fn hud_pass<const VIEW: u8>(
         *vis = Visibility::Inherited;
     }
     for (n, w, h) in wanted {
-        if let Some(img) = f.sprite_image(mem, n, w, h) {
+        if let Some(img) = f.sprite(n).and_then(|s| f.sprite_image_at_with(mem, n, w, h, s.frame, overrides)) {
             let handle = images.add(crate::rgba_image(img.width, img.height, img.rgba));
             cache.insert((n, w, h), handle);
         }
