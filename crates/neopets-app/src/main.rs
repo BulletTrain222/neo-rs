@@ -1242,14 +1242,22 @@ fn screenshot_and_exit(
         let (text, ms) = v.rsplit_once(':')?;
         Some((text.to_string(), ms.trim().parse::<f32>().ok()? / 1000.0))
     });
-    let at = match &on {
-        Some((text, delay)) => {
+    // NEOPETS_SHOT_TICK=n (diagnostic): the capture is taken once play reaches tick n.
+    let on_tick = std::env::var("NEOPETS_SHOT_TICK").ok().and_then(|v| v.trim().parse::<u64>().ok());
+    let at = match (&on, on_tick) {
+        (_, Some(n)) => {
+            if seen.is_none() && state.as_ref().is_some_and(|s| s.play.ticks >= n) {
+                *seen = Some(elapsed);
+            }
+            seen.unwrap_or(120.0)
+        }
+        (Some((text, delay)), None) => {
             if seen.is_none() && state.as_ref().is_some_and(|s| s.play.last_mote.contains(text.as_str()) || s.play.last_boss.contains(text.as_str()) || s.play.last_pickup.contains(text.as_str())) {
                 *seen = Some(elapsed);
             }
             seen.map_or(120.0, |t| t + delay)
         }
-        None => path.1,
+        (None, None) => path.1,
     };
     let path = ScreenshotPath(path.0.clone(), at);
     // NEOPETS_SHOT_SERIES=n: n captures on consecutive frames, saved as <path>.<k>.png
@@ -9140,7 +9148,7 @@ fn play_trace(
     if let Some(r) = play.autopilot_report() {
         println!("{r}");
     }
-    println!("Held items at the end: {held:?}; {} NP; weapon {:?}, shield {:?}, entries {:?}", play.state.neopoints, play.weapon, play.shield, play.equipment.entries);
+    println!("Held items at the end: {held:?}; {} NP; weapon {:?}, shield {:?}, entries {:?}; weapon drawn {}, shield raised {}, cloak {}", play.state.neopoints, play.weapon, play.shield, play.equipment.entries, play.player.weapon_drawn, play.player.shield_raised, play.wears_cloak(play.hero_index));
     // NEOPETS_TRACE_ITEM_MODELS: the world items left in each pool, and whether each has a model.
     if std::env::var_os("NEOPETS_TRACE_ITEM_MODELS").is_some() {
         let mut boot = None;
