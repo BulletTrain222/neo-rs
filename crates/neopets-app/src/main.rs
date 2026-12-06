@@ -5678,7 +5678,7 @@ fn sync_effect_models(
     let mut counts: std::collections::HashMap<u16, usize> = std::collections::HashMap::new();
     let mut shown: std::collections::HashMap<(u16, usize), (Mat4, [f32; 4])> = std::collections::HashMap::new();
     // The light arcs' beams (this build's own look, `Play::arc_look`) draw as model particles too.
-    for (model, at, rows, colour) in play.effects.models(&play.effect_table).chain(play.gelert_beams.iter().copied()) {
+    for (model, at, rows, colour) in play.effects.models(&play.effect_table) {
         let slot = counts.entry(model).or_insert(0);
         let v = |r: [f32; 3], w: f32| Vec4::new(r[0], r[1], r[2], w);
         shown.insert((model, *slot), (Mat4::from_cols(v(rows[0], 0.0), v(rows[1], 0.0), v(rows[2], 0.0), v(at, 1.0)), colour));

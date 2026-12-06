@@ -2102,10 +2102,6 @@ pub struct Play {
     /// This build's own look of the light arc (reports 337 and 339; R-0310): each Gelert's live
     /// arc keeps effect 4009 running on him and on balls A and B (character id, the three handles).
     gelert_arc_fx: Vec<(u64, [usize; 3])>,
-    /// The arcs' beams: 4009's lightning model stretched from ball A to ball B, the frame of
-    /// SPEC-0034 19.1 (second row A to B with the length, the others from world up), drawn with
-    /// the effect model particles (model, centre, rows, colour).
-    pub gelert_beams: Vec<(u16, [f32; 3], [[f32; 3]; 3], [f32; 4])>,
     /// The live Mote power-attack objects and their boot words (SPEC-0036 Charm attack hits).
     /// The Undead Draik's spit flight effects (fire, ice).
     spit_fx: [Option<usize>; 2],
@@ -3212,7 +3208,6 @@ impl Play {
             gelert_aura: Vec::new(),
             gelert_arcs: Vec::new(),
             gelert_arc_fx: Vec::new(),
-            gelert_beams: Vec::new(),
             reed_point: None,
             thrown_frame: Default::default(),
             head_look: Default::default(),
@@ -18881,7 +18876,6 @@ impl Play {
             }
         }
         self.gelert_arcs.clear();
-        self.gelert_beams.clear();
         // The arc's 4009 objects of a Gelert that is gone, deactivated or out of the loop.
         for (gid, hs) in std::mem::take(&mut self.gelert_arc_fx) {
             if self.characters.iter().any(|c| c.id == gid && c.pack == pack && !c.deactivated && c.gelert.as_ref().is_some_and(|g| g.state == ge::State::LightArc(2))) {
@@ -19192,12 +19186,9 @@ impl Play {
 
     /// This build's own look of the light arc (user's reports 337 and 339; the arc's own effect is
     /// asked as R-0310): effect 4009, the purple lightning his windup clip starts on him, keeps
-    /// running on him (raised by the arc height) and on balls A and B while the arc lives, and the
-    /// beam is 4009's lightning model stretched from A to B with the frame of SPEC-0034 19.1
-    /// (second row A to B scaled by the length, the first and third from world up; the card's
-    /// height is the size of 4009's first emitter): both of 4009's models at once, each flipped
-    /// upside down every 3 ticks in turn so the bolts flicker. An arc that has ended (a hit, the
-    /// loop's end) stops its objects.
+    /// running on him (raised by the arc height) and on balls A and B while the arc lives. The beam
+    /// between the balls is `arc_view`'s flame band (the user's pictures of the original, 2026-12-06),
+    /// not 4009's models. An arc that has ended (a hit, the loop's end) stops its objects.
     fn arc_look(&mut self, lit: &[(u64, [f32; 3], ([f32; 3], [f32; 3]))], height: f32) {
         use neopets_sim::gelert::ARC_FX;
         let table = self.effect_table.clone();
@@ -19212,10 +19203,9 @@ impl Play {
                 self.last_fx = format!("light arc lightning {ARC_FX} stopped on tick {}", self.ticks);
             }
         }
-        let Some(d) = table.find(ARC_FX) else { return };
-        let nodes = &table.definitions[d].nodes;
-        let models: Vec<u16> = nodes.iter().filter_map(|&n| neopets_sim::effect::node_model(&table.nodes[n])).collect();
-        let card = nodes.first().map_or(4.0, |&n| table.a[table.nodes[n].a].size[0]);
+        if table.find(ARC_FX).is_none() {
+            return;
+        }
         for &(gid, boss, (a, b)) in lit {
             let points = [[boss[0], boss[1] + height, boss[2]], a, b];
             match self.gelert_arc_fx.iter().find(|x| x.0 == gid).map(|x| x.1) {
@@ -19233,19 +19223,6 @@ impl Play {
                     self.gelert_arc_fx.push((gid, hs));
                     self.last_fx = format!("light arc lightning {ARC_FX} on him and both balls from tick {}", self.ticks);
                 }
-            }
-            let ab = sub_v(b, a);
-            let length = (ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2]).sqrt();
-            if models.is_empty() || length < 1e-3 {
-                continue;
-            }
-            let along = scale(ab, 1.0 / length);
-            let side = unit(cross(along, [0.0, 1.0, 0.0]));
-            let up = cross(side, along);
-            let centre = scale(add(a, b), 0.5);
-            for (k, &model) in models.iter().enumerate() {
-                let flip = if (self.ticks / 3 + k as u64) % 2 == 0 { card } else { -card };
-                self.gelert_beams.push((model, centre, [side, ab, scale(up, flip)], [0.5, 0.5, 0.5, 1.0]));
             }
         }
     }
