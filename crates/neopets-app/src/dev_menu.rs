@@ -6,7 +6,9 @@
 //! the game and F5 steps one tick while it is paused. In the menu: Up and Down (the D-pad) pick an
 //! entry, Left and Right change its value (Shift, or LB / RB, for steps of 10), Enter, Space or
 //! the south button (Cross / A) applies it, and Escape or the east button (Circle / B) closes the
-//! menu. The mouse works too: hovering picks a row, clicking applies it, and the < and > buttons
+//! menu. On a controller the D-pad's Left and Right move between the columns, and a row with a
+//! value is picked with A first: then Left and Right change it, A applies it and B goes back
+//! (`DevMenu::editing`, the user's request of 2026-12-07). The mouse works too: hovering picks a row, clicking applies it, and the < and > buttons
 //! change its value. F2 toggles the free camera: WASD or the arrows
 //! move, E and Q rise and sink, J/L and I/K or a right-button drag look around, Shift is fast.
 //! On a controller the menu's Free camera row turns it on (and closes the menu) and the east
@@ -74,6 +76,10 @@ pub struct DevMenu {
     click_step: i32,
     /// The input that closed the menu is kept from the game for this frame.
     swallow: bool,
+    /// The row with a value picked with the controller's A, whose value the D-pad's Left and Right
+    /// now change (the user's request of 2026-12-07: "Only for gamepad I want it to make it so you
+    /// have to first select it to move change the item"). Until then they move between the columns.
+    editing: Option<usize>,
     /// The warp list's area names by world pack (the pack's map area named by design table 5,
     /// "" when the pack has none), read from the disc by the host as the cursor reaches them.
     pub warp_names: std::collections::HashMap<u32, String>,
@@ -99,7 +105,7 @@ impl Default for DevMenu {
         // NEOPETS_DEBUG holding "menu": the menu open from the start, for a picture of it.
         let open = std::env::var("NEOPETS_DEBUG").is_ok_and(|v| v.contains("menu"));
         let cursor = read_cursor(&std::fs::read_to_string(CURSOR_FILE).unwrap_or_default());
-        Self { debug: crate::debug_tools::Switches::from_env(), want_picker: false, picking: false, group_at: 0, group: None, extra_at: 0, warp_point: None, haste_drag: None, open, cursor, saved_cursor: cursor, amount: 0, item: 0, flag: 0, warp_at: 0, warp: None, boss_at: 0, boss: None, attack_at: 0, speed: NORMAL, step: false, start: 0, free: None, note: String::new(), toast: None, weapon_at: 0, armour_at: 0, shield_at: 0, states_open: false, clicked: false, click_step: 0, swallow: false, warp_names: Default::default(), quests: None }
+        Self { debug: crate::debug_tools::Switches::from_env(), want_picker: false, picking: false, group_at: 0, group: None, extra_at: 0, warp_point: None, haste_drag: None, open, cursor, saved_cursor: cursor, amount: 0, item: 0, flag: 0, warp_at: 0, warp: None, boss_at: 0, boss: None, attack_at: 0, speed: NORMAL, step: false, start: 0, free: None, note: String::new(), toast: None, weapon_at: 0, armour_at: 0, shield_at: 0, states_open: false, clicked: false, click_step: 0, swallow: false, editing: None, warp_names: Default::default(), quests: None }
     }
 }
 
@@ -337,6 +343,22 @@ fn kind(e: Entry) -> Kind {
     }
 }
 
+/// A row whose value acts as it changes (the game speed, Hero Haste, the collision layer): on a
+/// controller, A after picking it only ends the pick, since applying them resets or steps them.
+fn live(e: Entry) -> bool {
+    matches!(e, Entry::Speed | Entry::Haste | Entry::CollisionLayer)
+}
+
+/// What the controller's D-pad Left or Right and A do on row `row` (`editing` is the picked row):
+/// Left and Right move between the columns unless the row is picked, and A on an unpicked row
+/// with a value picks it instead of applying it.
+fn pad_sideways_moves(row: usize, editing: Option<usize>) -> bool {
+    editing != Some(row)
+}
+fn pad_a_picks(row: usize, editing: Option<usize>) -> bool {
+    kind(ENTRIES[row]) == Kind::Choice && editing != Some(row)
+}
+
 /// The body items of the item table (types 4, Tor's, and 1, Roberta's: armour and outfits), by id.
 fn armours(p: &crate::play::Play) -> Vec<u16> {
     p.items.items.iter().filter(|i| matches!(i.kind, 4 | 1)).map(|i| i.id).collect()
@@ -438,6 +460,8 @@ const PANEL: Color = Color::srgba(0.05, 0.06, 0.10, 0.96);
 const ROW: Color = Color::srgba(1.0, 1.0, 1.0, 0.04);
 const ROW_HOVER: Color = Color::srgba(1.0, 1.0, 1.0, 0.10);
 const ROW_CURSOR: Color = Color::srgba(0.95, 0.75, 0.25, 0.28);
+/// The row picked with the controller's A, whose value Left and Right change.
+const ROW_PICKED: Color = Color::srgba(0.95, 0.75, 0.25, 0.50);
 const ARROW: Color = Color::srgba(1.0, 1.0, 1.0, 0.12);
 const ARROW_HOVER: Color = Color::srgba(0.95, 0.75, 0.25, 0.55);
 const GOLD: Color = Color::srgb(0.98, 0.80, 0.35);
@@ -489,7 +513,8 @@ pub fn spawn_window(mut commands: Commands) {
             ui.spawn((Text::new("A test tool of this build, not part of the game"), font(13.0), TextColor(DIM)));
             ui.spawn((
                 Text::new("Keys: arrows pick and change (Shift x10), Tab other column, Enter apply, Esc/F1 close; F2 free camera, F4 pause, F5 step, F9 save states
-Pad: LB+L3+A (rebindable) open/close, D-pad pick and change (LB/RB x10), LT/RT other column, A apply, B close | Mouse: click rows and < >, drag the slider"),
+Pad: LB+L3+A (rebindable) open/close, D-pad up/down pick, left/right or LT/RT other column, A apply, B close
+Pad on a row with a value: A picks it, then left/right change it (LB/RB x10), A applies, B goes back | Mouse: click rows and < >, drag the slider"),
                 font(12.0),
                 TextColor(DIM),
                 Node { margin: UiRect { top: px(4), bottom: px(4), ..default() }, ..default() },
@@ -913,6 +938,12 @@ pub fn dev_input(keys: Res<ButtonInput<KeyCode>>, gamepads: Query<&Gamepad>, bin
             return;
         }
     }
+    // B on a picked row goes back to moving between the rows; the menu stays open.
+    if dev.open && dev.editing.is_some() && pad(GamepadButton::East) {
+        dev.editing = None;
+        dev.note.clear();
+        return;
+    }
     if dev.open && (keys.just_pressed(KeyCode::Escape) || pad(GamepadButton::East)) {
         dev.open = false;
         dev.swallow = true;
@@ -948,20 +979,43 @@ pub fn dev_input(keys: Res<ButtonInput<KeyCode>>, gamepads: Query<&Gamepad>, bin
         dev.step = true;
     }
     if !dev.open {
+        dev.editing = None;
         return;
     }
     // Up and down move within the cursor's column (wrapping); LT or RT (Tab) jump to the other
-    // column at the same height, and so do Left and Right on a row with no value to change.
+    // column at the same height, and so do Left and Right on a row with no value to change. On a
+    // controller Left and Right jump on every row until the row is picked with A (`editing`).
     if keys.just_pressed(KeyCode::ArrowDown) || keys.just_pressed(KeyCode::KeyS) || pad(GamepadButton::DPadDown) {
         dev.cursor = column_step(dev.cursor, 1);
     }
     if keys.just_pressed(KeyCode::ArrowUp) || keys.just_pressed(KeyCode::KeyW) || pad(GamepadButton::DPadUp) {
         dev.cursor = column_step(dev.cursor, -1);
     }
-    let sideways = keys.just_pressed(KeyCode::ArrowRight) || keys.just_pressed(KeyCode::KeyD) || pad(GamepadButton::DPadRight) || keys.just_pressed(KeyCode::ArrowLeft) || keys.just_pressed(KeyCode::KeyA) || pad(GamepadButton::DPadLeft);
-    if keys.just_pressed(KeyCode::Tab) || pad(GamepadButton::LeftTrigger2) || pad(GamepadButton::RightTrigger2) || (sideways && kind(ENTRIES[dev.cursor]) != Kind::Choice) {
+    // A pick ends when the cursor leaves its row (Up, Down, or the mouse).
+    if dev.editing.is_some_and(|r| r != dev.cursor) {
+        dev.editing = None;
+        dev.note.clear();
+    }
+    let sideways = keys.just_pressed(KeyCode::ArrowRight) || keys.just_pressed(KeyCode::KeyD) || keys.just_pressed(KeyCode::ArrowLeft) || keys.just_pressed(KeyCode::KeyA);
+    let pad_sideways = pad(GamepadButton::DPadRight) || pad(GamepadButton::DPadLeft);
+    if keys.just_pressed(KeyCode::Tab) || pad(GamepadButton::LeftTrigger2) || pad(GamepadButton::RightTrigger2) || (sideways && kind(ENTRIES[dev.cursor]) != Kind::Choice) || (pad_sideways && pad_sideways_moves(dev.cursor, dev.editing)) {
         dev.cursor = other_column(dev.cursor);
+        if dev.editing.take().is_some() {
+            dev.note.clear();
+        }
         return;
+    }
+    // A on a row with a value picks it; A on the picked row applies it (a live row's just ends the pick).
+    if pad(GamepadButton::South) {
+        if pad_a_picks(dev.cursor, dev.editing) {
+            dev.editing = Some(dev.cursor);
+            dev.note = if live(ENTRIES[dev.cursor]) { "Left and Right change it; A or B when done" } else { "Left and Right change it, A applies, B goes back" }.into();
+            return;
+        }
+        if dev.editing.take().is_some() && live(ENTRIES[dev.cursor]) {
+            dev.note.clear();
+            return;
+        }
     }
     let tens = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]) || pad_held(GamepadButton::LeftTrigger) || pad_held(GamepadButton::RightTrigger);
     let step: i32 = if tens { 10 } else { 1 };
@@ -1441,7 +1495,7 @@ pub fn show_panel(
     mut headers: Query<(&mut Text, &DevHeader), (Without<DevDetail>, Without<DevNote>, Without<DevLabel>, Without<DevValue>, Without<DevText>)>,
     mut fills: Query<&mut Node, (With<DevSliderFill>, Without<DevPanel>, Without<DevWindow>)>,
     mut rows: Query<(&Interaction, &DevRow, &mut BackgroundColor), Without<DevStep>>,
-    mut arrows: Query<(&Interaction, &mut BackgroundColor), (With<DevStep>, Without<DevRow>)>,
+    mut arrows: Query<(&Interaction, &DevStep, &mut BackgroundColor), Without<DevRow>>,
     // Each row's label and when it was first shown: a changed label scrolls from its start.
     mut shown: Local<std::collections::HashMap<usize, (String, f64)>>,
 ) {
@@ -1479,6 +1533,8 @@ pub fn show_panel(
             c.0 = match s.as_str() {
                 "ON" => ON,
                 "OFF" => OFF,
+                // White on the picked row, whose gold would hide gold numbers.
+                _ if dev.editing == Some(v.0) => TEXT,
                 _ => GOLD,
             };
             if t.0 != s {
@@ -1492,7 +1548,9 @@ pub fn show_panel(
             }
         }
         for (i, r, mut bg) in &mut rows {
-            bg.0 = if r.0 == dev.cursor {
+            bg.0 = if dev.editing == Some(r.0) {
+                ROW_PICKED
+            } else if r.0 == dev.cursor {
                 ROW_CURSOR
             } else if *i == Interaction::Hovered {
                 ROW_HOVER
@@ -1500,8 +1558,8 @@ pub fn show_panel(
                 ROW
             };
         }
-        for (i, mut bg) in &mut arrows {
-            bg.0 = if *i == Interaction::None { ARROW } else { ARROW_HOVER };
+        for (i, step, mut bg) in &mut arrows {
+            bg.0 = if *i == Interaction::None && dev.editing != Some(step.0) { ARROW } else { ARROW_HOVER };
         }
         for mut t in &mut notes {
             if t.0 != dev.note {
@@ -1555,6 +1613,19 @@ fn speed_label(k: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pad_picks_a_row_with_a_value_first() {
+        // The user's request of 2026-12-07: on a controller, Left and Right move between the columns
+        // on the Warp row until A picks it; then they change it and A applies it.
+        let warp = ENTRIES.iter().position(|&e| e == Entry::Warp).unwrap();
+        let god = ENTRIES.iter().position(|&e| e == Entry::God).unwrap();
+        assert!(pad_sideways_moves(warp, None) && pad_a_picks(warp, None));
+        assert!(!pad_sideways_moves(warp, Some(warp)) && !pad_a_picks(warp, Some(warp)));
+        // A on a switch applies it at once; a pick of another row does not hold this one.
+        assert!(!pad_a_picks(god, None) && pad_sideways_moves(god, Some(warp)));
+        assert!(live(Entry::Speed) && live(Entry::Haste) && !live(Entry::Warp) && !live(Entry::Weapon));
+    }
 
     #[test]
     fn columns() {

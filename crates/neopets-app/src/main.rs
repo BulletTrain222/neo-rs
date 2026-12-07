@@ -1071,7 +1071,7 @@ fn main() {
         .insert_resource(BossBoxOn(std::env::var_os("NEOPETS_BOSS_BOX").is_some()))
         // `--autoplay`: the autopilot turns on once play has started.
         .insert_resource(AutoplayStart(autoplay))
-        .add_systems(PreUpdate, press_keys.after(bevy::input::InputSystems))
+        .add_systems(PreUpdate, (press_keys, press_pad).after(bevy::input::InputSystems))
         .add_systems(Update, mod_manager::flip_signs)
         .init_resource::<BrowserView>()
         .init_resource::<SceneSigs>()
@@ -3250,6 +3250,63 @@ fn press_keys(time: Res<Time<bevy::time::Real>>, mut keys: ResMut<ButtonInput<Ke
         } else if *state == 0 && now >= *at {
             keys.press(*k);
             info!("NEOPETS_PRESS: {k:?} pressed at {now:.1} s");
+            *state = 1;
+        }
+    }
+}
+
+/// The pretend gamepad of NEOPETS_PAD_PRESS.
+#[derive(Component)]
+struct TestPad;
+
+/// NEOPETS_PAD_PRESS="South@4,DPadRight@5" (diagnostic): a pretend gamepad whose buttons are each
+/// pressed for one frame that many seconds after the start, for checks of the controller paths
+/// (the developer menu's pick of 2026-12-07) in a hidden window with no controller. Names are
+/// Bevy's: South, East, North, West, DPadUp, DPadDown, DPadLeft, DPadRight, LeftTrigger,
+/// RightTrigger, LeftTrigger2, RightTrigger2, Start, Select.
+fn press_pad(mut commands: Commands, time: Res<Time<bevy::time::Real>>, mut pads: Query<&mut Gamepad, With<TestPad>>, mut plan: Local<Option<Vec<(GamepadButton, f32, u8)>>>) {
+    let plan = plan.get_or_insert_with(|| {
+        std::env::var("NEOPETS_PAD_PRESS")
+            .unwrap_or_default()
+            .split(',')
+            .filter_map(|w| {
+                let (k, at) = w.trim().split_once('@')?;
+                let b = match k.trim() {
+                    "South" => GamepadButton::South,
+                    "East" => GamepadButton::East,
+                    "North" => GamepadButton::North,
+                    "West" => GamepadButton::West,
+                    "DPadUp" => GamepadButton::DPadUp,
+                    "DPadDown" => GamepadButton::DPadDown,
+                    "DPadLeft" => GamepadButton::DPadLeft,
+                    "DPadRight" => GamepadButton::DPadRight,
+                    "LeftTrigger" => GamepadButton::LeftTrigger,
+                    "RightTrigger" => GamepadButton::RightTrigger,
+                    "LeftTrigger2" => GamepadButton::LeftTrigger2,
+                    "RightTrigger2" => GamepadButton::RightTrigger2,
+                    "Start" => GamepadButton::Start,
+                    "Select" => GamepadButton::Select,
+                    _ => return None,
+                };
+                Some((b, at.trim().parse().ok()?, 0))
+            })
+            .collect()
+    });
+    if plan.is_empty() {
+        return;
+    }
+    let Ok(mut pad) = pads.single_mut() else {
+        commands.spawn((Gamepad::default(), bevy::input::gamepad::GamepadSettings::default(), TestPad));
+        return;
+    };
+    let now = time.elapsed_secs();
+    for (b, at, state) in plan.iter_mut() {
+        if *state == 1 {
+            pad.digital_mut().release(*b);
+            *state = 2;
+        } else if *state == 0 && now >= *at {
+            pad.digital_mut().press(*b);
+            info!("NEOPETS_PAD_PRESS: {b:?} pressed at {now:.1} s");
             *state = 1;
         }
     }
