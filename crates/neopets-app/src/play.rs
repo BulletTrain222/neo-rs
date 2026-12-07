@@ -3844,7 +3844,14 @@ impl Play {
             self.tint = [0.0; 4];
         }
         // The hand-off re-opens the dialogue box with default arguments, which clears any box.
-        self.textbox = Default::default();
+        // A talk still open here (one that began while the movie waited) keeps its page, and the
+        // box host raises it and its bars again on the next pass: a cleared box under an open
+        // talk held the game with nothing on screen to press on (user report 355).
+        if self.dialogue_open && self.textbox.open {
+            self.box_was_up = false;
+        } else {
+            self.textbox = Default::default();
+        }
     }
 
     /// SPEC-0027 Camera initialisation at a world load: a scripted play of the world left
@@ -4228,6 +4235,11 @@ impl Play {
     fn start_thread(&mut self, actions: &[Action], trigger: Option<(u32, u16)>, free: bool) {
         if actions.is_empty() {
             return;
+        }
+        // NEOPETS_TRACE_THREADSTART (diagnostic): each script thread's start, with its tick,
+        // the hold, the camera play and its first calls.
+        if std::env::var_os("NEOPETS_TRACE_THREADSTART").is_some() {
+            println!("THREADSTART tick {} pack {} trigger {trigger:?} free {free} held {} cut {:?} job {:?}: {:?}", self.ticks, self.world.pack, self.held, self.cut.map(|c| (c.track, c.state)), self.job_pack(), actions.iter().take(8).collect::<Vec<_>>());
         }
         self.threads.push(Thread { pack: self.world.pack, calls: actions.iter().copied().collect(), wait: None, trigger, free });
         let i = self.threads.len() - 1;
@@ -7745,6 +7757,11 @@ impl Play {
     /// Diagnostic: a line of the current world opens as a level message.
     pub fn diag_say(&mut self, line: u16) {
         self.apply(&[Action::Message { line }]);
+    }
+
+    /// Diagnostic: the characters on a scripted walk: name, entity, place, target, stop, and its hold count.
+    pub fn diag_walk_targets(&self) -> Vec<(String, Option<usize>, [f32; 3], [f32; 3], f32, Option<u32>, bool)> {
+        self.characters.iter().filter_map(|c| c.script_walk.map(|(t, _, stop)| (c.name.clone(), c.entity, c.position, t, stop, c.walk_hold, c.held))).collect()
     }
 
     /// Diagnostic: the characters on a scripted walk: name, the clip playing, and whether the walk's clip was found.

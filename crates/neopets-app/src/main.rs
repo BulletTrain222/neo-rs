@@ -1816,8 +1816,14 @@ fn step_sim(
                 m.flow.set(&a.f, menus::CARD);
             }
         }
+        // SPEC-0026: the movie step runs at the end of the pass that queued a movie, so a
+        // frame's catch-up ticks after that pass wait for the next frame (the movie screen comes
+        // first). The first frame after a title New Game, slow with the world's loads, ran ticks
+        // 2 to 5 at once: the herd was counted and Lucy's talk began before the act start's
+        // movies, whose hand-off then cleared her box (user report 355).
+        let movies_queued = play.play.state.movie_queue.len();
         for _ in 0..ticks {
-            if pending.is_some() || quit {
+            if pending.is_some() || quit || play.play.state.movie_queue.len() > movies_queued {
                 break;
             }
             let mut p1_page = false;
@@ -2692,6 +2698,13 @@ fn step_sim(
                     play.play.effects.share.log = None;
                 }
                 play.play.tick(&input, pad);
+                // NEOPETS_TRACE_SCENE=n in a window too (diagnostic): the scene report on each of the
+                // first 11 ticks, then every n ticks, with the scripted walks' targets.
+                if let Some(n) = std::env::var("NEOPETS_TRACE_SCENE").ok().and_then(|v| v.trim().parse::<u64>().ok()).filter(|&n| n > 0) {
+                    if play.play.ticks % n == 0 || play.play.ticks < 12 {
+                        println!("SCENE {} | {} | walkers {:?}", play.play.diag_scene_report(), play.play.scene_status(), play.play.diag_walk_targets());
+                    }
+                }
                 // Local co-op (coop.rs): player 2's tick after player 1's; online, player 2's input
                 // comes from the joiner (net.rs).
                 play.play.coop_remote = netr.role == net::Role::Host && netr.with_host() > 0;

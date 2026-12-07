@@ -336,7 +336,7 @@ fn about_text(p: &crate::play::Play, settings: &crate::display::DisplaySettings,
     let graphics = adapter.map_or("unknown".to_string(), |a| format!("{} ({:?}; driver {} {})", a.name, a.backend, a.driver, a.driver_info));
     let installed = mods.installed.iter().filter(|m| m.on).count();
     format!(
-        "neo-rs {}\nWindows {}\nGraphics {}\nPlaying {}\nWorld {} at tick {}\nMods: input display {}, speedrun timer {}, extra save slots {}, readable signs {}, installed mods switched on {}\n\nDisplay settings:\n{}",
+        "neo-rs {}\nWindows {}\nGraphics {}\nPlaying {}\nWorld {} at tick {}\nMods: input display {}, speedrun timer {}, extra save slots {}, readable signs {}, Whinny riding {}, installed mods switched on {}\n\nDisplay settings:\n{}",
         crate::report_send::build_id(),
         windows_version(),
         graphics,
@@ -347,6 +347,7 @@ fn about_text(p: &crate::play::Play, settings: &crate::display::DisplaySettings,
         on(mods.speedrun),
         on(mods.extra_saves),
         on(mods.readable_signs),
+        on(mods.whinny_riding),
         installed,
         settings.text()
     )

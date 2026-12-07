@@ -774,6 +774,9 @@ SCENARIOS = [
     ("1122: a boss attack asks all three Faerie Sisters", "this build's own developer tool (the developer menu's Boss attack row, NEOPETS_DEV_BOSS_ATTACK); SPEC-0011 (the special shot)", 1000, 1122, [], {'NEOPETS_TRACE_BOSS': '10', 'NEOPETS_DEV_BOSS_ATTACK': 'special@900', **STILL}, both(has(r'tick 900: \w+ \(3\): Special shot next'), has(r'\w+ \w+ -> Special \{ fired: false \} .* on tick 90\d'))),
     scene('1129: a lever walks the hero up, shows camera 7 and returns', 'SPEC-0042 1077 lever 22', 900, 1129, ' -548,504,5', (), {'TRACE_SQUARE': '30,60'}, 'w', 'b', 'c7', 'b', free=False),
     scene('735: the Assassin of the first scene comes in after the hero has walked up', 'SPEC-0044 735 sequence S1', 600, 735, '3228,-600,109', (), {'TRACE_CHARS': '90'}, 'b', 'm21', r'entity Some\(74\) .* deactivated true', 'c7', 'c8', free=False),
+    # A window run ('--window'): a hidden window, New Game from the title (Enter at 10 and 13 s),
+    # no movies, the scene line every 60 ticks; Square through Lucy's two lines, then the stick.
+    ("909: a New Game from the title opens Lucy's talk box after the intro movies, and Tor walks once it ends (report 355)", 'SPEC-0026 (the movie step runs at the end of the pass that queued it); SPEC-0045 909 Update (the flag-107 talk)', 0, 909, ['--window', '--title', '--screenshot-at', '30', '--screenshot', os.path.join('private', 'shots', 'scen_355.png')], {'NEOPETS_NO_MOVIES': '1', 'NEOPETS_PRESS': 'Enter@10,Enter@13', 'NEOPETS_TRACE_SCENE': '60', 'NEOPETS_DEV_SCRIPT': '1', 'NEOPETS_TRACE_SQUARE': '200,320,440,560,680', 'NEOPETS_TRACE_STICK': '800:87.5,0'}, both(has(r'SCENE tick 120 world 909 .*bars 1\.00->1\.00 cut false dialogue true '), has(r'SCENE tick 960 world 909 .*hero state [34] .*held false .*dialogue false '))),
 ]
 
 
@@ -783,7 +786,13 @@ def main():
     for name, spec, ticks, pack, args, env, test in SCENARIOS:
         if words and not any(w in name for w in words):
             continue
-        cmd = [exe, '--play-trace', str(ticks), '--pack', str(pack)] + ([] if '--seed' in args else ['--seed', '1']) + args
+        if '--window' in args:
+            # A window bug (several ticks a frame): the game in a hidden window, which ends itself
+            # 2 s after its --screenshot-at.
+            cmd = [exe, '--play'] + [a for a in args if a != '--window']
+            env = dict(env, NEOPETS_HIDDEN_WINDOW='1')
+        else:
+            cmd = [exe, '--play-trace', str(ticks), '--pack', str(pack)] + ([] if '--seed' in args else ['--seed', '1']) + args
         try:
             r = subprocess.run(cmd, env=dict(env0, **env), capture_output=True, text=True, errors='replace', stdin=subprocess.DEVNULL, timeout=400)
             problem = test(r.stdout + r.stderr)
