@@ -161,8 +161,10 @@ pub struct View<'a> {
     pub hero_blocks: bool,
     /// The hero is in a down state (7 to 10, 0x0B, 0x2B to 0x2E).
     pub hero_down: bool,
-    /// The hero started a melee attack this tick (the rising edge).
-    pub hero_attack_start: bool,
+    /// The hero's in-attack test (the wide test of SPEC-0040 Behavior 18; SPEC-0020 Melee
+    /// reaction): Tor in 13 at sub-states 2 to 12 or in 7 to 11 in air phase 8 or 9, Roberta in
+    /// 13 at sub-state 5 or 12.
+    pub hero_attacking: bool,
     /// The hero's hit on Gnarfas this tick (melee or a missile slot), with its damage.
     pub hit: Option<i32>,
     /// The hit was a hero shot only (no melee hit this tick): a block removes it (SPEC-0020 Hero
@@ -260,6 +262,9 @@ pub struct Gnarfas {
     exhaust: i32,
     reaction: i32,
     flip: i32,
+    /// The melee dodge latch: set by every dodge roll, cleared on a free tick with the hero not
+    /// attacking.
+    melee_latch: bool,
 }
 
 fn ticks(s: f32) -> i32 {
@@ -287,7 +292,7 @@ impl Gnarfas {
         let whip = draw(rng, w.whip_cooldown);
         let power = draw(rng, w.power_cooldown);
         let rapid = draw(rng, w.rapid_cooldown);
-        Self { state: State::Idle, dev_attack: None, dev_gap: 0, phase2: false, rage: false, strikes: 0, whip, rapid, power, butt, jump_timer: ticks(w.jump_time), exhaust: 0, reaction: 0, flip: 0 }
+        Self { state: State::Idle, dev_attack: None, dev_gap: 0, phase2: false, rage: false, strikes: 0, whip, rapid, power, butt, jump_timer: ticks(w.jump_time), exhaust: 0, reaction: 0, flip: 0, melee_latch: false }
     }
 
     fn free(&self) -> bool {
@@ -344,6 +349,11 @@ impl Gnarfas {
                 self.state = State::Rage;
             }
         }
+        // The melee latch clears only on a free tick on which the hero is not attacking, so a
+        // swing that began while he was busy is rolled for late, once he is free (SPEC-0020 item 2).
+        if self.free() && !v.hero_attacking {
+            self.melee_latch = false;
+        }
         // The reactions, the attack order and the movement (free states only).
         if self.free() {
             if self.dev_wait() {
@@ -368,7 +378,8 @@ impl Gnarfas {
                     self.state
                 };
                 self.reaction = draw(rng, w.reaction);
-            } else if v.hero_attack_start && roll(rng, w.melee_dodge_chance) {
+            } else if v.hero_attacking && !std::mem::replace(&mut self.melee_latch, true) && roll(rng, w.melee_dodge_chance) {
+                // One roll per swing: every roll sets the latch, passed or failed (SPEC-0020).
                 self.state = State::DodgeMelee(rng.range(0, 2) as u8);
             } else if self.whip == 0 && d < w.whip_range {
                 self.state = State::Whip { hit: false };
@@ -701,7 +712,7 @@ mod tests {
             hero_busy: false,
             hero_blocks: false,
             hero_down: false,
-            hero_attack_start: false,
+            hero_attacking: false,
             shot: false,
             hit: None,
             missile_near: false,

@@ -295,6 +295,8 @@ pub struct View<'a> {
     /// The flying sword's cylinder touches the hero at this point.
     pub sword_hit: &'a dyn Fn(Vec3) -> bool,
     pub level: &'a dyn Fn(u16) -> bool,
+    /// The point lies on a triangle of the knight's own walk mesh (the orbit's side goal).
+    pub on_mesh: &'a dyn Fn(Vec3) -> bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -714,8 +716,12 @@ impl Knight {
         };
         let open: Vec<bool> = parts.iter().map(|&k| gate(k, &self.parts)).collect();
         self.exposed = open.iter().any(|&o| o);
+        // The armed-shot exception (G9, correction pass; Medium): while any hero shot slot is
+        // armed the part test runs whatever the gate says, and its first step is the hero's
+        // weapon volume, so a weapon touching the part hurts it even when the hero is not
+        // swinging.
         for (n, &k) in parts.iter().enumerate() {
-            if self.parts[k] > 0 && ((open[n] && (v.part_hit)(k)) || (v.part_shot)(k)) {
+            if self.parts[k] > 0 && (((open[n] || v.shots) && (v.part_hit)(k)) || (v.part_shot)(k)) {
                 self.parts[k] = if self.parts[k] < v.hero_damage { 0 } else { self.parts[k] - v.hero_damage };
                 self.hit = true;
                 a.part_effect = Some(k);
@@ -1070,14 +1076,22 @@ impl Knight {
             }
             State::Approach => a.travel = Some((0, v.hero)),
             State::Orbit => {
-                self.orbit_timer -= 1;
-                if self.orbit_timer <= 0 {
+                // The 30 ticks are a flip lock, not a timed flip: the timer counts down while
+                // above 0, and the side flips (timer back to 30) only on a tick with the timer
+                // at 0 or less and the body contact flag set (correction pass).
+                if self.orbit_timer > 0 {
+                    self.orbit_timer -= 1;
+                }
+                if self.orbit_timer <= 0 && v.contact {
                     self.orbit_timer = 30;
                     self.orbit_side ^= 1;
                 }
                 let s = [-to_hero[2], 0.0, to_hero[0]];
                 let k = if self.orbit_side == 0 { 3.0 } else { -3.0 };
-                a.travel = Some((5 + self.orbit_side, [v.position[0] + k * s[0], v.position[1], v.position[2] + k * s[2]]));
+                let side = [v.position[0] + k * s[0], v.position[1], v.position[2] + k * s[2]];
+                // A side goal on no triangle of the knight's mesh: locomotion mode 0 toward the
+                // hero's position for this tick (correction pass).
+                a.travel = Some(if (v.on_mesh)(side) { (5 + self.orbit_side, side) } else { (0, v.hero) });
             }
         }
     }
@@ -1266,6 +1280,7 @@ mod tests {
             return_point: [0.0, 2.0, 1.0],
             sword_hit: sword,
             level,
+            on_mesh: &|_| true,
         }
     }
 

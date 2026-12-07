@@ -233,8 +233,8 @@ impl Ground {
     /// Ground probe with ceiling `c`: the highest sampled height above the best so far and at
     /// most `c`; if none qualifies, the last rejected height; MISS when nothing was sampled; 0.0
     /// when the grid has no cell or entries here (SPEC-0018, Ground probe). Placed objects'
-    /// patches are skipped here (see `probe_owned`); the entry gate is applied against `mask`, the
-    /// count gate is not.
+    /// patches are skipped here (see `probe_owned`); the entry gate is applied against `mask`, and
+    /// an entry whose count word (+0x44) is below 1 is no candidate.
     pub fn probe(&self, x: f32, z: f32, c: f32) -> f32 {
         self.probe_normal(x, z, c).0
     }
@@ -413,8 +413,10 @@ impl Ground {
             };
             let Some(Some(p)) = patches.get(index as usize) else { continue };
             // Ground probe step 2: a height patch is a candidate only when its entry's gate
-            // passes.
-            if !gate_passes(set, p.at, self.mask) {
+            // passes and its count word (+0x44, the disc value) is at least 1; the entries that
+            // store 0 there are never ground (68 on disc; SPEC-0018 Height patches, correction
+            // pass).
+            if !gate_passes(set, p.at, self.mask) || i32_at(set, p.at + 0x44).unwrap_or(0) < 1 {
                 continue;
             }
             let (sx, sz, raise) = pose.map_or((x, z, 0.0), |q| q.map(x, z));
@@ -745,6 +747,7 @@ mod tests {
             put(&mut s, at + 0x1C, &2i32.to_le_bytes());
             put(&mut s, at + 0x20, &1i32.to_le_bytes());
             put(&mut s, at + 0x24, &1i32.to_le_bytes());
+            put(&mut s, at + 0x44, &1i32.to_le_bytes()); // count word: a candidate
             put(&mut s, at + 0x4C, &0x60u32.to_le_bytes()); // cell table
             put(&mut s, at + 0x60, &0x70u32.to_le_bytes()); // cell 0 at entry + 0x70
             put(&mut s, at + 0x70, &0x10u32.to_le_bytes()); // heights at cell + 0x10
@@ -804,6 +807,15 @@ mod tests {
         // No cell record: 0.0; outside the grid: 0.0.
         assert_eq!(g.probe(15.0, 5.0, 100.0), 0.0);
         assert_eq!(g.probe(-5.0, 5.0, 100.0), 0.0);
+    }
+
+    #[test]
+    fn a_patch_with_count_word_zero_is_never_ground() {
+        // SPEC-0018 Ground probe step 2 (correction pass): the flat 20 patch's count word at
+        // +0x44 set to 0 drops it; the slope under it is chosen instead.
+        let mut g = ground();
+        put(&mut g.set, 0x120 + 0x44, &0i32.to_le_bytes());
+        assert!((g.probe(2.5, 5.0, 30.0) - 2.5).abs() < 1e-5);
     }
 
     #[test]

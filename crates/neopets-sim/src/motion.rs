@@ -67,6 +67,12 @@ impl Body {
 
     /// The second block test's lead (SPEC-0048 Solid for characters step 4): (v + F / W x k) x k,
     /// plus half the tick's displacement `moved` when it is longer than 0.1.
+    /// Clear the force and the velocity (SPEC-0033 state 30 "face the wall", state 35).
+    pub fn clear_motion(&mut self) {
+        self.velocity = [0.0; 3];
+        self.force = [0.0; 3];
+    }
+
     pub fn lead(&self, moved: Vec3) -> Vec3 {
         let half = if dot(moved, moved).sqrt() > 0.1 { 0.5 } else { 0.0 };
         std::array::from_fn(|i| (self.velocity[i] + self.force[i] / self.weight * TIME_SCALE) * TIME_SCALE + half * moved[i])

@@ -93,6 +93,31 @@ pub const JUMP_RUN: u8 = 10;
 pub fn busy_state(s: u8) -> bool {
     matches!(s, 7..=19 | 21 | 23..=30 | 35 | 37 | 38 | 41 | 43..=49 | 53 | 54 | 56..=60)
 }
+
+/// The hero's in-attack test (SPEC-0040 Behavior 18, SPEC-0033 4A, SPEC-0036 Status timing):
+/// Tor in state 13 at attack sub-states 2 to 12, or in the jump states 7 to 11 in air phase 8
+/// or 9 (the plunge); Roberta in state 13 at sub-state 5 or 12 (her swats; her shots, spins,
+/// leap and charge do not count). It gates the slow status and is the bosses' "hero is
+/// attacking" query; the strafe jumps 43 to 46 are not in it.
+pub fn in_attack(roberta: bool, state: u8, sub: Option<u8>, phase: i8) -> bool {
+    if roberta {
+        state == ATTACK && matches!(sub, Some(5 | 12))
+    } else {
+        (state == ATTACK && sub.is_some_and(|s| (2..=12).contains(&s))) || ((JUMP..=11).contains(&state) && matches!(phase, 8 | 9))
+    }
+}
+
+/// The narrower strike-active test (SPEC-0036 Status timing): Tor in state 13 at sub-state 11
+/// or 12 or in state 7 (the standing jump) in air phase 8 or 9; Roberta as in `in_attack`. The
+/// Black Knight's under-arm and neck windows use it.
+pub fn strike_active(roberta: bool, state: u8, sub: Option<u8>, phase: i8) -> bool {
+    if roberta {
+        state == ATTACK && matches!(sub, Some(5 | 12))
+    } else {
+        (state == ATTACK && matches!(sub, Some(11 | 12))) || (state == JUMP && matches!(phase, 8 | 9))
+    }
+}
+
 /// Behavior 50 constants: launch vertical velocity, the gains and the phase thresholds.
 const LAUNCH: f32 = 8.75;
 const GAIN_RISE: f32 = 0.35;
@@ -501,7 +526,10 @@ impl Locomotion {
     }
 
     /// Move the hero at once to a landing point and facing (SPEC-0006 teleport landing and the
-    /// interior arrivals): velocity cleared, action state reset to the stance.
+    /// interior arrivals): velocity cleared, action state reset to the stance. A dead hero
+    /// (state 16) stays dead: the per-world reset of a landing does not write the action state
+    /// (SPEC-0006 step 2). Every other state is still reset: this build frees a held hero at
+    /// each world load (a softlock fix), where the original keeps a script hold.
     pub fn teleport(&mut self, position: Vec3, facing: Vec3) {
         let f = flatten(facing);
         self.body.position = position;
@@ -515,7 +543,9 @@ impl Locomotion {
             self.facing = f;
             self.target = f;
         }
-        self.state = STANCE;
+        if self.state != DEAD {
+            self.state = STANCE;
+        }
         self.phase = 0;
         self.last_motion = [0.0; 3];
         self.follow = HeightFollow::at(position[1]);
@@ -1773,6 +1803,19 @@ mod tests {
             }
             assert!(h.body.position[1] < 10.0, "die {die}: y {}", h.body.position[1]);
         }
+    }
+
+    #[test]
+    fn the_in_attack_and_strike_tests() {
+        // Tor: 13 at 2 to 12, or 7 to 11 in air phase 8 or 9; not a strafe jump's plunge.
+        assert!(in_attack(false, ATTACK, Some(2), 0) && in_attack(false, ATTACK, Some(12), 0));
+        assert!(!in_attack(false, ATTACK, Some(1), 0) && !in_attack(false, ATTACK, Some(13), 0) && !in_attack(false, ATTACK, None, 0));
+        assert!(in_attack(false, 9, None, 8) && in_attack(false, 11, None, 9) && !in_attack(false, 9, None, 5) && !in_attack(false, 44, None, 8));
+        // Roberta: only her swats, 5 and 12.
+        assert!(in_attack(true, ATTACK, Some(5), 0) && in_attack(true, ATTACK, Some(12), 0) && !in_attack(true, ATTACK, Some(4), 0) && !in_attack(true, 9, None, 8));
+        // The strike-active test: Tor 13 at 11 or 12, or state 7 in phase 8 or 9.
+        assert!(strike_active(false, ATTACK, Some(11), 0) && !strike_active(false, ATTACK, Some(5), 0));
+        assert!(strike_active(false, JUMP, None, 9) && !strike_active(false, 9, None, 9));
     }
 
     #[test]

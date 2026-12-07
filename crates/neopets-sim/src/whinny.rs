@@ -224,18 +224,18 @@ impl Whinny {
     fn penned_tick(&mut self, w: &mut Walker, meshes: &[NavMesh], pens: &[Pen], hero: Vec3, rng: &mut Rng) -> u32 {
         let Some(pen) = self.pen.and_then(|i| pens.get(i)).copied() else { return IDLE };
         let p = w.position();
-        if self.timer > 0 {
-            self.timer -= 1;
-            return IDLE;
-        }
+        // SPEC-0029 Behavior 5 (Penned, corrected): the pause timer is drawn together with the
+        // point walked to, holds while walking and counts down only while idling at a point;
+        // the first idle uses the timer held on entry (30 from lead).
         let reached = self.target.is_none_or(|t| hdist(p, t) < 1.5) || w.fresh_block();
-        if reached && self.target.is_some() {
+        if reached {
             self.target = None;
-            self.timer = rng.range(120, 400);
-            return IDLE;
-        }
-        if self.target.is_none() {
+            if self.timer > 0 {
+                self.timer -= 1;
+                return IDLE;
+            }
             self.target = meshes.get(pen.inner).and_then(|m| random_centroid(m, rng));
+            self.timer = rng.range(120, 400);
             w.set_target();
         }
         let Some(t) = self.target else { return IDLE };

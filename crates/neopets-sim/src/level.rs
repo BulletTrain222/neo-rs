@@ -165,7 +165,10 @@ pub enum Action {
     MoveEntityAir { entity: usize, locator: usize },
     /// WalkEntity or WalkEntityAndOrient (rows 106 and 108): stop 0 or less arrives within 1.0
     /// (classes 23 and 25), a positive stop within that radius (24 and 26).
-    WalkEntity { entity: usize, locator: usize, wait: bool, orient: bool, stop: f32 },
+    ///
+    /// `free` is the call's CTL compared with 1 (SPEC-0030 2.1): true frees the entity (base
+    /// state 1) when the walk ends; false keeps it in script hold until a release.
+    WalkEntity { entity: usize, locator: usize, wait: bool, orient: bool, stop: f32, free: bool },
     /// SetAI_MovementType (row 117): 0 walk, 1 run, 2 fast run, 3 and 4 idle.
     MoveType { entity: usize, kind: u8 },
     /// SetConversationTarget(entity), LevelMsg(line, WAIT 1), EndConversation(entity).
@@ -174,6 +177,9 @@ pub enum Action {
     /// another entity (Some) or the selected hero (None); in the talking state it turns toward it
     /// with rate 0.3. Set before the line of a `Converse` with that entity.
     TalkTarget { entity: usize, target: Option<usize> },
+    /// SetConversationTarget(entity, on) or EndConversation(entity) on its own, with no line: the
+    /// entity is in the talking state and turns toward the selected hero (rate 0.3) until ended.
+    ConversationTarget { entity: usize, on: bool },
     /// Sleep(n ticks).
     Sleep { ticks: u32 },
     /// Wait until no world or character load is active.
@@ -185,7 +191,9 @@ pub enum Action {
     WaitDialog,
     /// PlayEntityAnim (row 105; WAIT waits for its end) or, with `looped`, LoopEntityAnim
     /// (row 104): the entity plays animation id `anim` under script control.
-    EntityAnim { entity: usize, anim: u32, looped: bool, wait: bool },
+    /// `free` is the call's CTL compared with 1: true frees the entity when a one-shot clip ends
+    /// (a forever loop never ends, so its CTL is never applied; SPEC-0030 row 104).
+    EntityAnim { entity: usize, anim: u32, looped: bool, wait: bool, free: bool },
     /// GrabEntityControl (row 109): the script hold, the entity's clip left to finish.
     GrabEntity { entity: usize },
     /// ReleaseEntityControl (row 107) or ReturnEntityAnimToIdle (row 110): base state 1, idle.
@@ -270,6 +278,9 @@ pub enum Action {
     HudReset,
     /// StartExteriorReplacementLoad of an eW slot, arriving on a plane (-1: entry record 0).
     ReplaceExterior { slot: usize, plane: i32 },
+    /// StartExteriorReplacementLoadWithoutFade (SPEC-0030 row 284): the same load, but no
+    /// fade-in is started after it.
+    ReplaceExteriorNoFade { slot: usize, plane: i32 },
     /// SetReturnTransitionForFMV (SPEC-0030 row 146): the eW slot whose pack the next movie
     /// hand-off reloads into the transition buffer, landing on its entry record 0 and making it
     /// current, when the exterior is current (SPEC-0026 Playback and handoff, steps 2 and 6).
@@ -1826,8 +1837,8 @@ pub fn on_init(pack: u32, state: &mut GameState) -> Vec<Action> {
                 Action::SlotGroup { region, op: GroupOp::Release },
                 Action::NormalCamera { distance: 12.0, angle: 0.0, release: true },
                 Action::FadeColour { out: false, colour: white, seconds: 0.7, wait: false },
-                Action::WalkEntity { entity: 30, locator: 15, wait: true, orient: true, stop: 1.1 },
-                Action::EntityAnim { entity: 30, anim: 55, looped: true, wait: false },
+                Action::WalkEntity { entity: 30, locator: 15, wait: true, orient: true, stop: 1.1, free: false },
+                Action::EntityAnim { entity: 30, anim: 55, looped: true, wait: false, free: false },
             ]
         }
         1371 => {
@@ -1896,7 +1907,9 @@ pub fn on_init(pack: u32, state: &mut GameState) -> Vec<Action> {
             v.extend([3, 4].map(|obj| Action::AddAnimObjSound { obj, cue: 13, a: 0.0, b: 1.0 }));
             v.extend((0..=10).map(|i| reg(i, 0)));
             v.extend([reg(11, 11), reg(12, 12), reg(13, 13), reg(14, 14), reg(15, 15), reg(16, 16), reg(17, 17), reg(18, 18)]);
-            v.extend([Action::InitObjOn { obj: 9, end: false }, Action::StopEffect { slot: 3 }, Action::SwapMode { mode: 3 }]);
+            // SPEC-0055 section 5: swap mode 2 when game-state flag 0 is set, else 3.
+            let mode = if state.flag(0) { 2 } else { 3 };
+            v.extend([Action::InitObjOn { obj: 9, end: false }, Action::StopEffect { slot: 3 }, Action::SwapMode { mode }]);
             state.set_word(pack, 22, 2);
             v
         }
@@ -2754,7 +2767,7 @@ pub fn on_init(pack: u32, state: &mut GameState) -> Vec<Action> {
             } else if state.flag(30) {
                 v.push(Action::LoadRegion { slot: 0, region: Some(1161) });
             } else {
-                v.extend([Action::LoadRegion { slot: 0, region: Some(1160) }, Action::EntityAnim { entity: 0, anim: 97, looped: true, wait: false }]);
+                v.extend([Action::LoadRegion { slot: 0, region: Some(1160) }, Action::EntityAnim { entity: 0, anim: 97, looped: true, wait: false, free: false }]);
             }
             // SetToNormalCamera (SPEC-0032 1159 thread C).
             v.push(Action::NormalCamera { distance: 10.0, angle: 0.0, release: true });
@@ -2913,7 +2926,7 @@ pub fn on_init(pack: u32, state: &mut GameState) -> Vec<Action> {
                 v.push(Action::LoadRegion { slot: 2, region: Some(781) });
                 // Slot A's three Brightvale guards are held, animation 53 looped for good.
                 v.push(Action::WaitLoads);
-                v.extend((0..=2).flat_map(|entity| [Action::GrabEntity { entity }, Action::EntityAnim { entity, anim: 53, looped: true, wait: false }]));
+                v.extend((0..=2).flat_map(|entity| [Action::GrabEntity { entity }, Action::EntityAnim { entity, anim: 53, looped: true, wait: false, free: false }]));
             } else {
                 v.push(Action::LoadRegion { slot: 0, region: Some(779) });
                 if b_valid {
@@ -2977,7 +2990,7 @@ pub fn on_init(pack: u32, state: &mut GameState) -> Vec<Action> {
                 cam(6, true),
             ]);
             v.extend(cut.clone());
-            v.extend([Action::MoveEntity { entity: opp, locator: 2, face: true }, cam(4, false), Action::EntityAnim { entity: opp, anim: [70, 13, 70, 73, 68][r as usize], looped: false, wait: true }]);
+            v.extend([Action::MoveEntity { entity: opp, locator: 2, face: true }, cam(4, false), Action::EntityAnim { entity: opp, anim: [70, 13, 70, 73, 68][r as usize], looped: false, wait: true, free: false }]);
             v.extend(cut.clone());
             v.extend([cam(5, false), Action::HeroAnim { anim: 182, wait: true }]);
             v.extend(cut.clone());
@@ -2986,8 +2999,8 @@ pub fn on_init(pack: u32, state: &mut GameState) -> Vec<Action> {
             v.extend([
                 Action::ReleaseEntity { entity: opp },
                 Action::ReturnCamera { preset: -1, release: true },
-                Action::WalkEntity { entity: 11, locator: 1, wait: true, orient: true, stop: 1.1 },
-                Action::EntityAnim { entity: 11, anim: 55, looped: true, wait: false },
+                Action::WalkEntity { entity: 11, locator: 1, wait: true, orient: true, stop: 1.1, free: false },
+                Action::EntityAnim { entity: 11, anim: 55, looped: true, wait: false, free: false },
             ]);
             v
         }
@@ -3146,7 +3159,7 @@ pub fn on_init(pack: u32, state: &mut GameState) -> Vec<Action> {
                     Action::HoldHero,
                     Action::PlayCamera { track: 12, wait: false, end: 1, speed: 1.0 },
                     in_,
-                    Action::WalkEntity { entity: 9, locator: 42, wait: false, orient: true, stop: 1.1 },
+                    Action::WalkEntity { entity: 9, locator: 42, wait: false, orient: true, stop: 1.1, free: false },
                     wait(2.0),
                     out_,
                     Action::LoadRegion { slot: 3, region: None },
@@ -3159,7 +3172,7 @@ pub fn on_init(pack: u32, state: &mut GameState) -> Vec<Action> {
                     Action::WaitLoads,
                     wait(0.5),
                     in_,
-                    Action::WalkEntity { entity: 10, locator: 41, wait: true, orient: true, stop: 1.1 },
+                    Action::WalkEntity { entity: 10, locator: 41, wait: true, orient: true, stop: 1.1, free: false },
                     out_,
                     Action::ReturnCamera { preset: -1, release: true },
                     Action::LoadRegion { slot: 4, region: None },
@@ -3655,8 +3668,8 @@ pub fn on_init(pack: u32, state: &mut GameState) -> Vec<Action> {
             if !state.flag(297) {
                 state.set(297, true);
                 let cam = |track, wait, speed| Action::PlayCamera { track, wait, end: 1, speed };
-                let walk = |entity, locator, stop| Action::WalkEntity { entity, locator, wait: false, orient: true, stop };
-                let anim = |entity, anim, wait| Action::EntityAnim { entity, anim, looped: false, wait };
+                let walk = |entity, locator, stop| Action::WalkEntity { entity, locator, wait: false, orient: true, stop, free: false };
+                let anim = |entity, anim, wait| Action::EntityAnim { entity, anim, looped: false, wait, free: false };
                 let ten = Action::Sleep { ticks: 10 };
                 v.extend([Action::WaitLoads, Action::HoldHero, Action::FadeOut { seconds: 0.7, wait: true }, Action::LetterBox { on: true, seconds: 0.0, wait: false }, cam(4, false, 0.7), Action::FadeIn { seconds: 0.7, wait: false }, wait(2.5)]);
                 v.extend([walk(3, 7, 1.1), ten, walk(2, 6, 1.1), ten, walk(1, 4, 1.1), wait(2.0), cam(5, false, 1.0), anim(0, 82, true), wait(0.5), cam(7, false, 1.0)]);
@@ -3673,7 +3686,7 @@ pub fn on_init(pack: u32, state: &mut GameState) -> Vec<Action> {
             // Thread K3: the guild's celebration after the Black Knight.
             if state.flag(298) && !state.flag(300) {
                 let cam = |track| Action::PlayCamera { track, wait: false, end: 1, speed: 1.0 };
-                let anim = |entity, anim, wait| Action::EntityAnim { entity, anim, looped: false, wait };
+                let anim = |entity, anim, wait| Action::EntityAnim { entity, anim, looped: false, wait, free: false };
                 v.extend([Action::WaitLoads, Action::HoldHero, Action::FadeOut { seconds: 1.0, wait: true }, Action::LetterBox { on: true, seconds: 0.0, wait: false }, Action::FadeIn { seconds: 0.7, wait: false }]);
                 v.extend((4..=7).map(|entity| Action::DefaultIdle { entity, anim: 24 }));
                 v.extend([Action::Sleep { ticks: 1 }, cam(7)]);
@@ -4081,10 +4094,10 @@ fn chase(state: &GameState) -> Vec<Action> {
         // SPEC-0045 question 27 (4): the chase walks run on navmesh 6, which holds every waypoint; a chase resumed from a save
         // has had no other assignment.
         v.push(NavmeshAssign { entity: 0, mesh: 6 });
-        v.extend([WalkEntity { entity: 0, locator, wait: true, orient: true, stop: 1.1 }, RandomLoop { entity: 0, anims: [28, 48] }]);
+        v.extend([WalkEntity { entity: 0, locator, wait: true, orient: true, stop: 1.1, free: false }, RandomLoop { entity: 0, anims: [28, 48] }]);
         v.push(WaitHeroNear { locator, distance: 30.0 });
         if k < 8 {
-            v.extend([SetFlag { flag: 128 + k, on: true }, EntityAnim { entity: 0, anim: 44, looped: false, wait: false }, wait(0.2)]);
+            v.extend([SetFlag { flag: 128 + k, on: true }, EntityAnim { entity: 0, anim: 44, looped: false, wait: false, free: false }, wait(0.2)]);
         } else {
             v.extend([SetFlag { flag: 136, on: true }, HoldHero, HeroAnim { anim: 0, wait: false }, FadeOut { seconds: 1.0, wait: true }, LoadRegion { slot: 2, region: Some(1023 + 1 + 2) }]);
             // The zone reload with zone 2 (trigger 29's plain zone): with 136 just set it brings
@@ -4104,8 +4117,8 @@ fn chase_start(state: &mut GameState) -> Vec<Action> {
     use Action::*;
     let cam = |track| PlayCamera { track, wait: false, end: 1, speed: 1.0 };
     let cut = |track| [FadeOut { seconds: 0.7, wait: true }, PlayCamera { track, wait: false, end: 1, speed: 1.0 }, FadeIn { seconds: 0.4, wait: false }];
-    let anim = |entity, anim, wait| EntityAnim { entity, anim, looped: false, wait };
-    let walk = |entity, locator| WalkEntity { entity, locator, wait: false, orient: false, stop: 1.1 };
+    let anim = |entity, anim, wait| EntityAnim { entity, anim, looped: false, wait, free: false };
+    let walk = |entity, locator| WalkEntity { entity, locator, wait: false, orient: false, stop: 1.1, free: false };
     state.set(7, true);
     // The thief (entity 0, region 1024 record 0 per SPEC-0058 step 6) and Heermedjet (entity 1,
     // region 1025) for the scene; which set the slot-swap thread loads is R-0028.
@@ -4145,7 +4158,7 @@ fn chase_start(state: &mut GameState) -> Vec<Action> {
     v.extend([DeactivateObj { obj: 4 }, cam(21), Converse { entity: 1, line: 27 }]);
     v.extend([walk(1, 499), wait(1.0), cam(22), MoveEntity { entity: 0, locator: 501, face: true }, MoveType { entity: 0, kind: 0 }, walk(0, 502), wait(1.5)]);
     v.extend([FadeOut { seconds: 2.0, wait: true }, LetterBox { on: false, seconds: 0.0, wait: false }, MoveEntity { entity: 0, locator: 477, face: true }]);
-    v.extend([EntityAnim { entity: 0, anim: 48, looped: true, wait: false }, ReturnSlot, ReturnCamera { preset: -1, release: true }, FadeIn { seconds: 1.0, wait: true }]);
+    v.extend([EntityAnim { entity: 0, anim: 48, looped: true, wait: false, free: false }, ReturnSlot, ReturnCamera { preset: -1, release: true }, FadeIn { seconds: 1.0, wait: true }]);
     // Step 2: SetAI_MovementType(0, 2), the parcel is taken and the chase starts.
     v.extend([MoveType { entity: 0, kind: 2 }, NavmeshAssign { entity: 0, mesh: 6 }]);
     state.remove_all(32);
@@ -4166,7 +4179,7 @@ fn chase_start(state: &mut GameState) -> Vec<Action> {
 /// 106: Kekou stood still and did not speak, as the thread was not built.
 fn tour_1335() -> Vec<Action> {
     use Action::*;
-    let walk = |locator| WalkEntity { entity: 36, locator, wait: true, orient: true, stop: 1.1 };
+    let walk = |locator| WalkEntity { entity: 36, locator, wait: true, orient: true, stop: 1.1, free: false };
     let mut v = vec![WaitLoads, MoveType { entity: 36, kind: 1 }];
     for locator in 4..=13 {
         v.extend([walk(locator), WaitHeroNear { locator, distance: 54.0 }]);
@@ -4197,7 +4210,7 @@ fn road_init(pack: u32, state: &mut GameState) -> Vec<Action> {
             // on entities 1, 2 and 0; triggers S1 (index 1) and T0 (index 0).
             out.extend([Action::LoadRegion { slot: 0, region: region(0) }, Action::WaitLoads, Action::Sleep { ticks: 1 }]);
             for entity in [1, 2, 0] {
-                out.push(Action::EntityAnim { entity, anim: 1, looped: true, wait: false });
+                out.push(Action::EntityAnim { entity, anim: 1, looped: true, wait: false, free: false });
             }
             out.insert(0, reg(1, 1));
             out.insert(0, reg(0, 0));
@@ -4213,15 +4226,15 @@ fn road_init(pack: u32, state: &mut GameState) -> Vec<Action> {
 /// 8 are spoken with entity 0 as the conversation target; 4, 5 and 6 are plain LevelMsg.
 fn road_intro() -> Vec<Action> {
     use Action::*;
-    let anim = |entity, anim| EntityAnim { entity, anim, looped: false, wait: false };
-    let looped = |entity, anim| EntityAnim { entity, anim, looped: true, wait: false };
+    let anim = |entity, anim| EntityAnim { entity, anim, looped: false, wait: false, free: false };
+    let looped = |entity, anim| EntityAnim { entity, anim, looped: true, wait: false, free: false };
     let cam = |track| PlayCamera { track, wait: false, end: 1, speed: 1.0 };
     // G-200 (answered 2026-11-28): cameras play with no wait at speed 1.0, but camera 4 at 0.5
     // and camera 6 at 0.8; the first camera 14 and camera 15 are waited at 0.5, the second
     // camera 14 and camera 18 waited at 1.0.
     let cam_at = |track, wait, speed| PlayCamera { track, wait, end: 1, speed };
-    let walk = |entity, locator, stop, wait| WalkEntity { entity, locator, wait, orient: true, stop };
-    let anim_w = |entity, anim| EntityAnim { entity, anim, looped: false, wait: true };
+    let walk = |entity, locator, stop, wait| WalkEntity { entity, locator, wait, orient: true, stop, free: false };
+    let anim_w = |entity, anim| EntityAnim { entity, anim, looped: false, wait: true, free: false };
     let mut v = vec![PlayStinger { id: 4, volume: 1.0 }, HoldHero, FadeOut { seconds: 1.0, wait: true }, WaitLoads];
     // Step 2.
     v.extend([LetterBox { on: true, seconds: 0.0, wait: false }, MoveHero { locator: 19 }, wait(0.5), cam(17), anim(0, 1)]);
@@ -4260,12 +4273,12 @@ fn road_intro() -> Vec<Action> {
 /// SPEC-0042 678 end scene, run by the fight watch once the raiders have lost 31 hit points.
 fn road_end(pack: u32) -> Vec<Action> {
     use Action::*;
-    let anim = |entity, anim| EntityAnim { entity, anim, looped: false, wait: true };
+    let anim = |entity, anim| EntityAnim { entity, anim, looped: false, wait: true, free: false };
     let cam = |track| PlayCamera { track, wait: false, end: 1, speed: 1.0 };
     // G-200 (answered 2026-11-28): no end-scene walk waits; the fades are out 1.0 s (waited),
     // in 1.0 s, out 2.0 s (waited), in 1.0 s, then after line 1 a cut to camera 39 (out 0.7 s
     // waited, in 0.4 s); the bars leave over 1.0 s.
-    let walk = |entity, locator| WalkEntity { entity, locator, wait: false, orient: false, stop: 1.1 };
+    let walk = |entity, locator| WalkEntity { entity, locator, wait: false, orient: false, stop: 1.1, free: false };
     let mut v = vec![HoldHero, Equip { on: false }, FadeOut { seconds: 1.0, wait: true }];
     v.extend([MoveEntity { entity: 0, locator: 6, face: true }, MoveEntity { entity: 1, locator: 11, face: true }, MoveEntity { entity: 2, locator: 13, face: true }]);
     v.extend([Sleep { ticks: 30 }, MoveHero { locator: 7 }, LetterBox { on: true, seconds: 0.0, wait: false }, cam(20)]);
@@ -4282,7 +4295,7 @@ fn road_end(pack: u32) -> Vec<Action> {
     v.extend([DeactivateEntity { entity: 9 }, ReturnCamera { preset: -1, release: true }, Sleep { ticks: 45 }, LetterBox { on: false, seconds: 1.0, wait: false }]);
     // The last stinger at volume 1.2 (SPEC-0042 678 End scene, correction answered 2026-11-28).
     v.extend([wait(1.0), Message { line: 2 }, ActivateEntity { entity: 10 }, PlayStinger { id: 4, volume: 1.2 }]);
-    v.extend([HitPointsPercent { entity: 10, percent: 25.0 }, EntityAnim { entity: 10, anim: 10, looped: false, wait: true }, Agro { entity: 10 }]);
+    v.extend([HitPointsPercent { entity: 10, percent: 25.0 }, EntityAnim { entity: 10, anim: 10, looped: false, wait: true, free: false }, Agro { entity: 10 }]);
     // The fight watch sets 125 once the scene has ended.
     v.push(SetFlag { flag: 125, on: true });
     v
@@ -4570,10 +4583,10 @@ fn pass_1398(firer: usize, s: &mut GameState) -> Vec<Action> {
         Action::DeactivateEntity { entity: 23 },
         Action::ActivateEntity { entity: 22 },
         Action::MoveEntityToEntity { entity: 22, to: firer },
-        Action::WalkEntity { entity: 22, locator: to, wait: false, orient: false, stop: 1.1 },
+        Action::WalkEntity { entity: 22, locator: to, wait: false, orient: false, stop: 1.1, free: false },
         wait(3.5),
         Action::MoveEntity { entity: 22, locator: 52 + count as usize, face: true },
-        Action::WalkEntity { entity: 22, locator: to, wait: false, orient: false, stop: 1.1 },
+        Action::WalkEntity { entity: 22, locator: to, wait: false, orient: false, stop: 1.1, free: false },
         Action::PlayCamera { track: if count <= 3 { 9 } else { 8 }, wait: false, end: 1, speed: 1.0 },
         wait(5.0),
         Action::Sleep { ticks: 1 },
@@ -4988,7 +5001,7 @@ fn talk_772(routine: u8, s: &mut GameState) -> Vec<Action> {
         // entities 9 to 13 released and made aggressive.
         2 => {
             s.set(592, true);
-            let walk = |entity, locator, wait| Action::WalkEntity { entity, locator, wait, orient: false, stop: 1.1 };
+            let walk = |entity, locator, wait| Action::WalkEntity { entity, locator, wait, orient: false, stop: 1.1, free: false };
             let mut v = vec![Action::Talk { line: 18 }, Action::LoadRegion { slot: 0, region: Some(774) }, walk(9, 2, false), walk(10, 3, false), walk(13, 8, false), walk(12, 6, false), walk(11, 4, true), Action::Talk { line: 19 }, Action::FadeOut { seconds: 0.7, wait: true }, Action::LoadRegion { slot: 1, region: None }];
             v.extend((9..=13).map(|entity| Action::ReleaseEntity { entity }));
             v.extend((9..=13).map(|entity| Action::Agro { entity }));
@@ -5131,7 +5144,7 @@ fn lift_move_956(state: &mut GameState) -> Vec<Action> {
     }
     vec![
         Action::LoopAnim { obj: 17, speed: -1.0 },
-        Action::EntityAnim { entity: 6, anim: 64, looped: true, wait: false },
+        Action::EntityAnim { entity: 6, anim: 64, looped: true, wait: false, free: false },
         Action::PlaySound { cue: 8, locator: None },
         Action::PlayAnim { obj: 9, speed: 1.0, wait: false },
         Action::WaitObj { obj: 9 },
@@ -5180,7 +5193,7 @@ fn loader_822(s: &GameState) -> Vec<Action> {
     };
     let mut v = vec![Action::LoadRegion { slot: 0, region: Some(823 + set) }];
     if set == 3 {
-        v.extend([Action::Sleep { ticks: 1 }, Action::DefaultIdle { entity: 26, anim: 117 }, Action::EntityAnim { entity: 26, anim: 117, looped: true, wait: false }]);
+        v.extend([Action::Sleep { ticks: 1 }, Action::DefaultIdle { entity: 26, anim: 117 }, Action::EntityAnim { entity: 26, anim: 117, looped: true, wait: false, free: false }]);
     }
     v
 }
@@ -5228,7 +5241,7 @@ fn thread_985(s: &mut GameState) -> Vec<Action> {
                     Action::MoveHero { locator: 26 },
                     Action::DeactivateEntity { entity: 5 },
                     Action::ActivateEntity { entity: 6 },
-                    Action::EntityAnim { entity: 6, anim: 3, looped: true, wait: false },
+                    Action::EntityAnim { entity: 6, anim: 3, looped: true, wait: false, free: false },
                     Action::NormalCamera { distance: 10.0, angle: 0.0, release: true },
                     Action::FadeIn { seconds: 1.0, wait: true },
                 ]);
@@ -5243,7 +5256,7 @@ fn thread_985(s: &mut GameState) -> Vec<Action> {
         } else {
             if s.word(p, 3) != 0 {
                 s.set_word(p, 3, 0);
-                v.extend([Action::Sleep { ticks: 1 }, Action::MoveEntityFree { entity: 7, locator: 11, face: true }, Action::EntityAnim { entity: 8, anim: 0, looped: false, wait: false }]);
+                v.extend([Action::Sleep { ticks: 1 }, Action::MoveEntityFree { entity: 7, locator: 11, face: true }, Action::EntityAnim { entity: 8, anim: 0, looped: false, wait: false, free: false }]);
             }
             // Rule 4, in every case: H7, walk mesh 1 for Gnarfas (entity 7).
             v.push(Action::NavmeshAssign { entity: 7, mesh: 1 });
@@ -5251,7 +5264,7 @@ fn thread_985(s: &mut GameState) -> Vec<Action> {
         return v;
     }
     let b = s.word(p, 2);
-    let play = |anim, looped, wait| Action::EntityAnim { entity: 0, anim, looped, wait };
+    let play = |anim, looped, wait| Action::EntityAnim { entity: 0, anim, looped, wait, free: false };
     let half = Action::Sleep { ticks: 30 };
     let say = |line| Action::Converse { entity: 0, line };
     // Camera 29, waited with end mode 2: at its end the hero is freed.
@@ -5274,7 +5287,7 @@ fn thread_985(s: &mut GameState) -> Vec<Action> {
         // H10, the opening (SPEC-0013 G9, SPEC-0052 worked example 985). Level state 0, which
         // releases the boss (SPEC-0013 G1), is its last call; the busy word keeps the stage from
         // rerunning meanwhile.
-        v.extend([Action::LetterBox { on: true, seconds: 0.0, wait: false }, Action::MoveHero { locator: 9 }, Action::Sleep { ticks: 1 }, Action::EntityAnim { entity: 6, anim: 3, looped: true, wait: false }]);
+        v.extend([Action::LetterBox { on: true, seconds: 0.0, wait: false }, Action::MoveHero { locator: 9 }, Action::Sleep { ticks: 1 }, Action::EntityAnim { entity: 6, anim: 3, looped: true, wait: false, free: false }]);
         v.extend([Action::BossFight { instance: 5 }, Action::FadeIn { seconds: 1.0, wait: false }, Action::HoldHero, cam(25, false), half, play(25, false, false), Action::WaitCamera, half]);
         v.extend([cam(26, false), half, play(1, true, false), say(0), cam(27, false), say(1), cam(26, false), Action::Sleep { ticks: 20 }, play(3, true, false), say(2), say(3)]);
         v.extend([play(4, false, false), Action::Sleep { ticks: 1 }, cam(30, false), play(2, false, true), cam(33, false), say(4), cam(28, false), say(5), last]);
@@ -5699,7 +5712,7 @@ fn race_722(s: &mut GameState) -> Vec<Action> {
                 v.push(Action::MoveEntity { entity: e, locator, face: true });
                 table.add(e, 36, (4.0, 7.0), (3.0, 4.0));
                 table.add_anim(e, 37, 2.5);
-                v.push(Action::EntityAnim { entity: e, anim: 36, looped: true, wait: false });
+                v.push(Action::EntityAnim { entity: e, anim: 36, looped: true, wait: false, free: false });
             }
             v.push(Action::AiBehavior { entity: 15, code: 0 });
             s.entity_tables.insert(p, table);
@@ -5720,7 +5733,7 @@ fn race_722(s: &mut GameState) -> Vec<Action> {
             let steps = s.word(p, 22 + r as u8) + 1;
             s.set_word(p, 22 + r as u8, steps);
             s.set_word(p, 21, 1);
-            let mut v = vec![Action::EntityAnim { entity: r as usize, anim: 2, looped: false, wait: true }];
+            let mut v = vec![Action::EntityAnim { entity: r as usize, anim: 2, looped: false, wait: true, free: false }];
             let played = s.word(p, 26);
             if let Some((track, _)) = [(6, 5), (7, 10), (8, 14)].into_iter().enumerate().map(|(k, (t, at))| (t, (k as i32, at))).find(|&(_, (k, at))| k == played && steps >= at) {
                 s.set_word(p, 26, played + 1);
@@ -6646,11 +6659,11 @@ fn stage_1174(s: &mut GameState) -> Vec<Action> {
         v.extend(barrier_1174(s, 3, true));
         v.extend([
             Action::PlayCamera { track: 8, wait: false, end: 1, speed: 1.0 },
-            Action::EntityAnim { entity: 1, anim: 7, looped: false, wait: false },
+            Action::EntityAnim { entity: 1, anim: 7, looped: false, wait: false, free: false },
             wait(0.2),
-            Action::EntityAnim { entity: 3, anim: 4, looped: false, wait: false },
+            Action::EntityAnim { entity: 3, anim: 4, looped: false, wait: false, free: false },
             wait(0.3),
-            Action::EntityAnim { entity: 2, anim: 5, looped: false, wait: false },
+            Action::EntityAnim { entity: 2, anim: 5, looped: false, wait: false, free: false },
             wait(2.0),
             Action::LetterBox { on: false, seconds: 1.0, wait: false },
             Action::MoveHero { locator: 4 },
@@ -6674,7 +6687,7 @@ fn stage_1174(s: &mut GameState) -> Vec<Action> {
         }
         v.extend(gates_1174(s, true));
         v.extend([Action::HeroAnim { anim: 32, wait: true }, Action::HeroLoop { anim: 5, seconds: 5.0, control: false }]);
-        v.extend((1..=3).map(|entity| Action::EntityAnim { entity, anim: 4, looped: false, wait: false }));
+        v.extend((1..=3).map(|entity| Action::EntityAnim { entity, anim: 4, looped: false, wait: false, free: false }));
         v.extend([wait(0.5), wait(4.5), Action::ReturnCamera { preset: -1, release: true }, Action::LetterBox { on: false, seconds: 1.0, wait: false }, lvl4(false)]);
         v.extend((1..=3).map(|entity| Action::ReleaseEntity { entity }));
     } else {
@@ -6952,7 +6965,7 @@ fn cam_842(track: usize, wait: bool, speed: f32) -> Action {
 }
 
 fn anim_842(entity: usize, anim: u32, wait: bool) -> Action {
-    Action::EntityAnim { entity, anim, looped: false, wait }
+    Action::EntityAnim { entity, anim, looped: false, wait, free: false }
 }
 
 fn slot_842(j: u32) -> [Action; 3] {
@@ -7006,8 +7019,8 @@ fn raid_won_842() -> Vec<Action> {
         Action::ReleaseEntity { entity: 12 },
         Action::ReleaseEntity { entity: 13 },
         // Both walks go to entity 12, so the second replaces the first (the module's own calls).
-        Action::WalkEntity { entity: 12, locator: 6, wait: false, orient: false, stop: 1.1 },
-        Action::WalkEntity { entity: 12, locator: 7, wait: false, orient: false, stop: 1.1 },
+        Action::WalkEntity { entity: 12, locator: 6, wait: false, orient: false, stop: 1.1, free: false },
+        Action::WalkEntity { entity: 12, locator: 7, wait: false, orient: false, stop: 1.1, free: false },
         Action::Sleep { ticks: 120 },
         Action::LetterBox { on: false, seconds: 1.0, wait: false },
         Action::SetFlag { flag: 54, on: true },
@@ -7039,7 +7052,7 @@ fn greeting_842(nod: bool, line: u16, set: u32) -> Vec<Action> {
     }
     v.extend([
         Action::Converse { entity: 48, line },
-        Action::WalkEntity { entity: 48, locator: 12, wait: false, orient: false, stop: 1.1 },
+        Action::WalkEntity { entity: 48, locator: 12, wait: false, orient: false, stop: 1.1, free: false },
         Action::Sleep { ticks: 72 },
         Action::WalkHero { locator: 12, wait: false, orient: false },
         Action::FadeOut { seconds: 1.0, wait: true },
@@ -7079,7 +7092,7 @@ fn mayor_842() -> Vec<Action> {
         cam_842(15, true, 1.0),
         anim_842(26, 36, true),
     ]);
-    v.extend([(23, 17), (26, 18), (22, 19), (21, 20), (24, 21), (25, 22)].map(|(entity, locator)| Action::WalkEntity { entity, locator, wait: false, orient: false, stop: 1.1 }));
+    v.extend([(23, 17), (26, 18), (22, 19), (21, 20), (24, 21), (25, 22)].map(|(entity, locator)| Action::WalkEntity { entity, locator, wait: false, orient: false, stop: 1.1, free: false }));
     v.push(Action::FadeOut { seconds: 1.5, wait: true });
     v.extend(slot_842(3));
     v.extend([
@@ -7098,7 +7111,7 @@ fn thanks_842() -> Vec<Action> {
     // The module text names set 2 again, but every character this scene drives (35 to 40) is in set
     // 5, which nothing else loads; this build loads set 5 (R-0297).
     let mut v = greeting_842(false, 69, 5);
-    let looped = |entity, anim| Action::EntityAnim { entity, anim, looped: true, wait: false };
+    let looped = |entity, anim| Action::EntityAnim { entity, anim, looped: true, wait: false, free: false };
     v.extend([(36, 109), (37, 109), (38, 108), (39, 109), (40, 108)].map(|(e, a)| looped(e, a)));
     v.extend([Action::MoveHero { locator: 15 }, cam_842(22, false, 0.3333), Action::WalkHero { locator: 16, wait: true, orient: true }, cam_842(23, true, 1.0)]);
     for (entity, ticks) in [(36, 20), (37, 5), (38, 12), (39, 24), (40, 0)] {
@@ -7136,7 +7149,7 @@ fn thanks_842() -> Vec<Action> {
         anim_842(40, 36, true),
         Action::Sleep { ticks: 1 },
     ]);
-    v.extend([(36, 19), (37, 17), (38, 18), (39, 21), (40, 22), (35, 19)].map(|(entity, locator)| Action::WalkEntity { entity, locator, wait: false, orient: false, stop: 1.2 }));
+    v.extend([(36, 19), (37, 17), (38, 18), (39, 21), (40, 22), (35, 19)].map(|(entity, locator)| Action::WalkEntity { entity, locator, wait: false, orient: false, stop: 1.2, free: false }));
     v.extend([Action::FadeOut { seconds: 1.0, wait: true }, Action::LetterBox { on: false, seconds: 1.0, wait: false }]);
     v.extend(slot_842(6));
     v.extend([Action::ReturnCamera { preset: -1, release: true }, Action::FadeIn { seconds: 1.0, wait: false }, Action::SetFlag { flag: 59, on: true }]);
@@ -7245,14 +7258,14 @@ fn entry_1393(i: usize, s: &mut GameState) -> Vec<Action> {
     }
     for &(entity, locator) in r.guards {
         v.extend([
-            Action::EntityAnim { entity, anim: 81, looped: false, wait: true },
+            Action::EntityAnim { entity, anim: 81, looped: false, wait: true, free: false },
             Action::DeactivateEntity { entity },
             Action::MoveEntity { entity, locator, face: true },
             Action::ActivateEntity { entity },
             Action::MoveEntity { entity, locator, face: true },
         ]);
         if s.cloak_worn {
-            v.push(Action::EntityAnim { entity, anim: 82, looped: false, wait: false });
+            v.push(Action::EntityAnim { entity, anim: 82, looped: false, wait: false, free: false });
         }
         v.push(Action::AiBehaviorBlock { entity, code: 6, block: GUARD_BLOCK_1393 });
     }
@@ -7384,14 +7397,14 @@ fn trigger_1393(call: TriggerCall, s: &mut GameState) -> Vec<Action> {
             ]);
             for &(entity, locator) in r.guards {
                 v.extend([
-                    Action::EntityAnim { entity, anim: 81, looped: false, wait: true },
+                    Action::EntityAnim { entity, anim: 81, looped: false, wait: true, free: false },
                     Action::DeactivateEntity { entity },
                     Action::MoveEntity { entity, locator, face: true },
                     Action::ActivateEntity { entity },
                     Action::MoveEntity { entity, locator, face: true },
                 ]);
                 if s.cloak_worn {
-                    v.push(Action::EntityAnim { entity, anim: 82, looped: false, wait: false });
+                    v.push(Action::EntityAnim { entity, anim: 82, looped: false, wait: false, free: false });
                 }
                 v.push(Action::AiBehaviorBlock { entity, code: 6, block: GUARD_BLOCK_1393 });
             }
@@ -7414,7 +7427,8 @@ fn trigger_1393(call: TriggerCall, s: &mut GameState) -> Vec<Action> {
             }
         },
         2 | 8 | 14 | 23 | 24 if call.state == 1 && call.object && area => plate_1393([2, 8, 14, 23, 24].iter().position(|&t| t == call.index).unwrap_or(0), s),
-        5 | 9 | 15 | 16 | 22 if call.state == 2 && call.object && area => match call.index {
+        // The alarm runs in any trigger state but 1 (states 2 and 3; SPEC-0044 1393, V3).
+        5 | 9 | 15 | 16 | 22 if matches!(call.state, 2 | 3) && call.object && area => match call.index {
             5 => alarm_1393(0, s),
             9 => alarm_1393(1, s),
             15 | 16 => alarm_1393(2, s),
@@ -7994,7 +8008,7 @@ fn arena_1246(s: &mut GameState) -> Vec<Action> {
         // loop (27) for 1.3 s, the fade out, movie 42 the first time, level state 8, and only then
         // the King and entities 17 to 24 removed; swap mode 2, the hero outside the arena, item
         // 14 and line 1. The boss-fight tweak (encounter 14, stage 1) is not reproduced.
-        v.extend([Action::EntityAnim { entity: 16, anim: 27, looped: true, wait: false }, wait(1.3), Action::FadeOut { seconds: 1.0, wait: true }]);
+        v.extend([Action::EntityAnim { entity: 16, anim: 27, looped: true, wait: false, free: false }, wait(1.3), Action::FadeOut { seconds: 1.0, wait: true }]);
         if !s.movies.contains(&42) {
             v.push(Action::PlayFmv { movie: 42 });
         }
@@ -8025,7 +8039,7 @@ fn arena_1246(s: &mut GameState) -> Vec<Action> {
             Action::FadeIn { seconds: 0.5, wait: false },
             Action::PlayCamera { track: 6, wait: false, end: 1, speed: 1.0 },
             wait(0.7),
-            Action::EntityAnim { entity: 16, anim: 17, looped: false, wait: true },
+            Action::EntityAnim { entity: 16, anim: 17, looped: false, wait: true, free: false },
             wait(1.0),
             Action::ReleaseEntity { entity: 16 },
             Action::ReturnCamera { preset: -1, release: true },
@@ -8042,7 +8056,7 @@ fn arena_1246(s: &mut GameState) -> Vec<Action> {
             Action::FadeIn { seconds: 0.5, wait: false },
             Action::PlayCamera { track: 5, wait: false, end: 1, speed: 1.0 },
             wait(0.8),
-            Action::EntityAnim { entity: 16, anim: 16, looped: false, wait: true },
+            Action::EntityAnim { entity: 16, anim: 16, looped: false, wait: true, free: false },
             wait(0.5),
             Action::Message { line: 0 },
             Action::LetterBox { on: false, seconds: 1.0, wait: false },
@@ -8065,7 +8079,7 @@ fn arena_1246(s: &mut GameState) -> Vec<Action> {
             Action::FadeIn { seconds: 0.7, wait: false },
             Action::Sleep { ticks: 30 },
             Action::WalkHero { locator: 8, wait: false, orient: false },
-            Action::EntityAnim { entity: 16, anim: 18, looped: false, wait: true },
+            Action::EntityAnim { entity: 16, anim: 18, looped: false, wait: true, free: false },
             wait(1.0),
             Action::FadeOut { seconds: 0.5, wait: true },
             Action::ReturnCamera { preset: -1, release: true },
@@ -8873,7 +8887,7 @@ fn find_start(s: &mut GameState) -> Vec<Action> {
     vec![
         Action::FadeOut { seconds: 0.7, wait: true },
         Action::MoveEntity { entity: 9, locator: 3 + k, face: true },
-        Action::EntityAnim { entity: 9, anim: 42, looped: true, wait: false },
+        Action::EntityAnim { entity: 9, anim: 42, looped: true, wait: false, free: false },
         Action::ActivateTimer { start: t, limit: 0.0, up: false },
         Action::FadeIn { seconds: 0.7, wait: true },
     ]
@@ -9682,8 +9696,8 @@ fn town_talk(pack: u32, routine: u8, s: &mut GameState) -> Vec<Action> {
                 v.push(Action::MoveHero { locator: 2 });
             }
             v.extend([
-                Action::EntityAnim { entity, anim: 30, looped: false, wait: true },
-                Action::WalkEntity { entity, locator, wait: false, orient: false, stop: 1.1 },
+                Action::EntityAnim { entity, anim: 30, looped: false, wait: true, free: false },
+                Action::WalkEntity { entity, locator, wait: false, orient: false, stop: 1.1, free: false },
                 Action::FadeOut { seconds: 1.0, wait: true },
                 Action::SetFlag { flag, on: true },
                 Action::LoadRegion { slot: routine, region: None },
@@ -10452,7 +10466,7 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
             // The default idle animation calls and the 1.7 s and 1.5 s loop lengths are not
             // reproduced (the loops are left to the return to idle).
             let cut = |track, speed| [Action::FadeOut { seconds: 0.7, wait: true }, Action::PlayCamera { track, wait: false, end: 1, speed }, Action::FadeIn { seconds: 0.4, wait: false }];
-            let anim = |entity, anim, looped| Action::EntityAnim { entity, anim, looped, wait: false };
+            let anim = |entity, anim, looped| Action::EntityAnim { entity, anim, looped, wait: false, free: false };
             let v = &mut out.actions;
             v.extend([
                 Action::HoldHero,
@@ -10489,7 +10503,7 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
                 Action::PlayCamera { track: 7, wait: false, end: 1, speed: 1.0 },
                 anim(10, 10, false),
                 Action::Sleep { ticks: 15 },
-                Action::EntityAnim { entity: 11, anim: 10, looped: false, wait: true },
+                Action::EntityAnim { entity: 11, anim: 10, looped: false, wait: true, free: false },
                 anim(10, 44, true),
                 wait(0.2),
                 anim(11, 44, true),
@@ -10563,12 +10577,12 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
                 Action::PlayCamera { track: 9, wait: false, end: 1, speed: 1.0 },
                 Action::Converse { entity: 24, line: 6 },
                 Action::Converse { entity: 25, line: 7 },
-                Action::EntityAnim { entity: 24, anim: 10, looped: false, wait: false },
+                Action::EntityAnim { entity: 24, anim: 10, looped: false, wait: false, free: false },
                 Action::Sleep { ticks: 12 },
-                Action::EntityAnim { entity: 25, anim: 10, looped: false, wait: true },
+                Action::EntityAnim { entity: 25, anim: 10, looped: false, wait: true, free: false },
                 Action::PlayCamera { track: 10, wait: false, end: 1, speed: 1.0 },
-                Action::WalkEntity { entity: 24, locator: 11, wait: false, orient: false, stop: 1.1 },
-                Action::WalkEntity { entity: 25, locator: 12, wait: true, orient: false, stop: 1.1 },
+                Action::WalkEntity { entity: 24, locator: 11, wait: false, orient: false, stop: 1.1, free: false },
+                Action::WalkEntity { entity: 25, locator: 12, wait: true, orient: false, stop: 1.1, free: false },
                 Action::ReturnCamera { preset: -1, release: true },
                 Action::Agro { entity: 24 },
                 Action::Agro { entity: 25 },
@@ -10661,12 +10675,12 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
                 Action::PlayAnim { obj: 93, speed: 1.0, wait: false },
                 Action::PlayCamera { track: 16, wait: true, end: 1, speed: 1.0 },
                 Action::Sleep { ticks: 20 },
-                Action::WalkEntity { entity: 43, locator: 54, wait: true, orient: false, stop: 1.1 },
+                Action::WalkEntity { entity: 43, locator: 54, wait: true, orient: false, stop: 1.1, free: false },
                 Action::PlayCamera { track: 17, wait: false, end: 1, speed: 1.0 },
                 Action::Converse { entity: 43, line: 3 },
-                Action::EntityAnim { entity: 43, anim: 30, looped: false, wait: true },
+                Action::EntityAnim { entity: 43, anim: 30, looped: false, wait: true, free: false },
                 Action::Sleep { ticks: 1 },
-                Action::WalkEntity { entity: 43, locator: 56, wait: false, orient: false, stop: 1.1 },
+                Action::WalkEntity { entity: 43, locator: 56, wait: false, orient: false, stop: 1.1, free: false },
                 Action::FadeOut { seconds: 1.0, wait: true },
                 Action::LoadRegion { slot: 2, region: None },
                 Action::LetterBox { on: false, seconds: 1.0, wait: false },
@@ -11941,7 +11955,7 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
         (735, 1) if call.state == 1 && !state.flag(261) => {
             state.set(261, true);
             let cam = |track, wait| Action::PlayCamera { track, wait, end: 1, speed: 1.0 };
-            let anim = |anim, looped, wait| Action::EntityAnim { entity: 74, anim, looped, wait };
+            let anim = |anim, looped, wait| Action::EntityAnim { entity: 74, anim, looped, wait, free: false };
             out.actions.extend([
                 Action::HoldHero,
                 Action::FadeOut { seconds: 0.7, wait: true },
@@ -12130,7 +12144,7 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
                 Action::PlayFmv { movie: 79 },
                 Action::LoadRegion { slot: 0, region: Some(1322) },
                 Action::WaitLoads,
-                Action::EntityAnim { entity: 76, anim: 26, looped: true, wait: false },
+                Action::EntityAnim { entity: 76, anim: 26, looped: true, wait: false, free: false },
                 Action::SetInvulnerable { entity: 76, on: true },
                 wait(0.5),
                 Action::FadeIn { seconds: 1.0, wait: false },
@@ -12160,10 +12174,10 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
         // 14, cameras 7 to 19, lines 178 to 184), threads T1 and T2 in line, 222 and 396.
         (1300, 35) if call.object && call.state == 1 && !state.flag(222) => {
             let cam = |track| Action::PlayCamera { track, wait: false, end: 1, speed: 1.0 };
-            let anim = |entity, anim| Action::EntityAnim { entity, anim, looped: false, wait: false };
+            let anim = |entity, anim| Action::EntityAnim { entity, anim, looped: false, wait: false, free: false };
             out.actions.extend([
                 Action::HoldHero,
-                Action::WalkEntity { entity: 10, locator: 37, wait: true, orient: true, stop: 1.1 },
+                Action::WalkEntity { entity: 10, locator: 37, wait: true, orient: true, stop: 1.1, free: false },
                 Action::FadeOut { seconds: 0.7, wait: true },
                 cam(7),
                 Action::FadeIn { seconds: 0.4, wait: false },
@@ -12181,7 +12195,7 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
                 cam(9),
                 Action::HeroAnim { anim: 182, wait: true },
                 Action::Sleep { ticks: 1 },
-                Action::WalkEntity { entity: 11, locator: 40, wait: false, orient: false, stop: 1.1 },
+                Action::WalkEntity { entity: 11, locator: 40, wait: false, orient: false, stop: 1.1, free: false },
                 Action::Sleep { ticks: 15 },
                 Action::FadeOut { seconds: 0.7, wait: true },
                 cam(11),
@@ -12208,7 +12222,7 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
                 Action::MoveEntity { entity: 14, locator: 38, face: true },
                 cam(10),
                 Action::WalkHero { locator: 36, wait: false, orient: true },
-                Action::WalkEntity { entity: 14, locator: 39, wait: true, orient: true, stop: 1.0 },
+                Action::WalkEntity { entity: 14, locator: 39, wait: true, orient: true, stop: 1.0, free: false },
                 Action::Converse { entity: 14, line: 184 },
                 Action::SetFlag { flag: 222, on: true },
                 Action::SetFlag { flag: 396, on: true },
@@ -12414,7 +12428,7 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
                 tick,
                 Action::Equip { on: true },
                 tick,
-                Action::WalkEntity { entity: 10, locator: 2, wait: true, orient: false, stop: 1.1 },
+                Action::WalkEntity { entity: 10, locator: 2, wait: true, orient: false, stop: 1.1, free: false },
                 tick,
                 Action::HeroAnim { anim: 164, wait: true },
                 wait(1.0),
@@ -12781,7 +12795,7 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
         (1257, 7) if call.state == 1 && call.object && !state.flag(676) => {
             let white = |out, seconds, wait| Action::FadeColour { out, colour: [255; 3], seconds, wait };
             let cam = |track, wait| Action::PlayCamera { track, wait, end: 1, speed: 1.0 };
-            let anim = |entity, anim, looped, wait| Action::EntityAnim { entity, anim, looped, wait };
+            let anim = |entity, anim, looped, wait| Action::EntityAnim { entity, anim, looped, wait, free: false };
             out.actions.extend([
                 Action::HoldHero,
                 white(true, 1.0, true),
@@ -12805,7 +12819,7 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
                 anim(2, 1, true, false),
                 cam(7, false),
                 Action::Equip { on: true },
-                Action::WalkEntity { entity: 0, locator: 6, wait: false, orient: false, stop: 1.1 },
+                Action::WalkEntity { entity: 0, locator: 6, wait: false, orient: false, stop: 1.1, free: false },
                 anim(3, 10, false, true),
                 Action::Agro { entity: 3 },
                 cam(5, false),
@@ -14364,7 +14378,7 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
         // E9 (220 set): type 3 value 1 for eW 130 and the replacement load without a fade.
         (1184, 5) if first => {
             state.blackboard.insert((3, 130), 1);
-            out.actions.push(Action::ReplaceExterior { slot: 130, plane: -1 });
+            out.actions.push(Action::ReplaceExteriorNoFade { slot: 130, plane: -1 });
         }
         // E11 (220 clear): type 3 value 0 for eW 130 and the replacement load.
         (1184, 6) if first => {
@@ -14413,14 +14427,14 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
             let dark = Action::FadeOut { seconds: 0.7, wait: true };
             let light = Action::FadeIn { seconds: 0.4, wait: false };
             let place = |entity, locator| Action::MoveEntity { entity, locator, face: true };
-            let sit = Action::EntityAnim { entity: 22, anim: 65, looped: true, wait: false };
+            let sit = Action::EntityAnim { entity: 22, anim: 65, looped: true, wait: false, free: false };
             let tick = Action::Sleep { ticks: 1 };
             let v = &mut out.actions;
             v.extend([Action::ActorTable { set: 0 }, Action::HoldHero, dark, Action::Equip { on: false }, Action::LetterBox { on: true, seconds: 0.0, wait: true }, sit, Action::MoveHero { locator: 82 }]);
             v.extend([Action::NavmeshAssign { entity: 36, mesh: 4 }, tick, place(36, 83), Action::NavmeshAssign { entity: 44, mesh: 4 }, place(44, 87)]);
             v.extend([Action::FadeIn { seconds: 0.5, wait: false }, Action::PlayCamera { track: 25, wait: true, end: 1, speed: 1.0 }, dark, camera(28), light]);
             v.extend([Action::Converse { entity: 22, line: 43 }, sit, camera(26), place(36, 84), wait(1.5), camera(27), Action::Converse { entity: 36, line: 44 }]);
-            v.extend([dark, camera(29), light, place(22, 85), Action::WalkEntity { entity: 22, locator: 86, wait: false, orient: false, stop: 1.1 }, wait(1.5), Action::Converse { entity: 22, line: 45 }]);
+            v.extend([dark, camera(29), light, place(22, 85), Action::WalkEntity { entity: 22, locator: 86, wait: false, orient: false, stop: 1.1, free: false }, wait(1.5), Action::Converse { entity: 22, line: 45 }]);
             v.extend([dark, light, Action::NavmeshAssign { entity: 44, mesh: 0 }, place(44, 13), tick]);
             v.extend([203, 151].map(|flag| Action::SetFlag { flag, on: true }));
             v.extend([Action::PlayFmv { movie: 8 }, Action::ActorTable { set: 0 }, Action::LetterBox { on: false, seconds: 0.0, wait: true }, release_camera()]);
@@ -14431,7 +14445,7 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
         // the hero to locator 95, the camera returned, the letterbox off and the fade in. A fade
         // in before camera 30 stands in for the movie's return.
         (1098, 4) if first && state.flag(203) && !state.flag(204) => {
-            let walk = |entity, locator| Action::WalkEntity { entity, locator, wait: false, orient: false, stop: 1.1 };
+            let walk = |entity, locator| Action::WalkEntity { entity, locator, wait: false, orient: false, stop: 1.1, free: false };
             let sleep = |ticks| Action::Sleep { ticks };
             let v = &mut out.actions;
             v.extend([Action::ActorTable { set: 0 }, Action::HoldHero, Action::FadeOut { seconds: 1.0, wait: true }, Action::Equip { on: false }, Action::SetFlag { flag: 204, on: true }, Action::PlayFmv { movie: 9 }]);
@@ -14469,7 +14483,7 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
                 Action::PlayAnim { obj: 11, speed: 1.0, wait: false },
                 Action::DeactivateObj { obj: 14 },
                 camera(6),
-                Action::WalkEntity { entity: 44, locator: 13, wait: false, orient: false, stop: 1.1 },
+                Action::WalkEntity { entity: 44, locator: 13, wait: false, orient: false, stop: 1.1, free: false },
                 Action::Sleep { ticks: 30 },
                 Action::WalkHero { locator: 15, wait: true, orient: false },
                 release_camera(),
@@ -14925,7 +14939,7 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
                         Action::Message { line: 6 },
                         Action::PlayCamera { track: 10, wait: false, end: 1, speed: 1.0 },
                         Action::Sleep { ticks: 30 },
-                        Action::EntityAnim { entity: 44, anim: 0, looped: false, wait: true },
+                        Action::EntityAnim { entity: 44, anim: 0, looped: false, wait: true, free: false },
                         Action::ReleaseEntity { entity: 44 },
                         Action::CameraShakeMode { kind: 2, duration: 3.0, strength: 1.5 },
                         Action::Bits { word: 12, set: 1, clear: 0 },
@@ -14958,9 +14972,9 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
                         Action::FadeIn { seconds: 1.0, wait: false },
                         Action::PlayCamera { track: 10, wait: false, end: 1, speed: 1.0 },
                         Action::Sleep { ticks: 30 },
-                        Action::EntityAnim { entity: 44, anim: 1, looped: false, wait: true },
+                        Action::EntityAnim { entity: 44, anim: 1, looped: false, wait: true, free: false },
                         Action::CameraShakeMode { kind: 0, duration: 2.0, strength: 3.0 },
-                        Action::EntityAnim { entity: 44, anim: 2, looped: false, wait: true },
+                        Action::EntityAnim { entity: 44, anim: 2, looped: false, wait: true, free: false },
                         // The falling-block helper, inline.
                         Action::SetFlag { flag: 668, on: true },
                         shake.clone(),
@@ -15005,7 +15019,7 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
                 // Chieftain released); a 0.5 s fade out, the letterbox off, the camera back and a
                 // 0.5 s fade in not waited (user's report 52 for the order).
                 let cut = |track| [Action::FadeOut { seconds: 0.7, wait: true }, Action::PlayCamera { track, wait: false, end: 1, speed: 1.0 }, Action::FadeIn { seconds: 0.4, wait: false }];
-                let looped = |anim| Action::EntityAnim { entity: 9, anim, looped: true, wait: false };
+                let looped = |anim| Action::EntityAnim { entity: 9, anim, looped: true, wait: false, free: false };
                 out.extend([
                     Action::FadeOut { seconds: 0.5, wait: true },
                     Action::LetterBox { on: true, seconds: 1.0, wait: false },
@@ -15018,7 +15032,7 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
                 out.extend([looped(7), Action::Converse { entity: 9, line: 8 }, looped(8)]);
                 out.extend(cut(10));
                 out.extend([
-                    Action::EntityAnim { entity: 9, anim: 4, looped: false, wait: true },
+                    Action::EntityAnim { entity: 9, anim: 4, looped: false, wait: true, free: false },
                     // SPEC-0014 (arena end-to-end, step 2): the return to idle releases him into
                     // stage 1.
                     Action::ReleaseEntity { entity: 9 },
@@ -15036,7 +15050,7 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
                 // locators 20 to 24 started 5, 40, 25 and 5 ticks apart with the last one waited,
                 // line 10, entities 12 to 16 aggressive, 1 s, a 0.5 s fade out, the camera back,
                 // entity 9 released, a 0.5 s fade in not waited and level state 2 last.
-                let looped = |anim| Action::EntityAnim { entity: 9, anim, looped: true, wait: false };
+                let looped = |anim| Action::EntityAnim { entity: 9, anim, looped: true, wait: false, free: false };
                 out.extend([Action::FadeOut { seconds: 0.6, wait: true }, Action::MoveHero { locator: 14 }, looped(8), Action::MoveEntity { entity: 9, locator: 17, face: true }, Action::LoadRegion { slot: 3, region: Some(808) }]);
                 out.extend([Action::FadeIn { seconds: 0.5, wait: true }, Action::PlayCamera { track: 17, wait: false, end: 1, speed: 1.0 }, looped(31), Action::Converse { entity: 9, line: 9 }, looped(8)]);
                 out.extend([Action::FadeOut { seconds: 0.7, wait: true }, Action::PlayCamera { track: 15, wait: false, end: 1, speed: 1.5 }, Action::FadeIn { seconds: 0.4, wait: false }]);
@@ -15044,7 +15058,7 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
                     if k > 0 {
                         out.push(Action::Sleep { ticks: [5, 40, 25, 5][k - 1] });
                     }
-                    out.push(Action::WalkEntity { entity, locator, wait: entity == 12, orient: false, stop: 1.1 });
+                    out.push(Action::WalkEntity { entity, locator, wait: entity == 12, orient: false, stop: 1.1, free: false });
                 }
                 out.extend([looped(31), Action::Converse { entity: 9, line: 10 }, looped(8)]);
                 out.extend((12..=16).map(|entity| Action::Agro { entity }));
@@ -15059,16 +15073,16 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
                 // Chieftain stood as in the fight). Entity 9's idle loop is animation 32 (R-0254).
                 let cut = |track| [Action::FadeOut { seconds: 0.7, wait: true }, Action::PlayCamera { track, wait: false, end: 1, speed: 1.0 }, Action::FadeIn { seconds: 0.4, wait: false }];
                 out.push(Action::FadeOut { seconds: 1.0, wait: true });
-                out.extend((12..=16).map(|entity| Action::EntityAnim { entity, anim: 1, looped: true, wait: false }));
-                out.extend([Action::MoveEntity { entity: 9, locator: 17, face: true }, Action::MoveHero { locator: 14 }, Action::EntityAnim { entity: 9, anim: 32, looped: true, wait: false }, Action::FadeIn { seconds: 0.5, wait: false }, Action::PlayCamera { track: 13, wait: true, end: 1, speed: 1.0 }]);
+                out.extend((12..=16).map(|entity| Action::EntityAnim { entity, anim: 1, looped: true, wait: false, free: false }));
+                out.extend([Action::MoveEntity { entity: 9, locator: 17, face: true }, Action::MoveHero { locator: 14 }, Action::EntityAnim { entity: 9, anim: 32, looped: true, wait: false, free: false }, Action::FadeIn { seconds: 0.5, wait: false }, Action::PlayCamera { track: 13, wait: true, end: 1, speed: 1.0 }]);
                 out.extend(cut(17));
                 out.push(Action::Converse { entity: 9, line: 11 });
                 out.extend(cut(19));
                 out.push(wait(1.0));
-                out.extend((12..=16).zip(27..=31).map(|(entity, locator)| Action::WalkEntity { entity, locator, wait: false, orient: false, stop: 1.1 }));
+                out.extend((12..=16).zip(27..=31).map(|(entity, locator)| Action::WalkEntity { entity, locator, wait: false, orient: false, stop: 1.1, free: false }));
                 out.push(wait(1.5));
                 out.extend(cut(17));
-                out.extend([Action::LoadRegion { slot: 3, region: None }, Action::Converse { entity: 9, line: 12 }, Action::EntityAnim { entity: 9, anim: 2, looped: false, wait: false }, Action::Sleep { ticks: 55 }, Action::ItemActivate { slot: 1, ordinal: 0, snap: true, placed: true }]);
+                out.extend([Action::LoadRegion { slot: 3, region: None }, Action::Converse { entity: 9, line: 12 }, Action::EntityAnim { entity: 9, anim: 2, looped: false, wait: false, free: false }, Action::Sleep { ticks: 55 }, Action::ItemActivate { slot: 1, ordinal: 0, snap: true, placed: true }]);
                 // R-0254: camera 20 behind a 0.7 s fade out (waited) and a 0.4 s fade in (not
                 // waited); then the reset of the Chieftain's own slot releases him (not a kill)
                 // while the screen is still dark, 55 + 42 ticks after animation 2 started. This
@@ -15391,9 +15405,9 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
                 out.extend([
                     wait(1.0),
                     Action::MoveEntity { entity: 39, locator: 5, face: true },
-                    Action::WalkEntity { entity: 39, locator: 5, wait: true, orient: false, stop: 1.1 },
+                    Action::WalkEntity { entity: 39, locator: 5, wait: true, orient: false, stop: 1.1, free: false },
                     Action::MoveHero { locator: 0 },
-                    Action::EntityAnim { entity: 39, anim: 17, looped: true, wait: false },
+                    Action::EntityAnim { entity: 39, anim: 17, looped: true, wait: false, free: false },
                     Action::PlayCamera { track: 4, wait: false, end: 1, speed: 1.0 },
                     Action::FadeIn { seconds: 0.7, wait: true },
                     Action::SetFlag { flag: 495, on: true },
@@ -15570,7 +15584,7 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
                     Action::ActivateEntity { entity: 28 },
                     Action::FadeIn { seconds: 0.5, wait: false },
                     Action::MoveType { entity: 28, kind: 7 },
-                    Action::WalkEntity { entity: 28, locator: 46, wait: false, orient: false, stop: 1.5 },
+                    Action::WalkEntity { entity: 28, locator: 46, wait: false, orient: false, stop: 1.5, free: false },
                     cam(33, true, 1.0),
                     Action::Sleep { ticks: 30 },
                     cam(34, false, 1.0),
@@ -15668,7 +15682,7 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
                         Action::FadeOut { seconds: 0.7, wait: true },
                         Action::FadeIn { seconds: 0.7, wait: false },
                         Action::PlayCamera { track: 4, wait: false, end: 1, speed: 1.0 },
-                        Action::EntityAnim { entity: opp as usize, anim: [71, 73, 73, 22, 73][r.min(4)], looped: false, wait: true },
+                        Action::EntityAnim { entity: opp as usize, anim: [71, 73, 73, 22, 73][r.min(4)], looped: false, wait: true, free: false },
                         Action::Message { line: 61 - r.min(4) as u16 },
                         Action::ReplaceExterior { slot: 90, plane: 0 },
                     ]);
@@ -15730,14 +15744,14 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
                         Action::FadeIn { seconds: 0.5, wait: false },
                         wait(2.0),
                         Action::MoveEntity { entity: 73, locator: 28, face: true },
-                        Action::EntityAnim { entity: 73, anim: 3, looped: false, wait: true },
+                        Action::EntityAnim { entity: 73, anim: 3, looped: false, wait: true, free: false },
                         Action::DeactivateObj { obj: 54 },
                         Action::DeactivateObj { obj: 12 },
                         Action::LevelState { flag: 13, on: true },
                         Action::SetBreakableActive { id: 0, on: true },
                         Action::Break { id: 0 },
                         wait(1.0),
-                        Action::EntityAnim { entity: 73, anim: 4, looped: false, wait: true },
+                        Action::EntityAnim { entity: 73, anim: 4, looped: false, wait: true, free: false },
                         wait(1.0),
                         Action::PlayCamera { track: 23, wait: true, end: 1, speed: 1.0 },
                         Action::LetterBox { on: false, seconds: 1.0, wait: false },
@@ -16039,7 +16053,7 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
                         wait(5.0),
                         Action::MoveEntity { entity: ai, locator: 72 + ai, face: true },
                         Action::ActivateEntity { entity: ai },
-                        Action::EntityAnim { entity: ai, anim: 82, looped: false, wait: false },
+                        Action::EntityAnim { entity: ai, anim: 82, looped: false, wait: false, free: false },
                         wait(1.5),
                         Action::Agro { entity: 5 },
                         Action::Bits { word: 34, set: 0, clear: 1 },
@@ -16533,8 +16547,8 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
             // R-0291 (answered 2026-11-28): every walk of these scenes has no wait, stop 1.1 and
             // control 1; the walks to 16 (flag 117) and entity 45's to 23 turn to the locator's
             // facing (WalkEntityAndOrient, row 108), the others do not (WalkEntity, row 106).
-            let walk = |entity, locator| Action::WalkEntity { entity, locator, wait: false, orient: false, stop: 1.1 };
-            let walk_orient = |entity, locator| Action::WalkEntity { entity, locator, wait: false, orient: true, stop: 1.1 };
+            let walk = |entity, locator| Action::WalkEntity { entity, locator, wait: false, orient: false, stop: 1.1, free: false };
+            let walk_orient = |entity, locator| Action::WalkEntity { entity, locator, wait: false, orient: true, stop: 1.1, free: false };
             // Flag 114 (Hubert sends Tor for the pliers).
             if state.flag(114) && !state.flag(115) && !dialog {
                 state.set(115, true);
@@ -16555,7 +16569,7 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
                 // (R-0291; before it, the plain walk left him facing where Tor stood: report 169).
                 let to_pump = walk_orient(44, 16);
                 out.extend([Action::HoldHero, Action::ActorTable { set: 0 }, fade_out(), Action::MoveHero { locator: 17 }, fade_on(), camera(12), to_pump, wait(2.0)]);
-                out.extend([Action::PlaySound { cue: 12, locator: None }, Action::EntityAnim { entity: 44, anim: 110, looped: false, wait: true }, wait(1.0)]);
+                out.extend([Action::PlaySound { cue: 12, locator: None }, Action::EntityAnim { entity: 44, anim: 110, looped: false, wait: true, free: false }, wait(1.0)]);
                 out.extend([Action::PlayAnim { obj: 19, speed: -1.0, wait: false }, wait(0.5), Action::StopEffect { slot: 3 }, Action::StopEffect { slot: 4 }, wait(2.0), Action::Sleep { ticks: 1 }]);
                 out.extend([walk(44, 15), wait(3.0), fade_out()]);
                 // The end of part A: slot R with j 16 and the records rebuilt; then region 928.
@@ -17905,7 +17919,8 @@ pub fn on_activate(pack: u32, state: &mut GameState) -> Vec<Action> {
                 // wait; R-0291), 1.5 s, animation 30 on entity 39, 45 ticks later on 33, 10 ticks
                 // later on 47, 2.0 s, fade out 1.0 s (waited) and 1.0 s more, hero placed at
                 // locator 14, 1.0 s, object 8 on, camera returned, fade in 1.0 s (waited). The
-                // three entities' conversation targets are not reproduced.
+                // conversation targets of 39, 47 and 33 are set just before camera 11 and ended
+                // after the last animation starts (SPEC-0045 correction pass).
                 Some(1) if state.flag(122) && !state.flag(123) => {
                     state.set(123, true);
                     actions.extend([Action::WaitLoads, Action::DeactivateObj { obj: 8 }, Action::HoldHero, Action::MoveHero { locator: 13 }, camera(10), wait(0.5)]);
@@ -17913,9 +17928,13 @@ pub fn on_activate(pack: u32, state: &mut GameState) -> Vec<Action> {
                     for (entity, locator) in [(47, 10), (39, 11), (33, 9)] {
                         actions.push(Action::MoveEntity { entity, locator, face: true });
                     }
-                    let anim30 = |entity| Action::EntityAnim { entity, anim: 30, looped: false, wait: false };
+                    let anim30 = |entity| Action::EntityAnim { entity, anim: 30, looped: false, wait: false, free: false };
+                    let talking = |on| [39, 47, 33].map(|entity| Action::ConversationTarget { entity, on });
+                    actions.extend(talking(true));
                     actions.extend([camera(11), Action::WalkHero { locator: 14, wait: false, orient: true }, wait(1.5)]);
-                    actions.extend([anim30(39), Action::Sleep { ticks: 45 }, anim30(33), Action::Sleep { ticks: 10 }, anim30(47), wait(2.0)]);
+                    actions.extend([anim30(39), Action::Sleep { ticks: 45 }, anim30(33), Action::Sleep { ticks: 10 }, anim30(47)]);
+                    actions.extend(talking(false));
+                    actions.push(wait(2.0));
                     actions.extend([Action::FadeOut { seconds: 1.0, wait: true }, wait(1.0), Action::MoveHero { locator: 14 }, wait(1.0)]);
                     actions.extend([Action::InitObjOn { obj: 8, end: false }, release_camera(), Action::FadeIn { seconds: 1.0, wait: true }]);
                 }
@@ -18291,7 +18310,7 @@ fn walk_back(s: &GameState) -> Vec<Action> {
     if !(s.flag(140) && !s.flag(143) && !s.has_item(98) && !s.has_item(99)) {
         return Vec::new();
     }
-    let walk = |entity, locator, wait| WalkEntity { entity, locator, wait, orient: true, stop: 1.1 };
+    let walk = |entity, locator, wait| WalkEntity { entity, locator, wait, orient: true, stop: 1.1, free: false };
     vec![
         WaitDialog,
         Message { line: 60 },
@@ -18652,15 +18671,15 @@ fn serving_1163(roll: i32) -> Vec<Action> {
     let guests = [8, 6, 14, 13, 15];
     for (i, &entity) in guests.iter().enumerate() {
         let locator = 2 * i + 1 + ((roll >> i) & 1) as usize;
-        v.extend([MoveEntity { entity, locator, face: true }, WalkEntity { entity, locator, wait: false, orient: true, stop: 1.1 }]);
+        v.extend([MoveEntity { entity, locator, face: true }, WalkEntity { entity, locator, wait: false, orient: true, stop: 1.1, free: false }]);
     }
     v.extend([NavmeshAssign { entity: 7, mesh: 4 }, NavmeshAssign { entity: 9, mesh: 4 }, MoveType { entity: 9, kind: 2 }]);
     v.extend([MoveEntity { entity: 7, locator: 21, face: true }, MoveEntity { entity: 9, locator: 24, face: true }, MoveHero { locator: 11 }, wait(1.0), fade(true), wait(20.0), fade(false)]);
     v.extend([MoveHero { locator: 12 }, NavmeshAssign { entity: 7, mesh: 3 }, NavmeshAssign { entity: 9, mesh: 2 }, MoveType { entity: 9, kind: 0 }]);
     for (entity, locator) in [(7, 14), (9, 13)] {
-        v.extend([MoveEntity { entity, locator, face: true }, WalkEntity { entity, locator, wait: false, orient: false, stop: 0.0 }]);
+        v.extend([MoveEntity { entity, locator, face: true }, WalkEntity { entity, locator, wait: false, orient: false, stop: 0.0, free: false }]);
     }
-    v.extend(guests.map(|entity| EntityAnim { entity, anim: 65, looped: true, wait: false }));
+    v.extend(guests.map(|entity| EntityAnim { entity, anim: 65, looped: true, wait: false, free: false }));
     v.extend([2, 3].map(|slot| LoadRegion { slot, region: None }));
     v.extend([fade(true), ReturnCamera { preset: -1, release: true }]);
     v
@@ -19206,7 +19225,7 @@ fn castle_scene_10() -> Vec<Action> {
     v.extend([WalkHero { locator: 76, wait: true, orient: true }, Converse { entity: 35, line: 19 }, camera(13), Message { line: 20 }]);
     v.extend([camera(16), Sleep { ticks: 60 }, camera(14), Converse { entity: 35, line: 21 }, camera(13), Converse { entity: 35, line: 22 }]);
     v.extend([camera(11), Converse { entity: 35, line: 23 }, Sleep { ticks: 1 }, Bits { word: 1, set: 1, clear: 0 }]);
-    v.extend([WalkEntity { entity: 35, locator: 80, wait: false, orient: true, stop: 1.1 }, FadeOut { seconds: 1.2, wait: true }, LoadRegion { slot: 1, region: None }]);
+    v.extend([WalkEntity { entity: 35, locator: 80, wait: false, orient: true, stop: 1.1, free: false }, FadeOut { seconds: 1.2, wait: true }, LoadRegion { slot: 1, region: None }]);
     v.extend([Bits { word: 1, set: 0, clear: 1 }, LetterBox { on: false, seconds: 0.0, wait: false }, release_camera(), FadeIn { seconds: 1.0, wait: false }, SetFlag { flag: 194, on: true }]);
     v
 }
@@ -19438,9 +19457,9 @@ fn castle_scene_39() -> Vec<Action> {
 fn harlag_scene() -> Vec<Action> {
     use Action::*;
     let mut v = vec![HoldHero, FadeOut { seconds: 0.5, wait: true }, LetterBox { on: true, seconds: 0.0, wait: false }, MoveHero { locator: 27 }, ActorActive { entity: 15, on: false }];
-    v.extend([DefaultIdle { entity: 15, anim: 67 }, EntityAnim { entity: 15, anim: 67, looped: true, wait: false }, FadeIn { seconds: 0.5, wait: false }, WalkHero { locator: 26, wait: false, orient: false }]);
+    v.extend([DefaultIdle { entity: 15, anim: 67 }, EntityAnim { entity: 15, anim: 67, looped: true, wait: false, free: false }, FadeIn { seconds: 0.5, wait: false }, WalkHero { locator: 26, wait: false, orient: false }]);
     v.extend([PlayCamera { track: 4, wait: true, end: 1, speed: 0.5 }, wait(1.0), FadeOut { seconds: 0.7, wait: true }, camera(6), FadeIn { seconds: 0.4, wait: false }]);
-    v.extend([Converse { entity: 15, line: 21 }, camera(5), EntityAnim { entity: 15, anim: 71, looped: false, wait: true }, Converse { entity: 15, line: 22 }]);
+    v.extend([Converse { entity: 15, line: 21 }, camera(5), EntityAnim { entity: 15, anim: 71, looped: false, wait: true, free: false }, Converse { entity: 15, line: 22 }]);
     v.extend([camera(6), Converse { entity: 15, line: 23 }, camera(5), Converse { entity: 15, line: 24 }, camera(6), Converse { entity: 15, line: 25 }, camera(5), Converse { entity: 15, line: 26 }]);
     v.extend([FadeOut { seconds: 0.5, wait: true }, LetterBox { on: false, seconds: 0.0, wait: false }, release_camera(), ReleaseEntity { entity: 15 }, ActorActive { entity: 15, on: true }, FadeIn { seconds: 0.5, wait: false }]);
     v.push(SetFlag { flag: 195, on: true });
@@ -19621,7 +19640,7 @@ fn burrows_init(state: &mut GameState) -> Vec<Action> {
         out.push(Action::RegisterTrigger { index: 0, routine: 1 });
         out.extend([0, 1, 2, 4, 5, 6].map(off));
         out.push(Action::LoadRegion { slot: 0, region: Some(1218) });
-        out.push(Action::EntityAnim { entity: 3, anim: 94, looped: true, wait: false });
+        out.push(Action::EntityAnim { entity: 3, anim: 94, looped: true, wait: false, free: false });
     } else if due {
         let (mut b, fill) = crate::burrows::Burrows::act3();
         for c in &mut b.cages {
@@ -19631,7 +19650,7 @@ fn burrows_init(state: &mut GameState) -> Vec<Action> {
         out.extend(fill);
         out.extend([0, 1, 2, 3].map(off));
         out.push(Action::LoadRegion { slot: 0, region: Some(1219) });
-        out.extend((4..=6).map(|entity| Action::EntityAnim { entity, anim: 94, looped: true, wait: false }));
+        out.extend((4..=6).map(|entity| Action::EntityAnim { entity, anim: 94, looped: true, wait: false, free: false }));
     } else if act3 {
         // Thread routine 9: move hero 1, camera 18, the fall, the fade in, the hero camera 8,
         // 1.5 s, the camera back; the gate-only stepper.
@@ -19713,7 +19732,7 @@ fn burrows_fight(state: &mut GameState, dialog: bool) -> Vec<Action> {
     let done = |b: i32| Bits { word: 0, set: 1 << b, clear: BUSY };
     let cut = |track| [FadeOut { seconds: 0.7, wait: true }, PlayCamera { track, wait: false, end: 1, speed: 1.0 }, FadeIn { seconds: 0.4, wait: false }];
     let cam_wait = |track, speed| PlayCamera { track, wait: true, end: 1, speed };
-    let anim = |anim, wait| EntityAnim { entity: 7, anim, looped: false, wait };
+    let anim = |anim, wait| EntityAnim { entity: 7, anim, looped: false, wait, free: false };
     // 1. The intro (B, Act 3): the records' requests at once, the fall and the cameras.
     if !bit(1) && bit(0) && act3 {
         busy(state);
@@ -19723,11 +19742,11 @@ fn burrows_fight(state: &mut GameState, dialog: bool) -> Vec<Action> {
         // after the hero camera and after each of cameras 19 to 21. The wait before entity 8's loop
         // is not given (0.5 s is this build's).
         let held = PlayCamera { track: 18, wait: false, end: 1, speed: 0.0 };
-        v.extend([wait(1.0), HoldHero, FadeOut { seconds: 0.5, wait: true }, WaitLoads, ActivateEntity { entity: 8 }, wait(0.5), EntityAnim { entity: 8, anim: 2, looped: true, wait: false }]);
+        v.extend([wait(1.0), HoldHero, FadeOut { seconds: 0.5, wait: true }, WaitLoads, ActivateEntity { entity: 8 }, wait(0.5), EntityAnim { entity: 8, anim: 2, looped: true, wait: false, free: false }]);
         v.extend([Sleep { ticks: 3 }, held, LetterBox { on: true, seconds: 1.0, wait: false }, BossFight { instance: 9 }, MoveHero { locator: 1 }, LongFall, FadeIn { seconds: 0.5, wait: false }]);
         v.extend([PlayTarget { track: 8, wait: false, end: 1, speed: 1.0, target: CameraTarget::Hero }, wait(1.5), held]);
-        v.extend([EntityAnim { entity: 8, anim: 21, looped: false, wait: true }, Equip { on: true }, EntityAnim { entity: 8, anim: 6, looped: false, wait: true }]);
-        v.extend([EntityAnim { entity: 8, anim: 7, looped: false, wait: false }, ReleaseEntity { entity: 8 }, Sleep { ticks: 60 }]);
+        v.extend([EntityAnim { entity: 8, anim: 21, looped: false, wait: true, free: false }, Equip { on: true }, EntityAnim { entity: 8, anim: 6, looped: false, wait: true, free: false }]);
+        v.extend([EntityAnim { entity: 8, anim: 7, looped: false, wait: false, free: false }, ReleaseEntity { entity: 8 }, Sleep { ticks: 60 }]);
         v.extend(burrows_spawn(1));
         v.extend([19, 20, 21].into_iter().flat_map(|t| [camera(t), wait(1.5)]));
         v.extend([FadeOut { seconds: 0.5, wait: true }, LetterBox { on: false, seconds: 0.0, wait: false }, release_camera()]);
@@ -19747,7 +19766,7 @@ fn burrows_fight(state: &mut GameState, dialog: bool) -> Vec<Action> {
         v.extend(cut(6));
         v.extend([Message { line: 6 }, MoveHero { locator: 90 }, Equip { on: true }]);
         v.extend(cut(9));
-        v.extend([wait(0.5), anim(5, true), EntityAnim { entity: 7, anim: 2, looped: true, wait: false }, wait(1.0), cam_wait(12, 1.0)]);
+        v.extend([wait(0.5), anim(5, true), EntityAnim { entity: 7, anim: 2, looped: true, wait: false, free: false }, wait(1.0), cam_wait(12, 1.0)]);
         v.extend([HeroAnim { anim: 158, wait: false }, Sleep { ticks: 120 }]);
         v.extend(cut(11));
         v.extend([Sleep { ticks: 60 }, anim(6, true), anim(7, false), ReleaseEntity { entity: 7 }]);
@@ -19766,7 +19785,7 @@ fn burrows_fight(state: &mut GameState, dialog: bool) -> Vec<Action> {
             state.set(f, true);
         }
         let mut v = vec![FadeOut { seconds: 1.0, wait: true }, LetterBox { on: true, seconds: 1.0, wait: false }, camera(14), HoldHero, FadeIn { seconds: 0.5, wait: false }, wait(0.5)];
-        v.extend([EntityAnim { entity: 8, anim: 0, looped: false, wait: true }, LevelState { flag: 18, on: true }, Sleep { ticks: 20 }, camera(10)]);
+        v.extend([EntityAnim { entity: 8, anim: 0, looped: false, wait: true, free: false }, LevelState { flag: 18, on: true }, Sleep { ticks: 20 }, camera(10)]);
         v.extend((0..11u8).flat_map(|index| [BurrowsClose { index }, Sleep { ticks: 15 }]));
         v.extend([wait(2.0), DeactivateEntity { entity: 8 }]);
         // Each cage holds its camera for 60 ticks (the module's wait on the record never waits).
@@ -19776,8 +19795,10 @@ fn burrows_fight(state: &mut GameState, dialog: bool) -> Vec<Action> {
         v.extend(cut(14));
         v.extend([BurrowsRequest { kind: 1, index: 1, request: 4, inner: -1 }, wait(3.0), FadeOut { seconds: 0.7, wait: true }, MoveHeroProbed { locator: 92 }]);
         let farmers = [(4, 22), (6, 24), (5, 23)];
-        v.extend(farmers.map(|(entity, locator)| MoveEntity { entity, locator, face: true }));
-        v.extend(farmers.map(|(entity, locator)| WalkEntity { entity, locator, wait: true, orient: true, stop: 1.1 }));
+        // CTL 1 placements and walks (SPEC-0045 1217 Control options): each farmer is freed at
+        // its first CTL 1 call, ending its forever loop's hold.
+        v.extend(farmers.map(|(entity, locator)| MoveEntityFree { entity, locator, face: true }));
+        v.extend(farmers.map(|(entity, locator)| WalkEntity { entity, locator, wait: true, orient: true, stop: 1.1, free: true }));
         v.extend([FadeIn { seconds: 0.5, wait: false }, camera(22), Converse { entity: 4, line: 0 }, Converse { entity: 5, line: 1 }, Converse { entity: 6, line: 4 }]);
         v.extend([FadeOut { seconds: 0.7, wait: true }, DeactivateEntity { entity: 6 }, DeactivateEntity { entity: 5 }, DeactivateEntity { entity: 4 }, release_camera()]);
         v.extend([Equip { on: false }, LetterBox { on: false, seconds: 0.0, wait: false }, FadeIn { seconds: 0.5, wait: false }, done(3)]);
@@ -19798,7 +19819,8 @@ fn burrows_fight(state: &mut GameState, dialog: bool) -> Vec<Action> {
         v.extend(cut(17));
         v.extend([MoveHero { locator: 92 }, MoveEntity { entity: 3, locator: 91, face: true }, Converse { entity: 3, line: 10 }, camera(16)]);
         v.extend([Converse { entity: 3, line: 11 }, camera(17), Converse { entity: 3, line: 12 }, Converse { entity: 3, line: 13 }]);
-        v.extend([WalkEntity { entity: 3, locator: 95, wait: false, orient: false, stop: 1.1 }, wait(2.0)]);
+        // Entity 3's CTL 0 placement at 91 is freed by this CTL 1 walk (SPEC-0045 1217).
+        v.extend([WalkEntity { entity: 3, locator: 95, wait: false, orient: false, stop: 1.1, free: true }, wait(2.0)]);
         v.extend(cut(14));
         v.extend([wait(2.0), FadeOut { seconds: 0.7, wait: true }, DeactivateEntity { entity: 3 }, release_camera()]);
         v.extend([LetterBox { on: false, seconds: 0.0, wait: false }, FadeIn { seconds: 0.5, wait: false }, done(3)]);
@@ -20911,7 +20933,7 @@ pub fn on_talk(pack: u32, routine: u8, state: &mut GameState) -> Vec<Action> {
         let mut v = talk_777(routine, state);
         // In the quest state routines 1 to 3 loop animation 53 again after the line.
         if (1..=3).contains(&routine) && state.flag(592) && !state.flag(593) {
-            v.push(Action::EntityAnim { entity: [0, 1, 2][routine as usize - 1], anim: 53, looped: true, wait: false });
+            v.push(Action::EntityAnim { entity: [0, 1, 2][routine as usize - 1], anim: 53, looped: true, wait: false, free: false });
         }
         return v;
     }
@@ -20935,8 +20957,8 @@ pub fn on_talk(pack: u32, routine: u8, state: &mut GameState) -> Vec<Action> {
             Action::Talk { line },
             Action::PlayCamera { track, wait: false, end: 1, speed: 1.0 },
             Action::MoveHero { locator: at },
-            Action::EntityAnim { entity: e, anim: 30, looped: false, wait: true },
-            Action::WalkEntity { entity: e, locator: walk, wait: false, orient: false, stop: 1.1 },
+            Action::EntityAnim { entity: e, anim: 30, looped: false, wait: true, free: false },
+            Action::WalkEntity { entity: e, locator: walk, wait: false, orient: false, stop: 1.1, free: false },
             Action::FadeOut { seconds: 1.0, wait: true },
             Action::SetFlag { flag, on: true },
             Action::LoadRegion { slot: 2, region: None },
@@ -21820,7 +21842,7 @@ mod tests {
         // (reports 222 and 223); the scene runs once.
         let won = on_update(842, &mut s, false);
         assert!(won.contains(&Action::LoadRegion { slot: 0, region: Some(844) }));
-        assert!(won.contains(&Action::EntityAnim { entity: 13, anim: 73, looped: false, wait: true }));
+        assert!(won.contains(&Action::EntityAnim { entity: 13, anim: 73, looped: false, wait: true, free: false }));
         let flag = won.iter().position(|a| *a == Action::SetFlag { flag: 54, on: true }).unwrap();
         assert!(won.iter().rposition(|a| *a == Action::GroupEffectsStop { group: 0 }).unwrap() > flag);
         assert!(on_update(842, &mut s, false).is_empty());
@@ -22408,7 +22430,7 @@ mod tests {
         s.ai_dead.extend([10, 11]);
         let b = on_update(800, &mut s, false);
         // Stage B: line 8, animation 4, then the release and level state 0 at the end of the scene.
-        assert!(b.contains(&Action::Converse { entity: 9, line: 8 }) && b.contains(&Action::EntityAnim { entity: 9, anim: 4, looped: false, wait: true }));
+        assert!(b.contains(&Action::Converse { entity: 9, line: 8 }) && b.contains(&Action::EntityAnim { entity: 9, anim: 4, looped: false, wait: true, free: false }));
         // R-0253: no move; his controller takes him down.
         assert!(!b.contains(&Action::MoveEntity { entity: 9, locator: 17, face: true }));
         assert!(b.ends_with(&[
@@ -22431,12 +22453,12 @@ mod tests {
         // one-shot animation 2.
         let at = |a: &Action| d.iter().position(|x| x == a).unwrap();
         let reset = at(&Action::LoadRegion { slot: 3, region: None });
-        assert!(at(&Action::WalkEntity { entity: 16, locator: 31, wait: false, orient: false, stop: 1.1 }) < reset);
-        assert!(reset < at(&Action::EntityAnim { entity: 9, anim: 2, looped: false, wait: false }));
+        assert!(at(&Action::WalkEntity { entity: 16, locator: 31, wait: false, orient: false, stop: 1.1, free: false }) < reset);
+        assert!(reset < at(&Action::EntityAnim { entity: 9, anim: 2, looped: false, wait: false, free: false }));
         assert!(d.contains(&Action::MoveHero { locator: 14 }));
         // R-0254: the Chieftain goes at the end of camera 20's 0.7 s fade out, after the sleep.
         assert!(d[at(&Action::DeactivateEntity { entity: 9 }) - 1] == Action::FadeOut { seconds: 0.7, wait: true });
-        assert!(d.contains(&Action::EntityAnim { entity: 9, anim: 32, looped: true, wait: false }));
+        assert!(d.contains(&Action::EntityAnim { entity: 9, anim: 32, looped: true, wait: false, free: false }));
         on_exit(800, &mut s, &|_| false);
         assert!(s.has_item(9));
     }
@@ -22544,8 +22566,8 @@ mod tests {
         let end = on_update(864, &mut s, false);
         let hold = at(&end, Action::LevelState { flag: 3, on: true });
         let moved = at(&end, Action::MoveEntity { entity: 44, locator: 46, face: true });
-        let first = at(&end, Action::EntityAnim { entity: 44, anim: 1, looped: false, wait: true });
-        let second = at(&end, Action::EntityAnim { entity: 44, anim: 2, looped: false, wait: true });
+        let first = at(&end, Action::EntityAnim { entity: 44, anim: 1, looped: false, wait: true, free: false });
+        let second = at(&end, Action::EntityAnim { entity: 44, anim: 2, looped: false, wait: true, free: false });
         let off = at(&end, Action::DeactivateEntity { entity: 44 });
         assert!(hold < at(&end, Action::MoveHero { locator: 47 }) && hold < moved && moved < first && first < second && second < off);
         assert!(second < at(&end, Action::SetFlag { flag: 668, on: true }));
@@ -22589,7 +22611,7 @@ mod tests {
         let exit = on_trigger(864, 22, inside(22), &mut s).actions;
         assert_eq!(exit.last(), Some(&Action::ReplaceExterior { slot: 50, plane: -1 }));
         assert!([58, 288, 289, 290, 291, 292].iter().all(|&flag| exit.contains(&Action::SetFlag { flag, on: true })));
-        assert!(exit.contains(&Action::WalkEntity { entity: 43, locator: 54, wait: true, orient: false, stop: 1.1 }));
+        assert!(exit.contains(&Action::WalkEntity { entity: 43, locator: 54, wait: true, orient: false, stop: 1.1, free: false }));
         // P47: line 1, flag 289.
         assert_eq!(on_talk(864, 47, &mut s)[0], Action::Talk { line: 1 });
     }
@@ -23622,8 +23644,8 @@ mod tests {
         let mut s = GameState::default();
         s.set(592, true);
         let held = on_init(777, &mut s);
-        assert!(held.contains(&Action::LoadRegion { slot: 2, region: Some(781) }) && held.contains(&Action::EntityAnim { entity: 2, anim: 53, looped: true, wait: false }));
-        assert_eq!(on_talk(777, 2, &mut s).last(), Some(&Action::EntityAnim { entity: 1, anim: 53, looped: true, wait: false }));
+        assert!(held.contains(&Action::LoadRegion { slot: 2, region: Some(781) }) && held.contains(&Action::EntityAnim { entity: 2, anim: 53, looped: true, wait: false, free: false }));
+        assert_eq!(on_talk(777, 2, &mut s).last(), Some(&Action::EntityAnim { entity: 1, anim: 53, looped: true, wait: false, free: false }));
         s.ai_dead.extend(6..=10);
         let end = on_update(777, &mut s, false);
         assert!(end.contains(&Action::SetFlag { flag: 593, on: true }) && end.last() == Some(&Action::GiveItem { item: 152, count: 1 }));
@@ -23677,7 +23699,7 @@ mod tests {
         s.set(382, true);
         let v = on_init(1176, &mut s);
         assert!(v.contains(&Action::LoadRegion { slot: 1, region: Some(1181) }) && v.contains(&Action::Message { line: 51 }));
-        assert!(v.contains(&Action::EntityAnim { entity: 14, anim: 70, looped: false, wait: true }));
+        assert!(v.contains(&Action::EntityAnim { entity: 14, anim: 70, looped: false, wait: true, free: false }));
         // The win: the opponent dead, line 56, the won result for eW 90.
         s.ai_dead.insert(14);
         assert!(on_update(1176, &mut s, false).contains(&Action::Message { line: 56 }));
@@ -25210,7 +25232,7 @@ mod tests {
         assert!(scene(on_update(909, &mut s, true)).is_empty(), "the scene waits for the box to close");
         assert_eq!(
             scene(on_update(909, &mut s, false)),
-            vec![Action::LoadRegion { slot: 3, region: Some(927) }, Action::MoveEntity { entity: 44, locator: 15, face: true }, Action::WalkEntity { entity: 44, locator: 16, wait: false, orient: false, stop: 1.1 }]
+            vec![Action::LoadRegion { slot: 3, region: Some(927) }, Action::MoveEntity { entity: 44, locator: 15, face: true }, Action::WalkEntity { entity: 44, locator: 16, wait: false, orient: false, stop: 1.1, free: false }]
         );
         // Without the pliers Hubert's line 98 sets 116; picking them up then sets 618.
         assert_eq!(talks(909, 1, &mut s, 1), vec![98]);
@@ -25228,13 +25250,13 @@ mod tests {
         s.set(118, false);
         let steps = on_update(909, &mut { let mut t = s.clone(); t.set(117, true); t }, false);
         let at = |a: &Action| steps.iter().position(|x| x == a).unwrap();
-        assert!(at(&Action::EntityAnim { entity: 44, anim: 110, looped: false, wait: true }) < at(&Action::PlayAnim { obj: 19, speed: -1.0, wait: false }));
+        assert!(at(&Action::EntityAnim { entity: 44, anim: 110, looped: false, wait: true, free: false }) < at(&Action::PlayAnim { obj: 19, speed: -1.0, wait: false }));
         // Report 169 and R-0291: the walk to 16 turns him to the locator, toward the pump; every
         // walk stops at 1.1; entity 45's walk to 23 turns too.
-        assert!(at(&Action::WalkEntity { entity: 44, locator: 16, wait: false, orient: true, stop: 1.1 }) < at(&Action::EntityAnim { entity: 44, anim: 110, looped: false, wait: true }));
-        assert!(at(&Action::PlayAnim { obj: 19, speed: -1.0, wait: false }) < at(&Action::WalkEntity { entity: 44, locator: 15, wait: false, orient: false, stop: 1.1 }));
-        assert!(at(&Action::WalkEntity { entity: 44, locator: 15, wait: false, orient: false, stop: 1.1 }) < at(&Action::SetFlag { flag: 119, on: true }));
-        assert!(steps.contains(&Action::WalkEntity { entity: 45, locator: 23, wait: false, orient: true, stop: 1.1 }));
+        assert!(at(&Action::WalkEntity { entity: 44, locator: 16, wait: false, orient: true, stop: 1.1, free: false }) < at(&Action::EntityAnim { entity: 44, anim: 110, looped: false, wait: true, free: false }));
+        assert!(at(&Action::PlayAnim { obj: 19, speed: -1.0, wait: false }) < at(&Action::WalkEntity { entity: 44, locator: 15, wait: false, orient: false, stop: 1.1, free: false }));
+        assert!(at(&Action::WalkEntity { entity: 44, locator: 15, wait: false, orient: false, stop: 1.1, free: false }) < at(&Action::SetFlag { flag: 119, on: true }));
+        assert!(steps.contains(&Action::WalkEntity { entity: 45, locator: 23, wait: false, orient: true, stop: 1.1, free: false }));
     }
 
     #[test]
@@ -25686,7 +25708,7 @@ mod tests {
         let mut s = GameState::default();
         s.set(83, true);
         let init = on_init(1217, &mut s);
-        assert!(init.contains(&Action::LoadRegion { slot: 0, region: Some(1219) }) && init.contains(&Action::EntityAnim { entity: 5, anim: 94, looped: true, wait: false }));
+        assert!(init.contains(&Action::LoadRegion { slot: 0, region: Some(1219) }) && init.contains(&Action::EntityAnim { entity: 5, anim: 94, looped: true, wait: false, free: false }));
         assert_eq!(s.burrows.as_ref().map(|b| b.cages.iter().map(|c| (c.entity, c.request)).collect::<Vec<_>>()), Some(vec![(4, 2), (5, 2), (6, 2)]));
         on_activate(1217, &mut s);
         let intro = on_update(1217, &mut s, false);
@@ -25709,7 +25731,7 @@ mod tests {
         on_update(1217, &mut s, false);
         let outro = on_update(1217, &mut s, false);
         assert!(s.flag(278) && s.flag(84) && s.flag(5) && s.flag(6));
-        assert!(outro.contains(&Action::Converse { entity: 6, line: 4 }) && outro.contains(&Action::WalkEntity { entity: 5, locator: 23, wait: true, orient: true, stop: 1.1 }));
+        assert!(outro.contains(&Action::Converse { entity: 6, line: 4 }) && outro.contains(&Action::WalkEntity { entity: 5, locator: 23, wait: true, orient: true, stop: 1.1, free: true }));
         // Not due (278 set): the gates only and thread routine 9's fall.
         let mut s = GameState::default();
         s.set(83, true);

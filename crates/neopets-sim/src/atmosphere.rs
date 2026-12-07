@@ -103,26 +103,48 @@ fn polygon(z: &Zone, q: [f32; 3]) -> Option<(f32, bool)> {
     best
 }
 
-/// The selection's kept state: the world the output belongs to, the eye there, and the
-/// previous output (for the world-change crossfade).
+/// The selection's kept state: the world the output belongs to, the eye there, the previous
+/// output and the crossfade flag (for the world-change crossfade).
 #[derive(Clone, Debug, Default)]
 pub struct Selector {
     world: Option<u32>,
     eye: [f32; 3],
     previous: Output,
+    fading: bool,
 }
 
 impl Selector {
+    /// SPEC-0028 section 11 step 1 (correction pass): a door or teleport landing, an interior
+    /// entry or exit, or a load that makes a world with a type-41 chunk current clears the stored
+    /// world and the crossfade flag, so the new world's output appears at once.
+    pub fn reset(&mut self) {
+        self.world = None;
+        self.fading = false;
+    }
+
     /// One frame's output for the current world `world` and its zones, from the eye `q`.
     pub fn select(&mut self, world: u32, zones: &[Zone], q: [f32; 3], flag: &dyn Fn(u16) -> bool) -> Output {
-        // 1. World change crossfade.
+        // 1. World change crossfade. The eye is stored again on every frame in the stored world;
+        // while a crossfade runs the stored world, eye and previous output are kept, and only
+        // the d > 50 case ends it. Back in the stored world during a crossfade the weight is 0
+        // (the working record) but the previous output stays frozen (SPEC-0028 section 11,
+        // SPEC-0027 Edge cases, correction pass).
         let mut cross = None;
-        if self.world != Some(world) {
+        if self.world.is_none() {
+            self.world = Some(world);
+            self.eye = q;
+        } else if self.world == Some(world) {
+            if !self.fading {
+                self.eye = q;
+            }
+        } else {
             let d = (q[0] - self.eye[0]).hypot(q[1] - self.eye[1]).hypot(q[2] - self.eye[2]);
-            if self.world.is_none() || d > RANGE {
+            if d > RANGE {
                 self.world = Some(world);
                 self.eye = q;
+                self.fading = false;
             } else {
+                self.fading = true;
                 cross = Some(1.0 - d / RANGE);
             }
         }
@@ -163,7 +185,9 @@ impl Selector {
             Some(w) => Output { blend: work.blend + (self.previous.blend - work.blend) * w, ..lerp(&work, &self.previous, w) },
             None => work,
         };
-        self.previous = out;
+        if !self.fading {
+            self.previous = out;
+        }
         out
     }
 }
@@ -219,5 +243,28 @@ mod tests {
         // 60 away: the crossfade ends and the new world is stored.
         let out = s.select(2, &b, [60.0, 0.0, 0.0], &|_| false);
         assert_eq!(out.b, [0.0, 0.0, 100.0, 10.0]);
+    }
+
+    #[test]
+    fn crossfade_keeps_its_eye_and_freezes_the_previous_output() {
+        let red = [base(0, [200.0, 0.0, 0.0, 0.0])];
+        let blue = [base(0, [0.0, 0.0, 200.0, 0.0])];
+        let mut s = Selector::default();
+        // The eye is stored on every frame in the world: walking 40 then crossing 10 more gives
+        // d 10 from the last eye, w 0.8.
+        s.select(1, &red, [0.0; 3], &|_| false);
+        s.select(1, &red, [40.0, 0.0, 0.0], &|_| false);
+        let out = s.select(2, &blue, [50.0, 0.0, 0.0], &|_| false);
+        assert!((out.b[0] - 160.0).abs() < 1e-3, "{:?}", out.b);
+        // Back in world 1 during the fade: the working record, the previous output frozen; the
+        // next change fades from it (red, not the blue-ish output).
+        let out = s.select(1, &red, [45.0, 0.0, 0.0], &|_| false);
+        assert_eq!(out.b[0], 200.0);
+        let out = s.select(2, &blue, [50.0, 0.0, 0.0], &|_| false);
+        assert!((out.b[0] - 160.0).abs() < 1e-3, "{:?}", out.b);
+        // A reset: the new world at once.
+        s.reset();
+        let out = s.select(2, &blue, [50.0, 0.0, 0.0], &|_| false);
+        assert_eq!(out.b, [0.0, 0.0, 200.0, 0.0]);
     }
 }

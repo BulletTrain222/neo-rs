@@ -264,18 +264,21 @@ impl Picture {
         Self { planes: [Plane::new(width, height), Plane::new(width / 2, height / 2), Plane::new(width / 2, height / 2)] }
     }
 
-    /// RGBA pixels by the BT.601 limited-range matrix (1.164 luma factor; SPEC-0008 Colour
-    /// conversion), each luma with the chroma of its 2 × 2 cell.
+    /// RGBA pixels by the main movie kernel's fixed-point BT.601 limited-range matrix
+    /// (SPEC-0008 Colour conversion, correction pass): L = (max(Y - 16, 0) x 19077) >> 14, and
+    /// each chroma term shifted on its own by 13 (rounding toward minus infinity) before the
+    /// sum: red + (Cr' x 13075), green + (Cb' x -3209) + (Cr' x -6660), blue + (Cb' x 16525),
+    /// clamped to 0 to 255. Each luma takes the chroma of its 2 x 2 cell.
     pub fn rgba(&self) -> Vec<u8> {
         let [y, cr, cb] = &self.planes;
         let mut out = Vec::with_capacity(y.width * y.height * 4);
         for py in 0..y.height {
             for px in 0..y.width {
-                let l = (y.data[py * y.width + px] as f32 - 16.0).max(0.0) * 1.164;
+                let l = ((y.data[py * y.width + px] as i32 - 16).max(0) * 19077) >> 14;
                 let c = (py / 2) * cr.width + px / 2;
-                let (r, b) = (cr.data[c] as f32 - 128.0, cb.data[c] as f32 - 128.0);
-                let px = |v: f32| v.round().clamp(0.0, 255.0) as u8;
-                out.extend([px(l + 1.596 * r), px(l - (3209.0 / 8192.0) * b - 0.813 * r), px(l + 2.018 * b), 255]);
+                let (r, b) = (cr.data[c] as i32 - 128, cb.data[c] as i32 - 128);
+                let px = |v: i32| v.clamp(0, 255) as u8;
+                out.extend([px(l + ((r * 13075) >> 13)), px(l + ((b * -3209) >> 13) + ((r * -6660) >> 13)), px(l + ((b * 16525) >> 13)), 255]);
             }
         }
         out
@@ -950,9 +953,11 @@ impl AudioState {
             }
             let used = b.pos - start;
             b.pos = start + used.div_ceil(32) * 32;
+            // The overlap blend's division rounds toward minus infinity (SPEC-0008, correction
+            // pass: the original divides the sum as an unsigned number).
             if !self.first {
                 for i in 0..v {
-                    pcm[i] = ((pcm[i] as i32 * i as i32 + self.prev[i] as i32 * (v - i) as i32) / v as i32) as i16;
+                    pcm[i] = (pcm[i] as i32 * i as i32 + self.prev[i] as i32 * (v - i) as i32).div_euclid(v as i32) as i16;
                 }
             }
             self.first = false;
@@ -962,6 +967,9 @@ impl AudioState {
                 return Err("Bink audio packet overran".into());
             }
         }
+        // The last packet of a file asks for less than one block: it is decoded in whole blocks
+        // and cut at the request (SPEC-0008 Audio packet rule, correction pass).
+        out.truncate(want / 2);
         Ok((out, b.pos == data.len() * 8))
     }
 }
@@ -1085,14 +1093,27 @@ mod tests {
 
     #[test]
     fn colour_check_values() {
-        // Limited-range luma 16 with neutral chroma gives 0; 235 gives 255.
+        // SPEC-0008 checking values of the main path: neutral chroma with Y 16, 17, 128, 180,
+        // 234, 235 and 236 gives 0, 1, 130, 190, 253, 254 and 255.
         let mut p = Picture::new(16, 16);
         p.planes[1].data.fill(128);
         p.planes[2].data.fill(128);
-        p.planes[0].data[0] = 16;
-        p.planes[0].data[1] = 235;
+        for (k, y) in [16u8, 17, 128, 180, 234, 235, 236].into_iter().enumerate() {
+            p.planes[0].data[k] = y;
+        }
         let rgba = p.rgba();
-        assert_eq!(&rgba[0..3], &[0, 0, 0]);
-        assert_eq!(&rgba[4..7], &[255, 255, 255]);
+        let grey: Vec<u8> = (0..7).map(|k| rgba[4 * k]).collect();
+        assert_eq!(grey, vec![0, 1, 130, 190, 253, 254, 255]);
+        assert!((0..7).all(|k| rgba[4 * k] == rgba[4 * k + 1] && rgba[4 * k] == rgba[4 * k + 2]));
+        // With chroma, one pixel per 2 x 2 cell: (Y, Cb, Cr) to (R, G, B).
+        let cases = [((81, 90, 240), (253, 0, 0)), ((145, 54, 34), (0, 254, 0)), ((41, 240, 110), (0, 0, 254)), ((235, 16, 128), (254, 255, 28)), ((100, 200, 50), (0, 131, 242)), ((60, 128, 200), (165, 0, 51)), ((200, 10, 10), (25, 255, 0))];
+        for ((y, cb, cr), want) in cases {
+            let mut p = Picture::new(16, 16);
+            p.planes[0].data[0] = y;
+            p.planes[1].data[0] = cr;
+            p.planes[2].data[0] = cb;
+            let rgba = p.rgba();
+            assert_eq!((rgba[0], rgba[1], rgba[2]), want, "({y}, {cb}, {cr})");
+        }
     }
 }

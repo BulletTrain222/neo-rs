@@ -5,14 +5,15 @@
 //! identity, E the camera position): D = P - E, R = D - 2 (D . N) N, u = 0.5 (1 - R^z),
 //! v = 0.5 (1 + R^y), worked out per pixel here. A scroll pass (mode 2) adds frac(s x N) to its
 //! UVs each frame. The blend follows the GS rule (A - B) x C + D: with B zero and D the
-//! destination it adds the source times its alpha (C = As), the FIX value (C = FIX) or, in this
-//! build, the source alpha again for C = Ad (the destination alpha is not kept); any other
-//! setting blends by alpha.
+//! destination it adds the source times its alpha (C = As), the FIX value (C = FIX) or the
+//! alpha already stored at the pixel (C = Ad, 0x58; SPEC-0046 Frame alpha plane: the pass then
+//! writes its own fragment alpha, which a later 0x58 pass reads); any other setting blends by
+//! alpha.
 
 use bevy::mesh::MeshVertexBufferLayoutRef;
 use bevy::pbr::{Material, MaterialPipeline, MaterialPipelineKey};
 use bevy::prelude::*;
-use bevy::render::render_resource::{AsBindGroup, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError};
+use bevy::render::render_resource::{AsBindGroup, BlendComponent, BlendFactor, BlendOperation, BlendState, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError};
 use bevy::shader::ShaderRef;
 use std::sync::OnceLock;
 
@@ -32,13 +33,15 @@ impl Plugin for Pass1Plugin {
 pub struct Pass1Params {
     /// x: 1 for an environment map; y: 0 add by source alpha, 1 add by FIX, 2 alpha blend, 3
     /// opaque (mask), 4 program 6's highlight, 5 add in display space (`gamma_add`); z: FIX /
-    /// 128.
+    /// 128; w: 1 for the destination-alpha add (0x58, `dst_alpha`).
     pub mode: Vec4,
-    /// The scroll offset (u, v).
+    /// xy: a fixed UV offset; zw: the scroll speeds (u, v) of a scroll pass (UV mode 2), whose
+    /// offset the shader works out from the frame clock (`scroll_pass1`).
     pub offset: Vec4,
 }
 
 #[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
+#[bind_group_data(Pass1Key)]
 pub struct Pass1Material {
     #[uniform(0)]
     pub params: Pass1Params,
@@ -49,6 +52,22 @@ pub struct Pass1Material {
     pub blend: bool,
     /// Drawn as an opaque pass 0 with the alpha mask at 0.5 (an environment-mapped pass 0).
     pub mask: bool,
+    /// ALPHA 0x58 (Cs x Ad + Cd; SPEC-0046 Frame alpha plane): the colour added is the source
+    /// times the alpha already stored at the pixel, and the alpha written is the fragment's own
+    /// (the GS writes the incoming alpha whatever the blend). Set with mode w 1.
+    pub dst_alpha: bool,
+}
+
+/// The pipeline key of a pass-1 material: whether it blends by the destination alpha.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct Pass1Key {
+    dst_alpha: bool,
+}
+
+impl From<&Pass1Material> for Pass1Key {
+    fn from(m: &Pass1Material) -> Self {
+        Self { dst_alpha: m.dst_alpha }
+    }
 }
 
 impl Material for Pass1Material {
@@ -74,9 +93,18 @@ impl Material for Pass1Material {
         false
     }
 
-    fn specialize(_: &MaterialPipeline, descriptor: &mut RenderPipelineDescriptor, _: &MeshVertexBufferLayoutRef, _: MaterialPipelineKey<Self>) -> Result<(), SpecializedMeshPipelineError> {
+    fn specialize(_: &MaterialPipeline, descriptor: &mut RenderPipelineDescriptor, _: &MeshVertexBufferLayoutRef, key: MaterialPipelineKey<Self>) -> Result<(), SpecializedMeshPipelineError> {
         // The disc's materials draw both faces.
         descriptor.primitive.cull_mode = None;
+        // 0x58: colour = Cs x Ad + Cd, alpha = the fragment's own (SPEC-0046 Frame alpha plane).
+        if key.bind_group_data.dst_alpha {
+            if let Some(target) = descriptor.fragment.as_mut().and_then(|f| f.targets.first_mut()).and_then(|t| t.as_mut()) {
+                target.blend = Some(BlendState {
+                    color: BlendComponent { src_factor: BlendFactor::DstAlpha, dst_factor: BlendFactor::One, operation: BlendOperation::Add },
+                    alpha: BlendComponent { src_factor: BlendFactor::One, dst_factor: BlendFactor::Zero, operation: BlendOperation::Add },
+                });
+            }
+        }
         Ok(())
     }
 }
@@ -85,20 +113,36 @@ impl Material for Pass1Material {
 /// own texture with view-generated UVs, drawn opaque with the alpha mask at 0.5 like the other
 /// pass-0 materials.
 pub fn env_base(texture: Handle<Image>) -> Pass1Material {
-    Pass1Material { params: Pass1Params { mode: Vec4::new(1.0, 3.0, 1.0, 0.0), offset: Vec4::ZERO }, texture, blend: false, mask: true }
+    Pass1Material { params: Pass1Params { mode: Vec4::new(1.0, 3.0, 1.0, 0.0), offset: Vec4::ZERO }, texture, blend: false, mask: true, dst_alpha: false }
 }
 
 /// The material of an environment-mapped pass 0 by its ALPHA register: an additive one (0x48,
 /// 0x58, 0x68 with FIX; SPEC-0003 ALPHA) adds over what is below, as a pass 1 does, instead of
 /// the opaque `env_base`. 1023's moat part 1335 (ALPHA 0x58, dark vertex colours) drew as a
-/// dark grey sheet over the blue water (user reports 137 and 138). NEOPETS_ENV_BASE_OPAQUE
-/// keeps every one opaque (diagnostic).
+/// dark grey sheet over the blue water (user reports 137 and 138). A 0x58 one adds by the
+/// destination alpha (`additive`). NEOPETS_ENV_BASE_OPAQUE keeps every one opaque (diagnostic).
 pub fn env_base_for(texture: Handle<Image>, alpha: Option<u64>) -> Pass1Material {
-    let (kind, fix) = blend_of(alpha);
+    let (kind, _) = blend_of(alpha);
     if alpha.is_none() || kind >= 2 || std::env::var_os("NEOPETS_ENV_BASE_OPAQUE").is_some() {
         return env_base(texture);
     }
-    Pass1Material { params: Pass1Params { mode: Vec4::new(1.0, kind as f32, fix, 0.0), offset: Vec4::ZERO }, texture, blend: false, mask: false }
+    additive(texture, true, alpha)
+}
+
+/// An additive pass by its ALPHA register (kind 0 or 1 of `blend_of`), with view-generated UVs
+/// when `env`: a 0x58 pass adds by the destination alpha (`dest_alpha`), the others by the
+/// source alpha or FIX.
+pub fn additive(texture: Handle<Image>, env: bool, alpha: Option<u64>) -> Pass1Material {
+    let (kind, fix) = blend_of(alpha);
+    let dst_alpha = dest_alpha(alpha);
+    // NEOPETS_DEBUG_DST_ALPHA: such a pass adds pure red times the stored alpha, so the red
+    // channel shows what it reads (diagnostic).
+    let w = match (dst_alpha, std::env::var_os("NEOPETS_DEBUG_DST_ALPHA").is_some()) {
+        (true, true) => 2.0,
+        (true, false) => 1.0,
+        _ => 0.0,
+    };
+    Pass1Material { params: Pass1Params { mode: Vec4::new(if env { 1.0 } else { 0.0 }, kind as f32, fix, w), offset: Vec4::ZERO }, texture, blend: false, mask: false, dst_alpha }
 }
 
 /// The material of a highlighted program-6 part (SPEC-0046 Specular alpha term of program 6;
@@ -107,7 +151,7 @@ pub fn env_base_for(texture: Handle<Image>, alpha: Option<u64>) -> Pass1Material
 /// full), the alpha is the texel's alone, and the surface is solid where the texel alpha
 /// passes the mask (128 in every hero texel).
 pub fn highlight(texture: Handle<Image>) -> Pass1Material {
-    Pass1Material { params: Pass1Params { mode: Vec4::new(0.0, 4.0, 1.0, 0.0), offset: Vec4::ZERO }, texture, blend: false, mask: true }
+    Pass1Material { params: Pass1Params { mode: Vec4::new(0.0, 4.0, 1.0, 0.0), offset: Vec4::ZERO }, texture, blend: false, mask: true, dst_alpha: false }
 }
 
 /// The material of a scrolling world part with an additive ALPHA (Cs x As + Cd, 0x48; 986's
@@ -119,7 +163,7 @@ pub fn highlight(texture: Handle<Image>) -> Pass1Material {
 /// the destination, which a fixed blend cannot read): exact on black, a little under the GS on
 /// brighter pixels.
 pub fn gamma_add(texture: Handle<Image>) -> Pass1Material {
-    Pass1Material { params: Pass1Params { mode: Vec4::new(0.0, 5.0, 0.0, 0.0), offset: Vec4::ZERO }, texture, blend: false, mask: false }
+    Pass1Material { params: Pass1Params { mode: Vec4::new(0.0, 5.0, 0.0, 0.0), offset: Vec4::ZERO }, texture, blend: false, mask: false, dst_alpha: false }
 }
 
 /// The blend kind and FIX scale of an ALPHA register value (fields A, B, C, D in bits 0 to 7,
@@ -138,6 +182,14 @@ pub fn blend_of(alpha: Option<u64>) -> (u32, f32) {
     }
 }
 
+/// ALPHA 0x58, Cs x Ad + Cd (A source, B zero, C destination alpha, D destination): the pass
+/// adds by the alpha already stored at the pixel (SPEC-0046 Frame alpha plane; R-0316).
+/// NEOPETS_NO_DST_ALPHA adds by the source alpha instead, as before (diagnostic).
+pub fn dest_alpha(alpha: Option<u64>) -> bool {
+    let Some(a) = alpha else { return false };
+    (a & 3, (a >> 2) & 3, (a >> 4) & 3, (a >> 6) & 3) == (0, 2, 1, 1) && std::env::var_os("NEOPETS_NO_DST_ALPHA").is_none()
+}
+
 /// SPEC-0003 Effect model particles: an effect model part that is textured and carries the
 /// ordinary blend (Cs - Cd) x As + Cd draws alpha-blended, its opacity the texel alpha times the
 /// particle's draw alpha, never cut by a mask (user report 251: the flame ring at alpha 0.38).
@@ -145,21 +197,28 @@ pub fn effect_part_blends(textured: bool, alpha: Option<u64>) -> bool {
     textured && alpha.is_some() && blend_of(alpha).0 == 2
 }
 
+/// The `offset` parameter of a scroll pass: its speeds in zw, set when the material is made.
+pub fn scroll_speeds(speed: Option<[f32; 2]>) -> Vec4 {
+    speed.map_or(Vec4::ZERO, |s| Vec4::new(0.0, 0.0, s[0], s[1]))
+}
+
 /// A pass-1 part's scroll speeds per pass (UV mode 2).
 #[derive(Component, Clone, Copy)]
 pub struct Pass1Scroll(pub [f32; 2]);
 
-/// Each frame: a scrolling pass-1 part's offset is frac(s x N) per axis, N the 16-bit pass
-/// counter at 60 passes a second of real time (SPEC-0003 Speed per second: the scroll never
-/// reads game time, so the water runs on during a pause or a cutscene).
-fn scroll_pass1(time: Res<Time<bevy::time::Real>>, parts: Query<(&Pass1Scroll, &MeshMaterial3d<Pass1Material>)>, mut materials: ResMut<Assets<Pass1Material>>) {
-    let n = (time.elapsed_secs_f64() * 60.0) as u64 as u16;
-    // Performance: only a changed offset is written (a get_mut marks the material changed).
+/// A scrolling pass-1 part's offset is frac(s x N) per axis (`neopets_data::material::
+/// scroll_offset`), N the 16-bit pass counter at 60 passes a second of the frame clock (SPEC-0003
+/// Speed per second: the scroll never reads game time, so the water runs on during a pause or a
+/// cutscene). The shader works it out from the view's clock; this writes the speeds into the
+/// material once. Before, the offset was written into the material every frame, and a material
+/// changed every frame was never drawn (1129's pool: the middle pass of its two-pass leaves,
+/// which the destination-alpha pass after it depends on; found 2026-12-06).
+fn scroll_pass1(parts: Query<(&Pass1Scroll, &MeshMaterial3d<Pass1Material>)>, mut materials: ResMut<Assets<Pass1Material>>) {
     for (s, m) in &parts {
-        let want = Vec4::new(neopets_data::material::scroll_offset(s.0[0], n), neopets_data::material::scroll_offset(s.0[1], n), 0.0, 0.0);
-        if materials.get(&m.0).is_some_and(|mat| mat.params.offset != want) {
+        if materials.get(&m.0).is_some_and(|mat| mat.params.offset.z != s.0[0] || mat.params.offset.w != s.0[1]) {
             if let Some(mut mat) = materials.get_mut(&m.0) {
-                mat.params.offset = want;
+                mat.params.offset.z = s.0[0];
+                mat.params.offset.w = s.0[1];
             }
         }
     }
@@ -167,7 +226,7 @@ fn scroll_pass1(time: Res<Time<bevy::time::Real>>, parts: Query<(&Pass1Scroll, &
 
 const WGSL: &str = r#"
 #import bevy_pbr::forward_io::VertexOutput
-#import bevy_pbr::mesh_view_bindings::{view, lights}
+#import bevy_pbr::mesh_view_bindings::{view, lights, globals}
 #import bevy_pbr::mesh_view_types::DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT
 #import bevy_pbr::shadows::fetch_directional_shadow
 
@@ -204,10 +263,13 @@ struct Pass1 {
 
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
+    // The scroll: frac(s x N), N the 16-bit pass counter at 60 a second (`scroll_pass1`).
+    let n = f32(u32(floor(globals.time * 60.0)) % 65536u);
+    let s = pass1.offset.zw * n;
 #ifdef VERTEX_UVS_A
-    var uv = in.uv + pass1.offset.xy;
+    var uv = in.uv + pass1.offset.xy + (s - trunc(s));
 #else
-    var uv = pass1.offset.xy;
+    var uv = pass1.offset.xy + (s - trunc(s));
 #endif
     if pass1.mode.x > 0.5 {
         let d = in.world_position.xyz - view.world_position;
@@ -251,6 +313,13 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     a = a * in.color.a;
 #endif
     if pass1.mode.y < 0.5 {
+        // 0x58: the blend multiplies by the destination alpha and writes this fragment's alpha.
+        if pass1.mode.w > 1.5 {
+            return vec4<f32>(1.0, 0.0, 0.0, a);
+        }
+        if pass1.mode.w > 0.5 {
+            return vec4<f32>(c, a);
+        }
         return vec4<f32>(c * a, 0.0);
     }
     if pass1.mode.y < 1.5 {
@@ -272,13 +341,28 @@ mod tests {
 
     #[test]
     fn alpha_register_kinds() {
-        // 0x48: Cs x As + Cd; 0x68 with FIX 64: Cs x 0.5 + Cd; 0x58: Cs x Ad + Cd (As here);
-        // 0x44: (Cs - Cd) x As + Cd, the alpha blend.
+        // 0x48: Cs x As + Cd; 0x68 with FIX 64: Cs x 0.5 + Cd; 0x58: Cs x Ad + Cd (kind 0, with
+        // the destination-alpha blend); 0x44: (Cs - Cd) x As + Cd, the alpha blend.
         assert_eq!(blend_of(Some(0x48)), (0, 1.0));
         assert_eq!(blend_of(Some(0x68 | (64 << 32))), (1, 0.5));
         assert_eq!(blend_of(Some(0x58)), (0, 1.0));
         assert_eq!(blend_of(Some(0x44)), (2, 1.0));
         assert_eq!(blend_of(None), (2, 1.0));
+        assert!(dest_alpha(Some(0x58)));
+        assert!(!dest_alpha(Some(0x48)) && !dest_alpha(Some(0x68)) && !dest_alpha(Some(0x44)) && !dest_alpha(None));
+    }
+
+    #[test]
+    fn a_destination_alpha_pass_writes_its_own_alpha() {
+        // R-0316: the 1129 pool's 0x58 passes add by the stored alpha (mode w 1, the pipeline key
+        // set); a 0x48 pass keeps the source-alpha add.
+        let m = additive(Handle::default(), false, Some(0x58));
+        assert!(m.dst_alpha && m.params.mode.w == 1.0 && m.params.mode.y == 0.0 && m.params.mode.x == 0.0);
+        assert!(Pass1Key::from(&m).dst_alpha);
+        let e = env_base_for(Handle::default(), Some(0x58));
+        assert!(e.dst_alpha && e.params.mode.x == 1.0);
+        let a = additive(Handle::default(), false, Some(0x48));
+        assert!(!a.dst_alpha && a.params.mode.w == 0.0);
     }
 
     #[test]

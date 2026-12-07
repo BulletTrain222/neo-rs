@@ -452,6 +452,8 @@ pub struct Reed {
     pub right: [f32; 3],
     /// The cut piece's displacement from its anchor (the reed's base).
     pub offset: [f32; 3],
+    /// The cut piece's stored world position in the first fall state (single precision).
+    position: Option<[f32; 3]>,
     velocity: [f32; 3],
     fall: u8,
     /// The bend latch: set by a flat lean (s at most 0.25), cleared on a step without contact.
@@ -477,7 +479,7 @@ impl Reed {
     /// A standing reed of yaw phi (forward (sin phi, 0, cos phi), right (cos phi, 0, -sin phi)).
     pub fn new(yaw: f32) -> Self {
         let (s, c) = yaw.sin_cos();
-        Self { state: 0, up: UP, right: [c, 0.0, -s], offset: [0.0; 3], velocity: [0.0; 3], fall: 0, latch: false }
+        Self { state: 0, up: UP, right: [c, 0.0, -s], offset: [0.0; 3], position: None, velocity: [0.0; 3], fall: 0, latch: false }
     }
 
     /// The forward row (right x up).
@@ -559,26 +561,32 @@ impl Reed {
     }
 
     /// One fall tick (state 1). `ground` is the ground probe result under the piece with ceiling
-    /// y + 8.0 and `base_y` the anchor's height. Sub-state 0: offset += 0.05 v until the piece is
-    /// strictly more than 0.5 from its anchor; 1: y -= 0.07 until strictly below the ground less
-    /// 1.25; 2: while |up.y| is above 0.001, up = normalise(0.965 up + 0.035 v) and the frame
-    /// rebuild (the stalk topples toward v), else state 2 (gone).
-    pub fn fall_step(&mut self, base_y: f32, ground: Option<f32>) {
+    /// y + 8.0 and `base` the anchor (the reed's base point). Sub-state 0: the stored world
+    /// position += 0.05 v until it is strictly more than 0.5 from its anchor, the sum and the
+    /// distance in single precision from the stored base, so near large coordinates the 10th
+    /// tick can already pass (SPEC-0060 Reed fall, correction pass); 1: y -= 0.07 until strictly
+    /// below the ground less 1.25; 2: while |up.y| is above 0.001, up = normalise(0.965 up +
+    /// 0.035 v) and the frame rebuild (the stalk topples toward v), else state 2 (gone).
+    pub fn fall_step(&mut self, base: [f32; 3], ground: Option<f32>) {
         if self.state != 1 {
             return;
         }
         match self.fall {
             0 => {
+                let start: [f32; 3] = std::array::from_fn(|k| base[k] + self.offset[k]);
+                let p = self.position.get_or_insert(start);
                 for k in 0..3 {
-                    self.offset[k] += 0.05 * self.velocity[k];
+                    p[k] += 0.05 * self.velocity[k];
                 }
+                let p = *p;
+                self.offset = std::array::from_fn(|k| p[k] - base[k]);
                 if self.offset.iter().map(|c| c * c).sum::<f32>().sqrt() > 0.5 {
                     self.fall = 1;
                 }
             }
             1 => {
                 self.offset[1] -= 0.07;
-                if ground.is_none_or(|g| base_y + self.offset[1] < g - 1.25) {
+                if ground.is_none_or(|g| base[1] + self.offset[1] < g - 1.25) {
                     self.fall = 2;
                 }
             }
@@ -701,7 +709,7 @@ mod tests {
         let (mut t, mut turned) = (0, 0);
         while r.state == 1 {
             let turning = r.fall == 2;
-            r.fall_step(0.0, Some(0.0));
+            r.fall_step([0.0; 3], Some(0.0));
             t += 1;
             if turning && r.state == 1 {
                 turned += 1;
@@ -716,11 +724,23 @@ mod tests {
         let mut r = Reed::new(0.0);
         r.cut([0.0, 1.0, 0.0]);
         for _ in 0..50 {
-            r.fall_step(0.0, Some(0.0));
+            r.fall_step([0.0; 3], Some(0.0));
         }
         assert_eq!((r.state, r.fall), (1, 0));
         // The drop roll.
         assert_eq!((reed_drop(0), reed_drop(5), reed_drop(19), reed_drop(20), reed_drop(100)), (Some(138), Some(136), Some(135), None, None));
+        // SPEC-0060 Reed fall vectors: a base at x -1829.36 moving along x, or at z 100 moving
+        // along z, leaves state 0 on tick 10; the example reed at z 964.97 on tick 11.
+        for (base, v, ticks) in [([-1829.36, 0.0, 0.0], [1.0, 0.0, 0.0], 10), ([0.0, 0.0, 100.0], [0.0, 0.0, 1.0], 10), ([0.0, 0.0, 964.97], [0.0, 0.0, 1.0], 11)] {
+            let mut r = Reed::new(0.0);
+            r.cut([v[0], 0.0, v[2]]);
+            let mut t = 0;
+            while r.fall == 0 {
+                r.fall_step(base, Some(-100.0));
+                t += 1;
+            }
+            assert_eq!(t, ticks, "{base:?}");
+        }
     }
 
     use super::*;

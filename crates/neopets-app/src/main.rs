@@ -4133,8 +4133,16 @@ fn sync_worlds(
                         let parts = flip_parts(&m, part_assets(&m, &mut meshes, &mut materials, &mut images), &mut materials);
                         let ranks = draw_order::ranks(&m);
                         let second = pass1_assets(&m, &mut meshes, &mut pass1_materials, &mut images);
+                        let dst = dest_alpha_materials(&m, &mut images, &mut pass1_materials);
                         commands.spawn((Transform::IDENTITY, Visibility::Visible, BlockRoot(pack, i), *part)).with_children(|c| {
                             for (k, mesh, material, flip) in parts {
+                                if let Some((d, scroll)) = dst.get(&k) {
+                                    let mut e = c.spawn((Mesh3d(mesh), MeshMaterial3d(d.clone()), Transform::IDENTITY, draw_order::PartOrder(ranks.get(k).copied().unwrap_or(0))));
+                                    if let Some(s) = scroll {
+                                        e.insert(pass1::Pass1Scroll(*s));
+                                    }
+                                    continue;
+                                }
                                 let mut e = c.spawn((Mesh3d(mesh), MeshMaterial3d(material), Transform::IDENTITY, draw_order::PartOrder(ranks.get(k).copied().unwrap_or(0))));
                                 if let Some(f) = flip {
                                     e.insert(UvFlip(f));
@@ -4152,8 +4160,16 @@ fn sync_worlds(
                         let parts = flip_parts(&m, part_assets(&m, &mut meshes, &mut materials, &mut images), &mut materials);
                         let ranks = draw_order::ranks(&m);
                         let second = pass1_assets(&m, &mut meshes, &mut pass1_materials, &mut images);
+                        let dst = dest_alpha_materials(&m, &mut images, &mut pass1_materials);
                         commands.spawn((Transform::from_matrix(Mat4::from_cols_array(&matrix)), Visibility::Visible, BreakableRoot(pack, i), *part)).with_children(|c| {
                             for (k, mesh, material, flip) in parts {
+                                if let Some((d, scroll)) = dst.get(&k) {
+                                    let mut e = c.spawn((Mesh3d(mesh), MeshMaterial3d(d.clone()), Transform::IDENTITY, draw_order::PartOrder(ranks.get(k).copied().unwrap_or(0))));
+                                    if let Some(s) = scroll {
+                                        e.insert(pass1::Pass1Scroll(*s));
+                                    }
+                                    continue;
+                                }
                                 let mut e = c.spawn((Mesh3d(mesh), MeshMaterial3d(material), Transform::IDENTITY, draw_order::PartOrder(ranks.get(k).copied().unwrap_or(0))));
                                 if let Some(f) = flip {
                                     e.insert(UvFlip(f));
@@ -4171,6 +4187,7 @@ fn sync_worlds(
                         let parts = flip_parts(&m, part_assets(&m, &mut meshes, &mut materials, &mut images), &mut materials);
                         let ranks = draw_order::ranks(&m);
                         let second = pass1_assets(&m, &mut meshes, &mut pass1_materials, &mut images);
+                        let dst = dest_alpha_materials(&m, &mut images, &mut pass1_materials);
                         // A template stage object: one copy per fuse slot, each with its own
                         // materials so a fuse's flicker tints only its stages.
                         if let Some(stage) = fuse_stages.iter().position(|&o| o == i) {
@@ -4201,8 +4218,22 @@ fn sync_worlds(
                                 });
                             }
                         }
+                        // NEOPETS_TRACE_DST_ALPHA: each part's rank and blend in an object with a 0x58 part (diagnostic).
+                        if !dst.is_empty() && std::env::var_os("NEOPETS_TRACE_DST_ALPHA").is_some() {
+                            for (k, _, material, _) in &parts {
+                                println!("object {i} part {k}: rank {:?} mode {:?} dst {} pass1 {}", ranks.get(*k), materials.get(material).map(|m| m.alpha_mode), dst.contains_key(k), m.parts[*k].pass1.is_some());
+                            }
+                        }
                         commands.spawn((Transform::IDENTITY, Visibility::Visible, ObjectRoot(pack, i), *part)).with_children(|c| {
                             for (k, mesh, material, flip) in parts {
+                                // SPEC-0046 Frame alpha plane: a 0x58 pass 0 adds by the stored alpha.
+                                if let Some((d, scroll)) = dst.get(&k) {
+                                    let mut e = c.spawn((Mesh3d(mesh), MeshMaterial3d(d.clone()), Transform::IDENTITY, draw_order::PartOrder(ranks.get(k).copied().unwrap_or(0))));
+                                    if let Some(s) = scroll {
+                                        e.insert(pass1::Pass1Scroll(*s));
+                                    }
+                                    continue;
+                                }
                                 let fade = ObjFade { pack, obj: i, own: material.clone(), twin: None, opacity: 1.0 };
                                 let mut e = c.spawn((Mesh3d(mesh), MeshMaterial3d(material), Transform::IDENTITY, draw_order::PartOrder(ranks.get(k).copied().unwrap_or(0)), fade));
                                 if let Some(f) = flip {
@@ -6116,8 +6147,11 @@ fn sync_characters(
             *stamp = Some(now);
             let lights = p.lights(Some(c.id), c.position);
             let root = character_root_transform(p, c).compute_affine();
+            // SPEC-0046 Open question 92 (correction pass): a region character's body draw is
+            // queued with the plain camera position C as its reference point (nothing
+            // subtracted), so its shine vector is normalize(C - P); only the hero's is C - Q - P.
             let look = gpu_skin::Look {
-                at: Vec3::from(root.translation).to_array(),
+                at: [0.0; 3],
                 light_rotation: rotation,
                 lights: &lights,
                 tint: p.draw_tint(Some(c.id), c.position).unwrap_or([1.0; 3]),
@@ -6151,7 +6185,7 @@ fn sync_characters(
             let slots = if c.flash > 0 { &play::FLASH_COLOUR } else { &c.slots };
             let mut colours = tinted(part, relight(part, &nrm, rotation, &lights), tint, Some(slots));
             if gpu_skin::highlighted(part) {
-                if let (Some(al), Some(col)) = (highlight_alphas(part, &pos, &nrm, rotation, c.position, p.view().0, &lights), colours.as_mut()) {
+                if let (Some(al), Some(col)) = (highlight_alphas(part, &pos, &nrm, rotation, c.position, [0.0; 3], p.view().0, &lights), colours.as_mut()) {
                     col.iter_mut().zip(al).for_each(|(q, a)| q[3] = a);
                 }
             }
@@ -6310,11 +6344,15 @@ pub(crate) fn pass1_assets(
         let Some(t) = m.textures.get(p1.texture) else { continue };
         let image = textures.entry(p1.texture).or_insert_with(|| images.add(model_texture(t))).clone();
         let (kind, fix) = pass1::blend_of(p1.alpha);
+        // A 0x58 pass adds by the destination alpha and writes its own (R-0316: the 1129 pool's
+        // two-pass leaf writes 12 to 19 of 128 there, which the last pool pass then adds by).
+        let dst_alpha = pass1::dest_alpha(p1.alpha);
         let material = materials.add(pass1::Pass1Material {
-            params: pass1::Pass1Params { mode: Vec4::new(if p1.uv_mode == 1 { 1.0 } else { 0.0 }, kind as f32, fix, 0.0), offset: Vec4::ZERO },
+            params: pass1::Pass1Params { mode: Vec4::new(if p1.uv_mode == 1 { 1.0 } else { 0.0 }, kind as f32, fix, if dst_alpha { 1.0 } else { 0.0 }), offset: pass1::scroll_speeds((p1.uv_mode == 2).then_some(p1.scroll)) },
             texture: image,
             blend: kind == 2,
             mask: false,
+            dst_alpha,
         });
         let g = gs_unit(part);
         let colors: Vec<[f32; 4]> = part.colors.iter().map(|c| [(c[0] * g).powf(2.2), (c[1] * g).powf(2.2), (c[2] * g).powf(2.2), c[3].min(1.0)]).collect();
@@ -6328,7 +6366,9 @@ pub(crate) fn pass1_assets(
         if std::env::var_os("NEOPETS_TRACE_PASS1").is_some() {
             let n = part.positions.len().max(1) as f32;
             let c = part.positions.iter().fold([0.0f32; 3], |a, q| [a[0] + q[0] / n, a[1] + q[1] / n, a[2] + q[2] / n]);
-            println!("pass1 part {i}: middle ({:.0}, {:.0}, {:.0}), {} vertices, uv mode {}, blend {:?}", c[0], c[1], c[2], part.positions.len(), p1.uv_mode, p1.alpha.map(|a| a & 0xFF));
+            let ta: Vec<u8> = t.image.rgba.chunks_exact(4).map(|q| q[3]).collect();
+            let (lo, hi) = (ta.iter().copied().min().unwrap_or(0), ta.iter().copied().max().unwrap_or(0));
+            println!("pass1 part {i}: middle ({:.0}, {:.0}, {:.0}), {} vertices, uv mode {}, blend {:?}, texture {} alpha {lo} to {hi}, vertex alpha {:.2}", c[0], c[1], c[2], part.positions.len(), p1.uv_mode, p1.alpha.map(|a| a & 0xFF), p1.texture, part.colors.iter().map(|c| c[3]).fold(f32::MAX, f32::min));
         }
         out.push((i, meshes.add(mesh), material, (p1.uv_mode == 2).then_some(p1.scroll)));
     }
@@ -6372,12 +6412,51 @@ pub(crate) fn highlight_materials(m: &neopets_data::model::ModelData, images: &m
         .collect()
 }
 
+/// SPEC-0046 Frame alpha plane (R-0316): the material of each textured pass-0 part whose ALPHA
+/// is 0x58 (Cs x Ad + Cd), by part index: the pass-1 shader with the destination-alpha blend,
+/// in place of the source-alpha additive material of `part_assets`. The pool of 1129's
+/// platform (placed object 24) ends with such a pass, which adds about a tenth of its texture
+/// over the faint pass drawn before it (dark green, about (28, 32, 23)); added by its own alpha
+/// (1.0) it was a pale glow. The pool's last layers (parts 16 to 19 and 24 to 27 of the
+/// platform's model) are environment-mapped, so they take view-generated UVs here as the scenes'
+/// environment-mapped parts do (before, the object path drew them with their stored UVs). With
+/// the material, the part's scroll speeds (SPEC-0003 UV mode 2) for `pass1::Pass1Scroll`.
+/// Flipbook parts keep their own materials. Placed objects, blocks and breakables use it; scenes
+/// do not.
+pub(crate) fn dest_alpha_materials(m: &neopets_data::model::ModelData, images: &mut Assets<Image>, pass1_materials: &mut Assets<pass1::Pass1Material>) -> std::collections::HashMap<usize, (Handle<pass1::Pass1Material>, Option<[f32; 2]>)> {
+    let mut textures: std::collections::HashMap<usize, Handle<Image>> = std::collections::HashMap::new();
+    if std::env::var_os("NEOPETS_NO_PASS1").is_some() {
+        return Default::default();
+    }
+    // NEOPETS_TRACE_DST_ALPHA: each 0x58 pass-0 part and whether it takes this material (diagnostic).
+    if std::env::var_os("NEOPETS_TRACE_DST_ALPHA").is_some() {
+        for (i, q) in m.parts.iter().enumerate().filter(|(_, q)| pass1::dest_alpha(q.alpha)) {
+            println!("dst alpha part {i}: texture {:?} env {} flipbook {:?} scroll {:?} pass {}", q.texture, q.env_map, q.flipbook.is_some(), q.scroll, q.pass);
+        }
+    }
+    m.parts
+        .iter()
+        .enumerate()
+        .filter(|(_, q)| pass1::dest_alpha(q.alpha) && q.flipbook.is_none())
+        .filter_map(|(i, q)| {
+            let t = q.texture?;
+            let tex = m.textures.get(t)?;
+            let image = textures.entry(t).or_insert_with(|| images.add(model_texture(tex))).clone();
+            let mut material = pass1::additive(image, q.env_map, q.alpha);
+            material.params.offset = pass1::scroll_speeds(q.scroll);
+            Some((i, (pass1_materials.add(material), q.scroll)))
+        })
+        .collect()
+}
+
 /// The CPU path's program-6 highlight (SPEC-0046 Specular alpha term of program 6): per vertex
 /// of a highlighted part, the additive byte / 255. The skinned positions and normals are in
 /// the root's frame (turned by `rotation`, placed at `at`); the view vector is
-/// normalize(C - Q - P) with P in world space (Open question 92); where X <= 0 the lit alpha
-/// byte is kept. None for any other part.
-fn highlight_alphas(part: &neopets_data::model::MeshPart, pos: &[[f32; 3]], nrm: &[[f32; 3]], rotation: Quat, at: [f32; 3], camera: [f32; 3], lights: &neopets_data::light::Lights) -> Option<Vec<f32>> {
+/// normalize(C - Q - P) with P in world space and Q `reference` (Open question 92: the hero's
+/// position for the hero, the origin for region characters, whose reference point is the plain
+/// camera position); where X <= 0 the lit alpha byte is kept. None for any other part.
+#[allow(clippy::too_many_arguments)]
+fn highlight_alphas(part: &neopets_data::model::MeshPart, pos: &[[f32; 3]], nrm: &[[f32; 3]], rotation: Quat, at: [f32; 3], reference: [f32; 3], camera: [f32; 3], lights: &neopets_data::light::Lights) -> Option<Vec<f32>> {
     let [p, z] = part.specular.filter(|_| gpu_skin::highlighted(part) && !part.env_map)?;
     let (axis, f) = (lights.specular_axis(), lights.brightness());
     Some(
@@ -6387,7 +6466,7 @@ fn highlight_alphas(part: &neopets_data::model::MeshPart, pos: &[[f32; 3]], nrm:
             .map(|((q, n), raw)| {
                 let world = (rotation * Vec3::from(*q) + Vec3::from(at)).to_array();
                 let n = (rotation * Vec3::from(*n)).to_array();
-                let v = neopets_data::light::specular_view(camera, at, world);
+                let v = neopets_data::light::specular_view(camera, reference, world);
                 match neopets_data::light::specular_alpha(n, v, axis, p, z, f) {
                     Some(a) => a as f32 / 255.0,
                     None => (128.0 * raw[3] as f32 / 16.0).min(255.0).trunc() / 255.0,
@@ -9556,7 +9635,7 @@ fn play_frame(
         let (pos, nrm) = character::skin_part(&matrices, &part.positions, &part.normals, &part.weights, &part.bones);
         let flash = (state.play.player.hero_flash > 0).then_some(&play::FLASH_COLOUR);
         let mut colours = tinted(part, relight(part, &nrm, rotation, &lights), tint, flash);
-        if let (Some(al), Some(col)) = (highlight_alphas(part, &pos, &nrm, rotation, p, camera, &lights), colours.as_mut()) {
+        if let (Some(al), Some(col)) = (highlight_alphas(part, &pos, &nrm, rotation, p, p, camera, &lights), colours.as_mut()) {
             col.iter_mut().zip(al).for_each(|(q, a)| q[3] = a);
         }
         if let Some(mut mesh) = meshes.get_mut(handle) {

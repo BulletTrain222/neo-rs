@@ -382,7 +382,11 @@ impl Sister {
                 *t -= 1;
             }
         }
-        self.dodge = (self.dodge - 1).max(0);
+        // The dodge scan timer is the fifth counter: it too stands still while the region bit
+        // (level state 4) is set (SPEC-0029 Behavior 4 Counters, correction pass).
+        if !(v.level)(4) {
+            self.dodge = (self.dodge - 1).max(0);
+        }
         // The dodges.
         if !self.dead() && self.dodge == 0 {
             let near = ((v.hero[0] - v.position[0]).powi(2) + (v.hero[1] - v.position[1]).powi(2) + (v.hero[2] - v.position[2]).powi(2)).sqrt() < 7.0;
@@ -398,8 +402,15 @@ impl Sister {
                 self.dodge = 60 * rng.range(1, 3);
             }
         }
-        // The chooser (idle or move); the developer menu's request first.
-        if matches!(self.state, State::Idle | State::Move) && !self.dev_wait() {
+        // The chooser. Its region-bit branch is tested first and applies in any state: while
+        // level state 4 holds the sisters, state 0 (SPEC-0029 Behavior 4, correction pass). Its
+        // clearing of the per-character visibility word is not built: the same word is cleared
+        // at the end of the death clip, after which a sister still stays drawn on its last frame
+        // (SPEC-0011 item 10), so it is not the drawing switch. Otherwise idle or move, the
+        // developer menu's request first.
+        if (v.level)(4) {
+            self.state = State::Idle;
+        } else if matches!(self.state, State::Idle | State::Move) && !self.dev_wait() {
             let next = if let Some(k) = self.dev_attack.take() {
                 [State::Ball { fired: false }, State::Status { fired: false }, State::Special { fired: false }][(k as usize).min(2)]
             } else if f < 0.33 && self.special <= 0 {
@@ -809,12 +820,13 @@ mod tests {
         let mut s = Sister { started: true, ..Sister::new(13) };
         (s.special, s.status, s.energy) = (6, 6, 6);
         assert_eq!(pick(&mut s, 30, &mut w, &mut g, &mut rng), State::Move);
-        // Level state 4 holds the cooldowns.
+        // Level state 4 holds the cooldowns and the dodge timer, and forces state 0 from any
+        // state (the chooser's region-bit branch).
         let four = |f: u16| f == 4;
         let mut s = Sister { started: true, ..Sister::new(13) };
-        s.energy = 1;
+        (s.energy, s.dodge, s.state) = (1, 5, State::Move);
         s.tick(&view(&four, 100), &mut g, &mut w, 1, &mut rng);
-        assert_eq!((s.energy, s.state), (1, State::Move));
+        assert_eq!((s.energy, s.dodge, s.state), (1, 5, State::Idle));
     }
 
     #[test]

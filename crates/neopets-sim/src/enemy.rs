@@ -652,6 +652,8 @@ pub struct Enemy {
     last_seen: Vec3,
     /// The gait index of the last attack-mode walk step (state 17's movement keeps it).
     last_walk: usize,
+    /// The point of the last forward walking step: the goal a confused enemy keeps walking to.
+    walk_goal: Option<Vec3>,
     approach_dir: Vec3,
     approach_timer: i32,
     pub outer: u32,
@@ -790,6 +792,7 @@ impl Enemy {
             search: -1,
             last_seen: [0.0; 3],
             last_walk: 0,
+            walk_goal: None,
             approach_dir: [0.0; 3],
             approach_timer: 0,
             outer: 0,
@@ -1244,6 +1247,9 @@ impl Enemy {
         }
         a.anim = Some(self.gait(n));
         a.go = Some(if matches!(n, 3 | 5 | 6) { Go::Facing(v.hero) } else { Go::Toward(to) });
+        if !matches!(n, 3 | 5 | 6) {
+            self.walk_goal = Some(to);
+        }
     }
 
     fn hold_anim(&self, id: u32, w: f32, v: &View, a: &mut Act) {
@@ -1362,6 +1368,13 @@ impl Enemy {
         if let Some(p) = self.patrol.as_mut() {
             p.set_block(block);
         }
+    }
+
+    /// The attack-state query of a common enemy (SPEC-0040 Behavior 18; SPEC-0029 "attacking"):
+    /// agro (class state 19) with the attack sequencer running (outer 2) in states 0 to 3. No
+    /// common-enemy routine sets the 0xE58 latch, so this is the whole test for them.
+    pub fn attacking(&self) -> bool {
+        self.state == 19 && self.outer == 2 && self.seq <= 3
     }
 
     /// SetAI_Agro (SPEC-0030 row 115): a living enemy goes to state 2, the alerted search (21
@@ -1498,10 +1511,15 @@ impl Enemy {
 
     /// SPEC-0040 Behavior 20 item 1, the class-state eligibility veto for the hero's candidate
     /// list, the branch of rows whose Display in Default word is 0: vetoed in the configured
-    /// default state, or in state 21 unless animation 82 plays (`clip` the current action). The
-    /// active-hero actor-table exception and the Display-in-Default branch (+0xE3C, the ambush
-    /// word, +0xC4, +0xC8, state 14) are not built.
+    /// default state, or in state 21 unless animation 82 plays (`clip` the current action).
+    /// The active hero's cloak (item kind 126) lifts that branch's whole veto (correction pass),
+    /// so a cloaked hero can also lock on to such an enemy while it waits hidden in state 8;
+    /// the Display-in-Default branch has no exception. Its +0xE3C word is not built; the hide
+    /// pick and state 14 stand in through `hidden`.
     pub fn lock_vetoed(&self, clip: u32) -> bool {
+        if self.hero_cloak && !self.p.display_default {
+            return false;
+        }
         self.hidden(clip) || self.cloaked(clip)
     }
 
@@ -1758,7 +1776,7 @@ impl Enemy {
         // Step 4, the retarget countdown: at 0, unless the Action-19 gate blocks (state 19 with
         // the sequencer in states 0 to 3), the navmesh is picked again and the state becomes 22
         // directly; then the countdown goes down (at -1 nothing happens).
-        if self.retarget == 0 && !(self.state == 19 && self.outer == 2 && self.seq <= 3) {
+        if self.retarget == 0 && !self.attacking() {
             self.repick = true;
             self.previous = self.state;
             self.state = 22;
@@ -2776,11 +2794,17 @@ impl Enemy {
             12 => self.wait_in_line(v, rng, a),
             // Outer 11, confused (Behavior 44; SPEC-0029 Behavior 27.2 step 7): each tick a
             // random horizontal direction (x and z from [-1, 1), normalized) blended in at 0.05
-            // and animation 69; outer 0 once the status has ended.
+            // and animation 69; outer 0 once the status has ended. The sub-state sets no goal:
+            // the walking step still runs toward the goal held when the confusion began, with
+            // every gait playing 69, so the enemy keeps walking there and idles on arrival
+            // (correction pass). Here the random turn comes after the walking step's turn.
             11 => {
                 if self.status(6) {
                     let dir = unit([rng.frange(-1.0, 1.0), 0.0, rng.frange(-1.0, 1.0)]);
                     a.anim = Some(69);
+                    if let Some(g) = self.walk_goal {
+                        a.go = Some(Go::Toward(g));
+                    }
                     a.face = Some(([v.position[0] + dir[0], v.position[1], v.position[2] + dir[2]], 0.05));
                 } else {
                     self.enter(0, 0);
@@ -2946,8 +2970,11 @@ impl Enemy {
     /// range, facing cosine above 0.5, touched flag clear (R-0278) and the path clear, the hero is seized and
     /// the follow-through clip C replaces B; otherwise recover through clip E with no contact.
     /// Strike: C plays until a frame with event bit 0x20 throws a held hero with
-    /// normalize(15 facing + 8 up) x the throw speed and a take-hit of damage 0, and the rest of C
-    /// plays at rate 1.0 (state 3 here); the sequencer's state 5 skips the recovery clip.
+    /// normalize(15 facing + 8 up) x the throw speed and a take-hit of damage 0. The throw
+    /// reports the blocked kind of result, so the sequencer goes to its blocked state 4: the
+    /// slot's D clip replaces C, then state 5 skips the recovery clip and the end path runs
+    /// (SPEC-0029 Behavior 23 state 4, correction pass; the Brute, Thug, Plant Monster and Swamp
+    /// Tentacle end paths of SPEC-0064 and SPEC-0065).
     fn grab_step(&mut self, k: usize, d: f32, cos: f32, v: &View, a: &mut Act) {
         let s = self.p.slots[k];
         let (kc, ke) = (slot_anim(k, 2), slot_anim(k, 4));
@@ -2978,7 +3005,7 @@ impl Enemy {
                 a.grab = Some(Grab::Throw(aim.map(|c| c * s.throw_speed)));
                 a.strike = Some(Strike { slot: k, damage: 0.0, knockback: 0.0, unblockable: true, force_blocked: false, blocked: false });
                 self.grab = 4;
-                self.seq = 3;
+                self.seq = 4;
             } else if done {
                 self.seq = 5;
             }
@@ -3995,11 +4022,15 @@ mod tests {
         }
         let mut e = Enemy::new(p, Spawn::default(), &mut rng);
         (e.state, e.outer) = (19, 1);
+        e.walk_goal = Some([5.0, 0.0, 5.0]);
         assert!(e.apply_status(6, 1, -1, -1));
         let v = view([8.0, 0.0, 0.0], &has);
         let a = e.tick(&v, &mut rng);
         assert_eq!((e.outer, a.anim), (11, Some(69)));
         assert!(a.face.is_some_and(|(_, w)| w == 0.05));
+        // It keeps walking to the goal it held, not to the hero.
+        let a = e.tick(&v, &mut rng);
+        assert_eq!(a.go, Some(Go::Toward([5.0, 0.0, 5.0])));
         for _ in 0..70 {
             e.tick(&v, &mut rng);
         }
@@ -4135,7 +4166,20 @@ mod tests {
         assert_eq!(act.strike.map(|s| s.damage), Some(0.0));
         let Some(Grab::Throw(t)) = act.grab else { panic!("{:?}", act.grab) };
         assert!((len(t) - 17.0).abs() < 1e-3 && (t[1] / len(t) - 8.0 / 17.0).abs() < 1e-3, "{t:?}");
-        assert_eq!(e.seq, 3);
+        // The throw reports the blocked kind: state 4 asks for D at rate 1.0 in place of C, its
+        // gate goes to state 5, and the end path runs on the next tick with no recovery clip.
+        assert_eq!(e.seq, 4);
+        let kd = slot_anim(0, 3);
+        v.spawn_bits = 0;
+        v.hero_held = false;
+        let act = e.tick(&v, &mut rng);
+        assert_eq!((act.anim, act.rate, e.seq), (Some(kd), None, 4));
+        v.clip = Clip { action: kd, progress: 1.0, finished: true };
+        e.tick(&v, &mut rng);
+        assert_eq!(e.seq, 5);
+        let act = e.tick(&v, &mut rng);
+        assert_ne!(act.anim, Some(ke));
+        assert_ne!(e.outer, 2);
         // Out of range: no seize; the recovery clip E instead.
         let mut e = start(&p, &mut rng);
         let v = view([12.5, 0.0, 0.0], &has);
@@ -4529,6 +4573,11 @@ mod tests {
         assert!(e.lock_vetoed(0), "hidden in its default state");
         e.hero_cloak = true;
         assert!(!e.lock_vetoed(0), "shown to a cloak wearer");
+        // Waiting hidden in state 8 on its hide pick: still lockable under the cloak.
+        (e.state, e.emerge) = (8, 0);
+        assert!(!e.lock_vetoed(9), "hidden waiter shown to a cloak wearer");
+        e.hero_cloak = false;
+        assert!(e.lock_vetoed(9), "hidden waiter");
         e.hero_cloak = false;
         e.visible = true;
         assert!(!e.lock_vetoed(0), "DisableInvisibility");

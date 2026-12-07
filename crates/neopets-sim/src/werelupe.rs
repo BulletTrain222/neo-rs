@@ -682,8 +682,11 @@ impl King {
             if !r.active {
                 continue;
             }
-            r.age += 1;
-            if r.age > RING_LIFE {
+            // The ring step's look-ahead drops the ring once its particle's age plus one tick
+            // reaches its life, before testing, so it is tested at ages 0 to 46 (47 passes) and
+            // its last tested radius is about 24.0, not 25.0 (SPEC-0019 Flame ring, correction
+            // pass).
+            if r.age + 1 >= RING_LIFE {
                 r.active = false;
                 continue;
             }
@@ -693,6 +696,7 @@ impl King {
                 r.hit = true;
                 a.raw_damage.push(w.flame_damage);
             }
+            r.age += 1;
         }
         a
     }
@@ -956,11 +960,18 @@ mod tests {
         let mut rng = Rng::seeded(2);
         let mut k = King::new([0.0; 3]);
         k.state = State::Walk;
-        k.rings[0] = Ring { active: true, centre: [0.0; 3], age: 21, hit: false };
+        k.rings[0] = Ring { active: true, centre: [0.0; 3], age: 22, hit: false };
         let mut v = view([12.0, 0.0, 0.0], 100);
         v.position = [100.0, 0.0, 0.0];
         assert_eq!(k.tick(&v, &w, &mut rng).raw_damage, vec![15]);
         assert!(k.tick(&v, &w, &mut rng).raw_damage.is_empty());
+        // Tested up to age 46 (radius about 24.0); dropped untested at 47 (radius 24.5).
+        for (age, d, hit) in [(46, 24.0, true), (47, 24.5, false)] {
+            k.rings[0] = Ring { active: true, centre: [0.0; 3], age, hit: false };
+            let mut v = view([d, 0.0, 0.0], 100);
+            v.position = [100.0, 0.0, 0.0];
+            assert_eq!(k.tick(&v, &w, &mut rng).raw_damage.is_empty(), !hit, "age {age}");
+        }
         // The jump flight vector: home 30 along +x: v = (0.5, 1.5, 0).
         let mut k = King::new([30.0, 0.0, 0.0]);
         k.state = State::Jump { part: 0, velocity: [0.0; 3] };

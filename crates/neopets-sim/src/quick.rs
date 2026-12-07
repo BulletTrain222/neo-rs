@@ -64,6 +64,10 @@ pub struct PanelOut {
     pub use_item: Option<i32>,
     /// The panel took the Cross and Circle edges (the hero does not see them).
     pub consumed: bool,
+    /// The panel opened or a direction edge moved or refilled the selection (cue 0x9A).
+    pub moved: bool,
+    /// Cross or Circle set the marker to a new id (cue 0xA3).
+    pub marked: bool,
 }
 
 impl QuickPanel {
@@ -98,11 +102,23 @@ impl QuickPanel {
         let mut out = PanelOut::default();
         if !self.open {
             if input.up && gate {
+                // Opening (cue 0x9A): all four entries to -1, then refilled in the order 2, 1, 3,
+                // 0, so each shows the first owned id of its row; the selection is entry 1. The
+                // rest of the panel logic is skipped, but a Triangle edge on the same tick still
+                // uses the marker (SPEC-0021 Quick-item panel, Opening and Direction).
                 self.open = true;
+                self.entries = [-1; 4];
                 for k in [2, 1, 3, 0] {
                     self.refill(k, rows, owns);
                 }
                 self.selection = 1;
+                out.moved = true;
+                if input.triangle {
+                    let m = self.effective(owns);
+                    if m >= 0 {
+                        out.use_item = Some(m);
+                    }
+                }
             } else if input.triangle {
                 let m = self.effective(owns);
                 if m >= 0 {
@@ -121,11 +137,13 @@ impl QuickPanel {
                 self.refill(d, rows, owns);
             }
             self.selection = d;
+            out.moved = true;
         }
         if (input.cross || input.circle) && self.selection < 4 {
             let id = self.entries[self.selection];
             if id >= 0 && owns(id) && id != self.marker {
                 self.marker = id;
+                out.marked = true;
             }
             self.open = false;
             if input.cross {
@@ -353,12 +371,12 @@ mod tests {
         let owns = |id: i32| id == 145 || id == 146;
         let mut p = QuickPanel::default();
         let out = p.tick(PanelInput { up: true, ..Default::default() }, true, &ROWS, &owns);
-        assert!(p.open && p.selection == 1 && out.use_item.is_none());
+        assert!(p.open && p.selection == 1 && out.use_item.is_none() && out.moved, "opening plays 0x9A");
         assert_eq!(p.entries, [145, 146, -1, 147]);
-        p.tick(PanelInput { right: true, ..Default::default() }, true, &ROWS, &owns);
-        assert_eq!(p.selection, 0);
+        let out = p.tick(PanelInput { right: true, ..Default::default() }, true, &ROWS, &owns);
+        assert_eq!((p.selection, out.moved), (0, true), "a direction edge plays 0x9A");
         let out = p.tick(PanelInput { cross: true, ..Default::default() }, true, &ROWS, &owns);
-        assert_eq!((p.marker, p.open, out.use_item, out.consumed), (145, false, Some(145), true));
+        assert_eq!((p.marker, p.open, out.use_item, out.consumed, out.marked), (145, false, Some(145), true, true));
         // Vector 42: no selection, Cross does nothing and the panel stays open.
         let mut q = QuickPanel { open: true, ..Default::default() };
         let out = q.tick(PanelInput { cross: true, ..Default::default() }, true, &ROWS, &owns);

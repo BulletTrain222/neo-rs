@@ -459,6 +459,9 @@ impl Object {
     }
 
     /// List a target for 60 ticks: false when it is listed already or all ten slots are taken.
+    /// Tor's Shadow (the sphere) and Roberta's Leaf ring hit before they record, so with ten
+    /// targets recorded an eleventh is hit, unrecorded, on every walk it stays inside
+    /// (SPEC-0036 Charm attack hits).
     pub fn list(&mut self, target: u64) -> bool {
         // The Sun keeps no list: it has one tick to test.
         if matches!(self.shape, Shape::Burst { .. }) {
@@ -472,7 +475,7 @@ impl Object {
                 *e = Some((target, if matches!(self.shape, Shape::Ring { .. }) { FOREVER } else { LISTED }));
                 true
             }
-            None => false,
+            None => matches!(self.shape, Shape::Ring { .. } | Shape::Sphere { .. }),
         }
     }
 }
@@ -646,6 +649,11 @@ mod tests {
         }
         assert_eq!(l.radius(), 5.0);
         assert!(!l.list(7));
+        // The ring hits before it records: with ten recorded, an eleventh target is hit on
+        // every tick (never recorded), and a recorded one is still not hit again.
+        let mut l = spawn_roberta(164, &W, [0.0; 3], [0.0; 3], 0.0, 1.0).remove(0);
+        assert!((0..10).all(|t| l.list(t)));
+        assert!(l.list(10) && l.list(10) && !l.list(3));
     }
 
     #[test]

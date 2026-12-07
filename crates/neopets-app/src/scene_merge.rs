@@ -645,7 +645,7 @@ pub fn spawn(
             // Before, every scrolling part blended by alpha.
             None if adds => {
                 let image = images.add(model_texture(&m.textures[p.texture.unwrap_or(0)]));
-                let mut e = commands.spawn((Mesh3d(mesh), MeshMaterial3d(pass1_materials.add(pass1::gamma_add(image))), Transform::IDENTITY, part, bevy::light::NotShadowCaster));
+                let mut e = commands.spawn((Mesh3d(mesh), MeshMaterial3d(pass1_materials.add(pass1::Pass1Material { params: pass1::Pass1Params { offset: pass1::scroll_speeds(p.scroll), ..pass1::gamma_add(image.clone()).params }, ..pass1::gamma_add(image) })), Transform::IDENTITY, part, bevy::light::NotShadowCaster));
                 if let Some(speed) = p.scroll {
                     e.insert(pass1::Pass1Scroll(speed));
                 }

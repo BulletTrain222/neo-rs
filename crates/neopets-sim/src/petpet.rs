@@ -351,8 +351,9 @@ pub const LOW_TIME_WORD: u32 = 0x002D_B1D8;
 
 /// SPEC-0047 Roam point rule (class 33 State 3 and class 20 State 3): the home point plus a
 /// whole-number offset of -20 to 19 on X and on Z (a square of side 40), Y the home point's. A
-/// candidate off the pet's navmesh (`on_mesh`) moves half way toward the pet and is tested again,
-/// up to 10 times; then the home point itself.
+/// candidate off the pet's navmesh (`on_mesh`) moves half way toward the pet and is tested again;
+/// on the 10th retry the candidate is the home point whether or not the halved one passed, so
+/// only retries 1 to 9 can give another point (correction pass).
 pub fn roam_point(home: Vec3, pet: Vec3, rng: &mut Rng, on_mesh: &dyn Fn(Vec3) -> bool) -> Vec3 {
     let dx = (rng.range(0, 39) - 20) as f32;
     let dz = (rng.range(0, 39) - 20) as f32;
@@ -360,7 +361,7 @@ pub fn roam_point(home: Vec3, pet: Vec3, rng: &mut Rng, on_mesh: &dyn Fn(Vec3) -
     if on_mesh(c) {
         return c;
     }
-    for _ in 0..10 {
+    for _ in 0..9 {
         c = [c[0] + 0.5 * (pet[0] - c[0]), c[1], c[2] + 0.5 * (pet[2] - c[2])];
         if on_mesh(c) {
             return c;

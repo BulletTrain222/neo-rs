@@ -271,7 +271,7 @@ impl Burrows {
                         out.extend(off(&c.a));
                         out.extend(play(&c.b, 1.0));
                         out.push(Action::PlayAnim { obj: c.extra, speed: 1.0, wait: false });
-                        out.push(Action::EntityAnim { entity: c.entity, anim: 0, looped: false, wait: false });
+                        out.push(Action::EntityAnim { entity: c.entity, anim: 0, looped: false, wait: false, free: false });
                         out.push(Action::LoopSound { cue: 9, locator: sound(9, c.locator) });
                     } else if c.b.iter().any(|&o| animating(o)) {
                         out.push(Action::VisitLoopSound { cue: 9, locator: sound(9, c.locator) });

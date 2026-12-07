@@ -28,6 +28,13 @@ pub struct Equipment {
 }
 
 impl Equipment {
+    /// SPEC-0021 equipment veto: a world item of an equipment type (1 to 6) does not spawn when
+    /// the family entry its type names (types 1 to 3 Roberta's, 4 to 6 Tor's, whichever hero is
+    /// active) holds an id equal to or greater than it.
+    pub fn vetoes(&self, id: u16, config_type: i16) -> bool {
+        family(config_type).is_some_and(|(f, h)| self.entries[f][h].is_some_and(|e| id <= e))
+    }
+
     /// The add of an equipment item: returns the id it replaced (or None when the entry was
     /// empty), or Err(()) when the add leaves the entry unchanged (the id is not greater).
     pub fn add(&mut self, id: u16, config_type: i16) -> Result<Option<u16>, ()> {
@@ -94,6 +101,18 @@ pub fn name_line(name: Option<&[u8]>, limit: u32, obtained: u32, held: u32) -> V
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn equipment_veto_vector() {
+        // SPEC-0021 test vector 7: Tor's body 125, Roberta's 127.
+        let mut e = Equipment::default();
+        e.entries[2] = [Some(125), Some(127)];
+        assert!(e.vetoes(125, 4) && e.vetoes(119, 4) && !e.vetoes(128, 1) && e.vetoes(127, 1));
+        // Tor's body 125, Roberta's empty: 127 (type 1) is allowed; 125 and 119 are vetoed.
+        e.entries[2] = [Some(125), None];
+        assert!(!e.vetoes(127, 1) && e.vetoes(125, 4) && e.vetoes(119, 4));
+        assert!(!e.vetoes(160, 17), "no family, no veto");
+    }
 
     #[test]
     fn family_add_rule() {

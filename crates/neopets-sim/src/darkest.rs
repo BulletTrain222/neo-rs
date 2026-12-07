@@ -346,7 +346,12 @@ impl Faerie {
             }
             4 => {
                 a.anim = Some(9);
-                if current(9) && !self.b_flag {
+                // Every tick of animation 9 while the hero stays inside 15 (the chooser clears
+                // the flag on each of them), but not once 9 has finished: a finished 9 stays
+                // current through the chooser's next request, so the knockback does not repeat
+                // until the hero has been outside 15 for a tick (SPEC-0054 loop B, correction
+                // pass).
+                if current(9) && !v.clip.1 && !self.b_flag {
                     self.b_flag = true;
                     let mut p = shove(v.position, v.hero, 0.0, w.b_speed);
                     p.offset = [0.0; 3];

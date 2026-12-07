@@ -1170,6 +1170,9 @@ pub struct Character {
     pub held: bool,
     /// The scripted clip is a LoopEntityAnim (base state 55), which asks for no idle at its end.
     script_loop: bool,
+    /// The current scripted walk or clip was called with CTL 1 (SPEC-0030 2.1): its end frees
+    /// the entity. Cleared by any hold or release.
+    ctl_free: bool,
     /// SetDefaultEntityIdleAnim (SPEC-0030 row 120).
     idle: u32,
     /// Not drawn, not run, not hit: deactivated (DeactivateEntity, until ActivateEntity) or
@@ -1879,6 +1882,9 @@ pub struct Play {
     /// SetAI_ConversationTarget (SPEC-0030 row 123): the speaking character and the character
     /// it turns toward in place of the hero, while it is the talk partner.
     talk_face: Option<(u64, u64)>,
+    /// Characters a script put in the talking state with no line (SetConversationTarget on its
+    /// own): each turns toward the selected hero until EndConversation.
+    scene_talkers: Vec<u64>,
     /// The shared dialogue box is open (SPEC-0022: it closes only on a Square press; the hero
     /// stays in the talking state meanwhile).
     pub dialogue_open: bool,
@@ -2459,6 +2465,8 @@ pub struct Play {
     hero_emotes: neopets_sim::emote::Queues<(u32, u32, u32)>,
     pub stinger_playing: bool,
     stinger4: u64,
+    /// The tick of the current world's last Init (the start of its module threads).
+    init_tick: u64,
     /// The live options and gains (SPEC-0035 Behavior 3), kept in step with the front end.
     pub options: neopets_sim::options::Options,
     flags_seen: std::collections::BTreeSet<u16>,
@@ -3015,6 +3023,7 @@ impl Play {
             talk_partner: None,
             talk_with: None,
             talk_face: None,
+            scene_talkers: Vec::new(),
             dialogue_open: false,
             threads: Vec::new(),
             cut: None,
@@ -3318,6 +3327,7 @@ impl Play {
             hero_emotes: Default::default(),
             stinger_playing: false,
             stinger4: 0,
+            init_tick: 0,
             options: Default::default(),
             flags_seen: Default::default(),
         };
@@ -3746,12 +3756,23 @@ impl Play {
         (self.player.ladder, self.player.ledge, self.player.hang, self.player.climb, self.player.panel, self.player.hold) = (None, None, None, None, None, None);
     }
 
+    /// SPEC-0028 section 11 step 1 (correction pass): a door or teleport landing, an interior
+    /// entry or exit, or a load that makes a world with a type-41 chunk current clears the
+    /// atmosphere's stored world and crossfade flag, so its atmosphere shows at once. Walking
+    /// across, script activation and the transition scene job keep the crossfade.
+    fn atmos_load_reset(&mut self) {
+        if !self.world.atmos.is_empty() {
+            self.atmos_sel.reset();
+        }
+    }
+
     /// Make the other world current and land on its plane k (teleport landing).
     fn land_in_other(&mut self, k: i32, reverse: bool, upright: bool) -> bool {
         let Some(landing) = self.other.as_ref().and_then(|o| o.landing(k, reverse, upright)) else { return false };
         if let Some(o) = self.other.take() {
             self.other = Some(std::mem::replace(&mut self.world, o));
         }
+        self.atmos_load_reset();
         self.arrive(landing);
         self.activated();
         true
@@ -3814,6 +3835,7 @@ impl Play {
         self.cut_target = None;
         self.held = false;
         self.hero_walk = None;
+        self.scene_talkers.clear();
     }
 
     /// SPEC-0040 state 53 (SPEC-0038 Behavior 15): the held hero stays while any enemy answers yes (in its sequencer, outer 2, in the strike state, 2,
@@ -3989,6 +4011,7 @@ impl Play {
             }
         }
         self.kills_load(self.world.pack);
+        self.init_tick = self.ticks;
         self.before_init();
         let mut init = level::on_init(self.world.pack, &mut self.state);
         init.extend(self.group_setup());
@@ -4010,15 +4033,17 @@ impl Play {
         use neopets_sim::entityctl::Command;
         for c in cmds {
             let a = match c {
-                Command::Walk { entity, locator, stop, orient } => Action::WalkEntity { entity, locator, wait: false, orient, stop },
-                Command::Play { entity, anim } => Action::EntityAnim { entity, anim, looped: false, wait: false },
+                // Every call of the shared routine passes CTL 1 (SPEC-0043 748 to 752, 1008 to
+                // 1020, 1173; SPEC-0045 1163): the entity is freed when its walk or clip ends.
+                Command::Walk { entity, locator, stop, orient } => Action::WalkEntity { entity, locator, wait: false, orient, stop, free: true },
+                Command::Play { entity, anim } => Action::EntityAnim { entity, anim, looped: false, wait: false, free: true },
                 Command::MoveType { entity, kind } => Action::MoveType { entity, kind },
                 Command::Loop { entity, anim, seconds } => {
                     let playing = self.characters.iter().find(|ch| ch.pack == pack && ch.entity == Some(entity)).is_some_and(|ch| ch.anim.clip_state().action == anim);
                     if seconds == 0.0 && playing {
                         continue;
                     }
-                    Action::EntityAnim { entity, anim, looped: true, wait: false }
+                    Action::EntityAnim { entity, anim, looped: true, wait: false, free: true }
                 }
             };
             self.apply(&[a]);
@@ -4422,7 +4447,7 @@ impl Play {
     fn execute(&mut self, a: Action, pack: u32) -> Option<Wait> {
         // Online, joining (net.rs): this side's scripts change no world; the host's script
         // load comes as a new welcome.
-        if self.net_follow && matches!(a, Action::EnterInterior { .. } | Action::ReplaceExterior { .. } | Action::LeaveInterior { .. }) {
+        if self.net_follow && matches!(a, Action::EnterInterior { .. } | Action::ReplaceExterior { .. } | Action::ReplaceExteriorNoFade { .. } | Action::LeaveInterior { .. }) {
             self.last_door = format!("script: {a:?} left to the host (joining)");
             return None;
         }
@@ -4441,6 +4466,7 @@ impl Play {
                     let landing = o.entries.first().copied().unwrap_or(([0.0; 3], [0.0, 0.0, 1.0]));
                     let interior = std::mem::replace(&mut self.world, o);
                     drop(interior);
+                    self.atmos_load_reset();
                     self.interior_t = None;
                     self.state.switch_levels(self.world.pack);
                     self.arrive(landing);
@@ -4548,6 +4574,14 @@ impl Play {
                     let speaker = self.entity_mut(pack, entity).map(|c| c.id);
                     let target = target.and_then(|t| self.entity_mut(pack, t).map(|c| c.id));
                     self.talk_face = speaker.zip(target);
+                }
+                Action::ConversationTarget { entity, on } => {
+                    if let Some(id) = self.entity_mut(pack, entity).map(|c| c.id) {
+                        self.scene_talkers.retain(|&t| t != id);
+                        if on {
+                            self.scene_talkers.push(id);
+                        }
+                    }
                 }
                 Action::Converse { entity, line } => {
                     let partner = self.entity_mut(pack, entity).map(|c| (c.id, c.name.clone()));
@@ -4882,6 +4916,7 @@ impl Play {
                     c.script_walk = None;
                     // CTL 1 leaves the entity free (SPEC-0030 row 112).
                     c.held = !free;
+                    c.ctl_free = false;
                     c.script_loop = false;
                     if face {
                         c.facing = g;
@@ -4916,7 +4951,7 @@ impl Play {
                         wk.facing = c.facing;
                     }
                 }
-                Action::WalkEntity { entity, locator, wait, orient, stop } => {
+                Action::WalkEntity { entity, locator, wait, orient, stop, free } => {
                     let (l, g) = self.locator(pack, locator)?;
                     let y = self.ground_in(pack, l[0], l[2], l[1] + 6.0).unwrap_or(l[1]);
                     let face = orient.then(|| {
@@ -4926,6 +4961,7 @@ impl Play {
                     let c = self.entity_mut(pack, entity)?;
                     c.script_walk = Some(([l[0], y, l[2]], face, if stop > 0.0 { stop } else { 1.0 }));
                     c.held = true;
+                    c.ctl_free = free;
                     return wait.then_some(Wait::EntityWalk(pack, entity));
                 }
                 Action::MoveType { entity, kind } => {
@@ -5014,7 +5050,7 @@ impl Play {
                 Action::WaitCamera => return Some(Wait::Camera),
                 Action::WaitHeroFree => return Some(Wait::HeroFree),
                 Action::DefaultIdle { entity, anim } => self.entity_mut(pack, entity)?.idle = anim,
-                Action::EntityAnim { entity, anim, looped, wait } => {
+                Action::EntityAnim { entity, anim, looped, wait, free } => {
                     // The clip plays as the character's animation (loops repeat as its clip
                     // does); the entity is under script control. An entity not bound yet takes
                     // the hold when it is.
@@ -5024,6 +5060,7 @@ impl Play {
                     }
                     let c = self.entity_mut(pack, entity)?;
                     c.held = true;
+                    c.ctl_free = free;
                     c.script_loop = looped;
                     c.script_walk = None;
                     c.anim.play(anim);
@@ -5032,6 +5069,7 @@ impl Play {
                 Action::GrabEntity { entity } => {
                     let c = self.entity_mut(pack, entity)?;
                     c.held = true;
+                    c.ctl_free = false;
                     c.script_loop = false;
                     c.script_walk = None;
                 }
@@ -5271,7 +5309,7 @@ impl Play {
                                 k += 1;
                                 let at = 4 * (first + k - 1);
                                 let Some(anim) = self.world.module_tables.get(at..at + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]])) else { continue };
-                                Action::EntityAnim { entity: e, anim, looped, wait: false }
+                                Action::EntityAnim { entity: e, anim, looped, wait: false, free: false }
                             }
                         };
                         let _ = self.execute(one, pack);
@@ -5284,6 +5322,14 @@ impl Play {
                         self.replace_after_movie = !self.state.movie_queue.is_empty();
                         self.job = Some(Job::Replace(p, plane, false));
                         self.last_door = format!("script: replacing the exterior with slot {slot} (pack {p}), plane {plane}");
+                    }
+                }
+                // SPEC-0030 row 284: the fade-in word is stored as 0, so no fade-in follows.
+                Action::ReplaceExteriorNoFade { slot, plane } => {
+                    if let Some(&p) = self.boot.areas.packs.get(slot) {
+                        self.replace_after_movie = true;
+                        self.job = Some(Job::Replace(p, plane, false));
+                        self.last_door = format!("script: replacing the exterior with slot {slot} (pack {p}), plane {plane}, no fade");
                     }
                 }
                 Action::HitPointsPercent { entity, percent } => {
@@ -6086,6 +6132,8 @@ impl Play {
     /// voice stopped, so the music starts again from child 0. The sound blocks stay loaded here.
     fn world_audio_reset(&mut self) {
         self.bank_music.restart();
+        // Stinger 4's last-start time goes back to 0, so its 40 s limit starts over.
+        self.stinger4 = 0;
         // Both cached reverb types cleared (a synchronous world load or a movie): the next row's
         // pairs are sent in full.
         self.reverb_sends.clear();
@@ -6790,8 +6838,9 @@ impl Play {
     /// slot A's frame applied to the entry's offset, with the ground rules of +0x3C and +0x3D;
     /// running effects follow it. Matrix slot k is taken as attach point k (R-0044). An entry
     /// with +0x48 = 0 keeps a swing trail of the attacker's element going from its start to its
-    /// end instead (3.8; `clip_trail`). The positional sound and shake are not reproduced, nor
-    /// the pool's ten elements.
+    /// end instead (3.8; `clip_trail`). A start window restarts a running entry; a positional
+    /// entry shakes the camera and rumbles (5.3; no sound on that path). The pool's ten
+    /// elements are not reproduced.
     fn clip_effects_step(&mut self) {
         let table = self.effect_table.clone();
         let live: std::collections::HashSet<u64> = self.characters.iter().map(|c| c.id).collect();
@@ -6828,14 +6877,19 @@ impl Play {
             }
             let (Some((_, entries)), Some((t, d, l))) = (list, window) else { continue };
             for (j, e) in entries.iter().enumerate() {
-                // SPEC-0033 Behavior 1C source 2: a positional-mode-0 entry's start requests
-                // preset 0 for its duration with the intensity by the camera's distance.
+                // SPEC-0034 5.3 (and SPEC-0033 Behavior 1C source 2): an entry with a positional
+                // mode (not 255), once per start window, its definition -1 included: with the
+                // intensity by the owner character's distance to the camera, a camera shake of
+                // the mode's shape (amplitude 0.3 x the intensity, the entry's duration) and
+                // rumble preset 0 for that duration at that magnitude. The rumble-skip byte
+                // (+0x3F, 0 on every disc entry) is not read.
                 let s = if e.start * d == 0.0 { l } else { e.start * d };
-                if e.positional == 0 && t >= s && t < s + l {
+                if e.positional != 255 && t >= s && t < s + l {
                     let (c, eye) = (self.characters[i].position, self.camera().0);
                     let d2 = (0..3).map(|k| (c[k] - eye[k]) * (c[k] - eye[k])).sum::<f32>();
                     let m = neopets_sim::rumble::falloff(e.intensity, e.inner, e.outer, d2);
                     if m > 0.0 {
+                        self.shake.start_mode(e.positional as i32, e.rumble_seconds, m);
                         self.player.rumble.request(&self.rumble_presets, 0, e.rumble_seconds, m);
                     }
                 }
@@ -6860,7 +6914,13 @@ impl Play {
                     continue;
                 }
                 let (point, frame) = self.clip_point(i, e);
-                if handle.is_none() && t >= s && t < s + l {
+                if t >= s && t < s + l {
+                    // A start window releases the entry's running effect and starts it afresh
+                    // (SPEC-0034 3.1 step 2, correction pass).
+                    if let Some(h) = handle {
+                        self.effects.stop(&table, h);
+                        self.effects.release(h);
+                    }
                     let h = self.effects.add_object(neopets_sim::effect::EffectObject::new(&table, e.id, point, frame));
                     self.last_fx = format!("clip effect {} (list {:?} entry {j}, action {}) on {} on tick {}", e.id, self.clip_fx.get(&id).and_then(|x| x.0), self.characters[i].anim.action(), self.characters[i].name, self.ticks);
                     self.effects.update(&table, h, None, &mut self.rng);
@@ -6900,7 +6960,9 @@ impl Play {
             return;
         }
         let edge = |slot: Option<u8>, offset| slot.and_then(|k| Self::attach_frame(c, k.into())).unwrap_or_else(|| placement(c.position, c.facing)).apply(offset);
-        let (p1, p2) = (edge(e.slot_a, e.offset_a), edge(e.slot_b, e.offset_b));
+        // Point 1 after the entry's height replacement, the value that places the effect; point 2
+        // never gets it (SPEC-0034 3.8, correction pass).
+        let (p1, p2) = (self.clip_height(i, e, edge(e.slot_a, e.offset_a)), edge(e.slot_b, e.offset_b));
         let slot = c.enemy.as_ref().and_then(|e| e.p.slots.get(e.selected?)).map(|s| s.alignment);
         let kind = slot.unwrap_or_else(|| c.row.filter(|_| c.townsfolk.is_none()).map_or(0, |r| r.target_type.into()));
         let held = match held.filter(|_| !starts) {
@@ -6922,17 +6984,29 @@ impl Play {
             .and_then(|k| c.anim.bones().attach.get(k as usize).copied())
             .and_then(|(bone, angles, offset)| Some(place.mul(c.anim.bone_frames().get(bone?)?).mul(&attach_rotation(offset, angles))))
             .unwrap_or(place);
-        let mut p = m.apply(e.offset_a);
-        let world = [&self.world].into_iter().chain(self.other.as_ref()).find(|w| w.pack == c.pack);
-        if e.owner_ground {
-            p[1] = c.position[1];
-        } else if e.probe {
-            if let Some(h) = world.and_then(|w| w.ground_at(p[0], p[2], p[1])).filter(|&h| h >= p[1] - 8.0) {
-                p[1] = h;
-            }
-        }
+        let p = self.clip_height(i, e, m.apply(e.offset_a));
         let frame = if e.full_frame { [m.cols[0], m.cols[1], m.cols[2]] } else { neopets_sim::effect::IDENTITY };
         (p, frame)
+    }
+
+    /// SPEC-0034 1.1 (correction pass): an entry's point-1 height replacement. +0x3D takes the
+    /// owner character's ground height; then the +0x3C probe runs last and overrides it: the
+    /// highest ground at or below a start 8.0 above the point, with no lower limit. Where the
+    /// probe finds no ground the point keeps its height (the original gives 0.0 or -1e9 there;
+    /// Medium, this build's choice). Point 2 of a swing trail never gets it (3.8).
+    fn clip_height(&self, i: usize, e: &neopets_data::region::EffectEntry, p: [f32; 3]) -> [f32; 3] {
+        let c = &self.characters[i];
+        let mut q = p;
+        if e.owner_ground {
+            q[1] = c.position[1];
+        }
+        if e.probe {
+            let world = [&self.world].into_iter().chain(self.other.as_ref()).find(|w| w.pack == c.pack);
+            if let Some(h) = world.and_then(|w| w.ground_at(p[0], p[2], p[1] + 8.0)) {
+                q[1] = h;
+            }
+        }
+        q
     }
 
     /// A diagnostic one-shot of effect `id` 3 units in front of the hero, 1.5 above its feet.
@@ -7009,9 +7083,11 @@ impl Play {
                 if h != self.hero_index {
                     self.exchange_heroes();
                 }
-                if let Some(&e) = self.world.entries.first() {
-                    self.arrive(e);
-                }
+                // A world with no spawn vector falls back to the code constant (2429, 0, 2295)
+                // facing (1, 0, 0) (SPEC-0053 3.7 step 5; SPEC-0040 Behavior 1B: not reached
+                // on disc, as every world has entry 0).
+                let e = self.world.entries.first().copied().unwrap_or(([2429.0, 0.0, 2295.0], [1.0, 0.0, 0.0]));
+                self.arrive(e);
                 self.player.loco.state = hero_states::STANCE;
                 self.player.statuses.clear_all();
             }
@@ -8348,7 +8424,14 @@ impl Play {
             self.drop_refuse = 0;
         }
         if let Some(d) = step.facing {
-            self.player.loco.steer_toward(d, step.rate.unwrap_or(0.5));
+            if step.wall {
+                // State 30: the heading is set at once and the motion is stopped.
+                self.player.loco.facing = d;
+                self.player.loco.target = d;
+                self.player.loco.body.clear_motion();
+            } else {
+                self.player.loco.steer_toward(d, step.rate.unwrap_or(0.5));
+            }
         }
         if let Some(p) = step.place {
             self.player.loco.body.position = p;
@@ -8532,7 +8615,14 @@ impl Play {
         let Some(b) = self.fuse_template.as_ref().and_then(|t| t.1) else { return };
         self.cue(178);
         let pack = self.world.pack;
+        // The whole fuse frame (SPEC-0048 Fire, "the fuse record's own 4x4 matrix"): the
+        // template stage-0 object's rest frame at the fuse position, as the fuse is drawn;
+        // with no stage-0 object, the breakable's own rotation at the fuse position.
+        let frame = self.fuse_template.as_ref().and_then(|t| t.0.first()).and_then(|&o| self.world.objects.get(o)?.as_ref().map(|o| o.rest));
         if let Some(e) = self.world.breakables.get_mut(b) {
+            if let Some(m) = frame {
+                e.matrix = m;
+            }
             e.matrix[12] = at[0];
             e.matrix[13] = at[1];
             e.matrix[14] = at[2];
@@ -8785,10 +8875,13 @@ impl Play {
                 self.sound.move_owned(object_owner(P, o), c);
             }
         }
-        if self.ticks % 180 == 0 {
+        // The thread waits 3.0 s from its start, then plays at each object with noRestart, so
+        // a cart whose voice still sounds is not started again (SPEC-0044 864 thread 11).
+        let since = self.ticks.saturating_sub(self.init_tick);
+        if since > 0 && since % 180 == 0 {
             for (o, c) in centres.iter().enumerate() {
                 if let Some(c) = *c {
-                    self.sound.play(neopets_sim::sound::AREA, 14, neopets_sim::sound::Play { emitter: Some(c), owner: Some(object_owner(P, o)), ..Default::default() });
+                    self.sound.play(neopets_sim::sound::AREA, 14, neopets_sim::sound::Play { emitter: Some(c), owner: Some(object_owner(P, o)), do_not_restart: true, ..Default::default() });
                 }
             }
         }
@@ -9172,6 +9265,13 @@ impl Play {
         if self.quick.open {
             self.mote_panel.open = false;
         }
+        // SPEC-0021 Quick-item panel: opening and each direction edge play 0x9A, a marker set 0xA3.
+        if out.moved {
+            self.cue_fixed(0x9A);
+        }
+        if out.marked {
+            self.cue_fixed(0xA3);
+        }
         // SPEC-0023 section 4: selecting or using a quick item re-arms G0, G1 and C; L3 re-arms
         // every group.
         // SPEC-0023 section 11.1: the marker moved to a chosen entry: its icon flies in.
@@ -9186,9 +9286,13 @@ impl Play {
 
     /// SPEC-0036 Guard timer: the timer counts down in the hero update; then, only in the idle
     /// state with weapons drawn and a shield equipped, the threat sense sets it to 40 for a live
-    /// enemy projectile in front of the hero, or an attack-active character (event bits 0x1 to
-    /// 0x10 on its current frame) within 10 horizontally in front; in front is a dot above 0.5
-    /// of the unit horizontal direction to the threat with the facing.
+    /// enemy projectile in front of the hero, or an attacking character within 10 horizontally
+    /// in front; in front is a dot above 0.5 of the unit horizontal direction to the threat with
+    /// the facing. Attacking is the class attack-state query (SPEC-0040 Behavior 18, correction
+    /// pass): a common enemy in agro with its sequencer in states 0 to 3, so the guard comes up
+    /// from the walk-in and the wind-up, not only once a hit window opens. The other kinds answer
+    /// from their 0xE58 latch, which this build has no record of; they keep the stand-in of
+    /// event bits 0x1 to 0x10 on the current frame.
     fn guard_step(&mut self) {
         self.player.guard_timer = self.player.guard_timer.saturating_sub(1);
         if self.player.loco.state != hero_states::STANCE || !self.player.weapon_drawn || self.shield.is_none() {
@@ -9204,7 +9308,7 @@ impl Play {
         let shot = self.shots.slots.iter().flatten().filter(|s| s.s.kind != 9).any(|s| ahead(s.position).is_some());
         let attacker = || {
             self.characters.iter().any(|c| {
-                c.pack == self.world.pack && c.hp > 0 && !c.inactive && c.row.is_some() && c.anim.frame_bits() & 0x1F != 0 && ahead(c.position).is_some_and(|d| d < 10.0)
+                c.pack == self.world.pack && c.hp > 0 && !c.inactive && c.row.is_some() && c.enemy.as_ref().map_or(c.anim.frame_bits() & 0x1F != 0, |e| e.attacking()) && ahead(c.position).is_some_and(|d| d < 10.0)
             })
         };
         if shot || attacker() {
@@ -9216,6 +9320,23 @@ impl Play {
     /// or 7 (the spin), or the guard timer is above 0.
     pub fn hero_guarding(&self) -> bool {
         self.player.loco.state == hero_states::GUARD || (self.hero_index == 1 && self.player.r_attack.as_ref().is_some_and(|a| matches!(a.sub, 6 | 7))) || self.player.guard_timer > 0
+    }
+
+    /// The hero's in-attack test (SPEC-0040 Behavior 18, the wide test): the slow gate and
+    /// every boss's "hero is attacking" query (`neopets_sim::hero::in_attack`).
+    pub fn hero_in_attack(&self) -> bool {
+        let p = &self.player;
+        let roberta = self.hero_index == 1;
+        let sub = if roberta { p.r_attack.as_ref().map(|a| a.sub) } else { p.attack.as_ref().map(|a| a.sub) };
+        neopets_sim::hero::in_attack(roberta, p.loco.state, sub, p.loco.phase)
+    }
+
+    /// The narrower strike-active test (SPEC-0036; the Black Knight's under-arm and neck).
+    pub fn hero_strike_active(&self) -> bool {
+        let p = &self.player;
+        let roberta = self.hero_index == 1;
+        let sub = if roberta { p.r_attack.as_ref().map(|a| a.sub) } else { p.attack.as_ref().map(|a| a.sub) };
+        neopets_sim::hero::strike_active(roberta, p.loco.state, sub, p.loco.phase)
     }
 
     fn set_weapon_drawn(&mut self, on: bool) {
@@ -9845,14 +9966,14 @@ impl Play {
                         c.s = 0.4;
                         c.mode = 3;
                     }
+                } else if c.s > 0.8 {
+                    // The tick that changes to hold does not move x or y (SPEC-0021 mode 1).
+                    c.s = 0.8;
+                    c.mode = 2;
+                    c.timer = 0.0;
                 } else {
                     c.x += 0.5 * dt;
                     c.y -= 0.5 * dt;
-                    if c.s > 0.8 {
-                        c.s = 0.8;
-                        c.mode = 2;
-                        c.timer = 0.0;
-                    }
                 }
             }
             2 => {
@@ -10553,12 +10674,14 @@ impl Play {
                     break;
                 }
             }
-            // SPEC-0036 Charm attack hits: Lava of both heroes, Tor's Water, Shadow and Sun and Roberta's Leaf
-            // send their status (SPEC-0029 Behavior 27.1); the Leaf deals no damage.
-            let sends = matches!((o.hero, o.id), (0, 161 | 163 | 169 | 171) | (1, 161 | 164));
+            // SPEC-0036 Charm attack hits: Lava of both heroes, the Water bubble, Tor's Shadow and Sun and
+            // Roberta's Leaf send their status (SPEC-0029 Behavior 27.1). The Leaf deals no damage, and
+            // the Water bubble (163, whichever hero started it) calls no take-hit at all: it only
+            // stuns (SPEC-0036 Tor's Mote power objects, Water bubble; Status-hit order).
+            let sends = matches!((o.hero, o.id), (_, 163) | (0, 161 | 169 | 171) | (1, 161 | 164));
             let request = sends.then(|| neopets_sim::mote::status_request(o.hero, o.id, |k| self.design.attack_power(k))).flatten();
             for (i, damage) in hits {
-                if (o.hero, o.id) != (1, 164) {
+                if !matches!((o.hero, o.id), (1, 164) | (_, 163)) {
                     self.character_take_hit(i, damage, hero, &format!("Mote {} object ", o.id));
                 }
                 if let Some(r) = request {
@@ -11984,6 +12107,7 @@ impl Play {
                 path_walk: None,
                 move_type: 0,
                 script_loop: false,
+                ctl_free: false,
                 idle: 0,
                 // SPEC-0016 Start of the fight (rewrite choice): the Plague Serpent's controller
                 // starts at the intro's release with its initial values, so it is held from load.
@@ -12020,7 +12144,11 @@ impl Play {
                 pet_type: pl.key as i32,
                 class20: row.filter(|r| r.class == Some(20)).map(|_| neopets_sim::petpet::Class20::new(position)),
                 knight: row.filter(|r| r.class == Some(8)).and_then(|_| self.knight_words.as_ref()).map(neopets_sim::knight::Knight::new),
-                gelert: row.filter(|r| r.class == Some(1)).and_then(|_| self.gelert_words.as_ref()).map(|w| neopets_sim::gelert::Gelert::new(w, self.state.flag(258), pl.ordinal > 0, &mut self.rng)),
+                gelert: row.filter(|r| r.class == Some(1)).and_then(|_| self.gelert_words.as_ref()).map(|w| {
+                    let mut g = neopets_sim::gelert::Gelert::new(w, self.state.flag(258), pl.ordinal > 0, &mut self.rng);
+                    g.home = position;
+                    g
+                }),
                 gelert_slot: pl.ordinal,
                 gelert_hit: None,
                 deflects: false,
@@ -12172,6 +12300,7 @@ impl Play {
             path_walk: None,
             move_type: 0,
             script_loop: false,
+            ctl_free: false,
             idle: 0,
             held: false,
             inactive: false,
@@ -12949,6 +13078,7 @@ impl Play {
                 }
                 let exterior = std::mem::replace(&mut self.world, world);
                 self.other = Some(exterior);
+                self.atmos_load_reset();
                 self.went_in = Some((self.player.loco.position(), self.player.loco.facing));
                 self.state.switch_levels(self.world.pack);
                 self.drop_camera_play();
@@ -12980,6 +13110,7 @@ impl Play {
                 }
                 self.kills_loaded.remove(&world.pack);
                 self.world = world;
+                self.atmos_load_reset();
                 if !keep {
                     self.other = None;
                 }
@@ -14260,6 +14391,18 @@ impl Play {
                 }
             }
         }
+        // The talking state a script set with no line: each such character turns toward the
+        // selected hero with weight 0.3 (SPEC-0056 Talk facing), unless busy in a pose.
+        if !self.scene_talkers.is_empty() {
+            let h = self.player.loco.position();
+            let ids = self.scene_talkers.clone();
+            for c in self.characters.iter_mut().filter(|c| ids.contains(&c.id)) {
+                let busy = matches!(c.anim.emote_view().main, 65..=74 | 78 | 97 | 98 | 146 | 147);
+                if !busy {
+                    c.facing = neopets_sim::hero::steer(c.facing, [h[0] - c.position[0], 0.0, h[2] - c.position[2]], 0.3);
+                }
+            }
+        }
         // SPEC-0052 Control locks: the script hold, a running camera play and a moving fade
         // take the hero's input; a scripted walk (SPEC-0033 4A.4 and 4A.5) steers it instead.
         // The script button query (IsButtonPressed) reads the pad, not the hero's input.
@@ -14360,6 +14503,7 @@ impl Play {
         let force = self.attack_step(&input, repeat);
         let hits = self.player.hit_list.len();
         self.hero_swing();
+        self.combo_guard_exit(input.guard);
         self.blade_recoil();
         self.trail_step();
         self.showcase_step();
@@ -14774,9 +14918,18 @@ impl Play {
         let mut object_sounds = Vec::new();
         let mut relink: Vec<usize> = Vec::new();
         let current = self.world.pack;
+        let zones = &self.zones;
         for w in [&mut self.world].into_iter().chain(self.other.as_mut()) {
             if w.pack == current {
-                for (o, m) in w.object_anims.iter_mut().zip(&w.motions) {
+                // Each ticking object first passes the zone query of its zone column (byte
+                // 0x1B8, the active block) and is skipped whole when it fails (SPEC-0028 7.1).
+                let grid = w.zones.as_ref();
+                for (i, (o, m)) in w.object_anims.iter_mut().zip(&w.motions).enumerate() {
+                    if w.objects.get(i).and_then(|x| x.as_ref()).is_some_and(|x| !zones.query(grid, x.zone as i32, -1)) {
+                        o.sound_start = None;
+                        o.sound_stop = None;
+                        continue;
+                    }
                     o.tick(m);
                 }
                 // ObjFadeIn: one colour call per tick, alpha 255 x elapsed / length, until full.
@@ -15173,6 +15326,10 @@ impl Play {
                     c.walk_ticks = 0;
                     c.walk_hold = None;
                     c.anim.play(c.idle);
+                    // CTL 1: the walk's end returns the entity to free control (state 1).
+                    if std::mem::take(&mut c.ctl_free) {
+                        c.held = false;
+                    }
                 }
                 if let Some(wk) = c.walker.as_mut() {
                     wk.body.position = c.position;
@@ -15223,6 +15380,11 @@ impl Play {
                 let own = c.boss_like() || c.mortog.is_some() || c.pet_like() || c.enemy.as_ref().is_some_and(|e| e.airborne() || e.is_dead());
                 if !c.script_loop && !own && k.progress >= 0.99 && k.action != c.idle && talking != Some(c.id) {
                     c.anim.play(c.idle);
+                }
+                // CTL 1: a one-shot scripted clip's end returns the entity to free control
+                // (SPEC-0030 2.1); a loop never ends here.
+                if !c.script_loop && c.script_walk.is_none() && k.progress >= 0.99 && std::mem::take(&mut c.ctl_free) {
+                    c.held = false;
                 }
                 continue;
             }
@@ -15700,7 +15862,7 @@ impl Play {
             hero_radius: contact::HERO_RADIUS,
             hero_height: HERO_HEIGHT,
             variant: self.hero_index.min(1) as u8,
-            in_attack: self.hero_index == 0 && self.player.attack.as_ref().is_some_and(|a| (2..=12).contains(&a.sub)),
+            in_attack: self.hero_in_attack(),
             guard: self.hero_guarding(),
             fog: self.equipment.motes[self.hero_index.min(1)][1] == Some(166),
             shots: &shots,
@@ -16384,7 +16546,7 @@ impl Play {
             caps,
             bands: enemy::band_factors(self.player.loco.state, &self.bands.0, &self.bands.1),
             attackable: !matches!(self.player.loco.state, 16 | 17 | 25 | 33 | 36 | 48 | 50..=55 | 57 | 59 | 60) && !roberta_leap && !self.held && !self.dialogue_open,
-            swing: swing_sub.and_then(|s| enemy::swing_class(self.hero_index, s)),
+            swing: swing_sub.filter(|_| self.hero_in_attack()).and_then(|s| enemy::swing_class(self.hero_index, s)),
             recover: self.player.hero.frame_bits() & 0x800 != 0,
             shot_paths: self.player.hero_shots.iter().map(|s| (s.position, scale(s.dir, s.speed / 60.0))).collect(),
             guarding: self.hero_guarding(),
@@ -16431,7 +16593,9 @@ impl Play {
             0 => self.player.attack.as_ref().map(|a| a.sub),
             _ => self.player.r_attack.as_ref().map(|a| a.sub),
         };
-        let hero_swing = swing_sub.and_then(|s| enemy::swing_class(self.hero_index, s));
+        // The swing query is the wide in-attack test (SPEC-0038 Melee defence): Roberta's shots,
+        // spins and charge are not swings, so they draw no block or dodge.
+        let hero_swing = swing_sub.filter(|_| self.hero_in_attack()).and_then(|s| enemy::swing_class(self.hero_index, s));
         let hero_recover = self.player.hero.frame_bits() & 0x800 != 0;
         let shot_paths: Vec<([f32; 3], [f32; 3])> = self.player.hero_shots.iter().map(|s| (s.position, scale(s.dir, s.speed / 60.0))).collect();
         let guarding = self.hero_guarding();
@@ -17004,6 +17168,26 @@ impl Play {
                             if code != -1 && self.rng.range(0, 100) <= chance && e.apply_status(code, seconds, -1, -1) {
                                 self.last_status = format!("status {code} on {} ({seconds} s) from its own reflected shot on tick {}", c.name, self.ticks);
                             }
+                        } else if let Some(g) = c.gelert.as_mut().filter(|_| hit) {
+                            // SPEC-0013 Reflected dagger (correction pass): the one route that runs
+                            // the shared take-hit hook on the Gelert Assassin, which ignores his
+                            // invulnerable word: the whole-number damage (3 or 10), doubled the first
+                            // time, no time factor; he turns to the hero and the clip he plays
+                            // restarts from its first key. His own controller reads none of the
+                            // reaction fields, so his state runs on; no status starts on him.
+                            let mut applied = damage.trunc() as i32;
+                            if !std::mem::replace(&mut g.hooked, true) {
+                                applied *= 2;
+                            }
+                            c.hp = (c.hp - applied).max(0);
+                            let (dx, dz) = (hero[0] - c.position[0], hero[2] - c.position[2]);
+                            let l = dx.hypot(dz);
+                            if l > 1e-6 {
+                                c.facing = [dx / l, 0.0, dz / l];
+                            }
+                            let playing = c.anim.clip_state().action;
+                            c.anim.request(playing, true);
+                            self.last_hit = format!("reflected dagger hit {} for {applied} (hp {})", c.name, c.hp);
                         }
                     }
                 }
@@ -17127,8 +17311,10 @@ impl Play {
                 continue;
             }
             // SPEC-0036 Enemy attack damage to a hero: the shield block, the armour Mote and the
-            // body item, by the attack's damage alignment (no petpet).
-            let element = self.characters.iter().find(|c| c.id == at).and_then(|c| c.enemy.as_ref()).map_or(0, |e| e.p.slots[s.slot].alignment);
+            // body item, by the attacker's element (no petpet). Damage resistance reads the row
+            // alignment 0x3C (the target type), not the slot's alignment word, which only feeds
+            // the clip effects (SPEC-0038 row fields, correction pass; 26 slots differ).
+            let element = self.characters.iter().find(|c| c.id == at).and_then(|c| c.enemy.as_ref()).map_or(0, |e| e.p.element);
             // This build's optional co-op difficulty: the attacker's damage factor first.
             let factor = self.foe_damage_factor(Some(at));
             let raw = self.foe_scale(s.damage, factor);
@@ -17282,9 +17468,10 @@ impl Play {
 
     /// The Square caption shown this pass (SPEC-0023 section 33; SPEC-0022 Interaction prompts):
     /// the talk prompt (label 8), else the door prompt the chooser shows (13 Enter, 26 Exit or a
-    /// script door's context); none while a box or a quick panel is up.
+    /// script door's context); none while a box, the quick panel or the Mote panel is up
+    /// (SPEC-0023 prompt icon slots 21 to 26).
     pub fn square_caption(&self) -> Option<&[u8]> {
-        if self.dialogue_open || self.quick.open {
+        if self.dialogue_open || self.quick.open || self.mote_panel.open {
             return None;
         }
         // The "Save Game" caption (label 25) is set first in the pass, so the chooser's talk
@@ -17322,7 +17509,8 @@ impl Play {
         use neopets_sim::status as st;
         let state = self.player.loco.state;
         let moving = (2..=6).contains(&state) || state == 32;
-        let attacking = self.player.attack.as_ref().is_some_and(|a| (2..=12).contains(&a.sub));
+        // The slow gate's in-attack test, Roberta's swats and Tor's plunge included.
+        let attacking = self.hero_in_attack();
         let t = self.player.statuses.tick(self.player.hero_hp, moving, attacking);
         if t.stunned && state != hero_states::DEAD {
             self.player.attack = None;
@@ -17545,8 +17733,9 @@ impl Play {
                 self.last_pickup = format!("use of item {id} refused on tick {}", self.ticks);
                 return;
             }
-            // A buff or immunity plays 0xA0; the cure 0x9F.
-            self.cue(if id == 54 { 159 } else { 160 });
+            // SPEC-0031 cue use table, rows 159 and 160 (correction pass): 160 (0xA0) for 52 to
+            // 55 and the third-effect branch (every id but 145), 159 (0x9F) for 56 and 145.
+            self.cue(if matches!(id, 56 | 145) { 159 } else { 160 });
             let left = {
                 let n = self.state.items.entry(id).or_insert(0);
                 *n = n.saturating_sub(1);
@@ -17719,16 +17908,13 @@ impl Play {
         self.last_fx = if self.last_fx.contains("activated from") && self.last_fx.ends_with(&format!("tick {}", self.ticks)) { format!("{}; {line}", self.last_fx) } else { line };
     }
 
-    /// The equipment veto (types 1 to 6; Tor's entries for 4 to 6) and the quest-style vetoes
+    /// The equipment veto (types 1 to 3 against Roberta's entries, 4 to 6 against Tor's,
+    /// whichever hero is active; SPEC-0021 test vector 7) and the quest-style vetoes
     /// (once-per-area ids 19, 20, 151, 154 and 174; item 126 when held). Map 175's veto needs
     /// the placement's map byte and is applied by the callers.
     fn vetoed(&self, id: u16, pack: u32) -> bool {
-        let kind = self.item_kind(id);
-        if (4..=6).contains(&kind) {
-            let equipped = [self.weapon, self.shield].into_iter().flatten().find(|&e| self.item_kind(e) == kind);
-            if equipped.is_some_and(|e| id <= e) {
-                return true;
-            }
+        if self.equipment.vetoes(id, self.item_kind(id)) {
+            return true;
         }
         match id {
             19 | 20 | 151 | 154 | 174 => self.once.contains(&(id, pack)),
@@ -18154,6 +18340,8 @@ impl Play {
             // SPEC-0020: "the hero is down" is action state 16 only.
             let busy = self.player.loco.state == 16;
             let st = self.player.loco.state;
+            // SPEC-0020 Melee reaction: the wide in-attack test (SPEC-0040 Behavior 18).
+            let hero_attacking = self.hero_in_attack();
             let c = &mut self.characters[i];
             // A missile path (its point to point + n x velocity) against his body cylinder,
             // radius 2.5 and 7.0 tall (G-186, answered 2026-11-28: the shot-hit test's body; the
@@ -18200,7 +18388,7 @@ impl Play {
                 hero_busy: busy,
                 hero_blocks: st == 20 && faces,
                 hero_down: matches!(st, 7..=11 | 0x2B..=0x2E),
-                hero_attack_start: self.state.hero.fire,
+                hero_attacking,
                 shot: c.pending_hit.is_none() && c.pending_shot.is_some(),
                 hit: c.pending_hit.take().or(c.pending_shot.take()),
                 missile_near: near10,
@@ -18348,7 +18536,8 @@ impl Play {
             })
             .collect();
         let (st, guarding_now) = (self.player.loco.state, self.hero_guarding());
-        let attacking = self.player.attack.is_some() || self.player.r_attack.is_some();
+        // The wide in-attack test (SPEC-0040 Behavior 18; SPEC-0019, 0054 correction passes).
+        let attacking = self.hero_in_attack();
         for id in ids {
             let Some(i) = self.characters.iter().position(|c| c.id == id) else { continue };
             let level_flags = self.state.level_flags.clone();
@@ -18516,7 +18705,8 @@ impl Play {
             let world = &self.world;
             let ground = |x: f32, z: f32| world.ground_at(x, z, 1.0e6).unwrap_or(0.0);
             let st = self.player.loco.state;
-            let attacking = self.player.attack.is_some();
+            // The wide in-attack test (SPEC-0040 Behavior 18; SPEC-0016 correction pass).
+            let attacking = self.hero_in_attack();
             let c = &mut self.characters[i];
             let fwd = unit([c.facing[0], 0.0, c.facing[2]]);
             let (anchor, axis) = Self::attach_frame(c, 0).map_or((add(c.position, [0.0, 2.0, 0.0]), fwd), |m| (m.t, unit(m.cols[2])));
@@ -18694,13 +18884,11 @@ impl Play {
         let e_factor = self.pet_bonus.damage_factor(self.petpet.as_ref().map(|p| p.kind), self.petpet.as_ref().map_or(0, |p| p.t));
         let hero_damage = neopets_sim::mote::melee(1.0, stat_a as f32, None, -1, 1.0, e_factor, 0.0, self.player.statuses.damage_scale()).0;
         let hero_mesh = neopets_sim::nav::closest(&self.world.navmeshes, hero, 1);
-        let (hero_index, attacking, guarding) = (self.hero_index as u8, self.player.loco.state == hero_states::ATTACK, self.hero_guarding());
-        // SPEC-0012 G9, the strike-active predicate: Tor in the attack state with sub-state 11 or
-        // 12 or in jump state 7 in air phase 8 or 9; Roberta in the attack state with 5 or 12.
-        let striking = match self.hero_index {
-            0 => (attacking && self.player.attack.as_ref().is_some_and(|a| matches!(a.sub, 11 | 12))) || (self.player.loco.state == 7 && matches!(self.player.loco.phase, 8 | 9)),
-            _ => attacking && self.player.r_attack.as_ref().is_some_and(|a| matches!(a.sub, 5 | 12)),
-        };
+        // The knee and back windows use the wide in-attack test (SPEC-0012 correction pass;
+        // SPEC-0040 Behavior 18); SPEC-0012 G9, the under-arm and neck windows, the narrower
+        // strike-active test.
+        let (hero_index, attacking, guarding) = (self.hero_index as u8, self.hero_in_attack(), self.hero_guarding());
+        let striking = self.hero_strike_active();
         for id in ids {
             let Some(i) = self.characters.iter().position(|c| c.id == id) else { continue };
             let level_flags = self.state.level_flags.clone();
@@ -18760,6 +18948,9 @@ impl Play {
             // The charge's edge contact: the mesh edge pushed the knight back on the last tick
             // (the walker's blocked flag, set with its 120-tick timer at that push).
             let edge = c.walker.as_ref().is_some_and(|w| w.blocked && w.blocked_timer >= 120);
+            // The orbit's side goal on the knight's own walk mesh.
+            let knight_mesh = c.walker.as_ref().and_then(|w| w.mesh).or(usize::try_from(own_mesh).ok());
+            let on_mesh = |p: [f32; 3]| knight_mesh.and_then(|m| world.navmeshes.get(m)).is_some_and(|m| m.first_holding(p).is_some());
             let clip = c.anim.clip_state();
             let v = kn::View {
                 position: c.position,
@@ -18792,6 +18983,7 @@ impl Play {
                 return_point: Self::attach_point(c, 0).unwrap_or(add(c.position, [0.0, 3.0, 0.0])),
                 sword_hit: &sword_hit,
                 level: &level,
+                on_mesh: &on_mesh,
             };
             let Some(k) = c.knight.as_mut() else { continue };
             k.start.get_or_insert(c.position);
@@ -18974,7 +19166,8 @@ impl Play {
             })
             .collect();
         let shots: Vec<([f32; 3], [f32; 3], f32)> = self.player.hero_shots.iter().map(|s| (s.position, scale(s.dir, s.speed / 60.0), s.radius)).collect();
-        let attacking = self.player.attack.is_some();
+        // The wide in-attack test (SPEC-0040 Behavior 18; SPEC-0017 correction pass).
+        let attacking = self.hero_in_attack();
         let guarding = self.hero_guarding();
         let hero_anim = self.player.hero.clip_state().action;
         let ratio = self.player.hero_hp as f32 / self.player.hero_max.max(1) as f32;
@@ -19040,7 +19233,8 @@ impl Play {
                 hero_attacking: attacking,
                 hero_anim,
                 hero_hp_ratio: ratio,
-                hero_radius: 1.0,
+                // SPEC-0013 light arc: the hero's body radius 1.175 (correction pass).
+                hero_radius: 1.175,
                 hero_height: 3.5,
                 hp: c.hp,
                 max_hp,
@@ -19119,7 +19313,20 @@ impl Play {
                         6 => [-m[2], 0.0, m[0]],
                         _ => m,
                     };
-                    c.facing = neopets_sim::hero::steer(c.facing, dir, 0.1);
+                    // SPEC-0013 Movement (correction pass): the strafes turn the side goal a
+                    // quarter turn, toward the hero, at 0.1, snapping (1.0) when the new heading
+                    // is within about 26 degrees of the facing (dot above 0.9). The approach turns
+                    // at 0.3 once the boss stands in the goal's triangle, 0.1 on the route or off
+                    // the mesh.
+                    let weight = if mode == 0 {
+                        let same = c.walker.as_ref().and_then(|wk| Some((wk.mesh?, wk.triangle()?))).is_some_and(|(m, t)| world.navmeshes.get(m).and_then(|n| n.first_holding(target)) == Some(t));
+                        if same { 0.3 } else { 0.1 }
+                    } else {
+                        let l = dir[0].hypot(dir[2]);
+                        let f = c.facing[0].hypot(c.facing[2]).max(1e-6);
+                        if (dir[0] * c.facing[0] + dir[2] * c.facing[2]) / (l * f) > 0.9 { 1.0 } else { 0.1 }
+                    };
+                    c.facing = neopets_sim::hero::steer(c.facing, dir, weight);
                 }
                 if let Some(a) = neopets_sim::enemy::slot_entry(&ge::SLOTS, mode) {
                     if clip.action != a {
@@ -19144,6 +19351,10 @@ impl Play {
             }
             if before != after {
                 self.last_boss = format!("Gelert Assassin{} {:?} -> {:?} (hp {}, pattern {}) on tick {}", if is_clone { " clone" } else { "" }, before, after, c.hp, g.pattern, self.ticks);
+                // NEOPETS_TRACE_BOSSPOS: where he is at each change (diagnostic).
+                if std::env::var_os("NEOPETS_TRACE_BOSSPOS").is_some() {
+                    self.last_boss += &format!(" at ({:.1}, {:.1})", c.position[0], c.position[2]);
+                }
             }
             for &e in &act.effects {
                 effects.push((e, c.position));
@@ -19923,7 +20134,8 @@ impl Play {
         let swing = self.weapon_segment();
         let guarding = self.hero_guarding();
         let kind = neopets_sim::darkest::attack_kind(self.equipment.motes[self.hero_index.min(1)][1]);
-        let attacking = if self.hero_index == 0 { self.player.attack.is_some() } else { self.player.r_attack.is_some() };
+        // The wide in-attack test (SPEC-0040 Behavior 18; SPEC-0019 correction pass).
+        let attacking = self.hero_in_attack();
         let form2 = if self.hero_index == 0 { self.player.attack.as_ref().is_some_and(|a| matches!(a.sub, 4 | 7 | 8 | 12)) } else { self.player.r_attack.as_ref().is_some_and(|a| a.sub == 4) };
         let shots: Vec<([f32; 3], f32)> = self.player.hero_shots.iter().map(|s| (s.position, s.radius)).collect();
         for id in ids {
@@ -20637,7 +20849,7 @@ impl Play {
                         }
                         1 => {
                             let at = [q.position[0] + r.offset[0], q.position[1] + r.offset[1], q.position[2] + r.offset[2]];
-                            r.fall_step(q.position[1], world.ground_at(at[0], at[2], at[1] + 8.0));
+                            r.fall_step(q.position, world.ground_at(at[0], at[2], at[1] + 8.0));
                         }
                         _ => {}
                     }
@@ -21217,7 +21429,12 @@ impl Play {
             // and with or without a Mote (G-207).
             keep(&mut fx.constant, Some(neopets_sim::roberta::CONSTANT_GLOW).filter(|_| drawn), t, None);
         }
-        // The full-charge burst and the charged-hold loop.
+        // The full-charge burst and the charged-hold loop. The burst latch is one word for both
+        // drivers: cleared on any pass outside sub-state 1, and by Tor's driver also on any pass
+        // with F at 0, so a burst fires once per charge (SPEC-0034 3.17, correction pass).
+        if h == 0 && f == 0 {
+            fx.burst_done = false;
+        }
         if sub == 1 && charged && !fx.burst_done {
             fx.burst_done = true;
             let burst = idx.map_or(if h == 0 { 243 } else { 240 }, |k| tb.burst[h.min(1)][k]);
@@ -21256,8 +21473,11 @@ impl Play {
         };
         let fx = &mut self.attack_fx;
         let spin_left = fx.glow.is_some_and(|(id, _)| id == SPIN_GLOW) && glow.is_none_or(|(_, id)| id != SPIN_GLOW);
-        if fx.glow_sub != sub || spin_left {
-            fx.glow_sub = sub;
+        // The spin glow is bound once per spin and kept through the change from sub-state 6 to
+        // 7 (SPEC-0034 3.17): the two count as one for the glow's reset.
+        let glow_key = if h == 1 && matches!(sub, 6 | 7) { 6 } else { sub };
+        if fx.glow_sub != glow_key || spin_left {
+            fx.glow_sub = glow_key;
             fx.glow_timer = 0.0;
             fx.glow_started = false;
             if let Some((id, hd)) = fx.glow.take() {
@@ -22513,12 +22733,16 @@ impl Play {
             let mut changed = false;
             for code in 0..14 {
                 if active[code] && !prev[code] {
-                    if (8..=10).contains(&code) {
+                    // Codes 8 to 10 start their immunity effect only from a display start that
+                    // shows them (the code differed from the shown one); an apply that leaves
+                    // the shown code alone starts nothing (SPEC-0036, SPEC-0034 5.4).
+                    let started = d.start(code as i32);
+                    if started && (8..=10).contains(&code) {
                         if let Some(e) = neopets_sim::status::display_effect(code as i32) {
                             self.effects.one_shot(&table, e, at, neopets_sim::effect::IDENTITY, &mut self.rng);
                         }
                     }
-                    changed |= d.start(code as i32);
+                    changed |= started;
                 }
             }
             if prev[0] && !active[0] {
@@ -22780,6 +23004,22 @@ impl Play {
     /// (or the repeat), its sub-state step and the clip it asks for, the flick lunge's point, the
     /// power effect and each new swing's hit list, sounds and recoil cue. Returns whether the
     /// clip restarts. Each player runs it in turn (docs/MULTIPLAYER.md).
+    /// SPEC-0036 Exit to state 20 (Tor's state 13, the common tail after the hit scan): swing 2
+    /// (sub-state 3) on any tick, and the finisher (sub-state 4) on frames whose event bits
+    /// carry 0x40, go to the guard (state 20) when a shield is held and L1 is held or pressed.
+    /// Roberta has no such exit.
+    fn combo_guard_exit(&mut self, l1: bool) {
+        if self.hero_index != 0 || !l1 || self.shield.is_none() || self.player.loco.state != hero_states::ATTACK {
+            return;
+        }
+        let Some(sub) = self.player.attack.as_ref().map(|a| a.sub) else { return };
+        if sub == 3 || (sub == 4 && self.player.hero.frame_bits() & 0x40 != 0) {
+            self.player.attack = None;
+            self.player.loco.set_attack(None);
+            self.player.loco.state = hero_states::GUARD;
+        }
+    }
+
     fn attack_step(&mut self, input: &HeroInput, repeat: bool) -> bool {
         let mut force = false;
         if self.hero_index == 0 && self.player.attack.is_none() && (input.attack || repeat) && (1..=6).contains(&self.player.loco.state) {
@@ -23985,6 +24225,7 @@ impl Play {
             self.items_flags_step();
             let force = self.attack_step(&input, repeat);
             self.hero_swing();
+            self.combo_guard_exit(input.guard);
             self.blade_recoil();
             self.hero_trail_step();
             self.shots_step();
@@ -25171,13 +25412,13 @@ impl Play {
         let flag = neopets_sim::music::runtime_flag(selector, &|n| state.flag(n));
         let bank = bank_override.unwrap_or(r.bank + if flag { 67 } else { 0 });
         self.reverb_step(&r, bank);
-        let duck = if self.stinger_playing { 0.7 } else { 1.0 };
+        self.bank_music.ducked = self.stinger_playing;
         let music = self.sound_levels.music();
         if pause {
             let level = (400.0 * music) as i32;
-            self.bank_music.tick(bank, level, duck);
+            self.bank_music.tick(bank, level, 1.0);
         } else {
-            self.bank_music.tick(bank, r.level, music * duck);
+            self.bank_music.tick(bank, r.level, music);
         }
         self.set_cue_levels(r.scale);
         let finished = std::mem::take(&mut self.sound_finished);
@@ -25232,8 +25473,8 @@ impl Play {
         self.set_cue_levels(r.scale);
         self.music_selection = Some(s);
         // The bank: the row's offset with the flag's +67 (added to negative offsets too).
-        let duck = if self.stinger_playing { 0.7 } else { 1.0 };
-        self.bank_music.tick(r.bank + if flag { 67 } else { 0 }, r.level, self.sound_levels.music() * duck);
+        self.bank_music.ducked = self.stinger_playing;
+        self.bank_music.tick(r.bank + if flag { 67 } else { 0 }, r.level, self.sound_levels.music());
         self.reverb_step(&r, r.bank + if flag { 67 } else { 0 });
         // A progress flag that rose since the last tick plays its table-2 stinger (v - 1).
         let risen: Vec<u16> = self.state.flags.difference(&self.flags_seen).copied().collect();

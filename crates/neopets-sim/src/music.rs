@@ -122,6 +122,10 @@ pub struct BankMusic {
     staged: Option<u32>,
     /// Set on the tick a bank starts (from child 0).
     pub started: bool,
+    /// A stinger or emote-clip voice is playing (the host sets it before each tick): the target
+    /// is D = trunc(0.7 V) and the bank change's and stop row's fades are trunc(D / 6), at
+    /// least 1 (SPEC-0009 Stinger ducking).
+    pub ducked: bool,
 }
 
 impl BankMusic {
@@ -129,12 +133,17 @@ impl BankMusic {
     /// row (-3600 or -6000 ms) fades out, 0 or more names the bank (offset + 10).
     pub fn tick(&mut self, bank_offset: i32, level: i32, gain: f32) {
         self.started = false;
-        let v = (level as f32 * gain) as i32;
+        let full = (level as f32 * gain) as i32;
+        let v = if self.ducked { (0.7 * full as f32) as i32 } else { full };
+        let duck_fall = self.ducked.then_some((v / 6).max(1));
         if bank_offset < -1 {
-            let fall = (v as f32 / (bank_offset.unsigned_abs() as f32 * 0.06)) as i32;
-            self.volume = (self.volume - fall).max(0);
-            if self.volume <= 0 {
-                self.playing = None;
+            // SPEC-0009 Stop rows: the fall is applied each tick until the next step would take
+            // the volume below 0, which is skipped, so the volume stops at V mod fall. The bank
+            // is not unloaded: it goes on silently, and a later row naming it resumes it, the
+            // volume rising 15 a tick with no restart.
+            let fall = duck_fall.unwrap_or(((full as f32 / (bank_offset.unsigned_abs() as f32 * 0.06)) as i32).max(1));
+            if self.volume - fall >= 0 {
+                self.volume -= fall;
             }
             return;
         }
@@ -146,7 +155,7 @@ impl BankMusic {
         }
         if let Some(t) = self.staged {
             if self.playing.is_some() && self.volume > 1 {
-                self.volume = (self.volume - 20).max(0);
+                self.volume = (self.volume - duck_fall.unwrap_or(20)).max(0);
                 return;
             }
             self.playing = Some(t);
@@ -344,6 +353,28 @@ mod tests {
         let mut e = BankMusic { playing: Some(28), volume: 562, ..Default::default() };
         e.tick(-3600, 562, 1.0);
         assert_eq!(e.volume, 560);
+        // At option 100 (V 749) the fall is 3: 249 ticks, 2 left, and the bank stays loaded.
+        let mut f = BankMusic { playing: Some(28), volume: 749, ..Default::default() };
+        let mut ticks = 0;
+        while f.volume >= 3 {
+            f.tick(-3600, 749, 1.0);
+            ticks += 1;
+        }
+        f.tick(-3600, 749, 1.0);
+        assert_eq!((ticks, f.volume, f.playing), (249, 2, Some(28)));
+        // A row naming the same bank resumes it: no restart, rising 15 a tick.
+        f.tick(18, 749, 1.0);
+        assert_eq!((f.playing, f.volume, f.started), (Some(28), 17, false));
+        // Stinger ducking: V 562 gives D 393 and a fade of 65 a tick, on a stop row and on a
+        // bank change; on the same bank the volume moves toward D by at most 15.
+        let mut g = BankMusic { playing: Some(28), volume: 562, ducked: true, ..Default::default() };
+        g.tick(-3600, 562, 1.0);
+        assert_eq!(g.volume, 497);
+        g.tick(30, 562, 1.0);
+        assert_eq!((g.volume, g.playing), (432, Some(28)));
+        let mut h = BankMusic { playing: Some(28), volume: 562, ducked: true, ..Default::default() };
+        h.tick(18, 562, 1.0);
+        assert_eq!(h.volume, 547);
     }
 
     #[test]

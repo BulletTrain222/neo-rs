@@ -236,6 +236,9 @@ pub struct Step {
     pub sheathe: bool,
     /// Phase 0's landing exit arms the drop test's refusal counter (120 ticks).
     pub refuse: bool,
+    /// State 30's "face the wall" (SPEC-0033, corrected): the heading is set to `facing` at
+    /// once (not steered), and the motion record's force and velocity are cleared.
+    pub wall: bool,
 }
 
 /// One ledge state with its held edge.
@@ -486,9 +489,11 @@ impl Ledge {
             step.exit = Some(1);
             return;
         }
-        // Every sub-mode faces the wall (the held edge's −n).
+        // Every sub-mode faces the wall (the held edge's −n): the heading is set at once and
+        // the force and velocity are cleared (SPEC-0033 state 30, corrected; not a 0.5 turn).
         let n = self.edge.normal();
         step.facing = Some([-n[0], 0.0, -n[2]]);
+        step.wall = true;
         let s = self.edge.along(hero);
         let l = self.edge.length;
         let pull = forward && self.edge.kind != 5;

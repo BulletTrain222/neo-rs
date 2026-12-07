@@ -340,6 +340,12 @@ pub struct Gelert {
     rainbow_hit: bool,
     pub clone_mode: bool,
     prev_clip: u32,
+    /// The home point, copied from the placement record when it is placed; nothing in the fight
+    /// rewrites it (SPEC-0013 G2). The mirror attack and the rainbow dash land here.
+    pub home: Vec3,
+    /// The shared take-hit hook has run on him once (a reflected dagger): its first-hit doubling
+    /// is spent (SPEC-0013 Reflected dagger).
+    pub hooked: bool,
 }
 
 fn hdist(a: Vec3, b: Vec3) -> f32 {
@@ -395,6 +401,8 @@ impl Gelert {
             rainbow_hit: false,
             clone_mode: false,
             prev_clip: u32::MAX,
+            home: [0.0; 3],
+            hooked: false,
         }
     }
 
@@ -833,8 +841,11 @@ impl Gelert {
                 a.rate = if phase == 0 { 2.0 } else { 1.0 };
                 a.anim = Some(41 + phase as u32);
                 if phase == 0 && !first && ended(41) {
+                    // Clip 42 is asked for on the tick 41 ends, at the rate 2.0 already set, so
+                    // its first pass moves a half key and it runs 147 ticks, not 148; the clones
+                    // wake 74 ticks after this request (correction pass, G4 row 16).
                     self.state = State::Mirror(1);
-                    self.started = false;
+                    a.anim = Some(42);
                 } else if phase == 1 {
                     if v.clip.0 == 42 && v.clip.1 > 0.5 && !self.clone {
                         a.wake_clones = true;
@@ -902,7 +913,11 @@ impl Gelert {
                     *pick = Shadow::JustAppear;
                     v.position
                 };
-                let land = if pick == Shadow::BackStab {
+                // The mirror attack and the rainbow dash do no search: the boss lands exactly on
+                // its home point, wherever the hero is (correction pass, G6).
+                let land = if matches!(pick, Shadow::Mirror | Shadow::Rainbow) {
+                    self.home
+                } else if pick == Shadow::BackStab {
                     let f = [v.hero_facing[0], 0.0, v.hero_facing[2]];
                     let p = [v.hero[0] - 3.0 * f[0], v.hero[1], v.hero[2] - 3.0 * f[2]];
                     if (v.walkable)(p) {
@@ -1458,5 +1473,20 @@ mod tests {
         g.dev_attack = Some(0);
         g.tick(&View { hero: [0.0, 0.0, 18.0], ..view(&lv, &wk) }, &w, &mut rng);
         assert_eq!(g.dev_attack, Some(0));
+    }
+
+    #[test]
+    fn mirror_and_rainbow_land_on_home() {
+        // SPEC-0013 G6 (correction pass): no landing search, the home point wherever the hero is.
+        let w = words();
+        let (lv, wk) = (|_: u16| true, |_: Vec3| true);
+        let mut rng = Rng::seeded(4);
+        for pick in [Shadow::Mirror, Shadow::Rainbow] {
+            let mut g = Gelert::new(&w, false, false, &mut rng);
+            g.home = [-6.0, 1.0, 4.0];
+            g.state = State::Slip(1, pick);
+            let a = g.tick(&View { hero: [30.0, 0.0, 18.0], ..view(&lv, &wk) }, &w, &mut rng);
+            assert_eq!((a.place, g.state), (Some([-6.0, 1.0, 4.0]), State::Slip(2, pick)));
+        }
     }
 }
