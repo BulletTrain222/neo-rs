@@ -18879,10 +18879,19 @@ impl Play {
         let body_len = self.weapon_reach() + 2.0;
         let body = Cylinder { center: add(hero, [0.0, 0.5 * body_len, 0.0]), axis: UP, radius: 1.0, length: body_len };
         let shots: Vec<([f32; 3], f32)> = self.player.hero_shots.iter().map(|s| (s.position, s.radius)).collect();
-        // The hero's damage query for the knight (argument 1.0), rounded down.
+        // The hero's damage query for the knight (argument 1.0), rounded down. D is the step
+        // factor of the hero's attack sub-state on this tick (SPEC-0012 G15; the user's choice of
+        // 2026-12-07 after first leaving it at 1): Tor's finisher and plunge double, his sub-states
+        // 5 and 6 0.75; Roberta's own factors, a shot taking her sub-state on the tick it lands.
         let stat_a = self.weapon.and_then(|id| self.items.get(id)).filter(|i| i.is_weapon()).map_or(1, |i| i.stats[0]);
         let e_factor = self.pet_bonus.damage_factor(self.petpet.as_ref().map(|p| p.kind), self.petpet.as_ref().map_or(0, |p| p.t));
-        let hero_damage = neopets_sim::mote::melee(1.0, stat_a as f32, None, -1, 1.0, e_factor, 0.0, self.player.statuses.damage_scale()).0;
+        let d_factor = if self.hero_index == 1 {
+            self.player.r_attack.as_ref().map_or(1.0, |a| a.step_factor())
+        } else {
+            let air = self.player.loco.air_sub;
+            neopets_sim::hero::tor_step_factor(self.player.attack.as_ref().map(|a| a.sub).or((air != 0).then_some(air)))
+        };
+        let hero_damage = neopets_sim::mote::melee(1.0, stat_a as f32, None, -1, d_factor, e_factor, 0.0, self.player.statuses.damage_scale()).0;
         let hero_mesh = neopets_sim::nav::closest(&self.world.navmeshes, hero, 1);
         // The knee and back windows use the wide in-attack test (SPEC-0012 correction pass;
         // SPEC-0040 Behavior 18); SPEC-0012 G9, the under-arm and neck windows, the narrower

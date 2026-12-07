@@ -118,6 +118,18 @@ pub fn strike_active(roberta: bool, state: u8, sub: Option<u8>, phase: i8) -> bo
     }
 }
 
+/// Tor's step factor, D of the melee formula, for his current attack sub-state (the attack
+/// step's, or the air attack's when there is none): 2.0 in the finisher (4) and the plunge (12),
+/// 0.75 in 5 and 6, 1.0 otherwise (SPEC-0036 Damage; SPEC-0012 G15). Roberta's are
+/// `roberta::RobertaAttack::step_factor`.
+pub fn tor_step_factor(sub: Option<u8>) -> f32 {
+    match sub {
+        Some(4 | 12) => 2.0,
+        Some(5 | 6) => 0.75,
+        _ => 1.0,
+    }
+}
+
 /// Behavior 50 constants: launch vertical velocity, the gains and the phase thresholds.
 const LAUNCH: f32 = 8.75;
 const GAIN_RISE: f32 = 0.35;
@@ -1816,6 +1828,17 @@ mod tests {
         // The strike-active test: Tor 13 at 11 or 12, or state 7 in phase 8 or 9.
         assert!(strike_active(false, ATTACK, Some(11), 0) && !strike_active(false, ATTACK, Some(5), 0));
         assert!(strike_active(false, JUMP, None, 9) && !strike_active(false, 9, None, 9));
+    }
+
+    #[test]
+    fn tor_step_factors_and_the_knight_example() {
+        assert_eq!([4, 12, 5, 6, 2, 3, 11].map(|s| tor_step_factor(Some(s))), [2.0, 2.0, 0.75, 0.75, 1.0, 1.0, 1.0]);
+        assert_eq!(tor_step_factor(None), 1.0);
+        // SPEC-0012 G15: a weapon of A = 4 and no Mote deals 4, or 8 in the finisher or the
+        // plunge; a 50-point part takes 13 hits at 4, 7 at 8.
+        let d = |sub| crate::mote::melee(1.0, 4.0, None, -1, tor_step_factor(Some(sub)), 1.0, 0.0, 1.0).0;
+        assert_eq!((d(2), d(4), d(12)), (4, 8, 8));
+        assert_eq!(((50 + 3) / 4, (50 + 7) / 8), (13, 7));
     }
 
     #[test]
