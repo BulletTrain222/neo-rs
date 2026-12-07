@@ -50,10 +50,19 @@ pub struct HeroAnim {
     /// id and its rate changes are ignored (they restarted the host's clip every tick, so the
     /// joiner's enemies never moved).
     pinned: Option<u32>,
+    /// Astride a Whinny (Whinny riding, the user's request of 2026-12-07; not in the original
+    /// game): `apply_seat` bends the legs over its back.
+    seat: bool,
 }
 
 /// The head joint of the hero's look (SPEC-0040 Behavior 23A, mode 0).
 pub const HEAD_JOINT: usize = 6;
+/// The seat's turns in radians (Whinny riding; tuned by eye on Tor): the thigh forward at the
+/// hip, the shin back at the knee, the leg out over the back, the tail up.
+const SEAT_HIP: f32 = -1.15;
+const SEAT_KNEE: f32 = 1.35;
+const SEAT_SPLAY: f32 = 0.55;
+const SEAT_TAIL: f32 = 0.6;
 /// Word A bit 13 of the main entry: head look allowed (SPEC-0005).
 const HEAD_LOOK_BIT: u32 = 1 << 13;
 
@@ -89,7 +98,7 @@ impl HeroAnim {
                 state
             })
             .collect();
-        let mut hero = Self { bones, families, action: 0, face: None, effect_lists: Default::default(), chains: Vec::new(), last_owner: None, scale_set: 0, look: None, neck: None, rate: 1.0, pinned: None };
+        let mut hero = Self { bones, families, action: 0, face: None, effect_lists: Default::default(), chains: Vec::new(), last_owner: None, scale_set: 0, look: None, neck: None, rate: 1.0, pinned: None, seat: false };
         hero.play(3);
         hero
     }
@@ -116,9 +125,77 @@ impl HeroAnim {
 
     /// Turn joint `j` and the joints below it about the up axis through the joint by `angle`.
     fn turn_about_up(&self, m: &mut [Affine], parents: &[Option<usize>], j: usize, angle: f32) {
+        self.turn_about(m, parents, j, [0.0, 1.0, 0.0], angle);
+    }
+
+    /// Astride or not (Whinny riding).
+    pub fn set_seat(&mut self, on: bool) {
+        self.seat = on;
+    }
+
+    /// How far the main clip of `action` carries the character each tick at rate 1: the mean
+    /// length of its root steps across the ground times its clip speed (0 with no clip).
+    pub fn travel(&self, action: u32) -> f32 {
+        let Some(f) = self.families.first() else { return 0.0 };
+        let Some(clip) = f.data.clip_for(action).and_then(|c| f.data.clips.get(c)) else { return 0.0 };
+        if clip.root.is_empty() {
+            return 0.0;
+        }
+        let mean = clip.root.iter().map(|r| r[0].hypot(r[2])).sum::<f32>() / clip.root.len() as f32;
+        mean * neopets_sim::clip::clip_speed(clip.speed_byte, 1.0)
+    }
+
+    /// The seat (Whinny riding; this build's pose, not the original's): each leg turned forward
+    /// at the hip and back at the knee, then out to the side over the back, and the tail
+    /// lifted. A hip is a main joint beside the root, near its height, whose lowest child (the
+    /// knee) hangs well below it; the tail's root is the first joint behind the hips on the
+    /// middle line with a joint further back below it.
+    fn apply_seat(&self, m: &mut [Affine]) {
+        let parents = self.skin_parents();
+        let rest = &self.bones.rest_position;
+        let n = self.families.first().map_or(0, |f| f.data.def.len()).min(rest.len()).min(m.len());
+        let Some(root_y) = rest.first().map(|r| r[1]).filter(|&y| y > 0.1) else { return };
+        let pr = &parents;
+        let children = |j: usize| (0..n).filter(move |&i| i != j && pr.get(i).copied().flatten() == Some(j));
+        let mut legs: [Option<(usize, usize, f32)>; 2] = [None, None];
+        for (j, r) in rest.iter().enumerate().take(n) {
+            if r[0].abs() < 0.08 || (r[1] - root_y).abs() > 0.35 * root_y {
+                continue;
+            }
+            let Some(knee) = children(j).min_by(|&a, &b| rest[a][1].total_cmp(&rest[b][1])) else { continue };
+            let drop = r[1] - rest[knee][1];
+            let side = usize::from(r[0] > 0.0);
+            if drop > 0.25 * root_y && legs[side].is_none_or(|l| drop > l.2) {
+                legs[side] = Some((j, knee, drop));
+            }
+        }
+        let tail = (0..n)
+            .filter(|&j| rest[j][0].abs() < 0.06 && (rest[j][1] - root_y).abs() < 0.3 * root_y && rest[j][2] < -0.1)
+            .filter(|&j| parents.get(j).copied().flatten().is_some_and(|p| rest[p][2] > rest[j][2] + 0.02))
+            .filter(|&j| children(j).any(|k| rest[k][2] < rest[j][2]))
+            .max_by(|&a, &b| rest[a][2].total_cmp(&rest[b][2]));
+        for (hip, knee, _) in legs.into_iter().flatten() {
+            let side = rest[hip][0].signum();
+            self.turn_about(m, &parents, hip, [1.0, 0.0, 0.0], SEAT_HIP);
+            self.turn_about(m, &parents, knee, [1.0, 0.0, 0.0], SEAT_KNEE);
+            self.turn_about(m, &parents, hip, [0.0, 0.0, 1.0], side * SEAT_SPLAY);
+        }
+        if let Some(t) = tail {
+            self.turn_about(m, &parents, t, [1.0, 0.0, 0.0], SEAT_TAIL);
+        }
+    }
+
+    /// Turn joint `j` and the joints below it by `angle` about the unit `axis` through the joint.
+    fn turn_about(&self, m: &mut [Affine], parents: &[Option<usize>], j: usize, axis: [f32; 3], angle: f32) {
         let Some(o) = m.get(j).map(|a| a.apply(self.bones.rest_position.get(j).copied().unwrap_or_default())) else { return };
         let (s, c) = angle.sin_cos();
-        let rot = |v: [f32; 3]| [c * v[0] + s * v[2], v[1], -s * v[0] + c * v[2]];
+        let k = axis;
+        // Rodrigues: v c + (k x v) s + k (k . v)(1 - c).
+        let rot = |v: [f32; 3]| {
+            let kv = k[0] * v[0] + k[1] * v[1] + k[2] * v[2];
+            let x = [k[1] * v[2] - k[2] * v[1], k[2] * v[0] - k[0] * v[2], k[0] * v[1] - k[1] * v[0]];
+            [0, 1, 2].map(|i| v[i] * c + x[i] * s + k[i] * kv * (1.0 - c))
+        };
         let under = |mut i: usize| loop {
             if i == j {
                 break true;
@@ -636,6 +713,9 @@ impl HeroAnim {
                     self.turn_about_up(&mut m, &parents, j, a);
                 }
             }
+        }
+        if self.seat {
+            self.apply_seat(&mut m);
         }
         m
     }

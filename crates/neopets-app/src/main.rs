@@ -47,6 +47,7 @@ mod orbit;
 mod pattern;
 mod audio_view;
 mod hud_view;
+mod export_save;
 mod import_save;
 mod book_view;
 mod menu_view;
@@ -743,7 +744,7 @@ fn main() {
     let bare = std::env::args().len() <= 1;
     // `--setup`: the Setup screen (choose the ISO, make the shortcuts) even with a usable ISO.
     let mut setup_wanted = false;
-    let mut args = std::env::args().skip(1);
+    let mut args = std::env::args().skip(1).peekable();
     let mut explicit = None;
     let mut smoke_test = false;
     let mut screenshot = None;
@@ -771,6 +772,7 @@ fn main() {
     // and load it into a rebuilt game.
     let mut save_test = false;
     let mut import_save: Option<Option<std::path::PathBuf>> = None;
+    let mut export_save: Option<(String, Option<std::path::PathBuf>)> = None;
     let mut render: Option<(u32, u32, u32, u32)> = None;
     let mut render_cue: Option<(u32, i32)> = None;
     // `--effects-check`: run SPEC-0034's per-tick vectors 70 to 72 on the disc's records.
@@ -871,6 +873,12 @@ fn main() {
             // `--import-save [card or file]`: copy the original's saves from a PS2 memory card
             // (with no place, every PCSX2 card) into the save file, then exit (import_save.rs).
             import_save = Some(args.next().map(std::path::PathBuf::from));
+        } else if arg == "--export-save" {
+            // `--export-save PICKS [card]`: put saves on a PS2 memory card (PICKS: `9>3,2>4`, your
+            // slot to the card's slot; with no card, PCSX2's slot 1), then exit (export_save.rs).
+            let picks = args.next().unwrap_or_default();
+            let card = args.next_if(|a| !a.starts_with("--")).map(std::path::PathBuf::from);
+            export_save = Some((picks, card));
         } else if arg == "--title" {
             title = true;
         } else if arg == "--autoplay" {
@@ -926,6 +934,16 @@ fn main() {
         title = true;
     }
     let root = std::env::current_dir().expect("Current directory");
+    if let Some((picks, card)) = export_save {
+        match iso_path(&root, explicit.clone()).and_then(|p| export_save::world_ids(&p)).and_then(|ids| export_save::run_cli(&picks, card, &ids)) {
+            Ok(lines) => lines.iter().for_each(|l| println!("{l}")),
+            Err(e) => {
+                eprintln!("{e}");
+                std::process::exit(1)
+            }
+        }
+        return;
+    }
     let result = iso_path(&root, explicit).and_then(|path| {
         let mut disc = Disc::open(&path)?;
         let name = disc.verify_neopets()?;
@@ -8726,6 +8744,10 @@ fn play_trace(
                 (forward, side) = fs;
             }
         }
+        // NEOPETS_DEV_WHINNY=tick: the hero put beside the nearest roaming Whinny (Whinny riding).
+        if std::env::var("NEOPETS_DEV_WHINNY").ok().and_then(|v| v.trim().parse::<u64>().ok()) == Some(play.ticks) {
+            play.diag_beside_whinny();
+        }
         // Around a diagnostic switch the stick rests (the chord needs a standing hero).
         if switch_at.iter().any(|&k| play.ticks + 30 >= k && play.ticks <= k + 60) {
             (forward, side) = (0.0, 0.0);
@@ -9660,10 +9682,14 @@ fn play_frame(
     mut pass1_materials: ResMut<Assets<pass1::Pass1Material>>,
     mut images: ResMut<Assets<Image>>,
     mut hero_stamp: Local<Option<(u64, bool, usize, usize)>>,
-    (skin_assets, mut joint_query, mut hero_joints, menu): (Res<gpu_skin::SkinAssets>, Query<&mut GlobalTransform, With<gpu_skin::SkinJoint>>, Local<Vec<Entity>>, Option<Res<menu_view::Menu>>),
+    (skin_assets, mut joint_query, mut hero_joints, menu, mods): (Res<gpu_skin::SkinAssets>, Query<&mut GlobalTransform, With<gpu_skin::SkinJoint>>, Local<Vec<Entity>>, Option<Res<menu_view::Menu>>, Option<Res<mod_manager::Mods>>),
 ) {
     let _span = crate::perf::span("play_frame");
     let Some(mut state) = play else { return };
+    // Whinny riding (play/riding.rs): the Mods page's switch, this run.
+    if let Some(m) = mods.as_deref() {
+        state.play.whinny_riding = m.whinny_riding_on();
+    }
     // The main menu with nothing behind it (the user's request of 2026-12-07): the hero is not
     // built before a game is under the pages; a quit game's goes.
     if menu.as_deref().is_some_and(|m| !m.flow.game_on) {
@@ -9676,7 +9702,9 @@ fn play_frame(
         }
         return;
     }
-    let p = state.play.player.loco.position();
+    let mut p = state.play.player.loco.position();
+    // On a Whinny the hero is drawn on its back (play/riding.rs).
+    p[1] += state.play.ride_lift();
     let f = state.play.player.loco.facing;
     // Characters face +Z in model space (SPEC-0004); turn that onto the facing.
     let rotation = Quat::from_rotation_y(f[0].atan2(f[2]));
@@ -9953,6 +9981,11 @@ fn dev_script(play: &mut play::Play, input: &mut neopets_sim::hero::HeroInput) {
             let pack = play.world.pack;
             play.display_mask.insert(pack, word);
         }
+    }
+    // NEOPETS_DEV_WHINNY=tick: the hero put beside the nearest roaming Whinny, facing it, for
+    // Whinny riding's pictures (with NEOPETS_WHINNY_RIDING and NEOPETS_TRACE_SQUARE).
+    if std::env::var("NEOPETS_DEV_WHINNY").ok().and_then(|v| v.trim().parse::<u64>().ok()) == Some(t) {
+        play.diag_beside_whinny();
     }
     // NEOPETS_DEV_CARRY=tick: the hero picks up the first Miamouse, for a picture.
     if std::env::var("NEOPETS_DEV_CARRY").ok().and_then(|v| v.trim().parse::<u64>().ok()) == Some(t) {

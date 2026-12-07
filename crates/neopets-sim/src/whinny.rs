@@ -16,9 +16,9 @@ use crate::rng::Rng;
 use crate::walker::{Gait, Walker};
 
 /// Animation ids of the Whinny's locomotion slots: idle 0, walk (mode 0) 2, run (mode 2) 3.
-const IDLE: u32 = 0;
-const WALK: u32 = 2;
-const RUN: u32 = 3;
+pub const IDLE: u32 = 0;
+pub const WALK: u32 = 2;
+pub const RUN: u32 = 3;
 
 /// A pen (SetWhinnyPenmesh / SetWhinnySwitches): the inner-area and entrance navmesh ids, the
 /// pen point (a locator) and the occupied flag.
@@ -69,6 +69,23 @@ impl Default for Whinny {
 impl Whinny {
     pub fn penned(&self) -> bool {
         self.mode == Mode::Penned
+    }
+
+    /// Whether the hero may get on (Whinny riding, this build's mod: not in the original game):
+    /// wandering or fleeing, not led to a pen or in one.
+    pub fn rideable(&self) -> bool {
+        matches!(self.mode, Mode::Wander | Mode::Flee)
+    }
+
+    /// After a ride (this build's mod): the routine starts again from wandering, with no target
+    /// and no flight under way.
+    pub fn after_ride(&mut self) {
+        self.mode = Mode::Wander;
+        self.target = None;
+        self.timer = 0;
+        self.run = false;
+        self.flee_step = 0;
+        self.flee_ticks = 0;
     }
 
     fn inside(meshes: &[NavMesh], mesh: usize, p: Vec3) -> bool {
@@ -311,6 +328,26 @@ mod tests {
         assert_eq!(wh.mode, Mode::Flee, "8.0 keeps fleeing");
         wh.tick(&mut w, &m, &mut pens, [18.1, 0.0, 10.0], &mut rng);
         assert_eq!(wh.mode, Mode::Wander);
+    }
+
+    #[test]
+    fn a_roaming_whinny_can_be_ridden_and_wanders_after() {
+        // Whinny riding (this build's mod): wandering and fleeing Whinnies take a rider, led and
+        // penned ones do not; after the ride the routine starts again from wandering.
+        let m = meshes();
+        let mut rng = Rng::seeded(1);
+        let mut w = Walker::new([10.0, 0.0, 10.0], [1.0, 0.0, 0.0], 1.0, 5.5, 2);
+        let mut pens: Vec<Pen> = Vec::new();
+        let mut wh = Whinny::default();
+        assert!(wh.rideable(), "wandering");
+        wh.tick(&mut w, &m, &mut pens, [14.0, 0.0, 10.0], &mut rng);
+        assert!(wh.mode == Mode::Flee && wh.rideable(), "fleeing");
+        wh.after_ride();
+        assert_eq!(wh.mode, Mode::Wander);
+        for mode in [Mode::Lead, Mode::Penned] {
+            wh.mode = mode;
+            assert!(!wh.rideable(), "{mode:?}");
+        }
     }
 
     #[test]

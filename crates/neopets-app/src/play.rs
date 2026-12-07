@@ -20,6 +20,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
 mod autopilot;
+mod riding;
 pub use autopilot::Autopilot;
 
 const UP: [f32; 3] = [0.0, 1.0, 0.0];
@@ -1925,6 +1926,11 @@ pub struct Play {
     /// texts (the "Buy %s" template at 0x319528 and "Exorbitant!" at 0x315A48).
     pub buyable: Option<usize>,
     buy_caption: Option<Vec<u8>>,
+    /// Whinny riding (mod_manager.rs sets it each frame; play/riding.rs): on this run, the ride
+    /// under way, and the Whinnies walking back onto their ground after one.
+    pub whinny_riding: bool,
+    mounted: Option<riding::Mounted>,
+    trotting: Vec<riding::Trot>,
     pub price_lines: [(i32, u32); 2],
     buy_template: Vec<u8>,
     pub exorbitant: Vec<u8>,
@@ -3055,6 +3061,9 @@ impl Play {
             outfits: [outfit, 512],
             buyable: None,
             buy_caption: None,
+            whinny_riding: std::env::var_os("NEOPETS_WHINNY_RIDING").is_some(),
+            mounted: None,
+            trotting: Vec::new(),
             price_lines: [(0, 0); 2],
             buy_template: boot_string(&boot_bytes, 0x0031_9528),
             exorbitant: boot_string(&boot_bytes, 0x0031_5A48),
@@ -14426,6 +14435,8 @@ impl Play {
         // SPEC-0052 Control locks: the script hold, a running camera play and a moving fade
         // take the hero's input; a scripted walk (SPEC-0033 4A.4 and 4A.5) steers it instead.
         // The script button query (IsButtonPressed) reads the pad, not the hero's input.
+        // Whinny riding (play/riding.rs): the rider has only the stick and Square.
+        self.ride_input(&mut input);
         self.button_square = input.square;
         self.player.square_held = input.square_held;
         if self.held || self.cut.is_some_and(|c| c.state == 1) || self.fade.moving() {
@@ -14459,7 +14470,7 @@ impl Play {
         self.square_now = input.square;
         self.state.hero.fire = input.attack;
         self.state.hero.fire_held = input.attack_held;
-        self.save_point_step(input.square);
+        self.save_point_step(input.square && !self.riding());
         self.music_step();
         // The attack press edge enters state 13 from the ground states (SPEC-0036); the step
         // then runs every tick and decides the clip.
@@ -14622,10 +14633,30 @@ impl Play {
                 self.player.loco.idle = self.player.idle.pick(self.player.weapon_drawn, input.l2, clip.action, clip.progress, &mut |lo, hi| rng.range(lo, hi));
             }
             // While the guard timer runs the idle hero holds the shield up (animation 63).
-            let id = if self.player.loco.state == hero_states::STANCE && self.player.guard_timer > 0 { 63 } else { self.player.loco.action() };
+            // Riding a Whinny the hero plays his base idle, seated (play/riding.rs).
+            let id = if self.riding() {
+                0
+            } else if self.player.loco.state == hero_states::STANCE && self.player.guard_timer > 0 {
+                63
+            } else {
+                self.player.loco.action()
+            };
             self.player.hero.request(id, force);
         }
         self.player.loco.haste = self.cheats.haste_factor();
+        // NEOPETS_TRACE_BONES (diagnostic): the hero's skeleton once, each joint's parent and rest place.
+        if self.ticks == 2 && std::env::var_os("NEOPETS_TRACE_BONES").is_some() {
+            let b = self.player.hero.bones();
+            for (i, (p, r)) in b.parents.iter().zip(&b.rest_position).enumerate() {
+                println!("BONE {i} parent {p:?} rest {:.3} {:.3} {:.3}", r[0], r[1], r[2]);
+            }
+            if let Some(c) = self.characters.iter().find(|c| c.whinny.is_some()) {
+                let b = c.anim.bones();
+                for (i, (p, r)) in b.parents.iter().zip(&b.rest_position).enumerate() {
+                    println!("WHINNY BONE {i} parent {p:?} rest {:.3} {:.3} {:.3}", r[0], r[1], r[2]);
+                }
+            }
+        }
         // A joiner's player 1 plays at the host's rate (set with the host's state).
         if !self.net_follow {
             self.player.hero.set_rate(self.player.loco.rate * self.player.loco.haste_rate());
@@ -14756,7 +14787,11 @@ impl Play {
         // The interaction chooser: a talk candidate claims Square before the doors.
         self.talk_prompt = false;
         self.book_prompt = false;
-        if !self.dialogue_open && !self.buy_step() && !self.talk_step() && !self.catch_step() && !self.block_step() {
+        // Whinny riding (play/riding.rs): on a Whinny its Get Off claims Square before anything
+        // else (no doors, talk or shops while riding); beside one, Ride Whinny comes after the
+        // block test.
+        let riding = self.riding();
+        if !self.dialogue_open && !(riding && self.ride_offer_step()) && !self.buy_step() && !self.talk_step() && !self.catch_step() && !self.block_step() && !(!riding && self.ride_offer_step()) {
             // A joiner (net.rs) takes no doors of its own: the host's world changes arrive as
             // welcomes.
             if !self.net_follow {
@@ -14914,6 +14949,8 @@ impl Play {
         if self.player.loco.state == hero_states::HELD {
             self.player.root_step = [0.0; 3];
         }
+        // On a Whinny the ride's speed carries the hero, not his clip (play/riding.rs).
+        self.ride_speed_step();
         self.head_look_step();
         let (at, facing) = (self.player.loco.position(), self.player.loco.facing);
         if std::env::var_os("NEOPETS_NO_CHAINS").is_none() {
@@ -15158,6 +15195,10 @@ impl Play {
         // herd them (the user's request; they answered player 1 alone).
         let heroes: Vec<[f32; 3]> = std::iter::once(hero).chain(self.others.iter().filter(|o| o.down.is_none()).map(|o| o.loco.position())).collect();
         let nearest = |at: [f32; 3]| heroes.iter().copied().min_by(|a, b| ((a[0] - at[0]).powi(2) + (a[2] - at[2]).powi(2)).total_cmp(&((b[0] - at[0]).powi(2) + (b[2] - at[2]).powi(2)))).unwrap_or(hero);
+        // Whinny riding (play/riding.rs): the ridden Whinny follows the hero and those walking
+        // home take their step; neither runs the routine.
+        self.ride_tick();
+        let ride_busy = self.ride_busy();
         // Whinnies: routine, group count after each member (SPEC-0049), motion-record tick.
         let world = &mut self.world;
         let (mut members, mut penned_now) = (0, 0);
@@ -15165,7 +15206,7 @@ impl Play {
             members += 1;
             penned_now += c.whinny.as_ref().is_some_and(|w| w.penned()) as usize;
         }
-        for c in self.characters.iter_mut().filter(|c| c.pack == world.pack && !c.held && !c.inactive) {
+        for c in self.characters.iter_mut().filter(|c| c.pack == world.pack && !c.held && !c.inactive && !ride_busy.contains(&c.id)) {
             let (Some(wk), Some(wh)) = (c.walker.as_mut(), c.whinny.as_mut()) else { continue };
             let was = wh.penned();
             let id = wh.tick(wk, &world.navmeshes, &mut world.pens, nearest(c.position), &mut self.rng);
@@ -23191,7 +23232,7 @@ impl Play {
             self.characters
                 .iter()
                 // The carried Miamouse sits in his hands: its body pushing him made him wander (user's report 18).
-                .filter(|c| self.pack_drawn(c.pack) && !c.inactive && c.dying.is_none() && c.hp > 0 && !c.enemy.as_ref().is_some_and(|e| e.is_dead()) && Some(c.id) != self.pet_char && Some(c.id) != self.player.carried)
+                .filter(|c| self.pack_drawn(c.pack) && !c.inactive && c.dying.is_none() && c.hp > 0 && !c.enemy.as_ref().is_some_and(|e| e.is_dead()) && Some(c.id) != self.pet_char && Some(c.id) != self.player.carried && Some(c.id) != self.ridden())
                 .filter_map(|c| c.row.map(|r| (c.position, r.radius, r.height, c.id, c.townsfolk.is_some())))
                 .filter(|(q, ..)| (q[0] - hero_at[0]).powi(2) + (q[1] - hero_at[1]).powi(2) + (q[2] - hero_at[2]).powi(2) < 400.0)
                 .collect()

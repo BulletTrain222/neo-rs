@@ -35,7 +35,8 @@ fn original_save(path: &Path) -> Result<Vec<u8>, String> {
         return original_save(&file);
     }
     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
-    let save = if bytes.len() == memcard::CARD_SIZE { memcard::read_file(&bytes, memcard::FOLDER, memcard::SAVE_NAME).ok_or("no Neopets save on this memory card")? } else { bytes };
+    let card = bytes.len() == memcard::CARD_SIZE || bytes.starts_with(b"Sony PS2 Memory Card Format ");
+    let save = if card { memcard::read_file(&bytes, memcard::FOLDER, memcard::SAVE_NAME).ok_or("no Neopets save on this memory card")? } else { bytes };
     if save.len() != save::ORIGINAL_FILE_SIZE {
         return Err(format!("not a PS2 memory card or a Neopets save file ({} bytes)", save.len()));
     }

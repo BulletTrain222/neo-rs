@@ -15,12 +15,9 @@ fn card_file() -> String {
     std::env::var("NEOPETS_CARD_FILE").unwrap_or_else(|_| "private/emulator/Mcd002.ps2".to_string())
 }
 
-/// The slot as the original can load it: key B must name one of its worlds (the hero starts there;
-/// SPEC-0025 Loading, step 5), and key A must not read as an empty slot. Key C is never read.
+/// The slot as the original can load it (the export's rule, export_save.rs).
 fn loadable(slot: &Slot, ids: &[u32]) -> Option<Slot> {
-    let mut s = slot.clone();
-    s.set_key(2, -1);
-    (s.present() && s.key(1) >= 0 && save::reverse(ids, s.key(1) as u32) < ids.len()).then_some(s)
+    crate::export_save::for_card(slot, ids).ok()
 }
 
 /// Write `rows` as the card's whole save file. A card that was there is kept beside it as `.bak`, and

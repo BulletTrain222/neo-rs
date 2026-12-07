@@ -34,16 +34,18 @@ mod imp {
         }
     }
 
-    pub fn pick_iso(start: Option<&Path>) -> Result<Option<PathBuf>, String> {
+    /// The file window: `kind` names the files shown (with `spec`, their pattern), `title` heads it.
+    pub fn pick_file(start: Option<&Path>, kind: &str, spec: &str, title: &str) -> Result<Option<PathBuf>, String> {
         let _com = Com::new();
+        let (kind, spec, title) = (HSTRING::from(kind), HSTRING::from(spec), HSTRING::from(title));
         unsafe {
             let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).map_err(|e| e.to_string())?;
             let filters = [
-                COMDLG_FILTERSPEC { pszName: w!("Disc images (*.iso)"), pszSpec: w!("*.iso") },
+                COMDLG_FILTERSPEC { pszName: PCWSTR(kind.as_ptr()), pszSpec: PCWSTR(spec.as_ptr()) },
                 COMDLG_FILTERSPEC { pszName: w!("All files (*.*)"), pszSpec: w!("*.*") },
             ];
             dialog.SetFileTypes(&filters).map_err(|e| e.to_string())?;
-            let _ = dialog.SetTitle(w!("Choose your Neopets: The Darkest Faerie disc image"));
+            let _ = dialog.SetTitle(&title);
             if let Ok(o) = dialog.GetOptions() {
                 let _ = dialog.SetOptions(o | FOS_FILEMUSTEXIST | FOS_FORCEFILESYSTEM);
             }
@@ -115,12 +117,26 @@ mod imp {
 pub fn pick_iso(start: Option<&Path>) -> Result<Option<PathBuf>, String> {
     #[cfg(windows)]
     {
-        imp::pick_iso(start)
+        imp::pick_file(start, "Disc images (*.iso)", "*.iso", "Choose your Neopets: The Darkest Faerie disc image")
     }
     #[cfg(not(windows))]
     {
         let _ = start;
         Err("No file window here: drop the ISO onto the window.".into())
+    }
+}
+
+/// The Windows file window for a PS2 memory card (the export's card; export_save.rs), like
+/// `pick_iso`.
+pub fn pick_card(start: Option<&Path>) -> Result<Option<PathBuf>, String> {
+    #[cfg(windows)]
+    {
+        imp::pick_file(start, "PS2 memory cards (*.ps2)", "*.ps2", "Choose the PS2 memory card to put your saves on")
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = start;
+        Err("No file window here: drop the card onto the window.".into())
     }
 }
 

@@ -52,6 +52,10 @@ Some mods come with the game and are on the Mods page's **Built-in** tab:
 - **Readable signs:** the signposts' boards show the words their Examine prompt gives, in the
   game's own lettering, instead of the made-up script painted on them. The words are read from
   your disc when a world loads. Shop signs (pictures) and gravestones keep their look.
+- **Whinny riding:** Square beside a Whinny in the fields gets on its back, and the stick rides
+  it, faster than running. Square again gets off. While riding there is no attacking, jumping,
+  doors, talking or saving; a hit or a cutscene gets you off. One player only: it is off in
+  co-op. A Whinny ridden away from its field runs back to it.
 
 ## Rules
 

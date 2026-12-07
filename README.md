@@ -58,7 +58,7 @@ acts; dialogue, the journal, the map page, shops, items and petpets; cutscenes a
 original's Bink movies (with a custom decoder); music, sound effects and voices; local
 split-screen co-op for 2 to 4 players and online play for up to 4 (this build's own
 feature); display and graphics options; rebindable keyboard, mouse and gamepad controls; a
-Mods page with an input display, a speedrun timer, extra save slots and readable signs (mods in the mods folder
+Mods page with an input display, a speedrun timer, extra save slots, readable signs and Whinny riding (mods in the mods folder
 are listed and can be switched on, but what they add is not loaded yet).
 
 **Not there yet:** some boss and story details are still waiting on research. A headless run
@@ -243,6 +243,15 @@ kept beside it as `savegame-before-import.bin`. Slots past 4 show on the load sc
 **Extra save slots** on (**Options → Mods**). Cards are only read. A save from a USA copy of the
 game (`BASCUS-97367-0`) is expected.
 
+Saves can go the other way too: **Export to PS2** in the Setup window puts your saves on a PCSX2
+memory card, so the original game can load them. It opens PCSX2's slot 1 card (or **Choose
+card...** for another `.ps2` file or folder card). Click one of your saves, then the card slot
+it goes in (the original shows 4); repeat for more, then **Write to card**. Other games' saves
+on the card are left alone, the card as it was is kept in `private/saves/card-backups/`, and a
+new card file is made if the one chosen doesn't exist yet. Close the game in PCSX2 first (the
+card can't be written while PCSX2 has it open). Only saves made in a place the original game has
+can go (it shows which can't).
+
 ### Multiplayer (this build's feature)
 
 - **One computer:** 2 to 4 players in split screen. Open **Options → Multiplayer**, set
@@ -306,8 +315,9 @@ either way.
 | Option | Meaning |
 |---|---|
 | (none) | Start the game at its title screen (the Setup window first when there is no usable ISO) |
-| `--setup` | Open the Setup window: choose the ISO, make the Desktop and Start Menu shortcuts, import PS2 saves |
+| `--setup` | Open the Setup window: choose the ISO, make the Desktop and Start Menu shortcuts, import or export PS2 saves |
 | `--import-save [card]` | Copy the original's saves from a PS2 memory card (a PCSX2 `.ps2` file, a folder card or `savegame.01`; with none, every PCSX2 card) into empty save slots, print what went where and exit |
+| `--export-save <picks> [card]` | Put saves on a PS2 memory card for the original game: `9>3,2>4` puts save slot 9 in the card's slot 3 and slot 2 in its slot 4; the card is PCSX2's slot 1 card when none is given. Prints what went where and exits |
 | `--viewer` | Open the resource viewer |
 | `--play` | Start in the game (with other options) instead of the resource viewer |
 | `--title` | Start at the title screen (with `--play`) |
