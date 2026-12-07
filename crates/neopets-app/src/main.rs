@@ -57,6 +57,7 @@ mod cloud_view;
 mod storm_arena;
 mod movie_view;
 mod placeholder;
+mod sign_text;
 mod setup;
 mod win_shell;
 mod play;
@@ -1071,6 +1072,7 @@ fn main() {
         // `--autoplay`: the autopilot turns on once play has started.
         .insert_resource(AutoplayStart(autoplay))
         .add_systems(PreUpdate, press_keys.after(bevy::input::InputSystems))
+        .add_systems(Update, mod_manager::flip_signs)
         .init_resource::<BrowserView>()
         .init_resource::<SceneSigs>()
         .init_resource::<TextureView>()
@@ -3982,7 +3984,7 @@ fn sync_worlds(
     mut ext_materials: ResMut<Assets<scene_merge::OverlayMaterial>>,
     mut sigs: ResMut<SceneSigs>,
     mut pending_fresh: Local<Vec<WorldPart>>,
-    settings: Res<display::DisplaySettings>,
+    (settings, mods, art, mut sign_cache, mut signs_were): (Res<display::DisplaySettings>, Option<Res<mod_manager::Mods>>, Option<Res<hud_view::HudArt>>, Local<std::collections::HashMap<u32, Vec<sign_text::Sign>>>, Local<Option<bool>>),
 ) {
     let _span = crate::perf::span("sync_worlds");
     let (Some(state), Some(mut archive)) = (play, archive) else { return };
@@ -4039,6 +4041,18 @@ fn sync_worlds(
     if std::env::var_os("NEOPETS_NO_MASKTREE").is_some() {
         want.retain(|w| !matches!(w, WorldPart::MaskTree(..)));
     }
+    // Readable signs (sign_text.rs) switched on or off: the scenes are built again.
+    let readable = mods.as_deref().is_some_and(|m| m.readable_signs_on()) && art.is_some();
+    if signs_were.replace(readable).is_some_and(|was| was != readable) {
+        for (e, part) in &parts {
+            if matches!(part, WorldPart::Scene(..)) {
+                commands.entity(e).despawn();
+            }
+        }
+        shown.retain(|w| !matches!(w, WorldPart::Scene(..)));
+        built.retain(|k, _| !matches!(k, WorldPart::Scene(..)));
+        pending_fresh.retain(|k| !matches!(k, WorldPart::Scene(..)));
+    }
     if *shown == want {
         return;
     }
@@ -4069,6 +4083,8 @@ fn sync_worlds(
     pending_fresh.retain(|k| want.contains(k));
     let mut fresh: Vec<WorldPart> = std::mem::take(&mut *pending_fresh);
     let Archive { disc, index } = &mut *archive;
+    // The worlds whose scenes are drawn (Readable signs looks for each one's signs in every scene).
+    let drawn_packs: Vec<u32> = want.iter().filter_map(|w| if let WorldPart::Scene(q, _) = w { Some(*q) } else { None }).collect();
     // World parts are built until this frame's budget is spent and the rest on later frames, so
     // a load is several short frames rather than one long one.
     let started = std::time::Instant::now();
@@ -4337,6 +4353,39 @@ fn sync_worlds(
             // other drawn scenes are known.
             Ok(Some(m)) if matches!(*part, WorldPart::Scene(..)) => {
                 if let WorldPart::Scene(pack, _) = *part {
+                    let mut m = m;
+                    // Readable signs: each Examine sign's words on its board (sign_text.rs), the
+                    // signs of each world worked out once from its own disc data. A scene also
+                    // takes the other drawn world's signs, for its copies of that world's boards
+                    // (696 holds a low-detail copy of 1023's town).
+                    if let Some(art) = art.as_deref().filter(|_| readable) {
+                        let _load = crate::perf::span("load:signs");
+                        let started = std::time::Instant::now();
+                        let mut signs: Vec<sign_text::Sign> = Vec::new();
+                        for q in std::iter::once(pack).chain(drawn_packs.iter().copied().filter(|&q| q != pack)) {
+                            let own = sign_cache.entry(q).or_insert_with(|| {
+                                let read = index.read(disc, q).ok().and_then(|bytes| {
+                                    let chain = neopets_data::resource::walk_chunks(&bytes, None).ok()?;
+                                    Some(sign_text::signs_of(q, &bytes, &chain.chunks, &p.state))
+                                });
+                                read.unwrap_or_default()
+                            });
+                            signs.extend(own.iter().cloned());
+                        }
+                        let parts = art.parts();
+                        let report = sign_text::apply(&mut m, &signs, &sign_text::Font { f: parts.f, mem: parts.mem });
+                        // NEOPETS_TRACE_SIGNS: each world's Examine signs and the boards given their
+                        // words (diagnostic).
+                        if std::env::var_os("NEOPETS_TRACE_SIGNS").is_some() {
+                            for sg in signs.iter().filter(|s| s.pack == pack) {
+                                println!("SIGN {pack} trigger {} at {:.1},{:.1},{:.1}: {:?}", sg.trigger, sg.middle[0], sg.middle[1], sg.middle[2], String::from_utf8_lossy(&sg.text));
+                            }
+                            for r in &report {
+                                println!("BOARD {pack} {r}");
+                            }
+                            println!("SIGNS {pack}: {} signs looked for, {} boards, {:.1} ms", signs.len(), report.len(), started.elapsed().as_secs_f64() * 1000.0);
+                        }
+                    }
                     let _load = crate::perf::span("load:scene_textures");
                     built.insert(*part, scene_merge::Built::new(m, pack, &mut materials, &mut images));
                     fresh.push(*part);
@@ -6929,6 +6978,18 @@ fn play_trace(
             }
         }
     }
+    // NEOPETS_TRACE_SIGNS: this world's Examine signs and their words, as Readable signs finds
+    // them (sign_text.rs; diagnostic).
+    if std::env::var_os("NEOPETS_TRACE_SIGNS").is_some() {
+        let pack = play.world.pack;
+        if let Ok(bytes) = archive.index.read(&mut archive.disc, pack) {
+            if let Ok(chain) = neopets_data::resource::walk_chunks(&bytes, None) {
+                for sg in sign_text::signs_of(pack, &bytes, &chain.chunks, &play.state) {
+                    println!("SIGN {pack} trigger {} at {:.1},{:.1},{:.1}: {:?}", sg.trigger, sg.middle[0], sg.middle[1], sg.middle[2], String::from_utf8_lossy(&sg.text));
+                }
+            }
+        }
+    }
     if std::env::var_os("NEOPETS_TRACE_TRIGGERS").is_some() {
         for v in &play.world.all_volumes {
             println!("      trigger {} kind {} flags {:#x} mask {:#x} {:?}", v.index, v.kind, v.flags, v.mask, v.shape);
@@ -7010,6 +7071,32 @@ fn play_trace(
             println!("CORE {k} part {i}: {all} triangles, {solid} solid, {core} ground{}", at.map_or(String::new(), |p| format!(" at {:.1},{:.1},{:.1}", p.x, p.y, p.z)));
         }
     }
+    // NEOPETS_TRACE_NEAR_PARTS="x,y,z,r": the scene parts with a corner within r of a point, their texture and
+    // bounds, and the triangles (corners and UVs) of the small ones (diagnostic; for finding what a sign's board is).
+    for v in std::env::var("NEOPETS_TRACE_NEAR_PARTS").unwrap_or_default().split(';').map(|v| v.split(',').filter_map(|t| t.trim().parse::<f32>().ok()).collect::<Vec<f32>>()).filter(|v| v.len() == 4) {
+        let Ok(bytes) = archive.index.read(&mut archive.disc, play.world.pack) else { continue };
+        let Ok(chain) = neopets_data::resource::walk_chunks(&bytes, None) else { continue };
+        let Ok(m) = neopets_data::model::build_world(&bytes, &chain.chunks, u32::MAX) else { continue };
+        println!("NEAR {} [{}, {}, {}] within {}", play.world.pack, v[0], v[1], v[2], v[3]);
+        for (i, q) in m.parts.iter().enumerate() {
+            let near = q.positions.iter().any(|p| (p[0] - v[0]).hypot(p[1] - v[1]).hypot(p[2] - v[2]) <= v[3]);
+            if !near {
+                continue;
+            }
+            let span = |f: &dyn Fn(usize) -> f32, n: usize| (0..n).map(f).fold([f32::MAX, f32::MIN], |a, x| [a[0].min(x), a[1].max(x)]);
+            let n = q.positions.len();
+            let (px, py, pz) = (span(&|k| q.positions[k][0], n), span(&|k| q.positions[k][1], n), span(&|k| q.positions[k][2], n));
+            let (u, w) = (span(&|k| q.uvs[k][0], n), span(&|k| q.uvs[k][1], n));
+            let size = q.texture.map(|t| (m.textures[t].image.width, m.textures[t].image.height));
+            println!("  part {i}: {} triangles, tex {:?} {size:?} layer {:?} alpha {:x?} cull {:?} x {px:.1?} y {py:.1?} z {pz:.1?} u {u:.3?} v {w:.3?}", q.indices.len() / 3, q.texture, q.pass1.as_ref().map(|p| p.texture), q.alpha, q.cull);
+            if q.indices.len() / 3 <= 40 {
+                for t in q.indices.chunks_exact(3) {
+                    let c: Vec<String> = t.iter().map(|&k| format!("{:.2?} uv {:.3?}", q.positions[k as usize], q.uvs[k as usize])).collect();
+                    println!("    {}", c.join(" | "));
+                }
+            }
+        }
+    }
     // NEOPETS_TRACE_RAY="ex,ey,ez,dx,dy,dz": every scene triangle of this world that the ray meets, nearest first, for
     // finding what a report's picture shows at a pixel (diagnostic; run it with --pack for each world in sight).
     for v in std::env::var("NEOPETS_TRACE_RAY").unwrap_or_default().split(';').map(|v| v.split(',').filter_map(|t| t.trim().parse::<f32>().ok()).collect::<Vec<f32>>()).filter(|v| v.len() == 6) {
@@ -7042,7 +7129,21 @@ fn play_trace(
                 let uv = [mix(&|k| q.uvs[k][0]), mix(&|k| q.uvs[k][1])];
                 let colour: [f32; 4] = std::array::from_fn(|n| mix(&|k| q.colors[k][n]));
                 let shown = q.zone.is_none_or(|z| play.zone_visible(play.world.pack, z));
-                hits.push((at, format!("part {i} {} pass {} bucket {:?} alpha {:x?} tex {:?} uv {uv:.2?} colour {colour:.2?} zone {:?} shown {shown} cull {:?} corners {a:.1?} {b:.1?} {c:.1?}", if det > 0.0 { "front" } else { "back" }, q.pass, q.bucket, q.alpha, q.texture, q.zone, q.cull)));
+                // The second layer, when the part has one: its texture group and where the ray meets it.
+                let layer = q.pass1.as_ref().filter(|p| p.uvs.len() == q.uvs.len()).map(|p| (p.texture, [mix(&|k| p.uvs[k][0]), mix(&|k| p.uvs[k][1])], p.uv_mode, p.alpha));
+                // NEOPETS_TRACE_RAY_TEXTURES: also write the textures the ray meets to private/ray-textures/.
+                if std::env::var_os("NEOPETS_TRACE_RAY_TEXTURES").is_some() {
+                    for t in q.texture.into_iter().chain(q.pass1.as_ref().map(|p| p.texture)) {
+                        let image = &m.textures[t].image;
+                        let path = std::path::Path::new("private/ray-textures").join(format!("r{}_t{t}.png", play.world.pack));
+                        if !path.exists() && std::fs::create_dir_all("private/ray-textures").is_ok() {
+                            if let Ok(png) = neopets_data::png::encode_rgba(image.width, image.height, &image.rgba) {
+                                let _ = std::fs::write(&path, png);
+                            }
+                        }
+                    }
+                }
+                hits.push((at, format!("part {i} {} pass {} bucket {:?} alpha {:x?} tex {:?} uv {uv:.2?} layer {layer:.2?} colour {colour:.2?} zone {:?} shown {shown} cull {:?} corners {a:.1?} {b:.1?} {c:.1?}", if det > 0.0 { "front" } else { "back" }, q.pass, q.bucket, q.alpha, q.texture, q.zone, q.cull)));
             }
         }
         // The plants whose place is within 12 units of the ray, seen from above.

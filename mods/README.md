@@ -49,6 +49,9 @@ Some mods come with the game and are on the Mods page's **Built-in** tab:
 - **Extra save slots:** the load and save screens show 8 save slots instead of the original's 4,
   and 4 more each time they are all used, with no limit.
   Saves in slots 5 to 8 stay in the save file while it is off and come back when it is on.
+- **Readable signs:** the signposts' boards show the words their Examine prompt gives, in the
+  game's own lettering, instead of the made-up script painted on them. The words are read from
+  your disc when a world loads. Shop signs (pictures) and gravestones keep their look.
 
 ## Rules
 

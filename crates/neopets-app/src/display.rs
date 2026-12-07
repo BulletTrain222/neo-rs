@@ -35,7 +35,7 @@ const MODES: [&str; 3] = ["Windowed", "Borderless", "Fullscreen"];
 /// Window sizes offered when the monitor lists no video modes.
 const FALLBACK_SIZES: [(u32, u32); 8] = [(3840, 2160), (2560, 1440), (1920, 1200), (1920, 1080), (1600, 900), (1280, 960), (1280, 720), (1024, 768)];
 /// The settings window's rows (the Display, Gameplay, Multiplayer, Sound and Mods pages').
-pub const ROWS: usize = 93;
+pub const ROWS: usize = 94;
 /// The Sound page's rows (page 3): Master, Music, Ambience, Sound effects, Voices, Jingles,
 /// Menu sounds, Movies.
 pub const SOUND_ROWS: [usize; 8] = [53, 54, 55, 56, 57, 58, 59, 60];
@@ -89,7 +89,7 @@ pub fn tabs(page: u8) -> &'static Tabs {
     }
 }
 /// The headings over groups of a tabbed page's rows: (the row they come before, text).
-pub const HEADINGS: [(usize, &str); 20] = [
+pub const HEADINGS: [(usize, &str); 21] = [
     (0, "Window"),
     (FOV_ROW, "Picture"),
     (16, "Speed"),
@@ -109,6 +109,7 @@ pub const HEADINGS: [(usize, &str); 20] = [
     (INPUT_ROW, "Input display"),
     (TIMER_ROW, "Speedrun timer"),
     (SAVES_ROW, "Save slots"),
+    (SIGNS_ROW, "Signs"),
     (MOD_ROWS[0], "Your mods (a later one wins)"),
 ];
 /// The rows drawn as a button (an action, not a choice): start or stop local co-op, host, join,
@@ -213,7 +214,9 @@ pub const TIMER_ROW: usize = 86;
 pub const TIMER_ROWS: [usize; 3] = [TIMER_ROW, 87, 88];
 /// The Extra save slots row (user report 213).
 pub const SAVES_ROW: usize = 89;
-pub const BUILT_IN_ROWS: [usize; 8] = [INPUT_ROW, 69, 70, 71, TIMER_ROW, 87, 88, SAVES_ROW];
+/// The Readable signs row (sign_text.rs; the user's idea of 2026-12-03).
+pub const SIGNS_ROW: usize = 93;
+pub const BUILT_IN_ROWS: [usize; 9] = [INPUT_ROW, 69, 70, 71, TIMER_ROW, 87, 88, SAVES_ROW, SIGNS_ROW];
 pub const MOD_ROWS: [usize; 12] = [72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83];
 pub const RELOAD_ROW: usize = 84;
 pub const FOLDER_ROW: usize = 85;
@@ -849,6 +852,8 @@ impl DisplaySettings {
             // The Difficulty row's value (show_window adds the recommendation and Auto's level).
             ("Difficulty".into(), neopets_sim::difficulty::label(self.difficulty).into()),
             ("Difficulty chart".into(), "Show the chart".into()),
+            // Readable signs (sign_text.rs; its value from mod_manager.rs).
+            ("Readable signs".into(), String::new()),
         ]
     }
 
@@ -1574,6 +1579,7 @@ const HELP: [&str; ROWS + 1] = [
     "On: the developer tools work: F1 (or LB + L3 + A) the developer menu, F2 the free camera, F3 the performance overlay, F4 and F5 pause and step, F6 the info panel, F7 the autopilot, F8 save a view, F9 save states, F12 name what is in the middle of the screen. Off: those keys do nothing, and turning it off closes the tools and ends the cheats. End's bug report works either way.",
     "Optional co-op difficulty scaling, not in the original game. Normal (the default) keeps the original game's enemies. 2, 3 or 4 players: for each player past the first, hostile enemies get +50% health and +3% damage, bosses +85% health and +10% damage. Auto follows the players in the game. Online, the host's setting applies.",
     "Shows the chart of each difficulty's enemy and boss health and damage.",
+    "On: the signposts' boards show the words their Examine prompt gives, in the game's own lettering, instead of the made-up script painted on them. The words come from your game disc. Shop signs and gravestones keep their pictures. A built-in mod. Not in the original game.",
     "Back to Options.",
 ];
 
@@ -2040,6 +2046,11 @@ pub fn show_window(
             (true, false) => "On (8 slots)".into(),
             (false, _) => "Off (4 slots)".into(),
         };
+        shown[SIGNS_ROW].1 = match (mods.readable_signs, mods.safe) {
+            (true, true) => "Off this run".into(),
+            (true, false) => "On".into(),
+            (false, _) => "Off".into(),
+        };
         for (k, &row) in MOD_ROWS.iter().enumerate() {
             shown[row] = match mods.row(k) {
                 Some(r) => r,
@@ -2363,7 +2374,7 @@ mod tests {
         // Every heading comes before a row of a tabbed page.
         assert!(HEADINGS.iter().all(|h| page_rows(0).contains(&h.0) || page_rows(2).contains(&h.0) || page_rows(MODS_PAGE).contains(&h.0)));
         // The Mods page: the built-in rows, then a row per mod found (one while none is).
-        assert_eq!(visible_rows(MODS_PAGE, 0, 2, 0, 0), [TAB_FOCUS, 68, 69, 70, 71, TIMER_ROW, 87, 88, SAVES_ROW, ROWS]);
+        assert_eq!(visible_rows(MODS_PAGE, 0, 2, 0, 0), [TAB_FOCUS, 68, 69, 70, 71, TIMER_ROW, 87, 88, SAVES_ROW, SIGNS_ROW, ROWS]);
         assert_eq!(visible_rows(MODS_PAGE, 1, 2, 0, 0), [TAB_FOCUS, 72, RELOAD_ROW, FOLDER_ROW, ROWS]);
         assert_eq!(visible_rows(MODS_PAGE, 1, 2, 0, 3).iter().filter(|r| MOD_ROWS.contains(r)).count(), 3);
         assert_eq!(HELP.len(), ROWS + 1);

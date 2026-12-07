@@ -58,7 +58,7 @@ acts; dialogue, the journal, the map page, shops, items and petpets; cutscenes a
 original's Bink movies (with a custom decoder); music, sound effects and voices; local
 split-screen co-op for 2 to 4 players and online play for up to 4 (this build's own
 feature); display and graphics options; rebindable keyboard, mouse and gamepad controls; a
-Mods page with an input display, a speedrun timer and extra save slots (mods in the mods folder
+Mods page with an input display, a speedrun timer, extra save slots and readable signs (mods in the mods folder
 are listed and can be switched on, but what they add is not loaded yet).
 
 **Not there yet:** some boss and story details are still waiting on research. A headless run

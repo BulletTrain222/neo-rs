@@ -112,7 +112,7 @@ Playing
   PlayStation controllers work.
 - Options also has Display, Gameplay, Sound and Multiplayer pages (split screen for 2 to 4
   players on one computer, and online play), and a Mods page: the input display, a speedrun
-  timer, extra save slots, and the mods you put in the mods folder (mods\\README.txt says
+  timer, extra save slots, readable signs, and the mods you put in the mods folder (mods\\README.txt says
   how).
 - Found a bug? Press End right when it happens, type what went wrong and press Enter, then
   Enter again: the game packs a report (private\\reports\\NNN.zip), shows it in File Explorer

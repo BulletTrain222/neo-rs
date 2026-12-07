@@ -113,6 +113,9 @@ pub struct Mods {
     /// Extra save slots (user reports 213 and 336): the load and save screens show 8 slots
     /// instead of the original's 4, and 4 more each time all of them are in use (no limit).
     pub extra_saves: bool,
+    /// Readable signs (sign_text.rs; the user's idea of 2026-12-03): the signposts' boards show
+    /// the words their Examine prompt gives instead of the disc's made-up script.
+    pub readable_signs: bool,
     /// The Best times row was pressed once: a second press clears them (not saved).
     pub clear_armed: bool,
     /// A request to clear the best times, taken by the timer.
@@ -124,7 +127,7 @@ pub struct Mods {
 
 impl Default for Mods {
     fn default() -> Self {
-        Self { input_display: false, input_corner: 0, input_size: 1, input_style: 0, speedrun: false, speedrun_cutscenes: true, extra_saves: false, clear_armed: false, clear_best: false, installed: Vec::new(), safe: false }
+        Self { input_display: false, input_corner: 0, input_size: 1, input_style: 0, speedrun: false, speedrun_cutscenes: true, extra_saves: false, readable_signs: false, clear_armed: false, clear_best: false, installed: Vec::new(), safe: false }
     }
 }
 
@@ -149,6 +152,7 @@ impl Mods {
                 "speedrun timer" => s.speedrun = v == "on",
                 "speedrun cutscenes" => s.speedrun_cutscenes = v != "off",
                 "extra save slots" => s.extra_saves = v == "on",
+                "readable signs" => s.readable_signs = v == "on",
                 k @ ("mod on" | "mod off") if !v.is_empty() && !s.installed.iter().any(|m| m.folder == v) => {
                     s.installed.push(Installed { folder: v.to_string(), on: k == "mod on", manifest: None, problems: Vec::new() });
                 }
@@ -168,6 +172,7 @@ impl Mods {
         t += &format!("speedrun timer = {}\n", if self.speedrun { "on" } else { "off" });
         t += &format!("speedrun cutscenes = {}\n", if self.speedrun_cutscenes { "on" } else { "off" });
         t += &format!("extra save slots = {}\n", if self.extra_saves { "on" } else { "off" });
+        t += &format!("readable signs = {}\n", if self.readable_signs { "on" } else { "off" });
         for m in &self.installed {
             t += &format!("mod {} = {}\n", if m.on { "on" } else { "off" }, m.folder);
         }
@@ -181,6 +186,8 @@ impl Mods {
         // NEOPETS_EXTRA_SAVES=1 (diagnostic): Extra save slots on for this run (not saved unless
         // the Mods page is changed).
         s.extra_saves |= std::env::var_os("NEOPETS_EXTRA_SAVES").is_some();
+        // NEOPETS_READABLE_SIGNS=1 (diagnostic): Readable signs on for this run, the same way.
+        s.readable_signs |= std::env::var_os("NEOPETS_READABLE_SIGNS").is_some();
         s.scan(Path::new(MODS_DIR));
         s
     }
@@ -226,7 +233,7 @@ impl Mods {
 
     /// Change built-in setting `which` (0 the input display, 1 its corner, 2 its size, 3 its
     /// buttons, 4 the speedrun timer, 5 its cutscenes, 6 its best times: a first press arms the
-    /// clear, a second clears; 7 the extra save slots) by `delta`, wrapping.
+    /// clear, a second clears; 7 the extra save slots; 8 readable signs) by `delta`, wrapping.
     pub fn change_built_in(&mut self, which: usize, delta: i32) {
         let step = |i: usize, n: usize| (i as i32 + delta).rem_euclid(n as i32) as usize;
         if which != 6 {
@@ -245,6 +252,7 @@ impl Mods {
             }
             6 => self.clear_armed = true,
             7 => self.extra_saves = !self.extra_saves,
+            8 => self.readable_signs = !self.readable_signs,
             _ => {}
         }
     }
@@ -253,6 +261,11 @@ impl Mods {
     /// which `Flow::slot_count` grows with the file, else the original's 4.
     pub fn save_slots(&self) -> usize {
         if self.extra_saves && !self.safe { neopets_sim::save::SLOTS } else { crate::menus::SLOTS_SHOWN }
+    }
+
+    /// Readable signs this run (not in a `--no-mods` run).
+    pub fn readable_signs_on(&self) -> bool {
+        self.readable_signs && !self.safe
     }
 
     pub fn speedrun_on(&self) -> bool {
@@ -377,6 +390,22 @@ pub fn open_folder() {
     eprintln!("mods: the mods folder is {}", dir.display());
 }
 
+/// NEOPETS_SIGNS_FLIP_AT="6,12" (diagnostic): Readable signs switched over that many seconds
+/// after the start (not saved), for checking that the drawn scenes are built again without
+/// working the Mods page in a hidden window.
+pub fn flip_signs(time: Res<Time<bevy::time::Real>>, mods: Option<ResMut<Mods>>, mut plan: Local<Option<Vec<(f32, bool)>>>) {
+    let plan = plan.get_or_insert_with(|| std::env::var("NEOPETS_SIGNS_FLIP_AT").unwrap_or_default().split(',').filter_map(|v| v.trim().parse().ok()).map(|at| (at, false)).collect());
+    let Some(mut mods) = mods else { return };
+    let now = time.elapsed_secs();
+    for (at, done) in plan.iter_mut() {
+        if !*done && now >= *at {
+            *done = true;
+            mods.readable_signs = !mods.readable_signs;
+            info!("NEOPETS_SIGNS_FLIP_AT: readable signs {} at {now:.1} s", if mods.readable_signs { "on" } else { "off" });
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -431,6 +460,8 @@ mod tests {
         assert_eq!(s.input_corner, 0, "the corner wraps");
         s.change_built_in(0, -1);
         assert!(!s.input_display);
+        s.change_built_in(8, 1);
+        assert!(Mods::parse(&s.text()).readable_signs, "readable signs round trip");
         s.safe = true;
         s.input_display = true;
         assert!(!s.input_display_on(), "--no-mods turns the built-in mods off too");
