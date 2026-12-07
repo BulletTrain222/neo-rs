@@ -1495,6 +1495,8 @@ const TEXT: Color = Color::srgb(0.92, 0.93, 0.96);
 const DIM: Color = Color::srgb(0.60, 0.63, 0.70);
 /// Headings over groups of rows: a muted gold, under the title's.
 const ACCENT: Color = Color::srgb(0.80, 0.66, 0.40);
+/// The Difficulty chart button's ?: blue (the user's request of 2026-12-07).
+const CHART_MARK: Color = Color::srgb(0.38, 0.68, 1.0);
 /// A tab: not chosen, chosen, and chosen with the cursor on the tab bar.
 const TAB: Color = Color::srgba(1.0, 1.0, 1.0, 0.05);
 const TAB_ON: Color = Color::srgba(0.95, 0.75, 0.25, 0.22);
@@ -1687,7 +1689,7 @@ pub fn spawn_window(mut commands: Commands) {
                         // The Difficulty row: a square ? button left of its < arrow opens the chart.
                         if k == DIFFICULTY_ROW {
                             r.spawn((Button, Node { width: px(22), height: px(22), justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..default() }, BackgroundColor(ARROW), DispChartButton)).with_children(|b| {
-                                b.spawn((Text::new("?"), font(15.0), TextColor(TEXT)));
+                                b.spawn((Text::new("?"), font(15.0), TextColor(CHART_MARK)));
                             });
                         }
                         arrow(r, -1);
