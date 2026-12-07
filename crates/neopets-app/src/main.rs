@@ -588,9 +588,15 @@ impl Streamer {
 }
 
 /// Send the pending step's request to the loader and install finished loads.
-fn stream_worlds(play: Option<ResMut<PlayState>>, streamer: Option<ResMut<Streamer>>) {
+fn stream_worlds(play: Option<ResMut<PlayState>>, streamer: Option<ResMut<Streamer>>, menu: Option<Res<menu_view::Menu>>) {
     let _span = crate::perf::span("stream_worlds");
     let (Some(mut state), Some(mut streamer)) = (play, streamer) else { return };
+    // The main menu with nothing behind it (the user's request of 2026-12-07: "I even see that
+    // it loads in the characters too"): the start world's characters and its neighbours wait
+    // until a game is under the pages (`menus::Flow::game_on`); their requests stay queued.
+    if menu.as_deref().is_some_and(|m| !m.flow.game_on) {
+        return;
+    }
     for line in streamer.pump(&mut state.play) {
         info!("{line}");
     }
@@ -4042,7 +4048,7 @@ fn sync_worlds(
     mut ext_materials: ResMut<Assets<scene_merge::OverlayMaterial>>,
     mut sigs: ResMut<SceneSigs>,
     mut pending_fresh: Local<Vec<WorldPart>>,
-    (settings, mods, art, mut sign_cache, mut signs_were): (Res<display::DisplaySettings>, Option<Res<mod_manager::Mods>>, Option<Res<hud_view::HudArt>>, Local<std::collections::HashMap<u32, Vec<sign_text::Sign>>>, Local<Option<bool>>),
+    (settings, mods, art, mut sign_cache, mut signs_were, menu): (Res<display::DisplaySettings>, Option<Res<mod_manager::Mods>>, Option<Res<hud_view::HudArt>>, Local<std::collections::HashMap<u32, Vec<sign_text::Sign>>>, Local<Option<bool>>, Option<Res<menu_view::Menu>>),
 ) {
     let _span = crate::perf::span("sync_worlds");
     let (Some(state), Some(mut archive)) = (play, archive) else { return };
@@ -4091,6 +4097,11 @@ fn sync_worlds(
         if p.foliage.get(&p.world.pack).is_some_and(|v| !v.is_empty()) && !no_foliage {
             want.push(WorldPart::Foliage(p.world.pack, merge_foliage));
         }
+    }
+    // The main menu with nothing behind it (the user's request of 2026-12-07): no world part is
+    // built before a game is under the pages, and a quit game's go.
+    if menu.as_deref().is_some_and(|m| !m.flow.game_on) {
+        want.clear();
     }
     // NEOPETS_NO_OBJECTS / NEOPETS_NO_MASKTREE: those world parts left out (diagnostic).
     if std::env::var_os("NEOPETS_NO_OBJECTS").is_some() {
@@ -9649,10 +9660,22 @@ fn play_frame(
     mut pass1_materials: ResMut<Assets<pass1::Pass1Material>>,
     mut images: ResMut<Assets<Image>>,
     mut hero_stamp: Local<Option<(u64, bool, usize, usize)>>,
-    (skin_assets, mut joint_query, mut hero_joints): (Res<gpu_skin::SkinAssets>, Query<&mut GlobalTransform, With<gpu_skin::SkinJoint>>, Local<Vec<Entity>>),
+    (skin_assets, mut joint_query, mut hero_joints, menu): (Res<gpu_skin::SkinAssets>, Query<&mut GlobalTransform, With<gpu_skin::SkinJoint>>, Local<Vec<Entity>>, Option<Res<menu_view::Menu>>),
 ) {
     let _span = crate::perf::span("play_frame");
     let Some(mut state) = play else { return };
+    // The main menu with nothing behind it (the user's request of 2026-12-07): the hero is not
+    // built before a game is under the pages; a quit game's goes.
+    if menu.as_deref().is_some_and(|m| !m.flow.game_on) {
+        if state.play.spawned {
+            for e in &hero_roots {
+                commands.entity(e).despawn();
+            }
+            hero_joints.clear();
+            state.play.spawned = false;
+        }
+        return;
+    }
     let p = state.play.player.loco.position();
     let f = state.play.player.loco.facing;
     // Characters face +Z in model space (SPEC-0004); turn that onto the facing.
