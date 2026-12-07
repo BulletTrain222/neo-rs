@@ -265,7 +265,8 @@ Set it under **Options → Multiplayer → Players → Difficulty**. The levels 
 The level that matches your players is marked **(recommended)**. When co-op starts below it, a
 reminder shows at the top of the screen. Online, the host's setting applies to everyone.
 
-**Difficulty chart** (the row under it) opens this chart in the game:
+The **?** button just left of the Difficulty row's arrows (or Square, `E` on the keyboard, on that row)
+opens this chart in the game:
 
 | Players | Enemy health | Enemy damage | Boss health | Boss damage |
 |---|---|---|---|---|

@@ -107,7 +107,8 @@ out lost messages and uneven delays.
 **The Multiplayer page.** Its rows are in three tabs (L1 and R1, or Left and Right on the tab
 bar, or a click): **This computer** (local co-op, players, split screen, controllers),
 **Online** (host, join, password, port, doors) and **Players** (colours, tags, knocked out,
-stay together, difficulty). Start, Host, Join, Remove and Difficulty chart are buttons.
+stay together, difficulty). Start, Host, Join and Remove are buttons; the Difficulty row's ?
+button opens the difficulty chart.
 | Row | Choices | What it does |
 |---|---|---|
 | Local co-op | | Start or stop play on this computer (press again to stop) |
@@ -128,8 +129,7 @@ stay together, difficulty). Start, Host, Join, Remove and Difficulty chart are b
 | Teleport distance | 20, 30, 45, 60 (default), 90, 120, 180 | How far across another player may get from player 1 before Stay together brings them back |
 | Item screens | Pause the game, Keep playing | Split screen on one computer: a player's item screen, journal or map pauses everyone, or lets the others play on |
 | Doors take | Both, Only you | Online: Only you lets player 2 go through a door or walk into the next area alone, into its own world; the two meet again when one walks into the other's world. Both: a door takes both, and player 2 stepping into the next area comes back beside player 1 |
-| Difficulty | Normal (default), 2 players, 3 players, 4 players, Auto | Optional: hostile enemies and bosses get more health and damage for each player past the first (see Co-op difficulty below); online, the host's applies |
-| Difficulty chart | | Opens a chart of what each level does |
+| Difficulty | Normal (default), 2 players, 3 players, 4 players, Auto | Optional: hostile enemies and bosses get more health and damage for each player past the first (see Co-op difficulty below); online, the host's applies. The ? button left of its arrows (or Square, E, on the row) opens a chart of what each level does |
 
 **What the two players share.** One world and story, one bag of items and Neopoints, the
 enemies, talk boxes (either player's Square moves a box on; only player 1 answers questions,
@@ -148,7 +148,7 @@ hits, shots and boss attacks scale (a player's damage carries its fractions, so 
 small hits still adds up). Poison, burns, falls, crushers, hurting floors, scripted damage,
 townsfolk, petpets, the training dummy and breakables do not. A change mid-fight keeps each
 enemy's share of its health. The row marks the level that matches the players "(recommended)",
-a reminder shows when co-op starts below it, and the Difficulty chart row opens the chart.
+a reminder shows when co-op starts below it, and the row's ? button (or Square, E) opens the chart.
 Online, the host's level applies: its player count comes with each state (protocol 40), so a
 joiner's health bars use the same full health. The rules are in neopets_sim::difficulty; the
 scenario "co-op difficulty: two players on Auto..." checks them in the Gnarfas fight.

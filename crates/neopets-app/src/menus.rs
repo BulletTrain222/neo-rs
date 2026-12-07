@@ -841,7 +841,7 @@ impl Flow {
         self.open_display(page);
         if chart && page == crate::display::MULTI_PAGE {
             self.display_tab = crate::display::PLAYERS_TAB;
-            self.display_focus = crate::display::CHART_ROW;
+            self.display_focus = crate::display::DIFFICULTY_ROW;
             self.display_chart = true;
         }
     }
@@ -945,6 +945,9 @@ impl Flow {
                     self.display_focus = rows[if earlier { k - 1 } else { k + 1 }];
                     self.sounds.push(0x9A);
                 }
+            } else if edge & SQUARE != 0 && self.display_focus == crate::display::DIFFICULTY_ROW {
+                // The Difficulty row: Square (E) opens the chart, as its ? button does.
+                self.display_requests.push((crate::display::CHART_ROW, 1));
             } else if edge & LEFT != 0 {
                 self.display_requests.push((self.display_focus, -1));
             } else if edge & (RIGHT | CROSS) != 0 {
@@ -2890,6 +2893,27 @@ mod tests {
         assert_eq!(quest_move(5, 7, (false, false, true, false)), 6);
         assert_eq!(quest_move(6, 7, (false, true, false, false)), 1);
         assert_eq!(quest_move(1, 7, (true, false, false, false)), 6);
+    }
+
+    #[test]
+    fn square_on_the_difficulty_row_asks_for_the_chart() {
+        use crate::display as d;
+        let f = fe();
+        let mut flow = Flow::new(&f);
+        flow.open_display(d::MULTI_PAGE);
+        flow.display_tab = d::PLAYERS_TAB;
+        flow.display_focus = d::DIFFICULTY_ROW;
+        let ctx = Ctx::default();
+        for _ in 0..3 {
+            flow.tick(&f, 0, 0, &ctx);
+        }
+        flow.tick(&f, SQUARE, SQUARE, &ctx);
+        assert_eq!(flow.display_requests, vec![(d::CHART_ROW, 1)]);
+        // On another row Square changes nothing.
+        flow.display_requests.clear();
+        flow.display_focus = d::BUMP_ROW;
+        flow.tick(&f, SQUARE, SQUARE, &ctx);
+        assert!(flow.display_requests.is_empty());
     }
 
     #[test]

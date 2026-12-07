@@ -52,7 +52,11 @@ pub const GAMEPLAY_ROWS: [usize; 7] = [17, 18, 19, 20, ATTACK_TURN_ROW, CAMERA_T
 /// players in the game. Online, the host's applies. The setting stays in the display settings
 /// file.
 pub const DIFFICULTY_ROW: usize = 91;
-/// The Difficulty chart button under the Difficulty row: a box with what each level does.
+/// The Difficulty chart (a box with what each level does): the request that opens it. Its row
+/// is retired (2026-12-07, the user: "I would like the difficulty chart just to be a square
+/// button that has a question mark in it ... just to the left of the left arrow on the
+/// difficulty option"): the Difficulty row's ? button (`DispChartButton`) or Square (E) on that
+/// row opens it.
 pub const CHART_ROW: usize = 92;
 /// The Multiplayer page's number.
 pub const MULTI_PAGE: u8 = 2;
@@ -68,7 +72,7 @@ pub const ATTACK_TURN_ROW: usize = 44;
 pub const CAMERA_TURN_ROW: usize = 63;
 /// The rows on the Multiplayer page (docs/MULTIPLAYER.md; this build's feature), in the order
 /// shown: the tabs' rows in turn (This computer, Online, Players).
-pub const MULTI_ROWS: [usize; 32] = [COOP_ROW, PLAYERS_ROW, 26, CUTSCENE_ROW, PAD_ROWS[0], PAD_ROWS[1], PAD_ROWS[2], PAD_ROWS[3], HOST_ROW, REMOVE_ROW, UPNP_ROW, GAME_ROWS[0], GAME_ROWS[1], GAME_ROWS[2], GAME_ROWS[3], ADDRESS_ROW, JOIN_ROW, PASSWORD_ROW, PORT_ROW, DOORS_ROW, COLOUR_ROWS[0], COLOUR_ROWS[1], COLOUR_ROWS[2], COLOUR_ROWS[3], TAGS_ROW, 25, TOGETHER_ROW, RANGE_ROW, KEEP_PLAYING_ROW, BUMP_ROW, DIFFICULTY_ROW, CHART_ROW];
+pub const MULTI_ROWS: [usize; 31] = [COOP_ROW, PLAYERS_ROW, 26, CUTSCENE_ROW, PAD_ROWS[0], PAD_ROWS[1], PAD_ROWS[2], PAD_ROWS[3], HOST_ROW, REMOVE_ROW, UPNP_ROW, GAME_ROWS[0], GAME_ROWS[1], GAME_ROWS[2], GAME_ROWS[3], ADDRESS_ROW, JOIN_ROW, PASSWORD_ROW, PORT_ROW, DOORS_ROW, COLOUR_ROWS[0], COLOUR_ROWS[1], COLOUR_ROWS[2], COLOUR_ROWS[3], TAGS_ROW, 25, TOGETHER_ROW, RANGE_ROW, KEEP_PLAYING_ROW, BUMP_ROW, DIFFICULTY_ROW];
 /// A page's tabs: each tab's name and its rows, in the order shown.
 pub type Tabs = [(&'static str, &'static [usize])];
 /// The Display page's tabs: the window and speed; the preset and the picture; shadows and how far
@@ -82,7 +86,7 @@ pub static DISPLAY_TABS: [(&str, &[usize]); 3] = [
 pub static MULTI_TABS: [(&str, &[usize]); 3] = [
     ("This computer", &[COOP_ROW, PLAYERS_ROW, 26, CUTSCENE_ROW, PAD_ROWS[0], PAD_ROWS[1], PAD_ROWS[2], PAD_ROWS[3]]),
     ("Online", &[HOST_ROW, REMOVE_ROW, UPNP_ROW, GAME_ROWS[0], GAME_ROWS[1], GAME_ROWS[2], GAME_ROWS[3], ADDRESS_ROW, JOIN_ROW, PASSWORD_ROW, PORT_ROW, DOORS_ROW]),
-    ("Players", &[COLOUR_ROWS[0], COLOUR_ROWS[1], COLOUR_ROWS[2], COLOUR_ROWS[3], TAGS_ROW, 25, TOGETHER_ROW, RANGE_ROW, KEEP_PLAYING_ROW, BUMP_ROW, DIFFICULTY_ROW, CHART_ROW]),
+    ("Players", &[COLOUR_ROWS[0], COLOUR_ROWS[1], COLOUR_ROWS[2], COLOUR_ROWS[3], TAGS_ROW, 25, TOGETHER_ROW, RANGE_ROW, KEEP_PLAYING_ROW, BUMP_ROW, DIFFICULTY_ROW]),
 ];
 /// The most tabs a page has (the tab bar's chips).
 pub const MAX_TABS: usize = 3;
@@ -122,7 +126,7 @@ pub const HEADINGS: [(usize, &str); 22] = [
 ];
 /// The rows drawn as a button (an action, not a choice): start or stop local co-op, host, join,
 /// remove the last joiner.
-pub const ACTION_ROWS: [usize; 11] = [COOP_ROW, HOST_ROW, JOIN_ROW, REMOVE_ROW, GAME_ROWS[0], GAME_ROWS[1], GAME_ROWS[2], GAME_ROWS[3], RELOAD_ROW, FOLDER_ROW, CHART_ROW];
+pub const ACTION_ROWS: [usize; 10] = [COOP_ROW, HOST_ROW, JOIN_ROW, REMOVE_ROW, GAME_ROWS[0], GAME_ROWS[1], GAME_ROWS[2], GAME_ROWS[3], RELOAD_ROW, FOLDER_ROW];
 /// The game finder's rows (net.rs `Finder`): a game hosting on this home network each, a click
 /// joining it; the first row says "Looking..." while none has answered.
 pub const GAME_ROWS: [usize; 4] = [49, 50, 51, 52];
@@ -152,9 +156,10 @@ pub fn visible_rows(page: u8, tab: u8, players: usize, found: usize, mods: usize
     v
 }
 /// Rows no page shows any more (27, the Player 2 partner choice: every player starts as Tor and
-/// switches on its own; 8 and 23, Bloom and Light shafts, always off now).
+/// switches on its own; 8 and 23, Bloom and Light shafts, always off now; 92, the Difficulty
+/// chart, now the Difficulty row's ? button).
 #[cfg_attr(not(test), allow(dead_code))]
-pub const RETIRED_ROWS: [usize; 3] = [27, 8, 23];
+pub const RETIRED_ROWS: [usize; 4] = [27, 8, 23, CHART_ROW];
 /// Local co-op on this computer: start or stop it.
 pub const COOP_ROW: usize = 37;
 /// How many players local co-op has (2 to 4).
@@ -1461,6 +1466,9 @@ pub struct DispFill(usize);
 /// over the window with what each level does. A click, Cross, Triangle, Circle or Back closes it.
 #[derive(Component)]
 pub struct DispChart;
+/// The Difficulty row's ? button, just left of its < arrow: a click opens the Difficulty chart.
+#[derive(Component)]
+pub struct DispChartButton;
 /// A chart row's texts (its player count, 1 to 4), gold on the scale in use.
 #[derive(Component)]
 pub struct DispChartRow(u32);
@@ -1585,7 +1593,7 @@ const HELP: [&str; ROWS + 1] = [
     "Forgets your best times (kept in private/speedrun.txt). Press twice: the first press asks.",
     "On: the load and save screens show 8 save slots, and 4 more each time they are all used, with no limit. Off: the original's 4. Saves past slot 4 stay in the save file while this is off and come back when it is on. A built-in mod.",
     "On: the developer tools work: F1 (or LB + L3 + A) the developer menu, F2 the free camera, F3 the performance overlay, F4 and F5 pause and step, F6 the info panel, F7 the autopilot, F8 save a view, F9 save states, F12 name what is in the middle of the screen. Off: those keys do nothing, and turning it off closes the tools and ends the cheats. End's bug report works either way.",
-    "Optional co-op difficulty scaling, not in the original game. Normal (the default) keeps the original game's enemies. 2, 3 or 4 players: for each player past the first, hostile enemies get +50% health and +3% damage, bosses +85% health and +10% damage. Auto follows the players in the game. Online, the host's setting applies.",
+    "Optional co-op difficulty scaling, not in the original game. Normal (the default) keeps the original game's enemies; 2, 3 or 4 players make enemies and bosses tougher; Auto follows the players in the game. Online, the host's setting applies. ? or Square (E) shows the chart.",
     "Shows the chart of each difficulty's enemy and boss health and damage.",
     "On: the signposts' boards show the words their Examine prompt gives, in the game's own lettering, instead of the made-up script painted on them. The words come from your game disc. Shop signs and gravestones keep their pictures. A built-in mod. Not in the original game.",
     "Back to Options.",
@@ -1676,6 +1684,12 @@ pub fn spawn_window(mut commands: Commands) {
                                 b.spawn((Text::new(if d < 0 { "<" } else { ">" }), font(15.0), TextColor(TEXT)));
                             });
                         };
+                        // The Difficulty row: a square ? button left of its < arrow opens the chart.
+                        if k == DIFFICULTY_ROW {
+                            r.spawn((Button, Node { width: px(22), height: px(22), justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..default() }, BackgroundColor(ARROW), DispChartButton)).with_children(|b| {
+                                b.spawn((Text::new("?"), font(15.0), TextColor(TEXT)));
+                            });
+                        }
                         arrow(r, -1);
                         if is_slider(k) {
                             // A volume or the Field of view: a slider bar with its value beside it,
@@ -1885,8 +1899,10 @@ pub fn chart_window(
 }
 
 /// The mouse on the Display window: hovering a row focuses it, a click on < or > changes it (a
-/// click on the row steps it forward), and Back returns to Options.
-pub fn window_mouse(menu: Option<ResMut<crate::menu_view::Menu>>, rows: Query<(&Interaction, &DispRow), Changed<Interaction>>, steps: Query<(&Interaction, &DispStep), Changed<Interaction>>, (tabs, actions, inputs): (Query<(&Interaction, &DispTab), Changed<Interaction>>, Query<(&Interaction, &DispAction), Changed<Interaction>>, Query<(&Interaction, &DispInput), Changed<Interaction>>)) {
+/// click on the row steps it forward), the Difficulty row's ? opens the chart, and Back returns
+/// to Options.
+#[allow(clippy::type_complexity)]
+pub fn window_mouse(menu: Option<ResMut<crate::menu_view::Menu>>, rows: Query<(&Interaction, &DispRow), Changed<Interaction>>, steps: Query<(&Interaction, &DispStep), Changed<Interaction>>, (tabs, actions, inputs, charts): (Query<(&Interaction, &DispTab), Changed<Interaction>>, Query<(&Interaction, &DispAction), Changed<Interaction>>, Query<(&Interaction, &DispInput), Changed<Interaction>>, Query<&Interaction, (With<DispChartButton>, Changed<Interaction>)>)) {
     let _span = crate::perf::span("window_mouse");
     let Some(mut menu) = menu else { return };
     let flow = &mut menu.flow;
@@ -1895,7 +1911,7 @@ pub fn window_mouse(menu: Option<ResMut<crate::menu_view::Menu>>, rows: Query<(&
     }
     // Waiting for a controller's button: a click anywhere cancels.
     if flow.display_listen.is_some() {
-        if rows.iter().any(|(i, _)| *i == Interaction::Pressed) || steps.iter().any(|(i, _)| *i == Interaction::Pressed) || tabs.iter().any(|(i, _)| *i == Interaction::Pressed) || actions.iter().any(|(i, _)| *i == Interaction::Pressed) || inputs.iter().any(|(i, _)| *i == Interaction::Pressed) {
+        if rows.iter().any(|(i, _)| *i == Interaction::Pressed) || steps.iter().any(|(i, _)| *i == Interaction::Pressed) || tabs.iter().any(|(i, _)| *i == Interaction::Pressed) || actions.iter().any(|(i, _)| *i == Interaction::Pressed) || inputs.iter().any(|(i, _)| *i == Interaction::Pressed) || charts.iter().any(|i| *i == Interaction::Pressed) {
             flow.display_listen = None;
             flow.pass = 0;
         }
@@ -1918,6 +1934,13 @@ pub fn window_mouse(menu: Option<ResMut<crate::menu_view::Menu>>, rows: Query<(&
     for (i, t) in &inputs {
         if *i == Interaction::Pressed {
             flow.display_focus = t.0;
+            stepped_action = true;
+        }
+    }
+    for i in &charts {
+        if *i == Interaction::Pressed {
+            flow.display_focus = DIFFICULTY_ROW;
+            flow.display_requests.push((CHART_ROW, 1));
             stepped_action = true;
         }
     }
@@ -2001,7 +2024,7 @@ pub fn show_window(
     settings: Res<DisplaySettings>,
     mut windows: Query<&mut Node, With<DispWindow>>,
     mut rows: Query<(&Interaction, &DispRow, &mut BackgroundColor, &mut Node), (Without<DispStep>, Without<DispWindow>)>,
-    mut steps: Query<(&Interaction, &mut BackgroundColor), (With<DispStep>, Without<DispRow>)>,
+    mut steps: Query<(&Interaction, &mut BackgroundColor), (Or<(With<DispStep>, With<DispChartButton>)>, Without<DispRow>, Without<DispTab>, Without<DispAction>)>,
     mut labels: Query<(&DispLabel, &mut Text, &mut TextColor), (Without<DispValue>, Without<DispHelp>, Without<DispTitle>)>,
     mut values: Query<(&DispValue, &mut Text), (Without<DispLabel>, Without<DispHelp>, Without<DispTitle>)>,
     mut help: Query<&mut Text, (With<DispHelp>, Without<DispLabel>, Without<DispValue>, Without<DispTitle>)>,
@@ -2341,12 +2364,14 @@ mod tests {
         c.change(DIFFICULTY_ROW, 1, &[]);
         c.change(DIFFICULTY_ROW, 1, &[]);
         assert_eq!(DisplaySettings::parse(&c.text()).difficulty, dif::TWO);
-        assert!(ACTION_ROWS.contains(&CHART_ROW) && !GAMEPLAY_ROWS.contains(&DIFFICULTY_ROW));
-        // They are on the Multiplayer page's Players tab, last, under their own heading.
-        assert!(MULTI_TABS[PLAYERS_TAB as usize].0 == "Players" && MULTI_TABS[PLAYERS_TAB as usize].1.ends_with(&[DIFFICULTY_ROW, CHART_ROW]));
+        assert!(!GAMEPLAY_ROWS.contains(&DIFFICULTY_ROW));
+        // It is on the Multiplayer page's Players tab, last, under its own heading; the chart
+        // is its ? button (and Square), no row of its own.
+        assert!(MULTI_TABS[PLAYERS_TAB as usize].0 == "Players" && MULTI_TABS[PLAYERS_TAB as usize].1.ends_with(&[DIFFICULTY_ROW]));
         assert!(HEADINGS.contains(&(DIFFICULTY_ROW, "Difficulty")));
         let shown = visible_rows(MULTI_PAGE, PLAYERS_TAB, 2, 0, 0);
-        assert!(shown.contains(&DIFFICULTY_ROW) && shown.contains(&CHART_ROW));
+        assert!(shown.contains(&DIFFICULTY_ROW) && !shown.contains(&CHART_ROW));
+        assert!(!ACTION_ROWS.contains(&CHART_ROW) && RETIRED_ROWS.contains(&CHART_ROW) && HELP[DIFFICULTY_ROW].ends_with("? or Square (E) shows the chart."));
         assert!(HELP[DIFFICULTY_ROW].starts_with("Optional co-op difficulty scaling"));
         // The value: recommended on the level of the players in the game, Auto with its scale.
         assert_eq!(difficulty_value(dif::NORMAL, 1, None), "Normal (recommended)");
@@ -2357,7 +2382,7 @@ mod tests {
         assert_eq!(party_size(None, true, 3), 3);
         assert_eq!(party_size(None, false, 3), 1);
         assert_eq!(chart_pct(dif::health(true, 4)), "355%");
-        assert_eq!(page_rows(2), [37, 38, 26, 65, 39, 40, 41, 42, 28, 31, 33, 49, 50, 51, 52, 29, 30, 32, 34, 36, 45, 46, 47, 48, 43, 25, 35, 61, 62, 64, DIFFICULTY_ROW, CHART_ROW]);
+        assert_eq!(page_rows(2), [37, 38, 26, 65, 39, 40, 41, 42, 28, 31, 33, 49, 50, 51, 52, 29, 30, 32, 34, 36, 45, 46, 47, 48, 43, 25, 35, 61, 62, 64, DIFFICULTY_ROW]);
         // The Cutscenes row: Full screen by default, kept in the settings file.
         let mut c = DisplaySettings::default();
         assert!(c.coop_scene_full && c.rows()[CUTSCENE_ROW].1 == "Full screen");
