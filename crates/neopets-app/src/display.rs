@@ -43,14 +43,21 @@ pub const SOUND_ROWS: [usize; 8] = [53, 54, 55, 56, 57, 58, 59, 60];
 pub const SOUND_PAGE: u8 = 3;
 /// The rows on the Gameplay page, which shares the Display page's window and settings file; the
 /// other rows are the Display page's.
-pub const GAMEPLAY_ROWS: [usize; 9] = [17, 18, 19, 20, ATTACK_TURN_ROW, CAMERA_TURN_ROW, DIFFICULTY_ROW, CHART_ROW, DEV_MODE_ROW];
-/// The Gameplay page's Difficulty row: this build's optional co-op difficulty scaling (the
-/// user's request of 2026-12-05; neopets_sim::difficulty; not in the original game). Normal, the
-/// default, keeps the original game's enemies; 2, 3 or 4 players scale hostile enemies and
-/// bosses up; Auto follows the players in the game. Online, the host's applies.
+pub const GAMEPLAY_ROWS: [usize; 7] = [17, 18, 19, 20, ATTACK_TURN_ROW, CAMERA_TURN_ROW, DEV_MODE_ROW];
+/// The Multiplayer page's Difficulty row, on its Players tab (on the Gameplay page until
+/// 2026-12-07, when the user moved it: "I think most people would only use that there"): this
+/// build's optional co-op difficulty scaling (the user's request of 2026-12-05;
+/// neopets_sim::difficulty; not in the original game). Normal, the default, keeps the original
+/// game's enemies; 2, 3 or 4 players scale hostile enemies and bosses up; Auto follows the
+/// players in the game. Online, the host's applies. The setting stays in the display settings
+/// file.
 pub const DIFFICULTY_ROW: usize = 91;
-/// The Gameplay page's Difficulty chart button: a box with what each level does.
+/// The Difficulty chart button under the Difficulty row: a box with what each level does.
 pub const CHART_ROW: usize = 92;
+/// The Multiplayer page's number.
+pub const MULTI_PAGE: u8 = 2;
+/// The Multiplayer page's Players tab (the Difficulty rows' tab).
+pub const PLAYERS_TAB: u8 = 2;
 /// The Gameplay page's Dev mode row (this build's option, the user's request of 2026-12-04): on,
 /// the developer tools' keys work (README "Developer tools": F1 and the pad chord, F2 to F9 and
 /// F12); off (the default), they do nothing. End's bug report works either way.
@@ -61,7 +68,7 @@ pub const ATTACK_TURN_ROW: usize = 44;
 pub const CAMERA_TURN_ROW: usize = 63;
 /// The rows on the Multiplayer page (docs/MULTIPLAYER.md; this build's feature), in the order
 /// shown: the tabs' rows in turn (This computer, Online, Players).
-pub const MULTI_ROWS: [usize; 30] = [COOP_ROW, PLAYERS_ROW, 26, CUTSCENE_ROW, PAD_ROWS[0], PAD_ROWS[1], PAD_ROWS[2], PAD_ROWS[3], HOST_ROW, REMOVE_ROW, UPNP_ROW, GAME_ROWS[0], GAME_ROWS[1], GAME_ROWS[2], GAME_ROWS[3], ADDRESS_ROW, JOIN_ROW, PASSWORD_ROW, PORT_ROW, DOORS_ROW, COLOUR_ROWS[0], COLOUR_ROWS[1], COLOUR_ROWS[2], COLOUR_ROWS[3], TAGS_ROW, 25, TOGETHER_ROW, RANGE_ROW, KEEP_PLAYING_ROW, BUMP_ROW];
+pub const MULTI_ROWS: [usize; 32] = [COOP_ROW, PLAYERS_ROW, 26, CUTSCENE_ROW, PAD_ROWS[0], PAD_ROWS[1], PAD_ROWS[2], PAD_ROWS[3], HOST_ROW, REMOVE_ROW, UPNP_ROW, GAME_ROWS[0], GAME_ROWS[1], GAME_ROWS[2], GAME_ROWS[3], ADDRESS_ROW, JOIN_ROW, PASSWORD_ROW, PORT_ROW, DOORS_ROW, COLOUR_ROWS[0], COLOUR_ROWS[1], COLOUR_ROWS[2], COLOUR_ROWS[3], TAGS_ROW, 25, TOGETHER_ROW, RANGE_ROW, KEEP_PLAYING_ROW, BUMP_ROW, DIFFICULTY_ROW, CHART_ROW];
 /// A page's tabs: each tab's name and its rows, in the order shown.
 pub type Tabs = [(&'static str, &'static [usize])];
 /// The Display page's tabs: the window and speed; the preset and the picture; shadows and how far
@@ -75,7 +82,7 @@ pub static DISPLAY_TABS: [(&str, &[usize]); 3] = [
 pub static MULTI_TABS: [(&str, &[usize]); 3] = [
     ("This computer", &[COOP_ROW, PLAYERS_ROW, 26, CUTSCENE_ROW, PAD_ROWS[0], PAD_ROWS[1], PAD_ROWS[2], PAD_ROWS[3]]),
     ("Online", &[HOST_ROW, REMOVE_ROW, UPNP_ROW, GAME_ROWS[0], GAME_ROWS[1], GAME_ROWS[2], GAME_ROWS[3], ADDRESS_ROW, JOIN_ROW, PASSWORD_ROW, PORT_ROW, DOORS_ROW]),
-    ("Players", &[COLOUR_ROWS[0], COLOUR_ROWS[1], COLOUR_ROWS[2], COLOUR_ROWS[3], TAGS_ROW, 25, TOGETHER_ROW, RANGE_ROW, KEEP_PLAYING_ROW, BUMP_ROW]),
+    ("Players", &[COLOUR_ROWS[0], COLOUR_ROWS[1], COLOUR_ROWS[2], COLOUR_ROWS[3], TAGS_ROW, 25, TOGETHER_ROW, RANGE_ROW, KEEP_PLAYING_ROW, BUMP_ROW, DIFFICULTY_ROW, CHART_ROW]),
 ];
 /// The most tabs a page has (the tab bar's chips).
 pub const MAX_TABS: usize = 3;
@@ -89,7 +96,7 @@ pub fn tabs(page: u8) -> &'static Tabs {
     }
 }
 /// The headings over groups of a tabbed page's rows: (the row they come before, text).
-pub const HEADINGS: [(usize, &str); 21] = [
+pub const HEADINGS: [(usize, &str); 22] = [
     (0, "Window"),
     (FOV_ROW, "Picture"),
     (16, "Speed"),
@@ -106,6 +113,7 @@ pub const HEADINGS: [(usize, &str); 21] = [
     (PASSWORD_ROW, "Both"),
     (COLOUR_ROWS[0], "Look"),
     (25, "Rules"),
+    (DIFFICULTY_ROW, "Difficulty"),
     (INPUT_ROW, "Input display"),
     (TIMER_ROW, "Speedrun timer"),
     (SAVES_ROW, "Save slots"),
@@ -1449,7 +1457,7 @@ pub struct DispInput(usize);
 pub struct DispSlider(usize);
 #[derive(Component)]
 pub struct DispFill(usize);
-/// The Gameplay page's Difficulty chart (this build's optional co-op difficulty scaling): a box
+/// The Multiplayer page's Difficulty chart (this build's optional co-op difficulty scaling): a box
 /// over the window with what each level does. A click, Cross, Triangle, Circle or Back closes it.
 #[derive(Component)]
 pub struct DispChart;
@@ -1771,7 +1779,8 @@ fn spawn_chart(commands: &mut Commands) {
 }
 
 /// NEOPETS_SHOT_DISPLAY="page" or "page:chart" (diagnostic, to picture the window): two seconds
-/// in, the settings window opens on that page (1 Gameplay), with the Difficulty chart open.
+/// in, the settings window opens on that page (1 Gameplay, 2 Multiplayer), with the Difficulty
+/// chart open (on the Multiplayer page's Players tab).
 pub fn shot_display(menu: Option<ResMut<crate::menu_view::Menu>>, time: Res<Time>, mut waited: Local<f32>, mut done: Local<bool>) {
     if *done {
         return;
@@ -1810,7 +1819,7 @@ fn difficulty_value(level: u8, party: usize, host: Option<u32>) -> String {
     }
 }
 
-/// The Difficulty chart: shown while asked for on the Gameplay page (closed when the page goes),
+/// The Difficulty chart: shown while asked for on the Multiplayer page (closed when the page goes),
 /// the scale in use in gold, and a click on it closes it.
 #[allow(clippy::type_complexity)]
 pub fn chart_window(
@@ -1826,7 +1835,7 @@ pub fn chart_window(
     use neopets_sim::difficulty as dif;
     let Some(mut menu) = menu else { return };
     let flow = &mut menu.flow;
-    if flow.display_chart && (flow.current != crate::menus::DISPLAY || flow.display_page != 1) {
+    if flow.display_chart && (flow.current != crate::menus::DISPLAY || flow.display_page != MULTI_PAGE) {
         flow.display_chart = false;
     }
     let open = flow.display_chart;
@@ -2175,7 +2184,7 @@ pub fn show_window(
             (false, f) => "*".repeat(password.0.len()) + if f { "_" } else { "" },
         };
     }
-    // The Gameplay page's Difficulty: the recommendation for the players in the game.
+    // The Multiplayer page's Difficulty: the recommendation for the players in the game.
     {
         let p = play.as_ref().map(|p| &p.play);
         let host = p.and_then(|p| p.difficulty_host).filter(|_| net.role == crate::net::Role::Join);
@@ -2286,7 +2295,7 @@ pub fn show_window(
         _ if mod_help.is_some() => mod_help.as_deref().unwrap_or(""),
         (true, 0) => "Screen: the window, picture size and frame rate. Graphics: the preset and the picture's detail and look. Shadows & distance: shadows and how far things are drawn.",
         (true, MODS_PAGE) => "Built-in: the mods that come with the game. Installed: the mods in your mods folder, in load order (where two change the same thing, the later one wins). Not in the original game.",
-        (true, _) => "This computer: split screen and controllers. Online: host or join. Players: colours and the rules for everyone.",
+        (true, _) => "This computer: split screen and controllers. Online: host or join. Players: colours, the rules for everyone and the difficulty.",
         _ => HELP[focus],
     };
     let line = if flow.display_page == 2 && !net.status.is_empty() && flow.display_tab == 1 { format!("{}\n{}", help_text, net.status_line()) } else { help_text.to_string() };
@@ -2305,7 +2314,7 @@ mod tests {
     fn viewport_fits_the_aspect() {
         assert_eq!(viewport(1920.0, 1080.0, None), (0.0, 0.0, 1920.0, 1080.0));
         // The two pages share the rows between them.
-        assert_eq!(page_rows(1), [17, 18, 19, 20, 44, 63, DIFFICULTY_ROW, CHART_ROW, 90]);
+        assert_eq!(page_rows(1), [17, 18, 19, 20, 44, 63, 90]);
         // The Camera turning row: Free by default, kept in the settings file.
         let mut c = DisplaySettings::default();
         assert!(c.camera_waits && c.rows()[CAMERA_TURN_ROW].1 == "Free");
@@ -2332,7 +2341,12 @@ mod tests {
         c.change(DIFFICULTY_ROW, 1, &[]);
         c.change(DIFFICULTY_ROW, 1, &[]);
         assert_eq!(DisplaySettings::parse(&c.text()).difficulty, dif::TWO);
-        assert!(ACTION_ROWS.contains(&CHART_ROW) && GAMEPLAY_ROWS.ends_with(&[DIFFICULTY_ROW, CHART_ROW, DEV_MODE_ROW]));
+        assert!(ACTION_ROWS.contains(&CHART_ROW) && !GAMEPLAY_ROWS.contains(&DIFFICULTY_ROW));
+        // They are on the Multiplayer page's Players tab, last, under their own heading.
+        assert!(MULTI_TABS[PLAYERS_TAB as usize].0 == "Players" && MULTI_TABS[PLAYERS_TAB as usize].1.ends_with(&[DIFFICULTY_ROW, CHART_ROW]));
+        assert!(HEADINGS.contains(&(DIFFICULTY_ROW, "Difficulty")));
+        let shown = visible_rows(MULTI_PAGE, PLAYERS_TAB, 2, 0, 0);
+        assert!(shown.contains(&DIFFICULTY_ROW) && shown.contains(&CHART_ROW));
         assert!(HELP[DIFFICULTY_ROW].starts_with("Optional co-op difficulty scaling"));
         // The value: recommended on the level of the players in the game, Auto with its scale.
         assert_eq!(difficulty_value(dif::NORMAL, 1, None), "Normal (recommended)");
@@ -2343,7 +2357,7 @@ mod tests {
         assert_eq!(party_size(None, true, 3), 3);
         assert_eq!(party_size(None, false, 3), 1);
         assert_eq!(chart_pct(dif::health(true, 4)), "355%");
-        assert_eq!(page_rows(2), [37, 38, 26, 65, 39, 40, 41, 42, 28, 31, 33, 49, 50, 51, 52, 29, 30, 32, 34, 36, 45, 46, 47, 48, 43, 25, 35, 61, 62, 64]);
+        assert_eq!(page_rows(2), [37, 38, 26, 65, 39, 40, 41, 42, 28, 31, 33, 49, 50, 51, 52, 29, 30, 32, 34, 36, 45, 46, 47, 48, 43, 25, 35, 61, 62, 64, DIFFICULTY_ROW, CHART_ROW]);
         // The Cutscenes row: Full screen by default, kept in the settings file.
         let mut c = DisplaySettings::default();
         assert!(c.coop_scene_full && c.rows()[CUTSCENE_ROW].1 == "Full screen");

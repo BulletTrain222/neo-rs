@@ -248,7 +248,7 @@ pub fn read_coop(
             info!("co-op: {} players now", want + 1);
         }
     }
-    // The Gameplay page's Difficulty (this build's optional co-op difficulty scaling;
+    // The Multiplayer page's Difficulty (this build's optional co-op difficulty scaling;
     // NEOPETS_DIFFICULTY, diagnostic, for traces too), and a reminder when the game gains a player
     // and the level scales for fewer players than are in the game (the host's; a joiner uses its
     // host's level).
@@ -257,7 +257,7 @@ pub fn read_coop(
     let party = 1 + play.play.others.len();
     if party != coop.party_seen {
         if party > coop.party_seen.max(1) && !play.play.net_follow && dif::below(play.play.difficulty, party) {
-            let line = format!("Difficulty: {}. With {party} players in the game, {} is recommended (Options, Gameplay).", dif::label(play.play.difficulty), dif::label(dif::recommended(party)));
+            let line = format!("Difficulty: {}. With {party} players in the game, {} is recommended (Options, Multiplayer, Players).", dif::label(play.play.difficulty), dif::label(dif::recommended(party)));
             dev.toast = Some(match dev.toast.take() {
                 Some((t, f)) if f > 60 && !t.starts_with("Difficulty:") => (format!("{t} {line}"), f.max(480)),
                 _ => (line, 480),

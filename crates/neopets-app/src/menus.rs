@@ -372,7 +372,7 @@ pub struct Flow {
     /// The Multiplayer page waits for a button on a controller to give to this player (0 to 3;
     /// display.rs `listen_pads`); the page takes no other input meanwhile.
     pub display_listen: Option<usize>,
-    /// The Gameplay page's Difficulty chart is open (display.rs `chart_window`): Cross,
+    /// The Multiplayer page's Difficulty chart is open (display.rs `chart_window`): Cross,
     /// Triangle, Circle, Select or Back close it, and the page takes no other input meanwhile.
     pub display_chart: bool,
     /// The Options page's "Keyboard & Gamepad" row was chosen: the host opens the bindings page
@@ -836,10 +836,11 @@ impl Flow {
     }
 
     /// NEOPETS_SHOT_DISPLAY (diagnostic, display.rs `shot_display`): a settings page opened at
-    /// once, with the Difficulty chart open on the Gameplay page when asked.
+    /// once, with the Difficulty chart open on the Multiplayer page's Players tab when asked.
     pub fn diag_open_display(&mut self, page: u8, chart: bool) {
         self.open_display(page);
-        if chart && page == 1 {
+        if chart && page == crate::display::MULTI_PAGE {
+            self.display_tab = crate::display::PLAYERS_TAB;
             self.display_focus = crate::display::CHART_ROW;
             self.display_chart = true;
         }

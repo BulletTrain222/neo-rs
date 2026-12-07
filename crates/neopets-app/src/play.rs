@@ -1740,7 +1740,7 @@ pub struct Play {
     /// revived (else a fall is game over at once), and player 2 is the partner hero when one waits.
     pub coop_revive: bool,
     pub coop_partner: bool,
-    /// The Gameplay page's Difficulty (coop.rs sets it each frame; neopets_sim::difficulty):
+    /// The Multiplayer page's Difficulty (coop.rs sets it each frame; neopets_sim::difficulty):
     /// this build's optional co-op scaling of hostile enemies and bosses, Normal by default. A
     /// joiner uses its host's player count, which comes with each state.
     pub difficulty: u8,
@@ -11431,7 +11431,7 @@ impl Play {
         Self::is_boss(c) || (c.row.is_some_and(|r| r.hostile) && !c.pet_like() && c.dummy.is_none() && c.townsfolk.is_none())
     }
 
-    /// The player count this build's optional co-op difficulty scales for: the Gameplay page's
+    /// The player count this build's optional co-op difficulty scales for: the Multiplayer page's
     /// level (Auto: the players in the game), or, on a joiner, its host's.
     pub fn scale_players(&self) -> u32 {
         if let Some(n) = self.difficulty_host.filter(|_| self.net_follow || self.net_apart) {

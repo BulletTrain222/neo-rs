@@ -229,7 +229,7 @@ Menus also work with the mouse, and `Esc` closes them.
 Beyond the original's options, the Options menu has **Display** (window, resolution, aspect
 ratio, render scale, graphics preset, Vulkan or DX12, frame-rate limit, shadows, ambient
 occlusion, water reflections and more), **Gameplay** (movie cutscenes, button pictures, attack
-turning, co-op difficulty), **Sound** (a volume for each kind of sound) and **Multiplayer**.
+turning), **Sound** (a volume for each kind of sound) and **Multiplayer** (with co-op difficulty).
 Settings are saved in `private/display.txt`.
 
 ### Saves from your PS2 emulator
@@ -260,7 +260,7 @@ This is an **optional difficulty scaling** for co-op, added by this build. The o
 no difficulty setting. It is off unless you choose it: the default, **Normal**, keeps every enemy
 as it is in the original game.
 
-Set it under **Options → Gameplay → Difficulty**. The levels are **Normal**, **2 players**,
+Set it under **Options → Multiplayer → Players → Difficulty**. The levels are **Normal**, **2 players**,
 **3 players**, **4 players** and **Auto**. **Auto** follows the number of players in the game.
 The level that matches your players is marked **(recommended)**. When co-op starts below it, a
 reminder shows at the top of the screen. Online, the host's setting applies to everyone.

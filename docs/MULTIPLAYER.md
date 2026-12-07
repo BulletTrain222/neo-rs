@@ -107,7 +107,7 @@ out lost messages and uneven delays.
 **The Multiplayer page.** Its rows are in three tabs (L1 and R1, or Left and Right on the tab
 bar, or a click): **This computer** (local co-op, players, split screen, controllers),
 **Online** (host, join, password, port, doors) and **Players** (colours, tags, knocked out,
-stay together). Start, Host, Join and Remove are buttons.
+stay together, difficulty). Start, Host, Join, Remove and Difficulty chart are buttons.
 | Row | Choices | What it does |
 |---|---|---|
 | Local co-op | | Start or stop play on this computer (press again to stop) |
@@ -128,6 +128,8 @@ stay together). Start, Host, Join and Remove are buttons.
 | Teleport distance | 20, 30, 45, 60 (default), 90, 120, 180 | How far across another player may get from player 1 before Stay together brings them back |
 | Item screens | Pause the game, Keep playing | Split screen on one computer: a player's item screen, journal or map pauses everyone, or lets the others play on |
 | Doors take | Both, Only you | Online: Only you lets player 2 go through a door or walk into the next area alone, into its own world; the two meet again when one walks into the other's world. Both: a door takes both, and player 2 stepping into the next area comes back beside player 1 |
+| Difficulty | Normal (default), 2 players, 3 players, 4 players, Auto | Optional: hostile enemies and bosses get more health and damage for each player past the first (see Co-op difficulty below); online, the host's applies |
+| Difficulty chart | | Opens a chart of what each level does |
 
 **What the two players share.** One world and story, one bag of items and Neopoints, the
 enemies, talk boxes (either player's Square moves a box on; only player 1 answers questions,
@@ -137,7 +139,8 @@ Bosses go after whichever standing player is nearer. Each player has their own h
 magic, shield (blocks and reflections), camera, item and Mote panels, and rumble. A player who
 lands in lava or water comes back beside the other, a little hurt.
 
-**Co-op difficulty (optional difficulty scaling; 2026-12-05).** Options, Gameplay, Difficulty:
+**Co-op difficulty (optional difficulty scaling; 2026-12-05).** Options, Multiplayer, Players, Difficulty
+(on the Gameplay page until 2026-12-07):
 Normal (the default: the original game's enemies), 2 players, 3 players, 4 players or Auto (the
 players in the game). Each player past the first adds +50% health and +3% damage to hostile
 enemies, and +85% health and +10% damage to the 11 bosses; the steps add up, not multiply. Only
