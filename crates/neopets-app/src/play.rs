@@ -34,6 +34,11 @@ const REBIND_SLOT: u8 = 253;
 const DEV_GROUP_SLOT: u8 = 252;
 /// The developer menu's spawned characters: a slot of their own, never replaced by a load.
 const DEV_SPAWN_SLOT: u8 = 251;
+/// The developer menu's Whinny: the farm's first herd (909's slot 0 before flag 110), whose
+/// first record of behaviour class 7 is taken (`FIRST_WHINNY`).
+const WHINNY_REGION: u32 = 910;
+/// A spawn request's ordinal standing for the region's first Whinny (behaviour class 7).
+const FIRST_WHINNY: usize = usize::MAX;
 /// 956's lying faerie (`glade_faerie_step`): a slot of its own.
 const GLADE_SLOT: u8 = 250;
 /// The user's report 352 ("Can you make that static npc lay down on the ground she has a different
@@ -15216,19 +15221,23 @@ impl Play {
         // home take their step; neither runs the routine.
         self.ride_tick();
         let ride_busy = self.ride_busy();
-        // Whinnies: routine, group count after each member (SPEC-0049), motion-record tick.
+        // Whinnies: routine, group count after each member (SPEC-0049), motion-record tick. The
+        // developer menu's spawned Whinnies run the routine but are not members of the group.
         let world = &mut self.world;
         let (mut members, mut penned_now) = (0, 0);
-        for c in self.characters.iter().filter(|c| c.pack == world.pack && c.whinny.is_some()) {
+        for c in self.characters.iter().filter(|c| c.pack == world.pack && c.whinny.is_some() && c.slot != DEV_SPAWN_SLOT) {
             members += 1;
             penned_now += c.whinny.as_ref().is_some_and(|w| w.penned()) as usize;
         }
         for c in self.characters.iter_mut().filter(|c| c.pack == world.pack && !c.held && !c.inactive && !ride_busy.contains(&c.id)) {
+            let member = c.slot != DEV_SPAWN_SLOT;
             let (Some(wk), Some(wh)) = (c.walker.as_mut(), c.whinny.as_mut()) else { continue };
             let was = wh.penned();
             let id = wh.tick(wk, &world.navmeshes, &mut world.pens, nearest(c.position), &mut self.rng);
-            penned_now = penned_now + wh.penned() as usize - was as usize;
-            neopets_sim::whinny::group_count(&mut self.state, members, penned_now);
+            if member {
+                penned_now = penned_now + wh.penned() as usize - was as usize;
+                neopets_sim::whinny::group_count(&mut self.state, members, penned_now);
+            }
             c.anim.play(id);
             let ground = &world.ground;
             wk.motion_tick(c.root_step, &world.navmeshes, |x, z, cl| {
@@ -26327,13 +26336,33 @@ impl Play {
         self.region_wanted.push((self.world.pack, DEV_SPAWN_SLOT, region));
     }
 
+    /// The developer menu's Spawn a Whinny (the user's request of 2026-12-07): the farm herd's
+    /// Whinny in front of the hero, in any world. It runs the Whinny routine (wander and flee on
+    /// the navigation mesh it lands on; it stands where there is none) and can be ridden with
+    /// Whinny riding on; it is left out of the round-up count (SPEC-0049), so the farm's story
+    /// is not moved by it.
+    pub fn dev_spawn_whinny(&mut self) -> String {
+        self.dev_spawn(WHINNY_REGION, FIRST_WHINNY);
+        if self.whinny_riding {
+            "A Whinny comes in front of you: Square beside it to ride".into()
+        } else {
+            "A Whinny comes in front of you (to ride it, turn on Whinny riding: Mods, Built-in)".into()
+        }
+    }
+
     /// A spawned record arrives: 8 units in front of the hero, facing him, on the ground there when there is one, and
     /// without the record's own home world: no entity id, kill memory, patrol, hiding, alarm group or drop.
     #[allow(clippy::type_complexity)]
     fn dev_spawn_loaded(&mut self, region: u32, loaded: Vec<(neopets_data::region::Placement, ModelData, HeroAnim, Option<neopets_data::monster::Row>, Option<neopets_data::monster::Tuning>)>) {
         let Some(k) = self.dev_spawns.iter().position(|s| s.0 == region) else { return };
         let (_, ordinal) = self.dev_spawns.remove(k);
-        let Some((mut pl, model, anim, row, tuning)) = loaded.into_iter().find(|l| l.0.ordinal == ordinal) else { return };
+        let wanted = |l: &(neopets_data::region::Placement, ModelData, HeroAnim, Option<neopets_data::monster::Row>, Option<neopets_data::monster::Tuning>)| {
+            if ordinal == FIRST_WHINNY { l.3.as_ref().is_some_and(|r| r.class == Some(7)) } else { l.0.ordinal == ordinal }
+        };
+        let Some((mut pl, model, anim, row, tuning)) = loaded.into_iter().find(wanted) else {
+            self.last_boss = format!("developer menu: no character {ordinal} in region {region}");
+            return;
+        };
         let (hero, f) = (self.player.loco.position(), self.player.loco.facing);
         let (x, z) = (hero[0] + 8.0 * f[0], hero[2] + 8.0 * f[2]);
         let y = self.safe_floor(x, z, hero[1] + 8.0).unwrap_or(hero[1]);

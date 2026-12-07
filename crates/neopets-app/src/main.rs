@@ -8761,6 +8761,10 @@ fn play_trace(
         if std::env::var("NEOPETS_DEV_WHINNY").ok().and_then(|v| v.trim().parse::<u64>().ok()) == Some(play.ticks) {
             play.diag_beside_whinny();
         }
+        // NEOPETS_DEV_SPAWN_WHINNY="t1,t2,...": the developer menu's Spawn a Whinny on those ticks.
+        if std::env::var("NEOPETS_DEV_SPAWN_WHINNY").is_ok_and(|v| v.split(',').any(|x| x.trim().parse::<u64>().ok() == Some(play.ticks))) {
+            println!("      {}", play.dev_spawn_whinny());
+        }
         // Around a diagnostic switch the stick rests (the chord needs a standing hero).
         if switch_at.iter().any(|&k| play.ticks + 30 >= k && play.ticks <= k + 60) {
             (forward, side) = (0.0, 0.0);
@@ -9999,6 +10003,10 @@ fn dev_script(play: &mut play::Play, input: &mut neopets_sim::hero::HeroInput) {
     // Whinny riding's pictures (with NEOPETS_WHINNY_RIDING and NEOPETS_TRACE_SQUARE).
     if std::env::var("NEOPETS_DEV_WHINNY").ok().and_then(|v| v.trim().parse::<u64>().ok()) == Some(t) {
         play.diag_beside_whinny();
+    }
+    // NEOPETS_DEV_SPAWN_WHINNY="t1,t2,...": the developer menu's Spawn a Whinny on those ticks.
+    if std::env::var("NEOPETS_DEV_SPAWN_WHINNY").is_ok_and(|v| v.split(',').any(|x| x.trim().parse::<u64>().ok() == Some(t))) {
+        info!("{}", play.dev_spawn_whinny());
     }
     // NEOPETS_DEV_CARRY=tick: the hero picks up the first Miamouse, for a picture.
     if std::env::var("NEOPETS_DEV_CARRY").ok().and_then(|v| v.trim().parse::<u64>().ok()) == Some(t) {

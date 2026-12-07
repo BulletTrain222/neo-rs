@@ -227,6 +227,7 @@ enum Entry {
     Extra,
     Group,
     Spawn,
+    Whinny,
     CloudBeast,
     BossFight,
     BossAttack,
@@ -249,13 +250,13 @@ const SECTIONS: [(&str, &[Entry]); 8] = [
     ("TIME AND CAMERA", &[Entry::Speed, Entry::FreeCam, Entry::ToCamera]),
     ("TRAVEL", &[Entry::Warp, Entry::Start, Entry::Extra, Entry::Group, Entry::ReedField]),
     ("DEBUG TOOLS", &[Entry::Report, Entry::Inspector, Entry::Wireframe, Entry::EventLog, Entry::HideHud, Entry::AimMarker]),
-    ("HERO", &[Entry::Heal, Entry::Hero, Entry::Kill, Entry::Spawn, Entry::BossFight, Entry::BossAttack, Entry::CloudBeast]),
+    ("HERO", &[Entry::Heal, Entry::Hero, Entry::Kill, Entry::Spawn, Entry::Whinny, Entry::BossFight, Entry::BossAttack, Entry::CloudBeast]),
     ("ITEMS AND MONEY", &[Entry::Weapon, Entry::Shield, Entry::Armour, Entry::Item, Entry::Drop, Entry::Motes, Entry::Maps, Entry::Neopoints, Entry::Gallery]),
     ("STORY", &[Entry::Flag]),
     ("COLLISION VIEW", &[Entry::Collision, Entry::CollisionLayer]),
 ];
 
-const ENTRIES: [Entry; 40] = [
+const ENTRIES: [Entry; 41] = [
     Entry::God,
     Entry::Noclip,
     Entry::Swarm,
@@ -281,6 +282,7 @@ const ENTRIES: [Entry; 40] = [
     Entry::Hero,
     Entry::Kill,
     Entry::Spawn,
+    Entry::Whinny,
     Entry::BossFight,
     Entry::BossAttack,
     Entry::CloudBeast,
@@ -1188,6 +1190,7 @@ pub fn dev_input(keys: Res<ButtonInput<KeyCode>>, gamepads: Query<&Gamepad>, bin
             dev.want_picker = true;
             String::new()
         }
+        Entry::Whinny => p.dev_spawn_whinny(),
         Entry::CloudBeast => p.dev_cloud_beast(),
         Entry::ReedField => p.enter_reed_field(),
         Entry::BossFight => {
@@ -1356,6 +1359,7 @@ fn row_text(e: Entry, dev: &DevMenu, p: &crate::play::Play) -> (String, String) 
         Entry::Heal => ("Full heal".into(), format!("{}/{} HP", p.player.hero_hp, p.player.hero_max)),
         Entry::Hero => (format!("Switch hero  (now {})", if p.hero_index == 0 { "Tor" } else { "Roberta" }), String::new()),
         Entry::Kill => ("Defeat every enemy here".into(), String::new()),
+        Entry::Whinny => ("Spawn a Whinny here".into(), String::new()),
         Entry::CloudBeast => ("Spawn the Cloud Beast here (cut boss)".into(), String::new()),
         Entry::ReedField => ("Reed field (flat test world)".into(), String::new()),
         Entry::BossFight => {
