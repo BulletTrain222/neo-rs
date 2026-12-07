@@ -392,6 +392,11 @@ pub struct Flow {
     sprite_shown: std::collections::HashMap<usize, u8>,
     anim_record: usize,
     anim_reset: bool,
+    /// A game is under the pages (this build): set when play or the pause page is entered,
+    /// cleared on the cards, the attract and the title. The front end before a game draws black
+    /// behind its pages though the start world is loaded under them (the user: "on the main
+    /// menu it loads the first level behind it", 2026-12-07).
+    pub game_on: bool,
 }
 
 /// What the predicates read: the pass count, the option words of slots 66 to 68 (Vibration,
@@ -478,7 +483,7 @@ pub fn start_options() -> neopets_sim::options::Options {
 impl Flow {
     /// Front-end start-up: a direct set of record 0 (the card state).
     pub fn new(fe: &Frontend) -> Self {
-        let mut f = Self { current: CARD, movies: Vec::new(), stack: vec![CARD], pass: 0, focus: 0, attract_visits: 0, idle: 0, picker: Picker::default(), rows: RowWords::default(), card: None, quit_box: false, messages: Vec::new(), slots: Vec::new(), busy_hold: 120, sounds: Vec::new(), came_from: None, options: start_options(), held: 0, title_seen: false, bank_override: None, credit_rows: Vec::new(), credit_colours: Vec::new(), credit_words: None, roll: None, credits_shown: Vec::new(), credits_pending: false, item_tab: 0, item_cursor: 0, charm_cursor: 0, quest_cursor: 0, grid_ids: [-1; 20], view: ItemView::default(), map_data: MapData::default(), map_view: MapView::default(), map: MapState::default(), book: None, book_words: (1.2, 0.12), page_words: None, style_masks: Vec::new(), display_focus: 0, display_page: 0, display_mods: 0, slots_shown: SLOTS_SHOWN, display_tab: 0, display_players: 2, display_found: 0, display_requests: Vec::new(), display_listen: None, display_chart: false, controls_request: false, display_back: false, pointer: None, pointer_press: false, pointed_mote: false, sprite_anim: std::collections::HashMap::new(), sprite_shown: std::collections::HashMap::new(), anim_record: usize::MAX, anim_reset: false };
+        let mut f = Self { current: CARD, movies: Vec::new(), stack: vec![CARD], pass: 0, focus: 0, attract_visits: 0, idle: 0, picker: Picker::default(), rows: RowWords::default(), card: None, quit_box: false, messages: Vec::new(), slots: Vec::new(), busy_hold: 120, sounds: Vec::new(), came_from: None, options: start_options(), held: 0, title_seen: false, bank_override: None, credit_rows: Vec::new(), credit_colours: Vec::new(), credit_words: None, roll: None, credits_shown: Vec::new(), credits_pending: false, item_tab: 0, item_cursor: 0, charm_cursor: 0, quest_cursor: 0, grid_ids: [-1; 20], view: ItemView::default(), map_data: MapData::default(), map_view: MapView::default(), map: MapState::default(), book: None, book_words: (1.2, 0.12), page_words: None, style_masks: Vec::new(), display_focus: 0, display_page: 0, display_mods: 0, slots_shown: SLOTS_SHOWN, display_tab: 0, display_players: 2, display_found: 0, display_requests: Vec::new(), display_listen: None, display_chart: false, controls_request: false, display_back: false, pointer: None, pointer_press: false, pointed_mote: false, sprite_anim: std::collections::HashMap::new(), sprite_shown: std::collections::HashMap::new(), anim_record: usize::MAX, anim_reset: false, game_on: false };
         f.default_focus(fe, &Ctx::default());
         f
     }
@@ -489,6 +494,18 @@ impl Flow {
         self.current = r;
         self.pass = 0;
         self.default_focus(fe, &Ctx::default());
+        self.note_game();
+    }
+
+    /// `game_on` from the current screen: play, the box host, the pause page and the game-over
+    /// page are in a game; the cards, the attract, the logo and the title are not; any other
+    /// page (Options, Load, Credits, the Display page) keeps what it was.
+    fn note_game(&mut self) {
+        match self.current {
+            PLAY | BOX_HOST | PAUSE | GAME_OVER => self.game_on = true,
+            CARD | ATTRACT | LOGO | TITLE => self.game_on = false,
+            _ => {}
+        }
     }
 
     /// The predicates' inputs of this pass.
@@ -1138,6 +1155,12 @@ impl Flow {
 
     /// One front-end pass. `edge` is the rising-edge menu word, `second` the button-only word.
     pub fn tick(&mut self, fe: &Frontend, edge: u16, second: u16, ctx: &Ctx) -> Option<Command> {
+        let command = self.tick_page(fe, edge, second, ctx);
+        self.note_game();
+        command
+    }
+
+    fn tick_page(&mut self, fe: &Frontend, edge: u16, second: u16, ctx: &Ctx) -> Option<Command> {
         let mut command = None;
         // The page driver runs on every pass while a book is loaded, whatever the screen.
         if let Some(b) = self.book.as_mut() {
@@ -3016,6 +3039,31 @@ mod tests {
         }
         assert_eq!(flow.tick(&f, CROSS, 0, &ctx), Some(Command::NewGame));
         assert_eq!(flow.current, PLAY);
+    }
+
+    #[test]
+    fn a_game_is_under_the_pages_only_once_play_has_begun() {
+        // The user's request of 2026-12-07: the title and its pages have black behind them, the
+        // start world loaded under them or not; the pause page and the Options page from it don't.
+        let mut f = fe();
+        f.screens[PAUSE] = Screen { node: Some(6), back: -1, state: 7 };
+        let mut flow = Flow::new(&f);
+        let ctx = Ctx::default();
+        assert!(!flow.game_on);
+        flow.set(&f, TITLE);
+        flow.tick(&f, 0, 0, &ctx);
+        flow.tick(&f, 0, 0, &ctx);
+        flow.tick(&f, DOWN, 0, &ctx);
+        flow.tick(&f, CROSS, 0, &ctx);
+        assert_eq!((flow.current, flow.game_on), (11, false), "the title's Options page");
+        flow.set(&f, PLAY);
+        assert!(flow.game_on);
+        flow.tick(&f, SELECT, SELECT, &ctx);
+        assert_eq!((flow.current, flow.game_on), (PAUSE, true));
+        flow.set(&f, OPTIONS);
+        assert!(flow.game_on, "the pause page's Options page");
+        flow.set(&f, TITLE);
+        assert!(!flow.game_on, "back at the title after Quit");
     }
 
     #[test]

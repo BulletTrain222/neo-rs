@@ -405,8 +405,9 @@ pub fn sync_menu(
     }
     for mut v in &mut backdrop {
         // In play the pages stand over the frozen world: SPEC-0035 G.3, the pause and options pictures are mostly transparent,
-        // and the book reader's page is drawn by book_view. Only the front end before a game has black behind it.
-        *v = if draws.is_empty() || in_play || flow.current == menus::BOOK { Visibility::Hidden } else { Visibility::Inherited };
+        // and the book reader's page is drawn by book_view. Only the front end before a game has black behind it, though
+        // the start world is loaded and built under the title (`Flow::game_on`; it showed beside the 4:3 page).
+        *v = if draws.is_empty() || (in_play && flow.game_on) || flow.current == menus::BOOK { Visibility::Hidden } else { Visibility::Inherited };
     }
     if *pool < draws.len() {
         for i in *pool..draws.len() + 8 {
