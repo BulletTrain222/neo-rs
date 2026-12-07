@@ -24,7 +24,7 @@ use neopets_sim::level::{self, Action, GameState};
 
 /// The Examine prompt's label: what a trigger's call answers while the hero stands in it.
 const EXAMINE: u16 = 3;
-/// How far a board may be from its trigger's middle.
+/// How far a board may be from its trigger's middle (`apart`).
 const REACH: f32 = 3.0;
 /// The smallest board each way (the posts' nail heads and the like are smaller).
 const MIN_SIZE: f32 = 0.25;
@@ -93,7 +93,7 @@ pub fn signs_of(pack: u32, bytes: &[u8], chunks: &[neopets_data::resource::Chunk
         }
         let said = level::on_trigger(pack, routine, call(true), &mut s.clone());
         let Some(line) = said.actions.iter().find_map(|a| if let Action::Message { line } = a { Some(*line as usize) } else { None }) else { continue };
-        let Some(text) = lines.line(line).map(|l| board_text(&l.raw)).filter(|t| !t.is_empty()) else { continue };
+        let Some(text) = lines.line(line).map(|l| named_place(board_text(&l.raw))).filter(|t| !t.is_empty()) else { continue };
         let middle = match v.shape {
             Shape::Sphere { centre, .. } => centre,
             Shape::Cylinder { base, axis, length, .. } => std::array::from_fn(|k| base[k] + 0.5 * length * axis[k]),
@@ -168,13 +168,42 @@ pub fn board_text(raw: &[u8]) -> Vec<u8> {
     lines.join(&b'\n')
 }
 
+/// A line that says where the sign points shows the place alone (the user's reports 350 and 351:
+/// 772's two arms, whose lines are the hero's thoughts about where they point): the words after
+/// the last "points to " or "point to ", without a leading "the " or the closing stop. Other lines
+/// are kept whole.
+pub fn named_place(text: Vec<u8>) -> Vec<u8> {
+    let lower = text.to_ascii_lowercase();
+    let after = |pat: &[u8]| lower.windows(pat.len()).rposition(|w| w == pat).map(|i| i + pat.len());
+    let Some(at) = after(b"points to ").or_else(|| after(b"point to ")) else { return text };
+    let mut place = text[at..].trim_ascii();
+    if place.len() > 4 && place[..4].eq_ignore_ascii_case(b"the ") {
+        place = &place[4..];
+    }
+    while let [rest @ .., b'.' | b'!' | b'?'] = place {
+        place = rest;
+    }
+    let place = place.trim_ascii();
+    if place.is_empty() || place.eq_ignore_ascii_case(b"the") || place.contains(&b'\n') {
+        return text;
+    }
+    place.to_vec()
+}
+
+/// The colour of the marks when the texture's area `lo` to `hi` (UVs) is a decal of made-up
+/// script: between 2 and 60 per cent of its texels opaque, and those pale (at least 160 of 255
+/// on average; the signposts' script is about 195) and colourless (at most one in fifty
+/// coloured). A shop's picture sign is not: 1023's and 722's sword is mid-grey (about 123) with
+/// a red grip.
 /// The colour of the marks when the texture's area `lo` to `hi` (UVs) is a decal of made-up
 /// script: between 2 and 60 per cent of its texels opaque, and those pale (at least 160 of 255
 /// on average; the signposts' script is about 195) and colourless (at most one in fifty
 /// coloured). A shop's picture sign is not: 1023's and 722's sword is mid-grey (about 123) with
 /// a red grip.
 pub fn script_colour(image: &Image, lo: [f32; 2], hi: [f32; 2]) -> Option<[u8; 3]> {
-    if lo[0] < -0.01 || lo[1] < -0.01 || hi[0] > 1.01 || hi[1] > 1.01 || image.width == 0 || image.height == 0 {
+    // UVs a little past the edge still count (772's arms run from -0.037 to 1.009); the area is
+    // clamped to the texture.
+    if lo[0] < -0.05 || lo[1] < -0.05 || hi[0] > 1.05 || hi[1] > 1.05 || image.width == 0 || image.height == 0 {
         return None;
     }
     let span = |a: f32, b: f32, n: u32| (((a.max(0.0) * n as f32).floor() as u32).min(n), ((b.min(1.0) * n as f32).ceil() as u32).min(n));
@@ -208,6 +237,36 @@ pub fn script_colour(image: &Image, lo: [f32; 2], hi: [f32; 2]) -> Option<[u8; 3
     (c.iter().map(|&v| v as u32).sum::<u32>() >= 3 * 160).then_some(c)
 }
 
+/// The counts `script_colour` decides by, as text (diagnostic): the texture's size, the area's
+/// solid share, its colourful pixels and its mean colour.
+fn script_stats(image: &Image, lo: [f32; 2], hi: [f32; 2]) -> String {
+    if image.width == 0 || image.height == 0 {
+        return "empty texture".into();
+    }
+    let span = |a: f32, b: f32, n: u32| (((a.max(0.0) * n as f32).floor() as u32).min(n), ((b.min(1.0) * n as f32).ceil() as u32).min(n));
+    let ((x0, x1), (y0, y1)) = (span(lo[0], hi[0], image.width), span(lo[1], hi[1], image.height));
+    let (mut all, mut solid, mut colourful, mut sum) = (0u32, 0u32, 0u32, [0u64; 3]);
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let i = ((y * image.width + x) * 4) as usize;
+            let Some(p) = image.rgba.get(i..i + 4) else { continue };
+            all += 1;
+            if p[3] < 128 {
+                continue;
+            }
+            solid += 1;
+            if p[0].max(p[1]).max(p[2]) - p[0].min(p[1]).min(p[2]) > 48 {
+                colourful += 1;
+            }
+            for k in 0..3 {
+                sum[k] += p[k] as u64;
+            }
+        }
+    }
+    let c = sum.map(|s| s / u64::from(solid.max(1)));
+    format!("{}x{} pixels {x0}..{x1} {y0}..{y1}: share {:.3}, colourful {colourful} of {solid}, mean {c:?}", image.width, image.height, solid as f32 / all.max(1) as f32)
+}
+
 /// One triangle of a board's decal: its part, its first index, its corners, and its reading
 /// directions (across the text, down it, and out of the side it reads from).
 #[derive(Clone, Debug)]
@@ -238,6 +297,14 @@ fn reading(p: [Vec3; 3], uv: [[f32; 2]; 3]) -> Option<(Vec3, Vec3, Vec3)> {
     Some((across, down, down.cross(across)))
 }
 
+/// How far point `p` is from a trigger's middle for finding and pairing its board: height counts
+/// half, as a post's arms stand well above the trigger, which lies on the ground (the user's report
+/// 351: 772's upper arm, 4.3 units from its trigger, was not found).
+fn apart(middle: Vec3, p: Vec3) -> f32 {
+    let d = p - middle;
+    Vec3::new(d.x, 0.5 * d.y, d.z).length()
+}
+
 /// The decal triangles near the signs.
 fn pieces(m: &ModelData, signs: &[Sign]) -> Vec<Piece> {
     let mids: Vec<Vec3> = signs.iter().map(|s| Vec3::from(s.middle)).collect();
@@ -250,7 +317,7 @@ fn pieces(m: &ModelData, signs: &[Sign]) -> Vec<Piece> {
             continue;
         }
         let (lo, hi) = q.positions.iter().fold((Vec3::MAX, Vec3::MIN), |(lo, hi), &p| (lo.min(Vec3::from(p)), hi.max(Vec3::from(p))));
-        if !mids.iter().any(|m| m.clamp(lo, hi).distance(*m) < REACH + 1.0) {
+        if !mids.iter().any(|&m| apart(m, m.clamp(lo, hi)) < REACH + 1.0) {
             continue;
         }
         for (k, tri) in q.indices.chunks_exact(3).enumerate() {
@@ -258,13 +325,20 @@ fn pieces(m: &ModelData, signs: &[Sign]) -> Vec<Piece> {
             let (Some(_), Some(_)) = (q.positions.get(v[0].max(v[1]).max(v[2])), q.uvs.get(v[0].max(v[1]).max(v[2]))) else { continue };
             let corners = v.map(|j| Vec3::from(q.positions[j]));
             let middle = (corners[0] + corners[1] + corners[2]) / 3.0;
-            if !mids.iter().any(|m| m.distance(middle) < REACH + 1.0) {
+            if !mids.iter().any(|&m| apart(m, middle) < REACH + 1.0) {
                 continue;
             }
             let uv = v.map(|j| q.uvs[j]);
             let lo = [uv[0][0].min(uv[1][0]).min(uv[2][0]), uv[0][1].min(uv[1][1]).min(uv[2][1])];
             let hi = [uv[0][0].max(uv[1][0]).max(uv[2][0]), uv[0][1].max(uv[1][1]).max(uv[2][1])];
             let key = (t, [lo[0], lo[1], hi[0], hi[1]].map(|x| (x * 512.0).round() as i32));
+            // NEOPETS_TRACE_SIGN_TRIS (diagnostic): every textured triangle near a sign, with its UV
+            // area and the decal test's counts.
+            if std::env::var_os("NEOPETS_TRACE_SIGN_TRIS").is_some() {
+                let near = mids.iter().map(|&m| apart(m, middle)).fold(f32::MAX, f32::min);
+                let stats = m.textures.get(t).map(|x| script_stats(&x.image, lo, hi)).unwrap_or_default();
+                eprintln!("SIGN TRI part {i} tri {k} texture {t} {near:.2} from a sign at {middle:.2}: uv {lo:.3?} to {hi:.3?}, {stats}");
+            }
             let Some(colour) = *looks.entry(key).or_insert_with(|| m.textures.get(t).and_then(|x| script_colour(&x.image, lo, hi))) else { continue };
             let Some((across, down, out_dir)) = reading(corners, uv) else { continue };
             let extent = |d: Vec3| {
@@ -281,10 +355,17 @@ fn pieces(m: &ModelData, signs: &[Sign]) -> Vec<Piece> {
 }
 
 /// Pieces of one board: reading along the same line (either way out), at about the same depth,
-/// the same height on the board and close across it.
+/// the same height on the board and close across it; or the two halves of one quad, sharing an
+/// edge in one plane (772's arms are tall enough that their halves' middles are too far apart down
+/// them, so each arm's text covered only half of its old decal: the user's reports 350 and 351).
 fn same_board(a: &Piece, b: &Piece) -> bool {
     let d = b.middle - a.middle;
-    a.out.dot(b.out).abs() > 0.95 && d.dot(a.out).abs() < 0.5 && d.dot(a.down).abs() < 0.35 && d.dot(a.across).abs() < 1.2
+    if a.out.dot(b.out).abs() <= 0.95 {
+        return false;
+    }
+    let near = d.dot(a.out).abs() < 0.5 && d.dot(a.down).abs() < 0.35 && d.dot(a.across).abs() < 1.2;
+    let shared = a.corners.iter().filter(|&&p| b.corners.iter().any(|&q| p.distance(q) < 1e-3)).count();
+    near || (shared >= 2 && d.dot(a.out).abs() < 0.02)
 }
 
 /// One face of a board: its pieces, and the quad of text that replaces them (corners in order
@@ -417,7 +498,7 @@ fn pair(signs: &[Sign], boards: &[Board]) -> Vec<(usize, usize)> {
     let mut all: Vec<(f32, usize, usize)> = Vec::new();
     for (s, sign) in signs.iter().enumerate() {
         for (b, board) in boards.iter().enumerate() {
-            let d = Vec3::from(sign.middle).distance(board.middle);
+            let d = apart(Vec3::from(sign.middle), board.middle);
             if d <= REACH {
                 all.push((d, s, b));
             }
@@ -614,7 +695,11 @@ pub fn apply(m: &mut ModelData, signs: &[Sign], font: &Font) -> Vec<String> {
     for (part, firsts) in gone {
         let q = &mut m.parts[part];
         let drop: std::collections::HashSet<usize> = firsts.into_iter().collect();
+        let before = q.indices.len() / 3;
         q.indices = q.indices.chunks_exact(3).enumerate().filter(|(k, _)| !drop.contains(&(3 * k))).flat_map(|(_, t)| t.iter().copied()).collect();
+        if std::env::var_os("NEOPETS_TRACE_SIGNS").is_some() {
+            println!("SIGNS decal part {part}: {before} triangles, {} left", q.indices.len() / 3);
+        }
     }
     m.parts.retain(|q| !q.indices.is_empty());
     for (q, t) in added {
@@ -722,6 +807,44 @@ mod tests {
         for (s, b) in pairs {
             assert!((boards[b].middle.y - signs[s].middle[1]).abs() < 0.5);
         }
+    }
+
+    #[test]
+    fn a_line_naming_where_it_points_shows_the_place() {
+        assert_eq!(named_place(b"I think it points to the Old Mill.".to_vec()), b"Old Mill");
+        assert_eq!(named_place(b"It must point to Foo Bar!".to_vec()), b"Foo Bar");
+        assert_eq!(named_place(b"Go up the long road".to_vec()), b"Go up the long road");
+        assert_eq!(named_place(b"It points to the".to_vec()), b"It points to the");
+    }
+
+    #[test]
+    fn the_halves_of_a_tall_board_make_one_board() {
+        // 772's arms: a quad 2.7 wide and 1.2 tall, its halves' middles 0.4 apart down it.
+        let mut m = model();
+        let q = &mut m.parts[0];
+        q.positions = vec![[0.0, 1.2, 0.0], [2.7, 1.2, 0.0], [2.7, 0.0, 0.0], [0.0, 0.0, 0.0]];
+        q.uvs = vec![[0.5, 0.0], [1.0, 0.0], [1.0, 1.0], [0.5, 1.0]];
+        q.normals = vec![[0.0, 0.0, 1.0]; 4];
+        q.colors = vec![[0.5, 0.5, 0.5, 1.0]; 4];
+        q.indices = vec![0, 1, 2, 0, 2, 3];
+        let signs = [Sign { pack: 0, trigger: 0, middle: [1.35, 0.0, 1.0], text: b"Go".to_vec() }];
+        let pieces = pieces(&m, &signs);
+        assert_eq!(pieces.len(), 2);
+        let d = pieces[1].middle - pieces[0].middle;
+        assert!(d.dot(pieces[0].down).abs() > 0.35);
+        let boards = boards(&pieces, &|_, _| false);
+        assert_eq!(boards.len(), 1);
+        assert_eq!(boards[0].faces[0].pieces.len(), 2);
+    }
+
+    #[test]
+    fn a_high_arm_is_in_reach_of_its_trigger() {
+        // 772's upper arm: 4.3 units from its trigger's middle, most of it height.
+        let (trigger, arm) = (Vec3::new(2603.4, 81.0, 116.5), Vec3::new(2604.4, 84.9, 114.7));
+        assert!(trigger.distance(arm) > REACH + 1.0);
+        assert!(apart(trigger, arm) <= REACH);
+        // As far across the ground still counts in full.
+        assert!(apart(trigger, trigger + Vec3::new(3.9, 0.0, 0.0)) > REACH);
     }
 
     #[test]

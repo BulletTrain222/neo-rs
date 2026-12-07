@@ -3236,6 +3236,7 @@ fn press_keys(time: Res<Time<bevy::time::Real>>, mut keys: ResMut<ButtonInput<Ke
                     "Left" => KeyCode::ArrowLeft,
                     "Right" => KeyCode::ArrowRight,
                     "Enter" => KeyCode::Enter,
+                    "Escape" => KeyCode::Escape,
                     k => *F.get(k.strip_prefix('F')?.parse::<usize>().ok()?.checked_sub(1)?)?,
                 };
                 Some((key, at.trim().parse().ok()?, 0))
@@ -4101,6 +4102,9 @@ fn sync_worlds(
     // Readable signs (sign_text.rs) switched on or off: the scenes are built again.
     let readable = mods.as_deref().is_some_and(|m| m.readable_signs_on()) && art.is_some();
     if signs_were.replace(readable).is_some_and(|was| was != readable) {
+        if std::env::var_os("NEOPETS_TRACE_SIGNS").is_some() {
+            println!("SIGNS readable now {readable}: the scenes are built again");
+        }
         for (e, part) in &parts {
             if matches!(part, WorldPart::Scene(..)) {
                 commands.entity(e).despawn();
@@ -4565,6 +4569,9 @@ fn sync_worlds(
         let _load = crate::perf::span("load:scene_spawn");
         let started = std::time::Instant::now();
         let n = scene_merge::spawn(&mut commands, k, pack, b, &mut meshes, &mut materials, &mut pass1_materials, &mut images, &mut overlays, &mut ext_materials);
+        if std::env::var_os("NEOPETS_TRACE_SIGNS").is_some() {
+            println!("SIGNS scene {k:?} spawned (fresh {is_fresh}, readable {readable}), {} parts", b.model.parts.len());
+        }
         // NEOPETS_TRACE_LAYER: also the time each scene took to spawn (diagnostic).
         if std::env::var_os("NEOPETS_TRACE_LAYER").is_some() {
             println!("SPAWN {pack} {:.1} ms", started.elapsed().as_secs_f64() * 1000.0);
@@ -8997,6 +9004,13 @@ fn play_trace(
                         let q = o.loco.position();
                         println!("COOP {} p2 at ({:.2}, {:.2}, {:.2}) state {} ladder {} ledge {} hang {}", play.ticks, q[0], q[1], q[2], o.loco.state, o.ladder.is_some(), o.ledge.is_some(), o.hang.is_some());
                     }
+                }
+            }
+            // NEOPETS_TRACE_COOPGUARD: player 2's state, guard timer and clip every 10 ticks while
+            // its guard timer runs (user reports 353 and 354).
+            if std::env::var_os("NEOPETS_TRACE_COOPGUARD").is_some() && play.ticks % 10 == 0 {
+                if let Some(o) = play.others.first().filter(|o| o.guard_timer > 0) {
+                    println!("COOPGUARD {} p2 state {} guard timer {} clip {} weapon drawn {}", play.ticks, o.loco.state, o.guard_timer, o.hero.clip_state().action, o.weapon_drawn);
                 }
             }
             // NEOPETS_COOP_CHEST="g@t": on tick t player 2 is put at script group g's locator 0

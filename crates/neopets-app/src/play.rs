@@ -33,6 +33,18 @@ const REBIND_SLOT: u8 = 253;
 const DEV_GROUP_SLOT: u8 = 252;
 /// The developer menu's spawned characters: a slot of their own, never replaced by a load.
 const DEV_SPAWN_SLOT: u8 = 251;
+/// 956's lying faerie (`glade_faerie_step`): a slot of its own.
+const GLADE_SLOT: u8 = 250;
+/// The user's report 352 ("Can you make that static npc lay down on the ground she has a different
+/// pose during the gelert boss fight, I want to use that pose"): 956's faerie is object 2, a posed
+/// model standing at her hut (SPEC-0043 956 Init turns it on by flags 214 and 283); 985, the same
+/// glade, has her as character record 6, which its fight script loops on animation 3, lying on the
+/// ground (SPEC-0041 985). This build's change, not the original's.
+const GLADE_OBJECT: (u32, usize) = (956, 2);
+/// 956's object 1, the werelupe that stands with her before Gnarfas is beaten (flag 214 clear).
+const GLADE_WITH: usize = 1;
+/// 985's record of the lying faerie: (region, ordinal, the looped animation).
+const GLADE_FAERIE: (u32, usize, u32) = (985, 6, 3);
 
 /// The cut character groups the developer menu can load (SPEC-0066; no level script loads these regions): the
 /// name, the owner pack and the region. A test tool of this build, not part of the game.
@@ -2308,6 +2320,8 @@ pub struct Play {
     dev_group: Option<u64>,
     /// The developer menu's character spawns on their way in: region and record.
     dev_spawns: Vec<(u32, usize)>,
+    /// 956's lying faerie has been asked for and not arrived yet (`glade_faerie_step`).
+    glade_wanted: bool,
     /// The looping-door puzzle of the current world: the puzzle, whether the hero is still touching a pad (a warp lands
     /// him on the other pad's plane, which is not a new touch until he has left it) and his height last tick.
     stairs: Option<(u32, neopets_sim::stairs::Puzzle, bool, f32)>,
@@ -3127,6 +3141,7 @@ impl Play {
             break_family: None,
             dev_group: None,
             dev_spawns: Vec::new(),
+            glade_wanted: false,
             stairs: None,
             stair_types,
             haste_safe: None,
@@ -11739,6 +11754,10 @@ impl Play {
             self.dev_spawn_loaded(region, loaded);
             return;
         }
+        if slot == GLADE_SLOT {
+            self.glade_faerie_loaded(pack, loaded);
+            return;
+        }
         if std::env::var_os("NEOPETS_TRACE_BIND").is_some() {
             println!("      add {region} to ({pack}, {slot}): wanted {:?}, petpet type {:?}, keys {:?}", self.slot_regions.get(&(pack, slot)), self.petpet.as_ref().map(|p| p.type_id), loaded.iter().map(|l| (l.0.key, l.0.summon)).collect::<Vec<_>>());
         }
@@ -14150,6 +14169,7 @@ impl Play {
                 c.anim.unpin();
             }
         }
+        self.glade_faerie_step();
         // NEOPETS_TRACE_LEVELS: the level-state bits whenever they change (diagnostic).
         if std::env::var_os("NEOPETS_TRACE_LEVELS").is_some() {
             static LAST: std::sync::Mutex<Option<Vec<u16>>> = std::sync::Mutex::new(None);
@@ -22611,6 +22631,10 @@ impl Play {
     pub fn object_matrix(&self, pack: u32, i: usize) -> Option<[f32; 16]> {
         let w = [&self.world].into_iter().chain(self.other.as_ref()).find(|w| w.pack == pack)?;
         let obj = w.objects.get(i)?.as_ref()?;
+        // The user's report 352: 956's standing faerie gives way to the lying one (`glade_faerie_step`).
+        if (pack, i) == GLADE_OBJECT && self.characters.iter().any(|c| c.pack == pack && c.slot == GLADE_SLOT) {
+            return None;
+        }
         // NEOPETS_HIDE_OBJ="a-b": objects a to b are never drawn (diagnostic).
         if std::env::var("NEOPETS_HIDE_OBJ").ok().and_then(|v| {
             let (a, b) = v.split_once('-')?;
@@ -24281,7 +24305,10 @@ impl Play {
             self.held_step();
             self.hold_step(&input);
             self.cloak_step();
-            let id = self.player.loco.action();
+            // While the guard timer runs the idle hero holds the shield up (animation 63), as
+            // player 1's does (user reports 353 and 354: player 2's auto block blocked but
+            // never showed).
+            let id = if self.player.loco.state == hero_states::STANCE && self.player.guard_timer > 0 { 63 } else { self.player.loco.action() };
             self.player.hero.request(id, force);
             self.player.hero.set_rate(self.player.loco.rate);
             // Riding moving platforms as player 1 does (before, a platform slid out from under
@@ -26262,6 +26289,54 @@ impl Play {
         pl.drop = -1;
         // No region number: nothing in this world may take the character for one of its own entities.
         self.bind_character(self.world.pack, DEV_SPAWN_SLOT, u32::MAX, pl, (model, anim, row, tuning), None);
+    }
+
+    /// The user's report 352: while 956's object 2 (the faerie standing at her hut) shows, 985's
+    /// record 6 (the same faerie) lies at its own place, the same spot, and the object is not drawn
+    /// (`object_matrix`); when the object is turned off, or object 1 is turned on, she goes.
+    fn glade_faerie_step(&mut self) {
+        let (pack, obj) = GLADE_OBJECT;
+        let Some(w) = [&self.world].into_iter().chain(self.other.as_ref()).find(|w| w.pack == pack) else {
+            self.glade_wanted = false;
+            return;
+        };
+        // Only while she stands alone (flag 214 set, flag 283 clear: after Gnarfas, before the Gelert
+        // Assassin); before Gnarfas object 1, the werelupe, stands with her and she is left standing.
+        let on = |i: usize| w.object_anims.get(i).is_some_and(|a| a.visible());
+        let shows = on(obj) && !on(GLADE_WITH);
+        let here = self.characters.iter().any(|c| c.pack == pack && c.slot == GLADE_SLOT);
+        if shows && !here && !self.glade_wanted {
+            self.glade_wanted = true;
+            self.region_wanted.push((pack, GLADE_SLOT, GLADE_FAERIE.0));
+        } else if !shows && here {
+            self.characters.retain(|c| !(c.pack == pack && c.slot == GLADE_SLOT));
+        }
+    }
+
+    /// 985's records arrive for 956's lying faerie: record 6 at its own place and facing, with no
+    /// home world (no entity id, patrol, alarm group or drop), held in its looped lying animation.
+    #[allow(clippy::type_complexity)]
+    fn glade_faerie_loaded(&mut self, pack: u32, loaded: Vec<(neopets_data::region::Placement, ModelData, HeroAnim, Option<neopets_data::monster::Row>, Option<neopets_data::monster::Tuning>)>) {
+        self.glade_wanted = false;
+        if self.characters.iter().any(|c| c.pack == pack && c.slot == GLADE_SLOT) || ![&self.world].into_iter().chain(self.other.as_ref()).any(|w| w.pack == pack) {
+            return;
+        }
+        let (_, ordinal, anim_id) = GLADE_FAERIE;
+        let Some((mut pl, model, anim, row, tuning)) = loaded.into_iter().find(|l| l.0.ordinal == ordinal) else { return };
+        pl.summon = false;
+        pl.ai_code = 0;
+        pl.emerge_distance = 0.0;
+        pl.words = [u32::MAX, 0, 0, 0, 0, 0, 0, 0];
+        pl.alarm = 0xFF;
+        pl.drop = -1;
+        let id = self.bind_character(pack, GLADE_SLOT, u32::MAX, pl, (model, anim, row, tuning), None);
+        if let Some(c) = self.characters.iter_mut().find(|c| c.id == id) {
+            c.held = true;
+            c.ctl_free = false;
+            c.script_loop = true;
+            c.script_walk = None;
+            c.anim.play(anim_id);
+        }
     }
 
     /// The nearest safe floor to a cut group's point, 6 units out and then in growing rings to 200, at about its

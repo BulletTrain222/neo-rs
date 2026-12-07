@@ -1886,15 +1886,29 @@ pub fn controls_item(fe: &Frontend) -> Option<usize> {
     items(fe, OPTIONS).into_iter().find(|&i| text(i).is_some_and(|t| t.trim_ascii().eq_ignore_ascii_case(b"Controls")))
 }
 
+/// The rows this build adds under the Options page's own items (Display, Gameplay, Multiplayer,
+/// Keyboard & Gamepad, Mods).
+const ADDED_OPTIONS: usize = 5;
+
+/// The Options page's row spacing (the user's report 349: "There is a huge gap between audio and
+/// credits all the other ones have the same spacings"): the page's `visible` items and the added
+/// rows spread evenly over the height they took before (the items one disc pitch apart, the
+/// added rows 0.66 of it, so the last row stays clear of the button prompts).
+fn options_step(pitch: f32, visible: usize) -> f32 {
+    let gaps = visible.saturating_sub(1);
+    (gaps as f32 + ADDED_OPTIONS as f32 * 0.66) * pitch / (gaps + ADDED_OPTIONS) as f32
+}
+
 /// The Options page without its Controls item (this build, the user's choice): the item's
-/// draws go, and the items below it move up one place (each takes the place of the one above),
-/// so the list has no gap; the mouse's hits follow the moved draws.
+/// draws go, and the items below the first move up to even places (`options_step`, the added
+/// rows following at the same spacing), so the list has no gap; the mouse's hits follow the
+/// moved draws.
 pub fn hide_controls_item(fe: &Frontend, flow: &Flow, draws: &mut Vec<Draw>) {
     if flow.current != OPTIONS {
         return;
     }
     let list = items(fe, OPTIONS);
-    let Some(gone) = controls_item(fe).and_then(|c| list.iter().position(|&i| i == c)) else { return };
+    let gone = controls_item(fe).and_then(|c| list.iter().position(|&i| i == c));
     let item_of = |n: usize| -> Option<usize> {
         let mut at = Some(n);
         while let Some(i) = at {
@@ -1918,13 +1932,21 @@ pub fn hide_controls_item(fe: &Frontend, flow: &Flow, draws: &mut Vec<Draw>) {
             }
         }
     }
-    draws.retain(|d| node_of(d).and_then(item_of) != Some(gone));
+    let (Some(top), Some(foot)) = (place.first().copied().flatten(), place.last().copied().flatten()) else { return };
+    if list.len() < 2 {
+        return;
+    }
+    let pitch = (foot - top) / (list.len() - 1) as f32;
+    let step = options_step(pitch, list.len() - gone.is_some() as usize);
+    if gone.is_some() {
+        draws.retain(|d| node_of(d).and_then(item_of) != gone);
+    }
     for d in draws.iter_mut() {
         let (Some(k), Draw::Sprite { y, .. } | Draw::Label { y, .. }) = (node_of(d).and_then(item_of), d) else { continue };
-        if k > gone {
-            if let (Some(above), Some(own)) = (place[k - 1], place[k]) {
-                *y += above - own;
-            }
+        // The item's place among the shown ones.
+        let v = k - gone.is_some_and(|g| k > g) as usize;
+        if let Some(own) = place[k] {
+            *y += top + v as f32 * step - own;
         }
     }
 }
@@ -1940,8 +1962,8 @@ fn under_item(fe: &Frontend, mut n: usize) -> bool {
 }
 
 /// The Display row and page (this build), drawn in the Options page's item label font: on the
-/// Options page "Display", "Gameplay" and "Keyboard & Gamepad" rows one row pitch apart under the
-/// last item, in the focused colour when focused; on the Display page the Options page without its item labels, and the rows
+/// Options page the added rows (Display, Gameplay, Multiplayer, Keyboard & Gamepad, Mods) under
+/// the last item at the page's even spacing (`options_step`), in the focused colour when focused; on the Display page the Options page without its item labels, and the rows
 /// "name: value" from the first item's place (with "< >" around the focused value).
 pub fn display_draws(fe: &Frontend, flow: &Flow) -> Vec<Draw> {
     if !matches!(flow.current, OPTIONS | DISPLAY) {
@@ -1959,10 +1981,10 @@ pub fn display_draws(fe: &Frontend, flow: &Flow) -> Vec<Draw> {
             .collect()
     };
     let (on, off) = (item_labels(0), item_labels(usize::MAX));
-    let (Some(&(first, fx, _)), Some(&(last, lx, ly))) = (off.first(), off.last()) else { return Vec::new() };
-    let pitch = if off.len() >= 2 { ly - off[off.len() - 2].2 } else { 40.0 };
-    // With the Controls item left out (hide_controls_item) the last item sits one place higher.
-    let ly = if flow.current == OPTIONS && controls_item(fe).is_some() { ly - pitch } else { ly };
+    let (Some(&(first, fx, fy)), Some(&(last, lx, ly))) = (off.first(), off.last()) else { return Vec::new() };
+    // The disc's item pitch: the first item's label to the last's, over the items between.
+    let count = items(fe, OPTIONS).len();
+    let pitch = if count >= 2 { (ly - fy) / (count - 1) as f32 } else { 40.0 };
     let label = |n: usize| fe.label(n);
     let Some(plain) = label(last) else { return Vec::new() };
     let font = plain.font.max(0) as usize;
@@ -1985,14 +2007,16 @@ pub fn display_draws(fe: &Frontend, flow: &Flow) -> Vec<Draw> {
         let n = items(fe, OPTIONS).len();
         let colour = |k: usize| if flow.focus == k { focused } else { plain.colour };
         let keys = drawable(&["Keyboard & Gamepad".to_string(), "Keyboard and Gamepad".to_string()]);
-        // Five added rows at 0.66 of the item pitch, so the last stays clear of the button prompts.
-        let pitch = pitch * 0.66;
+        // The added rows after the shown items, at the page's even spacing (hide_controls_item).
+        let visible = n - controls_item(fe).is_some() as usize;
+        let step = options_step(pitch, visible);
+        let row = |j: usize| fy + (visible + j) as f32 * step;
         return vec![
-            text("Display", ly + pitch, colour(n)),
-            text("Gameplay", ly + pitch * 2.0, colour(n + 1)),
-            text("Multiplayer", ly + pitch * 3.0, colour(n + 2)),
-            text(&keys, ly + pitch * 4.0, colour(n + 3)),
-            text("Mods", ly + pitch * 5.0, colour(n + 4)),
+            text("Display", row(0), colour(n)),
+            text("Gameplay", row(1), colour(n + 1)),
+            text("Multiplayer", row(2), colour(n + 2)),
+            text(&keys, row(3), colour(n + 3)),
+            text("Mods", row(4), colour(n + 4)),
         ];
     }
     // The Display page: the Options page without its item labels; the page's window is the
@@ -2810,6 +2834,15 @@ fn draw_node(fe: &Frontend, n: usize, t: (f32, f32, f32, f32), focused: bool, fo
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn options_rows_are_evenly_spaced() {
+        // Report 349: Audio and Credits (the Controls item left out) and the five added rows sit
+        // one step apart, the last row where it was (Credits one pitch down, then 0.66 pitches each).
+        let (pitch, step) = (100.0, super::options_step(100.0, 2));
+        assert!((step * 6.0 - (pitch + 5.0 * 0.66 * pitch)).abs() < 1e-3);
+        assert!(step > 0.66 * pitch && step < pitch);
+    }
+
     #[test]
     fn highlight_bar_animates() {
         // SPEC-0035 section 11: S 1, N 4, restart, D 2: frame 0 for two draws, then frames 1 to
