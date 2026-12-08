@@ -157,6 +157,17 @@ pub struct World {
     all_spheres: Vec<(u16, [f32; 3], f32)>,
     /// SetWorldCollisMask's gate word (0 at load).
     pub collis_mask: u16,
+    /// The level editor's solids here (docs/LEVEL-EDITOR.md; this build's own feature): their push
+    /// boxes, met after the world's own boxes, and the solids whose tops the probe finds.
+    pub user_boxes: Vec<BoxShape>,
+    pub user_solids: Vec<neopets_sim::level_edit::Solid>,
+    /// The level editor's changes to the placed objects, by index: None hides one; a matrix takes
+    /// the disc's rest placement to the new place (put before the object's own motion).
+    pub obj_edits: HashMap<usize, Option<[f32; 16]>>,
+    /// The level editor's changes to pieces of the scene mesh, and their generation (a new number
+    /// whenever they change; the drawn scene is made again then).
+    pub scenery: std::collections::BTreeMap<neopets_sim::level_edit::SceneryKey, neopets_sim::level_edit::ObjectEdit>,
+    pub scenery_gen: u64,
     neighbours: Neighbours,
     /// Teleport planes (doors), the arrival-door list (tag 0x0E) and the entry records.
     pub planes: Vec<TeleportPlane>,
@@ -307,6 +318,11 @@ impl World {
             push_spheres: crate::stage_view::rock_spheres(),
             all_spheres: crate::stage_view::rock_spheres().into_iter().map(|(c, r)| (0, c, r)).collect(),
             collis_mask: 0,
+            user_boxes: Vec::new(),
+            user_solids: Vec::new(),
+            obj_edits: HashMap::new(),
+            scenery: Default::default(),
+            scenery_gen: 0,
             neighbours: Neighbours::default(),
             planes: Vec::new(),
             pads: None,
@@ -434,6 +450,11 @@ impl World {
                 .map(|r| (r.mask, BoxShape { origin: r.origin, axes: r.axes, extents: r.extents }))
                 .collect(),
             collis_mask: 0,
+            user_boxes: Vec::new(),
+            user_solids: Vec::new(),
+            obj_edits: HashMap::new(),
+            scenery: Default::default(),
+            scenery_gen: 0,
             neighbours: Neighbours::of(&bytes, &chain.chunks),
             planes: ground::teleport_planes(&bytes, &chain.chunks),
             pads: ground::same_world_pads(&bytes, &chain.chunks),
@@ -577,6 +598,7 @@ impl World {
         world.block_meshes = sources.iter().map(|s| s.mesh.clone()).collect();
         world.all_boxes.retain(|(_, b)| !sources.iter().any(|s| s.corner == b.origin));
         world.set_collis_mask(0);
+        world.apply_edits(&crate::level_editor::stored(pack));
         Ok((world, bytes))
     }
 
@@ -755,11 +777,54 @@ impl World {
     }
 
     pub fn probe(&self, x: f32, z: f32, c: f32) -> ProbeHit {
+        let hit = self.probe_level(x, z, c);
+        // The level editor's solids: the highest top at or under the ceiling, if above the level's.
+        let top = self.user_solids.iter().filter_map(|s| s.top(x, z, c)).fold(None, |best: Option<(f32, [f32; 3])>, t| if best.is_some_and(|b| b.0 >= t.0) { best } else { Some(t) });
+        match top {
+            Some((height, normal)) if !hit.found || height > hit.height => ProbeHit { height, normal, kind: None, found: true, respawn: None, surface: None, zone: None, patch: None, overlay: None },
+            _ => hit,
+        }
+    }
+
+    /// `probe` without the level editor's solids.
+    pub fn probe_level(&self, x: f32, z: f32, c: f32) -> ProbeHit {
         // The test stage: one level floor everywhere, found from at or above it.
         if let Some(h) = self.flat.filter(|&h| c >= h - 0.5) {
             return ProbeHit { height: h, normal: UP, kind: None, found: true, respawn: None, surface: None, zone: None, patch: None, overlay: None };
         }
         self.ground.as_ref().map_or(ProbeHit { height: ground::MISS, normal: UP, kind: None, found: false, respawn: None, surface: None, zone: None, patch: None, overlay: None }, |g| g.probe_owned(x, z, c, &|o| self.owner_poses.get(&o).copied()))
+    }
+
+    /// The level editor's edits for this world (docs/LEVEL-EDITOR.md): its solids and its changes
+    /// to the placed objects, replacing what was applied before.
+    pub fn apply_edits(&mut self, edits: &neopets_sim::level_edit::Edits) {
+        use neopets_sim::level_edit::Piece;
+        self.user_solids = edits.pieces.values().filter_map(|p| if let Piece::Solid(s) = p { Some(*s) } else { None }).collect();
+        self.user_boxes = self.user_solids.iter().flat_map(|s| s.boxes()).collect();
+        self.obj_edits.clear();
+        if self.scenery != edits.scenery {
+            static GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+            self.scenery = edits.scenery.clone();
+            self.scenery_gen = GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+        for (&i, e) in &edits.objects {
+            let i = i as usize;
+            if e.hidden {
+                self.obj_edits.insert(i, None);
+            } else if let (Some(place), Some(Some(obj))) = (e.place, self.objects.get(i)) {
+                let rest = bevy::math::Mat4::from_cols_array(&obj.rest);
+                if rest.determinant().abs() > 1e-12 {
+                    let delta = bevy::math::Mat4::from_cols_array(&place.matrix()) * rest.inverse();
+                    self.obj_edits.insert(i, Some(delta.to_cols_array()));
+                }
+            }
+        }
+    }
+
+    /// The push boxes the hero and the camera meet: the world's own (under its collision mask) and
+    /// the level editor's solids.
+    pub fn solid_boxes(&self) -> impl Iterator<Item = &BoxShape> {
+        self.boxes.iter().chain(&self.user_boxes)
     }
 }
 
@@ -1006,7 +1071,7 @@ impl RouteSolids {
             cylinders.extend(trees.flat_map(|p| p.plants.iter().map(|q| (q.position, 25.0, 5.5 * q.scale))));
         }
         let spheres = w.push_spheres.clone();
-        let boxes = w.boxes.clone();
+        let boxes: Vec<BoxShape> = w.solid_boxes().copied().collect();
         let reach = contact::HERO_RADIUS + ROUTE_MARGIN;
         let mut cells: HashMap<(i32, i32), (Vec<usize>, Vec<usize>, Vec<usize>)> = HashMap::new();
         let mut cover = |lo: [f32; 2], hi: [f32; 2], mut put: Box<dyn FnMut(&mut (Vec<usize>, Vec<usize>, Vec<usize>)) + '_>| {
@@ -16303,6 +16368,8 @@ impl Play {
             self.world.push_spheres.clear();
             self.world.all_spheres.clear();
         }
+        // The level editor's edits for this flat world (docs/LEVEL-EDITOR.md).
+        self.world.apply_edits(&crate::level_editor::stored(pack));
         // A flat world has no plants (the reed field adds its own after this).
         self.foliage.remove(&STAGE_PACK);
         self.foliage.remove(&FIELD_PACK);
@@ -21838,7 +21905,7 @@ impl Play {
                     }
                 }
             }
-            for b in w.boxes.iter().filter(|b| near(b.origin)) {
+            for b in w.solid_boxes().filter(|b| near(b.origin)) {
                 boxed(&mut out, 1, b.origin, b.axes, b.extents);
             }
             for (c, r) in w.push_spheres.iter().filter(|s| near(s.0)) {
@@ -22696,6 +22763,18 @@ impl Play {
     }
 
     pub fn object_matrix(&self, pack: u32, i: usize) -> Option<[f32; 16]> {
+        let m = self.object_matrix_level(pack, i);
+        let w = [&self.world].into_iter().chain(self.other.as_ref()).find(|w| w.pack == pack)?;
+        // The level editor's change (docs/LEVEL-EDITOR.md): hidden, or moved from its rest place.
+        match w.obj_edits.get(&i) {
+            None => m,
+            Some(None) => None,
+            Some(Some(delta)) => m.map(|m| (bevy::math::Mat4::from_cols_array(delta) * bevy::math::Mat4::from_cols_array(&m)).to_cols_array()),
+        }
+    }
+
+    /// `object_matrix` as the level has it, before the level editor's change.
+    pub fn object_matrix_level(&self, pack: u32, i: usize) -> Option<[f32; 16]> {
         let w = [&self.world].into_iter().chain(self.other.as_ref()).find(|w| w.pack == pack)?;
         let obj = w.objects.get(i)?.as_ref()?;
         // The user's report 352: 956's standing faerie gives way to the lying one (`glade_faerie_step`).
@@ -23468,6 +23547,8 @@ impl Play {
                     // the feet never enter the top gate (the build's R-0244 rule is gone). A top
                     // face sets the floor flag, so a box top holds the hero (user report 100).
                     box_floor |= contact::resolve_floor_retry(p, &world.boxes, contact::HERO_RADIUS, lead).1;
+                    // The level editor's solids (docs/LEVEL-EDITOR.md), after the world's own.
+                    box_floor |= contact::resolve_floor_retry(p, &world.user_boxes, contact::HERO_RADIUS, lead).1;
                     // The intact breakables' boxes (`breakable_boxes`), with the hero's own
                     // radius; a contact also reports the volume's trigger number, as a breakable
                     // cylinder's does.
@@ -27367,7 +27448,7 @@ fn eye_line_clear(world: &World, a: [f32; 3], c: [f32; 3]) -> bool {
         return false;
     }
     // Boxes: the five faces (sides and bottom), never the top (SPEC-0027 sweep boxes).
-    if world.boxes.iter().any(|b| neopets_sim::eye_pass::box_fraction(a, c, b).is_some()) {
+    if world.solid_boxes().any(|b| neopets_sim::eye_pass::box_fraction(a, c, b).is_some()) {
         return false;
     }
     let mask = world.collis_mask;
@@ -27472,6 +27553,8 @@ fn eye_prims(world: &World, trunks: &[([f32; 3], f32)], e: [f32; 3], clip: bool)
     } else {
         out.extend(world.boxes.iter().map(|b| EyePrim::Box(*b)));
     }
+    // The level editor's solids, in every world (docs/LEVEL-EDITOR.md).
+    out.extend(world.user_boxes.iter().map(|b| EyePrim::Box(*b)));
     for v in world.camera_prims.iter().filter(|v| v.mask == 0 || v.mask & mask != 0) {
         let f = v.flags;
         let near = |q: [f32; 3]| (q[0] - e[0]).hypot(q[2] - e[2]) < 60.0;
@@ -27513,6 +27596,7 @@ fn push_eye(world: &World, e: &mut [f32; 3]) {
         contact::resolve_walls(e, &walls, camera::EYE_RADIUS);
     }
     contact::resolve(e, &world.boxes, camera::EYE_RADIUS);
+    contact::resolve(e, &world.user_boxes, camera::EYE_RADIUS);
 }
 
 /// A NUL-terminated string of the boot program's data at a virtual address (at most 64 bytes).

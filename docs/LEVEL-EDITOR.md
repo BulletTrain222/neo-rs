@@ -1,0 +1,133 @@
+# The level editor
+
+This build's own feature, asked for by the user on 2026-12-08 ("I want to start on a full level
+editor for the game"). It is not in the original game and follows no spec. It edits the levels
+in play, with keyboard and mouse.
+
+## What the user chose (2026-12-08)
+
+- **All four parts:**
+  - change what's in a level;
+  - place new things from anywhere on the disc;
+  - add floors, walls and events;
+  - make brand-new levels.
+- **One private copy.** Edits are kept in `private/levels/`, always on, and are not shared as a
+  mod.
+- **Keyboard and mouse.** No gamepad controls.
+- **Single player first.** Co-op and online come later.
+
+## Rules it keeps
+
+- **ISO-only.** A level file holds only the user's own choices and numbers that name things on
+  the player's disc: a pack, a placed object's index, a character's region and record, an item
+  id. Nothing read from the disc is written into it.
+- **The level's own story keeps working.** The original levels' scripts are code in
+  `neopets-sim/src/level.rs`, not data, so the editor can't rewrite them. It also never
+  renumbers anything of the disc:
+  - an edit names a placed object by its index;
+  - a scenery piece is named by its tree, its leaf's byte offset and its number in the leaf,
+    which don't change when the story shows or hides other leaves;
+  - a hidden object keeps its slot;
+  - added things have ids of their own.
+- **Kept apart for checks.** `--no-edits` (or `NEOPETS_NO_EDITS=1`) starts a run with no edits.
+  A `--play-trace` run leaves them out too, unless `NEOPETS_LEVELS_DIR` names a folder of test
+  levels. So traces, scenarios and bug-report replays see the disc's levels. `scripts/scenarios.py`
+  also sets `NEOPETS_NO_EDITS` for its window runs, and writes its own test levels under
+  `private/scen_levels/`.
+
+## The file
+
+`private/levels/<pack>.txt` is plain text, one thing per line. The format and its rules are in
+`crates/neopets-sim/src/level_edit.rs`, which reads and writes it, with tests on made-up text. An
+example:
+
+```text
+neo-rs level 1
+object 12 at 10.5 0 -3.25 turn 90 0 0
+object 13 hide
+scenery 0 494352 0 at -1848.4 39.4 1126.6 turn 30 0 0
+scenery 0 1614368 0 hide
+add 1 model 909 4 at 1 2 3 size 2 2 2
+add 2 character 910 3 at 4 0 4 hide
+solid 3 ramp at 0 0 8 turn 90 0 0 size 4 2 6
+event 4 box at 5 1 5 size 2 2 2 once if flag 300 off do show 2; flag 300 on; text "Look out!"
+```
+
+## The parts, in the order they're built
+
+1. **The editor and the level's own things** (built 2026-12-08):
+   - open and close, the game paused, and the free camera (not over a movie);
+   - pick a placed object or a piece of the level's scenery mesh with the mouse, and move, turn,
+     resize or hide it;
+   - Shift+click picks more things, which move, turn and hide together (a tree is several
+     pieces: its trunk and each layer of branches);
+   - undo and redo, and save.
+2. **Solids** (built 2026-12-08). Boxes and ramps that the hero stands on and walks into, and the
+   camera keeps out of. They show in play as plain stone blocks (this build's own look).
+3. **Placing things from the disc:**
+   - any level's placed object as a model;
+   - any character or enemy (the developer spawner's list: region and record);
+   - item pickups.
+4. **Events.** An area (box or cylinder) whose actions run when the hero walks in:
+   - warp to a level and entry;
+   - a text box;
+   - show or hide an added thing;
+   - set or clear a story flag.
+
+   An event can run once, or only while a story flag is set or clear. Enemies also get pushed
+   by the user's walls.
+5. **Brand-new levels.**
+   - An empty world (pack numbers from 91000), like the flat test worlds, with:
+     - a name;
+     - a start point;
+     - its solids and things.
+   - It's reached from the developer menu and by warp events, and left by them.
+   - Sky, light and music choices come after.
+6. **Later:**
+   - chests;
+   - effects and lights;
+   - turning off pieces of the level's own floors and walls (so a hidden fence stops blocking);
+   - co-op and online (every player needs the same edits).
+
+## How it hooks into the game
+
+- **Placed objects.** `Play::object_matrix` composes the editor's change over the disc's
+  placement: the new place times the inverse of the rest matrix, times the motion. So an
+  animated object keeps its motion around its new place, and its panels and header solids
+  follow it. A hidden object returns no matrix, so it's neither drawn nor solid.
+- **Scenery.** The level's static scene is one model, drawn merged into batches, so its pieces
+  aren't entities. A piece is a connected run of one part's triangles (they share a corner
+  position). The disc's model is kept (`SceneStore`), and the drawn one is made from it with the
+  edits:
+  - a hidden piece's triangles are taken out of its part;
+  - a moved piece's triangles are taken out, and added again as a new part after the disc's,
+    with their corners moved.
+
+  The world counts each change to its scenery edits, and `sync_worlds` makes the scene again and
+  spawns it in the same frame (30 to 60 ms in the worlds tried). While a piece is dragged this
+  happens five times a second; its outline follows the mouse.
+- **Solids.** A level's solids become push boxes, added after the world's own boxes whenever the
+  collision mask filters them (`World::set_collis_mask`). This covers:
+  - the hero's pushes, and standing on tops;
+  - the camera's sight line and eye push;
+  - the debug lines.
+
+  `World::probe` also returns the highest solid top at or under its ceiling, so the hero's
+  ground and the camera's ground clearance see them.
+- **Events** are tested once per tick against the hero's feet, after the level's own triggers.
+
+## Known limits
+
+- **Floors and walls that move with an object.** A placed object's floors and walls inside the
+  level's ground grid follow it only within the grid cells that list them. Moved far, the
+  object keeps its look but loses that floor. The editor doesn't warn about this yet.
+- **Scenery has no collision of its own.** The level's floors and walls are a separate grid, so a
+  moved or hidden scenery piece leaves them where the disc has them. A hidden fence still stops
+  the hero, and a moved rock can be walked through. Solids can stand in for them.
+- **Pieces follow the mesh, not the object.** A tree, a house or a fence is often several pieces
+  (one per texture, and each loose card), so Shift+click is how to move one whole thing.
+- **Objects that aren't drawn.** Many placed objects aren't drawn until the level's script turns
+  them on (SPEC-0028 Draw gate). The editor can only pick what is drawn.
+- **Ramps.** A ramp steeper than about 25.8 degrees can't be walked up; its top is a wall.
+- **Enemies and townsfolk.** They walk on the level's navigation mesh. Until part 4 they don't
+  see the user's solids.

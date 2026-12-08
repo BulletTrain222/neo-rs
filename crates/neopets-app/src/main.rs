@@ -62,6 +62,7 @@ mod sign_text;
 mod setup;
 mod win_shell;
 mod play;
+mod level_editor;
 
 use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageSampler;
@@ -909,6 +910,8 @@ fn main() {
                 eprintln!("--screenshot-at requires seconds");
                 std::process::exit(2)
             });
+        } else if arg == "--no-edits" {
+            // The level editor's edits are left out for this run (level_editor::edits_on reads the arguments).
         } else if arg == "--screenshot" {
             screenshot = Some(args.next().unwrap_or_else(|| {
                 eprintln!("--screenshot requires an output .png path");
@@ -1125,6 +1128,8 @@ fn main() {
             ..default()
         }).set(bevy::render::RenderPlugin { render_creation: render_settings().into(), ..default() }))
         .init_resource::<dev_menu::DevMenu>()
+        .init_resource::<level_editor::Editor>()
+        .init_resource::<level_editor::SceneStore>()
         .init_resource::<states_menu::StatesMenu>()
         .init_resource::<dev_spawn::SpawnPicker>()
         .insert_resource(bindings::Bindings::load())
@@ -1203,6 +1208,11 @@ fn main() {
     app.add_systems(Update, (speedrun::step, speedrun::draw).chain().after(step_sim));
     app.add_systems(Update, (controls_page::slider_mouse, controls_page::show_slider));
     app.add_systems(Update, dev_spawn::picker_show);
+    // The level editor (level_editor.rs, docs/LEVEL-EDITOR.md): its keys before the developer menu's, the mouse and
+    // the outlines after the free camera has placed the view, and the solids' blocks in play.
+    app.add_systems(Update, level_editor::editor_keys.after(bindings::read_pad).before(dev_menu::dev_input));
+    app.add_systems(Update, (level_editor::editor_test, level_editor::editor_mouse, level_editor::editor_panel, level_editor::editor_draw).chain().after(dev_menu::free_camera));
+    app.add_systems(Update, level_editor::sync_solids.after(step_sim));
     app.init_resource::<book_view::BookView>();
     app.add_systems(Update, book_view::sync_book.after(play_frame));
     app.add_systems(Update, pick_view::pick.after(play_frame));
@@ -3260,7 +3270,8 @@ struct AutoplayStart(bool);
 
 /// NEOPETS_PRESS="F1@4,F3@4.5" (diagnostic): each function key pressed for one frame that many
 /// seconds after the start, for checks of the developer keys (Dev mode) in a hidden window. Up,
-/// Down, Left, Right and Enter are taken too, to work the developer menu's rows.
+/// Down, Left, Right, Enter, Escape, Insert and Delete are taken too, to work the developer menu's
+/// rows and the level editor.
 fn press_keys(time: Res<Time<bevy::time::Real>>, mut keys: ResMut<ButtonInput<KeyCode>>, mut plan: Local<Option<Vec<(KeyCode, f32, u8)>>>) {
     const F: [KeyCode; 12] = [KeyCode::F1, KeyCode::F2, KeyCode::F3, KeyCode::F4, KeyCode::F5, KeyCode::F6, KeyCode::F7, KeyCode::F8, KeyCode::F9, KeyCode::F10, KeyCode::F11, KeyCode::F12];
     let plan = plan.get_or_insert_with(|| {
@@ -3276,6 +3287,8 @@ fn press_keys(time: Res<Time<bevy::time::Real>>, mut keys: ResMut<ButtonInput<Ke
                     "Right" => KeyCode::ArrowRight,
                     "Enter" => KeyCode::Enter,
                     "Escape" => KeyCode::Escape,
+                    "Insert" => KeyCode::Insert,
+                    "Delete" => KeyCode::Delete,
                     k => *F.get(k.strip_prefix('F')?.parse::<usize>().ok()?.checked_sub(1)?)?,
                 };
                 Some((key, at.trim().parse().ok()?, 0))
@@ -4081,7 +4094,7 @@ fn sync_worlds(
     mut ext_materials: ResMut<Assets<scene_merge::OverlayMaterial>>,
     mut sigs: ResMut<SceneSigs>,
     mut pending_fresh: Local<Vec<WorldPart>>,
-    (settings, mods, art, mut sign_cache, mut signs_were, menu): (Res<display::DisplaySettings>, Option<Res<mod_manager::Mods>>, Option<Res<hud_view::HudArt>>, Local<std::collections::HashMap<u32, Vec<sign_text::Sign>>>, Local<Option<bool>>, Option<Res<menu_view::Menu>>),
+    (settings, mods, art, mut sign_cache, mut signs_were, menu, mut scene_store): (Res<display::DisplaySettings>, Option<Res<mod_manager::Mods>>, Option<Res<hud_view::HudArt>>, Local<std::collections::HashMap<u32, Vec<sign_text::Sign>>>, Local<Option<bool>>, Option<Res<menu_view::Menu>>, ResMut<level_editor::SceneStore>),
 ) {
     let _span = crate::perf::span("sync_worlds");
     let (Some(state), Some(mut archive)) = (play, archive) else { return };
@@ -4157,6 +4170,26 @@ fn sync_worlds(
         shown.retain(|w| !matches!(w, WorldPart::Scene(..)));
         built.retain(|k, _| !matches!(k, WorldPart::Scene(..)));
         pending_fresh.retain(|k| !matches!(k, WorldPart::Scene(..)));
+    }
+    // The level editor's scenery edits changed (level_editor.rs): a drawn scene is made again from
+    // the disc's model with them, and spawned again in this frame.
+    let world_of = |pack: u32| [&p.world].into_iter().chain(p.other.as_ref()).find(|w| w.pack == pack);
+    for (k, b) in built.iter_mut() {
+        let WorldPart::Scene(pack, _) = *k else { continue };
+        let Some(w) = world_of(pack) else { continue };
+        if w.scenery_gen == b.edit_gen || !shown.contains(k) || pending_fresh.contains(k) {
+            continue;
+        }
+        let started = std::time::Instant::now();
+        b.set_model(level_editor::drawn_scene(&b.source, &w.scenery), w.scenery_gen, pack, &mut materials);
+        for (e, part) in &parts {
+            if part == k {
+                commands.entity(e).despawn();
+            }
+        }
+        let n = scene_merge::spawn(&mut commands, *k, pack, b, &mut meshes, &mut materials, &mut pass1_materials, &mut images, &mut overlays, &mut ext_materials);
+        sigs.0.insert(pack, b.sigs.clone());
+        info!("scene of {pack} made again for {} scenery edits: {n} entities, {:.1} ms", w.scenery.len(), started.elapsed().as_secs_f64() * 1000.0);
     }
     if *shown == want {
         return;
@@ -4492,7 +4525,19 @@ fn sync_worlds(
                         }
                     }
                     let _load = crate::perf::span("load:scene_textures");
-                    built.insert(*part, scene_merge::Built::new(m, pack, &mut materials, &mut images));
+                    // The model as the disc builds it, kept for the level editor, and drawn with
+                    // the world's scenery edits.
+                    let source = std::sync::Arc::new(level_editor::SceneModel::new(m));
+                    scene_store.0.insert(pack, source.clone());
+                    let (drawn, edit_gen) = match world_of(pack) {
+                        Some(w) => (level_editor::drawn_scene(&source, &w.scenery), w.scenery_gen),
+                        None => (source.model.clone(), 0),
+                    };
+                    if let Some(w) = world_of(pack).filter(|w| !w.scenery.is_empty()) {
+                        let hidden = w.scenery.values().filter(|e| e.hidden).count();
+                        info!("scene of {pack} drawn with {} scenery edits ({hidden} hidden): {} parts, {} on disc", w.scenery.len(), drawn.parts.len(), source.model.parts.len());
+                    }
+                    built.insert(*part, scene_merge::Built::new(source, drawn, edit_gen, pack, &mut materials, &mut images));
                     fresh.push(*part);
                 }
             }
@@ -6983,6 +7028,10 @@ fn play_trace(
     // NEOPETS_TRACE_ROBERTA=1: the trace starts as Roberta (diagnostic; her attack fires shots).
     if std::env::var("NEOPETS_TRACE_ROBERTA").is_ok_and(|v| v == "1") {
         play.trace_select_hero(1);
+    }
+    // NEOPETS_REED_FIELD=1: the trace starts on the reed field, as a window does (diagnostic).
+    if std::env::var_os("NEOPETS_REED_FIELD").is_some() {
+        println!("{}", play.enter_reed_field());
     }
     // NEOPETS_ATTACK_TURN=original (diagnostic): the trace's attack turn as the original's.
     play.steady_turn = std::env::var("NEOPETS_ATTACK_TURN").as_deref() != Ok("original");

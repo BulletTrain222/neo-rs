@@ -233,6 +233,10 @@ fn has_flat_core(p: &neopets_data::model::MeshPart) -> bool {
 /// which parts were spawned as twins of another drawn scene.
 pub struct Built {
     pub model: Arc<neopets_data::model::ModelData>,
+    /// The model as the disc builds it, before the level editor's scenery edits
+    /// (level_editor.rs), and the edits' generation `model` was made with.
+    pub source: Arc<crate::level_editor::SceneModel>,
+    pub edit_gen: u64,
     pub sigs: Vec<PartSig>,
     pub shared: Vec<bool>,
     textures: Vec<Handle<StandardMaterial>>,
@@ -250,7 +254,7 @@ pub struct Built {
 }
 
 impl Built {
-    pub fn new(model: neopets_data::model::ModelData, pack: u32, materials: &mut Assets<StandardMaterial>, images: &mut Assets<Image>) -> Self {
+    pub fn new(source: Arc<crate::level_editor::SceneModel>, model: Arc<neopets_data::model::ModelData>, edit_gen: u64, pack: u32, materials: &mut Assets<StandardMaterial>, images: &mut Assets<Image>) -> Self {
         let textures: Vec<Handle<StandardMaterial>> = model
             .textures
             .iter()
@@ -259,24 +263,7 @@ impl Built {
         let untextured = materials.add(StandardMaterial { unlit: true, cull_mode: None, ..default() });
         let sigs = model.parts.iter().map(|p| part_signature(pack, p, false)).collect();
         let shared = vec![false; model.parts.len()];
-        let mut opaque = HashMap::new();
-        let mut blend = HashMap::new();
         let soft: Vec<bool> = model.textures.iter().map(soft_texture).collect();
-        let mut cut = HashMap::new();
-        for p in &model.parts {
-            if let Some(t) = p.texture.filter(|&t| p.flipbook.is_none() && !p.env_map && p.scroll.is_none() && soft[t] && !crate::vertex_fades(p)) {
-                cut.entry(t).or_insert_with(|| crate::cut_twin(materials, &textures[t]));
-                blend.entry(t).or_insert_with(|| crate::blend_twin(materials, &textures[t]));
-                continue;
-            }
-            if let Some(t) = p.texture.filter(|_| p.flipbook.is_none() && crate::vertex_fades(p)) {
-                blend.entry(t).or_insert_with(|| crate::blend_twin(materials, &textures[t]));
-                continue;
-            }
-            if let Some(t) = p.texture.filter(|&t| p.flipbook.is_none() && crate::mask_never_cuts(&model.textures[t], p)) {
-                opaque.entry(t).or_insert_with(|| crate::opaque_twin(materials, &textures[t]));
-            }
-        }
         // The ground's baked brightness, for characters (ground_shade.rs): the vertex colours of
         // its ground parts, opaque, not scrolling.
         crate::ground_shade::record(
@@ -286,7 +273,38 @@ impl Built {
                 p.positions.iter().zip(&p.colors).map(move |(q, c)| (*q, (0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]) * g))
             }),
         );
-        Self { model: Arc::new(model), sigs, shared, textures, opaque, blend, soft, cut, untextured }
+        let mut b = Self { model, source, edit_gen, sigs, shared, textures, opaque: HashMap::new(), blend: HashMap::new(), soft, cut: HashMap::new(), untextured };
+        b.add_twins(materials);
+        b
+    }
+
+    /// The twin materials the model's parts need (see the fields).
+    fn add_twins(&mut self, materials: &mut Assets<StandardMaterial>) {
+        let model = self.model.clone();
+        for p in &model.parts {
+            if let Some(t) = p.texture.filter(|&t| p.flipbook.is_none() && !p.env_map && p.scroll.is_none() && self.soft[t] && !crate::vertex_fades(p)) {
+                self.cut.entry(t).or_insert_with(|| crate::cut_twin(materials, &self.textures[t]));
+                self.blend.entry(t).or_insert_with(|| crate::blend_twin(materials, &self.textures[t]));
+                continue;
+            }
+            if let Some(t) = p.texture.filter(|_| p.flipbook.is_none() && crate::vertex_fades(p)) {
+                self.blend.entry(t).or_insert_with(|| crate::blend_twin(materials, &self.textures[t]));
+                continue;
+            }
+            if let Some(t) = p.texture.filter(|&t| p.flipbook.is_none() && crate::mask_never_cuts(&model.textures[t], p)) {
+                self.opaque.entry(t).or_insert_with(|| crate::opaque_twin(materials, &self.textures[t]));
+            }
+        }
+    }
+
+    /// The model drawn from now on: the same textures, its parts changed by the level editor's
+    /// scenery edits (moved pieces come after the disc's parts).
+    pub fn set_model(&mut self, model: Arc<neopets_data::model::ModelData>, edit_gen: u64, pack: u32, materials: &mut Assets<StandardMaterial>) {
+        self.sigs = model.parts.iter().map(|p| part_signature(pack, p, false)).collect();
+        self.shared.resize(model.parts.len(), false);
+        self.model = model;
+        self.edit_gen = edit_gen;
+        self.add_twins(materials);
     }
 
     /// The parts that repeat a part of one of `others` (the other drawn scenes' signatures).

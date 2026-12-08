@@ -532,6 +532,44 @@ def both(a, b):
     return test
 
 
+# The level editor's checks (docs/LEVEL-EDITOR.md) read their own test levels from here, written by `main`; every
+# other check runs without the user's own edits (NEOPETS_NO_EDITS; a --play-trace run leaves them out anyway).
+LEVELS = os.path.join('private', 'scen_levels')
+TEST_LEVELS = {
+    # A box 8 wide, 4 high and 2 deep across the reed field, its front face at z 11.
+    'box': {90001: 'solid 1 box at 0 0 12 size 8 4 2'},
+    # A ramp from z 1 up to 2 units high at z 11.
+    'ramp': {90001: 'solid 1 ramp at 0 0 6 size 8 2 10'},
+    # A rock of 909's scenery hidden, and a pine moved and turned.
+    'scenery': {909: 'scenery 0 494352 0 hide\nscenery 0 1614368 0 at -1797 40 1145 turn 30 0 0'},
+}
+
+
+def hero_track(out):
+    """The hero's positions in a NEOPETS_TRACE_GOD run."""
+    return [tuple(float(v) for v in m.groups()) for m in re.finditer(r'^\s*\d+ pos \(\s*(\S+)\s+(\S+)\s+(\S+)\)', out, re.M)]
+
+
+def stops_short_of(z):
+    def test(out):
+        track = hero_track(out)
+        if not track:
+            return 'no hero positions'
+        far = max(p[2] for p in track)
+        return None if z - 2.0 < far < z else f'walked to z {far:.2f}, not stopped just short of {z}'
+    return test
+
+
+def climbs_to(y):
+    def test(out):
+        track = hero_track(out)
+        if not track:
+            return 'no hero positions'
+        top = max(p[1] for p in track)
+        return None if abs(top - y) < 0.25 else f'highest point {top:.2f}, not {y}'
+    return test
+
+
 # name, spec, ticks, pack, extra arguments, environment, test.
 def scene(name, spec, ticks, pack, start, flags, env, *steps, free=True):
     """A cutscene: its steps come in this order ('c7' camera 7, 'l17' line 17, 'm4' the hero moved to locator 4, 'w' and 'W43' the
@@ -779,6 +817,10 @@ SCENARIOS = [
     ("909: a spawned Whinny is not one of the herd, so the round-up still counts the farm's three (flag 108)", "SPEC-0049 item 6 (the group of three); this build's developer tool", 2200, 909, ['--trace-to', 'herd'], {'NEOPETS_DEV_SPAWN_WHINNY': '60', 'NEOPETS_TRACE_GOD': '1'}, both(has(r'entities of region 910 in slot 251'), has(r'flags on \[108\] off \[\] on tick'))),
     # A window run ('--window'): a hidden window, New Game from the title (Enter at 10 and 13 s),
     # no movies, the scene line every 60 ticks; Square through Lucy's two lines, then the stick.
+    # The level editor (this build's own feature, the user's request of 2026-12-08).
+    ("reed field: a box the level editor saved stops the hero walking into it", "this build's own level editor (docs/LEVEL-EDITOR.md; not in the original game)", 300, 909, [], {'NEOPETS_REED_FIELD': '1', 'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'box'), 'NEOPETS_TRACE_PUSH': '0,40', 'NEOPETS_TRACE_GOD': '1'}, stops_short_of(11.0)),
+    ("reed field: the hero walks up a ramp the level editor saved", "this build's own level editor (docs/LEVEL-EDITOR.md; not in the original game)", 300, 909, [], {'NEOPETS_REED_FIELD': '1', 'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'ramp'), 'NEOPETS_TRACE_PUSH': '0,40', 'NEOPETS_TRACE_GOD': '1'}, climbs_to(2.0)),
+    ("909: the level editor's saved scenery edits are drawn when the world loads (a piece taken out, one moved)", "this build's own level editor (docs/LEVEL-EDITOR.md; not in the original game)", 0, 909, ['--window', '--pack', '909', '--screenshot-at', '8', '--screenshot', os.path.join('private', 'shots', 'scen_editor.png')], {'NEOPETS_NO_MOVIES': '1', 'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'scenery')}, has(r'scene of 909 drawn with 2 scenery edits \(1 hidden\): 488 parts, 487 on disc')),
     ("909: a New Game from the title opens Lucy's talk box after the intro movies, and Tor walks once it ends (report 355)", 'SPEC-0026 (the movie step runs at the end of the pass that queued it); SPEC-0045 909 Update (the flag-107 talk)', 0, 909, ['--window', '--title', '--screenshot-at', '30', '--screenshot', os.path.join('private', 'shots', 'scen_355.png')], {'NEOPETS_NO_MOVIES': '1', 'NEOPETS_PRESS': 'Enter@10,Enter@13', 'NEOPETS_TRACE_SCENE': '60', 'NEOPETS_DEV_SCRIPT': '1', 'NEOPETS_TRACE_SQUARE': '200,320,440,560,680', 'NEOPETS_TRACE_STICK': '800:87.5,0'}, both(has(r'SCENE tick 120 world 909 .*bars 1\.00->1\.00 cut false dialogue true '), has(r'SCENE tick 960 world 909 .*hero state [34] .*held false .*dialogue false '))),
 ]
 
@@ -786,9 +828,16 @@ SCENARIOS = [
 def main():
     words = sys.argv[1:]
     failed = 0
+    for folder, files in TEST_LEVELS.items():
+        os.makedirs(os.path.join(LEVELS, folder), exist_ok=True)
+        for pack, text in files.items():
+            with open(os.path.join(LEVELS, folder, f'{pack}.txt'), 'w', encoding='utf-8', newline='\n') as f:
+                f.write('neo-rs level 1\n' + text + '\n')
     for name, spec, ticks, pack, args, env, test in SCENARIOS:
         if words and not any(w in name for w in words):
             continue
+        if 'NEOPETS_LEVELS_DIR' not in env:
+            env = dict(env, NEOPETS_NO_EDITS='1')
         if '--window' in args:
             # A window bug (several ticks a frame): the game in a hidden window, which ends itself
             # 2 s after its --screenshot-at.
