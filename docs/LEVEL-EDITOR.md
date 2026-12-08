@@ -64,20 +64,20 @@ event 4 box at 5 1 5 size 2 2 2 once if flag 300 off do show 2; flag 300 on; tex
    - undo and redo, and save.
 2. **Solids** (built 2026-12-08). Boxes and ramps that the hero stands on and walks into, and the
    camera keeps out of. They show in play as plain stone blocks (this build's own look).
-3. **Placing things from the disc** (built 2026-12-08). A (or the panel's Add button) opens the
-   Add window on the right, with three lists read from the disc when it first opens:
-   - **Characters:** the developer spawner's list (each named record once: region and record);
-   - **Models:** every world's placed objects that have a model, named by the world's area and
-     the object's number, with its rough size (this world's first);
+3. **Placing things from the disc** (built 2026-12-08; since the same day the Project panel, see
+   "Unity's layout"). Three lists are read from the disc when the editor first opens:
+   - **Characters:** the developer spawner's list (each named record once: region and record),
+     in the folders Enemies, NPCs and Bosses and others;
+   - **Models:** every world's placed objects that have a model, named by the object's number and
+     the world's area, with its rough size (This world, or All worlds with this one first);
    - **Items:** every named item.
 
-   Type to search (names and the grey details, so "909" finds that world's models), Tab or the
-   tabs to switch lists, Up/Down, Page Up/Down or the wheel to move, Enter or a click to add, Esc
-   or a click outside to close. The thing goes ahead of the camera on the floor, facing it, and
-   is picked, so the handles move it at once. A model comes at the size it has in its own level,
-   with its box's middle on the spot and its bottom on the floor. An item whose model isn't in
-   this world isn't added (the window says so): most items' models come with the levels that use
-   them, and only the coins, potions and a few others are everywhere.
+   A tile double-clicked (or Enter in the Project's search) goes ahead of the camera on the floor,
+   facing it; a tile dragged into the scene goes where the mouse points at the floor. Either way
+   it is picked, so the handles move it at once. A model comes at the size it has in its own
+   level, with its box's middle on the spot and its bottom on the floor. An item whose model isn't
+   in this world isn't added (the Project says so): most items' models come with the levels that
+   use them, and only the coins, potions and a few others are everywhere.
 4. **Events.** An area (box or cylinder) whose actions run when the hero walks in:
    - warp to a level and entry;
    - a text box;
@@ -99,12 +99,66 @@ event 4 box at 5 1 5 size 2 2 2 once if flag 300 off do show 2; flag 300 on; tex
    - turning off pieces of the level's own floors and walls (so a hidden fence stops blocking);
    - co-op and online (every player needs the same edits).
 
-## Controls (like Unity's, the user's request of 2026-12-08)
+## Unity's layout (the user's request of 2026-12-08, "make it more like Unity")
 
-- **Handles.** The main thing picked gets Unity-style handles in its middle (the middle of its
-  box: a scenery piece's own point is the bottom of its box, often under the ground). They're
-  drawn over everything, about 100 pixels long whatever the distance. X is red, Y green, Z blue,
-  and the handle under the mouse turns yellow.
+The editor's panels are laid out as Unity's editor, in its dark colours (`editor_ui.rs`, a child
+module of `level_editor.rs`; the Project is `level_add.rs`). The level shows in the middle, under
+a Scene tab; the game's HUD is hidden while the editor is up, as Unity's Scene view shows no game
+UI. The panels are hit-tested from their laid-out boxes rather than by Bevy's buttons, so the
+test cursor (NEOPETS_EDITOR_TEST) clicks them as the mouse does.
+
+- **Toolbar** (top): Hand (Q), Move (W), Rotate (E), Scale (R); Center or Pivot (Z); Global or
+  Local (X); Play (Ctrl+P) and Step; Help (F1) and Close (Insert).
+- **Hierarchy** (left): the world, its placed objects that have a model, the scenery pieces
+  changed or picked, the things added (named as the Project names them) and the solids. Hidden
+  ones are grey. A click picks one, Ctrl+click adds or lets one go, Shift+click picks the run from
+  the last one clicked, and a double click frames it (F). The search keeps the rows whose names
+  hold its words; + makes a box or a ramp. The wheel scrolls it, and the main pick is kept in
+  view.
+- **Inspector** (right): a box that shows or hides the thing (Unity's active box; a solid can't be
+  hidden), its name and what it is, and the Transform: Position, Rotation and Scale, each X, Y
+  and Z. Rotation X is the turn about X (the pitch) and Y about Y (the heading). Click a number
+  to type it: the first key replaces it, Enter sets it, Tab sets it and goes to the next
+  (Shift+Tab back), Esc leaves it, and a click anywhere else sets it. Drag an X, Y or Z label
+  left or right to slide its number (one undo step for the whole drag; Shift faster, Alt finer).
+  Reset puts the level's own things back where the level has them. Under it: what the thing is,
+  and Drop to floor (G), Duplicate (Ctrl+D) and Delete.
+- **Project** (bottom): a folder tree (Assets: Characters with Enemies, NPCs and Bosses and
+  others; Models with This world and All worlds; Items) and the folder's tiles, coloured by kind
+  (C characters, M models, I items). A click picks a tile (the strip under them names it); a
+  double click or a drag into the scene adds it. A (or a click) gives its search the keys: type
+  to filter, the arrows move among the tiles, Enter adds, Esc lets the keys go.
+- **Status bar** (bottom): the last message on the left; what has been changed and the level
+  file on the right.
+- **Help** (F1): the controls over the scene.
+- **Play** (Ctrl+P, or the toolbar): the editor closes and the game runs from where it is; a note
+  says so for a few seconds. Ctrl+P (or Insert) comes back with the camera where it was. The
+  tools, Pivot or Center, Global or Local and the view's distance are kept between openings.
+- **Step:** the game runs one tick while the editor stays up.
+
+## Controls (like Unity's)
+
+- **Camera, as Unity's scene view.** Hold the right mouse button to look, and fly with WASD and
+  E/Q (Shift faster) while it's held (W, E and R pick the tools otherwise; a right press on a
+  panel doesn't look). The middle button drags the view across (pans); Alt and the left button
+  orbit about the point ahead; Alt and the right button, or the wheel, zoom toward it (the wheel
+  faster the farther it is; Shift faster still). The Hand tool's left button pans. F frames the
+  picked thing, and its distance becomes the point the view orbits about. The arrow keys always
+  move.
+- **Scene gizmo** (the scene's top right): the world's axes, X red, Y green and Z blue, the other
+  way grey. A click on an arm's end turns the view to look along it (from the right, the top, the
+  front and the other three), keeping the point it orbits about.
+- **Picking, as Unity's.** A click picks the thing under the mouse alone; Shift or Ctrl+click
+  adds it or lets it go; a click on nothing lets everything go. Dragging from a press draws a
+  box: on release the level's drawn placed objects, the things added and the solids whose middles
+  are inside it are picked (Shift adds to what is picked, Ctrl takes away; the scenery's pieces
+  are left out, or the ground would come with everything). Picking is on the release, so a press
+  that becomes a box doesn't pick first. The picked things are outlined in Unity's orange.
+- **Handles.** The main thing picked gets Unity-style handles: in its middle (Center: the middle
+  of its box; a scenery piece's own point is the bottom of its box, often under the ground) or on
+  its own point (Pivot, Z). They're drawn over everything, about 100 pixels long whatever the
+  distance. X is red, Y green, Z blue, and the handle under the mouse turns yellow. The Hand tool
+  has none.
   - **Move (W):** an arrow moves along its axis; a square moves across the plane its axis stands
     out of (the squares sit on the sides facing the camera).
   - **Rotate (E):** a ring turns about its axis. The drag runs along the ring where it was
@@ -115,18 +169,17 @@ event 4 box at 5 1 5 size 2 2 2 once if flag 300 off do show 2; flag 300 on; tex
     Scale always uses its own.
   - **Ctrl** snaps: moves to 0.25, turns to 15 degrees, sizes to tenths of the size the drag
     started at. Without it, moves keep hundredths and turns tenths of a degree.
-  - The others picked with it move, turn and size the same way about the same middle.
-- **Dragging the thing itself** moves it across the floor. Nothing changes until the mouse has
-  moved 3 pixels, so a click only picks. A drag keeps going over the panel, and ends wherever
-  the button comes up.
-- **Camera.** Hold the right mouse button to look; WASD and E/Q fly only while it's held (W, E
-  and R pick the tools otherwise). The arrow keys always move. The wheel zooms (Shift faster),
-  and F looks at the picked thing from far enough off to see all of it.
-- **Numbers.** Click one in the panel to type it, or turn the wheel over it (Alt: finer).
-- **A** opens the Add window (part 3). While it's up it has the keys, and the view can't be
-  picked.
-- Not like Unity: there's no handle for turning about the view's direction, no grid snapping
-  of the place itself (Ctrl snaps the change), and no Pivot/Center switch (always Center).
+  - The others picked with it move, turn and size the same way about the same middle; added
+    characters and items follow during the drag.
+  - A drag keeps going over the panels, and ends wherever the button comes up.
+- **Keys:** Delete hides the level's own things (or shows a hidden one again) and removes the
+  things added and the solids; G drops to the floor; Ctrl+D duplicates; Ctrl+Z and Ctrl+Y undo
+  and redo; H shows hidden things (outlined in red). While a number or a search is typed, the
+  editor's keys and the camera's letters wait.
+- Not like Unity: there's no handle for turning about the view's direction, no grid snapping of
+  the place itself (Ctrl snaps the change), no parenting in the Hierarchy, no renaming, no
+  orthographic view (the scene gizmo's views stay in perspective), and the 3D view still fills
+  the window behind the panels (the camera isn't narrowed to the Scene area).
 
 ## How it hooks into the game
 

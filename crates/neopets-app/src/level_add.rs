@@ -1,7 +1,8 @@
-//! The level editor's Add window (docs/LEVEL-EDITOR.md, part 3), a tool of this build and not part of the game: a
-//! searchable list of what can be put in a level from the disc (the characters the developer menu's spawner lists,
-//! the placed objects of every world as models, and the item pickups), read from the disc when first opened (nothing
-//! is stored), and the chosen one added ahead of the camera (`level_editor::add_thing`).
+//! The level editor's Project panel (docs/LEVEL-EDITOR.md, part 3, laid out as Unity's Project window), a tool of
+//! this build and not part of the game: folders of what can be put in a level from the disc (the characters the
+//! developer menu's spawner lists, the placed objects of every world as models, and the item pickups), read from the
+//! disc when the editor first opens (nothing is stored), shown as tiles; a tile double-clicked is added ahead of the
+//! camera, and one dragged into the scene where it is let go (`level_editor::add_thing`).
 
 use bevy::input::mouse::{AccumulatedMouseScroll, MouseScrollUnit};
 use bevy::prelude::*;
@@ -11,20 +12,49 @@ use neopets_sim::level_edit::Thing;
 use std::sync::Mutex;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
-use crate::dev_spawn::SpawnEntry;
+use crate::dev_spawn::{Group, SpawnEntry};
+use crate::level_editor::ui::{self, font, Hit, Pane, Search};
 use crate::level_editor::{Editor, EditorPanel};
 use crate::orbit::Orbit;
 use crate::PlayState;
 
-const TABS: [&str; 3] = ["Characters", "Models", "Items"];
-const ROWS: usize = 16;
+/// The folders, as the tree shows them (name and depth); "Assets" only heads them.
+const FOLDERS: [(&str, usize); 9] = [("Assets", 0), ("Characters", 1), ("Enemies", 2), ("NPCs", 2), ("Bosses and others", 2), ("Models", 1), ("This world", 2), ("All worlds", 2), ("Items", 1)];
+/// The folder shown first: this world's models.
+const FIRST: usize = 6;
+const TILE_W: f32 = 84.0;
+const TILE_H: f32 = 76.0;
+/// The tiles made (more than a wide window shows).
+const TILES: usize = 48;
 
-/// One thing the list offers.
+/// The list a folder shows: the characters, the models or the items.
+fn folder_list(f: usize) -> usize {
+    match f {
+        0..=4 => 0,
+        5..=7 => 1,
+        _ => 2,
+    }
+}
+
+/// Whether a folder shows an entry of its list.
+fn in_folder(f: usize, e: &Entry, here: u32) -> bool {
+    match f {
+        2 => e.group == Some(Group::Enemy),
+        3 => e.group == Some(Group::Npc),
+        4 => e.group == Some(Group::Other),
+        6 => matches!(e.thing, Thing::Model { pack, .. } if pack == here),
+        _ => true,
+    }
+}
+
+/// One thing the Project offers.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Entry {
     pub name: String,
     pub detail: String,
     pub thing: Thing,
+    /// A character's group (the spawner's).
+    pub group: Option<Group>,
 }
 
 /// One world's placed objects that have a model: the world's pack, its map area, and each object's number and
@@ -52,68 +82,127 @@ fn world_objects(disc: &mut Disc, index: &ArchiveIndex, pack: u32) -> Option<Wor
     Some(WorldObjects { pack, area, objects })
 }
 
-#[derive(Resource, Default)]
+#[derive(Resource)]
 pub struct AddWindow {
-    open: bool,
-    tab: usize,
+    folder: usize,
     filter: String,
-    /// Each tab's list, and whether it is still being read from the disc.
+    /// Each list (characters, models, items), and whether it is still being read from the disc.
     lists: [Vec<Entry>; 3],
     reading: [bool; 3],
     characters: Option<Mutex<Receiver<Vec<SpawnEntry>>>>,
     worlds: Option<Mutex<Receiver<WorldObjects>>>,
     started: bool,
-    /// The filtered list (indices into the tab's list), the cursor in it and the first row shown.
+    /// The folder's entries that hold the search's words (indices into its list), the tile picked among them, the
+    /// first row of tiles shown, and how many columns and rows of tiles fit.
     view: Vec<usize>,
-    at: usize,
+    at: Option<usize>,
     top: usize,
+    cols: usize,
+    rows: usize,
     note: String,
     /// The world being edited, whose models are listed first.
     here: u32,
+    /// The search had the keys last frame (the key that gave them to it isn't typed into it).
+    typing: bool,
+    /// A tile pressed (its place in the view, and where), whether it is being dragged into the scene, and the last
+    /// click (for a double one).
+    press: Option<(usize, Vec2)>,
+    dragging: bool,
+    last_click: Option<(f32, usize)>,
+}
+
+impl Default for AddWindow {
+    fn default() -> Self {
+        Self {
+            folder: FIRST,
+            filter: String::new(),
+            lists: Default::default(),
+            reading: [false; 3],
+            characters: None,
+            worlds: None,
+            started: false,
+            view: Vec::new(),
+            at: None,
+            top: 0,
+            cols: 1,
+            rows: 1,
+            note: String::new(),
+            here: 0,
+            typing: false,
+            press: None,
+            dragging: false,
+            last_click: None,
+        }
+    }
 }
 
 impl AddWindow {
+    fn list(&self) -> &[Entry] {
+        &self.lists[folder_list(self.folder)]
+    }
+
     fn refilter(&mut self) {
-        let word = self.filter.to_lowercase();
-        let list = &self.lists[self.tab];
-        self.view = (0..list.len()).filter(|&i| list[i].name.to_lowercase().contains(&word) || list[i].detail.to_lowercase().contains(&word)).collect();
-        let here = self.here;
+        let word = self.filter.trim().to_lowercase();
+        let (f, here) = (self.folder, self.here);
+        let list = &self.lists[folder_list(f)];
+        self.view = (0..list.len()).filter(|&i| in_folder(f, &list[i], here) && (list[i].name.to_lowercase().contains(&word) || list[i].detail.to_lowercase().contains(&word))).collect();
         // Models by world (this one first) and number; the rest by name.
         self.view.sort_by_cached_key(|&i| match list[i].thing {
             Thing::Model { pack, object } => (pack != here, pack, object, String::new()),
             _ => (false, 0, 0, list[i].name.to_lowercase()),
         });
-        self.at = self.at.min(self.view.len().saturating_sub(1));
-        self.keep_in_view();
+        self.at = self.at.filter(|&a| a < self.view.len());
+        self.top = self.top.min(self.max_top());
+    }
+
+    fn max_top(&self) -> usize {
+        self.view.len().div_ceil(self.cols.max(1)).saturating_sub(self.rows.max(1))
     }
 
     fn keep_in_view(&mut self) {
-        if self.at < self.top {
-            self.top = self.at;
-        } else if self.at >= self.top + ROWS {
-            self.top = self.at + 1 - ROWS;
+        if let Some(a) = self.at {
+            let row = a / self.cols.max(1);
+            if row < self.top {
+                self.top = row;
+            } else if row >= self.top + self.rows.max(1) {
+                self.top = row + 1 - self.rows.max(1);
+            }
         }
-        self.top = self.top.min(self.view.len().saturating_sub(ROWS));
     }
 
-    fn step(&mut self, by: i32) {
-        self.at = (self.at as i32 + by).clamp(0, self.view.len().saturating_sub(1) as i32) as usize;
+    fn step(&mut self, by: i64) {
+        if self.view.is_empty() {
+            return;
+        }
+        let a = self.at.map_or(0, |a| (a as i64 + by).clamp(0, self.view.len() as i64 - 1) as usize);
+        self.at = Some(a);
         self.keep_in_view();
     }
 
-    fn set_tab(&mut self, tab: usize) {
-        self.tab = tab % TABS.len();
-        self.at = 0;
+    fn set_folder(&mut self, f: usize) {
+        self.folder = f.min(FOLDERS.len() - 1);
+        self.at = None;
         self.top = 0;
         self.refilter();
     }
 
+    /// The tile picked, or the first.
     fn picked(&self) -> Option<Entry> {
-        self.view.get(self.at).map(|&i| self.lists[self.tab][i].clone())
+        self.view.get(self.at.unwrap_or(0)).map(|&i| self.list()[i].clone())
     }
 
-    /// The lists are read once, each on its own disc handle, the first time the window opens; the item names come
-    /// from the design tables the game already has.
+    /// The name the Project gives a thing (the Hierarchy's names for the things added).
+    pub(crate) fn name_of(&self, t: &Thing) -> Option<&str> {
+        let list = match t {
+            Thing::Character { .. } => &self.lists[0],
+            Thing::Model { .. } => &self.lists[1],
+            Thing::Item { .. } => &self.lists[2],
+        };
+        list.iter().find(|e| e.thing == *t).map(|e| e.name.as_str())
+    }
+
+    /// The lists are read once, each on its own disc handle, the first time the editor opens; the item names come from
+    /// the design tables the game already has.
     fn start(&mut self, archive: &crate::Archive, play: &crate::play::Play) {
         if self.started {
             return;
@@ -123,7 +212,7 @@ impl AddWindow {
             .filter_map(|id| {
                 let name = play.debug_item_name(id)?;
                 let name = name.trim();
-                (!name.is_empty()).then(|| Entry { name: name.to_string(), detail: format!("item {id}"), thing: Thing::Item { id: id as u32 } })
+                (!name.is_empty()).then(|| Entry { name: name.to_string(), detail: format!("item {id}"), thing: Thing::Item { id: id as u32 }, group: None })
             })
             .collect();
         match (archive.disc.reopen(), archive.disc.reopen()) {
@@ -161,6 +250,7 @@ impl AddWindow {
                         self.lists[0].extend(list.into_iter().map(|e| Entry {
                             detail: format!("{}, region {}", e.group.word(), e.region),
                             thing: Thing::Character { region: e.region, ordinal: e.ordinal as u32 },
+                            group: Some(e.group),
                             name: e.name,
                         }));
                         grew[0] = true;
@@ -185,6 +275,7 @@ impl AddWindow {
                                 None => format!("world {}", w.pack),
                             },
                             thing: Thing::Model { pack: w.pack, object },
+                            group: None,
                         }));
                         grew[1] = true;
                     }
@@ -196,7 +287,7 @@ impl AddWindow {
                 }
             }
         }
-        if grew[self.tab] {
+        if grew[folder_list(self.folder)] {
             self.refilter();
         }
     }
@@ -209,79 +300,149 @@ pub struct AddSearch;
 #[derive(Component)]
 pub struct AddCount;
 #[derive(Component)]
-pub struct AddNote;
+pub struct AddPath;
 #[derive(Component)]
-pub struct AddTab(usize);
+pub struct AddGrid;
 #[derive(Component)]
-pub struct AddRow(usize);
+pub struct AddIcon(usize);
+#[derive(Component)]
+pub struct AddLetter(usize);
 #[derive(Component)]
 pub struct AddName(usize);
 #[derive(Component)]
-pub struct AddDetail(usize);
+pub struct AddDrag;
+#[derive(Component)]
+pub struct AddDragText;
 
-const PANEL: Color = Color::srgba(0.05, 0.06, 0.10, 0.96);
-const ROW: Color = Color::srgba(1.0, 1.0, 1.0, 0.04);
-const ROW_HOVER: Color = Color::srgba(1.0, 1.0, 1.0, 0.10);
-const ROW_CURSOR: Color = Color::srgba(0.95, 0.75, 0.25, 0.28);
-const TAB_ON: Color = Color::srgba(0.95, 0.75, 0.25, 0.35);
-const GOLD: Color = Color::srgb(0.98, 0.80, 0.35);
-const TEXT: Color = Color::srgb(0.92, 0.93, 0.96);
-const DIM: Color = Color::srgb(0.60, 0.63, 0.70);
-const ON: Color = Color::srgb(0.45, 0.90, 0.50);
-
-fn font(size: f32) -> TextFont {
-    TextFont { font_size: bevy::text::FontSize::Px(size), ..default() }
+/// A tile's words: a model's number first (its world's name after it), so the end that tells them apart isn't cut.
+fn tile_text(e: &Entry) -> String {
+    match (&e.thing, e.name.rsplit_once(", object ")) {
+        (Thing::Model { object, .. }, Some((area, _))) => format!("Object {object}\n{area}"),
+        _ => e.name.clone(),
+    }
 }
 
-/// The window, hidden until it is asked for; made with the editor's panel and taken away with it (it is one of the
-/// editor's panels, so a click on it is not a click in the view).
+/// A tile's icon colour and letter: characters orange, models blue (Unity's prefabs), items gold.
+fn look(t: &Thing) -> (Color, &'static str) {
+    match t {
+        Thing::Character { .. } => (Color::srgb(0.90, 0.58, 0.25), "C"),
+        Thing::Model { .. } => (Color::srgb(0.35, 0.60, 0.90), "M"),
+        Thing::Item { .. } => (Color::srgb(0.90, 0.80, 0.30), "I"),
+    }
+}
+
+/// The Project panel along the bottom, made with the editor's other panels and taken away with them.
 pub(crate) fn spawn_window(commands: &mut Commands) {
     commands
         .spawn((
-            Node { position_type: PositionType::Absolute, right: px(12), top: px(12), width: px(580), flex_direction: FlexDirection::Column, padding: UiRect::all(px(12)), row_gap: px(3), display: Display::None, ..default() },
-            crate::ui_fit::FitToWindow::Right,
-            BackgroundColor(PANEL),
-            GlobalZIndex(5010),
-            Interaction::default(),
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(0),
+                right: px(ui::INSP_W),
+                bottom: px(ui::STATUS_H),
+                height: px(ui::PROJ_H),
+                flex_direction: FlexDirection::Column,
+                border: UiRect::top(px(1)),
+                ..default()
+            },
+            BackgroundColor(ui::BG),
+            BorderColor::all(ui::EDGE),
+            GlobalZIndex(5005),
+            Hit::Pane(Pane::Project),
             EditorPanel,
             AddNode,
         ))
-        .with_children(|ui| {
-            ui.spawn((Text::new("Add to the level"), font(20.0), TextColor(GOLD)));
-            ui.spawn((
-                Text::new("Type to search, Backspace to erase, Up/Down or wheel to move, Tab for the lists, Enter or click to add ahead of the camera, Esc to close"),
-                font(12.0),
-                TextColor(DIM),
-            ));
-            ui.spawn(Node { flex_direction: FlexDirection::Row, margin: UiRect::vertical(px(4)), ..default() }).with_children(|row| {
-                for (k, name) in TABS.iter().enumerate() {
-                    row.spawn((Button, Node { padding: UiRect::axes(px(10), px(3)), margin: UiRect::right(px(6)), ..default() }, BackgroundColor(ROW), AddTab(k))).with_children(|b| {
-                        b.spawn((Text::new(*name), font(14.0), TextColor(TEXT), TextLayout::no_wrap()));
-                    });
-                }
-            });
-            ui.spawn((Text::default(), font(14.0), TextColor(TEXT), AddSearch));
-            ui.spawn((Text::default(), font(12.0), TextColor(DIM), AddCount));
-            for k in 0..ROWS {
-                ui.spawn((
-                    Button,
-                    Node { flex_direction: FlexDirection::Row, justify_content: JustifyContent::SpaceBetween, column_gap: px(12), padding: UiRect::axes(px(8), px(2)), min_height: px(22), ..default() },
-                    BackgroundColor(ROW),
-                    AddRow(k),
+        .with_children(|p| {
+            ui::tab_strip(p, "Project");
+            // Where the folder is, and the search.
+            p.spawn(Node { height: px(24), flex_shrink: 0.0, flex_direction: FlexDirection::Row, align_items: AlignItems::Center, justify_content: JustifyContent::SpaceBetween, padding: UiRect::horizontal(px(6)), ..default() }).with_children(|r| {
+                r.spawn((Text::default(), font(12.0), TextColor(ui::TEXT), TextLayout::no_wrap(), AddPath));
+                r.spawn((
+                    Node { width: px(240), height: px(18), padding: UiRect::horizontal(px(4)), align_items: AlignItems::Center, overflow: Overflow::clip(), border: UiRect::all(px(1)), border_radius: BorderRadius::all(px(2)), ..default() },
+                    BackgroundColor(ui::FIELD),
+                    BorderColor::all(ui::EDGE),
+                    Hit::ProjSearch,
                 ))
-                .with_children(|row| {
-                    row.spawn((Text::default(), font(14.0), TextColor(TEXT), TextLayout::no_wrap(), AddName(k)));
-                    row.spawn((Text::default(), font(12.0), TextColor(DIM), TextLayout::no_wrap(), AddDetail(k)));
+                .with_children(|f| {
+                    f.spawn((Text::default(), font(12.0), TextColor(ui::DIM), TextLayout::no_wrap(), AddSearch));
                 });
-            }
-            ui.spawn((Text::default(), font(13.0), TextColor(ON), Node { margin: UiRect::top(px(4)), ..default() }, AddNote));
+            });
+            p.spawn(Node { flex_grow: 1.0, min_height: px(0), flex_direction: FlexDirection::Row, ..default() }).with_children(|body| {
+                // The folders' tree.
+                body.spawn((
+                    Node { width: px(170), flex_shrink: 0.0, flex_direction: FlexDirection::Column, padding: UiRect::vertical(px(2)), border: UiRect::right(px(1)), overflow: Overflow::clip(), ..default() },
+                    BackgroundColor(Color::srgb(0.20, 0.20, 0.20)),
+                    BorderColor::all(ui::EDGE),
+                ))
+                .with_children(|col| {
+                    for (k, (name, depth)) in FOLDERS.iter().enumerate() {
+                        let mut row = col.spawn((
+                            Node { height: px(18), flex_shrink: 0.0, flex_direction: FlexDirection::Row, align_items: AlignItems::Center, padding: UiRect::left(px(4.0 + 12.0 * *depth as f32)), ..default() },
+                            BackgroundColor(Color::NONE),
+                        ));
+                        if k > 0 {
+                            row.insert(Hit::Folder(k));
+                        }
+                        row.with_children(|r| {
+                            r.spawn((Node { width: px(12), height: px(9), margin: UiRect::right(px(5)), border_radius: BorderRadius::all(px(1)), ..default() }, BackgroundColor(Color::srgb(0.76, 0.66, 0.42))));
+                            r.spawn((Text::new(*name), font(12.0), TextColor(ui::TEXT), TextLayout::no_wrap()));
+                        });
+                    }
+                });
+                // The tiles.
+                body.spawn((
+                    Node { flex_grow: 1.0, flex_direction: FlexDirection::Row, flex_wrap: FlexWrap::Wrap, align_content: AlignContent::FlexStart, padding: UiRect::all(px(4)), overflow: Overflow::clip(), ..default() },
+                    AddGrid,
+                ))
+                .with_children(|grid| {
+                    for k in 0..TILES {
+                        grid.spawn((
+                            Node { width: px(TILE_W), height: px(TILE_H), flex_shrink: 0.0, flex_direction: FlexDirection::Column, align_items: AlignItems::Center, padding: UiRect::top(px(5)), border_radius: BorderRadius::all(px(3)), ..default() },
+                            BackgroundColor(Color::NONE),
+                            Hit::Tile(k),
+                        ))
+                        .with_children(|t| {
+                            t.spawn((Node { width: px(38), height: px(38), justify_content: JustifyContent::Center, align_items: AlignItems::Center, border_radius: BorderRadius::all(px(3)), ..default() }, BackgroundColor(ui::DIM), AddIcon(k)))
+                                .with_children(|i| {
+                                    i.spawn((Text::default(), font(18.0), TextColor(Color::srgb(0.12, 0.12, 0.12)), AddLetter(k)));
+                                });
+                            t.spawn(Node { width: px(TILE_W - 6.0), height: px(26), margin: UiRect::top(px(3)), justify_content: JustifyContent::Center, overflow: Overflow::clip(), ..default() }).with_children(|n| {
+                                n.spawn((Text::default(), font(10.0), TextColor(ui::TEXT), TextLayout::justify(bevy::text::Justify::Center), AddName(k)));
+                            });
+                        });
+                    }
+                });
+            });
+            // Under them: the tile picked, or how many there are.
+            p.spawn((
+                Node { height: px(20), flex_shrink: 0.0, padding: UiRect::horizontal(px(6)), align_items: AlignItems::Center, border: UiRect::top(px(1)), overflow: Overflow::clip(), ..default() },
+                BackgroundColor(ui::STRIP),
+                BorderColor::all(ui::EDGE),
+            ))
+            .with_children(|f| {
+                f.spawn((Text::default(), font(11.0), TextColor(ui::DIM), TextLayout::no_wrap(), AddCount));
+            });
+        });
+    // The tile being dragged into the scene.
+    commands
+        .spawn((
+            Node { position_type: PositionType::Absolute, padding: UiRect::axes(px(6), px(2)), border_radius: BorderRadius::all(px(3)), ..default() },
+            BackgroundColor(ui::SELECTED),
+            Visibility::Hidden,
+            GlobalZIndex(5040),
+            EditorPanel,
+            AddDrag,
+        ))
+        .with_children(|d| {
+            d.spawn((Text::default(), font(12.0), TextColor(Color::WHITE), TextLayout::no_wrap(), AddDragText));
         });
 }
 
-/// The chosen thing added ahead of the camera (a model at its size in its own level), and the window closed. A model
-/// that can't be drawn, or an item with no model in this world (most items' models come with the levels that use
-/// them; the coins, potions and a few others are everywhere), is not added.
-fn choose(win: &mut AddWindow, ed: &mut Editor, play: &mut crate::play::Play, archive: Option<&mut crate::Archive>, models: &mut crate::added_view::AddedModels, camera: &Transform, e: Entry) {
+/// The chosen thing added (a model at its size in its own level), ahead of the camera or where the line `toward`
+/// meets the floor. A model that can't be drawn, or an item with no model in this world (most items' models come with
+/// the levels that use them; the coins, potions and a few others are everywhere), is not added.
+#[allow(clippy::too_many_arguments)]
+fn choose(win: &mut AddWindow, ed: &mut Editor, play: &mut crate::play::Play, archive: Option<&mut crate::Archive>, models: &mut crate::added_view::AddedModels, camera: &Transform, toward: Option<Vec3>, e: Entry) {
     let (size, bounds) = match e.thing {
         Thing::Model { pack, object } => match archive.and_then(|a| models.load(a, pack, object)) {
             Some(s) => (s.size, Some((s.lo, s.hi))),
@@ -300,78 +461,75 @@ fn choose(win: &mut AddWindow, ed: &mut Editor, play: &mut crate::play::Play, ar
         }
         Thing::Character { .. } => ([1.0; 3], None),
     };
-    crate::level_editor::add_thing(ed, play, camera, e.thing, size, bounds, &e.name);
+    crate::level_editor::add_thing(ed, play, camera, toward, e.thing, size, bounds, &e.name);
     win.note.clear();
-    win.open = false;
 }
 
-/// The window's keys, wheel and clicks, and the lists arriving from the disc. Runs after the editor's keys (which
-/// wait while it is up, `Editor::adding`) and before its mouse; `Editor::adding` stays on for the frame the window
-/// closes, so the click or key that closed it does nothing else.
+/// The Project's clicks, drags, wheel and search, and the lists arriving from the disc. Runs after the panels' own
+/// input (`ui::ui_input`, which gives its search the keys) and before the view's mouse.
 #[allow(clippy::too_many_arguments)]
 pub fn add_input(
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
     scroll: Res<AccumulatedMouseScroll>,
-    (rows, tabs, node): (Query<(&Interaction, &AddRow), Changed<Interaction>>, Query<(&Interaction, &AddTab), Changed<Interaction>>, Query<&Interaction, With<AddNode>>),
+    time: Res<Time<bevy::time::Real>>,
+    eui: Res<ui::EditorUi>,
     mut archive: Option<ResMut<crate::Archive>>,
     play: Option<ResMut<PlayState>>,
-    cameras: Query<&Transform, With<Orbit>>,
+    cameras: Query<(&Camera, &GlobalTransform, &Transform), With<Orbit>>,
     mut models: ResMut<crate::added_view::AddedModels>,
     mut ed: ResMut<Editor>,
     mut win: ResMut<AddWindow>,
 ) {
     let win = &mut *win;
-    ed.adding = win.open;
     if !ed.open {
-        win.open = false;
-        ed.adding = false;
-        ed.want_add = false;
+        win.press = None;
+        win.dragging = false;
+        win.typing = false;
         return;
     }
     let Some(mut play) = play else { return };
     let play = &mut play.play;
-    let Some(camera) = cameras.iter().next().copied() else { return };
-    if std::mem::take(&mut ed.want_add) && !win.open {
-        win.open = true;
-        ed.adding = true;
-        win.here = play.world.pack;
-        win.note.clear();
+    let Some((camera, cam, cam_t)) = cameras.iter().next() else { return };
+    let cam_t = *cam_t;
+    if !win.started {
         if let Some(a) = archive.as_deref() {
             win.start(a, play);
         }
+    }
+    if win.here != play.world.pack {
+        win.here = play.world.pack;
         win.refilter();
-        // The key that opened it isn't typed into the search.
-        return;
     }
     win.receive(play);
-    // NEOPETS_EDITOR_TEST's "add ..." actions (diagnostic): `add window`, `add tab k`, `add search word`, `add print`
-    // (the list so far, to the log), `add choose` (the window's cursor), and `add model P O`, `add character R O`, `add item I` straight in.
+    // NEOPETS_EDITOR_TEST's "add ..." actions (diagnostic): `add window` (the search gets the keys), `add folder k`,
+    // `add tab k` (0 the characters, 1 all the models, 2 the items), `add search word`, `add print` (the folder's
+    // tiles so far, to the log), `add choose` (the tile picked, or the first), and `add model P O`, `add character
+    // R O`, `add item I` straight in.
     let acts: Vec<String> = ed.test_do.iter().filter(|a| a.starts_with("add ")).cloned().collect();
     ed.test_do.retain(|a| !a.starts_with("add "));
     for act in acts {
         let words: Vec<&str> = act.split_whitespace().collect();
         let num = |k: usize| words.get(k).and_then(|w| w.parse::<u32>().ok());
         match words.get(1).copied() {
-            Some("window") => {
-                ed.want_add = true;
-            }
-            Some("tab") => win.set_tab(num(2).unwrap_or(0) as usize),
+            Some("window") => ed.search = Some(Search::Project),
+            Some("folder") => win.set_folder(num(2).unwrap_or(FIRST as u32) as usize),
+            Some("tab") => win.set_folder([1, 7, 8][(num(2).unwrap_or(0) as usize).min(2)]),
             Some("search") => {
                 win.filter = words[2..].join(" ");
-                win.at = 0;
+                win.at = None;
                 win.top = 0;
                 win.refilter();
             }
             Some("print") => {
                 for &i in win.view.iter().take(40) {
-                    let e = &win.lists[win.tab][i];
+                    let e = &win.list()[i];
                     info!("add window: {} | {}", e.name, e.detail);
                 }
             }
             Some("choose") => {
                 if let Some(e) = win.picked() {
-                    choose(win, &mut ed, play, archive.as_deref_mut(), &mut models, &camera, e);
+                    choose(win, &mut ed, play, archive.as_deref_mut(), &mut models, &cam_t, None, e);
                 }
             }
             Some(kind) => {
@@ -384,136 +542,235 @@ pub fn add_input(
                 let name = match &thing {
                     Thing::Item { id } => play.debug_item_name(*id as u16).unwrap_or_else(|| format!("Item {id}")),
                     Thing::Model { pack, object } => format!("Object {object} of world {pack}"),
-                    Thing::Character { .. } => win.lists[0].iter().find(|e| e.thing == thing).map_or("A character".to_string(), |e| e.name.clone()),
+                    Thing::Character { .. } => win.name_of(&thing).map_or("A character".to_string(), str::to_string),
                 };
-                choose(win, &mut ed, play, archive.as_deref_mut(), &mut models, &camera, Entry { name, detail: String::new(), thing });
+                choose(win, &mut ed, play, archive.as_deref_mut(), &mut models, &cam_t, None, Entry { name, detail: String::new(), thing, group: None });
             }
             None => {}
         }
+        ed.test_log(play, &act);
     }
-    if !win.open {
-        return;
+    // The search's keys (from the frame after it got them): typed words, Backspace, the arrows to move among the
+    // tiles, Enter to add the one picked (or the first), Esc to let the keys go.
+    let focused = ed.search == Some(Search::Project);
+    if focused && win.typing {
+        let mut changed = false;
+        for key in keys.get_just_pressed() {
+            if let Some(c) = crate::dev_spawn::typed(*key) {
+                win.filter.push(c);
+                changed = true;
+            }
+        }
+        if keys.just_pressed(KeyCode::Backspace) && win.filter.pop().is_some() {
+            changed = true;
+        }
+        if changed {
+            win.at = None;
+            win.top = 0;
+            win.refilter();
+        }
+        let cols = win.cols.max(1) as i64;
+        for (k, by) in [(KeyCode::ArrowLeft, -1), (KeyCode::ArrowRight, 1), (KeyCode::ArrowUp, -cols), (KeyCode::ArrowDown, cols)] {
+            if keys.just_pressed(k) {
+                win.step(by);
+            }
+        }
+        if keys.any_just_pressed([KeyCode::Enter, KeyCode::NumpadEnter]) {
+            if let Some(e) = win.picked() {
+                choose(win, &mut ed, play, archive.as_deref_mut(), &mut models, &cam_t, None, e);
+            }
+        }
+        if keys.just_pressed(KeyCode::Escape) {
+            ed.search = None;
+        }
     }
-    let over = node.iter().any(|i| *i != Interaction::None);
-    if keys.just_pressed(KeyCode::Escape) || (mouse.just_pressed(MouseButton::Left) && !over) {
-        win.open = false;
-        return;
-    }
-    if keys.just_pressed(KeyCode::ArrowUp) {
-        win.step(-1);
-    }
-    if keys.just_pressed(KeyCode::ArrowDown) {
-        win.step(1);
-    }
-    if keys.just_pressed(KeyCode::PageUp) {
-        win.step(-(ROWS as i32));
-    }
-    if keys.just_pressed(KeyCode::PageDown) {
-        win.step(ROWS as i32);
-    }
+    win.typing = ed.search == Some(Search::Project);
+    // The wheel over the Project moves its tiles a row a notch.
     let lines = match scroll.unit {
         MouseScrollUnit::Line => scroll.delta.y,
         MouseScrollUnit::Pixel => scroll.delta.y / crate::PIXELS_PER_LINE,
     };
-    if lines != 0.0 && over {
-        win.step(-(lines.round() as i32).clamp(-5, 5) * 2);
+    if lines != 0.0 && eui.over == Some(Pane::Project) {
+        win.top = (win.top as i64 - lines.round() as i64).clamp(0, win.max_top() as i64) as usize;
     }
-    if keys.just_pressed(KeyCode::Tab) {
-        let back = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
-        win.set_tab(win.tab + if back { TABS.len() - 1 } else { 1 });
-    }
-    for (i, t) in &tabs {
-        if *i == Interaction::Pressed {
-            win.set_tab(t.0);
+    if mouse.just_pressed(MouseButton::Left) {
+        match eui.under {
+            Some(Hit::Folder(k)) => win.set_folder(k),
+            Some(Hit::Tile(k)) => {
+                let i = win.top * win.cols.max(1) + k;
+                if i < win.view.len() {
+                    let now = time.elapsed_secs();
+                    let double = win.last_click.is_some_and(|(t, j)| j == i && now - t < 0.4);
+                    win.at = Some(i);
+                    if double {
+                        win.last_click = None;
+                        if let Some(e) = win.picked() {
+                            choose(win, &mut ed, play, archive.as_deref_mut(), &mut models, &cam_t, None, e);
+                        }
+                    } else {
+                        win.last_click = Some((now, i));
+                        win.press = eui.cursor.map(|c| (i, c));
+                    }
+                }
+            }
+            _ => {}
         }
     }
-    let mut changed = false;
-    for key in keys.get_just_pressed() {
-        if let Some(c) = crate::dev_spawn::typed(*key) {
-            win.filter.push(c);
-            changed = true;
-        }
-    }
-    if keys.just_pressed(KeyCode::Backspace) && win.filter.pop().is_some() {
-        changed = true;
-    }
-    if changed {
-        win.at = 0;
-        win.top = 0;
-        win.refilter();
-    }
-    let mut chosen = keys.any_just_pressed([KeyCode::Enter, KeyCode::NumpadEnter]);
-    for (i, r) in &rows {
-        if *i == Interaction::Pressed && win.top + r.0 < win.view.len() {
-            win.at = win.top + r.0;
-            chosen = true;
-        }
-    }
-    if chosen {
-        if let Some(e) = win.picked() {
-            choose(win, &mut ed, play, archive.as_deref_mut(), &mut models, &camera, e);
+    // A tile dragged out of the Project and let go over the scene is added where the mouse points at the floor.
+    if let Some((i, from)) = win.press {
+        if mouse.pressed(MouseButton::Left) {
+            if !win.dragging && eui.cursor.is_some_and(|c| c.distance(from) > 6.0) {
+                win.dragging = true;
+            }
+        } else {
+            win.press = None;
+            if std::mem::take(&mut win.dragging) && eui.over.is_none() {
+                let entry = win.view.get(i).map(|&j| win.list()[j].clone());
+                if let (Some(c), Some(e)) = (eui.cursor, entry) {
+                    if let Ok(ray) = camera.viewport_to_world(cam, c) {
+                        choose(win, &mut ed, play, archive.as_deref_mut(), &mut models, &cam_t, Some(*ray.direction), e);
+                    }
+                }
+            }
         }
     }
 }
 
-#[allow(clippy::type_complexity)]
+/// The Project's words, tiles and colours.
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub fn add_show(
-    win: Res<AddWindow>,
+    mut win: ResMut<AddWindow>,
     ed: Res<Editor>,
-    mut node: Query<&mut Node, With<AddNode>>,
-    mut texts: ParamSet<(Query<&mut Text, With<AddSearch>>, Query<&mut Text, With<AddCount>>, Query<&mut Text, With<AddNote>>, Query<(&mut Text, &AddName)>, Query<(&mut Text, &AddDetail)>)>,
-    mut rows: Query<(&Interaction, &AddRow, &mut BackgroundColor), Without<AddTab>>,
-    mut tabs: Query<(&Interaction, &AddTab, &mut BackgroundColor), Without<AddRow>>,
+    eui: Res<ui::EditorUi>,
+    grid: Query<&ComputedNode, With<AddGrid>>,
+    mut texts: ParamSet<(Query<(&mut Text, &mut TextColor), With<AddSearch>>, Query<&mut Text, With<AddCount>>, Query<&mut Text, With<AddPath>>, Query<(&mut Text, &AddName)>, Query<(&mut Text, &AddLetter)>, Query<&mut Text, With<AddDragText>>)>,
+    mut hits: Query<(&Hit, &mut BackgroundColor, &mut Node, &mut Visibility), Without<AddIcon>>,
+    mut icons: Query<(&AddIcon, &mut BackgroundColor), Without<Hit>>,
+    mut drag: Query<(&mut Node, &mut Visibility), (With<AddDrag>, Without<Hit>)>,
 ) {
-    let open = win.open && ed.open;
-    let shown = if open { Display::Flex } else { Display::None };
-    for mut n in &mut node {
-        if n.display != shown {
-            n.display = shown;
-        }
-    }
-    if !open {
+    if !ed.open {
         return;
     }
+    if let Ok(n) = grid.single() {
+        let s = n.size() * n.inverse_scale_factor();
+        win.cols = (((s.x - 8.0) / TILE_W).floor() as usize).max(1);
+        win.rows = (((s.y - 8.0) / TILE_H).floor() as usize).max(1);
+        win.top = win.top.min(win.max_top());
+    }
+    let win = &*win;
     let set = |t: &mut Text, s: String| {
         if t.0 != s {
             t.0 = s;
         }
     };
-    for mut t in &mut texts.p0() {
-        set(&mut t, format!("Search: {}_", win.filter));
+    let focused = ed.search == Some(Search::Project);
+    for (mut t, mut c) in &mut texts.p0() {
+        let (s, color) = match (focused, win.filter.is_empty()) {
+            (true, _) => (format!("{}_", win.filter), ui::TEXT),
+            (false, true) => ("Search (A)".to_string(), ui::DIM),
+            (false, false) => (win.filter.clone(), ui::TEXT),
+        };
+        set(&mut t, s);
+        if c.0 != color {
+            c.0 = color;
+        }
     }
+    let list = win.list();
     for mut t in &mut texts.p1() {
-        let reading = if win.reading[win.tab] { "; reading the disc" } else { "" };
-        set(&mut t, format!("{} of {} {}{reading}", win.view.len(), win.lists[win.tab].len(), TABS[win.tab].to_lowercase()));
+        let s = if !win.note.is_empty() {
+            win.note.clone()
+        } else if let Some(e) = win.at.and_then(|a| win.view.get(a)).map(|&i| &list[i]) {
+            format!("{}  ({})  double-click or drag it into the scene to add it", e.name, e.detail)
+        } else {
+            let reading = if win.reading[folder_list(win.folder)] { "; reading the disc" } else { "" };
+            format!("{} here{reading}; click a tile, then double-click it or drag it into the scene", win.view.len())
+        };
+        set(&mut t, s);
     }
     for mut t in &mut texts.p2() {
-        set(&mut t, win.note.clone());
+        // The folder's path: its parents up the tree.
+        let mut path = vec![FOLDERS[win.folder].0];
+        let mut depth = FOLDERS[win.folder].1;
+        for (name, d) in FOLDERS[..win.folder].iter().rev() {
+            if *d < depth {
+                path.push(name);
+                depth = *d;
+            }
+        }
+        path.reverse();
+        set(&mut t, path.join(" > "));
     }
-    let entry = |k: usize| win.view.get(win.top + k).map(|&i| &win.lists[win.tab][i]);
+    let entry = |k: usize| -> Option<&Entry> { (k < win.cols * win.rows).then(|| win.view.get(win.top * win.cols + k).map(|&i| &list[i])).flatten() };
     for (mut t, n) in &mut texts.p3() {
-        set(&mut t, entry(n.0).map_or(String::new(), |e| e.name.clone()));
+        set(&mut t, entry(n.0).map_or(String::new(), tile_text));
     }
-    for (mut t, d) in &mut texts.p4() {
-        set(&mut t, entry(d.0).map_or(String::new(), |e| e.detail.clone()));
+    for (mut t, l) in &mut texts.p4() {
+        set(&mut t, entry(l.0).map_or(String::new(), |e| look(&e.thing).1.to_string()));
     }
-    for (i, r, mut bg) in &mut rows {
-        bg.0 = if win.top + r.0 == win.at && entry(r.0).is_some() {
-            ROW_CURSOR
-        } else if *i == Interaction::Hovered {
-            ROW_HOVER
-        } else {
-            ROW
+    let dragged = win.press.and_then(|(i, _)| win.view.get(i)).map(|&i| &list[i]);
+    for mut t in &mut texts.p5() {
+        set(&mut t, dragged.map_or(String::new(), |e| format!("+ {}", e.name)));
+    }
+    for (h, mut bg, mut node, mut vis) in &mut hits {
+        let hover = eui.under == Some(*h);
+        let (c, shown) = match *h {
+            Hit::Folder(k) => (
+                if k == win.folder {
+                    ui::SELECTED
+                } else if hover {
+                    ui::ROW_HOVER
+                } else {
+                    Color::NONE
+                },
+                true,
+            ),
+            Hit::Tile(k) => {
+                let at = win.top * win.cols + k;
+                (
+                    if win.at == Some(at) {
+                        ui::SELECTED
+                    } else if hover {
+                        ui::ROW_HOVER
+                    } else {
+                        Color::NONE
+                    },
+                    entry(k).is_some(),
+                )
+            }
+            _ => continue,
         };
+        if bg.0 != c {
+            bg.0 = c;
+        }
+        let display = if shown { Display::Flex } else { Display::None };
+        if node.display != display {
+            node.display = display;
+        }
+        let v = if shown { Visibility::Inherited } else { Visibility::Hidden };
+        if *vis != v {
+            *vis = v;
+        }
     }
-    for (i, t, mut bg) in &mut tabs {
-        bg.0 = if t.0 == win.tab {
-            TAB_ON
-        } else if *i == Interaction::Hovered {
-            ROW_HOVER
-        } else {
-            ROW
+    for (i, mut bg) in &mut icons {
+        if let Some(e) = entry(i.0) {
+            let c = look(&e.thing).0;
+            if bg.0 != c {
+                bg.0 = c;
+            }
+        }
+    }
+    for (mut node, mut vis) in &mut drag {
+        let v = match (win.dragging, eui.cursor) {
+            (true, Some(c)) => {
+                node.left = px(c.x + 14.0);
+                node.top = px(c.y + 10.0);
+                Visibility::Inherited
+            }
+            _ => Visibility::Hidden,
         };
+        if *vis != v {
+            *vis = v;
+        }
     }
 }
 
@@ -522,12 +779,12 @@ mod tests {
     use super::*;
 
     fn entry(name: &str, thing: Thing) -> Entry {
-        Entry { name: name.to_string(), detail: String::new(), thing }
+        Entry { name: name.to_string(), detail: String::new(), thing, group: None }
     }
 
     #[test]
     fn models_list_this_world_first_and_the_rest_by_name() {
-        let mut w = AddWindow { here: 909, tab: 1, ..Default::default() };
+        let mut w = AddWindow { here: 909, folder: 7, ..Default::default() };
         w.lists[1] = vec![
             entry("b", Thing::Model { pack: 12, object: 3 }),
             entry("a", Thing::Model { pack: 909, object: 7 }),
@@ -536,8 +793,11 @@ mod tests {
         ];
         w.refilter();
         assert_eq!(w.view, [3, 1, 2, 0]);
+        // This world's folder has only its own.
+        w.set_folder(6);
+        assert_eq!(w.view, [3, 1]);
         w.lists[2] = vec![entry("Zeta", Thing::Item { id: 1 }), entry("alpha", Thing::Item { id: 2 })];
-        w.set_tab(2);
+        w.set_folder(8);
         assert_eq!(w.view, [1, 0]);
         w.filter = "zet".into();
         w.refilter();
@@ -546,11 +806,31 @@ mod tests {
     }
 
     #[test]
-    fn the_search_also_matches_the_detail() {
-        let mut w = AddWindow::default();
-        w.lists[0] = vec![Entry { name: "Whinny".into(), detail: "Enemy, region 910".into(), thing: Thing::Character { region: 910, ordinal: 0 } }];
+    fn the_search_also_matches_the_detail_and_the_groups_have_folders() {
+        let mut w = AddWindow { folder: 1, ..Default::default() };
+        w.lists[0] = vec![
+            Entry { name: "Whinny".into(), detail: "Enemy, region 910".into(), thing: Thing::Character { region: 910, ordinal: 0 }, group: Some(Group::Enemy) },
+            Entry { name: "Lucy".into(), detail: "NPC, region 914".into(), thing: Thing::Character { region: 914, ordinal: 3 }, group: Some(Group::Npc) },
+        ];
         w.filter = "910".into();
         w.refilter();
         assert_eq!(w.view, [0]);
+        w.filter.clear();
+        w.set_folder(3);
+        assert_eq!(w.view, [1]);
+        assert_eq!(w.name_of(&Thing::Character { region: 914, ordinal: 3 }), Some("Lucy"));
+    }
+
+    #[test]
+    fn the_tiles_scroll_by_rows() {
+        let mut w = AddWindow { cols: 4, rows: 2, ..Default::default() };
+        w.view = (0..10).collect();
+        // 10 tiles in rows of 4 make 3 rows; 2 fit.
+        assert_eq!(w.max_top(), 1);
+        w.at = Some(9);
+        w.keep_in_view();
+        assert_eq!(w.top, 1);
+        w.step(-8);
+        assert_eq!((w.at, w.top), (Some(1), 0));
     }
 }

@@ -1,0 +1,1283 @@
+//! The level editor's panels, laid out as Unity lays out its editor (docs/LEVEL-EDITOR.md, "Unity's layout"): the
+//! toolbar along the top, the Hierarchy on the left, the Inspector on the right, the Project along the bottom
+//! (`level_add`) and a status bar under them, with the level in the middle under the Scene tab; and the camera's
+//! Unity controls (`editor_view`) and the scene gizmo. A tool of this build, not part of the game.
+//!
+//! The panels are worked out here from their laid-out boxes (`ui_pointer`), not by Bevy's buttons, so that
+//! NEOPETS_EDITOR_TEST's cursor clicks them as the mouse does.
+
+use super::*;
+use bevy::input::mouse::{AccumulatedMouseScroll, MouseScrollUnit};
+use bevy::window::PrimaryWindow;
+
+pub(crate) const TOOLBAR_H: f32 = 34.0;
+pub(crate) const TAB_H: f32 = 22.0;
+pub(crate) const HIER_W: f32 = 250.0;
+pub(crate) const INSP_W: f32 = 320.0;
+pub(crate) const PROJ_H: f32 = 230.0;
+pub(crate) const STATUS_H: f32 = 22.0;
+const ROW_H: f32 = 20.0;
+/// The Hierarchy's rows made (more than a tall window shows).
+const ROWS: usize = 60;
+
+// Unity's dark theme.
+pub(crate) const BG: Color = Color::srgb(0.22, 0.22, 0.22);
+pub(crate) const STRIP: Color = Color::srgb(0.157, 0.157, 0.157);
+pub(crate) const TOOLBAR: Color = Color::srgb(0.098, 0.098, 0.098);
+pub(crate) const TAB: Color = Color::srgb(0.235, 0.235, 0.235);
+pub(crate) const FIELD: Color = Color::srgb(0.165, 0.165, 0.165);
+pub(crate) const BUTTON: Color = Color::srgb(0.345, 0.345, 0.345);
+pub(crate) const BUTTON_HOVER: Color = Color::srgb(0.404, 0.404, 0.404);
+pub(crate) const BUTTON_ON: Color = Color::srgb(0.275, 0.376, 0.486);
+pub(crate) const SELECTED: Color = Color::srgb(0.173, 0.365, 0.529);
+pub(crate) const ROW_HOVER: Color = Color::srgba(1.0, 1.0, 1.0, 0.07);
+pub(crate) const TEXT: Color = Color::srgb(0.77, 0.77, 0.77);
+pub(crate) const DIM: Color = Color::srgb(0.54, 0.54, 0.54);
+pub(crate) const EDGE: Color = Color::srgb(0.10, 0.10, 0.10);
+/// A field being typed into.
+pub(crate) const TYPING: Color = Color::srgb(0.20, 0.30, 0.42);
+
+pub(crate) fn font(size: f32) -> TextFont {
+    TextFont { font_size: bevy::text::FontSize::Px(size), ..default() }
+}
+
+const HELP: &str = "Scene view, as in Unity\n\
+  Hold the right mouse button to look around, and fly with W A S D (E and Q up and down, Shift faster)\n\
+  Middle button drag pans; Alt + left drag orbits; Alt + right drag or the wheel zooms; F frames what is picked\n\
+  The arrow keys move the camera; the gizmo at the top right turns the view to look along an axis\n\
+Tools: Q hand (the left button pans), W move, E rotate, R scale; Z Pivot or Center, X Global or Local; Ctrl snaps\n\
+Picking: click a thing; Shift or Ctrl + click adds or lets one go; drag a box to pick everything in it\n\
+  (Shift adds to what is picked, Ctrl takes away)\n\
+Hierarchy: click picks, Ctrl + click adds, Shift + click picks a run, double-click frames; + makes a box or ramp\n\
+Inspector: click a number to type it (Tab goes to the next, Enter sets it, Esc leaves it); drag an X, Y or Z\n\
+  label to slide its number (Shift faster, Alt finer); the box by the name hides the thing or shows it again\n\
+Project: pick a folder and a tile; double-click it, or drag it into the scene, to add it; A searches\n\
+Keys: Delete hides or removes, G drops to the floor, Ctrl+D duplicates, Ctrl+Z and Ctrl+Y undo and redo,\n\
+  H shows hidden things, Ctrl+P plays from here (Ctrl+P or Insert comes back), Insert closes the editor";
+
+/// A search box that can have the keys.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Search {
+    Hierarchy,
+    Project,
+}
+
+/// One of the panels.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Pane {
+    Toolbar,
+    SceneBar,
+    Hierarchy,
+    Inspector,
+    Project,
+    Status,
+    Menu,
+    Help,
+}
+
+/// A part of the panels the mouse can click.
+#[derive(Component, Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Hit {
+    Pane(Pane),
+    Tool(Tool),
+    Pivot,
+    Space,
+    Play,
+    Step,
+    Help,
+    Close,
+    Hidden,
+    Create,
+    CreateBox,
+    CreateRamp,
+    HierSearch,
+    Row(usize),
+    Active,
+    Reset,
+    /// The Inspector's X, Y or Z label before number i (dragged to slide it), and the number itself.
+    Label(usize),
+    Value(usize),
+    Floor,
+    Copy,
+    Delete,
+    ProjSearch,
+    Folder(usize),
+    Tile(usize),
+}
+
+/// A text the panels keep up to date.
+#[derive(Component, Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Txt {
+    Pivot,
+    Space,
+    Hidden,
+    Search,
+    Row(usize),
+    Name,
+    Kind,
+    About,
+    Value(usize),
+    Note,
+    Counts,
+}
+
+/// A part shown, hidden or moved.
+#[derive(Component, Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Bit {
+    Row(usize),
+    Menu,
+    Help,
+    Marquee,
+    Axis(usize),
+    Persp,
+    /// Shown only while something is picked.
+    Picked,
+    /// The tick in the Inspector's box.
+    Check,
+}
+
+/// A Hierarchy row's icon.
+#[derive(Component)]
+pub(crate) struct Icon(usize);
+
+/// The Hierarchy's rows' box (how many fit).
+#[derive(Component)]
+pub(crate) struct HierList;
+
+/// The note shown while playing from the editor.
+#[derive(Component)]
+pub struct PlayHint;
+
+/// What a Hierarchy row is.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Kind {
+    World,
+    Object,
+    Scenery,
+    Model,
+    Character,
+    Item,
+    Solid,
+}
+
+impl Kind {
+    fn color(self) -> Color {
+        match self {
+            Kind::World => Color::srgb(0.85, 0.85, 0.85),
+            Kind::Object => Color::srgb(0.55, 0.62, 0.72),
+            Kind::Scenery => Color::srgb(0.62, 0.52, 0.38),
+            Kind::Model => Color::srgb(0.35, 0.60, 0.90),
+            Kind::Character => Color::srgb(0.90, 0.58, 0.25),
+            Kind::Item => Color::srgb(0.90, 0.80, 0.30),
+            Kind::Solid => Color::srgb(0.62, 0.60, 0.56),
+        }
+    }
+}
+
+pub(crate) struct Row {
+    sel: Option<Sel>,
+    name: String,
+    kind: Kind,
+    hidden: bool,
+}
+
+/// An Inspector number slid by dragging its label: from where, the place and edits it started from.
+struct Scrub {
+    field: Field,
+    sel: Sel,
+    x0: f32,
+    start: Place,
+    before: Edits,
+    moved: bool,
+}
+
+/// The camera's drags, as Unity's scene view has them.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum View {
+    Pan,
+    Orbit,
+    Zoom,
+}
+
+#[derive(Resource, Default)]
+pub struct EditorUi {
+    /// The window's size and the cursor in it (logical pixels; NEOPETS_EDITOR_TEST's cursor in a test).
+    pub(crate) size: Vec2,
+    pub(crate) cursor: Option<Vec2>,
+    /// The panel under the cursor, and the part of it.
+    pub(crate) over: Option<Pane>,
+    pub(crate) under: Option<Hit>,
+    /// The camera has the mouse this frame (a pan, orbit or zoom, or the scene gizmo clicked).
+    pub(crate) busy: bool,
+    view: Option<(View, MouseButton, Vec2)>,
+    /// The Hierarchy: its rows, the first shown and how many fit, its search, the start of a Shift+click run, the
+    /// last click (for a double one) and the main pick last seen (kept in view when it changes).
+    rows: Vec<Row>,
+    top: usize,
+    fit: usize,
+    filter: String,
+    anchor: Option<Sel>,
+    last_click: Option<(f32, Sel)>,
+    seen: Option<Sel>,
+    /// The + menu is open.
+    menu: bool,
+    scrub: Option<Scrub>,
+}
+
+/// The Inspector's number i (0 to 8): Position, Rotation and Scale, each X, Y and Z. Unity's Rotation X is the turn
+/// about X (the pitch, `Place::turn[1]`) and Y the turn about Y (the heading, `turn[0]`).
+fn field_of(i: usize) -> Field {
+    let k = i % 3;
+    match i / 3 {
+        0 => Field::At(k),
+        1 => Field::Turn([1, 0, 2][k]),
+        _ => Field::Size(k),
+    }
+}
+
+/// A number as a field shows it: to three places, without the zeros after them.
+fn number(v: f32) -> String {
+    let s = format!("{v:.3}");
+    let s = s.trim_end_matches('0').trim_end_matches('.');
+    if s == "-0" { "0".to_string() } else { s.to_string() }
+}
+
+/// A button of the panels.
+fn button(ui: &mut ChildSpawnerCommands, label: &str, hit: Hit, txt: Option<Txt>) {
+    ui.spawn((
+        Node { padding: UiRect::axes(px(8), px(2)), margin: UiRect::right(px(3)), border: UiRect::all(px(1)), border_radius: BorderRadius::all(px(3)), align_items: AlignItems::Center, ..default() },
+        BackgroundColor(BUTTON),
+        BorderColor::all(EDGE),
+        hit,
+    ))
+    .with_children(|b| {
+        let mut t = b.spawn((Text::new(label), font(12.0), TextColor(TEXT), TextLayout::no_wrap()));
+        if let Some(txt) = txt {
+            t.insert(txt);
+        }
+    });
+}
+
+/// A panel's tab strip, with its one tab.
+pub(crate) fn tab_strip(ui: &mut ChildSpawnerCommands, title: &str) {
+    ui.spawn((Node { height: px(TAB_H), flex_shrink: 0.0, flex_direction: FlexDirection::Row, align_items: AlignItems::FlexEnd, ..default() }, BackgroundColor(STRIP))).with_children(|s| {
+        s.spawn((Node { height: px(TAB_H - 3.0), padding: UiRect::horizontal(px(12)), align_items: AlignItems::Center, ..default() }, BackgroundColor(TAB))).with_children(|t| {
+            t.spawn((Text::new(title), font(12.0), TextColor(TEXT), TextLayout::no_wrap()));
+        });
+    });
+}
+
+/// A text field (a search box, or a number).
+fn field(ui: &mut ChildSpawnerCommands, width: Option<f32>, hit: Hit, txt: Txt) {
+    ui.spawn((
+        Node {
+            width: width.map_or(Val::Auto, px),
+            flex_grow: if width.is_none() { 1.0 } else { 0.0 },
+            height: px(18),
+            padding: UiRect::horizontal(px(4)),
+            align_items: AlignItems::Center,
+            overflow: Overflow::clip(),
+            border: UiRect::all(px(1)),
+            border_radius: BorderRadius::all(px(2)),
+            ..default()
+        },
+        BackgroundColor(FIELD),
+        BorderColor::all(EDGE),
+        hit,
+    ))
+    .with_children(|f| {
+        f.spawn((Text::default(), font(12.0), TextColor(TEXT), TextLayout::no_wrap(), txt));
+    });
+}
+
+/// The panels, made when the editor opens (the Project is `level_add`'s) and taken away when it closes
+/// (`EditorPanel`).
+pub(crate) fn spawn(commands: &mut Commands) {
+    let pane = |p: Pane| (Hit::Pane(p), EditorPanel, GlobalZIndex(5005));
+    let abs = |left: Option<f32>, right: Option<f32>, top: Option<f32>, bottom: Option<f32>| Node {
+        position_type: PositionType::Absolute,
+        left: left.map_or(Val::Auto, px),
+        right: right.map_or(Val::Auto, px),
+        top: top.map_or(Val::Auto, px),
+        bottom: bottom.map_or(Val::Auto, px),
+        ..default()
+    };
+    // The toolbar: the tools and their settings, Play and Step, and the help and Close.
+    commands
+        .spawn((
+            Node { height: px(TOOLBAR_H), flex_direction: FlexDirection::Row, align_items: AlignItems::Center, justify_content: JustifyContent::SpaceBetween, padding: UiRect::horizontal(px(6)), ..abs(Some(0.0), Some(0.0), Some(0.0), None) },
+            BackgroundColor(TOOLBAR),
+            pane(Pane::Toolbar),
+        ))
+        .with_children(|bar| {
+            let group = || Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center, ..default() };
+            bar.spawn(group()).with_children(|g| {
+                for (t, label) in [(Tool::Hand, "Hand Q"), (Tool::Move, "Move W"), (Tool::Rotate, "Rotate E"), (Tool::Scale, "Scale R")] {
+                    button(g, label, Hit::Tool(t), None);
+                }
+                g.spawn(Node { width: px(12), ..default() });
+                button(g, "", Hit::Pivot, Some(Txt::Pivot));
+                button(g, "", Hit::Space, Some(Txt::Space));
+            });
+            bar.spawn(group()).with_children(|g| {
+                button(g, "Play  Ctrl+P", Hit::Play, None);
+                button(g, "Step", Hit::Step, None);
+            });
+            bar.spawn(group()).with_children(|g| {
+                button(g, "Help  F1", Hit::Help, None);
+                button(g, "Close  Insert", Hit::Close, None);
+            });
+        });
+    // The Scene tab over the level, with the hidden things' switch.
+    commands
+        .spawn((
+            Node { height: px(TAB_H), flex_direction: FlexDirection::Row, align_items: AlignItems::FlexEnd, justify_content: JustifyContent::SpaceBetween, ..abs(Some(HIER_W), Some(INSP_W), Some(TOOLBAR_H), None) },
+            BackgroundColor(STRIP),
+            pane(Pane::SceneBar),
+        ))
+        .with_children(|s| {
+            s.spawn((Node { height: px(TAB_H - 3.0), padding: UiRect::horizontal(px(12)), align_items: AlignItems::Center, ..default() }, BackgroundColor(TAB))).with_children(|t| {
+                t.spawn((Text::new("Scene"), font(12.0), TextColor(TEXT), TextLayout::no_wrap()));
+            });
+            s.spawn(Node { height: px(TAB_H), align_items: AlignItems::Center, padding: UiRect::right(px(2)), ..default() }).with_children(|r| {
+                button(r, "", Hit::Hidden, Some(Txt::Hidden));
+            });
+        });
+    // The Hierarchy.
+    commands
+        .spawn((
+            Node { width: px(HIER_W), flex_direction: FlexDirection::Column, border: UiRect::right(px(1)), ..abs(Some(0.0), None, Some(TOOLBAR_H), Some(STATUS_H + PROJ_H)) },
+            BackgroundColor(BG),
+            BorderColor::all(EDGE),
+            pane(Pane::Hierarchy),
+        ))
+        .with_children(|p| {
+            tab_strip(p, "Hierarchy");
+            p.spawn(Node { height: px(26), flex_shrink: 0.0, flex_direction: FlexDirection::Row, align_items: AlignItems::Center, padding: UiRect::horizontal(px(4)), ..default() }).with_children(|r| {
+                button(r, "+", Hit::Create, None);
+                field(r, None, Hit::HierSearch, Txt::Search);
+            });
+            p.spawn((Node { flex_grow: 1.0, min_height: px(0), flex_direction: FlexDirection::Column, overflow: Overflow::clip(), ..default() }, HierList)).with_children(|list| {
+                for k in 0..ROWS {
+                    list.spawn((
+                        Node { height: px(ROW_H), flex_shrink: 0.0, flex_direction: FlexDirection::Row, align_items: AlignItems::Center, padding: UiRect::horizontal(px(4)), ..default() },
+                        BackgroundColor(Color::NONE),
+                        Hit::Row(k),
+                        Bit::Row(k),
+                    ))
+                    .with_children(|row| {
+                        row.spawn((Node { width: px(10), height: px(10), margin: UiRect::right(px(6)), border_radius: BorderRadius::all(px(2)), ..default() }, BackgroundColor(DIM), Icon(k)));
+                        row.spawn((Text::default(), font(12.0), TextColor(TEXT), TextLayout::no_wrap(), Txt::Row(k)));
+                    });
+                }
+            });
+        });
+    // The Hierarchy's + menu.
+    commands
+        .spawn((
+            Node { width: px(170), flex_direction: FlexDirection::Column, padding: UiRect::all(px(2)), border: UiRect::all(px(1)), ..abs(Some(4.0), None, Some(TOOLBAR_H + TAB_H + 24.0), None) },
+            BackgroundColor(TAB),
+            BorderColor::all(EDGE),
+            Visibility::Hidden,
+            Bit::Menu,
+            Hit::Pane(Pane::Menu),
+            EditorPanel,
+            GlobalZIndex(5020),
+        ))
+        .with_children(|m| {
+            for (label, hit) in [("Box (a solid)", Hit::CreateBox), ("Ramp (a solid)", Hit::CreateRamp)] {
+                m.spawn((Node { height: px(ROW_H), padding: UiRect::horizontal(px(8)), align_items: AlignItems::Center, ..default() }, BackgroundColor(Color::NONE), hit)).with_children(|r| {
+                    r.spawn((Text::new(label), font(12.0), TextColor(TEXT), TextLayout::no_wrap()));
+                });
+            }
+        });
+    // The Inspector.
+    commands
+        .spawn((
+            Node { width: px(INSP_W), flex_direction: FlexDirection::Column, border: UiRect::left(px(1)), ..abs(None, Some(0.0), Some(TOOLBAR_H), Some(STATUS_H)) },
+            BackgroundColor(BG),
+            BorderColor::all(EDGE),
+            pane(Pane::Inspector),
+        ))
+        .with_children(|p| {
+            tab_strip(p, "Inspector");
+            p.spawn(Node { flex_direction: FlexDirection::Column, padding: UiRect::all(px(8)), row_gap: px(4), ..default() }).with_children(|body| {
+                body.spawn(Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(6), ..default() }).with_children(|r| {
+                    r.spawn((
+                        Node { width: px(14), height: px(14), border: UiRect::all(px(1)), border_radius: BorderRadius::all(px(2)), justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..default() },
+                        BackgroundColor(FIELD),
+                        BorderColor::all(EDGE),
+                        Hit::Active,
+                        Bit::Picked,
+                    ))
+                    .with_children(|c| {
+                        c.spawn((Node { width: px(8), height: px(8), ..default() }, BackgroundColor(TEXT), Bit::Check));
+                    });
+                    r.spawn((Text::default(), font(14.0), TextColor(TEXT), TextLayout::no_wrap(), Txt::Name));
+                });
+                body.spawn((Text::default(), font(11.0), TextColor(DIM), Txt::Kind));
+                // The Transform, as Unity's.
+                body.spawn((Node { flex_direction: FlexDirection::Column, row_gap: px(3), margin: UiRect::top(px(6)), ..default() }, Bit::Picked)).with_children(|t| {
+                    t.spawn((
+                        Node { height: px(22), flex_direction: FlexDirection::Row, justify_content: JustifyContent::SpaceBetween, align_items: AlignItems::Center, padding: UiRect::left(px(6)), ..default() },
+                        BackgroundColor(TAB),
+                    ))
+                    .with_children(|h| {
+                        h.spawn((Text::new("Transform"), font(13.0), TextColor(TEXT), TextLayout::no_wrap()));
+                        button(h, "Reset", Hit::Reset, None);
+                    });
+                    for (r, name) in ["Position", "Rotation", "Scale"].iter().enumerate() {
+                        t.spawn(Node { height: px(20), flex_direction: FlexDirection::Row, align_items: AlignItems::Center, ..default() }).with_children(|row| {
+                            row.spawn((Text::new(*name), font(12.0), TextColor(TEXT), TextLayout::no_wrap(), Node { width: px(62), ..default() }));
+                            for (k, axis) in ["X", "Y", "Z"].iter().enumerate() {
+                                let i = r * 3 + k;
+                                row.spawn((Node { width: px(14), height: px(18), justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..default() }, BackgroundColor(Color::NONE), Hit::Label(i))).with_children(|l| {
+                                    l.spawn((Text::new(*axis), font(12.0), TextColor(TEXT)));
+                                });
+                                row.spawn(Node { width: px(62), margin: UiRect::right(px(3)), ..default() }).with_children(|v| field(v, Some(62.0), Hit::Value(i), Txt::Value(i)));
+                            }
+                        });
+                    }
+                });
+                body.spawn((Text::default(), font(12.0), TextColor(DIM), Node { margin: UiRect::top(px(8)), ..default() }, Txt::About));
+                body.spawn((Node { flex_direction: FlexDirection::Row, flex_wrap: FlexWrap::Wrap, row_gap: px(4), margin: UiRect::top(px(8)), ..default() }, Bit::Picked)).with_children(|r| {
+                    button(r, "Drop to floor  G", Hit::Floor, None);
+                    button(r, "Duplicate  Ctrl+D", Hit::Copy, None);
+                    button(r, "Delete  Del", Hit::Delete, None);
+                });
+            });
+        });
+    // The status bar: the last message, and what has been changed and where it is kept.
+    commands
+        .spawn((
+            Node { height: px(STATUS_H), flex_direction: FlexDirection::Row, justify_content: JustifyContent::SpaceBetween, align_items: AlignItems::Center, padding: UiRect::horizontal(px(8)), column_gap: px(16), border: UiRect::top(px(1)), overflow: Overflow::clip(), ..abs(Some(0.0), Some(0.0), None, Some(0.0)) },
+            BackgroundColor(STRIP),
+            BorderColor::all(EDGE),
+            pane(Pane::Status),
+        ))
+        .with_children(|s| {
+            s.spawn((Text::default(), font(12.0), TextColor(TEXT), TextLayout::no_wrap(), Txt::Note));
+            s.spawn((Text::default(), font(11.0), TextColor(DIM), TextLayout::no_wrap(), Txt::Counts));
+        });
+    // The controls' help (F1).
+    commands
+        .spawn((
+            Node { flex_direction: FlexDirection::Column, padding: UiRect::all(px(12)), row_gap: px(8), border: UiRect::all(px(1)), border_radius: BorderRadius::all(px(4)), ..abs(Some(HIER_W + 16.0), Some(INSP_W + 16.0), Some(TOOLBAR_H + TAB_H + 16.0), None) },
+            BackgroundColor(BG.with_alpha(0.97)),
+            BorderColor::all(EDGE),
+            Visibility::Hidden,
+            Bit::Help,
+            Hit::Pane(Pane::Help),
+            EditorPanel,
+            GlobalZIndex(5030),
+        ))
+        .with_children(|h| {
+            h.spawn((Text::new("Level editor controls"), font(15.0), TextColor(TEXT)));
+            h.spawn((Text::new(HELP), font(12.0), TextColor(TEXT)));
+            h.spawn((Text::new("F1 or Esc closes this"), font(11.0), TextColor(DIM)));
+        });
+    // The box dragged out in the scene, and the scene gizmo's letters.
+    commands.spawn((
+        Node { border: UiRect::all(px(1)), ..abs(Some(0.0), None, Some(0.0), None) },
+        BackgroundColor(Color::srgba(0.35, 0.55, 0.85, 0.15)),
+        BorderColor::all(Color::srgba(0.60, 0.78, 1.0, 0.9)),
+        Visibility::Hidden,
+        Bit::Marquee,
+        EditorPanel,
+        GlobalZIndex(5004),
+    ));
+    for (k, name) in ["x", "y", "z"].iter().enumerate() {
+        commands.spawn((Text::new(*name), font(13.0), TextColor(AXIS_COLOR[k]), abs(Some(0.0), None, Some(0.0), None), Bit::Axis(k), EditorPanel, GlobalZIndex(5004)));
+    }
+    commands.spawn((Text::new("Persp"), font(11.0), TextColor(TEXT), abs(Some(0.0), None, Some(0.0), None), Bit::Persp, EditorPanel, GlobalZIndex(5004)));
+}
+
+/// The note shown for a few seconds after Play leaves the editor.
+pub(crate) fn spawn_play_hint(commands: &mut Commands) {
+    commands
+        .spawn((Node { position_type: PositionType::Absolute, top: px(6), left: px(0), right: px(0), justify_content: JustifyContent::Center, ..default() }, PlayHint, GlobalZIndex(5005)))
+        .with_children(|r| {
+            r.spawn((Node { padding: UiRect::axes(px(10), px(3)), border_radius: BorderRadius::all(px(3)), ..default() }, BackgroundColor(SELECTED.with_alpha(0.9)))).with_children(|b| {
+                b.spawn((Text::new("Playing from the level editor: Ctrl+P or Insert goes back"), font(13.0), TextColor(Color::WHITE), TextLayout::no_wrap()));
+            });
+        });
+}
+
+/// The scene gizmo's middle on the screen: the top right of the scene view.
+pub(crate) fn gizmo_corner(size: Vec2) -> Vec2 {
+    Vec2::new(size.x - INSP_W - 56.0, TOOLBAR_H + TAB_H + 54.0)
+}
+
+/// The scene gizmo's arms: +X, +Y, +Z, then -X, -Y, -Z.
+pub(crate) const AXES: [Vec3; 6] = [Vec3::X, Vec3::Y, Vec3::Z, Vec3::NEG_X, Vec3::NEG_Y, Vec3::NEG_Z];
+
+/// The scene gizmo (Unity's): its middle in the world just ahead of the camera at `corner` of the screen, its arms'
+/// length there (about 34 pixels), and where each arm's end is on the screen.
+pub(crate) fn scene_gizmo(camera: &Camera, cam: &GlobalTransform, corner: Vec2) -> Option<(Vec3, f32, [Vec2; 6])> {
+    let ray = camera.viewport_to_world(cam, corner).ok()?;
+    let o = ray.origin + *ray.direction * 1.5;
+    let a = camera.world_to_viewport(cam, o).ok()?;
+    let b = camera.world_to_viewport(cam, o + cam.right().as_vec3() * 0.01).ok()?;
+    let len = 34.0 / ((b - a).length() / 0.01).max(1e-3);
+    let tips = AXES.map(|d| camera.world_to_viewport(cam, o + d * len).unwrap_or(a));
+    Some((o, len, tips))
+}
+
+/// Where the mouse is, and the panel and part of it under it (worked out from the laid-out panels, so a test's cursor
+/// clicks them as the mouse does); and the right button held off the camera when it went down on a panel.
+pub fn ui_pointer(
+    mouse: Res<ButtonInput<MouseButton>>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    hits: Query<(&Hit, &ComputedNode, &UiGlobalTransform, &InheritedVisibility)>,
+    ed: Res<Editor>,
+    mut ui: ResMut<EditorUi>,
+    mut dev: ResMut<DevMenu>,
+) {
+    if !ed.open {
+        if ui.over.is_some() || ui.view.is_some() || ui.scrub.is_some() || ui.menu {
+            ui.over = None;
+            ui.under = None;
+            ui.view = None;
+            ui.scrub = None;
+            ui.menu = false;
+        }
+        return;
+    }
+    let Some(w) = windows.iter().next() else { return };
+    ui.size = Vec2::new(w.width(), w.height());
+    ui.cursor = match ed.test_cursor {
+        Some(f) => Some(f * ui.size),
+        None => w.cursor_position(),
+    };
+    let (mut pane, mut part): (Option<(f32, Pane)>, Option<(f32, Hit)>) = (None, None);
+    if let Some(c) = ui.cursor {
+        let p = c * w.scale_factor();
+        for (hit, node, t, shown) in &hits {
+            if !shown.get() || !node.contains_point(*t, p) {
+                continue;
+            }
+            // The smallest box under the mouse is the part clicked (a row of a panel, a button on a row).
+            let area = node.size().x * node.size().y;
+            match *hit {
+                Hit::Pane(k) => {
+                    if pane.is_none_or(|(a, _)| area < a) {
+                        pane = Some((area, k));
+                    }
+                }
+                h => {
+                    if part.is_none_or(|(a, _)| area < a) {
+                        part = Some((area, h));
+                    }
+                }
+            }
+        }
+    }
+    ui.over = pane.map(|(_, k)| k);
+    ui.under = part.map(|(_, h)| h).or(ui.over.map(Hit::Pane));
+    if mouse.just_pressed(MouseButton::Right) {
+        dev.editor_no_look = ui.over.is_some();
+    }
+    if !mouse.pressed(MouseButton::Right) {
+        dev.editor_no_look = false;
+    }
+}
+
+/// A thing's name (the Hierarchy's and the Inspector's), what it is, and whether it is hidden.
+fn name_of(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::AddWindow, sel: Sel) -> (String, Kind, bool) {
+    match sel {
+        Sel::Object(i) => (format!("Object {i}"), Kind::Object, ed.edits.objects.get(&i).is_some_and(|e| e.hidden)),
+        Sel::Scenery(k) => (format!("Scenery {}.{}.{}", k.tree, k.leaf, k.piece), Kind::Scenery, ed.edits.scenery.get(&k).is_some_and(|e| e.hidden)),
+        Sel::Piece(id) => match ed.edits.pieces.get(&id) {
+            Some(Piece::Added(a)) => {
+                let named = win.name_of(&a.thing).map(str::to_string);
+                let (name, kind) = match a.thing {
+                    Thing::Model { pack, object } => (named.unwrap_or_else(|| format!("Object {object} of world {pack}")), Kind::Model),
+                    Thing::Character { region, .. } => (named.unwrap_or_else(|| format!("A character of region {region}")), Kind::Character),
+                    Thing::Item { id: item } => (named.or_else(|| play.debug_item_name(item as u16)).unwrap_or_else(|| format!("Item {item}")), Kind::Item),
+                };
+                (name, kind, a.hidden)
+            }
+            Some(Piece::Solid(s)) => (format!("{} {id}", if s.shape == Shape::Ramp { "Ramp" } else { "Box" }), Kind::Solid, false),
+            Some(Piece::Event(_)) => (format!("Event area {id}"), Kind::Solid, false),
+            None => ("Nothing".to_string(), Kind::Solid, false),
+        },
+    }
+}
+
+/// The Hierarchy's rows: the world, then its placed objects that have a model, the scenery pieces changed or picked,
+/// the things added and the solids, those whose names hold the search's words.
+fn hierarchy(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::AddWindow, filter: &str) -> Vec<Row> {
+    let area = play.world.map_area.and_then(|m| play.area_name(m)).filter(|n| !n.trim().is_empty());
+    let mut rows = vec![Row { sel: None, name: area.map_or(format!("World {}", ed.pack), |a| format!("World {}: {a}", ed.pack)), kind: Kind::World, hidden: false }];
+    let word = filter.trim().to_lowercase();
+    let mut push = |sel: Sel| {
+        let (name, kind, hidden) = name_of(ed, play, win, sel);
+        if word.is_empty() || name.to_lowercase().contains(&word) {
+            rows.push(Row { sel: Some(sel), name, kind, hidden });
+        }
+    };
+    for (i, o) in play.world.objects.iter().enumerate() {
+        let i = i as u32;
+        if o.as_ref().is_none_or(|o| o.tree.is_none()) && !ed.edits.objects.contains_key(&i) {
+            continue;
+        }
+        push(Sel::Object(i));
+    }
+    let mut scenery: Vec<SceneryKey> = ed.edits.scenery.keys().copied().collect();
+    for s in ed.picked() {
+        if let Sel::Scenery(k) = s {
+            if !scenery.contains(&k) {
+                scenery.push(k);
+            }
+        }
+    }
+    scenery.sort();
+    for k in scenery {
+        push(Sel::Scenery(k));
+    }
+    for id in ed.edits.pieces.keys() {
+        push(Sel::Piece(*id));
+    }
+    rows
+}
+
+/// Whether a picked thing is shown (the Inspector's box): None for the solids, which can't be hidden.
+fn active(ed: &Editor, sel: Sel) -> Option<bool> {
+    match sel {
+        Sel::Object(i) => Some(!ed.edits.objects.get(&i).is_some_and(|o| o.hidden)),
+        Sel::Scenery(k) => Some(!ed.edits.scenery.get(&k).is_some_and(|o| o.hidden)),
+        Sel::Piece(id) => ed.added(id).map(|a| !a.hidden),
+    }
+}
+
+/// A number typed into the Inspector put on the picked thing (as Unity does when Enter is pressed or its field
+/// loses the keys).
+fn commit_typing(ed: &mut Editor, play: &mut crate::play::Play) {
+    let Some((field, text)) = ed.typing.take() else { return };
+    ed.fresh = false;
+    let Some(sel) = ed.selected else { return };
+    match text.trim().parse::<f32>() {
+        Ok(v) if v.is_finite() => {
+            if let Some(mut p) = ed.place_of(play, sel) {
+                if (field.get(&p) - v).abs() > 1e-6 {
+                    field.set(&mut p, v);
+                    ed.place_picked(play, sel, p);
+                }
+            }
+        }
+        _ if text.trim().is_empty() => {}
+        _ => ed.say("That isn't a number"),
+    }
+}
+
+/// The keys while a number is typed: digits, a point and a minus, Backspace; Enter sets it, Tab sets it and goes on
+/// to the next (Shift+Tab back), Esc leaves it as it was.
+fn typing_keys(ed: &mut Editor, play: &mut crate::play::Play, keys: &ButtonInput<KeyCode>) {
+    let Some((field, mut text)) = ed.typing.take() else { return };
+    for k in keys.get_just_pressed() {
+        if let Some(c) = typed(*k) {
+            if std::mem::take(&mut ed.fresh) {
+                text.clear();
+            }
+            text.push(c);
+        }
+    }
+    if keys.just_pressed(KeyCode::Backspace) {
+        if std::mem::take(&mut ed.fresh) {
+            text.clear();
+        } else {
+            text.pop();
+        }
+    }
+    if keys.just_pressed(KeyCode::Escape) {
+        ed.fresh = false;
+        return;
+    }
+    let tab = keys.just_pressed(KeyCode::Tab);
+    ed.typing = Some((field, text));
+    if tab || keys.any_just_pressed([KeyCode::Enter, KeyCode::NumpadEnter]) {
+        commit_typing(ed, play);
+        if tab {
+            let back = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
+            let i = (0..9).position(|i| field_of(i) == field).unwrap_or(0);
+            let next = field_of((i + if back { 8 } else { 1 }) % 9);
+            if let Some(p) = ed.selected.and_then(|s| ed.place_of(play, s)) {
+                ed.typing = Some((next, number(next.get(&p))));
+                ed.fresh = true;
+            }
+        }
+    }
+}
+
+/// A click on a Hierarchy row: picks it alone (a double click frames it), Ctrl adds or lets it go, Shift picks the
+/// run from the last row clicked; the world's row lets everything go.
+#[allow(clippy::too_many_arguments)]
+fn row_click(ed: &mut Editor, ui: &mut EditorUi, play: &crate::play::Play, dev: &mut DevMenu, k: usize, now: f32, ctrl: bool, shift: bool) {
+    let at = ui.top + k;
+    let Some(row) = ui.rows.get(at) else { return };
+    let Some(s) = row.sel else {
+        ed.selected = None;
+        ed.also.clear();
+        return;
+    };
+    if shift {
+        if let Some(a) = ui.anchor.and_then(|a| ui.rows.iter().position(|r| r.sel == Some(a))) {
+            let run: Vec<Sel> = ui.rows[a.min(at)..=a.max(at)].iter().filter_map(|r| r.sel).filter(|x| *x != s).collect();
+            ed.selected = None;
+            ed.also.clear();
+            for x in run {
+                ed.pick_more(x);
+            }
+            ed.pick_more(s);
+            let n = ed.picked().len();
+            ed.say(format!("{n} things picked; they move together"));
+            ui.seen = ed.selected;
+            return;
+        }
+    }
+    if ctrl {
+        ed.pick_toggle(s);
+        ui.anchor = Some(s);
+        ui.seen = ed.selected;
+        return;
+    }
+    let double = ui.last_click.is_some_and(|(t, was)| was == s && now - t < 0.4);
+    ui.last_click = if double { None } else { Some((now, s)) };
+    ed.pick_only(s);
+    ui.anchor = Some(s);
+    ui.seen = ed.selected;
+    if double {
+        focus(ed, play, dev);
+    }
+}
+
+/// The panels' clicks, the Hierarchy's wheel and search, the Inspector's numbers (typed, or slid by dragging their
+/// X, Y and Z) and the toolbar. Runs after `ui_pointer`, before the camera's and the view's mouse.
+#[allow(clippy::too_many_arguments)]
+pub fn ui_input(
+    mouse: Res<ButtonInput<MouseButton>>,
+    keys: Res<ButtonInput<KeyCode>>,
+    scroll: Res<AccumulatedMouseScroll>,
+    time: Res<Time<bevy::time::Real>>,
+    mut ed: ResMut<Editor>,
+    mut ui: ResMut<EditorUi>,
+    play: Option<ResMut<PlayState>>,
+    mut dev: ResMut<DevMenu>,
+    cameras: Query<&Transform, With<Orbit>>,
+    win: Res<crate::level_add::AddWindow>,
+) {
+    if !ed.open {
+        return;
+    }
+    let Some(mut play) = play else { return };
+    let play = &mut play.play;
+    let ui = &mut *ui;
+    let now = time.elapsed_secs();
+    let ctrl = keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]);
+    let shift = ed.test_shift || keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
+    let alt = keys.any_pressed([KeyCode::AltLeft, KeyCode::AltRight]);
+    ui.rows = hierarchy(&ed, play, &win, &ui.filter);
+    let fit = ui.fit.max(1);
+    // The main pick, picked anywhere else, is brought into the Hierarchy's view.
+    if ed.selected != ui.seen {
+        ui.seen = ed.selected;
+        if let Some(i) = ed.selected.and_then(|s| ui.rows.iter().position(|r| r.sel == Some(s))) {
+            if i < ui.top {
+                ui.top = i;
+            } else if i >= ui.top + fit {
+                ui.top = i + 1 - fit;
+            }
+        }
+    }
+    let lines = match scroll.unit {
+        MouseScrollUnit::Line => scroll.delta.y,
+        MouseScrollUnit::Pixel => scroll.delta.y / crate::PIXELS_PER_LINE,
+    };
+    if lines != 0.0 && ui.over == Some(Pane::Hierarchy) {
+        ui.top = (ui.top as i64 - lines.round() as i64 * 3).max(0) as usize;
+    }
+    ui.top = ui.top.min(ui.rows.len().saturating_sub(fit));
+    if ed.typing.is_some() {
+        typing_keys(&mut ed, play, &keys);
+    }
+    if ed.search == Some(Search::Hierarchy) {
+        for k in keys.get_just_pressed() {
+            if let Some(c) = crate::dev_spawn::typed(*k) {
+                ui.filter.push(c);
+                ui.top = 0;
+            }
+        }
+        if keys.just_pressed(KeyCode::Backspace) {
+            ui.filter.pop();
+        }
+        if keys.any_just_pressed([KeyCode::Escape, KeyCode::Enter, KeyCode::NumpadEnter]) {
+            ed.search = None;
+        }
+    }
+    // A number slid by its label: it follows the mouse across while the button is held, one undo step for it all.
+    if ui.scrub.is_some() && !mouse.pressed(MouseButton::Left) {
+        if let Some(s) = ui.scrub.take() {
+            if ed.edits != s.before {
+                ed.undo.push(s.before);
+                ed.redo.clear();
+                ed.apply(play);
+                ed.save_now();
+            }
+        }
+    }
+    if let (Some(s), Some(c)) = (ui.scrub.as_mut(), ui.cursor) {
+        {
+            let dx = c.x - s.x0;
+            if s.moved || dx.abs() >= 2.0 {
+                s.moved = true;
+                let (rate, step) = match s.field {
+                    Field::At(_) => (0.05, 0.01),
+                    Field::Turn(_) => (0.5, 0.1),
+                    Field::Size(_) => (0.01, 0.01),
+                };
+                let rate = rate * if shift { 4.0 } else if alt { 0.1 } else { 1.0 };
+                let v = ((s.field.get(&s.start) + dx * rate) / step).round() * step;
+                let mut p = s.start;
+                s.field.set(&mut p, v);
+                ed.edits = s.before.clone();
+                ed.place_quiet(play, s.sel, p);
+                // A scenery piece's scene is made again each time it is put in the world: a few times a second.
+                if !ed.picked().iter().any(|x| matches!(x, Sel::Scenery(_))) || now - ed.last_apply >= 0.2 {
+                    ed.last_apply = now;
+                    ed.apply(play);
+                }
+            }
+        }
+    }
+    if !mouse.just_pressed(MouseButton::Left) {
+        return;
+    }
+    let hit = ui.under;
+    // A click anywhere sets a number being typed (as Unity does when its field loses the keys) and lets a search go.
+    if ed.typing.is_some() && !matches!(hit, Some(Hit::Value(_))) {
+        commit_typing(&mut ed, play);
+    }
+    if ed.search.is_some() && !matches!(hit, Some(Hit::HierSearch | Hit::ProjSearch)) {
+        ed.search = None;
+    }
+    if !matches!(hit, Some(Hit::Create | Hit::CreateBox | Hit::CreateRamp | Hit::Pane(Pane::Menu))) {
+        ui.menu = false;
+    }
+    let Some(hit) = hit else { return };
+    let camera = cameras.iter().next().copied().unwrap_or_default();
+    match hit {
+        Hit::Tool(t) => ed.tool = t,
+        Hit::Pivot => pivot_toggle(&mut ed),
+        Hit::Space => space(&mut ed),
+        Hit::Play => ed.go_play = true,
+        Hit::Step => {
+            dev.step = true;
+            ed.say("The game ran one step");
+        }
+        Hit::Help => ed.help = !ed.help,
+        Hit::Close => ed.leave = true,
+        Hit::Hidden => toggle_hidden(&mut ed, play),
+        Hit::Create => ui.menu = !ui.menu,
+        Hit::CreateBox | Hit::CreateRamp => {
+            new_solid(&mut ed, play, &camera, if hit == Hit::CreateRamp { Shape::Ramp } else { Shape::Box });
+            ui.menu = false;
+        }
+        Hit::HierSearch => ed.search = Some(Search::Hierarchy),
+        Hit::ProjSearch => ed.search = Some(Search::Project),
+        Hit::Row(k) => row_click(&mut ed, ui, play, &mut dev, k, now, ctrl, shift),
+        Hit::Active => {
+            if let Some(on) = ed.selected.and_then(|s| active(&ed, s)) {
+                set_active(&mut ed, play, !on);
+            } else if ed.selected.is_some() {
+                ed.say("A solid can't be hidden; Delete takes it away");
+            }
+        }
+        Hit::Reset => reset_to_level(&mut ed, play),
+        Hit::Label(i) => {
+            if let (Some(sel), Some(c)) = (ed.selected, ui.cursor) {
+                if let Some(start) = ed.place_of(play, sel) {
+                    ui.scrub = Some(Scrub { field: field_of(i), sel, x0: c.x, start, before: ed.edits.clone(), moved: false });
+                }
+            }
+        }
+        Hit::Value(i) => {
+            let field = field_of(i);
+            if let Some(p) = ed.selected.and_then(|s| ed.place_of(play, s)) {
+                if !matches!(&ed.typing, Some((f, _)) if *f == field) {
+                    commit_typing(&mut ed, play);
+                    ed.typing = Some((field, number(field.get(&p))));
+                    ed.fresh = true;
+                }
+            }
+        }
+        Hit::Floor => {
+            if let Some(s) = ed.selected {
+                to_floor(&mut ed, play, s);
+            }
+        }
+        Hit::Copy => duplicate(&mut ed, play),
+        Hit::Delete => remove(&mut ed, play),
+        Hit::Pane(_) | Hit::Folder(_) | Hit::Tile(_) => {}
+    }
+}
+
+/// The camera moved by `by` along its view toward the point it turns about, which comes no nearer than half a unit.
+fn zoom(fc: &mut FreeCam, dist: &mut f32, by: f32) {
+    fc.dolly(by);
+    *dist = (*dist - by).max(0.5);
+}
+
+/// The camera moved across its view so that the point under the cursor at the distance it turns about follows the
+/// cursor from `from` to `to`.
+fn pan(fc: &mut FreeCam, camera: &Camera, cam: &GlobalTransform, from: Vec2, to: Vec2, dist: f32) {
+    let f = cam.forward().as_vec3();
+    let (Ok(a), Ok(b)) = (camera.viewport_to_world(cam, from), camera.viewport_to_world(cam, to)) else { return };
+    let at = |d: Vec3| d / d.dot(f).max(1e-3) * dist;
+    fc.shift(at(*a.direction) - at(*b.direction));
+}
+
+/// The camera, as Unity's scene view moves it: the middle button pans, Alt and the left button orbit about the
+/// point ahead (`Editor::view_dist`), Alt and the right button or the wheel zoom, the Hand tool's left button pans;
+/// a click on an arm of the scene gizmo turns the view to look along it. While one of these has the mouse the view's
+/// picking waits (`EditorUi::busy`).
+#[allow(clippy::too_many_arguments)]
+pub fn editor_view(
+    mouse: Res<ButtonInput<MouseButton>>,
+    keys: Res<ButtonInput<KeyCode>>,
+    scroll: Res<AccumulatedMouseScroll>,
+    cameras: Query<(&Camera, &GlobalTransform), With<Orbit>>,
+    mut ed: ResMut<Editor>,
+    mut ui: ResMut<EditorUi>,
+    mut dev: ResMut<DevMenu>,
+    play: Option<Res<PlayState>>,
+) {
+    ui.busy = false;
+    if !ed.open {
+        return;
+    }
+    let Some((camera, cam)) = cameras.iter().next() else { return };
+    let ui = &mut *ui;
+    let mut notches = match scroll.unit {
+        MouseScrollUnit::Line => scroll.delta.y,
+        MouseScrollUnit::Pixel => scroll.delta.y / crate::PIXELS_PER_LINE,
+    };
+    // NEOPETS_EDITOR_TEST's camera actions (diagnostic): `wheel n`, `orbit dx dy` and `pan dx dy` (pixels), and
+    // `gizmo k` (the scene gizmo's arm k, 0 to 5: +X, +Y, +Z, -X, -Y, -Z).
+    let view_act = |a: &String| ["wheel ", "orbit ", "pan ", "gizmo "].iter().any(|w| a.starts_with(w));
+    let acts: Vec<String> = ed.test_do.iter().filter(|a| view_act(a)).cloned().collect();
+    ed.test_do.retain(|a| !view_act(a));
+    for act in acts {
+        let words: Vec<&str> = act.split_whitespace().collect();
+        let num = |k: usize| words.get(k).and_then(|w| w.parse::<f32>().ok()).unwrap_or(0.0);
+        let dist = ed.view_dist;
+        if let Some(fc) = dev.free.as_mut() {
+            match words[0] {
+                "wheel" => notches += num(1),
+                "orbit" => fc.orbit(dist, -num(1) * 0.005, -num(2) * 0.005),
+                "pan" => {
+                    let c = gizmo_corner(ui.size) - Vec2::new(200.0, -150.0);
+                    pan(fc, camera, cam, c, c + Vec2::new(num(1), num(2)), dist);
+                }
+                _ => fc.look_along(dist, -AXES[(num(1) as usize).min(5)]),
+            }
+        }
+        if let Some(play) = play.as_deref() {
+            ed.test_log(&play.play, &act);
+        }
+    }
+    let alt = keys.any_pressed([KeyCode::AltLeft, KeyCode::AltRight]);
+    let over_scene = ui.over.is_none();
+    // The scene gizmo's arms.
+    if mouse.just_pressed(MouseButton::Left) && over_scene && !alt && ed.drag.is_none() {
+        if let (Some(c), Some((_, _, tips))) = (ui.cursor, scene_gizmo(camera, cam, gizmo_corner(ui.size))) {
+            let near = (0..6).filter(|&k| tips[k].distance(c) < 11.0).min_by(|a, b| tips[*a].distance(c).total_cmp(&tips[*b].distance(c)));
+            if let (Some(k), Some(fc)) = (near, dev.free.as_mut()) {
+                fc.look_along(ed.view_dist, -AXES[k]);
+                ui.busy = true;
+                let name = ["right (along -X)", "the top (down -Y)", "the front (along -Z)", "the left (along +X)", "below (up +Y)", "the back (along +Z)"][k];
+                ed.say(format!("Looking from {name}"));
+                return;
+            }
+        }
+    }
+    // A pan, orbit or zoom starting over the scene.
+    if over_scene && ui.view.is_none() {
+        if let Some(c) = ui.cursor {
+            let start = if mouse.just_pressed(MouseButton::Middle) {
+                Some((View::Pan, MouseButton::Middle))
+            } else if mouse.just_pressed(MouseButton::Left) && alt {
+                Some((View::Orbit, MouseButton::Left))
+            } else if mouse.just_pressed(MouseButton::Right) && alt {
+                Some((View::Zoom, MouseButton::Right))
+            } else if mouse.just_pressed(MouseButton::Left) && ed.tool == Tool::Hand {
+                Some((View::Pan, MouseButton::Left))
+            } else {
+                None
+            };
+            if let Some((v, b)) = start {
+                ui.view = Some((v, b, c));
+            }
+        }
+    }
+    if let Some((v, b, last)) = ui.view {
+        ui.busy = true;
+        if !mouse.pressed(b) {
+            ui.view = None;
+        } else if let (Some(c), Some(fc)) = (ui.cursor, dev.free.as_mut()) {
+            let m = c - last;
+            match v {
+                View::Pan => pan(fc, camera, cam, last, c, ed.view_dist),
+                View::Orbit => fc.orbit(ed.view_dist, -m.x * 0.005, -m.y * 0.005),
+                View::Zoom => {
+                    let by = (m.x + m.y) * 0.004 * ed.view_dist.max(1.0);
+                    zoom(fc, &mut ed.view_dist, by);
+                }
+            }
+            ui.view = Some((v, b, c));
+        }
+    }
+    // The wheel over the scene zooms toward the point ahead, faster the farther it is (Shift faster still).
+    if notches != 0.0 && (over_scene || ed.test_cursor.is_some()) && !mouse.pressed(MouseButton::Right) {
+        let fast = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
+        let by = notches * (ed.view_dist * 0.15).max(0.5) * if fast { 3.0 } else { 1.0 };
+        if let Some(fc) = dev.free.as_mut() {
+            zoom(fc, &mut ed.view_dist, by);
+        }
+    }
+}
+
+/// The panels' words, colours and the parts shown or moved.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+pub fn ui_show(
+    mut ed: ResMut<Editor>,
+    mut ui: ResMut<EditorUi>,
+    play: Option<Res<PlayState>>,
+    win: Res<crate::level_add::AddWindow>,
+    cameras: Query<(&Camera, &GlobalTransform), With<Orbit>>,
+    mut texts: Query<(&Txt, &mut Text, &mut TextColor)>,
+    mut hits: Query<(&Hit, &mut BackgroundColor), Without<Icon>>,
+    mut bits: Query<(&Bit, &mut Node, &mut Visibility), Without<Icon>>,
+    mut icons: Query<(&Icon, &mut BackgroundColor, &mut Node), (Without<Hit>, Without<Bit>)>,
+    list: Query<&ComputedNode, With<HierList>>,
+) {
+    if !ed.open {
+        return;
+    }
+    let Some(play) = play else { return };
+    let play = &play.play;
+    if let Ok(n) = list.single() {
+        ui.fit = ((n.size().y * n.inverse_scale_factor()) / ROW_H).floor().max(1.0) as usize;
+    }
+    if ed.note_left <= 0.0 && !ed.note.is_empty() {
+        ed.note.clear();
+    }
+    let ed = &*ed;
+    let ui = &*ui;
+    let place = ed.selected.and_then(|s| ed.place_of(play, s));
+    let on = ed.selected.and_then(|s| active(ed, s));
+    for (t, mut text, mut color) in &mut texts {
+        let (s, c) = match *t {
+            Txt::Pivot => ((if ed.pivot { "Pivot  Z" } else { "Center  Z" }).to_string(), TEXT),
+            Txt::Space => ((if ed.local { "Local  X" } else { "Global  X" }).to_string(), TEXT),
+            Txt::Hidden => (format!("Hidden things ({}): {}  H", ed.hidden_count(), if ed.show_hidden { "shown" } else { "hidden" }), TEXT),
+            Txt::Search => match (ed.search == Some(Search::Hierarchy), ui.filter.is_empty()) {
+                (true, _) => (format!("{}_", ui.filter), TEXT),
+                (false, true) => ("Search".to_string(), DIM),
+                (false, false) => (ui.filter.clone(), TEXT),
+            },
+            Txt::Row(k) => match ui.rows.get(ui.top + k) {
+                Some(r) => (r.name.clone(), if r.hidden { DIM } else { TEXT }),
+                None => (String::new(), TEXT),
+            },
+            Txt::Name => match ed.selected {
+                Some(s) => (name_of(ed, play, &win, s).0, if on == Some(false) { DIM } else { TEXT }),
+                None => ("Nothing picked".to_string(), DIM),
+            },
+            Txt::Kind => match ed.selected {
+                Some(s) => {
+                    let what = match s {
+                        Sel::Object(_) => "Placed object of the level".to_string(),
+                        Sel::Scenery(_) => "Piece of the level's scenery".to_string(),
+                        Sel::Piece(id) => match ed.edits.pieces.get(&id) {
+                            Some(Piece::Added(a)) => match a.thing {
+                                Thing::Model { pack, .. } => format!("Model added from world {pack}"),
+                                Thing::Character { region, ordinal } => format!("Character added (region {region}, record {ordinal})"),
+                                Thing::Item { id } => format!("Item pickup added (item {id})"),
+                            },
+                            Some(Piece::Solid(_)) => "Solid (walked on and pushed against)".to_string(),
+                            Some(Piece::Event(_)) => "Event area".to_string(),
+                            None => String::new(),
+                        },
+                    };
+                    let more = if ed.also.is_empty() { String::new() } else { format!("; and {} more picked, moved with it", ed.also.len()) };
+                    (format!("{what}{more}"), DIM)
+                }
+                None => (String::new(), DIM),
+            },
+            Txt::About => match ed.selected {
+                Some(s) => (ed.describe(s), DIM),
+                None => ("Click a thing in the scene or the Hierarchy, or drag a box around things. F1 shows all the controls.".to_string(), DIM),
+            },
+            Txt::Value(i) => {
+                let field = field_of(i);
+                match (&ed.typing, place) {
+                    (Some((f, text)), _) if *f == field => (if ed.fresh { text.clone() } else { format!("{text}_") }, Color::WHITE),
+                    (_, Some(p)) => (number(field.get(&p)), TEXT),
+                    _ => ("-".to_string(), DIM),
+                }
+            }
+            Txt::Note => (ed.note.clone(), TEXT),
+            Txt::Counts => {
+                let solids = ed.edits.pieces.values().filter(|p| matches!(p, Piece::Solid(_))).count();
+                let added = ed.edits.pieces.len() - solids;
+                let skipped = if ed.skipped > 0 { format!("; {} unreadable lines left out", ed.skipped) } else { String::new() };
+                (format!("Changed: {} objects, {} scenery pieces.  Solids: {solids}.  Added: {added}{skipped}     {}", ed.edits.objects.len(), ed.edits.scenery.len(), path(ed.pack).display()), DIM)
+            }
+        };
+        if text.0 != s {
+            text.0 = s;
+        }
+        if color.0 != c {
+            color.0 = c;
+        }
+    }
+    for (h, mut bg) in &mut hits {
+        let hover = ui.under == Some(*h);
+        let pressed = |on: bool| if on { BUTTON_ON } else if hover { BUTTON_HOVER } else { BUTTON };
+        let c = match *h {
+            Hit::Pane(_) | Hit::Folder(_) | Hit::Tile(_) => continue,
+            Hit::Tool(t) => pressed(ed.tool == t),
+            Hit::Help => pressed(ed.help),
+            Hit::Hidden => pressed(ed.show_hidden),
+            Hit::Create => pressed(ui.menu),
+            Hit::Pivot | Hit::Space | Hit::Play | Hit::Step | Hit::Close | Hit::Reset | Hit::Floor | Hit::Copy | Hit::Delete => pressed(false),
+            Hit::CreateBox | Hit::CreateRamp => {
+                if hover {
+                    SELECTED
+                } else {
+                    Color::NONE
+                }
+            }
+            Hit::HierSearch => {
+                if ed.search == Some(Search::Hierarchy) {
+                    TYPING
+                } else {
+                    FIELD
+                }
+            }
+            Hit::ProjSearch => {
+                if ed.search == Some(Search::Project) {
+                    TYPING
+                } else {
+                    FIELD
+                }
+            }
+            Hit::Row(k) => match ui.rows.get(ui.top + k) {
+                Some(r) if r.sel.is_some_and(|s| ed.is_picked(s)) => SELECTED,
+                Some(_) if hover => ROW_HOVER,
+                _ => Color::NONE,
+            },
+            Hit::Active => FIELD,
+            Hit::Label(_) => {
+                if hover || ui.scrub.as_ref().is_some_and(|s| matches!(*h, Hit::Label(i) if field_of(i) == s.field)) {
+                    ROW_HOVER
+                } else {
+                    Color::NONE
+                }
+            }
+            Hit::Value(i) => {
+                if matches!(&ed.typing, Some((f, _)) if *f == field_of(i)) {
+                    TYPING
+                } else if hover {
+                    Color::srgb(0.2, 0.2, 0.2)
+                } else {
+                    FIELD
+                }
+            }
+        };
+        if bg.0 != c {
+            bg.0 = c;
+        }
+    }
+    let corner = gizmo_corner(ui.size);
+    let gizmo = cameras.iter().next().and_then(|(c, g)| scene_gizmo(c, g, corner));
+    let place_at = |node: &mut Node, at: Vec2| {
+        if node.left != px(at.x) {
+            node.left = px(at.x);
+        }
+        if node.top != px(at.y) {
+            node.top = px(at.y);
+        }
+    };
+    for (b, mut node, mut vis) in &mut bits {
+        let shown = match *b {
+            Bit::Row(k) => k < ui.fit && ui.top + k < ui.rows.len(),
+            Bit::Menu => ui.menu,
+            Bit::Help => ed.help,
+            Bit::Picked => ed.selected.is_some(),
+            Bit::Check => on == Some(true),
+            Bit::Marquee => match ed.marquee {
+                Some((a, b)) => {
+                    place_at(&mut *node, a.min(b));
+                    let size = (a - b).abs();
+                    if node.width != px(size.x) || node.height != px(size.y) {
+                        node.width = px(size.x);
+                        node.height = px(size.y);
+                    }
+                    true
+                }
+                None => false,
+            },
+            Bit::Axis(k) => match gizmo {
+                Some((_, _, tips)) => {
+                    let out = (tips[k] - corner).normalize_or_zero();
+                    place_at(&mut *node, tips[k] + out * 9.0 - Vec2::new(4.0, 8.0));
+                    true
+                }
+                None => false,
+            },
+            Bit::Persp => {
+                place_at(&mut *node, corner + Vec2::new(-16.0, 42.0));
+                gizmo.is_some()
+            }
+        };
+        let display = if shown { Display::Flex } else { Display::None };
+        if node.display != display {
+            node.display = display;
+        }
+        let v = if shown { Visibility::Inherited } else { Visibility::Hidden };
+        if *vis != v {
+            *vis = v;
+        }
+    }
+    for (icon, mut bg, mut node) in &mut icons {
+        if let Some(r) = ui.rows.get(ui.top + icon.0) {
+            let c = r.kind.color();
+            if bg.0 != c {
+                bg.0 = c;
+            }
+            let indent = px(if r.sel.is_some() { 14.0 } else { 0.0 });
+            if node.margin.left != indent {
+                node.margin.left = indent;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_inspector_numbers_follow_unity() {
+        // Position X, Y, Z; Rotation X is the pitch, Y the heading; Scale.
+        assert_eq!(field_of(0), Field::At(0));
+        assert_eq!(field_of(3), Field::Turn(1));
+        assert_eq!(field_of(4), Field::Turn(0));
+        assert_eq!(field_of(5), Field::Turn(2));
+        assert_eq!(field_of(8), Field::Size(2));
+        assert_eq!(number(1.5), "1.5");
+        assert_eq!(number(-0.0001), "0");
+        assert_eq!(number(12.0), "12");
+    }
+}

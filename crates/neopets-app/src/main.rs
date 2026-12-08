@@ -1133,6 +1133,7 @@ fn main() {
         .init_resource::<level_editor::Editor>()
         .init_resource::<added_view::AddedModels>()
         .init_resource::<level_add::AddWindow>()
+        .init_resource::<level_editor::ui::EditorUi>()
         .insert_gizmo_config(level_editor::EditorHandles, level_editor::handle_config())
         .init_resource::<level_editor::SceneStore>()
         .init_resource::<states_menu::StatesMenu>()
@@ -1216,8 +1217,23 @@ fn main() {
     // The level editor (level_editor.rs, docs/LEVEL-EDITOR.md): its keys before the developer menu's, the mouse and
     // the outlines after the free camera has placed the view, and the solids' blocks in play.
     app.add_systems(Update, level_editor::editor_keys.after(bindings::read_pad).before(dev_menu::dev_input));
-    app.add_systems(Update, (level_editor::editor_test, level_editor::editor_mouse, level_editor::editor_panel, level_editor::editor_draw).chain().after(dev_menu::free_camera));
-    app.add_systems(Update, (level_add::add_input.after(level_editor::editor_keys).after(level_editor::editor_test).before(level_editor::editor_mouse), level_add::add_show.after(level_add::add_input)));
+    app.add_systems(
+        Update,
+        (
+            level_editor::editor_test,
+            level_editor::ui::ui_pointer,
+            level_editor::ui::ui_input,
+            level_add::add_input,
+            level_editor::ui::editor_view,
+            level_editor::editor_mouse,
+            level_editor::ui::ui_show,
+            level_add::add_show,
+            level_editor::editor_draw,
+        )
+            .chain()
+            .after(dev_menu::free_camera)
+            .after(level_editor::editor_keys),
+    );
     app.add_systems(Update, (level_editor::sync_solids, added_view::sync_added_models).after(step_sim));
     app.init_resource::<book_view::BookView>();
     app.add_systems(Update, book_view::sync_book.after(play_frame));
@@ -3276,12 +3292,13 @@ struct AutoplayStart(bool);
 
 /// NEOPETS_PRESS="F1@4,F3@4.5" (diagnostic): each function key pressed for one frame that many
 /// seconds after the start, for checks of the developer keys (Dev mode) in a hidden window. Up,
-/// Down, Left, Right, Enter, Escape, Insert, Delete, Tab, Backspace and the letters A to Z are
-/// taken too, to work the developer menu's rows and the level editor.
+/// Down, Left, Right, Enter, Escape, Insert, Delete, Tab, Backspace, Minus, Period, the letters A
+/// to Z and the digits 0 to 9 are taken too, to work the developer menu's rows and the level editor.
 fn press_keys(time: Res<Time<bevy::time::Real>>, mut keys: ResMut<ButtonInput<KeyCode>>, mut plan: Local<Option<Vec<(KeyCode, f32, u8)>>>) {
     const F: [KeyCode; 12] = [KeyCode::F1, KeyCode::F2, KeyCode::F3, KeyCode::F4, KeyCode::F5, KeyCode::F6, KeyCode::F7, KeyCode::F8, KeyCode::F9, KeyCode::F10, KeyCode::F11, KeyCode::F12];
     use KeyCode::*;
     const LETTERS: [KeyCode; 26] = [KeyA, KeyB, KeyC, KeyD, KeyE, KeyF, KeyG, KeyH, KeyI, KeyJ, KeyK, KeyL, KeyM, KeyN, KeyO, KeyP, KeyQ, KeyR, KeyS, KeyT, KeyU, KeyV, KeyW, KeyX, KeyY, KeyZ];
+    const DIGITS: [KeyCode; 10] = [Digit0, Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7, Digit8, Digit9];
     let plan = plan.get_or_insert_with(|| {
         std::env::var("NEOPETS_PRESS")
             .unwrap_or_default()
@@ -3299,7 +3316,10 @@ fn press_keys(time: Res<Time<bevy::time::Real>>, mut keys: ResMut<ButtonInput<Ke
                     "Delete" => KeyCode::Delete,
                     "Tab" => KeyCode::Tab,
                     "Backspace" => KeyCode::Backspace,
+                    "Minus" => KeyCode::Minus,
+                    "Period" => KeyCode::Period,
                     k if k.len() == 1 && k.as_bytes()[0].is_ascii_uppercase() => LETTERS[(k.as_bytes()[0] - b'A') as usize],
+                    k if k.len() == 1 && k.as_bytes()[0].is_ascii_digit() => DIGITS[(k.as_bytes()[0] - b'0') as usize],
                     k => *F.get(k.strip_prefix('F')?.parse::<usize>().ok()?.checked_sub(1)?)?,
                 };
                 Some((key, at.trim().parse().ok()?, 0))

@@ -93,6 +93,8 @@ pub struct DevMenu {
     /// free camera's keys wait.
     pub editor_typing: bool,
     pub want_editor: bool,
+    /// The level editor: the right button went down over one of its panels, so it doesn't look or fly.
+    pub editor_no_look: bool,
 }
 
 /// The game speeds: paused, a quarter, a half, normal, double, four times.
@@ -112,7 +114,7 @@ impl Default for DevMenu {
         // NEOPETS_DEBUG holding "menu": the menu open from the start, for a picture of it.
         let open = std::env::var("NEOPETS_DEBUG").is_ok_and(|v| v.contains("menu"));
         let cursor = read_cursor(&std::fs::read_to_string(CURSOR_FILE).unwrap_or_default());
-        Self { debug: crate::debug_tools::Switches::from_env(), want_picker: false, picking: false, group_at: 0, group: None, extra_at: 0, warp_point: None, haste_drag: None, open, cursor, saved_cursor: cursor, amount: 0, item: 0, flag: 0, warp_at: 0, warp: None, boss_at: 0, boss: None, attack_at: 0, speed: NORMAL, step: false, start: 0, free: None, note: String::new(), toast: None, weapon_at: 0, armour_at: 0, shield_at: 0, states_open: false, clicked: false, click_step: 0, swallow: false, editing: None, warp_names: Default::default(), quests: None, editor_open: false, editor_typing: false, want_editor: false }
+        Self { debug: crate::debug_tools::Switches::from_env(), want_picker: false, picking: false, group_at: 0, group: None, extra_at: 0, warp_point: None, haste_drag: None, open, cursor, saved_cursor: cursor, amount: 0, item: 0, flag: 0, warp_at: 0, warp: None, boss_at: 0, boss: None, attack_at: 0, speed: NORMAL, step: false, start: 0, free: None, note: String::new(), toast: None, weapon_at: 0, armour_at: 0, shield_at: 0, states_open: false, clicked: false, click_step: 0, swallow: false, editing: None, warp_names: Default::default(), quests: None, editor_open: false, editor_typing: false, want_editor: false, editor_no_look: false }
     }
 }
 
@@ -182,6 +184,31 @@ impl FreeCam {
     /// Looking at a point from `dist` away along its present view (the level editor's F).
     pub(crate) fn focus(&mut self, at: Vec3, dist: f32) {
         self.pos = at - self.forward() * dist;
+    }
+
+    /// Moved by a world offset (the level editor's pan, as Unity's middle button drags it).
+    pub(crate) fn shift(&mut self, by: Vec3) {
+        self.pos += by;
+    }
+
+    /// Turned about the point `dist` ahead, which it keeps looking at (the level editor's orbit, Alt and the left
+    /// button in Unity).
+    pub(crate) fn orbit(&mut self, dist: f32, yaw: f32, pitch: f32) {
+        let pivot = self.pos + self.forward() * dist;
+        self.yaw += yaw;
+        self.pitch = (self.pitch + pitch).clamp(-1.5, 1.5);
+        self.pos = pivot - self.forward() * dist;
+    }
+
+    /// Looking along `dir` at the point `dist` ahead (the scene gizmo's views); straight up or down keeps its
+    /// heading.
+    pub(crate) fn look_along(&mut self, dist: f32, dir: Vec3) {
+        let pivot = self.pos + self.forward() * dist;
+        if dir.x.hypot(dir.z) > 1e-3 {
+            self.yaw = dir.x.atan2(dir.z);
+        }
+        self.pitch = dir.y.clamp(-1.0, 1.0).asin().clamp(-1.5, 1.5);
+        self.pos = pivot - self.forward() * dist;
     }
 
     /// A free camera at pos looking at the point at (diagnostic shots).
@@ -1318,8 +1345,11 @@ pub fn free_camera(time: Res<Time>, keys: Res<ButtonInput<KeyCode>>, mouse: Res<
     let open = dev.open;
     // In the level editor, as in Unity, the letter keys fly only while the right mouse button is held (W, E and
     // R pick its tools otherwise); the arrow keys always move.
-    let letters = !dev.editor_open || mouse.pressed(MouseButton::Right);
+    let held = mouse.pressed(MouseButton::Right) && !(dev.editor_open && dev.editor_no_look);
+    let letters = !dev.editor_open || held;
     let typing = dev.editor_open && dev.editor_typing;
+    // Alt and the right button zoom in the level editor (as in Unity), so they don't look.
+    let alt_zoom = dev.editor_open && keys.any_pressed([KeyCode::AltLeft, KeyCode::AltRight]);
     let Some(fc) = dev.free.as_mut() else { return };
     let dt = time.delta_secs().min(0.1);
     if !open {
@@ -1327,7 +1357,7 @@ pub fn free_camera(time: Res<Time>, keys: Res<ButtonInput<KeyCode>>, mouse: Res<
         let turn = 1.6 * dt;
         fc.yaw += (key(&[KeyCode::KeyJ]) - key(&[KeyCode::KeyL])) * turn;
         fc.pitch += (key(&[KeyCode::KeyI]) - key(&[KeyCode::KeyK])) * turn;
-        if mouse.pressed(MouseButton::Right) {
+        if held && !alt_zoom {
             fc.yaw -= motion.delta.x * 0.004;
             fc.pitch -= motion.delta.y * 0.004;
         }

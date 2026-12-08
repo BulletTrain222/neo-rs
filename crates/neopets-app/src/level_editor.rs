@@ -1,7 +1,8 @@
 //! The level editor (docs/LEVEL-EDITOR.md; this build's own feature, the user's request of 2026-12-08, not the
 //! original's). With dev mode on, Insert or the developer menu's row opens it on the world the hero is in: the game
-//! pauses, the free camera flies (WASD, E/Q, right-drag look, Shift faster) and the mouse picks and moves the
-//! level's placed objects, the pieces of its scenery mesh and the user's own solids. Every change is saved as it is made, to
+//! pauses, the panels come up laid out as Unity's editor (`ui`: toolbar, Hierarchy, Inspector, Project), the camera
+//! moves as Unity's scene view does and the mouse picks and moves the level's placed objects, the pieces of its
+//! scenery mesh, the things added and the user's own solids. Every change is saved as it is made, to
 //! private/levels/<pack>.txt (`neopets_sim::level_edit`), and read again whenever the world loads. `--no-edits` or
 //! NEOPETS_NO_EDITS=1 leaves every edit out for a run, and a `--play-trace` run leaves them out unless
 //! NEOPETS_LEVELS_DIR names a folder of test levels (traces, scenarios and report replays see the disc's levels).
@@ -9,13 +10,15 @@
 use crate::dev_menu::{DevMenu, FreeCam};
 use crate::orbit::Orbit;
 use crate::PlayState;
-use bevy::input::mouse::{AccumulatedMouseScroll, MouseScrollUnit};
 use bevy::prelude::*;
-use bevy::window::PrimaryWindow;
 use neopets_data::model::{MeshPart, ModelData};
 use neopets_sim::level_edit::{Added, Edits, ObjectEdit, Piece, Place, SceneryKey, Shape, Solid, Thing};
 use std::collections::HashMap;
 use std::path::PathBuf;
+
+/// The panels, laid out as Unity's editor (a child module, so it reaches the editor's own parts).
+#[path = "editor_ui.rs"]
+pub(crate) mod ui;
 
 /// Where the edited levels are kept.
 pub const FOLDER: &str = "private/levels";
@@ -256,16 +259,6 @@ impl Field {
             Field::Size(k) => p.size[k] = v.max(0.05),
         }
     }
-
-    /// The wheel's step on this number (`fine` with Alt held).
-    fn step(self, fine: bool) -> f32 {
-        match (self, fine) {
-            (Field::Turn(_), false) => 15.0,
-            (Field::Turn(_), true) => 1.0,
-            (_, false) => 0.25,
-            (_, true) => 0.01,
-        }
-    }
 }
 
 fn wrap_degrees(v: f32) -> f32 {
@@ -277,9 +270,10 @@ fn snap(v: f32, step: f32) -> f32 {
     (v / step).round() * step
 }
 
-/// The handles' tool, as in Unity: W moves, E turns, R sizes.
+/// The handles' tool, as in Unity: Q the hand (no handles; the left button pans the view), W moves, E turns, R sizes.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Tool {
+    Hand,
     #[default]
     Move,
     Rotate,
@@ -315,14 +309,14 @@ struct Frame {
 const AXIS_COLOR: [Color; 3] = [Color::srgb(0.95, 0.25, 0.25), Color::srgb(0.40, 0.90, 0.30), Color::srgb(0.30, 0.55, 1.0)];
 const LIT: Color = Color::srgb(1.0, 0.92, 0.2);
 
-/// A drag of the picked thing: by a handle, or by the thing itself across the floor.
+/// A drag of the picked things by a handle.
 struct Drag {
     sel: Sel,
     before: Edits,
     start: Place,
     /// The others picked with it and where they started.
     others: Vec<(Sel, Place)>,
-    /// The handle held: the thing itself drags as the floor's square through the point grabbed.
+    /// The handle held (always a handle now; a press on the thing itself picks it, or drags out a box).
     handle: Grip,
     on_handle: bool,
     /// The handles as they stood when it started.
@@ -397,8 +391,10 @@ pub struct Editor {
     drag: Option<Drag>,
     /// The game speed to put back on leaving.
     speed: usize,
-    /// A number being typed into a field.
+    /// A number being typed into a field, and whether it is still the number it started as (the first key replaces it,
+    /// as Unity has it all chosen).
     typing: Option<(Field, String)>,
+    fresh: bool,
     /// A message under the panel, and the seconds it has left.
     note: String,
     note_left: f32,
@@ -422,9 +418,25 @@ pub struct Editor {
     tool: Tool,
     local: bool,
     hover: Option<Grip>,
-    /// The Add window is up (`level_add`; the editor's keys wait), or was asked for (A, or its button).
-    pub adding: bool,
-    pub want_add: bool,
+    /// A search box has the keys (the Hierarchy's or the Project's; the editor's keys wait).
+    pub(crate) search: Option<ui::Search>,
+    /// The handles on the picked thing's own point (Unity's Pivot, Z) rather than its middle (Center).
+    pivot: bool,
+    /// How far ahead of the camera the view turns about (Alt and the left button), set by F and the wheel.
+    view_dist: f32,
+    /// A left button press in the view: where, and what was under it (picked on the release, unless the mouse drags
+    /// a box out first).
+    press: Option<(Vec2, Option<Sel>)>,
+    /// The box being dragged out to pick what is in it (its corners on the screen).
+    marquee: Option<(Vec2, Vec2)>,
+    /// The camera as Play left it and the world it was in, to come back to (Ctrl+P), and how long the note about it
+    /// stays up.
+    played: Option<(u32, FreeCam)>,
+    hint_left: f32,
+    /// Play was pressed: the editor leaves and the game runs.
+    go_play: bool,
+    /// The controls' help is up (F1).
+    help: bool,
     /// The boxes of the added models read so far, in their own frames, by (pack, object) (`added_view`).
     pub models: HashMap<(u32, u32), (Vec3, Vec3)>,
 }
@@ -535,6 +547,59 @@ impl Editor {
         self.selected.into_iter().chain(self.also.iter().copied().filter(|s| Some(*s) != self.selected)).collect()
     }
 
+    fn is_picked(&self, s: Sel) -> bool {
+        self.selected == Some(s) || self.also.contains(&s)
+    }
+
+    /// `s` picked alone.
+    fn pick_only(&mut self, s: Sel) {
+        self.selected = Some(s);
+        self.also.clear();
+    }
+
+    /// `s` picked with what is picked, as the main one (the handles stand on it).
+    fn pick_more(&mut self, s: Sel) {
+        if self.selected == Some(s) {
+            return;
+        }
+        self.also.retain(|a| *a != s);
+        if let Some(main) = self.selected.replace(s) {
+            self.also.push(main);
+        }
+    }
+
+    fn unpick(&mut self, s: Sel) {
+        if self.selected == Some(s) {
+            self.selected = self.also.pop();
+        } else {
+            self.also.retain(|a| *a != s);
+        }
+    }
+
+    fn pick_toggle(&mut self, s: Sel) {
+        if self.is_picked(s) {
+            self.unpick(s);
+        } else {
+            self.pick_more(s);
+        }
+    }
+
+    /// NEOPETS_EDITOR_TEST's line in the log after an action (diagnostic).
+    pub(crate) fn test_log(&self, play: &crate::play::Play, act: &str) {
+        let places: Vec<String> = self.picked().into_iter().map(|s| format!("{s:?} {:?}", self.place_of(play, s).map(|p| (p.at, p.turn, p.size)))).collect();
+        info!(
+            "NEOPETS_EDITOR_TEST: {act}; picked {:?}; places {}; tool {:?}, local {}, pivot {}, view {:.2}, cursor {:?}, handle under it {:?}",
+            self.selected.map(|s| self.describe(s)),
+            places.join(", "),
+            self.tool,
+            self.local,
+            self.pivot,
+            self.view_dist,
+            self.test_cursor,
+            self.hover
+        );
+    }
+
     /// The others picked with `sel`, and their places.
     fn others(&self, play: &crate::play::Play, sel: Sel) -> Vec<(Sel, Place)> {
         self.picked().into_iter().filter(|s| *s != sel).filter_map(|s| Some((s, self.place_of(play, s)?))).collect()
@@ -543,15 +608,26 @@ impl Editor {
     /// The picked thing put at `p` as one change, the others picked with it moved, turned and sized the same way
     /// about it.
     fn place_picked(&mut self, play: &mut crate::play::Play, sel: Sel, p: Place) {
+        if self.place_of(play, sel).is_none() {
+            return;
+        }
+        self.undo.push(self.edits.clone());
+        self.redo.clear();
+        self.place_quiet(play, sel, p);
+        self.apply(play);
+        self.save_now();
+    }
+
+    /// As `place_picked`, without an undo step, saving or putting it in the world (a number slid in the Inspector; its
+    /// end makes the one undo step).
+    fn place_quiet(&mut self, play: &crate::play::Play, sel: Sel, p: Place) {
         let Some(old) = self.place_of(play, sel) else { return };
         let d = Mat4::from_cols_array(&p.matrix()) * Mat4::from_cols_array(&old.matrix()).inverse();
         let others = self.others(play, sel);
-        self.change(play, |e| {
-            Editor::set_place(e, sel, p);
-            for (s, q) in others {
-                Editor::set_place(e, s, carried(&q, d));
-            }
-        });
+        Editor::set_place(&mut self.edits, sel, p);
+        for (s, q) in others {
+            Editor::set_place(&mut self.edits, s, carried(&q, d));
+        }
     }
 
     fn set_place(edits: &mut Edits, sel: Sel, place: Place) {
@@ -618,12 +694,16 @@ impl Editor {
     }
 
     /// The handles on the main thing picked: in its middle (Unity's "Center": a scenery piece's own point is the
-    /// bottom of its box, often under the ground), along the world's axes or (Local, and always for the Scale tool)
-    /// its own, about 100 pixels long on the screen. None while it is behind the camera.
+    /// bottom of its box, often under the ground) or on its own point (Pivot, Z), along the world's axes or (Local,
+    /// and always for the Scale tool) its own, about 100 pixels long on the screen. None while it is behind the
+    /// camera, and for the Hand tool.
     fn frame(&self, play: &crate::play::Play, camera: &Camera, cam: &GlobalTransform) -> Option<Frame> {
         let sel = self.selected?;
+        if self.tool == Tool::Hand {
+            return None;
+        }
         let p = self.place_of(play, sel)?;
-        let o = self.bounds(play, sel).map_or(Vec3::from(p.at), |(mid, _)| mid);
+        let o = if self.pivot { Vec3::from(p.at) } else { self.bounds(play, sel).map_or(Vec3::from(p.at), |(mid, _)| mid) };
         if (o - cam.translation()).dot(cam.forward().as_vec3()) <= 0.1 {
             return None;
         }
@@ -752,109 +832,12 @@ fn rotation(p: &Place) -> Quat {
     Quat::from_mat3(&Mat3::from_cols(Vec3::from(x), Vec3::from(y), Vec3::from(z)))
 }
 
-/// The panel's parts.
+/// The editor's panels (`ui`, and the Project, `level_add`), taken away when it closes.
 #[derive(Component)]
 pub struct EditorPanel;
-#[derive(Component)]
-pub struct EditorTitle;
-#[derive(Component)]
-pub struct EditorCounts;
-#[derive(Component)]
-pub struct EditorPicked;
-#[derive(Component)]
-pub struct EditorNote;
-#[derive(Component)]
-pub struct EditorValue(usize);
-#[derive(Component, Clone, Copy, PartialEq, Eq)]
-pub enum EditorButton {
-    Tool(Tool),
-    Space,
-    Add,
-    NewBox,
-    NewRamp,
-    ShowHidden,
-    Value(usize),
-    Reset,
-    Remove,
-    Leave,
-}
-#[derive(Component)]
-pub struct EditorButtonText(EditorButton);
 
-const PANEL: Color = Color::srgba(0.05, 0.06, 0.10, 0.92);
-const ROW: Color = Color::srgba(1.0, 1.0, 1.0, 0.06);
-const ROW_HOVER: Color = Color::srgba(1.0, 1.0, 1.0, 0.16);
-const ROW_TYPING: Color = Color::srgba(0.95, 0.75, 0.25, 0.35);
-const GOLD: Color = Color::srgb(0.98, 0.80, 0.35);
-const TEXT: Color = Color::srgb(0.92, 0.93, 0.96);
-const DIM: Color = Color::srgb(0.60, 0.63, 0.70);
-const ON: Color = Color::srgb(0.45, 0.90, 0.50);
-
-fn font(size: f32) -> TextFont {
-    TextFont { font_size: bevy::text::FontSize::Px(size), ..default() }
-}
-
-const HELP: &str = "Camera: hold the right mouse button to look and fly (WASD, E/Q up and down, Shift faster); arrow keys move, the wheel zooms, F looks at what is picked\n\
-Handles: W move, E rotate, R scale, X world or own axes. Drag an arrow to move along it, a square to move across it, a ring to turn, a cube to size; hold Ctrl to snap\n\
-Mouse: click picks (Shift+click picks more); dragging the thing itself moves it across the floor\n\
-A adds a thing from the disc ahead of the camera: a character, a model from any level, or an item\n\
-Numbers: click one to type it, or turn the wheel over it (Alt: finer)\n\
-Keys: Delete hides or removes, G drops to the floor, Ctrl+D copies, Ctrl+Z / Ctrl+Y undo and redo, H shows hidden things, Insert leaves";
-
-fn spawn_panel(commands: &mut Commands) {
-    let button = |ui: &mut ChildSpawnerCommands, label: &str, b: EditorButton| {
-        ui.spawn((Button, Node { padding: UiRect::axes(px(8), px(3)), margin: UiRect::right(px(6)), ..default() }, BackgroundColor(ROW), b))
-            .with_children(|row| {
-                row.spawn((Text::new(label), font(13.0), TextColor(TEXT), TextLayout::no_wrap(), EditorButtonText(b)));
-            });
-    };
-    commands
-        .spawn((
-            Node { position_type: PositionType::Absolute, left: px(12), top: px(12), width: px(520), flex_direction: FlexDirection::Column, padding: UiRect::all(px(12)), row_gap: px(4), ..default() },
-            crate::ui_fit::FitToWindow::Left,
-            BackgroundColor(PANEL),
-            GlobalZIndex(5005),
-            Interaction::default(),
-            EditorPanel,
-        ))
-        .with_children(|ui| {
-            ui.spawn((Text::default(), font(20.0), TextColor(GOLD), EditorTitle));
-            ui.spawn((Text::default(), font(12.0), TextColor(TEXT), EditorCounts));
-            ui.spawn((Text::new(HELP), font(11.0), TextColor(DIM)));
-            ui.spawn(Node { flex_direction: FlexDirection::Row, margin: UiRect::top(px(4)), ..default() }).with_children(|row| {
-                button(row, "Move (W)", EditorButton::Tool(Tool::Move));
-                button(row, "Rotate (E)", EditorButton::Tool(Tool::Rotate));
-                button(row, "Scale (R)", EditorButton::Tool(Tool::Scale));
-                button(row, "Axes: world (X)", EditorButton::Space);
-            });
-            ui.spawn(Node { flex_direction: FlexDirection::Row, margin: UiRect::vertical(px(4)), ..default() }).with_children(|row| {
-                button(row, "Add (A)", EditorButton::Add);
-                button(row, "New box", EditorButton::NewBox);
-                button(row, "New ramp", EditorButton::NewRamp);
-                button(row, "Show hidden: off", EditorButton::ShowHidden);
-                button(row, "Leave", EditorButton::Leave);
-            });
-            ui.spawn((Text::default(), font(15.0), TextColor(TEXT), EditorPicked));
-            for (r, label) in ["At", "Turn", "Size"].iter().enumerate() {
-                ui.spawn(Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center, ..default() }).with_children(|row| {
-                    row.spawn((Text::new(*label), font(13.0), TextColor(DIM), Node { width: px(48), ..default() }));
-                    for k in 0..3 {
-                        let i = r * 3 + k;
-                        row.spawn((Button, Node { width: px(110), padding: UiRect::axes(px(6), px(2)), margin: UiRect::right(px(6)), ..default() }, BackgroundColor(ROW), EditorButton::Value(i)))
-                            .with_children(|cell| {
-                                cell.spawn((Text::default(), font(13.0), TextColor(TEXT), TextLayout::no_wrap(), EditorValue(i)));
-                            });
-                    }
-                });
-            }
-            ui.spawn(Node { flex_direction: FlexDirection::Row, margin: UiRect::top(px(4)), ..default() }).with_children(|row| {
-                button(row, "Back to the level's place", EditorButton::Reset);
-                button(row, "Hide / remove", EditorButton::Remove);
-            });
-            ui.spawn((Text::default(), font(13.0), TextColor(ON), EditorNote));
-        });
-    crate::level_add::spawn_window(commands);
-}
+/// The picked things' outlines: Unity's orange.
+const PICKED: Color = Color::srgb(1.0, 0.55, 0.1);
 
 /// A digit, point or minus sign for a typed number.
 fn typed(key: KeyCode) -> Option<char> {
@@ -871,8 +854,8 @@ fn typed(key: KeyCode) -> Option<char> {
     }
 }
 
-/// Opening and closing, and the editor's keys. Runs before the developer menu's input, which it holds off while it
-/// is up (`DevMenu::editor_open`).
+/// Opening and closing (Insert, the developer menu's row, Close, Play), and the editor's keys. Runs before the
+/// developer menu's input, which it holds off while it is up (`DevMenu::editor_open`).
 #[allow(clippy::too_many_arguments)]
 pub fn editor_keys(
     mut commands: Commands,
@@ -884,7 +867,7 @@ pub fn editor_keys(
     mut ed: ResMut<Editor>,
     play: Option<ResMut<PlayState>>,
     cameras: Query<&Transform, With<Orbit>>,
-    panels: Query<Entity, With<EditorPanel>>,
+    panels: Query<Entity, Or<(With<EditorPanel>, With<ui::PlayHint>)>>,
     time: Res<Time>,
     store: Res<SceneStore>,
     movies: Option<Res<crate::movie_view::Movies>>,
@@ -893,44 +876,88 @@ pub fn editor_keys(
     let Some(mut play) = play else { return };
     let play = &mut play.play;
     ed.note_left -= time.delta_secs();
-    // The free camera's keys wait while a number or the Add window's search is typed.
-    dev.editor_typing = ed.open && (ed.adding || ed.typing.is_some());
+    // The free camera's keys wait while a number or a search is typed.
+    dev.editor_typing = ed.open && (ed.search.is_some() || ed.typing.is_some());
     if models.len() != ed.models.len() {
         ed.models = models.boxes().collect();
     }
+    let ctrl = keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]);
     // Not over the menus or a movie.
     let in_game = menu.as_deref().is_none_or(|m| m.flow.game_on) && !play.menu_open && !movies.as_deref().is_some_and(|m| m.playing());
     let asked = std::mem::take(&mut dev.want_editor);
     if !ed.open {
-        if (asked || (settings.dev_mode && keys.just_pressed(KeyCode::Insert))) && in_game {
+        let back = ctrl && keys.just_pressed(KeyCode::KeyP) && ed.played.is_some();
+        if (asked || (settings.dev_mode && (back || keys.just_pressed(KeyCode::Insert)))) && in_game {
             let pack = play.world.pack;
             let (edits, skipped) = read(pack);
-            *ed = Editor { open: true, pack, edits, skipped, speed: dev.note_begin(), scene: store.0.get(&pack).cloned(), ..default() };
-            dev.free = cameras.iter().next().map(FreeCam::from_transform);
+            // The tools and the view's distance stay as they were, and the camera comes back to where Play left it.
+            let (tool, local, pivot, view_dist, played) = (ed.tool, ed.local, ed.pivot, ed.view_dist, ed.played.take());
+            *ed = Editor {
+                open: true,
+                pack,
+                edits,
+                skipped,
+                speed: dev.note_begin(),
+                scene: store.0.get(&pack).cloned(),
+                tool,
+                local,
+                pivot,
+                view_dist: if view_dist > 0.0 { view_dist } else { 10.0 },
+                ..default()
+            };
+            dev.free = played.filter(|(p, _)| *p == pack).map(|(_, f)| f).or_else(|| cameras.iter().next().map(FreeCam::from_transform));
             dev.editor_open = true;
             ed.apply(play);
-            ed.say(if skipped > 0 { format!("{skipped} lines of {} couldn't be read and were left out", path(pack).display()) } else { format!("Editing world {pack}; changes are saved as you make them") });
-            spawn_panel(&mut commands);
+            ed.say(if skipped > 0 { format!("{skipped} lines of {} couldn't be read and were left out", path(pack).display()) } else { format!("Editing world {pack}; changes are saved as you make them. F1 shows the controls") });
+            for e in &panels {
+                commands.entity(e).despawn();
+            }
+            ui::spawn(&mut commands);
+            crate::level_add::spawn_window(&mut commands);
+        } else if ed.played.is_some() {
+            // The note about the way back goes after a few seconds; the way back itself when the hero leaves the world
+            // or dev mode is turned off.
+            ed.hint_left -= time.delta_secs();
+            let gone = ed.played.is_some_and(|(p, _)| p != play.world.pack) || !settings.dev_mode;
+            if gone {
+                ed.played = None;
+            }
+            if gone || (ed.hint_left <= 0.0 && ed.hint_left + time.delta_secs() > 0.0) {
+                for e in &panels {
+                    commands.entity(e).despawn();
+                }
+            }
         }
         return;
     }
-    // Leaving: Insert, dev mode turned off, or the world changed under it.
-    if keys.just_pressed(KeyCode::Insert) || !settings.dev_mode || play.world.pack != ed.pack || ed.leave {
+    // Leaving: Insert, Close, Play (Ctrl+P), dev mode turned off, or the world changed under it.
+    let play_now = ed.go_play || (ctrl && keys.just_pressed(KeyCode::KeyP) && ed.search.is_none() && ed.typing.is_none());
+    if keys.just_pressed(KeyCode::Insert) || !settings.dev_mode || play.world.pack != ed.pack || ed.leave || play_now {
         ed.leave = false;
+        ed.go_play = false;
         if ed.show_hidden {
             ed.show_hidden = false;
             ed.apply(play);
         }
         ed.open = false;
         ed.drag = None;
-        ed.adding = false;
+        ed.press = None;
+        ed.marquee = None;
+        ed.search = None;
+        ed.typing = None;
+        ed.played = if play_now && settings.dev_mode && play.world.pack == ed.pack { dev.free.map(|f| (ed.pack, f)) } else { None };
         dev.editor_typing = false;
+        dev.editor_no_look = false;
         dev.free = None;
         dev.note_end(ed.speed);
         dev.editor_open = false;
         dev.swallow = true;
         for e in &panels {
             commands.entity(e).despawn();
+        }
+        if ed.played.is_some() {
+            ed.hint_left = 6.0;
+            ui::spawn_play_hint(&mut commands);
         }
         return;
     }
@@ -951,37 +978,8 @@ pub fn editor_keys(
         }
         also.retain(|s| !gone(s));
     }
-    // The Add window has the keys while it is up (`level_add`).
-    if ed.adding {
-        return;
-    }
-    let ctrl = keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]);
-    // A number being typed into a field.
-    if let Some((field, mut text)) = ed.typing.take() {
-        for k in keys.get_just_pressed() {
-            if let Some(c) = typed(*k) {
-                text.push(c);
-            }
-        }
-        if keys.just_pressed(KeyCode::Backspace) {
-            text.pop();
-        }
-        if keys.just_pressed(KeyCode::Escape) {
-            return;
-        }
-        if keys.any_just_pressed([KeyCode::Enter, KeyCode::NumpadEnter]) {
-            match (text.trim().parse::<f32>(), ed.selected) {
-                (Ok(v), Some(sel)) if v.is_finite() => {
-                    if let Some(mut p) = ed.place_of(play, sel) {
-                        field.set(&mut p, v);
-                        ed.place_picked(play, sel, p);
-                    }
-                }
-                _ => ed.say("That isn't a number"),
-            }
-            return;
-        }
-        ed.typing = Some((field, text));
+    // A search or a number has the keys (`ui`, `level_add`).
+    if ed.search.is_some() || ed.typing.is_some() {
         return;
     }
     if ctrl && keys.just_pressed(KeyCode::KeyZ) {
@@ -1007,9 +1005,12 @@ pub fn editor_keys(
     if keys.just_pressed(KeyCode::KeyH) {
         toggle_hidden(&mut ed, play);
     }
-    // Unity's keys for the handles and the view, while the right mouse button isn't flying the camera.
+    if keys.just_pressed(KeyCode::F1) || (ed.help && keys.just_pressed(KeyCode::Escape)) {
+        ed.help = !ed.help;
+    }
+    // Unity's keys for the tools and the view, while the right mouse button isn't flying the camera.
     if !mouse.pressed(MouseButton::Right) && !ctrl {
-        for (k, tool) in [(KeyCode::KeyW, Tool::Move), (KeyCode::KeyE, Tool::Rotate), (KeyCode::KeyR, Tool::Scale)] {
+        for (k, tool) in [(KeyCode::KeyQ, Tool::Hand), (KeyCode::KeyW, Tool::Move), (KeyCode::KeyE, Tool::Rotate), (KeyCode::KeyR, Tool::Scale)] {
             if keys.just_pressed(k) {
                 ed.tool = tool;
             }
@@ -1017,11 +1018,14 @@ pub fn editor_keys(
         if keys.just_pressed(KeyCode::KeyX) {
             space(&mut ed);
         }
+        if keys.just_pressed(KeyCode::KeyZ) {
+            pivot_toggle(&mut ed);
+        }
         if keys.just_pressed(KeyCode::KeyF) {
             focus(&mut ed, play, &mut dev);
         }
         if keys.just_pressed(KeyCode::KeyA) {
-            ed.want_add = true;
+            ed.search = Some(ui::Search::Project);
         }
     }
     let Some(sel) = ed.selected else { return };
@@ -1032,36 +1036,180 @@ pub fn editor_keys(
         to_floor(&mut ed, play, sel);
     }
     if ctrl && keys.just_pressed(KeyCode::KeyD) {
-        if let Sel::Piece(id) = sel {
-            if let Some(piece) = ed.edits.pieces.get(&id).cloned() {
-                let new = ed.edits.next_id();
-                let mut piece = piece;
-                // The copy stands beside the first, a width along its own x.
-                let width = match &piece {
-                    Piece::Added(a) => {
-                        let (m, lo, hi) = ed.added_box(a);
-                        (m.transform_vector3(Vec3::X * (hi.x - lo.x))).length().max(1.0)
+        duplicate(&mut ed, play);
+    }
+}
+
+/// Ctrl+D: the picked piece copied beside itself (a width along its own x) and picked.
+fn duplicate(ed: &mut Editor, play: &mut crate::play::Play) {
+    let Some(sel) = ed.selected else { return };
+    let Sel::Piece(id) = sel else {
+        ed.say("The level's own things can't be copied yet");
+        return;
+    };
+    let Some(mut piece) = ed.edits.pieces.get(&id).cloned() else { return };
+    let new = ed.edits.next_id();
+    let width = match &piece {
+        Piece::Added(a) => {
+            let (m, lo, hi) = ed.added_box(a);
+            (m.transform_vector3(Vec3::X * (hi.x - lo.x))).length().max(1.0)
+        }
+        Piece::Solid(s) => s.place.size[0],
+        Piece::Event(e) => e.place.size[0],
+    };
+    match &mut piece {
+        Piece::Solid(Solid { place, .. }) | Piece::Added(Added { place, .. }) => {
+            let [x, ..] = place.axes();
+            place.at = (Vec3::from(place.at) + Vec3::from(x) * width).to_array();
+        }
+        Piece::Event(_) => {}
+    }
+    ed.change(play, |e| {
+        e.pieces.insert(new, piece);
+    });
+    ed.pick_only(Sel::Piece(new));
+    ed.say(format!("Copied to {new}"));
+}
+
+/// Z: the handles on the picked thing's own point (Pivot) or its middle (Center).
+fn pivot_toggle(ed: &mut Editor) {
+    ed.pivot = !ed.pivot;
+    ed.say(if ed.pivot { "Handles on the thing's own point (Pivot)" } else { "Handles in the thing's middle (Center)" });
+}
+
+/// The Inspector's box by the name: the things picked shown (on) or hidden, as one change. The user's solids can't be
+/// hidden.
+fn set_active(ed: &mut Editor, play: &mut crate::play::Play, on: bool) {
+    let picked = ed.picked();
+    if picked.is_empty() {
+        return;
+    }
+    ed.change(play, |e| {
+        for sel in &picked {
+            match *sel {
+                Sel::Object(i) => {
+                    let o = e.objects.entry(i).or_default();
+                    o.hidden = !on;
+                    if *o == ObjectEdit::default() {
+                        e.objects.remove(&i);
                     }
-                    Piece::Solid(s) => s.place.size[0],
-                    Piece::Event(e) => e.place.size[0],
-                };
-                match &mut piece {
-                    Piece::Solid(Solid { place, .. }) | Piece::Added(Added { place, .. }) => {
-                        let [x, ..] = place.axes();
-                        place.at = (Vec3::from(place.at) + Vec3::from(x) * width).to_array();
-                    }
-                    Piece::Event(_) => {}
                 }
-                ed.change(play, |e| {
-                    e.pieces.insert(new, piece);
-                });
-                ed.selected = Some(Sel::Piece(new));
-                ed.say(format!("Copied to {new}"));
+                Sel::Scenery(k) => {
+                    let o = e.scenery.entry(k).or_default();
+                    o.hidden = !on;
+                    if *o == ObjectEdit::default() {
+                        e.scenery.remove(&k);
+                    }
+                }
+                Sel::Piece(id) => {
+                    if let Some(Piece::Added(a)) = e.pieces.get_mut(&id) {
+                        a.hidden = !on;
+                    }
+                }
             }
-        } else {
-            ed.say("The level's own things can't be copied yet");
+        }
+    });
+    ed.say(if on { "Shown" } else { "Hidden (H shows hidden things)" });
+}
+
+/// The Transform's Reset: the level's own things picked put back as the level has them.
+fn reset_to_level(ed: &mut Editor, play: &mut crate::play::Play) {
+    let back: Vec<Sel> = ed
+        .picked()
+        .into_iter()
+        .filter(|s| match s {
+            Sel::Object(i) => ed.edits.objects.get(i).is_some_and(|o| o.place.is_some()),
+            Sel::Scenery(k) => ed.edits.scenery.get(k).is_some_and(|o| o.place.is_some()),
+            Sel::Piece(_) => false,
+        })
+        .collect();
+    if back.is_empty() {
+        ed.say(if ed.selected.is_some_and(|s| matches!(s, Sel::Piece(_))) { "Things added have no place of the level's to go back to" } else { "Already where the level has it" });
+        return;
+    }
+    ed.change(play, |e| {
+        for s in &back {
+            match s {
+                Sel::Object(i) => {
+                    if let Some(o) = e.objects.get_mut(i) {
+                        o.place = None;
+                    }
+                    if e.objects.get(i).is_some_and(|o| *o == ObjectEdit::default()) {
+                        e.objects.remove(i);
+                    }
+                }
+                Sel::Scenery(k) => {
+                    if let Some(o) = e.scenery.get_mut(k) {
+                        o.place = None;
+                    }
+                    if e.scenery.get(k).is_some_and(|o| *o == ObjectEdit::default()) {
+                        e.scenery.remove(k);
+                    }
+                }
+                Sel::Piece(_) => {}
+            }
+        }
+    });
+    ed.say(format!("{} back where the level has it", if back.len() > 1 { format!("{} things are", back.len()) } else { "It is".to_string() }));
+}
+
+/// A click in the view: the thing under it picked alone, or (Shift or Ctrl) added or let go; nothing under it lets
+/// everything go.
+fn click_select(ed: &mut Editor, under: Option<Sel>, toggle: bool) {
+    match (under, toggle) {
+        (Some(s), true) => {
+            ed.pick_toggle(s);
+            let n = ed.picked().len();
+            if n > 1 {
+                ed.say(format!("{n} things picked; they move together"));
+            }
+        }
+        (Some(s), false) => ed.pick_only(s),
+        (None, true) => {}
+        (None, false) => {
+            ed.selected = None;
+            ed.also.clear();
         }
     }
+}
+
+/// A box dragged out in the view, as Unity's: the level's drawn placed objects, the things added and the solids whose
+/// middles are in it picked (Shift adds them to what is picked, Ctrl lets them go). The scenery's pieces are left out
+/// (the ground would come with everything).
+#[allow(clippy::too_many_arguments)]
+fn box_select(ed: &mut Editor, play: &crate::play::Play, camera: &Camera, cam: &GlobalTransform, drawn: Vec<Sel>, a: Vec2, b: Vec2, add: bool, take_away: bool) {
+    let (lo, hi) = (a.min(b), a.max(b));
+    let shown = |hidden: bool| !hidden || ed.show_hidden;
+    let mut all: Vec<Sel> = drawn.into_iter().filter(|s| !matches!(s, Sel::Object(i) if !shown(ed.edits.objects.get(i).is_some_and(|o| o.hidden)))).collect();
+    for (id, p) in &ed.edits.pieces {
+        match p {
+            Piece::Added(x) if shown(x.hidden) => all.push(Sel::Piece(*id)),
+            Piece::Solid(_) => all.push(Sel::Piece(*id)),
+            _ => {}
+        }
+    }
+    let ahead = cam.forward().as_vec3();
+    let inside: Vec<Sel> = all
+        .into_iter()
+        .filter(|s| ed.bounds(play, *s).is_some_and(|(mid, _)| (mid - cam.translation()).dot(ahead) > 0.1 && camera.world_to_viewport(cam, mid).is_ok_and(|p| p.cmpge(lo).all() && p.cmple(hi).all())))
+        .collect();
+    if !add && !take_away {
+        ed.selected = None;
+        ed.also.clear();
+    }
+    for s in inside {
+        if take_away {
+            ed.unpick(s);
+        } else {
+            ed.pick_more(s);
+        }
+    }
+    let n = ed.picked().len();
+    ed.say(match n {
+        0 => "Nothing picked".to_string(),
+        1 => "1 thing picked".to_string(),
+        _ => format!("{n} things picked; they move together"),
+    });
 }
 
 /// X: the handles along the world's axes or the picked thing's own.
@@ -1077,7 +1225,9 @@ fn focus(ed: &mut Editor, play: &crate::play::Play, dev: &mut DevMenu) {
         return;
     };
     if let (Some((mid, reach)), Some(fc)) = (ed.bounds(play, sel), dev.free.as_mut()) {
-        fc.focus(mid, (reach * 2.5).max(6.0));
+        let dist = (reach * 2.5).max(6.0);
+        fc.focus(mid, dist);
+        ed.view_dist = dist;
     }
 }
 
@@ -1173,25 +1323,28 @@ fn to_floor(ed: &mut Editor, play: &mut crate::play::Play, sel: Sel) {
     }
 }
 
-/// Where a new thing goes ahead of the camera: where the view's centre meets the floor within 80 units (else 14
-/// ahead), on the floor there (x and z snapped to 0.25), and the camera's heading in degrees (snapped to 15).
-fn spot_ahead(ed: &Editor, play: &crate::play::Play, camera: &Transform) -> ([f32; 3], f32) {
-    let f = camera.forward().as_vec3();
+/// Where a new thing goes ahead of the camera: where the view's centre (or the line `toward`, under the mouse) meets
+/// the floor within 80 units (else 14 ahead), on the floor there (x and z snapped to 0.25), and the camera's heading
+/// in degrees (snapped to 15).
+fn spot_ahead(ed: &Editor, play: &crate::play::Play, camera: &Transform, toward: Option<Vec3>) -> ([f32; 3], f32) {
+    let f = toward.unwrap_or(camera.forward().as_vec3());
     let flat = Vec3::new(f.x, 0.0, f.z).normalize_or(Vec3::Z);
-    let spot = (1..=80)
-        .map(|k| camera.translation + f * k as f32)
+    let spot = (1..=160)
+        .map(|k| camera.translation + f * k as f32 * 0.5)
         .find(|p| ed.floor_under(play, p.x, p.z, p.y + 0.5, None).is_some_and(|h| p.y <= h + 0.5))
         .unwrap_or(camera.translation + flat * 14.0);
-    let yaw = snap(flat.x.atan2(flat.z).to_degrees(), 15.0);
+    let heading = camera.forward().as_vec3();
+    let yaw = snap(heading.x.atan2(heading.z).to_degrees(), 15.0);
     let floor = ed.floor_under(play, spot.x, spot.z, camera.translation.y, None).unwrap_or(spot.y - 6.0);
     ([snap(spot.x, 0.25), floor, snap(spot.z, 0.25)], yaw)
 }
 
-/// A thing from the disc added ahead of the camera, facing it (the Add window, `level_add`), and picked. A model's
-/// own centre can be far from its mesh (`bounds`, its box in its own frame): the box's middle goes on the spot and its
-/// bottom on the floor.
-pub(crate) fn add_thing(ed: &mut Editor, play: &mut crate::play::Play, camera: &Transform, thing: Thing, size: [f32; 3], bounds: Option<(Vec3, Vec3)>, name: &str) {
-    let (at, yaw) = spot_ahead(ed, play, camera);
+/// A thing from the disc added ahead of the camera (or where the line `toward` from it meets the floor: a tile of the
+/// Project dragged into the scene), facing it (`level_add`), and picked. A model's own centre can be far from its mesh
+/// (`bounds`, its box in its own frame): the box's middle goes on the spot and its bottom on the floor.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn add_thing(ed: &mut Editor, play: &mut crate::play::Play, camera: &Transform, toward: Option<Vec3>, thing: Thing, size: [f32; 3], bounds: Option<(Vec3, Vec3)>, name: &str) {
+    let (at, yaw) = spot_ahead(ed, play, camera, toward);
     let mut place = Place { at, turn: [wrap_degrees(yaw + 180.0), 0.0, 0.0], size };
     if let Some((lo, hi)) = bounds {
         let base = Mat4::from_cols_array(&place.matrix()).transform_point3(Vec3::new((lo.x + hi.x) / 2.0, lo.y, (lo.z + hi.z) / 2.0));
@@ -1204,31 +1357,29 @@ pub(crate) fn add_thing(ed: &mut Editor, play: &mut crate::play::Play, camera: &
     ed.change(play, |e| {
         e.pieces.insert(id, Piece::Added(Added { thing, place, hidden: false }));
     });
-    ed.selected = Some(Sel::Piece(id));
-    ed.also.clear();
+    ed.pick_only(Sel::Piece(id));
     ed.say(format!("{name} added ({id})"));
 }
 
 /// A new solid ahead of the camera, standing on the floor there, turned to face away from it.
 fn new_solid(ed: &mut Editor, play: &mut crate::play::Play, camera: &Transform, shape: Shape) {
-    let (at, yaw) = spot_ahead(ed, play, camera);
+    let (at, yaw) = spot_ahead(ed, play, camera, None);
     let size = if shape == Shape::Ramp { [4.0, 2.0, 8.0] } else { [4.0, 2.0, 4.0] };
     let place = Place { at, turn: [wrap_degrees(yaw), 0.0, 0.0], size };
     let id = ed.edits.next_id();
     ed.change(play, |e| {
         e.pieces.insert(id, Piece::Solid(Solid { shape, place }));
     });
-    ed.selected = Some(Sel::Piece(id));
+    ed.pick_only(Sel::Piece(id));
     ed.say(format!("{} {id} added", if shape == Shape::Ramp { "Ramp" } else { "Box" }));
 }
 
-/// The mouse: picking, dragging and turning in the view, and the panel's buttons and numbers.
+/// The mouse in the view: the handles, picking (a click, or a box dragged out, as in Unity) and dragging. The panels'
+/// clicks are `ui::ui_input`'s and the camera's `ui::editor_view`'s (both run first).
 #[allow(clippy::too_many_arguments)]
 pub fn editor_mouse(
     mouse: Res<ButtonInput<MouseButton>>,
     keys: Res<ButtonInput<KeyCode>>,
-    scroll: Res<AccumulatedMouseScroll>,
-    windows: Query<&Window, With<PrimaryWindow>>,
     cameras: Query<(&Camera, &GlobalTransform, &Transform), With<Orbit>>,
     mut ed: ResMut<Editor>,
     play: Option<ResMut<PlayState>>,
@@ -1237,7 +1388,7 @@ pub fn editor_mouse(
     roots: Query<(&crate::ObjectRoot, &Children)>,
     added_roots: Query<(&crate::added_view::AddedRoot, &Children)>,
     descendants: Query<&Children>,
-    (panel, buttons): (Query<&Interaction, With<EditorPanel>>, Query<(&Interaction, &EditorButton)>),
+    ui: Res<ui::EditorUi>,
     time: Res<Time<bevy::time::Real>>,
     mut dev: ResMut<DevMenu>,
 ) {
@@ -1248,17 +1399,11 @@ pub fn editor_mouse(
     let play = &mut play.play;
     let Some((camera, at, cam_t)) = cameras.iter().next() else { return };
     let now = time.elapsed_secs();
-    let lines = match scroll.unit {
-        MouseScrollUnit::Line => scroll.delta.y,
-        MouseScrollUnit::Pixel => scroll.delta.y / crate::PIXELS_PER_LINE,
-    };
-    let mut notches = lines.round() as i32;
     // NEOPETS_EDITOR_TEST's actions for this frame (diagnostic).
     for act in std::mem::take(&mut ed.test_do) {
         match act.split_whitespace().collect::<Vec<_>>().as_slice() {
             ["box"] => new_solid(&mut ed, play, cam_t, Shape::Box),
             ["ramp"] => new_solid(&mut ed, play, cam_t, Shape::Ramp),
-            ["wheel", n] => notches += n.parse::<i32>().unwrap_or(0),
             ["field", k, v] => {
                 if let (Ok(k), Ok(v), Some(sel)) = (k.parse::<usize>(), v.parse::<f32>(), ed.selected) {
                     if let Some(mut p) = ed.place_of(play, sel) {
@@ -1278,29 +1423,31 @@ pub fn editor_mouse(
                 }
             }
             ["delete"] => remove(&mut ed, play),
+            ["copy"] => duplicate(&mut ed, play),
+            ["active", v] => set_active(&mut ed, play, *v == "on"),
+            ["reset"] => reset_to_level(&mut ed, play),
             ["shift"] => ed.test_shift = !ed.test_shift,
             ["tool", t] => {
                 ed.tool = match *t {
+                    "hand" => Tool::Hand,
                     "rotate" => Tool::Rotate,
                     "scale" => Tool::Scale,
                     _ => Tool::Move,
                 }
             }
             ["local"] => space(&mut ed),
+            ["pivot"] => pivot_toggle(&mut ed),
             ["focus"] => focus(&mut ed, play, &mut dev),
+            ["help"] => ed.help = !ed.help,
             ["move", dx, dy] => {
-                if let (Ok(dx), Ok(dy), Some(w), Some(c)) = (dx.parse::<f32>(), dy.parse::<f32>(), windows.iter().next(), ed.test_cursor) {
-                    ed.test_cursor = Some(c + Vec2::new(dx / w.width(), dy / w.height()));
+                if let (Ok(dx), Ok(dy), Some(c)) = (dx.parse::<f32>(), dy.parse::<f32>(), ed.test_cursor) {
+                    ed.test_cursor = Some(c + Vec2::new(dx, dy) / ui.size.max(Vec2::ONE));
                 }
             }
-            ["grab", h] => {
-                let size = windows.iter().next().map(|w| Vec2::new(w.width(), w.height()));
-                let spot = ed.frame(play, camera, at).and_then(|f| grab_point(&f, ed.tool, h, camera, at));
-                match (spot, size) {
-                    (Some(s), Some(size)) => ed.test_cursor = Some(s / size),
-                    _ => info!("NEOPETS_EDITOR_TEST: no handle {h} to grab"),
-                }
-            }
+            ["grab", h] => match ed.frame(play, camera, at).and_then(|f| grab_point(&f, ed.tool, h, camera, at)) {
+                Some(s) => ed.test_cursor = Some(s / ui.size.max(Vec2::ONE)),
+                None => info!("NEOPETS_EDITOR_TEST: no handle {h} to grab"),
+            },
             ["floor"] => {
                 if let Some(sel) = ed.selected {
                     to_floor(&mut ed, play, sel);
@@ -1317,72 +1464,11 @@ pub fn editor_mouse(
             }
             _ => {}
         }
-        let places: Vec<String> = ed.picked().into_iter().map(|s| format!("{s:?} {:?}", ed.place_of(play, s).map(|p| (p.at, p.turn, p.size)))).collect();
-        info!("NEOPETS_EDITOR_TEST: {act}; picked {:?}; places {}; tool {:?}, local {}, cursor {:?}, handle under it {:?}", ed.selected.map(|s| ed.describe(s)), places.join(", "), ed.tool, ed.local, ed.test_cursor, ed.hover);
+        ed.test_log(play, &act);
     }
-    let fine = keys.any_pressed([KeyCode::AltLeft, KeyCode::AltRight]);
     let ctrl = keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]);
-    // A drag carries on (and ends) over the panel.
-    let over_panel = ed.drag.is_none() && panel.iter().any(|i| *i != Interaction::None);
-    // The panel: buttons on a click, numbers under the wheel.
-    for (i, b) in &buttons {
-        if *i == Interaction::Hovered && notches != 0 && ed.drag.is_none() {
-            if let (EditorButton::Value(k), Some(sel)) = (*b, ed.selected) {
-                if let Some(mut p) = ed.place_of(play, sel) {
-                    let field = Field::ALL[k];
-                    let v = field.get(&p) + field.step(fine) * notches as f32;
-                    field.set(&mut p, v);
-                    ed.place_picked(play, sel, p);
-                }
-            }
-        }
-    }
-    if mouse.just_pressed(MouseButton::Left) && over_panel {
-        let pressed = buttons.iter().find(|(i, _)| **i == Interaction::Pressed).map(|(_, b)| *b);
-        match pressed {
-            Some(EditorButton::Tool(t)) => ed.tool = t,
-            Some(EditorButton::Space) => space(&mut ed),
-            Some(EditorButton::Add) => ed.want_add = true,
-            Some(EditorButton::NewBox) => new_solid(&mut ed, play, cam_t, Shape::Box),
-            Some(EditorButton::NewRamp) => new_solid(&mut ed, play, cam_t, Shape::Ramp),
-            Some(EditorButton::ShowHidden) => toggle_hidden(&mut ed, play),
-            Some(EditorButton::Leave) => ed.leave = true,
-            Some(EditorButton::Value(k)) => {
-                if ed.selected.is_some() {
-                    ed.typing = Some((Field::ALL[k], String::new()));
-                }
-            }
-            Some(EditorButton::Reset) => {
-                let picked = ed.picked();
-                let own = |s: &Sel| match s {
-                    Sel::Object(i) => ed.edits.objects.contains_key(i),
-                    Sel::Scenery(k) => ed.edits.scenery.contains_key(k),
-                    Sel::Piece(_) => false,
-                };
-                let back: Vec<Sel> = picked.iter().copied().filter(own).collect();
-                if !back.is_empty() {
-                    ed.change(play, |e| {
-                        for s in &back {
-                            match s {
-                                Sel::Object(i) => {
-                                    e.objects.remove(i);
-                                }
-                                Sel::Scenery(k) => {
-                                    e.scenery.remove(k);
-                                }
-                                Sel::Piece(_) => {}
-                            }
-                        }
-                    });
-                    ed.say(format!("{} back as the level has it", if back.len() > 1 { format!("{} things are", back.len()) } else { "It is".to_string() }));
-                }
-            }
-            Some(EditorButton::Remove) => remove(&mut ed, play),
-            None => {}
-        }
-        return;
-    }
-    // A drag ends on the button's release wherever the mouse is (over the panel, or off the window).
+    let shift = ed.test_shift || keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
+    // A drag, a click or a box ends on the button's release wherever the mouse is (over a panel, or off the window).
     if mouse.just_released(MouseButton::Left) {
         if let Some(drag) = ed.drag.take() {
             if drag.moved && ed.edits != drag.before {
@@ -1396,40 +1482,32 @@ pub fn editor_mouse(
                 ed.apply(play);
             }
         }
-    }
-    if over_panel {
-        ed.hover = None;
-        return;
-    }
-    let window = windows.iter().next();
-    let Some(cursor) = (match ed.test_cursor {
-        Some(f) => window.map(|w| f * Vec2::new(w.width(), w.height())),
-        None => window.and_then(|w| w.cursor_position()),
-    }) else {
-        return;
-    };
-    let Ok(ray) = camera.viewport_to_world(at, cursor) else { return };
-    let (o, d) = (ray.origin, *ray.direction);
-    // The wheel over the view zooms (moves the camera along its view; Shift faster), as in Unity.
-    if notches != 0 && !mouse.pressed(MouseButton::Right) {
-        if let Some(fc) = dev.free.as_mut() {
-            let fast = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
-            fc.dolly(notches as f32 * if fast { 12.0 } else { 3.0 });
+        if let Some((_, under)) = ed.press.take() {
+            match ed.marquee.take() {
+                Some((a, b)) => {
+                    let drawn: Vec<Sel> = roots.iter().filter(|(r, _)| r.0 == ed.pack).map(|(r, _)| Sel::Object(r.1 as u32)).collect();
+                    box_select(&mut ed, play, camera, at, drawn, a, b, shift, ctrl);
+                }
+                None => click_select(&mut ed, under, shift || ctrl),
+            }
         }
     }
-    // While the Add window is up the view isn't picked or dragged (a click there closes the window).
-    if ed.adding {
+    // The panels have the mouse, or the camera has the button (`ui::editor_view`).
+    if (ui.over.is_some() && ed.drag.is_none() && ed.press.is_none()) || ui.busy {
         ed.hover = None;
         return;
     }
-    // The handle under the mouse (none while a drag holds one, or the right button flies the camera).
+    let Some(cursor) = ui.cursor else { return };
+    let Ok(ray) = camera.viewport_to_world(at, cursor) else { return };
+    let (o, d) = (ray.origin, *ray.direction);
+    // The handle under the mouse (none while a drag holds one or a press may draw a box, or the right button flies
+    // the camera).
     let frame = ed.frame(play, camera, at);
-    let under = if ed.drag.is_some() || mouse.pressed(MouseButton::Right) { None } else { frame.as_ref().and_then(|f| handle_at(f, ed.tool, cursor, camera, at)) };
+    let under = if ed.drag.is_some() || ed.press.is_some() || mouse.pressed(MouseButton::Right) { None } else { frame.as_ref().and_then(|f| handle_at(f, ed.tool, cursor, camera, at)) };
     if ed.drag.is_none() {
         ed.hover = under.map(|(h, _)| h);
     }
     if mouse.just_pressed(MouseButton::Left) {
-        ed.typing = None;
         // A handle of the picked thing, before anything behind it.
         if let (Some((handle, tangent)), Some(f), Some(sel)) = (under, frame, ed.selected) {
             let Some(start) = ed.place_of(play, sel) else { return };
@@ -1537,52 +1615,17 @@ pub fn editor_mouse(
                 }
             }
         }
-        let shift = ed.test_shift || keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
-        match best {
-            // Shift+click picks another thing to go with the first, or lets one go.
-            Some((_, sel)) if shift => {
-                if ed.selected == Some(sel) {
-                    ed.selected = ed.also.pop();
-                } else if let Some(i) = ed.also.iter().position(|s| *s == sel) {
-                    ed.also.remove(i);
-                } else if ed.selected.is_some() {
-                    ed.also.push(sel);
-                    let n = ed.also.len() + 1;
-                    ed.say(format!("{n} things picked; they move together"));
-                } else {
-                    ed.selected = Some(sel);
-                }
-            }
-            Some((t, sel)) => {
-                // A click on one of the things picked keeps them all, with it first; on anything else, picks it alone.
-                if ed.selected != Some(sel) {
-                    if let Some(i) = ed.also.iter().position(|s| *s == sel) {
-                        ed.also.remove(i);
-                        if let Some(main) = ed.selected {
-                            ed.also.push(main);
-                        }
-                    } else {
-                        ed.also.clear();
-                    }
-                }
-                ed.selected = Some(sel);
-                // Dragging the thing itself moves it across the floor: the floor's square, through the point grabbed.
-                let hit = o + d * t;
-                let Some(start) = ed.place_of(play, sel) else { return };
-                let others = ed.others(play, sel);
-                let floor = Frame { o: hit, axes: [Vec3::X, Vec3::Y, Vec3::Z], len: 1.0, px: 1.0 };
-                ed.drag = Some(Drag { sel, before: ed.edits.clone(), start, others, handle: Grip::Plane(1), on_handle: false, frame: floor, grab: hit, cursor0: cursor, tangent: Vec2::ZERO, moved: false });
-            }
-            None if shift => {}
-            None => {
-                ed.selected = None;
-                ed.also.clear();
-                ed.drag = None;
-            }
-        }
+        ed.press = Some((cursor, best.map(|(_, s)| s)));
         return;
     }
     if mouse.pressed(MouseButton::Left) {
+        // A box dragged out from the press picks what is in it, as in Unity.
+        if let Some((start, _)) = ed.press {
+            if ed.marquee.is_some() || (cursor - start).length() > 4.0 {
+                ed.marquee = Some((start, cursor));
+            }
+            return;
+        }
         let Some(drag) = ed.drag.as_ref() else { return };
         // Nothing changes until the mouse has moved a few pixels (a click picks).
         if !drag.moved && (cursor - drag.cursor0).length() < 3.0 {
@@ -1673,6 +1716,8 @@ pub fn editor_mouse(
         if play.world.pack == ed.pack {
             play.world.apply_edits(&e);
         }
+        // The added characters and items follow (the game is paused).
+        play.sync_added();
     }
 }
 
@@ -1727,6 +1772,7 @@ fn handle_at(f: &Frame, tool: Tool, cursor: Vec2, camera: &Camera, cam: &GlobalT
                 }
             }
         }
+        Tool::Hand => {}
         Tool::Scale => {
             if (cursor - o).length() < 12.0 {
                 take(&mut best, 0.0, Grip::SizeAll, Vec2::ZERO);
@@ -1763,6 +1809,7 @@ fn grab_point(f: &Frame, tool: Tool, name: &str, camera: &Camera, cam: &GlobalTr
             let c = plane_corners(f, k, cam.translation());
             screen((c[0] + c[2]) / 2.0)
         }
+        Tool::Hand => None,
         Tool::Move => screen(f.o + f.axes[k] * f.len * 0.7),
         Tool::Scale => screen(f.o + f.axes[k] * f.len),
         // Between the other rings, on the side nearer the camera, where only this ring is under the mouse.
@@ -1778,85 +1825,6 @@ fn grab_point(f: &Frame, tool: Tool, name: &str, camera: &Camera, cam: &GlobalTr
     }
 }
 
-/// The panel's words and colours.
-#[allow(clippy::too_many_arguments)]
-pub fn editor_panel(
-    mut ed: ResMut<Editor>,
-    play: Option<Res<PlayState>>,
-    mut title: Query<&mut Text, (With<EditorTitle>, Without<EditorPicked>, Without<EditorNote>, Without<EditorValue>, Without<EditorButtonText>, Without<EditorCounts>)>,
-    mut count_text: Query<&mut Text, (With<EditorCounts>, Without<EditorTitle>, Without<EditorPicked>, Without<EditorNote>, Without<EditorValue>, Without<EditorButtonText>)>,
-    mut picked: Query<&mut Text, (With<EditorPicked>, Without<EditorTitle>, Without<EditorNote>, Without<EditorValue>, Without<EditorButtonText>, Without<EditorCounts>)>,
-    mut note: Query<&mut Text, (With<EditorNote>, Without<EditorTitle>, Without<EditorPicked>, Without<EditorValue>, Without<EditorButtonText>, Without<EditorCounts>)>,
-    mut values: Query<(&mut Text, &EditorValue), (Without<EditorTitle>, Without<EditorPicked>, Without<EditorNote>, Without<EditorButtonText>, Without<EditorCounts>)>,
-    mut labels: Query<(&mut Text, &EditorButtonText), (Without<EditorTitle>, Without<EditorPicked>, Without<EditorNote>, Without<EditorValue>, Without<EditorCounts>)>,
-    mut rows: Query<(&Interaction, &EditorButton, &mut BackgroundColor)>,
-) {
-    if !ed.open {
-        return;
-    }
-    let Some(play) = play else { return };
-    let play = &play.play;
-    let set = |t: &mut Text, s: String| {
-        if t.0 != s {
-            t.0 = s;
-        }
-    };
-    let counts = {
-        let solids = ed.edits.pieces.values().filter(|p| matches!(p, Piece::Solid(_))).count();
-        let added = ed.edits.pieces.len() - solids;
-        let objects = ed.edits.objects.len();
-        let scenery = ed.edits.scenery.len();
-        let skipped = if ed.skipped > 0 { format!("; {} unreadable lines left out", ed.skipped) } else { String::new() };
-        format!("{objects} placed objects and {scenery} scenery pieces changed, {solids} solids, {added} things added{skipped}  ({})", path(ed.pack).display())
-    };
-    for mut t in &mut title {
-        set(&mut t, format!("Level editor: world {}", ed.pack));
-    }
-    for mut t in &mut count_text {
-        set(&mut t, counts.clone());
-    }
-    let place = ed.selected.and_then(|s| ed.place_of(play, s));
-    for mut t in &mut picked {
-        let more = if ed.also.is_empty() { String::new() } else { format!(", and {} more picked with it", ed.also.len()) };
-        set(&mut t, ed.selected.map_or("Nothing picked: click something in the level".to_string(), |s| format!("{}{more}", ed.describe(s))));
-    }
-    for (mut t, v) in &mut values {
-        let field = Field::ALL[v.0];
-        let s = match (&ed.typing, place) {
-            (Some((f, text)), _) if *f == field => format!("{text}_"),
-            (_, Some(p)) => match field {
-                Field::Turn(_) => format!("{:.1}", field.get(&p)),
-                _ => format!("{:.2}", field.get(&p)),
-            },
-            _ => "-".to_string(),
-        };
-        set(&mut t, s);
-    }
-    for (mut t, b) in &mut labels {
-        if b.0 == EditorButton::ShowHidden {
-            let n = ed.hidden_count();
-            set(&mut t, format!("Show hidden ({n}): {}", if ed.show_hidden { "on" } else { "off" }));
-        }
-        if b.0 == EditorButton::Space {
-            set(&mut t, format!("Axes: {} (X)", if ed.local { "its own" } else { "world" }));
-        }
-    }
-    for (i, b, mut bg) in &mut rows {
-        let typing = matches!((b, &ed.typing), (EditorButton::Value(k), Some((f, _))) if Field::ALL[*k] == *f);
-        let chosen = matches!(b, EditorButton::Tool(t) if *t == ed.tool);
-        let c = if typing || chosen { ROW_TYPING } else if *i != Interaction::None { ROW_HOVER } else { ROW };
-        if bg.0 != c {
-            bg.0 = c;
-        }
-    }
-    if ed.note_left <= 0.0 && !ed.note.is_empty() {
-        ed.note.clear();
-    }
-    for mut t in &mut note {
-        set(&mut t, ed.note.clone());
-    }
-}
-
 /// The handles' lines: over everything, and thicker than the outlines.
 #[derive(Default, Reflect, GizmoConfigGroup)]
 pub struct EditorHandles;
@@ -1866,9 +1834,9 @@ pub fn handle_config() -> GizmoConfig {
     GizmoConfig { depth_bias: -1.0, line: GizmoLineConfig { width: 3.5, ..default() }, ..default() }
 }
 
-/// The outlines (the picked thing in gold, the other solids faintly, hidden objects in red while shown) and the
-/// handles on the picked thing.
-pub fn editor_draw(ed: Res<Editor>, play: Option<Res<PlayState>>, mut gizmos: Gizmos, mut handles: Gizmos<EditorHandles>, cameras: Query<(&Camera, &GlobalTransform), With<Orbit>>) {
+/// The outlines (the picked things in Unity's orange, the other solids faintly, hidden objects in red while shown),
+/// the handles on the picked thing and the scene gizmo.
+pub fn editor_draw(ed: Res<Editor>, play: Option<Res<PlayState>>, mut gizmos: Gizmos, mut handles: Gizmos<EditorHandles>, cameras: Query<(&Camera, &GlobalTransform), With<Orbit>>, eui: Res<ui::EditorUi>) {
     if !ed.open {
         return;
     }
@@ -1888,7 +1856,7 @@ pub fn editor_draw(ed: Res<Editor>, play: Option<Res<PlayState>>, mut gizmos: Gi
     for (id, p) in &ed.edits.pieces {
         if let Piece::Solid(s) = p {
             let picked = ed.selected == Some(Sel::Piece(*id)) || ed.also.contains(&Sel::Piece(*id));
-            let color = if picked { Color::srgb(1.0, 0.85, 0.3) } else { Color::srgba(1.0, 1.0, 1.0, 0.25) };
+            let color = if picked { PICKED } else { Color::srgba(1.0, 1.0, 1.0, 0.25) };
             if s.shape == Shape::Ramp {
                 // The wedge's nine edges: the floor's four, the top back edge and the four that rise to it.
                 let [w, h, d] = s.place.size;
@@ -1921,7 +1889,7 @@ pub fn editor_draw(ed: Res<Editor>, play: Option<Res<PlayState>>, mut gizmos: Gi
     for sel in ed.picked() {
         if let Sel::Object(i) = sel {
             if let Some(c) = object_box(i) {
-                edges(&mut gizmos, c, Color::srgb(1.0, 0.85, 0.3));
+                edges(&mut gizmos, c, PICKED);
             }
         }
     }
@@ -1944,7 +1912,7 @@ pub fn editor_draw(ed: Res<Editor>, play: Option<Res<PlayState>>, mut gizmos: Gi
     for sel in ed.picked() {
         if let Sel::Scenery(k) = sel {
             if let Some(c) = scenery_box(k) {
-                edges(&mut gizmos, c, Color::srgb(1.0, 0.85, 0.3));
+                edges(&mut gizmos, c, PICKED);
             }
         }
     }
@@ -1954,7 +1922,7 @@ pub fn editor_draw(ed: Res<Editor>, play: Option<Res<PlayState>>, mut gizmos: Gi
         let Piece::Added(a) = p else { continue };
         let picked = ed.selected == Some(Sel::Piece(*id)) || ed.also.contains(&Sel::Piece(*id));
         let color = if picked {
-            Color::srgb(1.0, 0.85, 0.3)
+            PICKED
         } else if a.hidden && ed.show_hidden {
             Color::srgb(1.0, 0.3, 0.3)
         } else if !matches!(a.thing, Thing::Model { .. }) {
@@ -1969,10 +1937,19 @@ pub fn editor_draw(ed: Res<Editor>, play: Option<Res<PlayState>>, mut gizmos: Gi
     // The handles (as Unity draws them): arrows and squares to move, rings to turn, cubes to size; the one under
     // the mouse or held in yellow.
     let Some((camera, cam)) = cameras.iter().next() else { return };
+    // The scene gizmo: the world's axes, X red, Y green and Z blue, the other way grey.
+    if let Some((o, len, _)) = ui::scene_gizmo(camera, cam, ui::gizmo_corner(eui.size)) {
+        for k in 0..3 {
+            handles.arrow(o, o + ui::AXES[k] * len, AXIS_COLOR[k]).with_tip_length(len * 0.35);
+            handles.line(o, o + ui::AXES[k + 3] * len * 0.75, Color::srgb(0.62, 0.62, 0.62));
+        }
+        handles.cube(Transform::from_translation(o).with_scale(Vec3::splat(len * 0.22)), Color::srgb(0.85, 0.85, 0.85));
+    }
     let Some(f) = ed.frame(play, camera, cam) else { return };
     let lit = ed.drag.as_ref().filter(|d| d.on_handle).map(|d| d.handle).or(ed.hover);
     let color = |h: Grip, k: usize| if lit == Some(h) { LIT } else { AXIS_COLOR[k] };
     match ed.tool {
+        Tool::Hand => {}
         Tool::Move => {
             for k in 0..3 {
                 handles.arrow(f.o, f.o + f.axes[k] * f.len, color(Grip::Axis(k), k)).with_tip_length(f.len * 0.2);
@@ -2077,10 +2054,12 @@ pub fn sync_solids(
 
 /// NEOPETS_EDITOR_TEST="9:at 0.5 0.6;9.2:down;9.6:at 0.55 0.6;10:up;11:wheel 1;12:box" (diagnostic): the editor's
 /// mouse and buttons from a script, seconds after the start, for checks in a hidden window. `at u v` puts the cursor
-/// at those fractions of the window, `down` and `up` press and release the left button, and `box`, `ramp`,
-/// `wheel n`, `field k v` (the panel's number k, 0 to 8, set to v), `nudge k v` (v added to it), `delete`, `floor`,
-/// `hidden` and `undo` do what the panel's buttons and the keys do; `shift` holds Shift down until the next `shift`.
-/// The Add window's actions start with `add` (`level_add::add_input`).
+/// at those fractions of the window (the panels are clicked by it too), `down` and `up` press and release the left
+/// button, and `box`, `ramp`, `field k v` (number k, 0 to 8: x y z, heading pitch roll, sizes; set to v), `nudge k v`
+/// (v added to it), `delete`, `copy`, `active on|off`, `reset`, `floor`, `hidden`, `undo`, `tool hand|move|rotate|
+/// scale`, `local`, `pivot`, `focus` and `help` do what the panels and the keys do; `shift` holds Shift down until
+/// the next `shift`. The camera's (`wheel n`, `orbit dx dy`, `pan dx dy`, `gizmo k`) are `ui::editor_view`'s and the
+/// Project's (`add ...`) `level_add::add_input`'s.
 pub fn editor_test(time: Res<Time<bevy::time::Real>>, mut mouse: ResMut<ButtonInput<MouseButton>>, mut ed: ResMut<Editor>, mut plan: Local<Option<Vec<(f32, String, bool)>>>) {
     let plan = plan.get_or_insert_with(|| {
         std::env::var("NEOPETS_EDITOR_TEST")
