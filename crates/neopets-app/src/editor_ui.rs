@@ -554,7 +554,7 @@ pub(crate) fn spawn(commands: &mut Commands) {
                     });
                     t.spawn((line(), Bit::TargetRow)).with_children(|r| {
                         label(r, "Which");
-                        field(r, Some(46.0), Hit::EvTarget, Txt::EvTarget);
+                        field(r, Some(140.0), Hit::EvTarget, Txt::EvTarget);
                     });
                     t.spawn(line()).with_children(|r| {
                         label(r, "Runs");
@@ -573,7 +573,7 @@ pub(crate) fn spawn(commands: &mut Commands) {
                                 r.spawn(Node { width: px(46), flex_shrink: 0.0, ..default() }).with_children(|b| button(b, "", Hit::TestKind(k), Some(Txt::TestKind(k))));
                                 field(r, None, Hit::TestA(k), Txt::TestA(k));
                                 r.spawn(Node { width: px(44), flex_shrink: 0.0, ..default() }).with_children(|b| button(b, "", Hit::TestOp(k), Some(Txt::TestOp(k))));
-                                field(r, Some(50.0), Hit::TestB(k), Txt::TestB(k));
+                                field(r, Some(96.0), Hit::TestB(k), Txt::TestB(k));
                                 button(r, "-", Hit::TestDel(k), None);
                             });
                         }
