@@ -328,7 +328,7 @@ fn playing(p: &crate::play::Play, net: Option<&crate::net::Net>) -> String {
     }
 }
 
-/// The report's about.txt (report_send.rs): the version and build, Windows, the graphics card,
+/// The report's about.txt (report_send.rs): the version and build, the system, the graphics card,
 /// how the game was being played, the built-in mods, and the display settings. Nothing about
 /// the player or their computer's files (no names, folders or the ISO's place).
 fn about_text(p: &crate::play::Play, settings: &crate::display::DisplaySettings, adapter: Option<&bevy::render::renderer::RenderAdapterInfo>, playing: &str, mods: &crate::mod_manager::Mods) -> String {
@@ -336,9 +336,10 @@ fn about_text(p: &crate::play::Play, settings: &crate::display::DisplaySettings,
     let graphics = adapter.map_or("unknown".to_string(), |a| format!("{} ({:?}; driver {} {})", a.name, a.backend, a.driver, a.driver_info));
     let installed = mods.installed.iter().filter(|m| m.on).count();
     format!(
-        "neo-rs {}\nWindows {}\nGraphics {}\nPlaying {}\nWorld {} at tick {}\nMods: input display {}, speedrun timer {}, extra save slots {}, readable signs {}, Whinny riding {}, installed mods switched on {}\n\nDisplay settings:\n{}",
+        "neo-rs {}\n{} {}\nGraphics {}\nPlaying {}\nWorld {} at tick {}\nMods: input display {}, speedrun timer {}, extra save slots {}, readable signs {}, Whinny riding {}, installed mods switched on {}\n\nDisplay settings:\n{}",
         crate::report_send::build_id(),
-        windows_version(),
+        if cfg!(windows) { "Windows" } else { "Linux" },
+        system_version(),
         graphics,
         playing,
         p.world.pack,
@@ -353,8 +354,19 @@ fn about_text(p: &crate::play::Play, settings: &crate::display::DisplaySettings,
     )
 }
 
-/// The Windows version (the `ver` command's words), without a console window flashing up.
-fn windows_version() -> String {
+/// The system's version: on Windows the `ver` command's words (without a console window
+/// flashing up); on Linux the distribution's name (/etc/os-release) and the kernel's version.
+fn system_version() -> String {
+    if !cfg!(windows) {
+        let name = std::fs::read_to_string("/etc/os-release").ok().and_then(|t| t.lines().find_map(|l| l.strip_prefix("PRETTY_NAME=").map(|v| v.trim().trim_matches('"').to_string())));
+        let kernel = std::fs::read_to_string("/proc/sys/kernel/osrelease").ok().map(|k| k.trim().to_string());
+        return match (name, kernel) {
+            (Some(n), Some(k)) => format!("{n} (kernel {k})"),
+            (Some(n), None) => n,
+            (None, Some(k)) => format!("kernel {k}"),
+            (None, None) => "unknown".to_string(),
+        };
+    }
     let mut cmd = std::process::Command::new("cmd");
     cmd.args(["/c", "ver"]);
     #[cfg(windows)]
@@ -447,8 +459,10 @@ pub fn note_input(
                 format!("Packing bug report {n}...")
             } else {
                 format!(
-                    "Bug report {n} is ready to send:\n{}\n\nEnter (or A): open the bug report page on GitHub (needs a free account).\nThe report's zip is shown in File Explorer: drag it into the page.\n\nEsc (or B): not now. The report stays in private\\reports.",
-                    d.note.zip.as_ref().map_or(String::new(), |z| z.display().to_string().replace('/', "\\"))
+                    "Bug report {n} is ready to send:\n{}\n\nEnter (or A): open the bug report page on GitHub (needs a free account).\nThe report's zip is shown in {}: drag it into the page.\n\nEsc (or B): not now. The report stays in {}.",
+                    d.note.zip.as_ref().map_or(String::new(), |z| if cfg!(windows) { z.display().to_string().replace('/', "\\") } else { z.display().to_string() }),
+                    crate::win_shell::FILE_MANAGER,
+                    if cfg!(windows) { "private\\reports" } else { "private/reports" }
                 )
             };
             for (_, mut t) in &mut panels {

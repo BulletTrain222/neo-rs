@@ -153,8 +153,18 @@ pub fn visible_rows(page: u8, tab: u8, players: usize, found: usize, mods: usize
     } else {
         page_rows(page)
     };
+    // The graphics API is Windows' choice (Linux uses Vulkan).
+    v.retain(|&r| r != GRAPHICS_API_ROW || cfg!(windows));
     v.push(ROWS);
     v
+}
+/// The graphics API row (Windows only).
+pub const GRAPHICS_API_ROW: usize = 22;
+
+/// The window is on Wayland: winit takes Wayland whenever WAYLAND_DISPLAY or WAYLAND_SOCKET is
+/// set (not empty), else X11. Never on Windows.
+pub fn wayland() -> bool {
+    !cfg!(windows) && ["WAYLAND_DISPLAY", "WAYLAND_SOCKET"].iter().any(|v| std::env::var_os(v).is_some_and(|x| !x.is_empty()))
 }
 /// Rows no page shows any more (27, the Player 2 partner choice: every player starts as Tor and
 /// switches on its own; 8 and 23, Bloom and Light shafts, always off now; 92, the Difficulty
@@ -766,7 +776,7 @@ impl DisplaySettings {
     pub fn rows(&self) -> [(String, String); ROWS] {
         [
             ("Window".into(), MODES[self.mode].into()),
-            ("Resolution".into(), if self.mode == 1 { "Desktop".into() } else { format!("{} x {}", self.size.0, self.size.1) }),
+            ("Resolution".into(), if self.mode == 1 || self.mode == 2 && wayland() { "Desktop".into() } else { format!("{} x {}", self.size.0, self.size.1) }),
             ("Aspect ratio".into(), ASPECTS[self.aspect].0.into()),
             ("Render scale".into(), format!("{}%", SCALES[self.scale])),
             ("Upscale filter".into(), if self.smooth { "Smooth".into() } else { "Sharp".into() }),
@@ -918,7 +928,7 @@ impl DisplaySettings {
             19 => self.dpad_hud = !self.dpad_hud,
             20 => self.menu_edges = !self.menu_edges,
             21 => self.original_neighbour = !self.original_neighbour,
-            22 => self.graphics_api = step(self.graphics_api, GRAPHICS_APIS.len()),
+            GRAPHICS_API_ROW => self.graphics_api = step(self.graphics_api, GRAPHICS_APIS.len()),
             23 => self.light_shafts = !self.light_shafts,
             24 => self.water_reflections = !self.water_reflections,
             25 => self.coop_revive = !self.coop_revive,
@@ -1347,7 +1357,10 @@ pub fn apply_window(
     let on = target.map_or(MonitorSelection::Current, MonitorSelection::Entity);
     let (w, h) = settings.size;
     window.mode = match settings.mode {
+        // Wayland lets no program take a monitor's own mode (winit ignores the exclusive kind
+        // there): Fullscreen is the borderless kind (docs/LINUX.md).
         1 => WindowMode::BorderlessFullscreen(on),
+        2 if wayland() => WindowMode::BorderlessFullscreen(on),
         2 => {
             // Exclusive fullscreen needs one of the monitor's own modes: the highest refresh
             // rate at this size, else the current mode (the chosen monitor's, else the main one's).
@@ -1362,7 +1375,7 @@ pub fn apply_window(
         }
         _ => WindowMode::Windowed,
     };
-    if settings.mode != 1 {
+    if !matches!(window.mode, WindowMode::BorderlessFullscreen(_)) {
         window.resolution.set_physical_resolution(w, h);
     }
     // Windowed on a chosen monitor: the window is centred on it, after a change of size or mode
@@ -1594,7 +1607,7 @@ const HELP: [&str; ROWS + 1] = [
     "What the input display's buttons show: the Xbox letters (A, B, X, Y) or the PlayStation shapes. The controller is drawn in the Xbox style either way.",
     "", "", "", "", "", "", "", "", "", "", "", "",
     "Looks in the mods folder again: a new mod folder joins the end of the list (off), and a removed one leaves it. Your on and off choices and the order are kept.",
-    "Opens the mods folder beside the game in File Explorer. Each mod is a folder there with a mod.txt; mods/README.md says how to write one.",
+    "Opens the mods folder beside the game in the file manager. Each mod is a folder there with a mod.txt; mods/README.md says how to write one.",
     "On: a speedrun timer in the top right of the screen. A run starts with a new game and ends at the credits; loading a save makes no run, but Continue after a game over keeps it going. It splits when a quest is done and when a boss is beaten, each with your best time for it, in green when faster and red when slower; your best whole run is under the clock. A built-in mod: it comes with the game. Not in the original game.",
     "Included: the clock runs through the story scenes and the movies too. Left out: it stops while a movie plays or a scene holds your hero, so only your play counts.",
     "Forgets your best times (kept in private/speedrun.txt). Press twice: the first press asks.",
@@ -2430,8 +2443,10 @@ mod tests {
         assert_eq!(visible_rows(MODS_PAGE, 1, 2, 0, 0), [TAB_FOCUS, 72, RELOAD_ROW, FOLDER_ROW, ROWS]);
         assert_eq!(visible_rows(MODS_PAGE, 1, 2, 0, 3).iter().filter(|r| MOD_ROWS.contains(r)).count(), 3);
         assert_eq!(HELP.len(), ROWS + 1);
-        // The Screen tab: Monitor after Window, the Field of view first under Picture.
-        assert_eq!(visible_rows(0, 0, 2, 0, 0), [TAB_FOCUS, 0, MONITOR_ROW, 1, 2, FOV_ROW, 3, 4, 16, 22, ROWS]);
+        // The Screen tab: Monitor after Window, the Field of view first under Picture; the
+        // Graphics API row on Windows only.
+        let screen: Vec<usize> = [TAB_FOCUS, 0, MONITOR_ROW, 1, 2, FOV_ROW, 3, 4, 16, GRAPHICS_API_ROW, ROWS].into_iter().filter(|&r| r != GRAPHICS_API_ROW || cfg!(windows)).collect();
+        assert_eq!(visible_rows(0, 0, 2, 0, 0), screen);
         // 4:3 in a 16:9 window: pillarbox 1440 wide.
         assert_eq!(viewport(1920.0, 1080.0, Some(4.0 / 3.0)), (240.0, 0.0, 1440.0, 1080.0));
         // 21:9 in a 16:9 window: letterbox 823 high.

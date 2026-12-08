@@ -81,12 +81,31 @@ fn ini_value<'a>(text: &'a str, section: &str, key: &str) -> Option<&'a str> {
     None
 }
 
-/// PCSX2's card in slot 1, from its settings (Documents\PCSX2\inis\PCSX2.ini: the memory card
-/// folder and slot 1's file), else where PCSX2 keeps it unless told otherwise
-/// (Documents\PCSX2\memcards\Mcd001.ps2). The text says where it came from, and when slot 1 is off.
+/// PCSX2's own folders, where it keeps its settings and cards unless told otherwise: on Windows
+/// Documents\PCSX2 (or the Documents folder OneDrive keeps); on Linux ~/.config/PCSX2 (or
+/// $XDG_CONFIG_HOME's), or the Flatpak's ~/.var/app/net.pcsx2.PCSX2/config/PCSX2. Only those
+/// that are there, in that order.
+pub fn pcsx2_data_folders() -> Vec<PathBuf> {
+    let places: Vec<PathBuf> = if cfg!(windows) {
+        let Some(home) = std::env::var_os("USERPROFILE").map(PathBuf::from) else { return Vec::new() };
+        [home.join("Documents"), home.join("OneDrive").join("Documents")].into_iter().map(|d| d.join("PCSX2")).collect()
+    } else {
+        let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else { return Vec::new() };
+        let config = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| home.join(".config"));
+        vec![config.join("PCSX2"), home.join(".var").join("app").join("net.pcsx2.PCSX2").join("config").join("PCSX2")]
+    };
+    places.into_iter().filter(|d| d.is_dir()).collect()
+}
+
+/// PCSX2's folder in the game's words.
+pub const PCSX2_PLACE: &str = if cfg!(windows) { "Documents\\PCSX2\\memcards" } else { "~/.config/PCSX2/memcards" };
+
+/// PCSX2's card in slot 1, from its settings (PCSX2's folder (`pcsx2_data_folders`), its
+/// inis/PCSX2.ini: the memory card folder and slot 1's file), else where PCSX2 keeps it unless
+/// told otherwise (memcards/Mcd001.ps2 there). The text says where it came from, and when slot 1
+/// is off.
 pub fn pcsx2_slot1() -> Option<(PathBuf, String)> {
-    let home = std::env::var_os("USERPROFILE").map(PathBuf::from)?;
-    let data: Vec<PathBuf> = [home.join("Documents"), home.join("OneDrive").join("Documents")].into_iter().map(|d| d.join("PCSX2")).filter(|d| d.is_dir()).collect();
+    let data = pcsx2_data_folders();
     let first = data.first()?.clone();
     let (folder, settings) = data.iter().find_map(|d| Some((d.clone(), std::fs::read_to_string(d.join("inis").join("PCSX2.ini")).ok()?))).unwrap_or((first, String::new()));
     let cards = ini_value(&settings, "Folders", "MemoryCards").unwrap_or("memcards");
@@ -186,6 +205,12 @@ fn backup_path(card: &Path, save_file: &Path) -> PathBuf {
 /// The card file opened to read and write with no other program sharing it (Windows: refused while
 /// PCSX2 has it open for a running game).
 fn open_alone(path: &Path) -> Result<std::fs::File, String> {
+    const HELD: &str = "PCSX2 (or another program) has this card open. Close the game in PCSX2, then try again.";
+    // Linux has no sharing modes: another program with the card open is looked for instead.
+    #[cfg(target_os = "linux")]
+    if held_elsewhere(path) {
+        return Err(HELD.into());
+    }
     let mut o = std::fs::OpenOptions::new();
     o.read(true).write(true);
     #[cfg(windows)]
@@ -193,7 +218,21 @@ fn open_alone(path: &Path) -> Result<std::fs::File, String> {
         use std::os::windows::fs::OpenOptionsExt;
         o.share_mode(0);
     }
-    o.open(path).map_err(|e| if e.raw_os_error() == Some(32) { "PCSX2 (or another program) has this card open. Close the game in PCSX2, then try again.".to_string() } else { format!("The card could not be opened: {e}") })
+    o.open(path).map_err(|e| if cfg!(windows) && e.raw_os_error() == Some(32) { HELD.to_string() } else { format!("The card could not be opened: {e}") })
+}
+
+/// Another program has the file at `path` open (Linux: one of the player's own programs, from
+/// their open files in /proc; PCSX2 keeps its cards open while a game runs).
+#[cfg(target_os = "linux")]
+fn held_elsewhere(path: &Path) -> bool {
+    let Ok(want) = std::fs::canonicalize(path) else { return false };
+    let me = std::process::id().to_string();
+    let Ok(programs) = std::fs::read_dir("/proc") else { return false };
+    programs.flatten().any(|p| {
+        let name = p.file_name();
+        let name = name.to_string_lossy();
+        name != me.as_str() && name.bytes().all(|b| b.is_ascii_digit()) && std::fs::read_dir(p.path().join("fd")).is_ok_and(|fds| fds.flatten().any(|fd| std::fs::read_link(fd.path()).is_ok_and(|t| t == want)))
+    })
 }
 
 /// The time on the card: the console's clock is Japan time.

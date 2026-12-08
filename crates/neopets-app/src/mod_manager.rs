@@ -375,7 +375,14 @@ impl Mods {
 
 /// A mod folder's mod.txt.
 fn read_manifest(folder: &Path) -> (Option<Manifest>, Vec<String>) {
-    let path = folder.join(MANIFEST);
+    let mut path = folder.join(MANIFEST);
+    // Linux file names keep their case: a Mod.txt or MOD.TXT (as Windows lets it be named) is
+    // the mod's mod.txt too.
+    if !path.exists() {
+        if let Some(p) = std::fs::read_dir(folder).into_iter().flatten().flatten().map(|e| e.path()).find(|p| p.file_name().is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case(MANIFEST))) {
+            path = p;
+        }
+    }
     match std::fs::metadata(&path) {
         Err(_) => return (None, vec!["No mod.txt, so this folder is not a mod".into()]),
         Ok(md) if !md.is_file() => return (None, vec!["mod.txt is not a file".into()]),
@@ -389,19 +396,12 @@ fn read_manifest(folder: &Path) -> (Option<Manifest>, Vec<String>) {
     }
 }
 
-/// Open the mods folder in File Explorer (made first when missing).
+/// Open the mods folder in the file manager (made first when missing).
 pub fn open_folder() {
     let dir = PathBuf::from(MODS_DIR);
     let _ = std::fs::create_dir_all(&dir);
-    let dir = dir.canonicalize().unwrap_or(dir);
-    #[cfg(windows)]
-    {
-        if let Err(e) = std::process::Command::new("explorer").arg(&dir).spawn() {
-            eprintln!("mods: could not open {}: {e}", dir.display());
-        }
-    }
-    #[cfg(not(windows))]
-    eprintln!("mods: the mods folder is {}", dir.display());
+    let dir = std::path::absolute(&dir).unwrap_or(dir);
+    crate::win_shell::open(dir.as_os_str());
 }
 
 /// NEOPETS_SIGNS_FLIP_AT="6,12" (diagnostic): Readable signs switched over that many seconds

@@ -287,7 +287,7 @@ pub fn run(render: bevy::render::settings::WgpuSettings) {
         .add_plugins(
             DefaultPlugins
                 .set(WindowPlugin {
-                    primary_window: Some(Window { title: "neo-rs setup".into(), resolution: (760u32, 780u32).into(), visible: !crate::hidden_window(), ..default() }),
+                    primary_window: Some(Window { title: "neo-rs setup".into(), name: crate::win_shell::window_name(), resolution: (760u32, 780u32).into(), visible: !crate::hidden_window(), ..default() }),
                     ..default()
                 })
                 .set(bevy::render::RenderPlugin { render_creation: render.into(), ..default() }),
@@ -324,7 +324,8 @@ fn spawn(mut commands: Commands) {
                 p.spawn((Text::default(), font(14.0), TextColor(DIM), SetupText::Status));
                 p.spawn((Text::new("Choose the .iso image of your own USA disc (version 1.00), or drop it onto this window. It is read where it is: nothing is copied or changed."), font(13.0), TextColor(DIM)));
                 heading(p, "SHORTCUTS");
-                for (label, which, text) in [("Desktop shortcut", SetupButton::Desktop, SetupText::Desktop), ("Start Menu shortcut", SetupButton::StartMenu, SetupText::StartMenu)] {
+                let menu = format!("{} shortcut", crate::win_shell::MENU_NAME);
+                for (label, which, text) in [("Desktop shortcut", SetupButton::Desktop, SetupText::Desktop), (menu.as_str(), SetupButton::StartMenu, SetupText::StartMenu)] {
                     p.spawn(Node { flex_direction: FlexDirection::Row, column_gap: px(10), align_items: AlignItems::Center, ..default() }).with_children(|r| {
                         r.spawn(Node { width: px(220), height: px(28), align_items: AlignItems::Center, ..default() }).with_children(|l| {
                             l.spawn((Text::new(label), font(15.0), TextColor(TEXT)));
@@ -670,7 +671,7 @@ fn play(setup: &mut Setup, exit: &mut MessageWriter<AppExit>) {
         }),
         None => crate::win_shell::shortcut_folders(),
     };
-    for ((want, name), dir) in [(setup.desktop, "Desktop"), (setup.start_menu, "Start Menu")].into_iter().zip(folders) {
+    for ((want, name), dir) in [(setup.desktop, "Desktop"), (setup.start_menu, crate::win_shell::MENU_NAME)].into_iter().zip(folders) {
         if !want {
             continue;
         }

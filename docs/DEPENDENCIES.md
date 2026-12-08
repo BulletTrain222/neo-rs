@@ -23,6 +23,17 @@ These are online commands when caches are missing. `--offline` is only appropria
 
 Use Set-ISO.cmd to select the user's existing USA 1.00 ISO. Do not download the game. Inspect-ISO.cmd validates it. The private ISO path from the original machine may be wrong after moving the folder.
 
+## Build the Linux version on Windows (optional)
+
+docs/LINUX.md says how and why. It needs two more downloads, both outside the game's code:
+
+| Dependency | Official source | Installation and check |
+| --- | --- | --- |
+| Rust's Linux standard library | rustup (https://rustup.rs/) | `rustup target add x86_64-unknown-linux-gnu`. Check `rustup target list --installed`. The linker is the toolchain's own `rust-lld`. |
+| Ubuntu 20.04's system libraries | An Ubuntu archive mirror (https://mirrors.edge.kernel.org/ubuntu) | `python scripts/linux_sysroot.py`: libc6, libc6-dev, libgcc-s1, libgcc-9-dev, libasound2(-dev), libudev1, libudev-dev, libwayland-client0, libwayland-dev, each checked against the archive's SHA-256 list and unpacked into private/linux-sysroot (never committed). Only linked against; none of it goes into a release. |
+
+No Linux machine, WSL, C cross-compiler or new Rust crate is needed: the Linux build uses the same Cargo.lock.
+
 ## Already included as source
 
 - third_party/ps2-float (0.3.0), MIT OR Apache-2.0. See docs/PROVENANCE.md.

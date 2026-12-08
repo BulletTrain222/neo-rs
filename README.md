@@ -45,7 +45,7 @@ missing or broken. Full compatibility is **not** claimed.
 | | |
 |---|---|
 | Supported disc | **USA 1.00, SCUS-97367** (other versions and regions are rejected) |
-| Platforms | **Windows 10 and 11** (64-bit). Other systems such as Linux and macOS may come later; for now they are not supported, and no build for them has been made or tried. |
+| Platforms | **Windows 10 and 11** (64-bit). A Linux build (64-bit x86) can be made on Windows (docs/LINUX.md), but it has not been run on Linux yet, so Linux is not supported. macOS: no build has been made or tried. |
 | Engine | Rust (stable, edition 2024) + Bevy 0.19.1 |
 | Needs | Your own disc image. No BIOS, emulator or extraction step. |
 

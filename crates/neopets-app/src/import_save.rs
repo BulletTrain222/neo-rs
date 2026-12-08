@@ -7,17 +7,20 @@
 //! Where the saves come from: a PCSX2 memory card file (`.ps2`, read with `neopets_sim::memcard`),
 //! a PCSX2 folder card or the save folder itself (`BASCUS-97367-0\savegame.01`), or the save file
 //! alone (0xC400 bytes). With no place given, every card in PCSX2's memory card folder
-//! (Documents\PCSX2\memcards) is read. Cards are only read, never written.
+//! (Documents\PCSX2\memcards on Windows, ~/.config/PCSX2/memcards on Linux) is read. Cards are
+//! only read, never written.
 
 use neopets_sim::memcard;
 use neopets_sim::save::{self, SaveFile};
 use std::path::{Path, PathBuf};
 
-/// PCSX2's memory card folders where it keeps them unless told otherwise (the Documents folder,
-/// or the one OneDrive keeps).
+/// PCSX2's memory card folders where it keeps them unless told otherwise: memcards in each of
+/// PCSX2's own folders (export_save.rs `pcsx2_data_folders`: Documents\PCSX2, or the one
+/// OneDrive keeps, on Windows; ~/.config/PCSX2 or the Flatpak's on Linux). Not the folder
+/// PCSX2's settings name: that can be this build's own emulator card (emulator.rs), whose saves
+/// came from here.
 fn pcsx2_folders() -> Vec<PathBuf> {
-    let Some(home) = std::env::var_os("USERPROFILE").map(PathBuf::from) else { return Vec::new() };
-    [home.join("Documents"), home.join("OneDrive").join("Documents")].into_iter().map(|d| d.join("PCSX2").join("memcards")).filter(|d| d.is_dir()).collect()
+    crate::export_save::pcsx2_data_folders().into_iter().map(|d| d.join("memcards")).filter(|d| d.is_dir()).collect()
 }
 
 /// The cards in a memory card folder: `.ps2` files and folder cards, by name.
@@ -67,7 +70,7 @@ pub fn run(from: Option<PathBuf>, to: &Path) -> Result<Vec<String>, String> {
         None => {
             let found: Vec<PathBuf> = pcsx2_folders().iter().flat_map(|d| cards_in(d)).collect();
             if found.is_empty() {
-                return Err("No PCSX2 memory cards were found in Documents\\PCSX2\\memcards.".into());
+                return Err(format!("No PCSX2 memory cards were found in {}.", crate::export_save::PCSX2_PLACE));
             }
             found
         }

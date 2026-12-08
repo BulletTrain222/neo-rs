@@ -109,7 +109,7 @@ pub fn made() -> Option<String> {
     write_card(&rows).ok()
 }
 
-/// The card in File Explorer, unless a test moved it.
+/// The card shown in the file manager, unless a test moved it.
 pub fn show(path: &str) {
     if std::env::var_os("NEOPETS_CARD_FILE").is_none() {
         crate::report_send::reveal(std::path::Path::new(path));

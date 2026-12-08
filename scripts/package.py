@@ -1,18 +1,24 @@
 """Make a release zip for players (docs/RELEASE.md).
 
-    python scripts/package.py [--no-build] [--out DIR]
+    python scripts/package.py [--no-build] [--out DIR] [--linux]
 
 Builds the game (release, --locked), then writes
 private/release/neo-rs-<version>-windows-x64.zip holding:
   neopets-app.exe, Setup.cmd, README.txt, LICENSE, THIRD-PARTY-LICENSES.txt,
   assets/ (this build's own models), private/README.txt, mods/README.txt (how to add mods).
+With --linux, the Linux build (scripts/build_linux.py; docs/LINUX.md) as
+neo-rs-<version>-linux-x64.tar.gz instead: neopets-app and setup.sh in place of the exe and
+Setup.cmd, the licences of the libraries in the Linux build, Linux text in README.txt.
 No game data goes in: the game reads everything from the player's own ISO.
 """
 import hashlib
+import io
 import json
 import os
 import subprocess
 import sys
+import tarfile
+import time
 import zipfile
 from datetime import date
 from pathlib import Path
@@ -37,10 +43,11 @@ def cargo(*args):
     return run(['cmd', '/c', str(ROOT / 'scripts' / 'cargo.cmd'), *args])
 
 
-def licences():
-    """Every library built into the game (normal dependencies on Windows) with its licence
-    expression and licence texts; identical texts are written once, with the libraries under it."""
-    meta = json.loads(cargo('metadata', '--format-version', '1', '--locked', '--filter-platform', TARGET))
+def licences(target=TARGET):
+    """Every library built into the game (normal dependencies on `target`, Windows unless
+    given) with its licence expression and licence texts; identical texts are written once,
+    with the libraries under it."""
+    meta = json.loads(cargo('metadata', '--format-version', '1', '--locked', '--filter-platform', target))
     by_id = {p['id']: p for p in meta['packages']}
     nodes = {n['id']: n for n in meta['resolve']['nodes']}
     app = next(p['id'] for p in meta['packages'] if p['name'] == 'neopets-app')
@@ -132,7 +139,127 @@ any of them.
 """
 
 
+LINUX_TARGET = 'x86_64-unknown-linux-gnu'
+
+
+def readme_linux(ver, commit):
+    return f"""neo-rs {ver} for Linux (build {commit}, {date.today().isoformat()})
+Neopets: The Darkest Faerie, played from an ISO image of your own game disc.
+
+NOT TESTED YET: this Linux version is built on Windows and has not been run on Linux. It may
+not start, or parts may not work. If so, please say what happened on the GitHub page below
+(and which Linux you use).
+
+You need
+- 64-bit Linux on an x86-64 PC with glibc 2.31 or newer: Ubuntu 20.04 or newer, Debian 11 or
+  newer, Fedora 32 or newer, SteamOS 3 (Steam Deck), Arch and others.
+- A graphics driver with Vulkan (Mesa's RADV or ANV, or NVIDIA's own driver).
+- An ISO image of your own Neopets: The Darkest Faerie disc: USA, version 1.00 (SCUS-97367).
+  No game files come with neo-rs, and no PS2 BIOS or emulator is needed.
+
+First start
+1. Unpack this folder somewhere you can write to (for example ~/Games/neo-rs).
+2. Run setup.sh in it (in a terminal: ./setup.sh). The Setup window opens: choose your ISO
+   with Browse... (it uses zenity or kdialog, which most desktops have) or drop it onto the
+   window. It is checked at once. Leave the shortcuts on if you want a Desktop and an app
+   menu shortcut, then choose Play.
+
+After that, start the game from a shortcut or with ./neopets-app. To choose another ISO or
+make the shortcuts again, run setup.sh.
+
+Steam Deck: do the first start in Desktop Mode. Then, to play in Game Mode, add neopets-app
+to Steam (Steam, Games, Add a Non-Steam Game to My Library, Browse..., choose neopets-app in
+this folder).
+
+Saves from PCSX2: in the Setup window choose Import PS2 saves (or drop a .ps2 memory card onto
+it). PCSX2's cards are looked for in ~/.config/PCSX2 and in the Flatpak's
+~/.var/app/net.pcsx2.PCSX2/config/PCSX2. Your PS2 saves go into empty save slots; none of
+your saves is written over. Slots past 4 show on the load screen with Extra save slots on
+(Options, Mods).
+
+Your saves, settings and the ISO's place are kept in the private folder here: copy it to keep
+them when you move to a newer version.
+
+Playing
+- Keyboard and mouse: move with W A S D, the camera with the mouse, jump with Space, attack
+  with F or a left click, use and talk with E or a right click. Tab opens the item screen,
+  Esc pauses. Every input can be changed under Options, Keyboard & Gamepad; Xbox and
+  PlayStation controllers work.
+- Options also has Display, Gameplay, Sound and Multiplayer pages (split screen for 2 to 4
+  players on one computer, and online play), and a Mods page: the input display, a speedrun
+  timer, extra save slots, readable signs, and the mods you put in the mods folder
+  (mods/README.txt says how).
+- Found a bug? Press End right when it happens, type what went wrong and press Enter, then
+  Enter again: the game packs a report (private/reports/NNN.zip), shows it in the file manager
+  and opens the bug report page on GitHub (a free account is needed). Drag the zip into the
+  page and press Create.
+- If the game closes by itself, private/crash.log says why.
+
+WORK IN PROGRESS: this is not a finished game. You cannot play the whole game from start to
+finish yet: much of the story plays, but some areas, scenes and fights are missing, unfinished
+or broken, and you will run into bugs.
+More, and the source: https://github.com/BulletTrain222/neo-rs
+
+neo-rs is an independent project, released under the 0BSD licence (LICENSE). Neopets is a
+trademark of Neopets, Inc. Neopets: The Darkest Faerie was developed by Idol Minds and
+published by Sony Computer Entertainment America. neo-rs is not affiliated with or endorsed by
+any of them.
+"""
+
+
+def tar_gz(path, top, files, programs):
+    """A .tar.gz of `files` (path: bytes) under the folder `top`; `programs` are made
+    executable. Written whole, with the files' times set to now."""
+    now = int(time.time())
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode='w:gz', compresslevel=9) as t:
+        dirs = sorted({'/'.join(rel.split('/')[:k]) for rel in files for k in range(1, rel.count('/') + 1)})
+        for d in [''] + dirs:
+            info = tarfile.TarInfo(f'{top}/{d}'.rstrip('/'))
+            info.type, info.mode, info.mtime = tarfile.DIRTYPE, 0o755, now
+            t.addfile(info)
+        for rel, data in files.items():
+            info = tarfile.TarInfo(f'{top}/{rel}')
+            info.size, info.mode, info.mtime = len(data), 0o755 if rel in programs else 0o644, now
+            t.addfile(info, io.BytesIO(data))
+    path.write_bytes(buf.getvalue())
+
+
+def main_linux():
+    if '--no-build' not in sys.argv:
+        print('building (release, Linux)...')
+        subprocess.run([sys.executable, str(ROOT / 'scripts' / 'build_linux.py')], cwd=ROOT, check=True)
+    exe = ROOT / 'target' / 'linux' / LINUX_TARGET / 'release' / 'neopets-app'
+    ver = version()
+    commit = run(['git', 'rev-parse', '--short', 'HEAD']).strip()
+    dirty = run(['git', 'status', '--porcelain', '--untracked-files=no', '--', 'crates', 'Cargo.toml', 'Cargo.lock']).strip()
+    if dirty:
+        commit += '+changes'
+    name = f'neo-rs-{ver}-linux-x64'
+    out = ROOT / (sys.argv[sys.argv.index('--out') + 1] if '--out' in sys.argv[:-1] else 'private/release')
+    out.mkdir(parents=True, exist_ok=True)
+    tar_path = out / f'{name}.tar.gz'
+    text, count = licences(LINUX_TARGET)
+    files = {
+        'neopets-app': exe.read_bytes(),
+        'setup.sh': b'#!/bin/sh\n# The Setup window: choose the ISO and make the shortcuts again.\ncd "$(dirname "$0")" && exec ./neopets-app --setup\n',
+        'README.txt': readme_linux(ver, commit).encode('utf-8'),
+        'LICENSE': (ROOT / 'LICENSE').read_bytes().replace(b'\r\n', b'\n'),
+        'THIRD-PARTY-LICENSES.txt': text.encode('utf-8'),
+        'private/README.txt': b'Your saves, settings, the ISO\'s place, bug reports and crash logs are kept here.\n',
+        'mods/README.txt': (ROOT / 'mods' / 'README.md').read_text(encoding='utf-8').replace('\r\n', '\n').encode('utf-8'),
+    }
+    for f in sorted((ROOT / 'assets').rglob('*')):
+        if f.is_file():
+            files['assets/' + f.relative_to(ROOT / 'assets').as_posix()] = f.read_bytes()
+    tar_gz(tar_path, name, files, {'neopets-app', 'setup.sh'})
+    size = tar_path.stat().st_size / 1e6
+    print(f'{tar_path} ({size:.1f} MB): {len(files)} files, build {commit}, {count} libraries in the licence list')
+
+
 def main():
+    if '--linux' in sys.argv:
+        return main_linux()
     if '--no-build' not in sys.argv:
         print('building (release)...')
         # The windowed build (no console beside the game; main.rs), in a folder of its own so the

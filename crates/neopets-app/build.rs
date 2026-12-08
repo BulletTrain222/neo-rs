@@ -1,5 +1,5 @@
 //! The exe's icon and version details on Windows (docs/RELEASE.md; this build's own art, not
-//! from the game disc). The source audit allows no binary files in the repository, so the icon
+//! from the game disc), and on Linux the icon's pixels for the shortcuts (docs/LINUX.md). The source audit allows no binary files in the repository, so the icon
 //! is drawn here from shapes: a night-purple badge in a gold ring, with a gold crescent moon
 //! and a four-pointed sparkle. It is written as an .ico with a resource script beside it in
 //! the build folder, compiled with the Windows SDK's rc.exe and linked into the exe. Without
@@ -12,10 +12,16 @@ fn main() {
     build_commit();
     let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     let env = std::env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
+    let out = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR"));
+    if os == "linux" {
+        // Linux: the icon's pixels (BGRA, 256 x 256), which win_shell.rs writes as a PNG beside
+        // the shortcuts it makes (docs/LINUX.md).
+        std::fs::write(out.join("neo-rs-256.bgra"), pixels(256)).expect("icon pixels written");
+        return;
+    }
     if os != "windows" || env != "msvc" {
         return;
     }
-    let out = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR"));
     let ico = out.join("neo-rs.ico");
     if let Err(e) = std::fs::write(&ico, icon_file(&[16, 20, 24, 32, 40, 48, 64, 128, 256])) {
         println!("cargo:warning=icon not written: {e}");

@@ -1105,6 +1105,8 @@ fn main() {
         .add_plugins(DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
                 title: "neo-rs • Neopets: The Darkest Faerie".into(),
+                // Linux: the name the shortcut's StartupWMClass matches, for the window's icon.
+                name: win_shell::window_name(),
                 // NEOPETS_WINDOW=WxH: the starting window size (diagnostic; 1000 x 600 by default).
                 resolution: std::env::var("NEOPETS_WINDOW")
                     .ok()
