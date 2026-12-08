@@ -38,7 +38,7 @@ impl Group {
         }
     }
 
-    fn word(self) -> &'static str {
+    pub(crate) fn word(self) -> &'static str {
         match self {
             Self::Enemy => "Enemy",
             Self::Npc => "NPC",
@@ -198,7 +198,7 @@ pub fn spawn_panel(mut commands: Commands) {
 }
 
 /// A letter, digit or space for the search line.
-fn typed(key: KeyCode) -> Option<char> {
+pub(crate) fn typed(key: KeyCode) -> Option<char> {
     use KeyCode::*;
     const LETTERS: [KeyCode; 26] = [KeyA, KeyB, KeyC, KeyD, KeyE, KeyF, KeyG, KeyH, KeyI, KeyJ, KeyK, KeyL, KeyM, KeyN, KeyO, KeyP, KeyQ, KeyR, KeyS, KeyT, KeyU, KeyV, KeyW, KeyX, KeyY, KeyZ];
     const DIGITS: [KeyCode; 10] = [Digit0, Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7, Digit8, Digit9];

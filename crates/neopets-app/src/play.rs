@@ -41,6 +41,8 @@ const WHINNY_REGION: u32 = 910;
 const FIRST_WHINNY: usize = usize::MAX;
 /// 956's lying faerie (`glade_faerie_step`): a slot of its own.
 const GLADE_SLOT: u8 = 250;
+/// The level editor's added characters (`Play::sync_added`): a slot of their own.
+const EDIT_SLOT: u8 = 249;
 /// The user's report 352 ("Can you make that static npc lay down on the ground she has a different
 /// pose during the gelert boss fight, I want to use that pose"): 956's faerie is object 2, a posed
 /// model standing at her hut (SPEC-0043 956 Init turns it on by flags 214 and 283); 985, the same
@@ -168,6 +170,9 @@ pub struct World {
     /// whenever they change; the drawn scene is made again then).
     pub scenery: std::collections::BTreeMap<neopets_sim::level_edit::SceneryKey, neopets_sim::level_edit::ObjectEdit>,
     pub scenery_gen: u64,
+    /// The level editor's added things (models, characters and item pickups) by their ids; the
+    /// play brings in the characters and items (`Play::sync_added`), the window draws the models.
+    pub added: std::collections::BTreeMap<u32, neopets_sim::level_edit::Added>,
     neighbours: Neighbours,
     /// Teleport planes (doors), the arrival-door list (tag 0x0E) and the entry records.
     pub planes: Vec<TeleportPlane>,
@@ -323,6 +328,7 @@ impl World {
             obj_edits: HashMap::new(),
             scenery: Default::default(),
             scenery_gen: 0,
+            added: Default::default(),
             neighbours: Neighbours::default(),
             planes: Vec::new(),
             pads: None,
@@ -455,6 +461,7 @@ impl World {
             obj_edits: HashMap::new(),
             scenery: Default::default(),
             scenery_gen: 0,
+            added: Default::default(),
             neighbours: Neighbours::of(&bytes, &chain.chunks),
             planes: ground::teleport_planes(&bytes, &chain.chunks),
             pads: ground::same_world_pads(&bytes, &chain.chunks),
@@ -801,6 +808,7 @@ impl World {
         use neopets_sim::level_edit::Piece;
         self.user_solids = edits.pieces.values().filter_map(|p| if let Piece::Solid(s) = p { Some(*s) } else { None }).collect();
         self.user_boxes = self.user_solids.iter().flat_map(|s| s.boxes()).collect();
+        self.added = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Added(a) = p { Some((id, a.clone())) } else { None }).collect();
         self.obj_edits.clear();
         if self.scenery != edits.scenery {
             static GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -1169,6 +1177,18 @@ pub enum Job {
     /// The movie hand-off with a return transition (SPEC-0026 Playback and handoff, steps 2 and
     /// 6): T reloaded with the pack, landed on at its entry record 0 and made current.
     ReturnTransition(u32),
+}
+
+/// A level editor's added character or item pickup in play (`Play::sync_added`).
+#[derive(Clone, Debug)]
+enum AddedState {
+    /// A character whose region was asked for, and the place it goes to.
+    Waiting(neopets_sim::level_edit::Thing, neopets_sim::level_edit::Place),
+    /// In play: the character's id or the item's token, and the place it was put at.
+    Here(neopets_sim::level_edit::Thing, u64, neopets_sim::level_edit::Place),
+    /// Killed, picked up or not found, and the place it had: back when its world is entered again or the editor
+    /// moves it.
+    Gone(neopets_sim::level_edit::Thing, neopets_sim::level_edit::Place),
 }
 
 /// A region character standing in a world (SPEC-0006 kind-3 placement): drawn at its
@@ -2396,6 +2416,8 @@ pub struct Play {
     dev_group: Option<u64>,
     /// The developer menu's character spawns on their way in: region and record.
     dev_spawns: Vec<(u32, usize)>,
+    /// The level editor's added characters and item pickups in play, by world and added id (`sync_added`).
+    added_here: HashMap<(u32, u32), AddedState>,
     /// 956's lying faerie has been asked for and not arrived yet (`glade_faerie_step`).
     glade_wanted: bool,
     /// The looping-door puzzle of the current world: the puzzle, whether the hero is still touching a pad (a warp lands
@@ -3220,6 +3242,7 @@ impl Play {
             break_family: None,
             dev_group: None,
             dev_spawns: Vec::new(),
+            added_here: HashMap::new(),
             glade_wanted: false,
             stairs: None,
             stair_types,
@@ -11850,6 +11873,10 @@ impl Play {
             self.dev_spawn_loaded(region, loaded);
             return;
         }
+        if slot == EDIT_SLOT {
+            self.added_loaded(pack, region, loaded);
+            return;
+        }
         if slot == GLADE_SLOT {
             self.glade_faerie_loaded(pack, loaded);
             return;
@@ -14266,6 +14293,7 @@ impl Play {
             }
         }
         self.glade_faerie_step();
+        self.sync_added();
         // NEOPETS_TRACE_LEVELS: the level-state bits whenever they change (diagnostic).
         if std::env::var_os("NEOPETS_TRACE_LEVELS").is_some() {
             static LAST: std::sync::Mutex<Option<Vec<u16>>> = std::sync::Mutex::new(None);
@@ -26415,6 +26443,161 @@ impl Play {
     pub fn dev_spawn(&mut self, region: u32, ordinal: usize) {
         self.dev_spawns.push((region, ordinal));
         self.region_wanted.push((self.world.pack, DEV_SPAWN_SLOT, region));
+    }
+
+    /// The level editor's added characters and item pickups (docs/LEVEL-EDITOR.md, part 3; this build's own feature) in
+    /// the current world and its neighbour: each comes when its world is in and its edit doesn't hide it, and goes when
+    /// its edit goes or hides it. A moved one comes again at its new place. A character comes as the developer menu's
+    /// spawns do, with no home world (no entity id, patrol, alarm group or drop), on the ground at its place and facing
+    /// along its turn. One killed or picked up stays gone until its world is entered again. Run each tick and after
+    /// each change in the editor (the game is paused there).
+    pub fn sync_added(&mut self) {
+        use neopets_sim::level_edit::Thing;
+        let mut want: HashMap<(u32, u32), (Thing, neopets_sim::level_edit::Place)> = HashMap::new();
+        for w in [Some(&self.world), self.other.as_ref()].into_iter().flatten() {
+            for (&id, a) in &w.added {
+                if !a.hidden && !matches!(a.thing, Thing::Model { .. }) {
+                    want.insert((w.pack, id), (a.thing.clone(), a.place));
+                }
+            }
+        }
+        // Gone from the play: a character killed or removed, an item picked up or expired.
+        for (key, state) in self.added_here.iter_mut() {
+            if let AddedState::Here(thing, handle, at) = state {
+                let alive = match thing {
+                    Thing::Item { .. } => self.pools.get(&key.0).is_some_and(|p| p.slots.iter().flatten().any(|s| s.token as u64 == *handle)),
+                    _ => self.characters.iter().any(|c| c.id == *handle),
+                };
+                if !alive {
+                    *state = AddedState::Gone(thing.clone(), *at);
+                }
+            }
+        }
+        // Moved (the editor's handles, maybe every frame of a drag): put where it now is, as it was brought in (a
+        // character on the ground under it unless it flies), without reading its region again.
+        for (key, state) in self.added_here.iter_mut() {
+            let Some((t, p)) = want.get(key) else { continue };
+            match state {
+                AddedState::Waiting(was, at) if was == t => *at = *p,
+                AddedState::Here(was, handle, at) if was == t && at != p => {
+                    let f = p.axes()[2];
+                    let facing = [f[0], 0.0, f[2]];
+                    match t {
+                        Thing::Item { .. } => {
+                            if let Some(it) = self.pools.get_mut(&key.0).and_then(|pool| pool.slots.iter_mut().flatten().find(|s| s.token as u64 == *handle)) {
+                                it.position = p.at.into();
+                                it.direction = facing.into();
+                            }
+                        }
+                        _ => {
+                            let world = [&self.world].into_iter().chain(self.other.as_ref()).find(|w| w.pack == key.0);
+                            if let Some(c) = self.characters.iter_mut().find(|c| c.id == *handle) {
+                                let grounded = c.row.as_ref().is_none_or(|r| r.can_fly == 0);
+                                let y = world.filter(|_| grounded).and_then(|w| w.ground_at(p.at[0], p.at[2], p.at[1] + 8.0)).unwrap_or(p.at[1]);
+                                c.position = [p.at[0], y, p.at[2]];
+                                c.facing = facing;
+                                if let Some(e) = c.enemy.as_mut() {
+                                    e.spawn.home = c.position.into();
+                                    e.spawn.facing = facing;
+                                }
+                            }
+                        }
+                    }
+                    *at = *p;
+                }
+                _ => {}
+            }
+        }
+        // No longer wanted or changed: taken out (one brought back by a move comes again below).
+        let keys: Vec<(u32, u32)> = self.added_here.keys().copied().collect();
+        for key in keys {
+            let keep = match (want.get(&key), &self.added_here[&key]) {
+                (Some((t, _)), AddedState::Waiting(was, _) | AddedState::Here(was, _, _)) => t == was,
+                (Some((t, p)), AddedState::Gone(was, at)) => t == was && p == at,
+                (None, _) => false,
+            };
+            if keep {
+                continue;
+            }
+            if let Some(AddedState::Here(thing, handle, _)) = self.added_here.remove(&key) {
+                match thing {
+                    Thing::Item { .. } => {
+                        if let Some(pool) = self.pools.get_mut(&key.0) {
+                            for s in pool.slots.iter_mut().filter(|s| s.is_some_and(|s| s.token as u64 == handle)) {
+                                *s = None;
+                            }
+                        }
+                    }
+                    _ => self.characters.retain(|c| c.id != handle),
+                }
+            }
+        }
+        for (key, (thing, place)) in want {
+            if self.added_here.contains_key(&key) {
+                continue;
+            }
+            match thing {
+                Thing::Item { id } => {
+                    let Ok(id) = u16::try_from(id) else { continue };
+                    let f = place.axes()[2];
+                    let spawn = neopets_sim::items::Spawn { id, point: place.at, placed: true, charm: self.item_kind(id) == 17, s0: 1.0, s1: 1.0, delay: 0.0, larg: -1.0, direction: Some([f[0], 0.0, f[2]]), flag: 0, map: 0, price: 0 };
+                    let state = if self.spawn_item_any(key.0, spawn) {
+                        // The newest slot's token is the one just spawned.
+                        match self.pools.get(&key.0).and_then(|p| p.slots.iter().flatten().map(|s| s.token).max()) {
+                            Some(token) => AddedState::Here(thing, token as u64, place),
+                            None => AddedState::Gone(thing, place),
+                        }
+                    } else {
+                        AddedState::Gone(thing, place)
+                    };
+                    self.added_here.insert(key, state);
+                }
+                Thing::Character { region, .. } => {
+                    // One request brings every character of that region waiting in that world.
+                    let asked = self.added_here.iter().any(|(k, s)| k.0 == key.0 && matches!(s, AddedState::Waiting(Thing::Character { region: r, .. }, _) if *r == region));
+                    if !asked {
+                        self.region_wanted.push((key.0, EDIT_SLOT, region));
+                    }
+                    self.added_here.insert(key, AddedState::Waiting(thing, place));
+                }
+                Thing::Model { .. } => {}
+            }
+        }
+    }
+
+    /// A region asked for by `sync_added` arrives: its waiting characters in that world are bound at their places.
+    #[allow(clippy::type_complexity)]
+    fn added_loaded(&mut self, pack: u32, region: u32, loaded: Vec<(neopets_data::region::Placement, ModelData, HeroAnim, Option<neopets_data::monster::Row>, Option<neopets_data::monster::Tuning>)>) {
+        use neopets_sim::level_edit::Thing;
+        let waiting: Vec<((u32, u32), Thing, neopets_sim::level_edit::Place)> = self
+            .added_here
+            .iter()
+            .filter(|(k, s)| k.0 == pack && matches!(s, AddedState::Waiting(Thing::Character { region: r, .. }, _) if *r == region))
+            .map(|(k, s)| match s {
+                AddedState::Waiting(t, p) => (*k, t.clone(), *p),
+                _ => unreachable!(),
+            })
+            .collect();
+        for (key, thing, place) in waiting {
+            let Thing::Character { ordinal, .. } = thing else { continue };
+            let Some((pl, model, anim, row, tuning)) = loaded.iter().find(|l| l.0.ordinal == ordinal as usize).cloned() else {
+                self.last_boss = format!("level editor: no character {ordinal} in region {region}");
+                self.added_here.insert(key, AddedState::Gone(thing, place));
+                continue;
+            };
+            let mut pl = pl;
+            let f = place.axes()[2];
+            pl.position = place.at;
+            pl.facing = [f[0], 0.0, f[2]];
+            pl.summon = false;
+            pl.ai_code = 0;
+            pl.emerge_distance = 0.0;
+            pl.words = [u32::MAX, 0, 0, 0, 0, 0, 0, 0];
+            pl.alarm = 0xFF;
+            pl.drop = -1;
+            let id = self.bind_character(pack, EDIT_SLOT, u32::MAX, pl, (model, anim, row, tuning), None);
+            self.added_here.insert(key, AddedState::Here(thing, id, place));
+        }
     }
 
     /// The developer menu's Spawn a Whinny (the user's request of 2026-12-07): the farm herd's

@@ -89,6 +89,9 @@ pub struct DevMenu {
     /// The level editor is up and has the keys and mouse (level_editor.rs), and the menu's row
     /// asks it to open.
     pub editor_open: bool,
+    /// The level editor takes the keyboard (a number typed, or the Add window's search): the
+    /// free camera's keys wait.
+    pub editor_typing: bool,
     pub want_editor: bool,
 }
 
@@ -109,7 +112,7 @@ impl Default for DevMenu {
         // NEOPETS_DEBUG holding "menu": the menu open from the start, for a picture of it.
         let open = std::env::var("NEOPETS_DEBUG").is_ok_and(|v| v.contains("menu"));
         let cursor = read_cursor(&std::fs::read_to_string(CURSOR_FILE).unwrap_or_default());
-        Self { debug: crate::debug_tools::Switches::from_env(), want_picker: false, picking: false, group_at: 0, group: None, extra_at: 0, warp_point: None, haste_drag: None, open, cursor, saved_cursor: cursor, amount: 0, item: 0, flag: 0, warp_at: 0, warp: None, boss_at: 0, boss: None, attack_at: 0, speed: NORMAL, step: false, start: 0, free: None, note: String::new(), toast: None, weapon_at: 0, armour_at: 0, shield_at: 0, states_open: false, clicked: false, click_step: 0, swallow: false, editing: None, warp_names: Default::default(), quests: None, editor_open: false, want_editor: false }
+        Self { debug: crate::debug_tools::Switches::from_env(), want_picker: false, picking: false, group_at: 0, group: None, extra_at: 0, warp_point: None, haste_drag: None, open, cursor, saved_cursor: cursor, amount: 0, item: 0, flag: 0, warp_at: 0, warp: None, boss_at: 0, boss: None, attack_at: 0, speed: NORMAL, step: false, start: 0, free: None, note: String::new(), toast: None, weapon_at: 0, armour_at: 0, shield_at: 0, states_open: false, clicked: false, click_step: 0, swallow: false, editing: None, warp_names: Default::default(), quests: None, editor_open: false, editor_typing: false, want_editor: false }
     }
 }
 
@@ -439,7 +442,7 @@ fn area(dev: &DevMenu, pack: u32) -> Option<&str> {
     dev.warp_names.get(&pack).map(String::as_str).filter(|n| !n.is_empty())
 }
 
-fn worlds(p: &crate::play::Play) -> Vec<u32> {
+pub(crate) fn worlds(p: &crate::play::Play) -> Vec<u32> {
     let mut v: Vec<u32> = p.world_keys.0.iter().copied().filter(|&k| k > 0).collect();
     v.sort_unstable();
     v.dedup();
@@ -1316,10 +1319,11 @@ pub fn free_camera(time: Res<Time>, keys: Res<ButtonInput<KeyCode>>, mouse: Res<
     // In the level editor, as in Unity, the letter keys fly only while the right mouse button is held (W, E and
     // R pick its tools otherwise); the arrow keys always move.
     let letters = !dev.editor_open || mouse.pressed(MouseButton::Right);
+    let typing = dev.editor_open && dev.editor_typing;
     let Some(fc) = dev.free.as_mut() else { return };
     let dt = time.delta_secs().min(0.1);
     if !open {
-        let key = |k: &[KeyCode]| if k.iter().any(|&c| keys.pressed(c) && (letters || !matches!(c, KeyCode::KeyW | KeyCode::KeyA | KeyCode::KeyS | KeyCode::KeyD | KeyCode::KeyE | KeyCode::KeyQ))) { 1.0 } else { 0.0 };
+        let key = |k: &[KeyCode]| if !typing && k.iter().any(|&c| keys.pressed(c) && (letters || !matches!(c, KeyCode::KeyW | KeyCode::KeyA | KeyCode::KeyS | KeyCode::KeyD | KeyCode::KeyE | KeyCode::KeyQ))) { 1.0 } else { 0.0 };
         let turn = 1.6 * dt;
         fc.yaw += (key(&[KeyCode::KeyJ]) - key(&[KeyCode::KeyL])) * turn;
         fc.pitch += (key(&[KeyCode::KeyI]) - key(&[KeyCode::KeyK])) * turn;

@@ -63,6 +63,8 @@ mod setup;
 mod win_shell;
 mod play;
 mod level_editor;
+mod level_add;
+mod added_view;
 
 use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageSampler;
@@ -1129,6 +1131,8 @@ fn main() {
         }).set(bevy::render::RenderPlugin { render_creation: render_settings().into(), ..default() }))
         .init_resource::<dev_menu::DevMenu>()
         .init_resource::<level_editor::Editor>()
+        .init_resource::<added_view::AddedModels>()
+        .init_resource::<level_add::AddWindow>()
         .insert_gizmo_config(level_editor::EditorHandles, level_editor::handle_config())
         .init_resource::<level_editor::SceneStore>()
         .init_resource::<states_menu::StatesMenu>()
@@ -1213,7 +1217,8 @@ fn main() {
     // the outlines after the free camera has placed the view, and the solids' blocks in play.
     app.add_systems(Update, level_editor::editor_keys.after(bindings::read_pad).before(dev_menu::dev_input));
     app.add_systems(Update, (level_editor::editor_test, level_editor::editor_mouse, level_editor::editor_panel, level_editor::editor_draw).chain().after(dev_menu::free_camera));
-    app.add_systems(Update, level_editor::sync_solids.after(step_sim));
+    app.add_systems(Update, (level_add::add_input.after(level_editor::editor_keys).after(level_editor::editor_test).before(level_editor::editor_mouse), level_add::add_show.after(level_add::add_input)));
+    app.add_systems(Update, (level_editor::sync_solids, added_view::sync_added_models).after(step_sim));
     app.init_resource::<book_view::BookView>();
     app.add_systems(Update, book_view::sync_book.after(play_frame));
     app.add_systems(Update, pick_view::pick.after(play_frame));
@@ -3271,10 +3276,12 @@ struct AutoplayStart(bool);
 
 /// NEOPETS_PRESS="F1@4,F3@4.5" (diagnostic): each function key pressed for one frame that many
 /// seconds after the start, for checks of the developer keys (Dev mode) in a hidden window. Up,
-/// Down, Left, Right, Enter, Escape, Insert and Delete are taken too, to work the developer menu's
-/// rows and the level editor.
+/// Down, Left, Right, Enter, Escape, Insert, Delete, Tab, Backspace and the letters A to Z are
+/// taken too, to work the developer menu's rows and the level editor.
 fn press_keys(time: Res<Time<bevy::time::Real>>, mut keys: ResMut<ButtonInput<KeyCode>>, mut plan: Local<Option<Vec<(KeyCode, f32, u8)>>>) {
     const F: [KeyCode; 12] = [KeyCode::F1, KeyCode::F2, KeyCode::F3, KeyCode::F4, KeyCode::F5, KeyCode::F6, KeyCode::F7, KeyCode::F8, KeyCode::F9, KeyCode::F10, KeyCode::F11, KeyCode::F12];
+    use KeyCode::*;
+    const LETTERS: [KeyCode; 26] = [KeyA, KeyB, KeyC, KeyD, KeyE, KeyF, KeyG, KeyH, KeyI, KeyJ, KeyK, KeyL, KeyM, KeyN, KeyO, KeyP, KeyQ, KeyR, KeyS, KeyT, KeyU, KeyV, KeyW, KeyX, KeyY, KeyZ];
     let plan = plan.get_or_insert_with(|| {
         std::env::var("NEOPETS_PRESS")
             .unwrap_or_default()
@@ -3290,6 +3297,9 @@ fn press_keys(time: Res<Time<bevy::time::Real>>, mut keys: ResMut<ButtonInput<Ke
                     "Escape" => KeyCode::Escape,
                     "Insert" => KeyCode::Insert,
                     "Delete" => KeyCode::Delete,
+                    "Tab" => KeyCode::Tab,
+                    "Backspace" => KeyCode::Backspace,
+                    k if k.len() == 1 && k.as_bytes()[0].is_ascii_uppercase() => LETTERS[(k.as_bytes()[0] - b'A') as usize],
                     k => *F.get(k.strip_prefix('F')?.parse::<usize>().ok()?.checked_sub(1)?)?,
                 };
                 Some((key, at.trim().parse().ok()?, 0))
@@ -6125,7 +6135,7 @@ fn sync_characters(
     mut skinned: Local<std::collections::HashMap<u64, Vec<(Handle<Mesh>, usize)>>>,
     mut generation: Local<u32>,
     mut rigid: Local<std::collections::HashMap<u64, (Vec<(Handle<Mesh>, usize)>, bool)>>,
-    mut kids: Local<std::collections::HashMap<u64, (Vec<Entity>, Option<(u64, bool)>)>>,
+    mut kids: Local<std::collections::HashMap<u64, (Vec<Entity>, Option<(u64, bool, Transform)>)>>,
     seen: Query<&ViewVisibility>,
     cameras: Query<&GlobalTransform, (With<Camera3d>, Without<gpu_skin::SkinJoint>, Without<crate::water_reflect::MirrorCam>)>,
     (skin_assets, mut joint_query, mut gpu_joints): (Res<gpu_skin::SkinAssets>, Query<&mut GlobalTransform, With<gpu_skin::SkinJoint>>, Local<std::collections::HashMap<u64, Vec<Entity>>>),
@@ -6327,7 +6337,8 @@ fn sync_characters(
         // skinned), and when a game tick has run or its flash changed since the last skin.
         let hidden = c.inactive || c.enemy.as_ref().is_some_and(|e| e.lock_vetoed(c.anim.clip_state().action));
         let Some((children, stamp)) = kids.get_mut(&c.id) else { continue };
-        let now = (p.ticks, c.flash > 0);
+        // The root's place too: a character moved while the game is paused (the level editor) is skinned again.
+        let now = (p.ticks, c.flash > 0, character_root_transform(p, c));
         let on_screen = children.iter().any(|&k| seen.get(k).is_ok_and(|v| v.get()));
         // NEOPETS_PERF_NOSKIP: skin every character every frame, as before (diagnostic).
         static NOSKIP: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -6337,7 +6348,7 @@ fn sync_characters(
         // re-skins at once.
         let d = eye.map_or(0.0, |e| e.distance(Vec3::from(c.position)));
         let every: u64 = if d < 25.0 { 1 } else if d < 60.0 { 2 } else { 4 };
-        let due = stamp.is_none_or(|(t, f)| f != now.1 || (p.ticks >= t + every && (p.ticks + c.id) % every == 0) || p.ticks >= t + 2 * every);
+        let due = stamp.is_none_or(|(t, f, _)| f != now.1 || (p.ticks >= t + every && (p.ticks + c.id) % every == 0) || p.ticks >= t + 2 * every);
         // NEOPETS_PERF_FREEZE: characters skinned once only (diagnostic, to measure uploads).
         static FREEZE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         let freeze = *FREEZE.get_or_init(|| std::env::var_os("NEOPETS_PERF_FREEZE").is_some());
@@ -6349,7 +6360,7 @@ fn sync_characters(
             }
             *stamp = Some(now);
             let lights = p.lights(Some(c.id), c.position);
-            let root = character_root_transform(p, c).compute_affine();
+            let root = now.2.compute_affine();
             // SPEC-0046 Open question 92 (correction pass): a region character's body draw is
             // queued with the plain camera position C as its reference point (nothing
             // subtracted), so its shine vector is normalize(C - P); only the hero's is C - Q - P.
@@ -6368,10 +6379,18 @@ fn sync_characters(
             if std::env::var("NEOPETS_REST_POSE").is_ok_and(|n| n == c.name) {
                 skin.iter_mut().for_each(|m| *m = neopets_data::anim::Affine::IDENTITY);
             }
+            let mut wrote = false;
             for (e, m) in js.iter().zip(gpu_skin::joint_matrices(&root, &skin, &look)) {
                 if let Ok(mut g) = joint_query.get_mut(*e) {
                     set_if(&mut g, m);
+                    wrote = true;
                 }
+            }
+            // On the frame it is made the joints aren't spawned yet: skinned on the next frame, not
+            // the next tick (none comes while the game is paused, as under the developer menu and
+            // the level editor).
+            if !wrote {
+                *stamp = None;
             }
             continue;
         }

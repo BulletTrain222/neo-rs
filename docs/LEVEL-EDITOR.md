@@ -64,10 +64,20 @@ event 4 box at 5 1 5 size 2 2 2 once if flag 300 off do show 2; flag 300 on; tex
    - undo and redo, and save.
 2. **Solids** (built 2026-12-08). Boxes and ramps that the hero stands on and walks into, and the
    camera keeps out of. They show in play as plain stone blocks (this build's own look).
-3. **Placing things from the disc:**
-   - any level's placed object as a model;
-   - any character or enemy (the developer spawner's list: region and record);
-   - item pickups.
+3. **Placing things from the disc** (built 2026-12-08). A (or the panel's Add button) opens the
+   Add window on the right, with three lists read from the disc when it first opens:
+   - **Characters:** the developer spawner's list (each named record once: region and record);
+   - **Models:** every world's placed objects that have a model, named by the world's area and
+     the object's number, with its rough size (this world's first);
+   - **Items:** every named item.
+
+   Type to search (names and the grey details, so "909" finds that world's models), Tab or the
+   tabs to switch lists, Up/Down, Page Up/Down or the wheel to move, Enter or a click to add, Esc
+   or a click outside to close. The thing goes ahead of the camera on the floor, facing it, and
+   is picked, so the handles move it at once. A model comes at the size it has in its own level,
+   with its box's middle on the spot and its bottom on the floor. An item whose model isn't in
+   this world isn't added (the window says so): most items' models come with the levels that use
+   them, and only the coins, potions and a few others are everywhere.
 4. **Events.** An area (box or cylinder) whose actions run when the hero walks in:
    - warp to a level and entry;
    - a text box;
@@ -113,6 +123,8 @@ event 4 box at 5 1 5 size 2 2 2 once if flag 300 off do show 2; flag 300 on; tex
   and R pick the tools otherwise). The arrow keys always move. The wheel zooms (Shift faster),
   and F looks at the picked thing from far enough off to see all of it.
 - **Numbers.** Click one in the panel to type it, or turn the wheel over it (Alt: finer).
+- **A** opens the Add window (part 3). While it's up it has the keys, and the view can't be
+  picked.
 - Not like Unity: there's no handle for turning about the view's direction, no grid snapping
   of the place itself (Ctrl snaps the change), and no Pivot/Center switch (always Center).
 
@@ -141,6 +153,17 @@ event 4 box at 5 1 5 size 2 2 2 once if flag 300 off do show 2; flag 300 on; tex
 
   `World::probe` also returns the highest solid top at or under its ceiling, so the hero's
   ground and the camera's ground clearance see them.
+- **Added things.** The world keeps its added things (`World::added`), and `Play::sync_added`
+  brings them in, moves them and takes them out whenever the edits change, and on every tick:
+  - a model is drawn by `added_view` (its parts read from its own world's pack and built as the
+    worlds build their blocks), at its place's matrix;
+  - a character's region is loaded as the developer spawner's are (slot 249), and the record
+    bound at its place without its home world (no entity number, patrol, alarm group or drop);
+  - an item is put in the world's item pool as a placed pickup.
+
+  A moved character or item is moved in place (the region isn't read again), so a drag is
+  smooth. A character made while the game is paused is skinned on its next frame, and again
+  when it moves, so the editor shows it.
 - **Events** are tested once per tick against the hero's feet, after the level's own triggers.
 
 ## Known limits
@@ -158,3 +181,12 @@ event 4 box at 5 1 5 size 2 2 2 once if flag 300 off do show 2; flag 300 on; tex
 - **Ramps.** A ramp steeper than about 25.8 degrees can't be walked up; its top is a wall.
 - **Enemies and townsfolk.** They walk on the level's navigation mesh. Until part 4 they don't
   see the user's solids.
+- **Added models are looks only.** They have no floors or walls; a solid can stand in. Some
+  draw darker than in their own level (their light is the world's they're put in).
+- **Added characters and items come back each visit.** A character killed or an item picked up
+  is there again the next time the world loads, as the file still has it.
+- **Added characters stand still in the editor.** They show in their rest pose until the game
+  runs (a character's pose comes from its animation's next tick). Some wait hidden until the
+  hero comes near (the Flower Monsters), as in their own levels.
+- **A model's place can read far off.** Many objects' own centre is far from their mesh, so the
+  At numbers of an added model can be large; the handles are on its box's middle.

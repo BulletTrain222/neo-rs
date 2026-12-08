@@ -13,7 +13,7 @@ use bevy::input::mouse::{AccumulatedMouseScroll, MouseScrollUnit};
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use neopets_data::model::{MeshPart, ModelData};
-use neopets_sim::level_edit::{Edits, ObjectEdit, Piece, Place, SceneryKey, Shape, Solid};
+use neopets_sim::level_edit::{Added, Edits, ObjectEdit, Piece, Place, SceneryKey, Shape, Solid, Thing};
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -410,7 +410,7 @@ pub struct Editor {
     leave: bool,
     /// NEOPETS_EDITOR_TEST's cursor (fractions of the window) and its actions for this frame.
     test_cursor: Option<Vec2>,
-    test_do: Vec<String>,
+    pub(crate) test_do: Vec<String>,
     /// NEOPETS_EDITOR_TEST's Shift key, held between `shift` actions.
     test_shift: bool,
     /// The world's scene model as the disc builds it (`SceneStore`), for its scenery pieces.
@@ -422,6 +422,11 @@ pub struct Editor {
     tool: Tool,
     local: bool,
     hover: Option<Grip>,
+    /// The Add window is up (`level_add`; the editor's keys wait), or was asked for (A, or its button).
+    pub adding: bool,
+    pub want_add: bool,
+    /// The boxes of the added models read so far, in their own frames, by (pack, object) (`added_view`).
+    pub models: HashMap<(u32, u32), (Vec3, Vec3)>,
 }
 
 impl Editor {
@@ -437,8 +442,34 @@ impl Editor {
             for o in e.objects.values_mut().chain(e.scenery.values_mut()) {
                 o.hidden = false;
             }
+            for p in e.pieces.values_mut() {
+                if let Piece::Added(a) = p {
+                    a.hidden = false;
+                }
+            }
         }
         e
+    }
+
+    /// An added thing's box: its frame and its low and high corners there. A model's is its points' box under its
+    /// place (a unit box until it has been read); a character's and an item's stand on their place, turned with it.
+    fn added_box(&self, a: &Added) -> (Mat4, Vec3, Vec3) {
+        let upright = Mat4::from_translation(Vec3::from(a.place.at)) * Mat4::from_rotation_y(a.place.turn[0].to_radians());
+        match a.thing {
+            Thing::Model { pack, object } => match self.models.get(&(pack, object)) {
+                Some(&(lo, hi)) => (Mat4::from_cols_array(&a.place.matrix()), lo, hi),
+                None => (Mat4::from_cols_array(&a.place.matrix()), Vec3::splat(-0.5), Vec3::splat(0.5)),
+            },
+            Thing::Character { .. } => (upright, Vec3::new(-0.8, 0.0, -0.8), Vec3::new(0.8, 3.0, 0.8)),
+            Thing::Item { .. } => (upright, Vec3::new(-0.5, 0.0, -0.5), Vec3::new(0.5, 1.0, 0.5)),
+        }
+    }
+
+    fn added(&self, id: u32) -> Option<&Added> {
+        match self.edits.pieces.get(&id)? {
+            Piece::Added(a) => Some(a),
+            _ => None,
+        }
     }
 
     /// A piece of the world's scenery.
@@ -460,6 +491,8 @@ impl Editor {
         if let Some(w) = play.other.as_mut().filter(|w| w.pack == self.pack) {
             w.apply_edits(&e);
         }
+        // The added characters and items come, go and move now: the game is paused.
+        play.sync_added();
     }
 
     fn save_now(&mut self) {
@@ -556,7 +589,11 @@ impl Editor {
             }
             Sel::Piece(id) => match self.edits.pieces.get(&id) {
                 Some(Piece::Solid(s)) => format!("{} {id}", if s.shape == Shape::Ramp { "Ramp" } else { "Box" }),
-                Some(Piece::Added(_)) => format!("Added thing {id}"),
+                Some(Piece::Added(a)) => match a.thing {
+                    Thing::Model { pack, object } => format!("Added model {id}: object {object} of world {pack}"),
+                    Thing::Character { region, ordinal } => format!("Added character {id}: record {ordinal} of region {region}"),
+                    Thing::Item { id: item } => format!("Added item pickup {id}: item {item}"),
+                },
                 Some(Piece::Event(_)) => format!("Event area {id}"),
                 None => "Nothing".into(),
             },
@@ -617,7 +654,11 @@ impl Editor {
                 let m = self.edits.scenery.get(&k).and_then(|e| e.place).map_or(Mat4::IDENTITY, |p| q.delta(&p));
                 Some(corners(m, q.lo, q.hi - q.lo))
             }
-            Sel::Piece(_) => {
+            Sel::Piece(id) => {
+                if let Some(a) = self.added(id) {
+                    let (m, lo, hi) = self.added_box(a);
+                    return Some(corners(m, lo, hi - lo));
+                }
                 let p = self.place_of(play, sel)?;
                 let s = Vec3::from(p.size);
                 Some((Vec3::from(p.point([0.0, s.y / 2.0, 0.0])), s.length() / 2.0))
@@ -728,6 +769,7 @@ pub struct EditorValue(usize);
 pub enum EditorButton {
     Tool(Tool),
     Space,
+    Add,
     NewBox,
     NewRamp,
     ShowHidden,
@@ -755,6 +797,7 @@ fn font(size: f32) -> TextFont {
 const HELP: &str = "Camera: hold the right mouse button to look and fly (WASD, E/Q up and down, Shift faster); arrow keys move, the wheel zooms, F looks at what is picked\n\
 Handles: W move, E rotate, R scale, X world or own axes. Drag an arrow to move along it, a square to move across it, a ring to turn, a cube to size; hold Ctrl to snap\n\
 Mouse: click picks (Shift+click picks more); dragging the thing itself moves it across the floor\n\
+A adds a thing from the disc ahead of the camera: a character, a model from any level, or an item\n\
 Numbers: click one to type it, or turn the wheel over it (Alt: finer)\n\
 Keys: Delete hides or removes, G drops to the floor, Ctrl+D copies, Ctrl+Z / Ctrl+Y undo and redo, H shows hidden things, Insert leaves";
 
@@ -785,6 +828,7 @@ fn spawn_panel(commands: &mut Commands) {
                 button(row, "Axes: world (X)", EditorButton::Space);
             });
             ui.spawn(Node { flex_direction: FlexDirection::Row, margin: UiRect::vertical(px(4)), ..default() }).with_children(|row| {
+                button(row, "Add (A)", EditorButton::Add);
                 button(row, "New box", EditorButton::NewBox);
                 button(row, "New ramp", EditorButton::NewRamp);
                 button(row, "Show hidden: off", EditorButton::ShowHidden);
@@ -809,6 +853,7 @@ fn spawn_panel(commands: &mut Commands) {
             });
             ui.spawn((Text::default(), font(13.0), TextColor(ON), EditorNote));
         });
+    crate::level_add::spawn_window(commands);
 }
 
 /// A digit, point or minus sign for a typed number.
@@ -843,10 +888,16 @@ pub fn editor_keys(
     time: Res<Time>,
     store: Res<SceneStore>,
     movies: Option<Res<crate::movie_view::Movies>>,
+    models: Res<crate::added_view::AddedModels>,
 ) {
     let Some(mut play) = play else { return };
     let play = &mut play.play;
     ed.note_left -= time.delta_secs();
+    // The free camera's keys wait while a number or the Add window's search is typed.
+    dev.editor_typing = ed.open && (ed.adding || ed.typing.is_some());
+    if models.len() != ed.models.len() {
+        ed.models = models.boxes().collect();
+    }
     // Not over the menus or a movie.
     let in_game = menu.as_deref().is_none_or(|m| m.flow.game_on) && !play.menu_open && !movies.as_deref().is_some_and(|m| m.playing());
     let asked = std::mem::take(&mut dev.want_editor);
@@ -872,6 +923,8 @@ pub fn editor_keys(
         }
         ed.open = false;
         ed.drag = None;
+        ed.adding = false;
+        dev.editor_typing = false;
         dev.free = None;
         dev.note_end(ed.speed);
         dev.editor_open = false;
@@ -888,6 +941,19 @@ pub fn editor_keys(
     // The free camera stays on while the editor is up.
     if dev.free.is_none() {
         dev.free = cameras.iter().next().map(FreeCam::from_transform);
+    }
+    // A picked piece taken away (an undo of its adding) is let go.
+    {
+        let Editor { selected, also, edits, .. } = &mut *ed;
+        let gone = |s: &Sel| matches!(s, Sel::Piece(id) if !edits.pieces.contains_key(id));
+        if selected.as_ref().is_some_and(gone) {
+            *selected = None;
+        }
+        also.retain(|s| !gone(s));
+    }
+    // The Add window has the keys while it is up (`level_add`).
+    if ed.adding {
+        return;
     }
     let ctrl = keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]);
     // A number being typed into a field.
@@ -954,6 +1020,9 @@ pub fn editor_keys(
         if keys.just_pressed(KeyCode::KeyF) {
             focus(&mut ed, play, &mut dev);
         }
+        if keys.just_pressed(KeyCode::KeyA) {
+            ed.want_add = true;
+        }
     }
     let Some(sel) = ed.selected else { return };
     if keys.just_pressed(KeyCode::Delete) {
@@ -967,10 +1036,21 @@ pub fn editor_keys(
             if let Some(piece) = ed.edits.pieces.get(&id).cloned() {
                 let new = ed.edits.next_id();
                 let mut piece = piece;
-                if let Piece::Solid(s) = &mut piece {
-                    let [x, ..] = s.place.axes();
-                    let w = s.place.size[0];
-                    s.place.at = (Vec3::from(s.place.at) + Vec3::from(x) * w).to_array();
+                // The copy stands beside the first, a width along its own x.
+                let width = match &piece {
+                    Piece::Added(a) => {
+                        let (m, lo, hi) = ed.added_box(a);
+                        (m.transform_vector3(Vec3::X * (hi.x - lo.x))).length().max(1.0)
+                    }
+                    Piece::Solid(s) => s.place.size[0],
+                    Piece::Event(e) => e.place.size[0],
+                };
+                match &mut piece {
+                    Piece::Solid(Solid { place, .. }) | Piece::Added(Added { place, .. }) => {
+                        let [x, ..] = place.axes();
+                        place.at = (Vec3::from(place.at) + Vec3::from(x) * width).to_array();
+                    }
+                    Piece::Event(_) => {}
                 }
                 ed.change(play, |e| {
                     e.pieces.insert(new, piece);
@@ -1075,6 +1155,11 @@ fn to_floor(ed: &mut Editor, play: &mut crate::play::Play, sel: Sel) {
             });
             low.unwrap_or(p.at[1])
         }
+        // An added model's lowest corner; characters and items stand on their place.
+        Sel::Piece(id) if ed.added(id).is_some_and(|a| matches!(a.thing, Thing::Model { .. })) => {
+            let (m, lo, hi) = ed.added_box(ed.added(id).expect("checked"));
+            (0..8).map(|k| m.transform_point3(lo + (hi - lo) * Vec3::new((k & 1) as f32, ((k >> 1) & 1) as f32, ((k >> 2) & 1) as f32)).y).fold(f32::MAX, f32::min)
+        }
         Sel::Scenery(_) | Sel::Piece(_) => p.at[1],
     };
     let except = if let Sel::Piece(id) = sel { Some(id) } else { None };
@@ -1088,19 +1173,47 @@ fn to_floor(ed: &mut Editor, play: &mut crate::play::Play, sel: Sel) {
     }
 }
 
-/// A new solid ahead of the camera, standing on the floor there, turned to face away from it.
-fn new_solid(ed: &mut Editor, play: &mut crate::play::Play, camera: &Transform, shape: Shape) {
+/// Where a new thing goes ahead of the camera: where the view's centre meets the floor within 80 units (else 14
+/// ahead), on the floor there (x and z snapped to 0.25), and the camera's heading in degrees (snapped to 15).
+fn spot_ahead(ed: &Editor, play: &crate::play::Play, camera: &Transform) -> ([f32; 3], f32) {
     let f = camera.forward().as_vec3();
     let flat = Vec3::new(f.x, 0.0, f.z).normalize_or(Vec3::Z);
-    // Where the view's centre meets the floor within 80 units, else 14 ahead.
     let spot = (1..=80)
         .map(|k| camera.translation + f * k as f32)
         .find(|p| ed.floor_under(play, p.x, p.z, p.y + 0.5, None).is_some_and(|h| p.y <= h + 0.5))
         .unwrap_or(camera.translation + flat * 14.0);
     let yaw = snap(flat.x.atan2(flat.z).to_degrees(), 15.0);
     let floor = ed.floor_under(play, spot.x, spot.z, camera.translation.y, None).unwrap_or(spot.y - 6.0);
+    ([snap(spot.x, 0.25), floor, snap(spot.z, 0.25)], yaw)
+}
+
+/// A thing from the disc added ahead of the camera, facing it (the Add window, `level_add`), and picked. A model's
+/// own centre can be far from its mesh (`bounds`, its box in its own frame): the box's middle goes on the spot and its
+/// bottom on the floor.
+pub(crate) fn add_thing(ed: &mut Editor, play: &mut crate::play::Play, camera: &Transform, thing: Thing, size: [f32; 3], bounds: Option<(Vec3, Vec3)>, name: &str) {
+    let (at, yaw) = spot_ahead(ed, play, camera);
+    let mut place = Place { at, turn: [wrap_degrees(yaw + 180.0), 0.0, 0.0], size };
+    if let Some((lo, hi)) = bounds {
+        let base = Mat4::from_cols_array(&place.matrix()).transform_point3(Vec3::new((lo.x + hi.x) / 2.0, lo.y, (lo.z + hi.z) / 2.0));
+        place.at = (Vec3::from(at) * 2.0 - base).to_array().map(|v| (v * 100.0).round() / 100.0);
+        if let Thing::Model { pack, object } = thing {
+            ed.models.insert((pack, object), (lo, hi));
+        }
+    }
+    let id = ed.edits.next_id();
+    ed.change(play, |e| {
+        e.pieces.insert(id, Piece::Added(Added { thing, place, hidden: false }));
+    });
+    ed.selected = Some(Sel::Piece(id));
+    ed.also.clear();
+    ed.say(format!("{name} added ({id})"));
+}
+
+/// A new solid ahead of the camera, standing on the floor there, turned to face away from it.
+fn new_solid(ed: &mut Editor, play: &mut crate::play::Play, camera: &Transform, shape: Shape) {
+    let (at, yaw) = spot_ahead(ed, play, camera);
     let size = if shape == Shape::Ramp { [4.0, 2.0, 8.0] } else { [4.0, 2.0, 4.0] };
-    let place = Place { at: [snap(spot.x, 0.25), floor, snap(spot.z, 0.25)], turn: [wrap_degrees(yaw), 0.0, 0.0], size };
+    let place = Place { at, turn: [wrap_degrees(yaw), 0.0, 0.0], size };
     let id = ed.edits.next_id();
     ed.change(play, |e| {
         e.pieces.insert(id, Piece::Solid(Solid { shape, place }));
@@ -1122,9 +1235,9 @@ pub fn editor_mouse(
     meshes: Res<Assets<Mesh>>,
     shapes: Query<(&Mesh3d, &GlobalTransform, &ViewVisibility)>,
     roots: Query<(&crate::ObjectRoot, &Children)>,
+    added_roots: Query<(&crate::added_view::AddedRoot, &Children)>,
     descendants: Query<&Children>,
-    panel: Query<&Interaction, With<EditorPanel>>,
-    buttons: Query<(&Interaction, &EditorButton)>,
+    (panel, buttons): (Query<&Interaction, With<EditorPanel>>, Query<(&Interaction, &EditorButton)>),
     time: Res<Time<bevy::time::Real>>,
     mut dev: ResMut<DevMenu>,
 ) {
@@ -1229,6 +1342,7 @@ pub fn editor_mouse(
         match pressed {
             Some(EditorButton::Tool(t)) => ed.tool = t,
             Some(EditorButton::Space) => space(&mut ed),
+            Some(EditorButton::Add) => ed.want_add = true,
             Some(EditorButton::NewBox) => new_solid(&mut ed, play, cam_t, Shape::Box),
             Some(EditorButton::NewRamp) => new_solid(&mut ed, play, cam_t, Shape::Ramp),
             Some(EditorButton::ShowHidden) => toggle_hidden(&mut ed, play),
@@ -1303,6 +1417,11 @@ pub fn editor_mouse(
             fc.dolly(notches as f32 * if fast { 12.0 } else { 3.0 });
         }
     }
+    // While the Add window is up the view isn't picked or dragged (a click there closes the window).
+    if ed.adding {
+        ed.hover = None;
+        return;
+    }
     // The handle under the mouse (none while a drag holds one, or the right button flies the camera).
     let frame = ed.frame(play, camera, at);
     let under = if ed.drag.is_some() || mouse.pressed(MouseButton::Right) { None } else { frame.as_ref().and_then(|f| handle_at(f, ed.tool, cursor, camera, at)) };
@@ -1345,10 +1464,9 @@ pub fn editor_mouse(
                 }
             }
         }
-        for (root, children) in &roots {
-            if root.0 != ed.pack {
-                continue;
-            }
+        // The level's placed objects and the added models, by their drawn triangles.
+        let rooted = roots.iter().filter(|(r, _)| r.0 == ed.pack).map(|(r, c)| (Sel::Object(r.1 as u32), c)).chain(added_roots.iter().filter(|(r, _)| r.0 == ed.pack).map(|(r, c)| (Sel::Piece(r.1), c)));
+        for (sel, children) in rooted {
             let mut stack: Vec<Entity> = children.iter().collect();
             while let Some(e) = stack.pop() {
                 if let Ok(kids) = descendants.get(e) {
@@ -1370,9 +1488,21 @@ pub fn editor_mouse(
                     if let Some(h) = ray_triangle(lo, ld, Vec3::from(*a), Vec3::from(*b), Vec3::from(*c)) {
                         // Back to a world distance along the unit ray.
                         let world = to.transform_point3(lo + ld * h);
-                        take(&mut best, (world - o).length(), Sel::Object(root.1 as u32));
+                        take(&mut best, (world - o).length(), sel);
                     }
                 }
+            }
+        }
+        // The added characters and item pickups, by their boxes (hidden ones only while shown).
+        for (id, p) in &ed.edits.pieces {
+            let Piece::Added(a) = p else { continue };
+            if matches!(a.thing, Thing::Model { .. }) || (a.hidden && !ed.show_hidden) {
+                continue;
+            }
+            let (m, lo, hi) = ed.added_box(a);
+            let from = m.inverse();
+            if let Some(t) = ray_aabb(from.transform_point3(o), from.transform_vector3(d), lo, hi) {
+                take(&mut best, t, Sel::Piece(*id));
             }
         }
         // The level's scenery pieces, where their edits have put them (hidden ones only while shown).
@@ -1673,10 +1803,11 @@ pub fn editor_panel(
     };
     let counts = {
         let solids = ed.edits.pieces.values().filter(|p| matches!(p, Piece::Solid(_))).count();
+        let added = ed.edits.pieces.len() - solids;
         let objects = ed.edits.objects.len();
         let scenery = ed.edits.scenery.len();
         let skipped = if ed.skipped > 0 { format!("; {} unreadable lines left out", ed.skipped) } else { String::new() };
-        format!("{objects} placed objects and {scenery} scenery pieces changed, {solids} solids{skipped}  ({})", path(ed.pack).display())
+        format!("{objects} placed objects and {scenery} scenery pieces changed, {solids} solids, {added} things added{skipped}  ({})", path(ed.pack).display())
     };
     for mut t in &mut title {
         set(&mut t, format!("Level editor: world {}", ed.pack));
@@ -1817,6 +1948,24 @@ pub fn editor_draw(ed: Res<Editor>, play: Option<Res<PlayState>>, mut gizmos: Gi
             }
         }
     }
+    // Added things: the picked in gold; the characters and items faintly (they are found by them while killed or
+    // picked up), hidden ones in red while shown.
+    for (id, p) in &ed.edits.pieces {
+        let Piece::Added(a) = p else { continue };
+        let picked = ed.selected == Some(Sel::Piece(*id)) || ed.also.contains(&Sel::Piece(*id));
+        let color = if picked {
+            Color::srgb(1.0, 0.85, 0.3)
+        } else if a.hidden && ed.show_hidden {
+            Color::srgb(1.0, 0.3, 0.3)
+        } else if !matches!(a.thing, Thing::Model { .. }) {
+            Color::srgba(1.0, 1.0, 1.0, 0.25)
+        } else {
+            continue;
+        };
+        let (m, lo, hi) = ed.added_box(a);
+        let size = hi - lo;
+        edges(&mut gizmos, std::array::from_fn(|c| m.transform_point3(lo + size * Vec3::new((c & 1) as f32, ((c >> 1) & 1) as f32, ((c >> 2) & 1) as f32))), color);
+    }
     // The handles (as Unity draws them): arrows and squares to move, rings to turn, cubes to size; the one under
     // the mouse or held in yellow.
     let Some((camera, cam)) = cameras.iter().next() else { return };
@@ -1931,6 +2080,7 @@ pub fn sync_solids(
 /// at those fractions of the window, `down` and `up` press and release the left button, and `box`, `ramp`,
 /// `wheel n`, `field k v` (the panel's number k, 0 to 8, set to v), `nudge k v` (v added to it), `delete`, `floor`,
 /// `hidden` and `undo` do what the panel's buttons and the keys do; `shift` holds Shift down until the next `shift`.
+/// The Add window's actions start with `add` (`level_add::add_input`).
 pub fn editor_test(time: Res<Time<bevy::time::Real>>, mut mouse: ResMut<ButtonInput<MouseButton>>, mut ed: ResMut<Editor>, mut plan: Local<Option<Vec<(f32, String, bool)>>>) {
     let plan = plan.get_or_insert_with(|| {
         std::env::var("NEOPETS_EDITOR_TEST")
