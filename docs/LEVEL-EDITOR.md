@@ -78,14 +78,29 @@ event 4 box at 5 1 5 size 2 2 2 once if flag 300 off do show 2; flag 300 on; tex
    level, with its box's middle on the spot and its bottom on the floor. An item whose model isn't
    in this world isn't added (the Project says so): most items' models come with the levels that
    use them, and only the coins, potions and a few others are everywhere.
-4. **Events.** An area (box or cylinder) whose actions run when the hero walks in:
-   - warp to a level and entry;
-   - a text box;
-   - show or hide an added thing;
-   - set or clear a story flag.
+4. **Events** (built 2026-12-08, after the user's "Continue"). An event area is a box or a
+   cylinder (the Hierarchy's + menu), drawn in the editor as a green outline, as Unity draws a
+   trigger, and not drawn in play. When the hero walks in, its actions run in order:
+   - **Text:** a text box with the user's words, with no speaker. Letters outside plain ASCII
+     show as "?". The next action waits until the box is closed.
+   - **Show** or **Hide** a thing added, by its id.
+   - **Flag:** set or clear a story flag.
+   - **Warp:** to an entry record of a world. In the same world the hero is put on it. Another
+     world is reached as the developer menu's warp reaches it (the game is made again there,
+     keeping the story flags, items, Neopoints and the heroes' health), then the entry record. A
+     warp ends the list.
 
-   An event can run once, or only while a story flag is set or clear. Enemies also get pushed
-   by the user's walls.
+   An event runs when the hero walks in, and not again until he has left it. "Only once a visit"
+   runs it only the first time each time the world is entered. "Only while flag N is set (or
+   clear)" holds it until the flag fits, even while he stands in it. Standing in an area when the
+   world starts is an arrival, not a walk in, so a warp onto another event area doesn't run it.
+   Things shown or hidden by events go back to the file's choice when the world is entered again.
+   A new flag test or flag action starts on flag 742, the last one a save keeps, which no level of
+   this build reads or sets; any other number can be typed, and changes the story as the level's
+   own scripts would.
+
+   The user's solids also push the current world's characters (enemies and townsfolk) out
+   sideways: they walk on the level's own paths, so to them a solid is a wall, never a floor.
 5. **Brand-new levels.**
    - An empty world (pack numbers from 91000), like the flat test worlds, with:
      - a name;
@@ -113,8 +128,8 @@ test cursor (NEOPETS_EDITOR_TEST) clicks them as the mouse does.
   changed or picked, the things added (named as the Project names them) and the solids. Hidden
   ones are grey. A click picks one, Ctrl+click adds or lets one go, Shift+click picks the run from
   the last one clicked, and a double click frames it (F). The search keeps the rows whose names
-  hold its words; + makes a box or a ramp. The wheel scrolls it, and the main pick is kept in
-  view.
+  hold its words; + makes a box, a ramp or an event area. The wheel scrolls it, and the main pick
+  is kept in view.
 - **Inspector** (right): a box that shows or hides the thing (Unity's active box; a solid can't be
   hidden), its name and what it is, and the Transform: Position, Rotation and Scale, each X, Y
   and Z. Rotation X is the turn about X (the pitch) and Y about Y (the heading). Click a number
@@ -123,6 +138,19 @@ test cursor (NEOPETS_EDITOR_TEST) clicks them as the mouse does.
   left or right to slide its number (one undo step for the whole drag; Shift faster, Alt finer).
   Reset puts the level's own things back where the level has them. Under it: what the thing is,
   and Drop to floor (G), Duplicate (Ctrl+D) and Delete.
+
+  An event area has an **Event** section under the Transform, laid out as a Unity component with
+  an event list:
+  - **Shape:** Box or Cylinder (a click changes it).
+  - **Only once a visit**, and **Only while flag** [number] **is** [set or clear]: boxes to tick.
+    The number is typed like the Transform's.
+  - **On walking in ()**: the list of actions ("List is empty" when there are none). Each row has
+    a kind button (Text, Show, Hide, Flag, Warp; a click goes to the next kind), its values and −
+    to remove it. The first value is clicked to type it: the words, or the world, thing or flag
+    number. The second is a warp's entry record (typed), the shown or hidden thing's name, or a
+    flag action's set or clear (a click turns it over). The words take what the keyboard types;
+    Enter, Tab or a click elsewhere sets them.
+  - **+** adds a text with the keys in its words. Eight rows are shown.
 - **Project** (bottom): a folder tree (Assets: Characters with Enemies, NPCs and Bosses and
   others; Models with This world and All worlds; Items) and the folder's tiles, coloured by kind
   (C characters, M models, I items). A click picks a tile (the strip under them names it); a
@@ -153,7 +181,9 @@ test cursor (NEOPETS_EDITOR_TEST) clicks them as the mouse does.
   box: on release the level's drawn placed objects, the things added and the solids whose middles
   are inside it are picked (Shift adds to what is picked, Ctrl takes away; the scenery's pieces
   are left out, or the ground would come with everything). Picking is on the release, so a press
-  that becomes a box doesn't pick first. The picked things are outlined in Unity's orange.
+  that becomes a box doesn't pick first. The picked things are outlined in Unity's orange. An event
+  area is picked by its green outline: a press within six pixels of one of its edges picks it,
+  and a press inside it goes through to what is there (a box drag picks it too).
 - **Handles.** The main thing picked gets Unity-style handles: in its middle (Center: the middle
   of its box; a scenery piece's own point is the bottom of its box, often under the ground) or on
   its own point (Pivot, Z). They're drawn over everything, about 100 pixels long whatever the
@@ -217,7 +247,13 @@ test cursor (NEOPETS_EDITOR_TEST) clicks them as the mouse does.
   A moved character or item is moved in place (the region isn't read again), so a drag is
   smooth. A character made while the game is paused is skinned on its next frame, and again
   when it moves, so the editor shows it.
-- **Events** are tested once per tick against the hero's feet, after the level's own triggers.
+- **Events** (`Play::events_step`): tested once per tick against player 1's feet
+  (`level_edit::EventRun`), after the level's own triggers, and not while a world loads or the
+  hero is down. Their actions wait in a queue, and an open text box holds the rest until it
+  closes. A warp sets `Play::edit_warp`, which main.rs's step carries out: `arrive_entry` in the
+  same world, or the developer menu's warp and then `arrive_entry`.
+- **Characters and solids:** `Play::user_solid_push_characters` runs each tick after the
+  breakable posts' push (`level_edit::push_out_sideways`, a body 1 unit round and 3.5 high).
 
 ## Known limits
 
@@ -232,8 +268,14 @@ test cursor (NEOPETS_EDITOR_TEST) clicks them as the mouse does.
 - **Objects that aren't drawn.** Many placed objects aren't drawn until the level's script turns
   them on (SPEC-0028 Draw gate). The editor can only pick what is drawn.
 - **Ramps.** A ramp steeper than about 25.8 degrees can't be walked up; its top is a wall.
-- **Enemies and townsfolk.** They walk on the level's navigation mesh. Until part 4 they don't
-  see the user's solids.
+- **Enemies and townsfolk.** They walk on the level's navigation mesh. The user's solids push
+  them out sideways, but they don't find a way round one, and can't stand on one.
+- **Events are set off by player 1 only**, by the hero's feet.
+- **A warp to another world isn't the game's own travel.** It makes the game again there, as the
+  developer menu's warp does: no door, no fade, and the worlds paired with it aren't loaded the
+  way a door loads them. It is meant for the user's own levels and tests.
+- **Shown and hidden things, and "once", last for the visit.** Entering the world again starts
+  from the file. A flag keeps something for good (flags 0 to 742 are saved).
 - **Added models are looks only.** They have no floors or walls; a solid can stand in. Some
   draw darker than in their own level (their light is the world's they're put in).
 - **Added characters and items come back each visit.** A character killed or an item picked up

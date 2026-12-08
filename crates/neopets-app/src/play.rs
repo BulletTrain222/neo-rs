@@ -163,6 +163,10 @@ pub struct World {
     /// boxes, met after the world's own boxes, and the solids whose tops the probe finds.
     pub user_boxes: Vec<BoxShape>,
     pub user_solids: Vec<neopets_sim::level_edit::Solid>,
+    /// The level editor's event areas here, by id, and which of them the hero is in and has set off since the world
+    /// loaded (`Play::events_step`).
+    pub user_events: std::collections::BTreeMap<u32, neopets_sim::level_edit::Event>,
+    pub event_run: neopets_sim::level_edit::EventRun,
     /// The level editor's changes to the placed objects, by index: None hides one; a matrix takes
     /// the disc's rest placement to the new place (put before the object's own motion).
     pub obj_edits: HashMap<usize, Option<[f32; 16]>>,
@@ -325,6 +329,8 @@ impl World {
             collis_mask: 0,
             user_boxes: Vec::new(),
             user_solids: Vec::new(),
+            user_events: Default::default(),
+            event_run: Default::default(),
             obj_edits: HashMap::new(),
             scenery: Default::default(),
             scenery_gen: 0,
@@ -458,6 +464,8 @@ impl World {
             collis_mask: 0,
             user_boxes: Vec::new(),
             user_solids: Vec::new(),
+            user_events: Default::default(),
+            event_run: Default::default(),
             obj_edits: HashMap::new(),
             scenery: Default::default(),
             scenery_gen: 0,
@@ -808,6 +816,7 @@ impl World {
         use neopets_sim::level_edit::Piece;
         self.user_solids = edits.pieces.values().filter_map(|p| if let Piece::Solid(s) = p { Some(*s) } else { None }).collect();
         self.user_boxes = self.user_solids.iter().flat_map(|s| s.boxes()).collect();
+        self.user_events = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Event(e) = p { Some((id, e.clone())) } else { None }).collect();
         self.added = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Added(a) = p { Some((id, a.clone())) } else { None }).collect();
         self.obj_edits.clear();
         if self.scenery != edits.scenery {
@@ -2418,6 +2427,10 @@ pub struct Play {
     dev_spawns: Vec<(u32, usize)>,
     /// The level editor's added characters and item pickups in play, by world and added id (`sync_added`).
     added_here: HashMap<(u32, u32), AddedState>,
+    /// The level editor's event actions waiting to run, in order (a text waits for its box to close), and a warp one
+    /// asked for: world pack and entry record (main.rs carries it out).
+    event_queue: std::collections::VecDeque<neopets_sim::level_edit::Action>,
+    pub edit_warp: Option<(u32, u32)>,
     /// 956's lying faerie has been asked for and not arrived yet (`glade_faerie_step`).
     glade_wanted: bool,
     /// The looping-door puzzle of the current world: the puzzle, whether the hero is still touching a pad (a warp lands
@@ -3243,6 +3256,8 @@ impl Play {
             dev_group: None,
             dev_spawns: Vec::new(),
             added_here: HashMap::new(),
+            event_queue: Default::default(),
+            edit_warp: None,
             glade_wanted: false,
             stairs: None,
             stair_types,
@@ -4018,6 +4033,83 @@ impl Play {
                 }
             }
         }
+    }
+
+    /// The level editor's solids push the current world's characters out sideways (docs/LEVEL-EDITOR.md, part 4; this
+    /// build's own feature): they walk on the level's own paths, so the solids are walls to them, not floors.
+    fn user_solid_push_characters(&mut self) {
+        if self.world.user_boxes.is_empty() {
+            return;
+        }
+        let pack = self.world.pack;
+        let pet = self.pet_char;
+        let boxes = &self.world.user_boxes;
+        for c in self.characters.iter_mut().filter(|c| c.pack == pack && !c.inactive && Some(c.id) != pet) {
+            if neopets_sim::level_edit::push_out_sideways(&mut c.position, boxes, 1.0, 3.5) {
+                if let Some(wk) = c.walker.as_mut() {
+                    wk.body.position = c.position;
+                }
+            }
+        }
+    }
+
+    /// The level editor's event areas (docs/LEVEL-EDITOR.md, part 4; this build's own feature): an area the hero walks
+    /// into queues its actions, which run in order here; a text waits for its box to close before the next, and a
+    /// warp ends the list (main.rs makes the trip). Nothing runs while a world loads or the hero is down.
+    fn events_step(&mut self) {
+        use neopets_sim::level_edit::Action as Do;
+        if self.job.is_some() || self.player.loco.state == hero_states::DEAD {
+            return;
+        }
+        if !self.world.user_events.is_empty() {
+            let feet = self.player.loco.position();
+            let state = &self.state;
+            let w = &mut self.world;
+            let ids = w.event_run.step(w.user_events.iter().map(|(&id, e)| (id, e)), feet, |f| u16::try_from(f).is_ok_and(|f| state.flag(f)));
+            for id in ids {
+                let Some(e) = self.world.user_events.get(&id) else { continue };
+                self.event_queue.extend(e.actions.iter().cloned());
+                if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+                    println!("      EVENT {id} of {} ran on tick {} at {:?}: {:?}", self.world.pack, self.ticks, feet, e.actions);
+                }
+            }
+        }
+        while !self.dialogue_open {
+            let Some(a) = self.event_queue.pop_front() else { break };
+            match a {
+                Do::Text(t) => {
+                    // The box's font has the plain letters; anything else shows as a question mark.
+                    let bytes: Vec<u8> = t.chars().map(|c| if c == '\n' || (' '..='~').contains(&c) { c as u8 } else { b'?' }).collect();
+                    self.open_text(b"", &bytes);
+                }
+                Do::Show(id) | Do::Hide(id) => {
+                    if let Some(x) = self.world.added.get_mut(&id) {
+                        x.hidden = matches!(a, Do::Hide(_));
+                    }
+                }
+                Do::Flag { flag, on } => {
+                    if let Ok(f) = u16::try_from(flag) {
+                        self.state.set(f, on);
+                    }
+                }
+                Do::Warp { pack, entry } => {
+                    self.edit_warp = Some((pack, entry));
+                    self.event_queue.clear();
+                }
+            }
+        }
+    }
+
+    /// The hero put on entry record `entry` of the current world, on the ground there (a level editor's warp event);
+    /// nothing when there is no such record.
+    pub fn arrive_entry(&mut self, entry: usize) {
+        let Some(&(l, g)) = self.world.entries.get(entry) else { return };
+        let y = self.ground_in(self.world.pack, l[0], l[2], l[1] + 4.0).unwrap_or(l[1]);
+        self.arrive(([l[0], y, l[2]], g));
+        // Landing in an event area isn't walking into it.
+        let feet = self.player.loco.position();
+        let w = &mut self.world;
+        w.event_run.arrived(w.user_events.iter().map(|(&id, e)| (id, e)), feet);
     }
 
     /// The drawn placed objects' solid upright cylinders within their radius 50 of `at`, moved
@@ -15030,6 +15122,8 @@ impl Play {
         }
         if stepped {
             self.trigger_decay();
+            // The level editor's event areas, after the level's own triggers.
+            self.events_step();
         }
         if std::env::var_os("NEOPETS_TRACE_NPCWALK").is_some() {
             self.npc_audit_step();
@@ -15395,6 +15489,7 @@ impl Play {
         self.with_boss_target(Self::gelert_step);
         self.with_boss_target(Self::ixi_step);
         self.breakable_push_characters();
+        self.user_solid_push_characters();
         self.with_boss_target(Self::sisters_step);
         self.with_boss_target(Self::draik_step);
         self.with_boss_target(Self::faerie_step);

@@ -821,12 +821,16 @@ pub fn box_top(b: &BoxShape, x: f32, z: f32) -> Option<(f32, Vec3)> {
     (within(dot(d, a), ea) && within(dot(d, bb), eb)).then_some((y, v))
 }
 
+/// How far under an event area's bottom a point still counts as in it: the area stands on the floor, and feet on
+/// that floor are in it.
+pub const EVENT_FLOOR_SLACK: f32 = 0.25;
+
 impl Event {
-    /// Whether a point is inside the event's area.
+    /// Whether a point is inside the event's area (feet up to `EVENT_FLOOR_SLACK` under its bottom count).
     pub fn contains(&self, point: Vec3) -> bool {
         let [x, y, z] = self.place.local(point);
         let [w, h, d] = self.place.size;
-        if !(0.0..=h).contains(&y) {
+        if !(-EVENT_FLOOR_SLACK..=h).contains(&y) {
             return false;
         }
         match self.shape {
@@ -834,6 +838,111 @@ impl Event {
             _ => x.abs() <= w / 2.0 && z.abs() <= d / 2.0,
         }
     }
+}
+
+/// The events of one world in play: which areas the hero is in, and which have run since the world was entered.
+/// An event runs when the hero walks in (it is not run again until he has left and comes back), only while its
+/// flag test holds (in the area with the test failing, it runs as soon as the flag changes), and a `once` event
+/// only the first time each visit. Areas the hero stands in when the world starts don't run: he arrived there,
+/// he didn't walk in (so a warp onto another event doesn't send him straight on).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct EventRun {
+    inside: std::collections::BTreeSet<u32>,
+    ran: std::collections::BTreeSet<u32>,
+    started: bool,
+}
+
+impl EventRun {
+    /// One tick, for the hero's feet at `feet` and the story flags (`flag`): the ids of the events to run now, in
+    /// id order.
+    pub fn step<'a>(&mut self, events: impl IntoIterator<Item = (u32, &'a Event)>, feet: Vec3, flag: impl Fn(u32) -> bool) -> Vec<u32> {
+        let mut out = Vec::new();
+        let mut seen = std::collections::BTreeSet::new();
+        for (id, e) in events {
+            seen.insert(id);
+            if !e.contains(feet) {
+                self.inside.remove(&id);
+                continue;
+            }
+            if !self.started {
+                self.inside.insert(id);
+                continue;
+            }
+            if self.inside.contains(&id) || (e.once && self.ran.contains(&id)) {
+                continue;
+            }
+            if let Some((f, on)) = e.needs {
+                if flag(f) != on {
+                    continue;
+                }
+            }
+            self.inside.insert(id);
+            self.ran.insert(id);
+            out.push(id);
+        }
+        self.inside.retain(|id| seen.contains(id));
+        self.started = true;
+        out
+    }
+
+    /// The hero put somewhere (a warp's arrival): the areas he stands in count as entered, so they don't run.
+    pub fn arrived<'a>(&mut self, events: impl IntoIterator<Item = (u32, &'a Event)>, feet: Vec3) {
+        for (id, e) in events {
+            if e.contains(feet) {
+                self.inside.insert(id);
+            }
+        }
+    }
+
+    /// Whether the event has run this visit.
+    pub fn has_run(&self, id: u32) -> bool {
+        self.ran.contains(&id)
+    }
+}
+
+/// A character's feet pushed out sideways from the user's solids it stands in (the boxes of `Solid::boxes`, a body
+/// of radius `r`): enemies and townsfolk walk on the level's own paths, so the solids are walls to them, never
+/// floors (one whose top is under the feet, or whose bottom is over the head, is left alone). Returns whether it
+/// moved.
+pub fn push_out_sideways(p: &mut Vec3, boxes: &[BoxShape], r: f32, height: f32) -> bool {
+    let mut moved = false;
+    for b in boxes {
+        // The box's height range at this point (its up axis is near the world's for a box; a ramp's slab leans).
+        let (top, bottom) = (0..8)
+            .map(|k| {
+                let c = add(
+                    b.origin,
+                    add(mul(b.axes[0], if k & 1 != 0 { b.extents[0] } else { 0.0 }), add(mul(b.axes[1], if k & 2 != 0 { b.extents[1] } else { 0.0 }), mul(b.axes[2], if k & 4 != 0 { b.extents[2] } else { 0.0 }))),
+                );
+                c[1]
+            })
+            .fold((f32::MIN, f32::MAX), |(t, bt), y| (t.max(y), bt.min(y)));
+        if top <= p[1] + 0.3 || bottom >= p[1] + height {
+            continue;
+        }
+        // The side faces of the box seen from above: the A and B axes flattened.
+        let flat = |v: Vec3| {
+            let l = v[0].hypot(v[2]);
+            (l > 1e-4).then(|| [v[0] / l, 0.0, v[2] / l])
+        };
+        let (Some(a), Some(bb)) = (flat(b.axes[1]), flat(b.axes[2])) else { continue };
+        // The box's footprint: its low corner's x and z and the two flattened extents.
+        let ea = b.extents[1] * b.axes[1][0].hypot(b.axes[1][2]);
+        let eb = b.extents[2] * b.axes[2][0].hypot(b.axes[2][2]);
+        let d = sub(*p, b.origin);
+        let (u, v) = (d[0] * a[0] + d[2] * a[2], d[0] * bb[0] + d[2] * bb[2]);
+        let (u0, u1) = if ea >= 0.0 { (0.0, ea) } else { (ea, 0.0) };
+        let (v0, v1) = if eb >= 0.0 { (0.0, eb) } else { (eb, 0.0) };
+        if u <= u0 - r || u >= u1 + r || v <= v0 - r || v >= v1 + r {
+            continue;
+        }
+        // Out through the nearest side.
+        let sides = [(u - (u0 - r), mul(a, -1.0)), ((u1 + r) - u, a), (v - (v0 - r), mul(bb, -1.0)), ((v1 + r) - v, bb)];
+        let (depth, n) = sides.into_iter().fold((f32::MAX, [0.0; 3]), |best, s| if s.0 < best.0 { s } else { best });
+        *p = add(*p, mul(n, depth));
+        moved = true;
+    }
+    moved
 }
 
 #[cfg(test)]
@@ -1018,6 +1127,71 @@ event 4 box at 5 1 5 size 2 2 2 once if flag 300 off do show 2; flag 300 on; tex
         let c = Event { shape: Shape::Cylinder, ..e.clone() };
         assert!(!c.contains([5.0, 1.0, 6.3]));
         assert!(c.contains([5.0, 1.0, 5.9]));
+    }
+
+    fn walk_in(id_once: bool, needs: Option<(u32, bool)>) -> Event {
+        Event { shape: Shape::Box, place: Place { at: [0.0, 0.0, 0.0], turn: [0.0; 3], size: [4.0, 3.0, 4.0] }, once: id_once, needs, actions: vec![Action::Text("hi".into())] }
+    }
+
+    #[test]
+    fn an_event_runs_when_the_hero_walks_in_and_again_after_he_leaves() {
+        let e = walk_in(false, None);
+        let mut run = EventRun::default();
+        let flags = |_: u32| false;
+        assert_eq!(run.step([(7, &e)], [10.0, 0.0, 0.0], flags), Vec::<u32>::new());
+        assert_eq!(run.step([(7, &e)], [0.0, -0.1, 0.0], flags), vec![7], "feet a little under the floor count");
+        assert_eq!(run.step([(7, &e)], [0.5, 0.0, 0.0], flags), Vec::<u32>::new(), "not again while he stays");
+        run.step([(7, &e)], [10.0, 0.0, 0.0], flags);
+        assert_eq!(run.step([(7, &e)], [0.0, 0.0, 0.0], flags), vec![7], "again after leaving");
+        assert!(run.has_run(7));
+        // Once a visit: not after leaving and coming back.
+        let once = walk_in(true, None);
+        let mut run = EventRun::default();
+        run.step([(1, &once)], [10.0, 0.0, 0.0], flags);
+        assert_eq!(run.step([(1, &once)], [0.0, 0.0, 0.0], flags), vec![1]);
+        run.step([(1, &once)], [10.0, 0.0, 0.0], flags);
+        assert_eq!(run.step([(1, &once)], [0.0, 0.0, 0.0], flags), Vec::<u32>::new());
+    }
+
+    #[test]
+    fn an_event_waits_for_its_flag_and_not_on_arrival() {
+        let e = walk_in(false, Some((300, true)));
+        let mut run = EventRun::default();
+        run.step([(2, &e)], [10.0, 0.0, 0.0], |_| false);
+        assert_eq!(run.step([(2, &e)], [0.0, 0.0, 0.0], |_| false), Vec::<u32>::new(), "flag 300 is off");
+        assert_eq!(run.step([(2, &e)], [0.0, 0.0, 0.0], |f| f == 300), vec![2], "runs once it is set, still inside");
+        // Standing in an area as the world starts is an arrival, not a walk in.
+        let plain = walk_in(false, None);
+        let mut run = EventRun::default();
+        assert_eq!(run.step([(3, &plain)], [0.0, 0.0, 0.0], |_| false), Vec::<u32>::new());
+        assert_eq!(run.step([(3, &plain)], [0.0, 0.0, 0.0], |_| false), Vec::<u32>::new());
+        run.step([(3, &plain)], [10.0, 0.0, 0.0], |_| false);
+        assert_eq!(run.step([(3, &plain)], [0.0, 0.0, 0.0], |_| false), vec![3]);
+        // Put into it by a warp in the same world: an arrival too.
+        run.step([(3, &plain)], [10.0, 0.0, 0.0], |_| false);
+        run.arrived([(3, &plain)], [0.0, 0.0, 0.0]);
+        assert_eq!(run.step([(3, &plain)], [0.0, 0.0, 0.0], |_| false), Vec::<u32>::new());
+    }
+
+    #[test]
+    fn characters_are_pushed_out_of_solids_sideways_only() {
+        let wall = Solid { shape: Shape::Box, place: Place { at: [0.0, 0.0, 0.0], turn: [0.0; 3], size: [4.0, 2.0, 1.0] } };
+        let boxes = wall.boxes();
+        // Feet just inside its front face, near the middle: out through the front (-z), r beyond it.
+        let mut p = [0.3, 0.0, -0.3];
+        assert!(push_out_sideways(&mut p, &boxes, 1.0, 3.5));
+        assert!((p[2] - -1.5).abs() < 1e-4 && (p[0] - 0.3).abs() < 1e-4 && p[1] == 0.0, "{p:?}");
+        // Standing on its top, or walking under a raised one: left alone.
+        let mut on_top = [0.0, 2.0, 0.0];
+        assert!(!push_out_sideways(&mut on_top, &boxes, 1.0, 3.5));
+        let raised = Solid { place: Place { at: [0.0, 5.0, 0.0], ..wall.place }, ..wall };
+        let mut under = [0.0, 0.0, 0.0];
+        assert!(!push_out_sideways(&mut under, &raised.boxes(), 1.0, 3.5));
+        // Turned 90 degrees, its long side faces x: pushed out along x.
+        let turned = Solid { place: Place { turn: [90.0, 0.0, 0.0], ..wall.place }, ..wall };
+        let mut q = [0.2, 0.0, 0.5];
+        assert!(push_out_sideways(&mut q, &turned.boxes(), 1.0, 3.5));
+        assert!((q[0].abs() - 1.5).abs() < 1e-3 && (q[2] - 0.5).abs() < 1e-3, "{q:?}");
     }
 
     #[test]

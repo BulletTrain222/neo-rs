@@ -12,7 +12,7 @@ use crate::orbit::Orbit;
 use crate::PlayState;
 use bevy::prelude::*;
 use neopets_data::model::{MeshPart, ModelData};
-use neopets_sim::level_edit::{Added, Edits, ObjectEdit, Piece, Place, SceneryKey, Shape, Solid, Thing};
+use neopets_sim::level_edit::{Action as EvAction, Added, Edits, Event, ObjectEdit, Piece, Place, SceneryKey, Shape, Solid, Thing};
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -305,6 +305,9 @@ struct Frame {
     px: f32,
 }
 
+/// An event area's outline: Unity's trigger green.
+const EVENT_COLOR: Color = Color::srgb(0.55, 0.95, 0.50);
+
 /// The handles' colours: X red, Y green, Z blue, and the one under the mouse yellow.
 const AXIS_COLOR: [Color; 3] = [Color::srgb(0.95, 0.25, 0.25), Color::srgb(0.40, 0.90, 0.30), Color::srgb(0.30, 0.55, 1.0)];
 const LIT: Color = Color::srgb(1.0, 0.92, 0.2);
@@ -395,6 +398,8 @@ pub struct Editor {
     /// as Unity has it all chosen).
     typing: Option<(Field, String)>,
     fresh: bool,
+    /// One of the picked event area's values being typed (`ui::EvField`; a number, or an action's words), the same way.
+    pub(crate) ev_typing: Option<(ui::EvField, String)>,
     /// A message under the panel, and the seconds it has left.
     note: String,
     note_left: f32,
@@ -445,6 +450,11 @@ impl Editor {
     fn say(&mut self, text: impl Into<String>) {
         self.note = text.into();
         self.note_left = 4.0;
+    }
+
+    /// A search, a number or an event's value has the keys (the editor's own keys and the camera's wait).
+    pub(crate) fn keys_taken(&self) -> bool {
+        self.search.is_some() || self.typing.is_some() || self.ev_typing.is_some()
     }
 
     /// The edits as the world should have them: with hidden objects shown while `show_hidden` is on.
@@ -670,7 +680,15 @@ impl Editor {
                     Thing::Character { region, ordinal } => format!("Added character {id}: record {ordinal} of region {region}"),
                     Thing::Item { id: item } => format!("Added item pickup {id}: item {item}"),
                 },
-                Some(Piece::Event(_)) => format!("Event area {id}"),
+                Some(Piece::Event(e)) => {
+                    let when = match (e.once, e.needs) {
+                        (false, None) => "each time the hero walks in".to_string(),
+                        (true, None) => "the first time the hero walks in each visit".to_string(),
+                        (once, Some((f, on))) => format!("when the hero walks in{} while flag {f} is {}", if once { " (once a visit)" } else { "" }, if on { "set" } else { "clear" }),
+                    };
+                    let n = e.actions.len();
+                    format!("Event area {id} ({}): {n} action{} {when}. Not drawn in play.", if e.shape == Shape::Cylinder { "cylinder" } else { "box" }, if n == 1 { " runs" } else { "s run" })
+                }
                 None => "Nothing".into(),
             },
         }
@@ -877,7 +895,7 @@ pub fn editor_keys(
     let play = &mut play.play;
     ed.note_left -= time.delta_secs();
     // The free camera's keys wait while a number or a search is typed.
-    dev.editor_typing = ed.open && (ed.search.is_some() || ed.typing.is_some());
+    dev.editor_typing = ed.open && ed.keys_taken();
     if models.len() != ed.models.len() {
         ed.models = models.boxes().collect();
     }
@@ -931,7 +949,7 @@ pub fn editor_keys(
         return;
     }
     // Leaving: Insert, Close, Play (Ctrl+P), dev mode turned off, or the world changed under it.
-    let play_now = ed.go_play || (ctrl && keys.just_pressed(KeyCode::KeyP) && ed.search.is_none() && ed.typing.is_none());
+    let play_now = ed.go_play || (ctrl && keys.just_pressed(KeyCode::KeyP) && !ed.keys_taken());
     if keys.just_pressed(KeyCode::Insert) || !settings.dev_mode || play.world.pack != ed.pack || ed.leave || play_now {
         ed.leave = false;
         ed.go_play = false;
@@ -945,6 +963,7 @@ pub fn editor_keys(
         ed.marquee = None;
         ed.search = None;
         ed.typing = None;
+        ed.ev_typing = None;
         ed.played = if play_now && settings.dev_mode && play.world.pack == ed.pack { dev.free.map(|f| (ed.pack, f)) } else { None };
         dev.editor_typing = false;
         dev.editor_no_look = false;
@@ -978,8 +997,8 @@ pub fn editor_keys(
         }
         also.retain(|s| !gone(s));
     }
-    // A search or a number has the keys (`ui`, `level_add`).
-    if ed.search.is_some() || ed.typing.is_some() {
+    // A search, a number or an event's value has the keys (`ui`, `level_add`).
+    if ed.keys_taken() {
         return;
     }
     if ctrl && keys.just_pressed(KeyCode::KeyZ) {
@@ -1058,11 +1077,10 @@ fn duplicate(ed: &mut Editor, play: &mut crate::play::Play) {
         Piece::Event(e) => e.place.size[0],
     };
     match &mut piece {
-        Piece::Solid(Solid { place, .. }) | Piece::Added(Added { place, .. }) => {
+        Piece::Solid(Solid { place, .. }) | Piece::Added(Added { place, .. }) | Piece::Event(Event { place, .. }) => {
             let [x, ..] = place.axes();
             place.at = (Vec3::from(place.at) + Vec3::from(x) * width).to_array();
         }
-        Piece::Event(_) => {}
     }
     ed.change(play, |e| {
         e.pieces.insert(new, piece);
@@ -1184,7 +1202,7 @@ fn box_select(ed: &mut Editor, play: &crate::play::Play, camera: &Camera, cam: &
     for (id, p) in &ed.edits.pieces {
         match p {
             Piece::Added(x) if shown(x.hidden) => all.push(Sel::Piece(*id)),
-            Piece::Solid(_) => all.push(Sel::Piece(*id)),
+            Piece::Solid(_) | Piece::Event(_) => all.push(Sel::Piece(*id)),
             _ => {}
         }
     }
@@ -1374,6 +1392,249 @@ fn new_solid(ed: &mut Editor, play: &mut crate::play::Play, camera: &Transform, 
     ed.say(format!("{} {id} added", if shape == Shape::Ramp { "Ramp" } else { "Box" }));
 }
 
+/// A new event area ahead of the camera, standing on the floor there: it does nothing until the Inspector gives it
+/// actions.
+fn new_event(ed: &mut Editor, play: &mut crate::play::Play, camera: &Transform, shape: Shape) {
+    let (at, yaw) = spot_ahead(ed, play, camera, None);
+    let place = Place { at, turn: [wrap_degrees(yaw), 0.0, 0.0], size: [4.0, 3.0, 4.0] };
+    let id = ed.edits.next_id();
+    ed.change(play, |e| {
+        e.pieces.insert(id, Piece::Event(Event { shape, place, once: false, needs: None, actions: Vec::new() }));
+    });
+    ed.pick_only(Sel::Piece(id));
+    ed.say(format!("Event area {id} added: + in the Inspector gives it something to do"));
+}
+
+/// The story flag a new flag test or flag action starts on: the last one a save keeps, which none of the levels this
+/// build has reads or sets.
+pub(crate) const USER_FLAG: u32 = 742;
+
+/// What an event's action does, in the order the Inspector's button steps through them.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum DoKind {
+    Text,
+    Show,
+    Hide,
+    Flag,
+    Warp,
+}
+
+impl DoKind {
+    const ALL: [DoKind; 5] = [DoKind::Text, DoKind::Show, DoKind::Hide, DoKind::Flag, DoKind::Warp];
+
+    pub(crate) fn of(a: &EvAction) -> DoKind {
+        match a {
+            EvAction::Text(_) => DoKind::Text,
+            EvAction::Show(_) => DoKind::Show,
+            EvAction::Hide(_) => DoKind::Hide,
+            EvAction::Flag { .. } => DoKind::Flag,
+            EvAction::Warp { .. } => DoKind::Warp,
+        }
+    }
+
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            DoKind::Text => "Text",
+            DoKind::Show => "Show",
+            DoKind::Hide => "Hide",
+            DoKind::Flag => "Flag",
+            DoKind::Warp => "Warp",
+        }
+    }
+
+    fn next(self) -> DoKind {
+        let i = DoKind::ALL.iter().position(|k| *k == self).unwrap_or(0);
+        DoKind::ALL[(i + 1) % DoKind::ALL.len()]
+    }
+
+    fn named(word: &str) -> Option<DoKind> {
+        DoKind::ALL.into_iter().find(|k| k.name().eq_ignore_ascii_case(word))
+    }
+}
+
+/// A new action of a kind with its first values: no words yet, the first thing added to the level, the editor's
+/// flag set, or this world's first entry record.
+fn new_action(ed: &Editor, kind: DoKind) -> EvAction {
+    let first = ed.edits.pieces.iter().find(|(_, p)| matches!(p, Piece::Added(_))).map_or(0, |(id, _)| *id);
+    match kind {
+        DoKind::Text => EvAction::Text(String::new()),
+        DoKind::Show => EvAction::Show(first),
+        DoKind::Hide => EvAction::Hide(first),
+        DoKind::Flag => EvAction::Flag { flag: USER_FLAG, on: true },
+        DoKind::Warp => EvAction::Warp { pack: ed.pack, entry: 0 },
+    }
+}
+
+/// An action's numbers set: a warp's world and entry record, the thing shown or hidden, a flag's number and (second
+/// not 0) whether it is set. A text has none.
+pub(crate) fn set_action_values(a: &mut EvAction, first: Option<u32>, second: Option<u32>) {
+    match a {
+        EvAction::Warp { pack, entry } => {
+            if let Some(v) = first {
+                *pack = v;
+            }
+            if let Some(v) = second {
+                *entry = v;
+            }
+        }
+        EvAction::Show(id) | EvAction::Hide(id) => {
+            if let Some(v) = first {
+                *id = v;
+            }
+        }
+        EvAction::Flag { flag, on } => {
+            if let Some(v) = first {
+                *flag = v;
+            }
+            if let Some(v) = second {
+                *on = v != 0;
+            }
+        }
+        EvAction::Text(_) => {}
+    }
+}
+
+/// The picked event area, if one is.
+pub(crate) fn picked_event(ed: &Editor) -> Option<(u32, &Event)> {
+    let Some(Sel::Piece(id)) = ed.selected else { return None };
+    match ed.edits.pieces.get(&id)? {
+        Piece::Event(e) => Some((id, e)),
+        _ => None,
+    }
+}
+
+/// The picked event area changed by `f`, as one change (one undo step, applied and saved; nothing when `f` changes
+/// nothing). False when no event area is picked.
+pub(crate) fn event_change(ed: &mut Editor, play: &mut crate::play::Play, f: impl FnOnce(&mut Event)) -> bool {
+    let Some((id, e)) = picked_event(ed) else { return false };
+    let mut new = e.clone();
+    f(&mut new);
+    if new != *e {
+        ed.change(play, |x| {
+            x.pieces.insert(id, Piece::Event(new));
+        });
+    }
+    true
+}
+
+/// The picked event's action k turned to the next kind, with that kind's first values.
+pub(crate) fn event_next_kind(ed: &mut Editor, play: &mut crate::play::Play, k: usize) {
+    let Some(kind) = picked_event(ed).and_then(|(_, e)| e.actions.get(k)).map(DoKind::of) else { return };
+    let a = new_action(ed, kind.next());
+    event_change(ed, play, |e| e.actions[k] = a);
+}
+
+/// A new action at the end of the picked event's list (a text, which is what is wanted most).
+pub(crate) fn event_add(ed: &mut Editor, play: &mut crate::play::Play, kind: DoKind) -> Option<usize> {
+    let a = new_action(ed, kind);
+    let mut at = None;
+    event_change(ed, play, |e| {
+        e.actions.push(a);
+        at = Some(e.actions.len() - 1);
+    });
+    at
+}
+
+/// An event area's outline: a box's twelve edges, or a cylinder's rings at its bottom and top and four of its sides.
+fn event_edges(e: &Event) -> Vec<(Vec3, Vec3)> {
+    let [w, h, d] = e.place.size;
+    let pt = |x: f32, y: f32, z: f32| Vec3::from(e.place.point([x, y, z]));
+    if e.shape == Shape::Cylinder {
+        const N: usize = 24;
+        let ring = |y: f32| -> Vec<Vec3> {
+            (0..N)
+                .map(|k| {
+                    let a = k as f32 / N as f32 * std::f32::consts::TAU;
+                    pt(a.cos() * w / 2.0, y, a.sin() * d / 2.0)
+                })
+                .collect()
+        };
+        let (lo, hi) = (ring(0.0), ring(h));
+        let mut out = Vec::with_capacity(N * 2 + 4);
+        for k in 0..N {
+            out.push((lo[k], lo[(k + 1) % N]));
+            out.push((hi[k], hi[(k + 1) % N]));
+        }
+        for k in [0, N / 4, N / 2, 3 * N / 4] {
+            out.push((lo[k], hi[k]));
+        }
+        out
+    } else {
+        let c: [Vec3; 8] = std::array::from_fn(|k| pt(if k & 1 != 0 { w / 2.0 } else { -w / 2.0 }, if k & 2 != 0 { h } else { 0.0 }, if k & 4 != 0 { d / 2.0 } else { -d / 2.0 }));
+        [(0, 1), (2, 3), (4, 5), (6, 7), (0, 2), (1, 3), (4, 6), (5, 7), (0, 4), (1, 5), (2, 6), (3, 7)].map(|(a, b)| (c[a], c[b])).to_vec()
+    }
+}
+
+/// NEOPETS_EDITOR_TEST's event actions (diagnostic): `event box|cylinder` makes one; on the picked one, `event
+/// shape`, `event once`, `event if F on|off` or `event if none`, `event add KIND` (text, show, hide, flag or warp),
+/// `event kind k` (the next kind), `event set k a [b]` (action k's numbers), `event text k WORDS` (\n a new line)
+/// and `event del k`.
+fn event_test(ed: &mut Editor, play: &mut crate::play::Play, camera: &Transform, words: &[&str]) {
+    let num = |i: usize| words.get(i).and_then(|w| w.parse::<u32>().ok());
+    match words {
+        ["box"] => new_event(ed, play, camera, Shape::Box),
+        ["cylinder"] => new_event(ed, play, camera, Shape::Cylinder),
+        ["shape"] => {
+            event_change(ed, play, |e| e.shape = if e.shape == Shape::Cylinder { Shape::Box } else { Shape::Cylinder });
+        }
+        ["once"] => {
+            event_change(ed, play, |e| e.once = !e.once);
+        }
+        ["if", "none"] => {
+            event_change(ed, play, |e| e.needs = None);
+        }
+        ["if", _, on] => {
+            if let Some(f) = num(1) {
+                let on = *on == "on";
+                event_change(ed, play, |e| e.needs = Some((f, on)));
+            }
+        }
+        ["add", kind] => {
+            if let Some(k) = DoKind::named(kind) {
+                event_add(ed, play, k);
+            }
+        }
+        ["kind", _] => {
+            if let Some(k) = num(1) {
+                event_next_kind(ed, play, k as usize);
+            }
+        }
+        ["set", _, _, ..] => {
+            if let Some(k) = num(1) {
+                let (a, b) = (num(2), num(3));
+                event_change(ed, play, |e| {
+                    if let Some(x) = e.actions.get_mut(k as usize) {
+                        set_action_values(x, a, b);
+                    }
+                });
+            }
+        }
+        ["text", _, rest @ ..] => {
+            if let Some(k) = num(1) {
+                let text = rest.join(" ").replace("\\n", "\n");
+                event_change(ed, play, |e| {
+                    if let Some(EvAction::Text(t)) = e.actions.get_mut(k as usize) {
+                        *t = text;
+                    }
+                });
+            }
+        }
+        ["del", _] => {
+            if let Some(k) = num(1) {
+                event_change(ed, play, |e| {
+                    if (k as usize) < e.actions.len() {
+                        e.actions.remove(k as usize);
+                    }
+                });
+            }
+        }
+        _ => info!("NEOPETS_EDITOR_TEST: no event action {words:?}"),
+    }
+    if let Some((id, e)) = picked_event(ed) {
+        info!("NEOPETS_EDITOR_TEST: event {id}: {:?} once {} needs {:?} actions {:?}", e.shape, e.once, e.needs, e.actions);
+    }
+}
+
 /// The mouse in the view: the handles, picking (a click, or a box dragged out, as in Unity) and dragging. The panels'
 /// clicks are `ui::ui_input`'s and the camera's `ui::editor_view`'s (both run first).
 #[allow(clippy::too_many_arguments)]
@@ -1404,6 +1665,7 @@ pub fn editor_mouse(
         match act.split_whitespace().collect::<Vec<_>>().as_slice() {
             ["box"] => new_solid(&mut ed, play, cam_t, Shape::Box),
             ["ramp"] => new_solid(&mut ed, play, cam_t, Shape::Ramp),
+            ["event", rest @ ..] => event_test(&mut ed, play, cam_t, rest),
             ["field", k, v] => {
                 if let (Ok(k), Ok(v), Some(sel)) = (k.parse::<usize>(), v.parse::<f32>(), ed.selected) {
                     if let Some(mut p) = ed.place_of(play, sel) {
@@ -1614,6 +1876,26 @@ pub fn editor_mouse(
                     }
                 }
             }
+        }
+        // An event area by its outline (as Unity draws a trigger): a press within a few pixels of one of its edges
+        // picks it; inside it, the press goes through to what is there.
+        let mut edge: Option<(f32, Sel)> = None;
+        for (id, p) in &ed.edits.pieces {
+            let Piece::Event(e) = p else { continue };
+            for (a, b) in event_edges(e) {
+                let (Ok(sa), Ok(sb)) = (camera.world_to_viewport(at, a), camera.world_to_viewport(at, b)) else { continue };
+                let ahead = at.forward().as_vec3();
+                if (a - at.translation()).dot(ahead) <= 0.1 || (b - at.translation()).dot(ahead) <= 0.1 {
+                    continue;
+                }
+                let dist = segment_distance(cursor, sa, sb);
+                if dist < 6.0 && edge.is_none_or(|(x, _)| dist < x) {
+                    edge = Some((dist, Sel::Piece(*id)));
+                }
+            }
+        }
+        if let Some((_, s)) = edge {
+            best = Some((0.0, s));
         }
         ed.press = Some((cursor, best.map(|(_, s)| s)));
         return;
@@ -1872,6 +2154,15 @@ pub fn editor_draw(ed: Res<Editor>, play: Option<Res<PlayState>>, mut gizmos: Gi
             }
         }
     }
+    // The event areas: green outlines, as Unity draws a trigger (not drawn in play).
+    for (id, p) in &ed.edits.pieces {
+        if let Piece::Event(e) = p {
+            let color = if ed.is_picked(Sel::Piece(*id)) { PICKED } else { EVENT_COLOR };
+            for (a, b) in event_edges(e) {
+                gizmos.line(a, b, color);
+            }
+        }
+    }
     let object_box = |i: u32| -> Option<[Vec3; 8]> {
         let m = Mat4::from_cols_array(&play.object_matrix(ed.pack, i as usize)?);
         let (lo, size) = play.world.objects.get(i as usize)?.as_ref()?.mesh_box?;
@@ -2058,7 +2349,7 @@ pub fn sync_solids(
 /// button, and `box`, `ramp`, `field k v` (number k, 0 to 8: x y z, heading pitch roll, sizes; set to v), `nudge k v`
 /// (v added to it), `delete`, `copy`, `active on|off`, `reset`, `floor`, `hidden`, `undo`, `tool hand|move|rotate|
 /// scale`, `local`, `pivot`, `focus` and `help` do what the panels and the keys do; `shift` holds Shift down until
-/// the next `shift`. The camera's (`wheel n`, `orbit dx dy`, `pan dx dy`, `gizmo k`) are `ui::editor_view`'s and the
+/// the next `shift`; `event ...` makes and changes event areas (`event_test`). The camera's (`wheel n`, `orbit dx dy`, `pan dx dy`, `gizmo k`) are `ui::editor_view`'s and the
 /// Project's (`add ...`) `level_add::add_input`'s.
 pub fn editor_test(time: Res<Time<bevy::time::Real>>, mut mouse: ResMut<ButtonInput<MouseButton>>, mut ed: ResMut<Editor>, mut plan: Local<Option<Vec<(f32, String, bool)>>>) {
     let plan = plan.get_or_insert_with(|| {

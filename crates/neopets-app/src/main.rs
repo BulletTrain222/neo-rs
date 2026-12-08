@@ -3031,10 +3031,26 @@ fn step_sim(
                 }
             }
         }
+        // A level editor's warp event (docs/LEVEL-EDITOR.md, part 4): in the same world the hero goes to the entry
+        // record; another world is reached as the developer menu's warp reaches it, then the entry record.
+        let mut edit_entry = None;
+        if let Some((pack, entry)) = play.play.edit_warp.take() {
+            if pack == play.play.world.pack {
+                play.play.arrive_entry(entry as usize);
+                info!("Warp event: entry record {entry} of this world");
+            } else if dev.warp.is_none() {
+                dev.warp = Some(pack);
+                edit_entry = Some(entry as usize);
+            }
+        }
         if let (Some(pack), Some(archive)) = (dev.warp.take(), archive.as_deref_mut()) {
             match warp(&mut archive.disc, &archive.index, &play.play, pack) {
                 Ok(new) => {
                     play.play = new;
+                    if let Some(e) = edit_entry {
+                        play.play.arrive_entry(e);
+                        info!("Warp event: world {pack}, entry record {e}");
+                    }
                     match archive.disc.reopen() {
                         Ok(second) => commands.insert_resource(Streamer::start(second, archive.index.clone(), play.play.boot.clone())),
                         Err(e) => error!("No loader thread, streaming is off: {e}"),
