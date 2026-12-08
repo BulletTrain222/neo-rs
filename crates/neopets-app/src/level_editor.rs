@@ -277,18 +277,111 @@ fn snap(v: f32, step: f32) -> f32 {
     (v / step).round() * step
 }
 
-/// A drag of the picked thing: across the floor, or up and down with Ctrl.
+/// The handles' tool, as in Unity: W moves, E turns, R sizes.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Tool {
+    #[default]
+    Move,
+    Rotate,
+    Scale,
+}
+
+/// A part of the handles.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Grip {
+    /// An arrow: moves along its axis.
+    Axis(usize),
+    /// A square: moves across the plane its axis stands out of.
+    Plane(usize),
+    /// A ring: turns about its axis.
+    Ring(usize),
+    /// A cube on an arrow's end: sizes along its axis.
+    Size(usize),
+    /// The middle cube: sizes along all three.
+    SizeAll,
+}
+
+/// Where the handles stand: their middle, their three axes (unit), their length (world units) and how many pixels
+/// a world unit is there on the screen.
+#[derive(Clone, Copy)]
+struct Frame {
+    o: Vec3,
+    axes: [Vec3; 3],
+    len: f32,
+    px: f32,
+}
+
+/// The handles' colours: X red, Y green, Z blue, and the one under the mouse yellow.
+const AXIS_COLOR: [Color; 3] = [Color::srgb(0.95, 0.25, 0.25), Color::srgb(0.40, 0.90, 0.30), Color::srgb(0.30, 0.55, 1.0)];
+const LIT: Color = Color::srgb(1.0, 0.92, 0.2);
+
+/// A drag of the picked thing: by a handle, or by the thing itself across the floor.
 struct Drag {
     sel: Sel,
     before: Edits,
     start: Place,
-    /// A point of the plane the mouse moves on and the plane's normal.
-    grab: Vec3,
-    normal: Vec3,
-    vertical: bool,
-    moved: bool,
     /// The others picked with it and where they started.
     others: Vec<(Sel, Place)>,
+    /// The handle held: the thing itself drags as the floor's square through the point grabbed.
+    handle: Grip,
+    on_handle: bool,
+    /// The handles as they stood when it started.
+    frame: Frame,
+    /// Where it started: the point grabbed on the plane it moves across, or (in x) how far along its axis.
+    grab: Vec3,
+    cursor0: Vec2,
+    /// A ring's way round on the screen where it was grabbed.
+    tangent: Vec2,
+    moved: bool,
+}
+
+/// How far a point is from a line between two points (on the screen).
+fn segment_distance(p: Vec2, a: Vec2, b: Vec2) -> f32 {
+    let ab = b - a;
+    let t = ((p - a).dot(ab) / ab.length_squared().max(1e-6)).clamp(0.0, 1.0);
+    (a + ab * t - p).length()
+}
+
+/// Whether a point is inside a four-cornered shape that doesn't bend inwards (on the screen).
+fn in_quad(p: Vec2, q: [Vec2; 4]) -> bool {
+    let mut sign = 0.0f32;
+    for i in 0..4 {
+        let c = (q[(i + 1) % 4] - q[i]).perp_dot(p - q[i]);
+        if c.abs() < 1e-6 {
+            continue;
+        }
+        if sign == 0.0 {
+            sign = c.signum();
+        } else if c.signum() != sign {
+            return false;
+        }
+    }
+    true
+}
+
+/// Where along the line through `o` with unit direction `a` the ray (`ro`, `rd`) passes nearest, unless it runs
+/// along it.
+fn line_param(o: Vec3, a: Vec3, ro: Vec3, rd: Vec3) -> Option<f32> {
+    let w = o - ro;
+    let b = a.dot(rd);
+    let denom = 1.0 - b * b;
+    if denom < 1e-4 {
+        return None;
+    }
+    Some((b * rd.dot(w) - a.dot(w)) / denom)
+}
+
+/// The square that moves across the plane axis `k` stands out of, on the sides of the other two that face the
+/// camera (as Unity has it).
+fn plane_corners(f: &Frame, k: usize, camera: Vec3) -> [Vec3; 4] {
+    let toward = |a: Vec3| if (camera - f.o).dot(a) >= 0.0 { a } else { -a };
+    let (u, v) = (toward(f.axes[(k + 1) % 3]) * f.len, toward(f.axes[(k + 2) % 3]) * f.len);
+    [(0.15, 0.15), (0.4, 0.15), (0.4, 0.4), (0.15, 0.4)].map(|(s, t)| f.o + u * s + v * t)
+}
+
+/// Unrounded moves kept to hundredths, snapped ones (Ctrl) to `step`.
+fn tidy(v: f32, snapped: bool, step: f32) -> f32 {
+    if snapped { snap(v, step) } else { (v * 100.0).round() / 100.0 }
 }
 
 #[derive(Resource, Default)]
@@ -325,6 +418,10 @@ pub struct Editor {
     /// When a dragged scenery piece was last put in the world (seconds): the scene is made again each time, so
     /// not every frame.
     last_apply: f32,
+    /// The handles' tool, whether they follow the picked thing's own axes (X) and the one under the mouse.
+    tool: Tool,
+    local: bool,
+    hover: Option<Grip>,
 }
 
 impl Editor {
@@ -482,6 +579,51 @@ impl Editor {
         }
         best
     }
+
+    /// The handles on the main thing picked: in its middle (Unity's "Center": a scenery piece's own point is the
+    /// bottom of its box, often under the ground), along the world's axes or (Local, and always for the Scale tool)
+    /// its own, about 100 pixels long on the screen. None while it is behind the camera.
+    fn frame(&self, play: &crate::play::Play, camera: &Camera, cam: &GlobalTransform) -> Option<Frame> {
+        let sel = self.selected?;
+        let p = self.place_of(play, sel)?;
+        let o = self.bounds(play, sel).map_or(Vec3::from(p.at), |(mid, _)| mid);
+        if (o - cam.translation()).dot(cam.forward().as_vec3()) <= 0.1 {
+            return None;
+        }
+        let axes = if self.local || self.tool == Tool::Scale { p.axes().map(|a| Vec3::from(a).normalize_or(Vec3::X)) } else { [Vec3::X, Vec3::Y, Vec3::Z] };
+        let a = camera.world_to_viewport(cam, o).ok()?;
+        let b = camera.world_to_viewport(cam, o + cam.right().as_vec3()).ok()?;
+        let px = (b - a).length().max(1e-3);
+        Some(Frame { o, axes, len: 100.0 / px, px })
+    }
+
+    /// The middle of a thing and how far its corners reach from it (for F, which looks at it).
+    fn bounds(&self, play: &crate::play::Play, sel: Sel) -> Option<(Vec3, f32)> {
+        let corners = |m: Mat4, lo: Vec3, size: Vec3| -> (Vec3, f32) {
+            let c: [Vec3; 8] = std::array::from_fn(|k| m.transform_point3(lo + size * Vec3::new((k & 1) as f32, ((k >> 1) & 1) as f32, ((k >> 2) & 1) as f32)));
+            let mid = c.iter().copied().sum::<Vec3>() / 8.0;
+            (mid, c.iter().map(|p| (*p - mid).length()).fold(0.0, f32::max))
+        };
+        match sel {
+            Sel::Object(i) => {
+                let m = Mat4::from_cols_array(&play.object_matrix(self.pack, i as usize)?);
+                match play.world.objects.get(i as usize)?.as_ref()?.mesh_box {
+                    Some((lo, size)) => Some(corners(m, Vec3::from(lo), Vec3::from(size))),
+                    None => Some((m.transform_point3(Vec3::ZERO), 2.0)),
+                }
+            }
+            Sel::Scenery(k) => {
+                let q = self.scenery_piece(k)?;
+                let m = self.edits.scenery.get(&k).and_then(|e| e.place).map_or(Mat4::IDENTITY, |p| q.delta(&p));
+                Some(corners(m, q.lo, q.hi - q.lo))
+            }
+            Sel::Piece(_) => {
+                let p = self.place_of(play, sel)?;
+                let s = Vec3::from(p.size);
+                Some((Vec3::from(p.point([0.0, s.y / 2.0, 0.0])), s.length() / 2.0))
+            }
+        }
+    }
 }
 
 /// The ray's nearest meeting with a push box (its low corner, axes and signed extents), if any.
@@ -584,6 +726,8 @@ pub struct EditorNote;
 pub struct EditorValue(usize);
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
 pub enum EditorButton {
+    Tool(Tool),
+    Space,
     NewBox,
     NewRamp,
     ShowHidden,
@@ -608,9 +752,10 @@ fn font(size: f32) -> TextFont {
     TextFont { font_size: bevy::text::FontSize::Px(size), ..default() }
 }
 
-const HELP: &str = "Camera: WASD, E/Q up and down, right-drag to look, Shift faster\n\
-Mouse: click picks (Shift+click picks more), drag moves across the floor (Ctrl+drag: up and down; Alt: no snapping), wheel turns\n\
-Numbers: click one to type it, or turn the wheel over it\n\
+const HELP: &str = "Camera: hold the right mouse button to look and fly (WASD, E/Q up and down, Shift faster); arrow keys move, the wheel zooms, F looks at what is picked\n\
+Handles: W move, E rotate, R scale, X world or own axes. Drag an arrow to move along it, a square to move across it, a ring to turn, a cube to size; hold Ctrl to snap\n\
+Mouse: click picks (Shift+click picks more); dragging the thing itself moves it across the floor\n\
+Numbers: click one to type it, or turn the wheel over it (Alt: finer)\n\
 Keys: Delete hides or removes, G drops to the floor, Ctrl+D copies, Ctrl+Z / Ctrl+Y undo and redo, H shows hidden things, Insert leaves";
 
 fn spawn_panel(commands: &mut Commands) {
@@ -633,6 +778,12 @@ fn spawn_panel(commands: &mut Commands) {
             ui.spawn((Text::default(), font(20.0), TextColor(GOLD), EditorTitle));
             ui.spawn((Text::default(), font(12.0), TextColor(TEXT), EditorCounts));
             ui.spawn((Text::new(HELP), font(11.0), TextColor(DIM)));
+            ui.spawn(Node { flex_direction: FlexDirection::Row, margin: UiRect::top(px(4)), ..default() }).with_children(|row| {
+                button(row, "Move (W)", EditorButton::Tool(Tool::Move));
+                button(row, "Rotate (E)", EditorButton::Tool(Tool::Rotate));
+                button(row, "Scale (R)", EditorButton::Tool(Tool::Scale));
+                button(row, "Axes: world (X)", EditorButton::Space);
+            });
             ui.spawn(Node { flex_direction: FlexDirection::Row, margin: UiRect::vertical(px(4)), ..default() }).with_children(|row| {
                 button(row, "New box", EditorButton::NewBox);
                 button(row, "New ramp", EditorButton::NewRamp);
@@ -681,6 +832,7 @@ fn typed(key: KeyCode) -> Option<char> {
 pub fn editor_keys(
     mut commands: Commands,
     keys: Res<ButtonInput<KeyCode>>,
+    mouse: Res<ButtonInput<MouseButton>>,
     settings: Res<crate::display::DisplaySettings>,
     menu: Option<Res<crate::menu_view::Menu>>,
     mut dev: ResMut<DevMenu>,
@@ -789,6 +941,20 @@ pub fn editor_keys(
     if keys.just_pressed(KeyCode::KeyH) {
         toggle_hidden(&mut ed, play);
     }
+    // Unity's keys for the handles and the view, while the right mouse button isn't flying the camera.
+    if !mouse.pressed(MouseButton::Right) && !ctrl {
+        for (k, tool) in [(KeyCode::KeyW, Tool::Move), (KeyCode::KeyE, Tool::Rotate), (KeyCode::KeyR, Tool::Scale)] {
+            if keys.just_pressed(k) {
+                ed.tool = tool;
+            }
+        }
+        if keys.just_pressed(KeyCode::KeyX) {
+            space(&mut ed);
+        }
+        if keys.just_pressed(KeyCode::KeyF) {
+            focus(&mut ed, play, &mut dev);
+        }
+    }
     let Some(sel) = ed.selected else { return };
     if keys.just_pressed(KeyCode::Delete) {
         remove(&mut ed, play);
@@ -815,6 +981,23 @@ pub fn editor_keys(
         } else {
             ed.say("The level's own things can't be copied yet");
         }
+    }
+}
+
+/// X: the handles along the world's axes or the picked thing's own.
+fn space(ed: &mut Editor) {
+    ed.local = !ed.local;
+    ed.say(if ed.local { "Handles along the picked thing's own axes (Scale always is)" } else { "Handles along the world's axes" });
+}
+
+/// F: the camera looks at what is picked, from far enough off to see all of it.
+fn focus(ed: &mut Editor, play: &crate::play::Play, dev: &mut DevMenu) {
+    let Some(sel) = ed.selected else {
+        ed.say("Pick something first");
+        return;
+    };
+    if let (Some((mid, reach)), Some(fc)) = (ed.bounds(play, sel), dev.free.as_mut()) {
+        fc.focus(mid, (reach * 2.5).max(6.0));
     }
 }
 
@@ -943,6 +1126,7 @@ pub fn editor_mouse(
     panel: Query<&Interaction, With<EditorPanel>>,
     buttons: Query<(&Interaction, &EditorButton)>,
     time: Res<Time<bevy::time::Real>>,
+    mut dev: ResMut<DevMenu>,
 ) {
     if !ed.open {
         return;
@@ -982,6 +1166,28 @@ pub fn editor_mouse(
             }
             ["delete"] => remove(&mut ed, play),
             ["shift"] => ed.test_shift = !ed.test_shift,
+            ["tool", t] => {
+                ed.tool = match *t {
+                    "rotate" => Tool::Rotate,
+                    "scale" => Tool::Scale,
+                    _ => Tool::Move,
+                }
+            }
+            ["local"] => space(&mut ed),
+            ["focus"] => focus(&mut ed, play, &mut dev),
+            ["move", dx, dy] => {
+                if let (Ok(dx), Ok(dy), Some(w), Some(c)) = (dx.parse::<f32>(), dy.parse::<f32>(), windows.iter().next(), ed.test_cursor) {
+                    ed.test_cursor = Some(c + Vec2::new(dx / w.width(), dy / w.height()));
+                }
+            }
+            ["grab", h] => {
+                let size = windows.iter().next().map(|w| Vec2::new(w.width(), w.height()));
+                let spot = ed.frame(play, camera, at).and_then(|f| grab_point(&f, ed.tool, h, camera, at));
+                match (spot, size) {
+                    (Some(s), Some(size)) => ed.test_cursor = Some(s / size),
+                    _ => info!("NEOPETS_EDITOR_TEST: no handle {h} to grab"),
+                }
+            }
             ["floor"] => {
                 if let Some(sel) = ed.selected {
                     to_floor(&mut ed, play, sel);
@@ -998,15 +1204,16 @@ pub fn editor_mouse(
             }
             _ => {}
         }
-        let places: Vec<String> = ed.picked().into_iter().map(|s| format!("{s:?} {:?}", ed.place_of(play, s).map(|p| (p.at, p.turn[0])))).collect();
-        info!("NEOPETS_EDITOR_TEST: {act}; picked {:?}; places {}", ed.selected.map(|s| ed.describe(s)), places.join(", "));
+        let places: Vec<String> = ed.picked().into_iter().map(|s| format!("{s:?} {:?}", ed.place_of(play, s).map(|p| (p.at, p.turn, p.size)))).collect();
+        info!("NEOPETS_EDITOR_TEST: {act}; picked {:?}; places {}; tool {:?}, local {}, cursor {:?}, handle under it {:?}", ed.selected.map(|s| ed.describe(s)), places.join(", "), ed.tool, ed.local, ed.test_cursor, ed.hover);
     }
     let fine = keys.any_pressed([KeyCode::AltLeft, KeyCode::AltRight]);
     let ctrl = keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]);
-    let over_panel = panel.iter().any(|i| *i != Interaction::None);
+    // A drag carries on (and ends) over the panel.
+    let over_panel = ed.drag.is_none() && panel.iter().any(|i| *i != Interaction::None);
     // The panel: buttons on a click, numbers under the wheel.
     for (i, b) in &buttons {
-        if *i == Interaction::Hovered && notches != 0 {
+        if *i == Interaction::Hovered && notches != 0 && ed.drag.is_none() {
             if let (EditorButton::Value(k), Some(sel)) = (*b, ed.selected) {
                 if let Some(mut p) = ed.place_of(play, sel) {
                     let field = Field::ALL[k];
@@ -1020,6 +1227,8 @@ pub fn editor_mouse(
     if mouse.just_pressed(MouseButton::Left) && over_panel {
         let pressed = buttons.iter().find(|(i, _)| **i == Interaction::Pressed).map(|(_, b)| *b);
         match pressed {
+            Some(EditorButton::Tool(t)) => ed.tool = t,
+            Some(EditorButton::Space) => space(&mut ed),
             Some(EditorButton::NewBox) => new_solid(&mut ed, play, cam_t, Shape::Box),
             Some(EditorButton::NewRamp) => new_solid(&mut ed, play, cam_t, Shape::Ramp),
             Some(EditorButton::ShowHidden) => toggle_hidden(&mut ed, play),
@@ -1059,7 +1268,23 @@ pub fn editor_mouse(
         }
         return;
     }
+    // A drag ends on the button's release wherever the mouse is (over the panel, or off the window).
+    if mouse.just_released(MouseButton::Left) {
+        if let Some(drag) = ed.drag.take() {
+            if drag.moved && ed.edits != drag.before {
+                ed.undo.push(drag.before);
+                ed.redo.clear();
+                ed.apply(play);
+                ed.save_now();
+            } else {
+                // A click without a move changed nothing.
+                ed.edits = drag.before;
+                ed.apply(play);
+            }
+        }
+    }
     if over_panel {
+        ed.hover = None;
         return;
     }
     let window = windows.iter().next();
@@ -1071,17 +1296,39 @@ pub fn editor_mouse(
     };
     let Ok(ray) = camera.viewport_to_world(at, cursor) else { return };
     let (o, d) = (ray.origin, *ray.direction);
-    // The wheel over the view turns the picked thing about the up axis.
+    // The wheel over the view zooms (moves the camera along its view; Shift faster), as in Unity.
     if notches != 0 && !mouse.pressed(MouseButton::Right) {
-        if let Some(sel) = ed.selected {
-            if let Some(mut p) = ed.place_of(play, sel) {
-                p.turn[0] = wrap_degrees(p.turn[0] + if fine { 1.0 } else { 15.0 } * notches as f32);
-                ed.place_picked(play, sel, p);
-            }
+        if let Some(fc) = dev.free.as_mut() {
+            let fast = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
+            fc.dolly(notches as f32 * if fast { 12.0 } else { 3.0 });
         }
+    }
+    // The handle under the mouse (none while a drag holds one, or the right button flies the camera).
+    let frame = ed.frame(play, camera, at);
+    let under = if ed.drag.is_some() || mouse.pressed(MouseButton::Right) { None } else { frame.as_ref().and_then(|f| handle_at(f, ed.tool, cursor, camera, at)) };
+    if ed.drag.is_none() {
+        ed.hover = under.map(|(h, _)| h);
     }
     if mouse.just_pressed(MouseButton::Left) {
         ed.typing = None;
+        // A handle of the picked thing, before anything behind it.
+        if let (Some((handle, tangent)), Some(f), Some(sel)) = (under, frame, ed.selected) {
+            let Some(start) = ed.place_of(play, sel) else { return };
+            let grab = match handle {
+                Grip::Axis(k) | Grip::Size(k) => Vec3::new(line_param(f.o, f.axes[k], o, d).unwrap_or(0.0), 0.0, 0.0),
+                Grip::Plane(k) => {
+                    let denom = d.dot(f.axes[k]);
+                    if denom.abs() < 1e-4 {
+                        return;
+                    }
+                    o + d * ((f.o - o).dot(f.axes[k]) / denom)
+                }
+                Grip::Ring(_) | Grip::SizeAll => f.o,
+            };
+            let others = ed.others(play, sel);
+            ed.drag = Some(Drag { sel, before: ed.edits.clone(), start, others, handle, on_handle: true, frame: f, grab, cursor0: cursor, tangent, moved: false });
+            return;
+        }
         // The nearest of the user's solids and the level's drawn placed objects under the cursor.
         let mut best: Option<(f32, Sel)> = None;
         fn take(best: &mut Option<(f32, Sel)>, t: f32, s: Sel) {
@@ -1189,12 +1436,12 @@ pub fn editor_mouse(
                     }
                 }
                 ed.selected = Some(sel);
+                // Dragging the thing itself moves it across the floor: the floor's square, through the point grabbed.
                 let hit = o + d * t;
                 let Some(start) = ed.place_of(play, sel) else { return };
-                let forward = cam_t.forward().as_vec3();
-                let normal = if ctrl { Vec3::new(forward.x, 0.0, forward.z).normalize_or(Vec3::Z) } else { Vec3::Y };
                 let others = ed.others(play, sel);
-                ed.drag = Some(Drag { sel, before: ed.edits.clone(), start, grab: hit, normal, vertical: ctrl, moved: false, others });
+                let floor = Frame { o: hit, axes: [Vec3::X, Vec3::Y, Vec3::Z], len: 1.0, px: 1.0 };
+                ed.drag = Some(Drag { sel, before: ed.edits.clone(), start, others, handle: Grip::Plane(1), on_handle: false, frame: floor, grab: hit, cursor0: cursor, tangent: Vec2::ZERO, moved: false });
             }
             None if shift => {}
             None => {
@@ -1207,33 +1454,78 @@ pub fn editor_mouse(
     }
     if mouse.pressed(MouseButton::Left) {
         let Some(drag) = ed.drag.as_ref() else { return };
-        let denom = d.dot(drag.normal);
-        if denom.abs() < 1e-6 {
+        // Nothing changes until the mouse has moved a few pixels (a click picks).
+        if !drag.moved && (cursor - drag.cursor0).length() < 3.0 {
             return;
         }
-        let t = (drag.grab - o).dot(drag.normal) / denom;
-        if t <= 0.0 {
-            return;
-        }
-        let delta = o + d * t - drag.grab;
-        let step = if fine { 0.0 } else { 0.25 };
-        let mut p = drag.start;
-        // The move snaps (not the place: a level's own things stand off the grid, and a click must not move them).
-        let moved_by = |v: f32| if step > 0.0 { snap(v, step) } else { v };
-        if drag.vertical {
-            p.at[1] = drag.start.at[1] + moved_by(delta.y);
-        } else {
-            for k in [0, 2] {
-                p.at[k] = drag.start.at[k] + moved_by(delta[k]);
+        let f = drag.frame;
+        // The change, as a matrix the others are carried by, or as sizes along each one's own axes.
+        let (mut moved, mut sized) = (Mat4::IDENTITY, None);
+        match drag.handle {
+            Grip::Axis(k) => {
+                let Some(t) = line_param(f.o, f.axes[k], o, d) else { return };
+                moved = Mat4::from_translation(f.axes[k] * tidy(t - drag.grab.x, ctrl, 0.25));
+            }
+            Grip::Plane(k) => {
+                let n = f.axes[k];
+                let denom = d.dot(n);
+                if denom.abs() < 1e-4 {
+                    return;
+                }
+                let t = (drag.grab - o).dot(n) / denom;
+                if t <= 0.0 {
+                    return;
+                }
+                let delta = o + d * t - drag.grab;
+                let (u, v) = (f.axes[(k + 1) % 3], f.axes[(k + 2) % 3]);
+                moved = Mat4::from_translation(u * tidy(delta.dot(u), ctrl, 0.25) + v * tidy(delta.dot(v), ctrl, 0.25));
+            }
+            Grip::Ring(k) => {
+                // Along the ring's way round where it was grabbed: its radius on the screen is a radian.
+                let turned = ((cursor - drag.cursor0).dot(drag.tangent) / (f.len * f.px)).to_degrees();
+                let degrees = if ctrl { snap(turned, 15.0) } else { (turned * 10.0).round() / 10.0 };
+                moved = Mat4::from_translation(f.o) * Mat4::from_axis_angle(f.axes[k], degrees.to_radians()) * Mat4::from_translation(-f.o);
+            }
+            Grip::Size(k) => {
+                let Some(t) = line_param(f.o, f.axes[k], o, d) else { return };
+                let mut by = [1.0; 3];
+                by[k] = tidy(1.0 + (t - drag.grab.x) / f.len, ctrl, 0.1).max(0.01);
+                sized = Some(by);
+            }
+            Grip::SizeAll => {
+                // Right or up grows it; 180 pixels doubles it.
+                let m = cursor - drag.cursor0;
+                sized = Some([tidy(1.0 + (m.x - m.y) / 180.0, ctrl, 0.1).max(0.01); 3]);
             }
         }
+        let change = |q: &Place| match sized {
+            // Sized about the handles' middle along the main thing's own axes: each thing keeps its turn, grows
+            // along its own axes and moves out from (or in to) the middle.
+            Some(by) if by == [1.0; 3] => *q,
+            Some(by) => {
+                let mut q = *q;
+                let from = Vec3::from(q.at) - f.o;
+                let at = f.o + (0..3).map(|k| f.axes[k] * by[k] * from.dot(f.axes[k])).sum::<Vec3>();
+                q.at = at.to_array().map(|v| (v * 1000.0).round() / 1000.0);
+                for k in 0..3 {
+                    q.size[k] = ((q.size[k] * by[k]).max(0.05) * 1000.0).round() / 1000.0;
+                }
+                q
+            }
+            // A move keeps the numbers it didn't change exactly as they were.
+            None if moved.x_axis == Vec4::X && moved.y_axis == Vec4::Y && moved.z_axis == Vec4::Z => {
+                let mut q = *q;
+                q.at = (Vec3::from(q.at) + moved.w_axis.truncate()).to_array();
+                q
+            }
+            None => carried(q, moved),
+        };
+        let p = change(&drag.start);
+        let others: Vec<(Sel, Place)> = drag.others.iter().map(|(s, q)| (*s, change(q))).collect();
         let sel = drag.sel;
-        // Nothing changes until it moves (a click picks).
         if p == drag.start && !drag.moved {
             return;
         }
-        let shift = Mat4::from_translation(Vec3::from(p.at) - Vec3::from(drag.start.at));
-        let others: Vec<(Sel, Place)> = drag.others.iter().map(|(s, q)| (*s, carried(q, shift))).collect();
         Editor::set_place(&mut ed.edits, sel, p);
         for (s, q) in others {
             Editor::set_place(&mut ed.edits, s, q);
@@ -1251,19 +1543,107 @@ pub fn editor_mouse(
         if play.world.pack == ed.pack {
             play.world.apply_edits(&e);
         }
-        return;
     }
-    if mouse.just_released(MouseButton::Left) {
-        if let Some(drag) = ed.drag.take() {
-            if drag.moved {
-                ed.undo.push(drag.before);
-                ed.redo.clear();
-                ed.apply(play);
-                ed.save_now();
-            } else {
-                // A click without a move changed nothing.
-                ed.edits = drag.before;
+}
+
+/// The handle under a point of the screen, and for a ring its way round there (as its angle grows).
+fn handle_at(f: &Frame, tool: Tool, cursor: Vec2, camera: &Camera, cam: &GlobalTransform) -> Option<(Grip, Vec2)> {
+    let screen = |p: Vec3| camera.world_to_viewport(cam, p).ok();
+    let o = screen(f.o)?;
+    let mut best: Option<(f32, Grip, Vec2)> = None;
+    fn take(best: &mut Option<(f32, Grip, Vec2)>, d: f32, h: Grip, t: Vec2) {
+        if best.is_none_or(|(b, ..)| d < b) {
+            *best = Some((d, h, t));
+        }
+    }
+    match tool {
+        Tool::Move => {
+            for k in 0..3 {
+                let corners = plane_corners(f, k, cam.translation()).map(screen);
+                if let [Some(a), Some(b), Some(c), Some(e)] = corners {
+                    // An arrow right under the mouse goes before a square behind it.
+                    if in_quad(cursor, [a, b, c, e]) {
+                        take(&mut best, 3.0, Grip::Plane(k), Vec2::ZERO);
+                    }
+                }
+                // An arrow seen end-on can't be held.
+                let Some(tip) = screen(f.o + f.axes[k] * f.len) else { continue };
+                if (tip - o).length() < 10.0 {
+                    continue;
+                }
+                let d = segment_distance(cursor, o + (tip - o) * 0.15, tip);
+                if d < 10.0 {
+                    take(&mut best, d + 1.0, Grip::Axis(k), Vec2::ZERO);
+                }
             }
+        }
+        Tool::Rotate => {
+            for k in 0..3 {
+                let (u, v) = (f.axes[(k + 1) % 3], f.axes[(k + 2) % 3]);
+                let ring: Vec<Option<Vec2>> = (0..=64)
+                    .map(|i| {
+                        let a = i as f32 / 64.0 * std::f32::consts::TAU;
+                        screen(f.o + (u * a.cos() + v * a.sin()) * f.len)
+                    })
+                    .collect();
+                for w in ring.windows(2) {
+                    let (Some(a), Some(b)) = (w[0], w[1]) else { continue };
+                    let d = segment_distance(cursor, a, b);
+                    if d < 8.0 {
+                        // Where the ring is seen edge-on its way round is out from the middle.
+                        let way = (b - a).try_normalize().unwrap_or_else(|| (a - o).perp().normalize_or_zero());
+                        take(&mut best, d, Grip::Ring(k), way);
+                    }
+                }
+            }
+        }
+        Tool::Scale => {
+            if (cursor - o).length() < 12.0 {
+                take(&mut best, 0.0, Grip::SizeAll, Vec2::ZERO);
+            }
+            for k in 0..3 {
+                let Some(tip) = screen(f.o + f.axes[k] * f.len) else { continue };
+                if (tip - o).length() < 10.0 {
+                    continue;
+                }
+                let d = segment_distance(cursor, o + (tip - o) * 0.15, tip + (tip - o).normalize_or_zero() * 6.0);
+                if d < 10.0 {
+                    take(&mut best, d + 1.0, Grip::Size(k), Vec2::ZERO);
+                }
+            }
+        }
+    }
+    best.map(|(_, h, t)| (h, t))
+}
+
+/// NEOPETS_EDITOR_TEST's `grab` (diagnostic): a point on a handle of the tool's, on the screen. `x`, `y` and `z`
+/// name an arrow, ring or cube, `px`, `py` and `pz` a square and `all` the middle cube.
+fn grab_point(f: &Frame, tool: Tool, name: &str, camera: &Camera, cam: &GlobalTransform) -> Option<Vec2> {
+    let screen = |p: Vec3| camera.world_to_viewport(cam, p).ok();
+    let k = match name.trim_start_matches('p') {
+        "x" => 0,
+        "y" => 1,
+        _ => 2,
+    };
+    if name == "all" {
+        return screen(f.o);
+    }
+    match tool {
+        Tool::Move if name.starts_with('p') => {
+            let c = plane_corners(f, k, cam.translation());
+            screen((c[0] + c[2]) / 2.0)
+        }
+        Tool::Move => screen(f.o + f.axes[k] * f.len * 0.7),
+        Tool::Scale => screen(f.o + f.axes[k] * f.len),
+        // Between the other rings, on the side nearer the camera, where only this ring is under the mouse.
+        Tool::Rotate => {
+            let (u, v) = (f.axes[(k + 1) % 3], f.axes[(k + 2) % 3]);
+            [45.0f32, 135.0, 225.0, 315.0]
+                .iter()
+                .map(|a| f.o + (u * a.to_radians().cos() + v * a.to_radians().sin()) * f.len)
+                .filter(|p| screen(*p).is_some_and(|s| matches!(handle_at(f, tool, s, camera, cam), Some((Grip::Ring(j), _)) if j == k)))
+                .min_by(|a, b| a.distance(cam.translation()).total_cmp(&b.distance(cam.translation())))
+                .and_then(screen)
         }
     }
 }
@@ -1326,10 +1706,14 @@ pub fn editor_panel(
             let n = ed.hidden_count();
             set(&mut t, format!("Show hidden ({n}): {}", if ed.show_hidden { "on" } else { "off" }));
         }
+        if b.0 == EditorButton::Space {
+            set(&mut t, format!("Axes: {} (X)", if ed.local { "its own" } else { "world" }));
+        }
     }
     for (i, b, mut bg) in &mut rows {
         let typing = matches!((b, &ed.typing), (EditorButton::Value(k), Some((f, _))) if Field::ALL[*k] == *f);
-        let c = if typing { ROW_TYPING } else if *i != Interaction::None { ROW_HOVER } else { ROW };
+        let chosen = matches!(b, EditorButton::Tool(t) if *t == ed.tool);
+        let c = if typing || chosen { ROW_TYPING } else if *i != Interaction::None { ROW_HOVER } else { ROW };
         if bg.0 != c {
             bg.0 = c;
         }
@@ -1342,8 +1726,18 @@ pub fn editor_panel(
     }
 }
 
-/// The outlines: the picked thing in gold, the other solids faintly, hidden objects in red while shown.
-pub fn editor_draw(ed: Res<Editor>, play: Option<Res<PlayState>>, mut gizmos: Gizmos) {
+/// The handles' lines: over everything, and thicker than the outlines.
+#[derive(Default, Reflect, GizmoConfigGroup)]
+pub struct EditorHandles;
+
+/// The handles' look (main.rs registers it).
+pub fn handle_config() -> GizmoConfig {
+    GizmoConfig { depth_bias: -1.0, line: GizmoLineConfig { width: 3.5, ..default() }, ..default() }
+}
+
+/// The outlines (the picked thing in gold, the other solids faintly, hidden objects in red while shown) and the
+/// handles on the picked thing.
+pub fn editor_draw(ed: Res<Editor>, play: Option<Res<PlayState>>, mut gizmos: Gizmos, mut handles: Gizmos<EditorHandles>, cameras: Query<(&Camera, &GlobalTransform), With<Orbit>>) {
     if !ed.open {
         return;
     }
@@ -1421,6 +1815,48 @@ pub fn editor_draw(ed: Res<Editor>, play: Option<Res<PlayState>>, mut gizmos: Gi
             if let Some(c) = scenery_box(k) {
                 edges(&mut gizmos, c, Color::srgb(1.0, 0.85, 0.3));
             }
+        }
+    }
+    // The handles (as Unity draws them): arrows and squares to move, rings to turn, cubes to size; the one under
+    // the mouse or held in yellow.
+    let Some((camera, cam)) = cameras.iter().next() else { return };
+    let Some(f) = ed.frame(play, camera, cam) else { return };
+    let lit = ed.drag.as_ref().filter(|d| d.on_handle).map(|d| d.handle).or(ed.hover);
+    let color = |h: Grip, k: usize| if lit == Some(h) { LIT } else { AXIS_COLOR[k] };
+    match ed.tool {
+        Tool::Move => {
+            for k in 0..3 {
+                handles.arrow(f.o, f.o + f.axes[k] * f.len, color(Grip::Axis(k), k)).with_tip_length(f.len * 0.2);
+                let c = plane_corners(&f, k, cam.translation());
+                let col = color(Grip::Plane(k), k);
+                for i in 0..4 {
+                    handles.line(c[i], c[(i + 1) % 4], col);
+                }
+                // Lines across, so the square reads as filled.
+                for s in 1..5 {
+                    let t = s as f32 / 5.0;
+                    handles.line(c[0].lerp(c[3], t), c[1].lerp(c[2], t), col);
+                }
+            }
+        }
+        Tool::Rotate => {
+            // The ball the rings lie on, outlined facing the camera.
+            let toward = (cam.translation() - f.o).normalize_or(Vec3::Z);
+            handles.circle(Isometry3d::new(f.o, Quat::from_rotation_arc(Vec3::Z, toward)), f.len, Color::srgba(1.0, 1.0, 1.0, 0.35)).resolution(64);
+            for k in 0..3 {
+                handles.circle(Isometry3d::new(f.o, Quat::from_rotation_arc(Vec3::Z, f.axes[k])), f.len, color(Grip::Ring(k), k)).resolution(64);
+            }
+        }
+        Tool::Scale => {
+            let turn = Quat::from_mat3(&Mat3::from_cols(f.axes[0], f.axes[1], f.axes[2]));
+            for k in 0..3 {
+                let tip = f.o + f.axes[k] * f.len;
+                let col = color(Grip::Size(k), k);
+                handles.line(f.o, tip, col);
+                handles.cube(Transform::from_translation(tip).with_rotation(turn).with_scale(Vec3::splat(f.len * 0.12)), col);
+            }
+            let middle = if lit == Some(Grip::SizeAll) { LIT } else { Color::srgb(0.9, 0.9, 0.9) };
+            handles.cube(Transform::from_translation(f.o).with_rotation(turn).with_scale(Vec3::splat(f.len * 0.16)), middle);
         }
     }
 }
@@ -1527,5 +1963,43 @@ pub fn editor_test(time: Res<Time<bevy::time::Real>>, mut mouse: ResMut<ButtonIn
             ["up"] => mouse.release(MouseButton::Left),
             _ => ed.test_do.push(act.clone()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_ray_finds_the_nearest_point_on_an_axis() {
+        // The X axis through (1, 2, 3), and a ray straight down through x = 4 a little in front of it.
+        let t = line_param(Vec3::new(1.0, 2.0, 3.0), Vec3::X, Vec3::new(4.0, 10.0, 3.5), Vec3::NEG_Y).unwrap();
+        assert!((t - 3.0).abs() < 1e-5, "{t}");
+        // A ray along the axis has no nearest point.
+        assert_eq!(line_param(Vec3::ZERO, Vec3::X, Vec3::new(0.0, 1.0, 0.0), Vec3::X), None);
+    }
+
+    #[test]
+    fn the_screen_tests_find_a_line_and_a_square() {
+        assert!((segment_distance(Vec2::new(5.0, 3.0), Vec2::ZERO, Vec2::new(10.0, 0.0)) - 3.0).abs() < 1e-5);
+        // Past the end the distance is to the end.
+        assert!((segment_distance(Vec2::new(13.0, 4.0), Vec2::ZERO, Vec2::new(10.0, 0.0)) - 5.0).abs() < 1e-5);
+        let square = [Vec2::ZERO, Vec2::new(4.0, 0.0), Vec2::new(4.0, 4.0), Vec2::new(0.0, 4.0)];
+        assert!(in_quad(Vec2::new(2.0, 1.0), square));
+        // Either way round.
+        let mut back = square;
+        back.reverse();
+        assert!(in_quad(Vec2::new(2.0, 1.0), back));
+        assert!(!in_quad(Vec2::new(5.0, 1.0), square));
+    }
+
+    #[test]
+    fn the_squares_face_the_camera_and_moves_round_or_snap() {
+        let f = Frame { o: Vec3::ZERO, axes: [Vec3::X, Vec3::Y, Vec3::Z], len: 10.0, px: 1.0 };
+        // The floor's square (Y's), seen from -X, +Y, -Z: on the camera's sides of Z and X.
+        let c = plane_corners(&f, 1, Vec3::new(-5.0, 8.0, -5.0));
+        assert!(c.iter().all(|p| p.x < 0.0 && p.z < 0.0 && p.y == 0.0), "{c:?}");
+        assert_eq!(tidy(0.337, true, 0.25), 0.25);
+        assert_eq!(tidy(0.337, false, 0.25), 0.34);
     }
 }

@@ -58,7 +58,7 @@ event 4 box at 5 1 5 size 2 2 2 once if flag 300 off do show 2; flag 300 on; tex
 1. **The editor and the level's own things** (built 2026-12-08):
    - open and close, the game paused, and the free camera (not over a movie);
    - pick a placed object or a piece of the level's scenery mesh with the mouse, and move, turn,
-     resize or hide it;
+     resize or hide it (with Unity-style handles since the same day; see Controls);
    - Shift+click picks more things, which move, turn and hide together (a tree is several
      pieces: its trunk and each layer of branches);
    - undo and redo, and save.
@@ -88,6 +88,33 @@ event 4 box at 5 1 5 size 2 2 2 once if flag 300 off do show 2; flag 300 on; tex
    - effects and lights;
    - turning off pieces of the level's own floors and walls (so a hidden fence stops blocking);
    - co-op and online (every player needs the same edits).
+
+## Controls (like Unity's, the user's request of 2026-12-08)
+
+- **Handles.** The main thing picked gets Unity-style handles in its middle (the middle of its
+  box: a scenery piece's own point is the bottom of its box, often under the ground). They're
+  drawn over everything, about 100 pixels long whatever the distance. X is red, Y green, Z blue,
+  and the handle under the mouse turns yellow.
+  - **Move (W):** an arrow moves along its axis; a square moves across the plane its axis stands
+    out of (the squares sit on the sides facing the camera).
+  - **Rotate (E):** a ring turns about its axis. The drag runs along the ring where it was
+    grabbed, and the ring's radius on the screen is one radian.
+  - **Scale (R):** a cube on an axis sizes along it; the middle cube sizes all three (right or up
+    grows it, 180 pixels doubles it). Sizing is about the middle, along the thing's own axes.
+  - **X** switches the Move and Rotate handles between the world's axes and the thing's own.
+    Scale always uses its own.
+  - **Ctrl** snaps: moves to 0.25, turns to 15 degrees, sizes to tenths of the size the drag
+    started at. Without it, moves keep hundredths and turns tenths of a degree.
+  - The others picked with it move, turn and size the same way about the same middle.
+- **Dragging the thing itself** moves it across the floor. Nothing changes until the mouse has
+  moved 3 pixels, so a click only picks. A drag keeps going over the panel, and ends wherever
+  the button comes up.
+- **Camera.** Hold the right mouse button to look; WASD and E/Q fly only while it's held (W, E
+  and R pick the tools otherwise). The arrow keys always move. The wheel zooms (Shift faster),
+  and F looks at the picked thing from far enough off to see all of it.
+- **Numbers.** Click one in the panel to type it, or turn the wheel over it (Alt: finer).
+- Not like Unity: there's no handle for turning about the view's direction, no grid snapping
+  of the place itself (Ctrl snaps the change), and no Pivot/Center switch (always Center).
 
 ## How it hooks into the game
 

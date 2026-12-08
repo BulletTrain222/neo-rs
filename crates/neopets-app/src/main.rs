@@ -1129,6 +1129,7 @@ fn main() {
         }).set(bevy::render::RenderPlugin { render_creation: render_settings().into(), ..default() }))
         .init_resource::<dev_menu::DevMenu>()
         .init_resource::<level_editor::Editor>()
+        .insert_gizmo_config(level_editor::EditorHandles, level_editor::handle_config())
         .init_resource::<level_editor::SceneStore>()
         .init_resource::<states_menu::StatesMenu>()
         .init_resource::<dev_spawn::SpawnPicker>()

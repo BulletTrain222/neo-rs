@@ -171,6 +171,16 @@ impl FreeCam {
         Vec3::new(self.yaw.sin() * self.pitch.cos(), self.pitch.sin(), self.yaw.cos() * self.pitch.cos())
     }
 
+    /// Moved along its view (the level editor's wheel).
+    pub(crate) fn dolly(&mut self, by: f32) {
+        self.pos += self.forward() * by;
+    }
+
+    /// Looking at a point from `dist` away along its present view (the level editor's F).
+    pub(crate) fn focus(&mut self, at: Vec3, dist: f32) {
+        self.pos = at - self.forward() * dist;
+    }
+
     /// A free camera at pos looking at the point at (diagnostic shots).
     pub fn looking(pos: Vec3, at: Vec3) -> Self {
         let d = at - pos;
@@ -1303,10 +1313,13 @@ pub fn dev_input(keys: Res<ButtonInput<KeyCode>>, gamepads: Query<&Gamepad>, bin
 pub fn free_camera(time: Res<Time>, keys: Res<ButtonInput<KeyCode>>, mouse: Res<ButtonInput<MouseButton>>, motion: Res<AccumulatedMouseMotion>, gamepads: Query<&Gamepad>, mut dev: ResMut<DevMenu>, mut cameras: Query<&mut Transform, With<Orbit>>) {
     let _span = crate::perf::span("free_camera");
     let open = dev.open;
+    // In the level editor, as in Unity, the letter keys fly only while the right mouse button is held (W, E and
+    // R pick its tools otherwise); the arrow keys always move.
+    let letters = !dev.editor_open || mouse.pressed(MouseButton::Right);
     let Some(fc) = dev.free.as_mut() else { return };
     let dt = time.delta_secs().min(0.1);
     if !open {
-        let key = |k: &[KeyCode]| if keys.any_pressed(k.iter().copied()) { 1.0 } else { 0.0 };
+        let key = |k: &[KeyCode]| if k.iter().any(|&c| keys.pressed(c) && (letters || !matches!(c, KeyCode::KeyW | KeyCode::KeyA | KeyCode::KeyS | KeyCode::KeyD | KeyCode::KeyE | KeyCode::KeyQ))) { 1.0 } else { 0.0 };
         let turn = 1.6 * dt;
         fc.yaw += (key(&[KeyCode::KeyJ]) - key(&[KeyCode::KeyL])) * turn;
         fc.pitch += (key(&[KeyCode::KeyI]) - key(&[KeyCode::KeyK])) * turn;
