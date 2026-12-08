@@ -22,6 +22,8 @@ const ROW_H: f32 = 20.0;
 const ROWS: usize = 60;
 /// The event actions the Inspector shows.
 const ACTS: usize = 8;
+/// How many tests the Inspector shows for an event.
+const TESTS: usize = 4;
 
 // Unity's dark theme.
 pub(crate) const BG: Color = Color::srgb(0.22, 0.22, 0.22);
@@ -112,12 +114,27 @@ pub(crate) enum Hit {
     ProjSearch,
     Folder(usize),
     Tile(usize),
-    /// The picked event area's shape, its once-a-visit box, its flag test's box, number and set-or-clear.
+    /// The picked event's trigger button, its target's number, how often it runs; its test k's kind, first value,
+    /// switch (a comparison, set-or-clear or a quest's state), second value and remove button; and the add button.
     EvShape,
     EvOnce,
-    EvIf,
-    EvFlag,
-    EvIs,
+    EvTarget,
+    TestKind(usize),
+    TestA(usize),
+    TestOp(usize),
+    TestB(usize),
+    TestDel(usize),
+    TestAdd,
+    /// The + menu's event with no area and entry point.
+    CreateEventWhen,
+    CreatePoint,
+    /// The + menu's new world; the World section's name, ground, sky and start buttons (a user's own world, nothing
+    /// picked).
+    CreateWorld,
+    WorldName,
+    WorldGround,
+    WorldSky,
+    WorldStart,
     /// Its action k's kind button, first and second values and remove button; and the add button.
     ActKind(usize),
     ActA(usize),
@@ -141,8 +158,15 @@ pub(crate) enum Txt {
     Note,
     Counts,
     EvShape,
-    EvFlag,
-    EvIs,
+    EvOnce,
+    EvTarget,
+    TestKind(usize),
+    TestA(usize),
+    TestOp(usize),
+    TestB(usize),
+    WorldName,
+    WorldGround,
+    WorldSky,
     ActKind(usize),
     ActA(usize),
     ActB(usize),
@@ -164,8 +188,10 @@ pub(crate) enum Bit {
     /// The Event section (while an event area is picked), its ticks, its action rows, a row's second value (not
     /// for a text) and the empty list's words.
     Event,
-    OnceTick,
-    IfTick,
+    TargetRow,
+    World,
+    TestRow(usize),
+    TestEmpty,
     ActRow(usize),
     ActB(usize),
     ActEmpty,
@@ -174,7 +200,10 @@ pub(crate) enum Bit {
 /// One of the picked event area's values that can be typed: its flag test's number, or action k's first or second.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum EvField {
-    Flag,
+    WorldName,
+    Target,
+    TestA(usize),
+    TestB(usize),
     A(usize),
     B(usize),
 }
@@ -336,19 +365,6 @@ fn field(ui: &mut ChildSpawnerCommands, width: Option<f32>, hit: Hit, txt: Txt) 
     });
 }
 
-/// A box with a tick (the Inspector's).
-fn checkbox(ui: &mut ChildSpawnerCommands, hit: Hit, tick: Bit) {
-    ui.spawn((
-        Node { width: px(14), height: px(14), flex_shrink: 0.0, border: UiRect::all(px(1)), border_radius: BorderRadius::all(px(2)), justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..default() },
-        BackgroundColor(FIELD),
-        BorderColor::all(EDGE),
-        hit,
-    ))
-    .with_children(|c| {
-        c.spawn((Node { width: px(8), height: px(8), ..default() }, BackgroundColor(TEXT), tick));
-    });
-}
-
 /// The panels, made when the editor opens (the Project is `level_add`'s) and taken away when it closes
 /// (`EditorPanel`).
 pub(crate) fn spawn(commands: &mut Commands) {
@@ -444,7 +460,7 @@ pub(crate) fn spawn(commands: &mut Commands) {
             GlobalZIndex(5020),
         ))
         .with_children(|m| {
-            for (label, hit) in [("Box (a solid)", Hit::CreateBox), ("Ramp (a solid)", Hit::CreateRamp), ("Event area (box)", Hit::CreateEventBox), ("Event area (cylinder)", Hit::CreateEventCylinder)] {
+            for (label, hit) in [("Box (a solid)", Hit::CreateBox), ("Ramp (a solid)", Hit::CreateRamp), ("Event area (box)", Hit::CreateEventBox), ("Event area (cylinder)", Hit::CreateEventCylinder), ("Event (talk, pickup, ...)", Hit::CreateEventWhen), ("Entry point", Hit::CreatePoint), ("New world", Hit::CreateWorld)] {
                 m.spawn((Node { height: px(ROW_H), padding: UiRect::horizontal(px(8)), align_items: AlignItems::Center, ..default() }, BackgroundColor(Color::NONE), hit)).with_children(|r| {
                     r.spawn((Text::new(label), font(12.0), TextColor(TEXT), TextLayout::no_wrap()));
                 });
@@ -498,28 +514,74 @@ pub(crate) fn spawn(commands: &mut Commands) {
                         });
                     }
                 });
+                // A user's own world's settings, shown while nothing is picked (as Unity's scene settings).
+                body.spawn((Node { flex_direction: FlexDirection::Column, row_gap: px(3), margin: UiRect::top(px(8)), ..default() }, Bit::World)).with_children(|t| {
+                    t.spawn((Node { height: px(22), flex_direction: FlexDirection::Row, align_items: AlignItems::Center, padding: UiRect::left(px(6)), ..default() }, BackgroundColor(TAB))).with_children(|h| {
+                        h.spawn((Text::new("World"), font(13.0), TextColor(TEXT), TextLayout::no_wrap()));
+                    });
+                    let line = || Node { height: px(22), flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(6), ..default() };
+                    let label = |r: &mut ChildSpawnerCommands, s: &str| {
+                        r.spawn((Text::new(s.to_string()), font(12.0), TextColor(TEXT), TextLayout::no_wrap(), Node { width: px(62), flex_shrink: 0.0, ..default() }));
+                    };
+                    t.spawn(line()).with_children(|r| {
+                        label(r, "Name");
+                        field(r, None, Hit::WorldName, Txt::WorldName);
+                    });
+                    t.spawn(line()).with_children(|r| {
+                        label(r, "Ground");
+                        button(r, "", Hit::WorldGround, Some(Txt::WorldGround));
+                    });
+                    t.spawn(line()).with_children(|r| {
+                        label(r, "Sky");
+                        button(r, "", Hit::WorldSky, Some(Txt::WorldSky));
+                    });
+                    t.spawn(line()).with_children(|r| {
+                        button(r, "Start here", Hit::WorldStart, None);
+                    });
+                });
                 // The event area's settings and its list of actions, as a Unity component with an event list.
                 body.spawn((Node { flex_direction: FlexDirection::Column, row_gap: px(3), margin: UiRect::top(px(8)), ..default() }, Bit::Event)).with_children(|t| {
                     t.spawn((Node { height: px(22), flex_direction: FlexDirection::Row, align_items: AlignItems::Center, padding: UiRect::left(px(6)), ..default() }, BackgroundColor(TAB))).with_children(|h| {
                         h.spawn((Text::new("Event"), font(13.0), TextColor(TEXT), TextLayout::no_wrap()));
                     });
                     let line = || Node { height: px(22), flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(6), ..default() };
+                    let label = |r: &mut ChildSpawnerCommands, s: &str| {
+                        r.spawn((Text::new(s.to_string()), font(12.0), TextColor(TEXT), TextLayout::no_wrap(), Node { width: px(72), flex_shrink: 0.0, ..default() }));
+                    };
                     t.spawn(line()).with_children(|r| {
-                        r.spawn((Text::new("Shape"), font(12.0), TextColor(TEXT), TextLayout::no_wrap(), Node { width: px(56), ..default() }));
+                        label(r, "Set off by");
                         button(r, "", Hit::EvShape, Some(Txt::EvShape));
                     });
-                    t.spawn(line()).with_children(|r| {
-                        checkbox(r, Hit::EvOnce, Bit::OnceTick);
-                        r.spawn((Text::new("Only once a visit"), font(12.0), TextColor(TEXT), TextLayout::no_wrap()));
+                    t.spawn((line(), Bit::TargetRow)).with_children(|r| {
+                        label(r, "Which");
+                        field(r, Some(46.0), Hit::EvTarget, Txt::EvTarget);
                     });
                     t.spawn(line()).with_children(|r| {
-                        checkbox(r, Hit::EvIf, Bit::IfTick);
-                        r.spawn((Text::new("Only while flag"), font(12.0), TextColor(TEXT), TextLayout::no_wrap()));
-                        field(r, Some(46.0), Hit::EvFlag, Txt::EvFlag);
-                        r.spawn((Text::new("is"), font(12.0), TextColor(TEXT), TextLayout::no_wrap()));
-                        button(r, "", Hit::EvIs, Some(Txt::EvIs));
+                        label(r, "Runs");
+                        button(r, "", Hit::EvOnce, Some(Txt::EvOnce));
                     });
-                    t.spawn((Text::new("On walking in ()"), font(12.0), TextColor(TEXT), Node { margin: UiRect::top(px(4)), ..default() }));
+                    t.spawn((Text::new("Only if (all of these)"), font(12.0), TextColor(TEXT), Node { margin: UiRect::top(px(4)), ..default() }));
+                    t.spawn((
+                        Node { flex_direction: FlexDirection::Column, row_gap: px(2), padding: UiRect::all(px(4)), border: UiRect::all(px(1)), border_radius: BorderRadius::all(px(3)), ..default() },
+                        BackgroundColor(STRIP),
+                        BorderColor::all(EDGE),
+                    ))
+                    .with_children(|list| {
+                        list.spawn((Text::new("Always"), font(12.0), TextColor(DIM), Bit::TestEmpty));
+                        for k in 0..TESTS {
+                            list.spawn((Node { height: px(20), flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(2), ..default() }, Bit::TestRow(k))).with_children(|r| {
+                                r.spawn(Node { width: px(46), flex_shrink: 0.0, ..default() }).with_children(|b| button(b, "", Hit::TestKind(k), Some(Txt::TestKind(k))));
+                                field(r, None, Hit::TestA(k), Txt::TestA(k));
+                                r.spawn(Node { width: px(44), flex_shrink: 0.0, ..default() }).with_children(|b| button(b, "", Hit::TestOp(k), Some(Txt::TestOp(k))));
+                                field(r, Some(50.0), Hit::TestB(k), Txt::TestB(k));
+                                button(r, "-", Hit::TestDel(k), None);
+                            });
+                        }
+                    });
+                    t.spawn(Node { flex_direction: FlexDirection::Row, justify_content: JustifyContent::FlexEnd, ..default() }).with_children(|r| {
+                        button(r, "+", Hit::TestAdd, None);
+                    });
+                    t.spawn((Text::new("Then, in order"), font(12.0), TextColor(TEXT), Node { margin: UiRect::top(px(4)), ..default() }));
                     t.spawn((
                         Node { flex_direction: FlexDirection::Column, row_gap: px(2), padding: UiRect::all(px(4)), border: UiRect::all(px(1)), border_radius: BorderRadius::all(px(3)), ..default() },
                         BackgroundColor(STRIP),
@@ -699,7 +761,8 @@ fn name_of(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::AddWin
                 (name, kind, a.hidden)
             }
             Some(Piece::Solid(s)) => (format!("{} {id}", if s.shape == Shape::Ramp { "Ramp" } else { "Box" }), Kind::Solid, false),
-            Some(Piece::Event(_)) => (format!("Event area {id}"), Kind::Event, false),
+            Some(Piece::Event(e)) => (if e.trigger == Trigger::Area { format!("Event area {id}") } else { format!("Event {id} ({})", TRIGGERS[trigger_index(e)].to_lowercase()) }, Kind::Event, false),
+            Some(Piece::Point(_)) => (format!("Entry point {id}"), Kind::Event, false),
             None => ("Nothing".to_string(), Kind::Solid, false),
         },
     }
@@ -709,6 +772,8 @@ fn name_of(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::AddWin
 /// the things added and the solids, those whose names hold the search's words.
 fn hierarchy(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::AddWindow, filter: &str) -> Vec<Row> {
     let area = play.world.map_area.and_then(|m| play.area_name(m)).filter(|n| !n.trim().is_empty());
+    // One of the user's own worlds goes by its name.
+    let area = area.or_else(|| ed.edits.level.as_ref().map(|l| l.name.clone()).filter(|n| !n.trim().is_empty()));
     let mut rows = vec![Row { sel: None, name: area.map_or(format!("World {}", ed.pack), |a| format!("World {}: {a}", ed.pack)), kind: Kind::World, hidden: false }];
     let word = filter.trim().to_lowercase();
     let mut push = |sel: Sel| {
@@ -810,71 +875,67 @@ fn typing_keys(ed: &mut Editor, play: &mut crate::play::Play, keys: &ButtonInput
     }
 }
 
-/// Whether the event's value `field` is words (a text action's) rather than a number.
-fn ev_words(ed: &Editor, field: EvField) -> bool {
-    matches!(field, EvField::A(k) if picked_event(ed).is_some_and(|(_, e)| matches!(e.actions.get(k), Some(EvAction::Text(_)))))
+/// The picked event's value `field` to type: its text, and how it's typed (None when it has none).
+fn ev_field(ed: &Editor, field: EvField) -> Option<(String, Typed)> {
+    if field == EvField::WorldName {
+        return Some((ed.edits.level.as_ref().map_or(String::new(), |l| l.name.clone()), Typed::Words));
+    }
+    let (_, e) = picked_event(ed)?;
+    match field {
+        EvField::WorldName => None,
+        EvField::Target => match e.trigger {
+            Trigger::Talk(t) | Trigger::Pickup(t) | Trigger::Defeat(t) => Some((t.to_string(), Typed::Count)),
+            _ => None,
+        },
+        EvField::TestA(k) => test_field(e.tests.get(k)?, false),
+        EvField::TestB(k) => test_field(e.tests.get(k)?, true),
+        EvField::A(k) => action_field(e.actions.get(k)?, false),
+        EvField::B(k) => action_field(e.actions.get(k)?, true),
+    }
 }
 
-/// A value typed into the picked event area put on it (Enter, Tab or a click elsewhere, as with the numbers).
+/// A value typed into the picked event put on it (Enter, Tab or a click elsewhere, as with the numbers).
 fn commit_ev_typing(ed: &mut Editor, play: &mut crate::play::Play) {
     let Some((field, text)) = ed.ev_typing.take() else { return };
     ed.fresh = false;
-    if ev_words(ed, field) {
-        if let EvField::A(k) = field {
-            event_change(ed, play, |e| {
-                if let Some(EvAction::Text(t)) = e.actions.get_mut(k) {
-                    *t = text;
-                }
-            });
-        }
+    if field == EvField::WorldName {
+        let name = text.trim().to_string();
+        world_change(ed, play, |l, _| l.name = name);
         return;
     }
-    let v = match text.trim().parse::<u32>() {
-        Ok(v) => v,
-        Err(_) => {
-            if !text.trim().is_empty() {
-                ed.say("That isn't a whole number");
-            }
-            return;
-        }
-    };
-    event_change(ed, play, |e| match field {
-        EvField::Flag => {
-            if let Some((_, on)) = e.needs {
-                e.needs = Some((v, on));
-            }
-        }
-        EvField::A(k) => {
-            if let Some(a) = e.actions.get_mut(k) {
-                set_action_values(a, Some(v), None);
-            }
-        }
-        EvField::B(k) => {
-            if let Some(a) = e.actions.get_mut(k) {
-                set_action_values(a, None, Some(v));
-            }
-        }
+    let mut err = None;
+    event_change(ed, play, |e| {
+        err = match field {
+            EvField::WorldName => None,
+            EvField::Target => match (&mut e.trigger, text.trim().parse::<u32>()) {
+                (Trigger::Talk(x) | Trigger::Pickup(x) | Trigger::Defeat(x), Ok(v)) => {
+                    *x = v;
+                    None
+                }
+                (_, Err(_)) => Some("That isn't a whole number"),
+                _ => None,
+            },
+            EvField::TestA(k) => e.tests.get_mut(k).and_then(|t| set_test_field(t, false, &text).err()),
+            EvField::TestB(k) => e.tests.get_mut(k).and_then(|t| set_test_field(t, true, &text).err()),
+            EvField::A(k) => e.actions.get_mut(k).and_then(|a| set_action_field(a, false, &text).err()),
+            EvField::B(k) => e.actions.get_mut(k).and_then(|a| set_action_field(a, true, &text).err()),
+        };
     });
+    if let Some(m) = err {
+        ed.say(m);
+    }
 }
 
-/// The keys while one of the event's values is typed: words take what the keyboard types, a number its digits (the
-/// first replacing it); Backspace, Enter or Tab (sets it) and Esc (leaves it as it was).
+/// The keys while one of the event's values is typed: what the keyboard types (a number all chosen, so the first
+/// key replaces it); Backspace, Enter or Tab (sets it) and Esc (leaves it as it was).
 fn ev_typing_keys(ed: &mut Editor, play: &mut crate::play::Play, keys: &ButtonInput<KeyCode>, chars: &[char]) {
     let Some((field, mut text)) = ed.ev_typing.take() else { return };
-    if ev_words(ed, field) {
-        for &c in chars {
-            if text.chars().count() < 200 {
-                text.push(c);
-            }
+    for &c in chars {
+        if std::mem::take(&mut ed.fresh) {
+            text.clear();
         }
-    } else {
-        for k in keys.get_just_pressed() {
-            if let Some(c) = typed(*k).filter(char::is_ascii_digit) {
-                if std::mem::take(&mut ed.fresh) {
-                    text.clear();
-                }
-                text.push(c);
-            }
+        if text.chars().count() < 200 {
+            text.push(c);
         }
     }
     if keys.just_pressed(KeyCode::Backspace) {
@@ -894,7 +955,7 @@ fn ev_typing_keys(ed: &mut Editor, play: &mut crate::play::Play, keys: &ButtonIn
     }
 }
 
-/// A click on one of the picked event's values: a number or words to type (a number all chosen, so the first key
+/// A click on one of the picked event's values: words or a number to type (a number all chosen, so the first key
 /// replaces it), or a flag action's set-or-clear turned over.
 fn ev_click(ed: &mut Editor, play: &mut crate::play::Play, field: EvField) {
     if ed.ev_typing.as_ref().is_some_and(|(f, _)| *f == field) {
@@ -911,46 +972,64 @@ fn ev_click(ed: &mut Editor, play: &mut crate::play::Play, field: EvField) {
             return;
         }
     }
-    let Some((_, e)) = picked_event(ed) else { return };
-    let start = match field {
-        EvField::Flag => e.needs.map(|(f, _)| (f.to_string(), true)),
-        EvField::A(k) => e.actions.get(k).map(|a| match a {
-            EvAction::Text(t) => (t.clone(), false),
-            EvAction::Warp { pack, .. } => (pack.to_string(), true),
-            EvAction::Show(id) | EvAction::Hide(id) => (id.to_string(), true),
-            EvAction::Flag { flag, .. } => (flag.to_string(), true),
-        }),
-        EvField::B(k) => match e.actions.get(k) {
-            Some(EvAction::Warp { entry, .. }) => Some((entry.to_string(), true)),
-            _ => None,
-        },
-    };
-    let no_test = field == EvField::Flag && e.needs.is_none();
-    match start {
-        Some((text, fresh)) => {
-            ed.ev_typing = Some((field, text));
-            ed.fresh = fresh;
-        }
-        None if no_test => ed.say("Tick the box first: then the event waits for that flag"),
-        None => {}
+    if let Some((text, how)) = ev_field(ed, field) {
+        ed.ev_typing = Some((field, text));
+        ed.fresh = how != Typed::Words;
+    }
+}
+
+/// The name of an added thing by id, for the Inspector ("not found" when there's none).
+fn thing_name(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::AddWindow, id: u32) -> String {
+    match ed.edits.pieces.get(&id) {
+        Some(Piece::Added(_)) => name_of(ed, play, win, Sel::Piece(id)).0,
+        _ => "not found".to_string(),
     }
 }
 
 /// An action's first and second values as the Inspector shows them (and whether dimmed).
 fn action_text(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::AddWindow, a: &EvAction, second: bool) -> (String, bool) {
+    let words = |t: &str, empty: &str| if t.is_empty() { (empty.to_string(), true) } else { (t.replace('\n', " / "), false) };
     match (a, second) {
-        (EvAction::Text(t), false) if t.is_empty() => ("(click to type the words)".to_string(), true),
-        (EvAction::Text(t), false) => (t.replace('\n', " / "), false),
-        (EvAction::Warp { pack, .. }, false) => (format!("world {pack}"), false),
-        (EvAction::Warp { entry, .. }, true) => (format!("entry {entry}"), false),
+        (EvAction::Text(t) | EvAction::Say { text: t, .. }, false) => words(t, "(click to type the words)"),
+        (EvAction::Say { who, .. }, true) => words(who, "(who)"),
         (EvAction::Show(id) | EvAction::Hide(id), false) => (format!("thing {id}"), false),
-        (EvAction::Show(id) | EvAction::Hide(id), true) => match ed.edits.pieces.get(id) {
-            Some(Piece::Added(_)) => (name_of(ed, play, win, Sel::Piece(*id)).0, true),
-            _ => ("not found".to_string(), true),
-        },
+        (EvAction::Show(id) | EvAction::Hide(id), true) => (thing_name(ed, play, win, *id), true),
         (EvAction::Flag { flag, .. }, false) => (format!("flag {flag}"), false),
         (EvAction::Flag { on, .. }, true) => ((if *on { "set" } else { "clear" }).to_string(), false),
-        (EvAction::Text(_), true) => (String::new(), true),
+        (EvAction::Set { name, .. } | EvAction::Add { name, .. }, false) => (name.clone(), false),
+        (EvAction::Set { n, .. }, true) => (format!("= {n}"), false),
+        (EvAction::Add { n, .. }, true) => (format!("{n:+}"), false),
+        (EvAction::Give { item, .. } | EvAction::Take { item, .. }, false) => (format!("item {item}"), false),
+        (EvAction::Give { n, .. } | EvAction::Take { n, .. }, true) => (format!("x {n}"), false),
+        (EvAction::Money(n), false) => (format!("{n:+} Neopoints"), false),
+        (EvAction::Heal, false) => ("health and magic full".to_string(), true),
+        (EvAction::Quest { text, .. }, false) => words(text, "(click to type its step)"),
+        (EvAction::Quest { name, .. }, true) | (EvAction::Done(name), false) => words(name, "(quest)"),
+        (EvAction::Wait(t), false) => (format!("{t} seconds"), false),
+        (EvAction::Warp { pack, .. } | EvAction::Go { pack, .. }, false) => (format!("world {pack}"), false),
+        (EvAction::Warp { entry, .. }, true) => (format!("entry {entry}"), false),
+        (EvAction::Go { point, .. }, true) => (format!("point {point}"), false),
+        _ => (String::new(), true),
+    }
+}
+
+/// Whether an action has a second value.
+fn action_two(a: &EvAction) -> bool {
+    !matches!(a, EvAction::Text(_) | EvAction::Money(_) | EvAction::Heal | EvAction::Done(_) | EvAction::Wait(_))
+}
+
+/// A test's first value, its switch and its second value as the Inspector shows them.
+fn test_texts(t: &Test) -> [String; 3] {
+    match t {
+        Test::Flag { flag, on } => [format!("flag {flag}"), "is".into(), (if *on { "set" } else { "clear" }).into()],
+        Test::Value { name, op, n } => [name.clone(), op.word().into(), n.to_string()],
+        Test::Item { id, op, n } => [format!("item {id}"), op.word().into(), n.to_string()],
+        Test::Money { op, n } => ["Neopoints".into(), op.word().into(), n.to_string()],
+        Test::Quest { name, is } => [name.clone(), "is".into(), match is {
+            QuestIs::New => "not started".into(),
+            QuestIs::Active => "under way".into(),
+            QuestIs::Done => "done".into(),
+        }],
     }
 }
 
@@ -1117,13 +1196,13 @@ pub fn ui_input(
     if ed.typing.is_some() && !matches!(hit, Some(Hit::Value(_))) {
         commit_typing(&mut ed, play);
     }
-    if ed.ev_typing.is_some() && !matches!(hit, Some(Hit::EvFlag | Hit::ActA(_) | Hit::ActB(_))) {
+    if ed.ev_typing.is_some() && !matches!(hit, Some(Hit::WorldName | Hit::EvTarget | Hit::TestA(_) | Hit::TestB(_) | Hit::ActA(_) | Hit::ActB(_))) {
         commit_ev_typing(&mut ed, play);
     }
     if ed.search.is_some() && !matches!(hit, Some(Hit::HierSearch | Hit::ProjSearch)) {
         ed.search = None;
     }
-    if !matches!(hit, Some(Hit::Create | Hit::CreateBox | Hit::CreateRamp | Hit::CreateEventBox | Hit::CreateEventCylinder | Hit::Pane(Pane::Menu))) {
+    if !matches!(hit, Some(Hit::Create | Hit::CreateBox | Hit::CreateRamp | Hit::CreateEventBox | Hit::CreateEventCylinder | Hit::CreateEventWhen | Hit::CreatePoint | Hit::CreateWorld | Hit::Pane(Pane::Menu))) {
         ui.menu = false;
     }
     let Some(hit) = hit else { return };
@@ -1146,22 +1225,90 @@ pub fn ui_input(
             ui.menu = false;
         }
         Hit::CreateEventBox | Hit::CreateEventCylinder => {
-            new_event(&mut ed, play, &camera, if hit == Hit::CreateEventCylinder { Shape::Cylinder } else { Shape::Box });
+            new_event(&mut ed, play, &camera, if hit == Hit::CreateEventCylinder { Shape::Cylinder } else { Shape::Box }, Trigger::Area);
             ui.menu = false;
         }
+        Hit::CreateEventWhen => {
+            // A talk event when an added character is picked, a pickup event for an item, else one for the tests.
+            let trigger = match ed.selected {
+                Some(Sel::Piece(id)) => match ed.edits.pieces.get(&id) {
+                    Some(Piece::Added(a)) if matches!(a.thing, Thing::Character { .. }) => Trigger::Talk(id),
+                    Some(Piece::Added(a)) if matches!(a.thing, Thing::Item { .. }) => Trigger::Pickup(id),
+                    _ => Trigger::When,
+                },
+                _ => Trigger::When,
+            };
+            new_event(&mut ed, play, &camera, Shape::Box, trigger);
+            ui.menu = false;
+        }
+        Hit::CreatePoint => {
+            new_point(&mut ed, play, &camera);
+            ui.menu = false;
+        }
+        Hit::CreateWorld => {
+            new_world(&mut ed, play);
+            ui.menu = false;
+        }
+        Hit::WorldName => ev_click(&mut ed, play, EvField::WorldName),
+        Hit::WorldGround => world_change(&mut ed, play, |l, _| l.ground = (l.ground + 1) % neopets_sim::level_edit::GROUNDS.len() as u32),
+        Hit::WorldSky => world_change(&mut ed, play, |l, _| l.sky = l.sky % neopets_sim::level_edit::SKIES + 1),
+        Hit::WorldStart => {
+            let (at, yaw) = spot_ahead(&ed, play, &camera, None);
+            world_change(&mut ed, play, |_, s| *s = Some(Place { at, turn: [wrap_degrees(yaw + 180.0), 0.0, 0.0], size: [1.0; 3] }));
+            ed.say("The world's start is here: Play, or a warp to entry 0, begins here");
+        }
         Hit::EvShape => {
-            event_change(&mut ed, play, |e| e.shape = if e.shape == Shape::Cylinder { Shape::Box } else { Shape::Cylinder });
+            if let Some((_, e)) = picked_event(&ed) {
+                let mut new = e.clone();
+                set_trigger(&ed, &mut new, trigger_index(e) + 1);
+                event_change(&mut ed, play, |x| *x = new);
+            }
         }
         Hit::EvOnce => {
-            event_change(&mut ed, play, |e| e.once = !e.once);
+            event_change(&mut ed, play, |e| {
+                e.once = match e.once {
+                    Once::Always => Once::Visit,
+                    Once::Visit => Once::Ever,
+                    Once::Ever => Once::Always,
+                }
+            });
         }
-        Hit::EvIf => {
-            event_change(&mut ed, play, |e| e.needs = if e.needs.is_some() { None } else { Some((USER_FLAG, true)) });
+        Hit::EvTarget => ev_click(&mut ed, play, EvField::Target),
+        Hit::TestKind(k) => test_next_kind(&mut ed, play, k),
+        Hit::TestA(k) => ev_click(&mut ed, play, EvField::TestA(k)),
+        Hit::TestB(k) => {
+            if picked_event(&ed).and_then(|(_, e)| e.tests.get(k)).is_some_and(|t| test_field(t, true).is_none()) {
+                event_change(&mut ed, play, |e| {
+                    if let Some(t) = e.tests.get_mut(k) {
+                        test_switch(t);
+                    }
+                });
+            } else {
+                ev_click(&mut ed, play, EvField::TestB(k));
+            }
         }
-        Hit::EvIs => {
-            event_change(&mut ed, play, |e| e.needs = e.needs.map(|(f, on)| (f, !on)));
+        Hit::TestOp(k) => {
+            event_change(&mut ed, play, |e| {
+                if let Some(t @ (Test::Value { .. } | Test::Item { .. } | Test::Money { .. })) = e.tests.get_mut(k) {
+                    test_switch(t);
+                }
+            });
         }
-        Hit::EvFlag => ev_click(&mut ed, play, EvField::Flag),
+        Hit::TestDel(k) => {
+            event_change(&mut ed, play, |e| {
+                if k < e.tests.len() {
+                    e.tests.remove(k);
+                }
+            });
+        }
+        Hit::TestAdd => {
+            if picked_event(&ed).is_some_and(|(_, e)| e.tests.len() >= TESTS) {
+                ed.say(format!("The Inspector shows {TESTS} tests"));
+            } else {
+                let t = new_test(&ed, 0);
+                event_change(&mut ed, play, |e| e.tests.push(t));
+            }
+        }
         Hit::ActA(k) => ev_click(&mut ed, play, EvField::A(k)),
         Hit::ActB(k) => ev_click(&mut ed, play, EvField::B(k)),
         Hit::ActKind(k) => event_next_kind(&mut ed, play, k),
@@ -1174,7 +1321,7 @@ pub fn ui_input(
         }
         Hit::ActAdd => {
             if picked_event(&ed).is_some_and(|(_, e)| e.actions.len() >= ACTS) {
-                ed.say(format!("The Inspector shows {ACTS} actions; another event area can do more"));
+                ed.say(format!("The Inspector shows {ACTS} actions; another event can do more (a Wait, then a When event)"));
             } else if let Some(k) = event_add(&mut ed, play, DoKind::Text) {
                 // A text, with the keys in its words (the kind button turns it into something else).
                 ed.ev_typing = Some((EvField::A(k), String::new()));
@@ -1416,7 +1563,8 @@ pub fn ui_show(
                                 Thing::Item { id } => format!("Item pickup added (item {id})"),
                             },
                             Some(Piece::Solid(_)) => "Solid (walked on and pushed against)".to_string(),
-                            Some(Piece::Event(_)) => "Event area".to_string(),
+                            Some(Piece::Event(e)) => if e.trigger == Trigger::Area { "Event area".to_string() } else { "Event (no area)".to_string() },
+                            Some(Piece::Point(_)) => "Entry point (where a Go action puts the hero)".to_string(),
                             None => String::new(),
                         },
                     };
@@ -1445,16 +1593,43 @@ pub fn ui_show(
                 let skipped = if ed.skipped > 0 { format!("; {} unreadable lines left out", ed.skipped) } else { String::new() };
                 (format!("Changed: {} objects, {} scenery pieces.  Solids: {solids}.  Events: {events}.  Added: {added}{skipped}     {}", ed.edits.objects.len(), ed.edits.scenery.len(), path(ed.pack).display()), DIM)
             }
-            Txt::EvShape => (event.map_or("", |e| if e.shape == Shape::Cylinder { "Cylinder" } else { "Box" }).to_string(), TEXT),
-            Txt::EvFlag => match (&ed.ev_typing, event.and_then(|e| e.needs)) {
-                (Some((EvField::Flag, text)), _) => (typing_shown(text), Color::WHITE),
-                (_, Some((f, _))) => (f.to_string(), TEXT),
-                _ => ("-".to_string(), DIM),
+            Txt::WorldName => match &ed.ev_typing {
+                Some((EvField::WorldName, text)) => (typing_shown(text), Color::WHITE),
+                _ => (ed.edits.level.as_ref().map_or(String::new(), |l| l.name.clone()), TEXT),
             },
-            Txt::EvIs => match event.and_then(|e| e.needs) {
-                Some((_, on)) => ((if on { "set" } else { "clear" }).to_string(), TEXT),
-                None => ("-".to_string(), DIM),
+            Txt::WorldGround => {
+                let g = ed.edits.level.as_ref().map_or(1, |l| l.ground) as usize;
+                let name = neopets_sim::level_edit::GROUNDS.get(g).copied().unwrap_or("stone");
+                (format!("{}{}", name[..1].to_uppercase(), &name[1..]), TEXT)
+            }
+            Txt::WorldSky => (format!("Sky {}", ed.edits.level.as_ref().map_or(1, |l| l.sky)), TEXT),
+            Txt::EvShape => (event.map_or("", |e| TRIGGERS[trigger_index(e)]).to_string(), TEXT),
+            Txt::EvOnce => (event.map_or("", |e| match e.once {
+                Once::Always => "Every time",
+                Once::Visit => "Once a visit",
+                Once::Ever => "Once in the game",
+            }).to_string(), TEXT),
+            Txt::EvTarget => match (&ed.ev_typing, event.map(|e| e.trigger)) {
+                (Some((EvField::Target, text)), _) => (typing_shown(text), Color::WHITE),
+                (_, Some(Trigger::Talk(t) | Trigger::Pickup(t) | Trigger::Defeat(t))) => (format!("{t}  {}", thing_name(ed, play, &win, t)), TEXT),
+                _ => (String::new(), DIM),
             },
+            Txt::TestKind(k) => (event.and_then(|e| e.tests.get(k)).map_or("", |t| TEST_KINDS[test_kind(t)]).to_string(), TEXT),
+            Txt::TestA(k) | Txt::TestOp(k) | Txt::TestB(k) => {
+                let i = match *t {
+                    Txt::TestA(_) => 0,
+                    Txt::TestOp(_) => 1,
+                    _ => 2,
+                };
+                let typed = match (&ed.ev_typing, i) {
+                    (Some((EvField::TestA(j), text)), 0) | (Some((EvField::TestB(j), text)), 2) if *j == k => Some(typing_shown(text)),
+                    _ => None,
+                };
+                match typed {
+                    Some(text) => (text, Color::WHITE),
+                    None => (event.and_then(|e| e.tests.get(k)).map_or(String::new(), |x| test_texts(x)[i].clone()), TEXT),
+                }
+            }
             Txt::ActKind(k) => (event.and_then(|e| e.actions.get(k)).map_or("", |a| DoKind::of(a).name()).to_string(), TEXT),
             Txt::ActA(k) => ev_value(EvField::A(k), k, false),
             Txt::ActB(k) => ev_value(EvField::B(k), k, true),
@@ -1476,14 +1651,15 @@ pub fn ui_show(
             Hit::Hidden => pressed(ed.show_hidden),
             Hit::Create => pressed(ui.menu),
             Hit::Pivot | Hit::Space | Hit::Play | Hit::Step | Hit::Close | Hit::Reset | Hit::Floor | Hit::Copy | Hit::Delete => pressed(false),
-            Hit::EvShape | Hit::EvIs | Hit::ActKind(_) | Hit::ActDel(_) | Hit::ActAdd => pressed(false),
-            Hit::EvOnce | Hit::EvIf => FIELD,
-            Hit::EvFlag | Hit::ActA(_) | Hit::ActB(_) => {
+            Hit::EvShape | Hit::EvOnce | Hit::ActKind(_) | Hit::ActDel(_) | Hit::ActAdd | Hit::TestKind(_) | Hit::TestOp(_) | Hit::TestDel(_) | Hit::TestAdd | Hit::CreateEventWhen | Hit::CreatePoint | Hit::CreateWorld | Hit::WorldGround | Hit::WorldSky | Hit::WorldStart => pressed(false),
+            Hit::WorldName | Hit::EvTarget | Hit::TestA(_) | Hit::TestB(_) | Hit::ActA(_) | Hit::ActB(_) => {
                 let field = match *h {
-                    Hit::EvFlag => EvField::Flag,
+                    Hit::WorldName => EvField::WorldName,
+                    Hit::TestA(k) => EvField::TestA(k),
+                    Hit::TestB(k) => EvField::TestB(k),
                     Hit::ActA(k) => EvField::A(k),
                     Hit::ActB(k) => EvField::B(k),
-                    _ => EvField::Flag,
+                    _ => EvField::Target,
                 };
                 if ed.ev_typing.as_ref().is_some_and(|(f, _)| *f == field) {
                     TYPING
@@ -1559,10 +1735,12 @@ pub fn ui_show(
             Bit::Picked => ed.selected.is_some(),
             Bit::Check => on == Some(true),
             Bit::Event => event.is_some(),
-            Bit::OnceTick => event.is_some_and(|e| e.once),
-            Bit::IfTick => event.is_some_and(|e| e.needs.is_some()),
+            Bit::World => ed.selected.is_none() && crate::play::quests::is_user_world(ed.pack),
+            Bit::TargetRow => event.is_some_and(|e| matches!(e.trigger, Trigger::Talk(_) | Trigger::Pickup(_) | Trigger::Defeat(_))),
+            Bit::TestRow(k) => event.is_some_and(|e| k < e.tests.len()),
+            Bit::TestEmpty => event.is_some_and(|e| e.tests.is_empty()),
             Bit::ActRow(k) => event.is_some_and(|e| k < e.actions.len()),
-            Bit::ActB(k) => event.and_then(|e| e.actions.get(k)).is_some_and(|a| !matches!(a, EvAction::Text(_))),
+            Bit::ActB(k) => event.and_then(|e| e.actions.get(k)).is_some_and(action_two),
             Bit::ActEmpty => event.is_some_and(|e| e.actions.is_empty()),
             Bit::Marquee => match ed.marquee {
                 Some((a, b)) => {

@@ -86,6 +86,7 @@ pub struct DevMenu {
     /// The quest rows (design table 1: title, start flag, done flag), read once when the menu
     /// first opens, to name the story flags.
     quests: Option<Vec<neopets_sim::mappage::Quest>>,
+    // editor:begin
     /// The level editor is up and has the keys and mouse (level_editor.rs), and the menu's row
     /// asks it to open.
     pub editor_open: bool,
@@ -95,6 +96,7 @@ pub struct DevMenu {
     pub want_editor: bool,
     /// The level editor: the right button went down over one of its panels, so it doesn't look or fly.
     pub editor_no_look: bool,
+    // editor:end
 }
 
 /// The game speeds: paused, a quarter, a half, normal, double, four times.
@@ -114,7 +116,10 @@ impl Default for DevMenu {
         // NEOPETS_DEBUG holding "menu": the menu open from the start, for a picture of it.
         let open = std::env::var("NEOPETS_DEBUG").is_ok_and(|v| v.contains("menu"));
         let cursor = read_cursor(&std::fs::read_to_string(CURSOR_FILE).unwrap_or_default());
+        // editor:begin
         Self { debug: crate::debug_tools::Switches::from_env(), want_picker: false, picking: false, group_at: 0, group: None, extra_at: 0, warp_point: None, haste_drag: None, open, cursor, saved_cursor: cursor, amount: 0, item: 0, flag: 0, warp_at: 0, warp: None, boss_at: 0, boss: None, attack_at: 0, speed: NORMAL, step: false, start: 0, free: None, note: String::new(), toast: None, weapon_at: 0, armour_at: 0, shield_at: 0, states_open: false, clicked: false, click_step: 0, swallow: false, editing: None, warp_names: Default::default(), quests: None, editor_open: false, editor_typing: false, want_editor: false, editor_no_look: false }
+        // editor:end
+        //public: Self { debug: crate::debug_tools::Switches::from_env(), want_picker: false, picking: false, group_at: 0, group: None, extra_at: 0, warp_point: None, haste_drag: None, open, cursor, saved_cursor: cursor, amount: 0, item: 0, flag: 0, warp_at: 0, warp: None, boss_at: 0, boss: None, attack_at: 0, speed: NORMAL, step: false, start: 0, free: None, note: String::new(), toast: None, weapon_at: 0, armour_at: 0, shield_at: 0, states_open: false, clicked: false, click_step: 0, swallow: false, editing: None, warp_names: Default::default(), quests: None }
     }
 }
 
@@ -154,7 +159,10 @@ impl DevMenu {
 
     /// The hero and the game menus get no input this frame.
     pub fn blocks_input(&self) -> bool {
+        // editor:begin
         self.open || self.free.is_some() || self.swallow || self.debug.note_open || self.states_open || self.editor_open
+        // editor:end
+        //public: self.open || self.free.is_some() || self.swallow || self.debug.note_open || self.states_open
     }
 }
 
@@ -176,6 +184,7 @@ impl FreeCam {
         Vec3::new(self.yaw.sin() * self.pitch.cos(), self.pitch.sin(), self.yaw.cos() * self.pitch.cos())
     }
 
+    // editor:begin
     /// Moved along its view (the level editor's wheel).
     pub(crate) fn dolly(&mut self, by: f32) {
         self.pos += self.forward() * by;
@@ -211,6 +220,7 @@ impl FreeCam {
         self.pos = pivot - self.forward() * dist;
     }
 
+    // editor:end
     /// A free camera at pos looking at the point at (diagnostic shots).
     pub fn looking(pos: Vec3, at: Vec3) -> Self {
         let d = at - pos;
@@ -261,7 +271,7 @@ enum Entry {
     Drop,
     Start,
     ToCamera,
-    LevelEditor,
+    LevelEditor, // editor:line
     Maps,
     Weapon,
     Shield,
@@ -292,7 +302,10 @@ enum Entry {
 /// The menu's sections and their entries, in display order.
 const SECTIONS: [(&str, &[Entry]); 8] = [
     ("CHEATS", &[Entry::God, Entry::Noclip, Entry::Swarm, Entry::Spin, Entry::Haste, Entry::Magic, Entry::Charge]),
+    // editor:begin
     ("TIME AND CAMERA", &[Entry::Speed, Entry::FreeCam, Entry::ToCamera, Entry::LevelEditor]),
+    // editor:end
+    //public: ("TIME AND CAMERA", &[Entry::Speed, Entry::FreeCam, Entry::ToCamera]),
     ("TRAVEL", &[Entry::Warp, Entry::Start, Entry::Extra, Entry::Group, Entry::ReedField]),
     ("DEBUG TOOLS", &[Entry::Report, Entry::Inspector, Entry::Wireframe, Entry::EventLog, Entry::HideHud, Entry::AimMarker]),
     ("HERO", &[Entry::Heal, Entry::Hero, Entry::Kill, Entry::Spawn, Entry::Whinny, Entry::BossFight, Entry::BossAttack, Entry::CloudBeast]),
@@ -301,7 +314,10 @@ const SECTIONS: [(&str, &[Entry]); 8] = [
     ("COLLISION VIEW", &[Entry::Collision, Entry::CollisionLayer]),
 ];
 
+// editor:begin
 const ENTRIES: [Entry; 42] = [
+// editor:end
+//public: const ENTRIES: [Entry; 41] = [
     Entry::God,
     Entry::Noclip,
     Entry::Swarm,
@@ -312,7 +328,7 @@ const ENTRIES: [Entry; 42] = [
     Entry::Speed,
     Entry::FreeCam,
     Entry::ToCamera,
-    Entry::LevelEditor,
+    Entry::LevelEditor, // editor:line
     Entry::Warp,
     Entry::Start,
     Entry::Extra,
@@ -659,7 +675,10 @@ pub fn dev_mouse(moved: Res<AccumulatedMouseMotion>, sliders: Query<(&Interactio
 pub fn dev_input(keys: Res<ButtonInput<KeyCode>>, gamepads: Query<&Gamepad>, bindings: Res<crate::bindings::Bindings>, page: Res<crate::controls_page::ControlsPage>, mut dev: ResMut<DevMenu>, play: Option<ResMut<PlayState>>, cameras: Query<&Transform, With<Orbit>>, mut perf: ResMut<crate::perf::PerfOverlay>, (mut frames, mut warped): (Local<u32>, Local<bool>), (settings, mut was_on): (Res<crate::display::DisplaySettings>, Local<bool>)) {
     let _span = crate::perf::span("dev_input");
     let Some(mut play) = play else { return };
+    // editor:begin
     if dev.picking || dev.debug.note_open || dev.editor_open {
+    // editor:end
+    //public: if dev.picking || dev.debug.note_open {
         return;
     }
     // Closed on another row than the kept one (a diagnostic run keeps nothing).
@@ -1262,12 +1281,14 @@ pub fn dev_input(keys: Res<ButtonInput<KeyCode>>, gamepads: Query<&Gamepad>, bin
         Entry::Start => {
             if p.dev_go_start(dev.start) { format!("To start point {}", dev.start) } else { "No start points here".into() }
         }
+        // editor:begin
         Entry::LevelEditor => {
             dev.want_editor = true;
             dev.open = false;
             dev.swallow = true;
             String::new()
         }
+        // editor:end
         Entry::ToCamera => match dev.free {
             Some(fc) => {
                 p.place_at(fc.pos.x, fc.pos.z, fc.pos.y);
@@ -1343,6 +1364,7 @@ pub fn dev_input(keys: Res<ButtonInput<KeyCode>>, gamepads: Query<&Gamepad>, bin
 pub fn free_camera(time: Res<Time>, keys: Res<ButtonInput<KeyCode>>, mouse: Res<ButtonInput<MouseButton>>, motion: Res<AccumulatedMouseMotion>, gamepads: Query<&Gamepad>, mut dev: ResMut<DevMenu>, mut cameras: Query<&mut Transform, With<Orbit>>) {
     let _span = crate::perf::span("free_camera");
     let open = dev.open;
+    // editor:begin
     // In the level editor, as in Unity, the letter keys fly only while the right mouse button is held (W, E and
     // R pick its tools otherwise); the arrow keys always move.
     let held = mouse.pressed(MouseButton::Right) && !(dev.editor_open && dev.editor_no_look);
@@ -1350,14 +1372,21 @@ pub fn free_camera(time: Res<Time>, keys: Res<ButtonInput<KeyCode>>, mouse: Res<
     let typing = dev.editor_open && dev.editor_typing;
     // Alt and the right button zoom in the level editor (as in Unity), so they don't look.
     let alt_zoom = dev.editor_open && keys.any_pressed([KeyCode::AltLeft, KeyCode::AltRight]);
+    // editor:end
     let Some(fc) = dev.free.as_mut() else { return };
     let dt = time.delta_secs().min(0.1);
     if !open {
+        // editor:begin
         let key = |k: &[KeyCode]| if !typing && k.iter().any(|&c| keys.pressed(c) && (letters || !matches!(c, KeyCode::KeyW | KeyCode::KeyA | KeyCode::KeyS | KeyCode::KeyD | KeyCode::KeyE | KeyCode::KeyQ))) { 1.0 } else { 0.0 };
+        // editor:end
+        //public: let key = |k: &[KeyCode]| if keys.any_pressed(k.iter().copied()) { 1.0 } else { 0.0 };
         let turn = 1.6 * dt;
         fc.yaw += (key(&[KeyCode::KeyJ]) - key(&[KeyCode::KeyL])) * turn;
         fc.pitch += (key(&[KeyCode::KeyI]) - key(&[KeyCode::KeyK])) * turn;
+        // editor:begin
         if held && !alt_zoom {
+        // editor:end
+        //public: if mouse.pressed(MouseButton::Right) {
             fc.yaw -= motion.delta.x * 0.004;
             fc.pitch -= motion.delta.y * 0.004;
         }
@@ -1402,7 +1431,7 @@ fn row_text(e: Entry, dev: &DevMenu, p: &crate::play::Play) -> (String, String) 
         Entry::FreeCam => ("Free camera (F2)".into(), on(dev.free.is_some())),
         Entry::Speed => ("Game speed (apply: 1x)".into(), speed_label(dev.speed)),
         Entry::ToCamera => ("Hero to the free camera".into(), String::new()),
-        Entry::LevelEditor => ("Level editor (Insert)".into(), String::new()),
+        Entry::LevelEditor => ("Level editor (Insert)".into(), String::new()), // editor:line
         Entry::Spawn => ("Spawn a character".into(), "List".to_string()),
         Entry::Group => (format!("Cut group: {}", crate::play::DEV_GROUPS[dev.group_at].0), format!("{} of {}", dev.group_at + 1, crate::play::DEV_GROUPS.len())),
         Entry::Extra => (format!("Teleport: {}", EXTRAS[dev.extra_at].1), format!("{} of {}", dev.extra_at + 1, EXTRAS.len())),
@@ -1570,8 +1599,11 @@ pub fn show_panel(
             n.display = d;
         }
     }
+    // editor:begin
     // The level editor has its own panel and says what its camera does.
     let status = !dev.open && !dev.editor_open && (dev.free.is_some() || dev.speed != NORMAL);
+    // editor:end
+    //public: let status = !dev.open && (dev.free.is_some() || dev.speed != NORMAL);
     for mut n in &mut boxes {
         let d = if status { Display::Flex } else { Display::None };
         if n.display != d {

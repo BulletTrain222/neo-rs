@@ -62,9 +62,12 @@ mod sign_text;
 mod setup;
 mod win_shell;
 mod play;
+// editor:begin
 mod level_editor;
 mod level_add;
 mod added_view;
+mod quest_view;
+// editor:end
 
 use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageSampler;
@@ -320,6 +323,14 @@ fn load_game_from(disc: &mut Disc, index: &ArchiveIndex, old: &play::Play, slot:
     for f in by_init {
         play.state.flags.insert(f);
     }
+    // editor:begin
+    // The level editor's quests kept with this save (play/quests.rs), and the user's world it was saved in.
+    play.progress = play::quests::progress_for(&save_file(), slot);
+    if play.progress.is_empty() {
+        play.progress = play::quests::progress_for(&save_file_for(true), slot);
+    }
+    play.return_to_user_world();
+    // editor:end
     Ok(play)
 }
 
@@ -352,6 +363,7 @@ fn warp(disc: &mut Disc, index: &ArchiveIndex, old: &play::Play, pack: u32) -> R
     play.generation = old.generation + 1;
     play.options = old.options;
     play.cheats = old.cheats;
+    play.progress = old.progress.clone(); // editor:line
     Ok(play)
 }
 
@@ -912,8 +924,10 @@ fn main() {
                 eprintln!("--screenshot-at requires seconds");
                 std::process::exit(2)
             });
+        // editor:begin
         } else if arg == "--no-edits" {
             // The level editor's edits are left out for this run (level_editor::edits_on reads the arguments).
+        // editor:end
         } else if arg == "--screenshot" {
             screenshot = Some(args.next().unwrap_or_else(|| {
                 eprintln!("--screenshot requires an output .png path");
@@ -1130,12 +1144,12 @@ fn main() {
             ..default()
         }).set(bevy::render::RenderPlugin { render_creation: render_settings().into(), ..default() }))
         .init_resource::<dev_menu::DevMenu>()
-        .init_resource::<level_editor::Editor>()
-        .init_resource::<added_view::AddedModels>()
-        .init_resource::<level_add::AddWindow>()
-        .init_resource::<level_editor::ui::EditorUi>()
-        .insert_gizmo_config(level_editor::EditorHandles, level_editor::handle_config())
-        .init_resource::<level_editor::SceneStore>()
+        .init_resource::<level_editor::Editor>() // editor:line
+        .init_resource::<added_view::AddedModels>() // editor:line
+        .init_resource::<level_add::AddWindow>() // editor:line
+        .init_resource::<level_editor::ui::EditorUi>() // editor:line
+        .insert_gizmo_config(level_editor::EditorHandles, level_editor::handle_config()) // editor:line
+        .init_resource::<level_editor::SceneStore>() // editor:line
         .init_resource::<states_menu::StatesMenu>()
         .init_resource::<dev_spawn::SpawnPicker>()
         .insert_resource(bindings::Bindings::load())
@@ -1214,6 +1228,7 @@ fn main() {
     app.add_systems(Update, (speedrun::step, speedrun::draw).chain().after(step_sim));
     app.add_systems(Update, (controls_page::slider_mouse, controls_page::show_slider));
     app.add_systems(Update, dev_spawn::picker_show);
+    // editor:begin
     // The level editor (level_editor.rs, docs/LEVEL-EDITOR.md): its keys before the developer menu's, the mouse and
     // the outlines after the free camera has placed the view, and the solids' blocks in play.
     app.add_systems(Update, level_editor::editor_keys.after(bindings::read_pad).before(dev_menu::dev_input));
@@ -1235,6 +1250,8 @@ fn main() {
             .after(level_editor::editor_keys),
     );
     app.add_systems(Update, (level_editor::sync_solids, added_view::sync_added_models).after(step_sim));
+    // editor:end
+    app.add_systems(Update, quest_view::show_quests.after(step_sim)); // editor:line
     app.init_resource::<book_view::BookView>();
     app.add_systems(Update, book_view::sync_book.after(play_frame));
     app.add_systems(Update, pick_view::pick.after(play_frame));
@@ -1918,6 +1935,12 @@ fn step_sim(
                     }
                     Some(menus::Command::Rebuild(k)) => {
                         play.play.write_slot(m.flow.picker.file.slot_mut(k), &save_date());
+                        // editor:begin
+                        play.play.progress.world = play.play.user_world_place();
+                        if let Err(e) = play::quests::keep_progress(&save_file_for(netr.following()), &m.flow.picker.file.slots[k], &play.play.progress) {
+                            error!("The quests weren't kept with the save: {e}");
+                        }
+                        // editor:end
                         // The snapshot and the pending flag are set at the confirm, before the
                         // write's question and result.
                         play.play.snapshot = Some(m.flow.picker.file.slots[k].clone());
@@ -3031,26 +3054,55 @@ fn step_sim(
                 }
             }
         }
-        // A level editor's warp event (docs/LEVEL-EDITOR.md, part 4): in the same world the hero goes to the entry
-        // record; another world is reached as the developer menu's warp reaches it, then the entry record.
+        // editor:begin
+        // A level editor's warp or go event (docs/LEVEL-EDITOR.md, parts 4 to 6): in the same world the hero goes to
+        // the entry record or point; the user's own worlds are entered in place; another world is reached as the
+        // developer menu's warp reaches it, then the entry record or point.
         let mut edit_entry = None;
+        let mut edit_point = None;
         if let Some((pack, entry)) = play.play.edit_warp.take() {
             if pack == play.play.world.pack {
                 play.play.arrive_entry(entry as usize);
                 info!("Warp event: entry record {entry} of this world");
+            } else if play::quests::is_user_world(pack) {
+                play.play.enter_user_world(pack, None);
+                play.play.arrive_entry(entry as usize);
+                info!("Warp event: the user's world {pack}, entry record {entry}");
             } else if dev.warp.is_none() {
                 dev.warp = Some(pack);
                 edit_entry = Some(entry as usize);
             }
         }
+        if let Some((pack, point)) = play.play.edit_go.take() {
+            if play::quests::is_user_world(pack) {
+                play.play.enter_user_world(pack, Some(point));
+                info!("Go event: the user's world {pack}, point {point}");
+            } else if dev.warp.is_none() {
+                dev.warp = Some(pack);
+                edit_point = Some(point);
+            }
+        }
+        // The developer menu's warp to one of the user's own worlds: entered in place, keeping the game.
+        if let Some(pack) = dev.warp.filter(|&p| play::quests::is_user_world(p)) {
+            dev.warp = None;
+            play.play.enter_user_world(pack, None);
+            info!("Warped to the user's world {pack}");
+        }
+        // editor:end
         if let (Some(pack), Some(archive)) = (dev.warp.take(), archive.as_deref_mut()) {
             match warp(&mut archive.disc, &archive.index, &play.play, pack) {
                 Ok(new) => {
                     play.play = new;
+                    // editor:begin
                     if let Some(e) = edit_entry {
                         play.play.arrive_entry(e);
                         info!("Warp event: world {pack}, entry record {e}");
                     }
+                    if let Some(pt) = edit_point {
+                        let found = play.play.arrive_point(pt);
+                        info!("Go event: world {pack}, point {pt}{}", if found { "" } else { " (not there: the world's start)" });
+                    }
+                    // editor:end
                     match archive.disc.reopen() {
                         Ok(second) => commands.insert_resource(Streamer::start(second, archive.index.clone(), play.play.boot.clone())),
                         Err(e) => error!("No loader thread, streaming is off: {e}"),
@@ -3309,7 +3361,10 @@ struct AutoplayStart(bool);
 /// NEOPETS_PRESS="F1@4,F3@4.5" (diagnostic): each function key pressed for one frame that many
 /// seconds after the start, for checks of the developer keys (Dev mode) in a hidden window. Up,
 /// Down, Left, Right, Enter, Escape, Insert, Delete, Tab, Backspace, Minus, Period, the letters A
+// editor:begin
 /// to Z and the digits 0 to 9 are taken too, to work the developer menu's rows and the level editor.
+// editor:end
+//public: /// to Z and the digits 0 to 9 are taken too, to work the developer menu's rows.
 fn press_keys(time: Res<Time<bevy::time::Real>>, mut keys: ResMut<ButtonInput<KeyCode>>, mut plan: Local<Option<Vec<(KeyCode, f32, u8)>>>) {
     const F: [KeyCode; 12] = [KeyCode::F1, KeyCode::F2, KeyCode::F3, KeyCode::F4, KeyCode::F5, KeyCode::F6, KeyCode::F7, KeyCode::F8, KeyCode::F9, KeyCode::F10, KeyCode::F11, KeyCode::F12];
     use KeyCode::*;
@@ -3923,6 +3978,7 @@ fn perf_kinds(meshes: Query<Entity, With<Mesh3d>>, parents: Query<&ChildOf>, par
                 WorldPart::Stage => "stage",
                 WorldPart::Storm => "storm",
                 WorldPart::Field => "field",
+                WorldPart::UserFloor(_) => "user floor", // editor:line
                 WorldPart::MaskTree(..) => "mask tree",
             }).or_else(|| chars.contains(x).then_some("characters"))
         });
@@ -3958,6 +4014,10 @@ enum WorldPart {
     Storm,
     /// The reed field's plain floor (stage_view.rs; this build's own art).
     Field,
+    // editor:begin
+    /// A user's world's floor (the reed field's, in its ground's colour: `level_edit::GROUNDS`).
+    UserFloor(u32),
+    // editor:end
     /// Pack 1299's display node 401 (the role-401 tree of its type-8 container), drawn with the
     /// looping-door puzzle's own mask word, not the display word or the story layers
     /// (SPEC-0046 The pack 1299 mask tree; SPEC-0028).
@@ -4141,7 +4201,10 @@ fn sync_worlds(
     mut ext_materials: ResMut<Assets<scene_merge::OverlayMaterial>>,
     mut sigs: ResMut<SceneSigs>,
     mut pending_fresh: Local<Vec<WorldPart>>,
+    // editor:begin
     (settings, mods, art, mut sign_cache, mut signs_were, menu, mut scene_store): (Res<display::DisplaySettings>, Option<Res<mod_manager::Mods>>, Option<Res<hud_view::HudArt>>, Local<std::collections::HashMap<u32, Vec<sign_text::Sign>>>, Local<Option<bool>>, Option<Res<menu_view::Menu>>, ResMut<level_editor::SceneStore>),
+    // editor:end
+    //public: (settings, mods, art, mut sign_cache, mut signs_were, menu): (Res<display::DisplaySettings>, Option<Res<mod_manager::Mods>>, Option<Res<hud_view::HudArt>>, Local<std::collections::HashMap<u32, Vec<sign_text::Sign>>>, Local<Option<bool>>, Option<Res<menu_view::Menu>>),
 ) {
     let _span = crate::perf::span("sync_worlds");
     let (Some(state), Some(mut archive)) = (play, archive) else { return };
@@ -4181,6 +4244,11 @@ fn sync_worlds(
         // storm arena (with its own sky, no dome) while the Cloud Beast is fought there.
         want = if p.world.pack == play::FIELD_PACK {
             vec![WorldPart::Field, WorldPart::Dome(neopets_data::area::dome_for_slot(None))]
+        // editor:begin
+        } else if play::quests::is_user_world(p.world.pack) {
+            let level = p.world.user_level.clone().unwrap_or_default();
+            vec![WorldPart::UserFloor(level.ground), WorldPart::Dome(level.sky)]
+        // editor:end
         } else if p.storm_arena() {
             vec![WorldPart::Storm]
         } else {
@@ -4218,6 +4286,7 @@ fn sync_worlds(
         built.retain(|k, _| !matches!(k, WorldPart::Scene(..)));
         pending_fresh.retain(|k| !matches!(k, WorldPart::Scene(..)));
     }
+    // editor:begin
     // The level editor's scenery edits changed (level_editor.rs): a drawn scene is made again from
     // the disc's model with them, and spawned again in this frame.
     let world_of = |pack: u32| [&p.world].into_iter().chain(p.other.as_ref()).find(|w| w.pack == pack);
@@ -4238,6 +4307,7 @@ fn sync_worlds(
         sigs.0.insert(pack, b.sigs.clone());
         info!("scene of {pack} made again for {} scenery edits: {n} entities, {:.1} ms", w.scenery.len(), started.elapsed().as_secs_f64() * 1000.0);
     }
+    // editor:end
     if *shown == want {
         return;
     }
@@ -4466,6 +4536,12 @@ fn sync_worlds(
             stage_view::spawn_floor(&mut commands, &mut meshes, &mut materials, &mut images, *part);
             continue;
         }
+        // editor:begin
+        if let WorldPart::UserFloor(ground) = *part {
+            crate::quest_view::spawn_floor(&mut commands, &mut meshes, &mut materials, &mut images, *part, ground);
+            continue;
+        }
+        // editor:end
         if let WorldPart::Foliage(pack, merge) = *part {
             let _load = crate::perf::span("load:foliage");
             match foliage_view::models(disc, index, p, pack) {
@@ -4532,6 +4608,7 @@ fn sync_worlds(
                 Ok((!data.parts.is_empty()).then_some(data))
             }),
             WorldPart::Foliage(..) | WorldPart::Objects(..) | WorldPart::Stage | WorldPart::Storm | WorldPart::Field => Ok(None),
+            WorldPart::UserFloor(_) => Ok(None), // editor:line
         };
         match model {
             // A scene is kept and spawned below, merged (scene_merge.rs), once the twins of the
@@ -4572,6 +4649,7 @@ fn sync_worlds(
                         }
                     }
                     let _load = crate::perf::span("load:scene_textures");
+                    // editor:begin
                     // The model as the disc builds it, kept for the level editor, and drawn with
                     // the world's scenery edits.
                     let source = std::sync::Arc::new(level_editor::SceneModel::new(m));
@@ -4585,6 +4663,8 @@ fn sync_worlds(
                         info!("scene of {pack} drawn with {} scenery edits ({hidden} hidden): {} parts, {} on disc", w.scenery.len(), drawn.parts.len(), source.model.parts.len());
                     }
                     built.insert(*part, scene_merge::Built::new(source, drawn, edit_gen, pack, &mut materials, &mut images));
+                    // editor:end
+                    //public: built.insert(*part, scene_merge::Built::new(m, pack, &mut materials, &mut images));
                     fresh.push(*part);
                 }
             }
@@ -6373,7 +6453,7 @@ fn sync_characters(
         // skinned), and when a game tick has run or its flash changed since the last skin.
         let hidden = c.inactive || c.enemy.as_ref().is_some_and(|e| e.lock_vetoed(c.anim.clip_state().action));
         let Some((children, stamp)) = kids.get_mut(&c.id) else { continue };
-        // The root's place too: a character moved while the game is paused (the level editor) is skinned again.
+        // The root's place too: a character moved while the game is paused is skinned again.
         let now = (p.ticks, c.flash > 0, character_root_transform(p, c));
         let on_screen = children.iter().any(|&k| seen.get(k).is_ok_and(|v| v.get()));
         // NEOPETS_PERF_NOSKIP: skin every character every frame, as before (diagnostic).
@@ -6423,8 +6503,7 @@ fn sync_characters(
                 }
             }
             // On the frame it is made the joints aren't spawned yet: skinned on the next frame, not
-            // the next tick (none comes while the game is paused, as under the developer menu and
-            // the level editor).
+            // the next tick (none comes while the game is paused, as under the developer menu).
             if !wrote {
                 *stamp = None;
             }

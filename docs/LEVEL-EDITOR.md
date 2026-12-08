@@ -53,6 +53,31 @@ solid 3 ramp at 0 0 8 turn 90 0 0 size 4 2 6
 event 4 box at 5 1 5 size 2 2 2 once if flag 300 off do show 2; flag 300 on; text "Look out!"
 ```
 
+A world of the user's own (pack 91000 and up) has its settings first, and a quest is events:
+
+```text
+neo-rs level 1
+name "Quest test"
+ground grass
+sky 1
+start at 0 0 0
+add 2 character 914 0 at 2.5 0 5 turn -90 0 0
+add 3 item 135 at 0 0 10
+point 4 at 0 0 30 turn 180 0 0
+event 6 talk 2 at 2.5 0 5 if quest "Coins" new do say "Lucy" "Please find 3 coins for me!"; quest "Coins" "Collect coins: {coins}/3"
+event 7 pickup 3 do add coins 1
+event 10 when if value coins >= 3 and quest "Coins" active do done "Coins"; money 100; text "You found all the coins! +100 NP"
+```
+
+Event lines: `event ID TRIGGER [at ... turn ... size ...] [once [ever]] [if TEST and TEST ...] do ACTION; ACTION ...`.
+- Triggers: `box`, `cylinder` (walk in), `talk N`, `pickup N`, `defeat N` (an added thing's id), `enter`
+  (arriving in the world), `when` (its tests come true).
+- Tests: `flag N on|off`, `value NAME OP N`, `item ID OP N`, `money OP N`, `quest "Name" new|active|done`;
+  OP is one of `= != < <= > >=`.
+- Actions: `text "..."`, `say "Who" "..."`, `show ID`, `hide ID`, `flag N on|off`, `set NAME N`,
+  `add NAME N`, `give ITEM N`, `take ITEM N`, `money N`, `heal`, `quest "Name" "step"`, `done "Name"`,
+  `wait SECONDS`, `warp PACK ENTRY`, `go PACK POINT`. `{name}` in a text is the value's number.
+
 ## The parts, in the order they're built
 
 1. **The editor and the level's own things** (built 2026-12-08):
@@ -78,8 +103,8 @@ event 4 box at 5 1 5 size 2 2 2 once if flag 300 off do show 2; flag 300 on; tex
    level, with its box's middle on the spot and its bottom on the floor. An item whose model isn't
    in this world isn't added (the Project says so): most items' models come with the levels that
    use them, and only the coins, potions and a few others are everywhere.
-4. **Events** (built 2026-12-08, after the user's "Continue"). An event area is a box or a
-   cylinder (the Hierarchy's + menu), drawn in the editor as a green outline, as Unity draws a
+4. **Events** (built 2026-12-08, after the user's "Continue"; more triggers, tests and actions
+   came with part 6). An event area is a box or a cylinder (the Hierarchy's + menu), drawn in the editor as a green outline, as Unity draws a
    trigger, and not drawn in play. When the hero walks in, its actions run in order:
    - **Text:** a text box with the user's words, with no speaker. Letters outside plain ASCII
      show as "?". The next action waits until the box is closed.
@@ -101,18 +126,73 @@ event 4 box at 5 1 5 size 2 2 2 once if flag 300 off do show 2; flag 300 on; tex
 
    The user's solids also push the current world's characters (enemies and townsfolk) out
    sideways: they walk on the level's own paths, so to them a solid is a wall, never a floor.
-5. **Brand-new levels.**
-   - An empty world (pack numbers from 91000), like the flat test worlds, with:
-     - a name;
-     - a start point;
-     - its solids and things.
-   - It's reached from the developer menu and by warp events, and left by them.
-   - Sky, light and music choices come after.
-6. **Later:**
+5. **The user's own worlds** (built 2026-12-08, after "Continue until you have a fully working
+   editor ... several kinds of quests and different worlds"). The + menu's **New world** makes the
+   next free pack from 91000 ("World 1", "World 2" ...), saves it and goes there with the editor
+   open. With nothing picked, the Inspector's **World** section sets:
+   - **Name** (shown in the Hierarchy);
+   - **Ground:** stone, grass, sand, snow, dirt or dark (a made-up pattern, this build's own look;
+     a flat floor 1,200 units across);
+   - **Sky:** 1 to 3 (the reed field's skies);
+   - **Start here:** the camera's spot on the floor is where the hero arrives.
+
+   A world is reached by a warp or go event, or the developer menu's warp, and is entered in place,
+   keeping the game (story flags, items, Neopoints, health and quests). **Entry points** (+ menu,
+   a post with an arrow) are where a `go` event puts the hero, in this world or another. A game
+   saved in one of these worlds is loaded back into it.
+6. **Quests** (built 2026-12-08, the same request). Events now have:
+   - **Set off by:** walking in (box or cylinder), **talking to** an added character (Square within
+     4 units, in front of the hero; the two turn to each other), **picking up** an added item,
+     **defeating** an added character, **entering** the world, or **its tests coming true**.
+   - **Which:** the added thing a talk, pickup or defeat event is about (the one picked when the
+     event was made, else the first that fits; typed as its id).
+   - **Runs:** every time, once a visit, or once in the game (kept with the save).
+   - **Only if (all of these):** up to 4 tests: a flag; a quest value (`=`, `!=`, `<`, `<=`, `>`,
+     `>=` a number); how many of an item the hero has; the Neopoints; a quest not started, under
+     way or done. A quest test on an event that starts that quest begins as "not started".
+   - **Then, in order:** up to 8 actions: Text, Say (a name over the box), Show, Hide, Flag, Set or
+     Add a value, Give or Take items, NP (add or take Neopoints), Heal, Quest (start it, or set its
+     step's text), Done, Wait (seconds), Warp (world and entry record), Go (world and entry point).
+     `{name}` in a text, say or quest step is the value's number ("Coins: {coins}/3").
+
+   Values and quests are the game's: a value is a named number (0 until set), a quest has a name,
+   its step's text and whether it's done. The quest list shows at the top right in play (the five
+   started last; one done shows "[done]" for 8 seconds), and "New quest: X" or "Quest complete: X"
+   at the top for 4 seconds (counted while no text box covers it). They're kept with each save in
+   `<save file>.quests.txt` (one block per save slot, found by its bytes, the last 200 kept),
+   written when the game is saved and read when it's loaded.
+
+   Kinds of quest this makes: fetch (pickups add to a value, a `when` event finishes it), talk
+   chains (each talk tests the quest's state), defeat a number of enemies, reach a place (an area
+   with a quest test), bring an item (a talk with an item test, then Take), rewards (Give, NP,
+   Heal), a journey through several worlds (Go to an entry point), and timed scenes (Wait between
+   texts).
+7. **Later:**
    - chests;
-   - effects and lights;
+   - effects and lights; music and more skies for the user's worlds;
    - turning off pieces of the level's own floors and walls (so a hidden fence stops blocking);
+   - talking to the level's own townsfolk from an event (only added characters can be talked to);
    - co-op and online (every player needs the same edits).
+
+## Kept off GitHub
+
+The user's rule (2026-12-08): the editor and everything with it is never public. A push no longer
+pulls this folder into the GitHub clone; `scripts/public_tree.py` makes a copy of a commit with the
+editor taken out, checks it and puts it over the clone's files:
+
+- the editor's own files are left out (`EDITOR_FILES`, the script and this file among them);
+- in shared files, lines between `// editor:begin` and `// editor:end`, and lines ending in
+  `// editor:line`, are taken out (`#` in Python, `::` in Check.cmd, `<!-- editor:line -->` at the
+  end of a STATUS line); `//public: CODE` puts back the line the public copy has where the editor
+  changed one;
+- it fails on any "editor" outside the spec text, and on the editor's names anywhere.
+
+Check.cmd runs the leak check on the files as they are. A new editor file goes in `EDITOR_FILES`;
+a new hook in a shared file gets markers; every STATUS entry and Check line about the editor ends
+with `<!-- editor:line -->`. Before a push: `python scripts/public_tree.py --build` (the copy
+compiles with no warnings), then `--sync ../neopets-rust-github`, a privacy grep of the clone's
+diff, one commit there, and the push. The first such push was tried on a scratch clone on
+2026-12-08: 4 files with small neutral changes (test keys, a re-skin fix, a refactor), no editor.
 
 ## Unity's layout (the user's request of 2026-12-08, "make it more like Unity")
 
@@ -254,6 +334,16 @@ test cursor (NEOPETS_EDITOR_TEST) clicks them as the mouse does.
   same world, or the developer menu's warp and then `arrive_entry`.
 - **Characters and solids:** `Play::user_solid_push_characters` runs each tick after the
   breakable posts' push (`level_edit::push_out_sideways`, a body 1 unit round and 3.5 high).
+- **Quests and worlds** (`play/quests.rs`): `events_step` takes the tick's happenings (talks from
+  `edit_talk_step`, which comes before the game's own talk in the Square chooser; pickups and
+  defeats from `sync_added`, when an added thing goes) and `EventRun::step`; `event_action` runs
+  the queue. `Play::progress` (`level_edit::Progress`) holds the values, quests, the `once ever`
+  events and the user's world the game was saved in. main.rs: `load_game_from` reads it
+  (`progress_for`) and goes back to that world (`return_to_user_world`), `warp` keeps it, the save
+  menu's Rebuild writes it (`keep_progress`), and step_sim carries out warp and go events and the
+  developer menu's warp to a user's world (`enter_user_world`). The flat world is `enter_flat`;
+  `sync_worlds` draws `WorldPart::UserFloor` (`quest_view::spawn_floor`) and the chosen sky;
+  `quest_view::show_quests` draws the list and the note.
 
 ## Known limits
 
@@ -270,7 +360,16 @@ test cursor (NEOPETS_EDITOR_TEST) clicks them as the mouse does.
 - **Ramps.** A ramp steeper than about 25.8 degrees can't be walked up; its top is a wall.
 - **Enemies and townsfolk.** They walk on the level's navigation mesh. The user's solids push
   them out sideways, but they don't find a way round one, and can't stand on one.
-- **Events are set off by player 1 only**, by the hero's feet.
+- **Events are set off by player 1 only**, by the hero's feet and his Square.
+- **Only added characters can be talked to by an event**; the level's own townsfolk keep their own
+  talks.
+- **Values and quests belong to the save.** A new game starts with none; a save made before this
+  part has none.
+- **The user's worlds are flat**: their floor is one plane, with solids and added models for the
+  rest; they have no music of their own yet.
+- **Test windows:** a hidden window counts as in the background, which mutes the controller and
+  keyboard for the hero; tests pass NEOPETS_BACKGROUND_INPUT=1 and press Square with
+  NEOPETS_DEV_KEYS.
 - **A warp to another world isn't the game's own travel.** It makes the game again there, as the
   developer menu's warp does: no door, no fade, and the worlds paired with it aren't loaded the
   way a door loads them. It is meant for the user's own levels and tests.

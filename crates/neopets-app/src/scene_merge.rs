@@ -233,10 +233,12 @@ fn has_flat_core(p: &neopets_data::model::MeshPart) -> bool {
 /// which parts were spawned as twins of another drawn scene.
 pub struct Built {
     pub model: Arc<neopets_data::model::ModelData>,
+    // editor:begin
     /// The model as the disc builds it, before the level editor's scenery edits
     /// (level_editor.rs), and the edits' generation `model` was made with.
     pub source: Arc<crate::level_editor::SceneModel>,
     pub edit_gen: u64,
+    // editor:end
     pub sigs: Vec<PartSig>,
     pub shared: Vec<bool>,
     textures: Vec<Handle<StandardMaterial>>,
@@ -254,7 +256,10 @@ pub struct Built {
 }
 
 impl Built {
+    // editor:begin
     pub fn new(source: Arc<crate::level_editor::SceneModel>, model: Arc<neopets_data::model::ModelData>, edit_gen: u64, pack: u32, materials: &mut Assets<StandardMaterial>, images: &mut Assets<Image>) -> Self {
+    // editor:end
+    //public: pub fn new(model: neopets_data::model::ModelData, pack: u32, materials: &mut Assets<StandardMaterial>, images: &mut Assets<Image>) -> Self {
         let textures: Vec<Handle<StandardMaterial>> = model
             .textures
             .iter()
@@ -273,7 +278,10 @@ impl Built {
                 p.positions.iter().zip(&p.colors).map(move |(q, c)| (*q, (0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]) * g))
             }),
         );
+        // editor:begin
         let mut b = Self { model, source, edit_gen, sigs, shared, textures, opaque: HashMap::new(), blend: HashMap::new(), soft, cut: HashMap::new(), untextured };
+        // editor:end
+        //public: let mut b = Self { model: Arc::new(model), sigs, shared, textures, opaque: HashMap::new(), blend: HashMap::new(), soft, cut: HashMap::new(), untextured };
         b.add_twins(materials);
         b
     }
@@ -297,6 +305,7 @@ impl Built {
         }
     }
 
+    // editor:begin
     /// The model drawn from now on: the same textures, its parts changed by the level editor's
     /// scenery edits (moved pieces come after the disc's parts).
     pub fn set_model(&mut self, model: Arc<neopets_data::model::ModelData>, edit_gen: u64, pack: u32, materials: &mut Assets<StandardMaterial>) {
@@ -307,6 +316,7 @@ impl Built {
         self.add_twins(materials);
     }
 
+    // editor:end
     /// The parts that repeat a part of one of `others` (the other drawn scenes' signatures).
     pub fn twins(&self, others: &[&[PartSig]]) -> Vec<bool> {
         // NEOPETS_TRACE_TWINS: each large part's closest part in the other scenes (diagnostic).

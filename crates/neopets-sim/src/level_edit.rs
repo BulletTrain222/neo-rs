@@ -22,7 +22,17 @@
 //! add 2 character 910 3 at 4 0 4 hide
 //! solid 3 ramp at 0 0 8 turn 90 0 0 size 4 2 6
 //! event 4 box at 5 1 5 size 2 2 2 once if flag 300 off do show 2; flag 300 on; text "Look out!"
+//! event 6 talk 2 at 4 0 6 if quest "Apples" new do say "Lucy" "Bring me 3 apples."; quest "Apples" "Find 3 apples ({apples}/3)"
+//! event 7 pickup 5 do add apples 1
+//! event 8 when if value apples >= 3 and quest "Apples" active do done "Apples"; give 12 1; money 50
+//! point 9 at 0 0 -20 turn 180 0 0
 //! ```
+//!
+//! Events (this build's own quests): what sets one off (`box` or `cylinder`: walking into its area; `talk N`,
+//! `pickup N`, `defeat N`: an added character talked to, an added item picked up, an added character defeated;
+//! `enter`: the world entered; `when`: its tests coming true), how often (`once`: once a visit; `once ever`: once in
+//! the saved game), its tests (`if` ... `and` ...) and its actions (`do` ...; ...). Quest values, quests and the
+//! `once ever` events are kept with the saved game (`Progress`).
 //!
 //! A `scenery` line names a piece of the level's own scenery mesh: the tree it is drawn from (0 for
 //! the level tree, then the instances), the leaf's byte offset in that tree, and the piece's number
@@ -102,30 +112,159 @@ pub struct Solid {
     pub place: Place,
 }
 
+/// What sets an event off.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Trigger {
+    /// The hero walks into the event's area (its shape and place).
+    Area,
+    /// The hero talks to an added character (Square beside it), by its id.
+    Talk(u32),
+    /// The hero picks up an added item, by its id.
+    Pickup(u32),
+    /// An added character is defeated, by its id.
+    Defeat(u32),
+    /// The hero comes into the world (each time it is entered).
+    Enter,
+    /// Its tests come true (they are looked at every tick; it runs again only after they have stopped holding).
+    When,
+}
+
+/// How often an event runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Once {
+    /// Every time it is set off.
+    #[default]
+    Always,
+    /// The first time each visit to the world.
+    Visit,
+    /// The first time in the saved game.
+    Ever,
+}
+
+/// A comparison of two numbers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Op {
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+}
+
+impl Op {
+    pub const ALL: [Op; 6] = [Op::Eq, Op::Ne, Op::Lt, Op::Le, Op::Gt, Op::Ge];
+    /// Whether `a op b`.
+    pub fn holds(self, a: i32, b: i32) -> bool {
+        match self {
+            Op::Eq => a == b,
+            Op::Ne => a != b,
+            Op::Lt => a < b,
+            Op::Le => a <= b,
+            Op::Gt => a > b,
+            Op::Ge => a >= b,
+        }
+    }
+    pub fn word(self) -> &'static str {
+        match self {
+            Op::Eq => "=",
+            Op::Ne => "!=",
+            Op::Lt => "<",
+            Op::Le => "<=",
+            Op::Gt => ">",
+            Op::Ge => ">=",
+        }
+    }
+    pub fn from_word(w: &str) -> Option<Op> {
+        Op::ALL.into_iter().find(|o| o.word() == w).or(if w == "==" { Some(Op::Eq) } else { None })
+    }
+}
+
+/// Where a quest stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QuestIs {
+    /// Not started.
+    New,
+    /// Started and not done.
+    Active,
+    Done,
+}
+
+impl QuestIs {
+    pub fn word(self) -> &'static str {
+        match self {
+            QuestIs::New => "new",
+            QuestIs::Active => "active",
+            QuestIs::Done => "done",
+        }
+    }
+}
+
+/// A test an event waits for (all of an event's tests must hold).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Test {
+    /// A story flag set (`on`) or clear.
+    Flag { flag: u32, on: bool },
+    /// A quest value, a number the events keep (0 until set), saved with the game.
+    Value { name: String, op: Op, n: i32 },
+    /// How many of an item the hero carries.
+    Item { id: u32, op: Op, n: i32 },
+    /// The hero's Neopoints.
+    Money { op: Op, n: i32 },
+    /// Where a quest stands.
+    Quest { name: String, is: QuestIs },
+}
+
 /// What an event does, in order.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
-    /// Go to world `pack`, arriving at its entry record `entry`.
+    /// Go to world `pack`, arriving at its entry record `entry` (0 is a new world's start).
     Warp { pack: u32, entry: u32 },
-    /// Show a text box with this line.
+    /// Go to an entry point (a `point` line) of world `pack`.
+    Go { pack: u32, point: u32 },
+    /// Show a text box with this line (no speaker).
     Text(String),
+    /// Show a text box with a speaker's name over it.
+    Say { who: String, text: String },
     /// Show (or hide) an added thing by id.
     Show(u32),
     Hide(u32),
     /// Set or clear a story flag.
     Flag { flag: u32, on: bool },
+    /// Set a quest value, or add to it (a negative number takes away).
+    Set { name: String, n: i32 },
+    Add { name: String, n: i32 },
+    /// Give the hero some of an item, or take them away.
+    Give { item: u32, n: u32 },
+    Take { item: u32, n: u32 },
+    /// Neopoints given (or taken, below 0).
+    Money(i32),
+    /// The heroes' health and magic filled.
+    Heal,
+    /// Start a quest, or change its step's text (shown in the quest list on the screen).
+    Quest { name: String, text: String },
+    /// Finish a quest.
+    Done(String),
+    /// Wait this many seconds before the next action.
+    Wait(f32),
 }
 
-/// An event area: when the hero walks in, its actions run.
+/// An event: when it is set off and its tests hold, its actions run in order.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Event {
+    pub trigger: Trigger,
+    /// The area (for `Trigger::Area`: a box or a cylinder); for the others, `place.at` is where the editor shows it.
     pub shape: Shape,
     pub place: Place,
-    /// Runs only the first time.
-    pub once: bool,
-    /// Runs only while this story flag is set (`true`) or clear (`false`).
-    pub needs: Option<(u32, bool)>,
+    pub once: Once,
+    pub tests: Vec<Test>,
     pub actions: Vec<Action>,
+}
+
+/// An entry point: where a `go` action puts the hero, facing along its turn.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Point {
+    pub place: Place,
 }
 
 /// One user-made piece of a level, by id.
@@ -134,13 +273,29 @@ pub enum Piece {
     Added(Added),
     Solid(Solid),
     Event(Event),
+    Point(Point),
 }
 
 /// A brand-new level's own settings (absent for an edited disc level).
-#[derive(Clone, Debug, PartialEq, Default)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct NewLevel {
     pub name: String,
+    /// The floor's look, an index into `GROUNDS`.
+    pub ground: u32,
+    /// The sky dome, 1 to `SKIES`.
+    pub sky: u32,
 }
+
+impl Default for NewLevel {
+    fn default() -> Self {
+        NewLevel { name: String::new(), ground: 1, sky: 1 }
+    }
+}
+
+/// The floors a new level can have (this build's own looks: one tiled floor in these colours).
+pub const GROUNDS: [&str; 6] = ["stone", "grass", "sand", "snow", "dirt", "dark"];
+/// How many sky domes there are to choose from.
+pub const SKIES: u32 = 3;
 
 /// Everything the editor saved for one level.
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -265,6 +420,8 @@ impl Edits {
         s.push('\n');
         if let Some(level) = &self.level {
             let _ = writeln!(s, "name {}", quote(&level.name));
+            let _ = writeln!(s, "ground {}", GROUNDS.get(level.ground as usize).copied().unwrap_or(GROUNDS[0]));
+            let _ = writeln!(s, "sky {}", level.sky);
         }
         if let Some(start) = &self.start {
             let _ = writeln!(s, "start{}", place_text(start, false));
@@ -313,18 +470,33 @@ impl Edits {
                     let _ = write!(s, "solid {id} {}{}", shape_word(solid.shape), place_text(&solid.place, true));
                 }
                 Piece::Event(e) => {
-                    let _ = write!(s, "event {id} {}{}", shape_word(e.shape), place_text(&e.place, true));
-                    if e.once {
-                        s.push_str(" once");
+                    let _ = write!(s, "event {id} ");
+                    match e.trigger {
+                        Trigger::Area => {
+                            let _ = write!(s, "{}{}", shape_word(e.shape), place_text(&e.place, true));
+                        }
+                        t => {
+                            let _ = write!(s, "{}{}", trigger_text(t), place_text(&Place { size: [1.0; 3], ..e.place }, false));
+                        }
                     }
-                    if let Some((flag, on)) = e.needs {
-                        let _ = write!(s, " if flag {flag} {}", if on { "on" } else { "off" });
+                    match e.once {
+                        Once::Always => {}
+                        Once::Visit => s.push_str(" once"),
+                        Once::Ever => s.push_str(" once ever"),
+                    }
+                    if !e.tests.is_empty() {
+                        s.push_str(" if ");
+                        let words: Vec<String> = e.tests.iter().map(test_text).collect();
+                        s.push_str(&words.join(" and "));
                     }
                     if !e.actions.is_empty() {
                         s.push_str(" do ");
                         let words: Vec<String> = e.actions.iter().map(action_text).collect();
                         s.push_str(&words.join("; "));
                     }
+                }
+                Piece::Point(p) => {
+                    let _ = write!(s, "point {id}{}", place_text(&Place { size: [1.0; 3], ..p.place }, false));
                 }
             }
             s.push('\n');
@@ -341,14 +513,77 @@ fn shape_word(shape: Shape) -> &'static str {
     }
 }
 
-fn action_text(a: &Action) -> String {
+fn trigger_text(t: Trigger) -> String {
+    match t {
+        Trigger::Area => "area".into(),
+        Trigger::Talk(id) => format!("talk {id}"),
+        Trigger::Pickup(id) => format!("pickup {id}"),
+        Trigger::Defeat(id) => format!("defeat {id}"),
+        Trigger::Enter => "enter".into(),
+        Trigger::When => "when".into(),
+    }
+}
+
+/// A test as the file writes it.
+pub fn test_text(t: &Test) -> String {
+    match t {
+        Test::Flag { flag, on } => format!("flag {flag} {}", if *on { "on" } else { "off" }),
+        Test::Value { name, op, n } => format!("value {name} {} {n}", op.word()),
+        Test::Item { id, op, n } => format!("item {id} {} {n}", op.word()),
+        Test::Money { op, n } => format!("money {} {n}", op.word()),
+        Test::Quest { name, is } => format!("quest {} {}", quote(name), is.word()),
+    }
+}
+
+/// An action as the file writes it.
+pub fn action_text(a: &Action) -> String {
     match a {
         Action::Warp { pack, entry } => format!("warp {pack} {entry}"),
+        Action::Go { pack, point } => format!("go {pack} {point}"),
         Action::Text(t) => format!("text {}", quote(t)),
+        Action::Say { who, text } => format!("say {} {}", quote(who), quote(text)),
         Action::Show(id) => format!("show {id}"),
         Action::Hide(id) => format!("hide {id}"),
         Action::Flag { flag, on } => format!("flag {flag} {}", if *on { "on" } else { "off" }),
+        Action::Set { name, n } => format!("set {name} {n}"),
+        Action::Add { name, n } => format!("add {name} {n}"),
+        Action::Give { item, n } => format!("give {item} {n}"),
+        Action::Take { item, n } => format!("take {item} {n}"),
+        Action::Money(n) => format!("money {n}"),
+        Action::Heal => "heal".into(),
+        Action::Quest { name, text } => format!("quest {} {}", quote(name), quote(text)),
+        Action::Done(name) => format!("done {}", quote(name)),
+        Action::Wait(t) => format!("wait {t}"),
     }
+}
+
+/// Whether a word can name a quest value: a letter or `_` first, then letters, digits and `_`.
+pub fn value_name_ok(w: &str) -> bool {
+    let mut c = w.chars();
+    c.next().is_some_and(|f| f.is_ascii_alphabetic() || f == '_') && c.all(|k| k.is_ascii_alphanumeric() || k == '_')
+}
+
+/// A text with each `{name}` put in as the quest value's number (`value`); a `{` with no name and `}` after it
+/// is kept as it is.
+pub fn fill(text: &str, value: impl Fn(&str) -> i32) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(i) = rest.find('{') {
+        out.push_str(&rest[..i]);
+        let after = &rest[i + 1..];
+        match after.find('}') {
+            Some(j) if value_name_ok(&after[..j]) => {
+                let _ = write!(out, "{}", value(&after[..j]));
+                rest = &after[j + 1..];
+            }
+            _ => {
+                out.push('{');
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 /// ` at x y z turn a b c size x y z`, leaving out the parts at their defaults (`size` is always
@@ -540,7 +775,21 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
         "name" => {
             let name = c.quoted("the name")?;
             c.end()?;
-            edits.level = Some(NewLevel { name });
+            edits.level.get_or_insert_with(NewLevel::default).name = name;
+        }
+        "ground" => {
+            let w = c.bare("a ground")?;
+            c.end()?;
+            let k = GROUNDS.iter().position(|g| *g == w).ok_or_else(|| format!("\"{w}\" isn't a ground ({})", GROUNDS.join(", ")))?;
+            edits.level.get_or_insert_with(NewLevel::default).ground = k as u32;
+        }
+        "sky" => {
+            let k: u32 = c.number("the sky")?;
+            c.end()?;
+            if !(1..=SKIES).contains(&k) {
+                return Err(format!("the sky is 1 to {SKIES}"));
+            }
+            edits.level.get_or_insert_with(NewLevel::default).sky = k;
         }
         "start" => {
             let place = c.place()?;
@@ -577,7 +826,7 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                 return Err(format!("scenery {} {} {} is listed twice", key.tree, key.leaf, key.piece));
             }
         }
-        "add" | "solid" | "event" => {
+        "add" | "solid" | "event" | "point" => {
             let id: u32 = c.number("the id")?;
             if id == 0 {
                 return Err("ids start at 1".into());
@@ -610,25 +859,63 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                     c.end()?;
                     Piece::Solid(Solid { shape, place })
                 }
-                _ => {
-                    let shape = c.shape()?;
-                    if shape == Shape::Ramp {
-                        return Err("an event area is a box or a cylinder".into());
-                    }
+                "point" => {
                     let place = c.place()?;
-                    let mut event = Event { shape, place, once: false, needs: None, actions: Vec::new() };
+                    c.end()?;
+                    Piece::Point(Point { place })
+                }
+                _ => {
+                    let (trigger, shape) = match c.peek_bare() {
+                        Some("talk") => {
+                            c.at += 1;
+                            (Trigger::Talk(c.number("the character's id")?), Shape::Box)
+                        }
+                        Some("pickup") => {
+                            c.at += 1;
+                            (Trigger::Pickup(c.number("the item's id")?), Shape::Box)
+                        }
+                        Some("defeat") => {
+                            c.at += 1;
+                            (Trigger::Defeat(c.number("the character's id")?), Shape::Box)
+                        }
+                        Some("enter") => {
+                            c.at += 1;
+                            (Trigger::Enter, Shape::Box)
+                        }
+                        Some("when") => {
+                            c.at += 1;
+                            (Trigger::When, Shape::Box)
+                        }
+                        _ => {
+                            let shape = c.shape().map_err(|_| "an event is a box, cylinder, talk, pickup, defeat, enter or when".to_string())?;
+                            if shape == Shape::Ramp {
+                                return Err("an event area is a box or a cylinder".into());
+                            }
+                            (Trigger::Area, shape)
+                        }
+                    };
+                    let mut place = c.place()?;
+                    if trigger != Trigger::Area {
+                        place.size = [1.0; 3];
+                    }
+                    let mut event = Event { trigger, shape, place, once: Once::Always, tests: Vec::new(), actions: Vec::new() };
                     loop {
                         match c.peek_bare() {
                             Some("once") => {
                                 c.at += 1;
-                                event.once = true;
+                                event.once = Once::Visit;
+                                if c.peek_bare() == Some("ever") {
+                                    c.at += 1;
+                                    event.once = Once::Ever;
+                                }
                             }
                             Some("if") => {
                                 c.at += 1;
-                                if c.bare("flag")? != "flag" {
-                                    return Err("expected \"if flag N on\" or \"if flag N off\"".into());
+                                event.tests.push(read_test(&mut c)?);
+                                while c.peek_bare() == Some("and") {
+                                    c.at += 1;
+                                    event.tests.push(read_test(&mut c)?);
                                 }
-                                event.needs = Some((c.number("the flag number")?, c.on_off()?));
                             }
                             _ => break,
                         }
@@ -656,14 +943,58 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn value_name(c: &mut Cursor) -> Result<String, String> {
+    let w = c.bare("a value's name")?;
+    if value_name_ok(&w) { Ok(w) } else { Err(format!("\"{w}\" can't name a value (letters, digits and _, not first a digit)")) }
+}
+
+fn op(c: &mut Cursor) -> Result<Op, String> {
+    let w = c.bare("a comparison")?;
+    Op::from_word(&w).ok_or_else(|| format!("\"{w}\" isn't a comparison (= != < <= > >=)"))
+}
+
+fn read_test(c: &mut Cursor) -> Result<Test, String> {
+    match c.bare("a test")?.as_str() {
+        "flag" => Ok(Test::Flag { flag: c.number("the flag number")?, on: c.on_off()? }),
+        "value" => Ok(Test::Value { name: value_name(c)?, op: op(c)?, n: c.number("the number")? }),
+        "item" => Ok(Test::Item { id: c.number("the item")?, op: op(c)?, n: c.number("the number")? }),
+        "money" => Ok(Test::Money { op: op(c)?, n: c.number("the number")? }),
+        "quest" => {
+            let name = c.quoted("the quest's name")?;
+            let is = match c.bare("new, active or done")?.as_str() {
+                "new" => QuestIs::New,
+                "active" => QuestIs::Active,
+                "done" => QuestIs::Done,
+                w => return Err(format!("a quest is new, active or done, not \"{w}\"")),
+            };
+            Ok(Test::Quest { name, is })
+        }
+        w => Err(format!("\"{w}\" isn't a test (flag, value, item, money or quest)")),
+    }
+}
+
 fn read_action(c: &mut Cursor) -> Result<Action, String> {
     match c.bare("an action")?.as_str() {
         "warp" => Ok(Action::Warp { pack: c.number("the pack")?, entry: c.number("the entry")? }),
+        "go" => Ok(Action::Go { pack: c.number("the pack")?, point: c.number("the point")? }),
         "text" => Ok(Action::Text(c.quoted("the text")?)),
+        "say" => Ok(Action::Say { who: c.quoted("the speaker")?, text: c.quoted("the text")? }),
         "show" => Ok(Action::Show(c.number("the id")?)),
         "hide" => Ok(Action::Hide(c.number("the id")?)),
         "flag" => Ok(Action::Flag { flag: c.number("the flag number")?, on: c.on_off()? }),
-        w => Err(format!("\"{w}\" isn't an action (warp, text, show, hide or flag)")),
+        "set" => Ok(Action::Set { name: value_name(c)?, n: c.number("the number")? }),
+        "add" => Ok(Action::Add { name: value_name(c)?, n: c.number("the number")? }),
+        "give" => Ok(Action::Give { item: c.number("the item")?, n: c.number("how many")? }),
+        "take" => Ok(Action::Take { item: c.number("the item")?, n: c.number("how many")? }),
+        "money" => Ok(Action::Money(c.number("the Neopoints")?)),
+        "heal" => Ok(Action::Heal),
+        "quest" => Ok(Action::Quest { name: c.quoted("the quest's name")?, text: c.quoted("the step")? }),
+        "done" => Ok(Action::Done(c.quoted("the quest's name")?)),
+        "wait" => {
+            let t = c.float("the seconds")?;
+            if (0.0..=600.0).contains(&t) { Ok(Action::Wait(t)) } else { Err("wait 0 to 600 seconds".into()) }
+        }
+        w => Err(format!("\"{w}\" isn't an action")),
     }
 }
 
@@ -840,47 +1171,73 @@ impl Event {
     }
 }
 
-/// The events of one world in play: which areas the hero is in, and which have run since the world was entered.
-/// An event runs when the hero walks in (it is not run again until he has left and comes back), only while its
-/// flag test holds (in the area with the test failing, it runs as soon as the flag changes), and a `once` event
-/// only the first time each visit. Areas the hero stands in when the world starts don't run: he arrived there,
-/// he didn't walk in (so a warp onto another event doesn't send him straight on).
+/// Something that happened in play that can set events off.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Happening {
+    Talk(u32),
+    Pickup(u32),
+    Defeat(u32),
+}
+
+/// The events of one world in play. An area event runs when the hero walks in (not again until he has left and
+/// comes back; areas he stands in when the world starts, or a warp puts him down in, don't run: he arrived there,
+/// he didn't walk in); a talk, pickup or defeat event when that happens; an enter event on the world's first step;
+/// a when event as its tests come true (on the first step too, if they hold then). Every event waits for its
+/// tests (`ok`, which the caller also uses to leave out `once ever` events that have run), and a `once` event runs
+/// only the first time each visit. An area event whose tests fail while the hero is inside runs as soon as they
+/// hold.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct EventRun {
     inside: std::collections::BTreeSet<u32>,
+    holding: std::collections::BTreeSet<u32>,
     ran: std::collections::BTreeSet<u32>,
     started: bool,
 }
 
 impl EventRun {
-    /// One tick, for the hero's feet at `feet` and the story flags (`flag`): the ids of the events to run now, in
-    /// id order.
-    pub fn step<'a>(&mut self, events: impl IntoIterator<Item = (u32, &'a Event)>, feet: Vec3, flag: impl Fn(u32) -> bool) -> Vec<u32> {
+    /// One tick, for the hero's feet at `feet` and what happened since the last tick: the ids of the events to run
+    /// now, in id order. `ok` says whether an event's tests hold (and that it may run).
+    pub fn step<'a>(&mut self, events: impl IntoIterator<Item = (u32, &'a Event)>, feet: Vec3, happened: &[Happening], ok: impl Fn(u32, &Event) -> bool) -> Vec<u32> {
         let mut out = Vec::new();
         let mut seen = std::collections::BTreeSet::new();
         for (id, e) in events {
             seen.insert(id);
-            if !e.contains(feet) {
-                self.inside.remove(&id);
-                continue;
-            }
-            if !self.started {
-                self.inside.insert(id);
-                continue;
-            }
-            if self.inside.contains(&id) || (e.once && self.ran.contains(&id)) {
-                continue;
-            }
-            if let Some((f, on)) = e.needs {
-                if flag(f) != on {
-                    continue;
+            let spent = e.once == Once::Visit && self.ran.contains(&id);
+            let go = match e.trigger {
+                Trigger::Area => {
+                    if !e.contains(feet) {
+                        self.inside.remove(&id);
+                        continue;
+                    }
+                    if !self.started {
+                        self.inside.insert(id);
+                        continue;
+                    }
+                    if self.inside.contains(&id) || spent || !ok(id, e) {
+                        continue;
+                    }
+                    self.inside.insert(id);
+                    true
                 }
+                Trigger::Talk(t) => happened.contains(&Happening::Talk(t)) && !spent && ok(id, e),
+                Trigger::Pickup(t) => happened.contains(&Happening::Pickup(t)) && !spent && ok(id, e),
+                Trigger::Defeat(t) => happened.contains(&Happening::Defeat(t)) && !spent && ok(id, e),
+                Trigger::Enter => !self.started && !spent && ok(id, e),
+                Trigger::When => {
+                    if !ok(id, e) {
+                        self.holding.remove(&id);
+                        continue;
+                    }
+                    self.holding.insert(id) && !spent
+                }
+            };
+            if go {
+                self.ran.insert(id);
+                out.push(id);
             }
-            self.inside.insert(id);
-            self.ran.insert(id);
-            out.push(id);
         }
         self.inside.retain(|id| seen.contains(id));
+        self.holding.retain(|id| seen.contains(id));
         self.started = true;
         out
     }
@@ -888,7 +1245,7 @@ impl EventRun {
     /// The hero put somewhere (a warp's arrival): the areas he stands in count as entered, so they don't run.
     pub fn arrived<'a>(&mut self, events: impl IntoIterator<Item = (u32, &'a Event)>, feet: Vec3) {
         for (id, e) in events {
-            if e.contains(feet) {
+            if e.trigger == Trigger::Area && e.contains(feet) {
                 self.inside.insert(id);
             }
         }
@@ -897,6 +1254,172 @@ impl EventRun {
     /// Whether the event has run this visit.
     pub fn has_run(&self, id: u32) -> bool {
         self.ran.contains(&id)
+    }
+}
+
+/// A quest in the saved game.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Quest {
+    pub name: String,
+    /// Its step's text, as the last `quest` action gave it (with `{value}`s still in it).
+    pub text: String,
+    pub done: bool,
+}
+
+/// What the events keep in a saved game: quest values, quests (in the order they were started) and the `once ever`
+/// events that have run, as (world, id); and the user's world the hero was in, with his place and heading, since a
+/// save names only the disc's worlds.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Progress {
+    pub values: BTreeMap<String, i32>,
+    pub quests: Vec<Quest>,
+    pub ran: std::collections::BTreeSet<(u32, u32)>,
+    pub world: Option<(u32, Vec3, f32)>,
+}
+
+/// The first line of a progress file.
+pub const PROGRESS_HEADER: &str = "neo-rs progress 1";
+
+impl Progress {
+    pub fn is_empty(&self) -> bool {
+        self.values.is_empty() && self.quests.is_empty() && self.ran.is_empty() && self.world.is_none()
+    }
+
+    pub fn value(&self, name: &str) -> i32 {
+        self.values.get(name).copied().unwrap_or(0)
+    }
+
+    pub fn quest(&self, name: &str) -> QuestIs {
+        match self.quests.iter().find(|q| q.name == name) {
+            None => QuestIs::New,
+            Some(q) if q.done => QuestIs::Done,
+            Some(_) => QuestIs::Active,
+        }
+    }
+
+    /// A quest started, or its step changed (a done quest is started again). Returns whether it is new.
+    pub fn set_quest(&mut self, name: &str, text: &str) -> bool {
+        match self.quests.iter_mut().find(|q| q.name == name) {
+            Some(q) => {
+                q.text = text.to_string();
+                q.done = false;
+                false
+            }
+            None => {
+                self.quests.push(Quest { name: name.to_string(), text: text.to_string(), done: false });
+                true
+            }
+        }
+    }
+
+    /// A quest finished (one never started is added as done). Returns whether it wasn't done before.
+    pub fn finish(&mut self, name: &str) -> bool {
+        match self.quests.iter_mut().find(|q| q.name == name) {
+            Some(q) => !std::mem::replace(&mut q.done, true),
+            None => {
+                self.quests.push(Quest { name: name.to_string(), text: String::new(), done: true });
+                true
+            }
+        }
+    }
+
+    /// The lines of one game's progress (after a `slot` line, or alone).
+    fn write_into(&self, s: &mut String) {
+        for (name, n) in &self.values {
+            let _ = writeln!(s, "value {name} {n}");
+        }
+        for q in &self.quests {
+            let _ = writeln!(s, "quest {} {} {}", quote(&q.name), if q.done { "done" } else { "active" }, quote(&q.text));
+        }
+        for (pack, id) in &self.ran {
+            let _ = writeln!(s, "ran {pack} {id}");
+        }
+        if let Some((pack, at, yaw)) = self.world {
+            let _ = writeln!(s, "world {pack} at {} {} {} turn {yaw}", at[0], at[1], at[2]);
+        }
+    }
+
+    fn read_line(&mut self, c: &mut Cursor, keyword: &str) -> Result<(), String> {
+        match keyword {
+            "value" => {
+                let name = value_name(c)?;
+                let n = c.number("the number")?;
+                self.values.insert(name, n);
+            }
+            "quest" => {
+                let name = c.quoted("the quest's name")?;
+                let done = match c.bare("active or done")?.as_str() {
+                    "active" => false,
+                    "done" => true,
+                    w => return Err(format!("a saved quest is active or done, not \"{w}\"")),
+                };
+                let text = c.quoted("the step")?;
+                self.quests.retain(|q| q.name != name);
+                self.quests.push(Quest { name, text, done });
+            }
+            "ran" => {
+                self.ran.insert((c.number("the world")?, c.number("the event")?));
+            }
+            "world" => {
+                let pack = c.number("the world")?;
+                if c.bare("at")? != "at" {
+                    return Err("expected \"at\"".into());
+                }
+                let at = c.three("a position")?;
+                if c.bare("turn")? != "turn" {
+                    return Err("expected \"turn\"".into());
+                }
+                self.world = Some((pack, at, c.float("the heading")?));
+            }
+            w => return Err(format!("unknown line \"{w}\"")),
+        }
+        c.end()
+    }
+
+    /// The progress of saved games, each under its save's key (play uses a hash of the saved slot), as text, in
+    /// order.
+    pub fn write_slots(slots: &[(u64, Progress)]) -> String {
+        let mut s = String::new();
+        s.push_str(PROGRESS_HEADER);
+        s.push('\n');
+        for (k, p) in slots.iter().filter(|(_, p)| !p.is_empty()) {
+            let _ = writeln!(s, "slot {k}");
+            p.write_into(&mut s);
+        }
+        s
+    }
+
+    /// Reads `write_slots`'s text; lines that can't be read are skipped and reported.
+    pub fn parse_slots(text: &str) -> (Vec<(u64, Progress)>, Vec<LineError>) {
+        let mut slots: Vec<(u64, Progress)> = Vec::new();
+        let mut errors = Vec::new();
+        let mut slot: Option<u64> = None;
+        for (i, raw) in text.lines().enumerate() {
+            let line = i + 1;
+            let t = raw.trim();
+            if t.is_empty() || t.starts_with('#') || t == PROGRESS_HEADER {
+                continue;
+            }
+            let result = (|| {
+                let mut c = Cursor { words: words(t)?, at: 0 };
+                let keyword = c.bare("a keyword")?;
+                if keyword == "slot" {
+                    let k = c.number("the slot")?;
+                    c.end()?;
+                    slots.retain(|(key, _)| *key != k);
+                    slots.push((k, Progress::default()));
+                    slot = Some(k);
+                    return Ok(());
+                }
+                let Some(k) = slot else { return Err("a line before the first \"slot\"".into()) };
+                let at = slots.iter().position(|(key, _)| *key == k).expect("its slot line made it");
+                slots[at].1.read_line(&mut c, &keyword)
+            })();
+            if let Err(message) = result {
+                errors.push(LineError { line, message });
+            }
+        }
+        (slots, errors)
     }
 }
 
@@ -952,6 +1475,8 @@ mod tests {
     const SAMPLE: &str = "neo-rs level 1
 # a comment
 name \"Reed \\\"field\\\" west\"
+ground sand
+sky 3
 start at 0 0 0 turn 180 0 0
 object 12 at 10.5 0 -3.25 turn 90 0 0
 object 13 hide
@@ -968,7 +1493,7 @@ event 4 box at 5 1 5 size 2 2 2 once if flag 300 off do show 2; flag 300 on; tex
     fn reads_every_kind_of_line() {
         let (e, errors) = Edits::parse(SAMPLE);
         assert_eq!(errors, vec![]);
-        assert_eq!(e.level, Some(NewLevel { name: "Reed \"field\" west".into() }));
+        assert_eq!(e.level, Some(NewLevel { name: "Reed \"field\" west".into(), ground: 2, sky: 3 }));
         assert_eq!(e.start.unwrap().turn, [180.0, 0.0, 0.0]);
         assert_eq!(e.objects[&12].place.unwrap().at, [10.5, 0.0, -3.25]);
         assert!(!e.objects[&12].hidden);
@@ -987,8 +1512,9 @@ event 4 box at 5 1 5 size 2 2 2 once if flag 300 off do show 2; flag 300 on; tex
         assert!(matches!(&e.pieces[&2], Piece::Added(a) if a.hidden && a.thing == Thing::Character { region: 910, ordinal: 3 }));
         assert!(matches!(&e.pieces[&3], Piece::Solid(s) if s.shape == Shape::Ramp && s.place.size == [4.0, 2.0, 6.0]));
         let Piece::Event(ev) = &e.pieces[&4] else { panic!() };
-        assert!(ev.once);
-        assert_eq!(ev.needs, Some((300, false)));
+        assert_eq!(ev.once, Once::Visit);
+        assert_eq!(ev.trigger, Trigger::Area);
+        assert_eq!(ev.tests, vec![Test::Flag { flag: 300, on: false }]);
         assert_eq!(
             ev.actions,
             vec![Action::Show(2), Action::Flag { flag: 300, on: true }, Action::Text("Look out!\nRun.".into())]
@@ -1120,7 +1646,7 @@ event 4 box at 5 1 5 size 2 2 2 once if flag 300 off do show 2; flag 300 on; tex
 
     #[test]
     fn event_areas_hold_points() {
-        let e = Event { shape: Shape::Box, place: Place { at: [5.0, 0.0, 5.0], turn: [45.0, 0.0, 0.0], size: [2.0, 3.0, 2.0] }, once: false, needs: None, actions: vec![] };
+        let e = Event { trigger: Trigger::Area, shape: Shape::Box, place: Place { at: [5.0, 0.0, 5.0], turn: [45.0, 0.0, 0.0], size: [2.0, 3.0, 2.0] }, once: Once::Always, tests: vec![], actions: vec![] };
         assert!(e.contains([5.0, 1.0, 5.0]));
         assert!(e.contains([5.0, 1.0, 6.3]), "the turned square reaches its corner");
         assert!(!e.contains([5.0, 3.5, 5.0]));
@@ -1130,7 +1656,22 @@ event 4 box at 5 1 5 size 2 2 2 once if flag 300 off do show 2; flag 300 on; tex
     }
 
     fn walk_in(id_once: bool, needs: Option<(u32, bool)>) -> Event {
-        Event { shape: Shape::Box, place: Place { at: [0.0, 0.0, 0.0], turn: [0.0; 3], size: [4.0, 3.0, 4.0] }, once: id_once, needs, actions: vec![Action::Text("hi".into())] }
+        Event {
+            trigger: Trigger::Area,
+            shape: Shape::Box,
+            place: Place { at: [0.0, 0.0, 0.0], turn: [0.0; 3], size: [4.0, 3.0, 4.0] },
+            once: if id_once { Once::Visit } else { Once::Always },
+            tests: needs.map(|(flag, on)| Test::Flag { flag, on }).into_iter().collect(),
+            actions: vec![Action::Text("hi".into())],
+        }
+    }
+
+    /// The tests of an event, with story flags from `flag` (as play checks them, less items, values and money).
+    fn flag_ok(flag: impl Fn(u32) -> bool) -> impl Fn(u32, &Event) -> bool {
+        move |_, e: &Event| e.tests.iter().all(|t| match t {
+            Test::Flag { flag: f, on } => flag(*f) == *on,
+            _ => true,
+        })
     }
 
     #[test]
@@ -1138,39 +1679,39 @@ event 4 box at 5 1 5 size 2 2 2 once if flag 300 off do show 2; flag 300 on; tex
         let e = walk_in(false, None);
         let mut run = EventRun::default();
         let flags = |_: u32| false;
-        assert_eq!(run.step([(7, &e)], [10.0, 0.0, 0.0], flags), Vec::<u32>::new());
-        assert_eq!(run.step([(7, &e)], [0.0, -0.1, 0.0], flags), vec![7], "feet a little under the floor count");
-        assert_eq!(run.step([(7, &e)], [0.5, 0.0, 0.0], flags), Vec::<u32>::new(), "not again while he stays");
-        run.step([(7, &e)], [10.0, 0.0, 0.0], flags);
-        assert_eq!(run.step([(7, &e)], [0.0, 0.0, 0.0], flags), vec![7], "again after leaving");
+        assert_eq!(run.step([(7, &e)], [10.0, 0.0, 0.0], &[], flag_ok(flags)), Vec::<u32>::new());
+        assert_eq!(run.step([(7, &e)], [0.0, -0.1, 0.0], &[], flag_ok(flags)), vec![7], "feet a little under the floor count");
+        assert_eq!(run.step([(7, &e)], [0.5, 0.0, 0.0], &[], flag_ok(flags)), Vec::<u32>::new(), "not again while he stays");
+        run.step([(7, &e)], [10.0, 0.0, 0.0], &[], flag_ok(flags));
+        assert_eq!(run.step([(7, &e)], [0.0, 0.0, 0.0], &[], flag_ok(flags)), vec![7], "again after leaving");
         assert!(run.has_run(7));
         // Once a visit: not after leaving and coming back.
         let once = walk_in(true, None);
         let mut run = EventRun::default();
-        run.step([(1, &once)], [10.0, 0.0, 0.0], flags);
-        assert_eq!(run.step([(1, &once)], [0.0, 0.0, 0.0], flags), vec![1]);
-        run.step([(1, &once)], [10.0, 0.0, 0.0], flags);
-        assert_eq!(run.step([(1, &once)], [0.0, 0.0, 0.0], flags), Vec::<u32>::new());
+        run.step([(1, &once)], [10.0, 0.0, 0.0], &[], flag_ok(flags));
+        assert_eq!(run.step([(1, &once)], [0.0, 0.0, 0.0], &[], flag_ok(flags)), vec![1]);
+        run.step([(1, &once)], [10.0, 0.0, 0.0], &[], flag_ok(flags));
+        assert_eq!(run.step([(1, &once)], [0.0, 0.0, 0.0], &[], flag_ok(flags)), Vec::<u32>::new());
     }
 
     #[test]
     fn an_event_waits_for_its_flag_and_not_on_arrival() {
         let e = walk_in(false, Some((300, true)));
         let mut run = EventRun::default();
-        run.step([(2, &e)], [10.0, 0.0, 0.0], |_| false);
-        assert_eq!(run.step([(2, &e)], [0.0, 0.0, 0.0], |_| false), Vec::<u32>::new(), "flag 300 is off");
-        assert_eq!(run.step([(2, &e)], [0.0, 0.0, 0.0], |f| f == 300), vec![2], "runs once it is set, still inside");
+        run.step([(2, &e)], [10.0, 0.0, 0.0], &[], flag_ok(|_| false));
+        assert_eq!(run.step([(2, &e)], [0.0, 0.0, 0.0], &[], flag_ok(|_| false)), Vec::<u32>::new(), "flag 300 is off");
+        assert_eq!(run.step([(2, &e)], [0.0, 0.0, 0.0], &[], flag_ok(|f| f == 300)), vec![2], "runs once it is set, still inside");
         // Standing in an area as the world starts is an arrival, not a walk in.
         let plain = walk_in(false, None);
         let mut run = EventRun::default();
-        assert_eq!(run.step([(3, &plain)], [0.0, 0.0, 0.0], |_| false), Vec::<u32>::new());
-        assert_eq!(run.step([(3, &plain)], [0.0, 0.0, 0.0], |_| false), Vec::<u32>::new());
-        run.step([(3, &plain)], [10.0, 0.0, 0.0], |_| false);
-        assert_eq!(run.step([(3, &plain)], [0.0, 0.0, 0.0], |_| false), vec![3]);
+        assert_eq!(run.step([(3, &plain)], [0.0, 0.0, 0.0], &[], flag_ok(|_| false)), Vec::<u32>::new());
+        assert_eq!(run.step([(3, &plain)], [0.0, 0.0, 0.0], &[], flag_ok(|_| false)), Vec::<u32>::new());
+        run.step([(3, &plain)], [10.0, 0.0, 0.0], &[], flag_ok(|_| false));
+        assert_eq!(run.step([(3, &plain)], [0.0, 0.0, 0.0], &[], flag_ok(|_| false)), vec![3]);
         // Put into it by a warp in the same world: an arrival too.
-        run.step([(3, &plain)], [10.0, 0.0, 0.0], |_| false);
+        run.step([(3, &plain)], [10.0, 0.0, 0.0], &[], flag_ok(|_| false));
         run.arrived([(3, &plain)], [0.0, 0.0, 0.0]);
-        assert_eq!(run.step([(3, &plain)], [0.0, 0.0, 0.0], |_| false), Vec::<u32>::new());
+        assert_eq!(run.step([(3, &plain)], [0.0, 0.0, 0.0], &[], flag_ok(|_| false)), Vec::<u32>::new());
     }
 
     #[test]
@@ -1201,5 +1742,145 @@ event 4 box at 5 1 5 size 2 2 2 once if flag 300 off do show 2; flag 300 on; tex
         let Piece::Event(ev) = &e.pieces[&1] else { panic!() };
         assert_eq!(ev.actions, vec![Action::Text("a; b \\ c".into())]);
         assert!(e.write().contains("text \"a; b \\\\ c\""));
+    }
+    const QUESTS: &str = "neo-rs level 1
+add 2 character 914 1 at 4 0 6
+add 5 item 135 at 0 0 10
+point 9 at 0 0 -20 turn 180 0 0
+event 6 talk 2 at 4 0 6 if quest \"Apples\" new do say \"Lucy\" \"Bring me 3 apples.\"; quest \"Apples\" \"Find 3 apples ({apples}/3)\"
+event 7 pickup 5 once ever do add apples 1; wait 0.5
+event 8 when if value apples >= 3 and quest \"Apples\" active and item 12 < 1 and money != 7 do done \"Apples\"; give 12 1; take 4 2; money -50; heal; set apples 0
+event 10 defeat 2 do text \"Gone.\"; go 91000 9; warp 909 0; show 5; hide 5; flag 742 off
+event 11 enter once do flag 742 on
+";
+
+    #[test]
+    fn reads_and_writes_quest_events() {
+        let (e, errors) = Edits::parse(QUESTS);
+        assert_eq!(errors, vec![]);
+        let ev = |id: u32| match &e.pieces[&id] {
+            Piece::Event(ev) => ev.clone(),
+            p => panic!("{p:?}"),
+        };
+        assert_eq!(ev(6).trigger, Trigger::Talk(2));
+        assert_eq!(ev(6).place.at, [4.0, 0.0, 6.0]);
+        assert_eq!(ev(6).tests, vec![Test::Quest { name: "Apples".into(), is: QuestIs::New }]);
+        assert_eq!(ev(6).actions[0], Action::Say { who: "Lucy".into(), text: "Bring me 3 apples.".into() });
+        assert_eq!(ev(7).trigger, Trigger::Pickup(5));
+        assert_eq!(ev(7).once, Once::Ever);
+        assert_eq!(ev(7).actions, vec![Action::Add { name: "apples".into(), n: 1 }, Action::Wait(0.5)]);
+        assert_eq!(ev(8).trigger, Trigger::When);
+        assert_eq!(
+            ev(8).tests,
+            vec![
+                Test::Value { name: "apples".into(), op: Op::Ge, n: 3 },
+                Test::Quest { name: "Apples".into(), is: QuestIs::Active },
+                Test::Item { id: 12, op: Op::Lt, n: 1 },
+                Test::Money { op: Op::Ne, n: 7 },
+            ]
+        );
+        assert_eq!(ev(8).actions[1..4], [Action::Give { item: 12, n: 1 }, Action::Take { item: 4, n: 2 }, Action::Money(-50)]);
+        assert_eq!(ev(10).trigger, Trigger::Defeat(2));
+        assert_eq!(ev(10).actions[1], Action::Go { pack: 91000, point: 9 });
+        assert_eq!(ev(11).trigger, Trigger::Enter);
+        assert_eq!(ev(11).once, Once::Visit);
+        assert_eq!(e.pieces[&9], Piece::Point(Point { place: Place { at: [0.0, 0.0, -20.0], turn: [180.0, 0.0, 0.0], size: [1.0; 3] } }));
+        let text = e.write();
+        let (again, errors) = Edits::parse(&text);
+        assert_eq!(errors, vec![]);
+        assert_eq!(again, e);
+        assert!(text.contains("event 6 talk 2 at 4 0 6 if quest \"Apples\" new do say \"Lucy\""), "{text}");
+        assert!(text.contains("event 7 pickup 5 once ever do add apples 1; wait 0.5\n"), "{text}");
+        assert!(text.contains("point 9 at 0 0 -20 turn 180 0 0\n"), "{text}");
+        // Bad tests and actions are reported.
+        let (_, errors) = Edits::parse("neo-rs level 1\nevent 1 when if value 9lives > 1 do heal\nevent 2 when if money ~ 3\nevent 3 enter do jump\nevent 4 talk do heal\n");
+        assert_eq!(errors.len(), 4, "{errors:?}");
+    }
+
+    #[test]
+    fn a_new_world_reads_back() {
+        let e = Edits { level: Some(NewLevel { name: "Snow Hill".into(), ground: 3, sky: 2 }), start: Some(Place::default()), ..Edits::default() };
+        let text = e.write();
+        assert!(text.contains("name \"Snow Hill\"\nground snow\nsky 2\nstart\n"), "{text}");
+        let (again, errors) = Edits::parse(&text);
+        assert_eq!(errors, vec![]);
+        assert_eq!(again, e);
+        // Out-of-range settings are reported.
+        let (_, errors) = Edits::parse("neo-rs level 1\nground lava\nsky 9\n");
+        assert_eq!(errors.len(), 2, "{errors:?}");
+    }
+
+    #[test]
+    fn talk_pickup_defeat_enter_and_when_events_run_when_they_should() {
+        let (e, _) = Edits::parse(QUESTS);
+        let events: Vec<(u32, Event)> = e.pieces.iter().filter_map(|(&id, p)| if let Piece::Event(ev) = p { Some((id, ev.clone())) } else { None }).collect();
+        let all = || events.iter().map(|(id, e)| (*id, e));
+        let mut progress = Progress::default();
+        let mut run = EventRun::default();
+        let far = [100.0, 0.0, 100.0];
+        // Tests as play checks them: quest values and quests from the progress, no items, 10 Neopoints.
+        let check = |p: &Progress| {
+            let p = p.clone();
+            move |id: u32, e: &Event| {
+                !(e.once == Once::Ever && p.ran.contains(&(91000, id)))
+                    && e.tests.iter().all(|t| match t {
+                        Test::Value { name, op, n } => op.holds(p.value(name), *n),
+                        Test::Quest { name, is } => p.quest(name) == *is,
+                        Test::Item { op, n, .. } => op.holds(0, *n),
+                        Test::Money { op, n } => op.holds(10, *n),
+                        Test::Flag { .. } => true,
+                    })
+            }
+        };
+        assert_eq!(run.step(all(), far, &[], check(&progress)), vec![11], "the enter event, on the first step");
+        assert_eq!(run.step(all(), far, &[], check(&progress)), Vec::<u32>::new());
+        assert_eq!(run.step(all(), far, &[Happening::Talk(2)], check(&progress)), vec![6]);
+        progress.set_quest("Apples", "Find 3 apples ({apples}/3)");
+        assert_eq!(run.step(all(), far, &[Happening::Talk(2)], check(&progress)), Vec::<u32>::new(), "the quest isn't new now");
+        assert_eq!(run.step(all(), far, &[Happening::Pickup(5)], check(&progress)), vec![7]);
+        progress.ran.insert((91000, 7));
+        progress.values.insert("apples".into(), 3);
+        assert_eq!(run.step(all(), far, &[Happening::Pickup(5)], check(&progress)), vec![8], "once ever: 7 doesn't run again; 8's tests came true");
+        assert_eq!(run.step(all(), far, &[], check(&progress)), Vec::<u32>::new(), "a when event runs as they come true, not while they hold");
+        progress.values.insert("apples".into(), 0);
+        run.step(all(), far, &[], check(&progress));
+        progress.values.insert("apples".into(), 4);
+        assert_eq!(run.step(all(), far, &[], check(&progress)), vec![8], "again after they stopped holding");
+        assert_eq!(run.step(all(), far, &[Happening::Defeat(2), Happening::Talk(9)], check(&progress)), vec![10]);
+        // A new visit: the enter event again.
+        let mut run = EventRun::default();
+        assert_eq!(run.step(all(), far, &[], check(&progress)), vec![8, 11]);
+    }
+
+    #[test]
+    fn progress_keeps_quests_values_and_events_by_slot() {
+        let mut p = Progress::default();
+        assert_eq!(p.quest("Apples"), QuestIs::New);
+        assert!(p.set_quest("Apples", "Find {apples} \"apples\""));
+        assert!(!p.set_quest("Apples", "Bring them back"));
+        assert_eq!(p.quest("Apples"), QuestIs::Active);
+        assert!(p.finish("Apples"));
+        assert!(!p.finish("Apples"));
+        assert_eq!(p.quest("Apples"), QuestIs::Done);
+        p.values.insert("apples".into(), -3);
+        p.ran.insert((91000, 7));
+        p.world = Some((91001, [1.5, 0.0, -2.0], 90.0));
+        let slots = vec![(0, Progress::default()), (u64::MAX, p.clone())];
+        let text = Progress::write_slots(&slots);
+        assert!(text.starts_with("neo-rs progress 1\nslot 18446744073709551615\n"), "empty games aren't written: {text}");
+        let (back, errors) = Progress::parse_slots(&text);
+        assert_eq!(errors, vec![]);
+        assert_eq!(back, vec![(u64::MAX, p)]);
+        let (_, errors) = Progress::parse_slots("neo-rs progress 1\nvalue a 1\nslot 1\nquest \"x\" maybe \"\"\n");
+        assert_eq!(errors.len(), 2);
+    }
+
+    #[test]
+    fn values_fill_texts_and_comparisons_hold() {
+        let v = |n: &str| if n == "apples" { 2 } else { 0 };
+        assert_eq!(fill("Apples: {apples}/3, {pears}, {not a name}, {", v), "Apples: 2/3, 0, {not a name}, {");
+        assert!(Op::Ge.holds(3, 3) && !Op::Gt.holds(3, 3) && Op::Ne.holds(1, 2) && Op::Le.holds(-1, 0));
+        assert_eq!(Op::from_word("=="), Some(Op::Eq));
+        assert!(value_name_ok("_a1") && !value_name_ok("1a") && !value_name_ok("") && !value_name_ok("a-b"));
     }
 }
