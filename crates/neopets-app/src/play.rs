@@ -214,6 +214,12 @@ pub struct World {
     pub boss_inside: Option<std::collections::BTreeSet<u32>>,
     /// The level editor's lamps (each on or off now), haze zones and falls here.
     pub user_looks: quests::UserLooks,
+    /// The push boxes of a user's world's rocks (cliffs, caves, tunnels and steps; also in `user_boxes`), whose tops
+    /// `probe_land` finds; the ground paint here, by id; and the level's own solid and camera primitives as loaded,
+    /// kept while cuts that take the level's boxes leave some of them out (`cut_prims`).
+    pub user_rocks: Vec<BoxShape>,
+    pub user_paints: Vec<(u32, neopets_sim::level_edit::Paint)>,
+    cut_kept: Option<(Vec<neopets_sim::trigger::Volume>, Vec<neopets_sim::trigger::Volume>)>,
     pub user_entries: usize,
     /// The level editor's cameras here, by id; the other worlds whose lines its events show (read by the app into
     /// `Play::line_sources`); and where in `tracks` the events' shots put their track (after the world's own).
@@ -316,6 +322,7 @@ impl World {
         self.shot_volumes = self.all_volumes.iter().filter(|v| v.fires_on_shot(mask)).copied().collect();
         self.boxes = self.all_boxes.iter().filter(|(m, _)| *m == 0 || m & mask != 0).map(|(_, b)| *b).collect();
         self.push_spheres = self.all_spheres.iter().filter(|(m, ..)| *m == 0 || m & mask != 0).map(|&(_, c, r)| (c, r)).collect();
+        self.cut_prims(); // editor:line
     }
 
     /// The script volumes' trigger indices and a point inside each (diagnostic).
@@ -410,6 +417,9 @@ impl World {
             user_bosses: Default::default(),
             boss_inside: None,
             user_looks: Default::default(),
+            user_rocks: Vec::new(),
+            user_paints: Vec::new(),
+            cut_kept: None,
             user_entries: 0,
             user_cameras: Default::default(),
             line_packs: Vec::new(),
@@ -574,6 +584,9 @@ impl World {
             user_bosses: Default::default(),
             boss_inside: None,
             user_looks: Default::default(),
+            user_rocks: Vec::new(),
+            user_paints: Vec::new(),
+            cut_kept: None,
             user_entries: 0,
             user_cameras: Default::default(),
             line_packs: Vec::new(),
@@ -950,7 +963,8 @@ impl World {
         }
     }
 
-    /// `probe_level` with a user's world's hills (its floor raised and lowered by them).
+    /// `probe_level` with a user's world's hills (its floor raised and lowered by them) and its rocks (their tops at
+    /// or under the ceiling, where higher than the hills).
     pub fn probe_land(&self, x: f32, z: f32, c: f32) -> ProbeHit {
         if self.user_hills.is_empty() || self.flat.is_none() || !quests::is_user_world(self.pack) {
             return self.probe_level(x, z, c);
@@ -958,7 +972,105 @@ impl World {
         let h = neopets_sim::level_edit::land_height(&self.user_hills, x, z);
         let found = c >= h - 0.5;
         let normal = if found { neopets_sim::level_edit::land_normal(&self.user_hills, x, z) } else { UP };
-        ProbeHit { height: if found { h } else { ground::MISS }, normal, kind: None, found, respawn: None, surface: None, zone: None, patch: None, overlay: None }
+        let land = ProbeHit { height: if found { h } else { ground::MISS }, normal, kind: None, found, respawn: None, surface: None, zone: None, patch: None, overlay: None };
+        let top = self.user_rocks.iter().filter_map(|b| neopets_sim::level_edit::box_top(b, x, z)).filter(|t| t.0 <= c + 1e-3).max_by(|a, b| a.0.total_cmp(&b.0));
+        match top {
+            Some((height, normal)) if !land.found || height > land.height => ProbeHit { height, normal, kind: None, found: true, respawn: None, surface: None, zone: None, patch: None, overlay: None },
+            _ => land,
+        }
+    }
+
+    /// The level's own collision shapes with those whose middle is inside a cut that takes the level's boxes left out
+    /// (docs/LEVEL-EDITOR.md, part 21): the push boxes and pushing spheres under the current mask, and the solid and
+    /// camera primitives (flat walls, cylinders and the rest) as loaded.
+    fn cut_prims(&mut self) {
+        let cuts: Vec<ground::Cut> = self.ground.as_ref().map_or(Vec::new(), |g| g.cuts.iter().filter(|k| k.boxes).copied().collect());
+        if cuts.is_empty() && self.cut_kept.is_none() {
+            return;
+        }
+        if self.cut_kept.is_none() {
+            self.cut_kept = Some((self.solids.clone(), self.camera_prims.clone()));
+        }
+        let cut = |p: [f32; 3]| cuts.iter().any(|k| k.contains(p));
+        let mid = |o: [f32; 3], axes: &[[f32; 3]; 3], e: [f32; 3], n: usize| -> [f32; 3] { std::array::from_fn(|i| o[i] + (0..n).map(|k| axes[k][i] * e[k] * 0.5).sum::<f32>()) };
+        let mask = self.collis_mask;
+        self.boxes = self.all_boxes.iter().filter(|(m, _)| *m == 0 || m & mask != 0).map(|(_, b)| *b).filter(|b| !cut(mid(b.origin, &b.axes, b.extents, 3))).collect();
+        self.push_spheres = self.all_spheres.iter().filter(|(m, ..)| *m == 0 || m & mask != 0).map(|&(_, c, r)| (c, r)).filter(|(c, _)| !cut(*c)).collect();
+        let kept = |v: &&neopets_sim::trigger::Volume| {
+            let at = match v.shape {
+                neopets_sim::trigger::Shape::Sphere { centre, .. } => centre,
+                neopets_sim::trigger::Shape::Cylinder { base, axis, length, .. } => std::array::from_fn(|i| base[i] + axis[i] * length * 0.5),
+                // A rectangle's third extent is its switch value, not a size (`trigger::Shape`).
+                neopets_sim::trigger::Shape::Rectangle { origin, axes, extents } => mid(origin, &axes, extents, 2),
+            };
+            !cut(at)
+        };
+        if let Some((solids, prims)) = &self.cut_kept {
+            self.solids = solids.iter().filter(kept).copied().collect();
+            self.camera_prims = prims.iter().filter(kept).copied().collect();
+        }
+    }
+
+    /// The level's collision shapes within `r` of `at` (a test script's `near`): its push boxes, pushing spheres,
+    /// solid and camera primitives, and the placed objects' floors (by the ground grid's patches, a unit apart) and
+    /// walls.
+    pub fn near_report(&self, at: [f32; 3], r: f32) -> Vec<String> {
+        let d = |p: [f32; 3]| ((p[0] - at[0]).powi(2) + (p[1] - at[1]).powi(2) + (p[2] - at[2]).powi(2)).sqrt();
+        let mut out = Vec::new();
+        for b in &self.boxes {
+            let m: [f32; 3] = std::array::from_fn(|i| b.origin[i] + (0..3).map(|k| b.axes[k][i] * b.extents[k] * 0.5).sum::<f32>());
+            if d(m) < r {
+                out.push(format!("push box, middle {:.1} {:.1} {:.1}, extents {:.1} {:.1} {:.1}", m[0], m[1], m[2], b.extents[0], b.extents[1], b.extents[2]));
+            }
+        }
+        for (c, rad) in &self.push_spheres {
+            if d(*c) < r {
+                out.push(format!("pushing sphere at {:.1} {:.1} {:.1}, radius {rad:.1}", c[0], c[1], c[2]));
+            }
+        }
+        for (what, list) in [("solid", &self.solids), ("camera", &self.camera_prims)] {
+            for v in list {
+                let (shape, m) = match v.shape {
+                    neopets_sim::trigger::Shape::Sphere { centre, .. } => ("sphere", centre),
+                    neopets_sim::trigger::Shape::Cylinder { base, axis, length, .. } => ("cylinder", std::array::from_fn(|i| base[i] + axis[i] * length * 0.5)),
+                    neopets_sim::trigger::Shape::Rectangle { origin, axes, extents } => ("rectangle", std::array::from_fn(|i| origin[i] + axes[0][i] * extents[0] * 0.5 + axes[1][i] * extents[1] * 0.5)),
+                };
+                if d(m) < r {
+                    out.push(format!("{what} primitive kind {} ({shape}), middle {:.1} {:.1} {:.1}", v.kind, m[0], m[1], m[2]));
+                }
+            }
+        }
+        let Some(g) = &self.ground else { return out };
+        let owner = |o: usize| self.owner_poses.get(&o).copied();
+        let mut floors: std::collections::BTreeMap<i32, (usize, [f32; 3])> = Default::default();
+        let mut walls: std::collections::BTreeMap<usize, (usize, [f32; 3])> = Default::default();
+        let n = r.ceil() as i32;
+        for i in -n..=n {
+            for j in -n..=n {
+                let (x, z) = (at[0] + i as f32, at[2] + j as f32);
+                let h = g.probe_owned(x, z, at[1] + 6.0, &owner);
+                if let Some(p) = h.patch.filter(|p| p.owner != 0 && h.found) {
+                    let e = floors.entry(p.owner).or_insert((0, [x, h.height, z]));
+                    e.0 += 1;
+                }
+                if i % 4 == 0 && j % 4 == 0 {
+                    for (o, f) in g.object_frames_world(x, z, &owner) {
+                        let m = ground::Ground::wall_middle(&f);
+                        if d(m) < r {
+                            let e = walls.entry(o).or_insert((0, m));
+                            e.0 += 1;
+                        }
+                    }
+                }
+            }
+        }
+        for (o, (k, p)) in floors {
+            out.push(format!("object {o}'s floor under {k} spots, as at {:.1} {:.1} {:.1}", p[0], p[1], p[2]));
+        }
+        for (o, (k, p)) in walls {
+            out.push(format!("object {o}'s walls: {k} found, one with its middle at {:.1} {:.1} {:.1}", p[0], p[1], p[2]));
+        }
+        out
     }
 
     /// The surface of the level editor's wading water over (x, z), the highest if more than one.
@@ -1001,9 +1113,10 @@ impl World {
             g.cuts = edits
                 .pieces
                 .values()
-                .filter_map(|p| if let Piece::Cut(k) = p { Some(ground::Cut { at: k.place.at, axes: k.place.axes(), size: k.place.size }) } else { None })
+                .filter_map(|p| if let Piece::Cut(k) = p { Some(ground::Cut { at: k.place.at, axes: k.place.axes(), size: k.place.size, objects: k.objects, boxes: k.boxes }) } else { None })
                 .collect();
         }
+        self.cut_prims();
         // The points' looping sounds, after the world's own placed sound emitters and played by the same rules.
         let own = *self.own_ambients.get_or_insert(self.ambients.len());
         self.ambients.truncate(own);
@@ -1039,6 +1152,11 @@ impl World {
             self.user_hills = hills;
             self.land_gen = LAND.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
+        // A user's world's rocks (cliffs, caves, tunnels and steps): met as the solids are, their tops found by
+        // `probe_land`; and the ground paint.
+        self.user_rocks = if quests::is_user_world(self.pack) { neopets_sim::level_edit::rock_boxes(&self.user_hills) } else { Vec::new() };
+        self.user_boxes.extend(self.user_rocks.iter().copied());
+        self.user_paints = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Paint(x) = p { Some((id, *x)) } else { None }).collect();
         // The deep water's return points after the world's own entry records, so that a respawn index names each
         // (SPEC-0055 8A, timer F); point 0 is the world's start (its entry record 0 in a disc world).
         let own = self.entries.len().saturating_sub(self.user_entries);
@@ -24120,7 +24238,8 @@ impl Play {
                     box_floor |= contact::resolve_floor_retry(p, &world.boxes, contact::HERO_RADIUS, lead).1;
                     // editor:begin
                     // The level editor's solids (docs/LEVEL-EDITOR.md), after the world's own.
-                    box_floor |= contact::resolve_floor_retry(p, &world.user_boxes, contact::HERO_RADIUS, lead).1;
+                    // A side less than `STEP_OVER` high is walked onto.
+                    box_floor |= neopets_sim::level_edit::resolve_solids(p, &world.user_boxes, contact::HERO_RADIUS, lead).1;
                     // editor:end
                     // The intact breakables' boxes (`breakable_boxes`), with the hero's own
                     // radius; a contact also reports the volume's trigger number, as a breakable

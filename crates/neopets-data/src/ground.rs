@@ -209,12 +209,15 @@ pub struct Ground {
 
 // editor:begin
 /// A box inside which the pack's own floors and walls are left out (the level editor's cuts): the middle of its bottom
-/// face, its three unit axes (side, up, depth) and its size along them.
+/// face, its three unit axes (side, up, depth) and its size along them. With `objects` the placed objects' own floors
+/// and walls inside it are left out too; `boxes` is for the world's collision shapes (the app leaves those out).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Cut {
     pub at: [f32; 3],
     pub axes: [[f32; 3]; 3],
     pub size: [f32; 3],
+    pub objects: bool,
+    pub boxes: bool,
 }
 
 impl Cut {
@@ -232,13 +235,27 @@ impl Ground {
         if self.cuts.is_empty() || f.patch != 0 {
             return false;
         }
+        let mid = Self::wall_middle(f);
+        self.cuts.iter().any(|c| c.contains(mid))
+    }
+
+    /// Whether a placed object's frame record, in world space, has its middle inside a cut that takes the objects'.
+    fn cut_object_wall(&self, f: &FrameRecord) -> bool {
+        if !self.cuts.iter().any(|c| c.objects) {
+            return false;
+        }
+        let mid = Self::wall_middle(f);
+        self.cuts.iter().any(|c| c.objects && c.contains(mid))
+    }
+
+    /// A frame record's middle: the point halfway along its run plane's length and halfway down its top plane's height.
+    pub fn wall_middle(f: &FrameRecord) -> [f32; 3] {
         let along = |q: [f32; 4], want: f32| {
             let n2 = q[0] * q[0] + q[1] * q[1] + q[2] * q[2];
             if n2 > 0.0 { (want - FrameRecord::plane(q, f.start)) / n2 } else { 0.0 }
         };
         let (a, b) = (along(f.run, f.length * 0.5), along(f.top, f.height * 0.5));
-        let mid: [f32; 3] = std::array::from_fn(|k| f.start[k] + f.run[k] * a + f.top[k] * b);
-        self.cuts.iter().any(|c| c.contains(mid))
+        std::array::from_fn(|k| f.start[k] + f.run[k] * a + f.top[k] * b)
     }
 }
 // editor:end
@@ -513,7 +530,7 @@ impl Ground {
             }
             let Some((h, n)) = sample_in(set, p, sx, sz) else { continue };
             let h = h + raise;
-            if id == 0 && self.cuts.iter().any(|k| k.contains([x, h, z])) { // editor:line
+            if self.cuts.iter().any(|k| (id == 0 || k.objects) && k.contains([x, h, z])) { // editor:line
                 continue; // editor:line
             } // editor:line
             sampled = true;
@@ -1310,6 +1327,7 @@ impl Ground {
             let Some(pose) = owner(o.object) else { continue };
             out.extend(frames.iter().map(|f| (o.object, pose.frame_to_world(f))));
         }
+        out.retain(|(_, f)| !self.cut_object_wall(f)); // editor:line
         out
     }
 
@@ -1348,6 +1366,7 @@ impl Ground {
         for (id, frames) in self.cell_frames(x, z, &|id| (id != 0).then(|| self.owned.iter().find(|o| o.id == id).map(|o| &o.set[..])).flatten(), true) {
             let Some(o) = self.owned.iter().find(|o| o.id == id) else { continue };
             let Some(pose) = owner(o.object) else { continue };
+            let frames: Vec<FrameRecord> = frames.into_iter().filter(|f| !self.cut_object_wall(&pose.frame_to_world(f))).collect(); // editor:line
             match out.iter_mut().find(|e| e.0 == o.object) {
                 Some(e) => e.2.extend(frames),
                 None => out.push((o.object, pose, frames)),

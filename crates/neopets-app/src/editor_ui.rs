@@ -206,6 +206,17 @@ pub(crate) enum Hit {
     CreateHazeZone,
     CreateFall,
     LookSettings,
+    /// The + menu's cylinder, steps, rock and ground paint; the Solid section's shape, the Cut section's two
+    /// switches and the Paint section's look and edge.
+    CreateCylinder,
+    CreateSteps,
+    CreateRock,
+    CreatePaint,
+    SolidShape,
+    CutObjects,
+    CutBoxes,
+    PaintLook,
+    PaintEdge,
 }
 
 /// A text the panels keep up to date.
@@ -274,6 +285,11 @@ pub(crate) enum Txt {
     LookTitle,
     LookSettings,
     LookHelp,
+    SolidShape,
+    CutObjects,
+    CutBoxes,
+    PaintLook,
+    PaintEdge,
 }
 
 /// A part shown, hidden or moved.
@@ -331,6 +347,8 @@ pub(crate) enum Bit {
     /// The Looks section (a lamp, a haze zone or falls picked), and its Looks like row (falls only).
     Looks,
     FallLook,
+    /// The Paint section.
+    Paint,
 }
 
 /// One of the picked event area's values that can be typed: its flag test's number, or action k's first or second.
@@ -621,7 +639,7 @@ pub(crate) fn spawn(commands: &mut Commands) {
             GlobalZIndex(5020),
         ))
         .with_children(|m| {
-            for (label, hit) in [("Box (a solid)", Hit::CreateBox), ("Ramp (a solid)", Hit::CreateRamp), ("Invisible wall", Hit::CreateWall), ("Save point", Hit::CreateSave), ("Door", Hit::CreateDoor), ("Chest", Hit::CreateChest), ("Breakable", Hit::CreateBreak), ("Hill", Hit::CreateHill), ("Water", Hit::CreateWater), ("Cut out floors and walls", Hit::CreateCut), ("Boss fight", Hit::CreateBoss), ("Lamp", Hit::CreateLamp), ("Haze zone", Hit::CreateHazeZone), ("Falls", Hit::CreateFall), ("Camera", Hit::CreateCamera), ("Walking path", Hit::CreatePath), ("Event area (box)", Hit::CreateEventBox), ("Event area (cylinder)", Hit::CreateEventCylinder), ("Event (talk, pickup, ...)", Hit::CreateEventWhen), ("Entry point", Hit::CreatePoint), ("New world", Hit::CreateWorld)] {
+            for (label, hit) in [("Box (a solid)", Hit::CreateBox), ("Ramp (a solid)", Hit::CreateRamp), ("Cylinder (a solid)", Hit::CreateCylinder), ("Steps (a solid)", Hit::CreateSteps), ("Invisible wall", Hit::CreateWall), ("Save point", Hit::CreateSave), ("Door", Hit::CreateDoor), ("Chest", Hit::CreateChest), ("Breakable", Hit::CreateBreak), ("Hill", Hit::CreateHill), ("Cliff, cave or tunnel", Hit::CreateRock), ("Ground paint", Hit::CreatePaint), ("Water", Hit::CreateWater), ("Cut out floors and walls", Hit::CreateCut), ("Boss fight", Hit::CreateBoss), ("Lamp", Hit::CreateLamp), ("Haze zone", Hit::CreateHazeZone), ("Falls", Hit::CreateFall), ("Camera", Hit::CreateCamera), ("Walking path", Hit::CreatePath), ("Event area (box)", Hit::CreateEventBox), ("Event area (cylinder)", Hit::CreateEventCylinder), ("Event (talk, pickup, ...)", Hit::CreateEventWhen), ("Entry point", Hit::CreatePoint), ("New world", Hit::CreateWorld)] {
                 m.spawn((Node { height: px(ROW_H), padding: UiRect::horizontal(px(8)), align_items: AlignItems::Center, ..default() }, BackgroundColor(Color::NONE), hit)).with_children(|r| {
                     r.spawn((Text::new(label), font(12.0), TextColor(TEXT), TextLayout::no_wrap()));
                 });
@@ -725,6 +743,10 @@ pub(crate) fn spawn(commands: &mut Commands) {
                     t.spawn(Node { height: px(22), flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(6), ..default() }).with_children(|r| {
                         r.spawn((Text::new("Drawn in the game"), font(12.0), TextColor(TEXT), TextLayout::no_wrap(), Node { width: px(118), flex_shrink: 0.0, ..default() }));
                         button(r, "", Hit::SolidSeen, Some(Txt::SolidSeen));
+                    });
+                    t.spawn(Node { height: px(22), flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(6), ..default() }).with_children(|r| {
+                        r.spawn((Text::new("Shape"), font(12.0), TextColor(TEXT), TextLayout::no_wrap(), Node { width: px(118), flex_shrink: 0.0, ..default() }));
+                        button(r, "", Hit::SolidShape, Some(Txt::SolidShape));
                     });
                 });
                 // A door's settings: where it goes and its prompt.
@@ -846,6 +868,29 @@ pub(crate) fn spawn(commands: &mut Commands) {
                         r.spawn((Text::new("Falls back to"), font(12.0), TextColor(TEXT), TextLayout::no_wrap(), Node { width: px(72), flex_shrink: 0.0, ..default() }));
                         button(r, "", Hit::CutBack, Some(Txt::CutBack));
                     });
+                    t.spawn(Node { height: px(22), flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(6), ..default() }).with_children(|r| {
+                        r.spawn((Text::new("Objects"), font(12.0), TextColor(TEXT), TextLayout::no_wrap(), Node { width: px(72), flex_shrink: 0.0, ..default() }));
+                        button(r, "", Hit::CutObjects, Some(Txt::CutObjects));
+                    });
+                    t.spawn(Node { height: px(22), flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(6), ..default() }).with_children(|r| {
+                        r.spawn((Text::new("Boxes"), font(12.0), TextColor(TEXT), TextLayout::no_wrap(), Node { width: px(72), flex_shrink: 0.0, ..default() }));
+                        button(r, "", Hit::CutBoxes, Some(Txt::CutBoxes));
+                    });
+                });
+                // Ground paint: its look and its edge (its size is the Transform's Scale).
+                body.spawn((Node { flex_direction: FlexDirection::Column, row_gap: px(3), margin: UiRect::top(px(8)), ..default() }, Bit::Paint)).with_children(|t| {
+                    t.spawn((Node { height: px(22), flex_direction: FlexDirection::Row, align_items: AlignItems::Center, padding: UiRect::left(px(6)), ..default() }, BackgroundColor(TAB))).with_children(|h| {
+                        h.spawn((Text::new("Paint"), font(13.0), TextColor(TEXT), TextLayout::no_wrap()));
+                    });
+                    t.spawn(Node { height: px(22), flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(6), ..default() }).with_children(|r| {
+                        r.spawn((Text::new("Looks like"), font(12.0), TextColor(TEXT), TextLayout::no_wrap(), Node { width: px(72), flex_shrink: 0.0, ..default() }));
+                        button(r, "", Hit::PaintLook, Some(Txt::PaintLook));
+                    });
+                    t.spawn(Node { height: px(22), flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(6), ..default() }).with_children(|r| {
+                        r.spawn((Text::new("Edge"), font(12.0), TextColor(TEXT), TextLayout::no_wrap(), Node { width: px(72), flex_shrink: 0.0, ..default() }));
+                        button(r, "", Hit::PaintEdge, Some(Txt::PaintEdge));
+                    });
+                    t.spawn((Text::new("Scale's x and z are its size, y how far over it the ground it lies on can be. Later paint is drawn over earlier."), font(11.0), TextColor(DIM)));
                 });
                 // A boss fight's settings: its boss, how near the hero comes, where he comes back and with what.
                 body.spawn((Node { flex_direction: FlexDirection::Column, row_gap: px(3), margin: UiRect::top(px(8)), ..default() }, Bit::Boss)).with_children(|t| {
@@ -1276,6 +1321,8 @@ fn default_name(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::A
                 match (s.shape, s.invisible) {
                     (Shape::Ramp, false) => format!("Ramp {id}"),
                     (Shape::Ramp, true) => format!("Invisible ramp {id}"),
+                    (Shape::Cylinder | Shape::Steps, false) => format!("{} {id}", crate::level_editor::solid_name(s.shape)),
+                    (Shape::Cylinder | Shape::Steps, true) => format!("Invisible {} {id}", crate::level_editor::solid_name(s.shape).to_lowercase()),
                     (_, false) => format!("Box {id}"),
                     (_, true) => format!("Invisible wall {id}"),
                 },
@@ -1288,7 +1335,12 @@ fn default_name(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::A
             Some(Piece::Door(d)) => (format!("Door {id} ({})", if d.exit { "Exit" } else { "Enter" }), Kind::Game, false),
             Some(Piece::Chest(c)) => (format!("Chest {id} ({} {})", c.pack, c.group), Kind::Game, false),
             Some(Piece::Breakable(b)) => (format!("Breakable {id} ({} {})", b.pack, b.index), Kind::Game, false),
+            Some(Piece::Hill(h)) if h.is_rock() => {
+                let n = crate::level_editor::hill_shape_name(h.shape);
+                (format!("{}{} {id}", n[..1].to_uppercase(), &n[1..]), Kind::Land, false)
+            }
             Some(Piece::Hill(h)) => (format!("Hill {id} ({})", neopets_sim::level_edit::HILL_SHAPES.get(h.shape as usize).copied().unwrap_or("round")), Kind::Land, false),
+            Some(Piece::Paint(p)) => (format!("Paint {id} ({})", neopets_sim::level_edit::GROUNDS.get(p.look as usize).copied().unwrap_or("stone")), Kind::Land, false),
             Some(Piece::Water(w)) => (format!("Water {id} ({})", if w.deep { "deep" } else { "wade" }), Kind::Land, false),
             Some(Piece::Cut(_)) => (format!("Cut {id}"), Kind::Land, false),
             Some(Piece::Boss(b)) => (format!("Boss fight {id} ({})", crate::play::quests::boss_name(b.fight)), Kind::Game, b.hidden),
@@ -2009,7 +2061,7 @@ pub fn ui_input(
     if ed.search.is_some() && !matches!(hit, Some(Hit::HierSearch | Hit::ProjSearch)) {
         ed.search = None;
     }
-    if !matches!(hit, Some(Hit::Create | Hit::CreateBox | Hit::CreateRamp | Hit::CreateWall | Hit::CreateSave | Hit::CreateDoor | Hit::CreateChest | Hit::CreateBreak | Hit::CreateHill | Hit::CreateWater | Hit::CreateCut | Hit::CreateBoss | Hit::CreateLamp | Hit::CreateHazeZone | Hit::CreateFall | Hit::CreateCamera | Hit::CreatePath | Hit::CreateEventBox | Hit::CreateEventCylinder | Hit::CreateEventWhen | Hit::CreatePoint | Hit::CreateWorld | Hit::Pane(Pane::Menu))) {
+    if !matches!(hit, Some(Hit::Create | Hit::CreateBox | Hit::CreateRamp | Hit::CreateWall | Hit::CreateSave | Hit::CreateDoor | Hit::CreateChest | Hit::CreateBreak | Hit::CreateHill | Hit::CreateWater | Hit::CreateCut | Hit::CreateBoss | Hit::CreateLamp | Hit::CreateHazeZone | Hit::CreateFall | Hit::CreateCamera | Hit::CreatePath | Hit::CreateEventBox | Hit::CreateEventCylinder | Hit::CreateEventWhen | Hit::CreatePoint | Hit::CreateWorld | Hit::CreateCylinder | Hit::CreateSteps | Hit::CreateRock | Hit::CreatePaint | Hit::Pane(Pane::Menu))) {
         ui.menu = false;
     }
     let Some(hit) = hit else { return };
@@ -2140,6 +2192,47 @@ pub fn ui_input(
             ui.menu = false;
         }
         Hit::LookSettings => ev_click(&mut ed, play, EvField::LookSettings),
+        Hit::CreateCylinder | Hit::CreateSteps => {
+            new_solid(&mut ed, play, &camera, if hit == Hit::CreateSteps { Shape::Steps } else { Shape::Cylinder });
+            ui.menu = false;
+        }
+        Hit::CreateRock => {
+            crate::level_editor::new_rock(&mut ed, play, &camera);
+            ui.menu = false;
+        }
+        Hit::CreatePaint => {
+            crate::level_editor::new_paint(&mut ed, play, &camera);
+            ui.menu = false;
+        }
+        Hit::SolidShape => {
+            let shapes = crate::level_editor::SOLID_SHAPES;
+            piece_change(&mut ed, play, |p| {
+                if let Piece::Solid(s) = p {
+                    let k = shapes.iter().position(|&x| x == s.shape).unwrap_or(0);
+                    s.shape = shapes[(k + 1) % shapes.len()];
+                }
+            });
+        }
+        Hit::CutObjects => piece_change(&mut ed, play, |p| {
+            if let Piece::Cut(k) = p {
+                k.objects = !k.objects;
+            }
+        }),
+        Hit::CutBoxes => piece_change(&mut ed, play, |p| {
+            if let Piece::Cut(k) = p {
+                k.boxes = !k.boxes;
+            }
+        }),
+        Hit::PaintLook => piece_change(&mut ed, play, |p| {
+            if let Piece::Paint(x) = p {
+                x.look = (x.look + 1) % neopets_sim::level_edit::GROUNDS.len() as u32;
+            }
+        }),
+        Hit::PaintEdge => piece_change(&mut ed, play, |p| {
+            if let Piece::Paint(x) = p {
+                x.square = !x.square;
+            }
+        }),
         Hit::CreateCamera => {
             crate::level_editor::new_camera(&mut ed, play, &camera);
             ui.menu = false;
@@ -2753,7 +2846,9 @@ pub fn ui_show(
                             Some(Piece::Door(_)) => "Door (the game's door prompt and travel)".to_string(),
                             Some(Piece::Chest(_)) => "Chest (a disc chest, opened as the game's)".to_string(),
                             Some(Piece::Breakable(_)) => "Breakable (a disc breakable, broken as the game's)".to_string(),
+                            Some(Piece::Hill(h)) if h.is_rock() => "Rock (a cliff, cave, tunnel or steps of your world's ground)".to_string(),
                             Some(Piece::Hill(_)) => "Hill (raises or lowers your world's ground)".to_string(),
+                            Some(Piece::Paint(_)) => "Ground paint (the ground's look, painted on)".to_string(),
                             Some(Piece::Water(w)) if w.deep => "Deep water (the game's deadly water)".to_string(),
                             Some(Piece::Water(_)) => "Wading water".to_string(),
                             Some(Piece::Cut(_)) => "Cut (the level's own floors and walls gone inside it)".to_string(),
@@ -2937,6 +3032,29 @@ pub fn ui_show(
                 Some(Piece::Boss(b)) => ((if b.kit { "The game's kit for it" } else { "His own things" }).to_string(), TEXT),
                 _ => (String::new(), DIM),
             },
+            Txt::SolidShape => match picked_piece(ed) {
+                Some(Piece::Solid(s)) => (crate::level_editor::solid_name(s.shape).to_string(), TEXT),
+                _ => (String::new(), DIM),
+            },
+            Txt::CutObjects => match picked_piece(ed) {
+                Some(Piece::Cut(k)) => ((if k.objects { "Their floors and walls go" } else { "Keep theirs" }).to_string(), TEXT),
+                _ => (String::new(), DIM),
+            },
+            Txt::CutBoxes => match picked_piece(ed) {
+                Some(Piece::Cut(k)) => ((if k.boxes { "Go (boxes, flat walls, posts)" } else { "Kept" }).to_string(), TEXT),
+                _ => (String::new(), DIM),
+            },
+            Txt::PaintLook => match picked_piece(ed) {
+                Some(Piece::Paint(x)) => {
+                    let n = neopets_sim::level_edit::GROUNDS.get(x.look as usize).copied().unwrap_or("stone");
+                    (format!("{}{}", n[..1].to_uppercase(), &n[1..]), TEXT)
+                }
+                _ => (String::new(), DIM),
+            },
+            Txt::PaintEdge => match picked_piece(ed) {
+                Some(Piece::Paint(x)) => ((if x.square { "Rectangle" } else { "Oval" }).to_string(), TEXT),
+                _ => (String::new(), DIM),
+            },
             Txt::CutBack => match picked_piece(ed) {
                 Some(Piece::Cut(k)) => (
                     match k.back {
@@ -3082,6 +3200,7 @@ pub fn ui_show(
             Hit::EvShape | Hit::EvOnce | Hit::ActKind(_) | Hit::ActDel(_) | Hit::ActAdd | Hit::TestKind(_) | Hit::TestOp(_) | Hit::TestDel(_) | Hit::TestAdd | Hit::CreateEventWhen | Hit::CreatePoint | Hit::CreateWorld | Hit::WorldGround | Hit::WorldSky | Hit::WorldStart => pressed(false),
             Hit::PathLook | Hit::PathLoop | Hit::PathAdd | Hit::PathDel | Hit::Walks | Hit::Emerge | Hit::WorldMusic | Hit::WorldLight | Hit::WorldHaze | Hit::SolidSeen => pressed(false),
             Hit::DoorBy | Hit::DoorPrompt | Hit::ChestBack | Hit::ChestOn | Hit::ChestGives | Hit::BreakOnce | Hit::HillShape | Hit::WaterKind | Hit::WaterBack | Hit::WaterLook | Hit::CutBack | Hit::CamAlign | Hit::CamView | Hit::BossFight | Hit::BossNear | Hit::BossBack | Hit::BossKit | Hit::ChestShot | Hit::ChestShot2 | Hit::BreakAfter => pressed(false),
+            Hit::SolidShape | Hit::CutObjects | Hit::CutBoxes | Hit::PaintLook | Hit::PaintEdge => pressed(false),
             Hit::WorldName | Hit::EvTarget | Hit::TestA(_) | Hit::TestB(_) | Hit::ActA(_) | Hit::ActB(_) | Hit::Rename | Hit::PathWidth | Hit::CamFov | Hit::PointSound | Hit::LookSettings | Hit::DoorWorld | Hit::DoorWhere | Hit::ChestA | Hit::ChestB => {
                 let field = match *h {
                     Hit::WorldName => EvField::WorldName,
@@ -3108,7 +3227,7 @@ pub fn ui_show(
                     FIELD
                 }
             }
-            Hit::CreateBox | Hit::CreateRamp | Hit::CreateWall | Hit::CreateSave | Hit::CreateDoor | Hit::CreateChest | Hit::CreateBreak | Hit::CreateHill | Hit::CreateWater | Hit::CreateCut | Hit::CreateBoss | Hit::CreateLamp | Hit::CreateHazeZone | Hit::CreateFall | Hit::CreateCamera | Hit::CreatePath | Hit::CreateEventBox | Hit::CreateEventCylinder => {
+            Hit::CreateBox | Hit::CreateRamp | Hit::CreateWall | Hit::CreateSave | Hit::CreateDoor | Hit::CreateChest | Hit::CreateBreak | Hit::CreateHill | Hit::CreateWater | Hit::CreateCut | Hit::CreateBoss | Hit::CreateLamp | Hit::CreateHazeZone | Hit::CreateFall | Hit::CreateCamera | Hit::CreatePath | Hit::CreateEventBox | Hit::CreateEventCylinder | Hit::CreateCylinder | Hit::CreateSteps | Hit::CreateRock | Hit::CreatePaint => {
                 if hover {
                     SELECTED
                 } else {
@@ -3201,6 +3320,7 @@ pub fn ui_show(
             Bit::Point => matches!(picked_piece(ed), Some(Piece::Point(_))),
             Bit::Looks => matches!(picked_piece(ed), Some(Piece::Lamp(_) | Piece::HazeZone(_) | Piece::Fall(_))),
             Bit::FallLook => matches!(picked_piece(ed), Some(Piece::Fall(_))),
+            Bit::Paint => matches!(picked_piece(ed), Some(Piece::Paint(_))),
             Bit::Walks => ed.selected.and_then(|s| if let Sel::Piece(id) = s { ed.added(id) } else { None }).is_some_and(|a| matches!(a.thing, Thing::Character { .. })),
             Bit::Marquee => match ed.marquee {
                 Some((a, b)) => {

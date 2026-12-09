@@ -33,7 +33,9 @@
 //! A `path` is a walking path: a strip of ground (`PATH_LOOKS`) laid along a smooth curve through its points, which
 //! are in the frame of its place (so it moves, turns and sizes as one); `loop` joins its end to its start. An added
 //! character can walk along one (`add ... walks 10`). `name ID "..."` names a piece (the editor's Hierarchy shows it).
-//! A solid ending in `invisible` is met as any other but not drawn in the game (an invisible wall).
+//! A solid ending in `invisible` is met as any other but not drawn in the game (an invisible wall). A solid is a
+//! `box`, a `ramp`, a `cylinder` (standing on its oval, W by D) or `steps` (a flight rising along its depth, met as a
+//! ramp is: the game's own stairs are a ramp, SPEC-0018 Pack 1056).
 //!
 //! The game's own pieces: `savepoint ID at ...` is a save point as the game's (its glow, the "Save Game" prompt and
 //! the save screen); `door ID go PACK POINT [exit] at ... turn ... size W H D` (or `warp PACK ENTRY`) a door that
@@ -47,6 +49,9 @@
 //! N] at ... turn ... size W 1 D` a sheet of water W by D whose surface is at the place's height: wading water can be
 //! walked through (deeper than the game's limit it drowns, as the game's deep pools), deep water is the game's deadly
 //! water (falling in, the hero comes back at point N, 0 the world's start, with 5 HP less; with no point, game over).
+//! A hill can also be rock (from `ROCK_SHAPES` on): a cliff, a cave, a tunnel or steps, standing on the ground under
+//! its middle with sheer sides, met as the solids are. `paint ID LOOK [square] at ... turn ... size W H D` paints the
+//! ground over an oval (or a rectangle) W by D in one of the floor's looks (`GROUNDS`).
 //!
 //! Cutscenes: `camera ID [fov DEG] at ... turn YAW PITCH ROLL` is a camera (a view, as Unity's Camera: its yaw and
 //! pitch aim it, a positive pitch looking down; DEG its vertical field of view). The actions `camera ID [look]` (the
@@ -131,11 +136,15 @@ pub const EMERGE_DISTANCE: (f32, f32) = (1.0, 50.0);
 /// A box in a world of the disc inside which the level's own floors and walls are gone (its ground grid's floors and
 /// its wall records; the scenery stays drawn, the placed objects keep theirs). `at` is the middle of its bottom face.
 /// Where nothing at all is under it, its bottom is the game's deadly ground (a pit): the hero comes back at point
-/// `back` (0 the start) with 5 health less, or with no `back` the game is over.
+/// `back` (0 the start) with 5 health less, or with no `back` the game is over. With `objects` the placed objects'
+/// own floors and walls inside it go too (the objects stay drawn); with `boxes` the level's own collision shapes whose
+/// middle is inside it (its push boxes, flat walls, spheres and cylinders).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Cut {
     pub place: Place,
     pub back: Option<u32>,
+    pub objects: bool,
+    pub boxes: bool,
 }
 
 impl Cut {
@@ -179,12 +188,14 @@ pub const BOSS_NEAR_MOST: f32 = 50.0;
 /// The shape of a solid or an event area. Each stands on its place's point (`at` is the middle
 /// of the bottom face) and is sized by `size` (width, height, depth; a cylinder's width and depth
 /// are its oval's). A ramp rises from its front edge (the place's turned −Z side) to its full
-/// height at the back. Solids are boxes and ramps; event areas are boxes and cylinders.
+/// height at the back; steps rise the same way, in steps (`stair_treads`). Solids are boxes, ramps,
+/// cylinders and steps; event areas are boxes and cylinders.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shape {
     Box,
     Ramp,
     Cylinder,
+    Steps,
 }
 
 /// A solid the user built: the hero stands on it and is stopped by it. An invisible one is met the same way but not
@@ -520,6 +531,7 @@ pub enum Piece {
     Lamp(Lamp),
     HazeZone(HazeZone),
     Fall(Fall),
+    Paint(Paint),
 }
 
 impl Piece {
@@ -543,6 +555,7 @@ impl Piece {
             Piece::Lamp(x) => &x.place,
             Piece::HazeZone(x) => &x.place,
             Piece::Fall(x) => &x.place,
+            Piece::Paint(x) => &x.place,
         }
     }
 
@@ -565,6 +578,7 @@ impl Piece {
             Piece::Lamp(x) => &mut x.place,
             Piece::HazeZone(x) => &mut x.place,
             Piece::Fall(x) => &mut x.place,
+            Piece::Paint(x) => &mut x.place,
         }
     }
 }
@@ -633,8 +647,14 @@ pub struct Breakable {
     pub after: Option<u32>,
 }
 
-/// The shapes a hill can have: a round hill, a hill with a flat top, a round dip, a pit with a flat bottom.
-pub const HILL_SHAPES: [&str; 4] = ["round", "flat", "dip", "pit"];
+/// The shapes a hill can have: a round hill, a hill with a flat top, a round dip, a pit with a flat bottom; and from
+/// `ROCK_SHAPES` on, rock (this build's own): a cliff (a block of ground with sheer sides), a cave (a cliff with an
+/// opening in its front that goes most of the way in), a tunnel (an opening that goes through) and steps (a flight
+/// cut into the ground, rising along its depth).
+pub const HILL_SHAPES: [&str; 8] = ["round", "flat", "dip", "pit", "cliff", "cave", "tunnel", "steps"];
+pub const ROCK_SHAPES: u32 = 4;
+/// How high a cave's or a tunnel's opening must be for the hero to walk in (his body is 3.5 high).
+pub const ROCK_OPENING_LOW: f32 = 4.0;
 /// How far a hill may rise or sink, and how wide it may be.
 pub const HILL_HEIGHT: f32 = 200.0;
 pub const HILL_WIDTH: (f32, f32) = (1.0, 1000.0);
@@ -651,6 +671,9 @@ pub struct Hill {
 impl Hill {
     /// How far it raises (or lowers) the ground at (x, z).
     pub fn lift(&self, x: f32, z: f32) -> f32 {
+        if self.is_rock() {
+            return 0.0;
+        }
         let (yaw_s, yaw_c) = self.place.turn[0].to_radians().sin_cos();
         let (dx, dz) = (x - self.place.at[0], z - self.place.at[2]);
         // Along the place's x and z axes (yaw only).
@@ -670,6 +693,21 @@ impl Hill {
             3 => -h * flat(r),
             _ => h * round(r),
         }
+    }
+
+    /// Whether it is rock (a cliff, a cave, a tunnel or steps) rather than a rise or a fall of the ground.
+    pub fn is_rock(&self) -> bool {
+        self.shape >= ROCK_SHAPES
+    }
+
+    /// A cave's or a tunnel's opening: its width, its height (the rock's height less the roof over it) and, for a
+    /// cave, how thick the rock is behind its end (this build's own proportions).
+    pub fn opening(&self) -> (f32, f32, f32) {
+        let [w, h, d] = self.place.size.map(f32::abs);
+        let width = (w * 0.4).max(3.0).min(w * 0.8);
+        let roof = (h * 0.25).clamp(0.5, 3.0).min(h * 0.5);
+        let back = if self.shape == ROCK_SHAPES + 1 { (d * 0.3).clamp(1.0, 6.0).min(d * 0.5) } else { 0.0 };
+        (width, h - roof, back)
     }
 
     /// The square on the ground that holds its footprint: (lowest x, lowest z, highest x, highest z).
@@ -694,6 +732,27 @@ pub fn land_normal(hills: &[Hill], x: f32, z: f32) -> Vec3 {
     let gz = (land_height(hills, x, z + E) - land_height(hills, x, z - E)) / (2.0 * E);
     let l = (gx * gx + 1.0 + gz * gz).sqrt();
     [-gx / l, 1.0 / l, -gz / l]
+}
+
+/// A patch of a world's ground painted in one of the floor's looks (`GROUNDS`; this build's own): an oval, or with
+/// `square` a rectangle, `size[0]` by `size[2]` turned by its yaw, with a soft ragged edge, laid on the ground under it
+/// from its place's height up to `size[1]` above it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Paint {
+    pub place: Place,
+    pub look: u32,
+    pub square: bool,
+}
+
+impl Paint {
+    /// How far out (x, z) is: 0 at the middle, 1 on the edge (more outside it), by the oval or the rectangle.
+    pub fn reach(&self, x: f32, z: f32) -> f32 {
+        let (s, c) = self.place.turn[0].to_radians().sin_cos();
+        let (dx, dz) = (x - self.place.at[0], z - self.place.at[2]);
+        let (lx, lz) = (dx * c - dz * s, dx * s + dz * c);
+        let (u, v) = (lx / (self.place.size[0] * 0.5).abs().max(0.01), lz / (self.place.size[2] * 0.5).abs().max(0.01));
+        if self.square { u.abs().max(v.abs()) } else { u.hypot(v) }
+    }
 }
 
 /// A sheet of water, `size[0]` by `size[2]` turned by its yaw, its surface at its place's height. Wading water is
@@ -1445,6 +1504,12 @@ impl Edits {
                     if let Some(n) = k.back {
                         let _ = write!(s, " back {n}");
                     }
+                    if k.objects {
+                        s.push_str(" objects");
+                    }
+                    if k.boxes {
+                        s.push_str(" boxes");
+                    }
                     s.push_str(&place_text(&k.place, true));
                 }
                 Piece::Boss(b) => {
@@ -1477,6 +1542,9 @@ impl Edits {
                     }
                     s.push_str(&place_text(&piece.place(), !matches!(piece, Piece::Lamp(_))));
                 }
+                Piece::Paint(p) => {
+                    let _ = write!(s, "paint {id} {}{}{}", GROUNDS.get(p.look as usize).copied().unwrap_or(GROUNDS[0]), if p.square { " square" } else { "" }, place_text(&p.place, true));
+                }
             }
             s.push('\n');
             if let Some(name) = self.names.get(id).filter(|n| !n.trim().is_empty()) {
@@ -1497,6 +1565,7 @@ fn shape_word(shape: Shape) -> &'static str {
         Shape::Box => "box",
         Shape::Ramp => "ramp",
         Shape::Cylinder => "cylinder",
+        Shape::Steps => "steps",
     }
 }
 
@@ -1881,7 +1950,7 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                 return Err(format!("scenery {} {} {} is listed twice", key.tree, key.leaf, key.piece));
             }
         }
-        "add" | "solid" | "event" | "point" | "path" | "savepoint" | "door" | "chest" | "breakable" | "hill" | "water" | "camera" | "cut" | "boss" | "lamp" | "hazezone" | "fall" => {
+        "add" | "solid" | "event" | "point" | "path" | "savepoint" | "door" | "chest" | "breakable" | "hill" | "water" | "camera" | "cut" | "boss" | "lamp" | "hazezone" | "fall" | "paint" => {
             let id: u32 = c.number("the id")?;
             if id == 0 {
                 return Err("ids start at 1".into());
@@ -1956,10 +2025,12 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                     Piece::Path(Path { place, points, look, width, closed })
                 }
                 "solid" => {
-                    let shape = c.shape()?;
-                    if shape == Shape::Cylinder {
-                        return Err("a solid is a box or a ramp".into());
-                    }
+                    let shape = if c.peek_bare() == Some("steps") {
+                        c.at += 1;
+                        Shape::Steps
+                    } else {
+                        c.shape().map_err(|_| "a solid is a box, ramp, cylinder or steps".to_string())?
+                    };
                     let place = c.place()?;
                     let invisible = c.peek_bare() == Some("invisible");
                     if invisible {
@@ -2099,9 +2170,29 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                         c.at += 1;
                         back = Some(c.number("the point")?);
                     }
+                    let (mut objects, mut boxes) = (false, false);
+                    loop {
+                        match c.peek_bare() {
+                            Some("objects") => objects = true,
+                            Some("boxes") => boxes = true,
+                            _ => break,
+                        }
+                        c.at += 1;
+                    }
                     let place = c.place()?;
                     c.end()?;
-                    Piece::Cut(Cut { place, back })
+                    Piece::Cut(Cut { place, back, objects, boxes })
+                }
+                "paint" => {
+                    let w = c.bare("a ground's look")?;
+                    let look = GROUNDS.iter().position(|g| *g == w).ok_or_else(|| format!("\"{w}\" isn't a ground's look ({})", GROUNDS.join(", ")))? as u32;
+                    let square = c.peek_bare() == Some("square");
+                    if square {
+                        c.at += 1;
+                    }
+                    let place = c.place()?;
+                    c.end()?;
+                    Piece::Paint(Paint { place, look, square })
                 }
                 "boss" => {
                     let w = c.bare("the boss fight")?;
@@ -2548,7 +2639,9 @@ impl Solid {
         let [x, y, z] = p.axes();
         let [w, h, d] = p.size;
         match self.shape {
-            Shape::Ramp => {
+            Shape::Cylinder => cylinder_boxes(p),
+            // Steps are met as the ramp under them (the game's own stairs are a ramp, SPEC-0018 Pack 1056).
+            Shape::Ramp | Shape::Steps => {
                 let l = h.hypot(d);
                 // Up the slope and its upper normal, in the place's frame.
                 let (u_l, n_l) = ([0.0, h / l, d / l], [0.0, d / l, -h / l]);
@@ -2578,8 +2671,184 @@ impl Solid {
                 best = Some(hit);
             }
         }
+        // A cylinder's oval top, all of it (its boxes leave gaps in a long oval).
+        if let Some(hit) = (self.shape == Shape::Cylinder).then(|| cylinder_cap(&self.place, x, z)).flatten() {
+            if hit.0 <= ceiling + 1e-3 && best.is_none_or(|(h, _)| hit.0 > h) {
+                best = Some(hit);
+            }
+        }
         best
     }
+}
+
+/// How many sides a cylinder solid's push boxes give it.
+pub const CYLINDER_SIDES: usize = 24;
+
+/// A box from its low corner, three unit axes and its sizes along them (none below 0) as a push box whose V axis is
+/// whichever of the three is nearest upright, turned to point up: its top face is the one walked on.
+fn upright_box(low: Vec3, axes: [Vec3; 3], extents: [f32; 3]) -> BoxShape {
+    let k = (0..3).max_by(|&a, &b| axes[a][1].abs().total_cmp(&axes[b][1].abs())).unwrap_or(0);
+    let (mut origin, mut v) = (low, axes[k]);
+    if v[1] < 0.0 {
+        origin = add(origin, mul(v, extents[k]));
+        v = mul(v, -1.0);
+    }
+    let (a, b) = ((k + 1) % 3, (k + 2) % 3);
+    BoxShape { origin, axes: [v, axes[a], axes[b]], extents: [extents[k], extents[a], extents[b]] }
+}
+
+/// A cylinder solid's push boxes: its oval as `CYLINDER_SIDES` straight sides between corners on it, one box for each
+/// side reaching in from it to the middle, each the cylinder's height along its axis. In a long oval a box that would
+/// reach out of the far side is made shallower, and a box over the oval's middle fills what they leave.
+fn cylinder_boxes(p: &Place) -> Vec<BoxShape> {
+    let [x, y, z] = p.axes();
+    let [w, h, d] = p.size.map(f32::abs);
+    let (a, b) = (w * 0.5, d * 0.5);
+    let n = CYLINDER_SIDES;
+    let corners: Vec<[f32; 2]> = (0..n)
+        .map(|k| {
+            let t = k as f32 / n as f32 * std::f32::consts::TAU;
+            [a * t.cos(), b * t.sin()]
+        })
+        .collect();
+    // Each side's outward normal in the oval's plane.
+    let normals: Vec<[f32; 2]> = (0..n)
+        .map(|k| {
+            let (p0, p1) = (corners[k], corners[(k + 1) % n]);
+            let mut m = [p1[1] - p0[1], p0[0] - p1[0]];
+            if m[0] * (p0[0] + p1[0]) + m[1] * (p0[1] + p1[1]) < 0.0 {
+                m = [-m[0], -m[1]];
+            }
+            let l = m[0].hypot(m[1]).max(1e-6);
+            [m[0] / l, m[1] / l]
+        })
+        .collect();
+    let inside = |q: [f32; 2]| (0..n).all(|j| (q[0] - corners[j][0]) * normals[j][0] + (q[1] - corners[j][1]) * normals[j][1] <= 1e-4);
+    let world = |v: [f32; 2]| add(mul(x, v[0]), mul(z, v[1]));
+    let mut out = Vec::with_capacity(n + 1);
+    let mut shallow = false;
+    for k in 0..n {
+        let (p0, p1, m) = (corners[k], corners[(k + 1) % n], normals[k]);
+        let len = (p1[0] - p0[0]).hypot(p1[1] - p0[1]);
+        if len < 1e-5 {
+            continue;
+        }
+        let t = [(p1[0] - p0[0]) / len, (p1[1] - p0[1]) / len];
+        let mut depth = p0[0] * m[0] + p0[1] * m[1];
+        for _ in 0..40 {
+            let (i0, i1) = ([p0[0] - m[0] * depth, p0[1] - m[1] * depth], [p1[0] - m[0] * depth, p1[1] - m[1] * depth]);
+            if inside(i0) && inside(i1) {
+                break;
+            }
+            depth *= 0.9;
+            shallow = true;
+        }
+        let low = [p0[0] - m[0] * depth, p0[1] - m[1] * depth];
+        out.push(upright_box(add(p.at, world(low)), [y, world(m), world(t)], [h, depth, len]));
+    }
+    if shallow || (a - b).abs() > 1e-3 {
+        let c = std::f32::consts::FRAC_1_SQRT_2;
+        out.push(upright_box(add(p.at, world([-a * c, -b * c])), [y, x, z], [h, 2.0 * a * c, 2.0 * b * c]));
+    }
+    out
+}
+
+/// Where the vertical line through (x, z) meets a cylinder solid's top end (while that looks up): its height and
+/// normal.
+fn cylinder_cap(p: &Place, x: f32, z: f32) -> Option<(f32, Vec3)> {
+    let up = p.axes()[1];
+    if up[1] < 0.1 {
+        return None;
+    }
+    let c = p.point([0.0, p.size[1], 0.0]);
+    let y = c[1] - (up[0] * (x - c[0]) + up[2] * (z - c[2])) / up[1];
+    let l = p.local([x, y, z]);
+    let (a, b) = ((p.size[0] * 0.5).abs().max(1e-4), (p.size[2] * 0.5).abs().max(1e-4));
+    ((l[0] / a).powi(2) + (l[2] / b).powi(2) <= 1.0).then_some((y, up))
+}
+
+/// How high each of a flight's steps rises, about (this build's own: a step to every 0.4 units of height).
+pub const STEP_RISE: f32 = 0.4;
+
+/// How many steps a flight `h` high has: one to about every `STEP_RISE`, 1 to 64.
+pub fn stair_steps(h: f32) -> usize {
+    ((h.abs() / STEP_RISE).round() as usize).clamp(1, 64)
+}
+
+/// The treads of a flight of steps `h` high and `d` deep in its own frame (rising along +z from its front edge at
+/// z = -d/2): each tread's front and back z and its top. Each tread is centred where the ramp under the flight (what
+/// the hero walks on) reaches its top, so the ramp is never more than half a step from the tread over it; the first
+/// half tread is the floor and the last tread is half as deep.
+pub fn stair_treads(h: f32, d: f32) -> Vec<(f32, f32, f32)> {
+    let n = stair_steps(h);
+    let run = d / n as f32;
+    (1..=n).map(|k| (-d / 2.0 + (k as f32 - 0.5) * run, (-d / 2.0 + (k as f32 + 0.5) * run).min(d / 2.0), h * k as f32 / n as f32)).collect()
+}
+
+/// How steep a ramp or a flight `h` high and `d` deep is, in degrees.
+pub fn slope_degrees(h: f32, d: f32) -> f32 {
+    h.abs().atan2(d.abs()).to_degrees()
+}
+
+impl Hill {
+    /// A rock's place: on the ground under its middle (the hills', `land_height`), turned by its yaw only.
+    pub fn rock_place(&self, hills: &[Hill]) -> Place {
+        let [x, _, z] = self.place.at;
+        Place { at: [x, land_height(hills, x, z), z], turn: [self.place.turn[0], 0.0, 0.0], size: self.place.size.map(f32::abs) }
+    }
+
+    /// How far under its place a rock's sides reach: half a unit under the lowest ground under its footprint (its
+    /// corners, its sides' middles and its middle), so no gap shows on a slope.
+    pub fn rock_foot(&self, hills: &[Hill]) -> f32 {
+        let p = self.rock_place(hills);
+        let [w, _, d] = p.size;
+        let mut low = p.at[1];
+        for i in 0..3 {
+            for j in 0..3 {
+                let q = p.point([(i as f32 - 1.0) * w * 0.5, 0.0, (j as f32 - 1.0) * d * 0.5]);
+                low = low.min(land_height(hills, q[0], q[2]));
+            }
+        }
+        low - p.at[1] - 0.5
+    }
+
+    /// A rock's blocks in its place's frame (`rock_place`), each by its low and high corners: a cliff is one block; a
+    /// cave or a tunnel the rock either side of its opening and over it (and behind a cave's end); steps the stack of
+    /// their treads. Their sides reach down to `foot`.
+    pub fn rock_blocks(&self, foot: f32) -> Vec<([f32; 3], [f32; 3])> {
+        let [w, h, d] = self.place.size.map(f32::abs);
+        let (x, z) = (w * 0.5, d * 0.5);
+        match self.shape.saturating_sub(ROCK_SHAPES) {
+            0 => vec![([-x, foot, -z], [x, h, z])],
+            1 | 2 => {
+                let (o, oh, back) = self.opening();
+                let mut v = vec![([-x, foot, -z], [-o * 0.5, h, z]), ([o * 0.5, foot, -z], [x, h, z]), ([-o * 0.5, oh, -z], [o * 0.5, h, z])];
+                if back > 0.0 {
+                    v.push(([-o * 0.5, foot, z - back], [o * 0.5, oh, z]));
+                }
+                v
+            }
+            _ => stair_treads(h, d).into_iter().map(|(z0, z1, top)| ([-x, foot, z0], [x, top, z1])).collect(),
+        }
+    }
+}
+
+/// The push boxes of a user's world's rocks (`Hill::is_rock`), met as the solids' are: their blocks; steps are met as
+/// the ramp under them, as the solid steps are.
+pub fn rock_boxes(hills: &[Hill]) -> Vec<BoxShape> {
+    let mut out = Vec::new();
+    for r in hills.iter().filter(|h| h.is_rock()) {
+        let p = r.rock_place(hills);
+        if r.shape == ROCK_SHAPES + 3 {
+            out.extend(Solid { shape: Shape::Ramp, place: p, invisible: false }.boxes());
+            continue;
+        }
+        let [x, y, z] = p.axes();
+        for (lo, hi) in r.rock_blocks(r.rock_foot(hills)) {
+            out.push(BoxShape { origin: p.point(lo), axes: [y, x, z], extents: [hi[1] - lo[1], hi[0] - lo[0], hi[2] - lo[2]] });
+        }
+    }
+    out
 }
 
 /// Where the vertical line through (x, z) meets a push box's top face, if it does and the face
@@ -3013,6 +3282,38 @@ impl Progress {
     }
 }
 
+/// How far over the hero's feet a solid's top may be for him to walk onto it rather than be stopped by its side (this
+/// build's own, after the game's wall lines, which are walked over while their top is less than 0.55 above the feet,
+/// G-002): so a ramp or steps run onto a box as high as their top, a ramp's own back block doesn't stop him on a
+/// steeper ramp, and a low step is walked up (the ground probe finds its top, SPEC-0033 Behavior 6 step up).
+pub const STEP_OVER: f32 = 0.55;
+
+/// `contact::resolve_floor_retry` for the user's solids and rocks: the same pushes, but not out of a side of an
+/// upright box (its up axis above 0.9) whose top is less than `STEP_OVER` over the point. Returns whether any touched
+/// and whether one was a floor.
+pub fn resolve_solids(p: &mut Vec3, boxes: &[BoxShape], r: f32, lead: Vec3) -> (bool, bool) {
+    let (mut hit, mut floor) = (false, false);
+    let low = |q: Vec3, b: &BoxShape| b.axes[0][1] > 0.9 && b.extents[0] - dot(sub(q, b.origin), b.axes[0]) < STEP_OVER;
+    for b in boxes {
+        match crate::contact::push(*p, b, r) {
+            Some((face, n, dist)) if face == 1 || !low(*p, b) => {
+                *p = add(*p, mul(n, dist));
+                hit = true;
+                floor |= face == 1 && n[1].abs() > 0.9;
+            }
+            // Walked onto.
+            Some(_) => {}
+            None => {
+                if let Some((face, n, _)) = crate::contact::push(add(*p, lead), b, r) {
+                    hit = true;
+                    floor |= face == 1 && n[1].abs() > 0.9;
+                }
+            }
+        }
+    }
+    (hit, floor)
+}
+
 /// A character's feet pushed out sideways from the user's solids it stands in (the boxes of `Solid::boxes`, a body
 /// of radius `r`): enemies and townsfolk walk on the level's own paths, so the solids are walls to them, never
 /// floors (one whose top is under the feet, or whose bottom is over the head, is left alone). Returns whether it
@@ -3062,7 +3363,7 @@ pub fn push_out_sideways(p: &mut Vec3, boxes: &[BoxShape], r: f32, height: f32) 
 pub const USER_FLOOR_HALF: f32 = 600.0;
 
 /// The words that start a piece's line (`KIND ID ...`).
-pub const PIECE_WORDS: [&str; 17] = ["add", "solid", "event", "point", "path", "savepoint", "door", "chest", "breakable", "hill", "water", "camera", "cut", "boss", "lamp", "hazezone", "fall"];
+pub const PIECE_WORDS: [&str; 18] = ["add", "solid", "event", "point", "path", "savepoint", "door", "chest", "breakable", "hill", "water", "camera", "cut", "boss", "lamp", "hazezone", "fall", "paint"];
 
 /// A problem `check` finds in a level's file: an error (the line can't be read, or the level won't work as written)
 /// or a warning (it works, but likely not as meant).
@@ -3096,7 +3397,12 @@ pub fn piece_word(p: &Piece) -> &'static str {
             Thing::Item { .. } => "item",
         },
         Piece::Solid(x) if x.invisible => "wall",
-        Piece::Solid(x) => if x.shape == Shape::Ramp { "ramp" } else { "box" },
+        Piece::Solid(x) => match x.shape {
+            Shape::Ramp => "ramp",
+            Shape::Cylinder => "cylinder",
+            Shape::Steps => "steps",
+            Shape::Box => "box",
+        },
         Piece::Event(_) => "event",
         Piece::Point(_) => "point",
         Piece::Path(_) => "path",
@@ -3112,6 +3418,7 @@ pub fn piece_word(p: &Piece) -> &'static str {
         Piece::Lamp(_) => "lamp",
         Piece::HazeZone(_) => "hazezone",
         Piece::Fall(_) => "fall",
+        Piece::Paint(_) => "paint",
     }
 }
 
@@ -3303,6 +3610,21 @@ pub fn check(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>) {
             Piece::Cut(_) if user_world => warn(&mut out, id, format!("cut {id} is in your own world, which has no floors or walls of the disc to cut (it is kept but cuts nothing)")),
             Piece::Lamp(l) if l.off && !events.iter().flat_map(|(_, e)| &e.actions).any(|a| *a == Action::Show(id)) => {
                 warn(&mut out, id, format!("lamp {id} starts off and no event shows it, so it stays off (an action show {id} turns it on)"))
+            }
+            Piece::Solid(s) if s.shape == Shape::Steps && slope_degrees(s.place.size[1], s.place.size[2]) > RAMP_LIMIT_DEGREES => warn(
+                &mut out,
+                id,
+                format!("steps {id} rise at {:.0} degrees, steeper than the hero walks up ({RAMP_LIMIT_DEGREES}): make them deeper or lower", slope_degrees(s.place.size[1], s.place.size[2])),
+            ),
+            Piece::Hill(h) if h.is_rock() => {
+                let (_, high, _) = h.opening();
+                if matches!(h.shape - ROCK_SHAPES, 1 | 2) && high < ROCK_OPENING_LOW {
+                    warn(&mut out, id, format!("hill {id}'s opening is {high:.1} high; the hero needs {ROCK_OPENING_LOW} to walk in (make it higher)"));
+                }
+                if h.shape == ROCK_SHAPES + 3 && slope_degrees(h.place.size[1], h.place.size[2]) > RAMP_LIMIT_DEGREES {
+                    let deg = slope_degrees(h.place.size[1], h.place.size[2]);
+                    warn(&mut out, id, format!("hill {id}'s steps rise at {deg:.0} degrees, steeper than the hero walks up ({RAMP_LIMIT_DEGREES}): make them deeper or lower"));
+                }
             }
             _ => {}
         }
@@ -4300,6 +4622,173 @@ path 8 dirt width 99 points 0 0 0 1 0 1
         let r = ring.curve(1.0);
         assert_eq!(r.first(), r.last());
         assert!(r.len() > c.len());
+    }
+
+    #[test]
+    fn cylinders_and_steps_read_back_and_are_met() {
+        let text = "neo-rs level 1
+solid 1 cylinder at 0 0 0 size 4 3 4
+solid 2 steps at 10 0 0 turn 90 0 0 size 4 2 6
+solid 3 cylinder at 0 0 20 turn 0 90 0 size 2 8 2
+solid 4 cylinder at 0 0 -20 size 12 2 4
+";
+        let (e, errors) = Edits::parse(text);
+        assert_eq!(errors, vec![]);
+        let again = e.write();
+        assert!(again.contains("solid 1 cylinder size 4 3 4\n"), "{again}");
+        assert!(again.contains("solid 2 steps at 10 0 0 turn 90 0 0 size 4 2 6\n"), "{again}");
+        assert_eq!(piece_word(&e.pieces[&2]), "steps");
+        let Piece::Solid(c) = e.pieces[&1] else { panic!() };
+        // Its top is its round end, and nothing beyond it.
+        assert_eq!(c.top(0.0, 1.9, 100.0).map(|t| t.0), Some(3.0));
+        assert_eq!(c.top(1.45, 1.45, 100.0), None);
+        // A body is pushed out all round it, to about its radius and the body's.
+        let boxes = c.boxes();
+        assert_eq!(boxes.len(), CYLINDER_SIDES);
+        for k in 0..36 {
+            let t = (k as f32 * 10.0).to_radians();
+            let mut p = [2.5 * t.cos(), 0.5, 2.5 * t.sin()];
+            assert!(crate::contact::resolve(&mut p, &boxes, 1.0), "{k}");
+            let r = p[0].hypot(p[2]);
+            assert!(r > 2.9 && r < 3.3, "{k}: {r}");
+        }
+        // Lying on its side (pitched a quarter): a log whose round side is walked along, its middle at the floor.
+        let Piece::Solid(log) = e.pieces[&3] else { panic!() };
+        let t = log.top(0.0, 24.0, 100.0).map(|t| t.0).unwrap();
+        assert!(t > 0.95 && t < 1.01, "{t}");
+        // A long oval: its top is all of the oval, and nothing reaches out of it.
+        let Piece::Solid(oval) = e.pieces[&4] else { panic!() };
+        assert!(oval.top(5.5, -20.0, 100.0).is_some() && oval.top(0.0, -18.1, 100.0).is_some() && oval.top(5.5, -19.0, 100.0).is_none());
+        for b in oval.boxes() {
+            for k in 0..8 {
+                let q = (0..3).fold(b.origin, |q, i| if k & (1 << i) != 0 { add(q, mul(b.axes[i], b.extents[i])) } else { q });
+                assert!((q[0] / 6.0).powi(2) + ((q[2] + 20.0) / 2.0).powi(2) <= 1.0 + 1e-3, "{q:?}");
+            }
+        }
+        // Steps are met as the ramp under them and drawn as 5 treads (2 high, 0.4 each), the ramp within half a step
+        // of each tread over it.
+        let Piece::Solid(s) = e.pieces[&2] else { panic!() };
+        assert_eq!(s.boxes(), Solid { shape: Shape::Ramp, ..s }.boxes());
+        let treads = stair_treads(2.0, 6.0);
+        assert_eq!(treads.len(), 5);
+        let ramp = |z: f32| (z + 3.0) / 6.0 * 2.0;
+        for (z0, z1, top) in &treads {
+            for z in [*z0, (z0 + z1) / 2.0, *z1] {
+                assert!((ramp(z) - top).abs() <= 0.2 + 1e-4, "{z} {top}");
+            }
+        }
+        assert!(near(treads[4].1, 3.0) && near(treads[4].2, 2.0) && near(treads[0].0, -2.4));
+        // Too steep to walk up: the checker says so.
+        let (_, problems) = check("neo-rs level 1\nsolid 1 steps size 4 3 4\n", 91000, true);
+        assert!(problems.iter().any(|p| p.message.contains("steeper")), "{problems:?}");
+        // An event area is still a box or a cylinder.
+        assert!(!Edits::parse("neo-rs level 1\nevent 1 steps do heal\n").1.is_empty());
+        assert!(!Edits::parse("neo-rs level 1\nsolid 1 cone\n").1.is_empty());
+    }
+
+    #[test]
+    fn rocks_stand_on_the_ground_and_are_met_as_solids() {
+        let text = "neo-rs level 1
+hill 1 round at 0 0 0 size 40 4 40
+hill 2 cliff at 0 0 0 turn 90 0 0 size 10 6 8
+hill 3 cave at 50 0 0 size 12 6 16
+hill 4 tunnel at -50 0 0 size 12 6 16
+hill 5 steps at 0 0 50 size 4 2 6
+";
+        let (e, errors) = Edits::parse(text);
+        assert_eq!(errors, vec![]);
+        assert!(e.write().contains("hill 3 cave at 50 0 0 size 12 6 16\n"));
+        let hills: Vec<Hill> = e.pieces.values().filter_map(|p| if let Piece::Hill(h) = p { Some(*h) } else { None }).collect();
+        // Rock doesn't raise the ground; it stands on it: the cliff's top is 6 over the round hill's 4.
+        assert!(near(land_height(&hills, 0.0, 0.0), 4.0));
+        let boxes = rock_boxes(&hills);
+        let top = |x: f32, z: f32| boxes.iter().filter_map(|b| box_top(b, x, z)).map(|t| t.0).fold(f32::MIN, f32::max);
+        assert!(near(top(0.0, 0.0), 10.0));
+        // Turned a quarter: its 10 wide runs along z, its 8 deep along x.
+        assert!(near(top(0.0, 4.5), 10.0) && top(4.5, 0.0) == f32::MIN);
+        // Its sides reach under the slope of the hill it stands on.
+        let cliff = hills[1];
+        assert!(cliff.rock_foot(&hills) < -0.5);
+        // The cave: walked into on the ground under its roof, closed at its end; the tunnel open right through.
+        let free = |p: [f32; 3]| {
+            let mut q = p;
+            !crate::contact::resolve(&mut q, &boxes, 1.0)
+        };
+        assert!(free([50.0, 0.5, -9.5]) && free([50.0, 0.5, 0.0]) && !free([50.0, 0.5, 3.0]) && !free([47.0, 0.5, 0.0]));
+        assert!(free([-50.0, 0.5, 0.0]) && free([-50.0, 0.5, 7.5]));
+        assert!(near(top(50.0, 0.0), 6.0));
+        // Steps: met as a ramp from the ground up to 2.
+        assert!(near(top(0.0, 47.0), 0.0) && near(top(0.0, 50.0), 1.0));
+        // A cave too low for the hero is warned of, and rock in a world of the disc as any hill.
+        let (_, problems) = check("neo-rs level 1\nhill 1 cave size 12 4 16\n", 91000, true);
+        assert!(problems.iter().any(|p| p.message.contains("opening")), "{problems:?}");
+        let (_, problems) = check("neo-rs level 1\nhill 1 cliff size 12 4 16\n", 1077, false);
+        assert!(problems.iter().any(|p| p.message.contains("world of the disc")), "{problems:?}");
+    }
+
+    #[test]
+    fn cuts_can_take_the_placed_objects_floors_and_the_levels_boxes() {
+        let text = "neo-rs level 1\ncut 1 back 0 objects boxes at 0 0 0 size 4 3 4\ncut 2 boxes at 9 0 0 size 4 3 4\n";
+        let (e, errors) = Edits::parse(text);
+        assert_eq!(errors, vec![]);
+        let Piece::Cut(k) = e.pieces[&1] else { panic!() };
+        assert!(k.objects && k.boxes && k.back == Some(0));
+        let Piece::Cut(k) = e.pieces[&2] else { panic!() };
+        assert!(!k.objects && k.boxes && k.back.is_none());
+        let again = e.write();
+        assert!(again.contains("cut 1 back 0 objects boxes size 4 3 4\n"), "{again}");
+        assert!(again.contains("cut 2 boxes at 9 0 0 size 4 3 4\n"), "{again}");
+        assert!(Edits::parse("neo-rs level 1\ncut 1 boxes objects size 4 3 4\n").1.is_empty());
+    }
+
+    #[test]
+    fn paint_reads_back_and_reaches_its_edge() {
+        let text = "neo-rs level 1\npaint 1 sand at 5 0 5 turn 90 0 0 size 10 4 6\npaint 2 snow square size 4 4 4\n";
+        let (e, errors) = Edits::parse(text);
+        assert_eq!(errors, vec![]);
+        let again = e.write();
+        assert!(again.contains("paint 1 sand at 5 0 5 turn 90 0 0 size 10 4 6\n"), "{again}");
+        assert!(again.contains("paint 2 snow square size 4 4 4\n"), "{again}");
+        let Piece::Paint(p) = e.pieces[&1] else { panic!() };
+        assert_eq!(p.look, 2);
+        assert!(near(p.reach(5.0, 5.0), 0.0));
+        // Turned a quarter: its 10 wide runs along z.
+        assert!(near(p.reach(5.0, 10.0), 1.0) && near(p.reach(8.0, 5.0), 1.0));
+        let Piece::Paint(q) = e.pieces[&2] else { panic!() };
+        assert!(near(q.reach(2.0, 2.0), 1.0) && near(q.reach(2.0, 0.0), 1.0));
+        assert!(Edits::parse("neo-rs level 1\npaint 1 lava size 4 4 4\n").1.iter().any(|x| x.message.contains("isn't a ground")));
+        assert_eq!(piece_word(&e.pieces[&1]), "paint");
+    }
+
+    #[test]
+    fn the_ai_guide_has_the_shapes_rocks_paint_and_cut_words() {
+        let guide = include_str!("../../../docs/LEVEL-AI.md");
+        for w in ["paint", "steps", "cylinder", "cliff", "cave", "tunnel", "objects", "boxes", "square"] {
+            assert!(guide.contains(&format!("`{w}")), "the guide has no `{w}`");
+        }
+    }
+
+    #[test]
+    fn the_hero_walks_onto_a_low_solid_and_is_stopped_by_a_high_one() {
+        let r = crate::contact::HERO_RADIUS;
+        let block = |h: f32| Solid { shape: Shape::Box, place: Place { at: [0.0, 0.0, 5.0], turn: [0.0; 3], size: [4.0, h, 4.0] }, invisible: false }.boxes();
+        // Feet on the floor, half a radius in front of the box's near side (z 3).
+        let start = [0.0, 0.0, 3.0 - r * 0.5];
+        let mut p = start;
+        resolve_solids(&mut p, &block(0.4), r, [0.0; 3]);
+        assert_eq!(p, start, "a step 0.4 high is walked onto");
+        let mut p = start;
+        assert!(resolve_solids(&mut p, &block(1.0), r, [0.0; 3]).0);
+        assert!(p[2] <= 3.0 - r + 1e-4, "a box 1.0 high is a wall: {p:?}");
+        // Halfway up a ramp's slope as steep as the walking limit allows, at its top a box as high: walked onto.
+        let ramp = Solid { shape: Shape::Ramp, place: Place { at: [0.0, 0.0, 0.0], turn: [0.0; 3], size: [4.0, 2.0, 4.3] }, invisible: false };
+        let top = Solid { shape: Shape::Box, place: Place { at: [0.0, 0.0, 4.15], turn: [0.0; 3], size: [4.0, 2.0, 4.0] }, invisible: false };
+        let boxes: Vec<BoxShape> = ramp.boxes().into_iter().chain(top.boxes()).collect();
+        let z = 2.15 - r + 0.05;
+        let mut p = [0.0, ramp.top(0.0, z, 10.0).unwrap().0, z];
+        let before = p;
+        resolve_solids(&mut p, &boxes, r, [0.0; 3]);
+        assert!(p[2] >= before[2] - 1e-3, "not pushed back down the ramp: {before:?} -> {p:?}");
     }
 
     #[test]

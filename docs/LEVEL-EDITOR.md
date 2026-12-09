@@ -533,7 +533,39 @@ names a piece. `music KEY` (a user's world) is a disc world's music record's key
    fading at its edge and gone outside, with weights as the rule says; a zone with Black Keep's haze; falls in
    Brightvale Coast's water and white water, flowing down. Not verified: the Inspector rows and + menu by hand, a
    fall's sound heard, a lamp's `hide` in the game, many lamps' cost (moving meshes are shaded again each frame).
-24. **Later:** see "Toward the whole game" below for the order.
+24. **More shapes, rock and ground paint; cuts that take the objects' floors and the level's boxes** (built
+    2026-12-09 by a parallel agent, after the user's "Can you just do everything else"):
+   - `solid ID cylinder|steps ...`, the + menu's **Cylinder (a solid)** and **Steps (a solid)**, and the Solid
+     section's **Shape** row (Box, Ramp, Cylinder, Steps). A cylinder stands on its oval (Scale x and z), y high;
+     pitched 90 it is a log. It is met as 24 push boxes, from each side in to its middle, and its top is the exact
+     oval. Steps rise along their Z arrow, a tread to about every 0.4 of height, drawn as treads and met as the ramp
+     under them, as the disc's own stairs (SPEC-0018 Pack 1056, G-124); the checker warns past 25.8 degrees.
+   - The hero walks onto a user solid or rock whose top is under 0.55 over his feet (this build's own, after G-002's
+     wall lines walked over below 0.55), so a ramp or steps lead onto a box as high as their top. Before this, the
+     ramp's own back block stopped him on a ramp 2 high and 6 deep. This changes every user solid: a box under 0.55
+     is now stepped onto rather than pushed against.
+   - Rock: `hill ID cliff|cave|tunnel|steps ...` and the + menu's **Cliff, cave or tunnel** (the Hill section's
+     Shape goes on to cave, tunnel and ground steps). It stands on the land under its middle, its sides reaching
+     under the lowest ground beneath it. Its blocks are push boxes for the hero, the characters and the camera, and
+     the ground probe finds their tops. Caves and tunnels have an opening about 0.4 of the width wide (the checker
+     warns under 4 high); ground steps are walked as steps are. Drawn with its tops in the world's ground look and
+     its sides in this build's own banded stone. Only in the user's worlds.
+   - Ground paint: `paint ID LOOK [square] ...`, the + menu's **Ground paint**, and the Paint section (Looks like,
+     Edge). The floor's picture in another look, on an oval or rectangle, draped on whatever ground lies under it up
+     to Scale's y above (land, rock tops, a disc world's floors), cut along a ragged edge; later paint is drawn over
+     earlier.
+   - Cuts: `cut ... [objects] [boxes]` and the Cut section's **Objects** and **Boxes** rows. `objects` also takes the
+     placed objects' own floors (their model sets' height patches) and walls (frame records whose middle is inside);
+     `boxes` also takes the level's push boxes, pushing spheres and solid and camera primitives (flat walls, posts)
+     whose middle is inside.
+   - Test script commands: `cylinder`, `steps`, `solid shape K`, `rock`, `paint`, `paint look K`, `paint square`,
+     `cut objects`, `cut boxes`, `hero to X Y Z` and `near R`.
+   Verified (pictures and the hero's positions): cylinders, steps onto a box, paint, a cliff climbed by ground steps,
+   a tunnel walked through and a cave walked into in a user's world. In the Ancient Sewers (1077) a cut with
+   `objects` dropped the hero through a placed object's floor to its pit, and one with `boxes` let him fall straight
+   down inside a push box he was pushed out of before. Not verified: the new Inspector and + menu rows by hand;
+   enemies over rock, paint or cut object floors; paint on a disc world's floor; standing on a lying cylinder.
+25. **Later:** see "Toward the whole game" below for the order.
 
 ## Toward the whole game
 
@@ -543,8 +575,8 @@ able to recreate the whole game within the editor." What the editor has, against
 
 | A disc world has | The editor now | Still to build |
 |---|---|---|
-| Its scenery (one big model) | moves and hides pieces of a disc world's own; places any disc model (solid when it has walls and floors of its own); hills, dips, pits and water in the user's worlds | cliffs, caves and steps in the user's ground; ground textures painted by hand |
-| Floors and walls (its ground grid and wall lines) | boxes and ramps, drawn or invisible; cuts that take out a disc level's own floors and walls (a pit where nothing is under) | solids of more shapes; cutting the placed objects' own floors and walls and the level's boxes |
+| Its scenery (one big model) | moves and hides pieces of a disc world's own; places any disc model (solid when it has walls and floors of its own); hills, dips, pits and water in the user's worlds; cliffs, caves, tunnels and ground steps there; ground paint in six looks | rock only in the user's own worlds; textures other than the six ground looks |
+| Floors and walls (its ground grid and wall lines) | boxes, ramps, cylinders and steps, drawn or invisible; cuts that take out a disc level's own floors and walls, and with options its placed objects' and its boxes and flat walls (a pit where nothing is under) | the enemies' walking over cut floors and rock (their navigation mesh is the level's) |
 | Characters on placements (townsfolk, enemies, bosses) with the game's AI | any character from the disc, the game's own AI and patrols, walking paths; the level's own townsfolk talked to from events (by name); enemies that wait underground and come up (the game's emerge); the disc's ten boss fights, each in its own arena (a boss piece) | the eight bosses not tried yet; a boss fought in the user's own scenery (now the fight is in its arena) |
 | Items, chests, breakables | item pickups; chests (any of the disc's, opened by the game's rule), locked with a key item or sealed by an element as the game's are; breakables (any of the disc's, broken by the game's rules), chained as the game's switch groups are; a chest's own cameras, or the user's | sealed-chest cameras tried on the disc |
 | Doors and travel between worlds, entry records | doors (the game's prompt, fade and trip); warp and go events; trips to the disc's worlds load as the game's door replacement does, spinner and all | a trip to an interior tried |

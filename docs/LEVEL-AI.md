@@ -75,8 +75,12 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
 - `add ID item ITEM at ...`: an item lying on the ground; the hero picks it up. Some items look the same in every
   world (potions, weapons, money, food, most neggs and motes: `--level-catalog item every`); the others are a world's
   own and aren't seen in the user's worlds (`--level-check` warns), though `give`, `take` and tests use any item.
-- `solid ID box|ramp at ... turn ... size W H D [invisible]`: something to stand on and walk into. A ramp rises
-  along its depth (z). `invisible`: an invisible wall.
+- `solid ID box|ramp|cylinder|steps at ... turn ... size W H D [invisible]`: something to stand on and walk into. A
+  ramp rises along its depth (z). A `cylinder` stands on its oval (W by D) and is H high; pitch it 90 for a log
+  lying on its side. `steps` rise along their depth as a ramp does (one step to about every 0.4 of height) and are
+  walked as a ramp, as the game's own stairs are: steeper than 25.8 degrees the hero can't walk up them, so give
+  them a depth of at least twice their height. The hero walks onto a solid whose top is less than 0.55 over his
+  feet, so a ramp or steps can lead onto a box as high as their top. `invisible`: an invisible wall.
 - `point ID at ... turn YAW 0 0 [sound CUE radius R [inner R0] [volume V]]`: an entry point (doors and `go` arrive
   at it). With `sound` it is also a looping sound, played as the game plays its placed sounds: heard within R (full
   within R0), at V times the usual volume. The cue is from the sound bank the world's `music` brings:
@@ -111,15 +115,28 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
     event to open something. A stage whose breakable before it is `once` and broken stays there.
 - `hill ID round|flat|dip|pit at X 0 Z turn YAW 0 0 size WIDTH HEIGHT DEPTH`: raises or lowers a user's world's
   floor (hills add up where they meet). Not in a disc world.
+- `hill ID cliff|cave|tunnel|steps at X 0 Z turn YAW 0 0 size WIDTH HEIGHT DEPTH`: rock in a user's world's ground,
+  standing on the ground under its middle (on the hills there) with sheer sides the hero can't climb. `cliff`: a
+  block of ground HEIGHT high with its look on top. `cave`: a cliff with an opening in its front (its -z side) that
+  goes most of the way in; `tunnel`: one that goes right through. The opening is about 0.4 of the width (3 at
+  least) and the height less a roof of about a quarter: make a cave 6 high or more so the hero (3.5) walks in.
+  `steps`: a flight cut into the ground, walked as `steps` solids are. Put steps or a ramp beside a cliff to get up.
 - `water ID wade|deep [back POINT] [look PACK] at ... size W 1 D`: a sheet of water; `look PACK` gives it disc world
   PACK's water (its picture, tint and flow; `--level-catalog water` lists them), else it is this build's own. `wade`: walked through (too deep, over 2.3
   deeper than the hero, drowns him). `deep`: deadly water; the hero comes back at point POINT (0: the start) with
   5 health less, or with no `back` the game is over. Put water in a dip or a pit.
-- `cut ID [back POINT] at X Y Z turn YAW 0 0 size W H D`: in a world of the disc, the level's own floors and walls
-  inside the box are gone (a way through a wall, a hole in a floor); its scenery stays drawn (hide those pieces)
-  and placed objects keep theirs. A box that starts just above a floor keeps that floor and takes the walls over
-  it. Where nothing at all is under it, its bottom is the game's pit: the hero comes back at point POINT (0: the
-  start) with 5 health less, or with no `back` the game is over.
+- `cut ID [back POINT] [objects] [boxes] at X Y Z turn YAW 0 0 size W H D`: in a world of the disc, the level's
+  own floors and walls inside the box are gone (a way through a wall, a hole in a floor); its scenery stays drawn
+  (hide those pieces) and placed objects keep theirs. `objects`: the placed objects' own floors and walls inside
+  the box go too (the objects stay drawn: hide them if they should go). `boxes`: so do the level's other collision
+  shapes whose middle is inside the box (its push boxes, flat walls, spheres and posts). A box that starts just
+  above a floor keeps that floor and takes the walls over it. Where nothing at all is under it, its bottom is the
+  game's pit: the hero comes back at point POINT (0: the start) with 5 health less, or with no `back` the game is
+  over.
+- `paint ID stone|grass|sand|snow|dirt|dark [square] at X Y Z turn YAW 0 0 size W H D`: paints the ground in one of
+  the floor's looks over an oval W by D (`square`: a rectangle) with a ragged edge, lying on whatever ground
+  is under it from Y up to H above Y (hills, cliff tops, a disc world's floors). Later ids are drawn over earlier
+  ones. A sandy shore round a pond, a dirt clearing, snow on a hilltop.
 - `camera ID [fov DEGREES] at X Y Z turn YAW PITCH ROLL`: a view for cutscenes (field of view 10 to 120, 50 when
   left out).
 - `boss ID FIGHT [near D] [back POINT] [kit] at X Y Z turn YAW 0 0 [hide]`: one of the game's boss fights. FIGHT is
@@ -325,6 +342,9 @@ ends a moment after the last command (or at `quit`). Pictures are PNG files; lin
 - `lights`: prints the hero's four light slots (type 1 ambient, 2 directional, 3 a point light such as a lamp;
   each one's weight and colour).
 - `hero`: prints where the hero is, as `hero at X Y Z` (to check he stands on something or stopped).
+- `hero to X Y Z`: puts the hero there, facing +z (he lands on what is under him).
+- `near R`: prints the level's collision shapes within R of the hero: its push boxes, spheres and primitives, and
+  the placed objects' floors and walls (to see what a cut takes).
 - `anims ID|hero`: prints the animation numbers added character ID (or the hero) has.
 - `eye`: prints where the camera is and the way it looks (to check a ride or a glide).
 - `sounds`: prints the area sound bank and each point's looping sound, playing or not (a hidden window's sound is

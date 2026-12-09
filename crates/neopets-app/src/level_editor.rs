@@ -705,6 +705,19 @@ impl Editor {
                 Some(Piece::Solid(s)) => match (s.shape, s.invisible) {
                     (Shape::Ramp, false) => format!("Ramp {id}"),
                     (Shape::Ramp, true) => format!("Invisible ramp {id}: met as any solid, not drawn in the game (blue here)"),
+                    (Shape::Cylinder, inv) => format!(
+                        "{} {id}: stands on its oval (Scale's x and z), Scale's y high; pitch it 90 to lay it down as a log{}",
+                        if inv { "Invisible cylinder" } else { "Cylinder" },
+                        if inv { ". Met as any solid, not drawn in the game (blue here)" } else { "" }
+                    ),
+                    (Shape::Steps, inv) => format!(
+                        "{} {id}: {} steps up along its Z arrow, rising at {:.0} degrees. The hero walks them as a ramp (as the game's own stairs), so no steeper than {} degrees{}",
+                        if inv { "Invisible steps" } else { "Steps" },
+                        neopets_sim::level_edit::stair_steps(s.place.size[1]),
+                        neopets_sim::level_edit::slope_degrees(s.place.size[1], s.place.size[2]),
+                        neopets_sim::level_edit::RAMP_LIMIT_DEGREES,
+                        if inv { ". Met as any solid, not drawn in the game (blue here)" } else { "" }
+                    ),
                     (_, false) => format!("Box {id}"),
                     (_, true) => format!("Invisible wall {id}: met as any solid, not drawn in the game (blue here)"),
                 },
@@ -777,6 +790,23 @@ impl Editor {
                     },
                     if b.once { ", and stays broken in the saved game" } else { "; it is whole again when the world is entered again" }
                 ) + &chain_text(&self.edits, id, b.after),
+                Some(Piece::Hill(h)) if h.is_rock() => {
+                    use neopets_sim::level_edit::{slope_degrees, stair_steps, ROCK_OPENING_LOW, ROCK_SHAPES};
+                    let [w, ht, d] = h.place.size;
+                    let (ow, oh, _) = h.opening();
+                    let low = if oh < ROCK_OPENING_LOW { "; too low for the hero (he needs 4): make it higher" } else { "" };
+                    let what = match h.shape - ROCK_SHAPES {
+                        0 => format!("Cliff {id}: a block of ground {w} by {d}, {ht} high (Scale), its top in the world's ground look and its sides sheer rock the hero can't climb. Put steps or a ramp by it to get up"),
+                        1 => format!("Cave {id}: a cliff {w} by {d}, {ht} high, with an opening {ow:.1} wide and {oh:.1} high in its front (the side away from its Z arrow) that goes most of the way in{low}"),
+                        2 => format!("Tunnel {id}: a cliff {w} by {d}, {ht} high, with an opening {ow:.1} wide and {oh:.1} high right through it along its Z arrow{low}"),
+                        _ => format!(
+                            "Ground steps {id}: {} steps up {ht} over {d} along its Z arrow, cut into the ground and walked as a ramp ({:.0} degrees; the hero walks up no steeper than 25.8)",
+                            stair_steps(ht),
+                            slope_degrees(ht, d)
+                        ),
+                    };
+                    format!("{what}. It stands on the ground under its middle{}.", if crate::play::quests::is_user_world(self.pack) { "" } else { ". Only your own worlds' ground has rock" })
+                }
                 Some(Piece::Hill(h)) => format!(
                     "Hill {id} ({}): {} by {}, {} {} (Scale's y). It stands on the floor, hills add up where they meet, and everyone walks over it{}.",
                     hill_shape_name(h.shape),
@@ -796,10 +826,16 @@ impl Editor {
                     }
                 ),
                 Some(Piece::Cut(k)) => format!(
-                    "Cut {id}: inside this box ({} by {}, {} high) the level's own floors and walls are gone; its scenery stays drawn (hide the pieces you don't want) and the placed objects keep theirs. Where nothing is under it, its bottom is the game's pit: the hero {}{}.",
+                    "Cut {id}: inside this box ({} by {}, {} high) the level's own floors and walls are gone; its scenery stays drawn (hide the pieces you don't want) {}. Where nothing is under it, its bottom is the game's pit: the hero {}{}.",
                     k.place.size[0],
                     k.place.size[2],
                     k.place.size[1],
+                    match (k.objects, k.boxes) {
+                        (false, false) => "and the placed objects keep theirs",
+                        (true, false) => "and the placed objects' own floors and walls inside it go too (they stay drawn)",
+                        (false, true) => "and so do the level's other collision shapes whose middle is inside it (push boxes, flat walls, posts); the placed objects keep theirs",
+                        (true, true) => "and the placed objects' own floors and walls and the level's other collision shapes inside it go too",
+                    },
                     match k.back {
                         Some(0) => "comes back at the world's start with 5 HP less".to_string(),
                         Some(n) => format!("comes back at entry point {n} with 5 HP less"),
@@ -865,6 +901,14 @@ impl Editor {
                     x.points.len(),
                     x.width,
                     if x.closed { ", a loop" } else { "" }
+                ),
+                Some(Piece::Paint(p)) => format!(
+                    "Paint {id}: the ground under it in the {} look over {} {} by {} (Scale's x and z), its edge ragged. It lies on whatever ground is under it from its height up to {} above (Scale's y); later paint is drawn over earlier.",
+                    neopets_sim::level_edit::GROUNDS.get(p.look as usize).copied().unwrap_or("stone"),
+                    if p.square { "a rectangle" } else { "an oval" },
+                    p.place.size[0],
+                    p.place.size[2],
+                    p.place.size[1]
                 ),
                 None => "Nothing".into(),
             },
@@ -1296,6 +1340,7 @@ fn duplicate(ed: &mut Editor, play: &mut crate::play::Play) {
         Piece::HazeZone(z) => z.place.size[0],
         Piece::Fall(f) => f.place.size[0],
         Piece::Boss(_) => 4.0,
+        Piece::Paint(p) => p.place.size[0],
     };
     {
         let place = piece.place_mut();
@@ -1615,14 +1660,30 @@ pub(crate) fn add_thing(ed: &mut Editor, play: &mut crate::play::Play, camera: &
 /// A new solid ahead of the camera, standing on the floor there, turned to face away from it.
 fn new_solid(ed: &mut Editor, play: &mut crate::play::Play, camera: &Transform, shape: Shape) {
     let (at, yaw) = spot_ahead(ed, play, camera, None);
-    let size = if shape == Shape::Ramp { [4.0, 2.0, 8.0] } else { [4.0, 2.0, 4.0] };
+    let size = match shape {
+        Shape::Ramp => [4.0, 2.0, 8.0],
+        Shape::Steps => [4.0, 2.0, 6.0],
+        Shape::Cylinder => [2.0, 3.0, 2.0],
+        Shape::Box => [4.0, 2.0, 4.0],
+    };
     let place = Place { at, turn: [wrap_degrees(yaw), 0.0, 0.0], size };
     let id = ed.edits.next_id();
     ed.change(play, |e| {
         e.pieces.insert(id, Piece::Solid(Solid { shape, place, invisible: false }));
     });
     ed.pick_only(Sel::Piece(id));
-    ed.say(format!("{} {id} added", if shape == Shape::Ramp { "Ramp" } else { "Box" }));
+    ed.say(format!("{} {id} added", solid_name(shape)));
+}
+
+/// The solids' shapes in the order the Inspector's Shape button goes through them, and their names.
+pub(crate) const SOLID_SHAPES: [Shape; 4] = [Shape::Box, Shape::Ramp, Shape::Cylinder, Shape::Steps];
+pub(crate) fn solid_name(shape: Shape) -> &'static str {
+    match shape {
+        Shape::Box => "Box",
+        Shape::Ramp => "Ramp",
+        Shape::Cylinder => "Cylinder",
+        Shape::Steps => "Steps",
+    }
 }
 
 /// A new invisible wall ahead of the camera, standing on the floor there across the view: a box 8 wide, 4 high and
@@ -1792,13 +1853,114 @@ pub(crate) fn new_cut(ed: &mut Editor, play: &mut crate::play::Play, camera: &Tr
     let place = Place { at: [at[0], at[1] - 1.0, at[2]], turn: [0.0; 3], size: [8.0, 6.0, 8.0] };
     let id = ed.edits.next_id();
     ed.change(play, |e| {
-        e.pieces.insert(id, Piece::Cut(neopets_sim::level_edit::Cut { place, back: Some(0) }));
+        e.pieces.insert(id, Piece::Cut(neopets_sim::level_edit::Cut { place, back: Some(0), objects: false, boxes: false }));
     });
     ed.pick_only(Sel::Piece(id));
     if crate::play::quests::is_user_world(ed.pack) {
         ed.say(format!("Cut {id} added, but your own worlds have no floors or walls of the disc to cut"));
     } else {
         ed.say(format!("Cut {id} added: the level's own floors and walls are gone inside it (Scale sizes it; hide the scenery pieces you don't want)"));
+    }
+}
+
+/// A new cliff ahead of the camera, 16 wide, 6 high and 12 deep, its front to the camera, on the ground there (the
+/// Inspector's Shape makes it a cave, a tunnel or steps).
+pub(crate) fn new_rock(ed: &mut Editor, play: &mut crate::play::Play, camera: &Transform) {
+    let (at, yaw) = spot_ahead(ed, play, camera, None);
+    let place = Place { at: [at[0], 0.0, at[2]], turn: [wrap_degrees(yaw), 0.0, 0.0], size: [16.0, 6.0, 12.0] };
+    let id = ed.edits.next_id();
+    ed.change(play, |e| {
+        e.pieces.insert(id, Piece::Hill(neopets_sim::level_edit::Hill { place, shape: neopets_sim::level_edit::ROCK_SHAPES }));
+    });
+    ed.pick_only(Sel::Piece(id));
+    if crate::play::quests::is_user_world(ed.pack) {
+        ed.say(format!("Cliff {id} added: Scale sizes it; the Inspector's Shape makes it a cave, a tunnel or ground steps"));
+    } else {
+        ed.say(format!("Cliff {id} added, but only your own worlds' ground has rock (this is a world of the disc)"));
+    }
+}
+
+/// A new patch of ground paint ahead of the camera, 10 across, in a look other than the world's ground (sand; grass on
+/// sand), lying on the ground from a unit under the spot up to 7 over it.
+pub(crate) fn new_paint(ed: &mut Editor, play: &mut crate::play::Play, camera: &Transform) {
+    let (at, _) = spot_ahead(ed, play, camera, None);
+    let look = if ed.edits.level.as_ref().map_or(1, |l| l.ground) == 2 { 1 } else { 2 };
+    let place = Place { at: [at[0], at[1] - 1.0, at[2]], turn: [0.0; 3], size: [10.0, 8.0, 10.0] };
+    let id = ed.edits.next_id();
+    ed.change(play, |e| {
+        e.pieces.insert(id, Piece::Paint(neopets_sim::level_edit::Paint { place, look, square: false }));
+    });
+    ed.pick_only(Sel::Piece(id));
+    ed.say(format!("Paint {id} added: the ground under it in another look (the Inspector picks it); Scale sizes it"));
+}
+
+/// A rock's blocks as boxes in the world, on the current world's ground (its hills, in one of the user's worlds).
+fn rock_boxes_of(h: &neopets_sim::level_edit::Hill, play: &crate::play::Play) -> Vec<neopets_sim::contact::BoxShape> {
+    let hills: &[neopets_sim::level_edit::Hill] = if crate::play::quests::is_user_world(play.world.pack) { &play.world.user_hills } else { &[] };
+    let p = h.rock_place(hills);
+    let [x, y, z] = p.axes();
+    h.rock_blocks(h.rock_foot(hills))
+        .into_iter()
+        .map(|(lo, hi)| neopets_sim::contact::BoxShape { origin: p.point(lo), axes: [y, x, z], extents: [hi[1] - lo[1], hi[0] - lo[0], hi[2] - lo[2]] })
+        .collect()
+}
+
+/// A push box's twelve edges.
+fn box_edges(b: &neopets_sim::contact::BoxShape) -> Vec<(Vec3, Vec3)> {
+    let o = Vec3::from(b.origin);
+    let [v, a, c] = b.axes.map(Vec3::from);
+    let [ev, ea, ec] = b.extents;
+    let k: [Vec3; 8] = std::array::from_fn(|i| o + a * if i & 1 != 0 { ea } else { 0.0 } + v * if i & 2 != 0 { ev } else { 0.0 } + c * if i & 4 != 0 { ec } else { 0.0 });
+    [(0, 1), (2, 3), (4, 5), (6, 7), (0, 2), (1, 3), (4, 6), (5, 7), (0, 4), (1, 5), (2, 6), (3, 7)].map(|(i, j)| (k[i], k[j])).to_vec()
+}
+
+/// What the editor draws for a solid: a box's edges; a ramp's wedge; a cylinder's rings at its ends and four lines
+/// along its side; steps' profile at each side, joined across at each corner.
+fn solid_edges(s: &Solid) -> Vec<(Vec3, Vec3)> {
+    let c = |x: f32, y: f32, z: f32| Vec3::from(s.place.point([x, y, z]));
+    match s.shape {
+        Shape::Ramp => {
+            // The wedge's nine edges: the floor's four, the top back edge and the four that rise to it.
+            let [w, h, d] = s.place.size;
+            let (fl, fr, bl, br, tl, tr) = (c(-w / 2.0, 0.0, -d / 2.0), c(w / 2.0, 0.0, -d / 2.0), c(-w / 2.0, 0.0, d / 2.0), c(w / 2.0, 0.0, d / 2.0), c(-w / 2.0, h, d / 2.0), c(w / 2.0, h, d / 2.0));
+            vec![(fl, fr), (bl, br), (fl, bl), (fr, br), (tl, tr), (fl, tl), (fr, tr), (bl, tl), (br, tr)]
+        }
+        Shape::Cylinder => {
+            let [w, h, d] = s.place.size;
+            const N: usize = 32;
+            let ring = |y: f32| -> Vec<Vec3> {
+                (0..N)
+                    .map(|k| {
+                        let t = k as f32 / N as f32 * std::f32::consts::TAU;
+                        c(t.cos() * w / 2.0, y, t.sin() * d / 2.0)
+                    })
+                    .collect()
+            };
+            let (lo, hi) = (ring(0.0), ring(h));
+            let mut v: Vec<(Vec3, Vec3)> = (0..N).flat_map(|k| [(lo[k], lo[(k + 1) % N]), (hi[k], hi[(k + 1) % N])]).collect();
+            v.extend([0, N / 4, N / 2, 3 * N / 4].map(|k| (lo[k], hi[k])));
+            v
+        }
+        Shape::Steps => {
+            let [w, h, d] = s.place.size.map(f32::abs);
+            let treads = neopets_sim::level_edit::stair_treads(h, d);
+            let profile = |x: f32| -> Vec<Vec3> {
+                let mut p = vec![c(x, 0.0, -d / 2.0)];
+                let mut y = 0.0;
+                for &(z0, z1, top) in &treads {
+                    p.extend([c(x, y, z0), c(x, top, z0), c(x, top, z1)]);
+                    y = top;
+                }
+                p.push(c(x, 0.0, d / 2.0));
+                p
+            };
+            let (l, r) = (profile(-w / 2.0), profile(w / 2.0));
+            let n = l.len();
+            let mut v: Vec<(Vec3, Vec3)> = (0..n).flat_map(|k| [(l[k], l[(k + 1) % n]), (r[k], r[(k + 1) % n])]).collect();
+            v.extend((0..n).map(|k| (l[k], r[k])));
+            v
+        }
+        Shape::Box => s.boxes().iter().flat_map(box_edges).collect(),
     }
 }
 
@@ -1901,7 +2063,7 @@ pub(crate) fn camera_view(ed: &mut Editor, dev: &mut DevMenu) {
 
 /// The names of the hill shapes.
 pub(crate) fn hill_shape_name(shape: u32) -> &'static str {
-    ["round hill", "flat-topped hill", "round dip", "flat-bottomed pit"].get(shape as usize).copied().unwrap_or("round hill")
+    ["round hill", "flat-topped hill", "round dip", "flat-bottomed pit", "cliff", "cave", "tunnel", "ground steps"].get(shape as usize).copied().unwrap_or("round hill")
 }
 
 /// The picked breakable, by id.
@@ -2844,6 +3006,32 @@ fn piece_edges(p: &Piece, play: &crate::play::Play) -> Vec<(Vec3, Vec3)> {
             let t = [pt(-a, h, -a), pt(a, h, -a), pt(a, h, a), pt(-a, h, a)];
             (0..4).flat_map(|i| [(k[i], k[(i + 1) % 4]), (t[i], t[(i + 1) % 4]), (k[i], t[i])]).collect()
         }
+        // A rock: its blocks' edges (steps: their treads').
+        Piece::Hill(h) if h.is_rock() => rock_boxes_of(h, play).iter().flat_map(box_edges).collect(),
+        Piece::Paint(pt) => {
+            // Its edge lying on the ground under it, and a cross at its middle.
+            let [w, h, d] = pt.place.size.map(f32::abs);
+            let (s, c) = pt.place.turn[0].to_radians().sin_cos();
+            let at = Vec3::from(pt.place.at);
+            let on_ground = |lx: f32, lz: f32| {
+                let (x, z) = (at.x + lx * c + lz * s, at.z - lx * s + lz * c);
+                let f = play.world.probe_land(x, z, at.y + h);
+                Vec3::new(x, if f.found { f.height } else { at.y } + 0.1, z)
+            };
+            const N: usize = 48;
+            let ring: Vec<Vec3> = (0..N)
+                .map(|k| {
+                    let t = k as f32 / N as f32 * std::f32::consts::TAU;
+                    let (u, v) = (t.cos(), t.sin());
+                    // A rectangle: the circle's point pushed out to the square round it.
+                    let m = if pt.square { u.abs().max(v.abs()).max(1e-3) } else { 1.0 };
+                    on_ground(u / m * w / 2.0, v / m * d / 2.0)
+                })
+                .collect();
+            let mut v: Vec<(Vec3, Vec3)> = (0..N).map(|k| (ring[k], ring[(k + 1) % N])).collect();
+            v.extend([(on_ground(-w * 0.1, 0.0), on_ground(w * 0.1, 0.0)), (on_ground(0.0, -d * 0.1), on_ground(0.0, d * 0.1))]);
+            v
+        }
         Piece::Hill(h) => {
             // Its footprint on the floor, a post at its middle to its top (or down to its bottom), and for a flat top
             // the edge of the flat.
@@ -3249,6 +3437,30 @@ pub fn editor_mouse(
                     });
                 }
             }
+            ["cut", what @ ("objects" | "boxes")] => {
+                let objects = *what == "objects";
+                piece_change(&mut ed, play, |p| {
+                    if let Piece::Cut(k) = p {
+                        if objects {
+                            k.objects = !k.objects;
+                        } else {
+                            k.boxes = !k.boxes;
+                        }
+                    }
+                });
+            }
+            ["cylinder"] => new_solid(&mut ed, play, cam_t, Shape::Cylinder),
+            ["steps"] => new_solid(&mut ed, play, cam_t, Shape::Steps),
+            ["solid", "shape", k] => {
+                if let Ok(k) = k.parse::<usize>() {
+                    let shape = SOLID_SHAPES[k % SOLID_SHAPES.len()];
+                    piece_change(&mut ed, play, |p| {
+                        if let Piece::Solid(s) = p {
+                            s.shape = shape;
+                        }
+                    });
+                }
+            }
             ["boss", "kit", on @ ("on" | "off")] => {
                 let on = *on == "on";
                 piece_change(&mut ed, play, |p| {
@@ -3270,6 +3482,22 @@ pub fn editor_mouse(
                     None => ed.say("Pick a piece first"),
                 }
             }
+            ["rock"] => new_rock(&mut ed, play, cam_t),
+            ["paint"] => new_paint(&mut ed, play, cam_t),
+            ["paint", "look", k] => {
+                if let Ok(k) = k.parse::<u32>() {
+                    piece_change(&mut ed, play, |p| {
+                        if let Piece::Paint(x) = p {
+                            x.look = k % neopets_sim::level_edit::GROUNDS.len() as u32;
+                        }
+                    });
+                }
+            }
+            ["paint", "square"] => piece_change(&mut ed, play, |p| {
+                if let Piece::Paint(x) = p {
+                    x.square = !x.square;
+                }
+            }),
             ["water", kind @ ("wade" | "deep")] => {
                 let deep = *kind == "deep";
                 piece_change(&mut ed, play, |p| {
@@ -3521,11 +3749,15 @@ pub fn editor_mouse(
             }
         }
         for (id, p) in &ed.edits.pieces {
-            if let Piece::Solid(s) = p {
-                for b in s.boxes() {
-                    if let Some(t) = ray_box(o, d, &b) {
-                        take(&mut best, t, Sel::Piece(*id));
-                    }
+            let boxes = match p {
+                Piece::Solid(s) => s.boxes(),
+                // A user's world's rock, by its blocks.
+                Piece::Hill(h) if h.is_rock() => rock_boxes_of(h, play),
+                _ => continue,
+            };
+            for b in boxes {
+                if let Some(t) = ray_box(o, d, &b) {
+                    take(&mut best, t, Sel::Piece(*id));
                 }
             }
         }
@@ -3887,12 +4119,6 @@ pub fn editor_draw(ed: Res<Editor>, play: Option<Res<PlayState>>, mut gizmos: Gi
             g.line(corners[a], corners[b], color);
         }
     };
-    let box_corners = |b: &neopets_sim::contact::BoxShape| -> [Vec3; 8] {
-        let o = Vec3::from(b.origin);
-        let [v, a, c] = b.axes.map(Vec3::from);
-        let [ev, ea, ec] = b.extents;
-        std::array::from_fn(|k| o + a * if k & 1 != 0 { ea } else { 0.0 } + v * if k & 2 != 0 { ev } else { 0.0 } + c * if k & 4 != 0 { ec } else { 0.0 })
-    };
     for (id, p) in &ed.edits.pieces {
         if let Piece::Solid(s) = p {
             let picked = ed.selected == Some(Sel::Piece(*id)) || ed.also.contains(&Sel::Piece(*id));
@@ -3903,18 +4129,8 @@ pub fn editor_draw(ed: Res<Editor>, play: Option<Res<PlayState>>, mut gizmos: Gi
             } else {
                 Color::srgba(1.0, 1.0, 1.0, 0.25)
             };
-            if s.shape == Shape::Ramp {
-                // The wedge's nine edges: the floor's four, the top back edge and the four that rise to it.
-                let [w, h, d] = s.place.size;
-                let c = |x: f32, y: f32, z: f32| Vec3::from(s.place.point([x, y, z]));
-                let (fl, fr, bl, br, tl, tr) = (c(-w / 2.0, 0.0, -d / 2.0), c(w / 2.0, 0.0, -d / 2.0), c(-w / 2.0, 0.0, d / 2.0), c(w / 2.0, 0.0, d / 2.0), c(-w / 2.0, h, d / 2.0), c(w / 2.0, h, d / 2.0));
-                for (a, b) in [(fl, fr), (bl, br), (fl, bl), (fr, br), (tl, tr), (fl, tl), (fr, tr), (bl, tl), (br, tr)] {
-                    gizmos.line(a, b, color);
-                }
-            } else {
-                for b in s.boxes() {
-                    edges(&mut gizmos, box_corners(&b), color);
-                }
+            for (a, b) in solid_edges(s) {
+                gizmos.line(a, b, color);
             }
         }
     }
@@ -3931,6 +4147,7 @@ pub fn editor_draw(ed: Res<Editor>, play: Option<Res<PlayState>>, mut gizmos: Gi
             Piece::Hill(_) => LAND_COLOR,
             Piece::Water(_) => WATER_COLOR,
             Piece::Cut(_) => CUT_COLOR,
+            Piece::Paint(_) => LAND_COLOR,
             Piece::Camera(_) => CAMERA_COLOR,
             Piece::Lamp(l) => Color::srgb_u8(l.colour[0], l.colour[1], l.colour[2]),
             Piece::HazeZone(_) => HAZE_COLOR,
@@ -4190,6 +4407,8 @@ pub fn sync_solids(
         let rot = rotation(&s.place);
         let (mesh, at) = match s.shape {
             Shape::Ramp => (wedge(wd, h, d), Vec3::from(s.place.at)),
+            Shape::Cylinder => (crate::quest_view::cylinder_mesh(wd, h, d), Vec3::from(s.place.at)),
+            Shape::Steps => (crate::quest_view::quads_mesh(&crate::quest_view::stair_quads(wd, h, d, 0.0), |p, _| [p.x, p.z]), Vec3::from(s.place.at)),
             _ => (Mesh::from(Cuboid::new(wd, h, d)), Vec3::from(s.place.point([0.0, h / 2.0, 0.0]))),
         };
         let mut part = commands.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(look), Transform::from_translation(at).with_rotation(rot), SolidPart));
@@ -4337,7 +4556,7 @@ fn script_view(ed: &mut Editor, play: &crate::play::Play, dev: &mut DevMenu, cam
                 let reach = match p {
                     // An event with no area has no place.
                     Piece::Event(e) if e.trigger != neopets_sim::level_edit::Trigger::Area => continue,
-                    Piece::Solid(_) | Piece::Hill(_) | Piece::Water(_) | Piece::Cut(_) | Piece::Event(_) | Piece::Door(_) => place.size[0].max(place.size[2]) * 0.5,
+                    Piece::Solid(_) | Piece::Hill(_) | Piece::Water(_) | Piece::Cut(_) | Piece::Event(_) | Piece::Door(_) | Piece::Paint(_) => place.size[0].max(place.size[2]) * 0.5,
                     Piece::Boss(b) => b.near.max(3.0),
                     _ => 1.0,
                 };
@@ -4531,6 +4750,18 @@ pub fn editor_script(
         ["defeat"] => println!("script: defeat: {} acted on in world {}", play.dev_kill_enemies(), play.world.pack),
         ["fight"] => println!("script: {}", play.fight_report()),
         ["lights"] => println!("script: hero lights {}", play.light_summary()),
+        // The hero put on a spot, facing +z (for checks at places he can't walk to quickly).
+        ["hero", "to", x, y, z] => match (x.parse::<f32>(), y.parse::<f32>(), z.parse::<f32>()) {
+            (Ok(x), Ok(y), Ok(z)) => play.player.loco.teleport([x, y, z], [0.0, 0.0, 1.0]),
+            _ => println!("script: hero to X Y Z"),
+        },
+        // The level's collision shapes near the hero.
+        ["near", r] => {
+            let p = play.player.loco.position();
+            for l in play.world.near_report(p, r.parse().unwrap_or(10.0)) {
+                println!("script: near: {l}");
+            }
+        }
         // Where the camera is, and the points' looping sounds: playing or not (a hidden window's sound is off).
         ["anims", who] => {
             let who = if who.eq_ignore_ascii_case("hero") { None } else { who.parse::<u32>().ok() };

@@ -316,7 +316,10 @@ fn land_meshes(hills: &[neopets_sim::level_edit::Hill], more: &[[f32; 4]]) -> (M
         let tiny = mesh(vec![[0.0, -1000.0, 0.0], [0.0, -1000.0, 0.01], [0.01, -1000.0, 0.0]], vec![[0.0, 1.0, 0.0]; 3], vec![0, 1, 2]);
         return (rects(&[[-HALF, -HALF, HALF, HALF]]), tiny);
     }
-    let bounds: Vec<[f32; 4]> = hills.iter().map(|h| h.bounds()).chain(more.iter().copied()).collect();
+    let bounds: Vec<[f32; 4]> = hills.iter().filter(|h| !h.is_rock()).map(|h| h.bounds()).chain(more.iter().copied()).collect();
+    if bounds.is_empty() {
+        return land_meshes(&[], &[]);
+    }
     let lo_x = bounds.iter().map(|b| b[0]).fold(f32::MAX, f32::min).max(-HALF);
     let lo_z = bounds.iter().map(|b| b[1]).fold(f32::MAX, f32::min).max(-HALF);
     let hi_x = bounds.iter().map(|b| b[2]).fold(f32::MIN, f32::max).min(HALF);
@@ -920,4 +923,378 @@ pub fn path_material(materials: &mut Assets<StandardMaterial>, images: &mut Asse
         depth_bias: 40.0,
         ..default()
     })
+}
+
+/// A flat face of four corners (in turn round it) and its outward normal.
+pub(crate) type Quad = ([Vec3; 4], Vec3);
+
+/// The six faces of a block from its low to its high corner.
+pub(crate) fn block_quads(lo: Vec3, hi: Vec3) -> [Quad; 6] {
+    let c = |x: bool, y: bool, z: bool| Vec3::new(if x { hi.x } else { lo.x }, if y { hi.y } else { lo.y }, if z { hi.z } else { lo.z });
+    let (f, t) = (false, true);
+    [
+        ([c(f, t, f), c(f, t, t), c(t, t, t), c(t, t, f)], Vec3::Y),
+        ([c(f, f, f), c(t, f, f), c(t, f, t), c(f, f, t)], Vec3::NEG_Y),
+        ([c(f, f, f), c(f, t, f), c(t, t, f), c(t, f, f)], Vec3::NEG_Z),
+        ([c(f, f, t), c(t, f, t), c(t, t, t), c(f, t, t)], Vec3::Z),
+        ([c(f, f, f), c(f, f, t), c(f, t, t), c(f, t, f)], Vec3::NEG_X),
+        ([c(t, f, f), c(t, t, f), c(t, t, t), c(t, f, t)], Vec3::X),
+    ]
+}
+
+/// One mesh of faces, each wound to face along its normal, with flat normals and `uv` of each corner (from the
+/// corner and the normal).
+pub(crate) fn quads_mesh(quads: &[Quad], uv: impl Fn(Vec3, Vec3) -> [f32; 2]) -> Mesh {
+    use bevy::asset::RenderAssetUsages;
+    use bevy::mesh::{Indices, PrimitiveTopology};
+    let (mut pos, mut nor, mut uvs, mut ix) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    for (corners, n) in quads {
+        let mut c = *corners;
+        if (c[1] - c[0]).cross(c[2] - c[0]).dot(*n) < 0.0 {
+            c.reverse();
+        }
+        let base = pos.len() as u32;
+        for p in c {
+            pos.push(p.to_array());
+            nor.push(n.to_array());
+            uvs.push(uv(p, *n));
+        }
+        ix.extend([base, base + 1, base + 2, base, base + 2, base + 3]);
+    }
+    let mut m = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
+    m.insert_attribute(Mesh::ATTRIBUTE_POSITION, pos);
+    m.insert_attribute(Mesh::ATTRIBUTE_NORMAL, nor);
+    m.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
+    m.insert_indices(Indices::U32(ix));
+    m
+}
+
+/// A flight of steps in its own frame (`level_edit::stair_treads`), `w` wide: each tread a block from `foot` up to its
+/// top.
+pub(crate) fn stair_quads(w: f32, h: f32, d: f32, foot: f32) -> Vec<Quad> {
+    let x = w.abs() * 0.5;
+    neopets_sim::level_edit::stair_treads(h.abs(), d.abs()).into_iter().flat_map(|(z0, z1, top)| block_quads(Vec3::new(-x, foot, z0), Vec3::new(x, top, z1))).collect()
+}
+
+/// An upright oval cylinder in its own frame, from its bottom (y 0) up to `h`, `w` by `d` across: smooth round its
+/// side, flat ends.
+pub(crate) fn cylinder_mesh(w: f32, h: f32, d: f32) -> Mesh {
+    use bevy::asset::RenderAssetUsages;
+    use bevy::mesh::{Indices, PrimitiveTopology};
+    const N: usize = 32;
+    let (a, b) = ((w * 0.5).abs().max(1e-3), (d * 0.5).abs().max(1e-3));
+    let (mut pos, mut nor, mut uv, mut ix) = (Vec::new(), Vec::new(), Vec::new(), Vec::<u32>::new());
+    let ring: Vec<(f32, f32)> = (0..=N).map(|k| (k as f32 / N as f32 * std::f32::consts::TAU).sin_cos()).map(|(s, c)| (c, s)).collect();
+    // The side: each corner's normal square to the oval there.
+    for (k, &(c, s)) in ring.iter().enumerate() {
+        let n = Vec3::new(c / a, 0.0, s / b).normalize_or(Vec3::X);
+        for y in [0.0, h] {
+            pos.push([a * c, y, b * s]);
+            nor.push(n.to_array());
+            uv.push([k as f32 / N as f32 * 4.0, if y == 0.0 { h / 2.0 } else { 0.0 }]);
+        }
+    }
+    for k in 0..N as u32 {
+        let (b0, t0, b1, t1) = (2 * k, 2 * k + 1, 2 * k + 2, 2 * k + 3);
+        ix.extend([b0, t0, t1, b0, t1, b1]);
+    }
+    // The ends: a fan round each middle.
+    for (y, up) in [(h, true), (0.0, false)] {
+        let mid = pos.len() as u32;
+        pos.push([0.0, y, 0.0]);
+        nor.push([0.0, if up { 1.0 } else { -1.0 }, 0.0]);
+        uv.push([0.5, 0.5]);
+        for &(c, s) in &ring {
+            pos.push([a * c, y, b * s]);
+            nor.push([0.0, if up { 1.0 } else { -1.0 }, 0.0]);
+            uv.push([0.5 + c * 0.5, 0.5 + s * 0.5]);
+        }
+        for k in 0..N as u32 {
+            let (p, q) = (mid + 1 + k, mid + 2 + k);
+            ix.extend(if up { [mid, q, p] } else { [mid, p, q] });
+        }
+    }
+    let mut m = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
+    m.insert_attribute(Mesh::ATTRIBUTE_POSITION, pos);
+    m.insert_attribute(Mesh::ATTRIBUTE_NORMAL, nor);
+    m.insert_attribute(Mesh::ATTRIBUTE_UV_0, uv);
+    m.insert_indices(Indices::U32(ix));
+    m
+}
+
+/// The floor's look as a material (`ground_image`): one copy of the picture every 16 units, by the floor's own picture
+/// coordinates (`land_meshes`).
+fn floor_material(images: &mut Assets<Image>, ground: u32) -> StandardMaterial {
+    StandardMaterial {
+        base_color_texture: Some(images.add(ground_image(ground))),
+        perceptual_roughness: 1.0,
+        reflectance: if ground == 3 { 0.3 } else { 0.08 },
+        uv_transform: bevy::math::Affine2::from_scale(Vec2::splat(2.0 * HALF / 16.0)),
+        ..default()
+    }
+}
+
+/// The floor's picture coordinates at (x, z).
+fn floor_uv(x: f32, z: f32) -> [f32; 2] {
+    [(x + HALF) / (2.0 * HALF), (z + HALF) / (2.0 * HALF)]
+}
+
+/// A user's world's rock (its cliffs, caves, tunnels and steps), drawn.
+#[derive(Component)]
+pub struct RockPart;
+
+/// Each frame: a user's world's rock, built again when its hills or its ground change (this build's own look): the
+/// blocks' tops in the ground's look, their sides and undersides in rough stone (`rock_image`).
+#[allow(clippy::too_many_arguments)]
+pub fn sync_rocks(
+    mut commands: Commands,
+    play: Option<Res<crate::PlayState>>,
+    parts: Query<Entity, With<RockPart>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut images: ResMut<Assets<Image>>,
+    mut built: Local<Option<(u32, u64, u32)>>,
+    mut looks: Local<std::collections::HashMap<u32, (Handle<StandardMaterial>, Handle<StandardMaterial>)>>,
+) {
+    let key = play.as_ref().map(|p| {
+        let w = &p.play.world;
+        (w.pack, w.land_gen, w.user_level.clone().unwrap_or_default().ground)
+    });
+    if *built == key {
+        return;
+    }
+    *built = key;
+    for e in &parts {
+        commands.entity(e).despawn();
+    }
+    let Some(play) = play else { return };
+    let w = &play.play.world;
+    if !crate::play::quests::is_user_world(w.pack) {
+        return;
+    }
+    let hills = &w.user_hills;
+    let (mut tops, mut sides) = (Vec::new(), Vec::new());
+    for r in hills.iter().filter(|h| h.is_rock()) {
+        let p = r.rock_place(hills);
+        let [ax, ay, az] = p.axes().map(Vec3::from);
+        let foot = r.rock_foot(hills);
+        for (lo, hi) in r.rock_blocks(foot) {
+            for (c, n) in block_quads(Vec3::from(lo), Vec3::from(hi)) {
+                // Under the ground: a block's bottom on its foot.
+                if n.y < -0.5 && lo[1] <= foot + 1e-4 {
+                    continue;
+                }
+                let q = (c.map(|v| Vec3::from(p.point(v.to_array()))), ax * n.x + ay * n.y + az * n.z);
+                if q.1.y > 0.7 { tops.push(q) } else { sides.push(q) }
+            }
+        }
+    }
+    if tops.is_empty() && sides.is_empty() {
+        return;
+    }
+    let ground = w.user_level.clone().unwrap_or_default().ground;
+    let (top_look, side_look) = looks
+        .entry(ground)
+        .or_insert_with(|| {
+            let stone = StandardMaterial { base_color_texture: Some(images.add(rock_image(ground))), perceptual_roughness: 0.95, reflectance: 0.12, ..default() };
+            (materials.add(floor_material(&mut images, ground)), materials.add(stone))
+        })
+        .clone();
+    if !tops.is_empty() {
+        let mesh = quads_mesh(&tops, |p, _| floor_uv(p.x, p.z));
+        commands.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(top_look), Transform::IDENTITY, RockPart));
+    }
+    if !sides.is_empty() {
+        // One copy of the stone every 6 units, laid across each face by its main direction.
+        let mesh = quads_mesh(&sides, |p, n| {
+            let a = n.abs();
+            let (u, v) = if a.y >= a.x.max(a.z) { (p.x, p.z) } else if a.x > a.z { (p.z, -p.y) } else { (p.x, -p.y) };
+            [u / 6.0, v / 6.0]
+        });
+        commands.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(side_look), Transform::IDENTITY, RockPart));
+    }
+}
+
+/// A rock face's picture (this build's own art): rough stone in wavy layers with cracks, coloured to go with the world's
+/// ground (sandstone by sand, cold grey by snow, near black by dark, earthy by dirt, grey stone by the others).
+fn rock_image(ground: u32) -> Image {
+    const N: u32 = 128;
+    let (a, b): ([f32; 3], [f32; 3]) = match ground {
+        2 => ([0.60, 0.46, 0.31], [0.78, 0.63, 0.44]),
+        3 => ([0.50, 0.54, 0.60], [0.70, 0.74, 0.80]),
+        4 => ([0.34, 0.27, 0.20], [0.52, 0.43, 0.33]),
+        5 => ([0.13, 0.12, 0.14], [0.27, 0.26, 0.29]),
+        _ => ([0.36, 0.35, 0.33], [0.56, 0.54, 0.50]),
+    };
+    let mut rgba = Vec::with_capacity((N * N * 4) as usize);
+    for y in 0..N {
+        for x in 0..N {
+            let wave = smooth(x, 0, 32, N, 21) * 12.0;
+            let band = smooth(0, (y + wave as u32) % N, 16, N, 22);
+            let grain = 0.5 * smooth(x, y, 8, N, 23) + 0.5 * hash01(x, y, 24);
+            let mut c = mix(a, b, (0.55 * band + 0.45 * grain).clamp(0.0, 1.0));
+            if (smooth(x, y, 32, N, 25) - 0.5).abs() < 0.02 || (smooth(x, y, 16, N, 26) - 0.5).abs() < 0.012 {
+                c = c.map(|v| v * 0.6);
+            }
+            rgba.extend(c.iter().map(|v| (v.clamp(0.0, 1.0) * 255.0) as u8));
+            rgba.push(255);
+        }
+    }
+    let mut image = crate::graphics::with_mipmaps(crate::rgba_image(N, N, rgba));
+    use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSamplerDescriptor};
+    image.sampler = crate::graphics::world_sampler(ImageSamplerDescriptor {
+        address_mode_u: ImageAddressMode::Repeat,
+        address_mode_v: ImageAddressMode::Repeat,
+        mag_filter: ImageFilterMode::Linear,
+        min_filter: ImageFilterMode::Linear,
+        ..default()
+    });
+    image
+}
+
+/// Ground paint, drawn.
+#[derive(Component)]
+pub struct PaintPart;
+
+/// How many paints are kept apart by their order (a later one drawn over an earlier one); those after share the last
+/// place.
+const PAINT_LAYERS: usize = 20;
+
+/// Each frame: the current world's ground paint, built again when it or the hills change (this build's own look): the
+/// floor's picture in the paint's look over the ground, its mesh cut along its ragged edge (`paint_mesh`), each paint
+/// a little higher than the one before it so the later is drawn over the earlier.
+#[allow(clippy::too_many_arguments)]
+pub fn sync_paint(
+    mut commands: Commands,
+    play: Option<Res<crate::PlayState>>,
+    parts: Query<Entity, With<PaintPart>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut images: ResMut<Assets<Image>>,
+    mut built: Local<Option<(u32, Vec<(u32, neopets_sim::level_edit::Paint)>, u64)>>,
+    mut looks: Local<std::collections::HashMap<(u32, usize), Handle<StandardMaterial>>>,
+) {
+    let key = play.as_ref().map(|p| {
+        let w = &p.play.world;
+        (w.pack, w.user_paints.clone(), w.land_gen)
+    });
+    if *built == key {
+        return;
+    }
+    *built = key;
+    for e in &parts {
+        commands.entity(e).despawn();
+    }
+    let Some(play) = play else { return };
+    let w = &play.play.world;
+    for (rank, (_, p)) in w.user_paints.iter().enumerate() {
+        let rank = rank.min(PAINT_LAYERS - 1);
+        let look = looks
+            .entry((p.look, rank))
+            .or_insert_with(|| {
+                let mut m = floor_material(&mut images, p.look);
+                m.depth_bias = 10.0 + rank as f32;
+                materials.add(m)
+            })
+            .clone();
+        let floor = |x: f32, z: f32, c: f32| {
+            let h = w.probe_land(x, z, c);
+            h.found.then_some((h.height, h.normal))
+        };
+        if let Some(mesh) = paint_mesh(p, 0.015 + 0.001 * rank as f32, floor) {
+            commands.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(look), Transform::IDENTITY, bevy::light::NotShadowCaster, PaintPart));
+        }
+    }
+}
+
+/// A paint's mesh: a grid over its rectangle, a third of a unit a cell or more (200 cells across at most), each corner
+/// on the ground under it (`floor`: the height and normal there, found from the paint's height up to its size's y
+/// above it) and `lift` over it, cut along its edge: where its reach (`Paint::reach`, made ragged by `ragged`) is 1,
+/// found along each cell side between a corner inside and one outside. A cell's triangle with a corner where no
+/// ground is, or across a step of more than a unit, is left out.
+fn paint_mesh(p: &neopets_sim::level_edit::Paint, lift: f32, floor: impl Fn(f32, f32, f32) -> Option<(f32, [f32; 3])>) -> Option<Mesh> {
+    use bevy::asset::RenderAssetUsages;
+    use bevy::mesh::{Indices, PrimitiveTopology};
+    let [w, h, d] = p.place.size.map(f32::abs);
+    let cell = (w.max(d) / 200.0).max(0.35);
+    let (nx, nz) = (((w / cell).ceil() as usize).max(1), ((d / cell).ceil() as usize).max(1));
+    let (s, c) = p.place.turn[0].to_radians().sin_cos();
+    let ceiling = p.place.at[1] + h;
+    // Each corner: its place, normal and picture coordinates, how far inside the edge it is (below 0 outside) and
+    // whether ground is under it.
+    let (mut pos, mut nor, mut uv, mut inside, mut ok) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    for j in 0..=nz {
+        for i in 0..=nx {
+            let (lx, lz) = (w * (i as f32 / nx as f32 - 0.5), d * (j as f32 / nz as f32 - 0.5));
+            let (x, z) = (p.place.at[0] + lx * c + lz * s, p.place.at[2] - lx * s + lz * c);
+            inside.push(1.0 - p.reach(x, z) - 0.08 * (ragged(x, z) * 2.0 - 1.0));
+            let f = floor(x, z, ceiling);
+            ok.push(f.is_some());
+            let (y, n) = f.unwrap_or((p.place.at[1], [0.0, 1.0, 0.0]));
+            pos.push(Vec3::new(x, y + lift, z));
+            nor.push(Vec3::from(n));
+            uv.push(Vec2::from(floor_uv(x, z)));
+        }
+    }
+    let at = |i: usize, j: usize| j * (nx + 1) + i;
+    let mut ix: Vec<u32> = Vec::new();
+    for j in 0..nz {
+        for i in 0..nx {
+            for tri in [[at(i, j), at(i, j + 1), at(i + 1, j + 1)], [at(i, j), at(i + 1, j + 1), at(i + 1, j)]] {
+                if tri.iter().any(|&k| !ok[k]) || tri.iter().all(|&k| inside[k] < 0.0) {
+                    continue;
+                }
+                let ys = tri.map(|k| pos[k].y);
+                if ys.iter().fold(f32::MIN, |a, &b| a.max(b)) - ys.iter().fold(f32::MAX, |a, &b| a.min(b)) > 1.0 {
+                    continue;
+                }
+                if tri.iter().all(|&k| inside[k] >= 0.0) {
+                    ix.extend(tri.map(|k| k as u32));
+                    continue;
+                }
+                // The part inside: the corners inside, and where each side crosses the edge (a new corner part way
+                // along it), in turn; then a fan of triangles over them.
+                let mut part: Vec<u32> = Vec::with_capacity(4);
+                for e in 0..3 {
+                    let (a, b) = (tri[e], tri[(e + 1) % 3]);
+                    if inside[a] >= 0.0 {
+                        part.push(a as u32);
+                    }
+                    if (inside[a] >= 0.0) != (inside[b] >= 0.0) {
+                        let t = inside[a] / (inside[a] - inside[b]);
+                        part.push(pos.len() as u32);
+                        pos.push(pos[a].lerp(pos[b], t));
+                        nor.push(nor[a].lerp(nor[b], t).normalize_or(Vec3::Y));
+                        uv.push(uv[a].lerp(uv[b], t));
+                    }
+                }
+                for k in 1..part.len().saturating_sub(1) {
+                    ix.extend([part[0], part[k], part[k + 1]]);
+                }
+            }
+        }
+    }
+    if ix.is_empty() {
+        return None;
+    }
+    let mut m = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
+    m.insert_attribute(Mesh::ATTRIBUTE_POSITION, pos.into_iter().map(|v| v.to_array()).collect::<Vec<_>>());
+    m.insert_attribute(Mesh::ATTRIBUTE_NORMAL, nor.into_iter().map(|v| v.to_array()).collect::<Vec<_>>());
+    m.insert_attribute(Mesh::ATTRIBUTE_UV_0, uv.into_iter().map(|v| v.to_array()).collect::<Vec<_>>());
+    m.insert_indices(Indices::U32(ix));
+    Some(m)
+}
+
+/// Smooth noise from 0 to 1 over the ground: blobs about a unit and a half across, with smaller ones (0.8) over them.
+fn ragged(x: f32, z: f32) -> f32 {
+    let octave = |x: f32, z: f32, s: u32| {
+        let (fx, fz) = (x.floor(), z.floor());
+        let (tx, tz) = (x - fx, z - fz);
+        let (sx, sz) = (tx * tx * (3.0 - 2.0 * tx), tz * tz * (3.0 - 2.0 * tz));
+        let v = |i: f32, j: f32| hash01(i as i32 as u32, j as i32 as u32, s);
+        let top = v(fx, fz) * (1.0 - sx) + v(fx + 1.0, fz) * sx;
+        let bottom = v(fx, fz + 1.0) * (1.0 - sx) + v(fx + 1.0, fz + 1.0) * sx;
+        top * (1.0 - sz) + bottom * sz
+    };
+    0.65 * octave(x / 1.5, z / 1.5, 31) + 0.35 * octave(x / 0.8, z / 0.8, 32)
 }
