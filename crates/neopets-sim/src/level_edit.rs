@@ -310,7 +310,13 @@ pub enum Action {
     /// A model the user added moves to point `point` of this world (its place and turn) over `seconds` (0: at once),
     /// for the rest of the visit; with `wait`, the actions after it wait until it gets there.
     Move { id: u32, point: u32, seconds: f32, wait: bool },
+    /// The camera rides along path `path` over `seconds`, `up` above it, facing along it (or at the hero, `look`),
+    /// as a keyed camera track (SPEC-0027 Scripted cameras); the actions after it wait until it ends.
+    Ride { path: u32, seconds: f32, up: f32, look: bool },
 }
+
+/// How high a `ride` camera goes above its path when the file doesn't say.
+pub const RIDE_UP: f32 = 2.0;
 
 /// How many movies the game's table names (SPEC-0026 Movie name table).
 pub const MOVIES: u32 = 92;
@@ -327,10 +333,77 @@ pub struct Event {
     pub actions: Vec<Action>,
 }
 
-/// An entry point: where a `go` action puts the hero, facing along its turn.
+/// An entry point: where a `go` action puts the hero, facing along its turn. It can also be a looping sound's place.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Point {
     pub place: Place,
+    pub sound: Option<PointSound>,
+}
+
+/// A looping sound at a point, played as the game plays its placed sound emitters (SPEC-0031 Placed sound emitters):
+/// cue `cue` of the area sound bank the world's music brings, heard within `radius` (full volume within `inner`), at
+/// `volume` times the default.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PointSound {
+    pub cue: u32,
+    pub radius: f32,
+    pub inner: f32,
+    pub volume: f32,
+}
+
+/// A point's sound as the file writes it after `sound`: `CUE radius R [inner R0] [volume V]`.
+pub fn point_sound_text(s: &PointSound) -> String {
+    let mut t = format!("{} radius {}", s.cue, s.radius);
+    if s.inner > 0.0 {
+        t.push_str(&format!(" inner {}", s.inner));
+    }
+    if s.volume != 1.0 {
+        t.push_str(&format!(" volume {}", s.volume));
+    }
+    t
+}
+
+fn read_point_sound(c: &mut Cursor) -> Result<PointSound, String> {
+    let cue = c.number("the sound's cue")?;
+    let mut s = PointSound { cue, radius: 0.0, inner: 0.0, volume: 1.0 };
+    loop {
+        match c.peek_bare() {
+            Some("radius") => {
+                c.at += 1;
+                s.radius = c.float("the radius")?;
+            }
+            Some("inner") => {
+                c.at += 1;
+                s.inner = c.float("the inner radius")?;
+            }
+            Some("volume") => {
+                c.at += 1;
+                s.volume = c.float("the volume")?;
+            }
+            _ => break,
+        }
+    }
+    if !(s.radius > 0.0 && s.radius <= 10_000.0) {
+        return Err("a point's sound needs a radius (radius R, more than 0)".into());
+    }
+    if !(0.0..=s.radius).contains(&s.inner) {
+        return Err("a sound's inner radius is 0 to its radius".into());
+    }
+    if !(0.0..=4.0).contains(&s.volume) {
+        return Err("a sound's volume is 0 to 4".into());
+    }
+    Ok(s)
+}
+
+/// A point's sound typed as the file has it after `sound` (empty: none).
+pub fn point_sound_from_text(t: &str) -> Result<Option<PointSound>, String> {
+    if t.trim().is_empty() {
+        return Ok(None);
+    }
+    let mut c = Cursor { words: words(t)?, at: 0 };
+    let s = read_point_sound(&mut c)?;
+    c.end()?;
+    Ok(Some(s))
 }
 
 /// A walking path: a strip of ground `width` across in one of `PATH_LOOKS`, laid along a smooth curve through its
@@ -896,6 +969,9 @@ impl Edits {
                 }
                 Piece::Point(p) => {
                     let _ = write!(s, "point {id}{}", place_text(&Place { size: [1.0; 3], ..p.place }, false));
+                    if let Some(snd) = &p.sound {
+                        let _ = write!(s, " sound {}", point_sound_text(snd));
+                    }
                 }
                 Piece::Save(p) => {
                     let _ = write!(s, "savepoint {id}{}", place_text(&Place { size: [1.0; 3], ..p.place }, false));
@@ -1035,6 +1111,7 @@ pub fn action_text(a: &Action) -> String {
         Action::Sound { cue, at } => format!("sound {cue}{}", at.map_or(String::new(), |p| format!(" {p}"))),
         Action::Haze(h) => haze_text(h),
         Action::Move { id, point, seconds, wait } => format!("move {id} {point} {seconds}{}", if *wait { " wait" } else { "" }),
+        Action::Ride { path, seconds, up, look } => format!("ride {path} {seconds}{}{}", if *up != RIDE_UP { format!(" up {up}") } else { String::new() }, if *look { " look" } else { "" }),
     }
 }
 
@@ -1410,8 +1487,14 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                 }
                 "point" => {
                     let place = c.place()?;
+                    let sound = if c.peek_bare() == Some("sound") {
+                        c.at += 1;
+                        Some(read_point_sound(&mut c)?)
+                    } else {
+                        None
+                    };
                     c.end()?;
-                    Piece::Point(Point { place })
+                    Piece::Point(Point { place, sound })
                 }
                 "savepoint" => {
                     let place = c.place()?;
@@ -1701,6 +1784,23 @@ fn read_action(c: &mut Cursor) -> Result<Action, String> {
             Ok(Action::Sound { cue, at })
         }
         "haze" => Ok(Action::Haze(read_haze(c)?)),
+        "ride" => {
+            let path = c.number("the path")?;
+            let seconds = c.float("the seconds")?;
+            if !(0.1..=600.0).contains(&seconds) {
+                return Err("a ride takes 0.1 to 600 seconds".into());
+            }
+            let mut up = RIDE_UP;
+            if c.peek_bare() == Some("up") {
+                c.at += 1;
+                up = c.float("the height above the path")?;
+            }
+            let look = c.peek_bare() == Some("look");
+            if look {
+                c.at += 1;
+            }
+            Ok(Action::Ride { path, seconds, up, look })
+        }
         "move" => {
             let id = c.number("the model's id")?;
             let point = c.number("the point")?;
@@ -2460,6 +2560,9 @@ pub fn check(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>) {
                 Action::Walk { point, .. } | Action::Place { point, .. } | Action::Move { point, .. } | Action::Sound { at: Some(point), .. } if !is(*point, &["point"]) => {
                     err(&mut out, id, format!("event {id} sends someone to point {point}, but {} (add a point line: point {point} at X Y Z turn YAW 0 0)", what(*point)))
                 }
+                Action::Ride { path, .. } if !is(*path, &["path"]) => {
+                    err(&mut out, id, format!("event {id} rides along path {path}, but {} (add a path)", what(*path)))
+                }
                 Action::Camera { id: c, .. } | Action::Glide { id: c, .. } if !is(*c, &["camera"]) => {
                     err(&mut out, id, format!("event {id} uses camera {c}, but {} (add a camera line: camera {c} at X Y Z turn YAW PITCH 0)", what(*c)))
                 }
@@ -2592,11 +2695,12 @@ event 4 box at 5 1 5 size 2 2 2 once if flag 300 off do show 2; flag 300 on; tex
             Action::Sound { .. } => 25,
             Action::Haze(_) => 26,
             Action::Move { .. } => 27,
+            Action::Ride { .. } => 28,
         };
         let examples = [
             "warp 909 0", "go 909 0", "text \"a\"", "say \"a\" \"b\"", "show 1", "hide 1", "flag 1 on", "set a 1", "add a 1", "give 1 1", "take 1 1",
             "money 5", "heal", "quest \"a\" \"b\"", "done \"a\"", "wait 1", "save", "line 909 0", "camera 1 look", "glide 1 2", "camera off", "movie 1",
-            "walk 1 2 wait", "place 1 2", "face hero 1", "sound 3 2", "haze 120 130 140 0.5", "move 1 2 1.5 wait",
+            "walk 1 2 wait", "place 1 2", "face hero 1", "sound 3 2", "haze 120 130 140 0.5", "move 1 2 1.5 wait", "ride 1 4 up 3 look",
         ];
         let mut seen = std::collections::BTreeSet::new();
         for e in examples {
@@ -2606,7 +2710,41 @@ event 4 box at 5 1 5 size 2 2 2 once if flag 300 off do show 2; flag 300 on; tex
             seen.insert(kind(&ev.actions[0]));
             assert!(has(e.split(' ').next().unwrap_or("")), "the guide has no `{e}`");
         }
-        assert_eq!(seen.len(), 28, "an action is missing from the list");
+        assert_eq!(seen.len(), 29, "an action is missing from the list");
+    }
+
+    #[test]
+    fn point_sounds_and_rides_read_write_and_check() {
+        let text = "neo-rs level 1
+point 1 at 0 0 5 turn 0 0 0 sound 12 radius 30 inner 5 volume 0.5
+point 2 at 1 0 5 turn 0 0 0 sound 3 radius 10
+path 3 dirt width 2 points 0 0 0 10 0 0 10 0 10
+event 4 enter once do ride 3 4; ride 3 2.5 up 6 look; ride 1 3
+";
+        let (edits, errors) = Edits::parse(text);
+        assert!(errors.is_empty(), "{errors:?}");
+        let Some(Piece::Point(p)) = edits.pieces.get(&1) else { panic!() };
+        assert_eq!(p.sound, Some(PointSound { cue: 12, radius: 30.0, inner: 5.0, volume: 0.5 }));
+        let Some(Piece::Point(p)) = edits.pieces.get(&2) else { panic!() };
+        assert_eq!(p.sound, Some(PointSound { cue: 3, radius: 10.0, inner: 0.0, volume: 1.0 }));
+        let Some(Piece::Event(e)) = edits.pieces.get(&4) else { panic!() };
+        assert_eq!(
+            e.actions,
+            vec![
+                Action::Ride { path: 3, seconds: 4.0, up: RIDE_UP, look: false },
+                Action::Ride { path: 3, seconds: 2.5, up: 6.0, look: true },
+                Action::Ride { path: 1, seconds: 3.0, up: RIDE_UP, look: false },
+            ]
+        );
+        let (again, errors) = Edits::parse(&edits.write());
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(again, edits);
+        let (_, problems) = check(text, 909, false);
+        assert!(problems.iter().any(|p| p.message.contains("rides along path 1")), "{problems:#?}");
+        // A sound needs a radius; the typed form reads the same.
+        assert!(!Edits::parse("neo-rs level 1\npoint 1 at 0 0 0 sound 4\n").1.is_empty());
+        assert_eq!(point_sound_from_text("12 radius 30 inner 5 volume 0.5"), Ok(Some(PointSound { cue: 12, radius: 30.0, inner: 5.0, volume: 0.5 })));
+        assert_eq!(point_sound_from_text(" "), Ok(None));
     }
 
     #[test]
@@ -3125,7 +3263,7 @@ event 11 enter once do flag 742 on
         assert_eq!(ev(10).actions[1], Action::Go { pack: 91000, point: 9 });
         assert_eq!(ev(11).trigger, Trigger::Enter);
         assert_eq!(ev(11).once, Once::Visit);
-        assert_eq!(e.pieces[&9], Piece::Point(Point { place: Place { at: [0.0, 0.0, -20.0], turn: [180.0, 0.0, 0.0], size: [1.0; 3] } }));
+        assert_eq!(e.pieces[&9], Piece::Point(Point { place: Place { at: [0.0, 0.0, -20.0], turn: [180.0, 0.0, 0.0], size: [1.0; 3] }, sound: None }));
         let text = e.write();
         let (again, errors) = Edits::parse(&text);
         assert_eq!(errors, vec![]);

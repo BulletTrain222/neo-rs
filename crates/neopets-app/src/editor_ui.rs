@@ -184,6 +184,7 @@ pub(crate) enum Hit {
     /// The + menu's camera; the Camera section's field of view, Align with view and View through it.
     CreateCamera,
     CamFov,
+    PointSound,
     CamAlign,
     CamView,
 }
@@ -240,6 +241,7 @@ pub(crate) enum Txt {
     WaterKind,
     WaterBack,
     CamFov,
+    PointSound,
 }
 
 /// A part shown, hidden or moved.
@@ -284,6 +286,8 @@ pub(crate) enum Bit {
     WaterBack,
     /// The Camera section.
     Camera,
+    /// A point's section (its looping sound).
+    Point,
 }
 
 /// One of the picked event area's values that can be typed: its flag test's number, or action k's first or second.
@@ -295,6 +299,7 @@ pub(crate) enum EvField {
     PathWidth,
     /// The picked camera's field of view.
     CamFov,
+    PointSound,
     /// The picked door's world and its point or entry; the picked chest's item or NeoPoints, and the item's count.
     DoorWorld,
     DoorWhere,
@@ -770,6 +775,13 @@ pub(crate) fn spawn(commands: &mut Commands) {
                     });
                 });
                 // A camera's settings (as Unity's Camera component).
+                // A point's looping sound (as an Audio Source on an empty object in Unity).
+                body.spawn((Node { flex_direction: FlexDirection::Column, row_gap: px(3), margin: UiRect::top(px(8)), ..default() }, Bit::Point)).with_children(|t| {
+                    t.spawn(Node { height: px(22), flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(6), ..default() }).with_children(|r| {
+                        r.spawn((Text::new("Sound"), font(12.0), TextColor(TEXT), TextLayout::no_wrap(), Node { width: px(96), flex_shrink: 0.0, ..default() }));
+                        field(r, Some(170.0), Hit::PointSound, Txt::PointSound);
+                    });
+                });
                 body.spawn((Node { flex_direction: FlexDirection::Column, row_gap: px(3), margin: UiRect::top(px(8)), ..default() }, Bit::Camera)).with_children(|t| {
                     t.spawn((Node { height: px(22), flex_direction: FlexDirection::Row, align_items: AlignItems::Center, padding: UiRect::left(px(6)), ..default() }, BackgroundColor(TAB))).with_children(|h| {
                         h.spawn((Text::new("Camera"), font(13.0), TextColor(TEXT), TextLayout::no_wrap()));
@@ -1283,6 +1295,12 @@ fn ev_field(ed: &Editor, field: EvField) -> Option<(String, Typed)> {
     if field == EvField::PathWidth {
         return picked_path(ed).map(|(_, _, x)| (number(x.width), Typed::Seconds));
     }
+    if field == EvField::PointSound {
+        return match picked_piece(ed) {
+            Some(Piece::Point(p)) => Some((p.sound.as_ref().map_or(String::new(), neopets_sim::level_edit::point_sound_text), Typed::Words)),
+            _ => None,
+        };
+    }
     if field == EvField::CamFov {
         return match picked_piece(ed) {
             Some(Piece::Camera(k)) => Some((number(k.fov), Typed::Seconds)),
@@ -1294,7 +1312,7 @@ fn ev_field(ed: &Editor, field: EvField) -> Option<(String, Typed)> {
     }
     let (_, e) = picked_event(ed)?;
     match field {
-        EvField::WorldName | EvField::Name | EvField::PathWidth | EvField::CamFov | EvField::DoorWorld | EvField::DoorWhere | EvField::ChestA | EvField::ChestB => None,
+        EvField::WorldName | EvField::Name | EvField::PathWidth | EvField::CamFov | EvField::PointSound | EvField::DoorWorld | EvField::DoorWhere | EvField::ChestA | EvField::ChestB => None,
         EvField::Target => match &e.trigger {
             Trigger::Talk(t) | Trigger::Pickup(t) | Trigger::Defeat(t) | Trigger::Locked(t) => Some((t.to_string(), Typed::Count)),
             Trigger::Town(n) => Some((n.clone(), Typed::Words)),
@@ -1350,6 +1368,21 @@ fn commit_ev_typing(ed: &mut Editor, play: &mut crate::play::Play) {
         }
         return;
     }
+    if field == EvField::PointSound {
+        match neopets_sim::level_edit::point_sound_from_text(&text) {
+            Ok(s) => {
+                if !matches!(picked_piece(ed), Some(Piece::Point(p)) if p.sound == s) {
+                    piece_change(ed, play, |p| {
+                        if let Piece::Point(pt) = p {
+                            pt.sound = s;
+                        }
+                    });
+                }
+            }
+            Err(e) => ed.say(format!("{e} (CUE radius R [inner R0] [volume V], or nothing for none)")),
+        }
+        return;
+    }
     if field == EvField::CamFov {
         match text.trim().parse::<f32>() {
             Ok(v) if v.is_finite() => {
@@ -1377,7 +1410,7 @@ fn commit_ev_typing(ed: &mut Editor, play: &mut crate::play::Play) {
     let mut err = None;
     event_change(ed, play, |e| {
         err = match field {
-            EvField::WorldName | EvField::Name | EvField::PathWidth | EvField::CamFov | EvField::DoorWorld | EvField::DoorWhere | EvField::ChestA | EvField::ChestB => None,
+            EvField::WorldName | EvField::Name | EvField::PathWidth | EvField::CamFov | EvField::PointSound | EvField::DoorWorld | EvField::DoorWhere | EvField::ChestA | EvField::ChestB => None,
             EvField::Target => match (&mut e.trigger, text.trim().parse::<u32>()) {
                 (Trigger::Town(n), _) => {
                     *n = text.trim().to_string();
@@ -1578,6 +1611,11 @@ fn action_text(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::Ad
             h => neopets_sim::level_edit::haze_text(h).trim_start_matches("haze ").to_string(),
         }, false),
         (EvAction::Move { id, .. }, false) => (format!("{id}  {}", thing_name(ed, play, win, *id)), false),
+        (EvAction::Ride { path, .. }, false) => match ed.edits.pieces.get(path) {
+            Some(Piece::Path(_)) => (format!("path {path}"), false),
+            _ => (format!("path {path} (not found)"), true),
+        },
+        (EvAction::Ride { seconds, up, look, .. }, true) => (format!("over {seconds} s, {up} up{}", if *look { ", looking at the hero" } else { "" }), false),
         (EvAction::Move { point, seconds, wait, .. }, true) => (format!("to point {point} over {seconds} s{}", if *wait { ", waiting" } else { "" }), false),
         _ => (String::new(), true),
     }
@@ -1780,7 +1818,7 @@ pub fn ui_input(
     if ed.typing.is_some() && !matches!(hit, Some(Hit::Value(_))) {
         commit_typing(&mut ed, play);
     }
-    if ed.ev_typing.is_some() && !matches!(hit, Some(Hit::WorldName | Hit::EvTarget | Hit::TestA(_) | Hit::TestB(_) | Hit::ActA(_) | Hit::ActB(_) | Hit::Rename | Hit::PathWidth | Hit::CamFov | Hit::DoorWorld | Hit::DoorWhere | Hit::ChestA | Hit::ChestB)) {
+    if ed.ev_typing.is_some() && !matches!(hit, Some(Hit::WorldName | Hit::EvTarget | Hit::TestA(_) | Hit::TestB(_) | Hit::ActA(_) | Hit::ActB(_) | Hit::Rename | Hit::PathWidth | Hit::CamFov | Hit::PointSound | Hit::DoorWorld | Hit::DoorWhere | Hit::ChestA | Hit::ChestB)) {
         commit_ev_typing(&mut ed, play);
     }
     if ed.search.is_some() && !matches!(hit, Some(Hit::HierSearch | Hit::ProjSearch)) {
@@ -1874,6 +1912,7 @@ pub fn ui_input(
         Hit::CamAlign => crate::level_editor::camera_align(&mut ed, play, &camera),
         Hit::CamView => crate::level_editor::camera_view(&mut ed, &mut dev),
         Hit::CamFov => ev_click(&mut ed, play, EvField::CamFov),
+        Hit::PointSound => ev_click(&mut ed, play, EvField::PointSound),
         Hit::BreakOnce => piece_change(&mut ed, play, |p| {
             if let Piece::Breakable(b) = p {
                 b.once = !b.once;
@@ -2529,6 +2568,14 @@ pub fn ui_show(
                 (_, Some(Piece::Camera(k))) => (number(k.fov), TEXT),
                 _ => (String::new(), DIM),
             },
+            Txt::PointSound => match (&ed.ev_typing, picked_piece(ed)) {
+                (Some((EvField::PointSound, text)), _) => (typing_shown(text), Color::WHITE),
+                (_, Some(Piece::Point(p))) => match &p.sound {
+                    Some(s) => (neopets_sim::level_edit::point_sound_text(s), TEXT),
+                    None => ("None (type: CUE radius R)".to_string(), DIM),
+                },
+                _ => (String::new(), DIM),
+            },
             Txt::PathLoop => (picked_path(ed).map_or("", |(_, _, x)| if x.closed { "Joined (a loop)" } else { "Open" }).to_string(), TEXT),
             Txt::PathPoints => (
                 match picked_path(ed) {
@@ -2597,12 +2644,13 @@ pub fn ui_show(
             Hit::EvShape | Hit::EvOnce | Hit::ActKind(_) | Hit::ActDel(_) | Hit::ActAdd | Hit::TestKind(_) | Hit::TestOp(_) | Hit::TestDel(_) | Hit::TestAdd | Hit::CreateEventWhen | Hit::CreatePoint | Hit::CreateWorld | Hit::WorldGround | Hit::WorldSky | Hit::WorldStart => pressed(false),
             Hit::PathLook | Hit::PathLoop | Hit::PathAdd | Hit::PathDel | Hit::Walks | Hit::WorldMusic | Hit::WorldLight | Hit::WorldHaze | Hit::SolidSeen => pressed(false),
             Hit::DoorBy | Hit::DoorPrompt | Hit::ChestBack | Hit::ChestOn | Hit::ChestGives | Hit::BreakOnce | Hit::HillShape | Hit::WaterKind | Hit::WaterBack | Hit::CamAlign | Hit::CamView => pressed(false),
-            Hit::WorldName | Hit::EvTarget | Hit::TestA(_) | Hit::TestB(_) | Hit::ActA(_) | Hit::ActB(_) | Hit::Rename | Hit::PathWidth | Hit::CamFov | Hit::DoorWorld | Hit::DoorWhere | Hit::ChestA | Hit::ChestB => {
+            Hit::WorldName | Hit::EvTarget | Hit::TestA(_) | Hit::TestB(_) | Hit::ActA(_) | Hit::ActB(_) | Hit::Rename | Hit::PathWidth | Hit::CamFov | Hit::PointSound | Hit::DoorWorld | Hit::DoorWhere | Hit::ChestA | Hit::ChestB => {
                 let field = match *h {
                     Hit::WorldName => EvField::WorldName,
                     Hit::Rename => EvField::Name,
                     Hit::PathWidth => EvField::PathWidth,
                     Hit::CamFov => EvField::CamFov,
+                    Hit::PointSound => EvField::PointSound,
                     Hit::DoorWorld => EvField::DoorWorld,
                     Hit::DoorWhere => EvField::DoorWhere,
                     Hit::ChestA => EvField::ChestA,
@@ -2706,6 +2754,7 @@ pub fn ui_show(
             Bit::Water => matches!(picked_piece(ed), Some(Piece::Water(_))),
             Bit::WaterBack => matches!(picked_piece(ed), Some(Piece::Water(w)) if w.deep),
             Bit::Camera => matches!(picked_piece(ed), Some(Piece::Camera(_))),
+            Bit::Point => matches!(picked_piece(ed), Some(Piece::Point(_))),
             Bit::Walks => ed.selected.and_then(|s| if let Sel::Piece(id) = s { ed.added(id) } else { None }).is_some_and(|a| matches!(a.thing, Thing::Character { .. })),
             Bit::Marquee => match ed.marquee {
                 Some((a, b)) => {

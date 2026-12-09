@@ -385,7 +385,25 @@ names a piece. `music KEY` (a user's world) is a disc world's music record's key
    tint (pictures), a lily pad rising 2 and turning 45 degrees over 2 s with the hero carried up on it, the swamp's
    lights changing the hero's colours, and both sounds starting in a visible window (a hidden window has its
    sound off, so a cue never starts there).
-17. **Later:** see "Toward the whole game" below for the order.
+17. **Looping sounds and a camera on a path** (built 2026-12-09, after the user's "Do both"):
+   - A point can carry a looping sound, as an Audio Source on an empty object in Unity: `point ID at ... sound CUE
+     radius R [inner R0] [volume V]`, and a Sound row in the point's Inspector section. The points' sounds join the
+     world's own placed sound emitters (World `ambients`, after `own_ambients`) and are played by the game's rules
+     (SPEC-0031 Placed sound emitters): the area bank the world's music brings, heard within R, full within R0,
+     kept alive while the listener is in range.
+   - The catalogue lists each disc world's looping sounds with the music that brings their bank
+     (`ambience PACK CUE radius R volume F (Area; with music KEY)`, 312 of them).
+   - Event action `ride PATH SECONDS [up H] [look]`: the camera rides along a path's curve (the same curve the ground
+     strip follows), evenly by distance, H above it, facing the way it goes or at the hero, as a keyed camera track
+     (SPEC-0027 Scripted cameras), the next actions waiting until it ends. Ride in the Inspector's action list.
+   - Test script commands `eye` (where the camera is) and `sounds` (the area bank, the listener, each point's sound
+     with its tries and whether it plays).
+   Verified on the disc: a 12 s ride round a four-point path (start, corners, end and timing; pictures), `look`
+   facing the hero's head, and Western Brightvale's cue 3 starting and playing on in a user's world with its music.
+   Found: the user's saved Sound settings have Ambience at Off, which silences every placed sound, the disc's own
+   too; and some catalogue cues are empty in their bank (Bogshot's 2 and 6, Brightvale's 1), refused by the cue
+   engine, so the disc worlds' own emitters with them are silent in this build as well (R-0337).
+18. **Later:** see "Toward the whole game" below for the order.
 
 ## Toward the whole game
 
@@ -401,8 +419,8 @@ able to recreate the whole game within the editor." What the editor has, against
 | Items, chests, breakables | item pickups; chests (any of the disc's, opened by the game's rule), locked with a key item or sealed by an element as the game's are; breakables (any of the disc's, broken by the game's rules) | a chest's own cameras; breakables in a chain (switch groups) |
 | Doors and travel between worlds, entry records | doors (the game's prompt, fade and trip); warp and go events | a disc world's loading screen when a door goes to one (now the developer warp's way) |
 | Save points | save points (the game's own, glow and all); a Save action | nothing known |
-| Level scripts (story flags, the game's text, cutscenes, camera moves) | events: 9 triggers, 5 tests, 28 actions, quests; the game's lines of text from any world; cameras, cuts and glides; characters and the hero walking, placed and turned; models moving; sounds; haze changes | animating characters in a cutscene, a camera that follows a path, timers and counters, the game's quest page |
-| Music, sound, sky, light, haze, water | one disc world's music; four skies; the game's sound effects from events; a disc world's character lights; a disc world's haze or the file's own, changed by events | looping sounds placed in a world; lights on the ground and models (theirs are baked in); haze in part of a world; the disc's own water looks |
+| Level scripts (story flags, the game's text, cutscenes, camera moves) | events: 9 triggers, 5 tests, 29 actions, quests; the game's lines of text from any world; cameras, cuts and glides; characters and the hero walking, placed and turned; models moving; sounds; haze changes; a camera riding a path | animating characters in a cutscene, timers and counters, the game's quest page |
+| Music, sound, sky, light, haze, water | one disc world's music; four skies; the game's sound effects from events; a disc world's character lights; a disc world's haze or the file's own, changed by events; looping sounds at points | lights on the ground and models (theirs are baked in); haze in part of a world; the disc's own water looks |
 | Movies | playing any of the disc's 92 movies from an event | nothing known |
 
 Everything placed from the disc already behaves as in the game (the same records, models, animations, AI and
@@ -620,8 +638,12 @@ test cursor (NEOPETS_EDITOR_TEST) clicks them as the mouse does.
   Characters can't yet play an animation of their own from an event (the disc's animation numbers have no names).
 - **Moving models don't carry the hero sideways.** A rising floor lifts him, but one sliding along leaves him where
   he stands. A move lasts for the visit; the file keeps the model where it was put.
-- **Sounds play once and have no names.** Only the main bank's 192 effects, by number; nothing loops in a place
-  yet. A hidden test window has its sound off, so a script there can't hear one start.
+- **Sounds have no names.** An event plays the main bank's 192 effects by number; a point's looping sound is a cue
+  of the bank the world's music brings, so a world has only its music's looping sounds, and some catalogue cues are
+  empty there and never start (R-0337). They play in the Ambience group: with Ambience at Off in the Sound settings
+  nothing placed is heard. A hidden test window has its sound off, so a script there can't hear one start.
+- **A ride faces the way the path goes** (or the hero); it can't yet look at a point of its own or change speed along
+  the way.
 - **Lights only light characters.** `light PACK` gives the characters a disc world's light sets; the ground and the
   models keep the colours they were made with.
 

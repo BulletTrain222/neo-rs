@@ -334,6 +334,10 @@ fn build() -> Result<Vec<String>, String> {
         if w.lights {
             out.push(format!("light {pack} ({area})"));
         }
+        // Its looping sounds: their cues are in the area bank its music brings.
+        for (cue, r, f) in &w.ambience {
+            tail.push(format!("ambience {pack} {cue} radius {r:.0} volume {f:.2} ({area}{})", w.music.map_or(String::new(), |k| format!("; with music {k}"))));
+        }
         if let Some(h) = &w.haze {
             out.push(format!("haze {pack} is {} ({area})", le::haze_text(h).trim_start_matches("haze ")));
         }

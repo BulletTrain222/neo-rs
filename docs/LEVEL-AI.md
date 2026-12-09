@@ -74,7 +74,10 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
   own and aren't seen in the user's worlds (`--level-check` warns), though `give`, `take` and tests use any item.
 - `solid ID box|ramp at ... turn ... size W H D [invisible]`: something to stand on and walk into. A ramp rises
   along its depth (z). `invisible`: an invisible wall.
-- `point ID at ... turn YAW 0 0`: an entry point (doors and `go` arrive at it).
+- `point ID at ... turn YAW 0 0 [sound CUE radius R [inner R0] [volume V]]`: an entry point (doors and `go` arrive
+  at it). With `sound` it is also a looping sound, played as the game plays its placed sounds: heard within R (full
+  within R0), at V times the usual volume. The cue is from the sound bank the world's `music` brings:
+  `--level-catalog ambience` lists each disc world's looping sounds with the music to use (`with music KEY`).
 - `path ID LOOK width W [loop] at ... points X Y Z X Y Z ...`: a walking path through 2 to 64 points (in the
   path's own frame: `at` moves them all). Looks: `dirt`, `gravel`, `sand`, `stone`, `cobbles`, `planks`, `grass`,
   `snow`. Width 0.25 to 40. `loop` joins its ends.
@@ -155,6 +158,9 @@ Actions (in order):
 - `move ID POINT [SECONDS] [wait]`: added model ID moves to point POINT's place and turn over SECONDS (1 if left
   out, 0 at once), for the rest of the visit; `wait` holds the next actions until it gets there. A solid model
   takes its walls and floors along (the hero isn't carried sideways).
+- `ride PATH SECONDS [up H] [look]`: the camera rides along path PATH from its first point to its last (round a
+  loop) over SECONDS, H above it (2 if left out), facing the way it goes, or at the hero with `look`; the next
+  actions wait until it ends. `camera off` gives the hero's camera back.
 
 ## Recipes
 
@@ -239,6 +245,9 @@ ends a moment after the last command (or at `quit`). Pictures are PNG files; lin
 - `log WORDS`: printed. `quit`: ends the game.
 - `haze`: prints the haze the game chose (vector A the depth haze's colour and weight out of 128, B the tint's).
 - `hero`: prints where the hero is, as `hero at X Y Z` (to check he stands on something or stopped).
+- `eye`: prints where the camera is and the way it looks (to check a ride or a glide).
+- `sounds`: prints the area sound bank and each point's looping sound, playing or not (a hidden window's sound is
+  off, so use `--show` to hear them start).
 - `townsfolk`: prints the current world's own characters, each as `townsfolk "NAME" at X Y Z` (the names
   `talk town` takes; streamed-in characters show here but not in the catalogue).
 - The editor's own (they wait until it is open): `pick ID` picks a piece, `focus` looks at it, `reload` reads the

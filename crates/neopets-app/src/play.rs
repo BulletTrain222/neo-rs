@@ -177,6 +177,8 @@ pub struct World {
     pub event_haze: Option<neopets_sim::level_edit::Haze>,
     pub user_look: Option<(Option<u32>, Option<neopets_sim::level_edit::Haze>)>,
     pub added_moves: Vec<quests::AddedMove>,
+    /// How many of `ambients` are the world's own (the points' looping sounds come after them).
+    pub own_ambients: Option<usize>,
     /// The level editor's event areas here, by id, and which of them the hero is in and has set off since the world
     /// loaded (`Play::events_step`).
     pub user_events: std::collections::BTreeMap<u32, neopets_sim::level_edit::Event>,
@@ -376,6 +378,7 @@ impl World {
             event_haze: None,
             user_look: None,
             added_moves: Vec::new(),
+            own_ambients: None,
             user_events: Default::default(),
             event_run: Default::default(),
             user_points: Default::default(),
@@ -533,6 +536,7 @@ impl World {
             event_haze: None,
             user_look: None,
             added_moves: Vec::new(),
+            own_ambients: None,
             user_events: Default::default(),
             event_run: Default::default(),
             user_points: Default::default(),
@@ -958,6 +962,14 @@ impl World {
         use neopets_sim::level_edit::Piece;
         self.user_solids = edits.pieces.values().filter_map(|p| if let Piece::Solid(s) = p { Some(*s) } else { None }).collect();
         self.user_boxes = self.user_solids.iter().flat_map(|s| s.boxes()).collect();
+        // The points' looping sounds, after the world's own placed sound emitters and played by the same rules.
+        let own = *self.own_ambients.get_or_insert(self.ambients.len());
+        self.ambients.truncate(own);
+        self.ambients.extend(edits.pieces.values().filter_map(|p| match p {
+            Piece::Point(pt) => pt.sound.map(|s| ground::Ambient { centre: pt.place.at, radius: s.radius, inner: s.inner, factor: s.volume, cue: s.cue as i32, positioned: true, subkind: 0 }),
+            _ => None,
+        }));
+        self.ambient_counters.resize(self.ambients.len(), 0);
         self.user_events = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Event(e) = p { Some((id, e.clone())) } else { None }).collect();
         self.added = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Added(a) = p { Some((id, a.clone())) } else { None }).collect();
         self.user_level = edits.level.clone();

@@ -85,6 +85,8 @@ pub(crate) struct WorldObjects {
     pub(crate) haze: Option<neopets_sim::level_edit::Haze>,
     /// Whether it has character light sets.
     pub(crate) lights: bool,
+    /// Its placed looping sounds (sound emitters of subkind 0), each cue once: cue, radius and volume factor.
+    pub(crate) ambience: Vec<(i32, f32, f32)>,
 }
 
 /// Whether a placed object has solid parts of its own (`WorldObjects::solid`), by the play's rules for them.
@@ -117,6 +119,12 @@ pub(crate) fn world_objects(disc: &mut Disc, index: &ArchiveIndex, pack: u32) ->
     let music = neopets_data::audio::pack_record(&bytes, &chain.chunks).map(|(key, _)| key);
     let haze = neopets_data::atmosphere::zones(&bytes, &chain.chunks).into_iter().find(|z| z.points.is_empty() && z.key == 0).map(|z| crate::play::quests::zone_haze(z.a, z.b, z.depth));
     let lights = !neopets_data::light::light_sets(&bytes, &chain.chunks).is_empty();
+    let mut ambience: Vec<(i32, f32, f32)> = Vec::new();
+    for e in neopets_data::ground::sound_emitters(&bytes, &chain.chunks).0.iter().filter(|e| e.subkind == 0 && e.cue >= 0) {
+        if !ambience.iter().any(|a| a.0 == e.cue) {
+            ambience.push((e.cue, e.radius, e.factor));
+        }
+    }
     let all = neopets_data::world::objects(&bytes, &chain.chunks);
     let solid = objects.iter().filter(|(i, _)| all.get(*i as usize).and_then(|o| o.as_ref()).is_some_and(|o| object_solid(&bytes, o))).map(|(i, _)| *i).collect();
     let chests = neopets_data::trigger::script_groups(&bytes, &chain.chunks)
@@ -156,7 +164,7 @@ pub(crate) fn world_objects(disc: &mut Disc, index: &ArchiveIndex, pack: u32) ->
     let lines = (0..table.len())
         .map(|i| table.line(i).map_or(String::new(), |l| if l.speaker.trim().is_empty() { l.text } else { format!("{}: {}", l.speaker.trim(), l.text) }))
         .collect();
-    Some(WorldObjects { pack, area, objects, music, chests, sealed, folk, breakables, lines, solid, haze, lights })
+    Some(WorldObjects { pack, area, objects, music, chests, sealed, folk, breakables, lines, solid, haze, lights, ambience })
 }
 
 #[derive(Resource)]

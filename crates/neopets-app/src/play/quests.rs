@@ -313,6 +313,22 @@ impl Play {
             Do::Wait(s) => {
                 self.event_wait = (s * 60.0).round().max(0.0) as u32;
             }
+            Do::Ride { path, seconds, up, look } => {
+                let Some(p) = self.world.user_paths.get(&path) else { return };
+                let line = p.curve(0.5);
+                if line.len() < 2 {
+                    return;
+                }
+                let focal = self.camera().3;
+                let keys = ride_keys(&line, up, focal, seconds);
+                let dt = seconds.max(1.0 / 60.0) / (keys.len() - 2) as f32;
+                self.user_shot_play(neopets_sim::scene::Track { head: keys[0], dt, per_key_focal: true, keys });
+                if look {
+                    self.cut_target = Some((self.world.pack, neopets_sim::level::CameraTarget::Hero));
+                }
+                // The next action waits for it, as for a glide.
+                self.event_wait = (seconds * 60.0).ceil() as u32;
+            }
             Do::Sound { cue, at } => {
                 let emitter = at.and_then(|p| self.world.user_points.get(&p)).map(|p| p.at);
                 let started = self.sound.play(neopets_sim::sound::MAIN, cue as i32, neopets_sim::sound::Play { emitter, ..Default::default() });
@@ -864,6 +880,39 @@ impl Play {
     /// A user's world's character lights and haze (its file's `light` and `haze`), and the haze an event set in any
     /// world, put on the world once the disc worlds they come from are read. A disc world keeps its own haze until
     /// an event changes it.
+    /// The test script's `sounds` report: the area bank, the listener, and each point's looping sound with its
+    /// retry counter and whether it plays.
+    pub(crate) fn sounds_report(&self) -> Vec<String> {
+        use neopets_sim::sound::AREA;
+        let own = self.world.own_ambients.unwrap_or(self.world.ambients.len()).min(self.world.ambients.len());
+        let bank = self.sound.slots[AREA];
+        let l = self.sound.listener.point;
+        let mut out = vec![format!(
+            "area bank {bank:?} (loaded {}), default volume {}, listener at {:.1} {:.1} {:.1}, {} placed sounds of the world's own",
+            bank.is_some_and(|b| self.sound.loaded.contains(&b)),
+            self.sound.default_volume,
+            l[0],
+            l[1],
+            l[2],
+            own
+        )];
+        for (i, a) in self.world.ambients.iter().enumerate().skip(own) {
+            let d = ((a.centre[0] - l[0]).powi(2) + (a.centre[1] - l[1]).powi(2) + (a.centre[2] - l[2]).powi(2)).sqrt();
+            let on = self.sound.has(AREA, a.cue, Some(a.centre));
+            out.push(format!(
+                "sound {} at {:.1} {:.1} {:.1} radius {}, {d:.1} from the listener, tries {}: {}",
+                a.cue,
+                a.centre[0],
+                a.centre[1],
+                a.centre[2],
+                a.radius,
+                self.world.ambient_counters.get(i).copied().unwrap_or(99),
+                if on { "playing" } else { "not playing" }
+            ));
+        }
+        out
+    }
+
     pub(crate) fn user_looks_step(&mut self) {
         let user = is_user_world(self.world.pack);
         let level = self.world.user_level.as_ref().filter(|_| user);
@@ -1260,6 +1309,39 @@ fn glide_keys(from: le::Place, focal: f32, to: &le::Camera, seconds: f32) -> Vec
             };
             let [x, y, z] = place.axes().map(bevy::math::Vec3::from);
             rows_key(x, y, z, place.at, focal + (to.focal() - focal) * s)
+        })
+        .collect();
+    keys.push(*keys.last().unwrap());
+    keys
+}
+
+/// A ride's keys: evenly along the path's line by distance over the seconds (15 a second, as a glide's), `up` above
+/// it, each facing the way the line goes there (from 3 behind to 3 ahead, so corners turn smoothly); the last key
+/// twice, as a glide's.
+fn ride_keys(line: &[[f32; 3]], up: f32, focal: f32, seconds: f32) -> Vec<neopets_sim::scene::Key> {
+    use bevy::math::Vec3;
+    let p: Vec<Vec3> = line.iter().map(|&q| Vec3::from(q) + Vec3::Y * up).collect();
+    let lens: Vec<f32> = p.windows(2).map(|w| w[0].distance(w[1])).collect();
+    let total: f32 = lens.iter().sum::<f32>().max(1e-3);
+    let at = |d: f32| {
+        let mut d = d.clamp(0.0, total);
+        for (k, l) in lens.iter().enumerate() {
+            if d <= *l || k + 1 == lens.len() {
+                return p[k].lerp(p[k + 1], (d / l.max(1e-6)).clamp(0.0, 1.0));
+            }
+            d -= l;
+        }
+        p[p.len() - 1]
+    };
+    let n = ((seconds * 15.0).ceil() as usize).clamp(2, 9000);
+    let mut keys: Vec<neopets_sim::scene::Key> = (0..=n)
+        .map(|i| {
+            let d = total * i as f32 / n as f32;
+            let pos = at(d);
+            let f = (at(d + 3.0) - at(d - 3.0)).normalize_or(Vec3::Z);
+            let place = view_place(pos.into(), f.into(), [0.0, 1.0, 0.0]);
+            let [x, y, z] = place.axes().map(Vec3::from);
+            rows_key(x, y, z, place.at, focal)
         })
         .collect();
     keys.push(*keys.last().unwrap());
