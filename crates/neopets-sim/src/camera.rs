@@ -121,6 +121,10 @@ pub fn converter_a(byte: u8) -> f32 {
 /// This build's mouse look: the highest and lowest elevation the mouse sets (radians).
 const MOUSE_ELEVATION: f32 = 1.4;
 
+/// This build's Camera turning option: the elevation a full up or down push of the right stick
+/// turns in a tick (radians), as the mouse turns it (see `FollowCamera::update`, Step 7).
+const STICK_PITCH: f32 = 0.025;
+
 /// This build's Camera turning option: while the player turns the camera, the stuck timer's
 /// recentre waits until the eye has been held this many ticks in a row (1 s).
 const JAM_WAIT: u32 = 60;
@@ -447,6 +451,13 @@ impl FollowCamera {
         let mut c = polar(sub(self.eye, self.focus));
         c[1] = wrap(c[1] + self.spin + pad.mouse[0]);
         self.current = c;
+        // This build's Camera turning option (Free): the stick's up and down turns the elevation
+        // as the mouse does, up to STICK_PITCH a tick (s x |s|, finer near the middle), and it
+        // stays where it is left until a recentre. The original's offset in Step 7 is gone then:
+        // under the ground clearance's slide, which sets the manual elevation back to the eye's
+        // own every tick, a full push took 4.5 s to look up while standing and stopped at 0.8
+        // below the profile's while walking, where the mouse looks up at once (user report 361).
+        let (s, turn) = if self.steer_waits { (0.0, pad.mouse[1] + s * s.abs() * STICK_PITCH) } else { (s, pad.mouse[1]) };
         // Step 7: elevation target.
         if !hero.moving && self.manual_flag {
             self.manual_step(s);
@@ -454,8 +465,8 @@ impl FollowCamera {
             self.chase_step(s, hero.moving);
         }
         // This build's mouse look: the elevation turned at once, kept by the chase.
-        if pad.mouse[1] != 0.0 {
-            let e = (c[2] + pad.mouse[1]).clamp(-MOUSE_ELEVATION, MOUSE_ELEVATION);
+        if turn != 0.0 {
+            let e = (c[2] + turn).clamp(-MOUSE_ELEVATION, MOUSE_ELEVATION);
             c[2] = e;
             self.current = c;
             self.elevation_target = e;
@@ -866,6 +877,36 @@ mod tests {
         assert!((c.manual - 1.5165).abs() < 1e-5);
         c.manual_step(1.0);
         assert_eq!(c.manual, 1.5);
+    }
+
+    #[test]
+    fn the_stick_looks_up_as_the_mouse_does_with_the_option() {
+        // User report 361: with the Camera turning option, the stick pushed full (255: the eye
+        // goes down, looking up) over flat ground turns the elevation STICK_PITCH a tick down to
+        // the mouse's limit, standing or walking, and it stays there when let go. Without the
+        // option the original's chase runs (`manual_raise_while_standing`).
+        let flat = |_: f32, _: f32, _: f32| 0.0;
+        let push = CameraPad { right_y: 255, ..CameraPad::default() };
+        let e = |c: &FollowCamera| polar(sub(c.eye, c.focus))[2];
+        for moving in [false, true] {
+            let mut hero = still(3.5);
+            hero.moving = moving;
+            let mut c = camera_at([0.0, 5.0, -9.5], &hero);
+            c.steer_waits = true;
+            let start = e(&c);
+            for _ in 0..20 {
+                c.update(&hero, push, flat, flat, |_| {}, |_| Vec::new(), |_, _| true, |_, _| true);
+            }
+            assert!((e(&c) - (start - 20.0 * STICK_PITCH)).abs() < 0.01, "moving {moving}: {} from {start}", e(&c));
+            for _ in 0..60 {
+                c.update(&hero, push, flat, flat, |_| {}, |_| Vec::new(), |_, _| true, |_, _| true);
+            }
+            assert!((e(&c) + MOUSE_ELEVATION).abs() < 1e-3, "moving {moving}: {}", e(&c));
+            for _ in 0..120 {
+                c.update(&hero, CameraPad::default(), flat, flat, |_| {}, |_| Vec::new(), |_, _| true, |_, _| true);
+            }
+            assert!((e(&c) + MOUSE_ELEVATION).abs() < 0.01, "moving {moving}: kept, {}", e(&c));
+        }
     }
 
     #[test]

@@ -10,6 +10,69 @@ use neopets_sim::race::{Bet, STAKE};
 #[derive(Component)]
 pub struct BetScreen;
 
+/// The racetrack's cliffs and pines round its edge (play/race.rs `EDGE_LOOKS`).
+#[derive(Component)]
+pub struct RaceEdge;
+
+/// Each frame: while the hero is in the racetrack, its edge: each strip of the disc's scenery in `EDGE_LOOKS` read
+/// once and bent round the oval in `EDGE_STRETCHES` stretches (play/race.rs `bend_points`); gone when the hero
+/// leaves.
+#[allow(clippy::too_many_arguments)]
+pub fn sync_race_edge(
+    mut commands: Commands,
+    play: Option<Res<PlayState>>,
+    archive: Option<ResMut<crate::Archive>>,
+    mut store: ResMut<crate::added_view::AddedModels>,
+    edges: Query<Entity, With<RaceEdge>>,
+    mut built: Local<bool>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut pass1_materials: ResMut<Assets<crate::pass1::Pass1Material>>,
+    mut images: ResMut<Assets<Image>>,
+) {
+    use crate::play::race;
+    let here = play.as_ref().is_some_and(|p| p.play.world.pack == race::RACE_WORLD);
+    if here == *built {
+        return;
+    }
+    if !here {
+        for e in &edges {
+            commands.entity(e).despawn();
+        }
+        *built = false;
+        return;
+    }
+    let Some(mut archive) = archive else { return };
+    *built = true;
+    for (pack, [tree, leaf, piece], bend) in race::EDGE_LOOKS {
+        let look = crate::added_view::Look::Scenery(pack, neopets_sim::level_edit::SceneryKey { tree, leaf, piece });
+        let Some(source) = store.load_scenery(&mut archive, look) else {
+            warn!("Whinny races: world {pack} has no scenery piece {tree} {leaf} {piece} for the racetrack's edge");
+            continue;
+        };
+        let points: Vec<[f32; 3]> = source.model.parts.iter().flat_map(|p| p.positions.iter().copied()).collect();
+        for k in 0..race::EDGE_STRETCHES {
+            let Some(bent) = race::bend_points(&points, k, bend) else { continue };
+            let mut m = (*source.model).clone();
+            let mut it = bent.into_iter();
+            let (mut lo, mut hi) = (Vec3::MAX, Vec3::MIN);
+            for p in &mut m.parts {
+                let n = p.positions.len();
+                for (i, (q, normal)) in it.by_ref().take(n).enumerate() {
+                    p.positions[i] = q;
+                    if let Some(v) = p.normals.get_mut(i) {
+                        *v = normal;
+                    }
+                    lo = lo.min(Vec3::from(q));
+                    hi = hi.max(Vec3::from(q));
+                }
+            }
+            (m.min, m.max) = (lo.to_array(), hi.to_array());
+            crate::added_view::spawn_model(&mut commands, (Transform::IDENTITY, Visibility::Visible, RaceEdge), &m, &mut meshes, &mut materials, &mut pass1_materials, &mut images);
+        }
+    }
+}
+
 /// The colours' swatches on the screen (the racers' coats are recoloured from the disc's).
 const SWATCH: [[f32; 3]; 6] = [[0.9, 0.2, 0.2], [0.25, 0.45, 0.95], [0.25, 0.8, 0.3], [0.6, 0.3, 0.9], [1.0, 0.45, 0.75], [0.95, 0.95, 0.95]];
 

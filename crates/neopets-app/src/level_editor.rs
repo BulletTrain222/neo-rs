@@ -198,7 +198,7 @@ pub fn drawn_scene(source: &SceneModel, edits: &std::collections::BTreeMap<Scene
 }
 
 /// Some of a part's triangles as a part of their own, moved by `m`: only their own corners kept.
-fn moved_part(p: &MeshPart, tris: &[u32], m: Mat4) -> MeshPart {
+pub(crate) fn moved_part(p: &MeshPart, tris: &[u32], m: Mat4) -> MeshPart {
     let mut map: HashMap<u32, u32> = HashMap::new();
     let mut used: Vec<usize> = Vec::new();
     let mut indices = Vec::with_capacity(tris.len() * 3);
@@ -460,6 +460,8 @@ pub struct Editor {
     help: bool,
     /// The boxes of the added models read so far, in their own frames, by (pack, object) (`added_view`).
     pub models: HashMap<(u32, u32), (Vec3, Vec3)>,
+    /// Likewise the scenery copies', by what they show.
+    pub scenery_models: HashMap<crate::added_view::Look, (Vec3, Vec3)>,
     /// The picked thing's name as the Inspector showed it when renaming began (left as it was, it stays unnamed).
     pub(crate) name_was: String,
     /// Each piece's id written over it in the view (the scene bar's Piece ids; a script's `ids on`).
@@ -510,6 +512,10 @@ impl Editor {
             },
             Thing::Character { .. } => (upright, Vec3::new(-0.8, 0.0, -0.8), Vec3::new(0.8, 3.0, 0.8)),
             Thing::Item { .. } => (upright, Vec3::new(-0.5, 0.0, -0.5), Vec3::new(0.5, 1.0, 0.5)),
+            Thing::Scenery { .. } | Thing::SceneryNear { .. } => match crate::added_view::Look::of(&a.thing).and_then(|l| self.scenery_models.get(&l)) {
+                Some(&(lo, hi)) => (Mat4::from_cols_array(&a.place.matrix()), lo, hi),
+                None => (Mat4::from_cols_array(&a.place.matrix()), Vec3::new(-0.5, 0.0, -0.5), Vec3::new(0.5, 1.0, 0.5)),
+            },
         }
     }
 
@@ -737,6 +743,8 @@ impl Editor {
                     Thing::Model { pack, object } => format!("Added model {id}: object {object} of world {pack}"),
                     Thing::Character { region, ordinal } => format!("Added character {id}: record {ordinal} of region {region}"),
                     Thing::Item { id: item } => format!("Added item pickup {id}: item {item}"),
+                    Thing::Scenery { pack, tree, leaf, piece } => format!("Added scenery {id}: piece {tree} {leaf} {piece} of world {pack}"),
+                    Thing::SceneryNear { pack, at, radius } => format!("Added scenery {id}: world {pack}'s within {radius} of {} {}", at[0], at[1]),
                 },
                 Some(Piece::Event(e)) => {
                     let what = match e.trigger {
@@ -1147,6 +1155,9 @@ pub fn editor_keys(
     dev.editor_typing = ed.open && ed.keys_taken();
     if models.len() != ed.models.len() {
         ed.models = models.boxes().collect();
+    }
+    if models.scenery_len() != ed.scenery_models.len() {
+        ed.scenery_models = models.scenery_boxes().collect();
     }
     let ctrl = keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]);
     // Not over the menus or a movie.

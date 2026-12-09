@@ -1260,6 +1260,7 @@ fn main() {
     app.add_systems(Update, (quest_view::sync_rocks, quest_view::sync_paint).after(step_sim));
     app.add_systems(Update, quest_view::show_quests.after(step_sim));
     app.add_systems(Update, race_view::show_bet_screen.after(step_sim));
+    app.add_systems(Update, race_view::sync_race_edge.after(step_sim));
     app.init_resource::<book_view::BookView>();
     app.add_systems(Update, book_view::sync_book.after(play_frame));
     app.add_systems(Update, pick_view::pick.after(play_frame));
@@ -6168,6 +6169,25 @@ fn sync_effect_models(
 #[derive(Component)]
 pub(crate) struct CharacterRoot(u64);
 
+/// A region character's part that only the character record's draw mask shows (SPEC-0004
+/// Drawing a node tree, 3a; SPEC-0006 kind-3 record +0x44): the character's id and the part's
+/// layer flags. Only the Undead Draik has such parts (SPEC-0029 6.4, Parts of the model by stage).
+#[derive(Component)]
+pub(crate) struct RecordLayers(u64, u32);
+
+/// The draw-mask word of a character's record: what the Undead Draik's controller writes from its
+/// stage; -1 on every other record, which adds nothing to the region's word (0 here).
+fn record_mask(c: &play::Character) -> u32 {
+    c.draik.as_ref().map_or(0, |d| d.draw_mask())
+}
+
+/// A part with layer flags that the region's own mask word (bit 30 or 31) does not draw: one the
+/// record mask alone can show (`archive_view::region_character` keeps them only for a body the
+/// region word leaves empty).
+fn record_layers(part: &neopets_data::model::MeshPart) -> Option<u32> {
+    (part.layers != 0 && part.layers & (neopets_data::model::REGION_MASK | neopets_data::model::REGION_OVERRIDE_MASK) == 0).then_some(part.layers)
+}
+
 /// A character's attachment model root, by character id and slot.
 #[derive(Component)]
 pub(crate) struct AttachmentRoot(u64, u8);
@@ -6270,7 +6290,12 @@ fn sync_characters(
     mut kids: Local<std::collections::HashMap<u64, (Vec<Entity>, Option<(u64, bool, Transform)>)>>,
     seen: Query<&ViewVisibility>,
     cameras: Query<&GlobalTransform, (With<Camera3d>, Without<gpu_skin::SkinJoint>, Without<crate::water_reflect::MirrorCam>)>,
-    (skin_assets, mut joint_query, mut gpu_joints): (Res<gpu_skin::SkinAssets>, Query<&mut GlobalTransform, With<gpu_skin::SkinJoint>>, Local<std::collections::HashMap<u64, Vec<Entity>>>),
+    (skin_assets, mut joint_query, mut gpu_joints, mut record_parts): (
+        Res<gpu_skin::SkinAssets>,
+        Query<&mut GlobalTransform, With<gpu_skin::SkinJoint>>,
+        Local<std::collections::HashMap<u64, Vec<Entity>>>,
+        Query<(&RecordLayers, &mut Visibility), Without<CharacterRoot>>,
+    ),
 ) {
     let _span = crate::perf::span("sync_characters");
     let Some(state) = state else { return };
@@ -6303,6 +6328,18 @@ fn sync_characters(
                 let hidden = c.enemy.as_ref().is_some_and(|e| e.lock_vetoed(c.anim.clip_state().action)) || p.cloud_hidden(c);
                 set_if(&mut vis, if p.pack_drawn(c.pack) && !c.inactive && !hidden { Visibility::Visible } else { Visibility::Hidden });
             }
+        }
+    }
+    // SPEC-0004 3a with the record's mask word: a part only that word can show is drawn while the
+    // character's mask shares a bit with its layer flags (the Undead Draik loses its legs and tail
+    // at stage 3, all but its head and neck at stage 5, and the rest when its death clip ends;
+    // SPEC-0029 6.4). This build drew it with the region's word alone, so none of its parts was
+    // built and the Draik fought unseen (the user's report 366).
+    if !record_parts.is_empty() {
+        let masks: std::collections::HashMap<u64, u32> = p.characters.iter().filter(|c| c.draik.is_some()).map(|c| (c.id, record_mask(c))).collect();
+        for (r, mut vis) in &mut record_parts {
+            let on = masks.get(&r.0).is_some_and(|m| r.1 & m != 0);
+            set_if(&mut vis, if on { Visibility::Inherited } else { Visibility::Hidden });
         }
     }
     skinned.retain(|id, _| live.contains(id));
@@ -6392,6 +6429,9 @@ fn sync_characters(
                         if let Some(s) = scroll {
                             e.insert(pass1::Pass1Scroll(s));
                         }
+                        if let Some(l) = record_layers(&c.model.parts[i]) {
+                            e.insert((RecordLayers(c.id, l), if l & record_mask(c) != 0 { Visibility::Inherited } else { Visibility::Hidden }));
+                        }
                         if let Some(k) = skin_of(&joints).filter(|_| skinned_part) {
                             e.insert(k);
                         }
@@ -6429,6 +6469,9 @@ fn sync_characters(
                         };
                         if let Some(f) = flip {
                             e.insert(UvFlip(f));
+                        }
+                        if let Some(l) = record_layers(&c.model.parts[i]) {
+                            e.insert((RecordLayers(c.id, l), if l & record_mask(c) != 0 { Visibility::Inherited } else { Visibility::Hidden }));
                         }
                         if let Some(k) = skin_of(&joints).filter(|_| skinned_part) {
                             e.insert(k);
@@ -7833,6 +7876,9 @@ fn play_trace(
                         let off = sums.iter().filter(|&&x| (x - 1.0).abs() > 0.02).count();
                         let (wmin, wmax) = sums.iter().fold((f32::MAX, f32::MIN), |(a, b), &x| (a.min(x), b.max(x)));
                         let bmax = q.bones.iter().flat_map(|b| b.iter().copied()).max();
+                        let tex_mean = q.texture.and_then(|t| m.textures.get(t)).map(|t| { let n = (t.image.rgba.len() / 4).max(1) as u64; let mut sum = [0u64; 3]; for p in t.image.rgba.chunks_exact(4) { for k in 0..3 { sum[k] += p[k] as u64; } } (q.texture, sum.map(|v| v / n)) });
+                        let colour_mean = { let n = q.colors.len().max(1) as f32; q.colors.iter().fold([0.0f32; 3], |a, c| [a[0] + c[0] / n, a[1] + c[1] / n, a[2] + c[2] / n]) };
+                        println!("CHARPART {name} {i}: layers {:#x} texture mean {tex_mean:?} vertex colour mean {colour_mean:.2?} colour slot {} slot colour {:.2?}", q.layers, q.colour_slot, c.slots.get(q.colour_slot as usize));
                         println!("CHARPART {name} {i}: verts {} tris {} layout {:?} program {:?} pass {} alpha {:?} pass1 {} lit {} env {} vertex alpha tenths {tenths:?} tex {:?} weights {} sum {wmin:.3}..{wmax:.3} off {off} bone max {bmax:?} of {} rig bones", q.positions.len(), q.indices.len() / 3, q.layout, q.program, q.pass, q.alpha, q.pass1.is_some(), q.lit, q.env_map, tex, q.weights.len(), c.anim.bone_frames().len());
                     }
                 }

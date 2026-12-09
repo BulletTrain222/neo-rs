@@ -5,6 +5,8 @@
 //! - `--level-check WORLD|FILE`: every problem in a level's file, by line, with what to write instead.
 //! - `--level-catalog [KIND] [WORDS...]`: what the disc has to put in a level, with the numbers the file uses (read
 //!   from the disc once and kept in the levels folder as catalog.txt; `--level-catalog rebuild` reads it again).
+//! - `--level-scenery WORLD [X Z RADIUS]`: the pieces of a disc world's scenery (its trees, flowers, rocks, walls),
+//!   with the numbers `add N scenery` copies them by, their sizes and where they stand.
 //! - `--level-script FILE [--show]`: the game run with the editor's script commands, in a hidden window unless
 //!   `--show` (`level_editor::script_plan`).
 //! - `--level-shot WORLD [top|all|camera ID|X Y Z X Y Z] OUT.png [--show]`: a picture of a world with each piece's
@@ -39,6 +41,7 @@ pub fn run() -> Option<i32> {
         "--level-new" => new(rest),
         "--level-check" => check(rest),
         "--level-catalog" => catalog(rest),
+        "--level-scenery" => scenery(rest),
         "--level-script" => script(rest),
         "--level-shot" => shot(rest),
         _ => return None,
@@ -456,6 +459,113 @@ fn catalog(rest: &[String]) -> i32 {
     }
     if shown == 0 {
         eprintln!("Nothing found (--level-catalog alone lists the kinds)");
+        return 1;
+    }
+    0
+}
+
+/// `--level-scenery WORLD [X Z RADIUS]`: each piece of the world's scenery (those standing within RADIUS of X Z), as
+/// `scenery WORLD TREE LEAF PIECE size X x Y x Z at X Y Z texture T`: the numbers `add N scenery` takes, its box's
+/// size, the middle of its box's bottom (where a copy's place puts it), and the texture it is drawn with (copies of
+/// one tree share one).
+fn scenery(rest: &[String]) -> i32 {
+    let nums: Vec<f32> = rest.iter().filter_map(|w| w.parse::<f32>().ok()).collect();
+    let Some(&pack) = nums.first() else {
+        eprintln!("--level-scenery WORLD [X Z RADIUS [parts] | points TREE LEAF PIECE]");
+        return 2;
+    };
+    let pack = pack as u32;
+    // `points TREE LEAF PIECE`: that piece's corners, one line each.
+    let points = rest.iter().any(|w| w == "points");
+    let near = (!points && nums.len() >= 4).then(|| (nums[1], nums[2], nums[3]));
+    let read = || -> Result<crate::level_editor::SceneModel, String> {
+        let root = std::env::current_dir().map_err(|e| e.to_string())?;
+        let iso = neopets_data::iso_path(&root, None)?;
+        let mut disc = neopets_data::Disc::open(&iso)?;
+        disc.verify_neopets()?;
+        let index = neopets_data::archive::ArchiveIndex::from_disc(&mut disc)?;
+        let bytes = index.read(&mut disc, pack)?;
+        let chain = neopets_data::resource::walk_chunks(&bytes, None)?;
+        let m = crate::archive_view::world_scene(&mut disc, &index, pack, &bytes, &chain.chunks, false, 0)?.ok_or_else(|| format!("world {pack} has no scene"))?;
+        Ok(crate::level_editor::SceneModel::new(m))
+    };
+    let scene = match read() {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("World {pack}'s scene couldn't be read: {e}");
+            return 1;
+        }
+    };
+    let (pieces, _) = scene.pieces();
+    if points {
+        let [tree, leaf, piece] = [1, 2, 3].map(|i| nums.get(i).copied().unwrap_or(-1.0) as i64);
+        let Some(q) = pieces.iter().find(|q| [q.key.tree as i64, q.key.leaf as i64, q.key.piece as i64] == [tree, leaf, piece]) else {
+            eprintln!("No piece {tree} {leaf} {piece} in world {pack}");
+            return 1;
+        };
+        let part = &scene.model.parts[q.part];
+        let mut seen = std::collections::HashSet::new();
+        for &t in &q.tris {
+            for k in 0..3 {
+                let Some(&v) = part.indices.get(t as usize * 3 + k) else { continue };
+                if seen.insert(v) {
+                    let [x, y, z] = part.positions[v as usize];
+                    out!("point {x:.2} {y:.2} {z:.2}");
+                }
+            }
+        }
+        return 0;
+    }
+    let mut shown = 0;
+    for q in pieces {
+        let (size, at) = (q.hi - q.lo, q.pivot());
+        if near.is_some_and(|(x, z, r)| (at.x - x).hypot(at.z - z) > r) {
+            continue;
+        }
+        let texture = scene.model.parts[q.part].texture.map_or("none".to_string(), |t| t.to_string());
+        let k = q.key;
+        out!("scenery {pack} {} {} {} size {:.1} x {:.1} x {:.1} at {:.1} {:.1} {:.1} texture {texture}", k.tree, k.leaf, k.piece, size.x, size.y, size.z, at.x, at.y, at.z);
+        // `parts`: how the piece's part is drawn (diagnostic).
+        if rest.iter().any(|w| w == "parts") {
+            let part = &scene.model.parts[q.part];
+            let used: Vec<usize> = q.tris.iter().flat_map(|&t| (0..3).filter_map(move |k| part.indices.get(t as usize * 3 + k).map(|&v| v as usize))).collect();
+            let (mut lo, mut hi, mut sum) = ([f32::MAX; 4], [f32::MIN; 4], [0.0f32; 4]);
+            for &v in &used {
+                if let Some(c) = part.colors.get(v) {
+                    for i in 0..4 {
+                        lo[i] = lo[i].min(c[i]);
+                        hi[i] = hi[i].max(c[i]);
+                        sum[i] += c[i];
+                    }
+                }
+            }
+            let n = used.len().max(1) as f32;
+            out!(
+                "  part {}: program {:?} lit {} pass {} alpha {:?} pass1 {:?} scroll {:?} env {} flipbook {} zone {:?} colour mean {:.2} {:.2} {:.2} {:.2}, alpha {:.2} to {:.2}, red {:.2} to {:.2}",
+                q.part,
+                part.program,
+                part.lit,
+                part.pass,
+                part.alpha.map(|a| format!("{a:#x}")),
+                part.pass1.as_ref().map(|p| (p.texture, p.uv_mode, p.alpha.map(|a| format!("{a:#x}")))),
+                part.scroll,
+                part.env_map,
+                part.flipbook.is_some(),
+                part.zone,
+                sum[0] / n,
+                sum[1] / n,
+                sum[2] / n,
+                sum[3] / n,
+                lo[3],
+                hi[3],
+                lo[0],
+                hi[0]
+            );
+        }
+        shown += 1;
+    }
+    if shown == 0 {
+        eprintln!("No pieces there");
         return 1;
     }
     0

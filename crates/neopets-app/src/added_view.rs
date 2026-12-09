@@ -4,7 +4,7 @@
 
 use bevy::prelude::*;
 use neopets_data::model::ModelData;
-use neopets_sim::level_edit::Thing;
+use neopets_sim::level_edit::{SceneryKey, Thing};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -21,10 +21,13 @@ pub struct Source {
     pub size: [f32; 3],
 }
 
-/// The placed objects read so far by (pack, object); None for one with nothing to draw.
+/// The placed objects read so far by (pack, object); None for one with nothing to draw. Likewise the copies of disc
+/// worlds' scenery (`Thing::Scenery` and `Thing::SceneryNear`), by what they show, and the scenes they were cut from.
 #[derive(Resource, Default)]
 pub struct AddedModels {
     sources: HashMap<(u32, u32), Option<Arc<Source>>>,
+    scenery: HashMap<Look, Option<Arc<Source>>>,
+    scenes: HashMap<u32, Option<Arc<crate::level_editor::SceneModel>>>,
 }
 
 impl AddedModels {
@@ -41,6 +44,122 @@ impl AddedModels {
     /// The object, read from the disc if it hasn't been.
     pub fn load(&mut self, archive: &mut crate::Archive, pack: u32, object: u32) -> Option<Arc<Source>> {
         self.sources.entry((pack, object)).or_insert_with(|| read_source(archive, pack, object).map(Arc::new)).clone()
+    }
+
+    /// How many scenery copies have been read with something to draw.
+    pub fn scenery_len(&self) -> usize {
+        self.scenery.values().filter(|s| s.is_some()).count()
+    }
+
+    /// The boxes of the scenery copies read, in their own frames (the bottom middle at the origin).
+    pub fn scenery_boxes(&self) -> impl Iterator<Item = (Look, (Vec3, Vec3))> + '_ {
+        self.scenery.iter().filter_map(|(k, s)| s.as_ref().map(|s| (*k, (s.lo, s.hi))))
+    }
+
+    /// A copy of a disc world's scenery (`Look::Scenery` or `Look::Near`), cut from its scene (read from the disc
+    /// once a world). None for a model.
+    pub fn load_scenery(&mut self, archive: &mut crate::Archive, look: Look) -> Option<Arc<Source>> {
+        if let Some(s) = self.scenery.get(&look) {
+            return s.clone();
+        }
+        let pack = match look {
+            Look::Model(..) => return None,
+            Look::Scenery(pack, _) | Look::Near(pack, _) => pack,
+        };
+        let scene = self.scenes.entry(pack).or_insert_with(|| read_scene(archive, pack).map(Arc::new)).clone();
+        let source = scene.and_then(|scene| match look {
+            Look::Scenery(_, key) => scenery_source(&scene, &[key], None),
+            Look::Near(_, bits) => {
+                let [x, z, r] = bits.map(f32::from_bits);
+                let (pieces, _) = scene.pieces();
+                let keys: Vec<SceneryKey> = pieces
+                    .iter()
+                    .filter(|q| {
+                        let at = q.pivot();
+                        (at.x - x).hypot(at.z - z) <= r && (q.hi.x - q.lo.x).max(q.hi.z - q.lo.z) <= 2.0 * r
+                    })
+                    .map(|q| q.key)
+                    .collect();
+                scenery_source(&scene, &keys, Some([x, z]))
+            }
+            Look::Model(..) => None,
+        })
+        .map(Arc::new);
+        if source.is_none() {
+            warn!("level editor: world {pack} has no scenery to draw for {look:?}");
+        }
+        self.scenery.insert(look, source.clone());
+        source
+    }
+}
+
+/// World `pack`'s scene as the disc builds it (with the streamed scene's layers, 0).
+pub fn read_scene(archive: &mut crate::Archive, pack: u32) -> Option<crate::level_editor::SceneModel> {
+    let bytes = archive.index.read(&mut archive.disc, pack).ok()?;
+    let chain = neopets_data::resource::walk_chunks(&bytes, None).ok()?;
+    let m = crate::archive_view::world_scene(&mut archive.disc, &archive.index, pack, &bytes, &chain.chunks, false, 0).ok()??;
+    Some(crate::level_editor::SceneModel::new(m))
+}
+
+/// Pieces of a scene as a model of their own: their triangles moved so that `at` (x, z), or else the middle of their
+/// box, at the bottom of their box is at the origin, with only the textures they use (renumbered). None when no
+/// piece is found.
+fn scenery_source(scene: &crate::level_editor::SceneModel, keys: &[SceneryKey], at: Option<[f32; 2]>) -> Option<Source> {
+    let (pieces, by_key) = scene.pieces();
+    let chosen: Vec<&crate::level_editor::SceneryPiece> = keys.iter().filter_map(|k| by_key.get(k).map(|&i| &pieces[i])).collect();
+    if chosen.is_empty() {
+        return None;
+    }
+    let (lo, hi) = chosen.iter().fold((Vec3::MAX, Vec3::MIN), |(lo, hi), q| (lo.min(q.lo), hi.max(q.hi)));
+    let pivot = match at {
+        Some([x, z]) => Vec3::new(x, lo.y, z),
+        None => Vec3::new((lo.x + hi.x) / 2.0, lo.y, (lo.z + hi.z) / 2.0),
+    };
+    let mut textures = Vec::new();
+    let mut taken: HashMap<usize, usize> = HashMap::new();
+    let mut take = |t: usize| -> Option<usize> {
+        if let Some(&n) = taken.get(&t) {
+            return Some(n);
+        }
+        textures.push(scene.model.textures.get(t)?.clone());
+        taken.insert(t, textures.len() - 1);
+        Some(textures.len() - 1)
+    };
+    let mut parts = Vec::new();
+    for q in chosen {
+        let mut part = crate::level_editor::moved_part(scene.model.parts.get(q.part)?, &q.tris, Mat4::from_translation(-pivot));
+        part.texture = match part.texture {
+            Some(t) => Some(take(t)?),
+            None => None,
+        };
+        if let Some(p1) = part.pass1.as_mut() {
+            p1.texture = take(p1.texture)?;
+        }
+        parts.push(part);
+    }
+    let (lo, hi) = (lo - pivot, hi - pivot);
+    let model = ModelData { parts, textures, min: lo.to_array(), max: hi.to_array(), world: false, ..ModelData::default() };
+    Some(Source { model: Arc::new(model), lo, hi, size: [1.0; 3] })
+}
+
+/// What an added piece shows: a placed object of a disc world, a piece of one's scenery, or the pieces near a point
+/// of it (x, z and the reach, as their bits).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Look {
+    Model(u32, u32),
+    Scenery(u32, SceneryKey),
+    Near(u32, [u32; 3]),
+}
+
+impl Look {
+    /// What `thing` shows, when it is drawn as a model (not a character or an item).
+    pub fn of(thing: &Thing) -> Option<Look> {
+        Some(match *thing {
+            Thing::Model { pack, object } => Look::Model(pack, object),
+            Thing::Scenery { pack, tree, leaf, piece } => Look::Scenery(pack, SceneryKey { tree, leaf, piece }),
+            Thing::SceneryNear { pack, at, radius } => Look::Near(pack, [at[0].to_bits(), at[1].to_bits(), radius.to_bits()]),
+            Thing::Character { .. } | Thing::Item { .. } => return None,
+        })
     }
 }
 
@@ -64,8 +183,39 @@ fn read_source(archive: &mut crate::Archive, pack: u32, object: u32) -> Option<S
 }
 
 /// A model's parts as children of a new root entity, drawn as the worlds draw their blocks (main.rs `sync_worlds`).
-fn spawn_model(commands: &mut Commands, root: impl Bundle, m: &ModelData, meshes: &mut Assets<Mesh>, materials: &mut Assets<StandardMaterial>, pass1_materials: &mut Assets<crate::pass1::Pass1Material>, images: &mut Assets<Image>) {
+pub(crate) fn spawn_model(commands: &mut Commands, root: impl Bundle, m: &ModelData, meshes: &mut Assets<Mesh>, materials: &mut Assets<StandardMaterial>, pass1_materials: &mut Assets<crate::pass1::Pass1Material>, images: &mut Assets<Image>) {
     let parts = crate::flip_parts(m, crate::part_assets(m, meshes, materials, images), materials);
+    // A part whose vertex alpha fades is drawn as the worlds draw it (scene_merge.rs
+    // `split_fading`, SPEC-0003 TEST): its triangles solid at all three corners with its own
+    // material, the others blended by their vertex alpha. Cut at 0.5 instead, the soft shadow
+    // layer under a copied tree's canopy (1066, colour 0.25, alpha up to 0.8) drew as a black
+    // band round the trunk (the Whinny racetrack's trees).
+    let parts: Vec<_> = parts
+        .into_iter()
+        .flat_map(|(k, mesh, material, flip)| {
+            let fades = m.parts.get(k).filter(|p| {
+                crate::vertex_fades(p) && p.flipbook.is_none() && p.scroll.is_none() && !p.env_map && !(p.alpha.is_some() && crate::pass1::blend_of(p.alpha).0 < 2)
+            });
+            let base = fades.and_then(|_| meshes.get(&mesh).cloned());
+            let (Some(p), Some(base)) = (fades, base) else { return vec![(k, mesh, material, flip)] };
+            let (mut solid, mut faded) = (Vec::new(), Vec::new());
+            for t in p.indices.chunks_exact(3) {
+                let whole = t.iter().all(|&v| p.colors.get(v as usize).is_some_and(|c| c[3] >= 120.0 / 128.0));
+                (if whole { &mut solid } else { &mut faded }).extend_from_slice(t);
+            }
+            let mut out = Vec::new();
+            for (indices, blended) in [(solid, false), (faded, true)] {
+                if indices.is_empty() {
+                    continue;
+                }
+                let mut piece = base.clone();
+                piece.insert_indices(bevy::mesh::Indices::U32(indices));
+                let material = if blended { crate::blend_twin(materials, &material) } else { material.clone() };
+                out.push((k, meshes.add(piece), material, flip));
+            }
+            out
+        })
+        .collect();
     let ranks = crate::draw_order::ranks(m);
     let second = crate::pass1_assets(m, meshes, pass1_materials, images);
     let dst = crate::dest_alpha_materials(m, images, pass1_materials);
@@ -102,29 +252,28 @@ pub fn sync_added_models(
     archive: Option<ResMut<crate::Archive>>,
     mut store: ResMut<AddedModels>,
     mut roots: Query<(Entity, &AddedRoot, &mut Transform, &mut Visibility)>,
-    mut built: Local<HashMap<(u32, u32), (u32, u32)>>,
+    mut built: Local<HashMap<(u32, u32), Look>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut pass1_materials: ResMut<Assets<crate::pass1::Pass1Material>>,
     mut images: ResMut<Assets<Image>>,
 ) {
     let _span = crate::perf::span("sync_added_models");
-    // What is wanted: (world, id) to (pack, object, place, hidden).
+    // What is wanted: (world, id) to (what it shows, place, hidden).
     let mut want = HashMap::new();
     if let Some(p) = play.as_deref().map(|s| &s.play) {
         let worlds = [Some(&p.world), p.other.as_ref().filter(|_| p.other_drawn())];
         for w in worlds.into_iter().flatten() {
             for (&id, a) in &w.added {
-                if let Thing::Model { pack, object } = a.thing {
-                    want.insert((w.pack, id), (pack, object, a.place, a.hidden));
-                }
+                let Some(look) = Look::of(&a.thing) else { continue };
+                want.insert((w.pack, id), (look, a.place, a.hidden));
             }
         }
     }
     for (e, root, mut t, mut vis) in &mut roots {
         let key = (root.0, root.1);
         match want.get(&key) {
-            Some(&(pack, object, place, hidden)) if built.get(&key) == Some(&(pack, object)) => {
+            Some(&(look, place, hidden)) if built.get(&key) == Some(&look) => {
                 let m = Transform::from_matrix(Mat4::from_cols_array(&place.matrix()));
                 if *t != m {
                     *t = m;
@@ -141,16 +290,23 @@ pub fn sync_added_models(
         }
     }
     let Some(mut archive) = archive else { return };
-    for (key, (pack, object, place, hidden)) in want {
+    for (key, (look, place, hidden)) in want {
         if built.contains_key(&key) {
             continue;
         }
         // Marked built even when there's nothing to draw, so the disc is read once.
-        built.insert(key, (pack, object));
-        let Some(source) = store.load(&mut archive, pack, object) else {
-            warn!("level editor: world {pack} has no placed object {object} to draw");
-            continue;
+        built.insert(key, look);
+        let source = match look {
+            Look::Model(pack, object) => {
+                let s = store.load(&mut archive, pack, object);
+                if s.is_none() {
+                    warn!("level editor: world {pack} has no placed object {object} to draw");
+                }
+                s
+            }
+            Look::Scenery(..) | Look::Near(..) => store.load_scenery(&mut archive, look),
         };
+        let Some(source) = source else { continue };
         let t = Transform::from_matrix(Mat4::from_cols_array(&place.matrix()));
         let vis = if hidden { Visibility::Hidden } else { Visibility::Visible };
         spawn_model(&mut commands, (t, vis, AddedRoot(key.0, key.1)), &source.model, &mut meshes, &mut materials, &mut pass1_materials, &mut images);

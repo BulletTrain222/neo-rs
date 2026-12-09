@@ -67,6 +67,16 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
 - `add ID model PACK OBJECT at ... turn ... size ...`: a copy of a model from a disc world. One the catalogue marks
   `solid` has its own walls and floors (the hero walks into it and stands on it) while it keeps its own size (leave
   `size` out); the others are looks only, so put a `solid` box where something should stop the hero.
+- `add ID scenery PACK TREE LEAF PIECE at ... turn ... size ...`: a copy of one piece of a disc world's scenery (a
+  tree, a bush, a bed of flowers, a stretch of cliff or wall), its look only. `neopets-app --level-scenery PACK
+  [X Z RADIUS]` lists the world's pieces with these numbers, their sizes, where they stand and their textures (copies
+  of one tree share a texture); `--level-scenery PACK X Z RADIUS parts` also says how each piece's part is drawn, and
+  `--level-scenery PACK points TREE LEAF PIECE` prints each corner of one piece. `at` puts the middle of the piece's
+  bottom. Put a `solid` where it should stop the hero.
+- `add ID scenery PACK near X Z RADIUS at ... turn ... size ...`: a copy of every piece of that world's scenery within
+  RADIUS (0.5 to 60) of the point X Z and no wider than twice RADIUS: a whole tree (its trunk, branches and every leaf
+  layer), a rock with its moss. `at` puts the bottom of the lowest piece. A piece that fades at its edges (a leaf
+  fringe, the soft shadow under a canopy) is blended as in its own world.
 - `add ID character REGION RECORD at ... turn ... [walks PATH] [emerge D] [hide]`: a character from the disc with the
   game's own behaviour: townsfolk stand and talk, enemies fight. `walks PATH` walks it along path PATH. `emerge D`
   (an enemy, not with `walks`): it waits hidden under the ground and comes up the game's way as the hero comes

@@ -114,7 +114,18 @@ pub enum Thing {
     Character { region: u32, ordinal: u32 },
     /// A pickup of item `id`.
     Item { id: u32 },
+    /// A copy of piece `piece` of world pack `pack`'s scenery (`SceneryKey`: the scene's tree and leaf and the
+    /// connected run of the leaf's triangles), its look only: a tree, a bed of flowers or a stretch of cliff from a
+    /// world of the disc. Its place puts the middle of the piece's bottom.
+    Scenery { pack: u32, tree: u32, leaf: u32, piece: u32 },
+    /// A copy of every piece of world pack `pack`'s scenery standing within `radius` of (x, z) there and no wider
+    /// than the circle (a tree with its trunk and each layer of its leaves, a bed of flowers, a boulder), its look
+    /// only. Its place puts that point at the bottom of the lowest piece.
+    SceneryNear { pack: u32, at: [f32; 2], radius: f32 },
 }
+
+/// How far round its point a `SceneryNear` copy reaches.
+pub const SCENERY_NEAR: (f32, f32) = (0.5, 60.0);
 
 /// A thing the user put in the level.
 #[derive(Clone, Debug, PartialEq)]
@@ -1384,6 +1395,12 @@ impl Edits {
                         Thing::Item { id } => {
                             let _ = write!(s, "item {id}");
                         }
+                        Thing::Scenery { pack, tree, leaf, piece } => {
+                            let _ = write!(s, "scenery {pack} {tree} {leaf} {piece}");
+                        }
+                        Thing::SceneryNear { pack, at, radius } => {
+                            let _ = write!(s, "scenery {pack} near {} {} {radius}", at[0], at[1]);
+                        }
                     }
                     s.push_str(&place_text(&a.place, false));
                     if let Some(w) = a.walks {
@@ -1964,6 +1981,20 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                         "model" => Thing::Model { pack: c.number("the pack")?, object: c.number("the object")? },
                         "character" => Thing::Character { region: c.number("the region")?, ordinal: c.number("the record")? },
                         "item" => Thing::Item { id: c.number("the item")? },
+                        "scenery" => {
+                            let pack = c.number("the pack")?;
+                            if c.peek_bare() == Some("near") {
+                                c.at += 1;
+                                let at = [c.float("the point's x")?, c.float("the point's z")?];
+                                let radius = c.float("how far round it")?;
+                                if !(SCENERY_NEAR.0..=SCENERY_NEAR.1).contains(&radius) {
+                                    return Err(format!("scenery near a point reaches {} to {} round it", SCENERY_NEAR.0, SCENERY_NEAR.1));
+                                }
+                                Thing::SceneryNear { pack, at, radius }
+                            } else {
+                                Thing::Scenery { pack, tree: c.number("the tree")?, leaf: c.number("the leaf")?, piece: c.number("the piece")? }
+                            }
+                        }
                         w => return Err(format!("can't add \"{w}\"")),
                     };
                     let place = c.place()?;
@@ -3395,6 +3426,7 @@ pub fn piece_word(p: &Piece) -> &'static str {
             Thing::Model { .. } => "model",
             Thing::Character { .. } => "character",
             Thing::Item { .. } => "item",
+            Thing::Scenery { .. } | Thing::SceneryNear { .. } => "scenery",
         },
         Piece::Solid(x) if x.invisible => "wall",
         Piece::Solid(x) => match x.shape {
@@ -4073,6 +4105,26 @@ bogus 13
         assert!(check(text, 909, false).1.iter().any(|p| p.line == 12 && !p.error && p.message.contains("disc")));
         let good = "neo-rs level 1\nstart at 0 0 0\ncamera 1 at 0 5 -10 turn 0 20 0\npoint 2 at 0 0 20\nevent 3 enter do quest \"Q\" \"Go\"; camera 1; set n 1; text \"{n}\"\nevent 4 when if quest \"Q\" active and value n >= 1 do done \"Q\"; go 91000 2\n";
         assert_eq!(check(good, 91000, true).1, Vec::new());
+    }
+
+    #[test]
+    fn a_copy_of_disc_scenery_reads_and_writes() {
+        let (e, errors) = Edits::parse("neo-rs level 1\nadd 1 scenery 909 0 6320 3 at 1 2 3 turn 90 0 0\n");
+        assert_eq!(errors, vec![]);
+        let Some(Piece::Added(a)) = e.pieces.get(&1) else { panic!("{:?}", e.pieces) };
+        assert_eq!(a.thing, Thing::Scenery { pack: 909, tree: 0, leaf: 6320, piece: 3 });
+        assert_eq!(a.place.at, [1.0, 2.0, 3.0]);
+        assert_eq!(piece_word(&e.pieces[&1]), "scenery");
+        let again = Edits::parse(&e.write()).0;
+        assert_eq!(again.pieces, e.pieces);
+        assert!(!Edits::parse("neo-rs level 1\nadd 1 scenery 909 0 6320 at 0 0 0\n").1.is_empty(), "the piece's number is needed");
+        // Every piece near a point.
+        let (e, errors) = Edits::parse("neo-rs level 1\nadd 2 scenery 934 near -1264.9 1146.5 7.5 at 4 0 5\n");
+        assert_eq!(errors, vec![]);
+        let Some(Piece::Added(a)) = e.pieces.get(&2) else { panic!("{:?}", e.pieces) };
+        assert_eq!(a.thing, Thing::SceneryNear { pack: 934, at: [-1264.9, 1146.5], radius: 7.5 });
+        assert_eq!(Edits::parse(&e.write()).0.pieces, e.pieces);
+        assert!(!Edits::parse("neo-rs level 1\nadd 2 scenery 934 near 0 0 500 at 0 0 0\n").1.is_empty(), "too far round");
     }
 
     #[test]

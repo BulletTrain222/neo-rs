@@ -327,6 +327,23 @@ fn open(band: (f32, f32), d: f32) -> bool {
 }
 
 impl Draik {
+    /// The draw-mask word the controller writes into its character record at the end of every
+    /// loop tick (SPEC-0029 6.4, Parts of the model by stage; SPEC-0006 kind-3 record +0x44):
+    /// stage 1 0x3E (all five groups), 3 0x38 (the legs and tail gone), 5 0x20 (the head and neck
+    /// alone), 6 (dead) 0 (nothing); the unreachable 2 and 4 give 0x3C and 0x30. The model has no
+    /// unflagged part, so the region's own mask word draws none of it: this build drew with that
+    /// word alone and the Draik was invisible all fight (the user's report 366).
+    pub fn draw_mask(&self) -> u32 {
+        match self.stage {
+            1 => 0x3E,
+            2 => 0x3C,
+            3 => 0x38,
+            4 => 0x30,
+            5 => 0x20,
+            _ => 0,
+        }
+    }
+
     /// Guarding for the hero's swing (SPEC-0029 G11: base state 20 with Blocking Angle 2.0):
     /// every tick of stages 1 and 3 outside the stun and the hit reactions; never in stage 5.
     pub fn guarding(&self) -> bool {
@@ -937,6 +954,25 @@ mod tests {
         }).collect();
         assert_eq!(seen, vec![1.0, 2.0, 3.0, 3.4]);
         assert_eq!(beam_length(3.4, 1.2, 1.0), 1.2);
+    }
+
+    /// SPEC-0029 6.4 Parts of the model by stage: the record mask by stage, and the groups each
+    /// draws (0x2 legs, 0x4 tail, 0x8 arms, 0x10 upper body, 0x20 head and neck).
+    #[test]
+    fn draw_mask_by_stage() {
+        let w = Words::read(&block()).unwrap();
+        let mut rng = Rng::seeded(3);
+        let mut k = Draik::new(&w, &mut rng);
+        let drawn = |k: &Draik| [0x2u32, 0x4, 0x8, 0x10, 0x20].map(|g| g & k.draw_mask() != 0);
+        assert_eq!((k.draw_mask(), drawn(&k)), (0x3E, [true; 5]));
+        k.stage = 3;
+        assert_eq!((k.draw_mask(), drawn(&k)), (0x38, [false, false, true, true, true]));
+        k.stage = 5;
+        assert_eq!((k.draw_mask(), drawn(&k)), (0x20, [false, false, false, false, true]));
+        k.stage = 6;
+        assert_eq!((k.draw_mask(), drawn(&k)), (0, [false; 5]));
+        // The region's mask word (bit 30 or 31) draws none of the five groups by itself.
+        assert!([0x2u32, 0x4, 0x8, 0x10, 0x20].iter().all(|g| g & 0xC000_0000 == 0));
     }
 
     /// SPEC-0029 Forcing the wind and the stomp (R-0180): stage 3's vectors; stage 1 has neither.

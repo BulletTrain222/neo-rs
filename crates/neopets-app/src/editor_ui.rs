@@ -1155,7 +1155,7 @@ pub fn sync_id_labels(
                 Piece::Added(a) => match a.thing {
                     neopets_sim::level_edit::Thing::Character { .. } => 3.2,
                     neopets_sim::level_edit::Thing::Item { .. } => 1.2,
-                    neopets_sim::level_edit::Thing::Model { .. } => 0.5,
+                    neopets_sim::level_edit::Thing::Model { .. } | neopets_sim::level_edit::Thing::Scenery { .. } | neopets_sim::level_edit::Thing::SceneryNear { .. } => 0.5,
                 },
                 Piece::Solid(_) | Piece::Door(_) | Piece::Event(_) => place.size[1],
                 _ => 0.6,
@@ -1314,6 +1314,7 @@ fn default_name(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::A
                     Thing::Model { pack, object } => (named.unwrap_or_else(|| format!("Object {object} of world {pack}")), Kind::Model),
                     Thing::Character { region, .. } => (named.unwrap_or_else(|| format!("A character of region {region}")), Kind::Character),
                     Thing::Item { id: item } => (named.or_else(|| play.debug_item_name(item as u16)).unwrap_or_else(|| format!("Item {item}")), Kind::Item),
+                    Thing::Scenery { pack, .. } | Thing::SceneryNear { pack, .. } => (named.unwrap_or_else(|| format!("Scenery of world {pack}")), Kind::Model),
                 };
                 (name, kind, a.hidden)
             }
@@ -2836,6 +2837,8 @@ pub fn ui_show(
                                 Thing::Model { pack, .. } => format!("Model added from world {pack}"),
                                 Thing::Character { region, ordinal } => format!("Character added (region {region}, record {ordinal})"),
                                 Thing::Item { id } => format!("Item pickup added (item {id})"),
+                                Thing::Scenery { pack, tree, leaf, piece } => format!("Scenery copied from world {pack} (piece {tree} {leaf} {piece}; its look only)"),
+                                Thing::SceneryNear { pack, at, radius } => format!("Scenery copied from world {pack} (its pieces within {radius} of {} {}; their look only)", at[0], at[1]),
                             },
                             Some(Piece::Solid(s)) if s.invisible => "Invisible solid (walked on and pushed against; not drawn in the game)".to_string(),
                             Some(Piece::Solid(_)) => "Solid (walked on and pushed against)".to_string(),

@@ -12731,7 +12731,11 @@ impl Play {
             // variant test (flag 216 and the key check of the pack's sound selector, SPEC-0022
             // Variant key check), set on every character of the block (user report 254: Otto the
             // Old Miner kept his own skin in the occupied mines).
-            let skin_override = self.skin_override_for(pack, slot);
+            // (This build: the Undead Draik, class 12, keeps its own colours. Its legs and a
+            // stretch of its tail read the two skin slots, and in the late game, with flag 216 on
+            // in the Treasure Vault, they were violet against its bone body; the user: "the legs
+            // aren't supposed to be purple it should be the same color as the bone body".)
+            let skin_override = self.skin_override_for(pack, slot) && !row.is_some_and(|r| r.class == Some(12));
             if std::env::var_os("NEOPETS_TRACE_SKIN").is_some() {
                 println!("SKIN {:?} of pack {pack} slot {slot}: selector {:?}, override {skin_override}", pl.name, world.and_then(|w| w.music).map(|m| m.1));
             }
@@ -27072,7 +27076,7 @@ impl Play {
         let mut want: HashMap<(u32, u32), (Thing, neopets_sim::level_edit::Place)> = HashMap::new();
         for w in [Some(&self.world), self.other.as_ref()].into_iter().flatten() {
             for (&id, a) in &w.added {
-                if !a.hidden && !matches!(a.thing, Thing::Model { .. }) {
+                if !a.hidden && !matches!(a.thing, Thing::Model { .. } | Thing::Scenery { .. } | Thing::SceneryNear { .. }) {
                     want.insert((w.pack, id), (a.thing.clone(), a.place));
                 }
             }
@@ -27199,7 +27203,7 @@ impl Play {
                     }
                     self.added_here.insert(key, AddedState::Waiting(thing, place));
                 }
-                Thing::Model { .. } => {}
+                Thing::Model { .. } | Thing::Scenery { .. } | Thing::SceneryNear { .. } => {}
             }
         }
     }

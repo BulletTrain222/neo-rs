@@ -1,7 +1,8 @@
 //! Whinny races (the user's request of 2026-12-09): a built-in mod, off by default, and not in
-//! the original game. With it on, the farm's gate between the tents beside Meridell's spin wheel
-//! (world 1023) leads to a racetrack world of this build's own (`RACE_WORLD`), made of the level editor's
-//! pieces: rolling grass, a round dirt track inside the farm's wooden fence (909's object 11),
+//! the original game. With it on, a door in the cliff north of the tents beside Meridell's spin
+//! wheel (world 1023) leads to a racetrack world of this build's own (`RACE_WORLD`), made of the level
+//! editor's pieces: rolling grass, a round dirt track inside the farm's wooden fence (909's object 11),
+//! trees, boulders and flowers copied from Meridell's worlds, the game's cliffs round the edge, a pond,
 //! the hawker Gamzan as the bookie, and a gate back. Square beside the bookie opens the betting
 //! screen (race_view.rs): a Whinny, and win, place or show, for a fixed stake. Then six Whinnies
 //! in six colours run one lap (neopets_sim::race draws their paces again each race), the camera
@@ -42,16 +43,35 @@ const GATE_HALF_WIDTH: f32 = 4.7;
 const BOOKIE: (u32, u32) = (1035, 0);
 /// How near the bookie the hero must stand to bet.
 const BOOKIE_REACH: f32 = 4.5;
-/// Meridell's music (Meridell Plains' record), its lights and haze.
+/// Meridell's music (Meridell Plains' record) and lights, and the Farm Road's haze (its cliffs, copied round the
+/// edge, keep their colour in it at the distance they stand here).
 const MUSIC: i32 = 32;
 const LIGHT: u32 = 719;
-/// The way in, in Meridell: the gate's middle (between the spin wheel's tent and the small tent
-/// east of it, in front of the hedge), the ground's height there, and the gate's turn (degrees
-/// about y; it faces -z, the side the hero walks up from), and its fence pieces' length (shorter,
-/// to fit between the hay bale and the tent).
-const WAY_IN: [f32; 3] = [116.0, 28.8, 372.0];
-const WAY_IN_YAW: f32 = 180.0;
-const WAY_IN_FENCE: f32 = 0.6;
+const FARM_ROAD: u32 = 934;
+/// Copies of the disc's scenery (level_edit's `SceneryNear`: a world, a point there and how far round it
+/// reaches): Meridell Outskirts' (1066) three big trees, the Farm Road's (934) farm tree, its blue bellflowers,
+/// its mossy and its grey boulder, the Outskirts' small grey boulder, tall grass and signpost, Meridell's (1023)
+/// pot of flowers and its house's arched side door.
+type Near = (u32, [f32; 2], f32);
+const BIG_TREES: [Near; 3] = [(1066, [-602.4, 417.5], 18.0), (1066, [-779.4, 654.7], 19.0), (1066, [-735.1, 526.9], 14.0)];
+const FARM_TREE: Near = (934, [-1110.0, 1192.0], 9.0);
+const FLOWERS: Near = (934, [-1345.1, 1103.0], 2.0);
+/// The boulders, and the size each is copied at (they are of very different sizes on the disc).
+const BOULDERS: [(Near, f32); 3] = [((934, [-1197.0, 976.3], 8.0), 0.4), ((934, [-1429.0, 1305.0], 12.0), 0.3), ((1066, [-648.7, 527.3], 5.0), 1.1)];
+const GRASS: Near = (1066, [-608.8, 459.0], 3.0);
+const SIGN: Near = (1066, [-620.0, 418.3], 3.0);
+const POT: Near = (MERIDELL, [295.8, 381.3], 2.4);
+const DOOR_LOOK: Near = (MERIDELL, [286.4, 365.1], 2.5);
+/// The way in, in Meridell (report 363: "make the whinny thing to this wall. I want a pathway to it too. I just
+/// want a normal door, but make it look good like add stuff around it"): a door in the cliff north of the spin
+/// wheel's tents, behind the big tree between the grey rocks and the house. The door's foot against the cliff
+/// (the ground's height there); its look is the house's arched side door turned to face +z (it faces -x on the
+/// house) and made smaller. A dirt path runs to it from the village's road.
+const DOOR_AT: [f32; 3] = [279.0, 27.47, 321.6];
+const DOOR_TURN: f32 = 90.0;
+const DOOR_SIZE: f32 = 0.65;
+const DOOR_PATH: [[f32; 2]; 4] = [[280.5, 392.0], [279.5, 368.0], [278.5, 346.0], [279.0, 323.5]];
+const DOOR_PATH_WIDTH: f32 = 3.6;
 /// The ids of the way in's pieces in Meridell (far above any the user gives), and the point the way
 /// back arrives at.
 const WAY_IN_IDS: u32 = 900_001;
@@ -61,6 +81,45 @@ const COUNT_STEP: u32 = 60;
 const RESULT_TICKS: u32 = 7 * 60;
 /// How quickly the race camera follows its target: a share of the gap each tick.
 const CAMERA_EASE: f32 = 0.06;
+/// Where the race camera sits from the Whinny it follows: behind it along the track, outward
+/// from the track's middle, and above the ground (the user: "a bit more out, but not that much").
+const CAMERA_BACK: f32 = 16.0;
+const CAMERA_OUT: f32 = 8.5;
+const CAMERA_UP: f32 = 7.5;
+/// The pond in the middle of the track, toward the line so it is seen from there: its middle,
+/// the dip it lies in (width, depth, length), its water (as deep as the hero wades) and the
+/// water's look (Illusen's Glade's), with a small fall down a rock at its far side.
+const POND: [f32; 2] = [10.0, 30.0];
+const POND_DIP: [f32; 3] = [44.0, 3.0, 30.0];
+const POND_WATER: [f32; 3] = [36.0, -0.9, 24.0];
+const WATER_LOOK: u32 = 956;
+/// The rock behind the pond (width, height, depth) and its fall's width.
+const POND_ROCK: [f32; 3] = [26.0, 9.0, 12.0];
+const FALL_WIDE: f32 = 5.0;
+/// The edge of the racetrack's land: an oval this far out past the track's half-widths, closed by
+/// an invisible wall (the cliffs along it are looks only).
+const BOUND_OUT: f32 = 80.0;
+/// How a strip of the disc's scenery is laid round the land's edge (`bend_points`): the oval's distance past the
+/// track's half-widths, its foot's height over the ground, and its top's: `lift` plus its own height there on the
+/// disc times `tall`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Bend {
+    pub out: f32,
+    pub foot: f32,
+    pub lift: f32,
+    pub tall: f32,
+}
+/// The cliffs round the land's edge (the user asked for walls "like the walls thats the whole game uses to close in
+/// open places"): the Farm Road's (934) cliff face, its scenery piece 0 1680752 0 (a strip of cliff with no top, its
+/// full height at both ends), bent round an oval just outside the invisible wall; and its row of pines, piece 0
+/// 1726560 2, bent round behind it, its foot hidden behind the cliff so the pines stand over its top.
+pub(crate) const EDGE_LOOKS: [(u32, [u32; 3], Bend); 2] = [
+    (934, [0, 1_680_752, 0], Bend { out: BOUND_OUT + 6.0, foot: -3.0, lift: 0.0, tall: 1.5 }),
+    (934, [0, 1_726_560, 2], Bend { out: BOUND_OUT + 11.0, foot: 16.0, lift: 16.0, tall: 2.0 }),
+];
+/// How many stretches of each go round, and where the first starts (radians from +x toward +z).
+pub(crate) const EDGE_STRETCHES: usize = 6;
+const EDGE_START: f32 = 0.3;
 /// The coin that adds its count to the purse (SPEC-0021 Coin pickups), for the winnings.
 const COIN: u16 = 135;
 /// The betting screen's sounds: a move, a bet (the text box's choice and read-on cues) and a
@@ -110,6 +169,9 @@ pub struct RaceState {
     clock: u32,
     /// The race camera's eye and focus, eased toward the target each tick.
     cam: Option<([f32; 3], [f32; 3])>,
+    /// The Whinny the camera follows because the user picked it (Left or Right during a race);
+    /// None follows the one in front. Each race starts on the one in front.
+    pub watch: Option<usize>,
     /// The way in's switch last frame.
     was_on: bool,
 }
@@ -221,12 +283,196 @@ fn hills() -> Vec<le::Hill> {
         let w = 150.0 + 80.0 * spread(k, 8.0);
         v.push(round([d * a.cos(), d * a.sin()], spread(k, 9.0) * 180.0, [w, 8.0 + 8.0 * spread(k, 10.0), w * 0.8]));
     }
+    // The pond's dip.
+    v.push(le::Hill { place: Place { at: [POND[0], 0.0, POND[1]], turn: [0.0; 3], size: POND_DIP }, shape: 2 });
     v
+}
+
+/// A point on the oval `out` past the track's half-widths, at angle `a` (radians from +x toward
+/// +z), and the way in from it (toward the middle, square to the oval).
+fn rim(out: f32, a: f32) -> ([f32; 2], [f32; 2]) {
+    let (rx, rz) = (AXES[0] + out, AXES[1] + out);
+    let p = [rx * a.cos(), rz * a.sin()];
+    let n = [-p[0] / (rx * rx), -p[1] / (rz * rz)];
+    let l = n[0].hypot(n[1]).max(1e-6);
+    (p, [n[0] / l, n[1] / l])
+}
+
+/// The invisible wall round the land's edge: boxes along the oval `BOUND_OUT` out, each a little
+/// longer than its stretch so they meet.
+fn bound(pieces: &mut Vec<Piece>) {
+    const N: usize = 72;
+    for i in 0..N {
+        let (a, b) = (i as f32 / N as f32 * std::f32::consts::TAU, (i + 1) as f32 / N as f32 * std::f32::consts::TAU);
+        let (p, _) = rim(BOUND_OUT, a);
+        let (q, _) = rim(BOUND_OUT, b);
+        let (dx, dz) = (q[0] - p[0], q[1] - p[1]);
+        let mid = [(p[0] + q[0]) / 2.0, (p[1] + q[1]) / 2.0];
+        pieces.push(Piece::Solid(le::Solid { shape: le::Shape::Box, place: Place { at: [mid[0], -4.0, mid[1]], turn: [yaw_along(dx, dz), 0.0, 0.0], size: [dx.hypot(dz) + 1.0, 60.0, 2.0] }, invisible: true }));
+    }
+}
+
+/// The pond: sand round the water's edge, the water, a rock at its far side (-z, so it faces the
+/// line) and a fall down the rock's face into the water.
+fn pond(pieces: &mut Vec<Piece>) {
+    let [x, z] = POND;
+    pieces.push(Piece::Paint(le::Paint { place: Place { at: [x, -POND_DIP[1] - 0.5, z], turn: [0.0; 3], size: [POND_DIP[0] + 8.0, POND_DIP[1] + 1.5, POND_DIP[2] + 8.0] }, look: 2, square: false }));
+    pieces.push(Piece::Water(le::Water { place: Place { at: [x, POND_WATER[1], z], turn: [0.0; 3], size: [POND_WATER[0], 1.0, POND_WATER[2]] }, deep: false, back: None, look: Some(WATER_LOOK) }));
+    // The rock's front (its own -z) turned to face +z; its face stands a little inside the water.
+    let face = z - POND_WATER[2] / 2.0 + 2.0;
+    pieces.push(Piece::Hill(le::Hill { place: Place { at: [x, 0.0, face - POND_ROCK[2] / 2.0], turn: [180.0, 0.0, 0.0], size: POND_ROCK }, shape: 4 }));
+    pieces.push(Piece::Fall(le::Fall {
+        place: Place { at: [x, POND_WATER[1] - 0.2, face + 0.6], turn: [0.0; 3], size: [FALL_WIDE, POND_ROCK[1] - POND_WATER[1] + 0.2, 1.2] },
+        look: Some(WATER_LOOK),
+        speed: le::FALL_SPEED,
+        sound: None,
+    }));
 }
 
 /// The ground's height in the racetrack world at (x, z): the floor and the hills.
 fn ground(hills: &[le::Hill], x: f32, z: f32) -> f32 {
     hills.iter().map(|h| h.lift(x, z)).sum()
+}
+
+/// Stretch `k` of a strip bent round the edge by `b` (`EDGE_LOOKS`): where each of the strip's corners `points` (as
+/// read from the disc, in any frame that keeps them upright) goes, and its normal (toward the middle). The strip's
+/// two ends (its corners furthest apart seen from above) go to the stretch's ends on the oval and every corner
+/// between to the point on the oval as far along; each upright edge of the strip (its corners standing over one
+/// spot) runs from the ground plus `b.foot` to its top. Every other stretch is turned end for end, so where two meet
+/// they show the same end. None when the strip has no length.
+pub(crate) fn bend_points(points: &[[f32; 3]], k: usize, b: Bend) -> Option<Vec<([f32; 3], [f32; 3])>> {
+    // The upright edges: the corners over one spot (within half a unit), and each edge's foot and top.
+    let mut edges: Vec<([f32; 2], f32, f32)> = Vec::new();
+    let edge_of = |edges: &[([f32; 2], f32, f32)], p: &[f32; 3]| edges.iter().position(|e| (e.0[0] - p[0]).hypot(e.0[1] - p[2]) < 0.5);
+    for p in points {
+        match edge_of(&edges, p) {
+            Some(i) => {
+                edges[i].1 = edges[i].1.min(p[1]);
+                edges[i].2 = edges[i].2.max(p[1]);
+            }
+            None => edges.push(([p[0], p[2]], p[1], p[1])),
+        }
+    }
+    let mut ends = (0.0f32, [0.0f32; 2], [0.0f32; 2]);
+    for e in &edges {
+        for f in &edges {
+            let d = (f.0[0] - e.0[0]).hypot(f.0[1] - e.0[1]);
+            if d > ends.0 {
+                ends = (d, e.0, f.0);
+            }
+        }
+    }
+    let (len, a, c) = ends;
+    if len < 1.0 {
+        return None;
+    }
+    let along = [(c[0] - a[0]) / len, (c[1] - a[1]) / len];
+    let hills = hills();
+    Some(
+        points
+            .iter()
+            .map(|p| {
+                let t = (((p[0] - a[0]) * along[0] + (p[2] - a[1]) * along[1]) / len).clamp(0.0, 1.0);
+                let t = if k % 2 == 1 { 1.0 - t } else { t };
+                let angle = EDGE_START + (k as f32 + t) / EDGE_STRETCHES as f32 * std::f32::consts::TAU;
+                let (q, n) = rim(b.out, angle);
+                let g = ground(&hills, q[0], q[1]);
+                let (lo, hi) = edge_of(&edges, p).map_or((p[1], p[1]), |i| (edges[i].1, edges[i].2));
+                let h = if hi - lo > 0.01 { (p[1] - lo) / (hi - lo) } else { 0.0 };
+                let (foot, top) = (g + b.foot, g + b.lift + (hi - lo) * b.tall);
+                ([q[0], foot + h * (top - foot), q[1]], [n[0], 0.0, n[1]])
+            })
+            .collect(),
+    )
+}
+
+/// A copy of the disc's scenery standing at `at` (its point there at the bottom of its lowest piece), turned `yaw`
+/// and sized `s`.
+fn near_at((pack, point, radius): Near, at: [f32; 3], yaw: f32, s: f32) -> Piece {
+    Piece::Added(le::Added { thing: le::Thing::SceneryNear { pack, at: point, radius }, place: Place { at, turn: [yaw, 0.0, 0.0], size: [s; 3] }, hidden: false, walks: None, emerge: None })
+}
+
+/// The same on the racetrack's ground at (x, z), sunk `sink` into it.
+fn grown(hills: &[le::Hill], look: Near, p: [f32; 2], yaw: f32, s: f32, sink: f32) -> Piece {
+    near_at(look, [p[0], ground(hills, p[0], p[1]) - sink, p[1]], yaw, s)
+}
+
+/// The land's trees, boulders, flowers and grass (copies of the disc's scenery, laid out by this build, spread by
+/// `spread`): trees in a ring outside the fence, clear of the race camera (it runs just outside the fence) and of
+/// the gate, the bookie and the hero's place; a few in the infield; boulders along the cliffs' foot, among the
+/// trees and round the pond; bellflowers in clumps at trees' feet, along the fence and by the pond; tall grass.
+fn plants(pieces: &mut Vec<Piece>, hills: &[le::Hill], track: &Track) {
+    use std::f32::consts::TAU;
+    let keep = [track.beside(24.0, FENCE_OUT + 16.0), bookie_at(track), track.beside(-2.5, FENCE_OUT + 5.5)];
+    let clear = |p: [f32; 2], r: f32| keep.iter().all(|q| (p[0] - q[0]).hypot(p[1] - q[1]) > r);
+    let clump = |pieces: &mut Vec<Piece>, p: [f32; 2], k: u32| {
+        for i in 0..3 {
+            let j = k * 7 + i;
+            let a = (i as f32 / 3.0 + 0.3 * spread(j, 20.0)) * TAU;
+            let d = 0.8 + 1.6 * spread(j, 21.0);
+            pieces.push(grown(hills, FLOWERS, [p[0] + d * a.cos(), p[1] + d * a.sin()], 360.0 * spread(j, 22.0), 1.1 + 0.5 * spread(j, 23.0), 0.1));
+        }
+    };
+    let boulder = |pieces: &mut Vec<Piece>, p: [f32; 2], k: u32| {
+        let (look, s) = BOULDERS[(k % 3) as usize];
+        pieces.push(grown(hills, look, p, 360.0 * spread(k, 30.0), s * (0.7 + 0.6 * spread(k, 31.0)), 0.6));
+    };
+    // Trees outside the fence.
+    const TREES: u32 = 26;
+    for k in 0..TREES {
+        let a = (k as f32 + 0.6 * spread(k, 11.0)) / TREES as f32 * TAU;
+        let (p, n) = rim(34.0 + 36.0 * spread(k, 12.0), a);
+        if !clear(p, 24.0) {
+            continue;
+        }
+        let yaw = 360.0 * spread(k, 13.0);
+        pieces.push(match k % 4 {
+            3 => grown(hills, FARM_TREE, p, yaw, 0.8 + 0.3 * spread(k, 14.0), 0.5),
+            i => grown(hills, BIG_TREES[i as usize], p, yaw, 0.5 + 0.25 * spread(k, 14.0), 0.5),
+        });
+        if k % 3 == 0 {
+            clump(pieces, [p[0] + n[0] * 8.0, p[1] + n[1] * 8.0], k);
+        }
+        if k % 4 == 1 {
+            boulder(pieces, [p[0] - n[0] * 9.0 + n[1] * 4.0, p[1] - n[1] * 9.0 - n[0] * 4.0], k + 100);
+        }
+    }
+    // A few in the infield, beyond the pond from the line.
+    for (k, p) in [[-78.0f32, -12.0], [82.0, 8.0], [40.0, -50.0]].into_iter().enumerate() {
+        pieces.push(grown(hills, BIG_TREES[k], p, 120.0 * k as f32, 0.45, 0.5));
+    }
+    // Boulders along the cliffs' foot.
+    for k in 0..12u32 {
+        let a = (k as f32 + spread(k, 32.0)) / 12.0 * TAU;
+        let (p, _) = rim(BOUND_OUT - 4.0 - 3.0 * spread(k, 33.0), a);
+        boulder(pieces, p, k);
+    }
+    // Bellflowers along the fence, outside it.
+    for k in 0..8u32 {
+        let p = track.beside((k as f32 + 0.5 * spread(k, 34.0)) / 8.0 * track.length, FENCE_OUT + 4.0);
+        if clear(p, 5.0) {
+            clump(pieces, p, k + 200);
+        }
+    }
+    // Tall grass.
+    for k in 0..24u32 {
+        let a = (k as f32 + spread(k, 35.0)) / 24.0 * TAU;
+        let (p, _) = rim(12.0 + 62.0 * spread(k, 36.0), a);
+        if clear(p, 6.0) {
+            pieces.push(grown(hills, GRASS, p, 360.0 * spread(k, 37.0), 0.6 + 0.4 * spread(k, 38.0), 0.2));
+        }
+    }
+    // Round the pond: bellflowers and reeds on the line's side, boulders at the sides.
+    let [x, z] = POND;
+    for (k, d) in [[-12.0f32, 14.5], [10.0, 14.5], [22.0, 6.0]].into_iter().enumerate() {
+        clump(pieces, [x + d[0], z + d[1]], 300 + k as u32);
+    }
+    for (k, d) in [[-20.0f32, 9.0], [19.5, 11.0], [-4.0, 14.0], [21.5, -4.0]].into_iter().enumerate() {
+        pieces.push(grown(hills, GRASS, [x + d[0], z + d[1]], 90.0 * k as f32, 0.7, 0.2));
+    }
+    for (k, d) in [[-21.0f32, -5.0], [23.0, 4.0], [-15.5, -13.0]].into_iter().enumerate() {
+        boulder(pieces, [x + d[0], z + d[1]], 400 + k as u32);
+    }
 }
 
 /// A model added from the disc.
@@ -295,7 +541,7 @@ fn bookie_at(track: &Track) -> [f32; 2] {
 pub fn world_edits() -> le::Edits {
     let track = Track::new();
     let hills = hills();
-    let mut e = le::Edits { level: Some(le::NewLevel { name: "Whinny Racetrack".into(), ground: 1, sky: 1, music: Some(MUSIC), light: Some(LIGHT), haze: Some(le::Haze::From(MERIDELL)) }), ..Default::default() };
+    let mut e = le::Edits { level: Some(le::NewLevel { name: "Whinny Racetrack".into(), ground: 1, sky: 1, music: Some(MUSIC), light: Some(LIGHT), haze: Some(le::Haze::From(FARM_ROAD)) }), ..Default::default() };
     // The hero arrives outside the fence at the line, beside the bookie, facing the track.
     let stand = track.beside(-2.5, FENCE_OUT + 5.5);
     let n = track.outward(-2.5);
@@ -314,6 +560,9 @@ pub fn world_edits() -> le::Edits {
     }
     fence(&mut pieces, &track, &hills, FENCE_OUT, 1.0);
     fence(&mut pieces, &track, &hills, RAIL_IN, 0.55);
+    pond(&mut pieces);
+    bound(&mut pieces);
+    plants(&mut pieces, &hills, &track);
     // The bookie, facing the hero's side.
     let b = bookie_at(&track);
     let nb = track.outward(-6.0);
@@ -335,19 +584,42 @@ pub fn world_edits() -> le::Edits {
     e
 }
 
-/// The way in beside Meridell's spin wheel, added to Meridell's own edits while the mod is on: the
-/// farm's gate in a short fence, and a door in it to the racetrack.
+/// The way in, added to Meridell's own edits while the mod is on (`DOOR_AT`): the path from the road, the door in
+/// the cliff and the way through it (the editor's door: the game's prompt and fade), with pots of flowers each side,
+/// bellflowers along the path, tall grass and a boulder at the cliff's foot, and a signpost where the path leaves
+/// the road.
 pub fn add_way_in(pack: u32, e: &mut le::Edits) {
     if pack != MERIDELL || !on() {
         return;
     }
-    for (k, p) in gate_line(WAY_IN, WAY_IN_YAW, WAY_IN_FENCE, le::Action::Go { pack: RACE_WORLD, point: 0 }, false).into_iter().enumerate() {
+    let [x, y, z] = DOOR_AT;
+    // The path's x at z (between its points).
+    let path_x = |pz: f32| {
+        let w = DOOR_PATH.windows(2).find(|w| (w[1][1]..=w[0][1]).contains(&pz)).unwrap_or(&DOOR_PATH[..2]);
+        let t = (pz - w[0][1]) / (w[1][1] - w[0][1]);
+        w[0][0] + t * (w[1][0] - w[0][0])
+    };
+    let mut v = vec![
+        Piece::Path(le::Path { place: Place::default(), points: DOOR_PATH.iter().map(|p| [p[0], y, p[1]]).collect(), look: 0, width: DOOR_PATH_WIDTH, closed: false }),
+        near_at(DOOR_LOOK, [x, y, z], DOOR_TURN, DOOR_SIZE),
+        Piece::Door(le::Door { place: Place { at: [x, y, z + 1.0], turn: [0.0; 3], size: [3.0, 4.0, 1.6] }, to: le::Action::Go { pack: RACE_WORLD, point: 0 }, exit: false }),
+        near_at(BOULDERS[2].0, [x - 9.5, y - 0.3, z + 3.0], 40.0, 0.9),
+        near_at(SIGN, [path_x(388.0) + 3.4, y, 388.0], 200.0, 1.2),
+    ];
+    for s in [-1.0f32, 1.0] {
+        v.push(near_at(POT, [x + s * 3.0, y, z + 1.6], 0.0, 1.0));
+        v.push(near_at(GRASS, [x + s * 6.5, y - 0.2, z + 1.4], 90.0 + s * 40.0, 0.8));
+    }
+    for (k, pz) in [331.0f32, 343.0, 355.0, 367.0, 379.0].into_iter().enumerate() {
+        let s = if k % 2 == 0 { 1.0 } else { -1.0 };
+        v.push(near_at(FLOWERS, [path_x(pz) + s * (DOOR_PATH_WIDTH / 2.0 + 0.9), y, pz], 70.0 * k as f32, 1.3));
+        v.push(near_at(FLOWERS, [path_x(pz + 2.0) + s * (DOOR_PATH_WIDTH / 2.0 + 1.6), y, pz + 2.0], 70.0 * k as f32 + 35.0, 1.1));
+    }
+    for (k, p) in v.into_iter().enumerate() {
         e.pieces.insert(WAY_IN_IDS + k as u32, p);
     }
-    // Coming back, the hero stands a few steps out on the side the gate faces, facing away from it.
-    let f = WAY_IN_YAW.to_radians();
-    let front = [f.sin(), f.cos()];
-    let back = Place { at: [WAY_IN[0] + front[0] * 3.5, WAY_IN[1], WAY_IN[2] + front[1] * 3.5], turn: [WAY_IN_YAW, 0.0, 0.0], size: [1.0; 3] };
+    // Coming back, the hero stands a few steps out from the door, facing away from it.
+    let back = Place { at: [x, y, z + 4.5], turn: [0.0; 3], size: [1.0; 3] };
     e.pieces.insert(WAY_BACK_POINT, Piece::Point(le::Point { place: back, sound: None }));
 }
 
@@ -424,6 +696,7 @@ impl Play {
                     self.race.race = None;
                     self.race.bet = None;
                     self.race.cam = None;
+                    self.race.watch = None;
                     self.race.phase = Phase::Idle;
                     self.fade.fade_in([0; 3], 20);
                 }
@@ -500,14 +773,14 @@ impl Play {
                 Some(([g[0] + n[0] * 20.0 - t[0] * 6.0, y + 7.0, g[1] + n[1] * 20.0 - t[1] * 6.0], [g[0], y + 1.0, g[1]]))
             }
             (Phase::Running | Phase::Result, Some(r)) => {
-                let k = r.leader();
+                let k = self.race.watch.unwrap_or_else(|| r.leader());
                 let d = r.runners[k].run;
                 let p = track.beside(d, lane(k));
                 let (_, t) = track.at(d);
                 let n = track.outward(d);
                 let y = self.ground_in(RACE_WORLD, p[0], p[1], 40.0).unwrap_or(0.0);
                 Some((
-                    [p[0] - t[0] * 13.0 + n[0] * 7.0, y + 6.0, p[1] - t[1] * 13.0 + n[1] * 7.0],
+                    [p[0] - t[0] * CAMERA_BACK + n[0] * CAMERA_OUT, y + CAMERA_UP, p[1] - t[1] * CAMERA_BACK + n[1] * CAMERA_OUT],
                     [p[0] + t[0] * 5.0, y + 1.5, p[1] + t[1] * 5.0],
                 ))
             }
@@ -641,7 +914,28 @@ impl Play {
             return;
         }
         if self.race.phase != Phase::Idle {
-            let _ = std::mem::take(&mut self.panel_latch);
+            let panel = std::mem::take(&mut self.panel_latch);
+            // While they run: Left and Right follow the Whinny one place ahead or behind the one
+            // followed now (round the field), Up the one in front again.
+            if let (Phase::Running | Phase::Result, Some(r)) = (self.race.phase, self.race.race.as_ref()) {
+                let order = r.standings();
+                let now = self.race.watch.unwrap_or_else(|| r.leader());
+                let place = order.iter().position(|&k| k == now).unwrap_or(0);
+                let pick = if panel.left {
+                    Some(order[(place + RUNNERS - 1) % RUNNERS])
+                } else if panel.right {
+                    Some(order[(place + 1) % RUNNERS])
+                } else {
+                    None
+                };
+                if pick.is_some() {
+                    self.race.watch = pick;
+                    self.cue(MENU_MOVE_CUE);
+                } else if panel.up && self.race.watch.is_some() {
+                    self.race.watch = None;
+                    self.cue(MENU_MOVE_CUE);
+                }
+            }
             *input = HeroInput::default();
         }
     }
@@ -656,6 +950,7 @@ impl Play {
         }
         self.state.neopoints -= STAKE;
         self.race.bet = Some((k, bet));
+        self.race.watch = None;
         self.race.race = Some(Race::new(Track::new().length, &mut self.rng));
         self.race.phase = Phase::Countdown;
         self.race.clock = 0;
@@ -678,10 +973,13 @@ impl Play {
         if self.race.phase == Phase::Countdown {
             return v;
         }
+        let watched = self.race.watch.unwrap_or_else(|| r.leader());
         for (place, &k) in r.standings().iter().enumerate() {
             let mine = self.race.bet.is_some_and(|(p, _)| p == k);
-            v.push(format!("{}. {}{}", place + 1, NAMES[k], if mine { "  <" } else { "" }));
+            let seen = if k == watched { "  (watching)" } else { "" };
+            v.push(format!("{}. {}{}{seen}", place + 1, NAMES[k], if mine { "  <" } else { "" }));
         }
+        v.push(if self.race.watch.is_some() { "Left/Right: watch another   Up: the one in front".into() } else { "Left/Right: watch another".into() });
         v
     }
 }
@@ -739,6 +1037,9 @@ mod tests {
         let to_track = |p: &Piece| matches!(p, Piece::Door(d) if d.to == le::Action::Go { pack: RACE_WORLD, point: 0 });
         assert_eq!(e.pieces.values().filter(|p| to_track(p)).count(), 1);
         assert!(e.pieces.contains_key(&WAY_BACK_POINT));
+        assert!(e.pieces.keys().all(|&k| (WAY_IN_IDS..=WAY_BACK_POINT).contains(&k)));
+        // A path to it.
+        assert!(e.pieces.values().any(|p| matches!(p, Piece::Path(x) if !x.closed)));
         // The way back goes to that point.
         let w = world_edits();
         assert!(w.pieces.values().any(|p| matches!(p, Piece::Door(d) if d.to == le::Action::Go { pack: MERIDELL, point: WAY_BACK_POINT })));
@@ -751,6 +1052,54 @@ mod tests {
         assert!(e.pieces.values().any(|p| matches!(p, Piece::Path(x) if x.closed)));
         assert!(e.pieces.values().any(|p| matches!(p, Piece::Door(_))));
         assert!(e.pieces.values().filter(|p| matches!(p, Piece::Solid(s) if s.invisible)).count() > 100);
-        assert!(e.pieces.len() < 600, "{} pieces", e.pieces.len());
+        // Bounded: each copy of the disc's scenery is drawn on its own.
+        assert!(e.pieces.len() < 750, "{} pieces", e.pieces.len());
+    }
+
+    #[test]
+    fn the_copies_stand_off_the_track() {
+        let t = Track::new();
+        let e = world_edits();
+        let line: Vec<[f32; 2]> = (0..720).map(|i| t.at(i as f32 / 720.0 * t.length).0).collect();
+        let mut n = 0;
+        for p in e.pieces.values() {
+            let Piece::Added(a) = p else { continue };
+            if !matches!(a.thing, le::Thing::SceneryNear { .. }) {
+                continue;
+            }
+            n += 1;
+            let [x, _, z] = a.place.at;
+            let d = line.iter().map(|q| (q[0] - x).hypot(q[1] - z)).fold(f32::MAX, f32::min);
+            assert!(d > FENCE_OUT + 1.0, "a copy at {x}, {z} is {d} from the track's middle");
+            // Inside the land's edge.
+            let e = (x / (AXES[0] + BOUND_OUT)).powi(2) + (z / (AXES[1] + BOUND_OUT)).powi(2);
+            assert!(e < 1.0, "a copy at {x}, {z} is past the edge");
+        }
+        assert!(n > 60, "{n} copies");
+    }
+
+    #[test]
+    fn a_strip_bends_round_the_edge() {
+        // A straight strip three edges long, its foot at 0 and its top at 10, 20 and 10.
+        let pts = [[0.0, 0.0, 0.0], [0.0, 10.0, 0.0], [10.0, 0.0, 0.0], [10.0, 20.0, 0.0], [20.0, 0.0, 0.0], [20.0, 10.0, 0.0]];
+        let b = Bend { out: 100.0, foot: -2.0, lift: 0.0, tall: 1.5 };
+        let h = hills();
+        for k in 0..EDGE_STRETCHES {
+            let v = bend_points(&pts, k, b).unwrap();
+            for (i, (p, n)) in v.iter().enumerate() {
+                let e = (p[0] / (AXES[0] + b.out)).powi(2) + (p[2] / (AXES[1] + b.out)).powi(2);
+                assert!((e - 1.0).abs() < 1e-3, "on the oval");
+                let g = ground(&h, p[0], p[2]);
+                let want = if pts[i][1] == 0.0 { g - 2.0 } else { g + pts[i][1] * 1.5 };
+                assert!((p[1] - want).abs() < 1e-3, "{} for {}", p[1], want);
+                assert!(n[0] * p[0] + n[2] * p[2] < 0.0, "facing the middle");
+            }
+        }
+        // Neighbouring stretches meet: the strip's far end is where the next, turned end for end, has it too.
+        let (first, second) = (bend_points(&pts, 0, b).unwrap(), bend_points(&pts, 1, b).unwrap());
+        assert!((first[4].0[0] - second[4].0[0]).abs() < 1e-3 && (first[4].0[2] - second[4].0[2]).abs() < 1e-3);
+        assert!((first[0].0[0] - second[0].0[0]).abs() > 10.0);
+        // A strip with no length can't be bent.
+        assert!(bend_points(&[[1.0, 0.0, 1.0], [1.0, 5.0, 1.0]], 0, b).is_none());
     }
 }

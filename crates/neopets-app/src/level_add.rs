@@ -329,6 +329,7 @@ impl AddWindow {
             Thing::Character { .. } => &self.lists[0],
             Thing::Model { .. } => &self.lists[1],
             Thing::Item { .. } => &self.lists[2],
+            Thing::Scenery { .. } | Thing::SceneryNear { .. } => return None,
         };
         list.iter().find(|e| e.thing == *t).map(|e| e.name.as_str())
     }
@@ -490,7 +491,7 @@ fn tile_text(e: &Entry) -> String {
 fn look(t: &Thing) -> (Color, &'static str) {
     match t {
         Thing::Character { .. } => (Color::srgb(0.90, 0.58, 0.25), "C"),
-        Thing::Model { .. } => (Color::srgb(0.35, 0.60, 0.90), "M"),
+        Thing::Model { .. } | Thing::Scenery { .. } | Thing::SceneryNear { .. } => (Color::srgb(0.35, 0.60, 0.90), "M"),
         Thing::Item { .. } => (Color::srgb(0.90, 0.80, 0.30), "I"),
     }
 }
@@ -624,6 +625,13 @@ fn choose(win: &mut AddWindow, ed: &mut Editor, play: &mut crate::play::Play, ar
             ([1.0; 3], None)
         }
         Thing::Character { .. } => ([1.0; 3], None),
+        Thing::Scenery { .. } | Thing::SceneryNear { .. } => match archive.zip(crate::added_view::Look::of(&e.thing)).and_then(|(a, l)| models.load_scenery(a, l)) {
+            Some(s) => (s.size, Some((s.lo, s.hi))),
+            None => {
+                win.note = format!("{} has no piece that can be drawn", e.name);
+                return;
+            }
+        },
     };
     crate::level_editor::add_thing(ed, play, camera, toward, e.thing, size, bounds, &e.name);
     win.note.clear();
@@ -707,6 +715,7 @@ pub fn add_input(
                     Thing::Item { id } => play.debug_item_name(*id as u16).unwrap_or_else(|| format!("Item {id}")),
                     Thing::Model { pack, object } => format!("Object {object} of world {pack}"),
                     Thing::Character { .. } => win.name_of(&thing).map_or("A character".to_string(), str::to_string),
+                    Thing::Scenery { pack, .. } | Thing::SceneryNear { pack, .. } => format!("Scenery of world {pack}"),
                 };
                 choose(win, &mut ed, play, archive.as_deref_mut(), &mut models, &cam_t, None, Entry { name, detail: String::new(), thing, group: None });
             }

@@ -43,6 +43,7 @@ pub(crate) fn part() -> MeshPart {
         pass1: None,
         alpha: None,
         cull: None,
+        layers: 0,
     }
 }
 

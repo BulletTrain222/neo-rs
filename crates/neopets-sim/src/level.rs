@@ -2944,15 +2944,17 @@ pub fn on_init(pack: u32, state: &mut GameState) -> Vec<Action> {
         1078 => {
             state.set(309, true);
             let mut v = vec![Action::InitObjOn { obj: if state.flag(310) { 0 } else { 1 }, end: false }];
+            // SPEC-0041 1078 On reload: each door's first (open-state) object and the three lever
+            // objects are set up with the record's flag (at the end of the clip, open, when it is
+            // set; at the start, closed, when not); the plate's down object at its start; the
+            // group's effects stopped. The closed-state objects and the plate's up object get no
+            // call (the user's reports 356 and 358: the two door objects were taken the other way
+            // round, so a lever shut its door and a plate left its door open).
             for d in &DOORS_1078 {
-                if state.flag(d.flag) {
-                    v.extend(d.doors.iter().flat_map(|&(shown, hidden)| [Action::DeactivateObj { obj: shown }, Action::InitObjOn { obj: hidden, end: true }]));
-                    v.extend(d.lever.iter().map(|&obj| Action::InitObjOn { obj, end: true }));
-                } else {
-                    v.extend(d.doors.iter().flat_map(|&(shown, hidden)| [Action::InitObjOn { obj: shown, end: false }, Action::DeactivateObj { obj: hidden }]));
-                    v.extend(d.lever.iter().map(|&obj| Action::InitObjOn { obj, end: false }));
-                }
-                v.extend([Action::DeactivateObj { obj: d.plate.0 }, Action::InitObjOn { obj: d.plate.1, end: false }, Action::GroupEffectsStop { group: d.group }]);
+                let end = state.flag(d.flag);
+                v.extend(d.doors.iter().map(|&(open, _)| Action::InitObjOn { obj: open, end }));
+                v.extend(d.lever.iter().map(|&obj| Action::InitObjOn { obj, end }));
+                v.extend([Action::InitObjOn { obj: d.plate.0, end: false }, Action::GroupEffectsStop { group: d.group }]);
             }
             v.extend((15..=21).map(|group| Action::GroupEffectsStop { group }));
             v.extend((3..=8).map(|i| reg(i, 3)));
@@ -7966,8 +7968,9 @@ fn talk_777(routine: u8, s: &mut GameState) -> Vec<Action> {
     }
 }
 
-/// A SPEC-0041 1078 door record: the plate and lever triggers, the flag, the doors (shown,
-/// hidden), their cameras, the lever objects, the plate objects (down, up), the effect group and
+/// A SPEC-0041 1078 door record: the plate and lever triggers, the flag, the doors (the
+/// open-state object, whose clip opens the door, and the closed-state object, whose clip shuts
+/// it), their cameras, the lever objects, the plate objects (down, up), the effect group and
 /// the lever locator.
 struct Door1078 {
     plate_trigger: u16,
@@ -7990,9 +7993,10 @@ const DOORS_1078: [Door1078; 6] = [
     Door1078 { plate_trigger: 4, lever_trigger: Some(26), flag: 670, doors: &[(22, 24), (23, 25)], cameras: [10, 9], lever: &[69], plate: (65, 66), group: 21, locator: 17 },
 ];
 
-/// SPEC-0041 1078: a record's doors opened (the shown object hidden, the other shown and played).
+/// SPEC-0041 1078: a record's doors opened (the closed-state object hidden, the open-state object
+/// shown at its start and played).
 fn open_1078(d: &Door1078) -> Vec<Action> {
-    d.doors.iter().flat_map(|&(shown, hidden)| [Action::DeactivateObj { obj: shown }, Action::InitObjOn { obj: hidden, end: false }, Action::PlayAnim { obj: hidden, speed: 1.0, wait: false }]).collect()
+    d.doors.iter().flat_map(|&(open, closed)| [Action::DeactivateObj { obj: closed }, Action::InitObjOn { obj: open, end: false }, Action::PlayAnim { obj: open, speed: 1.0, wait: false }]).collect()
 }
 
 /// SPEC-0039 1246 handler 2, by level state 8, flag 273 and the fight cascade (level states 7 down
@@ -11875,7 +11879,7 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
                         // The lever animation object plays with a wait, the other two without.
                         out.actions.extend(d.lever.iter().enumerate().map(|(k, &obj)| Action::PlayAnim { obj, speed: 1.0, wait: k == 0 }));
                         // Each door: wait for the closed-state object to stop, then the swap.
-                        for &(closed, _) in d.doors {
+                        for &(_, closed) in d.doors {
                             out.actions.push(Action::WaitObj { obj: closed });
                         }
                         out.actions.extend(open_1078(d));
@@ -15637,7 +15641,7 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
                     // again when it was shown this time); then the plate's down object waited
                     // for and swapped for the up object, played; the group's effects stopped.
                     let cam = state.word(pack, 60 + r as u8) != 0;
-                    for (k, &(closed, open)) in d.doors.iter().enumerate() {
+                    for (k, &(open, closed)) in d.doors.iter().enumerate() {
                         out.extend([Action::WaitObj { obj: open }, Action::DeactivateObj { obj: open }, Action::InitObjOn { obj: closed, end: false }, Action::PlayAnim { obj: closed, speed: 1.0, wait: false }]);
                         if cam && (k == 0 || d.cameras[1] != d.cameras[0]) {
                             out.push(Action::PlayCamera { track: d.cameras[k.min(1)], wait: false, end: 1, speed: 1.0 });
@@ -23666,20 +23670,28 @@ mod tests {
     #[test]
     fn module_1078_doors() {
         let mut s = GameState::default();
-        on_init(1078, &mut s);
+        let init = on_init(1078, &mut s);
         assert!(s.flag(309));
+        // Record 0's door: its open-state object 4 at the start of its clip (shut); the
+        // closed-state object 7 is left alone. With 669 (its lever pulled) at the end (open).
+        assert!(init.contains(&Action::InitObjOn { obj: 4, end: false }) && !init.iter().any(|a| matches!(a, Action::InitObjOn { obj: 7, .. } | Action::DeactivateObj { obj: 7 })));
+        let mut lever = GameState::default();
+        lever.set(669, true);
+        assert!(on_init(1078, &mut lever).contains(&Action::InitObjOn { obj: 4, end: true }));
         let enter = |i| TriggerCall { index: i, state: 1, object: true, square: true, block: -1 };
         // Plate 5 (record 2): both doors open with camera 8 the first time; once the firer
         // leaves Update closes them.
         let out = on_trigger(1078, 3, enter(5), &mut s).actions;
-        assert!(out.contains(&Action::PlayAnim { obj: 21, speed: 1.0, wait: false }) && out.contains(&Action::PlayCamera { track: 8, wait: false, end: 1, speed: 1.0 }));
+        assert!(out.contains(&Action::DeactivateObj { obj: 21 }) && out.contains(&Action::PlayAnim { obj: 16, speed: 1.0, wait: false }) && out.contains(&Action::PlayAnim { obj: 17, speed: 1.0, wait: false }) && out.contains(&Action::PlayCamera { track: 8, wait: false, end: 1, speed: 1.0 }));
         s.set_word(1078, 42, 2);
-        assert!(on_update(1078, &mut s, false).contains(&Action::InitObjOn { obj: 16, end: false }));
+        let shut = on_update(1078, &mut s, false);
+        assert!(shut.contains(&Action::DeactivateObj { obj: 16 }) && shut.contains(&Action::InitObjOn { obj: 20, end: false }) && shut.contains(&Action::PlayAnim { obj: 21, speed: 1.0, wait: false }));
         // The closing that showed a camera sets the shown word as it ends.
         s.set_word(1078, 52, 1);
         // A second press shows no camera; a lever pull (28) sets 673 and keeps the doors open.
         assert!(!on_trigger(1078, 3, enter(5), &mut s).actions.contains(&Action::PlayCamera { track: 8, wait: false, end: 1, speed: 1.0 }));
-        assert!(on_trigger(1078, 26, enter(28), &mut s).actions.contains(&Action::WalkHero { locator: 19, wait: true, orient: true }));
+        let pull = on_trigger(1078, 26, enter(28), &mut s).actions;
+        assert!(pull.contains(&Action::WalkHero { locator: 19, wait: true, orient: true }) && pull.contains(&Action::WaitObj { obj: 20 }) && pull.contains(&Action::PlayAnim { obj: 16, speed: 1.0, wait: false }));
         assert!(s.flag(673));
         s.set_word(1078, 42, 2);
         assert!(on_update(1078, &mut s, false).is_empty());

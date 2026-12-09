@@ -157,6 +157,9 @@ pub struct MeshPart {
     /// A type-20 instance's cull: its translation, draw distance D1 and fade length F
     /// (SPEC-0046 Instanced meshes); None for every other part.
     pub cull: Option<([f32; 3], f32, f32)>,
+    /// The layer flags of the leaf's enclosing type-4 node (0: unflagged; SPEC-0004 Drawing a
+    /// node tree, 3a). A character part with flags draws only while its draw mask shares a bit.
+    pub layers: u32,
 }
 
 /// A part's render pass 1.
@@ -430,6 +433,7 @@ impl Builder {
                 cull: self.cull,
                 raw_colors: Vec::new(),
                 lit: group.is_some_and(|g| matches!(g.program, 1 | 2 | 6)),
+                layers: leaf.layers,
             };
             for b in &batches {
                 let base = part.positions.len() as u32;

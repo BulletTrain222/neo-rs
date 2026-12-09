@@ -244,6 +244,16 @@ pub fn region_character(
     let body: Vec<u16> = if roles.contains(&1) { vec![1] } else { roles.iter().copied().filter(|r| !(10..=20).contains(r)).collect() };
     let mask = if skin_override { model::REGION_OVERRIDE_MASK } else { model::REGION_MASK };
     let mut model = model::build_masked(bytes, &chain, None, Some(&body), Some(mask))?;
+    // SPEC-0004 3a and SPEC-0006 kind-3 +0x44: the draw mask is the region's word ORed with the
+    // record's word, which is -1 (adds nothing) on every record on disc; only the Undead Draik's
+    // controller writes it, from its stage (SPEC-0029 6.4). Its model has no part the region word
+    // draws, so a body the region word leaves empty is built with every record bit; its parts keep
+    // their layer flags and the drawing shows each while the record mask shares a bit with them
+    // (main.rs, `RecordLayers`). Without this the Draik was built with no parts at all.
+    if model.parts.is_empty() {
+        let record = !(model::REGION_MASK | model::REGION_OVERRIDE_MASK);
+        model = model::build_masked(bytes, &chain, None, Some(&body), Some(mask | record))?;
+    }
     for r in roles.iter().copied().filter(|r| (10..=20).contains(r)) {
         let m = model::build_masked(bytes, &chain, None, Some(&[r]), Some(mask))?;
         if !m.parts.is_empty() {

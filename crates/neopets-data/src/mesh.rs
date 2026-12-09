@@ -59,6 +59,10 @@ pub struct Leaf {
     /// The pass byte of the most recently entered type-4 node (+0x62): the sub-list of its material bucket the leaf
     /// joins (SPEC-0004 Drawing a node tree, 3b).
     pub pass: u8,
+    /// The nonzero layer flags (+0x5C) of the nearest enclosing type-4 node, 0 when none has any
+    /// (SPEC-0004 Drawing a node tree, 3a): a character draws the leaf only while its draw mask
+    /// shares a bit with them, and the Undead Draik's mask changes as it fights.
+    pub layers: u32,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -95,10 +99,11 @@ pub fn walk_tree_layers(payload: &[u8], layer_mask: Option<u32>) -> Result<NodeT
     let mut leaves = Vec::new();
     let mut lod = None;
     let mut seen = HashSet::new();
-    // Each entry carries the zone column of its nearest enclosing type-3 node.
-    let mut stack: Vec<(usize, Option<u8>)> = vec![(0, None)];
+    // Each entry carries the zone column of its nearest enclosing type-3 node and the layer
+    // flags of its nearest enclosing type-4 node with any.
+    let mut stack: Vec<(usize, Option<u8>, u32)> = vec![(0, None, 0)];
     let mut pass = 0;
-    while let Some((at, zone)) = stack.pop() {
+    while let Some((at, zone, layers)) = stack.pop() {
         if !seen.insert(at) {
             continue;
         }
@@ -120,30 +125,28 @@ pub fn walk_tree_layers(payload: &[u8], layer_mask: Option<u32>) -> Result<NodeT
         if kind == NODE_LOD && lod.is_none() {
             lod = Some([0x50, 0x54, 0x58, 0x64].map(|o| f32_at(payload, at + o).unwrap_or(0.0)));
         }
-        let hidden = kind == NODE_LOD
-            && layer_mask.is_some_and(|m| {
-                let flags = u32_at(payload, at + 0x5C).unwrap();
-                flags != 0 && flags & m == 0
-            });
+        let flags = if kind == NODE_LOD { u32_at(payload, at + 0x5C).unwrap() } else { 0 };
+        let hidden = kind == NODE_LOD && layer_mask.is_some_and(|m| flags != 0 && flags & m == 0);
+        let inner_layers = if flags != 0 { flags } else { layers };
         if kind == NODE_LOD && !hidden {
             pass = u8_at(payload, at + 0x62).unwrap();
         }
         // The sibling keeps the enclosing column; a type-3 node's own subtree takes its column.
         let inner = if kind == NODE_VISIBILITY { Some(u8_at(payload, at + 0x50).unwrap()) } else { zone };
-        let mut links = vec![(u32_at(payload, at + 0x44).unwrap(), zone)];
+        let mut links = vec![(u32_at(payload, at + 0x44).unwrap(), zone, layers)];
         if !hidden {
-            links.push((u32_at(payload, at + 0x40).unwrap(), inner));
+            links.push((u32_at(payload, at + 0x40).unwrap(), inner, inner_layers));
             if kind == NODE_LOD {
-                links.extend([0x70, 0x74, 0x78].map(|o| (u32_at(payload, at + o).unwrap(), inner)));
+                links.extend([0x70, 0x74, 0x78].map(|o| (u32_at(payload, at + o).unwrap(), inner, inner_layers)));
             }
         }
-        for (link, z) in links {
+        for (link, z, l) in links {
             let link = link as usize;
             if link != 0 {
                 if link % 4 != 0 || link >= payload.len() {
                     return Err(format!("Node at {at:#x} links outside the payload ({link:#x})"));
                 }
-                stack.push((link, z));
+                stack.push((link, z, l));
             }
         }
         if kind == NODE_LEAF {
@@ -161,6 +164,7 @@ pub fn walk_tree_layers(payload: &[u8], layer_mask: Option<u32>) -> Result<NodeT
                 packet,
                 zone,
                 pass,
+                layers,
             });
         }
     }
@@ -539,6 +543,11 @@ mod tests {
         assert_eq!(walk_tree_layers(&layered, Some(0)).unwrap().leaves.len(), 0);
         assert_eq!(walk_tree_layers(&layered, Some(0x0020_0000)).unwrap().leaves.len(), 2);
         assert_eq!(walk_tree_layers(&layered, None).unwrap().leaves.len(), 2);
+        // The leaves keep the flags of their enclosing type-4 node (SPEC-0004 3a), so a character
+        // whose mask changes (the Undead Draik, SPEC-0029 6.4) can show or hide them later; an
+        // unflagged tree gives 0.
+        assert_eq!(walk_tree_layers(&layered, None).unwrap().leaves.iter().map(|l| l.layers).collect::<Vec<_>>(), [0x0020_0000; 2]);
+        assert_eq!(t.leaves.iter().map(|l| l.layers).collect::<Vec<_>>(), [0, 0]);
         // SPEC-0004 item 3: the leaves under the type-3 node carry its zone column (+0x50).
         assert_eq!(t.leaves.iter().map(|l| l.zone).collect::<Vec<_>>(), [Some(0), Some(0)]);
         let mut zoned = p.clone();

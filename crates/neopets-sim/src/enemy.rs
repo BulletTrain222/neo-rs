@@ -1380,7 +1380,14 @@ impl Enemy {
     /// SetAI_Agro (SPEC-0030 row 115): a living enemy goes to state 2, the alerted search (21
     /// when the row's Display in Default word is 0), with the search countdown drawn from the
     /// row's search range and the last-seen point at the hero. Returns the animation it
-    /// requests (18).
+    /// requests: 18, or 149 for a flyer (the same two class tests as the alarm's request,
+    /// SPEC-0038 Behavior 3). In state 2 that request counts as the alert clip, so a visible
+    /// enemy enters agro at its gate with no notice roll (SPEC-0030 row 115; SPEC-0014 How the
+    /// script makes them aggressive); a Display-0 row in state 21 must still pass its own
+    /// notice check. This build asked a flyer for 18, which the search took for a stranger
+    /// clip: it replaced it with the look and waited on a notice pass, so the three Death
+    /// Knights of the 1081 crypt, kept in state 2 by the script's wait loop, never fought a
+    /// hero standing more than 7 away (the user's reports 364 and 365).
     pub fn agro_on(&mut self, hero: Vec3, rng: &mut Rng) -> Option<u32> {
         if self.dead {
             return None;
@@ -1393,7 +1400,8 @@ impl Enemy {
             self.search = rng.frange(self.p.search_min, self.p.search_max) as i32;
             self.last_seen = hero;
         }
-        Some(18)
+        self.alerting = self.state == 2;
+        Some(if self.airborne() { 149 } else { 18 })
     }
 
     /// A summoned enemy's start (SPEC-0029 Behavior 31): the agro state 19, or for the minion
@@ -4445,6 +4453,55 @@ mod tests {
         v.clip = Clip { action: 17, progress: 1.0, finished: true };
         e.tick(&v, &mut rng);
         assert_eq!(e.state, 0);
+    }
+
+    /// SetAI_Agro (SPEC-0030 row 115; SPEC-0042 1081 T2 step 4): a flyer asks for 149, and in
+    /// state 2 that alert runs to its gate and starts the fight with no notice roll, even with
+    /// the hero standing far outside the notice band and the script calling it again every tick
+    /// (the user's reports 364 and 365: the Death Knights of the 1081 crypt never attacked).
+    #[test]
+    fn set_ai_agro_alerts_without_a_notice_roll() {
+        let has = |_| true;
+        let mut rng = Rng::seeded(7);
+        let mut p = skeleton();
+        (p.can_fly, p.fly_idle, p.fly_agro) = (2, 2.0, 7.0);
+        (p.search_min, p.search_max) = (60.0, 240.0);
+        let mut e = Enemy::new(p, Spawn::default(), &mut rng);
+        e.state = 8;
+        let hero = [500.0, 0.0, 0.0];
+        let mut v = view(hero, &has);
+        assert_eq!(e.agro_on(hero, &mut rng), Some(149));
+        assert_eq!(e.state, 2);
+        let mut ticks = 0;
+        for k in 0..=100 {
+            // The script's wait loop: SetAI_Agro again on every tick until the mode reads 19.
+            if e.state != 19 {
+                assert_eq!(e.agro_on(hero, &mut rng), Some(149));
+            }
+            v.clip = Clip { action: 149, progress: k as f32 / 100.0, finished: false };
+            let a = e.tick(&v, &mut rng);
+            ticks += 1;
+            if e.state == 19 {
+                break;
+            }
+            assert_eq!((e.state, a.anim), (2, Some(149)));
+        }
+        assert_eq!((e.state, ticks), (19, 100));
+        // A ground enemy asks for 18 and goes the same way.
+        let mut e = Enemy::new(skeleton(), Spawn::default(), &mut rng);
+        assert_eq!(e.agro_on(hero, &mut rng), Some(18));
+        v.clip = Clip { action: 18, progress: 0.99, finished: false };
+        e.tick(&v, &mut rng);
+        assert_eq!(e.state, 19);
+        // A Display-0 row lands in state 21 and must still notice the hero (far away: no).
+        let mut p = skeleton();
+        p.display_default = false;
+        let mut e = Enemy::new(p, Spawn::default(), &mut rng);
+        e.agro_on(hero, &mut rng);
+        assert_eq!(e.state, 21);
+        v.clip = Clip { action: 18, progress: 0.99, finished: false };
+        e.tick(&v, &mut rng);
+        assert_ne!(e.state, 19);
     }
 
     /// The walking step's arrival swaps the walking clip for the idle, and no other clip.
