@@ -61,7 +61,9 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
 
 ### Pieces
 
-- `add ID model PACK OBJECT at ... turn ... size ...`: a copy of a model from a disc world (looks only, no floor).
+- `add ID model PACK OBJECT at ... turn ... size ...`: a copy of a model from a disc world. One the catalogue marks
+  `solid` has its own walls and floors (the hero walks into it and stands on it) while it keeps its own size (leave
+  `size` out); the others are looks only, so put a `solid` box where something should stop the hero.
 - `add ID character REGION RECORD at ... turn ... [walks PATH] [hide]`: a character from the disc with the game's
   own behaviour: townsfolk stand and talk, enemies fight. `walks PATH` walks it along path PATH.
 - `add ID item ITEM at ...`: an item lying on the ground; the hero picks it up. Some items look the same in every
@@ -224,6 +226,7 @@ ends a moment after the last command (or at `quit`). Pictures are PNG files; lin
 - `key KEY`: a key: a letter, `Enter`, `Escape`, `Insert`, `Delete`, `Tab`, `Space`, `Up`, `Down`, `Left`, `Right`,
   `F1` to `F12`.
 - `log WORDS`: printed. `quit`: ends the game.
+- `hero`: prints where the hero is, as `hero at X Y Z` (to check he stands on something or stopped).
 - `townsfolk`: prints the current world's own characters, each as `townsfolk "NAME" at X Y Z` (the names
   `talk town` takes; streamed-in characters show here but not in the catalogue).
 - The editor's own (they wait until it is open): `pick ID` picks a piece, `focus` looks at it, `reload` reads the

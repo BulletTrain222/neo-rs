@@ -78,13 +78,29 @@ pub(crate) struct WorldObjects {
     pub(crate) breakables: Vec<(u32, u64)>,
     /// Its own text (its dialogue line table, SPEC-0022), each line as "Speaker: words".
     pub(crate) lines: Vec<String>,
+    /// Its objects with solid parts of their own (pushing boxes, spheres or cylinders in their header, or floors in
+    /// their model set): an added copy stops the hero and holds him up.
+    pub(crate) solid: std::collections::HashSet<u32>,
+}
+
+/// Whether a placed object has solid parts of its own (`WorldObjects::solid`), by the play's rules for them.
+fn object_solid(bytes: &[u8], o: &neopets_data::world::Object) -> bool {
+    let header = o.header.clone().and_then(|r| bytes.get(r)).map(neopets_data::trigger::object_header);
+    let pushes = header.is_some_and(|h| {
+        h.volumes.iter().any(|v| match v.shape {
+            neopets_data::trigger::Shape::Rectangle { extents, .. } => matches!(v.kind, 4 | 7) && neopets_data::ground::moving_rect_pushes(v.flags) && extents[2] > 0.0,
+            neopets_data::trigger::Shape::Sphere { .. } => v.kind == 1 && neopets_sim::contact::sphere_pushes(v.flags),
+            neopets_data::trigger::Shape::Cylinder { .. } => v.kind == 3 && v.flags & 1 != 0 && v.flags & 2 == 0,
+        })
+    });
+    pushes || o.model_set.clone().and_then(|r| bytes.get(r)).and_then(neopets_data::ground::ObjectFloor::new).is_some()
 }
 
 pub(crate) fn world_objects(disc: &mut Disc, index: &ArchiveIndex, pack: u32) -> Option<WorldObjects> {
     let bytes = index.read(disc, pack).ok()?;
     let chain = neopets_data::resource::walk_chunks(&bytes, None).ok()?;
     let area = neopets_data::travel::map_area(&bytes, &chain.chunks);
-    let objects = neopets_data::world::objects(&bytes, &chain.chunks)
+    let objects: Vec<(u32, Option<[f32; 3]>)> = neopets_data::world::objects(&bytes, &chain.chunks)
         .iter()
         .enumerate()
         .filter_map(|(i, o)| {
@@ -96,6 +112,7 @@ pub(crate) fn world_objects(disc: &mut Disc, index: &ArchiveIndex, pack: u32) ->
         .collect();
     let music = neopets_data::audio::pack_record(&bytes, &chain.chunks).map(|(key, _)| key);
     let all = neopets_data::world::objects(&bytes, &chain.chunks);
+    let solid = objects.iter().filter(|(i, _)| all.get(*i as usize).and_then(|o| o.as_ref()).is_some_and(|o| object_solid(&bytes, o))).map(|(i, _)| *i).collect();
     let chests = neopets_data::trigger::script_groups(&bytes, &chain.chunks)
         .iter()
         .enumerate()
@@ -133,7 +150,7 @@ pub(crate) fn world_objects(disc: &mut Disc, index: &ArchiveIndex, pack: u32) ->
     let lines = (0..table.len())
         .map(|i| table.line(i).map_or(String::new(), |l| if l.speaker.trim().is_empty() { l.text } else { format!("{}: {}", l.speaker.trim(), l.text) }))
         .collect();
-    Some(WorldObjects { pack, area, objects, music, chests, sealed, folk, breakables, lines })
+    Some(WorldObjects { pack, area, objects, music, chests, sealed, folk, breakables, lines, solid })
 }
 
 #[derive(Resource)]

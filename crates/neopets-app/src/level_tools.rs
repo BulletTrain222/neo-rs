@@ -304,9 +304,12 @@ fn build() -> Result<Vec<String>, String> {
         if let Some(k) = w.music {
             music.entry(k).or_insert_with(|| area.clone());
         }
-        tail.extend(w.objects.iter().map(|(o, size)| match size {
-            Some([x, y, z]) => format!("model {pack} {o} about {x:.1} x {y:.1} x {z:.1} ({area})"),
-            None => format!("model {pack} {o} ({area})"),
+        tail.extend(w.objects.iter().map(|(o, size)| {
+            let solid = if w.solid.contains(o) { " solid" } else { "" };
+            match size {
+                Some([x, y, z]) => format!("model {pack} {o} about {x:.1} x {y:.1} x {z:.1}{solid} ({area})"),
+                None => format!("model {pack} {o}{solid} ({area})"),
+            }
         }));
         tail.extend(w.chests.iter().map(|g| format!("chest {pack} {g} ({area})")));
         tail.extend(w.sealed.iter().map(|(g, e)| format!("chest {pack} {g} sealed, opened by element {e} ({area})")));

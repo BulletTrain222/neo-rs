@@ -124,6 +124,54 @@ impl OwnerPose {
     }
 }
 
+/// A placed object's own floors (its inline model set's height patches), probed directly rather than through a
+/// world's grid cells: for a copy of an object posed anywhere. As in the probe, an entry whose count word (+0x44) is
+/// below 1 is never ground; the gate mask isn't tested (there is no world for it) and every entry takes the outline
+/// list test (there is no cell to say how many share it).
+#[derive(Clone, Debug)]
+pub struct ObjectFloor {
+    set: Vec<u8>,
+    patches: Vec<Option<Patch>>,
+}
+
+impl ObjectFloor {
+    /// From an object's inline model set (its type-5 payload); None when it has no height patches.
+    pub fn new(set: &[u8]) -> Option<ObjectFloor> {
+        let patches = read_patches(set)?;
+        patches.iter().any(|p| p.is_some()).then(|| ObjectFloor { set: set.to_vec(), patches })
+    }
+
+    /// The highest floor at (x, z) at or under height `c`, with the object posed by `pose` (a placed object's
+    /// patch, as `Ground::probe_owned` reads one; `patch` is left empty).
+    pub fn probe(&self, x: f32, z: f32, c: f32, pose: &OwnerPose) -> Option<ProbeHit> {
+        let (sx, sz, raise) = pose.map(x, z);
+        let mut best: Option<ProbeHit> = None;
+        for p in self.patches.iter().flatten() {
+            let set = &self.set;
+            if i32_at(set, p.at + 0x44).unwrap_or(0) < 1 || !list_test_in(set, p, sx, sz) {
+                continue;
+            }
+            let Some((h, n)) = sample_in(set, p, sx, sz) else { continue };
+            let h = h + raise;
+            if h > c || best.is_some_and(|b| b.height >= h) {
+                continue;
+            }
+            best = Some(ProbeHit {
+                height: h,
+                normal: pose.dir_to_world(n),
+                kind: u32_at(set, p.at + 0x38),
+                found: true,
+                respawn: set.get(p.at + 0x0D).copied(),
+                surface: set.get(p.at + 0x40..p.at + 0x42).map(|b| u16::from_le_bytes([b[0], b[1]])),
+                zone: set.get(p.at + 0x0C).copied(),
+                patch: None,
+                overlay: set.get(p.at + 0x0E..p.at + 0x10).map(|b| i16::from_le_bytes([b[0], b[1]])).and_then(|v| u16::try_from(v).ok()),
+            });
+        }
+        best
+    }
+}
+
 /// One type-5 height patch.
 #[derive(Clone, Copy, Debug)]
 struct Patch {

@@ -4074,6 +4074,10 @@ pub fn editor_script(
         }
         ["quit"] => run.quit_at = Some(now + 1.5),
         ["log", ..] => println!("script: {}", line["log".len()..].trim()),
+        ["hero"] => {
+            let p = play.player.loco.position();
+            println!("script: hero at {:.2} {:.2} {:.2}", p[0], p[1], p[2]);
+        }
         ["townsfolk"] => {
             let folk = play.townsfolk();
             println!("script: {} townsfolk in world {}", folk.len(), play.world.pack);

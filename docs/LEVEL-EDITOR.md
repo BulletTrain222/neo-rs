@@ -356,7 +356,16 @@ names a piece. `music KEY` (a user's world) is a disc world's music record's key
    A character an event walked or placed stands where it was sent for the rest of the visit (its path stops walking
    it). Verified in a hidden window on the disc: a camera shot, Lucy walking to a point and turning to the hero, her
    line, the hero walking up and turning to her, the camera back; and `place` with `face`.
-15. **Later:** see "Toward the whole game" below for the order.
+15. **Solid disc models** (built 2026-12-09, after the user's "Continue."): an added disc model now brings the
+   walls and floors of its own placed object, posed where it was put. Its header's pushing boxes and spheres (kinds
+   4/7 and 1, by the rules the play uses for the world's own placed objects, SPEC-0028) and its upright cylinders
+   stop the hero; its inline model set's height patches (SPEC-0018) are floors he stands on, tested directly
+   rather than through a world's grid cells. A model resized from its own size, or hidden, is only drawn. The
+   catalogue marks the 575 of 3,305 disc models that have such parts `solid`; the others still need a solid box to
+   stand in. A `hero` script command prints where the hero is. Verified in a hidden window on the disc: the hero
+   stops against a chest model (699 0) and slides along it when it is turned, and stands on a swamp lily pad
+   (735 28) on the ground and raised by 0.5.
+16. **Later:** see "Toward the whole game" below for the order.
 
 ## Toward the whole game
 
@@ -366,8 +375,8 @@ able to recreate the whole game within the editor." What the editor has, against
 
 | A disc world has | The editor now | Still to build |
 |---|---|---|
-| Its scenery (one big model) | moves and hides pieces of a disc world's own; places any disc model (looks only); hills, dips, pits and water in the user's worlds | cliffs, caves and steps in the user's ground; ground textures painted by hand |
-| Floors and walls (its ground grid and wall lines) | boxes and ramps, drawn or invisible | turning off the level's own floors and walls; solids of more shapes; disc models that bring their own floors and walls |
+| Its scenery (one big model) | moves and hides pieces of a disc world's own; places any disc model (solid when it has walls and floors of its own); hills, dips, pits and water in the user's worlds | cliffs, caves and steps in the user's ground; ground textures painted by hand |
+| Floors and walls (its ground grid and wall lines) | boxes and ramps, drawn or invisible | turning off the level's own floors and walls; solids of more shapes |
 | Characters on placements (townsfolk, enemies, bosses) with the game's AI | any character from the disc, the game's own AI and patrols, walking paths; the level's own townsfolk talked to from events (by name) | bosses with their arenas; enemies that wait underground and come up (emerge) |
 | Items, chests, breakables | item pickups; chests (any of the disc's, opened by the game's rule), locked with a key item or sealed by an element as the game's are; breakables (any of the disc's, broken by the game's rules) | a chest's own cameras; breakables in a chain (switch groups) |
 | Doors and travel between worlds, entry records | doors (the game's prompt, fade and trip); warp and go events | a disc world's loading screen when a door goes to one (now the developer warp's way) |
@@ -645,8 +654,11 @@ test cursor (NEOPETS_EDITOR_TEST) clicks them as the mouse does.
   way a door loads them. It is meant for the user's own levels and tests.
 - **Shown and hidden things, and "once", last for the visit.** Entering the world again starts
   from the file. A flag keeps something for good (flags 0 to 742 are saved).
-- **Added models are looks only.** They have no floors or walls; a solid can stand in. Some
-  draw darker than in their own level (their light is the world's they're put in).
+- **Most added models are looks only.** Only the ones the catalogue marks `solid` have walls and floors (their
+  own placed object's), and only at their own size; for the others, or a resized one, a solid can stand in. Much
+  of a disc world's scenery is part of its one big ground model rather than a placed object, so many walls and
+  floors can't be brought over this way. Some draw darker than in their own level (their light is the world's
+  they're put in).
 - **Added characters and items come back each visit.** A character killed or an item picked up
   is there again the next time the world loads, as the file still has it.
 - **Added characters stand still in the editor.** They show in their rest pose until the game

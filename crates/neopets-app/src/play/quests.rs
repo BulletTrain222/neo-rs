@@ -648,6 +648,15 @@ const DOOR_FADE_OUT: u32 = 6;
 const DOOR_DARK_TICKS: u32 = 7;
 const DOOR_FADE_IN: u32 = 5;
 
+/// What makes an added disc model solid, read from its world by `added_view::sync_chests`: the disc object's rest
+/// matrix with unit axes and its size, its header (pushing boxes, spheres and cylinders) and its own floors.
+pub struct ModelSolid {
+    pub rest: [f32; 16],
+    pub size: [f32; 3],
+    pub header: Option<neopets_data::trigger::ObjectHeader>,
+    pub floor: Option<neopets_data::ground::ObjectFloor>,
+}
+
 /// A chest of the disc as the user's chests use it, read from its own world by `added_view::sync_chests`: its placed
 /// objects (index and rest matrix; object 0 is the one its open clip moves), object 0's motion, the body cylinder that
 /// stops characters (breakable 0's volume: base, length, radius), the hero's place for the open (locator 0) and the
@@ -733,6 +742,26 @@ impl Play {
             .filter(|c| c.pack == self.world.pack && !added.contains(&c.id) && c.dying.is_none() && !c.inactive && !c.name.trim().is_empty())
             .map(|c| (c.name.trim().to_string(), c.position))
             .collect()
+    }
+
+    /// The current world's added disc models that are shown at their own size and have solid parts: posed where
+    /// they were put (a resized one is only drawn; its source's boxes and floors are for its own size).
+    pub(crate) fn user_models_step(&mut self) {
+        let mut models = Vec::new();
+        for a in self.world.added.values() {
+            let le::Thing::Model { pack, object } = a.thing else { continue };
+            if a.hidden {
+                continue;
+            }
+            let Some(Some(s)) = self.model_solids.get(&(pack, object)) else { continue };
+            if (0..3).any(|k| (a.place.size[k] - s.size[k]).abs() > 1e-3 * s.size[k].abs().max(1.0)) {
+                continue;
+            }
+            let mut unit = a.place;
+            unit.size = [1.0; 3];
+            models.push((ground::OwnerPose { current: unit.matrix(), rest: s.rest }, s.clone()));
+        }
+        self.world.user_models = models;
     }
 
     /// The handle of added piece `id` of the current world while it is here (a character the user added).

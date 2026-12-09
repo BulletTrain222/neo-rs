@@ -169,6 +169,9 @@ pub struct World {
     /// boxes, met after the world's own boxes, and the solids whose tops the probe finds.
     pub user_boxes: Vec<BoxShape>,
     pub user_solids: Vec<neopets_sim::level_edit::Solid>,
+    /// The level editor's added disc models that are shown at their own size, with what makes them solid: each
+    /// one's pose (its place against the disc object's rest matrix, both with unit axes) and its source's parts.
+    pub user_models: Vec<(ground::OwnerPose, std::sync::Arc<quests::ModelSolid>)>,
     /// The level editor's event areas here, by id, and which of them the hero is in and has set off since the world
     /// loaded (`Play::events_step`).
     pub user_events: std::collections::BTreeMap<u32, neopets_sim::level_edit::Event>,
@@ -364,6 +367,7 @@ impl World {
             // editor:begin
             user_boxes: Vec::new(),
             user_solids: Vec::new(),
+            user_models: Vec::new(),
             user_events: Default::default(),
             event_run: Default::default(),
             user_points: Default::default(),
@@ -517,6 +521,7 @@ impl World {
             // editor:begin
             user_boxes: Vec::new(),
             user_solids: Vec::new(),
+            user_models: Vec::new(),
             user_events: Default::default(),
             event_run: Default::default(),
             user_points: Default::default(),
@@ -885,6 +890,8 @@ impl World {
             Some((height, normal)) if !hit.found || height > hit.height => ProbeHit { height, normal, kind: None, found: true, respawn: None, surface: None, zone: None, patch: None, overlay: None },
             _ => hit,
         };
+        // The level editor's added disc models: their own floors, where higher than what was found.
+        let hit = self.user_models.iter().filter_map(|(pose, s)| s.floor.as_ref()?.probe(x, z, c, pose)).fold(hit, |best, h| if !best.found || h.height > best.height { h } else { best });
         // The level editor's deep water: ground of kind 2 with the deep-water surface word 8 at its surface (SPEC-0055
         // 8A), where it is at or above the ground found and at or under the ceiling.
         let water = self.user_waters.iter().filter(|(_, w, _)| w.deep && w.place.at[1] <= c + 1e-3 && (!hit.found || w.place.at[1] >= hit.height) && w.covers(x, z)).max_by(|a, b| a.1.place.at[1].total_cmp(&b.1.place.at[1]));
@@ -2633,6 +2640,9 @@ pub struct Play {
     chest_open: HashMap<(u32, u32), u64>,
     chest_drop: Option<([f32; 3], [f32; 3], neopets_sim::level_edit::Reward)>,
     pub chest_sources: HashMap<(u32, u32), Option<std::sync::Arc<quests::ChestSource>>>,
+    /// The added disc models' solid parts by (world, object), read from the disc when first wanted (None: no such
+    /// object).
+    pub model_solids: HashMap<(u32, u32), Option<std::sync::Arc<quests::ModelSolid>>>,
     /// The disc breakables the level editor's are made from, by (world, number), read by the app when first wanted.
     pub break_sources: HashMap<(u32, u32), Option<std::sync::Arc<neopets_data::world::Breakable>>>,
     /// The other worlds' text the events show lines of, read by the app when first wanted (None: the world has none);
@@ -3493,6 +3503,7 @@ impl Play {
             chest_open: HashMap::new(),
             chest_drop: None,
             chest_sources: HashMap::new(),
+            model_solids: HashMap::new(),
             break_sources: HashMap::new(),
             line_sources: HashMap::new(),
             line_wait: 0,
@@ -4321,27 +4332,37 @@ impl Play {
             let Some(h) = h else { continue };
             let (Some(m), Some(Some(o))) = (self.object_matrix(w.pack, i), w.objects.get(i)) else { continue };
             let pose = ground::OwnerPose { current: m, rest: o.rest };
-            let local = rest_point(&pose, at);
-            let near = |c: [f32; 3]| (c[0] - local[0]).powi(2) + (c[1] - local[1]).powi(2) + (c[2] - local[2]).powi(2) < 3600.0;
-            let mut boxes = Vec::new();
-            let mut spheres = Vec::new();
-            for v in &h.volumes {
-                match v.shape {
-                    neopets_data::trigger::Shape::Rectangle { origin, axes, extents } if matches!(v.kind, 4 | 7) => {
-                        let pushes = ground::moving_rect_pushes(v.flags) && (v.mask == 0 || v.mask & w.collis_mask != 0) && extents[2] > 0.0;
-                        if pushes && near(origin) {
-                            boxes.push(BoxShape { origin, axes, extents });
-                        }
-                    }
-                    neopets_data::trigger::Shape::Sphere { centre, radius } if v.kind == 1 && contact::sphere_pushes(v.flags) && near(centre) => spheres.push((centre, radius)),
-                    _ => {}
-                }
-            }
-            if !boxes.is_empty() || !spheres.is_empty() {
-                out.push((pose, boxes, spheres));
+            out.extend(Self::header_solids(h, pose, at, w.collis_mask));
+        }
+        // editor:begin
+        for (pose, s) in &w.user_models {
+            if let Some(h) = &s.header {
+                out.extend(Self::header_solids(h, *pose, at, w.collis_mask));
             }
         }
+        // editor:end
         out
+    }
+
+    /// One placed object's pushing boxes and spheres near `at` (see `object_solids`), with its pose.
+    fn header_solids(h: &neopets_data::trigger::ObjectHeader, pose: ground::OwnerPose, at: [f32; 3], mask: u16) -> Option<(ground::OwnerPose, Vec<BoxShape>, Vec<([f32; 3], f32)>)> {
+        let local = rest_point(&pose, at);
+        let near = |c: [f32; 3]| (c[0] - local[0]).powi(2) + (c[1] - local[1]).powi(2) + (c[2] - local[2]).powi(2) < 3600.0;
+        let mut boxes = Vec::new();
+        let mut spheres = Vec::new();
+        for v in &h.volumes {
+            match v.shape {
+                neopets_data::trigger::Shape::Rectangle { origin, axes, extents } if matches!(v.kind, 4 | 7) => {
+                    let pushes = ground::moving_rect_pushes(v.flags) && (v.mask == 0 || v.mask & mask != 0) && extents[2] > 0.0;
+                    if pushes && near(origin) {
+                        boxes.push(BoxShape { origin, axes, extents });
+                    }
+                }
+                neopets_data::trigger::Shape::Sphere { centre, radius } if v.kind == 1 && contact::sphere_pushes(v.flags) && near(centre) => spheres.push((centre, radius)),
+                _ => {}
+            }
+        }
+        (!boxes.is_empty() || !spheres.is_empty()).then_some((pose, boxes, spheres))
     }
 
     /// NEOPETS_TRACE_SHOT_STOPS (diagnostic): what ended one of the hero's shots.
@@ -4404,6 +4425,22 @@ impl Play {
                 out.push(([b[0], low, b[2]], length.abs(), radius));
             }
         }
+        // editor:begin
+        // The level editor's added disc models' cylinders, by the same rule, posed where they were put.
+        for (pose, s) in &w.user_models {
+            let Some(h) = &s.header else { continue };
+            for v in h.volumes.iter().filter(|v| v.kind == 3 && v.flags & 1 != 0 && v.flags & 2 == 0) {
+                let neopets_data::trigger::Shape::Cylinder { base, axis, length, radius } = v.shape else { continue };
+                let a = pose.dir_to_world(axis);
+                if a[1].abs() < 0.99 {
+                    continue;
+                }
+                let b = pose.point_to_world(base);
+                let low = if a[1] * length < 0.0 { b[1] - length.abs() } else { b[1] };
+                out.push(([b[0], low, b[2]], length.abs(), radius));
+            }
+        }
+        // editor:end
         out
     }
 
@@ -15324,6 +15361,8 @@ impl Play {
             // editor:begin
             // The level editor's event areas, after the level's own triggers.
             self.events_step();
+            // Its added disc models' walls and floors, where they stand now.
+            self.user_models_step();
             // editor:end
         }
         if std::env::var_os("NEOPETS_TRACE_NPCWALK").is_some() {
