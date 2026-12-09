@@ -343,6 +343,7 @@ ends a moment after the last command (or at `quit`). Pictures are PNG files; lin
   each one's weight and colour).
 - `hero`: prints where the hero is, as `hero at X Y Z` (to check he stands on something or stopped).
 - `hero to X Y Z`: puts the hero there, facing +z (he lands on what is under him).
+- `np [N]`: sets the hero's Neopoints to N, and prints them (to try things that cost or pay Neopoints).
 - `near R`: prints the level's collision shapes within R of the hero: its push boxes, spheres and primitives, and
   the placed objects' floors and walls (to see what a cut takes).
 - `anims ID|hero`: prints the animation numbers added character ID (or the hero) has.

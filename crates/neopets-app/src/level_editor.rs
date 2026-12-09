@@ -62,13 +62,23 @@ pub fn read(pack: u32) -> (Edits, usize) {
     }
 }
 
-/// A world's saved edits, for the world's load.
+/// A world's saved edits, for the world's load. The Whinny races mod's racetrack is built in code (play/race.rs),
+/// and its way in is added to Meridell's while the mod is on.
 pub fn stored(pack: u32) -> Edits {
-    read(pack).0
+    if pack == crate::play::race::RACE_WORLD {
+        return crate::play::race::world_edits();
+    }
+    let mut e = read(pack).0;
+    crate::play::race::add_way_in(pack, &mut e);
+    e
 }
 
 /// Writes a world's edits (through a temporary file, so a crash can't leave half a file); no edits removes the file.
 pub(crate) fn save(pack: u32, edits: &Edits) -> Result<(), String> {
+    // The Whinny races mod's racetrack is built in code (play/race.rs) and has no file.
+    if pack == crate::play::race::RACE_WORLD {
+        return Ok(());
+    }
     let file = path(pack);
     if edits.is_empty() {
         return match std::fs::remove_file(&file) {
@@ -474,6 +484,8 @@ impl Editor {
     /// The edits as the world should have them: with hidden objects shown while `show_hidden` is on.
     fn applied(&self) -> Edits {
         let mut e = self.edits.clone();
+        // The Whinny races mod's way in stays while Meridell is edited (it is not the user's, so it isn't saved).
+        crate::play::race::add_way_in(self.pack, &mut e);
         if self.show_hidden {
             for o in e.objects.values_mut().chain(e.scenery.values_mut()) {
                 o.hidden = false;
@@ -1145,7 +1157,9 @@ pub fn editor_keys(
         let back = ctrl && keys.just_pressed(KeyCode::KeyP) && ed.played.is_some();
         if (asked || (settings.dev_mode && (back || keys.just_pressed(KeyCode::Insert)))) && in_game {
             let pack = play.world.pack;
-            let (edits, skipped) = read(pack);
+            // The Whinny races mod's racetrack is built in code: it opens as it is, and changes to it aren't saved.
+            let racetrack = pack == crate::play::race::RACE_WORLD;
+            let (edits, skipped) = if racetrack { (crate::play::race::world_edits(), 0) } else { read(pack) };
             // The tools and the view's distance stay as they were, and the camera comes back to where Play left it.
             let (tool, local, pivot, view_dist, played, show_ids) = (ed.tool, ed.local, ed.pivot, ed.view_dist, ed.played.take(), ed.show_ids);
             *ed = Editor {
@@ -1166,7 +1180,9 @@ pub fn editor_keys(
             dev.free = played.filter(|(p, _)| *p == pack).map(|(_, f)| f).or_else(|| cameras.iter().next().map(FreeCam::from_transform));
             dev.editor_open = true;
             ed.apply(play);
-            ed.say(if skipped > 0 { format!("{skipped} lines of {} couldn't be read and were left out", path(pack).display()) } else { format!("Editing world {pack}; changes are saved as you make them. F1 shows the controls") });
+            ed.say(if racetrack {
+                "The racetrack belongs to the Whinny races mod: changes here are seen but not saved".to_string()
+            } else if skipped > 0 { format!("{skipped} lines of {} couldn't be read and were left out", path(pack).display()) } else { format!("Editing world {pack}; changes are saved as you make them. F1 shows the controls") });
             for e in &panels {
                 commands.entity(e).despawn();
             }
@@ -4746,6 +4762,13 @@ pub fn editor_script(
             println!("script: hero at {:.2} {:.2} {:.2}", p[0], p[1], p[2]);
         }
         ["haze"] => println!("script: haze {:?} from {} zones", play.atmos_out, play.world.atmos.len()),
+        // The wallet set (for tests of things that cost Neopoints), or shown.
+        ["np", rest @ ..] => {
+            if let Some(n) = rest.first().and_then(|v| v.parse::<i32>().ok()) {
+                play.state.neopoints = n.max(0);
+            }
+            println!("script: {} NP", play.state.neopoints);
+        }
         // Every enemy and boss of the world defeated (the developer menu's), and how a boss fight stands.
         ["defeat"] => println!("script: defeat: {} acted on in world {}", play.dev_kill_enemies(), play.world.pack),
         ["fight"] => println!("script: {}", play.fight_report()),

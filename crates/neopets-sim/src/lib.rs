@@ -73,6 +73,7 @@ pub mod npc;
 pub mod object;
 pub mod options;
 pub mod petpet;
+pub mod race;
 pub mod reverb;
 pub mod rng;
 pub mod rumble;

@@ -119,6 +119,9 @@ pub struct Mods {
     /// Whinny riding (the user's request of 2026-12-07): Square by a Whinny gets on it (play.rs
     /// `ride_offer`).
     pub whinny_riding: bool,
+    /// Whinny races (the user's request of 2026-12-09): a door beside Meridell's spin wheel leads to
+    /// a racetrack where six Whinnies race and the player bets Neopoints (play/race.rs).
+    pub whinny_races: bool,
     /// The Best times row was pressed once: a second press clears them (not saved).
     pub clear_armed: bool,
     /// A request to clear the best times, taken by the timer.
@@ -130,7 +133,7 @@ pub struct Mods {
 
 impl Default for Mods {
     fn default() -> Self {
-        Self { input_display: false, input_corner: 0, input_size: 1, input_style: 0, speedrun: false, speedrun_cutscenes: true, extra_saves: false, readable_signs: false, whinny_riding: false, clear_armed: false, clear_best: false, installed: Vec::new(), safe: false }
+        Self { input_display: false, input_corner: 0, input_size: 1, input_style: 0, speedrun: false, speedrun_cutscenes: true, extra_saves: false, readable_signs: false, whinny_riding: false, whinny_races: false, clear_armed: false, clear_best: false, installed: Vec::new(), safe: false }
     }
 }
 
@@ -157,6 +160,7 @@ impl Mods {
                 "extra save slots" => s.extra_saves = v == "on",
                 "readable signs" => s.readable_signs = v == "on",
                 "whinny riding" => s.whinny_riding = v == "on",
+                "whinny races" => s.whinny_races = v == "on",
                 k @ ("mod on" | "mod off") if !v.is_empty() && !s.installed.iter().any(|m| m.folder == v) => {
                     s.installed.push(Installed { folder: v.to_string(), on: k == "mod on", manifest: None, problems: Vec::new() });
                 }
@@ -178,6 +182,7 @@ impl Mods {
         t += &format!("extra save slots = {}\n", if self.extra_saves { "on" } else { "off" });
         t += &format!("readable signs = {}\n", if self.readable_signs { "on" } else { "off" });
         t += &format!("whinny riding = {}\n", if self.whinny_riding { "on" } else { "off" });
+        t += &format!("whinny races = {}\n", if self.whinny_races { "on" } else { "off" });
         for m in &self.installed {
             t += &format!("mod {} = {}\n", if m.on { "on" } else { "off" }, m.folder);
         }
@@ -195,6 +200,8 @@ impl Mods {
         s.readable_signs |= std::env::var_os("NEOPETS_READABLE_SIGNS").is_some();
         // NEOPETS_WHINNY_RIDING=1 (diagnostic): Whinny riding on for this run, the same way.
         s.whinny_riding |= std::env::var_os("NEOPETS_WHINNY_RIDING").is_some();
+        // NEOPETS_WHINNY_RACES=1 (diagnostic): Whinny races on for this run, the same way.
+        s.whinny_races |= std::env::var_os("NEOPETS_WHINNY_RACES").is_some();
         s.scan(Path::new(MODS_DIR));
         s
     }
@@ -240,7 +247,8 @@ impl Mods {
 
     /// Change built-in setting `which` (0 the input display, 1 its corner, 2 its size, 3 its
     /// buttons, 4 the speedrun timer, 5 its cutscenes, 6 its best times: a first press arms the
-    /// clear, a second clears; 7 the extra save slots; 8 readable signs; 9 Whinny riding) by
+    /// clear, a second clears; 7 the extra save slots; 8 readable signs; 9 Whinny riding; 10 Whinny
+    /// races) by
     /// `delta`, wrapping.
     pub fn change_built_in(&mut self, which: usize, delta: i32) {
         let step = |i: usize, n: usize| (i as i32 + delta).rem_euclid(n as i32) as usize;
@@ -262,6 +270,7 @@ impl Mods {
             7 => self.extra_saves = !self.extra_saves,
             8 => self.readable_signs = !self.readable_signs,
             9 => self.whinny_riding = !self.whinny_riding,
+            10 => self.whinny_races = !self.whinny_races,
             _ => {}
         }
     }
@@ -280,6 +289,11 @@ impl Mods {
     /// Whinny riding this run (not in a `--no-mods` run).
     pub fn whinny_riding_on(&self) -> bool {
         self.whinny_riding && !self.safe
+    }
+
+    /// Whinny races this run (not in a `--no-mods` run).
+    pub fn whinny_races_on(&self) -> bool {
+        self.whinny_races && !self.safe
     }
 
     pub fn speedrun_on(&self) -> bool {
@@ -478,6 +492,9 @@ mod tests {
         assert!(Mods::parse(&s.text()).readable_signs, "readable signs round trip");
         s.change_built_in(9, 1);
         assert!(Mods::parse(&s.text()).whinny_riding && s.whinny_riding_on(), "Whinny riding round trip");
+        assert!(!s.whinny_races, "Whinny races start off");
+        s.change_built_in(10, 1);
+        assert!(Mods::parse(&s.text()).whinny_races && s.whinny_races_on(), "Whinny races round trip");
         s.safe = true;
         s.input_display = true;
         assert!(!s.input_display_on(), "--no-mods turns the built-in mods off too");

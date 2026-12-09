@@ -66,6 +66,7 @@ mod level_editor;
 mod level_add;
 mod added_view;
 mod quest_view;
+mod race_view;
 mod level_tools;
 
 use bevy::asset::RenderAssetUsages;
@@ -1258,6 +1259,7 @@ fn main() {
     app.add_systems(PostUpdate, quest_view::light_lamps.after(bevy::transform::TransformSystems::Propagate));
     app.add_systems(Update, (quest_view::sync_rocks, quest_view::sync_paint).after(step_sim));
     app.add_systems(Update, quest_view::show_quests.after(step_sim));
+    app.add_systems(Update, race_view::show_bet_screen.after(step_sim));
     app.init_resource::<book_view::BookView>();
     app.add_systems(Update, book_view::sync_book.after(play_frame));
     app.add_systems(Update, pick_view::pick.after(play_frame));
@@ -1891,7 +1893,7 @@ fn step_sim(
                 let ctx = menus::Ctx {
                     game_over: play.play.death.page.is_some() || play.play.death.flag_e,
                     dpad: if l.left { menus::LEFT } else { 0 } | if l.right { menus::RIGHT } else { 0 },
-                    shortcuts: !play.play.quick.open && !play.play.mote_panel.open && !l.up && !l.down && !play.play.dialogue_open,
+                    shortcuts: !play.play.quick.open && !play.play.mote_panel.open && !l.up && !l.down && !play.play.dialogue_open && !play.play.race_busy(),
                     book_gate: play.play.books.gate(),
                     book_index: play.play.books.index(),
                     box_busy: play.play.dialogue_open && play.play.textbox.open,
@@ -9906,7 +9908,10 @@ fn play_frame(
     // Whinny riding (play/riding.rs): the Mods page's switch, this run.
     if let Some(m) = mods.as_deref() {
         state.play.whinny_riding = m.whinny_riding_on();
+        state.play.whinny_races = m.whinny_races_on();
     }
+    // Whinny races (play/race.rs): the way in to the racetrack comes and goes with the switch.
+    state.play.race_sync();
     // The main menu with nothing behind it (the user's request of 2026-12-07): the hero is not
     // built before a game is under the pages; a quit game's goes.
     if menu.as_deref().is_some_and(|m| !m.flow.game_on) {

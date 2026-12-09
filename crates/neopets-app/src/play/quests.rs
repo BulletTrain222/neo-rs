@@ -11,9 +11,10 @@ use neopets_sim::level_edit::{self as le, Action as Do, Event, Happening, Once, 
 pub const USER_WORLDS: u32 = 91_000;
 pub const USER_WORLD_COUNT: u32 = 1000;
 
-/// Whether `pack` is one of the user's own worlds.
+/// Whether `pack` is one of the user's own worlds, or the Whinny races mod's racetrack (play/race.rs: a flat world
+/// built from the editor's pieces, entered and drawn as the user's are).
 pub fn is_user_world(pack: u32) -> bool {
-    (USER_WORLDS..USER_WORLDS + USER_WORLD_COUNT).contains(&pack)
+    (USER_WORLDS..USER_WORLDS + USER_WORLD_COUNT).contains(&pack) || pack == super::race::RACE_WORLD
 }
 
 /// How near an added character the hero must stand to talk to it, and how far above or below.
@@ -774,7 +775,7 @@ impl Play {
     /// A loaded game that was saved in one of the user's worlds goes back there, to the saved place.
     pub fn return_to_user_world(&mut self) {
         let Some((pack, at, yaw)) = self.progress.world else { return };
-        if !is_user_world(pack) || !crate::level_editor::path(pack).exists() {
+        if !is_user_world(pack) || (pack != super::race::RACE_WORLD && !crate::level_editor::path(pack).exists()) {
             return;
         }
         self.enter_flat(pack);

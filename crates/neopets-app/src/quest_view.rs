@@ -86,6 +86,12 @@ pub fn show_quests(
             let c = counters.join("\n");
             text = if text.is_empty() { c } else { format!("{c}\n\n{text}") };
         }
+        // The Whinny races mod's bet and places while a race runs (play/race.rs), above all.
+        let race = p.play.race_lines();
+        if !race.is_empty() {
+            let r = race.join("\n");
+            text = if text.is_empty() { r } else { format!("{r}\n\n{text}") };
+        }
         note = p.play.quest_banner_text().unwrap_or("").to_string();
     }
     // The list.

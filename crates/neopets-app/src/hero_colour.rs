@@ -233,9 +233,84 @@ pub fn recoloured(model: &neopets_data::model::ModelData, choice: u8) -> neopets
     m
 }
 
+/// The commonest strong hue among some colours (10-degree bins), or None when none has colour.
+fn main_hue(colours: impl Iterator<Item = [f32; 3]>) -> Option<f32> {
+    let mut bins = [0usize; 36];
+    for c in colours {
+        let (h, s, v) = to_hsv(c[0], c[1], c[2]);
+        if s > 0.25 && v > 0.15 {
+            bins[(h / 10.0) as usize % 36] += 1;
+        }
+    }
+    let (i, n) = bins.iter().enumerate().max_by_key(|(_, n)| **n)?;
+    (*n > 0).then_some(i as f32 * 10.0 + 5.0)
+}
+
+/// One coat colour (0 to 1) turned to `choice` when its hue is within 30 degrees of the coat's:
+/// the choice's hue with a little more colour and light (a brown coat is dark), or for White the
+/// colour gone and the shade lightened.
+fn coat_rgb(c: [f32; 3], coat: f32, choice: u8) -> Option<[f32; 3]> {
+    let (h, s, v) = to_hsv(c[0], c[1], c[2]);
+    let d = (h - coat).rem_euclid(360.0);
+    if s <= 0.2 || v <= 0.08 || d.min(360.0 - d) > 30.0 {
+        return None;
+    }
+    let (r, g, b) = match target_hue(choice) {
+        Some(t) => from_hsv(t, (s * 1.2).clamp(0.45, 0.85), (v * 1.15 + 0.08).min(1.0)),
+        None => from_hsv(0.0, 0.0, (0.45 + 0.6 * v).min(1.0)),
+    };
+    Some([r, g, b])
+}
+
+/// A light, nearly white colour (0 to 1) given a pale wash of `choice`'s hue (none for White).
+fn pale_rgb(c: [f32; 3], choice: u8) -> Option<[f32; 3]> {
+    let (_, s, v) = to_hsv(c[0], c[1], c[2]);
+    if s >= 0.2 || v <= 0.55 {
+        return None;
+    }
+    let (r, g, b) = from_hsv(target_hue(choice)?, 0.3, v);
+    Some([r, g, b])
+}
+
+/// A copy of a Whinny's model in coat colour `choice` (1 to 6: Red, Blue, Green, Purple, Pink,
+/// White), for the Whinny races mod (play/race.rs): the commonest strong hue of its textures
+/// (its mane) takes the choice's hue, and its light, nearly white parts a pale wash of it; the
+/// dark and other-coloured parts keep theirs. Untextured parts' vertex tints are left.
+pub fn whinny_coloured(model: &neopets_data::model::ModelData, choice: u8) -> neopets_data::model::ModelData {
+    let mut m = model.clone();
+    if choice == 0 || choice as usize >= COLOURS.len() {
+        return m;
+    }
+    let texels = m.textures.iter().flat_map(|t| t.image.rgba.chunks_exact(4).filter(|px| px[3] > 0).map(|px| [px[0] as f32 / 255.0, px[1] as f32 / 255.0, px[2] as f32 / 255.0]));
+    let Some(coat) = main_hue(texels) else { return m };
+    for t in &mut m.textures {
+        for px in t.image.rgba.chunks_exact_mut(4) {
+            let c = [px[0] as f32 / 255.0, px[1] as f32 / 255.0, px[2] as f32 / 255.0];
+            if let Some(n) = coat_rgb(c, coat, choice).or_else(|| pale_rgb(c, choice)) {
+                (px[0], px[1], px[2]) = ((n[0] * 255.0).round() as u8, (n[1] * 255.0).round() as u8, (n[2] * 255.0).round() as u8);
+            }
+        }
+    }
+    m
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_coat_takes_the_colour_and_other_hues_keep_theirs() {
+        // A brown coat, a dark grey mane, a blue eye.
+        let brown = [0.55, 0.35, 0.18];
+        let coat = main_hue([brown, brown, brown, [0.2, 0.2, 0.2], [0.1, 0.2, 0.8]].into_iter()).unwrap();
+        assert!((20.0..40.0).contains(&coat));
+        let blue = coat_rgb(brown, coat, 2).unwrap();
+        assert!(blue[2] > blue[0] && blue[2] > blue[1]);
+        let white = coat_rgb(brown, coat, 6).unwrap();
+        assert!((white[0] - white[2]).abs() < 1e-4 && white[0] > 0.6);
+        assert!(coat_rgb([0.2, 0.2, 0.2], coat, 2).is_none());
+        assert!(coat_rgb([0.1, 0.2, 0.8], coat, 2).is_none());
+    }
 
     #[test]
     fn yellow_takes_the_hue_and_keeps_its_shade() {

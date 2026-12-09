@@ -21,6 +21,7 @@ use std::collections::HashMap;
 
 mod autopilot;
 pub mod quests;
+pub(crate) mod race;
 mod riding;
 pub use autopilot::Autopilot;
 
@@ -2412,6 +2413,11 @@ pub struct Play {
     /// Whinny riding (mod_manager.rs sets it each frame; play/riding.rs): on this run, the ride
     /// under way, and the Whinnies walking back onto their ground after one.
     pub whinny_riding: bool,
+    /// Whinny races (mod_manager.rs sets it each frame; play/race.rs): the door by Meridell's
+    /// spin wheel, the racetrack world and its races, on this run.
+    pub whinny_races: bool,
+    /// The racetrack's state (play/race.rs).
+    race: race::RaceState,
     mounted: Option<riding::Mounted>,
     trotting: Vec<riding::Trot>,
     pub price_lines: [(i32, u32); 2],
@@ -3603,6 +3609,8 @@ impl Play {
             buyable: None,
             buy_caption: None,
             whinny_riding: std::env::var_os("NEOPETS_WHINNY_RIDING").is_some(),
+            whinny_races: std::env::var_os("NEOPETS_WHINNY_RACES").is_some(),
+            race: Default::default(),
             mounted: None,
             trotting: Vec::new(),
             price_lines: [(0, 0); 2],
@@ -6445,7 +6453,7 @@ impl Play {
     /// scripted camera play, or the scene bars up that are not a talk box's), so the screen shows
     /// player 1's view whole (coop::on_screen).
     pub fn scene_full_screen(&self) -> bool {
-        self.coop_scene_full && !self.others.is_empty() && (self.cut.is_some_and(|c| c.state != 0) || (self.bars.target > 0.0 && !self.box_bars))
+        self.coop_scene_full && !self.others.is_empty() && (self.cut.is_some_and(|c| c.state != 0) || (self.bars.target > 0.0 && !self.box_bars) || self.race_camera_on())
     }
 
     pub fn scene_status(&self) -> String {
@@ -6533,6 +6541,10 @@ impl Play {
     /// Behavior 4), and the sound, the effects and the foliage read it unshaken (SPEC-0027 Update
     /// order).
     pub fn camera(&self) -> ([f32; 3], [f32; 3], [f32; 3], f32) {
+        // Whinny races (play/race.rs): the race camera on the racer in front.
+        if let Some(c) = self.race_camera() {
+            return c;
+        }
         // A joiner (net.rs) shows the host's cameras, not its own game's scripted ones.
         match self.cut.filter(|c| c.state != 0 && !self.net_follow).and_then(|c| c.last) {
             Some(p) => match self.cut_target.and_then(|(pack, t)| self.target_anchor(pack, t)) {
@@ -12402,6 +12414,10 @@ impl Play {
             self.glade_faerie_loaded(pack, loaded);
             return;
         }
+        if slot == race::RACE_SLOT {
+            self.race_loaded(pack, loaded);
+            return;
+        }
         if std::env::var_os("NEOPETS_TRACE_BIND").is_some() {
             println!("      add {region} to ({pack}, {slot}): wanted {:?}, petpet type {:?}, keys {:?}", self.slot_regions.get(&(pack, slot)), self.petpet.as_ref().map(|p| p.type_id), loaded.iter().map(|l| (l.0.key, l.0.summon)).collect::<Vec<_>>());
         }
@@ -15084,6 +15100,9 @@ impl Play {
         // The script button query (IsButtonPressed) reads the pad, not the hero's input.
         // Whinny riding (play/riding.rs): the rider has only the stick and Square.
         self.ride_input(&mut input);
+        // Whinny races (play/race.rs): the betting screen takes the pad, and the hero waits
+        // through a race.
+        self.race_input(&mut input);
         self.button_square = input.square;
         self.player.square_held = input.square_held;
         if self.held || self.cut.is_some_and(|c| c.state == 1) || self.fade.moving() {
@@ -15439,7 +15458,7 @@ impl Play {
         // else (no doors, talk or shops while riding); beside one, Ride Whinny comes after the
         // block test.
         let riding = self.riding();
-        if !self.dialogue_open && !(riding && self.ride_offer_step()) && !self.buy_step() && !self.edit_talk_step() && !self.talk_step() && !self.catch_step() && !self.block_step() && !(!riding && self.ride_offer_step()) {
+        if !self.dialogue_open && !(riding && self.ride_offer_step()) && !self.race_offer_step() && !self.buy_step() && !self.edit_talk_step() && !self.talk_step() && !self.catch_step() && !self.block_step() && !(!riding && self.ride_offer_step()) {
             // A joiner (net.rs) takes no doors of its own: the host's world changes arrive as
             // welcomes.
             if !self.net_follow {
@@ -15855,17 +15874,19 @@ impl Play {
         // Whinny riding (play/riding.rs): the ridden Whinny follows the hero and those walking
         // home take their step; neither runs the routine.
         self.ride_tick();
+        // Whinny races (play/race.rs): the racers run.
+        self.race_step();
         let ride_busy = self.ride_busy();
         // Whinnies: routine, group count after each member (SPEC-0049), motion-record tick. The
         // developer menu's spawned Whinnies run the routine but are not members of the group.
         let world = &mut self.world;
         let (mut members, mut penned_now) = (0, 0);
-        for c in self.characters.iter().filter(|c| c.pack == world.pack && c.whinny.is_some() && c.slot != DEV_SPAWN_SLOT) {
+        for c in self.characters.iter().filter(|c| c.pack == world.pack && c.whinny.is_some() && c.slot != DEV_SPAWN_SLOT && c.slot != race::RACE_SLOT) {
             members += 1;
             penned_now += c.whinny.as_ref().is_some_and(|w| w.penned()) as usize;
         }
         for c in self.characters.iter_mut().filter(|c| c.pack == world.pack && !c.held && !c.inactive && !ride_busy.contains(&c.id)) {
-            let member = c.slot != DEV_SPAWN_SLOT;
+            let member = c.slot != DEV_SPAWN_SLOT && c.slot != race::RACE_SLOT;
             let (Some(wk), Some(wh)) = (c.walker.as_mut(), c.whinny.as_mut()) else { continue };
             let was = wh.penned();
             let id = wh.tick(wk, &world.navmeshes, &mut world.pens, nearest(c.position), &mut self.rng);
