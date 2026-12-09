@@ -60,7 +60,7 @@ pub mod werelupe;
 pub mod memcard;
 pub mod miamouse;
 pub mod level;
-pub mod level_edit; // editor:line
+pub mod level_edit;
 pub mod mappage;
 pub mod mortog;
 pub mod mote;

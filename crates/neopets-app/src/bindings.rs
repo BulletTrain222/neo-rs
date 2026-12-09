@@ -463,7 +463,6 @@ pub fn read_pad(keys: Res<ButtonInput<KeyCode>>, mouse: Res<ButtonInput<MouseBut
             pad.pressed_no_mouse |= 1 << a;
         }
     }
-    // editor:begin
     // The level tools' script presses (`script_pad`): held until their time is up, pressed on their first frame.
     if let Ok(mut q) = SCRIPT_PAD.lock() {
         let now = std::time::Instant::now();
@@ -481,7 +480,6 @@ pub fn read_pad(keys: Res<ButtonInput<KeyCode>>, mouse: Res<ButtonInput<MouseBut
             true
         });
     }
-    // editor:end
     let held = *pad;
     let axis = |neg: usize, pos: usize| held.held(pos) as i32 as f32 - held.held(neg) as i32 as f32;
     pad.movement = Vec2::new(axis(MOVE_LEFT, MOVE_RIGHT), axis(MOVE_DOWN, MOVE_UP));
@@ -517,7 +515,6 @@ fn pad_button(name: &str) -> Option<usize> {
     })
 }
 
-// editor:begin
 /// The level tools' script presses (`pad BUTTON [SECONDS]`, docs/LEVEL-AI.md): each button, when its hold ends, and
 /// whether its first frame has passed.
 static SCRIPT_PAD: std::sync::Mutex<Vec<(usize, std::time::Instant, bool)>> = std::sync::Mutex::new(Vec::new());
@@ -547,7 +544,6 @@ pub(crate) fn script_pad(name: &str, seconds: f32) -> bool {
     }
     true
 }
-// editor:end
 
 #[cfg(test)]
 mod tests {

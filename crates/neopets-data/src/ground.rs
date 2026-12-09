@@ -204,10 +204,9 @@ pub struct Ground {
     /// The world collision mask (+0x56B4, written by SetWorldCollisMask; 0 at load) that the
     /// model-set entry gate (+0x42) is tested against (SPEC-0018).
     pub mask: u16,
-    pub cuts: Vec<Cut>, // editor:line
+    pub cuts: Vec<Cut>,
 }
 
-// editor:begin
 /// A box inside which the pack's own floors and walls are left out (the level editor's cuts): the middle of its bottom
 /// face, its three unit axes (side, up, depth) and its size along them. With `objects` the placed objects' own floors
 /// and walls inside it are left out too; `boxes` is for the world's collision shapes (the app leaves those out).
@@ -258,7 +257,6 @@ impl Ground {
         std::array::from_fn(|k| f.start[k] + f.run[k] * a + f.top[k] * b)
     }
 }
-// editor:end
 
 /// SPEC-0018 model-set entry gate: the entry's u16 at +0x42 passes when it is 0 or shares a bit
 /// with the world mask.
@@ -291,7 +289,7 @@ impl Ground {
             patches,
             owned: Vec::new(),
             mask: 0,
-            cuts: Vec::new(), // editor:line
+            cuts: Vec::new(),
         })
     }
 }
@@ -530,9 +528,9 @@ impl Ground {
             }
             let Some((h, n)) = sample_in(set, p, sx, sz) else { continue };
             let h = h + raise;
-            if self.cuts.iter().any(|k| (id == 0 || k.objects) && k.contains([x, h, z])) { // editor:line
-                continue; // editor:line
-            } // editor:line
+            if self.cuts.iter().any(|k| (id == 0 || k.objects) && k.contains([x, h, z])) {
+                continue;
+            }
             sampled = true;
             let hit = ProbeHit {
                 height: h,
@@ -1327,15 +1325,14 @@ impl Ground {
             let Some(pose) = owner(o.object) else { continue };
             out.extend(frames.iter().map(|f| (o.object, pose.frame_to_world(f))));
         }
-        out.retain(|(_, f)| !self.cut_object_wall(f)); // editor:line
+        out.retain(|(_, f)| !self.cut_object_wall(f));
         out
     }
 
     /// The frame records named by the items of the cell containing (x, z), for the pack's own
     /// model set (patch id 0).
     pub fn frames_at(&self, x: f32, z: f32) -> Vec<FrameRecord> {
-        self.cell_frames(x, z, &|id| (id == 0).then_some(&self.set[..]), true).into_iter().flat_map(|(_, f)| f).filter(|f| !self.cut_wall(f)).collect() // editor:line
-        //public: self.cell_frames(x, z, &|id| (id == 0).then_some(&self.set[..]), true).into_iter().flat_map(|(_, f)| f).collect()
+        self.cell_frames(x, z, &|id| (id == 0).then_some(&self.set[..]), true).into_iter().flat_map(|(_, f)| f).filter(|f| !self.cut_wall(f)).collect()
     }
 
     /// SPEC-0018 Petpet frame-record wall pass: the pack's own frame records at (x, z), with the
@@ -1354,8 +1351,7 @@ impl Ground {
         if !entry.is_some_and(|(set, e)| gate_passes(set, e, self.mask)) {
             return Vec::new();
         }
-        self.cell_frames(x, z, &|id| (id == 0).then_some(&self.set[..]), false).into_iter().flat_map(|(_, f)| f).filter(|f| !self.cut_wall(f)).collect() // editor:line
-        //public: self.cell_frames(x, z, &|id| (id == 0).then_some(&self.set[..]), false).into_iter().flat_map(|(_, f)| f).collect()
+        self.cell_frames(x, z, &|id| (id == 0).then_some(&self.set[..]), false).into_iter().flat_map(|(_, f)| f).filter(|f| !self.cut_wall(f)).collect()
     }
 
     /// The frame records of the placed objects' inline model sets named in the cell containing
@@ -1366,7 +1362,7 @@ impl Ground {
         for (id, frames) in self.cell_frames(x, z, &|id| (id != 0).then(|| self.owned.iter().find(|o| o.id == id).map(|o| &o.set[..])).flatten(), true) {
             let Some(o) = self.owned.iter().find(|o| o.id == id) else { continue };
             let Some(pose) = owner(o.object) else { continue };
-            let frames: Vec<FrameRecord> = frames.into_iter().filter(|f| !self.cut_object_wall(&pose.frame_to_world(f))).collect(); // editor:line
+            let frames: Vec<FrameRecord> = frames.into_iter().filter(|f| !self.cut_object_wall(&pose.frame_to_world(f))).collect();
             match out.iter_mut().find(|e| e.0 == o.object) {
                 Some(e) => e.2.extend(frames),
                 None => out.push((o.object, pose, frames)),

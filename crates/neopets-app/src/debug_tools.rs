@@ -602,16 +602,10 @@ pub fn show_panel(mut commands: Commands, state: Option<Res<PlayState>>, d: Res<
     }
 }
 
-// editor:begin
 /// The HUD off for clean pictures, and while the level editor is up (its Scene view, as Unity's, shows no game UI).
-// editor:end
-//public: /// The HUD off for clean pictures.
 pub fn hide_hud(dev: Res<DevMenu>, mut canvas: Query<&mut Visibility, With<crate::hud_view::HudCanvas>>) {
     for mut v in &mut canvas {
-        // editor:begin
         let want = if dev.debug.hide_hud || dev.editor_open { Visibility::Hidden } else { Visibility::Inherited };
-        // editor:end
-        //public: let want = if dev.debug.hide_hud { Visibility::Hidden } else { Visibility::Inherited };
         if *v != want {
             *v = want;
         }

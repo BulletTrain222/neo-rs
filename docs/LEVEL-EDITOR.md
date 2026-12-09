@@ -594,25 +594,16 @@ first. Co-op and online (every player needs the same edits) come after.
 ## Kept off GitHub, then public
 
 From 2026-12-08 the editor was kept off GitHub (the user: "If I say push exclude the editor and
-everything with it"), and a push was to send a copy with it taken out. On 2026-12-09 the user let it
-go up ("I feel like we could push the editor too honestly ... its somewhat complete now"), and it
-went up with its history (parts 1 to 24). What was built to keep it out is still here and still
-works: `scripts/public_tree.py` makes a copy of a commit with the editor taken out and checks that
-it builds, so the game still builds without the editor:
+everything with it"). A script, `scripts/public_tree.py`, made a copy of a commit with the editor
+taken out and checked that it built. It left out the editor's own files, and in shared files the
+lines marked `editor:begin`, `editor:end` and `editor:line`, with `public:` comment lines giving the
+copy's own code where the editor had changed a line. Check.cmd ran its leak check. No such copy was
+ever pushed.
 
-- the editor's own files are left out (`EDITOR_FILES`, the script and this file among them);
-- in shared files, lines between `// editor:begin` and `// editor:end`, and lines ending in
-  `// editor:line`, are taken out (`#` in Python, `::` in Check.cmd, `<!-- editor:line -->` at the
-  end of a STATUS line); `//public: CODE` puts back the line the public copy has where the editor
-  changed one;
-- it fails on any "editor" outside the spec text, and on the editor's names anywhere.
-
-Check.cmd runs the leak check on the files as they are, so while the markers stay, a new editor file
-goes in `EDITOR_FILES`, a new hook in a shared file gets markers, and every STATUS entry and Check
-line about the editor ends with `<!-- editor:line -->`. A push is again the clone's
-`pull --ff-only` from this folder (the clone's last commit before the editor, 7d2a63c, is in this
-folder's history); `--sync` is no longer used. Taking the markers and the script out is a cleanup
-for later.
+On 2026-12-09 the user let the editor go up ("I feel like we could push the editor too honestly ...
+its somewhat complete now"). It went up with its history (parts 1 to 24, commit 01c9ed7). The
+script, the leak check and the markers were removed the same day. A new editor feature needs no
+markers, and a push is the GitHub clone's `pull --ff-only` from this folder again.
 
 ## Unity's layout (the user's request of 2026-12-08, "make it more like Unity")
 

@@ -383,10 +383,8 @@ pub enum Action {
     /// A lock chest's reward step (SPEC-0048 Lock chests, step 6): the drop action on group g's
     /// reward placement, the character of reward [1], and its collected entry set.
     ChestReward { group: u16 },
-    // editor:begin
     /// The level editor's chest's reward (docs/LEVEL-EDITOR.md): the drop the play keeps for the chest being opened.
     UserChestReward,
-    // editor:end
     /// A dig site's steps (SPEC-0051 section 10, dig sequence) for script group g: 8 (effect
     /// 790 at P + 2.9 D facing D), 11 (the reward) and 13 (the collected entry).
     DigStep { group: u16, step: u8 },

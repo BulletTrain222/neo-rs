@@ -46,7 +46,7 @@ pub const ITEMS: usize = 6;
 /// state 30; code 0x26C + 20 x area).
 pub const JOURNAL: usize = 22;
 /// The stage word marking a user's quest row in the journal's quest list.
-const USER_QUEST: u32 = u32::MAX; // editor:line
+const USER_QUEST: u32 = u32::MAX;
 /// The book reader (record 20, state 24; code 0x190).
 pub const BOOK: usize = 20;
 /// The box host (record 19, state 23; code 0x17C): play while the dialogue box is busy.
@@ -304,10 +304,8 @@ pub struct Flow {
     /// section 14.3).
     pub map_data: MapData,
     pub map_view: MapView,
-    // editor:begin
     /// The user's quests (name, step, done), listed after the game's in the journal.
     pub user_quests: Vec<(String, String, bool)>,
-    // editor:end
     pub map: MapState,
     /// The loaded book with its page timer, and the timer's start and minimum words
     /// (0x2DB2E0, 0x2DB2E4).
@@ -490,7 +488,7 @@ impl Flow {
     /// Front-end start-up: a direct set of record 0 (the card state).
     pub fn new(fe: &Frontend) -> Self {
         let mut f = Self { current: CARD, movies: Vec::new(), stack: vec![CARD], pass: 0, focus: 0, attract_visits: 0, idle: 0, picker: Picker::default(), rows: RowWords::default(), card: None, quit_box: false, messages: Vec::new(), slots: Vec::new(), busy_hold: 120, sounds: Vec::new(), came_from: None, options: start_options(), held: 0, title_seen: false, bank_override: None, credit_rows: Vec::new(), credit_colours: Vec::new(), credit_words: None, roll: None, credits_shown: Vec::new(), credits_pending: false, item_tab: 0, item_cursor: 0, charm_cursor: 0, quest_cursor: 0, grid_ids: [-1; 20], view: ItemView::default(), map_data: MapData::default(), map_view: MapView::default(), map: MapState::default(), book: None, book_words: (1.2, 0.12), page_words: None, style_masks: Vec::new(), display_focus: 0, display_page: 0, display_mods: 0, slots_shown: SLOTS_SHOWN, display_tab: 0, display_players: 2, display_found: 0, display_requests: Vec::new(), display_listen: None, display_chart: false, controls_request: false, display_back: false, pointer: None, pointer_press: false, pointed_mote: false, sprite_anim: std::collections::HashMap::new(), sprite_shown: std::collections::HashMap::new(), anim_record: usize::MAX, anim_reset: false, game_on: false,
-            user_quests: Vec::new(), // editor:line
+            user_quests: Vec::new(),
         };
         f.default_focus(fe, &Ctx::default());
         f
@@ -1294,10 +1292,9 @@ impl Flow {
             // SPEC-0035 section 14.3: the quest journal.
             25 => {
                 if self.pass == 0 {
-                    self.map_data.quests.retain(|q| q.stage != USER_QUEST); // editor:line
+                    self.map_data.quests.retain(|q| q.stage != USER_QUEST);
                     let d = &self.map_data;
                     self.map.rows = self.map_view.with_flags(|f| mappage::journal_rows(&d.quests, &d.treasures, f));
-                    // editor:begin
                     // The user's quests after the game's, as its rows: an open one gold with its step, a done one
                     // grey; no map area (a scene no map shows) and no map marker.
                     let latin = |t: &str| t.chars().map(|c| u8::try_from(u32::from(c)).unwrap_or(b'?')).collect::<Vec<u8>>();
@@ -1306,7 +1303,6 @@ impl Flow {
                         let objective = if *done { b"Done".to_vec() } else { latin(step) };
                         self.map_data.quests.push(Quest { kind: u32::from(*done), start: -1, done: -1, title: latin(name), objective, stage: USER_QUEST, x: 0.0, z: 0.0, scene: i32::MIN });
                     }
-                    // editor:end
                     let pending = self.map.pending.take();
                     self.map.journal.open(&self.map.rows, pending);
                 }

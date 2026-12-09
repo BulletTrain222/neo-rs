@@ -20,9 +20,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
 mod autopilot;
-// editor:begin
 pub mod quests;
-// editor:end
 mod riding;
 pub use autopilot::Autopilot;
 
@@ -44,10 +42,8 @@ const WHINNY_REGION: u32 = 910;
 const FIRST_WHINNY: usize = usize::MAX;
 /// 956's lying faerie (`glade_faerie_step`): a slot of its own.
 const GLADE_SLOT: u8 = 250;
-// editor:begin
 /// The level editor's added characters (`Play::sync_added`): a slot of their own.
 const EDIT_SLOT: u8 = 249;
-// editor:end
 /// The user's report 352 ("Can you make that static npc lay down on the ground she has a different
 /// pose during the gelert boss fight, I want to use that pose"): 956's faerie is object 2, a posed
 /// model standing at her hut (SPEC-0043 956 Init turns it on by flags 214 and 283); 985, the same
@@ -164,7 +160,6 @@ pub struct World {
     all_spheres: Vec<(u16, [f32; 3], f32)>,
     /// SetWorldCollisMask's gate word (0 at load).
     pub collis_mask: u16,
-    // editor:begin
     /// The level editor's solids here (docs/LEVEL-EDITOR.md; this build's own feature): their push
     /// boxes, met after the world's own boxes, and the solids whose tops the probe finds.
     pub user_boxes: Vec<BoxShape>,
@@ -238,7 +233,6 @@ pub struct World {
     /// The level editor's added things (models, characters and item pickups) by their ids; the
     /// play brings in the characters and items (`Play::sync_added`), the window draws the models.
     pub added: std::collections::BTreeMap<u32, neopets_sim::level_edit::Added>,
-    // editor:end
     neighbours: Neighbours,
     /// Teleport planes (doors), the arrival-door list (tag 0x0E) and the entry records.
     pub planes: Vec<TeleportPlane>,
@@ -322,7 +316,7 @@ impl World {
         self.shot_volumes = self.all_volumes.iter().filter(|v| v.fires_on_shot(mask)).copied().collect();
         self.boxes = self.all_boxes.iter().filter(|(m, _)| *m == 0 || m & mask != 0).map(|(_, b)| *b).collect();
         self.push_spheres = self.all_spheres.iter().filter(|(m, ..)| *m == 0 || m & mask != 0).map(|&(_, c, r)| (c, r)).collect();
-        self.cut_prims(); // editor:line
+        self.cut_prims();
     }
 
     /// The script volumes' trigger indices and a point inside each (diagnostic).
@@ -390,7 +384,6 @@ impl World {
             push_spheres: crate::stage_view::rock_spheres(),
             all_spheres: crate::stage_view::rock_spheres().into_iter().map(|(c, r)| (0, c, r)).collect(),
             collis_mask: 0,
-            // editor:begin
             user_boxes: Vec::new(),
             user_solids: Vec::new(),
             user_models: Vec::new(),
@@ -429,7 +422,6 @@ impl World {
             scenery: Default::default(),
             scenery_gen: 0,
             added: Default::default(),
-            // editor:end
             neighbours: Neighbours::default(),
             planes: Vec::new(),
             pads: None,
@@ -557,7 +549,6 @@ impl World {
                 .map(|r| (r.mask, BoxShape { origin: r.origin, axes: r.axes, extents: r.extents }))
                 .collect(),
             collis_mask: 0,
-            // editor:begin
             user_boxes: Vec::new(),
             user_solids: Vec::new(),
             user_models: Vec::new(),
@@ -596,7 +587,6 @@ impl World {
             scenery: Default::default(),
             scenery_gen: 0,
             added: Default::default(),
-            // editor:end
             neighbours: Neighbours::of(&bytes, &chain.chunks),
             planes: ground::teleport_planes(&bytes, &chain.chunks),
             pads: ground::same_world_pads(&bytes, &chain.chunks),
@@ -740,7 +730,7 @@ impl World {
         world.block_meshes = sources.iter().map(|s| s.mesh.clone()).collect();
         world.all_boxes.retain(|(_, b)| !sources.iter().any(|s| s.corner == b.origin));
         world.set_collis_mask(0);
-        world.apply_edits(&crate::level_editor::stored(pack)); // editor:line
+        world.apply_edits(&crate::level_editor::stored(pack));
         Ok((world, bytes))
     }
 
@@ -872,7 +862,7 @@ impl World {
                 let low = if v.axis[1] * v.height < 0.0 { v.centre[1] - v.height.abs() } else { v.centre[1] };
                 ([v.centre[0], low, v.centre[2]], v.height.abs(), v.radius, v.number)
             })
-            .chain(self.user_cylinders.iter().filter(|c| (c.0[0] - at[0]).hypot(c.0[2] - at[2]) < reach).map(|&(b, l, r)| (b, l, r, u16::MAX))) // editor:line
+            .chain(self.user_cylinders.iter().filter(|c| (c.0[0] - at[0]).hypot(c.0[2] - at[2]) < reach).map(|&(b, l, r)| (b, l, r, u16::MAX)))
             .collect()
     }
 
@@ -922,19 +912,18 @@ impl World {
     /// The world and breakable a broken breakable's pieces are read from: its own, or for a copy of another world's,
     /// the one it was copied from.
     pub fn debris_source(&self, pack: u32, i: usize) -> (u32, usize) {
-        if let Some(s) = self.user_break_source(pack, i) { return s; } // editor:line
+        if let Some(s) = self.user_break_source(pack, i) { return s; }
         (pack, i)
     }
 
     /// Worlds other than this one whose bytes broken pieces here are read from (copied breakables').
     #[allow(unreachable_code)]
     pub fn debris_packs(&self) -> Vec<u32> {
-        return self.user_break_packs(); // editor:line
+        return self.user_break_packs();
         Vec::new()
     }
 
     pub fn probe(&self, x: f32, z: f32, c: f32) -> ProbeHit {
-        // editor:begin
         let hit = self.probe_land(x, z, c);
         // The level editor's solids: the highest top at or under the ceiling, if above the level's.
         let top = self.user_solids.iter().filter_map(|s| s.top(x, z, c)).fold(None, |best: Option<(f32, [f32; 3])>, t| if best.is_some_and(|b| b.0 >= t.0) { best } else { Some(t) });
@@ -1093,14 +1082,12 @@ impl World {
 
     /// `probe` without the level editor's solids.
     pub fn probe_level(&self, x: f32, z: f32, c: f32) -> ProbeHit {
-        // editor:end
         // The test stage: one level floor everywhere, found from at or above it.
         if let Some(h) = self.flat.filter(|&h| c >= h - 0.5) {
             return ProbeHit { height: h, normal: UP, kind: None, found: true, respawn: None, surface: None, zone: None, patch: None, overlay: None };
         }
         self.ground.as_ref().map_or(ProbeHit { height: ground::MISS, normal: UP, kind: None, found: false, respawn: None, surface: None, zone: None, patch: None, overlay: None }, |g| g.probe_owned(x, z, c, &|o| self.owner_poses.get(&o).copied()))
     }
-    // editor:begin
 
     /// The level editor's edits for this world (docs/LEVEL-EDITOR.md): its solids and its changes
     /// to the placed objects, replacing what was applied before.
@@ -1240,7 +1227,6 @@ impl World {
     pub fn solid_boxes(&self) -> impl Iterator<Item = &BoxShape> {
         self.boxes.iter().chain(&self.user_boxes)
     }
-    // editor:end
 }
 
 /// The debug tools' input recorder: the last minute of input and a snapshot of the story state every 30 s, enough to
@@ -1486,10 +1472,7 @@ impl RouteSolids {
             cylinders.extend(trees.flat_map(|p| p.plants.iter().map(|q| (q.position, 25.0, 5.5 * q.scale))));
         }
         let spheres = w.push_spheres.clone();
-        // editor:begin
         let boxes: Vec<BoxShape> = w.solid_boxes().copied().collect();
-        // editor:end
-        //public: let boxes = w.boxes.clone();
         let reach = contact::HERO_RADIUS + ROUTE_MARGIN;
         let mut cells: HashMap<(i32, i32), (Vec<usize>, Vec<usize>, Vec<usize>)> = HashMap::new();
         let mut cover = |lo: [f32; 2], hi: [f32; 2], mut put: Box<dyn FnMut(&mut (Vec<usize>, Vec<usize>, Vec<usize>)) + '_>| {
@@ -1589,7 +1572,6 @@ pub enum Job {
     ReturnTransition(u32),
 }
 
-// editor:begin
 /// A level editor's added character or item pickup in play (`Play::sync_added`).
 #[derive(Clone, Debug)]
 enum AddedState {
@@ -1602,7 +1584,6 @@ enum AddedState {
     Gone(neopets_sim::level_edit::Thing, neopets_sim::level_edit::Place),
 }
 
-// editor:end
 /// A region character standing in a world (SPEC-0006 kind-3 placement): drawn at its
 /// placement and playing its idle action. No AI, talk, streaming by distance or kill memory.
 pub struct Character {
@@ -2828,7 +2809,6 @@ pub struct Play {
     dev_group: Option<u64>,
     /// The developer menu's character spawns on their way in: region and record.
     dev_spawns: Vec<(u32, usize)>,
-    // editor:begin
     /// The level editor's added characters and item pickups in play, by world and added id (`sync_added`).
     added_here: HashMap<(u32, u32), AddedState>,
     /// The level editor's event actions waiting to run, in order (a text waits for its box to close), and a warp one
@@ -2887,7 +2867,6 @@ pub struct Play {
     /// game left behind (play/quests.rs).
     pub fight_start: Option<quests::FightStart>,
     boss_trip: Option<Box<quests::BossTrip>>,
-    // editor:end
     /// 956's lying faerie has been asked for and not arrived yet (`glade_faerie_step`).
     glade_wanted: bool,
     /// The looping-door puzzle of the current world: the puzzle, whether the hero is still touching a pad (a warp lands
@@ -3712,7 +3691,6 @@ impl Play {
             break_family: None,
             dev_group: None,
             dev_spawns: Vec::new(),
-            // editor:begin
             added_here: HashMap::new(),
             event_queue: Default::default(),
             edit_warp: None,
@@ -3741,7 +3719,6 @@ impl Play {
             added_down: std::collections::HashSet::new(),
             fight_start: None,
             boss_trip: None,
-            // editor:end
             glade_wanted: false,
             stairs: None,
             stair_types,
@@ -4519,7 +4496,6 @@ impl Play {
         }
     }
 
-    // editor:begin
     /// The level editor's solids push the current world's characters out sideways (docs/LEVEL-EDITOR.md, part 4; this
     /// build's own feature): they walk on the level's own paths, so the solids are walls to them, not floors.
     fn user_solid_push_characters(&mut self) {
@@ -4538,7 +4514,6 @@ impl Play {
         }
     }
 
-    // editor:end
     /// The drawn placed objects' solid upright cylinders within their radius 50 of `at`, moved
     /// with their objects: (base, length, radius).
     fn object_cylinders(&self, at: [f32; 3]) -> Vec<([f32; 3], f32, f32)> {
@@ -4559,13 +4534,11 @@ impl Play {
             let pose = ground::OwnerPose { current: m, rest: o.rest };
             out.extend(Self::header_solids(h, pose, at, w.collis_mask));
         }
-        // editor:begin
         for (pose, s) in &w.user_models {
             if let Some(h) = &s.header {
                 out.extend(Self::header_solids(h, *pose, at, w.collis_mask));
             }
         }
-        // editor:end
         out
     }
 
@@ -4650,7 +4623,6 @@ impl Play {
                 out.push(([b[0], low, b[2]], length.abs(), radius));
             }
         }
-        // editor:begin
         // The level editor's added disc models' cylinders, by the same rule, posed where they were put.
         for (pose, s) in &w.user_models {
             let Some(h) = &s.header else { continue };
@@ -4665,7 +4637,6 @@ impl Play {
                 out.push(([b[0], low, b[2]], length.abs(), radius));
             }
         }
-        // editor:end
         out
     }
 
@@ -5485,7 +5456,7 @@ impl Play {
                 Action::BurrowsRequest { .. } | Action::BurrowsClose { .. } => level::burrows_request(&mut self.state, a),
                 Action::BurrowsStagger => self.apply(&level::burrows_stagger()),
                 Action::ChestReward { group } => self.chest_reward(group as usize),
-                Action::UserChestReward => self.user_chest_reward(), // editor:line
+                Action::UserChestReward => self.user_chest_reward(),
                 Action::DigStep { group, step } => self.dig_thread_step(group as usize, step),
                 Action::WaitInner { index } => return Some(Wait::Inner(index as usize)),
                 Action::SleepRandom { lo, hi } => return Some(Wait::Ticks(self.rng.range(lo as i32, hi as i32).max(0) as u32)),
@@ -11090,12 +11061,10 @@ impl Play {
     /// common enemy's take-hit hook (doubling on entering agro, the hit reaction, facing the
     /// attacker), then the death hook at 0 HP; SPEC-0056, a townsfolk take-hit returns at once.
     fn character_take_hit(&mut self, i: usize, damage: i32, from: [f32; 3], by: &str) {
-        // editor:begin
         // A level editor's boss piece's boss only stands for its fight (play/quests.rs).
         if self.standing_boss(i) {
             return;
         }
-        // editor:end
         let hero_at = from;
         // SPEC-0029 Behavior 33 Hit rule: a ghost-phase hit is absorbed and reveals the character.
         let rng = &mut self.rng;
@@ -12425,12 +12394,10 @@ impl Play {
             self.dev_spawn_loaded(region, loaded);
             return;
         }
-        // editor:begin
         if slot == EDIT_SLOT {
             self.added_loaded(pack, region, loaded);
             return;
         }
-        // editor:end
         if slot == GLADE_SLOT {
             self.glade_faerie_loaded(pack, loaded);
             return;
@@ -13750,8 +13717,7 @@ impl Play {
     /// replacement's fade-out before its load is under way (flag A). The boundary wait (condition 1) isn't modelled.
     pub fn spinner_shown(&self) -> bool {
         let loading = self.job.is_some() || self.wanted.is_some() || !self.region_wanted.is_empty() || self.loads_out > 0;
-        let flag_a = self.load_trip_fading(); // editor:line
-        //public: let flag_a = false;
+        let flag_a = self.load_trip_fading();
         (loading && self.fade.alpha > 100.0) || flag_a
     }
 
@@ -13830,7 +13796,7 @@ impl Play {
                 self.arrive(landing.unwrap_or(([0.0; 3], [1.0, 0.0, 0.0])));
                 self.last_door = format!("replaced the exterior with {}, arriving at door {plane}", self.world.pack);
                 self.activated();
-                self.load_trip_arrived(); // editor:line
+                self.load_trip_arrived();
                 // SPEC-0026 flag B: the post-load fade-in (the knight's defeat faded out to the
                 // return to 986 and nothing faded back in: a black screen); not after a movie.
                 if !std::mem::take(&mut self.replace_after_movie) {
@@ -14858,7 +14824,7 @@ impl Play {
             }
         }
         self.glade_faerie_step();
-        self.sync_added(); // editor:line
+        self.sync_added();
         // NEOPETS_TRACE_LEVELS: the level-state bits whenever they change (diagnostic).
         if std::env::var_os("NEOPETS_TRACE_LEVELS").is_some() {
             static LAST: std::sync::Mutex<Option<Vec<u16>>> = std::sync::Mutex::new(None);
@@ -15022,7 +14988,7 @@ impl Play {
             let eye = self.camera().0;
             let flags = &self.state.flags;
             self.atmos_out = self.atmos_sel.select(self.world.pack, &self.world.atmos, eye, &|f| flags.contains(&f));
-            self.haze_zones_step(eye); // editor:line
+            self.haze_zones_step(eye);
         }
         let (forward, left) = self.player.camera.rows();
         // The interaction chooser shows the prompt posted on the previous tick and sets the
@@ -15378,7 +15344,7 @@ impl Play {
         // a shallower overlay with surface word 2 hurts with no height test.
         let overlay = self.player.overlay.filter(|_| hp.found && hp.overlay.is_some() && deadly.is_none() && hp.surface != Some(2));
         let deep = overlay.is_some_and(|(r, _)| neopets_sim::death::deep_overlay_kill(r, at[1]));
-        let deep = deep || self.world.wade_over(at[0], at[2]).is_some_and(|r| neopets_sim::death::deep_overlay_kill(r, at[1])); // editor:line
+        let deep = deep || self.world.wade_over(at[0], at[2]).is_some_and(|r| neopets_sim::death::deep_overlay_kill(r, at[1]));
         let overlay_hurts = overlay.is_some_and(|(_, surface)| surface == 2) && neopets_sim::death::hurt_phase(self.ticks as f32 / 60.0, 1.0 / 60.0);
         if deep {
             // The kill-both rule of deadly ground with no index: the partner first (it stays in
@@ -15473,15 +15439,12 @@ impl Play {
         // else (no doors, talk or shops while riding); beside one, Ride Whinny comes after the
         // block test.
         let riding = self.riding();
-        // editor:begin
         if !self.dialogue_open && !(riding && self.ride_offer_step()) && !self.buy_step() && !self.edit_talk_step() && !self.talk_step() && !self.catch_step() && !self.block_step() && !(!riding && self.ride_offer_step()) {
-        // editor:end
-        //public: if !self.dialogue_open && !(riding && self.ride_offer_step()) && !self.buy_step() && !self.talk_step() && !self.catch_step() && !self.block_step() && !(!riding && self.ride_offer_step()) {
             // A joiner (net.rs) takes no doors of its own: the host's world changes arrive as
             // welcomes.
             if !self.net_follow {
                 self.door_step();
-                self.user_door_step(); // editor:line
+                self.user_door_step();
             }
             // SPEC-0022 the idle list's Feed petpet (after the door prompt; a caption set
             // earlier in the pass stops it).
@@ -15601,7 +15564,6 @@ impl Play {
         }
         if stepped {
             self.trigger_decay();
-            // editor:begin
             // The level editor's event areas, after the level's own triggers.
             self.events_step();
             // Its added disc models' walls and floors, where they stand now (and where events move them).
@@ -15610,7 +15572,6 @@ impl Play {
             self.user_looks_step();
             // Its boss fights.
             self.user_bosses_step();
-            // editor:end
         }
         if std::env::var_os("NEOPETS_TRACE_NPCWALK").is_some() {
             self.npc_audit_step();
@@ -15976,8 +15937,8 @@ impl Play {
         self.with_boss_target(Self::gelert_step);
         self.with_boss_target(Self::ixi_step);
         self.breakable_push_characters();
-        self.user_solid_push_characters(); // editor:line
-        self.path_walk_step(); // editor:line
+        self.user_solid_push_characters();
+        self.path_walk_step();
         self.with_boss_target(Self::sisters_step);
         self.with_boss_target(Self::draik_step);
         self.with_boss_target(Self::faerie_step);
@@ -16972,18 +16933,13 @@ impl Play {
         self.world = World::test_stage(pack);
         self.storm_breaks.clear();
         self.storm_landed = 0;
-        // editor:begin
         // The reed field and the user's own worlds are plain worlds: no arena wall and no pillars.
         if pack == FIELD_PACK || quests::is_user_world(pack) {
-        // editor:end
-        //public: // The reed field is a plain world of its own: no arena wall and no pillars.
-        //public: if pack == FIELD_PACK {
             self.world.boxes.clear();
             self.world.all_boxes.clear();
             self.world.push_spheres.clear();
             self.world.all_spheres.clear();
         }
-        // editor:begin
         // The level editor's edits for this flat world (docs/LEVEL-EDITOR.md), and a user's world's start.
         let edits = crate::level_editor::stored(pack);
         self.world.apply_edits(&edits);
@@ -16995,7 +16951,6 @@ impl Play {
         if let Some(key) = edits.level.as_ref().and_then(|l| l.music).filter(|_| quests::is_user_world(pack)) {
             self.world.music = Some((key, 0));
         }
-        // editor:end
         // A flat world has no plants (the reed field adds its own after this).
         self.foliage.remove(&STAGE_PACK);
         self.foliage.remove(&FIELD_PACK);
@@ -17012,13 +16967,10 @@ impl Play {
         self.tint = [0.0; 4];
         // The flat world has no region of its own to load.
         self.slot_regions.insert((pack, EMBEDDED_SLOT), pack);
-        // editor:begin
         self.added_here.clear();
         self.event_queue.clear();
         self.event_wait = 0;
         self.arrive_entry(0);
-        // editor:end
-        //public: self.arrive(([0.0; 3], [0.0, 0.0, 1.0]));
         self.activated();
     }
 
@@ -22542,10 +22494,7 @@ impl Play {
                     }
                 }
             }
-            // editor:begin
             for b in w.solid_boxes().filter(|b| near(b.origin)) {
-            // editor:end
-            //public: for b in w.boxes.iter().filter(|b| near(b.origin)) {
                 boxed(&mut out, 1, b.origin, b.axes, b.extents);
             }
             for (c, r) in w.push_spheres.iter().filter(|s| near(s.0)) {
@@ -23051,7 +23000,6 @@ impl Play {
         let mut cues = Vec::new();
         let mut recoil = false;
         let mut seals = Vec::new();
-        // editor:begin
         // The level editor's chest seals (joined as its breakables, by their chests' ids): Nova passes them too.
         let user_seals: Vec<usize> = {
             let w = &self.world;
@@ -23061,7 +23009,6 @@ impl Play {
         // Its breakables that another comes after: the chain hook takes their hits.
         let user_hooked = self.user_chain_hooked();
         let mut user_chained = Vec::new();
-        // editor:end
         // The element-sealed chests (kind 2): (group, chest body breakable, seal breakable).
         let sealed: Vec<(usize, usize, usize)> = self
             .world
@@ -23116,7 +23063,7 @@ impl Play {
                 continue;
             }
             let e = b.element as i32;
-            let e = if kind == 7 && user_seals.contains(&i) { 7 } else { e }; // editor:line
+            let e = if kind == 7 && user_seals.contains(&i) { 7 } else { e };
             if family.is_some_and(|k| !(e == 0 || e == k || k == 7)) {
                 continue;
             }
@@ -23128,14 +23075,12 @@ impl Play {
                 }
                 continue;
             }
-            // editor:begin
             if user_hooked.contains(&i) {
                 if b.state == 1 {
                     user_chained.push(i);
                 }
                 continue;
             }
-            // editor:end
             if let Some(&(_, gi)) = hooked.iter().find(|h| h.0 == i) {
                 // The hook replaces the contact route: no cue, no push.
                 if !chained.contains(&gi) {
@@ -23162,7 +23107,7 @@ impl Play {
         for gi in chained {
             self.chain_hook(gi);
         }
-        self.user_chain_break(user_chained); // editor:line
+        self.user_chain_break(user_chained);
         for i in broken {
             self.break_one(i);
         }
@@ -23356,7 +23301,7 @@ impl Play {
         if std::env::var_os("NEOPETS_TRACE_BREAK").is_some() {
             println!("      breakable {i} of {pack} broken at {at:?} on tick {} (drop {drop})", self.ticks);
         }
-        self.user_break_broken(i); // editor:line
+        self.user_break_broken(i);
         if with_cue {
             self.cue(cue);
         }
@@ -23425,7 +23370,6 @@ impl Play {
     }
 
     pub fn object_matrix(&self, pack: u32, i: usize) -> Option<[f32; 16]> {
-        // editor:begin
         let m = self.object_matrix_level(pack, i);
         let w = [&self.world].into_iter().chain(self.other.as_ref()).find(|w| w.pack == pack)?;
         // The level editor's change (docs/LEVEL-EDITOR.md): hidden, or moved from its rest place.
@@ -23438,7 +23382,6 @@ impl Play {
 
     /// `object_matrix` as the level has it, before the level editor's change.
     pub fn object_matrix_level(&self, pack: u32, i: usize) -> Option<[f32; 16]> {
-        // editor:end
         let w = [&self.world].into_iter().chain(self.other.as_ref()).find(|w| w.pack == pack)?;
         let obj = w.objects.get(i)?.as_ref()?;
         // The user's report 352: 956's standing faerie gives way to the lying one (`glade_faerie_step`).
@@ -23664,7 +23607,6 @@ impl Play {
     fn light_step(&mut self) {
         let grid = self.world.zones.as_ref();
         let zones = self.zones;
-        // editor:begin
         // The level editor's lamps: their record is walked before the world's own, and their entries' zone key 255
         // passes (the disc's are 0 to 44, SPEC-0046 Character lights, zone gate).
         let entry_zone = |z: u8| z == neopets_sim::level_edit::LAMP_ZONE || zones.query(grid, z as i32, -1);
@@ -23676,14 +23618,10 @@ impl Play {
             }
             None => &self.world.lights[..],
         };
-        // editor:end
-        //public: let entry_zone = |z: u8| zones.query(grid, z as i32, -1);
-        //public: let records = &self.world.lights[..];
         let dynamic = self.effects.lights(&self.effect_table);
         let mut walk = |key: Option<u64>, at: [f32; 3], world: Option<&World>| {
             let Some(w) = world else { return };
             let hit = w.probe(at[0], at[2], at[1] + 2.5);
-            // editor:begin
             // A user's world's ground has no zone bytes (nor a zone grid): its characters are walked wherever they stand
             // (this build's own; the game skips the walk off a ground entry, SPEC-0046 Character lights).
             let passes = match hit.zone.filter(|_| hit.found) {
@@ -23693,11 +23631,6 @@ impl Play {
             if !passes {
                 return;
             }
-            // editor:end
-            //public: let Some(z) = hit.zone.filter(|_| hit.found) else { return };
-            //public: if !zones.query(grid, z as i32, w.world_id) {
-            //public:     return;
-            //public: }
             let s = self.char_lights.entry(key).or_default();
             s.walk(records, &dynamic, at, &entry_zone);
             s.fill();
@@ -24236,11 +24169,9 @@ impl Play {
                     // the feet never enter the top gate (the build's R-0244 rule is gone). A top
                     // face sets the floor flag, so a box top holds the hero (user report 100).
                     box_floor |= contact::resolve_floor_retry(p, &world.boxes, contact::HERO_RADIUS, lead).1;
-                    // editor:begin
                     // The level editor's solids (docs/LEVEL-EDITOR.md), after the world's own.
                     // A side less than `STEP_OVER` high is walked onto.
                     box_floor |= neopets_sim::level_edit::resolve_solids(p, &world.user_boxes, contact::HERO_RADIUS, lead).1;
-                    // editor:end
                     // The intact breakables' boxes (`breakable_boxes`), with the hero's own
                     // radius; a contact also reports the volume's trigger number, as a breakable
                     // cylinder's does.
@@ -27108,7 +27039,6 @@ impl Play {
         self.dev_spawns.push((region, ordinal));
         self.region_wanted.push((self.world.pack, DEV_SPAWN_SLOT, region));
     }
-    // editor:begin
 
     /// The level editor's added characters and item pickups (docs/LEVEL-EDITOR.md, part 3; this build's own feature) in
     /// the current world and its neighbour: each comes when its world is in and its edit doesn't hide it, and goes when
@@ -27323,7 +27253,6 @@ impl Play {
             self.added_here.insert(key, AddedState::Here(thing, id, place));
         }
     }
-    // editor:end
 
     /// The developer menu's Spawn a Whinny (the user's request of 2026-12-07): the farm herd's
     /// Whinny in front of the hero, in any world. It runs the Whinny routine (wander and flee on
@@ -28356,10 +28285,7 @@ fn eye_line_clear(world: &World, a: [f32; 3], c: [f32; 3]) -> bool {
         return false;
     }
     // Boxes: the five faces (sides and bottom), never the top (SPEC-0027 sweep boxes).
-    // editor:begin
     if world.solid_boxes().any(|b| neopets_sim::eye_pass::box_fraction(a, c, b).is_some()) {
-    // editor:end
-    //public: if world.boxes.iter().any(|b| neopets_sim::eye_pass::box_fraction(a, c, b).is_some()) {
         return false;
     }
     let mask = world.collis_mask;
@@ -28464,10 +28390,8 @@ fn eye_prims(world: &World, trunks: &[([f32; 3], f32)], e: [f32; 3], clip: bool)
     } else {
         out.extend(world.boxes.iter().map(|b| EyePrim::Box(*b)));
     }
-    // editor:begin
     // The level editor's solids, in every world (docs/LEVEL-EDITOR.md).
     out.extend(world.user_boxes.iter().map(|b| EyePrim::Box(*b)));
-    // editor:end
     for v in world.camera_prims.iter().filter(|v| v.mask == 0 || v.mask & mask != 0) {
         let f = v.flags;
         let near = |q: [f32; 3]| (q[0] - e[0]).hypot(q[2] - e[2]) < 60.0;
@@ -28509,7 +28433,7 @@ fn push_eye(world: &World, e: &mut [f32; 3]) {
         contact::resolve_walls(e, &walls, camera::EYE_RADIUS);
     }
     contact::resolve(e, &world.boxes, camera::EYE_RADIUS);
-    contact::resolve(e, &world.user_boxes, camera::EYE_RADIUS); // editor:line
+    contact::resolve(e, &world.user_boxes, camera::EYE_RADIUS);
 }
 
 /// A NUL-terminated string of the boot program's data at a virtual address (at most 64 bytes).
