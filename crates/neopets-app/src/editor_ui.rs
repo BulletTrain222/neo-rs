@@ -178,6 +178,11 @@ pub(crate) enum Hit {
     HillShape,
     WaterKind,
     WaterBack,
+    /// The + menu's camera; the Camera section's field of view, Align with view and View through it.
+    CreateCamera,
+    CamFov,
+    CamAlign,
+    CamView,
 }
 
 /// A text the panels keep up to date.
@@ -229,6 +234,7 @@ pub(crate) enum Txt {
     HillShape,
     WaterKind,
     WaterBack,
+    CamFov,
 }
 
 /// A part shown, hidden or moved.
@@ -271,6 +277,8 @@ pub(crate) enum Bit {
     Hill,
     Water,
     WaterBack,
+    /// The Camera section.
+    Camera,
 }
 
 /// One of the picked event area's values that can be typed: its flag test's number, or action k's first or second.
@@ -280,6 +288,8 @@ pub(crate) enum EvField {
     /// The picked thing's name, and the picked path's width.
     Name,
     PathWidth,
+    /// The picked camera's field of view.
+    CamFov,
     /// The picked door's world and its point or entry; the picked chest's item or NeoPoints, and the item's count.
     DoorWorld,
     DoorWhere,
@@ -320,6 +330,8 @@ pub(crate) enum Kind {
     Game,
     /// Hills and water.
     Land,
+    /// Cameras.
+    Camera,
 }
 
 impl Kind {
@@ -336,6 +348,7 @@ impl Kind {
             Kind::Path => Color::srgb(0.85, 0.70, 0.45),
             Kind::Game => crate::level_editor::GAME_COLOR,
             Kind::Land => crate::level_editor::LAND_COLOR,
+            Kind::Camera => crate::level_editor::CAMERA_COLOR,
         }
     }
 }
@@ -552,7 +565,7 @@ pub(crate) fn spawn(commands: &mut Commands) {
             GlobalZIndex(5020),
         ))
         .with_children(|m| {
-            for (label, hit) in [("Box (a solid)", Hit::CreateBox), ("Ramp (a solid)", Hit::CreateRamp), ("Invisible wall", Hit::CreateWall), ("Save point", Hit::CreateSave), ("Door", Hit::CreateDoor), ("Chest", Hit::CreateChest), ("Breakable", Hit::CreateBreak), ("Hill", Hit::CreateHill), ("Water", Hit::CreateWater), ("Walking path", Hit::CreatePath), ("Event area (box)", Hit::CreateEventBox), ("Event area (cylinder)", Hit::CreateEventCylinder), ("Event (talk, pickup, ...)", Hit::CreateEventWhen), ("Entry point", Hit::CreatePoint), ("New world", Hit::CreateWorld)] {
+            for (label, hit) in [("Box (a solid)", Hit::CreateBox), ("Ramp (a solid)", Hit::CreateRamp), ("Invisible wall", Hit::CreateWall), ("Save point", Hit::CreateSave), ("Door", Hit::CreateDoor), ("Chest", Hit::CreateChest), ("Breakable", Hit::CreateBreak), ("Hill", Hit::CreateHill), ("Water", Hit::CreateWater), ("Camera", Hit::CreateCamera), ("Walking path", Hit::CreatePath), ("Event area (box)", Hit::CreateEventBox), ("Event area (cylinder)", Hit::CreateEventCylinder), ("Event (talk, pickup, ...)", Hit::CreateEventWhen), ("Entry point", Hit::CreatePoint), ("New world", Hit::CreateWorld)] {
                 m.spawn((Node { height: px(ROW_H), padding: UiRect::horizontal(px(8)), align_items: AlignItems::Center, ..default() }, BackgroundColor(Color::NONE), hit)).with_children(|r| {
                     r.spawn((Text::new(label), font(12.0), TextColor(TEXT), TextLayout::no_wrap()));
                 });
@@ -741,6 +754,21 @@ pub(crate) fn spawn(commands: &mut Commands) {
                         label(r, "Back at");
                         button(r, "", Hit::WaterBack, Some(Txt::WaterBack));
                     });
+                });
+                // A camera's settings (as Unity's Camera component).
+                body.spawn((Node { flex_direction: FlexDirection::Column, row_gap: px(3), margin: UiRect::top(px(8)), ..default() }, Bit::Camera)).with_children(|t| {
+                    t.spawn((Node { height: px(22), flex_direction: FlexDirection::Row, align_items: AlignItems::Center, padding: UiRect::left(px(6)), ..default() }, BackgroundColor(TAB))).with_children(|h| {
+                        h.spawn((Text::new("Camera"), font(13.0), TextColor(TEXT), TextLayout::no_wrap()));
+                    });
+                    t.spawn(Node { height: px(22), flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(6), ..default() }).with_children(|r| {
+                        r.spawn((Text::new("Field of view"), font(12.0), TextColor(TEXT), TextLayout::no_wrap(), Node { width: px(96), flex_shrink: 0.0, ..default() }));
+                        field(r, Some(62.0), Hit::CamFov, Txt::CamFov);
+                    });
+                    t.spawn(Node { flex_direction: FlexDirection::Row, flex_wrap: FlexWrap::Wrap, column_gap: px(6), row_gap: px(4), ..default() }).with_children(|r| {
+                        button(r, "Align with view  Ctrl+Shift+F", Hit::CamAlign, None);
+                        button(r, "View through it", Hit::CamView, None);
+                    });
+                    t.spawn((Text::new("An event's Camera action cuts to it, Glide moves the view to it. The hero waits while a shot is up; it ends with the event's actions or Cam off."), font(11.0), TextColor(DIM)));
                 });
                 // A walking path's settings (as a Unity component), shown while it or one of its points is picked.
                 body.spawn((Node { flex_direction: FlexDirection::Column, row_gap: px(3), margin: UiRect::top(px(8)), ..default() }, Bit::Path)).with_children(|t| {
@@ -1031,6 +1059,7 @@ fn default_name(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::A
             Some(Piece::Breakable(b)) => (format!("Breakable {id} ({} {})", b.pack, b.index), Kind::Game, false),
             Some(Piece::Hill(h)) => (format!("Hill {id} ({})", neopets_sim::level_edit::HILL_SHAPES.get(h.shape as usize).copied().unwrap_or("round")), Kind::Land, false),
             Some(Piece::Water(w)) => (format!("Water {id} ({})", if w.deep { "deep" } else { "wade" }), Kind::Land, false),
+            Some(Piece::Camera(_)) => (format!("Camera {id}"), Kind::Camera, false),
             Some(Piece::Path(x)) => {
                 let look = neopets_sim::level_edit::PATH_LOOKS.get(x.look as usize).copied().unwrap_or("dirt");
                 (format!("Path {id} ({look})"), Kind::Path, false)
@@ -1156,12 +1185,18 @@ fn ev_field(ed: &Editor, field: EvField) -> Option<(String, Typed)> {
     if field == EvField::PathWidth {
         return picked_path(ed).map(|(_, _, x)| (number(x.width), Typed::Seconds));
     }
+    if field == EvField::CamFov {
+        return match picked_piece(ed) {
+            Some(Piece::Camera(k)) => Some((number(k.fov), Typed::Seconds)),
+            _ => None,
+        };
+    }
     if let Some(v) = piece_number(ed, field) {
         return Some((v.to_string(), Typed::Count));
     }
     let (_, e) = picked_event(ed)?;
     match field {
-        EvField::WorldName | EvField::Name | EvField::PathWidth | EvField::DoorWorld | EvField::DoorWhere | EvField::ChestA | EvField::ChestB => None,
+        EvField::WorldName | EvField::Name | EvField::PathWidth | EvField::CamFov | EvField::DoorWorld | EvField::DoorWhere | EvField::ChestA | EvField::ChestB => None,
         EvField::Target => match e.trigger {
             Trigger::Talk(t) | Trigger::Pickup(t) | Trigger::Defeat(t) => Some((t.to_string(), Typed::Count)),
             _ => None,
@@ -1216,6 +1251,22 @@ fn commit_ev_typing(ed: &mut Editor, play: &mut crate::play::Play) {
         }
         return;
     }
+    if field == EvField::CamFov {
+        match text.trim().parse::<f32>() {
+            Ok(v) if v.is_finite() => {
+                let (lo, hi) = neopets_sim::level_edit::CAMERA_FOVS;
+                let v = (v.clamp(lo, hi) * 10.0).round() / 10.0;
+                piece_change(ed, play, |p| {
+                    if let Piece::Camera(k) = p {
+                        k.fov = v;
+                    }
+                });
+            }
+            _ if text.trim().is_empty() => {}
+            _ => ed.say("That isn't a number"),
+        }
+        return;
+    }
     if matches!(field, EvField::DoorWorld | EvField::DoorWhere | EvField::ChestA | EvField::ChestB) {
         match text.trim().parse::<u32>() {
             Ok(v) => set_piece_number(ed, play, field, v),
@@ -1227,7 +1278,7 @@ fn commit_ev_typing(ed: &mut Editor, play: &mut crate::play::Play) {
     let mut err = None;
     event_change(ed, play, |e| {
         err = match field {
-            EvField::WorldName | EvField::Name | EvField::PathWidth | EvField::DoorWorld | EvField::DoorWhere | EvField::ChestA | EvField::ChestB => None,
+            EvField::WorldName | EvField::Name | EvField::PathWidth | EvField::CamFov | EvField::DoorWorld | EvField::DoorWhere | EvField::ChestA | EvField::ChestB => None,
             EvField::Target => match (&mut e.trigger, text.trim().parse::<u32>()) {
                 (Trigger::Talk(x) | Trigger::Pickup(x) | Trigger::Defeat(x), Ok(v)) => {
                     *x = v;
@@ -1339,11 +1390,11 @@ fn ev_click(ed: &mut Editor, play: &mut crate::play::Play, field: EvField) {
     }
     commit_ev_typing(ed, play);
     if let EvField::B(k) = field {
-        if picked_event(ed).is_some_and(|(_, e)| matches!(e.actions.get(k), Some(EvAction::Flag { .. }))) {
-            event_change(ed, play, |e| {
-                if let Some(EvAction::Flag { on, .. }) = e.actions.get_mut(k) {
-                    *on = !*on;
-                }
+        if picked_event(ed).is_some_and(|(_, e)| matches!(e.actions.get(k), Some(EvAction::Flag { .. } | EvAction::Camera { .. }))) {
+            event_change(ed, play, |e| match e.actions.get_mut(k) {
+                Some(EvAction::Flag { on, .. }) => *on = !*on,
+                Some(EvAction::Camera { look, .. }) => *look = !*look,
+                _ => {}
             });
             return;
         }
@@ -1386,13 +1437,41 @@ fn action_text(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::Ad
         (EvAction::Warp { pack, .. } | EvAction::Go { pack, .. }, false) => (format!("world {pack}"), false),
         (EvAction::Warp { entry, .. }, true) => (format!("entry {entry}"), false),
         (EvAction::Go { point, .. }, true) => (format!("point {point}"), false),
+        (EvAction::Line { pack, .. }, false) => match win.lines.get(pack) {
+            Some((area, _)) => (format!("{area} ({pack})"), false),
+            None => (format!("world {pack}"), false),
+        },
+        (EvAction::Line { pack, n }, true) => match win.lines.get(pack).map(|(_, l)| l) {
+            Some(l) => match l.get(*n as usize) {
+                Some(t) => (format!("{n}: {}", short(t, 70)), false),
+                None => (format!("{n}: (it has lines 0 to {})", l.len().saturating_sub(1)), true),
+            },
+            None if win.lines.is_empty() => (format!("line {n}"), false),
+            None => (format!("line {n} (that world has no text)"), true),
+        },
+        (EvAction::Camera { id, .. } | EvAction::Glide { id, .. }, false) => match ed.edits.pieces.get(id) {
+            Some(Piece::Camera(_)) => (format!("camera {id}"), false),
+            _ => (format!("camera {id} (not found)"), true),
+        },
+        (EvAction::Camera { look, .. }, true) => ((if *look { "at the hero" } else { "fixed" }).to_string(), false),
+        (EvAction::Glide { seconds, .. }, true) => (format!("over {seconds} s"), false),
+        (EvAction::CameraOff, false) => ("back to the hero's camera".to_string(), true),
+        (EvAction::Movie(n), false) => match win.movies.get(*n as usize) {
+            Some(name) => (format!("movie {n}: {name}"), false),
+            None => (format!("movie {n}"), false),
+        },
         _ => (String::new(), true),
     }
 }
 
+/// At most `n` characters of a text, with "..." when cut.
+fn short(t: &str, n: usize) -> String {
+    if t.chars().count() <= n { t.to_string() } else { format!("{}...", t.chars().take(n).collect::<String>()) }
+}
+
 /// Whether an action has a second value.
 fn action_two(a: &EvAction) -> bool {
-    !matches!(a, EvAction::Text(_) | EvAction::Money(_) | EvAction::Heal | EvAction::Save | EvAction::Done(_) | EvAction::Wait(_))
+    !matches!(a, EvAction::Text(_) | EvAction::Money(_) | EvAction::Heal | EvAction::Save | EvAction::Done(_) | EvAction::Wait(_) | EvAction::CameraOff | EvAction::Movie(_))
 }
 
 /// A test's first value, its switch and its second value as the Inspector shows them.
@@ -1582,13 +1661,13 @@ pub fn ui_input(
     if ed.typing.is_some() && !matches!(hit, Some(Hit::Value(_))) {
         commit_typing(&mut ed, play);
     }
-    if ed.ev_typing.is_some() && !matches!(hit, Some(Hit::WorldName | Hit::EvTarget | Hit::TestA(_) | Hit::TestB(_) | Hit::ActA(_) | Hit::ActB(_) | Hit::Rename | Hit::PathWidth | Hit::DoorWorld | Hit::DoorWhere | Hit::ChestA | Hit::ChestB)) {
+    if ed.ev_typing.is_some() && !matches!(hit, Some(Hit::WorldName | Hit::EvTarget | Hit::TestA(_) | Hit::TestB(_) | Hit::ActA(_) | Hit::ActB(_) | Hit::Rename | Hit::PathWidth | Hit::CamFov | Hit::DoorWorld | Hit::DoorWhere | Hit::ChestA | Hit::ChestB)) {
         commit_ev_typing(&mut ed, play);
     }
     if ed.search.is_some() && !matches!(hit, Some(Hit::HierSearch | Hit::ProjSearch)) {
         ed.search = None;
     }
-    if !matches!(hit, Some(Hit::Create | Hit::CreateBox | Hit::CreateRamp | Hit::CreateWall | Hit::CreateSave | Hit::CreateDoor | Hit::CreateChest | Hit::CreateBreak | Hit::CreateHill | Hit::CreateWater | Hit::CreatePath | Hit::CreateEventBox | Hit::CreateEventCylinder | Hit::CreateEventWhen | Hit::CreatePoint | Hit::CreateWorld | Hit::Pane(Pane::Menu))) {
+    if !matches!(hit, Some(Hit::Create | Hit::CreateBox | Hit::CreateRamp | Hit::CreateWall | Hit::CreateSave | Hit::CreateDoor | Hit::CreateChest | Hit::CreateBreak | Hit::CreateHill | Hit::CreateWater | Hit::CreateCamera | Hit::CreatePath | Hit::CreateEventBox | Hit::CreateEventCylinder | Hit::CreateEventWhen | Hit::CreatePoint | Hit::CreateWorld | Hit::Pane(Pane::Menu))) {
         ui.menu = false;
     }
     let Some(hit) = hit else { return };
@@ -1664,6 +1743,13 @@ pub fn ui_input(
             new_water(&mut ed, play, &camera);
             ui.menu = false;
         }
+        Hit::CreateCamera => {
+            crate::level_editor::new_camera(&mut ed, play, &camera);
+            ui.menu = false;
+        }
+        Hit::CamAlign => crate::level_editor::camera_align(&mut ed, play, &camera),
+        Hit::CamView => crate::level_editor::camera_view(&mut ed, &mut dev),
+        Hit::CamFov => ev_click(&mut ed, play, EvField::CamFov),
         Hit::BreakOnce => piece_change(&mut ed, play, |p| {
             if let Piece::Breakable(b) = p {
                 b.once = !b.once;
@@ -2122,6 +2208,7 @@ pub fn ui_show(
                             Some(Piece::Hill(_)) => "Hill (raises or lowers your world's ground)".to_string(),
                             Some(Piece::Water(w)) if w.deep => "Deep water (the game's deadly water)".to_string(),
                             Some(Piece::Water(_)) => "Wading water".to_string(),
+                            Some(Piece::Camera(_)) => "Camera (a view for cutscenes)".to_string(),
                             None => String::new(),
                         },
                         Sel::PathPoint(..) => "A point of a walking path".to_string(),
@@ -2148,9 +2235,10 @@ pub fn ui_show(
                 let solids = ed.edits.pieces.values().filter(|p| matches!(p, Piece::Solid(_))).count();
                 let events = ed.edits.pieces.values().filter(|p| matches!(p, Piece::Event(_))).count();
                 let paths = ed.edits.pieces.values().filter(|p| matches!(p, Piece::Path(_))).count();
-                let added = ed.edits.pieces.len() - solids - events - paths;
+                let cameras = ed.edits.pieces.values().filter(|p| matches!(p, Piece::Camera(_))).count();
+                let added = ed.edits.pieces.len() - solids - events - paths - cameras;
                 let skipped = if ed.skipped > 0 { format!("; {} unreadable lines left out", ed.skipped) } else { String::new() };
-                (format!("Changed: {} objects, {} scenery pieces.  Solids: {solids}.  Paths: {paths}.  Events: {events}.  Added: {added}{skipped}     {}", ed.edits.objects.len(), ed.edits.scenery.len(), path(ed.pack).display()), DIM)
+                (format!("Changed: {} objects, {} scenery pieces.  Solids: {solids}.  Paths: {paths}.  Events: {events}.  Cameras: {cameras}.  Added: {added}{skipped}     {}", ed.edits.objects.len(), ed.edits.scenery.len(), path(ed.pack).display()), DIM)
             }
             Txt::WorldName => match &ed.ev_typing {
                 Some((EvField::WorldName, text)) => (typing_shown(text), Color::WHITE),
@@ -2263,6 +2351,11 @@ pub fn ui_show(
                 (_, Some((_, _, x))) => (number(x.width), TEXT),
                 _ => (String::new(), DIM),
             },
+            Txt::CamFov => match (&ed.ev_typing, picked_piece(ed)) {
+                (Some((EvField::CamFov, text)), _) => (typing_shown(text), Color::WHITE),
+                (_, Some(Piece::Camera(k))) => (number(k.fov), TEXT),
+                _ => (String::new(), DIM),
+            },
             Txt::PathLoop => (picked_path(ed).map_or("", |(_, _, x)| if x.closed { "Joined (a loop)" } else { "Open" }).to_string(), TEXT),
             Txt::PathPoints => (
                 match picked_path(ed) {
@@ -2327,12 +2420,13 @@ pub fn ui_show(
             Hit::Pivot | Hit::Space | Hit::Play | Hit::Step | Hit::Close | Hit::Reset | Hit::Floor | Hit::Copy | Hit::Delete => pressed(false),
             Hit::EvShape | Hit::EvOnce | Hit::ActKind(_) | Hit::ActDel(_) | Hit::ActAdd | Hit::TestKind(_) | Hit::TestOp(_) | Hit::TestDel(_) | Hit::TestAdd | Hit::CreateEventWhen | Hit::CreatePoint | Hit::CreateWorld | Hit::WorldGround | Hit::WorldSky | Hit::WorldStart => pressed(false),
             Hit::PathLook | Hit::PathLoop | Hit::PathAdd | Hit::PathDel | Hit::Walks | Hit::WorldMusic | Hit::SolidSeen => pressed(false),
-            Hit::DoorBy | Hit::DoorPrompt | Hit::ChestBack | Hit::ChestOn | Hit::ChestGives | Hit::BreakOnce | Hit::HillShape | Hit::WaterKind | Hit::WaterBack => pressed(false),
-            Hit::WorldName | Hit::EvTarget | Hit::TestA(_) | Hit::TestB(_) | Hit::ActA(_) | Hit::ActB(_) | Hit::Rename | Hit::PathWidth | Hit::DoorWorld | Hit::DoorWhere | Hit::ChestA | Hit::ChestB => {
+            Hit::DoorBy | Hit::DoorPrompt | Hit::ChestBack | Hit::ChestOn | Hit::ChestGives | Hit::BreakOnce | Hit::HillShape | Hit::WaterKind | Hit::WaterBack | Hit::CamAlign | Hit::CamView => pressed(false),
+            Hit::WorldName | Hit::EvTarget | Hit::TestA(_) | Hit::TestB(_) | Hit::ActA(_) | Hit::ActB(_) | Hit::Rename | Hit::PathWidth | Hit::CamFov | Hit::DoorWorld | Hit::DoorWhere | Hit::ChestA | Hit::ChestB => {
                 let field = match *h {
                     Hit::WorldName => EvField::WorldName,
                     Hit::Rename => EvField::Name,
                     Hit::PathWidth => EvField::PathWidth,
+                    Hit::CamFov => EvField::CamFov,
                     Hit::DoorWorld => EvField::DoorWorld,
                     Hit::DoorWhere => EvField::DoorWhere,
                     Hit::ChestA => EvField::ChestA,
@@ -2351,7 +2445,7 @@ pub fn ui_show(
                     FIELD
                 }
             }
-            Hit::CreateBox | Hit::CreateRamp | Hit::CreateWall | Hit::CreateSave | Hit::CreateDoor | Hit::CreateChest | Hit::CreateBreak | Hit::CreateHill | Hit::CreateWater | Hit::CreatePath | Hit::CreateEventBox | Hit::CreateEventCylinder => {
+            Hit::CreateBox | Hit::CreateRamp | Hit::CreateWall | Hit::CreateSave | Hit::CreateDoor | Hit::CreateChest | Hit::CreateBreak | Hit::CreateHill | Hit::CreateWater | Hit::CreateCamera | Hit::CreatePath | Hit::CreateEventBox | Hit::CreateEventCylinder => {
                 if hover {
                     SELECTED
                 } else {
@@ -2435,6 +2529,7 @@ pub fn ui_show(
             Bit::Hill => matches!(picked_piece(ed), Some(Piece::Hill(_))),
             Bit::Water => matches!(picked_piece(ed), Some(Piece::Water(_))),
             Bit::WaterBack => matches!(picked_piece(ed), Some(Piece::Water(w)) if w.deep),
+            Bit::Camera => matches!(picked_piece(ed), Some(Piece::Camera(_))),
             Bit::Walks => ed.selected.and_then(|s| if let Sel::Piece(id) = s { ed.added(id) } else { None }).is_some_and(|a| matches!(a.thing, Thing::Character { .. })),
             Bit::Marquee => match ed.marquee {
                 Some((a, b)) => {

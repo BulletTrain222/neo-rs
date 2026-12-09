@@ -193,6 +193,11 @@ pub struct World {
     pub land_gen: u64,
     pub user_waters: Vec<(u32, neopets_sim::level_edit::Water, u8)>,
     pub user_entries: usize,
+    /// The level editor's cameras here, by id; the other worlds whose lines its events show (read by the app into
+    /// `Play::line_sources`); and where in `tracks` the events' shots put their track (after the world's own).
+    pub user_cameras: std::collections::BTreeMap<u32, neopets_sim::level_edit::Camera>,
+    pub line_packs: Vec<u32>,
+    pub user_track: Option<usize>,
     /// A user's world's own settings (its name, ground and sky).
     pub user_level: Option<neopets_sim::level_edit::NewLevel>,
     /// The level editor's changes to the placed objects, by index: None hides one; a matrix takes
@@ -373,6 +378,9 @@ impl World {
             land_gen: 0,
             user_waters: Vec::new(),
             user_entries: 0,
+            user_cameras: Default::default(),
+            line_packs: Vec::new(),
+            user_track: None,
             user_level: None,
             obj_edits: HashMap::new(),
             scenery: Default::default(),
@@ -523,6 +531,9 @@ impl World {
             land_gen: 0,
             user_waters: Vec::new(),
             user_entries: 0,
+            user_cameras: Default::default(),
+            line_packs: Vec::new(),
+            user_track: None,
             user_level: None,
             obj_edits: HashMap::new(),
             scenery: Default::default(),
@@ -979,6 +990,18 @@ impl World {
         }
         self.user_waters = waters;
         self.user_entries = self.entries.len() - own;
+        self.user_cameras = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Camera(x) = p { Some((id, *x)) } else { None }).collect();
+        let mut lines: Vec<u32> = edits
+            .pieces
+            .values()
+            .filter_map(|p| if let Piece::Event(e) = p { Some(e) } else { None })
+            .flat_map(|e| &e.actions)
+            .filter_map(|a| if let neopets_sim::level_edit::Action::Line { pack, .. } = a { Some(*pack) } else { None })
+            .filter(|&p| p != self.pack)
+            .collect();
+        lines.sort_unstable();
+        lines.dedup();
+        self.line_packs = lines;
         self.obj_edits.clear();
         if self.scenery != edits.scenery {
             static GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -2612,6 +2635,11 @@ pub struct Play {
     pub chest_sources: HashMap<(u32, u32), Option<std::sync::Arc<quests::ChestSource>>>,
     /// The disc breakables the level editor's are made from, by (world, number), read by the app when first wanted.
     pub break_sources: HashMap<(u32, u32), Option<std::sync::Arc<neopets_data::world::Breakable>>>,
+    /// The other worlds' text the events show lines of, read by the app when first wanted (None: the world has none);
+    /// how many ticks a line has waited for its world; and whether a shot of the editor's cameras is up.
+    pub line_sources: HashMap<u32, Option<std::sync::Arc<neopets_data::dialogue::LineTable>>>,
+    line_wait: u32,
+    user_shot: bool,
     /// What set events off since the last tick: talks, pickups and defeats of the things added (play/quests.rs).
     happened: Vec<neopets_sim::level_edit::Happening>,
     /// This game's quest values, quests and `once ever` events (kept with its saves: play/quests.rs).
@@ -3461,6 +3489,9 @@ impl Play {
             chest_drop: None,
             chest_sources: HashMap::new(),
             break_sources: HashMap::new(),
+            line_sources: HashMap::new(),
+            line_wait: 0,
+            user_shot: false,
             happened: Vec::new(),
             progress: Default::default(),
             quest_banner: None,
@@ -17914,6 +17945,11 @@ impl Play {
     fn open_line(&mut self, line: u16) {
         let Some(l) = self.world.lines.line(line as usize) else { return };
         self.message = Some((line, self.ticks));
+        self.open_line_record(&l);
+    }
+
+    /// A line record opened in the box with its speaker chosen as `open_line` says.
+    fn open_line_record(&mut self, l: &neopets_data::dialogue::Line) {
         let s = &l.raw_speaker;
         let hero = s.eq_ignore_ascii_case(b"Hero") || s.eq_ignore_ascii_case(b"[Hero]") || s.first() == Some(&0x01);
         let partner = self.talk_with.and_then(|id| self.characters.iter().find(|c| c.id == id));

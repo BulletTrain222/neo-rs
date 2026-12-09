@@ -48,6 +48,12 @@
 //! walked through (deeper than the game's limit it drowns, as the game's deep pools), deep water is the game's deadly
 //! water (falling in, the hero comes back at point N, 0 the world's start, with 5 HP less; with no point, game over).
 //!
+//! Cutscenes: `camera ID [fov DEG] at ... turn YAW PITCH ROLL` is a camera (a view, as Unity's Camera: its yaw and
+//! pitch aim it, a positive pitch looking down; DEG its vertical field of view). The actions `camera ID [look]` (the
+//! view cut to it, turned to the hero with `look`), `glide ID SECONDS` (the view moving there), `camera off` (back to
+//! the hero's camera), `line PACK N` (line N of world PACK's own text, in the game's box) and `movie N` (one of the
+//! disc's movies) make scenes; a shot holds the hero and lasts until the next one, `camera off` or the actions' end.
+//!
 //! Events (this build's own quests): what sets one off (`box` or `cylinder`: walking into its area; `talk N`,
 //! `pickup N`, `defeat N`: an added character talked to, an added item picked up, an added character defeated;
 //! `enter`: the world entered; `when`: its tests coming true), how often (`once`: once a visit; `once ever`: once in
@@ -273,7 +279,21 @@ pub enum Action {
     Wait(f32),
     /// The game's save screen opened, as a save point opens it (the user's worlds have none of the disc's).
     Save,
+    /// Line `n` of world `pack`'s own text (its dialogue line table, SPEC-0022), shown as the game shows its lines.
+    Line { pack: u32, n: u32 },
+    /// The view cut to camera `id` (turned to look at the hero when `look`), played as the game plays a scripted
+    /// camera (SPEC-0027): it holds the hero, and stays until the next shot, `camera off` or the actions' end.
+    Camera { id: u32, look: bool },
+    /// The view moving from where it is to camera `id` over `seconds` (an eased track); the next action waits for it.
+    Glide { id: u32, seconds: f32 },
+    /// The view back to the hero's camera.
+    CameraOff,
+    /// One of the disc's movies (0 to `MOVIES - 1`), queued as the game queues its movies (SPEC-0026).
+    Movie(u32),
 }
+
+/// How many movies the game's table names (SPEC-0026 Movie name table).
+pub const MOVIES: u32 = 92;
 
 /// An event: when it is set off and its tests hold, its actions run in order.
 #[derive(Clone, Debug, PartialEq)]
@@ -325,6 +345,7 @@ pub enum Piece {
     Breakable(Breakable),
     Hill(Hill),
     Water(Water),
+    Camera(Camera),
 }
 
 impl Piece {
@@ -342,6 +363,7 @@ impl Piece {
             Piece::Breakable(x) => &x.place,
             Piece::Hill(x) => &x.place,
             Piece::Water(x) => &x.place,
+            Piece::Camera(x) => &x.place,
         }
     }
 
@@ -358,6 +380,7 @@ impl Piece {
             Piece::Breakable(x) => &mut x.place,
             Piece::Hill(x) => &mut x.place,
             Piece::Water(x) => &mut x.place,
+            Piece::Camera(x) => &mut x.place,
         }
     }
 }
@@ -485,6 +508,27 @@ impl Water {
         let (dx, dz) = (x - self.place.at[0], z - self.place.at[2]);
         let (lx, lz) = (dx * c - dz * s, dx * s + dz * c);
         lx.abs() <= self.place.size[0] * 0.5 && lz.abs() <= self.place.size[2] * 0.5
+    }
+}
+
+/// A camera: a view the events' shots show (`Action::Camera`, `Action::Glide`), at its place looking along its turned
+/// +z (yaw about +Y, then a positive pitch looking down, then roll), `fov` degrees high (its vertical field of view).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Camera {
+    pub place: Place,
+    pub fov: f32,
+}
+
+/// A new camera's field of view: about the game's normal view (focal length 512: 2 atan(240 / 512), SPEC-0027
+/// Cutscene camera tracks), and the widths allowed.
+pub const CAMERA_FOV: f32 = 50.0;
+pub const CAMERA_FOVS: (f32, f32) = (10.0, 120.0);
+
+impl Camera {
+    /// The focal length the game's camera tracks carry for this view (SPEC-0027: vertical field of view
+    /// 2 atan(240 / S) at 640 by 480).
+    pub fn focal(&self) -> f32 {
+        240.0 / (self.fov.clamp(CAMERA_FOVS.0, CAMERA_FOVS.1).to_radians() * 0.5).tan()
     }
 }
 
@@ -784,6 +828,13 @@ impl Edits {
                     }
                     s.push_str(&place_text(&w.place, true));
                 }
+                Piece::Camera(k) => {
+                    let _ = write!(s, "camera {id}");
+                    if k.fov != CAMERA_FOV {
+                        let _ = write!(s, " fov {}", k.fov);
+                    }
+                    s.push_str(&place_text(&k.place, false));
+                }
             }
             s.push('\n');
             if let Some(name) = self.names.get(id).filter(|n| !n.trim().is_empty()) {
@@ -849,6 +900,11 @@ pub fn action_text(a: &Action) -> String {
         Action::Quest { name, text } => format!("quest {} {}", quote(name), quote(text)),
         Action::Done(name) => format!("done {}", quote(name)),
         Action::Wait(t) => format!("wait {t}"),
+        Action::Line { pack, n } => format!("line {pack} {n}"),
+        Action::Camera { id, look } => format!("camera {id}{}", if *look { " look" } else { "" }),
+        Action::Glide { id, seconds } => format!("glide {id} {seconds}"),
+        Action::CameraOff => "camera off".into(),
+        Action::Movie(n) => format!("movie {n}"),
     }
 }
 
@@ -1137,7 +1193,7 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                 return Err(format!("scenery {} {} {} is listed twice", key.tree, key.leaf, key.piece));
             }
         }
-        "add" | "solid" | "event" | "point" | "path" | "savepoint" | "door" | "chest" | "breakable" | "hill" | "water" => {
+        "add" | "solid" | "event" | "point" | "path" | "savepoint" | "door" | "chest" | "breakable" | "hill" | "water" | "camera" => {
             let id: u32 = c.number("the id")?;
             if id == 0 {
                 return Err("ids start at 1".into());
@@ -1293,6 +1349,20 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                     c.end()?;
                     Piece::Water(Water { place, deep, back })
                 }
+                "camera" => {
+                    let mut fov = CAMERA_FOV;
+                    if c.peek_bare() == Some("fov") {
+                        c.at += 1;
+                        fov = c.float("the field of view")?;
+                        if !(CAMERA_FOVS.0..=CAMERA_FOVS.1).contains(&fov) {
+                            return Err(format!("a camera's field of view is {} to {} degrees", CAMERA_FOVS.0, CAMERA_FOVS.1));
+                        }
+                    }
+                    let mut place = c.place()?;
+                    place.size = [1.0; 3];
+                    c.end()?;
+                    Piece::Camera(Camera { place, fov })
+                }
                 _ => {
                     let (trigger, shape) = match c.peek_bare() {
                         Some("talk") => {
@@ -1423,6 +1493,28 @@ fn read_action(c: &mut Cursor) -> Result<Action, String> {
         "wait" => {
             let t = c.float("the seconds")?;
             if (0.0..=600.0).contains(&t) { Ok(Action::Wait(t)) } else { Err("wait 0 to 600 seconds".into()) }
+        }
+        "line" => Ok(Action::Line { pack: c.number("the world")?, n: c.number("the line")? }),
+        "camera" => {
+            if c.peek_bare() == Some("off") {
+                c.at += 1;
+                return Ok(Action::CameraOff);
+            }
+            let id = c.number("the camera's id")?;
+            let look = c.peek_bare() == Some("look");
+            if look {
+                c.at += 1;
+            }
+            Ok(Action::Camera { id, look })
+        }
+        "glide" => {
+            let id = c.number("the camera's id")?;
+            let seconds = c.float("the seconds")?;
+            if (0.1..=600.0).contains(&seconds) { Ok(Action::Glide { id, seconds }) } else { Err("glide 0.1 to 600 seconds".into()) }
+        }
+        "movie" => {
+            let n: u32 = c.number("the movie")?;
+            if n < MOVIES { Ok(Action::Movie(n)) } else { Err(format!("a movie is 0 to {}", MOVIES - 1)) }
         }
         w => Err(format!("\"{w}\" isn't an action")),
     }
@@ -2055,6 +2147,9 @@ breakable 12 909 3 money 20 once at 6 0 -6 turn 30 0 0
 hill 13 flat at 20 0 20 turn 45 0 0 size 30 6 20
 water 14 deep back 0 at -20 -1 0 size 12 1 8
 water 15 wade at -40 0 0 size 6 1 6
+camera 16 at 0 5 -10 turn 0 20 0
+camera 17 fov 35 at 10 3 0 turn -90 0 0
+event 18 enter do camera 16; line 909 4; glide 17 2.5; camera 16 look; camera off; movie 4
 event 4 box at 5 1 5 size 2 2 2 once if flag 300 off do show 2; flag 300 on; text \"Look out!\\nRun.\"
 ";
 
@@ -2109,7 +2204,27 @@ event 4 box at 5 1 5 size 2 2 2 once if flag 300 off do show 2; flag 300 on; tex
         assert_eq!(e.pieces[&13], Piece::Hill(Hill { place: Place { at: [20.0, 0.0, 20.0], turn: [45.0, 0.0, 0.0], size: [30.0, 6.0, 20.0] }, shape: 1 }));
         assert!(matches!(&e.pieces[&14], Piece::Water(w) if w.deep && w.back == Some(0) && w.place.at[1] == -1.0));
         assert!(matches!(&e.pieces[&15], Piece::Water(w) if !w.deep && w.back.is_none()));
-        assert_eq!(e.next_id(), 16);
+        assert_eq!(e.pieces[&16], Piece::Camera(Camera { place: Place { at: [0.0, 5.0, -10.0], turn: [0.0, 20.0, 0.0], size: [1.0; 3] }, fov: CAMERA_FOV }));
+        assert!(matches!(&e.pieces[&17], Piece::Camera(k) if k.fov == 35.0));
+        let Piece::Event(scene) = &e.pieces[&18] else { panic!() };
+        assert_eq!(
+            scene.actions,
+            vec![
+                Action::Camera { id: 16, look: false },
+                Action::Line { pack: 909, n: 4 },
+                Action::Glide { id: 17, seconds: 2.5 },
+                Action::Camera { id: 16, look: true },
+                Action::CameraOff,
+                Action::Movie(4)
+            ]
+        );
+        assert_eq!(e.next_id(), 19);
+        // A movie past the table, a glide too short and a field of view too wide are refused.
+        assert!(!Edits::parse("neo-rs level 1\nevent 1 enter do movie 92\n").1.is_empty());
+        assert!(!Edits::parse("neo-rs level 1\nevent 1 enter do glide 2 0\n").1.is_empty());
+        assert!(!Edits::parse("neo-rs level 1\ncamera 1 fov 170 at 0 0 0\n").1.is_empty());
+        // The game's normal view is about 50 degrees high (focal length 512).
+        assert!((Camera { place: Place::default(), fov: 50.2 }.focal() - 512.0).abs() < 1.0);
     }
 
     #[test]

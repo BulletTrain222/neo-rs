@@ -69,6 +69,8 @@ struct WorldObjects {
     chests: Vec<u32>,
     /// Its breakables with a mesh and pieces, not a chest's body or seal, one per look (the hash of its mesh's bytes).
     breakables: Vec<(u32, u64)>,
+    /// Its own text (its dialogue line table, SPEC-0022), each line as "Speaker: words".
+    lines: Vec<String>,
 }
 
 fn world_objects(disc: &mut Disc, index: &ArchiveIndex, pack: u32) -> Option<WorldObjects> {
@@ -107,7 +109,11 @@ fn world_objects(disc: &mut Disc, index: &ArchiveIndex, pack: u32) -> Option<Wor
             looks.insert(h).then_some((i as u32, h))
         })
         .collect();
-    Some(WorldObjects { pack, area, objects, music, chests, breakables })
+    let table = neopets_data::dialogue::LineTable::of(&bytes, &chain.chunks);
+    let lines = (0..table.len())
+        .map(|i| table.line(i).map_or(String::new(), |l| if l.speaker.trim().is_empty() { l.text } else { format!("{}: {}", l.speaker.trim(), l.text) }))
+        .collect();
+    Some(WorldObjects { pack, area, objects, music, chests, breakables, lines })
 }
 
 #[derive(Resource)]
@@ -145,6 +151,11 @@ pub struct AddWindow {
     /// name; and the looks listed.
     pub(crate) breakables: Vec<(u32, u32, String)>,
     break_looks: std::collections::HashSet<u64>,
+    /// Each world's own text (its name and its lines), and the names of the disc's movies (read from the boot
+    /// program, SPEC-0026 Movie name table), for the events' Line and Movie actions.
+    pub(crate) lines: std::collections::BTreeMap<u32, (String, Vec<String>)>,
+    pub(crate) movies: Vec<String>,
+    movie_names: Option<Mutex<Receiver<Vec<String>>>>,
 }
 
 impl Default for AddWindow {
@@ -172,6 +183,9 @@ impl Default for AddWindow {
             chests: Vec::new(),
             breakables: Vec::new(),
             break_looks: Default::default(),
+            lines: Default::default(),
+            movies: Vec::new(),
+            movie_names: None,
         }
     }
 }
@@ -275,6 +289,14 @@ impl AddWindow {
                 });
                 self.worlds = Some(Mutex::new(found));
                 self.reading = [true, true, false];
+                if let Ok(mut c) = archive.disc.reopen() {
+                    let (send, found) = std::sync::mpsc::channel();
+                    std::thread::spawn(move || {
+                        let names = neopets_data::archive::verified_boot_program(&mut c).and_then(|boot| neopets_data::movie::names(&boot));
+                        let _ = send.send(names.map(|n| n.iter().map(|m| m.trim_end_matches(".BIK").replace('\\', "/")).collect()).unwrap_or_default());
+                    });
+                    self.movie_names = Some(Mutex::new(found));
+                }
             }
             (Err(e), _) | (_, Err(e)) => self.note = format!("The disc could not be read: {e}"),
         }
@@ -283,6 +305,9 @@ impl AddWindow {
     /// What has arrived from the disc since the last frame.
     fn receive(&mut self, play: &crate::play::Play) {
         let mut grew = [false; 3];
+        if let Some(names) = self.movie_names.as_ref().and_then(|f| f.lock().ok()).and_then(|f| f.try_recv().ok()) {
+            self.movies = names;
+        }
         if let Some(found) = self.characters.as_ref().and_then(|f| f.lock().ok()) {
             loop {
                 match found.try_recv() {
@@ -312,6 +337,9 @@ impl AddWindow {
                             self.musics.push((k, area.clone()));
                         }
                         self.chests.extend(w.chests.iter().map(|&g| (w.pack, g, area.clone())));
+                        if !w.lines.is_empty() {
+                            self.lines.insert(w.pack, (area.clone(), w.lines));
+                        }
                         for &(i, h) in &w.breakables {
                             if self.break_looks.insert(h) {
                                 self.breakables.push((w.pack, i, area.clone()));

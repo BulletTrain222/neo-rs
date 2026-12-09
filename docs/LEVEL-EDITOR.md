@@ -77,6 +77,9 @@ breakable 14 732 3 money 20 once at 6 0 -6
 hill 15 flat at 20 0 20 turn 45 0 0 size 30 6 20
 hill 16 pit at -20 0 0 size 16 3 12
 water 17 deep back 4 at -20 -1 0 size 12 1 8
+camera 18 at 0 6 -12 turn 0 20 0
+camera 19 fov 30 at 14 3 10 turn -90 0 0
+event 20 enter do camera 18; wait 1.5; line 909 4; glide 19 2; camera 18 look; wait 1.5; camera off; movie 4
 ```
 
 The game's own pieces: `savepoint ID at ...`; `door ID go PACK POINT [exit] at ... turn ... size W H D` (or `warp PACK
@@ -86,6 +89,8 @@ chest GROUP, a script group of kind 1, of world PACK on the disc; its turn is th
 Ground and water: `hill ID round|flat|dip|pit at X 0 Z turn ... size WIDTH HEIGHT DEPTH` (a user's world; its y is
 ignored); `water ID wade|deep [back N] at ... turn ... size W 1 D` (`back N`, deep water only: the entry point it sends
 the hero back to, 0 the world's start; left out, falling in ends the game).
+Cameras: `camera ID [fov DEGREES] at X Y Z turn YAW PITCH ROLL` (where it is and the way it looks; the field of view
+is the picture's height, 10 to 120 degrees, 50 when left out, about the game's own).
 
 Event lines: `event ID TRIGGER [at ... turn ... size ...] [once [ever]] [if TEST and TEST ...] do ACTION; ACTION ...`.
 - Triggers: `box`, `cylinder` (walk in), `talk N`, `pickup N`, `defeat N` (an added thing's id), `enter`
@@ -94,7 +99,10 @@ Event lines: `event ID TRIGGER [at ... turn ... size ...] [once [ever]] [if TEST
   OP is one of `= != < <= > >=`.
 - Actions: `text "..."`, `say "Who" "..."`, `show ID`, `hide ID`, `flag N on|off`, `set NAME N`,
   `add NAME N`, `give ITEM N`, `take ITEM N`, `money N`, `heal`, `quest "Name" "step"`, `done "Name"`,
-  `wait SECONDS`, `warp PACK ENTRY`, `go PACK POINT`, `save`. `{name}` in a text is the value's number.
+  `wait SECONDS`, `warp PACK ENTRY`, `go PACK POINT`, `save`, `line PACK N` (line N of world PACK's own text),
+  `camera ID [look]` (cut to a camera; `look`: it turns to keep the hero in the middle), `glide ID SECONDS` (the
+  view moves to a camera; the next action waits for it), `camera off`, `movie N` (one of the disc's 92 movies,
+  0 to 91). `{name}` in a text is the value's number.
 
 Path lines: `path ID LOOK width W [loop] [at ... turn ... size ...] points X Y Z X Y Z ...` (2 to 64 points, in the
 path's own frame; the width 0.25 to 40). Looks: `dirt`, `gravel`, `sand`, `stone`, `cobbles`, `planks`, `grass`,
@@ -269,7 +277,21 @@ names a piece. `music KEY` (a user's world) is a disc world's music record's key
      (SPEC-0055 section 9). **Deep**: the game's deadly water (SPEC-0055 8A): the hero falls in with the game's drown
      animation and splash and comes back at the entry point the Inspector's "Back at" names (the start, or one of
      the user's points) with 5 health less; with none, the game is over. Put it in a dip or a pit for a pond.
-11. **Later:** see "Toward the whole game" below for the order.
+11. **The game's text, camera shots and movies** (built 2026-12-09, the user's "Yes continue"):
+   - **Camera** (+ menu): a view for cutscenes, put where the editor's view is and looking the same way. The
+     Inspector's Camera section: Field of view (10 to 120 degrees high), **Align with view** (Ctrl+Shift+F, Unity's
+     key) moves it to the view, **View through it** puts the view where it is. Drawn as Unity draws one: lines to
+     the corners of what it sees (4 by 3, the game's screen) and a little roof on its top edge.
+   - Event actions **Camera** (cut to a camera; click its second value to have it turn to keep the hero in the
+     middle), **Glide** (the view moves from where it is to a camera over the seconds given; the next action waits
+     for it), **Cam off** (back to the hero's camera) and **Line** (line N of any world's own text, as the game shows
+     it: its speaker, its box and colour; the Inspector shows the line's words). A shot is played as the game plays
+     a level's scripted camera (SPEC-0027: a camera track of the world, end mode 1 so the last pose holds) with the
+     hero held and the HUD down; it ends with the event's actions (none left, no text up, no wait running) or a Cam
+     off, and the view goes back to the hero's camera as after the game's own cutscenes.
+   - **Movie**: one of the disc's 92 movies (SPEC-0026), played as the game plays one (it goes on the game's movie
+     list and on the movie viewer's list as seen); the Inspector names it by its file.
+12. **Later:** see "Toward the whole game" below for the order.
 
 ## Toward the whole game
 
@@ -285,9 +307,9 @@ able to recreate the whole game within the editor." What the editor has, against
 | Items, chests, breakables | item pickups; chests (any of the disc's, opened by the game's rule); breakables (any of the disc's, broken by the game's rules) | element-sealed chests; locked chests (a key item); a chest's own cameras; breakables in a chain (switch groups) |
 | Doors and travel between worlds, entry records | doors (the game's prompt, fade and trip); warp and go events | a disc world's loading screen when a door goes to one (now the developer warp's way) |
 | Save points | save points (the game's own, glow and all); a Save action | nothing known |
-| Level scripts (story flags, the game's text, cutscenes, camera moves) | events: 6 triggers, 5 tests, 17 actions, quests | the game's own lines of text, camera shots and cutscenes, moving and animating objects, timers and counters, the game's quest page |
+| Level scripts (story flags, the game's text, cutscenes, camera moves) | events: 6 triggers, 5 tests, 22 actions, quests; the game's lines of text from any world; cameras, cuts and glides | moving and animating objects and characters in a cutscene, a camera that follows a path, timers and counters, the game's quest page |
 | Music, sound, sky, light, haze, water | one disc world's music; four skies | sounds, lights and haze for the user's worlds; the disc's own water looks |
-| Movies | none | playing one of the disc's movies from an event |
+| Movies | playing any of the disc's 92 movies from an event | nothing known |
 
 Everything placed from the disc already behaves as in the game (the same records, models, animations, AI and
 items); what isn't the game's is the editor itself, the user's flat worlds, the path looks, the solids' plain look,
@@ -486,6 +508,17 @@ test cursor (NEOPETS_EDITOR_TEST) clicks them as the mouse does.
   (kind 2, surface 8, respawn the back point's entry); the hero's step adds `wade_over` to the deep overlay test.
   `quest_view::sync_land` builds the floor with holes and the land over the hills; `sync_water` the sheets.
 
+- **Text, cameras and movies** (`play/quests.rs`, `added_view`): `apply_edits` fills `World::user_cameras` and
+  `line_packs` (the other worlds the events' Line actions name). `added_view::sync_line_sources` reads those worlds'
+  line tables (`neopets_data::dialogue::LineTable`) into `Play::line_sources`; a Line waits up to 5 seconds for its
+  world. `event_action`'s Line opens the record with `Play::open_line_record` (the game's speaker rules, shared
+  with `open_line`). Camera and Glide build a `neopets_sim::scene::Track` (`camera_key`: the place's axes as the
+  key's rows; `glide_keys`: 15 keys a second from the current `Play::camera` view, read back as a place by
+  `view_place`, to the camera, turn, pitch and roll blended apart and eased) and `user_shot_play` puts it after the world's own
+  tracks (`World::user_track`) and starts `Play::cut` on it (end mode 1, `held`, `hud_reset`); look sets
+  `cut_target` to the hero. `events_step` ends the shot (`end_user_shot`) when the actions are done, or forgets it
+  when the level's own script has cut elsewhere. Movie pushes onto `GameState::movie_queue` and `movies`.
+
 ## Known limits
 
 - **Floors and walls that move with an object.** A placed object's floors and walls inside the
@@ -504,6 +537,9 @@ test cursor (NEOPETS_EDITOR_TEST) clicks them as the mouse does.
 - **Events are set off by player 1 only**, by the hero's feet and his Square.
 - **Only added characters can be talked to by an event**; the level's own townsfolk keep their own
   talks.
+- **A shot holds the hero** until its event's actions are done; an event whose last action is a Wait keeps it up
+  for that wait. A Glide is the editor's own move (eased, its turn and pitch blended apart so the view never
+  leans; the game's tracks are keyed by hand); a camera can't yet follow a path or a character other than the hero.
 - **Hills are for the user's worlds.** A disc world's ground is its own grid: a hill placed there is kept in the
   file but not made (the editor says so).
 - **Values and quests belong to the save.** A new game starts with none; a save made before this

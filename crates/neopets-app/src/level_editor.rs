@@ -416,6 +416,8 @@ pub struct Editor {
     /// NEOPETS_EDITOR_TEST's cursor (fractions of the window) and its actions for this frame.
     test_cursor: Option<Vec2>,
     pub(crate) test_do: Vec<String>,
+    /// The first world whose text the Project has read (a new Line action's world when the level names none).
+    pub(crate) line_world: Option<u32>,
     /// NEOPETS_EDITOR_TEST's Shift key, held between `shift` actions.
     test_shift: bool,
     /// The world's scene model as the disc builds it (`SceneStore`), for its scenery pieces.
@@ -775,6 +777,10 @@ impl Editor {
                         Some(n) => format!("comes back at entry point {n} with 5 HP less"),
                         None => "the game is over".to_string(),
                     }
+                ),
+                Some(Piece::Camera(k)) => format!(
+                    "Camera {id}: a view for cutscenes, {} degrees high. An event's Camera action cuts to it and Glide moves the view to it; the hero waits while a shot is up. Align with view (Ctrl+Shift+F) puts it where the editor's view is.",
+                    k.fov
                 ),
                 Some(Piece::Path(x)) => format!(
                     "Walking path {id}: {} points, {} wide{}. Click one of its white squares to pick a point and move it; Add point makes it longer. A character added can walk it (Walks along).",
@@ -1137,6 +1143,12 @@ pub fn editor_keys(
     if keys.just_pressed(KeyCode::F1) || (ed.help && keys.just_pressed(KeyCode::Escape)) {
         ed.help = !ed.help;
     }
+    // Ctrl+Shift+F: the picked camera to the view (Unity's Align With View).
+    if ctrl && keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]) && keys.just_pressed(KeyCode::KeyF) && !ed.keys_taken() {
+        if let Some(view) = cameras.iter().next() {
+            camera_align(&mut ed, play, view);
+        }
+    }
     // Unity's keys for the tools and the view, while the right mouse button isn't flying the camera.
     if !mouse.pressed(MouseButton::Right) && !ctrl {
         for (k, tool) in [(KeyCode::KeyQ, Tool::Hand), (KeyCode::KeyW, Tool::Move), (KeyCode::KeyE, Tool::Rotate), (KeyCode::KeyR, Tool::Scale)] {
@@ -1193,6 +1205,7 @@ fn duplicate(ed: &mut Editor, play: &mut crate::play::Play) {
         Piece::Breakable(_) => 3.0,
         Piece::Hill(h) => h.place.size[0],
         Piece::Water(w) => w.place.size[0],
+        Piece::Camera(_) => 2.0,
     };
     {
         let place = piece.place_mut();
@@ -1680,6 +1693,49 @@ pub(crate) fn new_water(ed: &mut Editor, play: &mut crate::play::Play, camera: &
     ed.say(format!("Water {id} added: wading water (put it in a dip for a pond); the Inspector makes it the game's deep water"));
 }
 
+/// The editor's view as a camera's place: where it is, turned and pitched the way it looks (no roll).
+fn view_place(view: &Transform) -> Place {
+    let f = view.forward().as_vec3();
+    let r = |v: f32| (v * 100.0).round() / 100.0;
+    let at = view.translation;
+    Place { at: [r(at.x), r(at.y), r(at.z)], turn: [r(f.x.atan2(f.z).to_degrees()), r(-f.y.clamp(-1.0, 1.0).asin().to_degrees()), 0.0], size: [1.0; 3] }
+}
+
+/// A new camera where the editor's view is, looking the same way (as Unity's GameObject > Align With View).
+pub(crate) fn new_camera(ed: &mut Editor, play: &mut crate::play::Play, view: &Transform) {
+    let place = view_place(view);
+    let id = ed.edits.next_id();
+    ed.change(play, |e| {
+        e.pieces.insert(id, Piece::Camera(neopets_sim::level_edit::Camera { place, fov: neopets_sim::level_edit::CAMERA_FOV }));
+    });
+    ed.pick_only(Sel::Piece(id));
+    ed.say(format!("Camera {id} added where the view is: an event's Camera action shows what it sees"));
+}
+
+/// The picked camera put where the editor's view is (Unity's Align With View, Ctrl+Shift+F).
+pub(crate) fn camera_align(ed: &mut Editor, play: &mut crate::play::Play, view: &Transform) {
+    if !matches!(ed.selected.and_then(|s| if let Sel::Piece(id) = s { ed.edits.pieces.get(&id) } else { None }), Some(Piece::Camera(_))) {
+        ed.say("Pick a camera first");
+        return;
+    }
+    let place = view_place(view);
+    piece_change(ed, play, |p| {
+        if let Piece::Camera(k) = p {
+            k.place = place;
+        }
+    });
+    ed.say("The camera is where the view is");
+}
+
+/// The editor's view put where the picked camera is, looking its way (Unity's Align View to Selected).
+pub(crate) fn camera_view(ed: &mut Editor, dev: &mut DevMenu) {
+    let Some(Sel::Piece(id)) = ed.selected else { return };
+    let Some(Piece::Camera(k)) = ed.edits.pieces.get(&id) else { return };
+    let at = Vec3::from(k.place.at);
+    dev.free = Some(FreeCam::looking(at, at + Vec3::from(k.place.axes()[2])));
+    ed.say(format!("Looking through camera {id} (the editor's view keeps its own width; the shot is {} degrees high)", k.fov));
+}
+
 /// The names of the hill shapes.
 pub(crate) fn hill_shape_name(shape: u32) -> &'static str {
     ["round hill", "flat-topped hill", "round dip", "flat-bottomed pit"].get(shape as usize).copied().unwrap_or("round hill")
@@ -1962,10 +2018,15 @@ pub(crate) enum DoKind {
     Warp,
     Go,
     Save,
+    Line,
+    Camera,
+    Glide,
+    CamOff,
+    Movie,
 }
 
 impl DoKind {
-    const ALL: [DoKind; 17] = [
+    const ALL: [DoKind; 22] = [
         DoKind::Text,
         DoKind::Say,
         DoKind::Show,
@@ -1983,6 +2044,11 @@ impl DoKind {
         DoKind::Warp,
         DoKind::Go,
         DoKind::Save,
+        DoKind::Line,
+        DoKind::Camera,
+        DoKind::Glide,
+        DoKind::CamOff,
+        DoKind::Movie,
     ];
 
     pub(crate) fn of(a: &EvAction) -> DoKind {
@@ -2004,6 +2070,11 @@ impl DoKind {
             EvAction::Warp { .. } => DoKind::Warp,
             EvAction::Go { .. } => DoKind::Go,
             EvAction::Save => DoKind::Save,
+            EvAction::Line { .. } => DoKind::Line,
+            EvAction::Camera { .. } => DoKind::Camera,
+            EvAction::Glide { .. } => DoKind::Glide,
+            EvAction::CameraOff => DoKind::CamOff,
+            EvAction::Movie(_) => DoKind::Movie,
         }
     }
 
@@ -2026,6 +2097,11 @@ impl DoKind {
             DoKind::Warp => "Warp",
             DoKind::Go => "Go",
             DoKind::Save => "Save",
+            DoKind::Line => "Line",
+            DoKind::Camera => "Camera",
+            DoKind::Glide => "Glide",
+            DoKind::CamOff => "Cam off",
+            DoKind::Movie => "Movie",
         }
     }
 
@@ -2035,7 +2111,7 @@ impl DoKind {
     }
 
     pub(crate) fn named(word: &str) -> Option<DoKind> {
-        DoKind::ALL.into_iter().find(|k| k.name().eq_ignore_ascii_case(word) || (word.eq_ignore_ascii_case("money") && *k == DoKind::Money))
+        DoKind::ALL.into_iter().find(|k| k.name().replace(' ', "").eq_ignore_ascii_case(word) || (word.eq_ignore_ascii_case("money") && *k == DoKind::Money))
     }
 }
 
@@ -2057,6 +2133,8 @@ fn last_quest(ed: &Editor) -> String {
 fn new_action(ed: &Editor, kind: DoKind) -> EvAction {
     let first = ed.edits.pieces.iter().find(|(_, p)| matches!(p, Piece::Added(_))).map_or(0, |(id, _)| *id);
     let point = ed.edits.pieces.iter().find(|(_, p)| matches!(p, Piece::Point(_))).map_or(0, |(id, _)| *id);
+    let cameras: Vec<u32> = ed.edits.pieces.iter().filter(|(_, p)| matches!(p, Piece::Camera(_))).map(|(id, _)| *id).collect();
+    let (camera, last_camera) = (cameras.first().copied().unwrap_or(0), cameras.last().copied().unwrap_or(0));
     match kind {
         DoKind::Text => EvAction::Text(String::new()),
         // On a talk event, the name the user gave the character talked to.
@@ -2082,6 +2160,16 @@ fn new_action(ed: &Editor, kind: DoKind) -> EvAction {
         DoKind::Wait => EvAction::Wait(1.0),
         DoKind::Warp => EvAction::Warp { pack: ed.pack, entry: 0 },
         DoKind::Go => EvAction::Go { pack: ed.pack, point },
+        // The world the level's last line came from, else this one (a disc world) or the first with text.
+        DoKind::Line => {
+            let last = ed.edits.pieces.values().filter_map(|p| if let Piece::Event(e) = p { Some(e) } else { None }).flat_map(|e| &e.actions).filter_map(|a| if let EvAction::Line { pack, .. } = a { Some(*pack) } else { None }).last();
+            let here = (!crate::play::quests::is_user_world(ed.pack)).then_some(ed.pack);
+            EvAction::Line { pack: last.or(here).or(ed.line_world).unwrap_or(ed.pack), n: 0 }
+        }
+        DoKind::Camera => EvAction::Camera { id: camera, look: false },
+        DoKind::Glide => EvAction::Glide { id: last_camera, seconds: 2.0 },
+        DoKind::CamOff => EvAction::CameraOff,
+        DoKind::Movie => EvAction::Movie(0),
     }
 }
 
@@ -2117,6 +2205,11 @@ pub(crate) fn action_field(a: &EvAction, second: bool) -> Option<(String, Typed)
         (EvAction::Wait(t), false) => (t.to_string(), Seconds),
         (EvAction::Warp { pack, .. } | EvAction::Go { pack, .. }, false) => (pack.to_string(), Count),
         (EvAction::Warp { entry: v, .. } | EvAction::Go { point: v, .. }, true) => (v.to_string(), Count),
+        (EvAction::Line { pack, .. }, false) => (pack.to_string(), Count),
+        (EvAction::Line { n, .. }, true) => (n.to_string(), Count),
+        (EvAction::Camera { id, .. } | EvAction::Glide { id, .. }, false) => (id.to_string(), Count),
+        (EvAction::Glide { seconds, .. }, true) => (seconds.to_string(), Seconds),
+        (EvAction::Movie(n), false) => (n.to_string(), Count),
         _ => return None,
     })
 }
@@ -2162,6 +2255,11 @@ pub(crate) fn set_action_field(a: &mut EvAction, second: bool, text: &str) -> Re
         (EvAction::Wait(t), false) => *t = v.parse().unwrap_or(1.0),
         (EvAction::Warp { pack, .. } | EvAction::Go { pack, .. }, false) => *pack = n(),
         (EvAction::Warp { entry: x, .. } | EvAction::Go { point: x, .. }, true) => *x = n(),
+        (EvAction::Line { pack, .. }, false) => *pack = n(),
+        (EvAction::Line { n: x, .. }, true) => *x = n(),
+        (EvAction::Camera { id, .. } | EvAction::Glide { id, .. }, false) => *id = n(),
+        (EvAction::Glide { seconds, .. }, true) => *seconds = v.parse::<f32>().unwrap_or(2.0).max(0.1),
+        (EvAction::Movie(x), false) => *x = n().min(neopets_sim::level_edit::MOVIES - 1),
         _ => {}
     }
     Ok(())
@@ -2296,6 +2394,8 @@ const POINT_COLOR: Color = Color::srgb(0.45, 0.70, 1.0);
 /// Hills and water in the scene.
 pub(crate) const LAND_COLOR: Color = Color::srgb(0.70, 0.62, 0.35);
 pub(crate) const WATER_COLOR: Color = Color::srgb(0.35, 0.75, 0.95);
+/// Cameras in the scene.
+pub(crate) const CAMERA_COLOR: Color = Color::srgb(0.88, 0.88, 0.88);
 /// The line along a walking path's middle in the editor.
 const PATH_COLOR: Color = Color::srgba(0.95, 0.85, 0.6, 0.5);
 
@@ -2399,6 +2499,20 @@ fn piece_edges(p: &Piece, play: &crate::play::Play) -> Vec<(Vec3, Vec3)> {
             let k = [pt(-a, -b), pt(a, -b), pt(a, b), pt(-a, b)];
             let mut v: Vec<(Vec3, Vec3)> = (0..4).map(|i| (k[i], k[(i + 1) % 4])).collect();
             v.extend([(k[0], k[2]), (k[1], k[3])]);
+            v
+        }
+        Piece::Camera(k) => {
+            // As Unity draws a camera: lines from the eye to the corners of what it sees, 1.5 ahead (4 by 3, as the
+            // game's screen), and a little roof over the top edge to show which way is up.
+            let [x, y, z] = k.place.axes().map(Vec3::from);
+            let eye = Vec3::from(k.place.at);
+            let d = 1.5;
+            let h = d * (k.fov.to_radians() * 0.5).tan();
+            let w = h * 4.0 / 3.0;
+            let c = [eye + z * d - x * w - y * h, eye + z * d + x * w - y * h, eye + z * d + x * w + y * h, eye + z * d - x * w + y * h];
+            let mut v: Vec<(Vec3, Vec3)> = (0..4).flat_map(|i| [(eye, c[i]), (c[i], c[(i + 1) % 4])]).collect();
+            let (a, b, top) = (eye + z * d + y * h * 1.1 - x * w * 0.4, eye + z * d + y * h * 1.1 + x * w * 0.4, eye + z * d + y * h * 1.6);
+            v.extend([(a, b), (b, top), (top, a)]);
             v
         }
         Piece::Chest(c) => {
@@ -2625,6 +2739,9 @@ pub fn editor_mouse(
     // NEOPETS_EDITOR_TEST's actions for this frame (diagnostic).
     let chests = win.chests.clone();
     let breakables = win.breakables.clone();
+    if ed.line_world.is_none() {
+        ed.line_world = win.lines.keys().next().copied();
+    }
     for act in std::mem::take(&mut ed.test_do) {
         match act.split_whitespace().collect::<Vec<_>>().as_slice() {
             ["breakable"] => new_breakable(&mut ed, play, cam_t, &breakables),
@@ -2656,6 +2773,19 @@ pub fn editor_mouse(
                     piece_change(&mut ed, play, |p| {
                         if let Piece::Hill(h) = p {
                             h.shape = k as u32;
+                        }
+                    });
+                }
+            }
+            ["camera"] => new_camera(&mut ed, play, cam_t),
+            ["camera", "align"] => camera_align(&mut ed, play, cam_t),
+            ["camera", "view"] => camera_view(&mut ed, &mut dev),
+            ["camera", "fov", n] => {
+                if let Ok(v) = n.parse::<f32>() {
+                    let (lo, hi) = neopets_sim::level_edit::CAMERA_FOVS;
+                    piece_change(&mut ed, play, |p| {
+                        if let Piece::Camera(k) = p {
+                            k.fov = v.clamp(lo, hi);
                         }
                     });
                 }
@@ -3321,6 +3451,7 @@ pub fn editor_draw(ed: Res<Editor>, play: Option<Res<PlayState>>, mut gizmos: Gi
             Piece::Chest(_) | Piece::Breakable(_) => continue,
             Piece::Hill(_) => LAND_COLOR,
             Piece::Water(_) => WATER_COLOR,
+            Piece::Camera(_) => CAMERA_COLOR,
             _ => EVENT_COLOR,
         };
         for (a, b) in piece_edges(p, play) {

@@ -361,3 +361,25 @@ pub fn sync_user_breakables(
     }
     built.retain(|k, _| want.contains_key(k));
 }
+
+/// Each frame: the text of the worlds whose lines the current world's events show (`World::line_packs`), read into
+/// `Play::line_sources` when first wanted (None for a world with no line table).
+pub fn sync_line_sources(play: Option<ResMut<crate::PlayState>>, archive: Option<ResMut<crate::Archive>>) {
+    let (Some(mut play), Some(mut archive)) = (play, archive) else { return };
+    let wanted: Vec<u32> = play.play.world.line_packs.iter().copied().filter(|p| !play.play.line_sources.contains_key(p)).collect();
+    let crate::Archive { disc, index } = &mut *archive;
+    for pack in wanted {
+        let table = index
+            .read(disc, pack)
+            .ok()
+            .and_then(|b| {
+                let chain = neopets_data::resource::walk_chunks(&b, None).ok()?;
+                Some(neopets_data::dialogue::LineTable::of(&b, &chain.chunks))
+            })
+            .filter(|t| t.len() > 0);
+        if table.is_none() {
+            warn!("level editor: world {pack} has no lines to show");
+        }
+        play.bypass_change_detection().play.line_sources.insert(pack, table.map(Arc::new));
+    }
+}

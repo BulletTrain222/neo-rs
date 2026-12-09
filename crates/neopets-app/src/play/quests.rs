@@ -135,6 +135,45 @@ impl Play {
                 println!("      EVENT ACTION {a} on tick {}: {} NP, items {:?}, values {:?}", self.ticks, self.state.neopoints, self.state.items, self.progress.values);
             }
         }
+        // A shot of the editor's cameras ends with the actions: none left, no box up, no wait running. One the level's
+        // own script has replaced is the script's.
+        if self.user_shot {
+            if !self.cut.is_some_and(|c| Some(c.track) == self.world.user_track) {
+                self.user_shot = false;
+            } else if self.event_queue.is_empty() && !self.dialogue_open && self.event_wait == 0 {
+                self.end_user_shot();
+            }
+        }
+    }
+
+    /// A shot of the editor's cameras: its track put after the world's own and played as the game plays a scripted
+    /// camera (SPEC-0027 Scripted cameras: end mode 1, so its last pose holds; the hero held meanwhile).
+    fn user_shot_play(&mut self, track: neopets_sim::scene::Track) {
+        let k = *self.world.user_track.get_or_insert(self.world.tracks.len());
+        self.world.tracks.truncate(k);
+        self.world.tracks.push(track);
+        if !self.user_shot {
+            self.cut_hold = self.held;
+            self.hud_reset();
+        }
+        self.cut = Some(neopets_sim::scene::CameraPlay::new(k, 1, 1.0));
+        self.cut_target = None;
+        self.held = true;
+        self.user_shot = true;
+        if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+            println!("      SHOT on tick {}: track {k} {:?}", self.ticks, self.world.tracks[k]);
+        }
+    }
+
+    /// The editor's shot over: the view back to the hero's camera (as the game's ReturnToNormalCamera puts it), and
+    /// the hero as he was before it.
+    fn end_user_shot(&mut self) {
+        if self.cut.is_some_and(|c| Some(c.track) == self.world.user_track) {
+            self.cut = None;
+            self.cut_target = None;
+            self.held = self.cut_hold;
+        }
+        self.user_shot = false;
     }
 
     /// One event action.
@@ -195,6 +234,54 @@ impl Play {
             }
             Do::Money(n) => {
                 self.state.neopoints = self.state.neopoints.saturating_add(n).max(0);
+            }
+            Do::Line { pack, n } => {
+                let line = if pack == self.world.pack {
+                    self.world.lines.line(n as usize)
+                } else {
+                    match self.line_sources.get(&pack) {
+                        Some(t) => t.as_ref().and_then(|t| t.line(n as usize)),
+                        // Its world not read yet (the app reads those the events name): tried again next tick, for
+                        // up to 5 seconds.
+                        None if self.line_wait < 300 => {
+                            self.line_wait += 1;
+                            self.event_queue.push_front(Do::Line { pack, n });
+                            self.event_wait = 1;
+                            return;
+                        }
+                        None => None,
+                    }
+                };
+                self.line_wait = 0;
+                if let Some(l) = line {
+                    self.message = None;
+                    self.open_line_record(&l);
+                }
+            }
+            Do::Camera { id, look } => {
+                let Some(k) = self.world.user_cameras.get(&id).copied() else { return };
+                self.user_shot_play(neopets_sim::scene::Track { head: camera_key(&k), dt: 1.0, per_key_focal: false, keys: Vec::new() });
+                if look {
+                    self.cut_target = Some((self.world.pack, neopets_sim::level::CameraTarget::Hero));
+                }
+            }
+            Do::Glide { id, seconds } => {
+                let Some(k) = self.world.user_cameras.get(&id).copied() else { return };
+                let (eye, f, u, focal) = self.camera();
+                let keys = glide_keys(view_place(eye, f, u), focal, &k, seconds);
+                let dt = seconds.max(1.0 / 60.0) / (keys.len() - 2) as f32;
+                self.user_shot_play(neopets_sim::scene::Track { head: keys[0], dt, per_key_focal: true, keys });
+                // The next action waits for it (the game's play calls wait on a keyed track).
+                self.event_wait = (seconds * 60.0).ceil() as u32;
+            }
+            Do::CameraOff => self.end_user_shot(),
+            Do::Movie(n) => {
+                if let Ok(m) = u16::try_from(n).map_err(drop).and_then(|m| if n < le::MOVIES { Ok(m) } else { Err(()) }) {
+                    self.state.movie_queue.push(m);
+                    self.state.movies.insert(m);
+                }
+                // The rest after it (the movie plays at the end of the pass).
+                self.event_wait = 1;
             }
             // The save screen (main.rs opens it as a save point's press does); the rest wait until it closes.
             Do::Save => {
@@ -721,4 +808,102 @@ pub fn break_matrix(src: &neopets_data::world::Breakable, place: &le::Place) -> 
     let m = bevy::math::Mat4::from_cols_array(&src.matrix);
     let size = bevy::math::Vec3::new(m.x_axis.truncate().length(), m.y_axis.truncate().length(), m.z_axis.truncate().length());
     bevy::math::Mat4::from_cols_array(&le::Place { size: [1.0; 3], ..*place }.matrix()) * bevy::math::Mat4::from_scale(size)
+}
+
+/// A camera of the level editor's as a key of the game's camera tracks (SPEC-0027 Cutscene camera tracks: the key's
+/// quaternion gives the rows right, up and forward).
+pub fn camera_key(k: &le::Camera) -> neopets_sim::scene::Key {
+    let [x, y, z] = k.place.axes().map(bevy::math::Vec3::from);
+    rows_key(x, y, z, k.place.at, k.focal())
+}
+
+/// The view (eye, the way it looks and its up, as `Play::camera` gives them) as a place: its turn, pitch and roll.
+fn view_place(eye: [f32; 3], look: [f32; 3], up: [f32; 3]) -> le::Place {
+    use bevy::math::Vec3;
+    let f = Vec3::from(look).normalize_or(Vec3::Z);
+    let turn = [f.x.atan2(f.z).to_degrees(), (-f.y).clamp(-1.0, 1.0).asin().to_degrees(), 0.0];
+    let level = le::Place { at: eye, turn, size: [1.0; 3] };
+    // Its roll: the angle from the level view's up to its own about the way it looks (the sign as the place reads it).
+    let [_, up0, _] = level.axes().map(Vec3::from);
+    let u = Vec3::from(up).normalize_or(Vec3::Y);
+    let r = up0.cross(u).dot(f).atan2(up0.dot(u)).to_degrees();
+    let rolled = |r: f32| le::Place { turn: [turn[0], turn[1], r], ..level };
+    let close = |r: f32| Vec3::from(rolled(r).axes()[1]).dot(u);
+    if r.abs() < 0.01 { level } else if close(r) >= close(-r) { rolled(r) } else { rolled(-r) }
+}
+
+/// A glide's keys from a view to a camera: its turn, pitch and roll blended apart (the shortest way round), so the
+/// view doesn't lean as a blend of whole turns does over a wide swing, eased in and out, 15 a second; the last key
+/// twice so the play ends on the camera's own pose.
+fn glide_keys(from: le::Place, focal: f32, to: &le::Camera, seconds: f32) -> Vec<neopets_sim::scene::Key> {
+    let n = ((seconds * 15.0).ceil() as usize).clamp(2, 9000);
+    let wrap = |d: f32| (d + 180.0).rem_euclid(360.0) - 180.0;
+    let d = [0, 1, 2].map(|k| wrap(to.place.turn[k] - from.turn[k]));
+    let mut keys: Vec<neopets_sim::scene::Key> = (0..=n)
+        .map(|i| {
+            let t = i as f32 / n as f32;
+            let s = t * t * (3.0 - 2.0 * t);
+            let place = le::Place {
+                at: [0, 1, 2].map(|k| from.at[k] + (to.place.at[k] - from.at[k]) * s),
+                turn: [0, 1, 2].map(|k| from.turn[k] + d[k] * s),
+                size: [1.0; 3],
+            };
+            let [x, y, z] = place.axes().map(bevy::math::Vec3::from);
+            rows_key(x, y, z, place.at, focal + (to.focal() - focal) * s)
+        })
+        .collect();
+    keys.push(*keys.last().unwrap());
+    keys
+}
+
+/// A key whose rows are x, y and z: the track's matrix of q is q's turn, whose rows are wanted, so q is the turn that
+/// takes the axes to x, y and z, reversed.
+fn rows_key(x: bevy::math::Vec3, y: bevy::math::Vec3, z: bevy::math::Vec3, at: [f32; 3], focal: f32) -> neopets_sim::scene::Key {
+    let q = bevy::math::Quat::from_mat3(&bevy::math::Mat3::from_cols(x, y, z)).inverse();
+    neopets_sim::scene::Key { q: [q.x, q.y, q.z, q.w], p: at, focal }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_camera_key_poses_the_view_it_aims() {
+        let k = le::Camera { place: le::Place { at: [1.0, 2.0, 3.0], turn: [30.0, 20.0, 10.0], size: [1.0; 3] }, fov: 50.0 };
+        let track = neopets_sim::scene::Track { head: camera_key(&k), dt: 1.0, per_key_focal: false, keys: Vec::new() };
+        let pose = neopets_sim::scene::sample(&track, 0.0).unwrap();
+        let axes = k.place.axes();
+        for (row, axis) in pose.rows.iter().zip(axes) {
+            for (a, b) in row.iter().zip(axis) {
+                assert!((a - b).abs() < 1e-5, "{:?} against {:?}", pose.rows, axes);
+            }
+        }
+        assert_eq!(pose.eye, [1.0, 2.0, 3.0]);
+        assert!((pose.focal - k.focal()).abs() < 1e-3);
+        // A view read back as a place keeps the way it looks and its roll.
+        for turn in [[30.0, 20.0, 0.0], [-120.0, -10.0, 15.0], [75.0, 40.0, -25.0]] {
+            let p = le::Place { at: [0.0; 3], turn, size: [1.0; 3] };
+            let [_, u, f] = p.axes();
+            let back = view_place([0.0; 3], f, u);
+            for (a, b) in back.turn.iter().zip(turn) {
+                assert!((a - b).abs() < 1e-2, "{:?} against {turn:?}", back.turn);
+            }
+        }
+        // A glide starts on the view, ends on the camera, eases (its first step is short) and never leans when
+        // neither end does.
+        let to = le::Camera { place: le::Place { at: [14.0, 3.0, 10.0], turn: [-90.0, 0.0, 0.0], size: [1.0; 3] }, fov: 30.0 };
+        let from = le::Place { at: [0.0, 6.0, -12.0], turn: [0.0, 20.0, 0.0], size: [1.0; 3] };
+        let keys = glide_keys(from, 512.0, &to, 2.0);
+        assert_eq!(keys.len(), 32);
+        let track = neopets_sim::scene::Track { head: keys[0], dt: 2.0 / 30.0, per_key_focal: true, keys };
+        let at = |t: f32| neopets_sim::scene::sample(&track, t).unwrap();
+        assert!((at(0.0).eye[1] - 6.0).abs() < 1e-4 && (at(0.0).focal - 512.0).abs() < 1e-3);
+        let end = at(1.999);
+        assert!((end.eye[0] - 14.0).abs() < 1e-2 && (end.focal - to.focal()).abs() < 0.5);
+        assert!(at(0.1).eye[0] < 0.2);
+        for k in 0..60 {
+            let right = at(k as f32 / 30.0).rows[0];
+            assert!(right[1].abs() < 1e-3, "it leans at {k}: {right:?}");
+        }
+    }
 }
