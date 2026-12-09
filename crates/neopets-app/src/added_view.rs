@@ -273,3 +273,91 @@ pub fn sync_chests(
     }
     built.retain(|k, _| want.contains_key(k));
 }
+
+/// A drawn breakable of the level editor's, by (world, id).
+#[derive(Component)]
+pub struct BreakPart(pub u32, pub u32);
+
+/// Breakable `index` of world `pack` on the disc, and its model (built as the world's objects are first drawn).
+fn read_breakable(archive: &mut crate::Archive, pack: u32, index: u32) -> Option<(neopets_data::world::Breakable, Option<ModelData>)> {
+    let bytes = archive.index.read(&mut archive.disc, pack).ok()?;
+    let chain = neopets_data::resource::walk_chunks(&bytes, None).ok()?;
+    let b = neopets_data::world::breakables(&bytes, &chain.chunks).into_iter().nth(index as usize)?;
+    let model = b.mesh.clone().and_then(|r| neopets_data::model::build_tree(&bytes, &chain.chunks, r, 0).ok()).filter(|m| !m.parts.is_empty());
+    Some((b, model))
+}
+
+/// Each frame: the current world's breakables of the level editor's, read from their disc breakables when first wanted
+/// (the play gets them too, to join them to the world's), drawn at their places while whole (always in the editor).
+#[allow(clippy::too_many_arguments)]
+pub fn sync_user_breakables(
+    mut commands: Commands,
+    play: Option<ResMut<crate::PlayState>>,
+    archive: Option<ResMut<crate::Archive>>,
+    ed: Option<Res<crate::level_editor::Editor>>,
+    mut parts: Query<(Entity, &BreakPart, &mut Transform, &mut Visibility)>,
+    mut built: Local<HashMap<(u32, u32), (u32, u32)>>,
+    mut models: Local<HashMap<(u32, u32), Option<Arc<ModelData>>>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut pass1_materials: ResMut<Assets<crate::pass1::Pass1Material>>,
+    mut images: ResMut<Assets<Image>>,
+) {
+    let Some(mut play) = play else {
+        for (e, ..) in &parts {
+            commands.entity(e).despawn();
+        }
+        built.clear();
+        return;
+    };
+    let pack = play.play.world.pack;
+    let want: HashMap<(u32, u32), neopets_sim::level_edit::Breakable> = play.play.world.user_breaks.iter().map(|(&id, b)| ((pack, id), *b)).collect();
+    if let Some(mut archive) = archive {
+        for b in want.values() {
+            let key = (b.pack, b.index);
+            if !play.play.break_sources.contains_key(&key) {
+                let read = read_breakable(&mut archive, b.pack, b.index);
+                if read.is_none() {
+                    warn!("level editor: world {} has no breakable {} to draw", b.pack, b.index);
+                }
+                models.insert(key, read.as_ref().and_then(|r| r.1.clone()).map(Arc::new));
+                play.bypass_change_detection().play.break_sources.insert(key, read.map(|r| Arc::new(r.0)));
+            }
+        }
+    }
+    for (key, b) in &want {
+        if built.get(key) == Some(&(b.pack, b.index)) {
+            continue;
+        }
+        for (e, part, ..) in &parts {
+            if (part.0, part.1) == *key {
+                commands.entity(e).despawn();
+            }
+        }
+        built.insert(*key, (b.pack, b.index));
+        let Some(Some(model)) = models.get(&(b.pack, b.index)).cloned() else { continue };
+        spawn_model(&mut commands, (Transform::IDENTITY, Visibility::Hidden, BreakPart(key.0, key.1)), &model, &mut meshes, &mut materials, &mut pass1_materials, &mut images);
+    }
+    let editing = ed.is_some_and(|e| e.open);
+    let w = &play.play.world;
+    let own = w.breakables.len().saturating_sub(w.user_break_built.len());
+    for (e, part, mut t, mut vis) in &mut parts {
+        let key = (part.0, part.1);
+        let Some(b) = want.get(&key).filter(|b| built.get(&key) == Some(&(b.pack, b.index))) else {
+            commands.entity(e).despawn();
+            continue;
+        };
+        let Some(Some(src)) = play.play.break_sources.get(&(b.pack, b.index)) else { continue };
+        let m = Transform::from_matrix(crate::play::quests::break_matrix(src, &b.place));
+        if *t != m {
+            *t = m;
+        }
+        // Whole (states 1 and 3, as the game draws them), or not joined yet; always while editing.
+        let whole = w.user_break_built.iter().position(|(id, _)| *id == part.1).and_then(|k| w.breakables.get(own + k)).is_none_or(|x| matches!(x.state, 1 | 3));
+        let v = if editing || whole { Visibility::Visible } else { Visibility::Hidden };
+        if *vis != v {
+            *vis = v;
+        }
+    }
+    built.retain(|k, _| want.contains_key(k));
+}

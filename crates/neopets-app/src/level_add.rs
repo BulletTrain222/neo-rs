@@ -67,6 +67,8 @@ struct WorldObjects {
     music: Option<i32>,
     /// Its chests: the script groups of kind 1 (SPEC-0048 Lock chests) whose first object has a model.
     chests: Vec<u32>,
+    /// Its breakables with a mesh and pieces, not a chest's body or seal, one per look (the hash of its mesh's bytes).
+    breakables: Vec<(u32, u64)>,
 }
 
 fn world_objects(disc: &mut Disc, index: &ArchiveIndex, pack: u32) -> Option<WorldObjects> {
@@ -91,7 +93,21 @@ fn world_objects(disc: &mut Disc, index: &ArchiveIndex, pack: u32) -> Option<Wor
         .filter(|(_, g)| g.kind == 1 && g.objects.first().and_then(|&o| all.get(usize::try_from(o).ok()?)?.as_ref()?.tree.as_ref()).is_some())
         .map(|(k, _)| k as u32)
         .collect();
-    Some(WorldObjects { pack, area, objects, music, chests })
+    let groups = neopets_data::trigger::script_groups(&bytes, &chain.chunks);
+    let in_chests: std::collections::HashSet<i32> = groups.iter().filter(|g| matches!(g.kind, 1 | 2)).flat_map(|g| g.breakables.iter().copied()).collect();
+    let mut looks = std::collections::HashSet::new();
+    let breakables = neopets_data::world::breakables(&bytes, &chain.chunks)
+        .iter()
+        .enumerate()
+        .filter(|(i, b)| b.volume.is_some() && !b.debris.is_empty() && !in_chests.contains(&(*i as i32)))
+        .filter_map(|(i, b)| {
+            let mesh = bytes.get(b.mesh.clone()?)?;
+            // FNV-1a over the mesh's bytes: the same look in two places (or two worlds) is listed once.
+            let h = mesh.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, &x| (h ^ x as u64).wrapping_mul(0x100_0000_01b3));
+            looks.insert(h).then_some((i as u32, h))
+        })
+        .collect();
+    Some(WorldObjects { pack, area, objects, music, chests, breakables })
 }
 
 #[derive(Resource)]
@@ -125,6 +141,10 @@ pub struct AddWindow {
     pub(crate) musics: Vec<(i32, String)>,
     /// The disc's chests (world, group), in the order the worlds are read, each with its world's name.
     pub(crate) chests: Vec<(u32, u32, String)>,
+    /// The disc's breakables (world, number), one per look, in the order the worlds are read, each with its world's
+    /// name; and the looks listed.
+    pub(crate) breakables: Vec<(u32, u32, String)>,
+    break_looks: std::collections::HashSet<u64>,
 }
 
 impl Default for AddWindow {
@@ -150,6 +170,8 @@ impl Default for AddWindow {
             last_click: None,
             musics: Vec::new(),
             chests: Vec::new(),
+            breakables: Vec::new(),
+            break_looks: Default::default(),
         }
     }
 }
@@ -290,6 +312,11 @@ impl AddWindow {
                             self.musics.push((k, area.clone()));
                         }
                         self.chests.extend(w.chests.iter().map(|&g| (w.pack, g, area.clone())));
+                        for &(i, h) in &w.breakables {
+                            if self.break_looks.insert(h) {
+                                self.breakables.push((w.pack, i, area.clone()));
+                            }
+                        }
                         self.lists[1].extend(w.objects.into_iter().map(|(object, size)| Entry {
                             name: format!("{area}, object {object}"),
                             detail: match size {

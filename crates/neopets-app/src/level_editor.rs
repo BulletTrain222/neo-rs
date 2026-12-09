@@ -747,6 +747,35 @@ impl Editor {
                         neopets_sim::level_edit::Reward::Money(n) => format!("{n} NP"),
                     }
                 ),
+                Some(Piece::Breakable(b)) => format!(
+                    "Breakable {id}: breakable {} of world {} on the disc, broken as the game's are (a swing, a landing, a shot; its element, pieces and sound); it drops {}{}.",
+                    b.index,
+                    b.pack,
+                    match b.reward {
+                        neopets_sim::level_edit::Reward::Nothing => "nothing".to_string(),
+                        neopets_sim::level_edit::Reward::Item { id, count } => format!("{count} of item {id}"),
+                        neopets_sim::level_edit::Reward::Money(n) => format!("{n} NP"),
+                    },
+                    if b.once { ", and stays broken in the saved game" } else { "; it is whole again when the world is entered again" }
+                ),
+                Some(Piece::Hill(h)) => format!(
+                    "Hill {id} ({}): {} by {}, {} {} (Scale's y). It stands on the floor, hills add up where they meet, and everyone walks over it{}.",
+                    hill_shape_name(h.shape),
+                    h.place.size[0],
+                    h.place.size[2],
+                    h.place.size[1],
+                    if h.shape >= 2 { "deep" } else { "high" },
+                    if crate::play::quests::is_user_world(self.pack) { "" } else { ". Only your own worlds' ground has hills" }
+                ),
+                Some(Piece::Water(w)) if !w.deep => format!("Water {id} (wade): drawn, and walked through; where it is over 2.3 deeper than the hero, he drowns and the game is over, as in the game's deep pools. Put it in a dip for a pond."),
+                Some(Piece::Water(w)) => format!(
+                    "Water {id} (deep): the game's deadly water. Stepping onto it the hero falls in with the splash and {}.",
+                    match w.back {
+                        Some(0) => "comes back at the world's start with 5 HP less".to_string(),
+                        Some(n) => format!("comes back at entry point {n} with 5 HP less"),
+                        None => "the game is over".to_string(),
+                    }
+                ),
                 Some(Piece::Path(x)) => format!(
                     "Walking path {id}: {} points, {} wide{}. Click one of its white squares to pick a point and move it; Add point makes it longer. A character added can walk it (Walks along).",
                     x.points.len(),
@@ -761,7 +790,7 @@ impl Editor {
 
     /// The floor under a point: the level's and the other solids' (not the piece itself).
     fn floor_under(&self, play: &crate::play::Play, x: f32, z: f32, ceiling: f32, except: Option<u32>) -> Option<f32> {
-        let hit = play.world.probe_level(x, z, ceiling);
+        let hit = play.world.probe_land(x, z, ceiling);
         let mut best = hit.found.then_some(hit.height);
         for (id, p) in &self.edits.pieces {
             if Some(*id) == except {
@@ -1161,6 +1190,9 @@ fn duplicate(ed: &mut Editor, play: &mut crate::play::Play) {
         Piece::Path(x) => x.width * 2.0,
         Piece::Door(d) => d.place.size[0] + 1.0,
         Piece::Chest(_) => 4.0,
+        Piece::Breakable(_) => 3.0,
+        Piece::Hill(h) => h.place.size[0],
+        Piece::Water(w) => w.place.size[0],
     };
     {
         let place = piece.place_mut();
@@ -1601,6 +1633,88 @@ pub(crate) fn new_chest(ed: &mut Editor, play: &mut crate::play::Play, camera: &
     });
     ed.pick_only(Sel::Piece(id));
     ed.say(format!("Chest {id} added: opened as the game's chests are; set what it gives in the Inspector"));
+}
+
+/// A new breakable ahead of the camera, facing it: the first of the disc's (the Inspector's Look picks another),
+/// dropping nothing until the user sets its reward.
+pub(crate) fn new_breakable(ed: &mut Editor, play: &mut crate::play::Play, camera: &Transform, breakables: &[(u32, u32, String)]) {
+    let Some(&(pack, index, _)) = breakables.first() else {
+        ed.say("The disc's breakables are still being read (the Project panel reads them): try again in a moment");
+        return;
+    };
+    let (at, yaw) = spot_ahead(ed, play, camera, None);
+    let place = Place { at, turn: [wrap_degrees(yaw + 180.0), 0.0, 0.0], size: [1.0; 3] };
+    let id = ed.edits.next_id();
+    ed.change(play, |e| {
+        e.pieces.insert(id, Piece::Breakable(neopets_sim::level_edit::Breakable { pack, index, place, reward: neopets_sim::level_edit::Reward::Nothing, once: false }));
+    });
+    ed.pick_only(Sel::Piece(id));
+    ed.say(format!("Breakable {id} added: broken as the game's are; pick its look and what it drops in the Inspector"));
+}
+
+/// A new hill ahead of the camera: round, 16 across and 4 high (Scale changes it; the Inspector its shape).
+pub(crate) fn new_hill(ed: &mut Editor, play: &mut crate::play::Play, camera: &Transform) {
+    let (at, _) = spot_ahead(ed, play, camera, None);
+    let place = Place { at: [at[0], 0.0, at[2]], turn: [0.0; 3], size: [16.0, 4.0, 16.0] };
+    let id = ed.edits.next_id();
+    ed.change(play, |e| {
+        e.pieces.insert(id, Piece::Hill(neopets_sim::level_edit::Hill { place, shape: 0 }));
+    });
+    ed.pick_only(Sel::Piece(id));
+    if crate::play::quests::is_user_world(ed.pack) {
+        ed.say(format!("Hill {id} added: Scale makes it wider and higher; the Inspector gives it a flat top or makes it a dip or a pit"));
+    } else {
+        ed.say(format!("Hill {id} added, but only your own worlds' ground has hills (this is a world of the disc)"));
+    }
+}
+
+/// A new sheet of wading water ahead of the camera, 10 by 10, a little over the floor.
+pub(crate) fn new_water(ed: &mut Editor, play: &mut crate::play::Play, camera: &Transform) {
+    let (at, _) = spot_ahead(ed, play, camera, None);
+    let place = Place { at: [at[0], at[1] + 0.25, at[2]], turn: [0.0; 3], size: [10.0, 1.0, 10.0] };
+    let id = ed.edits.next_id();
+    ed.change(play, |e| {
+        e.pieces.insert(id, Piece::Water(neopets_sim::level_edit::Water { place, deep: false, back: Some(0) }));
+    });
+    ed.pick_only(Sel::Piece(id));
+    ed.say(format!("Water {id} added: wading water (put it in a dip for a pond); the Inspector makes it the game's deep water"));
+}
+
+/// The names of the hill shapes.
+pub(crate) fn hill_shape_name(shape: u32) -> &'static str {
+    ["round hill", "flat-topped hill", "round dip", "flat-bottomed pit"].get(shape as usize).copied().unwrap_or("round hill")
+}
+
+/// The picked breakable, by id.
+pub(crate) fn picked_breakable(ed: &Editor) -> Option<(u32, neopets_sim::level_edit::Breakable)> {
+    let Some(Sel::Piece(id)) = ed.selected else { return None };
+    match ed.edits.pieces.get(&id)? {
+        Piece::Breakable(b) => Some((id, *b)),
+        _ => None,
+    }
+}
+
+/// The picked breakable's look: the next (or the one before) of the disc's.
+pub(crate) fn breakable_look(ed: &mut Editor, play: &mut crate::play::Play, breakables: &[(u32, u32, String)], back: bool) {
+    let Some((_, b)) = picked_breakable(ed) else { return };
+    if breakables.is_empty() {
+        ed.say("The disc's breakables are still being read");
+        return;
+    }
+    let n = breakables.len();
+    let at = breakables.iter().position(|&(p, i, _)| (p, i) == (b.pack, b.index));
+    let k = match (at, back) {
+        (Some(k), false) => (k + 1) % n,
+        (Some(k), true) => (k + n - 1) % n,
+        (None, _) => 0,
+    };
+    let (pack, index, _) = breakables[k];
+    piece_change(ed, play, |p| {
+        if let Piece::Breakable(b) = p {
+            b.pack = pack;
+            b.index = index;
+        }
+    });
 }
 
 /// The picked door or chest, by id.
@@ -2179,12 +2293,15 @@ pub(crate) fn event_add(ed: &mut Editor, play: &mut crate::play::Play, kind: DoK
 
 /// The entry points' colour in the editor.
 const POINT_COLOR: Color = Color::srgb(0.45, 0.70, 1.0);
+/// Hills and water in the scene.
+pub(crate) const LAND_COLOR: Color = Color::srgb(0.70, 0.62, 0.35);
+pub(crate) const WATER_COLOR: Color = Color::srgb(0.35, 0.75, 0.95);
 /// The line along a walking path's middle in the editor.
 const PATH_COLOR: Color = Color::srgba(0.95, 0.85, 0.6, 0.5);
 
 /// What the editor draws (and picks by) for an event or an entry point: an area's outline; an event with no area, a
 /// small diamond over its spot; an entry point, a post with an arrow along its facing and a ring at its foot.
-fn piece_edges(p: &Piece) -> Vec<(Vec3, Vec3)> {
+fn piece_edges(p: &Piece, play: &crate::play::Play) -> Vec<(Vec3, Vec3)> {
     match p {
         Piece::Event(e) if e.trigger == Trigger::Area => event_edges(e),
         Piece::Event(e) => {
@@ -2233,6 +2350,55 @@ fn piece_edges(p: &Piece) -> Vec<(Vec3, Vec3)> {
             let tip = foot + f * 2.0;
             let across = Vec3::new(f.z, 0.0, -f.x);
             v.extend([(foot, tip), (tip, tip - f * 0.6 + across * 0.4), (tip, tip - f * 0.6 - across * 0.4)]);
+            v
+        }
+        Piece::Breakable(b) => {
+            // A box round where a breakable stands (its own look is drawn), as wide and high as the disc breakable's
+            // body is (its cylinder's or its box's), at least 1 across and 2 high.
+            let pt = |x: f32, y: f32, z: f32| Vec3::from(b.place.point([x, y, z]));
+            let body = play.break_sources.get(&(b.pack, b.index)).and_then(|s| s.as_ref()).and_then(|s| s.volume);
+            let a = body.as_ref().map_or(1.0, |v| v.radius.max(v.extents[0]).max(v.extents[2])).clamp(1.0, 50.0);
+            let h = body.as_ref().map_or(2.0, |v| v.height.max(v.extents[1] * 2.0)).clamp(2.0, 100.0);
+            let k = [pt(-a, 0.0, -a), pt(a, 0.0, -a), pt(a, 0.0, a), pt(-a, 0.0, a)];
+            let t = [pt(-a, h, -a), pt(a, h, -a), pt(a, h, a), pt(-a, h, a)];
+            (0..4).flat_map(|i| [(k[i], k[(i + 1) % 4]), (t[i], t[(i + 1) % 4]), (k[i], t[i])]).collect()
+        }
+        Piece::Hill(h) => {
+            // Its footprint on the floor, a post at its middle to its top (or down to its bottom), and for a flat top
+            // the edge of the flat.
+            let (s, c) = h.place.turn[0].to_radians().sin_cos();
+            let [w, ht, d] = h.place.size;
+            let up = if h.shape >= 2 { -ht } else { ht };
+            let mid = Vec3::new(h.place.at[0], 0.0, h.place.at[2]);
+            let ring = |r: f32, y: f32| -> Vec<Vec3> {
+                const N: usize = 40;
+                (0..N)
+                    .map(|k| {
+                        let a = k as f32 / N as f32 * std::f32::consts::TAU;
+                        let (lx, lz) = (a.cos() * w * 0.5 * r, a.sin() * d * 0.5 * r);
+                        mid + Vec3::new(lx * c + lz * s, y, -lx * s + lz * c)
+                    })
+                    .collect()
+            };
+            let mut v = Vec::new();
+            let foot = ring(1.0, 0.05);
+            v.extend((0..foot.len()).map(|k| (foot[k], foot[(k + 1) % foot.len()])));
+            if h.shape % 2 == 1 {
+                let top = ring(0.5, up);
+                v.extend((0..top.len()).map(|k| (top[k], top[(k + 1) % top.len()])));
+            }
+            v.push((mid, mid + Vec3::Y * up));
+            v
+        }
+        Piece::Water(wt) => {
+            // Its rectangle at the surface, crossed.
+            let (s, c) = wt.place.turn[0].to_radians().sin_cos();
+            let (a, b) = (wt.place.size[0] * 0.5, wt.place.size[2] * 0.5);
+            let at = Vec3::from(wt.place.at);
+            let pt = |x: f32, z: f32| at + Vec3::new(x * c + z * s, 0.0, -x * s + z * c);
+            let k = [pt(-a, -b), pt(a, -b), pt(a, b), pt(-a, b)];
+            let mut v: Vec<(Vec3, Vec3)> = (0..4).map(|i| (k[i], k[(i + 1) % 4])).collect();
+            v.extend([(k[0], k[2]), (k[1], k[3])]);
             v
         }
         Piece::Chest(c) => {
@@ -2458,8 +2624,59 @@ pub fn editor_mouse(
     let now = time.elapsed_secs();
     // NEOPETS_EDITOR_TEST's actions for this frame (diagnostic).
     let chests = win.chests.clone();
+    let breakables = win.breakables.clone();
     for act in std::mem::take(&mut ed.test_do) {
         match act.split_whitespace().collect::<Vec<_>>().as_slice() {
+            ["breakable"] => new_breakable(&mut ed, play, cam_t, &breakables),
+            ["breakable", "look", way] => breakable_look(&mut ed, play, &breakables, *way == "back"),
+            ["breakable", "once", on] => {
+                let on = *on == "on";
+                piece_change(&mut ed, play, |p| {
+                    if let Piece::Breakable(b) = p {
+                        b.once = on;
+                    }
+                });
+            }
+            ["breakable", "gives", what, rest @ ..] => {
+                let n = |k: usize| rest.get(k).and_then(|v| v.parse::<u32>().ok()).unwrap_or(1);
+                let reward = match *what {
+                    "item" => neopets_sim::level_edit::Reward::Item { id: n(0), count: n(1) },
+                    "money" => neopets_sim::level_edit::Reward::Money(n(0)),
+                    _ => neopets_sim::level_edit::Reward::Nothing,
+                };
+                piece_change(&mut ed, play, |p| {
+                    if let Piece::Breakable(b) = p {
+                        b.reward = reward;
+                    }
+                });
+            }
+            ["hill"] => new_hill(&mut ed, play, cam_t),
+            ["hill", shape] => {
+                if let Some(k) = neopets_sim::level_edit::HILL_SHAPES.iter().position(|s| s == shape) {
+                    piece_change(&mut ed, play, |p| {
+                        if let Piece::Hill(h) = p {
+                            h.shape = k as u32;
+                        }
+                    });
+                }
+            }
+            ["water"] => new_water(&mut ed, play, cam_t),
+            ["water", kind @ ("wade" | "deep")] => {
+                let deep = *kind == "deep";
+                piece_change(&mut ed, play, |p| {
+                    if let Piece::Water(w) = p {
+                        w.deep = deep;
+                    }
+                });
+            }
+            ["water", "back", n] => {
+                let back = n.parse::<u32>().ok();
+                piece_change(&mut ed, play, |p| {
+                    if let Piece::Water(w) = p {
+                        w.back = back;
+                    }
+                });
+            }
             ["box"] => new_solid(&mut ed, play, cam_t, Shape::Box),
             ["ramp"] => new_solid(&mut ed, play, cam_t, Shape::Ramp),
             ["wall"] => new_wall(&mut ed, play, cam_t),
@@ -2799,7 +3016,7 @@ pub fn editor_mouse(
         // picks it; inside it, the press goes through to what is there.
         let mut edge: Option<(f32, Sel)> = None;
         for (id, p) in &ed.edits.pieces {
-            for (a, b) in piece_edges(p) {
+            for (a, b) in piece_edges(p, play) {
                 let (Ok(sa), Ok(sb)) = (camera.world_to_viewport(at, a), camera.world_to_viewport(at, b)) else { continue };
                 let ahead = at.forward().as_vec3();
                 if (a - at.translation()).dot(ahead) <= 0.1 || (b - at.translation()).dot(ahead) <= 0.1 {
@@ -3100,11 +3317,13 @@ pub fn editor_draw(ed: Res<Editor>, play: Option<Res<PlayState>>, mut gizmos: Gi
             _ if picked => PICKED,
             Piece::Point(_) => POINT_COLOR,
             Piece::Save(_) | Piece::Door(_) => GAME_COLOR,
-            // A chest is drawn as itself; its box shows only while picked.
-            Piece::Chest(_) => continue,
+            // A chest or a breakable is drawn as itself; its box shows only while picked.
+            Piece::Chest(_) | Piece::Breakable(_) => continue,
+            Piece::Hill(_) => LAND_COLOR,
+            Piece::Water(_) => WATER_COLOR,
             _ => EVENT_COLOR,
         };
-        for (a, b) in piece_edges(p) {
+        for (a, b) in piece_edges(p, play) {
             gizmos.line(a, b, color);
         }
         if let (true, Piece::Event(e)) = (picked, p) {
@@ -3355,22 +3574,22 @@ pub fn sync_paths(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
-    mut built: Local<(u32, std::collections::BTreeMap<u32, WalkPath>)>,
+    mut built: Local<(u32, std::collections::BTreeMap<u32, WalkPath>, u64)>,
     mut looks: Local<HashMap<u32, Handle<StandardMaterial>>>,
 ) {
     let Some(play) = play else { return };
     let w = &play.play.world;
-    if built.0 == w.pack && built.1 == w.user_paths {
+    if built.0 == w.pack && built.1 == w.user_paths && built.2 == w.land_gen {
         return;
     }
-    *built = (w.pack, w.user_paths.clone());
+    *built = (w.pack, w.user_paths.clone(), w.land_gen);
     for e in &parts {
         commands.entity(e).despawn();
     }
     for x in w.user_paths.values() {
         let material = looks.entry(x.look).or_insert_with(|| crate::quest_view::path_material(&mut materials, &mut images, x.look)).clone();
         let floor = |px: f32, pz: f32, ceiling: f32| {
-            let h = w.probe_level(px, pz, ceiling);
+            let h = w.probe_land(px, pz, ceiling);
             h.found.then_some(h.height)
         };
         if let Some(mesh) = path_mesh(x, floor) {

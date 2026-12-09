@@ -210,9 +210,12 @@ fn ground_image(ground: u32) -> Image {
     image
 }
 
-/// A user's world's floor: a plane 1200 units across at height 0 (the flat world's floor), in its ground's look.
+/// Half the width of a user's world's floor.
+const HALF: f32 = 600.0;
+
+/// A user's world's floor: a plane 1200 units across at height 0 (the flat world's floor), in its ground's look; and
+/// its land, the ground its hills make (built by `sync_land`, the floor then having holes where the land is).
 pub fn spawn_floor(commands: &mut Commands, meshes: &mut Assets<Mesh>, materials: &mut Assets<StandardMaterial>, images: &mut Assets<Image>, part: impl Component + Copy, ground: u32) {
-    const HALF: f32 = 600.0;
     let floor = materials.add(StandardMaterial {
         base_color_texture: Some(images.add(ground_image(ground))),
         perceptual_roughness: 1.0,
@@ -221,7 +224,216 @@ pub fn spawn_floor(commands: &mut Commands, meshes: &mut Assets<Mesh>, materials
         uv_transform: bevy::math::Affine2::from_scale(Vec2::splat(2.0 * HALF / 16.0)),
         ..default()
     });
-    commands.spawn((Mesh3d(meshes.add(Plane3d::new(Vec3::Y, Vec2::splat(HALF)).mesh())), MeshMaterial3d(floor), Transform::IDENTITY, bevy::light::NotShadowCaster, part));
+    let (plain, land) = land_meshes(&[]);
+    commands.spawn((Mesh3d(meshes.add(plain)), MeshMaterial3d(floor.clone()), Transform::IDENTITY, bevy::light::NotShadowCaster, part, FloorMesh));
+    commands.spawn((Mesh3d(meshes.add(land)), MeshMaterial3d(floor), Transform::IDENTITY, Visibility::Hidden, part, LandMesh));
+}
+
+/// A user's world's floor, and its land.
+#[derive(Component)]
+pub struct FloorMesh;
+#[derive(Component)]
+pub struct LandMesh;
+
+/// Each frame: when a user's world's hills change (or its floor is made again), its floor and land are built again.
+pub fn sync_land(play: Option<Res<crate::PlayState>>, floors: Query<(Entity, &Mesh3d), With<FloorMesh>>, mut lands: Query<(&Mesh3d, &mut Visibility), With<LandMesh>>, mut meshes: ResMut<Assets<Mesh>>, mut built: Local<Option<(Entity, u64)>>) {
+    let Some(play) = play else { return };
+    let w = &play.play.world;
+    let Some((floor, floor_mesh)) = floors.iter().next() else {
+        *built = None;
+        return;
+    };
+    let Some((land_mesh, mut vis)) = lands.iter_mut().next() else { return };
+    if *built == Some((floor, w.land_gen)) {
+        return;
+    }
+    *built = Some((floor, w.land_gen));
+    let hills: &[neopets_sim::level_edit::Hill] = if crate::play::quests::is_user_world(w.pack) { &w.user_hills } else { &[] };
+    let (plain, land) = land_meshes(hills);
+    if let Some(mut m) = meshes.get_mut(&floor_mesh.0) {
+        *m = plain;
+    }
+    if let Some(mut m) = meshes.get_mut(&land_mesh.0) {
+        *m = land;
+    }
+    *vis = if hills.is_empty() { Visibility::Hidden } else { Visibility::Visible };
+}
+
+/// The floor (flat, with holes where the hills are) and the land (the ground over the hills' squares, on a grid of
+/// half a unit or more, about 250 cells across at most), with the same picture: one copy every 16 units.
+fn land_meshes(hills: &[neopets_sim::level_edit::Hill]) -> (Mesh, Mesh) {
+    use bevy::asset::RenderAssetUsages;
+    use bevy::mesh::{Indices, PrimitiveTopology};
+    let uv = |x: f32, z: f32| [(x + HALF) / (2.0 * HALF), (z + HALF) / (2.0 * HALF)];
+    let mesh = |pos: Vec<[f32; 3]>, nor: Vec<[f32; 3]>, ix: Vec<u32>| {
+        let uvs: Vec<[f32; 2]> = pos.iter().map(|p| uv(p[0], p[2])).collect();
+        let mut m = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
+        m.insert_attribute(Mesh::ATTRIBUTE_POSITION, pos);
+        m.insert_attribute(Mesh::ATTRIBUTE_NORMAL, nor);
+        m.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
+        m.insert_indices(Indices::U32(ix));
+        m
+    };
+    // Flat rectangles (x0, z0, x1, z1), two triangles each, facing up.
+    let rects = |list: &[[f32; 4]]| {
+        let (mut pos, mut nor, mut ix) = (Vec::new(), Vec::new(), Vec::new());
+        for r in list {
+            let [x0, z0, x1, z1] = [r[0].max(-HALF), r[1].max(-HALF), r[2].min(HALF), r[3].min(HALF)];
+            if x1 <= x0 || z1 <= z0 {
+                continue;
+            }
+            let b = pos.len() as u32;
+            pos.extend([[x0, 0.0, z0], [x0, 0.0, z1], [x1, 0.0, z1], [x1, 0.0, z0]]);
+            nor.extend([[0.0, 1.0, 0.0]; 4]);
+            ix.extend([b, b + 1, b + 2, b, b + 2, b + 3]);
+        }
+        mesh(pos, nor, ix)
+    };
+    if hills.is_empty() {
+        let tiny = mesh(vec![[0.0, -1000.0, 0.0], [0.0, -1000.0, 0.01], [0.01, -1000.0, 0.0]], vec![[0.0, 1.0, 0.0]; 3], vec![0, 1, 2]);
+        return (rects(&[[-HALF, -HALF, HALF, HALF]]), tiny);
+    }
+    let bounds: Vec<[f32; 4]> = hills.iter().map(|h| h.bounds()).collect();
+    let lo_x = bounds.iter().map(|b| b[0]).fold(f32::MAX, f32::min).max(-HALF);
+    let lo_z = bounds.iter().map(|b| b[1]).fold(f32::MAX, f32::min).max(-HALF);
+    let hi_x = bounds.iter().map(|b| b[2]).fold(f32::MIN, f32::max).min(HALF);
+    let hi_z = bounds.iter().map(|b| b[3]).fold(f32::MIN, f32::max).min(HALF);
+    let cell = (((hi_x - lo_x).max(hi_z - lo_z) / 250.0).max(0.5) * 2.0).ceil() / 2.0;
+    let (gx0, gz0) = ((lo_x / cell).floor() as i32 - 1, (lo_z / cell).floor() as i32 - 1);
+    let (gx1, gz1) = ((hi_x / cell).ceil() as i32 + 1, (hi_z / cell).ceil() as i32 + 1);
+    let (nx, nz) = ((gx1 - gx0).max(1) as usize, (gz1 - gz0).max(1) as usize);
+    let gx = |i: usize| (gx0 + i as i32) as f32 * cell;
+    let gz = |j: usize| (gz0 + j as i32) as f32 * cell;
+    // The cells over a hill's square (a cell's width beyond it too).
+    let mut over = vec![false; nx * nz];
+    for b in &bounds {
+        for j in 0..nz {
+            for i in 0..nx {
+                if gx(i + 1) >= b[0] - cell && gx(i) <= b[2] + cell && gz(j + 1) >= b[1] - cell && gz(j) <= b[3] + cell {
+                    over[j * nx + i] = true;
+                }
+            }
+        }
+    }
+    // The land: every grid corner, the cells over hills.
+    let (mut pos, mut nor, mut ix) = (Vec::new(), Vec::new(), Vec::new());
+    for j in 0..=nz {
+        for i in 0..=nx {
+            let (x, z) = (gx(i), gz(j));
+            pos.push([x, neopets_sim::level_edit::land_height(hills, x, z), z]);
+            nor.push(neopets_sim::level_edit::land_normal(hills, x, z));
+        }
+    }
+    let at = |i: usize, j: usize| (j * (nx + 1) + i) as u32;
+    for j in 0..nz {
+        for i in 0..nx {
+            if over[j * nx + i] {
+                ix.extend([at(i, j), at(i, j + 1), at(i + 1, j + 1), at(i, j), at(i + 1, j + 1), at(i + 1, j)]);
+            }
+        }
+    }
+    let land = mesh(pos, nor, ix);
+    // The floor: round the grid, and the runs of cells in it that are over no hill.
+    let mut list = vec![[-HALF, -HALF, HALF, gz(0)], [-HALF, gz(nz), HALF, HALF], [-HALF, gz(0), gx(0), gz(nz)], [gx(nx), gz(0), HALF, gz(nz)]];
+    for j in 0..nz {
+        let mut i = 0;
+        while i < nx {
+            if over[j * nx + i] {
+                i += 1;
+                continue;
+            }
+            let start = i;
+            while i < nx && !over[j * nx + i] {
+                i += 1;
+            }
+            list.push([gx(start), gz(j), gx(i), gz(j + 1)]);
+        }
+    }
+    (rects(&list), land)
+}
+
+/// A sheet of the level editor's water.
+#[derive(Component)]
+pub struct WaterPart;
+
+/// Each frame: the current world's water, built again when it changes, its picture drifting slowly (this build's own
+/// look: a clear blue with soft ripples, see-through, shiny).
+#[allow(clippy::too_many_arguments)]
+pub fn sync_water(
+    mut commands: Commands,
+    play: Option<Res<crate::PlayState>>,
+    time: Res<Time>,
+    parts: Query<Entity, With<WaterPart>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut images: ResMut<Assets<Image>>,
+    mut built: Local<Option<(u32, Vec<neopets_sim::level_edit::Water>)>>,
+    mut look: Local<Option<Handle<StandardMaterial>>>,
+) {
+    let Some(play) = play else {
+        for e in &parts {
+            commands.entity(e).despawn();
+        }
+        *built = None;
+        return;
+    };
+    let w = &play.play.world;
+    let material = look
+        .get_or_insert_with(|| {
+            materials.add(StandardMaterial {
+                base_color: Color::srgba(0.55, 0.80, 0.95, 0.62),
+                base_color_texture: Some(images.add(water_image())),
+                perceptual_roughness: 0.08,
+                reflectance: 0.6,
+                alpha_mode: AlphaMode::Blend,
+                cull_mode: None,
+                ..default()
+            })
+        })
+        .clone();
+    if let Some(mut m) = materials.get_mut(&material) {
+        let t = time.elapsed_secs();
+        m.uv_transform = bevy::math::Affine2::from_translation(Vec2::new(t * 0.013, t * 0.021));
+    }
+    let now: Vec<neopets_sim::level_edit::Water> = w.user_waters.iter().map(|(_, x, _)| *x).collect();
+    if built.as_ref().is_some_and(|(p, v)| *p == w.pack && *v == now) {
+        return;
+    }
+    for e in &parts {
+        commands.entity(e).despawn();
+    }
+    for x in &now {
+        let (a, b) = (x.place.size[0] * 0.5, x.place.size[2] * 0.5);
+        let mut m = Mesh::from(Plane3d::new(Vec3::Y, Vec2::new(a, b)));
+        // One copy of the picture every 8 units.
+        m.insert_attribute(Mesh::ATTRIBUTE_UV_0, vec![[-a / 8.0, -b / 8.0], [a / 8.0, -b / 8.0], [a / 8.0, b / 8.0], [-a / 8.0, b / 8.0]]);
+        let t = Transform::from_translation(Vec3::from(x.place.at)).with_rotation(Quat::from_rotation_y(x.place.turn[0].to_radians()));
+        commands.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(material.clone()), t, bevy::light::NotShadowCaster, WaterPart));
+    }
+    *built = Some((w.pack, now));
+}
+
+/// The water's picture: soft ripples of lighter blue on a darker one, repeating.
+fn water_image() -> Image {
+    const N: u32 = 128;
+    let mut rgba = Vec::with_capacity((N * N * 4) as usize);
+    for y in 0..N {
+        for x in 0..N {
+            let v = 0.6 * smooth(x, y, 32, N, 11) + 0.4 * smooth(x, y, 8, N, 12);
+            // Bright bands where the noise crosses its middle: the ripples' crests.
+            let crest = (1.0 - ((v - 0.5).abs() * 9.0).min(1.0)).powf(2.0);
+            let c = mix([0.16, 0.42, 0.62], [0.85, 0.95, 1.0], 0.15 + 0.6 * crest);
+            rgba.extend(c.iter().map(|&k| (k.clamp(0.0, 1.0) * 255.0) as u8));
+            rgba.push(255);
+        }
+    }
+    let mut image = crate::rgba_image(N, N, rgba);
+    image.sampler = bevy::image::ImageSampler::Descriptor(bevy::image::ImageSamplerDescriptor {
+        address_mode_u: bevy::image::ImageAddressMode::Repeat,
+        address_mode_v: bevy::image::ImageAddressMode::Repeat,
+        ..bevy::image::ImageSamplerDescriptor::linear()
+    });
+    image
 }
 
 /// A number from 0 to 1 for a pixel and a seed, the same every time.

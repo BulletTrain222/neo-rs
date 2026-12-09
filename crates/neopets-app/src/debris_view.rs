@@ -44,13 +44,17 @@ pub fn sync_debris(
     let Some(camera) = cameras.iter().next() else { return };
     let (right, up) = (camera.right().as_vec3(), camera.up().as_vec3());
     // The pack's bytes, once, on the first piece of a pack.
-    made.bytes.retain(|p, _| *p == play.world.pack || play.other.as_ref().is_some_and(|o| o.pack == *p));
+    let extra = play.world.debris_packs();
+    made.bytes.retain(|p, _| *p == play.world.pack || play.other.as_ref().is_some_and(|o| o.pack == *p) || extra.contains(p));
+    // A piece's world and breakable for its models and sprites (another world's for some, `World::debris_source`).
+    let source = |q: &neopets_sim::debris::Piece| play.world.debris_source(q.pack, q.breakable);
     if let Some(a) = archive.as_deref_mut() {
         for q in &play.debris.pieces {
-            if !made.bytes.contains_key(&q.pack) {
+            let pack = source(q).0;
+            if !made.bytes.contains_key(&pack) {
                 let crate::Archive { disc, index } = a;
-                if let Ok(b) = index.read(disc, q.pack) {
-                    made.bytes.insert(q.pack, b);
+                if let Ok(b) = index.read(disc, pack) {
+                    made.bytes.insert(pack, b);
                 }
             }
         }
@@ -70,11 +74,12 @@ pub fn sync_debris(
     }
     let world_of = |pack: u32| [&play.world].into_iter().chain(play.other.as_ref()).find(|w| w.pack == pack);
     for q in play.debris.pieces.iter().filter(|q| q.model && !have.contains(&q.id)) {
-        let key = (q.pack, q.breakable, q.piece);
+        let (pack, breakable) = source(q);
+        let key = (pack, breakable, q.piece);
         if !made.models.contains_key(&key) {
             let mut parts = Parts::new();
             let range = world_of(q.pack).and_then(|w| w.breakables.get(q.breakable)).and_then(|b| b.debris.get(q.piece)).and_then(|d| d.model.clone());
-            if let (Some(range), Some(bytes)) = (range, made.bytes.get(&q.pack)) {
+            if let (Some(range), Some(bytes)) = (range, made.bytes.get(&pack)) {
                 let chain = neopets_data::resource::walk_chunks(bytes, None);
                 if let Some(m) = chain.ok().and_then(|c| neopets_data::model::build_tree(bytes, &c.chunks, range, u32::MAX).ok()) {
                     parts = crate::part_assets(&m, &mut meshes, &mut materials, &mut images).into_iter().map(|(_, mesh, mat)| (mesh, mat)).collect();
@@ -93,7 +98,7 @@ pub fn sync_debris(
     let mut by_group: HashMap<(u32, i32), Vec<&neopets_sim::debris::Piece>> = HashMap::new();
     for q in play.debris.pieces.iter().filter(|q| !q.model && q.shown()) {
         let group = world_of(q.pack).and_then(|w| w.breakables.get(q.breakable)).and_then(|b| b.debris.get(q.piece)).map_or(-1, |d| d.material);
-        by_group.entry((q.pack, group)).or_default().push(q);
+        by_group.entry((source(q).0, group)).or_default().push(q);
     }
     for (&key, sprites) in &by_group {
         if !made.groups.contains_key(&key.0) {

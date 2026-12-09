@@ -183,6 +183,16 @@ pub struct World {
     pub user_chests: std::collections::BTreeMap<u32, neopets_sim::level_edit::Chest>,
     pub user_saves: usize,
     pub user_cylinders: Vec<([f32; 3], f32, f32)>,
+    /// The level editor's breakables here, by id; and the ones built into `breakables` (after the world's own, in this
+    /// order) with what each was built from (`Play::user_break_step`).
+    pub user_breaks: std::collections::BTreeMap<u32, neopets_sim::level_edit::Breakable>,
+    pub user_break_built: Vec<(u32, neopets_sim::level_edit::Breakable)>,
+    /// A user's world's hills, changed with `land_gen`; the water here, each with its respawn index into `entries`
+    /// (0xFF none; SPEC-0055 8A); how many of `entries` are the editor's (the last ones: the deep water's return points).
+    pub user_hills: Vec<neopets_sim::level_edit::Hill>,
+    pub land_gen: u64,
+    pub user_waters: Vec<(u32, neopets_sim::level_edit::Water, u8)>,
+    pub user_entries: usize,
     /// A user's world's own settings (its name, ground and sky).
     pub user_level: Option<neopets_sim::level_edit::NewLevel>,
     /// The level editor's changes to the placed objects, by index: None hides one; a matrix takes
@@ -357,6 +367,12 @@ impl World {
             user_chests: Default::default(),
             user_saves: 0,
             user_cylinders: Vec::new(),
+            user_breaks: Default::default(),
+            user_break_built: Vec::new(),
+            user_hills: Vec::new(),
+            land_gen: 0,
+            user_waters: Vec::new(),
+            user_entries: 0,
             user_level: None,
             obj_edits: HashMap::new(),
             scenery: Default::default(),
@@ -501,6 +517,12 @@ impl World {
             user_chests: Default::default(),
             user_saves: 0,
             user_cylinders: Vec::new(),
+            user_breaks: Default::default(),
+            user_break_built: Vec::new(),
+            user_hills: Vec::new(),
+            land_gen: 0,
+            user_waters: Vec::new(),
+            user_entries: 0,
             user_level: None,
             obj_edits: HashMap::new(),
             scenery: Default::default(),
@@ -829,15 +851,65 @@ impl World {
         neopets_sim::block::Floor { height: h.found.then_some(h.height), patch: h.patch.map(|p| (p.owner, p.index)) }
     }
 
+    /// The world and breakable a broken breakable's pieces are read from: its own, or for a copy of another world's,
+    /// the one it was copied from.
+    pub fn debris_source(&self, pack: u32, i: usize) -> (u32, usize) {
+        if let Some(s) = self.user_break_source(pack, i) { return s; } // editor:line
+        (pack, i)
+    }
+
+    /// Worlds other than this one whose bytes broken pieces here are read from (copied breakables').
+    #[allow(unreachable_code)]
+    pub fn debris_packs(&self) -> Vec<u32> {
+        return self.user_break_packs(); // editor:line
+        Vec::new()
+    }
+
     pub fn probe(&self, x: f32, z: f32, c: f32) -> ProbeHit {
         // editor:begin
-        let hit = self.probe_level(x, z, c);
+        let hit = self.probe_land(x, z, c);
         // The level editor's solids: the highest top at or under the ceiling, if above the level's.
         let top = self.user_solids.iter().filter_map(|s| s.top(x, z, c)).fold(None, |best: Option<(f32, [f32; 3])>, t| if best.is_some_and(|b| b.0 >= t.0) { best } else { Some(t) });
-        match top {
+        let hit = match top {
             Some((height, normal)) if !hit.found || height > hit.height => ProbeHit { height, normal, kind: None, found: true, respawn: None, surface: None, zone: None, patch: None, overlay: None },
             _ => hit,
+        };
+        // The level editor's deep water: ground of kind 2 with the deep-water surface word 8 at its surface (SPEC-0055
+        // 8A), where it is at or above the ground found and at or under the ceiling.
+        let water = self.user_waters.iter().filter(|(_, w, _)| w.deep && w.place.at[1] <= c + 1e-3 && (!hit.found || w.place.at[1] >= hit.height) && w.covers(x, z)).max_by(|a, b| a.1.place.at[1].total_cmp(&b.1.place.at[1]));
+        match water {
+            Some((_, w, back)) => ProbeHit { height: w.place.at[1], normal: UP, kind: Some(2), found: true, respawn: Some(*back), surface: Some(8), zone: None, patch: None, overlay: None },
+            None => hit,
         }
+    }
+
+    /// `probe_level` with a user's world's hills (its floor raised and lowered by them).
+    pub fn probe_land(&self, x: f32, z: f32, c: f32) -> ProbeHit {
+        if self.user_hills.is_empty() || self.flat.is_none() || !quests::is_user_world(self.pack) {
+            return self.probe_level(x, z, c);
+        }
+        let h = neopets_sim::level_edit::land_height(&self.user_hills, x, z);
+        let found = c >= h - 0.5;
+        let normal = if found { neopets_sim::level_edit::land_normal(&self.user_hills, x, z) } else { UP };
+        ProbeHit { height: if found { h } else { ground::MISS }, normal, kind: None, found, respawn: None, surface: None, zone: None, patch: None, overlay: None }
+    }
+
+    /// The surface of the level editor's wading water over (x, z), the highest if more than one.
+    pub fn wade_over(&self, x: f32, z: f32) -> Option<f32> {
+        self.user_waters.iter().filter(|(_, w, _)| !w.deep && w.covers(x, z)).map(|(_, w, _)| w.place.at[1]).max_by(f32::total_cmp)
+    }
+
+    /// Breakable `i` of world `pack` when it is one of the level editor's: the disc breakable it was made from (its
+    /// world and number), whose pieces it throws.
+    pub fn user_break_source(&self, pack: u32, i: usize) -> Option<(u32, usize)> {
+        let own = self.breakables.len().checked_sub(self.user_break_built.len())?;
+        let (_, b) = self.user_break_built.get(i.checked_sub(own).filter(|_| pack == self.pack)?)?;
+        Some((b.pack, b.index as usize))
+    }
+
+    /// The worlds the level editor's breakables here were made from.
+    pub fn user_break_packs(&self) -> Vec<u32> {
+        self.user_break_built.iter().map(|(_, b)| b.pack).collect()
     }
 
     /// `probe` without the level editor's solids.
@@ -869,6 +941,44 @@ impl World {
         self.save_points.truncate(own);
         self.save_points.extend(edits.pieces.values().filter_map(|p| if let Piece::Save(x) = p { Some(neopets_sim::save::SavePoint { position: x.place.at, flag: 0 }) } else { None }));
         self.user_saves = self.save_points.len() - own;
+        self.user_breaks = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Breakable(x) = p { Some((id, *x)) } else { None }).collect();
+        let hills: Vec<_> = edits.pieces.values().filter_map(|p| if let Piece::Hill(x) = p { Some(*x) } else { None }).collect();
+        if hills != self.user_hills {
+            static LAND: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+            self.user_hills = hills;
+            self.land_gen = LAND.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+        // The deep water's return points after the world's own entry records, so that a respawn index names each
+        // (SPEC-0055 8A, timer F); point 0 is the world's start (its entry record 0 in a disc world).
+        let own = self.entries.len().saturating_sub(self.user_entries);
+        self.entries.truncate(own);
+        let mut waters = Vec::new();
+        for (&id, p) in &edits.pieces {
+            let Piece::Water(w) = p else { continue };
+            let place = match w.back.filter(|_| w.deep) {
+                Some(0) if edits.start.is_none() && own > 0 => {
+                    waters.push((id, *w, 0));
+                    continue;
+                }
+                Some(0) => Some(edits.start.unwrap_or_default()),
+                Some(n) => match edits.pieces.get(&n) {
+                    Some(Piece::Point(pt)) => Some(pt.place),
+                    _ => None,
+                },
+                None => None,
+            };
+            let back = match place {
+                Some(pl) if self.entries.len() < 0xFF => {
+                    let f = pl.axes()[2];
+                    self.entries.push((pl.at, [f[0], 0.0, f[2]]));
+                    (self.entries.len() - 1) as u8
+                }
+                _ => 0xFF,
+            };
+            waters.push((id, *w, back));
+        }
+        self.user_waters = waters;
+        self.user_entries = self.entries.len() - own;
         self.obj_edits.clear();
         if self.scenery != edits.scenery {
             static GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -2500,6 +2610,8 @@ pub struct Play {
     chest_open: HashMap<(u32, u32), u64>,
     chest_drop: Option<([f32; 3], [f32; 3], neopets_sim::level_edit::Reward)>,
     pub chest_sources: HashMap<(u32, u32), Option<std::sync::Arc<quests::ChestSource>>>,
+    /// The disc breakables the level editor's are made from, by (world, number), read by the app when first wanted.
+    pub break_sources: HashMap<(u32, u32), Option<std::sync::Arc<neopets_data::world::Breakable>>>,
     /// What set events off since the last tick: talks, pickups and defeats of the things added (play/quests.rs).
     happened: Vec<neopets_sim::level_edit::Happening>,
     /// This game's quest values, quests and `once ever` events (kept with its saves: play/quests.rs).
@@ -3348,6 +3460,7 @@ impl Play {
             chest_open: HashMap::new(),
             chest_drop: None,
             chest_sources: HashMap::new(),
+            break_sources: HashMap::new(),
             happened: Vec::new(),
             progress: Default::default(),
             quest_banner: None,
@@ -14947,6 +15060,7 @@ impl Play {
         // a shallower overlay with surface word 2 hurts with no height test.
         let overlay = self.player.overlay.filter(|_| hp.found && hp.overlay.is_some() && deadly.is_none() && hp.surface != Some(2));
         let deep = overlay.is_some_and(|(r, _)| neopets_sim::death::deep_overlay_kill(r, at[1]));
+        let deep = deep || self.world.wade_over(at[0], at[2]).is_some_and(|r| neopets_sim::death::deep_overlay_kill(r, at[1])); // editor:line
         let overlay_hurts = overlay.is_some_and(|(_, surface)| surface == 2) && neopets_sim::death::hurt_phase(self.ticks as f32 / 60.0, 1.0 / 60.0);
         if deep {
             // The kill-both rule of deadly ground with no index: the partner first (it stays in
@@ -22892,6 +23006,7 @@ impl Play {
         if std::env::var_os("NEOPETS_TRACE_BREAK").is_some() {
             println!("      breakable {i} of {pack} broken at {at:?} on tick {} (drop {drop})", self.ticks);
         }
+        self.user_break_broken(i); // editor:line
         if with_cue {
             self.cue(cue);
         }

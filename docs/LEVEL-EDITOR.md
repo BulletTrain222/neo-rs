@@ -73,11 +73,19 @@ event 10 when if value coins >= 3 and quest "Coins" active do done "Coins"; mone
 savepoint 11 at 6 0 6
 door 12 go 91001 1 at 0 0 40 turn 180 0 0 size 3 4 1
 chest 13 757 1 money 50 at -6 0 12 turn 90 0 0
+breakable 14 732 3 money 20 once at 6 0 -6
+hill 15 flat at 20 0 20 turn 45 0 0 size 30 6 20
+hill 16 pit at -20 0 0 size 16 3 12
+water 17 deep back 4 at -20 -1 0 size 12 1 8
 ```
 
 The game's own pieces: `savepoint ID at ...`; `door ID go PACK POINT [exit] at ... turn ... size W H D` (or `warp PACK
 ENTRY`: an entry record of a disc world); `chest ID PACK GROUP [item N COUNT | money N] at ... turn ...` (it looks like
-chest GROUP, a script group of kind 1, of world PACK on the disc; its turn is the way the hero faces to open it).
+chest GROUP, a script group of kind 1, of world PACK on the disc; its turn is the way the hero faces to open it);
+`breakable ID PACK INDEX [item N COUNT | money N] [once] at ... turn ...` (breakable INDEX of world PACK on the disc).
+Ground and water: `hill ID round|flat|dip|pit at X 0 Z turn ... size WIDTH HEIGHT DEPTH` (a user's world; its y is
+ignored); `water ID wade|deep [back N] at ... turn ... size W 1 D` (`back N`, deep water only: the entry point it sends
+the hero back to, 0 the world's start; left out, falling in ends the game).
 
 Event lines: `event ID TRIGGER [at ... turn ... size ...] [once [ever]] [if TEST and TEST ...] do ACTION; ACTION ...`.
 - Triggers: `box`, `cylinder` (walk in), `talk N`, `pickup N`, `defeat N` (an added thing's id), `enter`
@@ -243,7 +251,25 @@ names a piece. `music KEY` (a user's world) is a disc world's music record's key
      coins 0.4 s apart, as the game drops a chest's. Opened once in the saved game (kept with the save's quest
      progress); an opened chest loads open. Its rewards are the user's (an item and how many, or NeoPoints) in place
      of the disc chest's placement. Its cameras aren't played (they belong to its world).
-10. **Later:** see "Toward the whole game" below for the order.
+10. **Breakables, hills and water** (built 2026-12-09, the user's "Do both"):
+   - **Breakable** (+ menu): one of the disc's breakables (every world's with a body and pieces that isn't part of
+     a chest's or a switch's group, listed as the Project panel reads the worlds; the Inspector's Look steps through
+     them), read from its own world at run time. It joins the world's breakables after its own, so the game's rules
+     run it as they run the level's (SPEC-0048): it breaks to a swing, a landing or a shot as the disc one does (its
+     element gate too), with its effect, sound and its own pieces flying; whole, its body stops characters (the
+     breakables' cylinders, SPEC-0018). The disc one's script, drop and spawn are left out; what it gives is the
+     user's (an item and how many, or NeoPoints), dropped where it stood as an enemy drops its NeoPoints. **Once**:
+     broken, it stays broken in the saved game; otherwise it is whole again the next time the world is entered (Play
+     from the editor carries on the game, so what was broken stays broken until then).
+   - **Hill** (+ menu, a user's world): a round hill, a flat-topped hill, a dip or a pit; Scale's x and z are its
+     width, y its height or depth; hills add up where they meet. Everyone walks over them, the camera and shadows
+     follow the ground, paths lie on them. This build's own shapes (the disc's worlds bring their own ground).
+   - **Water** (+ menu): a sheet of water (this build's own look: see-through, its ripples drifting). **Wade**: walked
+     through; where it is over 2.3 deeper than the hero he drowns and the game is over, the game's deep pool rule
+     (SPEC-0055 section 9). **Deep**: the game's deadly water (SPEC-0055 8A): the hero falls in with the game's drown
+     animation and splash and comes back at the entry point the Inspector's "Back at" names (the start, or one of
+     the user's points) with 5 health less; with none, the game is over. Put it in a dip or a pit for a pond.
+11. **Later:** see "Toward the whole game" below for the order.
 
 ## Toward the whole game
 
@@ -253,14 +279,14 @@ able to recreate the whole game within the editor." What the editor has, against
 
 | A disc world has | The editor now | Still to build |
 |---|---|---|
-| Its scenery (one big model) | moves and hides pieces of a disc world's own; places any disc model (looks only) | new ground shapes in the user's worlds (hills, cliffs, water), not just a flat plane |
+| Its scenery (one big model) | moves and hides pieces of a disc world's own; places any disc model (looks only); hills, dips, pits and water in the user's worlds | cliffs, caves and steps in the user's ground; ground textures painted by hand |
 | Floors and walls (its ground grid and wall lines) | boxes and ramps, drawn or invisible | turning off the level's own floors and walls; solids of more shapes; disc models that bring their own floors and walls |
 | Characters on placements (townsfolk, enemies, bosses) with the game's AI | any character from the disc, the game's own AI and patrols, walking paths | the level's own townsfolk talked to from events; bosses with their arenas; enemies that wait underground and come up (emerge) |
-| Items, chests, breakables | item pickups; chests (any of the disc's, opened by the game's rule) | the game's breakables (crates, pots) placed and working; element-sealed chests; locked chests (a key item); a chest's own cameras |
+| Items, chests, breakables | item pickups; chests (any of the disc's, opened by the game's rule); breakables (any of the disc's, broken by the game's rules) | element-sealed chests; locked chests (a key item); a chest's own cameras; breakables in a chain (switch groups) |
 | Doors and travel between worlds, entry records | doors (the game's prompt, fade and trip); warp and go events | a disc world's loading screen when a door goes to one (now the developer warp's way) |
 | Save points | save points (the game's own, glow and all); a Save action | nothing known |
 | Level scripts (story flags, the game's text, cutscenes, camera moves) | events: 6 triggers, 5 tests, 17 actions, quests | the game's own lines of text, camera shots and cutscenes, moving and animating objects, timers and counters, the game's quest page |
-| Music, sound, sky, light, haze, water | one disc world's music; four skies | sounds, lights, haze and water settings for the user's worlds |
+| Music, sound, sky, light, haze, water | one disc world's music; four skies | sounds, lights and haze for the user's worlds; the disc's own water looks |
 | Movies | none | playing one of the disc's movies from an event |
 
 Everything placed from the disc already behaves as in the game (the same records, models, animations, AI and
@@ -448,6 +474,18 @@ test cursor (NEOPETS_EDITOR_TEST) clicks them as the mouse does.
   is down (`Play::added_down`), else when it leaves the play. `enter_flat` sets a user's world's
   music (`World::music`, selector 0), and `Editor::apply` keeps it in step while editing.
 
+- **Breakables, hills and water** (`play/quests.rs`, `added_view`, `quest_view`): `apply_edits` fills
+  `World::user_breaks`, `user_hills` (bumping `land_gen` when they change) and `user_waters`, and appends each deep
+  water's back point to `World::entries` (after the world's own). `added_view::sync_user_breakables` reads each disc
+  breakable (`neopets_data::world::breakables`, its model by `build_tree`) into `Play::break_sources` and draws it;
+  `Play::user_break_step` (each tick, in `events_step`) appends copies to `World::breakables` with the matrix of
+  `break_matrix` (the user's place times the disc one's scale), the volume moved with it, script, drop and spawn
+  key cleared and number 0xFFFF; `break_one_with` calls `user_break_broken` (the reward, "Once"). The pieces are
+  read from the disc world through `World::debris_source` and `debris_packs` (`debris_view`). `World::probe` asks
+  `probe_land` (the hills' `land_height` and `land_normal` in a user's world) before the solids, then deep water
+  (kind 2, surface 8, respawn the back point's entry); the hero's step adds `wade_over` to the deep overlay test.
+  `quest_view::sync_land` builds the floor with holes and the land over the hills; `sync_water` the sheets.
+
 ## Known limits
 
 - **Floors and walls that move with an object.** A placed object's floors and walls inside the
@@ -466,6 +504,8 @@ test cursor (NEOPETS_EDITOR_TEST) clicks them as the mouse does.
 - **Events are set off by player 1 only**, by the hero's feet and his Square.
 - **Only added characters can be talked to by an event**; the level's own townsfolk keep their own
   talks.
+- **Hills are for the user's worlds.** A disc world's ground is its own grid: a hill placed there is kept in the
+  file but not made (the editor says so).
 - **Values and quests belong to the save.** A new game starts with none; a save made before this
   part has none.
 - **The user's worlds are flat**: their floor is one plane, with solids and added models for the

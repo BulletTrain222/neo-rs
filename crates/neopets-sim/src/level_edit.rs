@@ -39,7 +39,14 @@
 //! the save screen); `door ID go PACK POINT [exit] at ... turn ... size W H D` (or `warp PACK ENTRY`) a door that
 //! shows the game's "Enter" (or "Exit") prompt and takes the hero there on Square; `chest ID PACK GROUP [item N COUNT
 //! | money N] at ... turn ...` a chest that looks like chest GROUP of world PACK on the disc and opens as the game's
-//! chests open, once in the saved game.
+//! chests open, once in the saved game; `breakable ID PACK INDEX [item N COUNT | money N] [once] at ... turn ...` a
+//! thing that looks like breakable INDEX of world PACK and breaks as the game's breakables break, dropping its reward.
+//!
+//! The land of a user's world: `hill ID SHAPE at ... turn ... size W H D` raises the ground over a W by D footprint by
+//! H in the shape (`HILL_SHAPES`; a dip and a pit go down), hills adding up where they meet; `water ID wade|deep [back
+//! N] at ... turn ... size W 1 D` a sheet of water W by D whose surface is at the place's height: wading water can be
+//! walked through (deeper than the game's limit it drowns, as the game's deep pools), deep water is the game's deadly
+//! water (falling in, the hero comes back at point N, 0 the world's start, with 5 HP less; with no point, game over).
 //!
 //! Events (this build's own quests): what sets one off (`box` or `cylinder`: walking into its area; `talk N`,
 //! `pickup N`, `defeat N`: an added character talked to, an added item picked up, an added character defeated;
@@ -315,6 +322,9 @@ pub enum Piece {
     Save(SavePoint),
     Door(Door),
     Chest(Chest),
+    Breakable(Breakable),
+    Hill(Hill),
+    Water(Water),
 }
 
 impl Piece {
@@ -329,6 +339,9 @@ impl Piece {
             Piece::Save(x) => &x.place,
             Piece::Door(x) => &x.place,
             Piece::Chest(x) => &x.place,
+            Piece::Breakable(x) => &x.place,
+            Piece::Hill(x) => &x.place,
+            Piece::Water(x) => &x.place,
         }
     }
 
@@ -342,6 +355,9 @@ impl Piece {
             Piece::Save(x) => &mut x.place,
             Piece::Door(x) => &mut x.place,
             Piece::Chest(x) => &mut x.place,
+            Piece::Breakable(x) => &mut x.place,
+            Piece::Hill(x) => &mut x.place,
+            Piece::Water(x) => &mut x.place,
         }
     }
 }
@@ -372,6 +388,104 @@ pub struct Chest {
     pub group: u32,
     pub place: Place,
     pub reward: Reward,
+}
+
+/// A breakable: it looks like breakable `index` (an entry of the type-29 placed-object chunk's second list) of world
+/// `pack` on the disc and breaks as the game's own breakables break (SPEC-0048 Break routes: the hero's swing, a
+/// landing, a shot; its element gate, pieces, cue and blast), dropping its reward where it stood; with `once` it stays
+/// broken in the saved game, otherwise it is whole again when the world is entered again.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Breakable {
+    pub pack: u32,
+    pub index: u32,
+    pub place: Place,
+    pub reward: Reward,
+    pub once: bool,
+}
+
+/// The shapes a hill can have: a round hill, a hill with a flat top, a round dip, a pit with a flat bottom.
+pub const HILL_SHAPES: [&str; 4] = ["round", "flat", "dip", "pit"];
+/// How far a hill may rise or sink, and how wide it may be.
+pub const HILL_HEIGHT: f32 = 200.0;
+pub const HILL_WIDTH: (f32, f32) = (1.0, 1000.0);
+
+/// A hill of the ground of a user's world (this build's own): over its footprint, `size[0]` by `size[2]` turned by its
+/// yaw, the ground rises by its shape's height times `size[1]` (a dip or a pit sinks instead). Its place's height is
+/// not used: hills stand on the floor, and add up where they meet.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Hill {
+    pub place: Place,
+    pub shape: u32,
+}
+
+impl Hill {
+    /// How far it raises (or lowers) the ground at (x, z).
+    pub fn lift(&self, x: f32, z: f32) -> f32 {
+        let (yaw_s, yaw_c) = self.place.turn[0].to_radians().sin_cos();
+        let (dx, dz) = (x - self.place.at[0], z - self.place.at[2]);
+        // Along the place's x and z axes (yaw only).
+        let (lx, lz) = (dx * yaw_c - dz * yaw_s, dx * yaw_s + dz * yaw_c);
+        let (u, v) = (lx / (self.place.size[0] * 0.5).max(0.01), lz / (self.place.size[2] * 0.5).max(0.01));
+        let r = u.hypot(v);
+        if r >= 1.0 {
+            return 0.0;
+        }
+        let round = |r: f32| 0.5 * (1.0 + (std::f32::consts::PI * r).cos());
+        // A flat top over the inner half, then the round fall to the edge.
+        let flat = |r: f32| if r <= 0.5 { 1.0 } else { round((r - 0.5) / 0.5) };
+        let h = self.place.size[1];
+        match self.shape {
+            1 => h * flat(r),
+            2 => -h * round(r),
+            3 => -h * flat(r),
+            _ => h * round(r),
+        }
+    }
+
+    /// The square on the ground that holds its footprint: (lowest x, lowest z, highest x, highest z).
+    pub fn bounds(&self) -> [f32; 4] {
+        let (s, c) = self.place.turn[0].to_radians().sin_cos();
+        let (a, b) = (self.place.size[0] * 0.5, self.place.size[2] * 0.5);
+        let (ex, ez) = ((a * c).abs() + (b * s).abs(), (a * s).abs() + (b * c).abs());
+        let [x, _, z] = self.place.at;
+        [x - ex, z - ez, x + ex, z + ez]
+    }
+}
+
+/// The ground's height at (x, z) of a user's world: the floor's 0 plus every hill's lift; and its normal, from the
+/// heights a little to each side.
+pub fn land_height(hills: &[Hill], x: f32, z: f32) -> f32 {
+    hills.iter().map(|h| h.lift(x, z)).sum()
+}
+
+pub fn land_normal(hills: &[Hill], x: f32, z: f32) -> Vec3 {
+    const E: f32 = 0.05;
+    let gx = (land_height(hills, x + E, z) - land_height(hills, x - E, z)) / (2.0 * E);
+    let gz = (land_height(hills, x, z + E) - land_height(hills, x, z - E)) / (2.0 * E);
+    let l = (gx * gx + 1.0 + gz * gz).sqrt();
+    [-gx / l, 1.0 / l, -gz / l]
+}
+
+/// A sheet of water, `size[0]` by `size[2]` turned by its yaw, its surface at its place's height. Wading water is
+/// drawn and walked through (the game's linked-overlay water: more than the game's 2.3 over the hero drowns him and his
+/// partner, SPEC-0055 section 9); deep water is the game's deadly water (SPEC-0055 8A: ground of kind 2 with the
+/// deep-water surface word 8: the hero falls in with the splash, and comes back at point `back` (0 the world's start)
+/// with 5 HP less, or with no point the game is over).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Water {
+    pub place: Place,
+    pub deep: bool,
+    pub back: Option<u32>,
+}
+
+impl Water {
+    /// Whether (x, z) is over it.
+    pub fn covers(&self, x: f32, z: f32) -> bool {
+        let (s, c) = self.place.turn[0].to_radians().sin_cos();
+        let (dx, dz) = (x - self.place.at[0], z - self.place.at[2]);
+        let (lx, lz) = (dx * c - dz * s, dx * s + dz * c);
+        lx.abs() <= self.place.size[0] * 0.5 && lz.abs() <= self.place.size[2] * 0.5
+    }
 }
 
 /// What a chest gives when it opens.
@@ -643,6 +757,32 @@ impl Edits {
                         }
                     }
                     s.push_str(&place_text(&c.place, false));
+                }
+                Piece::Breakable(b) => {
+                    let _ = write!(s, "breakable {id} {} {}", b.pack, b.index);
+                    match b.reward {
+                        Reward::Nothing => {}
+                        Reward::Item { id, count } => {
+                            let _ = write!(s, " item {id} {count}");
+                        }
+                        Reward::Money(n) => {
+                            let _ = write!(s, " money {n}");
+                        }
+                    }
+                    if b.once {
+                        s.push_str(" once");
+                    }
+                    s.push_str(&place_text(&b.place, false));
+                }
+                Piece::Hill(h) => {
+                    let _ = write!(s, "hill {id} {}{}", HILL_SHAPES[(h.shape as usize).min(HILL_SHAPES.len() - 1)], place_text(&h.place, true));
+                }
+                Piece::Water(w) => {
+                    let _ = write!(s, "water {id} {}", if w.deep { "deep" } else { "wade" });
+                    if let (true, Some(n)) = (w.deep, w.back) {
+                        let _ = write!(s, " back {n}");
+                    }
+                    s.push_str(&place_text(&w.place, true));
                 }
             }
             s.push('\n');
@@ -997,7 +1137,7 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                 return Err(format!("scenery {} {} {} is listed twice", key.tree, key.leaf, key.piece));
             }
         }
-        "add" | "solid" | "event" | "point" | "path" | "savepoint" | "door" | "chest" => {
+        "add" | "solid" | "event" | "point" | "path" | "savepoint" | "door" | "chest" | "breakable" | "hill" | "water" => {
             let id: u32 = c.number("the id")?;
             if id == 0 {
                 return Err("ids start at 1".into());
@@ -1109,6 +1249,49 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                     let place = c.place()?;
                     c.end()?;
                     Piece::Chest(Chest { pack, group, place, reward })
+                }
+                "breakable" => {
+                    let (pack, index) = (c.number("the breakable's world")?, c.number("the breakable's number")?);
+                    let reward = match c.peek_bare() {
+                        Some("item") => {
+                            c.at += 1;
+                            Reward::Item { id: c.number("the item")?, count: c.number("how many")? }
+                        }
+                        Some("money") => {
+                            c.at += 1;
+                            Reward::Money(c.number("the NeoPoints")?)
+                        }
+                        _ => Reward::Nothing,
+                    };
+                    let once = c.peek_bare() == Some("once");
+                    if once {
+                        c.at += 1;
+                    }
+                    let place = c.place()?;
+                    c.end()?;
+                    Piece::Breakable(Breakable { pack, index, place, reward, once })
+                }
+                "hill" => {
+                    let w = c.bare("a hill's shape")?;
+                    let shape = HILL_SHAPES.iter().position(|g| *g == w).ok_or_else(|| format!("\"{w}\" isn't a hill's shape ({})", HILL_SHAPES.join(", ")))? as u32;
+                    let place = c.place()?;
+                    c.end()?;
+                    Piece::Hill(Hill { place, shape })
+                }
+                "water" => {
+                    let deep = match c.bare("wade or deep")?.as_str() {
+                        "wade" => false,
+                        "deep" => true,
+                        w => return Err(format!("water is \"wade\" or \"deep\", not \"{w}\"")),
+                    };
+                    let mut back = None;
+                    if c.peek_bare() == Some("back") {
+                        c.at += 1;
+                        back = Some(c.number("the point")?);
+                    }
+                    let place = c.place()?;
+                    c.end()?;
+                    Piece::Water(Water { place, deep, back })
                 }
                 _ => {
                     let (trigger, shape) = match c.peek_bare() {
@@ -1868,6 +2051,10 @@ door 8 go 91001 2 exit at 0 0 12 turn 90 0 0 size 3 4 1
 chest 9 951 0 item 55 2 at -4 0 6 turn 45 0 0
 chest 10 947 3 money 50 at 4 0 6
 door 11 warp 951 0 at 0 0 -12 size 3 4 1
+breakable 12 909 3 money 20 once at 6 0 -6 turn 30 0 0
+hill 13 flat at 20 0 20 turn 45 0 0 size 30 6 20
+water 14 deep back 0 at -20 -1 0 size 12 1 8
+water 15 wade at -40 0 0 size 6 1 6
 event 4 box at 5 1 5 size 2 2 2 once if flag 300 off do show 2; flag 300 on; text \"Look out!\\nRun.\"
 ";
 
@@ -1915,7 +2102,47 @@ event 4 box at 5 1 5 size 2 2 2 once if flag 300 off do show 2; flag 300 on; tex
             Piece::Chest(Chest { pack: 951, group: 0, place: Place { at: [-4.0, 0.0, 6.0], turn: [45.0, 0.0, 0.0], size: [1.0; 3] }, reward: Reward::Item { id: 55, count: 2 } })
         );
         assert!(matches!(&e.pieces[&10], Piece::Chest(c) if c.reward == Reward::Money(50) && c.pack == 947 && c.group == 3));
-        assert_eq!(e.next_id(), 12);
+        assert_eq!(
+            e.pieces[&12],
+            Piece::Breakable(Breakable { pack: 909, index: 3, place: Place { at: [6.0, 0.0, -6.0], turn: [30.0, 0.0, 0.0], size: [1.0; 3] }, reward: Reward::Money(20), once: true })
+        );
+        assert_eq!(e.pieces[&13], Piece::Hill(Hill { place: Place { at: [20.0, 0.0, 20.0], turn: [45.0, 0.0, 0.0], size: [30.0, 6.0, 20.0] }, shape: 1 }));
+        assert!(matches!(&e.pieces[&14], Piece::Water(w) if w.deep && w.back == Some(0) && w.place.at[1] == -1.0));
+        assert!(matches!(&e.pieces[&15], Piece::Water(w) if !w.deep && w.back.is_none()));
+        assert_eq!(e.next_id(), 16);
+    }
+
+    #[test]
+    fn hills_rise_and_add_up() {
+        let hill = |shape: u32, at: [f32; 3], size: [f32; 3]| Hill { place: Place { at, turn: [0.0; 3], size }, shape };
+        let round = hill(0, [0.0; 3], [10.0, 4.0, 10.0]);
+        // The top in the middle, nothing at and past the edge, smooth on the way.
+        assert!((round.lift(0.0, 0.0) - 4.0).abs() < 1e-5);
+        assert!((round.lift(2.5, 0.0) - 2.0).abs() < 1e-4);
+        assert_eq!(round.lift(5.0, 0.0), 0.0);
+        assert_eq!(round.lift(9.0, 9.0), 0.0);
+        // A flat top over its inner half.
+        let flat = hill(1, [0.0; 3], [10.0, 3.0, 10.0]);
+        assert_eq!(flat.lift(2.4, 0.0), 3.0);
+        assert!(flat.lift(4.0, 0.0) < 3.0);
+        // A dip and a pit go down.
+        assert!((hill(2, [0.0; 3], [10.0, 2.0, 10.0]).lift(0.0, 0.0) + 2.0).abs() < 1e-5);
+        assert_eq!(hill(3, [0.0; 3], [10.0, 2.0, 10.0]).lift(1.0, 1.0), -2.0);
+        // Its place's height is not used, and hills add up.
+        let high = hill(0, [0.0, 50.0, 0.0], [10.0, 4.0, 10.0]);
+        assert!((land_height(&[round, high], 0.0, 0.0) - 8.0).abs() < 1e-5);
+        // Level at the top, leaning away from the middle on the side.
+        assert!(land_normal(&[round], 0.0, 0.0)[1] > 0.999);
+        assert!(land_normal(&[round], 2.5, 0.0)[0] > 0.3);
+        // A long hill turned 90 degrees lies along z.
+        let long = Hill { place: Place { at: [0.0; 3], turn: [90.0, 0.0, 0.0], size: [20.0, 1.0, 2.0] }, shape: 0 };
+        assert!(long.lift(0.0, 8.0) > 0.0);
+        assert_eq!(long.lift(8.0, 0.0), 0.0);
+        let [x0, z0, x1, z1] = long.bounds();
+        assert!((x0 + 1.0).abs() < 1e-4 && (x1 - 1.0).abs() < 1e-4 && (z0 + 10.0).abs() < 1e-4 && (z1 - 10.0).abs() < 1e-4);
+        // Water covers its turned rectangle.
+        let w = Water { place: Place { at: [0.0; 3], turn: [90.0, 0.0, 0.0], size: [20.0, 1.0, 2.0] }, deep: true, back: None };
+        assert!(w.covers(0.5, 9.0) && !w.covers(9.0, 0.5));
     }
 
     #[test]

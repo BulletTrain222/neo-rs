@@ -169,6 +169,15 @@ pub(crate) enum Hit {
     ChestGives,
     ChestA,
     ChestB,
+    /// The + menu's breakable, hill and water; the Chest section's "Once" (for a breakable); the Hill
+    /// section's shape; the Water section's kind and where the hero comes back.
+    CreateBreak,
+    CreateHill,
+    CreateWater,
+    BreakOnce,
+    HillShape,
+    WaterKind,
+    WaterBack,
 }
 
 /// A text the panels keep up to date.
@@ -215,6 +224,11 @@ pub(crate) enum Txt {
     ChestA,
     ChestALabel,
     ChestB,
+    ChestTitle,
+    BreakOnce,
+    HillShape,
+    WaterKind,
+    WaterBack,
 }
 
 /// A part shown, hidden or moved.
@@ -252,6 +266,11 @@ pub(crate) enum Bit {
     Chest,
     ChestA,
     ChestB,
+    /// The Chest section's "Once" row (a breakable's), the Hill and Water sections, and the deep water's row.
+    BreakOnce,
+    Hill,
+    Water,
+    WaterBack,
 }
 
 /// One of the picked event area's values that can be typed: its flag test's number, or action k's first or second.
@@ -297,8 +316,10 @@ pub(crate) enum Kind {
     Solid,
     Event,
     Path,
-    /// The game's own pieces: save points, doors and chests.
+    /// The game's own pieces: save points, doors, chests and breakables.
     Game,
+    /// Hills and water.
+    Land,
 }
 
 impl Kind {
@@ -314,6 +335,7 @@ impl Kind {
             Kind::Event => EVENT_COLOR,
             Kind::Path => Color::srgb(0.85, 0.70, 0.45),
             Kind::Game => crate::level_editor::GAME_COLOR,
+            Kind::Land => crate::level_editor::LAND_COLOR,
         }
     }
 }
@@ -530,7 +552,7 @@ pub(crate) fn spawn(commands: &mut Commands) {
             GlobalZIndex(5020),
         ))
         .with_children(|m| {
-            for (label, hit) in [("Box (a solid)", Hit::CreateBox), ("Ramp (a solid)", Hit::CreateRamp), ("Invisible wall", Hit::CreateWall), ("Save point", Hit::CreateSave), ("Door", Hit::CreateDoor), ("Chest", Hit::CreateChest), ("Walking path", Hit::CreatePath), ("Event area (box)", Hit::CreateEventBox), ("Event area (cylinder)", Hit::CreateEventCylinder), ("Event (talk, pickup, ...)", Hit::CreateEventWhen), ("Entry point", Hit::CreatePoint), ("New world", Hit::CreateWorld)] {
+            for (label, hit) in [("Box (a solid)", Hit::CreateBox), ("Ramp (a solid)", Hit::CreateRamp), ("Invisible wall", Hit::CreateWall), ("Save point", Hit::CreateSave), ("Door", Hit::CreateDoor), ("Chest", Hit::CreateChest), ("Breakable", Hit::CreateBreak), ("Hill", Hit::CreateHill), ("Water", Hit::CreateWater), ("Walking path", Hit::CreatePath), ("Event area (box)", Hit::CreateEventBox), ("Event area (cylinder)", Hit::CreateEventCylinder), ("Event (talk, pickup, ...)", Hit::CreateEventWhen), ("Entry point", Hit::CreatePoint), ("New world", Hit::CreateWorld)] {
                 m.spawn((Node { height: px(ROW_H), padding: UiRect::horizontal(px(8)), align_items: AlignItems::Center, ..default() }, BackgroundColor(Color::NONE), hit)).with_children(|r| {
                     r.spawn((Text::new(label), font(12.0), TextColor(TEXT), TextLayout::no_wrap()));
                 });
@@ -660,7 +682,7 @@ pub(crate) fn spawn(commands: &mut Commands) {
                 // A chest's settings: which of the disc's chests it looks like and what it gives.
                 body.spawn((Node { flex_direction: FlexDirection::Column, row_gap: px(3), margin: UiRect::top(px(8)), ..default() }, Bit::Chest)).with_children(|t| {
                     t.spawn((Node { height: px(22), flex_direction: FlexDirection::Row, align_items: AlignItems::Center, padding: UiRect::left(px(6)), ..default() }, BackgroundColor(TAB))).with_children(|h| {
-                        h.spawn((Text::new("Chest"), font(13.0), TextColor(TEXT), TextLayout::no_wrap()));
+                        h.spawn((Text::new("Chest"), font(13.0), TextColor(TEXT), TextLayout::no_wrap(), Txt::ChestTitle));
                     });
                     let line = || Node { height: px(22), flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(6), ..default() };
                     let label = |r: &mut ChildSpawnerCommands, s: &str, txt: Option<Txt>| {
@@ -686,6 +708,38 @@ pub(crate) fn spawn(commands: &mut Commands) {
                     t.spawn((line(), Bit::ChestB)).with_children(|r| {
                         label(r, "How many", None);
                         field(r, Some(80.0), Hit::ChestB, Txt::ChestB);
+                    });
+                    t.spawn((line(), Bit::BreakOnce)).with_children(|r| {
+                        label(r, "Once", None);
+                        button(r, "", Hit::BreakOnce, Some(Txt::BreakOnce));
+                    });
+                });
+                // A hill's shape (its size is the Transform's Scale), and a sheet of water's kind.
+                body.spawn((Node { flex_direction: FlexDirection::Column, row_gap: px(3), margin: UiRect::top(px(8)), ..default() }, Bit::Hill)).with_children(|t| {
+                    t.spawn((Node { height: px(22), flex_direction: FlexDirection::Row, align_items: AlignItems::Center, padding: UiRect::left(px(6)), ..default() }, BackgroundColor(TAB))).with_children(|h| {
+                        h.spawn((Text::new("Hill"), font(13.0), TextColor(TEXT), TextLayout::no_wrap()));
+                    });
+                    t.spawn(Node { height: px(22), flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(6), ..default() }).with_children(|r| {
+                        r.spawn((Text::new("Shape"), font(12.0), TextColor(TEXT), TextLayout::no_wrap(), Node { width: px(72), flex_shrink: 0.0, ..default() }));
+                        button(r, "", Hit::HillShape, Some(Txt::HillShape));
+                    });
+                    t.spawn((Text::new("Scale's x and z are its width, y its height (or depth). It stands on the floor."), font(11.0), TextColor(DIM)));
+                });
+                body.spawn((Node { flex_direction: FlexDirection::Column, row_gap: px(3), margin: UiRect::top(px(8)), ..default() }, Bit::Water)).with_children(|t| {
+                    t.spawn((Node { height: px(22), flex_direction: FlexDirection::Row, align_items: AlignItems::Center, padding: UiRect::left(px(6)), ..default() }, BackgroundColor(TAB))).with_children(|h| {
+                        h.spawn((Text::new("Water"), font(13.0), TextColor(TEXT), TextLayout::no_wrap()));
+                    });
+                    let line = || Node { height: px(22), flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(6), ..default() };
+                    let label = |r: &mut ChildSpawnerCommands, s: &str| {
+                        r.spawn((Text::new(s.to_string()), font(12.0), TextColor(TEXT), TextLayout::no_wrap(), Node { width: px(72), flex_shrink: 0.0, ..default() }));
+                    };
+                    t.spawn(line()).with_children(|r| {
+                        label(r, "Kind");
+                        button(r, "", Hit::WaterKind, Some(Txt::WaterKind));
+                    });
+                    t.spawn((line(), Bit::WaterBack)).with_children(|r| {
+                        label(r, "Back at");
+                        button(r, "", Hit::WaterBack, Some(Txt::WaterBack));
                     });
                 });
                 // A walking path's settings (as a Unity component), shown while it or one of its points is picked.
@@ -974,6 +1028,9 @@ fn default_name(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::A
             Some(Piece::Save(_)) => (format!("Save point {id}"), Kind::Game, false),
             Some(Piece::Door(d)) => (format!("Door {id} ({})", if d.exit { "Exit" } else { "Enter" }), Kind::Game, false),
             Some(Piece::Chest(c)) => (format!("Chest {id} ({} {})", c.pack, c.group), Kind::Game, false),
+            Some(Piece::Breakable(b)) => (format!("Breakable {id} ({} {})", b.pack, b.index), Kind::Game, false),
+            Some(Piece::Hill(h)) => (format!("Hill {id} ({})", neopets_sim::level_edit::HILL_SHAPES.get(h.shape as usize).copied().unwrap_or("round")), Kind::Land, false),
+            Some(Piece::Water(w)) => (format!("Water {id} ({})", if w.deep { "deep" } else { "wade" }), Kind::Land, false),
             Some(Piece::Path(x)) => {
                 let look = neopets_sim::level_edit::PATH_LOOKS.get(x.look as usize).copied().unwrap_or("dirt");
                 (format!("Path {id} ({look})"), Kind::Path, false)
@@ -1190,6 +1247,17 @@ fn commit_ev_typing(ed: &mut Editor, play: &mut crate::play::Play) {
     }
 }
 
+/// The picked chest's or breakable's reward.
+fn picked_reward(ed: &Editor) -> Option<neopets_sim::level_edit::Reward> {
+    picked_chest(ed).map(|(_, c)| c.reward).or_else(|| picked_breakable(ed).map(|(_, b)| b.reward))
+}
+
+/// The picked hill or water.
+fn picked_piece(ed: &Editor) -> Option<&Piece> {
+    let Some(Sel::Piece(id)) = ed.selected else { return None };
+    ed.edits.pieces.get(&id)
+}
+
 /// The picked door's or chest's number `field` (None when it has none).
 fn piece_number(ed: &Editor, field: EvField) -> Option<u32> {
     use neopets_sim::level_edit::{Action as A, Reward};
@@ -1202,7 +1270,7 @@ fn piece_number(ed: &Editor, field: EvField) -> Option<u32> {
                 _ => None,
             }
         }
-        EvField::ChestA | EvField::ChestB => match (picked_chest(ed)?.1.reward, field) {
+        EvField::ChestA | EvField::ChestB => match (picked_reward(ed)?, field) {
             (Reward::Item { id, .. }, EvField::ChestA) => Some(id),
             (Reward::Item { count, .. }, _) => Some(count),
             (Reward::Money(n), EvField::ChestA) => Some(n),
@@ -1224,7 +1292,7 @@ fn set_piece_number(ed: &mut Editor, play: &mut crate::play::Play, field: EvFiel
             (A::Go { point: n, .. } | A::Warp { entry: n, .. }, EvField::DoorWhere) => *n = v,
             _ => {}
         },
-        Piece::Chest(c) => match (&mut c.reward, field) {
+        Piece::Chest(neopets_sim::level_edit::Chest { reward, .. }) | Piece::Breakable(neopets_sim::level_edit::Breakable { reward, .. }) => match (reward, field) {
             (Reward::Item { id, .. }, EvField::ChestA) => *id = v,
             (Reward::Item { count, .. }, EvField::ChestB) => *count = v.clamp(1, 20),
             (Reward::Money(n), EvField::ChestA) => *n = v,
@@ -1520,7 +1588,7 @@ pub fn ui_input(
     if ed.search.is_some() && !matches!(hit, Some(Hit::HierSearch | Hit::ProjSearch)) {
         ed.search = None;
     }
-    if !matches!(hit, Some(Hit::Create | Hit::CreateBox | Hit::CreateRamp | Hit::CreateWall | Hit::CreateSave | Hit::CreateDoor | Hit::CreateChest | Hit::CreatePath | Hit::CreateEventBox | Hit::CreateEventCylinder | Hit::CreateEventWhen | Hit::CreatePoint | Hit::CreateWorld | Hit::Pane(Pane::Menu))) {
+    if !matches!(hit, Some(Hit::Create | Hit::CreateBox | Hit::CreateRamp | Hit::CreateWall | Hit::CreateSave | Hit::CreateDoor | Hit::CreateChest | Hit::CreateBreak | Hit::CreateHill | Hit::CreateWater | Hit::CreatePath | Hit::CreateEventBox | Hit::CreateEventCylinder | Hit::CreateEventWhen | Hit::CreatePoint | Hit::CreateWorld | Hit::Pane(Pane::Menu))) {
         ui.menu = false;
     }
     let Some(hit) = hit else { return };
@@ -1584,6 +1652,45 @@ pub fn ui_input(
             new_chest(&mut ed, play, &camera, &win.chests);
             ui.menu = false;
         }
+        Hit::CreateBreak => {
+            new_breakable(&mut ed, play, &camera, &win.breakables);
+            ui.menu = false;
+        }
+        Hit::CreateHill => {
+            new_hill(&mut ed, play, &camera);
+            ui.menu = false;
+        }
+        Hit::CreateWater => {
+            new_water(&mut ed, play, &camera);
+            ui.menu = false;
+        }
+        Hit::BreakOnce => piece_change(&mut ed, play, |p| {
+            if let Piece::Breakable(b) = p {
+                b.once = !b.once;
+            }
+        }),
+        Hit::HillShape => piece_change(&mut ed, play, |p| {
+            if let Piece::Hill(h) = p {
+                h.shape = (h.shape + 1) % neopets_sim::level_edit::HILL_SHAPES.len() as u32;
+            }
+        }),
+        Hit::WaterKind => piece_change(&mut ed, play, |p| {
+            if let Piece::Water(w) = p {
+                w.deep = !w.deep;
+            }
+        }),
+        Hit::WaterBack => {
+            // The world's start, then each entry point, then nowhere (the game is over).
+            let mut ways: Vec<Option<u32>> = vec![Some(0)];
+            ways.extend(ed.edits.pieces.iter().filter(|(_, p)| matches!(p, Piece::Point(_))).map(|(id, _)| Some(*id)));
+            ways.push(None);
+            piece_change(&mut ed, play, |p| {
+                if let Piece::Water(w) = p {
+                    let k = ways.iter().position(|b| *b == w.back).map_or(0, |k| (k + 1) % ways.len());
+                    w.back = ways[k];
+                }
+            });
+        }
         Hit::DoorBy => piece_change(&mut ed, play, |p| {
             if let Piece::Door(d) = p {
                 d.to = match d.to {
@@ -1600,11 +1707,12 @@ pub fn ui_input(
         }),
         Hit::DoorWorld => ev_click(&mut ed, play, EvField::DoorWorld),
         Hit::DoorWhere => ev_click(&mut ed, play, EvField::DoorWhere),
+        Hit::ChestBack | Hit::ChestOn if picked_breakable(&ed).is_some() => breakable_look(&mut ed, play, &win.breakables, hit == Hit::ChestBack),
         Hit::ChestBack | Hit::ChestOn => chest_look(&mut ed, play, &win.chests, hit == Hit::ChestBack),
         Hit::ChestGives => piece_change(&mut ed, play, |p| {
-            if let Piece::Chest(c) = p {
+            if let Piece::Chest(neopets_sim::level_edit::Chest { reward, .. }) | Piece::Breakable(neopets_sim::level_edit::Breakable { reward, .. }) = p {
                 use neopets_sim::level_edit::Reward;
-                c.reward = match c.reward {
+                *reward = match *reward {
                     Reward::Nothing => Reward::Item { id: 12, count: 1 },
                     Reward::Item { .. } => Reward::Money(50),
                     Reward::Money(_) => Reward::Nothing,
@@ -2010,6 +2118,10 @@ pub fn ui_show(
                             Some(Piece::Save(_)) => "Save point (the game's own)".to_string(),
                             Some(Piece::Door(_)) => "Door (the game's door prompt and travel)".to_string(),
                             Some(Piece::Chest(_)) => "Chest (a disc chest, opened as the game's)".to_string(),
+                            Some(Piece::Breakable(_)) => "Breakable (a disc breakable, broken as the game's)".to_string(),
+                            Some(Piece::Hill(_)) => "Hill (raises or lowers your world's ground)".to_string(),
+                            Some(Piece::Water(w)) if w.deep => "Deep water (the game's deadly water)".to_string(),
+                            Some(Piece::Water(_)) => "Wading water".to_string(),
                             None => String::new(),
                         },
                         Sel::PathPoint(..) => "A point of a walking path".to_string(),
@@ -2077,6 +2189,43 @@ pub fn ui_show(
                     _ => (String::new(), DIM),
                 }
             }
+            Txt::ChestLook if picked_breakable(ed).is_some() => (
+                match picked_breakable(ed) {
+                    Some((_, b)) => match win.breakables.iter().find(|&&(p, i, _)| (p, i) == (b.pack, b.index)) {
+                        Some((_, i, area)) => {
+                            let short: String = area.chars().take(16).collect();
+                            format!("{short}{} {i}", if short.len() < area.len() { ".." } else { "" })
+                        }
+                        None => format!("World {} {}", b.pack, b.index),
+                    },
+                    None => String::new(),
+                },
+                TEXT,
+            ),
+            Txt::ChestTitle => ((if picked_breakable(ed).is_some() { "Breakable" } else { "Chest" }).to_string(), TEXT),
+            Txt::BreakOnce => ((if picked_breakable(ed).is_some_and(|(_, b)| b.once) { "Yes: stays broken (saved)" } else { "No: whole again next visit" }).to_string(), TEXT),
+            Txt::HillShape => match picked_piece(ed) {
+                Some(Piece::Hill(h)) => {
+                    let n = crate::level_editor::hill_shape_name(h.shape);
+                    (format!("{}{}", n[..1].to_uppercase(), &n[1..]), TEXT)
+                }
+                _ => (String::new(), DIM),
+            },
+            Txt::WaterKind => match picked_piece(ed) {
+                Some(Piece::Water(w)) => ((if w.deep { "Deep (deadly)" } else { "Wade (shallow)" }).to_string(), TEXT),
+                _ => (String::new(), DIM),
+            },
+            Txt::WaterBack => match picked_piece(ed) {
+                Some(Piece::Water(w)) => (
+                    match w.back {
+                        Some(0) => "The world's start".to_string(),
+                        Some(n) => format!("Entry point {n}"),
+                        None => "Nowhere: game over".to_string(),
+                    },
+                    TEXT,
+                ),
+                _ => (String::new(), DIM),
+            },
             Txt::ChestLook => (
                 match picked_chest(ed) {
                     Some((_, c)) => match win.chests.iter().find(|&&(p, g, _)| (p, g) == (c.pack, c.group)) {
@@ -2091,7 +2240,7 @@ pub fn ui_show(
                 TEXT,
             ),
             Txt::ChestGives => (
-                match picked_chest(ed).map(|(_, c)| c.reward) {
+                match picked_reward(ed) {
                     Some(neopets_sim::level_edit::Reward::Item { .. }) => "An item",
                     Some(neopets_sim::level_edit::Reward::Money(_)) => "NeoPoints",
                     Some(_) => "Nothing",
@@ -2100,7 +2249,7 @@ pub fn ui_show(
                 .to_string(),
                 TEXT,
             ),
-            Txt::ChestALabel => (if matches!(picked_chest(ed).map(|(_, c)| c.reward), Some(neopets_sim::level_edit::Reward::Money(_))) { "NeoPoints" } else { "Item" }.to_string(), TEXT),
+            Txt::ChestALabel => (if matches!(picked_reward(ed), Some(neopets_sim::level_edit::Reward::Money(_))) { "NeoPoints" } else { "Item" }.to_string(), TEXT),
             Txt::SolidSeen => match ed.selected.and_then(|s| if let Sel::Piece(id) = s { ed.edits.pieces.get(&id) } else { None }) {
                 Some(Piece::Solid(s)) => ((if s.invisible { "No (invisible)" } else { "Yes" }).to_string(), TEXT),
                 _ => (String::new(), DIM),
@@ -2178,7 +2327,7 @@ pub fn ui_show(
             Hit::Pivot | Hit::Space | Hit::Play | Hit::Step | Hit::Close | Hit::Reset | Hit::Floor | Hit::Copy | Hit::Delete => pressed(false),
             Hit::EvShape | Hit::EvOnce | Hit::ActKind(_) | Hit::ActDel(_) | Hit::ActAdd | Hit::TestKind(_) | Hit::TestOp(_) | Hit::TestDel(_) | Hit::TestAdd | Hit::CreateEventWhen | Hit::CreatePoint | Hit::CreateWorld | Hit::WorldGround | Hit::WorldSky | Hit::WorldStart => pressed(false),
             Hit::PathLook | Hit::PathLoop | Hit::PathAdd | Hit::PathDel | Hit::Walks | Hit::WorldMusic | Hit::SolidSeen => pressed(false),
-            Hit::DoorBy | Hit::DoorPrompt | Hit::ChestBack | Hit::ChestOn | Hit::ChestGives => pressed(false),
+            Hit::DoorBy | Hit::DoorPrompt | Hit::ChestBack | Hit::ChestOn | Hit::ChestGives | Hit::BreakOnce | Hit::HillShape | Hit::WaterKind | Hit::WaterBack => pressed(false),
             Hit::WorldName | Hit::EvTarget | Hit::TestA(_) | Hit::TestB(_) | Hit::ActA(_) | Hit::ActB(_) | Hit::Rename | Hit::PathWidth | Hit::DoorWorld | Hit::DoorWhere | Hit::ChestA | Hit::ChestB => {
                 let field = match *h {
                     Hit::WorldName => EvField::WorldName,
@@ -2202,7 +2351,7 @@ pub fn ui_show(
                     FIELD
                 }
             }
-            Hit::CreateBox | Hit::CreateRamp | Hit::CreateWall | Hit::CreateSave | Hit::CreateDoor | Hit::CreateChest | Hit::CreatePath | Hit::CreateEventBox | Hit::CreateEventCylinder => {
+            Hit::CreateBox | Hit::CreateRamp | Hit::CreateWall | Hit::CreateSave | Hit::CreateDoor | Hit::CreateChest | Hit::CreateBreak | Hit::CreateHill | Hit::CreateWater | Hit::CreatePath | Hit::CreateEventBox | Hit::CreateEventCylinder => {
                 if hover {
                     SELECTED
                 } else {
@@ -2279,9 +2428,13 @@ pub fn ui_show(
             Bit::TurnSize => !matches!(ed.selected, Some(Sel::PathPoint(..))),
             Bit::Solid => ed.selected.and_then(|s| if let Sel::Piece(id) = s { ed.edits.pieces.get(&id) } else { None }).is_some_and(|p| matches!(p, Piece::Solid(_))),
             Bit::Door => picked_door(ed).is_some(),
-            Bit::Chest => picked_chest(ed).is_some(),
-            Bit::ChestA => picked_chest(ed).is_some_and(|(_, c)| c.reward != neopets_sim::level_edit::Reward::Nothing),
-            Bit::ChestB => picked_chest(ed).is_some_and(|(_, c)| matches!(c.reward, neopets_sim::level_edit::Reward::Item { .. })),
+            Bit::Chest => picked_chest(ed).is_some() || picked_breakable(ed).is_some(),
+            Bit::ChestA => picked_reward(ed).is_some_and(|r| r != neopets_sim::level_edit::Reward::Nothing),
+            Bit::ChestB => matches!(picked_reward(ed), Some(neopets_sim::level_edit::Reward::Item { .. })),
+            Bit::BreakOnce => picked_breakable(ed).is_some(),
+            Bit::Hill => matches!(picked_piece(ed), Some(Piece::Hill(_))),
+            Bit::Water => matches!(picked_piece(ed), Some(Piece::Water(_))),
+            Bit::WaterBack => matches!(picked_piece(ed), Some(Piece::Water(w)) if w.deep),
             Bit::Walks => ed.selected.and_then(|s| if let Sel::Piece(id) = s { ed.added(id) } else { None }).is_some_and(|a| matches!(a.thing, Thing::Character { .. })),
             Bit::Marquee => match ed.marquee {
                 Some((a, b)) => {

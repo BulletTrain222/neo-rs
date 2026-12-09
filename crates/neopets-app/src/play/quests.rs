@@ -104,6 +104,7 @@ impl Play {
             return;
         }
         self.user_chest_step();
+        self.user_break_step();
         if !self.world.user_events.is_empty() {
             let feet = self.player.loco.position();
             let events = std::mem::take(&mut self.world.user_events);
@@ -598,6 +599,77 @@ impl Play {
 
     /// A user's chest's reward (SPEC-0048 Lock chests, step 6, with the user's reward for the placement's): dropped
     /// at the drop point flying back toward the hero, each 0.4 s after the one before, as the game drops a chest's.
+    /// The level editor's breakables of this world joined to its own (after them), once their disc breakables are read:
+    /// each a copy of its disc breakable (its look, volume, pieces, element, material and blast) at its place, turned with
+    /// it, with no script, drop placement or spawn key of its own world, and its body touch firing no trigger. So the
+    /// game's break routes (SPEC-0048) meet them as any other. Built again when they change, keeping the state of the
+    /// unchanged; one broken `once` stays broken in the saved game.
+    pub(super) fn user_break_step(&mut self) {
+        let pack = self.world.pack;
+        let want: Vec<(u32, le::Breakable)> = self.world.user_breaks.iter().filter(|(_, b)| matches!(self.break_sources.get(&(b.pack, b.index)), Some(Some(_)))).map(|(&id, b)| (id, *b)).collect();
+        if want == self.world.user_break_built {
+            return;
+        }
+        let own = self.world.breakables.len().saturating_sub(self.world.user_break_built.len());
+        let was: HashMap<u32, (le::Breakable, i32)> = self.world.user_break_built.iter().zip(self.world.breakables.get(own..).unwrap_or(&[])).map(|((id, p), b)| (*id, (*p, b.state))).collect();
+        self.world.breakables.truncate(own);
+        for (id, p) in &want {
+            let Some(Some(src)) = self.break_sources.get(&(p.pack, p.index)) else { continue };
+            let m = break_matrix(src, &p.place);
+            let t = m * bevy::math::Mat4::from_cols_array(&src.matrix).inverse();
+            let mut b = (**src).clone();
+            b.matrix = m.to_cols_array();
+            if let Some(v) = b.volume.as_mut() {
+                let dir = |a: [f32; 3]| t.transform_vector3(a.into()).normalize_or_zero().to_array();
+                v.centre = t.transform_point3(v.centre.into()).to_array();
+                v.axis = dir(v.axis);
+                v.axes = v.axes.map(dir);
+                v.number = u16::MAX;
+            }
+            b.script = -1;
+            b.drop = -1;
+            b.spawn_key = -1;
+            // Its mesh is a range of its own world's bytes: the editor's view draws it (`added_view`).
+            b.mesh = None;
+            b.state = if p.once && self.progress.ran.contains(&(pack, *id)) { 2 } else { was.get(id).filter(|w| w.0 == *p).map_or(1, |w| w.1) };
+            self.world.breakables.push(b);
+        }
+        self.world.user_break_built = want;
+    }
+
+    /// Breakable `i` of this world has just broken: when it is the level editor's, its reward drops where it stood as
+    /// an enemy's carried NeoPoints drop (SPEC-0021 Part D: s 0.25 and 1.0, no spacing), and one broken `once` is kept
+    /// in the saved game.
+    pub(super) fn user_break_broken(&mut self, i: usize) {
+        let own = self.world.breakables.len().saturating_sub(self.world.user_break_built.len());
+        let Some(&(id, p)) = i.checked_sub(own).and_then(|k| self.world.user_break_built.get(k)) else { return };
+        let pack = self.world.pack;
+        let at = self.world.breakables[i].position();
+        if p.once {
+            self.progress.ran.insert((pack, id));
+        }
+        let spawn = |id: u16, charm: bool| neopets_sim::items::Spawn { id, point: at, placed: false, charm, s0: 0.25, s1: 1.0, delay: 0.0, larg: -1.0, direction: None, flag: 0, map: 0, price: 0 };
+        match p.reward {
+            le::Reward::Nothing => {}
+            le::Reward::Item { id, count } => {
+                if let Ok(id) = u16::try_from(id) {
+                    let charm = self.item_kind(id) == 17;
+                    for _ in 0..count.min(20) {
+                        self.spawn_item(pack, spawn(id, charm));
+                    }
+                }
+            }
+            le::Reward::Money(n) => {
+                for id in neopets_sim::items::coin_split(n.min(i32::MAX as u32) as i32, &self.coins.0, &self.coins.1) {
+                    self.spawn_item(pack, spawn(id, false));
+                }
+            }
+        }
+        if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+            println!("      BREAKABLE {id} of {pack} broken on tick {} at {at:?}, reward {:?}", self.ticks, p.reward);
+        }
+    }
+
     pub(super) fn user_chest_reward(&mut self) {
         let Some((a, d, reward)) = self.chest_drop.take() else { return };
         let pack = self.world.pack;
@@ -642,4 +714,11 @@ pub fn door_plane(place: &le::Place) -> TeleportPlane {
     let w = place.size[0].abs();
     let p = bevy::math::Vec3::from(place.at) - d * (w * 0.5);
     TeleportPlane { p: p.to_array(), f: f.to_array(), d: d.to_array(), q: [0.0, 1.0, 0.0], w, h: place.size[1].abs() }
+}
+
+/// The draw matrix of a level editor's breakable: its place (turn and position) with its disc breakable's own size.
+pub fn break_matrix(src: &neopets_data::world::Breakable, place: &le::Place) -> bevy::math::Mat4 {
+    let m = bevy::math::Mat4::from_cols_array(&src.matrix);
+    let size = bevy::math::Vec3::new(m.x_axis.truncate().length(), m.y_axis.truncate().length(), m.z_axis.truncate().length());
+    bevy::math::Mat4::from_cols_array(&le::Place { size: [1.0; 3], ..*place }.matrix()) * bevy::math::Mat4::from_scale(size)
 }
