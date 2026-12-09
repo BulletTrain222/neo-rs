@@ -1,9 +1,9 @@
-"""The public copy of this tree: everything but the level editor, which never goes to GitHub.
+"""A copy of this tree with the level editor taken out, checked to build without it.
 
-The user's rule (2026-12-08): "I dont want any of the editor stuff public at all. If I say push
-exclude the editor and everything with it." So a push no longer pulls this folder's history into
-the GitHub clone: this script makes a copy of a commit with the editor taken out, checks it, and
-copies it over the clone's files, where it is committed and pushed as one commit.
+The user's rule of 2026-12-08 ("I dont want any of the editor stuff public at all. If I say push
+exclude the editor and everything with it.") was why: a push was to send this copy rather than
+the folder's history. On 2026-12-09 the user let the editor go public, so pushes take the history
+again; the copy and its leak check stay as a check that the game builds without the editor.
 
 What it takes out:
   * the editor's own files (EDITOR_FILES, this script among them);

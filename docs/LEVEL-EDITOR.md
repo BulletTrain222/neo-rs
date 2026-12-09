@@ -591,11 +591,14 @@ and the quests (this build's own, from no spec: the game's quests are its level 
 "like the original" and this build doesn't yet know how the original does it, a question goes to specs/REQUESTS.md
 first. Co-op and online (every player needs the same edits) come after.
 
-## Kept off GitHub
+## Kept off GitHub, then public
 
-The user's rule (2026-12-08): the editor and everything with it is never public. A push no longer
-pulls this folder into the GitHub clone; `scripts/public_tree.py` makes a copy of a commit with the
-editor taken out, checks it and puts it over the clone's files:
+From 2026-12-08 the editor was kept off GitHub (the user: "If I say push exclude the editor and
+everything with it"), and a push was to send a copy with it taken out. On 2026-12-09 the user let it
+go up ("I feel like we could push the editor too honestly ... its somewhat complete now"), and it
+went up with its history (parts 1 to 24). What was built to keep it out is still here and still
+works: `scripts/public_tree.py` makes a copy of a commit with the editor taken out and checks that
+it builds, so the game still builds without the editor:
 
 - the editor's own files are left out (`EDITOR_FILES`, the script and this file among them);
 - in shared files, lines between `// editor:begin` and `// editor:end`, and lines ending in
@@ -604,12 +607,12 @@ editor taken out, checks it and puts it over the clone's files:
   changed one;
 - it fails on any "editor" outside the spec text, and on the editor's names anywhere.
 
-Check.cmd runs the leak check on the files as they are. A new editor file goes in `EDITOR_FILES`;
-a new hook in a shared file gets markers; every STATUS entry and Check line about the editor ends
-with `<!-- editor:line -->`. Before a push: `python scripts/public_tree.py --build` (the copy
-compiles with no warnings), then `--sync ../neopets-rust-github`, a privacy grep of the clone's
-diff, one commit there, and the push. The first such push was tried on a scratch clone on
-2026-12-08: 4 files with small neutral changes (test keys, a re-skin fix, a refactor), no editor.
+Check.cmd runs the leak check on the files as they are, so while the markers stay, a new editor file
+goes in `EDITOR_FILES`, a new hook in a shared file gets markers, and every STATUS entry and Check
+line about the editor ends with `<!-- editor:line -->`. A push is again the clone's
+`pull --ff-only` from this folder (the clone's last commit before the editor, 7d2a63c, is in this
+folder's history); `--sync` is no longer used. Taking the markers and the script out is a cleanup
+for later.
 
 ## Unity's layout (the user's request of 2026-12-08, "make it more like Unity")
 
