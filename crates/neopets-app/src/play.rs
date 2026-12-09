@@ -16976,10 +16976,16 @@ impl Play {
         if let Some(key) = edits.level.as_ref().and_then(|l| l.music).filter(|_| quests::is_user_world(pack)) {
             self.world.music = Some((key, 0));
         }
-        // A flat world has no plants (the reed field adds its own after this).
+        // A flat world has no plants (the reed field adds its own after this), but the racetrack has its wood: the
+        // Farm Road's pines, borrowed from that world (play/race.rs `pines`).
         self.foliage.remove(&STAGE_PACK);
         self.foliage.remove(&FIELD_PACK);
+        self.foliage.remove(&race::RACE_WORLD);
         self.stage_foliage = None;
+        if pack == race::RACE_WORLD {
+            self.foliage.insert(pack, race::pines());
+            self.stage_foliage = Some(race::PINE_WORLD);
+        }
         self.other = None;
         self.kinds.insert(pack, Kind::Exterior);
         self.state.reset_levels();

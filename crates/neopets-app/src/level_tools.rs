@@ -471,7 +471,7 @@ fn catalog(rest: &[String]) -> i32 {
 fn scenery(rest: &[String]) -> i32 {
     let nums: Vec<f32> = rest.iter().filter_map(|w| w.parse::<f32>().ok()).collect();
     let Some(&pack) = nums.first() else {
-        eprintln!("--level-scenery WORLD [X Z RADIUS [parts] | points TREE LEAF PIECE]");
+        eprintln!("--level-scenery WORLD [X Z RADIUS [parts] | points TREE LEAF PIECE | instances]");
         return 2;
     };
     let pack = pack as u32;
@@ -497,6 +497,36 @@ fn scenery(rest: &[String]) -> i32 {
         }
     };
     let (pieces, _) = scene.pieces();
+    // `instances`: each mesh the world draws many times (SPEC-0004 Instanced meshes: a pine forest, a field of
+    // corn), with its count; only its first copy has pieces of its own (`SceneModel::pieces`), so copy that one.
+    if rest.iter().any(|w| w == "instances") {
+        let mut groups: Vec<((u32, u32), usize, usize, [f32; 3])> = Vec::new();
+        for (i, p) in scene.model.parts.iter().enumerate() {
+            let Some((at, _, _)) = p.cull else { continue };
+            let key = (p.tree as u32, p.leaf_offset as u32);
+            match groups.iter_mut().find(|g| g.0 == key) {
+                Some(g) => g.1 += 1,
+                None => groups.push((key, 1, i, at)),
+            }
+        }
+        groups.sort_by(|a, b| b.1.cmp(&a.1));
+        for ((tree, leaf), count, first, at) in groups {
+            let p = &scene.model.parts[first];
+            let (lo, hi) = p.positions.iter().fold(([f32::MAX; 3], [f32::MIN; 3]), |(lo, hi), q| (std::array::from_fn(|k| lo[k].min(q[k])), std::array::from_fn(|k| hi[k].max(q[k]))));
+            let texture = p.texture.map_or("none".to_string(), |t| t.to_string());
+            out!(
+                "instances {pack} {tree} {leaf} count {count} size {:.1} x {:.1} x {:.1} first at {:.1} {:.1} {:.1} (bottom {:.1}) texture {texture}",
+                hi[0] - lo[0],
+                hi[1] - lo[1],
+                hi[2] - lo[2],
+                at[0],
+                at[1],
+                at[2],
+                lo[1]
+            );
+        }
+        return 0;
+    }
     if points {
         let [tree, leaf, piece] = [1, 2, 3].map(|i| nums.get(i).copied().unwrap_or(-1.0) as i64);
         let Some(q) = pieces.iter().find(|q| [q.key.tree as i64, q.key.leaf as i64, q.key.piece as i64] == [tree, leaf, piece]) else {

@@ -58,7 +58,8 @@ Some mods come with the game and are on the Mods page's **Built-in** tab:
   co-op. A Whinny ridden away from its field runs back to it.
 - **Whinny races:** a door in the cliff north of the tents beside the spin wheel in Meridell
   Village, at the end of a dirt path, leads to a racetrack in the countryside, closed in by
-  Meridell's cliffs, with trees, flowers and a pond. Square beside the bookie there opens the
+  Meridell's cliffs, with a dense wood of the Farm Road's pines, a big lake in the middle and
+  boulders all round. Square beside the bookie there opens the
   betting screen: pick
   one of six Whinnies (Red, Blue, Green, Purple, Pink or White) and Win (it comes 1st, pays back
   250 NP), Place (1st or 2nd, 125 NP) or Show (1st to 3rd, 75 NP), for 50 NP. Then they race one

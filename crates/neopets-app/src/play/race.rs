@@ -2,7 +2,8 @@
 //! the original game. With it on, a door in the cliff north of the tents beside Meridell's spin
 //! wheel (world 1023) leads to a racetrack world of this build's own (`RACE_WORLD`), made of the level
 //! editor's pieces: rolling grass, a round dirt track inside the farm's wooden fence (909's object 11),
-//! trees, boulders and flowers copied from Meridell's worlds, the game's cliffs round the edge, a pond,
+//! a dense wood of the Farm Road's pines (its foliage, borrowed), boulders and flowers copied from Meridell's
+//! worlds, the game's cliffs round the edge, a lake filling the infield,
 //! the hawker Gamzan as the bookie, and a gate back. Square beside the bookie opens the betting
 //! screen (race_view.rs): a Whinny, and win, place or show, for a fixed stake. Then six Whinnies
 //! in six colours run one lap (neopets_sim::race draws their paces again each race), the camera
@@ -49,15 +50,24 @@ const MUSIC: i32 = 32;
 const LIGHT: u32 = 719;
 const FARM_ROAD: u32 = 934;
 /// Copies of the disc's scenery (level_edit's `SceneryNear`: a world, a point there and how far round it
-/// reaches): Meridell Outskirts' (1066) three big trees, the Farm Road's (934) farm tree, its blue bellflowers,
-/// its mossy and its grey boulder, the Outskirts' small grey boulder, tall grass and signpost, Meridell's (1023)
-/// pot of flowers and its house's arched side door.
+/// reaches): the Farm Road's (934) blue bellflowers, Meridell Outskirts' (1066) small grey boulder, tall grass and
+/// signpost, Meridell's (1023) pot of flowers and its house's arched side door.
 type Near = (u32, [f32; 2], f32);
-const BIG_TREES: [Near; 3] = [(1066, [-602.4, 417.5], 18.0), (1066, [-779.4, 654.7], 19.0), (1066, [-735.1, 526.9], 14.0)];
-const FARM_TREE: Near = (934, [-1110.0, 1192.0], 9.0);
 const FLOWERS: Near = (934, [-1345.1, 1103.0], 2.0);
-/// The boulders, and the size each is copied at (they are of very different sizes on the disc).
-const BOULDERS: [(Near, f32); 3] = [((934, [-1197.0, 976.3], 8.0), 0.4), ((934, [-1429.0, 1305.0], 12.0), 0.3), ((1066, [-648.7, 527.3], 5.0), 1.1)];
+const SMALL_BOULDER: Near = (1066, [-648.7, 527.3], 5.0);
+/// The racetrack's rocks (the user's request of 2026-12-09: "Can you also add in a lot more rocks"): single grey
+/// boulders of the Farm Road's scenery (level_edit's `Scenery`: a piece by its tree, leaf and piece), from about 9
+/// to 19 units across there, copied at sizes from a couple of units up.
+const ROCKS: [[u32; 3]; 8] = [
+    [0, 1_303_648, 2],
+    [0, 2_027_024, 2],
+    [0, 1_310_848, 2],
+    [0, 1_288_880, 1],
+    [0, 1_281_456, 1],
+    [0, 1_303_648, 3],
+    [0, 1_296_176, 0],
+    [0, 1_274_368, 0],
+];
 const GRASS: Near = (1066, [-608.8, 459.0], 3.0);
 const SIGN: Near = (1066, [-620.0, 418.3], 3.0);
 const POT: Near = (MERIDELL, [295.8, 381.3], 2.4);
@@ -86,16 +96,31 @@ const CAMERA_EASE: f32 = 0.06;
 const CAMERA_BACK: f32 = 16.0;
 const CAMERA_OUT: f32 = 8.5;
 const CAMERA_UP: f32 = 7.5;
-/// The pond in the middle of the track, toward the line so it is seen from there: its middle,
-/// the dip it lies in (width, depth, length), its water (as deep as the hero wades) and the
-/// water's look (Illusen's Glade's), with a small fall down a rock at its far side.
-const POND: [f32; 2] = [10.0, 30.0];
-const POND_DIP: [f32; 3] = [44.0, 3.0, 30.0];
-const POND_WATER: [f32; 3] = [36.0, -0.9, 24.0];
-const WATER_LOOK: u32 = 956;
-/// The rock behind the pond (width, height, depth) and its fall's width.
-const POND_ROCK: [f32; 3] = [26.0, 9.0, 12.0];
-const FALL_WIDE: f32 = 5.0;
+/// The lake that fills the infield (the user's request of 2026-12-09: "I want the center of the race track to be a
+/// large lake"): the basin it lies in (the editor's pit, flat over its inner half), its half-widths short of the
+/// track's by `LAKE_SHORE` and `LAKE_DEEP` deep; its water's height (so its edge is where the basin's side passes
+/// that height), the water's look (the Farm Road's pond's, beside its pines) and how far the sand reaches past the
+/// water's edge.
+const LAKE_SHORE: f32 = 10.0;
+const LAKE_DEEP: f32 = 4.0;
+const LAKE_LEVEL: f32 = -0.8;
+const WATER_LOOK: u32 = FARM_ROAD;
+const LAKE_SAND: f32 = 3.5;
+/// The wood (the user's request of 2026-12-09: "remove all of those trees and replace them with pine trees. I want
+/// it to be dense"): the Farm Road's pines, its foliage key 4 (model 200, trunks solid against the hero: SPEC-0018
+/// Tree trunks; SPEC-0060), borrowed from that world as the reed field borrows 909's reeds. They stand on a grid
+/// `PINE_STEP` apart, each moved by up to `PINE_JITTER`, over the land from `PINES_IN` (up to 5 more here and
+/// there) to `PINES_OUT` past the track's half-widths, `PINE_GATE` clear of the gate, in patches `PINE_PATCH`
+/// across, with the shade the Farm Road's own pine records give theirs.
+pub const PINE_WORLD: u32 = FARM_ROAD;
+const PINE_KEY: u32 = 4;
+const PINE_STEP: f32 = 8.5;
+const PINE_JITTER: f32 = 2.5;
+const PINES_IN: f32 = 21.0;
+const PINES_OUT: f32 = BOUND_OUT + 2.0;
+const PINE_GATE: f32 = 15.0;
+const PINE_PATCH: f32 = 24.0;
+const PINE_SHADE: [u8; 4] = [64, 64, 64, 128];
 /// The edge of the racetrack's land: an oval this far out past the track's half-widths, closed by
 /// an invisible wall (the cliffs along it are looks only).
 const BOUND_OUT: f32 = 80.0;
@@ -283,8 +308,9 @@ fn hills() -> Vec<le::Hill> {
         let w = 150.0 + 80.0 * spread(k, 8.0);
         v.push(round([d * a.cos(), d * a.sin()], spread(k, 9.0) * 180.0, [w, 8.0 + 8.0 * spread(k, 10.0), w * 0.8]));
     }
-    // The pond's dip.
-    v.push(le::Hill { place: Place { at: [POND[0], 0.0, POND[1]], turn: [0.0; 3], size: POND_DIP }, shape: 2 });
+    // The lake's basin.
+    let (half, _) = lake_basin();
+    v.push(le::Hill { place: Place { at: [0.0; 3], turn: [0.0; 3], size: [2.0 * half[0], LAKE_DEEP, 2.0 * half[1]] }, shape: 3 });
     v
 }
 
@@ -312,21 +338,82 @@ fn bound(pieces: &mut Vec<Piece>) {
     }
 }
 
-/// The pond: sand round the water's edge, the water, a rock at its far side (-z, so it faces the
-/// line) and a fall down the rock's face into the water.
-fn pond(pieces: &mut Vec<Piece>) {
-    let [x, z] = POND;
-    pieces.push(Piece::Paint(le::Paint { place: Place { at: [x, -POND_DIP[1] - 0.5, z], turn: [0.0; 3], size: [POND_DIP[0] + 8.0, POND_DIP[1] + 1.5, POND_DIP[2] + 8.0] }, look: 2, square: false }));
-    pieces.push(Piece::Water(le::Water { place: Place { at: [x, POND_WATER[1], z], turn: [0.0; 3], size: [POND_WATER[0], 1.0, POND_WATER[2]] }, deep: false, back: None, look: Some(WATER_LOOK) }));
-    // The rock's front (its own -z) turned to face +z; its face stands a little inside the water.
-    let face = z - POND_WATER[2] / 2.0 + 2.0;
-    pieces.push(Piece::Hill(le::Hill { place: Place { at: [x, 0.0, face - POND_ROCK[2] / 2.0], turn: [180.0, 0.0, 0.0], size: POND_ROCK }, shape: 4 }));
-    pieces.push(Piece::Fall(le::Fall {
-        place: Place { at: [x, POND_WATER[1] - 0.2, face + 0.6], turn: [0.0; 3], size: [FALL_WIDE, POND_ROCK[1] - POND_WATER[1] + 0.2, 1.2] },
-        look: Some(WATER_LOOK),
-        speed: le::FALL_SPEED,
-        sound: None,
+/// The lake's basin's half-widths, and how far out its water's edge is as a share of them (the pit's side,
+/// `Hill::lift` shape 3, is its depth times (1 + cos(pi t)) / 2 at t = (r - 0.5) / 0.5).
+fn lake_basin() -> ([f32; 2], f32) {
+    let t = (2.0 * (-LAKE_LEVEL / LAKE_DEEP) - 1.0).clamp(-1.0, 1.0).acos() / std::f32::consts::PI;
+    ([AXES[0] - LAKE_SHORE, AXES[1] - LAKE_SHORE], 0.5 + 0.5 * t)
+}
+
+/// The lake: sand round the water's edge and the water (a sheet over the whole of it: where the ground is higher
+/// it is hidden).
+fn lake(pieces: &mut Vec<Piece>) {
+    let (half, edge) = lake_basin();
+    let [aw, bw] = half.map(|h| h * edge);
+    pieces.push(Piece::Paint(le::Paint {
+        place: Place { at: [0.0, -LAKE_DEEP - 0.5, 0.0], turn: [0.0; 3], size: [2.0 * (aw + LAKE_SAND), LAKE_DEEP + 2.0, 2.0 * (bw + LAKE_SAND)] },
+        look: 2,
+        square: false,
     }));
+    pieces.push(Piece::Water(le::Water { place: Place { at: [0.0, LAKE_LEVEL, 0.0], turn: [0.0; 3], size: [2.0 * aw + 2.0, 1.0, 2.0 * bw + 2.0] }, deep: false, back: None, look: Some(WATER_LOOK) }));
+}
+
+/// How far (x, z) is past the track's half-widths: the `out` of the oval through it (`rim`).
+fn out_of(x: f32, z: f32) -> f32 {
+    let f = |o: f32| (x / (AXES[0] + o)).powi(2) + (z / (AXES[1] + o)).powi(2);
+    let (mut lo, mut hi) = (-AXES[1] + 0.01, 4000.0);
+    for _ in 0..48 {
+        let m = (lo + hi) / 2.0;
+        if f(m) > 1.0 {
+            lo = m;
+        } else {
+            hi = m;
+        }
+    }
+    (lo + hi) / 2.0
+}
+
+/// The wood's trees (`PINE_STEP`): each one's foot on the ground, yaw (radians) and scale (the key's range).
+fn pine_spots(hills: &[le::Hill], track: &Track) -> Vec<([f32; 3], f32, f32)> {
+    use neopets_sim::foliage as fo;
+    let Some(kind) = fo::kind(PINE_KEY) else { return Vec::new() };
+    let gate = track.beside(24.0, FENCE_OUT + 16.0);
+    let n = ((AXES[0] + PINES_OUT) / PINE_STEP).ceil() as i32 + 1;
+    let mut v = Vec::new();
+    for i in -n..=n {
+        for j in -n..=n {
+            let k = ((i + n) * (2 * n + 1) + (j + n)) as u32;
+            let x = i as f32 * PINE_STEP + PINE_JITTER * (2.0 * spread(k, 40.0) - 1.0);
+            let z = j as f32 * PINE_STEP + PINE_JITTER * (2.0 * spread(k, 41.0) - 1.0);
+            let out = out_of(x, z);
+            if out < PINES_IN + 5.0 * spread(k, 42.0) || out > PINES_OUT || (x - gate[0]).hypot(z - gate[1]) < PINE_GATE {
+                continue;
+            }
+            let scale = kind.s0 + (fo::scale_max(&kind) - kind.s0) * spread(k, 43.0);
+            v.push(([x, ground(hills, x, z) - 0.3, z], (2.0 * spread(k, 44.0) - 1.0) * std::f32::consts::PI, scale));
+        }
+    }
+    v
+}
+
+/// The wood as the racetrack world's foliage (`Play::enter_flat`), its trees in patches `PINE_PATCH` across.
+pub fn pines() -> Vec<LivePatch> {
+    use neopets_sim::foliage as fo;
+    let Some(kind) = fo::kind(PINE_KEY) else { return Vec::new() };
+    let Some(model) = kind.near else { return Vec::new() };
+    let mut cells: std::collections::BTreeMap<(i32, i32), Vec<fo::Placed>> = Default::default();
+    for (at, yaw, scale) in pine_spots(&hills(), &Track::new()) {
+        let cell = ((at[0] / PINE_PATCH).floor() as i32, (at[2] / PINE_PATCH).floor() as i32);
+        cells.entry(cell).or_default().push(fo::Placed { position: at, yaw, scale, colour: PINE_SHADE, up: [0.0, 1.0, 0.0] });
+    }
+    cells
+        .into_values()
+        .map(|plants| {
+            let n = plants.len() as f32;
+            let centre = [0, 1, 2].map(|c| plants.iter().map(|q| q.position[c]).sum::<f32>() / n);
+            LivePatch { kind, model, centre, plants, bushes: Vec::new(), reeds: Vec::new(), zone: 0, on: true, overrides: [0.0; 4] }
+        })
+        .collect()
 }
 
 /// The ground's height in the racetrack world at (x, z): the floor and the hills.
@@ -397,10 +484,11 @@ fn grown(hills: &[le::Hill], look: Near, p: [f32; 2], yaw: f32, s: f32, sink: f3
     near_at(look, [p[0], ground(hills, p[0], p[1]) - sink, p[1]], yaw, s)
 }
 
-/// The land's trees, boulders, flowers and grass (copies of the disc's scenery, laid out by this build, spread by
-/// `spread`): trees in a ring outside the fence, clear of the race camera (it runs just outside the fence) and of
-/// the gate, the bookie and the hero's place; a few in the infield; boulders along the cliffs' foot, among the
-/// trees and round the pond; bellflowers in clumps at trees' feet, along the fence and by the pond; tall grass.
+/// The land's boulders, flowers and grass (copies of the disc's scenery, laid out by this build, spread by
+/// `spread`; the pines are foliage, `pines`): boulders round the lake's edge (some in the water, some in pairs) and
+/// on its banks, at the feet of the wood's trees (more along its edge, where they are seen) and along the cliffs'
+/// foot; bellflowers in clumps along the fence, outside it; tall grass between the fence and the wood. Clear of the
+/// gate, the bookie and the hero's place.
 fn plants(pieces: &mut Vec<Piece>, hills: &[le::Hill], track: &Track) {
     use std::f32::consts::TAU;
     let keep = [track.beside(24.0, FENCE_OUT + 16.0), bookie_at(track), track.beside(-2.5, FENCE_OUT + 5.5)];
@@ -413,39 +501,61 @@ fn plants(pieces: &mut Vec<Piece>, hills: &[le::Hill], track: &Track) {
             pieces.push(grown(hills, FLOWERS, [p[0] + d * a.cos(), p[1] + d * a.sin()], 360.0 * spread(j, 22.0), 1.1 + 0.5 * spread(j, 23.0), 0.1));
         }
     };
-    let boulder = |pieces: &mut Vec<Piece>, p: [f32; 2], k: u32| {
-        let (look, s) = BOULDERS[(k % 3) as usize];
-        pieces.push(grown(hills, look, p, 360.0 * spread(k, 30.0), s * (0.7 + 0.6 * spread(k, 31.0)), 0.6));
+    // A boulder sized `s` (of its size on the disc), sunk a little into the ground.
+    let rock = |pieces: &mut Vec<Piece>, p: [f32; 2], k: u32, s: f32| {
+        let [tree, leaf, piece] = ROCKS[(k % ROCKS.len() as u32) as usize];
+        let at = [p[0], ground(hills, p[0], p[1]) - 0.8 * s, p[1]];
+        pieces.push(Piece::Added(le::Added {
+            thing: le::Thing::Scenery { pack: FARM_ROAD, tree, leaf, piece },
+            place: Place { at, turn: [360.0 * spread(k, 30.0), 0.0, 0.0], size: [s; 3] },
+            hidden: false,
+            walks: None,
+            emerge: None,
+        }));
     };
-    // Trees outside the fence.
-    const TREES: u32 = 26;
-    for k in 0..TREES {
-        let a = (k as f32 + 0.6 * spread(k, 11.0)) / TREES as f32 * TAU;
-        let (p, n) = rim(34.0 + 36.0 * spread(k, 12.0), a);
-        if !clear(p, 24.0) {
+    // Round the lake's edge, from a little in the water to a little up the bank, every third with a smaller one
+    // beside it.
+    let (half, edge) = lake_basin();
+    let [aw, bw] = half.map(|h| h * edge);
+    const SHORE: u32 = 40;
+    for k in 0..SHORE {
+        let a = (k as f32 + 0.7 * spread(k, 50.0)) / SHORE as f32 * TAU;
+        let p = [aw * a.cos(), bw * a.sin()];
+        let n = [p[0] / (aw * aw), p[1] / (bw * bw)];
+        let l = n[0].hypot(n[1]).max(1e-6);
+        let n = [n[0] / l, n[1] / l];
+        let off = -2.0 + 6.0 * spread(k, 51.0);
+        let q = [p[0] + n[0] * off, p[1] + n[1] * off];
+        let s = 0.18 + 0.32 * spread(k, 52.0);
+        rock(pieces, q, k, s);
+        if k % 3 == 0 {
+            let side = 3.0 + 2.0 * spread(k, 53.0);
+            rock(pieces, [q[0] - n[1] * side, q[1] + n[0] * side], k + 3, s * 0.5);
+        }
+    }
+    // On the banks between the lake and the rail.
+    for k in 0..14u32 {
+        let a = (k as f32 + spread(k, 54.0)) / 14.0 * TAU;
+        let f = 0.35 + 0.3 * spread(k, 55.0);
+        let (rx, rz) = (aw + (AXES[0] + RAIL_IN - aw) * f, bw + (AXES[1] + RAIL_IN - bw) * f);
+        rock(pieces, [rx * a.cos(), rz * a.sin()], k + 60, 0.14 + 0.16 * spread(k, 56.0));
+    }
+    // At the wood's trees' feet: every third along its edge, every eleventh inside it.
+    for (i, (at, _, _)) in pine_spots(hills, track).into_iter().enumerate() {
+        let i = i as u32;
+        let out = out_of(at[0], at[2]);
+        if out > BOUND_OUT - 5.0 || !((out < PINES_IN + 14.0 && i % 3 == 0) || i % 11 == 0) {
             continue;
         }
-        let yaw = 360.0 * spread(k, 13.0);
-        pieces.push(match k % 4 {
-            3 => grown(hills, FARM_TREE, p, yaw, 0.8 + 0.3 * spread(k, 14.0), 0.5),
-            i => grown(hills, BIG_TREES[i as usize], p, yaw, 0.5 + 0.25 * spread(k, 14.0), 0.5),
-        });
-        if k % 3 == 0 {
-            clump(pieces, [p[0] + n[0] * 8.0, p[1] + n[1] * 8.0], k);
-        }
-        if k % 4 == 1 {
-            boulder(pieces, [p[0] - n[0] * 9.0 + n[1] * 4.0, p[1] - n[1] * 9.0 - n[0] * 4.0], k + 100);
-        }
+        let a = spread(i, 57.0) * TAU;
+        let d = 2.5 + 1.5 * spread(i, 58.0);
+        rock(pieces, [at[0] + d * a.cos(), at[2] + d * a.sin()], i + 100, 0.2 + 0.25 * spread(i, 59.0));
     }
-    // A few in the infield, beyond the pond from the line.
-    for (k, p) in [[-78.0f32, -12.0], [82.0, 8.0], [40.0, -50.0]].into_iter().enumerate() {
-        pieces.push(grown(hills, BIG_TREES[k], p, 120.0 * k as f32, 0.45, 0.5));
-    }
-    // Boulders along the cliffs' foot.
-    for k in 0..12u32 {
-        let a = (k as f32 + spread(k, 32.0)) / 12.0 * TAU;
-        let (p, _) = rim(BOUND_OUT - 4.0 - 3.0 * spread(k, 33.0), a);
-        boulder(pieces, p, k);
+    // Along the cliffs' foot.
+    for k in 0..24u32 {
+        let a = (k as f32 + spread(k, 32.0)) / 24.0 * TAU;
+        let (p, _) = rim(BOUND_OUT - 2.0 - 4.0 * spread(k, 33.0), a);
+        rock(pieces, p, k + 1000, 0.45 + 0.45 * spread(k, 34.0));
     }
     // Bellflowers along the fence, outside it.
     for k in 0..8u32 {
@@ -454,24 +564,13 @@ fn plants(pieces: &mut Vec<Piece>, hills: &[le::Hill], track: &Track) {
             clump(pieces, p, k + 200);
         }
     }
-    // Tall grass.
+    // Tall grass between the fence and the wood.
     for k in 0..24u32 {
         let a = (k as f32 + spread(k, 35.0)) / 24.0 * TAU;
-        let (p, _) = rim(12.0 + 62.0 * spread(k, 36.0), a);
+        let (p, _) = rim(FENCE_OUT + 2.5 + 8.0 * spread(k, 36.0), a);
         if clear(p, 6.0) {
             pieces.push(grown(hills, GRASS, p, 360.0 * spread(k, 37.0), 0.6 + 0.4 * spread(k, 38.0), 0.2));
         }
-    }
-    // Round the pond: bellflowers and reeds on the line's side, boulders at the sides.
-    let [x, z] = POND;
-    for (k, d) in [[-12.0f32, 14.5], [10.0, 14.5], [22.0, 6.0]].into_iter().enumerate() {
-        clump(pieces, [x + d[0], z + d[1]], 300 + k as u32);
-    }
-    for (k, d) in [[-20.0f32, 9.0], [19.5, 11.0], [-4.0, 14.0], [21.5, -4.0]].into_iter().enumerate() {
-        pieces.push(grown(hills, GRASS, [x + d[0], z + d[1]], 90.0 * k as f32, 0.7, 0.2));
-    }
-    for (k, d) in [[-21.0f32, -5.0], [23.0, 4.0], [-15.5, -13.0]].into_iter().enumerate() {
-        boulder(pieces, [x + d[0], z + d[1]], 400 + k as u32);
     }
 }
 
@@ -560,7 +659,7 @@ pub fn world_edits() -> le::Edits {
     }
     fence(&mut pieces, &track, &hills, FENCE_OUT, 1.0);
     fence(&mut pieces, &track, &hills, RAIL_IN, 0.55);
-    pond(&mut pieces);
+    lake(&mut pieces);
     bound(&mut pieces);
     plants(&mut pieces, &hills, &track);
     // The bookie, facing the hero's side.
@@ -603,7 +702,7 @@ pub fn add_way_in(pack: u32, e: &mut le::Edits) {
         Piece::Path(le::Path { place: Place::default(), points: DOOR_PATH.iter().map(|p| [p[0], y, p[1]]).collect(), look: 0, width: DOOR_PATH_WIDTH, closed: false }),
         near_at(DOOR_LOOK, [x, y, z], DOOR_TURN, DOOR_SIZE),
         Piece::Door(le::Door { place: Place { at: [x, y, z + 1.0], turn: [0.0; 3], size: [3.0, 4.0, 1.6] }, to: le::Action::Go { pack: RACE_WORLD, point: 0 }, exit: false }),
-        near_at(BOULDERS[2].0, [x - 9.5, y - 0.3, z + 3.0], 40.0, 0.9),
+        near_at(SMALL_BOULDER, [x - 9.5, y - 0.3, z + 3.0], 40.0, 0.9),
         near_at(SIGN, [path_x(388.0) + 3.4, y, 388.0], 200.0, 1.2),
     ];
     for s in [-1.0f32, 1.0] {
@@ -1064,7 +1163,7 @@ mod tests {
         let mut n = 0;
         for p in e.pieces.values() {
             let Piece::Added(a) = p else { continue };
-            if !matches!(a.thing, le::Thing::SceneryNear { .. }) {
+            if !matches!(a.thing, le::Thing::SceneryNear { .. } | le::Thing::Scenery { .. }) {
                 continue;
             }
             n += 1;
@@ -1075,7 +1174,40 @@ mod tests {
             let e = (x / (AXES[0] + BOUND_OUT)).powi(2) + (z / (AXES[1] + BOUND_OUT)).powi(2);
             assert!(e < 1.0, "a copy at {x}, {z} is past the edge");
         }
-        assert!(n > 60, "{n} copies");
+        assert!(n > 150, "{n} copies");
+    }
+
+    #[test]
+    fn the_wood_is_dense_and_leaves_the_walk_open() {
+        let (t, h) = (Track::new(), hills());
+        let spots = pine_spots(&h, &t);
+        assert!(spots.len() > 500, "{} pines", spots.len());
+        let line: Vec<[f32; 2]> = (0..720).map(|i| t.at(i as f32 / 720.0 * t.length).0).collect();
+        let gate = t.beside(24.0, FENCE_OUT + 16.0);
+        for (at, _, s) in &spots {
+            // A trunk (5.5 x its scale round) stands well out from the fence, so the hero walks round it.
+            let d = line.iter().map(|q| (q[0] - at[0]).hypot(q[1] - at[2])).fold(f32::MAX, f32::min);
+            assert!(d - 5.5 * s > FENCE_OUT + 6.0, "a pine at {at:?} is {d} from the track's middle");
+            assert!((at[0] - gate[0]).hypot(at[2] - gate[1]) >= PINE_GATE);
+        }
+        let n: usize = pines().iter().map(|p| p.plants.len()).sum();
+        assert_eq!(n, spots.len());
+    }
+
+    #[test]
+    fn the_lake_fills_the_infield_and_keeps_off_the_track() {
+        let (t, h) = (Track::new(), hills());
+        let (half, edge) = lake_basin();
+        // Its edge (between the swells under the track): the water's height there.
+        let a = 70f32.to_radians();
+        let y = ground(&h, half[0] * edge * a.cos(), half[1] * edge * a.sin());
+        assert!((y - LAKE_LEVEL).abs() < 0.05, "{y}");
+        assert!(half[0] * edge > 0.75 * (AXES[0] + RAIL_IN) && half[1] * edge > 0.75 * (AXES[1] + RAIL_IN));
+        // Inside the rail, the ground stays above the water.
+        for i in 0..200 {
+            let p = t.beside(i as f32 / 200.0 * t.length, RAIL_IN - 1.0);
+            assert!(ground(&h, p[0], p[1]) > LAKE_LEVEL + 0.5);
+        }
     }
 
     #[test]
