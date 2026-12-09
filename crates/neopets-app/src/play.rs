@@ -22758,6 +22758,14 @@ impl Play {
         let mut cues = Vec::new();
         let mut recoil = false;
         let mut seals = Vec::new();
+        // editor:begin
+        // The level editor's chest seals (joined as its breakables, by their chests' ids): Nova passes them too.
+        let user_seals: Vec<usize> = {
+            let w = &self.world;
+            let own = w.breakables.len().saturating_sub(w.user_break_built.len());
+            w.user_break_built.iter().enumerate().filter(|(_, (id, _))| w.user_chests.contains_key(id)).map(|(k, _)| own + k).collect()
+        };
+        // editor:end
         // The element-sealed chests (kind 2): (group, chest body breakable, seal breakable).
         let sealed: Vec<(usize, usize, usize)> = self
             .world
@@ -22812,6 +22820,7 @@ impl Play {
                 continue;
             }
             let e = b.element as i32;
+            let e = if kind == 7 && user_seals.contains(&i) { 7 } else { e }; // editor:line
             if family.is_some_and(|k| !(e == 0 || e == k || k == 7)) {
                 continue;
             }

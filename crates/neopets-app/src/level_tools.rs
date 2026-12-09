@@ -25,7 +25,7 @@ macro_rules! out {
 }
 
 /// The catalogue file's first line (its form changes, it is read again).
-const CATALOG_HEADER: &str = "neo-rs catalog 1";
+const CATALOG_HEADER: &str = "neo-rs catalog 2";
 
 /// The tool the command line asks for, run: Some(exit code), or None when it asks for none (the game starts).
 pub fn run() -> Option<i32> {
@@ -231,6 +231,7 @@ impl Catalog {
                 Piece::Chest(c) if !chests.contains(&vec![c.pack, c.group]) => {
                     err(id, format!("chest {id} looks like chest {} of world {}, which isn't one (--level-catalog chest)", c.group, c.pack))
                 }
+                Piece::Chest(c) if c.key > 0 && !items.contains(&c.key) => err(id, format!("chest {id}'s key is item {}, which the disc doesn't have (--level-catalog item)", c.key)),
                 Piece::Breakable(b) if !breakables.contains(&vec![b.pack, b.index]) => {
                     err(id, format!("breakable {id} is breakable {} of world {}, which isn't one (--level-catalog breakable)", b.index, b.pack))
                 }
@@ -244,6 +245,19 @@ impl Catalog {
                             if !item(*i) {
                                 err(id, format!("event {id} tests item {i}, which the disc doesn't have (--level-catalog item)"));
                             }
+                        }
+                    }
+                    if let le::Trigger::Town(n) = &e.trigger {
+                        let prefix = format!("townsfolk {pack} ");
+                        let here = |l: &&String| l.strip_prefix(&prefix).is_some_and(|r| r.to_lowercase().starts_with(&format!("{} (", n.trim().to_lowercase())));
+                        if n.trim().is_empty() {
+                            err(id, format!("event {id} waits for a talk with the townsfolk but names nobody (talk town \"NAME\")"));
+                        } else if worlds.contains(&pack) && !self.lines.iter().any(|l| here(&l)) {
+                            unseen.push(le::Problem {
+                                line: lines.get(&id).copied().unwrap_or(0),
+                                error: false,
+                                message: format!("event {id} waits for a talk with \"{n}\", who isn't among world {pack}'s own townsfolk (--level-catalog townsfolk {pack}); fine if a region streams them in"),
+                            });
                         }
                     }
                 }
@@ -295,6 +309,8 @@ fn build() -> Result<Vec<String>, String> {
             None => format!("model {pack} {o} ({area})"),
         }));
         tail.extend(w.chests.iter().map(|g| format!("chest {pack} {g} ({area})")));
+        tail.extend(w.sealed.iter().map(|(g, e)| format!("chest {pack} {g} sealed, opened by element {e} ({area})")));
+        tail.extend(w.folk.iter().map(|n| format!("townsfolk {pack} {n} ({area})")));
         for &(i, look) in &w.breakables {
             match looks.get(&look) {
                 Some((p, k)) => tail.push(format!("breakable {pack} {i} ({area}; looks like breakable {p} {k})")),

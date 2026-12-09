@@ -143,12 +143,17 @@ pub struct Solid {
 }
 
 /// What sets an event off.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Trigger {
     /// The hero walks into the event's area (its shape and place).
     Area,
     /// The hero talks to an added character (Square beside it), by its id.
     Talk(u32),
+    /// The hero talks to one of the world's own townsfolk (a character the disc world puts there), by its name: while
+    /// the event can run, its Square starts the event instead of the character's own talk.
+    Town(String),
+    /// The hero presses Square at an added chest that has a key without carrying the key, by the chest's id.
+    Locked(u32),
     /// The hero picks up an added item, by its id.
     Pickup(u32),
     /// An added character is defeated, by its id.
@@ -404,13 +409,17 @@ pub struct Door {
 
 /// A chest: it looks like chest `group` (a script group) of world `pack` on the disc and opens as the game's own
 /// chests open (SPEC-0048 Lock chests: the "Open" prompt, Square, the lid, the hero's animation), once in the saved
-/// game, giving its reward.
+/// game, giving its reward. With a `key` (an item id above 0) it is locked as LockChest locks the game's chests (Press
+/// rule, step 4): Square opens it only when the hero carries the key, which is taken (all of it); otherwise it sets
+/// off the `locked` events naming it. A chest copied from one of the disc's element-sealed chests (script group kind
+/// 2) keeps its seal: it opens when the hero's blade breaks the seal with the matching Mote (SPEC-0048 Element gate).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Chest {
     pub pack: u32,
     pub group: u32,
     pub place: Place,
     pub reward: Reward,
+    pub key: u32,
 }
 
 /// A breakable: it looks like breakable `index` (an entry of the type-29 placed-object chunk's second list) of world
@@ -756,7 +765,7 @@ impl Edits {
                 }
                 Piece::Event(e) => {
                     let _ = write!(s, "event {id} ");
-                    match e.trigger {
+                    match &e.trigger {
                         Trigger::Area => {
                             let _ = write!(s, "{}{}", shape_word(e.shape), place_text(&e.place, true));
                         }
@@ -799,6 +808,9 @@ impl Edits {
                         Reward::Money(n) => {
                             let _ = write!(s, " money {n}");
                         }
+                    }
+                    if c.key > 0 {
+                        let _ = write!(s, " key {}", c.key);
                     }
                     s.push_str(&place_text(&c.place, false));
                 }
@@ -858,10 +870,12 @@ fn shape_word(shape: Shape) -> &'static str {
     }
 }
 
-fn trigger_text(t: Trigger) -> String {
+fn trigger_text(t: &Trigger) -> String {
     match t {
         Trigger::Area => "area".into(),
         Trigger::Talk(id) => format!("talk {id}"),
+        Trigger::Town(name) => format!("talk town {}", quote(name)),
+        Trigger::Locked(id) => format!("locked {id}"),
         Trigger::Pickup(id) => format!("pickup {id}"),
         Trigger::Defeat(id) => format!("defeat {id}"),
         Trigger::Enter => "enter".into(),
@@ -1302,9 +1316,15 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                         }
                         _ => Reward::Nothing,
                     };
+                    let key = if c.peek_bare() == Some("key") {
+                        c.at += 1;
+                        c.number("the key item")?
+                    } else {
+                        0
+                    };
                     let place = c.place()?;
                     c.end()?;
-                    Piece::Chest(Chest { pack, group, place, reward })
+                    Piece::Chest(Chest { pack, group, place, reward, key })
                 }
                 "breakable" => {
                     let (pack, index) = (c.number("the breakable's world")?, c.number("the breakable's number")?);
@@ -1367,7 +1387,16 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                     let (trigger, shape) = match c.peek_bare() {
                         Some("talk") => {
                             c.at += 1;
-                            (Trigger::Talk(c.number("the character's id")?), Shape::Box)
+                            if c.peek_bare() == Some("town") {
+                                c.at += 1;
+                                (Trigger::Town(c.quoted("the townsfolk's name")?), Shape::Box)
+                            } else {
+                                (Trigger::Talk(c.number("the character's id")?), Shape::Box)
+                            }
+                        }
+                        Some("locked") => {
+                            c.at += 1;
+                            (Trigger::Locked(c.number("the chest's id")?), Shape::Box)
                         }
                         Some("pickup") => {
                             c.at += 1;
@@ -1386,7 +1415,7 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                             (Trigger::When, Shape::Box)
                         }
                         _ => {
-                            let shape = c.shape().map_err(|_| "an event is a box, cylinder, talk, pickup, defeat, enter or when".to_string())?;
+                            let shape = c.shape().map_err(|_| "an event is a box, cylinder, talk, pickup, defeat, locked, enter or when".to_string())?;
                             if shape == Shape::Ramp {
                                 return Err("an event area is a box or a cylinder".into());
                             }
@@ -1823,9 +1852,11 @@ impl Event {
 }
 
 /// Something that happened in play that can set events off.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Happening {
     Talk(u32),
+    Town(String),
+    Locked(u32),
     Pickup(u32),
     Defeat(u32),
 }
@@ -1846,6 +1877,12 @@ pub struct EventRun {
 }
 
 impl EventRun {
+    /// Whether event `id` has run in this visit and runs once a visit (it can't run again until the world is entered
+    /// again).
+    pub fn spent(&self, id: u32, e: &Event) -> bool {
+        e.once == Once::Visit && self.ran.contains(&id)
+    }
+
     /// One tick, for the hero's feet at `feet` and what happened since the last tick: the ids of the events to run
     /// now, in id order. `ok` says whether an event's tests hold (and that it may run).
     pub fn step<'a>(&mut self, events: impl IntoIterator<Item = (u32, &'a Event)>, feet: Vec3, happened: &[Happening], ok: impl Fn(u32, &Event) -> bool) -> Vec<u32> {
@@ -1871,6 +1908,8 @@ impl EventRun {
                     true
                 }
                 Trigger::Talk(t) => happened.contains(&Happening::Talk(t)) && !spent && ok(id, e),
+                Trigger::Town(ref n) => happened.iter().any(|h| matches!(h, Happening::Town(m) if m == n)) && !spent && ok(id, e),
+                Trigger::Locked(t) => happened.contains(&Happening::Locked(t)) && !spent && ok(id, e),
                 Trigger::Pickup(t) => happened.contains(&Happening::Pickup(t)) && !spent && ok(id, e),
                 Trigger::Defeat(t) => happened.contains(&Happening::Defeat(t)) && !spent && ok(id, e),
                 Trigger::Enter => !self.started && !spent && ok(id, e),
@@ -2214,6 +2253,11 @@ pub fn check(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>) {
                 err(&mut out, id, format!("event {id} waits for character {t}, but {} (talk and defeat name an added character)", what(t)))
             }
             Trigger::Pickup(t) if !is(t, &["item"]) => err(&mut out, id, format!("event {id} waits for item {t} to be picked up, but {} (pickup names an added item)", what(t))),
+            Trigger::Locked(t) if !is(t, &["chest"]) => err(&mut out, id, format!("event {id} waits for chest {t} to be locked, but {} (locked names an added chest)", what(t))),
+            Trigger::Locked(t) if !matches!(edits.pieces.get(&t), Some(Piece::Chest(c)) if c.key > 0) => {
+                warn(&mut out, id, format!("event {id} waits for chest {t} to be locked, but the chest has no key (add `key ITEM` to its line)"))
+            }
+            Trigger::Town(ref n) if user_world => warn(&mut out, id, format!("event {id} waits for a talk with the townsfolk \"{n}\", but your own worlds have no townsfolk (talk town is for the disc's worlds)")),
             _ => {}
         }
         if e.actions.is_empty() {
@@ -2336,7 +2380,7 @@ event 4 box at 5 1 5 size 2 2 2 once if flag 300 off do show 2; flag 300 on; tex
             let w = line.split_whitespace().next().unwrap_or("");
             assert!(has(w), "the guide has no `{w}`");
         }
-        for w in ["box", "cylinder", "talk", "pickup", "defeat", "enter", "when", "flag", "value", "item", "money", "quest", "once", "walks", "invisible", "loop"] {
+        for w in ["box", "cylinder", "talk", "talk town", "pickup", "defeat", "locked", "enter", "when", "flag", "value", "item", "money", "quest", "once", "walks", "invisible", "loop", "key"] {
             assert!(has(w), "the guide has no `{w}`");
         }
         // Each kind of action once, read back: a new kind has to be numbered here (the match has them all), then
@@ -2378,6 +2422,40 @@ event 4 box at 5 1 5 size 2 2 2 once if flag 300 off do show 2; flag 300 on; tex
             assert!(has(e.split(' ').next().unwrap_or("")), "the guide has no `{e}`");
         }
         assert_eq!(seen.len(), 22, "an action is missing from the list");
+    }
+
+    #[test]
+    fn locked_chests_and_townsfolk_read_and_write() {
+        let text = "neo-rs level 1
+chest 4 757 1 money 25 key 120 at 0 0 0
+chest 9 947 3 at 2 0 0
+event 5 locked 4 do text \"Find the key.\"
+event 6 talk town \"Mayor Bob\" do text \"Hi\"
+event 7 locked 9 do heal
+event 8 talk town \"\" do heal
+";
+        let (e, errors) = Edits::parse(text);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert!(matches!(&e.pieces[&4], Piece::Chest(c) if c.key == 120 && c.reward == Reward::Money(25)));
+        assert!(matches!(&e.pieces[&9], Piece::Chest(c) if c.key == 0));
+        assert!(matches!(&e.pieces[&5], Piece::Event(ev) if ev.trigger == Trigger::Locked(4)));
+        assert!(matches!(&e.pieces[&6], Piece::Event(ev) if ev.trigger == Trigger::Town("Mayor Bob".into())));
+        let again = e.write();
+        assert!(again.contains("chest 4 757 1 money 25 key 120"), "{again}");
+        assert!(again.contains("event 6 talk town \"Mayor Bob\""), "{again}");
+        assert!(again.contains("event 5 locked 4"), "{again}");
+        assert_eq!(Edits::parse(&again).0, e);
+        // The checker: a locked event on a chest with no key, and townsfolk in the user's own worlds.
+        let (_, problems) = check(text, 91000, true);
+        let has = |line: usize, word: &str| problems.iter().any(|p| p.line == line && p.message.contains(word));
+        assert!(has(6, "has no key") && !has(4, "has no key"), "{problems:#?}");
+        assert!(has(5, "your own worlds have no townsfolk"), "{problems:#?}");
+        assert!(problems.iter().all(|p| p.line != 3), "{problems:#?}");
+        // The run: a talk with the townsfolk sets off the event naming them; a locked chest its locked events.
+        let mut run = EventRun::default();
+        let events: Vec<(u32, &Event)> = e.pieces.iter().filter_map(|(&id, p)| if let Piece::Event(ev) = p { Some((id, ev)) } else { None }).collect();
+        let ids = run.step(events.iter().copied(), [0.0; 3], &[Happening::Town("Mayor Bob".into()), Happening::Locked(4)], |_, _| true);
+        assert_eq!(ids, vec![5, 6]);
     }
 
     #[test]
@@ -2458,7 +2536,7 @@ bogus 13
         assert!(matches!(&e.pieces[&11], Piece::Door(d) if d.to == Action::Warp { pack: 951, entry: 0 } && !d.exit));
         assert_eq!(
             e.pieces[&9],
-            Piece::Chest(Chest { pack: 951, group: 0, place: Place { at: [-4.0, 0.0, 6.0], turn: [45.0, 0.0, 0.0], size: [1.0; 3] }, reward: Reward::Item { id: 55, count: 2 } })
+            Piece::Chest(Chest { pack: 951, group: 0, place: Place { at: [-4.0, 0.0, 6.0], turn: [45.0, 0.0, 0.0], size: [1.0; 3] }, reward: Reward::Item { id: 55, count: 2 }, key: 0 })
         );
         assert!(matches!(&e.pieces[&10], Piece::Chest(c) if c.reward == Reward::Money(50) && c.pack == 947 && c.group == 3));
         assert_eq!(

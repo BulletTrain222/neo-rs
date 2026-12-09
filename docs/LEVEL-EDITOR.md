@@ -323,7 +323,29 @@ names a piece. `music KEY` (a user's world) is a disc world's music record's key
    - Tried from the guide alone (2026-12-09): two new worlds (a quest giver, three motes, one on a platform up a
      ramp, a reward, an arrival cutscene with a cut and a glide, doors both ways, a chest), checked, pictured and
      played by script through the cutscene, the talk, the quest's start and the door.
-13. **Later:** see "Toward the whole game" below for the order.
+13. **Townsfolk in events; locked and sealed chests** (built 2026-12-09, the user's "Sure do both."):
+   - `talk town "NAME"`: an event set off by talking to one of a disc world's own characters, by its name. While
+     such an event can run (its tests hold, and a `once` one hasn't run), the character offers "Talk" through the
+     editor's chooser and Square runs the event instead of its own talk; otherwise the game's talk is untouched. The
+     Inspector's trigger list has "Talk to townsfolk" (the name is typed in the target field). The catalogue lists
+     each disc world's own characters (`townsfolk PACK NAME`, from the world's embedded region: characters streamed in
+     from other regions aren't there), and the script command `townsfolk` prints who is really standing in the
+     current world. The checker warns when a name isn't among a disc world's own (it may be streamed) and when a user's
+     world has the trigger (they have no townsfolk).
+   - `key ITEM` on a chest: locked as LockChest locks the game's chests (SPEC-0048 Press rule, step 4): Square opens
+     it only when the hero carries the key, and takes all of it. Without it the chest's `locked ID` events run (a new
+     trigger, "Chest locked" in the Inspector); with none, a short note names the key (this build's own words).
+   - A chest copied from one of the disc's 39 element-sealed chests (script group kind 2; the catalogue lists them as
+     `sealed, opened by element E`, 185 chests in all now) keeps its seal (SPEC-0048 Element gate): the seal is the
+     disc's breakable 1 of the group, joined to the world's breakables at its place on the chest, so the game's break
+     routes meet it. The hero's blade with a Mote of the seal's element (or Nova) breaks it; any other Mote makes Tor
+     recoil. The open then follows the game's order from step 2 (holster, cue 182, effect 791, the hero's animations
+     192 and 186), and the reward flies from X + 2.2 d. Near it, context prompt 29 or 30 shows instead of "Open";
+     object 1 stands until the seal breaks and object 2 shows once open. Opened chests stay open in the saved game.
+   Verified in hidden windows on the disc: a locked chest (the `locked` event's text and give, then the open taking
+   the key and paying 25 NP), a sealed chest of world 757 hit with the wrong Mote (recoil, shut) and the right one
+   (seal broken, open, 30 NP), and world 750's Chelsie talked to through an event, her own "Talk" back afterwards.
+14. **Later:** see "Toward the whole game" below for the order.
 
 ## Toward the whole game
 
@@ -335,8 +357,8 @@ able to recreate the whole game within the editor." What the editor has, against
 |---|---|---|
 | Its scenery (one big model) | moves and hides pieces of a disc world's own; places any disc model (looks only); hills, dips, pits and water in the user's worlds | cliffs, caves and steps in the user's ground; ground textures painted by hand |
 | Floors and walls (its ground grid and wall lines) | boxes and ramps, drawn or invisible | turning off the level's own floors and walls; solids of more shapes; disc models that bring their own floors and walls |
-| Characters on placements (townsfolk, enemies, bosses) with the game's AI | any character from the disc, the game's own AI and patrols, walking paths | the level's own townsfolk talked to from events; bosses with their arenas; enemies that wait underground and come up (emerge) |
-| Items, chests, breakables | item pickups; chests (any of the disc's, opened by the game's rule); breakables (any of the disc's, broken by the game's rules) | element-sealed chests; locked chests (a key item); a chest's own cameras; breakables in a chain (switch groups) |
+| Characters on placements (townsfolk, enemies, bosses) with the game's AI | any character from the disc, the game's own AI and patrols, walking paths; the level's own townsfolk talked to from events (by name) | bosses with their arenas; enemies that wait underground and come up (emerge) |
+| Items, chests, breakables | item pickups; chests (any of the disc's, opened by the game's rule), locked with a key item or sealed by an element as the game's are; breakables (any of the disc's, broken by the game's rules) | a chest's own cameras; breakables in a chain (switch groups) |
 | Doors and travel between worlds, entry records | doors (the game's prompt, fade and trip); warp and go events | a disc world's loading screen when a door goes to one (now the developer warp's way) |
 | Save points | save points (the game's own, glow and all); a Save action | nothing known |
 | Level scripts (story flags, the game's text, cutscenes, camera moves) | events: 6 triggers, 5 tests, 22 actions, quests; the game's lines of text from any world; cameras, cuts and glides | moving and animating objects and characters in a cutscene, a camera that follows a path, timers and counters, the game's quest page |
@@ -552,6 +574,13 @@ test cursor (NEOPETS_EDITOR_TEST) clicks them as the mouse does.
   when the level's own script has cut elsewhere. Movie pushes onto `GameState::movie_queue` and `movies`.
 
 ## Known limits
+
+- **Sealed chests leave out their world's parts.** The disc chest's cameras, its world display mask steps (kept as
+  waits) and object 2's loop aren't used, the chest body's own hook (Tor's recoil on hitting the body) isn't there,
+  prompts 29 and 30 aren't put away after a Square press, and the seal's place ignores a chest's `size`.
+- **`talk town` takes the character's talk while its event can run.** Give it `once` or a test, or the character's
+  own lines never come back. Townsfolk walk about (SPEC-0056), so a picture or script that needs one beside the hero
+  is best done with one that stands still (the `townsfolk` command shows who moves).
 
 - **Scripts are timed, not watched.** A script's commands run a moment apart (a world's load is waited for); one that
   depends on the game (a text box being up, the hero having arrived) needs a `wait` long enough. The left stick walks

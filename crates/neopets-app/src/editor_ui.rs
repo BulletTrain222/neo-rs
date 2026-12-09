@@ -1283,8 +1283,9 @@ fn ev_field(ed: &Editor, field: EvField) -> Option<(String, Typed)> {
     let (_, e) = picked_event(ed)?;
     match field {
         EvField::WorldName | EvField::Name | EvField::PathWidth | EvField::CamFov | EvField::DoorWorld | EvField::DoorWhere | EvField::ChestA | EvField::ChestB => None,
-        EvField::Target => match e.trigger {
-            Trigger::Talk(t) | Trigger::Pickup(t) | Trigger::Defeat(t) => Some((t.to_string(), Typed::Count)),
+        EvField::Target => match &e.trigger {
+            Trigger::Talk(t) | Trigger::Pickup(t) | Trigger::Defeat(t) | Trigger::Locked(t) => Some((t.to_string(), Typed::Count)),
+            Trigger::Town(n) => Some((n.clone(), Typed::Words)),
             _ => None,
         },
         EvField::TestA(k) => test_field(e.tests.get(k)?, false),
@@ -1366,7 +1367,11 @@ fn commit_ev_typing(ed: &mut Editor, play: &mut crate::play::Play) {
         err = match field {
             EvField::WorldName | EvField::Name | EvField::PathWidth | EvField::CamFov | EvField::DoorWorld | EvField::DoorWhere | EvField::ChestA | EvField::ChestB => None,
             EvField::Target => match (&mut e.trigger, text.trim().parse::<u32>()) {
-                (Trigger::Talk(x) | Trigger::Pickup(x) | Trigger::Defeat(x), Ok(v)) => {
+                (Trigger::Town(n), _) => {
+                    *n = text.trim().to_string();
+                    None
+                }
+                (Trigger::Talk(x) | Trigger::Pickup(x) | Trigger::Defeat(x) | Trigger::Locked(x), Ok(v)) => {
                     *x = v;
                     None
                 }
@@ -2467,9 +2472,11 @@ pub fn ui_show(
                 Once::Visit => "Once a visit",
                 Once::Ever => "Once in the game",
             }).to_string(), TEXT),
-            Txt::EvTarget => match (&ed.ev_typing, event.map(|e| e.trigger)) {
+            Txt::EvTarget => match (&ed.ev_typing, event.map(|e| e.trigger.clone())) {
                 (Some((EvField::Target, text)), _) => (typing_shown(text), Color::WHITE),
-                (_, Some(Trigger::Talk(t) | Trigger::Pickup(t) | Trigger::Defeat(t))) => (format!("{t}  {}", thing_name(ed, play, &win, t)), TEXT),
+                (_, Some(Trigger::Talk(t) | Trigger::Pickup(t) | Trigger::Defeat(t) | Trigger::Locked(t))) => (format!("{t}  {}", thing_name(ed, play, &win, t)), TEXT),
+                (_, Some(Trigger::Town(n))) if n.is_empty() => ("(type the townsfolk's name)".to_string(), DIM),
+                (_, Some(Trigger::Town(n))) => (n, TEXT),
                 _ => (String::new(), DIM),
             },
             Txt::TestKind(k) => (event.and_then(|e| e.tests.get(k)).map_or("", |t| TEST_KINDS[test_kind(t)]).to_string(), TEXT),

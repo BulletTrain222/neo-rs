@@ -67,6 +67,12 @@ pub(crate) struct WorldObjects {
     pub(crate) music: Option<i32>,
     /// Its chests: the script groups of kind 1 (SPEC-0048 Lock chests) whose first object has a model.
     pub(crate) chests: Vec<u32>,
+    /// Its element-sealed chests: the script groups of kind 2 (SPEC-0048 Element gate) whose first object has a model,
+    /// each with its seal's element class (the Mote kind that opens it; 0 for any).
+    pub(crate) sealed: Vec<(u32, u8)>,
+    /// The names of the characters its own region places (its townsfolk and enemies; characters streamed in from
+    /// other regions aren't here), each once.
+    pub(crate) folk: Vec<String>,
     /// Its breakables with a mesh and pieces, not a chest's body or seal, each with the hash of its mesh's bytes (its
     /// look: the window lists each look once).
     pub(crate) breakables: Vec<(u32, u64)>,
@@ -97,6 +103,20 @@ pub(crate) fn world_objects(disc: &mut Disc, index: &ArchiveIndex, pack: u32) ->
         .map(|(k, _)| k as u32)
         .collect();
     let groups = neopets_data::trigger::script_groups(&bytes, &chain.chunks);
+    let all_breaks = neopets_data::world::breakables(&bytes, &chain.chunks);
+    let sealed = groups
+        .iter()
+        .enumerate()
+        .filter(|(_, g)| g.kind == 2 && g.objects.first().and_then(|&o| all.get(usize::try_from(o).ok()?)?.as_ref()?.tree.as_ref()).is_some())
+        .map(|(k, g)| (k as u32, g.breakables.get(1).and_then(|&b| all_breaks.get(usize::try_from(b).ok()?)).map_or(0, |b| b.element)))
+        .collect();
+    let mut folk: Vec<String> = Vec::new();
+    for p in neopets_data::region::embedded_records(&bytes, &chain.chunks).map(|r| r.placements).unwrap_or_default() {
+        let name = p.name.trim().to_string();
+        if !name.is_empty() && !folk.contains(&name) {
+            folk.push(name);
+        }
+    }
     let in_chests: std::collections::HashSet<i32> = groups.iter().filter(|g| matches!(g.kind, 1 | 2)).flat_map(|g| g.breakables.iter().copied()).collect();
     let breakables = neopets_data::world::breakables(&bytes, &chain.chunks)
         .iter()
@@ -113,7 +133,7 @@ pub(crate) fn world_objects(disc: &mut Disc, index: &ArchiveIndex, pack: u32) ->
     let lines = (0..table.len())
         .map(|i| table.line(i).map_or(String::new(), |l| if l.speaker.trim().is_empty() { l.text } else { format!("{}: {}", l.speaker.trim(), l.text) }))
         .collect();
-    Some(WorldObjects { pack, area, objects, music, chests, breakables, lines })
+    Some(WorldObjects { pack, area, objects, music, chests, sealed, folk, breakables, lines })
 }
 
 #[derive(Resource)]

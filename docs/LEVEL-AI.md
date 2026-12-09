@@ -77,8 +77,14 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
 - `door ID go PACK POINT [exit] at ... turn ... size 3 4 1`: standing in it shows "Enter" (or "Exit"); Square
   takes the hero to point POINT of world PACK (0 is that world's start). `door ID warp PACK ENTRY ...` goes to an
   entry record of a disc world instead.
-- `chest ID PACK GROUP [item ITEM COUNT | money N] at ... turn ...`: a chest that looks like chest GROUP of disc
-  world PACK (`--level-catalog chest`) and gives what you say. Its turn is the way the hero faces to open it.
+- `chest ID PACK GROUP [item ITEM COUNT | money N] [key ITEM] at ... turn ...`: a chest that looks like chest GROUP
+  of disc world PACK (`--level-catalog chest`) and gives what you say. Its turn is the way the hero faces to open it.
+  - `key ITEM` locks it, as the game locks its chests: Square opens it only when the hero carries the item, and
+    takes all of it. Without the key, Square sets off the chest's `locked` events (with none, a short note names
+    the key). Give the key somewhere: a `give`, another chest, a breakable or an added item.
+  - A chest the catalogue lists as `sealed, opened by element E` is one of the game's element-sealed chests. It
+    keeps its seal: the hero must hit the seal with his blade while carrying the Mote of that element (Nova opens
+    any). Square doesn't open it. The wrong Mote makes Tor bounce off, as in the game.
 - `breakable ID PACK INDEX [item ITEM COUNT | money N] [once] at ... turn ...`: one of the disc's breakables
   (`--level-catalog breakable`), broken by the game's rules; `once`: it stays broken.
 - `hill ID round|flat|dip|pit at X 0 Z turn YAW 0 0 size WIDTH HEIGHT DEPTH`: raises or lowers a user's world's
@@ -97,6 +103,11 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
 Triggers (what sets it off):
 - `box`, `cylinder`: the hero walks into its area (give it `at` and `size`).
 - `talk ID`: the hero talks to added character ID (Square beside it).
+- `talk town "NAME"`: the hero talks to one of a disc world's own characters, by its name (`--level-catalog
+  townsfolk PACK`, or the `townsfolk` script command, which lists who is really there). Only for your file of a
+  disc world. While the event can run, its "Talk" replaces the character's own talk; otherwise the game's talk is
+  left alone. Use `once` or a test, or the character never says its own lines again.
+- `locked ID`: the hero pressed Square at chest ID (one with a `key`) without the key.
 - `pickup ID`: the hero picks up added item ID.
 - `defeat ID`: added character ID is defeated.
 - `enter`: the hero comes into the world.
@@ -207,6 +218,8 @@ ends a moment after the last command (or at `quit`). Pictures are PNG files; lin
 - `key KEY`: a key: a letter, `Enter`, `Escape`, `Insert`, `Delete`, `Tab`, `Space`, `Up`, `Down`, `Left`, `Right`,
   `F1` to `F12`.
 - `log WORDS`: printed. `quit`: ends the game.
+- `townsfolk`: prints the current world's own characters, each as `townsfolk "NAME" at X Y Z` (the names
+  `talk town` takes; streamed-in characters show here but not in the catalogue).
 - The editor's own (they wait until it is open): `pick ID` picks a piece, `focus` looks at it, `reload` reads the
   file again.
 

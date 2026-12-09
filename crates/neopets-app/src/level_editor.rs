@@ -718,9 +718,11 @@ impl Editor {
                         Trigger::Area => format!("Event area {id} ({})", if e.shape == Shape::Cylinder { "cylinder" } else { "box" }),
                         _ => format!("Event {id}"),
                     };
-                    let when = match e.trigger {
+                    let when = match &e.trigger {
                         Trigger::Area => "when the hero walks in".to_string(),
                         Trigger::Talk(t) => format!("when the hero talks to {t}"),
+                        Trigger::Town(n) => format!("when the hero talks to {n}"),
+                        Trigger::Locked(t) => format!("when the hero finds chest {t} locked"),
                         Trigger::Pickup(t) => format!("when the hero picks up {t}"),
                         Trigger::Defeat(t) => format!("when {t} is defeated"),
                         Trigger::Enter => "when the hero comes into the world".to_string(),
@@ -1657,7 +1659,7 @@ pub(crate) fn new_chest(ed: &mut Editor, play: &mut crate::play::Play, camera: &
     let place = Place { at, turn: [wrap_degrees(yaw), 0.0, 0.0], size: [1.0; 3] };
     let id = ed.edits.next_id();
     ed.change(play, |e| {
-        e.pieces.insert(id, Piece::Chest(neopets_sim::level_edit::Chest { pack, group, place, reward: neopets_sim::level_edit::Reward::Nothing }));
+        e.pieces.insert(id, Piece::Chest(neopets_sim::level_edit::Chest { pack, group, place, reward: neopets_sim::level_edit::Reward::Nothing, key: 0 }));
     });
     ed.pick_only(Sel::Piece(id));
     ed.say(format!("Chest {id} added: opened as the game's chests are; set what it gives in the Inspector"));
@@ -1927,7 +1929,7 @@ pub(crate) fn path_remove_point(ed: &mut Editor, play: &mut crate::play::Play, i
 }
 
 /// What sets an event off, in the order the Inspector's button steps through them.
-pub(crate) const TRIGGERS: [&str; 7] = ["Walk in (box)", "Walk in (cylinder)", "Talk to", "Pick up", "Defeat", "Enter world", "Tests come true"];
+pub(crate) const TRIGGERS: [&str; 9] = ["Walk in (box)", "Walk in (cylinder)", "Talk to", "Talk to townsfolk", "Pick up", "Defeat", "Chest locked", "Enter world", "Tests come true"];
 
 /// The trigger button's position for an event.
 pub(crate) fn trigger_index(e: &Event) -> usize {
@@ -1935,26 +1937,36 @@ pub(crate) fn trigger_index(e: &Event) -> usize {
         Trigger::Area if e.shape == Shape::Cylinder => 1,
         Trigger::Area => 0,
         Trigger::Talk(_) => 2,
-        Trigger::Pickup(_) => 3,
-        Trigger::Defeat(_) => 4,
-        Trigger::Enter => 5,
-        Trigger::When => 6,
+        Trigger::Town(_) => 3,
+        Trigger::Pickup(_) => 4,
+        Trigger::Defeat(_) => 5,
+        Trigger::Locked(_) => 6,
+        Trigger::Enter => 7,
+        Trigger::When => 8,
     }
 }
 
 /// An event set off by the trigger at position `k` of `TRIGGERS` (an area keeps its size; a new area is 4 by 3 by 4).
 pub(crate) fn set_trigger(ed: &Editor, e: &mut Event, k: usize) {
     let target = match e.trigger {
-        Trigger::Talk(t) | Trigger::Pickup(t) | Trigger::Defeat(t) => Some(t),
+        Trigger::Talk(t) | Trigger::Pickup(t) | Trigger::Defeat(t) | Trigger::Locked(t) => Some(t),
         _ => None,
+    };
+    let town = if let Trigger::Town(n) = &e.trigger { n.clone() } else { String::new() };
+    // A locked event names the first chest with a key (or the first chest).
+    let chest = || {
+        let chests = || ed.edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Chest(c) = p { Some((id, c.key)) } else { None });
+        chests().find(|c| c.1 > 0).or_else(|| chests().next()).map_or(0, |c| c.0)
     };
     let was_area = e.trigger == Trigger::Area;
     e.trigger = match k % TRIGGERS.len() {
         0 | 1 => Trigger::Area,
         2 => Trigger::Talk(target.unwrap_or_else(|| target_for(ed, false))),
-        3 => Trigger::Pickup(target_for(ed, true)),
-        4 => Trigger::Defeat(target.unwrap_or_else(|| target_for(ed, false))),
-        5 => Trigger::Enter,
+        3 => Trigger::Town(town),
+        4 => Trigger::Pickup(target_for(ed, true)),
+        5 => Trigger::Defeat(target.unwrap_or_else(|| target_for(ed, false))),
+        6 => Trigger::Locked(chest()),
+        7 => Trigger::Enter,
         _ => Trigger::When,
     };
     if k % TRIGGERS.len() == 1 {
@@ -2154,7 +2166,7 @@ fn new_action(ed: &Editor, kind: DoKind) -> EvAction {
         DoKind::Text => EvAction::Text(String::new()),
         // On a talk event, the name the user gave the character talked to.
         DoKind::Say => {
-            let who = match picked_event(ed).map(|(_, e)| e.trigger) {
+            let who = match picked_event(ed).map(|(_, e)| e.trigger.clone()) {
                 Some(Trigger::Talk(t)) => ed.edits.name(t).unwrap_or("Someone").to_string(),
                 _ => "Someone".to_string(),
             };
@@ -4032,6 +4044,13 @@ pub fn editor_script(
         }
         ["quit"] => run.quit_at = Some(now + 1.5),
         ["log", ..] => println!("script: {}", line["log".len()..].trim()),
+        ["townsfolk"] => {
+            let folk = play.townsfolk();
+            println!("script: {} townsfolk in world {}", folk.len(), play.world.pack);
+            for (name, p) in folk {
+                println!("script: townsfolk \"{name}\" at {:.1} {:.1} {:.1}", p[0], p[1], p[2]);
+            }
+        }
         ["pad", b, rest @ ..] => {
             let s = rest.first().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0).clamp(0.0, 600.0);
             if !crate::bindings::script_pad(b, s) {

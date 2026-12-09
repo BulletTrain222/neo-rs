@@ -191,7 +191,17 @@ fn read_chest(archive: &mut crate::Archive, pack: u32, group: u32) -> Option<cra
             _ => None,
         })
     });
-    Some(crate::play::quests::ChestSource { objects: listed, motion, cylinder, locator, sphere })
+    // An element-sealed chest (kind 2) keeps its seal, breakable 1 of its group.
+    let seal = if g.kind == 2 {
+        g.breakables.get(1).and_then(|&b| {
+            let k = usize::try_from(b).ok()?;
+            let x = breakables.get(k)?;
+            Some((k as u32, x.element, x.matrix))
+        })
+    } else {
+        None
+    };
+    Some(crate::play::quests::ChestSource { objects: listed, motion, cylinder, locator, sphere, seal })
 }
 
 /// Each frame: the drawn worlds' user chests, read from their disc chests' worlds when first wanted (the play gets
@@ -202,7 +212,7 @@ pub fn sync_chests(
     play: Option<ResMut<crate::PlayState>>,
     archive: Option<ResMut<crate::Archive>>,
     mut store: ResMut<AddedModels>,
-    mut parts: Query<(Entity, &ChestPart, &mut Transform)>,
+    mut parts: Query<(Entity, &ChestPart, &mut Transform, &mut Visibility)>,
     mut built: Local<HashMap<(u32, u32), (u32, u32)>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
@@ -242,7 +252,7 @@ pub fn sync_chests(
             if built.get(key) == Some(&(c.pack, c.group)) {
                 continue;
             }
-            for (e, part, _) in &parts {
+            for (e, part, ..) in &parts {
                 if (part.0, part.1) == *key {
                     commands.entity(e).despawn();
                 }
@@ -257,7 +267,7 @@ pub fn sync_chests(
         }
     }
     let p = &play.play;
-    for (e, part, mut t) in &mut parts {
+    for (e, part, mut t, mut vis) in &mut parts {
         let key = (part.0, part.1);
         let Some(c) = want.get(&key).filter(|c| built.get(&key) == Some(&(c.pack, c.group))) else {
             commands.entity(e).despawn();
@@ -269,6 +279,13 @@ pub fn sync_chests(
         let m = Transform::from_matrix(src.frame(&c.place) * Mat4::from_cols_array(&m));
         if *t != m {
             *t = m;
+        }
+        // A sealed chest: object 1 stands until the seal breaks, then goes; object 2 shows once it is open (SPEC-0048
+        // Element gate, Set-up and Open step 6).
+        let open = p.chest_opened(part.0, part.1);
+        let v = if src.seal.is_some() && ((part.2 == 1 && open) || (part.2 == 2 && !open)) { Visibility::Hidden } else { Visibility::Visible };
+        if *vis != v {
+            *vis = v;
         }
     }
     built.retain(|k, _| want.contains_key(k));
@@ -311,7 +328,7 @@ pub fn sync_user_breakables(
         return;
     };
     let pack = play.play.world.pack;
-    let want: HashMap<(u32, u32), neopets_sim::level_edit::Breakable> = play.play.world.user_breaks.iter().map(|(&id, b)| ((pack, id), *b)).collect();
+    let want: HashMap<(u32, u32), neopets_sim::level_edit::Breakable> = play.play.world.user_breaks.iter().map(|(&id, b)| ((pack, id), *b)).chain(play.play.user_seals().into_iter().map(|(id, b)| ((pack, id), b))).collect();
     if let Some(mut archive) = archive {
         for b in want.values() {
             let key = (b.pack, b.index);

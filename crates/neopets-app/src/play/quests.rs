@@ -332,37 +332,64 @@ impl Play {
         w.event_run.arrived(w.user_events.iter().map(|(&id, e)| (id, e)), feet);
     }
 
-    /// The interaction chooser's talk to a character the user added that a talk event names: within `TALK_REACH`
-    /// and not behind the hero, the nearest offers "Talk", and Square sets its talk events off (the character turns
-    /// to the hero). Returns whether one was offered (it claims the press).
+    /// The interaction chooser's talk to a character that a talk event names: one the user added (`talk ID`), or one
+    /// of the world's own townsfolk by its name (`talk town NAME`), offered only while such an event can run so that
+    /// the character's own talk is left alone otherwise. Within `TALK_REACH` and not behind the hero, the nearest
+    /// offers "Talk", and Square sets its talk events off (the character turns to the hero). Returns whether one was
+    /// offered (it claims the press).
     pub(super) fn edit_talk_step(&mut self) -> bool {
         let pack = self.world.pack;
         let talk: std::collections::BTreeSet<u32> = self.world.user_events.values().filter_map(|e| if let Trigger::Talk(t) = e.trigger { Some(t) } else { None }).collect();
-        if talk.is_empty() {
+        let town: Vec<(String, String)> = self
+            .world
+            .user_events
+            .iter()
+            .filter_map(|(&id, e)| match &e.trigger {
+                Trigger::Town(n) if !n.trim().is_empty() && !self.world.event_run.spent(id, e) && self.event_ok(id, e) => Some((n.trim().to_lowercase(), n.clone())),
+                _ => None,
+            })
+            .collect();
+        if talk.is_empty() && town.is_empty() {
             return false;
         }
         let (hero, f) = (self.player.loco.position(), self.player.loco.facing);
-        let mut best: Option<(f32, u32, u64)> = None;
+        let reach = |p: [f32; 3]| {
+            let (dx, dz) = (p[0] - hero[0], p[2] - hero[2]);
+            let d = dx.hypot(dz);
+            (d <= TALK_REACH && (p[1] - hero[1]).abs() <= TALK_REACH_UP && !(d > 0.75 && (dx * f[0] + dz * f[2]) / d < -0.2)).then_some(d)
+        };
+        let mut best: Option<(f32, Happening, u64)> = None;
+        let mut added = std::collections::HashSet::new();
         for (&(p, id), st) in &self.added_here {
             let AddedState::Here(_, handle, _) = st else { continue };
+            added.insert(*handle);
             if p != pack || !talk.contains(&id) {
                 continue;
             }
             let Some(c) = self.characters.iter().find(|c| c.id == *handle && c.dying.is_none() && !c.inactive) else { continue };
-            let (dx, dz) = (c.position[0] - hero[0], c.position[2] - hero[2]);
-            let d = dx.hypot(dz);
-            if d > TALK_REACH || (c.position[1] - hero[1]).abs() > TALK_REACH_UP || (d > 0.75 && (dx * f[0] + dz * f[2]) / d < -0.2) {
-                continue;
-            }
-            if best.is_none_or(|b| d < b.0) {
-                best = Some((d, id, *handle));
+            let Some(d) = reach(c.position) else { continue };
+            if best.as_ref().is_none_or(|b| d < b.0) {
+                best = Some((d, Happening::Talk(id), *handle));
             }
         }
-        let Some((_, id, handle)) = best else { return false };
+        for c in &self.characters {
+            if town.is_empty() || c.pack != pack || added.contains(&c.id) || c.dying.is_some() || c.inactive {
+                continue;
+            }
+            let Some((_, name)) = town.iter().find(|t| t.0 == c.name.trim().to_lowercase()) else { continue };
+            let Some(d) = reach(c.position) else { continue };
+            if best.as_ref().is_none_or(|b| d < b.0) {
+                best = Some((d, Happening::Town(name.clone()), c.id));
+            }
+        }
+        let Some((_, happening, handle)) = best else { return false };
         self.talk_prompt = true;
         if self.square_now {
             self.square_now = false;
-            self.happened.push(Happening::Talk(id));
+            if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+                println!("      TALK {happening:?} on tick {}", self.ticks);
+            }
+            self.happened.push(happening);
             // The two turn to face each other.
             if let Some(c) = self.characters.iter_mut().find(|c| c.id == handle) {
                 let (dx, dz) = (hero[0] - c.position[0], hero[2] - c.position[2]);
@@ -541,6 +568,9 @@ pub struct ChestSource {
     pub cylinder: Option<([f32; 3], f32, f32)>,
     pub locator: Option<([f32; 3], [f32; 3])>,
     pub sphere: Option<([f32; 3], f32)>,
+    /// An element-sealed chest's seal (its script group's breakable 1, SPEC-0048 Element gate): the disc breakable's
+    /// number, its element class and its matrix in the disc chest's world.
+    pub seal: Option<(u32, u8, [f32; 16])>,
 }
 
 impl ChestSource {
@@ -603,6 +633,82 @@ impl Play {
         self.event_action(to);
     }
 
+    /// The current world's own characters that are about (not the level editor's, not dying or put away): each one's
+    /// name, as `talk town` names it, and where it stands.
+    pub fn townsfolk(&self) -> Vec<(String, [f32; 3])> {
+        let added: std::collections::HashSet<u64> = self.added_here.values().filter_map(|st| if let AddedState::Here(_, h, _) = st { Some(*h) } else { None }).collect();
+        self.characters
+            .iter()
+            .filter(|c| c.pack == self.world.pack && !added.contains(&c.id) && c.dying.is_none() && !c.inactive && !c.name.trim().is_empty())
+            .map(|c| (c.name.trim().to_string(), c.position))
+            .collect()
+    }
+
+    /// Whether a user's chest has been opened (in this visit, or before in the saved game).
+    pub fn chest_opened(&self, pack: u32, id: u32) -> bool {
+        self.chest_open.contains_key(&(pack, id)) || self.progress.ran.contains(&(pack, id))
+    }
+
+    /// The seals of the current world's chests that were copied from the disc's element-sealed chests, as breakables of
+    /// the level editor's (each by its chest's id, which no breakable has): the disc seal where it sits on the chest,
+    /// broken for good once the chest is open.
+    pub fn user_seals(&self) -> Vec<(u32, le::Breakable)> {
+        self.world
+            .user_chests
+            .iter()
+            .filter_map(|(&id, c)| {
+                let src = self.chest_sources.get(&(c.pack, c.group))?.as_ref()?;
+                let (index, _, m) = src.seal?;
+                let m = src.frame(&c.place) * bevy::math::Mat4::from_cols_array(&m);
+                Some((id, le::Breakable { pack: c.pack, index, place: le::Place::from_matrix(&m.to_cols_array()), reward: le::Reward::Nothing, once: true }))
+            })
+            .collect()
+    }
+
+    /// A user's sealed chest whose seal has just broken under a matching Mote (SPEC-0048 Element gate, Open, from step 2,
+    /// with the user's reward; the disc chest's cameras, objects and world display mask belong to its own world and
+    /// aren't used): the hero holsters, cue 182, effect 791 at X + 2.9 d, the hero's animations 192 and 186, then the
+    /// reward from X + 2.2 d flying back along -d, where X and d are the chest's locator; opened in the saved game.
+    fn user_seal_open(&mut self, id: u32) {
+        let pack = self.world.pack;
+        let Some(c) = self.world.user_chests.get(&id).copied() else { return };
+        let Some(src) = self.chest_sources.get(&(c.pack, c.group)).cloned().flatten() else { return };
+        self.progress.ran.insert((pack, id));
+        self.chest_open.insert((pack, id), self.ticks);
+        let frame = src.frame(&c.place);
+        let (x, d) = match src.locator {
+            Some((l, f)) => {
+                let f = frame.transform_vector3(f.into());
+                let f = bevy::math::Vec3::new(f.x, 0.0, f.z).normalize_or(bevy::math::Vec3::Z);
+                (frame.transform_point3(l.into()).to_array(), f.to_array())
+            }
+            None => (self.player.loco.position(), self.player.loco.facing),
+        };
+        let fx = [x[0] + 2.9 * d[0], x[1] + 2.9 * d[1], x[2] + 2.9 * d[2]];
+        self.chest_drop = Some(([x[0] + 2.2 * d[0], x[1] + 2.2 * d[1], x[2] + 2.2 * d[2]], d, c.reward));
+        let secs = |s: f32| Action::Sleep { ticks: (s * 60.0).round() as u32 };
+        self.apply(&[
+            Action::HudReset,
+            Action::Equip { on: false },
+            secs(0.3),
+            Action::MainCue { cue: 182 },
+            secs(1.3),
+            secs(2.0),
+            secs(2.4),
+            Action::EffectAt { id: 791, at: fx, dir: d },
+            Action::HeroAnim { anim: 192, wait: false },
+            secs(2.3),
+            secs(1.0),
+            Action::HeroAnim { anim: 186, wait: false },
+            Action::UserChestReward,
+            secs(2.0),
+            Action::ReturnCamera { preset: -1, release: true },
+        ]);
+        if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+            println!("      CHEST {id} of {pack} unsealed on tick {}: reward {:?}", self.ticks, c.reward);
+        }
+    }
+
     /// The time on a user's chest's open clip: 0 while closed, running from the open, its end once opened.
     pub fn chest_lid_time(&self, pack: u32, id: u32, length: f32) -> f32 {
         match self.chest_open.get(&(pack, id)) {
@@ -633,6 +739,10 @@ impl Play {
             if self.chest_open.contains_key(&(pack, id)) || self.progress.ran.contains(&(pack, id)) {
                 continue;
             }
+            // A sealed chest opens by its seal, not by Square: near it, context prompt 29 while the hero's Mote doesn't
+            // match the seal (E_t not 0 and not E_a) and 30 otherwise (SPEC-0048 Element gate, Prompt thread; the
+            // prompt isn't put away after a Square press here).
+            let sealed = src.seal.map(|s| s.1 as i32);
             let near = match src.sphere {
                 Some((centre, radius)) => neopets_sim::trigger::Volume { kind: 1, flags: 8, mask: 0xFFFF, index: 0, surface: 0, shape: neopets_sim::trigger::Shape::Sphere { centre: at(centre), radius: radius * scale } }.touches(feet),
                 None => {
@@ -643,10 +753,35 @@ impl Play {
             if !near || self.door_prompt.is_some() || self.talk_prompt || self.save_prompt || self.dialogue_open || hero_states::busy_state(self.player.loco.state) {
                 continue;
             }
+            if let Some(e_t) = sealed {
+                let e_a = neopets_sim::mote::element(self.equipment.motes[0][2]);
+                self.door_prompt = Some(if e_t != 0 && e_a != e_t { 29 } else { 30 });
+                continue;
+            }
             self.door_prompt = Some(6);
             let on_floor = self.player.loco.body.floor || self.player.loco.body.gap < 0.1;
             if !(self.square_now && on_floor) {
                 continue;
+            }
+            // A key (SPEC-0048 Press rule, step 4, as LockChest locks the game's chests): carried, all of it is taken and
+            // the chest opens; not carried, it stays shut and its `locked` events run (with none, a note names the key).
+            if c.key > 0 {
+                let key = u16::try_from(c.key).unwrap_or(u16::MAX);
+                if self.state.has_item(key) {
+                    self.state.remove_all(key);
+                } else {
+                    self.square_now = false;
+                    if self.world.user_events.values().any(|e| e.trigger == Trigger::Locked(id)) {
+                        self.happened.push(Happening::Locked(id));
+                    } else {
+                        let name = self.item_label(key);
+                        self.event_action(le::Action::Text(format!("It's locked. It opens with the {name}.")));
+                    }
+                    if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+                        println!("      CHEST {id} of {pack} locked on tick {}: key {key} not carried", self.ticks);
+                    }
+                    continue;
+                }
             }
             // Opened: kept with the saved game, as the game sets its chests' collected entries.
             self.progress.ran.insert((pack, id));
@@ -693,7 +828,10 @@ impl Play {
     /// unchanged; one broken `once` stays broken in the saved game.
     pub(super) fn user_break_step(&mut self) {
         let pack = self.world.pack;
-        let want: Vec<(u32, le::Breakable)> = self.world.user_breaks.iter().filter(|(_, b)| matches!(self.break_sources.get(&(b.pack, b.index)), Some(Some(_)))).map(|(&id, b)| (id, *b)).collect();
+        let loaded = |b: &le::Breakable| matches!(self.break_sources.get(&(b.pack, b.index)), Some(Some(_)));
+        let mut want: Vec<(u32, le::Breakable)> = self.world.user_breaks.iter().filter(|(_, b)| loaded(b)).map(|(&id, b)| (id, *b)).collect();
+        // The seals of sealed chests join them, by their chests' ids.
+        want.extend(self.user_seals().into_iter().filter(|(_, b)| loaded(b)));
         if want == self.world.user_break_built {
             return;
         }
@@ -730,6 +868,10 @@ impl Play {
     pub(super) fn user_break_broken(&mut self, i: usize) {
         let own = self.world.breakables.len().saturating_sub(self.world.user_break_built.len());
         let Some(&(id, p)) = i.checked_sub(own).and_then(|k| self.world.user_break_built.get(k)) else { return };
+        if self.world.user_chests.contains_key(&id) {
+            self.user_seal_open(id);
+            return;
+        }
         let pack = self.world.pack;
         let at = self.world.breakables[i].position();
         if p.once {
