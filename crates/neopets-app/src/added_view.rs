@@ -262,7 +262,17 @@ fn read_chest(archive: &mut crate::Archive, pack: u32, group: u32) -> Option<cra
     } else {
         None
     };
-    Some(crate::play::quests::ChestSource { objects: listed, motion, cylinder, locator, sphere, seal })
+    // Its cameras 0 and 1 (SPEC-0048 Lock chests, steps 5 and 7; Element gate, Open, steps 3 and 7): the group's camera
+    // list names its world's camera tracks.
+    let tracks = neopets_data::track::camera_tracks(&bytes, &chain.chunks);
+    let key = |k: neopets_data::track::Key| neopets_sim::scene::Key { q: k.q, p: k.p, focal: k.focal };
+    let cameras = (0..2)
+        .map(|k| {
+            let t = tracks.get(usize::try_from(*g.cameras.get(k)?).ok()?)?;
+            Some(neopets_sim::scene::Track { head: key(t.head), dt: t.dt, per_key_focal: t.per_key_focal, keys: t.keys.iter().copied().map(key).collect() })
+        })
+        .collect();
+    Some(crate::play::quests::ChestSource { objects: listed, motion, cylinder, locator, sphere, seal, cameras })
 }
 
 /// Each frame: the drawn worlds' user chests, read from their disc chests' worlds when first wanted (the play gets
@@ -461,8 +471,9 @@ pub fn sync_user_breakables(
         if *t != m {
             *t = m;
         }
-        // Whole (states 1 and 3, as the game draws them), or not joined yet; always while editing.
-        let whole = w.user_break_built.iter().position(|(id, _)| *id == part.1).and_then(|k| w.breakables.get(own + k)).is_none_or(|x| matches!(x.state, 1 | 3));
+        // Whole (states 1 and 3, as the game draws them), or not joined yet unless it is a chain's later stage; always
+        // while editing.
+        let whole = w.user_break_built.iter().position(|(id, _)| *id == part.1).and_then(|k| w.breakables.get(own + k)).map_or(b.after.is_none(), |x| matches!(x.state, 1 | 3));
         let v = if editing || whole { Visibility::Visible } else { Visibility::Hidden };
         if *vis != v {
             *vis = v;

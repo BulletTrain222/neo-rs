@@ -87,17 +87,28 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
 - `savepoint ID at ...`: the game's save point.
 - `door ID go PACK POINT [exit] at ... turn ... size 3 4 1`: standing in it shows "Enter" (or "Exit"); Square
   takes the hero to point POINT of world PACK (0 is that world's start). `door ID warp PACK ENTRY ...` goes to an
-  entry record of a disc world instead.
-- `chest ID PACK GROUP [item ITEM COUNT | money N] [key ITEM] at ... turn ...`: a chest that looks like chest GROUP
-  of disc world PACK (`--level-catalog chest`) and gives what you say. Its turn is the way the hero faces to open it.
+  entry record of a disc world instead. Another world of the disc loads as the game's own doors load one: the
+  screen goes black, the game's loading spinner turns while it loads, and the new world fades in.
+- `chest ID PACK GROUP [item ITEM COUNT | money N] [key ITEM] [camera own|off|CAMERA [CAMERA2]] at ... turn ...`: a
+  chest that looks like chest GROUP of disc world PACK (`--level-catalog chest`) and gives what you say. Its turn is
+  the way the hero faces to open it.
   - `key ITEM` locks it, as the game locks its chests: Square opens it only when the hero carries the item, and
     takes all of it. Without the key, Square sets off the chest's `locked` events (with none, a short note names
     the key). Give the key somewhere: a `give`, another chest, a breakable or an added item.
   - A chest the catalogue lists as `sealed, opened by element E` is one of the game's element-sealed chests. It
     keeps its seal: the hero must hit the seal with his blade while carrying the Mote of that element (Nova opens
     any). Square doesn't open it. The wrong Mote makes Tor bounce off, as in the game.
-- `breakable ID PACK INDEX [item ITEM COUNT | money N] [once] at ... turn ...`: one of the disc's breakables
-  (`--level-catalog breakable`), broken by the game's rules; `once`: it stays broken.
+  - Its view while it opens: `camera own` (or nothing) cuts to the disc chest's own camera shots, as the game
+    does, moved and turned with the chest (some chests have none; check the picture: a wall of your level can
+    stand in the way). `camera off`: the view stays behind the hero. `camera CAMERA [CAMERA2]`: your `camera`
+    pieces, the first as it opens and the second (if given) as the reward lands, before the view comes back.
+- `breakable ID PACK INDEX [item ITEM COUNT | money N] [once] [after ID2] at ... turn ...`: one of the disc's
+  breakables (`--level-catalog breakable`), broken by the game's rules; `once`: it stays broken.
+  - `after ID2` makes it the next stage of a chain, as the game's switch groups chain theirs: it isn't there (not
+    drawn, not hit) until breakable ID2 breaks, then it shows at once and can be broken 0.4 s later. A breakable
+    that another comes after breaks without its sound or push (the game's chain hook). Put the stages in one
+    spot (a big pot, then a smaller one) or apart; chain as many as you like, and end a chain with a `broken`
+    event to open something. A stage whose breakable before it is `once` and broken stays there.
 - `hill ID round|flat|dip|pit at X 0 Z turn YAW 0 0 size WIDTH HEIGHT DEPTH`: raises or lowers a user's world's
   floor (hills add up where they meet). Not in a disc world.
 - `water ID wade|deep [back POINT] [look PACK] at ... size W 1 D`: a sheet of water; `look PACK` gives it disc world
@@ -136,6 +147,7 @@ Triggers (what sets it off):
   disc world. While the event can run, its "Talk" replaces the character's own talk; otherwise the game's talk is
   left alone. Use `once` or a test, or the character never says its own lines again.
 - `locked ID`: the hero pressed Square at chest ID (one with a `key`) without the key.
+- `broken ID`: added breakable ID breaks (a hit, a blast, its chain or a `break` action).
 - `pickup ID`: the hero picks up added item ID.
 - `defeat ID`: added character ID is defeated, or boss fight ID is won (`boss`).
 - `enter`: the hero comes into the world.
@@ -159,7 +171,8 @@ Actions (in order):
 - `give ITEM N`, `take ITEM N`, `money N` (NeoPoints, below 0 takes), `heal` (health and magic full).
 - `quest "Name" "What to do"`: starts a quest or changes its step (shown on the screen); `done "Name"` ends it.
 - `wait SECONDS`: the next action waits.
-- `warp PACK ENTRY`, `go PACK POINT`: to another world or a point.
+- `warp PACK ENTRY`, `go PACK POINT`: to another world or a point (another world of the disc loads as the game's
+  doors load one: black, the spinner, then the world fades in).
 - `save`: the save screen.
 - `fight ID`: boss fight ID (a `boss` line of this world) starts now, as if the hero had come near (one won stays
   won). Like `warp`, it ends the actions: what follows a win goes in a `defeat ID` event.
@@ -191,6 +204,8 @@ Actions (in order):
   animation NUMBER once (then goes back to what it was doing) or round and round until `anim ID stop`; `wait`
   holds the next actions until a once-through ends. The numbers have no names: the test script command
   `anims ID` lists the ones a character has; try them. The hero's loop lasts at most 10 minutes.
+- `break ID`: added breakable ID breaks, as the game's scripts break theirs (its pieces, drop and sound, no push),
+  if it stands whole; a chain's stage that hasn't shown yet is left alone.
 - `ride PATH SECONDS [up H] [look]`: the camera rides along path PATH from its first point to its last (round a
   loop) over SECONDS, H above it (2 if left out), facing the way it goes, or at the hero with `look`; the next
   actions wait until it ends. `camera off` gives the hero's camera back.

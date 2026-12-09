@@ -728,6 +728,7 @@ impl Editor {
                         Trigger::Enter => "when the hero comes into the world".to_string(),
                         Trigger::When => "when its tests come true".to_string(),
                         Trigger::Timer(n) => format!("when timer {n} runs out"),
+                        Trigger::Broken(t) => format!("when breakable {t} breaks"),
                     };
                     let once = match e.once {
                         Once::Always => "",
@@ -750,13 +751,19 @@ impl Editor {
                     }
                 ),
                 Some(Piece::Chest(c)) => format!(
-                    "Chest {id}: chest {} of world {} on the disc, opened as the game's are (\"Open\", Square), once in the saved game; it gives {}.",
+                    "Chest {id}: chest {} of world {} on the disc, opened as the game's are (\"Open\", Square), once in the saved game; it gives {}. {}",
                     c.group,
                     c.pack,
                     match c.reward {
                         neopets_sim::level_edit::Reward::Nothing => "nothing".to_string(),
                         neopets_sim::level_edit::Reward::Item { id, count } => format!("{count} of item {id}"),
                         neopets_sim::level_edit::Reward::Money(n) => format!("{n} NP"),
+                    },
+                    match c.shot {
+                        neopets_sim::level_edit::ChestShot::Own => "The view cuts to the disc chest's own camera shots as it opens (moved with it; some chests have none).".to_string(),
+                        neopets_sim::level_edit::ChestShot::Off => "The view stays with the hero as it opens.".to_string(),
+                        neopets_sim::level_edit::ChestShot::Cameras(a, None) => format!("The view cuts to camera {a} as it opens."),
+                        neopets_sim::level_edit::ChestShot::Cameras(a, Some(b)) => format!("The view cuts to camera {a} as it opens, then to camera {b}."),
                     }
                 ),
                 Some(Piece::Breakable(b)) => format!(
@@ -769,7 +776,7 @@ impl Editor {
                         neopets_sim::level_edit::Reward::Money(n) => format!("{n} NP"),
                     },
                     if b.once { ", and stays broken in the saved game" } else { "; it is whole again when the world is entered again" }
-                ),
+                ) + &chain_text(&self.edits, id, b.after),
                 Some(Piece::Hill(h)) => format!(
                     "Hill {id} ({}): {} by {}, {} {} (Scale's y). It stands on the floor, hills add up where they meet, and everyone walks over it{}.",
                     hill_shape_name(h.shape),
@@ -1686,7 +1693,7 @@ pub(crate) fn new_chest(ed: &mut Editor, play: &mut crate::play::Play, camera: &
     let place = Place { at, turn: [wrap_degrees(yaw), 0.0, 0.0], size: [1.0; 3] };
     let id = ed.edits.next_id();
     ed.change(play, |e| {
-        e.pieces.insert(id, Piece::Chest(neopets_sim::level_edit::Chest { pack, group, place, reward: neopets_sim::level_edit::Reward::Nothing, key: 0 }));
+        e.pieces.insert(id, Piece::Chest(neopets_sim::level_edit::Chest { pack, group, place, reward: neopets_sim::level_edit::Reward::Nothing, key: 0, shot: neopets_sim::level_edit::ChestShot::Own }));
     });
     ed.pick_only(Sel::Piece(id));
     ed.say(format!("Chest {id} added: opened as the game's chests are; set what it gives in the Inspector"));
@@ -1703,7 +1710,7 @@ pub(crate) fn new_breakable(ed: &mut Editor, play: &mut crate::play::Play, camer
     let place = Place { at, turn: [wrap_degrees(yaw + 180.0), 0.0, 0.0], size: [1.0; 3] };
     let id = ed.edits.next_id();
     ed.change(play, |e| {
-        e.pieces.insert(id, Piece::Breakable(neopets_sim::level_edit::Breakable { pack, index, place, reward: neopets_sim::level_edit::Reward::Nothing, once: false }));
+        e.pieces.insert(id, Piece::Breakable(neopets_sim::level_edit::Breakable { pack, index, place, reward: neopets_sim::level_edit::Reward::Nothing, once: false, after: None }));
     });
     ed.pick_only(Sel::Piece(id));
     ed.say(format!("Breakable {id} added: broken as the game's are; pick its look and what it drops in the Inspector"));
@@ -1986,8 +1993,34 @@ pub(crate) fn path_remove_point(ed: &mut Editor, play: &mut crate::play::Play, i
     ed.say(format!("Point {} of path {id} taken away", k + 1));
 }
 
+/// The level's first breakable (a new Break action names it), or 0.
+fn first_breakable(ed: &Editor) -> u32 {
+    ed.edits.pieces.iter().find(|(_, p)| matches!(p, Piece::Breakable(_))).map_or(0, |(id, _)| *id)
+}
+
+/// The level's last breakable that no other comes after (a chain's end, where a broken event fits), else its last
+/// breakable, or 0.
+fn last_breakable(ed: &Editor) -> u32 {
+    let breakables: Vec<(u32, Option<u32>)> = ed.edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Breakable(b) = p { Some((id, b.after)) } else { None }).collect();
+    let end = breakables.iter().rev().find(|(id, after)| after.is_some() && !breakables.iter().any(|(_, a)| *a == Some(*id)));
+    end.or(breakables.last()).map_or(0, |(id, _)| *id)
+}
+
+/// A breakable's place in its chain, for the status line: what it comes after and what comes after it.
+fn chain_text(edits: &neopets_sim::level_edit::Edits, id: u32, after: Option<u32>) -> String {
+    let next: Vec<String> = edits.pieces.iter().filter(|(_, p)| matches!(p, Piece::Breakable(b) if b.after == Some(id))).map(|(k, _)| k.to_string()).collect();
+    let mut s = String::new();
+    if let Some(a) = after {
+        s += &format!(" It is a stage of a chain: hidden until breakable {a} breaks, then shown and breakable 0.4 s later.");
+    }
+    if !next.is_empty() {
+        s += &format!(" Its break shows breakable {} (it breaks without its sound, as the game's chains do).", next.join(" and "));
+    }
+    s
+}
+
 /// What sets an event off, in the order the Inspector's button steps through them.
-pub(crate) const TRIGGERS: [&str; 10] = ["Walk in (box)", "Walk in (cylinder)", "Talk to", "Talk to townsfolk", "Pick up", "Defeat", "Chest locked", "Enter world", "Tests come true", "Timer runs out"];
+pub(crate) const TRIGGERS: [&str; 11] = ["Walk in (box)", "Walk in (cylinder)", "Talk to", "Talk to townsfolk", "Pick up", "Defeat", "Chest locked", "Enter world", "Tests come true", "Timer runs out", "Breakable broken"];
 
 /// The trigger button's position for an event.
 pub(crate) fn trigger_index(e: &Event) -> usize {
@@ -2002,13 +2035,14 @@ pub(crate) fn trigger_index(e: &Event) -> usize {
         Trigger::Enter => 7,
         Trigger::When => 8,
         Trigger::Timer(_) => 9,
+        Trigger::Broken(_) => 10,
     }
 }
 
 /// An event set off by the trigger at position `k` of `TRIGGERS` (an area keeps its size; a new area is 4 by 3 by 4).
 pub(crate) fn set_trigger(ed: &Editor, e: &mut Event, k: usize) {
     let target = match e.trigger {
-        Trigger::Talk(t) | Trigger::Pickup(t) | Trigger::Defeat(t) | Trigger::Locked(t) => Some(t),
+        Trigger::Talk(t) | Trigger::Pickup(t) | Trigger::Defeat(t) | Trigger::Locked(t) | Trigger::Broken(t) => Some(t),
         _ => None,
     };
     let town = if let Trigger::Town(n) = &e.trigger { n.clone() } else { String::new() };
@@ -2027,6 +2061,8 @@ pub(crate) fn set_trigger(ed: &Editor, e: &mut Event, k: usize) {
         6 => Trigger::Locked(chest()),
         7 => Trigger::Enter,
         8 => Trigger::When,
+        // A broken event names the breakable it named, else the level's last (the end of a chain, if any).
+        10 => Trigger::Broken(target.filter(|t| matches!(ed.edits.pieces.get(t), Some(Piece::Breakable(_)))).unwrap_or_else(|| last_breakable(ed))),
         // The first timer the file starts, else "clock".
         _ => Trigger::Timer(
             ed.edits
@@ -2130,10 +2166,11 @@ pub(crate) enum DoKind {
     Counter,
     Anim,
     Fight,
+    Break,
 }
 
 impl DoKind {
-    const ALL: [DoKind; 33] = [
+    const ALL: [DoKind; 34] = [
         DoKind::Text,
         DoKind::Say,
         DoKind::Show,
@@ -2167,6 +2204,7 @@ impl DoKind {
         DoKind::Counter,
         DoKind::Anim,
         DoKind::Fight,
+        DoKind::Break,
     ];
 
     pub(crate) fn of(a: &EvAction) -> DoKind {
@@ -2204,6 +2242,7 @@ impl DoKind {
             EvAction::Counter { .. } => DoKind::Counter,
             EvAction::Anim { .. } => DoKind::Anim,
             EvAction::Fight(_) => DoKind::Fight,
+            EvAction::Break(_) => DoKind::Break,
         }
     }
 
@@ -2242,6 +2281,7 @@ impl DoKind {
             DoKind::Counter => "Counter",
             DoKind::Anim => "Animation",
             DoKind::Fight => "Fight",
+            DoKind::Break => "Break",
         }
     }
 
@@ -2324,6 +2364,7 @@ fn new_action(ed: &Editor, kind: DoKind) -> EvAction {
         DoKind::Anim => EvAction::Anim { who: character, anim: Some(0), looped: false, wait: false },
         DoKind::Ride => EvAction::Ride { path, seconds: 4.0, up: neopets_sim::level_edit::RIDE_UP, look: false },
         DoKind::Fight => EvAction::Fight(ed.edits.pieces.iter().find(|(_, p)| matches!(p, Piece::Boss(_))).map_or(0, |(id, _)| *id)),
+        DoKind::Break => EvAction::Break(first_breakable(ed)),
     }
 }
 
@@ -2377,6 +2418,7 @@ pub(crate) fn action_field(a: &EvAction, second: bool) -> Option<(String, Typed)
         (EvAction::Haze(h), false) => (neopets_sim::level_edit::haze_text(h).trim_start_matches("haze ").to_string(), Words),
         (EvAction::Move { id, .. }, false) => (id.to_string(), Count),
         (EvAction::Ride { path, .. }, false) => (path.to_string(), Count),
+        (EvAction::Break(id), false) => (id.to_string(), Count),
         (EvAction::Ride { seconds, up, look, .. }, true) => (format!("{seconds} up {up}{}", if *look { " look" } else { "" }), Words),
         (EvAction::Move { point, seconds, wait, .. }, true) => (format!("{point} {seconds}{}", if *wait { " wait" } else { "" }), Words),
         _ => return None,
@@ -2492,6 +2534,7 @@ pub(crate) fn set_action_field(a: &mut EvAction, second: bool, text: &str) -> Re
         (EvAction::Haze(h), false) => *h = neopets_sim::level_edit::haze_from_text(&v).map_err(|_| "off, a disc world, or red green blue (0 to 255) and strength (0 to 1)")?,
         (EvAction::Move { id, .. }, false) => *id = n(),
         (EvAction::Ride { path, .. }, false) => *path = n(),
+        (EvAction::Break(id), false) => *id = n(),
         // The seconds, then `up H` and `look` if wanted.
         (EvAction::Ride { seconds, up, look, .. }, true) => {
             let w: Vec<&str> = v.split_whitespace().collect();
@@ -3870,6 +3913,24 @@ pub fn editor_draw(ed: Res<Editor>, play: Option<Res<PlayState>>, mut gizmos: Gi
             handles.rect(Isometry3d::new(*q, cam.rotation()), Vec2::splat(10.0 / px), col);
             if let Some(n) = pts.get(i + 1).or(if x.closed { pts.first() } else { None }) {
                 handles.line(*q, *n, Color::srgba(1.0, 1.0, 1.0, 0.35));
+            }
+        }
+    }
+    // The picked breakable's chain: an arrow from the stage before it, and to each stage after it.
+    if let Some((id, b)) = picked_breakable(&ed) {
+        let top = |k: u32| match ed.edits.pieces.get(&k) {
+            Some(Piece::Breakable(x)) => Some(Vec3::from(x.place.at) + Vec3::Y * 1.5),
+            _ => None,
+        };
+        let me = Vec3::from(b.place.at) + Vec3::Y * 1.5;
+        if let Some(q) = b.after.and_then(top) {
+            handles.arrow(q, me, LIT).with_tip_length(0.5);
+        }
+        for (k, p) in &ed.edits.pieces {
+            if matches!(p, Piece::Breakable(x) if x.after == Some(id)) {
+                if let Some(q) = top(*k) {
+                    handles.arrow(me, q, Color::WHITE).with_tip_length(0.5);
+                }
             }
         }
     }

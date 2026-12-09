@@ -1219,6 +1219,8 @@ fn main() {
                 .chain(),
         );
     app.add_systems(Update, sync_breakables.after(sync_objects));
+    // SPEC-0023 section 35: the loading spinner over the fade.
+    app.add_systems(Update, hud_view::sync_spinner.after(sync_fade));
     // Closing the game while online: a goodbye, and the router's forward closed (net.rs).
     app.add_systems(Last, net::leave_on_exit);
     app.add_systems(Update, sync_blocks.after(sync_objects));

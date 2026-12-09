@@ -479,7 +479,32 @@ names a piece. `music KEY` (a user's world) is a disc world's music record's key
    event's Fight action, fought with the hero's own things, the arena's own ending (Tor gives Illusen's Charm) played
    before the trip home, the charm kept. Not verified: winning by fighting, losing, leaving early; the other eight
    bosses; saving during a fight; co-op; movies on; the Inspector by hand.
-22. **Later:** see "Toward the whole game" below for the order.
+22. **Breakables in a chain, a chest's own cameras, and the game's loading on trips** (built 2026-12-09 by a parallel
+    agent, after the user's "Can you just do everything else"):
+   - `after ID2` on a breakable and the Breakable section's **After** row make it the next stage of a chain, as the
+     game's switch groups chain theirs (SPEC-0048 Switch groups): it isn't there (state 0) until the stage before
+     breaks, then shows at once (state 3) and can be broken 24 ticks later; a stage that another comes after breaks
+     the chain hook's way, with no cue and no push. A new trigger **Breakable broken** (`broken ID`, any break: a
+     hit, a blast, its chain or an action) and action **Break** (`break ID`, a level script's Break: state 1 only,
+     with its pieces, drop and cue, no push; R-0347 for whether it arms the next stage, which this build does). The
+     picked breakable's chain is drawn as arrows. The checker refuses a chain that comes back round, a breakable
+     after itself or after nothing, and `broken`/`break` naming what isn't a breakable.
+   - `camera own|off|CAM [CAM2]` on a chest and the Chest section's **Camera** and **Then** rows. Own (the default,
+     not written) plays the disc chest's script-group cameras 0 and 1, moved and turned with the chest (this build's
+     choice; the game's chests never move); the user's cameras are held still. They play at SPEC-0048's steps: a
+     lock chest's camera 0 at the open and camera 1 after the reward and a second; a sealed chest's camera 0 after
+     0.3 s (waited for) and camera 1 before animation 186.
+   - A door, `warp` or `go` to another world of the disc loads as the game's door replacement does (SPEC-0026): a
+     6-frame fade-out with flag A, the load at the 0.1 s gate, flag B's six settle passes, then the 5-frame fade-in;
+     the game's loading spinner (SPEC-0023 section 35, drawn for every load now) shows over the fade. An interior
+     gets the exterior its cells name loaded beside it (this build's choice; R-0346 asks whether disc doors take the
+     same fade-out).
+   Verified on the disc (pictures): three Rathbone urns in one spot broken in turn with a `broken` event at the end;
+   `break` breaking an urn and its event paying; a 757 chest's own two shots moved with it; two user cameras; a door
+   from a user world to the Ancient Sewers, stepped tick by tick (spinner over the fade-out, black, fade-in). Not
+   verified: sealed-chest shots, a trip to an interior or by `go` to a point, the spinner over a long load, the
+   rows by hand.
+23. **Later:** see "Toward the whole game" below for the order.
 
 ## Toward the whole game
 
@@ -492,10 +517,10 @@ able to recreate the whole game within the editor." What the editor has, against
 | Its scenery (one big model) | moves and hides pieces of a disc world's own; places any disc model (solid when it has walls and floors of its own); hills, dips, pits and water in the user's worlds | cliffs, caves and steps in the user's ground; ground textures painted by hand |
 | Floors and walls (its ground grid and wall lines) | boxes and ramps, drawn or invisible; cuts that take out a disc level's own floors and walls (a pit where nothing is under) | solids of more shapes; cutting the placed objects' own floors and walls and the level's boxes |
 | Characters on placements (townsfolk, enemies, bosses) with the game's AI | any character from the disc, the game's own AI and patrols, walking paths; the level's own townsfolk talked to from events (by name); enemies that wait underground and come up (the game's emerge); the disc's ten boss fights, each in its own arena (a boss piece) | the eight bosses not tried yet; a boss fought in the user's own scenery (now the fight is in its arena) |
-| Items, chests, breakables | item pickups; chests (any of the disc's, opened by the game's rule), locked with a key item or sealed by an element as the game's are; breakables (any of the disc's, broken by the game's rules) | a chest's own cameras; breakables in a chain (switch groups) |
-| Doors and travel between worlds, entry records | doors (the game's prompt, fade and trip); warp and go events | a disc world's loading screen when a door goes to one (now the developer warp's way) |
+| Items, chests, breakables | item pickups; chests (any of the disc's, opened by the game's rule), locked with a key item or sealed by an element as the game's are; breakables (any of the disc's, broken by the game's rules), chained as the game's switch groups are; a chest's own cameras, or the user's | sealed-chest cameras tried on the disc |
+| Doors and travel between worlds, entry records | doors (the game's prompt, fade and trip); warp and go events; trips to the disc's worlds load as the game's door replacement does, spinner and all | a trip to an interior tried |
 | Save points | save points (the game's own, glow and all); a Save action | nothing known |
-| Level scripts (story flags, the game's text, cutscenes, camera moves) | events: 10 triggers, 5 tests, 33 actions, quests; the game's lines of text from any world; cameras, cuts and glides; characters and the hero walking, placed and turned; models moving; sounds; haze changes; a camera riding a path | nothing known |
+| Level scripts (story flags, the game's text, cutscenes, camera moves) | events: 11 triggers, 5 tests, 34 actions, quests; the game's lines of text from any world; cameras, cuts and glides; characters and the hero walking, placed and turned; models moving; sounds; haze changes; a camera riding a path | nothing known |
 | Music, sound, sky, light, haze, water | one disc world's music; four skies; the game's sound effects from events; a disc world's character lights; a disc world's haze or the file's own, changed by events; looping sounds at points; a disc world's water look on placed water | lights on the ground and models (theirs are baked in); haze in part of a world; water that isn't a flat sheet (falls) |
 | Movies | playing any of the disc's 92 movies from an event | nothing known |
 

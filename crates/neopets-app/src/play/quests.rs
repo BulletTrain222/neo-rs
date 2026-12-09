@@ -100,7 +100,8 @@ impl Play {
             }
         }
         self.door_trip_step();
-        if self.job.is_some() || self.player.loco.state == hero_states::DEAD {
+        self.load_trip_step();
+        if self.job.is_some() || self.load_trip.is_some() || self.player.loco.state == hero_states::DEAD {
             return;
         }
         self.user_chest_step();
@@ -175,9 +176,7 @@ impl Play {
     /// A shot of the editor's cameras: its track put after the world's own and played as the game plays a scripted
     /// camera (SPEC-0027 Scripted cameras: end mode 1, so its last pose holds; the hero held meanwhile).
     fn user_shot_play(&mut self, track: neopets_sim::scene::Track) {
-        let k = *self.world.user_track.get_or_insert(self.world.tracks.len());
-        self.world.tracks.truncate(k);
-        self.world.tracks.push(track);
+        let k = self.user_track_put(0, track);
         if !self.user_shot {
             self.cut_hold = self.held;
             self.hud_reset();
@@ -189,6 +188,17 @@ impl Play {
         if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
             println!("      SHOT on tick {}: track {k} {:?}", self.ticks, self.world.tracks[k]);
         }
+    }
+
+    /// Track `n` of the slots after the world's own tracks (0 the editor's shots, 1 and 2 a user's chest's cameras)
+    /// holding `track`: its index in the world's tracks.
+    fn user_track_put(&mut self, n: usize, track: neopets_sim::scene::Track) -> usize {
+        let k = *self.world.user_track.get_or_insert(self.world.tracks.len()) + n;
+        while self.world.tracks.len() <= k {
+            self.world.tracks.push(track.clone());
+        }
+        self.world.tracks[k] = track;
+        k
     }
 
     /// The editor's shot over: the view back to the hero's camera (as the game's ReturnToNormalCamera puts it), and
@@ -225,7 +235,11 @@ impl Play {
                 }
             }
             Do::Warp { pack, entry } => {
-                self.edit_warp = Some((pack, entry));
+                if self.trip_loads(pack) {
+                    self.start_load_trip(Do::Warp { pack, entry });
+                } else {
+                    self.edit_warp = Some((pack, entry));
+                }
                 self.event_queue.clear();
             }
             Do::Fight(id) => {
@@ -236,8 +250,24 @@ impl Play {
                 if pack == self.world.pack {
                     self.arrive_point(point);
                 } else {
-                    self.edit_go = Some((pack, point));
+                    if self.trip_loads(pack) {
+                        self.start_load_trip(Do::Go { pack, point });
+                    } else {
+                        self.edit_go = Some((pack, point));
+                    }
                     self.event_queue.clear();
+                }
+            }
+            // As a level script's Break (SPEC-0048 Level-script breakables): a breakable whole and hittable (state
+            // 1) breaks with its pieces, drop and cue, and no push.
+            Do::Break(id) => {
+                let w = &self.world;
+                let own = w.breakables.len().saturating_sub(w.user_break_built.len());
+                let at = w.user_break_built.iter().position(|(b, _)| *b == id && !w.user_chests.contains_key(b)).map(|k| own + k);
+                if let Some(i) = at.filter(|&i| w.breakables.get(i).is_some_and(|b| b.state == 1)) {
+                    let from = self.break_from.take();
+                    self.break_one(i);
+                    self.break_from = from;
                 }
             }
             Do::Set { name, n } => {
@@ -768,6 +798,21 @@ const DOOR_FADE_OUT: u32 = 6;
 const DOOR_DARK_TICKS: u32 = 7;
 const DOOR_FADE_IN: u32 = 5;
 
+/// A trip to another world of the disc (SPEC-0026 exterior replacement load): the fade-out's frames, and the passes
+/// from the request to the load (its 0.1 s timer, about the 7th accumulation).
+const LOAD_FADE_OUT: u32 = 6;
+const LOAD_GATE: u32 = 7;
+
+/// A trip to another world of the disc under way (`Play::start_load_trip`): the world, the action that goes there
+/// (a `warp` or a `go`), the passes since the request and whether its load has started.
+#[derive(Clone, Debug)]
+pub struct LoadTrip {
+    pub pack: u32,
+    pub to: le::Action,
+    pub passes: u32,
+    pub loading: bool,
+}
+
 /// A disc world's looks a user's world or an event can take, read by `added_view::sync_chests`: its character light
 /// sets and its whole-world haze (its first zone with no outline and no gate).
 pub struct WorldLook {
@@ -848,6 +893,8 @@ pub struct ChestSource {
     /// An element-sealed chest's seal (its script group's breakable 1, SPEC-0048 Element gate): the disc breakable's
     /// number, its element class and its matrix in the disc chest's world.
     pub seal: Option<(u32, u8, [f32; 16])>,
+    /// Its script group's cameras 0 and 1 (SPEC-0048 Lock chests, steps 5 and 7), as camera tracks of its world.
+    pub cameras: Vec<Option<neopets_sim::scene::Track>>,
 }
 
 impl ChestSource {
@@ -857,6 +904,20 @@ impl ChestSource {
         let t0 = self.objects.first().map_or(bevy::math::Vec3::ZERO, |(_, m)| bevy::math::Vec3::new(m[12], m[13], m[14]));
         let yaw = self.locator.map_or(0.0, |(_, d)| d[0].atan2(d[2]));
         bevy::math::Mat4::from_cols_array(&place.matrix()) * bevy::math::Mat4::from_rotation_y(-yaw) * bevy::math::Mat4::from_translation(-t0)
+    }
+
+    /// Camera `k` of the disc chest moved with the chest (this build's own: the game's chests stay where they are):
+    /// each key's eye by `frame`, its rows (right, up, forward) turned by the frame's turn.
+    pub fn camera(&self, k: usize, place: &le::Place) -> Option<neopets_sim::scene::Track> {
+        let t = self.cameras.get(k)?.as_ref()?;
+        let frame = self.frame(place);
+        let (_, turn, _) = frame.to_scale_rotation_translation();
+        let moved = |key: &neopets_sim::scene::Key| {
+            let q = bevy::math::Quat::from_array(key.q).normalize().inverse();
+            let [x, y, z] = [bevy::math::Vec3::X, bevy::math::Vec3::Y, bevy::math::Vec3::Z].map(|a| turn * (q * a));
+            rows_key(x, y, z, frame.transform_point3(key.p.into()).to_array(), key.focal)
+        };
+        Some(neopets_sim::scene::Track { head: moved(&t.head), dt: t.dt, per_key_focal: t.per_key_focal, keys: t.keys.iter().map(moved).collect() })
     }
 
     /// Object k's matrix in the disc chest's world at clip time `t`: object 0 as its motion poses it (SPEC-0028
@@ -879,15 +940,19 @@ impl Play {
     /// level's own doors: standing in one shows "Enter" (or "Exit") until Square confirms, then the screen fades out
     /// and the trip starts (`door_trip_step`).
     pub(super) fn user_door_step(&mut self) {
-        if self.job.is_some() || self.door_trip.is_some() || self.door_prompt.is_some() || self.world.user_doors.is_empty() {
+        if self.job.is_some() || self.door_trip.is_some() || self.load_trip.is_some() || self.door_prompt.is_some() || self.world.user_doors.is_empty() {
             return;
         }
         let p = self.player.loco.position();
         let Some(door) = self.world.user_doors.values().find(|d| door_slab(&door_plane(&d.place), p, 1.5, 3.0 * contact::HERO_RADIUS)).cloned() else { return };
         if self.confirm {
             self.confirm = false;
-            self.fade.out([0; 3], DOOR_FADE_OUT);
-            self.door_trip = Some((door.to, 0));
+            if matches!(door.to, Do::Warp { pack, .. } | Do::Go { pack, .. } if self.trip_loads(pack)) {
+                self.start_load_trip(door.to);
+            } else {
+                self.fade.out([0; 3], DOOR_FADE_OUT);
+                self.door_trip = Some((door.to, 0));
+            }
         } else {
             self.door_prompt = Some(if door.exit { 26 } else { 13 });
         }
@@ -911,6 +976,78 @@ impl Play {
         match to {
             Do::Fight(id) => self.fight_action(id),
             to => self.event_action(to),
+        }
+    }
+
+    /// Whether a trip to world `pack` loads it as the game's doors load another world: one of the disc's worlds other
+    /// than this one (this one is a move in place; the user's worlds are entered in place, `enter_user_world`).
+    fn trip_loads(&self, pack: u32) -> bool {
+        pack != self.world.pack && !is_user_world(pack) && crate::dev_menu::worlds(self).contains(&pack)
+    }
+
+    /// A trip to another world of the disc, as the game's door replacement makes one (SPEC-0026 Loading screen and
+    /// transition fades, exterior replacement load; Flags, timers and six-pass rules, flag A): a 6-frame fade-out to
+    /// black starts, and the load starts once the request's own 0.1 s has passed (`load_trip_step`). The loading
+    /// spinner shows from the request (flag A; `Play::spinner_shown`).
+    fn start_load_trip(&mut self, to: Do) {
+        let pack = match to {
+            Do::Warp { pack, .. } | Do::Go { pack, .. } => pack,
+            _ => return,
+        };
+        self.fade.out([0; 3], LOAD_FADE_OUT);
+        self.load_trip = Some(LoadTrip { pack, to, passes: 0, loading: false });
+        if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+            println!("      TRIP to {pack} asked on tick {}", self.ticks);
+        }
+    }
+
+    /// A trip's request counts its passes; at the 0.1 s gate (7 passes) flag A ends and the world's load starts as the
+    /// game's door replacement (every buffer released; the hero first on entry record 0, `finish_job`). Flag B's
+    /// six-pass rule then fades the new world in over 5 frames.
+    fn load_trip_step(&mut self) {
+        let Some(trip) = self.load_trip.as_mut().filter(|t| !t.loading) else { return };
+        trip.passes += 1;
+        if trip.passes < LOAD_GATE || self.job.is_some() {
+            return;
+        }
+        trip.loading = true;
+        let pack = trip.pack;
+        self.job = Some(Job::Replace(pack, -1, true));
+        self.last_door = format!("the user's trip: replacing the exterior with {pack}");
+        if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+            println!("      TRIP to {pack}: loading from tick {}", self.ticks);
+        }
+    }
+
+    /// Whether a trip's request is in its fade-out, before its load (SPEC-0026 flag A).
+    pub fn load_trip_fading(&self) -> bool {
+        self.load_trip.as_ref().is_some_and(|t| !t.loading)
+    }
+
+    /// A trip's world has loaded and been made current (`finish_job`, after the game's landing): the hero put where
+    /// it goes, the entry record or the user's point of that world. A world that is an interior (this build's own
+    /// choice: the game enters its interiors from their exteriors) gets the exterior its cells name loaded beside it
+    /// as the other world, as the movie hand-off's reload does, so its doors lead out.
+    pub(super) fn load_trip_arrived(&mut self) {
+        let Some(trip) = self.load_trip.take().filter(|t| t.loading && t.pack == self.world.pack) else { return };
+        match trip.to {
+            Do::Warp { entry, .. } => self.arrive_entry(entry as usize),
+            Do::Go { point, .. } => {
+                self.arrive_point(point);
+            }
+            _ => {}
+        }
+        if self.world.kind == Kind::Interior {
+            let p = self.player.loco.position();
+            let v = self.world.ground.as_ref().map_or(-1, |g| g.cell_value(p[0], p[2]));
+            let id = self.world.neighbours.get(v);
+            let slot = self.boot.areas.world_ids.iter().position(|&w| id >= 0 && w == id as u32);
+            if let Some(e) = slot.and_then(|s| self.boot.areas.packs.get(s).copied()) {
+                self.job = Some(Job::ReloadTransition(e));
+            }
+        }
+        if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+            println!("      TRIP to {} arrived on tick {} at {:?} ({:?})", trip.pack, self.ticks, self.player.loco.position(), self.world.kind);
         }
     }
 
@@ -1148,15 +1285,16 @@ impl Play {
                 let src = self.chest_sources.get(&(c.pack, c.group))?.as_ref()?;
                 let (index, _, m) = src.seal?;
                 let m = src.frame(&c.place) * bevy::math::Mat4::from_cols_array(&m);
-                Some((id, le::Breakable { pack: c.pack, index, place: le::Place::from_matrix(&m.to_cols_array()), reward: le::Reward::Nothing, once: true }))
+                Some((id, le::Breakable { pack: c.pack, index, place: le::Place::from_matrix(&m.to_cols_array()), reward: le::Reward::Nothing, once: true, after: None }))
             })
             .collect()
     }
 
     /// A user's sealed chest whose seal has just broken under a matching Mote (SPEC-0048 Element gate, Open, from step 2,
-    /// with the user's reward; the disc chest's cameras, objects and world display mask belong to its own world and
-    /// aren't used): the hero holsters, cue 182, effect 791 at X + 2.9 d, the hero's animations 192 and 186, then the
-    /// reward from X + 2.2 d flying back along -d, where X and d are the chest's locator; opened in the saved game.
+    /// with the user's reward; the disc chest's objects and world display mask belong to its own world and aren't
+    /// used): the hero holsters, camera 0 (waited for) and cue 182, effect 791 at X + 2.9 d, the hero's animations 192
+    /// and 186 with camera 1, then the reward from X + 2.2 d flying back along -d, where X and d are the chest's
+    /// locator; opened in the saved game. The cameras are the chest's shot (`user_chest_shots`).
     fn user_seal_open(&mut self, id: u32) {
         let pack = self.world.pack;
         let Some(c) = self.world.user_chests.get(&id).copied() else { return };
@@ -1175,23 +1313,13 @@ impl Play {
         let fx = [x[0] + 2.9 * d[0], x[1] + 2.9 * d[1], x[2] + 2.9 * d[2]];
         self.chest_drop = Some(([x[0] + 2.2 * d[0], x[1] + 2.2 * d[1], x[2] + 2.2 * d[2]], d, c.reward));
         let secs = |s: f32| Action::Sleep { ticks: (s * 60.0).round() as u32 };
-        self.apply(&[
-            Action::HudReset,
-            Action::Equip { on: false },
-            secs(0.3),
-            Action::MainCue { cue: 182 },
-            secs(1.3),
-            secs(2.0),
-            secs(2.4),
-            Action::EffectAt { id: 791, at: fx, dir: d },
-            Action::HeroAnim { anim: 192, wait: false },
-            secs(2.3),
-            secs(1.0),
-            Action::HeroAnim { anim: 186, wait: false },
-            Action::UserChestReward,
-            secs(2.0),
-            Action::ReturnCamera { preset: -1, release: true },
-        ]);
+        let [shot0, shot1] = self.user_chest_shots(&c, &src);
+        let mut v = vec![Action::HudReset, Action::Equip { on: false }, secs(0.3)];
+        v.extend(shot0.map(|track| Action::PlayCamera { track, wait: true, end: 1, speed: 1.0 }));
+        v.extend([Action::MainCue { cue: 182 }, secs(1.3), secs(2.0), secs(2.4), Action::EffectAt { id: 791, at: fx, dir: d }, Action::HeroAnim { anim: 192, wait: false }, secs(2.3), secs(1.0)]);
+        v.extend(shot1.map(|track| Action::PlayCamera { track, wait: false, end: 1, speed: 1.0 }));
+        v.extend([Action::HeroAnim { anim: 186, wait: false }, Action::UserChestReward, secs(2.0), Action::ReturnCamera { preset: -1, release: true }]);
+        self.apply(&v);
         if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
             println!("      CHEST {id} of {pack} unsealed on tick {}: reward {:?}", self.ticks, c.reward);
         }
@@ -1209,8 +1337,9 @@ impl Play {
     /// The user's chests, as the game's lock chests without a lock (SPEC-0048 Lock chests, Press rule), after the
     /// hero's update: in the press sphere, with no Square caption set before in this pass and the hero not busy, the
     /// "Open" prompt; Square with the hero on the floor opens it once in the saved game: the hero to the chest's
-    /// locator, the open clip, effect 790 and cue 142, the hero's animation 162, then the reward at the drop point.
-    /// The chest's own cameras aren't played (they belong to its world).
+    /// locator, the open clip, effect 790 and cue 142, the hero's animation 162, then the reward at the drop point,
+    /// with the chest's shot: camera 0 at the open and camera 1 a second after the reward (steps 5 and 7;
+    /// `user_chest_shots`).
     fn user_chest_step(&mut self) {
         let pack = self.world.pack;
         self.world.user_cylinders.clear();
@@ -1292,19 +1421,31 @@ impl Play {
             self.effects.one_shot(&table, 790, b, [[f[2], 0.0, -f[0]], [0.0, 1.0, 0.0], f], &mut self.rng);
             self.cue(142);
             self.chest_drop = Some(([x[0] + 2.4 * d[0], x[1] + 2.4 * d[1] + 0.4, x[2] + 2.4 * d[2]], d, c.reward));
-            self.apply(&[
-                Action::HoldHero,
-                Action::HeroAnim { anim: 162, wait: true },
-                Action::UserChestReward,
-                Action::Sleep { ticks: 60 },
-                Action::Sleep { ticks: 90 },
-                Action::WaitDialog,
-                Action::ReturnCamera { preset: -1, release: true },
-            ]);
+            let [shot0, shot1] = self.user_chest_shots(&c, &src);
+            let camera = |track: usize| Action::PlayCamera { track, wait: false, end: 1, speed: 1.0 };
+            let mut v = vec![Action::HoldHero];
+            v.extend(shot0.map(camera));
+            v.extend([Action::HeroAnim { anim: 162, wait: true }, Action::UserChestReward, Action::Sleep { ticks: 60 }]);
+            v.extend(shot1.map(camera));
+            v.extend([Action::Sleep { ticks: 90 }, Action::WaitDialog, Action::ReturnCamera { preset: -1, release: true }]);
+            self.apply(&v);
             if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
                 println!("      CHEST {id} of {pack} opened on tick {}: hero at {x:?} facing {d:?}, reward {:?}", self.ticks, c.reward);
             }
         }
+    }
+
+    /// A user's chest's cameras 0 and 1 for its open, as tracks put after the world's own (slots 1 and 2 of
+    /// `user_track_put`): the disc chest's own moved with it, none, or the user's cameras held still.
+    fn user_chest_shots(&mut self, c: &le::Chest, src: &ChestSource) -> [Option<usize>; 2] {
+        let still = |k: Option<u32>, w: &World| k.and_then(|k| w.user_cameras.get(&k)).map(|cam| neopets_sim::scene::Track { head: camera_key(cam), dt: 1.0, per_key_focal: false, keys: Vec::new() });
+        let tracks = match c.shot {
+            le::ChestShot::Own => [src.camera(0, &c.place), src.camera(1, &c.place)],
+            le::ChestShot::Off => [None, None],
+            le::ChestShot::Cameras(a, b) => [still(Some(a), &self.world), still(b, &self.world)],
+        };
+        let [a, b] = tracks;
+        [a.map(|t| self.user_track_put(1, t)), b.map(|t| self.user_track_put(2, t))]
     }
 
     /// A user's chest's reward (SPEC-0048 Lock chests, step 6, with the user's reward for the placement's): dropped
@@ -1344,15 +1485,22 @@ impl Play {
             b.spawn_key = -1;
             // Its mesh is a range of its own world's bytes: the editor's view draws it (`added_view`).
             b.mesh = None;
-            b.state = if p.once && self.progress.ran.contains(&(pack, *id)) { 2 } else { was.get(id).filter(|w| w.0 == *p).map_or(1, |w| w.1) };
+            // A chain's stage (`after`) starts disabled (state 0: not drawn, not hit; SPEC-0048 Switch groups,
+            // set-up) unless the stage before it is broken: for good (`once`), or already in this visit.
+            let fresh = match p.after.and_then(|a| self.world.user_breaks.get(&a).map(|q| (a, q))) {
+                Some((a, q)) if !(q.once && self.progress.ran.contains(&(pack, a))) && was.get(&a).is_none_or(|w| w.1 != 2) => 0,
+                _ => 1,
+            };
+            b.state = if p.once && self.progress.ran.contains(&(pack, *id)) { 2 } else { was.get(id).filter(|w| w.0 == *p).map_or(fresh, |w| w.1) };
             self.world.breakables.push(b);
         }
         self.world.user_break_built = want;
     }
 
     /// Breakable `i` of this world has just broken: when it is the level editor's, its reward drops where it stood as
-    /// an enemy's carried NeoPoints drop (SPEC-0021 Part D: s 0.25 and 1.0, no spacing), and one broken `once` is kept
-    /// in the saved game.
+    /// an enemy's carried NeoPoints drop (SPEC-0021 Part D: s 0.25 and 1.0, no spacing), one broken `once` is kept
+    /// in the saved game, the stages that come after it are armed as a switch group arms its next member (SPEC-0048
+    /// Switch groups: drawn at once in state 3, breakable 24 ticks later), and its `broken` events are set off.
     pub(super) fn user_break_broken(&mut self, i: usize) {
         let own = self.world.breakables.len().saturating_sub(self.world.user_break_built.len());
         let Some(&(id, p)) = i.checked_sub(own).and_then(|k| self.world.user_break_built.get(k)) else { return };
@@ -1365,6 +1513,14 @@ impl Play {
         if p.once {
             self.progress.ran.insert((pack, id));
         }
+        let next: Vec<usize> = self.world.user_break_built.iter().enumerate().filter(|(_, (_, q))| q.after == Some(id)).map(|(k, _)| own + k).collect();
+        for j in next {
+            if let Some(b) = self.world.breakables.get_mut(j).filter(|b| b.state == 0) {
+                b.state = 3;
+                self.chain_arms.push((pack, j, self.ticks + 24));
+            }
+        }
+        self.happened.push(Happening::Broken(id));
         let spawn = |id: u16, charm: bool| neopets_sim::items::Spawn { id, point: at, placed: false, charm, s0: 0.25, s1: 1.0, delay: 0.0, larg: -1.0, direction: None, flag: 0, map: 0, price: 0 };
         match p.reward {
             le::Reward::Nothing => {}
@@ -1385,6 +1541,31 @@ impl Play {
         if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
             println!("      BREAKABLE {id} of {pack} broken on tick {} at {at:?}, reward {:?}", self.ticks, p.reward);
         }
+    }
+
+    /// The level editor's breakables that another comes after (`after`): a hit on one takes the chain hook's way
+    /// (`user_chain_break`), not the contact route.
+    pub(super) fn user_chain_hooked(&self) -> Vec<usize> {
+        let w = &self.world;
+        let own = w.breakables.len().saturating_sub(w.user_break_built.len());
+        w.user_break_built
+            .iter()
+            .enumerate()
+            .filter(|(_, (id, _))| !w.user_chests.contains_key(id) && w.user_break_built.iter().any(|(_, q)| q.after == Some(*id)))
+            .map(|(k, _)| own + k)
+            .collect()
+    }
+
+    /// The chain hook for the level editor's breakables hit (SPEC-0048 Switch groups, chain hook, steps 2 and 3): each
+    /// in state 1 breaks with no cue and no push, and its next stages are armed (`user_break_broken`).
+    pub(super) fn user_chain_break(&mut self, hit: Vec<usize>) {
+        let from = self.break_from.take();
+        for i in hit {
+            if self.world.breakables.get(i).is_some_and(|b| b.state == 1) {
+                self.break_one_with(i, false);
+            }
+        }
+        self.break_from = from;
     }
 
     pub(super) fn user_chest_reward(&mut self) {
@@ -1599,7 +1780,7 @@ impl Play {
     /// hero to the fight (`fight_start`). Not within a boss fight, and not for a boss beaten or hidden.
     fn fight_action(&mut self, id: u32) {
         let Some(b) = self.world.user_bosses.get(&id).copied() else { return };
-        if self.boss_trip.is_some() || self.fight_start.is_some() || self.progress.ran.contains(&(self.world.pack, id)) || self.world.added.get(&id).is_some_and(|a| a.hidden) {
+        if self.boss_trip.is_some() || self.fight_start.is_some() || self.load_trip.is_some() || self.progress.ran.contains(&(self.world.pack, id)) || self.world.added.get(&id).is_some_and(|a| a.hidden) {
             return;
         }
         let Some(boss) = boss_fight_of(b.fight) else { return };
@@ -1847,6 +2028,36 @@ mod tests {
             assert!(boss_look(k as u32).is_some());
         }
         assert_eq!(BOSS_TABLE.len(), le::BOSS_FIGHTS.len());
+    }
+
+    #[test]
+    fn a_chest_s_own_camera_moves_with_it() {
+        // The disc chest stands at (10, 0, 0) facing +z; its camera 0 looks along +z from 2 up and 5 behind it. Copied
+        // to the origin facing +x (yaw 90), the camera is 2 up and 5 behind the copy, looking along +x.
+        let head = neopets_sim::scene::Key { q: [0.0, 0.0, 0.0, 1.0], p: [10.0, 2.0, -5.0], focal: 1.0 };
+        let src = ChestSource {
+            objects: vec![(0, bevy::math::Mat4::from_translation(bevy::math::Vec3::new(10.0, 0.0, 0.0)).to_cols_array())],
+            motion: Default::default(),
+            cylinder: None,
+            locator: Some(([10.0, 0.0, 0.0], [0.0, 0.0, 1.0])),
+            sphere: None,
+            seal: None,
+            cameras: vec![Some(neopets_sim::scene::Track { head, dt: 1.0, per_key_focal: false, keys: vec![head, head] }), None],
+        };
+        let place = le::Place { at: [0.0; 3], turn: [90.0, 0.0, 0.0], size: [1.0; 3] };
+        let [_, up, front] = place.axes().map(bevy::math::Vec3::from);
+        let track = src.camera(0, &place).unwrap();
+        assert_eq!(track.keys.len(), 2);
+        let pose = neopets_sim::scene::sample(&track, 0.0).unwrap();
+        let want = up * 2.0 - front * 5.0;
+        for (a, b) in pose.eye.iter().zip(want.to_array()) {
+            assert!((a - b).abs() < 1e-4, "{:?} against {want:?}", pose.eye);
+        }
+        for (a, b) in pose.rows[2].iter().zip(front.to_array()) {
+            assert!((a - b).abs() < 1e-4, "{:?} against {front:?}", pose.rows);
+        }
+        // Camera 1 isn't there; neither is a third.
+        assert!(src.camera(1, &place).is_none() && src.camera(2, &place).is_none());
     }
 
     #[test]

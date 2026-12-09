@@ -1385,6 +1385,112 @@ fn hud_pass<const VIEW: u8>(
     state.play.hud_fill_points = fill_points;
 }
 
+/// SPEC-0023 section 35: the loading spinner, the one sprite of the HUD page's predicate-61 group, drawn over the
+/// screen fade (SPEC-0046 step 12) while `Play::spinner_shown` holds.
+#[derive(Component)]
+pub struct HudSpinner;
+
+/// The spinner's node: the first sprite under the HUD page's group gated by predicate slot 61.
+fn spinner_node(f: &Frontend) -> Option<usize> {
+    let mut page = Vec::new();
+    subtree(f, f.screens.get(9)?.node?, &mut page);
+    let group = page.into_iter().find(|&n| f.nodes[n].handler == 61)?;
+    let mut under = Vec::new();
+    subtree(f, group, &mut under);
+    under.into_iter().find(|&n| f.sprite(n).is_some())
+}
+
+/// The spinner's frame after the draws of passes `drawn` (SPEC-0035 section 11 auto-animator, `st` its state): the
+/// sprite steps once after each pass it is drawn on, and not while hidden.
+fn spinner_steps(st: &mut [i32; 4], anim: [u8; 6], drawn: u64) {
+    for _ in 0..drawn.min(64) {
+        crate::menus::sprite_step(st, anim);
+    }
+}
+
+/// Draws the loading spinner (SPEC-0023 section 35): its sheet's frames cut once; placed at its node's canvas
+/// position on the window-filling canvas (by the third of the canvas it lies in, as the HUD's other pieces); shown
+/// while in play with no menu up and something loading under the fade (`Play::spinner_shown`). Its animator starts
+/// from frame 0 with each game (the HUD page entered) and steps once per game pass it was drawn on.
+#[allow(clippy::type_complexity)]
+pub fn sync_spinner(
+    mut commands: Commands,
+    state: Option<Res<PlayState>>,
+    art: Option<Res<HudArt>>,
+    mut images: ResMut<Assets<Image>>,
+    windows: Query<&Window>,
+    mut spinner: Query<(&mut Node, &mut ImageNode, &mut Visibility), With<HudSpinner>>,
+    mut frames: Local<Option<(usize, Vec<Handle<Image>>)>>,
+    mut anim: Local<([i32; 4], Option<u64>, u32)>,
+) {
+    let (Some(state), Some(art)) = (state, art) else {
+        *anim = ([0, 0, 0, 1], None, u32::MAX);
+        return;
+    };
+    let f = &art.f;
+    if frames.is_none() {
+        let Some(n) = spinner_node(f) else { return };
+        let (w, h) = (f.nodes[n].width.max(1) as u32, f.nodes[n].height.max(1) as u32);
+        let count = f.sprite(n).map_or(1, |s| s.frames.max(1));
+        let list = (0..count).filter_map(|k| f.sprite_image_at_with(&art.mem, n, w, h, k, &f.sprite_overrides)).map(|img| images.add(crate::rgba_image(img.width, img.height, img.rgba))).collect();
+        *frames = Some((n, list));
+    }
+    let Some((n, list)) = frames.as_ref() else { return };
+    let Ok((mut node, mut image, mut vis)) = spinner.single_mut() else {
+        commands.spawn((Node { position_type: PositionType::Absolute, ..default() }, ImageNode::default(), Visibility::Hidden, GlobalZIndex(10), HudSpinner));
+        return;
+    };
+    let p = &state.play;
+    let Some(sprite) = f.sprite(*n).copied() else { return };
+    // A new game enters the HUD page: frame, counter and repeat count back to 0.
+    if anim.2 != p.generation {
+        *anim = ([0, 0, 0, 1], None, p.generation);
+    }
+    let shown = p.spawned && !p.menu_open && p.spinner_shown();
+    let (st, drawn, _) = &mut *anim;
+    // The draws since the last update step the frame (each pass it stayed up was drawn).
+    if let Some(d) = *drawn {
+        let passes = if shown { p.ticks.saturating_sub(d) } else { u64::from(p.ticks > d) };
+        spinner_steps(st, sprite.anim, passes);
+    }
+    *drawn = shown.then_some(p.ticks).or(drawn.filter(|&d| d >= p.ticks));
+    if !shown {
+        set_vis(&mut vis, Visibility::Hidden);
+        return;
+    }
+    let Some(handle) = list.get(st[0].max(0) as usize % list.len().max(1)) else { return };
+    let Some(window) = windows.iter().next() else { return };
+    let s = (window.width() / 512.0).min(window.height() / 448.0);
+    let (ox, oy) = ((window.width() - 512.0 * s) / 2.0, (window.height() - 448.0 * s) / 2.0);
+    let none = HashMap::new();
+    let (x, y, sx, sy) = place(f, *n, &none, &none, &HashMap::new(), &HashMap::new());
+    let at = (
+        Val::Px(ox + x * s + edge_shift(x, 512.0, ox)),
+        Val::Px(oy + y * s + edge_shift(y, 448.0, oy)),
+        Val::Px(f.nodes[*n].width as f32 * sx * s),
+        Val::Px(f.nodes[*n].height as f32 * sy * s),
+    );
+    // Written only on change: a changed node makes Bevy lay out the whole UI again.
+    if (node.left, node.top, node.width, node.height) != at {
+        (node.left, node.top, node.width, node.height) = at;
+    }
+    if image.image != *handle {
+        image.image = handle.clone();
+    }
+    let c = sprite.colour.map(|v| (v as f32 / 128.0).min(1.0));
+    let colour = Color::srgba(c[0], c[1], c[2], c[3]);
+    if image.color != colour {
+        image.color = colour;
+    }
+    set_vis(&mut vis, Visibility::Inherited);
+}
+
+fn set_vis(vis: &mut Visibility, want: Visibility) {
+    if *vis != want {
+        *vis = want;
+    }
+}
+
 /// The parts of the dialogue box.
 #[derive(Component, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum BoxPart {
@@ -1610,6 +1716,23 @@ pub fn sync_textbox(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_spinner_turns_every_second_pass() {
+        // SPEC-0023 section 35 test vector: frame 0 on passes 0 and 1, frame 1 on 2 and 3, frame 9 on 18 and 19,
+        // frame 0 again on pass 20 (S 0, N 10, restart, D 2); a hidden spinner stays where it stopped.
+        let anim = [0, 10, 0, 1, 0, 2];
+        let mut st = [0, 0, 0, 1];
+        let mut shown = Vec::new();
+        for _ in 0..21 {
+            shown.push(st[0]);
+            super::spinner_steps(&mut st, anim, 1);
+        }
+        assert_eq!((shown[0], shown[1], shown[2], shown[3], shown[18], shown[19], shown[20]), (0, 0, 1, 1, 9, 9, 0));
+        let at = st;
+        super::spinner_steps(&mut st, anim, 0);
+        assert_eq!(st, at);
+    }
+
     use super::*;
 
     #[test]

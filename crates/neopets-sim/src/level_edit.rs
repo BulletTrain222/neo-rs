@@ -218,6 +218,8 @@ pub enum Trigger {
     When,
     /// A timer that a `timer` action started runs out, by its name.
     Timer(String),
+    /// An added breakable breaks (by a hit, a blast, its chain or a `break` action), by its id.
+    Broken(u32),
 }
 
 /// How often an event runs.
@@ -383,6 +385,10 @@ pub enum Action {
     /// Boss fight `id` (a `boss` piece of this world) starts now, as the hero coming near starts it (one beaten stays
     /// beaten); like a warp, it ends the actions.
     Fight(u32),
+    /// An added breakable breaks as a level script's Break breaks one (SPEC-0048 Level-script breakables): only when it
+    /// stands whole and can be hit (state 1), with its pieces, its drop and its cue but no push; one waiting in a
+    /// chain (`after`) is left alone.
+    Break(u32),
 }
 
 /// How high a `ride` camera goes above its path when the file doesn't say.
@@ -577,6 +583,8 @@ pub struct Door {
 /// rule, step 4): Square opens it only when the hero carries the key, which is taken (all of it); otherwise it sets
 /// off the `locked` events naming it. A chest copied from one of the disc's element-sealed chests (script group kind
 /// 2) keeps its seal: it opens when the hero's blade breaks the seal with the matching Mote (SPEC-0048 Element gate).
+/// Its `shot` is the view the open cuts to (SPEC-0048 Lock chests, steps 5 and 7: camera 0 at the open, camera 1
+/// before the normal camera returns).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Chest {
     pub pack: u32,
@@ -584,12 +592,28 @@ pub struct Chest {
     pub place: Place,
     pub reward: Reward,
     pub key: u32,
+    pub shot: ChestShot,
+}
+
+/// The cameras a chest's open plays.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ChestShot {
+    /// The disc chest's own (its script group's cameras 0 and 1), moved with the chest: none when it has none.
+    #[default]
+    Own,
+    /// None: the view stays with the hero.
+    Off,
+    /// The user's cameras (`camera` lines): the first at the open, the second (when given) before the end.
+    Cameras(u32, Option<u32>),
 }
 
 /// A breakable: it looks like breakable `index` (an entry of the type-29 placed-object chunk's second list) of world
 /// `pack` on the disc and breaks as the game's own breakables break (SPEC-0048 Break routes: the hero's swing, a
 /// landing, a shot; its element gate, pieces, cue and blast), dropping its reward where it stood; with `once` it stays
-/// broken in the saved game, otherwise it is whole again when the world is entered again.
+/// broken in the saved game, otherwise it is whole again when the world is entered again. With `after`, it is a
+/// later stage of a chain, as the game's switch groups chain their breakables (SPEC-0048 Switch groups): not drawn
+/// and not hit until breakable `after` breaks, then shown at once and breakable 0.4 s later. One that another names
+/// in its `after` takes a hit as the chain hook does: it breaks with no cue and no push.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Breakable {
     pub pack: u32,
@@ -597,6 +621,7 @@ pub struct Breakable {
     pub place: Place,
     pub reward: Reward,
     pub once: bool,
+    pub after: Option<u32>,
 }
 
 /// The shapes a hill can have: a round hill, a hill with a flat top, a round dip, a pit with a flat bottom.
@@ -1075,6 +1100,13 @@ impl Edits {
                     if c.key > 0 {
                         let _ = write!(s, " key {}", c.key);
                     }
+                    match c.shot {
+                        ChestShot::Own => {}
+                        ChestShot::Off => s.push_str(" camera off"),
+                        ChestShot::Cameras(a, b) => {
+                            let _ = write!(s, " camera {a}{}", b.map_or(String::new(), |b| format!(" {b}")));
+                        }
+                    }
                     s.push_str(&place_text(&c.place, false));
                 }
                 Piece::Breakable(b) => {
@@ -1090,6 +1122,9 @@ impl Edits {
                     }
                     if b.once {
                         s.push_str(" once");
+                    }
+                    if let Some(a) = b.after {
+                        let _ = write!(s, " after {a}");
                     }
                     s.push_str(&place_text(&b.place, false));
                 }
@@ -1170,6 +1205,7 @@ fn trigger_text(t: &Trigger) -> String {
         Trigger::Enter => "enter".into(),
         Trigger::When => "when".into(),
         Trigger::Timer(name) => format!("timer {name}"),
+        Trigger::Broken(id) => format!("broken {id}"),
     }
 }
 
@@ -1237,6 +1273,7 @@ pub fn action_text(a: &Action) -> String {
         ),
         Action::Ride { path, seconds, up, look } => format!("ride {path} {seconds}{}{}", if *up != RIDE_UP { format!(" up {up}") } else { String::new() }, if *look { " look" } else { "" }),
         Action::Fight(id) => format!("fight {id}"),
+        Action::Break(id) => format!("break {id}"),
     }
 }
 
@@ -1674,9 +1711,28 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                     } else {
                         0
                     };
+                    let mut shot = ChestShot::Own;
+                    if c.peek_bare() == Some("camera") {
+                        c.at += 1;
+                        shot = match c.peek_bare() {
+                            Some("own") => {
+                                c.at += 1;
+                                ChestShot::Own
+                            }
+                            Some("off") => {
+                                c.at += 1;
+                                ChestShot::Off
+                            }
+                            _ => {
+                                let first = c.number("the camera's id (or own, or off)")?;
+                                let second = if c.peek_bare().is_some_and(|w| w.parse::<u32>().is_ok()) { Some(c.number("the second camera's id")?) } else { None };
+                                ChestShot::Cameras(first, second)
+                            }
+                        };
+                    }
                     let place = c.place()?;
                     c.end()?;
-                    Piece::Chest(Chest { pack, group, place, reward, key })
+                    Piece::Chest(Chest { pack, group, place, reward, key, shot })
                 }
                 "breakable" => {
                     let (pack, index) = (c.number("the breakable's world")?, c.number("the breakable's number")?);
@@ -1695,9 +1751,14 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                     if once {
                         c.at += 1;
                     }
+                    let mut after = None;
+                    if c.peek_bare() == Some("after") {
+                        c.at += 1;
+                        after = Some(c.number("the breakable it comes after")?);
+                    }
                     let place = c.place()?;
                     c.end()?;
-                    Piece::Breakable(Breakable { pack, index, place, reward, once })
+                    Piece::Breakable(Breakable { pack, index, place, reward, once, after })
                 }
                 "hill" => {
                     let w = c.bare("a hill's shape")?;
@@ -1818,8 +1879,12 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                             c.at += 1;
                             (Trigger::Timer(value_name(&mut c)?), Shape::Box)
                         }
+                        Some("broken") => {
+                            c.at += 1;
+                            (Trigger::Broken(c.number("the breakable's id")?), Shape::Box)
+                        }
                         _ => {
-                            let shape = c.shape().map_err(|_| "an event is a box, cylinder, talk, pickup, defeat, locked, enter, when or timer".to_string())?;
+                            let shape = c.shape().map_err(|_| "an event is a box, cylinder, talk, pickup, defeat, locked, broken, enter, when or timer".to_string())?;
                             if shape == Shape::Ramp {
                                 return Err("an event area is a box or a cylinder".into());
                             }
@@ -2064,6 +2129,7 @@ fn read_action(c: &mut Cursor) -> Result<Action, String> {
             Ok(Action::Move { id, point, seconds, wait })
         }
         "fight" => Ok(Action::Fight(c.number("the boss fight's id")?)),
+        "break" => Ok(Action::Break(c.number("the breakable's id")?)),
         w => Err(format!("\"{w}\" isn't an action")),
     }
 }
@@ -2380,6 +2446,8 @@ pub enum Happening {
     Defeat(u32),
     /// A timer ran out.
     Timer(String),
+    /// An added breakable broke.
+    Broken(u32),
 }
 
 /// The events of one world in play. An area event runs when the hero walks in (not again until he has left and
@@ -2434,6 +2502,7 @@ impl EventRun {
                 Trigger::Pickup(t) => happened.contains(&Happening::Pickup(t)) && !spent && ok(id, e),
                 Trigger::Defeat(t) => happened.contains(&Happening::Defeat(t)) && !spent && ok(id, e),
                 Trigger::Timer(ref n) => happened.iter().any(|h| matches!(h, Happening::Timer(m) if m == n)) && !spent && ok(id, e),
+                Trigger::Broken(t) => happened.contains(&Happening::Broken(t)) && !spent && ok(id, e),
                 Trigger::Enter => !self.started && !spent && ok(id, e),
                 Trigger::When => {
                     if !ok(id, e) {
@@ -2783,6 +2852,7 @@ pub fn check(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>) {
             }
             Trigger::Pickup(t) if !is(t, &["item"]) => err(&mut out, id, format!("event {id} waits for item {t} to be picked up, but {} (pickup names an added item)", what(t))),
             Trigger::Locked(t) if !is(t, &["chest"]) => err(&mut out, id, format!("event {id} waits for chest {t} to be locked, but {} (locked names an added chest)", what(t))),
+            Trigger::Broken(t) if !is(t, &["breakable"]) => err(&mut out, id, format!("event {id} waits for breakable {t} to break, but {} (broken names an added breakable)", what(t))),
             Trigger::Locked(t) if !matches!(edits.pieces.get(&t), Some(Piece::Chest(c)) if c.key > 0) => {
                 warn(&mut out, id, format!("event {id} waits for chest {t} to be locked, but the chest has no key (add `key ITEM` to its line)"))
             }
@@ -2830,6 +2900,9 @@ pub fn check(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>) {
                 Action::Ride { path, .. } if !is(*path, &["path"]) => {
                     err(&mut out, id, format!("event {id} rides along path {path}, but {} (add a path)", what(*path)))
                 }
+                Action::Break(t) if !is(*t, &["breakable"]) => {
+                    err(&mut out, id, format!("event {id} breaks {t}, but {} (break names an added breakable)", what(*t)))
+                }
                 Action::Camera { id: c, .. } | Action::Glide { id: c, .. } if !is(*c, &["camera"]) => {
                     err(&mut out, id, format!("event {id} uses camera {c}, but {} (add a camera line: camera {c} at X Y Z turn YAW PITCH 0)", what(*c)))
                 }
@@ -2866,6 +2939,38 @@ pub fn check(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>) {
                 Action::Go { pack: p, point } if !point_ok(p, point) => err(&mut out, id, format!("door {id} goes to point {point} of this world, but {}", what(point))),
                 _ => {}
             },
+            Piece::Chest(c) => {
+                if let ChestShot::Cameras(a, b) = c.shot {
+                    for k in std::iter::once(a).chain(b).filter(|&k| !is(k, &["camera"])) {
+                        err(&mut out, id, format!("chest {id} cuts to camera {k}, but {} (add a camera line, or write camera own or camera off)", what(k)));
+                    }
+                }
+            }
+            Piece::Breakable(b) => {
+                if let Some(a) = b.after {
+                    if a == id {
+                        err(&mut out, id, format!("breakable {id} comes after itself (after names the breakable whose break shows this one)"));
+                    } else if !is(a, &["breakable"]) {
+                        err(&mut out, id, format!("breakable {id} comes after {a}, but {} (after names an added breakable)", what(a)));
+                    } else {
+                        // Each `after` names the stage before; a chain that comes back round is never shown.
+                        let mut seen_here = std::collections::BTreeSet::from([id]);
+                        let mut at = Some(a);
+                        while let Some(k) = at {
+                            if !seen_here.insert(k) {
+                                if k == id {
+                                    err(&mut out, id, format!("breakable {id}'s chain comes back round to it (each after names the one before): none of them is ever shown"));
+                                }
+                                break;
+                            }
+                            at = match edits.pieces.get(&k) {
+                                Some(Piece::Breakable(x)) => x.after,
+                                _ => None,
+                            };
+                        }
+                    }
+                }
+            }
             Piece::Water(w) => {
                 if let Some(b) = w.back.filter(|&b| b != 0 && !is(b, &["point"])) {
                     err(&mut out, id, format!("water {id} sends the hero back to point {b}, but {}", what(b)));
@@ -2984,7 +3089,7 @@ event 8 enter do fight 1
             let w = line.split_whitespace().next().unwrap_or("");
             assert!(has(w), "the guide has no `{w}`");
         }
-        for w in ["boss", "kit", "cut", "emerge", "box", "cylinder", "talk", "talk town", "pickup", "defeat", "locked", "enter", "when", "timer", "flag", "value", "item", "money", "quest", "once", "walks", "invisible", "loop", "key"] {
+        for w in ["boss", "kit", "cut", "emerge", "box", "cylinder", "talk", "talk town", "pickup", "defeat", "locked", "broken", "enter", "when", "timer", "flag", "value", "item", "money", "quest", "once", "after", "camera own", "camera off", "walks", "invisible", "loop", "key"] {
             assert!(has(w), "the guide has no `{w}`");
         }
         // Each kind of action once, read back: a new kind has to be numbered here (the match has them all), then
@@ -3023,12 +3128,14 @@ event 8 enter do fight 1
             Action::Counter { .. } => 30,
             Action::Anim { .. } => 31,
             Action::Fight(_) => 32,
+            Action::Break(_) => 33,
         };
         let examples = [
             "warp 909 0", "go 909 0", "text \"a\"", "say \"a\" \"b\"", "show 1", "hide 1", "flag 1 on", "set a 1", "add a 1", "give 1 1", "take 1 1",
             "money 5", "heal", "quest \"a\" \"b\"", "done \"a\"", "wait 1", "save", "line 909 0", "camera 1 look", "glide 1 2", "camera off", "movie 1",
             "walk 1 2 wait", "place 1 2", "face hero 1", "sound 3 2", "haze 120 130 140 0.5", "move 1 2 1.5 wait", "ride 1 4 up 3 look", "timer clock 30 repeat", "counter coins \"Coins\" of 10", "anim 1 5 loop",
             "fight 1",
+            "break 2",
         ];
         let mut seen = std::collections::BTreeSet::new();
         for e in examples {
@@ -3038,7 +3145,70 @@ event 8 enter do fight 1
             seen.insert(kind(&ev.actions[0]));
             assert!(has(e.split(' ').next().unwrap_or("")), "the guide has no `{e}`");
         }
-        assert_eq!(seen.len(), 33, "an action is missing from the list");
+        assert_eq!(seen.len(), 34, "an action is missing from the list");
+    }
+
+    #[test]
+    fn chains_chest_cameras_and_breaks_read_write_and_check() {
+        let text = "neo-rs level 1
+camera 1 at 0 5 -10
+breakable 2 909 3 at 0 0 0
+breakable 3 909 4 once after 2 at 1 0 0
+breakable 4 909 5 money 5 after 3 at 2 0 0
+chest 5 951 0 camera 1 at 4 0 0
+chest 6 951 0 key 7 camera off at 6 0 0
+chest 7 951 0 camera own at 8 0 0
+chest 9 951 0 camera 1 1 at 9 0 0
+event 8 broken 4 do break 2; text \"All gone\"
+";
+        let (edits, errors) = Edits::parse(text);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert!(matches!(edits.pieces[&2], Piece::Breakable(b) if b.after.is_none() && !b.once));
+        assert!(matches!(edits.pieces[&3], Piece::Breakable(b) if b.after == Some(2) && b.once));
+        assert!(matches!(edits.pieces[&4], Piece::Breakable(b) if b.after == Some(3) && b.reward == Reward::Money(5)));
+        assert!(matches!(edits.pieces[&5], Piece::Chest(c) if c.shot == ChestShot::Cameras(1, None)));
+        assert!(matches!(edits.pieces[&6], Piece::Chest(c) if c.shot == ChestShot::Off && c.key == 7));
+        assert!(matches!(edits.pieces[&7], Piece::Chest(c) if c.shot == ChestShot::Own));
+        assert!(matches!(edits.pieces[&9], Piece::Chest(c) if c.shot == ChestShot::Cameras(1, Some(1))));
+        let Some(Piece::Event(e8)) = edits.pieces.get(&8) else { panic!() };
+        assert_eq!(e8.trigger, Trigger::Broken(4));
+        assert_eq!(e8.actions, vec![Action::Break(2), Action::Text("All gone".into())]);
+        // Written back as read; a chest's own cameras aren't written.
+        let w = edits.write();
+        assert!(w.contains("breakable 3 909 4 once after 2 at"), "{w}");
+        assert!(w.contains("chest 6 951 0 key 7 camera off at"), "{w}");
+        assert!(w.contains("chest 9 951 0 camera 1 1 at"), "{w}");
+        assert!(w.contains("event 8 broken 4 do break 2;"), "{w}");
+        assert!(!w.contains("camera own"), "{w}");
+        assert_eq!(Edits::parse(&w).0, edits);
+        let (_, problems) = check(text, 91000, true);
+        assert!(problems.iter().all(|p| !p.error), "{problems:#?}");
+        // A broken event runs when its breakable breaks, not another.
+        let mut run = EventRun::default();
+        assert!(run.step([(8, e8)], [0.0; 3], &[], |_, _| true).is_empty());
+        assert!(run.step([(8, e8)], [0.0; 3], &[Happening::Broken(3)], |_, _| true).is_empty());
+        assert_eq!(run.step([(8, e8)], [0.0; 3], &[Happening::Broken(4)], |_, _| true), vec![8]);
+        // Chains that come back round, a breakable after itself or after nothing, a chest's camera that isn't one, and
+        // events that name what isn't a breakable.
+        let bad = "neo-rs level 1
+breakable 1 909 3 after 2 at 0 0 0
+breakable 2 909 3 after 1 at 0 0 0
+breakable 3 909 3 after 3 at 0 0 0
+breakable 4 909 3 after 9 at 0 0 0
+chest 5 951 0 camera 1 6 at 0 0 0
+camera 6 at 0 0 0
+event 7 broken 5 do break 6
+";
+        let (_, problems) = check(bad, 91000, true);
+        let has = |line: usize, words: &str| problems.iter().any(|p| p.line == line && p.error && p.message.contains(words));
+        assert!(has(2, "comes back round"), "{problems:#?}");
+        assert!(has(3, "comes back round"), "{problems:#?}");
+        assert!(has(4, "after itself"), "{problems:#?}");
+        assert!(has(5, "there is no piece 9"), "{problems:#?}");
+        assert!(has(6, "camera 1, but piece 1 is a breakable"), "{problems:#?}");
+        assert!(!problems.iter().any(|p| p.message.contains("camera 6")), "{problems:#?}");
+        assert!(has(8, "waits for breakable 5"), "{problems:#?}");
+        assert!(has(8, "breaks 6"), "{problems:#?}");
     }
 
     #[test]
@@ -3310,12 +3480,12 @@ bogus 13
         assert!(matches!(&e.pieces[&11], Piece::Door(d) if d.to == Action::Warp { pack: 951, entry: 0 } && !d.exit));
         assert_eq!(
             e.pieces[&9],
-            Piece::Chest(Chest { pack: 951, group: 0, place: Place { at: [-4.0, 0.0, 6.0], turn: [45.0, 0.0, 0.0], size: [1.0; 3] }, reward: Reward::Item { id: 55, count: 2 }, key: 0 })
+            Piece::Chest(Chest { pack: 951, group: 0, place: Place { at: [-4.0, 0.0, 6.0], turn: [45.0, 0.0, 0.0], size: [1.0; 3] }, reward: Reward::Item { id: 55, count: 2 }, key: 0, shot: ChestShot::Own })
         );
         assert!(matches!(&e.pieces[&10], Piece::Chest(c) if c.reward == Reward::Money(50) && c.pack == 947 && c.group == 3));
         assert_eq!(
             e.pieces[&12],
-            Piece::Breakable(Breakable { pack: 909, index: 3, place: Place { at: [6.0, 0.0, -6.0], turn: [30.0, 0.0, 0.0], size: [1.0; 3] }, reward: Reward::Money(20), once: true })
+            Piece::Breakable(Breakable { pack: 909, index: 3, place: Place { at: [6.0, 0.0, -6.0], turn: [30.0, 0.0, 0.0], size: [1.0; 3] }, reward: Reward::Money(20), once: true, after: None })
         );
         assert_eq!(e.pieces[&13], Piece::Hill(Hill { place: Place { at: [20.0, 0.0, 20.0], turn: [45.0, 0.0, 0.0], size: [30.0, 6.0, 20.0] }, shape: 1 }));
         assert!(matches!(&e.pieces[&14], Piece::Water(w) if w.deep && w.back == Some(0) && w.place.at[1] == -1.0));

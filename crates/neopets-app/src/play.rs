@@ -2717,6 +2717,8 @@ pub struct Play {
     event_wait: u32,
     /// A user's door being taken: where it goes and the dark passes so far (play/quests.rs).
     door_trip: Option<(neopets_sim::level_edit::Action, u32)>,
+    /// A user's trip to another world of the disc, loading it as the game's doors load one (play/quests.rs).
+    load_trip: Option<quests::LoadTrip>,
     /// The user's chests opened this visit and the tick each opened; the drop of the one opening (drop point, the
     /// chest's facing, its reward); and the disc's chests read for them by (world, group), None for one not found.
     chest_open: HashMap<(u32, u32), u64>,
@@ -3593,6 +3595,7 @@ impl Play {
             edit_go: None,
             event_wait: 0,
             door_trip: None,
+            load_trip: None,
             chest_open: HashMap::new(),
             chest_drop: None,
             chest_sources: HashMap::new(),
@@ -13618,6 +13621,16 @@ impl Play {
         self.world.pack == pack || (self.other_drawn() && self.other.as_ref().is_some_and(|o| o.pack == pack))
     }
 
+    /// SPEC-0023 section 35, predicate slot 61: whether the loading spinner shows. Something is loading (a door job,
+    /// a stream or region load) under a nearly opaque fade (alpha strictly above 100 of 128), or an exterior
+    /// replacement's fade-out before its load is under way (flag A). The boundary wait (condition 1) isn't modelled.
+    pub fn spinner_shown(&self) -> bool {
+        let loading = self.job.is_some() || self.wanted.is_some() || !self.region_wanted.is_empty() || self.loads_out > 0;
+        let flag_a = self.load_trip_fading(); // editor:line
+        //public: let flag_a = false;
+        (loading && self.fade.alpha > 100.0) || flag_a
+    }
+
     /// The pack a pending door job wants loaded.
     pub fn job_pack(&self) -> Option<u32> {
         match self.job? {
@@ -13693,6 +13706,7 @@ impl Play {
                 self.arrive(landing.unwrap_or(([0.0; 3], [1.0, 0.0, 0.0])));
                 self.last_door = format!("replaced the exterior with {}, arriving at door {plane}", self.world.pack);
                 self.activated();
+                self.load_trip_arrived(); // editor:line
                 // SPEC-0026 flag B: the post-load fade-in (the knight's defeat faded out to the
                 // return to 986 and nothing faded back in: a black screen); not after a movie.
                 if !std::mem::take(&mut self.replace_after_movie) {
@@ -22919,6 +22933,9 @@ impl Play {
             let own = w.breakables.len().saturating_sub(w.user_break_built.len());
             w.user_break_built.iter().enumerate().filter(|(_, (id, _))| w.user_chests.contains_key(id)).map(|(k, _)| own + k).collect()
         };
+        // Its breakables that another comes after: the chain hook takes their hits.
+        let user_hooked = self.user_chain_hooked();
+        let mut user_chained = Vec::new();
         // editor:end
         // The element-sealed chests (kind 2): (group, chest body breakable, seal breakable).
         let sealed: Vec<(usize, usize, usize)> = self
@@ -22986,6 +23003,14 @@ impl Play {
                 }
                 continue;
             }
+            // editor:begin
+            if user_hooked.contains(&i) {
+                if b.state == 1 {
+                    user_chained.push(i);
+                }
+                continue;
+            }
+            // editor:end
             if let Some(&(_, gi)) = hooked.iter().find(|h| h.0 == i) {
                 // The hook replaces the contact route: no cue, no push.
                 if !chained.contains(&gi) {
@@ -23012,6 +23037,7 @@ impl Play {
         for gi in chained {
             self.chain_hook(gi);
         }
+        self.user_chain_break(user_chained); // editor:line
         for i in broken {
             self.break_one(i);
         }

@@ -197,6 +197,10 @@ pub(crate) enum Hit {
     BossNear,
     BossBack,
     BossKit,
+    /// The Chest section's camera shots (a chest's) and the breakable it comes after (a breakable's).
+    ChestShot,
+    ChestShot2,
+    BreakAfter,
 }
 
 /// A text the panels keep up to date.
@@ -259,6 +263,9 @@ pub(crate) enum Txt {
     BossNear,
     BossBack,
     BossKit,
+    ChestShot,
+    ChestShot2,
+    BreakAfter,
 }
 
 /// A part shown, hidden or moved.
@@ -308,6 +315,11 @@ pub(crate) enum Bit {
     Point,
     /// The Boss fight section.
     Boss,
+    /// The Chest section's camera rows (a chest's; the second while the first is one of the level's cameras) and
+    /// its After row (a breakable's).
+    ChestShot,
+    ChestShot2,
+    BreakAfter,
 }
 
 /// One of the picked event area's values that can be typed: its flag test's number, or action k's first or second.
@@ -764,6 +776,20 @@ pub(crate) fn spawn(commands: &mut Commands) {
                     t.spawn((line(), Bit::BreakOnce)).with_children(|r| {
                         label(r, "Once", None);
                         button(r, "", Hit::BreakOnce, Some(Txt::BreakOnce));
+                    });
+                    // A chain's stage: shown when the breakable before it breaks (SPEC-0048 Switch groups).
+                    t.spawn((line(), Bit::BreakAfter)).with_children(|r| {
+                        label(r, "After", None);
+                        button(r, "", Hit::BreakAfter, Some(Txt::BreakAfter));
+                    });
+                    // The views its open cuts to (SPEC-0048 Lock chests, steps 5 and 7).
+                    t.spawn((line(), Bit::ChestShot)).with_children(|r| {
+                        label(r, "Camera", None);
+                        button(r, "", Hit::ChestShot, Some(Txt::ChestShot));
+                    });
+                    t.spawn((line(), Bit::ChestShot2)).with_children(|r| {
+                        label(r, "Then", None);
+                        button(r, "", Hit::ChestShot2, Some(Txt::ChestShot2));
                     });
                 });
                 // A hill's shape (its size is the Transform's Scale), and a sheet of water's kind.
@@ -1381,7 +1407,7 @@ fn ev_field(ed: &Editor, field: EvField) -> Option<(String, Typed)> {
     match field {
         EvField::WorldName | EvField::Name | EvField::PathWidth | EvField::CamFov | EvField::PointSound | EvField::DoorWorld | EvField::DoorWhere | EvField::ChestA | EvField::ChestB => None,
         EvField::Target => match &e.trigger {
-            Trigger::Talk(t) | Trigger::Pickup(t) | Trigger::Defeat(t) | Trigger::Locked(t) => Some((t.to_string(), Typed::Count)),
+            Trigger::Talk(t) | Trigger::Pickup(t) | Trigger::Defeat(t) | Trigger::Locked(t) | Trigger::Broken(t) => Some((t.to_string(), Typed::Count)),
             Trigger::Town(n) | Trigger::Timer(n) => Some((n.clone(), Typed::Words)),
             _ => None,
         },
@@ -1491,7 +1517,7 @@ fn commit_ev_typing(ed: &mut Editor, play: &mut crate::play::Play) {
                     *n = text.trim().to_string();
                     None
                 }
-                (Trigger::Talk(x) | Trigger::Pickup(x) | Trigger::Defeat(x) | Trigger::Locked(x), Ok(v)) => {
+                (Trigger::Talk(x) | Trigger::Pickup(x) | Trigger::Defeat(x) | Trigger::Locked(x) | Trigger::Broken(x), Ok(v)) => {
                     *x = v;
                     None
                 }
@@ -1619,7 +1645,7 @@ fn ev_click(ed: &mut Editor, play: &mut crate::play::Play, field: EvField) {
 /// The name of an added thing by id, for the Inspector ("not found" when there's none).
 fn thing_name(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::AddWindow, id: u32) -> String {
     match ed.edits.pieces.get(&id) {
-        Some(Piece::Added(_)) => name_of(ed, play, win, Sel::Piece(id)).0,
+        Some(Piece::Added(_) | Piece::Breakable(_) | Piece::Camera(_)) => name_of(ed, play, win, Sel::Piece(id)).0,
         _ => "not found".to_string(),
     }
 }
@@ -1690,6 +1716,7 @@ fn action_text(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::Ad
             h => neopets_sim::level_edit::haze_text(h).trim_start_matches("haze ").to_string(),
         }, false),
         (EvAction::Move { id, .. }, false) => (format!("{id}  {}", thing_name(ed, play, win, *id)), false),
+        (EvAction::Break(id), false) => (format!("{id}  {}", thing_name(ed, play, win, *id)), false),
         (EvAction::Timer { name, .. } | EvAction::Counter { name, .. }, false) => (name.clone(), false),
         (EvAction::Timer { seconds, repeat, .. }, true) => (
             match seconds {
@@ -1729,7 +1756,7 @@ fn short(t: &str, n: usize) -> String {
 
 /// Whether an action has a second value.
 fn action_two(a: &EvAction) -> bool {
-    !matches!(a, EvAction::Text(_) | EvAction::Money(_) | EvAction::Heal | EvAction::Save | EvAction::Done(_) | EvAction::Wait(_) | EvAction::CameraOff | EvAction::Movie(_) | EvAction::Fight(_))
+    !matches!(a, EvAction::Text(_) | EvAction::Money(_) | EvAction::Heal | EvAction::Save | EvAction::Done(_) | EvAction::Wait(_) | EvAction::CameraOff | EvAction::Movie(_) | EvAction::Fight(_) | EvAction::Break(_))
 }
 
 /// A test's first value, its switch and its second value as the Inspector shows them.
@@ -2056,6 +2083,64 @@ pub fn ui_input(
                 b.once = !b.once;
             }
         }),
+        // Nothing, then each other breakable of the level, then nothing again.
+        Hit::BreakAfter => {
+            let me = picked_breakable(&ed).map(|(id, _)| id);
+            let mut ways: Vec<Option<u32>> = vec![None];
+            ways.extend(ed.edits.pieces.iter().filter(|(id, p)| matches!(p, Piece::Breakable(_)) && Some(**id) != me).map(|(id, _)| Some(*id)));
+            if ways.len() < 2 {
+                ed.say("Add another breakable first: this one can then come after it, as the next stage of a chain");
+            } else {
+                let mut now = None;
+                piece_change(&mut ed, play, |p| {
+                    if let Piece::Breakable(b) = p {
+                        let k = ways.iter().position(|w| *w == b.after).map_or(0, |k| (k + 1) % ways.len());
+                        b.after = ways[k];
+                        now = b.after;
+                    }
+                });
+                match now {
+                    Some(a) => ed.say(format!("Shown when breakable {a} breaks, and breakable 0.4 s later")),
+                    None => ed.say("There from the start"),
+                }
+            }
+        }
+        // The disc chest's own, none, then each of the level's cameras (a second one kept).
+        Hit::ChestShot => {
+            use neopets_sim::level_edit::ChestShot;
+            let mut ways = vec![ChestShot::Own, ChestShot::Off];
+            ways.extend(ed.edits.pieces.iter().filter(|(_, p)| matches!(p, Piece::Camera(_))).map(|(id, _)| ChestShot::Cameras(*id, None)));
+            if ways.len() == 2 && matches!(picked_chest(&ed), Some((_, c)) if c.shot == ChestShot::Off) {
+                ed.say("Add a camera (+ menu) to cut to your own view");
+            }
+            piece_change(&mut ed, play, |p| {
+                if let Piece::Chest(c) = p {
+                    let (now, then) = match c.shot {
+                        ChestShot::Cameras(a, b) => (ChestShot::Cameras(a, None), b),
+                        s => (s, None),
+                    };
+                    let k = ways.iter().position(|w| *w == now).map_or(0, |k| (k + 1) % ways.len());
+                    c.shot = match ways[k] {
+                        ChestShot::Cameras(a, _) => ChestShot::Cameras(a, then),
+                        s => s,
+                    };
+                }
+            });
+        }
+        // After the first camera: none, then each of the level's cameras.
+        Hit::ChestShot2 => {
+            use neopets_sim::level_edit::ChestShot;
+            let mut ways: Vec<Option<u32>> = vec![None];
+            ways.extend(ed.edits.pieces.iter().filter(|(_, p)| matches!(p, Piece::Camera(_))).map(|(id, _)| Some(*id)));
+            piece_change(&mut ed, play, |p| {
+                if let Piece::Chest(c) = p {
+                    if let ChestShot::Cameras(a, b) = c.shot {
+                        let k = ways.iter().position(|w| *w == b).map_or(0, |k| (k + 1) % ways.len());
+                        c.shot = ChestShot::Cameras(a, ways[k]);
+                    }
+                }
+            });
+        }
         Hit::HillShape => piece_change(&mut ed, play, |p| {
             if let Piece::Hill(h) = p {
                 h.shape = (h.shape + 1) % neopets_sim::level_edit::HILL_SHAPES.len() as u32;
@@ -2693,6 +2778,24 @@ pub fn ui_show(
             ),
             Txt::ChestTitle => ((if picked_breakable(ed).is_some() { "Breakable" } else { "Chest" }).to_string(), TEXT),
             Txt::BreakOnce => ((if picked_breakable(ed).is_some_and(|(_, b)| b.once) { "Yes: stays broken (saved)" } else { "No: whole again next visit" }).to_string(), TEXT),
+            Txt::BreakAfter => match picked_breakable(ed) {
+                Some((_, b)) => match b.after {
+                    Some(a) => (format!("{a}  {}", thing_name(ed, play, &win, a)), TEXT),
+                    None => ("Nothing: there from the start".to_string(), TEXT),
+                },
+                None => (String::new(), DIM),
+            },
+            Txt::ChestShot => match picked_chest(ed).map(|(_, c)| c.shot) {
+                Some(neopets_sim::level_edit::ChestShot::Own) => ("The chest's own".to_string(), TEXT),
+                Some(neopets_sim::level_edit::ChestShot::Off) => ("None: the hero's view".to_string(), TEXT),
+                Some(neopets_sim::level_edit::ChestShot::Cameras(a, _)) => (format!("{a}  {}", thing_name(ed, play, &win, a)), TEXT),
+                None => (String::new(), DIM),
+            },
+            Txt::ChestShot2 => match picked_chest(ed).map(|(_, c)| c.shot) {
+                Some(neopets_sim::level_edit::ChestShot::Cameras(_, Some(b))) => (format!("{b}  {}", thing_name(ed, play, &win, b)), TEXT),
+                Some(_) => ("Nothing: the first stays".to_string(), TEXT),
+                None => (String::new(), DIM),
+            },
             Txt::HillShape => match picked_piece(ed) {
                 Some(Piece::Hill(h)) => {
                     let n = crate::level_editor::hill_shape_name(h.shape);
@@ -2836,7 +2939,7 @@ pub fn ui_show(
             }).to_string(), TEXT),
             Txt::EvTarget => match (&ed.ev_typing, event.map(|e| e.trigger.clone())) {
                 (Some((EvField::Target, text)), _) => (typing_shown(text), Color::WHITE),
-                (_, Some(Trigger::Talk(t) | Trigger::Pickup(t) | Trigger::Defeat(t) | Trigger::Locked(t))) => (format!("{t}  {}", thing_name(ed, play, &win, t)), TEXT),
+                (_, Some(Trigger::Talk(t) | Trigger::Pickup(t) | Trigger::Defeat(t) | Trigger::Locked(t) | Trigger::Broken(t))) => (format!("{t}  {}", thing_name(ed, play, &win, t)), TEXT),
                 (_, Some(Trigger::Town(n))) if n.is_empty() => ("(type the townsfolk's name)".to_string(), DIM),
                 (_, Some(Trigger::Town(n))) => (n, TEXT),
                 (_, Some(Trigger::Timer(n))) => (format!("timer {n}"), TEXT),
@@ -2882,7 +2985,7 @@ pub fn ui_show(
             Hit::Pivot | Hit::Space | Hit::Play | Hit::Step | Hit::Close | Hit::Reset | Hit::Floor | Hit::Copy | Hit::Delete => pressed(false),
             Hit::EvShape | Hit::EvOnce | Hit::ActKind(_) | Hit::ActDel(_) | Hit::ActAdd | Hit::TestKind(_) | Hit::TestOp(_) | Hit::TestDel(_) | Hit::TestAdd | Hit::CreateEventWhen | Hit::CreatePoint | Hit::CreateWorld | Hit::WorldGround | Hit::WorldSky | Hit::WorldStart => pressed(false),
             Hit::PathLook | Hit::PathLoop | Hit::PathAdd | Hit::PathDel | Hit::Walks | Hit::Emerge | Hit::WorldMusic | Hit::WorldLight | Hit::WorldHaze | Hit::SolidSeen => pressed(false),
-            Hit::DoorBy | Hit::DoorPrompt | Hit::ChestBack | Hit::ChestOn | Hit::ChestGives | Hit::BreakOnce | Hit::HillShape | Hit::WaterKind | Hit::WaterBack | Hit::WaterLook | Hit::CutBack | Hit::CamAlign | Hit::CamView | Hit::BossFight | Hit::BossNear | Hit::BossBack | Hit::BossKit => pressed(false),
+            Hit::DoorBy | Hit::DoorPrompt | Hit::ChestBack | Hit::ChestOn | Hit::ChestGives | Hit::BreakOnce | Hit::HillShape | Hit::WaterKind | Hit::WaterBack | Hit::WaterLook | Hit::CutBack | Hit::CamAlign | Hit::CamView | Hit::BossFight | Hit::BossNear | Hit::BossBack | Hit::BossKit | Hit::ChestShot | Hit::ChestShot2 | Hit::BreakAfter => pressed(false),
             Hit::WorldName | Hit::EvTarget | Hit::TestA(_) | Hit::TestB(_) | Hit::ActA(_) | Hit::ActB(_) | Hit::Rename | Hit::PathWidth | Hit::CamFov | Hit::PointSound | Hit::DoorWorld | Hit::DoorWhere | Hit::ChestA | Hit::ChestB => {
                 let field = match *h {
                     Hit::WorldName => EvField::WorldName,
@@ -2975,7 +3078,7 @@ pub fn ui_show(
             Bit::Check => on == Some(true),
             Bit::Event => event.is_some(),
             Bit::World => ed.selected.is_none() && crate::play::quests::is_user_world(ed.pack),
-            Bit::TargetRow => event.is_some_and(|e| matches!(e.trigger, Trigger::Talk(_) | Trigger::Pickup(_) | Trigger::Defeat(_))),
+            Bit::TargetRow => event.is_some_and(|e| matches!(e.trigger, Trigger::Talk(_) | Trigger::Pickup(_) | Trigger::Defeat(_) | Trigger::Broken(_))),
             Bit::TestRow(k) => event.is_some_and(|e| k < e.tests.len()),
             Bit::TestEmpty => event.is_some_and(|e| e.tests.is_empty()),
             Bit::ActRow(k) => event.is_some_and(|e| k < e.actions.len()),
@@ -2989,6 +3092,9 @@ pub fn ui_show(
             Bit::ChestA => picked_reward(ed).is_some_and(|r| r != neopets_sim::level_edit::Reward::Nothing),
             Bit::ChestB => matches!(picked_reward(ed), Some(neopets_sim::level_edit::Reward::Item { .. })),
             Bit::BreakOnce => picked_breakable(ed).is_some(),
+            Bit::BreakAfter => picked_breakable(ed).is_some(),
+            Bit::ChestShot => picked_chest(ed).is_some(),
+            Bit::ChestShot2 => matches!(picked_chest(ed), Some((_, c)) if matches!(c.shot, neopets_sim::level_edit::ChestShot::Cameras(..))),
             Bit::Hill => matches!(picked_piece(ed), Some(Piece::Hill(_))),
             Bit::Water => matches!(picked_piece(ed), Some(Piece::Water(_))),
             Bit::Cut => matches!(picked_piece(ed), Some(Piece::Cut(_))),
