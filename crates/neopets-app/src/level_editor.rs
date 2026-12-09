@@ -2050,10 +2050,13 @@ pub(crate) enum DoKind {
     Glide,
     CamOff,
     Movie,
+    Walk,
+    Place,
+    Face,
 }
 
 impl DoKind {
-    const ALL: [DoKind; 22] = [
+    const ALL: [DoKind; 25] = [
         DoKind::Text,
         DoKind::Say,
         DoKind::Show,
@@ -2076,6 +2079,9 @@ impl DoKind {
         DoKind::Glide,
         DoKind::CamOff,
         DoKind::Movie,
+        DoKind::Walk,
+        DoKind::Place,
+        DoKind::Face,
     ];
 
     pub(crate) fn of(a: &EvAction) -> DoKind {
@@ -2102,6 +2108,9 @@ impl DoKind {
             EvAction::Glide { .. } => DoKind::Glide,
             EvAction::CameraOff => DoKind::CamOff,
             EvAction::Movie(_) => DoKind::Movie,
+            EvAction::Walk { .. } => DoKind::Walk,
+            EvAction::Place { .. } => DoKind::Place,
+            EvAction::Face { .. } => DoKind::Face,
         }
     }
 
@@ -2129,6 +2138,9 @@ impl DoKind {
             DoKind::Glide => "Glide",
             DoKind::CamOff => "Cam off",
             DoKind::Movie => "Movie",
+            DoKind::Walk => "Walk",
+            DoKind::Place => "Place",
+            DoKind::Face => "Face",
         }
     }
 
@@ -2159,6 +2171,7 @@ fn last_quest(ed: &Editor) -> String {
 /// first entry record or point.
 fn new_action(ed: &Editor, kind: DoKind) -> EvAction {
     let first = ed.edits.pieces.iter().find(|(_, p)| matches!(p, Piece::Added(_))).map_or(0, |(id, _)| *id);
+    let character = ed.edits.pieces.iter().find(|(_, p)| matches!(p, Piece::Added(a) if matches!(a.thing, neopets_sim::level_edit::Thing::Character { .. }))).map(|(id, _)| *id);
     let point = ed.edits.pieces.iter().find(|(_, p)| matches!(p, Piece::Point(_))).map_or(0, |(id, _)| *id);
     let cameras: Vec<u32> = ed.edits.pieces.iter().filter(|(_, p)| matches!(p, Piece::Camera(_))).map(|(id, _)| *id).collect();
     let (camera, last_camera) = (cameras.first().copied().unwrap_or(0), cameras.last().copied().unwrap_or(0));
@@ -2197,6 +2210,9 @@ fn new_action(ed: &Editor, kind: DoKind) -> EvAction {
         DoKind::Glide => EvAction::Glide { id: last_camera, seconds: 2.0 },
         DoKind::CamOff => EvAction::CameraOff,
         DoKind::Movie => EvAction::Movie(0),
+        DoKind::Walk => EvAction::Walk { who: character, point, wait: true },
+        DoKind::Place => EvAction::Place { id: character.unwrap_or(0), point },
+        DoKind::Face => EvAction::Face { who: None, at: character },
     }
 }
 
@@ -2237,6 +2253,10 @@ pub(crate) fn action_field(a: &EvAction, second: bool) -> Option<(String, Typed)
         (EvAction::Camera { id, .. } | EvAction::Glide { id, .. }, false) => (id.to_string(), Count),
         (EvAction::Glide { seconds, .. }, true) => (seconds.to_string(), Seconds),
         (EvAction::Movie(n), false) => (n.to_string(), Count),
+        (EvAction::Walk { who, .. } | EvAction::Face { who, .. }, false) => (who.map_or("hero".into(), |id| id.to_string()), Words),
+        (EvAction::Face { at, .. }, true) => (at.map_or("hero".into(), |id| id.to_string()), Words),
+        (EvAction::Place { id, .. }, false) => (id.to_string(), Count),
+        (EvAction::Walk { point, .. } | EvAction::Place { point, .. }, true) => (point.to_string(), Count),
         _ => return None,
     })
 }
@@ -2287,6 +2307,16 @@ pub(crate) fn set_action_field(a: &mut EvAction, second: bool, text: &str) -> Re
         (EvAction::Camera { id, .. } | EvAction::Glide { id, .. }, false) => *id = n(),
         (EvAction::Glide { seconds, .. }, true) => *seconds = v.parse::<f32>().unwrap_or(2.0).max(0.1),
         (EvAction::Movie(x), false) => *x = n().min(neopets_sim::level_edit::MOVIES - 1),
+        // A character's id, or hero.
+        (EvAction::Walk { who: w, .. } | EvAction::Face { who: w, .. }, false) | (EvAction::Face { at: w, .. }, true) => {
+            *w = if v.trim().eq_ignore_ascii_case("hero") {
+                None
+            } else {
+                Some(v.trim().parse::<u32>().map_err(|_| "A character's id, or hero")?)
+            }
+        }
+        (EvAction::Place { id, .. }, false) => *id = n(),
+        (EvAction::Walk { point: x, .. } | EvAction::Place { point: x, .. }, true) => *x = n(),
         _ => {}
     }
     Ok(())

@@ -136,6 +136,12 @@ Actions (in order):
   `glide ID SECONDS`: the view moves to camera ID (the next action waits for it); `camera off`: back to the
   hero's camera. While a shot is up the hero waits; it ends by itself when the event's actions are done.
 - `movie N`: one of the disc's 92 movies (`--level-catalog movie`).
+- `walk ID POINT [wait]`, `walk hero POINT [wait]`: an added character, or the hero, walks to point POINT of
+  this world as the game's script walks go, turning to the point's facing at the end. It stands there afterwards
+  (a character with a path stops following it for the rest of the visit). With `wait` the next actions wait until
+  it arrives (at most 20 seconds), otherwise they run while it walks.
+- `place ID POINT`: an added character is put on point POINT at once, facing the point's way.
+- `face ID|hero ID|hero`: the first turns to face the second, at once (`face 4 hero`, `face hero 4`).
 
 ## Recipes
 

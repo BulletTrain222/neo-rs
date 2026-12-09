@@ -295,6 +295,14 @@ pub enum Action {
     CameraOff,
     /// One of the disc's movies (0 to `MOVIES - 1`), queued as the game queues its movies (SPEC-0026).
     Movie(u32),
+    /// A character the user added (`who` Some(id)) or the hero (None) walks to point `point` of this world as the
+    /// game's script walks go (SPEC-0030 WalkEntity and WalkHero: held while it walks, turned to the point's facing
+    /// at the end); with `wait`, the actions after it wait until it arrives (at most 20 s).
+    Walk { who: Option<u32>, point: u32, wait: bool },
+    /// A character the user added is put on point `point` of this world at once, facing the point's way (as MoveEntity).
+    Place { id: u32, point: u32 },
+    /// A character the user added or the hero (`who`) turns to face another or the hero (`at`).
+    Face { who: Option<u32>, at: Option<u32> },
 }
 
 /// How many movies the game's table names (SPEC-0026 Movie name table).
@@ -895,6 +903,11 @@ pub fn test_text(t: &Test) -> String {
 }
 
 /// An action as the file writes it.
+/// A character's id, or `hero` for None.
+fn who_text(who: Option<u32>) -> String {
+    who.map_or("hero".into(), |id| id.to_string())
+}
+
 pub fn action_text(a: &Action) -> String {
     match a {
         Action::Warp { pack, entry } => format!("warp {pack} {entry}"),
@@ -919,6 +932,9 @@ pub fn action_text(a: &Action) -> String {
         Action::Glide { id, seconds } => format!("glide {id} {seconds}"),
         Action::CameraOff => "camera off".into(),
         Action::Movie(n) => format!("movie {n}"),
+        Action::Walk { who, point, wait } => format!("walk {} {point}{}", who_text(*who), if *wait { " wait" } else { "" }),
+        Action::Place { id, point } => format!("place {id} {point}"),
+        Action::Face { who, at } => format!("face {} {}", who_text(*who), who_text(*at)),
     }
 }
 
@@ -1501,6 +1517,16 @@ fn read_test(c: &mut Cursor) -> Result<Test, String> {
     }
 }
 
+/// A character's id, or `hero` (None).
+fn read_who(c: &mut Cursor, what: &str) -> Result<Option<u32>, String> {
+    if c.peek_bare() == Some("hero") {
+        c.at += 1;
+        Ok(None)
+    } else {
+        c.number(what).map(Some)
+    }
+}
+
 fn read_action(c: &mut Cursor) -> Result<Action, String> {
     match c.bare("an action")?.as_str() {
         "warp" => Ok(Action::Warp { pack: c.number("the pack")?, entry: c.number("the entry")? }),
@@ -1545,6 +1571,17 @@ fn read_action(c: &mut Cursor) -> Result<Action, String> {
             let n: u32 = c.number("the movie")?;
             if n < MOVIES { Ok(Action::Movie(n)) } else { Err(format!("a movie is 0 to {}", MOVIES - 1)) }
         }
+        "walk" => {
+            let who = read_who(c, "who walks (a character's id or hero)")?;
+            let point = c.number("the point")?;
+            let wait = c.peek_bare() == Some("wait");
+            if wait {
+                c.at += 1;
+            }
+            Ok(Action::Walk { who, point, wait })
+        }
+        "place" => Ok(Action::Place { id: c.number("the character's id")?, point: c.number("the point")? }),
+        "face" => Ok(Action::Face { who: read_who(c, "who turns (a character's id or hero)")?, at: read_who(c, "who to face (a character's id or hero)")? }),
         w => Err(format!("\"{w}\" isn't an action")),
     }
 }
@@ -2282,6 +2319,12 @@ pub fn check(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>) {
                 Action::Show(t) | Action::Hide(t) if !is(*t, &["model", "character", "item"]) => {
                     err(&mut out, id, format!("event {id} shows or hides {t}, but {} (show and hide name an added model, character or item)", what(*t)))
                 }
+                Action::Walk { who: Some(t), .. } | Action::Place { id: t, .. } | Action::Face { who: Some(t), .. } | Action::Face { at: Some(t), .. } if !is(*t, &["character"]) => {
+                    err(&mut out, id, format!("event {id} moves or turns {t}, but {} (walk, place and face name an added character or hero)", what(*t)))
+                }
+                Action::Walk { point, .. } | Action::Place { point, .. } if !is(*point, &["point"]) => {
+                    err(&mut out, id, format!("event {id} sends someone to point {point}, but {} (add a point line: point {point} at X Y Z turn YAW 0 0)", what(*point)))
+                }
                 Action::Camera { id: c, .. } | Action::Glide { id: c, .. } if !is(*c, &["camera"]) => {
                     err(&mut out, id, format!("event {id} uses camera {c}, but {} (add a camera line: camera {c} at X Y Z turn YAW PITCH 0)", what(*c)))
                 }
@@ -2408,10 +2451,14 @@ event 4 box at 5 1 5 size 2 2 2 once if flag 300 off do show 2; flag 300 on; tex
             Action::Glide { .. } => 19,
             Action::CameraOff => 20,
             Action::Movie(_) => 21,
+            Action::Walk { .. } => 22,
+            Action::Place { .. } => 23,
+            Action::Face { .. } => 24,
         };
         let examples = [
             "warp 909 0", "go 909 0", "text \"a\"", "say \"a\" \"b\"", "show 1", "hide 1", "flag 1 on", "set a 1", "add a 1", "give 1 1", "take 1 1",
             "money 5", "heal", "quest \"a\" \"b\"", "done \"a\"", "wait 1", "save", "line 909 0", "camera 1 look", "glide 1 2", "camera off", "movie 1",
+            "walk 1 2 wait", "place 1 2", "face hero 1",
         ];
         let mut seen = std::collections::BTreeSet::new();
         for e in examples {
@@ -2421,7 +2468,38 @@ event 4 box at 5 1 5 size 2 2 2 once if flag 300 off do show 2; flag 300 on; tex
             seen.insert(kind(&ev.actions[0]));
             assert!(has(e.split(' ').next().unwrap_or("")), "the guide has no `{e}`");
         }
-        assert_eq!(seen.len(), 22, "an action is missing from the list");
+        assert_eq!(seen.len(), 25, "an action is missing from the list");
+    }
+
+    #[test]
+    fn cutscene_moves_read_write_and_check() {
+        let text = "neo-rs level 1
+add 2 character 914 0 at 0 0 5
+point 3 at 4 0 4 turn 90 0 0
+add 4 item 153 at 1 0 1
+event 5 enter do walk 2 3 wait; face 2 hero; walk hero 3; face hero 2; place 2 3
+event 6 enter do walk 4 3; place 2 9; face hero 7
+";
+        let (e, errors) = Edits::parse(text);
+        assert!(errors.is_empty(), "{errors:?}");
+        let Some(Piece::Event(ev)) = e.pieces.get(&5) else { panic!() };
+        assert_eq!(
+            ev.actions,
+            vec![
+                Action::Walk { who: Some(2), point: 3, wait: true },
+                Action::Face { who: Some(2), at: None },
+                Action::Walk { who: None, point: 3, wait: false },
+                Action::Face { who: None, at: Some(2) },
+                Action::Place { id: 2, point: 3 },
+            ]
+        );
+        let again = e.write();
+        assert!(again.contains("do walk 2 3 wait; face 2 hero; walk hero 3; face hero 2; place 2 3"), "{again}");
+        assert_eq!(Edits::parse(&again).0, e);
+        let (_, problems) = check(text, 909, false);
+        let has = |word: &str| problems.iter().any(|p| p.line == 6 && p.message.contains(word));
+        assert!(has("moves or turns 4") && has("point 9") && has("moves or turns 7"), "{problems:#?}");
+        assert!(problems.iter().all(|p| p.line != 5), "{problems:#?}");
     }
 
     #[test]

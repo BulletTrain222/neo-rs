@@ -128,6 +128,15 @@ impl Play {
                 self.event_wait -= 1;
                 break;
             }
+            // A `walk ... wait`: until the walker arrives (its walk is over), or 20 s.
+            if let Some((who, left)) = self.event_walk {
+                let walking = if who == u64::MAX { self.hero_walk.is_some() } else { self.characters.iter().any(|c| c.id == who && c.script_walk.is_some()) };
+                if walking && left > 0 {
+                    self.event_walk = Some((who, left - 1));
+                    break;
+                }
+                self.event_walk = None;
+            }
             let Some(a) = self.event_queue.pop_front() else { break };
             let shown = std::env::var_os("NEOPETS_TRACE_EVENTS").is_some().then(|| format!("{a:?}"));
             self.event_action(a);
@@ -304,6 +313,84 @@ impl Play {
             Do::Wait(s) => {
                 self.event_wait = (s * 60.0).round().max(0.0) as u32;
             }
+            Do::Walk { who, point, wait } => {
+                let Some(place) = self.world.user_points.get(&point).copied() else { return };
+                let f = place.axes()[2];
+                let len = f[0].hypot(f[2]).max(1e-6);
+                let face = [f[0] / len, 0.0, f[2] / len];
+                let pack = self.world.pack;
+                let at = place.at;
+                let y = self.ground_in(pack, at[0], at[2], at[1] + 6.0).unwrap_or(at[1]);
+                match who {
+                    // The hero: as WalkHero (SPEC-0030), held while he walks; the hold ends with the walk.
+                    None => {
+                        self.hero_walk = Some(([at[0], y, at[2]], Some(face), f32::MAX));
+                        self.held = true;
+                        if wait {
+                            self.event_walk = Some((u64::MAX, 20 * 60));
+                        }
+                    }
+                    // A character: as WalkEntity (stop distance 1.0, turned to the point's facing at the end, held).
+                    Some(id) => {
+                        let Some(handle) = self.added_handle(id) else { return };
+                        let Some(c) = self.characters.iter_mut().find(|c| c.id == handle) else { return };
+                        c.script_walk = Some(([at[0], y, at[2]], Some(face), 1.0));
+                        c.held = true;
+                        self.cut_walkers.insert(handle);
+                        if wait {
+                            self.event_walk = Some((handle, 20 * 60));
+                        }
+                    }
+                }
+            }
+            Do::Place { id, point } => {
+                let Some(place) = self.world.user_points.get(&point).copied() else { return };
+                let f = place.axes()[2];
+                let len = f[0].hypot(f[2]).max(1e-6);
+                let pack = self.world.pack;
+                let at = place.at;
+                let y = self.ground_in(pack, at[0], at[2], at[1] + 4.0).unwrap_or(at[1]);
+                let Some(handle) = self.added_handle(id) else { return };
+                let Some(c) = self.characters.iter_mut().find(|c| c.id == handle) else { return };
+                // As MoveEntity (SPEC-0030 row 112): put down there, facing the point's way, held.
+                c.position = [at[0], y, at[2]];
+                c.facing = [f[0] / len, 0.0, f[2] / len];
+                c.script_walk = None;
+                c.held = true;
+                if let Some(wk) = c.walker.as_mut() {
+                    wk.body.position = c.position;
+                    wk.facing = c.facing;
+                }
+                self.cut_walkers.insert(handle);
+            }
+            Do::Face { who, at } => {
+                let spot = |play: &Self, w: Option<u32>| match w {
+                    None => Some(play.player.loco.position()),
+                    Some(id) => {
+                        let h = play.added_handle(id)?;
+                        Some(play.characters.iter().find(|c| c.id == h)?.position)
+                    }
+                };
+                let (Some(from), Some(to)) = (spot(self, who), spot(self, at)) else { return };
+                let (dx, dz) = (to[0] - from[0], to[2] - from[2]);
+                let d = dx.hypot(dz);
+                if d < 1e-3 {
+                    return;
+                }
+                let g = [dx / d, 0.0, dz / d];
+                match who {
+                    None => self.player.loco.facing = g,
+                    Some(id) => {
+                        let Some(handle) = self.added_handle(id) else { return };
+                        if let Some(c) = self.characters.iter_mut().find(|c| c.id == handle) {
+                            c.facing = g;
+                            if let Some(wk) = c.walker.as_mut() {
+                                wk.facing = g;
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -470,6 +557,10 @@ impl Play {
                 self.path_walkers.remove(&handle);
                 continue;
             };
+            // One an event walked or placed stands where it was sent for the rest of the visit.
+            if self.cut_walkers.contains(&handle) {
+                continue;
+            }
             let Some(c) = self.characters.iter_mut().find(|c| c.id == handle) else { continue };
             if c.enemy.is_some() || c.dying.is_some() || c.inactive {
                 continue;
@@ -642,6 +733,14 @@ impl Play {
             .filter(|c| c.pack == self.world.pack && !added.contains(&c.id) && c.dying.is_none() && !c.inactive && !c.name.trim().is_empty())
             .map(|c| (c.name.trim().to_string(), c.position))
             .collect()
+    }
+
+    /// The handle of added piece `id` of the current world while it is here (a character the user added).
+    fn added_handle(&self, id: u32) -> Option<u64> {
+        match self.added_here.get(&(self.world.pack, id))? {
+            AddedState::Here(_, handle, _) => Some(*handle),
+            _ => None,
+        }
     }
 
     /// Whether a user's chest has been opened (in this visit, or before in the saved game).

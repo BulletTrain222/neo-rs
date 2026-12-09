@@ -1551,6 +1551,13 @@ fn action_text(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::Ad
             Some(name) => (format!("movie {n}: {name}"), false),
             None => (format!("movie {n}"), false),
         },
+        (EvAction::Walk { who: w, .. } | EvAction::Face { who: w, .. }, false) | (EvAction::Face { at: w, .. }, true) => match w {
+            None => ("the hero".to_string(), false),
+            Some(id) => (format!("{id}  {}", thing_name(ed, play, win, *id)), false),
+        },
+        (EvAction::Place { id, .. }, false) => (format!("{id}  {}", thing_name(ed, play, win, *id)), false),
+        (EvAction::Walk { point, wait, .. }, true) => (format!("to point {point}{}", if *wait { ", waiting" } else { "" }), false),
+        (EvAction::Place { point, .. }, true) => (format!("on point {point}"), false),
         _ => (String::new(), true),
     }
 }

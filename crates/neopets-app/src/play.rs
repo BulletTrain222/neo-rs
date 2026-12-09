@@ -2648,6 +2648,11 @@ pub struct Play {
     quest_banner: Option<(String, u64)>,
     /// The added characters walking a path, by character id: the path as it was when the walk began, and the walk.
     path_walkers: HashMap<u64, (neopets_sim::level_edit::Path, neopets_sim::level_edit::PathWalker)>,
+    /// A `walk ... wait` the event actions wait for: the walker (a character's handle, u64::MAX for the hero) and the
+    /// ticks left before they go on anyway; and the characters walked or placed by events this visit (their paths
+    /// no longer walk them).
+    event_walk: Option<(u64, u32)>,
+    cut_walkers: std::collections::HashSet<u64>,
     /// The added enemies, by character id: the path each patrols as it was when its patrol was made (`path_walk_step`
     /// makes it again when the path changes, and brings the enemy in again when it is given one or loses it).
     enemy_paths: HashMap<u64, Option<neopets_sim::level_edit::Path>>,
@@ -3496,6 +3501,8 @@ impl Play {
             progress: Default::default(),
             quest_banner: None,
             path_walkers: HashMap::new(),
+            event_walk: None,
+            cut_walkers: Default::default(),
             enemy_paths: HashMap::new(),
             added_down: std::collections::HashSet::new(),
             // editor:end

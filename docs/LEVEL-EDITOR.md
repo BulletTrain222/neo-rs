@@ -345,7 +345,18 @@ names a piece. `music KEY` (a user's world) is a disc world's music record's key
    Verified in hidden windows on the disc: a locked chest (the `locked` event's text and give, then the open taking
    the key and paying 25 NP), a sealed chest of world 757 hit with the wrong Mote (recoil, shut) and the right one
    (seal broken, open, 30 NP), and world 750's Chelsie talked to through an event, her own "Talk" back afterwards.
-14. **Later:** see "Toward the whole game" below for the order.
+14. **Cutscenes that move people** (built 2026-12-09, after the user's "Continue."): three event actions, also in the
+   Inspector's action list (Walk, Place, Face; "hero" or a character's id is typed as the first value):
+   - `walk ID|hero POINT [wait]`: an added character walks to a point of this world as the game's WalkEntity walks
+     one (SPEC-0030: its script walk, held, stop distance 1.0, turned to the point's facing at the end), or the hero
+     as WalkHero walks him (held while he walks; the hold ends with the walk unless a camera shot holds him). With
+     `wait` the next actions wait until the walk is over, at most 20 s.
+   - `place ID POINT`: an added character put on a point at once, facing its way (as MoveEntity, SPEC-0030 row 112).
+   - `face ID|hero ID|hero`: one turns to face the other at once.
+   A character an event walked or placed stands where it was sent for the rest of the visit (its path stops walking
+   it). Verified in a hidden window on the disc: a camera shot, Lucy walking to a point and turning to the hero, her
+   line, the hero walking up and turning to her, the camera back; and `place` with `face`.
+15. **Later:** see "Toward the whole game" below for the order.
 
 ## Toward the whole game
 
@@ -361,7 +372,7 @@ able to recreate the whole game within the editor." What the editor has, against
 | Items, chests, breakables | item pickups; chests (any of the disc's, opened by the game's rule), locked with a key item or sealed by an element as the game's are; breakables (any of the disc's, broken by the game's rules) | a chest's own cameras; breakables in a chain (switch groups) |
 | Doors and travel between worlds, entry records | doors (the game's prompt, fade and trip); warp and go events | a disc world's loading screen when a door goes to one (now the developer warp's way) |
 | Save points | save points (the game's own, glow and all); a Save action | nothing known |
-| Level scripts (story flags, the game's text, cutscenes, camera moves) | events: 6 triggers, 5 tests, 22 actions, quests; the game's lines of text from any world; cameras, cuts and glides | moving and animating objects and characters in a cutscene, a camera that follows a path, timers and counters, the game's quest page |
+| Level scripts (story flags, the game's text, cutscenes, camera moves) | events: 6 triggers, 5 tests, 22 actions, quests; the game's lines of text from any world; cameras, cuts and glides | animating characters and moving objects in a cutscene (characters and the hero already walk, are placed and turn), a camera that follows a path, timers and counters, the game's quest page |
 | Music, sound, sky, light, haze, water | one disc world's music; four skies | sounds, lights and haze for the user's worlds; the disc's own water looks |
 | Movies | playing any of the disc's 92 movies from an event | nothing known |
 
@@ -574,6 +585,10 @@ test cursor (NEOPETS_EDITOR_TEST) clicks them as the mouse does.
   when the level's own script has cut elsewhere. Movie pushes onto `GameState::movie_queue` and `movies`.
 
 ## Known limits
+
+- **Cutscene walks are the game's script walks.** A walk goes straight for its point (no route around walls), a
+  `wait` gives up after 20 s, and a character an event moved stays held where it was sent until the world is left.
+  Characters can't yet play an animation of their own from an event (the disc's animation numbers have no names).
 
 - **Sealed chests leave out their world's parts.** The disc chest's cameras, its world display mask steps (kept as
   waits) and object 2's loop aren't used, the chest body's own hook (Tor's recoil on hitting the body) isn't there,
