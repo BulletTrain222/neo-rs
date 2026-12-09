@@ -228,6 +228,10 @@ impl Play {
                 if let Some(x) = self.world.added.get_mut(&id) {
                     x.hidden = matches!(a, Do::Hide(_));
                 }
+                // A lamp turns on or off.
+                for (_, l) in self.world.user_looks.lamps.iter_mut().filter(|(k, _)| *k == id) {
+                    l.off = matches!(a, Do::Hide(_));
+                }
             }
             Do::Flag { flag, on } => {
                 if let Ok(f) = u16::try_from(flag) {
@@ -813,6 +817,37 @@ pub struct LoadTrip {
     pub loading: bool,
 }
 
+/// The level editor's lamps, haze zones and falls in a world (docs/LEVEL-EDITOR.md; this build's own pieces), each
+/// with its id, in id order; a lamp's `off` is whether it is off now (events turn it).
+#[derive(Clone, Debug, Default)]
+pub struct UserLooks {
+    pub lamps: Vec<(u32, le::Lamp)>,
+    pub zones: Vec<(u32, le::HazeZone)>,
+    pub falls: Vec<(u32, le::Fall)>,
+}
+
+impl UserLooks {
+    pub fn of(edits: &le::Edits) -> Self {
+        let mut out = UserLooks::default();
+        for (&id, p) in &edits.pieces {
+            match p {
+                le::Piece::Lamp(l) => out.lamps.push((id, *l)),
+                le::Piece::HazeZone(z) => out.zones.push((id, *z)),
+                le::Piece::Fall(f) => out.falls.push((id, *f)),
+                _ => {}
+            }
+        }
+        out
+    }
+
+    /// The lamps that are on as one light-set record with no gate, walked for each character as the world's own
+    /// ungated records are (SPEC-0046 Character lights, step 4: their type-3 entries); None with none on.
+    pub fn lamp_record(&self) -> Option<neopets_sim::charlight::Record> {
+        let b: Vec<neopets_sim::charlight::Entry> = self.lamps.iter().filter(|(_, l)| !l.off).map(|(_, l)| l.entry()).collect();
+        (!b.is_empty()).then(|| neopets_sim::charlight::Record { gate: false, a: Vec::new(), b, c: Vec::new() })
+    }
+}
+
 /// A disc world's looks a user's world or an event can take, read by `added_view::sync_chests`: its character light
 /// sets and its whole-world haze (its first zone with no outline and no gate).
 pub struct WorldLook {
@@ -1109,7 +1144,64 @@ impl Play {
                 }
             }
         }
+        out.extend(self.world.user_looks.zones.iter().filter_map(|(_, z)| if let le::Haze::From(p) = z.haze { Some(p) } else { None }));
         out
+    }
+
+    /// The level editor's haze zones laid over the haze the game chose this tick (`atmos_out`, SPEC-0028 section 11),
+    /// in id order: each moves vectors A and B and the depth toward its own by its weight at the camera's eye `eye`
+    /// (or the hero's middle), by the game's rule for its zones (`HazeZone::weight`). Where one side has no haze (or
+    /// no tint), only that weight fades and the colour and depth are the other side's (this build's own: lerping them
+    /// toward none would darken the haze and push it far off while it fades). The sky layer's blend term stays the
+    /// game's. A zone whose disc world isn't read yet waits.
+    pub(crate) fn haze_zones_step(&mut self, eye: [f32; 3]) {
+        if self.world.user_looks.zones.is_empty() {
+            return;
+        }
+        let feet = self.player.loco.position();
+        let hero = [feet[0], feet[1] + 1.0, feet[2]];
+        let depth = |d: f32| if d > 0.0 { d } else { crate::haze::DEFAULT_DEPTH as f32 };
+        let mut out = self.atmos_out;
+        for (_, z) in &self.world.user_looks.zones {
+            let t = z.weight(if z.hero { hero } else { eye });
+            if t <= 0.0 {
+                continue;
+            }
+            let (mut a, mut b, mut d) = match z.haze {
+                le::Haze::Own { colour, strength, depth, tint, tint_strength } => {
+                    let r = haze_zone(colour, strength, depth, tint, tint_strength);
+                    (r.a, r.b, r.depth)
+                }
+                le::Haze::From(p) => match self.world_looks.get(&p) {
+                    Some(Some(l)) => match &l.haze {
+                        Some(r) => (r.a, r.b, r.depth),
+                        None => continue,
+                    },
+                    _ => continue,
+                },
+                // No haze: the weights go to 0 (the colours and the depth stay, below).
+                le::Haze::Off => ([0.0; 4], [0.0; 4], 0.0),
+            };
+            if out.a[3] <= 0.0 {
+                out.a[..3].copy_from_slice(&a[..3]);
+                out.depth = d;
+            } else if a[3] <= 0.0 {
+                a[..3].copy_from_slice(&out.a[..3]);
+                d = out.depth;
+            }
+            if out.b[3] <= 0.0 {
+                out.b[..3].copy_from_slice(&b[..3]);
+            } else if b[3] <= 0.0 {
+                b[..3].copy_from_slice(&out.b[..3]);
+            }
+            for k in 0..4 {
+                out.a[k] += (a[k] - out.a[k]) * t;
+                out.b[k] += (b[k] - out.b[k]) * t;
+            }
+            let (from, to) = (depth(out.depth), depth(d));
+            out.depth = from + (to - from) * t;
+        }
+        self.atmos_out = out;
     }
 
     /// A user's world's character lights and haze (its file's `light` and `haze`), and the haze an event set in any
@@ -1184,7 +1276,7 @@ impl Play {
 
     /// The disc worlds' water looks the user's water wants and that aren't read yet.
     pub(crate) fn wanted_water_looks(&self) -> Vec<u32> {
-        let mut v: Vec<u32> = self.world.user_waters.iter().filter_map(|(_, w, _)| w.look).filter(|p| !self.water_looks.contains_key(p)).collect();
+        let mut v: Vec<u32> = self.world.user_waters.iter().filter_map(|(_, w, _)| w.look).chain(self.world.user_looks.falls.iter().filter_map(|(_, f)| f.look)).filter(|p| !self.water_looks.contains_key(p)).collect();
         v.sort_unstable();
         v.dedup();
         v

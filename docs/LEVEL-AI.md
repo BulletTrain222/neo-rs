@@ -133,6 +133,24 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
   he fights with the game's own things for that point of the story and comes back as he went; without it he
   takes his own things (bring a sword: `give`) and keeps what is left. Leaving the arena any other way brings him
   back with no win. `hide`: not there until `show ID`.
+- `lamp ID [colour R G B] [strength S] [radius R] [off] at X Y Z`: a light (colour 0 to 255, 255 255 255 when left
+  out; strength 0 to 12, 1; radius 1 to 120, 20). It lights what is within its radius: fully to half of it, fading
+  to nothing at 0.9 of it; surfaces facing it take the most, so hang it a little above what it lights. Characters
+  are lit by it as by the game's own point lights (the two nearest point lights light them). The ground, the
+  scenery, placed objects and added models are lit at their corners (this build's own; the game lights none of
+  them), so a big face with few corners is lit in steps. `off`: it starts off; an event's `show ID` turns it on,
+  `hide ID` off.
+- `hazezone ID haze off|PACK|R G B STRENGTH [depth D] [tint R G B STRENGTH] [fade F] [hero] at X Y Z turn YAW 0 0 size W H D`:
+  while the camera is in the box (with `hero`: while the hero is), the haze is this one (written as for the `haze`
+  action; a smaller depth brings it nearer: with depth 20000 it starts about 10 away and is thick by 50); within F
+  of the box (0 to 500, 50 when left out, as the game's own zones) it comes in gradually. The world's own haze stays
+  everywhere else; a zone with a higher id is laid over a lower one.
+- `fall ID [look PACK] [speed S] [sound CUE radius R [inner R0] [volume V]] at X Y Z turn YAW 0 0 size W H D`:
+  falls: a sheet of water W wide running down from the top of the box's back (H high) to the bottom of its front
+  (D ahead: a small D makes it upright), its picture flowing down at S units a second (0 to 100, 8 when left out).
+  `look PACK`: disc world PACK's water (`--level-catalog water`), else this build's own white water. `sound`: a
+  looping sound at its middle, as a point's (`--level-catalog ambience`). It is a look only: put `water` at its foot
+  and a `solid` behind it.
 - `name ID "Name"` (after the piece's line): the piece's name in the editor.
 
 ### Events
@@ -166,7 +184,7 @@ Tests (all must hold):
 Actions (in order):
 - `text "Words"`: a text box. `say "Who" "Words"`: with a speaker. `{NAME}` in the words shows value NAME.
 - `line PACK N`: line N of disc world PACK's own text, as the game shows it (`--level-catalog line PACK`).
-- `show ID`, `hide ID`: an added model, character or item, or a boss (a hidden boss can't be fought).
+- `show ID`, `hide ID`: an added model, character or item, or a boss (a hidden boss can't be fought); a lamp turns on or off.
 - `flag N on|off`, `set NAME N`, `add NAME N` (N may be below 0).
 - `give ITEM N`, `take ITEM N`, `money N` (NeoPoints, below 0 takes), `heal` (health and magic full).
 - `quest "Name" "What to do"`: starts a quest or changes its step (shown on the screen); `done "Name"` ends it.
@@ -304,6 +322,8 @@ ends a moment after the last command (or at `quit`). Pictures are PNG files; lin
   `F1` to `F12`.
 - `log WORDS`: printed. `quit`: ends the game.
 - `haze`: prints the haze the game chose (vector A the depth haze's colour and weight out of 128, B the tint's).
+- `lights`: prints the hero's four light slots (type 1 ambient, 2 directional, 3 a point light such as a lamp;
+  each one's weight and colour).
 - `hero`: prints where the hero is, as `hero at X Y Z` (to check he stands on something or stopped).
 - `anims ID|hero`: prints the animation numbers added character ID (or the hero) has.
 - `eye`: prints where the camera is and the way it looks (to check a ride or a glide).

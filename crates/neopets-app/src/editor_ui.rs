@@ -201,6 +201,11 @@ pub(crate) enum Hit {
     ChestShot,
     ChestShot2,
     BreakAfter,
+    /// The + menu's lamp, haze zone and falls; the Looks section's settings (typed as the file has them).
+    CreateLamp,
+    CreateHazeZone,
+    CreateFall,
+    LookSettings,
 }
 
 /// A text the panels keep up to date.
@@ -266,6 +271,9 @@ pub(crate) enum Txt {
     ChestShot,
     ChestShot2,
     BreakAfter,
+    LookTitle,
+    LookSettings,
+    LookHelp,
 }
 
 /// A part shown, hidden or moved.
@@ -320,6 +328,9 @@ pub(crate) enum Bit {
     ChestShot,
     ChestShot2,
     BreakAfter,
+    /// The Looks section (a lamp, a haze zone or falls picked), and its Looks like row (falls only).
+    Looks,
+    FallLook,
 }
 
 /// One of the picked event area's values that can be typed: its flag test's number, or action k's first or second.
@@ -332,6 +343,8 @@ pub(crate) enum EvField {
     /// The picked camera's field of view.
     CamFov,
     PointSound,
+    /// The picked lamp's, haze zone's or fall's settings.
+    LookSettings,
     /// The picked door's world and its point or entry; the picked chest's item or NeoPoints, and the item's count.
     DoorWorld,
     DoorWhere,
@@ -608,7 +621,7 @@ pub(crate) fn spawn(commands: &mut Commands) {
             GlobalZIndex(5020),
         ))
         .with_children(|m| {
-            for (label, hit) in [("Box (a solid)", Hit::CreateBox), ("Ramp (a solid)", Hit::CreateRamp), ("Invisible wall", Hit::CreateWall), ("Save point", Hit::CreateSave), ("Door", Hit::CreateDoor), ("Chest", Hit::CreateChest), ("Breakable", Hit::CreateBreak), ("Hill", Hit::CreateHill), ("Water", Hit::CreateWater), ("Cut out floors and walls", Hit::CreateCut), ("Boss fight", Hit::CreateBoss), ("Camera", Hit::CreateCamera), ("Walking path", Hit::CreatePath), ("Event area (box)", Hit::CreateEventBox), ("Event area (cylinder)", Hit::CreateEventCylinder), ("Event (talk, pickup, ...)", Hit::CreateEventWhen), ("Entry point", Hit::CreatePoint), ("New world", Hit::CreateWorld)] {
+            for (label, hit) in [("Box (a solid)", Hit::CreateBox), ("Ramp (a solid)", Hit::CreateRamp), ("Invisible wall", Hit::CreateWall), ("Save point", Hit::CreateSave), ("Door", Hit::CreateDoor), ("Chest", Hit::CreateChest), ("Breakable", Hit::CreateBreak), ("Hill", Hit::CreateHill), ("Water", Hit::CreateWater), ("Cut out floors and walls", Hit::CreateCut), ("Boss fight", Hit::CreateBoss), ("Lamp", Hit::CreateLamp), ("Haze zone", Hit::CreateHazeZone), ("Falls", Hit::CreateFall), ("Camera", Hit::CreateCamera), ("Walking path", Hit::CreatePath), ("Event area (box)", Hit::CreateEventBox), ("Event area (cylinder)", Hit::CreateEventCylinder), ("Event (talk, pickup, ...)", Hit::CreateEventWhen), ("Entry point", Hit::CreatePoint), ("New world", Hit::CreateWorld)] {
                 m.spawn((Node { height: px(ROW_H), padding: UiRect::horizontal(px(8)), align_items: AlignItems::Center, ..default() }, BackgroundColor(Color::NONE), hit)).with_children(|r| {
                     r.spawn((Text::new(label), font(12.0), TextColor(TEXT), TextLayout::no_wrap()));
                 });
@@ -860,6 +873,23 @@ pub(crate) fn spawn(commands: &mut Commands) {
                         button(r, "", Hit::BossKit, Some(Txt::BossKit));
                     });
                     t.spawn((Text::new("The game's own fight in the boss's own arena. Events: Defeat (this id) runs when it is won; the Fight action starts it."), font(11.0), TextColor(DIM)));
+                });
+                // A lamp's, a haze zone's or a fall's settings, typed as the file has them (as a light's, a volume's or a
+                // particle system's component in Unity), and a fall's water look.
+                body.spawn((Node { flex_direction: FlexDirection::Column, row_gap: px(3), margin: UiRect::top(px(8)), ..default() }, Bit::Looks)).with_children(|t| {
+                    t.spawn((Node { height: px(22), flex_direction: FlexDirection::Row, align_items: AlignItems::Center, padding: UiRect::left(px(6)), ..default() }, BackgroundColor(TAB))).with_children(|h| {
+                        h.spawn((Text::new(""), font(13.0), TextColor(TEXT), TextLayout::no_wrap(), Txt::LookTitle));
+                    });
+                    let line = || Node { height: px(22), flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(6), ..default() };
+                    t.spawn(line()).with_children(|r| {
+                        r.spawn((Text::new("Settings"), font(12.0), TextColor(TEXT), TextLayout::no_wrap(), Node { width: px(72), flex_shrink: 0.0, ..default() }));
+                        field(r, Some(190.0), Hit::LookSettings, Txt::LookSettings);
+                    });
+                    t.spawn((line(), Bit::FallLook)).with_children(|r| {
+                        r.spawn((Text::new("Looks like"), font(12.0), TextColor(TEXT), TextLayout::no_wrap(), Node { width: px(72), flex_shrink: 0.0, ..default() }));
+                        button(r, "", Hit::WaterLook, Some(Txt::WaterLook));
+                    });
+                    t.spawn((Text::new(""), font(11.0), TextColor(DIM), Txt::LookHelp));
                 });
                 // A camera's settings (as Unity's Camera component).
                 // A point's looping sound (as an Audio Source on an empty object in Unity).
@@ -1263,6 +1293,9 @@ fn default_name(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::A
             Some(Piece::Cut(_)) => (format!("Cut {id}"), Kind::Land, false),
             Some(Piece::Boss(b)) => (format!("Boss fight {id} ({})", crate::play::quests::boss_name(b.fight)), Kind::Game, b.hidden),
             Some(Piece::Camera(_)) => (format!("Camera {id}"), Kind::Camera, false),
+            Some(Piece::Lamp(l)) => (format!("Lamp {id}{}", if l.off { " (off)" } else { "" }), Kind::Land, false),
+            Some(Piece::HazeZone(_)) => (format!("Haze zone {id}"), Kind::Land, false),
+            Some(Piece::Fall(_)) => (format!("Falls {id}"), Kind::Land, false),
             Some(Piece::Path(x)) => {
                 let look = neopets_sim::level_edit::PATH_LOOKS.get(x.look as usize).copied().unwrap_or("dirt");
                 (format!("Path {id} ({look})"), Kind::Path, false)
@@ -1380,6 +1413,18 @@ fn typing_keys(ed: &mut Editor, play: &mut crate::play::Play, keys: &ButtonInput
     }
 }
 
+/// What a lamp's, a haze zone's or a fall's settings can say (the Inspector's Looks section).
+fn look_help(p: &Piece) -> String {
+    match p {
+        Piece::Lamp(_) => "colour R G B (0 to 255), strength S (0 to 12), radius R (1 to 120), off (it starts off; an event's show turns it on). Left out: 255 255 255, 1 and 20.".into(),
+        Piece::HazeZone(_) => {
+            "haze off, haze PACK (a disc world's) or haze R G B STRENGTH [depth D] [tint R G B STRENGTH]; then fade F (how far around it the haze comes in, 0 to 500, 50 left out) and hero (the hero's place, not the camera's, decides).".into()
+        }
+        Piece::Fall(_) => "look PACK (a disc world's water), speed S (units a second, 0 to 100, 8 left out), sound CUE radius R [inner R0] [volume V]. Scale's x is its width, y its height, z how far forward its foot is.".into(),
+        _ => String::new(),
+    }
+}
+
 /// The picked event's value `field` to type: its text, and how it's typed (None when it has none).
 fn ev_field(ed: &Editor, field: EvField) -> Option<(String, Typed)> {
     if field == EvField::WorldName {
@@ -1394,6 +1439,9 @@ fn ev_field(ed: &Editor, field: EvField) -> Option<(String, Typed)> {
             _ => None,
         };
     }
+    if field == EvField::LookSettings {
+        return picked_piece(ed).and_then(neopets_sim::level_edit::look_settings).map(|t| (t, Typed::Words));
+    }
     if field == EvField::CamFov {
         return match picked_piece(ed) {
             Some(Piece::Camera(k)) => Some((number(k.fov), Typed::Seconds)),
@@ -1405,7 +1453,7 @@ fn ev_field(ed: &Editor, field: EvField) -> Option<(String, Typed)> {
     }
     let (_, e) = picked_event(ed)?;
     match field {
-        EvField::WorldName | EvField::Name | EvField::PathWidth | EvField::CamFov | EvField::PointSound | EvField::DoorWorld | EvField::DoorWhere | EvField::ChestA | EvField::ChestB => None,
+        EvField::WorldName | EvField::Name | EvField::PathWidth | EvField::CamFov | EvField::PointSound | EvField::LookSettings | EvField::DoorWorld | EvField::DoorWhere | EvField::ChestA | EvField::ChestB => None,
         EvField::Target => match &e.trigger {
             Trigger::Talk(t) | Trigger::Pickup(t) | Trigger::Defeat(t) | Trigger::Locked(t) | Trigger::Broken(t) => Some((t.to_string(), Typed::Count)),
             Trigger::Town(n) | Trigger::Timer(n) => Some((n.clone(), Typed::Words)),
@@ -1476,6 +1524,15 @@ fn commit_ev_typing(ed: &mut Editor, play: &mut crate::play::Play) {
         }
         return;
     }
+    if field == EvField::LookSettings {
+        let Some(p) = picked_piece(ed).cloned() else { return };
+        match neopets_sim::level_edit::with_look_settings(&p, &text) {
+            Ok(q) if q != p => piece_change(ed, play, |x| *x = q),
+            Ok(_) => {}
+            Err(e) => ed.say(format!("{e} ({})", look_help(&p))),
+        }
+        return;
+    }
     if field == EvField::CamFov {
         match text.trim().parse::<f32>() {
             Ok(v) if v.is_finite() => {
@@ -1503,7 +1560,7 @@ fn commit_ev_typing(ed: &mut Editor, play: &mut crate::play::Play) {
     let mut err = None;
     event_change(ed, play, |e| {
         err = match field {
-            EvField::WorldName | EvField::Name | EvField::PathWidth | EvField::CamFov | EvField::PointSound | EvField::DoorWorld | EvField::DoorWhere | EvField::ChestA | EvField::ChestB => None,
+            EvField::WorldName | EvField::Name | EvField::PathWidth | EvField::CamFov | EvField::PointSound | EvField::LookSettings | EvField::DoorWorld | EvField::DoorWhere | EvField::ChestA | EvField::ChestB => None,
             EvField::Target => match (&mut e.trigger, text.trim().parse::<u32>()) {
                 (Trigger::Timer(n), _) => {
                     if neopets_sim::level_edit::value_name_ok(text.trim()) {
@@ -1946,13 +2003,13 @@ pub fn ui_input(
     if ed.typing.is_some() && !matches!(hit, Some(Hit::Value(_))) {
         commit_typing(&mut ed, play);
     }
-    if ed.ev_typing.is_some() && !matches!(hit, Some(Hit::WorldName | Hit::EvTarget | Hit::TestA(_) | Hit::TestB(_) | Hit::ActA(_) | Hit::ActB(_) | Hit::Rename | Hit::PathWidth | Hit::CamFov | Hit::PointSound | Hit::DoorWorld | Hit::DoorWhere | Hit::ChestA | Hit::ChestB)) {
+    if ed.ev_typing.is_some() && !matches!(hit, Some(Hit::WorldName | Hit::EvTarget | Hit::TestA(_) | Hit::TestB(_) | Hit::ActA(_) | Hit::ActB(_) | Hit::Rename | Hit::PathWidth | Hit::CamFov | Hit::PointSound | Hit::LookSettings | Hit::DoorWorld | Hit::DoorWhere | Hit::ChestA | Hit::ChestB)) {
         commit_ev_typing(&mut ed, play);
     }
     if ed.search.is_some() && !matches!(hit, Some(Hit::HierSearch | Hit::ProjSearch)) {
         ed.search = None;
     }
-    if !matches!(hit, Some(Hit::Create | Hit::CreateBox | Hit::CreateRamp | Hit::CreateWall | Hit::CreateSave | Hit::CreateDoor | Hit::CreateChest | Hit::CreateBreak | Hit::CreateHill | Hit::CreateWater | Hit::CreateCut | Hit::CreateBoss | Hit::CreateCamera | Hit::CreatePath | Hit::CreateEventBox | Hit::CreateEventCylinder | Hit::CreateEventWhen | Hit::CreatePoint | Hit::CreateWorld | Hit::Pane(Pane::Menu))) {
+    if !matches!(hit, Some(Hit::Create | Hit::CreateBox | Hit::CreateRamp | Hit::CreateWall | Hit::CreateSave | Hit::CreateDoor | Hit::CreateChest | Hit::CreateBreak | Hit::CreateHill | Hit::CreateWater | Hit::CreateCut | Hit::CreateBoss | Hit::CreateLamp | Hit::CreateHazeZone | Hit::CreateFall | Hit::CreateCamera | Hit::CreatePath | Hit::CreateEventBox | Hit::CreateEventCylinder | Hit::CreateEventWhen | Hit::CreatePoint | Hit::CreateWorld | Hit::Pane(Pane::Menu))) {
         ui.menu = false;
     }
     let Some(hit) = hit else { return };
@@ -2070,6 +2127,19 @@ pub fn ui_input(
                 b.kit = !b.kit;
             }
         }),
+        Hit::CreateLamp => {
+            crate::level_editor::new_lamp(&mut ed, play, &camera);
+            ui.menu = false;
+        }
+        Hit::CreateHazeZone => {
+            crate::level_editor::new_haze_zone(&mut ed, play, &camera);
+            ui.menu = false;
+        }
+        Hit::CreateFall => {
+            crate::level_editor::new_fall(&mut ed, play, &camera);
+            ui.menu = false;
+        }
+        Hit::LookSettings => ev_click(&mut ed, play, EvField::LookSettings),
         Hit::CreateCamera => {
             crate::level_editor::new_camera(&mut ed, play, &camera);
             ui.menu = false;
@@ -2159,13 +2229,16 @@ pub fn ui_input(
             } else {
                 let mut next = None;
                 piece_change(&mut ed, play, |p| {
-                    if let Piece::Water(w) = p {
-                        w.look = match w.look {
-                            None => Some(keys[0]),
-                            Some(m) => keys.iter().position(|k| *k == m).and_then(|i| keys.get(i + 1).copied()),
-                        };
-                        next = w.look;
-                    }
+                    let look = match p {
+                        Piece::Water(w) => &mut w.look,
+                        Piece::Fall(f) => &mut f.look,
+                        _ => return,
+                    };
+                    *look = match *look {
+                        None => Some(keys[0]),
+                        Some(m) => keys.iter().position(|k| *k == m).and_then(|i| keys.get(i + 1).copied()),
+                    };
+                    next = *look;
                 });
                 let name = next.and_then(|k| win.waters.iter().find(|(m, _)| *m == k)).map_or("this build's own".to_string(), |(_, a)| format!("like {a}"));
                 ed.say(format!("Water: {name}"));
@@ -2686,6 +2759,9 @@ pub fn ui_show(
                             Some(Piece::Cut(_)) => "Cut (the level's own floors and walls gone inside it)".to_string(),
                             Some(Piece::Boss(_)) => "Boss fight (the game's own, in the boss's arena)".to_string(),
                             Some(Piece::Camera(_)) => "Camera (a view for cutscenes)".to_string(),
+                            Some(Piece::Lamp(_)) => "Lamp (lights the characters, the ground and the models)".to_string(),
+                            Some(Piece::HazeZone(_)) => "Haze zone (the haze changes while the camera is in it)".to_string(),
+                            Some(Piece::Fall(_)) => "Falls (water running down; a look only)".to_string(),
                             None => String::new(),
                         },
                         Sel::PathPoint(..) => "A point of a walking path".to_string(),
@@ -2807,9 +2883,29 @@ pub fn ui_show(
                 Some(Piece::Water(w)) => ((if w.deep { "Deep (deadly)" } else { "Wade (shallow)" }).to_string(), TEXT),
                 _ => (String::new(), DIM),
             },
+            Txt::LookTitle => (
+                match picked_piece(ed) {
+                    Some(Piece::Lamp(_)) => "Lamp",
+                    Some(Piece::HazeZone(_)) => "Haze zone",
+                    Some(Piece::Fall(_)) => "Falls",
+                    _ => "",
+                }
+                .to_string(),
+                TEXT,
+            ),
+            Txt::LookSettings => match (&ed.ev_typing, picked_piece(ed)) {
+                (Some((EvField::LookSettings, text)), _) => (typing_shown(text), Color::WHITE),
+                (_, Some(p)) => match neopets_sim::level_edit::look_settings(p) {
+                    Some(t) if !t.is_empty() => (t, TEXT),
+                    Some(_) => ("(the defaults: click to type)".to_string(), DIM),
+                    None => (String::new(), DIM),
+                },
+                _ => (String::new(), DIM),
+            },
+            Txt::LookHelp => (picked_piece(ed).map_or(String::new(), look_help), DIM),
             Txt::WaterLook => match picked_piece(ed) {
-                Some(Piece::Water(w)) => (
-                    match w.look {
+                Some(Piece::Water(neopets_sim::level_edit::Water { look, .. }) | Piece::Fall(neopets_sim::level_edit::Fall { look, .. })) => (
+                    match *look {
                         Some(p) => win.waters.iter().find(|(m, _)| *m == p).map_or(format!("World {p}"), |(_, a)| format!("{a} ({p})")),
                         None => "This build's own".to_string(),
                     },
@@ -2986,13 +3082,14 @@ pub fn ui_show(
             Hit::EvShape | Hit::EvOnce | Hit::ActKind(_) | Hit::ActDel(_) | Hit::ActAdd | Hit::TestKind(_) | Hit::TestOp(_) | Hit::TestDel(_) | Hit::TestAdd | Hit::CreateEventWhen | Hit::CreatePoint | Hit::CreateWorld | Hit::WorldGround | Hit::WorldSky | Hit::WorldStart => pressed(false),
             Hit::PathLook | Hit::PathLoop | Hit::PathAdd | Hit::PathDel | Hit::Walks | Hit::Emerge | Hit::WorldMusic | Hit::WorldLight | Hit::WorldHaze | Hit::SolidSeen => pressed(false),
             Hit::DoorBy | Hit::DoorPrompt | Hit::ChestBack | Hit::ChestOn | Hit::ChestGives | Hit::BreakOnce | Hit::HillShape | Hit::WaterKind | Hit::WaterBack | Hit::WaterLook | Hit::CutBack | Hit::CamAlign | Hit::CamView | Hit::BossFight | Hit::BossNear | Hit::BossBack | Hit::BossKit | Hit::ChestShot | Hit::ChestShot2 | Hit::BreakAfter => pressed(false),
-            Hit::WorldName | Hit::EvTarget | Hit::TestA(_) | Hit::TestB(_) | Hit::ActA(_) | Hit::ActB(_) | Hit::Rename | Hit::PathWidth | Hit::CamFov | Hit::PointSound | Hit::DoorWorld | Hit::DoorWhere | Hit::ChestA | Hit::ChestB => {
+            Hit::WorldName | Hit::EvTarget | Hit::TestA(_) | Hit::TestB(_) | Hit::ActA(_) | Hit::ActB(_) | Hit::Rename | Hit::PathWidth | Hit::CamFov | Hit::PointSound | Hit::LookSettings | Hit::DoorWorld | Hit::DoorWhere | Hit::ChestA | Hit::ChestB => {
                 let field = match *h {
                     Hit::WorldName => EvField::WorldName,
                     Hit::Rename => EvField::Name,
                     Hit::PathWidth => EvField::PathWidth,
                     Hit::CamFov => EvField::CamFov,
                     Hit::PointSound => EvField::PointSound,
+                    Hit::LookSettings => EvField::LookSettings,
                     Hit::DoorWorld => EvField::DoorWorld,
                     Hit::DoorWhere => EvField::DoorWhere,
                     Hit::ChestA => EvField::ChestA,
@@ -3011,7 +3108,7 @@ pub fn ui_show(
                     FIELD
                 }
             }
-            Hit::CreateBox | Hit::CreateRamp | Hit::CreateWall | Hit::CreateSave | Hit::CreateDoor | Hit::CreateChest | Hit::CreateBreak | Hit::CreateHill | Hit::CreateWater | Hit::CreateCut | Hit::CreateBoss | Hit::CreateCamera | Hit::CreatePath | Hit::CreateEventBox | Hit::CreateEventCylinder => {
+            Hit::CreateBox | Hit::CreateRamp | Hit::CreateWall | Hit::CreateSave | Hit::CreateDoor | Hit::CreateChest | Hit::CreateBreak | Hit::CreateHill | Hit::CreateWater | Hit::CreateCut | Hit::CreateBoss | Hit::CreateLamp | Hit::CreateHazeZone | Hit::CreateFall | Hit::CreateCamera | Hit::CreatePath | Hit::CreateEventBox | Hit::CreateEventCylinder => {
                 if hover {
                     SELECTED
                 } else {
@@ -3102,6 +3199,8 @@ pub fn ui_show(
             Bit::WaterBack => matches!(picked_piece(ed), Some(Piece::Water(w)) if w.deep),
             Bit::Camera => matches!(picked_piece(ed), Some(Piece::Camera(_))),
             Bit::Point => matches!(picked_piece(ed), Some(Piece::Point(_))),
+            Bit::Looks => matches!(picked_piece(ed), Some(Piece::Lamp(_) | Piece::HazeZone(_) | Piece::Fall(_))),
+            Bit::FallLook => matches!(picked_piece(ed), Some(Piece::Fall(_))),
             Bit::Walks => ed.selected.and_then(|s| if let Sel::Piece(id) = s { ed.added(id) } else { None }).is_some_and(|a| matches!(a.thing, Thing::Character { .. })),
             Bit::Marquee => match ed.marquee {
                 Some((a, b)) => {

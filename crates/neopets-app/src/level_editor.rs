@@ -819,6 +819,43 @@ impl Editor {
                     },
                     if b.hidden { " Hidden until an event shows it." } else { "" }
                 ),
+                Some(Piece::Lamp(l)) => format!(
+                    "Lamp {id}: a light of colour {} {} {} and strength {}, whole to {} away and gone at {}{}. It lights the characters as the game's own point lights do (the two nearest point lights light them), and the ground and the models at their corners (this build's own). An event's show and hide turn it on and off.",
+                    l.colour[0],
+                    l.colour[1],
+                    l.colour[2],
+                    l.strength,
+                    l.radius * 0.5,
+                    l.radius * 0.9,
+                    if l.off { "; it starts off" } else { "" }
+                ),
+                Some(Piece::HazeZone(z)) => format!(
+                    "Haze zone {id}: while {} is inside this box ({} by {}, {} high) the haze is {}; it comes in over {} around the box. The world's own haze stays everywhere else.",
+                    if z.hero { "the hero" } else { "the camera" },
+                    z.place.size[0],
+                    z.place.size[2],
+                    z.place.size[1],
+                    match z.haze {
+                        neopets_sim::level_edit::Haze::Off => "none".to_string(),
+                        neopets_sim::level_edit::Haze::From(p) => format!("world {p}'s"),
+                        neopets_sim::level_edit::Haze::Own { .. } => "its own".to_string(),
+                    },
+                    z.fade
+                ),
+                Some(Piece::Fall(f)) => format!(
+                    "Falls {id}: water {} wide running down {} from the top of the box's back to the foot of its front, at {} a second, {}{}. It is a look only: put water at its foot and a solid behind it.",
+                    f.place.size[0],
+                    f.place.size[1],
+                    f.speed,
+                    match f.look {
+                        Some(p) => format!("looking like world {p}'s water"),
+                        None => "in this build's own white water".to_string(),
+                    },
+                    match f.sound {
+                        Some(s) => format!(", with sound {} heard within {}", s.cue, s.radius),
+                        None => String::new(),
+                    }
+                ),
                 Some(Piece::Camera(k)) => format!(
                     "Camera {id}: a view for cutscenes, {} degrees high. An event's Camera action cuts to it and Glide moves the view to it; the hero waits while a shot is up. Align with view (Ctrl+Shift+F) puts it where the editor's view is.",
                     k.fov
@@ -1255,7 +1292,9 @@ fn duplicate(ed: &mut Editor, play: &mut crate::play::Play) {
         Piece::Hill(h) => h.place.size[0],
         Piece::Water(w) => w.place.size[0],
         Piece::Cut(k) => k.place.size[0],
-        Piece::Camera(_) => 2.0,
+        Piece::Camera(_) | Piece::Lamp(_) => 2.0,
+        Piece::HazeZone(z) => z.place.size[0],
+        Piece::Fall(f) => f.place.size[0],
         Piece::Boss(_) => 4.0,
     };
     {
@@ -1773,6 +1812,48 @@ pub(crate) fn new_water(ed: &mut Editor, play: &mut crate::play::Play, camera: &
     });
     ed.pick_only(Sel::Piece(id));
     ed.say(format!("Water {id} added: wading water (put it in a dip for a pond); the Inspector makes it the game's deep water"));
+}
+
+/// A new lamp ahead of the camera, 3 over the floor: a warm light of strength 1 reaching 20 (the Inspector's Settings
+/// change it).
+pub(crate) fn new_lamp(ed: &mut Editor, play: &mut crate::play::Play, camera: &Transform) {
+    let (at, _) = spot_ahead(ed, play, camera, None);
+    let place = Place { at: [at[0], at[1] + 3.0, at[2]], turn: [0.0; 3], size: [1.0; 3] };
+    let id = ed.edits.next_id();
+    ed.change(play, |e| {
+        e.pieces.insert(
+            id,
+            Piece::Lamp(neopets_sim::level_edit::Lamp { place, colour: [255, 214, 160], strength: neopets_sim::level_edit::LAMP_STRENGTH, radius: neopets_sim::level_edit::LAMP_RADIUS, off: false }),
+        );
+    });
+    ed.pick_only(Sel::Piece(id));
+    ed.say(format!("Lamp {id} added: it lights the characters, the ground and the models within its radius (the Inspector's Settings: colour, strength, radius, off)"));
+}
+
+/// A new haze zone ahead of the camera, 20 by 20 and 10 high on the floor: a pale grey haze (the Inspector's Settings
+/// change it).
+pub(crate) fn new_haze_zone(ed: &mut Editor, play: &mut crate::play::Play, camera: &Transform) {
+    let (at, _) = spot_ahead(ed, play, camera, None);
+    let place = Place { at, turn: [0.0; 3], size: [20.0, 10.0, 20.0] };
+    let haze = neopets_sim::level_edit::Haze::Own { colour: [200, 205, 210], strength: 0.7, depth: 20000.0, tint: [0; 3], tint_strength: 0.0 };
+    let id = ed.edits.next_id();
+    ed.change(play, |e| {
+        e.pieces.insert(id, Piece::HazeZone(neopets_sim::level_edit::HazeZone { place, haze, fade: neopets_sim::level_edit::HAZE_FADE, hero: false }));
+    });
+    ed.pick_only(Sel::Piece(id));
+    ed.say(format!("Haze zone {id} added: while the camera is inside it the haze is its own, coming in over 50 around it (Scale sizes it; the Inspector's Settings give its haze)"));
+}
+
+/// A new fall ahead of the camera, facing it: 6 wide, 8 high, running 1 forward.
+pub(crate) fn new_fall(ed: &mut Editor, play: &mut crate::play::Play, camera: &Transform) {
+    let (at, yaw) = spot_ahead(ed, play, camera, None);
+    let place = Place { at, turn: [wrap_degrees(yaw + 180.0), 0.0, 0.0], size: [6.0, 8.0, 1.0] };
+    let id = ed.edits.next_id();
+    ed.change(play, |e| {
+        e.pieces.insert(id, Piece::Fall(neopets_sim::level_edit::Fall { place, look: None, speed: neopets_sim::level_edit::FALL_SPEED, sound: None }));
+    });
+    ed.pick_only(Sel::Piece(id));
+    ed.say(format!("Falls {id} added: water running down from the top of its box's back to the foot of its front (Scale: width, height, how far forward; the Inspector gives it a disc world's water and a sound)"));
 }
 
 /// The editor's view as a camera's place: where it is, turned and pitched the way it looks (no roll).
@@ -2692,6 +2773,8 @@ const POINT_COLOR: Color = Color::srgb(0.45, 0.70, 1.0);
 pub(crate) const LAND_COLOR: Color = Color::srgb(0.70, 0.62, 0.35);
 pub(crate) const WATER_COLOR: Color = Color::srgb(0.35, 0.75, 0.95);
 pub(crate) const CUT_COLOR: Color = Color::srgb(0.95, 0.40, 0.30);
+/// Haze zones in the scene.
+pub(crate) const HAZE_COLOR: Color = Color::srgb(0.75, 0.75, 0.85);
 /// Cameras in the scene.
 pub(crate) const CAMERA_COLOR: Color = Color::srgb(0.88, 0.88, 0.88);
 /// The line along a walking path's middle in the editor.
@@ -2834,6 +2917,37 @@ fn piece_edges(p: &Piece, play: &crate::play::Play) -> Vec<(Vec3, Vec3)> {
             let r = if b.near > 0.0 { b.near } else { 1.5 };
             let ring: Vec<Vec3> = (0..N).map(|k| base + Quat::from_rotation_y(k as f32 * std::f32::consts::TAU / N as f32) * Vec3::X * r).collect();
             v.extend((0..N).filter(|k| b.near > 0.0 || k % 2 == 0).map(|k| (ring[k], ring[(k + 1) % N])));
+            v
+        }
+        Piece::Lamp(l) => {
+            // A small star: its three axes and the diamond round them.
+            let at = Vec3::from(l.place.at);
+            let a = 0.5;
+            let p = [at + Vec3::X * a, at - Vec3::X * a, at + Vec3::Y * a, at - Vec3::Y * a, at + Vec3::Z * a, at - Vec3::Z * a];
+            let mut v = vec![(p[0], p[1]), (p[2], p[3]), (p[4], p[5])];
+            for (i, j) in [(0, 2), (2, 1), (1, 3), (3, 0), (4, 2), (2, 5), (5, 3), (3, 4), (0, 4), (4, 1), (1, 5), (5, 0)] {
+                v.push((p[i], p[j]));
+            }
+            v
+        }
+        Piece::HazeZone(z) => {
+            // Its box.
+            let [w, h, d] = z.place.size;
+            let pt = |x: f32, y: f32, z0: f32| Vec3::from(z.place.point([x, y, z0]));
+            let c: [Vec3; 8] = std::array::from_fn(|i| pt(if i & 1 != 0 { w / 2.0 } else { -w / 2.0 }, if i & 2 != 0 { h } else { 0.0 }, if i & 4 != 0 { d / 2.0 } else { -d / 2.0 }));
+            [(0, 1), (2, 3), (4, 5), (6, 7), (0, 2), (1, 3), (4, 6), (5, 7), (0, 4), (1, 5), (2, 6), (3, 7)].map(|(a, b)| (c[a], c[b])).to_vec()
+        }
+        Piece::Fall(f) => {
+            // Its sheet's outline and an arrow down its middle.
+            let [w, h, d] = f.place.size;
+            let pt = |x: f32, y: f32, z: f32| Vec3::from(f.place.point([x, y, z]));
+            let k = [pt(-w / 2.0, h, -d / 2.0), pt(w / 2.0, h, -d / 2.0), pt(w / 2.0, 0.0, d / 2.0), pt(-w / 2.0, 0.0, d / 2.0)];
+            let mut v: Vec<(Vec3, Vec3)> = (0..4).map(|i| (k[i], k[(i + 1) % 4])).collect();
+            let (top, foot) = f.ends();
+            let (top, foot) = (Vec3::from(top), Vec3::from(foot));
+            let x = Vec3::from(f.place.axes()[0]) * (w * 0.1).min(1.0);
+            let back = (top - foot).normalize_or_zero() * (w * 0.1).min(1.0);
+            v.extend([(top, foot), (foot, foot + back + x), (foot, foot + back - x)]);
             v
         }
         Piece::Chest(c) => {
@@ -3142,6 +3256,19 @@ pub fn editor_mouse(
                         b.kit = on;
                     }
                 });
+            }
+            ["lamp"] => new_lamp(&mut ed, play, cam_t),
+            ["hazezone"] => new_haze_zone(&mut ed, play, cam_t),
+            ["fall"] => new_fall(&mut ed, play, cam_t),
+            // The picked lamp's, haze zone's or fall's settings, as the Inspector takes them typed.
+            ["settings", rest @ ..] => {
+                let text = rest.join(" ");
+                let picked = ed.selected.and_then(|s| if let Sel::Piece(id) = s { ed.edits.pieces.get(&id).cloned() } else { None });
+                match picked.map(|p| neopets_sim::level_edit::with_look_settings(&p, &text)) {
+                    Some(Ok(p)) => piece_change(&mut ed, play, |q| *q = p),
+                    Some(Err(e)) => ed.say(e),
+                    None => ed.say("Pick a piece first"),
+                }
             }
             ["water", kind @ ("wade" | "deep")] => {
                 let deep = *kind == "deep";
@@ -3805,10 +3932,19 @@ pub fn editor_draw(ed: Res<Editor>, play: Option<Res<PlayState>>, mut gizmos: Gi
             Piece::Water(_) => WATER_COLOR,
             Piece::Cut(_) => CUT_COLOR,
             Piece::Camera(_) => CAMERA_COLOR,
+            Piece::Lamp(l) => Color::srgb_u8(l.colour[0], l.colour[1], l.colour[2]),
+            Piece::HazeZone(_) => HAZE_COLOR,
+            Piece::Fall(_) => WATER_COLOR,
             _ => EVENT_COLOR,
         };
         for (a, b) in piece_edges(p, play) {
             gizmos.line(a, b, color);
+        }
+        // A picked lamp's reach: whole within the inner ring, gone at the outer (0.5 and 0.9 of its radius).
+        if let (true, Piece::Lamp(l)) = (picked, p) {
+            for r in [0.5, 0.9] {
+                gizmos.circle(Isometry3d::new(Vec3::from(l.place.at), Quat::from_rotation_x(std::f32::consts::FRAC_PI_2)), l.radius * r, Color::srgb_u8(l.colour[0], l.colour[1], l.colour[2]));
+            }
         }
         if let (true, Piece::Event(e)) = (picked, p) {
             if let Trigger::Talk(t) | Trigger::Pickup(t) | Trigger::Defeat(t) = e.trigger {
@@ -4394,6 +4530,7 @@ pub fn editor_script(
         // Every enemy and boss of the world defeated (the developer menu's), and how a boss fight stands.
         ["defeat"] => println!("script: defeat: {} acted on in world {}", play.dev_kill_enemies(), play.world.pack),
         ["fight"] => println!("script: {}", play.fight_report()),
+        ["lights"] => println!("script: hero lights {}", play.light_summary()),
         // Where the camera is, and the points' looping sounds: playing or not (a hidden window's sound is off).
         ["anims", who] => {
             let who = if who.eq_ignore_ascii_case("hero") { None } else { who.parse::<u32>().ok() };

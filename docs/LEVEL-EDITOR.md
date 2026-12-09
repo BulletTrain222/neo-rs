@@ -386,7 +386,7 @@ names a piece. `music KEY` (a user's world) is a disc world's music record's key
    - Test script commands `haze` (the haze the game chose) and `hero` (where the hero is).
    Verified on the disc: Black Keep's white mist on a user's world and an event's dark swamp haze with an orange
    tint (pictures), a lily pad rising 2 and turning 45 degrees over 2 s with the hero carried up on it, the swamp's
-   lights changing the hero's colours, and both sounds starting in a visible window (a hidden window has its
+   lights changing the hero's colours (part 23 found this may have been the last world's lights left over), and both sounds starting in a visible window (a hidden window has its
    sound off, so a cue never starts there).
 17. **Looping sounds and a camera on a path** (built 2026-12-09, after the user's "Do both"):
    - A point can carry a looping sound, as an Audio Source on an empty object in Unity: `point ID at ... sound CUE
@@ -504,7 +504,36 @@ names a piece. `music KEY` (a user's world) is a disc world's music record's key
    from a user world to the Ancient Sewers, stepped tick by tick (spinner over the fade-out, black, fade-in). Not
    verified: sealed-chest shots, a trip to an interior or by `go` to a point, the spinner over a long load, the
    rows by hand.
-23. **Later:** see "Toward the whole game" below for the order.
+23. **Lamps, haze zones and falls** (built 2026-12-09 by a parallel agent, after the user's "Can you just do
+    everything else"):
+   - `lamp ID [colour R G B] [strength S] [radius R] [off] at X Y Z` and the + menu's **Lamp**: a point light.
+     Characters take it as the game's own type-3 point lights (SPEC-0046 Character lights): the lamps that are on
+     are one ungated record walked before the world's own, with zone key 255 (outside the disc's 0 to 44). It lights
+     fully out to half its radius and nothing past 0.9 of it. The ground, the scenery, placed objects, a user's
+     world's floor, hills, solids and paths, and added models, chests and breakables are shaded at their corners by
+     the same rule (this build's own: the game's world geometry is unlit, R-0355); a user's world's land grid lies
+     under each lamp too. An event's `show`/`hide` turns it on and off; the checker warns about one that starts off
+     with no `show`. In a user's world the character light walk now runs (the game skips it off a ground entry, so
+     the characters there used to keep the last world's lights: part 16's "the swamp's lights changing the hero's
+     colours" may have been that; the agent found `light PACK` gives only the default lights for 713, 732 and 1077
+     in this build, their light sets being all gated).
+   - `hazezone ID haze off|PACK|R G B STRENGTH [depth D] [tint R G B STRENGTH] [fade F] [hero] at ... size W H D` and
+     **Haze zone**: while the camera (with `hero`, the hero) is in the box, the haze is its own; within F of the box
+     (50 if left out) it comes in by the game's zone rule (SPEC-0028 section 11, weight 1 - (g - 1)/(F - 1)), laid
+     over the game's haze in id order. Where one side has no haze only the weight fades (this build's choice).
+   - `fall ID [look PACK] [speed S] [sound CUE radius R [inner R0] [volume V]] at ... size W H D` and **Falls**: a
+     straight, unlit sheet from the top of the box's back to the bottom of its front, in disc world PACK's water
+     look or this build's own white water, flowing down at S units a second (8 if left out); its sound joins the
+     points' looping sounds. A look only (R-0354 asks how the game draws its falls): put water at its foot and a
+     solid behind it.
+   - The Inspector's **Looks** section: the settings typed as the file has them (bad words refused with a help line),
+     and the Looks like row for falls. A picked lamp shows its reach as rings. Script command `lights`.
+   Verified on the disc (pictures): lamps in a user's world (floor, hill, solid, an added model and the hero dark
+   without, coloured with) and in the Ancient Sewers, an event's `show` turning one on; an own haze zone inside,
+   fading at its edge and gone outside, with weights as the rule says; a zone with Black Keep's haze; falls in
+   Brightvale Coast's water and white water, flowing down. Not verified: the Inspector rows and + menu by hand, a
+   fall's sound heard, a lamp's `hide` in the game, many lamps' cost (moving meshes are shaded again each frame).
+24. **Later:** see "Toward the whole game" below for the order.
 
 ## Toward the whole game
 
@@ -521,7 +550,7 @@ able to recreate the whole game within the editor." What the editor has, against
 | Doors and travel between worlds, entry records | doors (the game's prompt, fade and trip); warp and go events; trips to the disc's worlds load as the game's door replacement does, spinner and all | a trip to an interior tried |
 | Save points | save points (the game's own, glow and all); a Save action | nothing known |
 | Level scripts (story flags, the game's text, cutscenes, camera moves) | events: 11 triggers, 5 tests, 34 actions, quests; the game's lines of text from any world; cameras, cuts and glides; characters and the hero walking, placed and turned; models moving; sounds; haze changes; a camera riding a path | nothing known |
-| Music, sound, sky, light, haze, water | one disc world's music; four skies; the game's sound effects from events; a disc world's character lights; a disc world's haze or the file's own, changed by events; looping sounds at points; a disc world's water look on placed water | lights on the ground and models (theirs are baked in); haze in part of a world; water that isn't a flat sheet (falls) |
+| Music, sound, sky, light, haze, water | one disc world's music; four skies; the game's sound effects from events; a disc world's character lights; a disc world's haze or the file's own, changed by events; looping sounds at points; a disc world's water look on placed water; lamps lighting characters (as the game's point lights), the ground and models; haze zones; falls | how the game draws its own falls and spray (R-0354) |
 | Movies | playing any of the disc's 92 movies from an event | nothing known |
 
 Everything placed from the disc already behaves as in the game (the same records, models, animations, AI and

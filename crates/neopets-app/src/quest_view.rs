@@ -230,7 +230,7 @@ pub fn spawn_floor(commands: &mut Commands, meshes: &mut Assets<Mesh>, materials
         uv_transform: bevy::math::Affine2::from_scale(Vec2::splat(2.0 * HALF / 16.0)),
         ..default()
     });
-    let (plain, land) = land_meshes(&[]);
+    let (plain, land) = land_meshes(&[], &[]);
     commands.spawn((Mesh3d(meshes.add(plain)), MeshMaterial3d(floor.clone()), Transform::IDENTITY, bevy::light::NotShadowCaster, part, FloorMesh));
     commands.spawn((Mesh3d(meshes.add(land)), MeshMaterial3d(floor), Transform::IDENTITY, Visibility::Hidden, part, LandMesh));
 }
@@ -241,8 +241,11 @@ pub struct FloorMesh;
 #[derive(Component)]
 pub struct LandMesh;
 
-/// Each frame: when a user's world's hills change (or its floor is made again), its floor and land are built again.
-pub fn sync_land(play: Option<Res<crate::PlayState>>, floors: Query<(Entity, &Mesh3d), With<FloorMesh>>, mut lands: Query<(&Mesh3d, &mut Visibility), With<LandMesh>>, mut meshes: ResMut<Assets<Mesh>>, mut built: Local<Option<(Entity, u64)>>) {
+/// Each frame: when a user's world's hills or lamps change (or its floor is made again), its floor and land are built
+/// again. The land's grid also lies under each lamp's light (to 0.9 of its radius), so the lamps shade the ground at
+/// many corners there (`light_lamps`).
+#[allow(clippy::type_complexity)]
+pub fn sync_land(play: Option<Res<crate::PlayState>>, floors: Query<(Entity, &Mesh3d), With<FloorMesh>>, mut lands: Query<(&Mesh3d, &mut Visibility), With<LandMesh>>, mut meshes: ResMut<Assets<Mesh>>, mut built: Local<Option<(Entity, u64, Vec<[f32; 4]>)>>) {
     let Some(play) = play else { return };
     let w = &play.play.world;
     let Some((floor, floor_mesh)) = floors.iter().next() else {
@@ -250,24 +253,38 @@ pub fn sync_land(play: Option<Res<crate::PlayState>>, floors: Query<(Entity, &Me
         return;
     };
     let Some((land_mesh, mut vis)) = lands.iter_mut().next() else { return };
-    if *built == Some((floor, w.land_gen)) {
+    let user = crate::play::quests::is_user_world(w.pack);
+    let lamps: Vec<[f32; 4]> = if user {
+        w.user_looks
+            .lamps
+            .iter()
+            .map(|(_, l)| {
+                let r = 0.9 * l.radius;
+                [l.place.at[0] - r, l.place.at[2] - r, l.place.at[0] + r, l.place.at[2] + r]
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    if built.as_ref().is_some_and(|(f, g, l)| *f == floor && *g == w.land_gen && *l == lamps) {
         return;
     }
-    *built = Some((floor, w.land_gen));
-    let hills: &[neopets_sim::level_edit::Hill] = if crate::play::quests::is_user_world(w.pack) { &w.user_hills } else { &[] };
-    let (plain, land) = land_meshes(hills);
+    let hills: &[neopets_sim::level_edit::Hill] = if user { &w.user_hills } else { &[] };
+    let (plain, land) = land_meshes(hills, &lamps);
     if let Some(mut m) = meshes.get_mut(&floor_mesh.0) {
         *m = plain;
     }
     if let Some(mut m) = meshes.get_mut(&land_mesh.0) {
         *m = land;
     }
-    *vis = if hills.is_empty() { Visibility::Hidden } else { Visibility::Visible };
+    *vis = if hills.is_empty() && lamps.is_empty() { Visibility::Hidden } else { Visibility::Visible };
+    *built = Some((floor, w.land_gen, lamps));
 }
 
-/// The floor (flat, with holes where the hills are) and the land (the ground over the hills' squares, on a grid of
-/// half a unit or more, about 250 cells across at most), with the same picture: one copy every 16 units.
-fn land_meshes(hills: &[neopets_sim::level_edit::Hill]) -> (Mesh, Mesh) {
+/// The floor (flat, with holes where the hills are) and the land (the ground over the hills' squares and the squares
+/// `more` (lowest x, lowest z, highest x, highest z), on a grid of half a unit or more, about 250 cells across at
+/// most), with the same picture: one copy every 16 units.
+fn land_meshes(hills: &[neopets_sim::level_edit::Hill], more: &[[f32; 4]]) -> (Mesh, Mesh) {
     use bevy::asset::RenderAssetUsages;
     use bevy::mesh::{Indices, PrimitiveTopology};
     let uv = |x: f32, z: f32| [(x + HALF) / (2.0 * HALF), (z + HALF) / (2.0 * HALF)];
@@ -295,11 +312,11 @@ fn land_meshes(hills: &[neopets_sim::level_edit::Hill]) -> (Mesh, Mesh) {
         }
         mesh(pos, nor, ix)
     };
-    if hills.is_empty() {
+    if hills.is_empty() && more.is_empty() {
         let tiny = mesh(vec![[0.0, -1000.0, 0.0], [0.0, -1000.0, 0.01], [0.01, -1000.0, 0.0]], vec![[0.0, 1.0, 0.0]; 3], vec![0, 1, 2]);
         return (rects(&[[-HALF, -HALF, HALF, HALF]]), tiny);
     }
-    let bounds: Vec<[f32; 4]> = hills.iter().map(|h| h.bounds()).collect();
+    let bounds: Vec<[f32; 4]> = hills.iter().map(|h| h.bounds()).chain(more.iter().copied()).collect();
     let lo_x = bounds.iter().map(|b| b[0]).fold(f32::MAX, f32::min).max(-HALF);
     let lo_z = bounds.iter().map(|b| b[1]).fold(f32::MAX, f32::min).max(-HALF);
     let hi_x = bounds.iter().map(|b| b[2]).fold(f32::MIN, f32::max).min(HALF);
@@ -356,6 +373,299 @@ fn land_meshes(hills: &[neopets_sim::level_edit::Hill]) -> (Mesh, Mesh) {
         }
     }
     (rects(&list), land)
+}
+
+/// A sheet of the level editor's falls.
+#[derive(Component)]
+pub struct FallPart;
+
+/// How many rows a fall's sheet has from top to foot (it is straight; the rows give the lamps corners to shade).
+const FALL_ROWS: usize = 8;
+/// How many copies of this build's own falls picture a unit.
+const FALL_PER_UNIT: f32 = 1.0 / 6.0;
+
+/// Each frame: the current world's falls, built again when they change, and their pictures moved down them. Each is a
+/// sheet from the top of its box's back to the bottom of its front (`level_edit::Fall`) in a disc world's water look
+/// once that is read (its picture repeating as often as on that world's water, its tint and its blend), else in this
+/// build's own white water; unlit, as the game's water is (SPEC-0046 Level water).
+#[allow(clippy::too_many_arguments)]
+pub fn sync_falls(
+    mut commands: Commands,
+    play: Option<Res<crate::PlayState>>,
+    time: Res<Time<Real>>,
+    parts: Query<Entity, With<FallPart>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut images: ResMut<Assets<Image>>,
+    mut built: Local<Option<(u32, Vec<neopets_sim::level_edit::Fall>, usize)>>,
+    mut flowing: Local<Vec<(Handle<StandardMaterial>, f32)>>,
+    mut own: Local<Option<Handle<Image>>>,
+    mut disc: Local<std::collections::HashMap<u32, Handle<Image>>>,
+) {
+    let Some(play) = play else {
+        for e in &parts {
+            commands.entity(e).despawn();
+        }
+        *built = None;
+        flowing.clear();
+        return;
+    };
+    // The pictures run down at each fall's speed (repeats a second), on real time as the disc's scrolls do.
+    let t = time.elapsed_secs_f64();
+    for (m, rate) in flowing.iter() {
+        let v = (-(t * f64::from(*rate)).rem_euclid(1.0)) as f32;
+        if let Some(mut mat) = materials.get_mut(m) {
+            mat.uv_transform = bevy::math::Affine2::from_translation(Vec2::new(0.0, v));
+        }
+    }
+    let w = &play.play.world;
+    let now: Vec<neopets_sim::level_edit::Fall> = w.user_looks.falls.iter().map(|(_, f)| *f).collect();
+    let disc_look = |p: Option<u32>| p.and_then(|p| play.play.water_looks.get(&p).cloned().flatten());
+    let loaded = now.iter().filter(|f| disc_look(f.look).is_some()).count();
+    if built.as_ref().is_some_and(|(p, v, k)| *p == w.pack && *v == now && *k == loaded) {
+        return;
+    }
+    for e in &parts {
+        commands.entity(e).despawn();
+    }
+    flowing.clear();
+    for f in &now {
+        let (image, per_unit, colour, additive) = match (f.look, disc_look(f.look)) {
+            (Some(p), Some(dl)) => (disc.entry(p).or_insert_with(|| images.add(crate::model_texture(&dl.texture))).clone(), dl.per_unit, dl.colour, dl.additive),
+            _ => (own.get_or_insert_with(|| images.add(fall_image())).clone(), FALL_PER_UNIT, [1.0, 1.0, 1.0, 0.9], false),
+        };
+        let [wd, h, d] = f.place.size;
+        let len = (h * h + d * d).sqrt().max(0.01);
+        // Across it the picture's u, down it its v.
+        let (mut pos, mut uv) = (Vec::new(), Vec::new());
+        for r in 0..=FALL_ROWS {
+            let s = r as f32 / FALL_ROWS as f32;
+            for x in [-wd * 0.5, wd * 0.5] {
+                pos.push(f.place.point([x, h * (1.0 - s), -d * 0.5 + d * s]));
+                uv.push([(x + wd * 0.5) * per_unit, s * len * per_unit]);
+            }
+        }
+        // Its face: across it, and down its slope.
+        let [_, ay, az] = f.place.axes().map(Vec3::from);
+        let normal = (ay * d + az * h).normalize_or(az).to_array();
+        let mut ix = Vec::new();
+        for r in 0..FALL_ROWS as u32 {
+            let k = 2 * r;
+            ix.extend([k, k + 2, k + 1, k + 1, k + 2, k + 3]);
+        }
+        let mut m = Mesh::new(bevy::mesh::PrimitiveTopology::TriangleList, bevy::asset::RenderAssetUsages::default());
+        m.insert_attribute(Mesh::ATTRIBUTE_POSITION, pos);
+        m.insert_attribute(Mesh::ATTRIBUTE_NORMAL, vec![normal; 2 * (FALL_ROWS + 1)]);
+        m.insert_attribute(Mesh::ATTRIBUTE_UV_0, uv);
+        m.insert_indices(bevy::mesh::Indices::U32(ix));
+        let material = materials.add(StandardMaterial {
+            base_color: Color::srgba(colour[0], colour[1], colour[2], colour[3]),
+            base_color_texture: Some(image),
+            unlit: true,
+            alpha_mode: if additive { AlphaMode::Add } else { AlphaMode::Blend },
+            cull_mode: None,
+            ..default()
+        });
+        flowing.push((material.clone(), f.speed * per_unit));
+        commands.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(material), Transform::IDENTITY, bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver, FallPart));
+    }
+    *built = Some((w.pack, now, loaded));
+}
+
+/// This build's own falls picture: streaks of white water running down over a pale blue, see-through between them,
+/// repeating both ways.
+fn fall_image() -> Image {
+    const N: u32 = 128;
+    let mut rgba = Vec::with_capacity((N * N * 4) as usize);
+    for y in 0..N {
+        for x in 0..N {
+            // Narrow across, long down.
+            let streak = 0.6 * stretched(x, y, 4, 32, N, 31) + 0.4 * stretched(x, y, 2, 16, N, 32);
+            let foam = stretched(x, y, 8, 8, N, 33);
+            let white = (streak * 1.25 - 0.2).clamp(0.0, 1.0).powf(1.5);
+            let c = mix([0.55, 0.74, 0.88], [1.0, 1.0, 1.0], (white + 0.25 * foam).min(1.0));
+            rgba.extend(c.iter().map(|&k| (k.clamp(0.0, 1.0) * 255.0) as u8));
+            rgba.push(((0.45 + 0.5 * white) * 255.0) as u8);
+        }
+    }
+    let mut image = crate::rgba_image(N, N, rgba);
+    image.sampler = bevy::image::ImageSampler::Descriptor(bevy::image::ImageSamplerDescriptor {
+        address_mode_u: bevy::image::ImageAddressMode::Repeat,
+        address_mode_v: bevy::image::ImageAddressMode::Repeat,
+        ..bevy::image::ImageSamplerDescriptor::linear()
+    });
+    image
+}
+
+/// Smooth noise from 0 to 1 on cells `cx` by `cy` pixels, repeating every `n` pixels both ways (`n` a multiple of
+/// both).
+fn stretched(x: u32, y: u32, cx: u32, cy: u32, n: u32, s: u32) -> f32 {
+    let (gx, gy) = (x / cx, y / cy);
+    let (fx, fy) = ((x % cx) as f32 / cx as f32, (y % cy) as f32 / cy as f32);
+    let (wx, wy) = ((n / cx).max(1), (n / cy).max(1));
+    let v = |i: u32, j: u32| hash01(i % wx, j % wy, s);
+    let (sx, sy) = (fx * fx * (3.0 - 2.0 * fx), fy * fy * (3.0 - 2.0 * fy));
+    let top = v(gx, gy) * (1.0 - sx) + v(gx + 1, gy) * sx;
+    let bottom = v(gx, gy + 1) * (1.0 - sx) + v(gx + 1, gy + 1) * sx;
+    top * (1.0 - sy) + bottom * sy
+}
+
+/// What `light_lamps` keeps of a mesh it lit: its colours before (None: it had none) and the colours it wrote.
+struct Lit {
+    before: Option<Vec<[f32; 4]>>,
+    wrote: Vec<[f32; 4]>,
+}
+
+/// The lamps last shaded with, the meshes lit, and each mesh's box in its own frame.
+#[derive(Default)]
+pub struct LampShade {
+    lamps: Vec<neopets_sim::level_edit::Lamp>,
+    lit: std::collections::HashMap<AssetId<Mesh>, Lit>,
+    boxes: std::collections::HashMap<AssetId<Mesh>, (Vec3, Vec3)>,
+}
+
+/// Each frame, after the transforms: the level editor's lamps that are on shade the ground and the models near them
+/// (this build's own; the game's world geometry is unlit, SPEC-0046 Light slots and the lit draw): the current world's
+/// scene, its placed objects, a user's world's floor, solids and paths, and the added models, chests and breakables.
+/// Each corner's colour is raised by `level_edit::lamp_light` as the game's lit vertices are (RGB = L x colour, with
+/// 128 for no change), at most to the GS's 255; the colours before are kept and put back when the lamps go. A mesh is
+/// shaded again when the lamps change, when it moves, or when something else rebuilds it.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+pub fn light_lamps(
+    play: Option<Res<crate::PlayState>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut events: MessageReader<AssetEvent<Mesh>>,
+    parts: Query<(&Mesh3d, &GlobalTransform, Option<&crate::WorldPart>, Option<&ChildOf>, Has<FloorMesh>, Has<LandMesh>, Has<crate::level_editor::SolidPart>, Has<crate::level_editor::PathPart>)>,
+    roots: Query<(), Or<(With<crate::ObjectRoot>, With<crate::added_view::AddedRoot>, With<crate::added_view::ChestPart>, With<crate::added_view::BreakPart>)>>,
+    moved: Query<Entity, (With<Mesh3d>, Or<(Changed<Mesh3d>, Changed<GlobalTransform>)>)>,
+    mut shade: Local<LampShade>,
+) {
+    let lamps: Vec<neopets_sim::level_edit::Lamp> = play.as_ref().map_or(Vec::new(), |p| p.play.world.user_looks.lamps.iter().filter(|(_, l)| !l.off).map(|(_, l)| *l).collect());
+    let mut rebuilt = std::collections::HashSet::new();
+    for e in events.read() {
+        match e {
+            AssetEvent::Modified { id } => {
+                rebuilt.insert(*id);
+                shade.boxes.remove(id);
+            }
+            AssetEvent::Removed { id } | AssetEvent::Unused { id } => {
+                shade.lit.remove(id);
+                shade.boxes.remove(id);
+            }
+            _ => {}
+        }
+    }
+    let all = lamps != shade.lamps;
+    if all {
+        shade.lamps = lamps.clone();
+    }
+    // Nothing to shade and nothing shaded: nothing to look at.
+    if lamps.is_empty() && shade.lit.is_empty() {
+        return;
+    }
+    let shade = &mut *shade;
+    let mut done = std::collections::HashSet::new();
+    let shaded = |part: Option<&crate::WorldPart>, parent: Option<&ChildOf>, own: bool| own || matches!(part, Some(crate::WorldPart::Scene(..) | crate::WorldPart::MaskTree(..))) || parent.is_some_and(|c| roots.contains(c.parent()));
+    let mut visit = |mesh: &Mesh3d, gt: &GlobalTransform, forced: bool, shade: &mut LampShade| {
+        if done.insert(mesh.id()) {
+            shade_mesh(shade, &mut meshes, mesh.id(), gt, &lamps, forced);
+        }
+    };
+    if all || !rebuilt.is_empty() {
+        for (mesh, gt, part, parent, floor, land, solid, path) in &parts {
+            if (all || rebuilt.contains(&mesh.id())) && shaded(part, parent, floor || land || solid || path) {
+                visit(mesh, gt, all, &mut *shade);
+            }
+        }
+    }
+    for e in &moved {
+        if let Ok((mesh, gt, part, parent, floor, land, solid, path)) = parts.get(e) {
+            if shaded(part, parent, floor || land || solid || path) {
+                visit(mesh, gt, true, &mut *shade);
+            }
+        }
+    }
+}
+
+/// One mesh shaded by the lamps (`light_lamps`), or given its colours back when none reaches it any more. `forced`:
+/// shaded again even when it still has what was written last.
+fn shade_mesh(shade: &mut LampShade, meshes: &mut Assets<Mesh>, id: AssetId<Mesh>, gt: &GlobalTransform, lamps: &[neopets_sim::level_edit::Lamp], forced: bool) {
+    use bevy::mesh::VertexAttributeValues as V;
+    let Some(mesh) = meshes.get(id) else { return };
+    let Some(V::Float32x3(pos)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else { return };
+    let now = match mesh.attribute(Mesh::ATTRIBUTE_COLOR) {
+        Some(V::Float32x4(c)) => Some(c),
+        Some(_) => return,
+        None => None,
+    };
+    let ours = shade.lit.get(&id).is_some_and(|l| now == Some(&l.wrote));
+    if ours && !forced {
+        return;
+    }
+    // Its box, kept until the mesh is rebuilt; a lamp reaches it when its sphere (0.9 of its radius) meets the box's.
+    let (lo, hi) = *shade.boxes.entry(id).or_insert_with(|| pos.iter().fold((Vec3::MAX, Vec3::MIN), |(lo, hi), p| (lo.min(Vec3::from(*p)), hi.max(Vec3::from(*p)))));
+    let affine = gt.affine();
+    let (scale, ..) = gt.to_scale_rotation_translation();
+    let centre = affine.transform_point3((lo + hi) * 0.5);
+    let reach = ((hi - lo) * 0.5).length() * scale.abs().max_element();
+    let near = lamps.iter().any(|l| Vec3::from(l.place.at).distance(centre) < reach + 0.9 * l.radius);
+    // The colours before the lamps: those it has, unless they are what was written last.
+    let before: Option<Vec<[f32; 4]>> = match shade.lit.get(&id) {
+        Some(l) if ours => l.before.clone(),
+        _ => now.cloned(),
+    };
+    if !near {
+        if shade.lit.remove(&id).is_some() && ours {
+            if let Some(mut m) = meshes.get_mut(id) {
+                match before {
+                    Some(c) => m.insert_attribute(Mesh::ATTRIBUTE_COLOR, c),
+                    None => {
+                        m.remove_attribute(Mesh::ATTRIBUTE_COLOR);
+                    }
+                }
+            }
+        }
+        return;
+    }
+    let base = before.clone().unwrap_or_else(|| vec![[1.0; 4]; pos.len()]);
+    if base.len() != pos.len() {
+        return;
+    }
+    let world: Vec<Vec3> = pos.iter().map(|p| affine.transform_point3(Vec3::from(*p))).collect();
+    // Each corner's normal from its faces, in the world: a face wound the other way is turned to agree, since the
+    // surfaces are drawn from both sides (the disc's world parts carry no normals of their own).
+    let mut nor = vec![Vec3::ZERO; world.len()];
+    let tris: Vec<usize> = match mesh.indices() {
+        Some(ix) => ix.iter().collect(),
+        None => (0..world.len()).collect(),
+    };
+    for t in tris.chunks_exact(3) {
+        if t.iter().any(|&k| k >= world.len()) {
+            continue;
+        }
+        let f = (world[t[1]] - world[t[0]]).cross(world[t[2]] - world[t[0]]);
+        for &k in t {
+            let turned = if nor[k].dot(f) < 0.0 { -f } else { f };
+            nor[k] += turned;
+        }
+    }
+    let cap = (255.0f32 / 128.0).powf(2.2);
+    let lit: Vec<[f32; 4]> = base
+        .iter()
+        .zip(&world)
+        .zip(&nor)
+        .map(|((c, p), n)| {
+            let add = neopets_sim::level_edit::lamp_light(lamps, p.to_array(), n.normalize_or_zero().to_array());
+            // The colours are linear (the GS's gamma-space colour to the 2.2): the light scales the gamma colour.
+            std::array::from_fn(|k| if k == 3 || add[k] <= 0.0 || c[k] >= cap { c[k] } else { (c[k] * (1.0 + add[k] / 128.0).powf(2.2)).min(cap) })
+        })
+        .collect();
+    if now != Some(&lit) {
+        if let Some(mut m) = meshes.get_mut(id) {
+            m.insert_attribute(Mesh::ATTRIBUTE_COLOR, lit.clone());
+        }
+    }
+    shade.lit.insert(id, Lit { before, wrote: lit });
 }
 
 /// A sheet of the level editor's water.

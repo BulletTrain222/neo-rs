@@ -517,6 +517,9 @@ pub enum Piece {
     Camera(Camera),
     Cut(Cut),
     Boss(Boss),
+    Lamp(Lamp),
+    HazeZone(HazeZone),
+    Fall(Fall),
 }
 
 impl Piece {
@@ -537,6 +540,9 @@ impl Piece {
             Piece::Camera(x) => &x.place,
             Piece::Cut(x) => &x.place,
             Piece::Boss(x) => &x.place,
+            Piece::Lamp(x) => &x.place,
+            Piece::HazeZone(x) => &x.place,
+            Piece::Fall(x) => &x.place,
         }
     }
 
@@ -556,6 +562,9 @@ impl Piece {
             Piece::Camera(x) => &mut x.place,
             Piece::Cut(x) => &mut x.place,
             Piece::Boss(x) => &mut x.place,
+            Piece::Lamp(x) => &mut x.place,
+            Piece::HazeZone(x) => &mut x.place,
+            Piece::Fall(x) => &mut x.place,
         }
     }
 }
@@ -731,6 +740,296 @@ impl Camera {
     pub fn focal(&self) -> f32 {
         240.0 / (self.fov.clamp(CAMERA_FOVS.0, CAMERA_FOVS.1).to_radians() * 0.5).tan()
     }
+}
+
+/// A lamp (this build's own piece): a point light at its place, as the game's type-3 point lights are (SPEC-0046
+/// Character lights; SPEC-0028 section 2): `colour` (0 to 255) times `strength`, at full strength up to half its
+/// `radius` and fading to nothing at 0.9 of it. It lights the characters by the game's own light walk (its entry
+/// offered before the world's own lights, so a near lamp takes one of the two point-light slots), and the ground and
+/// the models by this build's own vertex shading (`lamp_light`; the game lights no world geometry). `off`: it starts
+/// off; an event's `show` turns it on and `hide` off.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Lamp {
+    pub place: Place,
+    pub colour: [u8; 3],
+    pub strength: f32,
+    pub radius: f32,
+    pub off: bool,
+}
+
+/// A lamp's colour, strength and radius when its line leaves them out, and the strengths and radii allowed (about the
+/// disc's point lights': strengths 0.2 to 12.2, radii 0.6 to 118).
+pub const LAMP_COLOUR: [u8; 3] = [255, 255, 255];
+pub const LAMP_STRENGTH: f32 = 1.0;
+pub const LAMP_RADIUS: f32 = 20.0;
+pub const LAMP_STRENGTHS: (f32, f32) = (0.0, 12.0);
+pub const LAMP_RADII: (f32, f32) = (1.0, 120.0);
+
+/// The zone key a lamp's light entry carries: none of the game's (0 to 44), so the light walk's zone gate lets it
+/// pass wherever the hero is.
+pub const LAMP_ZONE: u8 = 255;
+
+impl Lamp {
+    /// Its light as the game's light entry: type 3 (a point light), flag 0, the colour's alpha 0.
+    pub fn entry(&self) -> crate::charlight::Entry {
+        let [r, g, b] = self.colour.map(f32::from);
+        crate::charlight::Entry {
+            position: self.place.at,
+            direction: [0.0; 3],
+            colour: [r, g, b, 0.0],
+            kind: 3,
+            strength: self.strength,
+            flag: 0,
+            radius: self.radius,
+            radius_sq: self.radius * self.radius,
+            zone: LAMP_ZONE,
+        }
+    }
+}
+
+/// The light the lamps that are on add at a point of the ground or a model whose surface has the unit normal `n`
+/// (this build's own, after the game's lit vertex arithmetic, SPEC-0046 Light slots and the lit draw): for each lamp,
+/// its colour times its weight (the type-3 falloff, `charlight::falloff`; nothing from 0.9 of its radius out) times
+/// |n . l|, l the way to the lamp (either side: the world's surfaces are drawn from both), in the 0 to 255 units in
+/// which 128 more doubles a colour. A zero normal takes the light whole.
+pub fn lamp_light(lamps: &[Lamp], p: Vec3, n: Vec3) -> [f32; 3] {
+    let mut out = [0.0; 3];
+    for l in lamps.iter().filter(|l| !l.off) {
+        let v = sub(l.place.at, p);
+        let d = length(v);
+        let w = crate::charlight::falloff(l.strength, l.radius, d);
+        if w <= 0.0 {
+            continue;
+        }
+        let facing = if d > 1e-4 && length(n) > 0.5 { (dot(n, v) / d).abs().min(1.0) } else { 1.0 };
+        for (o, c) in out.iter_mut().zip(l.colour) {
+            *o += f32::from(c) * w * facing;
+        }
+    }
+    out
+}
+
+/// A haze zone (this build's own piece): while the camera's eye (with `hero`, the hero) is inside its box the haze is
+/// `haze`, and within `fade` of the box it comes in by the game's rule for its atmosphere zones (SPEC-0028 section 11,
+/// step 3: nearer than 1 it is whole, then t = 1 - (g - 1) / (fade - 1); the game's range is 50, the default), over
+/// whatever haze the world has there. `at` is the middle of its bottom face. The game's zones are outlines on the
+/// ground with no height, chosen from the eye only: the box and `hero` are this build's.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HazeZone {
+    pub place: Place,
+    pub haze: Haze,
+    pub fade: f32,
+    pub hero: bool,
+}
+
+/// A haze zone's fade when its line leaves it out (the game's zone range), and the fades allowed.
+pub const HAZE_FADE: f32 = 50.0;
+pub const HAZE_FADES: (f32, f32) = (0.0, 500.0);
+
+impl HazeZone {
+    /// The distance from a world point to its box (0 inside).
+    pub fn distance(&self, p: Vec3) -> f32 {
+        let l = self.place.local(p);
+        let [w, h, d] = self.place.size;
+        let out = |v: f32, lo: f32, hi: f32| (lo - v).max(v - hi).max(0.0);
+        let (x, y, z) = (out(l[0], -w * 0.5, w * 0.5), out(l[1], 0.0, h), out(l[2], -d * 0.5, d * 0.5));
+        (x * x + y * y + z * z).sqrt()
+    }
+
+    /// How much of its haze a point takes, 0 to 1 (the t of SPEC-0028 section 11 step 3, 1 inside or nearer than 1).
+    pub fn weight(&self, p: Vec3) -> f32 {
+        let g = self.distance(p);
+        if g < 1.0 {
+            1.0
+        } else if self.fade > 1.0 && g <= self.fade {
+            1.0 - (g - 1.0) / (self.fade - 1.0)
+        } else {
+            0.0
+        }
+    }
+}
+
+/// Falls (this build's own piece): a sheet of water running down from the top of its box's back (its local -z, at
+/// height `size[1]`) to the bottom of its front, `size[0]` wide (a small depth makes it upright), its picture flowing
+/// down it at `speed` units a second. `look PACK` gives it disc world PACK's water (as `Water::look`), else it is this
+/// build's own white water. `sound` is a looping sound at its middle, played as a point's. It is a look only: nothing
+/// stands on it or swims in it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Fall {
+    pub place: Place,
+    pub look: Option<u32>,
+    pub speed: f32,
+    pub sound: Option<PointSound>,
+}
+
+/// A fall's speed when its line leaves it out, and the speeds allowed (units a second).
+pub const FALL_SPEED: f32 = 8.0;
+pub const FALL_SPEEDS: (f32, f32) = (0.0, 100.0);
+
+impl Fall {
+    /// The middles of its top edge and its bottom edge, in the world.
+    pub fn ends(&self) -> (Vec3, Vec3) {
+        let [_, h, d] = self.place.size;
+        (self.place.point([0.0, h, -d * 0.5]), self.place.point([0.0, 0.0, d * 0.5]))
+    }
+
+    /// Where its sound plays from: the middle of the sheet.
+    pub fn middle(&self) -> Vec3 {
+        let (a, b) = self.ends();
+        mul(add(a, b), 0.5)
+    }
+}
+
+/// `[colour R G B] [strength S] [radius R] [off]`, then the place (its size is always 1).
+fn read_lamp(c: &mut Cursor) -> Result<Lamp, String> {
+    let mut l = Lamp { place: Place::default(), colour: LAMP_COLOUR, strength: LAMP_STRENGTH, radius: LAMP_RADIUS, off: false };
+    loop {
+        match c.peek_bare() {
+            Some("colour" | "color") => {
+                c.at += 1;
+                for k in 0..3 {
+                    l.colour[k] = u8::try_from(c.number::<u32>("the colour")?).map_err(|_| "a colour is three numbers 0 to 255".to_string())?;
+                }
+            }
+            Some("strength") => {
+                c.at += 1;
+                l.strength = c.float("the strength")?;
+                if !(LAMP_STRENGTHS.0..=LAMP_STRENGTHS.1).contains(&l.strength) {
+                    return Err(format!("a lamp's strength is {} to {}", LAMP_STRENGTHS.0, LAMP_STRENGTHS.1));
+                }
+            }
+            Some("radius") => {
+                c.at += 1;
+                l.radius = c.float("the radius")?;
+                if !(LAMP_RADII.0..=LAMP_RADII.1).contains(&l.radius) {
+                    return Err(format!("a lamp's radius is {} to {}", LAMP_RADII.0, LAMP_RADII.1));
+                }
+            }
+            Some("off") => {
+                c.at += 1;
+                l.off = true;
+            }
+            _ => break,
+        }
+    }
+    l.place = c.place()?;
+    l.place.size = [1.0; 3];
+    c.end()?;
+    Ok(l)
+}
+
+/// `haze HAZE [fade D] [hero]` (in any order), then the place.
+fn read_haze_zone(c: &mut Cursor) -> Result<HazeZone, String> {
+    let (mut haze, mut fade, mut hero) = (None, HAZE_FADE, false);
+    loop {
+        match c.peek_bare() {
+            Some("haze") => {
+                c.at += 1;
+                haze = Some(read_haze(c)?);
+            }
+            Some("fade") => {
+                c.at += 1;
+                fade = c.float("the fade")?;
+                if !(HAZE_FADES.0..=HAZE_FADES.1).contains(&fade) {
+                    return Err(format!("a haze zone's fade is {} to {}", HAZE_FADES.0, HAZE_FADES.1));
+                }
+            }
+            Some("hero") => {
+                c.at += 1;
+                hero = true;
+            }
+            _ => break,
+        }
+    }
+    let haze = haze.ok_or("a haze zone needs its haze: haze off, haze PACK or haze R G B STRENGTH [depth D] [tint R G B STRENGTH]")?;
+    let place = c.place()?;
+    c.end()?;
+    Ok(HazeZone { place, haze, fade, hero })
+}
+
+/// `[look PACK] [speed S] [sound CUE radius R [inner R0] [volume V]]`, then the place.
+fn read_fall(c: &mut Cursor) -> Result<Fall, String> {
+    let mut f = Fall { place: Place::default(), look: None, speed: FALL_SPEED, sound: None };
+    loop {
+        match c.peek_bare() {
+            Some("look") => {
+                c.at += 1;
+                f.look = Some(c.number("the world")?);
+            }
+            Some("speed") => {
+                c.at += 1;
+                f.speed = c.float("the speed")?;
+                if !(FALL_SPEEDS.0..=FALL_SPEEDS.1).contains(&f.speed) {
+                    return Err(format!("a fall's speed is {} to {} units a second", FALL_SPEEDS.0, FALL_SPEEDS.1));
+                }
+            }
+            Some("sound") => {
+                c.at += 1;
+                f.sound = Some(read_point_sound(c)?);
+            }
+            _ => break,
+        }
+    }
+    f.place = c.place()?;
+    c.end()?;
+    Ok(f)
+}
+
+/// A lamp's, haze zone's or fall's settings as its line writes them between its id and its place (what the
+/// Inspector shows and takes typed); None for the other pieces.
+pub fn look_settings(p: &Piece) -> Option<String> {
+    let mut s = String::new();
+    match p {
+        Piece::Lamp(l) => {
+            if l.colour != LAMP_COLOUR {
+                let _ = write!(s, " colour {} {} {}", l.colour[0], l.colour[1], l.colour[2]);
+            }
+            if l.strength != LAMP_STRENGTH {
+                let _ = write!(s, " strength {}", l.strength);
+            }
+            if l.radius != LAMP_RADIUS {
+                let _ = write!(s, " radius {}", l.radius);
+            }
+            if l.off {
+                s.push_str(" off");
+            }
+        }
+        Piece::HazeZone(z) => {
+            let _ = write!(s, " {}", haze_text(&z.haze));
+            if z.fade != HAZE_FADE {
+                let _ = write!(s, " fade {}", z.fade);
+            }
+            if z.hero {
+                s.push_str(" hero");
+            }
+        }
+        Piece::Fall(f) => {
+            if let Some(p) = f.look {
+                let _ = write!(s, " look {p}");
+            }
+            if f.speed != FALL_SPEED {
+                let _ = write!(s, " speed {}", f.speed);
+            }
+            if let Some(snd) = &f.sound {
+                let _ = write!(s, " sound {}", point_sound_text(snd));
+            }
+        }
+        _ => return None,
+    }
+    Some(s.trim_start().to_string())
+}
+
+/// The piece with its settings typed as `look_settings` writes them, its place kept.
+pub fn with_look_settings(p: &Piece, text: &str) -> Result<Piece, String> {
+    let mut c = Cursor { words: words(text)?, at: 0 };
+    let mut out = match p {
+        Piece::Lamp(_) => Piece::Lamp(read_lamp(&mut c)?),
+        Piece::HazeZone(_) => Piece::HazeZone(read_haze_zone(&mut c)?),
+        Piece::Fall(_) => Piece::Fall(read_fall(&mut c)?),
+        _ => return Err("this piece has no such settings".into()),
+    };
+    *out.place_mut() = p.place();
+    Ok(out)
 }
 
 /// What a chest gives when it opens.
@@ -1171,6 +1470,13 @@ impl Edits {
                     }
                     s.push_str(&place_text(&k.place, false));
                 }
+                Piece::Lamp(_) | Piece::HazeZone(_) | Piece::Fall(_) => {
+                    let _ = write!(s, "{} {id}", piece_word(piece));
+                    if let Some(t) = look_settings(piece).filter(|t| !t.is_empty()) {
+                        let _ = write!(s, " {t}");
+                    }
+                    s.push_str(&place_text(&piece.place(), !matches!(piece, Piece::Lamp(_))));
+                }
             }
             s.push('\n');
             if let Some(name) = self.names.get(id).filter(|n| !n.trim().is_empty()) {
@@ -1575,7 +1881,7 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                 return Err(format!("scenery {} {} {} is listed twice", key.tree, key.leaf, key.piece));
             }
         }
-        "add" | "solid" | "event" | "point" | "path" | "savepoint" | "door" | "chest" | "breakable" | "hill" | "water" | "camera" | "cut" | "boss" => {
+        "add" | "solid" | "event" | "point" | "path" | "savepoint" | "door" | "chest" | "breakable" | "hill" | "water" | "camera" | "cut" | "boss" | "lamp" | "hazezone" | "fall" => {
             let id: u32 = c.number("the id")?;
             if id == 0 {
                 return Err("ids start at 1".into());
@@ -1830,6 +2136,9 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                     c.end()?;
                     Piece::Boss(b)
                 }
+                "lamp" => Piece::Lamp(read_lamp(&mut c)?),
+                "hazezone" => Piece::HazeZone(read_haze_zone(&mut c)?),
+                "fall" => Piece::Fall(read_fall(&mut c)?),
                 "camera" => {
                     let mut fov = CAMERA_FOV;
                     if c.peek_bare() == Some("fov") {
@@ -2753,7 +3062,7 @@ pub fn push_out_sideways(p: &mut Vec3, boxes: &[BoxShape], r: f32, height: f32) 
 pub const USER_FLOOR_HALF: f32 = 600.0;
 
 /// The words that start a piece's line (`KIND ID ...`).
-pub const PIECE_WORDS: [&str; 14] = ["add", "solid", "event", "point", "path", "savepoint", "door", "chest", "breakable", "hill", "water", "camera", "cut", "boss"];
+pub const PIECE_WORDS: [&str; 17] = ["add", "solid", "event", "point", "path", "savepoint", "door", "chest", "breakable", "hill", "water", "camera", "cut", "boss", "lamp", "hazezone", "fall"];
 
 /// A problem `check` finds in a level's file: an error (the line can't be read, or the level won't work as written)
 /// or a warning (it works, but likely not as meant).
@@ -2800,6 +3109,9 @@ pub fn piece_word(p: &Piece) -> &'static str {
         Piece::Camera(_) => "camera",
         Piece::Cut(_) => "cut",
         Piece::Boss(_) => "boss",
+        Piece::Lamp(_) => "lamp",
+        Piece::HazeZone(_) => "hazezone",
+        Piece::Fall(_) => "fall",
     }
 }
 
@@ -2881,8 +3193,8 @@ pub fn check(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>) {
         }
         for a in &e.actions {
             match a {
-                Action::Show(t) | Action::Hide(t) if !is(*t, &["model", "character", "item", "boss"]) => {
-                    err(&mut out, id, format!("event {id} shows or hides {t}, but {} (show and hide name an added model, character, item or boss)", what(*t)))
+                Action::Show(t) | Action::Hide(t) if !is(*t, &["model", "character", "item", "boss", "lamp"]) => {
+                    err(&mut out, id, format!("event {id} shows or hides {t}, but {} (show and hide name an added model, character, item or boss, or turn a lamp on or off)", what(*t)))
                 }
                 Action::Fight(t) if !is(*t, &["boss"]) => err(&mut out, id, format!("event {id} starts boss fight {t}, but {} (fight names a boss line)", what(*t))),
                 Action::Walk { who: Some(t), .. } | Action::Place { id: t, .. } | Action::Face { who: Some(t), .. } | Action::Face { at: Some(t), .. } if !is(*t, &["character"]) => {
@@ -2989,6 +3301,9 @@ pub fn check(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>) {
             }
             Piece::Hill(_) if !user_world => warn(&mut out, id, format!("hill {id} is in a world of the disc; only the user's worlds' ground has hills (it is kept but not made)")),
             Piece::Cut(_) if user_world => warn(&mut out, id, format!("cut {id} is in your own world, which has no floors or walls of the disc to cut (it is kept but cuts nothing)")),
+            Piece::Lamp(l) if l.off && !events.iter().flat_map(|(_, e)| &e.actions).any(|a| *a == Action::Show(id)) => {
+                warn(&mut out, id, format!("lamp {id} starts off and no event shows it, so it stays off (an action show {id} turns it on)"))
+            }
             _ => {}
         }
         let at = p.place().at;
@@ -4005,5 +4320,127 @@ path 8 dirt width 99 points 0 0 0 1 0 1
         r.index = m - 1;
         r.advance();
         assert_eq!(r.index, 0);
+    }
+}
+
+#[cfg(test)]
+mod looks_tests {
+    use super::*;
+
+    const LOOKS: &str = "neo-rs level 1
+lamp 1 colour 255 200 120 strength 2 radius 30 off at 0 3 0
+lamp 2 at 10 2 0
+hazezone 3 haze 120 140 160 0.6 depth 2000 fade 20 hero at 0 0 0 turn 30 0 0 size 10 6 8
+hazezone 4 haze 1129 at 40 0 0 size 5 5 5
+hazezone 5 haze off at -40 0 0 size 5 5 5
+fall 6 look 1129 speed 12 sound 4 radius 30 inner 5 at 0 0 20 turn 90 0 0 size 6 10 2
+fall 7 at 0 0 -20 size 4 8 0.5
+event 8 box at 0 0 5 size 2 2 2 do show 1; hide 2
+";
+
+    #[test]
+    fn lamps_haze_zones_and_falls_read_and_write() {
+        let (e, errors) = Edits::parse(LOOKS);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(e.pieces[&1], Piece::Lamp(Lamp { place: Place { at: [0.0, 3.0, 0.0], turn: [0.0; 3], size: [1.0; 3] }, colour: [255, 200, 120], strength: 2.0, radius: 30.0, off: true }));
+        assert!(matches!(&e.pieces[&2], Piece::Lamp(l) if l.colour == LAMP_COLOUR && l.strength == LAMP_STRENGTH && l.radius == LAMP_RADIUS && !l.off));
+        let Piece::HazeZone(z) = e.pieces[&3] else { panic!() };
+        assert_eq!(z.haze, Haze::Own { colour: [120, 140, 160], strength: 0.6, depth: 2000.0, tint: [0; 3], tint_strength: 0.0 });
+        assert!(z.hero && z.fade == 20.0 && z.place.size == [10.0, 6.0, 8.0]);
+        assert!(matches!(&e.pieces[&4], Piece::HazeZone(z) if z.haze == Haze::From(1129) && z.fade == HAZE_FADE && !z.hero));
+        assert!(matches!(&e.pieces[&5], Piece::HazeZone(z) if z.haze == Haze::Off));
+        let Piece::Fall(f) = e.pieces[&6] else { panic!() };
+        assert_eq!((f.look, f.speed), (Some(1129), 12.0));
+        assert_eq!(f.sound, Some(PointSound { cue: 4, radius: 30.0, inner: 5.0, volume: 1.0 }));
+        assert!(matches!(&e.pieces[&7], Piece::Fall(f) if f.look.is_none() && f.speed == FALL_SPEED && f.sound.is_none()));
+        // Written and read back, the same.
+        let (again, errors) = Edits::parse(&e.write());
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(again, e);
+        // What the Inspector shows and types.
+        assert_eq!(look_settings(&e.pieces[&1]).as_deref(), Some("colour 255 200 120 strength 2 radius 30 off"));
+        assert_eq!(look_settings(&e.pieces[&2]).as_deref(), Some(""));
+        assert_eq!(look_settings(&e.pieces[&4]).as_deref(), Some("haze 1129"));
+        assert_eq!(look_settings(&e.pieces[&7]).as_deref(), Some(""));
+        assert!(look_settings(&e.pieces[&8]).is_none());
+        let p = with_look_settings(&e.pieces[&7], "look 909 speed 3 sound 2 radius 10").unwrap();
+        assert!(matches!(p, Piece::Fall(f) if f.look == Some(909) && f.speed == 3.0 && f.sound.is_some_and(|s| s.cue == 2) && f.place == e.pieces[&7].place()));
+        assert!(with_look_settings(&e.pieces[&1], "radius 500").is_err());
+        assert!(with_look_settings(&e.pieces[&3], "fade 10").is_err());
+        // A fall's ends: the top of its back and the bottom of its front (turned a quarter, its front is +x).
+        let (top, foot) = f.ends();
+        assert!((top[0] + 1.0).abs() < 1e-4 && (top[1] - 10.0).abs() < 1e-4 && (top[2] - 20.0).abs() < 1e-4, "{top:?}");
+        assert!((foot[0] - 1.0).abs() < 1e-4 && foot[1].abs() < 1e-4, "{foot:?}");
+    }
+
+    #[test]
+    fn bad_looks_lines_are_errors() {
+        for bad in [
+            "lamp 1 strength 20 at 0 0 0",
+            "lamp 1 radius 0.5",
+            "lamp 1 colour 300 0 0",
+            "hazezone 1 fade 5 size 2 2 2",
+            "hazezone 1 haze 1 2 3 4 size 2 2 2",
+            "fall 1 speed -1 size 2 2 2",
+            "fall 1 sound 3 size 2 2 2",
+            "fall 1 size 2 0 2",
+        ] {
+            let (_, errors) = Edits::parse(&format!("neo-rs level 1\n{bad}\n"));
+            assert_eq!(errors.len(), 1, "{bad}: {errors:?}");
+        }
+    }
+
+    #[test]
+    fn lamps_are_shown_and_hidden_by_events() {
+        let (_, problems) = check(LOOKS, 909, false);
+        assert!(problems.iter().all(|p| !p.error), "{problems:?}");
+        assert!(!problems.iter().any(|p| p.message.contains("lamp 1")), "{problems:?}");
+        let (_, problems) = check("neo-rs level 1\nlamp 1 off at 0 3 0\nevent 2 enter do hide 3\nfall 3 at 0 0 0 size 2 2 2\n", 909, false);
+        assert!(problems.iter().any(|p| !p.error && p.message.starts_with("lamp 1 starts off")), "{problems:?}");
+        assert!(problems.iter().any(|p| p.error && p.message.contains("shows or hides 3")), "{problems:?}");
+    }
+
+    #[test]
+    fn lamp_light_follows_the_game_falloff() {
+        let lamp = Lamp { place: Place { at: [0.0, 10.0, 0.0], ..Place::default() }, colour: [200, 100, 0], strength: 0.5, radius: 20.0, off: false };
+        // Straight under it, 10 away (half the radius): full strength, facing it; facing away the same (both sides
+        // are lit); side on, nothing.
+        let l = lamp_light(&[lamp], [0.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
+        assert_eq!(l, [100.0, 50.0, 0.0]);
+        assert_eq!(lamp_light(&[lamp], [0.0, 0.0, 0.0], [0.0, -1.0, 0.0]), l);
+        assert_eq!(lamp_light(&[lamp], [0.0, 0.0, 0.0], [1.0, 0.0, 0.0]), [0.0; 3]);
+        // 14 away (0.7 of the radius): half way down the fall to 0.9 of it.
+        let l = lamp_light(&[lamp], [0.0, -4.0, 0.0], [0.0, 1.0, 0.0]);
+        assert!((l[0] - 50.0).abs() < 1e-3, "{l:?}");
+        // From 0.9 of the radius out, and while it is off: nothing. Two lamps add up.
+        assert_eq!(lamp_light(&[lamp], [0.0, -8.0, 0.0], [0.0, 1.0, 0.0]), [0.0; 3]);
+        assert_eq!(lamp_light(&[Lamp { off: true, ..lamp }], [0.0, 0.0, 0.0], [0.0, 1.0, 0.0]), [0.0; 3]);
+        assert_eq!(lamp_light(&[lamp, lamp], [0.0, 0.0, 0.0], [0.0, 1.0, 0.0]), [200.0, 100.0, 0.0]);
+        let e = lamp.entry();
+        assert_eq!((e.kind, e.flag, e.zone, e.radius_sq, e.colour), (3, 0, LAMP_ZONE, 400.0, [200.0, 100.0, 0.0, 0.0]));
+    }
+
+    #[test]
+    fn haze_zones_come_in_by_the_game_rule() {
+        let z = HazeZone { place: Place { at: [0.0; 3], turn: [90.0, 0.0, 0.0], size: [10.0, 4.0, 2.0] }, haze: Haze::Off, fade: 50.0, hero: false };
+        // Turned a quarter, its 10 wide runs along z.
+        assert_eq!(z.weight([0.0, 2.0, 4.9]), 1.0);
+        assert!((z.distance([3.0, 2.0, 0.0]) - 2.0).abs() < 1e-4);
+        // SPEC-0028 section 11's test vectors: t at g = 1, 25.5 and 50 is 1, 0.5 and 0 (above its top, 4 high).
+        assert!((z.weight([0.0, 5.0, 0.0]) - 1.0).abs() < 1e-4);
+        assert!((z.weight([0.0, 29.5, 0.0]) - 0.5).abs() < 1e-4);
+        assert!(z.weight([0.0, 54.0, 0.0]).abs() < 1e-4);
+        assert_eq!(z.weight([0.0, 60.0, 0.0]), 0.0);
+        // A fade of 1 or less: a hard edge.
+        let hard = HazeZone { fade: 0.0, ..z };
+        assert_eq!((hard.weight([0.0, 4.5, 0.0]), hard.weight([0.0, 5.5, 0.0])), (1.0, 0.0));
+    }
+
+    #[test]
+    fn the_ai_guide_has_the_looks_pieces() {
+        let guide = include_str!("../../../docs/LEVEL-AI.md");
+        for w in ["lamp", "hazezone", "fall"] {
+            assert!(guide.contains(&format!("`{w} ")), "the guide has no `{w}`");
+        }
     }
 }

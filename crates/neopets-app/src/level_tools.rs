@@ -303,6 +303,16 @@ impl Catalog {
                     err(id, format!("water {id} looks like world {w}'s water, which it has none of (--level-catalog water)"));
                 }
             }
+            if let le::Piece::Fall(f) = p {
+                if let Some(w) = f.look.filter(|w| !waters.contains(w)) {
+                    err(id, format!("falls {id} look like world {w}'s water, which it has none of (--level-catalog water)"));
+                }
+            }
+            if let le::Piece::HazeZone(le::HazeZone { haze: le::Haze::From(w), .. }) = p {
+                if !hazes.contains(w) {
+                    err(id, format!("haze zone {id} takes world {w}'s haze, which has none (--level-catalog haze)"));
+                }
+            }
         }
         for (&id, p) in &edits.pieces {
             let le::Piece::Event(e) = p else { continue };

@@ -212,6 +212,8 @@ pub struct World {
     /// first: arriving near one doesn't start its fight) (play/quests.rs).
     pub user_bosses: std::collections::BTreeMap<u32, neopets_sim::level_edit::Boss>,
     pub boss_inside: Option<std::collections::BTreeSet<u32>>,
+    /// The level editor's lamps (each on or off now), haze zones and falls here.
+    pub user_looks: quests::UserLooks,
     pub user_entries: usize,
     /// The level editor's cameras here, by id; the other worlds whose lines its events show (read by the app into
     /// `Play::line_sources`); and where in `tracks` the events' shots put their track (after the world's own).
@@ -407,6 +409,7 @@ impl World {
             user_cuts: Vec::new(),
             user_bosses: Default::default(),
             boss_inside: None,
+            user_looks: Default::default(),
             user_entries: 0,
             user_cameras: Default::default(),
             line_packs: Vec::new(),
@@ -570,6 +573,7 @@ impl World {
             user_cuts: Vec::new(),
             user_bosses: Default::default(),
             boss_inside: None,
+            user_looks: Default::default(),
             user_entries: 0,
             user_cameras: Default::default(),
             line_packs: Vec::new(),
@@ -1005,6 +1009,7 @@ impl World {
         self.ambients.truncate(own);
         self.ambients.extend(edits.pieces.values().filter_map(|p| match p {
             Piece::Point(pt) => pt.sound.map(|s| ground::Ambient { centre: pt.place.at, radius: s.radius, inner: s.inner, factor: s.volume, cue: s.cue as i32, positioned: true, subkind: 0 }),
+            Piece::Fall(f) => f.sound.map(|s| ground::Ambient { centre: f.middle(), radius: s.radius, inner: s.inner, factor: s.volume, cue: s.cue as i32, positioned: true, subkind: 0 }),
             _ => None,
         }));
         self.ambient_counters.resize(self.ambients.len(), 0);
@@ -1080,6 +1085,7 @@ impl World {
         self.user_cuts = cuts;
         self.user_entries = self.entries.len() - own;
         self.user_cameras = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Camera(x) = p { Some((id, *x)) } else { None }).collect();
+        self.user_looks = quests::UserLooks::of(edits);
         let mut lines: Vec<u32> = edits
             .pieces
             .values()
@@ -14898,6 +14904,7 @@ impl Play {
             let eye = self.camera().0;
             let flags = &self.state.flags;
             self.atmos_out = self.atmos_sel.select(self.world.pack, &self.world.atmos, eye, &|f| flags.contains(&f));
+            self.haze_zones_step(eye); // editor:line
         }
         let (forward, left) = self.player.camera.rows();
         // The interaction chooser shows the prompt posted on the previous tick and sets the
@@ -23539,17 +23546,42 @@ impl Play {
     fn light_step(&mut self) {
         let grid = self.world.zones.as_ref();
         let zones = self.zones;
-        let entry_zone = |z: u8| zones.query(grid, z as i32, -1);
+        // editor:begin
+        // The level editor's lamps: their record is walked before the world's own, and their entries' zone key 255
+        // passes (the disc's are 0 to 44, SPEC-0046 Character lights, zone gate).
+        let entry_zone = |z: u8| z == neopets_sim::level_edit::LAMP_ZONE || zones.query(grid, z as i32, -1);
+        let joined: Vec<neopets_sim::charlight::Record>;
+        let records = match self.world.user_looks.lamp_record() {
+            Some(r) => {
+                joined = std::iter::once(r).chain(self.world.lights.iter().cloned()).collect();
+                &joined[..]
+            }
+            None => &self.world.lights[..],
+        };
+        // editor:end
+        //public: let entry_zone = |z: u8| zones.query(grid, z as i32, -1);
+        //public: let records = &self.world.lights[..];
         let dynamic = self.effects.lights(&self.effect_table);
         let mut walk = |key: Option<u64>, at: [f32; 3], world: Option<&World>| {
             let Some(w) = world else { return };
             let hit = w.probe(at[0], at[2], at[1] + 2.5);
-            let Some(z) = hit.zone.filter(|_| hit.found) else { return };
-            if !zones.query(grid, z as i32, w.world_id) {
+            // editor:begin
+            // A user's world's ground has no zone bytes (nor a zone grid): its characters are walked wherever they stand
+            // (this build's own; the game skips the walk off a ground entry, SPEC-0046 Character lights).
+            let passes = match hit.zone.filter(|_| hit.found) {
+                Some(z) => zones.query(grid, z as i32, w.world_id),
+                None => hit.found && quests::is_user_world(w.pack),
+            };
+            if !passes {
                 return;
             }
+            // editor:end
+            //public: let Some(z) = hit.zone.filter(|_| hit.found) else { return };
+            //public: if !zones.query(grid, z as i32, w.world_id) {
+            //public:     return;
+            //public: }
             let s = self.char_lights.entry(key).or_default();
-            s.walk(&self.world.lights, &dynamic, at, &entry_zone);
+            s.walk(records, &dynamic, at, &entry_zone);
             s.fill();
         };
         walk(None, self.player.loco.position(), Some(&self.world));
