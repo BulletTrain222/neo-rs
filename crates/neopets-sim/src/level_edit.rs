@@ -139,6 +139,52 @@ pub struct Added {
     /// An enemy that waits hidden under the ground at its place and comes up as the hero comes within this many units
     /// (the game's emerge, SPEC-0038 Behavior 40).
     pub emerge: Option<f32>,
+    /// What stops the hero at an added model or scenery copy (`solid own|box|off`; a character or an item is always
+    /// `Own`).
+    pub solid: Collide,
+}
+
+/// What stops the hero at an added model or scenery copy (this build's own setting; the level editor's Inspector
+/// changes it). Left out of a line, it is `Own`, as files written before it was read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Collide {
+    /// A disc model's own walls and floors, at its own size (the ones the catalogue marks `solid`); a scenery copy
+    /// and the other models have none.
+    #[default]
+    Own,
+    /// A box round what it draws, at any size and turn: the hero walks into it and stands on its top.
+    Box,
+    /// Nothing: the hero walks through it (a solid model's own walls and floors are left out).
+    Off,
+}
+
+impl Collide {
+    pub const ALL: [Collide; 3] = [Collide::Own, Collide::Box, Collide::Off];
+
+    /// The word after `solid` in a file.
+    pub fn word(self) -> &'static str {
+        match self {
+            Collide::Own => "own",
+            Collide::Box => "box",
+            Collide::Off => "off",
+        }
+    }
+
+    pub fn from_word(w: &str) -> Option<Collide> {
+        Collide::ALL.into_iter().find(|c| c.word() == w)
+    }
+}
+
+/// The box solid round an added thing's drawn points (`Collide::Box`): `lo` and `hi` are the corners of the box of its
+/// points in its own frame (before its place's size), `place` where it stands. The box is turned with it and sized by
+/// its size (a mirrored size counts as its width); its `at` is the middle of its bottom face, as a solid's.
+pub fn drawn_box(place: &Place, lo: Vec3, hi: Vec3) -> Solid {
+    let [sx, sy, sz] = place.size;
+    let bottom = [(lo[0] + hi[0]) / 2.0 * sx, lo[1] * sy, (lo[2] + hi[2]) / 2.0 * sz];
+    // A size below 0 mirrors the points: the low face is then at the top, so the bottom is the other one.
+    let bottom = if sy < 0.0 { [bottom[0], hi[1] * sy, bottom[2]] } else { bottom };
+    let size = [((hi[0] - lo[0]) * sx).abs(), ((hi[1] - lo[1]) * sy).abs(), ((hi[2] - lo[2]) * sz).abs()];
+    Solid { shape: Shape::Box, place: Place { at: place.point(bottom), turn: place.turn, size }, invisible: true }
 }
 
 /// How near the hero comes before an `emerge` enemy comes up: 1 to 50 units.
@@ -1403,6 +1449,9 @@ impl Edits {
                         }
                     }
                     s.push_str(&place_text(&a.place, false));
+                    if a.solid != Collide::Own {
+                        let _ = write!(s, " solid {}", a.solid.word());
+                    }
                     if let Some(w) = a.walks {
                         let _ = write!(s, " walks {w}");
                     }
@@ -1998,6 +2047,15 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                         w => return Err(format!("can't add \"{w}\"")),
                     };
                     let place = c.place()?;
+                    let mut solid = Collide::Own;
+                    if c.peek_bare() == Some("solid") {
+                        c.at += 1;
+                        let w = c.bare("own, box or off")?;
+                        solid = Collide::from_word(&w).ok_or_else(|| format!("\"{w}\" isn't how a model is solid (own, box or off)"))?;
+                        if !matches!(thing, Thing::Model { .. } | Thing::Scenery { .. } | Thing::SceneryNear { .. }) {
+                            return Err("only a model or scenery is made solid this way (put a solid where it should stop the hero)".into());
+                        }
+                    }
                     let mut walks = None;
                     if c.peek_bare() == Some("walks") {
                         c.at += 1;
@@ -2026,7 +2084,7 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                         c.at += 1;
                     }
                     c.end()?;
-                    Piece::Added(Added { thing, place, hidden, walks, emerge })
+                    Piece::Added(Added { thing, place, hidden, walks, emerge, solid })
                 }
                 "path" => {
                     let w = c.bare("a path's look")?;
@@ -3758,7 +3816,7 @@ event 8 enter do fight 1
             let w = line.split_whitespace().next().unwrap_or("");
             assert!(has(w), "the guide has no `{w}`");
         }
-        for w in ["boss", "kit", "cut", "emerge", "box", "cylinder", "talk", "talk town", "pickup", "defeat", "locked", "broken", "enter", "when", "timer", "flag", "value", "item", "money", "quest", "once", "after", "camera own", "camera off", "walks", "invisible", "loop", "key"] {
+        for w in ["boss", "kit", "cut", "emerge", "box", "cylinder", "talk", "talk town", "pickup", "defeat", "locked", "broken", "enter", "when", "timer", "flag", "value", "item", "money", "quest", "once", "after", "camera own", "camera off", "walks", "solid box", "solid off", "invisible", "loop", "key"] {
             assert!(has(w), "the guide has no `{w}`");
         }
         // Each kind of action once, read back: a new kind has to be numbered here (the match has them all), then
@@ -4128,6 +4186,51 @@ bogus 13
     }
 
     #[test]
+    fn a_model_is_solid_its_own_way_a_box_or_not_at_all() {
+        let text = "neo-rs level 1
+add 1 model 909 4 at 1 2 3
+add 2 model 909 4 at 0 0 0 solid off
+add 3 scenery 909 0 6320 3 at 0 0 0 turn 90 0 0 size 2 2 2 solid box hide
+add 4 scenery 934 near 1 2 5 at 0 0 0 solid box
+";
+        let (e, errors) = Edits::parse(text);
+        assert_eq!(errors, vec![]);
+        let solid = |id: u32| match &e.pieces[&id] {
+            Piece::Added(a) => a.solid,
+            p => panic!("{p:?}"),
+        };
+        // Left out, as in every file written before the word: the model's own.
+        assert_eq!((solid(1), solid(2), solid(3), solid(4)), (Collide::Own, Collide::Off, Collide::Box, Collide::Box));
+        assert!(matches!(&e.pieces[&3], Piece::Added(a) if a.hidden));
+        let again = e.write();
+        assert!(again.contains("add 1 model 909 4 at 1 2 3\n"), "{again}");
+        assert!(again.contains("add 2 model 909 4 solid off\n"), "{again}");
+        assert!(again.contains(" size 2 2 2 solid box hide\n"), "{again}");
+        assert_eq!(Edits::parse(&again), (e.clone(), vec![]));
+        // Only models and scenery, and only the three ways.
+        let (_, errors) = Edits::parse("neo-rs level 1\nadd 2 character 910 3 at 0 0 0 solid box\n");
+        assert!(errors.iter().any(|x| x.message.contains("only a model or scenery")), "{errors:?}");
+        let (_, errors) = Edits::parse("neo-rs level 1\nadd 2 model 909 4 solid yes\n");
+        assert!(errors.iter().any(|x| x.message.contains("own, box or off")), "{errors:?}");
+    }
+
+    #[test]
+    fn a_drawn_box_stands_round_the_points_where_they_are_put() {
+        // Points from (-1, 0, -2) to (3, 4, 2) in their own frame, put at (10, 5, 0) twice their size, turned a
+        // quarter (their +x runs along -z).
+        let place = Place { at: [10.0, 5.0, 0.0], turn: [90.0, 0.0, 0.0], size: [2.0; 3] };
+        let s = drawn_box(&place, [-1.0, 0.0, -2.0], [3.0, 4.0, 2.0]);
+        assert_eq!((s.shape, s.invisible, s.place.turn), (Shape::Box, true, [90.0, 0.0, 0.0]));
+        assert_eq!(s.place.size, [8.0, 8.0, 8.0]);
+        // The bottom's middle is (1, 0, 0) in the frame, 2 along +x, which is -z after the turn.
+        let close = |a: [f32; 3], b: [f32; 3]| (0..3).all(|k| (a[k] - b[k]).abs() < 1e-4);
+        assert!(close(s.place.at, [10.0, 5.0, -2.0]), "{:?}", s.place.at);
+        // The hero stands on its top, 8 up, over the middle, and not beside it.
+        assert!(s.top(10.0, -2.0, 100.0).is_some_and(|(h, _)| (h - 13.0).abs() < 1e-3));
+        assert!(s.top(10.0, 3.0, 100.0).is_none());
+    }
+
+    #[test]
     fn reads_every_kind_of_line() {
         let (e, errors) = Edits::parse(SAMPLE);
         assert_eq!(errors, vec![]);
@@ -4146,7 +4249,8 @@ bogus 13
                 place: Place { at: [1.0, 2.0, 3.0], turn: [0.0; 3], size: [2.0; 3] },
                 hidden: false,
                 walks: None,
-                emerge: None
+                emerge: None,
+                solid: Collide::Own
             })
         );
         assert!(matches!(&e.pieces[&2], Piece::Added(a) if a.hidden && a.thing == Thing::Character { region: 910, ordinal: 3 }));
@@ -4160,7 +4264,7 @@ bogus 13
             ev.actions,
             vec![Action::Show(2), Action::Flag { flag: 300, on: true }, Action::Text("Look out!\nRun.".into())]
         );
-        assert_eq!(e.pieces[&5], Piece::Added(Added { emerge: None, thing: Thing::Item { id: 98 }, place: Place { at: [1.0, 0.0, 1.0], ..Place::default() }, hidden: false, walks: None }));
+        assert_eq!(e.pieces[&5], Piece::Added(Added { emerge: None, thing: Thing::Item { id: 98 }, place: Place { at: [1.0, 0.0, 1.0], ..Place::default() }, hidden: false, walks: None, solid: Collide::Own }));
         assert_eq!(e.pieces[&7], Piece::Save(SavePoint { place: Place { at: [3.0, 0.0, 3.0], ..Place::default() } }));
         assert_eq!(
             e.pieces[&8],

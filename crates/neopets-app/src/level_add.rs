@@ -1,8 +1,10 @@
 //! The level editor's Project panel (docs/LEVEL-EDITOR.md, part 3, laid out as Unity's Project window), a tool of
 //! this build and not part of the game: folders of what can be put in a level from the disc (the characters the
 //! developer menu's spawner lists, the placed objects of every world as models, and the item pickups), read from the
-//! disc when the editor first opens (nothing is stored), shown as tiles; a tile double-clicked is added ahead of the
-//! camera, and one dragged into the scene where it is let go (`level_editor::add_thing`).
+//! disc when the editor first opens (nothing is stored), shown as tiles with a picture of each (`asset_pics`); a tile
+//! double-clicked is added ahead of the camera, and one dragged into the scene where it is let go
+//! (`level_editor::add_thing`). A tile's star (or a right click) puts it in the Favourites folder, kept in the
+//! editor's own settings file (`SETTINGS_FILE`) for the next run (user's report 372).
 
 use bevy::input::mouse::{AccumulatedMouseScroll, MouseScrollUnit};
 use bevy::prelude::*;
@@ -18,20 +20,28 @@ use crate::level_editor::{Editor, EditorPanel};
 use crate::orbit::Orbit;
 use crate::PlayState;
 
-/// The folders, as the tree shows them (name and depth); "Assets" only heads them.
-const FOLDERS: [(&str, usize); 9] = [("Assets", 0), ("Characters", 1), ("Enemies", 2), ("NPCs", 2), ("Bosses and others", 2), ("Models", 1), ("This world", 2), ("All worlds", 2), ("Items", 1)];
+/// The folders, as the tree shows them (name and depth): Favourites over the rest, as in Unity; "Assets" only heads
+/// them.
+const FOLDERS: [(&str, usize); 10] = [("Favourites", 0), ("Assets", 0), ("Characters", 1), ("Enemies", 2), ("NPCs", 2), ("Bosses and others", 2), ("Models", 1), ("This world", 2), ("All worlds", 2), ("Items", 1)];
+const FAVOURITES: usize = 0;
+const ASSETS: usize = 1;
 /// The folder shown first: this world's models.
-const FIRST: usize = 6;
-const TILE_W: f32 = 84.0;
-const TILE_H: f32 = 76.0;
+const FIRST: usize = 7;
+const TILE_W: f32 = 88.0;
+const TILE_H: f32 = 94.0;
+/// A tile's picture box.
+const ICON: f32 = crate::asset_pics::PIC as f32;
 /// The tiles made (more than a wide window shows).
 const TILES: usize = 48;
+/// The level editor's own settings (its favourites), kept between runs; this build's own file.
+const SETTINGS_FILE: &str = "private/level-editor.txt";
 
-/// The list a folder shows: the characters, the models or the items.
+/// The list a folder shows: the characters, the models, the items or the favourites.
 fn folder_list(f: usize) -> usize {
     match f {
-        0..=4 => 0,
-        5..=7 => 1,
+        FAVOURITES => 3,
+        1..=5 => 0,
+        6..=8 => 1,
         _ => 2,
     }
 }
@@ -39,12 +49,60 @@ fn folder_list(f: usize) -> usize {
 /// Whether a folder shows an entry of its list.
 fn in_folder(f: usize, e: &Entry, here: u32) -> bool {
     match f {
-        2 => e.group == Some(Group::Enemy),
-        3 => e.group == Some(Group::Npc),
-        4 => e.group == Some(Group::Other),
-        6 => matches!(e.thing, Thing::Model { pack, .. } if pack == here),
+        3 => e.group == Some(Group::Enemy),
+        4 => e.group == Some(Group::Npc),
+        5 => e.group == Some(Group::Other),
+        7 => matches!(e.thing, Thing::Model { pack, .. } if pack == here),
         _ => true,
     }
+}
+
+/// A favourite as its settings line (`favourite model P O`, `favourite character R O`, `favourite item I`).
+fn favourite_line(t: &Thing) -> Option<String> {
+    match *t {
+        Thing::Model { pack, object } => Some(format!("favourite model {pack} {object}")),
+        Thing::Character { region, ordinal } => Some(format!("favourite character {region} {ordinal}")),
+        Thing::Item { id } => Some(format!("favourite item {id}")),
+        Thing::Scenery { .. } | Thing::SceneryNear { .. } => None,
+    }
+}
+
+/// The favourites a settings file names, in its order, each once; other lines are not theirs.
+pub(crate) fn parse_favourites(text: &str) -> Vec<Thing> {
+    let mut out: Vec<Thing> = Vec::new();
+    for line in text.lines() {
+        let w: Vec<&str> = line.split_whitespace().collect();
+        let num = |k: usize| w.get(k).and_then(|x| x.parse::<u32>().ok());
+        let thing = match (w.first().copied(), w.get(1).copied(), num(2), num(3), w.len()) {
+            (Some("favourite"), Some("model"), Some(pack), Some(object), 4) => Thing::Model { pack, object },
+            (Some("favourite"), Some("character"), Some(region), Some(ordinal), 4) => Thing::Character { region, ordinal },
+            (Some("favourite"), Some("item"), Some(id), None, 3) => Thing::Item { id },
+            _ => continue,
+        };
+        if !out.contains(&thing) {
+            out.push(thing);
+        }
+    }
+    out
+}
+
+/// A settings file with these favourites: its other lines kept as they were, the favourites after them.
+pub(crate) fn favourites_text(old: &str, favourites: &[Thing]) -> String {
+    let mut s = String::new();
+    let mut kept = false;
+    for line in old.lines().filter(|l| !l.trim_start().starts_with("favourite ")) {
+        s.push_str(line);
+        s.push('\n');
+        kept = true;
+    }
+    if !kept {
+        s.push_str("# The level editor's own settings (this build's, not the game's): its Project panel's favourites.\n");
+    }
+    for line in favourites.iter().filter_map(favourite_line) {
+        s.push_str(&line);
+        s.push('\n');
+    }
+    s
 }
 
 /// One thing the Project offers.
@@ -92,7 +150,7 @@ pub(crate) struct WorldObjects {
 }
 
 /// Whether a placed object has solid parts of its own (`WorldObjects::solid`), by the play's rules for them.
-fn object_solid(bytes: &[u8], o: &neopets_data::world::Object) -> bool {
+pub(crate) fn object_solid(bytes: &[u8], o: &neopets_data::world::Object) -> bool {
     let header = o.header.clone().and_then(|r| bytes.get(r)).map(neopets_data::trigger::object_header);
     let pushes = header.is_some_and(|h| {
         h.volumes.iter().any(|v| match v.shape {
@@ -190,9 +248,11 @@ pub(crate) fn world_objects(disc: &mut Disc, index: &ArchiveIndex, pack: u32) ->
 pub struct AddWindow {
     folder: usize,
     filter: String,
-    /// Each list (characters, models, items), and whether it is still being read from the disc.
-    lists: [Vec<Entry>; 3],
-    reading: [bool; 3],
+    /// Each list (characters, models, items, favourites), and whether it is still being read from the disc.
+    lists: [Vec<Entry>; 4],
+    reading: [bool; 4],
+    /// The things marked as favourites, in the order they were marked (the settings file's).
+    favourites: Vec<Thing>,
     characters: Option<Mutex<Receiver<Vec<SpawnEntry>>>>,
     worlds: Option<Mutex<Receiver<WorldObjects>>>,
     started: bool,
@@ -239,7 +299,8 @@ impl Default for AddWindow {
             folder: FIRST,
             filter: String::new(),
             lists: Default::default(),
-            reading: [false; 3],
+            reading: [false; 4],
+            favourites: Vec::new(),
             characters: None,
             worlds: None,
             started: false,
@@ -323,6 +384,64 @@ impl AddWindow {
         self.view.get(self.at.unwrap_or(0)).map(|&i| self.list()[i].clone())
     }
 
+    /// The entry tile `k` shows.
+    fn tile_entry(&self, k: usize) -> Option<&Entry> {
+        if k >= self.cols * self.rows {
+            return None;
+        }
+        self.view.get(self.top * self.cols + k).map(|&i| &self.list()[i])
+    }
+
+    /// Whether a thing is among the favourites.
+    pub(crate) fn is_favourite(&self, t: &Thing) -> bool {
+        self.favourites.contains(t)
+    }
+
+    /// The Favourites folder's entries: each favourite as the other folders list it (or by its numbers while they are
+    /// still being read).
+    fn favourite_entries(&self) -> Vec<Entry> {
+        self.favourites
+            .iter()
+            .map(|t| {
+                let list = match t {
+                    Thing::Character { .. } => &self.lists[0],
+                    Thing::Item { .. } => &self.lists[2],
+                    _ => &self.lists[1],
+                };
+                list.iter().find(|e| e.thing == *t).cloned().unwrap_or_else(|| {
+                    let (name, detail) = match *t {
+                        Thing::Model { pack, object } => (format!("World {pack}, object {object}"), format!("world {pack}")),
+                        Thing::Character { region, ordinal } => (format!("A character of region {region}"), format!("record {ordinal}")),
+                        Thing::Item { id } => (format!("Item {id}"), format!("item {id}")),
+                        Thing::Scenery { pack, .. } | Thing::SceneryNear { pack, .. } => (format!("Scenery of world {pack}"), String::new()),
+                    };
+                    Entry { name, detail, thing: t.clone(), group: None }
+                })
+            })
+            .collect()
+    }
+
+    /// A thing put in the Favourites folder, or taken out of it, and the settings file written.
+    fn toggle_favourite(&mut self, t: &Thing) {
+        let name = self.name_of(t).map_or_else(|| "It".to_string(), str::to_string);
+        if let Some(k) = self.favourites.iter().position(|f| f == t) {
+            self.favourites.remove(k);
+            self.note = format!("{name} taken out of Favourites");
+        } else if favourite_line(t).is_some() {
+            self.favourites.push(t.clone());
+            self.note = format!("{name} put in Favourites (the star on its tile, or a right click, takes it out)");
+        }
+        self.lists[3] = self.favourite_entries();
+        if self.folder == FAVOURITES {
+            self.refilter();
+        }
+        let old = std::fs::read_to_string(SETTINGS_FILE).unwrap_or_default();
+        let text = favourites_text(&old, &self.favourites);
+        if let Err(e) = std::fs::create_dir_all("private").and_then(|_| std::fs::write(SETTINGS_FILE, text)) {
+            self.note = format!("Couldn't save the favourites to {SETTINGS_FILE}: {e}");
+        }
+    }
+
     /// The name the Project gives a thing (the Hierarchy's names for the things added).
     pub(crate) fn name_of(&self, t: &Thing) -> Option<&str> {
         let list = match t {
@@ -341,6 +460,7 @@ impl AddWindow {
             return;
         }
         self.started = true;
+        self.favourites = parse_favourites(&std::fs::read_to_string(SETTINGS_FILE).unwrap_or_default());
         self.lists[2] = (0..1024u16)
             .filter_map(|id| {
                 let name = play.debug_item_name(id)?;
@@ -348,6 +468,7 @@ impl AddWindow {
                 (!name.is_empty()).then(|| Entry { name: name.to_string(), detail: format!("item {id}"), thing: Thing::Item { id: id as u32 }, group: None })
             })
             .collect();
+        self.lists[3] = self.favourite_entries();
         match (archive.disc.reopen(), archive.disc.reopen()) {
             (Ok(mut a), Ok(mut b)) => {
                 let index = archive.index.clone();
@@ -367,7 +488,7 @@ impl AddWindow {
                     }
                 });
                 self.worlds = Some(Mutex::new(found));
-                self.reading = [true, true, false];
+                self.reading = [true, true, false, false];
                 if let Ok(mut c) = archive.disc.reopen() {
                     let (send, found) = std::sync::mpsc::channel();
                     std::thread::spawn(move || {
@@ -383,7 +504,7 @@ impl AddWindow {
 
     /// What has arrived from the disc since the last frame.
     fn receive(&mut self, play: &crate::play::Play) {
-        let mut grew = [false; 3];
+        let mut grew = [false; 4];
         if let Some(names) = self.movie_names.as_ref().and_then(|f| f.lock().ok()).and_then(|f| f.try_recv().ok()) {
             self.movies = names;
         }
@@ -452,6 +573,11 @@ impl AddWindow {
                 }
             }
         }
+        // The favourites' names, as their folders fill.
+        if (grew[0] || grew[1]) && !self.favourites.is_empty() {
+            self.lists[3] = self.favourite_entries();
+            grew[3] = true;
+        }
         if grew[folder_list(self.folder)] {
             self.refilter();
         }
@@ -474,6 +600,13 @@ pub struct AddIcon(usize);
 pub struct AddLetter(usize);
 #[derive(Component)]
 pub struct AddName(usize);
+/// A tile's picture, its star, and the Favourites folder's star.
+#[derive(Component)]
+pub struct AddPic(usize);
+#[derive(Component)]
+pub struct AddStar(usize);
+#[derive(Component)]
+pub struct AddTreeStar;
 #[derive(Component)]
 pub struct AddDrag;
 #[derive(Component)]
@@ -486,6 +619,11 @@ fn tile_text(e: &Entry) -> String {
         _ => e.name.clone(),
     }
 }
+
+/// A favourite's star, and another's under the mouse (and with the mouse on the star itself).
+const STAR_ON: Color = Color::srgb(1.0, 0.80, 0.22);
+const STAR_OFF: Color = Color::srgba(0.75, 0.75, 0.75, 0.55);
+const STAR_HOVER: Color = Color::srgba(1.0, 0.88, 0.45, 0.9);
 
 /// A tile's icon colour and letter: characters orange, models blue (Unity's prefabs), items gold.
 fn look(t: &Thing) -> (Color, &'static str) {
@@ -545,11 +683,15 @@ pub(crate) fn spawn_window(commands: &mut Commands) {
                             Node { height: px(18), flex_shrink: 0.0, flex_direction: FlexDirection::Row, align_items: AlignItems::Center, padding: UiRect::left(px(4.0 + 12.0 * *depth as f32)), ..default() },
                             BackgroundColor(Color::NONE),
                         ));
-                        if k > 0 {
+                        if k != ASSETS {
                             row.insert(Hit::Folder(k));
                         }
                         row.with_children(|r| {
-                            r.spawn((Node { width: px(12), height: px(9), margin: UiRect::right(px(5)), border_radius: BorderRadius::all(px(1)), ..default() }, BackgroundColor(Color::srgb(0.76, 0.66, 0.42))));
+                            if k == FAVOURITES {
+                                r.spawn((Node { width: px(12), height: px(12), margin: UiRect::right(px(5)), ..default() }, ImageNode { color: STAR_ON, ..default() }, AddTreeStar));
+                            } else {
+                                r.spawn((Node { width: px(12), height: px(9), margin: UiRect::right(px(5)), border_radius: BorderRadius::all(px(1)), ..default() }, BackgroundColor(Color::srgb(0.76, 0.66, 0.42))));
+                            }
                             r.spawn((Text::new(*name), font(12.0), TextColor(ui::TEXT), TextLayout::no_wrap()));
                         });
                     }
@@ -567,13 +709,16 @@ pub(crate) fn spawn_window(commands: &mut Commands) {
                             Hit::Tile(k),
                         ))
                         .with_children(|t| {
-                            t.spawn((Node { width: px(38), height: px(38), justify_content: JustifyContent::Center, align_items: AlignItems::Center, border_radius: BorderRadius::all(px(3)), ..default() }, BackgroundColor(ui::DIM), AddIcon(k)))
+                            t.spawn((Node { width: px(ICON), height: px(ICON), justify_content: JustifyContent::Center, align_items: AlignItems::Center, border_radius: BorderRadius::all(px(3)), ..default() }, BackgroundColor(ui::DIM), AddIcon(k)))
                                 .with_children(|i| {
                                     i.spawn((Text::default(), font(18.0), TextColor(Color::srgb(0.12, 0.12, 0.12)), AddLetter(k)));
+                                    i.spawn((Node { position_type: PositionType::Absolute, left: px(0), top: px(0), width: px(ICON), height: px(ICON), ..default() }, ImageNode::default(), Visibility::Hidden, AddPic(k)));
                                 });
                             t.spawn(Node { width: px(TILE_W - 6.0), height: px(26), margin: UiRect::top(px(3)), justify_content: JustifyContent::Center, overflow: Overflow::clip(), ..default() }).with_children(|n| {
                                 n.spawn((Text::default(), font(10.0), TextColor(ui::TEXT), TextLayout::justify(bevy::text::Justify::Center), AddName(k)));
                             });
+                            // Its star (Unity's favourite): gold on a favourite, faint on the tile under the mouse.
+                            t.spawn((Node { position_type: PositionType::Absolute, right: px(3), top: px(3), width: px(16), height: px(16), ..default() }, ImageNode { color: Color::NONE, ..default() }, Hit::Star(k), AddStar(k)));
                         });
                     }
                 });
@@ -674,9 +819,10 @@ pub fn add_input(
         win.refilter();
     }
     win.receive(play);
-    // NEOPETS_EDITOR_TEST's "add ..." actions (diagnostic): `add window` (the search gets the keys), `add folder k`,
-    // `add tab k` (0 the characters, 1 all the models, 2 the items), `add search word`, `add print` (the folder's
-    // tiles so far, to the log), `add choose` (the tile picked, or the first), and `add model P O`, `add character
+    // NEOPETS_EDITOR_TEST's "add ..." actions (diagnostic): `add window` (the search gets the keys), `add folder k`
+    // (0 Favourites), `add tab k` (0 the characters, 1 all the models, 2 the items), `add search word`, `add print`
+    // (the folder's tiles so far, to the log), `add choose` (the tile picked, or the first), `add pick k` (the k-th tile
+    // shown), `add fav` (the tile picked, or the first, in or out of Favourites), and `add model P O`, `add character
     // R O`, `add item I` straight in.
     let acts: Vec<String> = ed.test_do.iter().filter(|a| a.starts_with("add ")).cloned().collect();
     ed.test_do.retain(|a| !a.starts_with("add "));
@@ -686,7 +832,16 @@ pub fn add_input(
         match words.get(1).copied() {
             Some("window") => ed.search = Some(Search::Project),
             Some("folder") => win.set_folder(num(2).unwrap_or(FIRST as u32) as usize),
-            Some("tab") => win.set_folder([1, 7, 8][(num(2).unwrap_or(0) as usize).min(2)]),
+            Some("tab") => win.set_folder([2, 8, 9][(num(2).unwrap_or(0) as usize).min(2)]),
+            Some("pick") => {
+                let k = win.top * win.cols.max(1) + num(2).unwrap_or(0) as usize;
+                win.at = (k < win.view.len()).then_some(k);
+            }
+            Some("fav") => {
+                if let Some(e) = win.picked() {
+                    win.toggle_favourite(&e.thing);
+                }
+            }
             Some("search") => {
                 win.filter = words[2..].join(" ");
                 win.at = None;
@@ -766,6 +921,15 @@ pub fn add_input(
     if lines != 0.0 && eui.over == Some(Pane::Project) {
         win.top = (win.top as i64 - lines.round() as i64).clamp(0, win.max_top() as i64) as usize;
     }
+    // A tile's star, or a right click on it, puts it in Favourites or takes it out.
+    let starred = match eui.under {
+        Some(Hit::Star(k)) if mouse.just_pressed(MouseButton::Left) => Some(k),
+        Some(Hit::Tile(k) | Hit::Star(k)) if mouse.just_pressed(MouseButton::Right) => Some(k),
+        _ => None,
+    };
+    if let Some(t) = starred.and_then(|k| win.tile_entry(k)).map(|e| e.thing.clone()) {
+        win.toggle_favourite(&t);
+    }
     if mouse.just_pressed(MouseButton::Left) {
         match eui.under {
             Some(Hit::Folder(k)) => win.set_folder(k),
@@ -775,6 +939,7 @@ pub fn add_input(
                     let now = time.elapsed_secs();
                     let double = win.last_click.is_some_and(|(t, j)| j == i && now - t < 0.4);
                     win.at = Some(i);
+                    win.note.clear();
                     if double {
                         win.last_click = None;
                         if let Some(e) = win.picked() {
@@ -816,9 +981,8 @@ pub fn add_show(
     ed: Res<Editor>,
     eui: Res<ui::EditorUi>,
     grid: Query<&ComputedNode, With<AddGrid>>,
-    mut texts: ParamSet<(Query<(&mut Text, &mut TextColor), With<AddSearch>>, Query<&mut Text, With<AddCount>>, Query<&mut Text, With<AddPath>>, Query<(&mut Text, &AddName)>, Query<(&mut Text, &AddLetter)>, Query<&mut Text, With<AddDragText>>)>,
+    mut texts: ParamSet<(Query<(&mut Text, &mut TextColor), With<AddSearch>>, Query<&mut Text, With<AddCount>>, Query<&mut Text, With<AddPath>>, Query<(&mut Text, &AddName)>, Query<&mut Text, With<AddDragText>>)>,
     mut hits: Query<(&Hit, &mut BackgroundColor, &mut Node, &mut Visibility), Without<AddIcon>>,
-    mut icons: Query<(&AddIcon, &mut BackgroundColor), Without<Hit>>,
     mut drag: Query<(&mut Node, &mut Visibility), (With<AddDrag>, Without<Hit>)>,
 ) {
     if !ed.open {
@@ -853,10 +1017,14 @@ pub fn add_show(
         let s = if !win.note.is_empty() {
             win.note.clone()
         } else if let Some(e) = win.at.and_then(|a| win.view.get(a)).map(|&i| &list[i]) {
-            format!("{}  ({})  double-click or drag it into the scene to add it", e.name, e.detail)
+            format!("{}  ({})  double-click or drag it into the scene to add it; its star or a right click makes it a favourite", e.name, e.detail)
         } else {
             let reading = if win.reading[folder_list(win.folder)] { "; reading the disc" } else { "" };
-            format!("{} here{reading}; click a tile, then double-click it or drag it into the scene", win.view.len())
+            if win.folder == FAVOURITES && win.view.is_empty() && win.filter.is_empty() {
+                "No favourites yet: click the star on a tile (or right-click the tile) to keep it here".to_string()
+            } else {
+                format!("{} here{reading}; click a tile, then double-click it or drag it into the scene", win.view.len())
+            }
         };
         set(&mut t, s);
     }
@@ -873,15 +1041,12 @@ pub fn add_show(
         path.reverse();
         set(&mut t, path.join(" > "));
     }
-    let entry = |k: usize| -> Option<&Entry> { (k < win.cols * win.rows).then(|| win.view.get(win.top * win.cols + k).map(|&i| &list[i])).flatten() };
+    let entry = |k: usize| win.tile_entry(k);
     for (mut t, n) in &mut texts.p3() {
         set(&mut t, entry(n.0).map_or(String::new(), tile_text));
     }
-    for (mut t, l) in &mut texts.p4() {
-        set(&mut t, entry(l.0).map_or(String::new(), |e| look(&e.thing).1.to_string()));
-    }
     let dragged = win.press.and_then(|(i, _)| win.view.get(i)).map(|&i| &list[i]);
-    for mut t in &mut texts.p5() {
+    for mut t in &mut texts.p4() {
         set(&mut t, dragged.map_or(String::new(), |e| format!("+ {}", e.name)));
     }
     for (h, mut bg, mut node, mut vis) in &mut hits {
@@ -924,14 +1089,6 @@ pub fn add_show(
             *vis = v;
         }
     }
-    for (i, mut bg) in &mut icons {
-        if let Some(e) = entry(i.0) {
-            let c = look(&e.thing).0;
-            if bg.0 != c {
-                bg.0 = c;
-            }
-        }
-    }
     for (mut node, mut vis) in &mut drag {
         let v = match (win.dragging, eui.cursor) {
             (true, Some(c)) => {
@@ -947,6 +1104,85 @@ pub fn add_show(
     }
 }
 
+/// The tiles' pictures (asked for as they come into view, `asset_pics`), their letters and colours until a picture
+/// comes (or where none can be drawn), and the stars.
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
+pub fn add_pictures(
+    win: Res<AddWindow>,
+    ed: Res<Editor>,
+    eui: Res<ui::EditorUi>,
+    archive: Option<Res<crate::Archive>>,
+    mut pics: ResMut<crate::asset_pics::Pics>,
+    mut images: ResMut<Assets<Image>>,
+    mut icons: Query<(&AddIcon, &mut BackgroundColor)>,
+    mut letters: Query<(&AddLetter, &mut Text)>,
+    mut pictures: Query<(&AddPic, &mut ImageNode, &mut Visibility), (Without<AddStar>, Without<AddTreeStar>)>,
+    mut stars: Query<(&AddStar, &mut ImageNode), (Without<AddPic>, Without<AddTreeStar>)>,
+    mut tree_star: Query<&mut ImageNode, (With<AddTreeStar>, Without<AddPic>, Without<AddStar>)>,
+) {
+    if !ed.open {
+        return;
+    }
+    let star = pics.star(&mut images);
+    for mut i in &mut tree_star {
+        if i.image != star {
+            i.image = star.clone();
+        }
+    }
+    let shown: Vec<(usize, &Entry, Option<crate::asset_pics::PicKey>)> = (0..TILES).filter_map(|k| win.tile_entry(k).map(|e| (k, e, crate::asset_pics::PicKey::of(&e.thing, win.here)))).collect();
+    // The tiles shown first, then the next rows (ready when scrolled to).
+    let mut wanted: Vec<crate::asset_pics::PicKey> = shown.iter().filter_map(|s| s.2).collect();
+    let first = (win.top + win.rows.max(1)) * win.cols.max(1);
+    wanted.extend((first..first + 2 * win.cols.max(1)).filter_map(|i| win.view.get(i)).filter_map(|&i| crate::asset_pics::PicKey::of(&win.list()[i].thing, win.here)));
+    pics.step(archive.as_deref(), &mut images, &wanted);
+    let picture = |k: usize| shown.iter().find(|s| s.0 == k).and_then(|s| s.2).and_then(|key| pics.get(&key)).flatten();
+    for (i, mut bg) in &mut icons {
+        let Some((_, e, _)) = shown.iter().find(|s| s.0 == i.0) else { continue };
+        let c = if picture(i.0).is_some() { Color::srgba(0.0, 0.0, 0.0, 0.18) } else { look(&e.thing).0 };
+        if bg.0 != c {
+            bg.0 = c;
+        }
+    }
+    for (l, mut t) in &mut letters {
+        let s = match shown.iter().find(|s| s.0 == l.0) {
+            Some((k, e, _)) if picture(*k).is_none() => look(&e.thing).1,
+            _ => "",
+        };
+        if t.0 != s {
+            t.0 = s.to_string();
+        }
+    }
+    for (p, mut image, mut vis) in &mut pictures {
+        let v = match picture(p.0) {
+            Some(h) => {
+                if image.image != *h {
+                    image.image = h.clone();
+                }
+                Visibility::Inherited
+            }
+            None => Visibility::Hidden,
+        };
+        if *vis != v {
+            *vis = v;
+        }
+    }
+    for (s, mut image) in &mut stars {
+        if image.image != star {
+            image.image = star.clone();
+        }
+        let fav = shown.iter().find(|x| x.0 == s.0).is_some_and(|x| win.is_favourite(&x.1.thing));
+        let c = match eui.under {
+            Some(Hit::Star(k)) if k == s.0 => STAR_HOVER,
+            _ if fav => STAR_ON,
+            Some(Hit::Tile(k)) if k == s.0 => STAR_OFF,
+            _ => Color::NONE,
+        };
+        if image.color != c {
+            image.color = c;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -957,7 +1193,7 @@ mod tests {
 
     #[test]
     fn models_list_this_world_first_and_the_rest_by_name() {
-        let mut w = AddWindow { here: 909, folder: 7, ..Default::default() };
+        let mut w = AddWindow { here: 909, folder: 8, ..Default::default() };
         w.lists[1] = vec![
             entry("b", Thing::Model { pack: 12, object: 3 }),
             entry("a", Thing::Model { pack: 909, object: 7 }),
@@ -967,10 +1203,10 @@ mod tests {
         w.refilter();
         assert_eq!(w.view, [3, 1, 2, 0]);
         // This world's folder has only its own.
-        w.set_folder(6);
+        w.set_folder(7);
         assert_eq!(w.view, [3, 1]);
         w.lists[2] = vec![entry("Zeta", Thing::Item { id: 1 }), entry("alpha", Thing::Item { id: 2 })];
-        w.set_folder(8);
+        w.set_folder(9);
         assert_eq!(w.view, [1, 0]);
         w.filter = "zet".into();
         w.refilter();
@@ -980,7 +1216,7 @@ mod tests {
 
     #[test]
     fn the_search_also_matches_the_detail_and_the_groups_have_folders() {
-        let mut w = AddWindow { folder: 1, ..Default::default() };
+        let mut w = AddWindow { folder: 2, ..Default::default() };
         w.lists[0] = vec![
             Entry { name: "Whinny".into(), detail: "Enemy, region 910".into(), thing: Thing::Character { region: 910, ordinal: 0 }, group: Some(Group::Enemy) },
             Entry { name: "Lucy".into(), detail: "NPC, region 914".into(), thing: Thing::Character { region: 914, ordinal: 3 }, group: Some(Group::Npc) },
@@ -989,9 +1225,34 @@ mod tests {
         w.refilter();
         assert_eq!(w.view, [0]);
         w.filter.clear();
-        w.set_folder(3);
+        w.set_folder(4);
         assert_eq!(w.view, [1]);
         assert_eq!(w.name_of(&Thing::Character { region: 914, ordinal: 3 }), Some("Lucy"));
+    }
+
+    #[test]
+    fn favourites_are_kept_in_the_settings_file_and_listed_in_their_folder() {
+        let favs = vec![Thing::Model { pack: 909, object: 4 }, Thing::Character { region: 910, ordinal: 3 }, Thing::Item { id: 98 }];
+        // A new file has a heading; another setting's line is kept, and the old favourites replaced.
+        let text = favourites_text("", &favs);
+        assert!(text.starts_with('#'));
+        assert!(text.contains("favourite model 909 4\nfavourite character 910 3\nfavourite item 98\n"), "{text}");
+        assert_eq!(parse_favourites(&text), favs);
+        let again = favourites_text("other 1\nfavourite item 5\n", &favs[..1]);
+        assert_eq!(again, "other 1\nfavourite model 909 4\n");
+        // Unknown or broken lines are left out, and each favourite is kept once.
+        assert_eq!(parse_favourites("favourite model 1\nfavourite boat 2 3\nfavourite item 7\nfavourite item 7\nfavourite item 7 8\n"), vec![Thing::Item { id: 7 }]);
+        // The Favourites folder lists them by the names the other folders give them, by their numbers until then.
+        let mut w = AddWindow { favourites: favs.clone(), ..Default::default() };
+        w.lists[0] = vec![Entry { name: "Lucy".into(), detail: "NPC, region 910".into(), thing: favs[1].clone(), group: Some(Group::Npc) }];
+        w.lists[3] = w.favourite_entries();
+        w.set_folder(FAVOURITES);
+        let names: Vec<&str> = w.view.iter().map(|&i| w.lists[3][i].name.as_str()).collect();
+        assert_eq!(names.len(), 3);
+        assert!(names.contains(&"Lucy") && names.contains(&"World 909, object 4") && names.contains(&"Item 98"), "{names:?}");
+        assert!(w.is_favourite(&favs[2]) && !w.is_favourite(&Thing::Item { id: 99 }));
+        assert_eq!(folder_list(FAVOURITES), 3);
+        assert_eq!(FOLDERS[FIRST].0, "This world");
     }
 
     #[test]

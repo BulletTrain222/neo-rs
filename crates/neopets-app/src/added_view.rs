@@ -371,7 +371,8 @@ fn read_model_solid(archive: &mut crate::Archive, pack: u32, object: u32) -> Opt
             }
         }
     }
-    Some(crate::play::quests::ModelSolid { rest, size, header, floor })
+    let any = crate::level_add::object_solid(&bytes, obj);
+    Some(crate::play::quests::ModelSolid { rest, size, any, header, floor })
 }
 
 /// One placed object of a user's chest: the world it is in, the chest's id and the object's place in the chest's list.
@@ -464,8 +465,10 @@ pub fn sync_chests(
             }
         }
     }
-    // The current world's added disc models: their solid parts, read once each.
+    // The current world's added disc models: their solid parts, read once each; and the drawn boxes of those made solid
+    // by a box.
     let models: Vec<(u32, u32)> = play.play.world.added.values().filter_map(|a| if let Thing::Model { pack, object } = a.thing { Some((pack, object)) } else { None }).collect();
+    let boxed: Vec<Look> = play.play.world.added.values().filter(|a| a.solid == neopets_sim::level_edit::Collide::Box).filter_map(|a| Look::of(&a.thing)).filter(|l| !play.play.drawn_boxes.contains_key(l)).collect();
     // Read the disc chests not read yet.
     if let Some(mut archive) = archive {
         for key in models {
@@ -480,6 +483,13 @@ pub fn sync_chests(
                 }
                 play.bypass_change_detection().play.model_solids.insert(key, s.map(Arc::new));
             }
+        }
+        for look in boxed {
+            let source = match look {
+                Look::Model(pack, object) => store.load(&mut archive, pack, object),
+                Look::Scenery(..) | Look::Near(..) => store.load_scenery(&mut archive, look),
+            };
+            play.bypass_change_detection().play.drawn_boxes.insert(look, source.map(|s| (s.lo.to_array(), s.hi.to_array())));
         }
         for pack in play.play.wanted_looks() {
             if !play.play.world_looks.contains_key(&pack) {

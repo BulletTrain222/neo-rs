@@ -560,6 +560,33 @@ impl Editor {
         self.file_time = file_time(self.pack);
     }
 
+    /// The last change undone (Ctrl+Z, the toolbar's Undo); false when there is none.
+    pub(crate) fn undo_step(&mut self, play: &mut crate::play::Play) -> bool {
+        let Some(prev) = self.undo.pop() else { return false };
+        let now = std::mem::replace(&mut self.edits, prev);
+        self.redo.push(now);
+        self.apply(play);
+        self.save_now();
+        self.say("Undone");
+        true
+    }
+
+    /// The last change undone done again (Ctrl+Y, the toolbar's Redo); false when there is none.
+    pub(crate) fn redo_step(&mut self, play: &mut crate::play::Play) -> bool {
+        let Some(next) = self.redo.pop() else { return false };
+        let now = std::mem::replace(&mut self.edits, next);
+        self.undo.push(now);
+        self.apply(play);
+        self.save_now();
+        self.say("Redone");
+        true
+    }
+
+    /// Whether there is a change to undo, and one to redo (the toolbar's buttons are greyed out without).
+    pub(crate) fn can_undo(&self) -> (bool, bool) {
+        (!self.undo.is_empty(), !self.redo.is_empty())
+    }
+
     /// One change, with its undo step, applied to the world and saved.
     fn change(&mut self, play: &mut crate::play::Play, f: impl FnOnce(&mut Edits)) {
         self.undo.push(self.edits.clone());
@@ -1275,23 +1302,11 @@ pub fn editor_keys(
         return;
     }
     if ctrl && keys.just_pressed(KeyCode::KeyZ) {
-        if let Some(prev) = ed.undo.pop() {
-            let now = std::mem::replace(&mut ed.edits, prev);
-            ed.redo.push(now);
-            ed.apply(play);
-            ed.save_now();
-            ed.say("Undone");
-        }
+        ed.undo_step(play);
         return;
     }
     if ctrl && keys.just_pressed(KeyCode::KeyY) {
-        if let Some(next) = ed.redo.pop() {
-            let now = std::mem::replace(&mut ed.edits, next);
-            ed.undo.push(now);
-            ed.apply(play);
-            ed.save_now();
-            ed.say("Redone");
-        }
+        ed.redo_step(play);
         return;
     }
     if keys.just_pressed(KeyCode::KeyH) {
@@ -1678,7 +1693,7 @@ pub(crate) fn add_thing(ed: &mut Editor, play: &mut crate::play::Play, camera: &
     }
     let id = ed.edits.next_id();
     ed.change(play, |e| {
-        e.pieces.insert(id, Piece::Added(Added { thing, place, hidden: false, walks: None, emerge: None }));
+        e.pieces.insert(id, Piece::Added(Added { thing, place, hidden: false, walks: None, emerge: None, solid: neopets_sim::level_edit::Collide::Own }));
     });
     ed.pick_only(Sel::Piece(id));
     ed.say(format!("{name} added ({id})"));
@@ -3697,13 +3712,18 @@ pub fn editor_mouse(
             }
             ["hidden"] => toggle_hidden(&mut ed, play),
             ["undo"] => {
-                if let Some(prev) = ed.undo.pop() {
-                    let now = std::mem::replace(&mut ed.edits, prev);
-                    ed.redo.push(now);
-                    ed.apply(play);
-                    ed.save_now();
+                ed.undo_step(play);
+            }
+            ["redo"] => {
+                ed.redo_step(play);
+            }
+            // The picked added model's or scenery copy's Solid (the Inspector's Model section), or its next.
+            ["solid", w @ ("own" | "box" | "off")] => {
+                if let Some(c) = neopets_sim::level_edit::Collide::from_word(w) {
+                    ui::set_solid(&mut ed, play, c);
                 }
             }
+            ["solid", "next"] => ui::next_solid(&mut ed, play),
             _ => {}
         }
         ed.test_log(play, &act);
@@ -4404,10 +4424,12 @@ pub fn sync_solids(
 ) {
     let Some(play) = play else { return };
     let w = &play.play.world;
-    if built.0 == w.pack && built.1 == w.user_solids && built.2 == ed.open {
+    // The user's own solids (the boxes round added models made solid that way are kept after them, and not drawn).
+    let own = &w.user_solids[..w.user_solids.len().saturating_sub(w.added_solids.len())];
+    if built.0 == w.pack && built.1 == own && built.2 == ed.open {
         return;
     }
-    *built = (w.pack, w.user_solids.clone(), ed.open);
+    *built = (w.pack, own.to_vec(), ed.open);
     for e in &parts {
         commands.entity(e).despawn();
     }
@@ -4425,7 +4447,7 @@ pub fn sync_solids(
             (stone, ghost)
         })
         .clone();
-    for s in &w.user_solids {
+    for s in own {
         if s.invisible && !ed.open {
             continue;
         }

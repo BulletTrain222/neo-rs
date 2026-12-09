@@ -565,7 +565,33 @@ names a piece. `music KEY` (a user's world) is a disc world's music record's key
    `objects` dropped the hero through a placed object's floor to its pit, and one with `boxes` let him fall straight
    down inside a push box he was pushed out of before. Not verified: the new Inspector and + menu rows by hand;
    enemies over rock, paint or cut object floors; paint on a disc world's floor; standing on a lying cylinder.
-25. **Later:** see "Toward the whole game" below for the order.
+25. **Pictures in the asset list, favourites, a model's Solid setting, Undo and Redo buttons** (built 2026-12-09
+   by a helper agent from the user's reports 372 to 374: "I want you to have pictures of the models or maybe renders
+   of them in the asset list ... I also want the ability to favorite items and for there to be a factorited tab"; "I
+   would like the ability to change things in the inspector about a model maybe like collision"; "I want a undo and
+   redo buttons").
+   - **Pictures** (asset_pics.rs): each disc model, character and item in the Project panel gets a 56-pixel picture,
+     drawn on the processor (not with a second Bevy camera: many of the game's systems take the first 3D camera they
+     find, or set every camera). Two worker threads, each with its own handle on the disc, draw the tiles in view and
+     the next two rows, up to 4 at a time; up to 600 are kept, and nothing is written to disk. A character is posed
+     in its action 0, frame 1, in its own colours under the scene's default lights. A tile keeps its letter until its
+     picture comes, and when nothing can be drawn.
+   - **Favourites:** a star on each tile (gold when it is one, faint on hover); clicking it, or right-clicking the
+     tile, adds or takes it away. A Favourites folder is first in the tree. They are kept in
+     private/level-editor.txt as `favourite model P O`, `favourite character R O` and `favourite item I`.
+   - **Solid** (the Inspector's Model section, for an added model or scenery copy): its own walls and floors (only
+     offered when it has any), a box round what it draws, or none. The level line ends with `solid box` or `solid
+     off`; left out it is `solid own`, so older files read as before. In play a box is built from the drawn bounds
+     (`Play::drawn_boxes`) and kept after the user's solids. The help says when a resized model has none of its own.
+   - **Undo and Redo** on the toolbar after Center/Global, greyed when there is nothing to undo or redo; they do
+     what Ctrl+Z and Ctrl+Y do.
+   - Test script commands: `add pick K`, `add fav`, `solid own|box|off|next`, `redo`.
+   Verified (pictures): the pictures of characters, items and models, and the faint models falling back to their
+   letter; the star, the Favourites folder and favourites kept to the next run; the Model section in each state;
+   Undo and Redo greyed and lit. The hero dropped on a chest stands on its own floor, on a box's top (also at size
+   2), and falls through with none. Not verified: a right-click on a tile; box solids on scenery copies in play;
+   window sizes other than 1000 by 600; from a 30-unit drop the hero ended beside a box, not on it.
+26. **Later:** see "Toward the whole game" below for the order.
 
 ## Toward the whole game
 

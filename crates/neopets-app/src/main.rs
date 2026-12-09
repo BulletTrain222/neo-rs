@@ -64,6 +64,7 @@ mod win_shell;
 mod play;
 mod level_editor;
 mod level_add;
+mod asset_pics;
 mod added_view;
 mod quest_view;
 mod race_view;
@@ -1148,6 +1149,7 @@ fn main() {
         .init_resource::<level_editor::Editor>()
         .init_resource::<added_view::AddedModels>()
         .init_resource::<level_add::AddWindow>()
+        .init_resource::<asset_pics::Pics>()
         .init_resource::<level_editor::ui::EditorUi>()
         .insert_gizmo_config(level_editor::EditorHandles, level_editor::handle_config())
         .init_resource::<level_editor::SceneStore>()
@@ -1247,6 +1249,7 @@ fn main() {
             level_editor::editor_mouse,
             level_editor::ui::ui_show,
             level_add::add_show,
+            level_add::add_pictures,
             level_editor::editor_draw,
             level_editor::ui::sync_id_labels,
         )
