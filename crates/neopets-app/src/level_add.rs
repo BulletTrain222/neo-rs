@@ -59,21 +59,22 @@ pub struct Entry {
 
 /// One world's placed objects that have a model: the world's pack, its map area, and each object's number and
 /// rough size (its mesh box times its size in the level).
-struct WorldObjects {
-    pack: u32,
-    area: Option<i32>,
-    objects: Vec<(u32, Option<[f32; 3]>)>,
+pub(crate) struct WorldObjects {
+    pub(crate) pack: u32,
+    pub(crate) area: Option<i32>,
+    pub(crate) objects: Vec<(u32, Option<[f32; 3]>)>,
     /// Its music record's key (the user's worlds can take a world's music).
-    music: Option<i32>,
+    pub(crate) music: Option<i32>,
     /// Its chests: the script groups of kind 1 (SPEC-0048 Lock chests) whose first object has a model.
-    chests: Vec<u32>,
-    /// Its breakables with a mesh and pieces, not a chest's body or seal, one per look (the hash of its mesh's bytes).
-    breakables: Vec<(u32, u64)>,
+    pub(crate) chests: Vec<u32>,
+    /// Its breakables with a mesh and pieces, not a chest's body or seal, each with the hash of its mesh's bytes (its
+    /// look: the window lists each look once).
+    pub(crate) breakables: Vec<(u32, u64)>,
     /// Its own text (its dialogue line table, SPEC-0022), each line as "Speaker: words".
-    lines: Vec<String>,
+    pub(crate) lines: Vec<String>,
 }
 
-fn world_objects(disc: &mut Disc, index: &ArchiveIndex, pack: u32) -> Option<WorldObjects> {
+pub(crate) fn world_objects(disc: &mut Disc, index: &ArchiveIndex, pack: u32) -> Option<WorldObjects> {
     let bytes = index.read(disc, pack).ok()?;
     let chain = neopets_data::resource::walk_chunks(&bytes, None).ok()?;
     let area = neopets_data::travel::map_area(&bytes, &chain.chunks);
@@ -97,7 +98,6 @@ fn world_objects(disc: &mut Disc, index: &ArchiveIndex, pack: u32) -> Option<Wor
         .collect();
     let groups = neopets_data::trigger::script_groups(&bytes, &chain.chunks);
     let in_chests: std::collections::HashSet<i32> = groups.iter().filter(|g| matches!(g.kind, 1 | 2)).flat_map(|g| g.breakables.iter().copied()).collect();
-    let mut looks = std::collections::HashSet::new();
     let breakables = neopets_data::world::breakables(&bytes, &chain.chunks)
         .iter()
         .enumerate()
@@ -106,7 +106,7 @@ fn world_objects(disc: &mut Disc, index: &ArchiveIndex, pack: u32) -> Option<Wor
             let mesh = bytes.get(b.mesh.clone()?)?;
             // FNV-1a over the mesh's bytes: the same look in two places (or two worlds) is listed once.
             let h = mesh.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, &x| (h ^ x as u64).wrapping_mul(0x100_0000_01b3));
-            looks.insert(h).then_some((i as u32, h))
+            Some((i as u32, h))
         })
         .collect();
     let table = neopets_data::dialogue::LineTable::of(&bytes, &chain.chunks);

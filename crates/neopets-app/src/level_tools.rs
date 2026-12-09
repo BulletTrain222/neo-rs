@@ -1,0 +1,468 @@
+//! The level tools on the command line, for people and AIs who write a level's file by hand (docs/LEVEL-AI.md):
+//!
+//! - `--level-help`: the guide to the files and these tools.
+//! - `--level-new "NAME"`: a new world of the user's; prints its number and file.
+//! - `--level-check WORLD|FILE`: every problem in a level's file, by line, with what to write instead.
+//! - `--level-catalog [KIND] [WORDS...]`: what the disc has to put in a level, with the numbers the file uses (read
+//!   from the disc once and kept in the levels folder as catalog.txt; `--level-catalog rebuild` reads it again).
+//! - `--level-script FILE [--show]`: the game run with the editor's script commands, in a hidden window unless
+//!   `--show` (`level_editor::script_plan`).
+//! - `--level-shot WORLD [top|all|camera ID|X Y Z X Y Z] OUT.png [--show]`: a picture of a world with each piece's
+//!   id written on it.
+
+use crate::level_editor::{folder, path};
+use neopets_sim::level_edit::{self as le, Action, Edits, Piece, Thing};
+use std::collections::{BTreeMap, BTreeSet};
+
+const GUIDE: &str = include_str!("../../../docs/LEVEL-AI.md");
+
+/// A line to standard output; a reader that stops early (`| head`) just ends the listing.
+macro_rules! out {
+    ($($t:tt)*) => {{
+        use std::io::Write as _;
+        let _ = writeln!(std::io::stdout(), $($t)*);
+    }};
+}
+
+/// The catalogue file's first line (its form changes, it is read again).
+const CATALOG_HEADER: &str = "neo-rs catalog 1";
+
+/// The tool the command line asks for, run: Some(exit code), or None when it asks for none (the game starts).
+pub fn run() -> Option<i32> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let rest = args.get(1..).unwrap_or(&[]);
+    Some(match args.first()?.as_str() {
+        "--level-help" => {
+            out!("{}", GUIDE.trim_end());
+            0
+        }
+        "--level-new" => new(rest),
+        "--level-check" => check(rest),
+        "--level-catalog" => catalog(rest),
+        "--level-script" => script(rest),
+        "--level-shot" => shot(rest),
+        _ => return None,
+    })
+}
+
+/// A new world of the user's: the first free number, a name and a start; its number and file printed.
+fn new(rest: &[String]) -> i32 {
+    use crate::play::quests::{USER_WORLDS, USER_WORLD_COUNT};
+    let Some(pack) = (USER_WORLDS..USER_WORLDS + USER_WORLD_COUNT).find(|p| !path(*p).exists()) else {
+        eprintln!("All {USER_WORLD_COUNT} of the user's worlds are made");
+        return 1;
+    };
+    let name = rest.join(" ");
+    let name = if name.trim().is_empty() { format!("World {}", pack - USER_WORLDS + 1) } else { name.trim().to_string() };
+    let edits = Edits { level: Some(le::NewLevel { name, ..le::NewLevel::default() }), start: Some(le::Place::default()), ..Edits::default() };
+    match crate::level_editor::save(pack, &edits) {
+        Ok(()) => {
+            out!("{pack} {}", shown(&path(pack)));
+            0
+        }
+        Err(e) => {
+            eprintln!("{}: {e}", shown(&path(pack)));
+            1
+        }
+    }
+}
+
+/// `--level-check WORLD|FILE`: the file's problems, by line (`level_edit::check`, then what the disc knows).
+fn check(rest: &[String]) -> i32 {
+    let Some(target) = rest.first() else {
+        eprintln!("--level-check WORLD (a number) or FILE");
+        return 2;
+    };
+    let (file, pack) = match target.parse::<u32>() {
+        Ok(n) => (path(n), n),
+        Err(_) => {
+            let f = std::path::PathBuf::from(target);
+            let n = f.file_stem().and_then(|s| s.to_str()?.parse().ok()).unwrap_or(0);
+            (f, n)
+        }
+    };
+    let text = match std::fs::read_to_string(&file) {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("{}: {e}", shown(&file));
+            return 2;
+        }
+    };
+    let user = crate::play::quests::is_user_world(pack);
+    let (edits, mut problems) = le::check(&text, pack, user);
+    match Catalog::get(false) {
+        Ok(cat) => cat.problems(&edits, &le::piece_lines(&text), pack, &mut problems),
+        Err(e) => out!("(the disc's own things weren't checked: {e})"),
+    }
+    problems.sort_by_key(|p| (p.line, !p.error));
+    for p in &problems {
+        out!("{}:{}: {}: {}", shown(&file), p.line, if p.error { "error" } else { "warning" }, p.message);
+    }
+    let errors = problems.iter().filter(|p| p.error).count();
+    out!("{errors} errors, {} warnings. {}", problems.len() - errors, summary(&edits, pack));
+    i32::from(errors > 0)
+}
+
+/// A file's name as the tools print it (with forward slashes, as on the command line).
+fn shown(file: &std::path::Path) -> String {
+    file.display().to_string().replace('\\', "/")
+}
+
+/// What a level has, in a line.
+fn summary(edits: &Edits, pack: u32) -> String {
+    let mut kinds: BTreeMap<&str, usize> = BTreeMap::new();
+    for p in edits.pieces.values() {
+        *kinds.entry(le::piece_word(p)).or_default() += 1;
+    }
+    let actions: usize = edits.pieces.values().map(|p| if let Piece::Event(e) = p { e.actions.len() } else { 0 }).sum();
+    let name = edits.level.as_ref().map_or(String::new(), |l| format!(" \"{}\"", l.name));
+    let list: Vec<String> = kinds.iter().map(|(k, n)| format!("{n} {k}{}", if *n == 1 { "" } else { "s" })).collect();
+    format!("World {pack}{name}: {}{}", if list.is_empty() { "nothing placed".to_string() } else { list.join(", ") }, if actions > 0 { format!(" ({actions} event actions)") } else { String::new() })
+}
+
+/// What the disc has to put in a level, one entry a line (`KIND NUMBERS... NAME`), as `--level-catalog` lists it.
+struct Catalog {
+    lines: Vec<String>,
+}
+
+impl Catalog {
+    /// The catalogue: the levels folder's catalog.txt, or the disc read again (with `rebuild`, or when there is none),
+    /// and the user's worlds as they are now.
+    fn get(rebuild: bool) -> Result<Catalog, String> {
+        let file = folder().join("catalog.txt");
+        let cached = std::fs::read_to_string(&file).ok().filter(|t| !rebuild && t.lines().next() == Some(CATALOG_HEADER));
+        let mut lines: Vec<String> = match cached {
+            Some(text) => text.lines().skip(1).map(str::to_string).collect(),
+            None => {
+                eprintln!("Reading the disc's worlds for the catalogue (once; kept in {})...", shown(&file));
+                let lines = build()?;
+                let _ = std::fs::create_dir_all(folder());
+                let text = std::iter::once(CATALOG_HEADER.to_string()).chain(lines.iter().cloned()).collect::<Vec<_>>().join("\n") + "\n";
+                if let Err(e) = std::fs::write(&file, text) {
+                    eprintln!("{}: {e}", shown(&file));
+                }
+                lines
+            }
+        };
+        let at = lines.iter().position(|l| !l.starts_with("world ")).unwrap_or(lines.len());
+        lines.splice(at..at, crate::level_editor::user_worlds().into_iter().map(|(p, name)| format!("userworld {p} {name}")));
+        Ok(Catalog { lines })
+    }
+
+    /// The entries of a kind, each with its first `n` numbers.
+    fn numbers(&self, kind: &str, n: usize) -> BTreeSet<Vec<u32>> {
+        self.lines
+            .iter()
+            .filter_map(|l| {
+                let mut w = l.split_whitespace();
+                (w.next() == Some(kind)).then_some(())?;
+                let v: Vec<u32> = w.take(n).map_while(|x| x.parse().ok()).collect();
+                (v.len() == n).then_some(v)
+            })
+            .collect()
+    }
+
+    /// What only the disc knows: the worlds, characters, models, items, chests, breakables, music and lines a level
+    /// names.
+    fn problems(&self, edits: &Edits, lines: &BTreeMap<u32, usize>, pack: u32, out: &mut Vec<le::Problem>) {
+        let worlds: BTreeSet<u32> = self.numbers("world", 1).into_iter().chain(self.numbers("userworld", 1)).map(|v| v[0]).collect();
+        let characters = self.numbers("character", 2);
+        let models = self.numbers("model", 2);
+        let items: BTreeSet<u32> = self.numbers("item", 1).into_iter().map(|v| v[0]).collect();
+        let mut unseen = Vec::new();
+        let everywhere: BTreeSet<u32> = self.lines.iter().filter(|l| l.starts_with("item ") && l.ends_with("(shown in every world)")).filter_map(|l| l.split_whitespace().nth(1)?.parse().ok()).collect();
+        let chests = self.numbers("chest", 2);
+        let breakables = self.numbers("breakable", 2);
+        let music: BTreeSet<u32> = self.numbers("music", 1).into_iter().map(|v| v[0]).collect();
+        let mut line_counts: BTreeMap<u32, u32> = BTreeMap::new();
+        for v in self.numbers("line", 2) {
+            let c = line_counts.entry(v[0]).or_default();
+            *c = (*c).max(v[1] + 1);
+        }
+        let mut err = |id: u32, message: String| out.push(le::Problem { line: lines.get(&id).copied().unwrap_or(0), error: true, message });
+        // A piece named by its kind and id.
+        let who = |id: u32| edits.pieces.get(&id).map_or(format!("{id}"), |p| format!("{} {id}", le::piece_word(p)));
+        let item = |id: u32| items.contains(&id);
+        let world = |p: u32| p == pack || worlds.contains(&p) || (crate::play::quests::is_user_world(p) && path(p).exists());
+        // A user's world's points (doors and go into it).
+        let points_of = |p: u32| -> Option<BTreeSet<u32>> {
+            crate::play::quests::is_user_world(p).then(|| {
+                let (e, _) = Edits::parse(&std::fs::read_to_string(path(p)).unwrap_or_default());
+                e.pieces.iter().filter(|(_, x)| matches!(x, Piece::Point(_))).map(|(k, _)| *k).collect()
+            })
+        };
+        let way = |id: u32, a: &Action, err: &mut dyn FnMut(u32, String)| match *a {
+            Action::Warp { pack: p, .. } | Action::Go { pack: p, .. } if !world(p) => {
+                err(id, format!("{} goes to world {p}, which isn't a world of the disc or one of the user's (--level-catalog world)", who(id)))
+            }
+            Action::Go { pack: p, point } if p != pack && point != 0 && points_of(p).is_some_and(|s| !s.contains(&point)) => {
+                err(id, format!("{} goes to point {point} of world {p}, which has no point {point}", who(id)))
+            }
+            Action::Warp { pack: p, .. } if crate::play::quests::is_user_world(p) => {
+                err(id, format!("{} warps to world {p}, one of the user's: use go {p} POINT (0 is its start)", who(id)))
+            }
+            Action::Line { pack: p, n } => match line_counts.get(&p) {
+                None => err(id, format!("{} shows line {n} of world {p}, which has no lines (--level-catalog line)", who(id))),
+                Some(&c) if n >= c => err(id, format!("{} shows line {n} of world {p}, which has lines 0 to {}", who(id), c - 1)),
+                _ => {}
+            },
+            Action::Give { item: i, .. } | Action::Take { item: i, .. } if !item(i) => {
+                err(id, format!("{} gives or takes item {i}, which the disc doesn't have (--level-catalog item)", who(id)))
+            }
+            _ => {}
+        };
+        for (&id, p) in &edits.pieces {
+            match p {
+                Piece::Added(a) => match a.thing {
+                    Thing::Character { region, ordinal } if !characters.contains(&vec![region, ordinal]) => {
+                        err(id, format!("character {id} is region {region} record {ordinal}, which the disc doesn't have (--level-catalog character)"))
+                    }
+                    Thing::Model { pack: p, object } if !models.contains(&vec![p, object]) => {
+                        err(id, format!("model {id} is object {object} of world {p}, which has no model there (--level-catalog model {p})"))
+                    }
+                    Thing::Item { id: i } if !item(i) => err(id, format!("item {id} is item {i}, which the disc doesn't have (--level-catalog item)")),
+                    Thing::Item { id: i } if crate::play::quests::is_user_world(pack) && !everywhere.contains(&i) => unseen.push(le::Problem {
+                        line: lines.get(&id).copied().unwrap_or(0),
+                        error: false,
+                        message: format!("item {id} is item {i}, whose model is its own world's: it isn't seen in the user's worlds (--level-catalog item every lists the items seen everywhere)"),
+                    }),
+                    _ => {}
+                },
+                Piece::Chest(c) if !chests.contains(&vec![c.pack, c.group]) => {
+                    err(id, format!("chest {id} looks like chest {} of world {}, which isn't one (--level-catalog chest)", c.group, c.pack))
+                }
+                Piece::Breakable(b) if !breakables.contains(&vec![b.pack, b.index]) => {
+                    err(id, format!("breakable {id} is breakable {} of world {}, which isn't one (--level-catalog breakable)", b.index, b.pack))
+                }
+                Piece::Door(d) => way(id, &d.to, &mut err),
+                Piece::Event(e) => {
+                    for a in &e.actions {
+                        way(id, a, &mut err);
+                    }
+                    for t in &e.tests {
+                        if let le::Test::Item { id: i, .. } = t {
+                            if !item(*i) {
+                                err(id, format!("event {id} tests item {i}, which the disc doesn't have (--level-catalog item)"));
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+            let reward = match p {
+                Piece::Chest(c) => Some(c.reward),
+                Piece::Breakable(b) => Some(b.reward),
+                _ => None,
+            };
+            if let Some(le::Reward::Item { id: i, .. }) = reward {
+                if !item(i) {
+                    err(id, format!("{} gives item {i}, which the disc doesn't have (--level-catalog item)", who(id)));
+                }
+            }
+        }
+        out.extend(unseen);
+        if let Some(key) = edits.level.as_ref().and_then(|l| l.music) {
+            if !music.contains(&(key as u32)) {
+                out.push(le::Problem { line: 0, error: true, message: format!("music {key} isn't one of the disc's music records (--level-catalog music)") });
+            }
+        }
+    }
+}
+
+/// The catalogue read from the disc: every world's things (`level_add::world_objects`; a breakable that looks like
+/// one listed before says so), the characters (`dev_spawn::scan`), the items, the movies, and the words the file
+/// uses for looks.
+fn build() -> Result<Vec<String>, String> {
+    let root = std::env::current_dir().map_err(|e| e.to_string())?;
+    let iso = neopets_data::iso_path(&root, None)?;
+    let mut disc = neopets_data::Disc::open(&iso)?;
+    disc.verify_neopets()?;
+    let index = neopets_data::archive::ArchiveIndex::from_disc(&mut disc)?;
+    let play = crate::play::Play::load(&mut disc, &index, crate::PLAY_PACK, crate::PLAY_OUTFIT)?;
+    let mut out = Vec::new();
+    let mut tail = Vec::new();
+    let mut music = BTreeMap::new();
+    let mut looks = std::collections::HashMap::new();
+    for pack in crate::dev_menu::worlds(&play) {
+        let Some(w) = crate::level_add::world_objects(&mut disc, &index, pack) else { continue };
+        let area = w.area.and_then(|m| play.area_name(m)).map(|n| n.trim().to_string()).filter(|n| !n.is_empty()).unwrap_or_else(|| format!("World {pack}"));
+        out.push(format!("world {pack} {area}"));
+        if let Some(k) = w.music {
+            music.entry(k).or_insert_with(|| area.clone());
+        }
+        tail.extend(w.objects.iter().map(|(o, size)| match size {
+            Some([x, y, z]) => format!("model {pack} {o} about {x:.1} x {y:.1} x {z:.1} ({area})"),
+            None => format!("model {pack} {o} ({area})"),
+        }));
+        tail.extend(w.chests.iter().map(|g| format!("chest {pack} {g} ({area})")));
+        for &(i, look) in &w.breakables {
+            match looks.get(&look) {
+                Some((p, k)) => tail.push(format!("breakable {pack} {i} ({area}; looks like breakable {p} {k})")),
+                None => {
+                    looks.insert(look, (pack, i));
+                    tail.push(format!("breakable {pack} {i} ({area})"));
+                }
+            }
+        }
+        tail.extend(w.lines.iter().enumerate().map(|(n, l)| format!("line {pack} {n} {}", l.replace('\n', " / "))));
+    }
+    out.extend(music.iter().map(|(k, area)| format!("music {k} ({area})")));
+    let mut characters = Vec::new();
+    crate::dev_spawn::scan(&mut disc, &index, |list| characters.extend(list));
+    out.extend(characters.iter().map(|c| format!("character {} {} {} ({})", c.region, c.ordinal, c.name, c.group.word())));
+    // An item's model is the game's own (shown in every world) or its world's (none in the user's worlds): as the
+    // game finds it in a world that has no pack of its own.
+    let mut boot = None;
+    for id in 0..1024u16 {
+        let Some(name) = play.debug_item_name(id).filter(|n| !n.trim().is_empty()) else { continue };
+        let everywhere = matches!(crate::item_model(&mut disc, &index, &mut boot, id as u32, crate::play::quests::USER_WORLDS), Ok(Some(m)) if !m.parts.is_empty());
+        out.push(format!("item {id} {} ({})", name.trim(), if everywhere { "shown in every world" } else { "its own world's model" }));
+    }
+    out.extend(tail);
+    if let Ok(names) = neopets_data::archive::verified_boot_program(&mut disc).and_then(|b| neopets_data::movie::names(&b)) {
+        out.extend(names.iter().enumerate().map(|(n, m)| format!("movie {n} {}", m.trim_end_matches(".BIK").replace('\\', "/"))));
+    }
+    out.extend(le::GROUNDS.iter().map(|g| format!("ground {g}")));
+    out.extend((1..=le::SKIES).map(|k| format!("sky {k}")));
+    out.extend(le::PATH_LOOKS.iter().map(|g| format!("pathlook {g}")));
+    out.extend(le::HILL_SHAPES.iter().map(|g| format!("hillshape {g}")));
+    Ok(out)
+}
+
+/// `--level-catalog [KIND] [WORDS...]`: the entries of a kind (all with `all`) holding every word; none, the kinds.
+fn catalog(rest: &[String]) -> i32 {
+    let rebuild = rest.first().is_some_and(|w| w == "rebuild");
+    let cat = match Catalog::get(rebuild) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("The disc couldn't be read: {e}");
+            return 1;
+        }
+    };
+    let Some(kind) = rest.first().filter(|_| !rebuild) else {
+        let mut kinds: BTreeMap<&str, usize> = BTreeMap::new();
+        for l in &cat.lines {
+            *kinds.entry(l.split_whitespace().next().unwrap_or("")).or_default() += 1;
+        }
+        out!("The catalogue's kinds (--level-catalog KIND [WORDS...] lists one; all for every kind):");
+        for (k, n) in kinds {
+            out!("  {k} ({n})");
+        }
+        return 0;
+    };
+    let kind = kind.trim_end_matches('s').to_lowercase();
+    let words: Vec<String> = rest[1..].iter().map(|w| w.to_lowercase()).collect();
+    let mut shown = 0;
+    for l in &cat.lines {
+        let low = l.to_lowercase();
+        if (kind == "all" || low.split_whitespace().next() == Some(kind.as_str())) && words.iter().all(|w| low.split_whitespace().skip(1).any(|x| x == w) || low.contains(w.as_str())) {
+            out!("{l}");
+            shown += 1;
+        }
+    }
+    if shown == 0 {
+        eprintln!("Nothing found (--level-catalog alone lists the kinds)");
+        return 1;
+    }
+    0
+}
+
+/// `--level-script FILE [--show]`: the game started again with the script's commands (NEOPETS_EDITOR_SCRIPT).
+fn script(rest: &[String]) -> i32 {
+    let Some(file) = rest.iter().find(|a| !a.starts_with("--")) else {
+        eprintln!("--level-script FILE [--show]");
+        return 2;
+    };
+    match std::fs::read_to_string(file) {
+        Ok(text) => run_script(&text, rest.iter().any(|a| a == "--show")),
+        Err(e) => {
+            eprintln!("{file}: {e}");
+            2
+        }
+    }
+}
+
+/// `--level-shot WORLD [VIEW...] OUT.png [--show]`: a script that opens the world, writes the ids, sets the view and
+/// takes the picture.
+fn shot(rest: &[String]) -> i32 {
+    let words: Vec<&str> = rest.iter().map(String::as_str).filter(|a| !a.starts_with("--")).collect();
+    let (Some(world), Some(out)) = (words.first().and_then(|w| w.parse::<u32>().ok()), words.last().filter(|w| w.ends_with(".png"))) else {
+        eprintln!("--level-shot WORLD [top|all|camera ID|X Y Z X Y Z] OUT.png [--show]");
+        return 2;
+    };
+    let view = words[1..words.len() - 1].join(" ");
+    let open = if crate::play::quests::is_user_world(world) { format!("world open {world}") } else { format!("world warp {world}\neditor") };
+    let text = format!("{open}\nids on\nview {}\nwait 1.5\nshot {out}\nquit\n", if view.is_empty() { "top" } else { view.as_str() });
+    run_script(&text, rest.iter().any(|a| a == "--show"))
+}
+
+/// The game run again (this program) with a script: in play at the reed field, Dev mode on for the run (not saved),
+/// no movies, a hidden window whose keys and pad still reach the game.
+fn run_script(text: &str, show: bool) -> i32 {
+    let exe = match std::env::current_exe() {
+        Ok(e) => e,
+        Err(e) => {
+            eprintln!("{e}");
+            return 1;
+        }
+    };
+    let mut cmd = std::process::Command::new(exe);
+    cmd.args(["--play", "--pack", "909"]).env("NEOPETS_EDITOR_SCRIPT", text).env("NEOPETS_REED_FIELD", "1").env("NEOPETS_NO_MOVIES", "1").env("NEOPETS_DEV_MODE", "1").env("NEOPETS_BACKGROUND_INPUT", "1");
+    if !show {
+        cmd.env("NEOPETS_HIDDEN_WINDOW", "1");
+    }
+    match cmd.status() {
+        Ok(s) => s.code().unwrap_or(1),
+        Err(e) => {
+            eprintln!("{e}");
+            1
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_catalogue_finds_the_disc_problems() {
+        let cat = Catalog {
+            lines: ["world 909 Farm", "character 914 0 Lucy (npc)", "item 135 Coin (shown in every world)", "model 909 4 (Farm)", "chest 757 1 (Wood)", "breakable 732 3 (Glade)", "line 909 0 A: hi", "line 909 1 B: yo", "music 1207 (Farm)"]
+                .map(str::to_string)
+                .to_vec(),
+        };
+        let text = "neo-rs level 1
+music 99
+add 1 character 914 9 at 0 0 0
+add 2 item 136 at 0 0 0
+add 3 model 909 4 at 0 0 0
+chest 4 757 2 at 0 0 0
+breakable 5 732 3 item 999 1 at 0 0 0
+event 6 enter do line 909 2; line 951 0; give 135 1; warp 1 0; go 91050 7
+door 7 go 909 0 at 0 0 0 size 3 4 1
+";
+        // As a disc world's file (a user's world would also want a start line).
+        let (edits, mut problems) = le::check(text, 91000, false);
+        assert!(problems.is_empty(), "{problems:#?}");
+        cat.problems(&edits, &le::piece_lines(text), 91000, &mut problems);
+        let has = |line: usize, words: &str| problems.iter().any(|p| p.line == line && p.message.contains(words));
+        assert!(has(0, "music 99"), "{problems:#?}");
+        assert!(has(3, "region 914 record 9"), "{problems:#?}");
+        assert!(has(4, "item 136"), "{problems:#?}");
+        assert!(!problems.iter().any(|p| p.line == 5), "{problems:#?}");
+        assert!(has(6, "chest 2 of world 757"), "{problems:#?}");
+        assert!(has(7, "item 999"), "{problems:#?}");
+        assert!(has(8, "which has lines 0 to 1"), "{problems:#?}");
+        assert!(has(8, "world 951, which has no lines"), "{problems:#?}");
+        assert!(has(8, "goes to world 1"), "{problems:#?}");
+        assert!(has(8, "goes to world 91050"), "{problems:#?}");
+        assert!(!problems.iter().any(|p| p.line == 9), "{problems:#?}");
+        assert_eq!(cat.numbers("line", 2).len(), 2);
+    }
+
+    #[test]
+    fn the_summary_counts_the_kinds() {
+        let (e, _) = Edits::parse("neo-rs level 1\nname \"Here\"\ncamera 1 at 0 0 0\ncamera 2 at 0 0 0\nevent 3 enter do heal; save\n");
+        assert_eq!(summary(&e, 91000), "World 91000 \"Here\": 2 cameras, 1 event (2 event actions)");
+    }
+}

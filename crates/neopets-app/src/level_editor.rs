@@ -68,7 +68,7 @@ pub fn stored(pack: u32) -> Edits {
 }
 
 /// Writes a world's edits (through a temporary file, so a crash can't leave half a file); no edits removes the file.
-fn save(pack: u32, edits: &Edits) -> Result<(), String> {
+pub(crate) fn save(pack: u32, edits: &Edits) -> Result<(), String> {
     let file = path(pack);
     if edits.is_empty() {
         return match std::fs::remove_file(&file) {
@@ -452,6 +452,12 @@ pub struct Editor {
     pub models: HashMap<(u32, u32), (Vec3, Vec3)>,
     /// The picked thing's name as the Inspector showed it when renaming began (left as it was, it stays unnamed).
     pub(crate) name_was: String,
+    /// Each piece's id written over it in the view (the scene bar's Piece ids; a script's `ids on`).
+    pub(crate) show_ids: bool,
+    /// When the file was last written or read here, and the seconds to the next look at it (a change by another
+    /// program has it read again).
+    file_time: Option<std::time::SystemTime>,
+    file_check: f32,
 }
 
 impl Editor {
@@ -533,6 +539,7 @@ impl Editor {
         if let Err(e) = save(self.pack, &self.edits) {
             self.say(format!("Couldn't save {}: {e}", path(self.pack).display()));
         }
+        self.file_time = file_time(self.pack);
     }
 
     /// One change, with its undo step, applied to the world and saved.
@@ -1025,7 +1032,7 @@ pub fn editor_keys(
             let pack = play.world.pack;
             let (edits, skipped) = read(pack);
             // The tools and the view's distance stay as they were, and the camera comes back to where Play left it.
-            let (tool, local, pivot, view_dist, played) = (ed.tool, ed.local, ed.pivot, ed.view_dist, ed.played.take());
+            let (tool, local, pivot, view_dist, played, show_ids) = (ed.tool, ed.local, ed.pivot, ed.view_dist, ed.played.take(), ed.show_ids);
             *ed = Editor {
                 open: true,
                 pack,
@@ -1037,6 +1044,8 @@ pub fn editor_keys(
                 local,
                 pivot,
                 view_dist: if view_dist > 0.0 { view_dist } else { 10.0 },
+                show_ids,
+                file_time: file_time(pack),
                 ..default()
             };
             dev.free = played.filter(|(p, _)| *p == pack).map(|(_, f)| f).or_else(|| cameras.iter().next().map(FreeCam::from_transform));
@@ -1103,6 +1112,12 @@ pub fn editor_keys(
     // The free camera stays on while the editor is up.
     if dev.free.is_none() {
         dev.free = cameras.iter().next().map(FreeCam::from_transform);
+    }
+    // The file changed by another program (a text editor, an AI writing it; docs/LEVEL-AI.md) is read again.
+    ed.file_check -= time.delta_secs();
+    if ed.file_check <= 0.0 {
+        ed.file_check = 0.5;
+        reload(&mut ed, play, false);
     }
     // A picked piece taken away (an undo of its adding) is let go.
     {
@@ -2777,6 +2792,9 @@ pub fn editor_mouse(
                     });
                 }
             }
+            ["view", rest @ ..] => script_view(&mut ed, play, &mut dev, camera, ui.size, rest),
+            ["ids", on] => ed.show_ids = *on == "on",
+            ["reload"] => reload(&mut ed, play, true),
             ["camera"] => new_camera(&mut ed, play, cam_t),
             ["camera", "align"] => camera_align(&mut ed, play, cam_t),
             ["camera", "view"] => camera_view(&mut ed, &mut dev),
@@ -3773,6 +3791,286 @@ fn path_mesh(x: &WalkPath, floor: impl Fn(f32, f32, f32) -> Option<f32>) -> Opti
     m.insert_attribute(Mesh::ATTRIBUTE_UV_0, uv);
     m.insert_indices(Indices::U32(ix));
     Some(m)
+}
+
+/// When a world's file was last changed (None when it has none).
+fn file_time(pack: u32) -> Option<std::time::SystemTime> {
+    std::fs::metadata(path(pack)).ok()?.modified().ok()
+}
+
+/// The file read again when another program (a text editor, an AI writing it) changed it since the editor last wrote
+/// or read it, with an undo step; `force`: read it anyway (a script's `reload`).
+fn reload(ed: &mut Editor, play: &mut crate::play::Play, force: bool) {
+    let t = file_time(ed.pack);
+    if !force && (t.is_none() || t == ed.file_time) {
+        return;
+    }
+    ed.file_time = t;
+    let (edits, skipped) = read(ed.pack);
+    if edits == ed.edits {
+        if force {
+            ed.say("The file has nothing new");
+        }
+        return;
+    }
+    ed.undo.push(std::mem::replace(&mut ed.edits, edits));
+    ed.redo.clear();
+    ed.skipped = skipped;
+    ed.apply(play);
+    let file = path(ed.pack);
+    ed.say(if skipped > 0 {
+        format!("{} changed and was read again; {skipped} lines couldn't be read and were left out (Ctrl+Z goes back)", file.display())
+    } else {
+        format!("{} changed and was read again (Ctrl+Z goes back)", file.display())
+    });
+}
+
+/// The editor's view for a script (docs/LEVEL-AI.md): `top` from above and `all` from above at a slant, the level's
+/// pieces (around the hero when it has none) filling the scene between the panels, `camera ID` through a camera, or
+/// `X Y Z X Y Z` from a point at a point. Seen from above, +x is to the right and +z down the picture.
+fn script_view(ed: &mut Editor, play: &crate::play::Play, dev: &mut DevMenu, camera: &Camera, size: Vec2, words: &[&str]) {
+    let num: Vec<f32> = words.iter().filter_map(|w| w.parse().ok()).collect();
+    let (eye, at) = match words {
+        ["camera", id] => {
+            let Some(Piece::Camera(k)) = id.parse().ok().and_then(|id: u32| ed.edits.pieces.get(&id)) else {
+                ed.say(format!("There is no camera {id}"));
+                return;
+            };
+            let eye = Vec3::from(k.place.at);
+            (eye, eye + Vec3::from(k.place.axes()[2]) * 10.0)
+        }
+        [_, _, _, _, _, _] if num.len() == 6 => (Vec3::new(num[0], num[1], num[2]), Vec3::new(num[3], num[4], num[5])),
+        ["top"] | ["all"] => {
+            let mut spots: Vec<(Vec3, f32)> = Vec::new();
+            let mut take = |p: Vec3, r: f32| spots.push((p, r));
+            for p in ed.edits.pieces.values() {
+                let place = p.place();
+                let reach = match p {
+                    // An event with no area has no place.
+                    Piece::Event(e) if e.trigger != neopets_sim::level_edit::Trigger::Area => continue,
+                    Piece::Solid(_) | Piece::Hill(_) | Piece::Water(_) | Piece::Event(_) | Piece::Door(_) => place.size[0].max(place.size[2]) * 0.5,
+                    _ => 1.0,
+                };
+                take(Vec3::from(place.at), reach);
+                if let Piece::Path(x) = p {
+                    for q in x.world_points() {
+                        take(Vec3::from(q), x.width * 0.5);
+                    }
+                }
+            }
+            if let Some(s) = ed.edits.start {
+                take(Vec3::from(s.at), 1.0);
+            }
+            if spots.is_empty() {
+                spots.push((Vec3::from(play.player.loco.position()), 20.0));
+            }
+            let lo = spots.iter().fold(Vec3::splat(f32::MAX), |a, (p, r)| a.min(*p - Vec3::new(*r, 0.0, *r)));
+            let hi = spots.iter().fold(Vec3::splat(f32::MIN), |a, (p, r)| a.max(*p + Vec3::new(*r, 0.0, *r)));
+            // A box round it all, at least 16 across and as high as a character.
+            let c = (lo + hi) * 0.5;
+            let half = Vec3::new(((hi.x - lo.x) * 0.5).max(8.0) + 1.0, 0.0, ((hi.z - lo.z) * 0.5).max(8.0) + 1.0);
+            let corners: Vec<Vec3> = (0..8)
+                .map(|k| Vec3::new(if k & 1 == 0 { c.x - half.x } else { c.x + half.x }, if k & 2 == 0 { lo.y } else { hi.y + 3.0 }, if k & 4 == 0 { c.z - half.z } else { c.z + half.z }))
+                .collect();
+            // The scene's part of the window (between the panels) in the view's -1 to 1, its middle, and how far a
+            // point one ahead is from the middle at its edge (the camera's own projection).
+            let p = camera.clip_from_view();
+            let (th, tv) = (1.0 / p.x_axis.x.abs().max(1e-3), 1.0 / p.y_axis.y.abs().max(1e-3));
+            let size = size.max(Vec2::ONE);
+            let (x0, x1) = (ui::HIER_W / size.x * 2.0 - 1.0, (size.x - ui::INSP_W) / size.x * 2.0 - 1.0);
+            let (y0, y1) = (1.0 - (size.y - ui::STATUS_H - ui::PROJ_H) / size.y * 2.0, 1.0 - (ui::TOOLBAR_H + ui::TAB_H) / size.y * 2.0);
+            let (mx, my) = ((x0 + x1) * 0.5, (y0 + y1) * 0.5);
+            // Straight down as near as the free camera turns (+x to the right, +z down the picture), or from the +z
+            // side at a slant.
+            let f = if words == ["top"] {
+                Vec3::new(0.0, -(1.5f32.sin()), -(1.5f32.cos()))
+            } else {
+                let (yaw, pitch) = (210f32.to_radians(), 35f32.to_radians());
+                Vec3::new(yaw.sin() * pitch.cos(), -pitch.sin(), yaw.cos() * pitch.cos())
+            };
+            let right = f.cross(Vec3::Y).normalize();
+            let up = right.cross(f);
+            // The middle of the box at the scene's middle, as near as every corner stays in the scene.
+            let fits = |d: f32| {
+                corners.iter().all(|k| {
+                    let v = *k - c;
+                    let z = d + v.dot(f);
+                    let nx = (v.dot(right) + d * mx * th) / (z * th);
+                    let ny = (v.dot(up) + d * my * tv) / (z * tv);
+                    z > 0.5 && nx >= x0 + 0.03 && nx <= x1 - 0.03 && ny >= y0 + 0.03 && ny <= y1 - 0.03
+                })
+            };
+            let (mut near, mut far) = (1.0f32, 20000.0f32);
+            for _ in 0..40 {
+                let d = (near + far) * 0.5;
+                if fits(d) {
+                    far = d;
+                } else {
+                    near = d;
+                }
+            }
+            let eye = c - far * (f + right * mx * th + up * my * tv);
+            (eye, eye + f * far)
+        }
+        _ => {
+            ed.say("view top, view all, view camera ID or view X Y Z X Y Z");
+            return;
+        }
+    };
+    dev.free = Some(FreeCam::looking(eye, at));
+    ed.view_dist = (at - eye).length().max(1.0);
+}
+
+/// The level tools' script run (NEOPETS_EDITOR_SCRIPT), its place and what it waits for.
+#[derive(Default)]
+pub struct ScriptRun {
+    lines: std::collections::VecDeque<String>,
+    /// When the next line runs (none until the game is up), a world being loaded (its number, since when), the keys
+    /// pressed last frame (let go now), when the game ends, and whether it has.
+    next: Option<f32>,
+    load: Option<(u32, f32)>,
+    held: Vec<KeyCode>,
+    quit_at: Option<f32>,
+    over: bool,
+}
+
+/// A script's key by name: a letter, a digit, F1 to F12, or Enter, Escape, Insert, Delete, Tab, Space, Backspace,
+/// Up, Down, Left, Right.
+fn script_key(k: &str) -> Option<KeyCode> {
+    use KeyCode::*;
+    const LETTERS: [KeyCode; 26] = [KeyA, KeyB, KeyC, KeyD, KeyE, KeyF, KeyG, KeyH, KeyI, KeyJ, KeyK, KeyL, KeyM, KeyN, KeyO, KeyP, KeyQ, KeyR, KeyS, KeyT, KeyU, KeyV, KeyW, KeyX, KeyY, KeyZ];
+    const DIGITS: [KeyCode; 10] = [Digit0, Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7, Digit8, Digit9];
+    const F: [KeyCode; 12] = [F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12];
+    Some(match k {
+        "Enter" => Enter,
+        "Escape" => Escape,
+        "Insert" => Insert,
+        "Delete" => Delete,
+        "Tab" => Tab,
+        "Space" => Space,
+        "Backspace" => Backspace,
+        "Up" => ArrowUp,
+        "Down" => ArrowDown,
+        "Left" => ArrowLeft,
+        "Right" => ArrowRight,
+        k if k.len() == 1 && k.as_bytes()[0].is_ascii_alphabetic() => LETTERS[(k.as_bytes()[0].to_ascii_uppercase() - b'A') as usize],
+        k if k.len() == 1 && k.as_bytes()[0].is_ascii_digit() => DIGITS[(k.as_bytes()[0] - b'0') as usize],
+        k => *F.get(k.strip_prefix('F')?.parse::<usize>().ok()?.checked_sub(1)?)?,
+    })
+}
+
+/// NEOPETS_EDITOR_SCRIPT: the level tools' script (`--level-script`, `--level-shot`; docs/LEVEL-AI.md), one command
+/// a line, each a moment after the last once the game is up. `wait`, `shot`, `quit`, `log`, `pad`, `key`, `editor`,
+/// `world open` and `world warp` are taken here; the rest go to the editor as NEOPETS_EDITOR_TEST's actions (they
+/// wait until it is open). After the last line the game ends.
+#[allow(clippy::too_many_arguments)]
+pub fn editor_script(
+    mut commands: Commands,
+    time: Res<Time<bevy::time::Real>>,
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+    mut ed: ResMut<Editor>,
+    play: Option<ResMut<PlayState>>,
+    dev: Res<DevMenu>,
+    mut exit: MessageWriter<AppExit>,
+    mut run: Local<Option<ScriptRun>>,
+) {
+    use bevy::render::view::screenshot::{Screenshot, save_to_disk};
+    let run = run.get_or_insert_with(|| match std::env::var("NEOPETS_EDITOR_SCRIPT") {
+        Ok(text) => ScriptRun { lines: text.lines().map(|l| l.trim().to_string()).collect(), ..default() },
+        Err(_) => ScriptRun { over: true, ..default() },
+    });
+    if run.over {
+        return;
+    }
+    for k in run.held.drain(..) {
+        keys.release(k);
+    }
+    let now = time.elapsed_secs();
+    if let Some(t) = run.quit_at {
+        if now >= t {
+            run.over = true;
+            exit.write(AppExit::Success);
+        }
+        return;
+    }
+    let Some(mut play) = play else { return };
+    let play = &mut play.play;
+    let next = *run.next.get_or_insert(now + 1.5);
+    if now < next {
+        return;
+    }
+    if let Some((pack, since)) = run.load {
+        let there = play.world.pack == pack && dev.warp.is_none() && play.edit_warp.is_none() && play.edit_go.is_none();
+        if !there && now - since < 60.0 {
+            return;
+        }
+        if !there {
+            println!("script: world {pack} didn't load");
+        }
+        run.load = None;
+        run.next = Some(now + 1.5);
+        return;
+    }
+    let Some(line) = run.lines.pop_front() else {
+        run.quit_at = Some(now + 1.5);
+        return;
+    };
+    run.next = Some(now + 0.3);
+    let words: Vec<&str> = line.split_whitespace().collect();
+    match words.as_slice() {
+        [] => run.next = Some(now),
+        [w, ..] if w.starts_with('#') => run.next = Some(now),
+        ["wait", s] => run.next = Some(now + s.parse::<f32>().unwrap_or(1.0).clamp(0.0, 600.0)),
+        ["shot", ..] => {
+            let file = line["shot".len()..].trim().to_string();
+            if let Some(dir) = std::path::Path::new(&file).parent().filter(|d| !d.as_os_str().is_empty()) {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            println!("script: picture {file}");
+            commands.spawn(Screenshot::primary_window()).observe(save_to_disk(file));
+            run.next = Some(now + 0.5);
+        }
+        ["quit"] => run.quit_at = Some(now + 1.5),
+        ["log", ..] => println!("script: {}", line["log".len()..].trim()),
+        ["pad", b, rest @ ..] => {
+            let s = rest.first().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0).clamp(0.0, 600.0);
+            if !crate::bindings::script_pad(b, s) {
+                println!("script: there is no pad button {b}");
+            }
+            run.next = Some(now + 0.3 + s);
+        }
+        ["key", k] => match script_key(k) {
+            Some(k) => {
+                keys.press(k);
+                run.held.push(k);
+            }
+            None => println!("script: there is no key {k}"),
+        },
+        ["editor"] => {
+            ed.reopen = true;
+            run.next = Some(now + 1.0);
+        }
+        ["world", "open", n] => match n.parse::<u32>() {
+            Ok(n) if crate::play::quests::is_user_world(n) => {
+                play.enter_user_world(n, None);
+                ed.reopen = true;
+                run.load = Some((n, now));
+            }
+            _ => println!("script: {n} isn't one of the user's worlds (91000 and up; world warp goes to the disc's)"),
+        },
+        ["world", "warp", n, rest @ ..] => match n.parse::<u32>() {
+            Ok(n) => {
+                play.edit_warp = Some((n, rest.first().and_then(|v| v.parse().ok()).unwrap_or(0)));
+                run.load = Some((n, now));
+            }
+            Err(_) => println!("script: world warp NUMBER [ENTRY]"),
+        },
+        ["play"] | ["world", "new"] => {
+            ed.test_do.push(line.clone());
+            run.next = Some(now + 2.0);
+        }
+        _ => ed.test_do.push(line.clone()),
+    }
 }
 
 /// NEOPETS_EDITOR_TEST="9:at 0.5 0.6;9.2:down;9.6:at 0.55 0.6;10:up;11:wheel 1;12:box" (diagnostic): the editor's

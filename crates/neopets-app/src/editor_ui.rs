@@ -96,6 +96,7 @@ pub(crate) enum Hit {
     Help,
     Close,
     Hidden,
+    Ids,
     Create,
     CreateBox,
     CreateRamp,
@@ -520,6 +521,7 @@ pub(crate) fn spawn(commands: &mut Commands) {
                 t.spawn((Text::new("Scene"), font(12.0), TextColor(TEXT), TextLayout::no_wrap()));
             });
             s.spawn(Node { height: px(TAB_H), align_items: AlignItems::Center, padding: UiRect::right(px(2)), ..default() }).with_children(|r| {
+                button(r, "Piece ids", Hit::Ids, None);
                 button(r, "", Hit::Hidden, Some(Txt::Hidden));
             });
         });
@@ -935,6 +937,90 @@ pub(crate) fn spawn_play_hint(commands: &mut Commands) {
                 b.spawn((Text::new("Playing from the level editor: Ctrl+P or Insert goes back"), font(13.0), TextColor(Color::WHITE), TextLayout::no_wrap()));
             });
         });
+}
+
+/// A piece's id and kind written over it in the view (the scene bar's Piece ids, a script's `ids on`), so a picture
+/// shows which line of the file is which.
+#[derive(Component)]
+pub struct IdLabel(usize);
+
+/// The id labels, one for each piece in front of the camera in the scene view, made as they are needed and hidden
+/// when not.
+pub fn sync_id_labels(
+    mut commands: Commands,
+    ed: Res<Editor>,
+    ui: Res<EditorUi>,
+    cameras: Query<(&Camera, &GlobalTransform), With<Orbit>>,
+    mut labels: Query<(&IdLabel, &mut Node, &mut Text, &mut Visibility)>,
+) {
+    let mut want: Vec<(Vec2, String)> = Vec::new();
+    if let Some((camera, cam)) = cameras.iter().next().filter(|_| ed.open && ed.show_ids) {
+        let (lo, hi) = (Vec2::new(HIER_W, TOOLBAR_H + TAB_H), Vec2::new(ui.size.x - INSP_W - 70.0, ui.size.y - STATUS_H - PROJ_H - 16.0));
+        let start = ed.edits.start.map(|s| (Vec3::from(s.at) + Vec3::Y * 3.8, "start".to_string()));
+        let pieces = ed.edits.pieces.iter().filter_map(|(id, p)| {
+            let place = p.place();
+            let lift = match p {
+                // An event with no area has no place.
+                Piece::Event(e) if e.trigger != neopets_sim::level_edit::Trigger::Area => return None,
+                Piece::Added(a) => match a.thing {
+                    neopets_sim::level_edit::Thing::Character { .. } => 3.2,
+                    neopets_sim::level_edit::Thing::Item { .. } => 1.2,
+                    neopets_sim::level_edit::Thing::Model { .. } => 0.5,
+                },
+                Piece::Solid(_) | Piece::Door(_) | Piece::Event(_) => place.size[1],
+                _ => 0.6,
+            };
+            Some((Vec3::from(place.at) + Vec3::Y * lift, format!("{id} {}", neopets_sim::level_edit::piece_word(p))))
+        });
+        for (at, s) in start.into_iter().chain(pieces) {
+            if (at - cam.translation()).dot(cam.forward().as_vec3()) <= 0.1 {
+                continue;
+            }
+            let Ok(mut v) = camera.world_to_viewport(cam, at) else { continue };
+            // Labels that would cover each other are put one under the other.
+            for _ in 0..12 {
+                if !want.iter().any(|(w, _)| (w.x - v.x).abs() < 60.0 && (w.y - v.y).abs() < 14.0) {
+                    break;
+                }
+                v.y += 15.0;
+            }
+            if v.cmpge(lo).all() && v.cmple(hi).all() {
+                want.push((v, s));
+            }
+        }
+    }
+    let mut have: Vec<_> = labels.iter_mut().collect();
+    have.sort_by_key(|(l, ..)| l.0);
+    let made = have.len();
+    for (k, (_, mut node, mut text, mut vis)) in have.into_iter().enumerate() {
+        match want.get(k) {
+            Some((v, s)) => {
+                if node.left != px(v.x) || node.top != px(v.y) {
+                    node.left = px(v.x);
+                    node.top = px(v.y);
+                }
+                if text.0 != *s {
+                    text.0 = s.clone();
+                }
+                vis.set_if_neq(Visibility::Inherited);
+            }
+            None => {
+                vis.set_if_neq(Visibility::Hidden);
+            }
+        }
+    }
+    for (k, (v, s)) in want.into_iter().enumerate().skip(made) {
+        commands.spawn((
+            IdLabel(k),
+            EditorPanel,
+            Text::new(s),
+            font(11.0),
+            TextColor(Color::WHITE),
+            TextLayout::no_wrap(),
+            BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.65)),
+            Node { position_type: PositionType::Absolute, left: px(v.x), top: px(v.y), padding: UiRect::horizontal(px(3)), ..default() },
+        ));
+    }
 }
 
 /// The scene gizmo's middle on the screen: the top right of the scene view.
@@ -1684,6 +1770,11 @@ pub fn ui_input(
         Hit::Help => ed.help = !ed.help,
         Hit::Close => ed.leave = true,
         Hit::Hidden => toggle_hidden(&mut ed, play),
+        Hit::Ids => {
+            ed.show_ids = !ed.show_ids;
+            let on = ed.show_ids;
+            ed.say(if on { "Each piece's id is written over it" } else { "The ids are hidden" });
+        }
         Hit::Create => ui.menu = !ui.menu,
         Hit::CreateBox | Hit::CreateRamp => {
             new_solid(&mut ed, play, &camera, if hit == Hit::CreateRamp { Shape::Ramp } else { Shape::Box });
@@ -2416,6 +2507,7 @@ pub fn ui_show(
             Hit::Tool(t) => pressed(ed.tool == t),
             Hit::Help => pressed(ed.help),
             Hit::Hidden => pressed(ed.show_hidden),
+            Hit::Ids => pressed(ed.show_ids),
             Hit::Create => pressed(ui.menu),
             Hit::Pivot | Hit::Space | Hit::Play | Hit::Step | Hit::Close | Hit::Reset | Hit::Floor | Hit::Copy | Hit::Delete => pressed(false),
             Hit::EvShape | Hit::EvOnce | Hit::ActKind(_) | Hit::ActDel(_) | Hit::ActAdd | Hit::TestKind(_) | Hit::TestOp(_) | Hit::TestDel(_) | Hit::TestAdd | Hit::CreateEventWhen | Hit::CreatePoint | Hit::CreateWorld | Hit::WorldGround | Hit::WorldSky | Hit::WorldStart => pressed(false),

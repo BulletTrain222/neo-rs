@@ -291,7 +291,39 @@ names a piece. `music KEY` (a user's world) is a disc world's music record's key
      off, and the view goes back to the hero's camera as after the game's own cutscenes.
    - **Movie**: one of the disc's 92 movies (SPEC-0026), played as the game plays one (it goes on the game's movie
      list and on the movie viewer's list as seen); the Inspector names it by its file.
-12. **Later:** see "Toward the whole game" below for the order.
+12. **Made for AIs too** (built 2026-12-09, the user's "make it ai friendly where a ai could use this editor to make a
+   new level super easily"): everything the editor does can be done by writing the file and running the tools, with
+   no mouse. `docs/LEVEL-AI.md` is the guide (the way to work, units and axes, every kind of line, recipes, scripts,
+   a checklist; a test fails if it misses a kind of line or action), printed by `neopets-app --level-help`. The
+   tools (`level_tools.rs`):
+   - `--level-new "NAME"`: the next free world of the user's, with a name and a start; prints its number and file.
+   - `--level-check WORLD|FILE`: each problem as `FILE:LINE: error|warning: ...`, saying what to write instead, then a
+     summary of what the level has; exit code 1 on errors. Beyond the lines that can't be read
+     (`level_edit::check`): ids used twice; a talk, pickup or defeat that doesn't name an added character or item;
+     show and hide of something that isn't added; cameras, points, paths and water's way back that aren't there;
+     quests tested or finished that nothing starts, values tested or shown that nothing sets; events with nothing to
+     do; pieces off a user's world's floor; hills in a disc world. Against the disc (the catalogue): characters,
+     models, items, chests, breakables, music, worlds, lines of text, points in other user worlds, and items whose
+     model is their own world's (not seen in the user's worlds).
+   - `--level-catalog [KIND] [WORDS]`: what the disc has, with the numbers a file uses: worlds (with their names),
+     the user's worlds, characters (enemy, townsfolk or other), items (and whether they are seen in every world),
+     models (with their sizes), chests, breakables (a look-alike says which it looks like), music, every world's
+     lines of text, the 92 movies, and the grounds, skies, path looks and hill shapes. Read from the disc once (about
+     two seconds) and kept in the levels folder as `catalog.txt`; `--level-catalog rebuild` reads it again.
+   - `--level-script FILE [--show]`: the game run (a hidden window unless `--show`; Dev mode on for the run, not
+     saved) with a script's commands: open a world, open the editor, play, press or hold the pad's buttons and
+     sticks (walking, the camera), press keys, set the editor's view (`view top`, `view all`, `view camera ID`, from
+     a point at a point), write the ids, take pictures, and the editor's own test commands. Commands that load a
+     world wait for it; the game ends after the last one.
+   - `--level-shot WORLD [top|all|camera ID|X Y Z X Y Z] OUT.png`: a picture of a world (from above unless asked),
+     the level filling the scene between the panels, with each piece's id and kind written over it.
+   - In the editor: **Piece ids** on the scene bar writes each piece's id and kind over it (and "start" over the
+     start), and the file is read again when another program changes it (a text editor or an AI; looked at twice a
+     second while the editor is open, with an undo step and a note).
+   - Tried from the guide alone (2026-12-09): two new worlds (a quest giver, three motes, one on a platform up a
+     ramp, a reward, an arrival cutscene with a cut and a glide, doors both ways, a chest), checked, pictured and
+     played by script through the cutscene, the talk, the quest's start and the door.
+13. **Later:** see "Toward the whole game" below for the order.
 
 ## Toward the whole game
 
@@ -521,6 +553,13 @@ test cursor (NEOPETS_EDITOR_TEST) clicks them as the mouse does.
 
 ## Known limits
 
+- **Scripts are timed, not watched.** A script's commands run a moment apart (a world's load is waited for); one that
+  depends on the game (a text box being up, the hero having arrived) needs a `wait` long enough. The left stick walks
+  the way the camera looks, so a walk to a spot is a guess to check with a picture.
+- **The file read again while the editor is open** drops lines it can't read (the note says how many); the next
+  change made in the editor writes the file without them. Check a file before the editor is open on it.
+- **Items in the user's worlds.** An item whose model is its own world's (most story items) isn't seen in the user's
+  worlds; the catalogue marks the ones seen everywhere and the checker warns.
 - **Floors and walls that move with an object.** A placed object's floors and walls inside the
   level's ground grid follow it only within the grid cells that list them. Moved far, the
   object keeps its look but loses that floor. The editor doesn't warn about this yet.

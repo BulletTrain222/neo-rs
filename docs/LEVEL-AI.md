@@ -1,0 +1,236 @@
+# Making levels: a guide for AIs (and people)
+
+A level is a plain text file, one thing per line. You write the file; the tools check it, show you a picture of it,
+and play it. Nothing here needs the mouse. This guide is complete: every kind of line and every command is below.
+`neopets-app --level-help` prints it.
+
+## The way to work
+
+1. **Make a world**: `neopets-app --level-new "Windy Meadow"` prints its number and file, for example
+   `91003 private/levels/91003.txt`. The user's worlds are 91000 to 91999 and start as a flat 1200 by 1200 floor.
+   (A file named after a world of the disc, such as `private/levels/909.txt`, changes that world instead.)
+2. **Find what to put in it**: `neopets-app --level-catalog` lists the kinds; `--level-catalog item coin`,
+   `--level-catalog character enemy`, `--level-catalog line 909` give the numbers the file uses.
+3. **Write the file** (the lines below). Add to it in small steps.
+4. **Check it**: `neopets-app --level-check 91003`. Each problem comes as `FILE:LINE: error|warning: what and how to
+   fix it`. The exit code is 1 while there are errors. Fix every error; read every warning.
+5. **Look at it**: `neopets-app --level-shot 91003 top private/shots/top.png` (a picture from above with each
+   piece's id written on it). `all` instead of `top` looks from the side, `camera 5` through camera 5, and
+   `X Y Z X Y Z` from a point at a point. Open the picture and look.
+6. **Play it**: write a script (below) that opens the world, plays it, presses buttons and takes pictures:
+   `neopets-app --level-script private/shots/try.txt`. Add `--show` to watch it in a window.
+
+While the editor is open in the game, it reads the file again whenever the file changes, so a person can watch
+what you write. The editor writes the file itself when someone changes the level in it (in its own order and
+without `#` comments).
+
+## The world
+
+- **Units and axes**: y is up. The hero is 3.5 tall. A user's world's floor is at y 0 and reaches 600 each way from
+  0 0 (x and z from -600 to 600). Keep things on it.
+- **Places**: `at X Y Z` is where a piece stands: for boxes, ramps, walls, doors, event areas and water it is the
+  middle of the piece's bottom. `turn YAW PITCH ROLL` is in degrees: yaw turns about y (0 faces +z, 90 faces +x,
+  180 faces -z, -90 faces -x), pitch tips it (a positive pitch looks down), roll leans it. `size X Y Z` is the
+  piece's width, height and depth for solids, areas, doors, hills and water, and a scale (1 is the disc size) for
+  models. `at`, `turn` and `size` may each be left out (0 0 0, 0 0 0 and 1 1 1).
+- **Distances**: a door is about 3 wide and 4 high. A ramp steeper than about 25.8 degrees can't be walked up.
+  Something 40 away is far; 100 is across a big field.
+- **Ids**: every piece has its own id, a whole number from 1 (all kinds share the numbers). Events name pieces by
+  id. Give each new piece the next free number.
+- **In the pictures**: `view top` has +x to the right and +z down the picture; the gizmo in the top right corner
+  shows the axes (x red, y green, z blue).
+
+## The file
+
+The first line is `neo-rs level 1`. Empty lines and lines starting with `#` are passed over. Words with spaces
+go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box and `\\` a backslash.
+
+### A user's world's settings
+
+- `name "World name"`: shown on the map and in the editor.
+- `ground stone|grass|sand|snow|dirt|dark`: the floor's look.
+- `sky 1|2|3`.
+- `music KEY`: one of the disc's music records (`--level-catalog music`).
+- `start at X Y Z turn YAW 0 0`: where the hero arrives.
+
+### A disc world's own things
+
+- `object N at ... turn ... size ...` moves object N of the disc world; `object N hide` hides it.
+- `scenery TREE LEAF PIECE at ...` or `... hide` moves or hides a piece of the world's scenery (the editor finds
+  these numbers; you rarely write them by hand).
+
+### Pieces
+
+- `add ID model PACK OBJECT at ... turn ... size ...`: a copy of a model from a disc world (looks only, no floor).
+- `add ID character REGION RECORD at ... turn ... [walks PATH] [hide]`: a character from the disc with the game's
+  own behaviour: townsfolk stand and talk, enemies fight. `walks PATH` walks it along path PATH.
+- `add ID item ITEM at ...`: an item lying on the ground; the hero picks it up. Some items look the same in every
+  world (potions, weapons, money, food, most neggs and motes: `--level-catalog item every`); the others are a world's
+  own and aren't seen in the user's worlds (`--level-check` warns), though `give`, `take` and tests use any item.
+- `solid ID box|ramp at ... turn ... size W H D [invisible]`: something to stand on and walk into. A ramp rises
+  along its depth (z). `invisible`: an invisible wall.
+- `point ID at ... turn YAW 0 0`: an entry point (doors and `go` arrive at it).
+- `path ID LOOK width W [loop] at ... points X Y Z X Y Z ...`: a walking path through 2 to 64 points (in the
+  path's own frame: `at` moves them all). Looks: `dirt`, `gravel`, `sand`, `stone`, `cobbles`, `planks`, `grass`,
+  `snow`. Width 0.25 to 40. `loop` joins its ends.
+- `savepoint ID at ...`: the game's save point.
+- `door ID go PACK POINT [exit] at ... turn ... size 3 4 1`: standing in it shows "Enter" (or "Exit"); Square
+  takes the hero to point POINT of world PACK (0 is that world's start). `door ID warp PACK ENTRY ...` goes to an
+  entry record of a disc world instead.
+- `chest ID PACK GROUP [item ITEM COUNT | money N] at ... turn ...`: a chest that looks like chest GROUP of disc
+  world PACK (`--level-catalog chest`) and gives what you say. Its turn is the way the hero faces to open it.
+- `breakable ID PACK INDEX [item ITEM COUNT | money N] [once] at ... turn ...`: one of the disc's breakables
+  (`--level-catalog breakable`), broken by the game's rules; `once`: it stays broken.
+- `hill ID round|flat|dip|pit at X 0 Z turn YAW 0 0 size WIDTH HEIGHT DEPTH`: raises or lowers a user's world's
+  floor (hills add up where they meet). Not in a disc world.
+- `water ID wade|deep [back POINT] at ... size W 1 D`: a sheet of water. `wade`: walked through (too deep, over 2.3
+  deeper than the hero, drowns him). `deep`: deadly water; the hero comes back at point POINT (0: the start) with
+  5 health less, or with no `back` the game is over. Put water in a dip or a pit.
+- `camera ID [fov DEGREES] at X Y Z turn YAW PITCH ROLL`: a view for cutscenes (field of view 10 to 120, 50 when
+  left out).
+- `name ID "Name"` (after the piece's line): the piece's name in the editor.
+
+### Events
+
+`event ID TRIGGER [at ... turn ... size ...] [once [ever]] [if TEST and TEST ...] do ACTION; ACTION; ...`
+
+Triggers (what sets it off):
+- `box`, `cylinder`: the hero walks into its area (give it `at` and `size`).
+- `talk ID`: the hero talks to added character ID (Square beside it).
+- `pickup ID`: the hero picks up added item ID.
+- `defeat ID`: added character ID is defeated.
+- `enter`: the hero comes into the world.
+- `when`: its tests come true (it runs again only after they stop holding).
+
+`once`: the first time each visit; `once ever`: the first time in the saved game. Left out: every time.
+
+Tests (all must hold):
+- `flag N on|off`: one of the game's story flags (they are the game's own story: use values for your own).
+- `value NAME OP N`: a number you keep (0 until set). OP is one of `=`, `!=`, `<`, `<=`, `>`, `>=`.
+- `item ITEM OP N`: how many of an item the hero carries.
+- `money OP N`: the hero's NeoPoints.
+- `quest "Name" new|active|done`.
+
+Actions (in order):
+- `text "Words"`: a text box. `say "Who" "Words"`: with a speaker. `{NAME}` in the words shows value NAME.
+- `line PACK N`: line N of disc world PACK's own text, as the game shows it (`--level-catalog line PACK`).
+- `show ID`, `hide ID`: an added model, character or item.
+- `flag N on|off`, `set NAME N`, `add NAME N` (N may be below 0).
+- `give ITEM N`, `take ITEM N`, `money N` (NeoPoints, below 0 takes), `heal` (health and magic full).
+- `quest "Name" "What to do"`: starts a quest or changes its step (shown on the screen); `done "Name"` ends it.
+- `wait SECONDS`: the next action waits.
+- `warp PACK ENTRY`, `go PACK POINT`: to another world or a point.
+- `save`: the save screen.
+- `camera ID`: the view cuts to camera ID (`camera ID look`: it turns to keep the hero in the middle);
+  `glide ID SECONDS`: the view moves to camera ID (the next action waits for it); `camera off`: back to the
+  hero's camera. While a shot is up the hero waits; it ends by itself when the event's actions are done.
+- `movie N`: one of the disc's 92 movies (`--level-catalog movie`).
+
+## Recipes
+
+The numbers of characters, items and chests in these recipes are examples from the disc's catalogue: look up your
+own with `--level-catalog`, and `--level-check` says when one isn't on the disc.
+
+A quest giver and a quest to collect three neggs:
+
+```text
+neo-rs level 1
+name "Negg field"
+ground grass
+sky 1
+start at 0 0 0 turn 0 0 0
+add 1 character 914 0 at 4 0 8 turn 180 0 0
+name 1 "Lucy"
+add 2 item 153 at -10 0 20
+add 3 item 153 at 0 0 35
+add 4 item 153 at 12 0 22
+event 5 talk 1 if quest "Neggs" new do say "Lucy" "Please find my 3 speckled neggs!"; quest "Neggs" "Neggs found: {neggs}/3"
+event 6 pickup 2 do add neggs 1
+event 7 pickup 3 do add neggs 1
+event 8 pickup 4 do add neggs 1
+event 9 when if value neggs >= 3 and quest "Neggs" active do done "Neggs"; money 100; text "All 3 neggs! +100 NeoPoints"
+```
+
+A cutscene when the hero arrives:
+
+```text
+neo-rs level 1
+start at 0 0 0
+solid 1 box at 0 0 20 size 4 8 4
+camera 2 at 0 8 -14 turn 0 20 0
+camera 3 fov 35 at 18 4 20 turn -90 0 0
+event 4 enter once ever do camera 2; wait 1.5; text "A strange stone..."; glide 3 2.5; wait 1; camera 2 look; wait 1
+```
+
+Two worlds joined by doors (world 91001's file has a door back to point 3 here):
+
+```text
+neo-rs level 1
+start at 0 0 0
+point 3 at 0 0 30 turn 180 0 0
+door 4 go 91001 0 at 0 0 40 turn 180 0 0 size 3 4 1
+```
+
+An arena behind invisible walls, opened when the enemy falls (look up an enemy with `--level-catalog character
+enemy`; `add 6 character REGION RECORD ...`):
+
+```text
+neo-rs level 1
+start at 0 0 -30
+solid 1 box at 0 0 20 size 40 6 1 invisible
+solid 2 box at 0 0 -20 size 40 6 1 invisible
+solid 3 box at 20 0 0 turn 90 0 0 size 40 6 1 invisible
+solid 4 box at -20 0 0 turn 90 0 0 size 40 6 1 invisible
+chest 5 757 1 money 50 at 0 0 10 turn 180 0 0
+```
+
+## Scripts
+
+`--level-script FILE` starts the game (in a hidden window, unless `--show`) and runs FILE's commands, one a line,
+a moment apart; `wait SECONDS` waits longer. The game starts in play in the disc's first world (909, the farm),
+with Dev mode on for the run (it isn't saved). Commands that load a world wait for it (up to a minute). The game
+ends a moment after the last command (or at `quit`). Pictures are PNG files; lines starting with `#` are notes.
+
+- `world open N`: the user's world N, opened in the editor. `world warp N [ENTRY]`: world N of the disc (before
+  `editor`). `editor`: opens the editor in the world the hero is in. `world new`: a new user's world (in the
+  editor).
+- `play`: closes the editor and plays (the game carries on where it is: in a world just opened, the hero is at
+  its start, and its `enter` events run); `editor` goes back to the editor.
+- `view top`, `view all`, `view camera ID`, `view X Y Z X Y Z` (from, to): the editor's view.
+- `ids on|off`: each piece's id written on it in the editor's view.
+- `shot FILE`: a picture now.
+- `pad BUTTON [SECONDS]`: a press of the game's pad, or held that long: `CROSS` (jump), `SQUARE` (talk, open, read
+  on), `CIRCLE` (attack), `TRIANGLE`, `START`, `SELECT`, `L1`, `R1`, `L2`, `R2`, `L3`, `R3`, the D-pad's `UP`,
+  `DOWN`, `LEFT` and `RIGHT` (the item ring and its picks), the left stick's `WALK_UP`, `WALK_DOWN`, `WALK_LEFT` and
+  `WALK_RIGHT` (the way the camera looks: `pad WALK_UP 2` walks ahead for two seconds) and the right stick's
+  `LOOK_UP`, `LOOK_DOWN`, `LOOK_LEFT` and `LOOK_RIGHT` (the camera).
+- `key KEY`: a key: a letter, `Enter`, `Escape`, `Insert`, `Delete`, `Tab`, `Space`, `Up`, `Down`, `Left`, `Right`,
+  `F1` to `F12`.
+- `log WORDS`: printed. `quit`: ends the game.
+- The editor's own (they wait until it is open): `pick ID` picks a piece, `focus` looks at it, `reload` reads the
+  file again.
+
+A script that plays a level, reads a text box and takes pictures:
+
+```text
+world open 91003
+view all
+shot private/shots/before.png
+play
+wait 3
+shot private/shots/arrived.png
+# Read on through the text box an enter event shows.
+pad SQUARE
+wait 1
+pad SQUARE
+wait 2
+shot private/shots/after.png
+```
+
+## Before you say a level is done
+
+- `--level-check` shows no errors, and you have read the warnings.
+- You looked at `--level-shot ... top` and `all`: things stand where you meant, on the floor, not inside each other.
+- You played it with a script: events run (the text boxes show), doors go where they should, rewards come.
+- Talk, pickup and defeat events name added characters and items by their ids; cameras and points exist.
+- Values you test are set somewhere; quests you test or end are started somewhere.

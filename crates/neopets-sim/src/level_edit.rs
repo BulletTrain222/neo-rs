@@ -2119,6 +2119,181 @@ pub fn push_out_sideways(p: &mut Vec3, boxes: &[BoxShape], r: f32, height: f32) 
     moved
 }
 
+/// How far a user's world's floor reaches from its middle each way (it is 1200 by 1200).
+pub const USER_FLOOR_HALF: f32 = 600.0;
+
+/// The words that start a piece's line (`KIND ID ...`).
+pub const PIECE_WORDS: [&str; 12] = ["add", "solid", "event", "point", "path", "savepoint", "door", "chest", "breakable", "hill", "water", "camera"];
+
+/// A problem `check` finds in a level's file: an error (the line can't be read, or the level won't work as written)
+/// or a warning (it works, but likely not as meant).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Problem {
+    pub line: usize,
+    pub error: bool,
+    pub message: String,
+}
+
+/// The line each piece's id is given on (the first, when an id is given twice).
+pub fn piece_lines(text: &str) -> BTreeMap<u32, usize> {
+    let mut at = BTreeMap::new();
+    for (i, raw) in text.lines().enumerate() {
+        let mut w = raw.split_whitespace();
+        if let (Some(kind), Some(Ok(id))) = (w.next(), w.next().map(str::parse::<u32>)) {
+            if PIECE_WORDS.contains(&kind) {
+                at.entry(id).or_insert(i + 1);
+            }
+        }
+    }
+    at
+}
+
+/// The short word for a piece's kind, as its line starts (an added thing by what it is).
+pub fn piece_word(p: &Piece) -> &'static str {
+    match p {
+        Piece::Added(a) => match a.thing {
+            Thing::Model { .. } => "model",
+            Thing::Character { .. } => "character",
+            Thing::Item { .. } => "item",
+        },
+        Piece::Solid(x) if x.invisible => "wall",
+        Piece::Solid(x) => if x.shape == Shape::Ramp { "ramp" } else { "box" },
+        Piece::Event(_) => "event",
+        Piece::Point(_) => "point",
+        Piece::Path(_) => "path",
+        Piece::Save(_) => "savepoint",
+        Piece::Door(_) => "door",
+        Piece::Chest(_) => "chest",
+        Piece::Breakable(_) => "breakable",
+        Piece::Hill(_) => "hill",
+        Piece::Water(_) => "water",
+        Piece::Camera(_) => "camera",
+    }
+}
+
+/// Reads a level's file as `Edits::parse` does, then looks at what it says: an id given twice; each id an event,
+/// a door, deep water or a character names being a piece of the right kind; quests and values tested or finished
+/// that no event starts or sets; events with nothing to do; a user's world with no start, places off its floor and
+/// hills in a disc world. `pack` is the world the file is for (`go` and doors to it name its points), `user_world`
+/// whether it is one of the user's. What only the disc knows (its worlds, lines, characters, items, chests) is
+/// for the app to check.
+pub fn check(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>) {
+    let (edits, errors) = Edits::parse(text);
+    // An id given twice is said below, with the line it was first given on.
+    let mut out: Vec<Problem> = errors.into_iter().filter(|e| !e.message.ends_with("is used twice")).map(|e| Problem { line: e.line, error: true, message: e.message }).collect();
+    let lines = piece_lines(text);
+    let line_of = |id: u32| lines.get(&id).copied().unwrap_or(0);
+    let mut seen = BTreeMap::new();
+    for (i, raw) in text.lines().enumerate() {
+        let mut w = raw.split_whitespace();
+        if let (Some(kind), Some(Ok(id))) = (w.next(), w.next().map(str::parse::<u32>)) {
+            if PIECE_WORDS.contains(&kind) {
+                if let Some(first) = seen.insert(id, i + 1) {
+                    out.push(Problem { line: i + 1, error: true, message: format!("id {id} is already used on line {first}; each piece needs its own id (this line is left out)") });
+                }
+            }
+        }
+    }
+    let err = |out: &mut Vec<Problem>, id: u32, message: String| out.push(Problem { line: line_of(id), error: true, message });
+    let warn = |out: &mut Vec<Problem>, id: u32, message: String| out.push(Problem { line: line_of(id), error: false, message });
+    let kind = |id: u32| edits.pieces.get(&id).map(piece_word);
+    let is = |id: u32, want: &[&str]| kind(id).is_some_and(|k| want.contains(&k));
+    let what = |id: u32| {
+        kind(id).map_or_else(|| format!("there is no piece {id}"), |k| format!("piece {id} is {} {k}", if k.starts_with(['a', 'e', 'i', 'o', 'u']) { "an" } else { "a" }))
+    };
+    // Quests started and values set or added anywhere.
+    let events: Vec<(u32, &Event)> = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Event(e) = p { Some((id, e)) } else { None }).collect();
+    let started: std::collections::BTreeSet<&str> = events.iter().flat_map(|(_, e)| &e.actions).filter_map(|a| if let Action::Quest { name, .. } = a { Some(name.as_str()) } else { None }).collect();
+    let set: std::collections::BTreeSet<&str> =
+        events.iter().flat_map(|(_, e)| &e.actions).filter_map(|a| if let Action::Set { name, .. } | Action::Add { name, .. } = a { Some(name.as_str()) } else { None }).collect();
+    let point_ok = |p: u32, n: u32| p != pack || n == 0 || is(n, &["point"]);
+    for (id, e) in &events {
+        let id = *id;
+        match e.trigger {
+            Trigger::Talk(t) | Trigger::Defeat(t) if !is(t, &["character"]) => {
+                err(&mut out, id, format!("event {id} waits for character {t}, but {} (talk and defeat name an added character)", what(t)))
+            }
+            Trigger::Pickup(t) if !is(t, &["item"]) => err(&mut out, id, format!("event {id} waits for item {t} to be picked up, but {} (pickup names an added item)", what(t))),
+            _ => {}
+        }
+        if e.actions.is_empty() {
+            warn(&mut out, id, format!("event {id} has no actions (add some after \"do\")"));
+        }
+        if e.trigger == Trigger::Area && e.place.size.iter().any(|v| *v <= 0.01) {
+            err(&mut out, id, format!("event {id}'s area has no size (give it \"size W H D\")"));
+        }
+        for t in &e.tests {
+            match t {
+                Test::Quest { name, .. } if !started.contains(name.as_str()) => {
+                    warn(&mut out, id, format!("event {id} tests quest \"{name}\", which no event starts (an action quest \"{name}\" \"...\" starts it)"))
+                }
+                Test::Value { name, .. } if !set.contains(name.as_str()) => {
+                    warn(&mut out, id, format!("event {id} tests value {name}, which no event sets or adds to (it stays 0)"))
+                }
+                _ => {}
+            }
+        }
+        for a in &e.actions {
+            match a {
+                Action::Show(t) | Action::Hide(t) if !is(*t, &["model", "character", "item"]) => {
+                    err(&mut out, id, format!("event {id} shows or hides {t}, but {} (show and hide name an added model, character or item)", what(*t)))
+                }
+                Action::Camera { id: c, .. } | Action::Glide { id: c, .. } if !is(*c, &["camera"]) => {
+                    err(&mut out, id, format!("event {id} uses camera {c}, but {} (add a camera line: camera {c} at X Y Z turn YAW PITCH 0)", what(*c)))
+                }
+                Action::Done(name) if !started.contains(name.as_str()) => {
+                    warn(&mut out, id, format!("event {id} finishes quest \"{name}\", which no event starts"))
+                }
+                Action::Go { pack: p, point } if !point_ok(*p, *point) => {
+                    err(&mut out, id, format!("event {id} goes to point {point} of this world, but {}", what(*point)))
+                }
+                Action::Text(t) | Action::Say { text: t, .. } | Action::Quest { text: t, .. } => {
+                    for name in t.split('{').skip(1).filter_map(|r| r.split_once('}')).map(|(n, _)| n) {
+                        if value_name_ok(name) && !set.contains(name) {
+                            warn(&mut out, id, format!("event {id}'s text shows {{{name}}}, a value no event sets (it shows 0)"));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    for (&id, p) in &edits.pieces {
+        match p {
+            Piece::Added(a) => {
+                if let Some(w) = a.walks {
+                    if !is(w, &["path"]) {
+                        err(&mut out, id, format!("{id} walks path {w}, but {}", what(w)));
+                    }
+                    if !matches!(a.thing, Thing::Character { .. }) {
+                        err(&mut out, id, format!("{id} isn't a character, so it can't walk a path"));
+                    }
+                }
+            }
+            Piece::Door(d) => match d.to {
+                Action::Go { pack: p, point } if !point_ok(p, point) => err(&mut out, id, format!("door {id} goes to point {point} of this world, but {}", what(point))),
+                _ => {}
+            },
+            Piece::Water(w) => {
+                if let Some(b) = w.back.filter(|&b| b != 0 && !is(b, &["point"])) {
+                    err(&mut out, id, format!("water {id} sends the hero back to point {b}, but {}", what(b)));
+                }
+            }
+            Piece::Hill(_) if !user_world => warn(&mut out, id, format!("hill {id} is in a world of the disc; only the user's worlds' ground has hills (it is kept but not made)")),
+            _ => {}
+        }
+        let at = p.place().at;
+        if user_world && (at[0].abs() > USER_FLOOR_HALF || at[2].abs() > USER_FLOOR_HALF) {
+            warn(&mut out, id, format!("{} {id} at x {} z {} is off the floor (it reaches {USER_FLOOR_HALF} each way from 0 0)", piece_word(p), at[0], at[2]));
+        }
+    }
+    if user_world && edits.start.is_none() {
+        out.push(Problem { line: 1, error: false, message: "no start line: the hero arrives at 0 0 0 facing +z (add: start at X Y Z turn YAW 0 0)".into() });
+    }
+    out.sort_by_key(|p| (p.line, !p.error));
+    (edits, out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2152,6 +2327,95 @@ camera 17 fov 35 at 10 3 0 turn -90 0 0
 event 18 enter do camera 16; line 909 4; glide 17 2.5; camera 16 look; camera off; movie 4
 event 4 box at 5 1 5 size 2 2 2 once if flag 300 off do show 2; flag 300 on; text \"Look out!\\nRun.\"
 ";
+
+    #[test]
+    fn the_ai_guide_has_every_kind_of_line() {
+        let guide = include_str!("../../../docs/LEVEL-AI.md");
+        let has = |w: &str| guide.contains(&format!("`{w}"));
+        for line in SAMPLE.lines().skip(1).filter(|l| !l.starts_with('#')) {
+            let w = line.split_whitespace().next().unwrap_or("");
+            assert!(has(w), "the guide has no `{w}`");
+        }
+        for w in ["box", "cylinder", "talk", "pickup", "defeat", "enter", "when", "flag", "value", "item", "money", "quest", "once", "walks", "invisible", "loop"] {
+            assert!(has(w), "the guide has no `{w}`");
+        }
+        // Each kind of action once, read back: a new kind has to be numbered here (the match has them all), then
+        // written to the guide and to this list.
+        let kind = |a: &Action| match a {
+            Action::Warp { .. } => 0,
+            Action::Go { .. } => 1,
+            Action::Text(_) => 2,
+            Action::Say { .. } => 3,
+            Action::Show(_) => 4,
+            Action::Hide(_) => 5,
+            Action::Flag { .. } => 6,
+            Action::Set { .. } => 7,
+            Action::Add { .. } => 8,
+            Action::Give { .. } => 9,
+            Action::Take { .. } => 10,
+            Action::Money(_) => 11,
+            Action::Heal => 12,
+            Action::Quest { .. } => 13,
+            Action::Done(_) => 14,
+            Action::Wait(_) => 15,
+            Action::Save => 16,
+            Action::Line { .. } => 17,
+            Action::Camera { .. } => 18,
+            Action::Glide { .. } => 19,
+            Action::CameraOff => 20,
+            Action::Movie(_) => 21,
+        };
+        let examples = [
+            "warp 909 0", "go 909 0", "text \"a\"", "say \"a\" \"b\"", "show 1", "hide 1", "flag 1 on", "set a 1", "add a 1", "give 1 1", "take 1 1",
+            "money 5", "heal", "quest \"a\" \"b\"", "done \"a\"", "wait 1", "save", "line 909 0", "camera 1 look", "glide 1 2", "camera off", "movie 1",
+        ];
+        let mut seen = std::collections::BTreeSet::new();
+        for e in examples {
+            let (edits, errors) = Edits::parse(&format!("neo-rs level 1\nevent 1 enter do {e}\n"));
+            assert!(errors.is_empty(), "{e}: {errors:?}");
+            let Some(Piece::Event(ev)) = edits.pieces.get(&1) else { panic!("{e}") };
+            seen.insert(kind(&ev.actions[0]));
+            assert!(has(e.split(' ').next().unwrap_or("")), "the guide has no `{e}`");
+        }
+        assert_eq!(seen.len(), 22, "an action is missing from the list");
+    }
+
+    #[test]
+    fn check_finds_what_a_level_gets_wrong() {
+        let text = "neo-rs level 1
+name \"Check\"
+start at 0 0 0
+add 2 character 914 0 at 0 0 5 walks 3
+add 3 item 135 at 0 0 9
+add 3 item 136 at 0 0 10
+event 4 talk 3 do say \"A\" \"Hi\"; camera 9; show 4; done \"Q\"; text \"{coins} coins\"
+event 5 when if quest \"Q\" active and value coins >= 3 do heal
+water 6 deep back 7 at 0 0 0 size 2 1 2
+camera 8 at 900 0 0
+door 10 go 91000 11 at 0 0 0 size 3 4 1
+hill 12 round at 0 0 0 size 4 2 4
+bogus 13
+";
+        let (_, problems) = check(text, 91000, true);
+        let has = |line: usize, error: bool, words: &str| problems.iter().any(|p| p.line == line && p.error == error && p.message.contains(words));
+        assert!(has(6, true, "id 3 is already used on line 5"), "{problems:#?}");
+        assert!(has(4, true, "walks path 3, but piece 3 is an item"), "{problems:#?}");
+        assert!(has(7, true, "waits for character 3, but piece 3 is an item"), "{problems:#?}");
+        assert!(has(7, true, "uses camera 9, but there is no piece 9"), "{problems:#?}");
+        assert!(has(7, true, "shows or hides 4, but piece 4 is an event"), "{problems:#?}");
+        assert!(has(7, false, "finishes quest \"Q\", which no event starts"), "{problems:#?}");
+        assert!(has(7, false, "shows {coins}"), "{problems:#?}");
+        assert!(has(8, false, "tests quest \"Q\""), "{problems:#?}");
+        assert!(has(8, false, "tests value coins"), "{problems:#?}");
+        assert!(has(9, true, "back to point 7, but there is no piece 7"), "{problems:#?}");
+        assert!(has(10, false, "off the floor"), "{problems:#?}");
+        assert!(has(11, true, "point 11 of this world, but there is no piece 11"), "{problems:#?}");
+        assert!(has(13, true, "unknown line"), "{problems:#?}");
+        // A hill only warns in a disc world; a good level has nothing to say.
+        assert!(check(text, 909, false).1.iter().any(|p| p.line == 12 && !p.error && p.message.contains("disc")));
+        let good = "neo-rs level 1\nstart at 0 0 0\ncamera 1 at 0 5 -10 turn 0 20 0\npoint 2 at 0 0 20\nevent 3 enter do quest \"Q\" \"Go\"; camera 1; set n 1; text \"{n}\"\nevent 4 when if quest \"Q\" active and value n >= 1 do done \"Q\"; go 91000 2\n";
+        assert_eq!(check(good, 91000, true).1, Vec::new());
+    }
 
     #[test]
     fn reads_every_kind_of_line() {

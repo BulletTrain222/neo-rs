@@ -456,29 +456,32 @@ pub fn read_pad(keys: Res<ButtonInput<KeyCode>>, mouse: Res<ButtonInput<MouseBut
                 continue;
             }
             done.push(k);
-            let a = match name.trim() {
-                "CROSS" => CROSS,
-                "CIRCLE" => CIRCLE,
-                "SQUARE" => SQUARE,
-                "TRIANGLE" => TRIANGLE,
-                "START" => START,
-                "SELECT" => SELECT,
-                "UP" => UP,
-                "DOWN" => DOWN,
-                "LEFT" => LEFT,
-                "RIGHT" => RIGHT,
-                "L1" => L1,
-                "R1" => R1,
-                "L2" => L2,
-                "R2" => R2,
-                _ => continue,
-            };
+            let Some(a) = pad_button(name.trim()) else { continue };
             pad.held |= 1 << a;
             pad.pressed |= 1 << a;
             pad.held_no_mouse |= 1 << a;
             pad.pressed_no_mouse |= 1 << a;
         }
     }
+    // editor:begin
+    // The level tools' script presses (`script_pad`): held until their time is up, pressed on their first frame.
+    if let Ok(mut q) = SCRIPT_PAD.lock() {
+        let now = std::time::Instant::now();
+        q.retain_mut(|(a, until, seen)| {
+            if *seen && now >= *until {
+                return false;
+            }
+            pad.held |= 1 << *a;
+            pad.held_no_mouse |= 1 << *a;
+            if !*seen {
+                pad.pressed |= 1 << *a;
+                pad.pressed_no_mouse |= 1 << *a;
+                *seen = true;
+            }
+            true
+        });
+    }
+    // editor:end
     let held = *pad;
     let axis = |neg: usize, pos: usize| held.held(pos) as i32 as f32 - held.held(neg) as i32 as f32;
     pad.movement = Vec2::new(axis(MOVE_LEFT, MOVE_RIGHT), axis(MOVE_DOWN, MOVE_UP));
@@ -491,6 +494,60 @@ pub fn read_pad(keys: Res<ButtonInput<KeyCode>>, mouse: Res<ButtonInput<MouseBut
         pad.mouse = Vec2::new(-mouse_turn(d.x, bindings.sensitivity), mouse_turn(dy, bindings.sensitivity));
     }
 }
+
+/// A virtual-pad button by its name: CROSS, CIRCLE, SQUARE, TRIANGLE, START, SELECT, UP, DOWN, LEFT, RIGHT, L1, R1,
+/// L2, R2.
+fn pad_button(name: &str) -> Option<usize> {
+    Some(match name {
+        "CROSS" => CROSS,
+        "CIRCLE" => CIRCLE,
+        "SQUARE" => SQUARE,
+        "TRIANGLE" => TRIANGLE,
+        "START" => START,
+        "SELECT" => SELECT,
+        "UP" => UP,
+        "DOWN" => DOWN,
+        "LEFT" => LEFT,
+        "RIGHT" => RIGHT,
+        "L1" => L1,
+        "R1" => R1,
+        "L2" => L2,
+        "R2" => R2,
+        _ => return None,
+    })
+}
+
+// editor:begin
+/// The level tools' script presses (`pad BUTTON [SECONDS]`, docs/LEVEL-AI.md): each button, when its hold ends, and
+/// whether its first frame has passed.
+static SCRIPT_PAD: std::sync::Mutex<Vec<(usize, std::time::Instant, bool)>> = std::sync::Mutex::new(Vec::new());
+
+/// A script's press of a pad button by name, held for `seconds` (one frame at 0): the buttons' names, L3 and R3, the
+/// left stick's WALK_UP, WALK_DOWN, WALK_LEFT and WALK_RIGHT and the right stick's LOOK_UP, LOOK_DOWN, LOOK_LEFT and
+/// LOOK_RIGHT; false when there is no such button.
+pub(crate) fn script_pad(name: &str, seconds: f32) -> bool {
+    let a = match name.to_uppercase().as_str() {
+        "WALK_UP" => MOVE_UP,
+        "WALK_DOWN" => MOVE_DOWN,
+        "WALK_LEFT" => MOVE_LEFT,
+        "WALK_RIGHT" => MOVE_RIGHT,
+        "LOOK_UP" => LOOK_UP,
+        "LOOK_DOWN" => LOOK_DOWN,
+        "LOOK_LEFT" => LOOK_LEFT,
+        "LOOK_RIGHT" => LOOK_RIGHT,
+        "L3" => L3,
+        "R3" => R3,
+        n => match pad_button(n) {
+            Some(a) => a,
+            None => return false,
+        },
+    };
+    if let Ok(mut q) = SCRIPT_PAD.lock() {
+        q.push((a, std::time::Instant::now() + std::time::Duration::from_secs_f32(seconds.clamp(0.0, 600.0)), false));
+    }
+    true
+}
+// editor:end
 
 #[cfg(test)]
 mod tests {

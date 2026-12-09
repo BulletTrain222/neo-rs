@@ -48,9 +48,11 @@ EDITOR_FILES = {
     "crates/neopets-app/src/level_add.rs",
     "crates/neopets-app/src/added_view.rs",
     "crates/neopets-app/src/quest_view.rs",
+    "crates/neopets-app/src/level_tools.rs",
     "crates/neopets-app/src/play/quests.rs",
     "crates/neopets-sim/src/level_edit.rs",
     "docs/LEVEL-EDITOR.md",
+    "docs/LEVEL-AI.md",
     "scripts/public_tree.py",
 }
 
@@ -64,7 +66,8 @@ ALLOWED = re.compile(r"^(specs/|third_party/|docs/SPEC-CHECKLIST\.md$|docs/DEPEN
 LEAKS = re.compile(
     r"level.?edit|editor_ui|editor:|level_add|added_view|quest_view|quests::|user_world|USER_WORLDS|EDITOR_TEST|"
     r"LEVELS_DIR|private/levels|progress_for|keep_progress|\.quests\.txt|New quest:|Quest complete:|edit_warp|edit_go|"
-    r"added_here|sync_added|apply_edits|scenery_gen|SceneModel|UserFloor|NEOPETS_NO_EDITS|--no-edits",
+    r"added_here|sync_added|apply_edits|scenery_gen|SceneModel|UserFloor|NEOPETS_NO_EDITS|--no-edits|level_tools|--level-|"
+    r"LEVEL-AI|SCRIPT_PAD|script_pad|EDITOR_SCRIPT",
     re.IGNORECASE,
 )
 WORD = re.compile(r"editor", re.IGNORECASE)

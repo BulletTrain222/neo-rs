@@ -67,6 +67,7 @@ mod level_editor;
 mod level_add;
 mod added_view;
 mod quest_view;
+mod level_tools;
 // editor:end
 
 use bevy::asset::RenderAssetUsages;
@@ -756,6 +757,13 @@ fn main() {
     // started from, and started with no arguments (a double-click, a shortcut) it opens the game
     // at its title screen.
     setup::find_game_folder();
+    // editor:begin
+    // The level tools (level_tools.rs, docs/LEVEL-AI.md): --level-help, --level-new, --level-check, --level-catalog,
+    // --level-script and --level-shot, each run and the program ended.
+    if let Some(code) = level_tools::run() {
+        std::process::exit(code);
+    }
+    // editor:end
     let bare = std::env::args().len() <= 1;
     // `--setup`: the Setup screen (choose the ISO, make the shortcuts) even with a usable ISO.
     let mut setup_wanted = false;
@@ -1232,6 +1240,8 @@ fn main() {
     // The level editor (level_editor.rs, docs/LEVEL-EDITOR.md): its keys before the developer menu's, the mouse and
     // the outlines after the free camera has placed the view, and the solids' blocks in play.
     app.add_systems(Update, level_editor::editor_keys.after(bindings::read_pad).before(dev_menu::dev_input));
+    // The level tools' scripts (NEOPETS_EDITOR_SCRIPT): their keys are pressed before the frame's systems read them.
+    app.add_systems(PreUpdate, level_editor::editor_script.after(bevy::input::InputSystems));
     app.add_systems(
         Update,
         (
@@ -1244,6 +1254,7 @@ fn main() {
             level_editor::ui::ui_show,
             level_add::add_show,
             level_editor::editor_draw,
+            level_editor::ui::sync_id_labels,
         )
             .chain()
             .after(dev_menu::free_camera)
