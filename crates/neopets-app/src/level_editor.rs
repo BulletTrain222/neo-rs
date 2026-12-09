@@ -1705,7 +1705,7 @@ pub(crate) fn new_water(ed: &mut Editor, play: &mut crate::play::Play, camera: &
     let place = Place { at: [at[0], at[1] + 0.25, at[2]], turn: [0.0; 3], size: [10.0, 1.0, 10.0] };
     let id = ed.edits.next_id();
     ed.change(play, |e| {
-        e.pieces.insert(id, Piece::Water(neopets_sim::level_edit::Water { place, deep: false, back: Some(0) }));
+        e.pieces.insert(id, Piece::Water(neopets_sim::level_edit::Water { look: None, place, deep: false, back: Some(0) }));
     });
     ed.pick_only(Sel::Piece(id));
     ed.say(format!("Water {id} added: wading water (put it in a dip for a pond); the Inspector makes it the game's deep water"));

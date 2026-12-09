@@ -1913,6 +1913,7 @@ fn step_sim(
                 let grid = m.flow.grid_ids;
                 m.flow.view = play.play.as_menu_player(|p| p.item_view(&grid));
                 m.flow.map_view = play.play.map_view();
+                m.flow.user_quests = play.play.quest_lines(); // editor:line
                 // Item screens set to Keep playing (coop.rs `live_page`): the open page is its
                 // player's alone. Another player's is worked by that player's controller (its
                 // seat's menu words), and player 1's presses stay with player 1's hero; player
@@ -2955,6 +2956,7 @@ fn step_sim(
                         play.play.save_open = true;
                     } else if let (Some(m), Some(a)) = (menu.as_deref_mut(), art.as_deref()) {
                         m.flow.map_view = play.play.map_view();
+                        m.flow.user_quests = play.play.quest_lines(); // editor:line
                         m.flow.trace_open(&a.f, &page);
                     }
                 }

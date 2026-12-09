@@ -2677,6 +2677,8 @@ pub struct Play {
     /// Disc worlds' character lights and whole-world haze by pack, read when a world's file or event names them
     /// (None: no such world).
     pub world_looks: HashMap<u32, Option<std::sync::Arc<quests::WorldLook>>>,
+    /// The disc worlds' water looks the user's water takes (`water ... look PACK`), as they are read.
+    pub water_looks: HashMap<u32, Option<std::sync::Arc<quests::WaterLook>>>,
     /// The disc breakables the level editor's are made from, by (world, number), read by the app when first wanted.
     pub break_sources: HashMap<(u32, u32), Option<std::sync::Arc<neopets_data::world::Breakable>>>,
     /// The other worlds' text the events show lines of, read by the app when first wanted (None: the world has none);
@@ -3541,6 +3543,7 @@ impl Play {
             chest_sources: HashMap::new(),
             model_solids: HashMap::new(),
             world_looks: HashMap::new(),
+            water_looks: HashMap::new(),
             break_sources: HashMap::new(),
             line_sources: HashMap::new(),
             line_wait: 0,

@@ -609,6 +609,9 @@ pub struct Water {
     pub place: Place,
     pub deep: bool,
     pub back: Option<u32>,
+    /// The disc world whose water it looks like (its scrolling water surface: picture, tint and scroll), else this
+    /// build's own see-through ripples.
+    pub look: Option<u32>,
 }
 
 impl Water {
@@ -1031,6 +1034,9 @@ impl Edits {
                     let _ = write!(s, "water {id} {}", if w.deep { "deep" } else { "wade" });
                     if let (true, Some(n)) = (w.deep, w.back) {
                         let _ = write!(s, " back {n}");
+                    }
+                    if let Some(p) = w.look {
+                        let _ = write!(s, " look {p}");
                     }
                     s.push_str(&place_text(&w.place, true));
                 }
@@ -1606,9 +1612,14 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                         c.at += 1;
                         back = Some(c.number("the point")?);
                     }
+                    let mut look = None;
+                    if c.peek_bare() == Some("look") {
+                        c.at += 1;
+                        look = Some(c.number("the world")?);
+                    }
                     let place = c.place()?;
                     c.end()?;
-                    Piece::Water(Water { place, deep, back })
+                    Piece::Water(Water { place, deep, back, look })
                 }
                 "camera" => {
                     let mut fov = CAMERA_FOV;
@@ -3147,7 +3158,7 @@ bogus 13
         let [x0, z0, x1, z1] = long.bounds();
         assert!((x0 + 1.0).abs() < 1e-4 && (x1 - 1.0).abs() < 1e-4 && (z0 + 10.0).abs() < 1e-4 && (z1 - 10.0).abs() < 1e-4);
         // Water covers its turned rectangle.
-        let w = Water { place: Place { at: [0.0; 3], turn: [90.0, 0.0, 0.0], size: [20.0, 1.0, 2.0] }, deep: true, back: None };
+        let w = Water { look: None, place: Place { at: [0.0; 3], turn: [90.0, 0.0, 0.0], size: [20.0, 1.0, 2.0] }, deep: true, back: None };
         assert!(w.covers(0.5, 9.0) && !w.covers(9.0, 0.5));
     }
 

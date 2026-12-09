@@ -785,6 +785,17 @@ fn haze_zone(colour: [u8; 3], strength: f32, depth: f32, tint: [u8; 3], tint_str
     neopets_sim::atmosphere::Zone { a: v(colour, strength), b: v(tint, tint_strength), depth, key: 0, centre: [0.0; 3], radius: 0.0, points: Vec::new(), closed: false }
 }
 
+/// A disc world's water look for the user's water: its water surface's picture, tint (the PS2's colour with 128 as
+/// 1), scroll (UV mode 2 speeds), picture repeats per unit, and whether it adds (an additive blend) or blends.
+#[derive(Clone, Debug)]
+pub struct WaterLook {
+    pub texture: neopets_data::model::ModelTexture,
+    pub colour: [f32; 4],
+    pub scroll: Option<[f32; 2]>,
+    pub per_unit: f32,
+    pub additive: bool,
+}
+
 /// A timer a `timer` action started: its name, the ticks left, and the ticks it starts again from (`repeat`).
 #[derive(Clone, Debug)]
 pub struct UserTimer {
@@ -1024,6 +1035,14 @@ impl Play {
             }
             None => format!("there is no added character {} here", who.unwrap_or(0)),
         }
+    }
+
+    /// The disc worlds' water looks the user's water wants and that aren't read yet.
+    pub(crate) fn wanted_water_looks(&self) -> Vec<u32> {
+        let mut v: Vec<u32> = self.world.user_waters.iter().filter_map(|(_, w, _)| w.look).filter(|p| !self.water_looks.contains_key(p)).collect();
+        v.sort_unstable();
+        v.dedup();
+        v
     }
 
     pub(crate) fn sounds_report(&self) -> Vec<String> {

@@ -169,6 +169,35 @@ fn read_world_look(archive: &mut crate::Archive, pack: u32) -> Option<crate::pla
     Some(crate::play::quests::WorldLook { lights, haze })
 }
 
+/// Disc world `pack`'s water look (`play::quests::WaterLook`): its water part's picture, its vertex colours' mean
+/// (128 as 1), its scroll, how many picture repeats a unit (its UVs' length over its edges' length), and its blend.
+fn read_water_look(archive: &mut crate::Archive, pack: u32) -> Option<crate::play::quests::WaterLook> {
+    let bytes = archive.index.read(&mut archive.disc, pack).ok()?;
+    let chain = neopets_data::resource::walk_chunks(&bytes, None).ok()?;
+    let m = neopets_data::model::build_world_parts(&bytes, &chain.chunks, u32::MAX, false).ok()?;
+    let p = &m.parts[crate::level_add::water_part(&m)?];
+    let texture = m.textures.get(p.texture?)?.clone();
+    let n = p.raw_colors.len().max(1) as f32;
+    let sum = p.raw_colors.iter().fold([0.0f32; 4], |a, c| std::array::from_fn(|k| a[k] + c[k] as f32));
+    let colour: [f32; 4] = std::array::from_fn(|k| (sum[k] / n / 128.0).clamp(0.0, 1.0));
+    let (mut uv, mut len) = (0.0f32, 0.0f32);
+    for t in p.indices.chunks_exact(3) {
+        for (a, b) in [(t[0], t[1]), (t[1], t[2])] {
+            let (a, b) = (a as usize, b as usize);
+            if let (Some(pa), Some(pb), Some(ua), Some(ub)) = (p.positions.get(a), p.positions.get(b), p.uvs.get(a), p.uvs.get(b)) {
+                len += ((pa[0] - pb[0]).powi(2) + (pa[1] - pb[1]).powi(2) + (pa[2] - pb[2]).powi(2)).sqrt();
+                uv += ((ua[0] - ub[0]).powi(2) + (ua[1] - ub[1]).powi(2)).sqrt();
+            }
+        }
+    }
+    let per_unit = if len > 0.0 && uv > 0.0 { (uv / len).clamp(0.002, 4.0) } else { 0.125 };
+    let additive = p.alpha.is_some() && crate::pass1::blend_of(p.alpha).0 < 2;
+    if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+        println!("      WATER LOOK {pack}: colour {colour:?}, scroll {:?}, {per_unit:.3} repeats a unit, additive {additive}", p.scroll);
+    }
+    Some(crate::play::quests::WaterLook { texture, colour, scroll: p.scroll, per_unit, additive })
+}
+
 /// The solid parts of placed object `object` of world `pack` (`play::quests::ModelSolid`): its header and its floors.
 fn read_model_solid(archive: &mut crate::Archive, pack: u32, object: u32) -> Option<crate::play::quests::ModelSolid> {
     let bytes = archive.index.read(&mut archive.disc, pack).ok()?;
@@ -294,6 +323,13 @@ pub fn sync_chests(
                 }
                 play.bypass_change_detection().play.world_looks.insert(pack, look.map(Arc::new));
             }
+        }
+        for pack in play.play.wanted_water_looks() {
+            let look = read_water_look(&mut archive, pack);
+            if look.is_none() {
+                warn!("level editor: world {pack} has no water to look like");
+            }
+            play.bypass_change_detection().play.water_looks.insert(pack, look.map(Arc::new));
         }
         for c in want.values() {
             if !play.play.chest_sources.contains_key(&(c.pack, c.group)) {

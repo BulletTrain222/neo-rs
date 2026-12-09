@@ -272,7 +272,8 @@ names a piece. `music KEY` (a user's world) is a disc world's music record's key
    - **Hill** (+ menu, a user's world): a round hill, a flat-topped hill, a dip or a pit; Scale's x and z are its
      width, y its height or depth; hills add up where they meet. Everyone walks over them, the camera and shadows
      follow the ground, paths lie on them. This build's own shapes (the disc's worlds bring their own ground).
-   - **Water** (+ menu): a sheet of water (this build's own look: see-through, its ripples drifting). **Wade**: walked
+   - **Water** (+ menu): a sheet of water (this build's own look, see-through with its ripples drifting, or a disc
+     world's water, the Inspector's "Looks like": part 19). **Wade**: walked
      through; where it is over 2.3 deeper than the hero he drowns and the game is over, the game's deep pool rule
      (SPEC-0055 section 9). **Deep**: the game's deadly water (SPEC-0055 8A): the hero falls in with the game's drown
      animation and splash and comes back at the entry point the Inspector's "Back at" names (the start, or one of
@@ -420,7 +421,20 @@ names a piece. `music KEY` (a user's world) is a disc world's music record's key
    (exact ticks), the counters on the screen, Oscar's animations 12 (waited through, 1.6 s) and 30 (a loop, then
    `stop` back to his idle), and the hero's 162 waited through. Not verified: the Inspector's new trigger and
    actions by hand.
-19. **Later:** see "Toward the whole game" below for the order.
+19. **The journal lists the user's quests; water looks** (built 2026-12-09, after the user's "Do both"):
+   - The pause menu's journal (the game's quest page) lists the user's quests after the game's own, as its rows
+     look: a quest being done in gold with its step under it, a done one grey with "Done" (menus.rs; no map marks;
+     a letter past the game's 256-character set shows as ?).
+   - `water ... look PACK` and the Inspector's "Looks like" row: placed water takes disc world PACK's water (SPEC-0046
+     level water: the world's biggest flat, textured part that scrolls, with its normals up): its picture, repeating
+     as often a unit as on the disc, its vertex colour's mean as a tint, its blend, and its scroll. The catalogue
+     lists the 73 worlds with water (`water look PACK (Area)`; the catalogue file is now `neo-rs catalog 3`, so an
+     older one is read again) and the checker reports a look naming a world without water.
+   Verified on the disc (pictures): the journal with a quest being done and a done one, opened by the D-pad's
+   right; Brightvale Coast's (772) blue rippling water and the Ancient Sewers' (1077) murky water beside this
+   build's own. Not verified: those looks beside the worlds' own water (neither start spot shows it), the scroll's
+   speed against them, and the Inspector's row by hand.
+20. **Later:** see "Toward the whole game" below for the order.
 
 ## Toward the whole game
 
@@ -437,7 +451,7 @@ able to recreate the whole game within the editor." What the editor has, against
 | Doors and travel between worlds, entry records | doors (the game's prompt, fade and trip); warp and go events | a disc world's loading screen when a door goes to one (now the developer warp's way) |
 | Save points | save points (the game's own, glow and all); a Save action | nothing known |
 | Level scripts (story flags, the game's text, cutscenes, camera moves) | events: 10 triggers, 5 tests, 32 actions, quests; the game's lines of text from any world; cameras, cuts and glides; characters and the hero walking, placed and turned; models moving; sounds; haze changes; a camera riding a path | the game's quest page |
-| Music, sound, sky, light, haze, water | one disc world's music; four skies; the game's sound effects from events; a disc world's character lights; a disc world's haze or the file's own, changed by events; looping sounds at points | lights on the ground and models (theirs are baked in); haze in part of a world; the disc's own water looks |
+| Music, sound, sky, light, haze, water | one disc world's music; four skies; the game's sound effects from events; a disc world's character lights; a disc world's haze or the file's own, changed by events; looping sounds at points; a disc world's water look on placed water | lights on the ground and models (theirs are baked in); haze in part of a world; water that isn't a flat sheet (falls) |
 | Movies | playing any of the disc's 92 movies from an event | nothing known |
 
 Everything placed from the disc already behaves as in the game (the same records, models, animations, AI and
@@ -709,8 +723,6 @@ test cursor (NEOPETS_EDITOR_TEST) clicks them as the mouse does.
 - **Walkers go straight between the curve's samples** (2 units apart) and don't steer round things; a solid in the
   way pushes them aside. In a level of the disc a townsfolk's walk keeps to the level's navigation mesh, so a path
   off it isn't followed. An enemy given a path or losing one is brought in again where it was placed.
-- **The game's own quest page** (the pause menu's journal) doesn't list the user's quests; the list on the screen
-  does.
 - **Test windows:** a hidden window counts as in the background, which mutes the controller and
   keyboard for the hero; tests pass NEOPETS_BACKGROUND_INPUT=1 and press Square with
   NEOPETS_DEV_KEYS.

@@ -97,7 +97,8 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
   (`--level-catalog breakable`), broken by the game's rules; `once`: it stays broken.
 - `hill ID round|flat|dip|pit at X 0 Z turn YAW 0 0 size WIDTH HEIGHT DEPTH`: raises or lowers a user's world's
   floor (hills add up where they meet). Not in a disc world.
-- `water ID wade|deep [back POINT] at ... size W 1 D`: a sheet of water. `wade`: walked through (too deep, over 2.3
+- `water ID wade|deep [back POINT] [look PACK] at ... size W 1 D`: a sheet of water; `look PACK` gives it disc world
+  PACK's water (its picture, tint and flow; `--level-catalog water` lists them), else it is this build's own. `wade`: walked through (too deep, over 2.3
   deeper than the hero, drowns him). `deep`: deadly water; the hero comes back at point POINT (0: the start) with
   5 health less, or with no `back` the game is over. Put water in a dip or a pit.
 - `camera ID [fov DEGREES] at X Y Z turn YAW PITCH ROLL`: a view for cutscenes (field of view 10 to 120, 50 when

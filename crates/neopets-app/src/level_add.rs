@@ -87,6 +87,8 @@ pub(crate) struct WorldObjects {
     pub(crate) lights: bool,
     /// Its placed looping sounds (sound emitters of subkind 0), each cue once: cue, radius and volume factor.
     pub(crate) ambience: Vec<(i32, f32, f32)>,
+    /// Whether it has a water surface to take a look from (`water_part`).
+    pub(crate) water: bool,
 }
 
 /// Whether a placed object has solid parts of its own (`WorldObjects::solid`), by the play's rules for them.
@@ -100,6 +102,22 @@ fn object_solid(bytes: &[u8], o: &neopets_data::world::Object) -> bool {
         })
     });
     pushes || o.model_set.clone().and_then(|r| bytes.get(r)).and_then(neopets_data::ground::ObjectFloor::new).is_some()
+}
+
+/// A world's water surface (SPEC-0046 level water): its biggest scrolling, textured part that lies flat with its
+/// normals up (the sky's scrolling cloud layers are curved and high: not water).
+pub(crate) fn water_part(m: &neopets_data::model::ModelData) -> Option<usize> {
+    let flat = |p: &neopets_data::model::MeshPart| {
+        let (lo, hi) = p.positions.iter().fold(([f32::MAX; 3], [f32::MIN; 3]), |(lo, hi), q| (std::array::from_fn(|k| lo[k].min(q[k])), std::array::from_fn(|k| hi[k].max(q[k]))));
+        let across = (hi[0] - lo[0]).max(hi[2] - lo[2]);
+        across > 0.0 && hi[1] - lo[1] <= 1.5_f32.max(0.02 * across)
+    };
+    m.parts
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| p.scroll.is_some() && p.texture.is_some_and(|t| t < m.textures.len()) && !p.env_map && !p.normals.is_empty() && p.normals.iter().map(|n| n[1]).sum::<f32>() / p.normals.len() as f32 > 0.8 && flat(p))
+        .max_by_key(|(_, p)| p.indices.len())
+        .map(|(i, _)| i)
 }
 
 pub(crate) fn world_objects(disc: &mut Disc, index: &ArchiveIndex, pack: u32) -> Option<WorldObjects> {
@@ -119,6 +137,7 @@ pub(crate) fn world_objects(disc: &mut Disc, index: &ArchiveIndex, pack: u32) ->
     let music = neopets_data::audio::pack_record(&bytes, &chain.chunks).map(|(key, _)| key);
     let haze = neopets_data::atmosphere::zones(&bytes, &chain.chunks).into_iter().find(|z| z.points.is_empty() && z.key == 0).map(|z| crate::play::quests::zone_haze(z.a, z.b, z.depth));
     let lights = !neopets_data::light::light_sets(&bytes, &chain.chunks).is_empty();
+    let water = neopets_data::model::build_world_parts(&bytes, &chain.chunks, u32::MAX, false).is_ok_and(|m| water_part(&m).is_some());
     let mut ambience: Vec<(i32, f32, f32)> = Vec::new();
     for e in neopets_data::ground::sound_emitters(&bytes, &chain.chunks).0.iter().filter(|e| e.subkind == 0 && e.cue >= 0) {
         if !ambience.iter().any(|a| a.0 == e.cue) {
@@ -164,7 +183,7 @@ pub(crate) fn world_objects(disc: &mut Disc, index: &ArchiveIndex, pack: u32) ->
     let lines = (0..table.len())
         .map(|i| table.line(i).map_or(String::new(), |l| if l.speaker.trim().is_empty() { l.text } else { format!("{}: {}", l.speaker.trim(), l.text) }))
         .collect();
-    Some(WorldObjects { pack, area, objects, music, chests, sealed, folk, breakables, lines, solid, haze, lights, ambience })
+    Some(WorldObjects { pack, area, objects, music, chests, sealed, folk, breakables, lines, solid, haze, lights, ambience, water })
 }
 
 #[derive(Resource)]
@@ -199,6 +218,8 @@ pub struct AddWindow {
     /// The worlds with character lights, and those with a whole-world haze, each named.
     pub(crate) lights: Vec<(u32, String)>,
     pub(crate) hazes: Vec<(u32, String)>,
+    /// The disc worlds with water to look like.
+    pub(crate) waters: Vec<(u32, String)>,
     /// The disc's chests (world, group), in the order the worlds are read, each with its world's name.
     pub(crate) chests: Vec<(u32, u32, String)>,
     /// The disc's breakables (world, number), one per look, in the order the worlds are read, each with its world's
@@ -236,6 +257,7 @@ impl Default for AddWindow {
             musics: Vec::new(),
             lights: Vec::new(),
             hazes: Vec::new(),
+            waters: Vec::new(),
             chests: Vec::new(),
             breakables: Vec::new(),
             break_looks: Default::default(),
@@ -397,6 +419,9 @@ impl AddWindow {
                         }
                         if w.haze.is_some() {
                             self.hazes.push((w.pack, area.clone()));
+                        }
+                        if w.water {
+                            self.waters.push((w.pack, area.clone()));
                         }
                         self.chests.extend(w.chests.iter().map(|&g| (w.pack, g, area.clone())));
                         if !w.lines.is_empty() {

@@ -373,8 +373,9 @@ pub fn sync_water(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
-    mut built: Local<Option<(u32, Vec<neopets_sim::level_edit::Water>)>>,
+    mut built: Local<Option<(u32, Vec<neopets_sim::level_edit::Water>, usize)>>,
     mut look: Local<Option<Handle<StandardMaterial>>>,
+    mut disc_looks: Local<std::collections::HashMap<u32, Handle<StandardMaterial>>>,
 ) {
     let Some(play) = play else {
         for e in &parts {
@@ -402,7 +403,10 @@ pub fn sync_water(
         m.uv_transform = bevy::math::Affine2::from_translation(Vec2::new(t * 0.013, t * 0.021));
     }
     let now: Vec<neopets_sim::level_edit::Water> = w.user_waters.iter().map(|(_, x, _)| *x).collect();
-    if built.as_ref().is_some_and(|(p, v)| *p == w.pack && *v == now) {
+    // A disc world's look once it is read (`water ... look PACK`), else this build's own.
+    let disc_look = |p: Option<u32>| p.and_then(|p| play.play.water_looks.get(&p).cloned().flatten());
+    let loaded = now.iter().filter(|x| disc_look(x.look).is_some()).count();
+    if built.as_ref().is_some_and(|(p, v, k)| *p == w.pack && *v == now && *k == loaded) {
         return;
     }
     for e in &parts {
@@ -411,12 +415,40 @@ pub fn sync_water(
     for x in &now {
         let (a, b) = (x.place.size[0] * 0.5, x.place.size[2] * 0.5);
         let mut m = Mesh::from(Plane3d::new(Vec3::Y, Vec2::new(a, b)));
-        // One copy of the picture every 8 units.
-        m.insert_attribute(Mesh::ATTRIBUTE_UV_0, vec![[-a / 8.0, -b / 8.0], [a / 8.0, -b / 8.0], [a / 8.0, b / 8.0], [-a / 8.0, b / 8.0]]);
         let t = Transform::from_translation(Vec3::from(x.place.at)).with_rotation(Quat::from_rotation_y(x.place.turn[0].to_radians()));
-        commands.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(material.clone()), t, bevy::light::NotShadowCaster, WaterPart));
+        match (x.look, disc_look(x.look)) {
+            // The disc world's water: its picture repeating as often as on its own water, its tint and blend, and its
+            // scroll (main.rs `sync_uv_scroll`, as the disc's water moves).
+            (Some(p), Some(dl)) => {
+                let k = dl.per_unit;
+                m.insert_attribute(Mesh::ATTRIBUTE_UV_0, vec![[-a * k, -b * k], [a * k, -b * k], [a * k, b * k], [-a * k, b * k]]);
+                let mat = disc_looks
+                    .entry(p)
+                    .or_insert_with(|| {
+                        let c = dl.colour;
+                        materials.add(StandardMaterial {
+                            base_color: Color::srgba(c[0], c[1], c[2], c[3]),
+                            base_color_texture: Some(images.add(crate::model_texture(&dl.texture))),
+                            unlit: true,
+                            alpha_mode: if dl.additive { AlphaMode::Add } else { AlphaMode::Blend },
+                            cull_mode: None,
+                            ..default()
+                        })
+                    })
+                    .clone();
+                let mut e = commands.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(mat), t, bevy::light::NotShadowCaster, WaterPart));
+                if let Some(s) = dl.scroll {
+                    e.insert(crate::UvScroll(s));
+                }
+            }
+            _ => {
+                // One copy of the picture every 8 units.
+                m.insert_attribute(Mesh::ATTRIBUTE_UV_0, vec![[-a / 8.0, -b / 8.0], [a / 8.0, -b / 8.0], [a / 8.0, b / 8.0], [-a / 8.0, b / 8.0]]);
+                commands.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(material.clone()), t, bevy::light::NotShadowCaster, WaterPart));
+            }
+        }
     }
-    *built = Some((w.pack, now));
+    *built = Some((w.pack, now, loaded));
 }
 
 /// The water's picture: soft ripples of lighter blue on a darker one, repeating.

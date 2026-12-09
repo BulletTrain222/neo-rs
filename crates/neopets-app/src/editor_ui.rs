@@ -181,6 +181,7 @@ pub(crate) enum Hit {
     HillShape,
     WaterKind,
     WaterBack,
+    WaterLook,
     /// The + menu's camera; the Camera section's field of view, Align with view and View through it.
     CreateCamera,
     CamFov,
@@ -240,6 +241,7 @@ pub(crate) enum Txt {
     HillShape,
     WaterKind,
     WaterBack,
+    WaterLook,
     CamFov,
     PointSound,
 }
@@ -772,6 +774,10 @@ pub(crate) fn spawn(commands: &mut Commands) {
                     t.spawn((line(), Bit::WaterBack)).with_children(|r| {
                         label(r, "Back at");
                         button(r, "", Hit::WaterBack, Some(Txt::WaterBack));
+                    });
+                    t.spawn(line()).with_children(|r| {
+                        label(r, "Looks like");
+                        button(r, "", Hit::WaterLook, Some(Txt::WaterLook));
                     });
                 });
                 // A camera's settings (as Unity's Camera component).
@@ -1958,6 +1964,26 @@ pub fn ui_input(
                 w.deep = !w.deep;
             }
         }),
+        // This build's own water, then each disc world with water, then this build's own again.
+        Hit::WaterLook => {
+            let keys: Vec<u32> = win.waters.iter().map(|(k, _)| *k).collect();
+            if keys.is_empty() {
+                ed.say("The worlds' water is still being read from the disc");
+            } else {
+                let mut next = None;
+                piece_change(&mut ed, play, |p| {
+                    if let Piece::Water(w) = p {
+                        w.look = match w.look {
+                            None => Some(keys[0]),
+                            Some(m) => keys.iter().position(|k| *k == m).and_then(|i| keys.get(i + 1).copied()),
+                        };
+                        next = w.look;
+                    }
+                });
+                let name = next.and_then(|k| win.waters.iter().find(|(m, _)| *m == k)).map_or("this build's own".to_string(), |(_, a)| format!("like {a}"));
+                ed.say(format!("Water: {name}"));
+            }
+        }
         Hit::WaterBack => {
             // The world's start, then each entry point, then nowhere (the game is over).
             let mut ways: Vec<Option<u32>> = vec![Some(0)];
@@ -2545,6 +2571,16 @@ pub fn ui_show(
                 Some(Piece::Water(w)) => ((if w.deep { "Deep (deadly)" } else { "Wade (shallow)" }).to_string(), TEXT),
                 _ => (String::new(), DIM),
             },
+            Txt::WaterLook => match picked_piece(ed) {
+                Some(Piece::Water(w)) => (
+                    match w.look {
+                        Some(p) => win.waters.iter().find(|(m, _)| *m == p).map_or(format!("World {p}"), |(_, a)| format!("{a} ({p})")),
+                        None => "This build's own".to_string(),
+                    },
+                    TEXT,
+                ),
+                _ => (String::new(), DIM),
+            },
             Txt::WaterBack => match picked_piece(ed) {
                 Some(Piece::Water(w)) => (
                     match w.back {
@@ -2674,7 +2710,7 @@ pub fn ui_show(
             Hit::Pivot | Hit::Space | Hit::Play | Hit::Step | Hit::Close | Hit::Reset | Hit::Floor | Hit::Copy | Hit::Delete => pressed(false),
             Hit::EvShape | Hit::EvOnce | Hit::ActKind(_) | Hit::ActDel(_) | Hit::ActAdd | Hit::TestKind(_) | Hit::TestOp(_) | Hit::TestDel(_) | Hit::TestAdd | Hit::CreateEventWhen | Hit::CreatePoint | Hit::CreateWorld | Hit::WorldGround | Hit::WorldSky | Hit::WorldStart => pressed(false),
             Hit::PathLook | Hit::PathLoop | Hit::PathAdd | Hit::PathDel | Hit::Walks | Hit::WorldMusic | Hit::WorldLight | Hit::WorldHaze | Hit::SolidSeen => pressed(false),
-            Hit::DoorBy | Hit::DoorPrompt | Hit::ChestBack | Hit::ChestOn | Hit::ChestGives | Hit::BreakOnce | Hit::HillShape | Hit::WaterKind | Hit::WaterBack | Hit::CamAlign | Hit::CamView => pressed(false),
+            Hit::DoorBy | Hit::DoorPrompt | Hit::ChestBack | Hit::ChestOn | Hit::ChestGives | Hit::BreakOnce | Hit::HillShape | Hit::WaterKind | Hit::WaterBack | Hit::WaterLook | Hit::CamAlign | Hit::CamView => pressed(false),
             Hit::WorldName | Hit::EvTarget | Hit::TestA(_) | Hit::TestB(_) | Hit::ActA(_) | Hit::ActB(_) | Hit::Rename | Hit::PathWidth | Hit::CamFov | Hit::PointSound | Hit::DoorWorld | Hit::DoorWhere | Hit::ChestA | Hit::ChestB => {
                 let field = match *h {
                     Hit::WorldName => EvField::WorldName,

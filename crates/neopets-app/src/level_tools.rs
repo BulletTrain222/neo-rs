@@ -25,7 +25,7 @@ macro_rules! out {
 }
 
 /// The catalogue file's first line (its form changes, it is read again).
-const CATALOG_HEADER: &str = "neo-rs catalog 2";
+const CATALOG_HEADER: &str = "neo-rs catalog 3";
 
 /// The tool the command line asks for, run: Some(exit code), or None when it asks for none (the game starts).
 pub fn run() -> Option<i32> {
@@ -277,6 +277,14 @@ impl Catalog {
         let lights: BTreeSet<u32> = self.numbers("light", 1).into_iter().map(|v| v[0]).collect();
         let hazes: BTreeSet<u32> = self.numbers("haze", 1).into_iter().map(|v| v[0]).collect();
         let sounds = self.lines.iter().find_map(|l| l.strip_prefix("sound 0 to ")?.split(':').next()?.trim().parse::<u32>().ok());
+        let waters: BTreeSet<u32> = self.lines.iter().filter_map(|l| l.strip_prefix("water look ")?.split_whitespace().next()?.parse().ok()).collect();
+        for (&id, p) in &edits.pieces {
+            if let le::Piece::Water(le::Water { look: Some(w), .. }) = p {
+                if !waters.contains(w) {
+                    err(id, format!("water {id} looks like world {w}'s water, which it has none of (--level-catalog water)"));
+                }
+            }
+        }
         for (&id, p) in &edits.pieces {
             let le::Piece::Event(e) = p else { continue };
             for a in &e.actions {
@@ -340,6 +348,9 @@ fn build() -> Result<Vec<String>, String> {
         }
         if let Some(h) = &w.haze {
             out.push(format!("haze {pack} is {} ({area})", le::haze_text(h).trim_start_matches("haze ")));
+        }
+        if w.water {
+            out.push(format!("water look {pack} ({area})"));
         }
         tail.extend(w.sealed.iter().map(|(g, e)| format!("chest {pack} {g} sealed, opened by element {e} ({area})")));
         tail.extend(w.folk.iter().map(|n| format!("townsfolk {pack} {n} ({area})")));
