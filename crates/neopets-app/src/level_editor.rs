@@ -800,6 +800,18 @@ impl Editor {
                     },
                     if crate::play::quests::is_user_world(self.pack) { ". Your own worlds have no floors or walls of the disc to cut" } else { "" }
                 ),
+                Some(Piece::Boss(b)) => format!(
+                    "Boss fight {id}: {} stands here, still and unhurt, until the hero comes {}; then the screen goes dark and he fights it in its own arena of the disc, as the game stages it, with {}. Won, he comes back {}, the boss is gone for good in this saved game and the Defeat {id} events run.{}",
+                    crate::play::quests::boss_name(b.fight),
+                    if b.near > 0.0 { format!("within {} units (or an event's Fight action)", b.near) } else { "and an event's Fight action starts it".to_string() },
+                    if b.kit { "the game's own things for that point of the story (he comes back as he went)" } else { "his own things (he keeps what is left)" },
+                    match b.back {
+                        Some(0) => "to the world's start".to_string(),
+                        Some(n) => format!("to entry point {n}"),
+                        None => "where he stood".to_string(),
+                    },
+                    if b.hidden { " Hidden until an event shows it." } else { "" }
+                ),
                 Some(Piece::Camera(k)) => format!(
                     "Camera {id}: a view for cutscenes, {} degrees high. An event's Camera action cuts to it and Glide moves the view to it; the hero waits while a shot is up. Align with view (Ctrl+Shift+F) puts it where the editor's view is.",
                     k.fov
@@ -1237,6 +1249,7 @@ fn duplicate(ed: &mut Editor, play: &mut crate::play::Play) {
         Piece::Water(w) => w.place.size[0],
         Piece::Cut(k) => k.place.size[0],
         Piece::Camera(_) => 2.0,
+        Piece::Boss(_) => 4.0,
     };
     {
         let place = piece.place_mut();
@@ -1712,6 +1725,21 @@ pub(crate) fn new_hill(ed: &mut Editor, play: &mut crate::play::Play, camera: &T
     }
 }
 
+/// A new boss fight ahead of the camera, facing it: the Black Knight's, started as the hero comes within 8 units.
+pub(crate) fn new_boss(ed: &mut Editor, play: &mut crate::play::Play, camera: &Transform) {
+    let (at, _) = spot_ahead(ed, play, camera, None);
+    let f = camera.forward();
+    let yaw = (-f.x).atan2(-f.z).to_degrees();
+    let fight = neopets_sim::level_edit::BOSS_FIGHTS.iter().position(|k| *k == "knight").unwrap_or(0) as u32;
+    let place = Place { at, turn: [yaw, 0.0, 0.0], size: [1.0; 3] };
+    let id = ed.edits.next_id();
+    ed.change(play, |e| {
+        e.pieces.insert(id, Piece::Boss(neopets_sim::level_edit::Boss { fight, place, near: neopets_sim::level_edit::BOSS_NEAR, back: None, kit: true, hidden: false }));
+    });
+    ed.pick_only(Sel::Piece(id));
+    ed.say(format!("Boss fight {id} added: the Inspector picks the boss; the hero coming near starts the game's fight in its own arena"));
+}
+
 /// A new cut ahead of the camera, 8 by 8 and 6 high, from a little under the floor.
 pub(crate) fn new_cut(ed: &mut Editor, play: &mut crate::play::Play, camera: &Transform) {
     let (at, _) = spot_ahead(ed, play, camera, None);
@@ -2101,10 +2129,11 @@ pub(crate) enum DoKind {
     Timer,
     Counter,
     Anim,
+    Fight,
 }
 
 impl DoKind {
-    const ALL: [DoKind; 32] = [
+    const ALL: [DoKind; 33] = [
         DoKind::Text,
         DoKind::Say,
         DoKind::Show,
@@ -2137,6 +2166,7 @@ impl DoKind {
         DoKind::Timer,
         DoKind::Counter,
         DoKind::Anim,
+        DoKind::Fight,
     ];
 
     pub(crate) fn of(a: &EvAction) -> DoKind {
@@ -2173,6 +2203,7 @@ impl DoKind {
             EvAction::Timer { .. } => DoKind::Timer,
             EvAction::Counter { .. } => DoKind::Counter,
             EvAction::Anim { .. } => DoKind::Anim,
+            EvAction::Fight(_) => DoKind::Fight,
         }
     }
 
@@ -2210,6 +2241,7 @@ impl DoKind {
             DoKind::Timer => "Timer",
             DoKind::Counter => "Counter",
             DoKind::Anim => "Animation",
+            DoKind::Fight => "Fight",
         }
     }
 
@@ -2291,6 +2323,7 @@ fn new_action(ed: &Editor, kind: DoKind) -> EvAction {
         DoKind::Counter => EvAction::Counter { name: "count".into(), label: Some("Count".into()), of: None },
         DoKind::Anim => EvAction::Anim { who: character, anim: Some(0), looped: false, wait: false },
         DoKind::Ride => EvAction::Ride { path, seconds: 4.0, up: neopets_sim::level_edit::RIDE_UP, look: false },
+        DoKind::Fight => EvAction::Fight(ed.edits.pieces.iter().find(|(_, p)| matches!(p, Piece::Boss(_))).map_or(0, |(id, _)| *id)),
     }
 }
 
@@ -2334,6 +2367,7 @@ pub(crate) fn action_field(a: &EvAction, second: bool) -> Option<(String, Typed)
         (EvAction::Camera { id, .. } | EvAction::Glide { id, .. }, false) => (id.to_string(), Count),
         (EvAction::Glide { seconds, .. }, true) => (seconds.to_string(), Seconds),
         (EvAction::Movie(n), false) => (n.to_string(), Count),
+        (EvAction::Fight(id), false) => (id.to_string(), Count),
         (EvAction::Walk { who, .. } | EvAction::Face { who, .. } | EvAction::Anim { who, .. }, false) => (who.map_or("hero".into(), |id| id.to_string()), Words),
         (EvAction::Face { at, .. }, true) => (at.map_or("hero".into(), |id| id.to_string()), Words),
         (EvAction::Place { id, .. }, false) => (id.to_string(), Count),
@@ -2439,6 +2473,7 @@ pub(crate) fn set_action_field(a: &mut EvAction, second: bool, text: &str) -> Re
         (EvAction::Camera { id, .. } | EvAction::Glide { id, .. }, false) => *id = n(),
         (EvAction::Glide { seconds, .. }, true) => *seconds = v.parse::<f32>().unwrap_or(2.0).max(0.1),
         (EvAction::Movie(x), false) => *x = n().min(neopets_sim::level_edit::MOVIES - 1),
+        (EvAction::Fight(x), false) => *x = n(),
         // A character's id, or hero.
         (EvAction::Walk { who: w, .. } | EvAction::Face { who: w, .. } | EvAction::Anim { who: w, .. }, false) | (EvAction::Face { at: w, .. }, true) => {
             *w = if v.trim().eq_ignore_ascii_case("hero") {
@@ -2744,6 +2779,20 @@ fn piece_edges(p: &Piece, play: &crate::play::Play) -> Vec<(Vec3, Vec3)> {
             v.extend([(a, b), (b, top), (top, a)]);
             v
         }
+        Piece::Boss(b) => {
+            // The ring the hero starts the fight in (none when only an event starts it), and an arrow the way the
+            // boss faces (its own look is drawn).
+            let base = Vec3::from(b.place.at) + Vec3::Y * 0.1;
+            let f = Vec3::from(b.place.axes()[2]);
+            let tip = base + f * 3.0;
+            let side = Vec3::Y.cross(f).normalize_or_zero() * 0.6;
+            let mut v = vec![(base, tip), (tip, tip - f * 0.8 + side), (tip, tip - f * 0.8 - side)];
+            const N: usize = 40;
+            let r = if b.near > 0.0 { b.near } else { 1.5 };
+            let ring: Vec<Vec3> = (0..N).map(|k| base + Quat::from_rotation_y(k as f32 * std::f32::consts::TAU / N as f32) * Vec3::X * r).collect();
+            v.extend((0..N).filter(|k| b.near > 0.0 || k % 2 == 0).map(|k| (ring[k], ring[(k + 1) % N])));
+            v
+        }
         Piece::Chest(c) => {
             // A box round where a chest stands (its own look is drawn).
             let pt = |x: f32, y: f32, z: f32| Vec3::from(c.place.point([x, y, z]));
@@ -3024,6 +3073,33 @@ pub fn editor_mouse(
             }
             ["water"] => new_water(&mut ed, play, cam_t),
             ["cut"] => new_cut(&mut ed, play, cam_t),
+            ["boss"] => new_boss(&mut ed, play, cam_t),
+            // The picked boss fight's boss, reach, way back and things (as the Inspector's buttons set them).
+            ["boss", "fight", w] => match neopets_sim::level_edit::BOSS_FIGHTS.iter().position(|k| k == w) {
+                Some(k) => piece_change(&mut ed, play, |p| {
+                    if let Piece::Boss(b) = p {
+                        b.fight = k as u32;
+                    }
+                }),
+                None => ed.say(format!("There is no boss fight {w}")),
+            },
+            ["boss", "near", n] => {
+                if let Ok(v) = n.parse::<f32>() {
+                    piece_change(&mut ed, play, |p| {
+                        if let Piece::Boss(b) = p {
+                            b.near = v.clamp(0.0, neopets_sim::level_edit::BOSS_NEAR_MOST);
+                        }
+                    });
+                }
+            }
+            ["boss", "kit", on @ ("on" | "off")] => {
+                let on = *on == "on";
+                piece_change(&mut ed, play, |p| {
+                    if let Piece::Boss(b) = p {
+                        b.kit = on;
+                    }
+                });
+            }
             ["water", kind @ ("wade" | "deep")] => {
                 let deep = *kind == "deep";
                 piece_change(&mut ed, play, |p| {
@@ -3679,7 +3755,7 @@ pub fn editor_draw(ed: Res<Editor>, play: Option<Res<PlayState>>, mut gizmos: Gi
         let color = match p {
             _ if picked => PICKED,
             Piece::Point(_) => POINT_COLOR,
-            Piece::Save(_) | Piece::Door(_) => GAME_COLOR,
+            Piece::Save(_) | Piece::Door(_) | Piece::Boss(_) => GAME_COLOR,
             // A chest or a breakable is drawn as itself; its box shows only while picked.
             Piece::Chest(_) | Piece::Breakable(_) => continue,
             Piece::Hill(_) => LAND_COLOR,
@@ -4065,6 +4141,7 @@ fn script_view(ed: &mut Editor, play: &crate::play::Play, dev: &mut DevMenu, cam
                     // An event with no area has no place.
                     Piece::Event(e) if e.trigger != neopets_sim::level_edit::Trigger::Area => continue,
                     Piece::Solid(_) | Piece::Hill(_) | Piece::Water(_) | Piece::Cut(_) | Piece::Event(_) | Piece::Door(_) => place.size[0].max(place.size[2]) * 0.5,
+                    Piece::Boss(b) => b.near.max(3.0),
                     _ => 1.0,
                 };
                 take(Vec3::from(place.at), reach);
@@ -4253,6 +4330,9 @@ pub fn editor_script(
             println!("script: hero at {:.2} {:.2} {:.2}", p[0], p[1], p[2]);
         }
         ["haze"] => println!("script: haze {:?} from {} zones", play.atmos_out, play.world.atmos.len()),
+        // Every enemy and boss of the world defeated (the developer menu's), and how a boss fight stands.
+        ["defeat"] => println!("script: defeat: {} acted on in world {}", play.dev_kill_enemies(), play.world.pack),
+        ["fight"] => println!("script: {}", play.fight_report()),
         // Where the camera is, and the points' looping sounds: playing or not (a hidden window's sound is off).
         ["anims", who] => {
             let who = if who.eq_ignore_ascii_case("hero") { None } else { who.parse::<u32>().ok() };

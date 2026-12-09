@@ -228,6 +228,10 @@ impl Play {
                 self.edit_warp = Some((pack, entry));
                 self.event_queue.clear();
             }
+            Do::Fight(id) => {
+                self.event_queue.clear();
+                self.fight_action(id);
+            }
             Do::Go { pack, point } => {
                 if pack == self.world.pack {
                     self.arrive_point(point);
@@ -903,7 +907,11 @@ impl Play {
         let to = to.clone();
         self.door_trip = None;
         self.fade.fade_in([0; 3], DOOR_FADE_IN);
-        self.event_action(to);
+        // A boss fight's dark (`fight_action`) leaves the running actions alone.
+        match to {
+            Do::Fight(id) => self.fight_action(id),
+            to => self.event_action(to),
+        }
     }
 
     /// The current world's own characters that are about (not the level editor's, not dying or put away): each one's
@@ -1518,9 +1526,328 @@ fn rows_key(x: bevy::math::Vec3, y: bevy::math::Vec3, z: bevy::math::Vec3, at: [
     neopets_sim::scene::Key { q: [q.x, q.y, q.z, q.w], p: at, focal }
 }
 
+/// The boss fights a `boss` line names (`le::BOSS_FIGHTS`, in its order): the developer menu's fight each borrows
+/// (`BOSSES`, by name) and the boss's own character record that stands for it in a user's world (region and record,
+/// as `--level-catalog character` lists them). This build's own table.
+const BOSS_TABLE: [(&str, &str, u32, u32); 10] = [
+    ("juppie1", "Juppie (Act 1)", 1218, 0),
+    ("gnarfas", "Gnarfas", 985, 7),
+    ("serpent", "Plague Serpent", 740, 0),
+    ("knight", "Black Knight", 989, 0),
+    ("juppie3", "Juppie (Act 3)", 1219, 0),
+    ("ixi", "Ixi Chieftain (Act 3)", 806, 0),
+    ("king", "Werelupe King", 985, 8),
+    ("gelert", "Gelert Assassin", 755, 0),
+    ("draik", "Undead Draik", 1096, 0),
+    ("sisters", "Faerie Sisters", 1123, 1),
+];
+
+/// A boss fight's name as the developer menu gives it, by its number in `le::BOSS_FIGHTS`.
+pub fn boss_name(fight: u32) -> &'static str {
+    BOSS_TABLE.get(fight as usize).map_or("?", |t| t.1)
+}
+
+/// A boss fight's fight (`BOSSES` index), by its number in `le::BOSS_FIGHTS`.
+pub fn boss_fight_of(fight: u32) -> Option<usize> {
+    let (_, name, ..) = BOSS_TABLE.get(fight as usize)?;
+    BOSSES.iter().position(|b| b.name == *name)
+}
+
+/// The character that stands for a boss fight in the world it was put in.
+pub fn boss_look(fight: u32) -> Option<le::Thing> {
+    let &(_, _, region, ordinal) = BOSS_TABLE.get(fight as usize)?;
+    Some(le::Thing::Character { region, ordinal })
+}
+
+/// How far above or below a boss the hero may be and still be near it (at least), in units.
+const BOSS_REACH_UP: f32 = 4.0;
+/// A won fight's ending: the game goes on in the arena until, since the win, nothing has held the hero, the screen,
+/// the arena's script or a dying boss for `FIGHT_SETTLE` ticks running (a boss's death plays before its ending's
+/// script starts), or the arena's script takes the hero to another world, or `FIGHT_LONGEST` ticks after the win at
+/// most. Then the screen fades in on the hero back home over `FIGHT_FADE_IN` ticks. This build's own times (R-0338).
+const FIGHT_SETTLE: u32 = 180;
+const FIGHT_LONGEST: u32 = 60 * 60;
+const FIGHT_FADE_IN: u32 = 20;
+
+/// A boss fight asked for by a boss piece (main.rs makes the trip, `Play::begin_boss_trip`): the piece, its fight
+/// (`BOSSES` index) and whether it is fought with the game's own things.
+#[derive(Clone, Copy, Debug)]
+pub struct FightStart {
+    pub piece: u32,
+    pub boss: usize,
+    pub kit: bool,
+}
+
+/// A boss fight in the boss's own arena, taken from the game for a boss piece (`Play::boss_trip`): the game left
+/// behind (taken up again as it was when the fight is over), the piece and its fight, the arena, and how the fight
+/// stands (play ticks since it began, the tick it was won, the ticks nothing has held anything, and whether it is over).
+pub struct BossTrip {
+    home: Play,
+    piece: u32,
+    boss: usize,
+    kit: bool,
+    back: Option<u32>,
+    arena: u32,
+    ticks: u32,
+    won: Option<u32>,
+    settled: u32,
+    over: bool,
+}
+
+impl Play {
+    /// A `fight` action, or the hero coming near a boss: the screen goes dark (as for a door), then main.rs takes the
+    /// hero to the fight (`fight_start`). Not within a boss fight, and not for a boss beaten or hidden.
+    fn fight_action(&mut self, id: u32) {
+        let Some(b) = self.world.user_bosses.get(&id).copied() else { return };
+        if self.boss_trip.is_some() || self.fight_start.is_some() || self.progress.ran.contains(&(self.world.pack, id)) || self.world.added.get(&id).is_some_and(|a| a.hidden) {
+            return;
+        }
+        let Some(boss) = boss_fight_of(b.fight) else { return };
+        if self.fade.alpha >= 128.0 {
+            self.fight_start = Some(FightStart { piece: id, boss, kit: b.kit });
+        } else if self.door_trip.is_none() {
+            self.fade.out([0; 3], DOOR_FADE_OUT);
+            self.door_trip = Some((Do::Fight(id), 0));
+        }
+    }
+
+    /// The current world's boss pieces, each tick: a beaten boss is gone, a standing one stays still, and the hero
+    /// coming within a boss's reach starts its fight (not arriving within it, as with the event areas; coming in while
+    /// something holds him counts once it lets go). Then the boss fight, if this game is one (`boss_trip_step`).
+    pub(super) fn user_bosses_step(&mut self) {
+        self.boss_trip_step();
+        if self.world.user_bosses.is_empty() {
+            return;
+        }
+        let pack = self.world.pack;
+        let p = self.player.loco.position();
+        let mut inside = std::collections::BTreeSet::new();
+        let bosses: Vec<(u32, le::Boss)> = self.world.user_bosses.iter().map(|(&id, b)| (id, *b)).collect();
+        for (id, b) in bosses {
+            if self.progress.ran.contains(&(pack, id)) {
+                if let Some(a) = self.world.added.get_mut(&id) {
+                    a.hidden = true;
+                }
+                continue;
+            }
+            if let Some(AddedState::Here(_, h, _)) = self.added_here.get(&(pack, id)) {
+                let h = *h;
+                if let Some(c) = self.characters.iter_mut().find(|c| c.id == h) {
+                    c.held = true;
+                }
+            }
+            let hidden = self.world.added.get(&id).is_some_and(|a| a.hidden);
+            let d = (p[0] - b.place.at[0]).hypot(p[2] - b.place.at[2]);
+            if !hidden && b.near > 0.0 && d <= b.near && (p[1] - b.place.at[1]).abs() <= b.near.max(BOSS_REACH_UP) {
+                inside.insert(id);
+            }
+        }
+        let free = self.boss_trip.is_none()
+            && self.fight_start.is_none()
+            && self.job.is_none()
+            && self.door_trip.is_none()
+            && !self.held
+            && !self.dialogue_open
+            && self.cut.is_none()
+            && self.player.loco.state != hero_states::DEAD;
+        let was = self.world.boss_inside.take();
+        let start = match &was {
+            Some(was) if free => inside.difference(was).next().copied(),
+            _ => None,
+        };
+        // While something holds the hero, coming in isn't marked, so it counts when he is let go.
+        self.world.boss_inside = Some(match was {
+            Some(was) if !free => inside.intersection(&was).copied().collect(),
+            _ => inside,
+        });
+        if let Some(id) = start {
+            self.fight_action(id);
+        }
+    }
+
+    /// A standing boss just brought in (`added_loaded`): still, in its own idle (its controller left alone), and
+    /// untouchable (`character_take_hit`).
+    pub(super) fn pose_standing_boss(&mut self, handle: u64) {
+        if let Some(c) = self.characters.iter_mut().find(|c| c.id == handle) {
+            c.held = true;
+            c.ctl_free = false;
+            c.script_loop = true;
+            c.script_walk = None;
+            let idle = c.idle;
+            c.anim.play(idle);
+        }
+    }
+
+    /// Whether character `i` is a boss piece's standing boss.
+    pub(super) fn standing_boss(&self, i: usize) -> bool {
+        let Some(c) = self.characters.get(i) else { return false };
+        self.added_here.iter().any(|(k, s)| {
+            matches!(s, AddedState::Here(_, h, _) if *h == c.id) && [&self.world].into_iter().chain(self.other.as_ref()).any(|w| w.pack == k.0 && w.user_bosses.contains_key(&k.1))
+        })
+    }
+
+    /// The boss fight, each tick: won when a boss of the arena is beaten (as the developer menu's boss box tells it) and
+    /// none is still fighting; then over when its ending has played out (`FIGHT_SETTLE`), the arena's script takes the
+    /// hero to another world, or `FIGHT_LONGEST` has gone by. Leaving the arena before the win is over too, with no
+    /// win.
+    fn boss_trip_step(&mut self) {
+        let arena = match self.boss_trip.as_ref() {
+            Some(t) if !t.over => t.arena,
+            _ => return,
+        };
+        let (mut beaten, mut fighting, mut dying) = (false, false, false);
+        for c in self.characters.iter().filter(|c| c.pack == arena && !c.inactive) {
+            dying |= Self::is_boss(c) && c.dying.is_some();
+            match Self::boss_beaten(c) {
+                Some(true) => beaten = true,
+                Some(false) if !c.held => fighting = true,
+                _ => {}
+            }
+        }
+        let left = self.world.pack != arena || self.job_pack().is_some_and(|p| p != arena);
+        let quiet = self.fade.alpha <= 0.0
+            && self.fade.target <= 0.0
+            && !self.held
+            && self.cut.is_none()
+            && !self.dialogue_open
+            && self.hero_walk.is_none()
+            && self.state.movie_queue.is_empty()
+            && self.threads.iter().all(|t| t.calls.is_empty())
+            && !dying;
+        let Some(t) = self.boss_trip.as_mut() else { return };
+        t.ticks += 1;
+        if fighting {
+            t.won = None;
+        } else if beaten && t.won.is_none() {
+            t.won = Some(t.ticks);
+            t.settled = 0;
+        }
+        t.settled = if quiet { t.settled + 1 } else { 0 };
+        t.over = match t.won {
+            None => left,
+            Some(w) => {
+                let since = t.ticks - w;
+                left || since >= FIGHT_LONGEST || t.settled >= FIGHT_SETTLE
+            }
+        };
+    }
+
+    /// main.rs: this game, just made as the developer menu's fight for `start` (its arena with the story flags and
+    /// the game's own things for it), takes over from `home`, which waits in it until the fight is over. Without `kit`
+    /// the hero brings his own things.
+    pub fn begin_boss_trip(&mut self, home: Play, start: FightStart) {
+        self.progress = home.progress.clone();
+        if !start.kit {
+            self.take_session(&home);
+        }
+        let back = home.world.user_bosses.get(&start.piece).and_then(|b| b.back);
+        self.last_boss = format!("level editor: boss fight {} ({}) in {}", start.piece, BOSSES[start.boss].name, self.world.pack);
+        self.boss_trip = Some(Box::new(BossTrip { home, piece: start.piece, boss: start.boss, kit: start.kit, back, arena: self.world.pack, ticks: 0, won: None, settled: 0, over: false }));
+    }
+
+    /// Whether this game is a boss fight that is over (main.rs then takes up the game left behind).
+    pub fn boss_trip_over(&self) -> bool {
+        self.boss_trip.as_ref().is_some_and(|t| t.over)
+    }
+
+    /// main.rs: the boss fight over, the game left behind goes on, with the fight's quests and options, and without
+    /// `kit` the hero's things as they are now. Won, the boss is beaten for good in this saved game, the hero is put
+    /// on its `back` point (if it has one) and its `defeat` events run. A movie the fight's ending queued still plays.
+    pub fn end_boss_trip(&mut self) -> Option<Play> {
+        let t = *self.boss_trip.take()?;
+        let mut home = t.home;
+        home.generation = self.generation + 1;
+        // The hero's model is drawn again (the fight's was in his place).
+        home.spawned = false;
+        home.options = self.options;
+        home.cheats = self.cheats;
+        home.progress = std::mem::take(&mut self.progress);
+        if !t.kit {
+            home.take_session(self);
+        }
+        home.state.movie_queue.append(&mut self.state.movie_queue);
+        home.fade.fade_in([0; 3], FIGHT_FADE_IN);
+        if let Some(won) = t.won {
+            home.progress.ran.insert((home.world.pack, t.piece));
+            if let Some(a) = home.world.added.get_mut(&t.piece) {
+                a.hidden = true;
+            }
+            home.happened.push(Happening::Defeat(t.piece));
+            match t.back {
+                Some(0) => home.arrive_entry(0),
+                Some(n) => {
+                    home.arrive_point(n);
+                }
+                None => {}
+            }
+            home.last_boss = format!("level editor: boss fight {} ({}) won on its tick {won}", t.piece, BOSSES[t.boss].name);
+        } else {
+            home.last_boss = format!("level editor: boss fight {} ({}) left after {} ticks, not won", t.piece, BOSSES[t.boss].name, t.ticks);
+        }
+        if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+            println!("      {}", home.last_boss);
+        }
+        Some(home)
+    }
+
+    /// The hero's things as another game has them: items, NeoPoints, maps and treasures found, books, the equipment,
+    /// the hero and his health and magic (as the developer menu's warp keeps them).
+    fn take_session(&mut self, from: &Play) {
+        let s = &from.state;
+        self.state.items = s.items.clone();
+        self.state.neopoints = s.neopoints;
+        self.state.maps = s.maps.clone();
+        self.state.collected = s.collected.clone();
+        self.state.transition_map = s.transition_map;
+        self.equipment = from.equipment.clone();
+        self.books = from.books;
+        if from.hero_index != self.hero_index {
+            self.trace_select_hero(from.hero_index);
+        }
+        self.player.hero_max = from.player.hero_max;
+        self.player.hero_hp = from.player.hero_hp;
+        self.player.hero_mp_max = from.player.hero_mp_max;
+        self.player.hero_mp = from.player.hero_mp;
+        self.equipment_step();
+        self.weapon = self.equipment.entries[0][self.hero_index.min(1)];
+    }
+
+    /// How a boss fight stands, for a test script's `fight`.
+    pub fn fight_report(&self) -> String {
+        match &self.boss_trip {
+            Some(t) => format!(
+                "boss fight {} ({}) in world {}: tick {}, {}, quiet {} ticks{} | {}",
+                t.piece,
+                BOSSES[t.boss].name,
+                t.arena,
+                t.ticks,
+                t.won.map_or("not won".to_string(), |w| format!("won on tick {w}")),
+                t.settled,
+                if t.over { ", over" } else { "" },
+                self.diag_scene_report()
+            ),
+            None => {
+                let pack = self.world.pack;
+                let beaten: Vec<u32> = self.world.user_bosses.keys().copied().filter(|&id| self.progress.ran.contains(&(pack, id))).collect();
+                format!("no boss fight; world {pack} has bosses {:?}, beaten {beaten:?}; {}", self.world.user_bosses.keys().collect::<Vec<_>>(), self.last_boss)
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_boss_fight_has_its_fight_and_its_look() {
+        for (k, word) in le::BOSS_FIGHTS.iter().enumerate() {
+            assert_eq!(BOSS_TABLE[k].0, *word);
+            assert!(boss_fight_of(k as u32).is_some(), "{word} has no developer fight");
+            assert!(boss_look(k as u32).is_some());
+        }
+        assert_eq!(BOSS_TABLE.len(), le::BOSS_FIGHTS.len());
+    }
 
     #[test]
     fn a_camera_key_poses_the_view_it_aims() {

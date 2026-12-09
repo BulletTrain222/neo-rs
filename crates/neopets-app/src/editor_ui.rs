@@ -191,6 +191,12 @@ pub(crate) enum Hit {
     PointSound,
     CamAlign,
     CamView,
+    /// The + menu's boss fight; the Boss fight section's boss, reach, way back and things.
+    CreateBoss,
+    BossFight,
+    BossNear,
+    BossBack,
+    BossKit,
 }
 
 /// A text the panels keep up to date.
@@ -249,6 +255,10 @@ pub(crate) enum Txt {
     CutBack,
     CamFov,
     PointSound,
+    BossFight,
+    BossNear,
+    BossBack,
+    BossKit,
 }
 
 /// A part shown, hidden or moved.
@@ -296,6 +306,8 @@ pub(crate) enum Bit {
     Camera,
     /// A point's section (its looping sound).
     Point,
+    /// The Boss fight section.
+    Boss,
 }
 
 /// One of the picked event area's values that can be typed: its flag test's number, or action k's first or second.
@@ -584,7 +596,7 @@ pub(crate) fn spawn(commands: &mut Commands) {
             GlobalZIndex(5020),
         ))
         .with_children(|m| {
-            for (label, hit) in [("Box (a solid)", Hit::CreateBox), ("Ramp (a solid)", Hit::CreateRamp), ("Invisible wall", Hit::CreateWall), ("Save point", Hit::CreateSave), ("Door", Hit::CreateDoor), ("Chest", Hit::CreateChest), ("Breakable", Hit::CreateBreak), ("Hill", Hit::CreateHill), ("Water", Hit::CreateWater), ("Cut out floors and walls", Hit::CreateCut), ("Camera", Hit::CreateCamera), ("Walking path", Hit::CreatePath), ("Event area (box)", Hit::CreateEventBox), ("Event area (cylinder)", Hit::CreateEventCylinder), ("Event (talk, pickup, ...)", Hit::CreateEventWhen), ("Entry point", Hit::CreatePoint), ("New world", Hit::CreateWorld)] {
+            for (label, hit) in [("Box (a solid)", Hit::CreateBox), ("Ramp (a solid)", Hit::CreateRamp), ("Invisible wall", Hit::CreateWall), ("Save point", Hit::CreateSave), ("Door", Hit::CreateDoor), ("Chest", Hit::CreateChest), ("Breakable", Hit::CreateBreak), ("Hill", Hit::CreateHill), ("Water", Hit::CreateWater), ("Cut out floors and walls", Hit::CreateCut), ("Boss fight", Hit::CreateBoss), ("Camera", Hit::CreateCamera), ("Walking path", Hit::CreatePath), ("Event area (box)", Hit::CreateEventBox), ("Event area (cylinder)", Hit::CreateEventCylinder), ("Event (talk, pickup, ...)", Hit::CreateEventWhen), ("Entry point", Hit::CreatePoint), ("New world", Hit::CreateWorld)] {
                 m.spawn((Node { height: px(ROW_H), padding: UiRect::horizontal(px(8)), align_items: AlignItems::Center, ..default() }, BackgroundColor(Color::NONE), hit)).with_children(|r| {
                     r.spawn((Text::new(label), font(12.0), TextColor(TEXT), TextLayout::no_wrap()));
                 });
@@ -795,6 +807,33 @@ pub(crate) fn spawn(commands: &mut Commands) {
                         r.spawn((Text::new("Falls back to"), font(12.0), TextColor(TEXT), TextLayout::no_wrap(), Node { width: px(72), flex_shrink: 0.0, ..default() }));
                         button(r, "", Hit::CutBack, Some(Txt::CutBack));
                     });
+                });
+                // A boss fight's settings: its boss, how near the hero comes, where he comes back and with what.
+                body.spawn((Node { flex_direction: FlexDirection::Column, row_gap: px(3), margin: UiRect::top(px(8)), ..default() }, Bit::Boss)).with_children(|t| {
+                    t.spawn((Node { height: px(22), flex_direction: FlexDirection::Row, align_items: AlignItems::Center, padding: UiRect::left(px(6)), ..default() }, BackgroundColor(TAB))).with_children(|h| {
+                        h.spawn((Text::new("Boss fight"), font(13.0), TextColor(TEXT), TextLayout::no_wrap()));
+                    });
+                    let line = || Node { height: px(22), flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(6), ..default() };
+                    let label = |r: &mut ChildSpawnerCommands, s: &str| {
+                        r.spawn((Text::new(s.to_string()), font(12.0), TextColor(TEXT), TextLayout::no_wrap(), Node { width: px(84), flex_shrink: 0.0, ..default() }));
+                    };
+                    t.spawn(line()).with_children(|r| {
+                        label(r, "Boss");
+                        button(r, "", Hit::BossFight, Some(Txt::BossFight));
+                    });
+                    t.spawn(line()).with_children(|r| {
+                        label(r, "Starts within");
+                        button(r, "", Hit::BossNear, Some(Txt::BossNear));
+                    });
+                    t.spawn(line()).with_children(|r| {
+                        label(r, "Comes back to");
+                        button(r, "", Hit::BossBack, Some(Txt::BossBack));
+                    });
+                    t.spawn(line()).with_children(|r| {
+                        label(r, "Fights with");
+                        button(r, "", Hit::BossKit, Some(Txt::BossKit));
+                    });
+                    t.spawn((Text::new("The game's own fight in the boss's own arena. Events: Defeat (this id) runs when it is won; the Fight action starts it."), font(11.0), TextColor(DIM)));
                 });
                 // A camera's settings (as Unity's Camera component).
                 // A point's looping sound (as an Audio Source on an empty object in Unity).
@@ -1196,6 +1235,7 @@ fn default_name(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::A
             Some(Piece::Hill(h)) => (format!("Hill {id} ({})", neopets_sim::level_edit::HILL_SHAPES.get(h.shape as usize).copied().unwrap_or("round")), Kind::Land, false),
             Some(Piece::Water(w)) => (format!("Water {id} ({})", if w.deep { "deep" } else { "wade" }), Kind::Land, false),
             Some(Piece::Cut(_)) => (format!("Cut {id}"), Kind::Land, false),
+            Some(Piece::Boss(b)) => (format!("Boss fight {id} ({})", crate::play::quests::boss_name(b.fight)), Kind::Game, b.hidden),
             Some(Piece::Camera(_)) => (format!("Camera {id}"), Kind::Camera, false),
             Some(Piece::Path(x)) => {
                 let look = neopets_sim::level_edit::PATH_LOOKS.get(x.look as usize).copied().unwrap_or("dirt");
@@ -1627,6 +1667,10 @@ fn action_text(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::Ad
         (EvAction::Camera { look, .. }, true) => ((if *look { "at the hero" } else { "fixed" }).to_string(), false),
         (EvAction::Glide { seconds, .. }, true) => (format!("over {seconds} s"), false),
         (EvAction::CameraOff, false) => ("back to the hero's camera".to_string(), true),
+        (EvAction::Fight(id), false) => match ed.edits.pieces.get(id) {
+            Some(Piece::Boss(b)) => (format!("boss fight {id}: {}", crate::play::quests::boss_name(b.fight)), false),
+            _ => (format!("boss fight {id} (not found)"), true),
+        },
         (EvAction::Movie(n), false) => match win.movies.get(*n as usize) {
             Some(name) => (format!("movie {n}: {name}"), false),
             None => (format!("movie {n}"), false),
@@ -1685,7 +1729,7 @@ fn short(t: &str, n: usize) -> String {
 
 /// Whether an action has a second value.
 fn action_two(a: &EvAction) -> bool {
-    !matches!(a, EvAction::Text(_) | EvAction::Money(_) | EvAction::Heal | EvAction::Save | EvAction::Done(_) | EvAction::Wait(_) | EvAction::CameraOff | EvAction::Movie(_))
+    !matches!(a, EvAction::Text(_) | EvAction::Money(_) | EvAction::Heal | EvAction::Save | EvAction::Done(_) | EvAction::Wait(_) | EvAction::CameraOff | EvAction::Movie(_) | EvAction::Fight(_))
 }
 
 /// A test's first value, its switch and its second value as the Inspector shows them.
@@ -1881,7 +1925,7 @@ pub fn ui_input(
     if ed.search.is_some() && !matches!(hit, Some(Hit::HierSearch | Hit::ProjSearch)) {
         ed.search = None;
     }
-    if !matches!(hit, Some(Hit::Create | Hit::CreateBox | Hit::CreateRamp | Hit::CreateWall | Hit::CreateSave | Hit::CreateDoor | Hit::CreateChest | Hit::CreateBreak | Hit::CreateHill | Hit::CreateWater | Hit::CreateCut | Hit::CreateCamera | Hit::CreatePath | Hit::CreateEventBox | Hit::CreateEventCylinder | Hit::CreateEventWhen | Hit::CreatePoint | Hit::CreateWorld | Hit::Pane(Pane::Menu))) {
+    if !matches!(hit, Some(Hit::Create | Hit::CreateBox | Hit::CreateRamp | Hit::CreateWall | Hit::CreateSave | Hit::CreateDoor | Hit::CreateChest | Hit::CreateBreak | Hit::CreateHill | Hit::CreateWater | Hit::CreateCut | Hit::CreateBoss | Hit::CreateCamera | Hit::CreatePath | Hit::CreateEventBox | Hit::CreateEventCylinder | Hit::CreateEventWhen | Hit::CreatePoint | Hit::CreateWorld | Hit::Pane(Pane::Menu))) {
         ui.menu = false;
     }
     let Some(hit) = hit else { return };
@@ -1966,6 +2010,39 @@ pub fn ui_input(
             crate::level_editor::new_cut(&mut ed, play, &camera);
             ui.menu = false;
         }
+        Hit::CreateBoss => {
+            crate::level_editor::new_boss(&mut ed, play, &camera);
+            ui.menu = false;
+        }
+        Hit::BossFight => piece_change(&mut ed, play, |p| {
+            if let Piece::Boss(b) = p {
+                b.fight = (b.fight + 1) % neopets_sim::level_edit::BOSS_FIGHTS.len() as u32;
+            }
+        }),
+        // The reaches it steps through: 8 (as left out), 12, 20, 30, only an event's Fight, 4.
+        Hit::BossNear => piece_change(&mut ed, play, |p| {
+            if let Piece::Boss(b) = p {
+                const NEARS: [f32; 6] = [neopets_sim::level_edit::BOSS_NEAR, 12.0, 20.0, 30.0, 0.0, 4.0];
+                let k = NEARS.iter().position(|n| *n == b.near).map_or(0, |k| (k + 1) % NEARS.len());
+                b.near = NEARS[k];
+            }
+        }),
+        Hit::BossBack => {
+            // Where he stood, the world's start, then each entry point.
+            let mut ways: Vec<Option<u32>> = vec![None, Some(0)];
+            ways.extend(ed.edits.pieces.iter().filter(|(_, p)| matches!(p, Piece::Point(_))).map(|(id, _)| Some(*id)));
+            piece_change(&mut ed, play, |p| {
+                if let Piece::Boss(b) = p {
+                    let k = ways.iter().position(|w| *w == b.back).map_or(0, |k| (k + 1) % ways.len());
+                    b.back = ways[k];
+                }
+            });
+        }
+        Hit::BossKit => piece_change(&mut ed, play, |p| {
+            if let Piece::Boss(b) = p {
+                b.kit = !b.kit;
+            }
+        }),
         Hit::CreateCamera => {
             crate::level_editor::new_camera(&mut ed, play, &camera);
             ui.menu = false;
@@ -2522,6 +2599,7 @@ pub fn ui_show(
                             Some(Piece::Water(w)) if w.deep => "Deep water (the game's deadly water)".to_string(),
                             Some(Piece::Water(_)) => "Wading water".to_string(),
                             Some(Piece::Cut(_)) => "Cut (the level's own floors and walls gone inside it)".to_string(),
+                            Some(Piece::Boss(_)) => "Boss fight (the game's own, in the boss's arena)".to_string(),
                             Some(Piece::Camera(_)) => "Camera (a view for cutscenes)".to_string(),
                             None => String::new(),
                         },
@@ -2634,6 +2712,30 @@ pub fn ui_show(
                     },
                     TEXT,
                 ),
+                _ => (String::new(), DIM),
+            },
+            Txt::BossFight => match picked_piece(ed) {
+                Some(Piece::Boss(b)) => (crate::play::quests::boss_name(b.fight).to_string(), TEXT),
+                _ => (String::new(), DIM),
+            },
+            Txt::BossNear => match picked_piece(ed) {
+                Some(Piece::Boss(b)) if b.near > 0.0 => (format!("{} units", number(b.near)), TEXT),
+                Some(Piece::Boss(_)) => ("Only a Fight action".to_string(), TEXT),
+                _ => (String::new(), DIM),
+            },
+            Txt::BossBack => match picked_piece(ed) {
+                Some(Piece::Boss(b)) => (
+                    match b.back {
+                        Some(0) => "The world's start".to_string(),
+                        Some(n) => format!("Entry point {n}"),
+                        None => "Where he stood".to_string(),
+                    },
+                    TEXT,
+                ),
+                _ => (String::new(), DIM),
+            },
+            Txt::BossKit => match picked_piece(ed) {
+                Some(Piece::Boss(b)) => ((if b.kit { "The game's kit for it" } else { "His own things" }).to_string(), TEXT),
                 _ => (String::new(), DIM),
             },
             Txt::CutBack => match picked_piece(ed) {
@@ -2780,7 +2882,7 @@ pub fn ui_show(
             Hit::Pivot | Hit::Space | Hit::Play | Hit::Step | Hit::Close | Hit::Reset | Hit::Floor | Hit::Copy | Hit::Delete => pressed(false),
             Hit::EvShape | Hit::EvOnce | Hit::ActKind(_) | Hit::ActDel(_) | Hit::ActAdd | Hit::TestKind(_) | Hit::TestOp(_) | Hit::TestDel(_) | Hit::TestAdd | Hit::CreateEventWhen | Hit::CreatePoint | Hit::CreateWorld | Hit::WorldGround | Hit::WorldSky | Hit::WorldStart => pressed(false),
             Hit::PathLook | Hit::PathLoop | Hit::PathAdd | Hit::PathDel | Hit::Walks | Hit::Emerge | Hit::WorldMusic | Hit::WorldLight | Hit::WorldHaze | Hit::SolidSeen => pressed(false),
-            Hit::DoorBy | Hit::DoorPrompt | Hit::ChestBack | Hit::ChestOn | Hit::ChestGives | Hit::BreakOnce | Hit::HillShape | Hit::WaterKind | Hit::WaterBack | Hit::WaterLook | Hit::CutBack | Hit::CamAlign | Hit::CamView => pressed(false),
+            Hit::DoorBy | Hit::DoorPrompt | Hit::ChestBack | Hit::ChestOn | Hit::ChestGives | Hit::BreakOnce | Hit::HillShape | Hit::WaterKind | Hit::WaterBack | Hit::WaterLook | Hit::CutBack | Hit::CamAlign | Hit::CamView | Hit::BossFight | Hit::BossNear | Hit::BossBack | Hit::BossKit => pressed(false),
             Hit::WorldName | Hit::EvTarget | Hit::TestA(_) | Hit::TestB(_) | Hit::ActA(_) | Hit::ActB(_) | Hit::Rename | Hit::PathWidth | Hit::CamFov | Hit::PointSound | Hit::DoorWorld | Hit::DoorWhere | Hit::ChestA | Hit::ChestB => {
                 let field = match *h {
                     Hit::WorldName => EvField::WorldName,
@@ -2806,7 +2908,7 @@ pub fn ui_show(
                     FIELD
                 }
             }
-            Hit::CreateBox | Hit::CreateRamp | Hit::CreateWall | Hit::CreateSave | Hit::CreateDoor | Hit::CreateChest | Hit::CreateBreak | Hit::CreateHill | Hit::CreateWater | Hit::CreateCut | Hit::CreateCamera | Hit::CreatePath | Hit::CreateEventBox | Hit::CreateEventCylinder => {
+            Hit::CreateBox | Hit::CreateRamp | Hit::CreateWall | Hit::CreateSave | Hit::CreateDoor | Hit::CreateChest | Hit::CreateBreak | Hit::CreateHill | Hit::CreateWater | Hit::CreateCut | Hit::CreateBoss | Hit::CreateCamera | Hit::CreatePath | Hit::CreateEventBox | Hit::CreateEventCylinder => {
                 if hover {
                     SELECTED
                 } else {
@@ -2890,6 +2992,7 @@ pub fn ui_show(
             Bit::Hill => matches!(picked_piece(ed), Some(Piece::Hill(_))),
             Bit::Water => matches!(picked_piece(ed), Some(Piece::Water(_))),
             Bit::Cut => matches!(picked_piece(ed), Some(Piece::Cut(_))),
+            Bit::Boss => matches!(picked_piece(ed), Some(Piece::Boss(_))),
             Bit::WaterBack => matches!(picked_piece(ed), Some(Piece::Water(w)) if w.deep),
             Bit::Camera => matches!(picked_piece(ed), Some(Piece::Camera(_))),
             Bit::Point => matches!(picked_piece(ed), Some(Piece::Point(_))),

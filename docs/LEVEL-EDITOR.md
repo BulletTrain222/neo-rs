@@ -456,7 +456,30 @@ names a piece. `music KEY` (a user's world) is a disc world's music record's key
    at the start. In a user's world a Dumb Skeleton and a Swamp Tentacle stay hidden until the hero comes near, then
    come up (the skeleton through the dirt); a Thug, which has no hiding animations, stands. Not verified: the
    Inspector's new rows by hand; the enemies' own walking over a cut floor (their navigation mesh isn't cut).
-21. **Later:** see "Toward the whole game" below for the order.
+21. **The game's boss fights** (built 2026-12-09 by a parallel agent, after the user's "Can you just do everything
+    else"):
+   - `boss ID FIGHT [near D] [back POINT] [kit] at ... turn ... [hide]` and the + menu's **Boss fight**: one of the
+     disc's ten boss fights (juppie1, gnarfas, serpent, knight, juppie3, ixi, king, gelert, draik, sisters) stands
+     in the world as an added character of the boss's own look record, held in his action 0 idle (SPEC-0012,
+     SPEC-0019; R-0339 for the other eight) and not hit. Walking within `near` (8 by default, up to 50; 0 means only
+     an action starts it) or an event's new **Fight** action (`fight ID`, which ends the action list like a warp)
+     fades out into the developer menu's fight in the boss's own arena (SPEC-0062): its scene, floors, walls,
+     cameras, script and flags, and with `kit` the game's kit for it; without `kit` the hero takes his own things in
+     and keeps what he wins. The user's world waits meanwhile (main.rs, the boss trip).
+   - The win is the first tick an arena boss that isn't inactive is beaten with none still fighting; the fight is
+     over at the arena's own travel out, or after 180 quiet ticks (no fade, held hero, camera play, text, movie,
+     script thread or dying boss), or at most 60 s after the win (this build's rule, R-0338; R-0340 asks about the
+     multi-phase fights). Back home the boss is gone, the world's `defeat ID` events run, and the hero stands at
+     `back` (a point or the start) or where he was. Leaving before a win comes back with no win.
+   - The Inspector's **Boss fight** section: the boss, where it starts (8, 12, 20, 30, only a Fight action, 4), where
+     he comes back to, and what he fights with. `--level-check` makes sure each boss's record and arena are on the
+     disc; script commands `defeat` (the developer kill) and `fight` (the trip's state).
+   Verified on the disc (pictures): the Black Knight walked up to, fought in arena 989 with the game's kit, won (by
+   the developer kill), back at a point with the defeat event's text and pay; the Werelupe King started by an
+   event's Fight action, fought with the hero's own things, the arena's own ending (Tor gives Illusen's Charm) played
+   before the trip home, the charm kept. Not verified: winning by fighting, losing, leaving early; the other eight
+   bosses; saving during a fight; co-op; movies on; the Inspector by hand.
+22. **Later:** see "Toward the whole game" below for the order.
 
 ## Toward the whole game
 
@@ -468,11 +491,11 @@ able to recreate the whole game within the editor." What the editor has, against
 |---|---|---|
 | Its scenery (one big model) | moves and hides pieces of a disc world's own; places any disc model (solid when it has walls and floors of its own); hills, dips, pits and water in the user's worlds | cliffs, caves and steps in the user's ground; ground textures painted by hand |
 | Floors and walls (its ground grid and wall lines) | boxes and ramps, drawn or invisible; cuts that take out a disc level's own floors and walls (a pit where nothing is under) | solids of more shapes; cutting the placed objects' own floors and walls and the level's boxes |
-| Characters on placements (townsfolk, enemies, bosses) with the game's AI | any character from the disc, the game's own AI and patrols, walking paths; the level's own townsfolk talked to from events (by name); enemies that wait underground and come up (the game's emerge) | bosses with their arenas |
+| Characters on placements (townsfolk, enemies, bosses) with the game's AI | any character from the disc, the game's own AI and patrols, walking paths; the level's own townsfolk talked to from events (by name); enemies that wait underground and come up (the game's emerge); the disc's ten boss fights, each in its own arena (a boss piece) | the eight bosses not tried yet; a boss fought in the user's own scenery (now the fight is in its arena) |
 | Items, chests, breakables | item pickups; chests (any of the disc's, opened by the game's rule), locked with a key item or sealed by an element as the game's are; breakables (any of the disc's, broken by the game's rules) | a chest's own cameras; breakables in a chain (switch groups) |
 | Doors and travel between worlds, entry records | doors (the game's prompt, fade and trip); warp and go events | a disc world's loading screen when a door goes to one (now the developer warp's way) |
 | Save points | save points (the game's own, glow and all); a Save action | nothing known |
-| Level scripts (story flags, the game's text, cutscenes, camera moves) | events: 10 triggers, 5 tests, 32 actions, quests; the game's lines of text from any world; cameras, cuts and glides; characters and the hero walking, placed and turned; models moving; sounds; haze changes; a camera riding a path | nothing known |
+| Level scripts (story flags, the game's text, cutscenes, camera moves) | events: 10 triggers, 5 tests, 33 actions, quests; the game's lines of text from any world; cameras, cuts and glides; characters and the hero walking, placed and turned; models moving; sounds; haze changes; a camera riding a path | nothing known |
 | Music, sound, sky, light, haze, water | one disc world's music; four skies; the game's sound effects from events; a disc world's character lights; a disc world's haze or the file's own, changed by events; looping sounds at points; a disc world's water look on placed water | lights on the ground and models (theirs are baked in); haze in part of a world; water that isn't a flat sheet (falls) |
 | Movies | playing any of the disc's 92 movies from an event | nothing known |
 

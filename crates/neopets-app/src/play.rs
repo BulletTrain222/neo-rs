@@ -208,6 +208,10 @@ pub struct World {
     pub user_waters: Vec<(u32, neopets_sim::level_edit::Water, u8)>,
     /// The cuts, each with its respawn index (as the deep water's) for the pit at its bottom.
     pub user_cuts: Vec<(neopets_sim::level_edit::Cut, u8)>,
+    /// The level editor's boss pieces here, by id, and which of them the hero was near last tick (None before the
+    /// first: arriving near one doesn't start its fight) (play/quests.rs).
+    pub user_bosses: std::collections::BTreeMap<u32, neopets_sim::level_edit::Boss>,
+    pub boss_inside: Option<std::collections::BTreeSet<u32>>,
     pub user_entries: usize,
     /// The level editor's cameras here, by id; the other worlds whose lines its events show (read by the app into
     /// `Play::line_sources`); and where in `tracks` the events' shots put their track (after the world's own).
@@ -401,6 +405,8 @@ impl World {
             land_gen: 0,
             user_waters: Vec::new(),
             user_cuts: Vec::new(),
+            user_bosses: Default::default(),
+            boss_inside: None,
             user_entries: 0,
             user_cameras: Default::default(),
             line_packs: Vec::new(),
@@ -562,6 +568,8 @@ impl World {
             land_gen: 0,
             user_waters: Vec::new(),
             user_cuts: Vec::new(),
+            user_bosses: Default::default(),
+            boss_inside: None,
             user_entries: 0,
             user_cameras: Default::default(),
             line_packs: Vec::new(),
@@ -1002,6 +1010,13 @@ impl World {
         self.ambient_counters.resize(self.ambients.len(), 0);
         self.user_events = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Event(e) = p { Some((id, e.clone())) } else { None }).collect();
         self.added = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Added(a) = p { Some((id, a.clone())) } else { None }).collect();
+        // The boss pieces: each boss stands as an added character of its own record (play/quests.rs).
+        self.user_bosses = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Boss(b) = p { Some((id, *b)) } else { None }).collect();
+        for (&id, b) in &self.user_bosses {
+            if let Some(thing) = quests::boss_look(b.fight) {
+                self.added.insert(id, neopets_sim::level_edit::Added { thing, place: b.place, hidden: b.hidden, walks: None, emerge: None });
+            }
+        }
         self.user_level = edits.level.clone();
         self.user_points = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Point(pt) = p { Some((id, pt.place)) } else { None }).collect();
         self.user_paths = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Path(x) = p { Some((id, x.clone())) } else { None }).collect();
@@ -2742,6 +2757,10 @@ pub struct Play {
     enemy_paths: HashMap<u64, Option<neopets_sim::level_edit::Path>>,
     /// The added enemies lying defeated, by character id (their defeat told once a fall, `sync_added`).
     added_down: std::collections::HashSet<u64>,
+    /// A boss fight a boss piece asked for (main.rs makes the trip), and in a boss fight's arena the fight with the
+    /// game left behind (play/quests.rs).
+    pub fight_start: Option<quests::FightStart>,
+    boss_trip: Option<Box<quests::BossTrip>>,
     // editor:end
     /// 956's lying faerie has been asked for and not arrived yet (`glade_faerie_step`).
     glade_wanted: bool,
@@ -3593,6 +3612,8 @@ impl Play {
             cut_walkers: Default::default(),
             enemy_paths: HashMap::new(),
             added_down: std::collections::HashSet::new(),
+            fight_start: None,
+            boss_trip: None,
             // editor:end
             glade_wanted: false,
             stairs: None,
@@ -10942,6 +10963,12 @@ impl Play {
     /// common enemy's take-hit hook (doubling on entering agro, the hit reaction, facing the
     /// attacker), then the death hook at 0 HP; SPEC-0056, a townsfolk take-hit returns at once.
     fn character_take_hit(&mut self, i: usize, damage: i32, from: [f32; 3], by: &str) {
+        // editor:begin
+        // A level editor's boss piece's boss only stands for its fight (play/quests.rs).
+        if self.standing_boss(i) {
+            return;
+        }
+        // editor:end
         let hero_at = from;
         // SPEC-0029 Behavior 33 Hit rule: a ghost-phase hit is absorbed and reveals the character.
         let rng = &mut self.rng;
@@ -15442,6 +15469,8 @@ impl Play {
             self.user_models_step();
             // Its worlds' lights and haze.
             self.user_looks_step();
+            // Its boss fights.
+            self.user_bosses_step();
             // editor:end
         }
         if std::env::var_os("NEOPETS_TRACE_NPCWALK").is_some() {
@@ -26920,11 +26949,16 @@ impl Play {
                 }
             }
         }
+        // The boss pieces' standing bosses: their defeats are their fights' (play/quests.rs).
+        let standing: std::collections::HashSet<(u32, u32)> =
+            [Some(&self.world), self.other.as_ref()].into_iter().flatten().flat_map(|w| w.user_bosses.keys().map(move |&id| (w.pack, id))).collect();
         // Defeated: an enemy the game's own dead test calls dead (a corpse, or one lying until it rises again, as the
-        // level scripts' watches see it), told once a fall.
+        // level scripts' watches see it), or a boss its own controller has beaten (as the developer menu's boss box
+        // tells it), told once a fall.
         for (key, state) in &self.added_here {
             if let AddedState::Here(Thing::Character { .. }, handle, _) = state {
-                let down = self.characters.iter().find(|c| c.id == *handle).is_some_and(|c| c.dying.is_some() || c.enemy.as_ref().is_some_and(|e| e.is_dead()));
+                let down = !standing.contains(key)
+                    && self.characters.iter().find(|c| c.id == *handle).is_some_and(|c| c.dying.is_some() || c.enemy.as_ref().is_some_and(|e| e.is_dead()) || Self::boss_beaten(c) == Some(true));
                 if !down {
                     self.added_down.remove(handle);
                 } else if self.added_down.insert(*handle) && key.0 == self.world.pack {
@@ -26943,7 +26977,7 @@ impl Play {
                     // A pickup, or a defeat not told already, in the current world (a world that went takes its pool
                     // with it).
                     let told = !matches!(thing, Thing::Item { .. }) && self.added_down.remove(handle);
-                    if key.0 == self.world.pack && !told && (!matches!(thing, Thing::Item { .. }) || self.pools.contains_key(&key.0)) {
+                    if key.0 == self.world.pack && !told && !standing.contains(key) && (!matches!(thing, Thing::Item { .. }) || self.pools.contains_key(&key.0)) {
                         self.happened.push(if matches!(thing, Thing::Item { .. }) { neopets_sim::level_edit::Happening::Pickup(key.1) } else { neopets_sim::level_edit::Happening::Defeat(key.1) });
                     }
                     *state = AddedState::Gone(thing.clone(), *at);
@@ -27099,6 +27133,9 @@ impl Play {
                 }
             }
             let id = self.bind_character(pack, EDIT_SLOT, u32::MAX, pl, (model, anim, row, tuning), None);
+            if [&self.world].into_iter().chain(self.other.as_ref()).any(|w| w.pack == pack && w.user_bosses.contains_key(&key.1)) {
+                self.pose_standing_boss(id);
+            }
             if enemy {
                 let path = path.filter(|_| patrol.is_some());
                 if let Some(e) = self.characters.iter_mut().find(|c| c.id == id).and_then(|c| c.enemy.as_mut()) {

@@ -236,6 +236,19 @@ impl Catalog {
                     err(id, format!("breakable {id} is breakable {} of world {}, which isn't one (--level-catalog breakable)", b.index, b.pack))
                 }
                 Piece::Door(d) => way(id, &d.to, &mut err),
+                // A boss fight: the boss that stands for it and its arena, on this disc.
+                Piece::Boss(b) => {
+                    if let Some(Thing::Character { region, ordinal }) = crate::play::quests::boss_look(b.fight) {
+                        if !characters.contains(&vec![region, ordinal]) {
+                            err(id, format!("boss {id} stands as character {ordinal} of region {region}, which this disc doesn't have"));
+                        }
+                    }
+                    match crate::play::quests::boss_fight_of(b.fight).map(|k| crate::play::BOSSES[k].pack) {
+                        Some(arena) if !worlds.contains(&arena) => err(id, format!("boss {id}'s arena, world {arena}, isn't on this disc")),
+                        Some(_) => {}
+                        None => err(id, format!("boss {id} names a fight this build doesn't have")),
+                    }
+                }
                 Piece::Event(e) => {
                     for a in &e.actions {
                         way(id, a, &mut err);

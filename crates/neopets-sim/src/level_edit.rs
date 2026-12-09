@@ -153,6 +153,29 @@ impl Cut {
     }
 }
 
+/// One of the game's boss fights put in a world: its boss (`fight`, one of `BOSS_FIGHTS`) stands at the place, still,
+/// until the hero comes within `near` units (0: only a `fight` action starts it). Then the hero is taken to the boss's
+/// own arena for the game's fight there, staged by that world's own script (its scenes, cameras, music, walls and
+/// ending). Won, he comes back, to point `back` (0 the start; None where he stood), the boss is gone for good in this
+/// saved game and the `defeat ID` events run. With `kit` the fight is played with the game's own things for that point
+/// of the story (and he comes back as he went); else with his own, and he keeps what is left. `hidden` until an event
+/// shows it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Boss {
+    pub fight: u32,
+    pub place: Place,
+    pub near: f32,
+    pub back: Option<u32>,
+    pub kit: bool,
+    pub hidden: bool,
+}
+
+/// The boss fights a `boss` line names: this build's own words for the game's fights that end in a boss's defeat.
+pub const BOSS_FIGHTS: [&str; 10] = ["juppie1", "gnarfas", "serpent", "knight", "juppie3", "ixi", "king", "gelert", "draik", "sisters"];
+/// How near the hero comes before a boss fight starts, when the line doesn't say; and the most it can be.
+pub const BOSS_NEAR: f32 = 8.0;
+pub const BOSS_NEAR_MOST: f32 = 50.0;
+
 /// The shape of a solid or an event area. Each stands on its place's point (`at` is the middle
 /// of the bottom face) and is sized by `size` (width, height, depth; a cylinder's width and depth
 /// are its oval's). A ramp rises from its front edge (the place's turned −Z side) to its full
@@ -357,6 +380,9 @@ pub enum Action {
     /// the event meanwhile; `wait` holds the next actions until a once-through ends. `anim` None lets it go back to
     /// its own idle (and ends a loop).
     Anim { who: Option<u32>, anim: Option<u32>, looped: bool, wait: bool },
+    /// Boss fight `id` (a `boss` piece of this world) starts now, as the hero coming near starts it (one beaten stays
+    /// beaten); like a warp, it ends the actions.
+    Fight(u32),
 }
 
 /// How high a `ride` camera goes above its path when the file doesn't say.
@@ -484,6 +510,7 @@ pub enum Piece {
     Water(Water),
     Camera(Camera),
     Cut(Cut),
+    Boss(Boss),
 }
 
 impl Piece {
@@ -503,6 +530,7 @@ impl Piece {
             Piece::Water(x) => &x.place,
             Piece::Camera(x) => &x.place,
             Piece::Cut(x) => &x.place,
+            Piece::Boss(x) => &x.place,
         }
     }
 
@@ -521,6 +549,7 @@ impl Piece {
             Piece::Water(x) => &mut x.place,
             Piece::Camera(x) => &mut x.place,
             Piece::Cut(x) => &mut x.place,
+            Piece::Boss(x) => &mut x.place,
         }
     }
 }
@@ -1084,6 +1113,22 @@ impl Edits {
                     }
                     s.push_str(&place_text(&k.place, true));
                 }
+                Piece::Boss(b) => {
+                    let _ = write!(s, "boss {id} {}", BOSS_FIGHTS.get(b.fight as usize).copied().unwrap_or(BOSS_FIGHTS[0]));
+                    if b.near != BOSS_NEAR {
+                        let _ = write!(s, " near {}", b.near);
+                    }
+                    if let Some(n) = b.back {
+                        let _ = write!(s, " back {n}");
+                    }
+                    if b.kit {
+                        s.push_str(" kit");
+                    }
+                    s.push_str(&place_text(&Place { size: [1.0; 3], ..b.place }, false));
+                    if b.hidden {
+                        s.push_str(" hide");
+                    }
+                }
                 Piece::Camera(k) => {
                     let _ = write!(s, "camera {id}");
                     if k.fov != CAMERA_FOV {
@@ -1191,6 +1236,7 @@ pub fn action_text(a: &Action) -> String {
             if *wait { " wait" } else { "" }
         ),
         Action::Ride { path, seconds, up, look } => format!("ride {path} {seconds}{}{}", if *up != RIDE_UP { format!(" up {up}") } else { String::new() }, if *look { " look" } else { "" }),
+        Action::Fight(id) => format!("fight {id}"),
     }
 }
 
@@ -1492,7 +1538,7 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                 return Err(format!("scenery {} {} {} is listed twice", key.tree, key.leaf, key.piece));
             }
         }
-        "add" | "solid" | "event" | "point" | "path" | "savepoint" | "door" | "chest" | "breakable" | "hill" | "water" | "camera" | "cut" => {
+        "add" | "solid" | "event" | "point" | "path" | "savepoint" | "door" | "chest" | "breakable" | "hill" | "water" | "camera" | "cut" | "boss" => {
             let id: u32 = c.number("the id")?;
             if id == 0 {
                 return Err("ids start at 1".into());
@@ -1689,6 +1735,39 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                     let place = c.place()?;
                     c.end()?;
                     Piece::Cut(Cut { place, back })
+                }
+                "boss" => {
+                    let w = c.bare("the boss fight")?;
+                    let fight = BOSS_FIGHTS.iter().position(|k| *k == w).ok_or_else(|| format!("\"{w}\" isn't a boss fight ({})", BOSS_FIGHTS.join(", ")))? as u32;
+                    let mut b = Boss { fight, place: Place::default(), near: BOSS_NEAR, back: None, kit: false, hidden: false };
+                    loop {
+                        match c.peek_bare() {
+                            Some("near") => {
+                                c.at += 1;
+                                b.near = c.float("how near the hero comes")?;
+                                if !(0.0..=BOSS_NEAR_MOST).contains(&b.near) {
+                                    return Err(format!("a boss fight starts as the hero comes 0 to {BOSS_NEAR_MOST} units near (0: only a fight action starts it)"));
+                                }
+                            }
+                            Some("back") => {
+                                c.at += 1;
+                                b.back = Some(c.number("the point")?);
+                            }
+                            Some("kit") => {
+                                c.at += 1;
+                                b.kit = true;
+                            }
+                            _ => break,
+                        }
+                    }
+                    b.place = c.place()?;
+                    b.place.size = [1.0; 3];
+                    if c.peek_bare() == Some("hide") {
+                        c.at += 1;
+                        b.hidden = true;
+                    }
+                    c.end()?;
+                    Piece::Boss(b)
                 }
                 "camera" => {
                     let mut fov = CAMERA_FOV;
@@ -1984,6 +2063,7 @@ fn read_action(c: &mut Cursor) -> Result<Action, String> {
             }
             Ok(Action::Move { id, point, seconds, wait })
         }
+        "fight" => Ok(Action::Fight(c.number("the boss fight's id")?)),
         w => Err(format!("\"{w}\" isn't an action")),
     }
 }
@@ -2604,7 +2684,7 @@ pub fn push_out_sideways(p: &mut Vec3, boxes: &[BoxShape], r: f32, height: f32) 
 pub const USER_FLOOR_HALF: f32 = 600.0;
 
 /// The words that start a piece's line (`KIND ID ...`).
-pub const PIECE_WORDS: [&str; 13] = ["add", "solid", "event", "point", "path", "savepoint", "door", "chest", "breakable", "hill", "water", "camera", "cut"];
+pub const PIECE_WORDS: [&str; 14] = ["add", "solid", "event", "point", "path", "savepoint", "door", "chest", "breakable", "hill", "water", "camera", "cut", "boss"];
 
 /// A problem `check` finds in a level's file: an error (the line can't be read, or the level won't work as written)
 /// or a warning (it works, but likely not as meant).
@@ -2650,6 +2730,7 @@ pub fn piece_word(p: &Piece) -> &'static str {
         Piece::Water(_) => "water",
         Piece::Camera(_) => "camera",
         Piece::Cut(_) => "cut",
+        Piece::Boss(_) => "boss",
     }
 }
 
@@ -2694,8 +2775,11 @@ pub fn check(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>) {
     for (id, e) in &events {
         let id = *id;
         match e.trigger {
-            Trigger::Talk(t) | Trigger::Defeat(t) if !is(t, &["character"]) => {
+            Trigger::Talk(t) if !is(t, &["character"]) => {
                 err(&mut out, id, format!("event {id} waits for character {t}, but {} (talk and defeat name an added character)", what(t)))
+            }
+            Trigger::Defeat(t) if !is(t, &["character", "boss"]) => {
+                err(&mut out, id, format!("event {id} waits for character {t}, but {} (talk and defeat name an added character; defeat also a boss)", what(t)))
             }
             Trigger::Pickup(t) if !is(t, &["item"]) => err(&mut out, id, format!("event {id} waits for item {t} to be picked up, but {} (pickup names an added item)", what(t))),
             Trigger::Locked(t) if !is(t, &["chest"]) => err(&mut out, id, format!("event {id} waits for chest {t} to be locked, but {} (locked names an added chest)", what(t))),
@@ -2727,9 +2811,10 @@ pub fn check(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>) {
         }
         for a in &e.actions {
             match a {
-                Action::Show(t) | Action::Hide(t) if !is(*t, &["model", "character", "item"]) => {
-                    err(&mut out, id, format!("event {id} shows or hides {t}, but {} (show and hide name an added model, character or item)", what(*t)))
+                Action::Show(t) | Action::Hide(t) if !is(*t, &["model", "character", "item", "boss"]) => {
+                    err(&mut out, id, format!("event {id} shows or hides {t}, but {} (show and hide name an added model, character, item or boss)", what(*t)))
                 }
+                Action::Fight(t) if !is(*t, &["boss"]) => err(&mut out, id, format!("event {id} starts boss fight {t}, but {} (fight names a boss line)", what(*t))),
                 Action::Walk { who: Some(t), .. } | Action::Place { id: t, .. } | Action::Face { who: Some(t), .. } | Action::Face { at: Some(t), .. } if !is(*t, &["character"]) => {
                     err(&mut out, id, format!("event {id} moves or turns {t}, but {} (walk, place and face name an added character or hero)", what(*t)))
                 }
@@ -2790,6 +2875,13 @@ pub fn check(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>) {
                 let b = k.back.unwrap_or(0);
                 err(&mut out, id, format!("cut {id} sends the hero back to point {b}, but {}", what(b)));
             }
+            Piece::Boss(b) if b.back.is_some_and(|n| n != 0 && !is(n, &["point"])) => {
+                let n = b.back.unwrap_or(0);
+                err(&mut out, id, format!("boss {id} sends the hero back to point {n}, but {}", what(n)));
+            }
+            Piece::Boss(b) if b.near == 0.0 && !events.iter().any(|(_, e)| e.actions.contains(&Action::Fight(id))) => {
+                warn(&mut out, id, format!("boss {id} starts only by a fight action (near 0), and no event has fight {id}"))
+            }
             Piece::Hill(_) if !user_world => warn(&mut out, id, format!("hill {id} is in a world of the disc; only the user's worlds' ground has hills (it is kept but not made)")),
             Piece::Cut(_) if user_world => warn(&mut out, id, format!("cut {id} is in your own world, which has no floors or walls of the disc to cut (it is kept but cuts nothing)")),
             _ => {}
@@ -2841,6 +2933,50 @@ event 4 box at 5 1 5 size 2 2 2 once if flag 300 off do show 2; flag 300 on; tex
 ";
 
     #[test]
+    fn boss_fights_read_write_and_check() {
+        let text = "neo-rs level 1
+point 1 at 0 0 -20
+boss 2 knight back 1 kit at 0 0 20 turn 180 0 0
+boss 3 king near 0 at 30 0 20
+boss 4 gelert near 12.5 at -30 0 20 hide
+event 5 defeat 2 once ever do text \"Beaten!\"; hide 4
+event 6 enter do fight 4
+boss 7 serpent back 9 at 0 0 40
+event 8 enter do fight 1
+";
+        let (edits, errors) = Edits::parse(text);
+        assert!(errors.is_empty(), "{errors:?}");
+        let Some(Piece::Boss(b)) = edits.pieces.get(&2) else { panic!() };
+        assert_eq!(*b, Boss { fight: 3, place: Place { at: [0.0, 0.0, 20.0], turn: [180.0, 0.0, 0.0], size: [1.0; 3] }, near: BOSS_NEAR, back: Some(1), kit: true, hidden: false });
+        let Some(Piece::Boss(b)) = edits.pieces.get(&4) else { panic!() };
+        assert_eq!((BOSS_FIGHTS[b.fight as usize], b.near, b.hidden, b.kit), ("gelert", 12.5, true, false));
+        let Some(Piece::Event(e)) = edits.pieces.get(&6) else { panic!() };
+        assert_eq!(e.actions, vec![Action::Fight(4)]);
+        // Written back the same, and read again the same.
+        let again = Edits::parse(&edits.write()).0;
+        assert_eq!(again.pieces, edits.pieces);
+        assert!(edits.write().contains("boss 2 knight back 1 kit at 0 0 20 turn 180 0 0\n"), "{}", edits.write());
+        assert!(edits.write().contains("boss 3 king near 0 at 30 0 20\n"));
+        // A boss with no fight starts only by an action, a defeat may name a boss, and fight names only a boss.
+        let (_, problems) = check(text, 91000, true);
+        let said = |p: &str| problems.iter().any(|q| q.message.contains(p));
+        assert!(said("boss 3 starts only by a fight action"), "{problems:?}");
+        assert!(!said("boss 4 starts only"), "{problems:?}");
+        assert!(!problems.iter().any(|q| q.message.starts_with("event 5")), "{problems:?}");
+        assert!(said("boss 7 sends the hero back to point 9, but there is no piece 9"), "{problems:?}");
+        assert!(said("event 8 starts boss fight 1, but piece 1 is a point"), "{problems:?}");
+        // Talk still names only a character.
+        let (_, problems) = check("neo-rs level 1\nboss 1 knight\nevent 2 talk 1 do heal\n", 91000, true);
+        assert!(problems.iter().any(|q| q.error && q.message.contains("event 2 waits for character 1")), "{problems:?}");
+        // Wrong words.
+        for bad in ["boss 1 dragon", "boss 1 knight near 60", "boss 1 knight near -1", "boss 1 knight kit kit size 2 2 2 extra", "boss 1"] {
+            let (_, errors) = Edits::parse(&format!("neo-rs level 1\n{bad}\n"));
+            assert!(!errors.is_empty(), "{bad}");
+        }
+        assert_eq!(piece_word(&Piece::Boss(Boss { fight: 0, place: Place::default(), near: 0.0, back: None, kit: false, hidden: false })), "boss");
+    }
+
+    #[test]
     fn the_ai_guide_has_every_kind_of_line() {
         let guide = include_str!("../../../docs/LEVEL-AI.md");
         let has = |w: &str| guide.contains(&format!("`{w}"));
@@ -2848,7 +2984,7 @@ event 4 box at 5 1 5 size 2 2 2 once if flag 300 off do show 2; flag 300 on; tex
             let w = line.split_whitespace().next().unwrap_or("");
             assert!(has(w), "the guide has no `{w}`");
         }
-        for w in ["cut", "emerge", "box", "cylinder", "talk", "talk town", "pickup", "defeat", "locked", "enter", "when", "timer", "flag", "value", "item", "money", "quest", "once", "walks", "invisible", "loop", "key"] {
+        for w in ["boss", "kit", "cut", "emerge", "box", "cylinder", "talk", "talk town", "pickup", "defeat", "locked", "enter", "when", "timer", "flag", "value", "item", "money", "quest", "once", "walks", "invisible", "loop", "key"] {
             assert!(has(w), "the guide has no `{w}`");
         }
         // Each kind of action once, read back: a new kind has to be numbered here (the match has them all), then
@@ -2886,11 +3022,13 @@ event 4 box at 5 1 5 size 2 2 2 once if flag 300 off do show 2; flag 300 on; tex
             Action::Timer { .. } => 29,
             Action::Counter { .. } => 30,
             Action::Anim { .. } => 31,
+            Action::Fight(_) => 32,
         };
         let examples = [
             "warp 909 0", "go 909 0", "text \"a\"", "say \"a\" \"b\"", "show 1", "hide 1", "flag 1 on", "set a 1", "add a 1", "give 1 1", "take 1 1",
             "money 5", "heal", "quest \"a\" \"b\"", "done \"a\"", "wait 1", "save", "line 909 0", "camera 1 look", "glide 1 2", "camera off", "movie 1",
             "walk 1 2 wait", "place 1 2", "face hero 1", "sound 3 2", "haze 120 130 140 0.5", "move 1 2 1.5 wait", "ride 1 4 up 3 look", "timer clock 30 repeat", "counter coins \"Coins\" of 10", "anim 1 5 loop",
+            "fight 1",
         ];
         let mut seen = std::collections::BTreeSet::new();
         for e in examples {
@@ -2900,7 +3038,7 @@ event 4 box at 5 1 5 size 2 2 2 once if flag 300 off do show 2; flag 300 on; tex
             seen.insert(kind(&ev.actions[0]));
             assert!(has(e.split(' ').next().unwrap_or("")), "the guide has no `{e}`");
         }
-        assert_eq!(seen.len(), 32, "an action is missing from the list");
+        assert_eq!(seen.len(), 33, "an action is missing from the list");
     }
 
     #[test]

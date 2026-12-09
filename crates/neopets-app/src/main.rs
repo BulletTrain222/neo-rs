@@ -3101,6 +3101,35 @@ fn step_sim(
             play.play.enter_user_world(pack, None);
             info!("Warped to the user's world {pack}");
         }
+        // A level editor's boss fight (docs/LEVEL-EDITOR.md, part 21): the developer menu's fight in the boss's own
+        // arena, with this game waiting in it; when the fight is over, this game goes on.
+        if let (Some(start), Some(archive)) = (play.play.fight_start.take(), archive.as_deref_mut()) {
+            let b = play::BOSSES[start.boss];
+            match boss_fight(&mut archive.disc, &archive.index, &play.play, &b) {
+                Ok(new) => {
+                    let home = std::mem::replace(&mut play.play, new);
+                    play.play.begin_boss_trip(home, start);
+                    match archive.disc.reopen() {
+                        Ok(second) => commands.insert_resource(Streamer::start(second, archive.index.clone(), play.play.boot.clone())),
+                        Err(e) => error!("No loader thread, streaming is off: {e}"),
+                    }
+                    info!("Boss fight {}: {} in {}", start.piece, b.name, b.pack);
+                }
+                Err(e) => error!("Boss fight {} failed: {e}", b.name),
+            }
+        }
+        if play.play.boss_trip_over() {
+            if let Some(home) = play.play.end_boss_trip() {
+                play.play = home;
+                if let Some(archive) = archive.as_deref_mut() {
+                    match archive.disc.reopen() {
+                        Ok(second) => commands.insert_resource(Streamer::start(second, archive.index.clone(), play.play.boot.clone())),
+                        Err(e) => error!("No loader thread, streaming is off: {e}"),
+                    }
+                }
+                info!("Boss fight over: back in {}", play.play.world.pack);
+            }
+        }
         // editor:end
         if let (Some(pack), Some(archive)) = (dev.warp.take(), archive.as_deref_mut()) {
             match warp(&mut archive.disc, &archive.index, &play.play, pack) {

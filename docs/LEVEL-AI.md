@@ -111,6 +111,17 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
   start) with 5 health less, or with no `back` the game is over.
 - `camera ID [fov DEGREES] at X Y Z turn YAW PITCH ROLL`: a view for cutscenes (field of view 10 to 120, 50 when
   left out).
+- `boss ID FIGHT [near D] [back POINT] [kit] at X Y Z turn YAW 0 0 [hide]`: one of the game's boss fights. FIGHT is
+  `juppie1` (the Juppie, Act 1), `gnarfas`, `serpent` (the Plague Serpent), `knight` (the Black Knight), `juppie3`
+  (the Juppie, Act 3), `ixi` (the Ixi Chieftain, Act 3), `king` (the Werelupe King), `gelert` (the Gelert
+  Assassin), `draik` (the Undead Draik) or `sisters` (the Faerie Sisters). The boss stands still at its place (it
+  can't be hurt there) until the hero comes within D units (8 when left out; 0: only a `fight` action starts it).
+  Then the screen goes dark and the hero is in the boss's own arena of the disc, fighting it as the game does: the
+  arena's own scenes, cameras, music, walls and ending. Won, he comes back (to point POINT, 0 the start; without
+  `back`, where he stood), the boss is gone for good in this saved game, and the `defeat ID` events run. With `kit`
+  he fights with the game's own things for that point of the story and comes back as he went; without it he
+  takes his own things (bring a sword: `give`) and keeps what is left. Leaving the arena any other way brings him
+  back with no win. `hide`: not there until `show ID`.
 - `name ID "Name"` (after the piece's line): the piece's name in the editor.
 
 ### Events
@@ -126,7 +137,7 @@ Triggers (what sets it off):
   left alone. Use `once` or a test, or the character never says its own lines again.
 - `locked ID`: the hero pressed Square at chest ID (one with a `key`) without the key.
 - `pickup ID`: the hero picks up added item ID.
-- `defeat ID`: added character ID is defeated.
+- `defeat ID`: added character ID is defeated, or boss fight ID is won (`boss`).
 - `enter`: the hero comes into the world.
 - `when`: its tests come true (it runs again only after they stop holding).
 - `timer NAME`: timer NAME runs out (a `timer` action starts it).
@@ -143,13 +154,15 @@ Tests (all must hold):
 Actions (in order):
 - `text "Words"`: a text box. `say "Who" "Words"`: with a speaker. `{NAME}` in the words shows value NAME.
 - `line PACK N`: line N of disc world PACK's own text, as the game shows it (`--level-catalog line PACK`).
-- `show ID`, `hide ID`: an added model, character or item.
+- `show ID`, `hide ID`: an added model, character or item, or a boss (a hidden boss can't be fought).
 - `flag N on|off`, `set NAME N`, `add NAME N` (N may be below 0).
 - `give ITEM N`, `take ITEM N`, `money N` (NeoPoints, below 0 takes), `heal` (health and magic full).
 - `quest "Name" "What to do"`: starts a quest or changes its step (shown on the screen); `done "Name"` ends it.
 - `wait SECONDS`: the next action waits.
 - `warp PACK ENTRY`, `go PACK POINT`: to another world or a point.
 - `save`: the save screen.
+- `fight ID`: boss fight ID (a `boss` line of this world) starts now, as if the hero had come near (one won stays
+  won). Like `warp`, it ends the actions: what follows a win goes in a `defeat ID` event.
 - `camera ID`: the view cuts to camera ID (`camera ID look`: it turns to keep the hero in the middle);
   `glide ID SECONDS`: the view moves to camera ID (the next action waits for it); `camera off`: back to the
   hero's camera. While a shot is up the hero waits; it ends by itself when the event's actions are done.
@@ -227,6 +240,18 @@ point 3 at 0 0 30 turn 180 0 0
 door 4 go 91001 0 at 0 0 40 turn 180 0 0 size 3 4 1
 ```
 
+A boss fight that a townsfolk asks for, with a reward when it is won (the boss starts only by the talk):
+
+```text
+neo-rs level 1
+start at 0 0 0
+point 1 at 0 0 -10
+add 2 character 914 0 at 4 0 8 turn 180 0 0
+boss 3 knight near 0 back 1 kit at 0 0 30 turn 180 0 0
+event 4 talk 2 if quest "Knight" new do say "Lucy" "The Black Knight! Will you fight him?"; quest "Knight" "Beat the Black Knight"; fight 3
+event 5 defeat 3 do done "Knight"; money 500; text "You beat the Black Knight! +500 NeoPoints"
+```
+
 An arena behind invisible walls, opened when the enemy falls (look up an enemy with `--level-catalog character
 enemy`; `add 6 character REGION RECORD ...`):
 
@@ -269,6 +294,9 @@ ends a moment after the last command (or at `quit`). Pictures are PNG files; lin
 - `eye`: prints where the camera is and the way it looks (to check a ride or a glide).
 - `sounds`: prints the area sound bank and each point's looping sound, playing or not (a hidden window's sound is
   off, so use `--show` to hear them start).
+- `defeat`: every enemy and boss of the current world is defeated at once (the developer menu's defeat, to try a
+  fight's ending and a `defeat` event without fighting it). `fight`: prints whether a boss fight is going on, and
+  how it stands.
 - `townsfolk`: prints the current world's own characters, each as `townsfolk "NAME" at X Y Z` (the names
   `talk town` takes; streamed-in characters show here but not in the catalogue).
 - The editor's own (they wait until it is open): `pick ID` picks a piece, `focus` looks at it, `reload` reads the
@@ -296,5 +324,6 @@ shot private/shots/after.png
 - `--level-check` shows no errors, and you have read the warnings.
 - You looked at `--level-shot ... top` and `all`: things stand where you meant, on the floor, not inside each other.
 - You played it with a script: events run (the text boxes show), doors go where they should, rewards come.
-- Talk, pickup and defeat events name added characters and items by their ids; cameras and points exist.
+- Talk, pickup and defeat events name added characters and items (defeat also bosses) by their ids; cameras and
+  points exist.
 - Values you test are set somewhere; quests you test or end are started somewhere.
