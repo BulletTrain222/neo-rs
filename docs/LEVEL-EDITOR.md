@@ -208,12 +208,37 @@ names a piece. `music KEY` (a user's world) is a disc world's music record's key
      (each time it falls). An enemy given a path, or losing it, while it is in the world is brought in again, and a
      changed path changes its patrol at once (it was taken only when the world loaded). A path's point has no
      Rotation and Scale rows in the Inspector (a point has a place only).
-8. **Later:**
-   - chests;
-   - effects and lights; more skies for the user's worlds;
-   - turning off pieces of the level's own floors and walls (so a hidden fence stops blocking);
-   - talking to the level's own townsfolk from an event (only added characters can be talked to);
-   - co-op and online (every player needs the same edits).
+8. **Invisible walls** (built 2026-12-08, after "I want to be able to make invisible Collision blocks or walls"): any
+   box or ramp can be left undrawn in the game (the Inspector's Solid section, "Drawn in the game"; the file's
+   `invisible`), and the + menu's **Invisible wall** makes one 8 wide, 4 high and half a unit thick. It is met as any
+   solid: the hero stands on it and is stopped by it, characters are pushed out of it, and the camera meets it, as
+   the game's camera meets the level's own walls (all but one kind of them). The editor shows it as see-through
+   blue.
+9. **Later:** see "Toward the whole game" below for the order.
+
+## Toward the whole game
+
+The user's goal (2026-12-08): "I want everything to work like the original game ... If I wanted to I would want to be
+able to recreate the whole game within the editor." What the editor has, against what the disc's worlds are made of
+(as this build reads and runs them), and what it would take:
+
+| A disc world has | The editor now | Still to build |
+|---|---|---|
+| Its scenery (one big model) | moves and hides pieces of a disc world's own; places any disc model (looks only) | new ground shapes in the user's worlds (hills, cliffs, water), not just a flat plane |
+| Floors and walls (its ground grid and wall lines) | boxes and ramps, drawn or invisible | turning off the level's own floors and walls; solids of more shapes; disc models that bring their own floors and walls |
+| Characters on placements (townsfolk, enemies, bosses) with the game's AI | any character from the disc, the game's own AI and patrols, walking paths | the level's own townsfolk talked to from events; bosses with their arenas; enemies that wait underground and come up (emerge) |
+| Items, chests, breakables | item pickups | the game's chests and breakables, placed and working |
+| Doors and travel between worlds, entry records | warp and go events (the developer warp's way) | the game's own door travel (its fade and load), doors as things you place |
+| Save points | a Save action | the game's save point as a thing you place, with its look |
+| Level scripts (story flags, the game's text, cutscenes, camera moves) | events: 6 triggers, 5 tests, 17 actions, quests | the game's own lines of text, camera shots and cutscenes, moving and animating objects, timers and counters, the game's quest page |
+| Music, sound, sky, light, haze, water | one disc world's music; four skies | sounds, lights, haze and water settings for the user's worlds |
+| Movies | none | playing one of the disc's movies from an event |
+
+Everything placed from the disc already behaves as in the game (the same records, models, animations, AI and
+items); what isn't the game's is the editor itself, the user's flat worlds, the path looks, the solids' plain look,
+and the quests (this build's own, from no spec: the game's quests are its level scripts). Where a piece has to work
+"like the original" and this build doesn't yet know how the original does it, a question goes to specs/REQUESTS.md
+first. Co-op and online (every player needs the same edits) come after.
 
 ## Kept off GitHub
 
@@ -249,7 +274,7 @@ test cursor (NEOPETS_EDITOR_TEST) clicks them as the mouse does.
   changed or picked, the things added (named as the Project names them) and the solids. Hidden
   ones are grey. A click picks one, Ctrl+click adds or lets one go, Shift+click picks the run from
   the last one clicked, and a double click frames it (F). The search keeps the rows whose names
-  hold its words; + makes a box, a ramp, a walking path, an event area, an event, an entry point or a new world. The wheel scrolls it, and the main pick
+  hold its words; + makes a box, a ramp, an invisible wall, a walking path, an event area, an event, an entry point or a new world. The wheel scrolls it, and the main pick
   is kept in view.
 - **Inspector** (right): a box that shows or hides the thing (Unity's active box; a solid can't be
   hidden), its name and what it is, and the Transform: Position, Rotation and Scale, each X, Y

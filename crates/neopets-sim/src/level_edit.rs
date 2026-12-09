@@ -33,6 +33,7 @@
 //! A `path` is a walking path: a strip of ground (`PATH_LOOKS`) laid along a smooth curve through its points, which
 //! are in the frame of its place (so it moves, turns and sizes as one); `loop` joins its end to its start. An added
 //! character can walk along one (`add ... walks 10`). `name ID "..."` names a piece (the editor's Hierarchy shows it).
+//! A solid ending in `invisible` is met as any other but not drawn in the game (an invisible wall).
 //!
 //! Events (this build's own quests): what sets one off (`box` or `cylinder`: walking into its area; `talk N`,
 //! `pickup N`, `defeat N`: an added character talked to, an added item picked up, an added character defeated;
@@ -113,11 +114,13 @@ pub enum Shape {
     Cylinder,
 }
 
-/// A solid the user built: the hero stands on it and is stopped by it.
+/// A solid the user built: the hero stands on it and is stopped by it. An invisible one is met the same way but not
+/// drawn in the game (the editor shows it).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Solid {
     pub shape: Shape,
     pub place: Place,
+    pub invisible: bool,
 }
 
 /// What sets an event off.
@@ -514,7 +517,7 @@ impl Edits {
                     }
                 }
                 Piece::Solid(solid) => {
-                    let _ = write!(s, "solid {id} {}{}", shape_word(solid.shape), place_text(&solid.place, true));
+                    let _ = write!(s, "solid {id} {}{}{}", shape_word(solid.shape), place_text(&solid.place, true), if solid.invisible { " invisible" } else { "" });
                 }
                 Piece::Event(e) => {
                     let _ = write!(s, "event {id} ");
@@ -963,8 +966,12 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                         return Err("a solid is a box or a ramp".into());
                     }
                     let place = c.place()?;
+                    let invisible = c.peek_bare() == Some("invisible");
+                    if invisible {
+                        c.at += 1;
+                    }
                     c.end()?;
-                    Piece::Solid(Solid { shape, place })
+                    Piece::Solid(Solid { shape, place, invisible })
                 }
                 "point" => {
                     let place = c.place()?;
@@ -1723,6 +1730,7 @@ add 1 model 909 4 at 1 2 3 size 2 2 2
 add 2 character 910 3 at 4 0 4 hide
 add 5 item 98 at 1 0 1
 solid 3 ramp at 0 0 8 turn 90 0 0 size 4 2 6
+solid 6 box at 0 0 -5 size 8 4 0.5 invisible
 event 4 box at 5 1 5 size 2 2 2 once if flag 300 off do show 2; flag 300 on; text \"Look out!\\nRun.\"
 ";
 
@@ -1748,7 +1756,8 @@ event 4 box at 5 1 5 size 2 2 2 once if flag 300 off do show 2; flag 300 on; tex
             })
         );
         assert!(matches!(&e.pieces[&2], Piece::Added(a) if a.hidden && a.thing == Thing::Character { region: 910, ordinal: 3 }));
-        assert!(matches!(&e.pieces[&3], Piece::Solid(s) if s.shape == Shape::Ramp && s.place.size == [4.0, 2.0, 6.0]));
+        assert!(matches!(&e.pieces[&3], Piece::Solid(s) if s.shape == Shape::Ramp && s.place.size == [4.0, 2.0, 6.0] && !s.invisible));
+        assert!(matches!(&e.pieces[&6], Piece::Solid(s) if s.shape == Shape::Box && s.invisible));
         let Piece::Event(ev) = &e.pieces[&4] else { panic!() };
         assert_eq!(ev.once, Once::Visit);
         assert_eq!(ev.trigger, Trigger::Area);
@@ -1758,7 +1767,7 @@ event 4 box at 5 1 5 size 2 2 2 once if flag 300 off do show 2; flag 300 on; tex
             vec![Action::Show(2), Action::Flag { flag: 300, on: true }, Action::Text("Look out!\nRun.".into())]
         );
         assert_eq!(e.pieces[&5], Piece::Added(Added { thing: Thing::Item { id: 98 }, place: Place { at: [1.0, 0.0, 1.0], ..Place::default() }, hidden: false, walks: None }));
-        assert_eq!(e.next_id(), 6);
+        assert_eq!(e.next_id(), 7);
     }
 
     #[test]
@@ -1853,7 +1862,7 @@ event 4 box at 5 1 5 size 2 2 2 once if flag 300 off do show 2; flag 300 on; tex
 
     #[test]
     fn a_box_is_one_push_box_with_its_top_as_floor() {
-        let s = Solid { shape: Shape::Box, place: Place { at: [10.0, 1.0, 0.0], turn: [0.0; 3], size: [4.0, 2.0, 6.0] } };
+        let s = Solid { shape: Shape::Box, place: Place { at: [10.0, 1.0, 0.0], turn: [0.0; 3], size: [4.0, 2.0, 6.0] }, invisible: false };
         let b = s.boxes();
         assert_eq!(b.len(), 1);
         assert_eq!(b[0].origin, [8.0, 1.0, -3.0]);
@@ -1868,7 +1877,7 @@ event 4 box at 5 1 5 size 2 2 2 once if flag 300 off do show 2; flag 300 on; tex
 
     #[test]
     fn a_ramp_climbs_from_front_to_back() {
-        let s = Solid { shape: Shape::Ramp, place: Place { at: [0.0; 3], turn: [0.0; 3], size: [4.0, 2.0, 8.0] } };
+        let s = Solid { shape: Shape::Ramp, place: Place { at: [0.0; 3], turn: [0.0; 3], size: [4.0, 2.0, 8.0] }, invisible: false };
         let h = |z: f32| s.top(0.0, z, 100.0).unwrap().0;
         assert!(near(h(-4.0), 0.0));
         assert!(near(h(0.0), 1.0));
@@ -1876,7 +1885,7 @@ event 4 box at 5 1 5 size 2 2 2 once if flag 300 off do show 2; flag 300 on; tex
         let (_, n) = s.top(0.0, 0.0, 100.0).unwrap();
         assert!(n[1] > 0.9, "a 14 degree ramp is walkable");
         // Turned to face +X, it climbs along X.
-        let t = Solid { shape: Shape::Ramp, place: Place { turn: [90.0, 0.0, 0.0], ..s.place } };
+        let t = Solid { place: Place { turn: [90.0, 0.0, 0.0], ..s.place }, ..s };
         assert!(near(t.top(2.0, 0.0, 100.0).unwrap().0, 1.5));
         // Nothing beside it.
         assert_eq!(s.top(3.0, 0.0, 100.0), None);
@@ -1954,7 +1963,7 @@ event 4 box at 5 1 5 size 2 2 2 once if flag 300 off do show 2; flag 300 on; tex
 
     #[test]
     fn characters_are_pushed_out_of_solids_sideways_only() {
-        let wall = Solid { shape: Shape::Box, place: Place { at: [0.0, 0.0, 0.0], turn: [0.0; 3], size: [4.0, 2.0, 1.0] } };
+        let wall = Solid { shape: Shape::Box, place: Place { at: [0.0, 0.0, 0.0], turn: [0.0; 3], size: [4.0, 2.0, 1.0] }, invisible: false };
         let boxes = wall.boxes();
         // Feet just inside its front face, near the middle: out through the front (-z), r beyond it.
         let mut p = [0.3, 0.0, -0.3];

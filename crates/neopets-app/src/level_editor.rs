@@ -702,7 +702,12 @@ impl Editor {
                 format!("Scenery piece {}.{}.{} of the level, {tris} triangles{state}", k.tree, k.leaf, k.piece)
             }
             Sel::Piece(id) => match self.edits.pieces.get(&id) {
-                Some(Piece::Solid(s)) => format!("{} {id}", if s.shape == Shape::Ramp { "Ramp" } else { "Box" }),
+                Some(Piece::Solid(s)) => match (s.shape, s.invisible) {
+                    (Shape::Ramp, false) => format!("Ramp {id}"),
+                    (Shape::Ramp, true) => format!("Invisible ramp {id}: met as any solid, not drawn in the game (blue here)"),
+                    (_, false) => format!("Box {id}"),
+                    (_, true) => format!("Invisible wall {id}: met as any solid, not drawn in the game (blue here)"),
+                },
                 Some(Piece::Added(a)) => match a.thing {
                     Thing::Model { pack, object } => format!("Added model {id}: object {object} of world {pack}"),
                     Thing::Character { region, ordinal } => format!("Added character {id}: record {ordinal} of region {region}"),
@@ -914,6 +919,9 @@ pub struct EditorPanel;
 
 /// The picked things' outlines: Unity's orange.
 const PICKED: Color = Color::srgb(1.0, 0.55, 0.1);
+
+/// An invisible solid's outline and see-through fill in the editor (it isn't drawn in the game).
+pub(crate) const INVISIBLE_COLOR: Color = Color::srgb(0.40, 0.75, 1.0);
 
 /// A digit, point or minus sign for a typed number.
 fn typed(key: KeyCode) -> Option<char> {
@@ -1461,10 +1469,36 @@ fn new_solid(ed: &mut Editor, play: &mut crate::play::Play, camera: &Transform, 
     let place = Place { at, turn: [wrap_degrees(yaw), 0.0, 0.0], size };
     let id = ed.edits.next_id();
     ed.change(play, |e| {
-        e.pieces.insert(id, Piece::Solid(Solid { shape, place }));
+        e.pieces.insert(id, Piece::Solid(Solid { shape, place, invisible: false }));
     });
     ed.pick_only(Sel::Piece(id));
     ed.say(format!("{} {id} added", if shape == Shape::Ramp { "Ramp" } else { "Box" }));
+}
+
+/// A new invisible wall ahead of the camera, standing on the floor there across the view: a box 8 wide, 4 high and
+/// half a unit thick that stops the hero, the characters and the camera as any solid but isn't drawn in the game.
+fn new_wall(ed: &mut Editor, play: &mut crate::play::Play, camera: &Transform) {
+    let (at, yaw) = spot_ahead(ed, play, camera, None);
+    let place = Place { at, turn: [wrap_degrees(yaw), 0.0, 0.0], size: [8.0, 4.0, 0.5] };
+    let id = ed.edits.next_id();
+    ed.change(play, |e| {
+        e.pieces.insert(id, Piece::Solid(Solid { shape: Shape::Box, place, invisible: true }));
+    });
+    ed.pick_only(Sel::Piece(id));
+    ed.say(format!("Invisible wall {id} added: it stops everything in the game but isn't drawn there (blue here)"));
+}
+
+/// The picked solid drawn in the game, or not (an invisible wall or block).
+pub(crate) fn toggle_seen(ed: &mut Editor, play: &mut crate::play::Play) {
+    let Some(Sel::Piece(id)) = ed.selected else { return };
+    let Some(Piece::Solid(s)) = ed.edits.pieces.get(&id) else { return };
+    let invisible = !s.invisible;
+    ed.change(play, |e| {
+        if let Some(Piece::Solid(s)) = e.pieces.get_mut(&id) {
+            s.invisible = invisible;
+        }
+    });
+    ed.say(if invisible { "Invisible in the game: still walked on and pushed against (blue in the editor)" } else { "Drawn in the game" });
 }
 
 /// A new event ahead of the camera, standing on the floor there (an area's size 4 by 3 by 4): it does nothing until
@@ -2285,6 +2319,8 @@ pub fn editor_mouse(
         match act.split_whitespace().collect::<Vec<_>>().as_slice() {
             ["box"] => new_solid(&mut ed, play, cam_t, Shape::Box),
             ["ramp"] => new_solid(&mut ed, play, cam_t, Shape::Ramp),
+            ["wall"] => new_wall(&mut ed, play, cam_t),
+            ["solid", "seen"] => toggle_seen(&mut ed, play),
             ["world", "new"] => new_world(&mut ed, play),
         ["world", "ground", k] => {
             if let Ok(k) = k.parse::<u32>() {
@@ -2859,7 +2895,13 @@ pub fn editor_draw(ed: Res<Editor>, play: Option<Res<PlayState>>, mut gizmos: Gi
     for (id, p) in &ed.edits.pieces {
         if let Piece::Solid(s) = p {
             let picked = ed.selected == Some(Sel::Piece(*id)) || ed.also.contains(&Sel::Piece(*id));
-            let color = if picked { PICKED } else { Color::srgba(1.0, 1.0, 1.0, 0.25) };
+            let color = if picked {
+                PICKED
+            } else if s.invisible {
+                INVISIBLE_COLOR
+            } else {
+                Color::srgba(1.0, 1.0, 1.0, 0.25)
+            };
             if s.shape == Shape::Ramp {
                 // The wedge's nine edges: the floor's four, the top back edge and the four that rise to it.
                 let [w, h, d] = s.place.size;
@@ -3070,33 +3112,55 @@ fn wedge(w: f32, h: f32, d: f32) -> Mesh {
 }
 
 /// The current world's solids, drawn in play as in the editor; built again whenever they change.
+#[allow(clippy::too_many_arguments)]
 pub fn sync_solids(
     mut commands: Commands,
     play: Option<Res<PlayState>>,
+    ed: Res<Editor>,
     parts: Query<Entity, With<SolidPart>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    mut built: Local<(u32, Vec<Solid>)>,
-    mut stone: Local<Option<Handle<StandardMaterial>>>,
+    mut built: Local<(u32, Vec<Solid>, bool)>,
+    mut looks: Local<Option<(Handle<StandardMaterial>, Handle<StandardMaterial>)>>,
 ) {
     let Some(play) = play else { return };
     let w = &play.play.world;
-    if built.0 == w.pack && built.1 == w.user_solids {
+    if built.0 == w.pack && built.1 == w.user_solids && built.2 == ed.open {
         return;
     }
-    *built = (w.pack, w.user_solids.clone());
+    *built = (w.pack, w.user_solids.clone(), ed.open);
     for e in &parts {
         commands.entity(e).despawn();
     }
-    let stone = stone.get_or_insert_with(|| materials.add(StandardMaterial { base_color: Color::srgb(0.58, 0.56, 0.52), perceptual_roughness: 0.95, reflectance: 0.1, ..default() })).clone();
+    let (stone, ghost) = looks
+        .get_or_insert_with(|| {
+            let stone = materials.add(StandardMaterial { base_color: Color::srgb(0.58, 0.56, 0.52), perceptual_roughness: 0.95, reflectance: 0.1, ..default() });
+            let ghost = materials.add(StandardMaterial {
+                base_color: INVISIBLE_COLOR.with_alpha(0.18),
+                alpha_mode: AlphaMode::Blend,
+                unlit: true,
+                double_sided: true,
+                cull_mode: None,
+                ..default()
+            });
+            (stone, ghost)
+        })
+        .clone();
     for s in &w.user_solids {
+        if s.invisible && !ed.open {
+            continue;
+        }
+        let look = if s.invisible { ghost.clone() } else { stone.clone() };
         let [wd, h, d] = s.place.size;
         let rot = rotation(&s.place);
         let (mesh, at) = match s.shape {
             Shape::Ramp => (wedge(wd, h, d), Vec3::from(s.place.at)),
             _ => (Mesh::from(Cuboid::new(wd, h, d)), Vec3::from(s.place.point([0.0, h / 2.0, 0.0]))),
         };
-        commands.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(stone.clone()), Transform::from_translation(at).with_rotation(rot), SolidPart));
+        let mut part = commands.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(look), Transform::from_translation(at).with_rotation(rot), SolidPart));
+        if s.invisible {
+            part.insert((bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
+        }
     }
 }
 

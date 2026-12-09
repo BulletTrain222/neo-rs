@@ -152,6 +152,9 @@ pub(crate) enum Hit {
     Walks,
     WorldMusic,
     Rename,
+    /// The + menu's invisible wall, and the Solid section's "Drawn in the game".
+    CreateWall,
+    SolidSeen,
 }
 
 /// A text the panels keep up to date.
@@ -187,6 +190,7 @@ pub(crate) enum Txt {
     PathPoints,
     Walks,
     WorldMusic,
+    SolidSeen,
 }
 
 /// A part shown, hidden or moved.
@@ -217,6 +221,8 @@ pub(crate) enum Bit {
     Walks,
     /// The Transform's Rotation and Scale rows (not for a path's point, which has a place only).
     TurnSize,
+    /// The Solid section (a box or ramp of the user's picked).
+    Solid,
 }
 
 /// One of the picked event area's values that can be typed: its flag test's number, or action k's first or second.
@@ -487,7 +493,7 @@ pub(crate) fn spawn(commands: &mut Commands) {
             GlobalZIndex(5020),
         ))
         .with_children(|m| {
-            for (label, hit) in [("Box (a solid)", Hit::CreateBox), ("Ramp (a solid)", Hit::CreateRamp), ("Walking path", Hit::CreatePath), ("Event area (box)", Hit::CreateEventBox), ("Event area (cylinder)", Hit::CreateEventCylinder), ("Event (talk, pickup, ...)", Hit::CreateEventWhen), ("Entry point", Hit::CreatePoint), ("New world", Hit::CreateWorld)] {
+            for (label, hit) in [("Box (a solid)", Hit::CreateBox), ("Ramp (a solid)", Hit::CreateRamp), ("Invisible wall", Hit::CreateWall), ("Walking path", Hit::CreatePath), ("Event area (box)", Hit::CreateEventBox), ("Event area (cylinder)", Hit::CreateEventCylinder), ("Event (talk, pickup, ...)", Hit::CreateEventWhen), ("Entry point", Hit::CreatePoint), ("New world", Hit::CreateWorld)] {
                 m.spawn((Node { height: px(ROW_H), padding: UiRect::horizontal(px(8)), align_items: AlignItems::Center, ..default() }, BackgroundColor(Color::NONE), hit)).with_children(|r| {
                     r.spawn((Text::new(label), font(12.0), TextColor(TEXT), TextLayout::no_wrap()));
                 });
@@ -572,6 +578,17 @@ pub(crate) fn spawn(commands: &mut Commands) {
                     });
                     t.spawn(line()).with_children(|r| {
                         button(r, "Start here", Hit::WorldStart, None);
+                    });
+                });
+                // A solid's settings: whether it is drawn in the game (as Unity's Mesh Renderer, which a collider keeps
+                // working without).
+                body.spawn((Node { flex_direction: FlexDirection::Column, row_gap: px(3), margin: UiRect::top(px(8)), ..default() }, Bit::Solid)).with_children(|t| {
+                    t.spawn((Node { height: px(22), flex_direction: FlexDirection::Row, align_items: AlignItems::Center, padding: UiRect::left(px(6)), ..default() }, BackgroundColor(TAB))).with_children(|h| {
+                        h.spawn((Text::new("Solid"), font(13.0), TextColor(TEXT), TextLayout::no_wrap()));
+                    });
+                    t.spawn(Node { height: px(22), flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(6), ..default() }).with_children(|r| {
+                        r.spawn((Text::new("Drawn in the game"), font(12.0), TextColor(TEXT), TextLayout::no_wrap(), Node { width: px(118), flex_shrink: 0.0, ..default() }));
+                        button(r, "", Hit::SolidSeen, Some(Txt::SolidSeen));
                     });
                 });
                 // A walking path's settings (as a Unity component), shown while it or one of its points is picked.
@@ -845,7 +862,16 @@ fn default_name(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::A
                 };
                 (name, kind, a.hidden)
             }
-            Some(Piece::Solid(s)) => (format!("{} {id}", if s.shape == Shape::Ramp { "Ramp" } else { "Box" }), Kind::Solid, false),
+            Some(Piece::Solid(s)) => (
+                match (s.shape, s.invisible) {
+                    (Shape::Ramp, false) => format!("Ramp {id}"),
+                    (Shape::Ramp, true) => format!("Invisible ramp {id}"),
+                    (_, false) => format!("Box {id}"),
+                    (_, true) => format!("Invisible wall {id}"),
+                },
+                Kind::Solid,
+                false,
+            ),
             Some(Piece::Event(e)) => (if e.trigger == Trigger::Area { format!("Event area {id}") } else { format!("Event {id} ({})", TRIGGERS[trigger_index(e)].to_lowercase()) }, Kind::Event, false),
             Some(Piece::Point(_)) => (format!("Entry point {id}"), Kind::Event, false),
             Some(Piece::Path(x)) => {
@@ -1339,7 +1365,7 @@ pub fn ui_input(
     if ed.search.is_some() && !matches!(hit, Some(Hit::HierSearch | Hit::ProjSearch)) {
         ed.search = None;
     }
-    if !matches!(hit, Some(Hit::Create | Hit::CreateBox | Hit::CreateRamp | Hit::CreatePath | Hit::CreateEventBox | Hit::CreateEventCylinder | Hit::CreateEventWhen | Hit::CreatePoint | Hit::CreateWorld | Hit::Pane(Pane::Menu))) {
+    if !matches!(hit, Some(Hit::Create | Hit::CreateBox | Hit::CreateRamp | Hit::CreateWall | Hit::CreatePath | Hit::CreateEventBox | Hit::CreateEventCylinder | Hit::CreateEventWhen | Hit::CreatePoint | Hit::CreateWorld | Hit::Pane(Pane::Menu))) {
         ui.menu = false;
     }
     let Some(hit) = hit else { return };
@@ -1386,6 +1412,11 @@ pub fn ui_input(
             new_path(&mut ed, play, &camera);
             ui.menu = false;
         }
+        Hit::CreateWall => {
+            new_wall(&mut ed, play, &camera);
+            ui.menu = false;
+        }
+        Hit::SolidSeen => toggle_seen(&mut ed, play),
         Hit::PathLook => path_change(&mut ed, play, |x| x.look = (x.look + 1) % neopets_sim::level_edit::PATH_LOOKS.len() as u32),
         Hit::PathLoop => path_change(&mut ed, play, |x| x.closed = !x.closed),
         Hit::PathWidth => ev_click(&mut ed, play, EvField::PathWidth),
@@ -1775,6 +1806,7 @@ pub fn ui_show(
                                 Thing::Character { region, ordinal } => format!("Character added (region {region}, record {ordinal})"),
                                 Thing::Item { id } => format!("Item pickup added (item {id})"),
                             },
+                            Some(Piece::Solid(s)) if s.invisible => "Invisible solid (walked on and pushed against; not drawn in the game)".to_string(),
                             Some(Piece::Solid(_)) => "Solid (walked on and pushed against)".to_string(),
                             Some(Piece::Event(e)) => if e.trigger == Trigger::Area { "Event area".to_string() } else { "Event (no area)".to_string() },
                             Some(Piece::Point(_)) => "Entry point (where a Go action puts the hero)".to_string(),
@@ -1822,6 +1854,10 @@ pub fn ui_show(
             Txt::WorldMusic => match ed.edits.level.as_ref().and_then(|l| l.music) {
                 None => ("The game's default".to_string(), TEXT),
                 Some(k) => (win.musics.iter().find(|(m, _)| *m == k).map_or(format!("Music {k}"), |(_, area)| format!("Like {area}")), TEXT),
+            },
+            Txt::SolidSeen => match ed.selected.and_then(|s| if let Sel::Piece(id) = s { ed.edits.pieces.get(&id) } else { None }) {
+                Some(Piece::Solid(s)) => ((if s.invisible { "No (invisible)" } else { "Yes" }).to_string(), TEXT),
+                _ => (String::new(), DIM),
             },
             Txt::PathLook => {
                 let look = picked_path(ed).map_or("", |(_, _, x)| neopets_sim::level_edit::PATH_LOOKS.get(x.look as usize).copied().unwrap_or("dirt"));
@@ -1895,7 +1931,7 @@ pub fn ui_show(
             Hit::Create => pressed(ui.menu),
             Hit::Pivot | Hit::Space | Hit::Play | Hit::Step | Hit::Close | Hit::Reset | Hit::Floor | Hit::Copy | Hit::Delete => pressed(false),
             Hit::EvShape | Hit::EvOnce | Hit::ActKind(_) | Hit::ActDel(_) | Hit::ActAdd | Hit::TestKind(_) | Hit::TestOp(_) | Hit::TestDel(_) | Hit::TestAdd | Hit::CreateEventWhen | Hit::CreatePoint | Hit::CreateWorld | Hit::WorldGround | Hit::WorldSky | Hit::WorldStart => pressed(false),
-            Hit::PathLook | Hit::PathLoop | Hit::PathAdd | Hit::PathDel | Hit::Walks | Hit::WorldMusic => pressed(false),
+            Hit::PathLook | Hit::PathLoop | Hit::PathAdd | Hit::PathDel | Hit::Walks | Hit::WorldMusic | Hit::SolidSeen => pressed(false),
             Hit::WorldName | Hit::EvTarget | Hit::TestA(_) | Hit::TestB(_) | Hit::ActA(_) | Hit::ActB(_) | Hit::Rename | Hit::PathWidth => {
                 let field = match *h {
                     Hit::WorldName => EvField::WorldName,
@@ -1915,7 +1951,7 @@ pub fn ui_show(
                     FIELD
                 }
             }
-            Hit::CreateBox | Hit::CreateRamp | Hit::CreatePath | Hit::CreateEventBox | Hit::CreateEventCylinder => {
+            Hit::CreateBox | Hit::CreateRamp | Hit::CreateWall | Hit::CreatePath | Hit::CreateEventBox | Hit::CreateEventCylinder => {
                 if hover {
                     SELECTED
                 } else {
@@ -1990,6 +2026,7 @@ pub fn ui_show(
             Bit::ActEmpty => event.is_some_and(|e| e.actions.is_empty()),
             Bit::Path => picked_path(ed).is_some(),
             Bit::TurnSize => !matches!(ed.selected, Some(Sel::PathPoint(..))),
+            Bit::Solid => ed.selected.and_then(|s| if let Sel::Piece(id) = s { ed.edits.pieces.get(&id) } else { None }).is_some_and(|p| matches!(p, Piece::Solid(_))),
             Bit::Walks => ed.selected.and_then(|s| if let Sel::Piece(id) = s { ed.added(id) } else { None }).is_some_and(|a| matches!(a.thing, Thing::Character { .. })),
             Bit::Marquee => match ed.marquee {
                 Some((a, b)) => {
