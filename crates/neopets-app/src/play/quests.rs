@@ -92,7 +92,7 @@ impl Play {
     /// here (a text waits for its box to close, a wait for its time, and a warp ends the list: main.rs makes the
     /// trip). Nothing runs while a world loads or the hero is down.
     pub(super) fn events_step(&mut self) {
-        let happened = std::mem::take(&mut self.happened);
+        let mut happened = std::mem::take(&mut self.happened);
         // The quest note's time runs only while no text box covers it.
         if !self.dialogue_open {
             if let Some((_, left)) = &mut self.quest_banner {
@@ -105,6 +105,7 @@ impl Play {
         }
         self.user_chest_step();
         self.user_break_step();
+        self.user_timers_step(&mut happened);
         if !self.world.user_events.is_empty() {
             let feet = self.player.loco.position();
             let events = std::mem::take(&mut self.world.user_events);
@@ -136,6 +137,22 @@ impl Play {
                     break;
                 }
                 self.event_walk = None;
+            }
+            // An `anim ... wait`: until the animation has played through, or 20 s.
+            if let Some((who, anim, left)) = self.event_anim {
+                let playing = if who == u64::MAX {
+                    self.player.loco.state == neopets_sim::hero::ONE_SHOT
+                } else {
+                    self.characters.iter().any(|c| c.id == who && {
+                        let k = c.anim.clip_state();
+                        k.action == anim && k.progress < 0.99
+                    })
+                };
+                if playing && left > 0 {
+                    self.event_anim = Some((who, anim, left - 1));
+                    break;
+                }
+                self.event_anim = None;
             }
             let Some(a) = self.event_queue.pop_front() else { break };
             let shown = std::env::var_os("NEOPETS_TRACE_EVENTS").is_some().then(|| format!("{a:?}"));
@@ -312,6 +329,60 @@ impl Play {
             }
             Do::Wait(s) => {
                 self.event_wait = (s * 60.0).round().max(0.0) as u32;
+            }
+            Do::Timer { name, seconds, repeat } => {
+                self.world.user_timers.retain(|t| t.name != name);
+                if let Some(s) = seconds {
+                    let ticks = ((s * 60.0).round() as u32).max(1);
+                    self.world.user_timers.push(UserTimer { name, left: ticks, every: repeat.then_some(ticks) });
+                }
+            }
+            Do::Counter { name, label, of } => {
+                self.world.user_counters.retain(|c| c.0 != name);
+                if let Some(l) = label {
+                    self.world.user_counters.push((name, l, of));
+                }
+            }
+            // The hero by the game's own script calls (PlayHeroAnim, LoopHeroAnim with control back after it); an
+            // added character as a script's PlayEntityAnim or LoopEntityAnim holds it (a once-through frees it at its
+            // end), and `stop` as ReleaseEntityControl with its idle.
+            Do::Anim { who: None, anim, looped, wait } => match anim {
+                Some(a) if looped => self.apply(&[neopets_sim::level::Action::HeroLoop { anim: a, seconds: 600.0, control: true }]),
+                Some(a) => {
+                    self.apply(&[neopets_sim::level::Action::HeroAnim { anim: a, wait: false }]);
+                    if wait {
+                        self.event_anim = Some((u64::MAX, a, 20 * 60));
+                    }
+                }
+                None => {
+                    let a = self.player.hero.action();
+                    self.apply(&[neopets_sim::level::Action::HeroLoop { anim: a, seconds: -1.0, control: true }]);
+                }
+            },
+            Do::Anim { who: Some(id), anim, looped, wait } => {
+                let handle = match self.added_here.get(&(self.world.pack, id)) {
+                    Some(AddedState::Here(_, h, _)) => *h,
+                    _ => return,
+                };
+                let Some(c) = self.characters.iter_mut().find(|c| c.id == handle) else { return };
+                c.script_walk = None;
+                match anim {
+                    Some(a) => {
+                        c.held = true;
+                        c.ctl_free = !looped;
+                        c.script_loop = looped;
+                        c.anim.play(a);
+                        if wait && !looped {
+                            self.event_anim = Some((handle, a, 20 * 60));
+                        }
+                    }
+                    None => {
+                        c.held = false;
+                        c.script_loop = false;
+                        let idle = c.idle;
+                        c.anim.play(idle);
+                    }
+                }
             }
             Do::Ride { path, seconds, up, look } => {
                 let Some(p) = self.world.user_paths.get(&path) else { return };
@@ -714,6 +785,14 @@ fn haze_zone(colour: [u8; 3], strength: f32, depth: f32, tint: [u8; 3], tint_str
     neopets_sim::atmosphere::Zone { a: v(colour, strength), b: v(tint, tint_strength), depth, key: 0, centre: [0.0; 3], radius: 0.0, points: Vec::new(), closed: false }
 }
 
+/// A timer a `timer` action started: its name, the ticks left, and the ticks it starts again from (`repeat`).
+#[derive(Clone, Debug)]
+pub struct UserTimer {
+    pub name: String,
+    pub left: u32,
+    pub every: Option<u32>,
+}
+
 /// A model an event moves (`move`): from where it was to where it goes, `tick` of `ticks` along.
 #[derive(Clone, Copy, Debug)]
 pub struct AddedMove {
@@ -882,6 +961,71 @@ impl Play {
     /// an event changes it.
     /// The test script's `sounds` report: the area bank, the listener, and each point's looping sound with its
     /// retry counter and whether it plays.
+    /// Each tick: the visit's timers count down (not while a text box is up); one that runs out sets off its
+    /// `timer NAME` events, and starts again if it repeats.
+    fn user_timers_step(&mut self, happened: &mut Vec<le::Happening>) {
+        if self.dialogue_open {
+            return;
+        }
+        let mut ended = Vec::new();
+        self.world.user_timers.retain_mut(|t| {
+            t.left = t.left.saturating_sub(1);
+            if t.left > 0 {
+                return true;
+            }
+            ended.push(t.name.clone());
+            match t.every {
+                Some(n) => {
+                    t.left = n;
+                    true
+                }
+                None => false,
+            }
+        });
+        if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+            for n in &ended {
+                println!("      TIMER {n} ran out on tick {}", self.ticks);
+            }
+        }
+        happened.extend(ended.into_iter().map(le::Happening::Timer));
+    }
+
+    /// The `counter` lines on the screen: a running timer's time left as m:ss, else the value, with ` / N`.
+    pub(crate) fn counter_lines(&self) -> Vec<String> {
+        self.world
+            .user_counters
+            .iter()
+            .map(|(name, label, of)| {
+                let shown = match self.world.user_timers.iter().find(|t| &t.name == name) {
+                    Some(t) => {
+                        let s = t.left.div_ceil(60);
+                        format!("{}:{:02}", s / 60, s % 60)
+                    }
+                    None => self.progress.value(name).to_string(),
+                };
+                format!("{label}: {shown}{}", of.map_or(String::new(), |n| format!(" / {n}")))
+            })
+            .collect()
+    }
+
+    /// The test script's `anims` report: the animation numbers added character `who` (None: the hero) has.
+    pub(crate) fn anims_report(&self, who: Option<u32>) -> String {
+        let anim = match who {
+            None => Some(&self.player.hero),
+            Some(id) => match self.added_here.get(&(self.world.pack, id)) {
+                Some(AddedState::Here(_, h, _)) => self.characters.iter().find(|c| c.id == *h).map(|c| &c.anim),
+                _ => None,
+            },
+        };
+        match anim {
+            Some(a) => {
+                let have: Vec<String> = (0..1000).filter(|&n| a.has(n)).map(|n| n.to_string()).collect();
+                format!("{} has {} animations: {}", who.map_or("the hero".to_string(), |w| format!("character {w}")), have.len(), have.join(" "))
+            }
+            None => format!("there is no added character {} here", who.unwrap_or(0)),
+        }
+    }
+
     pub(crate) fn sounds_report(&self) -> Vec<String> {
         use neopets_sim::sound::AREA;
         let own = self.world.own_ambients.unwrap_or(self.world.ambients.len()).min(self.world.ambients.len());

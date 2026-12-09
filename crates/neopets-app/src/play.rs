@@ -179,6 +179,10 @@ pub struct World {
     pub added_moves: Vec<quests::AddedMove>,
     /// How many of `ambients` are the world's own (the points' looping sounds come after them).
     pub own_ambients: Option<usize>,
+    /// The visit's timers (`timer` actions) and the values or timers shown on the screen (`counter`: name, label,
+    /// the number to reach).
+    pub user_timers: Vec<quests::UserTimer>,
+    pub user_counters: Vec<(String, String, Option<i32>)>,
     /// The level editor's event areas here, by id, and which of them the hero is in and has set off since the world
     /// loaded (`Play::events_step`).
     pub user_events: std::collections::BTreeMap<u32, neopets_sim::level_edit::Event>,
@@ -379,6 +383,8 @@ impl World {
             user_look: None,
             added_moves: Vec::new(),
             own_ambients: None,
+            user_timers: Vec::new(),
+            user_counters: Vec::new(),
             user_events: Default::default(),
             event_run: Default::default(),
             user_points: Default::default(),
@@ -537,6 +543,8 @@ impl World {
             user_look: None,
             added_moves: Vec::new(),
             own_ambients: None,
+            user_timers: Vec::new(),
+            user_counters: Vec::new(),
             user_events: Default::default(),
             event_run: Default::default(),
             user_points: Default::default(),
@@ -2688,6 +2696,8 @@ pub struct Play {
     /// ticks left before they go on anyway; and the characters walked or placed by events this visit (their paths
     /// no longer walk them).
     event_walk: Option<(u64, u32)>,
+    /// An `anim ... wait`: the character (u64::MAX: the hero), its animation and the ticks left before going on.
+    event_anim: Option<(u64, u32, u32)>,
     cut_walkers: std::collections::HashSet<u64>,
     /// The added enemies, by character id: the path each patrols as it was when its patrol was made (`path_walk_step`
     /// makes it again when the path changes, and brings the enemy in again when it is given one or loses it).
@@ -3540,6 +3550,7 @@ impl Play {
             quest_banner: None,
             path_walkers: HashMap::new(),
             event_walk: None,
+            event_anim: None,
             cut_walkers: Default::default(),
             enemy_paths: HashMap::new(),
             added_down: std::collections::HashSet::new(),

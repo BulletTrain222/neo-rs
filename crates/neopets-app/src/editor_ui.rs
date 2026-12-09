@@ -1315,7 +1315,7 @@ fn ev_field(ed: &Editor, field: EvField) -> Option<(String, Typed)> {
         EvField::WorldName | EvField::Name | EvField::PathWidth | EvField::CamFov | EvField::PointSound | EvField::DoorWorld | EvField::DoorWhere | EvField::ChestA | EvField::ChestB => None,
         EvField::Target => match &e.trigger {
             Trigger::Talk(t) | Trigger::Pickup(t) | Trigger::Defeat(t) | Trigger::Locked(t) => Some((t.to_string(), Typed::Count)),
-            Trigger::Town(n) => Some((n.clone(), Typed::Words)),
+            Trigger::Town(n) | Trigger::Timer(n) => Some((n.clone(), Typed::Words)),
             _ => None,
         },
         EvField::TestA(k) => test_field(e.tests.get(k)?, false),
@@ -1412,6 +1412,14 @@ fn commit_ev_typing(ed: &mut Editor, play: &mut crate::play::Play) {
         err = match field {
             EvField::WorldName | EvField::Name | EvField::PathWidth | EvField::CamFov | EvField::PointSound | EvField::DoorWorld | EvField::DoorWhere | EvField::ChestA | EvField::ChestB => None,
             EvField::Target => match (&mut e.trigger, text.trim().parse::<u32>()) {
+                (Trigger::Timer(n), _) => {
+                    if neopets_sim::level_edit::value_name_ok(text.trim()) {
+                        *n = text.trim().to_string();
+                        None
+                    } else {
+                        Some("A timer's name: letters, digits and _, not starting with a digit")
+                    }
+                }
                 (Trigger::Town(n), _) => {
                     *n = text.trim().to_string();
                     None
@@ -1596,7 +1604,7 @@ fn action_text(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::Ad
             Some(name) => (format!("movie {n}: {name}"), false),
             None => (format!("movie {n}"), false),
         },
-        (EvAction::Walk { who: w, .. } | EvAction::Face { who: w, .. }, false) | (EvAction::Face { at: w, .. }, true) => match w {
+        (EvAction::Walk { who: w, .. } | EvAction::Face { who: w, .. } | EvAction::Anim { who: w, .. }, false) | (EvAction::Face { at: w, .. }, true) => match w {
             None => ("the hero".to_string(), false),
             Some(id) => (format!("{id}  {}", thing_name(ed, play, win, *id)), false),
         },
@@ -1611,6 +1619,28 @@ fn action_text(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::Ad
             h => neopets_sim::level_edit::haze_text(h).trim_start_matches("haze ").to_string(),
         }, false),
         (EvAction::Move { id, .. }, false) => (format!("{id}  {}", thing_name(ed, play, win, *id)), false),
+        (EvAction::Timer { name, .. } | EvAction::Counter { name, .. }, false) => (name.clone(), false),
+        (EvAction::Timer { seconds, repeat, .. }, true) => (
+            match seconds {
+                Some(s) => format!("{s} s{}", if *repeat { ", again and again" } else { "" }),
+                None => "stopped".to_string(),
+            },
+            false,
+        ),
+        (EvAction::Counter { label, of, .. }, true) => (
+            match label {
+                Some(l) => format!("shown as {l}{}", of.map_or(String::new(), |n| format!(" of {n}"))),
+                None => "taken off the screen".to_string(),
+            },
+            false,
+        ),
+        (EvAction::Anim { anim, looped, wait, .. }, true) => (
+            match anim {
+                Some(a) => format!("animation {a}{}{}", if *looped { ", round and round" } else { "" }, if *wait { ", waiting" } else { "" }),
+                None => "back to its own".to_string(),
+            },
+            false,
+        ),
         (EvAction::Ride { path, .. }, false) => match ed.edits.pieces.get(path) {
             Some(Piece::Path(_)) => (format!("path {path}"), false),
             _ => (format!("path {path} (not found)"), true),
@@ -2601,6 +2631,7 @@ pub fn ui_show(
                 (_, Some(Trigger::Talk(t) | Trigger::Pickup(t) | Trigger::Defeat(t) | Trigger::Locked(t))) => (format!("{t}  {}", thing_name(ed, play, &win, t)), TEXT),
                 (_, Some(Trigger::Town(n))) if n.is_empty() => ("(type the townsfolk's name)".to_string(), DIM),
                 (_, Some(Trigger::Town(n))) => (n, TEXT),
+                (_, Some(Trigger::Timer(n))) => (format!("timer {n}"), TEXT),
                 _ => (String::new(), DIM),
             },
             Txt::TestKind(k) => (event.and_then(|e| e.tests.get(k)).map_or("", |t| TEST_KINDS[test_kind(t)]).to_string(), TEXT),

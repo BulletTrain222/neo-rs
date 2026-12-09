@@ -162,6 +162,8 @@ pub enum Trigger {
     Enter,
     /// Its tests come true (they are looked at every tick; it runs again only after they have stopped holding).
     When,
+    /// A timer that a `timer` action started runs out, by its name.
+    Timer(String),
 }
 
 /// How often an event runs.
@@ -313,6 +315,17 @@ pub enum Action {
     /// The camera rides along path `path` over `seconds`, `up` above it, facing along it (or at the hero, `look`),
     /// as a keyed camera track (SPEC-0027 Scripted cameras); the actions after it wait until it ends.
     Ride { path: u32, seconds: f32, up: f32, look: bool },
+    /// Timer `name` starts (again) from `seconds` (`None`: it stops); `repeat` starts it again each time it runs out.
+    /// An event set off by `timer NAME` runs as it runs out. Timers belong to the visit and stand while a text box is
+    /// up.
+    Timer { name: String, seconds: Option<f32>, repeat: bool },
+    /// Value `name`, or the time left on timer `name`, shown on the screen as `label: value` (with ` / of` after it)
+    /// at the top of the quest list for the rest of the visit (`label` None: taken off).
+    Counter { name: String, label: Option<String>, of: Option<i32> },
+    /// Added character `who` (`None`: the hero) plays its animation number `anim`, once or round (`looped`), held by
+    /// the event meanwhile; `wait` holds the next actions until a once-through ends. `anim` None lets it go back to
+    /// its own idle (and ends a loop).
+    Anim { who: Option<u32>, anim: Option<u32>, looped: bool, wait: bool },
 }
 
 /// How high a `ride` camera goes above its path when the file doesn't say.
@@ -1061,6 +1074,7 @@ fn trigger_text(t: &Trigger) -> String {
         Trigger::Defeat(id) => format!("defeat {id}"),
         Trigger::Enter => "enter".into(),
         Trigger::When => "when".into(),
+        Trigger::Timer(name) => format!("timer {name}"),
     }
 }
 
@@ -1111,6 +1125,21 @@ pub fn action_text(a: &Action) -> String {
         Action::Sound { cue, at } => format!("sound {cue}{}", at.map_or(String::new(), |p| format!(" {p}"))),
         Action::Haze(h) => haze_text(h),
         Action::Move { id, point, seconds, wait } => format!("move {id} {point} {seconds}{}", if *wait { " wait" } else { "" }),
+        Action::Timer { name, seconds, repeat } => match seconds {
+            Some(s) => format!("timer {name} {s}{}", if *repeat { " repeat" } else { "" }),
+            None => format!("timer {name} off"),
+        },
+        Action::Counter { name, label, of } => match label {
+            Some(l) => format!("counter {name} {}{}", quote(l), of.map_or(String::new(), |n| format!(" of {n}"))),
+            None => format!("counter {name} off"),
+        },
+        Action::Anim { who, anim, looped, wait } => format!(
+            "anim {} {}{}{}",
+            who.map_or("hero".to_string(), |w| w.to_string()),
+            anim.map_or("stop".to_string(), |a| a.to_string()),
+            if *looped { " loop" } else { "" },
+            if *wait { " wait" } else { "" }
+        ),
         Action::Ride { path, seconds, up, look } => format!("ride {path} {seconds}{}{}", if *up != RIDE_UP { format!(" up {up}") } else { String::new() }, if *look { " look" } else { "" }),
     }
 }
@@ -1626,8 +1655,12 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                             c.at += 1;
                             (Trigger::When, Shape::Box)
                         }
+                        Some("timer") => {
+                            c.at += 1;
+                            (Trigger::Timer(value_name(&mut c)?), Shape::Box)
+                        }
                         _ => {
-                            let shape = c.shape().map_err(|_| "an event is a box, cylinder, talk, pickup, defeat, locked, enter or when".to_string())?;
+                            let shape = c.shape().map_err(|_| "an event is a box, cylinder, talk, pickup, defeat, locked, enter, when or timer".to_string())?;
                             if shape == Shape::Ramp {
                                 return Err("an event area is a box or a cylinder".into());
                             }
@@ -1784,6 +1817,63 @@ fn read_action(c: &mut Cursor) -> Result<Action, String> {
             Ok(Action::Sound { cue, at })
         }
         "haze" => Ok(Action::Haze(read_haze(c)?)),
+        "timer" => {
+            let name = value_name(c)?;
+            if c.peek_bare() == Some("off") {
+                c.at += 1;
+                return Ok(Action::Timer { name, seconds: None, repeat: false });
+            }
+            let seconds = c.float("the seconds")?;
+            if !(0.1..=36_000.0).contains(&seconds) {
+                return Err("a timer runs 0.1 to 36000 seconds".into());
+            }
+            let repeat = c.peek_bare() == Some("repeat");
+            if repeat {
+                c.at += 1;
+            }
+            Ok(Action::Timer { name, seconds: Some(seconds), repeat })
+        }
+        "counter" => {
+            let name = value_name(c)?;
+            if c.peek_bare() == Some("off") {
+                c.at += 1;
+                return Ok(Action::Counter { name, label: None, of: None });
+            }
+            let label = c.quoted("the counter's label")?;
+            let of = if c.peek_bare() == Some("of") {
+                c.at += 1;
+                Some(c.number("the number to reach")?)
+            } else {
+                None
+            };
+            Ok(Action::Counter { name, label: Some(label), of })
+        }
+        "anim" => {
+            let who = if c.peek_bare() == Some("hero") {
+                c.at += 1;
+                None
+            } else {
+                Some(c.number("the character's id, or hero")?)
+            };
+            let anim = if c.peek_bare() == Some("stop") {
+                c.at += 1;
+                None
+            } else {
+                Some(c.number("the animation's number")?)
+            };
+            let looped = c.peek_bare() == Some("loop");
+            if looped {
+                c.at += 1;
+            }
+            let wait = c.peek_bare() == Some("wait");
+            if wait {
+                c.at += 1;
+            }
+            if anim.is_some_and(|a| a >= 1000) {
+                return Err("an animation's number is below 1000".into());
+            }
+            Ok(Action::Anim { who, anim, looped, wait })
+        }
         "ride" => {
             let path = c.number("the path")?;
             let seconds = c.float("the seconds")?;
@@ -2128,6 +2218,8 @@ pub enum Happening {
     Locked(u32),
     Pickup(u32),
     Defeat(u32),
+    /// A timer ran out.
+    Timer(String),
 }
 
 /// The events of one world in play. An area event runs when the hero walks in (not again until he has left and
@@ -2181,6 +2273,7 @@ impl EventRun {
                 Trigger::Locked(t) => happened.contains(&Happening::Locked(t)) && !spent && ok(id, e),
                 Trigger::Pickup(t) => happened.contains(&Happening::Pickup(t)) && !spent && ok(id, e),
                 Trigger::Defeat(t) => happened.contains(&Happening::Defeat(t)) && !spent && ok(id, e),
+                Trigger::Timer(ref n) => happened.iter().any(|h| matches!(h, Happening::Timer(m) if m == n)) && !spent && ok(id, e),
                 Trigger::Enter => !self.started && !spent && ok(id, e),
                 Trigger::When => {
                     if !ok(id, e) {
@@ -2515,6 +2608,8 @@ pub fn check(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>) {
     let set: std::collections::BTreeSet<&str> =
         events.iter().flat_map(|(_, e)| &e.actions).filter_map(|a| if let Action::Set { name, .. } | Action::Add { name, .. } = a { Some(name.as_str()) } else { None }).collect();
     let point_ok = |p: u32, n: u32| p != pack || n == 0 || is(n, &["point"]);
+    let timers: std::collections::BTreeSet<&str> =
+        events.iter().flat_map(|(_, e)| &e.actions).filter_map(|a| if let Action::Timer { name, seconds: Some(_), .. } = a { Some(name.as_str()) } else { None }).collect();
     for (id, e) in &events {
         let id = *id;
         match e.trigger {
@@ -2525,6 +2620,9 @@ pub fn check(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>) {
             Trigger::Locked(t) if !is(t, &["chest"]) => err(&mut out, id, format!("event {id} waits for chest {t} to be locked, but {} (locked names an added chest)", what(t))),
             Trigger::Locked(t) if !matches!(edits.pieces.get(&t), Some(Piece::Chest(c)) if c.key > 0) => {
                 warn(&mut out, id, format!("event {id} waits for chest {t} to be locked, but the chest has no key (add `key ITEM` to its line)"))
+            }
+            Trigger::Timer(ref n) if !timers.contains(n.as_str()) => {
+                warn(&mut out, id, format!("event {id} waits for timer {n}, which no event starts (an action timer {n} SECONDS starts it)"))
             }
             Trigger::Town(ref n) if user_world => warn(&mut out, id, format!("event {id} waits for a talk with the townsfolk \"{n}\", but your own worlds have no townsfolk (talk town is for the disc's worlds)")),
             _ => {}
@@ -2553,6 +2651,9 @@ pub fn check(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>) {
                 }
                 Action::Walk { who: Some(t), .. } | Action::Place { id: t, .. } | Action::Face { who: Some(t), .. } | Action::Face { at: Some(t), .. } if !is(*t, &["character"]) => {
                     err(&mut out, id, format!("event {id} moves or turns {t}, but {} (walk, place and face name an added character or hero)", what(*t)))
+                }
+                Action::Anim { who: Some(t), .. } if !is(*t, &["character"]) => {
+                    err(&mut out, id, format!("event {id} animates {t}, but {} (anim names an added character or hero)", what(*t)))
                 }
                 Action::Move { id: t, .. } if !is(*t, &["model"]) => {
                     err(&mut out, id, format!("event {id} moves {t}, but {} (move names an added model; characters walk)", what(*t)))
@@ -2661,7 +2762,7 @@ event 4 box at 5 1 5 size 2 2 2 once if flag 300 off do show 2; flag 300 on; tex
             let w = line.split_whitespace().next().unwrap_or("");
             assert!(has(w), "the guide has no `{w}`");
         }
-        for w in ["box", "cylinder", "talk", "talk town", "pickup", "defeat", "locked", "enter", "when", "flag", "value", "item", "money", "quest", "once", "walks", "invisible", "loop", "key"] {
+        for w in ["box", "cylinder", "talk", "talk town", "pickup", "defeat", "locked", "enter", "when", "timer", "flag", "value", "item", "money", "quest", "once", "walks", "invisible", "loop", "key"] {
             assert!(has(w), "the guide has no `{w}`");
         }
         // Each kind of action once, read back: a new kind has to be numbered here (the match has them all), then
@@ -2696,11 +2797,14 @@ event 4 box at 5 1 5 size 2 2 2 once if flag 300 off do show 2; flag 300 on; tex
             Action::Haze(_) => 26,
             Action::Move { .. } => 27,
             Action::Ride { .. } => 28,
+            Action::Timer { .. } => 29,
+            Action::Counter { .. } => 30,
+            Action::Anim { .. } => 31,
         };
         let examples = [
             "warp 909 0", "go 909 0", "text \"a\"", "say \"a\" \"b\"", "show 1", "hide 1", "flag 1 on", "set a 1", "add a 1", "give 1 1", "take 1 1",
             "money 5", "heal", "quest \"a\" \"b\"", "done \"a\"", "wait 1", "save", "line 909 0", "camera 1 look", "glide 1 2", "camera off", "movie 1",
-            "walk 1 2 wait", "place 1 2", "face hero 1", "sound 3 2", "haze 120 130 140 0.5", "move 1 2 1.5 wait", "ride 1 4 up 3 look",
+            "walk 1 2 wait", "place 1 2", "face hero 1", "sound 3 2", "haze 120 130 140 0.5", "move 1 2 1.5 wait", "ride 1 4 up 3 look", "timer clock 30 repeat", "counter coins \"Coins\" of 10", "anim 1 5 loop",
         ];
         let mut seen = std::collections::BTreeSet::new();
         for e in examples {
@@ -2710,7 +2814,53 @@ event 4 box at 5 1 5 size 2 2 2 once if flag 300 off do show 2; flag 300 on; tex
             seen.insert(kind(&ev.actions[0]));
             assert!(has(e.split(' ').next().unwrap_or("")), "the guide has no `{e}`");
         }
-        assert_eq!(seen.len(), 29, "an action is missing from the list");
+        assert_eq!(seen.len(), 32, "an action is missing from the list");
+    }
+
+    #[test]
+    fn timers_counters_and_anims_read_write_and_check() {
+        let text = "neo-rs level 1
+add 1 character 910 3 at 0 0 5
+event 2 enter do timer clock 30 repeat; counter coins \"Coins\" of 10; counter clock \"Time\"; anim 1 5 loop; anim hero 162 wait
+event 3 timer clock do anim 1 stop; timer clock off; counter coins off
+event 4 timer never do anim 9 2
+";
+        let (edits, errors) = Edits::parse(text);
+        assert!(errors.is_empty(), "{errors:?}");
+        let Some(Piece::Event(e)) = edits.pieces.get(&2) else { panic!() };
+        assert_eq!(
+            e.actions,
+            vec![
+                Action::Timer { name: "clock".into(), seconds: Some(30.0), repeat: true },
+                Action::Counter { name: "coins".into(), label: Some("Coins".into()), of: Some(10) },
+                Action::Counter { name: "clock".into(), label: Some("Time".into()), of: None },
+                Action::Anim { who: Some(1), anim: Some(5), looped: true, wait: false },
+                Action::Anim { who: None, anim: Some(162), looped: false, wait: true },
+            ]
+        );
+        let Some(Piece::Event(e)) = edits.pieces.get(&3) else { panic!() };
+        assert_eq!(e.trigger, Trigger::Timer("clock".into()));
+        assert_eq!(
+            e.actions,
+            vec![
+                Action::Anim { who: Some(1), anim: None, looped: false, wait: false },
+                Action::Timer { name: "clock".into(), seconds: None, repeat: false },
+                Action::Counter { name: "coins".into(), label: None, of: None },
+            ]
+        );
+        let (again, errors) = Edits::parse(&edits.write());
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(again, edits);
+        let (_, problems) = check(text, 909, false);
+        assert!(problems.iter().any(|p| p.message.contains("waits for timer never")), "{problems:#?}");
+        assert!(problems.iter().any(|p| p.message.contains("animates 9")), "{problems:#?}");
+        // A timer of no time is refused.
+        assert!(!Edits::parse("neo-rs level 1\nevent 1 enter do timer t 0\n").1.is_empty());
+        let mut run = EventRun::default();
+        let Some(Piece::Event(e3)) = edits.pieces.get(&3) else { panic!() };
+        let feet = [0.0, 0.0, 0.0];
+        assert!(run.step([(3, e3)], feet, &[], |_, _| true).is_empty());
+        assert_eq!(run.step([(3, e3)], feet, &[Happening::Timer("clock".into())], |_, _| true), vec![3]);
     }
 
     #[test]

@@ -403,7 +403,24 @@ names a piece. `music KEY` (a user's world) is a disc world's music record's key
    Found: the user's saved Sound settings have Ambience at Off, which silences every placed sound, the disc's own
    too; and some catalogue cues are empty in their bank (Bogshot's 2 and 6, Brightvale's 1), refused by the cue
    engine, so the disc worlds' own emitters with them are silent in this build as well (R-0337).
-18. **Later:** see "Toward the whole game" below for the order.
+18. **Character animations, timers and counters** (built 2026-12-09, after the user's "Do both"):
+   - Event action `anim ID|hero NUMBER [loop] [wait]` / `anim ID|hero stop`: an added character plays one of its
+     own animations as the game's scripts play one (PlayEntityAnim / LoopEntityAnim: held meanwhile, a
+     once-through freed at its end; `stop` as ReleaseEntityControl, back to its idle); the hero as PlayHeroAnim, or
+     LoopHeroAnim for up to 10 minutes with control back after. `wait` holds the next actions until a once-through
+     ends (as the game's wait for an entity's clip; 20 s at most). The numbers have no names: the test script
+     command `anims ID|hero` lists the ones a character has (Oscar 120, the hero 170).
+   - Event action `timer NAME SECONDS [repeat]` / `timer NAME off` and trigger `timer NAME` (Timer runs out, the
+     tenth trigger kind): the visit's timers count down while no text box is up, and set off their events as they
+     run out (le::Happening::Timer, matched by EventRun::step like a talk).
+   - Event action `counter NAME "LABEL" [of N]` / `counter NAME off`: a value (or a running timer's time left, m:ss)
+     shown at the top of the quest list for the visit, as `Coins: 2 / 3`.
+   - The checker reports a `timer NAME` event no action starts and an `anim` naming something not a character.
+   Verified on the disc (a user's world, pictures): a 3 s timer then a repeating 2 s one adding a coin each time
+   (exact ticks), the counters on the screen, Oscar's animations 12 (waited through, 1.6 s) and 30 (a loop, then
+   `stop` back to his idle), and the hero's 162 waited through. Not verified: the Inspector's new trigger and
+   actions by hand.
+19. **Later:** see "Toward the whole game" below for the order.
 
 ## Toward the whole game
 
@@ -419,7 +436,7 @@ able to recreate the whole game within the editor." What the editor has, against
 | Items, chests, breakables | item pickups; chests (any of the disc's, opened by the game's rule), locked with a key item or sealed by an element as the game's are; breakables (any of the disc's, broken by the game's rules) | a chest's own cameras; breakables in a chain (switch groups) |
 | Doors and travel between worlds, entry records | doors (the game's prompt, fade and trip); warp and go events | a disc world's loading screen when a door goes to one (now the developer warp's way) |
 | Save points | save points (the game's own, glow and all); a Save action | nothing known |
-| Level scripts (story flags, the game's text, cutscenes, camera moves) | events: 9 triggers, 5 tests, 29 actions, quests; the game's lines of text from any world; cameras, cuts and glides; characters and the hero walking, placed and turned; models moving; sounds; haze changes; a camera riding a path | animating characters in a cutscene, timers and counters, the game's quest page |
+| Level scripts (story flags, the game's text, cutscenes, camera moves) | events: 10 triggers, 5 tests, 32 actions, quests; the game's lines of text from any world; cameras, cuts and glides; characters and the hero walking, placed and turned; models moving; sounds; haze changes; a camera riding a path | the game's quest page |
 | Music, sound, sky, light, haze, water | one disc world's music; four skies; the game's sound effects from events; a disc world's character lights; a disc world's haze or the file's own, changed by events; looping sounds at points | lights on the ground and models (theirs are baked in); haze in part of a world; the disc's own water looks |
 | Movies | playing any of the disc's 92 movies from an event | nothing known |
 
@@ -635,7 +652,7 @@ test cursor (NEOPETS_EDITOR_TEST) clicks them as the mouse does.
 
 - **Cutscene walks are the game's script walks.** A walk goes straight for its point (no route around walls), a
   `wait` gives up after 20 s, and a character an event moved stays held where it was sent until the world is left.
-  Characters can't yet play an animation of their own from an event (the disc's animation numbers have no names).
+  An `anim` picks a character's animation by its number: the disc's numbers have no names (`anims` lists them).
 - **Moving models don't carry the hero sideways.** A rising floor lifts him, but one sliding along leaves him where
   he stands. A move lasts for the visit; the file keeps the model where it was put.
 - **Sounds have no names.** An event plays the main bank's 192 effects by number; a point's looping sound is a cue

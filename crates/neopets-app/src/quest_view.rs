@@ -80,6 +80,12 @@ pub fn show_quests(
                 }
             }
         }
+        // The `counter` lines above the quests.
+        let counters = p.play.counter_lines();
+        if !counters.is_empty() {
+            let c = counters.join("\n");
+            text = if text.is_empty() { c } else { format!("{c}\n\n{text}") };
+        }
         note = p.play.quest_banner_text().unwrap_or("").to_string();
     }
     // The list.

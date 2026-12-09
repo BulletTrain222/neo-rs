@@ -727,6 +727,7 @@ impl Editor {
                         Trigger::Defeat(t) => format!("when {t} is defeated"),
                         Trigger::Enter => "when the hero comes into the world".to_string(),
                         Trigger::When => "when its tests come true".to_string(),
+                        Trigger::Timer(n) => format!("when timer {n} runs out"),
                     };
                     let once = match e.once {
                         Once::Always => "",
@@ -1929,7 +1930,7 @@ pub(crate) fn path_remove_point(ed: &mut Editor, play: &mut crate::play::Play, i
 }
 
 /// What sets an event off, in the order the Inspector's button steps through them.
-pub(crate) const TRIGGERS: [&str; 9] = ["Walk in (box)", "Walk in (cylinder)", "Talk to", "Talk to townsfolk", "Pick up", "Defeat", "Chest locked", "Enter world", "Tests come true"];
+pub(crate) const TRIGGERS: [&str; 10] = ["Walk in (box)", "Walk in (cylinder)", "Talk to", "Talk to townsfolk", "Pick up", "Defeat", "Chest locked", "Enter world", "Tests come true", "Timer runs out"];
 
 /// The trigger button's position for an event.
 pub(crate) fn trigger_index(e: &Event) -> usize {
@@ -1943,6 +1944,7 @@ pub(crate) fn trigger_index(e: &Event) -> usize {
         Trigger::Locked(_) => 6,
         Trigger::Enter => 7,
         Trigger::When => 8,
+        Trigger::Timer(_) => 9,
     }
 }
 
@@ -1967,7 +1969,17 @@ pub(crate) fn set_trigger(ed: &Editor, e: &mut Event, k: usize) {
         5 => Trigger::Defeat(target.unwrap_or_else(|| target_for(ed, false))),
         6 => Trigger::Locked(chest()),
         7 => Trigger::Enter,
-        _ => Trigger::When,
+        8 => Trigger::When,
+        // The first timer the file starts, else "clock".
+        _ => Trigger::Timer(
+            ed.edits
+                .pieces
+                .values()
+                .filter_map(|p| if let Piece::Event(e) = p { Some(e) } else { None })
+                .flat_map(|e| &e.actions)
+                .find_map(|a| if let EvAction::Timer { name, .. } = a { Some(name.clone()) } else { None })
+                .unwrap_or_else(|| "clock".into()),
+        ),
     };
     if k % TRIGGERS.len() == 1 {
         e.shape = Shape::Cylinder;
@@ -2057,10 +2069,13 @@ pub(crate) enum DoKind {
     Haze,
     Move,
     Ride,
+    Timer,
+    Counter,
+    Anim,
 }
 
 impl DoKind {
-    const ALL: [DoKind; 29] = [
+    const ALL: [DoKind; 32] = [
         DoKind::Text,
         DoKind::Say,
         DoKind::Show,
@@ -2090,6 +2105,9 @@ impl DoKind {
         DoKind::Haze,
         DoKind::Move,
         DoKind::Ride,
+        DoKind::Timer,
+        DoKind::Counter,
+        DoKind::Anim,
     ];
 
     pub(crate) fn of(a: &EvAction) -> DoKind {
@@ -2123,6 +2141,9 @@ impl DoKind {
             EvAction::Haze(_) => DoKind::Haze,
             EvAction::Move { .. } => DoKind::Move,
             EvAction::Ride { .. } => DoKind::Ride,
+            EvAction::Timer { .. } => DoKind::Timer,
+            EvAction::Counter { .. } => DoKind::Counter,
+            EvAction::Anim { .. } => DoKind::Anim,
         }
     }
 
@@ -2157,6 +2178,9 @@ impl DoKind {
             DoKind::Haze => "Haze",
             DoKind::Move => "Move",
             DoKind::Ride => "Ride",
+            DoKind::Timer => "Timer",
+            DoKind::Counter => "Counter",
+            DoKind::Anim => "Animation",
         }
     }
 
@@ -2187,10 +2211,10 @@ fn last_quest(ed: &Editor) -> String {
 /// first entry record or point.
 fn new_action(ed: &Editor, kind: DoKind) -> EvAction {
     let first = ed.edits.pieces.iter().find(|(_, p)| matches!(p, Piece::Added(_))).map_or(0, |(id, _)| *id);
-    let character = ed.edits.pieces.iter().find(|(_, p)| matches!(p, Piece::Added(a) if matches!(a.thing, neopets_sim::level_edit::Thing::Character { .. }))).map(|(id, _)| *id);
     let point = ed.edits.pieces.iter().find(|(_, p)| matches!(p, Piece::Point(_))).map_or(0, |(id, _)| *id);
     let cameras: Vec<u32> = ed.edits.pieces.iter().filter(|(_, p)| matches!(p, Piece::Camera(_))).map(|(id, _)| *id).collect();
     let path = ed.edits.pieces.iter().find(|(_, p)| matches!(p, Piece::Path(_))).map_or(0, |(id, _)| *id);
+    let character = ed.edits.pieces.iter().find(|(_, p)| matches!(p, Piece::Added(a) if matches!(a.thing, neopets_sim::level_edit::Thing::Character { .. }))).map(|(id, _)| *id);
     let model = ed.edits.pieces.iter().find(|(_, p)| matches!(p, Piece::Added(a) if matches!(a.thing, neopets_sim::level_edit::Thing::Model { .. }))).map_or(0, |(id, _)| *id);
     let (camera, last_camera) = (cameras.first().copied().unwrap_or(0), cameras.last().copied().unwrap_or(0));
     match kind {
@@ -2234,6 +2258,9 @@ fn new_action(ed: &Editor, kind: DoKind) -> EvAction {
         DoKind::Sound => EvAction::Sound { cue: 0, at: None },
         DoKind::Haze => EvAction::Haze(neopets_sim::level_edit::Haze::Own { colour: [170, 180, 200], strength: 0.5, depth: 0.0, tint: [0; 3], tint_strength: 0.0 }),
         DoKind::Move => EvAction::Move { id: model, point, seconds: 1.0, wait: false },
+        DoKind::Timer => EvAction::Timer { name: "clock".into(), seconds: Some(30.0), repeat: false },
+        DoKind::Counter => EvAction::Counter { name: "count".into(), label: Some("Count".into()), of: None },
+        DoKind::Anim => EvAction::Anim { who: character, anim: Some(0), looped: false, wait: false },
         DoKind::Ride => EvAction::Ride { path, seconds: 4.0, up: neopets_sim::level_edit::RIDE_UP, look: false },
     }
 }
@@ -2259,7 +2286,10 @@ pub(crate) fn action_field(a: &EvAction, second: bool) -> Option<(String, Typed)
         (EvAction::Say { who, .. }, true) => (who.clone(), Words),
         (EvAction::Show(id) | EvAction::Hide(id), false) => (id.to_string(), Count),
         (EvAction::Flag { flag, .. }, false) => (flag.to_string(), Count),
-        (EvAction::Set { name, .. } | EvAction::Add { name, .. }, false) => (name.clone(), Name),
+        (EvAction::Set { name, .. } | EvAction::Add { name, .. } | EvAction::Timer { name, .. } | EvAction::Counter { name, .. }, false) => (name.clone(), Name),
+        (EvAction::Timer { seconds, repeat, .. }, true) => (seconds.map_or("off".to_string(), |s| format!("{s}{}", if *repeat { " repeat" } else { "" })), Words),
+        (EvAction::Counter { label, of, .. }, true) => (label.as_ref().map_or("off".to_string(), |l| format!("{l}{}", of.map_or(String::new(), |n| format!(" of {n}")))), Words),
+        (EvAction::Anim { anim, looped, wait, .. }, true) => (format!("{}{}{}", anim.map_or("stop".to_string(), |a| a.to_string()), if *looped { " loop" } else { "" }, if *wait { " wait" } else { "" }), Words),
         (EvAction::Set { n, .. } | EvAction::Add { n, .. }, true) => (n.to_string(), Signed),
         (EvAction::Give { item, .. } | EvAction::Take { item, .. }, false) => (item.to_string(), Count),
         (EvAction::Give { n, .. } | EvAction::Take { n, .. }, true) => (n.to_string(), Count),
@@ -2275,7 +2305,7 @@ pub(crate) fn action_field(a: &EvAction, second: bool) -> Option<(String, Typed)
         (EvAction::Camera { id, .. } | EvAction::Glide { id, .. }, false) => (id.to_string(), Count),
         (EvAction::Glide { seconds, .. }, true) => (seconds.to_string(), Seconds),
         (EvAction::Movie(n), false) => (n.to_string(), Count),
-        (EvAction::Walk { who, .. } | EvAction::Face { who, .. }, false) => (who.map_or("hero".into(), |id| id.to_string()), Words),
+        (EvAction::Walk { who, .. } | EvAction::Face { who, .. } | EvAction::Anim { who, .. }, false) => (who.map_or("hero".into(), |id| id.to_string()), Words),
         (EvAction::Face { at, .. }, true) => (at.map_or("hero".into(), |id| id.to_string()), Words),
         (EvAction::Place { id, .. }, false) => (id.to_string(), Count),
         (EvAction::Walk { point, .. } | EvAction::Place { point, .. }, true) => (point.to_string(), Count),
@@ -2323,7 +2353,51 @@ pub(crate) fn set_action_field(a: &mut EvAction, second: bool, text: &str) -> Re
         (EvAction::Say { who: t, .. } | EvAction::Quest { name: t, .. }, true) | (EvAction::Done(t), false) => *t = v,
         (EvAction::Show(id) | EvAction::Hide(id), false) => *id = n(),
         (EvAction::Flag { flag, .. }, false) => *flag = n(),
-        (EvAction::Set { name, .. } | EvAction::Add { name, .. }, false) => *name = v,
+        (EvAction::Set { name, .. } | EvAction::Add { name, .. } | EvAction::Timer { name, .. } | EvAction::Counter { name, .. }, false) => *name = v,
+        // The seconds and `repeat`, or off.
+        (EvAction::Timer { seconds, repeat, .. }, true) => {
+            let w: Vec<&str> = v.split_whitespace().collect();
+            if w.first().is_none_or(|t| t.eq_ignore_ascii_case("off")) {
+                *seconds = None;
+                *repeat = false;
+            } else {
+                let s = w[0].parse::<f32>().ok().filter(|s| (0.1..=36_000.0).contains(s)).ok_or("Seconds (0.1 to 36000), then repeat if wanted, or off")?;
+                *seconds = Some(s);
+                *repeat = w.contains(&"repeat");
+            }
+        }
+        // The label, then `of N` if wanted, or off.
+        (EvAction::Counter { label, of, .. }, true) => {
+            let t = v.trim();
+            if t.is_empty() || t.eq_ignore_ascii_case("off") {
+                *label = None;
+                *of = None;
+            } else {
+                let w: Vec<&str> = t.split_whitespace().collect();
+                let n = w.len();
+                match (n >= 3 && w[n - 2] == "of").then(|| w[n - 1].parse::<i32>().ok()).flatten() {
+                    Some(k) => {
+                        *label = Some(w[..n - 2].join(" "));
+                        *of = Some(k);
+                    }
+                    None => {
+                        *label = Some(t.to_string());
+                        *of = None;
+                    }
+                }
+            }
+        }
+        // The animation's number or stop, then loop and wait if wanted.
+        (EvAction::Anim { anim, looped, wait, .. }, true) => {
+            let w: Vec<&str> = v.split_whitespace().collect();
+            *anim = match w.first() {
+                Some(t) if t.eq_ignore_ascii_case("stop") => None,
+                Some(t) => Some(t.parse::<u32>().ok().filter(|a| *a < 1000).ok_or("An animation's number (below 1000), or stop, then loop and wait if wanted")?),
+                None => return Err("An animation's number (below 1000), or stop"),
+            };
+            *looped = w.contains(&"loop");
+            *wait = w.contains(&"wait");
+        }
         (EvAction::Set { n: x, .. } | EvAction::Add { n: x, .. }, true) => *x = i(),
         (EvAction::Give { item, .. } | EvAction::Take { item, .. }, false) => *item = n(),
         (EvAction::Give { n: x, .. } | EvAction::Take { n: x, .. }, true) => *x = n(),
@@ -2337,7 +2411,7 @@ pub(crate) fn set_action_field(a: &mut EvAction, second: bool, text: &str) -> Re
         (EvAction::Glide { seconds, .. }, true) => *seconds = v.parse::<f32>().unwrap_or(2.0).max(0.1),
         (EvAction::Movie(x), false) => *x = n().min(neopets_sim::level_edit::MOVIES - 1),
         // A character's id, or hero.
-        (EvAction::Walk { who: w, .. } | EvAction::Face { who: w, .. }, false) | (EvAction::Face { at: w, .. }, true) => {
+        (EvAction::Walk { who: w, .. } | EvAction::Face { who: w, .. } | EvAction::Anim { who: w, .. }, false) | (EvAction::Face { at: w, .. }, true) => {
             *w = if v.trim().eq_ignore_ascii_case("hero") {
                 None
             } else {
@@ -4139,6 +4213,10 @@ pub fn editor_script(
         }
         ["haze"] => println!("script: haze {:?} from {} zones", play.atmos_out, play.world.atmos.len()),
         // Where the camera is, and the points' looping sounds: playing or not (a hidden window's sound is off).
+        ["anims", who] => {
+            let who = if who.eq_ignore_ascii_case("hero") { None } else { who.parse::<u32>().ok() };
+            println!("script: {}", play.anims_report(who));
+        }
         ["eye"] => {
             let (e, f, _, _) = play.camera();
             println!("script: eye at {:.2} {:.2} {:.2} looking {:.2} {:.2} {:.2}", e[0], e[1], e[2], f[0], f[1], f[2]);

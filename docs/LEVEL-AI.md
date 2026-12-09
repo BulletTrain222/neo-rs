@@ -120,6 +120,7 @@ Triggers (what sets it off):
 - `defeat ID`: added character ID is defeated.
 - `enter`: the hero comes into the world.
 - `when`: its tests come true (it runs again only after they stop holding).
+- `timer NAME`: timer NAME runs out (a `timer` action starts it).
 
 `once`: the first time each visit; `once ever`: the first time in the saved game. Left out: every time.
 
@@ -158,6 +159,16 @@ Actions (in order):
 - `move ID POINT [SECONDS] [wait]`: added model ID moves to point POINT's place and turn over SECONDS (1 if left
   out, 0 at once), for the rest of the visit; `wait` holds the next actions until it gets there. A solid model
   takes its walls and floors along (the hero isn't carried sideways).
+- `timer NAME SECONDS [repeat]`, `timer NAME off`: timer NAME starts (again) from SECONDS; when it runs out, the
+  events set off by `timer NAME` run (with `repeat` it starts again each time). Timers belong to the visit and
+  stand while a text box is up.
+- `counter NAME "LABEL" [of N]`, `counter NAME off`: shows value NAME as `LABEL: 3 / N` at the top of the quest list
+  for the visit; if a timer NAME is running it shows the time left (`LABEL: 0:42`). Example: a `pickup` event
+  with `add coins 1`, and `counter coins "Coins" of 10`.
+- `anim ID|hero NUMBER [loop] [wait]`, `anim ID|hero stop`: added character ID (or the hero) plays its own
+  animation NUMBER once (then goes back to what it was doing) or round and round until `anim ID stop`; `wait`
+  holds the next actions until a once-through ends. The numbers have no names: the test script command
+  `anims ID` lists the ones a character has; try them. The hero's loop lasts at most 10 minutes.
 - `ride PATH SECONDS [up H] [look]`: the camera rides along path PATH from its first point to its last (round a
   loop) over SECONDS, H above it (2 if left out), facing the way it goes, or at the hero with `look`; the next
   actions wait until it ends. `camera off` gives the hero's camera back.
@@ -245,6 +256,7 @@ ends a moment after the last command (or at `quit`). Pictures are PNG files; lin
 - `log WORDS`: printed. `quit`: ends the game.
 - `haze`: prints the haze the game chose (vector A the depth haze's colour and weight out of 128, B the tint's).
 - `hero`: prints where the hero is, as `hero at X Y Z` (to check he stands on something or stopped).
+- `anims ID|hero`: prints the animation numbers added character ID (or the hero) has.
 - `eye`: prints where the camera is and the way it looks (to check a ride or a glide).
 - `sounds`: prints the area sound bank and each point's looping sound, playing or not (a hidden window's sound is
   off, so use `--show` to hear them start).
