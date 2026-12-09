@@ -476,7 +476,7 @@ pub(crate) fn bend_points(points: &[[f32; 3]], k: usize, b: Bend) -> Option<Vec<
 /// A copy of the disc's scenery standing at `at` (its point there at the bottom of its lowest piece), turned `yaw`
 /// and sized `s`.
 fn near_at((pack, point, radius): Near, at: [f32; 3], yaw: f32, s: f32) -> Piece {
-    Piece::Added(le::Added { thing: le::Thing::SceneryNear { pack, at: point, radius }, place: Place { at, turn: [yaw, 0.0, 0.0], size: [s; 3] }, hidden: false, walks: None, emerge: None })
+    Piece::Added(le::Added { thing: le::Thing::SceneryNear { pack, at: point, radius }, place: Place { at, turn: [yaw, 0.0, 0.0], size: [s; 3] }, hidden: false, walks: None, emerge: None, solid: le::Collide::Own })
 }
 
 /// The same on the racetrack's ground at (x, z), sunk `sink` into it.
@@ -511,6 +511,7 @@ fn plants(pieces: &mut Vec<Piece>, hills: &[le::Hill], track: &Track) {
             hidden: false,
             walks: None,
             emerge: None,
+            solid: le::Collide::Own,
         }));
     };
     // Round the lake's edge, from a little in the water to a little up the bank, every third with a smaller one
@@ -576,7 +577,7 @@ fn plants(pieces: &mut Vec<Piece>, hills: &[le::Hill], track: &Track) {
 
 /// A model added from the disc.
 fn model(at: [f32; 3], yaw: f32, size: [f32; 3], (pack, object): (u32, u32)) -> Piece {
-    Piece::Added(le::Added { thing: le::Thing::Model { pack, object }, place: Place { at, turn: [yaw, 0.0, 0.0], size }, hidden: false, walks: None, emerge: None })
+    Piece::Added(le::Added { thing: le::Thing::Model { pack, object }, place: Place { at, turn: [yaw, 0.0, 0.0], size }, hidden: false, walks: None, emerge: None, solid: le::Collide::Own })
 }
 
 /// Fence sections along the line `off` out from the centre line, `high` their height scale, and
@@ -671,6 +672,7 @@ pub fn world_edits() -> le::Edits {
         hidden: false,
         walks: None,
         emerge: None,
+        solid: le::Collide::Own,
     }));
     // The way back: the farm's gate in a short fence out in the field behind the hero's place,
     // facing the track.

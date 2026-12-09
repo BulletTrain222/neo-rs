@@ -911,6 +911,8 @@ fn move_place(m: &AddedMove, t: f32) -> le::Place {
 pub struct ModelSolid {
     pub rest: [f32; 16],
     pub size: [f32; 3],
+    /// Whether it has walls or floors at all (the catalogue's `solid`, `level_add::object_solid`).
+    pub any: bool,
     pub header: Option<neopets_data::trigger::ObjectHeader>,
     pub floor: Option<neopets_data::ground::ObjectFloor>,
 }
@@ -1099,7 +1101,9 @@ impl Play {
     }
 
     /// The current world's added disc models that are shown at their own size and have solid parts: posed where
-    /// they were put (a resized one is only drawn; its source's boxes and floors are for its own size).
+    /// they were put (a resized one is only drawn; its source's boxes and floors are for its own size), unless the file
+    /// turns them off (`solid off`); and the boxes round the added models and scenery copies made solid by a box
+    /// (`solid box`, at any size), joined to the user's solids.
     pub(crate) fn user_models_step(&mut self) {
         // The models events are moving, a tick further.
         let mut moves = std::mem::take(&mut self.world.added_moves);
@@ -1113,9 +1117,20 @@ impl Play {
         });
         self.world.added_moves = moves;
         let mut models = Vec::new();
+        let mut boxes = Vec::new();
         for a in self.world.added.values() {
-            let le::Thing::Model { pack, object } = a.thing else { continue };
             if a.hidden {
+                continue;
+            }
+            // A box round what it draws (`solid box`), once the box of its points is read.
+            if a.solid == le::Collide::Box {
+                if let Some(Some((lo, hi))) = crate::added_view::Look::of(&a.thing).and_then(|l| self.drawn_boxes.get(&l)) {
+                    boxes.push(le::drawn_box(&a.place, *lo, *hi));
+                }
+                continue;
+            }
+            let le::Thing::Model { pack, object } = a.thing else { continue };
+            if a.solid == le::Collide::Off {
                 continue;
             }
             let Some(Some(s)) = self.model_solids.get(&(pack, object)) else { continue };
@@ -1127,6 +1142,17 @@ impl Play {
             models.push((ground::OwnerPose { current: unit.matrix(), rest: s.rest }, s.clone()));
         }
         self.world.user_models = models;
+        let w = &mut self.world;
+        if boxes != w.added_solids {
+            // The last ones taken off the ends of both lists, the new ones put there.
+            let old = w.added_solids.len();
+            let old_boxes: usize = w.added_solids.iter().map(|s| s.boxes().len()).sum();
+            w.user_solids.truncate(w.user_solids.len().saturating_sub(old));
+            w.user_boxes.truncate(w.user_boxes.len().saturating_sub(old_boxes));
+            w.user_solids.extend(boxes.iter().copied());
+            w.user_boxes.extend(boxes.iter().flat_map(|s| s.boxes()));
+            w.added_solids = boxes;
+        }
     }
 
     /// The disc worlds whose lights or haze this world's file or events name (read by `added_view::sync_chests`).

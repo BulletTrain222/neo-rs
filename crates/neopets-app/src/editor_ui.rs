@@ -15,7 +15,7 @@ pub(crate) const TOOLBAR_H: f32 = 34.0;
 pub(crate) const TAB_H: f32 = 22.0;
 pub(crate) const HIER_W: f32 = 250.0;
 pub(crate) const INSP_W: f32 = 320.0;
-pub(crate) const PROJ_H: f32 = 230.0;
+pub(crate) const PROJ_H: f32 = 270.0;
 pub(crate) const STATUS_H: f32 = 22.0;
 const ROW_H: f32 = 20.0;
 /// The Hierarchy's rows made (more than a tall window shows).
@@ -41,6 +41,9 @@ pub(crate) const DIM: Color = Color::srgb(0.54, 0.54, 0.54);
 pub(crate) const EDGE: Color = Color::srgb(0.10, 0.10, 0.10);
 /// A field being typed into.
 pub(crate) const TYPING: Color = Color::srgb(0.20, 0.30, 0.42);
+/// A button that does nothing now (Undo with nothing to undo), and its words.
+pub(crate) const DISABLED: Color = Color::srgb(0.25, 0.25, 0.25);
+pub(crate) const DISABLED_TEXT: Color = Color::srgb(0.42, 0.42, 0.42);
 
 pub(crate) fn font(size: f32) -> TextFont {
     TextFont { font_size: bevy::text::FontSize::Px(size), ..default() }
@@ -60,7 +63,8 @@ Events: an event area is a green outline (click an edge to pick it; a click insi
   (the kind button changes it); they run in order, a text waiting for its box to close\n\
 Inspector: click a number to type it (Tab goes to the next, Enter sets it, Esc leaves it); drag an X, Y or Z\n\
   label to slide its number (Shift faster, Alt finer); the box by the name hides the thing or shows it again\n\
-Project: pick a folder and a tile; double-click it, or drag it into the scene, to add it; A searches\n\
+Project: pick a folder and a tile; double-click it, or drag it into the scene, to add it; A searches; a tile's\n\
+  star (or a right click on it) keeps it in Favourites\n\
 Keys: Delete hides or removes, G drops to the floor, Ctrl+D duplicates, Ctrl+Z and Ctrl+Y undo and redo,\n\
   H shows hidden things, Ctrl+P plays from here (Ctrl+P or Insert comes back), Insert closes the editor";
 
@@ -217,6 +221,11 @@ pub(crate) enum Hit {
     CutBoxes,
     PaintLook,
     PaintEdge,
+    /// The toolbar's Undo and Redo; the Model section's Solid (an added model or scenery copy); a Project tile's star.
+    Undo,
+    Redo,
+    ModelSolid,
+    Star(usize),
 }
 
 /// A text the panels keep up to date.
@@ -290,6 +299,10 @@ pub(crate) enum Txt {
     CutBoxes,
     PaintLook,
     PaintEdge,
+    Undo,
+    Redo,
+    ModelSolid,
+    ModelHelp,
 }
 
 /// A part shown, hidden or moved.
@@ -349,6 +362,8 @@ pub(crate) enum Bit {
     FallLook,
     /// The Paint section.
     Paint,
+    /// The Model section (an added model or scenery copy picked).
+    Model,
 }
 
 /// One of the picked event area's values that can be typed: its flag test's number, or action k's first or second.
@@ -571,6 +586,9 @@ pub(crate) fn spawn(commands: &mut Commands) {
                 g.spawn(Node { width: px(12), ..default() });
                 button(g, "", Hit::Pivot, Some(Txt::Pivot));
                 button(g, "", Hit::Space, Some(Txt::Space));
+                g.spawn(Node { width: px(12), ..default() });
+                button(g, "Undo  Ctrl+Z", Hit::Undo, Some(Txt::Undo));
+                button(g, "Redo  Ctrl+Y", Hit::Redo, Some(Txt::Redo));
             });
             bar.spawn(group()).with_children(|g| {
                 button(g, "Play  Ctrl+P", Hit::Play, None);
@@ -748,6 +766,17 @@ pub(crate) fn spawn(commands: &mut Commands) {
                         r.spawn((Text::new("Shape"), font(12.0), TextColor(TEXT), TextLayout::no_wrap(), Node { width: px(118), flex_shrink: 0.0, ..default() }));
                         button(r, "", Hit::SolidShape, Some(Txt::SolidShape));
                     });
+                });
+                // An added model's or scenery copy's settings: what stops the hero at it (as Unity's collider on a mesh).
+                body.spawn((Node { flex_direction: FlexDirection::Column, row_gap: px(3), margin: UiRect::top(px(8)), ..default() }, Bit::Model)).with_children(|t| {
+                    t.spawn((Node { height: px(22), flex_direction: FlexDirection::Row, align_items: AlignItems::Center, padding: UiRect::left(px(6)), ..default() }, BackgroundColor(TAB))).with_children(|h| {
+                        h.spawn((Text::new("Model"), font(13.0), TextColor(TEXT), TextLayout::no_wrap()));
+                    });
+                    t.spawn(Node { height: px(22), flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(6), ..default() }).with_children(|r| {
+                        r.spawn((Text::new("Solid"), font(12.0), TextColor(TEXT), TextLayout::no_wrap(), Node { width: px(72), flex_shrink: 0.0, ..default() }));
+                        button(r, "", Hit::ModelSolid, Some(Txt::ModelSolid));
+                    });
+                    t.spawn((Text::new(""), font(11.0), TextColor(DIM), Txt::ModelHelp));
                 });
                 // A door's settings: where it goes and its prompt.
                 body.spawn((Node { flex_direction: FlexDirection::Column, row_gap: px(3), margin: UiRect::top(px(8)), ..default() }, Bit::Door)).with_children(|t| {
@@ -2531,8 +2560,81 @@ pub fn ui_input(
         }
         Hit::Copy => duplicate(&mut ed, play),
         Hit::Delete => remove(&mut ed, play),
-        Hit::Pane(_) | Hit::Folder(_) | Hit::Tile(_) => {}
+        Hit::Undo => {
+            if !ed.undo_step(play) {
+                ed.say("Nothing to undo");
+            }
+        }
+        Hit::Redo => {
+            if !ed.redo_step(play) {
+                ed.say("Nothing to redo");
+            }
+        }
+        Hit::ModelSolid => next_solid(&mut ed, play),
+        Hit::Pane(_) | Hit::Folder(_) | Hit::Tile(_) | Hit::Star(_) => {}
     }
+}
+
+/// What a picked added model or scenery copy has of its own: whether it is a disc model with walls or floors of its
+/// own (None while they are still being read from the disc), and its size on the disc (they are only there at it).
+fn own_solid(play: &crate::play::Play, a: &neopets_sim::level_edit::Added) -> (Option<bool>, Option<[f32; 3]>) {
+    match a.thing {
+        Thing::Model { pack, object } => match play.model_solids.get(&(pack, object)) {
+            Some(Some(s)) => (Some(s.any), Some(s.size)),
+            Some(None) => (Some(false), None),
+            None => (None, None),
+        },
+        _ => (Some(false), None),
+    }
+}
+
+/// The picked added model or scenery copy, by id.
+fn picked_model(ed: &Editor) -> Option<(u32, &neopets_sim::level_edit::Added)> {
+    let Some(Sel::Piece(id)) = ed.selected else { return None };
+    ed.added(id).filter(|a| matches!(a.thing, Thing::Model { .. } | Thing::Scenery { .. } | Thing::SceneryNear { .. })).map(|a| (id, a))
+}
+
+/// The Model section's Solid set on the picked added model or scenery copy.
+pub(crate) fn set_solid(ed: &mut Editor, play: &mut crate::play::Play, c: neopets_sim::level_edit::Collide) {
+    let Some((id, a)) = picked_model(ed) else {
+        ed.say("Pick a model or scenery you added first");
+        return;
+    };
+    if a.solid == c {
+        return;
+    }
+    ed.change(play, |e| {
+        if let Some(Piece::Added(a)) = e.pieces.get_mut(&id) {
+            a.solid = c;
+        }
+    });
+    let (own, resized) = ed.added(id).map_or((false, false), |a| {
+        let (own, size) = own_solid(play, a);
+        (own == Some(true), size.is_some_and(|s| (0..3).any(|k| (a.place.size[k] - s[k]).abs() > 1e-3 * s[k].abs().max(1.0))))
+    });
+    ed.say(match c {
+        neopets_sim::level_edit::Collide::Box => "Solid: a box round what it draws",
+        neopets_sim::level_edit::Collide::Own if own && resized => "Its own walls and floors: none at this size (only at its own)",
+        neopets_sim::level_edit::Collide::Own if own => "Solid: its own walls and floors",
+        _ if own => "Not solid: its own walls and floors left out",
+        _ => "Not solid: a look only",
+    });
+}
+
+/// The Model section's Solid: its own walls and floors (a disc model that has some), a box round it, or nothing.
+pub(crate) fn next_solid(ed: &mut Editor, play: &mut crate::play::Play) {
+    use neopets_sim::level_edit::Collide;
+    let Some((_, a)) = picked_model(ed) else {
+        ed.say("Pick a model or scenery you added first");
+        return;
+    };
+    let own = own_solid(play, a).0 == Some(true);
+    let next = match (a.solid, own) {
+        (Collide::Own, _) => Collide::Box,
+        (Collide::Box, true) => Collide::Off,
+        (Collide::Box, false) | (Collide::Off, _) => Collide::Own,
+    };
+    set_solid(ed, play, next);
 }
 
 /// The Character section's Comes up: the picked added character stands, or (an enemy) waits hidden under the ground and
@@ -2837,8 +2939,8 @@ pub fn ui_show(
                                 Thing::Model { pack, .. } => format!("Model added from world {pack}"),
                                 Thing::Character { region, ordinal } => format!("Character added (region {region}, record {ordinal})"),
                                 Thing::Item { id } => format!("Item pickup added (item {id})"),
-                                Thing::Scenery { pack, tree, leaf, piece } => format!("Scenery copied from world {pack} (piece {tree} {leaf} {piece}; its look only)"),
-                                Thing::SceneryNear { pack, at, radius } => format!("Scenery copied from world {pack} (its pieces within {radius} of {} {}; their look only)", at[0], at[1]),
+                                Thing::Scenery { pack, tree, leaf, piece } => format!("Scenery copied from world {pack} (piece {tree} {leaf} {piece})"),
+                                Thing::SceneryNear { pack, at, radius } => format!("Scenery copied from world {pack} (its pieces within {radius} of {} {})", at[0], at[1]),
                             },
                             Some(Piece::Solid(s)) if s.invisible => "Invisible solid (walked on and pushed against; not drawn in the game)".to_string(),
                             Some(Piece::Solid(_)) => "Solid (walked on and pushed against)".to_string(),
@@ -3179,6 +3281,29 @@ pub fn ui_show(
                 }
             }
             Txt::ActKind(k) => (event.and_then(|e| e.actions.get(k)).map_or("", |a| DoKind::of(a).name()).to_string(), TEXT),
+            Txt::Undo => ("Undo  Ctrl+Z".to_string(), if ed.can_undo().0 { TEXT } else { DISABLED_TEXT }),
+            Txt::Redo => ("Redo  Ctrl+Y".to_string(), if ed.can_undo().1 { TEXT } else { DISABLED_TEXT }),
+            Txt::ModelSolid | Txt::ModelHelp => match picked_model(ed) {
+                Some((_, a)) => {
+                    use neopets_sim::level_edit::Collide;
+                    let (own, size) = own_solid(play, a);
+                    let resized = size.is_some_and(|s| (0..3).any(|k| (a.place.size[k] - s[k]).abs() > 1e-3 * s[k].abs().max(1.0)));
+                    let scale = size.map_or(String::new(), |s| format!("{} {} {}", number(s[0]), number(s[1]), number(s[2])));
+                    let (button, help) = match (a.solid, own) {
+                        (Collide::Box, _) => ("A box round it".to_string(), "The hero walks into a box round what it draws and stands on its top, at any size and turn.".to_string()),
+                        (Collide::Own, None) => ("Its own (reading the disc)".to_string(), String::new()),
+                        (Collide::Own, Some(true)) if resized => (
+                            "Its own: none at this size".to_string(),
+                            format!("Its own walls and floors are only there at its own size (Scale {scale}); a box round it works at any size."),
+                        ),
+                        (Collide::Own, Some(true)) => ("Its own walls and floors".to_string(), "As in its own level: the hero walks into it and stands on it. Click for a box round it, or for none.".to_string()),
+                        (Collide::Off, Some(true)) => ("No: walked through".to_string(), "Its own walls and floors are left out: the hero walks through it.".to_string()),
+                        _ => ("No: a look only".to_string(), "The hero walks through it. Click for a box round it that stops him.".to_string()),
+                    };
+                    (if *t == Txt::ModelSolid { button } else { help }, if *t == Txt::ModelSolid { TEXT } else { DIM })
+                }
+                None => (String::new(), DIM),
+            },
             Txt::ActA(k) => ev_value(EvField::A(k), k, false),
             Txt::ActB(k) => ev_value(EvField::B(k), k, true),
         };
@@ -3203,7 +3328,13 @@ pub fn ui_show(
             Hit::EvShape | Hit::EvOnce | Hit::ActKind(_) | Hit::ActDel(_) | Hit::ActAdd | Hit::TestKind(_) | Hit::TestOp(_) | Hit::TestDel(_) | Hit::TestAdd | Hit::CreateEventWhen | Hit::CreatePoint | Hit::CreateWorld | Hit::WorldGround | Hit::WorldSky | Hit::WorldStart => pressed(false),
             Hit::PathLook | Hit::PathLoop | Hit::PathAdd | Hit::PathDel | Hit::Walks | Hit::Emerge | Hit::WorldMusic | Hit::WorldLight | Hit::WorldHaze | Hit::SolidSeen => pressed(false),
             Hit::DoorBy | Hit::DoorPrompt | Hit::ChestBack | Hit::ChestOn | Hit::ChestGives | Hit::BreakOnce | Hit::HillShape | Hit::WaterKind | Hit::WaterBack | Hit::WaterLook | Hit::CutBack | Hit::CamAlign | Hit::CamView | Hit::BossFight | Hit::BossNear | Hit::BossBack | Hit::BossKit | Hit::ChestShot | Hit::ChestShot2 | Hit::BreakAfter => pressed(false),
-            Hit::SolidShape | Hit::CutObjects | Hit::CutBoxes | Hit::PaintLook | Hit::PaintEdge => pressed(false),
+            Hit::SolidShape | Hit::CutObjects | Hit::CutBoxes | Hit::PaintLook | Hit::PaintEdge | Hit::ModelSolid => pressed(false),
+            // Greyed out with nothing to undo or redo.
+            Hit::Undo | Hit::Redo => {
+                let (undo, redo) = ed.can_undo();
+                if (*h == Hit::Undo && !undo) || (*h == Hit::Redo && !redo) { DISABLED } else { pressed(false) }
+            }
+            Hit::Star(_) => continue,
             Hit::WorldName | Hit::EvTarget | Hit::TestA(_) | Hit::TestB(_) | Hit::ActA(_) | Hit::ActB(_) | Hit::Rename | Hit::PathWidth | Hit::CamFov | Hit::PointSound | Hit::LookSettings | Hit::DoorWorld | Hit::DoorWhere | Hit::ChestA | Hit::ChestB => {
                 let field = match *h {
                     Hit::WorldName => EvField::WorldName,
@@ -3324,6 +3455,7 @@ pub fn ui_show(
             Bit::Looks => matches!(picked_piece(ed), Some(Piece::Lamp(_) | Piece::HazeZone(_) | Piece::Fall(_))),
             Bit::FallLook => matches!(picked_piece(ed), Some(Piece::Fall(_))),
             Bit::Paint => matches!(picked_piece(ed), Some(Piece::Paint(_))),
+            Bit::Model => picked_model(ed).is_some(),
             Bit::Walks => ed.selected.and_then(|s| if let Sel::Piece(id) = s { ed.added(id) } else { None }).is_some_and(|a| matches!(a.thing, Thing::Character { .. })),
             Bit::Marquee => match ed.marquee {
                 Some((a, b)) => {

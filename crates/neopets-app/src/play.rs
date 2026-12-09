@@ -168,6 +168,10 @@ pub struct World {
     /// The level editor's added disc models that are shown at their own size, with what makes them solid: each
     /// one's pose (its place against the disc object's rest matrix, both with unit axes) and its source's parts.
     pub user_models: Vec<(ground::OwnerPose, std::sync::Arc<quests::ModelSolid>)>,
+    /// The boxes round the added models and scenery copies made solid that way (`solid box`), where they stand now:
+    /// kept at the ends of `user_solids` and `user_boxes` (after the rocks) by `user_models_step`, and taken off
+    /// again by `apply_edits`.
+    pub added_solids: Vec<neopets_sim::level_edit::Solid>,
     /// The haze an event set (`haze`), for the rest of the visit; the lights and haze put on this world from its
     /// file and events (what they were made from); the models events are moving.
     pub event_haze: Option<neopets_sim::level_edit::Haze>,
@@ -388,6 +392,7 @@ impl World {
             user_boxes: Vec::new(),
             user_solids: Vec::new(),
             user_models: Vec::new(),
+            added_solids: Vec::new(),
             event_haze: None,
             user_look: None,
             added_moves: Vec::new(),
@@ -553,6 +558,7 @@ impl World {
             user_boxes: Vec::new(),
             user_solids: Vec::new(),
             user_models: Vec::new(),
+            added_solids: Vec::new(),
             event_haze: None,
             user_look: None,
             added_moves: Vec::new(),
@@ -1096,6 +1102,8 @@ impl World {
         use neopets_sim::level_edit::Piece;
         self.user_solids = edits.pieces.values().filter_map(|p| if let Piece::Solid(s) = p { Some(*s) } else { None }).collect();
         self.user_boxes = self.user_solids.iter().flat_map(|s| s.boxes()).collect();
+        // The added things' boxes come back with the next tick's `user_models_step`.
+        self.added_solids.clear();
         // The cuts: the level's own floors and walls left out inside them (ground.rs `Cut`).
         if let Some(g) = self.ground.as_mut() {
             g.cuts = edits
@@ -1120,7 +1128,7 @@ impl World {
         self.user_bosses = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Boss(b) = p { Some((id, *b)) } else { None }).collect();
         for (&id, b) in &self.user_bosses {
             if let Some(thing) = quests::boss_look(b.fight) {
-                self.added.insert(id, neopets_sim::level_edit::Added { thing, place: b.place, hidden: b.hidden, walks: None, emerge: None });
+                self.added.insert(id, neopets_sim::level_edit::Added { thing, place: b.place, hidden: b.hidden, walks: None, emerge: None, solid: neopets_sim::level_edit::Collide::Own });
             }
         }
         self.user_level = edits.level.clone();
@@ -2837,6 +2845,9 @@ pub struct Play {
     /// The added disc models' solid parts by (world, object), read from the disc when first wanted (None: no such
     /// object).
     pub model_solids: HashMap<(u32, u32), Option<std::sync::Arc<quests::ModelSolid>>>,
+    /// The box of the drawn points of each added model or scenery copy made solid by a box (`solid box`), in its own
+    /// frame, read from the disc by `added_view::sync_chests` when first wanted (None: nothing to draw).
+    pub drawn_boxes: HashMap<crate::added_view::Look, Option<([f32; 3], [f32; 3])>>,
     /// Disc worlds' character lights and whole-world haze by pack, read when a world's file or event names them
     /// (None: no such world).
     pub world_looks: HashMap<u32, Option<std::sync::Arc<quests::WorldLook>>>,
@@ -3710,6 +3721,7 @@ impl Play {
             chest_drop: None,
             chest_sources: HashMap::new(),
             model_solids: HashMap::new(),
+            drawn_boxes: HashMap::new(),
             world_looks: HashMap::new(),
             water_looks: HashMap::new(),
             break_sources: HashMap::new(),

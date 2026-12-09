@@ -1,0 +1,589 @@
+//! Small pictures of the level editor's Project tiles (user's report 372; docs/LEVEL-EDITOR.md, part 3; a tool of this
+//! build and not part of the game): each disc model, character and item drawn from a little above and to its front
+//! right, framed on what it draws, from the disc, a few at a time as their tiles come into view. Nothing is written to
+//! a file: the pictures are kept in memory (the oldest let go past `KEEP`) and made again the next run.
+//!
+//! They are drawn on the CPU (`render`), on two worker threads with their own disc handles, not by a second Bevy
+//! camera: the game's systems take "the" 3D camera as the first one they find and set every camera's target, effects
+//! and anti-aliasing (graphics.rs, display.rs and others), so an extra camera would be moved or reset by them; and the
+//! disc reading a picture needs (a whole world or region) would stall the frame on the main thread anyway.
+//!
+//! A part is drawn as the GS draws it, in its gamma space: its texture times its vertex colour (128 leaves it as it
+//! is; an untextured part shows its colour on the 0 to 255 scale), cut where its alpha is under half, blended if it
+//! scrolls, added if its blend adds. A character stands as its first action starts, lit by the scene's default lights
+//! and in its own colours.
+
+use bevy::prelude::*;
+use neopets_data::archive::ArchiveIndex;
+use neopets_data::model::ModelData;
+use neopets_data::Disc;
+use neopets_sim::level_edit::Thing;
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::mpsc::{Receiver, Sender};
+use std::sync::{Arc, Mutex};
+
+/// A picture's side in pixels, as the tile shows it.
+pub(crate) const PIC: u32 = 56;
+/// Samples per pixel along each side (the edges smoothed).
+const SS: u32 = 3;
+/// The pictures kept; past this the oldest not on screen are let go.
+const KEEP: usize = 600;
+/// The pictures being made at once (the ones the tiles show come first; scrolled past, they aren't wanted).
+const AT_ONCE: usize = 4;
+/// The worker threads (each with its own disc handle).
+const WORKERS: usize = 2;
+
+/// What a picture is of: a world's placed object, a region's character record, or an item as the world (the pack
+/// after its id) would show it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum PicKey {
+    Model(u32, u32),
+    Character(u32, u32),
+    Item(u32, u32),
+}
+
+impl PicKey {
+    /// A Project entry's picture, in the world `here` (an item's model can come with the world).
+    pub(crate) fn of(t: &Thing, here: u32) -> Option<PicKey> {
+        match *t {
+            Thing::Model { pack, object } => Some(PicKey::Model(pack, object)),
+            Thing::Character { region, ordinal } => Some(PicKey::Character(region, ordinal)),
+            Thing::Item { id } => Some(PicKey::Item(id, here)),
+            Thing::Scenery { .. } | Thing::SceneryNear { .. } => None,
+        }
+    }
+}
+
+type Done = (PicKey, Option<Vec<u8>>);
+
+#[derive(Resource, Default)]
+pub struct Pics {
+    jobs: Option<Mutex<Sender<PicKey>>>,
+    results: Option<Mutex<Receiver<Done>>>,
+    started: bool,
+    /// The pictures made (None: nothing could be drawn), the ones asked for, and the order they came in.
+    done: HashMap<PicKey, Option<Handle<Image>>>,
+    asked: HashSet<PicKey>,
+    order: VecDeque<PicKey>,
+    /// The star the tiles and the Favourites folder show.
+    star: Option<Handle<Image>>,
+}
+
+impl Pics {
+    fn start(&mut self, archive: &crate::Archive) {
+        self.started = true;
+        let (send, jobs) = std::sync::mpsc::channel::<PicKey>();
+        let (done, results) = std::sync::mpsc::channel::<Done>();
+        let jobs = Arc::new(Mutex::new(jobs));
+        for _ in 0..WORKERS {
+            let Ok(disc) = archive.disc.reopen() else { continue };
+            let (index, jobs, done) = (archive.index.clone(), jobs.clone(), done.clone());
+            std::thread::spawn(move || work(disc, index, jobs, done));
+        }
+        self.jobs = Some(Mutex::new(send));
+        self.results = Some(Mutex::new(results));
+    }
+
+    /// The star image (white, its shape in its alpha; tinted where it is shown).
+    pub(crate) fn star(&mut self, images: &mut Assets<Image>) -> Handle<Image> {
+        self.star.get_or_insert_with(|| images.add(star_image(32))).clone()
+    }
+
+    /// The pictures that arrived, kept as images; then the ones wanted (in order: the tiles shown) asked for, a few at
+    /// a time. Returns nothing: `get` has them.
+    pub(crate) fn step(&mut self, archive: Option<&crate::Archive>, images: &mut Assets<Image>, wanted: &[PicKey]) {
+        if !self.started {
+            let Some(a) = archive else { return };
+            self.start(a);
+        }
+        let arrived: Vec<Done> = match self.results.as_ref().and_then(|r| r.lock().ok()) {
+            Some(r) => r.try_iter().collect(),
+            None => Vec::new(),
+        };
+        for (key, rgba) in arrived {
+            self.asked.remove(&key);
+            let handle = rgba.map(|b| {
+                let mut image = crate::rgba_image(PIC, PIC, b);
+                image.sampler = bevy::image::ImageSampler::linear();
+                images.add(image)
+            });
+            self.done.insert(key, handle);
+            self.order.push_back(key);
+        }
+        // The oldest let go (their images go with their last handle), not the ones on screen.
+        let mut keep_turns = self.order.len();
+        while self.done.len() > KEEP && keep_turns > 0 {
+            keep_turns -= 1;
+            let Some(k) = self.order.pop_front() else { break };
+            if wanted.contains(&k) {
+                self.order.push_back(k);
+            } else {
+                self.done.remove(&k);
+            }
+        }
+        let Some(jobs) = self.jobs.as_ref().and_then(|j| j.lock().ok()) else { return };
+        for k in wanted {
+            if self.asked.len() >= AT_ONCE {
+                break;
+            }
+            if self.done.contains_key(k) || self.asked.contains(k) {
+                continue;
+            }
+            if jobs.send(*k).is_err() {
+                break;
+            }
+            self.asked.insert(*k);
+        }
+    }
+
+    /// A picture made: Some(None) when there is nothing to draw, None while it isn't made yet.
+    pub(crate) fn get(&self, k: &PicKey) -> Option<Option<&Handle<Image>>> {
+        self.done.get(k).map(Option::as_ref)
+    }
+}
+
+/// A worker: pictures made for the keys asked, each world's and region's bytes kept for the next (the tiles come world
+/// by world).
+fn work(mut disc: Disc, index: ArchiveIndex, jobs: Arc<Mutex<Receiver<PicKey>>>, done: Sender<Done>) {
+    let mut cache = Cache::default();
+    loop {
+        let key = match jobs.lock() {
+            Ok(j) => match j.recv() {
+                Ok(k) => k,
+                Err(_) => return,
+            },
+            Err(_) => return,
+        };
+        // A model that can't be read is a picture not made, not a worker lost.
+        let pic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| make(&mut disc, &index, &mut cache, key))).ok().flatten();
+        if done.send((key, pic)).is_err() {
+            return;
+        }
+    }
+}
+
+type Pack = (u32, Vec<u8>, Vec<neopets_data::resource::Chunk>, Vec<Option<neopets_data::world::Object>>);
+type RegionBytes = (u32, Vec<u8>, neopets_data::region::Region);
+
+#[derive(Default)]
+struct Cache {
+    packs: VecDeque<Pack>,
+    regions: VecDeque<RegionBytes>,
+    boot: Option<(Vec<u8>, Vec<neopets_data::resource::Chunk>)>,
+}
+
+/// Kept: the last few read.
+const CACHED: usize = 3;
+
+fn make(disc: &mut Disc, index: &ArchiveIndex, cache: &mut Cache, key: PicKey) -> Option<Vec<u8>> {
+    match key {
+        PicKey::Model(pack, object) => {
+            if !cache.packs.iter().any(|p| p.0 == pack) {
+                let bytes = index.read(disc, pack).ok()?;
+                let chain = neopets_data::resource::walk_chunks(&bytes, None).ok()?.chunks;
+                let objects = neopets_data::world::objects(&bytes, &chain);
+                cache.packs.push_back((pack, bytes, chain, objects));
+                if cache.packs.len() > CACHED {
+                    cache.packs.pop_front();
+                }
+            }
+            let (_, bytes, chain, objects) = cache.packs.iter().find(|p| p.0 == pack)?;
+            let tree = objects.get(object as usize)?.as_ref()?.tree.clone()?;
+            let m = neopets_data::model::build_tree(bytes, chain, tree, 0).ok()?;
+            let positions: Vec<Vec<[f32; 3]>> = m.parts.iter().map(|p| p.positions.clone()).collect();
+            let colours = m.parts.iter().map(|p| stored_colours(p, [1.0; 3])).collect::<Vec<_>>();
+            render(&paints(&m, &positions, &colours))
+        }
+        PicKey::Item(id, pack) => {
+            let m = crate::item_model(disc, index, &mut cache.boot, id, pack).ok()??;
+            let positions: Vec<Vec<[f32; 3]>> = m.parts.iter().map(|p| p.positions.clone()).collect();
+            let colours = m.parts.iter().map(|p| stored_colours(p, [1.0; 3])).collect::<Vec<_>>();
+            render(&paints(&m, &positions, &colours))
+        }
+        PicKey::Character(region, ordinal) => {
+            if !cache.regions.iter().any(|r| r.0 == region) {
+                let (bytes, chunks) = region_bytes(disc, index, region)?;
+                let r = neopets_data::region::Region::of(&bytes, &chunks);
+                cache.regions.push_back((region, bytes, r));
+                if cache.regions.len() > CACHED {
+                    cache.regions.pop_front();
+                }
+            }
+            let (_, bytes, r) = cache.regions.iter().find(|r| r.0 == region)?;
+            let pl = r.records.placements.iter().find(|p| p.ordinal == ordinal as usize)?;
+            let (m, mut anim) = crate::archive_view::region_character(disc, index, bytes, r, pl, false).ok()?;
+            // Its first action's first frame (most stand at rest in it), not the bones' bind pose.
+            anim.play(0);
+            anim.tick();
+            let slots = crate::play::slot_colours(&pl.colours);
+            let matrices = anim.skin_matrices();
+            let lights = neopets_data::light::Lights::scene_default();
+            let mut positions = Vec::with_capacity(m.parts.len());
+            let mut colours = Vec::with_capacity(m.parts.len());
+            for p in &m.parts {
+                let skinned = !p.weights.is_empty() && p.weights.len() == p.positions.len() && p.bones.len() == p.positions.len();
+                let (pos, nrm) = if skinned { crate::character::skin_part(&matrices, &p.positions, &p.normals, &p.weights, &p.bones) } else { (p.positions.clone(), p.normals.clone()) };
+                let slot = slots[p.colour_slot.min(14) as usize];
+                let c = if p.lit && nrm.len() == p.raw_colors.len() {
+                    let g = gs_unit(p);
+                    neopets_data::model::lit_colours(&p.raw_colors, &nrm, &lights).into_iter().map(|c| [c[0] * slot[0] * g, c[1] * slot[1] * g, c[2] * slot[2] * g, c[3].min(1.0)]).collect()
+                } else {
+                    stored_colours(p, slot)
+                };
+                positions.push(pos);
+                colours.push(c);
+            }
+            render(&paints(&m, &positions, &colours))
+        }
+    }
+}
+
+/// A region's bytes and chunks; a world pack's own characters are its embedded region (as main.rs `load_region`).
+fn region_bytes(disc: &mut Disc, index: &ArchiveIndex, region: u32) -> Option<(Vec<u8>, Vec<neopets_data::resource::Chunk>)> {
+    let file = index.read(disc, region).ok()?;
+    let chain = neopets_data::resource::walk_chunks(&file, None).ok()?;
+    let world = chain.chunks.first().is_some_and(|f| f.kind == 31);
+    match chain.chunks.iter().find(|c| c.kind == neopets_data::region::EMBEDDED) {
+        Some(c) if world => {
+            let payload = file.get(c.payload.clone())?.to_vec();
+            let nested = neopets_data::resource::walk_chunks(&payload, None).ok()?.chunks;
+            Some((payload, nested))
+        }
+        _ if world => None,
+        _ => Some((file, chain.chunks)),
+    }
+}
+
+/// The GS unit of a part's colours (main.rs `gs_unit`): 128 is 1 on a texture; an untextured part shows its colour
+/// on the 0 to 255 scale.
+fn gs_unit(p: &neopets_data::model::MeshPart) -> f32 {
+    if p.texture.is_some() { 1.0 } else { 128.0 / 255.0 }
+}
+
+/// A part's stored vertex colours in gamma space, times a slot colour.
+fn stored_colours(p: &neopets_data::model::MeshPart, slot: [f32; 3]) -> Vec<[f32; 4]> {
+    let g = gs_unit(p);
+    // A program-6 part's vertex alpha is a highlight, not its opacity (main.rs `part_assets`).
+    let solid = p.program == Some(6);
+    p.colors.iter().map(|c| [c[0] * g * slot[0], c[1] * g * slot[1], c[2] * g * slot[2], if solid { 1.0 } else { c[3].min(1.0) }]).collect()
+}
+
+/// How a part's pixels go into the picture.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Mode {
+    /// Untextured: every pixel.
+    Solid,
+    /// Textured: where its alpha is at least half.
+    Cut,
+    /// Laid over what is behind by its alpha (a scrolling part).
+    Blend,
+    /// Added to what is behind (an additive blend).
+    Add,
+}
+
+/// One part to draw: its points where they are, texture coordinates, colours (gamma; 1 leaves the texture as it is),
+/// triangles, texture (with its repeat in u and v) and mode.
+pub(crate) struct Paint<'a> {
+    pub positions: &'a [[f32; 3]],
+    pub uvs: &'a [[f32; 2]],
+    pub colours: &'a [[f32; 4]],
+    pub indices: &'a [u32],
+    pub texture: Option<(&'a neopets_data::texture::Image, bool, bool)>,
+    pub mode: Mode,
+}
+
+fn paints<'a>(m: &'a ModelData, positions: &'a [Vec<[f32; 3]>], colours: &'a [Vec<[f32; 4]>]) -> Vec<Paint<'a>> {
+    m.parts
+        .iter()
+        .zip(positions.iter().zip(colours))
+        .map(|(p, (pos, col))| {
+            let texture = p.texture.and_then(|t| m.textures.get(t)).map(|t| (&t.image, t.repeat_u, t.repeat_v));
+            let adds = texture.is_some() && p.alpha.is_some() && crate::pass1::blend_of(p.alpha).0 < 2;
+            let mode = match (texture.is_some(), adds, p.scroll.is_some()) {
+                (false, _, _) => Mode::Solid,
+                (true, true, _) => Mode::Add,
+                (true, false, true) => Mode::Blend,
+                (true, false, false) => Mode::Cut,
+            };
+            Paint { positions: pos, uvs: &p.uvs, colours: col, indices: &p.indices, texture, mode }
+        })
+        .collect()
+}
+
+/// A texture's colour at a point (bilinear; repeated or held at its edges), 0 to 1.
+fn sample(image: &neopets_data::texture::Image, repeat_u: bool, repeat_v: bool, uv: [f32; 2]) -> [f32; 4] {
+    let (w, h) = (image.width.max(1) as i64, image.height.max(1) as i64);
+    if image.rgba.len() < (w * h * 4) as usize {
+        return [1.0; 4];
+    }
+    let x = uv[0] * w as f32 - 0.5;
+    let y = uv[1] * h as f32 - 0.5;
+    let (x0, y0) = (x.floor(), y.floor());
+    let (fx, fy) = (x - x0, y - y0);
+    let at = |i: i64, j: i64| -> [f32; 4] {
+        let i = if repeat_u { i.rem_euclid(w) } else { i.clamp(0, w - 1) };
+        let j = if repeat_v { j.rem_euclid(h) } else { j.clamp(0, h - 1) };
+        let k = ((j * w + i) * 4) as usize;
+        std::array::from_fn(|c| image.rgba[k + c] as f32 / 255.0)
+    };
+    let (x0, y0) = (x0 as i64, y0 as i64);
+    let (a, b, c, d) = (at(x0, y0), at(x0 + 1, y0), at(x0, y0 + 1), at(x0 + 1, y0 + 1));
+    std::array::from_fn(|k| (a[k] * (1.0 - fx) + b[k] * fx) * (1.0 - fy) + (c[k] * (1.0 - fx) + d[k] * fx) * fy)
+}
+
+/// The parts drawn into a `PIC` square picture (RGBA, sRGB, see-through round them), seen from a little above and to
+/// the front right (+z is a character's front), framed on their points; None when next to nothing would show.
+pub(crate) fn render(parts: &[Paint]) -> Option<Vec<u8>> {
+    let n = (PIC * SS) as usize;
+    let (yaw, pitch) = (35f32.to_radians(), 22f32.to_radians());
+    let back = Vec3::new(yaw.sin() * pitch.cos(), pitch.sin(), yaw.cos() * pitch.cos());
+    let forward = -back;
+    let right = forward.cross(Vec3::Y).normalize();
+    let up = right.cross(forward);
+    // Each part's points seen: across, up and depth (nearer is smaller).
+    let seen: Vec<Vec<Vec3>> = parts.iter().map(|p| p.positions.iter().map(|q| Vec3::from(*q)).map(|q| Vec3::new(q.dot(right), q.dot(up), q.dot(forward))).collect()).collect();
+    let (mut lo, mut hi) = (Vec2::splat(f32::MAX), Vec2::splat(f32::MIN));
+    for (p, s) in parts.iter().zip(&seen) {
+        for &i in p.indices {
+            if let Some(q) = s.get(i as usize) {
+                if q.is_finite() {
+                    lo = lo.min(q.truncate());
+                    hi = hi.max(q.truncate());
+                }
+            }
+        }
+    }
+    let span = (hi - lo).max_element();
+    if !span.is_finite() || span <= 1e-6 {
+        return None;
+    }
+    let scale = n as f32 * 0.9 / span;
+    let middle = (lo + hi) / 2.0;
+    let half = n as f32 / 2.0;
+    // Colours multiplied by their alpha, and the depth of what is solid.
+    let mut colour = vec![[0.0f32; 4]; n * n];
+    let mut depth = vec![f32::INFINITY; n * n];
+    for pass in [0, 1, 2] {
+        for (p, s) in parts.iter().zip(&seen) {
+            let in_pass = match p.mode {
+                Mode::Solid | Mode::Cut => 0,
+                Mode::Blend => 1,
+                Mode::Add => 2,
+            };
+            if in_pass != pass {
+                continue;
+            }
+            for t in p.indices.chunks_exact(3) {
+                let k = [t[0] as usize, t[1] as usize, t[2] as usize];
+                if k.iter().any(|&i| i >= s.len() || i >= p.colours.len()) {
+                    continue;
+                }
+                // Screen points (y down).
+                let v = k.map(|i| Vec3::new(half + (s[i].x - middle.x) * scale, half - (s[i].y - middle.y) * scale, s[i].z));
+                let area = (v[1].x - v[0].x) * (v[2].y - v[0].y) - (v[1].y - v[0].y) * (v[2].x - v[0].x);
+                if area.abs() < 1e-9 || !area.is_finite() {
+                    continue;
+                }
+                let x0 = v.iter().map(|q| q.x).fold(f32::MAX, f32::min).floor().max(0.0) as usize;
+                let x1 = (v.iter().map(|q| q.x).fold(f32::MIN, f32::max).ceil() as i64).clamp(0, n as i64) as usize;
+                let y0 = v.iter().map(|q| q.y).fold(f32::MAX, f32::min).floor().max(0.0) as usize;
+                let y1 = (v.iter().map(|q| q.y).fold(f32::MIN, f32::max).ceil() as i64).clamp(0, n as i64) as usize;
+                let uv = k.map(|i| p.uvs.get(i).copied().unwrap_or([0.0; 2]));
+                let col = k.map(|i| p.colours[i]);
+                for y in y0..y1 {
+                    for x in x0..x1 {
+                        let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+                        let edge = |a: Vec3, b: Vec3| (b.x - a.x) * (py - a.y) - (b.y - a.y) * (px - a.x);
+                        let w = [edge(v[1], v[2]) / area, edge(v[2], v[0]) / area, edge(v[0], v[1]) / area];
+                        if w.iter().any(|&q| q < 0.0) {
+                            continue;
+                        }
+                        let at = y * n + x;
+                        let z = w[0] * v[0].z + w[1] * v[1].z + w[2] * v[2].z;
+                        if z >= depth[at] {
+                            continue;
+                        }
+                        let c: [f32; 4] = std::array::from_fn(|j| w[0] * col[0][j] + w[1] * col[1][j] + w[2] * col[2][j]);
+                        let texel = match p.texture {
+                            Some((image, ru, rv)) => sample(image, ru, rv, [w[0] * uv[0][0] + w[1] * uv[1][0] + w[2] * uv[2][0], w[0] * uv[0][1] + w[1] * uv[1][1] + w[2] * uv[2][1]]),
+                            None => [1.0; 4],
+                        };
+                        let rgb = [(texel[0] * c[0]).min(1.0), (texel[1] * c[1]).min(1.0), (texel[2] * c[2]).min(1.0)];
+                        let a = (texel[3] * c[3]).clamp(0.0, 1.0);
+                        let dst = &mut colour[at];
+                        match p.mode {
+                            Mode::Solid => {
+                                *dst = [rgb[0], rgb[1], rgb[2], 1.0];
+                                depth[at] = z;
+                            }
+                            Mode::Cut => {
+                                if a >= 0.5 {
+                                    *dst = [rgb[0], rgb[1], rgb[2], 1.0];
+                                    depth[at] = z;
+                                }
+                            }
+                            Mode::Blend => {
+                                for j in 0..3 {
+                                    dst[j] = rgb[j] * a + dst[j] * (1.0 - a);
+                                }
+                                dst[3] = a + dst[3] * (1.0 - a);
+                            }
+                            Mode::Add => {
+                                for j in 0..3 {
+                                    dst[j] = (dst[j] + rgb[j] * a).min(1.0);
+                                }
+                                dst[3] = dst[3].max((rgb[0].max(rgb[1]).max(rgb[2]) * a).min(1.0));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // Each pixel the mean of its samples (the colours are kept multiplied by their alpha).
+    let side = PIC as usize;
+    let ss = SS as usize;
+    let mut out = vec![0u8; side * side * 4];
+    let mut shown = 0;
+    for y in 0..side {
+        for x in 0..side {
+            let (mut sum, mut alpha) = ([0.0f32; 3], 0.0f32);
+            for j in 0..ss {
+                for i in 0..ss {
+                    let c = colour[(y * ss + j) * n + x * ss + i];
+                    for k in 0..3 {
+                        sum[k] += c[k];
+                    }
+                    alpha += c[3];
+                }
+            }
+            let o = (y * side + x) * 4;
+            if alpha > 0.0 {
+                if alpha >= 0.25 * (ss * ss) as f32 {
+                    shown += 1;
+                }
+                for k in 0..3 {
+                    out[o + k] = (sum[k] / alpha * 255.0).round().clamp(0.0, 255.0) as u8;
+                }
+                out[o + 3] = (alpha / (ss * ss) as f32 * 255.0).round().clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+    // A few faint pixels (a sky dome or a fog sheet seen from outside) aren't a picture: the tile keeps its letter.
+    (shown >= side * side / 100).then_some(out)
+}
+
+/// A five-pointed star, white, `size` pixels square, its edges smoothed in its alpha.
+pub(crate) fn star_image(size: u32) -> Image {
+    let s = size as f32;
+    let (outer, inner) = (0.48 * s, 0.2 * s);
+    let middle = Vec2::new(s / 2.0, s / 2.0 + 0.04 * s);
+    // Its ten corners, the first point straight up.
+    let corners: Vec<Vec2> = (0..10)
+        .map(|k| {
+            let a = std::f32::consts::PI * (k as f32) / 5.0;
+            let r = if k % 2 == 0 { outer } else { inner };
+            middle + Vec2::new(a.sin() * r, -a.cos() * r)
+        })
+        .collect();
+    let inside = |p: Vec2| {
+        // Even-odd crossings of the outline.
+        let mut i = false;
+        for k in 0..corners.len() {
+            let (a, b) = (corners[k], corners[(k + 1) % corners.len()]);
+            if (a.y > p.y) != (b.y > p.y) && p.x < a.x + (p.y - a.y) / (b.y - a.y) * (b.x - a.x) {
+                i = !i;
+            }
+        }
+        i
+    };
+    let mut rgba = Vec::with_capacity((size * size * 4) as usize);
+    for y in 0..size {
+        for x in 0..size {
+            let mut hits = 0;
+            for j in 0..4 {
+                for i in 0..4 {
+                    if inside(Vec2::new(x as f32 + (i as f32 + 0.5) / 4.0, y as f32 + (j as f32 + 0.5) / 4.0)) {
+                        hits += 1;
+                    }
+                }
+            }
+            rgba.extend_from_slice(&[255, 255, 255, (hits * 255 / 16) as u8]);
+        }
+    }
+    let mut image = crate::rgba_image(size, size, rgba);
+    image.sampler = bevy::image::ImageSampler::linear();
+    image
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pixel(pic: &[u8], x: u32, y: u32) -> [u8; 4] {
+        let k = ((y * PIC + x) * 4) as usize;
+        [pic[k], pic[k + 1], pic[k + 2], pic[k + 3]]
+    }
+
+    #[test]
+    fn a_square_fills_the_middle_and_leaves_the_corners_clear() {
+        // An upright red square, and a green one in front of it (nearer the viewer, who is at +z and +x) half its size.
+        let red = [[-1.0, -1.0, 0.0], [1.0, -1.0, 0.0], [1.0, 1.0, 0.0], [-1.0, 1.0, 0.0]];
+        let green = [[-0.5, -0.5, 0.5], [0.5, -0.5, 0.5], [0.5, 0.5, 0.5], [-0.5, 0.5, 0.5]];
+        let quad = [0, 1, 2, 0, 2, 3];
+        let (rc, gc) = ([[1.0, 0.0, 0.0, 1.0]; 4], [[0.0, 1.0, 0.0, 1.0]; 4]);
+        let uvs = [[0.0; 2]; 4];
+        let parts = [
+            Paint { positions: &red, uvs: &uvs, colours: &rc, indices: &quad, texture: None, mode: Mode::Solid },
+            Paint { positions: &green, uvs: &uvs, colours: &gc, indices: &quad, texture: None, mode: Mode::Solid },
+        ];
+        let pic = render(&parts).expect("something to draw");
+        assert_eq!(pic.len(), (PIC * PIC * 4) as usize);
+        let m = PIC / 2;
+        // The middle is the nearer green one; the corners are see-through.
+        assert_eq!(pixel(&pic, m, m), [0, 255, 0, 255]);
+        assert_eq!(pixel(&pic, 0, 0)[3], 0);
+        assert_eq!(pixel(&pic, PIC - 1, PIC - 1)[3], 0);
+        // Red shows round the green.
+        assert!((0..PIC).any(|x| pixel(&pic, x, m) == [255, 0, 0, 255]));
+    }
+
+    #[test]
+    fn a_cut_texture_leaves_holes_and_nothing_draws_nothing() {
+        // A 2 by 1 texture: its left half white and solid, its right half cut away.
+        let image = neopets_data::texture::Image { width: 2, height: 1, rgba: vec![255, 255, 255, 255, 255, 255, 255, 0] };
+        let positions = [[-1.0, -1.0, 0.0], [1.0, -1.0, 0.0], [1.0, 1.0, 0.0], [-1.0, 1.0, 0.0]];
+        let uvs = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+        let colours = [[0.5, 0.5, 0.5, 1.0]; 4];
+        let quad = [0, 1, 2, 0, 2, 3];
+        let parts = [Paint { positions: &positions, uvs: &uvs, colours: &colours, indices: &quad, texture: Some((&image, false, false)), mode: Mode::Cut }];
+        let pic = render(&parts).expect("the left half");
+        let row = PIC / 2;
+        let solid: Vec<u32> = (0..PIC).filter(|&x| pixel(&pic, x, row)[3] == 255).collect();
+        assert!(!solid.is_empty());
+        // Grey (half of white) where it shows, and only on the left.
+        assert_eq!(pixel(&pic, solid[0], row)[..3], [128, 128, 128]);
+        assert!(solid.iter().all(|&x| x < PIC * 3 / 4), "{solid:?}");
+        assert!(render(&[]).is_none());
+        let flat = [[0.0; 3]; 3];
+        assert!(render(&[Paint { positions: &flat, uvs: &[], colours: &[[1.0; 4]; 3], indices: &[0, 1, 2], texture: None, mode: Mode::Solid }]).is_none());
+    }
+
+    #[test]
+    fn the_star_is_solid_in_its_middle_and_clear_in_its_corners() {
+        let star = star_image(32);
+        let data = star.data.expect("pixels");
+        let alpha = |x: usize, y: usize| data[(y * 32 + x) * 4 + 3];
+        assert_eq!(alpha(16, 17), 255);
+        assert_eq!(alpha(0, 0), 0);
+        assert_eq!(alpha(31, 31), 0);
+    }
+
+    #[test]
+    fn every_project_entry_but_scenery_has_a_picture_key() {
+        assert_eq!(PicKey::of(&Thing::Model { pack: 909, object: 4 }, 1), Some(PicKey::Model(909, 4)));
+        assert_eq!(PicKey::of(&Thing::Character { region: 910, ordinal: 3 }, 1), Some(PicKey::Character(910, 3)));
+        assert_eq!(PicKey::of(&Thing::Item { id: 98 }, 934), Some(PicKey::Item(98, 934)));
+        assert_eq!(PicKey::of(&Thing::Scenery { pack: 909, tree: 0, leaf: 1, piece: 2 }, 1), None);
+    }
+}
