@@ -175,6 +175,8 @@ pub struct World {
     pub event_run: neopets_sim::level_edit::EventRun,
     /// The level editor's entry points here, by id (where a `go` action puts the hero).
     pub user_points: std::collections::BTreeMap<u32, neopets_sim::level_edit::Place>,
+    /// The level editor's walking paths here, by id (drawn on the ground; added characters walk them).
+    pub user_paths: std::collections::BTreeMap<u32, neopets_sim::level_edit::Path>,
     /// A user's world's own settings (its name, ground and sky).
     pub user_level: Option<neopets_sim::level_edit::NewLevel>,
     /// The level editor's changes to the placed objects, by index: None hides one; a matrix takes
@@ -344,6 +346,7 @@ impl World {
             user_events: Default::default(),
             event_run: Default::default(),
             user_points: Default::default(),
+            user_paths: Default::default(),
             user_level: None,
             obj_edits: HashMap::new(),
             scenery: Default::default(),
@@ -483,6 +486,7 @@ impl World {
             user_events: Default::default(),
             event_run: Default::default(),
             user_points: Default::default(),
+            user_paths: Default::default(),
             user_level: None,
             obj_edits: HashMap::new(),
             scenery: Default::default(),
@@ -842,6 +846,7 @@ impl World {
         self.added = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Added(a) = p { Some((id, a.clone())) } else { None }).collect();
         self.user_level = edits.level.clone();
         self.user_points = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Point(pt) = p { Some((id, pt.place)) } else { None }).collect();
+        self.user_paths = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Path(x) = p { Some((id, x.clone())) } else { None }).collect();
         self.obj_edits.clear();
         if self.scenery != edits.scenery {
             static GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -2472,6 +2477,13 @@ pub struct Play {
     pub progress: neopets_sim::level_edit::Progress,
     /// The "New quest" or "Quest complete" note and the ticks it has left (counted while no text box covers it).
     quest_banner: Option<(String, u64)>,
+    /// The added characters walking a path, by character id: the path as it was when the walk began, and the walk.
+    path_walkers: HashMap<u64, (neopets_sim::level_edit::Path, neopets_sim::level_edit::PathWalker)>,
+    /// The added enemies, by character id: the path each patrols as it was when its patrol was made (`path_walk_step`
+    /// makes it again when the path changes, and brings the enemy in again when it is given one or loses it).
+    enemy_paths: HashMap<u64, Option<neopets_sim::level_edit::Path>>,
+    /// The added enemies lying defeated, by character id (their defeat told once a fall, `sync_added`).
+    added_down: std::collections::HashSet<u64>,
     // editor:end
     /// 956's lying faerie has been asked for and not arrived yet (`glade_faerie_step`).
     glade_wanted: bool,
@@ -3306,6 +3318,9 @@ impl Play {
             happened: Vec::new(),
             progress: Default::default(),
             quest_banner: None,
+            path_walkers: HashMap::new(),
+            enemy_paths: HashMap::new(),
+            added_down: std::collections::HashSet::new(),
             // editor:end
             glade_wanted: false,
             stairs: None,
@@ -15489,6 +15504,7 @@ impl Play {
         self.with_boss_target(Self::ixi_step);
         self.breakable_push_characters();
         self.user_solid_push_characters(); // editor:line
+        self.path_walk_step(); // editor:line
         self.with_boss_target(Self::sisters_step);
         self.with_boss_target(Self::draik_step);
         self.with_boss_target(Self::faerie_step);
@@ -16501,6 +16517,10 @@ impl Play {
         if let Some(start) = edits.start.filter(|_| quests::is_user_world(pack)) {
             let f = start.axes()[2];
             self.world.entries[0] = (start.at, [f[0], 0.0, f[2]]);
+        }
+        // A user's world's music: a disc world's music record's key (its selector test left out).
+        if let Some(key) = edits.level.as_ref().and_then(|l| l.music).filter(|_| quests::is_user_world(pack)) {
+            self.world.music = Some((key, 0));
         }
         // editor:end
         // A flat world has no plants (the reed field adds its own after this).
@@ -26580,6 +26600,18 @@ impl Play {
                 }
             }
         }
+        // Defeated: an enemy the game's own dead test calls dead (a corpse, or one lying until it rises again, as the
+        // level scripts' watches see it), told once a fall.
+        for (key, state) in &self.added_here {
+            if let AddedState::Here(Thing::Character { .. }, handle, _) = state {
+                let down = self.characters.iter().find(|c| c.id == *handle).is_some_and(|c| c.dying.is_some() || c.enemy.as_ref().is_some_and(|e| e.is_dead()));
+                if !down {
+                    self.added_down.remove(handle);
+                } else if self.added_down.insert(*handle) && key.0 == self.world.pack {
+                    self.happened.push(neopets_sim::level_edit::Happening::Defeat(key.1));
+                }
+            }
+        }
         // Gone from the play: a character killed or removed, an item picked up or expired.
         for (key, state) in self.added_here.iter_mut() {
             if let AddedState::Here(thing, handle, at) = state {
@@ -26588,8 +26620,10 @@ impl Play {
                     _ => self.characters.iter().any(|c| c.id == *handle),
                 };
                 if !alive {
-                    // A pickup or a defeat in the current world (a world that went takes its pool with it).
-                    if key.0 == self.world.pack && (!matches!(thing, Thing::Item { .. }) || self.pools.contains_key(&key.0)) {
+                    // A pickup, or a defeat not told already, in the current world (a world that went takes its pool
+                    // with it).
+                    let told = !matches!(thing, Thing::Item { .. }) && self.added_down.remove(handle);
+                    if key.0 == self.world.pack && !told && (!matches!(thing, Thing::Item { .. }) || self.pools.contains_key(&key.0)) {
                         self.happened.push(if matches!(thing, Thing::Item { .. }) { neopets_sim::level_edit::Happening::Pickup(key.1) } else { neopets_sim::level_edit::Happening::Defeat(key.1) });
                     }
                     *state = AddedState::Gone(thing.clone(), *at);
@@ -26718,7 +26752,22 @@ impl Play {
             pl.words = [u32::MAX, 0, 0, 0, 0, 0, 0, 0];
             pl.alarm = 0xFF;
             pl.drop = -1;
+            // An enemy given a path patrols along it (its own state 6: it leaves the route to fight, then goes back);
+            // the others walk it by `path_walk_step`.
+            let path = [&self.world].into_iter().chain(self.other.as_ref()).find(|w| w.pack == pack).and_then(|w| w.user_paths.get(&w.added.get(&key.1)?.walks?)).cloned();
+            let patrol = path.as_ref().and_then(|p| quests::patrol_on(p, place.at));
+            let enemy = row.as_ref().is_some_and(|r| r.class == Some(17)) && tuning.is_some();
+            if enemy && patrol.is_some() {
+                pl.ai_code = 6;
+            }
             let id = self.bind_character(pack, EDIT_SLOT, u32::MAX, pl, (model, anim, row, tuning), None);
+            if enemy {
+                let path = path.filter(|_| patrol.is_some());
+                if let Some(e) = self.characters.iter_mut().find(|c| c.id == id).and_then(|c| c.enemy.as_mut()) {
+                    e.patrol = patrol;
+                }
+                self.enemy_paths.insert(id, path);
+            }
             self.added_here.insert(key, AddedState::Here(thing, id, place));
         }
     }

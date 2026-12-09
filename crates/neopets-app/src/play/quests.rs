@@ -126,7 +126,11 @@ impl Play {
                 break;
             }
             let Some(a) = self.event_queue.pop_front() else { break };
+            let shown = std::env::var_os("NEOPETS_TRACE_EVENTS").is_some().then(|| format!("{a:?}"));
             self.event_action(a);
+            if let Some(a) = shown {
+                println!("      EVENT ACTION {a} on tick {}: {} NP, items {:?}, values {:?}", self.ticks, self.state.neopoints, self.state.items, self.progress.values);
+            }
         }
     }
 
@@ -188,6 +192,10 @@ impl Play {
             }
             Do::Money(n) => {
                 self.state.neopoints = self.state.neopoints.saturating_add(n).max(0);
+            }
+            // The save screen (main.rs opens it as a save point's press does); the rest wait until it closes.
+            Do::Save => {
+                self.save_open = true;
             }
             Do::Heal => {
                 self.player.hero_hp = self.player.hero_max;
@@ -284,6 +292,100 @@ impl Play {
         self.progress.quests.iter().map(|q| (q.name.clone(), le::fill(&q.text, |n| self.progress.value(n)), q.done)).collect()
     }
 
+    /// Each tick: the added characters given a walking path (`Added::walks`), other than enemies (which patrol it by
+    /// their own state, `added_loaded`), walk along it as a script walk does, from the sample nearest them, on to its
+    /// end and back (a loop: round). The next sample is taken before the walk arrives, so the walk clip runs on. They
+    /// stand while a text box is open, and a townsfolk stops for the hero in front of it as on a script walk.
+    pub(super) fn path_walk_step(&mut self) {
+        let pack = self.world.pack;
+        // The added enemies: a changed path makes the patrol again; given a path or losing it, the enemy is brought
+        // in again (its patrol state is chosen when it is bound), by `sync_added` next tick.
+        self.enemy_paths.retain(|h, _| self.characters.iter().any(|c| c.id == *h));
+        let enemies: Vec<((u32, u32), u64, Option<le::Path>)> = self
+            .added_here
+            .iter()
+            .filter_map(|(&(p, id), st)| match st {
+                AddedState::Here(_, handle, _) if p == pack && self.enemy_paths.contains_key(handle) => {
+                    let now = self.world.added.get(&id).and_then(|a| self.world.user_paths.get(&a.walks?)).cloned();
+                    Some(((p, id), *handle, now))
+                }
+                _ => None,
+            })
+            .collect();
+        for (key, handle, now) in enemies {
+            let was = &self.enemy_paths[&handle];
+            if *was == now {
+                continue;
+            }
+            let Some(c) = self.characters.iter_mut().find(|c| c.id == handle) else { continue };
+            if c.dying.is_some() {
+                continue;
+            }
+            match (was.is_some(), now.as_ref().and_then(|p| patrol_on(p, c.position))) {
+                (true, Some(patrol)) => {
+                    if let Some(e) = c.enemy.as_mut() {
+                        e.patrol = Some(patrol);
+                    }
+                    self.enemy_paths.insert(handle, now);
+                }
+                (false, None) => {
+                    self.enemy_paths.insert(handle, now);
+                }
+                _ => {
+                    self.characters.retain(|c| c.id != handle);
+                    self.enemy_paths.remove(&handle);
+                    self.added_here.remove(&key);
+                }
+            }
+        }
+        let walking: Vec<(u64, u32)> = self
+            .added_here
+            .iter()
+            .filter_map(|(&(p, id), st)| match st {
+                AddedState::Here(_, handle, _) if p == pack => Some((*handle, self.world.added.get(&id)?.walks?)),
+                _ => None,
+            })
+            .collect();
+        self.path_walkers.retain(|h, _| walking.iter().any(|w| w.0 == *h));
+        let stand = self.dialogue_open || self.job.is_some();
+        for (handle, pid) in walking {
+            let Some(path) = self.world.user_paths.get(&pid) else {
+                self.path_walkers.remove(&handle);
+                continue;
+            };
+            let Some(c) = self.characters.iter_mut().find(|c| c.id == handle) else { continue };
+            if c.enemy.is_some() || c.dying.is_some() || c.inactive {
+                continue;
+            }
+            // A new walk when the path was changed (the editor) or there was none.
+            if self.path_walkers.get(&handle).is_none_or(|(was, _)| was != path) {
+                match le::PathWalker::new(path, c.position) {
+                    Some(w) => {
+                        self.path_walkers.insert(handle, (path.clone(), w));
+                    }
+                    None => continue,
+                }
+            }
+            let Some((_, walk)) = self.path_walkers.get_mut(&handle) else { continue };
+            if stand {
+                if c.script_walk.take().is_some() {
+                    c.anim.play(c.idle);
+                }
+                continue;
+            }
+            let near = |t: [f32; 3]| (t[0] - c.position[0]).hypot(t[2] - c.position[2]) < 1.2;
+            // A few samples at most a tick (a walker placed far off the route catches up a sample at a time).
+            for _ in 0..4 {
+                if !near(walk.target()) {
+                    break;
+                }
+                walk.advance();
+            }
+            c.held = true;
+            c.script_walk = Some((walk.target(), None, 0.3));
+        }
+    }
+
     /// The "New quest" or "Quest complete" note while it lasts.
     pub fn quest_banner_text(&self) -> Option<&str> {
         self.quest_banner.as_ref().filter(|(_, left)| *left > 0).map(|(t, _)| t.as_str())
@@ -317,4 +419,17 @@ impl Play {
         let r = yaw.to_radians();
         self.arrive_at(at, [r.sin(), 0.0, r.cos()]);
     }
+}
+
+/// An enemy's patrol along a walking path (its own state 6), from where it is: round a loop from the sample nearest
+/// it, else to the end and back from the end nearer it; no pause at the points and no random stops.
+pub(super) fn patrol_on(path: &le::Path, from: [f32; 3]) -> Option<neopets_sim::npc::Patrol> {
+    let walk = le::PathWalker::new(path, from)?;
+    let mut points = walk.route.clone();
+    if path.closed {
+        points.rotate_left(walk.index);
+    } else if walk.index > points.len() / 2 {
+        points.reverse();
+    }
+    Some(neopets_sim::npc::Patrol::new(points, [0, u32::from(!path.closed), 0, 0, 0, 0, 0, 0]))
 }

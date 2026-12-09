@@ -60,10 +60,13 @@ neo-rs level 1
 name "Quest test"
 ground grass
 sky 1
+music 1207
 start at 0 0 0
-add 2 character 914 0 at 2.5 0 5 turn -90 0 0
+add 2 character 914 0 at 2.5 0 5 turn -90 0 0 walks 8
+name 2 "Lucy"
 add 3 item 135 at 0 0 10
 point 4 at 0 0 30 turn 180 0 0
+path 8 dirt width 3 at 0 0 15 points 0 0 -6 0 0 0 4 0 6
 event 6 talk 2 at 2.5 0 5 if quest "Coins" new do say "Lucy" "Please find 3 coins for me!"; quest "Coins" "Collect coins: {coins}/3"
 event 7 pickup 3 do add coins 1
 event 10 when if value coins >= 3 and quest "Coins" active do done "Coins"; money 100; text "You found all the coins! +100 NP"
@@ -76,7 +79,12 @@ Event lines: `event ID TRIGGER [at ... turn ... size ...] [once [ever]] [if TEST
   OP is one of `= != < <= > >=`.
 - Actions: `text "..."`, `say "Who" "..."`, `show ID`, `hide ID`, `flag N on|off`, `set NAME N`,
   `add NAME N`, `give ITEM N`, `take ITEM N`, `money N`, `heal`, `quest "Name" "step"`, `done "Name"`,
-  `wait SECONDS`, `warp PACK ENTRY`, `go PACK POINT`. `{name}` in a text is the value's number.
+  `wait SECONDS`, `warp PACK ENTRY`, `go PACK POINT`, `save`. `{name}` in a text is the value's number.
+
+Path lines: `path ID LOOK width W [loop] [at ... turn ... size ...] points X Y Z X Y Z ...` (2 to 64 points, in the
+path's own frame; the width 0.25 to 40). Looks: `dirt`, `gravel`, `sand`, `stone`, `cobbles`, `planks`, `grass`,
+`snow`. `walks ID` after an added character's place sets it walking a path. `name ID "..."` (after the piece's line)
+names a piece. `music KEY` (a user's world) is a disc world's music record's key.
 
 ## The parts, in the order they're built
 
@@ -152,7 +160,8 @@ Event lines: `event ID TRIGGER [at ... turn ... size ...] [once [ever]] [if TEST
      way or done. A quest test on an event that starts that quest begins as "not started".
    - **Then, in order:** up to 8 actions: Text, Say (a name over the box), Show, Hide, Flag, Set or
      Add a value, Give or Take items, NP (add or take Neopoints), Heal, Quest (start it, or set its
-     step's text), Done, Wait (seconds), Warp (world and entry record), Go (world and entry point).
+     step's text), Done, Wait (seconds), Warp (world and entry record), Go (world and entry point),
+     Save (the game's save screen).
      `{name}` in a text, say or quest step is the value's number ("Coins: {coins}/3").
 
    Values and quests are the game's: a value is a named number (0 until set), a quest has a name,
@@ -167,9 +176,41 @@ Event lines: `event ID TRIGGER [at ... turn ... size ...] [once [ever]] [if TEST
    with a quest test), bring an item (a talk with an item test, then Take), rewards (Give, NP,
    Heal), a journey through several worlds (Go to an entry point), and timed scenes (Wait between
    texts).
-7. **Later:**
+7. **Walking paths, names and music** (built 2026-12-08, after "Add more and polish what we have. Like can we make
+   walking paths too?"):
+   - **Walking paths** (+ menu, Walking path): a strip of ground laid along a smooth curve through its points, in
+     one of eight looks (this build's own pictures): dirt, gravel, sand and grass and snow worn into the ground with
+     ragged sides; stone flags, cobbles and wooden planks with straight sides. It lies on the ground under it (the
+     level's floor, hills included; not on the solids), drawn in play as in the editor. A new path has three points
+     running away from the camera, 3 wide. The handles move, turn and size the whole path; while it is picked its
+     points show as white squares over everything, and a click on one picks that point (its Move handle moves it,
+     G drops it to the floor, Delete takes it away; a path keeps two). The Inspector's **Walking path** section:
+     Look (a click steps through them), Width (typed), Ends (open, or joined in a loop), how many points, and **Add
+     point** (after the picked point, halfway to the next; after the last, on along the last two) and **Remove
+     point**. A path is picked in the scene by clicking on its strip.
+   - **Characters walking a path:** an added character's **Character** section has **Walks along** (stands still,
+     then each path in turn). In play it walks from the point of the path nearest it to the end and back (a loop:
+     round and round), at its own walk. Townsfolk stop for the hero in front of them as on the game's scripted
+     walks, and everyone stands while a text box is open. An enemy patrols the path with its own patrol state
+     (SPEC-0038 state 6: it leaves the path to fight and goes back).
+   - **Names:** the Inspector's name is a field: click it and type to rename what you added (Enter sets it; emptied,
+     it goes back to its own name). The Hierarchy, the event rows' "Which" and the Walks along button show names.
+     A copy (Ctrl+D) is named as Unity names one: "Lucy (1)". A new Say action on a talk event takes the name of
+     the character talked to.
+   - **Music** (a user's world, World section): the game's default, then each disc world's music in turn, named "Like"
+     the first world found playing it (read with the Project's lists). It plays at once, as in that world (its
+     variant test left out).
+   - **Save** (a new action): opens the game's own save screen, as a save point does (the user's worlds have none
+     of the disc's save points), so a world can have a save spot: a talk to a character, or an area walked into.
+     The game saved there loads back into that world, at that place, with its quests and values.
+   - **Fixed on the way:** a defeat event waited for the enemy's body to be taken away, so a Dumb Skeleton (which
+     lies in a heap and gets up again) never set it off; a defeat now counts when the game's own dead test says so
+     (each time it falls). An enemy given a path, or losing it, while it is in the world is brought in again, and a
+     changed path changes its patrol at once (it was taken only when the world loaded). A path's point has no
+     Rotation and Scale rows in the Inspector (a point has a place only).
+8. **Later:**
    - chests;
-   - effects and lights; music and more skies for the user's worlds;
+   - effects and lights; more skies for the user's worlds;
    - turning off pieces of the level's own floors and walls (so a hidden fence stops blocking);
    - talking to the level's own townsfolk from an event (only added characters can be talked to);
    - co-op and online (every player needs the same edits).
@@ -208,7 +249,7 @@ test cursor (NEOPETS_EDITOR_TEST) clicks them as the mouse does.
   changed or picked, the things added (named as the Project names them) and the solids. Hidden
   ones are grey. A click picks one, Ctrl+click adds or lets one go, Shift+click picks the run from
   the last one clicked, and a double click frames it (F). The search keeps the rows whose names
-  hold its words; + makes a box, a ramp or an event area. The wheel scrolls it, and the main pick
+  hold its words; + makes a box, a ramp, a walking path, an event area, an event, an entry point or a new world. The wheel scrolls it, and the main pick
   is kept in view.
 - **Inspector** (right): a box that shows or hides the thing (Unity's active box; a solid can't be
   hidden), its name and what it is, and the Transform: Position, Rotation and Scale, each X, Y
@@ -287,8 +328,8 @@ test cursor (NEOPETS_EDITOR_TEST) clicks them as the mouse does.
   and redo; H shows hidden things (outlined in red). While a number or a search is typed, the
   editor's keys and the camera's letters wait.
 - Not like Unity: there's no handle for turning about the view's direction, no grid snapping of
-  the place itself (Ctrl snaps the change), no parenting in the Hierarchy, no renaming, no
-  orthographic view (the scene gizmo's views stay in perspective), and the 3D view still fills
+  the place itself (Ctrl snaps the change), no parenting in the Hierarchy, no renaming of the
+  level's own things (only what was added), no orthographic view (the scene gizmo's views stay in perspective), and the 3D view still fills
   the window behind the panels (the camera isn't narrowed to the Scene area).
 
 ## How it hooks into the game
@@ -344,6 +385,14 @@ test cursor (NEOPETS_EDITOR_TEST) clicks them as the mouse does.
   developer menu's warp to a user's world (`enter_user_world`). The flat world is `enter_flat`;
   `sync_worlds` draws `WorldPart::UserFloor` (`quest_view::spawn_floor`) and the chosen sky;
   `quest_view::show_quests` draws the list and the note.
+- **Paths and walkers:** `World::user_paths` (from `apply_edits`); `level_editor::sync_paths` builds each path's strip
+  (`path_mesh`, five corners across every half unit of `Path::curve`, each on `World::probe_level`) with
+  `quest_view::path_material`. `Play::path_walk_step` (play/quests.rs, after the solids' push each tick) drives the
+  walkers that aren't enemies by script walks to the samples of `level_edit::PathWalker`, taking the next before
+  arrival; `added_loaded` gives an enemy state 6 and a `Patrol` of the samples (`quests::patrol_on`), and
+  `path_walk_step` keeps `Play::enemy_paths` in step with the file. Defeats: `sync_added` tells one when the enemy
+  is down (`Play::added_down`), else when it leaves the play. `enter_flat` sets a user's world's
+  music (`World::music`, selector 0), and `Editor::apply` keeps it in step while editing.
 
 ## Known limits
 
@@ -366,7 +415,15 @@ test cursor (NEOPETS_EDITOR_TEST) clicks them as the mouse does.
 - **Values and quests belong to the save.** A new game starts with none; a save made before this
   part has none.
 - **The user's worlds are flat**: their floor is one plane, with solids and added models for the
-  rest; they have no music of their own yet.
+  rest. Their music is a disc world's.
+- **Paths are looks.** A path has no floor or wall of its own and isn't a navigation mesh: the hero walks over it as
+  over the ground. It lies on the level's floor, not on the user's solids (a box on a path stands on it). A very
+  sharp bend folds its inner side.
+- **Walkers go straight between the curve's samples** (2 units apart) and don't steer round things; a solid in the
+  way pushes them aside. In a level of the disc a townsfolk's walk keeps to the level's navigation mesh, so a path
+  off it isn't followed. An enemy given a path or losing one is brought in again where it was placed.
+- **The game's own quest page** (the pause menu's journal) doesn't list the user's quests; the list on the screen
+  does.
 - **Test windows:** a hidden window counts as in the background, which mutes the controller and
   keyboard for the hero; tests pass NEOPETS_BACKGROUND_INPUT=1 and press Square with
   NEOPETS_DEV_KEYS.

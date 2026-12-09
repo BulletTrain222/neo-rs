@@ -223,3 +223,141 @@ pub fn spawn_floor(commands: &mut Commands, meshes: &mut Assets<Mesh>, materials
     });
     commands.spawn((Mesh3d(meshes.add(Plane3d::new(Vec3::Y, Vec2::splat(HALF)).mesh())), MeshMaterial3d(floor), Transform::IDENTITY, bevy::light::NotShadowCaster, part));
 }
+
+/// A number from 0 to 1 for a pixel and a seed, the same every time.
+fn hash01(x: u32, y: u32, s: u32) -> f32 {
+    let mut h = x.wrapping_mul(0x8da6_b343) ^ y.wrapping_mul(0xd816_3841) ^ s.wrapping_mul(0xcb1a_b31f);
+    h ^= h >> 13;
+    h = h.wrapping_mul(0x5bd1_e995);
+    h ^= h >> 15;
+    (h & 0xFFFF) as f32 / 65535.0
+}
+
+/// Smooth noise from 0 to 1 on a grid of `cell` pixels, repeating every `n` pixels.
+fn smooth(x: u32, y: u32, cell: u32, n: u32, s: u32) -> f32 {
+    let (gx, gy) = (x / cell, y / cell);
+    let (fx, fy) = ((x % cell) as f32 / cell as f32, (y % cell) as f32 / cell as f32);
+    let g = (n / cell).max(1);
+    let v = |i: u32, j: u32| hash01(i % g, j % g, s);
+    let (sx, sy) = (fx * fx * (3.0 - 2.0 * fx), fy * fy * (3.0 - 2.0 * fy));
+    let top = v(gx, gy) * (1.0 - sx) + v(gx + 1, gy) * sx;
+    let bottom = v(gx, gy + 1) * (1.0 - sx) + v(gx + 1, gy + 1) * sx;
+    top * (1.0 - sy) + bottom * sy
+}
+
+fn mix(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
+    [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
+}
+
+/// A walking path's picture (`level_edit::PATH_LOOKS[look]`; this build's own art): across it (x) the path's width,
+/// along it (y) one width to a repeat. Where the look is worn into the ground (dirt, gravel, sand, grass, snow) its
+/// sides are ragged, cut out by the alpha; laid paths (stone, cobbles, planks) have straight sides and joints.
+fn path_image(look: u32) -> Image {
+    const N: u32 = 128;
+    let mut rgba = Vec::with_capacity((N * N * 4) as usize);
+    for y in 0..N {
+        for x in 0..N {
+            let base = 0.55 * smooth(x, y, 32, N, 1) + 0.3 * smooth(x, y, 8, N, 2) + 0.15 * smooth(x, y, 4, N, 3);
+            let speck = hash01(x, y, 7);
+            let (c, ragged): ([f32; 3], f32) = match look {
+                // Gravel: small stones of greys and tans.
+                1 => {
+                    let stone = hash01(x / 3, y / 3, 11);
+                    let grey = 0.42 + 0.3 * stone;
+                    let tint = hash01(x / 3, y / 3, 12) * 0.06;
+                    let c = [grey + tint, grey + tint * 0.6, grey - tint * 0.4];
+                    (if (x % 3 == 0 || y % 3 == 0) && speck > 0.4 { c.map(|v| v * 0.75) } else { c }, 0.12)
+                }
+                // Sand.
+                2 => (if speck > 0.95 { [0.70, 0.60, 0.42] } else { mix([0.80, 0.70, 0.50], [0.90, 0.81, 0.60], base) }, 0.18),
+                // Stone: flagstones in rows along the path, each row's joints offset, each slab its own shade.
+                3 => {
+                    let row = y / 32;
+                    let off = if row % 2 == 0 { 0 } else { 21 };
+                    let col = (x + off) / 43;
+                    let shade = hash01(col, row, 21);
+                    let c = mix([0.48, 0.47, 0.44], [0.62, 0.61, 0.57], 0.5 * shade + 0.5 * base);
+                    let joint = y % 32 < 2 || (x + off) % 43 < 2;
+                    (if joint { [0.25, 0.24, 0.22] } else { c }, 0.02)
+                }
+                // Cobbles: round stones (the nearest of jittered centres), with mortar where two are near.
+                4 => {
+                    const CELL: i32 = 16;
+                    let (cx, cy) = (x as i32 / CELL, y as i32 / CELL);
+                    let (mut d1, mut d2, mut id) = (f32::MAX, f32::MAX, (0, 0));
+                    for j in -1..=1 {
+                        for i in -1..=1 {
+                            let (gx, gy) = (cx + i, cy + j);
+                            let wrap = (N as i32) / CELL;
+                            let (hx, hy) = (gx.rem_euclid(wrap) as u32, gy.rem_euclid(wrap) as u32);
+                            let px = (gx * CELL) as f32 + 3.0 + hash01(hx, hy, 31) * (CELL as f32 - 6.0);
+                            let py = (gy * CELL) as f32 + 3.0 + hash01(hx, hy, 32) * (CELL as f32 - 6.0);
+                            let d = (px - x as f32).hypot(py - y as f32);
+                            if d < d1 {
+                                d2 = d1;
+                                d1 = d;
+                                id = (hx, hy);
+                            } else if d < d2 {
+                                d2 = d;
+                            }
+                        }
+                    }
+                    let shade = hash01(id.0, id.1, 33);
+                    let c = mix([0.40, 0.39, 0.37], [0.60, 0.58, 0.54], shade * 0.7 + base * 0.3);
+                    // Rounded: darker toward the edge of each stone.
+                    let rim = ((d2 - d1) / 4.0).clamp(0.0, 1.0);
+                    (if d2 - d1 < 1.5 { [0.22, 0.21, 0.19] } else { c.map(|v| v * (0.8 + 0.2 * rim)) }, 0.02)
+                }
+                // Planks: boards across the path with gaps between, their grain along them.
+                5 => {
+                    let board = y / 16;
+                    let shade = hash01(board, 0, 41);
+                    let grain = smooth(x, y * 8 % N, 16, N, 42 + board);
+                    let c = mix([0.40, 0.27, 0.15], [0.58, 0.41, 0.24], 0.5 * shade + 0.5 * grain);
+                    let nail = (x % 64 == 6 || x % 64 == 7) && (y % 16 == 7 || y % 16 == 8);
+                    (if y % 16 < 2 { [0.16, 0.11, 0.07] } else if nail { [0.25, 0.25, 0.27] } else { c }, 0.0)
+                }
+                // Grass, a path of turf.
+                6 => (if speck > 0.93 { [0.48, 0.66, 0.26] } else { mix([0.22, 0.40, 0.14], [0.34, 0.55, 0.20], base) }, 0.15),
+                // Snow, trodden.
+                7 => (if speck > 0.95 { [0.72, 0.78, 0.88] } else { mix([0.80, 0.84, 0.90], [0.93, 0.95, 0.99], base) }, 0.18),
+                // Dirt.
+                _ => (if speck > 0.93 { [0.28, 0.20, 0.13] } else { mix([0.36, 0.26, 0.17], [0.50, 0.38, 0.25], base) }, 0.18),
+            };
+            // How far in from the nearer side, against a ragged line along it (each side its own).
+            let u = x as f32 / (N - 1) as f32;
+            let (side, seed) = if u < 0.5 { (u, 51) } else { (1.0 - u, 52) };
+            let edge = ragged * (0.3 + 0.55 * smooth(0, y, 16, N, seed) + 0.15 * hash01(0, y / 2, seed + 2));
+            let inside = side > edge;
+            // Worn paths are darker just inside their sides.
+            let c = if ragged > 0.0 && side < edge + 0.06 { c.map(|v| v * 0.88) } else { c };
+            rgba.extend(c.iter().map(|v| (v.clamp(0.0, 1.0) * 255.0) as u8));
+            rgba.push(if inside { 255 } else { 0 });
+        }
+    }
+    let mut image = crate::graphics::with_mipmaps(crate::rgba_image(N, N, rgba));
+    use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSamplerDescriptor};
+    image.sampler = crate::graphics::world_sampler(ImageSamplerDescriptor {
+        address_mode_u: ImageAddressMode::ClampToEdge,
+        address_mode_v: ImageAddressMode::Repeat,
+        mag_filter: ImageFilterMode::Linear,
+        min_filter: ImageFilterMode::Linear,
+        ..default()
+    });
+    image
+}
+
+/// A walking path's material: its picture, cut out at its sides, drawn over the ground it lies on.
+pub fn path_material(materials: &mut Assets<StandardMaterial>, images: &mut Assets<Image>, look: u32) -> Handle<StandardMaterial> {
+    materials.add(StandardMaterial {
+        base_color_texture: Some(images.add(path_image(look))),
+        alpha_mode: AlphaMode::Mask(0.5),
+        perceptual_roughness: 1.0,
+        reflectance: if look == 7 { 0.3 } else { 0.06 },
+        double_sided: true,
+        cull_mode: None,
+        // Over the ground under it, which it nearly touches.
+        depth_bias: 40.0,
+        ..default()
+    })
+}

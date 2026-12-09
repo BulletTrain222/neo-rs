@@ -26,7 +26,13 @@
 //! event 7 pickup 5 do add apples 1
 //! event 8 when if value apples >= 3 and quest "Apples" active do done "Apples"; give 12 1; money 50
 //! point 9 at 0 0 -20 turn 180 0 0
+//! path 10 dirt width 3 at 0 0 12 points 0 0 0 6 0 2 12 0 0
+//! name 2 "Lucy"
 //! ```
+//!
+//! A `path` is a walking path: a strip of ground (`PATH_LOOKS`) laid along a smooth curve through its points, which
+//! are in the frame of its place (so it moves, turns and sizes as one); `loop` joins its end to its start. An added
+//! character can walk along one (`add ... walks 10`). `name ID "..."` names a piece (the editor's Hierarchy shows it).
 //!
 //! Events (this build's own quests): what sets one off (`box` or `cylinder`: walking into its area; `talk N`,
 //! `pickup N`, `defeat N`: an added character talked to, an added item picked up, an added character defeated;
@@ -92,6 +98,8 @@ pub struct Added {
     pub place: Place,
     /// Hidden until an event shows it.
     pub hidden: bool,
+    /// A character's walking path, by its id (it walks along it, from the point nearest it).
+    pub walks: Option<u32>,
 }
 
 /// The shape of a solid or an event area. Each stands on its place's point (`at` is the middle
@@ -247,6 +255,8 @@ pub enum Action {
     Done(String),
     /// Wait this many seconds before the next action.
     Wait(f32),
+    /// The game's save screen opened, as a save point opens it (the user's worlds have none of the disc's).
+    Save,
 }
 
 /// An event: when it is set off and its tests hold, its actions run in order.
@@ -267,6 +277,24 @@ pub struct Point {
     pub place: Place,
 }
 
+/// A walking path: a strip of ground `width` across in one of `PATH_LOOKS`, laid along a smooth curve through its
+/// points (in the frame of `place`, so the handles move, turn and size it as one), its end joined to its start when
+/// `closed`. Added characters can walk along it (`Added::walks`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Path {
+    pub place: Place,
+    pub points: Vec<[f32; 3]>,
+    pub look: u32,
+    pub width: f32,
+    pub closed: bool,
+}
+
+/// The looks a path can have (this build's own: a strip of ground in these colours and patterns).
+pub const PATH_LOOKS: [&str; 8] = ["dirt", "gravel", "sand", "stone", "cobbles", "planks", "grass", "snow"];
+/// A path's width, and how many points it may have.
+pub const PATH_WIDTH: (f32, f32) = (0.25, 40.0);
+pub const PATH_POINTS: usize = 64;
+
 /// One user-made piece of a level, by id.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Piece {
@@ -274,6 +302,7 @@ pub enum Piece {
     Solid(Solid),
     Event(Event),
     Point(Point),
+    Path(Path),
 }
 
 /// A brand-new level's own settings (absent for an edited disc level).
@@ -284,11 +313,14 @@ pub struct NewLevel {
     pub ground: u32,
     /// The sky dome, 1 to `SKIES`.
     pub sky: u32,
+    /// The music: a world's music key on the disc (its type-1001 record's), played as in that world; None for the
+    /// game's default row.
+    pub music: Option<i32>,
 }
 
 impl Default for NewLevel {
     fn default() -> Self {
-        NewLevel { name: String::new(), ground: 1, sky: 1 }
+        NewLevel { name: String::new(), ground: 1, sky: 1, music: None }
     }
 }
 
@@ -309,6 +341,8 @@ pub struct Edits {
     pub scenery: BTreeMap<SceneryKey, ObjectEdit>,
     /// The user's pieces, by id (ids are never reused within a file).
     pub pieces: BTreeMap<u32, Piece>,
+    /// The names the user gave pieces, by id.
+    pub names: BTreeMap<u32, String>,
 }
 
 /// A piece of the level's scenery mesh: its tree (0 the level tree, then the instances, in the
@@ -422,6 +456,9 @@ impl Edits {
             let _ = writeln!(s, "name {}", quote(&level.name));
             let _ = writeln!(s, "ground {}", GROUNDS.get(level.ground as usize).copied().unwrap_or(GROUNDS[0]));
             let _ = writeln!(s, "sky {}", level.sky);
+            if let Some(m) = level.music {
+                let _ = writeln!(s, "music {m}");
+            }
         }
         if let Some(start) = &self.start {
             let _ = writeln!(s, "start{}", place_text(start, false));
@@ -462,8 +499,18 @@ impl Edits {
                         }
                     }
                     s.push_str(&place_text(&a.place, false));
+                    if let Some(w) = a.walks {
+                        let _ = write!(s, " walks {w}");
+                    }
                     if a.hidden {
                         s.push_str(" hide");
+                    }
+                }
+                Piece::Path(p) => {
+                    let look = PATH_LOOKS.get(p.look as usize).copied().unwrap_or(PATH_LOOKS[0]);
+                    let _ = write!(s, "path {id} {look} width {}{}{} points", p.width, if p.closed { " loop" } else { "" }, place_text(&p.place, false));
+                    for q in &p.points {
+                        let _ = write!(s, " {} {} {}", q[0], q[1], q[2]);
                     }
                 }
                 Piece::Solid(solid) => {
@@ -500,8 +547,16 @@ impl Edits {
                 }
             }
             s.push('\n');
+            if let Some(name) = self.names.get(id).filter(|n| !n.trim().is_empty()) {
+                let _ = writeln!(s, "name {id} {}", quote(name));
+            }
         }
         s
+    }
+
+    /// A piece's name: the user's, if it has one.
+    pub fn name(&self, id: u32) -> Option<&str> {
+        self.names.get(&id).map(String::as_str).filter(|n| !n.trim().is_empty())
     }
 }
 
@@ -551,6 +606,7 @@ pub fn action_text(a: &Action) -> String {
         Action::Take { item, n } => format!("take {item} {n}"),
         Action::Money(n) => format!("money {n}"),
         Action::Heal => "heal".into(),
+        Action::Save => "save".into(),
         Action::Quest { name, text } => format!("quest {} {}", quote(name), quote(text)),
         Action::Done(name) => format!("done {}", quote(name)),
         Action::Wait(t) => format!("wait {t}"),
@@ -773,9 +829,25 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
     let keyword = c.bare("a keyword")?;
     match keyword.as_str() {
         "name" => {
+            // `name ID "..."` names a piece (after its line); `name "..."` the level.
+            if c.peek_bare().is_some() {
+                let id: u32 = c.number("the id")?;
+                let name = c.quoted("the name")?;
+                c.end()?;
+                if !edits.pieces.contains_key(&id) {
+                    return Err(format!("there is no piece {id} before this name"));
+                }
+                edits.names.insert(id, name);
+                return Ok(());
+            }
             let name = c.quoted("the name")?;
             c.end()?;
             edits.level.get_or_insert_with(NewLevel::default).name = name;
+        }
+        "music" => {
+            let key: i32 = c.number("the music")?;
+            c.end()?;
+            edits.level.get_or_insert_with(NewLevel::default).music = Some(key);
         }
         "ground" => {
             let w = c.bare("a ground")?;
@@ -826,7 +898,7 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                 return Err(format!("scenery {} {} {} is listed twice", key.tree, key.leaf, key.piece));
             }
         }
-        "add" | "solid" | "event" | "point" => {
+        "add" | "solid" | "event" | "point" | "path" => {
             let id: u32 = c.number("the id")?;
             if id == 0 {
                 return Err("ids start at 1".into());
@@ -843,12 +915,47 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                         w => return Err(format!("can't add \"{w}\"")),
                     };
                     let place = c.place()?;
+                    let mut walks = None;
+                    if c.peek_bare() == Some("walks") {
+                        c.at += 1;
+                        walks = Some(c.number("the path's id")?);
+                        if !matches!(thing, Thing::Character { .. }) {
+                            return Err("only a character walks a path".into());
+                        }
+                    }
                     let hidden = c.peek_bare() == Some("hide");
                     if hidden {
                         c.at += 1;
                     }
                     c.end()?;
-                    Piece::Added(Added { thing, place, hidden })
+                    Piece::Added(Added { thing, place, hidden, walks })
+                }
+                "path" => {
+                    let w = c.bare("a path's look")?;
+                    let look = PATH_LOOKS.iter().position(|g| *g == w).ok_or_else(|| format!("\"{w}\" isn't a path's look ({})", PATH_LOOKS.join(", ")))? as u32;
+                    if c.bare("width")? != "width" {
+                        return Err("expected \"width\" after the look".into());
+                    }
+                    let width = c.float("the width")?;
+                    if !(PATH_WIDTH.0..=PATH_WIDTH.1).contains(&width) {
+                        return Err(format!("a path's width is {} to {}", PATH_WIDTH.0, PATH_WIDTH.1));
+                    }
+                    let closed = c.peek_bare() == Some("loop");
+                    if closed {
+                        c.at += 1;
+                    }
+                    let place = c.place()?;
+                    if c.bare("points")? != "points" {
+                        return Err("expected \"points\"".into());
+                    }
+                    let mut points = Vec::new();
+                    while !c.done() {
+                        points.push(c.three("a point")?);
+                    }
+                    if !(2..=PATH_POINTS).contains(&points.len()) {
+                        return Err(format!("a path has 2 to {PATH_POINTS} points"));
+                    }
+                    Piece::Path(Path { place, points, look, width, closed })
                 }
                 "solid" => {
                     let shape = c.shape()?;
@@ -988,6 +1095,7 @@ fn read_action(c: &mut Cursor) -> Result<Action, String> {
         "take" => Ok(Action::Take { item: c.number("the item")?, n: c.number("how many")? }),
         "money" => Ok(Action::Money(c.number("the Neopoints")?)),
         "heal" => Ok(Action::Heal),
+        "save" => Ok(Action::Save),
         "quest" => Ok(Action::Quest { name: c.quoted("the quest's name")?, text: c.quoted("the step")? }),
         "done" => Ok(Action::Done(c.quoted("the quest's name")?)),
         "wait" => {
@@ -1154,6 +1262,135 @@ pub fn box_top(b: &BoxShape, x: f32, z: f32) -> Option<(f32, Vec3)> {
 
 /// How far under an event area's bottom a point still counts as in it: the area stands on the floor, and feet on
 /// that floor are in it.
+impl Path {
+    /// Point `k` in the world (its place's frame, sized).
+    pub fn world_point(&self, k: usize) -> Option<Vec3> {
+        let q = self.points.get(k)?;
+        let s = self.place.size;
+        Some(self.place.point([q[0] * s[0], q[1] * s[1], q[2] * s[2]]))
+    }
+
+    /// The points in the world.
+    pub fn world_points(&self) -> Vec<Vec3> {
+        (0..self.points.len()).filter_map(|k| self.world_point(k)).collect()
+    }
+
+    /// A world position as one of the path's points (in its place's frame).
+    pub fn local_point(&self, world: Vec3) -> Vec3 {
+        let l = self.place.local(world);
+        let s = self.place.size.map(|v| if v.abs() < 1e-6 { 1.0 } else { v });
+        [l[0] / s[0], l[1] / s[1], l[2] / s[2]]
+    }
+
+    /// The smooth curve through the points (Catmull-Rom; an open path's ends are held straight), sampled about every
+    /// `step` units along it, in the world. A closed path's last sample is its first.
+    pub fn curve(&self, step: f32) -> Vec<Vec3> {
+        let p = self.world_points();
+        let n = p.len();
+        if n < 2 {
+            return p;
+        }
+        let step = step.max(0.05);
+        let get = |i: isize| -> Vec3 {
+            if self.closed {
+                p[i.rem_euclid(n as isize) as usize]
+            } else if i < 0 {
+                // Past an end: the end mirrored, so the curve leaves it straight toward its neighbour.
+                sub(mul(p[0], 2.0), p[1])
+            } else if i as usize >= n {
+                sub(mul(p[n - 1], 2.0), p[n - 2])
+            } else {
+                p[i as usize]
+            }
+        };
+        let segments = if self.closed { n } else { n - 1 };
+        let mut out = Vec::new();
+        for i in 0..segments as isize {
+            let (p0, p1, p2, p3) = (get(i - 1), get(i), get(i + 1), get(i + 2));
+            let count = (length(sub(p2, p1)) / step).ceil().clamp(1.0, 2000.0) as usize;
+            for j in 0..count {
+                let t = j as f32 / count as f32;
+                let (t2, t3) = (t * t, t * t * t);
+                // 0.5 * (2 p1 + (p2 - p0) t + (2 p0 - 5 p1 + 4 p2 - p3) t^2 + (3 p1 - p0 - 3 p2 + p3) t^3)
+                let q: Vec3 = std::array::from_fn(|k| 0.5 * (2.0 * p1[k] + (p2[k] - p0[k]) * t + (2.0 * p0[k] - 5.0 * p1[k] + 4.0 * p2[k] - p3[k]) * t2 + (3.0 * p1[k] - p0[k] - 3.0 * p2[k] + p3[k]) * t3));
+                out.push(q);
+            }
+        }
+        out.push(if self.closed { p[0] } else { p[n - 1] });
+        out
+    }
+
+    /// How far a point is from the curve across the ground (x and z), and the sample nearest it.
+    pub fn distance(&self, x: f32, z: f32) -> Option<(f32, usize)> {
+        let c = self.curve(0.5);
+        let mut best: Option<(f32, usize)> = None;
+        for (i, w) in c.windows(2).enumerate() {
+            let (a, b) = (w[0], w[1]);
+            let (dx, dz) = (b[0] - a[0], b[2] - a[2]);
+            let len2 = dx * dx + dz * dz;
+            let t = if len2 < 1e-9 { 0.0 } else { (((x - a[0]) * dx + (z - a[2]) * dz) / len2).clamp(0.0, 1.0) };
+            let d = (a[0] + dx * t - x).hypot(a[2] + dz * t - z);
+            if best.is_none_or(|(b, _)| d < b) {
+                best = Some((d, if t < 0.5 { i } else { i + 1 }));
+            }
+        }
+        best
+    }
+}
+
+/// A walker on a path (`Added::walks`): the route's points and where it is on them. It starts at the point nearest
+/// it and walks on to the end and back (a closed path: round and round).
+#[derive(Clone, Debug, PartialEq)]
+pub struct PathWalker {
+    pub route: Vec<Vec3>,
+    pub closed: bool,
+    pub index: usize,
+    pub forward: bool,
+}
+
+impl PathWalker {
+    /// The route sampled from `path` (about 2 units apart), starting from the point nearest `from`.
+    pub fn new(path: &Path, from: Vec3) -> Option<PathWalker> {
+        let mut route = path.curve(2.0);
+        if path.closed {
+            route.pop();
+        }
+        if route.len() < 2 {
+            return None;
+        }
+        let index = (0..route.len()).min_by(|&a, &b| {
+            let d = |i: usize| (route[i][0] - from[0]).hypot(route[i][2] - from[2]);
+            d(a).total_cmp(&d(b))
+        })?;
+        Some(PathWalker { route, closed: path.closed, index, forward: true })
+    }
+
+    /// The point walked to now.
+    pub fn target(&self) -> Vec3 {
+        self.route[self.index]
+    }
+
+    /// The next point, once the walker has reached this one.
+    pub fn advance(&mut self) {
+        let n = self.route.len();
+        if self.closed {
+            self.index = (self.index + 1) % n;
+        } else if self.forward {
+            if self.index + 1 < n {
+                self.index += 1;
+            } else {
+                self.forward = false;
+                self.index = n.saturating_sub(2);
+            }
+        } else if self.index > 0 {
+            self.index -= 1;
+        } else {
+            self.forward = true;
+            self.index = 1.min(n - 1);
+        }
+    }
+}
+
 pub const EVENT_FLOOR_SLACK: f32 = 0.25;
 
 impl Event {
@@ -1493,7 +1730,7 @@ event 4 box at 5 1 5 size 2 2 2 once if flag 300 off do show 2; flag 300 on; tex
     fn reads_every_kind_of_line() {
         let (e, errors) = Edits::parse(SAMPLE);
         assert_eq!(errors, vec![]);
-        assert_eq!(e.level, Some(NewLevel { name: "Reed \"field\" west".into(), ground: 2, sky: 3 }));
+        assert_eq!(e.level, Some(NewLevel { name: "Reed \"field\" west".into(), ground: 2, sky: 3, music: None }));
         assert_eq!(e.start.unwrap().turn, [180.0, 0.0, 0.0]);
         assert_eq!(e.objects[&12].place.unwrap().at, [10.5, 0.0, -3.25]);
         assert!(!e.objects[&12].hidden);
@@ -1506,7 +1743,8 @@ event 4 box at 5 1 5 size 2 2 2 once if flag 300 off do show 2; flag 300 on; tex
             Piece::Added(Added {
                 thing: Thing::Model { pack: 909, object: 4 },
                 place: Place { at: [1.0, 2.0, 3.0], turn: [0.0; 3], size: [2.0; 3] },
-                hidden: false
+                hidden: false,
+                walks: None
             })
         );
         assert!(matches!(&e.pieces[&2], Piece::Added(a) if a.hidden && a.thing == Thing::Character { region: 910, ordinal: 3 }));
@@ -1519,7 +1757,7 @@ event 4 box at 5 1 5 size 2 2 2 once if flag 300 off do show 2; flag 300 on; tex
             ev.actions,
             vec![Action::Show(2), Action::Flag { flag: 300, on: true }, Action::Text("Look out!\nRun.".into())]
         );
-        assert_eq!(e.pieces[&5], Piece::Added(Added { thing: Thing::Item { id: 98 }, place: Place { at: [1.0, 0.0, 1.0], ..Place::default() }, hidden: false }));
+        assert_eq!(e.pieces[&5], Piece::Added(Added { thing: Thing::Item { id: 98 }, place: Place { at: [1.0, 0.0, 1.0], ..Place::default() }, hidden: false, walks: None }));
         assert_eq!(e.next_id(), 6);
     }
 
@@ -1749,7 +1987,7 @@ add 5 item 135 at 0 0 10
 point 9 at 0 0 -20 turn 180 0 0
 event 6 talk 2 at 4 0 6 if quest \"Apples\" new do say \"Lucy\" \"Bring me 3 apples.\"; quest \"Apples\" \"Find 3 apples ({apples}/3)\"
 event 7 pickup 5 once ever do add apples 1; wait 0.5
-event 8 when if value apples >= 3 and quest \"Apples\" active and item 12 < 1 and money != 7 do done \"Apples\"; give 12 1; take 4 2; money -50; heal; set apples 0
+event 8 when if value apples >= 3 and quest \"Apples\" active and item 12 < 1 and money != 7 do done \"Apples\"; give 12 1; take 4 2; money -50; heal; set apples 0; save
 event 10 defeat 2 do text \"Gone.\"; go 91000 9; warp 909 0; show 5; hide 5; flag 742 off
 event 11 enter once do flag 742 on
 ";
@@ -1780,6 +2018,7 @@ event 11 enter once do flag 742 on
             ]
         );
         assert_eq!(ev(8).actions[1..4], [Action::Give { item: 12, n: 1 }, Action::Take { item: 4, n: 2 }, Action::Money(-50)]);
+        assert_eq!(ev(8).actions.last(), Some(&Action::Save));
         assert_eq!(ev(10).trigger, Trigger::Defeat(2));
         assert_eq!(ev(10).actions[1], Action::Go { pack: 91000, point: 9 });
         assert_eq!(ev(11).trigger, Trigger::Enter);
@@ -1799,7 +2038,7 @@ event 11 enter once do flag 742 on
 
     #[test]
     fn a_new_world_reads_back() {
-        let e = Edits { level: Some(NewLevel { name: "Snow Hill".into(), ground: 3, sky: 2 }), start: Some(Place::default()), ..Edits::default() };
+        let e = Edits { level: Some(NewLevel { name: "Snow Hill".into(), ground: 3, sky: 2, music: None }), start: Some(Place::default()), ..Edits::default() };
         let text = e.write();
         assert!(text.contains("name \"Snow Hill\"\nground snow\nsky 2\nstart\n"), "{text}");
         let (again, errors) = Edits::parse(&text);
@@ -1882,5 +2121,79 @@ event 11 enter once do flag 742 on
         assert!(Op::Ge.holds(3, 3) && !Op::Gt.holds(3, 3) && Op::Ne.holds(1, 2) && Op::Le.holds(-1, 0));
         assert_eq!(Op::from_word("=="), Some(Op::Eq));
         assert!(value_name_ok("_a1") && !value_name_ok("1a") && !value_name_ok("") && !value_name_ok("a-b"));
+    }
+
+    #[test]
+    fn paths_names_walks_and_music_read_back() {
+        let text = "neo-rs level 1
+name \"Path test\"
+ground grass
+sky 1
+music 1207
+add 2 character 914 0 at 2 0 5 walks 3
+name 2 \"Lucy\"
+path 3 cobbles width 2.5 loop at 0 0 10 turn 90 0 0 points 0 0 0 6 0 2 12 0 0
+";
+        let (e, errors) = Edits::parse(text);
+        assert_eq!(errors, vec![]);
+        assert_eq!(e.level.as_ref().and_then(|l| l.music), Some(1207));
+        assert_eq!(e.name(2), Some("Lucy"));
+        assert!(matches!(&e.pieces[&2], Piece::Added(a) if a.walks == Some(3)));
+        let Piece::Path(p) = &e.pieces[&3] else { panic!() };
+        assert_eq!((p.look, p.width, p.closed, p.points.len()), (4, 2.5, true, 3));
+        assert_eq!(p.place.turn, [90.0, 0.0, 0.0]);
+        assert_eq!(Edits::parse(&e.write()), (e.clone(), vec![]));
+        // A name before its piece, a path of one point, a model that walks and an unknown look are errors.
+        let bad = "neo-rs level 1
+name 4 \"x\"
+path 5 dirt width 2 points 0 0 0
+add 6 model 909 1 walks 5
+path 7 lava width 2 points 0 0 0 1 0 1
+path 8 dirt width 99 points 0 0 0 1 0 1
+";
+        assert_eq!(Edits::parse(bad).1.len(), 5);
+    }
+
+    #[test]
+    fn a_path_curves_through_its_points_in_its_place() {
+        // Turned 90 degrees: local +X runs along world -Z; sized 2, so its points are twice as far.
+        let p = Path { place: Place { at: [10.0, 0.0, 0.0], turn: [90.0, 0.0, 0.0], size: [2.0; 3] }, points: vec![[0.0; 3], [5.0, 0.0, 0.0], [10.0, 0.0, 0.0]], look: 0, width: 2.0, closed: false };
+        let w = p.world_points();
+        assert!((w[2][0] - 10.0).abs() < 1e-4 && (w[2][2] + 20.0).abs() < 1e-4, "{w:?}");
+        let back = p.local_point(w[1]);
+        assert!(back.iter().zip([5.0, 0.0, 0.0]).all(|(a, b)| (a - b).abs() < 1e-4), "{back:?}");
+        // The curve passes through every point, and its samples are about the step apart.
+        let c = p.curve(1.0);
+        assert_eq!(c.first().copied(), Some(w[0]));
+        assert_eq!(c.last().copied(), Some(w[2]));
+        assert!(c.iter().any(|q| (q[2] - w[1][2]).abs() < 1e-4));
+        assert!(c.windows(2).all(|s| length(sub(s[1], s[0])) <= 1.01));
+        let (d, _) = p.distance(11.0, -10.0).unwrap();
+        assert!((d - 1.0).abs() < 1e-3, "{d}");
+        // A closed path comes back to its start.
+        let ring = Path { closed: true, ..p.clone() };
+        let r = ring.curve(1.0);
+        assert_eq!(r.first(), r.last());
+        assert!(r.len() > c.len());
+    }
+
+    #[test]
+    fn a_walker_goes_to_the_end_and_back_or_round() {
+        let p = Path { place: Place::default(), points: vec![[0.0; 3], [8.0, 0.0, 0.0]], look: 0, width: 2.0, closed: false };
+        let mut w = PathWalker::new(&p, [7.6, 0.0, 1.0]).unwrap();
+        let n = w.route.len();
+        assert_eq!(w.index, n - 1, "starts at the nearest sample");
+        w.advance();
+        assert_eq!((w.index, w.forward), (n - 2, false));
+        for _ in 0..n {
+            w.advance();
+        }
+        assert!(w.forward);
+        let ring = Path { closed: true, points: vec![[0.0; 3], [8.0, 0.0, 0.0], [4.0, 0.0, 6.0]], ..p };
+        let mut r = PathWalker::new(&ring, [0.0; 3]).unwrap();
+        let m = r.route.len();
+        r.index = m - 1;
+        r.advance();
+        assert_eq!(r.index, 0);
     }
 }

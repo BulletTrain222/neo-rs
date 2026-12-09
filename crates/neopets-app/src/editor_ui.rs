@@ -141,6 +141,17 @@ pub(crate) enum Hit {
     ActB(usize),
     ActDel(usize),
     ActAdd,
+    /// The + menu's walking path; the Path section's look, width, ends, and its add and remove buttons; a character's
+    /// path; the World section's music; the picked thing's name (typed to rename it).
+    CreatePath,
+    PathLook,
+    PathWidth,
+    PathLoop,
+    PathAdd,
+    PathDel,
+    Walks,
+    WorldMusic,
+    Rename,
 }
 
 /// A text the panels keep up to date.
@@ -170,6 +181,12 @@ pub(crate) enum Txt {
     ActKind(usize),
     ActA(usize),
     ActB(usize),
+    PathLook,
+    PathWidth,
+    PathLoop,
+    PathPoints,
+    Walks,
+    WorldMusic,
 }
 
 /// A part shown, hidden or moved.
@@ -195,12 +212,20 @@ pub(crate) enum Bit {
     ActRow(usize),
     ActB(usize),
     ActEmpty,
+    /// The Path section (a path or one of its points picked) and the Character section (an added character picked).
+    Path,
+    Walks,
+    /// The Transform's Rotation and Scale rows (not for a path's point, which has a place only).
+    TurnSize,
 }
 
 /// One of the picked event area's values that can be typed: its flag test's number, or action k's first or second.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum EvField {
     WorldName,
+    /// The picked thing's name, and the picked path's width.
+    Name,
+    PathWidth,
     Target,
     TestA(usize),
     TestB(usize),
@@ -231,6 +256,7 @@ pub(crate) enum Kind {
     Item,
     Solid,
     Event,
+    Path,
 }
 
 impl Kind {
@@ -244,6 +270,7 @@ impl Kind {
             Kind::Item => Color::srgb(0.90, 0.80, 0.30),
             Kind::Solid => Color::srgb(0.62, 0.60, 0.56),
             Kind::Event => EVENT_COLOR,
+            Kind::Path => Color::srgb(0.85, 0.70, 0.45),
         }
     }
 }
@@ -460,7 +487,7 @@ pub(crate) fn spawn(commands: &mut Commands) {
             GlobalZIndex(5020),
         ))
         .with_children(|m| {
-            for (label, hit) in [("Box (a solid)", Hit::CreateBox), ("Ramp (a solid)", Hit::CreateRamp), ("Event area (box)", Hit::CreateEventBox), ("Event area (cylinder)", Hit::CreateEventCylinder), ("Event (talk, pickup, ...)", Hit::CreateEventWhen), ("Entry point", Hit::CreatePoint), ("New world", Hit::CreateWorld)] {
+            for (label, hit) in [("Box (a solid)", Hit::CreateBox), ("Ramp (a solid)", Hit::CreateRamp), ("Walking path", Hit::CreatePath), ("Event area (box)", Hit::CreateEventBox), ("Event area (cylinder)", Hit::CreateEventCylinder), ("Event (talk, pickup, ...)", Hit::CreateEventWhen), ("Entry point", Hit::CreatePoint), ("New world", Hit::CreateWorld)] {
                 m.spawn((Node { height: px(ROW_H), padding: UiRect::horizontal(px(8)), align_items: AlignItems::Center, ..default() }, BackgroundColor(Color::NONE), hit)).with_children(|r| {
                     r.spawn((Text::new(label), font(12.0), TextColor(TEXT), TextLayout::no_wrap()));
                 });
@@ -488,7 +515,7 @@ pub(crate) fn spawn(commands: &mut Commands) {
                     .with_children(|c| {
                         c.spawn((Node { width: px(8), height: px(8), ..default() }, BackgroundColor(TEXT), Bit::Check));
                     });
-                    r.spawn((Text::default(), font(14.0), TextColor(TEXT), TextLayout::no_wrap(), Txt::Name));
+                    field(r, None, Hit::Rename, Txt::Name);
                 });
                 body.spawn((Text::default(), font(11.0), TextColor(DIM), Txt::Kind));
                 // The Transform, as Unity's.
@@ -502,7 +529,11 @@ pub(crate) fn spawn(commands: &mut Commands) {
                         button(h, "Reset", Hit::Reset, None);
                     });
                     for (r, name) in ["Position", "Rotation", "Scale"].iter().enumerate() {
-                        t.spawn(Node { height: px(20), flex_direction: FlexDirection::Row, align_items: AlignItems::Center, ..default() }).with_children(|row| {
+                        let mut line = t.spawn(Node { height: px(20), flex_direction: FlexDirection::Row, align_items: AlignItems::Center, ..default() });
+                        if r > 0 {
+                            line.insert(Bit::TurnSize);
+                        }
+                        line.with_children(|row| {
                             row.spawn((Text::new(*name), font(12.0), TextColor(TEXT), TextLayout::no_wrap(), Node { width: px(62), ..default() }));
                             for (k, axis) in ["X", "Y", "Z"].iter().enumerate() {
                                 let i = r * 3 + k;
@@ -536,7 +567,51 @@ pub(crate) fn spawn(commands: &mut Commands) {
                         button(r, "", Hit::WorldSky, Some(Txt::WorldSky));
                     });
                     t.spawn(line()).with_children(|r| {
+                        label(r, "Music");
+                        button(r, "", Hit::WorldMusic, Some(Txt::WorldMusic));
+                    });
+                    t.spawn(line()).with_children(|r| {
                         button(r, "Start here", Hit::WorldStart, None);
+                    });
+                });
+                // A walking path's settings (as a Unity component), shown while it or one of its points is picked.
+                body.spawn((Node { flex_direction: FlexDirection::Column, row_gap: px(3), margin: UiRect::top(px(8)), ..default() }, Bit::Path)).with_children(|t| {
+                    t.spawn((Node { height: px(22), flex_direction: FlexDirection::Row, align_items: AlignItems::Center, padding: UiRect::left(px(6)), ..default() }, BackgroundColor(TAB))).with_children(|h| {
+                        h.spawn((Text::new("Walking path"), font(13.0), TextColor(TEXT), TextLayout::no_wrap()));
+                    });
+                    let line = || Node { height: px(22), flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(6), ..default() };
+                    let label = |r: &mut ChildSpawnerCommands, s: &str| {
+                        r.spawn((Text::new(s.to_string()), font(12.0), TextColor(TEXT), TextLayout::no_wrap(), Node { width: px(62), flex_shrink: 0.0, ..default() }));
+                    };
+                    t.spawn(line()).with_children(|r| {
+                        label(r, "Look");
+                        button(r, "", Hit::PathLook, Some(Txt::PathLook));
+                    });
+                    t.spawn(line()).with_children(|r| {
+                        label(r, "Width");
+                        field(r, Some(62.0), Hit::PathWidth, Txt::PathWidth);
+                    });
+                    t.spawn(line()).with_children(|r| {
+                        label(r, "Ends");
+                        button(r, "", Hit::PathLoop, Some(Txt::PathLoop));
+                    });
+                    t.spawn(line()).with_children(|r| {
+                        label(r, "Points");
+                        r.spawn((Text::default(), font(12.0), TextColor(DIM), TextLayout::no_wrap(), Txt::PathPoints));
+                    });
+                    t.spawn(line()).with_children(|r| {
+                        button(r, "Add point", Hit::PathAdd, None);
+                        button(r, "Remove point", Hit::PathDel, None);
+                    });
+                });
+                // An added character's walking path.
+                body.spawn((Node { flex_direction: FlexDirection::Column, row_gap: px(3), margin: UiRect::top(px(8)), ..default() }, Bit::Walks)).with_children(|t| {
+                    t.spawn((Node { height: px(22), flex_direction: FlexDirection::Row, align_items: AlignItems::Center, padding: UiRect::left(px(6)), ..default() }, BackgroundColor(TAB))).with_children(|h| {
+                        h.spawn((Text::new("Character"), font(13.0), TextColor(TEXT), TextLayout::no_wrap()));
+                    });
+                    t.spawn(Node { height: px(22), flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(6), ..default() }).with_children(|r| {
+                        r.spawn((Text::new("Walks along"), font(12.0), TextColor(TEXT), TextLayout::no_wrap(), Node { width: px(72), flex_shrink: 0.0, ..default() }));
+                        button(r, "", Hit::Walks, Some(Txt::Walks));
                     });
                 });
                 // The event area's settings and its list of actions, as a Unity component with an event list.
@@ -747,7 +822,17 @@ pub fn ui_pointer(
 
 /// A thing's name (the Hierarchy's and the Inspector's), what it is, and whether it is hidden.
 fn name_of(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::AddWindow, sel: Sel) -> (String, Kind, bool) {
+    let (name, kind, hidden) = default_name(ed, play, win, sel);
     match sel {
+        Sel::Piece(id) => (ed.edits.name(id).map_or(name, str::to_string), kind, hidden),
+        _ => (name, kind, hidden),
+    }
+}
+
+/// A thing's name before the user names it.
+fn default_name(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::AddWindow, sel: Sel) -> (String, Kind, bool) {
+    match sel {
+        Sel::PathPoint(id, k) => (format!("{}: point {}", name_of(ed, play, win, Sel::Piece(id)).0, k + 1), Kind::Path, false),
         Sel::Object(i) => (format!("Object {i}"), Kind::Object, ed.edits.objects.get(&i).is_some_and(|e| e.hidden)),
         Sel::Scenery(k) => (format!("Scenery {}.{}.{}", k.tree, k.leaf, k.piece), Kind::Scenery, ed.edits.scenery.get(&k).is_some_and(|e| e.hidden)),
         Sel::Piece(id) => match ed.edits.pieces.get(&id) {
@@ -763,6 +848,10 @@ fn name_of(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::AddWin
             Some(Piece::Solid(s)) => (format!("{} {id}", if s.shape == Shape::Ramp { "Ramp" } else { "Box" }), Kind::Solid, false),
             Some(Piece::Event(e)) => (if e.trigger == Trigger::Area { format!("Event area {id}") } else { format!("Event {id} ({})", TRIGGERS[trigger_index(e)].to_lowercase()) }, Kind::Event, false),
             Some(Piece::Point(_)) => (format!("Entry point {id}"), Kind::Event, false),
+            Some(Piece::Path(x)) => {
+                let look = neopets_sim::level_edit::PATH_LOOKS.get(x.look as usize).copied().unwrap_or("dirt");
+                (format!("Path {id} ({look})"), Kind::Path, false)
+            }
             None => ("Nothing".to_string(), Kind::Solid, false),
         },
     }
@@ -813,6 +902,7 @@ fn active(ed: &Editor, sel: Sel) -> Option<bool> {
         Sel::Object(i) => Some(!ed.edits.objects.get(&i).is_some_and(|o| o.hidden)),
         Sel::Scenery(k) => Some(!ed.edits.scenery.get(&k).is_some_and(|o| o.hidden)),
         Sel::Piece(id) => ed.added(id).map(|a| !a.hidden),
+        Sel::PathPoint(..) => None,
     }
 }
 
@@ -880,9 +970,12 @@ fn ev_field(ed: &Editor, field: EvField) -> Option<(String, Typed)> {
     if field == EvField::WorldName {
         return Some((ed.edits.level.as_ref().map_or(String::new(), |l| l.name.clone()), Typed::Words));
     }
+    if field == EvField::PathWidth {
+        return picked_path(ed).map(|(_, _, x)| (number(x.width), Typed::Seconds));
+    }
     let (_, e) = picked_event(ed)?;
     match field {
-        EvField::WorldName => None,
+        EvField::WorldName | EvField::Name | EvField::PathWidth => None,
         EvField::Target => match e.trigger {
             Trigger::Talk(t) | Trigger::Pickup(t) | Trigger::Defeat(t) => Some((t.to_string(), Typed::Count)),
             _ => None,
@@ -903,10 +996,44 @@ fn commit_ev_typing(ed: &mut Editor, play: &mut crate::play::Play) {
         world_change(ed, play, |l, _| l.name = name);
         return;
     }
+    // A name: the user's own (left as the Inspector showed it, nothing changes; emptied, it goes back to its own).
+    if field == EvField::Name {
+        let name = text.trim().to_string();
+        let was = std::mem::take(&mut ed.name_was);
+        let id = match ed.selected {
+            Some(Sel::Piece(id) | Sel::PathPoint(id, _)) => id,
+            _ => return,
+        };
+        if name == was.trim() || ed.edits.name(id) == Some(name.as_str()) {
+            return;
+        }
+        ed.change(play, |e| {
+            if name.is_empty() {
+                e.names.remove(&id);
+            } else {
+                e.names.insert(id, name);
+            }
+        });
+        return;
+    }
+    if field == EvField::PathWidth {
+        match text.trim().parse::<f32>() {
+            Ok(v) if v.is_finite() => {
+                let (lo, hi) = neopets_sim::level_edit::PATH_WIDTH;
+                let v = (v.clamp(lo, hi) * 100.0).round() / 100.0;
+                if picked_path(ed).is_some_and(|(_, _, x)| x.width != v) {
+                    path_change(ed, play, |x| x.width = v);
+                }
+            }
+            _ if text.trim().is_empty() => {}
+            _ => ed.say("That isn't a number"),
+        }
+        return;
+    }
     let mut err = None;
     event_change(ed, play, |e| {
         err = match field {
-            EvField::WorldName => None,
+            EvField::WorldName | EvField::Name | EvField::PathWidth => None,
             EvField::Target => match (&mut e.trigger, text.trim().parse::<u32>()) {
                 (Trigger::Talk(x) | Trigger::Pickup(x) | Trigger::Defeat(x), Ok(v)) => {
                     *x = v;
@@ -1003,6 +1130,7 @@ fn action_text(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::Ad
         (EvAction::Give { n, .. } | EvAction::Take { n, .. }, true) => (format!("x {n}"), false),
         (EvAction::Money(n), false) => (format!("{n:+} Neopoints"), false),
         (EvAction::Heal, false) => ("health and magic full".to_string(), true),
+        (EvAction::Save, false) => ("the save screen opens".to_string(), true),
         (EvAction::Quest { text, .. }, false) => words(text, "(click to type its step)"),
         (EvAction::Quest { name, .. }, true) | (EvAction::Done(name), false) => words(name, "(quest)"),
         (EvAction::Wait(t), false) => (format!("{t} seconds"), false),
@@ -1015,7 +1143,7 @@ fn action_text(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::Ad
 
 /// Whether an action has a second value.
 fn action_two(a: &EvAction) -> bool {
-    !matches!(a, EvAction::Text(_) | EvAction::Money(_) | EvAction::Heal | EvAction::Done(_) | EvAction::Wait(_))
+    !matches!(a, EvAction::Text(_) | EvAction::Money(_) | EvAction::Heal | EvAction::Save | EvAction::Done(_) | EvAction::Wait(_))
 }
 
 /// A test's first value, its switch and its second value as the Inspector shows them.
@@ -1105,6 +1233,15 @@ pub fn ui_input(
     if !ed.open {
         return;
     }
+    // NEOPETS_EDITOR_TEST's `type WORDS` (diagnostic): the words typed, as the keyboard's text would be.
+    let mut chars = chars;
+    ed.test_do.retain(|a| match a.strip_prefix("type ") {
+        Some(words) => {
+            chars.extend(words.chars());
+            false
+        }
+        None => true,
+    });
     let Some(mut play) = play else { return };
     let play = &mut play.play;
     let ui = &mut *ui;
@@ -1196,13 +1333,13 @@ pub fn ui_input(
     if ed.typing.is_some() && !matches!(hit, Some(Hit::Value(_))) {
         commit_typing(&mut ed, play);
     }
-    if ed.ev_typing.is_some() && !matches!(hit, Some(Hit::WorldName | Hit::EvTarget | Hit::TestA(_) | Hit::TestB(_) | Hit::ActA(_) | Hit::ActB(_))) {
+    if ed.ev_typing.is_some() && !matches!(hit, Some(Hit::WorldName | Hit::EvTarget | Hit::TestA(_) | Hit::TestB(_) | Hit::ActA(_) | Hit::ActB(_) | Hit::Rename | Hit::PathWidth)) {
         commit_ev_typing(&mut ed, play);
     }
     if ed.search.is_some() && !matches!(hit, Some(Hit::HierSearch | Hit::ProjSearch)) {
         ed.search = None;
     }
-    if !matches!(hit, Some(Hit::Create | Hit::CreateBox | Hit::CreateRamp | Hit::CreateEventBox | Hit::CreateEventCylinder | Hit::CreateEventWhen | Hit::CreatePoint | Hit::CreateWorld | Hit::Pane(Pane::Menu))) {
+    if !matches!(hit, Some(Hit::Create | Hit::CreateBox | Hit::CreateRamp | Hit::CreatePath | Hit::CreateEventBox | Hit::CreateEventCylinder | Hit::CreateEventWhen | Hit::CreatePoint | Hit::CreateWorld | Hit::Pane(Pane::Menu))) {
         ui.menu = false;
     }
     let Some(hit) = hit else { return };
@@ -1244,6 +1381,37 @@ pub fn ui_input(
         Hit::CreatePoint => {
             new_point(&mut ed, play, &camera);
             ui.menu = false;
+        }
+        Hit::CreatePath => {
+            new_path(&mut ed, play, &camera);
+            ui.menu = false;
+        }
+        Hit::PathLook => path_change(&mut ed, play, |x| x.look = (x.look + 1) % neopets_sim::level_edit::PATH_LOOKS.len() as u32),
+        Hit::PathLoop => path_change(&mut ed, play, |x| x.closed = !x.closed),
+        Hit::PathWidth => ev_click(&mut ed, play, EvField::PathWidth),
+        Hit::PathAdd => path_add_point(&mut ed, play),
+        Hit::PathDel => match ed.selected {
+            Some(Sel::PathPoint(id, k)) => path_remove_point(&mut ed, play, id, k),
+            _ => ed.say("Pick one of the path's points first (its white squares)"),
+        },
+        Hit::Walks => next_walk(&mut ed, play),
+        Hit::WorldMusic => next_music(&mut ed, play, &win),
+        Hit::Rename => {
+            if let Some(sel @ (Sel::Piece(_) | Sel::PathPoint(..))) = ed.selected {
+                if !matches!(ed.ev_typing, Some((EvField::Name, _))) {
+                    commit_ev_typing(&mut ed, play);
+                    let id = match sel {
+                        Sel::Piece(id) | Sel::PathPoint(id, _) => id,
+                        _ => 0,
+                    };
+                    let shown = name_of(&ed, play, &win, Sel::Piece(id)).0;
+                    ed.name_was = shown.clone();
+                    ed.ev_typing = Some((EvField::Name, shown));
+                    ed.fresh = true;
+                }
+            } else if ed.selected.is_some() {
+                ed.say("Only the things you added can be renamed");
+            }
         }
         Hit::CreateWorld => {
             new_world(&mut ed, play);
@@ -1365,6 +1533,50 @@ pub fn ui_input(
         Hit::Delete => remove(&mut ed, play),
         Hit::Pane(_) | Hit::Folder(_) | Hit::Tile(_) => {}
     }
+}
+
+/// The Character section's Walks along: the picked added character stands still, then walks each path of the world
+/// in turn.
+pub(crate) fn next_walk(ed: &mut Editor, play: &mut crate::play::Play) {
+    let Some(Sel::Piece(id)) = ed.selected else { return };
+    let paths: Vec<u32> = ed.edits.pieces.iter().filter(|(_, p)| matches!(p, Piece::Path(_))).map(|(k, _)| *k).collect();
+    let Some(a) = ed.added(id) else { return };
+    if paths.is_empty() {
+        ed.say("There is no walking path in this world yet (+, Walking path)");
+        return;
+    }
+    let next = match a.walks.and_then(|w| paths.iter().position(|p| *p == w)) {
+        None => Some(paths[0]),
+        Some(i) => paths.get(i + 1).copied(),
+    };
+    ed.change(play, |e| {
+        if let Some(Piece::Added(a)) = e.pieces.get_mut(&id) {
+            a.walks = next;
+        }
+    });
+    ed.say(match next {
+        Some(w) => format!("It walks along path {w} while the game runs (an enemy leaves it to fight, then goes back)"),
+        None => "It stands still".to_string(),
+    });
+}
+
+/// The World section's Music: the game's default, then each world's music the disc has been read for (the Project's
+/// lists), in turn.
+pub(crate) fn next_music(ed: &mut Editor, play: &mut crate::play::Play, win: &crate::level_add::AddWindow) {
+    let keys: Vec<i32> = win.musics.iter().map(|(k, _)| *k).collect();
+    if keys.is_empty() {
+        ed.say("The worlds' music is still being read from the disc");
+        return;
+    }
+    let now = ed.edits.level.as_ref().and_then(|l| l.music);
+    let next = match now.and_then(|m| keys.iter().position(|k| *k == m)) {
+        None if now.is_some() => None,
+        None => Some(keys[0]),
+        Some(i) => keys.get(i + 1).copied(),
+    };
+    world_change(ed, play, |l, _| l.music = next);
+    let name = next.and_then(|k| win.musics.iter().find(|(m, _)| *m == k)).map_or("the game's default".to_string(), |(_, a)| format!("like {a}"));
+    ed.say(format!("Music: {name}"));
 }
 
 /// The camera moved by `by` along its view toward the point it turns about, which comes no nearer than half a unit.
@@ -1547,9 +1759,10 @@ pub fn ui_show(
                 Some(r) => (r.name.clone(), if r.hidden { DIM } else { TEXT }),
                 None => (String::new(), TEXT),
             },
-            Txt::Name => match ed.selected {
-                Some(s) => (name_of(ed, play, &win, s).0, if on == Some(false) { DIM } else { TEXT }),
-                None => ("Nothing picked".to_string(), DIM),
+            Txt::Name => match (&ed.ev_typing, ed.selected) {
+                (Some((EvField::Name, text)), _) => (typing_shown(text), Color::WHITE),
+                (_, Some(s)) => (name_of(ed, play, &win, s).0, if on == Some(false) { DIM } else { TEXT }),
+                (_, None) => ("Nothing picked".to_string(), DIM),
             },
             Txt::Kind => match ed.selected {
                 Some(s) => {
@@ -1565,8 +1778,10 @@ pub fn ui_show(
                             Some(Piece::Solid(_)) => "Solid (walked on and pushed against)".to_string(),
                             Some(Piece::Event(e)) => if e.trigger == Trigger::Area { "Event area".to_string() } else { "Event (no area)".to_string() },
                             Some(Piece::Point(_)) => "Entry point (where a Go action puts the hero)".to_string(),
+                            Some(Piece::Path(_)) => "Walking path (drawn on the ground; characters can walk it)".to_string(),
                             None => String::new(),
                         },
+                        Sel::PathPoint(..) => "A point of a walking path".to_string(),
                     };
                     let more = if ed.also.is_empty() { String::new() } else { format!("; and {} more picked, moved with it", ed.also.len()) };
                     (format!("{what}{more}"), DIM)
@@ -1589,9 +1804,10 @@ pub fn ui_show(
             Txt::Counts => {
                 let solids = ed.edits.pieces.values().filter(|p| matches!(p, Piece::Solid(_))).count();
                 let events = ed.edits.pieces.values().filter(|p| matches!(p, Piece::Event(_))).count();
-                let added = ed.edits.pieces.len() - solids - events;
+                let paths = ed.edits.pieces.values().filter(|p| matches!(p, Piece::Path(_))).count();
+                let added = ed.edits.pieces.len() - solids - events - paths;
                 let skipped = if ed.skipped > 0 { format!("; {} unreadable lines left out", ed.skipped) } else { String::new() };
-                (format!("Changed: {} objects, {} scenery pieces.  Solids: {solids}.  Events: {events}.  Added: {added}{skipped}     {}", ed.edits.objects.len(), ed.edits.scenery.len(), path(ed.pack).display()), DIM)
+                (format!("Changed: {} objects, {} scenery pieces.  Solids: {solids}.  Paths: {paths}.  Events: {events}.  Added: {added}{skipped}     {}", ed.edits.objects.len(), ed.edits.scenery.len(), path(ed.pack).display()), DIM)
             }
             Txt::WorldName => match &ed.ev_typing {
                 Some((EvField::WorldName, text)) => (typing_shown(text), Color::WHITE),
@@ -1603,6 +1819,33 @@ pub fn ui_show(
                 (format!("{}{}", name[..1].to_uppercase(), &name[1..]), TEXT)
             }
             Txt::WorldSky => (format!("Sky {}", ed.edits.level.as_ref().map_or(1, |l| l.sky)), TEXT),
+            Txt::WorldMusic => match ed.edits.level.as_ref().and_then(|l| l.music) {
+                None => ("The game's default".to_string(), TEXT),
+                Some(k) => (win.musics.iter().find(|(m, _)| *m == k).map_or(format!("Music {k}"), |(_, area)| format!("Like {area}")), TEXT),
+            },
+            Txt::PathLook => {
+                let look = picked_path(ed).map_or("", |(_, _, x)| neopets_sim::level_edit::PATH_LOOKS.get(x.look as usize).copied().unwrap_or("dirt"));
+                (if look.is_empty() { String::new() } else { format!("{}{}", look[..1].to_uppercase(), &look[1..]) }, TEXT)
+            }
+            Txt::PathWidth => match (&ed.ev_typing, picked_path(ed)) {
+                (Some((EvField::PathWidth, text)), _) => (typing_shown(text), Color::WHITE),
+                (_, Some((_, _, x))) => (number(x.width), TEXT),
+                _ => (String::new(), DIM),
+            },
+            Txt::PathLoop => (picked_path(ed).map_or("", |(_, _, x)| if x.closed { "Joined (a loop)" } else { "Open" }).to_string(), TEXT),
+            Txt::PathPoints => (
+                match picked_path(ed) {
+                    Some((_, Some(k), x)) => format!("{}; point {} picked", x.points.len(), k + 1),
+                    Some((_, None, x)) => format!("{} (click a white square)", x.points.len()),
+                    None => String::new(),
+                },
+                DIM,
+            ),
+            Txt::Walks => match ed.selected.and_then(|s| if let Sel::Piece(id) = s { ed.added(id) } else { None }).and_then(|a| a.walks) {
+                Some(w) if ed.edits.pieces.contains_key(&w) => (name_of(ed, play, &win, Sel::Piece(w)).0, TEXT),
+                Some(w) => (format!("Path {w} (gone)"), DIM),
+                None => ("Stands still".to_string(), TEXT),
+            },
             Txt::EvShape => (event.map_or("", |e| TRIGGERS[trigger_index(e)]).to_string(), TEXT),
             Txt::EvOnce => (event.map_or("", |e| match e.once {
                 Once::Always => "Every time",
@@ -1652,9 +1895,12 @@ pub fn ui_show(
             Hit::Create => pressed(ui.menu),
             Hit::Pivot | Hit::Space | Hit::Play | Hit::Step | Hit::Close | Hit::Reset | Hit::Floor | Hit::Copy | Hit::Delete => pressed(false),
             Hit::EvShape | Hit::EvOnce | Hit::ActKind(_) | Hit::ActDel(_) | Hit::ActAdd | Hit::TestKind(_) | Hit::TestOp(_) | Hit::TestDel(_) | Hit::TestAdd | Hit::CreateEventWhen | Hit::CreatePoint | Hit::CreateWorld | Hit::WorldGround | Hit::WorldSky | Hit::WorldStart => pressed(false),
-            Hit::WorldName | Hit::EvTarget | Hit::TestA(_) | Hit::TestB(_) | Hit::ActA(_) | Hit::ActB(_) => {
+            Hit::PathLook | Hit::PathLoop | Hit::PathAdd | Hit::PathDel | Hit::Walks | Hit::WorldMusic => pressed(false),
+            Hit::WorldName | Hit::EvTarget | Hit::TestA(_) | Hit::TestB(_) | Hit::ActA(_) | Hit::ActB(_) | Hit::Rename | Hit::PathWidth => {
                 let field = match *h {
                     Hit::WorldName => EvField::WorldName,
+                    Hit::Rename => EvField::Name,
+                    Hit::PathWidth => EvField::PathWidth,
                     Hit::TestA(k) => EvField::TestA(k),
                     Hit::TestB(k) => EvField::TestB(k),
                     Hit::ActA(k) => EvField::A(k),
@@ -1669,7 +1915,7 @@ pub fn ui_show(
                     FIELD
                 }
             }
-            Hit::CreateBox | Hit::CreateRamp | Hit::CreateEventBox | Hit::CreateEventCylinder => {
+            Hit::CreateBox | Hit::CreateRamp | Hit::CreatePath | Hit::CreateEventBox | Hit::CreateEventCylinder => {
                 if hover {
                     SELECTED
                 } else {
@@ -1742,6 +1988,9 @@ pub fn ui_show(
             Bit::ActRow(k) => event.is_some_and(|e| k < e.actions.len()),
             Bit::ActB(k) => event.and_then(|e| e.actions.get(k)).is_some_and(action_two),
             Bit::ActEmpty => event.is_some_and(|e| e.actions.is_empty()),
+            Bit::Path => picked_path(ed).is_some(),
+            Bit::TurnSize => !matches!(ed.selected, Some(Sel::PathPoint(..))),
+            Bit::Walks => ed.selected.and_then(|s| if let Sel::Piece(id) = s { ed.added(id) } else { None }).is_some_and(|a| matches!(a.thing, Thing::Character { .. })),
             Bit::Marquee => match ed.marquee {
                 Some((a, b)) => {
                     place_at(&mut *node, a.min(b));

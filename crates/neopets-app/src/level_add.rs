@@ -63,6 +63,8 @@ struct WorldObjects {
     pack: u32,
     area: Option<i32>,
     objects: Vec<(u32, Option<[f32; 3]>)>,
+    /// Its music record's key (the user's worlds can take a world's music).
+    music: Option<i32>,
 }
 
 fn world_objects(disc: &mut Disc, index: &ArchiveIndex, pack: u32) -> Option<WorldObjects> {
@@ -79,7 +81,8 @@ fn world_objects(disc: &mut Disc, index: &ArchiveIndex, pack: u32) -> Option<Wor
             Some((i as u32, o.mesh_box.map(|(_, b)| [b[0] * size[0], b[1] * size[1], b[2] * size[2]])))
         })
         .collect();
-    Some(WorldObjects { pack, area, objects })
+    let music = neopets_data::audio::pack_record(&bytes, &chain.chunks).map(|(key, _)| key);
+    Some(WorldObjects { pack, area, objects, music })
 }
 
 #[derive(Resource)]
@@ -109,6 +112,8 @@ pub struct AddWindow {
     press: Option<(usize, Vec2)>,
     dragging: bool,
     last_click: Option<(f32, usize)>,
+    /// The worlds' music, each key once, named by the first world found playing it.
+    pub(crate) musics: Vec<(i32, String)>,
 }
 
 impl Default for AddWindow {
@@ -132,6 +137,7 @@ impl Default for AddWindow {
             press: None,
             dragging: false,
             last_click: None,
+            musics: Vec::new(),
         }
     }
 }
@@ -268,6 +274,9 @@ impl AddWindow {
                 match found.try_recv() {
                     Ok(w) => {
                         let area = w.area.and_then(|m| play.area_name(m)).filter(|n| !n.trim().is_empty()).unwrap_or_else(|| format!("World {}", w.pack));
+                        if let Some(k) = w.music.filter(|k| !self.musics.iter().any(|(m, _)| m == k)) {
+                            self.musics.push((k, area.clone()));
+                        }
                         self.lists[1].extend(w.objects.into_iter().map(|(object, size)| Entry {
                             name: format!("{area}, object {object}"),
                             detail: match size {

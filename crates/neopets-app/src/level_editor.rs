@@ -12,7 +12,7 @@ use crate::orbit::Orbit;
 use crate::PlayState;
 use bevy::prelude::*;
 use neopets_data::model::{MeshPart, ModelData};
-use neopets_sim::level_edit::{NewLevel, Once, Op, QuestIs, Test, Trigger, Action as EvAction, Added, Edits, Event, ObjectEdit, Piece, Place, SceneryKey, Shape, Solid, Thing};
+use neopets_sim::level_edit::{NewLevel, Once, Op, QuestIs, Test, Trigger, Action as EvAction, Added, Edits, Event, ObjectEdit, Path as WalkPath, Piece, Place, SceneryKey, Shape, Solid, Thing, PATH_POINTS};
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -231,6 +231,8 @@ enum Sel {
     Object(u32),
     Scenery(SceneryKey),
     Piece(u32),
+    /// Point k of the walking path with this id.
+    PathPoint(u32, usize),
 }
 
 /// One of the nine numbers of a place.
@@ -446,6 +448,8 @@ pub struct Editor {
     help: bool,
     /// The boxes of the added models read so far, in their own frames, by (pack, object) (`added_view`).
     pub models: HashMap<(u32, u32), (Vec3, Vec3)>,
+    /// The picked thing's name as the Inspector showed it when renaming began (left as it was, it stays unnamed).
+    pub(crate) name_was: String,
 }
 
 impl Editor {
@@ -511,6 +515,10 @@ impl Editor {
         let e = self.applied();
         if play.world.pack == self.pack {
             play.world.apply_edits(&e);
+            // A user's world's music follows its setting at once.
+            if crate::play::quests::is_user_world(self.pack) {
+                play.world.music = e.level.as_ref().and_then(|l| l.music).map(|k| (k, 0));
+            }
         }
         if let Some(w) = play.other.as_mut().filter(|w| w.pack == self.pack) {
             w.apply_edits(&e);
@@ -551,6 +559,12 @@ impl Editor {
                 Piece::Added(a) => Some(a.place),
                 Piece::Event(e) => Some(e.place),
                 Piece::Point(p) => Some(p.place),
+                Piece::Path(x) => Some(x.place),
+            },
+            // A path's point stands where it is, turned with its path.
+            Sel::PathPoint(id, k) => match self.edits.pieces.get(&id)? {
+                Piece::Path(x) => Some(Place { at: x.world_point(k)?, turn: x.place.turn, size: [1.0; 3] }),
+                _ => None,
             },
         }
     }
@@ -652,8 +666,18 @@ impl Editor {
                 Some(Piece::Added(a)) => a.place = place,
                 Some(Piece::Event(e)) => e.place = place,
                 Some(Piece::Point(p)) => p.place = place,
+                Some(Piece::Path(x)) => x.place = place,
                 None => {}
             },
+            // A point only moves (its turn and size are its path's).
+            Sel::PathPoint(id, k) => {
+                if let Some(Piece::Path(x)) = edits.pieces.get_mut(&id) {
+                    let l = x.local_point(place.at);
+                    if let Some(q) = x.points.get_mut(k) {
+                        *q = l.map(|v| (v * 1000.0).round() / 1000.0);
+                    }
+                }
+            }
         }
     }
 
@@ -707,8 +731,15 @@ impl Editor {
                     format!("{what}: {n} action{} {when}{once}{tests}. Not drawn in play.", if n == 1 { " runs" } else { "s run" })
                 }
                 Some(Piece::Point(_)) => format!("Entry point {id}: a Go action puts the hero here, facing along its blue arrow. Not drawn in play."),
+                Some(Piece::Path(x)) => format!(
+                    "Walking path {id}: {} points, {} wide{}. Click one of its white squares to pick a point and move it; Add point makes it longer. A character added can walk it (Walks along).",
+                    x.points.len(),
+                    x.width,
+                    if x.closed { ", a loop" } else { "" }
+                ),
                 None => "Nothing".into(),
             },
+            Sel::PathPoint(id, k) => format!("Point {} of path {id}: the Move tool moves it, G drops it to the floor; Add point puts a new one after it, Delete takes it away (a path keeps 2).", k + 1),
         }
     }
 
@@ -770,10 +801,19 @@ impl Editor {
                 let m = self.edits.scenery.get(&k).and_then(|e| e.place).map_or(Mat4::IDENTITY, |p| q.delta(&p));
                 Some(corners(m, q.lo, q.hi - q.lo))
             }
+            Sel::PathPoint(id, k) => match self.edits.pieces.get(&id)? {
+                Piece::Path(x) => Some((Vec3::from(x.world_point(k)?), 1.0)),
+                _ => None,
+            },
             Sel::Piece(id) => {
                 if let Some(a) = self.added(id) {
                     let (m, lo, hi) = self.added_box(a);
                     return Some(corners(m, lo, hi - lo));
+                }
+                // A path's middle is its points' box's.
+                if let Some(Piece::Path(x)) = self.edits.pieces.get(&id) {
+                    let (lo, hi) = x.world_points().iter().fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |(lo, hi), q| (lo.min(Vec3::from(*q)), hi.max(Vec3::from(*q))));
+                    return Some(((lo + hi) / 2.0, ((hi - lo).length() / 2.0).max(x.width)));
                 }
                 let p = self.place_of(play, sel)?;
                 let s = Vec3::from(p.size);
@@ -1081,7 +1121,8 @@ pub fn editor_keys(
 /// Ctrl+D: the picked piece copied beside itself (a width along its own x) and picked.
 fn duplicate(ed: &mut Editor, play: &mut crate::play::Play) {
     let Some(sel) = ed.selected else { return };
-    let Sel::Piece(id) = sel else {
+    // A path's point copies its path.
+    let (Sel::Piece(id) | Sel::PathPoint(id, _)) = sel else {
         ed.say("The level's own things can't be copied yet");
         return;
     };
@@ -1095,15 +1136,21 @@ fn duplicate(ed: &mut Editor, play: &mut crate::play::Play) {
         Piece::Solid(s) => s.place.size[0],
         Piece::Event(e) => e.place.size[0].max(2.0),
         Piece::Point(_) => 2.0,
+        Piece::Path(x) => x.width * 2.0,
     };
     match &mut piece {
-        Piece::Solid(Solid { place, .. }) | Piece::Added(Added { place, .. }) | Piece::Event(Event { place, .. }) | Piece::Point(neopets_sim::level_edit::Point { place }) => {
+        Piece::Solid(Solid { place, .. }) | Piece::Added(Added { place, .. }) | Piece::Event(Event { place, .. }) | Piece::Point(neopets_sim::level_edit::Point { place }) | Piece::Path(WalkPath { place, .. }) => {
             let [x, ..] = place.axes();
             place.at = (Vec3::from(place.at) + Vec3::from(x) * width).to_array();
         }
     }
+    // A name is copied as Unity copies one: "Lucy (1)".
+    let name = ed.edits.name(id).map(|n| format!("{n} (1)"));
     ed.change(play, |e| {
         e.pieces.insert(new, piece);
+        if let Some(n) = name {
+            e.names.insert(new, n);
+        }
     });
     ed.pick_only(Sel::Piece(new));
     ed.say(format!("Copied to {new}"));
@@ -1144,6 +1191,7 @@ fn set_active(ed: &mut Editor, play: &mut crate::play::Play, on: bool) {
                         a.hidden = !on;
                     }
                 }
+                Sel::PathPoint(..) => {}
             }
         }
     });
@@ -1158,11 +1206,11 @@ fn reset_to_level(ed: &mut Editor, play: &mut crate::play::Play) {
         .filter(|s| match s {
             Sel::Object(i) => ed.edits.objects.get(i).is_some_and(|o| o.place.is_some()),
             Sel::Scenery(k) => ed.edits.scenery.get(k).is_some_and(|o| o.place.is_some()),
-            Sel::Piece(_) => false,
+            Sel::Piece(_) | Sel::PathPoint(..) => false,
         })
         .collect();
     if back.is_empty() {
-        ed.say(if ed.selected.is_some_and(|s| matches!(s, Sel::Piece(_))) { "Things added have no place of the level's to go back to" } else { "Already where the level has it" });
+        ed.say(if ed.selected.is_some_and(|s| matches!(s, Sel::Piece(_) | Sel::PathPoint(..))) { "Things added have no place of the level's to go back to" } else { "Already where the level has it" });
         return;
     }
     ed.change(play, |e| {
@@ -1184,7 +1232,7 @@ fn reset_to_level(ed: &mut Editor, play: &mut crate::play::Play) {
                         e.scenery.remove(k);
                     }
                 }
-                Sel::Piece(_) => {}
+                Sel::Piece(_) | Sel::PathPoint(..) => {}
             }
         }
     });
@@ -1222,7 +1270,7 @@ fn box_select(ed: &mut Editor, play: &crate::play::Play, camera: &Camera, cam: &
     for (id, p) in &ed.edits.pieces {
         match p {
             Piece::Added(x) if shown(x.hidden) => all.push(Sel::Piece(*id)),
-            Piece::Solid(_) | Piece::Event(_) => all.push(Sel::Piece(*id)),
+            Piece::Solid(_) | Piece::Event(_) | Piece::Path(_) => all.push(Sel::Piece(*id)),
             _ => {}
         }
     }
@@ -1281,10 +1329,15 @@ fn toggle_hidden(ed: &mut Editor, play: &mut crate::play::Play) {
 fn remove(ed: &mut Editor, play: &mut crate::play::Play) {
     let picked = ed.picked();
     let Some(&main) = picked.first() else { return };
+    // A path's point picked: that point is taken away.
+    if let Sel::PathPoint(id, k) = main {
+        path_remove_point(ed, play, id, k);
+        return;
+    }
     let hidden = match main {
         Sel::Object(i) => ed.edits.objects.get(&i).is_some_and(|o| o.hidden),
         Sel::Scenery(k) => ed.edits.scenery.get(&k).is_some_and(|o| o.hidden),
-        Sel::Piece(_) => false,
+        Sel::Piece(_) | Sel::PathPoint(..) => false,
     };
     ed.change(play, |e| {
         for &sel in &picked {
@@ -1305,7 +1358,9 @@ fn remove(ed: &mut Editor, play: &mut crate::play::Play) {
                 }
                 Sel::Piece(id) => {
                     e.pieces.remove(&id);
+                    e.names.remove(&id);
                 }
+                Sel::PathPoint(..) => {}
             }
         }
     });
@@ -1319,8 +1374,8 @@ fn remove(ed: &mut Editor, play: &mut crate::play::Play) {
             ed.selected = None;
             ed.also.clear();
         } else {
-            ed.also.retain(|s| !matches!(s, Sel::Piece(_)));
-            if matches!(ed.selected, Some(Sel::Piece(_))) {
+            ed.also.retain(|s| !matches!(s, Sel::Piece(_) | Sel::PathPoint(..)));
+            if matches!(ed.selected, Some(Sel::Piece(_) | Sel::PathPoint(..))) {
                 ed.selected = ed.also.pop();
             }
         }
@@ -1348,9 +1403,9 @@ fn to_floor(ed: &mut Editor, play: &mut crate::play::Play, sel: Sel) {
             let (m, lo, hi) = ed.added_box(ed.added(id).expect("checked"));
             (0..8).map(|k| m.transform_point3(lo + (hi - lo) * Vec3::new((k & 1) as f32, ((k >> 1) & 1) as f32, ((k >> 2) & 1) as f32)).y).fold(f32::MAX, f32::min)
         }
-        Sel::Scenery(_) | Sel::Piece(_) => p.at[1],
+        Sel::Scenery(_) | Sel::Piece(_) | Sel::PathPoint(..) => p.at[1],
     };
-    let except = if let Sel::Piece(id) = sel { Some(id) } else { None };
+    let except = if let Sel::Piece(id) | Sel::PathPoint(id, _) = sel { Some(id) } else { None };
     match ed.floor_under(play, p.at[0], p.at[2], bottom + 0.5, except) {
         Some(h) => {
             p.at[1] += h - bottom;
@@ -1393,7 +1448,7 @@ pub(crate) fn add_thing(ed: &mut Editor, play: &mut crate::play::Play, camera: &
     }
     let id = ed.edits.next_id();
     ed.change(play, |e| {
-        e.pieces.insert(id, Piece::Added(Added { thing, place, hidden: false }));
+        e.pieces.insert(id, Piece::Added(Added { thing, place, hidden: false, walks: None }));
     });
     ed.pick_only(Sel::Piece(id));
     ed.say(format!("{name} added ({id})"));
@@ -1454,6 +1509,94 @@ pub(crate) fn new_point(ed: &mut Editor, play: &mut crate::play::Play, camera: &
     });
     ed.pick_only(Sel::Piece(id));
     ed.say(format!("Entry point {id} added: a Go action to world {} point {id} puts the hero here", ed.pack));
+}
+
+/// A new walking path ahead of the camera: three points 6 units apart running away from it on the floor, 3 wide, of
+/// dirt (stone in a world of dirt). It is picked, so the handles move it; its points' squares pick each point.
+pub(crate) fn new_path(ed: &mut Editor, play: &mut crate::play::Play, camera: &Transform) {
+    let (at, yaw) = spot_ahead(ed, play, camera, None);
+    let place = Place { at, turn: [wrap_degrees(yaw), 0.0, 0.0], size: [1.0; 3] };
+    let look = if ed.edits.level.as_ref().is_some_and(|l| l.ground == 4) { 3 } else { 0 };
+    let path = WalkPath { place, points: vec![[0.0, 0.0, -6.0], [0.0; 3], [0.0, 0.0, 6.0]], look, width: 3.0, closed: false };
+    let id = ed.edits.next_id();
+    ed.change(play, |e| {
+        e.pieces.insert(id, Piece::Path(path));
+    });
+    ed.pick_only(Sel::Piece(id));
+    ed.say(format!("Path {id} added: click a white square to move that point; Add point (the Inspector) makes it longer"));
+}
+
+/// The picked walking path (or the path of the picked point), its id and the point picked.
+pub(crate) fn picked_path(ed: &Editor) -> Option<(u32, Option<usize>, &WalkPath)> {
+    let (id, k) = match ed.selected? {
+        Sel::Piece(id) => (id, None),
+        Sel::PathPoint(id, k) => (id, Some(k)),
+        _ => return None,
+    };
+    match ed.edits.pieces.get(&id)? {
+        Piece::Path(x) => Some((id, k, x)),
+        _ => None,
+    }
+}
+
+/// The picked path changed by `f`, as one change.
+pub(crate) fn path_change(ed: &mut Editor, play: &mut crate::play::Play, f: impl FnOnce(&mut WalkPath)) {
+    let Some((id, _, _)) = picked_path(ed) else { return };
+    ed.change(play, |e| {
+        if let Some(Piece::Path(x)) = e.pieces.get_mut(&id) {
+            f(x);
+        }
+    });
+}
+
+/// Add point: a new point after the picked one, halfway to the next (after the last, on along the last two as far as
+/// they are apart, at least 2 units; on a loop, halfway back to the first); with the whole path picked, after its last.
+/// The new point is picked, so the handles move it at once.
+pub(crate) fn path_add_point(ed: &mut Editor, play: &mut crate::play::Play) {
+    let Some((id, k, x)) = picked_path(ed) else { return };
+    let n = x.points.len();
+    if n >= PATH_POINTS {
+        ed.say(format!("A path has at most {PATH_POINTS} points; another path can go on from its end"));
+        return;
+    }
+    let k = k.unwrap_or(n - 1).min(n - 1);
+    let a = Vec3::from(x.points[k]);
+    let new = if k + 1 < n {
+        (a + Vec3::from(x.points[k + 1])) / 2.0
+    } else if x.closed {
+        (a + Vec3::from(x.points[0])) / 2.0
+    } else {
+        let d = a - Vec3::from(x.points[k.saturating_sub(1)]);
+        a + if d.length() < 0.01 { Vec3::Z * 6.0 } else { d.normalize() * d.length().max(2.0) }
+    };
+    ed.change(play, |e| {
+        if let Some(Piece::Path(x)) = e.pieces.get_mut(&id) {
+            x.points.insert(k + 1, new.to_array().map(|v| (v * 1000.0).round() / 1000.0));
+        }
+    });
+    ed.pick_only(Sel::PathPoint(id, k + 1));
+    ed.say(format!("Point {} added to path {id}: drag its arrows to put it where you want", k + 2));
+}
+
+/// A point taken away from a path (a path keeps two); the one before it is picked.
+pub(crate) fn path_remove_point(ed: &mut Editor, play: &mut crate::play::Play, id: u32, k: usize) {
+    let n = match ed.edits.pieces.get(&id) {
+        Some(Piece::Path(x)) => x.points.len(),
+        _ => return,
+    };
+    if n <= 2 {
+        ed.say("A path keeps at least 2 points (pick the whole path to delete it)");
+        return;
+    }
+    ed.change(play, |e| {
+        if let Some(Piece::Path(x)) = e.pieces.get_mut(&id) {
+            if k < x.points.len() {
+                x.points.remove(k);
+            }
+        }
+    });
+    ed.pick_only(Sel::PathPoint(id, k.saturating_sub(1).min(n - 2)));
+    ed.say(format!("Point {} of path {id} taken away", k + 1));
 }
 
 /// What sets an event off, in the order the Inspector's button steps through them.
@@ -1562,10 +1705,11 @@ pub(crate) enum DoKind {
     Wait,
     Warp,
     Go,
+    Save,
 }
 
 impl DoKind {
-    const ALL: [DoKind; 16] = [
+    const ALL: [DoKind; 17] = [
         DoKind::Text,
         DoKind::Say,
         DoKind::Show,
@@ -1582,6 +1726,7 @@ impl DoKind {
         DoKind::Wait,
         DoKind::Warp,
         DoKind::Go,
+        DoKind::Save,
     ];
 
     pub(crate) fn of(a: &EvAction) -> DoKind {
@@ -1602,6 +1747,7 @@ impl DoKind {
             EvAction::Wait(_) => DoKind::Wait,
             EvAction::Warp { .. } => DoKind::Warp,
             EvAction::Go { .. } => DoKind::Go,
+            EvAction::Save => DoKind::Save,
         }
     }
 
@@ -1623,6 +1769,7 @@ impl DoKind {
             DoKind::Wait => "Wait",
             DoKind::Warp => "Warp",
             DoKind::Go => "Go",
+            DoKind::Save => "Save",
         }
     }
 
@@ -1656,7 +1803,14 @@ fn new_action(ed: &Editor, kind: DoKind) -> EvAction {
     let point = ed.edits.pieces.iter().find(|(_, p)| matches!(p, Piece::Point(_))).map_or(0, |(id, _)| *id);
     match kind {
         DoKind::Text => EvAction::Text(String::new()),
-        DoKind::Say => EvAction::Say { who: "Someone".into(), text: String::new() },
+        // On a talk event, the name the user gave the character talked to.
+        DoKind::Say => {
+            let who = match picked_event(ed).map(|(_, e)| e.trigger) {
+                Some(Trigger::Talk(t)) => ed.edits.name(t).unwrap_or("Someone").to_string(),
+                _ => "Someone".to_string(),
+            };
+            EvAction::Say { who, text: String::new() }
+        }
         DoKind::Show => EvAction::Show(first),
         DoKind::Hide => EvAction::Hide(first),
         DoKind::Flag => EvAction::Flag { flag: USER_FLAG, on: true },
@@ -1666,6 +1820,7 @@ fn new_action(ed: &Editor, kind: DoKind) -> EvAction {
         DoKind::Take => EvAction::Take { item: 1, n: 1 },
         DoKind::Money => EvAction::Money(10),
         DoKind::Heal => EvAction::Heal,
+        DoKind::Save => EvAction::Save,
         DoKind::Quest => EvAction::Quest { name: last_quest(ed), text: String::new() },
         DoKind::Done => EvAction::Done(last_quest(ed)),
         DoKind::Wait => EvAction::Wait(1.0),
@@ -1882,6 +2037,8 @@ pub(crate) fn event_add(ed: &mut Editor, play: &mut crate::play::Play, kind: DoK
 
 /// The entry points' colour in the editor.
 const POINT_COLOR: Color = Color::srgb(0.45, 0.70, 1.0);
+/// The line along a walking path's middle in the editor.
+const PATH_COLOR: Color = Color::srgba(0.95, 0.85, 0.6, 0.5);
 
 /// What the editor draws (and picks by) for an event or an entry point: an area's outline; an event with no area, a
 /// small diamond over its spot; an entry point, a post with an arrow along its facing and a ring at its foot.
@@ -2114,6 +2271,7 @@ pub fn editor_mouse(
     ui: Res<ui::EditorUi>,
     time: Res<Time<bevy::time::Real>>,
     mut dev: ResMut<DevMenu>,
+    win: Res<crate::level_add::AddWindow>,
 ) {
     if !ed.open {
         return;
@@ -2147,6 +2305,55 @@ pub fn editor_mouse(
             world_change(&mut ed, play, |_, s| *s = Some(Place { at, turn: [wrap_degrees(yaw + 180.0), 0.0, 0.0], size: [1.0; 3] }));
         }
         ["event", rest @ ..] => event_test(&mut ed, play, cam_t, rest),
+        // Walking paths: `path new`, and on the picked one `path look k`, `path width w`, `path loop`, `path add`
+        // (after the picked point) and `path del` (the picked point); `pick id` and `pick id k` (a path's point k);
+        // `walks` (the Character section's button), `name WORDS` (rename the picked thing), `world music` (the next).
+        ["path", "new"] => new_path(&mut ed, play, cam_t),
+        ["path", "look", k] => {
+            if let Ok(k) = k.parse::<u32>() {
+                path_change(&mut ed, play, |x| x.look = k % neopets_sim::level_edit::PATH_LOOKS.len() as u32);
+            }
+        }
+        ["path", "width", w] => {
+            if let Ok(w) = w.parse::<f32>() {
+                let (lo, hi) = neopets_sim::level_edit::PATH_WIDTH;
+                path_change(&mut ed, play, |x| x.width = w.clamp(lo, hi));
+            }
+        }
+        ["path", "loop"] => path_change(&mut ed, play, |x| x.closed = !x.closed),
+        ["path", "add"] => path_add_point(&mut ed, play),
+        ["path", "del"] => {
+            if let Some(Sel::PathPoint(id, k)) = ed.selected {
+                path_remove_point(&mut ed, play, id, k);
+            }
+        }
+        ["pick", id] => {
+            if let Ok(id) = id.parse::<u32>() {
+                ed.pick_only(Sel::Piece(id));
+            }
+        }
+        ["pick", id, k] => {
+            if let (Ok(id), Ok(k)) = (id.parse::<u32>(), k.parse::<usize>()) {
+                ed.pick_only(Sel::PathPoint(id, k));
+            }
+        }
+        ["walks"] => ui::next_walk(&mut ed, play),
+        ["play"] => ed.go_play = true,
+        ["world", "open", n] => {
+            if let Ok(n) = n.parse::<u32>() {
+                play.enter_user_world(n, None);
+                ed.reopen = true;
+            }
+        }
+        ["world", "music"] => ui::next_music(&mut ed, play, &win),
+        ["name", rest @ ..] => {
+            if let Some(Sel::Piece(id) | Sel::PathPoint(id, _)) = ed.selected {
+                let name = rest.join(" ");
+                ed.change(play, |e| {
+                    e.names.insert(id, name);
+                });
+            }
+        }
             ["field", k, v] => {
                 if let (Ok(k), Ok(v), Some(sel)) = (k.parse::<usize>(), v.parse::<f32>(), ed.selected) {
                     if let Some(mut p) = ed.place_of(play, sel) {
@@ -2358,6 +2565,25 @@ pub fn editor_mouse(
                 }
             }
         }
+        // A walking path where the ray meets its strip (taken as a little nearer than the ground it lies on).
+        for (id, p) in &ed.edits.pieces {
+            let Piece::Path(x) = p else { continue };
+            if d.y.abs() < 1e-4 {
+                continue;
+            }
+            for w in x.curve(0.5).windows(2) {
+                let (a, b) = (Vec3::from(w[0]), Vec3::from(w[1]));
+                let t = ((a.y + b.y) / 2.0 + 0.05 - o.y) / d.y;
+                if t <= 0.0 {
+                    continue;
+                }
+                let hit = o + d * t;
+                if segment_distance(Vec2::new(hit.x, hit.z), Vec2::new(a.x, a.z), Vec2::new(b.x, b.z)) <= x.width / 2.0 {
+                    take(&mut best, (t - 0.3).max(0.0), Sel::Piece(*id));
+                    break;
+                }
+            }
+        }
         // An event area by its outline (as Unity draws a trigger): a press within a few pixels of one of its edges
         // picks it; inside it, the press goes through to what is there.
         let mut edge: Option<(f32, Sel)> = None;
@@ -2371,6 +2597,21 @@ pub fn editor_mouse(
                 let dist = segment_distance(cursor, sa, sb);
                 if dist < 6.0 && edge.is_none_or(|(x, _)| dist < x) {
                     edge = Some((dist, Sel::Piece(*id)));
+                }
+            }
+        }
+        // The picked path's points, by their squares (drawn over everything).
+        if let Some((pid, _, x)) = picked_path(&ed) {
+            let ahead = at.forward().as_vec3();
+            for (k, q) in x.world_points().into_iter().enumerate() {
+                let q = Vec3::from(q);
+                if (q - at.translation()).dot(ahead) <= 0.1 {
+                    continue;
+                }
+                let Ok(sq) = camera.world_to_viewport(at, q) else { continue };
+                let dist = (sq - cursor).length();
+                if dist < 9.0 && edge.is_none_or(|(e, _)| dist <= e + 3.0) {
+                    edge = Some((dist, Sel::PathPoint(pid, k)));
                 }
             }
         }
@@ -2654,6 +2895,15 @@ pub fn editor_draw(ed: Res<Editor>, play: Option<Res<PlayState>>, mut gizmos: Gi
             }
         }
     }
+    // The walking paths: a line along the middle (gold while the path or one of its points is picked).
+    for (id, p) in &ed.edits.pieces {
+        let Piece::Path(x) = p else { continue };
+        let picked = ed.is_picked(Sel::Piece(*id)) || matches!(ed.selected, Some(Sel::PathPoint(i, _)) if i == *id);
+        let color = if picked { PICKED } else { PATH_COLOR };
+        for w in x.curve(0.5).windows(2) {
+            gizmos.line(Vec3::from(w[0]) + Vec3::Y * 0.1, Vec3::from(w[1]) + Vec3::Y * 0.1, color);
+        }
+    }
     let object_box = |i: u32| -> Option<[Vec3; 8]> {
         let m = Mat4::from_cols_array(&play.object_matrix(ed.pack, i as usize)?);
         let (lo, size) = play.world.objects.get(i as usize)?.as_ref()?.mesh_box?;
@@ -2726,6 +2976,22 @@ pub fn editor_draw(ed: Res<Editor>, play: Option<Res<PlayState>>, mut gizmos: Gi
             handles.line(o, o + ui::AXES[k + 3] * len * 0.75, Color::srgb(0.62, 0.62, 0.62));
         }
         handles.cube(Transform::from_translation(o).with_scale(Vec3::splat(len * 0.22)), Color::srgb(0.85, 0.85, 0.85));
+    }
+    // The picked path's points: squares about 10 pixels across facing the camera, over everything (the picked one
+    // yellow), with lines between them.
+    if let Some((_, k, x)) = picked_path(&ed) {
+        let pts: Vec<Vec3> = x.world_points().into_iter().map(Vec3::from).collect();
+        for (i, q) in pts.iter().enumerate() {
+            let px = match (camera.world_to_viewport(cam, *q), camera.world_to_viewport(cam, *q + cam.right().as_vec3())) {
+                (Ok(a), Ok(b)) => (b - a).length().max(1e-3),
+                _ => continue,
+            };
+            let col = if k == Some(i) { LIT } else { Color::WHITE };
+            handles.rect(Isometry3d::new(*q, cam.rotation()), Vec2::splat(10.0 / px), col);
+            if let Some(n) = pts.get(i + 1).or(if x.closed { pts.first() } else { None }) {
+                handles.line(*q, *n, Color::srgba(1.0, 1.0, 1.0, 0.35));
+            }
+        }
     }
     let Some(f) = ed.frame(play, camera, cam) else { return };
     let lit = ed.drag.as_ref().filter(|d| d.on_handle).map(|d| d.handle).or(ed.hover);
@@ -2832,6 +3098,89 @@ pub fn sync_solids(
         };
         commands.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(stone.clone()), Transform::from_translation(at).with_rotation(rot), SolidPart));
     }
+}
+
+/// A walking path's drawn strip (this build's own look).
+#[derive(Component)]
+pub struct PathPart;
+
+/// The current world's walking paths, drawn on the ground in play as in the editor; built again whenever they change.
+#[allow(clippy::too_many_arguments)]
+pub fn sync_paths(
+    mut commands: Commands,
+    play: Option<Res<PlayState>>,
+    parts: Query<Entity, With<PathPart>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut images: ResMut<Assets<Image>>,
+    mut built: Local<(u32, std::collections::BTreeMap<u32, WalkPath>)>,
+    mut looks: Local<HashMap<u32, Handle<StandardMaterial>>>,
+) {
+    let Some(play) = play else { return };
+    let w = &play.play.world;
+    if built.0 == w.pack && built.1 == w.user_paths {
+        return;
+    }
+    *built = (w.pack, w.user_paths.clone());
+    for e in &parts {
+        commands.entity(e).despawn();
+    }
+    for x in w.user_paths.values() {
+        let material = looks.entry(x.look).or_insert_with(|| crate::quest_view::path_material(&mut materials, &mut images, x.look)).clone();
+        let floor = |px: f32, pz: f32, ceiling: f32| {
+            let h = w.probe_level(px, pz, ceiling);
+            h.found.then_some(h.height)
+        };
+        if let Some(mesh) = path_mesh(x, floor) {
+            commands.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(material), Transform::IDENTITY, bevy::light::NotShadowCaster, PathPart));
+        }
+    }
+}
+
+/// A path's strip: five corners across it on every half unit of its curve, each on the ground under it (`floor`; at the
+/// curve's own height where there is none) and a little above it, so the strip lies over hills. Its picture runs along
+/// it one width to a repeat (`quest_view::path_material`), its edges at the strip's sides.
+fn path_mesh(x: &WalkPath, floor: impl Fn(f32, f32, f32) -> Option<f32>) -> Option<Mesh> {
+    use bevy::asset::RenderAssetUsages;
+    use bevy::mesh::{Indices, PrimitiveTopology};
+    const COLS: usize = 5;
+    let c: Vec<Vec3> = x.curve(0.5).into_iter().map(Vec3::from).collect();
+    let n = c.len();
+    if n < 2 {
+        return None;
+    }
+    let (mut pos, mut nor, mut uv, mut ix) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let mut along = 0.0f32;
+    for i in 0..n {
+        // The way along at this row, from the rows either side (a loop's two ends are one row).
+        let (prev, next) = if x.closed && (i == 0 || i == n - 1) { (c[n - 2], c[1]) } else { (c[i.saturating_sub(1)], c[(i + 1).min(n - 1)]) };
+        let t = Vec3::new(next.x - prev.x, 0.0, next.z - prev.z).normalize_or(Vec3::Z);
+        let across = Vec3::new(t.z, 0.0, -t.x);
+        if i > 0 {
+            along += Vec3::new(c[i].x - c[i - 1].x, 0.0, c[i].z - c[i - 1].z).length();
+        }
+        for k in 0..COLS {
+            let s = k as f32 / (COLS - 1) as f32;
+            let q = c[i] + across * (s - 0.5) * x.width;
+            let y = floor(q.x, q.z, c[i].y + 6.0).unwrap_or(c[i].y) + 0.04;
+            pos.push([q.x, y, q.z]);
+            nor.push([0.0, 1.0, 0.0]);
+            uv.push([s, along / x.width]);
+        }
+    }
+    for i in 0..n - 1 {
+        for k in 0..COLS - 1 {
+            let a = (i * COLS + k) as u32;
+            let b = a + COLS as u32;
+            ix.extend([a, b, a + 1, a + 1, b, b + 1]);
+        }
+    }
+    let mut m = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
+    m.insert_attribute(Mesh::ATTRIBUTE_POSITION, pos);
+    m.insert_attribute(Mesh::ATTRIBUTE_NORMAL, nor);
+    m.insert_attribute(Mesh::ATTRIBUTE_UV_0, uv);
+    m.insert_indices(Indices::U32(ix));
+    Some(m)
 }
 
 /// NEOPETS_EDITOR_TEST="9:at 0.5 0.6;9.2:down;9.6:at 0.55 0.6;10:up;11:wheel 1;12:box" (diagnostic): the editor's

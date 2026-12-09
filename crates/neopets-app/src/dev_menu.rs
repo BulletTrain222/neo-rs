@@ -847,6 +847,17 @@ pub fn dev_input(keys: Res<ButtonInput<KeyCode>>, gamepads: Query<&Gamepad>, bin
             info!("{}", play.play.enter_reed_field());
         }
     }
+    // editor:begin
+    // NEOPETS_DEV_KILLAT=T: the developer menu's enemy defeat once play reaches tick T (diagnostic, for the level
+    // editor's defeat events).
+    if let Some(t) = std::env::var("NEOPETS_DEV_KILLAT").ok().and_then(|v| v.trim().parse::<u64>().ok()) {
+        static KILL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if play.play.ticks >= t && !KILL.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            let (tick, n) = (play.play.ticks, play.play.dev_kill_enemies());
+            info!("developer kill on tick {tick}: {n} enemies hit");
+        }
+    }
+    // editor:end
     // NEOPETS_DEV_BOSS=n: the boss fight request for boss n, once, a second in (diagnostic).
     if *frames == 60 {
         if let Some(n) = std::env::var("NEOPETS_DEV_BOSS").ok().and_then(|v| v.parse::<usize>().ok()).filter(|&n| n < crate::play::BOSSES.len()) {

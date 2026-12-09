@@ -252,9 +252,10 @@ def main():
     write_tree(files, a.out)
     print(f"{len(files)} files in {a.out} (from {a.rev}); no editor left")
     if a.build:
-        # This folder's target: the dependencies are built once for both (the copy's own crates sit at other paths,
-        # so Cargo keeps them apart).
-        env = dict(os.environ, CARGO_TARGET_DIR=os.path.join(ROOT, "target"))
+        # A target folder of its own: Cargo names a path crate's build by the crate's place in its workspace, so the
+        # copy's crates would take the place of this folder's in a shared one, and a later build here would think the
+        # copy's (with no editor) were still current (that happened on 2026-12-08).
+        env = dict(os.environ, CARGO_TARGET_DIR=os.path.join(ROOT, "target", "public-copy"))
         cargo = os.path.join(a.out, "scripts", "cargo.cmd")
         r = subprocess.run(["cmd", "/c", cargo, "check", "--workspace", "--all-targets", "--message-format", "short"], cwd=a.out, env=env, capture_output=True)
         text = (r.stdout + r.stderr).decode("utf-8", errors="replace")
