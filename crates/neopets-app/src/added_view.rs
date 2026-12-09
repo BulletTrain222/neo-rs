@@ -157,6 +157,18 @@ pub fn sync_added_models(
     }
 }
 
+/// World `pack`'s character light sets and whole-world haze (`play::quests::WorldLook`).
+fn read_world_look(archive: &mut crate::Archive, pack: u32) -> Option<crate::play::quests::WorldLook> {
+    let bytes = archive.index.read(&mut archive.disc, pack).ok()?;
+    let chain = neopets_data::resource::walk_chunks(&bytes, None).ok()?;
+    let lights = neopets_data::light::light_sets(&bytes, &chain.chunks).iter().map(crate::play::light_record).collect();
+    let haze = neopets_data::atmosphere::zones(&bytes, &chain.chunks)
+        .into_iter()
+        .find(|z| z.points.is_empty() && z.key == 0)
+        .map(|z| neopets_sim::atmosphere::Zone { a: z.a, b: z.b, depth: z.depth, key: 0, centre: z.centre, radius: z.radius, points: Vec::new(), closed: z.closed });
+    Some(crate::play::quests::WorldLook { lights, haze })
+}
+
 /// The solid parts of placed object `object` of world `pack` (`play::quests::ModelSolid`): its header and its floors.
 fn read_model_solid(archive: &mut crate::Archive, pack: u32, object: u32) -> Option<crate::play::quests::ModelSolid> {
     let bytes = archive.index.read(&mut archive.disc, pack).ok()?;
@@ -272,6 +284,15 @@ pub fn sync_chests(
                     println!("      MODEL {} {}: {boxes} boxes and spheres, {cyls} cylinders, floors {floor}", key.0, key.1);
                 }
                 play.bypass_change_detection().play.model_solids.insert(key, s.map(Arc::new));
+            }
+        }
+        for pack in play.play.wanted_looks() {
+            if !play.play.world_looks.contains_key(&pack) {
+                let look = read_world_look(&mut archive, pack);
+                if look.is_none() {
+                    warn!("level editor: world {pack} has no lights or haze to take");
+                }
+                play.bypass_change_detection().play.world_looks.insert(pack, look.map(Arc::new));
             }
         }
         for c in want.values() {

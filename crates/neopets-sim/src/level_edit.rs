@@ -303,6 +303,13 @@ pub enum Action {
     Place { id: u32, point: u32 },
     /// A character the user added or the hero (`who`) turns to face another or the hero (`at`).
     Face { who: Option<u32>, at: Option<u32> },
+    /// One of the game's sound cues (its main sound bank), once: heard from point `at` of this world, or everywhere.
+    Sound { cue: u32, at: Option<u32> },
+    /// The world's haze changes to this one (or to none) at once, for the rest of the visit.
+    Haze(Haze),
+    /// A model the user added moves to point `point` of this world (its place and turn) over `seconds` (0: at once),
+    /// for the rest of the visit; with `wait`, the actions after it wait until it gets there.
+    Move { id: u32, point: u32, seconds: f32, wait: bool },
 }
 
 /// How many movies the game's table names (SPEC-0026 Movie name table).
@@ -571,12 +578,96 @@ pub struct NewLevel {
     /// The music: a world's music key on the disc (its type-1001 record's), played as in that world; None for the
     /// game's default row.
     pub music: Option<i32>,
+    /// The character lights: a disc world's light sets (its pack), taken as that world has them; None for none.
+    pub light: Option<u32>,
+    /// The haze over the world; None for none.
+    pub haze: Option<Haze>,
 }
 
 impl Default for NewLevel {
     fn default() -> Self {
-        NewLevel { name: String::new(), ground: 1, sky: 1, music: None }
+        NewLevel { name: String::new(), ground: 1, sky: 1, music: None, light: None, haze: None }
     }
+}
+
+/// A haze, as the game's atmosphere zone records give one (a depth haze toward a colour and a tint over the whole
+/// picture, SPEC-0046 Sky domes and haze.rs): a disc world's own, or this file's.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Haze {
+    /// Disc world `pack`'s whole-world haze (its first zone with no outline and no gate).
+    From(u32),
+    /// The depth haze's colour (0 to 255) and strength (0 to 1), its depth (0: the game's default; the disc's
+    /// worlds use large numbers, about 1,000,000), and the tint's colour and strength (0: no tint).
+    Own { colour: [u8; 3], strength: f32, depth: f32, tint: [u8; 3], tint_strength: f32 },
+    /// No haze (an event's `haze off`).
+    Off,
+}
+
+/// A haze as the file writes it (`haze ...`).
+pub fn haze_text(h: &Haze) -> String {
+    match h {
+        Haze::From(p) => format!("haze {p}"),
+        Haze::Off => "haze off".into(),
+        Haze::Own { colour: [r, g, b], strength, depth, tint: [tr, tg, tb], tint_strength } => {
+            let mut s = format!("haze {r} {g} {b} {strength}");
+            if *depth > 0.0 {
+                s.push_str(&format!(" depth {depth}"));
+            }
+            if *tint_strength > 0.0 {
+                s.push_str(&format!(" tint {tr} {tg} {tb} {tint_strength}"));
+            }
+            s
+        }
+    }
+}
+
+/// `off`, a disc world's pack, or `R G B STRENGTH [depth D] [tint R G B STRENGTH]`.
+fn read_haze(c: &mut Cursor) -> Result<Haze, String> {
+    if c.peek_bare() == Some("off") {
+        c.at += 1;
+        return Ok(Haze::Off);
+    }
+    let first: u32 = c.number("a disc world, or a colour (red green blue strength)")?;
+    if !c.peek_bare().is_some_and(|w| w.parse::<f32>().is_ok()) {
+        return Ok(Haze::From(first));
+    }
+    let byte = |v: u32| u8::try_from(v).map_err(|_| "a colour is three numbers 0 to 255".to_string());
+    let mut colour = [byte(first)?, 0, 0];
+    colour[1] = byte(c.number("the green")?)?;
+    colour[2] = byte(c.number("the blue")?)?;
+    let strength = c.float("the strength (0 to 1)")?;
+    let (mut depth, mut tint, mut tint_strength) = (0.0, [0u8; 3], 0.0);
+    loop {
+        match c.peek_bare() {
+            Some("depth") => {
+                c.at += 1;
+                depth = c.float("the depth")?;
+            }
+            Some("tint") => {
+                c.at += 1;
+                for t in tint.iter_mut() {
+                    *t = byte(c.number("the tint's colour")?)?;
+                }
+                tint_strength = c.float("the tint's strength (0 to 1)")?;
+            }
+            _ => break,
+        }
+    }
+    if !(0.0..=1.0).contains(&strength) || !(0.0..=1.0).contains(&tint_strength) {
+        return Err("a haze's strengths are 0 to 1".into());
+    }
+    if !depth.is_finite() || depth < 0.0 {
+        return Err("a haze's depth is 0 (the default) or more".into());
+    }
+    Ok(Haze::Own { colour, strength, depth, tint, tint_strength })
+}
+
+/// A haze written as the file has it after `haze` (`off`, a disc world, or `R G B STRENGTH [depth D] [tint ...]`).
+pub fn haze_from_text(t: &str) -> Result<Haze, String> {
+    let mut c = Cursor { words: words(t)?, at: 0 };
+    let h = read_haze(&mut c)?;
+    c.end()?;
+    Ok(h)
 }
 
 /// The floors a new level can have (this build's own looks: one tiled floor in these colours).
@@ -713,6 +804,12 @@ impl Edits {
             let _ = writeln!(s, "sky {}", level.sky);
             if let Some(m) = level.music {
                 let _ = writeln!(s, "music {m}");
+            }
+            if let Some(p) = level.light {
+                let _ = writeln!(s, "light {p}");
+            }
+            if let Some(h) = &level.haze {
+                let _ = writeln!(s, "{}", haze_text(h));
             }
         }
         if let Some(start) = &self.start {
@@ -935,6 +1032,9 @@ pub fn action_text(a: &Action) -> String {
         Action::Walk { who, point, wait } => format!("walk {} {point}{}", who_text(*who), if *wait { " wait" } else { "" }),
         Action::Place { id, point } => format!("place {id} {point}"),
         Action::Face { who, at } => format!("face {} {}", who_text(*who), who_text(*at)),
+        Action::Sound { cue, at } => format!("sound {cue}{}", at.map_or(String::new(), |p| format!(" {p}"))),
+        Action::Haze(h) => haze_text(h),
+        Action::Move { id, point, seconds, wait } => format!("move {id} {point} {seconds}{}", if *wait { " wait" } else { "" }),
     }
 }
 
@@ -1173,6 +1273,19 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
             let key: i32 = c.number("the music")?;
             c.end()?;
             edits.level.get_or_insert_with(NewLevel::default).music = Some(key);
+        }
+        "light" => {
+            let pack: u32 = c.number("the disc world whose lights it takes")?;
+            c.end()?;
+            edits.level.get_or_insert_with(NewLevel::default).light = Some(pack);
+        }
+        "haze" => {
+            let h = read_haze(&mut c)?;
+            c.end()?;
+            if h == Haze::Off {
+                return Err("a world with no haze has no haze line (haze off is for events)".into());
+            }
+            edits.level.get_or_insert_with(NewLevel::default).haze = Some(h);
         }
         "ground" => {
             let w = c.bare("a ground")?;
@@ -1582,6 +1695,25 @@ fn read_action(c: &mut Cursor) -> Result<Action, String> {
         }
         "place" => Ok(Action::Place { id: c.number("the character's id")?, point: c.number("the point")? }),
         "face" => Ok(Action::Face { who: read_who(c, "who turns (a character's id or hero)")?, at: read_who(c, "who to face (a character's id or hero)")? }),
+        "sound" => {
+            let cue = c.number("the sound")?;
+            let at = if c.peek_bare().is_some_and(|w| w.parse::<u32>().is_ok()) { Some(c.number("the point")?) } else { None };
+            Ok(Action::Sound { cue, at })
+        }
+        "haze" => Ok(Action::Haze(read_haze(c)?)),
+        "move" => {
+            let id = c.number("the model's id")?;
+            let point = c.number("the point")?;
+            let seconds = if c.peek_bare().is_some_and(|w| w.parse::<f32>().is_ok()) { c.float("the seconds")? } else { 1.0 };
+            if !(0.0..=600.0).contains(&seconds) {
+                return Err("a move takes 0 to 600 seconds".into());
+            }
+            let wait = c.peek_bare() == Some("wait");
+            if wait {
+                c.at += 1;
+            }
+            Ok(Action::Move { id, point, seconds, wait })
+        }
         w => Err(format!("\"{w}\" isn't an action")),
     }
 }
@@ -2322,7 +2454,10 @@ pub fn check(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>) {
                 Action::Walk { who: Some(t), .. } | Action::Place { id: t, .. } | Action::Face { who: Some(t), .. } | Action::Face { at: Some(t), .. } if !is(*t, &["character"]) => {
                     err(&mut out, id, format!("event {id} moves or turns {t}, but {} (walk, place and face name an added character or hero)", what(*t)))
                 }
-                Action::Walk { point, .. } | Action::Place { point, .. } if !is(*point, &["point"]) => {
+                Action::Move { id: t, .. } if !is(*t, &["model"]) => {
+                    err(&mut out, id, format!("event {id} moves {t}, but {} (move names an added model; characters walk)", what(*t)))
+                }
+                Action::Walk { point, .. } | Action::Place { point, .. } | Action::Move { point, .. } | Action::Sound { at: Some(point), .. } if !is(*point, &["point"]) => {
                     err(&mut out, id, format!("event {id} sends someone to point {point}, but {} (add a point line: point {point} at X Y Z turn YAW 0 0)", what(*point)))
                 }
                 Action::Camera { id: c, .. } | Action::Glide { id: c, .. } if !is(*c, &["camera"]) => {
@@ -2454,11 +2589,14 @@ event 4 box at 5 1 5 size 2 2 2 once if flag 300 off do show 2; flag 300 on; tex
             Action::Walk { .. } => 22,
             Action::Place { .. } => 23,
             Action::Face { .. } => 24,
+            Action::Sound { .. } => 25,
+            Action::Haze(_) => 26,
+            Action::Move { .. } => 27,
         };
         let examples = [
             "warp 909 0", "go 909 0", "text \"a\"", "say \"a\" \"b\"", "show 1", "hide 1", "flag 1 on", "set a 1", "add a 1", "give 1 1", "take 1 1",
             "money 5", "heal", "quest \"a\" \"b\"", "done \"a\"", "wait 1", "save", "line 909 0", "camera 1 look", "glide 1 2", "camera off", "movie 1",
-            "walk 1 2 wait", "place 1 2", "face hero 1",
+            "walk 1 2 wait", "place 1 2", "face hero 1", "sound 3 2", "haze 120 130 140 0.5", "move 1 2 1.5 wait",
         ];
         let mut seen = std::collections::BTreeSet::new();
         for e in examples {
@@ -2468,7 +2606,52 @@ event 4 box at 5 1 5 size 2 2 2 once if flag 300 off do show 2; flag 300 on; tex
             seen.insert(kind(&ev.actions[0]));
             assert!(has(e.split(' ').next().unwrap_or("")), "the guide has no `{e}`");
         }
-        assert_eq!(seen.len(), 25, "an action is missing from the list");
+        assert_eq!(seen.len(), 28, "an action is missing from the list");
+    }
+
+    #[test]
+    fn sounds_hazes_and_moves_read_write_and_check() {
+        let text = "neo-rs level 1
+name \"Mist\"
+ground grass
+sky 1
+light 909
+haze 120 130 140 0.5 depth 900000 tint 255 200 100 0.25
+add 1 model 909 4 at 0 0 5
+point 2 at 0 3 5 turn 90 0 0
+event 3 enter once do sound 7 2; sound 8; haze off; haze 909; move 1 2 2.5 wait; move 1 2; move 2 2 0; sound 5 9
+";
+        let (edits, errors) = Edits::parse(text);
+        assert!(errors.is_empty(), "{errors:?}");
+        let level = edits.level.clone().unwrap();
+        assert_eq!(level.light, Some(909));
+        assert_eq!(level.haze, Some(Haze::Own { colour: [120, 130, 140], strength: 0.5, depth: 900000.0, tint: [255, 200, 100], tint_strength: 0.25 }));
+        let Some(Piece::Event(e)) = edits.pieces.get(&3) else { panic!() };
+        assert_eq!(
+            e.actions,
+            vec![
+                Action::Sound { cue: 7, at: Some(2) },
+                Action::Sound { cue: 8, at: None },
+                Action::Haze(Haze::Off),
+                Action::Haze(Haze::From(909)),
+                Action::Move { id: 1, point: 2, seconds: 2.5, wait: true },
+                Action::Move { id: 1, point: 2, seconds: 1.0, wait: false },
+                Action::Move { id: 2, point: 2, seconds: 0.0, wait: false },
+                Action::Sound { cue: 5, at: Some(9) },
+            ]
+        );
+        // Written and read back the same.
+        let (again, errors) = Edits::parse(&edits.write());
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(again, edits);
+        // Moving a point, or to a point that isn't one, is a problem.
+        let (_, problems) = check(text, 909, false);
+        let has = |w: &str| problems.iter().any(|p| p.message.contains(w));
+        assert!(has("moves 2") && has("point 9"), "{problems:#?}");
+        // A world haze can't be off, and strengths are 0 to 1.
+        assert!(!Edits::parse("neo-rs level 1\nhaze off\n").1.is_empty());
+        assert!(!Edits::parse("neo-rs level 1\nhaze 1 2 3 4\n").1.is_empty());
+        assert!(!Edits::parse("neo-rs level 1\nhaze 300 2 3 0.5\n").1.is_empty());
     }
 
     #[test]
@@ -2577,7 +2760,7 @@ bogus 13
     fn reads_every_kind_of_line() {
         let (e, errors) = Edits::parse(SAMPLE);
         assert_eq!(errors, vec![]);
-        assert_eq!(e.level, Some(NewLevel { name: "Reed \"field\" west".into(), ground: 2, sky: 3, music: None }));
+        assert_eq!(e.level, Some(NewLevel { name: "Reed \"field\" west".into(), ground: 2, sky: 3, music: None, light: None, haze: None }));
         assert_eq!(e.start.unwrap().turn, [180.0, 0.0, 0.0]);
         assert_eq!(e.objects[&12].place.unwrap().at, [10.5, 0.0, -3.25]);
         assert!(!e.objects[&12].hidden);
@@ -2957,7 +3140,7 @@ event 11 enter once do flag 742 on
 
     #[test]
     fn a_new_world_reads_back() {
-        let e = Edits { level: Some(NewLevel { name: "Snow Hill".into(), ground: 3, sky: 2, music: None }), start: Some(Place::default()), ..Edits::default() };
+        let e = Edits { level: Some(NewLevel { name: "Snow Hill".into(), ground: 3, sky: 2, music: None, light: None, haze: None }), start: Some(Place::default()), ..Edits::default() };
         let text = e.write();
         assert!(text.contains("name \"Snow Hill\"\nground snow\nsky 2\nstart\n"), "{text}");
         let (again, errors) = Edits::parse(&text);

@@ -172,6 +172,11 @@ pub struct World {
     /// The level editor's added disc models that are shown at their own size, with what makes them solid: each
     /// one's pose (its place against the disc object's rest matrix, both with unit axes) and its source's parts.
     pub user_models: Vec<(ground::OwnerPose, std::sync::Arc<quests::ModelSolid>)>,
+    /// The haze an event set (`haze`), for the rest of the visit; the lights and haze put on this world from its
+    /// file and events (what they were made from); the models events are moving.
+    pub event_haze: Option<neopets_sim::level_edit::Haze>,
+    pub user_look: Option<(Option<u32>, Option<neopets_sim::level_edit::Haze>)>,
+    pub added_moves: Vec<quests::AddedMove>,
     /// The level editor's event areas here, by id, and which of them the hero is in and has set off since the world
     /// loaded (`Play::events_step`).
     pub user_events: std::collections::BTreeMap<u32, neopets_sim::level_edit::Event>,
@@ -368,6 +373,9 @@ impl World {
             user_boxes: Vec::new(),
             user_solids: Vec::new(),
             user_models: Vec::new(),
+            event_haze: None,
+            user_look: None,
+            added_moves: Vec::new(),
             user_events: Default::default(),
             event_run: Default::default(),
             user_points: Default::default(),
@@ -522,6 +530,9 @@ impl World {
             user_boxes: Vec::new(),
             user_solids: Vec::new(),
             user_models: Vec::new(),
+            event_haze: None,
+            user_look: None,
+            added_moves: Vec::new(),
             user_events: Default::default(),
             event_run: Default::default(),
             user_points: Default::default(),
@@ -2643,6 +2654,9 @@ pub struct Play {
     /// The added disc models' solid parts by (world, object), read from the disc when first wanted (None: no such
     /// object).
     pub model_solids: HashMap<(u32, u32), Option<std::sync::Arc<quests::ModelSolid>>>,
+    /// Disc worlds' character lights and whole-world haze by pack, read when a world's file or event names them
+    /// (None: no such world).
+    pub world_looks: HashMap<u32, Option<std::sync::Arc<quests::WorldLook>>>,
     /// The disc breakables the level editor's are made from, by (world, number), read by the app when first wanted.
     pub break_sources: HashMap<(u32, u32), Option<std::sync::Arc<neopets_data::world::Breakable>>>,
     /// The other worlds' text the events show lines of, read by the app when first wanted (None: the world has none);
@@ -3504,6 +3518,7 @@ impl Play {
             chest_drop: None,
             chest_sources: HashMap::new(),
             model_solids: HashMap::new(),
+            world_looks: HashMap::new(),
             break_sources: HashMap::new(),
             line_sources: HashMap::new(),
             line_wait: 0,
@@ -15361,8 +15376,10 @@ impl Play {
             // editor:begin
             // The level editor's event areas, after the level's own triggers.
             self.events_step();
-            // Its added disc models' walls and floors, where they stand now.
+            // Its added disc models' walls and floors, where they stand now (and where events move them).
             self.user_models_step();
+            // Its worlds' lights and haze.
+            self.user_looks_step();
             // editor:end
         }
         if std::env::var_os("NEOPETS_TRACE_NPCWALK").is_some() {
@@ -28398,7 +28415,7 @@ pub fn with_skin_override(mut slots: [[f32; 3]; 15], on: bool) -> [[f32; 3]; 15]
 }
 
 /// A light-set record of the disc as the sim's record (SPEC-0028 section 2).
-fn light_record(r: &neopets_data::light::LightRecord) -> neopets_sim::charlight::Record {
+pub(crate) fn light_record(r: &neopets_data::light::LightRecord) -> neopets_sim::charlight::Record {
     let e = |x: &neopets_data::light::LightEntry| neopets_sim::charlight::Entry {
         position: x.position,
         direction: x.direction,

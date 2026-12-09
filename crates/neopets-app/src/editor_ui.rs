@@ -152,6 +152,8 @@ pub(crate) enum Hit {
     PathDel,
     Walks,
     WorldMusic,
+    WorldLight,
+    WorldHaze,
     Rename,
     /// The + menu's invisible wall, and the Solid section's "Drawn in the game".
     CreateWall,
@@ -219,6 +221,8 @@ pub(crate) enum Txt {
     PathPoints,
     Walks,
     WorldMusic,
+    WorldLight,
+    WorldHaze,
     SolidSeen,
     DoorBy,
     DoorWorld,
@@ -649,6 +653,14 @@ pub(crate) fn spawn(commands: &mut Commands) {
                     t.spawn(line()).with_children(|r| {
                         label(r, "Music");
                         button(r, "", Hit::WorldMusic, Some(Txt::WorldMusic));
+                    });
+                    t.spawn(line()).with_children(|r| {
+                        label(r, "Light");
+                        button(r, "", Hit::WorldLight, Some(Txt::WorldLight));
+                    });
+                    t.spawn(line()).with_children(|r| {
+                        label(r, "Haze");
+                        button(r, "", Hit::WorldHaze, Some(Txt::WorldHaze));
                     });
                     t.spawn(line()).with_children(|r| {
                         button(r, "Start here", Hit::WorldStart, None);
@@ -1558,6 +1570,15 @@ fn action_text(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::Ad
         (EvAction::Place { id, .. }, false) => (format!("{id}  {}", thing_name(ed, play, win, *id)), false),
         (EvAction::Walk { point, wait, .. }, true) => (format!("to point {point}{}", if *wait { ", waiting" } else { "" }), false),
         (EvAction::Place { point, .. }, true) => (format!("on point {point}"), false),
+        (EvAction::Sound { cue, .. }, false) => (format!("sound {cue}"), false),
+        (EvAction::Sound { at, .. }, true) => (at.map_or("heard everywhere".to_string(), |p| format!("from point {p}")), false),
+        (EvAction::Haze(h), false) => (match h {
+            neopets_sim::level_edit::Haze::Off => "no haze".to_string(),
+            neopets_sim::level_edit::Haze::From(p) => format!("{}'s haze", win.hazes.iter().find(|(w, _)| w == p).map_or(format!("world {p}"), |(_, a)| a.clone())),
+            h => neopets_sim::level_edit::haze_text(h).trim_start_matches("haze ").to_string(),
+        }, false),
+        (EvAction::Move { id, .. }, false) => (format!("{id}  {}", thing_name(ed, play, win, *id)), false),
+        (EvAction::Move { point, seconds, wait, .. }, true) => (format!("to point {point} over {seconds} s{}", if *wait { ", waiting" } else { "" }), false),
         _ => (String::new(), true),
     }
 }
@@ -1920,6 +1941,8 @@ pub fn ui_input(
         },
         Hit::Walks => next_walk(&mut ed, play),
         Hit::WorldMusic => next_music(&mut ed, play, &win),
+        Hit::WorldLight => next_light(&mut ed, play, &win),
+        Hit::WorldHaze => next_haze(&mut ed, play, &win),
         Hit::Rename => {
             if let Some(sel @ (Sel::Piece(_) | Sel::PathPoint(..))) = ed.selected {
                 if !matches!(ed.ev_typing, Some((EvField::Name, _))) {
@@ -2101,6 +2124,44 @@ pub(crate) fn next_music(ed: &mut Editor, play: &mut crate::play::Play, win: &cr
     world_change(ed, play, |l, _| l.music = next);
     let name = next.and_then(|k| win.musics.iter().find(|(m, _)| *m == k)).map_or("the game's default".to_string(), |(_, a)| format!("like {a}"));
     ed.say(format!("Music: {name}"));
+}
+
+/// The World section's Light: none, then each world with character lights the disc has been read for, in turn.
+pub(crate) fn next_light(ed: &mut Editor, play: &mut crate::play::Play, win: &crate::level_add::AddWindow) {
+    let keys: Vec<u32> = win.lights.iter().map(|(k, _)| *k).collect();
+    if keys.is_empty() {
+        ed.say("The worlds' lights are still being read from the disc");
+        return;
+    }
+    let now = ed.edits.level.as_ref().and_then(|l| l.light);
+    let next = match now.and_then(|m| keys.iter().position(|k| *k == m)) {
+        None if now.is_some() => None,
+        None => Some(keys[0]),
+        Some(i) => keys.get(i + 1).copied(),
+    };
+    world_change(ed, play, |l, _| l.light = next);
+    let name = next.and_then(|k| win.lights.iter().find(|(m, _)| *m == k)).map_or("none".to_string(), |(_, a)| format!("characters lit like {a}"));
+    ed.say(format!("Light: {name}"));
+}
+
+/// The World section's Haze: none, then each world with a whole-world haze the disc has been read for, in turn (a
+/// haze of the file's own colour is typed in the file).
+pub(crate) fn next_haze(ed: &mut Editor, play: &mut crate::play::Play, win: &crate::level_add::AddWindow) {
+    use neopets_sim::level_edit::Haze;
+    let keys: Vec<u32> = win.hazes.iter().map(|(k, _)| *k).collect();
+    if keys.is_empty() {
+        ed.say("The worlds' hazes are still being read from the disc");
+        return;
+    }
+    let now = ed.edits.level.as_ref().and_then(|l| l.haze);
+    let next = match now {
+        None => Some(keys[0]),
+        Some(Haze::From(m)) => keys.iter().position(|k| *k == m).and_then(|i| keys.get(i + 1).copied()),
+        Some(_) => None,
+    };
+    world_change(ed, play, |l, _| l.haze = next.map(Haze::From));
+    let name = next.and_then(|k| win.hazes.iter().find(|(m, _)| *m == k)).map_or("none".to_string(), |(_, a)| format!("like {a}"));
+    ed.say(format!("Haze: {name}"));
 }
 
 /// The camera moved by `by` along its view toward the point it turns about, which comes no nearer than half a unit.
@@ -2357,6 +2418,15 @@ pub fn ui_show(
                 None => ("The game's default".to_string(), TEXT),
                 Some(k) => (win.musics.iter().find(|(m, _)| *m == k).map_or(format!("Music {k}"), |(_, area)| format!("Like {area}")), TEXT),
             },
+            Txt::WorldLight => match ed.edits.level.as_ref().and_then(|l| l.light) {
+                None => ("None".to_string(), TEXT),
+                Some(k) => (win.lights.iter().find(|(m, _)| *m == k).map_or(format!("World {k}"), |(_, area)| format!("Like {area}")), TEXT),
+            },
+            Txt::WorldHaze => match ed.edits.level.as_ref().and_then(|l| l.haze) {
+                None | Some(neopets_sim::level_edit::Haze::Off) => ("None".to_string(), TEXT),
+                Some(neopets_sim::level_edit::Haze::From(k)) => (win.hazes.iter().find(|(m, _)| *m == k).map_or(format!("World {k}"), |(_, area)| format!("Like {area}")), TEXT),
+                Some(_) => ("Its own (in the file)".to_string(), TEXT),
+            },
             Txt::DoorBy => (
                 match picked_door(ed).map(|(_, d)| d.to.clone()) {
                     Some(EvAction::Warp { .. }) => "An entry record (the game's)".to_string(),
@@ -2525,7 +2595,7 @@ pub fn ui_show(
             Hit::Create => pressed(ui.menu),
             Hit::Pivot | Hit::Space | Hit::Play | Hit::Step | Hit::Close | Hit::Reset | Hit::Floor | Hit::Copy | Hit::Delete => pressed(false),
             Hit::EvShape | Hit::EvOnce | Hit::ActKind(_) | Hit::ActDel(_) | Hit::ActAdd | Hit::TestKind(_) | Hit::TestOp(_) | Hit::TestDel(_) | Hit::TestAdd | Hit::CreateEventWhen | Hit::CreatePoint | Hit::CreateWorld | Hit::WorldGround | Hit::WorldSky | Hit::WorldStart => pressed(false),
-            Hit::PathLook | Hit::PathLoop | Hit::PathAdd | Hit::PathDel | Hit::Walks | Hit::WorldMusic | Hit::SolidSeen => pressed(false),
+            Hit::PathLook | Hit::PathLoop | Hit::PathAdd | Hit::PathDel | Hit::Walks | Hit::WorldMusic | Hit::WorldLight | Hit::WorldHaze | Hit::SolidSeen => pressed(false),
             Hit::DoorBy | Hit::DoorPrompt | Hit::ChestBack | Hit::ChestOn | Hit::ChestGives | Hit::BreakOnce | Hit::HillShape | Hit::WaterKind | Hit::WaterBack | Hit::CamAlign | Hit::CamView => pressed(false),
             Hit::WorldName | Hit::EvTarget | Hit::TestA(_) | Hit::TestB(_) | Hit::ActA(_) | Hit::ActB(_) | Hit::Rename | Hit::PathWidth | Hit::CamFov | Hit::DoorWorld | Hit::DoorWhere | Hit::ChestA | Hit::ChestB => {
                 let field = match *h {

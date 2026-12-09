@@ -274,7 +274,26 @@ impl Catalog {
                 }
             }
         }
+        let lights: BTreeSet<u32> = self.numbers("light", 1).into_iter().map(|v| v[0]).collect();
+        let hazes: BTreeSet<u32> = self.numbers("haze", 1).into_iter().map(|v| v[0]).collect();
+        let sounds = self.lines.iter().find_map(|l| l.strip_prefix("sound 0 to ")?.split(':').next()?.trim().parse::<u32>().ok());
+        for (&id, p) in &edits.pieces {
+            let le::Piece::Event(e) = p else { continue };
+            for a in &e.actions {
+                match a {
+                    le::Action::Haze(le::Haze::From(w)) if !hazes.contains(w) => err(id, format!("event {id} takes world {w}'s haze, which has none (--level-catalog haze)")),
+                    le::Action::Sound { cue, .. } if sounds.is_some_and(|n| *cue > n) => err(id, format!("event {id} plays sound {cue}; the sounds are 0 to {} (--level-catalog sound)", sounds.unwrap_or(0))),
+                    _ => {}
+                }
+            }
+        }
         out.extend(unseen);
+        if let Some(p) = edits.level.as_ref().and_then(|l| l.light).filter(|p| !lights.contains(p)) {
+            out.push(le::Problem { line: 0, error: true, message: format!("light {p}: world {p} has no character lights (--level-catalog light)") });
+        }
+        if let Some(le::Haze::From(p)) = edits.level.as_ref().and_then(|l| l.haze).filter(|h| !matches!(h, le::Haze::From(p) if hazes.contains(p))) {
+            out.push(le::Problem { line: 0, error: true, message: format!("haze {p}: world {p} has no haze (--level-catalog haze)") });
+        }
         if let Some(key) = edits.level.as_ref().and_then(|l| l.music) {
             if !music.contains(&(key as u32)) {
                 out.push(le::Problem { line: 0, error: true, message: format!("music {key} isn't one of the disc's music records (--level-catalog music)") });
@@ -312,6 +331,12 @@ fn build() -> Result<Vec<String>, String> {
             }
         }));
         tail.extend(w.chests.iter().map(|g| format!("chest {pack} {g} ({area})")));
+        if w.lights {
+            out.push(format!("light {pack} ({area})"));
+        }
+        if let Some(h) = &w.haze {
+            out.push(format!("haze {pack} is {} ({area})", le::haze_text(h).trim_start_matches("haze ")));
+        }
         tail.extend(w.sealed.iter().map(|(g, e)| format!("chest {pack} {g} sealed, opened by element {e} ({area})")));
         tail.extend(w.folk.iter().map(|n| format!("townsfolk {pack} {n} ({area})")));
         for &(i, look) in &w.breakables {
@@ -326,6 +351,12 @@ fn build() -> Result<Vec<String>, String> {
         tail.extend(w.lines.iter().enumerate().map(|(n, l)| format!("line {pack} {n} {}", l.replace('\n', " / "))));
     }
     out.extend(music.iter().map(|(k, area)| format!("music {k} ({area})")));
+    // The game's own sound effects: the cues of the block the sound manager's main slot holds.
+    let main = play.sound.slots[neopets_sim::sound::MAIN];
+    let sounds = main.and_then(|b| index.read(&mut disc, b).ok()).and_then(|b| neopets_data::block::Block::parse(&b).ok()).map_or(0, |b| b.cues.len());
+    if sounds > 0 {
+        out.push(format!("sound 0 to {}: the game's own sound effects (no names; try them in an event)", sounds - 1));
+    }
     let mut characters = Vec::new();
     crate::dev_spawn::scan(&mut disc, &index, |list| characters.extend(list));
     out.extend(characters.iter().map(|c| format!("character {} {} {} ({})", c.region, c.ordinal, c.name, c.group.word())));

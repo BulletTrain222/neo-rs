@@ -2053,10 +2053,13 @@ pub(crate) enum DoKind {
     Walk,
     Place,
     Face,
+    Sound,
+    Haze,
+    Move,
 }
 
 impl DoKind {
-    const ALL: [DoKind; 25] = [
+    const ALL: [DoKind; 28] = [
         DoKind::Text,
         DoKind::Say,
         DoKind::Show,
@@ -2082,6 +2085,9 @@ impl DoKind {
         DoKind::Walk,
         DoKind::Place,
         DoKind::Face,
+        DoKind::Sound,
+        DoKind::Haze,
+        DoKind::Move,
     ];
 
     pub(crate) fn of(a: &EvAction) -> DoKind {
@@ -2111,6 +2117,9 @@ impl DoKind {
             EvAction::Walk { .. } => DoKind::Walk,
             EvAction::Place { .. } => DoKind::Place,
             EvAction::Face { .. } => DoKind::Face,
+            EvAction::Sound { .. } => DoKind::Sound,
+            EvAction::Haze(_) => DoKind::Haze,
+            EvAction::Move { .. } => DoKind::Move,
         }
     }
 
@@ -2141,6 +2150,9 @@ impl DoKind {
             DoKind::Walk => "Walk",
             DoKind::Place => "Place",
             DoKind::Face => "Face",
+            DoKind::Sound => "Sound",
+            DoKind::Haze => "Haze",
+            DoKind::Move => "Move",
         }
     }
 
@@ -2174,6 +2186,7 @@ fn new_action(ed: &Editor, kind: DoKind) -> EvAction {
     let character = ed.edits.pieces.iter().find(|(_, p)| matches!(p, Piece::Added(a) if matches!(a.thing, neopets_sim::level_edit::Thing::Character { .. }))).map(|(id, _)| *id);
     let point = ed.edits.pieces.iter().find(|(_, p)| matches!(p, Piece::Point(_))).map_or(0, |(id, _)| *id);
     let cameras: Vec<u32> = ed.edits.pieces.iter().filter(|(_, p)| matches!(p, Piece::Camera(_))).map(|(id, _)| *id).collect();
+    let model = ed.edits.pieces.iter().find(|(_, p)| matches!(p, Piece::Added(a) if matches!(a.thing, neopets_sim::level_edit::Thing::Model { .. }))).map_or(0, |(id, _)| *id);
     let (camera, last_camera) = (cameras.first().copied().unwrap_or(0), cameras.last().copied().unwrap_or(0));
     match kind {
         DoKind::Text => EvAction::Text(String::new()),
@@ -2213,6 +2226,9 @@ fn new_action(ed: &Editor, kind: DoKind) -> EvAction {
         DoKind::Walk => EvAction::Walk { who: character, point, wait: true },
         DoKind::Place => EvAction::Place { id: character.unwrap_or(0), point },
         DoKind::Face => EvAction::Face { who: None, at: character },
+        DoKind::Sound => EvAction::Sound { cue: 0, at: None },
+        DoKind::Haze => EvAction::Haze(neopets_sim::level_edit::Haze::Own { colour: [170, 180, 200], strength: 0.5, depth: 0.0, tint: [0; 3], tint_strength: 0.0 }),
+        DoKind::Move => EvAction::Move { id: model, point, seconds: 1.0, wait: false },
     }
 }
 
@@ -2257,6 +2273,11 @@ pub(crate) fn action_field(a: &EvAction, second: bool) -> Option<(String, Typed)
         (EvAction::Face { at, .. }, true) => (at.map_or("hero".into(), |id| id.to_string()), Words),
         (EvAction::Place { id, .. }, false) => (id.to_string(), Count),
         (EvAction::Walk { point, .. } | EvAction::Place { point, .. }, true) => (point.to_string(), Count),
+        (EvAction::Sound { cue, .. }, false) => (cue.to_string(), Count),
+        (EvAction::Sound { at, .. }, true) => (at.map_or(String::new(), |p| p.to_string()), Words),
+        (EvAction::Haze(h), false) => (neopets_sim::level_edit::haze_text(h).trim_start_matches("haze ").to_string(), Words),
+        (EvAction::Move { id, .. }, false) => (id.to_string(), Count),
+        (EvAction::Move { point, seconds, wait, .. }, true) => (format!("{point} {seconds}{}", if *wait { " wait" } else { "" }), Words),
         _ => return None,
     })
 }
@@ -2317,6 +2338,24 @@ pub(crate) fn set_action_field(a: &mut EvAction, second: bool, text: &str) -> Re
         }
         (EvAction::Place { id, .. }, false) => *id = n(),
         (EvAction::Walk { point: x, .. } | EvAction::Place { point: x, .. }, true) => *x = n(),
+        (EvAction::Sound { cue, .. }, false) => *cue = n(),
+        // A point's id, or nothing (heard everywhere).
+        (EvAction::Sound { at, .. }, true) => {
+            *at = if v.trim().is_empty() { None } else { Some(v.trim().parse::<u32>().map_err(|_| "A point's id, or nothing to be heard everywhere")?) }
+        }
+        (EvAction::Haze(h), false) => *h = neopets_sim::level_edit::haze_from_text(&v).map_err(|_| "off, a disc world, or red green blue (0 to 255) and strength (0 to 1)")?,
+        (EvAction::Move { id, .. }, false) => *id = n(),
+        // The point, then the seconds and wait if wanted.
+        (EvAction::Move { point, seconds, wait, .. }, true) => {
+            let w: Vec<&str> = v.split_whitespace().collect();
+            let bad = "A point, then seconds (0 to 600) and wait if wanted: 2 1.5 wait";
+            *point = w.first().and_then(|t| t.parse().ok()).ok_or(bad)?;
+            *seconds = match w.get(1) {
+                Some(t) if *t != "wait" => t.parse::<f32>().ok().filter(|s| (0.0..=600.0).contains(s)).ok_or(bad)?,
+                _ => 1.0,
+            };
+            *wait = w.len() > 1 && w.last() == Some(&"wait");
+        }
         _ => {}
     }
     Ok(())
@@ -4078,6 +4117,7 @@ pub fn editor_script(
             let p = play.player.loco.position();
             println!("script: hero at {:.2} {:.2} {:.2}", p[0], p[1], p[2]);
         }
+        ["haze"] => println!("script: haze {:?} from {} zones", play.atmos_out, play.world.atmos.len()),
         ["townsfolk"] => {
             let folk = play.townsfolk();
             println!("script: {} townsfolk in world {}", folk.len(), play.world.pack);

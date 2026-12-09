@@ -51,6 +51,9 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
 - `ground stone|grass|sand|snow|dirt|dark`: the floor's look.
 - `sky 1|2|3`.
 - `music KEY`: one of the disc's music records (`--level-catalog music`).
+- `light PACK`: the characters are lit as in disc world PACK (`--level-catalog light`).
+- `haze PACK`, or `haze R G B STRENGTH [depth D] [tint R G B STRENGTH]`: the world's haze, as disc world PACK has it
+  (`--level-catalog haze`) or your own (see the `haze` action).
 - `start at X Y Z turn YAW 0 0`: where the hero arrives.
 
 ### A disc world's own things
@@ -144,6 +147,14 @@ Actions (in order):
   it arrives (at most 20 seconds), otherwise they run while it walks.
 - `place ID POINT`: an added character is put on point POINT at once, facing the point's way.
 - `face ID|hero ID|hero`: the first turns to face the second, at once (`face 4 hero`, `face hero 4`).
+- `sound CUE [POINT]`: one of the game's sound effects, once (`--level-catalog sound` gives how many); with a point
+  it is heard from there (fainter further off), else everywhere. The sounds have no names: try them.
+- `haze off|PACK|R G B STRENGTH [depth D] [tint R G B STRENGTH]`: the world's haze changes at once, for the rest of
+  the visit: none, disc world PACK's (`--level-catalog haze`), or your own (colours 0 to 255, strengths 0 to 1;
+  depth 0 is the game's default, the disc's worlds use 20000 to 300000; the tint colours the whole picture).
+- `move ID POINT [SECONDS] [wait]`: added model ID moves to point POINT's place and turn over SECONDS (1 if left
+  out, 0 at once), for the rest of the visit; `wait` holds the next actions until it gets there. A solid model
+  takes its walls and floors along (the hero isn't carried sideways).
 
 ## Recipes
 
@@ -226,6 +237,7 @@ ends a moment after the last command (or at `quit`). Pictures are PNG files; lin
 - `key KEY`: a key: a letter, `Enter`, `Escape`, `Insert`, `Delete`, `Tab`, `Space`, `Up`, `Down`, `Left`, `Right`,
   `F1` to `F12`.
 - `log WORDS`: printed. `quit`: ends the game.
+- `haze`: prints the haze the game chose (vector A the depth haze's colour and weight out of 128, B the tint's).
 - `hero`: prints where the hero is, as `hero at X Y Z` (to check he stands on something or stopped).
 - `townsfolk`: prints the current world's own characters, each as `townsfolk "NAME" at X Y Z` (the names
   `talk town` takes; streamed-in characters show here but not in the catalogue).

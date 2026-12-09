@@ -81,6 +81,10 @@ pub(crate) struct WorldObjects {
     /// Its objects with solid parts of their own (pushing boxes, spheres or cylinders in their header, or floors in
     /// their model set): an added copy stops the hero and holds him up.
     pub(crate) solid: std::collections::HashSet<u32>,
+    /// Its whole-world haze (its first zone with no outline and no gate), as a file writes one.
+    pub(crate) haze: Option<neopets_sim::level_edit::Haze>,
+    /// Whether it has character light sets.
+    pub(crate) lights: bool,
 }
 
 /// Whether a placed object has solid parts of its own (`WorldObjects::solid`), by the play's rules for them.
@@ -111,6 +115,8 @@ pub(crate) fn world_objects(disc: &mut Disc, index: &ArchiveIndex, pack: u32) ->
         })
         .collect();
     let music = neopets_data::audio::pack_record(&bytes, &chain.chunks).map(|(key, _)| key);
+    let haze = neopets_data::atmosphere::zones(&bytes, &chain.chunks).into_iter().find(|z| z.points.is_empty() && z.key == 0).map(|z| crate::play::quests::zone_haze(z.a, z.b, z.depth));
+    let lights = !neopets_data::light::light_sets(&bytes, &chain.chunks).is_empty();
     let all = neopets_data::world::objects(&bytes, &chain.chunks);
     let solid = objects.iter().filter(|(i, _)| all.get(*i as usize).and_then(|o| o.as_ref()).is_some_and(|o| object_solid(&bytes, o))).map(|(i, _)| *i).collect();
     let chests = neopets_data::trigger::script_groups(&bytes, &chain.chunks)
@@ -150,7 +156,7 @@ pub(crate) fn world_objects(disc: &mut Disc, index: &ArchiveIndex, pack: u32) ->
     let lines = (0..table.len())
         .map(|i| table.line(i).map_or(String::new(), |l| if l.speaker.trim().is_empty() { l.text } else { format!("{}: {}", l.speaker.trim(), l.text) }))
         .collect();
-    Some(WorldObjects { pack, area, objects, music, chests, sealed, folk, breakables, lines, solid })
+    Some(WorldObjects { pack, area, objects, music, chests, sealed, folk, breakables, lines, solid, haze, lights })
 }
 
 #[derive(Resource)]
@@ -182,6 +188,9 @@ pub struct AddWindow {
     last_click: Option<(f32, usize)>,
     /// The worlds' music, each key once, named by the first world found playing it.
     pub(crate) musics: Vec<(i32, String)>,
+    /// The worlds with character lights, and those with a whole-world haze, each named.
+    pub(crate) lights: Vec<(u32, String)>,
+    pub(crate) hazes: Vec<(u32, String)>,
     /// The disc's chests (world, group), in the order the worlds are read, each with its world's name.
     pub(crate) chests: Vec<(u32, u32, String)>,
     /// The disc's breakables (world, number), one per look, in the order the worlds are read, each with its world's
@@ -217,6 +226,8 @@ impl Default for AddWindow {
             dragging: false,
             last_click: None,
             musics: Vec::new(),
+            lights: Vec::new(),
+            hazes: Vec::new(),
             chests: Vec::new(),
             breakables: Vec::new(),
             break_looks: Default::default(),
@@ -372,6 +383,12 @@ impl AddWindow {
                         let area = w.area.and_then(|m| play.area_name(m)).filter(|n| !n.trim().is_empty()).unwrap_or_else(|| format!("World {}", w.pack));
                         if let Some(k) = w.music.filter(|k| !self.musics.iter().any(|(m, _)| m == k)) {
                             self.musics.push((k, area.clone()));
+                        }
+                        if w.lights {
+                            self.lights.push((w.pack, area.clone()));
+                        }
+                        if w.haze.is_some() {
+                            self.hazes.push((w.pack, area.clone()));
                         }
                         self.chests.extend(w.chests.iter().map(|&g| (w.pack, g, area.clone())));
                         if !w.lines.is_empty() {

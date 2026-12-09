@@ -313,6 +313,35 @@ impl Play {
             Do::Wait(s) => {
                 self.event_wait = (s * 60.0).round().max(0.0) as u32;
             }
+            Do::Sound { cue, at } => {
+                let emitter = at.and_then(|p| self.world.user_points.get(&p)).map(|p| p.at);
+                let started = self.sound.play(neopets_sim::sound::MAIN, cue as i32, neopets_sim::sound::Play { emitter, ..Default::default() });
+                if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+                    println!("      SOUND {cue} from {emitter:?}: {}", if started { "started" } else { "not started (a hidden window has no sound)" });
+                }
+            }
+            Do::Haze(h) => self.world.event_haze = Some(h),
+            Do::Move { id, point, seconds, wait } => {
+                let Some(p) = self.world.user_points.get(&point).copied() else { return };
+                let Some(a) = self.world.added.get(&id) else { return };
+                if !matches!(a.thing, le::Thing::Model { .. }) {
+                    return;
+                }
+                let from = a.place;
+                let to = le::Place { at: p.at, turn: p.turn, ..from };
+                let ticks = (seconds * 60.0).round() as u32;
+                self.world.added_moves.retain(|m| m.id != id);
+                if ticks == 0 {
+                    if let Some(a) = self.world.added.get_mut(&id) {
+                        a.place = to;
+                    }
+                } else {
+                    self.world.added_moves.push(AddedMove { id, from, to, tick: 0, ticks });
+                    if wait {
+                        self.event_wait = ticks;
+                    }
+                }
+            }
             Do::Walk { who, point, wait } => {
                 let Some(place) = self.world.user_points.get(&point).copied() else { return };
                 let f = place.axes()[2];
@@ -648,6 +677,44 @@ const DOOR_FADE_OUT: u32 = 6;
 const DOOR_DARK_TICKS: u32 = 7;
 const DOOR_FADE_IN: u32 = 5;
 
+/// A disc world's looks a user's world or an event can take, read by `added_view::sync_chests`: its character light
+/// sets and its whole-world haze (its first zone with no outline and no gate).
+pub struct WorldLook {
+    pub lights: Vec<neopets_sim::charlight::Record>,
+    pub haze: Option<neopets_sim::atmosphere::Zone>,
+}
+
+/// A disc zone's haze as a file writes one (the colours' bytes, the strengths out of 128, the depth).
+pub(crate) fn zone_haze(a: [f32; 4], b: [f32; 4], depth: f32) -> le::Haze {
+    let byte = |v: f32| v.round().clamp(0.0, 255.0) as u8;
+    let strength = |v: f32| (v.round() / 128.0).clamp(0.0, 1.0);
+    le::Haze::Own { colour: [byte(a[0]), byte(a[1]), byte(a[2])], strength: strength(a[3]), depth: depth.max(0.0), tint: [byte(b[0]), byte(b[1]), byte(b[2])], tint_strength: strength(b[3]) }
+}
+
+/// A file's own haze as the game's whole-world zone: vector A the depth haze's colour and weight (out of 128), vector
+/// B the tint's, no outline and no gate.
+fn haze_zone(colour: [u8; 3], strength: f32, depth: f32, tint: [u8; 3], tint_strength: f32) -> neopets_sim::atmosphere::Zone {
+    let v = |c: [u8; 3], s: f32| [f32::from(c[0]), f32::from(c[1]), f32::from(c[2]), (s * 128.0).round()];
+    neopets_sim::atmosphere::Zone { a: v(colour, strength), b: v(tint, tint_strength), depth, key: 0, centre: [0.0; 3], radius: 0.0, points: Vec::new(), closed: false }
+}
+
+/// A model an event moves (`move`): from where it was to where it goes, `tick` of `ticks` along.
+#[derive(Clone, Copy, Debug)]
+pub struct AddedMove {
+    pub id: u32,
+    pub from: le::Place,
+    pub to: le::Place,
+    pub tick: u32,
+    pub ticks: u32,
+}
+
+/// A move's place `t` (0 to 1) of the way: along the line, each turn angle the short way round.
+fn move_place(m: &AddedMove, t: f32) -> le::Place {
+    let lerp = |a: f32, b: f32| a + (b - a) * t;
+    let angle = |a: f32, b: f32| a + ((b - a + 540.0).rem_euclid(360.0) - 180.0) * t;
+    le::Place { at: std::array::from_fn(|k| lerp(m.from.at[k], m.to.at[k])), turn: std::array::from_fn(|k| angle(m.from.turn[k], m.to.turn[k])), ..m.to }
+}
+
 /// What makes an added disc model solid, read from its world by `added_view::sync_chests`: the disc object's rest
 /// matrix with unit axes and its size, its header (pushing boxes, spheres and cylinders) and its own floors.
 pub struct ModelSolid {
@@ -747,6 +814,17 @@ impl Play {
     /// The current world's added disc models that are shown at their own size and have solid parts: posed where
     /// they were put (a resized one is only drawn; its source's boxes and floors are for its own size).
     pub(crate) fn user_models_step(&mut self) {
+        // The models events are moving, a tick further.
+        let mut moves = std::mem::take(&mut self.world.added_moves);
+        moves.retain_mut(|m| {
+            m.tick = (m.tick + 1).min(m.ticks);
+            let place = move_place(m, m.tick as f32 / m.ticks.max(1) as f32);
+            if let Some(a) = self.world.added.get_mut(&m.id) {
+                a.place = place;
+            }
+            m.tick < m.ticks
+        });
+        self.world.added_moves = moves;
         let mut models = Vec::new();
         for a in self.world.added.values() {
             let le::Thing::Model { pack, object } = a.thing else { continue };
@@ -762,6 +840,68 @@ impl Play {
             models.push((ground::OwnerPose { current: unit.matrix(), rest: s.rest }, s.clone()));
         }
         self.world.user_models = models;
+    }
+
+    /// The disc worlds whose lights or haze this world's file or events name (read by `added_view::sync_chests`).
+    pub(crate) fn wanted_looks(&self) -> Vec<u32> {
+        let mut out = Vec::new();
+        if let Some(l) = self.world.user_level.as_ref().filter(|_| is_user_world(self.world.pack)) {
+            out.extend(l.light);
+            if let Some(le::Haze::From(p)) = l.haze {
+                out.push(p);
+            }
+        }
+        for e in self.world.user_events.values() {
+            for a in &e.actions {
+                if let Do::Haze(le::Haze::From(p)) = a {
+                    out.push(*p);
+                }
+            }
+        }
+        out
+    }
+
+    /// A user's world's character lights and haze (its file's `light` and `haze`), and the haze an event set in any
+    /// world, put on the world once the disc worlds they come from are read. A disc world keeps its own haze until
+    /// an event changes it.
+    pub(crate) fn user_looks_step(&mut self) {
+        let user = is_user_world(self.world.pack);
+        let level = self.world.user_level.as_ref().filter(|_| user);
+        let light = level.and_then(|l| l.light);
+        let haze = self.world.event_haze.or_else(|| level.and_then(|l| l.haze));
+        if (!user && self.world.event_haze.is_none()) || self.world.user_look == Some((light, haze)) {
+            return;
+        }
+        let read = |p: u32| self.world_looks.get(&p).cloned();
+        let lights = match light {
+            Some(p) => match read(p) {
+                None => return,
+                Some(l) => l,
+            },
+            None => None,
+        };
+        let from = match haze {
+            Some(le::Haze::From(p)) => match read(p) {
+                None => return,
+                Some(l) => l,
+            },
+            _ => None,
+        };
+        if user {
+            self.world.lights = lights.map_or(Vec::new(), |l| l.lights.clone());
+        }
+        self.world.atmos = match haze {
+            None | Some(le::Haze::Off) => Vec::new(),
+            Some(le::Haze::From(_)) => from.and_then(|l| l.haze.clone()).into_iter().collect(),
+            Some(le::Haze::Own { colour, strength, depth, tint, tint_strength }) => vec![haze_zone(colour, strength, depth, tint, tint_strength)],
+        };
+        self.world.user_look = Some((light, haze));
+        // No crossfade from the world before: the game's ends only when the eye moves 50 away, and a user's world
+        // often starts where the last one's eye was, so the haze would stay faded.
+        self.atmos_sel.reset();
+        if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+            println!("      LOOK world {}: {} light sets, haze {:?}", self.world.pack, self.world.lights.len(), self.world.atmos.first().map(|z| (z.a, z.b, z.depth)));
+        }
     }
 
     /// The handle of added piece `id` of the current world while it is here (a character the user added).

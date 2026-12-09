@@ -365,7 +365,27 @@ names a piece. `music KEY` (a user's world) is a disc world's music record's key
    stand in. A `hero` script command prints where the hero is. Verified in a hidden window on the disc: the hero
    stops against a chest model (699 0) and slides along it when it is turned, and stands on a swamp lily pad
    (735 28) on the ground and raised by 0.5.
-16. **Later:** see "Toward the whole game" below for the order.
+16. **Sounds, lights, haze and moving models** (built 2026-12-09, after the user's "Do both"):
+   - Event actions `sound CUE [POINT]` (one of the game's 192 sound effects, its main bank's cues, played as the
+     game plays a cue, heard from a point or everywhere), `haze off|PACK|R G B STRENGTH [depth D] [tint R G B
+     STRENGTH]` (the world's haze for the rest of the visit) and `move ID POINT [SECONDS] [wait]` (an added model
+     glides to a point's place and turn; a solid one takes its walls and floors along, and a floor rising under the
+     hero lifts him).
+   - World lines `light PACK` (the characters lit with disc world PACK's light sets) and `haze ...` (the world's
+     haze), with Light and Haze rows in the World section next to Music.
+   - A haze is the game's own atmosphere zone record: a whole-world zone (no outline, no gate) with the depth haze's
+     colour and weight and the picture's tint, chosen by the game's zone rules (SPEC-0028 section 11) and drawn by
+     haze.rs. `haze PACK` takes a disc world's own (its first such zone). The world-change crossfade is reset when a
+     world's own haze is put on: it only ends when the eye moves 50 away, and a user's world often starts where the
+     last eye was, which left the haze faded to a tenth.
+   - The catalogue lists `sound 0 to 191`, the 140 worlds with character lights (`light PACK`) and the 126 with a
+     whole-world haze (`haze PACK is ...`); the checker reports a world with none named, and a sound past the last.
+   - Test script commands `haze` (the haze the game chose) and `hero` (where the hero is).
+   Verified on the disc: Black Keep's white mist on a user's world and an event's dark swamp haze with an orange
+   tint (pictures), a lily pad rising 2 and turning 45 degrees over 2 s with the hero carried up on it, the swamp's
+   lights changing the hero's colours, and both sounds starting in a visible window (a hidden window has its
+   sound off, so a cue never starts there).
+17. **Later:** see "Toward the whole game" below for the order.
 
 ## Toward the whole game
 
@@ -381,8 +401,8 @@ able to recreate the whole game within the editor." What the editor has, against
 | Items, chests, breakables | item pickups; chests (any of the disc's, opened by the game's rule), locked with a key item or sealed by an element as the game's are; breakables (any of the disc's, broken by the game's rules) | a chest's own cameras; breakables in a chain (switch groups) |
 | Doors and travel between worlds, entry records | doors (the game's prompt, fade and trip); warp and go events | a disc world's loading screen when a door goes to one (now the developer warp's way) |
 | Save points | save points (the game's own, glow and all); a Save action | nothing known |
-| Level scripts (story flags, the game's text, cutscenes, camera moves) | events: 6 triggers, 5 tests, 22 actions, quests; the game's lines of text from any world; cameras, cuts and glides | animating characters and moving objects in a cutscene (characters and the hero already walk, are placed and turn), a camera that follows a path, timers and counters, the game's quest page |
-| Music, sound, sky, light, haze, water | one disc world's music; four skies | sounds, lights and haze for the user's worlds; the disc's own water looks |
+| Level scripts (story flags, the game's text, cutscenes, camera moves) | events: 9 triggers, 5 tests, 28 actions, quests; the game's lines of text from any world; cameras, cuts and glides; characters and the hero walking, placed and turned; models moving; sounds; haze changes | animating characters in a cutscene, a camera that follows a path, timers and counters, the game's quest page |
+| Music, sound, sky, light, haze, water | one disc world's music; four skies; the game's sound effects from events; a disc world's character lights; a disc world's haze or the file's own, changed by events | looping sounds placed in a world; lights on the ground and models (theirs are baked in); haze in part of a world; the disc's own water looks |
 | Movies | playing any of the disc's 92 movies from an event | nothing known |
 
 Everything placed from the disc already behaves as in the game (the same records, models, animations, AI and
@@ -598,6 +618,12 @@ test cursor (NEOPETS_EDITOR_TEST) clicks them as the mouse does.
 - **Cutscene walks are the game's script walks.** A walk goes straight for its point (no route around walls), a
   `wait` gives up after 20 s, and a character an event moved stays held where it was sent until the world is left.
   Characters can't yet play an animation of their own from an event (the disc's animation numbers have no names).
+- **Moving models don't carry the hero sideways.** A rising floor lifts him, but one sliding along leaves him where
+  he stands. A move lasts for the visit; the file keeps the model where it was put.
+- **Sounds play once and have no names.** Only the main bank's 192 effects, by number; nothing loops in a place
+  yet. A hidden test window has its sound off, so a script there can't hear one start.
+- **Lights only light characters.** `light PACK` gives the characters a disc world's light sets; the ground and the
+  models keep the colours they were made with.
 
 - **Sealed chests leave out their world's parts.** The disc chest's cameras, its world display mask steps (kept as
   waits) and object 2's loop aren't used, the chest body's own hook (Tor's recoil on hitting the body) isn't there,
