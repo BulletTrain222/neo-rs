@@ -206,6 +206,8 @@ pub struct World {
     pub user_hills: Vec<neopets_sim::level_edit::Hill>,
     pub land_gen: u64,
     pub user_waters: Vec<(u32, neopets_sim::level_edit::Water, u8)>,
+    /// The cuts, each with its respawn index (as the deep water's) for the pit at its bottom.
+    pub user_cuts: Vec<(neopets_sim::level_edit::Cut, u8)>,
     pub user_entries: usize,
     /// The level editor's cameras here, by id; the other worlds whose lines its events show (read by the app into
     /// `Play::line_sources`); and where in `tracks` the events' shots put their track (after the world's own).
@@ -398,6 +400,7 @@ impl World {
             user_hills: Vec::new(),
             land_gen: 0,
             user_waters: Vec::new(),
+            user_cuts: Vec::new(),
             user_entries: 0,
             user_cameras: Default::default(),
             line_packs: Vec::new(),
@@ -558,6 +561,7 @@ impl World {
             user_hills: Vec::new(),
             land_gen: 0,
             user_waters: Vec::new(),
+            user_cuts: Vec::new(),
             user_entries: 0,
             user_cameras: Default::default(),
             line_packs: Vec::new(),
@@ -918,8 +922,18 @@ impl World {
         // The level editor's deep water: ground of kind 2 with the deep-water surface word 8 at its surface (SPEC-0055
         // 8A), where it is at or above the ground found and at or under the ceiling.
         let water = self.user_waters.iter().filter(|(_, w, _)| w.deep && w.place.at[1] <= c + 1e-3 && (!hit.found || w.place.at[1] >= hit.height) && w.covers(x, z)).max_by(|a, b| a.1.place.at[1].total_cmp(&b.1.place.at[1]));
-        match water {
+        let hit = match water {
             Some((_, w, back)) => ProbeHit { height: w.place.at[1], normal: UP, kind: Some(2), found: true, respawn: Some(*back), surface: Some(8), zone: None, patch: None, overlay: None },
+            None => hit,
+        };
+        // A cut with nothing at all under it: its bottom is the game's deadly ground with no surface word (a pit: the
+        // fall death, SPEC-0055 8A), the highest such bottom at or under the ceiling.
+        if hit.found {
+            return hit;
+        }
+        let pit = self.user_cuts.iter().filter(|(k, _)| k.place.at[1] <= c + 1e-3 && k.over(x, z)).max_by(|a, b| a.0.place.at[1].total_cmp(&b.0.place.at[1]));
+        match pit {
+            Some((k, back)) => ProbeHit { height: k.place.at[1], normal: UP, kind: Some(2), found: true, respawn: Some(*back), surface: None, zone: None, patch: None, overlay: None },
             None => hit,
         }
     }
@@ -970,6 +984,14 @@ impl World {
         use neopets_sim::level_edit::Piece;
         self.user_solids = edits.pieces.values().filter_map(|p| if let Piece::Solid(s) = p { Some(*s) } else { None }).collect();
         self.user_boxes = self.user_solids.iter().flat_map(|s| s.boxes()).collect();
+        // The cuts: the level's own floors and walls left out inside them (ground.rs `Cut`).
+        if let Some(g) = self.ground.as_mut() {
+            g.cuts = edits
+                .pieces
+                .values()
+                .filter_map(|p| if let Piece::Cut(k) = p { Some(ground::Cut { at: k.place.at, axes: k.place.axes(), size: k.place.size }) } else { None })
+                .collect();
+        }
         // The points' looping sounds, after the world's own placed sound emitters and played by the same rules.
         let own = *self.own_ambients.get_or_insert(self.ambients.len());
         self.ambients.truncate(own);
@@ -1002,11 +1024,21 @@ impl World {
         let own = self.entries.len().saturating_sub(self.user_entries);
         self.entries.truncate(own);
         let mut waters = Vec::new();
+        let mut cuts = Vec::new();
         for (&id, p) in &edits.pieces {
-            let Piece::Water(w) = p else { continue };
+            // A cut's pit sends the hero back as deep water does.
+            let (w, cut) = match p {
+                Piece::Water(w) => (*w, None),
+                Piece::Cut(k) => (neopets_sim::level_edit::Water { place: k.place, deep: true, back: k.back, look: None }, Some(*k)),
+                _ => continue,
+            };
+            let w = &w;
             let place = match w.back.filter(|_| w.deep) {
                 Some(0) if edits.start.is_none() && own > 0 => {
-                    waters.push((id, *w, 0));
+                    match cut {
+                        Some(k) => cuts.push((k, 0)),
+                        None => waters.push((id, *w, 0)),
+                    }
                     continue;
                 }
                 Some(0) => Some(edits.start.unwrap_or_default()),
@@ -1024,9 +1056,13 @@ impl World {
                 }
                 _ => 0xFF,
             };
-            waters.push((id, *w, back));
+            match cut {
+                Some(k) => cuts.push((k, back)),
+                None => waters.push((id, *w, back)),
+            }
         }
         self.user_waters = waters;
+        self.user_cuts = cuts;
         self.user_entries = self.entries.len() - own;
         self.user_cameras = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Camera(x) = p { Some((id, *x)) } else { None }).collect();
         let mut lines: Vec<u32> = edits
@@ -27027,6 +27063,8 @@ impl Play {
                 continue;
             };
             let mut pl = pl;
+            // The record's own emerge, kept for an enemy told to come up (`emerge D`).
+            let (own_ai, own_selector) = (pl.ai_code, pl.selector);
             let f = place.axes()[2];
             pl.position = place.at;
             pl.facing = [f[0], 0.0, f[2]];
@@ -27043,6 +27081,22 @@ impl Play {
             let enemy = row.as_ref().is_some_and(|r| r.class == Some(17)) && tuning.is_some();
             if enemy && patrol.is_some() {
                 pl.ai_code = 6;
+            }
+            // An enemy that comes up (`emerge D`): it waits hidden in the game's state 8 and comes up as the hero comes
+            // within D (SPEC-0038 Behavior 40). Its hide and rise animations are the record's own where the disc has it
+            // come up, else the first pair it has: 9 and 10 (selector 0), or 127 + s and 132 + s (selector s, 1 to 4).
+            let emerge = [&self.world].into_iter().chain(self.other.as_ref()).find(|w| w.pack == pack).and_then(|w| w.added.get(&key.1)?.emerge);
+            if let Some(d) = emerge.filter(|_| enemy && patrol.is_none()) {
+                let pair = |s: u32| if s == 0 { (9, 10) } else { (127 + s, 132 + s) };
+                let selector = (own_ai == 8).then_some(own_selector).or_else(|| (0..5).find(|&s| anim.has(pair(s).0) && (anim.has(pair(s).1) || anim.has(165))));
+                match selector {
+                    Some(s) => {
+                        pl.ai_code = 8;
+                        pl.selector = s;
+                        pl.emerge_distance = d;
+                    }
+                    None => self.last_boss = format!("level editor: character {ordinal} of region {region} has no animations to hide and come up with, so it stands"),
+                }
             }
             let id = self.bind_character(pack, EDIT_SLOT, u32::MAX, pl, (model, anim, row, tuning), None);
             if enemy {

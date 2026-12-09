@@ -788,6 +788,18 @@ impl Editor {
                         None => "the game is over".to_string(),
                     }
                 ),
+                Some(Piece::Cut(k)) => format!(
+                    "Cut {id}: inside this box ({} by {}, {} high) the level's own floors and walls are gone; its scenery stays drawn (hide the pieces you don't want) and the placed objects keep theirs. Where nothing is under it, its bottom is the game's pit: the hero {}{}.",
+                    k.place.size[0],
+                    k.place.size[2],
+                    k.place.size[1],
+                    match k.back {
+                        Some(0) => "comes back at the world's start with 5 HP less".to_string(),
+                        Some(n) => format!("comes back at entry point {n} with 5 HP less"),
+                        None => "falls and the game is over".to_string(),
+                    },
+                    if crate::play::quests::is_user_world(self.pack) { ". Your own worlds have no floors or walls of the disc to cut" } else { "" }
+                ),
                 Some(Piece::Camera(k)) => format!(
                     "Camera {id}: a view for cutscenes, {} degrees high. An event's Camera action cuts to it and Glide moves the view to it; the hero waits while a shot is up. Align with view (Ctrl+Shift+F) puts it where the editor's view is.",
                     k.fov
@@ -1223,6 +1235,7 @@ fn duplicate(ed: &mut Editor, play: &mut crate::play::Play) {
         Piece::Breakable(_) => 3.0,
         Piece::Hill(h) => h.place.size[0],
         Piece::Water(w) => w.place.size[0],
+        Piece::Cut(k) => k.place.size[0],
         Piece::Camera(_) => 2.0,
     };
     {
@@ -1534,7 +1547,7 @@ pub(crate) fn add_thing(ed: &mut Editor, play: &mut crate::play::Play, camera: &
     }
     let id = ed.edits.next_id();
     ed.change(play, |e| {
-        e.pieces.insert(id, Piece::Added(Added { thing, place, hidden: false, walks: None }));
+        e.pieces.insert(id, Piece::Added(Added { thing, place, hidden: false, walks: None, emerge: None }));
     });
     ed.pick_only(Sel::Piece(id));
     ed.say(format!("{name} added ({id})"));
@@ -1696,6 +1709,22 @@ pub(crate) fn new_hill(ed: &mut Editor, play: &mut crate::play::Play, camera: &T
         ed.say(format!("Hill {id} added: Scale makes it wider and higher; the Inspector gives it a flat top or makes it a dip or a pit"));
     } else {
         ed.say(format!("Hill {id} added, but only your own worlds' ground has hills (this is a world of the disc)"));
+    }
+}
+
+/// A new cut ahead of the camera, 8 by 8 and 6 high, from a little under the floor.
+pub(crate) fn new_cut(ed: &mut Editor, play: &mut crate::play::Play, camera: &Transform) {
+    let (at, _) = spot_ahead(ed, play, camera, None);
+    let place = Place { at: [at[0], at[1] - 1.0, at[2]], turn: [0.0; 3], size: [8.0, 6.0, 8.0] };
+    let id = ed.edits.next_id();
+    ed.change(play, |e| {
+        e.pieces.insert(id, Piece::Cut(neopets_sim::level_edit::Cut { place, back: Some(0) }));
+    });
+    ed.pick_only(Sel::Piece(id));
+    if crate::play::quests::is_user_world(ed.pack) {
+        ed.say(format!("Cut {id} added, but your own worlds have no floors or walls of the disc to cut"));
+    } else {
+        ed.say(format!("Cut {id} added: the level's own floors and walls are gone inside it (Scale sizes it; hide the scenery pieces you don't want)"));
     }
 }
 
@@ -2584,6 +2613,7 @@ const POINT_COLOR: Color = Color::srgb(0.45, 0.70, 1.0);
 /// Hills and water in the scene.
 pub(crate) const LAND_COLOR: Color = Color::srgb(0.70, 0.62, 0.35);
 pub(crate) const WATER_COLOR: Color = Color::srgb(0.35, 0.75, 0.95);
+pub(crate) const CUT_COLOR: Color = Color::srgb(0.95, 0.40, 0.30);
 /// Cameras in the scene.
 pub(crate) const CAMERA_COLOR: Color = Color::srgb(0.88, 0.88, 0.88);
 /// The line along a walking path's middle in the editor.
@@ -2678,6 +2708,15 @@ fn piece_edges(p: &Piece, play: &crate::play::Play) -> Vec<(Vec3, Vec3)> {
                 v.extend((0..top.len()).map(|k| (top[k], top[(k + 1) % top.len()])));
             }
             v.push((mid, mid + Vec3::Y * up));
+            v
+        }
+        Piece::Cut(k) => {
+            // Its box, with each side crossed.
+            let [w, h, d] = k.place.size;
+            let pt = |x: f32, y: f32, z: f32| Vec3::from(k.place.point([x, y, z]));
+            let c: [Vec3; 8] = std::array::from_fn(|i| pt(if i & 1 != 0 { w / 2.0 } else { -w / 2.0 }, if i & 2 != 0 { h } else { 0.0 }, if i & 4 != 0 { d / 2.0 } else { -d / 2.0 }));
+            let mut v: Vec<(Vec3, Vec3)> = [(0, 1), (2, 3), (4, 5), (6, 7), (0, 2), (1, 3), (4, 6), (5, 7), (0, 4), (1, 5), (2, 6), (3, 7)].map(|(a, b)| (c[a], c[b])).to_vec();
+            v.extend([(0, 3), (4, 7), (0, 6), (1, 7)].map(|(a, b)| (c[a], c[b])));
             v
         }
         Piece::Water(wt) => {
@@ -2984,6 +3023,7 @@ pub fn editor_mouse(
                 }
             }
             ["water"] => new_water(&mut ed, play, cam_t),
+            ["cut"] => new_cut(&mut ed, play, cam_t),
             ["water", kind @ ("wade" | "deep")] => {
                 let deep = *kind == "deep";
                 piece_change(&mut ed, play, |p| {
@@ -3644,6 +3684,7 @@ pub fn editor_draw(ed: Res<Editor>, play: Option<Res<PlayState>>, mut gizmos: Gi
             Piece::Chest(_) | Piece::Breakable(_) => continue,
             Piece::Hill(_) => LAND_COLOR,
             Piece::Water(_) => WATER_COLOR,
+            Piece::Cut(_) => CUT_COLOR,
             Piece::Camera(_) => CAMERA_COLOR,
             _ => EVENT_COLOR,
         };
@@ -4023,7 +4064,7 @@ fn script_view(ed: &mut Editor, play: &crate::play::Play, dev: &mut DevMenu, cam
                 let reach = match p {
                     // An event with no area has no place.
                     Piece::Event(e) if e.trigger != neopets_sim::level_edit::Trigger::Area => continue,
-                    Piece::Solid(_) | Piece::Hill(_) | Piece::Water(_) | Piece::Event(_) | Piece::Door(_) => place.size[0].max(place.size[2]) * 0.5,
+                    Piece::Solid(_) | Piece::Hill(_) | Piece::Water(_) | Piece::Cut(_) | Piece::Event(_) | Piece::Door(_) => place.size[0].max(place.size[2]) * 0.5,
                     _ => 1.0,
                 };
                 take(Vec3::from(place.at), reach);

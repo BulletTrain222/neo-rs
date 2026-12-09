@@ -67,8 +67,11 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
 - `add ID model PACK OBJECT at ... turn ... size ...`: a copy of a model from a disc world. One the catalogue marks
   `solid` has its own walls and floors (the hero walks into it and stands on it) while it keeps its own size (leave
   `size` out); the others are looks only, so put a `solid` box where something should stop the hero.
-- `add ID character REGION RECORD at ... turn ... [walks PATH] [hide]`: a character from the disc with the game's
-  own behaviour: townsfolk stand and talk, enemies fight. `walks PATH` walks it along path PATH.
+- `add ID character REGION RECORD at ... turn ... [walks PATH] [emerge D] [hide]`: a character from the disc with the
+  game's own behaviour: townsfolk stand and talk, enemies fight. `walks PATH` walks it along path PATH. `emerge D`
+  (an enemy, not with `walks`): it waits hidden under the ground and comes up the game's way as the hero comes
+  within D (1 to 50); one with no hiding animations stands instead (`anims ID` in a test script lists them: 9 and
+  10, or 128 to 131 and 133 to 136).
 - `add ID item ITEM at ...`: an item lying on the ground; the hero picks it up. Some items look the same in every
   world (potions, weapons, money, food, most neggs and motes: `--level-catalog item every`); the others are a world's
   own and aren't seen in the user's worlds (`--level-check` warns), though `give`, `take` and tests use any item.
@@ -101,6 +104,11 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
   PACK's water (its picture, tint and flow; `--level-catalog water` lists them), else it is this build's own. `wade`: walked through (too deep, over 2.3
   deeper than the hero, drowns him). `deep`: deadly water; the hero comes back at point POINT (0: the start) with
   5 health less, or with no `back` the game is over. Put water in a dip or a pit.
+- `cut ID [back POINT] at X Y Z turn YAW 0 0 size W H D`: in a world of the disc, the level's own floors and walls
+  inside the box are gone (a way through a wall, a hole in a floor); its scenery stays drawn (hide those pieces)
+  and placed objects keep theirs. A box that starts just above a floor keeps that floor and takes the walls over
+  it. Where nothing at all is under it, its bottom is the game's pit: the hero comes back at point POINT (0: the
+  start) with 5 health less, or with no `back` the game is over.
 - `camera ID [fov DEGREES] at X Y Z turn YAW PITCH ROLL`: a view for cutscenes (field of view 10 to 120, 50 when
   left out).
 - `name ID "Name"` (after the piece's line): the piece's name in the editor.

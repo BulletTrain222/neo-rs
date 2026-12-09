@@ -151,6 +151,7 @@ pub(crate) enum Hit {
     PathAdd,
     PathDel,
     Walks,
+    Emerge,
     WorldMusic,
     WorldLight,
     WorldHaze,
@@ -177,11 +178,13 @@ pub(crate) enum Hit {
     CreateBreak,
     CreateHill,
     CreateWater,
+    CreateCut,
     BreakOnce,
     HillShape,
     WaterKind,
     WaterBack,
     WaterLook,
+    CutBack,
     /// The + menu's camera; the Camera section's field of view, Align with view and View through it.
     CreateCamera,
     CamFov,
@@ -222,6 +225,7 @@ pub(crate) enum Txt {
     PathLoop,
     PathPoints,
     Walks,
+    Emerge,
     WorldMusic,
     WorldLight,
     WorldHaze,
@@ -242,6 +246,7 @@ pub(crate) enum Txt {
     WaterKind,
     WaterBack,
     WaterLook,
+    CutBack,
     CamFov,
     PointSound,
 }
@@ -286,6 +291,7 @@ pub(crate) enum Bit {
     Hill,
     Water,
     WaterBack,
+    Cut,
     /// The Camera section.
     Camera,
     /// A point's section (its looping sound).
@@ -578,7 +584,7 @@ pub(crate) fn spawn(commands: &mut Commands) {
             GlobalZIndex(5020),
         ))
         .with_children(|m| {
-            for (label, hit) in [("Box (a solid)", Hit::CreateBox), ("Ramp (a solid)", Hit::CreateRamp), ("Invisible wall", Hit::CreateWall), ("Save point", Hit::CreateSave), ("Door", Hit::CreateDoor), ("Chest", Hit::CreateChest), ("Breakable", Hit::CreateBreak), ("Hill", Hit::CreateHill), ("Water", Hit::CreateWater), ("Camera", Hit::CreateCamera), ("Walking path", Hit::CreatePath), ("Event area (box)", Hit::CreateEventBox), ("Event area (cylinder)", Hit::CreateEventCylinder), ("Event (talk, pickup, ...)", Hit::CreateEventWhen), ("Entry point", Hit::CreatePoint), ("New world", Hit::CreateWorld)] {
+            for (label, hit) in [("Box (a solid)", Hit::CreateBox), ("Ramp (a solid)", Hit::CreateRamp), ("Invisible wall", Hit::CreateWall), ("Save point", Hit::CreateSave), ("Door", Hit::CreateDoor), ("Chest", Hit::CreateChest), ("Breakable", Hit::CreateBreak), ("Hill", Hit::CreateHill), ("Water", Hit::CreateWater), ("Cut out floors and walls", Hit::CreateCut), ("Camera", Hit::CreateCamera), ("Walking path", Hit::CreatePath), ("Event area (box)", Hit::CreateEventBox), ("Event area (cylinder)", Hit::CreateEventCylinder), ("Event (talk, pickup, ...)", Hit::CreateEventWhen), ("Entry point", Hit::CreatePoint), ("New world", Hit::CreateWorld)] {
                 m.spawn((Node { height: px(ROW_H), padding: UiRect::horizontal(px(8)), align_items: AlignItems::Center, ..default() }, BackgroundColor(Color::NONE), hit)).with_children(|r| {
                     r.spawn((Text::new(label), font(12.0), TextColor(TEXT), TextLayout::no_wrap()));
                 });
@@ -780,6 +786,16 @@ pub(crate) fn spawn(commands: &mut Commands) {
                         button(r, "", Hit::WaterLook, Some(Txt::WaterLook));
                     });
                 });
+                // A cut's pit: where the hero comes back after falling into it.
+                body.spawn((Node { flex_direction: FlexDirection::Column, row_gap: px(3), margin: UiRect::top(px(8)), ..default() }, Bit::Cut)).with_children(|t| {
+                    t.spawn((Node { height: px(22), flex_direction: FlexDirection::Row, align_items: AlignItems::Center, padding: UiRect::left(px(6)), ..default() }, BackgroundColor(TAB))).with_children(|h| {
+                        h.spawn((Text::new("Cut"), font(13.0), TextColor(TEXT), TextLayout::no_wrap()));
+                    });
+                    t.spawn(Node { height: px(22), flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(6), ..default() }).with_children(|r| {
+                        r.spawn((Text::new("Falls back to"), font(12.0), TextColor(TEXT), TextLayout::no_wrap(), Node { width: px(72), flex_shrink: 0.0, ..default() }));
+                        button(r, "", Hit::CutBack, Some(Txt::CutBack));
+                    });
+                });
                 // A camera's settings (as Unity's Camera component).
                 // A point's looping sound (as an Audio Source on an empty object in Unity).
                 body.spawn((Node { flex_direction: FlexDirection::Column, row_gap: px(3), margin: UiRect::top(px(8)), ..default() }, Bit::Point)).with_children(|t| {
@@ -840,6 +856,10 @@ pub(crate) fn spawn(commands: &mut Commands) {
                     t.spawn(Node { height: px(22), flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(6), ..default() }).with_children(|r| {
                         r.spawn((Text::new("Walks along"), font(12.0), TextColor(TEXT), TextLayout::no_wrap(), Node { width: px(72), flex_shrink: 0.0, ..default() }));
                         button(r, "", Hit::Walks, Some(Txt::Walks));
+                    });
+                    t.spawn(Node { height: px(22), flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(6), ..default() }).with_children(|r| {
+                        r.spawn((Text::new("Comes up"), font(12.0), TextColor(TEXT), TextLayout::no_wrap(), Node { width: px(72), flex_shrink: 0.0, ..default() }));
+                        button(r, "", Hit::Emerge, Some(Txt::Emerge));
                     });
                 });
                 // The event area's settings and its list of actions, as a Unity component with an event list.
@@ -1175,6 +1195,7 @@ fn default_name(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::A
             Some(Piece::Breakable(b)) => (format!("Breakable {id} ({} {})", b.pack, b.index), Kind::Game, false),
             Some(Piece::Hill(h)) => (format!("Hill {id} ({})", neopets_sim::level_edit::HILL_SHAPES.get(h.shape as usize).copied().unwrap_or("round")), Kind::Land, false),
             Some(Piece::Water(w)) => (format!("Water {id} ({})", if w.deep { "deep" } else { "wade" }), Kind::Land, false),
+            Some(Piece::Cut(_)) => (format!("Cut {id}"), Kind::Land, false),
             Some(Piece::Camera(_)) => (format!("Camera {id}"), Kind::Camera, false),
             Some(Piece::Path(x)) => {
                 let look = neopets_sim::level_edit::PATH_LOOKS.get(x.look as usize).copied().unwrap_or("dirt");
@@ -1860,7 +1881,7 @@ pub fn ui_input(
     if ed.search.is_some() && !matches!(hit, Some(Hit::HierSearch | Hit::ProjSearch)) {
         ed.search = None;
     }
-    if !matches!(hit, Some(Hit::Create | Hit::CreateBox | Hit::CreateRamp | Hit::CreateWall | Hit::CreateSave | Hit::CreateDoor | Hit::CreateChest | Hit::CreateBreak | Hit::CreateHill | Hit::CreateWater | Hit::CreateCamera | Hit::CreatePath | Hit::CreateEventBox | Hit::CreateEventCylinder | Hit::CreateEventWhen | Hit::CreatePoint | Hit::CreateWorld | Hit::Pane(Pane::Menu))) {
+    if !matches!(hit, Some(Hit::Create | Hit::CreateBox | Hit::CreateRamp | Hit::CreateWall | Hit::CreateSave | Hit::CreateDoor | Hit::CreateChest | Hit::CreateBreak | Hit::CreateHill | Hit::CreateWater | Hit::CreateCut | Hit::CreateCamera | Hit::CreatePath | Hit::CreateEventBox | Hit::CreateEventCylinder | Hit::CreateEventWhen | Hit::CreatePoint | Hit::CreateWorld | Hit::Pane(Pane::Menu))) {
         ui.menu = false;
     }
     let Some(hit) = hit else { return };
@@ -1941,6 +1962,10 @@ pub fn ui_input(
             new_water(&mut ed, play, &camera);
             ui.menu = false;
         }
+        Hit::CreateCut => {
+            crate::level_editor::new_cut(&mut ed, play, &camera);
+            ui.menu = false;
+        }
         Hit::CreateCamera => {
             crate::level_editor::new_camera(&mut ed, play, &camera);
             ui.menu = false;
@@ -1984,16 +2009,19 @@ pub fn ui_input(
                 ed.say(format!("Water: {name}"));
             }
         }
-        Hit::WaterBack => {
+        Hit::WaterBack | Hit::CutBack => {
             // The world's start, then each entry point, then nowhere (the game is over).
             let mut ways: Vec<Option<u32>> = vec![Some(0)];
             ways.extend(ed.edits.pieces.iter().filter(|(_, p)| matches!(p, Piece::Point(_))).map(|(id, _)| Some(*id)));
             ways.push(None);
             piece_change(&mut ed, play, |p| {
-                if let Piece::Water(w) = p {
-                    let k = ways.iter().position(|b| *b == w.back).map_or(0, |k| (k + 1) % ways.len());
-                    w.back = ways[k];
-                }
+                let back = match p {
+                    Piece::Water(w) => &mut w.back,
+                    Piece::Cut(k) => &mut k.back,
+                    _ => return,
+                };
+                let k = ways.iter().position(|b| b == back).map_or(0, |k| (k + 1) % ways.len());
+                *back = ways[k];
             });
         }
         Hit::DoorBy => piece_change(&mut ed, play, |p| {
@@ -2035,6 +2063,7 @@ pub fn ui_input(
             _ => ed.say("Pick one of the path's points first (its white squares)"),
         },
         Hit::Walks => next_walk(&mut ed, play),
+        Hit::Emerge => next_emerge(&mut ed, play),
         Hit::WorldMusic => next_music(&mut ed, play, &win),
         Hit::WorldLight => next_light(&mut ed, play, &win),
         Hit::WorldHaze => next_haze(&mut ed, play, &win),
@@ -2175,6 +2204,31 @@ pub fn ui_input(
         Hit::Delete => remove(&mut ed, play),
         Hit::Pane(_) | Hit::Folder(_) | Hit::Tile(_) => {}
     }
+}
+
+/// The Character section's Comes up: the picked added character stands, or (an enemy) waits hidden under the ground and
+/// comes up as the hero comes within 5, 10, 15 or 20 units.
+pub(crate) fn next_emerge(ed: &mut Editor, play: &mut crate::play::Play) {
+    const STEPS: [f32; 4] = [5.0, 10.0, 15.0, 20.0];
+    let Some(Sel::Piece(id)) = ed.selected else { return };
+    let Some(a) = ed.added(id) else { return };
+    if a.walks.is_some() {
+        ed.say("It walks a path: make it stand still (Walks along) before it can wait under the ground");
+        return;
+    }
+    let next = match a.emerge {
+        None => Some(STEPS[0]),
+        Some(d) => STEPS.iter().copied().find(|s| *s > d),
+    };
+    ed.change(play, |e| {
+        if let Some(Piece::Added(a)) = e.pieces.get_mut(&id) {
+            a.emerge = next;
+        }
+    });
+    ed.say(match next {
+        Some(d) => format!("An enemy waits hidden under the ground and comes up as the hero comes within {d} (the game's own); others stand"),
+        None => "It stands where it is put".to_string(),
+    });
 }
 
 /// The Character section's Walks along: the picked added character stands still, then walks each path of the world
@@ -2467,6 +2521,7 @@ pub fn ui_show(
                             Some(Piece::Hill(_)) => "Hill (raises or lowers your world's ground)".to_string(),
                             Some(Piece::Water(w)) if w.deep => "Deep water (the game's deadly water)".to_string(),
                             Some(Piece::Water(_)) => "Wading water".to_string(),
+                            Some(Piece::Cut(_)) => "Cut (the level's own floors and walls gone inside it)".to_string(),
                             Some(Piece::Camera(_)) => "Camera (a view for cutscenes)".to_string(),
                             None => String::new(),
                         },
@@ -2581,6 +2636,17 @@ pub fn ui_show(
                 ),
                 _ => (String::new(), DIM),
             },
+            Txt::CutBack => match picked_piece(ed) {
+                Some(Piece::Cut(k)) => (
+                    match k.back {
+                        Some(0) => "The world's start".to_string(),
+                        Some(n) => format!("Entry point {n}"),
+                        None => "Nowhere: game over".to_string(),
+                    },
+                    TEXT,
+                ),
+                _ => (String::new(), DIM),
+            },
             Txt::WaterBack => match picked_piece(ed) {
                 Some(Piece::Water(w)) => (
                     match w.back {
@@ -2651,6 +2717,10 @@ pub fn ui_show(
                 },
                 DIM,
             ),
+            Txt::Emerge => match ed.selected.and_then(|s| if let Sel::Piece(id) = s { ed.added(id) } else { None }).and_then(|a| a.emerge) {
+                Some(d) => (format!("When the hero is {d} away"), TEXT),
+                None => ("No".to_string(), TEXT),
+            },
             Txt::Walks => match ed.selected.and_then(|s| if let Sel::Piece(id) = s { ed.added(id) } else { None }).and_then(|a| a.walks) {
                 Some(w) if ed.edits.pieces.contains_key(&w) => (name_of(ed, play, &win, Sel::Piece(w)).0, TEXT),
                 Some(w) => (format!("Path {w} (gone)"), DIM),
@@ -2709,8 +2779,8 @@ pub fn ui_show(
             Hit::Create => pressed(ui.menu),
             Hit::Pivot | Hit::Space | Hit::Play | Hit::Step | Hit::Close | Hit::Reset | Hit::Floor | Hit::Copy | Hit::Delete => pressed(false),
             Hit::EvShape | Hit::EvOnce | Hit::ActKind(_) | Hit::ActDel(_) | Hit::ActAdd | Hit::TestKind(_) | Hit::TestOp(_) | Hit::TestDel(_) | Hit::TestAdd | Hit::CreateEventWhen | Hit::CreatePoint | Hit::CreateWorld | Hit::WorldGround | Hit::WorldSky | Hit::WorldStart => pressed(false),
-            Hit::PathLook | Hit::PathLoop | Hit::PathAdd | Hit::PathDel | Hit::Walks | Hit::WorldMusic | Hit::WorldLight | Hit::WorldHaze | Hit::SolidSeen => pressed(false),
-            Hit::DoorBy | Hit::DoorPrompt | Hit::ChestBack | Hit::ChestOn | Hit::ChestGives | Hit::BreakOnce | Hit::HillShape | Hit::WaterKind | Hit::WaterBack | Hit::WaterLook | Hit::CamAlign | Hit::CamView => pressed(false),
+            Hit::PathLook | Hit::PathLoop | Hit::PathAdd | Hit::PathDel | Hit::Walks | Hit::Emerge | Hit::WorldMusic | Hit::WorldLight | Hit::WorldHaze | Hit::SolidSeen => pressed(false),
+            Hit::DoorBy | Hit::DoorPrompt | Hit::ChestBack | Hit::ChestOn | Hit::ChestGives | Hit::BreakOnce | Hit::HillShape | Hit::WaterKind | Hit::WaterBack | Hit::WaterLook | Hit::CutBack | Hit::CamAlign | Hit::CamView => pressed(false),
             Hit::WorldName | Hit::EvTarget | Hit::TestA(_) | Hit::TestB(_) | Hit::ActA(_) | Hit::ActB(_) | Hit::Rename | Hit::PathWidth | Hit::CamFov | Hit::PointSound | Hit::DoorWorld | Hit::DoorWhere | Hit::ChestA | Hit::ChestB => {
                 let field = match *h {
                     Hit::WorldName => EvField::WorldName,
@@ -2736,7 +2806,7 @@ pub fn ui_show(
                     FIELD
                 }
             }
-            Hit::CreateBox | Hit::CreateRamp | Hit::CreateWall | Hit::CreateSave | Hit::CreateDoor | Hit::CreateChest | Hit::CreateBreak | Hit::CreateHill | Hit::CreateWater | Hit::CreateCamera | Hit::CreatePath | Hit::CreateEventBox | Hit::CreateEventCylinder => {
+            Hit::CreateBox | Hit::CreateRamp | Hit::CreateWall | Hit::CreateSave | Hit::CreateDoor | Hit::CreateChest | Hit::CreateBreak | Hit::CreateHill | Hit::CreateWater | Hit::CreateCut | Hit::CreateCamera | Hit::CreatePath | Hit::CreateEventBox | Hit::CreateEventCylinder => {
                 if hover {
                     SELECTED
                 } else {
@@ -2819,6 +2889,7 @@ pub fn ui_show(
             Bit::BreakOnce => picked_breakable(ed).is_some(),
             Bit::Hill => matches!(picked_piece(ed), Some(Piece::Hill(_))),
             Bit::Water => matches!(picked_piece(ed), Some(Piece::Water(_))),
+            Bit::Cut => matches!(picked_piece(ed), Some(Piece::Cut(_))),
             Bit::WaterBack => matches!(picked_piece(ed), Some(Piece::Water(w)) if w.deep),
             Bit::Camera => matches!(picked_piece(ed), Some(Piece::Camera(_))),
             Bit::Point => matches!(picked_piece(ed), Some(Piece::Point(_))),

@@ -204,7 +204,44 @@ pub struct Ground {
     /// The world collision mask (+0x56B4, written by SetWorldCollisMask; 0 at load) that the
     /// model-set entry gate (+0x42) is tested against (SPEC-0018).
     pub mask: u16,
+    pub cuts: Vec<Cut>, // editor:line
 }
+
+// editor:begin
+/// A box inside which the pack's own floors and walls are left out (the level editor's cuts): the middle of its bottom
+/// face, its three unit axes (side, up, depth) and its size along them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Cut {
+    pub at: [f32; 3],
+    pub axes: [[f32; 3]; 3],
+    pub size: [f32; 3],
+}
+
+impl Cut {
+    pub fn contains(&self, p: [f32; 3]) -> bool {
+        let d = [p[0] - self.at[0], p[1] - self.at[1], p[2] - self.at[2]];
+        let l: [f32; 3] = std::array::from_fn(|k| self.axes[k][0] * d[0] + self.axes[k][1] * d[1] + self.axes[k][2] * d[2]);
+        l[0].abs() <= self.size[0] * 0.5 && (0.0..=self.size[1]).contains(&l[1]) && l[2].abs() <= self.size[2] * 0.5
+    }
+}
+
+impl Ground {
+    /// Whether the pack's own frame record `f` (a wall) has its middle inside a cut: the point halfway along its run
+    /// plane's length and halfway down its top plane's height.
+    fn cut_wall(&self, f: &FrameRecord) -> bool {
+        if self.cuts.is_empty() || f.patch != 0 {
+            return false;
+        }
+        let along = |q: [f32; 4], want: f32| {
+            let n2 = q[0] * q[0] + q[1] * q[1] + q[2] * q[2];
+            if n2 > 0.0 { (want - FrameRecord::plane(q, f.start)) / n2 } else { 0.0 }
+        };
+        let (a, b) = (along(f.run, f.length * 0.5), along(f.top, f.height * 0.5));
+        let mid: [f32; 3] = std::array::from_fn(|k| f.start[k] + f.run[k] * a + f.top[k] * b);
+        self.cuts.iter().any(|c| c.contains(mid))
+    }
+}
+// editor:end
 
 /// SPEC-0018 model-set entry gate: the entry's u16 at +0x42 passes when it is 0 or shares a bit
 /// with the world mask.
@@ -237,6 +274,7 @@ impl Ground {
             patches,
             owned: Vec::new(),
             mask: 0,
+            cuts: Vec::new(), // editor:line
         })
     }
 }
@@ -475,6 +513,9 @@ impl Ground {
             }
             let Some((h, n)) = sample_in(set, p, sx, sz) else { continue };
             let h = h + raise;
+            if id == 0 && self.cuts.iter().any(|k| k.contains([x, h, z])) { // editor:line
+                continue; // editor:line
+            } // editor:line
             sampled = true;
             let hit = ProbeHit {
                 height: h,
@@ -1275,7 +1316,8 @@ impl Ground {
     /// The frame records named by the items of the cell containing (x, z), for the pack's own
     /// model set (patch id 0).
     pub fn frames_at(&self, x: f32, z: f32) -> Vec<FrameRecord> {
-        self.cell_frames(x, z, &|id| (id == 0).then_some(&self.set[..]), true).into_iter().flat_map(|(_, f)| f).collect()
+        self.cell_frames(x, z, &|id| (id == 0).then_some(&self.set[..]), true).into_iter().flat_map(|(_, f)| f).filter(|f| !self.cut_wall(f)).collect() // editor:line
+        //public: self.cell_frames(x, z, &|id| (id == 0).then_some(&self.set[..]), true).into_iter().flat_map(|(_, f)| f).collect()
     }
 
     /// SPEC-0018 Petpet frame-record wall pass: the pack's own frame records at (x, z), with the
@@ -1294,7 +1336,8 @@ impl Ground {
         if !entry.is_some_and(|(set, e)| gate_passes(set, e, self.mask)) {
             return Vec::new();
         }
-        self.cell_frames(x, z, &|id| (id == 0).then_some(&self.set[..]), false).into_iter().flat_map(|(_, f)| f).collect()
+        self.cell_frames(x, z, &|id| (id == 0).then_some(&self.set[..]), false).into_iter().flat_map(|(_, f)| f).filter(|f| !self.cut_wall(f)).collect() // editor:line
+        //public: self.cell_frames(x, z, &|id| (id == 0).then_some(&self.set[..]), false).into_iter().flat_map(|(_, f)| f).collect()
     }
 
     /// The frame records of the placed objects' inline model sets named in the cell containing

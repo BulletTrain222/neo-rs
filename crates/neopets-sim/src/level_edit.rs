@@ -120,6 +120,37 @@ pub struct Added {
     pub hidden: bool,
     /// A character's walking path, by its id (it walks along it, from the point nearest it).
     pub walks: Option<u32>,
+    /// An enemy that waits hidden under the ground at its place and comes up as the hero comes within this many units
+    /// (the game's emerge, SPEC-0038 Behavior 40).
+    pub emerge: Option<f32>,
+}
+
+/// How near the hero comes before an `emerge` enemy comes up: 1 to 50 units.
+pub const EMERGE_DISTANCE: (f32, f32) = (1.0, 50.0);
+
+/// A box in a world of the disc inside which the level's own floors and walls are gone (its ground grid's floors and
+/// its wall records; the scenery stays drawn, the placed objects keep theirs). `at` is the middle of its bottom face.
+/// Where nothing at all is under it, its bottom is the game's deadly ground (a pit): the hero comes back at point
+/// `back` (0 the start) with 5 health less, or with no `back` the game is over.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Cut {
+    pub place: Place,
+    pub back: Option<u32>,
+}
+
+impl Cut {
+    /// Whether a world point is inside it.
+    pub fn contains(&self, p: Vec3) -> bool {
+        let l = self.place.local(p);
+        let [w, h, d] = self.place.size;
+        l[0].abs() <= w * 0.5 && (0.0..=h).contains(&l[1]) && l[2].abs() <= d * 0.5
+    }
+
+    /// Whether (x, z) is over or under it.
+    pub fn over(&self, x: f32, z: f32) -> bool {
+        let l = self.place.local([x, self.place.at[1], z]);
+        l[0].abs() <= self.place.size[0] * 0.5 && l[2].abs() <= self.place.size[2] * 0.5
+    }
 }
 
 /// The shape of a solid or an event area. Each stands on its place's point (`at` is the middle
@@ -452,6 +483,7 @@ pub enum Piece {
     Hill(Hill),
     Water(Water),
     Camera(Camera),
+    Cut(Cut),
 }
 
 impl Piece {
@@ -470,6 +502,7 @@ impl Piece {
             Piece::Hill(x) => &x.place,
             Piece::Water(x) => &x.place,
             Piece::Camera(x) => &x.place,
+            Piece::Cut(x) => &x.place,
         }
     }
 
@@ -487,6 +520,7 @@ impl Piece {
             Piece::Hill(x) => &mut x.place,
             Piece::Water(x) => &mut x.place,
             Piece::Camera(x) => &mut x.place,
+            Piece::Cut(x) => &mut x.place,
         }
     }
 }
@@ -943,6 +977,9 @@ impl Edits {
                     if let Some(w) = a.walks {
                         let _ = write!(s, " walks {w}");
                     }
+                    if let Some(d) = a.emerge {
+                        let _ = write!(s, " emerge {d}");
+                    }
                     if a.hidden {
                         s.push_str(" hide");
                     }
@@ -1039,6 +1076,13 @@ impl Edits {
                         let _ = write!(s, " look {p}");
                     }
                     s.push_str(&place_text(&w.place, true));
+                }
+                Piece::Cut(k) => {
+                    let _ = write!(s, "cut {id}");
+                    if let Some(n) = k.back {
+                        let _ = write!(s, " back {n}");
+                    }
+                    s.push_str(&place_text(&k.place, true));
                 }
                 Piece::Camera(k) => {
                     let _ = write!(s, "camera {id}");
@@ -1448,7 +1492,7 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                 return Err(format!("scenery {} {} {} is listed twice", key.tree, key.leaf, key.piece));
             }
         }
-        "add" | "solid" | "event" | "point" | "path" | "savepoint" | "door" | "chest" | "breakable" | "hill" | "water" | "camera" => {
+        "add" | "solid" | "event" | "point" | "path" | "savepoint" | "door" | "chest" | "breakable" | "hill" | "water" | "camera" | "cut" => {
             let id: u32 = c.number("the id")?;
             if id == 0 {
                 return Err("ids start at 1".into());
@@ -1473,12 +1517,27 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                             return Err("only a character walks a path".into());
                         }
                     }
+                    let mut emerge = None;
+                    if c.peek_bare() == Some("emerge") {
+                        c.at += 1;
+                        let d = c.float("how near the hero comes")?;
+                        if !matches!(thing, Thing::Character { .. }) {
+                            return Err("only a character comes up from the ground".into());
+                        }
+                        if walks.is_some() {
+                            return Err("a character that comes up from the ground doesn't walk a path".into());
+                        }
+                        if !(EMERGE_DISTANCE.0..=EMERGE_DISTANCE.1).contains(&d) {
+                            return Err(format!("a character comes up as the hero comes {} to {} units near", EMERGE_DISTANCE.0, EMERGE_DISTANCE.1));
+                        }
+                        emerge = Some(d);
+                    }
                     let hidden = c.peek_bare() == Some("hide");
                     if hidden {
                         c.at += 1;
                     }
                     c.end()?;
-                    Piece::Added(Added { thing, place, hidden, walks })
+                    Piece::Added(Added { thing, place, hidden, walks, emerge })
                 }
                 "path" => {
                     let w = c.bare("a path's look")?;
@@ -1620,6 +1679,16 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                     let place = c.place()?;
                     c.end()?;
                     Piece::Water(Water { place, deep, back, look })
+                }
+                "cut" => {
+                    let mut back = None;
+                    if c.peek_bare() == Some("back") {
+                        c.at += 1;
+                        back = Some(c.number("the point")?);
+                    }
+                    let place = c.place()?;
+                    c.end()?;
+                    Piece::Cut(Cut { place, back })
                 }
                 "camera" => {
                     let mut fov = CAMERA_FOV;
@@ -2535,7 +2604,7 @@ pub fn push_out_sideways(p: &mut Vec3, boxes: &[BoxShape], r: f32, height: f32) 
 pub const USER_FLOOR_HALF: f32 = 600.0;
 
 /// The words that start a piece's line (`KIND ID ...`).
-pub const PIECE_WORDS: [&str; 12] = ["add", "solid", "event", "point", "path", "savepoint", "door", "chest", "breakable", "hill", "water", "camera"];
+pub const PIECE_WORDS: [&str; 13] = ["add", "solid", "event", "point", "path", "savepoint", "door", "chest", "breakable", "hill", "water", "camera", "cut"];
 
 /// A problem `check` finds in a level's file: an error (the line can't be read, or the level won't work as written)
 /// or a warning (it works, but likely not as meant).
@@ -2580,6 +2649,7 @@ pub fn piece_word(p: &Piece) -> &'static str {
         Piece::Hill(_) => "hill",
         Piece::Water(_) => "water",
         Piece::Camera(_) => "camera",
+        Piece::Cut(_) => "cut",
     }
 }
 
@@ -2716,7 +2786,12 @@ pub fn check(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>) {
                     err(&mut out, id, format!("water {id} sends the hero back to point {b}, but {}", what(b)));
                 }
             }
+            Piece::Cut(k) if k.back.is_some_and(|b| b != 0 && !is(b, &["point"])) => {
+                let b = k.back.unwrap_or(0);
+                err(&mut out, id, format!("cut {id} sends the hero back to point {b}, but {}", what(b)));
+            }
             Piece::Hill(_) if !user_world => warn(&mut out, id, format!("hill {id} is in a world of the disc; only the user's worlds' ground has hills (it is kept but not made)")),
+            Piece::Cut(_) if user_world => warn(&mut out, id, format!("cut {id} is in your own world, which has no floors or walls of the disc to cut (it is kept but cuts nothing)")),
             _ => {}
         }
         let at = p.place().at;
@@ -2773,7 +2848,7 @@ event 4 box at 5 1 5 size 2 2 2 once if flag 300 off do show 2; flag 300 on; tex
             let w = line.split_whitespace().next().unwrap_or("");
             assert!(has(w), "the guide has no `{w}`");
         }
-        for w in ["box", "cylinder", "talk", "talk town", "pickup", "defeat", "locked", "enter", "when", "timer", "flag", "value", "item", "money", "quest", "once", "walks", "invisible", "loop", "key"] {
+        for w in ["cut", "emerge", "box", "cylinder", "talk", "talk town", "pickup", "defeat", "locked", "enter", "when", "timer", "flag", "value", "item", "money", "quest", "once", "walks", "invisible", "loop", "key"] {
             assert!(has(w), "the guide has no `{w}`");
         }
         // Each kind of action once, read back: a new kind has to be numbered here (the match has them all), then
@@ -3073,7 +3148,8 @@ bogus 13
                 thing: Thing::Model { pack: 909, object: 4 },
                 place: Place { at: [1.0, 2.0, 3.0], turn: [0.0; 3], size: [2.0; 3] },
                 hidden: false,
-                walks: None
+                walks: None,
+                emerge: None
             })
         );
         assert!(matches!(&e.pieces[&2], Piece::Added(a) if a.hidden && a.thing == Thing::Character { region: 910, ordinal: 3 }));
@@ -3087,7 +3163,7 @@ bogus 13
             ev.actions,
             vec![Action::Show(2), Action::Flag { flag: 300, on: true }, Action::Text("Look out!\nRun.".into())]
         );
-        assert_eq!(e.pieces[&5], Piece::Added(Added { thing: Thing::Item { id: 98 }, place: Place { at: [1.0, 0.0, 1.0], ..Place::default() }, hidden: false, walks: None }));
+        assert_eq!(e.pieces[&5], Piece::Added(Added { emerge: None, thing: Thing::Item { id: 98 }, place: Place { at: [1.0, 0.0, 1.0], ..Place::default() }, hidden: false, walks: None }));
         assert_eq!(e.pieces[&7], Piece::Save(SavePoint { place: Place { at: [3.0, 0.0, 3.0], ..Place::default() } }));
         assert_eq!(
             e.pieces[&8],
@@ -3522,6 +3598,31 @@ event 11 enter once do flag 742 on
         assert!(Op::Ge.holds(3, 3) && !Op::Gt.holds(3, 3) && Op::Ne.holds(1, 2) && Op::Le.holds(-1, 0));
         assert_eq!(Op::from_word("=="), Some(Op::Eq));
         assert!(value_name_ok("_a1") && !value_name_ok("1a") && !value_name_ok("") && !value_name_ok("a-b"));
+    }
+
+    #[test]
+    fn cuts_and_characters_that_come_up_read_back() {
+        let text = "neo-rs level 1
+add 2 character 910 3 at 0 0 5 emerge 8
+cut 3 back 0 at 1 0 2 turn 90 0 0 size 4 3 6
+";
+        let (e, errors) = Edits::parse(text);
+        assert_eq!(errors, vec![]);
+        assert!(matches!(&e.pieces[&2], Piece::Added(a) if a.emerge == Some(8.0) && a.walks.is_none()));
+        let Piece::Cut(k) = e.pieces[&3] else { panic!() };
+        assert_eq!(k.back, Some(0));
+        assert!(k.over(3.5, 2.0) && !k.over(1.0, 4.5));
+        // Turned a quarter: its 4 wide runs along z, its 6 deep along x.
+        assert!(k.contains([3.5, 1.0, 2.0]) && k.contains([1.0, 2.9, 3.9]));
+        assert!(!k.contains([1.0, 3.1, 2.0]) && !k.contains([1.0, 1.0, 4.5]) && !k.contains([1.0, -0.1, 2.0]));
+        let again = e.write();
+        assert!(again.contains("add 2 character 910 3 at 0 0 5 emerge 8\n"), "{again}");
+        assert!(again.contains("cut 3 back 0 at 1 0 2 turn 90 0 0 size 4 3 6\n"), "{again}");
+        let (_, errors) = Edits::parse("neo-rs level 1\npath 4 dirt width 2 points 0 0 0 5 0 0\nadd 2 character 910 3 walks 4 emerge 8\n");
+        assert!(errors.iter().any(|x| x.message.contains("doesn't walk a path")), "{errors:?}");
+        let (_, errors) = Edits::parse("neo-rs level 1\nadd 2 item 5 emerge 8\n");
+        assert!(errors.iter().any(|x| x.message.contains("only a character")), "{errors:?}");
+        assert!(check(text, 91000, true).1.iter().any(|p| p.message.contains("cut 3 is in your own world")));
     }
 
     #[test]

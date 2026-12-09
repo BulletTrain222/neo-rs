@@ -278,6 +278,8 @@ names a piece. `music KEY` (a user's world) is a disc world's music record's key
      (SPEC-0055 section 9). **Deep**: the game's deadly water (SPEC-0055 8A): the hero falls in with the game's drown
      animation and splash and comes back at the entry point the Inspector's "Back at" names (the start, or one of
      the user's points) with 5 health less; with none, the game is over. Put it in a dip or a pit for a pond.
+   - **Cut out floors and walls** (+ menu, part 20): a box in a world of the disc inside which the level's own
+     floors and walls are gone; the Inspector's Cut section names where a hero falling into its pit comes back.
 11. **The game's text, camera shots and movies** (built 2026-12-09, the user's "Yes continue"):
    - **Camera** (+ menu): a view for cutscenes, put where the editor's view is and looking the same way. The
      Inspector's Camera section: Field of view (10 to 120 degrees high), **Align with view** (Ctrl+Shift+F, Unity's
@@ -434,7 +436,27 @@ names a piece. `music KEY` (a user's world) is a disc world's music record's key
    right; Brightvale Coast's (772) blue rippling water and the Ancient Sewers' (1077) murky water beside this
    build's own. Not verified: those looks beside the worlds' own water (neither start spot shows it), the scroll's
    speed against them, and the Inspector's row by hand.
-20. **Later:** see "Toward the whole game" below for the order.
+20. **Cuts in a disc level's floors and walls; enemies that come up from the ground** (built 2026-12-09, after the
+    user's "Continue"):
+   - `cut ID [back POINT] at ... size W H D` and the + menu's **Cut out floors and walls**: inside the box a world
+     of the disc loses its own floors (the ground grid's height patches of its own model set, SPEC-0018 Ground
+     probe) and walls (its own frame records, whose middle is inside), for the hero, the enemies and the camera
+     alike. The scenery stays drawn (hide its pieces as before) and the placed objects keep their floors and walls.
+     Where nothing at all is under it, its bottom is the game's deadly ground with no surface word (SPEC-0055 8A:
+     the fall death, clip 136) and the hero comes back at the start, an entry point or nowhere (the Inspector's Cut
+     section, "Falls back to"), with 5 health less. Drawn in the editor as a red box, crossed.
+   - `emerge D` on an added enemy and the Character section's **Comes up** (No, 5, 10, 15, 20): it waits hidden in
+     the game's state 8 and comes up as the hero comes within D (SPEC-0038 Behavior 40), with its record's own hide
+     and rise animations when the disc has that record come up, else the first pair it has (9 and 10, or 127 + s
+     and 132 + s for selector s). A character without such a pair stands (the editor's message says so); not with
+     a walking path. The checker refuses `emerge` on a character the catalogue doesn't list as an enemy.
+   Verified on the disc (pictures): in the Ancient Sewers (1077) a cut over the edge wall the hero stopped at lets
+   him walk on through the slime curtain to the next wall; a cut under the start drops him from the walkway to the
+   floor below; one with nothing under it drops him onto its bottom, where he dies the fall death and comes back
+   at the start. In a user's world a Dumb Skeleton and a Swamp Tentacle stay hidden until the hero comes near, then
+   come up (the skeleton through the dirt); a Thug, which has no hiding animations, stands. Not verified: the
+   Inspector's new rows by hand; the enemies' own walking over a cut floor (their navigation mesh isn't cut).
+21. **Later:** see "Toward the whole game" below for the order.
 
 ## Toward the whole game
 
@@ -445,12 +467,12 @@ able to recreate the whole game within the editor." What the editor has, against
 | A disc world has | The editor now | Still to build |
 |---|---|---|
 | Its scenery (one big model) | moves and hides pieces of a disc world's own; places any disc model (solid when it has walls and floors of its own); hills, dips, pits and water in the user's worlds | cliffs, caves and steps in the user's ground; ground textures painted by hand |
-| Floors and walls (its ground grid and wall lines) | boxes and ramps, drawn or invisible | turning off the level's own floors and walls; solids of more shapes |
-| Characters on placements (townsfolk, enemies, bosses) with the game's AI | any character from the disc, the game's own AI and patrols, walking paths; the level's own townsfolk talked to from events (by name) | bosses with their arenas; enemies that wait underground and come up (emerge) |
+| Floors and walls (its ground grid and wall lines) | boxes and ramps, drawn or invisible; cuts that take out a disc level's own floors and walls (a pit where nothing is under) | solids of more shapes; cutting the placed objects' own floors and walls and the level's boxes |
+| Characters on placements (townsfolk, enemies, bosses) with the game's AI | any character from the disc, the game's own AI and patrols, walking paths; the level's own townsfolk talked to from events (by name); enemies that wait underground and come up (the game's emerge) | bosses with their arenas |
 | Items, chests, breakables | item pickups; chests (any of the disc's, opened by the game's rule), locked with a key item or sealed by an element as the game's are; breakables (any of the disc's, broken by the game's rules) | a chest's own cameras; breakables in a chain (switch groups) |
 | Doors and travel between worlds, entry records | doors (the game's prompt, fade and trip); warp and go events | a disc world's loading screen when a door goes to one (now the developer warp's way) |
 | Save points | save points (the game's own, glow and all); a Save action | nothing known |
-| Level scripts (story flags, the game's text, cutscenes, camera moves) | events: 10 triggers, 5 tests, 32 actions, quests; the game's lines of text from any world; cameras, cuts and glides; characters and the hero walking, placed and turned; models moving; sounds; haze changes; a camera riding a path | the game's quest page |
+| Level scripts (story flags, the game's text, cutscenes, camera moves) | events: 10 triggers, 5 tests, 32 actions, quests; the game's lines of text from any world; cameras, cuts and glides; characters and the hero walking, placed and turned; models moving; sounds; haze changes; a camera riding a path | nothing known |
 | Music, sound, sky, light, haze, water | one disc world's music; four skies; the game's sound effects from events; a disc world's character lights; a disc world's haze or the file's own, changed by events; looping sounds at points; a disc world's water look on placed water | lights on the ground and models (theirs are baked in); haze in part of a world; water that isn't a flat sheet (falls) |
 | Movies | playing any of the disc's 92 movies from an event | nothing known |
 

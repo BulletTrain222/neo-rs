@@ -279,6 +279,12 @@ impl Catalog {
         let sounds = self.lines.iter().find_map(|l| l.strip_prefix("sound 0 to ")?.split(':').next()?.trim().parse::<u32>().ok());
         let waters: BTreeSet<u32> = self.lines.iter().filter_map(|l| l.strip_prefix("water look ")?.split_whitespace().next()?.parse().ok()).collect();
         for (&id, p) in &edits.pieces {
+            if let le::Piece::Added(le::Added { thing: le::Thing::Character { region, ordinal }, emerge: Some(_), .. }) = p {
+                let line = format!("character {region} {ordinal} ");
+                if self.lines.iter().any(|l| l.starts_with(&line) && !l.ends_with("(Enemy)")) {
+                    err(id, format!("character {id} comes up from the ground, which only an enemy does (--level-catalog character enemy)"));
+                }
+            }
             if let le::Piece::Water(le::Water { look: Some(w), .. }) = p {
                 if !waters.contains(w) {
                     err(id, format!("water {id} looks like world {w}'s water, which it has none of (--level-catalog water)"));
