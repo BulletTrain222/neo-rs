@@ -76,17 +76,57 @@ pub fn sync_race_edge(
 /// The colours' swatches on the screen (the racers' coats are recoloured from the disc's).
 const SWATCH: [[f32; 3]; 6] = [[0.9, 0.2, 0.2], [0.25, 0.45, 0.95], [0.25, 0.8, 0.3], [0.6, 0.3, 0.9], [1.0, 0.45, 0.75], [0.95, 0.95, 0.95]];
 
-/// Each frame: the screen built again when what it shows changes, and gone when it closes.
+/// The betting screen's canvas: its root entity, and where the game's 512 by 448 canvas lies in the window (its
+/// corner and scale).
+struct Canvas {
+    root: Entity,
+    at: (f32, f32),
+    scale: f32,
+}
+
+impl Canvas {
+    /// A picture of the disc's art with its top-left at canvas (x, y), scaled as the canvas.
+    fn put(&self, commands: &mut Commands, images: &mut Assets<Image>, img: Option<neopets_data::texture::Image>, x: i32, y: i32) {
+        let Some(img) = img else { return };
+        let (iw, ih) = (img.width, img.height);
+        let handle = images.add(crate::rgba_image(iw, ih, img.rgba));
+        let e = commands.spawn((self.node(x, y, iw as f32, ih as f32), ImageNode::new(handle))).id();
+        commands.entity(self.root).add_child(e);
+    }
+
+    /// An absolute node at canvas (x, y), `w` by `h` canvas units.
+    fn node(&self, x: i32, y: i32, w: f32, h: f32) -> Node {
+        let s = self.scale;
+        Node { position_type: PositionType::Absolute, left: px(self.at.0 + x as f32 * s), top: px(self.at.1 + y as f32 * s), width: px(w * s), height: px(h * s), ..default() }
+    }
+}
+
+/// Each frame: the screen built again when what it shows changes (or the window's size or the button pictures), and
+/// gone when it closes. It is drawn as the game draws its own boxes (report 376: "I want the menu to look like it came
+/// from the original game"): the dialogue box's frame (front-end sprite 0x19, nine-sliced as SPEC-0022's box), its
+/// fonts and colours (the box words: the title and the picked bet in the name's colour, the lines in the body's, the
+/// prompts in font 1 in the prompt's), the Neopoints glyph ('$', character 36) and the button pictures of its Yes/No
+/// prompt (0x79 for Circle, 0x78 for Triangle), on the game's 512 by 448 canvas scaled to the window. The layout is
+/// this build's own.
+#[allow(clippy::too_many_arguments)]
 pub fn show_bet_screen(
     mut commands: Commands,
     play: Option<Res<PlayState>>,
     menu: Option<Res<crate::menu_view::Menu>>,
+    art: Option<Res<crate::hud_view::HudArt>>,
+    mut images: ResMut<Assets<Image>>,
+    windows: Query<&Window>,
     screens: Query<Entity, With<BetScreen>>,
-    mut last: Local<Option<(usize, usize, i32)>>,
+    mut last: Local<Option<(usize, usize, i32, u32, u32, u32)>>,
 ) {
     // Not over a menu page.
     let playing = menu.as_ref().is_none_or(|m| m.flow.current == crate::menus::PLAY);
-    let now = play.as_ref().filter(|_| playing).and_then(|p| p.play.race_screen());
+    let window = windows.iter().next().map(|w| (w.width(), w.height()));
+    let screen = play.as_ref().filter(|_| playing).and_then(|p| p.play.race_screen());
+    let now = match (screen, window, art.as_ref()) {
+        (Some((k, b, purse)), Some((ww, wh)), Some(a)) => Some((k, b, purse, ww as u32, wh as u32, a.style)),
+        _ => None,
+    };
     if now == *last {
         return;
     }
@@ -94,48 +134,62 @@ pub fn show_bet_screen(
     for e in &screens {
         commands.entity(e).despawn();
     }
-    let Some((k, b, purse)) = now else { return };
-    let font = |px: f32| TextFont { font_size: bevy::text::FontSize::Px(px), ..default() };
-    let cream = TextColor(Color::srgb(1.0, 0.95, 0.75));
-    commands
-        .spawn((
-            Node { position_type: PositionType::Absolute, width: percent(100), height: percent(100), justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..default() },
-            GlobalZIndex(950),
-            BetScreen,
-        ))
-        .with_children(|root| {
-            root.spawn((
-                Node { flex_direction: FlexDirection::Column, align_items: AlignItems::Center, row_gap: px(10), padding: UiRect::all(px(22)), border_radius: BorderRadius::all(px(8)), min_width: px(420), ..default() },
-                BackgroundColor(Color::srgba(0.05, 0.05, 0.08, 0.85)),
-            ))
-            .with_children(|b_| {
-                b_.spawn((Text::new(format!("Whinny Races: bet {STAKE} NP")), font(30.0), TextColor(Color::srgb(1.0, 0.85, 0.3))));
-                // The Whinny, in its colour.
-                b_.spawn(Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(14), ..default() }).with_children(|row| {
-                    row.spawn((Text::new("<"), font(30.0), cream));
-                    let c = SWATCH[k];
-                    row.spawn((Node { width: px(26), height: px(26), border_radius: BorderRadius::all(px(13)), ..default() }, BackgroundColor(Color::srgb(c[0], c[1], c[2]))));
-                    row.spawn((Text::new(crate::play::race::NAMES[k]), font(30.0), cream));
-                    row.spawn((Text::new(">"), font(30.0), cream));
-                });
-                // The bets.
-                for (i, bet) in Bet::ALL.iter().enumerate() {
-                    let picked = i == b;
-                    let what = match bet {
-                        Bet::Win => "1st",
-                        Bet::Place => "1st or 2nd",
-                        Bet::Show => "1st, 2nd or 3rd",
-                    };
-                    b_.spawn((
-                        Text::new(format!("{}  ({what})  pays {} NP", bet.name(), bet.pays())),
-                        font(22.0),
-                        TextColor(if picked { Color::srgb(1.0, 0.85, 0.3) } else { Color::srgb(0.75, 0.72, 0.62) }),
-                        BackgroundColor(if picked { Color::srgba(1.0, 1.0, 1.0, 0.12) } else { Color::NONE }),
-                        Node { padding: UiRect::axes(px(12), px(3)), ..default() },
-                    ));
-                }
-                b_.spawn((Text::new(format!("You have {purse} NP")), font(20.0), cream));
-                b_.spawn((Text::new("Left/Right: Whinny   Up/Down: bet   Circle: place the bet   Triangle: back"), font(16.0), TextColor(Color::srgb(0.7, 0.7, 0.7))));
-            });
-        });
+    let (Some((k, b, purse, _, _, _)), Some((ww, wh)), Some(art), Some(play)) = (now, window, art, play) else { return };
+    let crate::hud_view::HudArtParts { f, mem } = art.parts();
+    let w = &play.play.box_words;
+    let scale = (ww / 512.0).min(wh / 448.0);
+    let root = commands.spawn((Node { position_type: PositionType::Absolute, width: percent(100), height: percent(100), ..default() }, GlobalZIndex(950), BetScreen)).id();
+    let cv = Canvas { root, at: ((ww - 512.0 * scale) / 2.0, (wh - 448.0 * scale) / 2.0), scale };
+    let images = &mut *images;
+    let h = f.fonts.first().map_or(21, |ft| ft.line_height());
+    let measure = |font: usize, t: &str| f.fonts.get(font).map_or(0, |ft| ft.measure(t.as_bytes(), -1));
+    // A line of font `font` with its baseline at canvas y `base`.
+    let line = |commands: &mut Commands, images: &mut Assets<Image>, font: usize, t: &str, x: i32, base: i32, colour: [u8; 4]| {
+        if let Some((img, b)) = f.text_image(mem, font, t.as_bytes(), -1, colour) {
+            cv.put(commands, images, Some(img), x, base - b);
+        }
+    };
+    // The box: a title row, the Whinny, the three bets, the purse, and the prompts. (Font 0 has no '<' or '>'.)
+    let (bw, bh) = (400, 6 * h + 72);
+    let (x0, y0) = (256 - bw / 2, 214 - bh / 2);
+    cv.put(&mut commands, images, f.key(0x19).and_then(|n| f.nine_slice(mem, n, bw as u32, bh as u32, [15, 28, 14, 26])), x0, y0);
+    let (left, right) = (x0 + 26, x0 + bw - 26);
+    let row = |i: i32| y0 + 34 + h * i + if i > 0 { 6 } else { 0 };
+    line(&mut commands, images, 0, &format!("Whinny Races: {STAKE}$ a bet"), left, row(0), w.name_colour);
+    // The Whinny, its colour and its name.
+    let name = crate::play::race::NAMES[k];
+    let label = "Whinny:";
+    let lw = measure(0, label);
+    line(&mut commands, images, 0, label, left, row(1), w.body_colour);
+    line(&mut commands, images, 0, name, left + lw + 34, row(1), w.name_colour);
+    let c = SWATCH[k];
+    let sw = 14.0;
+    let mut swatch = cv.node(left + lw + 12, row(1) - h / 2 - 3, sw, sw);
+    swatch.border_radius = BorderRadius::all(px(sw * scale / 2.0));
+    let e = commands.spawn((swatch, BackgroundColor(Color::srgb(c[0], c[1], c[2])))).id();
+    commands.entity(root).add_child(e);
+    // The bets: the picked one in the name's colour, the others in the body's; what each pays back at the right.
+    for (i, bet) in Bet::ALL.iter().enumerate() {
+        let picked = i == b;
+        let colour = if picked { w.name_colour } else { w.body_colour };
+        let what = match bet {
+            Bet::Win => "1st",
+            Bet::Place => "1st or 2nd",
+            Bet::Show => "1st to 3rd",
+        };
+        let y = row(2 + i as i32);
+        line(&mut commands, images, 0, &format!("{} ({what})", bet.name()), left, y, colour);
+        let pays = format!("{}$", bet.pays());
+        line(&mut commands, images, 0, &pays, right - measure(0, &pays), y, colour);
+    }
+    let have = format!("You have {purse}$");
+    line(&mut commands, images, 0, &have, right - measure(0, &have), row(5), w.body_colour);
+    // The prompts, as the dialogue box's Yes/No row (an icon centred on a point, its label after it): Circle bets,
+    // Triangle backs out; the arrows' use at the left.
+    let py = row(5) + 28;
+    for (key, label, x) in [(0x79, "Bet", right - 50), (0x78, "Back", right - 136)] {
+        cv.put(&mut commands, images, f.key(key).and_then(|n| f.sprite_image(mem, n, 32, 32)), x - 16, py - 16);
+        line(&mut commands, images, 1, label, x + 18, py + 6, w.prompt_colour);
+    }
+    line(&mut commands, images, 1, "Arrows: Whinny, bet", left, py + 6, w.body_colour);
 }

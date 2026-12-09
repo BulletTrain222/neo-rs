@@ -306,6 +306,29 @@ pub struct World {
     pub tracks: Vec<neopets_sim::scene::Track>,
 }
 
+
+/// A world's level pieces by kind, for NEOPETS_TRACE_EDITS: paths by look, doors, and copies of the disc's scenery by
+/// world, single pieces and copies round a point apart ("door 1, path dirt 1, scenery near of 1066 3, ...").
+fn edits_summary(edits: &neopets_sim::level_edit::Edits) -> String {
+    use neopets_sim::level_edit::{Piece, Thing, PATH_LOOKS};
+    let mut n: std::collections::BTreeMap<String, usize> = Default::default();
+    for p in edits.pieces.values() {
+        let k = match p {
+            Piece::Path(x) => format!("path {}", PATH_LOOKS.get(x.look as usize).copied().unwrap_or("?")),
+            Piece::Door(_) => "door".into(),
+            Piece::Added(a) => match a.thing {
+                Thing::Scenery { pack, .. } => format!("scenery piece of {pack}"),
+                Thing::SceneryNear { pack, .. } => format!("scenery near of {pack}"),
+                Thing::Model { pack, .. } => format!("model of {pack}"),
+                Thing::Character { .. } => "character".into(),
+                Thing::Item { .. } => "item".into(),
+            },
+            _ => "other".into(),
+        };
+        *n.entry(k).or_default() += 1;
+    }
+    n.iter().map(|(k, v)| format!("{k} {v}")).collect::<Vec<_>>().join(", ")
+}
 impl World {
     /// SetWorldCollisMask: the trigger volumes and push boxes whose gate mask is 0 or meets it.
     pub fn set_collis_mask(&mut self, mask: u16) {
@@ -1094,6 +1117,10 @@ impl World {
     /// to the placed objects, replacing what was applied before.
     pub fn apply_edits(&mut self, edits: &neopets_sim::level_edit::Edits) {
         use neopets_sim::level_edit::Piece;
+        // NEOPETS_TRACE_EDITS (diagnostic): the pieces by kind as they are applied.
+        if std::env::var_os("NEOPETS_TRACE_EDITS").is_some() {
+            println!("      level edits of {}: {}", self.pack, edits_summary(edits));
+        }
         self.user_solids = edits.pieces.values().filter_map(|p| if let Piece::Solid(s) = p { Some(*s) } else { None }).collect();
         self.user_boxes = self.user_solids.iter().flat_map(|s| s.boxes()).collect();
         // The cuts: the level's own floors and walls left out inside them (ground.rs `Cut`).
@@ -2619,6 +2646,9 @@ pub struct Play {
     /// The live Mote power-attack objects and their boot words (SPEC-0036 Charm attack hits).
     /// The Undead Draik's spit flight effects (fire, ice).
     spit_fx: [Option<usize>; 2],
+    /// The Undead Draik's breath flame (this build's stand-in, `draik_flame`): the effect objects strung along the
+    /// beam, whether they are the ice beam's, and the charge glow in his chest (its object and whether it is ice).
+    breath_fx: (Vec<usize>, bool, Option<(usize, bool)>),
     /// NEOPETS_TRACE_NPCWALK's counters by character id: last position, ticks moving, distance,
     /// steps crossing a wall, ticks off every kind-1 mesh, the longest still stretch while a walk
     /// was asked for, and the current stretch.
@@ -3680,6 +3710,7 @@ impl Play {
             magic,
             last_mote: String::new(),
             spit_fx: [None; 2],
+            breath_fx: (Vec::new(), false, None),
             npc_audit: Default::default(),
             faerie_glow: None,
             orb_fx: [[None; 4]; 2],
@@ -20696,6 +20727,7 @@ impl Play {
         let hf = self.player.loco.facing;
         let ids: Vec<u64> = self.characters.iter().filter(|c| c.pack == pack && c.draik.is_some() && !c.held && !c.inactive).map(|c| c.id).collect();
         if ids.is_empty() {
+            self.draik_flame(None, None);
             return;
         }
         let hplace = placement(hero, hf);
@@ -20719,7 +20751,10 @@ impl Play {
             mote.is_some_and(|m| matches!(m, 160..=161 | 172..=173)),
             mote.is_some_and(|m| matches!(m, 162..=163 | 172..=173)),
         ];
-        for id in ids {
+
+        // The breath beam of this tick (mouth, end, ice), drawn after the loop.
+        let (mut flame, mut charge) = (None, None);
+       for id in ids {
             let Some(i) = self.characters.iter().position(|c| c.id == id) else { continue };
             let level_flags = self.state.level_flags.clone();
             let level = |f: u16| level_flags.contains(&f);
@@ -20764,6 +20799,7 @@ impl Play {
             // The mouth is bone 52; the beam test is the segment from it to the moving end point
             // against a vertical cylinder around the hero raised 1.5 (height 1.75, radius 5.0).
             let mouth = point(52);
+            let chest = point(1);
             let beam_cyl = Cylinder { center: add(hero, [0.0, 1.5, 0.0]), axis: UP, radius: 5.0, length: 1.75 };
             let touches = |a: [f32; 3], b: [f32; 3]| neopets_sim::combat::segment_meets(a, b, &beam_cyl);
             let clip = c.anim.clip_state();
@@ -20775,7 +20811,7 @@ impl Play {
                 max_hp: c.row.map_or(1, |r| r.hit_points as i32),
                 hit_hp: c.disc_hp(),
                 mouth,
-                chest: point(1),
+                chest,
                 melee: swing.is_some(),
                 shots: !self.player.hero_shots.is_empty(),
                 melee_group,
@@ -20883,6 +20919,14 @@ impl Play {
                 }
                 self.effects.one_shot(&table, neopets_sim::draik::SPIT_FX[e.record].1, e.position, neopets_sim::effect::IDENTITY, &mut self.rng);
             }
+            flame = act.beam.map(|(tip, _, ice)| (mouth, tip, ice));
+            // SPEC-0029 Vector B: the charge effect runs from the windup's second tick.
+            {
+                use neopets_sim::draik::{Breath, State as S};
+                if let (S::Breath { step: Breath::Windup, .. }, S::Breath { ice, step: Breath::Windup }) = (before, after) {
+                    charge = Some((chest, ice));
+                }
+            }
             let spit_hits: Vec<i32> = spit_ends.iter().filter_map(|e| e.damage).collect();
             let d = {
                 let (dx, dz) = (hero[0] - from[0], hero[2] - from[2]);
@@ -20900,6 +20944,92 @@ impl Play {
                     self.knock_hero(scale(unit([9.0 * u[0], 12.0, 9.0 * u[2]]), speed));
                 }
             }
+        }
+        self.draik_flame(flame, charge);
+    }
+
+    /// The Undead Draik's breath flame. SPEC-0029 6.5 lays the flame effect from the mouth to the beam's end at the
+    /// whole distance on every beam tick but doesn't name the effect (asked in R-0356), so until it does this build
+    /// draws a stand-in (the user's report 378, "Hes missing his fire breath"): the same element's spit flight effect
+    /// (`SPIT_FX`: fire 528, ice 527) at points `BREATH_FX_STEP` apart from the mouth to the end, moved with the beam
+    /// each tick and stopped (their particles finishing their lives) when it ends. The windup's charge effect (SPEC-0029
+    /// Vector B, from the windup's second tick; not named either) is the same effect at his chest anchor, `charge`,
+    /// a glow inside his ribs while he draws breath (the user, 2026-12-09: "when it chagres the attafck will have some
+    /// flame inside of his body").
+    fn draik_flame(&mut self, beam: Option<([f32; 3], [f32; 3], bool)>, charge: Option<([f32; 3], bool)>) {
+        const BREATH_FX_STEP: f32 = 1.5;
+        let table = self.effect_table.clone();
+        let lit = !self.breath_fx.0.is_empty();
+        let (points, ice) = match beam {
+            Some((mouth, tip, ice)) => {
+                let d = [tip[0] - mouth[0], tip[1] - mouth[1], tip[2] - mouth[2]];
+                let n = ((d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() / BREATH_FX_STEP).ceil().max(1.0) as usize;
+                let at = |i: usize| {
+                    let t = (i as f32 + 0.5) / n as f32;
+                    [mouth[0] + d[0] * t, mouth[1] + d[1] * t, mouth[2] + d[2] * t]
+                };
+                ((0..n).map(at).collect::<Vec<_>>(), ice)
+            }
+            None => (Vec::new(), self.breath_fx.1),
+        };
+        if ice != self.breath_fx.1 {
+            for h in std::mem::take(&mut self.breath_fx.0) {
+                self.effects.stop(&table, h);
+                self.effects.release(h);
+            }
+            self.breath_fx.1 = ice;
+        }
+        while self.breath_fx.0.len() > points.len() {
+            if let Some(h) = self.breath_fx.0.pop() {
+                self.effects.stop(&table, h);
+                self.effects.release(h);
+            }
+        }
+        // NEOPETS_TRACE_BOSS: when the flame lights and goes out (diagnostic).
+        if std::env::var_os("NEOPETS_TRACE_BOSS").is_some() && lit == points.is_empty() {
+            let what = if ice { "ice" } else { "fire" };
+            match points.len() {
+                0 => println!("      Undead Draik {what} breath flame out on tick {}", self.ticks),
+                n => println!("      Undead Draik {what} breath flame lit, {n} effects, on tick {}", self.ticks),
+            }
+        }
+        let id = neopets_sim::draik::SPIT_FX[usize::from(ice)].0;
+        for (i, &at) in points.iter().enumerate() {
+            let h = match self.breath_fx.0.get(i) {
+                Some(&h) => h,
+                None => {
+                    let h = self.effects.add_object(neopets_sim::effect::EffectObject::new(&table, id, at, neopets_sim::effect::IDENTITY));
+                    self.breath_fx.0.push(h);
+                    h
+                }
+            };
+            self.effects.set_position(h, at);
+            self.effects.update(&table, h, None, &mut self.rng);
+        }
+        if let Some((h, was)) = self.breath_fx.2 {
+            if charge.is_none_or(|(_, ice)| ice != was) {
+                self.effects.stop(&table, h);
+                self.effects.release(h);
+                self.breath_fx.2 = None;
+                if std::env::var_os("NEOPETS_TRACE_BOSS").is_some() {
+                    println!("      Undead Draik charge glow out on tick {}", self.ticks);
+                }
+            }
+        }
+        if let Some((at, ice)) = charge {
+            let h = match self.breath_fx.2 {
+                Some((h, _)) => h,
+                None => {
+                    let h = self.effects.add_object(neopets_sim::effect::EffectObject::new(&table, neopets_sim::draik::SPIT_FX[usize::from(ice)].0, at, neopets_sim::effect::IDENTITY));
+                    self.breath_fx.2 = Some((h, ice));
+                    if std::env::var_os("NEOPETS_TRACE_BOSS").is_some() {
+                        println!("      Undead Draik {} charge glow lit on tick {}", if ice { "ice" } else { "fire" }, self.ticks);
+                    }
+                    h
+                }
+            };
+            self.effects.set_position(h, at);
+            self.effects.update(&table, h, None, &mut self.rng);
         }
     }
 

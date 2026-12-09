@@ -9154,7 +9154,18 @@ fn play_trace(
         if let Some(r) = replay.as_mut() {
             r.apply(&mut play, &mut input);
         }
+        // Whinny races (play/race.rs): the way in comes with the switch (NEOPETS_WHINNY_RACES here), as in the
+        // window's frame.
+        play.race_sync();
         play.tick(&input, pad);
+        // A door's go event to one of the editor's own worlds (or the racetrack) is entered in place, as the
+        // window's frame enters it.
+        if let Some((pack, point)) = play.edit_go.take() {
+            if play::quests::is_user_world(pack) {
+                play.enter_user_world(pack, Some(point));
+                println!("      went through a door to the user's world {pack}, point {point}, on tick {}", play.ticks);
+            }
+        }
         // NEOPETS_TRACE_MOVIES: a trace has no movie player; with this switch the queued movies
         // count as played at once and the hand-off runs (diagnostic).
         if std::env::var_os("NEOPETS_TRACE_MOVIES").is_some() && !play.state.movie_queue.is_empty() {

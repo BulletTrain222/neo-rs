@@ -4496,6 +4496,9 @@ fn path_mesh(x: &WalkPath, floor: impl Fn(f32, f32, f32) -> Option<f32>) -> Opti
     }
     let (mut pos, mut nor, mut uv, mut ix) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let mut along = 0.0f32;
+    // Just above the ground, and a narrower path a little higher, so that where two cross the narrower lies on top
+    // (the racetrack's finish line across its dirt) rather than the two flickering through each other.
+    let lift = 0.04 + (0.08 / x.width.max(0.25)).min(0.08);
     for i in 0..n {
         // The way along at this row, from the rows either side (a loop's two ends are one row).
         let (prev, next) = if x.closed && (i == 0 || i == n - 1) { (c[n - 2], c[1]) } else { (c[i.saturating_sub(1)], c[(i + 1).min(n - 1)]) };
@@ -4507,7 +4510,7 @@ fn path_mesh(x: &WalkPath, floor: impl Fn(f32, f32, f32) -> Option<f32>) -> Opti
         for k in 0..COLS {
             let s = k as f32 / (COLS - 1) as f32;
             let q = c[i] + across * (s - 0.5) * x.width;
-            let y = floor(q.x, q.z, c[i].y + 6.0).unwrap_or(c[i].y) + 0.04;
+            let y = floor(q.x, q.z, c[i].y + 6.0).unwrap_or(c[i].y) + lift;
             pos.push([q.x, y, q.z]);
             nor.push([0.0, 1.0, 0.0]);
             uv.push([s, along / x.width]);

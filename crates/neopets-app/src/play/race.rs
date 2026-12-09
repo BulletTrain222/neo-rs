@@ -29,6 +29,9 @@ const AXES: [f32; 2] = [122.0, 90.0];
 /// The dirt's width, a lane's width (six lanes across the middle), and the fence's and the inner
 /// rail's distance from the centre line.
 const TRACK_WIDTH: f32 = 13.0;
+/// The finish line's look (level_edit's `PATH_LOOKS`: snow, a white strip) and width.
+const FINISH_LOOK: u32 = 7;
+const FINISH_WIDTH: f32 = 1.2;
 const LANE: f32 = 1.7;
 const FENCE_OUT: f32 = 7.6;
 const RAIL_IN: f32 = -7.6;
@@ -50,36 +53,54 @@ const MUSIC: i32 = 32;
 const LIGHT: u32 = 719;
 const FARM_ROAD: u32 = 934;
 /// Copies of the disc's scenery (level_edit's `SceneryNear`: a world, a point there and how far round it
-/// reaches): the Farm Road's (934) blue bellflowers, Meridell Outskirts' (1066) small grey boulder, tall grass and
-/// signpost, Meridell's (1023) pot of flowers and its house's arched side door.
+/// reaches): the Farm Road's (934) blue bellflowers, Meridell Outskirts' (1066) small grey boulder and tall grass,
+/// and Meridell's (1023) pot of flowers.
 type Near = (u32, [f32; 2], f32);
 const FLOWERS: Near = (934, [-1345.1, 1103.0], 2.0);
 const SMALL_BOULDER: Near = (1066, [-648.7, 527.3], 5.0);
-/// The racetrack's rocks (the user's request of 2026-12-09: "Can you also add in a lot more rocks"): single grey
-/// boulders of the Farm Road's scenery (level_edit's `Scenery`: a piece by its tree, leaf and piece), from about 9
-/// to 19 units across there, copied at sizes from a couple of units up.
-const ROCKS: [[u32; 3]; 8] = [
-    [0, 1_303_648, 2],
-    [0, 2_027_024, 2],
-    [0, 1_310_848, 2],
-    [0, 1_288_880, 1],
-    [0, 1_281_456, 1],
-    [0, 1_303_648, 3],
-    [0, 1_296_176, 0],
-    [0, 1_274_368, 0],
+/// The racetrack's rocks (the user's request of 2026-12-09: "Can you also add in a lot more rocks"): grey boulders
+/// of the Farm Road's scenery, each copied whole (level_edit's `SceneryNear`: every piece round a point). Each
+/// boulder there is 2 to 5 overlapping pieces, some of other leaves, so a copy of one piece showed a rock with
+/// sides missing (reports 370 and 371, "All the rocks you placed down have missing sides to them"); the points and
+/// reaches take exactly one boulder's pieces (checked against `--level-scenery 934`). The second number is the
+/// biggest piece's share of the boulder's width, so that a rock is sized by that piece as before.
+const ROCKS: [(Near, f32); 8] = [
+    ((FARM_ROAD, [-1425.4, 1304.9], 14.1), 0.76),
+    ((FARM_ROAD, [-1071.5, 1350.2], 9.8), 0.78),
+    ((FARM_ROAD, [-1496.2, 1189.7], 10.6), 0.90),
+    ((FARM_ROAD, [-1214.0, 1235.6], 13.0), 0.65),
+    ((FARM_ROAD, [-1411.9, 1137.6], 9.1), 0.80),
+    ((FARM_ROAD, [-1425.4, 1304.9], 14.1), 0.43),
+    ((FARM_ROAD, [-1298.2, 1110.8], 6.9), 0.76),
+    ((FARM_ROAD, [-1380.5, 1186.6], 7.0), 0.72),
 ];
 const GRASS: Near = (1066, [-608.8, 459.0], 3.0);
-const SIGN: Near = (1066, [-620.0, 418.3], 3.0);
 const POT: Near = (MERIDELL, [295.8, 381.3], 2.4);
-const DOOR_LOOK: Near = (MERIDELL, [286.4, 365.1], 2.5);
+/// The way in's door (reports 367, 368 and 377: "I want you to replace this door with the door in the previous
+/// report"): the arched wooden door with the diamond window in the house wall at about (300, 378) in Meridell,
+/// between the two potted plants. A copy round one point can't take it alone (its frame is 5.3 wide, so the reach
+/// would take the roof piece 19 units above it and the wall's rail ends too), so its 11 pieces are copied one by
+/// one (`Scenery`, tree 0): each piece's leaf and number and the middle of its box's bottom less the frame's
+/// (found with `--level-scenery 1023 points`), so they stand together as they do there. It faces +z there and here.
+const DOOR_PIECES: [(u32, u32, [f32; 3]); 11] = [
+    (3_275_152, 0, [0.0, 0.0, 0.0]),
+    (3_276_640, 0, [-0.095, 0.32, 0.77]),
+    (3_276_640, 1, [-0.095, 3.33, 0.805]),
+    (3_276_640, 2, [0.59, 2.06, 1.18]),
+    (3_276_640, 3, [0.525, 2.2, 0.915]),
+    (3_276_640, 4, [0.715, 2.52, 0.945]),
+    (3_279_856, 0, [-0.09, 0.7, 0.77]),
+    (3_274_560, 0, [-1.09, 2.42, 0.66]),
+    (3_274_560, 1, [0.625, 1.66, 0.86]),
+    (3_274_560, 2, [-1.49, 0.87, 0.615]),
+    (3_283_568, 3, [-0.095, 3.56, 0.8]),
+];
 /// The way in, in Meridell (report 363: "make the whinny thing to this wall. I want a pathway to it too. I just
 /// want a normal door, but make it look good like add stuff around it"): a door in the cliff north of the spin
-/// wheel's tents, behind the big tree between the grey rocks and the house. The door's foot against the cliff
-/// (the ground's height there); its look is the house's arched side door turned to face +z (it faces -x on the
-/// house) and made smaller. A dirt path runs to it from the village's road.
+/// wheel's tents, behind the big tree between the grey rocks and the house. The door frame's foot against the cliff
+/// (the ground's height there); its look is `DOOR_PIECES`, between the same potted plants as there. A dirt path runs
+/// to it from the village's road (report 377: no flowers along it and no signpost).
 const DOOR_AT: [f32; 3] = [279.0, 27.47, 321.6];
-const DOOR_TURN: f32 = 90.0;
-const DOOR_SIZE: f32 = 0.65;
 const DOOR_PATH: [[f32; 2]; 4] = [[280.5, 392.0], [279.5, 368.0], [278.5, 346.0], [279.0, 323.5]];
 const DOOR_PATH_WIDTH: f32 = 3.6;
 /// The ids of the way in's pieces in Meridell (far above any the user gives), and the point the way
@@ -503,15 +524,8 @@ fn plants(pieces: &mut Vec<Piece>, hills: &[le::Hill], track: &Track) {
     };
     // A boulder sized `s` (of its size on the disc), sunk a little into the ground.
     let rock = |pieces: &mut Vec<Piece>, p: [f32; 2], k: u32, s: f32| {
-        let [tree, leaf, piece] = ROCKS[(k % ROCKS.len() as u32) as usize];
-        let at = [p[0], ground(hills, p[0], p[1]) - 0.8 * s, p[1]];
-        pieces.push(Piece::Added(le::Added {
-            thing: le::Thing::Scenery { pack: FARM_ROAD, tree, leaf, piece },
-            place: Place { at, turn: [360.0 * spread(k, 30.0), 0.0, 0.0], size: [s; 3] },
-            hidden: false,
-            walks: None,
-            emerge: None,
-        }));
+        let (look, fit) = ROCKS[(k % ROCKS.len() as u32) as usize];
+        pieces.push(grown(hills, look, p, 360.0 * spread(k, 30.0), s * fit, 0.8 * s));
     };
     // Round the lake's edge, from a little in the water to a little up the bank, every third with a smaller one
     // beside it.
@@ -654,6 +668,10 @@ pub fn world_edits() -> le::Edits {
         })
         .collect();
     pieces.push(Piece::Path(le::Path { place: Place::default(), points, look: 0, width: TRACK_WIDTH, closed: true }));
+    // The finish line (report 369, "can you add in a finish line"): a white strip across the dirt where the race
+    // starts and ends (the path look "snow"; a narrower path lies over a wider one).
+    let (a, b) = (track.beside(0.0, -TRACK_WIDTH / 2.0), track.beside(0.0, TRACK_WIDTH / 2.0));
+    pieces.push(Piece::Path(le::Path { place: Place::default(), points: vec![[a[0], 0.0, a[1]], [b[0], 0.0, b[1]]], look: FINISH_LOOK, width: FINISH_WIDTH, closed: false }));
     for h in &hills {
         pieces.push(Piece::Hill(*h));
     }
@@ -683,36 +701,27 @@ pub fn world_edits() -> le::Edits {
     e
 }
 
-/// The way in, added to Meridell's own edits while the mod is on (`DOOR_AT`): the path from the road, the door in
-/// the cliff and the way through it (the editor's door: the game's prompt and fade), with pots of flowers each side,
-/// bellflowers along the path, tall grass and a boulder at the cliff's foot, and a signpost where the path leaves
-/// the road.
+/// The way in, added to Meridell's own edits while the mod is on (`DOOR_AT`): the path from the road, the house's
+/// wooden door (`DOOR_PIECES`) in the cliff and the way through it (the editor's door: the game's prompt and fade),
+/// with pots of flowers each side, and tall grass and a boulder at the cliff's foot (reports 367, 368 and 377: no
+/// flowers along the path and no signpost).
 pub fn add_way_in(pack: u32, e: &mut le::Edits) {
     if pack != MERIDELL || !on() {
         return;
     }
     let [x, y, z] = DOOR_AT;
-    // The path's x at z (between its points).
-    let path_x = |pz: f32| {
-        let w = DOOR_PATH.windows(2).find(|w| (w[1][1]..=w[0][1]).contains(&pz)).unwrap_or(&DOOR_PATH[..2]);
-        let t = (pz - w[0][1]) / (w[1][1] - w[0][1]);
-        w[0][0] + t * (w[1][0] - w[0][0])
-    };
     let mut v = vec![
         Piece::Path(le::Path { place: Place::default(), points: DOOR_PATH.iter().map(|p| [p[0], y, p[1]]).collect(), look: 0, width: DOOR_PATH_WIDTH, closed: false }),
-        near_at(DOOR_LOOK, [x, y, z], DOOR_TURN, DOOR_SIZE),
-        Piece::Door(le::Door { place: Place { at: [x, y, z + 1.0], turn: [0.0; 3], size: [3.0, 4.0, 1.6] }, to: le::Action::Go { pack: RACE_WORLD, point: 0 }, exit: false }),
-        near_at(SMALL_BOULDER, [x - 9.5, y - 0.3, z + 3.0], 40.0, 0.9),
-        near_at(SIGN, [path_x(388.0) + 3.4, y, 388.0], 200.0, 1.2),
+        Piece::Door(le::Door { place: Place { at: [x, y, z + 1.6], turn: [0.0; 3], size: [3.6, 5.0, 1.6] }, to: le::Action::Go { pack: RACE_WORLD, point: 0 }, exit: false }),
+        near_at(SMALL_BOULDER, [x - 10.5, y - 0.3, z + 3.0], 40.0, 0.9),
     ];
-    for s in [-1.0f32, 1.0] {
-        v.push(near_at(POT, [x + s * 3.0, y, z + 1.6], 0.0, 1.0));
-        v.push(near_at(GRASS, [x + s * 6.5, y - 0.2, z + 1.4], 90.0 + s * 40.0, 0.8));
+    for &(leaf, piece, [dx, dy, dz]) in &DOOR_PIECES {
+        let place = Place { at: [x + dx, y + dy, z + dz], turn: [0.0; 3], size: [1.0; 3] };
+        v.push(Piece::Added(le::Added { thing: le::Thing::Scenery { pack: MERIDELL, tree: 0, leaf, piece }, place, hidden: false, walks: None, emerge: None }));
     }
-    for (k, pz) in [331.0f32, 343.0, 355.0, 367.0, 379.0].into_iter().enumerate() {
-        let s = if k % 2 == 0 { 1.0 } else { -1.0 };
-        v.push(near_at(FLOWERS, [path_x(pz) + s * (DOOR_PATH_WIDTH / 2.0 + 0.9), y, pz], 70.0 * k as f32, 1.3));
-        v.push(near_at(FLOWERS, [path_x(pz + 2.0) + s * (DOOR_PATH_WIDTH / 2.0 + 1.6), y, pz + 2.0], 70.0 * k as f32 + 35.0, 1.1));
+    for s in [-1.0f32, 1.0] {
+        v.push(near_at(POT, [x + s * 4.5, y, z + 3.2], 0.0, 1.0));
+        v.push(near_at(GRASS, [x + s * 7.8, y - 0.2, z + 1.4], 90.0 + s * 40.0, 0.8));
     }
     for (k, p) in v.into_iter().enumerate() {
         e.pieces.insert(WAY_IN_IDS + k as u32, p);
@@ -1139,6 +1148,14 @@ mod tests {
         assert!(e.pieces.keys().all(|&k| (WAY_IN_IDS..=WAY_BACK_POINT).contains(&k)));
         // A path to it.
         assert!(e.pieces.values().any(|p| matches!(p, Piece::Path(x) if !x.closed)));
+        // Reports 367, 368 and 377: the house's door, all its pieces, between its potted plants; no flowers along the
+        // path and no signpost.
+        let door = |a: &le::Added| matches!(a.thing, le::Thing::Scenery { pack: MERIDELL, tree: 0, leaf, piece } if DOOR_PIECES.iter().any(|d| (d.0, d.1) == (leaf, piece)));
+        let added: Vec<&le::Added> = e.pieces.values().filter_map(|p| if let Piece::Added(a) = p { Some(a) } else { None }).collect();
+        assert_eq!(added.iter().filter(|a| door(a)).count(), DOOR_PIECES.len());
+        let near = |a: &le::Added| if let le::Thing::SceneryNear { pack, at, radius } = a.thing { Some((pack, at, radius)) } else { None };
+        assert_eq!(added.iter().filter(|a| near(a) == Some(POT)).count(), 2);
+        assert!(added.iter().all(|a| door(a) || near(a).is_some_and(|l| [POT, GRASS, SMALL_BOULDER].contains(&l))));
         // The way back goes to that point.
         let w = world_edits();
         assert!(w.pieces.values().any(|p| matches!(p, Piece::Door(d) if d.to == le::Action::Go { pack: MERIDELL, point: WAY_BACK_POINT })));
@@ -1175,6 +1192,37 @@ mod tests {
             assert!(e < 1.0, "a copy at {x}, {z} is past the edge");
         }
         assert!(n > 150, "{n} copies");
+    }
+
+    /// Report 369 ("can you add in a finish line"): a white strip across the dirt where the race starts and ends.
+    #[test]
+    fn the_finish_line_crosses_the_track_at_the_start() {
+        let (t, e) = (Track::new(), world_edits());
+        let lines: Vec<&le::Path> = e.pieces.values().filter_map(|p| if let Piece::Path(x) = p { (!x.closed).then_some(x) } else { None }).collect();
+        assert_eq!(lines.len(), 1);
+        let x = lines[0];
+        assert_eq!(le::PATH_LOOKS[x.look as usize], "snow");
+        let (a, b) = (x.points[0], x.points[1]);
+        let start = t.at(0.0).0;
+        assert!(((a[0] + b[0]) / 2.0 - start[0]).hypot((a[2] + b[2]) / 2.0 - start[1]) < 0.01);
+        assert!(((a[0] - b[0]).hypot(a[2] - b[2]) - TRACK_WIDTH).abs() < 0.01);
+    }
+
+    /// Reports 370 and 371 ("All the rocks you placed down have missing sides to them"): every rock is a whole
+    /// boulder (every piece round its point), none a single piece.
+    #[test]
+    fn the_rocks_are_whole_boulders() {
+        let e = world_edits();
+        let mut rocks = 0;
+        for p in e.pieces.values() {
+            let Piece::Added(a) = p else { continue };
+            assert!(!matches!(a.thing, le::Thing::Scenery { .. }), "a single piece: {:?}", a.thing);
+            if let le::Thing::SceneryNear { pack, at, radius } = a.thing {
+                rocks += usize::from(ROCKS.iter().any(|(l, _)| *l == (pack, at, radius)));
+            }
+        }
+        assert!(rocks > 100, "{rocks} rocks");
+        assert!(ROCKS.iter().all(|&((pack, _, r), fit)| pack == FARM_ROAD && r > 5.0 && (0.3..=1.0).contains(&fit)));
     }
 
     #[test]
