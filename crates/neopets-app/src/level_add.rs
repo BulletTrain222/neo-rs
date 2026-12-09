@@ -65,6 +65,8 @@ struct WorldObjects {
     objects: Vec<(u32, Option<[f32; 3]>)>,
     /// Its music record's key (the user's worlds can take a world's music).
     music: Option<i32>,
+    /// Its chests: the script groups of kind 1 (SPEC-0048 Lock chests) whose first object has a model.
+    chests: Vec<u32>,
 }
 
 fn world_objects(disc: &mut Disc, index: &ArchiveIndex, pack: u32) -> Option<WorldObjects> {
@@ -82,7 +84,14 @@ fn world_objects(disc: &mut Disc, index: &ArchiveIndex, pack: u32) -> Option<Wor
         })
         .collect();
     let music = neopets_data::audio::pack_record(&bytes, &chain.chunks).map(|(key, _)| key);
-    Some(WorldObjects { pack, area, objects, music })
+    let all = neopets_data::world::objects(&bytes, &chain.chunks);
+    let chests = neopets_data::trigger::script_groups(&bytes, &chain.chunks)
+        .iter()
+        .enumerate()
+        .filter(|(_, g)| g.kind == 1 && g.objects.first().and_then(|&o| all.get(usize::try_from(o).ok()?)?.as_ref()?.tree.as_ref()).is_some())
+        .map(|(k, _)| k as u32)
+        .collect();
+    Some(WorldObjects { pack, area, objects, music, chests })
 }
 
 #[derive(Resource)]
@@ -114,6 +123,8 @@ pub struct AddWindow {
     last_click: Option<(f32, usize)>,
     /// The worlds' music, each key once, named by the first world found playing it.
     pub(crate) musics: Vec<(i32, String)>,
+    /// The disc's chests (world, group), in the order the worlds are read, each with its world's name.
+    pub(crate) chests: Vec<(u32, u32, String)>,
 }
 
 impl Default for AddWindow {
@@ -138,6 +149,7 @@ impl Default for AddWindow {
             dragging: false,
             last_click: None,
             musics: Vec::new(),
+            chests: Vec::new(),
         }
     }
 }
@@ -277,6 +289,7 @@ impl AddWindow {
                         if let Some(k) = w.music.filter(|k| !self.musics.iter().any(|(m, _)| m == k)) {
                             self.musics.push((k, area.clone()));
                         }
+                        self.chests.extend(w.chests.iter().map(|&g| (w.pack, g, area.clone())));
                         self.lists[1].extend(w.objects.into_iter().map(|(object, size)| Entry {
                             name: format!("{area}, object {object}"),
                             detail: match size {

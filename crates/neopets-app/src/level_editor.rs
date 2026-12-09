@@ -554,13 +554,7 @@ impl Editor {
                 Some(Place::from_matrix(&obj.rest))
             }
             Sel::Scenery(k) => self.edits.scenery.get(&k).and_then(|e| e.place).or_else(|| Some(self.scenery_piece(k)?.home())),
-            Sel::Piece(id) => match self.edits.pieces.get(&id)? {
-                Piece::Solid(s) => Some(s.place),
-                Piece::Added(a) => Some(a.place),
-                Piece::Event(e) => Some(e.place),
-                Piece::Point(p) => Some(p.place),
-                Piece::Path(x) => Some(x.place),
-            },
+            Sel::Piece(id) => Some(self.edits.pieces.get(&id)?.place()),
             // A path's point stands where it is, turned with its path.
             Sel::PathPoint(id, k) => match self.edits.pieces.get(&id)? {
                 Piece::Path(x) => Some(Place { at: x.world_point(k)?, turn: x.place.turn, size: [1.0; 3] }),
@@ -661,14 +655,11 @@ impl Editor {
         match sel {
             Sel::Object(i) => edits.objects.entry(i).or_default().place = Some(place),
             Sel::Scenery(k) => edits.scenery.entry(k).or_default().place = Some(place),
-            Sel::Piece(id) => match edits.pieces.get_mut(&id) {
-                Some(Piece::Solid(s)) => s.place = place,
-                Some(Piece::Added(a)) => a.place = place,
-                Some(Piece::Event(e)) => e.place = place,
-                Some(Piece::Point(p)) => p.place = place,
-                Some(Piece::Path(x)) => x.place = place,
-                None => {}
-            },
+            Sel::Piece(id) => {
+                if let Some(p) = edits.pieces.get_mut(&id) {
+                    *p.place_mut() = place;
+                }
+            }
             // A point only moves (its turn and size are its path's).
             Sel::PathPoint(id, k) => {
                 if let Some(Piece::Path(x)) = edits.pieces.get_mut(&id) {
@@ -736,6 +727,26 @@ impl Editor {
                     format!("{what}: {n} action{} {when}{once}{tests}. Not drawn in play.", if n == 1 { " runs" } else { "s run" })
                 }
                 Some(Piece::Point(_)) => format!("Entry point {id}: a Go action puts the hero here, facing along its blue arrow. Not drawn in play."),
+                Some(Piece::Save(_)) => format!("Save point {id}: the game's own. Its glow shows in play; within 5 units \"Save Game\" shows, and Square opens the save screen."),
+                Some(Piece::Door(d)) => format!(
+                    "Door {id}: standing in it shows \"{}\"; Square fades out and {}. Its arrow is the side the hero comes from. Not drawn in play: put a model on it for its look.",
+                    if d.exit { "Exit" } else { "Enter" },
+                    match d.to {
+                        neopets_sim::level_edit::Action::Go { pack, point } => format!("goes to point {point} of world {pack}"),
+                        neopets_sim::level_edit::Action::Warp { pack, entry } => format!("goes to entry {entry} of world {pack}"),
+                        _ => "goes nowhere".to_string(),
+                    }
+                ),
+                Some(Piece::Chest(c)) => format!(
+                    "Chest {id}: chest {} of world {} on the disc, opened as the game's are (\"Open\", Square), once in the saved game; it gives {}.",
+                    c.group,
+                    c.pack,
+                    match c.reward {
+                        neopets_sim::level_edit::Reward::Nothing => "nothing".to_string(),
+                        neopets_sim::level_edit::Reward::Item { id, count } => format!("{count} of item {id}"),
+                        neopets_sim::level_edit::Reward::Money(n) => format!("{n} NP"),
+                    }
+                ),
                 Some(Piece::Path(x)) => format!(
                     "Walking path {id}: {} points, {} wide{}. Click one of its white squares to pick a point and move it; Add point makes it longer. A character added can walk it (Walks along).",
                     x.points.len(),
@@ -922,6 +933,9 @@ const PICKED: Color = Color::srgb(1.0, 0.55, 0.1);
 
 /// An invisible solid's outline and see-through fill in the editor (it isn't drawn in the game).
 pub(crate) const INVISIBLE_COLOR: Color = Color::srgb(0.40, 0.75, 1.0);
+
+/// The game's own pieces (save points, doors, chests) in the editor's drawing and its Hierarchy.
+pub(crate) const GAME_COLOR: Color = Color::srgb(0.85, 0.45, 0.95);
 
 /// A digit, point or minus sign for a typed number.
 fn typed(key: KeyCode) -> Option<char> {
@@ -1143,14 +1157,15 @@ fn duplicate(ed: &mut Editor, play: &mut crate::play::Play) {
         }
         Piece::Solid(s) => s.place.size[0],
         Piece::Event(e) => e.place.size[0].max(2.0),
-        Piece::Point(_) => 2.0,
+        Piece::Point(_) | Piece::Save(_) => 2.0,
         Piece::Path(x) => x.width * 2.0,
+        Piece::Door(d) => d.place.size[0] + 1.0,
+        Piece::Chest(_) => 4.0,
     };
-    match &mut piece {
-        Piece::Solid(Solid { place, .. }) | Piece::Added(Added { place, .. }) | Piece::Event(Event { place, .. }) | Piece::Point(neopets_sim::level_edit::Point { place }) | Piece::Path(WalkPath { place, .. }) => {
-            let [x, ..] = place.axes();
-            place.at = (Vec3::from(place.at) + Vec3::from(x) * width).to_array();
-        }
+    {
+        let place = piece.place_mut();
+        let [x, ..] = place.axes();
+        place.at = (Vec3::from(place.at) + Vec3::from(x) * width).to_array();
     }
     // A name is copied as Unity copies one: "Lucy (1)".
     let name = ed.edits.name(id).map(|n| format!("{n} (1)"));
@@ -1543,6 +1558,99 @@ pub(crate) fn new_point(ed: &mut Editor, play: &mut crate::play::Play, camera: &
     });
     ed.pick_only(Sel::Piece(id));
     ed.say(format!("Entry point {id} added: a Go action to world {} point {id} puts the hero here", ed.pack));
+}
+
+/// A new save point ahead of the camera, on the floor.
+pub(crate) fn new_save(ed: &mut Editor, play: &mut crate::play::Play, camera: &Transform) {
+    let (at, _) = spot_ahead(ed, play, camera, None);
+    let id = ed.edits.next_id();
+    ed.change(play, |e| {
+        e.pieces.insert(id, Piece::Save(neopets_sim::level_edit::SavePoint { place: Place { at, ..Place::default() } }));
+    });
+    ed.pick_only(Sel::Piece(id));
+    ed.say(format!("Save point {id} added: the game's own (its glow, \"Save Game\" within 5 units, the save screen)"));
+}
+
+/// A new door ahead of the camera, across the view and facing it: 3 wide and 4 high, going to this world's first entry
+/// point (the user sets where in the Inspector).
+pub(crate) fn new_door(ed: &mut Editor, play: &mut crate::play::Play, camera: &Transform) {
+    let (at, yaw) = spot_ahead(ed, play, camera, None);
+    let place = Place { at, turn: [wrap_degrees(yaw + 180.0), 0.0, 0.0], size: [3.0, 4.0, 1.0] };
+    let point = ed.edits.pieces.iter().find(|(_, p)| matches!(p, Piece::Point(_))).map_or(0, |(id, _)| *id);
+    let id = ed.edits.next_id();
+    let pack = ed.pack;
+    ed.change(play, |e| {
+        e.pieces.insert(id, Piece::Door(neopets_sim::level_edit::Door { place, to: neopets_sim::level_edit::Action::Go { pack, point }, exit: false }));
+    });
+    ed.pick_only(Sel::Piece(id));
+    ed.say(format!("Door {id} added: \"Enter\" while the hero stands in it; set where it goes in the Inspector. Put a model on it for its look"));
+}
+
+/// A new chest ahead of the camera, facing it (the hero opens it looking along the view): the first chest of the disc
+/// (the Inspector's Look picks another), giving nothing until the user sets its reward.
+pub(crate) fn new_chest(ed: &mut Editor, play: &mut crate::play::Play, camera: &Transform, chests: &[(u32, u32, String)]) {
+    let Some(&(pack, group, _)) = chests.first() else {
+        ed.say("The disc's chests are still being read (the Project panel reads them): try again in a moment");
+        return;
+    };
+    let (at, yaw) = spot_ahead(ed, play, camera, None);
+    let place = Place { at, turn: [wrap_degrees(yaw), 0.0, 0.0], size: [1.0; 3] };
+    let id = ed.edits.next_id();
+    ed.change(play, |e| {
+        e.pieces.insert(id, Piece::Chest(neopets_sim::level_edit::Chest { pack, group, place, reward: neopets_sim::level_edit::Reward::Nothing }));
+    });
+    ed.pick_only(Sel::Piece(id));
+    ed.say(format!("Chest {id} added: opened as the game's chests are; set what it gives in the Inspector"));
+}
+
+/// The picked door or chest, by id.
+pub(crate) fn picked_door(ed: &Editor) -> Option<(u32, &neopets_sim::level_edit::Door)> {
+    let Some(Sel::Piece(id)) = ed.selected else { return None };
+    match ed.edits.pieces.get(&id)? {
+        Piece::Door(d) => Some((id, d)),
+        _ => None,
+    }
+}
+
+pub(crate) fn picked_chest(ed: &Editor) -> Option<(u32, neopets_sim::level_edit::Chest)> {
+    let Some(Sel::Piece(id)) = ed.selected else { return None };
+    match ed.edits.pieces.get(&id)? {
+        Piece::Chest(c) => Some((id, *c)),
+        _ => None,
+    }
+}
+
+/// A change to the picked piece (whatever it is: the closure matches).
+pub(crate) fn piece_change(ed: &mut Editor, play: &mut crate::play::Play, f: impl FnOnce(&mut Piece)) {
+    let Some(Sel::Piece(id)) = ed.selected else { return };
+    ed.change(play, |e| {
+        if let Some(p) = e.pieces.get_mut(&id) {
+            f(p);
+        }
+    });
+}
+
+/// The picked chest's look: the next (or the one before) of the disc's chests.
+pub(crate) fn chest_look(ed: &mut Editor, play: &mut crate::play::Play, chests: &[(u32, u32, String)], back: bool) {
+    let Some((_, c)) = picked_chest(ed) else { return };
+    if chests.is_empty() {
+        ed.say("The disc's chests are still being read");
+        return;
+    }
+    let n = chests.len();
+    let at = chests.iter().position(|&(p, g, _)| (p, g) == (c.pack, c.group));
+    let k = match (at, back) {
+        (Some(k), false) => (k + 1) % n,
+        (Some(k), true) => (k + n - 1) % n,
+        (None, _) => 0,
+    };
+    let (pack, group, _) = chests[k];
+    piece_change(ed, play, |p| {
+        if let Piece::Chest(c) = p {
+            c.pack = pack;
+            c.group = group;
+        }
+    });
 }
 
 /// A new walking path ahead of the camera: three points 6 units apart running away from it on the floor, 3 wide, of
@@ -2101,6 +2209,40 @@ fn piece_edges(p: &Piece) -> Vec<(Vec3, Vec3)> {
             v.extend((0..N).map(|k| (ring[k], ring[(k + 1) % N])));
             v
         }
+        Piece::Save(sp) => {
+            // A post with a diamond, and the ring of the "Save Game" prompt's reach (5 units).
+            let base = Vec3::from(sp.place.at);
+            let c = base + Vec3::Y * 2.2;
+            let r = 0.5;
+            let side = [c + Vec3::X * r, c + Vec3::Z * r, c - Vec3::X * r, c - Vec3::Z * r];
+            let (top, bottom) = (c + Vec3::Y * r * 1.4, c - Vec3::Y * r * 1.4);
+            let mut v: Vec<(Vec3, Vec3)> = vec![(base, bottom)];
+            v.extend(side.iter().flat_map(|&q| [(q, top), (q, bottom)]));
+            v.extend((0..4).map(|k| (side[k], side[(k + 1) % 4])));
+            const N: usize = 32;
+            let ring: Vec<Vec3> = (0..N).map(|k| base + Vec3::Y * 0.1 + Quat::from_rotation_y(k as f32 * std::f32::consts::TAU / N as f32) * Vec3::X * 5.0).collect();
+            v.extend((0..N).map(|k| (ring[k], ring[(k + 1) % N])));
+            v
+        }
+        Piece::Door(d) => {
+            // The door's rectangle, and an arrow from its foot along the side the hero comes from.
+            let pl = crate::play::quests::door_plane(&d.place);
+            let (p, f, w, q) = (Vec3::from(pl.p), Vec3::from(pl.f), Vec3::from(pl.d) * pl.w, Vec3::Y * pl.h);
+            let mut v = vec![(p, p + w), (p + w, p + w + q), (p + w + q, p + q), (p + q, p), (p, p + w + q), (p + w, p + q)];
+            let foot = p + w * 0.5 + Vec3::Y * 0.1;
+            let tip = foot + f * 2.0;
+            let across = Vec3::new(f.z, 0.0, -f.x);
+            v.extend([(foot, tip), (tip, tip - f * 0.6 + across * 0.4), (tip, tip - f * 0.6 - across * 0.4)]);
+            v
+        }
+        Piece::Chest(c) => {
+            // A box round where a chest stands (its own look is drawn).
+            let pt = |x: f32, y: f32, z: f32| Vec3::from(c.place.point([x, y, z]));
+            let (a, h) = (1.6, 2.4);
+            let k = [pt(-a, 0.0, -a), pt(a, 0.0, -a), pt(a, 0.0, a), pt(-a, 0.0, a)];
+            let t = [pt(-a, h, -a), pt(a, h, -a), pt(a, h, a), pt(-a, h, a)];
+            (0..4).flat_map(|i| [(k[i], k[(i + 1) % 4]), (t[i], t[(i + 1) % 4]), (k[i], t[i])]).collect()
+        }
         _ => Vec::new(),
     }
 }
@@ -2315,11 +2457,44 @@ pub fn editor_mouse(
     let Some((camera, at, cam_t)) = cameras.iter().next() else { return };
     let now = time.elapsed_secs();
     // NEOPETS_EDITOR_TEST's actions for this frame (diagnostic).
+    let chests = win.chests.clone();
     for act in std::mem::take(&mut ed.test_do) {
         match act.split_whitespace().collect::<Vec<_>>().as_slice() {
             ["box"] => new_solid(&mut ed, play, cam_t, Shape::Box),
             ["ramp"] => new_solid(&mut ed, play, cam_t, Shape::Ramp),
             ["wall"] => new_wall(&mut ed, play, cam_t),
+            ["savepoint"] => new_save(&mut ed, play, cam_t),
+            ["door"] => new_door(&mut ed, play, cam_t),
+            ["door", "exit"] => piece_change(&mut ed, play, |p| {
+                if let Piece::Door(d) = p {
+                    d.exit = !d.exit;
+                }
+            }),
+            ["door", how @ ("go" | "warp"), pack, n] => {
+                if let (Ok(pack), Ok(n)) = (pack.parse::<u32>(), n.parse::<u32>()) {
+                    let to = if *how == "go" { neopets_sim::level_edit::Action::Go { pack, point: n } } else { neopets_sim::level_edit::Action::Warp { pack, entry: n } };
+                    piece_change(&mut ed, play, |p| {
+                        if let Piece::Door(d) = p {
+                            d.to = to;
+                        }
+                    });
+                }
+            }
+            ["chest"] => new_chest(&mut ed, play, cam_t, &chests),
+            ["chest", "look", way] => chest_look(&mut ed, play, &chests, *way == "back"),
+            ["chest", "gives", what, rest @ ..] => {
+                let n = |k: usize| rest.get(k).and_then(|v| v.parse::<u32>().ok()).unwrap_or(1);
+                let reward = match *what {
+                    "item" => neopets_sim::level_edit::Reward::Item { id: n(0), count: n(1) },
+                    "money" => neopets_sim::level_edit::Reward::Money(n(0)),
+                    _ => neopets_sim::level_edit::Reward::Nothing,
+                };
+                piece_change(&mut ed, play, |p| {
+                    if let Piece::Chest(c) = p {
+                        c.reward = reward;
+                    }
+                });
+            }
             ["solid", "seen"] => toggle_seen(&mut ed, play),
             ["world", "new"] => new_world(&mut ed, play),
         ["world", "ground", k] => {
@@ -2924,6 +3099,9 @@ pub fn editor_draw(ed: Res<Editor>, play: Option<Res<PlayState>>, mut gizmos: Gi
         let color = match p {
             _ if picked => PICKED,
             Piece::Point(_) => POINT_COLOR,
+            Piece::Save(_) | Piece::Door(_) => GAME_COLOR,
+            // A chest is drawn as itself; its box shows only while picked.
+            Piece::Chest(_) => continue,
             _ => EVENT_COLOR,
         };
         for (a, b) in piece_edges(p) {

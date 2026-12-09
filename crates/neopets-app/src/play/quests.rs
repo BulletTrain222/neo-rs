@@ -99,9 +99,11 @@ impl Play {
                 *left = left.saturating_sub(1);
             }
         }
+        self.door_trip_step();
         if self.job.is_some() || self.player.loco.state == hero_states::DEAD {
             return;
         }
+        self.user_chest_step();
         if !self.world.user_events.is_empty() {
             let feet = self.player.loco.position();
             let events = std::mem::take(&mut self.world.user_events);
@@ -432,4 +434,212 @@ pub(super) fn patrol_on(path: &le::Path, from: [f32; 3]) -> Option<neopets_sim::
         points.reverse();
     }
     Some(neopets_sim::npc::Patrol::new(points, [0, u32::from(!path.closed), 0, 0, 0, 0, 0, 0]))
+}
+
+/// How long a placed door's screen stays dark before the trip (the game's door replacement: a 6-frame fade-out, then
+/// about 7 passes of its 0.1 s wait) and how long it takes to fade in after (5 frames).
+const DOOR_FADE_OUT: u32 = 6;
+const DOOR_DARK_TICKS: u32 = 7;
+const DOOR_FADE_IN: u32 = 5;
+
+/// A chest of the disc as the user's chests use it, read from its own world by `added_view::sync_chests`: its placed
+/// objects (index and rest matrix; object 0 is the one its open clip moves), object 0's motion, the body cylinder that
+/// stops characters (breakable 0's volume: base, length, radius), the hero's place for the open (locator 0) and the
+/// press sphere (trigger 0's volume), all in that world's frame. Nothing of it is stored.
+#[derive(Clone, Debug, Default)]
+pub struct ChestSource {
+    pub objects: Vec<(u32, [f32; 16])>,
+    pub motion: neopets_sim::object::Motion,
+    pub cylinder: Option<([f32; 3], f32, f32)>,
+    pub locator: Option<([f32; 3], [f32; 3])>,
+    pub sphere: Option<([f32; 3], f32)>,
+}
+
+impl ChestSource {
+    /// From the disc chest's world to the user's chest: object 0's origin goes to the chest's place, turned so that the
+    /// hero opening it faces along the place's turn (its front faces back along it).
+    pub fn frame(&self, place: &le::Place) -> bevy::math::Mat4 {
+        let t0 = self.objects.first().map_or(bevy::math::Vec3::ZERO, |(_, m)| bevy::math::Vec3::new(m[12], m[13], m[14]));
+        let yaw = self.locator.map_or(0.0, |(_, d)| d[0].atan2(d[2]));
+        bevy::math::Mat4::from_cols_array(&place.matrix()) * bevy::math::Mat4::from_rotation_y(-yaw) * bevy::math::Mat4::from_translation(-t0)
+    }
+
+    /// Object k's matrix in the disc chest's world at clip time `t`: object 0 as its motion poses it (SPEC-0028
+    /// section 7.1, as `Play::object_pose`), the others at rest.
+    pub fn object_matrix(&self, k: usize, t: f32) -> Option<[f32; 16]> {
+        let (_, rest) = self.objects.get(k)?;
+        if k != 0 || self.motion.keys == 0 {
+            return Some(*rest);
+        }
+        let (q, root, scale) = self.motion.sample(t);
+        let r = neopets_sim::object::rotation(q);
+        let c = |k: usize| r[k].map(|v| v * scale[k]);
+        let (c0, c1, c2) = (c(0), c(1), c(2));
+        Some([c0[0], c0[1], c0[2], 0.0, c1[0], c1[1], c1[2], 0.0, c2[0], c2[1], c2[2], 0.0, rest[12] + root[0], rest[13] + root[1], rest[14] + root[2], 1.0])
+    }
+}
+
+impl Play {
+    /// The game's door rule for the user's doors (SPEC-0006 Door prompt and confirm, SPEC-0018 door use), after the
+    /// level's own doors: standing in one shows "Enter" (or "Exit") until Square confirms, then the screen fades out
+    /// and the trip starts (`door_trip_step`).
+    pub(super) fn user_door_step(&mut self) {
+        if self.job.is_some() || self.door_trip.is_some() || self.door_prompt.is_some() || self.world.user_doors.is_empty() {
+            return;
+        }
+        let p = self.player.loco.position();
+        let Some(door) = self.world.user_doors.values().find(|d| door_slab(&door_plane(&d.place), p, 1.5, 3.0 * contact::HERO_RADIUS)).cloned() else { return };
+        if self.confirm {
+            self.confirm = false;
+            self.fade.out([0; 3], DOOR_FADE_OUT);
+            self.door_trip = Some((door.to, 0));
+        } else {
+            self.door_prompt = Some(if door.exit { 26 } else { 13 });
+        }
+    }
+
+    /// A user's door trip: dark for a moment after the fade-out, then the trip (as a `go` or `warp` action takes it)
+    /// and the fade-in.
+    fn door_trip_step(&mut self) {
+        let Some((to, n)) = self.door_trip.as_mut() else { return };
+        if self.fade.alpha < 128.0 {
+            return;
+        }
+        *n += 1;
+        if *n < DOOR_DARK_TICKS {
+            return;
+        }
+        let to = to.clone();
+        self.door_trip = None;
+        self.fade.fade_in([0; 3], DOOR_FADE_IN);
+        self.event_action(to);
+    }
+
+    /// The time on a user's chest's open clip: 0 while closed, running from the open, its end once opened.
+    pub fn chest_lid_time(&self, pack: u32, id: u32, length: f32) -> f32 {
+        match self.chest_open.get(&(pack, id)) {
+            Some(&start) => (self.ticks.saturating_sub(start) as f32 / 60.0).min(length),
+            None if pack == self.world.pack && self.progress.ran.contains(&(pack, id)) => length,
+            None => 0.0,
+        }
+    }
+
+    /// The user's chests, as the game's lock chests without a lock (SPEC-0048 Lock chests, Press rule), after the
+    /// hero's update: in the press sphere, with no Square caption set before in this pass and the hero not busy, the
+    /// "Open" prompt; Square with the hero on the floor opens it once in the saved game: the hero to the chest's
+    /// locator, the open clip, effect 790 and cue 142, the hero's animation 162, then the reward at the drop point.
+    /// The chest's own cameras aren't played (they belong to its world).
+    fn user_chest_step(&mut self) {
+        let pack = self.world.pack;
+        self.world.user_cylinders.clear();
+        let chests: Vec<(u32, le::Chest)> = self.world.user_chests.iter().map(|(&id, c)| (id, *c)).collect();
+        let feet = self.player.loco.position();
+        for (id, c) in chests {
+            let Some(src) = self.chest_sources.get(&(c.pack, c.group)).cloned().flatten() else { continue };
+            let frame = src.frame(&c.place);
+            let at = |p: [f32; 3]| frame.transform_point3(p.into()).to_array();
+            let scale = c.place.size.iter().copied().fold(0.0f32, f32::max).max(0.01);
+            if let Some((base, length, radius)) = src.cylinder {
+                self.world.user_cylinders.push((at(base), length * c.place.size[1], radius * scale));
+            }
+            if self.chest_open.contains_key(&(pack, id)) || self.progress.ran.contains(&(pack, id)) {
+                continue;
+            }
+            let near = match src.sphere {
+                Some((centre, radius)) => neopets_sim::trigger::Volume { kind: 1, flags: 8, mask: 0xFFFF, index: 0, surface: 0, shape: neopets_sim::trigger::Shape::Sphere { centre: at(centre), radius: radius * scale } }.touches(feet),
+                None => {
+                    let o = at(src.objects.first().map_or([0.0; 3], |(_, m)| [m[12], m[13], m[14]]));
+                    (o[0] - feet[0]).hypot(o[2] - feet[2]) < 4.0
+                }
+            };
+            if !near || self.door_prompt.is_some() || self.talk_prompt || self.save_prompt || self.dialogue_open || hero_states::busy_state(self.player.loco.state) {
+                continue;
+            }
+            self.door_prompt = Some(6);
+            let on_floor = self.player.loco.body.floor || self.player.loco.body.gap < 0.1;
+            if !(self.square_now && on_floor) {
+                continue;
+            }
+            // Opened: kept with the saved game, as the game sets its chests' collected entries.
+            self.progress.ran.insert((pack, id));
+            self.chest_open.insert((pack, id), self.ticks);
+            let (x, d) = match src.locator {
+                Some((l, f)) => {
+                    let f = frame.transform_vector3(f.into());
+                    let f = bevy::math::Vec3::new(f.x, 0.0, f.z).normalize_or(bevy::math::Vec3::Z);
+                    (at(l), f.to_array())
+                }
+                None => (feet, self.player.loco.facing),
+            };
+            if src.locator.is_some() {
+                let y = self.ground_in(pack, x[0], x[2], x[1] + 4.0).unwrap_or(x[1]);
+                self.place_hero(([x[0], y, x[2]], d));
+            }
+            let b = [x[0] + 2.9 * d[0], x[1] + 2.9 * d[1], x[2] + 2.9 * d[2]];
+            let f = [d[0], 0.0, d[2]];
+            let table = self.effect_table.clone();
+            self.effects.one_shot(&table, 790, b, [[f[2], 0.0, -f[0]], [0.0, 1.0, 0.0], f], &mut self.rng);
+            self.cue(142);
+            self.chest_drop = Some(([x[0] + 2.4 * d[0], x[1] + 2.4 * d[1] + 0.4, x[2] + 2.4 * d[2]], d, c.reward));
+            self.apply(&[
+                Action::HoldHero,
+                Action::HeroAnim { anim: 162, wait: true },
+                Action::UserChestReward,
+                Action::Sleep { ticks: 60 },
+                Action::Sleep { ticks: 90 },
+                Action::WaitDialog,
+                Action::ReturnCamera { preset: -1, release: true },
+            ]);
+            if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+                println!("      CHEST {id} of {pack} opened on tick {}: hero at {x:?} facing {d:?}, reward {:?}", self.ticks, c.reward);
+            }
+        }
+    }
+
+    /// A user's chest's reward (SPEC-0048 Lock chests, step 6, with the user's reward for the placement's): dropped
+    /// at the drop point flying back toward the hero, each 0.4 s after the one before, as the game drops a chest's.
+    pub(super) fn user_chest_reward(&mut self) {
+        let Some((a, d, reward)) = self.chest_drop.take() else { return };
+        let pack = self.world.pack;
+        let spawn = |id: u16, charm: bool, k: usize| neopets_sim::items::Spawn {
+            id,
+            point: a,
+            placed: false,
+            charm,
+            s0: 0.25,
+            s1: 1.0,
+            delay: 0.4 * k as f32,
+            larg: -1.0,
+            direction: Some([-d[0], -d[1], -d[2]]),
+            flag: 0,
+            map: 0,
+            price: 0,
+        };
+        match reward {
+            le::Reward::Nothing => {}
+            le::Reward::Item { id, count } => {
+                let Ok(id) = u16::try_from(id) else { return };
+                let charm = self.item_kind(id) == 17;
+                for k in 0..count.min(20) as usize {
+                    self.spawn_item(pack, spawn(id, charm, k));
+                }
+            }
+            le::Reward::Money(n) => {
+                for (k, id) in neopets_sim::items::coin_split(n.min(i32::MAX as u32) as i32, &self.coins.0, &self.coins.1).into_iter().enumerate() {
+                    self.spawn_item(pack, spawn(id, false, k));
+                }
+            }
+        }
+    }
+}
+
+/// A user's door as the game's teleport plane: its bottom left corner, facing along the place's turn, `size[0]` wide
+/// and `size[1]` high.
+pub fn door_plane(place: &le::Place) -> TeleportPlane {
+    let [x, _, z] = place.axes();
+    let f = bevy::math::Vec3::new(z[0], 0.0, z[2]).normalize_or(bevy::math::Vec3::Z);
+    let d = bevy::math::Vec3::new(x[0], 0.0, x[2]).normalize_or(bevy::math::Vec3::X);
+    let w = place.size[0].abs();
+    let p = bevy::math::Vec3::from(place.at) - d * (w * 0.5);
+    TeleportPlane { p: p.to_array(), f: f.to_array(), d: d.to_array(), q: [0.0, 1.0, 0.0], w, h: place.size[1].abs() }
 }

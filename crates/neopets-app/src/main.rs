@@ -1249,7 +1249,7 @@ fn main() {
             .after(dev_menu::free_camera)
             .after(level_editor::editor_keys),
     );
-    app.add_systems(Update, (level_editor::sync_solids, level_editor::sync_paths, added_view::sync_added_models).after(step_sim));
+    app.add_systems(Update, (level_editor::sync_solids, level_editor::sync_paths, added_view::sync_added_models, added_view::sync_chests).after(step_sim));
     // editor:end
     app.add_systems(Update, quest_view::show_quests.after(step_sim)); // editor:line
     app.init_resource::<book_view::BookView>();

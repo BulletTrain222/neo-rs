@@ -70,7 +70,14 @@ path 8 dirt width 3 at 0 0 15 points 0 0 -6 0 0 0 4 0 6
 event 6 talk 2 at 2.5 0 5 if quest "Coins" new do say "Lucy" "Please find 3 coins for me!"; quest "Coins" "Collect coins: {coins}/3"
 event 7 pickup 3 do add coins 1
 event 10 when if value coins >= 3 and quest "Coins" active do done "Coins"; money 100; text "You found all the coins! +100 NP"
+savepoint 11 at 6 0 6
+door 12 go 91001 1 at 0 0 40 turn 180 0 0 size 3 4 1
+chest 13 757 1 money 50 at -6 0 12 turn 90 0 0
 ```
+
+The game's own pieces: `savepoint ID at ...`; `door ID go PACK POINT [exit] at ... turn ... size W H D` (or `warp PACK
+ENTRY`: an entry record of a disc world); `chest ID PACK GROUP [item N COUNT | money N] at ... turn ...` (it looks like
+chest GROUP, a script group of kind 1, of world PACK on the disc; its turn is the way the hero faces to open it).
 
 Event lines: `event ID TRIGGER [at ... turn ... size ...] [once [ever]] [if TEST and TEST ...] do ACTION; ACTION ...`.
 - Triggers: `box`, `cylinder` (walk in), `talk N`, `pickup N`, `defeat N` (an added thing's id), `enter`
@@ -214,7 +221,29 @@ names a piece. `music KEY` (a user's world) is a disc world's music record's key
    solid: the hero stands on it and is stopped by it, characters are pushed out of it, and the camera meets it, as
    the game's camera meets the level's own walls (all but one kind of them). The editor shows it as see-through
    blue.
-9. **Later:** see "Toward the whole game" below for the order.
+9. **The game's own pieces** (built 2026-12-08, the first step of "Toward the whole game"; the user's "Yes continue"):
+   - **Save point** (+ menu): the world's own save point list gets it (after the disc's, the game's limit of 8), so
+     the game's save-point step runs it unchanged (SPEC-0025): its glow (effects 400 and 404 at the nearest one), cue
+     0xA8 within 15 units, "Save Game" within 5, and Square opens the save screen and makes it the restart point.
+     The editor draws a post and the 5-unit ring.
+   - **Door** (+ menu): a rectangle tested with the game's door test (SPEC-0018 door use: the slab with margins 1.5
+     and 3 times the hero's radius) after the level's own doors; the game's door prompt, "Enter" (label 13) or "Exit"
+     (26), until Square sets the door-confirm flag (SPEC-0022, SPEC-0006), then a 6-frame fade-out to black, about 7
+     dark passes, the trip (as a `go` or `warp` action makes it) and a 5-frame fade-in (the lengths of the game's door
+     replacement, SPEC-0026). Inspector: goes to an entry point (the editor's) or an entry record (the game's), the
+     world, the point or entry, the prompt. It isn't drawn in play: a model put on it gives its look.
+   - **Chest** (+ menu): the look of one of the disc's chests (every world's script groups of kind 1 with a model,
+     listed as the Project panel reads the worlds; the Inspector's Look steps through them), read from its own world
+     at run time: its placed objects, object 0 on its open clip (its motion stream), breakable 0's cylinder as the
+     body that stops characters (met as the game's breakable cylinders, SPEC-0018), locator 0 as the hero's place and
+     trigger 0's sphere as the press area. It opens by the game's press rule (SPEC-0048 Lock chests, without a lock):
+     in the sphere, no Square caption set before it in the pass, the hero not busy, "Open" (label 6); Square with the
+     hero on the floor: the hero to the locator facing the chest, the open clip, effect 790 and cue 142, the hero's
+     animation 162, then the reward dropped at the drop point (A = X + 2.4 d + 0.4 up) flying back toward the hero,
+     coins 0.4 s apart, as the game drops a chest's. Opened once in the saved game (kept with the save's quest
+     progress); an opened chest loads open. Its rewards are the user's (an item and how many, or NeoPoints) in place
+     of the disc chest's placement. Its cameras aren't played (they belong to its world).
+10. **Later:** see "Toward the whole game" below for the order.
 
 ## Toward the whole game
 
@@ -227,9 +256,9 @@ able to recreate the whole game within the editor." What the editor has, against
 | Its scenery (one big model) | moves and hides pieces of a disc world's own; places any disc model (looks only) | new ground shapes in the user's worlds (hills, cliffs, water), not just a flat plane |
 | Floors and walls (its ground grid and wall lines) | boxes and ramps, drawn or invisible | turning off the level's own floors and walls; solids of more shapes; disc models that bring their own floors and walls |
 | Characters on placements (townsfolk, enemies, bosses) with the game's AI | any character from the disc, the game's own AI and patrols, walking paths | the level's own townsfolk talked to from events; bosses with their arenas; enemies that wait underground and come up (emerge) |
-| Items, chests, breakables | item pickups | the game's chests and breakables, placed and working |
-| Doors and travel between worlds, entry records | warp and go events (the developer warp's way) | the game's own door travel (its fade and load), doors as things you place |
-| Save points | a Save action | the game's save point as a thing you place, with its look |
+| Items, chests, breakables | item pickups; chests (any of the disc's, opened by the game's rule) | the game's breakables (crates, pots) placed and working; element-sealed chests; locked chests (a key item); a chest's own cameras |
+| Doors and travel between worlds, entry records | doors (the game's prompt, fade and trip); warp and go events | a disc world's loading screen when a door goes to one (now the developer warp's way) |
+| Save points | save points (the game's own, glow and all); a Save action | nothing known |
 | Level scripts (story flags, the game's text, cutscenes, camera moves) | events: 6 triggers, 5 tests, 17 actions, quests | the game's own lines of text, camera shots and cutscenes, moving and animating objects, timers and counters, the game's quest page |
 | Music, sound, sky, light, haze, water | one disc world's music; four skies | sounds, lights, haze and water settings for the user's worlds |
 | Movies | none | playing one of the disc's movies from an event |
@@ -274,7 +303,7 @@ test cursor (NEOPETS_EDITOR_TEST) clicks them as the mouse does.
   changed or picked, the things added (named as the Project names them) and the solids. Hidden
   ones are grey. A click picks one, Ctrl+click adds or lets one go, Shift+click picks the run from
   the last one clicked, and a double click frames it (F). The search keeps the rows whose names
-  hold its words; + makes a box, a ramp, an invisible wall, a walking path, an event area, an event, an entry point or a new world. The wheel scrolls it, and the main pick
+  hold its words; + makes a box, a ramp, an invisible wall, a save point, a door, a chest, a walking path, an event area, an event, an entry point or a new world. The wheel scrolls it, and the main pick
   is kept in view.
 - **Inspector** (right): a box that shows or hides the thing (Unity's active box; a solid can't be
   hidden), its name and what it is, and the Transform: Position, Rotation and Scale, each X, Y

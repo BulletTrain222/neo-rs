@@ -156,3 +156,120 @@ pub fn sync_added_models(
         spawn_model(&mut commands, (t, vis, AddedRoot(key.0, key.1)), &source.model, &mut meshes, &mut materials, &mut pass1_materials, &mut images);
     }
 }
+
+/// One placed object of a user's chest: the world it is in, the chest's id and the object's place in the chest's list.
+#[derive(Component, Clone, Copy, PartialEq, Eq, Debug)]
+pub struct ChestPart(pub u32, pub u32, pub usize);
+
+/// Chest `group` (a script group) of world `pack` as the user's chests use it (`play::quests::ChestSource`).
+fn read_chest(archive: &mut crate::Archive, pack: u32, group: u32) -> Option<crate::play::quests::ChestSource> {
+    let bytes = archive.index.read(&mut archive.disc, pack).ok()?;
+    let chain = neopets_data::resource::walk_chunks(&bytes, None).ok()?;
+    let groups = neopets_data::trigger::script_groups(&bytes, &chain.chunks);
+    let g = groups.get(group as usize)?;
+    let objects = neopets_data::world::objects(&bytes, &chain.chunks);
+    let listed: Vec<(u32, [f32; 16])> = g
+        .objects
+        .iter()
+        .filter_map(|&o| {
+            let i = usize::try_from(o).ok()?;
+            Some((i as u32, objects.get(i)?.as_ref()?.rest))
+        })
+        .collect();
+    let first = objects.get(listed.first()?.0 as usize)?.as_ref()?;
+    let motion = first.stream.clone().and_then(|r| neopets_sim::object::Motion::parse(bytes.get(r)?, first.keys as usize)).unwrap_or_default();
+    let breakables = neopets_data::world::breakables(&bytes, &chain.chunks);
+    let cylinder = g.breakables.first().and_then(|&b| breakables.get(usize::try_from(b).ok()?)).and_then(|b| b.volume).filter(|v| v.kind == 3).map(|v| {
+        let low = if v.axis[1] * v.height < 0.0 { v.centre[1] - v.height.abs() } else { v.centre[1] };
+        ([v.centre[0], low, v.centre[2]], v.height.abs(), v.radius)
+    });
+    let locator = g.locators.first().and_then(|&k| neopets_data::ground::entry_record(&bytes, &chain.chunks, usize::try_from(k).ok()?));
+    let (_, volumes) = neopets_data::trigger::volumes(&bytes, &chain.chunks);
+    let sphere = g.triggers.first().and_then(|&t| {
+        volumes.iter().find_map(|v| match v.shape {
+            neopets_data::trigger::Shape::Sphere { centre, radius } if i32::from(v.index) == t => Some((centre, radius)),
+            _ => None,
+        })
+    });
+    Some(crate::play::quests::ChestSource { objects: listed, motion, cylinder, locator, sphere })
+}
+
+/// Each frame: the drawn worlds' user chests, read from their disc chests' worlds when first wanted (the play gets
+/// them too, for the press and the body), drawn with object 0 at its open clip's time.
+#[allow(clippy::too_many_arguments)]
+pub fn sync_chests(
+    mut commands: Commands,
+    play: Option<ResMut<crate::PlayState>>,
+    archive: Option<ResMut<crate::Archive>>,
+    mut store: ResMut<AddedModels>,
+    mut parts: Query<(Entity, &ChestPart, &mut Transform)>,
+    mut built: Local<HashMap<(u32, u32), (u32, u32)>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut pass1_materials: ResMut<Assets<crate::pass1::Pass1Material>>,
+    mut images: ResMut<Assets<Image>>,
+) {
+    let Some(mut play) = play else {
+        for (e, ..) in &parts {
+            commands.entity(e).despawn();
+        }
+        built.clear();
+        return;
+    };
+    // What is wanted: (world, id) to the chest.
+    let mut want = HashMap::new();
+    {
+        let p = &play.play;
+        let worlds = [Some(&p.world), p.other.as_ref().filter(|_| p.other_drawn())];
+        for w in worlds.into_iter().flatten() {
+            for (&id, c) in &w.user_chests {
+                want.insert((w.pack, id), *c);
+            }
+        }
+    }
+    // Read the disc chests not read yet.
+    if let Some(mut archive) = archive {
+        for c in want.values() {
+            if !play.play.chest_sources.contains_key(&(c.pack, c.group)) {
+                let src = read_chest(&mut archive, c.pack, c.group).map(Arc::new);
+                if src.is_none() {
+                    warn!("level editor: world {} has no chest {} to draw", c.pack, c.group);
+                }
+                play.bypass_change_detection().play.chest_sources.insert((c.pack, c.group), src);
+            }
+        }
+        for (key, c) in &want {
+            if built.get(key) == Some(&(c.pack, c.group)) {
+                continue;
+            }
+            for (e, part, _) in &parts {
+                if (part.0, part.1) == *key {
+                    commands.entity(e).despawn();
+                }
+            }
+            built.insert(*key, (c.pack, c.group));
+            let Some(Some(src)) = play.play.chest_sources.get(&(c.pack, c.group)).cloned() else { continue };
+            for (k, (object, _)) in src.objects.iter().enumerate() {
+                if let Some(source) = store.load(&mut archive, c.pack, *object) {
+                    spawn_model(&mut commands, (Transform::IDENTITY, Visibility::Visible, ChestPart(key.0, key.1, k)), &source.model, &mut meshes, &mut materials, &mut pass1_materials, &mut images);
+                }
+            }
+        }
+    }
+    let p = &play.play;
+    for (e, part, mut t) in &mut parts {
+        let key = (part.0, part.1);
+        let Some(c) = want.get(&key).filter(|c| built.get(&key) == Some(&(c.pack, c.group))) else {
+            commands.entity(e).despawn();
+            continue;
+        };
+        let Some(Some(src)) = p.chest_sources.get(&(c.pack, c.group)) else { continue };
+        let time = p.chest_lid_time(part.0, part.1, src.motion.duration());
+        let Some(m) = src.object_matrix(part.2, time) else { continue };
+        let m = Transform::from_matrix(src.frame(&c.place) * Mat4::from_cols_array(&m));
+        if *t != m {
+            *t = m;
+        }
+    }
+    built.retain(|k, _| want.contains_key(k));
+}

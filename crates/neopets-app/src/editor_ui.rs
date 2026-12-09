@@ -155,6 +155,20 @@ pub(crate) enum Hit {
     /// The + menu's invisible wall, and the Solid section's "Drawn in the game".
     CreateWall,
     SolidSeen,
+    /// The + menu's save point, door and chest; the Door section's way (a point or an entry), world, point or entry
+    /// and prompt; the Chest section's look (back, on), what it gives and its two numbers.
+    CreateSave,
+    CreateDoor,
+    CreateChest,
+    DoorBy,
+    DoorWorld,
+    DoorWhere,
+    DoorPrompt,
+    ChestBack,
+    ChestOn,
+    ChestGives,
+    ChestA,
+    ChestB,
 }
 
 /// A text the panels keep up to date.
@@ -191,6 +205,16 @@ pub(crate) enum Txt {
     Walks,
     WorldMusic,
     SolidSeen,
+    DoorBy,
+    DoorWorld,
+    DoorWhere,
+    DoorWhereLabel,
+    DoorPrompt,
+    ChestLook,
+    ChestGives,
+    ChestA,
+    ChestALabel,
+    ChestB,
 }
 
 /// A part shown, hidden or moved.
@@ -223,6 +247,11 @@ pub(crate) enum Bit {
     TurnSize,
     /// The Solid section (a box or ramp of the user's picked).
     Solid,
+    /// The Door and Chest sections, and the chest's number rows (none for nothing; the count for an item only).
+    Door,
+    Chest,
+    ChestA,
+    ChestB,
 }
 
 /// One of the picked event area's values that can be typed: its flag test's number, or action k's first or second.
@@ -232,6 +261,11 @@ pub(crate) enum EvField {
     /// The picked thing's name, and the picked path's width.
     Name,
     PathWidth,
+    /// The picked door's world and its point or entry; the picked chest's item or NeoPoints, and the item's count.
+    DoorWorld,
+    DoorWhere,
+    ChestA,
+    ChestB,
     Target,
     TestA(usize),
     TestB(usize),
@@ -263,6 +297,8 @@ pub(crate) enum Kind {
     Solid,
     Event,
     Path,
+    /// The game's own pieces: save points, doors and chests.
+    Game,
 }
 
 impl Kind {
@@ -277,6 +313,7 @@ impl Kind {
             Kind::Solid => Color::srgb(0.62, 0.60, 0.56),
             Kind::Event => EVENT_COLOR,
             Kind::Path => Color::srgb(0.85, 0.70, 0.45),
+            Kind::Game => crate::level_editor::GAME_COLOR,
         }
     }
 }
@@ -493,7 +530,7 @@ pub(crate) fn spawn(commands: &mut Commands) {
             GlobalZIndex(5020),
         ))
         .with_children(|m| {
-            for (label, hit) in [("Box (a solid)", Hit::CreateBox), ("Ramp (a solid)", Hit::CreateRamp), ("Invisible wall", Hit::CreateWall), ("Walking path", Hit::CreatePath), ("Event area (box)", Hit::CreateEventBox), ("Event area (cylinder)", Hit::CreateEventCylinder), ("Event (talk, pickup, ...)", Hit::CreateEventWhen), ("Entry point", Hit::CreatePoint), ("New world", Hit::CreateWorld)] {
+            for (label, hit) in [("Box (a solid)", Hit::CreateBox), ("Ramp (a solid)", Hit::CreateRamp), ("Invisible wall", Hit::CreateWall), ("Save point", Hit::CreateSave), ("Door", Hit::CreateDoor), ("Chest", Hit::CreateChest), ("Walking path", Hit::CreatePath), ("Event area (box)", Hit::CreateEventBox), ("Event area (cylinder)", Hit::CreateEventCylinder), ("Event (talk, pickup, ...)", Hit::CreateEventWhen), ("Entry point", Hit::CreatePoint), ("New world", Hit::CreateWorld)] {
                 m.spawn((Node { height: px(ROW_H), padding: UiRect::horizontal(px(8)), align_items: AlignItems::Center, ..default() }, BackgroundColor(Color::NONE), hit)).with_children(|r| {
                     r.spawn((Text::new(label), font(12.0), TextColor(TEXT), TextLayout::no_wrap()));
                 });
@@ -589,6 +626,66 @@ pub(crate) fn spawn(commands: &mut Commands) {
                     t.spawn(Node { height: px(22), flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(6), ..default() }).with_children(|r| {
                         r.spawn((Text::new("Drawn in the game"), font(12.0), TextColor(TEXT), TextLayout::no_wrap(), Node { width: px(118), flex_shrink: 0.0, ..default() }));
                         button(r, "", Hit::SolidSeen, Some(Txt::SolidSeen));
+                    });
+                });
+                // A door's settings: where it goes and its prompt.
+                body.spawn((Node { flex_direction: FlexDirection::Column, row_gap: px(3), margin: UiRect::top(px(8)), ..default() }, Bit::Door)).with_children(|t| {
+                    t.spawn((Node { height: px(22), flex_direction: FlexDirection::Row, align_items: AlignItems::Center, padding: UiRect::left(px(6)), ..default() }, BackgroundColor(TAB))).with_children(|h| {
+                        h.spawn((Text::new("Door"), font(13.0), TextColor(TEXT), TextLayout::no_wrap()));
+                    });
+                    let line = || Node { height: px(22), flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(6), ..default() };
+                    let label = |r: &mut ChildSpawnerCommands, s: &str, txt: Option<Txt>| {
+                        let mut e = r.spawn((Text::new(s.to_string()), font(12.0), TextColor(TEXT), TextLayout::no_wrap(), Node { width: px(72), flex_shrink: 0.0, ..default() }));
+                        if let Some(t) = txt {
+                            e.insert(t);
+                        }
+                    };
+                    t.spawn(line()).with_children(|r| {
+                        label(r, "Goes to", None);
+                        button(r, "", Hit::DoorBy, Some(Txt::DoorBy));
+                    });
+                    t.spawn(line()).with_children(|r| {
+                        label(r, "World", None);
+                        field(r, Some(80.0), Hit::DoorWorld, Txt::DoorWorld);
+                    });
+                    t.spawn(line()).with_children(|r| {
+                        label(r, "Point", Some(Txt::DoorWhereLabel));
+                        field(r, Some(80.0), Hit::DoorWhere, Txt::DoorWhere);
+                    });
+                    t.spawn(line()).with_children(|r| {
+                        label(r, "Prompt", None);
+                        button(r, "", Hit::DoorPrompt, Some(Txt::DoorPrompt));
+                    });
+                });
+                // A chest's settings: which of the disc's chests it looks like and what it gives.
+                body.spawn((Node { flex_direction: FlexDirection::Column, row_gap: px(3), margin: UiRect::top(px(8)), ..default() }, Bit::Chest)).with_children(|t| {
+                    t.spawn((Node { height: px(22), flex_direction: FlexDirection::Row, align_items: AlignItems::Center, padding: UiRect::left(px(6)), ..default() }, BackgroundColor(TAB))).with_children(|h| {
+                        h.spawn((Text::new("Chest"), font(13.0), TextColor(TEXT), TextLayout::no_wrap()));
+                    });
+                    let line = || Node { height: px(22), flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(6), ..default() };
+                    let label = |r: &mut ChildSpawnerCommands, s: &str, txt: Option<Txt>| {
+                        let mut e = r.spawn((Text::new(s.to_string()), font(12.0), TextColor(TEXT), TextLayout::no_wrap(), Node { width: px(72), flex_shrink: 0.0, ..default() }));
+                        if let Some(t) = txt {
+                            e.insert(t);
+                        }
+                    };
+                    t.spawn(line()).with_children(|r| {
+                        label(r, "Look", None);
+                        button(r, "<", Hit::ChestBack, None);
+                        r.spawn((Text::default(), font(12.0), TextColor(TEXT), TextLayout::no_wrap(), Txt::ChestLook));
+                        button(r, ">", Hit::ChestOn, None);
+                    });
+                    t.spawn(line()).with_children(|r| {
+                        label(r, "Gives", None);
+                        button(r, "", Hit::ChestGives, Some(Txt::ChestGives));
+                    });
+                    t.spawn((line(), Bit::ChestA)).with_children(|r| {
+                        label(r, "Item", Some(Txt::ChestALabel));
+                        field(r, Some(80.0), Hit::ChestA, Txt::ChestA);
+                    });
+                    t.spawn((line(), Bit::ChestB)).with_children(|r| {
+                        label(r, "How many", None);
+                        field(r, Some(80.0), Hit::ChestB, Txt::ChestB);
                     });
                 });
                 // A walking path's settings (as a Unity component), shown while it or one of its points is picked.
@@ -874,6 +971,9 @@ fn default_name(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::A
             ),
             Some(Piece::Event(e)) => (if e.trigger == Trigger::Area { format!("Event area {id}") } else { format!("Event {id} ({})", TRIGGERS[trigger_index(e)].to_lowercase()) }, Kind::Event, false),
             Some(Piece::Point(_)) => (format!("Entry point {id}"), Kind::Event, false),
+            Some(Piece::Save(_)) => (format!("Save point {id}"), Kind::Game, false),
+            Some(Piece::Door(d)) => (format!("Door {id} ({})", if d.exit { "Exit" } else { "Enter" }), Kind::Game, false),
+            Some(Piece::Chest(c)) => (format!("Chest {id} ({} {})", c.pack, c.group), Kind::Game, false),
             Some(Piece::Path(x)) => {
                 let look = neopets_sim::level_edit::PATH_LOOKS.get(x.look as usize).copied().unwrap_or("dirt");
                 (format!("Path {id} ({look})"), Kind::Path, false)
@@ -999,9 +1099,12 @@ fn ev_field(ed: &Editor, field: EvField) -> Option<(String, Typed)> {
     if field == EvField::PathWidth {
         return picked_path(ed).map(|(_, _, x)| (number(x.width), Typed::Seconds));
     }
+    if let Some(v) = piece_number(ed, field) {
+        return Some((v.to_string(), Typed::Count));
+    }
     let (_, e) = picked_event(ed)?;
     match field {
-        EvField::WorldName | EvField::Name | EvField::PathWidth => None,
+        EvField::WorldName | EvField::Name | EvField::PathWidth | EvField::DoorWorld | EvField::DoorWhere | EvField::ChestA | EvField::ChestB => None,
         EvField::Target => match e.trigger {
             Trigger::Talk(t) | Trigger::Pickup(t) | Trigger::Defeat(t) => Some((t.to_string(), Typed::Count)),
             _ => None,
@@ -1056,10 +1159,18 @@ fn commit_ev_typing(ed: &mut Editor, play: &mut crate::play::Play) {
         }
         return;
     }
+    if matches!(field, EvField::DoorWorld | EvField::DoorWhere | EvField::ChestA | EvField::ChestB) {
+        match text.trim().parse::<u32>() {
+            Ok(v) => set_piece_number(ed, play, field, v),
+            _ if text.trim().is_empty() => {}
+            _ => ed.say("That isn't a whole number"),
+        }
+        return;
+    }
     let mut err = None;
     event_change(ed, play, |e| {
         err = match field {
-            EvField::WorldName | EvField::Name | EvField::PathWidth => None,
+            EvField::WorldName | EvField::Name | EvField::PathWidth | EvField::DoorWorld | EvField::DoorWhere | EvField::ChestA | EvField::ChestB => None,
             EvField::Target => match (&mut e.trigger, text.trim().parse::<u32>()) {
                 (Trigger::Talk(x) | Trigger::Pickup(x) | Trigger::Defeat(x), Ok(v)) => {
                     *x = v;
@@ -1077,6 +1188,50 @@ fn commit_ev_typing(ed: &mut Editor, play: &mut crate::play::Play) {
     if let Some(m) = err {
         ed.say(m);
     }
+}
+
+/// The picked door's or chest's number `field` (None when it has none).
+fn piece_number(ed: &Editor, field: EvField) -> Option<u32> {
+    use neopets_sim::level_edit::{Action as A, Reward};
+    match field {
+        EvField::DoorWorld | EvField::DoorWhere => {
+            let (_, d) = picked_door(ed)?;
+            match (d.to.clone(), field) {
+                (A::Go { pack, .. } | A::Warp { pack, .. }, EvField::DoorWorld) => Some(pack),
+                (A::Go { point: n, .. } | A::Warp { entry: n, .. }, _) => Some(n),
+                _ => None,
+            }
+        }
+        EvField::ChestA | EvField::ChestB => match (picked_chest(ed)?.1.reward, field) {
+            (Reward::Item { id, .. }, EvField::ChestA) => Some(id),
+            (Reward::Item { count, .. }, _) => Some(count),
+            (Reward::Money(n), EvField::ChestA) => Some(n),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// A number typed into the picked door or chest put on it.
+fn set_piece_number(ed: &mut Editor, play: &mut crate::play::Play, field: EvField, v: u32) {
+    use neopets_sim::level_edit::{Action as A, Reward};
+    if piece_number(ed, field) == Some(v) {
+        return;
+    }
+    piece_change(ed, play, |p| match p {
+        Piece::Door(d) => match (&mut d.to, field) {
+            (A::Go { pack, .. } | A::Warp { pack, .. }, EvField::DoorWorld) => *pack = v,
+            (A::Go { point: n, .. } | A::Warp { entry: n, .. }, EvField::DoorWhere) => *n = v,
+            _ => {}
+        },
+        Piece::Chest(c) => match (&mut c.reward, field) {
+            (Reward::Item { id, .. }, EvField::ChestA) => *id = v,
+            (Reward::Item { count, .. }, EvField::ChestB) => *count = v.clamp(1, 20),
+            (Reward::Money(n), EvField::ChestA) => *n = v,
+            _ => {}
+        },
+        _ => {}
+    });
 }
 
 /// The keys while one of the event's values is typed: what the keyboard types (a number all chosen, so the first
@@ -1359,13 +1514,13 @@ pub fn ui_input(
     if ed.typing.is_some() && !matches!(hit, Some(Hit::Value(_))) {
         commit_typing(&mut ed, play);
     }
-    if ed.ev_typing.is_some() && !matches!(hit, Some(Hit::WorldName | Hit::EvTarget | Hit::TestA(_) | Hit::TestB(_) | Hit::ActA(_) | Hit::ActB(_) | Hit::Rename | Hit::PathWidth)) {
+    if ed.ev_typing.is_some() && !matches!(hit, Some(Hit::WorldName | Hit::EvTarget | Hit::TestA(_) | Hit::TestB(_) | Hit::ActA(_) | Hit::ActB(_) | Hit::Rename | Hit::PathWidth | Hit::DoorWorld | Hit::DoorWhere | Hit::ChestA | Hit::ChestB)) {
         commit_ev_typing(&mut ed, play);
     }
     if ed.search.is_some() && !matches!(hit, Some(Hit::HierSearch | Hit::ProjSearch)) {
         ed.search = None;
     }
-    if !matches!(hit, Some(Hit::Create | Hit::CreateBox | Hit::CreateRamp | Hit::CreateWall | Hit::CreatePath | Hit::CreateEventBox | Hit::CreateEventCylinder | Hit::CreateEventWhen | Hit::CreatePoint | Hit::CreateWorld | Hit::Pane(Pane::Menu))) {
+    if !matches!(hit, Some(Hit::Create | Hit::CreateBox | Hit::CreateRamp | Hit::CreateWall | Hit::CreateSave | Hit::CreateDoor | Hit::CreateChest | Hit::CreatePath | Hit::CreateEventBox | Hit::CreateEventCylinder | Hit::CreateEventWhen | Hit::CreatePoint | Hit::CreateWorld | Hit::Pane(Pane::Menu))) {
         ui.menu = false;
     }
     let Some(hit) = hit else { return };
@@ -1417,6 +1572,47 @@ pub fn ui_input(
             ui.menu = false;
         }
         Hit::SolidSeen => toggle_seen(&mut ed, play),
+        Hit::CreateSave => {
+            new_save(&mut ed, play, &camera);
+            ui.menu = false;
+        }
+        Hit::CreateDoor => {
+            new_door(&mut ed, play, &camera);
+            ui.menu = false;
+        }
+        Hit::CreateChest => {
+            new_chest(&mut ed, play, &camera, &win.chests);
+            ui.menu = false;
+        }
+        Hit::DoorBy => piece_change(&mut ed, play, |p| {
+            if let Piece::Door(d) = p {
+                d.to = match d.to {
+                    EvAction::Go { pack, point } => EvAction::Warp { pack, entry: point },
+                    EvAction::Warp { pack, entry } => EvAction::Go { pack, point: entry },
+                    _ => EvAction::Go { pack: 0, point: 0 },
+                };
+            }
+        }),
+        Hit::DoorPrompt => piece_change(&mut ed, play, |p| {
+            if let Piece::Door(d) = p {
+                d.exit = !d.exit;
+            }
+        }),
+        Hit::DoorWorld => ev_click(&mut ed, play, EvField::DoorWorld),
+        Hit::DoorWhere => ev_click(&mut ed, play, EvField::DoorWhere),
+        Hit::ChestBack | Hit::ChestOn => chest_look(&mut ed, play, &win.chests, hit == Hit::ChestBack),
+        Hit::ChestGives => piece_change(&mut ed, play, |p| {
+            if let Piece::Chest(c) = p {
+                use neopets_sim::level_edit::Reward;
+                c.reward = match c.reward {
+                    Reward::Nothing => Reward::Item { id: 12, count: 1 },
+                    Reward::Item { .. } => Reward::Money(50),
+                    Reward::Money(_) => Reward::Nothing,
+                };
+            }
+        }),
+        Hit::ChestA => ev_click(&mut ed, play, EvField::ChestA),
+        Hit::ChestB => ev_click(&mut ed, play, EvField::ChestB),
         Hit::PathLook => path_change(&mut ed, play, |x| x.look = (x.look + 1) % neopets_sim::level_edit::PATH_LOOKS.len() as u32),
         Hit::PathLoop => path_change(&mut ed, play, |x| x.closed = !x.closed),
         Hit::PathWidth => ev_click(&mut ed, play, EvField::PathWidth),
@@ -1811,6 +2007,9 @@ pub fn ui_show(
                             Some(Piece::Event(e)) => if e.trigger == Trigger::Area { "Event area".to_string() } else { "Event (no area)".to_string() },
                             Some(Piece::Point(_)) => "Entry point (where a Go action puts the hero)".to_string(),
                             Some(Piece::Path(_)) => "Walking path (drawn on the ground; characters can walk it)".to_string(),
+                            Some(Piece::Save(_)) => "Save point (the game's own)".to_string(),
+                            Some(Piece::Door(_)) => "Door (the game's door prompt and travel)".to_string(),
+                            Some(Piece::Chest(_)) => "Chest (a disc chest, opened as the game's)".to_string(),
                             None => String::new(),
                         },
                         Sel::PathPoint(..) => "A point of a walking path".to_string(),
@@ -1855,6 +2054,53 @@ pub fn ui_show(
                 None => ("The game's default".to_string(), TEXT),
                 Some(k) => (win.musics.iter().find(|(m, _)| *m == k).map_or(format!("Music {k}"), |(_, area)| format!("Like {area}")), TEXT),
             },
+            Txt::DoorBy => (
+                match picked_door(ed).map(|(_, d)| d.to.clone()) {
+                    Some(EvAction::Warp { .. }) => "An entry record (the game's)".to_string(),
+                    Some(_) => "An entry point (the editor's)".to_string(),
+                    None => String::new(),
+                },
+                TEXT,
+            ),
+            Txt::DoorWhereLabel => (if matches!(picked_door(ed).map(|(_, d)| d.to.clone()), Some(EvAction::Warp { .. })) { "Entry" } else { "Point" }.to_string(), TEXT),
+            Txt::DoorPrompt => (picked_door(ed).map_or("", |(_, d)| if d.exit { "Exit" } else { "Enter" }).to_string(), TEXT),
+            Txt::DoorWorld | Txt::DoorWhere | Txt::ChestA | Txt::ChestB => {
+                let field = match *t {
+                    Txt::DoorWorld => EvField::DoorWorld,
+                    Txt::DoorWhere => EvField::DoorWhere,
+                    Txt::ChestA => EvField::ChestA,
+                    _ => EvField::ChestB,
+                };
+                match (&ed.ev_typing, piece_number(ed, field)) {
+                    (Some((f, text)), _) if *f == field => (typing_shown(text), Color::WHITE),
+                    (_, Some(v)) => (v.to_string(), TEXT),
+                    _ => (String::new(), DIM),
+                }
+            }
+            Txt::ChestLook => (
+                match picked_chest(ed) {
+                    Some((_, c)) => match win.chests.iter().find(|&&(p, g, _)| (p, g) == (c.pack, c.group)) {
+                        Some((_, g, area)) => {
+                            let short: String = area.chars().take(16).collect();
+                            format!("{short}{} {g}", if short.len() < area.len() { ".." } else { "" })
+                        }
+                        None => format!("World {} {}", c.pack, c.group),
+                    },
+                    None => String::new(),
+                },
+                TEXT,
+            ),
+            Txt::ChestGives => (
+                match picked_chest(ed).map(|(_, c)| c.reward) {
+                    Some(neopets_sim::level_edit::Reward::Item { .. }) => "An item",
+                    Some(neopets_sim::level_edit::Reward::Money(_)) => "NeoPoints",
+                    Some(_) => "Nothing",
+                    None => "",
+                }
+                .to_string(),
+                TEXT,
+            ),
+            Txt::ChestALabel => (if matches!(picked_chest(ed).map(|(_, c)| c.reward), Some(neopets_sim::level_edit::Reward::Money(_))) { "NeoPoints" } else { "Item" }.to_string(), TEXT),
             Txt::SolidSeen => match ed.selected.and_then(|s| if let Sel::Piece(id) = s { ed.edits.pieces.get(&id) } else { None }) {
                 Some(Piece::Solid(s)) => ((if s.invisible { "No (invisible)" } else { "Yes" }).to_string(), TEXT),
                 _ => (String::new(), DIM),
@@ -1932,11 +2178,16 @@ pub fn ui_show(
             Hit::Pivot | Hit::Space | Hit::Play | Hit::Step | Hit::Close | Hit::Reset | Hit::Floor | Hit::Copy | Hit::Delete => pressed(false),
             Hit::EvShape | Hit::EvOnce | Hit::ActKind(_) | Hit::ActDel(_) | Hit::ActAdd | Hit::TestKind(_) | Hit::TestOp(_) | Hit::TestDel(_) | Hit::TestAdd | Hit::CreateEventWhen | Hit::CreatePoint | Hit::CreateWorld | Hit::WorldGround | Hit::WorldSky | Hit::WorldStart => pressed(false),
             Hit::PathLook | Hit::PathLoop | Hit::PathAdd | Hit::PathDel | Hit::Walks | Hit::WorldMusic | Hit::SolidSeen => pressed(false),
-            Hit::WorldName | Hit::EvTarget | Hit::TestA(_) | Hit::TestB(_) | Hit::ActA(_) | Hit::ActB(_) | Hit::Rename | Hit::PathWidth => {
+            Hit::DoorBy | Hit::DoorPrompt | Hit::ChestBack | Hit::ChestOn | Hit::ChestGives => pressed(false),
+            Hit::WorldName | Hit::EvTarget | Hit::TestA(_) | Hit::TestB(_) | Hit::ActA(_) | Hit::ActB(_) | Hit::Rename | Hit::PathWidth | Hit::DoorWorld | Hit::DoorWhere | Hit::ChestA | Hit::ChestB => {
                 let field = match *h {
                     Hit::WorldName => EvField::WorldName,
                     Hit::Rename => EvField::Name,
                     Hit::PathWidth => EvField::PathWidth,
+                    Hit::DoorWorld => EvField::DoorWorld,
+                    Hit::DoorWhere => EvField::DoorWhere,
+                    Hit::ChestA => EvField::ChestA,
+                    Hit::ChestB => EvField::ChestB,
                     Hit::TestA(k) => EvField::TestA(k),
                     Hit::TestB(k) => EvField::TestB(k),
                     Hit::ActA(k) => EvField::A(k),
@@ -1951,7 +2202,7 @@ pub fn ui_show(
                     FIELD
                 }
             }
-            Hit::CreateBox | Hit::CreateRamp | Hit::CreateWall | Hit::CreatePath | Hit::CreateEventBox | Hit::CreateEventCylinder => {
+            Hit::CreateBox | Hit::CreateRamp | Hit::CreateWall | Hit::CreateSave | Hit::CreateDoor | Hit::CreateChest | Hit::CreatePath | Hit::CreateEventBox | Hit::CreateEventCylinder => {
                 if hover {
                     SELECTED
                 } else {
@@ -2027,6 +2278,10 @@ pub fn ui_show(
             Bit::Path => picked_path(ed).is_some(),
             Bit::TurnSize => !matches!(ed.selected, Some(Sel::PathPoint(..))),
             Bit::Solid => ed.selected.and_then(|s| if let Sel::Piece(id) = s { ed.edits.pieces.get(&id) } else { None }).is_some_and(|p| matches!(p, Piece::Solid(_))),
+            Bit::Door => picked_door(ed).is_some(),
+            Bit::Chest => picked_chest(ed).is_some(),
+            Bit::ChestA => picked_chest(ed).is_some_and(|(_, c)| c.reward != neopets_sim::level_edit::Reward::Nothing),
+            Bit::ChestB => picked_chest(ed).is_some_and(|(_, c)| matches!(c.reward, neopets_sim::level_edit::Reward::Item { .. })),
             Bit::Walks => ed.selected.and_then(|s| if let Sel::Piece(id) = s { ed.added(id) } else { None }).is_some_and(|a| matches!(a.thing, Thing::Character { .. })),
             Bit::Marquee => match ed.marquee {
                 Some((a, b)) => {

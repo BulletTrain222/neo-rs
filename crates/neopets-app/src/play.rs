@@ -177,6 +177,12 @@ pub struct World {
     pub user_points: std::collections::BTreeMap<u32, neopets_sim::level_edit::Place>,
     /// The level editor's walking paths here, by id (drawn on the ground; added characters walk them).
     pub user_paths: std::collections::BTreeMap<u32, neopets_sim::level_edit::Path>,
+    /// The level editor's doors and chests here, by id; how many of `save_points` are the editor's (the last ones);
+    /// and the chests' body cylinders this tick (base, length, radius), met as the breakables' (`Play::user_chest_step`).
+    pub user_doors: std::collections::BTreeMap<u32, neopets_sim::level_edit::Door>,
+    pub user_chests: std::collections::BTreeMap<u32, neopets_sim::level_edit::Chest>,
+    pub user_saves: usize,
+    pub user_cylinders: Vec<([f32; 3], f32, f32)>,
     /// A user's world's own settings (its name, ground and sky).
     pub user_level: Option<neopets_sim::level_edit::NewLevel>,
     /// The level editor's changes to the placed objects, by index: None hides one; a matrix takes
@@ -347,6 +353,10 @@ impl World {
             event_run: Default::default(),
             user_points: Default::default(),
             user_paths: Default::default(),
+            user_doors: Default::default(),
+            user_chests: Default::default(),
+            user_saves: 0,
+            user_cylinders: Vec::new(),
             user_level: None,
             obj_edits: HashMap::new(),
             scenery: Default::default(),
@@ -487,6 +497,10 @@ impl World {
             event_run: Default::default(),
             user_points: Default::default(),
             user_paths: Default::default(),
+            user_doors: Default::default(),
+            user_chests: Default::default(),
+            user_saves: 0,
+            user_cylinders: Vec::new(),
             user_level: None,
             obj_edits: HashMap::new(),
             scenery: Default::default(),
@@ -768,6 +782,7 @@ impl World {
                 let low = if v.axis[1] * v.height < 0.0 { v.centre[1] - v.height.abs() } else { v.centre[1] };
                 ([v.centre[0], low, v.centre[2]], v.height.abs(), v.radius, v.number)
             })
+            .chain(self.user_cylinders.iter().filter(|c| (c.0[0] - at[0]).hypot(c.0[2] - at[2]) < reach).map(|&(b, l, r)| (b, l, r, u16::MAX))) // editor:line
             .collect()
     }
 
@@ -847,6 +862,13 @@ impl World {
         self.user_level = edits.level.clone();
         self.user_points = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Point(pt) = p { Some((id, pt.place)) } else { None }).collect();
         self.user_paths = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Path(x) = p { Some((id, x.clone())) } else { None }).collect();
+        self.user_doors = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Door(x) = p { Some((id, x.clone())) } else { None }).collect();
+        self.user_chests = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Chest(x) = p { Some((id, *x)) } else { None }).collect();
+        // The user's save points after the world's own (the game looks at the first 8).
+        let own = self.save_points.len().saturating_sub(self.user_saves);
+        self.save_points.truncate(own);
+        self.save_points.extend(edits.pieces.values().filter_map(|p| if let Piece::Save(x) = p { Some(neopets_sim::save::SavePoint { position: x.place.at, flag: 0 }) } else { None }));
+        self.user_saves = self.save_points.len() - own;
         self.obj_edits.clear();
         if self.scenery != edits.scenery {
             static GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -2471,6 +2493,13 @@ pub struct Play {
     pub edit_go: Option<(u32, u32)>,
     /// Ticks left of a `wait` action.
     event_wait: u32,
+    /// A user's door being taken: where it goes and the dark passes so far (play/quests.rs).
+    door_trip: Option<(neopets_sim::level_edit::Action, u32)>,
+    /// The user's chests opened this visit and the tick each opened; the drop of the one opening (drop point, the
+    /// chest's facing, its reward); and the disc's chests read for them by (world, group), None for one not found.
+    chest_open: HashMap<(u32, u32), u64>,
+    chest_drop: Option<([f32; 3], [f32; 3], neopets_sim::level_edit::Reward)>,
+    pub chest_sources: HashMap<(u32, u32), Option<std::sync::Arc<quests::ChestSource>>>,
     /// What set events off since the last tick: talks, pickups and defeats of the things added (play/quests.rs).
     happened: Vec<neopets_sim::level_edit::Happening>,
     /// This game's quest values, quests and `once ever` events (kept with its saves: play/quests.rs).
@@ -3315,6 +3344,10 @@ impl Play {
             edit_warp: None,
             edit_go: None,
             event_wait: 0,
+            door_trip: None,
+            chest_open: HashMap::new(),
+            chest_drop: None,
+            chest_sources: HashMap::new(),
             happened: Vec::new(),
             progress: Default::default(),
             quest_banner: None,
@@ -5039,6 +5072,7 @@ impl Play {
                 Action::BurrowsRequest { .. } | Action::BurrowsClose { .. } => level::burrows_request(&mut self.state, a),
                 Action::BurrowsStagger => self.apply(&level::burrows_stagger()),
                 Action::ChestReward { group } => self.chest_reward(group as usize),
+                Action::UserChestReward => self.user_chest_reward(), // editor:line
                 Action::DigStep { group, step } => self.dig_thread_step(group as usize, step),
                 Action::WaitInner { index } => return Some(Wait::Inner(index as usize)),
                 Action::SleepRandom { lo, hi } => return Some(Wait::Ticks(self.rng.range(lo as i32, hi as i32).max(0) as u32)),
@@ -15015,6 +15049,7 @@ impl Play {
             // welcomes.
             if !self.net_follow {
                 self.door_step();
+                self.user_door_step(); // editor:line
             }
             // SPEC-0022 the idle list's Feed petpet (after the door prompt; a caption set
             // earlier in the pass stops it).

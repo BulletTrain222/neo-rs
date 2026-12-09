@@ -35,6 +35,12 @@
 //! character can walk along one (`add ... walks 10`). `name ID "..."` names a piece (the editor's Hierarchy shows it).
 //! A solid ending in `invisible` is met as any other but not drawn in the game (an invisible wall).
 //!
+//! The game's own pieces: `savepoint ID at ...` is a save point as the game's (its glow, the "Save Game" prompt and
+//! the save screen); `door ID go PACK POINT [exit] at ... turn ... size W H D` (or `warp PACK ENTRY`) a door that
+//! shows the game's "Enter" (or "Exit") prompt and takes the hero there on Square; `chest ID PACK GROUP [item N COUNT
+//! | money N] at ... turn ...` a chest that looks like chest GROUP of world PACK on the disc and opens as the game's
+//! chests open, once in the saved game.
+//!
 //! Events (this build's own quests): what sets one off (`box` or `cylinder`: walking into its area; `talk N`,
 //! `pickup N`, `defeat N`: an added character talked to, an added item picked up, an added character defeated;
 //! `enter`: the world entered; `when`: its tests coming true), how often (`once`: once a visit; `once ever`: once in
@@ -306,6 +312,77 @@ pub enum Piece {
     Event(Event),
     Point(Point),
     Path(Path),
+    Save(SavePoint),
+    Door(Door),
+    Chest(Chest),
+}
+
+impl Piece {
+    /// Where it stands.
+    pub fn place(&self) -> Place {
+        *match self {
+            Piece::Added(x) => &x.place,
+            Piece::Solid(x) => &x.place,
+            Piece::Event(x) => &x.place,
+            Piece::Point(x) => &x.place,
+            Piece::Path(x) => &x.place,
+            Piece::Save(x) => &x.place,
+            Piece::Door(x) => &x.place,
+            Piece::Chest(x) => &x.place,
+        }
+    }
+
+    pub fn place_mut(&mut self) -> &mut Place {
+        match self {
+            Piece::Added(x) => &mut x.place,
+            Piece::Solid(x) => &mut x.place,
+            Piece::Event(x) => &mut x.place,
+            Piece::Point(x) => &mut x.place,
+            Piece::Path(x) => &mut x.place,
+            Piece::Save(x) => &mut x.place,
+            Piece::Door(x) => &mut x.place,
+            Piece::Chest(x) => &mut x.place,
+        }
+    }
+}
+
+/// A save point as the game's own (SPEC-0025 Save points): its glow, the "Save Game" prompt within 5 units, and Square
+/// opens the save screen and makes it the restart point. A world takes at most 8, its own counted first.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SavePoint {
+    pub place: Place,
+}
+
+/// A door: a rectangle `size[0]` wide and `size[1]` high standing on its place, facing along its turn (the side the
+/// hero comes from). While the hero stands in it the game's door prompt shows ("Enter", or "Exit" when `exit`); on
+/// Square the screen fades out, the hero is taken where `to` says (a `go` or `warp` action) and the screen fades in.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Door {
+    pub place: Place,
+    pub to: Action,
+    pub exit: bool,
+}
+
+/// A chest: it looks like chest `group` (a script group) of world `pack` on the disc and opens as the game's own
+/// chests open (SPEC-0048 Lock chests: the "Open" prompt, Square, the lid, the hero's animation), once in the saved
+/// game, giving its reward.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Chest {
+    pub pack: u32,
+    pub group: u32,
+    pub place: Place,
+    pub reward: Reward,
+}
+
+/// What a chest gives when it opens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Reward {
+    #[default]
+    Nothing,
+    /// `count` of an item, each dropped as the game drops a chest's item.
+    Item { id: u32, count: u32 },
+    /// NeoPoints, dropped as coins.
+    Money(u32),
 }
 
 /// A brand-new level's own settings (absent for an edited disc level).
@@ -547,6 +624,25 @@ impl Edits {
                 }
                 Piece::Point(p) => {
                     let _ = write!(s, "point {id}{}", place_text(&Place { size: [1.0; 3], ..p.place }, false));
+                }
+                Piece::Save(p) => {
+                    let _ = write!(s, "savepoint {id}{}", place_text(&Place { size: [1.0; 3], ..p.place }, false));
+                }
+                Piece::Door(d) => {
+                    let _ = write!(s, "door {id} {}{}{}", action_text(&d.to), if d.exit { " exit" } else { "" }, place_text(&d.place, true));
+                }
+                Piece::Chest(c) => {
+                    let _ = write!(s, "chest {id} {} {}", c.pack, c.group);
+                    match c.reward {
+                        Reward::Nothing => {}
+                        Reward::Item { id, count } => {
+                            let _ = write!(s, " item {id} {count}");
+                        }
+                        Reward::Money(n) => {
+                            let _ = write!(s, " money {n}");
+                        }
+                    }
+                    s.push_str(&place_text(&c.place, false));
                 }
             }
             s.push('\n');
@@ -901,7 +997,7 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                 return Err(format!("scenery {} {} {} is listed twice", key.tree, key.leaf, key.piece));
             }
         }
-        "add" | "solid" | "event" | "point" | "path" => {
+        "add" | "solid" | "event" | "point" | "path" | "savepoint" | "door" | "chest" => {
             let id: u32 = c.number("the id")?;
             if id == 0 {
                 return Err("ids start at 1".into());
@@ -977,6 +1073,42 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                     let place = c.place()?;
                     c.end()?;
                     Piece::Point(Point { place })
+                }
+                "savepoint" => {
+                    let place = c.place()?;
+                    c.end()?;
+                    Piece::Save(SavePoint { place })
+                }
+                "door" => {
+                    let to = match c.bare("go or warp")?.as_str() {
+                        "go" => Action::Go { pack: c.number("the pack")?, point: c.number("the point")? },
+                        "warp" => Action::Warp { pack: c.number("the pack")?, entry: c.number("the entry")? },
+                        w => return Err(format!("a door goes (go PACK POINT, or warp PACK ENTRY), not \"{w}\"")),
+                    };
+                    let exit = c.peek_bare() == Some("exit");
+                    if exit {
+                        c.at += 1;
+                    }
+                    let place = c.place()?;
+                    c.end()?;
+                    Piece::Door(Door { place, to, exit })
+                }
+                "chest" => {
+                    let (pack, group) = (c.number("the chest's world")?, c.number("the chest's group")?);
+                    let reward = match c.peek_bare() {
+                        Some("item") => {
+                            c.at += 1;
+                            Reward::Item { id: c.number("the item")?, count: c.number("how many")? }
+                        }
+                        Some("money") => {
+                            c.at += 1;
+                            Reward::Money(c.number("the NeoPoints")?)
+                        }
+                        _ => Reward::Nothing,
+                    };
+                    let place = c.place()?;
+                    c.end()?;
+                    Piece::Chest(Chest { pack, group, place, reward })
                 }
                 _ => {
                     let (trigger, shape) = match c.peek_bare() {
@@ -1731,6 +1863,11 @@ add 2 character 910 3 at 4 0 4 hide
 add 5 item 98 at 1 0 1
 solid 3 ramp at 0 0 8 turn 90 0 0 size 4 2 6
 solid 6 box at 0 0 -5 size 8 4 0.5 invisible
+savepoint 7 at 3 0 3
+door 8 go 91001 2 exit at 0 0 12 turn 90 0 0 size 3 4 1
+chest 9 951 0 item 55 2 at -4 0 6 turn 45 0 0
+chest 10 947 3 money 50 at 4 0 6
+door 11 warp 951 0 at 0 0 -12 size 3 4 1
 event 4 box at 5 1 5 size 2 2 2 once if flag 300 off do show 2; flag 300 on; text \"Look out!\\nRun.\"
 ";
 
@@ -1767,7 +1904,18 @@ event 4 box at 5 1 5 size 2 2 2 once if flag 300 off do show 2; flag 300 on; tex
             vec![Action::Show(2), Action::Flag { flag: 300, on: true }, Action::Text("Look out!\nRun.".into())]
         );
         assert_eq!(e.pieces[&5], Piece::Added(Added { thing: Thing::Item { id: 98 }, place: Place { at: [1.0, 0.0, 1.0], ..Place::default() }, hidden: false, walks: None }));
-        assert_eq!(e.next_id(), 7);
+        assert_eq!(e.pieces[&7], Piece::Save(SavePoint { place: Place { at: [3.0, 0.0, 3.0], ..Place::default() } }));
+        assert_eq!(
+            e.pieces[&8],
+            Piece::Door(Door { place: Place { at: [0.0, 0.0, 12.0], turn: [90.0, 0.0, 0.0], size: [3.0, 4.0, 1.0] }, to: Action::Go { pack: 91001, point: 2 }, exit: true })
+        );
+        assert!(matches!(&e.pieces[&11], Piece::Door(d) if d.to == Action::Warp { pack: 951, entry: 0 } && !d.exit));
+        assert_eq!(
+            e.pieces[&9],
+            Piece::Chest(Chest { pack: 951, group: 0, place: Place { at: [-4.0, 0.0, 6.0], turn: [45.0, 0.0, 0.0], size: [1.0; 3] }, reward: Reward::Item { id: 55, count: 2 } })
+        );
+        assert!(matches!(&e.pieces[&10], Piece::Chest(c) if c.reward == Reward::Money(50) && c.pack == 947 && c.group == 3));
+        assert_eq!(e.next_id(), 12);
     }
 
     #[test]
