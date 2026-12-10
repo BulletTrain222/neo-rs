@@ -1198,7 +1198,13 @@ names a piece. `music KEY` (a user's world) is a disc world's music record's key
    - **In the editor:** the Boss row's new fights; the Cloud Beast's six points outlined; its own Inspector sentence.
    - **Tools:** `--level-check` (a second Cloud Beast, its kit); NEOPETS_TRACE_FIGHT for traces.
    Verified: sim and app tests; scripts/scenarios.py "boss fights of the user's" (18 fights, each lost then won from a user's world, its events run and the hero back home); pictures.
-56. **Later:** the roadmap's parts 56 to 58 (approved 2026-12-09) are in docs/EDITOR-ROADMAP.md.
+56. **Building kits** (roadmap part 56, built 2026-12-10; the pieces are the disc worlds' own scenery and objects; their kinds, the kits and the snapping are this build's own, since the disc names none of its pieces).
+   - **The kits:** each disc world's walls, floors, roofs, fences and stairs, found by their shapes when the editor reads the worlds, at most 12 of each kind, the most used first. Shapes can mislead: a banner or a drape can be a wall, a bush's leaves a roof.
+   - **Placing:** the Project's Kits folder (Walls, Floors, Roofs, Fences, Stairs) with pictures. A piece put in is solid by its box, square to the world, and snapped to the kit piece beside it. Moved on an axis or plane, or turned a quarter with [ and ], a kit piece snaps its nearest corner, edge middle or top or bottom middle onto another's within 1.25. The Inspector's Kit row turns snapping off.
+   - **Tools:** `--level-catalog kit`, `--level-scenery PACK kits`, `--level-check`'s warning of a kit piece that stops nothing; the script words `kits` and `kit snap [on|off]`.
+   Verified: sim and app tests; scripts/scenarios.py "building kits of the user's" and "building kits in the editor"; pictures of the house outside and inside, the snapped walls and four worlds' Kits folders.
+   Not verified: by hand; kit models in play; stairs, fences and roofs walked on; the house in a window; undo, copies and prefabs of kit pieces. Not built: a piece's own collision instead of its box.
+57. **Later:** the roadmap's parts 57 and 58 (approved 2026-12-09) are in docs/EDITOR-ROADMAP.md.
 
 ## Toward the whole game
 

@@ -346,7 +346,7 @@ Status: built 2026-12-10 (docs/LEVEL-EDITOR.md part 55: the ten fights each lost
 - **Checked by:** traces of each fight's win and loss.
 
 ### 56. Building kits (world building)
-Status: to do.
+Status: built 2026-12-10 (docs/LEVEL-EDITOR.md part 56: each disc world's walls, floors, roofs, fences and stairs found by their shapes, solid by their box, snapping corner to corner; asked: R-0360).
 
 - **The kits:** the disc's walls, roofs, fences, stairs and floors, gathered into kits with snap points, so houses and rooms click together. They're solid by their box.
 - **Checked by:** pictures of a house built from a kit; the hero walks inside.
