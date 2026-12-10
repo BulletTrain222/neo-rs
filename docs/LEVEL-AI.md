@@ -224,6 +224,9 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
   `stays` (an added character: once defeated it is gone for good in this saved game). Example:
   `add 4 character 754 0 at 9 0 -6 drop 52 money 5 stays`.
 - `name ID "Name"` (after the piece's line): the piece's name in the editor.
+- `animname hero|ID NAME NUMBER` (after the character's line): a name for the hero's or added character ID's own
+  animation NUMBER, used in place of the number in `anim` actions (`animname 4 wave 12`, then `anim 4 wave`). A
+  name is letters, digits and `_` (not first a digit), and not `stop`, `loop`, `wait` or `hero`.
 
 ### Events
 
@@ -272,7 +275,8 @@ Actions (in order):
 - `save`: the save screen.
 - `fight ID`: boss fight ID (a `boss` line of this world) starts now, as if the hero had come near (one won stays
   won). Like `warp`, it ends the actions: what follows a win goes in a `defeat ID` event.
-- `camera ID`: the view cuts to camera ID (`camera ID look`: it turns to keep the hero in the middle);
+- `camera ID`: the view cuts to camera ID (`camera ID look`: it turns to keep the hero in the middle;
+  `camera ID look ID`: added model or character ID instead);
   `glide ID SECONDS`: the view moves to camera ID (the next action waits for it); `camera off`: back to the
   hero's camera. While a shot is up the hero waits; it ends by itself when the event's actions are done.
 - `movie N`: one of the disc's 92 movies (`--level-catalog movie`).
@@ -296,19 +300,31 @@ Actions (in order):
 - `counter NAME "LABEL" [of N]`, `counter NAME off`: shows value NAME as `LABEL: 3 / N` at the top of the quest list
   for the visit; if a timer NAME is running it shows the time left (`LABEL: 0:42`). Example: a `pickup` event
   with `add coins 1`, and `counter coins "Coins" of 10`.
-- `anim ID|hero NUMBER [loop] [wait]`, `anim ID|hero stop`: added character ID (or the hero) plays its own
-  animation NUMBER once (then goes back to what it was doing) or round and round until `anim ID stop`; `wait`
-  holds the next actions until a once-through ends. The numbers have no names: the test script command
-  `anims ID` lists the ones a character has; try them. The hero's loop lasts at most 10 minutes.
+- `anim ID|hero NUMBER|NAME [loop] [wait]`, `anim ID|hero stop`: added character ID (or the hero) plays its own
+  animation NUMBER (or the one an `animname` line calls NAME) once (then goes back to what it was doing) or round
+  and round until `anim ID stop`; `wait` holds the next actions until a once-through ends. The game's numbers have
+  no names: the test script command `anims ID` lists the ones a character has; try them, and name the ones you
+  use. The hero's loop lasts at most 10 minutes.
 - `break ID`: added breakable ID breaks, as the game's scripts break theirs (its pieces, drop and sound, no push),
   if it stands whole; a chain's stage that hasn't shown yet is left alone.
 - `shop ID`, `shop ID off`: shop ID opens, or shuts (its items stay on show, but there is no Buy prompt).
 - `spawn ID`, `spawn ID off`: spawner ID starts (as when the hero walks in; one stopped carries on where it was), or
   stops bringing more (those standing stay; its wave isn't counted cleared until it is started again). One whose
   waves are cleared doesn't start again.
-- `ride PATH SECONDS [up H] [look]`: the camera rides along path PATH from its first point to its last (round a
-  loop) over SECONDS, H above it (2 if left out), facing the way it goes, or at the hero with `look`; the next
-  actions wait until it ends. `camera off` gives the hero's camera back.
+- `ride PATH SECONDS [up H] [look [ID]]`: the camera rides along path PATH from its first point to its last (round
+  a loop) over SECONDS, H above it (2 if left out), facing the way it goes, or at the hero with `look` (`look ID`:
+  at added model or character ID); the next actions wait until it ends. `camera off` gives the hero's camera back.
+- `track CAMERA SECONDS CAMERA [SECONDS CAMERA ...] [look [ID]]`: a camera track keyed by hand: the view starts at
+  the first camera and moves on through each next one, taking that step's SECONDS (0.1 to 600) and passing the
+  ones between without stopping (`track 1 2 2 1.5 3`: camera 1, 2 seconds to camera 2, 1.5 more to camera 3); it
+  can look at the hero or a thing as `ride` does. The next actions wait until it ends.
+- `fade out|in [SECONDS] [white|black|rgb R G B] [wait]`: the screen fades out to a colour, or in from it, over
+  SECONDS (0.5 if left out, 0 to 60), as the game's fades do (black if no colour); `wait` holds the next actions
+  until it is done. A world's arrival fades in by itself; a fade out stays until a fade in.
+- `letterbox on|off [SECONDS] [wait]`: the cinema bars come in at the top and bottom of the screen (and stay until
+  `letterbox off`) or go, over SECONDS (0.5 if left out), as the game's cutscene bars do.
+- `shake SECONDS [STRENGTH]`: the camera shakes for SECONDS (0.1 to 30) at STRENGTH (1 if left out, 0.1 to 10), as
+  the game's quakes shake it.
 
 ### Conversations
 
@@ -477,6 +493,13 @@ ends a moment after the last command (or at `quit`). Pictures are PNG files; lin
   `character "NAME" at X Y Z`, after a count of the added pieces by state (to check characters came, and walk).
 - The editor's own (they wait until it is open): `pick ID` picks a piece, `pick also ID` picks another with it (the
   first stays the main one), `focus` looks at it, `reload` reads the file again.
+- The editor's Timeline (pick an event first): `timeline` shows it (`timeline off` the Project again); `timeline at
+  S` puts the playhead at S seconds and previews (the view through the shot up then, the added characters where the
+  actions have them, the fade, the bars and the words over the view); `timeline play`, `timeline stop` (the view
+  and the characters back); `timeline move I S` starts action I (its place in the list, from 0) at S seconds, the
+  waits written again; `timeline keys` prints each key (`key I on ROW at S for L: WORDS`, `(holds)` when the
+  actions after it wait for it) and, while previewing, the screen (`at S s: fade ... bars ... words ...`), the shot
+  (`shot eye X Y Z looking X Y Z`, or `no shot up`) and each moved character (`character ID at X Y Z playing N`).
 - The mouse: `at U V` puts it at that fraction of the window (0 0 the top left), `down` and `up` press and let go
   of its left button. `tool move|rotate|scale` picks the handles and `grab x|y|z|px|py|pz|all` puts the mouse on
   one of them; then `down`, `move DX DY` (pixels) and `up` drag it.

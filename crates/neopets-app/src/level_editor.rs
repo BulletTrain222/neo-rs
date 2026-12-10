@@ -501,6 +501,11 @@ fn tidy(v: f32, snapped: bool, step: f32) -> f32 {
 
 #[derive(Resource, Default)]
 pub struct Editor {
+    /// The Timeline (part 31, editor_ui's `timeline`).
+    pub(crate) tl: ui::timeline::Tl,
+    /// The animation being tried in the view (an Inspector Try box): whose (None the hero), which, what was picked
+    /// then (it stops when that changes) and the hero's animation before it.
+    anim_try: Option<(Option<u32>, u32, Option<Sel>, u32)>,
     pub open: bool,
     pack: u32,
     edits: Edits,
@@ -2760,6 +2765,10 @@ pub(crate) enum DoKind {
     Break,
     Spawn,
     Shop,
+    Fade,
+    Letterbox,
+    Shake,
+    Track,
 }
 
 impl DoKind {
@@ -2800,6 +2809,10 @@ impl DoKind {
         DoKind::Break,
         DoKind::Spawn,
         DoKind::Shop,
+        DoKind::Fade,
+        DoKind::Letterbox,
+        DoKind::Shake,
+        DoKind::Track,
     ];
 
     pub(crate) fn of(a: &EvAction) -> DoKind {
@@ -2840,6 +2853,10 @@ impl DoKind {
             EvAction::Break(_) => DoKind::Break,
             EvAction::Spawn { .. } => DoKind::Spawn,
             EvAction::Shop { .. } => DoKind::Shop,
+            EvAction::Fade { .. } => DoKind::Fade,
+            EvAction::Letterbox { .. } => DoKind::Letterbox,
+            EvAction::Shake { .. } => DoKind::Shake,
+            EvAction::Track { .. } => DoKind::Track,
         }
     }
 
@@ -2881,6 +2898,10 @@ impl DoKind {
             DoKind::Break => "Break",
             DoKind::Spawn => "Spawn",
             DoKind::Shop => "Shop",
+            DoKind::Fade => "Fade",
+            DoKind::Letterbox => "Letterbox",
+            DoKind::Shake => "Shake",
+            DoKind::Track => "Track",
         }
     }
 
@@ -2948,7 +2969,7 @@ fn new_action(ed: &Editor, kind: DoKind) -> EvAction {
             let here = (!crate::play::quests::is_user_world(ed.pack)).then_some(ed.pack);
             EvAction::Line { pack: last.or(here).or(ed.line_world).unwrap_or(ed.pack), n: 0 }
         }
-        DoKind::Camera => EvAction::Camera { id: camera, look: false },
+        DoKind::Camera => EvAction::Camera { id: camera, look: false, at: None },
         DoKind::Glide => EvAction::Glide { id: last_camera, seconds: 2.0 },
         DoKind::CamOff => EvAction::CameraOff,
         DoKind::Movie => EvAction::Movie(0),
@@ -2960,12 +2981,43 @@ fn new_action(ed: &Editor, kind: DoKind) -> EvAction {
         DoKind::Move => EvAction::Move { id: model, point, seconds: 1.0, wait: false },
         DoKind::Timer => EvAction::Timer { name: "clock".into(), seconds: Some(30.0), repeat: false },
         DoKind::Counter => EvAction::Counter { name: "count".into(), label: Some("Count".into()), of: None },
-        DoKind::Anim => EvAction::Anim { who: character, anim: Some(0), looped: false, wait: false },
-        DoKind::Ride => EvAction::Ride { path, seconds: 4.0, up: neopets_sim::level_edit::RIDE_UP, look: false },
+        DoKind::Anim => EvAction::Anim { who: character, anim: neopets_sim::level_edit::Clip::Number(0), looped: false, wait: false },
+        DoKind::Ride => EvAction::Ride { path, seconds: 4.0, up: neopets_sim::level_edit::RIDE_UP, look: false, at: None },
         DoKind::Fight => EvAction::Fight(ed.edits.pieces.iter().find(|(_, p)| matches!(p, Piece::Boss(_))).map_or(0, |(id, _)| *id)),
         DoKind::Break => EvAction::Break(first_breakable(ed)),
         DoKind::Spawn => EvAction::Spawn { id: first_spawner(ed), on: true },
         DoKind::Shop => EvAction::Shop { id: first_shop(ed), on: true },
+        DoKind::Fade => EvAction::Fade { out: true, seconds: neopets_sim::level_edit::FADE_DEFAULT, colour: [0; 3], wait: true },
+        DoKind::Letterbox => EvAction::Letterbox { on: true, seconds: neopets_sim::level_edit::FADE_DEFAULT, wait: false },
+        DoKind::Shake => EvAction::Shake { seconds: 1.0, strength: 1.0 },
+        // The level's first two cameras (or the one twice), two seconds apart.
+        DoKind::Track => EvAction::Track { keys: vec![(0.0, camera), (2.0, cameras.get(1).copied().unwrap_or(camera))], look: false, at: None },
+    }
+}
+
+/// An action's words after its keyword (`fade out 1 white` gives `out 1 white`).
+fn rest_words(a: &EvAction) -> String {
+    let t = neopets_sim::level_edit::action_text(a);
+    t.split_once(' ').map_or(String::new(), |(_, r)| r.to_string())
+}
+
+/// A camera's look words: none, `look` (the hero) or `look ID`.
+fn look_words(look: bool, at: Option<u32>) -> String {
+    match (look, at) {
+        (false, _) => String::new(),
+        (true, None) => "look".into(),
+        (true, Some(t)) => format!("look {t}"),
+    }
+}
+
+/// `look` (the hero) or `look ID` read from typed words, else no look.
+fn read_look_words(w: &[&str]) -> Result<(bool, Option<u32>), &'static str> {
+    match w.iter().position(|t| *t == "look") {
+        None => Ok((false, None)),
+        Some(k) => match w.get(k + 1) {
+            None => Ok((true, None)),
+            Some(t) => Ok((true, Some(t.parse::<u32>().map_err(|_| "look, or look and an added model's or character's id")?))),
+        },
     }
 }
 
@@ -3047,7 +3099,9 @@ pub(crate) fn action_field(a: &EvAction, second: bool) -> Option<(String, Typed)
         (EvAction::Set { name, .. } | EvAction::Add { name, .. } | EvAction::Timer { name, .. } | EvAction::Counter { name, .. }, false) => (name.clone(), Name),
         (EvAction::Timer { seconds, repeat, .. }, true) => (seconds.map_or("off".to_string(), |s| format!("{s}{}", if *repeat { " repeat" } else { "" })), Words),
         (EvAction::Counter { label, of, .. }, true) => (label.as_ref().map_or("off".to_string(), |l| format!("{l}{}", of.map_or(String::new(), |n| format!(" of {n}")))), Words),
-        (EvAction::Anim { anim, looped, wait, .. }, true) => (format!("{}{}{}", anim.map_or("stop".to_string(), |a| a.to_string()), if *looped { " loop" } else { "" }, if *wait { " wait" } else { "" }), Words),
+        (EvAction::Anim { anim, looped, wait, .. }, true) => (format!("{}{}{}", anim.word(), if *looped { " loop" } else { "" }, if *wait { " wait" } else { "" }), Words),
+        (EvAction::Camera { look, at, .. }, true) => (look_words(*look, *at), Words),
+        (EvAction::Fade { .. } | EvAction::Letterbox { .. } | EvAction::Shake { .. } | EvAction::Track { .. }, false) => (rest_words(a), Words),
         (EvAction::Set { n, .. } | EvAction::Add { n, .. }, true) => (n.to_string(), Signed),
         (EvAction::Give { item, .. } | EvAction::Take { item, .. }, false) => (item.to_string(), Count),
         (EvAction::Give { n, .. } | EvAction::Take { n, .. }, true) => (n.to_string(), Count),
@@ -3075,7 +3129,7 @@ pub(crate) fn action_field(a: &EvAction, second: bool) -> Option<(String, Typed)
         (EvAction::Ride { path, .. }, false) => (path.to_string(), Count),
         (EvAction::Break(id), false) => (id.to_string(), Count),
         (EvAction::Spawn { id, .. } | EvAction::Shop { id, .. }, false) => (id.to_string(), Count),
-        (EvAction::Ride { seconds, up, look, .. }, true) => (format!("{seconds} up {up}{}", if *look { " look" } else { "" }), Words),
+        (EvAction::Ride { seconds, up, look, at, .. }, true) => (format!("{seconds} up {up}{}", if *look { format!(" {}", look_words(true, *at)) } else { String::new() }), Words),
         (EvAction::Move { point, seconds, wait, .. }, true) => (format!("{point} {seconds}{}", if *wait { " wait" } else { "" }), Words),
         _ => return None,
     })
@@ -3148,13 +3202,16 @@ pub(crate) fn set_action_field(a: &mut EvAction, second: bool, text: &str) -> Re
                 }
             }
         }
-        // The animation's number or stop, then loop and wait if wanted.
+        // The animation's number, its name or stop, then loop and wait if wanted.
         (EvAction::Anim { anim, looped, wait, .. }, true) => {
+            use neopets_sim::level_edit::Clip;
             let w: Vec<&str> = v.split_whitespace().collect();
+            let bad = "An animation's number (below 1000) or name, or stop, then loop and wait if wanted";
             *anim = match w.first() {
-                Some(t) if t.eq_ignore_ascii_case("stop") => None,
-                Some(t) => Some(t.parse::<u32>().ok().filter(|a| *a < 1000).ok_or("An animation's number (below 1000), or stop, then loop and wait if wanted")?),
-                None => return Err("An animation's number (below 1000), or stop"),
+                Some(t) if t.eq_ignore_ascii_case("stop") => Clip::Stop,
+                Some(t) if t.parse::<u32>().is_ok() => Clip::Number(t.parse::<u32>().ok().filter(|a| *a < 1000).ok_or(bad)?),
+                Some(t) if neopets_sim::level_edit::anim_name_ok(t) => Clip::Named(t.to_string()),
+                _ => return Err(bad),
             };
             *looped = w.contains(&"loop");
             *wait = w.contains(&"wait");
@@ -3193,7 +3250,7 @@ pub(crate) fn set_action_field(a: &mut EvAction, second: bool, text: &str) -> Re
         (EvAction::Break(id), false) => *id = n(),
         (EvAction::Spawn { id, .. } | EvAction::Shop { id, .. }, false) => *id = n(),
         // The seconds, then `up H` and `look` if wanted.
-        (EvAction::Ride { seconds, up, look, .. }, true) => {
+        (EvAction::Ride { seconds, up, look, at, .. }, true) => {
             let w: Vec<&str> = v.split_whitespace().collect();
             let bad = "Seconds (0.1 to 600), then up H and look if wanted: 4 up 3 look";
             *seconds = w.first().and_then(|t| t.parse::<f32>().ok()).filter(|s| (0.1..=600.0).contains(s)).ok_or(bad)?;
@@ -3201,7 +3258,22 @@ pub(crate) fn set_action_field(a: &mut EvAction, second: bool, text: &str) -> Re
                 Some(k) => w.get(k + 1).and_then(|t| t.parse::<f32>().ok()).filter(|h| h.is_finite()).ok_or(bad)?,
                 None => neopets_sim::level_edit::RIDE_UP,
             };
-            *look = w.contains(&"look");
+            (*look, *at) = read_look_words(&w)?;
+        }
+        // Nothing (a fixed shot), look (at the hero) or look ID (at an added thing).
+        (EvAction::Camera { look, at, .. }, true) => {
+            let w: Vec<&str> = v.split_whitespace().collect();
+            (*look, *at) = read_look_words(&w)?;
+        }
+        // The new kinds (part 31): their words read as on a level's line.
+        (x @ (EvAction::Fade { .. } | EvAction::Letterbox { .. } | EvAction::Shake { .. } | EvAction::Track { .. }), false) => {
+            let (word, bad) = match x {
+                EvAction::Fade { .. } => ("fade", "out or in, then seconds (0 to 60), a colour (white, black or rgb R G B) and wait if wanted: out 1 white wait"),
+                EvAction::Letterbox { .. } => ("letterbox", "on or off, then seconds (0 to 60) and wait if wanted: on 0.5 wait"),
+                EvAction::Shake { .. } => ("shake", "Seconds (0.1 to 30), then a strength (0.1 to 10) if wanted: 1.5 2"),
+                _ => ("track", "Cameras with the seconds between them, then look (or look ID) if wanted: 1 2 2 1.5 3"),
+            };
+            *x = neopets_sim::level_edit::action_from_text(&format!("{word} {v}")).map_err(|_| bad)?;
         }
         // The point, then the seconds and wait if wanted.
         (EvAction::Move { point, seconds, wait, .. }, true) => {
@@ -5457,6 +5529,31 @@ pub fn editor_script(
             }
         }
         // Where the camera is, and the points' looping sounds: playing or not (a hidden window's sound is off).
+        // The Timeline (part 31): shown, its playhead put (the preview on), played, stopped, a key moved, or its keys
+        // and the preview's state printed.
+        ["timeline"] => ed.tl.shown = true,
+        ["timeline", "off"] => ed.tl.shown = false,
+        ["timeline", "at", s] => {
+            ed.tl.shown = true;
+            ed.tl.script.push(ui::timeline::TlDo::At(s.parse().unwrap_or(0.0)));
+        }
+        ["timeline", "play"] => {
+            ed.tl.shown = true;
+            ed.tl.script.push(ui::timeline::TlDo::Play);
+        }
+        ["timeline", "stop"] => ed.tl.script.push(ui::timeline::TlDo::Stop),
+        ["timeline", "move", i, s] => match (i.parse::<usize>(), s.parse::<f32>()) {
+            (Ok(i), Ok(s)) => {
+                ed.tl.shown = true;
+                ed.tl.script.push(ui::timeline::TlDo::Move(i, s));
+            }
+            _ => println!("script: timeline move ACTION SECONDS"),
+        },
+        ["timeline", "keys"] => {
+            for l in ui::timeline::report(&ed, play) {
+                println!("script: {l}");
+            }
+        }
         ["anims", who] => {
             let who = if who.eq_ignore_ascii_case("hero") { None } else { who.parse::<u32>().ok() };
             println!("script: {}", play.anims_report(who));

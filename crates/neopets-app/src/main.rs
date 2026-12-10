@@ -1263,10 +1263,12 @@ fn main() {
             level_editor::editor_test,
             level_editor::ui::ui_pointer,
             level_editor::ui::ui_input,
+            level_editor::ui::timeline::tl_input,
             level_add::add_input,
             level_editor::ui::editor_view,
             level_editor::editor_mouse,
             level_editor::ui::ui_show,
+            level_editor::ui::timeline::tl_show,
             level_add::add_show,
             level_add::add_pictures,
             level_editor::editor_draw,
@@ -6548,7 +6550,7 @@ fn sync_characters(
         let hidden = c.inactive || c.enemy.as_ref().is_some_and(|e| e.lock_vetoed(c.anim.clip_state().action));
         let Some((children, stamp)) = kids.get_mut(&c.id) else { continue };
         // The root's place too: a character moved while the game is paused is skinned again.
-        let now = (p.ticks, c.flash > 0, character_root_transform(p, c));
+        let now = (p.ticks + p.posed, c.flash > 0, character_root_transform(p, c));
         let on_screen = children.iter().any(|&k| seen.get(k).is_ok_and(|v| v.get()));
         // NEOPETS_PERF_NOSKIP: skin every character every frame, as before (diagnostic).
         static NOSKIP: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -6558,7 +6560,7 @@ fn sync_characters(
         // re-skins at once.
         let d = eye.map_or(0.0, |e| e.distance(Vec3::from(c.position)));
         let every: u64 = if d < 25.0 { 1 } else if d < 60.0 { 2 } else { 4 };
-        let due = stamp.is_none_or(|(t, f, _)| f != now.1 || (p.ticks >= t + every && (p.ticks + c.id) % every == 0) || p.ticks >= t + 2 * every);
+        let due = stamp.is_none_or(|(t, f, _)| f != now.1 || (now.0 >= t + every && (now.0 + c.id) % every == 0) || now.0 >= t + 2 * every);
         // NEOPETS_PERF_FREEZE: characters skinned once only (diagnostic, to measure uploads).
         static FREEZE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         let freeze = *FREEZE.get_or_init(|| std::env::var_os("NEOPETS_PERF_FREEZE").is_some());
@@ -10162,7 +10164,7 @@ fn play_frame(
     }
     // Performance: the hero's skin is rebuilt once per game tick (and when its flash or model
     // changes), not on every drawn frame.
-    let stamp = (state.play.ticks, state.play.player.hero_flash > 0, state.play.hero_index, state.skinned.len());
+    let stamp = (state.play.ticks + state.play.posed, state.play.player.hero_flash > 0, state.play.hero_index, state.skinned.len());
     let fresh = std::mem::replace(&mut *hero_stamp, Some(stamp)) != Some(stamp);
     let matrices = if fresh { state.play.player.hero.skin_matrices() } else { Vec::new() };
     let tint = state.play.draw_tint(None, p);

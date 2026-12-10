@@ -664,7 +664,7 @@ pub(crate) fn spawn_window(commands: &mut Commands) {
             AddNode,
         ))
         .with_children(|p| {
-            ui::tab_strip(p, "Project");
+            ui::timeline::project_tabs(p);
             // Where the folder is, and the search.
             p.spawn(Node { height: px(24), flex_shrink: 0.0, flex_direction: FlexDirection::Row, align_items: AlignItems::Center, justify_content: JustifyContent::SpaceBetween, padding: UiRect::horizontal(px(6)), ..default() }).with_children(|r| {
                 r.spawn((Text::default(), font(12.0), TextColor(ui::TEXT), TextLayout::no_wrap(), AddPath));

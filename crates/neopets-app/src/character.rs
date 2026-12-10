@@ -342,6 +342,15 @@ impl HeroAnim {
         Some((c.root.len(), sum))
     }
 
+    /// How long the main family's clip for an action plays once through at play rate 1, in seconds (its key count
+    /// over the speed byte's keys per tick, SPEC-0005; 60 ticks a second). None when the table names no clip.
+    pub fn clip_seconds(&self, action: u32) -> Option<f32> {
+        let f = self.families.first()?;
+        let c = &f.data.clips[f.data.named_clip(action)?];
+        let per_tick = neopets_sim::clip::clip_speed(c.speed_byte, 1.0).max(1e-3);
+        Some(c.frames as f32 / per_tick / 60.0)
+    }
+
     /// The main family's table names a clip for the action (no lookup-miss fallback to clip 0;
     /// SPEC-0038 Layout section 6 and Behavior 13: a missing phase is skipped).
     pub fn has(&self, action: u32) -> bool {

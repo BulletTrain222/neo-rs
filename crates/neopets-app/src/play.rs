@@ -202,6 +202,8 @@ pub struct World {
     /// The level's shops (docs/EDITOR-ROADMAP.md part 30) and those shut now (`off`, or a `shop ID off` action).
     pub user_shops: std::collections::BTreeMap<u32, neopets_sim::level_edit::Shop>,
     pub shops_shut: std::collections::BTreeSet<u32>,
+    /// The names the level gives animations (`animname` lines, part 31), by whose and name.
+    pub anim_names: std::collections::BTreeMap<(Option<u32>, String), u32>,
     pub event_run: neopets_sim::level_edit::EventRun,
     /// The level editor's entry points here, by id (where a `go` action puts the hero).
     pub user_points: std::collections::BTreeMap<u32, neopets_sim::level_edit::Place>,
@@ -447,6 +449,7 @@ impl World {
             spawn_kits: Default::default(),
             user_shops: Default::default(),
             shops_shut: Default::default(),
+            anim_names: Default::default(),
             event_run: Default::default(),
             user_points: Default::default(),
             user_paths: Default::default(),
@@ -621,6 +624,7 @@ impl World {
             spawn_kits: Default::default(),
             user_shops: Default::default(),
             shops_shut: Default::default(),
+            anim_names: Default::default(),
             event_run: Default::default(),
             user_points: Default::default(),
             user_paths: Default::default(),
@@ -1186,6 +1190,7 @@ impl World {
         self.user_spawners = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Spawner(x) = p { Some((id, x.clone())) } else { None }).collect();
         self.user_shops = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Shop(x) = p { Some((id, x.clone())) } else { None }).collect();
         self.shops_shut = self.user_shops.iter().filter(|(_, s)| s.off).map(|(id, _)| *id).collect();
+        self.anim_names = edits.anim_names.clone();
         self.added = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Added(a) = p { Some((id, a.clone())) } else { None }).collect();
         // The boss pieces: each boss stands as an added character of its own record (play/quests.rs).
         self.user_bosses = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Boss(b) = p { Some((id, *b)) } else { None }).collect();
@@ -2463,6 +2468,14 @@ pub struct Play {
     pub cut: Option<neopets_sim::scene::CameraPlay>,
     /// The target of a target play (SPEC-0027 Target plays): the pack and the target.
     cut_target: Option<(u32, neopets_sim::level::CameraTarget)>,
+    /// A user's shot turned to an added model or character (`camera ID look ID`, part 31), by id.
+    cut_look: Option<u32>,
+    /// The level editor's animation steps taken while the game is paused (the Timeline's preview, a Try box):
+    /// counted with the ticks in the skins' stamps, so a character or the hero is posed again after one.
+    pub posed: u64,
+    /// A user's event raised the letterbox bars in this world (`letterbox on`, part 31): they go when the hero
+    /// leaves it, so they never stay held in another.
+    user_bars: Option<u32>,
     /// The hero was already held when the current camera play began, so an end mode 0 does not
     /// free him (SPEC-0027 Scripted cameras: the play's hold is a scripted state; only the
     /// camera goes back to the follow view).
@@ -3693,6 +3706,9 @@ impl Play {
             threads: Vec::new(),
             cut: None,
             cut_target: None,
+            cut_look: None,
+            posed: 0,
+            user_bars: None,
             cut_hold: false,
             fade: Default::default(),
             bars: Default::default(),
@@ -4507,6 +4523,7 @@ impl Play {
         self.world_audio_reset();
         self.cut = None;
         self.cut_target = None;
+        self.cut_look = None;
         // A joiner's reload after a movie is the host's (a new welcome follows it).
         // Step 2: with the exterior current, a return transition is reloaded into T in place of
         // T's own pack (and made current, step 6); the return transition is cleared either way.
@@ -4556,6 +4573,7 @@ impl Play {
     fn drop_camera_play(&mut self) {
         self.cut = None;
         self.cut_target = None;
+        self.cut_look = None;
         self.held = false;
         self.hero_walk = None;
         self.scene_talkers.clear();
@@ -5408,6 +5426,7 @@ impl Play {
                     self.hud_reset();
                     self.cut = Some(neopets_sim::scene::CameraPlay::new(track, end, speed));
                     self.cut_target = None;
+                    self.cut_look = None;
                     self.cut_hold = self.held;
                     self.held = true;
                     return (wait && keyed).then_some(Wait::Camera);
@@ -6680,7 +6699,7 @@ impl Play {
         }
         // A joiner (net.rs) shows the host's cameras, not its own game's scripted ones.
         match self.cut.filter(|c| c.state != 0 && !self.net_follow).and_then(|c| c.last) {
-            Some(p) => match self.cut_target.and_then(|(pack, t)| self.target_anchor(pack, t)) {
+            Some(p) => match self.cut_look.and_then(|id| self.added_anchor(id)).or_else(|| self.cut_target.and_then(|(pack, t)| self.target_anchor(pack, t))) {
                 // The hero's anchor is taken at half its height (it is not given).
                 Some(at) => {
                     let (f, u) = neopets_sim::scene::look_at(p.eye, at);

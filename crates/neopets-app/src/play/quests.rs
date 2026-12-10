@@ -104,6 +104,11 @@ impl Play {
         }
         self.door_trip_step();
         self.load_trip_step();
+        // A user's held bars go once the hero is in another world (part 31).
+        if self.user_bars.is_some_and(|p| p != self.world.pack) {
+            self.bars = Default::default();
+            self.user_bars = None;
+        }
         if self.job.is_some() || self.load_trip.is_some() || self.player.loco.state == hero_states::DEAD {
             return;
         }
@@ -188,6 +193,7 @@ impl Play {
         }
         self.cut = Some(neopets_sim::scene::CameraPlay::new(k, 1, 1.0));
         self.cut_target = None;
+        self.cut_look = None;
         self.held = true;
         self.user_shot = true;
         if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
@@ -206,12 +212,34 @@ impl Play {
         k
     }
 
+    /// A user's shot turned to the hero (`look`) or to added model or character `at` (part 31).
+    fn shot_look(&mut self, look: bool, at: Option<u32>) {
+        match (look, at) {
+            (false, _) => {}
+            (true, Some(t)) => self.cut_look = Some(t),
+            (true, None) => self.cut_target = Some((self.world.pack, neopets_sim::level::CameraTarget::Hero)),
+        }
+    }
+
+    /// Where a shot looking at an added thing looks: a character's middle (its feet and half the hero's height), or a
+    /// model's place 1 up; None when it isn't in this world.
+    pub(super) fn added_anchor(&self, id: u32) -> Option<[f32; 3]> {
+        if let Some(AddedState::Here(_, h, _)) = self.added_here.get(&(self.world.pack, id)) {
+            if let Some(c) = self.characters.iter().find(|c| c.id == *h) {
+                return Some([c.position[0], c.position[1] + 0.5 * HERO_HEIGHT, c.position[2]]);
+            }
+        }
+        let a = self.world.added.get(&id)?;
+        matches!(a.thing, le::Thing::Model { .. }).then(|| [a.place.at[0], a.place.at[1] + 1.0, a.place.at[2]])
+    }
+
     /// The editor's shot over: the view back to the hero's camera (as the game's ReturnToNormalCamera puts it), and
     /// the hero as he was before it.
     fn end_user_shot(&mut self) {
         if self.cut.is_some_and(|c| Some(c.track) == self.world.user_track) {
             self.cut = None;
             self.cut_target = None;
+            self.cut_look = None;
             self.held = self.cut_hold;
         }
         self.user_shot = false;
@@ -342,13 +370,45 @@ impl Play {
                     self.open_line_record(&l);
                 }
             }
-            Do::Camera { id, look } => {
+            Do::Camera { id, look, at } => {
                 let Some(k) = self.world.user_cameras.get(&id).copied() else { return };
                 self.user_shot_play(neopets_sim::scene::Track { head: camera_key(&k), dt: 1.0, per_key_focal: false, keys: Vec::new() });
-                if look {
-                    self.cut_target = Some((self.world.pack, neopets_sim::level::CameraTarget::Hero));
+                self.shot_look(look, at);
+            }
+            // A hand-keyed track (part 31): through the cameras' poses, held to its end as a glide is.
+            Do::Track { keys, look, at } => {
+                let cams: Vec<(f32, le::Camera)> = keys.iter().filter_map(|&(s, c)| self.world.user_cameras.get(&c).map(|k| (s, *k))).collect();
+                if cams.len() < 2 {
+                    return;
+                }
+                let (keys, dt) = track_keys(&cams);
+                let seconds: f32 = cams.iter().skip(1).map(|c| c.0).sum();
+                self.user_shot_play(neopets_sim::scene::Track { head: keys[0], dt, per_key_focal: true, keys });
+                self.shot_look(look, at);
+                self.event_wait = (seconds * 60.0).ceil() as u32;
+            }
+            // The screen effect's fade and bars, as the game's script calls make them (SPEC-0052): `wait` holds the
+            // rest for the frames they take.
+            Do::Fade { out, seconds, colour, wait } => {
+                let n = neopets_sim::scene::frames(seconds);
+                if out {
+                    self.fade.out(colour, n);
+                } else {
+                    self.fade.fade_in(colour, n);
+                }
+                if wait {
+                    self.event_wait = n + 1;
                 }
             }
+            Do::Letterbox { on, seconds, wait } => {
+                self.apply(&[neopets_sim::level::Action::LetterBox { on, seconds, wait: false }]);
+                self.user_bars = on.then_some(self.world.pack);
+                if wait {
+                    self.event_wait = neopets_sim::scene::frames(seconds) + 1;
+                }
+            }
+            // StartCameraShakeMode type 0 (SPEC-0027 Camera shake).
+            Do::Shake { seconds, strength } => self.shake.start_mode(0, seconds, strength),
             Do::Glide { id, seconds } => {
                 let Some(k) = self.world.user_cameras.get(&id).copied() else { return };
                 let (eye, f, u, focal) = self.camera();
@@ -404,7 +464,12 @@ impl Play {
             // The hero by the game's own script calls (PlayHeroAnim, LoopHeroAnim with control back after it); an
             // added character as a script's PlayEntityAnim or LoopEntityAnim holds it (a once-through frees it at its
             // end), and `stop` as ReleaseEntityControl with its idle.
-            Do::Anim { who: None, anim, looped, wait } => match anim {
+            Do::Anim { who, anim: le::Clip::Named(name), looped, wait } => {
+                // A name the level gives one of its animations (an `animname` line).
+                let Some(n) = self.world.anim_names.get(&(who, name)).copied() else { return };
+                self.event_action(Do::Anim { who, anim: le::Clip::Number(n), looped, wait });
+            }
+            Do::Anim { who: None, anim, looped, wait } => match anim.number(&Default::default(), None) {
                 Some(a) if looped => self.apply(&[neopets_sim::level::Action::HeroLoop { anim: a, seconds: 600.0, control: true }]),
                 Some(a) => {
                     self.apply(&[neopets_sim::level::Action::HeroAnim { anim: a, wait: false }]);
@@ -424,7 +489,7 @@ impl Play {
                 };
                 let Some(c) = self.characters.iter_mut().find(|c| c.id == handle) else { return };
                 c.script_walk = None;
-                match anim {
+                match anim.number(&Default::default(), None) {
                     Some(a) => {
                         c.held = true;
                         c.ctl_free = !looped;
@@ -442,7 +507,7 @@ impl Play {
                     }
                 }
             }
-            Do::Ride { path, seconds, up, look } => {
+            Do::Ride { path, seconds, up, look, at } => {
                 let Some(p) = self.world.user_paths.get(&path) else { return };
                 let line = p.curve(0.5);
                 if line.len() < 2 {
@@ -452,9 +517,7 @@ impl Play {
                 let keys = ride_keys(&line, up, focal, seconds);
                 let dt = seconds.max(1.0 / 60.0) / (keys.len() - 2) as f32;
                 self.user_shot_play(neopets_sim::scene::Track { head: keys[0], dt, per_key_focal: true, keys });
-                if look {
-                    self.cut_target = Some((self.world.pack, neopets_sim::level::CameraTarget::Hero));
-                }
+                self.shot_look(look, at);
                 // The next action waits for it, as for a glide.
                 self.event_wait = (seconds * 60.0).ceil() as u32;
             }
@@ -1621,6 +1684,229 @@ impl Play {
     }
 
     /// The test script's `anims` report: the animation numbers added character `who` (None: the hero) has.
+    /// An added character here's animation state, or the hero's (`who` None).
+    fn anim_of(&self, who: Option<u32>) -> Option<&crate::character::HeroAnim> {
+        match who {
+            None => Some(&self.player.hero),
+            Some(id) => match self.added_here.get(&(self.world.pack, id)) {
+                Some(AddedState::Here(_, h, _)) => self.characters.iter().find(|c| c.id == *h).map(|c| &c.anim),
+                _ => None,
+            },
+        }
+    }
+
+    /// The animation numbers added character `who` (or the hero) has (part 31's names and previews).
+    pub(crate) fn anim_numbers(&self, who: Option<u32>) -> Vec<u32> {
+        self.anim_of(who).map_or(Vec::new(), |a| (0..1000).filter(|&n| a.has(n)).collect())
+    }
+
+    /// How long animation `anim` of added character `who` (or the hero) plays once through, in seconds.
+    pub(crate) fn clip_seconds(&self, who: Option<u32>, anim: u32) -> Option<f32> {
+        self.anim_of(who)?.clip_seconds(anim)
+    }
+
+    /// The level editor's preview (part 31): added character `id` shows animation `anim` (None, or one it hasn't:
+    /// its own idle) one tick further on; the game is paused meanwhile, so only this moves it.
+    pub(crate) fn preview_anim(&mut self, id: u32, anim: Option<u32>) {
+        let h = match self.added_here.get(&(self.world.pack, id)) {
+            Some(AddedState::Here(_, h, _)) => *h,
+            _ => return,
+        };
+        let Some(c) = self.characters.iter_mut().find(|c| c.id == h) else { return };
+        let a = anim.filter(|a| c.anim.has(*a)).unwrap_or(c.idle);
+        c.anim.play(a);
+        c.anim.tick();
+        self.posed += 1;
+    }
+
+    /// The level editor's timeline preview (part 31): the view an event's camera actions have up `t` seconds in (eye,
+    /// the way it looks, its up and focal length), from the same tracks the runner plays them with; None when no
+    /// shot is up then (none yet, or `camera off`). The game's own camera is where a glide starts with no shot up.
+    pub(crate) fn preview_shot(&self, actions: &[le::Action], keys: &[neopets_sim::cutscene::Key], t: f32) -> Option<([f32; 3], [f32; 3], [f32; 3], f32)> {
+        use neopets_sim::scene::Track;
+        let mut shot: Option<Shot> = None;
+        for k in keys.iter().filter(|k| k.row == neopets_sim::cutscene::Row::Camera && k.start <= t) {
+            match &actions[k.index] {
+                le::Action::Camera { id, look, at } => {
+                    let Some(c) = self.world.user_cameras.get(id) else { continue };
+                    shot = Some((Track { head: camera_key(c), dt: 1.0, per_key_focal: false, keys: Vec::new() }, k.start, look.then_some(*at)));
+                }
+                le::Action::Glide { id, seconds } => {
+                    let Some(c) = self.world.user_cameras.get(id) else { continue };
+                    let (eye, f, u, focal) = shot.as_ref().and_then(|s| self.shot_pose(s, k.start)).unwrap_or_else(|| self.camera());
+                    let keys = glide_keys(view_place(eye, f, u), focal, c, *seconds);
+                    let dt = seconds.max(1.0 / 60.0) / (keys.len() - 2) as f32;
+                    shot = Some((Track { head: keys[0], dt, per_key_focal: true, keys }, k.start, None));
+                }
+                le::Action::Ride { path, seconds, up, look, at } => {
+                    let Some(p) = self.world.user_paths.get(path) else { continue };
+                    let line = p.curve(0.5);
+                    if line.len() < 2 {
+                        continue;
+                    }
+                    let focal = shot.as_ref().and_then(|s| self.shot_pose(s, k.start)).unwrap_or_else(|| self.camera()).3;
+                    let keys = ride_keys(&line, *up, focal, *seconds);
+                    let dt = seconds.max(1.0 / 60.0) / (keys.len() - 2) as f32;
+                    shot = Some((Track { head: keys[0], dt, per_key_focal: true, keys }, k.start, look.then_some(*at)));
+                }
+                le::Action::Track { keys: ks, look, at } => {
+                    let cams: Vec<(f32, le::Camera)> = ks.iter().filter_map(|&(s, c)| self.world.user_cameras.get(&c).map(|k| (s, *k))).collect();
+                    if cams.len() < 2 {
+                        continue;
+                    }
+                    let (keys, dt) = track_keys(&cams);
+                    shot = Some((Track { head: keys[0], dt, per_key_focal: true, keys }, k.start, look.then_some(*at)));
+                }
+                le::Action::CameraOff => shot = None,
+                _ => {}
+            }
+        }
+        shot.and_then(|s| self.shot_pose(&s, t))
+    }
+
+    /// A preview shot's pose `t` seconds into the timeline: its track held at its last pose once over (end mode 1),
+    /// turned to what it looks at.
+    fn shot_pose(&self, s: &Shot, t: f32) -> Option<([f32; 3], [f32; 3], [f32; 3], f32)> {
+        let (track, start, look) = s;
+        let n = track.keys.len();
+        let lt = if n < 2 { 0.0 } else { (t - start).clamp(0.0, (n - 1) as f32 * track.dt - 1e-3) };
+        let p = neopets_sim::scene::sample(track, lt).or_else(|| neopets_sim::scene::sample(track, 0.0))?;
+        let at = match look {
+            None => None,
+            Some(None) => self.target_anchor(self.world.pack, neopets_sim::level::CameraTarget::Hero),
+            Some(Some(id)) => self.added_anchor(*id),
+        };
+        Some(match at {
+            Some(a) => {
+                let (f, u) = neopets_sim::scene::look_at(p.eye, a);
+                (p.eye, f, u, p.focal)
+            }
+            None => (p.eye, p.rows[2], p.rows[1], p.focal),
+        })
+    }
+
+    /// The timeline preview's added characters `t` seconds in (part 31): each one an event puts down, walks, turns or
+    /// animates is first put back where `saved` has it (its place before the preview, kept on first sight), then
+    /// where the actions started by then have it: put at a point, part way along a straight walk to one (over its
+    /// timeline seconds), turned to what it faces, and in the animation an `anim` has it in. `fresh` starts each
+    /// animation again and runs it on to the time (a scrub); else it runs on one tick (playing).
+    pub(crate) fn preview_actors(&mut self, actions: &[le::Action], keys: &[neopets_sim::cutscene::Key], t: f32, names: &std::collections::BTreeMap<(Option<u32>, String), u32>, saved: &mut Vec<(u32, [f32; 3], [f32; 3])>, fresh: bool) {
+        use neopets_sim::cutscene::Row;
+        let pack = self.world.pack;
+        // (added id, place, facing, animation and when it started, a walk under way since)
+        let mut now: Vec<(u32, [f32; 3], [f32; 3], Option<(u32, f32)>, Option<f32>)> = Vec::new();
+        for k in keys {
+            let Row::Thing(id) = k.row else { continue };
+            let Some(h) = self.added_handle(id) else { continue };
+            let Some(c) = self.characters.iter().find(|c| c.id == h) else { continue };
+            if !saved.iter().any(|s| s.0 == id) {
+                saved.push((id, c.position, c.facing));
+            }
+            if !now.iter().any(|n| n.0 == id) {
+                let s = saved.iter().find(|s| s.0 == id).copied().unwrap_or((id, c.position, c.facing));
+                now.push((id, s.1, s.2, None, None));
+            }
+        }
+        let point = |p: &le::Place| {
+            let f = p.axes()[2];
+            let len = f[0].hypot(f[2]).max(1e-6);
+            (p.at, [f[0] / len, 0.0, f[2] / len])
+        };
+        for k in keys.iter().filter(|k| k.start <= t) {
+            let Row::Thing(id) = k.row else { continue };
+            let Some(i) = now.iter().position(|n| n.0 == id) else { continue };
+            let p = if k.len > 0.0 { ((t - k.start) / k.len).clamp(0.0, 1.0) } else { 1.0 };
+            match &actions[k.index] {
+                le::Action::Place { point: pt, .. } => {
+                    let Some((at, face)) = self.world.user_points.get(pt).map(point) else { continue };
+                    let y = self.ground_in(pack, at[0], at[2], at[1] + 4.0).unwrap_or(at[1]);
+                    now[i].1 = [at[0], y, at[2]];
+                    now[i].2 = face;
+                }
+                le::Action::Walk { point: pt, .. } => {
+                    let Some((at, face)) = self.world.user_points.get(pt).map(point) else { continue };
+                    let y = self.ground_in(pack, at[0], at[2], at[1] + 6.0).unwrap_or(at[1]);
+                    let (from, to) = (now[i].1, [at[0], y, at[2]]);
+                    let d = [to[0] - from[0], to[2] - from[2]];
+                    let len = d[0].hypot(d[1]);
+                    now[i].1 = [0, 1, 2].map(|j| from[j] + (to[j] - from[j]) * p);
+                    now[i].2 = if p < 1.0 && len > 1e-3 { [d[0] / len, 0.0, d[1] / len] } else { face };
+                    now[i].4 = (p < 1.0).then_some(k.start);
+                }
+                le::Action::Face { at, .. } => {
+                    let to = match at {
+                        None => Some(self.player.loco.position()),
+                        Some(o) => self.added_anchor(*o),
+                    };
+                    if let Some(to) = to {
+                        let d = [to[0] - now[i].1[0], to[2] - now[i].1[2]];
+                        let len = d[0].hypot(d[1]);
+                        if len > 1e-3 {
+                            now[i].2 = [d[0] / len, 0.0, d[1] / len];
+                        }
+                    }
+                }
+                le::Action::Anim { who, anim, looped, .. } => {
+                    now[i].3 = match anim.number(names, *who) {
+                        Some(n) if *looped || t < k.start + k.len.max(1.0 / 60.0) => Some((n, k.start)),
+                        _ => None,
+                    };
+                }
+                _ => {}
+            }
+        }
+        for (id, at, face, anim, walking) in now {
+            let Some(h) = self.added_handle(id) else { continue };
+            let Some(c) = self.characters.iter_mut().find(|c| c.id == h) else { continue };
+            c.position = at;
+            c.facing = face;
+            // A walk plays the clip a script walk plays (townsfolk by their movement class, others id 2 in class 0).
+            let walk = if c.townsfolk.is_some() { Some(super::townsfolk_gait(c.move_type).map_or(1, |g| g.1)) } else { (c.move_type == 0).then_some(2) };
+            let (a, since) = match (anim, walking.zip(walk)) {
+                (Some((n, s)), _) if c.anim.has(n) => (n, s),
+                (_, Some((s, w))) if c.anim.has(w) => (w, s),
+                _ => (c.idle, 0.0),
+            };
+            if fresh {
+                c.anim.request(a, true);
+                for _ in 0..(((t - since).max(0.0) * 60.0) as u32).min(1200) {
+                    c.anim.tick();
+                }
+            } else {
+                c.anim.play(a);
+            }
+            c.anim.tick();
+        }
+        self.posed += 1;
+    }
+
+    /// Where added character `id` stands here now and the animation it plays (the timeline's script report).
+    pub(crate) fn added_position(&self, id: u32) -> Option<([f32; 3], u32)> {
+        let h = self.added_handle(id)?;
+        self.characters.iter().find(|c| c.id == h).map(|c| (c.position, c.anim.clip_state().action))
+    }
+
+    /// The timeline preview over: the characters it moved put back as `saved` has them, in their idle.
+    pub(crate) fn preview_actors_back(&mut self, saved: &[(u32, [f32; 3], [f32; 3])]) {
+        for &(id, at, face) in saved {
+            let Some(h) = self.added_handle(id) else { continue };
+            let Some(c) = self.characters.iter_mut().find(|c| c.id == h) else { continue };
+            c.position = at;
+            c.facing = face;
+            let idle = c.idle;
+            c.anim.request(idle, true);
+            c.anim.tick();
+        }
+        self.posed += 1;
+    }
+
+    /// The level editor's preview of the hero's animation `anim`, one tick further on (the game is paused meanwhile).
+    pub(crate) fn preview_hero_anim(&mut self, anim: u32) {
+        self.player.hero.play(anim);
+        self.player.hero.tick();
+        self.posed += 1;
+    }
+
     pub(crate) fn anims_report(&self, who: Option<u32>) -> String {
         let anim = match who {
             None => Some(&self.player.hero),
@@ -2086,8 +2372,12 @@ pub fn camera_key(k: &le::Camera) -> neopets_sim::scene::Key {
     rows_key(x, y, z, k.place.at, k.focal())
 }
 
+/// A timeline preview's shot: its track, when it starts and what it looks at (Some(None) the hero, Some(Some(id)) an
+/// added thing).
+type Shot = (neopets_sim::scene::Track, f32, Option<Option<u32>>);
+
 /// The view (eye, the way it looks and its up, as `Play::camera` gives them) as a place: its turn, pitch and roll.
-fn view_place(eye: [f32; 3], look: [f32; 3], up: [f32; 3]) -> le::Place {
+pub(crate) fn view_place(eye: [f32; 3], look: [f32; 3], up: [f32; 3]) -> le::Place {
     use bevy::math::Vec3;
     let f = Vec3::from(look).normalize_or(Vec3::Z);
     let turn = [f.x.atan2(f.z).to_degrees(), (-f.y).clamp(-1.0, 1.0).asin().to_degrees(), 0.0];
@@ -2104,7 +2394,7 @@ fn view_place(eye: [f32; 3], look: [f32; 3], up: [f32; 3]) -> le::Place {
 /// A glide's keys from a view to a camera: its turn, pitch and roll blended apart (the shortest way round), so the
 /// view doesn't lean as a blend of whole turns does over a wide swing, eased in and out, 15 a second; the last key
 /// twice so the play ends on the camera's own pose.
-fn glide_keys(from: le::Place, focal: f32, to: &le::Camera, seconds: f32) -> Vec<neopets_sim::scene::Key> {
+pub(crate) fn glide_keys(from: le::Place, focal: f32, to: &le::Camera, seconds: f32) -> Vec<neopets_sim::scene::Key> {
     let n = ((seconds * 15.0).ceil() as usize).clamp(2, 9000);
     let wrap = |d: f32| (d + 180.0).rem_euclid(360.0) - 180.0;
     let d = [0, 1, 2].map(|k| wrap(to.place.turn[k] - from.turn[k]));
@@ -2125,10 +2415,57 @@ fn glide_keys(from: le::Place, focal: f32, to: &le::Camera, seconds: f32) -> Vec
     keys
 }
 
+/// A hand-keyed track's keys (part 31): from the first camera through each next over its seconds, 15 a second,
+/// through the cameras' places on a Catmull-Rom curve (so the ones between are passed without stopping) with their
+/// turns, pitches, rolls and focal lengths blended the same way (each the shortest way round from the one before);
+/// the last key twice, as a glide's. Also the step between keys.
+pub(crate) fn track_keys(cams: &[(f32, le::Camera)]) -> (Vec<neopets_sim::scene::Key>, f32) {
+    use bevy::math::Vec3;
+    let wrap = |d: f32| (d + 180.0).rem_euclid(360.0) - 180.0;
+    // The turns unwrapped along the track, so each blends the short way from the one before.
+    let mut turns: Vec<[f32; 3]> = Vec::with_capacity(cams.len());
+    for (k, (_, c)) in cams.iter().enumerate() {
+        let t = match turns.last() {
+            Some(prev) => std::array::from_fn(|i| prev[i] + wrap(c.place.turn[i] - prev[i])),
+            None => c.place.turn,
+        };
+        turns.push(t);
+        let _ = k;
+    }
+    let pos: Vec<Vec3> = cams.iter().map(|(_, c)| Vec3::from(c.place.at)).collect();
+    let focal: Vec<f32> = cams.iter().map(|(_, c)| c.focal()).collect();
+    let n = cams.len();
+    let at = |i: isize| i.clamp(0, n as isize - 1) as usize;
+    // Catmull-Rom between key i and i + 1 at u (0 to 1).
+    let cr = |p0: f32, p1: f32, p2: f32, p3: f32, u: f32| 0.5 * (2.0 * p1 + (p2 - p0) * u + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * u * u + (3.0 * p1 - p0 - 3.0 * p2 + p3) * u * u * u);
+    let mut keys = Vec::new();
+    let mut steps = 0usize;
+    let mut seconds = 0.0f32;
+    for i in 0..n - 1 {
+        let leg = cams[i + 1].0.max(1.0 / 60.0);
+        seconds += leg;
+        let m = ((leg * 15.0).round() as usize).clamp(1, 9000);
+        steps += m;
+        let (a, b, c, d) = (at(i as isize - 1), i, i + 1, at(i as isize + 2));
+        for s in 0..m {
+            let u = s as f32 / m as f32;
+            let p = Vec3::new(cr(pos[a].x, pos[b].x, pos[c].x, pos[d].x, u), cr(pos[a].y, pos[b].y, pos[c].y, pos[d].y, u), cr(pos[a].z, pos[b].z, pos[c].z, pos[d].z, u));
+            let turn: [f32; 3] = std::array::from_fn(|k| cr(turns[a][k], turns[b][k], turns[c][k], turns[d][k], u));
+            let place = le::Place { at: p.into(), turn, size: [1.0; 3] };
+            let [x, y, z] = place.axes().map(Vec3::from);
+            keys.push(rows_key(x, y, z, place.at, cr(focal[a], focal[b], focal[c], focal[d], u)));
+        }
+    }
+    let last = &cams[n - 1].1;
+    keys.push(camera_key(last));
+    keys.push(*keys.last().unwrap());
+    (keys, seconds / steps as f32)
+}
+
 /// A ride's keys: evenly along the path's line by distance over the seconds (15 a second, as a glide's), `up` above
 /// it, each facing the way the line goes there (from 3 behind to 3 ahead, so corners turn smoothly); the last key
 /// twice, as a glide's.
-fn ride_keys(line: &[[f32; 3]], up: f32, focal: f32, seconds: f32) -> Vec<neopets_sim::scene::Key> {
+pub(crate) fn ride_keys(line: &[[f32; 3]], up: f32, focal: f32, seconds: f32) -> Vec<neopets_sim::scene::Key> {
     use bevy::math::Vec3;
     let p: Vec<Vec3> = line.iter().map(|&q| Vec3::from(q) + Vec3::Y * up).collect();
     let lens: Vec<f32> = p.windows(2).map(|w| w[0].distance(w[1])).collect();

@@ -21,6 +21,7 @@ pub mod clip;
 pub mod cloudbeast;
 pub mod combat;
 pub mod contact;
+pub mod cutscene;
 pub mod eye_pass;
 pub mod credits;
 pub mod effect;

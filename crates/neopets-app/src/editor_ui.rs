@@ -11,6 +11,10 @@ use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::input::mouse::{AccumulatedMouseScroll, MouseScrollUnit};
 use bevy::window::PrimaryWindow;
 
+/// The Timeline, beside the Project along the bottom (part 31).
+#[path = "timeline.rs"]
+pub(crate) mod timeline;
+
 pub(crate) const TOOLBAR_H: f32 = 34.0;
 pub(crate) const TAB_H: f32 = 22.0;
 pub(crate) const HIER_W: f32 = 250.0;
@@ -92,6 +96,7 @@ pub(crate) enum Pane {
     Status,
     Menu,
     Help,
+    Timeline,
 }
 
 /// The + menu, in its order: each entry's words and what it makes. A new kind of piece is one more entry here (the menu,
@@ -292,6 +297,10 @@ pub(crate) enum Hit {
     Redo,
     ModelSolid,
     Star(usize),
+    /// The animation names' and Try boxes (the Character section's and the World section's hero's; part 31).
+    Anim(AnimBox),
+    /// The Timeline's parts (timeline.rs).
+    Tl(timeline::TlHit),
 }
 
 /// A text the panels keep up to date.
@@ -377,6 +386,9 @@ pub(crate) enum Txt {
     TalkOnce,
     NodeNum(usize),
     NodeLine(usize),
+    Anim(AnimBox),
+    /// The animations a character (false) or the hero (true) has.
+    AnimHas(bool),
 }
 
 /// A part shown, hidden or moved.
@@ -473,6 +485,17 @@ pub(crate) enum EvField {
     /// The picked conversation's character (or townsfolk's name) and its line k (typed whole).
     TalkWho,
     Node(usize),
+    Anim(AnimBox),
+}
+
+/// The boxes for animations' names (`animname` lines) and for trying one: a character's (the picked one's) and the
+/// hero's.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum AnimBox {
+    Names,
+    Try,
+    HeroNames,
+    HeroTry,
 }
 
 /// A Hierarchy row's icon.
@@ -867,6 +890,7 @@ pub(crate) fn spawn(commands: &mut Commands) {
                         label(r, "Haze");
                         button(r, "", Hit::WorldHaze, Some(Txt::WorldHaze));
                     });
+                    anim_rows(t, true);
                     t.spawn(line()).with_children(|r| {
                         button(r, "Start here", Hit::WorldStart, None);
                     });
@@ -1149,6 +1173,7 @@ pub(crate) fn spawn(commands: &mut Commands) {
                         r.spawn((Text::new("Comes up"), font(12.0), TextColor(TEXT), TextLayout::no_wrap(), Node { width: px(72), flex_shrink: 0.0, ..default() }));
                         button(r, "", Hit::Emerge, Some(Txt::Emerge));
                     });
+                    anim_rows(t, false);
                 });
                 // The event area's settings and its list of actions, as a Unity component with an event list.
                 body.spawn((Node { flex_direction: FlexDirection::Column, row_gap: px(3), margin: UiRect::top(px(8)), ..default() }, Bit::Event)).with_children(|t| {
@@ -1306,6 +1331,144 @@ pub(crate) fn spawn(commands: &mut Commands) {
         commands.spawn((Text::new(*name), font(13.0), TextColor(AXIS_COLOR[k]), abs(Some(0.0), None, Some(0.0), None), Bit::Axis(k), EditorPanel, GlobalZIndex(5004)));
     }
     commands.spawn((Text::new("Persp"), font(11.0), TextColor(TEXT), abs(Some(0.0), None, Some(0.0), None), Bit::Persp, EditorPanel, GlobalZIndex(5004)));
+    timeline::spawn(commands);
+}
+
+/// The rows for animations' names, trying one, and the numbers there are: a character's (`hero` false) or the
+/// hero's.
+fn anim_rows(t: &mut ChildSpawnerCommands, hero: bool) {
+    let (names, try_box) = if hero { (AnimBox::HeroNames, AnimBox::HeroTry) } else { (AnimBox::Names, AnimBox::Try) };
+    for (label, b) in [(if hero { "Hero anims" } else { "Animations" }, names), ("Try", try_box)] {
+        t.spawn(Node { height: px(22), flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(6), ..default() }).with_children(|r| {
+            r.spawn((Text::new(label), font(12.0), TextColor(TEXT), TextLayout::no_wrap(), Node { width: px(72), flex_shrink: 0.0, ..default() }));
+            field(r, None, Hit::Anim(b), Txt::Anim(b));
+        });
+    }
+    t.spawn(Node { flex_direction: FlexDirection::Row, column_gap: px(6), ..default() }).with_children(|r| {
+        r.spawn((Text::new("Has"), font(12.0), TextColor(TEXT), TextLayout::no_wrap(), Node { width: px(72), flex_shrink: 0.0, ..default() }));
+        r.spawn((Text::default(), font(11.0), TextColor(DIM), Node { flex_grow: 1.0, min_width: px(0), ..default() }, Txt::AnimHas(hero)));
+    });
+}
+
+/// Whose animations an animation box is for: the hero (Some(None)), the picked added character (Some(Some(id))), or
+/// nobody's (a character's box with none picked).
+fn anim_who(ed: &Editor, b: AnimBox) -> Option<Option<u32>> {
+    match b {
+        AnimBox::HeroNames | AnimBox::HeroTry => Some(None),
+        AnimBox::Names | AnimBox::Try => match ed.selected {
+            Some(Sel::Piece(id)) if ed.added(id).is_some_and(|a| matches!(a.thing, Thing::Character { .. })) => Some(Some(id)),
+            _ => None,
+        },
+    }
+}
+
+/// The names given to `who`'s animations, as their box shows them ("wave 12, bow 7").
+fn anim_names_text(ed: &Editor, who: Option<u32>) -> String {
+    ed.edits.anim_names.iter().filter(|((w, _), _)| *w == who).map(|((_, n), a)| format!("{n} {a}")).collect::<Vec<_>>().join(", ")
+}
+
+/// Names typed into a box ("wave 12, bow 7"): each a name an `animname` line takes and a number under 1000.
+fn read_anim_names(text: &str) -> Result<Vec<(String, u32)>, String> {
+    let mut out: Vec<(String, u32)> = Vec::new();
+    for part in text.split(',').map(str::trim).filter(|p| !p.is_empty()) {
+        let w: Vec<&str> = part.split_whitespace().collect();
+        let [name, n] = w.as_slice() else { return Err(format!("\"{part}\": a name and a number, as wave 12")) };
+        if !neopets_sim::level_edit::anim_name_ok(name) {
+            return Err(format!("\"{name}\" can't name an animation: letters, digits and _, not starting with a digit, and not stop, loop, wait or hero"));
+        }
+        let n = match n.parse::<u32>() {
+            Ok(n) if n < 1000 => n,
+            _ => return Err(format!("\"{n}\" isn't an animation number (0 to 999)")),
+        };
+        if out.iter().any(|(x, _)| x == name) {
+            return Err(format!("{name} is named twice"));
+        }
+        out.push((name.to_string(), n));
+    }
+    Ok(out)
+}
+
+/// Numbers as runs ("0-15, 40, 162").
+fn runs(v: &[u32]) -> String {
+    let mut out: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < v.len() {
+        let mut j = i;
+        while j + 1 < v.len() && v[j + 1] == v[j] + 1 {
+            j += 1;
+        }
+        out.push(if j > i { format!("{}-{}", v[i], v[j]) } else { v[i].to_string() });
+        i = j + 1;
+    }
+    out.join(", ")
+}
+
+/// An animation box's text when it isn't being typed in.
+fn anim_shown(ed: &Editor, b: AnimBox) -> (String, Color) {
+    let Some(who) = anim_who(ed, b) else { return (String::new(), DIM) };
+    match b {
+        AnimBox::Names | AnimBox::HeroNames => match anim_names_text(ed, who) {
+            t if t.is_empty() => ("(none yet: type wave 12, bow 7)".to_string(), DIM),
+            t => (t, TEXT),
+        },
+        AnimBox::Try | AnimBox::HeroTry => match ed.anim_try {
+            Some((w, n, ..)) if w == who => (format!("{n} playing (empty the box to stop)"), TEXT),
+            _ => ("(a name or a number: Enter plays it)".to_string(), DIM),
+        },
+    }
+}
+
+/// A typed animation box put in: the names (the `animname` lines for that character or the hero, all at once), or
+/// the animation to try (played on the character or the hero in the view until the box is emptied or something
+/// else is picked).
+fn anim_commit(ed: &mut Editor, play: &mut crate::play::Play, b: AnimBox, text: &str) {
+    let Some(who) = anim_who(ed, b) else { return };
+    let whose = || who.map_or("The hero".to_string(), |w| format!("Character {w}"));
+    match b {
+        AnimBox::Names | AnimBox::HeroNames => match read_anim_names(text) {
+            Ok(list) => {
+                let had: Vec<(String, u32)> = ed.edits.anim_names.iter().filter(|((w, _), _)| *w == who).map(|((_, n), a)| (n.clone(), *a)).collect();
+                let mut sorted = list.clone();
+                sorted.sort();
+                if sorted != had {
+                    ed.change(play, |x| {
+                        x.anim_names.retain(|(w, _), _| *w != who);
+                        for (n, a) in list {
+                            x.anim_names.insert((who, n), a);
+                        }
+                    });
+                }
+            }
+            Err(e) => ed.say(e),
+        },
+        AnimBox::Try | AnimBox::HeroTry => {
+            stop_try(ed, play);
+            let t = text.trim();
+            if t.is_empty() {
+                return;
+            }
+            let n = t.parse::<u32>().ok().or_else(|| ed.edits.anim_names.get(&(who, t.to_string())).copied());
+            match n {
+                Some(n) if play.anim_numbers(who).contains(&n) => {
+                    let before = play.player.hero.action();
+                    ed.anim_try = Some((who, n, ed.selected, before));
+                    let secs = play.clip_seconds(who, n).map_or(String::new(), |s| format!(" ({} s once through)", number((s * 100.0).round() / 100.0)));
+                    ed.say(format!("{} plays animation {n}{secs}", whose()));
+                }
+                Some(n) => ed.say(format!("{} has no animation {n} (the Has line lists them)", whose())),
+                None => ed.say(format!("No animation is named {t}: name it in the box above")),
+            }
+        }
+    }
+}
+
+/// The animation being tried stopped: the character back in its idle, the hero in what he was in.
+pub(crate) fn stop_try(ed: &mut Editor, play: &mut crate::play::Play) {
+    match ed.anim_try.take() {
+        Some((Some(id), ..)) => play.preview_anim(id, None),
+        Some((None, _, _, before)) => play.preview_hero_anim(before),
+        None => {}
+    }
 }
 
 /// The note shown for a few seconds after Play leaves the editor.
@@ -1700,6 +1863,10 @@ fn look_help(p: &Piece) -> String {
 
 /// The picked event's value `field` to type: its text, and how it's typed (None when it has none).
 fn ev_field(ed: &Editor, field: EvField) -> Option<(String, Typed)> {
+    if let EvField::Anim(b) = field {
+        let who = anim_who(ed, b)?;
+        return Some((if matches!(b, AnimBox::Names | AnimBox::HeroNames) { anim_names_text(ed, who) } else { String::new() }, Typed::Words));
+    }
     if field == EvField::WorldName {
         return Some((ed.edits.level.as_ref().map_or(String::new(), |l| l.name.clone()), Typed::Words));
     }
@@ -1739,7 +1906,7 @@ fn ev_field(ed: &Editor, field: EvField) -> Option<(String, Typed)> {
     }
     let (_, e) = picked_event(ed)?;
     match field {
-        EvField::WorldName | EvField::Name | EvField::PathWidth | EvField::CamFov | EvField::PointSound | EvField::LookSettings | EvField::Copies | EvField::DoorWorld | EvField::DoorWhere | EvField::ChestA | EvField::ChestB | EvField::TalkWho | EvField::Node(_) => None,
+        EvField::WorldName | EvField::Name | EvField::PathWidth | EvField::CamFov | EvField::PointSound | EvField::LookSettings | EvField::Copies | EvField::DoorWorld | EvField::DoorWhere | EvField::ChestA | EvField::ChestB | EvField::TalkWho | EvField::Node(_) | EvField::Anim(_) => None,
         EvField::Target => match &e.trigger {
             Trigger::Talk(t) | Trigger::Pickup(t) | Trigger::Defeat(t) | Trigger::Locked(t) | Trigger::Broken(t) => Some((t.to_string(), Typed::Count)),
             Trigger::Town(n) | Trigger::Timer(n) => Some((n.clone(), Typed::Words)),
@@ -1758,6 +1925,10 @@ fn ev_field(ed: &Editor, field: EvField) -> Option<(String, Typed)> {
 fn commit_ev_typing(ed: &mut Editor, play: &mut crate::play::Play) {
     let Some((field, text)) = ed.ev_typing.take() else { return };
     ed.fresh = false;
+    if let EvField::Anim(b) = field {
+        anim_commit(ed, play, b, &text);
+        return;
+    }
     if field == EvField::WorldName {
         let name = text.trim().to_string();
         world_change(ed, play, |l, _| l.name = name);
@@ -1870,7 +2041,7 @@ fn commit_ev_typing(ed: &mut Editor, play: &mut crate::play::Play) {
     let mut err = None;
     event_change(ed, play, |e| {
         err = match field {
-            EvField::WorldName | EvField::Name | EvField::PathWidth | EvField::CamFov | EvField::PointSound | EvField::LookSettings | EvField::Copies | EvField::DoorWorld | EvField::DoorWhere | EvField::ChestA | EvField::ChestB | EvField::TalkWho | EvField::Node(_) => None,
+            EvField::WorldName | EvField::Name | EvField::PathWidth | EvField::CamFov | EvField::PointSound | EvField::LookSettings | EvField::Copies | EvField::DoorWorld | EvField::DoorWhere | EvField::ChestA | EvField::ChestB | EvField::TalkWho | EvField::Node(_) | EvField::Anim(_) => None,
             EvField::Target => match (&mut e.trigger, text.trim().parse::<u32>()) {
                 (Trigger::Timer(n), _) => {
                     if neopets_sim::level_edit::value_name_ok(text.trim()) {
@@ -2013,11 +2184,11 @@ fn ev_click(ed: &mut Editor, play: &mut crate::play::Play, field: EvField) {
     }
     commit_ev_typing(ed, play);
     if let EvField::B(k) = field {
-        if picked_event(ed).is_some_and(|(_, e)| matches!(e.actions.get(k), Some(EvAction::Flag { .. } | EvAction::Camera { .. } | EvAction::Spawn { .. } | EvAction::Shop { .. }))) {
-            event_change(ed, play, |e| match e.actions.get_mut(k) {
-                Some(EvAction::Flag { on, .. } | EvAction::Spawn { on, .. } | EvAction::Shop { on, .. }) => *on = !*on,
-                Some(EvAction::Camera { look, .. }) => *look = !*look,
-                _ => {}
+        if picked_event(ed).is_some_and(|(_, e)| matches!(e.actions.get(k), Some(EvAction::Flag { .. } | EvAction::Spawn { .. } | EvAction::Shop { .. }))) {
+            event_change(ed, play, |e| {
+                if let Some(EvAction::Flag { on, .. } | EvAction::Spawn { on, .. } | EvAction::Shop { on, .. }) = e.actions.get_mut(k) {
+                    *on = !*on;
+                }
             });
             return;
         }
@@ -2076,7 +2247,31 @@ fn action_text(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::Ad
             Some(Piece::Camera(_)) => (format!("camera {id}"), false),
             _ => (format!("camera {id} (not found)"), true),
         },
-        (EvAction::Camera { look, .. }, true) => ((if *look { "at the hero" } else { "fixed" }).to_string(), false),
+        (EvAction::Camera { look, at, .. }, true) => (look_name(ed, play, win, *look, *at).unwrap_or_else(|| "fixed".to_string()), false),
+        (EvAction::Fade { out, seconds, colour, wait }, false) => (
+            format!(
+                "{} {}, over {seconds} s{}",
+                if *out { "out to" } else { "in from" },
+                match colour {
+                    [0, 0, 0] => "black".to_string(),
+                    [255, 255, 255] => "white".to_string(),
+                    [r, g, b] => format!("red {r} green {g} blue {b}"),
+                },
+                if *wait { ", waiting" } else { "" }
+            ),
+            false,
+        ),
+        (EvAction::Letterbox { on, seconds, wait }, false) => (format!("bars {}, over {seconds} s{}", if *on { "in (held)" } else { "out" }, if *wait { ", waiting" } else { "" }), false),
+        (EvAction::Shake { seconds, strength }, false) => (format!("for {seconds} s at {strength}"), false),
+        (EvAction::Track { keys, look, at }, false) => (
+            format!(
+                "cameras {} over {} s{}",
+                keys.iter().map(|k| k.1.to_string()).collect::<Vec<_>>().join(", "),
+                keys.iter().map(|k| k.0).sum::<f32>(),
+                look_name(ed, play, win, *look, *at).map_or(String::new(), |l| format!(", {l}"))
+            ),
+            false,
+        ),
         (EvAction::Glide { seconds, .. }, true) => (format!("over {seconds} s"), false),
         (EvAction::CameraOff, false) => ("back to the hero's camera".to_string(), true),
         (EvAction::Spawn { id, .. }, false) => (format!("{id}  {}", thing_name(ed, play, win, *id)), false),
@@ -2122,10 +2317,16 @@ fn action_text(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::Ad
             },
             false,
         ),
-        (EvAction::Anim { anim, looped, wait, .. }, true) => (
+        (EvAction::Anim { who, anim, looped, wait }, true) => (
             match anim {
-                Some(a) => format!("animation {a}{}{}", if *looped { ", round and round" } else { "" }, if *wait { ", waiting" } else { "" }),
-                None => "back to its own".to_string(),
+                neopets_sim::level_edit::Clip::Stop => "back to its own".to_string(),
+                neopets_sim::level_edit::Clip::Number(a) => format!("animation {a}{}{}", if *looped { ", round and round" } else { "" }, if *wait { ", waiting" } else { "" }),
+                neopets_sim::level_edit::Clip::Named(n) => format!(
+                    "{n} ({}){}{}",
+                    ed.edits.anim_names.get(&(*who, n.clone())).map_or("no such name".to_string(), |a| format!("animation {a}")),
+                    if *looped { ", round and round" } else { "" },
+                    if *wait { ", waiting" } else { "" }
+                ),
             },
             false,
         ),
@@ -2133,9 +2334,18 @@ fn action_text(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::Ad
             Some(Piece::Path(_)) => (format!("path {path}"), false),
             _ => (format!("path {path} (not found)"), true),
         },
-        (EvAction::Ride { seconds, up, look, .. }, true) => (format!("over {seconds} s, {up} up{}", if *look { ", looking at the hero" } else { "" }), false),
+        (EvAction::Ride { seconds, up, look, at, .. }, true) => (format!("over {seconds} s, {up} up{}", look_name(ed, play, win, *look, *at).map_or(String::new(), |l| format!(", {l}"))), false),
         (EvAction::Move { point, seconds, wait, .. }, true) => (format!("to point {point} over {seconds} s{}", if *wait { ", waiting" } else { "" }), false),
         _ => (String::new(), true),
+    }
+}
+
+/// What a shot looks at, as the Inspector says it: the hero, an added thing by id and name, or None (fixed).
+fn look_name(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::AddWindow, look: bool, at: Option<u32>) -> Option<String> {
+    match (look, at) {
+        (false, _) => None,
+        (true, None) => Some("looking at the hero".to_string()),
+        (true, Some(t)) => Some(format!("looking at {t} {}", thing_name(ed, play, win, t))),
     }
 }
 
@@ -2146,7 +2356,23 @@ fn short(t: &str, n: usize) -> String {
 
 /// Whether an action has a second value.
 fn action_two(a: &EvAction) -> bool {
-    !matches!(a, EvAction::Text(_) | EvAction::Money(_) | EvAction::Heal | EvAction::Save | EvAction::Done(_) | EvAction::Wait(_) | EvAction::CameraOff | EvAction::Movie(_) | EvAction::Fight(_) | EvAction::Break(_))
+    !matches!(
+        a,
+        EvAction::Text(_)
+            | EvAction::Money(_)
+            | EvAction::Heal
+            | EvAction::Save
+            | EvAction::Done(_)
+            | EvAction::Wait(_)
+            | EvAction::CameraOff
+            | EvAction::Movie(_)
+            | EvAction::Fight(_)
+            | EvAction::Break(_)
+            | EvAction::Fade { .. }
+            | EvAction::Letterbox { .. }
+            | EvAction::Shake { .. }
+            | EvAction::Track { .. }
+    )
 }
 
 /// A test's first value, its switch and its second value as the Inspector shows them.
@@ -2338,7 +2564,7 @@ pub fn ui_input(
     if ed.typing.is_some() && !matches!(hit, Some(Hit::Value(_))) {
         commit_typing(&mut ed, play);
     }
-    if ed.ev_typing.is_some() && !matches!(hit, Some(Hit::WorldName | Hit::EvTarget | Hit::TestA(_) | Hit::TestB(_) | Hit::ActA(_) | Hit::ActB(_) | Hit::Rename | Hit::PathWidth | Hit::CamFov | Hit::PointSound | Hit::LookSettings | Hit::Copies | Hit::DoorWorld | Hit::DoorWhere | Hit::ChestA | Hit::ChestB | Hit::TalkWho | Hit::NodeLine(_))) {
+    if ed.ev_typing.is_some() && !matches!(hit, Some(Hit::WorldName | Hit::EvTarget | Hit::TestA(_) | Hit::TestB(_) | Hit::ActA(_) | Hit::ActB(_) | Hit::Rename | Hit::PathWidth | Hit::CamFov | Hit::PointSound | Hit::LookSettings | Hit::Copies | Hit::DoorWorld | Hit::DoorWhere | Hit::ChestA | Hit::ChestB | Hit::TalkWho | Hit::NodeLine(_) | Hit::Anim(_))) {
         commit_ev_typing(&mut ed, play);
     }
     if ed.search.is_some() && !matches!(hit, Some(Hit::HierSearch | Hit::ProjSearch)) {
@@ -2708,6 +2934,7 @@ pub fn ui_input(
             _ => ed.say("Pick one of the path's points first (its white squares)"),
         },
         Hit::Walks => next_walk(&mut ed, play),
+        Hit::Anim(b) => ev_click(&mut ed, play, EvField::Anim(b)),
         Hit::Emerge => next_emerge(&mut ed, play),
         Hit::WorldMusic => next_music(&mut ed, play, &win),
         Hit::WorldLight => next_light(&mut ed, play, &win),
@@ -2889,7 +3116,7 @@ pub fn ui_input(
             }
         }
         Hit::ModelSolid => next_solid(&mut ed, play),
-        Hit::Pane(_) | Hit::Folder(_) | Hit::Tile(_) | Hit::Star(_) => {}
+        Hit::Pane(_) | Hit::Folder(_) | Hit::Tile(_) | Hit::Star(_) | Hit::Tl(_) => {}
     }
 }
 
@@ -3592,6 +3819,17 @@ pub fn ui_show(
                 Some(d) => (format!("When the hero is {d} away"), TEXT),
                 None => ("No".to_string(), TEXT),
             },
+            Txt::Anim(b) => match &ed.ev_typing {
+                Some((EvField::Anim(x), text)) if *x == b => (typing_shown(text), Color::WHITE),
+                _ => anim_shown(ed, b),
+            },
+            Txt::AnimHas(hero) => match anim_who(ed, if hero { AnimBox::HeroNames } else { AnimBox::Names }) {
+                Some(who) => match play.anim_numbers(who) {
+                    v if v.is_empty() => ("(none loaded)".to_string(), DIM),
+                    v => (runs(&v), DIM),
+                },
+                None => (String::new(), DIM),
+            },
             Txt::Walks => match ed.selected.and_then(|s| if let Sel::Piece(id) = s { ed.added(id) } else { None }).and_then(|a| a.walks) {
                 Some(w) if ed.edits.pieces.contains_key(&w) => (name_of(ed, play, &win, Sel::Piece(w)).0, TEXT),
                 Some(w) => (format!("Path {w} (gone)"), DIM),
@@ -3695,7 +3933,7 @@ pub fn ui_show(
         let hover = ui.under == Some(*h);
         let pressed = |on: bool| if on { BUTTON_ON } else if hover { BUTTON_HOVER } else { BUTTON };
         let c = match *h {
-            Hit::Pane(_) | Hit::Folder(_) | Hit::Tile(_) => continue,
+            Hit::Pane(_) | Hit::Folder(_) | Hit::Tile(_) | Hit::Tl(_) => continue,
             Hit::Tool(t) => pressed(ed.tool == t),
             Hit::Help => pressed(ed.help),
             Hit::Hidden => pressed(ed.show_hidden),
@@ -3716,8 +3954,9 @@ pub fn ui_show(
                 if (*h == Hit::Undo && !undo) || (*h == Hit::Redo && !redo) { DISABLED } else { pressed(false) }
             }
             Hit::Star(_) => continue,
-            Hit::WorldName | Hit::EvTarget | Hit::TestA(_) | Hit::TestB(_) | Hit::ActA(_) | Hit::ActB(_) | Hit::Rename | Hit::PathWidth | Hit::CamFov | Hit::PointSound | Hit::LookSettings | Hit::Copies | Hit::DoorWorld | Hit::DoorWhere | Hit::ChestA | Hit::ChestB | Hit::TalkWho | Hit::NodeLine(_) => {
+            Hit::WorldName | Hit::EvTarget | Hit::TestA(_) | Hit::TestB(_) | Hit::ActA(_) | Hit::ActB(_) | Hit::Rename | Hit::PathWidth | Hit::CamFov | Hit::PointSound | Hit::LookSettings | Hit::Copies | Hit::DoorWorld | Hit::DoorWhere | Hit::ChestA | Hit::ChestB | Hit::TalkWho | Hit::NodeLine(_) | Hit::Anim(_) => {
                 let field = match *h {
+                    Hit::Anim(b) => EvField::Anim(b),
                     Hit::TalkWho => EvField::TalkWho,
                     Hit::NodeLine(k) => EvField::Node(k),
                     Hit::WorldName => EvField::WorldName,

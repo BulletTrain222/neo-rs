@@ -723,7 +723,44 @@ names a piece. `music KEY` (a user's world) is a disc world's music record's key
    sale, the bought events, and no Buy prompt once the keeper fell), pictures of the shop and an item's For sale
    settings in the editor and the Buy prompt with its price caption in play. Not verified: equipment or a map
    bought from a user's shop (the take rule); the stock kept through a real save; `times` with prices over 32767.
-31. **Later:** the roadmap's parts 31 to 58 (approved 2026-12-09) are in docs/EDITOR-ROADMAP.md.
+31. **Cutscene timeline** (roadmap part 31, built 2026-12-09; the fades, the bars, the shake and the camera tracks
+   are the game's own, SPEC-0052 and SPEC-0027; the Timeline, looking at added things, hand-keyed tracks and
+   animation names are this build's own).
+   - **New actions:** `fade out|in [S] [white|black|rgb R G B] [wait]` (the screen effect's fade, SPEC-0052; 0.5 s
+     and black when not given), `letterbox on|off [S] [wait]` (the game's bars, 32 of 448 lines each; taken away
+     when the hero leaves the world), `shake S [STRENGTH]` (the game's camera shake, mode 0), `track C S C [S C ...]
+     [look [ID]]` (a camera track keyed by hand through the world's cameras: a Catmull-Rom curve through their
+     places, turns and lenses at 15 keys a second, held at the last; the next actions wait for it), and `look ID`
+     after `camera ID look` or a `ride`: the shot turns to added model or character ID instead of the hero.
+   - **Animation names:** `animname hero|ID NAME N` lines (at the file's end; a removed character's go with it) name
+     a character's or the hero's animation N, and `anim WHO NAME` plays it by that name.
+   - **The Timeline:** a tab beside the Project's. It lays the picked event's actions out in time on rows (the
+     camera, the hero, each added thing, sounds, the screen, text), starting each when the event runner would: a
+     `wait` spaces them, and an action that holds (a text box, given 2 s; a glide, ride or track; a fade, the bars,
+     a walk, a move or a once-through animation with `wait`) holds the rest until it ends. A once-through
+     animation's key is as long as its clip. The ruler and the lanes scrub the playhead; Play plays it in real time;
+     a key dragged along its row starts its action there (to 1/20 s; the waits written again, one undo step; one
+     dropped inside a hold starts when the hold ends); a key clicked puts the playhead at its start. While it
+     previews, the view looks through the shot up at that time (the same tracks the game plays), the added
+     characters stand where the event's `place`, `walk` and `face` have them (walking their walk clip) and play the
+     animations its `anim`s give them, and the fade, the bars and the text box's words show over the view. Stop
+     gives the view and the characters back.
+   - **The Inspector:** the actions Fade, Letterbox, Shake and Track (typed as the file has them); a Camera's and a
+     Ride's second field takes `look [ID]`; an Anim's takes a name. A character's Animations (its names, typed "wave
+     12, bow 7"), Try (a name or number: it plays on the character in the view until the box is emptied or something
+     else is picked) and Has (its numbers); the World section's the same for the hero.
+   - **The checker:** an unknown animation name, a look at something that isn't an added model or character, a track
+     through a missing camera, an `animname` for a piece that isn't a character.
+   - **Level script commands:** `timeline`, `timeline off`, `timeline at S`, `timeline play`, `timeline stop`,
+     `timeline move I S`, `timeline keys` (docs/LEVEL-AI.md).
+   Verified: unit tests (the actions and names read, written and checked; the keys' times, a moved and an inserted
+   key, the screen at a time), scripts/scenarios.py "a cutscene of the user's" (in the game: each action on the tick
+   the runner lets it, the first camera looking at character 3, the track two seconds in at camera 6 looking at
+   character 2) and "editor timeline" (the keys, the preview at 2 and 6.5 s, a key moved), pictures of a three-actor
+   scene at 0.25, 1, 2, 3, 6.5 and 9 seconds and after Stop, the Try box playing an animation, a name typed into the
+   Animations box. Not verified: a key dragged with the real mouse (the script moves it the same way), Play in real
+   time, more rows or keys than fit (8 rows, 48 keys), the hero's Try box.
+32. **Later:** the roadmap's parts 32 to 58 (approved 2026-12-09) are in docs/EDITOR-ROADMAP.md.
 
 ## Toward the whole game
 
@@ -949,7 +986,13 @@ test cursor (NEOPETS_EDITOR_TEST) clicks them as the mouse does.
 
 - **Cutscene walks are the game's script walks.** A walk goes straight for its point (no route around walls), a
   `wait` gives up after 20 s, and a character an event moved stays held where it was sent until the world is left.
-  An `anim` picks a character's animation by its number: the disc's numbers have no names (`anims` lists them).
+  An `anim` picks a character's animation by its number or by a name an `animname` line gives it: the disc's
+  numbers have no names of their own (`anims` lists them; the Inspector's Try box plays one).
+- **The Timeline estimates two lengths.** A text box is given 2 seconds (the game waits for the player) and a walk 2
+  seconds (the game walks until it gets there), so keys after a box or a walk that waits may start later in the
+  game than on the Timeline. The preview walks a character in a straight line at an even pace, doesn't move the
+  hero or models, doesn't shake the view, and shows a shot through the editor's own lens (not the camera's field of
+  view).
 - **Moving models don't carry the hero sideways.** A rising floor lifts him, but one sliding along leaves him where
   he stands. A move lasts for the visit; the file keeps the model where it was put.
 - **Sounds have no names.** An event plays the main bank's 192 effects by number; a point's looping sound is a cue

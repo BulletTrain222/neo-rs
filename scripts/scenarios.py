@@ -579,6 +579,24 @@ TEST_LEVELS = {
                     'event 7 bought 4 do add any 1\n'
                     'event 8 when once if value first = 2 do set sold 1\n'
                     'event 9 pickup 1 do set picked 1'},
+    # A cutscene of the user's on a stage of three characters (docs/EDITOR-ROADMAP.md part 31): the bars, a fade in,
+    # a camera looking at one, a walk, a named animation, a line, a shake, a hand-keyed track looking at another, a
+    # white fade out and the bars away. The same stage twice: the game plays it, the editor's Timeline moves a key.
+    'cutscene': {909: 'event 1 enter once ever do go 91000 0',
+                 91000: 'name "Stage"\nstart at 0 0 -12\n'
+                       'add 1 character 914 0 at -4 0 4 turn 180 0 0\nadd 2 character 1026 3 at 4 0 4 turn 180 0 0\n'
+                       'add 3 character 910 3 at 0 0 8 turn 180 0 0\npoint 4 at -1.5 0 1 turn 90 0 0\n'
+                       'camera 5 at 0 3 -8 turn 0 10 0\ncamera 6 at -9 2.5 -2 turn 60 8 0\ncamera 7 at 9 2.5 -2 turn -60 8 0\n'
+                       'event 8 enter once do letterbox on 0.5 wait; camera 5 look 3; fade in 1; wait 1; walk 1 4; anim 2 wave; '
+                       'wait 1; say "Guard" "Welcome to the stage."; shake 1 2; track 5 2 6 2 7 look 2; fade out 1 white wait; '
+                       'letterbox off 0.5\nanimname 2 wave 12'},
+    'timeline': {91000: 'name "Stage"\nstart at 0 0 -12\n'
+                       'add 1 character 914 0 at -4 0 4 turn 180 0 0\nadd 2 character 1026 3 at 4 0 4 turn 180 0 0\n'
+                       'add 3 character 910 3 at 0 0 8 turn 180 0 0\npoint 4 at -1.5 0 1 turn 90 0 0\n'
+                       'camera 5 at 0 3 -8 turn 0 10 0\ncamera 6 at -9 2.5 -2 turn 60 8 0\ncamera 7 at 9 2.5 -2 turn -60 8 0\n'
+                       'event 8 enter once do letterbox on 0.5 wait; camera 5 look 3; fade in 1; wait 1; walk 1 4; anim 2 wave; '
+                       'wait 1; say "Guard" "Welcome to the stage."; shake 1 2; track 5 2 6 2 7 look 2; fade out 1 white wait; '
+                       'letterbox off 0.5\nanimname 2 wave 12'},
     # Four boxes off the grid for the editor's grid and arranging (docs/EDITOR-ROADMAP.md part 29).
     'grid': {91000: 'name "Grid"\nstart at 0 0 -12\n'
                     'solid 1 box at 0.3 0 0.4 size 2 2 2\nsolid 2 box at 4.2 0 1 size 2 2 2\n'
@@ -587,6 +605,18 @@ TEST_LEVELS = {
 
 # Level scripts (`--level-script`) the editor's scenarios run, by name.
 EDITOR_SCRIPTS = {
+    'timeline': '''world open 91000
+pick 8
+timeline
+timeline keys
+timeline at 2.0
+timeline keys
+timeline at 6.5
+timeline keys
+timeline stop
+timeline move 5 2.0
+timeline keys
+''',
     'grid': '''world open 91000
 view all
 grid 1
@@ -625,6 +655,49 @@ up
 measure say
 ''',
 }
+
+
+def cutscene_runs(out):
+    """The user's cutscene as the game runs it: each action when the ones before it let it (the bars' and the fade's
+    waits in frames, the waits, the track's seconds), the first camera looking at character 3 and the track, two
+    seconds in, at camera 6 looking at character 2."""
+    acts = [(name, int(t)) for name, t in re.findall(r'EVENT ACTION (\w+).*? on tick (\d+):', out)]
+    names = [n for n, _ in acts]
+    want = ['Letterbox', 'Camera', 'Fade', 'Wait', 'Walk', 'Anim', 'Wait', 'Say', 'Shake', 'Track', 'Fade', 'Letterbox']
+    if names[-len(want):] != want:
+        return f'the actions ran as {names}'
+    t = dict()
+    for i, (n, tick) in enumerate(acts[-len(want):]):
+        t[i] = tick
+    gaps = [(1, 0, 31), (4, 1, 60), (7, 4, 60), (10, 9, 240), (11, 10, 61)]
+    for a, b, n in gaps:
+        if t[a] - t[b] != n:
+            return f'{want[a]} came {t[a] - t[b]} ticks after {want[b]}, not {n}'
+    views = {int(k): [float(x) for x in v] for k, *v in re.findall(r'^SCENEVIEW (\d+) eye ([-\d.]+),([-\d.]+),([-\d.]+) along ([-\d.]+),([-\d.]+),([-\d.]+)$', out, re.M)}
+    def looking(tick, eye, at):
+        v = views.get(tick)
+        if v is None:
+            return f'no scripted camera on tick {tick}'
+        if max(abs(v[i] - eye[i]) for i in range(3)) > 0.3:
+            return f'the eye is at {v[:3]} on tick {tick}, not {eye}'
+        to = [at[i] - v[i] for i in range(3)]
+        size = lambda a: sum(n * n for n in a) ** 0.5
+        angle = math.degrees(math.acos(max(-1.0, min(1.0, sum(a * b for a, b in zip(to, v[3:])) / (size(to) * size(v[3:]))))))
+        return None if angle <= 3.0 else f'on tick {tick} the camera looks {angle:.0f} degrees past {at}'
+    return looking(t[1] + 10, [0.0, 3.0, -8.0], [0.0, 1.75, 8.0]) or looking(t[9] + 120, [-9.0, 2.5, -2.0], [4.0, 1.75, 4.0])
+
+
+def timeline_moves(out):
+    """The editor's Timeline: the event's keys where the runner starts them, the preview at 2 and 6.5 seconds (the
+    bars in, the first camera, the walk a quarter along; the track at camera 6), and the animation moved half a
+    second on, the line after it keeping its time."""
+    for p in [r'timeline: 10 keys over 10 s', r'key 5 on Thing\(2\) at 1\.5 for [\d.]+: wave', r'key 7 on Text at 2\.5 for 2 \(holds\)',
+              r'key 9 on Camera at 4\.5 for 4 \(holds\): track through 3 cameras', r'at 2 s: fade 0 of \[0, 0, 0\], bars 1,',
+              r'shot eye 0\.00 3\.00 -8\.00', r'character 1 at -3\.38 0\.00 3\.25', r'at 6\.5 s: fade 0', r'shot eye -9\.00 2\.50 -2\.00',
+              r'key 6 on Thing\(2\) at 2 for [\d.]+: wave', r'key 8 on Text at 2\.5 for 2 \(holds\)']:
+        if not re.search(p, out):
+            return f'no "{p}" in the editor log'
+    return None
 
 
 def shop_sells(out):
@@ -1019,6 +1092,8 @@ SCENARIOS = [
     # The racetrack is no disc world, so a trace can't start in it: the hero starts at the way in's door in Meridell
     # and Square takes him through.
     ("a shop of the user's: potions bought at twice their price, refused without enough NeoPoints, a stock of two sold out, its bought events, and shut once its keeper fell (roadmap part 30)", "SPEC-0050 sections 3, 5 and 8 (the Buy prompt, the price multiplier, take or copy); the shop box, stock and keeper are this build's own level editor (docs/EDITOR-ROADMAP.md part 30)", 700, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'shop'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_BUY': '1', 'NEOPETS_TRACE_SQUARE': '200,260,460,520,640', 'NEOPETS_TRACE_KILL': '580', **STILL}, shop_sells),
+    ("a cutscene of the user's: the bars, fades, a camera looking at a character, a walk, a named animation, a shake and a hand-keyed track looking at another, each when the runner lets it (roadmap part 31)", "SPEC-0052 (fades, the bars, camera tracks), SPEC-0027 (scripted cameras, shake) and SPEC-0030 (walks); the timeline, looks at added things and hand-keyed tracks are this build's own level editor (docs/EDITOR-ROADMAP.md part 31)", 1200, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'cutscene'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_EYE': '1', **STILL}, cutscene_runs),
+    ("editor timeline: an event's actions as keys in time, the preview's camera, bars and walk at a time, and a key moved (roadmap part 31)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 31; Unity's Timeline, not the game's)", 0, 91000, ['--level-script', 'timeline'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'timeline')}, timeline_moves),
     ("editor grid: drags with Snap on land on the grid, a quarter turn, several picked set at once, lined up, spaced out, copied in a row and measured (roadmap part 29)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 29; Unity's grid snapping and Align, not the game's)", 0, 91000, ['--level-script', 'grid'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'grid')}, grid_arranged),
     ("racetrack: a white finish line crosses the track, and every rock is a whole boulder (reports 369, 370 and 371)", "this build's own Whinny races mod (play/race.rs; not in the original game)", 600, 1023, ['--start', '279,323.8,40'], {'NEOPETS_WHINNY_RACES': '1', 'NEOPETS_TRACE_EDITS': '1', 'NEOPETS_TRACE_SQUARE': '120,180,240', **STILL}, both(has(r'level edits of 92000: .*path snow 1\b'), both(has(r'level edits of 92000: .*scenery near of 934 \d{3}'), lacks(r'level edits of 92000: .*scenery piece of')))),
 ]

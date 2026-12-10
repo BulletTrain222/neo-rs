@@ -538,9 +538,10 @@ pub enum Action {
     Save,
     /// Line `n` of world `pack`'s own text (its dialogue line table, SPEC-0022), shown as the game shows its lines.
     Line { pack: u32, n: u32 },
-    /// The view cut to camera `id` (turned to look at the hero when `look`), played as the game plays a scripted
-    /// camera (SPEC-0027): it holds the hero, and stays until the next shot, `camera off` or the actions' end.
-    Camera { id: u32, look: bool },
+    /// The view cut to camera `id` (turned to look at the hero when `look`, or at added model or character `at`),
+    /// played as the game plays a scripted camera (SPEC-0027): it holds the hero, and stays until the next shot,
+    /// `camera off` or the actions' end.
+    Camera { id: u32, look: bool, at: Option<u32> },
     /// The view moving from where it is to camera `id` over `seconds` (an eased track); the next action waits for it.
     Glide { id: u32, seconds: f32 },
     /// The view back to the hero's camera.
@@ -562,9 +563,10 @@ pub enum Action {
     /// A model the user added moves to point `point` of this world (its place and turn) over `seconds` (0: at once),
     /// for the rest of the visit; with `wait`, the actions after it wait until it gets there.
     Move { id: u32, point: u32, seconds: f32, wait: bool },
-    /// The camera rides along path `path` over `seconds`, `up` above it, facing along it (or at the hero, `look`),
-    /// as a keyed camera track (SPEC-0027 Scripted cameras); the actions after it wait until it ends.
-    Ride { path: u32, seconds: f32, up: f32, look: bool },
+    /// The camera rides along path `path` over `seconds`, `up` above it, facing along it (or at the hero, `look`, or
+    /// at added thing `at`), as a keyed camera track (SPEC-0027 Scripted cameras); the actions after it wait until it
+    /// ends.
+    Ride { path: u32, seconds: f32, up: f32, look: bool, at: Option<u32> },
     /// Timer `name` starts (again) from `seconds` (`None`: it stops); `repeat` starts it again each time it runs out.
     /// An event set off by `timer NAME` runs as it runs out. Timers belong to the visit and stand while a text box is
     /// up.
@@ -575,7 +577,7 @@ pub enum Action {
     /// Added character `who` (`None`: the hero) plays its animation number `anim`, once or round (`looped`), held by
     /// the event meanwhile; `wait` holds the next actions until a once-through ends. `anim` None lets it go back to
     /// its own idle (and ends a loop).
-    Anim { who: Option<u32>, anim: Option<u32>, looped: bool, wait: bool },
+    Anim { who: Option<u32>, anim: Clip, looped: bool, wait: bool },
     /// Boss fight `id` (a `boss` piece of this world) starts now, as the hero coming near starts it (one beaten stays
     /// beaten); like a warp, it ends the actions.
     Fight(u32),
@@ -587,7 +589,60 @@ pub enum Action {
     Spawn { id: u32, on: bool },
     /// A shop opens, or (`on` false) shuts: nothing in it can be bought.
     Shop { id: u32, on: bool },
+    /// The screen fades out to a colour (`out`) or in from it over `seconds`, as the game's FadeScreenOut and
+    /// FadeScreenIn (SPEC-0052 Screen effect: alpha 0 to 128 over max(1, trunc(seconds x 60)) ticks); with `wait`,
+    /// the actions after it wait until it ends.
+    Fade { out: bool, seconds: f32, colour: [u8; 3], wait: bool },
+    /// The letterbox bars come in (`on`, held there until `letterbox off`) or go, over `seconds`, as the game's
+    /// LetterBoxOn and LetterBoxOff (SPEC-0052: 32 of the 448 lines each); with `wait`, the actions after it wait for
+    /// them.
+    Letterbox { on: bool, seconds: f32, wait: bool },
+    /// The camera shakes for `seconds` at `strength` (1 is the game's usual), as StartCameraShakeMode type 0
+    /// (SPEC-0027 Camera shake).
+    Shake { seconds: f32, strength: f32 },
+    /// A hand-keyed camera track: the view through camera `keys[0].1`, then on through each next camera over its
+    /// seconds (`keys[k].0`), passing the ones between without stopping, played as the game plays a keyed track
+    /// (SPEC-0052); turned to the hero (`look`) or to added thing `at`. The actions after it wait until it ends.
+    Track { keys: Vec<(f32, u32)>, look: bool, at: Option<u32> },
 }
+
+/// The animation an `anim` action plays: one of the character's (or the hero's) own by number, one by a name the
+/// level gives it (an `animname` line), or none (`stop`: back to its own idle).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Clip {
+    Stop,
+    Number(u32),
+    Named(String),
+}
+
+impl Clip {
+    /// The animation's number: its own, or the one its name stands for (`names`, an `Edits::anim_names`); None for
+    /// `stop` or a name the level doesn't give.
+    pub fn number(&self, names: &BTreeMap<(Option<u32>, String), u32>, who: Option<u32>) -> Option<u32> {
+        match self {
+            Clip::Stop => None,
+            Clip::Number(n) => Some(*n),
+            Clip::Named(name) => names.get(&(who, name.clone())).copied(),
+        }
+    }
+
+    /// As written: the number, the name or `stop`.
+    pub fn word(&self) -> String {
+        match self {
+            Clip::Stop => "stop".into(),
+            Clip::Number(n) => n.to_string(),
+            Clip::Named(name) => name.clone(),
+        }
+    }
+}
+
+/// How long a fade or the letterbox bars may take, in seconds.
+pub const FADE_SECONDS: (f32, f32) = (0.0, 60.0);
+/// A fade's or the bars' seconds when the line doesn't say.
+pub const FADE_DEFAULT: f32 = 0.5;
+/// How long a shake may last, and how strong it may be.
+pub const SHAKE_SECONDS: (f32, f32) = (0.1, 30.0);
+pub const SHAKE_STRENGTH: (f32, f32) = (0.1, 10.0);
 
 /// How high a `ride` camera goes above its path when the file doesn't say.
 pub const RIDE_UP: f32 = 2.0;
@@ -1731,6 +1786,9 @@ pub struct Edits {
     pub pieces: BTreeMap<u32, Piece>,
     /// The names the user gave pieces, by id.
     pub names: BTreeMap<u32, String>,
+    /// The names the user gave animations, by whose they are (None the hero, else an added character) and name: the
+    /// animation's number (`animname` lines).
+    pub anim_names: BTreeMap<(Option<u32>, String), u32>,
 }
 
 /// A piece of the level's scenery mesh: its tree (0 the level tree, then the instances, in the
@@ -2100,6 +2158,10 @@ impl Edits {
                 let _ = writeln!(s, "name {id} {}", quote(name));
             }
         }
+        // A removed character's names go with it.
+        for ((who, name), n) in self.anim_names.iter().filter(|((w, _), _)| w.is_none_or(|w| self.pieces.contains_key(&w))) {
+            let _ = writeln!(s, "animname {} {name} {n}", who_text(*who));
+        }
         s
     }
 
@@ -2176,7 +2238,7 @@ pub fn action_text(a: &Action) -> String {
         Action::Done(name) => format!("done {}", quote(name)),
         Action::Wait(t) => format!("wait {t}"),
         Action::Line { pack, n } => format!("line {pack} {n}"),
-        Action::Camera { id, look } => format!("camera {id}{}", if *look { " look" } else { "" }),
+        Action::Camera { id, look, at } => format!("camera {id}{}", look_text(*look, *at)),
         Action::Glide { id, seconds } => format!("glide {id} {seconds}"),
         Action::CameraOff => "camera off".into(),
         Action::Movie(n) => format!("movie {n}"),
@@ -2197,24 +2259,81 @@ pub fn action_text(a: &Action) -> String {
         Action::Anim { who, anim, looped, wait } => format!(
             "anim {} {}{}{}",
             who.map_or("hero".to_string(), |w| w.to_string()),
-            anim.map_or("stop".to_string(), |a| a.to_string()),
+            anim.word(),
             if *looped { " loop" } else { "" },
             if *wait { " wait" } else { "" }
         ),
-        Action::Ride { path, seconds, up, look } => format!("ride {path} {seconds}{}{}", if *up != RIDE_UP { format!(" up {up}") } else { String::new() }, if *look { " look" } else { "" }),
+        Action::Ride { path, seconds, up, look, at } => format!("ride {path} {seconds}{}{}", if *up != RIDE_UP { format!(" up {up}") } else { String::new() }, look_text(*look, *at)),
         Action::Fight(id) => format!("fight {id}"),
         Action::Break(id) => format!("break {id}"),
         Action::Spawn { id, on: true } => format!("spawn {id}"),
         Action::Spawn { id, on: false } => format!("spawn {id} off"),
         Action::Shop { id, on: true } => format!("shop {id}"),
         Action::Shop { id, on: false } => format!("shop {id} off"),
+        Action::Fade { out, seconds, colour, wait } => format!(
+            "fade {} {seconds}{}{}",
+            if *out { "out" } else { "in" },
+            match colour {
+                [0, 0, 0] => String::new(),
+                [255, 255, 255] => " white".to_string(),
+                [r, g, b] => format!(" rgb {r} {g} {b}"),
+            },
+            if *wait { " wait" } else { "" }
+        ),
+        Action::Letterbox { on, seconds, wait } => format!("letterbox {} {seconds}{}", if *on { "on" } else { "off" }, if *wait { " wait" } else { "" }),
+        Action::Shake { seconds, strength } => format!("shake {seconds}{}", if *strength != 1.0 { format!(" {strength}") } else { String::new() }),
+        Action::Track { keys, look, at } => {
+            let mut s = String::from("track");
+            for (k, (seconds, camera)) in keys.iter().enumerate() {
+                if k > 0 {
+                    let _ = write!(s, " {seconds}");
+                }
+                let _ = write!(s, " {camera}");
+            }
+            s + &look_text(*look, *at)
+        }
     }
+}
+
+/// A camera's `look` words: none, ` look` (the hero) or ` look ID` (an added thing).
+fn look_text(look: bool, at: Option<u32>) -> String {
+    match (look, at) {
+        (false, _) => String::new(),
+        (true, None) => " look".into(),
+        (true, Some(t)) => format!(" look {t}"),
+    }
+}
+
+/// A `look` and what at, read after a camera's words: none, `look` (the hero) or `look ID`.
+fn read_look(c: &mut Cursor) -> Result<(bool, Option<u32>), String> {
+    if c.peek_bare() != Some("look") {
+        return Ok((false, None));
+    }
+    c.at += 1;
+    if c.peek_bare().is_some_and(|w| w.parse::<u32>().is_ok()) {
+        return Ok((true, Some(c.number("what to look at")?)));
+    }
+    Ok((true, None))
+}
+
+/// An action read from its words (as on an event's line after `do`), with nothing after it.
+pub fn action_from_text(text: &str) -> Result<Action, String> {
+    let mut c = Cursor { words: words(text)?, at: 0 };
+    let a = read_action(&mut c)?;
+    c.end()?;
+    Ok(a)
 }
 
 /// Whether a word can name a quest value: a letter or `_` first, then letters, digits and `_`.
 pub fn value_name_ok(w: &str) -> bool {
     let mut c = w.chars();
     c.next().is_some_and(|f| f.is_ascii_alphabetic() || f == '_') && c.all(|k| k.is_ascii_alphanumeric() || k == '_')
+}
+
+/// Whether a word can name an animation (an `animname` line): as a value's name, and not one of the `anim`
+/// action's own words.
+pub fn anim_name_ok(w: &str) -> bool {
+    value_name_ok(w) && !matches!(w, "stop" | "loop" | "wait" | "hero")
 }
 
 /// A text with each `{name}` put in as the quest value's number (`value`); a `{` with no name and `}` after it
@@ -2441,6 +2560,25 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
             let name = c.quoted("the name")?;
             c.end()?;
             edits.level.get_or_insert_with(NewLevel::default).name = name;
+        }
+        "animname" => {
+            // `animname hero|ID NAME N`: a name for animation N of the hero or of an added character (after its line).
+            let who = read_who(&mut c, "whose animation (hero or an added character's id)")?;
+            let name = c.bare("the animation's name")?;
+            if !anim_name_ok(&name) {
+                return Err(format!("\"{name}\" can't name an animation (letters, digits and _, not first a digit; not stop, loop, wait or hero)"));
+            }
+            let n: u32 = c.number("the animation's number")?;
+            if n >= 1000 {
+                return Err("an animation's number is below 1000".into());
+            }
+            c.end()?;
+            if let Some(id) = who.filter(|id| !edits.pieces.contains_key(id)) {
+                return Err(format!("there is no piece {id} before this animname"));
+            }
+            if edits.anim_names.insert((who, name.clone()), n).is_some() {
+                return Err(format!("{} has the animation name {name} twice", who_text(who)));
+            }
         }
         "music" => {
             let key: i32 = c.number("the music")?;
@@ -3191,11 +3329,8 @@ fn read_action(c: &mut Cursor) -> Result<Action, String> {
                 return Ok(Action::CameraOff);
             }
             let id = c.number("the camera's id")?;
-            let look = c.peek_bare() == Some("look");
-            if look {
-                c.at += 1;
-            }
-            Ok(Action::Camera { id, look })
+            let (look, at) = read_look(c)?;
+            Ok(Action::Camera { id, look, at })
         }
         "glide" => {
             let id = c.number("the camera's id")?;
@@ -3261,11 +3396,15 @@ fn read_action(c: &mut Cursor) -> Result<Action, String> {
             } else {
                 Some(c.number("the character's id, or hero")?)
             };
-            let anim = if c.peek_bare() == Some("stop") {
-                c.at += 1;
-                None
+            let w = c.bare("the animation's number or name, or stop")?;
+            let anim = if w == "stop" {
+                Clip::Stop
+            } else if let Ok(n) = w.parse::<u32>() {
+                Clip::Number(n)
+            } else if anim_name_ok(&w) {
+                Clip::Named(w)
             } else {
-                Some(c.number("the animation's number")?)
+                return Err(format!("\"{w}\" isn't an animation's number or name"));
             };
             let looped = c.peek_bare() == Some("loop");
             if looped {
@@ -3275,7 +3414,7 @@ fn read_action(c: &mut Cursor) -> Result<Action, String> {
             if wait {
                 c.at += 1;
             }
-            if anim.is_some_and(|a| a >= 1000) {
+            if matches!(anim, Clip::Number(a) if a >= 1000) {
                 return Err("an animation's number is below 1000".into());
             }
             Ok(Action::Anim { who, anim, looped, wait })
@@ -3291,11 +3430,8 @@ fn read_action(c: &mut Cursor) -> Result<Action, String> {
                 c.at += 1;
                 up = c.float("the height above the path")?;
             }
-            let look = c.peek_bare() == Some("look");
-            if look {
-                c.at += 1;
-            }
-            Ok(Action::Ride { path, seconds, up, look })
+            let (look, at) = read_look(c)?;
+            Ok(Action::Ride { path, seconds, up, look, at })
         }
         "move" => {
             let id = c.number("the model's id")?;
@@ -3331,6 +3467,80 @@ fn read_action(c: &mut Cursor) -> Result<Action, String> {
                 true
             };
             Ok(Action::Shop { id, on })
+        }
+        "fade" => {
+            let out = match c.bare("out or in")?.as_str() {
+                "out" => true,
+                "in" => false,
+                w => return Err(format!("a fade goes out or in, not \"{w}\"")),
+            };
+            let seconds = if c.peek_bare().is_some_and(|w| w.parse::<f32>().is_ok()) { c.float("the seconds")? } else { FADE_DEFAULT };
+            if !(FADE_SECONDS.0..=FADE_SECONDS.1).contains(&seconds) {
+                return Err(format!("a fade takes {} to {} seconds", FADE_SECONDS.0, FADE_SECONDS.1));
+            }
+            let colour = match c.peek_bare() {
+                Some("white") => {
+                    c.at += 1;
+                    [255; 3]
+                }
+                Some("black") => {
+                    c.at += 1;
+                    [0; 3]
+                }
+                Some("rgb") => {
+                    c.at += 1;
+                    let mut v = [0u8; 3];
+                    for (k, what) in ["red", "green", "blue"].into_iter().enumerate() {
+                        let n: u32 = c.number(what)?;
+                        v[k] = u8::try_from(n).map_err(|_| format!("{what} is 0 to 255"))?;
+                    }
+                    v
+                }
+                _ => [0; 3],
+            };
+            let wait = c.peek_bare() == Some("wait");
+            if wait {
+                c.at += 1;
+            }
+            Ok(Action::Fade { out, seconds, colour, wait })
+        }
+        "letterbox" => {
+            let on = c.on_off()?;
+            let seconds = if c.peek_bare().is_some_and(|w| w.parse::<f32>().is_ok()) { c.float("the seconds")? } else { FADE_DEFAULT };
+            if !(FADE_SECONDS.0..=FADE_SECONDS.1).contains(&seconds) {
+                return Err(format!("the letterbox bars take {} to {} seconds", FADE_SECONDS.0, FADE_SECONDS.1));
+            }
+            let wait = c.peek_bare() == Some("wait");
+            if wait {
+                c.at += 1;
+            }
+            Ok(Action::Letterbox { on, seconds, wait })
+        }
+        "shake" => {
+            let seconds = c.float("the seconds")?;
+            if !(SHAKE_SECONDS.0..=SHAKE_SECONDS.1).contains(&seconds) {
+                return Err(format!("a shake lasts {} to {} seconds", SHAKE_SECONDS.0, SHAKE_SECONDS.1));
+            }
+            let strength = if c.peek_bare().is_some_and(|w| w.parse::<f32>().is_ok()) { c.float("the strength")? } else { 1.0 };
+            if !(SHAKE_STRENGTH.0..=SHAKE_STRENGTH.1).contains(&strength) {
+                return Err(format!("a shake's strength is {} to {}", SHAKE_STRENGTH.0, SHAKE_STRENGTH.1));
+            }
+            Ok(Action::Shake { seconds, strength })
+        }
+        "track" => {
+            let mut keys = vec![(0.0, c.number("the first camera")?)];
+            while c.peek_bare().is_some_and(|w| w.parse::<f32>().is_ok()) {
+                let seconds = c.float("the seconds to the next camera")?;
+                if !(0.1..=600.0).contains(&seconds) {
+                    return Err("a track's step takes 0.1 to 600 seconds".into());
+                }
+                keys.push((seconds, c.number("the next camera")?));
+            }
+            if keys.len() < 2 {
+                return Err("a track goes through two cameras or more: track FIRST SECONDS NEXT ...".into());
+            }
+            let (look, at) = read_look(c)?;
+            Ok(Action::Track { keys, look, at })
         }
         w => Err(format!("\"{w}\" isn't an action")),
     }
@@ -4260,6 +4470,14 @@ pub fn piece_word(p: &Piece) -> &'static str {
 pub fn check(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>) {
     let (edits, mut out) = check_inner(text, pack, user_world);
     talk_named(&edits, &mut out);
+    // Animation names are the hero's or an added character's.
+    for (who, name) in edits.anim_names.keys() {
+        let Some(id) = *who else { continue };
+        if !matches!(edits.pieces.get(&id), Some(Piece::Added(a)) if matches!(a.thing, Thing::Character { .. })) {
+            let line = text.lines().position(|l| l.trim_start().starts_with(&format!("animname {id} {name} "))).map_or(1, |k| k + 1);
+            out.push(Problem { line, error: true, message: format!("animname {id} {name} names an animation of piece {id}, which isn't an added character (animname is for the hero or an added character)") });
+        }
+    }
     // A world built on a disc world's land (`base PACK`).
     if let Some(b) = edits.level.as_ref().and_then(|l| l.base) {
         if !user_world {
@@ -4440,6 +4658,18 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
                 }
                 Action::Anim { who: Some(t), .. } if !is(*t, &["character"]) => {
                     err(&mut out, id, format!("event {id} animates {t}, but {} (anim names an added character or hero)", what(*t)))
+                }
+                Action::Anim { who, anim: Clip::Named(n), .. } if !edits.anim_names.contains_key(&(*who, n.clone())) => err(
+                    &mut out,
+                    id,
+                    format!("event {id} plays the animation called {n} of {}, but nothing gives it that name (animname {} {n} NUMBER)", who.map_or("the hero".to_string(), |w| w.to_string()), who_text(*who)),
+                ),
+                Action::Camera { at: Some(t), .. } | Action::Ride { at: Some(t), .. } | Action::Track { at: Some(t), .. } if !is(*t, &["model", "character"]) => {
+                    err(&mut out, id, format!("event {id}'s camera looks at {t}, but {} (look names an added model or character, or nothing for the hero)", what(*t)))
+                }
+                Action::Track { keys, .. } if keys.iter().any(|(_, c)| !is(*c, &["camera"])) => {
+                    let c = keys.iter().map(|(_, c)| *c).find(|c| !is(*c, &["camera"])).unwrap_or(0);
+                    err(&mut out, id, format!("event {id}'s track goes through camera {c}, but {} (add a camera line: camera {c} at X Y Z turn YAW PITCH 0)", what(c)))
                 }
                 Action::Move { id: t, .. } if !is(*t, &["model"]) => {
                     err(&mut out, id, format!("event {id} moves {t}, but {} (move names an added model; characters walk)", what(*t)))
@@ -4907,7 +5137,7 @@ cut 4 at 900 0 900 size 2 2 2
             let w = line.split_whitespace().next().unwrap_or("");
             assert!(has(w), "the guide has no `{w}`");
         }
-        for w in ["boss", "kit", "cut", "emerge", "box", "cylinder", "talk", "talk town", "pickup", "defeat", "locked", "broken", "enter", "when", "timer", "flag", "value", "item", "money", "quest", "once", "after", "camera own", "camera off", "walks", "solid box", "solid off", "invisible", "loop", "key", "base", "own", "node", "ask", "then", "emote", "hero", "town", "spawner", "cleared", "alive", "hp", "drop", "alarm", "stays", "waves", "rest", "every", "shop", "price", "stock", "keeper", "times", "bought"] {
+        for w in ["boss", "kit", "cut", "emerge", "box", "cylinder", "talk", "talk town", "pickup", "defeat", "locked", "broken", "enter", "when", "timer", "flag", "value", "item", "money", "quest", "once", "after", "camera own", "camera off", "walks", "solid box", "solid off", "invisible", "loop", "key", "base", "own", "node", "ask", "then", "emote", "hero", "town", "spawner", "cleared", "alive", "hp", "drop", "alarm", "stays", "waves", "rest", "every", "shop", "price", "stock", "keeper", "times", "bought", "animname", "look ID"] {
             assert!(has(w), "the guide has no `{w}`");
         }
         // Each kind of action once, read back: a new kind has to be numbered here (the match has them all), then
@@ -4949,6 +5179,10 @@ cut 4 at 900 0 900 size 2 2 2
             Action::Break(_) => 33,
             Action::Spawn { .. } => 34,
             Action::Shop { .. } => 35,
+            Action::Fade { .. } => 36,
+            Action::Letterbox { .. } => 37,
+            Action::Shake { .. } => 38,
+            Action::Track { .. } => 39,
         };
         let examples = [
             "warp 909 0", "go 909 0", "text \"a\"", "say \"a\" \"b\"", "show 1", "hide 1", "flag 1 on", "set a 1", "add a 1", "give 1 1", "take 1 1",
@@ -4958,6 +5192,10 @@ cut 4 at 900 0 900 size 2 2 2
             "break 2",
             "spawn 3 off",
             "shop 4 off",
+            "fade out 1 white wait",
+            "letterbox on 0.5 wait",
+            "shake 1.5 2",
+            "track 1 2 2 look 3",
         ];
         let mut seen = std::collections::BTreeSet::new();
         for e in examples {
@@ -4968,6 +5206,82 @@ cut 4 at 900 0 900 size 2 2 2
             assert!(has(e.split(' ').next().unwrap_or("")), "the guide has no `{e}`");
         }
         assert_eq!(seen.len(), examples.len(), "an action is missing from the list, or two examples are one kind");
+    }
+
+    #[test]
+    fn cutscene_actions_and_animation_names_read_write_and_check() {
+        let text = "neo-rs level 1
+camera 1 at 0 5 -10
+camera 2 at 5 5 -10 turn -30 10 0
+camera 3 at 10 4 0 turn -90 0 0
+add 4 character 754 0 at 0 0 4
+add 5 model 909 4 at 3 0 3
+event 6 enter do letterbox on 0.5 wait; fade in 1 white; camera 1 look 4; track 1 2 2 1.5 3 look 5; anim 4 wave wait; anim hero cheer loop; shake 1.5 2; fade out 0.7 rgb 62 3 73 wait; letterbox off 0; camera 2 look; ride 7 3 look 4; anim 4 stop; anim 4 3
+animname hero cheer 162
+animname 4 wave 12
+";
+        let (edits, errors) = Edits::parse(text);
+        assert!(errors.is_empty(), "{errors:?}");
+        let Some(Piece::Event(e)) = edits.pieces.get(&6) else { panic!() };
+        assert_eq!(
+            e.actions,
+            vec![
+                Action::Letterbox { on: true, seconds: 0.5, wait: true },
+                Action::Fade { out: false, seconds: 1.0, colour: [255; 3], wait: false },
+                Action::Camera { id: 1, look: true, at: Some(4) },
+                Action::Track { keys: vec![(0.0, 1), (2.0, 2), (1.5, 3)], look: true, at: Some(5) },
+                Action::Anim { who: Some(4), anim: Clip::Named("wave".into()), looped: false, wait: true },
+                Action::Anim { who: None, anim: Clip::Named("cheer".into()), looped: true, wait: false },
+                Action::Shake { seconds: 1.5, strength: 2.0 },
+                Action::Fade { out: true, seconds: 0.7, colour: [62, 3, 73], wait: true },
+                Action::Letterbox { on: false, seconds: 0.0, wait: false },
+                Action::Camera { id: 2, look: true, at: None },
+                Action::Ride { path: 7, seconds: 3.0, up: RIDE_UP, look: true, at: Some(4) },
+                Action::Anim { who: Some(4), anim: Clip::Stop, looped: false, wait: false },
+                Action::Anim { who: Some(4), anim: Clip::Number(3), looped: false, wait: false },
+            ]
+        );
+        assert_eq!(edits.anim_names.get(&(Some(4), "wave".to_string())), Some(&12));
+        assert_eq!(Clip::Named("cheer".into()).number(&edits.anim_names, None), Some(162));
+        assert_eq!(Clip::Named("cheer".into()).number(&edits.anim_names, Some(4)), None);
+        // Written back the same, and read again the same.
+        let written = edits.write();
+        assert!(written.contains("do letterbox on 0.5 wait; fade in 1 white; camera 1 look 4; track 1 2 2 1.5 3 look 5; anim 4 wave wait; anim hero cheer loop; shake 1.5 2; fade out 0.7 rgb 62 3 73 wait; letterbox off 0; camera 2 look; ride 7 3 look 4; anim 4 stop; anim 4 3\n"), "{written}");
+        assert!(written.ends_with("animname hero cheer 162\nanimname 4 wave 12\n"), "{written}");
+        let again = Edits::parse(&written).0;
+        assert_eq!((again.pieces, again.anim_names), (edits.pieces.clone(), edits.anim_names.clone()));
+        assert_eq!(action_from_text("fade out"), Ok(Action::Fade { out: true, seconds: FADE_DEFAULT, colour: [0; 3], wait: false }));
+        assert!(action_from_text("fade out 1 extra").is_err());
+        // The checker: the ride's path is missing; a name no line gives; a look at a camera; a track through a missing
+        // camera; a name for a model's animation.
+        let (_, problems) = check(&format!("{text}event 8 enter do anim 4 bow; camera 1 look 2; track 1 2 9\nanimname 5 spin 1\n"), 91000, true);
+        let said = |p: &str| problems.iter().any(|q| q.error && q.message.contains(p));
+        assert!(said("event 6 rides along path 7"), "{problems:?}");
+        assert!(said("event 8 plays the animation called bow of 4, but nothing gives it that name"), "{problems:?}");
+        assert!(said("event 8's camera looks at 2, but piece 2 is a camera"), "{problems:?}");
+        assert!(said("event 8's track goes through camera 9, but there is no piece 9"), "{problems:?}");
+        assert!(said("animname 5 spin names an animation of piece 5, which isn't an added character"), "{problems:?}");
+        assert!(!problems.iter().any(|q| q.message.contains("called wave") || q.message.contains("called cheer")), "{problems:?}");
+        // Wrong words.
+        for bad in [
+            "event 1 enter do fade sideways",
+            "event 1 enter do fade out 99",
+            "event 1 enter do fade out 1 rgb 300 0 0",
+            "event 1 enter do letterbox maybe",
+            "event 1 enter do shake 0",
+            "event 1 enter do shake 1 50",
+            "event 1 enter do track 1",
+            "event 1 enter do track 1 0.05 2",
+            "event 1 enter do anim hero loop",
+            "animname hero stop 3",
+            "animname hero 3x 4",
+            "animname hero a 1000",
+            "animname 9 a 1",
+            "animname hero a 1\nanimname hero a 2",
+        ] {
+            let (_, errors) = Edits::parse(&format!("neo-rs level 1\n{bad}\n"));
+            assert!(!errors.is_empty(), "{bad}");
+        }
     }
 
     #[test]
@@ -5050,8 +5364,8 @@ event 4 timer never do anim 9 2
                 Action::Timer { name: "clock".into(), seconds: Some(30.0), repeat: true },
                 Action::Counter { name: "coins".into(), label: Some("Coins".into()), of: Some(10) },
                 Action::Counter { name: "clock".into(), label: Some("Time".into()), of: None },
-                Action::Anim { who: Some(1), anim: Some(5), looped: true, wait: false },
-                Action::Anim { who: None, anim: Some(162), looped: false, wait: true },
+                Action::Anim { who: Some(1), anim: Clip::Number(5), looped: true, wait: false },
+                Action::Anim { who: None, anim: Clip::Number(162), looped: false, wait: true },
             ]
         );
         let Some(Piece::Event(e)) = edits.pieces.get(&3) else { panic!() };
@@ -5059,7 +5373,7 @@ event 4 timer never do anim 9 2
         assert_eq!(
             e.actions,
             vec![
-                Action::Anim { who: Some(1), anim: None, looped: false, wait: false },
+                Action::Anim { who: Some(1), anim: Clip::Stop, looped: false, wait: false },
                 Action::Timer { name: "clock".into(), seconds: None, repeat: false },
                 Action::Counter { name: "coins".into(), label: None, of: None },
             ]
@@ -5097,9 +5411,9 @@ event 4 enter once do ride 3 4; ride 3 2.5 up 6 look; ride 1 3
         assert_eq!(
             e.actions,
             vec![
-                Action::Ride { path: 3, seconds: 4.0, up: RIDE_UP, look: false },
-                Action::Ride { path: 3, seconds: 2.5, up: 6.0, look: true },
-                Action::Ride { path: 1, seconds: 3.0, up: RIDE_UP, look: false },
+                Action::Ride { path: 3, seconds: 4.0, up: RIDE_UP, look: false, at: None },
+                Action::Ride { path: 3, seconds: 2.5, up: 6.0, look: true, at: None },
+                Action::Ride { path: 1, seconds: 3.0, up: RIDE_UP, look: false, at: None },
             ]
         );
         let (again, errors) = Edits::parse(&edits.write());
@@ -5384,10 +5698,10 @@ add 4 scenery 934 near 1 2 5 at 0 0 0 solid box
         assert_eq!(
             scene.actions,
             vec![
-                Action::Camera { id: 16, look: false },
+                Action::Camera { id: 16, look: false, at: None },
                 Action::Line { pack: 909, n: 4 },
                 Action::Glide { id: 17, seconds: 2.5 },
-                Action::Camera { id: 16, look: true },
+                Action::Camera { id: 16, look: true, at: None },
                 Action::CameraOff,
                 Action::Movie(4)
             ]

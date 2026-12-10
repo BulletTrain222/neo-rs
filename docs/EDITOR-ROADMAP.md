@@ -86,7 +86,9 @@ gives the multiplier and the keeper.
 - **Checked by:** a trace that buys with and without enough Neopoints; the coins and items change.
 
 ### 31. Cutscene timeline (story)
-Status: to do.
+Status: built 2026-12-09 (docs/LEVEL-EDITOR.md part 31). The Timeline tab (keys in time, scrubbing, Play, keys
+dragged, a preview of the shot, the characters, the fade, the bars and the words); `fade`, `letterbox`, `shake`,
+`track`, `look ID` and `animname`. Not verified: a key dragged with the real mouse, Play in real time.
 
 - **The panel.** A timeline with one track each for actors, the camera, sound, effects and text. Keys on each track, scrubbing, and a preview in the editor. It saves as an event's action list, so the game runs it as now.
 - **New in a cutscene:**
