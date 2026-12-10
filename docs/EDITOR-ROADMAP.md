@@ -190,14 +190,14 @@ Status: to do.
 - **Checked by:** a trace of each, from start to prize.
 
 ### 40. Ground textures (world building)
-Status: to do.
+Status: built 2026-12-10 (docs/LEVEL-EDITOR.md part 40: `layer N LOOK` and the texture brush L painting the six looks or any disc world's ground texture onto the terrain with soft edges; `paint ... texture PACK G [repeat S] [soft E]`; the Project panel's Ground textures folder; `--level-catalog texture`). Not verified: painting by hand with the mouse, layers on hills, painted ground under a Light. Not built: textures on rock and on disc worlds' own ground.
 
 - **The tool.** Paint any texture from any disc world's ground onto the user's terrain and paint, with soft edges between layers.
 - **Browsing:** a texture catalogue (`--level-catalog texture`).
 - **Checked by:** pictures of blended edges.
 
 ### 41. Music and sound (story)
-Status: to do.
+Status: built 2026-12-10 (docs/LEVEL-EDITOR.md part 41: `musiczone`; `music KEY|off|back`, `sting N`, `sound ... [bank B] [loop|stop]`; points' and falls' `bank B`; the Project panel's Sounds folder with the user's names in sounds.txt and a preview; `--level-catalog bank`; `NEOPETS_TRACE_MUSIC`). Not verified: anything by ear (the user listens by hand), an off zone's fade length, other banks with every creature slot taken.
 
 - **New actions:** change the music, and play the game's stings.
 - **Music zones.**

@@ -961,7 +961,44 @@ names a piece. `music KEY` (a user's world) is a disc world's music record's key
      `effects`.
    Verified: sim tests (level_edit.rs: the piece and the actions read, written and checked, the Settings line typed with the place kept, a scale past 10 and a missing effect refused, an off effect no event starts warned, start or move of a non-effect an error; the guide's action examples), scripts/scenarios.py "effects of the user's" (a running fire, effect 113 at 0 0 20, plays in the editor's view and in play, 15 particles about 0 20; the off effect 131 has none; event 5 stops the fire, starts 131 (its particles about 5 20) and plays the once burst 127 through once, the particles alive falling from 25 to 12 in the next 3 seconds as the fire's and the burst's live out; event 6 starts the fire again and moves it to point 1, its particles about 10.5 29.6), `--level-catalog effect` (666 definitions, 117 placed by the disc's worlds), `--level-check` of eight placed effects (no warnings), pictures of eight of the most-placed effects (fires, smoke, embers, sparkles) in the editor's view and in play, and the Project panel's Effects folder (fires, smoke puffs, sparkles, a fountain, bursts; a models-only effect shows its letter).
    Not verified: an effect turned (pitched or rolled) in play, the near and far emitters swapping with the camera's distance and the cull past an effect's distance (the game's own code, used as the placed records use it), a light effect's light on the characters, the tiles of effects whose sprites the run of two seconds leaves empty (they show dark), the + menu's Effect and the folder's tiles clicked and dragged by hand, the timeline's effect rows by hand.
-39. **Later:** the roadmap's parts 39 to 58 (approved 2026-12-09) are in docs/EDITOR-ROADMAP.md.
+40. **Ground textures** (roadmap part 40, built 2026-12-10; the textures are the disc worlds' own, read from the disc as
+   you play, SPEC-0003 and SPEC-0004's material groups; which are ground, how often they repeat, the layers and the
+   brush are this build's own, as Unity's terrain Paint Texture).
+   - **Layers:** `layer N LOOK [repeat S]` after `terrain` (N 1 to 8): a floor look or `texture PACK G` (disc world
+     PACK's ground texture G), one copy of its picture every S units (0.25 to 256; 16 for a look, 8 for a texture).
+     Where each lies, and how much (0 to 1, so the edges are soft), is in the land file beside the level's. Higher
+     layers are drawn over lower ones, all over the floor's own look.
+   - **Paint:** `paint ID texture PACK G [square] [repeat S] [soft E] at ...` paints a disc world's ground texture;
+     `repeat` works for looks too; `soft E` (0 to 1) fades it in from its edge over that share of the way to its middle.
+   - **In the editor:** the texture brush (L, the Scene bar's Textures, the Inspector's Textures section: Paint, Look
+     and Floor, Repeat, Size, Strength; a pink ring). Drag paints, Shift+drag takes the brush's look away, Floor takes
+     every layer away; each stroke is one undo step; it works where sculpting does. The Project panel's Ground
+     textures folder has each world's ground textures (up to 24, the most ground first), each with its picture; a
+     tile, double-clicked or dragged, gives the picked paint its texture, else the brush.
+   - **Tools:** `--level-catalog texture [PACK]`, `--level-check` (a world not on the disc is an error, a texture the
+     catalogue doesn't list a warning); the script words `texture ...`, `paint texture|repeat|soft`.
+   Verified: sim and app tests; scripts/scenarios.py "ground textures of the user's" (sand 0.98 where painted, Ellis Family Farm's dirt 0.98 over it with 0.64 of each halfway, erase and undo, the floor taking the sand away, the textures read, everything read back after a reload); `--level-catalog texture` (2830 textures of 190 worlds); `--level-check`; pictures of soft edges between sand, Ellis Family Farm's dirt and Farm Road's ground on grass, a plank path crossing sand, soft and cut textured paints, the Ground textures folder, and the paints in play.
+   Not verified: painting by hand with the mouse, layers on hills, 8 layers at once, painted ground under a Light, haze or water reflection, performance with many painted blocks; textures on rock and on disc worlds' own ground aren't built.
+41. **Music and sound** (roadmap part 41, built 2026-12-10; the music, stingers and sounds are the game's own, played
+   by SPEC-0009's and SPEC-0031's rules; the zones, the actions, the Sounds folder and the names are this build's own).
+   - **The piece:** `musiczone ID KEY|off at X Y Z size W H D`: while the hero is inside, the music is disc world
+     music KEY with its area sounds; `off` is no music (the bank fades out). Where zones overlap the smallest wins;
+     the level's own music comes back when he leaves. Points and falls take `bank B` for a looping sound of another
+     bank.
+   - **Actions:** `music KEY`, `music off`, `music back` (for the rest of the visit; back gives the level's own music
+     and its zones back); `sting N` (the game's stingers 0 to 18, one at a time); `sound CUE [POINT] [bank B]`;
+     `sound CUE [POINT] [bank B] loop` and `... stop` (a loop until its stop; a point's own sound stopped and brought
+     back).
+   - **In the editor:** the + menu's Music zone (a purple box); the action kinds Music, Sting, Loop and Sound with a
+     bank. The Project panel's Sounds folder holds every sound of every bank (347 to 490): a double-click plays one, a
+     right click names it, and dragging one into the scene makes a point that loops it. The names are the user's own,
+     kept in sounds.txt beside the levels, and are shown wherever the sound is.
+   - **Tools:** `--level-catalog bank` (each bank, what it holds and the music that brings it), `--level-check`
+     (banks, cues and music keys); the script words `musiczone`, `sound name`, `sound names`, `sound play`;
+     `NEOPETS_TRACE_MUSIC`.
+   Verified: sim tests (the zone and the actions read, written and checked, the names file, the guide's examples), scripts/scenarios.py "music and sounds of the user's" (the world's music, a zone's music 18 and an off zone's fade as the hero is put in them, the world's back, an event's music 6 and `music back`; stingers 2 and 7 asked for, 5 refused while 2 plays; a main-bank sound and one of bank 416; loop 4 of bank 426 on and stopped, and point 1's waterfall stopped and brought back, as the cue engine's voices show), "editor sound list" (names given, removed and kept; the Sounds folder's named tiles first; one renamed from the search box; a sound's bank read for the preview; the music the sounds report shows), pictures of the naming, the Sounds folder, an event's sound actions and a music zone, `--level-catalog bank` (144 banks), `--level-check` of good and broken levels.
+   Not verified: anything by ear (the hidden windows are silent; the user listens by hand), an off zone's fade length (about 4.7 s here against the stop row's 3.6 s), stinger 4's 40 s from an event, other banks when a world's creatures fill every slot, talk-node music and sound actions in play, the folder's tiles named, played and dragged by hand.
+42. **Later:** the roadmap's parts 39 and 42 to 58 (approved 2026-12-09) are in docs/EDITOR-ROADMAP.md.
 
 ## Toward the whole game
 
@@ -971,14 +1008,14 @@ able to recreate the whole game within the editor." What the editor has, against
 
 | A disc world has | The editor now | Still to build |
 |---|---|---|
-| Its scenery (one big model) | moves and hides pieces of a disc world's own; places any disc model (solid when it has walls and floors of its own); hills, dips, pits and water in the user's worlds; cliffs, caves, tunnels and ground steps there; ground paint in six looks | rock only in the user's own worlds; textures other than the six ground looks |
+| Its scenery (one big model) | moves and hides pieces of a disc world's own; places any disc model (solid when it has walls and floors of its own); hills, dips, pits and water in the user's worlds; cliffs, caves, tunnels and ground steps there; ground paint and layers in six looks or any disc world's ground textures, blended | rock only in the user's own worlds; textures on rock and on disc worlds' own ground |
 | Floors and walls (its ground grid and wall lines) | boxes, ramps, cylinders and steps, drawn or invisible; cuts that take out a disc level's own floors and walls, and with options its placed objects' and its boxes and flat walls (a pit where nothing is under) | the enemies' walking over cut floors and rock (their navigation mesh is the level's) |
 | Characters on placements (townsfolk, enemies, bosses) with the game's AI | any character from the disc, the game's own AI and patrols, walking paths; the level's own townsfolk talked to from events (by name); enemies that wait underground and come up (the game's emerge); the disc's ten boss fights, each in its own arena (a boss piece) | the eight bosses not tried yet; a boss fought in the user's own scenery (now the fight is in its arena) |
 | Items, chests, breakables | item pickups; chests (any of the disc's, opened by the game's rule), locked with a key item or sealed by an element as the game's are; breakables (any of the disc's, broken by the game's rules), chained as the game's switch groups are; a chest's own cameras, or the user's | sealed-chest cameras tried on the disc |
 | Doors and travel between worlds, entry records | doors (the game's prompt, fade and trip); warp and go events; trips to the disc's worlds load as the game's door replacement does, spinner and all | a trip to an interior tried |
 | Save points | save points (the game's own, glow and all); a Save action | nothing known |
 | Level scripts (story flags, the game's text, cutscenes, camera moves) | events: 11 triggers, 5 tests, 34 actions, quests; the game's lines of text from any world; cameras, cuts and glides; characters and the hero walking, placed and turned; models moving; sounds; haze changes; a camera riding a path | nothing known |
-| Music, sound, sky, light, haze, water | one disc world's music; four skies; the game's sound effects from events; a disc world's character lights; a disc world's haze or the file's own, changed by events; looping sounds at points; a disc world's water look on placed water; lamps lighting characters (as the game's point lights), the ground and models; haze zones; falls | how the game draws its own falls and spray (R-0354) |
+| Music, sound, sky, light, haze, water | one disc world's music, music zones and music changed by events, the game's stingers; four skies; the game's sound effects of any bank from events, loops started and stopped; a disc world's character lights; a disc world's haze or the file's own, changed by events; looping sounds at points; a disc world's water look on placed water; lamps lighting characters (as the game's point lights), the ground and models; haze zones; falls | how the game draws its own falls and spray (R-0354) |
 | Movies | playing any of the disc's 92 movies from an event | nothing known |
 
 Everything placed from the disc already behaves as in the game (the same records, models, animations, AI and
