@@ -578,7 +578,10 @@ names a piece. `music KEY` (a user's world) is a disc world's music record's key
      picture comes, and when nothing can be drawn.
    - **Favourites:** a star on each tile (gold when it is one, faint on hover); clicking it, or right-clicking the
      tile, adds or takes it away. A Favourites folder is first in the tree. They are kept in
-     private/level-editor.txt as `favourite model P O`, `favourite character R O` and `favourite item I`.
+     private/level-editor.txt as `favourite model P O`, `favourite character R O` and `favourite item I`, and since
+     report 405 `favourite scenery P T L N` and `favourite near P X Z R`. Since report 405 the Inspector's Model section
+     also has a Favourite button, for anything picked that is a model, scenery piece, character or item, the level's
+     own placed objects and scenery included (a script's run keeps its favourites beside its own levels).
    - **Solid** (the Inspector's Model section, for an added model or scenery copy): its own walls and floors (only
      offered when it has any), a box round what it draws, or none. The level line ends with `solid box` or `solid
      off`; left out it is `solid own`, so older files read as before. In play a box is built from the drawn bounds
@@ -790,9 +793,12 @@ names a piece. `music KEY` (a user's world) is a disc world's music record's key
    - **The clipboard:** Ctrl+C copies the pieces picked (the Inspector's Copy), Ctrl+X cuts them (Cut: taken away as
      one undo step), Ctrl+V pastes them where they were copied, in this world or another, picked and as one undo step
      (also the Hierarchy's + menu, Paste). The clipboard is a text file, `clipboard.txt` in the levels folder, so it
-     lasts to the next run and can be read or written by hand (docs/LEVEL-AI.md). The level's own things (the disc's
-     objects and scenery) aren't copied.
-   - **Prefabs:** the Inspector's Save as prefab writes the pieces picked, about their middle (across, the middle of
+     lasts to the next run and can be read or written by hand (docs/LEVEL-AI.md). Since report 405 the level's own
+     placed objects and scenery pieces picked are copied too, as the user's own copies of their looks where they
+     stand (`model P O` and `scenery P T L N` pieces; a kit piece of the scenery solid by its box); Cut leaves the
+     level's own things where they are. Duplicate (Ctrl+D) of one of the level's own puts such a copy beside it.
+   - **Prefabs:** the Inspector's Save as prefab writes the pieces picked (since report 405 with copies of the
+     level's own objects and scenery picked with them), about their middle (across, the middle of
      their places; up, the lowest), to the levels folder's `prefabs` folder, named after the main piece's name (or
      Prefab N). The Project panel's Prefabs folder lists them, with the picture of the first thing added in each (a
      green P otherwise): double-clicked, one goes ahead of the camera on the floor; dragged, where it is let go.
@@ -808,7 +814,8 @@ names a piece. `music KEY` (a user's world) is a disc world's music record's key
      number), its `go`s and `warp`s to itself sent there, and the editor opens on it. On the command line:
      `--level-export WORLD [FILE.world]` and `--level-import FILE.world`.
    - **Level script commands:** `clip copy|cut|paste [X Y Z]|print`, `prefab save [NAME]`, `prefab place NAME X Y
-     Z`, `world export`, `world import NAME|FILE.world` (docs/LEVEL-AI.md).
+     Z`, `world export`, `world import NAME|FILE.world` (docs/LEVEL-AI.md); since report 405 `pick object N`, `pick
+     scenery T L P` (and `pick also ...`), `favourite` and `model print`.
    Verified: sim tests (the copied text read back, a paste into another world and its own with each id named among
    them changed, a `go` to a point not copied kept, the hero's animation names, a prefab about its middle, bad text
    refused, base64, the world file with its land read back, a world given a new number), scripts/scenarios.py

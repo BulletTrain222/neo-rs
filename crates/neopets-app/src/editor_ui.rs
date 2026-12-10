@@ -240,6 +240,8 @@ Project: pick a folder and a tile; double-click it, or drag it into the scene, t
 Keys: Delete hides or removes, G drops to the floor, Ctrl+D duplicates, Ctrl+Z and Ctrl+Y undo and redo,\n\
   [ and ] turn what is picked a quarter, M measures (click two places), H shows hidden things,\n\
   Ctrl+P plays from here (Ctrl+P or Insert comes back), Insert closes the editor\n\
+  The level's own models and scenery: Ctrl+D, Ctrl+C and Save as prefab copy them as your own pieces;\n\
+  the Inspector's Favourite puts any model, scenery piece, character or item picked in Favourites\n\
 Grid: the Scene bar's Grid draws it, its step button sets the step moves snap to, Snap makes moves and turns snap\n\
   without Ctrl (Ctrl then lets them go free), its turn button sets the turns' step. Several picked: a number typed\n\
   sets it on all of them; the Inspector's Arrange lines them up, spaces them out, or makes copies in a row\n\
@@ -560,6 +562,8 @@ pub(crate) enum Hit {
     ModelSolid,
     /// The Model section's Kit: kit snapping on or off (part 56).
     KitSnap,
+    /// The Model section's Favourite (report 405): the picked thing put in the Project panel's Favourites or taken out.
+    Favourite,
     Star(usize),
     /// The animation names' and Try boxes (the Character section's and the World section's hero's; part 31).
     Anim(AnimBox),
@@ -701,6 +705,12 @@ pub(crate) enum Txt {
     ModelSolid,
     ModelHelp,
     KitSnap,
+    /// The Model section's heading, name, world, size and Favourite (report 405).
+    ModelHead,
+    ModelName,
+    ModelFrom,
+    ModelSize,
+    Favourite,
     TalkWho,
     TalkOnce,
     NodeNum(usize),
@@ -791,8 +801,11 @@ pub(crate) enum Bit {
     FallLook,
     /// The Paint section.
     Paint,
-    /// The Model section (an added model or scenery copy picked).
+    /// The Model section (since report 405: any model, scenery piece, character or item picked, the level's own too),
+    /// its Solid row (an added model or scenery copy) and its Kit row (a model or scenery piece).
     Model,
+    ModelOwn,
+    ModelKit,
     /// The Talk section (a conversation picked), its line rows and the empty list's words.
     Talk,
     NodeRow(usize),
@@ -1526,17 +1539,29 @@ pub(crate) fn spawn(commands: &mut Commands) {
                         button(r, "", Hit::SolidShape, Some(Txt::SolidShape));
                     });
                 });
-                // An added model's or scenery copy's settings: what stops the hero at it (as Unity's collider on a mesh).
+                // A model's, scenery piece's, character's or item's facts and the Favourite (report 405: the level's own
+                // too), and an added model's or scenery copy's settings: what stops the hero at it (as Unity's collider
+                // on a mesh).
                 body.spawn((Node { flex_direction: FlexDirection::Column, row_gap: px(3), margin: UiRect::top(px(8)), ..default() }, Bit::Model)).with_children(|t| {
                     t.spawn((Node { height: px(22), flex_direction: FlexDirection::Row, align_items: AlignItems::Center, padding: UiRect::left(px(6)), ..default() }, BackgroundColor(TAB))).with_children(|h| {
-                        h.spawn((Text::new("Model"), font(13.0), TextColor(TEXT), TextLayout::no_wrap()));
+                        h.spawn((Text::new("Model"), font(13.0), TextColor(TEXT), TextLayout::no_wrap(), Txt::ModelHead));
                     });
+                    for (label, txt) in [("Name", Txt::ModelName), ("From", Txt::ModelFrom), ("Size", Txt::ModelSize)] {
+                        t.spawn(Node { min_height: px(22), flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(6), ..default() }).with_children(|r| {
+                            r.spawn((Text::new(label), font(12.0), TextColor(TEXT), TextLayout::no_wrap(), Node { width: px(72), flex_shrink: 0.0, ..default() }));
+                            r.spawn((Text::new(""), font(12.0), TextColor(TEXT), Node { flex_shrink: 1.0, ..default() }, txt));
+                        });
+                    }
                     t.spawn(Node { height: px(22), flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(6), ..default() }).with_children(|r| {
+                        r.spawn((Text::new("Favourite"), font(12.0), TextColor(TEXT), TextLayout::no_wrap(), Node { width: px(72), flex_shrink: 0.0, ..default() }));
+                        button(r, "", Hit::Favourite, Some(Txt::Favourite));
+                    });
+                    t.spawn((Node { height: px(22), flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(6), ..default() }, Bit::ModelOwn)).with_children(|r| {
                         r.spawn((Text::new("Solid"), font(12.0), TextColor(TEXT), TextLayout::no_wrap(), Node { width: px(72), flex_shrink: 0.0, ..default() }));
                         button(r, "", Hit::ModelSolid, Some(Txt::ModelSolid));
                     });
                     // Part 56: a kit piece's kind, and whether kit pieces snap.
-                    t.spawn(Node { height: px(22), flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(6), ..default() }).with_children(|r| {
+                    t.spawn((Node { height: px(22), flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(6), ..default() }, Bit::ModelKit)).with_children(|r| {
                         r.spawn((Text::new("Kit"), font(12.0), TextColor(TEXT), TextLayout::no_wrap(), Node { width: px(72), flex_shrink: 0.0, ..default() }));
                         button(r, "", Hit::KitSnap, Some(Txt::KitSnap));
                     });
@@ -4785,8 +4810,13 @@ pub fn ui_input(
             ui.menu = false;
         }
         Hit::PrefabSave => {
-            prefab_save(&mut ed, None);
+            prefab_save(&mut ed, play, None);
         }
+        // Report 405: the Project panel keeps the favourites; it takes the request up.
+        Hit::Favourite => match ed.selected.and_then(|s| ed.thing_of(play, s)) {
+            Some(t) => ed.favourite_ask = Some(t),
+            None => ed.say("Pick a model, scenery piece, character or item to put in Favourites"),
+        },
         Hit::WorldExport => {
             world_export(&mut ed);
         }
@@ -5012,6 +5042,21 @@ fn own_solid(play: &crate::play::Play, a: &neopets_sim::level_edit::Added) -> (O
             None => (None, None),
         },
         _ => (Some(false), None),
+    }
+}
+
+/// Report 405: where a picked thing is from, as the Model section's From row says it: a model's or scenery piece's
+/// world (the level's own, or copied from it), a character's region and record, an item's number.
+pub(super) fn thing_from(win: &crate::level_add::AddWindow, t: &Thing, s: Sel) -> String {
+    let own = matches!(s, Sel::Object(_) | Sel::Scenery(_));
+    match *t {
+        Thing::Model { pack, object } if own => format!("{}, object {object}: the level's own", win.world_said(pack)),
+        Thing::Model { pack, object } => format!("{}, object {object}: a copy", win.world_said(pack)),
+        Thing::Scenery { pack, tree, leaf, piece } if own => format!("{}, scenery {tree}.{leaf}.{piece}: the level's own", win.world_said(pack)),
+        Thing::Scenery { pack, tree, leaf, piece } => format!("{}, scenery {tree}.{leaf}.{piece}: a copy", win.world_said(pack)),
+        Thing::SceneryNear { pack, at, radius } => format!("{}, scenery within {} of {} {}: a copy", win.world_said(pack), number(radius), number(at[0]), number(at[1])),
+        Thing::Character { region, ordinal } => format!("Character region {region}, record {ordinal}"),
+        Thing::Item { id } => format!("Item {id}"),
     }
 }
 
@@ -6053,18 +6098,49 @@ pub fn ui_show(
                         (Collide::Off, Some(true)) => ("No: walked through".to_string(), "Its own walls and floors are left out: the hero walks through it.".to_string()),
                         _ => ("No: a look only".to_string(), "The hero walks through it. Click for a box round it that stops him.".to_string()),
                     };
-                    // Part 56: a kit piece says so.
+                    // Part 56: a kit piece says so (report 395: a rock lies where it is put).
                     let help = match ed.kit_kind(a) {
+                        Some(k) if !k.snaps() => format!("{help} A kit {} (this build's own grouping, by its shape and picture): it doesn't snap.", k.word()),
                         Some(k) => format!("{help} A kit {} (this build's own grouping, by its shape): moved near another kit piece it snaps to it; [ and ] turn it a quarter.", k.word()),
                         None => help,
                     };
                     (if *t == Txt::ModelSolid { button } else { help }, if *t == Txt::ModelSolid { TEXT } else { DIM })
                 }
+                // Report 405: the level's own model or scenery piece is kept by copying it.
+                None if *t == Txt::ModelHelp => match ed.selected {
+                    Some(s @ (Sel::Object(_) | Sel::Scenery(_))) if ed.thing_of(play, s).is_some() => (
+                        "The level's own: Duplicate, Copy and Save as prefab make copies of its look as your own pieces (with whatever else is picked); Favourite puts it in the Project panel's Favourites to place anywhere.".to_string(),
+                        DIM,
+                    ),
+                    _ => (String::new(), DIM),
+                },
                 None => (String::new(), DIM),
             },
-            Txt::KitSnap => match picked_model(ed).map(|(_, a)| ed.kit_kind(a)) {
+            Txt::KitSnap => match ed.selected.and_then(|s| ed.thing_of(play, s)).map(|t| ed.kit_kind_of(&t)) {
+                // Report 395: a rock doesn't snap.
+                Some(Some(k)) if !k.snaps() => (format!("{}: doesn't snap", k.name()), TEXT),
                 Some(Some(k)) => (format!("{}: {}", k.name(), if ed.kit_free { "snapping off" } else { "snaps" }), TEXT),
                 Some(None) => ("Not a kit piece".to_string(), DIM),
+                None => (String::new(), DIM),
+            },
+            // Report 405: what the picked thing is, where it is from, its size and whether it is a favourite.
+            Txt::ModelHead | Txt::ModelName | Txt::ModelFrom | Txt::ModelSize | Txt::Favourite => match ed.selected.and_then(|s| ed.thing_of(play, s).map(|th| (s, th))) {
+                Some((s, th)) => match *t {
+                    Txt::ModelHead => (match th {
+                        Thing::Character { .. } => "Character",
+                        Thing::Item { .. } => "Item",
+                        Thing::Scenery { .. } | Thing::SceneryNear { .. } => "Scenery",
+                        Thing::Model { .. } => "Model",
+                    }.to_string(), TEXT),
+                    Txt::ModelName => (win.thing_name(&th), TEXT),
+                    Txt::ModelFrom => (thing_from(&win, &th, s), TEXT),
+                    Txt::ModelSize => match ed.size_of(play, s) {
+                        Some(v) if matches!(th, Thing::Model { .. } | Thing::Scenery { .. } | Thing::SceneryNear { .. }) => (format!("about {} x {} x {}", number(v.x), number(v.y), number(v.z)), TEXT),
+                        _ => ("-".to_string(), DIM),
+                    },
+                    _ if win.is_favourite(&th) => ("In Favourites: take out".to_string(), TEXT),
+                    _ => ("Add to Favourites".to_string(), TEXT),
+                },
                 None => (String::new(), DIM),
             },
             Txt::ActA(k) => ev_value(EvField::A(k), k, false),
@@ -6111,7 +6187,7 @@ pub fn ui_show(
             Hit::EvShape | Hit::EvOnce | Hit::ActKind(_) | Hit::ActDel(_) | Hit::ActAdd | Hit::TestKind(_) | Hit::TestOp(_) | Hit::TestDel(_) | Hit::TestAdd | Hit::CreateEventWhen | Hit::CreatePoint | Hit::CreateWorld | Hit::WorldGround | Hit::WorldSky | Hit::WorldStart => pressed(false),
             Hit::PathLook | Hit::PathLoop | Hit::PathAdd | Hit::PathDel | Hit::Walks | Hit::Emerge | Hit::WorldMusic | Hit::WorldLight | Hit::WorldHaze | Hit::SolidSeen => pressed(false),
             Hit::DoorBy | Hit::DoorPrompt | Hit::ChestBack | Hit::ChestOn | Hit::ChestGives | Hit::BreakOnce | Hit::HillShape | Hit::WaterKind | Hit::WaterBack | Hit::WaterLook | Hit::WaterFlow | Hit::CutBack | Hit::CamAlign | Hit::CamView | Hit::BossFight | Hit::BossNear | Hit::BossBack | Hit::BossKit | Hit::ChestShot | Hit::ChestShot2 | Hit::BreakAfter | Hit::BreakElement => pressed(false),
-            Hit::SolidShape | Hit::CutObjects | Hit::CutBoxes | Hit::PaintLook | Hit::PaintEdge | Hit::ModelSolid | Hit::KitSnap => pressed(false),
+            Hit::SolidShape | Hit::CutObjects | Hit::CutBoxes | Hit::PaintLook | Hit::PaintEdge | Hit::ModelSolid | Hit::KitSnap | Hit::Favourite => pressed(false),
             // Greyed out with nothing to undo or redo.
             Hit::Undo | Hit::Redo => {
                 let (undo, redo) = ed.can_undo();
@@ -6265,7 +6341,9 @@ pub fn ui_show(
             Bit::Copies => ed.also.is_empty() && matches!(ed.selected, Some(Sel::Piece(_))),
             Bit::Arrange => !ed.also.is_empty() || matches!(ed.selected, Some(Sel::Piece(_))),
             Bit::Paint => matches!(picked_piece(ed), Some(Piece::Paint(_))),
-            Bit::Model => picked_model(ed).is_some(),
+            Bit::Model => ed.selected.and_then(|s| ed.thing_of(play, s)).is_some(),
+            Bit::ModelOwn => picked_model(ed).is_some(),
+            Bit::ModelKit => matches!(ed.selected.and_then(|s| ed.thing_of(play, s)), Some(Thing::Model { .. } | Thing::Scenery { .. } | Thing::SceneryNear { .. })),
             Bit::Talk => picked_talk(ed).is_some(),
             Bit::NodeRow(k) => picked_talk(ed).is_some_and(|(_, t)| k < t.nodes.len()),
             Bit::NodeEmpty => picked_talk(ed).is_some_and(|(_, t)| t.nodes.is_empty()),

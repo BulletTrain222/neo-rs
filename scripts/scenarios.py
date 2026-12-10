@@ -918,6 +918,8 @@ TEST_LEVELS = {
                     f'add 2 scenery {KIT_PACK} {KIT_WALL[0]} {KIT_WALL[1]} {KIT_WALL[2]} at {KIT_WALL[3] + 0.6:g} 0.3 0.05 solid box\n'
                     f'add 3 scenery {KIT_PACK} {KIT_WALL[0]} {KIT_WALL[1]} {KIT_WALL[2]} at 40 0 0 solid box\n'
                     f'add 4 scenery {KIT_PACK} {KIT_WALL[0]} {KIT_WALL[1]} {KIT_WALL[2]} at {-KIT_WALL[3] / 2 + KIT_WALL[5] / 2 + 0.2:g} 0 {-KIT_WALL[5] / 2 - KIT_WALL[3] / 2 - 0.1:g} solid box'},
+    # Report 405: Meridell Village with nothing of the user's at the start (the copies made go in here).
+    'r405': {1023: ''},
     # Rocks (report 395): one of the kit's walls, and a boulder of Illusen's Glade (ROCK) put just past its end, where a
     # wall would snap to it.
     'rocks': {91001: 'name "Rocks"\nstart at 0 0 -30\n'
@@ -987,6 +989,8 @@ TEST_LEVELS['boss_cloud'] = boss_level('cloud', kit='', extra=''.join(
 # keeps the Project's recent list, part 44), by folder: another setting's line and one recent thing.
 TEST_SETTINGS = {
     'browser': "# The level editor's own settings (this build's, not the game's).\ngrid_step 2\nrecent item 47\n",
+    # Report 405: no favourites at the start.
+    'r405': "# The level editor's own settings (this build's, not the game's).\n",
 }
 
 # Level scripts (`--level-script`) the editor's scenarios run, by name.
@@ -1911,6 +1915,47 @@ def open_ground_fought(out):
 # as priced items in shop pieces), then played: a Red Juppie bought from the brought-in stall for its 25.
 TEST_LEVELS['shop_import'] = {}
 TEST_FRESH = ['shop_import']
+# Report 405 (the user: "I want the ability to click on a model and add it to my favorites. or click on multiple
+# things and add it to a prefab"): in Meridell Village (1023) the level's own placed object 4 and scenery piece
+# 0.3274560.2 (the one in the report's picture) picked, their Model sections read, each put in Favourites; a kit wall
+# of the level's own (0.3461504.0) read and duplicated; the scenery piece and the object picked together, saved as a
+# prefab and copied to the clipboard; the object duplicated; the Favourites folder listed.
+EDITOR_SCRIPTS['r405'] = '''world warp 1023
+wait 8
+editor
+wait 30
+pick object 4
+model print
+favourite
+wait 1
+model print
+pick scenery 0 3274560 2
+model print
+favourite
+wait 1
+model print
+pick scenery 0 3461504 0
+model print
+copy
+wait 1
+model print
+pick scenery 0 3274560 2
+pick also object 4
+prefab save Test 405
+clip copy
+clip print
+pick object 4
+focus
+wait 2
+copy
+wait 1
+model print
+shot private/shots/r405_copy.png
+add folder 0
+wait 1
+add print
+'''
+
 EDITOR_SCRIPTS['shop_import'] = '''world warp 1300
 wait 10
 editor
@@ -2982,6 +3027,42 @@ def rocks_lie(out):
     return None
 
 
+def favourites_and_copies(out):
+    """Report 405: the level's own object and scenery piece each have a Model section (their name, world and size) and
+    go into Favourites, kept in the settings file; a kit wall of the level's own is a kit piece and its duplicate is
+    the user's own, solid by its box; the two picked together make a prefab and a clipboard of two copies where they
+    stand; the object's duplicate is a copy, still a favourite; the Favourites folder lists both."""
+    said = re.findall(r'script: model: ([^|\n]*) \| from ([^|\n]*) \| size (\S+) (\S+) (\S+) \| kit (\S+) \| favourite (\w+)', out)
+    if len(said) != 7:
+        return f'{len(said)} Model sections printed, not 7: {said}'
+    obj, obj_fav, sc, sc_fav, wall, wall_copy, obj_copy = said
+    if not (obj[0] == 'Meridell Village, object 4' and "the level's own" in obj[1] and obj[6] == 'no' and obj_fav[6] == 'yes'):
+        return f'object 4 of the level: {obj} then {obj_fav}'
+    if not (sc[0] == 'Meridell Village, scenery 0.3274560.2' and "the level's own" in sc[1] and sc[6] == 'no' and sc_fav[6] == 'yes'):
+        return f'scenery piece 0.3274560.2 of the level: {sc} then {sc_fav}'
+    if not (wall[5] == 'wall' and wall[0].startswith('Meridell Village: wall') and wall_copy[5] == 'wall' and 'a copy' in wall_copy[1]):
+        return f"the level's kit wall and its duplicate: {wall} then {wall_copy}"
+    if not ('a copy' in obj_copy[1] and obj_copy[6] == 'yes' and float(obj_copy[2]) > 0.5):
+        return f"object 4's duplicate: {obj_copy}"
+    clip = re.findall(r'script: clip: add \d+ (scenery 1023 0 3274560 2|model 1023 4) at ', out)
+    if sorted(clip) != ['model 1023 4', 'scenery 1023 0 3274560 2']:
+        return f"the clipboard doesn't have copies of the object and the scenery piece: {clip}"
+    prefab = os.path.join(LEVELS, 'r405', 'prefabs', 'Test 405.txt')
+    text = open(prefab, encoding='utf-8').read() if os.path.exists(prefab) else ''
+    if not ('model 1023 4 at' in text and 'scenery 1023 0 3274560 2 at' in text):
+        return f"the prefab doesn't have the two copies: {text}"
+    level = open(os.path.join(LEVELS, 'r405', '1023.txt'), encoding='utf-8').read()
+    if not re.search(r'^add \d+ scenery 1023 0 3461504 0 at [^\n]* solid box$', level, re.M) or not re.search(r'^add \d+ model 1023 4 at ', level, re.M):
+        return f"the duplicates aren't in the level's file (the wall solid by its box): {level}"
+    favs = open(os.path.join(LEVELS, 'r405', 'level-editor.txt'), encoding='utf-8').read()
+    if 'favourite model 1023 4' not in favs or 'favourite scenery 1023 0 3274560 2' not in favs:
+        return f"the favourites aren't kept: {favs}"
+    listed = re.findall(r'add window: ([^|\n]*) \|', out)
+    if sorted(listed) != ['Meridell Village, object 4', 'Meridell Village, scenery 0.3274560.2']:
+        return f'the Favourites folder lists {listed}'
+    return None
+
+
 def cloud_cores(out):
     """Reports 403 and 404: the 1300 clouds' scrolling parts fade to nothing at their foot; their cut cores (which write
     depth) keep only the triangles solid at all three corners, so some cores are cut short, and none is empty."""
@@ -3863,6 +3944,7 @@ SCENARIOS = [
     ("puzzles of the user's: a block pushed onto a plate, a switch struck, a statue turned and the gate they open walked through (roadmap part 53)", "SPEC-0048 Movable blocks (the grab, the push of L = 0.5 S, the footprint step with the block's room as its patch) and its moving-rectangle volume contacts (kind 4: the hero's and a block's), SPEC-0041 1353 (the statue's turn, its hold and its test vector: 270 is on after two presses); the pieces, the switches' gate and its mover are this build's own level editor (docs/EDITOR-ROADMAP.md part 53)", 1500, 909, ['--give', '98'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'puzzles'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_BLOCK': '1', 'NEOPETS_TRACE_PUZZLES': '1', 'NEOPETS_TRACE_PLACE': '10:0,19;140:0,7.8;700:6,2.6;800:-6,2.3;1150:0,19', 'NEOPETS_TRACE_FACE': '10:0,30;140:0,10;700:6,4;800:-6,4;1150:0,30', 'NEOPETS_TRACE_STICK': '12:1,0;120:0,0;170:1,0;600:0,0;1160:1,0;1300:0,0', 'NEOPETS_TRACE_SQUARE': '160,640,820,900', 'NEOPETS_TRACE_ATTACK': '720'}, puzzles_solved),
     ("building kits of the user's: the hero walks into a house of one disc world's kit pieces through its door gap and is stopped by its back and side walls inside, and by a wall from outside (roadmap part 56)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 56; the kit pieces are a disc world's scenery grouped by their shapes, each made solid by a box round it: not in the original game)", 900, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'kits'), 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_PLACE': f"30:0,-14;630:{-kit_house()[1]['side_out'] - 8:.2f},0", 'NEOPETS_TRACE_TOWARD': '31:0,40;330:40,0'}, kit_house_walked),
     ("building kits in the editor: the Project's kits read, a kit wall snapping end to end, corner to corner after a quarter turn, back after a small drag and not with kit snapping off, and one placed from the Walls folder solid and square (roadmap part 56)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 56; the kits, their snap points and the snapping are this build's own)", 0, 91001, ['--level-script', 'kits'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'kits')}, kits_snapped),
+    ("favourites and copies of the level's own things: a placed object and a scenery piece of Meridell Village each in the Inspector's Model section with their name, world and size, put in Favourites, saved together as a prefab, copied to the clipboard and duplicated, a kit wall's duplicate solid by its box (report 405)", "this build's own level editor (docs/LEVEL-EDITOR.md parts 25, 33 and 56; the favourites, prefabs and copies are this build's own)", 0, 1023, ['--level-script', 'r405'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'r405'), 'NEOPETS_NO_MOVIES': '1'}, favourites_and_copies),
     ("rocks in the editor's kits: the Project's Rocks folder lists a world's rocks and boulders, and a boulder put past a kit wall's end neither snaps nor is snapped to (report 395)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 56; which pieces are rocks is this build's own grouping by shape and picture)", 0, 91001, ['--level-script', 'rocks'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'rocks')}, rocks_lie),
     ("enemies on a land's open ground (roadmap part 61): a spawner on Meridell Village's grass that no walking mesh holds brings two bandits that come at the hero, one over the inn brings four that all reach him in its yard (none inside its walls), and god mode puts the hero back on the road from the river", "the game's enemies (SPEC-0029, SPEC-0038 and SPEC-0056: their walk on the walking mesh, and with no mesh straight at the goal) on the game's land (SPEC-0018); the spawn places on open ground in the hero's sight, the way off the mesh round what blocks it and god mode's dry ground are this build's own level editor (docs/EDITOR-ROADMAP.md part 61)", 0, 91000, ['--level-script', 'open_ground'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'open_ground'), 'NEOPETS_TRACE_EVENTS': '1'}, open_ground_fought),
     ("shops brought in (roadmap part 60): Fyora's Palace Gardens' land made into a world of the user's with its two stalls' stock at the game's prices in shop pieces, and a Red Juppie bought from it", "the game's shops (SPEC-0050 section 8: a shop's stock is its world's items for sale; section 3: the Buy prompt and its rules; section 10: the act 2 stalls of pack 1300) in this build's own level editor (docs/EDITOR-ROADMAP.md part 60; the shop pieces round the stock and their keepers are this build's own)", 0, 91000, ['--level-script', 'shop_import'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'shop_import'), 'NEOPETS_TRACE_EVENTS': '1'}, shop_imported),

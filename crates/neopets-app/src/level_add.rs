@@ -221,9 +221,9 @@ pub(crate) fn recent_text(old: &str, recent: &[Used]) -> String {
     s
 }
 
-/// Where the recent list is kept: the editor's settings file; in a test's run (a level script) a file beside the
-/// test's own levels (NEOPETS_LEVELS_DIR, a scenario's folder), or nowhere without one (the user's settings are left
-/// alone, as the grid's are).
+/// Where the recent list (and since report 405 the favourites) is kept: the editor's settings file; in a test's run
+/// (a level script) a file beside the test's own levels (NEOPETS_LEVELS_DIR, a scenario's folder), or nowhere without
+/// one (the user's settings are left alone, as the grid's are).
 fn recent_path() -> Option<std::path::PathBuf> {
     match (crate::level_editor::scripted(), std::env::var_os("NEOPETS_LEVELS_DIR")) {
         (false, _) => Some(std::path::PathBuf::from(SETTINGS_FILE)),
@@ -327,13 +327,15 @@ fn in_folder(f: usize, e: &Entry, here: u32) -> bool {
     }
 }
 
-/// A favourite as its settings line (`favourite model P O`, `favourite character R O`, `favourite item I`).
+/// A favourite as its settings line (`favourite model P O`, `favourite character R O`, `favourite item I`, and since
+/// report 405 `favourite scenery P T L N` and `favourite near P X Z R`).
 fn favourite_line(t: &Thing) -> Option<String> {
     match *t {
         Thing::Model { pack, object } => Some(format!("favourite model {pack} {object}")),
         Thing::Character { region, ordinal } => Some(format!("favourite character {region} {ordinal}")),
         Thing::Item { id } => Some(format!("favourite item {id}")),
-        Thing::Scenery { .. } | Thing::SceneryNear { .. } => None,
+        Thing::Scenery { pack, tree, leaf, piece } => Some(format!("favourite scenery {pack} {tree} {leaf} {piece}")),
+        Thing::SceneryNear { pack, at, radius } => Some(format!("favourite near {pack} {} {} {radius}", at[0], at[1])),
     }
 }
 
@@ -343,10 +345,19 @@ pub(crate) fn parse_favourites(text: &str) -> Vec<Thing> {
     for line in text.lines() {
         let w: Vec<&str> = line.split_whitespace().collect();
         let num = |k: usize| w.get(k).and_then(|x| x.parse::<u32>().ok());
+        let real = |k: usize| w.get(k).and_then(|x| x.parse::<f32>().ok()).filter(|v| v.is_finite());
         let thing = match (w.first().copied(), w.get(1).copied(), num(2), num(3), w.len()) {
             (Some("favourite"), Some("model"), Some(pack), Some(object), 4) => Thing::Model { pack, object },
             (Some("favourite"), Some("character"), Some(region), Some(ordinal), 4) => Thing::Character { region, ordinal },
             (Some("favourite"), Some("item"), Some(id), None, 3) => Thing::Item { id },
+            (Some("favourite"), Some("scenery"), Some(pack), Some(tree), 6) => match (num(4), num(5)) {
+                (Some(leaf), Some(piece)) => Thing::Scenery { pack, tree, leaf, piece },
+                _ => continue,
+            },
+            (Some("favourite"), Some("near"), Some(pack), _, 6) => match (real(3), real(4), real(5)) {
+                (Some(x), Some(z), Some(radius)) => Thing::SceneryNear { pack, at: [x, z], radius },
+                _ => continue,
+            },
             _ => continue,
         };
         if !out.contains(&thing) {
@@ -1020,6 +1031,24 @@ impl AddWindow {
         self.world_names.iter().find(|x| x.0 == w).map_or_else(|| format!("world {w}"), |x| x.1.clone())
     }
 
+    /// A world's name as the folders begin their names with it ("Meridell Village"), or "World N".
+    fn area_of(&self, w: u32) -> String {
+        self.world_names.iter().find(|x| x.0 == w).map_or_else(|| format!("World {w}"), |x| x.1.clone())
+    }
+
+    /// Report 405: a world's name and number as the Inspector's Model section says where a thing is from.
+    pub(crate) fn world_said(&self, w: u32) -> String {
+        match self.world_names.iter().find(|x| x.0 == w) {
+            Some(x) => format!("{} (world {w})", x.1),
+            None => format!("World {w}"),
+        }
+    }
+
+    /// Report 405: a thing's name as the Project panel's folders list it (by its numbers while they are still read).
+    pub(crate) fn thing_name(&self, t: &Thing) -> String {
+        self.thing_entry(t).name
+    }
+
     /// The World filter set (None: any world), the tiles found again.
     fn set_world(&mut self, w: Option<u32>) {
         self.world = w;
@@ -1147,14 +1176,19 @@ impl AddWindow {
         let list = match t {
             Thing::Character { .. } => &self.lists[0],
             Thing::Item { .. } => &self.lists[2],
+            // A kit piece of a world's scenery (part 56) is named in the Kits folder.
+            Thing::Scenery { .. } | Thing::SceneryNear { .. } => &self.lists[KIT_LIST],
             _ => &self.lists[1],
         };
-        list.iter().find(|e| e.thing == *t).cloned().unwrap_or_else(|| {
+        let plain = |e: &&Entry| e.file.is_none() && e.plant.is_none() && e.effect.is_none() && e.ground.is_none() && e.sound.is_none();
+        list.iter().filter(plain).find(|e| e.thing == *t).cloned().unwrap_or_else(|| {
+            // Report 405: a piece of a world's scenery is named by its world, as the Models folder names a world's models.
             let (name, detail) = match *t {
                 Thing::Model { pack, object } => (format!("World {pack}, object {object}"), format!("world {pack}")),
                 Thing::Character { region, ordinal } => (format!("A character of region {region}"), format!("record {ordinal}")),
                 Thing::Item { id } => (format!("Item {id}"), format!("item {id}")),
-                Thing::Scenery { pack, .. } | Thing::SceneryNear { pack, .. } => (format!("Scenery of world {pack}"), String::new()),
+                Thing::Scenery { pack, tree, leaf, piece } => (format!("{}, scenery {tree}.{leaf}.{piece}", self.area_of(pack)), format!("world {pack}")),
+                Thing::SceneryNear { pack, at, .. } => (format!("{}, scenery near {:.0} {:.0}", self.area_of(pack), at[0], at[1]), format!("world {pack}")),
             };
             Entry { name, detail, thing: t.clone(), group: None, file: None, plant: None, effect: None, ground: None, sound: None }
         })
@@ -1206,22 +1240,24 @@ impl AddWindow {
 
     /// A thing put in the Favourites folder, or taken out of it, and the settings file written.
     fn toggle_favourite(&mut self, t: &Thing) {
-        let name = self.name_of(t).map_or_else(|| "It".to_string(), str::to_string);
+        let name = self.thing_name(t);
         if let Some(k) = self.favourites.iter().position(|f| f == t) {
             self.favourites.remove(k);
             self.note = format!("{name} taken out of Favourites");
         } else if favourite_line(t).is_some() {
             self.favourites.push(t.clone());
-            self.note = format!("{name} put in Favourites (the star on its tile, or a right click, takes it out)");
+            self.note = format!("{name} put in Favourites (the star on its tile, a right click on it, or the Inspector's Favourite takes it out)");
         }
         self.lists[3] = self.favourite_entries();
         if self.folder == FAVOURITES {
             self.refilter();
         }
-        let old = std::fs::read_to_string(SETTINGS_FILE).unwrap_or_default();
+        // A test's run keeps its own (report 405: a script's `favourite` leaves the user's alone).
+        let Some(path) = recent_path() else { return };
+        let old = std::fs::read_to_string(&path).unwrap_or_default();
         let text = favourites_text(&old, &self.favourites);
-        if let Err(e) = std::fs::create_dir_all("private").and_then(|_| std::fs::write(SETTINGS_FILE, text)) {
-            self.note = format!("Couldn't save the favourites to {SETTINGS_FILE}: {e}");
+        if let Err(e) = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| std::fs::write(&path, text)) {
+            self.note = format!("Couldn't save the favourites to {}: {e}", path.display());
         }
     }
 
@@ -1280,7 +1316,7 @@ impl AddWindow {
             return;
         }
         self.started = true;
-        self.favourites = parse_favourites(&std::fs::read_to_string(SETTINGS_FILE).unwrap_or_default());
+        self.favourites = parse_favourites(&recent_path().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default());
         self.lists[2] = (0..1024u16)
             .filter_map(|id| {
                 let name = play.debug_item_name(id)?;
@@ -1968,6 +2004,18 @@ pub fn add_input(
     if (renamed || win.lists[9].len() != sounds) && win.name_sounds(&ed.sound_names) && (win.folder == SOUNDS || win.searching) {
         win.refilter();
     }
+    // Report 405: the kit pieces found so far, for the editor (the level's own pieces are kit pieces too).
+    if win.kit_kinds.len() != ed.panel_kits.len() {
+        ed.panel_kits = win.kit_kinds.iter().map(|(l, (k, _))| (*l, *k)).collect();
+    }
+    // Report 405: the Inspector's Favourite button, once the favourites have been read (they are written back whole).
+    if win.started {
+        if let Some(t) = ed.favourite_ask.take() {
+            win.toggle_favourite(&t);
+            let note = win.note.clone();
+            ed.say(note);
+        }
+    }
     if std::mem::take(&mut ed.prefabs_changed) || (win.started && win.lists[4].is_empty() && win.lists[5].is_empty() && !win.files_read) {
         win.files_read = true;
         win.read_files();
@@ -2394,7 +2442,7 @@ pub fn add_show(
                 None => format!("{}  ({})  double-click or drag it into the scene to add it; its star or a right click makes it a favourite", e.name, e.detail),
             }
         } else if win.view.is_empty() && win.filter.is_empty() && win.folder == PREFABS {
-            "No prefabs yet: pick some of your pieces and press Save as prefab in the Inspector".to_string()
+            "No prefabs yet: pick some things (your pieces, or the level's own models and scenery) and press Save as prefab in the Inspector".to_string()
         } else if win.view.is_empty() && win.filter.is_empty() && win.folder == WORLD_FILES {
             format!("No world files yet: Export world in the Inspector's World section writes one ({})", crate::level_editor::world_folder().display())
         } else {
@@ -2881,6 +2929,26 @@ mod tests {
         assert!(w.is_favourite(&favs[2]) && !w.is_favourite(&Thing::Item { id: 99 }));
         assert_eq!(folder_list(FAVOURITES), 3);
         assert_eq!(FOLDERS[FIRST].0, "This world");
+    }
+
+    #[test]
+    fn a_scenery_piece_can_be_a_favourite() {
+        // Report 405: a piece of a world's scenery and a copy of what stands round a point are kept as favourites too,
+        // with the others, each once; a broken line is left out.
+        let favs = vec![Thing::Scenery { pack: 1023, tree: 0, leaf: 3274560, piece: 2 }, Thing::SceneryNear { pack: 909, at: [12.5, -3.0], radius: 4.0 }, Thing::Item { id: 7 }];
+        let text = favourites_text("", &favs);
+        assert!(text.contains("favourite scenery 1023 0 3274560 2\nfavourite near 909 12.5 -3 4\nfavourite item 7\n"), "{text}");
+        assert_eq!(parse_favourites(&text), favs);
+        assert_eq!(parse_favourites("favourite scenery 1023 0 3274560\nfavourite near 909 x 1 2\nfavourite near 909 NaN 1 2\n"), Vec::<Thing>::new());
+        // Named by the Kits folder's entry when it is a kit piece, else by its world.
+        let mut w = AddWindow { favourites: favs.clone(), ..Default::default() };
+        w.world_names = vec![(1023, "Meridell Village".into())];
+        assert_eq!(w.thing_name(&favs[0]), "Meridell Village, scenery 0.3274560.2");
+        assert_eq!(w.thing_name(&favs[1]), "World 909, scenery near 12 -3");
+        w.lists[KIT_LIST] = vec![Entry { name: "Meridell Village: rock 1".into(), detail: String::new(), thing: favs[0].clone(), group: None, file: None, plant: None, effect: None, ground: None, sound: None }];
+        assert_eq!(w.thing_name(&favs[0]), "Meridell Village: rock 1");
+        assert_eq!(w.world_said(1023), "Meridell Village (world 1023)");
+        assert_eq!(w.world_said(909), "World 909");
     }
 
     #[test]
