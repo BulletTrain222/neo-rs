@@ -184,6 +184,18 @@ pub struct World {
     pub event_haze: Option<neopets_sim::level_edit::Haze>,
     pub user_look: Option<(Option<u32>, Option<neopets_sim::level_edit::Haze>)>,
     pub added_moves: Vec<quests::AddedMove>,
+    /// The level's movers (docs/EDITOR-ROADMAP.md part 45), their runs this visit and the places their things rest at
+    /// (as their lines put them); each of `user_solids`' piece id (an added thing's own id for its box); the added
+    /// models' clips set going by `animate` (SPEC-0028 section 7.1's states), with the transform each is drawn with
+    /// while its clip poses it; and each of `user_models`' added model id, with whether only its own clip moves it
+    /// (the game's carry rides it; this build's rigid carry rides the rest).
+    pub user_movers: std::collections::BTreeMap<u32, neopets_sim::level_edit::Mover>,
+    pub mover_runs: std::collections::BTreeMap<u32, neopets_sim::level_edit::MoverRun>,
+    pub mover_rests: std::collections::BTreeMap<u32, neopets_sim::level_edit::Place>,
+    pub user_solid_ids: Vec<u32>,
+    pub added_anims: std::collections::BTreeMap<u32, neopets_sim::object::ObjAnim>,
+    pub added_posed: std::collections::BTreeMap<u32, [f32; 16]>,
+    pub user_model_ids: Vec<(u32, bool)>,
     /// How many of `ambients` are the world's own (the points' looping sounds come after them).
     pub own_ambients: Option<usize>,
     /// How many of `panels`, `rails`, `grab_lines` and `aim_targets` are the world's own: the level's climbing pieces'
@@ -504,6 +516,13 @@ impl World {
             event_haze: None,
             user_look: None,
             added_moves: Vec::new(),
+            user_movers: Default::default(),
+            mover_runs: Default::default(),
+            mover_rests: Default::default(),
+            user_solid_ids: Vec::new(),
+            added_anims: Default::default(),
+            added_posed: Default::default(),
+            user_model_ids: Vec::new(),
             own_ambients: None,
             own_climbs: None,
             user_climbs: Vec::new(),
@@ -717,6 +736,13 @@ impl World {
             event_haze: None,
             user_look: None,
             added_moves: Vec::new(),
+            user_movers: Default::default(),
+            mover_runs: Default::default(),
+            mover_rests: Default::default(),
+            user_solid_ids: Vec::new(),
+            added_anims: Default::default(),
+            added_posed: Default::default(),
+            user_model_ids: Vec::new(),
             own_ambients: None,
             own_climbs: None,
             user_climbs: Vec::new(),
@@ -1330,6 +1356,7 @@ impl World {
             println!("      level edits of {}: {}", self.pack, edits_summary(edits));
         }
         self.user_solids = edits.pieces.values().filter_map(|p| if let Piece::Solid(s) = p { Some(*s) } else { None }).collect();
+        self.user_solid_ids = edits.pieces.iter().filter_map(|(&id, p)| matches!(p, Piece::Solid(_)).then_some(id)).collect();
         self.user_boxes = self.user_solids.iter().flat_map(|s| s.boxes()).collect();
         // The added things' boxes come back with the next tick's `user_models_step`.
         self.added_solids.clear();
@@ -1394,6 +1421,27 @@ impl World {
             .collect();
         self.anim_names = edits.anim_names.clone();
         self.added = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Added(a) = p { Some((id, a.clone())) } else { None }).collect();
+        // Part 45: the movers (a run kept while its mover stays as it was), where their things rest, and the added
+        // models' clips (kept while the model stays).
+        let movers: std::collections::BTreeMap<u32, neopets_sim::level_edit::Mover> = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Mover(m) = p { Some((id, m.clone())) } else { None }).collect();
+        let old = std::mem::take(&mut self.user_movers);
+        self.mover_runs.retain(|id, _| old.get(id).is_some_and(|m| movers.get(id) == Some(m)));
+        for (id, m) in &movers {
+            self.mover_runs.entry(*id).or_insert_with(|| m.run());
+        }
+        self.mover_rests = movers
+            .values()
+            .flat_map(|m| m.things.iter())
+            .filter_map(|t| match edits.pieces.get(t) {
+                Some(Piece::Added(a)) => Some((*t, a.place)),
+                Some(Piece::Solid(s)) => Some((*t, s.place)),
+                Some(Piece::Effect(e)) => Some((*t, e.place)),
+                _ => None,
+            })
+            .collect();
+        self.user_movers = movers;
+        let added = &self.added;
+        self.added_anims.retain(|id, _| added.contains_key(id));
         // The boss pieces: each boss stands as an added character of its own record (play/quests.rs).
         self.user_bosses = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Boss(b) = p { Some((id, *b)) } else { None }).collect();
         for (&id, b) in &self.user_bosses {
@@ -2588,6 +2636,9 @@ pub struct Player {
     /// The hero's ground object on the last tick (SPEC-0018 riding): world, object index, its
     /// rotation and translation then.
     pub ride: Option<(u32, usize, neopets_sim::ride::Quat, [f32; 3])>,
+    /// The level editor's moving thing he stood on last tick (docs/EDITOR-ROADMAP.md part 45): world, piece id and its
+    /// transform then.
+    pub user_ride: Option<(u32, u32, [f32; 16])>,
     /// The Rope Gun (SPEC-0036 Right-stick aim mode; SPEC-0033 State 27): the aim mode, the
     /// world's rope manager, state 27's phases and the right stick's converted Y this tick.
     pub aim: neopets_sim::rope::AimMode,
@@ -4075,6 +4126,7 @@ impl Play {
                 face_count: 0,
                 stick_centred: true,
                 ride: None,
+                user_ride: None,
                 aim: Default::default(),
                 aim_view: neopets_sim::aimview::AimView { lock_scale: 0.6, ..Default::default() },
                 rope_hero: None,
@@ -13009,6 +13061,81 @@ impl Play {
             }
         }
         self.player.ride = now.map(|(o, m)| (pack, o, neopets_sim::ride::rotation_of(&m), [m[12], m[13], m[14]]));
+        // Part 45: off the disc's moving objects, the level editor's moving things carry him.
+        if now.is_some() {
+            self.player.user_ride = None;
+        } else if !quests::is_user_world(pack) && self.world.user_movers.is_empty() && self.world.added_anims.is_empty() && self.world.added_moves.is_empty() {
+            self.player.user_ride = None;
+        } else {
+            self.user_ride_step(&hit);
+        }
+    }
+
+    /// Riding the level editor's moving things (docs/EDITOR-ROADMAP.md part 45): a solid or an added thing's box a mover
+    /// carries, or an added model's own floors as a mover, a `move` or its own clip moves it. The moving thing whose top
+    /// the probe found under the hero is his ground owner (one that doesn't move is only ground: the platform
+    /// constraint isn't put on him there); while it stays his owner and he stands on it (0.25 or less above it, as the
+    /// disc's riding), he is carried by its change since the last tick: a model only its own clip moves by the game's
+    /// carry (SPEC-0018, as the disc's animated objects carry him: x and z clamped to 1.5, its translation's rise for
+    /// the platform constraint), and the rest by this build's rigid carry (`ride::carry_rigid`: round a turning one
+    /// too, the rise under his feet for the constraint).
+    fn user_ride_step(&mut self, hit: &ProbeHit) {
+        let pack = self.world.pack;
+        let p = self.player.loco.position();
+        let c = p[1] + 2.5;
+        let on = |h: f32| hit.found && hit.kind != Some(2) && (h - hit.height).abs() < 1e-3;
+        let w = &self.world;
+        // What moves: the movers' things, the things a `move` moves, the models their own clips pose.
+        let moving = |id: &u32| w.user_movers.values().any(|m| m.things.contains(id)) || w.added_moves.iter().any(|m| m.id == *id) || w.added_posed.contains_key(id);
+        // (the owner's id, its transform now, whether only its own clip moves it).
+        let mut owner: Option<(u32, [f32; 16], bool)> = None;
+        for (k, s) in w.user_solids.iter().enumerate() {
+            if s.top(p[0], p[2], c).is_some_and(|t| on(t.0)) {
+                owner = w.user_solid_ids.get(k).filter(|id| moving(id)).map(|&id| (id, s.place.matrix(), false));
+                break;
+            }
+        }
+        if owner.is_none() {
+            for (k, (pose, s)) in w.user_models.iter().enumerate() {
+                if s.floor.as_ref().and_then(|f| f.probe(p[0], p[2], c, pose)).is_some_and(|h| on(h.height)) {
+                    owner = w.user_model_ids.get(k).filter(|(id, _)| moving(id)).map(|&(id, clip)| match w.added_posed.get(&id) {
+                        Some(m) if clip => (id, *m, true),
+                        _ => (id, pose.current, false),
+                    });
+                    break;
+                }
+            }
+        }
+        let owner = owner.filter(|o| o.0 != 0);
+        if let (Some((id, m, clip)), Some((wp, po, prev))) = (owner, self.player.user_ride) {
+            if wp == pack && po == id {
+                let facing = self.player.loco.facing;
+                let (d, f, dy) = if clip {
+                    let (d, f) = neopets_sim::ride::carry(p, facing, &m, neopets_sim::ride::rotation_of(&prev), [prev[12], prev[13], prev[14]], false);
+                    (d, f, m[13] - prev[13])
+                } else {
+                    let (d, f) = neopets_sim::ride::carry_rigid(p, facing, &m, &prev);
+                    (d, f, d[1])
+                };
+                self.player.loco.body.platform_dy = Some(dy);
+                if self.player.loco.body.gap <= 0.25 {
+                    self.player.loco.body.position[0] += d[0];
+                    self.player.loco.body.position[2] += d[2];
+                    if (f[0] - facing[0]).abs() + (f[2] - facing[2]).abs() > 1e-6 {
+                        let l = f[0].hypot(f[2]);
+                        if l > 1e-4 {
+                            self.player.loco.facing = [f[0] / l, 0.0, f[2] / l];
+                            self.player.loco.target = self.player.loco.facing;
+                        }
+                    }
+                }
+            } else {
+                self.player.loco.body.platform_dy = Some(0.0);
+            }
+        } else if owner.is_some() {
+            self.player.loco.body.platform_dy = Some(0.0);
+        }
+        self.player.user_ride = owner.map(|(id, m, _)| (pack, id, m));
     }
 
     /// Developer menu: wear body item `id` (its hero's body entry), whatever its id: the other

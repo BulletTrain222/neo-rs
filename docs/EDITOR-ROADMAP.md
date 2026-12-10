@@ -208,7 +208,7 @@ Status: built 2026-12-10 (docs/LEVEL-EDITOR.md part 41: `musiczone`; `music KEY|
 - **Checked by:** traces of the music changing and sounds starting and stopping; the user listens once by hand.
 
 ### 42. Navigation mesh for the user's worlds (world building)
-Status: to do.
+Status: built 2026-12-10 (docs/LEVEL-EDITOR.md part 42: the user's flat world's walking meshes made from its floor, hills, sculpted ground, rocks, solids and ramps whenever they change, walked by the game's navigation step; the Scene bar's Nav; `--level-check` of walks with no way; the `nav` script words). Not verified: worlds on a disc world's land (they keep its meshes), added models' walls, flyers' meshes, enemies traced on a user's mesh.
 
 - **The mesh.** The user's flat or sculpted world gets a navigation mesh, built when the user saves from:
   - its floor and terrain;
@@ -217,7 +217,7 @@ Status: to do.
 - **Checked by:** a trace of a walker routing through a maze of solids.
 
 ### 43. Hierarchy groups and layers (workflow)
-Status: to do.
+Status: built 2026-12-10 (docs/LEVEL-EDITOR.md part 43: `group` and `editor` lines; the Hierarchy's tree with eye, lock and fold, rows dragged into groups, renames in place, Ctrl+G, a search by words; the Scene bar's Layers menu). Not verified: by hand with the mouse. Copies, prefabs and paste don't carry groups.
 
 - **Groups:** folders of pieces, renamed in place, dragged into groups.
 - **Per item:** lock and hide.
@@ -227,7 +227,7 @@ Status: to do.
 - **Checked by:** pictures, and a round trip of the format.
 
 ### 44. Asset browser, second round (workflow)
-Status: to do.
+Status: built 2026-12-10 (docs/LEVEL-EDITOR.md part 44: All folders, Solid and World on the Project bar; the Recent folder kept in the editor's settings; a bigger turning preview on a tile rested on; a see-through ghost while dragging and stamping; Stamp; the folder tree scrolls). Not verified: by hand with the mouse, the preview and ghost of characters, items, effects and textures.
 
 - **Finding things:**
   - search across every folder;

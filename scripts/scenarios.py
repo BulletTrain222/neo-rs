@@ -686,6 +686,13 @@ TEST_LEVELS = {
                       'point 1 at 5 0 0 sound 0 bank 405 radius 30 inner 5\npoint 2 at -5 0 0\n'
                       'musiczone 3 18 at 0 0 30 size 20 6 20\n'
                       'event 5 enter once do sound 142; sound 0 1 bank 405 stop; sound 4 bank 426 loop; music off; sting 3'},
+    # The Hierarchy's groups (docs/EDITOR-ROADMAP.md part 43): Stalls (a skeleton and a box) in Market with a locked
+    # ramp, an event at the top and a box hidden in the editor's view.
+    'groups': {91000: 'name "Groups"\nstart at 0 0 0\ngroup 20 "Market"\ngroup 21 "Stalls" in 20\n'
+                      'add 1 character 754 0 at 6 0 10\neditor 1 in 21\nsolid 2 box at -6 0 10 size 3 2 3\neditor 2 in 21\n'
+                      'solid 3 ramp at 0 0 20 size 4 2 6\neditor 3 in 20 lock\n'
+                      'event 4 box at 0 0 -10 size 4 3 4 do text "Hi"\nname 4 "Gate event"\n'
+                      'solid 6 box at 10 0 -5 size 2 2 2\neditor 6 hide'},
     'playtest': {91000: 'name "Test"\nstart at 0 0 0\npoint 1 at 20 0 10 turn 90 0 0\n'
                         'event 2 enter once do set coins 3; quest "Bell" "Ring the bell"; timer bell 30; counter coins "Coins" of 5\n'
                         'event 3 box at 60 0 60 size 4 3 4 do add coins 1; flag 300 on\n'
@@ -745,10 +752,43 @@ TEST_LEVELS = {
                         'climbwall 4 solid at 60 0 12 turn 180 0 0 size 6 8 3\ngrabline 5 at 90 5 4 size 0.5 0.5 20\n'
                         'solid 6 box at 120 0 0 size 8 8 8\nsolid 7 box at 120 0 28 size 8 8 8\nanchor 8 at 120 20 27\n'
                         'climbwall 10 ceiling solid at 150 5 10 size 6 1 6'},
+    # Movers of the user's (docs/EDITOR-ROADMAP.md part 45), one after another: the hero dropped on a platform that
+    # slides 10 out and back, a lift that takes him up 6 and down again, a turntable turning him round, a plank swinging
+    # under him, then walked at a gate an event area opens. World 91001 (its own scenario, in a window: an added disc
+    # model's clip is read with its model): a Bogshot Swamp lily pad (735 29) whose clip takes it 10 along z and 5 down and back, the hero put on it, then its own clip looped by an event the
+    # script fires.
+    'movers': {909: 'event 1 enter once ever do go 91000 0',
+               91000: 'name "Works"\nstart at 0 0 0\n'
+                      'solid 1 box at 0 2 20 size 4 0.5 4\nmover 2 slide 10 0 0 4 pause 1 things 1 off at 0 2 20\npoint 11 at 0 4 20\n'
+                      'solid 3 box at 20 0 20 size 4 0.5 4\nmover 4 slide 0 6 0 3 pause 1 smooth things 3 off at 20 0 20\npoint 13 at 20 3 20\n'
+                      'solid 5 cylinder at 40 1 20 size 8 0.5 8\nmover 6 turn 360 8 loop things 5 off at 40 1 20\npoint 15 at 42.5 3.5 20\n'
+                      'solid 7 box at 60 1 20 size 2 0.5 6\nmover 8 swing 15 4 things 7 at 60 6 20\npoint 17 at 60 3.5 20\n'
+                      'solid 9 box at 0 0 40 size 6 4 0.5\nmover 10 slide 0 4.5 0 1 once things 9 off at 0 0 40\npoint 19 at 0 0 30\npoint 18 at 0 0 48\n'
+                      'event 21 box at 0 0 36 size 6 3 4 once do mover 10 start wait; set gate 1\n'
+                      'event 30 enter once do drop 11; wait 1.5; mover 2 start; wait 10; drop 13; wait 1.5; mover 4 start wait; wait 4.5; '
+                      'drop 15; wait 1.5; mover 6 start; wait 5; drop 17; wait 4; drop 19; wait 1; walk hero 18',
+               91001: 'name "Clip"\nstart at 0 0 -10\nadd 20 model 735 29 at 0 6 20\nevent 30 box at 0 0 -40 size 2 2 2 do animate 20 loop'},
+    # The Project panel's second round (part 44): an empty world to place in.
+    'browser': {91000: 'name "Browser"\nstart at 0 0 -12\n'},
+}
+
+# The editor's own settings file a scenario's levels folder starts with (`level-editor.txt`, where a script's run
+# keeps the Project's recent list, part 44), by folder: another setting's line and one recent thing.
+TEST_SETTINGS = {
+    'browser': "# The level editor's own settings (this build's, not the game's).\ngrid_step 2\nrecent item 47\n",
 }
 
 # Level scripts (`--level-script`) the editor's scenarios run, by name.
 EDITOR_SCRIPTS = {
+    # Part 45: an added disc model looping its own clip, the hero put on it (the movers' world 91001).
+    'movers-clip': '''world open 91001
+play
+wait 1
+hero to 0 6.5 20
+wait 1.5
+fire 30
+movers\nwait 0.25\nmovers\nwait 0.25\nmovers\nwait 0.25\nmovers\nwait 0.25\nmovers\nwait 0.25\nmovers\nwait 0.25\nmovers\nwait 0.25\nmovers\nwait 0.25\nmovers\nwait 0.25\nmovers\nwait 0.25\nmovers\nwait 0.25\nmovers\nwait 0.25\nmovers\nwait 0.25\nmovers\nwait 0.25\nmovers\nwait 0.25\nmovers\nwait 0.25\nmovers\nwait 0.25\nmovers\nwait 0.25\nmovers\nwait 0.25\nmovers\nwait 0.25\nmovers\nwait 0.25\nmovers\nwait 0.25\nmovers\nwait 0.25\nmovers\nwait 0.25\nmovers
+''',
     'terrain': '''world open 91000
 sculpt spacing 2
 sculpt size 30
@@ -961,6 +1001,147 @@ sounds
 musiczone
 wait 1
 ''',
+    'groups': '''world open 91000
+god on
+view all
+wait 2
+characters
+hierarchy
+shot private/shots/p43_tree.png
+# A row dragged onto a group: event 4 into Market.
+at 0.06 0.1037
+down
+at 0.06 0.1222
+at 0.06 0.1407
+up
+wait 1
+hierarchy
+# The eye of group 21 (Stalls), clicked.
+at 0.006 0.1778
+down
+up
+wait 1
+hierarchy
+characters
+search box
+hierarchy
+shot private/shots/p43_search.png
+search hidden
+hierarchy
+search
+pick 4
+pick also 3
+group new Gate
+hierarchy
+undo
+hierarchy
+redo
+group pick 22
+key Delete
+wait 1
+hierarchy
+undo
+wait 1
+hierarchy
+ungroup 22
+hierarchy
+undo
+rename 20 Bazaar
+lock 4 on
+group pick 21
+key F2
+type Tents
+wait 1
+shot private/shots/p43_rename.png
+key Enter
+layer hide solid
+layers
+layers menu on
+pick 3
+wait 1
+hierarchy
+shot private/shots/p43_layers.png
+layers menu off
+fold 20 on
+hierarchy
+fold 20 off
+play
+wait 3
+characters
+editor
+wait 2
+hierarchy
+characters
+layer show solid
+wait 1
+# Gate event dragged onto the world's row: out of its groups.
+at 0.06 0.2333
+down
+at 0.06 0.2
+at 0.06 0.0852
+up
+wait 1
+hierarchy
+''',
+    'browser': '''world open 91000
+view 0 12 -24 0 0 10
+wait 25
+add recent
+add everywhere on
+add search coin
+add print
+wait 2
+shot private/shots/p44_search.png
+add search
+add solid on
+add world 909
+add print
+add world list
+wait 2
+shot private/shots/p44_filter.png
+add world any
+add solid off
+add everywhere off
+project all worlds
+add pick 0
+add choose
+project effects
+add pick 0
+add choose
+project recent
+add recent
+wait 2
+shot private/shots/p44_recent.png
+project all worlds
+add hover 1
+wait 4
+shot private/shots/p44_hover.png
+wait 1
+shot private/shots/p44_hover2.png
+add hover off
+at 0.40 0.45
+add drag 2
+wait 3
+shot private/shots/p44_ghost.png
+add drop
+wait 1
+add pick 1
+add stamp on
+at 0.30 0.40
+down
+up
+at 0.42 0.33
+down
+up
+at 0.55 0.40
+down
+up
+at 0.47 0.52
+wait 3
+shot private/shots/p44_stamped.png
+add stamp off
+add recent
+''',
     'grounds': '''world open 91000
 texture look sand
 texture size 6
@@ -1075,6 +1256,96 @@ def sounds_named(out):
     first = re.search(r'add window: ([^\n]*)', out)
     if not first or not first.group(1).startswith('Waterfall | bank 405 sound 0, an area'):
         return f'the search for "water" lists {first.group(1) if first else "nothing"} first, not the sound named Waterfall'
+    return None
+
+
+def groups_checked(out):
+    """The Hierarchy's groups and layers: the file's groups shown as a tree (a hidden box's own hide, a locked ramp's
+    lock); a row dragged onto a group goes in it; a group's eye clicked hides what it holds (its skeleton gone from the
+    editor's world); a search by words keeps the rows found and the groups they are in; a group made of the pick, undone
+    and done again; a group picked and Deleted with its pieces, and undone; a group taken away (what it held to the
+    group it was in), undone; renamed by a script and in place (F2); a piece locked; the solids' layer hidden; a group
+    folded shut; in play the hidden skeleton is there (the game the same), and gone again back in the editor; a row
+    dragged onto the world's row goes to the top; and the file has the group and editor lines."""
+    W = '0 world 91000 "World 91000: Groups"'
+    box6, stalls, skel, box2 = '1 box 6 "Box 6" hide', '2 group 21 "Stalls" hide', '3 character 1 "C" hidden', '3 box 2 "Box 2" hidden'
+    want = [
+        [W, '1 event 4 "Gate event"', box6, '1 group 20 "Market"', '2 ramp 3 "Ramp 3" lock', '2 group 21 "Stalls"', '3 character 1 "C"', '3 box 2 "Box 2"'],
+        [W, box6, '1 group 20 "Market"', '2 ramp 3 "Ramp 3" lock', '2 event 4 "Gate event" picked', '2 group 21 "Stalls"', '3 character 1 "C"', '3 box 2 "Box 2"'],
+        [W, box6, '1 group 20 "Market"', '2 ramp 3 "Ramp 3" lock', '2 event 4 "Gate event" picked', stalls, skel, box2],
+        [W, box6, '1 group 20 "Market"', stalls, box2],
+        [W, box6, '1 group 20 "Market"', stalls, skel, box2],
+        [W, box6, '1 group 20 "Market"', stalls, skel, box2, '2 group 22 "Gate" picked', '3 ramp 3 "Ramp 3" lock picked', '3 event 4 "Gate event" picked'],
+        [W, box6, '1 group 20 "Market"', '2 ramp 3 "Ramp 3" lock picked', '2 event 4 "Gate event" picked', stalls, skel, box2],
+        [W, box6, '1 group 20 "Market"', stalls, skel, box2],
+        [W, box6, '1 group 20 "Market"', stalls, skel, box2, '2 group 22 "Gate"', '3 ramp 3 "Ramp 3" lock', '3 event 4 "Gate event"'],
+        [W, box6, '1 group 20 "Market"', '2 ramp 3 "Ramp 3" lock', '2 event 4 "Gate event"', stalls, skel, box2],
+        [W, box6, '1 group 20 "Bazaar"', '2 group 21 "Tents" hide', skel, box2, '2 group 22 "Gate"', '3 ramp 3 "Ramp 3" hidden lock picked', '3 event 4 "Gate event" lock'],
+        [W, box6, '1 group 20 "Bazaar" shut'],
+        [W, box6, '1 group 20 "Bazaar"', '2 group 21 "Tents" hide', skel, box2, '2 group 22 "Gate"', '3 ramp 3 "Ramp 3" hidden lock', '3 event 4 "Gate event" lock'],
+        [W, '1 event 4 "Gate event" lock picked', box6, '1 group 20 "Bazaar"', '2 group 21 "Tents" hide', skel, box2, '2 group 22 "Gate"', '3 ramp 3 "Ramp 3" lock'],
+    ]
+    got = [[re.sub(r'character 1 "[^"]*"', 'character 1 "C"', r) for r in re.findall(r'script: row ([^\n]*)', b)] for b in re.split(r'script: hierarchy \d+ rows[^\n]*', out)[1:]]
+    if len(got) != len(want):
+        return f'{len(got)} Hierarchy prints, not {len(want)}'
+    for k, (g, w) in enumerate(zip(got, want)):
+        if g != w:
+            return f'Hierarchy print {k + 1} is {g}, not {w}'
+    counts = re.findall(r'script: (\d+) characters in world 91000', out)
+    if counts != ['1', '0', '1', '0']:
+        return f'the characters standing were {counts}, not 1 in the editor, 0 with Stalls hidden, 1 in play and 0 back in the editor'
+    for p in [r'script: layer solid "Solids" 3 hidden', r'script: picture private/shots/p43_layers\.png']:
+        if not re.search(p, out):
+            return f'no {p}'
+    with open(os.path.join(LEVELS, 'groups', '91000.txt'), encoding='utf-8') as f:
+        lines = [l for l in f.read().splitlines() if l.startswith(('group ', 'editor '))]
+    file_want = ['group 20 "Bazaar"', 'group 21 "Tents" in 20 hide', 'group 22 "Gate" in 20', 'editor 1 in 21', 'editor 2 in 21', 'editor 3 in 22 lock', 'editor 4 lock', 'editor 6 hide']
+    if lines != file_want:
+        return f"the file's group and editor lines are {lines}, not {file_want}"
+    return None
+
+
+def browser_checked(out):
+    """The Project panel's second round (part 44): the recent list in the levels folder's settings file is read back
+    (the coin item it starts with); a search in every folder finds the coin item and the coin bushes, each saying its
+    folder; Solid with world 909 keeps that world's solid models only; each thing placed comes first in Recent, once,
+    and the file keeps the list with its other line; a tile dragged into the scene is placed there; and Stamp places
+    three copies at three spots."""
+    # The Project's lines and the actions after them, in the order they ran.
+    groups, said = [], []
+    for line, act in re.findall(r'add window: ([^\n]*)|NEOPETS_EDITOR_TEST: ([^;\n]*)', out):
+        if act:
+            groups.append((act.strip(), said))
+            said = []
+        else:
+            said.append(line.strip())
+    recents = [s for a, s in groups if a == 'add recent']
+    prints = [s for a, s in groups if a == 'add print']
+    if len(recents) != 3 or len(prints) != 2:
+        return f'{len(recents)} recent lists and {len(prints)} prints, not 3 and 2'
+    ends = [[r.split(' | ')[-1] for r in s] for s in recents]
+    if ends[0] != ['recent item 47']:
+        return f'the recent list read back is {ends[0]}, not the coin item the file starts with'
+    if len(ends[1]) != 3 or not re.fullmatch(r'recent effect \d+', ends[1][0]) or ends[1][1:] != ['recent model 699 0', 'recent item 47']:
+        return f'after a model and an effect the recent list is {ends[1]}'
+    if ends[2] != ['recent model 699 1', 'recent model 699 2', ends[1][0], 'recent model 699 0', 'recent item 47']:
+        return f'after a drop and three stamps the recent list is {ends[2]}'
+    if not prints[0] or not all(' | in ' in p for p in prints[0]) or not any(p.endswith('| item 47 | in Items') for p in prints[0]) or not any(re.search(r'coin bush \| .* \| in Plants$', p) for p in prints[0]):
+        return f'the search for "coin" in every folder lists {prints[0][:3]}'
+    if not prints[1] or not all(p.endswith('| in All worlds') and '| world 909,' in p for p in prints[1]):
+        return f'Solid and world 909 list {prints[1][:3]}'
+    if not re.search(r'NEOPETS_EDITOR_TEST: add stamp on; picked Some\("Added model \d+: object 2 of world 699"\)', out):
+        return 'the tile dragged (object 2 of world 699) was not placed where it was let go'
+    spots = [tuple(float(v) for v in m) for m in re.findall(r'NEOPETS_EDITOR_TEST: stamped [^;]*; picked Some\("Added model \d+: object 1 of world 699"\); places Piece\(\d+\) Some\(\(\[([-\d.]+), ([-\d.]+), ([-\d.]+)\]', out)]
+    if len(spots) != 3 or any(((a[0] - b[0]) ** 2 + (a[2] - b[2]) ** 2) ** 0.5 < 3 for k, a in enumerate(spots) for b in spots[k + 1:]):
+        return f'Stamp placed {spots}, not three copies of object 1 at three spots'
+    try:
+        with open(os.path.join(LEVELS, 'browser', 'level-editor.txt'), encoding='utf-8') as f:
+            kept = f.read().splitlines()
+    except OSError as e:
+        return f'no settings file: {e}'
+    if 'grid_step 2' not in kept or [k for k in kept if k.startswith('recent ')] != ends[2]:
+        return f'the settings file keeps {kept}'
     return None
 
 
@@ -1767,6 +2038,147 @@ def user_ceiling_crossed(out):
     return None
 
 
+def mover_lines(out):
+    """Each MOVERS trace line, or each run of the script's `movers` lines, as one string joined by '; '."""
+    lines = [m.group(1) for m in re.finditer(r'MOVERS tick \d+: (.*)', out)]
+    if lines:
+        return [(int(re.search(r'MOVERS tick (\d+)', m.group(0)).group(1)), m.group(1)) for m in re.finditer(r'MOVERS tick \d+: (.*)', out)]
+    runs, cur = [], None
+    for m in re.finditer(r'script: (hero at .* riding .*|mover \d+ at .*|animated \d+ .*)', out):
+        t = m.group(1)
+        if t.startswith('hero at'):
+            cur = [t]
+            runs.append(cur)
+        elif cur is not None:
+            cur.append(t)
+    return [(k, '; '.join(r)) for k, r in enumerate(runs)]
+
+
+def mover_rows(out):
+    """The hero (place, facing, gap, what he rides), each mover (how far along, its words) with its things' places
+    and turns, and each animated model (state, time, place), sample by sample."""
+    rows = []
+    for tick, text in mover_lines(out):
+        parts = text.split('; ')
+        h = re.match(r'hero at (\S+) (\S+) (\S+) facing (\S+) (\S+) gap (\S+) riding (\S+)', parts[0])
+        if not h:
+            continue
+        row = {'tick': tick, 'hero': tuple(float(h.group(i)) for i in (1, 2, 3)), 'facing': (float(h.group(4)), float(h.group(5))),
+               'gap': float(h.group(6)), 'riding': h.group(7), 'movers': {}, 'things': {}, 'anims': {}}
+        for p in parts[1:]:
+            mm = re.match(r'mover (\d+) at ([\d.]+)([^,]*)', p)
+            if mm:
+                row['movers'][mm.group(1)] = (float(mm.group(2)), mm.group(3).split())
+                for t in re.finditer(r', (\d+) at (\S+) (\S+) (\S+) turn (\S+) (\S+) (\S+)', p):
+                    row['things'][t.group(1)] = tuple(float(t.group(i)) for i in range(2, 8))
+            am = re.match(r'animated (\d+) state (\d+) time (\S+)(?: at (\S+) (\S+) (\S+))?', p)
+            if am:
+                row['anims'][am.group(1)] = (int(am.group(2)), float(am.group(3)), tuple(float(am.group(i)) for i in (4, 5, 6)) if am.group(4) else None)
+        rows.append(row)
+    return rows
+
+
+def movers_ridden(out):
+    """The hero carried by the user's movers: on the sliding platform his place on it held (to 0.2) while it slides 8
+    or more; on the lift his feet on its top (to 0.25) while it rises 5 or more and comes back down; on the turntable
+    his distance from its middle held (to 0.2) while it takes him 90 degrees or more round, his facing turned with him;
+    on the swinging plank his angle about its pivot the plank's (to 3 degrees) through 20 degrees or more of swing;
+    and the gate held shut until the event area under his feet opened it, then walked through."""
+    rows = mover_rows(out)
+    if not rows:
+        return 'no MOVERS lines'
+    # The samples he stands on thing t (his ground owner, 0.25 or less above it: a drop is still falling).
+    on = lambda t: [r for r in rows if r['riding'] == t and t in r['things'] and r['gap'] <= 0.25]
+    spread = lambda v: max(v) - min(v) if v else 0.0
+    # The sliding platform.
+    s = on('1')
+    if len(s) < 10:
+        return f'he rode the sliding platform in {len(s)} samples'
+    if spread([r['things']['1'][0] for r in s]) < 8:
+        return f"the sliding platform moved {spread([r['things']['1'][0] for r in s]):.2f} under him"
+    for k in (0, 2):
+        d = spread([r['hero'][k] - r['things']['1'][k] for r in s])
+        if d > 0.2:
+            return f"his place on the sliding platform changed by {d:.2f} along {'xz'[k // 2]}"
+    # The lift.
+    s = on('3')
+    ys = [r['things']['3'][1] for r in s]
+    if len(s) < 10 or spread(ys) < 5:
+        return f'he rode the lift in {len(s)} samples through {spread(ys):.2f}'
+    top = max(range(len(ys)), key=lambda i: ys[i])
+    if min(ys[top:]) > 0.5:
+        return f'the lift never took him back down (lowest after the top {min(ys[top:]):.2f})'
+    bad = [r for r in s if abs(r['hero'][1] - (r['things']['3'][1] + 0.5)) > 0.25]
+    if bad:
+        return f"his feet were {bad[0]['hero'][1] - bad[0]['things']['3'][1] - 0.5:+.2f} off the lift's top on tick {bad[0]['tick']}"
+    # The turntable.
+    s = on('5')
+    if len(s) < 8:
+        return f'he rode the turntable in {len(s)} samples'
+    r = [math.hypot(x['hero'][0] - 40, x['hero'][2] - 20) for x in s]
+    if spread(r) > 0.2:
+        return f'his distance from the turntable middle changed by {spread(r):.2f}'
+
+    def swept(angles):
+        total, last = 0.0, angles[0]
+        for a in angles[1:]:
+            total += (a - last + 180) % 360 - 180
+            last = a
+        return total
+    round_by = swept([math.degrees(math.atan2(x['hero'][2] - 20, x['hero'][0] - 40)) for x in s])
+    faced_by = swept([math.degrees(math.atan2(x['facing'][1], x['facing'][0])) for x in s])
+    if abs(round_by) < 90:
+        return f'the turntable took him {round_by:.0f} degrees round'
+    if abs(faced_by - round_by) > 15:
+        return f'he went {round_by:.0f} degrees round but his facing turned {faced_by:.0f}'
+    # The swinging plank.
+    s = on('7')
+    if len(s) < 8:
+        return f'he rode the swinging plank in {len(s)} samples'
+    plank = [math.degrees(math.atan2(x['things']['7'][2] - 20, 6 - x['things']['7'][1])) for x in s]
+    hero = [math.degrees(math.atan2(x['hero'][2] - 20, 6 - x['hero'][1])) for x in s]
+    if spread(plank) < 20:
+        return f'the plank swung {spread(plank):.1f} degrees under him'
+    if spread([a - b for a, b in zip(hero, plank)]) > 3:
+        return f"his angle about the pivot left the plank's by {spread([a - b for a, b in zip(hero, plank)]):.1f} degrees"
+    # The gate.
+    if not re.search(r'EVENT 21 of 91000', out):
+        return 'the gate area never fired'
+    shut = [x for x in rows if '9' in x['things'] and x['things']['9'][1] < 2]
+    past = [x for x in shut if x['hero'][2] > 40.3]
+    if past:
+        return f"he was through the shut gate on tick {past[0]['tick']} at z {past[0]['hero'][2]:.2f}"
+    if not [x for x in rows if x['hero'][2] > 44]:
+        return f"he never got through the gate (farthest z {max(x['hero'][2] for x in rows):.2f})"
+    last = rows[-1]['movers'].get('10')
+    if not last or last[0] < 0.999 or 'stopped' not in last[1]:
+        return f'the gate ended {last}'
+    return None
+
+
+def clip_ridden(out):
+    """An added disc model looping its own clip (the game's object states: loop state 0, its time going round) with
+    the hero standing on it: he rides it (the game's carry) through the samples while its clip moves it, his place
+    on it along z held to 1."""
+    rows = mover_rows(out)
+    a = [x for x in rows if '20' in x['anims']]
+    if len(a) < 10:
+        return f'{len(a)} samples of the animated model'
+    if any(x['anims']['20'][0] != 0 for x in a) or len({round(x['anims']['20'][1], 2) for x in a}) < 8:
+        return f"the model's clip: {[x['anims']['20'][:2] for x in a[:4]]}"
+    ats = [x['anims']['20'][2] for x in a if x['anims']['20'][2]]
+    moved = max(math.dist(p, q) for p in ats for q in ats) if ats else 0.0
+    if moved < 8:
+        return f'the clip moved the model {moved:.2f}'
+    riding = [x for x in a if x['riding'] == '20']
+    if len(riding) < len(a) - 1:
+        return f"he rode the model in {len(riding)} of {len(a)} samples ({[x['riding'] for x in a]})"
+    held = [x['hero'][2] - x['anims']['20'][2][2] for x in riding if x['anims']['20'][2]]
+    if max(held) - min(held) > 1.0:
+        return f'his place on the model along z changed by {max(held) - min(held):.2f}'
+    return None
+
+
 def hero_track(out):
     """The hero's positions in a NEOPETS_TRACE_GOD run."""
     return [tuple(float(v) for v in m.groups()) for m in re.finditer(r'^\s*\d+ pos \(\s*(\S+)\s+(\S+)\s+(\S+)\)', out, re.M)]
@@ -2061,6 +2473,8 @@ SCENARIOS = [
     ("navigation mesh of the user's: a walled maze's meshes made from its solids, a hill and a ramp onto a box, the route round the walls, and Lucy walking it through both gaps, over the hill, never in a wall, then up the ramp onto the box (roadmap part 42)", "the mesh is this build's own, made from the user's pieces (docs/EDITOR-ROADMAP.md part 42); the walking on it is SPEC-0056 (navigation step, route table, confinement) and SPEC-0018 (the mesh's form)", 0, 91000, ['--level-script', 'navmesh'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'navmesh')}, navmesh_walked),
     ("music and sounds of the user's: the world's music, a music zone's and a silent one's as the hero is put in them, an event's music for a while and the world's back, stingers by the game's rules, sounds from the main bank and another, a loop on and off, and a point's own loop stopped and brought back (roadmap part 41)", "SPEC-0009 (music rows, the bank fades and stop rows, stingers: one at a time, stinger 4's 40 s); SPEC-0031 (sound slots, keep-alive voices, KillSound); the music zones, the music and loop actions and the banks named are this build's own level editor (docs/EDITOR-ROADMAP.md part 41)", 1800, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'music'), 'NEOPETS_TRACE_MUSIC': '1', 'NEOPETS_TRACE_VOICES': '1', 'NEOPETS_TRACE_PLACE': '500:0,40;800:0,80;1100:0,0;1300:0,-40;1450:0,0', **STILL}, music_traced),
     ("editor sound list: sounds named and kept, the Sounds folder's tiles with the names, one named from its search box, one played with its bank read from the disc, an event's sound actions shown with the names, and a music zone's settings (roadmap part 41)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 41; the sounds are SPEC-0031's sound blocks, the names the user's own)", 0, 91000, ['--level-script', 'sounds'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'sounds')}, sounds_named),
+    ("editor groups and layers: the Hierarchy's groups as a tree, rows dragged into and out of them, eye and lock (the hidden skeleton still there in play), a search by words, a group made, deleted, taken away and renamed in place, with undo, the solids' layer hidden, a group folded, and the file's group and editor lines (roadmap part 43)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 43; Unity's Hierarchy parents, visibility, picking and search, and its Layers menu; nothing of it is the game's)", 0, 91000, ['--level-script', 'groups'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'groups')}, groups_checked),
+    ("editor asset browser: a search in every folder, Solid and World filters, the Recent folder kept in the settings file, a tile dragged in with its ghost, and Stamp placing copies (roadmap part 44)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 44; Unity's Project search, not the game's)", 0, 91000, ['--level-script', 'browser'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'browser')}, browser_checked),
     ("editor play-test: Play here and from a point, the panel's watch and log, an event fired by hand, a click on its God, fly, and Reset level (roadmap part 37)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 37; Unity's Play mode with a debug panel)", 0, 91000, ['--level-script', 'playtest'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'playtest')}, playtest_checked),
     ("reed field: the trunk of a pine the level editor painted stops the hero (roadmap part 36)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 36); the trunk is SPEC-0018 Tree trunks' for a key-4 tree (SPEC-0060)", 300, 909, [], {'NEOPETS_REED_FIELD': '1', 'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'trees'), 'NEOPETS_TRACE_PUSH': '0,40', 'NEOPETS_TRACE_GOD': '1'}, stops_short_of(13.4)),
     ("reed field: a coin bush the level editor painted is cut by a sword swing and drops (roadmap part 36)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 36); the cut and its drop are SPEC-0060 Behavior 4's for a key-33 bush", 200, 909, [], {'NEOPETS_REED_FIELD': '1', 'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'bush'), 'NEOPETS_TRACE_GIVE': '5:101:1', 'NEOPETS_TRACE_USE': '8:101', 'NEOPETS_TRACE_PRESSES': '40,80,120', **STILL}, has(r'bush cut at -?0\.0,5\.0: drop \[\d')),
@@ -2077,6 +2491,8 @@ SCENARIOS = [
     ("climbing of the user's: a jump takes hold of a grab line, he slides to its end and lets go (roadmap part 46)", "SPEC-0033 section 9 (state 28: the grab point's reach, the slide and the let go at its end); the piece and its line are this build's own level editor (docs/EDITOR-ROADMAP.md part 46)", 140, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'climbing'), 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_PLACE': '10:90,0', 'NEOPETS_TRACE_FACE': '10:90,20', 'NEOPETS_TRACE_STICK': '11:1,0;40:0,0', 'NEOPETS_TRACE_CROSS': '25'}, user_line_slid),
     ("climbing of the user's: the Rope Gun fired at an anchor reels the hero across a gap, and he lets go onto the far platform (roadmap part 46)", "SPEC-0036 Right-stick aim mode, SPEC-0033 State 27 (the reel and the hang, phase 4) and its Let go (SPEC-0022 label 20); the anchor (an aim target) is this build's own level editor (docs/EDITOR-ROADMAP.md part 46)", 420, 909, ['--give', '36'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'climbing'), 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_PLACE': '10:120,2', 'NEOPETS_TRACE_FACE': '10:120,20', 'NEOPETS_TRACE_ROPE': '0@100', 'NEOPETS_TRACE_SQUARE': '330'}, user_rope_across),
     ("climbing of the user's: a jump hangs from a climbing ceiling, he moves along it hand over hand and lets go (roadmap part 46)", "SPEC-0033 section 22A (the ceiling-panel grab), state 21 sub-modes 18 and 4 and Stop Climbing (section 51); the piece and its record (SPEC-0006 type 10, kind -2, normal down) are this build's own level editor (docs/EDITOR-ROADMAP.md part 46)", 200, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'climbing'), 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_CLIMB': '1', 'NEOPETS_TRACE_PLACE': '10:150,9,0,0', 'NEOPETS_TRACE_FACE': '10:150,20', 'NEOPETS_TRACE_STICK': '11:0,0;60:1,0;95:0,0', 'NEOPETS_TRACE_CROSS': '20', 'NEOPETS_TRACE_SQUARE': '110'}, user_ceiling_crossed),
+    ("movers of the user's: the hero carried on a sliding platform, a lift up and down, a turntable and a swinging plank, and a gate an event opens (roadmap part 45)", "SPEC-0040 item 6b (the platform constraint on the hero); the movers, their slide, turn and swing motions and their rigid carry (round a turn too) are this build's own level editor (docs/EDITOR-ROADMAP.md part 45; the game moves its own platforms by their objects' clips)", 3300, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'movers'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_MOVERS': '1'}, movers_ridden),
+    ("animated models of the user's: an added disc model looping its own clip carries the hero standing on it (roadmap part 45)", "SPEC-0028 section 7.1 (the object clip's states and per-tick update, LoopAnim, played on an added copy of a disc object), SPEC-0018 (the riding carry) and SPEC-0040 item 6b; the animate action's words are this build's own level editor (docs/EDITOR-ROADMAP.md part 45)", 0, 91001, ['--level-script', 'movers-clip'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'movers')}, clip_ridden),
 ]
 
 
@@ -2091,6 +2507,9 @@ def main():
             # An earlier run's sculpted ground and painted layers go: each run starts from the file alone.
             if os.path.exists(os.path.join(LEVELS, folder, f'{pack}.land')):
                 os.remove(os.path.join(LEVELS, folder, f'{pack}.land'))
+    for folder, text in TEST_SETTINGS.items():
+        with open(os.path.join(LEVELS, folder, 'level-editor.txt'), 'w', encoding='utf-8', newline='\n') as f:
+            f.write(text)
     for name, spec, ticks, pack, args, env, test in SCENARIOS:
         if words and not any(w in name for w in words):
             continue

@@ -247,6 +247,19 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
   when the hero comes into the world and at each `effect ID start` instead. `scale S` (0.1 to 10; 1 when left out)
   sizes its sprites and how far its particles go (the disc's own placed effects use 0.15 to 8). `off`: it starts
   off.
+- `mover ID slide X Y Z SECONDS | turn DEGREES SECONDS | swing DEGREES SECONDS [loop|once] [pause P] [smooth] things ID ID ... [off] at X Y Z turn YAW PITCH ROLL`:
+  a mover (this build's own) carries its `things` (added models and scenery copies, solids and effects) from where
+  their own lines put them, along one motion of its own frame (its turn): `slide` takes them X Y Z along its own x,
+  y and z in SECONDS (0.1 to 600; a lift: `slide 0 6 0 3`); `turn` turns them DEGREES about its own up axis through
+  its `at` (a turntable: put it at the platform's middle); `swing` swings them like a pendulum about its own x axis
+  through its `at`, DEGREES each way (up to 180), there and back in SECONDS (put it where the rope would hang from,
+  above what swings). It goes back and forth, waiting `pause` P seconds at each end (0 when left out); `loop`: from
+  its end it starts again at its start (a turn keeps turning round: `turn 360 8 loop`); `once`: it goes to its end
+  and stays there (a door: `slide 0 4 0 1 once off`, opened by `mover ID start` and shut by `mover ID back`).
+  `smooth` eases it in and out each way. A swing takes no `loop`, `once`, `pause` or `smooth`. `off`: it stands still
+  until a `mover ID start`. The hero standing on something it carries goes with it, sideways and round too; a solid
+  or a model's walls push him as they come. Its size is unused. A thing it carries isn't moved by `move` (the mover
+  puts it back on its way each tick).
 - Minigames: each ends won or lost (the `won ID` and `lost ID` triggers) with a score (the `score ID` test); `off`
   on any: it starts only by a `game ID start` action.
   - `wheel ID [copy 1023|758|1358] [model ID] [off] at X Y Z turn YAW 0 0 size W H D`: the game's own prize wheel:
@@ -385,6 +398,14 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
 - `animname hero|ID NAME NUMBER` (after the character's line): a name for the hero's or added character ID's own
   animation NUMBER, used in place of the number in `anim` actions (`animname 4 wave 12`, then `anim 4 wave`). A
   name is letters, digits and `_` (not first a digit), and not `stop`, `loop`, `wait` or `hero`.
+- The editor's own, its Hierarchy's groups (the game never reads these; it plays the same whatever they say):
+  `group ID "Name" [in GROUP] [hide] [lock]` is a folder of the Hierarchy (its id is one of the pieces' numbers, used
+  by no piece; written after the `scenery` lines, each after the group it is in), and `editor ID [in GROUP] [hide]
+  [lock]` (after piece ID's line and its `name`) puts the piece in group GROUP. `hide` leaves the piece (or all that
+  is in the group) out of the editor's view, `lock` keeps the Scene view from picking or moving it (the Hierarchy
+  still picks it). Example: `group 20 "Market" lock`, then `add 3 character 754 0 at 9 0 -6`, `editor 3 in 20`. A
+  piece or a group in a group that isn't there, or groups inside each other, is a warning, and the editor shows it
+  at the top.
 
 ### Events
 
@@ -488,8 +509,8 @@ Actions (in order):
   depth 0 is the game's default, the disc's worlds use 20000 to 300000; the tint colours the whole picture).
 - `move ID POINT [SECONDS] [wait]`: added model or effect ID moves to point POINT's place and turn over SECONDS (1
   if left out, 0 at once), for the rest of the visit; `wait` holds the next actions until it gets there. A solid
-  model takes its walls and floors along (the hero isn't carried sideways); a running effect's new particles start
-  where it is.
+  model takes its walls and floors along, and the hero standing on it with it; a running effect's new particles
+  start where it is.
 - `timer NAME SECONDS [repeat]`, `timer NAME off`: timer NAME starts (again) from SECONDS; when it runs out, the
   events set off by `timer NAME` run (with `repeat` it starts again each time). Timers belong to the visit and
   stand while a text box is up.
@@ -541,6 +562,19 @@ Actions (in order):
 - `game ID start`, `game ID stop`: minigame ID starts now (a trial's clock starts, a find game's things are set out
   again, the targets stand again, a wheel opens, a delivery's item is given), or stops (its clock hidden, nothing
   won or lost; a wheel shuts, a delivery is forgotten).
+- `mover ID start [wait]`, `mover ID stop`, `mover ID back [wait]`: mover ID runs on (a `once` one goes to its end),
+  stops where it is, or goes back the way it came (a `once` one to its start); `wait` holds the next actions until
+  it gets to the end it is going to (a `loop` or a swing has none, so nothing waits).
+- `animate ID play [SPEED] [wait]`, `animate ID loop [SPEED]`, `animate ID time SECONDS`, `animate ID stop`,
+  `animate ID first`, `animate ID last`: added model ID's own clip, the motion the disc records for its placed
+  object (a gate swinging open, a lift rising, a wheel turning: `--level-catalog model` says `clip S` with its
+  seconds after the ones that have one; the others don't move), played as the game's scripts play their objects:
+  once through at SPEED (1, its own pace, when left out; -10 to 10 but not 0; below 0 backwards from its end) and
+  held at its end, round and round, held at SECONDS in, stopped where it is, or put at its first or last pose.
+  `wait` holds the next actions until a `play` has gone through. A model at its own size takes its walls and floors
+  with it, and the hero standing on it rides it as he rides the game's own moving objects. `animate object N ...`:
+  the same for this world's own placed object N of the disc (in a world built on a disc world's land, that world's
+  objects), which may be one the game's own scripts move too.
 
 Blocks, among the actions (each word is an action of its own, between `;`):
 - `if TEST [and TEST ...]`, then actions, then `end`: they run only when all the tests hold (the tests above). With
@@ -754,6 +788,26 @@ plants 2 world 934 key 9 fill 20 apart 3 at 0 0 5 size 30 3 6
 plants 3 world 934 key 33 at 8 0 -6 size 4 3 4 spots 0 0 0 0 1
 ```
 
+A lift, a turntable, a swinging log to cross on and a gate that slides up when the hero comes near (movers carry
+solids here; they carry added models and scenery the same way):
+
+```text
+neo-rs level 1
+name "Works"
+ground stone
+start at 0 0 -20
+solid 1 box at 0 0 10 size 4 0.5 4
+mover 2 slide 0 6 0 3 pause 2 smooth things 1 at 0 0 10
+solid 3 box at 6 6 10 size 6 0.5 4
+solid 4 cylinder at 16 6 10 size 6 0.5 6
+mover 5 turn 360 10 loop things 4 at 16 6 10
+solid 6 box at 26 6 10 size 2 0.5 6
+mover 7 swing 25 4 things 6 at 26 12 10
+solid 8 box at 0 0 30 size 6 4 0.5
+mover 9 slide 0 4 0 1 once off things 8
+event 10 box at 0 0 26 size 6 3 4 do mover 9 start wait; text "The gate is open."
+```
+
 ## Scripts
 
 `--level-script FILE` starts the game (in a hidden window, unless `--show`) and runs FILE's commands, one a line,
@@ -819,6 +873,14 @@ ends a moment after the last command (or at `quit`). Pictures are PNG files; lin
   1 s if not given, as one undo step; prints how many painted plants the world has), `plants erase X Z [SECONDS]`
   (the brush's plants there taken away; a plants piece left with none goes). `project NAME`: the editor's Project
   panel shows its folder NAME (`project plants`, `project this world`), for a picture.
+- The Project panel's search (part 44): `add search WORDS` (nothing after `search` clears it), `add everywhere
+  on|off` (the search looks in every folder at once), `add solid on|off` (only models with solid parts), `add world
+  PACK|any` (only disc world PACK's models, plants, ground textures, characters and the effects it places), `add
+  print` (the tiles shown, to the log as `add window: NAME | WHAT IT IS`, with `| in FOLDER` when searching every
+  folder), `add recent` (the Recent folder: the last things placed or picked, kept in the settings file; in a
+  script's run a `level-editor.txt` in the levels folder). `add pick K` picks the shown tile K (0 the first) and `add
+  choose` puts it ahead of the camera; `add stamp on|off` with `at U V`, `down` and `up` places the picked tile's
+  thing at each click in the view.
 - The editor's texture brush (part 40; in a user's flat world): `texture on|off` (dragging in the view paints),
   `texture world PACK group G [repeat S]` (it paints disc world PACK's ground texture G, as `--level-catalog texture`
   lists them), `texture look LOOK [repeat S]` (one of the floor's looks), `texture floor` (the floor's own look: it
@@ -872,6 +934,18 @@ ends a moment after the last command (or at `quit`). Pictures are PNG files; lin
   prints what it measured. `talk new` adds a conversation for the picked character; on the picked conversation, `talk add` adds
   a line, `talk del K` takes line K away and `talk line K WORDS` sets line K (counted from 1 down the Inspector's
   list) to WORDS, typed as a `node` line has them after its number.
+- The Hierarchy (part 43): `hierarchy` prints its rows, one `row DEPTH KIND ID "NAME"` each (the world at depth 0,
+  KIND `world`, `object`, `scenery`, `group` or the piece's line word), with `hide` or `lock` for the row's own,
+  `hidden` or `locked` for a group's (or the kind's layer), `shut` for a folded group and `picked`. `search WORDS`
+  keeps the rows with all the words (a name, a kind, `group`, `hidden`, `locked`; `search` alone shows all).
+  `group new [NAME]` makes a group of what is picked (prints its id), `group put ID... GROUP|top` puts pieces or
+  groups in a group (or at the top), `group pick G` picks the group (its pieces), `ungroup G` takes the group away
+  (what it held goes to the group it was in), `rename ID NAME` names a piece or a group, `hide ID [on|off]` and
+  `lock ID [on|off]` set a piece's or group's own hide and lock (all of these as undo steps), `fold G [on|off]`
+  folds a group's rows shut. The Layers: `layer hide|show WORD` (WORD a kind: `model`, `scenery`, `character`,
+  `item`, `solid`, or a piece line's word such as `event` or `lamp`) hides or shows every piece of that kind in the
+  editor's view (not the file's, no undo), `layers` prints each kind the level has, and `layers menu on|off` shows
+  the Scene bar's Layers menu, for a picture.
 
 A script that plays a level, reads a text box and takes pictures:
 

@@ -45,7 +45,7 @@ pub fn row(a: &Action) -> Row {
     match a {
         Action::Camera { .. } | Action::Glide { .. } | Action::CameraOff | Action::Ride { .. } | Action::Track { .. } => Row::Camera,
         Action::Walk { who: None, .. } | Action::Face { who: None, .. } | Action::Anim { who: None, .. } => Row::Hero,
-        Action::Walk { who: Some(t), .. } | Action::Face { who: Some(t), .. } | Action::Anim { who: Some(t), .. } | Action::Place { id: t, .. } | Action::Move { id: t, .. } | Action::Effect { id: t, .. } => Row::Thing(*t),
+        Action::Walk { who: Some(t), .. } | Action::Face { who: Some(t), .. } | Action::Anim { who: Some(t), .. } | Action::Place { id: t, .. } | Action::Move { id: t, .. } | Action::Effect { id: t, .. } | Action::Animate { id: t, object: false, .. } | Action::Mover { id: t, .. } => Row::Thing(*t),
         Action::Sound { .. } | Action::Loop { .. } | Action::Music(_) | Action::Sting(_) => Row::Sound,
         Action::Fade { .. } | Action::Letterbox { .. } | Action::Shake { .. } | Action::Haze(_) | Action::Movie(_) => Row::Screen,
         Action::Text(_) | Action::Say { .. } | Action::Line { .. } => Row::Text,
@@ -66,6 +66,8 @@ pub fn span(a: &Action, guess: &dyn Fn(&Action) -> Option<f32>) -> (f32, bool) {
         Action::Walk { wait, .. } => (guess(a).unwrap_or(WALK), *wait),
         Action::Anim { anim: Clip::Stop, .. } | Action::Anim { looped: true, .. } => (0.0, false),
         Action::Anim { wait, .. } => (guess(a).unwrap_or(ANIM), *wait),
+        // Part 45: an added model's clip played through, a mover on its way to an end.
+        Action::Animate { wait, .. } | Action::Mover { wait, .. } => (if *wait { guess(a).unwrap_or(ANIM) } else { 0.0 }, *wait),
         _ => (0.0, false),
     }
 }

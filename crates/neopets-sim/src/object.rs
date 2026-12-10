@@ -43,6 +43,21 @@ impl Motion {
         self.keys.saturating_sub(1) as f32 / KEY_RATE
     }
 
+    /// Whether its pose changes over its keys (the level editor's `clip` column and `animate`, docs/EDITOR-ROADMAP.md
+    /// part 45: many placed objects carry a stream that holds them still): a rotation or scale channel with more than
+    /// one value, or a translation change after the first key (a constant one is a change every key).
+    pub fn moves(&self) -> bool {
+        if self.keys < 2 {
+            return false;
+        }
+        let varies = |c: &Vec<f32>| c.iter().any(|v| (v - c[0]).abs() > 1e-3);
+        (0..4).chain(7..10).any(|k| varies(&self.channels[k]))
+            || (4..7).any(|k| {
+                let c = &self.channels[k];
+                if c.len() == 1 { c[0].abs() > 1e-3 } else { c.iter().skip(1).any(|v| v.abs() > 1e-3) }
+            })
+    }
+
     fn value(&self, ch: usize, k: usize) -> f32 {
         let c = &self.channels[ch];
         if c.len() == 1 { c[0] } else { c.get(k.min(c.len().saturating_sub(1))).copied().unwrap_or(0.0) }
@@ -250,9 +265,56 @@ pub fn rotation(q: [f32; 4]) -> [[f32; 3]; 3] {
     ]
 }
 
+/// The transform a clip gives an object (its absolute sample at `time`, step 4: the rotation's columns times the
+/// scale, the translation its rest translation `base` plus the root offset).
+pub fn posed(m: &Motion, time: f32, base: [f32; 3]) -> [f32; 16] {
+    let (q, root, scale) = m.sample(time);
+    let r = rotation(q);
+    let c = |k: usize| r[k].map(|v| v * scale[k]);
+    let (c0, c1, c2) = (c(0), c(1), c(2));
+    [c0[0], c0[1], c0[2], 0.0, c1[0], c1[1], c1[2], 0.0, c2[0], c2[1], c2[2], 0.0, base[0] + root[0], base[1] + root[1], base[2] + root[2], 1.0]
+}
+
+/// A copy of a placed object put elsewhere (the level editor's added models, docs/EDITOR-ROADMAP.md part 45) posed by
+/// its clip: `place` (the copy's transform at rest) x inverse(`rest`, the object's own placement) x `now` (the clip's
+/// transform), so the clip moves the copy about its place as it moves the object about its own. None when the rest
+/// has no size.
+pub fn posed_copy(place: &[f32; 16], rest: &[f32; 16], now: &[f32; 16]) -> Option<[f32; 16]> {
+    Some(crate::ride::affine_mul(place, &crate::ride::affine_mul(&crate::ride::affine_inverse(rest)?, now)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_clip_moves_when_its_pose_changes() {
+        let still = |keys: usize| {
+            let mut c: [Vec<f32>; 10] = Default::default();
+            for (k, ch) in c.iter_mut().enumerate() {
+                *ch = vec![if k == 3 || k >= 7 { 1.0 } else { 0.0 }];
+            }
+            Motion { keys, channels: c }
+        };
+        assert!(!still(31).moves());
+        // A turn (a rotation channel sampled), a rise (a translation change after the first key), a steady drift (a
+        // constant change), a first-key offset only (no move after it), one key.
+        let mut turn = still(3);
+        turn.channels[1] = vec![0.0, 0.2, 0.4];
+        assert!(turn.moves());
+        let mut rise = still(3);
+        rise.channels[5] = vec![0.5, 0.0, 0.25];
+        assert!(rise.moves());
+        let mut drift = still(3);
+        drift.channels[4] = vec![0.1];
+        assert!(drift.moves());
+        let mut offset = still(3);
+        offset.channels[6] = vec![2.0, 0.0, 0.0];
+        assert!(!offset.moves());
+        let mut one = drift.clone();
+        one.keys = 1;
+        assert!(!one.moves());
+    }
 
     #[test]
     fn animated_object_sound_vectors() {
