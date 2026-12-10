@@ -162,22 +162,44 @@ impl Play {
         Some(id)
     }
 
-    /// Where spawner `x`'s next enemy comes: a random place in its area, one the world's walking mesh holds when the
-    /// world has one and some of the area is on it (part 58: enemies off the mesh stand where they come, as bandits
-    /// put in Meridell Village's river did), else the first place drawn.
+    /// Where spawner `x`'s next enemy comes: the best of up to 24 random places in its area (`spot_rank`): on the
+    /// world's walking mesh, on open ground and in the hero's sight first (part 58: enemies off the mesh stood where
+    /// they came, as bandits put in Meridell Village's river did; part 61: a disc land's meshes are its walkers' roads,
+    /// so open ground off them is next, and never a roof or the inside of a house's walls when better is found).
     fn spawn_spot(&mut self, x: &le::Spawner) -> [f32; 3] {
-        let [w, _, d] = x.place.size;
+        let [w, h, d] = x.place.size;
         let [ax, _, az] = x.place.axes();
-        let mut first = None;
-        for _ in 0..16 {
+        let hero = self.player.loco.position();
+        let eye = [hero[0], hero[1] + 1.5, hero[2]];
+        let mut best: Option<(u8, [f32; 3])> = None;
+        for _ in 0..24 {
             let (u, v) = (self.rng.frange(-0.5, 0.5) * w, self.rng.frange(-0.5, 0.5) * d);
             let p = [x.place.at[0] + ax[0] * u + az[0] * v, x.place.at[1], x.place.at[2] + ax[2] * u + az[2] * v];
-            if self.world.navmeshes.is_empty() || neopets_sim::navbuild::pick(&self.world.navmeshes, p).is_some() {
+            let rank = self.spot_rank(p, h, eye);
+            if rank == 0 {
                 return p;
             }
-            first.get_or_insert(p);
+            if best.is_none_or(|(r, _)| rank < r) {
+                best = Some((rank, p));
+            }
         }
-        first.unwrap_or(x.place.at)
+        best.map_or(x.place.at, |(_, p)| p)
+    }
+
+    /// How good a place in a spawner's area is for an enemy to come (part 61), from 0 (best) to 5: open ground (the
+    /// ground under the area's top lies from 8 under its bottom to 3 over it, so not a roof; not deadly, hurting or
+    /// under water) in the hero's sight (no wall between, so not inside a house's walls) on the walking mesh 0, off it
+    /// 1; open ground on the mesh out of his sight 2, off it 3; the mesh alone 4; anything else 5. Sight comes first: a
+    /// summoned enemy that can't see the hero when it comes never sets out (SPEC-0038 outer 9 walks with the gaits its
+    /// approach sets on first sight).
+    fn spot_rank(&self, p: [f32; 3], h: f32, eye: [f32; 3]) -> u8 {
+        let w = &self.world;
+        let mesh = w.navmeshes.is_empty() || neopets_sim::navbuild::pick(&w.navmeshes, p).is_some();
+        let g = w.probe(p[0], p[2], p[1] + h.max(3.0));
+        let wet = g.overlay.and_then(|i| w.overlay_at(i, p[0], p[2])).is_some_and(|(r, _)| r > g.height + 0.3) || w.wade_over(p[0], p[2]).is_some_and(|r| r > g.height + 0.3);
+        let open = g.found && (p[1] - 8.0..=p[1] + 3.0).contains(&g.height) && g.kind != Some(2) && g.surface != Some(2) && !wet;
+        let seen = open && super::eye_line_clear(w, [p[0], g.height + 1.5, p[2]], eye);
+        spot_order(open, seen, mesh)
     }
 
     /// The spawned enemies that fell since the last tick drop their spawner's things (once each).
@@ -247,5 +269,32 @@ impl Play {
             Some(AddedState::Here(_, h, _)) => self.characters.iter().find(|c| c.id == *h && !Self::has_fallen(c)),
             _ => None,
         }
+    }
+}
+
+/// The order of `spot_rank` (part 61): open ground in the hero's sight (on the walking mesh, then off it), open ground
+/// out of it (the same), the mesh alone, anything else.
+fn spot_order(open: bool, seen: bool, mesh: bool) -> u8 {
+    match (open, seen, mesh) {
+        (true, true, true) => 0,
+        (true, true, false) => 1,
+        (true, false, true) => 2,
+        (true, false, false) => 3,
+        (false, _, true) => 4,
+        _ => 5,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn spawn_places_put_sight_before_the_mesh() {
+        use super::spot_order as o;
+        // Seen off the mesh beats unseen on it: a summoned enemy that can't see the hero never sets out.
+        assert!(o(true, true, false) < o(true, false, true));
+        assert_eq!(o(true, true, true), 0);
+        // A roof, water or deadly ground only when nothing open was found; the mesh breaks the tie.
+        assert!(o(true, false, false) < o(false, true, true));
+        assert!(o(false, false, true) < o(false, true, false));
     }
 }

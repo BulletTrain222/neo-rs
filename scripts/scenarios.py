@@ -1823,6 +1823,66 @@ def land_doors_taken(out):
         return f"leaving the house didn't bring the hero back to the land's door 8 in world 91000: {heroes[4]}"
     return None
 
+# Part 61: a spawner on Meridell Village's open grass east of the road, where no walking mesh reaches, one whose box
+# covers the inn (the Blue Unicorn) and its yard, and the river with god mode on.
+OPEN_GROUND_LEVEL = (
+    'name "Open ground"\n'
+    'base 1023\n'
+    'start at 40 28 412 turn 0 0 0\n'
+    'spawner 20 character 772 3 count 2 alive 2 every 0.5 waves 1 at 116 27.5 430 size 8 6 8\n'
+    'spawner 21 character 772 3 count 4 alive 4 every 0.5 waves 1 at -135 27.5 474 size 18 6 18'
+)
+TEST_LEVELS['open_ground'] = {91000: OPEN_GROUND_LEVEL}
+EDITOR_SCRIPTS['open_ground'] = '''world open 91000
+wait 2
+play
+wait 2
+god
+hero to 116 28 430
+wait 7
+hero
+characters
+shot private/shots/p61_open_ground.png
+hero to -127 28 467
+wait 8
+hero
+characters
+shot private/shots/p61_inn.png
+hero to 40 28 412
+wait 2
+hero to -10 28 458
+wait 4
+hero
+'''
+
+
+def open_ground_fought(out):
+    """Part 61: the grass spawner's two bandits come off the walking mesh and reach the hero; the four of the box over
+    the inn all come where they see him (not inside its walls) and reach him in its yard; with god mode on, the river
+    puts the hero back where he last stood on dry ground (the road at 40 412), not dead."""
+    for spawner, n in (('20', 2), ('21', 4)):
+        made = re.findall(rf'SPAWN {spawner} wave 1 enemy (\d)', out)
+        if len(made) != n:
+            return f'spawner {spawner} brought {len(made)} bandits, not {n}'
+    heroes = [(float(x), float(z)) for x, _, z in re.findall(r'script: hero at (\S+) (\S+) (\S+) in world', out)]
+    if len(heroes) != 3:
+        return f'{len(heroes)} hero reports, not 3'
+    lists = re.split(r'script: \d+ characters in world', out)[1:]
+    if len(lists) != 2:
+        return f'{len(lists)} character lists, not 2'
+    for k, (want, near) in enumerate(((2, 5.0), (4, 8.0))):
+        hx, hz = heroes[k]
+        bandits = [(float(x), float(z)) for x, z in re.findall(r'script: character "Bandit" at (\S+) \S+ (\S+)', lists[k])]
+        close = [b for b in bandits if math.hypot(b[0] - hx, b[1] - hz) <= near]
+        if len(close) < want:
+            return f'only {len(close)} bandits within {near} of the hero at {hx} {hz} (of {bandits}), not {want}'
+    if 'GODSAFE' not in out:
+        return "god mode didn't put the hero back on dry ground from the river"
+    x, z = heroes[2]
+    if math.hypot(x - 40, z - 412) > 3:
+        return f'after the river the hero was at {x} {z}, not back at 40 412'
+    return None
+
 # Part 60: Fyora's Palace Gardens (1300) brought in as a new world of the user's in an empty folder (its stalls' stock
 # as priced items in shop pieces), then played: a Red Juppie bought from the brought-in stall for its 25.
 TEST_LEVELS['shop_import'] = {}
@@ -3750,6 +3810,7 @@ SCENARIOS = [
     ("puzzles of the user's: a block pushed onto a plate, a switch struck, a statue turned and the gate they open walked through (roadmap part 53)", "SPEC-0048 Movable blocks (the grab, the push of L = 0.5 S, the footprint step with the block's room as its patch) and its moving-rectangle volume contacts (kind 4: the hero's and a block's), SPEC-0041 1353 (the statue's turn, its hold and its test vector: 270 is on after two presses); the pieces, the switches' gate and its mover are this build's own level editor (docs/EDITOR-ROADMAP.md part 53)", 1500, 909, ['--give', '98'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'puzzles'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_BLOCK': '1', 'NEOPETS_TRACE_PUZZLES': '1', 'NEOPETS_TRACE_PLACE': '10:0,19;140:0,7.8;700:6,2.6;800:-6,2.3;1150:0,19', 'NEOPETS_TRACE_FACE': '10:0,30;140:0,10;700:6,4;800:-6,4;1150:0,30', 'NEOPETS_TRACE_STICK': '12:1,0;120:0,0;170:1,0;600:0,0;1160:1,0;1300:0,0', 'NEOPETS_TRACE_SQUARE': '160,640,820,900', 'NEOPETS_TRACE_ATTACK': '720'}, puzzles_solved),
     ("building kits of the user's: the hero walks into a house of one disc world's kit pieces through its door gap and is stopped by its back and side walls inside, and by a wall from outside (roadmap part 56)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 56; the kit pieces are a disc world's scenery grouped by their shapes, each made solid by a box round it: not in the original game)", 900, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'kits'), 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_PLACE': f"30:0,-14;630:{-kit_house()[1]['side_out'] - 8:.2f},0", 'NEOPETS_TRACE_TOWARD': '31:0,40;330:40,0'}, kit_house_walked),
     ("building kits in the editor: the Project's kits read, a kit wall snapping end to end, corner to corner after a quarter turn, back after a small drag and not with kit snapping off, and one placed from the Walls folder solid and square (roadmap part 56)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 56; the kits, their snap points and the snapping are this build's own)", 0, 91001, ['--level-script', 'kits'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'kits')}, kits_snapped),
+    ("enemies on a land's open ground (roadmap part 61): a spawner on Meridell Village's grass that no walking mesh holds brings two bandits that come at the hero, one over the inn brings four that all reach him in its yard (none inside its walls), and god mode puts the hero back on the road from the river", "the game's enemies (SPEC-0029, SPEC-0038 and SPEC-0056: their walk on the walking mesh, and with no mesh straight at the goal) on the game's land (SPEC-0018); the spawn places on open ground in the hero's sight, the way off the mesh round what blocks it and god mode's dry ground are this build's own level editor (docs/EDITOR-ROADMAP.md part 61)", 0, 91000, ['--level-script', 'open_ground'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'open_ground'), 'NEOPETS_TRACE_EVENTS': '1'}, open_ground_fought),
     ("shops brought in (roadmap part 60): Fyora's Palace Gardens' land made into a world of the user's with its two stalls' stock at the game's prices in shop pieces, and a Red Juppie bought from it", "the game's shops (SPEC-0050 section 8: a shop's stock is its world's items for sale; section 3: the Buy prompt and its rules; section 10: the act 2 stalls of pack 1300) in this build's own level editor (docs/EDITOR-ROADMAP.md part 60; the shop pieces round the stock and their keepers are this build's own)", 0, 91000, ['--level-script', 'shop_import'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'shop_import'), 'NEOPETS_TRACE_EVENTS': '1'}, shop_imported),
     ("the land's doors (roadmap part 59): a door piece that is Meridell Village's inn door and an event's landdoor take the hero into the inn and a house by the land's own door script, and their ways out bring him back to those doors in the user's world", "the game's doors (SPEC-0006 Doors: the registered teleport callback and its context; Interior entry and leaving) in this build's own level editor (docs/EDITOR-ROADMAP.md part 59; coming back out at the land's door is this build's own, as the land's script doesn't run in a user's world)", 0, 91000, ['--level-script', 'land_doors'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'land_doors'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_START_FLAGS': '136'}, land_doors_taken),
     ("rebuild a world (roadmap part 58): Meridell Village's land and townsfolk with a stall, a three-step quest, a conversation with a choice, an arrival cutscene and two waves of bandits, all made in the editor's files, played through from the editor to the quest's end", "this build's own level editor (docs/EDITOR-ROADMAP.md part 58) on the game's own land and characters (SPEC-0006, SPEC-0018, SPEC-0028), its Buy prompt and rules (SPEC-0050 section 3), its two-choice question (SPEC-0022 G7), its enemies (SPEC-0029)", 0, 91000, ['--level-script', 'rebuild'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'rebuild'), 'NEOPETS_TRACE_EVENTS': '1'}, village_rebuilt),

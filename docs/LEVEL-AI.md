@@ -558,8 +558,11 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
 - `spawner ID character REGION RECORD [count N] [alive M] [every S] [waves W] [rest S] [off] [FIGHT] at X Y Z turn YAW 0 0 size W H D`:
   enemies that come in waves (`--level-catalog character enemy` lists them). When the hero first walks into the box
   each visit (`off`: only when a `spawn ID` action starts it), copies of the character come at random places in it,
-  on the ground (on the world's walking mesh where some of the box is on it: off the mesh they stand where they
-  come, and `--level-check` warns of a box the mesh doesn't reach): one each `every` S seconds (2 when left out; 0.1 to 60), `count` N to a wave (3; 1 to 50), no more
+  on the ground: on open ground (not a roof, not in water or on deadly ground) in the hero's sight where the box
+  has some (so not inside a house's walls), on the world's walking mesh where it can; else on open ground out of
+  his sight. On a disc world's land the meshes are its roads and paths: an enemy off them goes straight at the hero,
+  and when something stands in the way (a wall, a tree) it walks onto the nearest road first and comes round by it.
+  `--level-check` warns of a box no mesh reaches. One each `every` S seconds (2 when left out; 0.1 to 60), `count` N to a wave (3; 1 to 50), no more
   than `alive` M standing at once (all of the wave when left out; 1 to 15). Once a wave is all down, the next comes
   after `rest` S seconds (3; 0 to 600), `waves` W in all (1; 1 to 20). They come straight at the hero. The box is 10 by 4 by 10 when `size` is
   left out. Once it has started it carries on wherever the hero goes in the world. FIGHT: the words below, for each
@@ -1398,7 +1401,8 @@ ends a moment after the last command (or at `quit`). Pictures are PNG files; lin
   or statue on or off, a statue's angle, a gate open, shut or moving, a reaction idle or reacting).
 - `defeat`: every enemy and boss of the current world is defeated at once (the developer menu's defeat, to try a
   fight's ending and a `defeat` event without fighting it). `god`: the hero takes no harm (again: he does), to
-  watch a fight without the game ending. `fight`: prints whether a boss fight is going on, and
+  watch a fight without the game ending; deadly ground and deep water put him back where he last stood on dry
+  ground instead of killing him (the play-test panel's God too). `fight`: prints whether a boss fight is going on, and
   how it stands.
 - `townsfolk`: prints the current world's own characters, each as `townsfolk "NAME" at X Y Z` (the names
   `talk town` takes; streamed-in characters show here but not in the catalogue).

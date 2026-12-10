@@ -2939,6 +2939,9 @@ pub struct Play {
     /// land's own script, which puts the hero back at the door of the interior he leaves, doesn't run there, so he
     /// comes back out at this door (its landing, SPEC-0006 Teleport landing).
     pub(crate) land_went_in: Option<usize>,
+    /// God mode (the play-test's and the developer menu's): the last place and facing the hero stood on dry, safe
+    /// ground, where deadly ground or deep water puts him back instead of killing him (part 61).
+    god_safe: Option<([f32; 3], [f32; 3])>,
     /// The hero's place and facing as he last went into an interior (`outside`).
     went_in: Option<([f32; 3], [f32; 3])>,
     /// What the last door did.
@@ -4333,6 +4336,7 @@ impl Play {
             job: None,
             interior_t: None,
             land_went_in: None,
+            god_safe: None,
             went_in: None,
             last_door: String::new(),
             state: GameState::default(),
@@ -16445,7 +16449,18 @@ impl Play {
         let deep = overlay.is_some_and(|(r, _)| neopets_sim::death::deep_overlay_kill(r, at[1]));
         let deep = deep || self.world.wade_over(at[0], at[2]).is_some_and(|r| neopets_sim::death::deep_overlay_kill(r, at[1]));
         let overlay_hurts = overlay.is_some_and(|(_, surface)| surface == 2) && neopets_sim::death::hurt_phase(self.ticks as f32 / 60.0, 1.0 / 60.0);
-        if deep {
+        let kills = deep || neopets_sim::death::deadly_kill(deadly, probed_gap);
+        // Part 61: god mode keeps the hero out of deadly ground and deep water too (this build's own, as god mode is):
+        // he is put back where he last stood on dry, safe ground.
+        let saved = if kills && self.cheats.god && self.player.loco.state != hero_states::DEAD { self.god_safe } else { None };
+        if let Some((p, f)) = saved {
+            self.player.loco.teleport(p, f);
+            self.player.loco.state = hero_states::STANCE;
+            self.last_fx = format!("god mode on tick {}: the hero back on safe ground at {:.2} {:.2} {:.2}", self.ticks, p[0], p[1], p[2]);
+            if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+                println!("      GODSAFE {}", self.last_fx);
+            }
+        } else if deep {
             // The kill-both rule of deadly ground with no index: the partner first (it stays in
             // the death state, so no switch can save the game), then the hero, both with the
             // gate allowed (the partner's death callback is not consulted here). No health
@@ -16472,6 +16487,11 @@ impl Play {
             // with no knockback.
             let f = self.player.loco.facing;
             self.hero_hit(neopets_sim::death::HURT_DAMAGE, 0.0, false, f, "a hurting surface".into());
+        }
+        // Dry, safe ground under the hero standing on it: god mode's place to put him back (part 61).
+        let wet = self.player.overlay.is_some_and(|(r, _)| r > hp.height + 0.3) || self.world.wade_over(at[0], at[2]).is_some();
+        if saved.is_none() && !kills && hp.found && deadly.is_none() && hp.surface != Some(2) && !wet && self.player.loco.body.gap.abs() < 0.3 && self.player.loco.state != hero_states::DEAD {
+            self.god_safe = Some((self.player.loco.position(), self.player.loco.facing));
         }
         if self.player.loco.state == hero_states::DEAD && self.player.down.is_none() {
             // SPEC-0053 3.8 d: with the death clip at 0.95, a switch to the partner (both flags
@@ -18848,6 +18868,33 @@ impl Play {
                     self.shots.submit(setup);
                 }
             }
+            // Part 61: in a user's world, an enemy no walking mesh holds goes straight at its goal (the walker's rule
+            // with no mesh, so it comes at the hero on a disc land's open ground off its roads), but never through a
+            // wall or a trunk: with no clear line to the goal it walks straight to the middle of the walking mesh's
+            // nearest triangle when that line is clear (on the mesh, the pick above gives it the mesh, whose ways go
+            // round), else it stays.
+            if wk.mesh.is_none() && (world.land_of.is_some() || quests::is_user_world(world.pack)) {
+                if let Some(enemy::Go::Toward(t)) = act.go {
+                    let clear = |a: [f32; 3], b: [f32; 3]| eye_line_clear(world, [a[0], a[1] + 1.0, a[2]], [b[0], b[1] + 1.0, b[2]]);
+                    if !clear(p, t) {
+                        let kind = if row.can_fly != 0 { 2 } else { 1 };
+                        let near = world
+                            .navmeshes
+                            .iter()
+                            .filter(|m| m.kind == kind)
+                            .filter_map(|m| m.nearest(p).map(|c| m.centroid(c)))
+                            .min_by(|a, b| (a[0] - p[0]).hypot(a[2] - p[2]).total_cmp(&(b[0] - p[0]).hypot(b[2] - p[2])))
+                            .map(|c| [c[0], world.ground_at(c[0], c[2], p[1] + 3.0).unwrap_or(p[1]), c[2]]);
+                        match near.filter(|&c| clear(p, c)) {
+                            Some(c) => act.go = Some(enemy::Go::Toward(c)),
+                            None => {
+                                act.go = None;
+                                act.stop = true;
+                            }
+                        }
+                    }
+                }
+            }
             match act.go {
                 // The walking step picks the clip: the walk, or the idle when it arrived.
                 Some(enemy::Go::Toward(t)) => {
@@ -18890,7 +18937,7 @@ impl Play {
                     let m = wk.mesh.and_then(|i| world.navmeshes.get(i));
                     let t = wk.triangle().and_then(|t| m.and_then(|m| Some((t, *m.triangles.get(t)?, *m.neighbours.get(t)?))));
                     let holding: Vec<(usize, u32)> = world.navmeshes.iter().enumerate().filter(|(_, m)| m.first_holding(p).is_some()).map(|(i, m)| (i, m.kind)).collect();
-                    println!("ENEMYMESH tick {} {name} at ({:.2}, {:.2}, {:.2}) mesh {:?} kind {:?} triangle {:?} held by {:?} outer {} inner {} contact {} blocked {}", self.ticks, p[0], p[1], p[2], wk.mesh, m.map(|m| m.kind), t, holding, e.outer, e.inner, wk.contact, wk.blocked);
+                    println!("ENEMYMESH tick {} {name} at ({:.2}, {:.2}, {:.2}) mesh {:?} kind {:?} triangle {:?} held by {:?} outer {} inner {} contact {} blocked {} sight {} go {:?} stop {} anim {:?} step {:?}", self.ticks, p[0], p[1], p[2], wk.mesh, m.map(|m| m.kind), t, holding, e.outer, e.inner, wk.contact, wk.blocked, sight, act.go, act.stop, act.anim, step);
                 }
             }
             // NEOPETS_TRACE_FLY: each flyer's height, its goal and the ground every 15 ticks.
