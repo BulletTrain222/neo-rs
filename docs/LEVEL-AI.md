@@ -59,6 +59,55 @@ While the editor is open in the game, it reads the file again whenever the file 
 what you write. The editor writes the file itself when someone changes the level in it (in its own order and
 without `#` comments).
 
+### Pictures for AIs (part 69)
+
+Pictures a vision model can read places from and choose things by. With `--json` each of these prints one JSON
+line on standard output and nothing else (the game's own lines go to standard error); a failure is
+`{"error": "...", "fix": "..."}` with exit code 1. `--level-shot` with a plain view and `--json` prints
+`{"file", "width", "height", "kind": "top"|"all"|"camera"|"view", "world"}`.
+
+- **The grid**: `neopets-app --level-shot WORLD grid OUT.png` (or `grid X0 Z0 X1 Z1`: that box of x and z) is the
+  world from straight above with the editor's panels hidden, and on it: lines every N units (10, 25, 50 or 100: the
+  smallest that draws at most 14 lines across what it shows), labelled `x=...` along the top and `z=...` down the
+  left (the x axis, z=0, red; the z axis, x=0, blue); a north arrow (north is up the picture, -z; east is +x, to the
+  right); a scale bar; the start (a white dot with an arrow the way it faces); and each piece as a dot at its x and
+  z with a label `ID name` (the labels kept off each other and off the other dots where there is room, else further
+  out with a line to the dot, else the id alone). Areas (boxes, event areas, doors, water, cuts, paint, spawners)
+  are drawn as their outlines on the ground and paths as lines. Events with no area (`enter`, `timer`, ...) and
+  pieces hidden in the editor are left out. Without a box, it shows all the pieces and the start with a little room
+  round them (at least 20 across). Its JSON: `{"file", "width", "height", "kind":
+  "grid", "world", "grid": {"step", "origin_px": [PX, PY], "units_per_pixel": U, "at_y": Y, "x": "right", "z":
+  "down", "north": "up (-z)", "shows": [X0, Z0, X1, Z1], "scene_box": [X, Y, W, H]}, "start": {"at", "turn", "px"},
+  "pieces": [{"id", "name", "at": [X, Y, Z], "px": [PX, PY]}]}`. Pixel PX PY is at x = (PX - origin_px[0]) x
+  units_per_pixel, z = (PY - origin_px[1]) x units_per_pixel; place x z is at PX = origin_px[0] + x /
+  units_per_pixel, PY = origin_px[1] + z / units_per_pixel. That holds at height at_y (the start's); a thing higher
+  up is drawn a little further from the picture's middle than its dot (seen from 100 above, a roof 5 up stands 5 in
+  100 out), so go by the dots. A piece's `"px": null`: it is outside the picture.
+- **A piece close up**: `--level-shot WORLD piece ID OUT.png` shows piece ID four times: its front (the way its
+  turn faces), its right, its back and its left, each from 25 degrees above and as far off as frames its box. JSON:
+  `"kind": "piece", "piece": ID, "name", "views": [{"side", "seen", "eye": [X, Y, Z], "looking_at": [X, Y, Z],
+  "box": [X, Y, W, H]}]` (`box`: where the view is in the picture).
+- **Before and after**: take a picture, change the level, then take another with `--before FIRST.png`
+  (`--level-shot 91003 grid private/shots/after.png --before private/shots/before.png`): OUT.png is then the two
+  side by side, "before" on the left and "after" on the right, at the same height (each at most 1280 by 960). Any
+  view can be paired. JSON: `"kind": "pair", "panels": [{"label": "before", "from", "box", "scale"}, {"label":
+  "after", "box", "scale"}]` (`box`: x y w h of each in the pair; `scale`: how much it was made smaller), and after a
+  grid picture `"after_grid"`: its `grid` as it lies in the pair (the pieces' pixels there are box x + px x scale,
+  box y + py x scale).
+- **Contact sheets**: `neopets-app --level-sheet KIND [PACK|all] OUT.png [--page N]` draws the catalogue's entries of
+  KIND (`model`, `kit` or `scenery` (the building kits' pieces), `character`, `item`, `effect`, `texture` or
+  `foliage`; those of world PACK, for characters of region PACK; `all` or nothing for every one) as the editor's
+  Project panel draws them, 48 a page (8 by 6) in the catalogue's order. Each tile has under its picture the numbers
+  the level file and `--level-catalog` use, in yellow (`909 4` is `add ID model 909 4`; `914 0` is `add ID
+  character 914 0`), and its words. Items with no model and effects with no sprites are left out. It writes OUT.png
+  and nothing else (the first time, the catalogue as `--level-catalog` keeps it, which takes about a minute). A page
+  past the last is refused, with the pages there are. JSON: `"kind": "sheet", "sheet": {"of", "pack", "page", "pages", "entries", "level_file",
+  "tiles": [{"numbers", "name", "box", "picture": true|false}]}`.
+- In a script: `gridshot FILE [X0 Z0 X1 Z1]` and `pieceshot ID FILE` (in the editor), and `pair BEFORE AFTER OUT`
+  (no spaces in the three names; it waits a moment for a picture just taken). Each prints `script: picture ...`,
+  then its JSON line as `aipic {...}`. A script can so pair two pictures it took, before and after something it did
+  (a press, a `play`, `reset level`).
+
 ## The world
 
 - **Units and axes**: y is up. The hero is 3.5 tall. A user's world's floor is at y 0 and reaches 600 each way from
@@ -1325,6 +1374,10 @@ ends a moment after the last command (or at `quit`). Pictures are PNG files; lin
 - `panels W W H`: the editor's panels sized as their borders dragged would: the Hierarchy's width, the Inspector's
   and the Project's height (a script's sizes aren't kept for the next run).
 - `shot FILE`: a picture now.
+- Pictures for AIs (part 69, see "Pictures for AIs" above): `gridshot FILE [X0 Z0 X1 Z1]` (in the editor: from
+  straight above with the grid and the pieces' ids and names), `pieceshot ID FILE` (in the editor: piece ID from its
+  front, right, back and left), `pair BEFORE AFTER OUT` (two pictures side by side). Each prints `script: picture
+  ...` and its JSON line as `aipic {...}`.
 - `pad BUTTON [SECONDS]`: a press of the game's pad, or held that long: `CROSS` (jump), `SQUARE` (talk, open, read
   on), `CIRCLE` (attack), `TRIANGLE`, `START`, `SELECT`, `L1`, `R1`, `L2`, `R2`, `L3`, `R3`, the D-pad's `UP`,
   `DOWN`, `LEFT` and `RIGHT` (the item ring and its picks), the left stick's `WALK_UP`, `WALK_DOWN`, `WALK_LEFT` and

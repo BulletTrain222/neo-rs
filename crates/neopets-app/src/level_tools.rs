@@ -16,7 +16,11 @@
 //! - `--level-export WORLD [FILE.world]`: one of the user's worlds as one world file (its level file and its sculpted
 //!   ground), to share or keep; prints the file.
 //! - `--level-shot WORLD [top|all|camera ID|X Y Z X Y Z] OUT.png [--show]`: a picture of a world with each piece's
-//!   id written on it.
+//!   id written on it. Part 69's pictures for AIs (ai_pics.rs): `grid [X0 Z0 X1 Z1]` (from straight above with a
+//!   grid, a north arrow, a scale and the pieces' ids and names) and `piece ID` (one piece from four sides);
+//!   `--before FILE.png` puts an earlier picture beside the new one; `--json` prints the picture's JSON line alone.
+//! - `--level-sheet KIND [PACK|all] FILE.png [--page N] [--json]` (part 69): a contact sheet of a catalogue kind's
+//!   pictures, each tile with the numbers the level file uses.
 //! - `--campaign-check [FILE]`: the user's campaign (docs/EDITOR-ROADMAP.md part 51; the levels folder's campaign.txt
 //!   when no file is named): its lines, its start, its worlds and the ways between them.
 
@@ -52,6 +56,7 @@ pub fn run() -> Option<i32> {
         "--level-scenery" => scenery(rest),
         "--level-script" => script(rest),
         "--level-shot" => shot(rest),
+        "--level-sheet" => sheet(rest),
         "--level-import" => import(rest),
         "--level-export" => export(rest),
         "--campaign-check" => campaign_check(rest),
@@ -1182,22 +1187,150 @@ fn export(rest: &[String]) -> i32 {
     }
 }
 
-/// `--level-shot WORLD [VIEW...] OUT.png [--show]`: a script that opens the world, writes the ids, sets the view and
-/// takes the picture.
+/// `--level-shot WORLD [VIEW...] OUT.png [--before FILE.png] [--json] [--show]`: a script that opens the world and
+/// takes the picture: for the plain views, the ids written on and the view set; `grid` and `piece ID` the pictures
+/// for AIs (part 69, ai_pics.rs). With `--before`, an earlier picture and this one side by side. With `--json` only
+/// the picture's JSON line goes to standard output (the game's own lines go to standard error).
 fn shot(rest: &[String]) -> i32 {
-    let words: Vec<&str> = rest.iter().map(String::as_str).filter(|a| !a.starts_with("--")).collect();
-    let (Some(world), Some(out)) = (words.first().and_then(|w| w.parse::<u32>().ok()), words.last().filter(|w| w.ends_with(".png"))) else {
-        eprintln!("--level-shot WORLD [top|all|camera ID|X Y Z X Y Z] OUT.png [--show]");
-        return 2;
+    use serde_json::{json, Value};
+    let usage = "--level-shot WORLD [top|all|grid [X0 Z0 X1 Z1]|piece ID|camera ID|X Y Z X Y Z] OUT.png [--before FILE.png] [--json] [--show]";
+    let json_out = rest.iter().any(|a| a == "--json");
+    let mut words: Vec<&str> = Vec::new();
+    let mut before = None;
+    let mut it = rest.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--before" => before = it.next().map(String::as_str),
+            a if a.starts_with("--") => {}
+            a => words.push(a),
+        }
+    }
+    let (Some(world), Some(out)) = (words.first().and_then(|w| w.parse::<u32>().ok()), words.last().filter(|w| w.ends_with(".png") && words.len() > 1)) else {
+        return answer(Err(crate::ai_pics::failure("the world or the picture's file is missing", usage)), json_out);
     };
-    let view = words[1..words.len() - 1].join(" ");
+    if let Some(b) = before.filter(|b| !std::path::Path::new(b).exists()) {
+        return answer(Err(crate::ai_pics::failure(format!("{b} isn't there"), "take the before picture first, then the after one with --before")), json_out);
+    }
+    let view = &words[1..words.len() - 1];
+    let nums = |v: &[&str]| v.iter().all(|w| w.parse::<f32>().is_ok());
+    let (take, kind) = match view {
+        ["grid"] => (format!("gridshot {out}"), "grid"),
+        ["grid", rect @ ..] if rect.len() == 4 && nums(rect) => (format!("gridshot {out} {}", rect.join(" ")), "grid"),
+        ["piece", id] if id.parse::<u32>().is_ok() => (format!("pieceshot {id} {out}"), "piece"),
+        ["grid", ..] | ["piece", ..] => return answer(Err(crate::ai_pics::failure(format!("{} isn't a view", view.join(" ")), usage)), json_out),
+        [] => (format!("ids on\nview top\nwait 1.5\nshot {out}"), "top"),
+        v => (format!("ids on\nview {}\nwait 1.5\nshot {out}", v.join(" ")), if matches!(v[0], "top" | "all" | "camera") { v[0] } else { "view" }),
+    };
     let open = if crate::play::quests::is_user_world(world) { format!("world open {world}") } else { format!("world warp {world}\neditor") };
-    let text = format!("{open}\nids on\nview {}\nwait 1.5\nshot {out}\nquit\n", if view.is_empty() { "top" } else { view.as_str() });
-    run_script(&text, rest.iter().any(|a| a == "--show"))
+    // A picture already there isn't taken for the new one.
+    let _ = std::fs::remove_file(out);
+    let (code, lines) = run_script_captured(&format!("{open}\n{take}\nquit\n"), rest.iter().any(|a| a == "--show"));
+    let mut said: Option<Value> = None;
+    for l in &lines {
+        match l.strip_prefix("aipic ").and_then(|j| serde_json::from_str::<Value>(j).ok()) {
+            Some(v) => said = Some(v),
+            None if json_out => eprintln!("{l}"),
+            None => out!("{l}"),
+        }
+    }
+    let made = match said {
+        Some(v) if v.get("error").is_some() => Err(v),
+        Some(v) => Ok(v),
+        None => match crate::ai_pics::png_size(std::path::Path::new(out)) {
+            Some((w, h)) => Ok(json!({"file": out, "width": w, "height": h, "kind": kind, "world": world})),
+            None => Err(crate::ai_pics::failure(format!("no picture was made (the game ended with {code})"), "check the world opens: --level-check WORLD, then try again with --show")),
+        },
+    };
+    let made = match (made, before) {
+        (Ok(v), Some(b)) => crate::ai_pics::pair_files(b, out, out, Some(&v)),
+        (m, _) => m,
+    };
+    answer(made, json_out)
+}
+
+/// `--level-sheet KIND [PACK|all] FILE.png [--page N] [--json]` (part 69): a page of a contact sheet of a catalogue
+/// kind's pictures (`ai_pics::sheet`).
+fn sheet(rest: &[String]) -> i32 {
+    let usage = "--level-sheet model|kit|character|item|effect|texture|foliage [PACK|all] FILE.png [--page N] [--json]";
+    let json_out = rest.iter().any(|a| a == "--json");
+    let mut page = 1;
+    let mut words: Vec<&str> = Vec::new();
+    let mut it = rest.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--page" => page = it.next().and_then(|n| n.parse::<usize>().ok()).unwrap_or(0),
+            a if a.starts_with("--") => {}
+            a => words.push(a),
+        }
+    }
+    let (Some(kind), Some(file)) = (words.first().filter(|w| !w.ends_with(".png")), words.iter().find(|w| w.ends_with(".png"))) else {
+        return answer(Err(crate::ai_pics::failure("the kind or the picture's file is missing", usage)), json_out);
+    };
+    let pack = match words.get(1).filter(|w| !w.ends_with(".png")) {
+        None => None,
+        Some(&"all") => None,
+        Some(w) => match w.parse::<u32>() {
+            Ok(p) => Some(p),
+            Err(_) => return answer(Err(crate::ai_pics::failure(format!("{w} isn't a world's number"), usage)), json_out),
+        },
+    };
+    let cat = match Catalog::get(false) {
+        Ok(c) => c,
+        Err(e) => return answer(Err(crate::ai_pics::failure(format!("the disc couldn't be read: {e}"), "check private/iso-path.txt names the game's ISO")), json_out),
+    };
+    answer(crate::ai_pics::sheet(&cat.lines, kind, pack, file, page), json_out)
+}
+
+/// A picture tool's answer printed: its JSON line with `--json`, else a line for people; 0, or 1 on a failure.
+fn answer(made: Result<serde_json::Value, serde_json::Value>, json_out: bool) -> i32 {
+    let text = |v: &serde_json::Value, k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
+    match made {
+        Ok(v) if json_out => {
+            out!("{v}");
+            0
+        }
+        Ok(v) => {
+            out!("picture {} ({} x {}, {})", text(&v, "file"), v["width"], v["height"], text(&v, "kind"));
+            0
+        }
+        Err(e) => {
+            if json_out {
+                out!("{e}");
+            } else {
+                eprintln!("{} ({})", text(&e, "error"), text(&e, "fix"));
+            }
+            1
+        }
+    }
+}
+
+/// `run_script` with the game's standard output kept, a line each, for the caller to read (its standard error still
+/// shows).
+fn run_script_captured(text: &str, show: bool) -> (i32, Vec<String>) {
+    let exe = match std::env::current_exe() {
+        Ok(e) => e,
+        Err(e) => return (1, vec![e.to_string()]),
+    };
+    let mut cmd = script_command(exe, text, show);
+    cmd.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::inherit());
+    match cmd.output() {
+        Ok(o) => (o.status.code().unwrap_or(1), String::from_utf8_lossy(&o.stdout).lines().map(str::to_string).collect()),
+        Err(e) => (1, vec![e.to_string()]),
+    }
 }
 
 /// The game run again (this program) with a script: in play at the reed field, Dev mode on for the run (not saved),
 /// no movies, a hidden window whose keys and pad still reach the game.
+fn script_command(exe: std::path::PathBuf, text: &str, show: bool) -> std::process::Command {
+    let mut cmd = std::process::Command::new(exe);
+    cmd.args(["--play", "--pack", "909"]).env("NEOPETS_EDITOR_SCRIPT", text).env("NEOPETS_REED_FIELD", "1").env("NEOPETS_NO_MOVIES", "1").env("NEOPETS_DEV_MODE", "1").env("NEOPETS_BACKGROUND_INPUT", "1");
+    if !show {
+        cmd.env("NEOPETS_HIDDEN_WINDOW", "1");
+    }
+    cmd
+}
+
+/// The game run with a script (`script_command`), its output shown as it comes.
 fn run_script(text: &str, show: bool) -> i32 {
     let exe = match std::env::current_exe() {
         Ok(e) => e,
@@ -1206,12 +1339,7 @@ fn run_script(text: &str, show: bool) -> i32 {
             return 1;
         }
     };
-    let mut cmd = std::process::Command::new(exe);
-    cmd.args(["--play", "--pack", "909"]).env("NEOPETS_EDITOR_SCRIPT", text).env("NEOPETS_REED_FIELD", "1").env("NEOPETS_NO_MOVIES", "1").env("NEOPETS_DEV_MODE", "1").env("NEOPETS_BACKGROUND_INPUT", "1");
-    if !show {
-        cmd.env("NEOPETS_HIDDEN_WINDOW", "1");
-    }
-    match cmd.status() {
+    match script_command(exe, text, show).status() {
         Ok(s) => s.code().unwrap_or(1),
         Err(e) => {
             eprintln!("{e}");

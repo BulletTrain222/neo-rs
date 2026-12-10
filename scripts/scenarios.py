@@ -4180,6 +4180,237 @@ SCENARIOS.append(("boss fights of the user's: the Cloud Beast fought where it st
                        both(has(r'\(the hero died\) on tick \d+; the hero back at \[-?0\.0, [-\d.]+, -?0\.0\] with hp [1-9]'), lacks(r'game over')))))
 
 
+# Part 69 (pictures for AIs): in world 91000 of the user's, a picture from straight above with a grid, piece 1 (Lucy)
+# from four sides, a before-and-after pair (a box added to the file between them), contact sheets of region 914's
+# characters and of the items' first page, and a script's gridshot and pair. Each picture's size and its JSON line
+# (alone on standard output with --json) are checked, and the grid's lines read from its pixels; the pictures are
+# then deleted.
+AIPICS = os.path.join(LEVELS, 'aipics')
+TEST_LEVELS['aipics'] = {91000: ('name "Pictures"\nstart at 0 0 0\nadd 1 character 914 0 at 4 0 8 turn 180 0 0\nname 1 "Lucy"\n'
+                                 'solid 2 box at -6 0 10 size 3 2 3\nadd 3 item 135 at 0 0 5\npoint 4 at 10 0 -8 turn 90 0 0\n'
+                                 'event 5 box at -10 0 -10 size 6 3 6 do heal\n')}
+EDITOR_SCRIPTS['aipics'] = f'''world open 91000
+gridshot {AIPICS}/s_grid.png -30 -30 30 30
+pair {AIPICS}/s_grid.png {AIPICS}/s_grid.png {AIPICS}/s_pair.png
+'''.replace('\\', '/')
+AIPICS_FILES = ['grid.png', 'piece.png', 'after.png', 'sheet.png', 'items.png', 's_grid.png', 's_pair.png']
+
+
+def png_rows(path):
+    """A PNG's width, height, bytes a pixel and rows (8-bit RGB or RGBA, not interlaced: the app's own pictures)."""
+    import zlib
+    data = open(path, 'rb').read()
+    if data[:8] != b'\x89PNG\r\n\x1a\n':
+        raise ValueError(f'{path} is not a PNG')
+    pos, idat = 8, b''
+    w = h = ctype = 0
+    while pos < len(data):
+        n, kind = struct.unpack('>I4s', data[pos:pos + 8])
+        body = data[pos + 8:pos + 8 + n]
+        pos += 12 + n
+        if kind == b'IHDR':
+            w, h, _, ctype = struct.unpack('>IIBB', body[:10])
+        elif kind == b'IDAT':
+            idat += body
+    bpp = {2: 3, 6: 4}[ctype]
+    raw = zlib.decompress(idat)
+    stride = w * bpp
+    rows, prev, i = [], bytearray(stride), 0
+    for _ in range(h):
+        f = raw[i]
+        line = bytearray(raw[i + 1:i + 1 + stride])
+        i += 1 + stride
+        if f == 2:
+            line = bytearray((x + y) & 255 for x, y in zip(line, prev))
+        elif f != 0:
+            for x in range(stride):
+                a = line[x - bpp] if x >= bpp else 0
+                b = prev[x]
+                if f == 1:
+                    line[x] = (line[x] + a) & 255
+                elif f == 3:
+                    line[x] = (line[x] + (a + b) // 2) & 255
+                else:
+                    c = prev[x - bpp] if x >= bpp else 0
+                    p = a + b - c
+                    pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                    line[x] = (line[x] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255
+        rows.append(line)
+        prev = line
+    return w, h, bpp, rows
+
+
+def ai_pictures(env):
+    """Part 69's commands one after another, each one's exit code, standard output and standard error under a heading."""
+    import json
+    for f in AIPICS_FILES:
+        if os.path.exists(os.path.join(AIPICS, f)):
+            os.remove(os.path.join(AIPICS, f))
+    pic = lambda f: os.path.join(AIPICS, f).replace('\\', '/')
+    script = os.path.join(LEVELS, 'aipics-script.txt')
+    with open(script, 'w', encoding='utf-8', newline='\n') as f:
+        f.write(EDITOR_SCRIPTS['aipics'])
+    runs = [
+        ('grid', [exe, '--level-shot', '91000', 'grid', pic('grid.png'), '--json']),
+        ('piece', [exe, '--level-shot', '91000', 'piece', '1', pic('piece.png'), '--json']),
+        ('box', None),
+        ('pair', [exe, '--level-shot', '91000', 'grid', pic('after.png'), '--before', pic('grid.png'), '--json']),
+        ('sheet', [exe, '--level-sheet', 'characters', '914', pic('sheet.png'), '--json']),
+        ('items', [exe, '--level-sheet', 'item', 'all', pic('items.png'), '--page', '1', '--json']),
+        ('nopage', [exe, '--level-sheet', 'item', pic('nopage.png'), '--page', '99', '--json']),
+        ('script', [exe, '--level-script', script]),
+    ]
+    out = ''
+    for name, cmd in runs:
+        if cmd is None:
+            # A box beside Lucy: the change the pair shows.
+            with open(os.path.join(AIPICS, '91000.txt'), 'a', encoding='utf-8', newline='\n') as f:
+                f.write('solid 6 box at 14 0 4 size 4 3 4\n')
+            continue
+        r = subprocess.run(cmd, env=env, capture_output=True, text=True, errors='replace', stdin=subprocess.DEVNULL, timeout=400)
+        out += f'=== {name} exit {r.returncode}\n--- stdout\n{r.stdout}--- stderr\n{r.stderr}\n=== end\n'
+    return out
+
+
+def grid_lines_drawn(path, g):
+    """None when the grid's lines are where its JSON says: each x line's tick in the top margin white, and down the
+    scene each line lighter than the scene 4 pixels to either side in most rows; else what is wrong."""
+    w, h, bpp, rows = png_rows(path)
+    sx, sy, sw, sh = g['scene_box']
+    step, upp, ox, oy = g['step'], g['units_per_pixel'], g['origin_px'][0], g['origin_px'][1]
+    x0, z0, x1, z1 = g['shows']
+    lit = lambda x, y: sum(rows[y][x * bpp:x * bpp + 3]) / 3
+    white = lambda x, y: tuple(rows[y][x * bpp:x * bpp + 3]) == (255, 255, 255)
+    # Each line's pixel as the JSON's rounded numbers put it, give or take one.
+    xs = [math.floor(ox + k * step / upp) for k in range(math.ceil(x0 / step), math.floor(x1 / step) + 1)]
+    xs = [x for x in xs if sx + 1 <= x < sx + sw - 1]
+    if len(xs) < 2:
+        return f'{len(xs)} x lines in {path}'
+    for x in xs:
+        if not any(white(x + d, sy - 3) for d in (-1, 0, 1)):
+            return f'no white tick in the top margin at pixel {x} of {path}'
+        if x - 5 < sx or x + 5 >= sx + sw:
+            continue
+        ys = range(sy + 2, sy + sh - 2, 7)
+        lighter = sum(1 for y in ys if max(lit(x + d, y) for d in (-1, 0, 1)) > max(lit(x - 5, y), lit(x + 5, y)) + 15)
+        if lighter < 0.6 * len(ys):
+            return f'the line at pixel {x} of {path} is lighter than beside it in only {lighter} of {len(ys)} rows'
+    zs = [math.floor(oy + k * step / upp) for k in range(math.ceil(z0 / step), math.floor(z1 / step) + 1)]
+    zs = [y for y in zs if sy + 1 <= y < sy + sh - 1]
+    if len(zs) < 2:
+        return f'{len(zs)} z lines in {path}'
+    for y in zs:
+        if not any(white(sx - 3, y + d) for d in (-1, 0, 1)):
+            return f'no white tick in the left margin at row {y} of {path}'
+    # Between two lines, the margin has no tick.
+    if white(xs[0] + (xs[1] - xs[0]) // 2, sy - 3):
+        return f'a white tick between the lines at {xs[0]} and {xs[1]} of {path}'
+    return None
+
+
+def ai_pictures_checked(out):
+    """Part 69: every picture made at the size its JSON line says, each JSON line alone on standard output; the grid's
+    step, mapping and pieces, its lines in its pixels; four views of piece 1; the pair's panels and the after's grid;
+    the sheets' tiles with their numbers; a page past the last refused as JSON; the script's gridshot and pair."""
+    import json
+    runs = {n: (int(c), so, se) for n, c, so, se in re.findall(r'=== (\w+) exit (-?\d+)\n--- stdout\n(.*?)--- stderr\n(.*?)\n=== end\n', out, re.S)}
+    answers = {}
+    for name in ('grid', 'piece', 'pair', 'sheet', 'items', 'nopage'):
+        if name not in runs:
+            return f'{name} did not run'
+        code, so, se = runs[name]
+        lines = [l for l in so.splitlines() if l.strip()]
+        if len(lines) != 1:
+            return f'{name}: {len(lines)} lines on standard output, not one JSON line: {so[:300]} {se[-300:]}'
+        try:
+            v = json.loads(lines[0])
+        except ValueError:
+            return f'{name}: not JSON: {lines[0][:200]}'
+        if (code != 0) != ('error' in v):
+            return f'{name}: exit {code} with {lines[0][:200]}'
+        answers[name] = v
+    nopage = answers.pop('nopage')
+    if 'fix' not in nopage or '--page 1 to' not in nopage['fix']:
+        return f'page 99 of the items: {nopage}'
+    for name, v in answers.items():
+        if 'error' in v:
+            return f'{name}: {v}'
+        size = png_size(v['file']) if os.path.exists(v['file']) else None
+        if size != (v['width'], v['height']):
+            return f"{name}: {v['file']} is {size}, its JSON says {v['width']} x {v['height']}"
+    g, p, pr, sh, it = (answers[k] for k in ('grid', 'piece', 'pair', 'sheet', 'items'))
+    if g['kind'] != 'grid' or g['grid']['step'] not in (10, 25, 50, 100) or g['grid']['north'] != 'up (-z)':
+        return f'the grid answer: {g}'
+    ids = sorted(q['id'] for q in g['pieces'])
+    if ids != [1, 2, 3, 4, 5] or not all(q['px'] for q in g['pieces']) or not g['start']:
+        return f"the grid's pieces: {g['pieces']}, start {g['start']}"
+    # Lucy's dot where the mapping puts x 4, z 8.
+    lucy = next(q for q in g['pieces'] if q['id'] == 1)
+    gm = g['grid']
+    want = [gm['origin_px'][0] + 4 / gm['units_per_pixel'], gm['origin_px'][1] + 8 / gm['units_per_pixel']]
+    if abs(lucy['px'][0] - want[0]) > 1 or abs(lucy['px'][1] - want[1]) > 1 or lucy['name'] != 'Lucy':
+        return f'Lucy: {lucy}, not at {want}'
+    problem = grid_lines_drawn(g['file'], g['grid'])
+    if problem:
+        return problem
+    if p['kind'] != 'piece' or p['piece'] != 1 or [s['side'] for s in p['views']] != ['front', 'right', 'back', 'left']:
+        return f'the close-up: {p}'
+    # Lucy turned 180 faces -z: her front is seen from the north.
+    if 'from -z (north)' not in p['views'][0]['seen'] or 'from +z (south)' not in p['views'][2]['seen']:
+        return f"the close-up's sides: {[s['seen'] for s in p['views']]}"
+    if pr['kind'] != 'pair' or [q['label'] for q in pr['panels']] != ['before', 'after'] or 'after_grid' not in pr:
+        return f'the pair: {pr}'
+    b = pr['panels'][1]['box']
+    ag = pr['after_grid']
+    if not (b[0] <= ag['origin_px'][0] <= b[0] + b[2]) or abs(ag['units_per_pixel'] - gm['units_per_pixel'] / pr['panels'][1]['scale']) > 0.05:
+        return f"the after's grid in the pair: {ag}, its box {b}"
+    tiles = sh['sheet']['tiles']
+    if sh['kind'] != 'sheet' or sh['sheet']['of'] != 'character' or not tiles or not all(t['numbers'][0] == 914 for t in tiles):
+        return f'the characters sheet: {sh}'
+    if not any(t['picture'] for t in tiles):
+        return f'no character of region 914 has a picture: {tiles}'
+    if it['sheet']['of'] != 'item' or len(it['sheet']['tiles']) != 48 or it['sheet']['page'] != 1 or it['sheet']['pages'] < 2:
+        return f"the items' sheet: {it['sheet']['of']}, {len(it['sheet']['tiles'])} tiles, page {it['sheet']['page']} of {it['sheet']['pages']}"
+    if sum(t['picture'] for t in it['sheet']['tiles']) < 40:
+        return f"only {sum(t['picture'] for t in it['sheet']['tiles'])} of the items' 48 tiles have pictures"
+    code, so, se = runs['script']
+    said = [json.loads(l[len('aipic '):]) for l in so.splitlines() if l.startswith('aipic ')]
+    if [s.get('kind') for s in said] != ['grid', 'pair']:
+        return f"the script's pictures: {said} {so[-400:]}"
+    if said[0]['grid']['shows'][0] > -30 or said[0]['grid']['shows'][2] < 30:
+        return f"the script's grid doesn't show x -30 to 30: {said[0]['grid']}"
+    for s in said:
+        if png_size(s['file']) != (s['width'], s['height']):
+            return f"{s['file']} isn't {s['width']} x {s['height']}"
+    problem = grid_lines_drawn(said[0]['file'], said[0]['grid'])
+    if problem:
+        return problem
+    ai_pictures_gone()
+    return None
+
+
+def ai_pictures_gone():
+    """The pictures, the test world, the catalogue the sheets made and the versions opening it kept, deleted."""
+    for f in AIPICS_FILES + ['91000.txt', 'catalog.txt']:
+        if os.path.exists(os.path.join(AIPICS, f)):
+            os.remove(os.path.join(AIPICS, f))
+    shutil.rmtree(os.path.join(AIPICS, 'versions'), ignore_errors=True)
+
+
+def png_size(path):
+    with open(path, 'rb') as f:
+        head = f.read(24)
+    return struct.unpack('>II', head[16:24]) if head[:8] == b'\x89PNG\r\n\x1a\n' else None
+
+
+PY_RUNS = {'aipics': ai_pictures}
+SCENARIOS.append(("pictures for AIs: a world from straight above with a grid, a north arrow, a scale bar and its pieces' ids and names, a piece from four sides, "
+                  "a before-and-after pair, contact sheets of a region's characters and of the items, and a script's gridshot and pair; their sizes, "
+                  "their JSON lines alone on standard output, and the grid's lines read from the pixels (roadmap part 69)",
+                  "this build's own level editor (docs/EDITOR-ROADMAP.md part 69: pictures for AI tools; not the game's)", 0, 91000, ['--python', 'aipics'],
+                  {'NEOPETS_LEVELS_DIR': AIPICS, 'NEOPETS_NO_MOVIES': '1'}, ai_pictures_checked))
+
+
 def main():
     words = sys.argv[1:]
     failed = 0
@@ -4217,6 +4448,15 @@ def main():
             continue
         if 'NEOPETS_LEVELS_DIR' not in env:
             env = dict(env, NEOPETS_NO_EDITS='1')
+        if args[:1] == ['--python']:
+            # Several commands run by a function of this file (part 69's pictures), checked together.
+            try:
+                problem = test(PY_RUNS[args[1]](dict(env0, **env)))
+            except subprocess.TimeoutExpired:
+                problem = 'timed out'
+            print(('PASS' if problem is None else 'FAIL'), name, f'({spec})', '' if problem is None else '- ' + problem)
+            failed += problem is not None
+            continue
         if args[:1] == ['--net-pair']:
             # A host and a joiner on this computer (part 57).
             try:
