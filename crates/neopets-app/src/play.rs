@@ -19613,7 +19613,10 @@ impl Play {
             // SPEC-0021 1a (the user's report 388, "When I use a healing item it doesn't have the animated effect around
             // the player"): the item's use effect, started at the hero's position; it then goes with him (report 389,
             // "The effect doesn't follow the player"), `use_effects_step`.
-            if let Some(fx) = notify.then(|| neopets_sim::items::use_effect(id)).flatten() {
+            // NEOPETS_USE_FX=K: every use plays effect K instead (diagnostic, for matching the use effects against the
+            // user's pictures of the original, report 401).
+            let tried = std::env::var("NEOPETS_USE_FX").ok().and_then(|v| v.trim().parse::<i32>().ok());
+            if let Some(fx) = notify.then(|| tried.or(neopets_sim::items::use_effect(id))).flatten() {
                 let table = self.effect_table.clone();
                 let at = self.player.loco.position();
                 let h = self.effects.add_object(neopets_sim::effect::EffectObject::new(&table, fx, at, neopets_sim::effect::IDENTITY));
