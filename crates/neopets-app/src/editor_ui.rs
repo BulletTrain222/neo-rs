@@ -284,6 +284,8 @@ pub(crate) enum Hit {
     ChestShot,
     ChestShot2,
     BreakAfter,
+    /// A breakable's element (part 47).
+    BreakElement,
     /// The + menu's lamp, haze zone and falls; the Looks section's settings (typed as the file has them).
     CreateLamp,
     CreateHazeZone,
@@ -432,6 +434,7 @@ pub(crate) enum Txt {
     ChestShot,
     ChestShot2,
     BreakAfter,
+    BreakElement,
     LookTitle,
     LookSettings,
     GridStep,
@@ -524,6 +527,7 @@ pub(crate) enum Bit {
     ChestShot,
     ChestShot2,
     BreakAfter,
+    BreakElement,
     /// The Looks section (a lamp, a haze zone or falls picked), and its Looks like row (falls only).
     Looks,
     Arrange,
@@ -1176,6 +1180,11 @@ pub(crate) fn spawn(commands: &mut Commands) {
                     t.spawn((line(), Bit::BreakAfter)).with_children(|r| {
                         label(r, "After", None);
                         button(r, "", Hit::BreakAfter, Some(Txt::BreakAfter));
+                    });
+                    // Part 47: an element gate (SPEC-0048 Break routes, step 2).
+                    t.spawn((line(), Bit::BreakElement)).with_children(|r| {
+                        label(r, "Element", None);
+                        button(r, "", Hit::BreakElement, Some(Txt::BreakElement));
                     });
                     // The views its open cuts to (SPEC-0048 Lock chests, steps 5 and 7).
                     t.spawn((line(), Bit::ChestShot)).with_children(|r| {
@@ -2155,6 +2164,7 @@ fn ev_field(ed: &Editor, field: EvField) -> Option<(String, Typed)> {
             Trigger::Town(n) | Trigger::Timer(n) => Some((n.clone(), Typed::Words)),
             Trigger::Cleared { id, wave } => Some((format!("{id}{}", wave.map_or(String::new(), |w| format!(" {w}"))), Typed::Words)),
             Trigger::Bought(t) => Some((t.map_or(String::new(), |t| t.to_string()), Typed::Count)),
+            Trigger::Used { item, .. } => Some((item.map_or(String::new(), |t| t.to_string()), Typed::Count)),
             _ => None,
         },
         EvField::TestA(k) => test_field(e.tests.get(k)?, false),
@@ -2316,6 +2326,11 @@ fn commit_ev_typing(ed: &mut Editor, play: &mut crate::play::Play) {
                 (Trigger::Bought(t), v) => {
                     *t = v.ok();
                     if text.trim().is_empty() || t.is_some() { None } else { Some("An item's or a shop's id, or nothing for anything bought") }
+                }
+                // Part 47: an item's id, or nothing for any item.
+                (Trigger::Used { item, .. }, v) => {
+                    *item = v.ok();
+                    if text.trim().is_empty() || item.is_some() { None } else { Some("An item's id, or nothing for any item used") }
                 }
                 (Trigger::Talk(x) | Trigger::Pickup(x) | Trigger::Defeat(x) | Trigger::Locked(x) | Trigger::Broken(x) | Trigger::Enters(x), Ok(v)) => {
                     *x = v;
@@ -2537,6 +2552,43 @@ fn action_text(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::Ad
             ),
             false,
         ),
+        // Part 47.
+        (EvAction::Switch { hero, effects, fade }, false) => (
+            format!("to {}{}{}", if *hero == 1 { "Roberta" } else { "Tor" }, if *effects { ", with its sound and sparkles" } else { "" }, if *fade { ", through white" } else { "" }),
+            false,
+        ),
+        (EvAction::Swap(m), false) => (
+            (match m {
+                0 => "Tor only",
+                1 => "Roberta only",
+                2 => "either hero (free)",
+                _ => "no switching (locked)",
+            })
+            .to_string(),
+            false,
+        ),
+        (EvAction::Equip { mote, word, hero }, false) => (
+            format!(
+                "{} in the {} word{}",
+                mote.map_or("nothing".to_string(), |m| format!("{m} {}", play.item_label(m as u16))),
+                neopets_sim::level_edit::MOTE_WORDS[(*word as usize).min(2)],
+                match hero {
+                    Some(1) => " of Roberta",
+                    Some(_) => " of Tor",
+                    None => "",
+                }
+            ),
+            false,
+        ),
+        (EvAction::Charge { mote, word, n }, false) => (
+            format!(
+                "{} {} {}",
+                if *n > 0 { format!("+{n}") } else { n.to_string() },
+                if *n > 0 { "to" } else { "used from" },
+                mote.map_or_else(|| format!("the {} word's Mote", neopets_sim::level_edit::MOTE_WORDS[(*word as usize).min(2)]), |m| format!("{m} {}", play.item_label(m as u16)))
+            ),
+            false,
+        ),
         (EvAction::Kill, false) => ("the hero dies (died events don't run)".to_string(), true),
         (EvAction::Control(on), false) => ((if *on { "the player moves the hero again" } else { "the player can't move the hero" }).to_string(), false),
         (EvAction::Checkpoint(p), false) => (format!("he starts again at point {p}"), false),
@@ -2678,6 +2730,10 @@ fn action_two(a: &EvAction) -> bool {
             | EvAction::Hurt { .. }
             | EvAction::HealBy(_)
             | EvAction::Status { .. }
+            | EvAction::Switch { .. }
+            | EvAction::Swap(_)
+            | EvAction::Equip { .. }
+            | EvAction::Charge { .. }
             | EvAction::Kill
             | EvAction::Control(_)
             | EvAction::Checkpoint(_)
@@ -2726,6 +2782,11 @@ fn test_texts(t: &Test) -> [String; 3] {
         Test::Movie { n, seen } => [format!("movie {n}"), "is".into(), (if *seen { "seen" } else { "unseen" }).into()],
         Test::Clock { op, s } => ["the clock's seconds".into(), op.word().into(), s.to_string()],
         Test::Score { id, op, n } => [format!("score of {id}"), op.word().into(), n.to_string()],
+        Test::Mote { word, element } => [
+            format!("{} Mote", neopets_sim::level_edit::MOTE_WORDS[(*word as usize).min(2)]),
+            "is".into(),
+            (if *element == 0 { "none" } else { neopets_sim::level_edit::element_name(*element) }).into(),
+        ],
     }
 }
 
@@ -3179,6 +3240,26 @@ pub fn ui_input(
                     Some(a) => ed.say(format!("Shown when breakable {a} breaks, and breakable 0.4 s later")),
                     None => ed.say("There from the start"),
                 }
+            }
+        }
+        // Part 47: the disc breakable's own element, any, then each Mote's (an element gate).
+        Hit::BreakElement => {
+            let mut now = None;
+            piece_change(&mut ed, play, |p| {
+                if let Piece::Breakable(b) = p {
+                    b.element = match b.element {
+                        None => Some(0),
+                        Some(k) if k < 6 => Some(k + 1),
+                        _ => None,
+                    };
+                    now = Some(b.element);
+                }
+            });
+            match now {
+                Some(None) => ed.say("Its element is the disc breakable's own"),
+                Some(Some(0)) => ed.say("Any attack breaks it"),
+                Some(Some(k)) => ed.say(format!("An element gate: only an attack with a {} Mote breaks it", neopets_sim::level_edit::element_name(k))),
+                None => {}
             }
         }
         // The disc chest's own, none, then each of the level's cameras (a second one kept).
@@ -4217,6 +4298,12 @@ pub fn ui_show(
                 },
                 None => (String::new(), DIM),
             },
+            Txt::BreakElement => match picked_breakable(ed).map(|(_, b)| b.element) {
+                Some(None) => ("The disc's own".to_string(), TEXT),
+                Some(Some(0)) => ("Any attack".to_string(), TEXT),
+                Some(Some(k)) => (format!("Only a {} Mote", neopets_sim::level_edit::element_name(k)), TEXT),
+                None => (String::new(), DIM),
+            },
             Txt::ChestShot => match picked_chest(ed).map(|(_, c)| c.shot) {
                 Some(neopets_sim::level_edit::ChestShot::Own) => ("The chest's own".to_string(), TEXT),
                 Some(neopets_sim::level_edit::ChestShot::Off) => ("None: the hero's view".to_string(), TEXT),
@@ -4467,6 +4554,8 @@ pub fn ui_show(
                 (_, Some(Trigger::Timer(n))) => (format!("timer {n}"), TEXT),
                 (_, Some(Trigger::Bought(None))) => ("anything (type an item's or a shop's id)".to_string(), DIM),
                 (_, Some(Trigger::Bought(Some(t)))) => (format!("{t}  {}", thing_name(ed, play, &win, t)), TEXT),
+                (_, Some(Trigger::Used { item: None, .. })) => ("any item (type an item's id)".to_string(), DIM),
+                (_, Some(Trigger::Used { item: Some(t), .. })) => (format!("item {t}  {}", play.item_label(u16::try_from(t).unwrap_or(u16::MAX))), TEXT),
                 (_, Some(Trigger::Cleared { id, wave })) => (
                     format!("{id}{}  {}", wave.map_or(", any wave".to_string(), |w| format!(", wave {w}")), thing_name(ed, play, &win, id)),
                     TEXT,
@@ -4550,7 +4639,7 @@ pub fn ui_show(
             Hit::ClipCopy | Hit::ClipCut | Hit::ClipPaste | Hit::PrefabSave | Hit::WorldExport => pressed(false),
             Hit::EvShape | Hit::EvOnce | Hit::ActKind(_) | Hit::ActDel(_) | Hit::ActAdd | Hit::TestKind(_) | Hit::TestOp(_) | Hit::TestDel(_) | Hit::TestAdd | Hit::CreateEventWhen | Hit::CreatePoint | Hit::CreateWorld | Hit::WorldGround | Hit::WorldSky | Hit::WorldStart => pressed(false),
             Hit::PathLook | Hit::PathLoop | Hit::PathAdd | Hit::PathDel | Hit::Walks | Hit::Emerge | Hit::WorldMusic | Hit::WorldLight | Hit::WorldHaze | Hit::SolidSeen => pressed(false),
-            Hit::DoorBy | Hit::DoorPrompt | Hit::ChestBack | Hit::ChestOn | Hit::ChestGives | Hit::BreakOnce | Hit::HillShape | Hit::WaterKind | Hit::WaterBack | Hit::WaterLook | Hit::CutBack | Hit::CamAlign | Hit::CamView | Hit::BossFight | Hit::BossNear | Hit::BossBack | Hit::BossKit | Hit::ChestShot | Hit::ChestShot2 | Hit::BreakAfter => pressed(false),
+            Hit::DoorBy | Hit::DoorPrompt | Hit::ChestBack | Hit::ChestOn | Hit::ChestGives | Hit::BreakOnce | Hit::HillShape | Hit::WaterKind | Hit::WaterBack | Hit::WaterLook | Hit::CutBack | Hit::CamAlign | Hit::CamView | Hit::BossFight | Hit::BossNear | Hit::BossBack | Hit::BossKit | Hit::ChestShot | Hit::ChestShot2 | Hit::BreakAfter | Hit::BreakElement => pressed(false),
             Hit::SolidShape | Hit::CutObjects | Hit::CutBoxes | Hit::PaintLook | Hit::PaintEdge | Hit::ModelSolid => pressed(false),
             // Greyed out with nothing to undo or redo.
             Hit::Undo | Hit::Redo => {
@@ -4659,7 +4748,7 @@ pub fn ui_show(
             Bit::Terrain => ed.selected.is_none() && ed.can_sculpt(),
             Bit::Plants => ed.selected.is_none() || matches!(picked_piece(ed), Some(Piece::Plants(_))),
             Bit::Textures => ed.selected.is_none() && ed.can_sculpt(),
-            Bit::TargetRow => event.is_some_and(|e| matches!(e.trigger, Trigger::Talk(_) | Trigger::Pickup(_) | Trigger::Defeat(_) | Trigger::Broken(_) | Trigger::Cleared { .. } | Trigger::Bought(_) | Trigger::Enters(_))),
+            Bit::TargetRow => event.is_some_and(|e| matches!(e.trigger, Trigger::Talk(_) | Trigger::Pickup(_) | Trigger::Defeat(_) | Trigger::Broken(_) | Trigger::Cleared { .. } | Trigger::Bought(_) | Trigger::Enters(_) | Trigger::Used { .. })),
             Bit::TestRow(k) => event.is_some_and(|e| k < e.tests.len()),
             Bit::TestEmpty => event.is_some_and(|e| e.tests.is_empty()),
             Bit::ActRow(k) => event.is_some_and(|e| k < e.actions.len()),
@@ -4674,6 +4763,7 @@ pub fn ui_show(
             Bit::ChestB => matches!(picked_reward(ed), Some(neopets_sim::level_edit::Reward::Item { .. })),
             Bit::BreakOnce => picked_breakable(ed).is_some(),
             Bit::BreakAfter => picked_breakable(ed).is_some(),
+            Bit::BreakElement => picked_breakable(ed).is_some(),
             Bit::ChestShot => picked_chest(ed).is_some(),
             Bit::ChestShot2 => matches!(picked_chest(ed), Some((_, c)) if matches!(c.shot, neopets_sim::level_edit::ChestShot::Cameras(..))),
             Bit::Hill => matches!(picked_piece(ed), Some(Piece::Hill(_))),

@@ -429,6 +429,11 @@ pub enum Trigger {
     /// A minigame (part 39), by its id, ends won, or lost.
     Won(u32),
     Lost(u32),
+    /// The hero uses an item (part 47): any, or that item, from the quick panel or the item screen, and the game's use
+    /// goes through (one is taken). With `instead`, while the event can run it takes the use as a level script's use
+    /// hook takes it (SPEC-0021 Use-request gate, items 2 and 3): nothing is used or taken (the item screen plays its
+    /// refusal cue 0xA2), and the event runs.
+    Used { item: Option<u32>, instead: bool },
 }
 
 impl Trigger {
@@ -542,6 +547,9 @@ pub enum Test {
     Clock { op: Op, s: i32 },
     /// A minigame's score (part 39; `GameKind` says what each counts).
     Score { id: u32, op: Op, n: i32 },
+    /// The element of the Mote in one of the played hero's Mote words (part 47; SPEC-0021 Equipment slots: 0 armour,
+    /// 1 shield, 2 weapon), 1 to 7 (`ELEMENTS`), or 0: the word is empty.
+    Mote { word: u8, element: u8 },
 }
 
 /// What an event does, in order.
@@ -668,6 +676,23 @@ pub enum Action {
     /// SetHeroStatus (SPEC-0057 Behavior 7): the hero's status `code` for `seconds` (-1: its own length; 0 ends it),
     /// through the hero's own method, so his immunities block it.
     Status { code: u8, seconds: i32 },
+    /// SwitchHero(h, a, b) (SPEC-0053 3.2 and 3.3; part 47): a switch request to `hero` (0 Tor, 1 Roberta), none when
+    /// he is played already; the swap mode and a dead partner refuse it as they refuse any. `effects` is the first
+    /// flag (sound 0xB0 and the three swap effects), `fade` the second (the white fade out and back). The party's
+    /// weapon-drawn flag clears either way.
+    Switch { hero: u32, effects: bool, fade: bool },
+    /// SetHeroSwapMode (SPEC-0053 3.1; part 47): 0 keeps Tor played, 1 Roberta, 2 lets the player switch both ways, 3
+    /// refuses every switch (`SWAP_WORDS`; the game's mode 5 refuses as 3 does, and 4 is never written).
+    Swap(u32),
+    /// A Mote put into one of a hero's Mote words (part 47; SPEC-0021 Equipment slots: 0 armour, 1 shield, 2 weapon) as
+    /// the Mote picker equips it (Second quick panel, steps 12 to 16): only when it is held, the shield word only with
+    /// a shield and the weapon word only with a weapon; cue 0xA3, and the word's HUD panel shows. `mote` None empties
+    /// the word (cue 0xA4 when it held one). `hero` None is the hero played.
+    Equip { mote: Option<u32>, word: u8, hero: Option<u32> },
+    /// A Mote's charge, its held count (part 47; SPEC-0021 Mote charge), changed by `n`: above 0 added as a script's
+    /// give adds a count; below 0 used as an attack uses it (SPEC-0036 Mote charge use: using all that is left takes
+    /// the Mote, and empties every word that holds it). `mote` names it; None is the one in the played hero's `word`.
+    Charge { mote: Option<u32>, word: u8, n: i32 },
     /// KillCurrentHero (SPEC-0055 section 6): the hero dies as a script kills him (died events don't run).
     Kill,
     /// The hero's control given back (`true`) or taken: held where he stands, as GrabHeroControl holds him, until
@@ -1213,7 +1238,9 @@ pub enum ChestShot {
 /// broken in the saved game, otherwise it is whole again when the world is entered again. With `after`, it is a
 /// later stage of a chain, as the game's switch groups chain their breakables (SPEC-0048 Switch groups): not drawn
 /// and not hit until breakable `after` breaks, then shown at once and breakable 0.4 s later. One that another names
-/// in its `after` takes a hit as the chain hook does: it breaks with no cue and no push.
+/// in its `after` takes a hit as the chain hook does: it breaks with no cue and no push. With `element` (part 47) its
+/// element class is set: an element gate, broken only by an attack of that Mote's kind (SPEC-0048 Break routes,
+/// step 2).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Breakable {
     pub pack: u32,
@@ -1222,6 +1249,9 @@ pub struct Breakable {
     pub reward: Reward,
     pub once: bool,
     pub after: Option<u32>,
+    /// Its element class (SPEC-0048 +0x5E): 0 any attack acts on it, 1 to 6 only one of that Mote kind (`ELEMENTS`);
+    /// None keeps the disc breakable's own.
+    pub element: Option<u8>,
 }
 
 /// The shapes a hill can have: a round hill, a hill with a flat top, a round dip, a pit with a flat bottom; and from
@@ -2316,6 +2346,36 @@ pub const STATUS_NAMES: [(&str, u8); 12] = [
     ("regen", 12),
     ("magic", 13),
 ];
+
+/// The Motes' elements by name (part 47), by kind: 0 none, then SPEC-0021 Motes and elements' kinds 1 to 7, each by
+/// a word of its label. A breakable's element class (SPEC-0048 +0x5E) is 0 (`any`) or 1 to 6; the `mote` test's
+/// kind 0 is an empty word (`none`).
+pub const ELEMENTS: [&str; 8] = ["any", "fire", "leaf", "light", "water", "wind", "shadow", "nova"];
+/// The Motes (SPEC-0021 Motes and elements: item ids 160 to 173).
+pub const MOTES: (u32, u32) = (160, 173);
+/// A hero's three Mote words (SPEC-0021 Equipment slots) by name: 0 the armour Mote, 1 the shield Mote, 2 the weapon
+/// Mote.
+pub const MOTE_WORDS: [&str; 3] = ["armour", "shield", "weapon"];
+/// The swap modes a level can set, by name (SPEC-0053 3.1: 0 Tor only, 1 Roberta only, 2 either, 3 neither).
+pub const SWAP_WORDS: [&str; 4] = ["tor", "roberta", "free", "locked"];
+/// The most charge a `charge` action adds or uses at once.
+pub const CHARGE_MOST: i32 = 9999;
+
+pub fn is_mote(id: u32) -> bool {
+    (MOTES.0..=MOTES.1).contains(&id)
+}
+
+/// An element's kind by its word (`any` and `none` are 0).
+pub fn element_kind(w: &str) -> Option<u8> {
+    if w == "none" {
+        return Some(0);
+    }
+    ELEMENTS.iter().position(|e| *e == w).map(|k| k as u8)
+}
+
+pub fn element_name(k: u8) -> &'static str {
+    ELEMENTS.get(k as usize).copied().unwrap_or("any")
+}
 
 pub fn status_name(code: u8) -> &'static str {
     STATUS_NAMES.iter().find(|s| s.1 == code).map_or("poison", |s| s.0)
@@ -3520,6 +3580,9 @@ impl Edits {
                     if let Some(a) = b.after {
                         let _ = write!(s, " after {a}");
                     }
+                    if let Some(k) = b.element {
+                        let _ = write!(s, " element {}", element_name(k));
+                    }
                     s.push_str(&place_text(&b.place, false));
                 }
                 Piece::Hill(h) => {
@@ -3643,6 +3706,7 @@ pub fn trigger_text(t: &Trigger) -> String {
         Trigger::Hit => "hit".into(),
         Trigger::Won(id) => format!("won {id}"),
         Trigger::Lost(id) => format!("lost {id}"),
+        Trigger::Used { item, instead } => format!("used{}{}", item.map_or(String::new(), |t| format!(" {t}")), if *instead { " instead" } else { "" }),
     }
 }
 
@@ -3664,6 +3728,7 @@ pub fn test_text(t: &Test) -> String {
         Test::Movie { n, seen } => format!("movie {n} {}", if *seen { "seen" } else { "unseen" }),
         Test::Clock { op, s } => format!("clock {} {s}", op.word()),
         Test::Score { id, op, n } => format!("score {id} {} {n}", op.word()),
+        Test::Mote { word, element } => format!("mote {} {}", MOTE_WORDS[(*word as usize).min(2)], if *element == 0 { "none" } else { element_name(*element) }),
     }
 }
 
@@ -3691,6 +3756,15 @@ pub fn action_text(a: &Action) -> String {
         Action::HealBy(n) => format!("heal {n}"),
         Action::Hurt { n, knock, from } => format!("hurt {n}{}{}", if *knock > 0.0 { format!(" knock {knock}") } else { String::new() }, from.map_or(String::new(), |f| format!(" from {f}"))),
         Action::Status { code, seconds } => format!("status {}{}", status_name(*code), if *seconds >= 0 { format!(" {seconds}") } else { String::new() }),
+        Action::Switch { hero, effects, fade } => format!("switch {}{}{}", SWAP_WORDS[(*hero as usize).min(1)], if *effects { " effects" } else { "" }, if *fade { " fade" } else { "" }),
+        Action::Swap(m) => format!("swap {}", SWAP_WORDS.get(*m as usize).copied().unwrap_or("free")),
+        Action::Equip { mote, word, hero } => format!(
+            "equip {} {}{}",
+            mote.map_or("none".to_string(), |m| m.to_string()),
+            MOTE_WORDS[(*word as usize).min(2)],
+            hero.map_or(String::new(), |h| format!(" {}", SWAP_WORDS[(h as usize).min(1)]))
+        ),
+        Action::Charge { mote, word, n } => format!("charge {} {n}", mote.map_or(MOTE_WORDS[(*word as usize).min(2)].to_string(), |m| m.to_string())),
         Action::Kill => "kill".into(),
         Action::Control(on) => format!("control {}", if *on { "on" } else { "off" }),
         Action::Checkpoint(p) => format!("checkpoint {p}"),
@@ -4401,9 +4475,15 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                         c.at += 1;
                         after = Some(c.number("the breakable it comes after")?);
                     }
+                    let mut element = None;
+                    if c.peek_bare() == Some("element") {
+                        c.at += 1;
+                        let w = c.bare("the element")?;
+                        element = Some(element_kind(&w).filter(|k| (0..=6).contains(k) && w != "none").ok_or_else(|| format!("a breakable's element is {}, not \"{w}\"", ELEMENTS[..7].join(", ")))?);
+                    }
                     let place = c.place()?;
                     c.end()?;
-                    Piece::Breakable(Breakable { pack, index, place, reward, once, after })
+                    Piece::Breakable(Breakable { pack, index, place, reward, once, after, element })
                 }
                 "hill" => {
                     let w = c.bare("a hill's shape")?;
@@ -4638,6 +4718,21 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                             c.at += 1;
                             (Trigger::Lost(c.number("the game's id")?), Shape::Box)
                         }
+                        Some("used") => {
+                            c.at += 1;
+                            let item = match c.peek_bare().map(str::parse::<u32>) {
+                                Some(Ok(t)) => {
+                                    c.at += 1;
+                                    Some(t)
+                                }
+                                _ => None,
+                            };
+                            let instead = c.peek_bare() == Some("instead");
+                            if instead {
+                                c.at += 1;
+                            }
+                            (Trigger::Used { item, instead }, Shape::Box)
+                        }
                         Some("died") => {
                             c.at += 1;
                             let spare = c.peek_bare() == Some("spare");
@@ -4659,7 +4754,7 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                             (trigger, shape)
                         }
                         _ => {
-                            let shape = c.shape().map_err(|_| "an event is a box, cylinder, leave, enters, hit, talk, pickup, defeat, locked, broken, cleared, bought, died, won, lost, enter, when or timer".to_string())?;
+                            let shape = c.shape().map_err(|_| "an event is a box, cylinder, leave, enters, hit, talk, pickup, defeat, locked, broken, cleared, bought, died, won, lost, used, enter, when or timer".to_string())?;
                             if shape == Shape::Ramp {
                                 return Err("an event area is a box or a cylinder".into());
                             }
@@ -4882,8 +4977,31 @@ fn read_test(c: &mut Cursor) -> Result<Test, String> {
         }
         "clock" => Ok(Test::Clock { op: op(c)?, s: c.number("the seconds")? }),
         "score" => Ok(Test::Score { id: c.number("the game's id")?, op: op(c)?, n: c.number("the number")? }),
-        w => Err(format!("\"{w}\" isn't a test (flag, value, item, money, quest, alive, hp, near, hero, chance, time, movie, clock or score)")),
+        "mote" => {
+            let word = read_mote_word(c);
+            let w = c.bare("an element or none")?;
+            let element = element_kind(&w).filter(|_| w != "any").ok_or_else(|| format!("a Mote's element is none, {}, not \"{w}\"", ELEMENTS[1..].join(", ")))?;
+            Ok(Test::Mote { word, element })
+        }
+        w => Err(format!("\"{w}\" isn't a test (flag, value, item, money, quest, alive, hp, near, hero, chance, time, movie, clock, score or mote)")),
     }
+}
+
+/// A Mote word's name if one comes next (armour, shield or weapon), else the weapon word (2).
+fn read_mote_word(c: &mut Cursor) -> u8 {
+    match c.peek_bare().and_then(|w| MOTE_WORDS.iter().position(|m| *m == w)) {
+        Some(k) => {
+            c.at += 1;
+            k as u8
+        }
+        None => 2,
+    }
+}
+
+/// A Mote's id (160 to 173).
+fn read_mote(c: &mut Cursor) -> Result<u32, String> {
+    let id: u32 = c.number("the Mote (160 to 173)")?;
+    if is_mote(id) { Ok(id) } else { Err(format!("{id} isn't a Mote: the Motes are items {} to {}", MOTES.0, MOTES.1)) }
 }
 
 /// A character's id, or `hero` (None).
@@ -4944,6 +5062,57 @@ fn read_action(c: &mut Cursor) -> Result<Action, String> {
         "status" => {
             let (code, seconds) = read_status(c)?;
             Ok(Action::Status { code, seconds })
+        }
+        "switch" => {
+            let w = c.bare("tor or roberta")?;
+            let hero = SWAP_WORDS[..2].iter().position(|h| *h == w).ok_or_else(|| format!("the hero is tor or roberta, not \"{w}\""))? as u32;
+            let (mut effects, mut fade) = (false, false);
+            loop {
+                match c.peek_bare() {
+                    Some("effects") => effects = true,
+                    Some("fade") => fade = true,
+                    _ => break,
+                }
+                c.at += 1;
+            }
+            Ok(Action::Switch { hero, effects, fade })
+        }
+        "swap" => {
+            let w = c.bare("tor, roberta, free or locked")?;
+            let m = SWAP_WORDS.iter().position(|h| *h == w).ok_or_else(|| format!("a swap mode is tor, roberta, free or locked, not \"{w}\""))?;
+            Ok(Action::Swap(m as u32))
+        }
+        "equip" => {
+            let mote = if c.peek_bare() == Some("none") {
+                c.at += 1;
+                None
+            } else {
+                Some(read_mote(c)?)
+            };
+            let word = read_mote_word(c);
+            let hero = match c.peek_bare() {
+                Some("tor") => Some(0),
+                Some("roberta") => Some(1),
+                _ => None,
+            };
+            if hero.is_some() {
+                c.at += 1;
+            }
+            Ok(Action::Equip { mote, word, hero })
+        }
+        "charge" => {
+            let (mote, word) = match c.peek_bare().and_then(|w| MOTE_WORDS.iter().position(|m| *m == w)) {
+                Some(k) => {
+                    c.at += 1;
+                    (None, k as u8)
+                }
+                None => (Some(read_mote(c)?), 2),
+            };
+            let n: i32 = c.number("the charge (below 0 uses it)")?;
+            if n == 0 || n.abs() > CHARGE_MOST {
+                return Err(format!("a charge adds 1 to {CHARGE_MOST}, or uses it (-1 to -{CHARGE_MOST})"));
+            }
+            Ok(Action::Charge { mote, word, n })
         }
         "kill" => Ok(Action::Kill),
         "control" => Ok(Action::Control(c.on_off()?)),
@@ -5886,6 +6055,8 @@ pub enum Happening {
     /// A minigame ended won, or lost (part 39).
     Won(u32),
     Lost(u32),
+    /// The hero used an item (part 47): the game's use went through, or (`instead`) a `used ... instead` event took it.
+    Used { item: u32, instead: bool },
 }
 
 /// The events of one world in play. An area event runs when the hero walks in (not again until he has left and
@@ -5945,6 +6116,7 @@ impl EventRun {
                 Trigger::Bought(t) => happened.iter().any(|h| matches!(h, Happening::Bought { item, shop } if t.is_none_or(|t| t == *item || Some(t) == *shop))) && !spent && ok(id, e),
                 Trigger::Won(t) => happened.contains(&Happening::Won(t)) && !spent && ok(id, e),
                 Trigger::Lost(t) => happened.contains(&Happening::Lost(t)) && !spent && ok(id, e),
+                Trigger::Used { item: t, instead: i } => happened.iter().any(|h| matches!(h, Happening::Used { item, instead } if *instead == i && t.is_none_or(|t| t == *item))) && !spent && ok(id, e),
                 // Set off by the death hook (`died`), not here.
                 Trigger::Died { .. } => false,
                 // Run as he walks out of the area he was in (from the first step, or after he walked in).
@@ -6557,6 +6729,9 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
                     err(&mut out, id, format!("event {id} waits for {t} to be bought, but {} (bought names an added item for sale or a shop)", what(t)))
                 }
             }
+            Trigger::Used { item: Some(t), .. } if is_mote(t) => {
+                warn(&mut out, id, format!("event {id} waits for Mote {t} to be used, but a Mote is never used (it is equipped), so it never runs"))
+            }
             Trigger::Locked(t) if !matches!(edits.pieces.get(&t), Some(Piece::Chest(c)) if c.key > 0) => {
                 warn(&mut out, id, format!("event {id} waits for chest {t} to be locked, but the chest has no key (add `key ITEM` to its line)"))
             }
@@ -6707,6 +6882,12 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
                 }
                 _ => {}
             }
+        }
+    }
+    // Part 47: a new game is in swap mode 0 (Tor only) until the story opens it, so a switch to Roberta then refuses.
+    if let Some((id, _)) = events.iter().find(|(_, e)| e.actions.iter().any(|a| matches!(a, Action::Switch { hero: 1, .. }))) {
+        if !events.iter().any(|(_, e)| e.actions.iter().any(|a| matches!(a, Action::Swap(_)))) {
+            warn(&mut out, *id, format!("event {id} switches to Roberta, but no event sets the swap mode: in a game before Act 2 the mode keeps Tor and refuses it (swap free first)"));
         }
     }
     for (&id, p) in &edits.pieces {
@@ -7201,7 +7382,7 @@ cut 4 at 900 0 900 size 2 2 2
             let w = line.split_whitespace().next().unwrap_or("");
             assert!(has(w), "the guide has no `{w}`");
         }
-        for w in ["boss", "kit", "cut", "emerge", "box", "cylinder", "talk", "talk town", "pickup", "defeat", "locked", "broken", "enter", "when", "timer", "flag", "value", "item", "money", "quest", "once", "after", "camera own", "camera off", "walks", "solid box", "solid off", "invisible", "loop", "key", "base", "own", "node", "ask", "then", "emote", "hero", "town", "spawner", "cleared", "alive", "hp", "drop", "alarm", "stays", "waves", "rest", "every", "shop", "price", "stock", "keeper", "times", "bought", "animname", "look ID", "hazard", "died", "died spare", "deadly", "cycle", "swing", "knock", "musiczone", "music back", "music off", "sting", "bank", "stop", "wheel", "trial", "find", "targets", "delivery", "copy", "finish", "things", "spots", "hits", "won", "lost", "clock", "score"] {
+        for w in ["boss", "kit", "cut", "emerge", "box", "cylinder", "talk", "talk town", "pickup", "defeat", "locked", "broken", "enter", "when", "timer", "flag", "value", "item", "money", "quest", "once", "after", "camera own", "camera off", "walks", "solid box", "solid off", "invisible", "loop", "key", "base", "own", "node", "ask", "then", "emote", "hero", "town", "spawner", "cleared", "alive", "hp", "drop", "alarm", "stays", "waves", "rest", "every", "shop", "price", "stock", "keeper", "times", "bought", "animname", "look ID", "hazard", "died", "died spare", "deadly", "cycle", "swing", "knock", "musiczone", "music back", "music off", "sting", "bank", "stop", "wheel", "trial", "find", "targets", "delivery", "copy", "finish", "things", "spots", "hits", "won", "lost", "clock", "score", "used", "mote", "element"] {
             assert!(has(w), "the guide has no `{w}`");
         }
         // Each kind of action once, read back: a new kind has to be numbered here (the match has them all), then
@@ -7266,6 +7447,10 @@ cut 4 at 900 0 900 size 2 2 2
             Action::Music(_) => 65,
             Action::Sting(_) => 66,
             Action::Loop { .. } => 67,
+            Action::Switch { .. } => 95,
+            Action::Swap(_) => 96,
+            Action::Equip { .. } => 97,
+            Action::Charge { .. } => 98,
         };
         let examples = [
             "warp 909 0", "go 909 0", "text \"a\"", "say \"a\" \"b\"", "show 1", "hide 1", "flag 1 on", "set a 1", "add a 1", "give 1 1", "take 1 1",
@@ -7298,6 +7483,10 @@ cut 4 at 900 0 900 size 2 2 2
             "music 1207",
             "sting 3",
             "sound 3 2 bank 405 loop",
+            "switch roberta effects fade",
+            "swap free",
+            "equip 165 shield",
+            "charge weapon 50",
         ];
         let mut seen = std::collections::BTreeSet::new();
         for e in examples {
@@ -7870,7 +8059,7 @@ add 4 scenery 934 near 1 2 5 at 0 0 0 solid box
         assert!(matches!(&e.pieces[&10], Piece::Chest(c) if c.reward == Reward::Money(50) && c.pack == 947 && c.group == 3));
         assert_eq!(
             e.pieces[&12],
-            Piece::Breakable(Breakable { pack: 909, index: 3, place: Place { at: [6.0, 0.0, -6.0], turn: [30.0, 0.0, 0.0], size: [1.0; 3] }, reward: Reward::Money(20), once: true, after: None })
+            Piece::Breakable(Breakable { pack: 909, index: 3, place: Place { at: [6.0, 0.0, -6.0], turn: [30.0, 0.0, 0.0], size: [1.0; 3] }, reward: Reward::Money(20), once: true, after: None, element: None })
         );
         assert_eq!(e.pieces[&13], Piece::Hill(Hill { place: Place { at: [20.0, 0.0, 20.0], turn: [45.0, 0.0, 0.0], size: [30.0, 6.0, 20.0] }, shape: 1 }));
         assert!(matches!(&e.pieces[&14], Piece::Water(w) if w.deep && w.back == Some(0) && w.place.at[1] == -1.0));
@@ -8239,7 +8428,7 @@ event 11 enter once do flag 742 on
                         Test::Money { op, n } => op.holds(10, *n),
                         Test::Flag { .. } => true,
                         Test::Alive { op, n, .. } | Test::Hp { op, n, .. } => op.holds(0, *n),
-                        Test::HeroHp { .. } | Test::Near { .. } | Test::Hero(_) | Test::Chance(_) | Test::Time { .. } | Test::Movie { .. } | Test::Clock { .. } | Test::Score { .. } => true,
+                        Test::HeroHp { .. } | Test::Near { .. } | Test::Hero(_) | Test::Chance(_) | Test::Time { .. } | Test::Movie { .. } | Test::Clock { .. } | Test::Score { .. } | Test::Mote { .. } => true,
                     })
             }
         };
@@ -9309,5 +9498,82 @@ event 6 when if time >= 30 and movie 4 seen and chance 50 and hero roberta do te
         assert_eq!(run.step(events.iter().copied(), away, &[], |_, _| false), Vec::<u32>::new(), "its tests fail as he leaves");
         run.step(events.iter().copied(), here, &[], ok);
         assert_eq!(run.step(events.iter().copied(), away, &[], ok), vec![3]);
+    }
+
+    const PARTY: &str = "neo-rs level 1
+breakable 1 732 3 element water at 0 0 6
+breakable 2 732 3 once after 1 element any at 0 0 9
+breakable 3 732 3 at 0 0 12
+event 4 enter do swap free; switch roberta effects fade; equip 165; equip 163 shield; equip none armour tor; charge weapon 50; charge 163 -10
+event 5 used do add uses 1
+event 6 used 51 instead if mote weapon leaf do text \"No potions here\"
+event 7 when if mote shield water and mote armour none do swap locked; switch tor
+";
+
+    #[test]
+    fn the_hero_the_party_and_motes_read_write_and_run() {
+        let (e, errors) = Edits::parse(PARTY);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(Edits::parse(&e.write()), (e.clone(), vec![]));
+        let b = |id: u32| match &e.pieces[&id] {
+            Piece::Breakable(b) => b.element,
+            _ => panic!(),
+        };
+        assert_eq!((b(1), b(2), b(3)), (Some(4), Some(0), None));
+        let ev = |id: u32| match &e.pieces[&id] {
+            Piece::Event(x) => x.clone(),
+            _ => panic!(),
+        };
+        assert_eq!(
+            ev(4).actions,
+            vec![
+                Action::Swap(2),
+                Action::Switch { hero: 1, effects: true, fade: true },
+                Action::Equip { mote: Some(165), word: 2, hero: None },
+                Action::Equip { mote: Some(163), word: 1, hero: None },
+                Action::Equip { mote: None, word: 0, hero: Some(0) },
+                Action::Charge { mote: None, word: 2, n: 50 },
+                Action::Charge { mote: Some(163), word: 2, n: -10 },
+            ]
+        );
+        assert_eq!(ev(5).trigger, Trigger::Used { item: None, instead: false });
+        assert_eq!((ev(6).trigger, ev(6).tests), (Trigger::Used { item: Some(51), instead: true }, vec![Test::Mote { word: 2, element: 2 }]));
+        assert_eq!(ev(7).tests, vec![Test::Mote { word: 1, element: 4 }, Test::Mote { word: 0, element: 0 }]);
+        // Words that aren't these.
+        for bad in [
+            "breakable 1 732 3 element nova at 0 0 0",
+            "breakable 1 732 3 element none at 0 0 0",
+            "event 1 enter do equip 98",
+            "event 1 enter do charge 160 0",
+            "event 1 enter do charge armour 10001",
+            "event 1 enter do switch lupe",
+            "event 1 enter do swap open",
+            "event 1 enter if mote weapon any do heal",
+        ] {
+            assert!(!Edits::parse(&format!("neo-rs level 1\n{bad}\n")).1.is_empty(), "{bad}");
+        }
+        // A use that goes through runs the plain events; one taken runs the instead events for that item.
+        let events: Vec<(u32, &Event)> = e.pieces.iter().filter_map(|(&id, p)| if let Piece::Event(x) = p { Some((id, x)) } else { None }).collect();
+        let mut run = EventRun::default();
+        let none = |_: u32, _: &Event| false;
+        run.step(events.iter().copied(), [0.0; 3], &[], none);
+        let ok = |_: u32, _: &Event| true;
+        assert_eq!(run.step(events.iter().copied(), [0.0; 3], &[Happening::Used { item: 51, instead: false }], ok), vec![5, 7]);
+        assert_eq!(run.step(events.iter().copied(), [0.0; 3], &[Happening::Used { item: 51, instead: true }], ok), vec![6]);
+        assert!(run.step(events.iter().copied(), [0.0; 3], &[Happening::Used { item: 52, instead: true }], |id, _| id != 7).is_empty());
+        // The checker: a switch to Roberta with no swap mode set, and a Mote's use waited for.
+        let (_, problems) = check("neo-rs level 1\nevent 1 enter do switch roberta\nevent 2 used 160 do heal\n", 91000, true);
+        let says = |w: &str| problems.iter().any(|p| !p.error && p.message.contains(w));
+        assert!(says("no event sets the swap mode") && says("a Mote is never used"), "{problems:?}");
+        let (_, problems) = check(PARTY, 91000, true);
+        assert!(problems.iter().all(|p| !p.message.contains("swap mode")), "{problems:?}");
+    }
+
+    #[test]
+    fn the_ai_guide_has_the_party_words() {
+        let guide = include_str!("../../../docs/LEVEL-AI.md");
+        for w in ["`switch ", "`swap ", "`equip ", "`charge ", "`used", "`mote ", "element "] {
+            assert!(guide.contains(w), "the guide has no {w}");
+        }
     }
 }

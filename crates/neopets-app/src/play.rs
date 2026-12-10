@@ -5848,7 +5848,7 @@ impl Play {
                         self.last_swap = format!("script: NeedHeroAlive({hero}) revived the partner on tick {}", self.ticks);
                     }
                 }
-                Action::SwitchHero { hero, effects, flash } => self.script_switch(hero, effects, flash),
+                Action::SwitchHero { hero, effects, flash } => self.switch_hero(hero, effects, flash),
                 Action::ActivateHero { hero, locator, block, fade, cue } => {
                     if let Some(&e) = self.world.entries.get(locator) {
                         self.arrive(e);
@@ -8273,6 +8273,14 @@ impl Play {
         }
         self.forced_switch = true;
         self.request_switch(false, effects, flash);
+    }
+
+    /// SwitchHero itself (SPEC-0053 3.2): the request (`script_switch`), then the party's weapon-drawn flag cleared on
+    /// every call, also when it made no request (the sheathe sound when it was set). A disc script's and a level's
+    /// `switch` (part 47).
+    pub(crate) fn switch_hero(&mut self, hero: i32, effects: bool, flash: bool) {
+        self.script_switch(hero, effects, flash);
+        self.set_weapon_drawn(false);
     }
 
     /// TriggerActStart(stage) (SPEC-0053 3.7): the swap mode, the hero (stage 1 by a normal
@@ -19033,6 +19041,30 @@ impl Play {
             self.apply(&actions);
             return;
         }
+        // Part 47: a level's `used ... instead` event that can run takes the use as a use hook does (nothing is used or
+        // taken) and runs; a use that goes through (one taken) sets its plain `used` events off.
+        if self.user_use_hooked(id) {
+            self.happened.push(neopets_sim::level_edit::Happening::Used { item: id as u32, instead: true });
+            self.last_pickup = format!("use of item {id} taken by a used event of {} on tick {}", self.world.pack, self.ticks);
+            if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+                println!("      USED item {id} on tick {}: taken by the level (nothing used)", self.ticks);
+            }
+            return;
+        }
+        let before = self.state.items.get(&id).copied().unwrap_or(0);
+        self.use_item_apply(id);
+        let left = self.state.items.get(&id).copied().unwrap_or(0);
+        if left < before {
+            self.happened.push(neopets_sim::level_edit::Happening::Used { item: id as u32, instead: false });
+            if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+                println!("      USED item {id} on tick {}: {left} left", self.ticks);
+            }
+        }
+    }
+
+    /// The use past the use-request gate (SPEC-0021 Using an equipped item): the revive, the Starlight, the buffs, the
+    /// cure and the heals, each taking one when it goes through.
+    fn use_item_apply(&mut self, id: u16) {
         // SPEC-0053 3.8 b: the Potion of Revival (item 50), in mode 2 with the partner dead,
         // heals the partner to its maximum and requests a switch to it (extra flag set).
         if id == 50 {
@@ -28731,7 +28763,7 @@ impl Play {
             Command::UseItem(id) => {
                 // SPEC-0021 Use-request gate item 3: the item screen plays the refusal cue for a
                 // diverted use.
-                if level::on_hero_use_item(self.script_pack(self.world.pack), &mut self.state.clone()).is_some() {
+                if level::on_hero_use_item(self.script_pack(self.world.pack), &mut self.state.clone()).is_some() || self.user_use_hooked(id) {
                     self.cue(0xA2);
                 }
                 // A consumable the dispatch refuses requests cue 0xA2 twice in the pass: the

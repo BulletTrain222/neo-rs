@@ -735,6 +735,39 @@ TEST_LEVELS = {
                          'spawner 70 character 754 0 count 1 alive 1 every 0.5 waves 2 rest 1 off at 0 0 -80 size 16 4 16\n'
                          'point 73 at 0 0 -75\n'
                          'event 72 cleared 70 2 do clock stop; if clock <= 60; money 7; set arena 1; end'},
+    # The hero, the party and Motes of the user's (docs/EDITOR-ROADMAP.md part 47), a step a second: Tor given a sword,
+    # a shield, the Water and Rock Motes, two cures and two Spyder Juices; the Rock Mote equipped in his weapon word
+    # (a Lava Mote he doesn't hold refused), the Water Mote in his armour word, and a switch to Roberta refused by a
+    # new game's swap mode; with the Rock Mote's element seen by a test, the Water Mote in his weapon word and the Rock
+    # in his shield word, and poison, then a cure used (a second refused); with the Water Mote's element seen, the Rock
+    # Mote charged and used up, and a charge used from the armour word; the swap mode freed and Roberta switched to,
+    # the next action held while the switch runs; then with her played no request for her, no weapon for her Mote, Tor's
+    # armour word emptied, and the mode locked refusing Tor; a Spyder Juice taken by a used event once, and the second one used; her empty
+    # weapon word seen by a test.
+    'party': {909: 'event 1 enter once ever do go 91000 0',
+              91000: 'name "Party"\nstart at 0 0 0\n'
+                     'event 1 enter once do give 98 1; give 106 1; give 163 100; give 165 100; give 54 2; give 51 2; timer step 1 repeat\n'
+                     'event 2 timer step do add n 1\n'
+                     'event 3 when once if value n = 1 do equip 165 weapon; equip 161 weapon; equip 163 armour; switch roberta effects fade\n'
+                     'event 4 when once if value n = 2 and mote weapon leaf do equip 163 weapon; equip 165 shield; status poison 30\n'
+                     'event 6 when once if value n = 3 and mote weapon water do charge 165 25; charge shield -125; charge armour -10\n'
+                     'event 7 when once if value n = 4 do swap free; switch roberta effects fade; set after 1\n'
+                     'event 8 when once if value n = 6 and hero roberta do switch roberta; equip 163 weapon; equip none armour tor; swap locked; switch tor\n'
+                     'event 9 used 54 do set cured 1\n'
+                     'event 10 used 51 instead once do set kept 1\n'
+                     'event 11 when once if value n = 7 and mote weapon none do set empty 1'},
+    # Element gates of the user's (part 47): a mushroom only a water Mote breaks, ahead of the hero; Tor given a sword
+    # and the Water and Rock Motes. The level script equips the Rock Mote (event 5) and swings (he bounces off), then
+    # the Water Mote (event 6) and swings again (it breaks, and its broken event runs); then a switch to Tor, who is
+    # played (event 7): no request, but his drawn sword is put away.
+    'gate': {909: 'event 1 enter once ever do go 91000 0',
+             91000: 'name "Gate"\nstart at 0 0 0\n'
+                    'breakable 1 732 3 element water at 0 0 3\n'
+                    'event 2 enter once do give 98 1; give 163 100; give 165 100\n'
+                    'event 4 broken 1 do set gate 1\n'
+                    'event 5 timer rock do equip 165 weapon\n'
+                    'event 6 timer water do equip 163 weapon\n'
+                    'event 7 timer sheathe do switch tor'},
 }
 
 # Level scripts (`--level-script`) the editor's scenarios run, by name.
@@ -1004,6 +1037,20 @@ fire 13
 ''' + 'nav walkers\n' * 140 + 'fire 14\n' + 'nav walkers\n' * 90 + '''editor
 wait 2
 nav walkers
+''',
+    # Part 47's water gate: the Rock Mote equipped and a swing, then the Water Mote and a swing.
+    'gate': '''world open 91000
+play
+wait 2
+fire 5
+pad CIRCLE
+wait 2
+fire 6
+pad CIRCLE
+wait 2
+party
+fire 7
+party
 ''',
 }
 
@@ -1581,6 +1628,63 @@ def waves_cleared(out):
     return None
 
 
+def party_played(out):
+    """The party's steps in order: the Rock Mote equipped in Tor's weapon word, a Lava Mote he doesn't hold refused, the
+    Water Mote in his armour word, and a switch to Roberta refused by a new game's swap mode (0); with the leaf test
+    holding, the Water Mote in his weapon word and the Rock in his shield word, poison, a cure used (its used event)
+    and a second cure refused (no use); with the water test holding, the Rock Mote charged to 125 and used up (the
+    shield word emptied) and 10 used from the armour word's; the mode freed and Roberta switched to, the next action
+    held until the switch is done; with her played no request for her, no weapon for her Mote, Tor's armour word
+    emptied, the mode locked and Tor refused; a Spyder Juice taken by the used event (nothing used) and the second one used; her empty weapon word
+    seen by a test."""
+    steps = [r'PARTY equip Some\(165\) in hero 0\'s weapon word on tick \d+: equipped', r'PARTY equip Some\(161\) in hero 0\'s weapon word on tick \d+: not held',
+             r'PARTY equip Some\(163\) in hero 0\'s armour word on tick \d+: equipped', r'PARTY switch to roberta on tick \d+: refused \(swap mode 0\)',
+             r'EVENT 4 of 91000 ran', r'PARTY equip Some\(163\) in hero 0\'s weapon word on tick \d+: equipped',
+             r'PARTY equip Some\(165\) in hero 0\'s shield word on tick \d+: equipped',
+             r'USED item 54 on tick \d+: 1 left', r'EVENT 9 of 91000 ran', r'EVENT 6 of 91000 ran',
+             r'PARTY charge 25 of Mote 165 on tick \d+: 125 left', r'PARTY charge -125 of Mote 165 on tick \d+: 0 left; words \[\[Some\(163\), None, Some\(163\)\]',
+             r'PARTY charge -10 of Mote 163 on tick \d+: 90 left',
+             r'PARTY swap mode 2 on tick \d+', r'PARTY switch to roberta on tick (\d+): accepted', r'hero 1 selected on tick (\d+)',
+             r'EVENT ACTION Set \{ name: "after", n: 1 \} on tick (\d+)', r'switch done on tick (\d+)',
+             r'EVENT 8 of 91000 ran', r'PARTY switch to roberta on tick \d+: no request', r'PARTY equip Some\(163\) in hero 1\'s weapon word on tick \d+: no weapon',
+             r'PARTY equip None in hero 0\'s armour word on tick \d+: emptied; words \[\[None, None, Some\(163\)\]',
+             r'PARTY swap mode 3 on tick \d+', r'PARTY switch to tor on tick \d+: refused \(swap mode 3\)',
+             r'USED item 51 on tick \d+: taken by the level \(nothing used\)', r'EVENT 10 of 91000 ran', r'USED item 51 on tick \d+: 1 left',
+             r'EVENT 11 of 91000 ran']
+    at, got = 0, {}
+    for p in steps:
+        m = re.compile(p).search(out, at)
+        if not m:
+            return f'no {p} after the one before'
+        got[p] = m.groups()
+        at = m.end()
+    if len(re.findall(r'USED item 54 on tick', out)) != 1 or not re.search(r'use of item 54 refused', out):
+        return 'the second cure was not refused'
+    switched, selected, held, done = (int(got[steps[k]][0]) for k in (14, 15, 16, 17))
+    if not (switched < selected < held and held == done):
+        return f'the action after the switch (tick {switched}, Roberta on {selected}) ran on tick {held}, the switch done on {done}'
+    return None
+
+
+def gate_passed(out):
+    """The water gate: the Rock Mote equipped in Tor's weapon word and his swing bouncing off it (element 4 against
+    kind 2, nothing broken), then the Water Mote equipped and his swing breaking it, its broken event running; a
+    switch to Tor while he is played makes no request but puts his drawn sword away (SPEC-0053 test vectors)."""
+    steps = [r'EVENT 2 of 91000 ran', r'script: event 5 fired', r'PARTY equip Some\(165\) in hero 0\'s weapon word on tick \d+: equipped',
+             r'breakable \d+: element 4 against Mote kind 2: recoil', r'script: event 6 fired', r'PARTY equip Some\(163\) in hero 0\'s weapon word on tick \d+: equipped',
+             r'breakable \d+ of 91000 broken', r'EVENT 4 of 91000 ran', r'script: party: hero 0 .*Mote words \[\[None, None, Some\(163\)\].*weapon drawn true',
+             r'script: event 7 fired', r'PARTY switch to tor on tick \d+: no request', r'script: party: hero 0 .*weapon drawn false']
+    at = 0
+    for p in steps:
+        m = re.compile(p).search(out, at)
+        if not m:
+            return f'no {p} after the one before'
+        at = m.end()
+    if len(re.findall(r'breakable \d+ of 91000 broken at', out)) != 1:
+        return 'the gate broke with the Rock Mote'
+    return None
+
+
 def minigames_played(out):
     """Each minigame of the user's from its start to its prize: the wheel's fee taken, a spin won and the go-on prompt
     answered no, paying the 758 copy's 45 NP; the trial's clock up from its gate to the finish (its time shown held);
@@ -1913,6 +2017,8 @@ SCENARIOS = [
     ("editor grid: drags with Snap on land on the grid, a quarter turn, several picked set at once, lined up, spaced out, copied in a row and measured (roadmap part 29)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 29; Unity's grid snapping and Align, not the game's)", 0, 91000, ['--level-script', 'grid'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'grid')}, grid_arranged),
     ("racetrack: a white finish line crosses the track, and every rock is a whole boulder (reports 369, 370 and 371)", "this build's own Whinny races mod (play/race.rs; not in the original game)", 600, 1023, ['--start', '279,323.8,40'], {'NEOPETS_WHINNY_RACES': '1', 'NEOPETS_TRACE_EDITS': '1', 'NEOPETS_TRACE_SQUARE': '120,180,240', **STILL}, both(has(r'level edits of 92000: .*path snow 1\b'), both(has(r'level edits of 92000: .*scenery near of 934 \d{3}'), lacks(r'level edits of 92000: .*scenery piece of')))),
     ("minigames of the user's: the 758 prize wheel won and cashed out, a time trial, a find game, targets, a delivery and a timed arena, each from its start to its prize (roadmap part 39)", "SPEC-0059 section 2 (the prize wheel's fee, prompts, light show, pattern, spin, result, round step and pay-outs) and section 5 (the trial's clock), SPEC-0023 section 31 (the HUD timer); the find game, targets and delivery are this build's own, after SPEC-0059 sections 6 and 7 (docs/EDITOR-ROADMAP.md part 39)", 4800, 909, ['--give', '100'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'minigames'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_NO': '2', 'NEOPETS_TRACE_ATTACK': ','.join(str(t) for t in range(1550, 2400, 60)), 'NEOPETS_TRACE_KILL': ','.join(str(t) for t in range(100, 4800, 20))}, minigames_played),
+    ("the hero, the party and Motes of the user's: Motes equipped (one not held, one with no weapon), tests of the words' elements, a switch refused by the swap mode, the mode freed and a switch that holds the actions after it, no request for the hero played, the mode locked, charges added and used up, a cure's used event and a use taken by a used ... instead event (roadmap part 47)", "SPEC-0053 3.2 to 3.4 (SwitchHero, the swap modes, the level script threads held while a swap runs) and Rule M (a new game's mode 0); SPEC-0021 Second quick panel steps 12 to 16 (the Mote picker's equip), Mote charge and Use-request gate items 2 and 3; this build's own level editor (docs/EDITOR-ROADMAP.md part 47)", 560, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'party'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_USE': '150:54,170:54,470:51,490:51'}, party_played),
+    ("element gates of the user's: Tor's swing with a Rock Mote bounces off a water gate, and with a Water Mote breaks it (roadmap part 47)", "SPEC-0048 Break routes step 2 (the element gate: the class against the weapon word's Mote kind, the mismatch's recoil); SPEC-0021 Mote element kinds; this build's own level editor (docs/EDITOR-ROADMAP.md part 47)", 0, 0, ['--level-script', 'gate'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'gate'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_BREAK': '1'}, gate_passed),
 ]
 
 

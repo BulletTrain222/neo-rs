@@ -95,6 +95,8 @@ impl Play {
             Test::Movie { n, seen } => u16::try_from(*n).is_ok_and(|m| self.state.movies.contains(&m)) == *seen,
             Test::Clock { op, s } => op.holds(self.clock_seconds(), *s),
             Test::Score { id, op, n } => op.holds(self.game_score(*id), *n),
+            // Part 47: the element of the Mote in the played hero's word (0 for an empty word).
+            Test::Mote { word, element } => neopets_sim::mote::element(self.equipment.motes[self.hero_index.min(1)][(*word as usize).min(2)]) == *element as i32,
         }
     }
 
@@ -308,9 +310,11 @@ impl Play {
         self.lane_cuts = self.lane_cuts.wrapping_add(1);
     }
 
-    /// The running actions, as far as they go this tick.
+    /// The running actions, as far as they go this tick. They wait while a hero switch runs, as the game's level
+    /// scripts do (SPEC-0053 3.4: their threads don't run during a swap): the events don't step then, and this holds
+    /// a lane run from elsewhere too (a `fire`; part 47).
     fn lane_run(&mut self) {
-        while !self.dialogue_open && self.edit_warp.is_none() && self.edit_go.is_none() {
+        while !self.dialogue_open && self.edit_warp.is_none() && self.edit_go.is_none() && self.swap.is_none() {
             if self.event_wait > 0 {
                 self.event_wait -= 1;
                 break;
@@ -657,6 +661,17 @@ impl Play {
             Do::Status { code, seconds } => {
                 self.hero_status(code as i32, seconds);
             }
+            // Part 47: the hero, the party and Motes.
+            Do::Switch { hero, effects, fade } => self.user_switch(hero, effects, fade),
+            Do::Swap(mode) => {
+                self.swap_mode = mode;
+                self.last_swap = format!("level: swap mode {mode} on tick {}", self.ticks);
+                if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+                    println!("      PARTY swap mode {mode} on tick {}", self.ticks);
+                }
+            }
+            Do::Equip { mote, word, hero } => self.user_equip(mote, word, hero),
+            Do::Charge { mote, word, n } => self.user_charge(mote, word, n),
             Do::Kill => {
                 if self.player.loco.state != hero_states::DEAD {
                     self.default_death();
@@ -2608,7 +2623,7 @@ impl Play {
                 let src = self.chest_sources.get(&(c.pack, c.group))?.as_ref()?;
                 let (index, _, m) = src.seal?;
                 let m = src.frame(&c.place) * bevy::math::Mat4::from_cols_array(&m);
-                Some((id, le::Breakable { pack: c.pack, index, place: le::Place::from_matrix(&m.to_cols_array()), reward: le::Reward::Nothing, once: true, after: None }))
+                Some((id, le::Breakable { pack: c.pack, index, place: le::Place::from_matrix(&m.to_cols_array()), reward: le::Reward::Nothing, once: true, after: None, element: None }))
             })
             .collect()
     }
@@ -2807,6 +2822,10 @@ impl Play {
             b.script = -1;
             b.drop = -1;
             b.spawn_key = -1;
+            // Part 47: an element gate's class, for the break routes' own gate (SPEC-0048 Break routes, step 2).
+            if let Some(k) = p.element {
+                b.element = k;
+            }
             // Its mesh is a range of its own world's bytes: the editor's view draws it (`added_view`).
             b.mesh = None;
             // A chain's stage (`after`) starts disabled (state 0: not drawn, not hit; SPEC-0048 Switch groups,
@@ -3366,6 +3385,131 @@ impl Play {
         self.player.hero_mp = from.player.hero_mp;
         self.equipment_step();
         self.weapon = self.equipment.entries[0][self.hero_index.min(1)];
+    }
+
+    /// A `switch` action (part 47): SwitchHero (SPEC-0053 3.2 and 3.3), with what became of the request.
+    fn user_switch(&mut self, hero: u32, effects: bool, fade: bool) {
+        let (was, running) = (self.hero_index, self.swap.is_some());
+        self.switch_hero(hero as i32, effects, fade);
+        if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+            let outcome = if hero as usize == was {
+                "no request (that hero is played)".to_string()
+            } else if running {
+                "refused (a switch runs)".to_string()
+            } else if self.swap.is_some() {
+                "accepted".to_string()
+            } else {
+                format!("refused (swap mode {})", self.swap_mode)
+            };
+            println!("      PARTY switch to {} on tick {}: {outcome}", le::SWAP_WORDS[(hero as usize).min(1)], self.ticks);
+        }
+    }
+
+    /// An `equip` action (part 47): Mote `mote` into word `word` of hero `hero` (the played one when None) as the Mote
+    /// picker equips it (SPEC-0021 Second quick panel, steps 12 to 16): held, the shield word only with a shield and
+    /// the weapon word only with a weapon, and not in the word already; then cue 0xA3 and the word's HUD panel shown
+    /// (the played hero's). None empties the word (cue 0xA4 when it held one). Otherwise nothing changes: the picker
+    /// would empty the word, which a level's action doesn't (this build's choice).
+    fn user_equip(&mut self, mote: Option<u32>, word: u8, hero: Option<u32>) {
+        let h = hero.map_or(self.hero_index.min(1), |h| (h as usize).min(1));
+        let k = (word as usize).min(2);
+        let played = h == self.hero_index.min(1);
+        let outcome = match mote.and_then(|m| u16::try_from(m).ok()) {
+            None => {
+                if self.equipment.clear_mote(h, k) {
+                    self.cue(0xA4);
+                    if played {
+                        self.hud.rearm_word(k);
+                    }
+                    "emptied"
+                } else {
+                    "empty already"
+                }
+            }
+            Some(id) => {
+                let held = self.state.items.get(&id).is_some_and(|&n| n > 0);
+                // The weapon family's entry is 0, the shield's 1 (SPEC-0021 Equipment slots).
+                let fits = match k {
+                    1 => self.equipment.entries[1][h].is_some(),
+                    2 => self.equipment.entries[0][h].is_some(),
+                    _ => true,
+                };
+                if !held {
+                    "not held"
+                } else if !fits {
+                    if k == 1 { "no shield" } else { "no weapon" }
+                } else if self.equipment.set_mote(h, k, id) {
+                    self.cue(0xA3);
+                    if played {
+                        self.hud.rearm_word(k);
+                    }
+                    "equipped"
+                } else {
+                    "there already"
+                }
+            }
+        };
+        if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+            println!("      PARTY equip {:?} in hero {h}'s {} word on tick {}: {outcome}; words {:?}", mote, le::MOTE_WORDS[k], self.ticks, self.equipment.motes);
+        }
+    }
+
+    /// A `charge` action (part 47; SPEC-0021 Mote charge): `n` above 0 added to the Mote's count as a script's give
+    /// adds it (the party add), below 0 used as an attack uses it (`spend_charge`: all that's left takes the Mote and
+    /// empties the words holding it). The Mote is `mote`, or the one in the played hero's word `word` (none: nothing).
+    fn user_charge(&mut self, mote: Option<u32>, word: u8, n: i32) {
+        let h = self.hero_index.min(1);
+        let k = (word as usize).min(2);
+        let id = match mote {
+            Some(m) => u16::try_from(m).ok(),
+            None => self.equipment.motes[h][k],
+        };
+        let trace = std::env::var_os("NEOPETS_TRACE_EVENTS").is_some();
+        let Some(id) = id else {
+            if trace {
+                println!("      PARTY charge {n} on tick {}: the {} word is empty", self.ticks, le::MOTE_WORDS[k]);
+            }
+            return;
+        };
+        if n > 0 {
+            self.party_add(id, n);
+        } else {
+            // The word the use spends from: the one named, or the first of the played hero's that holds the Mote.
+            let w = if mote.is_none() { k } else { self.equipment.motes[h].iter().position(|w| *w == Some(id)).unwrap_or(2) };
+            self.spend_charge(w, id, -n);
+        }
+        if trace {
+            println!("      PARTY charge {n} of Mote {id} on tick {}: {} left; words {:?}", self.ticks, self.state.items.get(&id).copied().unwrap_or(0), self.equipment.motes);
+        }
+    }
+
+    /// Whether a `used ... instead` event of this world can take a use of item `id` now (part 47): one for any item or
+    /// this one, not spent and with its tests holding.
+    pub(super) fn user_use_hooked(&self, id: u16) -> bool {
+        self.world
+            .user_events
+            .iter()
+            .any(|(&eid, e)| matches!(e.trigger, Trigger::Used { item, instead: true } if item.is_none_or(|t| t == id as u32)) && !self.world.event_run.spent(eid, e) && self.event_ok(eid, e))
+    }
+
+    /// The party as it stands (the level script's `party`; part 47): the hero played, the swap mode, the partner's
+    /// health, both heroes' Mote words and weapon and shield entries, the Motes' charges and the played hero's
+    /// statuses.
+    pub fn party_report(&self) -> String {
+        let charges: Vec<(u16, u32)> = (160..=173u16).filter_map(|id| self.state.items.get(&id).filter(|&&n| n > 0).map(|&n| (id, n))).collect();
+        let statuses: Vec<usize> = (0..14).filter(|&c| self.player.statuses.active(c)).collect();
+        format!(
+            "hero {} ({}), swap mode {}, switching {}, partner hp {:?}, Mote words {:?}, weapons {:?}, shields {:?}, Motes {charges:?}, statuses {statuses:?}, weapon drawn {}",
+            self.hero_index,
+            le::SWAP_WORDS[self.hero_index.min(1)],
+            self.swap_mode,
+            self.swap.is_some(),
+            self.parked.as_ref().map(|p| p.hp),
+            self.equipment.motes,
+            self.equipment.entries[0],
+            self.equipment.entries[1],
+            self.player.weapon_drawn
+        )
     }
 
     /// How a boss fight stands, for a test script's `fight`.

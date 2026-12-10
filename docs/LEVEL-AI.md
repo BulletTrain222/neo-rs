@@ -202,8 +202,14 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
     does, moved and turned with the chest (some chests have none; check the picture: a wall of your level can
     stand in the way). `camera off`: the view stays behind the hero. `camera CAMERA [CAMERA2]`: your `camera`
     pieces, the first as it opens and the second (if given) as the reward lands, before the view comes back.
-- `breakable ID PACK INDEX [item ITEM COUNT | money N] [once] [after ID2] at ... turn ...`: one of the disc's
-  breakables (`--level-catalog breakable`), broken by the game's rules; `once`: it stays broken.
+- `breakable ID PACK INDEX [item ITEM COUNT | money N] [once] [after ID2] [element E] at ... turn ...`: one of the
+  disc's breakables (`--level-catalog breakable`), broken by the game's rules; `once`: it stays broken.
+  - `element fire|leaf|light|water|wind|shadow` makes it an element gate, as the game's sealed chests' seals are:
+    only an attack with a Mote of that element breaks it (Tor's swing or power with that Mote in his weapon word,
+    Roberta's shot with hers, a Mote power of that kind). With another, Tor's sword bounces off it, and Roberta's
+    shot and the other Mote powers do nothing. `element any`: every attack breaks it. Left out: the disc
+    breakable's own (nearly all are `any`). The elements' Motes: fire 160 and 161, leaf 164 and 165, light 170 and
+    171, water 162 and 163, wind 166 and 167, shadow 168 and 169 (the Nova Motes, 172 and 173, are `nova`).
   - `after ID2` makes it the next stage of a chain, as the game's switch groups chain theirs: it isn't there (not
     drawn, not hit) until breakable ID2 breaks, then it shows at once and can be broken 0.4 s later. A breakable
     that another comes after breaks without its sound or push (the game's chain hook). Put the stages in one
@@ -392,6 +398,11 @@ Triggers (what sets it off):
   blow: one swing runs it once, however it goes in and out, and a shot or power that stays in it doesn't run it again. The area isn't solid; put a model in it to have something to
   hit.
 - `won ID`, `lost ID`: minigame ID (a `wheel`, `trial`, `find`, `targets` or `delivery`) ends won, or lost.
+- `used [ITEM]`: the hero uses an item (any, or item ITEM) from the quick items or the item screen, and the game's
+  use goes through (a potion heals and one is taken). `used [ITEM] instead`: while the event can run (not spent,
+  its tests holding), it takes the use instead of the game, as the game's own levels' use hooks do: nothing is used
+  up and nothing happens but the event (the item screen plays its "no" sound). Motes are equipped, never used, so
+  they don't set it off.
 
 `once`: the first time each visit; `once ever`: the first time in the saved game. Left out: every time.
 
@@ -411,6 +422,8 @@ Tests (all must hold):
 - `movie N seen|unseen`: whether the game's movie N has played in this game (`--level-catalog movie`).
 - `clock OP SECONDS`: the whole seconds (rounded down) on the game's HUD clock, shown or not.
 - `score ID OP N`: minigame ID's score (see each game above).
+- `mote [armour|shield|weapon] none|fire|leaf|light|water|wind|shadow|nova`: the element of the Mote in that word of
+  the hero played (the weapon word if left out); `none`: the word is empty.
 
 Actions (in order):
 - `text "Words"`: a text box. `say "Who" "Words"`: with a speaker. `{NAME}` in the words shows value NAME, and
@@ -496,6 +509,21 @@ Actions (in order):
   pushes him (0 to 10) away from added thing or point ID, or backwards when there is no `from`.
 - `heal N`: gives N HP back (1 to 9999, no more than his most); plain `heal` fills health and magic.
 - `status NAME [SECONDS]`: gives the hero a status, as a hazard's `status` does (0 seconds ends it).
+- `switch tor|roberta [effects] [fade]`: asks the game to switch to that hero, as its levels do: `effects` with its
+  sound and sparkles, `fade` through white. The swap mode decides, and a partner who is down can't come; nothing
+  happens when that hero is played already. The weapon is put away either way. The actions after it (and the
+  world's events and timers) wait until the switch is done.
+- `swap tor|roberta|free|locked`: the swap mode, as the game's levels set it. `tor`: no switching away from Tor
+  (a switch to him is allowed); `roberta`: the same for Roberta; `free`: either way; `locked`: none, and a `switch`
+  is refused too. A new game is in `tor` until the story's Act 2, so set `swap free` before a `switch roberta`. The
+  mode stays when the hero leaves the world (and is saved with the game): set it back before he goes.
+- `equip MOTE|none [armour|shield|weapon] [tor|roberta]`: puts Mote MOTE (160 to 173) into a hero's Mote word, as
+  the game's Mote picker does: only when the party has it (`give` it first), the shield word only with a shield and
+  the weapon word only with a weapon (else nothing changes); `none` empties the word. The weapon word if none is
+  given; the hero played unless one is named.
+- `charge MOTE|armour|shield|weapon N`: a Mote's charge (how much of it the party holds) goes up by N (1 to 9999),
+  as a `give` adds it; below 0 it is used as attacks use it, and using all that's left takes the Mote away (the
+  words holding it are emptied). With a word: the Mote in that word of the hero played (an empty word: nothing).
 - `kill`: the hero dies at once (the game's death; `died` events don't run for it).
 - `control off`, `control on`: the player can't move the hero (he stands, the camera and the actions go on), or can
   again. It ends by itself when he leaves the world.
@@ -712,6 +740,18 @@ event 25 box at 0 0 -48 size 6 3 2 once do clock up; spawn 24
 event 26 cleared 24 2 do clock stop; if clock <= 60; text "Under a minute!"; give 52 1; end
 ```
 
+An element gate only a water Mote breaks, with a sword and the Water Mote given and the Mote put on the sword as the
+hero comes in, and no potions in this arena:
+
+```text
+neo-rs level 1
+start at 0 0 0
+breakable 1 732 3 element water at 0 0 12
+event 2 enter once do give 98 1; give 163 100; equip 163 weapon
+event 3 broken 1 do text "The Water Mote cracked it."
+event 4 used instead do text "No potions in the arena!"
+```
+
 A pine wood behind a hedge of the Farm Road's bushes (cut them with a blow), with a coin bush by the path
 (`--level-catalog foliage 934` lists the Farm Road's plants):
 
@@ -817,6 +857,10 @@ ends a moment after the last command (or at `quit`). Pictures are PNG files; lin
   how it stands.
 - `townsfolk`: prints the current world's own characters, each as `townsfolk "NAME" at X Y Z` (the names
   `talk town` takes; streamed-in characters show here but not in the catalogue).
+- `use ITEM [screen]`: the hero uses item ITEM as from the quick items (`screen`: from the item screen, with its "no"
+  sound when the use is refused or a `used ... instead` event takes it). `party`: prints the hero played, the swap
+  mode, whether a switch runs, the partner's health, both heroes' Mote words, weapons and shields, the Motes' charges
+  and the statuses on the hero.
 - `characters`: prints every character standing in the current world, the added ones too (marked `(added)`), each as
   `character "NAME" at X Y Z`, after a count of the added pieces by state (to check characters came, and walk).
 - The editor's own (they wait until it is open): `pick ID` picks a piece, `pick also ID` picks another with it (the

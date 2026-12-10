@@ -994,6 +994,10 @@ impl Editor {
                         Trigger::Hit => "when the hero's blow, shot or Mote power meets it".to_string(),
                         Trigger::Won(t) => format!("when game {t} is won"),
                         Trigger::Lost(t) => format!("when game {t} is lost"),
+                        Trigger::Used { item: None, instead: false } => "when the hero uses an item (after the game's use)".to_string(),
+                        Trigger::Used { item: Some(t), instead: false } => format!("when the hero uses item {t} (after the game's use)"),
+                        Trigger::Used { item: None, instead: true } => "when the hero uses an item, instead of the game's use (nothing is used up)".to_string(),
+                        Trigger::Used { item: Some(t), instead: true } => format!("when the hero uses item {t}, instead of the game's use (nothing is used up)"),
                     };
                     let once = match e.once {
                         Once::Always => "",
@@ -1041,7 +1045,15 @@ impl Editor {
                         neopets_sim::level_edit::Reward::Money(n) => format!("{n} NP"),
                     },
                     if b.once { ", and stays broken in the saved game" } else { "; it is whole again when the world is entered again" }
-                ) + &chain_text(&self.edits, id, b.after),
+                ) + &chain_text(&self.edits, id, b.after)
+                    + &match b.element {
+                        None => String::new(),
+                        Some(0) => " Any attack breaks it (whatever the disc's has).".to_string(),
+                        Some(k) => format!(
+                            " An element gate: only an attack with a {} Mote breaks it; with another, Tor bounces off and Roberta's shot does nothing.",
+                            neopets_sim::level_edit::element_name(k)
+                        ),
+                    },
                 Some(Piece::Hill(h)) if h.is_rock() => {
                     use neopets_sim::level_edit::{slope_degrees, stair_steps, ROCK_OPENING_LOW, ROCK_SHAPES};
                     let [w, ht, d] = h.place.size;
@@ -2985,7 +2997,7 @@ pub(crate) fn new_breakable(ed: &mut Editor, play: &mut crate::play::Play, camer
     let place = Place { at, turn: [wrap_degrees(yaw + 180.0), 0.0, 0.0], size: [1.0; 3] };
     let id = ed.edits.next_id();
     ed.change(play, |e| {
-        e.pieces.insert(id, Piece::Breakable(neopets_sim::level_edit::Breakable { pack, index, place, reward: neopets_sim::level_edit::Reward::Nothing, once: false, after: None }));
+        e.pieces.insert(id, Piece::Breakable(neopets_sim::level_edit::Breakable { pack, index, place, reward: neopets_sim::level_edit::Reward::Nothing, once: false, after: None, element: None }));
     });
     ed.pick_only(Sel::Piece(id));
     ed.say(format!("Breakable {id} added: broken as the game's are; pick its look and what it drops in the Inspector"));
@@ -3514,7 +3526,7 @@ fn chain_text(edits: &neopets_sim::level_edit::Edits, id: u32, after: Option<u32
 }
 
 /// What sets an event off, in the order the Inspector's button steps through them.
-pub(crate) const TRIGGERS: [&str; 20] = [
+pub(crate) const TRIGGERS: [&str; 22] = [
     "Walk in (box)",
     "Walk in (cylinder)",
     "Talk to",
@@ -3535,6 +3547,8 @@ pub(crate) const TRIGGERS: [&str; 20] = [
     "Area hit",
     "Game won",
     "Game lost",
+    "Item used",
+    "Item used instead",
 ];
 
 /// The trigger button's position for an event.
@@ -3560,6 +3574,8 @@ pub(crate) fn trigger_index(e: &Event) -> usize {
         Trigger::Hit => 17,
         Trigger::Won(_) => 18,
         Trigger::Lost(_) => 19,
+        Trigger::Used { instead: false, .. } => 20,
+        Trigger::Used { instead: true, .. } => 21,
     }
 }
 
@@ -3604,6 +3620,11 @@ pub(crate) fn set_trigger(ed: &Editor, e: &mut Event, k: usize) {
                 _ => first_game(ed),
             };
             if k % TRIGGERS.len() == 18 { Trigger::Won(game) } else { Trigger::Lost(game) }
+        }
+        // Part 47: any item, or the item it named.
+        20 | 21 => {
+            let item = if let Trigger::Used { item, .. } = e.trigger { item } else { None };
+            Trigger::Used { item, instead: k % TRIGGERS.len() == 21 }
         }
         // The first timer the file starts, else "clock".
         _ => Trigger::Timer(
@@ -3762,6 +3783,10 @@ pub(crate) enum DoKind {
     Hurt,
     HealBy,
     Status,
+    Switch,
+    Swap,
+    Equip,
+    Charge,
     Kill,
     Control,
     Checkpoint,
@@ -3825,6 +3850,10 @@ impl DoKind {
         DoKind::Hurt,
         DoKind::HealBy,
         DoKind::Status,
+        DoKind::Switch,
+        DoKind::Swap,
+        DoKind::Equip,
+        DoKind::Charge,
         DoKind::Kill,
         DoKind::Control,
         DoKind::Checkpoint,
@@ -3888,6 +3917,10 @@ impl DoKind {
             EvAction::Hurt { .. } => DoKind::Hurt,
             EvAction::HealBy(_) => DoKind::HealBy,
             EvAction::Status { .. } => DoKind::Status,
+            EvAction::Switch { .. } => DoKind::Switch,
+            EvAction::Swap(_) => DoKind::Swap,
+            EvAction::Equip { .. } => DoKind::Equip,
+            EvAction::Charge { .. } => DoKind::Charge,
             EvAction::Kill => DoKind::Kill,
             EvAction::Control(_) => DoKind::Control,
             EvAction::Checkpoint(_) => DoKind::Checkpoint,
@@ -3952,6 +3985,10 @@ impl DoKind {
             DoKind::Hurt => "Hurt",
             DoKind::HealBy => "Heal+",
             DoKind::Status => "Status",
+            DoKind::Switch => "Switch",
+            DoKind::Swap => "Swap",
+            DoKind::Equip => "Equip",
+            DoKind::Charge => "Charge",
             DoKind::Kill => "Kill",
             DoKind::Control => "Control",
             DoKind::Checkpoint => "Checkpoint",
@@ -4063,6 +4100,12 @@ fn new_action(ed: &Editor, kind: DoKind) -> EvAction {
         DoKind::Hurt => EvAction::Hurt { n: 2, knock: 0.0, from: None },
         DoKind::HealBy => EvAction::HealBy(10),
         DoKind::Status => EvAction::Status { code: 2, seconds: -1 },
+        // Part 47: a switch to Roberta with its effects; switching opened both ways; the Fire Mote in the weapon word;
+        // 100 charge for the weapon word's Mote.
+        DoKind::Switch => EvAction::Switch { hero: 1, effects: true, fade: false },
+        DoKind::Swap => EvAction::Swap(2),
+        DoKind::Equip => EvAction::Equip { mote: Some(neopets_sim::level_edit::MOTES.0), word: 2, hero: None },
+        DoKind::Charge => EvAction::Charge { mote: None, word: 2, n: 100 },
         DoKind::Kill => EvAction::Kill,
         DoKind::Control => EvAction::Control(false),
         DoKind::Checkpoint => EvAction::Checkpoint(point),
@@ -4365,6 +4408,7 @@ pub(crate) fn action_field(a: &EvAction, second: bool) -> Option<(String, Typed)
         (EvAction::Camera { look, at, .. }, true) => (look_words(*look, *at), Words),
         (EvAction::Fade { .. } | EvAction::Letterbox { .. } | EvAction::Shake { .. } | EvAction::Track { .. }, false) => (rest_words(a), Words),
         (EvAction::Hurt { .. } | EvAction::HealBy(_) | EvAction::Status { .. } | EvAction::Control(_) | EvAction::Checkpoint(_) | EvAction::Drop(_), false) => (rest_words(a), Words),
+        (EvAction::Switch { .. } | EvAction::Swap(_) | EvAction::Equip { .. } | EvAction::Charge { .. }, false) => (rest_words(a), Words),
         (EvAction::Hazard { id, .. } | EvAction::Effect { id, .. } | EvAction::Game { id, .. }, false) => (id.to_string(), Count),
         (EvAction::Clock(_), false) => (rest_words(a), Words),
         (EvAction::If(_), false) => (rest_words(a), Words),
@@ -4579,6 +4623,20 @@ pub(crate) fn set_action_field(a: &mut EvAction, second: bool, text: &str) -> Re
             }
             *x = new;
         }
+        // Part 47's: as on a level's line, the kind kept.
+        (x @ (EvAction::Switch { .. } | EvAction::Swap(_) | EvAction::Equip { .. } | EvAction::Charge { .. }), false) => {
+            let (word, bad) = match x {
+                EvAction::Switch { .. } => ("switch", "tor or roberta, then effects (its sound and sparkles) and fade (white) if wanted: roberta effects"),
+                EvAction::Swap(_) => ("swap", "tor (Tor only), roberta (Roberta only), free (either) or locked (neither)"),
+                EvAction::Equip { .. } => ("equip", "A Mote (160 to 173) or none, then armour, shield or weapon (weapon if left out), and tor or roberta if not the hero played: 165 shield"),
+                _ => ("charge", "A Mote (160 to 173) or armour, shield or weapon (its Mote), then the charge to add (below 0 uses it): weapon 50"),
+            };
+            let new = neopets_sim::level_edit::action_from_text(&format!("{word} {v}")).map_err(|_| bad)?;
+            if std::mem::discriminant(&new) != std::mem::discriminant(x) {
+                return Err(bad);
+            }
+            *x = new;
+        }
         (x @ (EvAction::Fade { .. } | EvAction::Letterbox { .. } | EvAction::Shake { .. } | EvAction::Track { .. }), false) => {
             let (word, bad) = match x {
                 EvAction::Fade { .. } => ("fade", "out or in, then seconds (0 to 60), a colour (white, black or rgb R G B) and wait if wanted: out 1 white wait"),
@@ -4605,7 +4663,7 @@ pub(crate) fn set_action_field(a: &mut EvAction, second: bool, text: &str) -> Re
 }
 
 /// What a test checks, in the order the Inspector's button steps through them.
-pub(crate) const TEST_KINDS: [&str; 15] = ["Flag", "Value", "Item", "NP", "Quest", "Alive", "HP", "Life", "Near", "Hero", "Odds", "Time", "Movie", "Clock", "Score"];
+pub(crate) const TEST_KINDS: [&str; 16] = ["Flag", "Value", "Item", "NP", "Quest", "Alive", "HP", "Life", "Near", "Hero", "Odds", "Time", "Movie", "Clock", "Score", "Mote"];
 
 pub(crate) fn test_kind(t: &Test) -> usize {
     match t {
@@ -4624,6 +4682,7 @@ pub(crate) fn test_kind(t: &Test) -> usize {
         Test::Movie { .. } => 12,
         Test::Clock { .. } => 13,
         Test::Score { .. } => 14,
+        Test::Mote { .. } => 15,
     }
 }
 
@@ -4653,6 +4712,8 @@ pub(crate) fn new_test(ed: &Editor, k: usize) -> Test {
         // Part 39: half a minute on the clock; the first game's score at least 1.
         13 => Test::Clock { op: Op::Ge, s: 30 },
         14 => Test::Score { id: first_game(ed), op: Op::Ge, n: 1 },
+        // Part 47: a Fire Mote in the weapon word.
+        15 => Test::Mote { word: 2, element: 1 },
         _ => {
             // On an event that starts the quest itself (a quest giver's talk) the test wants it not started yet.
             let name = last_quest(ed);
@@ -4675,6 +4736,8 @@ pub(crate) fn test_field(t: &Test, second: bool) -> Option<(String, Typed)> {
         (Test::Alive { id, .. } | Test::Hp { id, .. } | Test::Near { id, .. } | Test::Movie { n: id, .. } | Test::Score { id, .. }, false) => (id.to_string(), Count),
         (Test::Near { r, .. }, true) => (r.to_string(), Words),
         (Test::Chance(n), true) => (n.to_string(), Count),
+        // Part 47: the word by name; the element is switched by clicks.
+        (Test::Mote { word, .. }, false) => (neopets_sim::level_edit::MOTE_WORDS[(*word as usize).min(2)].to_string(), Words),
         _ => return None,
     })
 }
@@ -4690,6 +4753,9 @@ pub(crate) fn set_test_field(t: &mut Test, second: bool, text: &str) -> Result<(
         (Test::Alive { id, .. } | Test::Hp { id, .. } | Test::Near { id, .. } | Test::Movie { n: id, .. } | Test::Score { id, .. }, false) => *id = v.parse().unwrap_or(0),
         (Test::Near { r, .. }, true) => *r = v.trim().parse::<f32>().ok().filter(|r| *r > 0.0 && r.is_finite()).ok_or("A distance above 0")?,
         (Test::Chance(n), true) => *n = v.parse::<u32>().unwrap_or(0).min(100),
+        (Test::Mote { word, .. }, false) => {
+            *word = neopets_sim::level_edit::MOTE_WORDS.iter().position(|w| *w == v.trim()).ok_or("armour, shield or weapon")? as u8;
+        }
         _ => {}
     }
     Ok(())
@@ -4713,6 +4779,8 @@ pub(crate) fn test_switch(t: &mut Test) {
         }
         Test::Hero(h) => *h = 1 - (*h).min(1),
         Test::Movie { seen, .. } => *seen = !*seen,
+        // None, then each element (fire to nova).
+        Test::Mote { element, .. } => *element = (*element + 1) % neopets_sim::level_edit::ELEMENTS.len() as u8,
         Test::Near { .. } | Test::Chance(_) => {}
     }
 }
@@ -5190,6 +5258,9 @@ fn event_test(ed: &mut Editor, play: &mut crate::play::Play, camera: &Transform,
                 event_change(ed, play, |e| {
                     if let Trigger::Talk(x) | Trigger::Pickup(x) | Trigger::Defeat(x) = &mut e.trigger {
                         *x = t;
+                    } else if let Trigger::Used { item, .. } = &mut e.trigger {
+                        // Part 47: the item used (0: any item).
+                        *item = (t != 0).then_some(t);
                     }
                 });
             }
@@ -7483,6 +7554,20 @@ pub fn editor_script(
             }
             _ => println!("script: sound play BANK CUE (a bank is 347 to 490)"),
         },
+        // Part 47: an item used as the quick panel uses it (`screen`: the item screen's use, its refusal cue with it),
+        // and the party as it stands.
+        ["use", id, rest @ ..] => match id.parse::<u16>() {
+            Ok(id) if rest.first() == Some(&"screen") => {
+                play.item_command(&crate::menus::Command::UseItem(id));
+                println!("script: used item {id} from the item screen: {} ({:?} held)", play.last_pickup, play.state.items.get(&id));
+            }
+            Ok(id) => {
+                play.diag_use(id);
+                println!("script: used item {id}: {} ({:?} held)", play.last_pickup, play.state.items.get(&id));
+            }
+            Err(_) => println!("script: use ITEM [screen]"),
+        },
+        ["party"] => println!("script: party: {}", play.party_report()),
         ["characters"] => {
             let all = play.characters_here();
             println!("script: {} characters in world {} ({})", all.len(), play.world.pack, play.added_states());
