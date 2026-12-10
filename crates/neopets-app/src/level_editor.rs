@@ -9733,6 +9733,10 @@ pub struct ScriptRun {
     /// A map picture is being taken, and the title is to be shown (part 51).
     shooting: bool,
     title: bool,
+    /// The lines taken so far (the script's line number of the last one), and whether each command's line is
+    /// printed as a step before what it prints (NEOPETS_SCRIPT_STEPS, for `--level-script --json`; part 65).
+    taken: usize,
+    steps: bool,
 }
 
 /// A script's key by name: a letter, a digit, F1 to F12, or Enter, Escape, Insert, Delete, Tab, Space, Backspace,
@@ -9782,7 +9786,7 @@ pub fn editor_script(
 ) {
     use bevy::render::view::screenshot::{Screenshot, save_to_disk};
     let run = run.get_or_insert_with(|| match std::env::var("NEOPETS_EDITOR_SCRIPT") {
-        Ok(text) => ScriptRun { lines: text.lines().map(|l| l.trim().to_string()).collect(), ..default() },
+        Ok(text) => ScriptRun { lines: text.lines().map(|l| l.trim().to_string()).collect(), steps: std::env::var_os("NEOPETS_SCRIPT_STEPS").is_some(), ..default() },
         Err(_) => ScriptRun { over: true, ..default() },
     });
     if run.over {
@@ -9844,6 +9848,10 @@ pub fn editor_script(
         run.quit_at = Some(now + 1.5);
         return;
     };
+    run.taken += 1;
+    if run.steps && !line.is_empty() && !line.starts_with('#') {
+        println!("script: step {}: {line}", run.taken);
+    }
     run.next = Some(now + 0.3);
     let words: Vec<&str> = line.split_whitespace().collect();
     match words.as_slice() {

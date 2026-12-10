@@ -59,6 +59,62 @@ While the editor is open in the game, it reads the file again whenever the file 
 what you write. The editor writes the file itself when someone changes the level in it (in its own order and
 without `#` comments).
 
+### Answers as data: `--json` and `--level-schema`
+
+Add `--json` to `--level-catalog`, `--level-check`, `--level-script` or `--level-shot` and the answer comes as JSON
+Lines: one JSON object a line, nothing else on standard output. A failure is `{"error": "...", "fix": "..."}`; a
+place is `[x, y, z]`; ids are numbers; the field names are the level file's own words.
+
+- `--level-catalog --json`: `{"kind": "model", "count": 3110}` for each kind; `--level-catalog KIND [WORDS...]
+  --json`: each entry, as `{"kind": "model", "world": 1023, "object": 5, "size": [2.1, 3.0, 2.1], "solid": true,
+  "area": "Meridell Village", "line": "model 1023 5 about 2.1 x 3.0 x 2.1 solid (Meridell Village)"}`: its numbers
+  by the file's words (`world`, `object`, `group`, `entry`, `region`, `record`, `item`, `music`, `effect`, `bank`,
+  ...), its `name` (a world, character, item, movie, book, line of text, townsfolk) or what it is `about`, the
+  `area` in brackets at its end (a character's `group`, an item's `seen`), any `at`, `turn` and `size`, and the
+  catalogue's `line` itself.
+- `--level-check WORLD|FILE --json`: each problem as `{"file": "private/levels/91003.txt", "line": 12, "level":
+  "error", "message": "...", "fix": "..."}` (`fix` is null when the message says all there is), then `{"errors": 1,
+  "warnings": 2, "summary": "World 91003 ...", "notes": [...]}` (`notes`: what couldn't be checked).
+- `--level-script FILE --json`: each line of the script that does something as `{"step": 3, "line": "hero",
+  "result": ["hero at 1.00 0.00 -4.50 in world 91003"], "pictures": [{"file": "private/shots/a.png", "width":
+  1280, "height": 720}]}` (`step` is its line number; `result` is what it printed), then `{"exit": 0, "steps": 6,
+  "pictures": 1}`.
+- `--level-shot WORLD [VIEW] OUT.png --json`: `{"world": 91003, "view": "top", "picture": "private/shots/top.png",
+  "width": 1280, "height": 720}`.
+
+`neopets-app --level-schema` prints the whole level format as one JSON object, made from the tables the game reads
+level files by (so it is always the game's own): `lines` (every kind of line: the world's settings, the disc
+world's own things, every piece, `event`, `node`, `step`, the editor's lines), `triggers`, `tests`, `actions` and
+`campaign` (a campaign file's lines), with `types`, `conventions` and the file's `format` line. Each form has its
+`name`, `word`, `syntax` (lowercase words as they are written, UPPERCASE words its fields, `[ ]` may be left out,
+`a|b` one of them), `fields` (each `name`, `type`, `optional`, and `min`, `max`, `default` and `words` where it has
+them), `keywords`, an `example` that reads with no error, and what it is `about`. `--level-schema TABLE [WORD]`
+gives one table's forms, or one word's: `--level-schema actions fade`.
+
+### The MCP server: `--mcp`
+
+`neopets-app --mcp` is these tools as an MCP server, for an AI's client to call as tools instead of commands. To
+add it to Claude Code:
+
+```text
+claude mcp add neopets -- "<full path to neopets-app.exe>" --mcp
+```
+
+Other MCP clients take the same command and arguments (a stdio server). It finds the game's folder from its own
+(the folder neopets-app.exe is in, or the project folder above a build), wherever the client starts it; `--mcp --root
+DIR` names the folder. It reads the levels folder as the game does (`NEOPETS_LEVELS_DIR` too) and the disc through
+the game's ISO setting, reads the catalogue once and keeps it, and opens no window of its own: a picture or a
+script runs the game hidden as a child. It ends when the client closes it.
+
+Its tools (each answer is JSON Lines as above; a failure is `{"error": ..., "fix": ...}` with `isError`):
+`world_new` (`name`), `catalog` (`kind`, `words`, `limit`), `schema` (`table`, `word`), `world_read` (`world`: the
+file's text), `world_write` (`world`, `text`: the whole file, checked first and refused with its problems while it
+has errors unless `force`; the file as it was kept as a version, as the editor's File > Save keeps them; only your
+worlds unless `allow_disc`), `check` (`world`, or `world` and `text` to check without writing), `picture` (`world`,
+`view`: the picture as an image, with its line), `run_script` (`script`: its steps and its pictures), `import`
+(`file` or `world`) and `export` (`world`, `file`). Its resources: `neopets://guide` (this guide) and
+`neopets://schema` (`--level-schema`). Work as above: make, look, check, play, fix.
+
 ## The world
 
 - **Units and axes**: y is up. The hero is 3.5 tall. A user's world's floor is at y 0 and reaches 600 each way from
