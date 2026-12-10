@@ -196,6 +196,18 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
   paint and the things put on the floor stand on it. The hero walks up ground up to about 35 degrees (where the
   game still lets him jump) and is held at the foot of anything steeper, going along it instead. Not in a disc
   world or one built on a disc world's land.
+- `plants ID world PACK key KEY [shade R G B A] [fill N [apart D]] at X Y Z turn YAW 0 0 size W H D [spots X Y Z YAW SCALE ...]`:
+  a disc world's own foliage (grass, flowers, bushes, trees, reeds and beds), in any world. A world has the models of
+  its own plants only: `--level-catalog foliage [PACK]` lists the keys each world has (`foliage PACK KEY NAME`, with
+  how many plants of each it has), and `--level-check` says when a world doesn't have the key. They act as the
+  game's own: a bush is cut with a blow and drops what the game's bushes drop, reeds bend as the hero goes through
+  and are cut too, the trees of key 4 have trunks that stop him, grass sways. `spots` (in fives) are the plants:
+  X Y Z from the piece's `at`, turned with its yaw; YAW in degrees, added to the piece's; SCALE more than 0. `fill N`
+  spreads N more (at most 2000) over its box, D or more apart (2 when left out), the same ones each time the level
+  loads. In play each plant stands on the highest ground at or below 8 above its spot (with no ground there, it
+  isn't there). `shade` is the colour far plants and grass take (64 64 64 128 when left out). The editor's plant
+  brush (B, or the Project panel's Plants folder) writes the spots: paint them rather than write them, at most 5000
+  in a piece.
 - `hill ID cliff|cave|tunnel|steps at X 0 Z turn YAW 0 0 size WIDTH HEIGHT DEPTH`: rock in a user's world's ground,
   standing on the ground under its middle (on the hills there) with sheer sides the hero can't climb. `cliff`: a
   block of ground HEIGHT high with its look on top. `cave`: a cliff with an opening in its front (its -z side) that
@@ -561,6 +573,19 @@ event 8 leave box at 0 0 0 size 6 3 6 once do say "Guard" "Off you go, then."
 event 9 enters 3 cylinder at 6 0 12 size 3 3 3 if near 3 6 do say "Guard" "Mind the post."
 ```
 
+A pine wood behind a hedge of the Farm Road's bushes (cut them with a blow), with a coin bush by the path
+(`--level-catalog foliage 934` lists the Farm Road's plants):
+
+```text
+neo-rs level 1
+name "Pinewood"
+ground grass
+start at 0 0 -20
+plants 1 world 934 key 4 fill 60 apart 6 at 0 0 40 size 80 3 40
+plants 2 world 934 key 9 fill 20 apart 3 at 0 0 5 size 30 3 6
+plants 3 world 934 key 33 at 8 0 -6 size 4 3 4 spots 0 0 0 0 1
+```
+
 ## Scripts
 
 `--level-script FILE` starts the game (in a hidden window, unless `--show`) and runs FILE's commands, one a line,
@@ -600,6 +625,13 @@ ends a moment after the last command (or at `quit`). Pictures are PNG files; lin
   terrain's points made CELL apart, the ground kept), `sculpt at X Z [SECONDS]` (the brush held there that long,
   1 s if not given, as one undo step; flatten draws to the height there), `sculpt clear` (the sculpted ground
   gone). `land X Z`: prints the ground's height and slope there, and whether it is too steep to walk up.
+- The editor's plant brush (part 36; in any world): `plants on|off` (dragging in the view paints), `plants world PACK
+  key KEY` (the plant it paints, as `--level-catalog foliage` lists them; its scales become the key's own), `plants
+  size R` (how far it reaches from its middle), `plants density N` (plants on each 100 square units), `plants apart
+  D` (the least space between two), `plants scale LO HI`, `plants at X Z [SECONDS]` (the brush held there that long,
+  1 s if not given, as one undo step; prints how many painted plants the world has), `plants erase X Z [SECONDS]`
+  (the brush's plants there taken away; a plants piece left with none goes). `project NAME`: the editor's Project
+  panel shows its folder NAME (`project plants`, `project this world`), for a picture.
 - The editor's clipboard, prefabs and world files (part 33): `clip copy` and `clip cut` (the pieces picked; `pick
   ID`, `pick also ID`), `clip paste [X Y Z]` (where they were copied, or their middle at X Y Z; prints the new ids),
   `clip print` (the clipboard's text), `prefab save [NAME]` (the pieces picked, named NAME, the main piece's name or

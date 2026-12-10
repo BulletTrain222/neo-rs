@@ -40,6 +40,8 @@ pub(crate) enum PicKey {
     Model(u32, u32),
     Character(u32, u32),
     Item(u32, u32),
+    /// A world's foliage model (part 36): the world and the model's registry id (283 to 320: resource 9's).
+    Plant(u32, u16),
 }
 
 impl PicKey {
@@ -193,6 +195,46 @@ fn make(disc: &mut Disc, index: &ArchiveIndex, cache: &mut Cache, key: PicKey) -
             let positions: Vec<Vec<[f32; 3]>> = m.parts.iter().map(|p| p.positions.clone()).collect();
             let colours = m.parts.iter().map(|p| stored_colours(p, [1.0; 3])).collect::<Vec<_>>();
             render(&paints(&m, &positions, &colours))
+        }
+        PicKey::Plant(pack, id) => {
+            let m = if (283..=320).contains(&id) {
+                let b = index.read(disc, neopets_data::effect::RESOURCE).ok()?;
+                let c = neopets_data::resource::walk_chunks(&b, None).ok()?.chunks;
+                neopets_data::model::build_roles(&b, &c, None, Some(&[id - 283])).ok()?
+            } else {
+                if !cache.packs.iter().any(|p| p.0 == pack) {
+                    let bytes = index.read(disc, pack).ok()?;
+                    let chain = neopets_data::resource::walk_chunks(&bytes, None).ok()?.chunks;
+                    let objects = neopets_data::world::objects(&bytes, &chain);
+                    cache.packs.push_back((pack, bytes, chain, objects));
+                    if cache.packs.len() > CACHED {
+                        cache.packs.pop_front();
+                    }
+                }
+                let (_, bytes, chain, _) = cache.packs.iter().find(|p| p.0 == pack)?;
+                neopets_data::model::build_roles(bytes, chain, None, Some(&[id])).ok()?
+            };
+            let positions: Vec<Vec<[f32; 3]>> = m.parts.iter().map(|p| p.positions.clone()).collect();
+            // Grass takes its colour from its record's shade in the game (SPEC-0060), not from its stored colours, and
+            // is drawn blended (a far sprite): its picture is its texture blended, its alpha doubled (the GS's 0x80 is
+            // opaque), as the soft blades are cut away below half.
+            let grass = (283..=320).contains(&id);
+            let colours = if grass {
+                m.parts.iter().map(|p| vec![[1.0, 1.0, 1.0, 2.0]; p.positions.len()]).collect::<Vec<_>>()
+            } else {
+                m.parts.iter().map(|p| stored_colours(p, [1.0; 3])).collect::<Vec<_>>()
+            };
+            let mut ps = paints(&m, &positions, &colours);
+            if grass {
+                for p in ps.iter_mut().filter(|p| p.texture.is_some()) {
+                    p.mode = Mode::Blend;
+                }
+            }
+            if std::env::var_os("NEOPETS_TRACE_PICS").is_some() {
+                let alpha = ps.iter().filter_map(|p| p.texture).map(|(t, _, _)| t.rgba.chunks_exact(4).map(|c| c[3]).max().unwrap_or(0)).collect::<Vec<_>>();
+                eprintln!("PIC plant {pack} {id}: {} parts, points {:?}, texture alpha max {alpha:?}, box {:?} to {:?}", ps.len(), ps.iter().map(|p| p.positions.len()).collect::<Vec<_>>(), m.min, m.max);
+            }
+            render(&ps)
         }
         PicKey::Item(id, pack) => {
             let m = crate::item_model(disc, index, &mut cache.boot, id, pack).ok()??;

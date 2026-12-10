@@ -881,7 +881,45 @@ names a piece. `music KEY` (a user's world) is a disc world's music record's key
    checked with no warnings, pictures of the panel's blocks, the Which row, the Hierarchy's labels and the text in
    play. Not verified: a shot or Mote power on a hit area, `enters` on a chasing enemy, Roberta's test in play, the
    new kinds made in the panel by hand.
-36. **Later:** the roadmap's parts 36 to 58 (approved 2026-12-09) are in docs/EDITOR-ROADMAP.md.
+36. **Foliage painting** (roadmap part 36, built 2026-12-09; the plants are the game's own (SPEC-0060's keys,
+   families and placement, SPEC-0018's trunks for the key-4 trees); the brush is this build's own, as Unity's Paint
+   Trees).
+   - **The piece:** `plants ID world PACK key KEY [shade R G B A] [fill N [apart D]] at ... turn ... size ... [spots X
+     Y Z YAW SCALE ...]`: a disc world's own foliage in any world. Each spot is a plant in the piece's frame; `fill N`
+     spreads N more over its box, D apart, the same ones each load. In play each stands on the ground under it (the
+     highest ground at or below 8 above its spot), its up the ground's slope for the families that lean with it,
+     and they are the game's plants there: bushes cut with a blow and drop as the game's, reeds bend and are cut,
+     the trees of key 4 have trunks that stop the hero, grass sways. A world has only the models of its own plants,
+     so the piece names the world it takes them from (the racetrack's pines are the Farm Road's, made the same way).
+   - **The brush:** B (or the Scene bar's "Plants  B", or the Inspector's Plants section with nothing picked)
+     paints: dragging in the view fills the brush's circle to its density (plants on each 100 square units), each
+     plant its spacing or more from the others, with a yaw and a scale in its range; Shift+drag takes the brush's
+     plants away (a piece left with none goes). A stroke paints into the picked plants piece, else the nearest of the
+     same plant it reaches, else a new one, and is one undo step. The world takes the plants a few times a second
+     while a stroke goes on. Size, Density, Apart and Scale step through their lists (Shift+click back). Works in
+     every world: on a user's flat world's land, and on a disc world's ground and the solids.
+   - **The Project panel's Plants folder:** every disc world's plants (the keys whose model it has), named by the
+     world and the kind ("Meridell Village: trees (solid trunks)"), each with its model's picture; double-clicking
+     one picks it for the brush (its scales the key's own) and turns the brush on.
+   - **Tools:** `--level-catalog foliage [PACK]` (`foliage PACK KEY NAME (N plants there; Area)`; the catalogue file
+     is now `neo-rs catalog 4`); `--level-check` reports a key the world doesn't have, the checker plants of a user's
+     world, a piece with no plants and one with more than 5000. Test scripts: `plants on|off`, `plants world PACK key
+     KEY`, `plants size|density|apart R`, `plants scale LO HI`, `plants at X Z [SECONDS]`, `plants erase X Z
+     [SECONDS]`, and `project NAME` (the Project panel's folder NAME shown).
+   Verified: sim tests (level_edit.rs: the piece read, written and checked, a fill the same each load and apart, a
+   dab filling its circle to its density and no more on the ground it is given, the area growing, erasing, the
+   Settings line keeping the spots; the guide), scripts/scenarios.py "editor plants" (6 plants in a circle 10 across
+   at density 2, none more where it is held again, all taken away with their piece, the world's file keeping one piece
+   of the Farm Road's pines with 6 spots), "the trunk of a pine the level editor painted stops the hero" (stopped at z
+   13.325, the trunk's 5.5 and his 1.175 short of it; 39 with no tree) and "a coin bush the level editor painted is
+   cut by a sword swing and drops" (four coins), `--level-catalog foliage` (81 worlds), `--level-check` of the guide's
+   recipe (no warnings) and of a key a world lacks (an error), pictures of a painted wood in the editor (drawn as it
+   is painted) and in play, the Plants folder's tiles (grass blended), and bushes and coin bushes painted by the
+   farm's barn in the editor.
+   Not verified: painting with the mouse by hand (the scripts hold the brush at a place), the reeds' bend in play,
+   plants on a sculpted slope or a solid's top, a fill in a turned piece in play, the grass tiles' colour (the game
+   tints grass with each record's shade).
+37. **Later:** the roadmap's parts 37 to 58 (approved 2026-12-09) are in docs/EDITOR-ROADMAP.md.
 
 ## Toward the whole game
 

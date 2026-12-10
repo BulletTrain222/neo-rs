@@ -32,7 +32,7 @@ macro_rules! out {
 }
 
 /// The catalogue file's first line (its form changes, it is read again).
-const CATALOG_HEADER: &str = "neo-rs catalog 3";
+const CATALOG_HEADER: &str = "neo-rs catalog 4";
 
 /// The tool the command line asks for, run: Some(exit code), or None when it asks for none (the game starts).
 pub fn run() -> Option<i32> {
@@ -126,7 +126,8 @@ fn summary(edits: &Edits, pack: u32) -> String {
     }
     let actions: usize = edits.pieces.values().map(|p| if let Piece::Event(e) = p { e.actions.len() } else { 0 }).sum();
     let name = edits.level.as_ref().map_or(String::new(), |l| format!(" \"{}\"", l.name));
-    let list: Vec<String> = kinds.iter().map(|(k, n)| format!("{n} {k}{}", if *n == 1 { "" } else { "s" })).collect();
+    // "plants" is its own plural.
+    let list: Vec<String> = kinds.iter().map(|(k, n)| format!("{n} {k}{}", if *n == 1 || k.ends_with('s') { "" } else { "s" })).collect();
     format!("World {pack}{name}: {}{}", if list.is_empty() { "nothing placed".to_string() } else { list.join(", ") }, if actions > 0 { format!(" ({actions} event actions)") } else { String::new() })
 }
 
@@ -182,6 +183,7 @@ impl Catalog {
         let mut unseen = Vec::new();
         let everywhere: BTreeSet<u32> = self.lines.iter().filter(|l| l.starts_with("item ") && l.ends_with("(shown in every world)")).filter_map(|l| l.split_whitespace().nth(1)?.parse().ok()).collect();
         let chests = self.numbers("chest", 2);
+        let foliage = self.numbers("foliage", 2);
         let breakables = self.numbers("breakable", 2);
         let music: BTreeSet<u32> = self.numbers("music", 1).into_iter().map(|v| v[0]).collect();
         let mut line_counts: BTreeMap<u32, u32> = BTreeMap::new();
@@ -256,6 +258,9 @@ impl Catalog {
                 // A spawner's enemy, and what any enemy drops (docs/EDITOR-ROADMAP.md part 28).
                 Piece::Spawner(x) if !characters.contains(&vec![x.region, x.ordinal]) => {
                     err(id, format!("spawner {id} brings region {} record {}, which the disc doesn't have (--level-catalog character enemy)", x.region, x.ordinal))
+                }
+                Piece::Plants(x) if !foliage.contains(&vec![x.world, x.key]) => {
+                    err(id, format!("plants {id} are foliage key {} of world {}, which that world doesn't have (--level-catalog foliage {})", x.key, x.world, x.world))
                 }
                 Piece::Chest(c) if !chests.contains(&vec![c.pack, c.group]) => {
                     err(id, format!("chest {id} looks like chest {} of world {}, which isn't one (--level-catalog chest)", c.group, c.pack))
@@ -397,6 +402,8 @@ fn build() -> Result<Vec<String>, String> {
             }
         }));
         tail.extend(w.chests.iter().map(|g| format!("chest {pack} {g} ({area})")));
+        // Its plants (part 36): the foliage keys a plants piece can take from it.
+        tail.extend(w.plants.iter().map(|&(k, n)| format!("foliage {pack} {k} {} ({n} plants there; {area})", neopets_sim::foliage::key_name(k))));
         if w.lights {
             out.push(format!("light {pack} ({area})"));
         }

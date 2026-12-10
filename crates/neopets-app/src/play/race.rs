@@ -131,7 +131,7 @@ const LAKE_SAND: f32 = 3.5;
 /// it to be dense"): the Farm Road's pines, its foliage key 4 (model 200, trunks solid against the hero: SPEC-0018
 /// Tree trunks; SPEC-0060), borrowed from that world as the reed field borrows 909's reeds. They stand on a grid
 /// `PINE_STEP` apart, each moved by up to `PINE_JITTER`, over the land from `PINES_IN` (up to 5 more here and
-/// there) to `PINES_OUT` past the track's half-widths, `PINE_GATE` clear of the gate, in patches `PINE_PATCH`
+/// there) to `PINES_OUT` past the track's half-widths, `PINE_GATE` clear of the gate, in patches `PLANT_CELL`
 /// across, with the shade the Farm Road's own pine records give theirs.
 pub const PINE_WORLD: u32 = FARM_ROAD;
 const PINE_KEY: u32 = 4;
@@ -140,7 +140,6 @@ const PINE_JITTER: f32 = 2.5;
 const PINES_IN: f32 = 21.0;
 const PINES_OUT: f32 = BOUND_OUT + 2.0;
 const PINE_GATE: f32 = 15.0;
-const PINE_PATCH: f32 = 24.0;
 const PINE_SHADE: [u8; 4] = [64, 64, 64, 128];
 /// The edge of the racetrack's land: an oval this far out past the track's half-widths, closed by
 /// an invisible wall (the cliffs along it are looks only).
@@ -417,24 +416,14 @@ fn pine_spots(hills: &[le::Hill], track: &Track) -> Vec<([f32; 3], f32, f32)> {
     v
 }
 
-/// The wood as the racetrack world's foliage (`Play::enter_flat`), its trees in patches `PINE_PATCH` across.
+/// The wood as the racetrack world's foliage (`Play::enter_flat`), its trees in patches `PLANT_CELL` across (the
+/// painted plants' patches, play.rs `plant_patches`), their models the Farm Road's.
 pub fn pines() -> Vec<LivePatch> {
     use neopets_sim::foliage as fo;
     let Some(kind) = fo::kind(PINE_KEY) else { return Vec::new() };
     let Some(model) = kind.near else { return Vec::new() };
-    let mut cells: std::collections::BTreeMap<(i32, i32), Vec<fo::Placed>> = Default::default();
-    for (at, yaw, scale) in pine_spots(&hills(), &Track::new()) {
-        let cell = ((at[0] / PINE_PATCH).floor() as i32, (at[2] / PINE_PATCH).floor() as i32);
-        cells.entry(cell).or_default().push(fo::Placed { position: at, yaw, scale, colour: PINE_SHADE, up: [0.0, 1.0, 0.0] });
-    }
-    cells
-        .into_values()
-        .map(|plants| {
-            let n = plants.len() as f32;
-            let centre = [0, 1, 2].map(|c| plants.iter().map(|q| q.position[c]).sum::<f32>() / n);
-            LivePatch { kind, model, centre, plants, bushes: Vec::new(), reeds: Vec::new(), zone: 0, on: true, overrides: [0.0; 4] }
-        })
-        .collect()
+    let plants = pine_spots(&hills(), &Track::new()).into_iter().map(|(at, yaw, scale)| fo::Placed { position: at, yaw, scale, colour: PINE_SHADE, up: [0.0, 1.0, 0.0] }).collect();
+    super::plant_patches(kind, model, Some(PINE_WORLD), None, plants, &mut neopets_sim::rng::Rng::seeded(RACE_WORLD))
 }
 
 /// The ground's height in the racetrack world at (x, z): the floor and the hills.

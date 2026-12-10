@@ -22,7 +22,7 @@ use crate::PlayState;
 
 /// The folders, as the tree shows them (name and depth): Favourites over the rest, as in Unity; "Assets" only heads
 /// them.
-const FOLDERS: [(&str, usize); 12] = [
+const FOLDERS: [(&str, usize); 13] = [
     ("Favourites", 0),
     ("Assets", 0),
     ("Characters", 1),
@@ -33,14 +33,17 @@ const FOLDERS: [(&str, usize); 12] = [
     ("This world", 2),
     ("All worlds", 2),
     ("Items", 1),
+    ("Plants", 1),
     ("Prefabs", 1),
     ("World files", 1),
 ];
 const FAVOURITES: usize = 0;
 const ASSETS: usize = 1;
 /// The user's own files (part 33): the prefabs saved, and the world files exported or to bring in.
-const PREFABS: usize = 10;
-const WORLD_FILES: usize = 11;
+const PREFABS: usize = 11;
+const WORLD_FILES: usize = 12;
+/// The disc worlds' foliage (part 36): a tile picks the plant brush's plant.
+const PLANTS: usize = 10;
 /// The folder shown first: this world's models.
 const FIRST: usize = 7;
 const TILE_W: f32 = 88.0;
@@ -60,6 +63,7 @@ fn folder_list(f: usize) -> usize {
         6..=8 => 1,
         PREFABS => 4,
         WORLD_FILES => 5,
+        PLANTS => 6,
         _ => 2,
     }
 }
@@ -88,7 +92,7 @@ fn file_entry(file: &std::path::Path) -> Option<Entry> {
             Err(e) => (format!("can't be read: {e}"), none),
         }
     };
-    Some(Entry { name, detail, thing, group: None, file: Some(file.to_path_buf()) })
+    Some(Entry { name, detail, thing, group: None, file: Some(file.to_path_buf()), plant: None })
 }
 
 fn is_world_file(f: &std::path::Path) -> bool {
@@ -171,6 +175,16 @@ pub struct Entry {
     pub group: Option<Group>,
     /// A prefab's or world file's file (part 33; its `thing` only gives its picture).
     pub file: Option<std::path::PathBuf>,
+    /// A plant (part 36): the disc world and its foliage key; picked, it is the plant brush's.
+    pub plant: Option<(u32, u32)>,
+}
+
+/// A tile's picture: its thing's, or a plant's model in its world.
+fn pic_of(e: &Entry, here: u32) -> Option<crate::asset_pics::PicKey> {
+    match e.plant {
+        Some((world, key)) => neopets_sim::foliage::kind(key).and_then(|k| k.near.or(k.far)).map(|m| crate::asset_pics::PicKey::Plant(world, m)),
+        None => crate::asset_pics::PicKey::of(&e.thing, here),
+    }
 }
 
 /// One world's placed objects that have a model: the world's pack, its map area, and each object's number and
@@ -205,6 +219,8 @@ pub(crate) struct WorldObjects {
     pub(crate) ambience: Vec<(i32, f32, f32)>,
     /// Whether it has a water surface to take a look from (`water_part`).
     pub(crate) water: bool,
+    /// Its foliage (SPEC-0060), each key whose model it registers once, with how many plants its records have.
+    pub(crate) plants: Vec<(u32, usize)>,
 }
 
 /// Whether a placed object has solid parts of its own (`WorldObjects::solid`), by the play's rules for them.
@@ -299,7 +315,20 @@ pub(crate) fn world_objects(disc: &mut Disc, index: &ArchiveIndex, pack: u32) ->
     let lines = (0..table.len())
         .map(|i| table.line(i).map_or(String::new(), |l| if l.speaker.trim().is_empty() { l.text } else { format!("{}: {}", l.speaker.trim(), l.text) }))
         .collect();
-    Some(WorldObjects { pack, area, objects, music, chests, sealed, folk, breakables, lines, solid, haze, lights, ambience, water })
+    // Its foliage (SPEC-0060 Behavior 1): every key whose model it registers, with how many plants its records have
+    // (grass's models are resource 9's, there everywhere: grass only where its records have some). Keys sharing a
+    // model are listed apart: they act apart (key 4's trees have solid trunks, key 25's the same pines don't).
+    let children: Vec<u16> = neopets_data::model::find_trees(&bytes, &chain.chunks).0.iter().filter(|t| t.depth > 0).map(|t| t.role_id).collect();
+    let patches = neopets_data::foliage::patches(&bytes, &chain.chunks);
+    let model_of = |key: u32| neopets_sim::foliage::kind(key).and_then(|k| k.near.or(k.far));
+    let registered = |m: u16| (283..=320).contains(&m) || children.contains(&m);
+    let plants: Vec<(u32, usize)> = (0..40u32)
+        .filter_map(|k| model_of(k).filter(|&m| registered(m)).map(|m| (k, m)))
+        .map(|(k, m)| (k, m, patches.iter().filter(|p| p.key == k).map(|p| p.rows.iter().map(|r| r.plants.len()).sum::<usize>()).sum::<usize>()))
+        .filter(|&(_, m, n)| n > 0 || !(283..=320).contains(&m))
+        .map(|(k, _, n)| (k, n))
+        .collect();
+    Some(WorldObjects { pack, area, objects, music, chests, sealed, folk, breakables, lines, solid, haze, lights, ambience, water, plants })
 }
 
 #[derive(Resource)]
@@ -307,8 +336,8 @@ pub struct AddWindow {
     folder: usize,
     filter: String,
     /// Each list (characters, models, items, favourites), and whether it is still being read from the disc.
-    lists: [Vec<Entry>; 6],
-    reading: [bool; 6],
+    lists: [Vec<Entry>; 7],
+    reading: [bool; 7],
     /// The things marked as favourites, in the order they were marked (the settings file's).
     favourites: Vec<Thing>,
     characters: Option<Mutex<Receiver<Vec<SpawnEntry>>>>,
@@ -359,7 +388,7 @@ impl Default for AddWindow {
             folder: FIRST,
             filter: String::new(),
             lists: Default::default(),
-            reading: [false; 6],
+            reading: [false; 7],
             favourites: Vec::new(),
             characters: None,
             worlds: None,
@@ -439,6 +468,14 @@ impl AddWindow {
         self.lists[5] = files_in(&crate::level_editor::world_folder(), "world").iter().filter_map(|f| file_entry(f)).collect();
     }
 
+    /// The Project panel's folder named `name` (any case) shown, as a click on it (the level scripts' `project NAME`).
+    /// Returns whether there is one.
+    pub(crate) fn open_folder(&mut self, name: &str) -> bool {
+        let Some(f) = FOLDERS.iter().position(|(n, _)| n.eq_ignore_ascii_case(name)) else { return false };
+        self.set_folder(f);
+        true
+    }
+
     fn set_folder(&mut self, f: usize) {
         if matches!(f, PREFABS | WORLD_FILES) {
             self.read_files();
@@ -485,7 +522,7 @@ impl AddWindow {
                         Thing::Item { id } => (format!("Item {id}"), format!("item {id}")),
                         Thing::Scenery { pack, .. } | Thing::SceneryNear { pack, .. } => (format!("Scenery of world {pack}"), String::new()),
                     };
-                    Entry { name, detail, thing: t.clone(), group: None, file: None }
+                    Entry { name, detail, thing: t.clone(), group: None, file: None, plant: None }
                 })
             })
             .collect()
@@ -543,7 +580,7 @@ impl AddWindow {
             .filter_map(|id| {
                 let name = play.debug_item_name(id)?;
                 let name = name.trim();
-                (!name.is_empty()).then(|| Entry { name: name.to_string(), detail: format!("item {id}"), thing: Thing::Item { id: id as u32 }, group: None, file: None })
+                (!name.is_empty()).then(|| Entry { name: name.to_string(), detail: format!("item {id}"), thing: Thing::Item { id: id as u32 }, group: None, file: None, plant: None })
             })
             .collect();
         self.lists[3] = self.favourite_entries();
@@ -566,7 +603,7 @@ impl AddWindow {
                     }
                 });
                 self.worlds = Some(Mutex::new(found));
-                self.reading = [true, true, false, false, false, false];
+                self.reading = [true, true, false, false, false, false, true];
                 if let Ok(mut c) = archive.disc.reopen() {
                     let (send, found) = std::sync::mpsc::channel();
                     std::thread::spawn(move || {
@@ -582,7 +619,7 @@ impl AddWindow {
 
     /// What has arrived from the disc since the last frame.
     fn receive(&mut self, play: &crate::play::Play) {
-        let mut grew = [false; 6];
+        let mut grew = [false; 7];
         if let Some(names) = self.movie_names.as_ref().and_then(|f| f.lock().ok()).and_then(|f| f.try_recv().ok()) {
             self.movies = names;
         }
@@ -596,6 +633,7 @@ impl AddWindow {
                             group: Some(e.group),
                             name: e.name,
                             file: None,
+                            plant: None,
                         }));
                         grew[0] = true;
                     }
@@ -642,12 +680,23 @@ impl AddWindow {
                             thing: Thing::Model { pack: w.pack, object },
                             group: None,
                             file: None,
+                            plant: None,
                         }));
                         grew[1] = true;
+                        self.lists[6].extend(w.plants.iter().map(|&(key, n)| Entry {
+                            name: format!("{area}: {}", neopets_sim::foliage::key_name(key)),
+                            detail: format!("world {}, key {key}, {n} plants there", w.pack),
+                            thing: Thing::SceneryNear { pack: w.pack, at: [0.0; 2], radius: 0.0 },
+                            group: None,
+                            file: None,
+                            plant: Some((w.pack, key)),
+                        }));
+                        grew[6] |= !w.plants.is_empty();
                     }
                     Err(TryRecvError::Empty) => break,
                     Err(TryRecvError::Disconnected) => {
                         self.reading[1] = false;
+                        self.reading[6] = false;
                         break;
                     }
                 }
@@ -842,6 +891,12 @@ pub(crate) fn spawn_window(commands: &mut Commands) {
 /// the levels that use them; the coins, potions and a few others are everywhere), is not added.
 #[allow(clippy::too_many_arguments)]
 fn choose(win: &mut AddWindow, ed: &mut Editor, play: &mut crate::play::Play, archive: Option<&mut crate::Archive>, models: &mut crate::added_view::AddedModels, camera: &Transform, toward: Option<Vec3>, e: Entry) {
+    // A plant (part 36) becomes the plant brush's, and the brush goes on.
+    if let Some((world, key)) = e.plant {
+        win.note.clear();
+        crate::level_editor::plant_pick(ed, world, key, &e.name);
+        return;
+    }
     // A prefab is put in where it is dropped (or ahead of the camera); a world file, double-clicked, becomes a world.
     if let Some(f) = &e.file {
         win.note.clear();
@@ -978,7 +1033,7 @@ pub fn add_input(
                     Thing::Character { .. } => win.name_of(&thing).map_or("A character".to_string(), str::to_string),
                     Thing::Scenery { pack, .. } | Thing::SceneryNear { pack, .. } => format!("Scenery of world {pack}"),
                 };
-                choose(win, &mut ed, play, archive.as_deref_mut(), &mut models, &cam_t, None, Entry { name, detail: String::new(), thing, group: None, file: None });
+                choose(win, &mut ed, play, archive.as_deref_mut(), &mut models, &cam_t, None, Entry { name, detail: String::new(), thing, group: None, file: None, plant: None });
             }
             None => {}
         }
@@ -1243,11 +1298,11 @@ pub fn add_pictures(
             i.image = star.clone();
         }
     }
-    let shown: Vec<(usize, &Entry, Option<crate::asset_pics::PicKey>)> = (0..TILES).filter_map(|k| win.tile_entry(k).map(|e| (k, e, crate::asset_pics::PicKey::of(&e.thing, win.here)))).collect();
+    let shown: Vec<(usize, &Entry, Option<crate::asset_pics::PicKey>)> = (0..TILES).filter_map(|k| win.tile_entry(k).map(|e| (k, e, pic_of(e, win.here)))).collect();
     // The tiles shown first, then the next rows (ready when scrolled to).
     let mut wanted: Vec<crate::asset_pics::PicKey> = shown.iter().filter_map(|s| s.2).collect();
     let first = (win.top + win.rows.max(1)) * win.cols.max(1);
-    wanted.extend((first..first + 2 * win.cols.max(1)).filter_map(|i| win.view.get(i)).filter_map(|&i| crate::asset_pics::PicKey::of(&win.list()[i].thing, win.here)));
+    wanted.extend((first..first + 2 * win.cols.max(1)).filter_map(|i| win.view.get(i)).filter_map(|&i| pic_of(&win.list()[i], win.here)));
     pics.step(archive.as_deref(), &mut images, &wanted);
     let picture = |k: usize| shown.iter().find(|s| s.0 == k).and_then(|s| s.2).and_then(|key| pics.get(&key)).flatten();
     for (i, mut bg) in &mut icons {
@@ -1304,7 +1359,7 @@ mod tests {
     use super::*;
 
     fn entry(name: &str, thing: Thing) -> Entry {
-        Entry { name: name.to_string(), detail: String::new(), thing, group: None, file: None }
+        Entry { name: name.to_string(), detail: String::new(), thing, group: None, file: None, plant: None }
     }
 
     #[test]
@@ -1334,8 +1389,8 @@ mod tests {
     fn the_search_also_matches_the_detail_and_the_groups_have_folders() {
         let mut w = AddWindow { folder: 2, ..Default::default() };
         w.lists[0] = vec![
-            Entry { name: "Whinny".into(), detail: "Enemy, region 910".into(), thing: Thing::Character { region: 910, ordinal: 0 }, group: Some(Group::Enemy), file: None },
-            Entry { name: "Lucy".into(), detail: "NPC, region 914".into(), thing: Thing::Character { region: 914, ordinal: 3 }, group: Some(Group::Npc), file: None },
+            Entry { name: "Whinny".into(), detail: "Enemy, region 910".into(), thing: Thing::Character { region: 910, ordinal: 0 }, group: Some(Group::Enemy), file: None, plant: None },
+            Entry { name: "Lucy".into(), detail: "NPC, region 914".into(), thing: Thing::Character { region: 914, ordinal: 3 }, group: Some(Group::Npc), file: None, plant: None },
         ];
         w.filter = "910".into();
         w.refilter();
@@ -1360,7 +1415,7 @@ mod tests {
         assert_eq!(parse_favourites("favourite model 1\nfavourite boat 2 3\nfavourite item 7\nfavourite item 7\nfavourite item 7 8\n"), vec![Thing::Item { id: 7 }]);
         // The Favourites folder lists them by the names the other folders give them, by their numbers until then.
         let mut w = AddWindow { favourites: favs.clone(), ..Default::default() };
-        w.lists[0] = vec![Entry { name: "Lucy".into(), detail: "NPC, region 910".into(), thing: favs[1].clone(), group: Some(Group::Npc), file: None }];
+        w.lists[0] = vec![Entry { name: "Lucy".into(), detail: "NPC, region 910".into(), thing: favs[1].clone(), group: Some(Group::Npc), file: None, plant: None }];
         w.lists[3] = w.favourite_entries();
         w.set_folder(FAVOURITES);
         let names: Vec<&str> = w.view.iter().map(|&i| w.lists[3][i].name.as_str()).collect();

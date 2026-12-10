@@ -582,6 +582,12 @@ pub struct Editor {
     pub(crate) sculpt: Sculpt,
     stroke: Option<Stroke>,
     sculpt_hover: Option<Vec3>,
+    /// The plant brush (part 36), the stroke being painted, where the brush is on the ground under the mouse, and
+    /// the dabs' count (each dab's plants come from it).
+    pub(crate) planting: PlantPaint,
+    plant_stroke: Option<PlantStroke>,
+    plant_hover: Option<Vec3>,
+    plant_seed: u32,
     /// A prefab or a world file was written (part 33): the Project panel reads its folders again.
     pub(crate) prefabs_changed: bool,
     /// The handles' tool, whether they follow the picked thing's own axes (X) and the one under the mouse.
@@ -698,8 +704,9 @@ impl Editor {
         if let Some(w) = play.other.as_mut().filter(|w| w.pack == self.pack) {
             w.apply_edits(&e);
         }
-        // The added characters and items come, go and move now: the game is paused.
+        // The added characters and items come, go and move now: the game is paused. So do painted plants (part 36).
         play.sync_added();
+        play.foliage_build();
     }
 
     fn save_now(&mut self) {
@@ -1123,6 +1130,21 @@ impl Editor {
                     p.place.size[1]
                 ),
                 Some(Piece::Hazard(h)) => hazard_description(id, h),
+                Some(Piece::Plants(x)) => format!(
+                    "Plants {id}: {} {} of world {} (foliage key {}){}, {}. They are the game's own plants there: each stands on the ground under it in play. The plant brush (B) paints more; Shift+drag takes them away.",
+                    x.spots.len(),
+                    neopets_sim::foliage::key_name(x.key),
+                    x.world,
+                    x.key,
+                    if x.fill > 0 { format!(" and {} more spread over its area, {} apart", x.fill, x.apart) } else { String::new() },
+                    match neopets_sim::foliage::kind(x.key).map(|k| k.family) {
+                        Some(neopets_sim::foliage::Family::Bush) => "cut with a blow and dropping what the game's bushes drop",
+                        Some(neopets_sim::foliage::Family::Reed) => "bending from the hero and cut with a blow",
+                        Some(neopets_sim::foliage::Family::Tree) if x.key == 4 => "their trunks stopping the hero",
+                        Some(neopets_sim::foliage::Family::Grass) => "swaying, their shade their colour",
+                        _ => "a look only",
+                    }
+                ),
                 Some(Piece::Shop(x)) => format!(
                     "Shop {id}: the items for sale standing in its box are its stock{}{}{}. The hero buys one at the game's Buy prompt (Square, facing it).",
                     if x.times != 1.0 { format!(", their prices times {}", x.times) } else { String::new() },
@@ -1335,6 +1357,8 @@ pub(crate) const INVISIBLE_COLOR: Color = Color::srgb(0.40, 0.75, 1.0);
 pub(crate) const GAME_COLOR: Color = Color::srgb(0.85, 0.45, 0.95);
 /// A hazard's area (part 34).
 const HAZARD_COLOR: Color = Color::srgb(0.95, 0.3, 0.2);
+/// Painted plants' areas and posts (part 36).
+const PLANT_COLOR: Color = Color::srgb(0.3, 0.8, 0.3);
 
 /// A digit, point or minus sign for a typed number.
 fn typed(key: KeyCode) -> Option<char> {
@@ -1518,9 +1542,16 @@ pub fn editor_keys(
     if keys.just_pressed(KeyCode::KeyM) && !mouse.pressed(MouseButton::Right) {
         measure_toggle(&mut ed);
         ed.sculpt.on = false;
+        ed.planting.on = false;
     }
     if keys.just_pressed(KeyCode::KeyT) && !mouse.pressed(MouseButton::Right) && !ctrl {
         sculpt_toggle(&mut ed);
+        if ed.sculpt.on {
+            ed.planting.on = false;
+        }
+    }
+    if keys.just_pressed(KeyCode::KeyB) && !mouse.pressed(MouseButton::Right) && !ctrl {
+        plant_toggle(&mut ed);
     }
     if keys.just_pressed(KeyCode::F1) || (ed.help && keys.just_pressed(KeyCode::Escape)) {
         ed.help = !ed.help;
@@ -1679,6 +1710,151 @@ pub(crate) fn sculpt_toggle(ed: &mut Editor) {
     ed.say(if ed.sculpt.on { "Sculpting: drag in the view (Shift: Raise lowers, Lower raises; T again stops)" } else { "Sculpting off" });
 }
 
+/// The plant brush (docs/EDITOR-ROADMAP.md part 36, as Unity's Paint Trees): whether dragging in the view paints, the
+/// disc world and foliage key it paints (a tile of the Project panel's Plants folder picks them), and the brush.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct PlantPaint {
+    pub on: bool,
+    pub world: u32,
+    pub key: u32,
+    pub brush: neopets_sim::level_edit::PlantBrush,
+}
+
+impl Default for PlantPaint {
+    fn default() -> Self {
+        // The Farm Road's pines (the racetrack's wood).
+        PlantPaint { on: false, world: crate::play::race::PINE_WORLD, key: 4, brush: neopets_sim::level_edit::PlantBrush { radius: 8.0, density: 2.0, apart: 4.0, scale: [0.85, 1.0] } }
+    }
+}
+
+/// The plant brush's sizes, densities (plants on each 100 square units), spacings and scale ranges, in turn (a click
+/// on the Inspector's button, Shift+click back).
+pub(crate) const PLANT_SIZES: [f32; 7] = [1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 64.0];
+pub(crate) const PLANT_DENSITIES: [f32; 9] = [0.25, 0.5, 1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 64.0];
+pub(crate) const PLANT_APARTS: [f32; 9] = [0.25, 0.5, 1.0, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0];
+pub(crate) const PLANT_SCALES: [[f32; 2]; 7] = [[0.5, 0.75], [0.6, 1.0], [0.85, 1.0], [1.0, 1.0], [1.0, 1.5], [1.5, 2.5], [2.5, 4.0]];
+
+/// A stroke of the plant brush: the edits before it (one undo step) and the time since the world last took them.
+struct PlantStroke {
+    before: Edits,
+    since: f32,
+}
+
+impl Editor {
+    /// The plants piece a dab at `centre` paints into: the picked one if it is the brush's plant, else the nearest of
+    /// the brush's plant whose area the brush reaches, else a new one there.
+    fn plant_target(&mut self, centre: Vec3) -> u32 {
+        let (world, key, r) = (self.planting.world, self.planting.key, self.planting.brush.radius);
+        let same = |p: &Piece| matches!(p, Piece::Plants(x) if x.world == world && x.key == key && x.fill == 0);
+        if let Some(Sel::Piece(id)) = self.selected {
+            if self.edits.pieces.get(&id).is_some_and(same) {
+                return id;
+            }
+        }
+        let near = self
+            .edits
+            .pieces
+            .iter()
+            .filter(|(_, p)| same(p))
+            .map(|(&id, p)| {
+                let at = p.place().at;
+                let reach = 0.5 * p.place().size[0].max(p.place().size[2]) + r;
+                (id, (at[0] - centre.x).hypot(at[2] - centre.z) - reach)
+            })
+            .filter(|(_, d)| *d <= 0.0)
+            .min_by(|a, b| a.1.total_cmp(&b.1));
+        if let Some((id, _)) = near {
+            return id;
+        }
+        let id = self.edits.next_id();
+        let at = [centre.x, centre.y, centre.z].map(|v| (v * 100.0).round() / 100.0);
+        self.edits.pieces.insert(id, Piece::Plants(neopets_sim::level_edit::Plants::new(world, key, at, r)));
+        id
+    }
+
+    /// One dab of the plant brush at `centre` (`erase`: the brush's plants in its circle taken away, and a piece left
+    /// with none gone). Returns whether a plant came or went.
+    fn plant_dab(&mut self, play: &crate::play::Play, centre: Vec3, erase: bool, seed: u32) -> bool {
+        let (world, key, brush) = (self.planting.world, self.planting.key, self.planting.brush);
+        if erase {
+            let mut gone = 0;
+            let mut empty = Vec::new();
+            for (&id, p) in self.edits.pieces.iter_mut() {
+                if let Piece::Plants(x) = p {
+                    if x.world == world && x.key == key {
+                        gone += x.erase(centre.x, centre.z, brush.radius);
+                        if x.spots.is_empty() && x.fill == 0 {
+                            empty.push(id);
+                        }
+                    }
+                }
+            }
+            for id in empty {
+                self.edits.pieces.remove(&id);
+                self.selected = self.selected.filter(|s| *s != Sel::Piece(id));
+            }
+            return gone > 0;
+        }
+        let id = self.plant_target(centre);
+        let Some(Piece::Plants(mut p)) = self.edits.pieces.get(&id).cloned() else { return false };
+        let ground = |x: f32, z: f32| self.floor_under(play, x, z, centre.y + 8.0, None).unwrap_or(centre.y);
+        let n = p.paint(centre.to_array(), &brush, seed, &ground);
+        self.edits.pieces.insert(id, Piece::Plants(p));
+        n > 0
+    }
+
+    /// A whole stroke held still at (x, z) for `seconds`, 60 dabs a second, as one undo step (the level scripts'
+    /// `plants at` and `plants erase`). Returns how many plants the world's plants pieces have after it.
+    pub(crate) fn plants_at(&mut self, play: &mut crate::play::Play, x: f32, z: f32, seconds: f32, erase: bool) -> usize {
+        let y = self.floor_under(play, x, z, 1.0e6, None).unwrap_or(0.0);
+        let before = self.edits.clone();
+        for _ in 0..(seconds * 60.0).round().max(1.0) as usize {
+            self.plant_seed = self.plant_seed.wrapping_add(1);
+            let seed = self.plant_seed;
+            self.plant_dab(play, Vec3::new(x, y, z), erase, seed);
+        }
+        if self.edits != before {
+            self.undo.push(before);
+            self.redo.clear();
+            self.apply(play);
+            self.save_now();
+        }
+        self.edits.pieces.values().map(|p| if let Piece::Plants(x) = p { x.spots.len() } else { 0 }).sum()
+    }
+}
+
+/// B: painting plants on (dragging in the view paints the brush's plant; Shift+drag takes them away) or off.
+pub(crate) fn plant_toggle(ed: &mut Editor) {
+    ed.planting.on = !ed.planting.on;
+    if ed.planting.on {
+        ed.sculpt.on = false;
+        ed.measuring = false;
+    }
+    let name = neopets_sim::foliage::key_name(ed.planting.key);
+    ed.say(if ed.planting.on { format!("Painting {name} of world {}: drag in the view (Shift: take them away; B again stops)", ed.planting.world) } else { "Painting plants off".to_string() });
+}
+
+/// A plant of the Project panel's Plants folder picked: the brush paints it (its scales the key's own range), and is on.
+pub(crate) fn plant_pick(ed: &mut Editor, world: u32, key: u32, name: &str) {
+    ed.planting.world = world;
+    ed.planting.key = key;
+    if let Some(k) = neopets_sim::foliage::kind(key) {
+        ed.planting.brush.scale = [k.s0, neopets_sim::foliage::scale_max(&k)];
+    }
+    ed.planting.on = false;
+    plant_toggle(ed);
+    ed.say(format!("{name}: drag in the view to paint them (Shift: take them away; B stops)"));
+}
+
+/// Where the mouse's ray meets the ground: a user's flat world's land, else the floor the editor finds (a disc
+/// world's ground and the solids), looked for every half unit out to 400.
+fn brush_point(ed: &Editor, play: &crate::play::Play, o: Vec3, d: Vec3) -> Option<Vec3> {
+    if play.world.flat_land().is_some() {
+        return land_point(play, o, d);
+    }
+    (1..=800).map(|k| o + d * k as f32 * 0.5).find_map(|p| ed.floor_under(play, p.x, p.z, p.y + 0.5, None).filter(|h| p.y <= h + 0.05).map(|h| Vec3::new(p.x, h, p.z)))
+}
+
 /// Where the mouse's ray meets a user's flat world's land (its floor, hills and terrain), within 1000 units.
 fn land_point(play: &crate::play::Play, o: Vec3, d: Vec3) -> Option<Vec3> {
     let land = play.world.flat_land()?;
@@ -1832,6 +2008,7 @@ fn duplicate(ed: &mut Editor, play: &mut crate::play::Play) {
         Piece::Spawner(x) => x.place.size[0],
         Piece::Shop(x) => x.place.size[0],
         Piece::Hazard(x) => x.place.size[0],
+        Piece::Plants(x) => x.place.size[0],
     };
     {
         let place = piece.place_mut();
@@ -4331,6 +4508,15 @@ fn piece_edges(p: &Piece, play: &crate::play::Play) -> Vec<(Vec3, Vec3)> {
             }
             v
         }
+        // Plants: their area, and a short post at each plant (up to 2000).
+        Piece::Plants(x) => {
+            let mut v = area_edges(&x.place, false);
+            for (at, _, s) in x.plants(0).into_iter().take(2000) {
+                let a = Vec3::from(at);
+                v.push((a, a + Vec3::Y * (1.5 * s)));
+            }
+            v
+        }
         // A hazard's area at rest, and the lines from its pivot to its foot at each end of its swing.
         Piece::Hazard(h) => {
             let mut v = area_edges(&h.place, h.cylinder);
@@ -5035,6 +5221,17 @@ pub fn editor_mouse(
     let shift = ed.test_shift || keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
     // A drag, a click or a box ends on the button's release wherever the mouse is (over a panel, or off the window).
     if mouse.just_released(MouseButton::Left) {
+        // A stroke of the plant brush: one undo step, if a plant came or went; the world takes the plants now.
+        if let Some(s) = ed.plant_stroke.take() {
+            if ed.edits != s.before {
+                ed.undo.push(s.before);
+                ed.redo.clear();
+                ed.apply(play);
+                ed.save_now();
+            } else {
+                ed.edits = s.before;
+            }
+        }
         // A stroke: one undo step, if it changed the ground.
         if let Some(s) = ed.stroke.take() {
             if ed.edits != s.before {
@@ -5112,6 +5309,34 @@ pub fn editor_mouse(
             if let (Some(level), Some(p)) = (ed.stroke.as_ref().map(|s| s.level), p) {
                 if ed.dab(p.x, p.z, time.delta_secs().min(0.1), shift, level) {
                     ed.apply(play);
+                }
+            }
+        }
+        return;
+    }
+    // Painting plants (B, part 36): the brush on the ground under the mouse; a press starts a stroke, and each frame it
+    // is held the brush dabs there (Shift: takes the brush's plants away). The world takes the plants a few times a
+    // second while it goes on, and at its end. Nothing is picked while it is on.
+    if ed.planting.on {
+        let p = brush_point(&ed, play, o, d);
+        ed.plant_hover = p;
+        if mouse.just_pressed(MouseButton::Left) && !mouse.pressed(MouseButton::Right) && p.is_some() {
+            ed.plant_stroke = Some(PlantStroke { before: ed.edits.clone(), since: 0.0 });
+        }
+        if mouse.pressed(MouseButton::Left) && ed.plant_stroke.is_some() {
+            if let Some(p) = p {
+                ed.plant_seed = ed.plant_seed.wrapping_add(1);
+                let seed = ed.plant_seed;
+                let changed = ed.plant_dab(play, p, shift, seed);
+                let due = ed.plant_stroke.as_mut().is_some_and(|s| {
+                    s.since += time.delta_secs();
+                    changed && s.since > 0.25
+                });
+                if due {
+                    ed.apply(play);
+                    if let Some(s) = ed.plant_stroke.as_mut() {
+                        s.since = 0.0;
+                    }
                 }
             }
         }
@@ -5577,6 +5802,24 @@ pub fn editor_draw(ed: Res<Editor>, play: Option<Res<PlayState>>, mut gizmos: Gi
         }
         gizmos.line(c, c + Vec3::Y * 0.8, colour);
     }
+    // The plant brush (part 36): its edge on the ground under the mouse; green while painting, red with Shift.
+    if let (true, Some(c)) = (ed.planting.on, ed.plant_hover) {
+        let colour = if ed.plant_stroke.is_some() { Color::srgb(0.45, 1.0, 0.45) } else { Color::srgb(0.3, 0.8, 0.3) };
+        let r = ed.planting.brush.radius;
+        let ring: Vec<Vec3> = (0..=48)
+            .map(|k| {
+                let (s, co) = (k as f32 / 48.0 * std::f32::consts::TAU).sin_cos();
+                let (x, z) = (c.x + r * co, c.z + r * s);
+                let y = match play.world.flat_land() {
+                    Some(land) => land.height(x, z),
+                    None => ed.floor_under(play, x, z, c.y + 8.0, None).unwrap_or(c.y),
+                };
+                Vec3::new(x, y + 0.1, z)
+            })
+            .collect();
+        gizmos.linestrip(ring, colour);
+        gizmos.line(c, c + Vec3::Y * 1.5, colour);
+    }
     // The measured line, yellow, with a post at each end.
     if ed.measuring {
         let ends = match ed.measure {
@@ -5634,6 +5877,7 @@ pub fn editor_draw(ed: Res<Editor>, play: Option<Res<PlayState>>, mut gizmos: Gi
             Piece::Fall(_) => WATER_COLOR,
             Piece::Spawner(_) | Piece::Shop(_) => GAME_COLOR,
             Piece::Hazard(_) => HAZARD_COLOR,
+            Piece::Plants(_) => PLANT_COLOR,
             _ => EVENT_COLOR,
         };
         for (a, b) in piece_edges(p, play) {
@@ -6170,6 +6414,7 @@ pub fn editor_script(
     dev: Res<DevMenu>,
     mut exit: MessageWriter<AppExit>,
     mut run: Local<Option<ScriptRun>>,
+    mut add_win: ResMut<crate::level_add::AddWindow>,
 ) {
     use bevy::render::view::screenshot::{Screenshot, save_to_disk};
     let run = run.get_or_insert_with(|| match std::env::var("NEOPETS_EDITOR_SCRIPT") {
@@ -6265,6 +6510,13 @@ pub fn editor_script(
         // Where the camera is, and the points' looping sounds: playing or not (a hidden window's sound is off).
         // The Timeline (part 31): shown, its playhead put (the preview on), played, stopped, a key moved, or its keys
         // and the preview's state printed.
+        // The Project panel's folder (part 36): `project plants`, `project this world`.
+        ["project", rest @ ..] if !rest.is_empty() => {
+            let name = rest.join(" ");
+            if !add_win.open_folder(&name) {
+                println!("script: the Project panel has no folder {name}");
+            }
+        }
         ["timeline"] => ed.tl.shown = true,
         ["timeline", "off"] => ed.tl.shown = false,
         ["timeline", "at", s] => {
@@ -6310,6 +6562,29 @@ pub fn editor_script(
             _ => println!("script: sculpt at X Z [SECONDS]"),
         },
         ["sculpt", b] if Brush::from_name(b).is_some() => ed.sculpt.brush = Brush::from_name(b).unwrap_or(Brush::Raise),
+        // The plant brush (part 36): on or off, its plant, size, density, spacing and scales, a stroke held at a place
+        // (or taking plants away there).
+        ["plants", "on" | "off"] => {
+            if ed.planting.on != (words[1] == "on") {
+                plant_toggle(&mut ed);
+            }
+        }
+        ["plants", "world", w, "key", k] => match (w.parse::<u32>(), k.parse::<u32>()) {
+            (Ok(w), Ok(k)) if neopets_sim::foliage::kind(k).is_some() => plant_pick(&mut ed, w, k, neopets_sim::foliage::key_name(k)),
+            _ => println!("script: plants world PACK key KEY (a key that builds plants)"),
+        },
+        ["plants", "size", r] => ed.planting.brush.radius = r.parse::<f32>().unwrap_or(8.0).clamp(0.25, 200.0),
+        ["plants", "density", n] => ed.planting.brush.density = n.parse::<f32>().unwrap_or(2.0).clamp(0.0, 400.0),
+        ["plants", "apart", a] => ed.planting.brush.apart = a.parse::<f32>().unwrap_or(4.0).clamp(0.0, 100.0),
+        ["plants", "scale", lo, hi] => ed.planting.brush.scale = [lo.parse::<f32>().unwrap_or(1.0).clamp(0.05, 20.0), hi.parse::<f32>().unwrap_or(1.0).clamp(0.05, 20.0)],
+        ["plants", "at" | "erase", x, z, rest @ ..] => match (x.parse::<f32>(), z.parse::<f32>()) {
+            (Ok(x), Ok(z)) => {
+                let s = rest.first().and_then(|s| s.parse::<f32>().ok()).unwrap_or(1.0);
+                let n = ed.plants_at(play, x, z, s, words[1] == "erase");
+                println!("script: plants {} at {x} {z}: {n} painted plants in the world", if words[1] == "erase" { "taken away" } else { "painted" });
+            }
+            _ => println!("script: plants at|erase X Z [SECONDS]"),
+        },
         ["land", x, z] => match (x.parse::<f32>(), z.parse::<f32>(), play.world.flat_land()) {
             (Ok(x), Ok(z), Some(land)) => {
                 let n = land.normal(x, z);

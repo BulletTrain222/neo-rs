@@ -260,6 +260,11 @@ pub struct World {
     /// kept while cuts that take the level's boxes leave some of them out (`cut_prims`).
     pub user_rocks: Vec<BoxShape>,
     pub user_paints: Vec<(u32, neopets_sim::level_edit::Paint)>,
+    /// The level's painted plants (part 36), and their number: a new one each time they (or the land under them)
+    /// change, so the foliage is built again (`Play::foliage_step`) and drawn again.
+    pub user_plants: Vec<(u32, neopets_sim::level_edit::Plants)>,
+    pub plants_gen: u64,
+    plants_land: u64,
     cut_kept: Option<(Vec<neopets_sim::trigger::Volume>, Vec<neopets_sim::trigger::Volume>)>,
     pub user_entries: usize,
     /// The level editor's cameras here, by id; the other worlds whose lines its events show (read by the app into
@@ -506,6 +511,9 @@ impl World {
             user_looks: Default::default(),
             user_rocks: Vec::new(),
             user_paints: Vec::new(),
+            user_plants: Vec::new(),
+            plants_gen: 0,
+            plants_land: 0,
             cut_kept: None,
             user_entries: 0,
             user_cameras: Default::default(),
@@ -696,6 +704,9 @@ impl World {
             user_looks: Default::default(),
             user_rocks: Vec::new(),
             user_paints: Vec::new(),
+            user_plants: Vec::new(),
+            plants_gen: 0,
+            plants_land: 0,
             cut_kept: None,
             user_entries: 0,
             user_cameras: Default::default(),
@@ -1302,6 +1313,13 @@ impl World {
         self.user_rocks = if quests::is_user_world(self.pack) { neopets_sim::level_edit::rock_boxes(self.land()) } else { Vec::new() };
         self.user_boxes.extend(self.user_rocks.iter().copied());
         self.user_paints = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Paint(x) = p { Some((id, *x)) } else { None }).collect();
+        let plants: Vec<_> = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Plants(x) = p { Some((id, x.clone())) } else { None }).collect();
+        if plants != self.user_plants || (self.plants_land != self.land_gen && !plants.is_empty()) {
+            static PLANTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+            self.user_plants = plants;
+            self.plants_land = self.land_gen;
+            self.plants_gen = PLANTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
         // The deep water's return points after the world's own entry records, so that a respawn index names each
         // (SPEC-0055 8A, timer F); point 0 is the world's start (its entry record 0 in a disc world).
         let own = self.entries.len().saturating_sub(self.user_entries);
@@ -2116,6 +2134,81 @@ pub struct LivePatch {
     pub on: bool,
     /// The draw-distance overrides A, B, C, D (SPEC-0060 section 3).
     pub overrides: [f32; 4],
+    /// The disc world its models are read from when it isn't the world it stands in (the racetrack's wood, the reed
+    /// field, the user's painted plants).
+    pub source: Option<u32>,
+    /// The level's plants piece it was built from (docs/EDITOR-ROADMAP.md part 36).
+    pub user: Option<u32>,
+}
+
+/// A world's painted plants (part 36) as foliage patches: each spot on the highest ground at or below 8 above it (a
+/// spot with no ground there isn't placed, as the game's plants), its up axis the ground's for the families that take
+/// it (SPEC-0060 Placement step 5), the piece's shade its colour.
+fn painted_patches(world: &World) -> Vec<LivePatch> {
+    use neopets_sim::foliage as fo;
+    let mut out = Vec::new();
+    for (id, p) in &world.user_plants {
+        let Some(kind) = fo::kind(p.key) else { continue };
+        let Some(model) = kind.near.or(kind.far) else { continue };
+        let placed: Vec<fo::Placed> = p
+            .plants(*id)
+            .into_iter()
+            .filter_map(|(at, yaw, scale)| {
+                let (y, normal) = if kind.snap {
+                    let h = world.probe(at[0], at[2], at[1] + 8.0);
+                    if !h.found || h.height <= -1.0e8 {
+                        return None;
+                    }
+                    (h.height, h.normal)
+                } else {
+                    (at[1], [0.0, 1.0, 0.0])
+                };
+                let n = (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]).sqrt();
+                let up = if kind.snap && fo::takes_normal(&kind) && n > 0.0 { normal.map(|v| v / n) } else { [0.0, 1.0, 0.0] };
+                Some(fo::Placed { position: [at[0], y, at[2]], yaw, scale, colour: p.shade, up })
+            })
+            .collect();
+        let mut rng = neopets_sim::rng::Rng::seeded(*id ^ 0x5EED_0036);
+        out.extend(plant_patches(kind, model, Some(p.world), Some(*id), placed, &mut rng));
+    }
+    out
+}
+
+/// How far across the painted plants' patches are (and the racetrack's wood's): the plants are grouped by squares of
+/// this size, so the patches' distance tests (100 units for the bushes and trunks) work as for the disc's.
+pub const PLANT_CELL: f32 = 24.0;
+
+/// Plants placed by this build (the racetrack's wood, the user's painted plants) as foliage patches of `kind`, one for
+/// each `PLANT_CELL` square they stand in, with their bushes and reeds as the game builds them (SPEC-0060 Placement step
+/// 9, Behavior 9).
+pub fn plant_patches(kind: neopets_sim::foliage::Kind, model: u16, source: Option<u32>, user: Option<u32>, plants: Vec<neopets_sim::foliage::Placed>, rng: &mut neopets_sim::rng::Rng) -> Vec<LivePatch> {
+    use neopets_sim::foliage as fo;
+    let mut cells: std::collections::BTreeMap<(i32, i32), Vec<fo::Placed>> = Default::default();
+    for q in plants {
+        let cell = ((q.position[0] / PLANT_CELL).floor() as i32, (q.position[2] / PLANT_CELL).floor() as i32);
+        cells.entry(cell).or_default().push(q);
+    }
+    cells
+        .into_values()
+        .map(|plants| {
+            let n = plants.len() as f32;
+            let centre = [0, 1, 2].map(|c| plants.iter().map(|q| q.position[c]).sum::<f32>() / n);
+            let bushes = if kind.family == fo::Family::Bush {
+                plants
+                    .iter()
+                    .map(|q| {
+                        let mut b = fo::Bush::new(q.scale, rng);
+                        b.up = q.up;
+                        b
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            let reeds = if kind.family == fo::Family::Reed { plants.iter().map(|q| fo::Reed::new(q.yaw)).collect() } else { Vec::new() };
+            LivePatch { kind, model, centre, plants, bushes, reeds, zone: 0, on: true, overrides: [0.0; 4], source, user }
+        })
+        .collect()
 }
 
 /// A script thread (SPEC-0030 section 4; SPEC-0052 Threads and waiting): the calls it has left
@@ -3131,8 +3224,8 @@ pub struct Play {
     overrides: HashMap<u64, neopets_sim::status::Override>,
     /// The resident worlds' foliage (SPEC-0060), by pack.
     pub foliage: HashMap<u32, Vec<LivePatch>>,
-    /// The disc pack whose foliage models the test stage's plants borrow (the reed field).
-    pub stage_foliage: Option<u32>,
+    /// Each resident world's painted plants as last built into its foliage (`World::plants_gen`).
+    pub plants_built: HashMap<u32, u64>,
     /// Region characters of the resident worlds, the region each (pack, slot) should hold, and
     /// slot loads waiting for the region loader.
     pub characters: Vec<Character>,
@@ -3860,7 +3953,7 @@ impl Play {
             status_extra: HashMap::new(),
             overrides: HashMap::new(),
             foliage: HashMap::new(),
-            stage_foliage: None,
+            plants_built: HashMap::new(),
             attack_latch: false,
             // The user's choice (not the spec's 0.2): the marker stays twice its resting size
             // while it is on a target.
@@ -17267,13 +17360,14 @@ impl Play {
         }
         // A flat world has no plants (the reed field adds its own after this), but the racetrack has its wood: the
         // Farm Road's pines, borrowed from that world (play/race.rs `pines`).
+        // A user's world is a new one each time: its painted plants are built again.
         self.foliage.remove(&STAGE_PACK);
         self.foliage.remove(&FIELD_PACK);
         self.foliage.remove(&race::RACE_WORLD);
-        self.stage_foliage = None;
+        self.foliage.remove(&pack);
+        self.plants_built.remove(&pack);
         if pack == race::RACE_WORLD {
             self.foliage.insert(pack, race::pines());
-            self.stage_foliage = Some(race::PINE_WORLD);
         }
         self.other = None;
         self.kinds.insert(pack, Kind::Exterior);
@@ -17306,7 +17400,6 @@ impl Play {
         use neopets_sim::foliage as fo;
         self.enter_flat(FIELD_PACK);
         let Some(kind) = fo::kind(8) else { return "No reed kind".into() };
-        self.stage_foliage = Some(909);
         let mut rng = neopets_sim::rng::Rng::seeded(FIELD_PACK);
         let mut patches = Vec::new();
         let (step, half, clear) = (3.0f32, 160.0f32, 6.0f32);
@@ -17331,7 +17424,7 @@ impl Play {
                 }
                 if !plants.is_empty() {
                     let reeds = plants.iter().map(|q| fo::Reed::new(q.yaw)).collect();
-                    patches.push(LivePatch { kind, model: 202, centre: [x0 + 10.0, 0.0, z0 + 10.0], plants, bushes: Vec::new(), reeds, zone: 0, on: true, overrides: [0.0; 4] });
+                    patches.push(LivePatch { kind, model: 202, centre: [x0 + 10.0, 0.0, z0 + 10.0], plants, bushes: Vec::new(), reeds, zone: 0, on: true, overrides: [0.0; 4], source: Some(909), user: None });
                 }
                 z0 += 20.0;
             }
@@ -21818,9 +21911,18 @@ impl Play {
     /// 6.0 up from the base against the weapon segment), the shot test (each armed shot within
     /// its radius + 1.5 of the base; not for key 5), the cut's drop roll and the sparkle 139.
     fn foliage_step(&mut self) {
+        self.foliage_build();
+        self.bush_step();
+    }
+
+    /// The resident worlds' patches built (the disc's once, the level's painted plants each time they change), a
+    /// world's that left dropped, and each patch's zone gate. The level editor calls it too, while the game is paused,
+    /// so painted plants show as they are painted.
+    pub fn foliage_build(&mut self) {
         let resident: Vec<u32> = [&self.world].into_iter().chain(self.other.as_ref()).map(|w| w.pack).collect();
         self.foliage.retain(|p, _| resident.contains(p));
-        for pack in resident {
+        self.plants_built.retain(|p, _| resident.contains(p));
+        for pack in resident.iter().copied() {
             if self.foliage.contains_key(&pack) {
                 continue;
             }
@@ -21868,9 +21970,19 @@ impl Play {
                 let cy = if kind.snap { Some(world.probe(cx, cz, p.height + 8.0)).filter(|h| h.found).map_or(p.height, |h| h.height) } else { p.height };
                 let centre = [cx, cy, cz];
                 let reeds = if kind.family == neopets_sim::foliage::Family::Reed { plants.iter().map(|q| neopets_sim::foliage::Reed::new(q.yaw)).collect() } else { Vec::new() };
-                built.push(LivePatch { kind, model, centre, plants, bushes, reeds, zone: p.zone as u8, on: true, overrides: p.overrides });
+                built.push(LivePatch { kind, model, centre, plants, bushes, reeds, zone: p.zone as u8, on: true, overrides: p.overrides, source: None, user: None });
             }
             self.foliage.insert(pack, built);
+        }
+        // The level's painted plants (part 36), built again when they change.
+        for world in [&self.world].into_iter().chain(self.other.as_ref()) {
+            if self.plants_built.get(&world.pack) == Some(&world.plants_gen) {
+                continue;
+            }
+            let patches = self.foliage.entry(world.pack).or_default();
+            patches.retain(|p| p.user.is_none());
+            patches.extend(painted_patches(world));
+            self.plants_built.insert(world.pack, world.plants_gen);
         }
         // The gate's zone query: key -1 for the current world, the world's id otherwise.
         for (&pack, patches) in self.foliage.iter_mut() {
@@ -21879,7 +21991,10 @@ impl Play {
                 p.on = self.zones.query(self.world.zones.as_ref(), p.zone as i32, key);
             }
         }
-        // The bush logic, from the eye of the camera in use (SPEC-0060 Behavior 4).
+    }
+
+    /// The bush logic, from the eye of the camera in use (SPEC-0060 Behavior 4).
+    fn bush_step(&mut self) {
         let eye = self.camera().0;
         let hero = self.player.loco.position();
         // The hero's speed for the bush bend: this build takes its movement this tick (units

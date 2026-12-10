@@ -32,6 +32,31 @@ pub struct Kind {
     pub s0: f32,
 }
 
+/// A key's plants in words (the editor's Plants folder and the catalogue): the family, or the bush or bed by its item.
+pub fn key_name(key: u32) -> &'static str {
+    match key {
+        0 => "grass",
+        12 => "grass (not on the ground)",
+        1 | 6 | 7 => "flowers",
+        33 => "coin bush",
+        36 => "Red Negg bush",
+        38 => "Golden Negg bush",
+        39 => "Starry Negg bush",
+        4 => "trees (solid trunks)",
+        25 => "trees",
+        13 => "far trees",
+        8 => "reeds",
+        10 => "rustling bed",
+        27 => "Four-Leaf Clover bed",
+        35 => "Twelve-Leaf Clover bed",
+        k => match kind(k).map(|x| x.family) {
+            Some(Family::Bush) => "bushes",
+            Some(Family::Bed) => "bed",
+            _ => "nothing",
+        },
+    }
+}
+
 /// The family table of Behavior 1 (keys 15 and 40 and up build nothing).
 pub fn kind(key: u32) -> Option<Kind> {
     use Family::*;

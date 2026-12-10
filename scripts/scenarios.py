@@ -654,6 +654,12 @@ TEST_LEVELS = {
                       'event 4 box at -10 0 8 turn 0 0 0 size 4 3 4 do go 91000 2\n'
                       'solid 5 box at 0 0 14 size 4 2 4\nhill 6 round at 30 0 30 size 10 2 10',
                91001: 'name "Field"\nstart at 0 0 -12\nsolid 1 box at 0 0 -10 size 2 2 2\nsolid 2 box at 6 0 -10 size 2 2 2'},
+    # A Farm Road pine painted in the reed field, its trunk across the hero's way (docs/EDITOR-ROADMAP.md part 36), and
+    # an empty world to paint.
+    'trees': {90001: 'plants 1 world 934 key 4 at 0 0 20 size 4 3 4 spots 0 0 0 0 1'},
+    # A Farm Road coin bush painted ahead of the hero in the reed field, a swing's lunge away.
+    'bush': {90001: 'plants 1 world 934 key 33 at 0 0 5 size 4 3 4 spots 0 0 0 0 1'},
+    'plants': {91000: 'name "Glade"\nstart at 0 0 -12'},
 }
 
 # Level scripts (`--level-script`) the editor's scenarios run, by name.
@@ -781,7 +787,37 @@ clip cut
 clip paste 0 0 20
 world import Camp
 ''',
+    'plants': '''world open 91000
+plants world 934 key 4
+plants size 10
+plants density 2
+plants apart 3
+plants scale 1 1
+plants at 0 20 1
+plants at 0 20 1
+plants size 30
+plants erase 0 20
+plants size 10
+plants at 40 20 1
+''',
 }
+
+
+def plants_painted(out):
+    """The brush fills its circle to its density (2 plants on each 100 square units: 6 in a circle 10 across) and no
+    more where it is held again; erasing takes them all and the piece with them; painted elsewhere, the world's file
+    has one plants piece of the Farm Road's pines with those 6 spots."""
+    counts = [int(n) for n in re.findall(r'script: plants (?:painted|taken away) at \S+ \S+: (\d+) painted plants', out)]
+    if counts != [6, 6, 0, 6]:
+        return f'the painted plants after each stroke were {counts}, not [6, 6, 0, 6]'
+    text = open(os.path.join(LEVELS, 'plants', '91000.txt'), encoding='utf-8').read()
+    lines = [l for l in text.splitlines() if l.startswith('plants ')]
+    if len(lines) != 1 or ' world 934 key 4 ' not in lines[0] or ' spots ' not in lines[0]:
+        return f'the plants lines are {lines}'
+    spots = lines[0].split(' spots ')[1].split()
+    if len(spots) != 30:
+        return f'the plants piece has {len(spots) / 5} spots'
+    return None
 
 
 def prefab_pasted(out):
@@ -1373,6 +1409,9 @@ SCENARIOS = [
     ("a cutscene of the user's: the bars, fades, a camera looking at a character, a walk, a named animation, a shake and a hand-keyed track looking at another, each when the runner lets it (roadmap part 31)", "SPEC-0052 (fades, the bars, camera tracks), SPEC-0027 (scripted cameras, shake) and SPEC-0030 (walks); the timeline, looks at added things and hand-keyed tracks are this build's own level editor (docs/EDITOR-ROADMAP.md part 31)", 1200, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'cutscene'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_EYE': '1', **STILL}, cutscene_runs),
     ("editor terrain: each brush sculpts where it is held, a rock stands on the raised ground, a stroke undone and done again, the ground read back from its land file, and the hero stopped by a slope too steep and walking up a gentle one (roadmap part 32)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 32; Unity's Paint Terrain tools, not the game's); the slope limit is SPEC-0033 Behavior 50's walkable ground", 0, 91000, ['--level-script', 'terrain'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'terrain')}, terrain_sculpted),
     ("editor timeline: an event's actions as keys in time, the preview's camera, bars and walk at a time, and a key moved (roadmap part 31)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 31; Unity's Timeline, not the game's)", 0, 91000, ['--level-script', 'timeline'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'timeline')}, timeline_moves),
+    ("editor plants: the brush fills its circle to its density and no more, erasing takes them and their piece away, and the world's file keeps what is painted (roadmap part 36)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 36; Unity's Paint Trees, with the game's own plants, SPEC-0060)", 0, 91000, ['--level-script', 'plants'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'plants')}, plants_painted),
+    ("reed field: the trunk of a pine the level editor painted stops the hero (roadmap part 36)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 36); the trunk is SPEC-0018 Tree trunks' for a key-4 tree (SPEC-0060)", 300, 909, [], {'NEOPETS_REED_FIELD': '1', 'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'trees'), 'NEOPETS_TRACE_PUSH': '0,40', 'NEOPETS_TRACE_GOD': '1'}, stops_short_of(13.4)),
+    ("reed field: a coin bush the level editor painted is cut by a sword swing and drops (roadmap part 36)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 36); the cut and its drop are SPEC-0060 Behavior 4's for a key-33 bush", 200, 909, [], {'NEOPETS_REED_FIELD': '1', 'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'bush'), 'NEOPETS_TRACE_GIVE': '5:101:1', 'NEOPETS_TRACE_USE': '8:101', 'NEOPETS_TRACE_PRESSES': '40,80,120', **STILL}, has(r'bush cut at -?0\.0,5\.0: drop \[\d')),
     ("editor prefabs: pieces copied as text and pasted into another world, a prefab saved and placed there, each copy's talk, walk and go naming its own pieces, a box cut and pasted elsewhere, and the world exported to one file and brought in again as a new world (roadmap part 33)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 33; Unity's copy and paste, prefabs and exported packages, not the game's)", 0, 91000, ['--level-script', 'prefab'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'prefab')}, prefab_pasted),
     ("hazards of the user's: spikes every half second, a poison cloud once, a vent's bursts, lava's death and the respawn at the checkpoint, a kill that stands the hero on a point a second later, a died event that spares him, and a swinging log (roadmap part 34)", "SPEC-0057 Behavior 1A (the trigger callbacks' runs), 5A and 5B (vents and timed hazards), SPEC-0055 sections 5 and 8A (the death callback, deadly ground and its respawn), SPEC-0036 (statuses); the hazard piece, cycle and swing are this build's own level editor (docs/EDITOR-ROADMAP.md part 34)", 1500, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'hazard'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STAND': '1'}, hazards_hurt),
     ("script logic of the user's: two meanwhile lanes beside the main actions, a repeat, ifs on hp hero, hero, time, near, movie and chance with an else, leave areas walked out of but not left by a drop, a guard entering an area, a hit area struck once an attack, and the game's numbers in a text (roadmap part 35)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 35); `hero` tests SPEC-0053's active hero, `movie` SPEC-0026's played words (HasMoviePlayed), `hit` the hero's melee window (SPEC-0036 Hit detection), shots and Mote powers", 900, 909, ['--give', '100'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'logic'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_ATTACK': '300,420,540,660'}, script_logic),

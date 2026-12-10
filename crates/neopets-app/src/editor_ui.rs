@@ -312,6 +312,20 @@ pub(crate) enum Hit {
     Tl(timeline::TlHit),
     /// The Terrain section's and the Scene bar's sculpting buttons (part 32).
     Sculpt(SculptHit),
+    /// The Plants section's and the Scene bar's plant brush buttons (part 36).
+    Plant(PlantHit),
+}
+
+/// A plant brush button: painting on or off, the plant (the Project's Plants folder picks it), the brush's size,
+/// density, spacing and scales.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum PlantHit {
+    On,
+    Pick,
+    Size,
+    Density,
+    Apart,
+    Scale,
 }
 
 /// A sculpting button: sculpting on or off, a brush (`Brush::ALL`), the size, the strength, the terrain's spacing, and
@@ -415,6 +429,9 @@ pub(crate) enum Txt {
     /// A sculpting button's words, and the Terrain section's help.
     Sculpt(SculptHit),
     SculptHelp,
+    /// A plant brush button's words, and the Plants section's help.
+    Plant(PlantHit),
+    PlantHelp,
 }
 
 /// A part shown, hidden or moved.
@@ -437,6 +454,8 @@ pub(crate) enum Bit {
     World,
     /// The Terrain section (nothing picked, in a world of the user's with a flat floor; part 32).
     Terrain,
+    /// The Plants section (nothing picked, or plants; part 36).
+    Plants,
     TestRow(usize),
     TestEmpty,
     ActRow(usize),
@@ -753,6 +772,7 @@ pub(crate) fn spawn(commands: &mut Commands) {
                 button(r, "", Hit::Angle, Some(Txt::Angle));
                 button(r, "Measure  M", Hit::Measure, None);
                 button(r, "Sculpt  T", Hit::Sculpt(SculptHit::On), None);
+                button(r, "Plants  B", Hit::Plant(PlantHit::On), None);
                 r.spawn(Node { width: px(10), ..default() });
                 button(r, "Piece ids", Hit::Ids, None);
                 button(r, "", Hit::Hidden, Some(Txt::Hidden));
@@ -961,6 +981,38 @@ pub(crate) fn spawn(commands: &mut Commands) {
                         button(r, "Flatten all", Hit::Sculpt(SculptHit::Flat), None);
                     });
                     t.spawn((Text::new(""), font(11.0), TextColor(DIM), Txt::SculptHelp));
+                });
+                // The plant brush (part 36, as Unity's Paint Trees): on, the plant (picked in the Project's Plants folder),
+                // the brush's size, density, spacing and scales.
+                body.spawn((Node { flex_direction: FlexDirection::Column, row_gap: px(3), margin: UiRect::top(px(8)), ..default() }, Bit::Plants)).with_children(|t| {
+                    t.spawn((Node { height: px(22), flex_direction: FlexDirection::Row, align_items: AlignItems::Center, padding: UiRect::left(px(6)), ..default() }, BackgroundColor(TAB))).with_children(|h| {
+                        h.spawn((Text::new("Plants"), font(13.0), TextColor(TEXT), TextLayout::no_wrap()));
+                    });
+                    let line = || Node { height: px(22), flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(6), ..default() };
+                    let label = |r: &mut ChildSpawnerCommands, s: &str| {
+                        r.spawn((Text::new(s.to_string()), font(12.0), TextColor(TEXT), TextLayout::no_wrap(), Node { width: px(62), flex_shrink: 0.0, ..default() }));
+                    };
+                    t.spawn(line()).with_children(|r| {
+                        label(r, "Paint");
+                        button(r, "", Hit::Plant(PlantHit::On), Some(Txt::Plant(PlantHit::On)));
+                    });
+                    t.spawn(line()).with_children(|r| {
+                        label(r, "Plant");
+                        button(r, "", Hit::Plant(PlantHit::Pick), Some(Txt::Plant(PlantHit::Pick)));
+                    });
+                    t.spawn(line()).with_children(|r| {
+                        label(r, "Size");
+                        button(r, "", Hit::Plant(PlantHit::Size), Some(Txt::Plant(PlantHit::Size)));
+                        label(r, "Density");
+                        button(r, "", Hit::Plant(PlantHit::Density), Some(Txt::Plant(PlantHit::Density)));
+                    });
+                    t.spawn(line()).with_children(|r| {
+                        label(r, "Apart");
+                        button(r, "", Hit::Plant(PlantHit::Apart), Some(Txt::Plant(PlantHit::Apart)));
+                        label(r, "Scale");
+                        button(r, "", Hit::Plant(PlantHit::Scale), Some(Txt::Plant(PlantHit::Scale)));
+                    });
+                    t.spawn((Text::new(""), font(11.0), TextColor(DIM), Txt::PlantHelp));
                 });
                 // A solid's settings: whether it is drawn in the game (as Unity's Mesh Renderer, which a collider keeps
                 // working without).
@@ -1787,6 +1839,7 @@ fn default_name(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::A
             Some(Piece::Spawner(x)) => (format!("Enemy spawner {id} ({} x {})", x.waves, x.count), Kind::Game, false),
             Some(Piece::Shop(x)) => (format!("Shop {id}{}", if x.off { " (shut)" } else { "" }), Kind::Game, false),
             Some(Piece::Hazard(h)) => (format!("Hazard {id}{}", if h.off { " (off)" } else { "" }), Kind::Game, false),
+            Some(Piece::Plants(x)) => (format!("Plants {id} ({})", neopets_sim::foliage::key_name(x.key)), Kind::Land, false),
             Some(Piece::Path(x)) => {
                 let look = neopets_sim::level_edit::PATH_LOOKS.get(x.look as usize).copied().unwrap_or("dirt");
                 (format!("Path {id} ({look})"), Kind::Path, false)
@@ -1937,6 +1990,7 @@ fn look_help(p: &Piece) -> String {
         Piece::Fall(_) => "look PACK (a disc world's water), speed S (units a second, 0 to 100, 8 left out), sound CUE radius R [inner R0] [volume V]. Scale's x is its width, y its height, z how far forward its foot is.".into(),
         Piece::Spawner(_) => "character REGION RECORD, count N (a wave, 3 left out), alive M (most standing at once), every S (seconds between, 2), waves W (1), rest S (seconds between waves, 3), off (only a spawn action starts it); then drop ITEM [CHANCE%], money N, alarm G, stays (once cleared, never again). Scale sizes its area; walking in starts it.".into(),
         Piece::Hazard(_) => "hurt N, knock K (a push, 0 to 10), status NAME [SECONDS] (stun, curse, poison, slow, strength, speed, fire, nocurse, nopoison, noslow, regen, magic); then kill [POINT], deadly hot|water|plain [POINT] or drop POINT; wait S (seconds between its runs, 0.5 left out) or once; cycle ON OFF [START]; swing DEGREES SECONDS; model ID (an added model it carries); cylinder; off (until a hazard action).".into(),
+        Piece::Plants(_) => "world PACK (the disc world whose plants they are), key KEY (its foliage: the Project's Plants folder and --level-catalog foliage list them), shade R G B A (each 0 to 255; 64 64 64 128 left out: only grass shows it), fill N [apart D] (N more spread over its area, D apart, 2 left out). The brush (B) paints the rest.".into(),
         Piece::Shop(_) => "times F (its prices multiplied, 0.1 to 10), keeper ID (an added character: nothing is sold while it is down or hidden), off (shut until a shop action). Its stock: the items for sale in its box.".into(),
         Piece::Added(a) if matches!(a.thing, Thing::Item { .. }) => "price P (0 to 10000 NeoPoints) or price never, then stock N (how many can be bought in a saved game; left out, the game's rule). Empty: not for sale, picked up.".into(),
         Piece::Added(_) => "drop ITEM [CHANCE%] (again for more), money N (NeoPoints, as coins), alarm G (wakes the others of group G that see the hero), stays (once defeated it's gone for good in this saved game).".into(),
@@ -3281,6 +3335,7 @@ pub fn ui_input(
         }
         Hit::ModelSolid => next_solid(&mut ed, play),
         Hit::Sculpt(s) => sculpt_click(&mut ed, play, s, keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight])),
+        Hit::Plant(s) => plant_click(&mut ed, s, keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight])),
         Hit::Pane(_) | Hit::Folder(_) | Hit::Tile(_) | Hit::Star(_) | Hit::Tl(_) => {}
     }
 }
@@ -3316,6 +3371,47 @@ fn sculpt_click(ed: &mut Editor, play: &mut crate::play::Play, s: SculptHit, bac
             ed.respace(play, c);
         }
         SculptHit::Flat => ed.flatten_all(play),
+    }
+}
+
+/// A plant brush button clicked (part 36): painting on or off, or the size, density, spacing or scales the next in turn
+/// (Shift: the one before); the plant's button says where to pick one.
+fn plant_click(ed: &mut Editor, s: PlantHit, back: bool) {
+    let step = |list: &[f32], now: f32| -> f32 {
+        let k = list.iter().position(|v| *v >= now - 1e-4).unwrap_or(list.len() - 1);
+        if back { list[k.saturating_sub(1)] } else { list[(k + 1).min(list.len() - 1)] }
+    };
+    match s {
+        PlantHit::On => crate::level_editor::plant_toggle(ed),
+        PlantHit::Pick => ed.say("Pick a plant in the Project panel's Plants folder (double-click its tile)"),
+        PlantHit::Size => {
+            ed.planting.brush.radius = step(&crate::level_editor::PLANT_SIZES, ed.planting.brush.radius);
+            let v = number(ed.planting.brush.radius);
+            ed.say(format!("The plant brush reaches {v} units from its middle"));
+        }
+        PlantHit::Density => {
+            ed.planting.brush.density = step(&crate::level_editor::PLANT_DENSITIES, ed.planting.brush.density);
+            let v = number(ed.planting.brush.density);
+            ed.say(format!("The brush leaves {v} plants on each 100 square units"));
+        }
+        PlantHit::Apart => {
+            ed.planting.brush.apart = step(&crate::level_editor::PLANT_APARTS, ed.planting.brush.apart);
+            let v = number(ed.planting.brush.apart);
+            ed.say(format!("The brush's plants stay {v} units apart at least"));
+        }
+        PlantHit::Scale => {
+            let list = crate::level_editor::PLANT_SCALES;
+            let now = ed.planting.brush.scale;
+            let k = list.iter().position(|v| v[0] >= now[0] - 1e-4 && (v[0] > now[0] + 1e-4 || v[1] >= now[1] - 1e-4)).unwrap_or(list.len() - 1);
+            let same = list.get(k) == Some(&now);
+            let k = match (back, same) {
+                (true, _) => k.saturating_sub(1),
+                (false, true) => (k + 1).min(list.len() - 1),
+                (false, false) => k,
+            };
+            ed.planting.brush.scale = list[k];
+            ed.say(format!("The brush's plants are {} to {} times their size", number(list[k][0]), number(list[k][1])));
+        }
     }
 }
 
@@ -3714,6 +3810,7 @@ pub fn ui_show(
                             Some(Piece::Spawner(_)) => "Enemy spawner (a disc character's copies come in waves, in its area)".to_string(),
                             Some(Piece::Shop(_)) => "Shop (the items for sale in its box are its stock)".to_string(),
                             Some(Piece::Hazard(_)) => "Hazard (hurts, poisons, burns, kills or drops the hero whose feet are in it)".to_string(),
+                            Some(Piece::Plants(_)) => "Plants (a disc world's own foliage, painted in)".to_string(),
                             None => String::new(),
                         },
                         Sel::PathPoint(..) => "A point of a walking path".to_string(),
@@ -3747,6 +3844,26 @@ pub fn ui_show(
                     _ => String::new(),
                 },
                 TEXT,
+            ),
+            Txt::Plant(s) => (
+                match s {
+                    PlantHit::On => (if ed.planting.on { "On (drag in the view)" } else { "Off" }).to_string(),
+                    PlantHit::Pick => format!("{} of {}", neopets_sim::foliage::key_name(ed.planting.key), ed.planting.world),
+                    PlantHit::Size => number(ed.planting.brush.radius),
+                    PlantHit::Density => number(ed.planting.brush.density),
+                    PlantHit::Apart => number(ed.planting.brush.apart),
+                    PlantHit::Scale => format!("{} to {}", number(ed.planting.brush.scale[0]), number(ed.planting.brush.scale[1])),
+                },
+                TEXT,
+            ),
+            Txt::PlantHelp => (
+                format!(
+                    "Key {} of world {}. Shift+drag takes the brush's plants away. Density: plants on each 100 square units; Apart: the least space between two. The Project's Plants folder has every world's plants. {} painted here.",
+                    ed.planting.key,
+                    ed.planting.world,
+                    ed.edits.pieces.values().map(|p| if let Piece::Plants(x) = p { x.spots.len() } else { 0 }).sum::<usize>()
+                ),
+                DIM,
             ),
             Txt::SculptHelp => (
                 format!(
@@ -3882,6 +3999,7 @@ pub fn ui_show(
                     Some(Piece::Spawner(_)) => "Enemy spawner",
                     Some(Piece::Shop(_)) => "Shop",
                     Some(Piece::Hazard(_)) => "Hazard",
+                    Some(Piece::Plants(_)) => "Plants",
                     Some(Piece::Added(a)) if matches!(a.thing, Thing::Item { .. }) => "For sale",
                     Some(Piece::Added(_)) => "When it's defeated",
                     _ => "",
@@ -4159,6 +4277,8 @@ pub fn ui_show(
             Hit::Sculpt(SculptHit::On) => pressed(ed.sculpt.on),
             Hit::Sculpt(SculptHit::Brush(k)) => pressed(ed.sculpt.on && ed.sculpt.brush as usize == k),
             Hit::Sculpt(_) => pressed(false),
+            Hit::Plant(PlantHit::On) => pressed(ed.planting.on),
+            Hit::Plant(_) => pressed(false),
             Hit::Tool(t) => pressed(ed.tool == t),
             Hit::Help => pressed(ed.help),
             Hit::Hidden => pressed(ed.show_hidden),
@@ -4279,6 +4399,7 @@ pub fn ui_show(
             Bit::Event => event.is_some(),
             Bit::World => ed.selected.is_none() && crate::play::quests::is_user_world(ed.pack),
             Bit::Terrain => ed.selected.is_none() && ed.can_sculpt(),
+            Bit::Plants => ed.selected.is_none() || matches!(picked_piece(ed), Some(Piece::Plants(_))),
             Bit::TargetRow => event.is_some_and(|e| matches!(e.trigger, Trigger::Talk(_) | Trigger::Pickup(_) | Trigger::Defeat(_) | Trigger::Broken(_) | Trigger::Cleared { .. } | Trigger::Bought(_) | Trigger::Enters(_))),
             Bit::TestRow(k) => event.is_some_and(|e| k < e.tests.len()),
             Bit::TestEmpty => event.is_some_and(|e| e.tests.is_empty()),
@@ -4304,7 +4425,7 @@ pub fn ui_show(
             Bit::Camera => matches!(picked_piece(ed), Some(Piece::Camera(_))),
             Bit::Point => matches!(picked_piece(ed), Some(Piece::Point(_))),
             Bit::Looks => {
-                matches!(picked_piece(ed), Some(Piece::Lamp(_) | Piece::HazeZone(_) | Piece::Fall(_) | Piece::Spawner(_) | Piece::Shop(_) | Piece::Hazard(_)))
+                matches!(picked_piece(ed), Some(Piece::Lamp(_) | Piece::HazeZone(_) | Piece::Fall(_) | Piece::Spawner(_) | Piece::Shop(_) | Piece::Hazard(_) | Piece::Plants(_)))
                     || matches!(picked_piece(ed), Some(Piece::Added(a)) if matches!(a.thing, Thing::Character { .. } | Thing::Item { .. }))
             }
             Bit::FallLook => matches!(picked_piece(ed), Some(Piece::Fall(_))),

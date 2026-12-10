@@ -4071,7 +4071,9 @@ enum WorldPart {
     Dome(u32),
     /// The world's foliage patches (SPEC-0060), and whether static patches are merged (the
     /// Display page's Full distant foliage): a change of that setting builds them again.
-    Foliage(u32, bool),
+    /// A world's foliage: its pack, whether static patches are merged, and its painted plants' number
+    /// (`Play::plants_built`; a new one draws it again).
+    Foliage(u32, bool, u64),
     /// The world's placed objects (type 29), each on its own transform (SPEC-0028 7.1), built
     /// with the world's display mask word.
     Objects(u32, u32),
@@ -4267,7 +4269,7 @@ fn sync_worlds(
     mut ext_materials: ResMut<Assets<scene_merge::OverlayMaterial>>,
     mut sigs: ResMut<SceneSigs>,
     mut pending_fresh: Local<Vec<WorldPart>>,
-    (settings, mods, art, mut sign_cache, mut signs_were, menu, mut scene_store): (Res<display::DisplaySettings>, Option<Res<mod_manager::Mods>>, Option<Res<hud_view::HudArt>>, Local<std::collections::HashMap<u32, Vec<sign_text::Sign>>>, Local<Option<bool>>, Option<Res<menu_view::Menu>>, ResMut<level_editor::SceneStore>),
+    (settings, mods, art, mut sign_cache, mut signs_were, menu, mut scene_store, mut foliage_models): (Res<display::DisplaySettings>, Option<Res<mod_manager::Mods>>, Option<Res<hud_view::HudArt>>, Local<std::collections::HashMap<u32, Vec<sign_text::Sign>>>, Local<Option<bool>>, Option<Res<menu_view::Menu>>, ResMut<level_editor::SceneStore>, Local<foliage_view::ModelCache>),
 ) {
     let _span = crate::perf::span("sync_worlds");
     let (Some(state), Some(mut archive)) = (play, archive) else { return };
@@ -4283,14 +4285,15 @@ fn sync_worlds(
     // NEOPETS_PERF_NOFOLIAGE: no foliage drawn (diagnostic, to measure its cost).
     let no_foliage = std::env::var_os("NEOPETS_PERF_NOFOLIAGE").is_some();
     let merge_foliage = !settings.original_foliage && foliage_view::merge_enabled();
+    let plants_gen = |pack: u32| p.plants_built.get(&pack).copied().unwrap_or(0);
     if p.foliage.contains_key(&p.world.pack) && !no_foliage {
-        want.push(WorldPart::Foliage(p.world.pack, merge_foliage));
+        want.push(WorldPart::Foliage(p.world.pack, merge_foliage, plants_gen(p.world.pack)));
     }
     if let (true, Some(o)) = (p.other_drawn(), &p.other) {
         want.push(WorldPart::Scene(o.pack, layers(o.pack)));
         want.push(WorldPart::Objects(o.pack, mask(o.pack)));
         if p.foliage.contains_key(&o.pack) && !no_foliage {
-            want.push(WorldPart::Foliage(o.pack, merge_foliage));
+            want.push(WorldPart::Foliage(o.pack, merge_foliage, plants_gen(o.pack)));
         }
     }
     if let Some((pack, m)) = p.mask_tree() {
@@ -4317,7 +4320,7 @@ fn sync_worlds(
         };
         // The reed field's plants.
         if p.foliage.get(&p.world.pack).is_some_and(|v| !v.is_empty()) && !no_foliage {
-            want.push(WorldPart::Foliage(p.world.pack, merge_foliage));
+            want.push(WorldPart::Foliage(p.world.pack, merge_foliage, plants_gen(p.world.pack)));
         }
     }
     // The main menu with nothing behind it (the user's request of 2026-12-07): no world part is
@@ -4379,7 +4382,7 @@ fn sync_worlds(
     let slot = |w: &WorldPart| match *w {
         WorldPart::Scene(pack, _) => Some((0, pack)),
         WorldPart::Objects(pack, _) => Some((1, pack)),
-        WorldPart::Foliage(pack, _) => Some((2, pack)),
+        WorldPart::Foliage(pack, _, _) => Some((2, pack)),
         WorldPart::MaskTree(pack, _) => Some((3, pack)),
         _ => None,
     };
@@ -4599,9 +4602,9 @@ fn sync_worlds(
             crate::quest_view::spawn_floor(&mut commands, &mut meshes, &mut materials, &mut images, *part, ground);
             continue;
         }
-        if let WorldPart::Foliage(pack, merge) = *part {
+        if let WorldPart::Foliage(pack, merge, _) = *part {
             let _load = crate::perf::span("load:foliage");
-            match foliage_view::models(disc, index, p, pack) {
+            match foliage_view::models(disc, index, p, pack, &mut foliage_models) {
                 Ok(models) => {
                     let n = foliage_view::spawn(&mut commands, p, pack, &models, *part, &mut meshes, &mut materials, &mut pass1_materials, &mut images, merge);
                     info!("foliage of {pack}: {n} plants of {} models", models.len());

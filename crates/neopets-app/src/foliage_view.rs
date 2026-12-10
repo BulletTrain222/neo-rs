@@ -46,22 +46,46 @@ fn plant_rotation(q: &neopets_sim::foliage::Placed) -> Quat {
     Quat::from_rotation_arc(Vec3::Y, Vec3::from(q.up)) * Quat::from_rotation_y(q.yaw)
 }
 
-pub fn models(disc: &mut Disc, index: &ArchiveIndex, play: &Play, pack: u32) -> Result<HashMap<u16, neopets_data::model::ModelData>, String> {
+/// The foliage models read so far, by (source world, registry id): a world's plants painted again (part 36) don't
+/// read the disc again. None for a model the world doesn't register.
+#[derive(Default)]
+pub struct ModelCache(HashMap<(u32, u16), Option<neopets_data::model::ModelData>>);
+
+pub fn models(disc: &mut Disc, index: &ArchiveIndex, play: &Play, pack: u32, cache: &mut ModelCache) -> Result<HashMap<(u32, u16), neopets_data::model::ModelData>, String> {
     let Some(patches) = play.foliage.get(&pack) else { return Ok(HashMap::new()) };
-    let mut ids: Vec<u16> = patches.iter().map(|p| p.model).collect();
-    ids.extend(patches.iter().filter(|p| !p.bushes.is_empty()).filter_map(|p| neopets_sim::foliage::cut_model(p.model)));
-    // The far sprite models (SPEC-0060 Behavior 4 far batch).
-    ids.extend(patches.iter().filter_map(|p| p.kind.far));
+    // Each patch's models come from its own source (the racetrack's wood: the Farm Road, 934; the reed field: 909; the
+    // user's plants: the world each piece names), else from the world it stands in.
+    let mut ids: Vec<(u32, u16)> = Vec::new();
+    for p in patches {
+        let src = p.source.unwrap_or(pack);
+        ids.push((src, p.model));
+        if !p.bushes.is_empty() {
+            ids.extend(neopets_sim::foliage::cut_model(p.model).map(|c| (src, c)));
+        }
+        // The far sprite models (SPEC-0060 Behavior 4 far batch).
+        ids.extend(p.kind.far.map(|f| (src, f)));
+    }
     ids.sort_unstable();
     ids.dedup();
-    // The test stage's plants borrow their models from a disc pack (the reed field's world: 909; the racetrack's
-    // wood: the Farm Road, 934).
-    let source = if pack == crate::play::STAGE_PACK || pack == crate::play::FIELD_PACK || pack == crate::play::race::RACE_WORLD { play.stage_foliage.unwrap_or(pack) } else { pack };
-    let bytes = index.read(disc, source)?;
-    let chain = neopets_data::resource::walk_chunks(&bytes, None)?;
-    let mut shared: Option<(Vec<u8>, Vec<neopets_data::resource::Chunk>)> = None;
+    if cache.0.len() > 256 {
+        cache.0.clear();
+    }
     let mut out = HashMap::new();
-    for id in ids {
+    let mut read: Option<(u32, Vec<u8>, Vec<neopets_data::resource::Chunk>)> = None;
+    let mut shared: Option<(Vec<u8>, Vec<neopets_data::resource::Chunk>)> = None;
+    for (src, id) in ids {
+        if let Some(known) = cache.0.get(&(src, id)) {
+            if let Some(m) = known {
+                out.insert((src, id), m.clone());
+            }
+            continue;
+        }
+        if read.as_ref().is_none_or(|r| r.0 != src) {
+            let bytes = index.read(disc, src)?;
+            let chain = neopets_data::resource::walk_chunks(&bytes, None)?;
+            read = Some((src, bytes, chain.chunks));
+        }
+        let Some((_, bytes, chunks)) = read.as_ref() else { continue };
         let model = if (283..=320).contains(&id) {
             if shared.is_none() {
                 let b = index.read(disc, neopets_data::effect::RESOURCE)?;
@@ -71,14 +95,16 @@ pub fn models(disc: &mut Disc, index: &ArchiveIndex, play: &Play, pack: u32) -> 
             let (b, c) = shared.as_ref().unwrap();
             neopets_data::model::build_roles(b, c, None, Some(&[id - 283]))?
         } else {
-            neopets_data::model::build_roles(&bytes, &chain.chunks, None, Some(&[id]))?
+            neopets_data::model::build_roles(bytes, chunks, None, Some(&[id]))?
         };
         if std::env::var_os("NEOPETS_TRACE_FOLIAGE_MODELS").is_some() {
-            println!("foliage model {id}: {} parts, bounds {:?} to {:?}, first part {} vertices", model.parts.len(), model.min, model.max, model.parts.first().map_or(0, |p| p.positions.len()));
+            println!("foliage model {id} of {src}: {} parts, bounds {:?} to {:?}, first part {} vertices", model.parts.len(), model.min, model.max, model.parts.first().map_or(0, |p| p.positions.len()));
         }
-        if !model.parts.is_empty() {
-            out.insert(id, model);
+        let model = (!model.parts.is_empty()).then_some(model);
+        if let Some(m) = &model {
+            out.insert((src, id), m.clone());
         }
+        cache.0.insert((src, id), model);
     }
     Ok(out)
 }
@@ -137,7 +163,7 @@ pub fn spawn<C: Component + Copy>(
     commands: &mut Commands,
     play: &Play,
     pack: u32,
-    models: &HashMap<u16, neopets_data::model::ModelData>,
+    models: &HashMap<(u32, u16), neopets_data::model::ModelData>,
     tag: C,
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<StandardMaterial>,
@@ -146,13 +172,13 @@ pub fn spawn<C: Component + Copy>(
     merge: bool,
 ) -> usize {
     let Some(patches) = play.foliage.get(&pack) else { return 0 };
-    let mut assets: HashMap<u16, Vec<(usize, Handle<Mesh>, Handle<StandardMaterial>)>> = HashMap::new();
+    let mut assets: HashMap<(u32, u16), Vec<(usize, Handle<Mesh>, Handle<StandardMaterial>)>> = HashMap::new();
     // SPEC-0003 How a pass is drawn: a near model's second-pass layer (shared per model and
     // drawn as a child-free twin of each plant's part, with the plant's components so the bush
     // and distance steps move and hide it too), and its environment-mapped pass-0 parts drawn by
     // the pass-1 shader. Far sprites keep one pass.
     type Second = (Vec<(usize, Handle<Mesh>, Handle<crate::pass1::Pass1Material>, Option<[f32; 2]>)>, HashMap<usize, Handle<crate::pass1::Pass1Material>>);
-    let mut seconds: HashMap<u16, Second> = HashMap::new();
+    let mut seconds: HashMap<(u32, u16), Second> = HashMap::new();
     let no_pass1 = std::env::var_os("NEOPETS_NO_PASS1").is_some();
     let mut tinted: HashMap<(AssetId<StandardMaterial>, [u8; 4]), Handle<StandardMaterial>> = HashMap::new();
     let mut count = 0;
@@ -162,6 +188,7 @@ pub fn spawn<C: Component + Copy>(
             continue;
         }
         let bush = !p.bushes.is_empty() || !p.reeds.is_empty();
+        let src = p.source.unwrap_or(pack);
         let mut drawn: Vec<(u16, bool)> = vec![(p.model, false)];
         if let Some(c) = neopets_sim::foliage::cut_model(p.model).filter(|_| !p.bushes.is_empty()) {
             drawn.push((c, true));
@@ -170,13 +197,13 @@ pub fn spawn<C: Component + Copy>(
         let far_only = p.kind.near.is_none();
         // SPEC-0060 section 3: the patch distances, from its overrides or the near model's
         // distance-cull node.
-        let lod_of = |id: Option<u16>| id.and_then(|i| models.get(&i)).and_then(|m| m.lod);
+        let lod_of = |id: Option<u16>| id.and_then(|i| models.get(&(src, i))).and_then(|m| m.lod);
         let distances = neopets_sim::foliage::Distances::of(p.overrides, lod_of(p.kind.near), p.kind.far.is_some());
         if std::env::var_os("NEOPETS_TRACE_FOLIAGE_MODELS").is_some() {
             println!("foliage patch {pi}: models {:?}/{:?}, overrides {:?}, near lod {:?}, distances {:?}", p.kind.near, p.kind.far, p.overrides, lod_of(p.kind.near), distances);
             let colours: std::collections::BTreeSet<[u8; 4]> = p.plants.iter().map(|q| q.colour).collect();
             let scales = p.plants.iter().fold((f32::MAX, f32::MIN), |(l, h), q| (l.min(q.scale), h.max(q.scale)));
-            let tex = p.kind.far.and_then(|f| models.get(&f)).map(|m| {
+            let tex = p.kind.far.and_then(|f| models.get(&(src, f))).map(|m| {
                 let t: Vec<_> = m.textures.iter().map(|t| (t.image.width, t.image.height, t.image.rgba.chunks(4).fold((255u8, 0u8), |(l, h), c| (l.min(c[3]), h.max(c[3]))))).collect();
                 (m.min, m.max, t, m.parts.iter().map(|q| (q.alpha, q.program, q.positions.len(), q.colors.clone())).collect::<Vec<_>>())
             });
@@ -186,9 +213,9 @@ pub fn spawn<C: Component + Copy>(
         // A family with both models also has its far sprites, shown only by the original's
         // distance rule (the Display page's "Distant foliage").
         if let (Some(_), Some(f), false) = (p.kind.near, p.kind.far, merge) {
-            if let Some(model) = models.get(&f) {
+            if let Some(model) = models.get(&(src, f)) {
                 let plane_x = quad_in_x(model);
-                let parts = assets.entry(f).or_insert_with(|| crate::part_assets(model, meshes, materials, images)).clone();
+                let parts = assets.entry((src, f)).or_insert_with(|| crate::part_assets(model, meshes, materials, images)).clone();
                 for q in &p.plants {
                     let transform = Transform::from_translation(Vec3::from(q.position)).with_scale(Vec3::splat(q.scale));
                     for (i, mesh, material) in &parts {
@@ -210,13 +237,13 @@ pub fn spawn<C: Component + Copy>(
             }
         }
         for (id, cut) in drawn {
-            let Some(model) = models.get(&id) else { continue };
-            let parts = assets.entry(id).or_insert_with(|| crate::part_assets(model, meshes, materials, images)).clone();
+            let Some(model) = models.get(&(src, id)) else { continue };
+            let parts = assets.entry((src, id)).or_insert_with(|| crate::part_assets(model, meshes, materials, images)).clone();
             let (second, env) = if far_only {
                 Default::default()
             } else {
                 seconds
-                    .entry(id)
+                    .entry((src, id))
                     .or_insert_with(|| {
                         let second = crate::pass1_assets(model, meshes, pass1_materials, images);
                         let mut textures: HashMap<usize, Handle<Image>> = HashMap::new();
@@ -321,7 +348,7 @@ pub fn spawn<C: Component + Copy>(
     if std::env::var_os("NEOPETS_TRACE_FOLIAGE_COUNT").is_some() {
         let mut kinds: std::collections::BTreeMap<&str, (usize, usize)> = Default::default();
         for p in patches {
-            let parts = |id: Option<u16>| id.and_then(|i| models.get(&i)).map_or(0, |m| m.parts.len());
+            let parts = |id: Option<u16>| id.and_then(|i| models.get(&(p.source.unwrap_or(pack), i))).map_or(0, |m| m.parts.len());
             let n = p.plants.len();
             let kind = if !p.bushes.is_empty() { "bush" } else if !p.reeds.is_empty() { "reed" } else if p.kind.near.is_none() { "far-only sprite" } else { "static near" };
             let e = kinds.entry(kind).or_default();

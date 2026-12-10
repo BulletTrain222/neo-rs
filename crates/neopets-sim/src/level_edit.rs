@@ -913,6 +913,7 @@ pub enum Piece {
     Spawner(Spawner),
     Shop(Shop),
     Hazard(Hazard),
+    Plants(Plants),
 }
 
 impl Piece {
@@ -941,6 +942,7 @@ impl Piece {
             Piece::Spawner(x) => &x.place,
             Piece::Shop(x) => &x.place,
             Piece::Hazard(x) => &x.place,
+            Piece::Plants(x) => &x.place,
         }
     }
 
@@ -968,6 +970,7 @@ impl Piece {
             Piece::Spawner(x) => &mut x.place,
             Piece::Shop(x) => &mut x.place,
             Piece::Hazard(x) => &mut x.place,
+            Piece::Plants(x) => &mut x.place,
         }
     }
 }
@@ -1192,6 +1195,217 @@ impl Paint {
         let (u, v) = (lx / (self.place.size[0] * 0.5).abs().max(0.01), lz / (self.place.size[2] * 0.5).abs().max(0.01));
         if self.square { u.abs().max(v.abs()) } else { u.hypot(v) }
     }
+}
+
+/// Plants painted into a world (docs/EDITOR-ROADMAP.md part 36; the painting is this build's own, the plants are
+/// SPEC-0060's): the plants of foliage key `key` (its family and models, Behavior 1), their models read from disc world
+/// `world` (which must register them), at the spots the brush painted and, with `fill`, that many more spread over the
+/// piece's area at least `apart` from each other. In play they are the game's own foliage: bushes are cut and drop,
+/// reeds bend, key 4's trunks stop the hero. Each spot is in the piece's own frame (moving or turning the piece moves
+/// them all) with its yaw from the piece's and its scale; in play it stands on the highest ground at or below 8 above
+/// it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Plants {
+    pub place: Place,
+    pub world: u32,
+    pub key: u32,
+    /// The colour bytes each plant keeps (R, G, B, A, 128 = 1.0): only a far sprite (grass) shows them (SPEC-0060
+    /// Plant colour in the draw).
+    pub shade: [u8; 4],
+    pub fill: u32,
+    pub apart: f32,
+    pub spots: Vec<Spot>,
+}
+
+/// One painted plant: its foot in the piece's frame, its yaw in degrees from the piece's, and its scale.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Spot {
+    pub at: [f32; 3],
+    pub yaw: f32,
+    pub scale: f32,
+}
+
+/// The shade most of the disc's plants keep (SPEC-0060 Placement step 8: 64, 64, 64, 128).
+pub const PLANT_SHADE: [u8; 4] = [64, 64, 64, 128];
+/// The space a fill keeps between its plants unless told (`apart`).
+pub const FILL_APART: f32 = 2.0;
+/// The most plants a fill makes, and the most spots a piece keeps.
+pub const FILL_MOST: u32 = 2000;
+pub const SPOTS_MOST: usize = 5000;
+
+/// The plant brush (part 36, as Unity's Paint Trees): how far it reaches from its middle, how many plants it leaves
+/// on each 100 square units, how far apart they stay at least, and their scales' range.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PlantBrush {
+    pub radius: f32,
+    pub density: f32,
+    pub apart: f32,
+    pub scale: [f32; 2],
+}
+
+impl Plants {
+    /// A piece of no plants yet of `key` from `world`, at `at` (the area a square 2 x `reach` across).
+    pub fn new(world: u32, key: u32, at: [f32; 3], reach: f32) -> Plants {
+        let place = Place { at, turn: [0.0; 3], size: [2.0 * reach.max(0.5), 3.0, 2.0 * reach.max(0.5)] };
+        Plants { place, world, key, shade: PLANT_SHADE, fill: 0, apart: FILL_APART, spots: Vec::new() }
+    }
+
+    /// Every plant: its foot in the world (before the ground), its yaw (radians) and its scale; the painted spots,
+    /// then the fill's (`id` seeds them, so they stay where they are).
+    pub fn plants(&self, id: u32) -> Vec<([f32; 3], f32, f32)> {
+        let yaw0 = self.place.turn[0];
+        self.spots.iter().chain(self.fill_spots(id).iter()).map(|s| (self.place.point(s.at), (s.yaw + yaw0).to_radians(), s.scale)).collect()
+    }
+
+    /// The fill's plants in the piece's frame: up to `fill` spots over its area, each `apart` or more from the others
+    /// (painted ones too), with a yaw and a scale from the key's range, all from a hash of `id` (no generator state).
+    pub fn fill_spots(&self, id: u32) -> Vec<Spot> {
+        let Some(kind) = crate::foliage::kind(self.key) else { return Vec::new() };
+        let (hx, hz) = (self.place.size[0] * 0.5, self.place.size[2] * 0.5);
+        let mut out: Vec<Spot> = Vec::new();
+        let apart2 = self.apart * self.apart;
+        let tries = self.fill.min(FILL_MOST) * 30;
+        for k in 0..tries {
+            if out.len() >= self.fill.min(FILL_MOST) as usize {
+                break;
+            }
+            let r = |n: u32| hash01(id, k, n);
+            let (x, z) = (hx * (2.0 * r(0) - 1.0), hz * (2.0 * r(1) - 1.0));
+            if out.iter().chain(&self.spots).any(|s| (s.at[0] - x).powi(2) + (s.at[2] - z).powi(2) < apart2) {
+                continue;
+            }
+            let scale = kind.s0 + (crate::foliage::scale_max(&kind) - kind.s0) * r(2);
+            out.push(Spot { at: [x, 0.0, z], yaw: (360.0 * r(3) - 180.0).round(), scale: round2(scale) });
+        }
+        out
+    }
+
+    /// One dab of the brush with its middle at `centre` (on the ground): new spots in its circle until it holds its
+    /// density's share (each `apart` or more from every plant), on the ground `ground` gives under each, with a yaw
+    /// and a scale in the brush's range from `seed`. Returns how many it added.
+    pub fn paint(&mut self, centre: [f32; 3], brush: &PlantBrush, seed: u32, ground: &dyn Fn(f32, f32) -> f32) -> usize {
+        let r = brush.radius.max(0.25);
+        let want = (brush.density.max(0.0) * std::f32::consts::PI * r * r / 100.0).round() as usize;
+        let world: Vec<[f32; 3]> = self.spots.iter().map(|s| self.place.point(s.at)).collect();
+        let near = |p: &[f32; 3], x: f32, z: f32, d: f32| (p[0] - x).powi(2) + (p[2] - z).powi(2) < d * d;
+        let have = world.iter().filter(|p| near(p, centre[0], centre[2], r)).count();
+        let mut added: Vec<[f32; 3]> = Vec::new();
+        let mut k = 0;
+        while have + added.len() < want && k < 40 * want.max(1) as u32 && self.spots.len() < SPOTS_MOST {
+            let try_k = k;
+            let h = |n: u32| hash01(seed, try_k, n);
+            k += 1;
+            let (a, d) = (std::f32::consts::TAU * h(0), r * h(1).sqrt());
+            let (x, z) = (centre[0] + d * a.cos(), centre[2] + d * a.sin());
+            if world.iter().chain(&added).any(|p| near(p, x, z, brush.apart)) {
+                continue;
+            }
+            let at = [x, ground(x, z), z];
+            let lo = brush.scale[0].min(brush.scale[1]);
+            let scale = round2(lo + (brush.scale[0].max(brush.scale[1]) - lo) * h(2));
+            let local = self.place.local(at);
+            self.spots.push(Spot { at: local.map(round2), yaw: (360.0 * h(3) - 180.0).round(), scale: scale.max(0.05) });
+            added.push(at);
+        }
+        if !added.is_empty() {
+            self.fit();
+        }
+        added.len()
+    }
+
+    /// The painted spots within `radius` of (x, z) taken away. Returns how many.
+    pub fn erase(&mut self, x: f32, z: f32, radius: f32) -> usize {
+        let before = self.spots.len();
+        let place = self.place;
+        self.spots.retain(|s| {
+            let p = place.point(s.at);
+            (p[0] - x).powi(2) + (p[2] - z).powi(2) >= radius * radius
+        });
+        before - self.spots.len()
+    }
+
+    /// The area grown to hold every painted spot (with a fill the area is the fill's, and stays).
+    pub fn fit(&mut self) {
+        if self.fill > 0 {
+            return;
+        }
+        let (mx, mz) = self.spots.iter().fold((0.0f32, 0.0f32), |(a, b), s| (a.max(s.at[0].abs()), b.max(s.at[2].abs())));
+        self.place.size[0] = round2(self.place.size[0].max(2.0 * mx + 2.0));
+        self.place.size[2] = round2(self.place.size[2].max(2.0 * mz + 2.0));
+    }
+
+    /// Its settings as the line writes them after the id (the Inspector's Settings line).
+    pub fn settings(&self) -> String {
+        let mut s = format!("world {} key {}", self.world, self.key);
+        if self.shade != PLANT_SHADE {
+            let _ = write!(s, " shade {} {} {} {}", self.shade[0], self.shade[1], self.shade[2], self.shade[3]);
+        }
+        if self.fill > 0 {
+            let _ = write!(s, " fill {}", self.fill);
+            if self.apart != FILL_APART {
+                let _ = write!(s, " apart {}", self.apart);
+            }
+        }
+        s
+    }
+}
+
+/// A number kept to hundredths (the spots' positions and scales, so a level's file stays short).
+fn round2(v: f32) -> f32 {
+    (v * 100.0).round() / 100.0
+}
+
+/// A number in [0, 1) from three words, the same each time (splitmix64 of them).
+pub fn hash01(a: u32, b: u32, c: u32) -> f32 {
+    let mut z = ((a as u64) << 40) ^ ((b as u64) << 8) ^ (c as u64) ^ 0x9E37_79B9_7F4A_7C15;
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^= z >> 31;
+    (z >> 40) as f32 / (1u64 << 24) as f32
+}
+
+/// A plants line's settings: `world PACK key KEY [shade R G B A] [fill N [apart D]]`.
+fn read_plants(c: &mut Cursor) -> Result<Plants, String> {
+    if c.bare("world")? != "world" {
+        return Err("plants start with world PACK (the disc world whose plants they are)".into());
+    }
+    let world: u32 = c.number("the world")?;
+    if c.bare("key")? != "key" {
+        return Err("expected key KEY (the foliage key, --level-catalog foliage)".into());
+    }
+    let key: u32 = c.number("the key")?;
+    if crate::foliage::kind(key).is_none() {
+        return Err(format!("foliage key {key} builds no plants (--level-catalog foliage lists each world's)"));
+    }
+    let mut p = Plants::new(world, key, [0.0; 3], 1.0);
+    loop {
+        match c.peek_bare() {
+            Some("shade") => {
+                c.at += 1;
+                let mut b = [0u8; 4];
+                for v in &mut b {
+                    *v = c.number("a shade byte (0 to 255)")?;
+                }
+                p.shade = b;
+            }
+            Some("fill") => {
+                c.at += 1;
+                p.fill = c.number("how many plants")?;
+                if p.fill > FILL_MOST {
+                    return Err(format!("a fill makes at most {FILL_MOST} plants"));
+                }
+            }
+            Some("apart") => {
+                c.at += 1;
+                p.apart = c.float("how far apart")?;
+                if p.apart < 0.0 {
+                    return Err("apart can't be below 0".into());
+                }
+            }
+            _ => break,
+        }
+    }
+    Ok(p)
 }
 
 /// A sheet of water, `size[0]` by `size[2]` turned by its yaw, its surface at its place's height. Wading water is
@@ -2141,6 +2355,7 @@ pub fn look_settings(p: &Piece) -> Option<String> {
             }
         }
         Piece::Hazard(x) => s.push_str(&hazard_text(x)),
+        Piece::Plants(x) => s.push_str(&x.settings()),
         _ => return None,
     }
     Some(s.trim_start().to_string())
@@ -2166,6 +2381,11 @@ pub fn with_look_settings(p: &Piece, text: &str) -> Result<Piece, String> {
         }
         Piece::Shop(_) => Piece::Shop(read_shop(&mut c)?),
         Piece::Hazard(_) => Piece::Hazard(read_hazard(&mut c)?),
+        Piece::Plants(old) => {
+            let p = read_plants(&mut c)?;
+            c.end()?;
+            Piece::Plants(Plants { spots: old.spots.clone(), ..p })
+        }
         _ => return Err("this piece has no such settings".into()),
     };
     *out.place_mut() = p.place();
@@ -2683,6 +2903,15 @@ impl Edits {
                 }
                 Piece::Paint(p) => {
                     let _ = write!(s, "paint {id} {}{}{}", GROUNDS.get(p.look as usize).copied().unwrap_or(GROUNDS[0]), if p.square { " square" } else { "" }, place_text(&p.place, true));
+                }
+                Piece::Plants(p) => {
+                    let _ = write!(s, "plants {id} {}{}", p.settings(), place_text(&p.place, true));
+                    if !p.spots.is_empty() {
+                        s.push_str(" spots");
+                        for q in &p.spots {
+                            let _ = write!(s, " {} {} {} {} {}", q.at[0], q.at[1], q.at[2], q.yaw, q.scale);
+                        }
+                    }
                 }
             }
             s.push('\n');
@@ -3239,7 +3468,7 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
             }
             t.nodes.insert(n, node);
         }
-        "add" | "solid" | "event" | "point" | "path" | "savepoint" | "door" | "chest" | "breakable" | "hill" | "water" | "camera" | "cut" | "boss" | "lamp" | "hazezone" | "fall" | "paint" | "talk" | "spawner" | "shop" | "hazard" => {
+        "add" | "solid" | "event" | "point" | "path" | "savepoint" | "door" | "chest" | "breakable" | "hill" | "water" | "camera" | "cut" | "boss" | "lamp" | "hazezone" | "fall" | "paint" | "talk" | "spawner" | "shop" | "hazard" | "plants" => {
             let id: u32 = c.number("the id")?;
             if id == 0 {
                 return Err("ids start at 1".into());
@@ -3559,6 +3788,24 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                 "spawner" => Piece::Spawner(read_spawner(&mut c)?),
                 "shop" => Piece::Shop(read_shop(&mut c)?),
                 "hazard" => Piece::Hazard(read_hazard(&mut c)?),
+                "plants" => {
+                    let mut p = read_plants(&mut c)?;
+                    p.place = c.place()?;
+                    if c.peek_bare() == Some("spots") {
+                        c.at += 1;
+                        while !c.done() {
+                            let at = c.three("a spot's place")?;
+                            let yaw = c.float("a spot's yaw")?;
+                            let scale = c.float("a spot's scale")?;
+                            if scale <= 0.0 {
+                                return Err("a spot's scale must be above 0".into());
+                            }
+                            p.spots.push(Spot { at, yaw, scale });
+                        }
+                    }
+                    c.end()?;
+                    Piece::Plants(p)
+                }
                 "fall" => Piece::Fall(read_fall(&mut c)?),
                 "camera" => {
                     let mut fov = CAMERA_FOV;
@@ -5286,7 +5533,7 @@ pub fn push_out_sideways(p: &mut Vec3, boxes: &[BoxShape], r: f32, height: f32) 
 pub const USER_FLOOR_HALF: f32 = 600.0;
 
 /// The words that start a piece's line (`KIND ID ...`).
-pub const PIECE_WORDS: &[&str] = &["add", "solid", "event", "point", "path", "savepoint", "door", "chest", "breakable", "hill", "water", "camera", "cut", "boss", "lamp", "hazezone", "fall", "paint", "talk", "spawner", "shop", "hazard"];
+pub const PIECE_WORDS: &[&str] = &["add", "solid", "event", "point", "path", "savepoint", "door", "chest", "breakable", "hill", "water", "camera", "cut", "boss", "lamp", "hazezone", "fall", "paint", "talk", "spawner", "shop", "hazard", "plants"];
 
 /// A problem `check` finds in a level's file: an error (the line can't be read, or the level won't work as written)
 /// or a warning (it works, but likely not as meant).
@@ -5347,6 +5594,7 @@ pub fn piece_word(p: &Piece) -> &'static str {
         Piece::Spawner(_) => "spawner",
         Piece::Shop(_) => "shop",
         Piece::Hazard(_) => "hazard",
+        Piece::Plants(_) => "plants",
     }
 }
 
@@ -5733,6 +5981,17 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
                 }
                 if h.place.size.iter().any(|v| *v <= 0.01) {
                     err(&mut out, id, format!("hazard {id}'s area has no size (give it \"size W H D\")"));
+                }
+            }
+            Piece::Plants(x) => {
+                if x.spots.is_empty() && x.fill == 0 {
+                    warn(&mut out, id, format!("plants {id} has no plants (paint some with the brush, or give it fill N)"));
+                }
+                if x.spots.len() > SPOTS_MOST {
+                    warn(&mut out, id, format!("plants {id} has {} spots; more than {SPOTS_MOST} slow the game down", x.spots.len()));
+                }
+                if (user_world && x.world == pack) || (90_000..100_000).contains(&x.world) {
+                    err(&mut out, id, format!("plants {id} take their models from world {}, which isn't a world of the disc (--level-catalog foliage lists them)", x.world));
                 }
             }
             Piece::Shop(x) => {
@@ -7368,6 +7627,65 @@ hill 5 steps at 0 0 50 size 4 2 6
     }
 
     #[test]
+    fn plants_read_back_paint_erase_and_fill() {
+        let text = "neo-rs level 1\nplants 1 world 934 key 4 at 10 0 20 turn 90 0 0 size 8 3 8 spots 1 0 2 45 0.9 -1.5 0.25 0 -90 1\nplants 2 world 909 key 9 shade 80 90 100 128 fill 30 apart 1.5 size 20 3 10\n";
+        let (e, errors) = Edits::parse(text);
+        assert_eq!(errors, vec![]);
+        let again = e.write();
+        assert!(again.contains("plants 1 world 934 key 4 at 10 0 20 turn 90 0 0 size 8 3 8 spots 1 0 2 45 0.9 -1.5 0.25 0 -90 1\n"), "{again}");
+        assert!(again.contains("plants 2 world 909 key 9 shade 80 90 100 128 fill 30 apart 1.5 size 20 3 10\n"), "{again}");
+        assert_eq!(Edits::parse(&again).0, e);
+        let Piece::Plants(p) = e.pieces[&1].clone() else { panic!() };
+        // In the piece's frame, turned a quarter: its x runs along -z, its z along x; the yaw adds the piece's.
+        let all = p.plants(1);
+        assert_eq!(all.len(), 2);
+        assert!(near(all[0].0[0], 12.0) && near(all[0].0[2], 19.0), "{all:?}");
+        assert!(near(all[0].1, 135f32.to_radians()) && near(all[0].2, 0.9));
+        // A fill: 30 spots in its area, each 1.5 or more apart, the same each time, from the key's scales.
+        let Piece::Plants(f) = e.pieces[&2].clone() else { panic!() };
+        let spots = f.fill_spots(2);
+        assert_eq!(spots.len(), 30);
+        assert_eq!(spots, f.fill_spots(2));
+        assert_ne!(spots, f.fill_spots(3));
+        for (i, a) in spots.iter().enumerate() {
+            assert!(a.at[0].abs() <= 10.0 && a.at[2].abs() <= 5.0 && (0.6..=1.0).contains(&a.scale), "{a:?}");
+            assert!(spots[i + 1..].iter().all(|b| (a.at[0] - b.at[0]).hypot(a.at[2] - b.at[2]) >= 1.5));
+        }
+        // The brush: a dab fills its circle to its density and no more, each plant apart from the rest, on the ground.
+        let mut q = Plants::new(934, 4, [0.0, 2.0, 0.0], 4.0);
+        let brush = PlantBrush { radius: 4.0, density: 20.0, apart: 1.0, scale: [0.8, 1.2] };
+        let ground = |x: f32, _z: f32| 2.0 + 0.1 * x;
+        let want = (20.0 * std::f32::consts::PI * 16.0 / 100.0).round() as usize;
+        assert_eq!(q.paint([0.0, 2.0, 0.0], &brush, 7, &ground), want);
+        assert_eq!(q.paint([0.0, 2.0, 0.0], &brush, 8, &ground), 0, "a full circle takes no more");
+        for (i, s) in q.spots.iter().enumerate() {
+            // Kept to hundredths.
+            assert!(s.at[0].hypot(s.at[2]) <= 4.01 && (0.8..=1.2).contains(&s.scale), "{s:?}");
+            assert!((s.at[1] - 0.1 * s.at[0]).abs() < 0.011, "on the ground: {s:?}");
+            assert!(q.spots[i + 1..].iter().all(|b| (s.at[0] - b.at[0]).hypot(s.at[2] - b.at[2]) >= 0.98));
+        }
+        // Painted further out, the area grows to hold them; erased, those in the circle go.
+        assert!(q.paint([10.0, 2.0, 0.0], &brush, 9, &ground) > 0);
+        assert!(q.place.size[0] >= 2.0 * 13.0);
+        let before = q.spots.len();
+        let gone = q.erase(0.0, 0.0, 4.0);
+        assert!(gone >= want && q.spots.len() == before - gone);
+        // Read errors.
+        for line in ["plants 1 world 934 key 15", "plants 1 world 934 key 4 fill 2001", "plants 1 world 934 key 4 spots 0 0 0 0 0", "plants 1 world 934 key 4 spots 0 0 0", "plants 1 key 4", "plants 1 world 934 key 4 shade 1 2 3"] {
+            assert_eq!(Edits::parse(&format!("neo-rs level 1\n{line}\n")).1.len(), 1, "{line}");
+        }
+        // The checker: no plants, and plants of a world of the user's.
+        let (_, problems) = check("neo-rs level 1\nplants 1 world 934 key 4 size 4 3 4\nplants 2 world 91001 key 4 fill 3 size 4 3 4\n", 91000, true);
+        assert!(problems.iter().any(|q| !q.error && q.message.contains("plants 1 has no plants")), "{problems:?}");
+        assert!(problems.iter().any(|q| q.error && q.message.contains("world 91001, which isn't a world of the disc")), "{problems:?}");
+        assert_eq!(piece_word(&e.pieces[&1]), "plants");
+        // The Settings line keeps the spots.
+        let s = with_look_settings(&e.pieces[&1], "world 909 key 8 shade 1 2 3 4").unwrap();
+        assert!(matches!(&s, Piece::Plants(x) if x.world == 909 && x.key == 8 && x.shade == [1, 2, 3, 4] && x.spots.len() == 2 && x.place == p.place));
+        assert_eq!(look_settings(&e.pieces[&2]).as_deref(), Some("world 909 key 9 shade 80 90 100 128 fill 30 apart 1.5"));
+    }
+
+    #[test]
     fn the_ai_guide_has_the_shapes_rocks_paint_and_cut_words() {
         let guide = include_str!("../../../docs/LEVEL-AI.md");
         for w in ["paint", "steps", "cylinder", "cliff", "cave", "tunnel", "objects", "boxes", "square"] {
@@ -7741,6 +8059,14 @@ event 7 enter do checkpoint 1; hazard 1; hurt 0 knock 1; hurt 1 from 99
     fn the_ai_guide_has_the_hazards() {
         let guide = include_str!("../../../docs/LEVEL-AI.md");
         for w in ["`hazard ", "`died", "`hurt ", "`status ", "`checkpoint ", "`control ", "`drop ", "`kill"] {
+            assert!(guide.contains(w), "the guide has no {w}");
+        }
+    }
+
+    #[test]
+    fn the_ai_guide_has_the_plants() {
+        let guide = include_str!("../../../docs/LEVEL-AI.md");
+        for w in ["`plants ID world", "`--level-catalog foliage", "`plants at ", "`plants erase ", "`plants world PACK"] {
             assert!(guide.contains(w), "the guide has no {w}");
         }
     }

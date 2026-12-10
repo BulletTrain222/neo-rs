@@ -150,7 +150,7 @@ Status: built 2026-12-09 (docs/LEVEL-EDITOR.md part 35: `if`/`else`/`end`, `repe
 - **Checked by:** unit tests of the event runner, and a trace of each.
 
 ### 36. Foliage painting (world building)
-Status: to do.
+Status: built 2026-12-09 (docs/LEVEL-EDITOR.md part 36: the `plants` piece of any disc world's foliage keys, spots and a fill; the plant brush B with size, density, spacing and scales, Shift to take away; the Project panel's Plants folder; `--level-catalog foliage`; the racetrack's pines made by the same code). Not verified: painting by hand with the mouse, the reeds' bend in play, plants on a sculpted slope.
 
 - **The tool.** Paint any disc world's foliage (SPEC-0060 keys and families) with a brush the user sets: density, size range and spacing. Trunks are solid as SPEC-0018 says.
 - **Reuse:** the racetrack's pine code becomes this tool.
