@@ -12,6 +12,7 @@ use crate::orbit::Orbit;
 use crate::PlayState;
 use bevy::prelude::*;
 use neopets_data::model::{MeshPart, ModelData};
+use neopets_sim::terrain::{Brush, Terrain};
 use neopets_sim::level_edit::{NewLevel, NodeNext, Once, Op, QuestIs, Speaker, TalkWho, Test, Trigger, Action as EvAction, Added, Edits, Event, ObjectEdit, Path as WalkPath, Piece, Place, SceneryKey, Shape, Solid, Thing, PATH_POINTS};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -45,6 +46,11 @@ pub fn path(pack: u32) -> PathBuf {
     folder().join(format!("{pack}.txt"))
 }
 
+/// A world's land file, beside its edit file: its terrain's heights (`neopets_sim::terrain::Terrain::to_bytes`).
+pub fn land_path(pack: u32) -> PathBuf {
+    folder().join(format!("{pack}.land"))
+}
+
 /// A world's saved edits and how many lines couldn't be read (none when edits are off or there is no file).
 pub fn read(pack: u32) -> (Edits, usize) {
     if !edits_on() {
@@ -52,11 +58,19 @@ pub fn read(pack: u32) -> (Edits, usize) {
     }
     match std::fs::read_to_string(path(pack)) {
         Ok(text) => {
-            let (edits, errors) = Edits::parse(&text);
+            let (mut edits, errors) = Edits::parse(&text);
             for e in &errors {
                 warn!("{} line {}: {}", path(pack).display(), e.line, e.message);
             }
-            (edits, errors.len())
+            let mut bad = errors.len();
+            // The terrain's heights: none (flat) when there is no land file.
+            if let (Some(t), Ok(bytes)) = (edits.terrain.as_mut(), std::fs::read(land_path(pack))) {
+                if let Err(e) = t.read_bytes(&bytes) {
+                    warn!("{}: {e}; the terrain is flat", land_path(pack).display());
+                    bad += 1;
+                }
+            }
+            (edits, bad)
         }
         Err(_) => (Edits::default(), 0),
     }
@@ -80,13 +94,23 @@ pub(crate) fn save(pack: u32, edits: &Edits) -> Result<(), String> {
         return Ok(());
     }
     let file = path(pack);
+    let gone = |f: &std::path::Path| match std::fs::remove_file(f) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+        _ => Ok(()),
+    };
+    // The land file goes with its terrain.
+    if edits.terrain.is_none() {
+        gone(&land_path(pack))?;
+    }
     if edits.is_empty() {
-        return match std::fs::remove_file(&file) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
-            _ => Ok(()),
-        };
+        return gone(&file);
     }
     std::fs::create_dir_all(folder()).map_err(|e| e.to_string())?;
+    if let Some(t) = &edits.terrain {
+        let tmp = land_path(pack).with_extension("landtmp");
+        std::fs::write(&tmp, t.to_bytes()).map_err(|e| e.to_string())?;
+        std::fs::rename(&tmp, land_path(pack)).map_err(|e| e.to_string())?;
+    }
     let tmp = file.with_extension("tmp");
     std::fs::write(&tmp, edits.write()).map_err(|e| e.to_string())?;
     std::fs::rename(&tmp, &file).map_err(|e| e.to_string())
@@ -553,6 +577,10 @@ pub struct Editor {
     pub(crate) measuring: bool,
     pub(crate) measure: Option<(Vec3, Option<Vec3>)>,
     measure_hover: Option<Vec3>,
+    /// The terrain brush (part 32), the stroke being sculpted and where the brush is on the land under the mouse.
+    pub(crate) sculpt: Sculpt,
+    stroke: Option<Stroke>,
+    sculpt_hover: Option<Vec3>,
     /// The handles' tool, whether they follow the picked thing's own axes (X) and the one under the mouse.
     tool: Tool,
     local: bool,
@@ -1478,6 +1506,10 @@ pub fn editor_keys(
     }
     if keys.just_pressed(KeyCode::KeyM) && !mouse.pressed(MouseButton::Right) {
         measure_toggle(&mut ed);
+        ed.sculpt.on = false;
+    }
+    if keys.just_pressed(KeyCode::KeyT) && !mouse.pressed(MouseButton::Right) && !ctrl {
+        sculpt_toggle(&mut ed);
     }
     if keys.just_pressed(KeyCode::F1) || (ed.help && keys.just_pressed(KeyCode::Escape)) {
         ed.help = !ed.help;
@@ -1523,6 +1555,141 @@ pub fn editor_keys(
             quarter_turn(&mut ed, play, deg);
         }
     }
+}
+
+/// The terrain brush (docs/EDITOR-ROADMAP.md part 32, as Unity's Paint Terrain tools): whether dragging in the view
+/// sculpts, the brush, how far it reaches from its middle, its strength (for Raise, Lower and Noise the units a second
+/// its middle moves) and the spacing a new terrain's points get.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Sculpt {
+    pub on: bool,
+    pub brush: Brush,
+    pub size: f32,
+    pub strength: f32,
+    pub cell: f32,
+}
+
+impl Default for Sculpt {
+    fn default() -> Self {
+        Sculpt { on: false, brush: Brush::Raise, size: 8.0, strength: 4.0, cell: 2.0 }
+    }
+}
+
+/// The brush's sizes and strengths, in turn (a click on the Inspector's button, Shift+click back).
+pub(crate) const SCULPT_SIZES: [f32; 7] = [1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 64.0];
+pub(crate) const SCULPT_STRENGTHS: [f32; 7] = [0.25, 0.5, 1.0, 2.0, 4.0, 8.0, 16.0];
+
+/// A stroke being sculpted: the edits before it (one undo step) and the height Flatten draws to (the terrain's where
+/// the stroke began).
+struct Stroke {
+    before: Edits,
+    level: f32,
+}
+
+impl Editor {
+    /// Whether the open world's ground can be sculpted: one of the user's own worlds with a flat floor (not one built
+    /// on a disc world's land).
+    pub(crate) fn can_sculpt(&self) -> bool {
+        crate::play::quests::is_user_world(self.pack) && self.edits.level.as_ref().is_some_and(|l| l.base.is_none())
+    }
+
+    /// One touch of the brush at (x, z) over `dt` seconds into the edits (`flip`: Raise lowers and Lower raises); a
+    /// world with no terrain gets one first. Returns whether a height changed.
+    fn dab(&mut self, x: f32, z: f32, dt: f32, flip: bool, level: f32) -> bool {
+        let s = self.sculpt;
+        let brush = match (s.brush, flip) {
+            (Brush::Raise, true) => Brush::Lower,
+            (Brush::Lower, true) => Brush::Raise,
+            (b, _) => b,
+        };
+        let t = self.edits.terrain.get_or_insert_with(|| Terrain::new(s.cell));
+        t.sculpt(brush, x, z, s.size, s.strength * dt, level)
+    }
+
+    /// A whole stroke held still at (x, z) for `seconds`, 60 touches a second, as one undo step (the level scripts'
+    /// `sculpt at`). Returns whether a height changed.
+    pub(crate) fn stroke_at(&mut self, play: &mut crate::play::Play, x: f32, z: f32, seconds: f32) -> bool {
+        if !self.can_sculpt() {
+            self.say("Only a world of your own with a flat floor is sculpted");
+            return false;
+        }
+        let before = self.edits.clone();
+        let level = self.edits.terrain.as_ref().map_or(0.0, |t| t.height(x, z));
+        let mut changed = false;
+        for _ in 0..(seconds * 60.0).round().max(1.0) as usize {
+            changed |= self.dab(x, z, 1.0 / 60.0, false, level);
+        }
+        if self.edits == before {
+            self.edits = before;
+            return false;
+        }
+        self.undo.push(before);
+        self.redo.clear();
+        self.apply(play);
+        self.save_now();
+        changed
+    }
+
+    /// The terrain's points made `cell` apart (the ground kept; one undo step), or the spacing a new terrain gets.
+    pub(crate) fn respace(&mut self, play: &mut crate::play::Play, cell: f32) {
+        self.sculpt.cell = cell;
+        if self.edits.terrain.as_ref().is_some_and(|t| t.cell != cell) {
+            self.change(play, |e| e.terrain = e.terrain.as_ref().map(|t| t.respaced(cell)));
+        }
+        self.say(format!("The terrain's points are {} apart", ui::number(cell)));
+    }
+
+    /// The sculpted ground taken away (one undo step): the floor flat again under the hills.
+    pub(crate) fn flatten_all(&mut self, play: &mut crate::play::Play) {
+        if self.edits.terrain.is_none() {
+            self.say("The ground isn't sculpted");
+            return;
+        }
+        self.change(play, |e| e.terrain = None);
+        self.say("The sculpted ground is gone: the floor is flat again (Ctrl+Z brings it back)");
+    }
+}
+
+/// T: sculpting on (dragging in the view sculpts the ground with the Inspector's Terrain brush) or off.
+pub(crate) fn sculpt_toggle(ed: &mut Editor) {
+    if !ed.sculpt.on && !ed.can_sculpt() {
+        ed.say("Only a world of your own with a flat floor is sculpted");
+        return;
+    }
+    ed.sculpt.on = !ed.sculpt.on;
+    ed.measuring = false;
+    ed.say(if ed.sculpt.on { "Sculpting: drag in the view (Shift: Raise lowers, Lower raises; T again stops)" } else { "Sculpting off" });
+}
+
+/// Where the mouse's ray meets a user's flat world's land (its floor, hills and terrain), within 1000 units.
+fn land_point(play: &crate::play::Play, o: Vec3, d: Vec3) -> Option<Vec3> {
+    let land = play.world.flat_land()?;
+    let above = |t: f32| {
+        let p = o + d * t;
+        p.y - land.height(p.x, p.z)
+    };
+    if above(0.0) <= 0.0 {
+        return None;
+    }
+    let mut t = 0.0;
+    while t < 1000.0 {
+        let next = t + 0.5;
+        if above(next) <= 0.0 {
+            let (mut a, mut b) = (t, next);
+            for _ in 0..20 {
+                let m = (a + b) * 0.5;
+                if above(m) > 0.0 {
+                    a = m;
+                } else {
+                    b = m;
+                }
+            }
+            let p = o + d * b;
+            return (p.x.abs() <= neopets_sim::terrain::HALF && p.z.abs() <= neopets_sim::terrain::HALF).then(|| Vec3::new(p.x, land.height(p.x, p.z), p.z));
+        }
+        t = next;
+    }
+    None
 }
 
 /// M: the measuring tool on (clicks in the view set its ends) or off.
@@ -2200,12 +2367,13 @@ pub(crate) fn new_paint(ed: &mut Editor, play: &mut crate::play::Play, camera: &
     ed.say(format!("Paint {id} added: the ground under it in another look (the Inspector picks it); Scale sizes it"));
 }
 
-/// A rock's blocks as boxes in the world, on the current world's ground (its hills, in one of the user's worlds).
+/// A rock's blocks as boxes in the world, on the current world's ground (its hills and terrain, in one of the user's
+/// worlds).
 fn rock_boxes_of(h: &neopets_sim::level_edit::Hill, play: &crate::play::Play) -> Vec<neopets_sim::contact::BoxShape> {
-    let hills: &[neopets_sim::level_edit::Hill] = if crate::play::quests::is_user_world(play.world.pack) { &play.world.user_hills } else { &[] };
-    let p = h.rock_place(hills);
+    let land = play.world.land();
+    let p = h.rock_place(land);
     let [x, y, z] = p.axes();
-    h.rock_blocks(h.rock_foot(hills))
+    h.rock_blocks(h.rock_foot(land))
         .into_iter()
         .map(|(lo, hi)| neopets_sim::contact::BoxShape { origin: p.point(lo), axes: [y, x, z], extents: [hi[1] - lo[1], hi[0] - lo[0], hi[2] - lo[2]] })
         .collect()
@@ -4351,6 +4519,16 @@ pub fn editor_mouse(
     let shift = ed.test_shift || keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
     // A drag, a click or a box ends on the button's release wherever the mouse is (over a panel, or off the window).
     if mouse.just_released(MouseButton::Left) {
+        // A stroke: one undo step, if it changed the ground.
+        if let Some(s) = ed.stroke.take() {
+            if ed.edits != s.before {
+                ed.undo.push(s.before);
+                ed.redo.clear();
+                ed.save_now();
+            } else {
+                ed.edits = s.before;
+            }
+        }
         if let Some(drag) = ed.drag.take() {
             if drag.moved && ed.edits != drag.before {
                 ed.undo.push(drag.before);
@@ -4394,6 +4572,30 @@ pub fn editor_mouse(
                         ed.say(measure_text(a, p));
                     }
                     _ => ed.measure = Some((p, None)),
+                }
+            }
+        }
+        return;
+    }
+    // Sculpting (T, part 32): the brush on the land under the mouse; a press starts a stroke, and each frame it is
+    // held the brush touches the ground there. Nothing is picked while it is on.
+    if ed.sculpt.on {
+        if !ed.can_sculpt() {
+            ed.sculpt.on = false;
+            return;
+        }
+        let p = land_point(play, o, d);
+        ed.sculpt_hover = p;
+        if mouse.just_pressed(MouseButton::Left) && !mouse.pressed(MouseButton::Right) {
+            if let Some(p) = p {
+                let level = ed.edits.terrain.as_ref().map_or(0.0, |t| t.height(p.x, p.z));
+                ed.stroke = Some(Stroke { before: ed.edits.clone(), level });
+            }
+        }
+        if mouse.pressed(MouseButton::Left) {
+            if let (Some(level), Some(p)) = (ed.stroke.as_ref().map(|s| s.level), p) {
+                if ed.dab(p.x, p.z, time.delta_secs().min(0.1), shift, level) {
+                    ed.apply(play);
                 }
             }
         }
@@ -4843,6 +5045,21 @@ pub fn editor_draw(ed: Res<Editor>, play: Option<Res<PlayState>>, mut gizmos: Gi
                 }
             }
         }
+    }
+    // The terrain brush (part 32): its edge and half its reach, on the land under the mouse; orange while sculpting.
+    if let (true, Some(c), Some(land)) = (ed.sculpt.on, ed.sculpt_hover, play.world.flat_land()) {
+        let colour = if ed.stroke.is_some() { Color::srgb(1.0, 0.6, 0.2) } else { Color::srgb(0.4, 0.85, 1.0) };
+        for (r, a) in [(ed.sculpt.size, 1.0), (ed.sculpt.size * 0.5, 0.45)] {
+            let ring: Vec<Vec3> = (0..=48)
+                .map(|k| {
+                    let (s, co) = (k as f32 / 48.0 * std::f32::consts::TAU).sin_cos();
+                    let (x, z) = (c.x + r * co, c.z + r * s);
+                    Vec3::new(x, land.height(x, z) + 0.08, z)
+                })
+                .collect();
+            gizmos.linestrip(ring, colour.with_alpha(a));
+        }
+        gizmos.line(c, c + Vec3::Y * 0.8, colour);
     }
     // The measured line, yellow, with a post at each end.
     if ed.measuring {
@@ -5554,6 +5771,36 @@ pub fn editor_script(
                 println!("script: {l}");
             }
         }
+        // Sculpting (part 32): on or off, the brush, its size and strength, the terrain's spacing, a stroke held at a
+        // place, the sculpted ground taken away; and the land's height and slope at a place.
+        ["sculpt", "on" | "off"] => {
+            if ed.sculpt.on != (words[1] == "on") {
+                sculpt_toggle(&mut ed);
+            }
+        }
+        ["sculpt", "size", r] => ed.sculpt.size = r.parse::<f32>().unwrap_or(8.0).clamp(0.5, 200.0),
+        ["sculpt", "strength", s] => ed.sculpt.strength = s.parse::<f32>().unwrap_or(4.0).clamp(0.01, 100.0),
+        ["sculpt", "spacing", c] => {
+            let c = Terrain::new(c.parse().unwrap_or(2.0)).cell;
+            ed.respace(play, c);
+        }
+        ["sculpt", "clear"] => ed.flatten_all(play),
+        ["sculpt", "at", x, z, rest @ ..] => match (x.parse::<f32>(), z.parse::<f32>()) {
+            (Ok(x), Ok(z)) => {
+                let s = rest.first().and_then(|s| s.parse::<f32>().ok()).unwrap_or(1.0);
+                ed.stroke_at(play, x, z, s);
+            }
+            _ => println!("script: sculpt at X Z [SECONDS]"),
+        },
+        ["sculpt", b] if Brush::from_name(b).is_some() => ed.sculpt.brush = Brush::from_name(b).unwrap_or(Brush::Raise),
+        ["land", x, z] => match (x.parse::<f32>(), z.parse::<f32>(), play.world.flat_land()) {
+            (Ok(x), Ok(z), Some(land)) => {
+                let n = land.normal(x, z);
+                println!("script: land at {x} {z}: height {:.2}, slope {:.0} degrees{}", land.height(x, z), n[1].clamp(-1.0, 1.0).acos().to_degrees(), if n[1] < neopets_sim::level_edit::LAND_STEEP { " (too steep to walk up)" } else { "" });
+            }
+            (_, _, None) => println!("script: this world has no land of its own"),
+            _ => println!("script: land X Z"),
+        },
         ["anims", who] => {
             let who = if who.eq_ignore_ascii_case("hero") { None } else { who.parse::<u32>().ok() };
             println!("script: {}", play.anims_report(who));

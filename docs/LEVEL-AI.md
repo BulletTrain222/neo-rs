@@ -155,7 +155,13 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
     spot (a big pot, then a smaller one) or apart; chain as many as you like, and end a chain with a `broken`
     event to open something. A stage whose breakable before it is `once` and broken stays there.
 - `hill ID round|flat|dip|pit at X 0 Z turn YAW 0 0 size WIDTH HEIGHT DEPTH`: raises or lowers a user's world's
-  floor (hills add up where they meet). Not in a disc world.
+  floor (hills add up where they meet, and with the terrain). Not in a disc world.
+- `terrain CELL`: a user's flat world's sculpted ground, its points CELL units apart (1, 2, 4 or 8) over the whole
+  floor. Its heights are in a file beside the level's (`PACK.land`), made in the editor (the Inspector's Terrain
+  section, or the test script commands `sculpt ...`); with no land file the ground is flat. Hills, rocks, water,
+  paint and the things put on the floor stand on it. The hero walks up ground up to about 35 degrees (where the
+  game still lets him jump) and is held at the foot of anything steeper, going along it instead. Not in a disc
+  world or one built on a disc world's land.
 - `hill ID cliff|cave|tunnel|steps at X 0 Z turn YAW 0 0 size WIDTH HEIGHT DEPTH`: rock in a user's world's ground,
   standing on the ground under its middle (on the hills there) with sheer sides the hero can't climb. `cliff`: a
   block of ground HEIGHT high with its look on top. `cave`: a cliff with an opening in its front (its -z side) that
@@ -480,6 +486,12 @@ ends a moment after the last command (or at `quit`). Pictures are PNG files; lin
 - `near R`: prints the level's collision shapes within R of the hero: its push boxes, spheres and primitives, and
   the placed objects' floors and walls (to see what a cut takes).
 - `anims ID|hero`: prints the animation numbers added character ID (or the hero) has.
+- The editor's sculpting (in a user's flat world): `sculpt on|off` (dragging in the view sculpts), `sculpt
+  raise|lower|smooth|flatten|noise` (the brush), `sculpt size R` (how far it reaches from its middle), `sculpt
+  strength S` (for raise, lower and noise the units a second its middle moves), `sculpt spacing CELL` (the
+  terrain's points made CELL apart, the ground kept), `sculpt at X Z [SECONDS]` (the brush held there that long,
+  1 s if not given, as one undo step; flatten draws to the height there), `sculpt clear` (the sculpted ground
+  gone). `land X Z`: prints the ground's height and slope there, and whether it is too steep to walk up.
 - `eye`: prints where the camera is and the way it looks (to check a ride or a glide).
 - `sounds`: prints the area sound bank and each point's looping sound, playing or not (a hidden window's sound is
   off, so use `--show` to hear them start).

@@ -223,7 +223,7 @@ fn ground_image(ground: u32) -> Image {
 }
 
 /// Half the width of a user's world's floor.
-const HALF: f32 = 600.0;
+const HALF: f32 = neopets_sim::terrain::HALF;
 
 /// A user's world's floor: a plane 1200 units across at height 0 (the flat world's floor), in its ground's look; and
 /// its land, the ground its hills make (built by `sync_land`, the floor then having holes where the land is).
@@ -260,31 +260,203 @@ pub fn sync_land(play: Option<Res<crate::PlayState>>, floors: Query<(Entity, &Me
     };
     let Some((land_mesh, mut vis)) = lands.iter_mut().next() else { return };
     let user = crate::play::quests::is_user_world(w.pack);
-    let lamps: Vec<[f32; 4]> = if user {
-        w.user_looks
-            .lamps
-            .iter()
-            .map(|(_, l)| {
-                let r = 0.9 * l.radius;
-                [l.place.at[0] - r, l.place.at[2] - r, l.place.at[0] + r, l.place.at[2] + r]
-            })
-            .collect()
-    } else {
-        Vec::new()
-    };
+    let lamps = lamp_squares(w);
     if built.as_ref().is_some_and(|(f, g, l)| *f == floor && *g == w.land_gen && *l == lamps) {
         return;
     }
     let hills: &[neopets_sim::level_edit::Hill] = if user { &w.user_hills } else { &[] };
-    let (plain, land) = land_meshes(hills, &lamps);
+    // With sculpted ground, the terrain's pieces (`sync_terrain`) are the whole floor and its hills.
+    let terrain = w.flat_land().is_some_and(|l| l.terrain.is_some());
+    let (plain, land) = if terrain { (tiny_mesh(), tiny_mesh()) } else { land_meshes(hills, &lamps) };
     if let Some(mut m) = meshes.get_mut(&floor_mesh.0) {
         *m = plain;
     }
     if let Some(mut m) = meshes.get_mut(&land_mesh.0) {
         *m = land;
     }
-    *vis = if hills.is_empty() && lamps.is_empty() { Visibility::Hidden } else { Visibility::Visible };
+    *vis = if terrain || (hills.is_empty() && lamps.is_empty()) { Visibility::Hidden } else { Visibility::Visible };
     *built = Some((floor, w.land_gen, lamps));
+}
+
+/// The squares a user's world's lamps light (0.9 of their radius each way; none in a disc world): the ground's grid
+/// lies under them so they shade it at many corners.
+fn lamp_squares(w: &crate::play::World) -> Vec<[f32; 4]> {
+    if !crate::play::quests::is_user_world(w.pack) {
+        return Vec::new();
+    }
+    w.user_looks
+        .lamps
+        .iter()
+        .map(|(_, l)| {
+            let r = 0.9 * l.radius;
+            [l.place.at[0] - r, l.place.at[2] - r, l.place.at[0] + r, l.place.at[2] + r]
+        })
+        .collect()
+}
+
+/// One triangle far under the floor: a mesh that shows nothing.
+fn tiny_mesh() -> Mesh {
+    use bevy::asset::RenderAssetUsages;
+    use bevy::mesh::{Indices, PrimitiveTopology};
+    let mut m = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
+    m.insert_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0.0, -1000.0, 0.0], [0.0, -1000.0, 0.01], [0.01, -1000.0, 0.0]]);
+    m.insert_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 1.0, 0.0]; 3]);
+    m.insert_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0.0, 0.0]; 3]);
+    m.insert_indices(Indices::U32(vec![0, 1, 2]));
+    m
+}
+
+/// How many units a piece of a user's world's sculpted ground covers each way: a block of the terrain's heights.
+const CHUNK: f32 = neopets_sim::terrain::BLOCK;
+
+/// A piece of a user's world's sculpted ground (docs/EDITOR-ROADMAP.md part 32): a square of `CHUNK` units, by its
+/// number each way; a child of the floor.
+#[derive(Component)]
+pub struct TerrainChunk(i32, i32);
+
+/// What a terrain piece was built from: its spacing, the terrain's blocks round it (shared, so a block changed is a
+/// different one), the hills over it and whether a lamp lights it.
+#[derive(Clone, Default)]
+struct ChunkFrom {
+    cell: f32,
+    blocks: Vec<Option<std::sync::Arc<Vec<f32>>>>,
+    hills: Vec<neopets_sim::level_edit::Hill>,
+    lamp: bool,
+}
+
+impl ChunkFrom {
+    fn same(&self, o: &ChunkFrom) -> bool {
+        self.cell == o.cell
+            && self.hills == o.hills
+            && self.lamp == o.lamp
+            && self.blocks.len() == o.blocks.len()
+            && self.blocks.iter().zip(&o.blocks).all(|(a, b)| match (a, b) {
+                (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a, b),
+                (None, None) => true,
+                _ => false,
+            })
+    }
+
+    /// Whether it is flat, unlit floor (two triangles do).
+    fn plain(&self) -> bool {
+        self.blocks.iter().all(Option::is_none) && self.hills.is_empty() && !self.lamp
+    }
+}
+
+/// The floor a terrain piece was last built under and what each piece was built from.
+#[derive(Default)]
+pub struct TerrainBuilt {
+    floor: Option<Entity>,
+    land_gen: u64,
+    lamps: Vec<[f32; 4]>,
+    from: std::collections::HashMap<(i32, i32), ChunkFrom>,
+}
+
+/// Each frame: a user's flat world's sculpted ground, as pieces of `CHUNK` units over the whole floor (children of
+/// the floor, in its look), each built again only when the terrain's heights round it, the hills over it or the lamps
+/// over it change. Flat pieces with no lamp over them are two triangles; the others have a corner at each of the
+/// terrain's points, on the land (the terrain and the hills), lit as the ground is. Gone with the terrain.
+#[allow(clippy::type_complexity)]
+pub fn sync_terrain(
+    mut commands: Commands,
+    play: Option<Res<crate::PlayState>>,
+    floors: Query<(Entity, &MeshMaterial3d<StandardMaterial>), With<FloorMesh>>,
+    chunks: Query<(Entity, &TerrainChunk, &Mesh3d)>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut built: Local<TerrainBuilt>,
+) {
+    let floor = floors.iter().next();
+    let land = play.as_ref().and_then(|p| p.play.world.flat_land()).filter(|l| l.terrain.is_some());
+    let (Some((floor, material)), Some(land), Some(play)) = (floor, land, play.as_ref()) else {
+        for (e, ..) in &chunks {
+            commands.entity(e).despawn();
+        }
+        *built = TerrainBuilt::default();
+        return;
+    };
+    let w = &play.play.world;
+    let lamps = lamp_squares(w);
+    if built.floor != Some(floor) {
+        // A new floor: the pieces went with the old one.
+        *built = TerrainBuilt { floor: Some(floor), land_gen: u64::MAX, ..default() };
+    }
+    if built.land_gen == w.land_gen && built.lamps == lamps {
+        return;
+    }
+    let Some(t) = land.terrain else { return };
+    let have: std::collections::HashMap<(i32, i32), (Entity, AssetId<Mesh>)> = chunks.iter().map(|(e, c, m)| ((c.0, c.1), (e, m.id()))).collect();
+    let n = (HALF / CHUNK).round() as i32;
+    let hill_squares: Vec<(neopets_sim::level_edit::Hill, [f32; 4])> = land.hills.iter().filter(|h| !h.is_rock()).map(|h| (*h, h.bounds())).collect();
+    let meets = |a: [f32; 4], b: [f32; 4]| a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3];
+    for cz in -n..n {
+        for cx in -n..n {
+            let square = [cx as f32 * CHUNK - 0.1, cz as f32 * CHUNK - 0.1, (cx + 1) as f32 * CHUNK + 0.1, (cz + 1) as f32 * CHUNK + 0.1];
+            let from = ChunkFrom {
+                cell: t.cell,
+                blocks: (-1..=1).flat_map(|dz| (-1..=1).map(move |dx| (dx, dz))).map(|(dx, dz)| t.block(cx + dx, cz + dz).cloned()).collect(),
+                hills: hill_squares.iter().filter(|(_, b)| meets(*b, square)).map(|(h, _)| *h).collect(),
+                lamp: lamps.iter().any(|l| meets(*l, square)),
+            };
+            let had = have.get(&(cx, cz));
+            if had.is_some() && built.from.get(&(cx, cz)).is_some_and(|f| f.same(&from)) {
+                continue;
+            }
+            let mesh = chunk_mesh(land, cx, cz, if from.plain() { CHUNK } else { t.cell });
+            match had {
+                Some((_, id)) => {
+                    if let Some(mut m) = meshes.get_mut(*id) {
+                        *m = mesh;
+                    }
+                }
+                None => {
+                    let child = commands.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(material.0.clone()), Transform::IDENTITY, TerrainChunk(cx, cz))).id();
+                    commands.entity(floor).add_child(child);
+                }
+            }
+            built.from.insert((cx, cz), from);
+        }
+    }
+    built.land_gen = w.land_gen;
+    built.lamps = lamps;
+}
+
+/// A terrain piece's mesh: the square of `CHUNK` units at number (cx, cz), a corner every `step` units on the land,
+/// two triangles a square split from its low corner to its high one (as `Terrain::height` has it), the floor's
+/// picture over it as over the floor.
+fn chunk_mesh(land: neopets_sim::level_edit::Land, cx: i32, cz: i32, step: f32) -> Mesh {
+    use bevy::asset::RenderAssetUsages;
+    use bevy::mesh::{Indices, PrimitiveTopology};
+    let (x0, z0) = (cx as f32 * CHUNK, cz as f32 * CHUNK);
+    let k = (CHUNK / step).round().max(1.0) as usize;
+    // The heights at the corners and one corner beyond each side; each corner's normal from its four neighbours.
+    let w = k + 3;
+    let heights: Vec<f32> = (0..w * w).map(|n| land.height(x0 + ((n % w) as f32 - 1.0) * step, z0 + ((n / w) as f32 - 1.0) * step)).collect();
+    let h = |i: usize, j: usize| heights[j * w + i];
+    let (mut pos, mut nor, mut uvs) = (Vec::new(), Vec::new(), Vec::new());
+    for j in 0..=k {
+        for i in 0..=k {
+            let (x, z) = (x0 + i as f32 * step, z0 + j as f32 * step);
+            pos.push([x, h(i + 1, j + 1), z]);
+            let gx = (h(i + 2, j + 1) - h(i, j + 1)) / (2.0 * step);
+            let gz = (h(i + 1, j + 2) - h(i + 1, j)) / (2.0 * step);
+            let l = (gx * gx + 1.0 + gz * gz).sqrt();
+            nor.push([-gx / l, 1.0 / l, -gz / l]);
+            uvs.push([(x + HALF) / (2.0 * HALF), (z + HALF) / (2.0 * HALF)]);
+        }
+    }
+    let at = |i: usize, j: usize| (j * (k + 1) + i) as u32;
+    let mut ix = Vec::with_capacity(k * k * 6);
+    for j in 0..k {
+        for i in 0..k {
+            ix.extend([at(i, j), at(i, j + 1), at(i + 1, j + 1), at(i, j), at(i + 1, j + 1), at(i + 1, j)]);
+        }
+    }
+    let mut m = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
+    m.insert_attribute(Mesh::ATTRIBUTE_POSITION, pos);
+    m.insert_attribute(Mesh::ATTRIBUTE_NORMAL, nor);
+    m.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
+    m.insert_indices(Indices::U32(ix));
+    m
 }
 
 /// The floor (flat, with holes where the hills are) and the land (the ground over the hills' squares and the squares
@@ -544,7 +716,7 @@ pub fn light_lamps(
     play: Option<Res<crate::PlayState>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut events: MessageReader<AssetEvent<Mesh>>,
-    parts: Query<(&Mesh3d, &GlobalTransform, Option<&crate::WorldPart>, Option<&ChildOf>, Has<FloorMesh>, Has<LandMesh>, Has<crate::level_editor::SolidPart>, Has<crate::level_editor::PathPart>)>,
+    parts: Query<(&Mesh3d, &GlobalTransform, Option<&crate::WorldPart>, Option<&ChildOf>, (Has<FloorMesh>, Has<LandMesh>, Has<TerrainChunk>), Has<crate::level_editor::SolidPart>, Has<crate::level_editor::PathPart>)>,
     roots: Query<(), Or<(With<crate::ObjectRoot>, With<crate::added_view::AddedRoot>, With<crate::added_view::ChestPart>, With<crate::added_view::BreakPart>)>>,
     moved: Query<Entity, (With<Mesh3d>, Or<(Changed<Mesh3d>, Changed<GlobalTransform>)>)>,
     mut shade: Local<LampShade>,
@@ -581,15 +753,15 @@ pub fn light_lamps(
         }
     };
     if all || !rebuilt.is_empty() {
-        for (mesh, gt, part, parent, floor, land, solid, path) in &parts {
-            if (all || rebuilt.contains(&mesh.id())) && shaded(part, parent, floor || land || solid || path) {
+        for (mesh, gt, part, parent, (floor, land, piece), solid, path) in &parts {
+            if (all || rebuilt.contains(&mesh.id())) && shaded(part, parent, floor || land || piece || solid || path) {
                 visit(mesh, gt, all, &mut *shade);
             }
         }
     }
     for e in &moved {
-        if let Ok((mesh, gt, part, parent, floor, land, solid, path)) = parts.get(e) {
-            if shaded(part, parent, floor || land || solid || path) {
+        if let Ok((mesh, gt, part, parent, (floor, land, piece), solid, path)) = parts.get(e) {
+            if shaded(part, parent, floor || land || piece || solid || path) {
                 visit(mesh, gt, true, &mut *shade);
             }
         }
@@ -1078,12 +1250,12 @@ pub fn sync_rocks(
     if !crate::play::quests::is_user_world(w.pack) {
         return;
     }
-    let hills = &w.user_hills;
+    let land = w.land();
     let (mut tops, mut sides) = (Vec::new(), Vec::new());
-    for r in hills.iter().filter(|h| h.is_rock()) {
-        let p = r.rock_place(hills);
+    for r in land.hills.iter().filter(|h| h.is_rock()) {
+        let p = r.rock_place(land);
         let [ax, ay, az] = p.axes().map(Vec3::from);
-        let foot = r.rock_foot(hills);
+        let foot = r.rock_foot(land);
         for (lo, hi) in r.rock_blocks(foot) {
             for (c, n) in block_quads(Vec3::from(lo), Vec3::from(hi)) {
                 // Under the ground: a block's bottom on its foot.

@@ -590,6 +590,10 @@ TEST_LEVELS = {
                        'event 8 enter once do letterbox on 0.5 wait; camera 5 look 3; fade in 1; wait 1; walk 1 4; anim 2 wave; '
                        'wait 1; say "Guard" "Welcome to the stage."; shake 1 2; track 5 2 6 2 7 look 2; fade out 1 white wait; '
                        'letterbox off 0.5\nanimname 2 wave 12'},
+    # A flat world of the user's to sculpt (docs/EDITOR-ROADMAP.md part 32): a rock and a hill to stand on the
+    # terrain, and wading water for the valley.
+    'terrain': {91000: 'name "Vale"\nground grass\nstart at 0 0 -60\nhill 1 cliff at 48 0 30 size 8 6 8\n'
+                       'hill 2 round at -20 0 -50 size 16 3 16\nwater 3 wade at 0 -2 15 size 34 1 30\n'},
     'timeline': {91000: 'name "Stage"\nstart at 0 0 -12\n'
                        'add 1 character 914 0 at -4 0 4 turn 180 0 0\nadd 2 character 1026 3 at 4 0 4 turn 180 0 0\n'
                        'add 3 character 910 3 at 0 0 8 turn 180 0 0\npoint 4 at -1.5 0 1 turn 90 0 0\n'
@@ -605,6 +609,61 @@ TEST_LEVELS = {
 
 # Level scripts (`--level-script`) the editor's scenarios run, by name.
 EDITOR_SCRIPTS = {
+    'terrain': '''world open 91000
+sculpt spacing 2
+sculpt size 30
+sculpt strength 8
+sculpt raise
+sculpt at -45 20 2
+sculpt at 45 25 2
+sculpt lower
+sculpt size 22
+sculpt strength 4
+sculpt at 0 16 1.5
+sculpt smooth
+sculpt size 30
+sculpt strength 8
+sculpt at -45 20 1
+sculpt raise
+sculpt size 5
+sculpt strength 16
+sculpt at -30 -20 1
+sculpt at -26 -20 1
+sculpt at -22 -20 1
+sculpt at -18 -20 1
+sculpt at -14 -20 1
+sculpt at -10 -20 1
+sculpt at -6 -20 1
+sculpt at -2 -20 1
+sculpt at 2 -20 1
+sculpt at 6 -20 1
+sculpt at 10 -20 1
+sculpt at 14 -20 1
+sculpt at 18 -20 1
+sculpt at 22 -20 1
+sculpt at 26 -20 1
+sculpt at 30 -20 1
+sculpt size 30
+sculpt strength 3
+sculpt at 0 -40 1
+land 0 16
+land -45 20
+land 48 30
+land 0 -23
+land 0 -48
+land 0 -40
+undo
+land 0 -40
+redo
+reload
+land 0 -40
+play
+wait 1
+pad WALK_UP 2
+hero
+pad WALK_UP 3
+hero
+''',
     'timeline': '''world open 91000
 pick 8
 timeline
@@ -697,6 +756,36 @@ def timeline_moves(out):
               r'key 6 on Thing\(2\) at 2 for [\d.]+: wave', r'key 8 on Text at 2\.5 for 2 \(holds\)']:
         if not re.search(p, out):
             return f'no "{p}" in the editor log'
+    return None
+
+
+def terrain_sculpted(out):
+    """The editor's terrain: a stroke of each brush where it was held (raised 16, lowered 6, smoothed down a little), a
+    rock standing on the raised ground, a ridge too steep to walk and a gentle rise; the last stroke undone and done
+    again, and the ground read back from its land file; then in the game the hero stopped at the ridge's foot and
+    walking up the gentle rise."""
+    land = {(float(x), float(z)): (float(h), int(d), 'too steep' in rest) for x, z, h, d, rest in re.findall(r'land at ([-\d.]+) ([-\d.]+): height ([-\d.]+), slope (\d+) degrees(.*)', out)}
+    if abs(land.get((0.0, 16.0), (0,))[0] + 6.0) > 0.01:
+        return f'the valley is at {land.get((0.0, 16.0))}, not -6'
+    rise = [float(h) for h in re.findall(r'land at 0 -40: height ([-\d.]+)', out)]
+    if len(rise) != 3 or abs(rise[0] - 3.0) > 0.01 or abs(rise[1]) > 0.01 or abs(rise[2] - 3.0) > 0.01:
+        return f'the last stroke\'s rise read {rise}, not 3, 0 (undone) and 3 (done again, read back from the file)'
+    if not 10.0 < land.get((-45.0, 20.0), (0, 0, 0))[0] < 16.0:
+        return f'the smoothed ridge is at {land.get((-45.0, 20.0))}, not between 10 and 16'
+    if not land.get((48.0, 30.0), (0, 0, 0))[0] > 8.0:
+        return f'the ground under the rock is at {land.get((48.0, 30.0))}'
+    if not land.get((0.0, -23.0), (0, 0, False))[2]:
+        return f'the ridge\'s side is {land.get((0.0, -23.0))}, not too steep'
+    if land.get((0.0, -48.0), (0, 99, True))[2] or land.get((0.0, -48.0), (0, 99, True))[1] > 20:
+        return f'the gentle rise is {land.get((0.0, -48.0))}'
+    heroes = [tuple(float(v) for v in m) for m in re.findall(r'hero at ([-\d.]+) ([-\d.]+) ([-\d.]+)', out)]
+    if len(heroes) != 2:
+        return f'the hero was read {len(heroes)} times, not 2'
+    (gx, gy, gz), (sx, sy, sz) = heroes
+    if not (-52.0 < gz < -30.0 and gy > 1.5):
+        return f'the hero didn\'t walk up the gentle rise: {heroes[0]}'
+    if not (gz < sz < -22.0 and sy < 6.0):
+        return f'the hero went up the ridge to {heroes[1]}'
     return None
 
 
@@ -1093,6 +1182,7 @@ SCENARIOS = [
     # and Square takes him through.
     ("a shop of the user's: potions bought at twice their price, refused without enough NeoPoints, a stock of two sold out, its bought events, and shut once its keeper fell (roadmap part 30)", "SPEC-0050 sections 3, 5 and 8 (the Buy prompt, the price multiplier, take or copy); the shop box, stock and keeper are this build's own level editor (docs/EDITOR-ROADMAP.md part 30)", 700, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'shop'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_BUY': '1', 'NEOPETS_TRACE_SQUARE': '200,260,460,520,640', 'NEOPETS_TRACE_KILL': '580', **STILL}, shop_sells),
     ("a cutscene of the user's: the bars, fades, a camera looking at a character, a walk, a named animation, a shake and a hand-keyed track looking at another, each when the runner lets it (roadmap part 31)", "SPEC-0052 (fades, the bars, camera tracks), SPEC-0027 (scripted cameras, shake) and SPEC-0030 (walks); the timeline, looks at added things and hand-keyed tracks are this build's own level editor (docs/EDITOR-ROADMAP.md part 31)", 1200, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'cutscene'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_EYE': '1', **STILL}, cutscene_runs),
+    ("editor terrain: each brush sculpts where it is held, a rock stands on the raised ground, a stroke undone and done again, the ground read back from its land file, and the hero stopped by a slope too steep and walking up a gentle one (roadmap part 32)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 32; Unity's Paint Terrain tools, not the game's); the slope limit is SPEC-0033 Behavior 50's walkable ground", 0, 91000, ['--level-script', 'terrain'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'terrain')}, terrain_sculpted),
     ("editor timeline: an event's actions as keys in time, the preview's camera, bars and walk at a time, and a key moved (roadmap part 31)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 31; Unity's Timeline, not the game's)", 0, 91000, ['--level-script', 'timeline'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'timeline')}, timeline_moves),
     ("editor grid: drags with Snap on land on the grid, a quarter turn, several picked set at once, lined up, spaced out, copied in a row and measured (roadmap part 29)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 29; Unity's grid snapping and Align, not the game's)", 0, 91000, ['--level-script', 'grid'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'grid')}, grid_arranged),
     ("racetrack: a white finish line crosses the track, and every rock is a whole boulder (reports 369, 370 and 371)", "this build's own Whinny races mod (play/race.rs; not in the original game)", 600, 1023, ['--start', '279,323.8,40'], {'NEOPETS_WHINNY_RACES': '1', 'NEOPETS_TRACE_EDITS': '1', 'NEOPETS_TRACE_SQUARE': '120,180,240', **STILL}, both(has(r'level edits of 92000: .*path snow 1\b'), both(has(r'level edits of 92000: .*scenery near of 934 \d{3}'), lacks(r'level edits of 92000: .*scenery piece of')))),

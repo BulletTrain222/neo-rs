@@ -101,7 +101,9 @@ dragged, a preview of the shot, the characters, the fade, the bars and the words
 - **Checked by:** pictures at set moments of a three-actor scene.
 
 ### 32. Terrain sculpting (world building)
-Status: to do.
+Status: built 2026-12-09 (docs/LEVEL-EDITOR.md part 32). `terrain CELL` and the `PACK.land` file; Raise, Lower,
+Smooth, Flatten and Noise brushes (the Inspector's Terrain section, T); the hero held at slopes over about 35 degrees.
+Not verified: sculpting by hand with the real mouse.
 
 - **The user's worlds get real terrain.** A heightmap over the world, with brushes: raise, lower, smooth, flatten and noise. It's saved beside the level file.
 - **The game walks it:** the hero and the ground probe use it, and hills and water sit on it.

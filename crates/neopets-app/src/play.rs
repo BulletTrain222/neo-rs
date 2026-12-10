@@ -222,6 +222,8 @@ pub struct World {
     /// A user's world's hills, changed with `land_gen`; the water here, each with its respawn index into `entries`
     /// (0xFF none; SPEC-0055 8A); how many of `entries` are the editor's (the last ones: the deep water's return points).
     pub user_hills: Vec<neopets_sim::level_edit::Hill>,
+    /// A user's world's sculpted ground (docs/EDITOR-ROADMAP.md part 32), changed with `land_gen` as the hills are.
+    pub user_terrain: Option<neopets_sim::terrain::Terrain>,
     pub land_gen: u64,
     pub user_waters: Vec<(u32, neopets_sim::level_edit::Water, u8)>,
     /// The cuts, each with its respawn index (as the deep water's) for the pit at its bottom.
@@ -460,6 +462,7 @@ impl World {
             user_breaks: Default::default(),
             user_break_built: Vec::new(),
             user_hills: Vec::new(),
+            user_terrain: None,
             land_gen: 0,
             user_waters: Vec::new(),
             user_cuts: Vec::new(),
@@ -635,6 +638,7 @@ impl World {
             user_breaks: Default::default(),
             user_break_built: Vec::new(),
             user_hills: Vec::new(),
+            user_terrain: None,
             land_gen: 0,
             user_waters: Vec::new(),
             user_cuts: Vec::new(),
@@ -1021,18 +1025,33 @@ impl World {
     /// `probe_level` with a user's world's hills (its floor raised and lowered by them) and its rocks (their tops at
     /// or under the ceiling, where higher than the hills).
     pub fn probe_land(&self, x: f32, z: f32, c: f32) -> ProbeHit {
-        if self.user_hills.is_empty() || self.flat.is_none() || !quests::is_user_world(self.pack) {
+        let Some(land) = self.flat_land().filter(|l| !l.hills.is_empty() || l.terrain.is_some()) else {
             return self.probe_level(x, z, c);
-        }
-        let h = neopets_sim::level_edit::land_height(&self.user_hills, x, z);
+        };
+        let h = land.height(x, z);
         let found = c >= h - 0.5;
-        let normal = if found { neopets_sim::level_edit::land_normal(&self.user_hills, x, z) } else { UP };
+        let normal = if found { land.normal(x, z) } else { UP };
         let land = ProbeHit { height: if found { h } else { ground::MISS }, normal, kind: None, found, respawn: None, surface: None, zone: None, patch: None, overlay: None };
         let top = self.user_rocks.iter().filter_map(|b| neopets_sim::level_edit::box_top(b, x, z)).filter(|t| t.0 <= c + 1e-3).max_by(|a, b| a.0.total_cmp(&b.0));
         match top {
             Some((height, normal)) if !land.found || height > land.height => ProbeHit { height, normal, kind: None, found: true, respawn: None, surface: None, zone: None, patch: None, overlay: None },
             _ => land,
         }
+    }
+
+    /// A user's world's land: its hills and, in a flat world, its sculpted terrain (none in a disc world). Its rocks
+    /// stand on it.
+    pub fn land(&self) -> neopets_sim::level_edit::Land<'_> {
+        if !quests::is_user_world(self.pack) {
+            return Default::default();
+        }
+        neopets_sim::level_edit::Land { hills: &self.user_hills, terrain: self.user_terrain.as_ref().filter(|_| self.flat.is_some()) }
+    }
+
+    /// `land` where it is the ground walked: in a user's flat world (one built on a disc world's land walks the
+    /// disc's ground).
+    pub fn flat_land(&self) -> Option<neopets_sim::level_edit::Land<'_>> {
+        (self.flat.is_some() && quests::is_user_world(self.pack)).then(|| self.land())
     }
 
     /// The level's own collision shapes with those whose middle is inside a cut that takes the level's boxes left out
@@ -1211,14 +1230,15 @@ impl World {
         self.user_saves = self.save_points.len() - own;
         self.user_breaks = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Breakable(x) = p { Some((id, *x)) } else { None }).collect();
         let hills: Vec<_> = edits.pieces.values().filter_map(|p| if let Piece::Hill(x) = p { Some(*x) } else { None }).collect();
-        if hills != self.user_hills {
+        if hills != self.user_hills || edits.terrain != self.user_terrain {
             static LAND: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
             self.user_hills = hills;
+            self.user_terrain = edits.terrain.clone();
             self.land_gen = LAND.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
         // A user's world's rocks (cliffs, caves, tunnels and steps): met as the solids are, their tops found by
         // `probe_land`; and the ground paint.
-        self.user_rocks = if quests::is_user_world(self.pack) { neopets_sim::level_edit::rock_boxes(&self.user_hills) } else { Vec::new() };
+        self.user_rocks = if quests::is_user_world(self.pack) { neopets_sim::level_edit::rock_boxes(self.land()) } else { Vec::new() };
         self.user_boxes.extend(self.user_rocks.iter().copied());
         self.user_paints = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Paint(x) = p { Some((id, *x)) } else { None }).collect();
         // The deep water's return points after the world's own entry records, so that a respawn index names each
@@ -24349,6 +24369,11 @@ impl Play {
             },
             |p, vel, lead| {
                 let entry = *p;
+                // A user's world's land too steep to walk up (docs/EDITOR-ROADMAP.md part 32): the step's part up it is
+                // turned along it.
+                if let Some(land) = world.flat_land().filter(|_| !noclip) {
+                    land.hold(hero_at, p);
+                }
                 // SPEC-0040 Behavior 14A driver branch 0, in order: the cell's frame records
                 // (walls), then the box primitives, spheres and breakable and object cylinders,
                 // each with the hero radius. Not implemented: cell lists A and B as such, the

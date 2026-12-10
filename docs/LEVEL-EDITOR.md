@@ -760,7 +760,32 @@ names a piece. `music KEY` (a user's world) is a disc world's music record's key
    scene at 0.25, 1, 2, 3, 6.5 and 9 seconds and after Stop, the Try box playing an animation, a name typed into the
    Animations box. Not verified: a key dragged with the real mouse (the script moves it the same way), Play in real
    time, more rows or keys than fit (8 rows, 48 keys), the hero's Try box.
-32. **Later:** the roadmap's parts 32 to 58 (approved 2026-12-09) are in docs/EDITOR-ROADMAP.md.
+32. **Terrain sculpting** (roadmap part 32, built 2026-12-09; this build's own, as Unity's Terrain and its Paint
+   Terrain tools; the slope the hero walks up is SPEC-0033 Behavior 50's walkable ground).
+   - **The terrain:** a user's flat world can have sculpted ground: heights on points 1, 2, 4 or 8 units apart over
+     the whole floor (`terrain CELL` in the level file; the heights in `PACK.land` beside it, kept in blocks of 40
+     units, only those sculpted). Hills add to it; rocks, water, paint, paths and anything dropped to the floor
+     stand on it.
+   - **Sculpting:** the Inspector's Terrain section (nothing picked) and the Scene bar's Sculpt button (T): with it
+     on, dragging in the view sculpts the ground under the brush (a ring on the land, orange while sculpting; a
+     stroke is one undo step). Brushes: Raise, Lower (Shift turns one into the other), Smooth, Flatten (to the
+     height where the stroke began) and Noise. Size (1 to 64) and Strength (0.25 to 16): click for more, Shift+click
+     less. Spacing respaces the points keeping the ground; Flatten all takes the sculpted ground away.
+   - **In the game:** the hero and the ground probe walk it; ground steeper than about 35 degrees (its normal under
+     0.82, where the game no longer lets the hero jump) can't be walked up: a step up it is turned along it.
+   - **Drawn** as 900 squares of 40 units over the floor, each built again only when its heights, the hills over it
+     or the lamps over it change, so a stroke rebuilds only the squares round the brush.
+   - **Level script commands:** `sculpt on|off`, `sculpt BRUSH`, `sculpt size R`, `sculpt strength S`, `sculpt
+     spacing CELL`, `sculpt at X Z [SECONDS]`, `sculpt clear`, `land X Z` (docs/LEVEL-AI.md).
+   Verified: sim tests (each brush, blocks shared until changed, the land file read back, respacing; the `terrain`
+   line, the land's height with hills and terrain, a rock on it, the hold up a steep wall and not down it, along it
+   or over it in the air; the checker), scripts/scenarios.py "editor terrain" (strokes of each brush where held, a
+   rock on raised ground, the last stroke undone and done again and read back from the land file; in play the hero
+   up a gentle rise and held at a steep ridge's foot), pictures of a sculpted vale (ridges, a lowered valley with
+   wading water, smoothing, noise, a steep ridge, a cliff on raised ground, paint on the slope), the brush ring and
+   a stroke made with the mouse. Not verified: sculpting by hand with the real mouse (the script drives it), the
+   frame rate while sculpting a large brush on 1-unit points, the Spacing and Flatten all buttons pressed by hand.
+33. **Later:** the roadmap's parts 33 to 58 (approved 2026-12-09) are in docs/EDITOR-ROADMAP.md.
 
 ## Toward the whole game
 
@@ -1041,8 +1066,12 @@ test cursor (NEOPETS_EDITOR_TEST) clicks them as the mouse does.
   file but not made (the editor says so).
 - **Values and quests belong to the save.** A new game starts with none; a save made before this
   part has none.
-- **The user's worlds are flat**: their floor is one plane, with solids and added models for the
-  rest. Their music is a disc world's.
+- **The user's worlds' ground** is their floor, raised and lowered by their hills and sculpted terrain, with solids
+  and added models for the rest. Their music is a disc world's.
+- **Sculpted ground is one height over each place**: no overhangs or caves (rock pieces make those); its steep
+  sides stretch the floor's picture; the ground's mesh is drawn on the terrain's points (hills between them are
+  cut short as they were). Walkers other than the hero (townsfolk, enemies) aren't held off steep ground. A
+  terrain made only of 1-unit points over a large area makes a large land file (about 3.2 KB a 40-unit square).
 - **Paths are looks.** A path has no floor or wall of its own and isn't a navigation mesh: the hero walks over it as
   over the ground. It lies on the level's floor, not on the user's solids (a box on a path stands on it). A very
   sharp bend folds its inner side.

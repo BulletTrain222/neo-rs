@@ -78,6 +78,8 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
+use crate::terrain::Terrain;
+
 /// The first line of every file; the number is the format's version.
 pub const HEADER: &str = "neo-rs level 1";
 
@@ -1041,11 +1043,61 @@ pub fn land_height(hills: &[Hill], x: f32, z: f32) -> f32 {
 }
 
 pub fn land_normal(hills: &[Hill], x: f32, z: f32) -> Vec3 {
-    const E: f32 = 0.05;
-    let gx = (land_height(hills, x + E, z) - land_height(hills, x - E, z)) / (2.0 * E);
-    let gz = (land_height(hills, x, z + E) - land_height(hills, x, z - E)) / (2.0 * E);
-    let l = (gx * gx + 1.0 + gz * gz).sqrt();
-    [-gx / l, 1.0 / l, -gz / l]
+    Land { hills, terrain: None }.normal(x, z)
+}
+
+/// Land is too steep to walk up where its normal's height is under this (about 35 degrees): past the ground the game
+/// still lets the hero jump from (SPEC-0033 Behavior 50's walkable ground, normal y at least 0.82).
+pub const LAND_STEEP: f32 = 0.82;
+
+/// A user's world's land: the floor raised and lowered by its hills and its sculpted terrain (docs/EDITOR-ROADMAP.md
+/// part 32), which add up where they meet.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Land<'a> {
+    pub hills: &'a [Hill],
+    pub terrain: Option<&'a Terrain>,
+}
+
+impl Land<'_> {
+    /// The ground's height at (x, z).
+    pub fn height(&self, x: f32, z: f32) -> f32 {
+        land_height(self.hills, x, z) + self.terrain.map_or(0.0, |t| t.height(x, z))
+    }
+
+    /// The ground's normal at (x, z), from the heights a little to each side.
+    pub fn normal(&self, x: f32, z: f32) -> Vec3 {
+        const E: f32 = 0.05;
+        let gx = (self.height(x + E, z) - self.height(x - E, z)) / (2.0 * E);
+        let gz = (self.height(x, z + E) - self.height(x, z - E)) / (2.0 * E);
+        let l = (gx * gx + 1.0 + gz * gz).sqrt();
+        [-gx / l, 1.0 / l, -gz / l]
+    }
+
+    /// Whether it is the flat floor all over (no hill that raises or lowers it, no terrain height).
+    pub fn is_flat(&self) -> bool {
+        self.hills.iter().all(Hill::is_rock) && self.terrain.is_none_or(Terrain::is_flat)
+    }
+
+    /// A step from `from` to `to` with its part up land too steep to walk taken away (`LAND_STEEP`), so the walker
+    /// goes along the slope instead (this build's own: the game's own levels wall their steep ground). Only a step
+    /// that would take the feet under the ground there is held. Returns whether it was.
+    pub fn hold(&self, from: Vec3, to: &mut Vec3) -> bool {
+        let n = self.normal(to[0], to[2]);
+        if n[1] >= LAND_STEEP || to[1] > self.height(to[0], to[2]) + 0.1 {
+            return false;
+        }
+        // Up the slope, along the ground.
+        let (gx, gz) = (-n[0], -n[2]);
+        let gl = gx.hypot(gz);
+        let (mx, mz) = (to[0] - from[0], to[2] - from[2]);
+        let up = (mx * gx + mz * gz) / gl.max(1e-6);
+        if gl < 1e-6 || up <= 0.0 {
+            return false;
+        }
+        to[0] = from[0] + mx - up * gx / gl;
+        to[2] = from[2] + mz - up * gz / gl;
+        true
+    }
 }
 
 /// A patch of a world's ground painted in one of the floor's looks (`GROUNDS`; this build's own): an oval, or with
@@ -1789,6 +1841,9 @@ pub struct Edits {
     /// The names the user gave animations, by whose they are (None the hero, else an added character) and name: the
     /// animation's number (`animname` lines).
     pub anim_names: BTreeMap<(Option<u32>, String), u32>,
+    /// A user's world's sculpted ground (`terrain CELL`, docs/EDITOR-ROADMAP.md part 32); its heights are in the land
+    /// file beside the level's (`Terrain::to_bytes`), which the app reads and writes.
+    pub terrain: Option<Terrain>,
 }
 
 /// A piece of the level's scenery mesh: its tree (0 the level tree, then the instances, in the
@@ -1856,7 +1911,7 @@ pub struct LineError {
 impl Edits {
     /// Nothing changed and nothing added.
     pub fn is_empty(&self) -> bool {
-        self.level.is_none() && self.start.is_none() && self.objects.is_empty() && self.scenery.is_empty() && self.pieces.is_empty()
+        self.level.is_none() && self.start.is_none() && self.objects.is_empty() && self.scenery.is_empty() && self.pieces.is_empty() && self.terrain.is_none()
     }
 
     /// The next free id for a new piece.
@@ -1914,6 +1969,9 @@ impl Edits {
             if let Some(h) = &level.haze {
                 let _ = writeln!(s, "{}", haze_text(h));
             }
+        }
+        if let Some(t) = &self.terrain {
+            let _ = writeln!(s, "terrain {}", t.cell);
         }
         if let Some(start) = &self.start {
             let _ = writeln!(s, "start{}", place_text(start, false));
@@ -2589,6 +2647,17 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
             let pack: u32 = c.number("the disc world whose land it is built on")?;
             c.end()?;
             edits.level.get_or_insert_with(NewLevel::default).base = Some(pack);
+        }
+        "terrain" => {
+            let cell: f32 = c.number("how far apart the terrain's points are")?;
+            c.end()?;
+            if !crate::terrain::CELLS.contains(&cell) {
+                return Err(format!("a terrain's points are 1, 2, 4 or 8 units apart, not {cell}"));
+            }
+            if edits.terrain.is_some() {
+                return Err("the world has a terrain line already".into());
+            }
+            edits.terrain = Some(Terrain::new(cell));
         }
         "light" => {
             let pack: u32 = c.number("the disc world whose lights it takes")?;
@@ -3803,22 +3872,22 @@ pub fn slope_degrees(h: f32, d: f32) -> f32 {
 }
 
 impl Hill {
-    /// A rock's place: on the ground under its middle (the hills', `land_height`), turned by its yaw only.
-    pub fn rock_place(&self, hills: &[Hill]) -> Place {
+    /// A rock's place: on the ground under its middle (the hills' and the terrain's, `Land`), turned by its yaw only.
+    pub fn rock_place(&self, land: Land) -> Place {
         let [x, _, z] = self.place.at;
-        Place { at: [x, land_height(hills, x, z), z], turn: [self.place.turn[0], 0.0, 0.0], size: self.place.size.map(f32::abs) }
+        Place { at: [x, land.height(x, z), z], turn: [self.place.turn[0], 0.0, 0.0], size: self.place.size.map(f32::abs) }
     }
 
     /// How far under its place a rock's sides reach: half a unit under the lowest ground under its footprint (its
     /// corners, its sides' middles and its middle), so no gap shows on a slope.
-    pub fn rock_foot(&self, hills: &[Hill]) -> f32 {
-        let p = self.rock_place(hills);
+    pub fn rock_foot(&self, land: Land) -> f32 {
+        let p = self.rock_place(land);
         let [w, _, d] = p.size;
         let mut low = p.at[1];
         for i in 0..3 {
             for j in 0..3 {
                 let q = p.point([(i as f32 - 1.0) * w * 0.5, 0.0, (j as f32 - 1.0) * d * 0.5]);
-                low = low.min(land_height(hills, q[0], q[2]));
+                low = low.min(land.height(q[0], q[2]));
             }
         }
         low - p.at[1] - 0.5
@@ -3847,16 +3916,16 @@ impl Hill {
 
 /// The push boxes of a user's world's rocks (`Hill::is_rock`), met as the solids' are: their blocks; steps are met as
 /// the ramp under them, as the solid steps are.
-pub fn rock_boxes(hills: &[Hill]) -> Vec<BoxShape> {
+pub fn rock_boxes(land: Land) -> Vec<BoxShape> {
     let mut out = Vec::new();
-    for r in hills.iter().filter(|h| h.is_rock()) {
-        let p = r.rock_place(hills);
+    for r in land.hills.iter().filter(|h| h.is_rock()) {
+        let p = r.rock_place(land);
         if r.shape == ROCK_SHAPES + 3 {
             out.extend(Solid { shape: Shape::Ramp, place: p, invisible: false }.boxes());
             continue;
         }
         let [x, y, z] = p.axes();
-        for (lo, hi) in r.rock_blocks(r.rock_foot(hills)) {
+        for (lo, hi) in r.rock_blocks(r.rock_foot(land)) {
             out.push(BoxShape { origin: p.point(lo), axes: [y, x, z], extents: [hi[1] - lo[1], hi[0] - lo[0], hi[2] - lo[2]] });
         }
     }
@@ -4482,6 +4551,15 @@ pub fn check(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>) {
     if let Some(b) = edits.level.as_ref().and_then(|l| l.base) {
         if !user_world {
             out.push(Problem { line: 1, error: true, message: format!("only one of the user's worlds is built on a disc world's land (base {b}); this is a world of the disc") });
+        }
+    }
+    // Sculpted ground: only a flat world of the user's has it.
+    if edits.terrain.is_some() {
+        let line = text.lines().position(|l| l.trim_start().starts_with("terrain ")).map_or(1, |k| k + 1);
+        if !user_world {
+            out.push(Problem { line, error: false, message: "the terrain is in a world of the disc; only the user's own worlds' floor is sculpted (it is kept but not made)".into() });
+        } else if let Some(b) = edits.level.as_ref().and_then(|l| l.base) {
+            out.push(Problem { line, error: false, message: format!("the world is built on world {b}'s land, which has its own ground: the terrain is kept but not made") });
         }
     }
     out.sort_by_key(|p| (p.line, !p.error));
@@ -6267,14 +6345,14 @@ hill 5 steps at 0 0 50 size 4 2 6
         let hills: Vec<Hill> = e.pieces.values().filter_map(|p| if let Piece::Hill(h) = p { Some(*h) } else { None }).collect();
         // Rock doesn't raise the ground; it stands on it: the cliff's top is 6 over the round hill's 4.
         assert!(near(land_height(&hills, 0.0, 0.0), 4.0));
-        let boxes = rock_boxes(&hills);
+        let boxes = rock_boxes(Land { hills: &hills, terrain: None });
         let top = |x: f32, z: f32| boxes.iter().filter_map(|b| box_top(b, x, z)).map(|t| t.0).fold(f32::MIN, f32::max);
         assert!(near(top(0.0, 0.0), 10.0));
         // Turned a quarter: its 10 wide runs along z, its 8 deep along x.
         assert!(near(top(0.0, 4.5), 10.0) && top(4.5, 0.0) == f32::MIN);
         // Its sides reach under the slope of the hill it stands on.
         let cliff = hills[1];
-        assert!(cliff.rock_foot(&hills) < -0.5);
+        assert!(cliff.rock_foot(Land { hills: &hills, terrain: None }) < -0.5);
         // The cave: walked into on the ground under its roof, closed at its end; the tunnel open right through.
         let free = |p: [f32; 3]| {
             let mut q = p;
@@ -6290,6 +6368,54 @@ hill 5 steps at 0 0 50 size 4 2 6
         assert!(problems.iter().any(|p| p.message.contains("opening")), "{problems:?}");
         let (_, problems) = check("neo-rs level 1\nhill 1 cliff size 12 4 16\n", 1077, false);
         assert!(problems.iter().any(|p| p.message.contains("world of the disc")), "{problems:?}");
+    }
+
+    #[test]
+    fn terrain_adds_to_the_hills_carries_rocks_and_holds_steps_up_steep_ground() {
+        use crate::terrain::Brush;
+        let (mut e, errors) = Edits::parse("neo-rs level 1\nname \"Vale\"\nterrain 2\nhill 1 round at 0 0 0 size 20 3 20\nhill 2 cliff at 30 0 0 size 6 4 6\n");
+        assert_eq!(errors, vec![]);
+        assert!(e.write().contains("sky 1\nterrain 2\n") && !e.is_empty());
+        assert!(!Edits::parse("neo-rs level 1\nterrain 3\n").1.is_empty());
+        assert!(!Edits::parse("neo-rs level 1\nterrain 2\nterrain 4\n").1.is_empty());
+        assert!(!Edits { terrain: Some(Terrain::new(2.0)), ..Default::default() }.is_empty());
+        let t = e.terrain.as_mut().unwrap();
+        // A raised ring of ground: the hill's 3 and the terrain's 2 add up.
+        for _ in 0..2 {
+            t.sculpt(Brush::Raise, 0.0, 0.0, 40.0, 1.0, 0.0);
+            t.sculpt(Brush::Raise, 30.0, 0.0, 10.0, 1.0, 0.0);
+        }
+        let hills: Vec<Hill> = e.pieces.values().filter_map(|p| if let Piece::Hill(h) = p { Some(*h) } else { None }).collect();
+        let land = Land { hills: &hills, terrain: e.terrain.as_ref() };
+        assert!(near(land.height(0.0, 0.0), 5.0) && !land.is_flat());
+        assert!(Land { hills: &hills[1..], terrain: None }.is_flat());
+        // The cliff stands on the terrain under it (its own raise and the wide one's edge).
+        let rock = hills[1].rock_place(land);
+        assert!(rock.at[1] > 2.0 && near(rock.at[1], land.height(30.0, 0.0)));
+        assert!(rock_boxes(land).iter().any(|b| box_top(b, 30.0, 0.0).is_some_and(|t| near(t.0, rock.at[1] + 4.0))));
+        // A wall of ground 10 high over 4 units: a step up it is turned along it; a step down it, along it, or
+        // over it in the air isn't.
+        let mut w = Terrain::new(1.0);
+        for i in -20..=20 {
+            for j in 0..=40 {
+                w.set_point(i, j, (j as f32 - 20.0).clamp(0.0, 4.0) * 2.5);
+            }
+        }
+        let wall = Land { hills: &[], terrain: Some(&w) };
+        assert!(wall.normal(0.0, 22.0)[1] < LAND_STEEP && wall.normal(0.0, 10.0)[1] > 0.99);
+        let mut up = [0.3, 0.0, 20.5];
+        assert!(wall.hold([0.0, 0.0, 19.9], &mut up) && near(up[2], 19.9) && near(up[0], 0.3));
+        let mut down = [0.0, 10.0, 21.0];
+        assert!(!wall.hold([0.0, 10.0, 21.6], &mut down));
+        let mut air = [0.0, 9.0, 21.0];
+        assert!(!wall.hold([0.0, 9.0, 20.4], &mut air));
+        let mut flat = [0.0, 0.0, 10.5];
+        assert!(!wall.hold([0.0, 0.0, 10.0], &mut flat));
+        // Terrain only in a flat world of the user's.
+        let (_, problems) = check("neo-rs level 1\nterrain 2\n", 1077, false);
+        assert!(problems.iter().any(|p| p.message.contains("terrain is in a world of the disc") && !p.error), "{problems:?}");
+        let (_, problems) = check("neo-rs level 1\nname \"On\"\nbase 1077\nterrain 2\nstart at 0 0 0\n", 91000, true);
+        assert!(problems.iter().any(|p| p.message.contains("own ground") && p.line == 4), "{problems:?}");
     }
 
     #[test]

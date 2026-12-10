@@ -1278,7 +1278,7 @@ fn main() {
             .after(dev_menu::free_camera)
             .after(level_editor::editor_keys),
     );
-    app.add_systems(Update, (level_editor::sync_solids, level_editor::sync_paths, added_view::sync_added_models, added_view::sync_chests, added_view::sync_user_breakables, added_view::sync_line_sources, quest_view::sync_land, quest_view::sync_water).after(step_sim));
+    app.add_systems(Update, (level_editor::sync_solids, level_editor::sync_paths, added_view::sync_added_models, added_view::sync_chests, added_view::sync_user_breakables, added_view::sync_line_sources, quest_view::sync_land, quest_view::sync_terrain, quest_view::sync_water).after(step_sim));
     app.add_systems(Update, quest_view::sync_falls.after(step_sim));
     app.add_systems(PostUpdate, quest_view::light_lamps.after(bevy::transform::TransformSystems::Propagate));
     app.add_systems(Update, (quest_view::sync_rocks, quest_view::sync_paint).after(step_sim));

@@ -301,6 +301,20 @@ pub(crate) enum Hit {
     Anim(AnimBox),
     /// The Timeline's parts (timeline.rs).
     Tl(timeline::TlHit),
+    /// The Terrain section's and the Scene bar's sculpting buttons (part 32).
+    Sculpt(SculptHit),
+}
+
+/// A sculpting button: sculpting on or off, a brush (`Brush::ALL`), the size, the strength, the terrain's spacing, and
+/// the sculpted ground taken away.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum SculptHit {
+    On,
+    Brush(usize),
+    Size,
+    Strength,
+    Spacing,
+    Flat,
 }
 
 /// A text the panels keep up to date.
@@ -389,6 +403,9 @@ pub(crate) enum Txt {
     Anim(AnimBox),
     /// The animations a character (false) or the hero (true) has.
     AnimHas(bool),
+    /// A sculpting button's words, and the Terrain section's help.
+    Sculpt(SculptHit),
+    SculptHelp,
 }
 
 /// A part shown, hidden or moved.
@@ -409,6 +426,8 @@ pub(crate) enum Bit {
     Event,
     TargetRow,
     World,
+    /// The Terrain section (nothing picked, in a world of the user's with a flat floor; part 32).
+    Terrain,
     TestRow(usize),
     TestEmpty,
     ActRow(usize),
@@ -611,7 +630,7 @@ fn field_of(i: usize) -> Field {
 }
 
 /// A number as a field shows it: to three places, without the zeros after them.
-fn number(v: f32) -> String {
+pub(crate) fn number(v: f32) -> String {
     let s = format!("{v:.3}");
     let s = s.trim_end_matches('0').trim_end_matches('.');
     if s == "-0" { "0".to_string() } else { s.to_string() }
@@ -724,6 +743,7 @@ pub(crate) fn spawn(commands: &mut Commands) {
                 button(r, "Snap", Hit::Snap, None);
                 button(r, "", Hit::Angle, Some(Txt::Angle));
                 button(r, "Measure  M", Hit::Measure, None);
+                button(r, "Sculpt  T", Hit::Sculpt(SculptHit::On), None);
                 r.spawn(Node { width: px(10), ..default() });
                 button(r, "Piece ids", Hit::Ids, None);
                 button(r, "", Hit::Hidden, Some(Txt::Hidden));
@@ -894,6 +914,43 @@ pub(crate) fn spawn(commands: &mut Commands) {
                     t.spawn(line()).with_children(|r| {
                         button(r, "Start here", Hit::WorldStart, None);
                     });
+                });
+                // The ground's sculpting (part 32, as Unity's Terrain's Paint Terrain tools): on, the brush, its size and
+                // strength, the points' spacing, and the sculpted ground taken away.
+                body.spawn((Node { flex_direction: FlexDirection::Column, row_gap: px(3), margin: UiRect::top(px(8)), ..default() }, Bit::Terrain)).with_children(|t| {
+                    t.spawn((Node { height: px(22), flex_direction: FlexDirection::Row, align_items: AlignItems::Center, padding: UiRect::left(px(6)), ..default() }, BackgroundColor(TAB))).with_children(|h| {
+                        h.spawn((Text::new("Terrain"), font(13.0), TextColor(TEXT), TextLayout::no_wrap()));
+                    });
+                    let line = || Node { height: px(22), flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(6), ..default() };
+                    let label = |r: &mut ChildSpawnerCommands, s: &str| {
+                        r.spawn((Text::new(s.to_string()), font(12.0), TextColor(TEXT), TextLayout::no_wrap(), Node { width: px(62), flex_shrink: 0.0, ..default() }));
+                    };
+                    t.spawn(line()).with_children(|r| {
+                        label(r, "Sculpt");
+                        button(r, "", Hit::Sculpt(SculptHit::On), Some(Txt::Sculpt(SculptHit::On)));
+                    });
+                    for row in [0..3, 3..5] {
+                        t.spawn(line()).with_children(|r| {
+                            label(r, if row.start == 0 { "Brush" } else { "" });
+                            for (k, b) in neopets_sim::terrain::Brush::ALL.iter().enumerate().filter(|(k, _)| row.contains(k)) {
+                                let name = b.name();
+                                let word = format!("{}{}", name[..1].to_uppercase(), &name[1..]);
+                                button(r, &word, Hit::Sculpt(SculptHit::Brush(k)), None);
+                            }
+                        });
+                    }
+                    t.spawn(line()).with_children(|r| {
+                        label(r, "Size");
+                        button(r, "", Hit::Sculpt(SculptHit::Size), Some(Txt::Sculpt(SculptHit::Size)));
+                        label(r, "Strength");
+                        button(r, "", Hit::Sculpt(SculptHit::Strength), Some(Txt::Sculpt(SculptHit::Strength)));
+                    });
+                    t.spawn(line()).with_children(|r| {
+                        label(r, "Spacing");
+                        button(r, "", Hit::Sculpt(SculptHit::Spacing), Some(Txt::Sculpt(SculptHit::Spacing)));
+                        button(r, "Flatten all", Hit::Sculpt(SculptHit::Flat), None);
+                    });
+                    t.spawn((Text::new(""), font(11.0), TextColor(DIM), Txt::SculptHelp));
                 });
                 // A solid's settings: whether it is drawn in the game (as Unity's Mesh Renderer, which a collider keeps
                 // working without).
@@ -3116,7 +3173,42 @@ pub fn ui_input(
             }
         }
         Hit::ModelSolid => next_solid(&mut ed, play),
+        Hit::Sculpt(s) => sculpt_click(&mut ed, play, s, keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight])),
         Hit::Pane(_) | Hit::Folder(_) | Hit::Tile(_) | Hit::Star(_) | Hit::Tl(_) => {}
+    }
+}
+
+/// A sculpting button clicked (part 32): sculpting on or off, a brush picked, the size, strength or spacing the next
+/// in turn (Shift: the one before), or the sculpted ground taken away.
+fn sculpt_click(ed: &mut Editor, play: &mut crate::play::Play, s: SculptHit, back: bool) {
+    let step = |list: &[f32], now: f32| -> f32 {
+        let k = list.iter().position(|v| *v >= now - 1e-4).unwrap_or(list.len() - 1);
+        if back { list[k.saturating_sub(1)] } else { list[(k + 1).min(list.len() - 1)] }
+    };
+    match s {
+        SculptHit::On => crate::level_editor::sculpt_toggle(ed),
+        SculptHit::Brush(k) => {
+            ed.sculpt.brush = neopets_sim::terrain::Brush::ALL[k.min(4)];
+            if !ed.sculpt.on {
+                crate::level_editor::sculpt_toggle(ed);
+            }
+        }
+        SculptHit::Size => {
+            ed.sculpt.size = step(&crate::level_editor::SCULPT_SIZES, ed.sculpt.size);
+            let v = number(ed.sculpt.size);
+            ed.say(format!("The brush reaches {v} units from its middle"));
+        }
+        SculptHit::Strength => {
+            ed.sculpt.strength = step(&crate::level_editor::SCULPT_STRENGTHS, ed.sculpt.strength);
+            let v = number(ed.sculpt.strength);
+            ed.say(format!("The brush's strength is {v}"));
+        }
+        SculptHit::Spacing => {
+            let now = ed.edits.terrain.as_ref().map_or(ed.sculpt.cell, |t| t.cell);
+            let c = step(&neopets_sim::terrain::CELLS, now);
+            ed.respace(play, c);
+        }
+        SculptHit::Flat => ed.flatten_all(play),
     }
 }
 
@@ -3538,6 +3630,27 @@ pub fn ui_show(
             }
             Txt::Note => (ed.note.clone(), TEXT),
             Txt::GridStep => (format!("Step {}", number(ed.grid.step)), TEXT),
+            Txt::Sculpt(s) => (
+                match s {
+                    SculptHit::On => (if ed.sculpt.on { "On (drag in the view)" } else { "Off" }).to_string(),
+                    SculptHit::Size => number(ed.sculpt.size),
+                    SculptHit::Strength => number(ed.sculpt.strength),
+                    SculptHit::Spacing => format!("{} apart", number(ed.edits.terrain.as_ref().map_or(ed.sculpt.cell, |t| t.cell))),
+                    _ => String::new(),
+                },
+                TEXT,
+            ),
+            Txt::SculptHelp => (
+                format!(
+                    "{} Shift: Raise lowers and Lower raises. Flatten draws to the height where the stroke began; Noise roughens. Size and Strength: click for more, Shift+click less.",
+                    match &ed.edits.terrain {
+                        Some(t) if !t.is_flat() => "Sculpted ground.",
+                        Some(_) => "Flat (sculpted back to the floor).",
+                        None => "Not sculpted yet: the first stroke starts it.",
+                    }
+                ),
+                DIM,
+            ),
             Txt::Angle => (format!("Turns {}", number(ed.grid.angle)), TEXT),
             Txt::Copies => match &ed.ev_typing {
                 Some((EvField::Copies, text)) => (typing_shown(text), Color::WHITE),
@@ -3934,6 +4047,9 @@ pub fn ui_show(
         let pressed = |on: bool| if on { BUTTON_ON } else if hover { BUTTON_HOVER } else { BUTTON };
         let c = match *h {
             Hit::Pane(_) | Hit::Folder(_) | Hit::Tile(_) | Hit::Tl(_) => continue,
+            Hit::Sculpt(SculptHit::On) => pressed(ed.sculpt.on),
+            Hit::Sculpt(SculptHit::Brush(k)) => pressed(ed.sculpt.on && ed.sculpt.brush as usize == k),
+            Hit::Sculpt(_) => pressed(false),
             Hit::Tool(t) => pressed(ed.tool == t),
             Hit::Help => pressed(ed.help),
             Hit::Hidden => pressed(ed.show_hidden),
@@ -4052,6 +4168,7 @@ pub fn ui_show(
             Bit::Check => on == Some(true),
             Bit::Event => event.is_some(),
             Bit::World => ed.selected.is_none() && crate::play::quests::is_user_world(ed.pack),
+            Bit::Terrain => ed.selected.is_none() && ed.can_sculpt(),
             Bit::TargetRow => event.is_some_and(|e| matches!(e.trigger, Trigger::Talk(_) | Trigger::Pickup(_) | Trigger::Defeat(_) | Trigger::Broken(_) | Trigger::Cleared { .. } | Trigger::Bought(_))),
             Bit::TestRow(k) => event.is_some_and(|e| k < e.tests.len()),
             Bit::TestEmpty => event.is_some_and(|e| e.tests.is_empty()),
