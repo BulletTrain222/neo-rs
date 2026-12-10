@@ -357,7 +357,8 @@ impl Cut {
 /// ending). Won, he comes back, to point `back` (0 the start; None where he stood), the boss is gone for good in this
 /// saved game and the `defeat ID` events run. With `kit` the fight is played with the game's own things for that point
 /// of the story (and he comes back as he went); else with his own, and he keeps what is left. `hidden` until an event
-/// shows it.
+/// shows it. A fight that ends without a win runs the `lost ID` events (part 55). The Cloud Beast (`cloud`) has no arena
+/// of its own (SPEC-0062): it is fought here, where it stands, on six points (`cloud_ring`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Boss {
     pub fight: u32,
@@ -368,8 +369,40 @@ pub struct Boss {
     pub hidden: bool,
 }
 
-/// The boss fights a `boss` line names: this build's own words for the game's fights that end in a boss's defeat.
-pub const BOSS_FIGHTS: [&str; 10] = ["juppie1", "gnarfas", "serpent", "knight", "juppie3", "ixi", "king", "gelert", "draik", "sisters"];
+/// The boss fights a `boss` line names: this build's own words for the game's fights that end in a boss's defeat. Part
+/// 55 added the Cloud Beast (fought where it stands), the Darkest Faerie's final fight, Queen Fyora's chamber and the
+/// Meridell arena's five rounds.
+pub const BOSS_FIGHTS: [&str; 18] = [
+    "juppie1", "gnarfas", "serpent", "knight", "juppie3", "ixi", "king", "gelert", "draik", "sisters", "cloud", "darkest", "fyora", "arena1", "arena2", "arena3", "arena4", "arena5",
+];
+
+/// Whether boss fight `fight` is fought in the world its boss stands in, not in an arena of the disc: only the Cloud
+/// Beast's, which has no arena (SPEC-0062: no placed encounter; SPEC-0010 Arena: any six points will do).
+pub fn boss_fought_here(fight: u32) -> bool {
+    BOSS_FIGHTS.get(fight as usize) == Some(&"cloud")
+}
+
+/// How far the Cloud Beast's six points lie from their middle, and its middle from the boss, when the world has no
+/// point pieces 101 to 106 (this build's own; SPEC-0010's test setup watches from about 20 units).
+pub const CLOUD_RING: f32 = 20.0;
+
+/// The Cloud Beast's six points round a boss piece with no point pieces 101 to 106 (SPEC-0010 Arena: "a synthetic ring
+/// of six points with position and facing also works"): on a ring of radius `CLOUD_RING` whose middle lies
+/// `CLOUD_RING` ahead of the boss, the first at the boss's place, then every 60 degrees, each facing the middle.
+pub fn cloud_ring(place: &Place) -> [([f32; 3], [f32; 3]); 6] {
+    let f = place.axes()[2];
+    let l = f[0].hypot(f[2]).max(1e-6);
+    let f = [f[0] / l, 0.0, f[2] / l];
+    let at = place.at;
+    let middle = [at[0] + f[0] * CLOUD_RING, at[1], at[2] + f[2] * CLOUD_RING];
+    // The way from the middle to the first point (the boss), turned by 60 degrees a point.
+    let a0 = (-f[0]).atan2(-f[2]);
+    std::array::from_fn(|k| {
+        let a = a0 + k as f32 * std::f32::consts::FRAC_PI_3;
+        let d = [a.sin(), 0.0, a.cos()];
+        ([middle[0] + d[0] * CLOUD_RING, at[1], middle[2] + d[2] * CLOUD_RING], [-d[0], 0.0, -d[2]])
+    })
+}
 /// How near the hero comes before a boss fight starts, when the line doesn't say; and the most it can be.
 pub const BOSS_NEAR: f32 = 8.0;
 pub const BOSS_NEAR_MOST: f32 = 50.0;
@@ -10032,8 +10065,8 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
             }
         }
         if let Trigger::Won(t) | Trigger::Lost(t) = e.trigger {
-            if !is(t, &GAME_WORDS) {
-                err(&mut out, id, format!("event {id} waits for game {t} to end, but {} (won and lost name a wheel, trial, find, targets, delivery or shrine line)", what(t)));
+            if !is(t, &GAME_WORDS) && !is(t, &["boss"]) {
+                err(&mut out, id, format!("event {id} waits for game {t} to end, but {} (won and lost name a wheel, trial, find, targets, delivery or shrine line, or a boss)", what(t)));
             }
         }
         if let Trigger::Dug(t) = e.trigger {
@@ -10297,6 +10330,14 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
             Piece::Boss(b) if b.near == 0.0 && !events.iter().any(|(_, e)| e.actions.contains(&Action::Fight(id))) => {
                 warn(&mut out, id, format!("boss {id} starts only by a fight action (near 0), and no event has fight {id}"))
             }
+            // The Cloud Beast is fought here (part 55): one to a world (its companion is found by its world), and with
+            // the hero's own things.
+            Piece::Boss(b) if boss_fought_here(b.fight) && edits.pieces.iter().any(|(&o, p)| o < id && matches!(p, Piece::Boss(x) if boss_fought_here(x.fight))) => {
+                err(&mut out, id, format!("boss {id} is a second Cloud Beast in this world (one stands in a world at a time)"))
+            }
+            Piece::Boss(b) if boss_fought_here(b.fight) && b.kit => {
+                warn(&mut out, id, format!("boss {id}'s kit does nothing: the Cloud Beast is fought here, with the hero's own things"))
+            }
             Piece::Hazard(h) => {
                 if let Some(m) = h.model.filter(|&m| !is(m, &["model"])) {
                     err(&mut out, id, format!("hazard {id} carries {m}, but {} (model names an added model)", what(m)));
@@ -10553,6 +10594,49 @@ event 8 enter do fight 1
             assert!(!errors.is_empty(), "{bad}");
         }
         assert_eq!(piece_word(&Piece::Boss(Boss { fight: 0, place: Place::default(), near: 0.0, back: None, kit: false, hidden: false })), "boss");
+        // Part 55: the new fights, lost and won naming a boss, one Cloud Beast to a world, and its kit doing nothing.
+        let text = "neo-rs level 1
+boss 1 cloud kit at 0 0 0
+boss 2 darkest near 0 at 0 0 30
+boss 3 fyora kit at 20 0 30
+boss 4 arena5 back 0 at -20 0 30
+boss 5 cloud at 40 0 0
+event 6 lost 2 do fight 2
+event 7 won 4 do text \"Champion!\"
+event 8 lost 9 do heal
+point 9 at 0 0 -5
+";
+        let (edits, errors) = Edits::parse(text);
+        assert!(errors.is_empty(), "{errors:?}");
+        let fight = |id: u32| match edits.pieces.get(&id) {
+            Some(Piece::Boss(b)) => BOSS_FIGHTS[b.fight as usize],
+            _ => "",
+        };
+        assert_eq!([fight(1), fight(2), fight(3), fight(4), fight(5)], ["cloud", "darkest", "fyora", "arena5", "cloud"]);
+        assert!(boss_fought_here(BOSS_FIGHTS.iter().position(|w| *w == "cloud").unwrap() as u32));
+        assert!(!(0..BOSS_FIGHTS.len() as u32).any(|k| boss_fought_here(k) && BOSS_FIGHTS[k as usize] != "cloud"));
+        assert_eq!(Edits::parse(&edits.write()).0.pieces, edits.pieces);
+        let (_, problems) = check(text, 91000, true);
+        let said = |p: &str| problems.iter().any(|q| q.message.contains(p));
+        assert!(said("boss 5 is a second Cloud Beast in this world"), "{problems:?}");
+        assert!(!said("boss 1 is a second"), "{problems:?}");
+        assert!(said("boss 1's kit does nothing"), "{problems:?}");
+        assert!(!said("boss 3's kit"), "{problems:?}");
+        assert!(!problems.iter().any(|q| q.message.starts_with("event 6") || q.message.starts_with("event 7")), "{problems:?}");
+        assert!(said("event 8 waits for game 9 to end, but piece 9 is a point"), "{problems:?}");
+        // The ring: the first point at the boss, the middle 20 ahead of it, every point 20 from the middle, facing it.
+        let ring = cloud_ring(&Place { at: [5.0, 2.0, 0.0], turn: [90.0, 0.0, 0.0], size: [1.0; 3] });
+        let ahead = Place { at: [5.0, 2.0, 0.0], turn: [90.0, 0.0, 0.0], size: [1.0; 3] }.axes()[2];
+        let middle = [5.0 + ahead[0] * CLOUD_RING, 2.0, ahead[2] * CLOUD_RING];
+        assert!((ring[0].0[0] - 5.0).abs() < 1e-4 && ring[0].0[2].abs() < 1e-4, "{ring:?}");
+        for (p, f) in ring {
+            let d = [middle[0] - p[0], middle[2] - p[2]];
+            assert!((d[0].hypot(d[1]) - CLOUD_RING).abs() < 1e-3 && p[1] == 2.0, "{ring:?}");
+            assert!((f[0] * d[0] + f[2] * d[1]) / CLOUD_RING > 0.999, "{ring:?}");
+        }
+        // Neighbours 60 degrees apart: as far apart as the ring is wide.
+        let gap = (ring[1].0[0] - ring[0].0[0]).hypot(ring[1].0[2] - ring[0].0[2]);
+        assert!((gap - CLOUD_RING).abs() < 1e-3, "{gap}");
     }
 
     #[test]
@@ -10800,7 +10884,7 @@ cut 4 at 900 0 900 size 2 2 2
             let w = line.split_whitespace().next().unwrap_or("");
             assert!(has(w), "the guide has no `{w}`");
         }
-        for w in ["boss", "kit", "cut", "emerge", "box", "cylinder", "talk", "talk town", "pickup", "defeat", "locked", "broken", "enter", "when", "timer", "flag", "value", "item", "money", "quest", "once", "after", "camera own", "camera off", "walks", "solid box", "solid off", "invisible", "loop", "key", "base", "own", "node", "ask", "then", "emote", "hero", "town", "spawner", "cleared", "alive", "hp", "drop", "alarm", "stays", "waves", "rest", "every", "shop", "price", "stock", "keeper", "times", "bought", "animname", "look ID", "hazard", "died", "died spare", "deadly", "cycle", "swing", "knock", "musiczone", "music back", "music off", "sting", "bank", "stop", "wheel", "trial", "find", "targets", "delivery", "copy", "finish", "things", "spots", "hits", "won", "lost", "clock", "score", "used", "mote", "element", "ladder", "climbwall", "ceiling", "ledge", "grabline", "anchor", "climb ladder", "mover", "slide", "turn", "swing", "pause", "smooth", "animate", "animate object", "block", "room", "plate", "hitswitch", "statue", "step", "gate", "seconds", "by", "reaction", "idle", "react", "switched", "switch", "facing", "flip", "lightzone", "sun", "ambient", "flow", "sky PACK", "dig", "dug", "map", "taken", "book", "sign", "reach", "press", "clock colour", "bar off", "message off", "mapicon", "touch", "exit", "credits", "campaign", "petpet", "shrine", "need", "players"] {
+        for w in ["boss", "kit", "cut", "emerge", "box", "cylinder", "talk", "talk town", "pickup", "defeat", "locked", "broken", "enter", "when", "timer", "flag", "value", "item", "money", "quest", "once", "after", "camera own", "camera off", "walks", "solid box", "solid off", "invisible", "loop", "key", "base", "own", "node", "ask", "then", "emote", "hero", "town", "spawner", "cleared", "alive", "hp", "drop", "alarm", "stays", "waves", "rest", "every", "shop", "price", "stock", "keeper", "times", "bought", "animname", "look ID", "hazard", "died", "died spare", "deadly", "cycle", "swing", "knock", "musiczone", "music back", "music off", "sting", "bank", "stop", "wheel", "trial", "find", "targets", "delivery", "copy", "finish", "things", "spots", "hits", "won", "lost", "clock", "score", "used", "mote", "element", "ladder", "climbwall", "ceiling", "ledge", "grabline", "anchor", "climb ladder", "mover", "slide", "turn", "swing", "pause", "smooth", "animate", "animate object", "block", "room", "plate", "hitswitch", "statue", "step", "gate", "seconds", "by", "reaction", "idle", "react", "switched", "switch", "facing", "flip", "lightzone", "sun", "ambient", "flow", "sky PACK", "dig", "dug", "map", "taken", "book", "sign", "reach", "press", "clock colour", "bar off", "message off", "mapicon", "touch", "exit", "credits", "campaign", "petpet", "shrine", "need", "darkest", "fyora", "arena1", "arena5", "cloud", "players"] {
             assert!(has(w), "the guide has no `{w}`");
         }
         // Each kind of action once, read back: a new kind has to be numbered here (the match has them all), then

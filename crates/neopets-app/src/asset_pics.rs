@@ -55,6 +55,8 @@ pub(crate) enum PicKey {
     Effect(i32),
     /// A world's ground texture (part 40): the world and its material group.
     Ground(u32, u32),
+    /// A piece of a world's scenery (part 56's kit pieces): the world, and the piece's tree, leaf and number.
+    Scenery(u32, u32, u32, u32),
 }
 
 /// The effect table and its sprite images, as the game has them (the effects' pictures are made from them).
@@ -67,7 +69,8 @@ impl PicKey {
             Thing::Model { pack, object } => Some(PicKey::Model(pack, object)),
             Thing::Character { region, ordinal } => Some(PicKey::Character(region, ordinal)),
             Thing::Item { id } => Some(PicKey::Item(id, here)),
-            Thing::Scenery { .. } | Thing::SceneryNear { .. } => None,
+            Thing::Scenery { pack, tree, leaf, piece } => Some(PicKey::Scenery(pack, tree, leaf, piece)),
+            Thing::SceneryNear { .. } => None,
         }
     }
 }
@@ -421,6 +424,8 @@ struct Cache {
     packs: VecDeque<Pack>,
     regions: VecDeque<RegionBytes>,
     boot: Option<(Vec<u8>, Vec<neopets_data::resource::Chunk>)>,
+    /// The worlds' scenes cut into pieces (part 56's kit pieces), the last few.
+    scenes: VecDeque<(u32, Arc<crate::level_editor::SceneModel>)>,
 }
 
 /// Kept: the last few read.
@@ -496,6 +501,25 @@ fn ground_of(disc: &mut Disc, index: &ArchiveIndex, cache: &mut Cache, pack: u32
 fn drawing(disc: &mut Disc, index: &ArchiveIndex, cache: &mut Cache, key: PicKey) -> Option<Drawing> {
     match key {
         PicKey::Ground(..) | PicKey::Effect(_) => None,
+        PicKey::Scenery(pack, tree, leaf, piece) => {
+            // The world's scene as an added copy is cut from (`added_view::read_scene`: its layers 0), its pieces cut.
+            if !cache.scenes.iter().any(|s| s.0 == pack) {
+                let m = {
+                    let (_, bytes, chain, _) = pack_of(disc, index, cache, pack)?;
+                    neopets_data::model::build_world_parts(bytes, chain, 0, false).ok()?
+                };
+                cache.scenes.push_back((pack, Arc::new(crate::level_editor::SceneModel::new(m))));
+                if cache.scenes.len() > 2 {
+                    cache.scenes.pop_front();
+                }
+            }
+            let scene = cache.scenes.iter().find(|s| s.0 == pack)?.1.clone();
+            let s = crate::added_view::scenery_source(&scene, &[neopets_sim::level_edit::SceneryKey { tree, leaf, piece }], None)?;
+            let m = (*s.model).clone();
+            let positions: Vec<Vec<[f32; 3]>> = m.parts.iter().map(|p| p.positions.clone()).collect();
+            let colours = m.parts.iter().map(|p| stored_colours(p, [1.0; 3])).collect::<Vec<_>>();
+            Some(Drawing { model: m, positions, colours, blend: false, size: [1.0; 3] })
+        }
         PicKey::Model(pack, object) => {
             let (_, bytes, chain, objects) = pack_of(disc, index, cache, pack)?;
             let o = objects.get(object as usize)?.as_ref()?;
@@ -1033,10 +1057,12 @@ mod tests {
     }
 
     #[test]
-    fn every_project_entry_but_scenery_has_a_picture_key() {
+    fn every_project_entry_but_scenery_near_a_point_has_a_picture_key() {
         assert_eq!(PicKey::of(&Thing::Model { pack: 909, object: 4 }, 1), Some(PicKey::Model(909, 4)));
         assert_eq!(PicKey::of(&Thing::Character { region: 910, ordinal: 3 }, 1), Some(PicKey::Character(910, 3)));
         assert_eq!(PicKey::of(&Thing::Item { id: 98 }, 934), Some(PicKey::Item(98, 934)));
-        assert_eq!(PicKey::of(&Thing::Scenery { pack: 909, tree: 0, leaf: 1, piece: 2 }, 1), None);
+        // A kit piece (part 56): one piece of a world's scenery; a copy of the pieces near a point has none.
+        assert_eq!(PicKey::of(&Thing::Scenery { pack: 909, tree: 0, leaf: 1, piece: 2 }, 1), Some(PicKey::Scenery(909, 0, 1, 2)));
+        assert_eq!(PicKey::of(&Thing::SceneryNear { pack: 909, at: [1.0, 2.0], radius: 3.0 }, 1), None);
     }
 }

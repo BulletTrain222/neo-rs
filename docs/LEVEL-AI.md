@@ -123,7 +123,23 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
   lists the meshes the world draws many times (only the first copy has pieces of its own: copy that one). A
   world's foliage (grass, bushes, the Farm Road's pines) is not scenery and is not listed. `at` puts the middle of the piece's
   bottom. Put a `solid` where it should stop the hero, or end the line with `solid box` (a box round what it draws,
-  as for a model).
+  as for a model). `--level-scenery PACK kits` lists the pieces read as kit pieces (below) with what their surfaces
+  are made of (`kits all`: every piece).
+- **Building kits** (part 56): `--level-catalog kit [PACK] [KIND]` lists each disc world's walls, floors, roofs,
+  fences and stairs as `kit PACK KIND scenery TREE LEAF PIECE about W x H x D, N there (AREA)` (or `kit PACK KIND
+  model OBJECT ...`), the most used of each kind first, at most 12 a kind. The disc names none of its pieces, so they
+  are found by their shapes (this build's own grouping, not the game's, and it errs: a banner or a drape can be a
+  wall, a bush's leaves a roof): a wall stands at least 2.5 high and is thin, its faces upright and filling its box
+  seen from the front (an arch, a frame or a beam doesn't); a fence is thin and from 0.6 to 2.5 high; a floor lies
+  flat and thin and covers its box seen from above; a roof slopes in a few planes over its whole box, with little
+  upright; stairs have three or more treads, each a step up and on from the one below. Put one in as `add ID scenery
+  PACK TREE LEAF PIECE at ... turn ... solid box` (a kit model: `add ID model PACK OBJECT ... solid box`, or leave
+  `solid` out when the catalogue marks the model `solid`): it is then solid by its box. W x H x D is its box: `at` is
+  the middle of its bottom, W along its own x and D along its own z, so two walls W wide stand W apart side by side,
+  a wall turned 90 runs along z, and a roof goes at the walls' height (`size` stretches it: a roof's box times its
+  size should cover the walls). Put a floor on the ground, not sunk into it (some are trays drawn at their box's
+  bottom; the hero steps up onto its box). Leave a gap of 3 or more between two walls for a door. `--level-check`
+  warns when a kit piece stops nothing. Market Town (684) has plain walls, floors and tiled roofs.
 - `add ID scenery PACK near X Z RADIUS at ... turn ... size ...`: a copy of every piece of that world's scenery within
   RADIUS (0.5 to 60) of the point X Z and no wider than twice RADIUS: a whole tree (its trunk, branches and every leaf
   layer), a rock with its moss. `at` puts the bottom of the lowest piece. A piece that fades at its edges (a leaf
@@ -465,14 +481,30 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
 - `boss ID FIGHT [near D] [back POINT] [kit] at X Y Z turn YAW 0 0 [hide]`: one of the game's boss fights. FIGHT is
   `juppie1` (the Juppie, Act 1), `gnarfas`, `serpent` (the Plague Serpent), `knight` (the Black Knight), `juppie3`
   (the Juppie, Act 3), `ixi` (the Ixi Chieftain, Act 3), `king` (the Werelupe King), `gelert` (the Gelert
-  Assassin), `draik` (the Undead Draik) or `sisters` (the Faerie Sisters). The boss stands still at its place (it
-  can't be hurt there) until the hero comes within D units (8 when left out; 0: only a `fight` action starts it).
-  Then the screen goes dark and the hero is in the boss's own arena of the disc, fighting it as the game does: the
-  arena's own scenes, cameras, music, walls and ending. Won, he comes back (to point POINT, 0 the start; without
-  `back`, where he stood), the boss is gone for good in this saved game, and the `defeat ID` events run. With `kit`
-  he fights with the game's own things for that point of the story and comes back as he went; without it he
-  takes his own things (bring a sword: `give`) and keeps what is left. Leaving the arena any other way brings him
-  back with no win. `hide`: not there until `show ID`.
+  Assassin), `draik` (the Undead Draik), `sisters` (the Faerie Sisters), `darkest` (the Darkest Faerie's final
+  fight), `fyora` (Queen Fyora's chamber: the trap, the Darkest Faerie's duel with Queen Fyora and the switch
+  puzzle), `arena1` to `arena5` (the Meridell arena's five rounds: the Rogue, the Ixi Henchman, Sludgy, the Skeleton
+  Fighter and the Werelupe Elite) or `cloud` (the Cloud Beast). Only the Cloud Beast is fought in the user's world;
+  every other fight is run by its own arena's scripts, so the boss only stands in the user's world and the fight is
+  a visit to its arena. The boss stands still at its place (it can't be
+  hurt there) until the hero comes within D units (8 when left out; 0: only a `fight` action starts it). Then the
+  screen goes dark and the hero is in the boss's own arena of the disc, fighting it as the game does: the arena's
+  own scenes, cameras, music, walls and ending. `darkest` is won by its finale, `fyora` by walking out of the hall
+  once the switches are solved, an `arena` round when its opponent falls (the arena's own result). Won, he comes
+  back (to point POINT, 0 the start; without `back`, where he stood), the boss is gone for good in this saved game,
+  and the `defeat ID` (and `won ID`) events run. With `kit` he fights with the game's own things for that point of
+  the story and comes back as he went; without it he takes his own things (bring a sword: `give`) and keeps what is
+  left. Lost (the game over, after its page) he comes back as the fight began, where he stood, with his things as
+  they were; an arena round's own loss (and win) brings him back with full health, as the arena's town does.
+  Leaving the arena any other way brings him back with no win. A fight that isn't won runs the `lost ID` events.
+  `cloud` is fought here, in this world, not in an arena (the game has no arena for it): the Cloud Beast (this
+  build's own stand-in body; the disc has none) floats at its place and moves between six points, the point pieces
+  101 to 106 when all six are in the world, else a ring of six 20 apart from a middle 20 ahead of the boss (its
+  place is the first point). It is beaten when its health runs out (12 of its own lightning bolts turned back by a
+  guard with the Fog Mote, item 166, in the shield word). The hero's death loses the fight with no game over: he is
+  back where he stood when it began, with the health he had then, the beast stands again, whole, and the `lost ID`
+  events run (not the `died` ones; a `kill` action's death is the game's own and ends the fight with no `lost`
+  events). One Cloud Beast to a world; `kit` does nothing for it. `hide`: not there until `show ID`.
 - `lamp ID [colour R G B] [strength S] [radius R] [off] at X Y Z`: a light (colour 0 to 255, 255 255 255 when left
   out; strength 0 to 12, 1; radius 1 to 120, 20). It lights what is within its radius: fully to half of it, fading
   to nothing at 0.9 of it; surfaces facing it take the most, so hang it a little above what it lights. Characters
@@ -565,7 +597,7 @@ Triggers (what sets it off):
   blow: one swing runs it once, however it goes in and out, and a shot or power that stays in it doesn't run it again. The area isn't solid; put a model in it to have something to
   hit.
 - `won ID`, `lost ID`: minigame ID (a `wheel`, `trial`, `find`, `targets`, `delivery` or `shrine`) ends won, or
-  lost.
+  lost; or boss fight ID (a `boss`) is won (as `defeat ID`), or ends without a win (lost, or left).
 - `used [ITEM]`: the hero uses an item (any, or item ITEM) from the quick items or the item screen, and the game's
   use goes through (a potion heals and one is taken). `used [ITEM] instead`: while the event can run (not spent,
   its tests holding), it takes the use instead of the game, as the game's own levels' use hooks do: nothing is used
@@ -1327,6 +1359,13 @@ ends a moment after the last command (or at `quit`). Pictures are PNG files; lin
 - The sound names (part 41): `sound name BANK CUE NAME` gives a sound your own name (nothing after the cue takes it
   away), `sound names` prints them, `sound play BANK CUE` plays one as the Sounds folder does (its bank read first;
   a hidden window has no sound, so it says "not started"). `musiczone` adds a music zone ahead of the camera.
+- Building kits (part 56): `kits` prints each world's kit the Project has read so far (`kit WORLD AREA: 3 walls, 1
+  floor, ...`; it reads the disc's worlds when the editor first opens, so `wait` before it); `project kits` (or
+  `project walls`, `project floors`, `project roofs`, `project fences`, `project stairs`) shows them, `add world
+  PACK` keeps one world's kit, and `add pick K` with `add choose` places one (solid by its box, snapped to the kit
+  piece near it). `kit snap` snaps the picked kit piece to the kit pieces near it now (as a move of it does: its
+  nearest corner, edge middle or top middle onto one of theirs within 1.25) and prints where it went; `kit snap
+  off` and `kit snap on` turn kit snapping off and on.
 - `climb ladder|wall|ceiling|ledge|line|anchor` (part 46): adds that climbing piece ahead of the camera, its front
   toward the camera (a wall, ceiling or ledge solid), as the + menu does.
 - `puzzle block|plate|hitswitch|statue|gate|reaction` (part 53): adds that puzzle piece ahead of the camera, as the

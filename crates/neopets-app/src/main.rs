@@ -3180,7 +3180,7 @@ fn step_sim(
         // A level editor's boss fight (docs/LEVEL-EDITOR.md, part 21): the developer menu's fight in the boss's own
         // arena, with this game waiting in it; when the fight is over, this game goes on.
         if let (Some(start), Some(archive)) = (play.play.fight_start.take(), archive.as_deref_mut()) {
-            let b = play::BOSSES[start.boss];
+            let b = start.start;
             match boss_fight(&mut archive.disc, &archive.index, &play.play, &b) {
                 Ok(new) => {
                     let home = std::mem::replace(&mut play.play, new);
@@ -7918,6 +7918,8 @@ fn play_trace(
     let hold: u64 = std::env::var("NEOPETS_TRACE_HOLD").ok().and_then(|v| v.parse().ok()).unwrap_or(10).min(240);
     let mice = std::env::var_os("NEOPETS_TRACE_MICE").is_some();
     let mut faerie_code = 0u8;
+    // NEOPETS_TRACE_FIGHT: the boss fights begun so far, and the ticks into the one running (part 55).
+    let (mut fight_no, mut fighting) = (0u32, None::<u32>);
     // NEOPETS_TRACE_PRESSES="a,b,...": attack press edges at these offsets of every 120 ticks
     // (the first held 10 ticks), for combos.
     let presses: Vec<u64> = std::env::var("NEOPETS_TRACE_PRESSES").unwrap_or_default().split(',').filter_map(|t| t.trim().parse().ok()).collect();
@@ -7946,6 +7948,8 @@ fn play_trace(
     let mut voices = std::env::var_os("NEOPETS_TRACE_VOICES").map(|_| audio_view::EffectsLink::default());
     // NEOPETS_TRACE_SPREAD: (ticks, sum of helper distances to player 1, sum between helpers, pairs, ticks on the same target).
     let mut spread: (u64, f64, f64, u64, u64) = (0, 0.0, 0.0, 0, 0);
+    // The added things' models and scenery copies read so far (`read_added_solids`).
+    let mut added_store = added_view::AddedModels::default();
     for _ in 0..ticks {
         // The duel trace ends once every enemy it found has been fought (after a 600-tick
         // grace for regions to load).
@@ -8638,6 +8642,58 @@ fn play_trace(
                 }
             }
         }
+        // NEOPETS_TRACE_FIGHT="n:what@t;..." (part 55): in the level editor's n-th boss fight of the trace (from 1), t
+        // ticks into it, `what` is done: `defeat` (the developer menu's defeat, again every 300 ticks while it runs),
+        // `die` (the hero's death, again every 300 ticks), `god` (god mode on) or `mortal` (off), `place x z` (the hero
+        // put there), `flag f` (story flag f set) (diagnostic).
+        // A fight begun again at once (a Cloud Beast's lost event's `fight`) starts its ticks again.
+        let ft = play.fight_ticks();
+        if ft.is_some_and(|t| fighting.map_or(true, |was| t < was)) {
+            fight_no += 1;
+            println!("      FIGHT {fight_no} begins on tick {}: {}", play.ticks, play.fight_report());
+        }
+        fighting = ft;
+        if let (Some(t), Ok(v)) = (ft, std::env::var("NEOPETS_TRACE_FIGHT")) {
+            for e in v.split(';') {
+                let Some((n, rest)) = e.split_once(':') else { continue };
+                let Some((what, at)) = rest.rsplit_once('@') else { continue };
+                let (Ok(n), Ok(at)) = (n.trim().parse::<u32>(), at.trim().parse::<u32>()) else { continue };
+                let mut words = what.split_whitespace();
+                let word = words.next().unwrap_or("");
+                let repeats = matches!(word, "defeat" | "die");
+                if n != fight_no || !(t == at || (repeats && t > at && (t - at) % 300 == 0)) {
+                    continue;
+                }
+                let nums: Vec<f32> = words.filter_map(|w| w.parse().ok()).collect();
+                match (word, nums.as_slice()) {
+                    ("defeat", _) => {
+                        let k = play.diag_defeat_bosses();
+                        println!("      FIGHT {n} tick {t}: developer defeat, {k} acted on; {}", play.fight_report());
+                    }
+                    ("die", _) => {
+                        let dead = play.diag_kill_hero();
+                        println!("      FIGHT {n} tick {t}: the hero killed ({dead}); hp {}", play.player.hero_hp);
+                    }
+                    ("god", _) | ("mortal", _) => {
+                        play.cheats.god = word == "god";
+                        println!("      FIGHT {n} tick {t}: god mode {}", play.cheats.god);
+                    }
+                    ("place", [x, z]) => {
+                        let c = play.player.loco.position()[1] + 6.0;
+                        play.place_at(*x, *z, c);
+                        println!("      FIGHT {n} tick {t}: the hero placed at {:?}", play.player.loco.position());
+                    }
+                    ("flag", [f]) => {
+                        play.state.set(*f as u16, true);
+                        println!("      FIGHT {n} tick {t}: flag {f} set");
+                    }
+                    _ => println!("      FIGHT {n} tick {t}: {what:?} not understood"),
+                }
+            }
+            if t % 300 == 0 {
+                println!("      FIGHT {fight_no} tick {t}: {}", play.fight_report());
+            }
+        }
         // NEOPETS_TRACE_FACING: each character's heading (atan2(x, z), degrees) on ticks 1 and 120.
         if (play.ticks == 1 || play.ticks == 120) && std::env::var_os("NEOPETS_TRACE_FACING").is_some() {
             let h: Vec<String> = play.characters.iter().filter(|c| c.pack == play.world.pack).map(|c| format!("{} {:.0}", c.name, c.facing[0].atan2(c.facing[2]).to_degrees())).collect();
@@ -9211,11 +9267,18 @@ fn play_trace(
                 }
             }
         }
-        // NEOPETS_TRACE_TOWARD="tick:x,z": from that tick the stick points at (x, z), through the camera (diagnostic).
+        // NEOPETS_TRACE_TOWARD="tick:x,z[;tick:x,z...]": from that tick (until the next one's) the stick points at
+        // (x, z), through the camera (diagnostic).
+        let now = play.ticks;
         if let Some((k, x, z)) = std::env::var("NEOPETS_TRACE_TOWARD").ok().as_deref().and_then(|v| {
-            let (k, p) = v.split_once(':')?;
-            let (x, z) = p.split_once(',')?;
-            Some((k.trim().parse::<u64>().ok()?, x.trim().parse::<f32>().ok()?, z.trim().parse::<f32>().ok()?))
+            v.split(';')
+                .filter_map(|e| {
+                    let (k, p) = e.split_once(':')?;
+                    let (x, z) = p.split_once(',')?;
+                    Some((k.trim().parse::<u64>().ok()?, x.trim().parse::<f32>().ok()?, z.trim().parse::<f32>().ok()?))
+                })
+                .filter(|e| e.0 <= now)
+                .last()
         }) {
             if play.ticks >= k {
                 let h = play.player.loco.position();
@@ -9423,6 +9486,9 @@ fn play_trace(
         }
         // The user's dig sites' disc sites (part 48), read as the window's `sync_digs` reads them.
         added_view::read_dig_sources(archive, &mut play);
+        // The added models' solid parts and the `solid box` things' boxes (part 56), read as the window's `sync_chests`
+        // reads them.
+        added_view::read_added_solids(archive, &mut play, &mut added_store);
         // A door's go event to one of the editor's own worlds (or the racetrack) is entered in place, as the
         // window's frame enters it.
         if let Some((pack, point)) = play.edit_go.take() {
@@ -9438,6 +9504,32 @@ fn play_trace(
                     println!("      the user's world {} on the land of world {}, on tick {}", trip.user, trip.base, play.ticks);
                 }
                 Err(e) => println!("      the user's world {} on the land of {} failed: {e}", trip.user, trip.base),
+            }
+        }
+        // A boss piece's fight (part 21; part 55 in the trace): the developer menu's fight in the boss's own arena,
+        // with this game waiting in it, as the window's frame makes it; when it is over, this game goes on.
+        if let Some(start) = play.fight_start.take() {
+            let tick = play.ticks;
+            match boss_fight(&mut archive.disc, &archive.index, &play, &start.start) {
+                Ok(new) => {
+                    let home = std::mem::replace(&mut play, new);
+                    play.begin_boss_trip(home, start);
+                    if let Ok(second) = archive.disc.reopen() {
+                        streamer = Streamer::start(second, archive.index.clone(), play.boot.clone());
+                    }
+                    println!("      boss fight {} on tick {tick}: {} in {}", start.piece, start.start.name, start.start.pack);
+                }
+                Err(e) => println!("      boss fight {} failed: {e}", start.start.name),
+            }
+        }
+        if play.boss_trip_over() {
+            let tick = play.ticks;
+            if let Some(home) = play.end_boss_trip() {
+                play = home;
+                if let Ok(second) = archive.disc.reopen() {
+                    streamer = Streamer::start(second, archive.index.clone(), play.boot.clone());
+                }
+                println!("      boss fight over on its game's tick {tick}: back in {} on tick {}, hp {}, {}", play.world.pack, play.ticks, play.player.hero_hp, play.last_boss);
             }
         }
         // NEOPETS_TRACE_MOVIES: a trace has no movie player; with this switch the queued movies

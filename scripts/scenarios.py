@@ -532,6 +532,38 @@ def both(a, b):
     return test
 
 
+# Part 56 (building kits): a small house of one disc world's kit pieces (Market Town's, --level-catalog kit 684), each
+# `solid box`: a plain wall 9.2 long, 9 high and 0.8 thick (along its own x), a floor and a tiled roof, stretched to
+# cover it. Two walls with a door gap of KIT_GAP between them at the front (z below 0), one stretched across the back,
+# one turned a quarter at each side; the floor on the ground (a tray: its tile is at its box's bottom, so the hero
+# steps up onto its box's top), the roof on the walls.
+KIT_PACK = 684
+KIT_WALL = (0, 2095760, 0, 9.2, 9.0, 0.8)
+KIT_FLOOR = (0, 1881072, 4, 16.1, 0.4, 16.1)
+KIT_ROOF = (0, 909728, 0, 23.2, 5.8, 23.2)
+KIT_GAP = 3.5
+
+
+def kit_house():
+    """The house's lines, and its faces: the back wall's inner face (z), the side walls' inner and outer faces (x, either
+    side) and the front wall's outer face (z)."""
+    (wt, wl, wp, w, h, t), (ft, fl, fp, fx, fy, fz), (rt, rl, rp, rx, ry, rz) = KIT_WALL, KIT_FLOOR, KIT_ROOF
+    width, depth = 2 * w + KIT_GAP, w
+    r = lambda v: f'{v:.3f}'.rstrip('0').rstrip('.')
+    def add(i, piece, x, y, z, turn=0, size=None):
+        s = '' if size is None else f' size {r(size[0])} {r(size[1])} {r(size[2])}'
+        return f'add {i} scenery {KIT_PACK} {piece[0]} {piece[1]} {piece[2]} at {r(x)} {r(y)} {r(z)} turn {turn} 0 0{s} solid box'
+    lines = ['name "Kit house"', 'start at 0 0 -20',
+             add(1, (wt, wl, wp), -(KIT_GAP + w) / 2, 0, -depth / 2),
+             add(2, (wt, wl, wp), (KIT_GAP + w) / 2, 0, -depth / 2),
+             add(3, (wt, wl, wp), 0, 0, depth / 2, 0, (width / w, 1, 1)),
+             add(4, (wt, wl, wp), -width / 2, 0, 0, 90),
+             add(5, (wt, wl, wp), width / 2, 0, 0, 90),
+             add(6, (ft, fl, fp), 0, 0, 0, 0, (width / fx, 1, depth / fz)),
+             add(7, (rt, rl, rp), 0, h, 0, 0, ((width + 2) / rx, 1, (depth + 2) / rz))]
+    return '\n'.join(lines), {'back': depth / 2 - t / 2, 'side_in': width / 2 - t / 2, 'side_out': width / 2 + t / 2, 'front_out': -depth / 2 - t / 2, 'width': width}
+
+
 # The level editor's checks (docs/LEVEL-EDITOR.md) read their own test levels from here, written by `main`; every
 # other check runs without the user's own edits (NEOPETS_NO_EDITS; a --play-trace run leaves them out anyway).
 LEVELS = os.path.join('private', 'scen_levels')
@@ -874,6 +906,16 @@ TEST_LEVELS = {
                          'event 14 box at 0 0 -12 size 32 10 8 if value ring < 1 do add ring 1; show 4\n'
                          'event 15 when once if players >= 2 do set two 1'},
     'coop_join': {91000: 'name "Decoy"\nstart at 50 0 50\nadd 7 model 909 9 at 3 0 3\nevent 8 enter do set decoy 1'},
+    # Building kits (docs/EDITOR-ROADMAP.md part 56): the kit house (kit_house) in 91000, the hero sent there from 909;
+    # in 91001 four of the kit's walls: the second 0.6 off the first's end (and 0.3 up), a third far off, a fourth by the
+    # first's other end, its own end by the first's corner once it is turned a quarter.
+    'kits': {909: 'event 1 enter once ever do go 91000 0',
+             91000: kit_house()[0],
+             91001: 'name "Kit snaps"\nstart at 0 0 -30\n'
+                    f'add 1 scenery {KIT_PACK} {KIT_WALL[0]} {KIT_WALL[1]} {KIT_WALL[2]} at 0 0 0 solid box\n'
+                    f'add 2 scenery {KIT_PACK} {KIT_WALL[0]} {KIT_WALL[1]} {KIT_WALL[2]} at {KIT_WALL[3] + 0.6:g} 0.3 0.05 solid box\n'
+                    f'add 3 scenery {KIT_PACK} {KIT_WALL[0]} {KIT_WALL[1]} {KIT_WALL[2]} at 40 0 0 solid box\n'
+                    f'add 4 scenery {KIT_PACK} {KIT_WALL[0]} {KIT_WALL[1]} {KIT_WALL[2]} at {-KIT_WALL[3] / 2 + KIT_WALL[5] / 2 + 0.2:g} 0 {-KIT_WALL[5] / 2 - KIT_WALL[3] / 2 - 0.1:g} solid box'},
     # Petpets (docs/EDITOR-ROADMAP.md part 54): a wild petpet of kind 0 (its package's record), two Mortogs standing in
     # a shrine's zone that needs two, the petpet trigger and tests; a box to a hall whose arrival sends the hero back.
     'petpets': {909: 'event 1 enter once ever do go 91000 0',
@@ -913,6 +955,26 @@ TEST_CAMPAIGNS = {
                 'flag 300 on\nvalue chapter 2\nitem 12 2\nitem 47\nmoney 250\ncredits before\n'
                 'credit title "Two Glens"\ncredit heading "Worlds"\ncredit "The user"\n',
 }
+
+
+def boss_level(word, kit=' kit', extra=''):
+    """A user's world with boss piece 1 (docs/EDITOR-ROADMAP.md part 55): its fight starts as the hero arrives and again,
+    once, when it is lost; its defeat, won and lost events set values."""
+    return {909: 'event 1 enter once ever do go 91000 0',
+            91000: 'name "Bosses"\nstart at 0 0 0\npoint 2 at 0 0 -10\n'
+                   f'boss 1 {word} near 0 back 2{kit} at 0 0 12 turn 180 0 0\n'
+                   'event 3 enter once do fight 1\nevent 4 lost 1 once do fight 1\n'
+                   'event 5 defeat 1 do set beaten 1\nevent 6 won 1 do set won 1\nevent 7 lost 1 do set lost 1' + extra}
+
+
+# Part 55: every fight the boss piece offers, from a user's world.
+BOSS_WORDS = ['juppie1', 'gnarfas', 'serpent', 'knight', 'juppie3', 'ixi', 'king', 'gelert', 'draik', 'sisters', 'darkest', 'fyora',
+              'arena1', 'arena2', 'arena3', 'arena4', 'arena5']
+for _w in BOSS_WORDS:
+    TEST_LEVELS['boss_' + _w] = boss_level(_w)
+# The Cloud Beast, fought here: on the user's six points 101 to 106 (a ring 15 round the middle 15 ahead of it).
+TEST_LEVELS['boss_cloud'] = boss_level('cloud', kit='', extra=''.join(
+    f'\npoint {101 + k} at {15 * math.sin(math.radians(60 * k + 180)):.2f} 0 {12 + 15 + 15 * math.cos(math.radians(60 * k + 180)):.2f}' for k in range(6)))
 
 # The editor's own settings file a scenario's levels folder starts with (`level-editor.txt`, where a script's run
 # keeps the Project's recent list, part 44), by folder: another setting's line and one recent thing.
@@ -1500,6 +1562,54 @@ wait 2
 party
 fire 7
 party
+''',
+    # Part 56: the kit walls of 91001 snapped by `kit snap`, a quarter turn and two small drags (one with kit snapping
+    # off), and a wall placed from the Project's Walls folder (the kit world's first) just past wall 2's end, which it
+    # snaps to; pictures of them and of the kit house.
+    'kits': f'''world open 91001
+view 0 14 -16 0 0 0
+wait 30
+kits
+pick 2
+kit snap
+pick 3
+kit snap
+pick 4
+quarter right
+kit snap
+pick 2
+focus
+tool move
+grab x
+down
+move 20 0
+up
+kit snap
+kit snap off
+grab x
+down
+move 20 0
+up
+kit snap
+kit snap on
+kit snap
+view {1.5 * KIT_WALL[3] + 1.5:g} 22 -30 {1.5 * KIT_WALL[3] + 1.5:g} 0 0
+project walls
+add world {KIT_PACK}
+add print
+add pick 0
+add choose
+view 8 20 -36 10 3 0
+wait 3
+shot private/shots/p56_snaps.png
+world open 91000
+wait 5
+view -20 13 -30 0 5 0
+wait 3
+shot private/shots/p56_house.png
+view 8 6 3.5 -4 1 -3.5
+wait 2
+shot private/shots/p56_house_inside.png
 ''',
 }
 
@@ -2258,6 +2368,33 @@ def waves_cleared(out):
     return None
 
 
+def boss_piece_fought(out):
+    """A boss piece's fight from a user's world (roadmap part 55): the first lost (the hero killed: the game over's
+    page left in the arena's game, an arena round's own loss, or the Cloud Beast's hero death), its lost events run and
+    nothing beaten (the Cloud Beast's: the hero back where it began, alive); the second won, its defeat and won events run, and no lost event after it. A fight in an arena
+    comes back to the user's world both times."""
+    m = re.search(r'level editor: boss fight 1 \(.+?\) (?:left after \d+ ticks, lost|lost after \d+ ticks)', out)
+    if not m:
+        return 'the first fight was not lost'
+    won = re.search(r'level editor: boss fight 1 \(.+?\) won on its tick \d+', out[m.end():])
+    if not won:
+        return 'the second fight was not won'
+    between, after = out[m.end():m.end() + won.start()], out[m.end() + won.end():]
+    for e in ('EVENT 7 of 91000 ran', 'EVENT 4 of 91000 ran'):
+        if e not in between:
+            return f'no {e} after the loss'
+    if 'EVENT 5 of 91000' in out[:m.end() + won.start()]:
+        return 'a defeat event ran before the win'
+    for e in ('EVENT 5 of 91000 ran', 'EVENT 6 of 91000 ran'):
+        if e not in after:
+            return f'no {e} after the win'
+    if 'EVENT 7 of 91000' in after:
+        return 'a lost event ran after the win'
+    if 'boss fight 1 on tick' in out and len(re.findall(r'boss fight over on its game\'s tick \d+: back in 91000', out)) != 2:
+        return 'not back in the user\'s world after each fight'
+    return None
+
+
 def party_played(out):
     """The party's steps in order: the Rock Mote equipped in Tor's weapon word, a Lava Mote he doesn't hold refused, the
     Water Mote in his armour word, and a switch to Roberta refused by a new game's swap mode (0); with the leaf test
@@ -2391,6 +2528,104 @@ def coop_edits(out):
         return f"the joiner's last view of the level {last} is none the host had (host's last {hs[-1]})"
     if last[0] != '2' or last[1] != '[2]' or '3@6.0,0.0,40.0' not in last[2] or '"gate": 1' not in last[3] or '"two": 1' not in last[3] or '7@' in last[2] or 'decoy' in last[3]:
         return f"the joiner's last view isn't the opened gate with two players: {last}"
+    return None
+
+
+def kit_house_walked(out):
+    """The kit house of the user's (part 56): the hero walks in through the door gap at the front and is stopped by
+    the back wall (his middle stays at least 0.3 inside its face and he stands still against it); sent east, he is
+    stopped by the side wall inside; put outside the west wall and sent east, he is stopped by its outside face; inside
+    he stands on the floor's box (stepped up onto it at the door), and he is never on top of a wall."""
+    _, f = kit_house()
+    if "went through a door to the user's world 91000" not in out:
+        return 'never came to the kit house (91000)'
+    t = climb_ticks(out)
+    def span(a, b):
+        return [p for p in t if a <= p[0] < b]
+    # (He is put outside on tick 630: the trace's row for it is his place before.)
+    walk, side, outside = span(30, 300), span(330, 600), span(631, 900)
+    if not walk or not side or not outside:
+        return f'the trace has {len(walk)}, {len(side)} and {len(outside)} ticks in the three walks'
+    if any(p[2] > 1.0 for p in t if p[0] >= 30):
+        high = next(p for p in t if p[0] >= 30 and p[2] > 1.0)
+        return f'the hero rose to {high[2]:.2f} on tick {high[0]} (onto a wall or the roof)'
+    # In through the door: from in front of the front wall to inside it, between the door's walls.
+    if not (walk[0][3] < f['front_out'] and any(p[3] > f['front_out'] + 2 and abs(p[1]) < KIT_GAP / 2 for p in walk)):
+        return f"he didn't walk in through the door gap: from {walk[0][1:4]} to {walk[-1][1:4]}"
+    deepest = max(p[3] for p in walk)
+    if deepest > f['back'] - 0.3:
+        return f"he went to z {deepest:.2f}, through the back wall's face at {f['back']:.2f}"
+    end = [p[3] for p in walk[-40:]]
+    if max(end) - min(end) > 0.05 or deepest - max(end) > 0.3 or f['back'] - deepest > 1.5:
+        return f"he wasn't stopped at the back wall (its face at {f['back']:.2f}): his last z {end[0]:.2f} to {end[-1]:.2f}, deepest {deepest:.2f}"
+    low = [p for p in walk[-40:] + side if not 0.2 < p[2] < 1.0]
+    if low:
+        return f"he didn't stand on the floor's box inside: {low[0]}"
+    east = max(p[1] for p in side)
+    tail = [p[1] for p in side[-40:]]
+    if east > f['side_in'] - 0.3 or max(tail) - min(tail) > 0.05 or f['side_in'] - east > 1.5:
+        return f"he wasn't stopped by the east wall inside (its face at {f['side_in']:.2f}): to x {east:.2f}, last {tail[0]:.2f} to {tail[-1]:.2f}"
+    if not outside[0][1] < -f['side_out'] - 2:
+        return f'he was not put outside the west wall: {outside[0][1:4]}'
+    reach = max(p[1] for p in outside)
+    tail = [p[1] for p in outside[-40:]]
+    if reach > -f['side_out'] - 0.3 or max(tail) - min(tail) > 0.05 or -f['side_out'] - reach > 1.5:
+        return f"he wasn't stopped by the west wall outside (its face at {-f['side_out']:.2f}): to x {reach:.2f}, last {tail[0]:.2f} to {tail[-1]:.2f}"
+    return None
+
+
+def kits_snapped(out):
+    """Building kits in the editor (part 56): the Project's kits are read (the kit world's walls among them, each with
+    its picture key and size); a wall 0.6 off another's end snaps to meet it end to end; one far from any stays; one
+    turned a quarter by its neighbour's corner snaps corner to corner; a small drag of the snapped wall snaps back to
+    the same place, and with kit snapping off the same drag leaves it where it was let go; a wall placed from the
+    Project's Walls folder just past wall 2's end is `solid box`, square to the world and snapped end to end with it;
+    the file keeps the snapped places."""
+    w, t = KIT_WALL[3], KIT_WALL[5]
+    if not re.search(rf'script: kit {KIT_PACK} [^:]+: \d+ walls?', out):
+        return f"the kits printed don't have world {KIT_PACK}'s walls"
+    said = re.findall(r'script: kit: wall (\d+) (?:snapped by (\S+) (\S+) (\S+), now )?at (\S+) (\S+) (\S+) turn (-?[\d.]+)([^\n]*)', out)
+    if len(said) != 6:
+        return f'{len(said)} kit snap lines, not 6: {said}'
+    at = [(int(s[0]), float(s[4]), float(s[5]), float(s[6]), float(s[7]), s[1] != '', s[8]) for s in said]
+    # Exact where the snap points meet; to the catalogue's tenths where the kit's own sizes come in.
+    near = lambda a, b: abs(a - b) < 0.002
+    close = lambda a, b: abs(a - b) < 0.06
+    # Wall 2 snapped to wall 1's end.
+    if not (at[0][0] == 2 and at[0][5] and close(at[0][1], w) and near(at[0][2], 0) and near(at[0][3], 0)):
+        return f"wall 2 didn't snap to (W, 0, 0): {at[0]}"
+    if not (at[1][0] == 3 and not at[1][5] and 'near no other' in at[1][6]):
+        return f'wall 3 (far off) snapped: {at[1]}'
+    # Wall 4 turned a quarter: its end corner on wall 1's corner.
+    x4, z4 = -w / 2 + t / 2, -t / 2 - w / 2
+    if not (at[2][0] == 4 and near(abs(at[2][4]), 90) and close(at[2][1], x4) and close(at[2][3], z4)):
+        return f"wall 4 turned didn't meet wall 1's corner at ({x4}, {z4}): {at[2]}"
+    # A small drag snaps back; with snapping off it stays where it was let go.
+    if not (at[3][0] == 2 and near(at[3][1], at[0][1]) and near(at[3][3], 0)):
+        return f'wall 2 after a small drag is at {at[3]}, not back at (W, 0, 0)'
+    if not (at[4][0] == 2 and 'snapping is off' in at[4][6] and abs(at[4][1] - at[0][1]) > 0.05):
+        return f'wall 2 dragged with kit snapping off: {at[4]}'
+    if not (at[5][0] == 2 and at[5][5] and near(at[5][1], at[0][1])):
+        return f"wall 2 didn't snap back once kit snapping was on again: {at[5]}"
+    text = open(os.path.join(LEVELS, 'kits', '91001.txt'), encoding='utf-8').read()
+    placed = re.findall(rf'^add (\d+) scenery {KIT_PACK} (\d+) (\d+) (\d+) at \S+ \S+ \S+(?: turn (\S+) \S+ \S+)?[^\n]* solid box$', text, re.M)
+    new = [p for p in placed if int(p[0]) > 4]
+    if len(new) != 1:
+        return f'{len(new)} walls placed from the Project, not 1: {placed}'
+    if float(new[0][4] or 0) % 90 != 0:
+        return f'the placed wall is turned {new[0][4]}, not square to the world'
+    # Snapped end to end with wall 2 (the first wall of the kit, about 2.9 long): its end on wall 2's, its middle across
+    # within wall 2's thickness (a snap point of its end on one of wall 2's end).
+    put = re.search(rf'^add {new[0][0]} scenery [^\n]* at (\S+) \S+ (\S+)', text, re.M)
+    first = re.search(rf'add window: [^|\n]*: wall 1 \| wall of [^\n]*about (\S+) x \S+ x (\S+),', out)
+    if not put or not first:
+        return f"the placed wall's place or the Walls folder's first wall isn't there: {text}"
+    long = max(float(first[1]), float(first[2]))
+    if not (close(float(put[1]), at[0][1] + w / 2 + long / 2) and abs(float(put[2])) <= t / 2 + 0.01):
+        return f"the placed wall isn't snapped to wall 2's end ({at[0][1] + w / 2:.3f}): at {put[1]} {put[2]}, {long} long"
+    kept = re.search(rf'^add 2 scenery {KIT_PACK} {KIT_WALL[0]} {KIT_WALL[1]} {KIT_WALL[2]} at (\S+) (\S+) (\S+)', text, re.M)
+    if not kept or not (near(float(kept[1]), at[0][1]) and near(float(kept[2]), 0) and near(float(kept[3]), 0)):
+        return "the file doesn't keep wall 2 snapped at (W, 0, 0): " + text
     return None
 
 
@@ -3259,7 +3494,52 @@ SCENARIOS = [
     ("treasure of the user's: a Treasure Map picked up, its dig site dug for 37 NP, pickups gone after leaving and coming back (a second Red Negg kept off), all back after a new game (roadmap part 48)", "SPEC-0051 section 10 (the dig: the second tick in the sphere with the map held, the hero at P - 2.2 D, the sequence and its reward, dug once), SPEC-0021 (the map add and cue 159, the region-load vetoes and the once-per-area items); the pickups kept in the saved game are this build's own (docs/EDITOR-ROADMAP.md part 48)", 1200, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'treasure'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_PLACE': '30:20,0;60:0,27.5;600:-20,20;720:-20,0;840:60,-60;960:0,27.5', 'NEOPETS_TRACE_QUIT': '1050', **STILL}, treasure_kept),
     ("HUD, signs and books of the user's: a screen message, prompts one a row, a red count-down clock and the boss bar on an added enemy, a plain sign and a disc signpost with the user's words examined, a book station's book read, a press area run by Square, and each taken off (roadmap part 50)", "SPEC-0023 sections 10 (the monster bar), 30 and 33 (the prompt captions and icons) and 31 (the HUD timer, SetTimerColor); SPEC-0030 row 97 (the screen message's font and colour); SPEC-0035 section 6.1 (book stations, Read Book and the reader); the Examine prompt is label 3 of table 13; the sign, press, bar, message and prompt words, the plain board, the message's place and the one-a-row rule are this build's own level editor (docs/EDITOR-ROADMAP.md part 50)", 0, 91000, ['--level-script', 'story'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'story'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_SIGNS': '1'}, story_told),
     ("puzzles of the user's: a block pushed onto a plate, a switch struck, a statue turned and the gate they open walked through (roadmap part 53)", "SPEC-0048 Movable blocks (the grab, the push of L = 0.5 S, the footprint step with the block's room as its patch) and its moving-rectangle volume contacts (kind 4: the hero's and a block's), SPEC-0041 1353 (the statue's turn, its hold and its test vector: 270 is on after two presses); the pieces, the switches' gate and its mover are this build's own level editor (docs/EDITOR-ROADMAP.md part 53)", 1500, 909, ['--give', '98'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'puzzles'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_BLOCK': '1', 'NEOPETS_TRACE_PUZZLES': '1', 'NEOPETS_TRACE_PLACE': '10:0,19;140:0,7.8;700:6,2.6;800:-6,2.3;1150:0,19', 'NEOPETS_TRACE_FACE': '10:0,30;140:0,10;700:6,4;800:-6,4;1150:0,30', 'NEOPETS_TRACE_STICK': '12:1,0;120:0,0;170:1,0;600:0,0;1160:1,0;1300:0,0', 'NEOPETS_TRACE_SQUARE': '160,640,820,900', 'NEOPETS_TRACE_ATTACK': '720'}, puzzles_solved),
+    ("building kits of the user's: the hero walks into a house of one disc world's kit pieces through its door gap and is stopped by its back and side walls inside, and by a wall from outside (roadmap part 56)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 56; the kit pieces are a disc world's scenery grouped by their shapes, each made solid by a box round it: not in the original game)", 900, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'kits'), 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_PLACE': f"30:0,-14;630:{-kit_house()[1]['side_out'] - 8:.2f},0", 'NEOPETS_TRACE_TOWARD': '31:0,40;330:40,0'}, kit_house_walked),
+    ("building kits in the editor: the Project's kits read, a kit wall snapping end to end, corner to corner after a quarter turn, back after a small drag and not with kit snapping off, and one placed from the Walls folder solid and square (roadmap part 56)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 56; the kits, their snap points and the snapping are this build's own)", 0, 91001, ['--level-script', 'kits'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'kits')}, kits_snapped),
 ]
+
+# Part 55: every fight the boss piece offers, lost then won from a user's world (`boss_level`): the first fight's hero
+# is killed 600 ticks in (and again every 300), the second, started by the lost event, is won by the developer kill
+# (from 600, every 300) in god mode; the Darkest Faerie's and Queen Fyora's by their own endings, as below.
+BOSS_SPEC = ("SPEC-0062 (the developer menu's fight in the boss's own arena) and SPEC-0055 section 4 (the game over's page, whose "
+             "Continue here ends the fight lost); the boss piece, its trip and its win and loss are this build's own level editor "
+             "(docs/EDITOR-ROADMAP.md parts 21 and 55)")
+BOSS_NAMES = {'juppie1': 'the Juppie (Act 1)', 'gnarfas': 'Gnarfas', 'serpent': 'the Plague Serpent', 'knight': 'the Black Knight',
+              'juppie3': 'the Juppie (Act 3)', 'ixi': 'the Ixi Chieftain', 'king': 'the Werelupe King', 'gelert': 'the Gelert Assassin',
+              'draik': 'the Undead Draik', 'sisters': 'the Faerie Sisters', 'darkest': "the Darkest Faerie's final fight",
+              'fyora': "Queen Fyora's chamber", 'arena1': 'the Meridell arena\'s Rogue',
+              'arena2': 'the Meridell arena\'s Ixi Henchman', 'arena3': 'the Meridell arena\'s Sludgy',
+              'arena4': 'the Meridell arena\'s Skeleton Fighter', 'arena5': 'the Meridell arena\'s Werelupe Elite'}
+
+
+def boss_row(word, spec, fight, ticks=5000, extra=None):
+    return (f"boss fights of the user's: {BOSS_NAMES.get(word, word)}, lost then won from a user's world (roadmap part 55)", spec, ticks, 909, [],
+            {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'boss_' + word), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_MOVIES': '1',
+             'NEOPETS_TRACE_FIGHT': fight, **STILL, **(extra or {})}, boss_piece_fought)
+
+
+for _w in BOSS_WORDS:
+    if _w.startswith('arena'):
+        SCENARIOS.append(boss_row(_w, 'SPEC-0063 and SPEC-0041 1176 (the round by its rank flags; its own win and loss, the opponent dead or the '
+                                      'hero-death marker, for world 90); ' + BOSS_SPEC, '1:die@600;2:god@1;2:defeat@600'))
+    elif _w == 'darkest':
+        SCENARIOS.append(boss_row(_w, "SPEC-0054 (the entry plane, the shove within 10, the developer kill's stun and absorb steps, the swaps, "
+                                      'the landed window and the finale setting 365; a hero death in 1432 is the game over at once); ' + BOSS_SPEC,
+                                  '1:die@600;2:god@1;2:place 35.5 -325.72@300;2:place 21 -326@500;2:defeat@600', extra={'NEOPETS_TRACE_FAERIE_DRIVE': '1'}))
+    elif _w == 'fyora':
+        SCENARIOS.append(boss_row(_w, 'SPEC-0041 1428 and SPEC-0058 goals 503 to 513 (the entry plane and the boss-room return, 330 by the '
+                                      "switches' check, the exit sphere setting 331 and the act start); the puzzle's flags 327 to 329 are set by the "
+                                      'trace, not played; ' + BOSS_SPEC,
+                                  '1:die@600;2:god@1;2:place 0 -277.3@300;2:flag 327@900;2:flag 328@960;2:flag 329@1020;2:place 43.5 -326.96@1500'))
+    else:
+        SCENARIOS.append(boss_row(_w, BOSS_SPEC, '1:die@600;2:god@1;2:defeat@600'))
+SCENARIOS.append(("boss fights of the user's: the Cloud Beast fought where it stands, on the user's points 101 to 106, lost then won (roadmap part 55)",
+                  "SPEC-0010 (the class-9 controller and its companion on six points; hero blows never hurt it; the developer kill sets its "
+                  "health to 0) and SPEC-0062 (no arena of its own); its stand-in body, its standing, its win at 0 health and its loss at "
+                  "the hero's death (no game over: he is back as the fight began) are this build's own level editor (docs/EDITOR-ROADMAP.md part 55)", 4000, 909, [],
+                  {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'boss_cloud'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_CLOUD': '1',
+                   'NEOPETS_TRACE_FIGHT': '1:die@300;2:god@1;2:defeat@300', **STILL}, both(both(boss_piece_fought, has(r'CLOUD arena \[\[0\.0, 0\.0, 12\.0\], \[-12\.99')),
+                       both(has(r'\(the hero died\) on tick \d+; the hero back at \[-?0\.0, [-\d.]+, -?0\.0\] with hp [1-9]'), lacks(r'game over')))))
 
 
 def main():

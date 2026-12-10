@@ -47,6 +47,7 @@ pub mod movie;
 pub mod hud;
 pub mod inventory;
 pub mod items;
+pub mod kit;
 pub mod ladder;
 pub mod ixi;
 pub mod fyora;

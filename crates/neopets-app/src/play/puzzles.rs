@@ -293,8 +293,10 @@ impl Play {
             })
             .map(|(&id, x)| (id, x.clone()))
             .collect();
+        // Each player's blow meets a switch once (part 57: the blows are each player's own).
+        let who = self.stepping();
         for (id, x) in met {
-            if melee && !self.world.blow_hits.insert(id) {
+            if melee && !self.world.blow_hits.insert((who, id)) {
                 continue;
             }
             match x.kind {

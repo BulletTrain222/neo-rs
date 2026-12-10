@@ -3299,6 +3299,8 @@ pub struct Play {
     cloud_arena: Option<(u32, [([f32; 3], [f32; 3]); 6])>,
     /// Worlds whose Cloud Beast was defeated (no respawn there).
     cloud_defeated: std::collections::HashSet<u32>,
+    /// A boss piece's Cloud Beast, fought where it stands (part 55, play/quests.rs).
+    user_cloud: Option<quests::UserCloud>,
     /// Recent flashes for the stand-in effects (ball bursts, hits, blocks, the reply, stage
     /// changes).
     pub cloud_bursts: Vec<CloudBurst>,
@@ -4604,6 +4606,7 @@ impl Play {
             cloud_words,
             cloud_arena: None,
             cloud_defeated: Default::default(),
+            user_cloud: None,
             cloud_bursts: Vec::new(),
             storm_breaks: Vec::new(),
             storm_landed: 0,
@@ -13062,6 +13065,15 @@ impl Play {
         self.hero_hit(damage, knockback, blocked, attacker_facing, what)
     }
 
+    /// NEOPETS_TRACE_FIGHT's `die` (diagnostic, part 55): god mode off and a hit past the hero's
+    /// health, so he dies as a fight's hit kills him. Returns whether it struck.
+    pub fn diag_kill_hero(&mut self) -> bool {
+        self.cheats.god = false;
+        let f = self.player.loco.facing;
+        let hp = self.player.hero_hp.max(1) as f32;
+        self.hero_hit(hp + 9999.0, 0.0, false, [-f[0], 0.0, -f[2]], "the trace".into())
+    }
+
     /// NEOPETS_BOSS_DEFEAT (diagnostic): the developer menu's defeat of every enemy and boss of
     /// the current world. Returns how many it acted on.
     pub fn diag_defeat_bosses(&mut self) -> usize {
@@ -15969,7 +15981,11 @@ impl Play {
             if self.death.page_pass(input.jump) {
                 // SPEC-0025 Session snapshot: with a save or load in the session, Continue
                 // applies the snapshot; otherwise the world is torn down (the title flow).
-                if self.snapshot.is_some() {
+                // Within a level editor's boss fight (part 55) the fight is lost instead: the
+                // game left behind goes on as the fight found it.
+                if self.boss_trip_lost() {
+                    self.last_hurt = format!("game over in a boss fight: lost on tick {}", self.ticks);
+                } else if self.snapshot.is_some() {
                     self.reload_wanted = true;
                 } else {
                     self.teardown_wanted = true;
@@ -17498,7 +17514,13 @@ impl Play {
     /// skeleton or clip bank for either) and no animation families. Respawned when missing from
     /// the current world. The class-9 controller is not built: the boss stays where it spawned.
     fn cloud_beast_step(&mut self) {
-        let Some((boss_row, companion_row)) = self.cloud_rows.filter(|_| self.cloud_on) else { return };
+        // A boss piece's Cloud Beast (part 55, play/quests.rs) has its world to itself.
+        if self.user_cloud_step() {
+            return;
+        }
+        if self.cloud_rows.is_none() || !self.cloud_on {
+            return;
+        }
         let pack = self.world.pack;
         let find = |s: &Self, class: i16| s.characters.iter().position(|c| c.pack == pack && c.slot == CLOUD_SLOT && c.row.is_some_and(|r| r.class == Some(class)));
         if self.cloud_defeated.contains(&pack) {
@@ -17522,7 +17544,6 @@ impl Play {
             // The test stage has its own fixed uneven ring round its centre (`stage_view`).
             let ring = if pack == STAGE_PACK { crate::stage_view::arena_points() } else { ring };
             let ring = <[([f32; 3], [f32; 3]); 6]>::try_from(tagged).unwrap_or(ring);
-            self.cloud_arena = Some((pack, ring));
             let at = ring[0].0;
             // The menu's fight entry: the hero to the middle of the six points, facing point 0.
             if std::mem::take(&mut self.cloud_place_hero) {
@@ -17531,55 +17552,71 @@ impl Play {
                 let l = d[0].hypot(d[2]).max(1e-3);
                 self.arrive((c, [d[0] / l, 0.0, d[2] / l]));
             }
-            if std::env::var_os("NEOPETS_TRACE_CLOUD").is_some() {
-                println!("CLOUD arena {:?}", ring.map(|(p, _)| p));
-            }
-            let back = [-f[0], 0.0, -f[2]];
-            let bones = neopets_data::anim::BoneTable { parents: Vec::new(), rest_local: Vec::new(), rest_position: Vec::new(), hurt: Vec::new(), attach: Vec::new() };
-            let placement = |ordinal: usize, name: &str, monster_type: u16| neopets_data::region::Placement {
-                ordinal,
-                position: at,
-                facing: back,
-                name: name.into(),
-                skeletons: [-1; 3],
-                tables: [-1; 3],
-                model_set: -1,
-                monster_type,
-                variant: 0,
-                ai_code: 0,
-                scale_set: 0,
-                summon: false,
-                key: -1,
-                emerge_distance: 0.0,
-                selector: 0,
-                words: [0; 8],
-                alarm: 0xFF,
-                drop: -1,
-                colour: [128; 3],
-                colours: [0x00FF_FFFF; 15],
-            };
-            self.characters.retain(|c| !(c.pack == pack && c.slot == CLOUD_SLOT));
-            let anim = || HeroAnim::new(bones.clone(), Vec::new());
-            // The boss's body is drawn by cloud_view (a skinned stand-in with its own rig), so the
-            // character itself carries no model.
-            self.bind_character(pack, CLOUD_SLOT, pack, placement(usize::MAX - 1, "Cloud Beast (stand-in)", 1), (neopets_data::model::ModelData::default(), anim(), Some(boss_row), None), None);
-            self.bind_character(pack, CLOUD_SLOT, pack, placement(usize::MAX, "Cloud Beast companion (stand-in)", 2), (crate::placeholder::cloud_companion(), anim(), Some(companion_row), None), None);
-            if let (Some(w), Some(c)) = (self.cloud_words, find(self, 9)) {
-                self.characters[c].cloud = Some(neopets_sim::cloudbeast::Cloud::new(&w, &mut self.rng));
-                // NEOPETS_CLOUD_HP=n: the boss starts with n hit points (trace only).
-                if let Some(hp) = std::env::var("NEOPETS_CLOUD_HP").ok().and_then(|v| v.parse::<i32>().ok()) {
-                    self.characters[c].hp = hp;
-                }
-            }
-            self.last_boss = format!("Cloud Beast stand-in spawned at {at:?} on tick {}", self.ticks);
+            self.spawn_cloud_beast(pack, at, ring, [-f[0], 0.0, -f[2]]);
             // A boss fight's opening stinger (4, as the level scripts' fight starts use; a guess).
             self.stinger(4);
         }
         self.cloud_fight(pack);
-        // The companion rides on the boss.
+        self.cloud_ride(pack);
+    }
+
+    /// SPEC-0010 Test spawn: the Cloud Beast stand-in (type 1, row 1, class 9) and its companion
+    /// (type 2, row 2, class 10) bound in world `pack` at `at` with the six points `ring` as its
+    /// arena (`cloud_arena`), facing `facing`, in place of any there, with the class-9
+    /// controller's state. False without the monster rows.
+    pub(super) fn spawn_cloud_beast(&mut self, pack: u32, at: [f32; 3], ring: [([f32; 3], [f32; 3]); 6], facing: [f32; 3]) -> bool {
+        let Some((boss_row, companion_row)) = self.cloud_rows else { return false };
+        self.cloud_arena = Some((pack, ring));
+        if std::env::var_os("NEOPETS_TRACE_CLOUD").is_some() {
+            println!("CLOUD arena {:?}", ring.map(|(p, _)| p));
+        }
+        let bones = neopets_data::anim::BoneTable { parents: Vec::new(), rest_local: Vec::new(), rest_position: Vec::new(), hurt: Vec::new(), attach: Vec::new() };
+        let placement = |ordinal: usize, name: &str, monster_type: u16| neopets_data::region::Placement {
+            ordinal,
+            position: at,
+            facing,
+            name: name.into(),
+            skeletons: [-1; 3],
+            tables: [-1; 3],
+            model_set: -1,
+            monster_type,
+            variant: 0,
+            ai_code: 0,
+            scale_set: 0,
+            summon: false,
+            key: -1,
+            emerge_distance: 0.0,
+            selector: 0,
+            words: [0; 8],
+            alarm: 0xFF,
+            drop: -1,
+            colour: [128; 3],
+            colours: [0x00FF_FFFF; 15],
+        };
+        self.characters.retain(|c| !(c.pack == pack && c.slot == CLOUD_SLOT));
+        let anim = || HeroAnim::new(bones.clone(), Vec::new());
+        // The boss's body is drawn by cloud_view (a skinned stand-in with its own rig), so the
+        // character itself carries no model.
+        self.bind_character(pack, CLOUD_SLOT, pack, placement(usize::MAX - 1, "Cloud Beast (stand-in)", 1), (neopets_data::model::ModelData::default(), anim(), Some(boss_row), None), None);
+        self.bind_character(pack, CLOUD_SLOT, pack, placement(usize::MAX, "Cloud Beast companion (stand-in)", 2), (crate::placeholder::cloud_companion(), anim(), Some(companion_row), None), None);
+        let boss = self.characters.iter().position(|c| c.pack == pack && c.slot == CLOUD_SLOT && c.row.is_some_and(|r| r.class == Some(9)));
+        if let (Some(w), Some(c)) = (self.cloud_words, boss) {
+            self.characters[c].cloud = Some(neopets_sim::cloudbeast::Cloud::new(&w, &mut self.rng));
+            // NEOPETS_CLOUD_HP=n: the boss starts with n hit points (trace only).
+            if let Some(hp) = std::env::var("NEOPETS_CLOUD_HP").ok().and_then(|v| v.parse::<i32>().ok()) {
+                self.characters[c].hp = hp;
+            }
+        }
+        self.last_boss = format!("Cloud Beast stand-in spawned at {at:?} on tick {}", self.ticks);
+        true
+    }
+
+    /// The Cloud Beast's companion rides on it in world `pack` (SPEC-0010 Companion: pinned to the
+    /// boss, bone 11 of the stand-in: above the cloud, and turned toward the hero with weight 0.1
+    /// along the horizontal direction).
+    pub(super) fn cloud_ride(&mut self, pack: u32) {
+        let find = |s: &Self, class: i16| s.characters.iter().position(|c| c.pack == pack && c.slot == CLOUD_SLOT && c.row.is_some_and(|r| r.class == Some(class)));
         if let (Some(b), Some(c)) = (find(self, 9), find(self, 10)) {
-            // SPEC-0010 Companion: pinned to the boss (bone 11 of the stand-in: above the cloud)
-            // and turned toward the hero with weight 0.1 along the horizontal direction.
             let p = self.characters[b].position;
             let hero = self.player.loco.position();
             let k = &mut self.characters[c];
@@ -17619,7 +17656,14 @@ impl Play {
                 // Stinger 1, the Werelupe King's death stinger (SPEC-0019; a guess for this boss).
                 self.stinger(1);
                 // A reward (a guess: the disc gives the boss none): 200 Neopoints in coins and the
-                // Wind Mote (167), whose pickup text likens it to a tiny thundercloud.
+                // Wind Mote (167), whose pickup text likens it to a tiny thundercloud. Not for a
+                // boss piece's beast (part 55): its world's own `defeat` events give what they give.
+                if self.user_cloud.is_some_and(|u| u.pack() == pack) {
+                    if std::env::var_os("NEOPETS_TRACE_CLOUD").is_some() {
+                        println!("CLOUD defeated on tick {}", self.ticks);
+                    }
+                    return;
+                }
                 let p = self.characters[b].position;
                 let spawn = |id: u16, charm: bool| neopets_sim::items::Spawn {
                     id,
@@ -20278,6 +20322,11 @@ impl Play {
                 if skip {
                     return;
                 }
+            }
+            // A boss piece's Cloud Beast fight (part 55) is lost, and he is spared (no died events run).
+            if self.user_cloud_lost() {
+                self.last_fx = format!("a Cloud Beast fight was lost on tick {}", self.ticks);
+                return;
             }
             // The level's died events (docs/EDITOR-ROADMAP.md part 34), as the area's death callback: one with
             // `spare` (the callback's flag 1) skips the default death.
