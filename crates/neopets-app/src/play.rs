@@ -26,6 +26,7 @@ pub mod quests;
 pub(crate) mod race;
 mod riding;
 mod shops;
+mod user_nav;
 pub use autopilot::Autopilot;
 
 const UP: [f32; 3] = [0.0, 1.0, 0.0];
@@ -342,6 +343,8 @@ pub struct World {
     entities: Vec<(u8, u8)>,
     /// Navigation meshes (type 21) and the Whinny pens the level sets.
     pub navmeshes: Vec<neopets_sim::nav::NavMesh>,
+    /// A user's flat world's own meshes, made from its pieces (play/user_nav.rs, docs/EDITOR-ROADMAP.md part 42).
+    pub user_nav: user_nav::UserNav,
     pens: Vec<neopets_sim::whinny::Pen>,
     /// The save points of the pack's own region (kind-4 records, at most 8; SPEC-0025) and its
     /// map area id (type 1001, SPEC-0006 Area names).
@@ -595,6 +598,7 @@ impl World {
             lines: Default::default(),
             entities: Vec::new(),
             navmeshes: Vec::new(),
+            user_nav: Default::default(),
             pens: Vec::new(),
             save_points: Vec::new(),
             map_area: None,
@@ -813,6 +817,7 @@ impl World {
                 .into_iter()
                 .map(|m| neopets_sim::nav::NavMesh { kind: m.kind, triangles: m.triangles, neighbours: m.neighbours, table: m.table })
                 .collect(),
+            user_nav: Default::default(),
             pens: Vec::new(),
             save_points: neopets_data::region::embedded_records(&bytes, &chain.chunks)
                 .map(|r| r.save_points.iter().map(|s| neopets_sim::save::SavePoint { position: s.position, flag: s.flag }).collect())
@@ -1449,6 +1454,8 @@ impl World {
         // `probe_land`; and the ground paint.
         self.user_rocks = if quests::is_user_world(self.pack) { neopets_sim::level_edit::rock_boxes(self.land()) } else { Vec::new() };
         self.user_boxes.extend(self.user_rocks.iter().copied());
+        // A user's flat world's navigation meshes are made from its pieces (part 42; play/user_nav.rs).
+        self.user_nav.set(self.flat_land().is_some().then(|| neopets_sim::navbuild::Source::of(edits)));
         self.user_paints = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Paint(x) = p { Some((id, *x)) } else { None }).collect();
         let plants: Vec<_> = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Plants(x) = p { Some((id, x.clone())) } else { None }).collect();
         if plants != self.user_plants || (self.plants_land != self.land_gen && !plants.is_empty()) {
@@ -1694,12 +1701,11 @@ fn walk_toward(c: &mut Character, to: [f32; 3], speed: f32, hero: [f32; 3], worl
     wk.set_target();
     let gait = wk.nav_step(&world.navmeshes, to, hero);
     let moving = root[0].hypot(root[2]) > 1e-4;
-    let ground = &world.ground;
     // SPEC-0056 Walkers held at a mesh edge: an arrival requests idle, and the motion step of the
     // next tick still uses the stored root step. A settled walker held at a reach edge stays held.
     let idle = gait == neopets_sim::walker::Gait::Idle;
     let step = if moving { root } else if idle { [0.0; 3] } else { [0.0, 0.0, speed] };
-    wk.motion_tick(step, &world.navmeshes, |x, z, cl| ground.as_ref().map_or((0.0, UP), |g| g.probe_normal(x, z, cl)));
+    wk.motion_tick(step, &world.navmeshes, |x, z, cl| world.walker_ground(x, z, cl));
     c.position = wk.position();
     c.facing = wk.facing;
     idle
@@ -5068,7 +5074,14 @@ impl Play {
         let pack = self.world.pack;
         let pet = self.pet_char;
         let boxes = &self.world.user_boxes;
+        // In a user's flat world a walker on its navigation mesh is kept off the solids by the mesh (made a unit off
+        // them, part 42), and walks up the ramps and steps the push would have stopped it at.
+        let meshes = if self.world.user_nav.active() { &self.world.navmeshes[..] } else { &[] };
+        let on_mesh = |c: &Character| c.walker.as_ref().and_then(|w| w.mesh).and_then(|m| meshes.get(m)).is_some_and(|m| m.locate_full(c.position).is_some());
         for c in self.characters.iter_mut().filter(|c| c.pack == pack && !c.inactive && Some(c.id) != pet) {
+            if on_mesh(c) {
+                continue;
+            }
             if neopets_sim::level_edit::push_out_sideways(&mut c.position, boxes, 1.0, 3.5) {
                 if let Some(wk) = c.walker.as_mut() {
                     wk.body.position = c.position;
@@ -10799,8 +10812,7 @@ impl Play {
             if clip.action != id {
                 c.anim.play(id);
             }
-            let ground = &world.ground;
-            wk.motion_tick(c.root_step, &world.navmeshes, |x, z, cl| ground.as_ref().map_or((0.0, UP), |g| g.probe_normal(x, z, cl)));
+            wk.motion_tick(c.root_step, &world.navmeshes, |x, z, cl| world.walker_ground(x, z, cl));
             c.position = wk.position();
             c.facing = wk.facing;
         }
@@ -13850,7 +13862,7 @@ impl Play {
             let world = &self.world;
             let ground = &world.ground;
             let from = wk.body.position;
-            wk.motion_tick(c.root_step, &world.navmeshes, |x, z, cl| ground.as_ref().map_or((0.0, UP), |g| g.probe_normal(x, z, cl)));
+            wk.motion_tick(c.root_step, &world.navmeshes, |x, z, cl| world.walker_ground(x, z, cl));
             // SPEC-0018 Petpet frame-record wall pass (driver branch 2; SPEC-0047 G6 Walls): the
             // map's frame records of its cell; a response sets the touched flag that sends it to
             // state 3 on the next tick. No navmesh, object-wall or list A pass (list A is not
@@ -14120,8 +14132,7 @@ impl Play {
                 if let Some(t) = act.toward {
                     wk.steer_to(t, 0.1);
                 }
-                let ground = &world.ground;
-                wk.motion_tick(c.root_step, &world.navmeshes, |x, z, cl| ground.as_ref().map_or((0.0, UP), |g| g.probe_normal(x, z, cl)));
+                wk.motion_tick(c.root_step, &world.navmeshes, |x, z, cl| world.walker_ground(x, z, cl));
                 c.position = wk.position();
                 c.facing = wk.facing;
             }
@@ -14184,8 +14195,7 @@ impl Play {
                 if let Some((t, rate)) = act.toward {
                     wk.steer_to(t, rate);
                 }
-                let ground = &world.ground;
-                wk.motion_tick(c.root_step, &world.navmeshes, |x, z, cl| ground.as_ref().map_or((0.0, UP), |g| g.probe_normal(x, z, cl)));
+                wk.motion_tick(c.root_step, &world.navmeshes, |x, z, cl| world.walker_ground(x, z, cl));
                 c.position = wk.position();
                 c.facing = wk.facing;
             }
@@ -15523,6 +15533,7 @@ impl Play {
         }
         self.glade_faerie_step();
         self.sync_added();
+        self.user_nav_step(None);
         // NEOPETS_TRACE_LEVELS: the level-state bits whenever they change (diagnostic).
         if std::env::var_os("NEOPETS_TRACE_LEVELS").is_some() {
             static LAST: std::sync::Mutex<Option<Vec<u16>>> = std::sync::Mutex::new(None);
@@ -16607,10 +16618,7 @@ impl Play {
                 neopets_sim::whinny::group_count(&mut self.state, members, penned_now);
             }
             c.anim.play(id);
-            let ground = &world.ground;
-            wk.motion_tick(c.root_step, &world.navmeshes, |x, z, cl| {
-                ground.as_ref().map_or((0.0, UP), |g| g.probe_normal(x, z, cl))
-            });
+            wk.motion_tick(c.root_step, &world.navmeshes, |x, z, cl| world.walker_ground(x, z, cl));
             c.position = wk.position();
             c.facing = wk.facing;
         }
@@ -16628,16 +16636,14 @@ impl Play {
                 self.last_boss = format!("Mortog {} {:?} -> {:?} (zone count {}) on tick {}", c.id, before, m.state, self.state.mortogs_on_target, self.ticks);
             }
             c.anim.play(id);
-            let ground = &world.ground;
-            wk.motion_tick(c.root_step, &world.navmeshes, |x, z, cl| ground.as_ref().map_or((0.0, UP), |g| g.probe_normal(x, z, cl)));
+            wk.motion_tick(c.root_step, &world.navmeshes, |x, z, cl| world.walker_ground(x, z, cl));
             c.position = wk.position();
             c.facing = wk.facing;
         }
         // A Mortog under script control (the 722 race's PlayEntityAnim) moves by its clip's root.
         for c in self.characters.iter_mut().filter(|c| c.pack == world.pack && c.held && !c.inactive && c.mortog.is_some()) {
             let Some(wk) = c.walker.as_mut() else { continue };
-            let ground = &world.ground;
-            wk.motion_tick(c.root_step, &world.navmeshes, |x, z, cl| ground.as_ref().map_or((0.0, UP), |g| g.probe_normal(x, z, cl)));
+            wk.motion_tick(c.root_step, &world.navmeshes, |x, z, cl| world.walker_ground(x, z, cl));
             c.position = wk.position();
             c.facing = wk.facing;
         }
@@ -17676,6 +17682,8 @@ impl Play {
         // The level editor's edits for this flat world (docs/LEVEL-EDITOR.md), and a user's world's start.
         let edits = crate::level_editor::stored(pack);
         self.world.apply_edits(&edits);
+        // A user's world's navigation meshes (part 42): its walkers start with them unless they take long to make.
+        self.world.nav_update(Some(user_nav::ENTER_WAIT));
         if let Some(start) = edits.start.filter(|_| quests::is_user_world(pack)) {
             let f = start.axes()[2];
             self.world.entries[0] = (start.at, [f[0], 0.0, f[2]]);
@@ -18423,7 +18431,6 @@ impl Play {
                 }
             }
             let mut step = if act.stop { [0.0; 3] } else { *root_step };
-            let ground = &world.ground;
             // SPEC-0040 Behavior 14D item 7: a flyer adds the row speed along its class axis and
             // its height keeper moves y 0.1 a tick toward the goal height (set at once within
             // 0.1); a can-fly 1 flyer has no gravity and no ground projection.
@@ -18463,7 +18470,7 @@ impl Play {
                 wk.body.position = p;
                 step = [0.0; 3];
             }
-            wk.motion_tick(step, &world.navmeshes, |x, z, cl| ground.as_ref().map_or((0.0, UP), |g| g.probe_normal(x, z, cl)));
+            wk.motion_tick(step, &world.navmeshes, |x, z, cl| world.walker_ground(x, z, cl));
             // NEOPETS_TRACE_STUCK=name: each tick, the enemies of that name in agro: where they are,
             // the root step asked for and the step made (diagnostic; scripts/stuck.py groups them).
             if e.state == 19 && std::env::var("NEOPETS_TRACE_STUCK").is_ok_and(|n| name.contains(n.as_str())) {
@@ -19939,10 +19946,9 @@ impl Play {
                             _ => c.facing = neopets_sim::hero::steer(c.facing, m, weight),
                         }
                     }
-                    let ground = &world.ground;
                     if let Some(wk) = c.walker.as_mut() {
                         wk.facing = c.facing;
-                        wk.motion_tick(c.root_step, &world.navmeshes, |x, z, cl| ground.as_ref().map_or((0.0, UP), |g| g.probe_normal(x, z, cl)));
+                        wk.motion_tick(c.root_step, &world.navmeshes, |x, z, cl| world.walker_ground(x, z, cl));
                         c.position = wk.position();
                     }
                 }
@@ -20137,11 +20143,10 @@ impl Play {
                 }
             }
             // The boss moves only by its clip's root travel (SPEC-0014 Movement).
-            let ground = &world.ground;
             if let Some(wk) = c.walker.as_mut() {
                 wk.facing = c.facing;
                 wk.lock = neopets_sim::ixi::height_lock(c.position[1], hero[1]);
-                wk.motion_tick(c.root_step, &world.navmeshes, |x, z, cl| ground.as_ref().map_or((0.0, UP), |g| g.probe_normal(x, z, cl)));
+                wk.motion_tick(c.root_step, &world.navmeshes, |x, z, cl| world.walker_ground(x, z, cl));
                 c.position = wk.position();
             }
             // SPEC-0014 Hero actions (R-0214): stored health is clamped at 0, and a counted hit
@@ -20290,10 +20295,9 @@ impl Play {
                         };
                         c.facing = neopets_sim::hero::steer(c.facing, dir, w);
                     }
-                    let ground = &world.ground;
                     if let Some(wk) = c.walker.as_mut() {
                         wk.facing = c.facing;
-                        wk.motion_tick(c.root_step, &world.navmeshes, |x, z, cl| ground.as_ref().map_or((0.0, UP), |g| g.probe_normal(x, z, cl)));
+                        wk.motion_tick(c.root_step, &world.navmeshes, |x, z, cl| world.walker_ground(x, z, cl));
                         c.position = wk.position();
                     }
                 }
@@ -20530,10 +20534,9 @@ impl Play {
                     c.facing = neopets_sim::hero::steer(c.facing, dir, 0.1);
                 }
             }
-            let ground = &world.ground;
             if let Some(wk) = c.walker.as_mut() {
                 wk.facing = c.facing;
-                wk.motion_tick(c.root_step, &world.navmeshes, |x, z, cl| ground.as_ref().map_or((0.0, UP), |g| g.probe_normal(x, z, cl)));
+                wk.motion_tick(c.root_step, &world.navmeshes, |x, z, cl| world.walker_ground(x, z, cl));
                 c.position = wk.position();
             }
             let was = c.hp;
@@ -20832,11 +20835,10 @@ impl Play {
                     }
                 }
             }
-            let ground = &world.ground;
             if act.place.is_none() && act.step.is_none() {
                 if let Some(wk) = c.walker.as_mut() {
                     wk.facing = c.facing;
-                    wk.motion_tick(c.root_step, &world.navmeshes, |x, z, cl| ground.as_ref().map_or((0.0, UP), |g| g.probe_normal(x, z, cl)));
+                    wk.motion_tick(c.root_step, &world.navmeshes, |x, z, cl| world.walker_ground(x, z, cl));
                     c.position = wk.position();
                 }
             }
@@ -21520,10 +21522,9 @@ impl Play {
             }
             let world = &self.world;
             let walk = |c: &mut Character| {
-                let ground = &world.ground;
                 if let Some(wk) = c.walker.as_mut() {
                     wk.facing = c.facing;
-                    wk.motion_tick(c.root_step, &world.navmeshes, |x, z, cl| ground.as_ref().map_or((0.0, UP), |g| g.probe_normal(x, z, cl)));
+                    wk.motion_tick(c.root_step, &world.navmeshes, |x, z, cl| world.walker_ground(x, z, cl));
                     c.position = wk.position();
                 }
             };

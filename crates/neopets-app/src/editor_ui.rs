@@ -62,15 +62,17 @@ const HELP: &str = "Scene view, as in Unity\n\
 Tools: Q hand (the left button pans), W move, E rotate, R scale; Z Pivot or Center, X Global or Local; Ctrl snaps\n\
 Picking: click a thing; Shift or Ctrl + click adds or lets one go; drag a box to pick everything in it\n\
   (Shift adds to what is picked, Ctrl takes away)\n\
-Hierarchy: click picks, Ctrl + click adds, Shift + click picks a run, double-click frames; + makes a box, a ramp\n\
-  or an event area\n\
+Hierarchy: click picks, Ctrl + click adds, Shift + click picks a run, double-click frames; + makes pieces;\n\
+  Ctrl+G groups what is picked, rows dragged onto a group go in it, F2 renames; H and L at a row's left hide it in\n\
+  the view or lock it there; the Scene bar's Layers hide each kind; the search takes words (hidden, locked too)\n\
 Events: an event area is a green outline (click an edge to pick it; a click inside goes through). In the Inspector,\n\
   + adds what it does when the hero walks in: a text, show or hide a thing added, set or clear a flag, or a warp\n\
   (the kind button changes it); they run in order, a text waiting for its box to close\n\
 Inspector: click a number to type it (Tab goes to the next, Enter sets it, Esc leaves it); drag an X, Y or Z\n\
   label to slide its number (Shift faster, Alt finer); the box by the name hides the thing or shows it again\n\
 Project: pick a folder and a tile; double-click it, or drag it into the scene, to add it; A searches; a tile's\n\
-  star (or a right click on it) keeps it in Favourites\n\
+  star (or a right click on it) keeps it in Favourites; All folders searches every folder, Solid and World filter\n\
+  the tiles, Recent has what you placed last, Stamp places the picked tile at each click in the view (Esc stops)\n\
 Keys: Delete hides or removes, G drops to the floor, Ctrl+D duplicates, Ctrl+Z and Ctrl+Y undo and redo,\n\
   [ and ] turn what is picked a quarter, M measures (click two places), H shows hidden things,\n\
   Ctrl+P plays from here (Ctrl+P or Insert comes back), Insert closes the editor\n\
@@ -139,6 +141,7 @@ const CREATE_MENU: &[(&str, Hit)] = &[
     ("Targets", Hit::CreateGame(3)),
     ("Delivery", Hit::CreateGame(4)),
     ("Paste  Ctrl+V", Hit::ClipPaste),
+    ("Group the picked  Ctrl+G", Hit::CreateGroup),
     ("New world", Hit::CreateWorld),
     ("New world on this land", Hit::CreateLand),
 ];
@@ -171,6 +174,15 @@ pub(crate) enum Hit {
     CreateEventCylinder,
     HierSearch,
     Row(usize),
+    /// A Hierarchy row's eye (hidden in the editor's view), lock (not picked in the Scene view) and fold boxes; the
+    /// scene bar's Layers button, its menu's Show all and its row k; the + menu's group of the pick (part 43).
+    Eye(usize),
+    Lock(usize),
+    Fold(usize),
+    Layers,
+    LayersAll,
+    Layer(usize),
+    CreateGroup,
     Active,
     Reset,
     /// The Inspector's X, Y or Z label before number i (dragged to slide it), and the number itself.
@@ -188,6 +200,9 @@ pub(crate) enum Hit {
     ProjSearch,
     Folder(usize),
     Tile(usize),
+    /// The Project bar's All folders, Solid, World and Stamp buttons, and the World list's rows (part 44; `level_add`
+    /// works them and colours them).
+    Proj(crate::level_add::ProjHit),
     /// The picked event's trigger button, its target's number, how often it runs; its test k's kind, first value,
     /// switch (a comparison, set-or-clear or a quest's state), second value and remove button; and the add button.
     EvShape,
@@ -299,6 +314,7 @@ pub(crate) enum Hit {
     CreateFall,
     LookSettings,
     GridShown,
+    NavShown,
     GridStep,
     Snap,
     Angle,
@@ -378,6 +394,12 @@ pub(crate) enum Txt {
     Hidden,
     Search,
     Row(usize),
+    /// A Hierarchy row's eye, lock and fold marks; the Layers button's words and its menu's row k (part 43).
+    Eye(usize),
+    Lock(usize),
+    Fold(usize),
+    Layers,
+    Layer(usize),
     Name,
     Kind,
     About,
@@ -472,6 +494,9 @@ pub(crate) enum Txt {
 pub(crate) enum Bit {
     Row(usize),
     Menu,
+    /// The Layers menu and its row k (part 43).
+    LayerMenu,
+    LayerRow(usize),
     Help,
     Marquee,
     Axis(usize),
@@ -568,6 +593,8 @@ pub(crate) enum EvField {
     TalkWho,
     Node(usize),
     Anim(AnimBox),
+    /// A Hierarchy row's name typed in place (part 43): the piece's or the group's with this id.
+    RowName(u32),
 }
 
 /// The boxes for animations' names (`animname` lines) and for trying one: a character's (the picked one's) and the
@@ -587,6 +614,10 @@ pub(crate) struct Icon(usize);
 /// The Hierarchy's rows' box (how many fit).
 #[derive(Component)]
 pub(crate) struct HierList;
+
+/// A Hierarchy row's fold box, icon and name, set in by how deep in the groups it is (part 43).
+#[derive(Component)]
+pub(crate) struct Indent(usize);
 
 /// The note shown while playing from the editor.
 #[derive(Component)]
@@ -610,6 +641,8 @@ pub(crate) enum Kind {
     Land,
     /// Cameras.
     Camera,
+    /// A group of the Hierarchy (part 43).
+    Group,
 }
 
 impl Kind {
@@ -627,15 +660,84 @@ impl Kind {
             Kind::Game => crate::level_editor::GAME_COLOR,
             Kind::Land => crate::level_editor::LAND_COLOR,
             Kind::Camera => crate::level_editor::CAMERA_COLOR,
+            Kind::Group => Color::srgb(0.35, 0.78, 0.72),
         }
     }
 }
 
 pub(crate) struct Row {
     sel: Option<Sel>,
+    /// A group's row (part 43; `sel` is None): its id.
+    group: Option<u32>,
     name: String,
     kind: Kind,
     hidden: bool,
+    /// How deep it is: the world 0, its things 1, a group's things one more than the group.
+    depth: usize,
+    /// Hidden in the editor's view, and locked there (part 43): Some(true) its own, Some(false) a group's it is in
+    /// (or, hidden, its kind's layer).
+    hide: Option<bool>,
+    lock: Option<bool>,
+    /// A group's: folded shut, and holds something.
+    shut: bool,
+    has: bool,
+}
+
+impl Row {
+    fn thing(sel: Sel, name: String, kind: Kind, hidden: bool, depth: usize) -> Row {
+        Row { sel: Some(sel), group: None, name, kind, hidden, depth, hide: None, lock: None, shut: false, has: false }
+    }
+}
+
+/// A Hierarchy row held down (part 43): the pieces or the group it drags, where it was pressed, whether it has moved
+/// far enough to be a drag, and the click that waits for the release (a row picked with others: a click without a
+/// drag picks it alone).
+pub(crate) struct RowDrag {
+    ids: Vec<u32>,
+    from: Vec2,
+    moving: bool,
+    click: Option<(usize, bool, bool)>,
+}
+
+/// The Layers (part 43): each kind of piece's word (`level_edit::layer_word`) and its name in the menu.
+pub(crate) const LAYER_NAMES: &[(&str, &str)] = &[
+    ("model", "Models"),
+    ("scenery", "Scenery copies"),
+    ("character", "Characters"),
+    ("item", "Items"),
+    ("solid", "Solids"),
+    ("event", "Events"),
+    ("talk", "Talks"),
+    ("point", "Entry points"),
+    ("path", "Walking paths"),
+    ("savepoint", "Save points"),
+    ("door", "Doors"),
+    ("chest", "Chests"),
+    ("breakable", "Breakables"),
+    ("boss", "Boss fights"),
+    ("spawner", "Enemy spawners"),
+    ("shop", "Shops"),
+    ("hazard", "Hazards"),
+    ("hill", "Hills and rocks"),
+    ("paint", "Ground paint"),
+    ("water", "Water"),
+    ("cut", "Cuts"),
+    ("plants", "Plants"),
+    ("camera", "Cameras"),
+    ("lamp", "Lamps"),
+    ("hazezone", "Haze zones"),
+    ("musiczone", "Music zones"),
+    ("fall", "Falls"),
+    ("effect", "Effects"),
+];
+
+/// The Layers menu's rows: the kinds the level has or the view hides, in `LAYER_NAMES`' order, with how many of each.
+pub(crate) fn layer_list(ed: &Editor) -> Vec<(&'static str, &'static str, usize)> {
+    LAYER_NAMES
+        .iter()
+        .map(|(w, n)| (*w, *n, ed.edits.pieces.values().filter(|p| neopets_sim::level_edit::layer_word(p) == *w).count()))
+        .filter(|(w, _, n)| *n > 0 || ed.layers_hidden.contains(*w))
+        .collect()
 }
 
 /// An Inspector number slid by dragging its label: from where, the place and edits it started from.
@@ -679,6 +781,11 @@ pub struct EditorUi {
     /// The + menu is open.
     menu: bool,
     scrub: Option<Scrub>,
+    /// The Layers menu is open; a Hierarchy row held (to drag it onto a group); a group row's last click (for a
+    /// double one, which renames it) (part 43).
+    layers_menu: bool,
+    row_drag: Option<RowDrag>,
+    last_group: Option<(f32, u32)>,
 }
 
 /// The Inspector's number i (0 to 8): Position, Rotation and Scale, each X, Y and Z. Unity's Rotation X is the turn
@@ -712,6 +819,13 @@ fn button(ui: &mut ChildSpawnerCommands, label: &str, hit: Hit, txt: Option<Txt>
         if let Some(txt) = txt {
             t.insert(txt);
         }
+    });
+}
+
+/// A Hierarchy row's small box with a mark in it: its eye, lock or fold box (part 43).
+fn row_mark(row: &mut ChildSpawnerCommands, hit: Hit, txt: Txt, w: f32) {
+    row.spawn((Node { width: px(w), height: px(16), flex_shrink: 0.0, justify_content: JustifyContent::Center, align_items: AlignItems::Center, border_radius: BorderRadius::all(px(2)), ..default() }, BackgroundColor(Color::NONE), hit)).with_children(|b| {
+        b.spawn((Text::default(), font(11.0), TextColor(DIM), TextLayout::no_wrap(), txt));
     });
 }
 
@@ -810,7 +924,9 @@ pub(crate) fn spawn(commands: &mut Commands) {
                 button(r, "Sculpt  T", Hit::Sculpt(SculptHit::On), None);
                 button(r, "Plants  B", Hit::Plant(PlantHit::On), None);
                 button(r, "Textures  L", Hit::Texture(TextureHit::On), None);
+                button(r, "Nav", Hit::NavShown, None);
                 r.spawn(Node { width: px(10), ..default() });
+                button(r, "", Hit::Layers, Some(Txt::Layers));
                 button(r, "Piece ids", Hit::Ids, None);
                 button(r, "", Hit::Hidden, Some(Txt::Hidden));
             });
@@ -838,8 +954,15 @@ pub(crate) fn spawn(commands: &mut Commands) {
                         Bit::Row(k),
                     ))
                     .with_children(|row| {
-                        row.spawn((Node { width: px(10), height: px(10), margin: UiRect::right(px(6)), border_radius: BorderRadius::all(px(2)), ..default() }, BackgroundColor(DIM), Icon(k)));
-                        row.spawn((Text::default(), font(12.0), TextColor(TEXT), TextLayout::no_wrap(), Txt::Row(k)));
+                        // Part 43: the eye (hidden in the editor's view) and the lock (not picked in the Scene view), as
+                        // Unity's Hierarchy has them at its left; then, set in by the groups, the fold box.
+                        row_mark(row, Hit::Eye(k), Txt::Eye(k), 15.0);
+                        row_mark(row, Hit::Lock(k), Txt::Lock(k), 15.0);
+                        row.spawn((Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center, margin: UiRect::left(px(2)), ..default() }, Indent(k))).with_children(|row| {
+                            row_mark(row, Hit::Fold(k), Txt::Fold(k), 12.0);
+                            row.spawn((Node { width: px(10), height: px(10), margin: UiRect::right(px(6)), border_radius: BorderRadius::all(px(2)), ..default() }, BackgroundColor(DIM), Icon(k)));
+                            row.spawn((Text::default(), font(12.0), TextColor(TEXT), TextLayout::no_wrap(), Txt::Row(k)));
+                        });
                     });
                 }
             });
@@ -860,6 +983,28 @@ pub(crate) fn spawn(commands: &mut Commands) {
             for &(label, hit) in CREATE_MENU {
                 m.spawn((Node { height: px(ROW_H), padding: UiRect::horizontal(px(8)), align_items: AlignItems::Center, ..default() }, BackgroundColor(Color::NONE), hit)).with_children(|r| {
                     r.spawn((Text::new(label), font(12.0), TextColor(TEXT), TextLayout::no_wrap()));
+                });
+            }
+        });
+    // The scene bar's Layers menu (part 43): each kind of piece the level has, ticked while the view shows it.
+    commands
+        .spawn((
+            Node { width: px(210), flex_direction: FlexDirection::Column, padding: UiRect::all(px(2)), border: UiRect::all(px(1)), ..abs(None, Some(INSP_W + 4.0), Some(TOOLBAR_H + TAB_H), None) },
+            BackgroundColor(TAB),
+            BorderColor::all(EDGE),
+            Visibility::Hidden,
+            Bit::LayerMenu,
+            Hit::Pane(Pane::Menu),
+            EditorPanel,
+            GlobalZIndex(5020),
+        ))
+        .with_children(|m| {
+            m.spawn((Node { height: px(ROW_H), padding: UiRect::horizontal(px(8)), align_items: AlignItems::Center, ..default() }, BackgroundColor(Color::NONE), Hit::LayersAll)).with_children(|r| {
+                r.spawn((Text::new("Show every kind"), font(12.0), TextColor(TEXT), TextLayout::no_wrap()));
+            });
+            for k in 0..LAYER_NAMES.len() {
+                m.spawn((Node { height: px(ROW_H), padding: UiRect::horizontal(px(8)), align_items: AlignItems::Center, ..default() }, BackgroundColor(Color::NONE), Hit::Layer(k), Bit::LayerRow(k))).with_children(|r| {
+                    r.spawn((Text::default(), font(12.0), TextColor(TEXT), TextLayout::no_wrap(), Txt::Layer(k)));
                 });
             }
         });
@@ -1694,7 +1839,7 @@ pub fn sync_id_labels(
     if let Some((camera, cam)) = cameras.iter().next().filter(|_| ed.open && ed.show_ids) {
         let (lo, hi) = (Vec2::new(HIER_W, TOOLBAR_H + TAB_H), Vec2::new(ui.size.x - INSP_W - 70.0, ui.size.y - STATUS_H - PROJ_H - 16.0));
         let start = ed.edits.start.map(|s| (Vec3::from(s.at) + Vec3::Y * 3.8, "start".to_string()));
-        let pieces = ed.edits.pieces.iter().filter_map(|(id, p)| {
+        let pieces = ed.edits.pieces.iter().filter(|(id, _)| !ed.unseen(**id)).filter_map(|(id, p)| {
             let place = p.place();
             let lift = match p {
                 // An event with no area has no place.
@@ -1959,17 +2104,21 @@ fn default_name(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::A
 }
 
 /// The Hierarchy's rows: the world, then its placed objects that have a model, the scenery pieces changed or picked,
-/// the things added and the solids, those whose names hold the search's words.
+/// and the user's pieces and groups as a tree (part 43: each group's things under it, the ids in order; a shut group's
+/// left out). A search keeps the rows that have all its words (in the name, the kind's word, "group", "hidden" or
+/// "locked"), the groups they are in, and all that a group found holds.
 fn hierarchy(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::AddWindow, filter: &str) -> Vec<Row> {
     let area = play.world.map_area.and_then(|m| play.area_name(m)).filter(|n| !n.trim().is_empty());
     // One of the user's own worlds goes by its name.
     let area = area.or_else(|| ed.edits.level.as_ref().map(|l| l.name.clone()).filter(|n| !n.trim().is_empty()));
-    let mut rows = vec![Row { sel: None, name: area.map_or(format!("World {}", ed.pack), |a| format!("World {}: {a}", ed.pack)), kind: Kind::World, hidden: false }];
-    let word = filter.trim().to_lowercase();
+    let mut rows = vec![Row { sel: None, group: None, name: area.map_or(format!("World {}", ed.pack), |a| format!("World {}: {a}", ed.pack)), kind: Kind::World, hidden: false, depth: 0, hide: None, lock: None, shut: false, has: true }];
+    let words: Vec<String> = filter.split_whitespace().map(str::to_lowercase).collect();
+    let fits = |text: &str| words.iter().all(|w| text.contains(w.as_str()));
     let mut push = |sel: Sel| {
         let (name, kind, hidden) = name_of(ed, play, win, sel);
-        if word.is_empty() || name.to_lowercase().contains(&word) {
-            rows.push(Row { sel: Some(sel), name, kind, hidden });
+        let what = if matches!(sel, Sel::Object(_)) { "object" } else { "scenery" };
+        if fits(&format!("{} {what}", name.to_lowercase())) {
+            rows.push(Row::thing(sel, name, kind, hidden, 1));
         }
     };
     for (i, o) in play.world.objects.iter().enumerate() {
@@ -1991,10 +2140,256 @@ fn hierarchy(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::AddW
     for k in scenery {
         push(Sel::Scenery(k));
     }
-    for id in ed.edits.pieces.keys() {
-        push(Sel::Piece(*id));
+    let e = &ed.edits;
+    let mut under: std::collections::BTreeMap<Option<u32>, Vec<u32>> = std::collections::BTreeMap::new();
+    for id in e.pieces.keys().chain(e.groups.keys()) {
+        under.entry(e.in_group(*id)).or_default().push(*id);
+    }
+    for v in under.values_mut() {
+        v.sort();
+    }
+    // What a search keeps: the rows found, the groups they are in, and what a group found holds.
+    let searching = !words.is_empty();
+    let mut kept = std::collections::BTreeSet::new();
+    if searching {
+        for id in e.pieces.keys().chain(e.groups.keys()).copied() {
+            let mut text = match e.groups.get(&id) {
+                Some(g) => format!("{} group", g.name),
+                None => format!("{} {}", name_of(ed, play, win, Sel::Piece(id)).0, e.pieces.get(&id).map_or("", neopets_sim::level_edit::layer_word)),
+            };
+            if ed.unseen(id) || e.hidden_in_view(id) {
+                text.push_str(" hidden");
+            }
+            if e.locked_in_view(id) {
+                text.push_str(" locked");
+            }
+            if fits(&text.to_lowercase()) {
+                kept.insert(id);
+                kept.extend(e.ancestors(id));
+                if e.groups.contains_key(&id) {
+                    kept.extend(e.group_pieces(id));
+                    kept.extend(e.groups_inside(id));
+                }
+            }
+        }
+    }
+    let mut stack: Vec<(u32, usize)> = under.get(&None).map_or(Vec::new(), |v| v.iter().rev().map(|id| (*id, 1)).collect());
+    while let Some((id, depth)) = stack.pop() {
+        if (searching && !kept.contains(&id)) || depth > 64 {
+            continue;
+        }
+        let m = e.mark(id);
+        let hide = if m.hide { Some(true) } else if ed.unseen(id) || e.hidden_in_view(id) { Some(false) } else { None };
+        let lock = if m.lock { Some(true) } else if e.locked_in_view(id) { Some(false) } else { None };
+        match e.groups.get(&id) {
+            Some(g) => {
+                let shut = !searching && ed.shut.contains(&id);
+                let inside = under.get(&Some(id));
+                rows.push(Row { sel: None, group: Some(id), name: g.name.clone(), kind: Kind::Group, hidden: false, depth, hide, lock, shut, has: inside.is_some() });
+                if !shut {
+                    stack.extend(inside.into_iter().flatten().rev().map(|x| (*x, depth + 1)));
+                }
+            }
+            None => {
+                let (name, kind, hidden) = name_of(ed, play, win, Sel::Piece(id));
+                rows.push(Row { hide, lock, ..Row::thing(Sel::Piece(id), name, kind, hidden, depth) });
+            }
+        }
     }
     rows
+}
+
+/// What a press on Hierarchy row `r` would drag (part 43): a group's row its group; a piece's row the pieces picked
+/// with it (the picked group whole) when it is picked, else it alone. The level's own things aren't grouped.
+fn row_drag_ids(ed: &Editor, r: &Row) -> Vec<u32> {
+    if let Some(g) = r.group {
+        return vec![g];
+    }
+    match r.sel {
+        Some(s @ (Sel::Piece(id) | Sel::PathPoint(id, _))) => {
+            if ed.is_picked(s) {
+                crate::level_editor::picked_for_group(ed)
+            } else {
+                vec![id]
+            }
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// Where a Hierarchy drag let go would put what it drags (part 43): on a group's row in that group, on a piece's row
+/// beside it (in its group), on the world's row or under the rows at the top; None off the Hierarchy.
+fn row_drop(ed: &Editor, ui: &EditorUi) -> Option<Option<u32>> {
+    match ui.under? {
+        Hit::Row(j) | Hit::Eye(j) | Hit::Lock(j) | Hit::Fold(j) => {
+            let r = ui.rows.get(ui.top + j)?;
+            Some(match (r.group, r.sel) {
+                (Some(g), _) => Some(g),
+                (None, Some(Sel::Piece(id) | Sel::PathPoint(id, _))) => ed.edits.in_group(id),
+                _ => None,
+            })
+        }
+        Hit::Pane(Pane::Hierarchy) => Some(None),
+        _ => None,
+    }
+}
+
+/// Group `g`'s row brought into the Hierarchy's view (its groups opened).
+fn show_row(ed: &mut Editor, ui: &mut EditorUi, play: &crate::play::Play, win: &crate::level_add::AddWindow, id: u32) {
+    for g in ed.edits.ancestors(id) {
+        ed.shut.remove(&g);
+    }
+    ui.rows = hierarchy(ed, play, win, &ui.filter);
+    let fit = ui.fit.max(1);
+    if let Some(i) = ui.rows.iter().position(|r| r.group == Some(id) || r.sel == Some(Sel::Piece(id))) {
+        if i < ui.top {
+            ui.top = i;
+        } else if i >= ui.top + fit {
+            ui.top = i + 1 - fit;
+        }
+    }
+}
+
+/// A Hierarchy row's name typed in place (F2, or a group's row clicked twice; part 43).
+fn rename_in_place(ed: &mut Editor, ui: &mut EditorUi, play: &mut crate::play::Play, win: &crate::level_add::AddWindow, id: u32) {
+    commit_ev_typing(ed, play);
+    let name = match ed.edits.groups.get(&id) {
+        Some(g) => g.name.clone(),
+        None => name_of(ed, play, win, Sel::Piece(id)).0,
+    };
+    show_row(ed, ui, play, win, id);
+    ed.name_was = name.clone();
+    ed.ev_typing = Some((EvField::RowName(id), name));
+    ed.fresh = true;
+    ed.say("Type the name; Enter keeps it, Escape leaves it as it was");
+}
+
+/// The Hierarchy's script words (docs/LEVEL-AI.md, part 43): `hierarchy` prints the rows, `search [WORDS]`, `group new
+/// [NAME]`, `group put ID... GROUP|top`, `group pick G`, `ungroup G`, `rename ID NAME`, `hide ID [on|off]`, `lock ID
+/// [on|off]`, `fold G [on|off]`, `layer hide|show WORD`, `layers` (the Layers menu's rows printed) and `layers menu
+/// on|off`.
+fn group_script(ed: &mut Editor, ui: &mut EditorUi, play: &mut crate::play::Play, win: &crate::level_add::AddWindow) {
+    const WORDS: [&str; 10] = ["hierarchy", "search", "group", "ungroup", "rename", "hide", "lock", "fold", "layer", "layers"];
+    let mut mine = Vec::new();
+    ed.test_do.retain(|a| {
+        let first = a.split_whitespace().next().unwrap_or("");
+        let take = WORDS.contains(&first);
+        if take {
+            mine.push(a.clone());
+        }
+        !take
+    });
+    for act in mine {
+        let w: Vec<&str> = act.split_whitespace().collect();
+        let on = |rest: &[&str], was: bool| match rest.first() {
+            Some(&"on") => true,
+            Some(&"off") => false,
+            _ => !was,
+        };
+        let id_of = |s: &str| s.parse::<u32>().ok();
+        match w.as_slice() {
+            ["hierarchy"] => {
+                let rows = hierarchy(ed, play, win, &ui.filter);
+                println!("script: hierarchy {} rows{}", rows.len(), if ui.filter.is_empty() { String::new() } else { format!(" (search \"{}\")", ui.filter) });
+                for r in &rows {
+                    let (what, id) = match (r.group, r.sel) {
+                        (Some(g), _) => ("group".to_string(), g.to_string()),
+                        (None, Some(Sel::Piece(id))) => (ed.edits.pieces.get(&id).map_or("piece", neopets_sim::level_edit::piece_word).to_string(), id.to_string()),
+                        (None, Some(Sel::Object(i))) => ("object".to_string(), i.to_string()),
+                        (None, Some(Sel::Scenery(k))) => ("scenery".to_string(), format!("{}.{}.{}", k.tree, k.leaf, k.piece)),
+                        (None, Some(Sel::PathPoint(id, k))) => ("point".to_string(), format!("{id}.{k}")),
+                        (None, None) => ("world".to_string(), ed.pack.to_string()),
+                    };
+                    let mut flags = String::new();
+                    match r.hide {
+                        Some(true) => flags.push_str(" hide"),
+                        Some(false) => flags.push_str(" hidden"),
+                        None => {}
+                    }
+                    match r.lock {
+                        Some(true) => flags.push_str(" lock"),
+                        Some(false) => flags.push_str(" locked"),
+                        None => {}
+                    }
+                    if r.shut {
+                        flags.push_str(" shut");
+                    }
+                    let picked = r.group.is_some_and(|g| ed.group == Some(g)) || r.sel.is_some_and(|s| ed.is_picked(s));
+                    println!("script: row {} {what} {id} \"{}\"{flags}{}", r.depth, r.name, if picked { " picked" } else { "" });
+                }
+            }
+            ["search", rest @ ..] => {
+                ui.filter = rest.join(" ");
+                ui.top = 0;
+                println!("script: search \"{}\"", ui.filter);
+            }
+            ["group", "new", rest @ ..] => {
+                let name = (!rest.is_empty()).then(|| rest.join(" "));
+                match crate::level_editor::group_new(ed, play, name) {
+                    Some(g) => println!("script: group {g} made with {} pieces", ed.edits.group_pieces(g).len()),
+                    None => println!("script: no group made"),
+                }
+            }
+            ["group", "put", ids @ .., to] if !ids.is_empty() => {
+                let to = if *to == "top" { None } else { id_of(to) };
+                let ids: Vec<u32> = ids.iter().filter_map(|s| id_of(s)).collect();
+                let n = crate::level_editor::group_put(ed, play, &ids, to);
+                println!("script: {n} put in {}", to.map_or("the top".to_string(), |g| format!("group {g}")));
+            }
+            ["group", "pick", g] => match id_of(g).filter(|g| ed.edits.groups.contains_key(g)) {
+                Some(g) => {
+                    crate::level_editor::pick_group(ed, g);
+                    println!("script: group {g} picked with {} pieces", ed.picked().len());
+                }
+                None => println!("script: no group {g}"),
+            },
+            ["ungroup", g] => match id_of(g) {
+                Some(g) if crate::level_editor::ungroup(ed, play, g) => println!("script: group {g} taken away"),
+                _ => println!("script: no group {g}"),
+            },
+            ["rename", id, rest @ ..] => match id_of(id) {
+                Some(id) if crate::level_editor::rename(ed, play, id, &rest.join(" ")) => println!("script: {id} renamed"),
+                _ => println!("script: {id} not renamed"),
+            },
+            [what @ ("hide" | "lock"), id, rest @ ..] => match id_of(id) {
+                Some(id) => {
+                    let lock = *what == "lock";
+                    let m = ed.edits.mark(id);
+                    let v = on(rest, if lock { m.lock } else { m.hide });
+                    crate::level_editor::set_view_mark(ed, play, id, lock, v);
+                    let m = ed.edits.mark(id);
+                    println!("script: {id} hide {} lock {}", m.hide, m.lock);
+                }
+                None => println!("script: {what} ID [on|off]"),
+            },
+            ["fold", g, rest @ ..] => match id_of(g).filter(|g| ed.edits.groups.contains_key(g)) {
+                Some(g) => {
+                    if on(rest, ed.shut.contains(&g)) {
+                        ed.shut.insert(g);
+                    } else {
+                        ed.shut.remove(&g);
+                    }
+                    println!("script: group {g} {}", if ed.shut.contains(&g) { "shut" } else { "open" });
+                }
+                None => println!("script: no group {g}"),
+            },
+            ["layer", how @ ("hide" | "show"), word] => {
+                if LAYER_NAMES.iter().any(|(w, _)| w == word) {
+                    crate::level_editor::set_layer(ed, play, word, *how == "hide");
+                    println!("script: layers hidden: {:?}", ed.layers_hidden);
+                } else {
+                    println!("script: no layer {word} (the words are {})", LAYER_NAMES.iter().map(|(w, _)| *w).collect::<Vec<_>>().join(" "));
+                }
+            }
+            ["layers"] => {
+                for (w, n, count) in layer_list(ed) {
+                    println!("script: layer {w} \"{n}\" {count} {}", if ed.layers_hidden.contains(w) { "hidden" } else { "shown" });
+                }
+            }
+            ["layers", "menu", rest @ ..] => ui.layers_menu = on(rest, ui.layers_menu),
+            _ => println!("script: didn't understand \"{act}\""),
+        }
+    }
 }
 
 /// Whether a picked thing is shown (the Inspector's box): None for the solids, which can't be hidden.
@@ -2163,7 +2558,7 @@ fn ev_field(ed: &Editor, field: EvField) -> Option<(String, Typed)> {
     }
     let (_, e) = picked_event(ed)?;
     match field {
-        EvField::WorldName | EvField::Name | EvField::PathWidth | EvField::CamFov | EvField::PointSound | EvField::LookSettings | EvField::Copies | EvField::DoorWorld | EvField::DoorWhere | EvField::ChestA | EvField::ChestB | EvField::TalkWho | EvField::Node(_) | EvField::Anim(_) => None,
+        EvField::WorldName | EvField::Name | EvField::PathWidth | EvField::CamFov | EvField::PointSound | EvField::LookSettings | EvField::Copies | EvField::DoorWorld | EvField::DoorWhere | EvField::ChestA | EvField::ChestB | EvField::TalkWho | EvField::Node(_) | EvField::Anim(_) | EvField::RowName(_) => None,
         EvField::Target => match &e.trigger {
             Trigger::Talk(t) | Trigger::Pickup(t) | Trigger::Defeat(t) | Trigger::Locked(t) | Trigger::Broken(t) | Trigger::Enters(t) => Some((t.to_string(), Typed::Count)),
             Trigger::Town(n) | Trigger::Timer(n) => Some((n.clone(), Typed::Words)),
@@ -2191,8 +2586,22 @@ fn commit_ev_typing(ed: &mut Editor, play: &mut crate::play::Play) {
         world_change(ed, play, |l, _| l.name = name);
         return;
     }
-    // A name: the user's own (left as the Inspector showed it, nothing changes; emptied, it goes back to its own).
+    // A Hierarchy row's name typed in place (part 43): left as it was shown, nothing changes.
+    if let EvField::RowName(id) = field {
+        let was = std::mem::take(&mut ed.name_was);
+        if text.trim() != was.trim() {
+            crate::level_editor::rename(ed, play, id, &text);
+        }
+        return;
+    }
+    // A name: the user's own (left as the Inspector showed it, nothing changes; emptied, it goes back to its own); the
+    // picked group's (part 43).
     if field == EvField::Name {
+        if let Some(g) = ed.group.filter(|g| ed.edits.groups.contains_key(g)) {
+            ed.name_was.clear();
+            crate::level_editor::rename(ed, play, g, &text);
+            return;
+        }
         let name = text.trim().to_string();
         let was = std::mem::take(&mut ed.name_was);
         let id = match ed.selected {
@@ -2298,7 +2707,7 @@ fn commit_ev_typing(ed: &mut Editor, play: &mut crate::play::Play) {
     let mut err = None;
     event_change(ed, play, |e| {
         err = match field {
-            EvField::WorldName | EvField::Name | EvField::PathWidth | EvField::CamFov | EvField::PointSound | EvField::LookSettings | EvField::Copies | EvField::DoorWorld | EvField::DoorWhere | EvField::ChestA | EvField::ChestB | EvField::TalkWho | EvField::Node(_) | EvField::Anim(_) => None,
+            EvField::WorldName | EvField::Name | EvField::PathWidth | EvField::CamFov | EvField::PointSound | EvField::LookSettings | EvField::Copies | EvField::DoorWorld | EvField::DoorWhere | EvField::ChestA | EvField::ChestB | EvField::TalkWho | EvField::Node(_) | EvField::Anim(_) | EvField::RowName(_) => None,
             EvField::Target => match (&mut e.trigger, text.trim().parse::<u32>()) {
                 (Trigger::Timer(n), _) => {
                     if neopets_sim::level_edit::value_name_ok(text.trim()) {
@@ -2864,6 +3273,16 @@ pub fn ui_input(
     let ctrl = keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]);
     let shift = ed.test_shift || keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
     let alt = keys.any_pressed([KeyCode::AltLeft, KeyCode::AltRight]);
+    // Part 43: the Hierarchy's script words; the picked group let go when what is picked isn't its pieces.
+    group_script(&mut ed, ui, play, &win);
+    if let Some(g) = ed.group {
+        let picked = ed.picked();
+        let mut have: Vec<u32> = picked.iter().filter_map(|s| if let Sel::Piece(id) = s { Some(*id) } else { None }).collect();
+        have.sort();
+        if !ed.edits.groups.contains_key(&g) || have.len() != picked.len() || have != ed.edits.group_pieces(g) {
+            ed.group = None;
+        }
+    }
     ui.rows = hierarchy(&ed, play, &win, &ui.filter);
     let fit = ui.fit.max(1);
     // The main pick, picked anywhere else, is brought into the Hierarchy's view.
@@ -2890,6 +3309,15 @@ pub fn ui_input(
     }
     if ed.ev_typing.is_some() {
         ev_typing_keys(&mut ed, play, &keys, &chars);
+    } else if keys.just_pressed(KeyCode::F2) && ed.typing.is_none() && ed.search.is_none() {
+        // F2 renames the picked group's or piece's row in place, as Unity's (part 43).
+        let id = ed.group.or(match ed.selected {
+            Some(Sel::Piece(id) | Sel::PathPoint(id, _)) => Some(id),
+            _ => None,
+        });
+        if let Some(id) = id {
+            rename_in_place(&mut ed, ui, play, &win, id);
+        }
     }
     if ed.search == Some(Search::Hierarchy) {
         for k in keys.get_just_pressed() {
@@ -2940,6 +3368,24 @@ pub fn ui_input(
             }
         }
     }
+    // A Hierarchy row dragged (part 43): let go on a group's row, what it drags goes in that group; on a piece's row,
+    // beside it; on the world's row or under the rows, to the top. Held still, a row picked with others is picked alone.
+    if let (Some(d), Some(c)) = (ui.row_drag.as_mut(), ui.cursor) {
+        if !d.moving && c.distance(d.from) > 4.0 {
+            d.moving = true;
+        }
+    }
+    if ui.row_drag.is_some() && !mouse.pressed(MouseButton::Left) {
+        if let Some(d) = ui.row_drag.take() {
+            if d.moving {
+                if let Some(to) = row_drop(&ed, ui) {
+                    crate::level_editor::group_put(&mut ed, play, &d.ids, to);
+                }
+            } else if let Some((k, ctrl, shift)) = d.click {
+                row_click(&mut ed, ui, play, &mut dev, k, now, ctrl, shift);
+            }
+        }
+    }
     if !mouse.just_pressed(MouseButton::Left) {
         return;
     }
@@ -2957,7 +3403,19 @@ pub fn ui_input(
     if !matches!(hit, Some(Hit::Create | Hit::Pane(Pane::Menu))) && !hit.is_some_and(in_create_menu) {
         ui.menu = false;
     }
+    if !matches!(hit, Some(Hit::Layers | Hit::LayersAll | Hit::Layer(_) | Hit::Pane(Pane::Menu))) {
+        ui.layers_menu = false;
+    }
     let Some(hit) = hit else { return };
+    // A row's fold box where it has no fold (a piece's), and its eye and lock boxes where it has none (the world's and
+    // the level's own things), are the row itself (part 43).
+    let hit = match hit {
+        Hit::Fold(k) | Hit::Eye(k) | Hit::Lock(k) => match ui.rows.get(ui.top + k) {
+            Some(r) if r.group.is_none() && (matches!(hit, Hit::Fold(_)) || !matches!(r.sel, Some(Sel::Piece(_)))) => Hit::Row(k),
+            _ => hit,
+        },
+        h => h,
+    };
     let camera = cameras.iter().next().copied().unwrap_or_default();
     match hit {
         Hit::Tool(t) => ed.tool = t,
@@ -2980,6 +3438,11 @@ pub fn ui_input(
         Hit::GridShown => {
             ed.grid.shown = !ed.grid.shown;
             crate::level_editor::save_grid(&ed);
+        }
+        Hit::NavShown => {
+            ed.nav_shown = !ed.nav_shown;
+            let on = ed.nav_shown;
+            ed.say(if on { "The walking meshes are drawn: where townsfolk and enemies can walk, a colour for each" } else { "The walking meshes are hidden" });
         }
         Hit::GridStep => {
             ed.grid.step = crate::level_editor::GridSet::next(&crate::level_editor::GRID_STEPS, ed.grid.step);
@@ -3356,7 +3819,13 @@ pub fn ui_input(
         Hit::WorldLight => next_light(&mut ed, play, &win),
         Hit::WorldHaze => next_haze(&mut ed, play, &win),
         Hit::Rename => {
-            if let Some(sel @ (Sel::Piece(_) | Sel::PathPoint(..))) = ed.selected {
+            if let Some(g) = ed.group.filter(|_| !matches!(ed.ev_typing, Some((EvField::Name, _)))) {
+                commit_ev_typing(&mut ed, play);
+                let shown = ed.edits.groups.get(&g).map_or(String::new(), |x| x.name.clone());
+                ed.name_was = shown.clone();
+                ed.ev_typing = Some((EvField::Name, shown));
+                ed.fresh = true;
+            } else if let Some(sel @ (Sel::Piece(_) | Sel::PathPoint(..))) = ed.selected {
                 if !matches!(ed.ev_typing, Some((EvField::Name, _))) {
                     commit_ev_typing(&mut ed, play);
                     let id = match sel {
@@ -3488,7 +3957,68 @@ pub fn ui_input(
         }
         Hit::HierSearch => ed.search = Some(Search::Hierarchy),
         Hit::ProjSearch => ed.search = Some(Search::Project),
-        Hit::Row(k) => row_click(&mut ed, ui, play, &mut dev, k, now, ctrl, shift),
+        Hit::Proj(_) => {}
+        Hit::Row(k) => {
+            // Part 43: a row held may be dragged onto a group; a group's row picks its pieces (twice, renames it).
+            let Some(r) = ui.rows.get(ui.top + k) else { return };
+            let ids = row_drag_ids(&ed, r);
+            let group = r.group;
+            let wait = !ctrl && !shift && r.sel.is_some_and(|s| ed.is_picked(s)) && ed.picked().len() > 1;
+            if let Some(c) = ui.cursor.filter(|_| !ids.is_empty()) {
+                ui.row_drag = Some(RowDrag { ids, from: c, moving: false, click: wait.then_some((k, ctrl, shift)) });
+            }
+            if let Some(g) = group {
+                let double = ui.last_group.is_some_and(|(t, was)| was == g && now - t < 0.4);
+                ui.last_group = if double { None } else { Some((now, g)) };
+                crate::level_editor::pick_group(&mut ed, g);
+                ui.seen = ed.selected;
+                if double {
+                    ui.row_drag = None;
+                    rename_in_place(&mut ed, ui, play, &win, g);
+                }
+            } else if !wait {
+                ed.group = None;
+                row_click(&mut ed, ui, play, &mut dev, k, now, ctrl, shift);
+            }
+        }
+        Hit::Eye(k) | Hit::Lock(k) => {
+            let lock = matches!(hit, Hit::Lock(_));
+            let row = ui.rows.get(ui.top + k);
+            let id = row.and_then(|r| {
+                r.group.or(match r.sel {
+                    Some(Sel::Piece(id)) => Some(id),
+                    _ => None,
+                })
+            });
+            if let Some(id) = id {
+                let m = ed.edits.mark(id);
+                let on = !(if lock { m.lock } else { m.hide });
+                crate::level_editor::set_view_mark(&mut ed, play, id, lock, on);
+            }
+        }
+        Hit::Fold(k) => {
+            if let Some(g) = ui.rows.get(ui.top + k).and_then(|r| r.group) {
+                if !ed.shut.remove(&g) {
+                    ed.shut.insert(g);
+                }
+            }
+        }
+        Hit::Layers => ui.layers_menu = !ui.layers_menu,
+        Hit::LayersAll => {
+            for w in ed.layers_hidden.clone() {
+                crate::level_editor::set_layer(&mut ed, play, &w, false);
+            }
+        }
+        Hit::Layer(k) => {
+            if let Some((w, ..)) = layer_list(&ed).get(k).copied() {
+                let hide = !ed.layers_hidden.contains(w);
+                crate::level_editor::set_layer(&mut ed, play, w, hide);
+            }
+        }
+        Hit::CreateGroup => {
+            crate::level_editor::group_new(&mut ed, play, None);
+            ui.menu = false;
+        }
         Hit::Active => {
             if let Some(on) = ed.selected.and_then(|s| active(&ed, s)) {
                 set_active(&mut ed, play, !on);
@@ -3977,7 +4507,8 @@ pub fn ui_show(
     mut texts: Query<(&Txt, &mut Text, &mut TextColor)>,
     mut hits: Query<(&Hit, &mut BackgroundColor), Without<Icon>>,
     mut bits: Query<(&Bit, &mut Node, &mut Visibility), Without<Icon>>,
-    mut icons: Query<(&Icon, &mut BackgroundColor, &mut Node), (Without<Hit>, Without<Bit>)>,
+    mut icons: Query<(&Icon, &mut BackgroundColor), (Without<Hit>, Without<Bit>)>,
+    mut indents: Query<(&Indent, &mut Node), (Without<Hit>, Without<Bit>, Without<Icon>)>,
     list: Query<&ComputedNode, With<HierList>>,
 ) {
     if !ed.open {
@@ -3997,6 +4528,13 @@ pub fn ui_show(
     let on = ed.selected.and_then(|s| active(ed, s));
     let event = picked_event(ed).map(|(_, e)| e);
     let typing_shown = |text: &String| if ed.fresh { text.clone() } else { format!("{text}_") };
+    // Part 43: the Hierarchy row the mouse is on, the row typed in, and the Layers menu's rows.
+    let on_row = |k: usize| matches!(ui.under, Some(Hit::Row(j) | Hit::Eye(j) | Hit::Lock(j) | Hit::Fold(j)) if j == k);
+    let typed_row = |r: &Row| match &ed.ev_typing {
+        Some((EvField::RowName(id), text)) if r.group == Some(*id) || r.sel == Some(Sel::Piece(*id)) => Some(text.clone()),
+        _ => None,
+    };
+    let layers = layer_list(ed);
     let ev_value = |field: EvField, k: usize, second: bool| -> (String, Color) {
         match (&ed.ev_typing, event.and_then(|e| e.actions.get(k))) {
             (Some((f, text)), _) if *f == field => (typing_shown(text), Color::WHITE),
@@ -4018,14 +4556,56 @@ pub fn ui_show(
                 (false, false) => (ui.filter.clone(), TEXT),
             },
             Txt::Row(k) => match ui.rows.get(ui.top + k) {
-                Some(r) => (r.name.clone(), if r.hidden { DIM } else { TEXT }),
+                Some(r) => match typed_row(r) {
+                    Some(text) => (typing_shown(&text), Color::WHITE),
+                    None => (r.name.clone(), if r.hidden || r.hide.is_some() { DIM } else { TEXT }),
+                },
+                None => (String::new(), TEXT),
+            },
+            // The eye and the lock (part 43): bright when the row's own, dim when a group's (or the kind's layer), faint
+            // under the mouse (what a click does).
+            Txt::Eye(k) | Txt::Lock(k) => {
+                let lock = matches!(*t, Txt::Lock(_));
+                match ui.rows.get(ui.top + k).filter(|r| r.group.is_some() || matches!(r.sel, Some(Sel::Piece(_)))) {
+                    Some(r) => {
+                        let (mark, own) = if lock { ("L", Color::srgb(1.0, 0.78, 0.3)) } else { ("H", Color::srgb(1.0, 0.45, 0.35)) };
+                        match if lock { r.lock } else { r.hide } {
+                            Some(true) => (mark.to_string(), own),
+                            Some(false) => (mark.to_string(), DIM),
+                            None if on_row(k) => (mark.to_string(), Color::srgba(1.0, 1.0, 1.0, 0.22)),
+                            None => (String::new(), DIM),
+                        }
+                    }
+                    None => (String::new(), DIM),
+                }
+            }
+            Txt::Fold(k) => match ui.rows.get(ui.top + k) {
+                Some(r) if r.group.is_some() && r.has => ((if r.shut { "+" } else { "-" }).to_string(), TEXT),
+                _ => (String::new(), TEXT),
+            },
+            Txt::Layers => match ed.layers_hidden.len() {
+                0 => ("Layers".to_string(), TEXT),
+                n => (format!("Layers ({n} hidden)"), TEXT),
+            },
+            Txt::Layer(k) => match layers.get(k) {
+                Some((w, name, count)) => {
+                    let hidden = ed.layers_hidden.contains(*w);
+                    (format!("[{}] {name} ({count})", if hidden { " " } else { "x" }), if hidden { DIM } else { TEXT })
+                }
                 None => (String::new(), TEXT),
             },
             Txt::Name => match (&ed.ev_typing, ed.selected) {
                 (Some((EvField::Name, text)), _) => (typing_shown(text), Color::WHITE),
+                (_, _) if ed.group.is_some_and(|g| ed.edits.groups.contains_key(&g)) => (ed.group.and_then(|g| ed.edits.groups.get(&g)).map_or(String::new(), |g| g.name.clone()), TEXT),
                 (_, Some(s)) => (name_of(ed, play, &win, s).0, if on == Some(false) { DIM } else { TEXT }),
                 (_, None) => ("Nothing picked".to_string(), DIM),
             },
+            Txt::Kind if ed.group.is_some() => {
+                let g = ed.group.unwrap_or_default();
+                let (p, inside) = (ed.edits.group_pieces(g).len(), ed.edits.groups_inside(g).len());
+                let more = if inside > 0 { format!(" ({inside} groups inside)") } else { String::new() };
+                (format!("Group {g} of the Hierarchy: {p} {} in it{more}, picked and moved together", if p == 1 { "piece" } else { "pieces" }), DIM)
+            }
             Txt::Kind => match ed.selected {
                 Some(s) => {
                     let what = match s {
@@ -4087,6 +4667,10 @@ pub fn ui_show(
                 }
                 None => (String::new(), DIM),
             },
+            Txt::About if ed.group.is_some() => (
+                "A group is the editor's own: the game plays the same whatever is in it. Drag rows onto its row to put them in it; F2 or a double click renames it; Delete removes it with what it holds.".to_string(),
+                DIM,
+            ),
             Txt::About => match ed.selected {
                 Some(s) => (ed.describe(s), DIM),
                 None => ("Click a thing in the scene or the Hierarchy, or drag a box around things. F1 shows all the controls.".to_string(), DIM),
@@ -4589,10 +5173,17 @@ pub fn ui_show(
             Hit::Hidden => pressed(ed.show_hidden),
             Hit::Ids => pressed(ed.show_ids),
             Hit::GridShown => pressed(ed.grid.shown),
+            Hit::NavShown => pressed(ed.nav_shown),
             Hit::Snap => pressed(ed.grid.snap),
             Hit::Measure => pressed(ed.measuring),
             Hit::GridStep | Hit::Angle | Hit::Align(_) | Hit::Spread(_) => pressed(false),
             Hit::Create => pressed(ui.menu),
+            Hit::Layers => pressed(ui.layers_menu),
+            // A row's eye, lock and fold boxes (part 43), lit under the mouse where the row has them.
+            Hit::Eye(k) | Hit::Lock(k) | Hit::Fold(k) => match ui.rows.get(ui.top + k) {
+                Some(r) if hover && (r.group.is_some() || (!matches!(*h, Hit::Fold(_)) && matches!(r.sel, Some(Sel::Piece(_))))) => BUTTON_HOVER,
+                _ => Color::NONE,
+            },
             Hit::Pivot | Hit::Space | Hit::Play | Hit::PlayHere | Hit::PointPlay | Hit::Step | Hit::Close | Hit::Reset | Hit::Floor | Hit::Copy | Hit::Delete => pressed(false),
             Hit::ClipCopy | Hit::ClipCut | Hit::ClipPaste | Hit::PrefabSave | Hit::WorldExport => pressed(false),
             Hit::EvShape | Hit::EvOnce | Hit::ActKind(_) | Hit::ActDel(_) | Hit::ActAdd | Hit::TestKind(_) | Hit::TestOp(_) | Hit::TestDel(_) | Hit::TestAdd | Hit::CreateEventWhen | Hit::CreatePoint | Hit::CreateWorld | Hit::WorldGround | Hit::WorldSky | Hit::WorldStart => pressed(false),
@@ -4605,6 +5196,7 @@ pub fn ui_show(
                 if (*h == Hit::Undo && !undo) || (*h == Hit::Redo && !redo) { DISABLED } else { pressed(false) }
             }
             Hit::Star(_) => continue,
+            Hit::Proj(_) => continue,
             Hit::WorldName | Hit::EvTarget | Hit::TestA(_) | Hit::TestB(_) | Hit::ActA(_) | Hit::ActB(_) | Hit::Rename | Hit::PathWidth | Hit::CamFov | Hit::PointSound | Hit::LookSettings | Hit::Copies | Hit::DoorWorld | Hit::DoorWhere | Hit::ChestA | Hit::ChestB | Hit::TalkWho | Hit::NodeLine(_) | Hit::Anim(_) => {
                 let field = match *h {
                     Hit::Anim(b) => EvField::Anim(b),
@@ -4650,7 +5242,10 @@ pub fn ui_show(
                 }
             }
             Hit::Row(k) => match ui.rows.get(ui.top + k) {
-                Some(r) if r.sel.is_some_and(|s| ed.is_picked(s)) => SELECTED,
+                // Part 43: the row a drag would let go on, the row typed in, a group picked.
+                Some(_) if ui.row_drag.as_ref().is_some_and(|d| d.moving) && on_row(k) => BUTTON_ON,
+                Some(r) if typed_row(r).is_some() => TYPING,
+                Some(r) if r.sel.is_some_and(|s| ed.is_picked(s)) || (r.group.is_some() && r.group == ed.group) => SELECTED,
                 Some(_) if hover => ROW_HOVER,
                 _ => Color::NONE,
             },
@@ -4698,6 +5293,8 @@ pub fn ui_show(
         let shown = match *b {
             Bit::Row(k) => k < ui.fit && ui.top + k < ui.rows.len(),
             Bit::Menu => ui.menu,
+            Bit::LayerMenu => ui.layers_menu,
+            Bit::LayerRow(k) => k < layers.len(),
             Bit::Help => ed.help,
             Bit::Picked => ed.selected.is_some(),
             Bit::Check => on == Some(true),
@@ -4778,15 +5375,20 @@ pub fn ui_show(
             *vis = v;
         }
     }
-    for (icon, mut bg, mut node) in &mut icons {
+    for (icon, mut bg) in &mut icons {
         if let Some(r) = ui.rows.get(ui.top + icon.0) {
             let c = r.kind.color();
             if bg.0 != c {
                 bg.0 = c;
             }
-            let indent = px(if r.sel.is_some() { 14.0 } else { 0.0 });
-            if node.margin.left != indent {
-                node.margin.left = indent;
+        }
+    }
+    // Each row set in by how deep in the groups it is (part 43).
+    for (indent, mut node) in &mut indents {
+        if let Some(r) = ui.rows.get(ui.top + indent.0) {
+            let left = px(2.0 + 12.0 * r.depth as f32);
+            if node.margin.left != left {
+                node.margin.left = left;
             }
         }
     }

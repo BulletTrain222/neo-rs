@@ -164,6 +164,16 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
   walked as a ramp, as the game's own stairs are: steeper than 25.8 degrees the hero can't walk up them, so give
   them a depth of at least twice their height. The hero walks onto a solid whose top is less than 0.55 over his
   feet, so a ramp or steps can lead onto a box as high as their top. `invisible`: an invisible wall.
+- The walking mesh (a user's flat world): townsfolk and enemies find their way by a navigation mesh, as in the
+  game's own worlds. In a flat world this build makes it from your pieces (not from the disc) whenever they change:
+  the floor, hills and sculpted ground they walk up and down (up to about 30 degrees: on steeper ground they would
+  slide back, though the hero walks up to 35), the tops of solids and rocks (reached by ramps, steps or a rise under
+  0.55), less a unit or two round each wall, about a unit back from each drop, steep slope and deep water, and
+  anywhere with less than 3.5 of headroom. So they walk round walls and up your ramps; leave ways at least 5 wide, or
+  they may not fit through. A box top with no way up is a mesh of its own: a character put on it stays there. A world
+  built on a disc world's land (`base`) walks that land's own meshes (your solids there aren't in them). Added
+  models' own walls and floors aren't in the mesh either. `--level-check` warns of a walk or a walking path with no
+  way to its point; the scripts' `nav` commands show the meshes.
 - `point ID at ... turn YAW 0 0 [sound CUE [bank B] radius R [inner R0] [volume V]]`: an entry point (doors and `go` arrive
   at it). With `sound` it is also a looping sound, played as the game plays its placed sounds: heard within R (full
   within R0), at V times the usual volume. The cue is from the sound bank the world's `music` brings:
@@ -359,6 +369,14 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
 - `animname hero|ID NAME NUMBER` (after the character's line): a name for the hero's or added character ID's own
   animation NUMBER, used in place of the number in `anim` actions (`animname 4 wave 12`, then `anim 4 wave`). A
   name is letters, digits and `_` (not first a digit), and not `stop`, `loop`, `wait` or `hero`.
+- The editor's own, its Hierarchy's groups (the game never reads these; it plays the same whatever they say):
+  `group ID "Name" [in GROUP] [hide] [lock]` is a folder of the Hierarchy (its id is one of the pieces' numbers, used
+  by no piece; written after the `scenery` lines, each after the group it is in), and `editor ID [in GROUP] [hide]
+  [lock]` (after piece ID's line and its `name`) puts the piece in group GROUP. `hide` leaves the piece (or all that
+  is in the group) out of the editor's view, `lock` keeps the Scene view from picking or moving it (the Hierarchy
+  still picks it). Example: `group 20 "Market" lock`, then `add 3 character 754 0 at 9 0 -6`, `editor 3 in 20`. A
+  piece or a group in a group that isn't there, or groups inside each other, is a warning, and the editor shows it
+  at the top.
 
 ### Events
 
@@ -812,6 +830,13 @@ ends a moment after the last command (or at `quit`). Pictures are PNG files; lin
   terrain's points made CELL apart, the ground kept), `sculpt at X Z [SECONDS]` (the brush held there that long,
   1 s if not given, as one undo step; flatten draws to the height there), `sculpt clear` (the sculpted ground
   gone). `land X Z`: prints the ground's height and slope there, and whether it is too steep to walk up.
+- The walking meshes (part 42; any world): `nav` prints the world's meshes (made first if they are being made: in a
+  user's flat world how many, their triangles and the time they took; in a disc world its own); `nav on|off` draws
+  them in the editor's view (each a colour of its own, its edges brighter; the Scene bar's Nav); `nav at X Z` prints
+  the meshes holding that spot, their height there and which one a walker standing there takes; `nav route X Z X Z`
+  prints the way a walker takes from the first spot to the second (triangles and length), or that there is none;
+  `nav walkers` prints each character of the world that walks by a mesh, as `walker "NAME" at X Y Z mesh M
+  triangle T` (or `no mesh`), to follow a walk.
 - The editor's plant brush (part 36; in any world): `plants on|off` (dragging in the view paints), `plants world PACK
   key KEY` (the plant it paints, as `--level-catalog foliage` lists them; its scales become the key's own), `plants
   size R` (how far it reaches from its middle), `plants density N` (plants on each 100 square units), `plants apart
@@ -819,6 +844,14 @@ ends a moment after the last command (or at `quit`). Pictures are PNG files; lin
   1 s if not given, as one undo step; prints how many painted plants the world has), `plants erase X Z [SECONDS]`
   (the brush's plants there taken away; a plants piece left with none goes). `project NAME`: the editor's Project
   panel shows its folder NAME (`project plants`, `project this world`), for a picture.
+- The Project panel's search (part 44): `add search WORDS` (nothing after `search` clears it), `add everywhere
+  on|off` (the search looks in every folder at once), `add solid on|off` (only models with solid parts), `add world
+  PACK|any` (only disc world PACK's models, plants, ground textures, characters and the effects it places), `add
+  print` (the tiles shown, to the log as `add window: NAME | WHAT IT IS`, with `| in FOLDER` when searching every
+  folder), `add recent` (the Recent folder: the last things placed or picked, kept in the settings file; in a
+  script's run a `level-editor.txt` in the levels folder). `add pick K` picks the shown tile K (0 the first) and `add
+  choose` puts it ahead of the camera; `add stamp on|off` with `at U V`, `down` and `up` places the picked tile's
+  thing at each click in the view.
 - The editor's texture brush (part 40; in a user's flat world): `texture on|off` (dragging in the view paints),
   `texture world PACK group G [repeat S]` (it paints disc world PACK's ground texture G, as `--level-catalog texture`
   lists them), `texture look LOOK [repeat S]` (one of the floor's looks), `texture floor` (the floor's own look: it
@@ -870,6 +903,18 @@ ends a moment after the last command (or at `quit`). Pictures are PNG files; lin
   prints what it measured. `talk new` adds a conversation for the picked character; on the picked conversation, `talk add` adds
   a line, `talk del K` takes line K away and `talk line K WORDS` sets line K (counted from 1 down the Inspector's
   list) to WORDS, typed as a `node` line has them after its number.
+- The Hierarchy (part 43): `hierarchy` prints its rows, one `row DEPTH KIND ID "NAME"` each (the world at depth 0,
+  KIND `world`, `object`, `scenery`, `group` or the piece's line word), with `hide` or `lock` for the row's own,
+  `hidden` or `locked` for a group's (or the kind's layer), `shut` for a folded group and `picked`. `search WORDS`
+  keeps the rows with all the words (a name, a kind, `group`, `hidden`, `locked`; `search` alone shows all).
+  `group new [NAME]` makes a group of what is picked (prints its id), `group put ID... GROUP|top` puts pieces or
+  groups in a group (or at the top), `group pick G` picks the group (its pieces), `ungroup G` takes the group away
+  (what it held goes to the group it was in), `rename ID NAME` names a piece or a group, `hide ID [on|off]` and
+  `lock ID [on|off]` set a piece's or group's own hide and lock (all of these as undo steps), `fold G [on|off]`
+  folds a group's rows shut. The Layers: `layer hide|show WORD` (WORD a kind: `model`, `scenery`, `character`,
+  `item`, `solid`, or a piece line's word such as `event` or `lamp`) hides or shows every piece of that kind in the
+  editor's view (not the file's, no undo), `layers` prints each kind the level has, and `layers menu on|off` shows
+  the Scene bar's Layers menu, for a picture.
 
 A script that plays a level, reads a text box and takes pictures:
 
@@ -892,6 +937,8 @@ shot private/shots/after.png
 
 - `--level-check` shows no errors, and you have read the warnings.
 - You looked at `--level-shot ... top` and `all`: things stand where you meant, on the floor, not inside each other.
+- Characters that walk get there: no `--level-check` warning of a walk with no way, and `nav on` with a picture
+  shows the walking mesh going where they go.
 - You played it with a script: events run (the text boxes show), doors go where they should, rewards come. `test
   log` after it shows each event that ran, why, and its actions; `test watch` the values and quests they left.
 - Talk, pickup and defeat events name added characters and items (defeat also bosses) by their ids; cameras and

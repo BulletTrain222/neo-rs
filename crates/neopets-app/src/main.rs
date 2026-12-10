@@ -1274,6 +1274,8 @@ fn main() {
             level_editor::ui::timeline::tl_show,
             level_add::add_show,
             level_add::add_pictures,
+            level_add::add_preview,
+            level_add::add_ghost,
             level_editor::editor_draw,
             level_editor::ui::sync_id_labels,
         )
