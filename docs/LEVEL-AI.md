@@ -697,6 +697,14 @@ ends a moment after the last command (or at `quit`). Pictures are PNG files; lin
   1 s if not given, as one undo step; prints how many painted plants the world has), `plants erase X Z [SECONDS]`
   (the brush's plants there taken away; a plants piece left with none goes). `project NAME`: the editor's Project
   panel shows its folder NAME (`project plants`, `project this world`), for a picture.
+- The Project panel's search (part 44): `add search WORDS` (nothing after `search` clears it), `add everywhere
+  on|off` (the search looks in every folder at once), `add solid on|off` (only models with solid parts), `add world
+  PACK|any` (only disc world PACK's models, plants, ground textures, characters and the effects it places), `add
+  print` (the tiles shown, to the log as `add window: NAME | WHAT IT IS`, with `| in FOLDER` when searching every
+  folder), `add recent` (the Recent folder: the last things placed or picked, kept in the settings file; in a
+  script's run a `level-editor.txt` in the levels folder). `add pick K` picks the shown tile K (0 the first) and `add
+  choose` puts it ahead of the camera; `add stamp on|off` with `at U V`, `down` and `up` places the picked tile's
+  thing at each click in the view.
 - The editor's texture brush (part 40; in a user's flat world): `texture on|off` (dragging in the view paints),
   `texture world PACK group G [repeat S]` (it paints disc world PACK's ground texture G, as `--level-catalog texture`
   lists them), `texture look LOOK [repeat S]` (one of the floor's looks), `texture floor` (the floor's own look: it

@@ -381,7 +381,7 @@ impl GridSet {
 
 /// Whether this run is a test's (a level script or NEOPETS_EDITOR_TEST): the user's settings are neither read nor
 /// written.
-fn scripted() -> bool {
+pub(crate) fn scripted() -> bool {
     std::env::var_os("NEOPETS_EDITOR_SCRIPT").is_some() || std::env::var_os("NEOPETS_EDITOR_TEST").is_some()
 }
 
@@ -617,6 +617,9 @@ pub struct Editor {
     pub(crate) sound_names_changed: bool,
     /// A prefab or a world file was written (part 33): the Project panel reads its folders again.
     pub(crate) prefabs_changed: bool,
+    /// The Project panel's Stamp is on (part 44): its clicks in the view place its thing (`level_add`), so the view
+    /// picks nothing.
+    pub(crate) stamping: bool,
     /// The handles' tool, whether they follow the picked thing's own axes (X) and the one under the mouse.
     tool: Tool,
     local: bool,
@@ -2799,19 +2802,27 @@ fn spot_ahead(ed: &Editor, play: &crate::play::Play, camera: &Transform, toward:
     ([snap(spot.x, step), floor, snap(spot.z, step)], yaw)
 }
 
-/// A thing from the disc added ahead of the camera (or where the line `toward` from it meets the floor: a tile of the
-/// Project dragged into the scene), facing it (`level_add`), and picked. A model's own centre can be far from its mesh
-/// (`bounds`, its box in its own frame): the box's middle goes on the spot and its bottom on the floor.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn add_thing(ed: &mut Editor, play: &mut crate::play::Play, camera: &Transform, toward: Option<Vec3>, thing: Thing, size: [f32; 3], bounds: Option<(Vec3, Vec3)>, name: &str) {
+/// Where `add_thing` puts a thing of that size (and, for a model, that box in its own frame): ahead of the camera or
+/// where the line `toward` meets the floor, facing the camera. The Project's ghost of a thing dragged into the scene
+/// stands there too (part 44).
+pub(crate) fn drop_place(ed: &Editor, play: &crate::play::Play, camera: &Transform, toward: Option<Vec3>, size: [f32; 3], bounds: Option<(Vec3, Vec3)>) -> Place {
     let (at, yaw) = spot_ahead(ed, play, camera, toward);
     let mut place = Place { at, turn: [wrap_degrees(yaw + 180.0), 0.0, 0.0], size };
     if let Some((lo, hi)) = bounds {
         let base = Mat4::from_cols_array(&place.matrix()).transform_point3(Vec3::new((lo.x + hi.x) / 2.0, lo.y, (lo.z + hi.z) / 2.0));
         place.at = (Vec3::from(at) * 2.0 - base).to_array().map(|v| (v * 100.0).round() / 100.0);
-        if let Thing::Model { pack, object } = thing {
-            ed.models.insert((pack, object), (lo, hi));
-        }
+    }
+    place
+}
+
+/// A thing from the disc added ahead of the camera (or where the line `toward` from it meets the floor: a tile of the
+/// Project dragged into the scene), facing it (`level_add`), and picked. A model's own centre can be far from its mesh
+/// (`bounds`, its box in its own frame): the box's middle goes on the spot and its bottom on the floor.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn add_thing(ed: &mut Editor, play: &mut crate::play::Play, camera: &Transform, toward: Option<Vec3>, thing: Thing, size: [f32; 3], bounds: Option<(Vec3, Vec3)>, name: &str) {
+    let place = drop_place(ed, play, camera, toward, size, bounds);
+    if let (Some((lo, hi)), Thing::Model { pack, object }) = (bounds, &thing) {
+        ed.models.insert((*pack, *object), (lo, hi));
     }
     let id = ed.edits.next_id();
     ed.change(play, |e| {
@@ -5765,6 +5776,11 @@ pub fn editor_mouse(
     let Some(cursor) = ui.cursor else { return };
     let Ok(ray) = camera.viewport_to_world(at, cursor) else { return };
     let (o, d) = (ray.origin, *ray.direction);
+    // Stamping (part 44): the Project's clicks in the view place its thing (`level_add`); nothing is picked.
+    if ed.stamping {
+        ed.hover = None;
+        return;
+    }
     // The measuring tool (M, part 29): a click sets its first end on what is under the mouse, the next its second
     // (the line follows the mouse between), a third starts again. Nothing is picked while it is on.
     if ed.measuring {

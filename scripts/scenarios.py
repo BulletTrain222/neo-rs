@@ -690,6 +690,14 @@ TEST_LEVELS = {
                         'event 2 enter once do set coins 3; quest "Bell" "Ring the bell"; timer bell 30; counter coins "Coins" of 5\n'
                         'event 3 box at 60 0 60 size 4 3 4 do add coins 1; flag 300 on\n'
                         'event 4 when once if value coins >= 4 do set rang 1; done "Bell"'},
+    # The Project panel's second round (part 44): an empty world to place in.
+    'browser': {91000: 'name "Browser"\nstart at 0 0 -12\n'},
+}
+
+# The editor's own settings file a scenario's levels folder starts with (`level-editor.txt`, where a script's run
+# keeps the Project's recent list, part 44), by folder: another setting's line and one recent thing.
+TEST_SETTINGS = {
+    'browser': "# The level editor's own settings (this build's, not the game's).\ngrid_step 2\nrecent item 47\n",
 }
 
 # Level scripts (`--level-script`) the editor's scenarios run, by name.
@@ -906,6 +914,65 @@ sounds
 musiczone
 wait 1
 ''',
+    'browser': '''world open 91000
+view 0 12 -24 0 0 10
+wait 25
+add recent
+add everywhere on
+add search coin
+add print
+wait 2
+shot private/shots/p44_search.png
+add search
+add solid on
+add world 909
+add print
+add world list
+wait 2
+shot private/shots/p44_filter.png
+add world any
+add solid off
+add everywhere off
+project all worlds
+add pick 0
+add choose
+project effects
+add pick 0
+add choose
+project recent
+add recent
+wait 2
+shot private/shots/p44_recent.png
+project all worlds
+add hover 1
+wait 4
+shot private/shots/p44_hover.png
+wait 1
+shot private/shots/p44_hover2.png
+add hover off
+at 0.40 0.45
+add drag 2
+wait 3
+shot private/shots/p44_ghost.png
+add drop
+wait 1
+add pick 1
+add stamp on
+at 0.30 0.40
+down
+up
+at 0.42 0.33
+down
+up
+at 0.55 0.40
+down
+up
+at 0.47 0.52
+wait 3
+shot private/shots/p44_stamped.png
+add stamp off
+add recent
+''',
     'grounds': '''world open 91000
 texture look sand
 texture size 6
@@ -1004,6 +1071,50 @@ def sounds_named(out):
     first = re.search(r'add window: ([^\n]*)', out)
     if not first or not first.group(1).startswith('Waterfall | bank 405 sound 0, an area'):
         return f'the search for "water" lists {first.group(1) if first else "nothing"} first, not the sound named Waterfall'
+    return None
+
+
+def browser_checked(out):
+    """The Project panel's second round (part 44): the recent list in the levels folder's settings file is read back
+    (the coin item it starts with); a search in every folder finds the coin item and the coin bushes, each saying its
+    folder; Solid with world 909 keeps that world's solid models only; each thing placed comes first in Recent, once,
+    and the file keeps the list with its other line; a tile dragged into the scene is placed there; and Stamp places
+    three copies at three spots."""
+    # The Project's lines and the actions after them, in the order they ran.
+    groups, said = [], []
+    for line, act in re.findall(r'add window: ([^\n]*)|NEOPETS_EDITOR_TEST: ([^;\n]*)', out):
+        if act:
+            groups.append((act.strip(), said))
+            said = []
+        else:
+            said.append(line.strip())
+    recents = [s for a, s in groups if a == 'add recent']
+    prints = [s for a, s in groups if a == 'add print']
+    if len(recents) != 3 or len(prints) != 2:
+        return f'{len(recents)} recent lists and {len(prints)} prints, not 3 and 2'
+    ends = [[r.split(' | ')[-1] for r in s] for s in recents]
+    if ends[0] != ['recent item 47']:
+        return f'the recent list read back is {ends[0]}, not the coin item the file starts with'
+    if len(ends[1]) != 3 or not re.fullmatch(r'recent effect \d+', ends[1][0]) or ends[1][1:] != ['recent model 699 0', 'recent item 47']:
+        return f'after a model and an effect the recent list is {ends[1]}'
+    if ends[2] != ['recent model 699 1', 'recent model 699 2', ends[1][0], 'recent model 699 0', 'recent item 47']:
+        return f'after a drop and three stamps the recent list is {ends[2]}'
+    if not prints[0] or not all(' | in ' in p for p in prints[0]) or not any(p.endswith('| item 47 | in Items') for p in prints[0]) or not any(re.search(r'coin bush \| .* \| in Plants$', p) for p in prints[0]):
+        return f'the search for "coin" in every folder lists {prints[0][:3]}'
+    if not prints[1] or not all(p.endswith('| in All worlds') and '| world 909,' in p for p in prints[1]):
+        return f'Solid and world 909 list {prints[1][:3]}'
+    if not re.search(r'NEOPETS_EDITOR_TEST: add stamp on; picked Some\("Added model \d+: object 2 of world 699"\)', out):
+        return 'the tile dragged (object 2 of world 699) was not placed where it was let go'
+    spots = [tuple(float(v) for v in m) for m in re.findall(r'NEOPETS_EDITOR_TEST: stamped [^;]*; picked Some\("Added model \d+: object 1 of world 699"\); places Piece\(\d+\) Some\(\(\[([-\d.]+), ([-\d.]+), ([-\d.]+)\]', out)]
+    if len(spots) != 3 or any(((a[0] - b[0]) ** 2 + (a[2] - b[2]) ** 2) ** 0.5 < 3 for k, a in enumerate(spots) for b in spots[k + 1:]):
+        return f'Stamp placed {spots}, not three copies of object 1 at three spots'
+    try:
+        with open(os.path.join(LEVELS, 'browser', 'level-editor.txt'), encoding='utf-8') as f:
+            kept = f.read().splitlines()
+    except OSError as e:
+        return f'no settings file: {e}'
+    if 'grid_step 2' not in kept or [k for k in kept if k.startswith('recent ')] != ends[2]:
+        return f'the settings file keeps {kept}'
     return None
 
 
@@ -1751,6 +1862,7 @@ SCENARIOS = [
     ("effects of the user's: a running fire in the editor's view and in play, an off one, an event that stops it, starts the other and plays a once burst, and one that starts it again and moves it to a point (roadmap part 38)", "SPEC-0034 sections 6 and 2.2 (the placed records' objects, started again when their emitters run out; the definitions), SPEC-0030 section 2 rows 5 and 6 (StopEffect, StartEffect); the effect piece and its actions are this build's own level editor (docs/EDITOR-ROADMAP.md part 38)", 0, 91000, ['--level-script', 'effects'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'effects')}, effects_traced),
     ("music and sounds of the user's: the world's music, a music zone's and a silent one's as the hero is put in them, an event's music for a while and the world's back, stingers by the game's rules, sounds from the main bank and another, a loop on and off, and a point's own loop stopped and brought back (roadmap part 41)", "SPEC-0009 (music rows, the bank fades and stop rows, stingers: one at a time, stinger 4's 40 s); SPEC-0031 (sound slots, keep-alive voices, KillSound); the music zones, the music and loop actions and the banks named are this build's own level editor (docs/EDITOR-ROADMAP.md part 41)", 1800, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'music'), 'NEOPETS_TRACE_MUSIC': '1', 'NEOPETS_TRACE_VOICES': '1', 'NEOPETS_TRACE_PLACE': '500:0,40;800:0,80;1100:0,0;1300:0,-40;1450:0,0', **STILL}, music_traced),
     ("editor sound list: sounds named and kept, the Sounds folder's tiles with the names, one named from its search box, one played with its bank read from the disc, an event's sound actions shown with the names, and a music zone's settings (roadmap part 41)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 41; the sounds are SPEC-0031's sound blocks, the names the user's own)", 0, 91000, ['--level-script', 'sounds'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'sounds')}, sounds_named),
+    ("editor asset browser: a search in every folder, Solid and World filters, the Recent folder kept in the settings file, a tile dragged in with its ghost, and Stamp placing copies (roadmap part 44)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 44; Unity's Project search, not the game's)", 0, 91000, ['--level-script', 'browser'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'browser')}, browser_checked),
     ("editor play-test: Play here and from a point, the panel's watch and log, an event fired by hand, a click on its God, fly, and Reset level (roadmap part 37)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 37; Unity's Play mode with a debug panel)", 0, 91000, ['--level-script', 'playtest'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'playtest')}, playtest_checked),
     ("reed field: the trunk of a pine the level editor painted stops the hero (roadmap part 36)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 36); the trunk is SPEC-0018 Tree trunks' for a key-4 tree (SPEC-0060)", 300, 909, [], {'NEOPETS_REED_FIELD': '1', 'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'trees'), 'NEOPETS_TRACE_PUSH': '0,40', 'NEOPETS_TRACE_GOD': '1'}, stops_short_of(13.4)),
     ("reed field: a coin bush the level editor painted is cut by a sword swing and drops (roadmap part 36)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 36); the cut and its drop are SPEC-0060 Behavior 4's for a key-33 bush", 200, 909, [], {'NEOPETS_REED_FIELD': '1', 'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'bush'), 'NEOPETS_TRACE_GIVE': '5:101:1', 'NEOPETS_TRACE_USE': '8:101', 'NEOPETS_TRACE_PRESSES': '40,80,120', **STILL}, has(r'bush cut at -?0\.0,5\.0: drop \[\d')),
@@ -1773,6 +1885,9 @@ def main():
             # An earlier run's sculpted ground and painted layers go: each run starts from the file alone.
             if os.path.exists(os.path.join(LEVELS, folder, f'{pack}.land')):
                 os.remove(os.path.join(LEVELS, folder, f'{pack}.land'))
+    for folder, text in TEST_SETTINGS.items():
+        with open(os.path.join(LEVELS, folder, 'level-editor.txt'), 'w', encoding='utf-8', newline='\n') as f:
+            f.write(text)
     for name, spec, ticks, pack, args, env, test in SCENARIOS:
         if words and not any(w in name for w in words):
             continue

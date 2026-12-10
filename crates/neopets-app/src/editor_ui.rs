@@ -70,7 +70,8 @@ Events: an event area is a green outline (click an edge to pick it; a click insi
 Inspector: click a number to type it (Tab goes to the next, Enter sets it, Esc leaves it); drag an X, Y or Z\n\
   label to slide its number (Shift faster, Alt finer); the box by the name hides the thing or shows it again\n\
 Project: pick a folder and a tile; double-click it, or drag it into the scene, to add it; A searches; a tile's\n\
-  star (or a right click on it) keeps it in Favourites\n\
+  star (or a right click on it) keeps it in Favourites; All folders searches every folder, Solid and World filter\n\
+  the tiles, Recent has what you placed last, Stamp places the picked tile at each click in the view (Esc stops)\n\
 Keys: Delete hides or removes, G drops to the floor, Ctrl+D duplicates, Ctrl+Z and Ctrl+Y undo and redo,\n\
   [ and ] turn what is picked a quarter, M measures (click two places), H shows hidden things,\n\
   Ctrl+P plays from here (Ctrl+P or Insert comes back), Insert closes the editor\n\
@@ -182,6 +183,9 @@ pub(crate) enum Hit {
     ProjSearch,
     Folder(usize),
     Tile(usize),
+    /// The Project bar's All folders, Solid, World and Stamp buttons, and the World list's rows (part 44; `level_add`
+    /// works them and colours them).
+    Proj(crate::level_add::ProjHit),
     /// The picked event's trigger button, its target's number, how often it runs; its test k's kind, first value,
     /// switch (a comparison, set-or-clear or a quest's state), second value and remove button; and the add button.
     EvShape,
@@ -3387,6 +3391,7 @@ pub fn ui_input(
         }
         Hit::HierSearch => ed.search = Some(Search::Hierarchy),
         Hit::ProjSearch => ed.search = Some(Search::Project),
+        Hit::Proj(_) => {}
         Hit::Row(k) => row_click(&mut ed, ui, play, &mut dev, k, now, ctrl, shift),
         Hit::Active => {
             if let Some(on) = ed.selected.and_then(|s| active(&ed, s)) {
@@ -4494,6 +4499,7 @@ pub fn ui_show(
                 if (*h == Hit::Undo && !undo) || (*h == Hit::Redo && !redo) { DISABLED } else { pressed(false) }
             }
             Hit::Star(_) => continue,
+            Hit::Proj(_) => continue,
             Hit::WorldName | Hit::EvTarget | Hit::TestA(_) | Hit::TestB(_) | Hit::ActA(_) | Hit::ActB(_) | Hit::Rename | Hit::PathWidth | Hit::CamFov | Hit::PointSound | Hit::LookSettings | Hit::Copies | Hit::DoorWorld | Hit::DoorWhere | Hit::ChestA | Hit::ChestB | Hit::TalkWho | Hit::NodeLine(_) | Hit::Anim(_) => {
                 let field = match *h {
                     Hit::Anim(b) => EvField::Anim(b),
