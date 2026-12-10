@@ -23,6 +23,7 @@ mod autopilot;
 pub(crate) mod campaign;
 mod encounter;
 pub mod minigames;
+pub mod puzzles;
 pub mod quests;
 pub(crate) mod race;
 mod riding;
@@ -279,6 +280,8 @@ pub struct World {
     pub user_start: Option<([f32; 3], [f32; 3])>,
     pub user_respawn: Option<([f32; 3], [f32; 3])>,
     pub user_lock: bool,
+    /// The level's puzzle pieces and how they stand (docs/EDITOR-ROADMAP.md part 53; play/puzzles.rs).
+    pub puzzles: puzzles::Puzzles,
     pub dying: Vec<u32>,
     /// The names the level gives animations (`animname` lines, part 31), by whose and name.
     pub anim_names: std::collections::BTreeMap<(Option<u32>, String), u32>,
@@ -586,6 +589,7 @@ impl World {
             user_start: None,
             user_respawn: None,
             user_lock: false,
+            puzzles: Default::default(),
             dying: Vec::new(),
             anim_names: Default::default(),
             event_run: Default::default(),
@@ -813,6 +817,7 @@ impl World {
             user_start: None,
             user_respawn: None,
             user_lock: false,
+            puzzles: Default::default(),
             dying: Vec::new(),
             anim_names: Default::default(),
             event_run: Default::default(),
@@ -1388,6 +1393,11 @@ impl World {
         }
         self.user_solids = edits.pieces.values().filter_map(|p| if let Piece::Solid(s) = p { Some(*s) } else { None }).collect();
         self.user_solid_ids = edits.pieces.iter().filter_map(|(&id, p)| matches!(p, Piece::Solid(_)).then_some(id)).collect();
+        // Part 53: the gates', statues' and hit switches' boxes after them (a gate's mover carries its box).
+        for (id, s) in World::puzzle_solids(edits) {
+            self.user_solids.push(s);
+            self.user_solid_ids.push(id);
+        }
         self.user_boxes = self.user_solids.iter().flat_map(|s| s.boxes()).collect();
         // The added things' boxes come back with the next tick's `user_models_step`.
         self.added_solids.clear();
@@ -1460,9 +1470,21 @@ impl World {
         self.added = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Added(a) = p { Some((id, a.clone())) } else { None }).collect();
         // Part 45: the movers (a run kept while its mover stays as it was), where their things rest, and the added
         // models' clips (kept while the model stays).
-        let movers: std::collections::BTreeMap<u32, neopets_sim::level_edit::Mover> = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Mover(m) = p { Some((id, m.clone())) } else { None }).collect();
+        let mut movers: std::collections::BTreeMap<u32, neopets_sim::level_edit::Mover> = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Mover(m) = p { Some((id, m.clone())) } else { None }).collect();
+        // Part 53: each gate opens as a once mover carrying its box (by the gate's id) and its model, starting shut or
+        // open.
+        for (&id, p) in &edits.pieces {
+            if let Some(m) = if let Piece::Puzzle(x) = p { x.gate_mover(std::iter::once(id).chain(x.model).collect()) } else { None } {
+                movers.insert(id, m);
+            }
+        }
         let old = std::mem::take(&mut self.user_movers);
         self.mover_runs.retain(|id, _| old.get(id).is_some_and(|m| movers.get(id) == Some(m)));
+        for (id, m) in &movers {
+            if let Some(Piece::Puzzle(x)) = edits.pieces.get(id) {
+                self.mover_runs.entry(*id).or_insert_with(|| x.gate_run(m));
+            }
+        }
         for (id, m) in &movers {
             self.mover_runs.entry(*id).or_insert_with(|| m.run());
         }
@@ -1473,6 +1495,7 @@ impl World {
                 Some(Piece::Added(a)) => Some((*t, a.place)),
                 Some(Piece::Solid(s)) => Some((*t, s.place)),
                 Some(Piece::Effect(e)) => Some((*t, e.place)),
+                Some(Piece::Puzzle(x)) => Some((*t, x.place)),
                 _ => None,
             })
             .collect();
@@ -1522,6 +1545,8 @@ impl World {
         self.user_rocks = if quests::is_user_world(self.pack) { neopets_sim::level_edit::rock_boxes(self.land()) } else { Vec::new() };
         self.user_boxes.extend(self.user_rocks.iter().copied());
         self.apply_climbs(edits);
+        // Part 53: the puzzle pieces (play/puzzles.rs), on what is here now.
+        self.apply_puzzles(edits);
         // A user's flat world's navigation meshes are made from its pieces (part 42; play/user_nav.rs).
         self.user_nav.set(self.flat_land().is_some().then(|| neopets_sim::navbuild::Source::of(edits)));
         self.user_paints = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Paint(x) = p { Some((id, *x)) } else { None }).collect();
@@ -9015,7 +9040,17 @@ impl Play {
         // and the ground at the block and at the hero point.
         let (ground, poses) = (&self.world.ground, &self.world.owner_poses);
         let owner = |o: usize| poses.get(&o).copied();
-        let inside = |patch: neopets_sim::block::Patch, x: f32, z: f32| ground.as_ref().is_none_or(|g| g.patch_contains(ground::PatchId { owner: patch.0, index: patch.1 }, x, z, &owner));
+        // A user's block's room (part 53) is its patch.
+        let pieces = &self.world.puzzles.pieces;
+        let inside = |patch: neopets_sim::block::Patch, x: f32, z: f32| {
+            if patch.0 == neopets_sim::puzzle::USER_ROOM {
+                return match pieces.get(&patch.1) {
+                    Some(neopets_sim::level_edit::Puzzle { kind: neopets_sim::level_edit::PuzzleKind::Block { room: Some(r) }, place, .. }) => neopets_sim::puzzle::room_contains(place.at, *r, x, z),
+                    _ => true,
+                };
+            }
+            ground.as_ref().is_none_or(|g| g.patch_contains(ground::PatchId { owner: patch.0, index: patch.1 }, x, z, &owner))
+        };
         let probe = |x: f32, z: f32, c: f32| ground.as_ref().and_then(|g| {
             let h = g.probe_owned(x, z, c, &owner);
             h.found.then_some(h.height)
@@ -15995,7 +16030,7 @@ impl Play {
         self.button_square = input.square;
         self.player.square_held = input.square_held;
         // A level's `control off` (part 34) holds him as GrabHeroControl does, until `control on` or he leaves.
-        if self.held || self.world.user_lock || self.cut.is_some_and(|c| c.state == 1) || self.fade.moving() {
+        if self.held || self.world.user_lock || self.world.puzzles.holding.is_some() || self.cut.is_some_and(|c| c.state == 1) || self.fade.moving() {
             input = HeroInput::default();
         }
         if let Some((t, face, last)) = self.hero_walk {
@@ -16354,7 +16389,7 @@ impl Play {
         // else (no doors, talk or shops while riding); beside one, Ride Whinny comes after the
         // block test.
         let riding = self.riding();
-        if !self.dialogue_open && !(riding && self.ride_offer_step()) && !self.race_offer_step() && !self.buy_step() && !self.game_square_step() && !self.story_square_step() && !self.edit_talk_step() && !self.talk_step() && !self.catch_step() && !self.block_step() && !(!riding && self.ride_offer_step()) {
+        if !self.dialogue_open && !(riding && self.ride_offer_step()) && !self.race_offer_step() && !self.buy_step() && !self.game_square_step() && !self.story_square_step() && !self.edit_talk_step() && !self.talk_step() && !self.catch_step() && !self.block_step() && !self.statue_step() && !(!riding && self.ride_offer_step()) {
             // A joiner (net.rs) takes no doors of its own: the host's world changes arrive as
             // welcomes.
             if !self.net_follow {
@@ -16480,7 +16515,8 @@ impl Play {
         }
         if stepped {
             self.trigger_decay();
-            // The level editor's event areas, after the level's own triggers.
+            // The level editor's puzzle pieces (part 53), then its event areas, after the level's own triggers.
+            self.puzzles_step();
             self.events_step();
             // Its added disc models' walls and floors, where they stand now (and where events move them).
             self.user_models_step();

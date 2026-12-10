@@ -156,6 +156,10 @@ impl Play {
             Test::Mote { word, element } => neopets_sim::mote::element(self.equipment.motes[self.hero_index.min(1)][(*word as usize).min(2)]) == *element as i32,
             // Part 48.
             Test::Dig { id, is } => self.dig_is(*id) == *is,
+            // Part 53: the puzzle pieces (play/puzzles.rs).
+            Test::Switch { id, on } => self.world.puzzles.switch_on(*id) == *on,
+            Test::Gate { id, open } => self.gate_end(*id) == Some(*open),
+            Test::Facing { id, degrees } => self.world.puzzles.statues.get(id).is_some_and(|s| s.faces(*degrees as f32)),
         }
     }
 
@@ -173,7 +177,11 @@ impl Play {
     /// Where a point or an added thing of the level is: an added character where it stands now, an added model or
     /// item at its place, a point at its own; None when there's no such thing here.
     fn user_place(&self, id: u32) -> Option<[f32; 3]> {
-        self.added_position(id).map(|p| p.0).or_else(|| self.world.added.get(&id).map(|a| a.place.at)).or_else(|| self.world.user_points.get(&id).map(|p| p.at))
+        self.added_position(id)
+            .map(|p| p.0)
+            .or_else(|| self.world.added.get(&id).map(|a| a.place.at))
+            .or_else(|| self.world.user_points.get(&id).map(|p| p.at))
+            .or_else(|| self.world.puzzles.block_index(id).and_then(|i| self.world.blocks.get(i)).map(|b| b.position))
     }
 
     /// A number a text can show by name (part 35): `{money}`, `{hp}`, `{maxhp}` and `{time}` are the hero's
@@ -197,6 +205,8 @@ impl Play {
         if !self.world.user_games.is_empty() {
             self.target_segments(segments, melee);
         }
+        // Part 53: the hit switches and reactions.
+        self.puzzle_hits(segments, melee);
         if self.world.user_events.is_empty() {
             return;
         }
@@ -818,6 +828,24 @@ impl Play {
                     le::AnimDo::Stop => a.stop(),
                     le::AnimDo::First => a.init_on(m, false),
                     le::AnimDo::Last => a.init_on(m, true),
+                }
+            }
+            // Part 53: the puzzle pieces (play/puzzles.rs).
+            Do::Block { id, go } => self.block_action(id, go),
+            Do::Gate { id, go, wait } => {
+                if let Some(n) = self.gate_go(id, go).filter(|_| wait) {
+                    self.event_wait = n;
+                }
+            }
+            Do::Flip { id, on } => self.flip(id, on),
+            Do::Turn { id, to, degrees, wait } => {
+                if self.turn_statue(id, to, degrees) && wait {
+                    self.event_wait = neopets_sim::puzzle::TURN_TICKS + neopets_sim::puzzle::TURN_REST;
+                }
+            }
+            Do::React { id, wait } => {
+                if let Some(n) = self.react(id).filter(|_| wait) {
+                    self.event_wait = n;
                 }
             }
             // Part 45: a mover started, stopped or sent back.
@@ -2159,7 +2187,7 @@ impl ModelSolid {
 
 /// The ticks an `animate ... play SPEED wait` waits (part 45): a forward play takes floor(4 (F - 1) / speed) + 1
 /// advances (SPEC-0028 section 7.1), backward the same.
-fn clip_ticks(m: &neopets_sim::object::Motion, speed: f32) -> u32 {
+pub(super) fn clip_ticks(m: &neopets_sim::object::Motion, speed: f32) -> u32 {
     (4.0 * m.keys.saturating_sub(1) as f32 / speed.abs().max(0.01)).floor() as u32 + 1
 }
 

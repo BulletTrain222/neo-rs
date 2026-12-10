@@ -319,6 +319,12 @@ const CREATE_MENU: &[(&str, Hit)] = &[
     ("Rope Gun anchor", Hit::CreateClimb(5)),
     ("Book station", Hit::CreateBook),
     ("Sign", Hit::CreateSign),
+    ("Push block", Hit::CreatePuzzle(0)),
+    ("Pressure plate", Hit::CreatePuzzle(1)),
+    ("Hit switch", Hit::CreatePuzzle(2)),
+    ("Turning statue", Hit::CreatePuzzle(3)),
+    ("Gate (switches open it)", Hit::CreatePuzzle(4)),
+    ("Reaction object", Hit::CreatePuzzle(5)),
     ("Paste  Ctrl+V", Hit::ClipPaste),
     ("Group the picked  Ctrl+G", Hit::CreateGroup),
     ("New world", Hit::CreateWorld),
@@ -519,6 +525,8 @@ pub(crate) enum Hit {
     CreateGame(u8),
     /// The + menu's climbing pieces (part 46), by `level_editor::CLIMB_KINDS`' order.
     CreateClimb(u8),
+    /// A puzzle piece (part 53), by its place in `PUZZLE_WORDS`.
+    CreatePuzzle(u8),
     CreateFall,
     LookSettings,
     GridShown,
@@ -2422,6 +2430,7 @@ fn default_name(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::A
                 (format!("Path {id} ({look})"), Kind::Path, false)
             }
             Some(Piece::Climb(x)) => (format!("{} {id}{}", crate::level_editor::climb_name(x.kind), if x.solid { " (solid)" } else { "" }), Kind::Game, false),
+            Some(Piece::Puzzle(x)) => (format!("{} {id}", crate::level_editor::puzzle_name(&x.kind)), Kind::Game, false),
             None => ("Nothing".to_string(), Kind::Solid, false),
         },
     }
@@ -2832,6 +2841,7 @@ fn look_help(p: &Piece) -> String {
         Piece::Book(_) => "BOOK: the game's book it holds, 1 to 88 (--level-catalog book lists their titles). Scale sizes its cylinder: x across, y high.".into(),
         Piece::Sign(_) => "\"WORDS\" (in quotes, \\n a new line), on ID (an added model or scenery copy: a signpost of the disc whose board takes the words; left out, this build's plain board), reach R (how near the hero must be to examine it, 3 left out). Scale sizes the plain board.".into(),
         Piece::MapIcon(_) => "main, side or treasure (the art of the game's main-quest, side-quest or treasure icon), then its label in double quotes (shown over it when the map page's cursor is on it). The world needs a map picture (the Create menu's Map picture).".into(),
+        Piece::Puzzle(x) => crate::level_editor::puzzle_help(&x.kind),
         Piece::Mover(_) => "slide X Y Z SECONDS (along its own axes; the Rotation turns them), turn DEGREES SECONDS (about its own up, through its middle) or swing DEGREES SECONDS (each way about its own x, there and back); then loop (on and on the same way), once (to its end and still: a door), pause P (seconds at each end), smooth (easing in and out), things ID ID ... (added models or scenery, solids, effects), off (still until an event's mover ID start). Left out: back and forth, no pause.".into(),
         Piece::Effect(_) => "EFFECT (its number: the Project's Effects folder and --level-catalog effect list them), then scale S (0.1 to 10, 1 left out: its sprites' size and how far its particles go), once (played through once when the hero comes in and at each start, not over and over), off (it starts off; an event's effect ID start starts it). The Rotation turns it.".into(),
         Piece::HazeZone(_) => {
@@ -2941,6 +2951,11 @@ fn ev_field(ed: &Editor, field: EvField) -> Option<(String, Typed)> {
             Trigger::Cleared { id, wave } => Some((format!("{id}{}", wave.map_or(String::new(), |w| format!(" {w}"))), Typed::Words)),
             Trigger::Bought(t) => Some((t.map_or(String::new(), |t| t.to_string()), Typed::Count)),
             Trigger::Used { item, .. } => Some((item.map_or(String::new(), |t| t.to_string()), Typed::Count)),
+            Trigger::Switched { id, on } => Some((format!("{id}{}", match on {
+                None => "",
+                Some(true) => " on",
+                Some(false) => " off",
+            }), Typed::Words)),
             _ => None,
         },
         EvField::TestA(k) => test_field(e.tests.get(k)?, false),
@@ -3152,6 +3167,21 @@ fn commit_ev_typing(ed: &mut Editor, play: &mut crate::play::Play) {
                 (Trigger::Used { item, .. }, v) => {
                     *item = v.ok();
                     if text.trim().is_empty() || item.is_some() { None } else { Some("An item's id, or nothing for any item used") }
+                }
+                // Part 53: a puzzle piece's id, then on or off if only that way.
+                (Trigger::Switched { id, on }, _) => {
+                    let w: Vec<&str> = text.split_whitespace().collect();
+                    match (w.first().and_then(|n| n.parse::<u32>().ok()), w.get(1).copied()) {
+                        (Some(n), None) => {
+                            (*id, *on) = (n, None);
+                            None
+                        }
+                        (Some(n), Some(s @ ("on" | "off"))) => {
+                            (*id, *on) = (n, Some(s == "on"));
+                            None
+                        }
+                        _ => Some("The puzzle piece's id, then on or off if only that way: 4 on"),
+                    }
                 }
                 (Trigger::Talk(x) | Trigger::Pickup(x) | Trigger::Defeat(x) | Trigger::Locked(x) | Trigger::Broken(x) | Trigger::Enters(x) | Trigger::Dug(x), Ok(v)) => {
                     *x = v;
@@ -3437,6 +3467,51 @@ fn action_text(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::Ad
             ),
             false,
         ),
+        // Part 53: the puzzle pieces worked.
+        (EvAction::Block { id, .. } | EvAction::Gate { id, .. } | EvAction::Flip { id, .. } | EvAction::Turn { id, .. } | EvAction::React { id, .. }, false) => (format!("{id}  {}", thing_name(ed, play, win, *id)), false),
+        (EvAction::Block { go, .. }, true) => (
+            match go {
+                neopets_sim::level_edit::BlockDo::Home => "put back where it was put".to_string(),
+                neopets_sim::level_edit::BlockDo::To(p) => format!("put on point {p}"),
+                neopets_sim::level_edit::BlockDo::Off => "taken out of play".to_string(),
+                neopets_sim::level_edit::BlockDo::On => "put back in play".to_string(),
+            },
+            false,
+        ),
+        (EvAction::Gate { go, wait, .. }, true) => (
+            format!(
+                "{}{}",
+                match go {
+                    neopets_sim::level_edit::GateDo::Open => "opened",
+                    neopets_sim::level_edit::GateDo::Shut => "shut",
+                    neopets_sim::level_edit::GateDo::Toggle => "sent the other way",
+                },
+                if *wait { ", waiting till it gets there" } else { "" }
+            ),
+            false,
+        ),
+        (EvAction::Flip { on, .. }, true) => (
+            match on {
+                Some(true) => "set on",
+                Some(false) => "set off",
+                None => "flipped",
+            }
+            .to_string(),
+            false,
+        ),
+        (EvAction::Turn { to, degrees, wait, .. }, true) => (
+            format!(
+                "{}{}",
+                match (to, degrees) {
+                    (true, Some(d)) => format!("round to face {d}"),
+                    (false, Some(d)) => format!("turned {d} degrees"),
+                    _ => "turned its step".to_string(),
+                },
+                if *wait { ", waiting" } else { "" }
+            ),
+            false,
+        ),
+        (EvAction::React { wait, .. }, true) => (format!("set off{}", if *wait { ", waiting till it is idle" } else { "" }), false),
         (EvAction::Animate { id, object: true, .. }, false) => (format!("the level's object {id}"), false),
         (EvAction::Animate { id, .. }, false) => (format!("{id}  {}", thing_name(ed, play, win, *id)), false),
         (EvAction::Animate { how, wait, .. }, true) => (
@@ -3670,6 +3745,10 @@ fn test_texts(t: &Test) -> [String; 3] {
             neopets_sim::level_edit::DigIs::Dug => "dug up".into(),
         }],
         Test::Step { name, op, n } => [format!("{name}'s step"), op.word().into(), n.to_string()],
+        // Part 53.
+        Test::Switch { id, on } => [format!("switch {id}"), "is".into(), (if *on { "on" } else { "off" }).into()],
+        Test::Gate { id, open } => [format!("gate {id}"), "is".into(), (if *open { "open" } else { "shut" }).into()],
+        Test::Facing { id, degrees } => [format!("statue {id}"), "faces".into(), format!("{degrees} degrees")],
     }
 }
 
@@ -4164,6 +4243,11 @@ pub fn ui_input(
         }
         Hit::CreateClimb(k) => {
             crate::level_editor::new_climb(&mut ed, play, &camera, crate::level_editor::CLIMB_KINDS[k as usize % crate::level_editor::CLIMB_KINDS.len()]);
+            ui.menu = false;
+        }
+        Hit::CreatePuzzle(k) => {
+            let words = neopets_sim::level_edit::PUZZLE_WORDS;
+            crate::level_editor::new_puzzle(&mut ed, play, &camera, words[k as usize % words.len()]);
             ui.menu = false;
         }
         Hit::CreateFall => {
@@ -5359,6 +5443,8 @@ pub fn ui_show(
                                 neopets_sim::level_edit::GameKind::Delivery { .. } => "Delivery (an item carried from one character to another; this build's own)".to_string(),
                             },
                             Some(Piece::Climb(x)) => format!("{} (climbed by the game's own climbing; its look is this build's own)", crate::level_editor::climb_name(x.kind)),
+                            Some(Piece::Puzzle(x)) if matches!(x.kind, neopets_sim::level_edit::PuzzleKind::Reaction { .. }) => "Reaction object (a puzzle piece: two added models, the game's reaction object)".to_string(),
+                            Some(Piece::Puzzle(x)) => format!("{} (a puzzle piece; its plain look is this build's own)", crate::level_editor::puzzle_name(&x.kind)),
                             None => String::new(),
                         },
                         Sel::PathPoint(..) => "A point of a walking path".to_string(),
@@ -5625,6 +5711,7 @@ pub fn ui_show(
                     Some(Piece::Climb(_)) => "Climbing",
                     Some(Piece::Book(_)) => "Book",
                     Some(Piece::Sign(_)) => "Sign",
+                    Some(Piece::Puzzle(_)) => "Puzzle",
                     Some(Piece::Paint(_)) => "Ground paint",
                     Some(Piece::Added(a)) if matches!(a.thing, Thing::Item { .. }) => "For sale",
                     Some(Piece::Added(_)) => "When it's defeated",
@@ -5860,6 +5947,14 @@ pub fn ui_show(
                 (_, Some(Trigger::Bought(Some(t)))) => (format!("{t}  {}", thing_name(ed, play, &win, t)), TEXT),
                 (_, Some(Trigger::Used { item: None, .. })) => ("any item (type an item's id)".to_string(), DIM),
                 (_, Some(Trigger::Used { item: Some(t), .. })) => (format!("item {t}  {}", play.item_label(u16::try_from(t).unwrap_or(u16::MAX))), TEXT),
+                (_, Some(Trigger::Switched { id, on })) => (
+                    format!("{id}  {}{}", thing_name(ed, play, &win, id), match on {
+                        None => ", either way",
+                        Some(true) => ", on",
+                        Some(false) => ", off",
+                    }),
+                    TEXT,
+                ),
                 (_, Some(Trigger::Cleared { id, wave })) => (
                     format!("{id}{}  {}", wave.map_or(", any wave".to_string(), |w| format!(", wave {w}")), thing_name(ed, play, &win, id)),
                     TEXT,
@@ -6070,7 +6165,7 @@ pub fn ui_show(
             Bit::Terrain => ed.selected.is_none() && ed.can_sculpt(),
             Bit::Plants => ed.selected.is_none() || matches!(picked_piece(ed), Some(Piece::Plants(_))),
             Bit::Textures => ed.selected.is_none() && ed.can_sculpt(),
-            Bit::TargetRow => event.is_some_and(|e| matches!(e.trigger, Trigger::Talk(_) | Trigger::Pickup(_) | Trigger::Defeat(_) | Trigger::Broken(_) | Trigger::Cleared { .. } | Trigger::Bought(_) | Trigger::Enters(_) | Trigger::Used { .. } | Trigger::Dug(_))),
+            Bit::TargetRow => event.is_some_and(|e| matches!(e.trigger, Trigger::Talk(_) | Trigger::Pickup(_) | Trigger::Defeat(_) | Trigger::Broken(_) | Trigger::Cleared { .. } | Trigger::Bought(_) | Trigger::Enters(_) | Trigger::Used { .. } | Trigger::Switched { .. } | Trigger::Dug(_))),
             Bit::TestRow(k) => event.is_some_and(|e| k < e.tests.len()),
             Bit::TestEmpty => event.is_some_and(|e| e.tests.is_empty()),
             Bit::ActRow(k) => event.is_some_and(|e| k < e.actions.len()),
@@ -6096,7 +6191,7 @@ pub fn ui_show(
             Bit::Camera => matches!(picked_piece(ed), Some(Piece::Camera(_))),
             Bit::Point => matches!(picked_piece(ed), Some(Piece::Point(_))),
             Bit::Looks => {
-                matches!(picked_piece(ed), Some(Piece::Lamp(_) | Piece::HazeZone(_) | Piece::LightZone(_) | Piece::Fall(_) | Piece::Spawner(_) | Piece::Shop(_) | Piece::Hazard(_) | Piece::Plants(_) | Piece::Effect(_) | Piece::Paint(_) | Piece::MusicZone(_) | Piece::Game(_) | Piece::Climb(_) | Piece::Mover(_) | Piece::Dig(_) | Piece::Quest(_) | Piece::Book(_) | Piece::Sign(_) | Piece::MapIcon(_)))
+                matches!(picked_piece(ed), Some(Piece::Lamp(_) | Piece::HazeZone(_) | Piece::LightZone(_) | Piece::Fall(_) | Piece::Spawner(_) | Piece::Shop(_) | Piece::Hazard(_) | Piece::Plants(_) | Piece::Effect(_) | Piece::Paint(_) | Piece::MusicZone(_) | Piece::Game(_) | Piece::Climb(_) | Piece::Mover(_) | Piece::Puzzle(_) | Piece::Dig(_) | Piece::Quest(_) | Piece::Book(_) | Piece::Sign(_) | Piece::MapIcon(_)))
                     || matches!(picked_piece(ed), Some(Piece::Added(a)) if matches!(a.thing, Thing::Character { .. } | Thing::Item { .. }))
             }
             Bit::FallLook => matches!(picked_piece(ed), Some(Piece::Fall(_))),

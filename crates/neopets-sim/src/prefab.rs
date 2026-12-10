@@ -3,7 +3,7 @@
 //! text, the ids they name among themselves changed to match where they are put, and a whole world of the user's in
 //! one file.
 
-use crate::level_edit::{Action, ChestShot, Clip, Edits, GameKind, HazardEnd, Piece, TalkWho, Test, Trigger, HEADER};
+use crate::level_edit::{Action, BlockDo, ChestShot, Clip, Edits, GameKind, HazardEnd, Piece, PuzzleKind, TalkWho, Test, Trigger, HEADER};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
@@ -55,6 +55,14 @@ fn action_refs(a: &mut Action, f: &mut dyn FnMut(Ref)) {
         Action::Spawn { id, .. } | Action::Shop { id, .. } | Action::Glide { id, .. } | Action::Hazard { id, .. } | Action::Effect { id, .. } | Action::Game { id, .. } => f(Ref::Id(id)),
         // Part 45: a mover; an added model's clip (a disc world's placed object is its own number).
         Action::Mover { id, .. } | Action::Animate { id, object: false, .. } => f(Ref::Id(id)),
+        // Part 53: the puzzle pieces, and a point a block is put on.
+        Action::Gate { id, .. } | Action::Flip { id, .. } | Action::Turn { id, .. } | Action::React { id, .. } => f(Ref::Id(id)),
+        Action::Block { id, go } => {
+            f(Ref::Id(id));
+            if let BlockDo::To(p) = go {
+                f(Ref::Id(p));
+            }
+        }
         Action::Checkpoint(p) | Action::Drop(p) => f(Ref::Id(p)),
         // A dig site's map (part 48): this world's dig, or another world's (as a go names its point).
         Action::Map { world: None, dig } => f(Ref::Id(dig)),
@@ -100,7 +108,7 @@ fn action_refs(a: &mut Action, f: &mut dyn FnMut(Ref)) {
 }
 
 fn test_refs(t: &mut Test, f: &mut dyn FnMut(Ref)) {
-    if let Test::Alive { id, .. } | Test::Hp { id, .. } | Test::Near { id, .. } | Test::Score { id, .. } | Test::Dig { id, .. } = t {
+    if let Test::Alive { id, .. } | Test::Hp { id, .. } | Test::Near { id, .. } | Test::Score { id, .. } | Test::Switch { id, .. } | Test::Gate { id, .. } | Test::Facing { id, .. } | Test::Dig { id, .. } = t {
         f(Ref::Id(id));
     }
 }
@@ -115,7 +123,7 @@ pub fn refs(p: &mut Piece, f: &mut dyn FnMut(Ref)) {
         }
         Piece::Event(e) => {
             match &mut e.trigger {
-                Trigger::Talk(t) | Trigger::Locked(t) | Trigger::Pickup(t) | Trigger::Defeat(t) | Trigger::Broken(t) | Trigger::Cleared { id: t, .. } | Trigger::Bought(Some(t)) | Trigger::Enters(t) | Trigger::Won(t) | Trigger::Lost(t) | Trigger::Dug(t) => f(Ref::Id(t)),
+                Trigger::Talk(t) | Trigger::Locked(t) | Trigger::Pickup(t) | Trigger::Defeat(t) | Trigger::Broken(t) | Trigger::Cleared { id: t, .. } | Trigger::Bought(Some(t)) | Trigger::Enters(t) | Trigger::Won(t) | Trigger::Lost(t) | Trigger::Switched { id: t, .. } | Trigger::Dug(t) => f(Ref::Id(t)),
                 _ => {}
             }
             for t in &mut e.tests {
@@ -209,6 +217,17 @@ pub fn refs(p: &mut Piece, f: &mut dyn FnMut(Ref)) {
         Piece::Sign(s) => {
             if let Some(m) = &mut s.on {
                 f(Ref::Id(m));
+            }
+        }
+        // Part 53: a puzzle piece's looks, and the switches a gate's `by` names.
+        Piece::Puzzle(x) => {
+            for m in [&mut x.model, &mut x.other].into_iter().flatten() {
+                f(Ref::Id(m));
+            }
+            if let PuzzleKind::Gate { by, .. } = &mut x.kind {
+                for b in by {
+                    f(Ref::Id(b));
+                }
             }
         }
         Piece::Hazard(h) => {
