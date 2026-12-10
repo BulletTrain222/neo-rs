@@ -102,22 +102,41 @@ pub fn stored(pack: u32) -> Edits {
 
 /// The Whinny races mod's racetrack (built in code, play/race.rs) with the World settings changed in the editor (its
 /// name, ground, sky, music, light and haze), kept in its file (report 381: its Music went back to Meridell's when the
-/// editor opened again). Only its `level` line is kept: its pieces are the code's.
+/// editor opened again). Once the user has changed more than those, the file holds the whole world as the user left
+/// it, which is the racetrack from then on (user report 396, "I want the ability to save the world and close the game
+/// then be able to play the same world with edits"); taking the file away brings the code's back.
 pub(crate) fn racetrack_edits() -> Edits {
+    let file = read(crate::play::race::RACE_WORLD).0;
+    if racetrack_own(&file) {
+        return file;
+    }
     let mut e = crate::play::race::world_edits();
-    if let Some(level) = read(crate::play::race::RACE_WORLD).0.level {
+    if let Some(level) = file.level {
         e.level = Some(level);
     }
     e
 }
 
+/// Whether a racetrack file is the user's own copy of the whole world (anything besides its `level` line).
+fn racetrack_own(file: &Edits) -> bool {
+    Edits { level: None, ..file.clone() } != Edits::default()
+}
+
+/// Whether the racetrack's edits differ from the code's in more than its World settings, so that the whole world is
+/// saved (report 396).
+fn racetrack_whole(edits: &Edits, code: &Edits) -> bool {
+    Edits { level: None, ..edits.clone() } != Edits { level: None, ..code.clone() }
+}
+
 /// Writes a world's edits (through a temporary file, so a crash can't leave half a file); no edits removes the file.
 pub(crate) fn save(pack: u32, edits: &Edits) -> Result<(), String> {
     let file = path(pack);
-    // The Whinny races mod's racetrack is built in code (play/race.rs): its file keeps only its World settings, and
-    // only while they differ from the code's (`racetrack_edits`).
-    if pack == crate::play::race::RACE_WORLD {
-        if edits.level == crate::play::race::world_edits().level {
+    // The Whinny races mod's racetrack is built in code (play/race.rs): while the rest is the code's its file keeps
+    // only its World settings, and only while they differ from the code's (`racetrack_edits`); once the rest differs
+    // the whole world is saved, as any world of the user's (report 396).
+    let code = (pack == crate::play::race::RACE_WORLD).then(crate::play::race::world_edits);
+    if let Some(code) = code.filter(|c| !racetrack_whole(edits, c)) {
+        if edits.level == code.level {
             return match std::fs::remove_file(&file) {
                 Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
                 _ => Ok(()),
@@ -1734,7 +1753,11 @@ pub fn editor_keys(
             dev.editor_open = true;
             ed.apply(play);
             ed.say(if racetrack {
-                "The racetrack belongs to the Whinny races mod: its World settings are kept, other changes are seen but not saved".to_string()
+                if racetrack_own(&read(pack).0) {
+                    "Your own copy of the Whinny racetrack: changes are saved as you make them (take away private/levels/92000.txt for the mod's racetrack again)".to_string()
+                } else {
+                    "The Whinny races mod's racetrack: changes are saved as you make them, as your own copy of it".to_string()
+                }
             } else if skipped > 0 { format!("{skipped} lines of {} couldn't be read and were left out", path(pack).display()) } else { format!("Editing world {pack}; changes are saved as you make them. F1 shows the controls") });
             for e in &panels {
                 commands.entity(e).despawn();
@@ -2720,7 +2743,12 @@ pub(crate) fn world_file(pack: u32) -> Result<(String, String), String> {
     if !crate::play::quests::is_user_world(pack) {
         return Err(format!("world {pack} is a world of the disc; only the user's own worlds are exported"));
     }
-    let level = std::fs::read_to_string(path(pack)).map_err(|e| format!("{}: {e}", path(pack).display()))?;
+    // The racetrack as it stands, the code's pieces with it (report 396).
+    let level = if pack == crate::play::race::RACE_WORLD {
+        racetrack_edits().write()
+    } else {
+        std::fs::read_to_string(path(pack)).map_err(|e| format!("{}: {e}", path(pack).display()))?
+    };
     let land = std::fs::read(land_path(pack)).ok();
     let name = Edits::parse(&level).0.level.and_then(|l| file_name(&l.name)).unwrap_or_else(|| format!("World {pack}"));
     Ok((name, WorldFile { from: pack, level, land }.to_text()))
@@ -9788,5 +9816,27 @@ mod tests {
         assert_eq!(seen, [Some(PET_ANY), Some(0), Some(1), Some(3), Some(6), Some(7), None]);
         test_switch(&mut t, true);
         assert!(matches!(t, Test::Petpet(Some(7))), "{t:?}");
+    }
+
+    /// Report 396: the racetrack's World settings alone keep it the code's; a piece changed makes the whole world the
+    /// user's copy, which is then what it loads as. The code builds the same racetrack every time, so an unchanged
+    /// one is never taken for a copy.
+    #[test]
+    fn the_racetrack_is_saved_whole_once_its_pieces_change() {
+        let code = crate::play::race::world_edits();
+        assert_eq!(code, crate::play::race::world_edits());
+        let mut renamed = code.clone();
+        if let Some(l) = renamed.level.as_mut() {
+            l.name = "My track".into();
+        }
+        assert!(!racetrack_whole(&renamed, &code));
+        assert!(!racetrack_own(&Edits { level: renamed.level.clone(), ..Edits::default() }));
+        let mut moved = renamed.clone();
+        let first = *moved.pieces.keys().next().expect("the racetrack has pieces");
+        moved.pieces.remove(&first);
+        assert!(racetrack_whole(&moved, &code));
+        assert!(racetrack_own(&moved));
+        let back = Edits::parse(&moved.write()).0;
+        assert!(racetrack_own(&back) && back.pieces.len() == code.pieces.len() - 1);
     }
 }

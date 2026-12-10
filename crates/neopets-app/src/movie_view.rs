@@ -147,7 +147,7 @@ impl Movies {
                 return !self.queue.is_empty();
             };
             // The whole file, and its decoder; without either the movie is a black screen.
-            let stream = disc.and_then(|d| d.read(&movie::disc_path(&name)).map_err(|e| error!("movie {index}: {e}")).ok()).and_then(|file| match bink::Movie::open(&file) {
+            let stream = disc.and_then(|d| d.read_large(&movie::disc_path(&name), movie::FILE_LIMIT).map_err(|e| error!("movie {index}: {e}")).ok()).and_then(|file| match bink::Movie::open(&file) {
                 Ok(m) => Some((file, m)),
                 Err(e) => {
                     error!("movie {index}: {e}");

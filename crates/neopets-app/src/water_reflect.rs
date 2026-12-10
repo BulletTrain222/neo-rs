@@ -91,24 +91,41 @@ impl Surface {
 
     /// The water's plane near a point across, as a point on it and its normal (up): a
     /// least-squares fit y = a x + b z + c of the vertices weighted by nearness to `at` (a
-    /// Gaussian of 25 units), its slope at most 0.6; level at `height_near` when too few vertices
-    /// lie near or they lie along a line. 880's river runs down a slope (113 to 123 over 40
-    /// units at (1520, -712)), where a level mirror matched only a strip of it (user report 329).
+    /// Gaussian of 25 units), its slope at most 0.6. 880's river runs down a slope (113 to 123
+    /// over 40 units at (1520, -712)), where a level mirror matched only a strip of it (user
+    /// report 329). Where too few vertices lie that near, or they lie along a line, the Gaussian
+    /// widens to 50, 100 and 200 units, and only then is the plane level at `height_near`: 1023's
+    /// river is a long part with its vertices far apart, rising 2 units along its length, and a
+    /// level plane between its vertices took the reflection off the far river while a fitted one
+    /// kept it, so turning the camera over it switched the reflection off and on (user reports
+    /// 391 and 392). Also the Gaussian used, if any.
+    fn plane_fit(&self, at: Vec2) -> ((Vec3, Vec3), Option<f64>) {
+        for sigma in [25.0, 50.0, 100.0, 200.0] {
+            if let Some(p) = self.fit(at, sigma) {
+                return (p, Some(sigma));
+            }
+        }
+        ((Vec3::new(at.x, self.height_near(at), at.y), Vec3::Y), None)
+    }
+
     fn plane_near(&self, at: Vec2) -> (Vec3, Vec3) {
+        self.plane_fit(at).0
+    }
+
+    /// The fit with a Gaussian of `sigma` units, if enough vertices lie near and spread across.
+    fn fit(&self, at: Vec2, sigma: f64) -> Option<(Vec3, Vec3)> {
         let h = self.height_near(at);
-        let level = (Vec3::new(at.x, h, at.y), Vec3::Y);
-        const SIGMA: f64 = 25.0;
         // Sums of w, w x, w z, w y, w x x, w x z, w z z, w x y, w z y, in coordinates about (at, h).
         let mut m = [0f64; 9];
         for p in &self.points {
             let (x, z, y) = ((p.x - at.x) as f64, (p.z - at.y) as f64, (p.y - h) as f64);
-            let w = (-(x * x + z * z) / (2.0 * SIGMA * SIGMA)).exp();
+            let w = (-(x * x + z * z) / (2.0 * sigma * sigma)).exp();
             for (k, v) in [1.0, x, z, y, x * x, x * z, z * z, x * y, z * y].into_iter().enumerate() {
                 m[k] += w * v;
             }
         }
         if m[0] < 3.0 {
-            return level;
+            return None;
         }
         // The normal equations [xx xz x; xz zz z; x z 1] (a, b, c) = (xy, zy, y), by Cramer's rule.
         let a = [[m[4], m[5], m[1]], [m[5], m[6], m[2]], [m[1], m[2], m[0]]];
@@ -119,7 +136,7 @@ impl Surface {
         // of the larger): vertices along one line leave the slope across it open.
         let (cxx, czz, cxz) = (m[4] / m[0] - (m[1] / m[0]).powi(2), m[6] / m[0] - (m[2] / m[0]).powi(2), m[5] / m[0] - m[1] * m[2] / (m[0] * m[0]));
         if cxx * czz - cxz * cxz < 0.002 * (cxx + czz).powi(2) || d.abs() < 1e-9 {
-            return level;
+            return None;
         }
         let with = |k: usize| {
             let mut b = a;
@@ -134,7 +151,7 @@ impl Surface {
             ga *= 0.6 / g;
             gb *= 0.6 / g;
         }
-        (Vec3::new(at.x, h + c as f32, at.y), Vec3::new(-ga as f32, 1.0, -gb as f32).normalize())
+        Some((Vec3::new(at.x, h + c as f32, at.y), Vec3::new(-ga as f32, 1.0, -gb as f32).normalize()))
     }
 }
 
@@ -245,7 +262,7 @@ fn find_water(
         let centre = (lo + hi) / 2.0;
         // NEOPETS_TRACE_WATER: each water surface found (diagnostic).
         if std::env::var_os("NEOPETS_TRACE_WATER").is_some() {
-            println!("water surface at ({:.0}, {:.1}, {:.0}), {:.0} x {:.0}", centre.x, centre.y, centre.z, hi.x - lo.x, hi.z - lo.z);
+            println!("water surface at ({:.0}, {:.1}, {:.0}), {:.0} x {:.0}, {} vertices", centre.x, centre.y, centre.z, hi.x - lo.x, hi.z - lo.z, world.len());
         }
         // The water's height is the median of its vertices' heights, so a lip up the bank does not
         // lift the mirror off the water.
@@ -270,11 +287,13 @@ fn place_mirror(
     mut reflect: ResMut<Assets<ReflectMaterial>>,
     mains: Query<(Entity, &Camera, &Transform, &Projection, Option<&AmbientLight>, Option<&RenderLayers>), (With<Camera3d>, Without<MirrorCam>)>,
     mut mirrors: Query<(&mut Camera, &mut Transform, &mut Projection), With<MirrorCam>>,
-    surfaces: Query<(&Surface, &ViewVisibility)>,
+    surfaces: Query<(&Surface, &InheritedVisibility)>,
     display: Res<crate::display::DisplaySettings>,
     mut twins: Query<&mut Visibility, With<Twin>>,
     mut frame: Local<u32>,
     mut near_water: Local<bool>,
+    mut eased: Local<Option<(Vec3, Vec3)>>,
+    time: Res<Time>,
     state: Option<Res<crate::PlayState>>,
 ) {
     let here = state.as_ref().map(|s| s.play.world.pack);
@@ -340,6 +359,9 @@ fn place_mirror(
         if mc.is_active {
             mc.is_active = false;
         }
+        if !enabled {
+            *eased = None;
+        }
         return;
     }
     // The nearest drawn surface below the camera: the nearest across (0 inside its extent) plus
@@ -349,6 +371,8 @@ fn place_mirror(
     let eye = at.translation;
     let across = |s: &Surface| Vec2::new(eye.x, eye.z).distance(s.centre) - s.radius;
     let rank = |s: &Surface| across(s).max(0.0) + (eye.y - s.height_near(Vec2::new(eye.x, eye.z)));
+    // Among the surfaces shown, in view or not: one behind the camera going out of view swapped the plane as the
+    // camera turned (user reports 391 and 392, "the reflections on it flickers when I move the camera around").
     let near = surfaces.iter().filter(|(s, v)| v.get() && s.height_near(Vec2::new(eye.x, eye.z)) < eye.y).min_by(|(a, _), (b, _)| rank(a).total_cmp(&rank(b)));
     // The mirror draws only within NEAR of the water's edge (off past NEAR + 20, so it does not
     // flicker at the edge): its cost is a second view of the scene, about 1.1 ms a frame whatever
@@ -360,6 +384,7 @@ fn place_mirror(
             mc.is_active = false;
         }
         show_twins(false);
+        *eased = None;
         return;
     };
     if !mc.is_active {
@@ -368,17 +393,67 @@ fn place_mirror(
     show_twins(true);
     let f = at.forward().as_vec3();
     let u = at.up().as_vec3();
-    // The mirror's plane: the water's, fitted about 20 units ahead of the camera across (where
-    // its picture is seen), so it follows a sloping river; level under the camera when the
-    // camera would not be well above it.
+    // The mirror's plane: the water's, fitted where the camera is (so it follows a sloping river); level under the
+    // camera when the camera would not be well above it. It was fitted 20 units ahead along the view, so turning the
+    // camera over water at two heights (1023's river) swung the plane between them
+    // and the water off it lost its reflection, frame to frame (user reports 391 and 392). It now eases toward each
+    // new fit over about a third of a second, so walking along a river blends it instead of jumping; a fit more than
+    // 10 units from the last (another water, a new world) is taken at once.
     let level = (Vec3::new(eye.x, s.height_near(Vec2::new(eye.x, eye.z)), eye.z), Vec3::Y);
+    // NEOPETS_TRACE_WATER_FIT: once per surface the mirror takes, the plane fitted at points 0 to 40 units round the
+    // camera (a grid 5 apart): how many fit with each Gaussian and how many are level, and the fitted planes' heights
+    // at the surface's farthest vertex from the camera, as with a 25-unit Gaussian alone (before reports 391 and 392)
+    // and now (diagnostic).
+    if std::env::var_os("NEOPETS_TRACE_WATER_FIT").is_some() {
+        static SEEN: std::sync::Mutex<Vec<(i32, i32)>> = std::sync::Mutex::new(Vec::new());
+        let key = (s.centre.x as i32, s.centre.y as i32);
+        if SEEN.lock().is_ok_and(|mut v| !v.contains(&key) && {
+            v.push(key);
+            true
+        }) {
+            let far = s.points.iter().copied().max_by(|a, b| Vec2::new(a.x - eye.x, a.z - eye.z).length().total_cmp(&Vec2::new(b.x - eye.x, b.z - eye.z).length())).unwrap_or(eye);
+            let at_far = |(q, m): (Vec3, Vec3)| q.y - (m.x * (far.x - q.x) + m.z * (far.z - q.z)) / m.y.max(0.1);
+            let (mut counts, mut old_level) = ([0u32; 5], 0u32);
+            let (mut old_h, mut new_h) = ((f32::MAX, f32::MIN), (f32::MAX, f32::MIN));
+            for i in -8..=8 {
+                for j in -8..=8 {
+                    let p = Vec2::new(eye.x + i as f32 * 5.0, eye.z + j as f32 * 5.0);
+                    let (plane, sigma) = s.plane_fit(p);
+                    counts[match sigma {
+                        Some(25.0) => 0,
+                        Some(50.0) => 1,
+                        Some(100.0) => 2,
+                        Some(_) => 3,
+                        None => 4,
+                    }] += 1;
+                    let old = s.fit(p, 25.0).unwrap_or((Vec3::new(p.x, s.height_near(p), p.y), Vec3::Y));
+                    old_level += u32::from(sigma != Some(25.0));
+                    let (a, b) = (at_far(old), at_far(plane));
+                    old_h = (old_h.0.min(a), old_h.1.max(a));
+                    new_h = (new_h.0.min(b), new_h.1.max(b));
+                }
+            }
+            println!("water fit round ({:.0}, {:.0}) on the surface at ({:.0}, {:.0}), {} vertices: by 25 {}, 50 {}, 100 {}, 200 {}, level {}; its far vertex at ({:.0}, {:.1}, {:.0}): the planes there {:.1} to {:.1} (25 alone, level at {old_level} points: {:.1} to {:.1})",
+                eye.x, eye.z, s.centre.x, s.centre.y, s.points.len(), counts[0], counts[1], counts[2], counts[3], counts[4], far.x, far.y, far.z, new_h.0, new_h.1, old_h.0, old_h.1);
+        }
+    }
     let (p0, n) = if std::env::var_os("NEOPETS_WATER_ONE_HEIGHT").is_some() {
         (Vec3::new(eye.x, s.height, eye.z), Vec3::Y)
     } else {
-        let ahead = Vec2::new(f.x, f.z).normalize_or_zero() * 20.0;
-        let (q, m) = s.plane_near(Vec2::new(eye.x, eye.z) + ahead);
+        let (q, m) = s.plane_near(Vec2::new(eye.x, eye.z));
         if (eye - q).dot(m) > 1.0 { (q, m) } else { level }
     };
+    let at_eye = |(q, m): (Vec3, Vec3)| q.y - (m.x * (eye.x - q.x) + m.z * (eye.z - q.z)) / m.y.max(0.1);
+    let target = at_eye((p0, n));
+    let (p0, n) = match *eased {
+        Some(was) if (at_eye(was) - target).abs() <= 10.0 => {
+            let k = 1.0 - (-time.delta_secs() / 0.3).exp();
+            let h = at_eye(was) + (target - at_eye(was)) * k;
+            (Vec3::new(eye.x, h, eye.z), was.1.lerp(n, k).normalize_or(Vec3::Y))
+        }
+        _ => (p0, n),
+    };
+    *eased = Some((p0, n));
     let h = p0.y;
     // The plane for the shader's fade: one mirror picture is shared by every water surface's
     // twin, so water at another height (880's small pool at 123.2 beside the river at 110)
@@ -456,3 +531,39 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     return vec4<f32>(r, clamp(params.x * fres, 0.0, 1.0) * near_plane);
 }
 "#;
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Report 391/392: a long river part with its vertices 60 units apart along it, rising 2.4 over 600 units. Between
+    /// its vertex rows a 25-unit Gaussian has too few vertices and a level plane would sit 2.4 under its far end; the
+    /// widened fit follows the rise everywhere along it, so the far water stays on the mirror's plane.
+    #[test]
+    fn a_sparse_rising_river_is_fitted_between_its_vertices() {
+        let mut points = Vec::new();
+        for k in 0..=10 {
+            let z = k as f32 * 60.0;
+            for x in [-12.0, 12.0] {
+                points.push(Vec3::new(x, 22.7 + 2.4 * z / 600.0, z));
+            }
+        }
+        let s = Surface { height: 23.9, centre: Vec2::new(0.0, 300.0), radius: 300.0, points };
+        let far = Vec3::new(0.0, 25.1, 600.0);
+        for z in [30.0, 90.0, 150.0, 330.0] {
+            let at = Vec2::new(0.0, z);
+            assert!(s.fit(at, 25.0).is_none(), "{z}: the old fit had enough vertices");
+            let ((q, m), sigma) = s.plane_fit(at);
+            assert!(sigma.is_some(), "{z}: level");
+            let h = q.y - (m.x * (far.x - q.x) + m.z * (far.z - q.z)) / m.y;
+            assert!((h - far.y).abs() < 0.5, "{z}: the plane at the far end is {h}");
+        }
+        // Water with its vertices 10 apart keeps the 25-unit fit, as before (880's river).
+        let grid: Vec<Vec3> = (0..11).flat_map(|i| (0..11).map(move |j| Vec3::new(i as f32 * 10.0, 110.0 + j as f32 * 0.25, j as f32 * 10.0))).collect();
+        let s = Surface { height: 111.25, centre: Vec2::new(50.0, 50.0), radius: 70.0, points: grid };
+        let ((q, m), sigma) = s.plane_fit(Vec2::new(50.0, 50.0));
+        assert_eq!(sigma, Some(25.0));
+        assert!((q.y - 111.25).abs() < 0.01 && (m.z / m.y + 0.025).abs() < 0.001, "{q} {m}");
+    }
+}

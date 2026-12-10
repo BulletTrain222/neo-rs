@@ -59,6 +59,8 @@ pub struct HudArt {
     pad_images: HashMap<(usize, u32, u32), Handle<Image>>,
     /// The monster name's text image (name, image, baseline).
     name: Option<(String, Handle<Image>, u32, u32, i32)>,
+    /// The stacked monster bars' name images, by name (user report 399).
+    stack_names: HashMap<String, (Handle<Image>, u32, u32, i32)>,
     /// Counts the button-picture changes, so the dialogue box and the menus rebuild their icons.
     pub style: u32,
     /// SPEC-0035 sections M and N: each running animation slot's start clock and remaining
@@ -82,7 +84,7 @@ impl HudArt {
 
     pub fn new(f: Frontend) -> Option<Self> {
         let mem = f.memory()?;
-        Some(Self { f, mem, images: HashMap::new(), pad_overrides: HashMap::new(), pad_images: HashMap::new(), name: None, style: 0, anim: HashMap::new(), anim_entered: false, epoch: std::time::Instant::now() })
+        Some(Self { f, mem, images: HashMap::new(), pad_overrides: HashMap::new(), pad_images: HashMap::new(), name: None, stack_names: HashMap::new(), style: 0, anim: HashMap::new(), anim_entered: false, epoch: std::time::Instant::now() })
     }
 
     /// Put art in place of sheet assets (the button pictures; `pad` those of the players on
@@ -112,6 +114,10 @@ pub struct HudCanvas;
 
 #[derive(Component)]
 pub struct HudSprite(usize);
+
+/// A stacked monster bar's piece (user report 399): its place above the current bar, 1 or 2.
+#[derive(Component)]
+pub struct HudStack(u8);
 
 /// A value-text node (kind 6) of the panels, its number drawn in its record's font, or a label
 /// node (kind 2), its binding's text.
@@ -380,7 +386,7 @@ pub fn sync_hud<const VIEW: u8>(
     windows: Query<&Window>,
     mut canvas: HudQ<(Entity, &mut Node, &mut GlobalZIndex), With<HudCanvas>, VIEW>,
     menu: Option<Res<crate::menu_view::Menu>>,
-    sprites: HudQ<(&HudSprite, &mut Node, &mut ImageNode, &mut Visibility), (Without<HudCanvas>, Without<HudText>), VIEW>,
+    sprites: HudQ<(&HudSprite, Option<&HudStack>, &mut Node, &mut ImageNode, &mut Visibility), (Without<HudCanvas>, Without<HudText>), VIEW>,
     texts: HudQ<(&mut Node, &mut ImageNode, &mut Visibility), (With<HudText>, Without<HudCanvas>, Without<HudSprite>, Without<HudCaption>), VIEW>,
     captions: HudQ<(&mut Node, &mut ImageNode, &mut Visibility), (With<HudCaption>, Without<HudCanvas>, Without<HudSprite>, Without<HudText>), VIEW>,
     values: HudQ<(&HudValue, &mut Node, &mut ImageNode, &mut Visibility), (Without<HudCaption>, Without<HudCanvas>, Without<HudSprite>, Without<HudText>), VIEW>,
@@ -431,7 +437,7 @@ fn hud_pass<const VIEW: u8>(
     windows: Query<&Window>,
     mut canvas: HudQ<(Entity, &mut Node, &mut GlobalZIndex), With<HudCanvas>, VIEW>,
     menu: Option<Res<crate::menu_view::Menu>>,
-    mut sprites: HudQ<(&HudSprite, &mut Node, &mut ImageNode, &mut Visibility), (Without<HudCanvas>, Without<HudText>), VIEW>,
+    mut sprites: HudQ<(&HudSprite, Option<&HudStack>, &mut Node, &mut ImageNode, &mut Visibility), (Without<HudCanvas>, Without<HudText>), VIEW>,
     mut texts: HudQ<(&mut Node, &mut ImageNode, &mut Visibility), (With<HudText>, Without<HudCanvas>, Without<HudSprite>, Without<HudCaption>), VIEW>,
     mut captions: HudQ<(&mut Node, &mut ImageNode, &mut Visibility), (With<HudCaption>, Without<HudCanvas>, Without<HudSprite>, Without<HudText>), VIEW>,
     mut values: HudQ<(&HudValue, &mut Node, &mut ImageNode, &mut Visibility), (Without<HudCaption>, Without<HudCanvas>, Without<HudSprite>, Without<HudText>), VIEW>,
@@ -441,7 +447,7 @@ fn hud_pass<const VIEW: u8>(
     mut prices: HudQ<(&HudPrice, &mut Node, &mut ImageNode, &mut Visibility), (Without<HudCanvas>, Without<HudSprite>, Without<HudText>, Without<HudCaption>, Without<HudValue>), VIEW>,
 ) {
     let (Some(state), Some(mut art)) = (state, art) else { return };
-    let HudArt { f, mem, images: main_images, pad_images, pad_overrides, name: name_image, anim: anim_start, anim_entered, epoch, .. } = &mut *art;
+    let HudArt { f, mem, images: main_images, pad_images, pad_overrides, name: name_image, stack_names, anim: anim_start, anim_entered, epoch, .. } = &mut *art;
     let f: &Frontend = f;
     // Another local player's HUD: the controller pictures (user report 345).
     let (cache, overrides) = if VIEW >= 1 { (pad_images, &*pad_overrides) } else { (main_images, &f.sprite_overrides) };
@@ -661,6 +667,19 @@ fn hud_pass<const VIEW: u8>(
         commands.entity(root).add_child(text);
         let caption = commands.spawn((Node { position_type: PositionType::Absolute, ..default() }, ImageNode::default(), Visibility::Hidden, HudCaption, HudOf::<VIEW>)).id();
         commands.entity(root).add_child(caption);
+        // Stacked monster bars (user report 399): the monster bar group's pieces and its name twice more.
+        if let Some(m) = monster {
+            let mut group = Vec::new();
+            subtree(f, m, &mut group);
+            group.retain(|&n| f.sprite(n).is_some());
+            group.extend(f.key(MONSTER_NAME).filter(|&nn| f.sprite(nn).is_none()));
+            for k in 1..neopets_sim::hud::MAX_BARS as u8 {
+                for &n in &group {
+                    let child = commands.spawn((Node { position_type: PositionType::Absolute, ..default() }, ImageNode::default(), Visibility::Hidden, HudSprite(n), HudStack(k), HudOf::<VIEW>)).id();
+                    commands.entity(root).add_child(child);
+                }
+            }
+        }
         // Lines 0 and 1 are the price caption; 2 is the countdown timer text (element 0xD8); 3 and
         // 4 the quick-item panel's name and description of the selected entry's item; 5 the Mote
         // panel's description of the selected Mote; 6 a user's level's screen message and 7 to 11
@@ -953,10 +972,18 @@ fn hud_pass<const VIEW: u8>(
     let mut wanted: Vec<(usize, u32, u32)> = Vec::new();
     // NEOPETS_TRACE_HUDVIEW: per view, about once a second, the sprites and how many are shown (diagnostic).
     if std::env::var_os("NEOPETS_TRACE_HUDVIEW").is_some() && p.ticks % 60 == 0 {
-        println!("HUDVIEW {VIEW} tick {}: {} sprites, {} shown, c {} g0 {} hero {}", p.ticks, sprites.iter().count(), sprites.iter().filter(|(_, _, _, v)| **v != Visibility::Hidden).count(), hud.c, hud.g0, p.hero_index);
+        println!("HUDVIEW {VIEW} tick {}: {} sprites, {} shown, c {} g0 {} hero {}", p.ticks, sprites.iter().count(), sprites.iter().filter(|(_, _, _, _, v)| **v != Visibility::Hidden).count(), hud.c, hud.g0, p.hero_index);
     }
-    for (sprite, mut node, mut image, mut vis) in &mut sprites {
+    // The stacked bars' pieces, placed after the current bar's (user report 399), and where the current bar's drawn
+    // pieces went: left and top in pixels, width, height, scales, colour and art.
+    let mut stacked = Vec::new();
+    let mut monster_drawn: HashMap<usize, (f32, f32, i32, i32, f32, f32, [u8; 3], usize)> = HashMap::new();
+    for (sprite, stack, mut node, mut image, mut vis) in &mut sprites {
         let n = sprite.0;
+        if let Some(k) = stack {
+            stacked.push((k.0, n, node, image, vis));
+            continue;
+        }
         // Visible when every node from the sprite up to the bars group passes its condition.
         let mut ok = shown || (items_open && in_bars(n));
         let in_prompts = |n: usize| {
@@ -1142,6 +1169,9 @@ fn hud_pass<const VIEW: u8>(
             if items_open { 128 } else { hud.bars_alpha }
         };
         image.color = Color::srgba(c(rgb[0]), c(rgb[1]), c(rgb[2]), c(a).min(1.0));
+        if in_monster(n) {
+            monster_drawn.insert(n, (x * s + shift, y * s + shift_y, w, h, sx, sy, rgb, art));
+        }
         match cache.get(&(art, w as u32, h as u32)) {
             Some(handle) => image.image = handle.clone(),
             None => wanted.push((art, w as u32, h as u32)),
@@ -1172,6 +1202,82 @@ fn hud_pass<const VIEW: u8>(
                 image.color = Color::srgba(1.0, 1.0, 1.0, (neopets_sim::hud::alpha(mb.t) as f32 / 128.0).min(1.0));
             }
         }
+    }
+    // Stacked monster bars (this build's own, user report 399): up to two more bars above the current one, for the
+    // monsters hit before it while their bars were still up (play.rs `bar_stack`). Each stacked piece is the current
+    // bar's, a bar group's height higher per place, with that bar's own frame, fill and name widths, fade and name.
+    let stack: &[neopets_sim::hud::MonsterBar] = if VIEW == 0 && !p.net_follow { &p.bar_stack.bars } else { &[] };
+    let (top_y, bottom_y) = monster_drawn.values().fold((f32::MAX, f32::MIN), |(a, b), d| (a.min(d.1), b.max(d.1 + d.3 as f32 * d.5 * s)));
+    let rise = if top_y < bottom_y { bottom_y - top_y + 3.0 * s } else { 0.0 };
+    for (k, n, mut node, mut image, mut vis) in stacked {
+        let Some(sb) = stack.get(k as usize - 1).filter(|_| shown && inputs.monster && rise > 0.0) else {
+            *vis = Visibility::Hidden;
+            continue;
+        };
+        let dy = rise * k as f32;
+        let alpha = (neopets_sim::hud::alpha(sb.t) as f32 / 128.0).min(1.0);
+        if f.sprite(n).is_none() {
+            // Its monster's name, in the current name's font and colour.
+            if sb.name.is_empty() {
+                *vis = Visibility::Hidden;
+                continue;
+            }
+            if !stack_names.contains_key(&sb.name) {
+                if stack_names.len() > 16 {
+                    stack_names.clear();
+                }
+                let v = f.values.get(&f.nodes[n].data).copied().unwrap_or_default();
+                if let Some((img, base)) = f.text_image(mem, v.font as usize, sb.name.as_bytes(), v.spacing as i32, [v.colour[0], v.colour[1], v.colour[2], 128]) {
+                    let (w, h) = (img.width, img.height);
+                    stack_names.insert(sb.name.clone(), (images.add(crate::rgba_image(w, h, img.rgba)), w, h, base));
+                }
+            }
+            let Some((handle, w, h, base)) = stack_names.get(&sb.name) else {
+                *vis = Visibility::Hidden;
+                continue;
+            };
+            let (x, y, sx, sy) = place(f, n, &xs, &ws, &ov, &anim);
+            node.left = Val::Px(x * s - ox);
+            node.top = Val::Px((y - *base as f32 * sy) * s + oy - dy);
+            node.width = Val::Px(*w as f32 * sx * s);
+            node.height = Val::Px(*h as f32 * sy * s);
+            image.image = handle.clone();
+            image.color = Color::srgba(1.0, 1.0, 1.0, alpha);
+            *vis = Visibility::Inherited;
+            continue;
+        }
+        let Some(&(left, top, w0, h, sx, sy, rgb, art)) = monster_drawn.get(&n) else {
+            *vis = Visibility::Hidden;
+            continue;
+        };
+        let is = |key: u32| f.key(key) == Some(n);
+        let (w, left) = if is(MONSTER_MIDDLE) {
+            (sb.frame, left)
+        } else if is(MONSTER_FILL) {
+            (sb.fill, left)
+        } else if is(PLATE_CENTRE) {
+            (sb.name_width, left)
+        } else if is(MONSTER_CAP) {
+            (w0, left + (sb.frame - mb.frame) as f32 * s)
+        } else if is(PLATE_RIGHT) {
+            (w0, left + (sb.name_width - mb.name_width) as f32 * s)
+        } else {
+            (w0, left)
+        };
+        if w <= 0 {
+            *vis = Visibility::Hidden;
+            continue;
+        }
+        node.left = Val::Px(left);
+        node.top = Val::Px(top - dy);
+        node.width = Val::Px(w as f32 * sx * s);
+        node.height = Val::Px(h as f32 * sy * s);
+        image.color = Color::srgba(rgb[0] as f32 / 128.0, rgb[1] as f32 / 128.0, rgb[2] as f32 / 128.0, alpha);
+        match cache.get(&(art, w as u32, h as u32)) {
+            Some(handle) => image.image = handle.clone(),
+            None => wanted.push((art, w as u32, h as u32)),
+        }
+        *vis = Visibility::Inherited;
     }
     // SPEC-0023 section 30: the Square caption at its slot cell (327, 395), in the default
     // caption colour (boot 0x315A38) and font 1 (the prompt font; R-0018), baseline at the cell.
