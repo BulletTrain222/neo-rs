@@ -410,6 +410,8 @@ pub(crate) struct WorldObjects {
     /// Its element-sealed chests: the script groups of kind 2 (SPEC-0048 Element gate) whose first object has a model,
     /// each with its seal's element class (the Mote kind that opens it; 0 for any).
     pub(crate) sealed: Vec<(u32, u8)>,
+    /// Its dig sites (part 48): the script groups of kind 6 (SPEC-0051 section 10) whose first object has a model.
+    pub(crate) digs: Vec<u32>,
     /// The names of the characters its own region places (its townsfolk and enemies; characters streamed in from
     /// other regions aren't here), each once.
     pub(crate) folk: Vec<String>,
@@ -605,6 +607,12 @@ pub(crate) fn world_objects(disc: &mut Disc, index: &ArchiveIndex, pack: u32) ->
         .filter(|(_, g)| g.kind == 2 && g.objects.first().and_then(|&o| all.get(usize::try_from(o).ok()?)?.as_ref()?.tree.as_ref()).is_some())
         .map(|(k, g)| (k as u32, g.breakables.get(1).and_then(|&b| all_breaks.get(usize::try_from(b).ok()?)).map_or(0, |b| b.element)))
         .collect();
+    let digs = groups
+        .iter()
+        .enumerate()
+        .filter(|(_, g)| g.kind == 6 && g.objects.first().and_then(|&o| all.get(usize::try_from(o).ok()?)?.as_ref()?.tree.as_ref()).is_some())
+        .map(|(k, _)| k as u32)
+        .collect();
     let mut folk: Vec<String> = Vec::new();
     for p in neopets_data::region::embedded_records(&bytes, &chain.chunks).map(|r| r.placements).unwrap_or_default() {
         let name = p.name.trim().to_string();
@@ -644,7 +652,7 @@ pub(crate) fn world_objects(disc: &mut Disc, index: &ArchiveIndex, pack: u32) ->
     let mut effects: Vec<i32> = neopets_data::effect::placed(&bytes, &chain.chunks).iter().map(|p| p.id).collect();
     effects.sort_unstable();
     effects.dedup();
-    Some(WorldObjects { pack, area, objects, music, chests, sealed, folk, breakables, lines, solid, haze, lights, ambience, water, plants, effects, grounds, clips })
+    Some(WorldObjects { pack, area, objects, music, chests, sealed, digs, folk, breakables, lines, solid, haze, lights, ambience, water, plants, effects, grounds, clips })
 }
 
 #[derive(Resource)]
@@ -685,6 +693,8 @@ pub struct AddWindow {
     pub(crate) waters: Vec<(u32, String)>,
     /// The disc's chests (world, group), in the order the worlds are read, each with its world's name.
     pub(crate) chests: Vec<(u32, u32, String)>,
+    /// The disc's dig sites (world, group), as the chests (part 48).
+    pub(crate) digs: Vec<(u32, u32, String)>,
     /// The disc's breakables (world, number), one per look, in the order the worlds are read, each with its world's
     /// name; and the looks listed.
     pub(crate) breakables: Vec<(u32, u32, String)>,
@@ -763,6 +773,7 @@ impl Default for AddWindow {
             hazes: Vec::new(),
             waters: Vec::new(),
             chests: Vec::new(),
+            digs: Vec::new(),
             breakables: Vec::new(),
             break_looks: Default::default(),
             lines: Default::default(),
@@ -1284,6 +1295,7 @@ impl AddWindow {
                             self.waters.push((w.pack, area.clone()));
                         }
                         self.chests.extend(w.chests.iter().map(|&g| (w.pack, g, area.clone())));
+                        self.digs.extend(w.digs.iter().map(|&g| (w.pack, g, area.clone())));
                         if !w.lines.is_empty() {
                             self.lines.insert(w.pack, (area.clone(), w.lines));
                         }
@@ -2368,6 +2380,10 @@ pub fn add_pictures(
     }
     if let Some(s) = state.as_deref() {
         pics.effects_from(&s.play);
+        // The items' homes (part 48), for the pictures of items this world has no model of.
+        if let Some(a) = archive.as_deref() {
+            crate::item_homes(a, || crate::dev_menu::worlds(&s.play));
+        }
     }
     let star = pics.star(&mut images);
     for mut i in &mut tree_star {

@@ -125,9 +125,16 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
   10, or 128 to 131 and 133 to 136). `own`: it acts as the game placed it in its own world, keeping its record's own
   behaviour (a guard's round, a villager's wander on the land's walking ways), talk, alarm and drop; without it, it
   stands where it is put. `--level-import` writes `own` for the characters it brings.
-- `add ID item ITEM at ...`: an item lying on the ground; the hero picks it up. Some items look the same in every
-  world (potions, weapons, money, food, most neggs and motes: `--level-catalog item every`); the others are a world's
-  own and aren't seen in the user's worlds (`--level-check` warns), though `give`, `take` and tests use any item.
+- `add ID item ITEM at ...`: an item lying on the ground; the hero picks it up, and once picked up it stays gone in
+  the saved game (a new game has it back; a find game's things come back each time the game starts). Some items look
+  the same in every world (potions, weapons, money, food, most neggs and motes); a story item's model is its own
+  world's, and in the user's worlds it is drawn with that world's model: `--level-catalog item` says which (`shown
+  in every world`, `world PACK's model`, or `no model`, which `--level-check` warns of). `give`, `take` and tests
+  use any item. The game's placing rules hold, as in its own worlds: the stat-up items (the Four-Leaf and
+  Twelve-Leaf Clovers 19 and 20, the Red, Golden and Starry Neggs 174, 151 and 154) are gained once in each world
+  (one found or bought here isn't put out here again), equipment no better than what the hero has isn't put out,
+  nor an item he holds as many of as he may (its carry limit). A Treasure Map (175) that a `dig` names as its `map`
+  gives that dig's map when picked up, not an item.
   For sale: `price P [stock N]` after the place (before `hide`): it stays on its spot and the hero buys it as in the
   game's shops (facing it within 4: "Buy" with its name, the price and his NeoPoints; Square buys). P is 0 to 10000,
   or `price never` (the game's "Exorbitant!", never bought). The game's rules hold: not enough NeoPoints ("I need
@@ -202,6 +209,19 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
     does, moved and turned with the chest (some chests have none; check the picture: a wall of your level can
     stand in the way). `camera off`: the view stays behind the hero. `camera CAMERA [CAMERA2]`: your `camera`
     pieces, the first as it opens and the second (if given) as the reward lands, before the view comes back.
+- `dig ID PACK GROUP [item ITEM COUNT | money N] [map ITEM] at ... turn ...`: buried treasure: a dig site that looks
+  like dig site GROUP of disc world PACK (`--level-catalog dig`) and is dug up as the game's are, once in the saved
+  game. Its turn is the way the hero faces to dig; its place is on the ground, where the disc site's ground is (the
+  game's sites lie buried: until the dig nothing of them shows above the ground). Until its map is held nothing
+  happens there; once the map is held its marker (the game's sparkle) shows, and the hero walking into it digs: he
+  is put in front of it and held, the site's camera shots, the shake, the site's clips (Crossroads' chest comes up
+  out of the ground and opens) and the game's effects play, and then what you say it gives (`item ITEM COUNT` or
+  `money N`, the coins 0.4 s apart) drops toward him and the view comes back. Afterwards it shows its dug look, has
+  no marker and is never dug again. Its map: `map ITEM` names an
+  added item (a Treasure Map, `add ITEM item 175 at ...`) whose pickup gives it, or an event's `map ID` action gives
+  it (from any of your worlds: `map WORLD ID`). The map isn't used up. Its `dug ID` events run when the dig is over,
+  and `dig ID new|held|dug` tests where it stands. Example: `add 4 item 175 at 3 0 -6` and `dig 5 880 0 item 55 2
+  map 4 at 20 0 15 turn 90 0 0`.
 - `breakable ID PACK INDEX [item ITEM COUNT | money N] [once] [after ID2] [element E] at ... turn ...`: one of the
   disc's breakables (`--level-catalog breakable`), broken by the game's rules; `once`: it stays broken.
   - `element fire|leaf|light|water|wind|shadow` makes it an element gate, as the game's sealed chests' seals are:
@@ -243,7 +263,11 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
   loads. In play each plant stands on the highest ground at or below 8 above its spot (with no ground there, it
   isn't there). `shade` is the colour far plants and grass take (64 64 64 128 when left out). The editor's plant
   brush (B, or the Project panel's Plants folder) writes the spots: paint them rather than write them, at most 5000
-  in a piece.
+  in a piece. The game's clover beds (keys 27 and 35, the Four-Leaf and Twelve-Leaf Clover beds) hide a clover: while
+  the hero walks through one, a roll of 2 in 101 each tick finds the clover at his feet (one find a bed each time the
+  world loads, and none once that clover was gained in this world); the Negg bushes (keys 36, 38 and 39) drop their
+  Negg when cut, as the game's do. A clover bed or Negg bush whose item was gained in this world isn't there the next
+  time the world loads. The coin bushes (key 33) drop coins.
 - `effect ID EFFECT [scale S] [once] [off] at X Y Z turn YAW PITCH ROLL`: one of the disc's effects (fire, smoke,
   sparkles, splashes, glows), in any world: `--level-catalog effect` lists them (`effect EFFECT (N emitters ...; the
   worlds that place it)`) and the editor's Project panel has an Effects folder with a picture of each. It plays as
@@ -465,6 +489,7 @@ Triggers (what sets it off):
   its tests holding), it takes the use instead of the game, as the game's own levels' use hooks do: nothing is used
   up and nothing happens but the event (the item screen plays its "no" sound). Motes are equipped, never used, so
   they don't set it off.
+- `dug ID`: dig site ID's dig is over (its reward has dropped).
 - `press "WORDS" box|cylinder` (with `at` and `size`): the hero presses Square in its area. While he stands in it and
   the event can run (its tests hold, and a `once` one hasn't run), WORDS (at most 40 letters) are the HUD's Square
   prompt, as the game's own prompts show theirs: a lever's `press "Pull" box`, a door's `press "Knock" box`. Square
@@ -491,6 +516,7 @@ Tests (all must hold):
 - `score ID OP N`: minigame ID's score (see each game above).
 - `mote [armour|shield|weapon] none|fire|leaf|light|water|wind|shadow|nova`: the element of the Mote in that word of
   the hero played (the weapon word if left out); `none`: the word is empty.
+- `dig ID new|held|dug`: where dig site ID stands: its map not held yet, held and not dug yet, or dug.
 
 Actions (in order):
 - `text "Words"`: a text box. `say "Who" "Words"`: with a speaker. `{NAME}` in the words shows value NAME, and
@@ -640,6 +666,8 @@ Actions (in order):
   with it, and the hero standing on it rides it as he rides the game's own moving objects. `animate object N ...`:
   the same for this world's own placed object N of the disc (in a world built on a disc world's land, that world's
   objects), which may be one the game's own scripts move too.
+- `map ID`, `map WORLD ID`: the map of dig site ID of this world (or of your world WORLD) is given, as the game gives
+  its treasure maps: its sound, and the site's marker shows. Held already, nothing more happens.
 
 Blocks, among the actions (each word is an action of its own, between `;`):
 - `if TEST [and TEST ...]`, then actions, then `end`: they run only when all the tests hold (the tests above). With
@@ -932,6 +960,8 @@ ends a moment after the last command (or at `quit`). Pictures are PNG files; lin
 - `near R`: prints the level's collision shapes within R of the hero: its push boxes, spheres and primitives, and
   the placed objects' floors and walls (to see what a cut takes).
 - `anims ID|hero`: prints the animation numbers added character ID (or the hero) has.
+- `digs` (part 48): prints each dig site of the world as `dig ID PACK GROUP new|held|digging|dug marker on|off`, and
+  the added items picked up for good (`taken WORLD ID`, as the saved game's progress keeps them).
 - The editor's sculpting (in a user's flat world): `sculpt on|off` (dragging in the view sculpts), `sculpt
   raise|lower|smooth|flatten|noise` (the brush), `sculpt size R` (how far it reaches from its middle), `sculpt
   strength S` (for raise, lower and noise the units a second its middle moves), `sculpt spacing CELL` (the

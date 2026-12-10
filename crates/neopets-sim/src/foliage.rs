@@ -380,6 +380,19 @@ pub fn negg_of(main: u16) -> Option<u16> {
     }
 }
 
+/// The once-per-area item that stops a patch of this key being built in an area where it was gained (SPEC-0060
+/// section 1, Once-per-area gates): the clover beds (27 and 35) and the Negg bushes (36, 38 and 39).
+pub fn once_item(key: u32) -> Option<u16> {
+    match key {
+        27 => Some(19),
+        35 => Some(20),
+        36 => Some(174),
+        38 => Some(151),
+        39 => Some(154),
+        _ => None,
+    }
+}
+
 /// The upper bound of the random scale: 3.5 for the bushes of model 265, else 1.0.
 pub fn scale_max(kind: &Kind) -> f32 {
     if kind.near == Some(265) { 3.5 } else { 1.0 }
