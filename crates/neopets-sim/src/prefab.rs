@@ -181,6 +181,11 @@ pub fn refs(p: &mut Piece, f: &mut dyn FnMut(Ref)) {
             }
             _ => {}
         },
+        Piece::Climb(x) => {
+            if let Some(m) = &mut x.model {
+                f(Ref::Id(m));
+            }
+        }
         Piece::Mover(m) => {
             for t in &mut m.things {
                 f(Ref::Id(t));

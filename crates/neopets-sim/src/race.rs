@@ -3,8 +3,10 @@
 //! Six Whinnies run one lap of a track. Every race draws each runner's pace again from the game's
 //! random stream, so the winner and the last change from race to race: a base pace near the
 //! nominal one, and two or three surges or fades at drawn points of the lap, so the lead can change
-//! hands. The player bets a fixed stake on one runner to win (1st), place (1st or 2nd) or show (1st
-//! to 3rd). The house keeps about a fifth on average.
+//! hands. The player bets a fixed stake on one runner, and gets back more the better it finishes: 200
+//! for 1st, 125 for 2nd, 75 for 3rd (report 382: "if your color wins in 3rd then you get 75 then if your
+//! color wins in 2nd then you get 125 and if your color wins 1st you get 200"). On average a bet gives
+//! back a third more than it costs.
 //!
 //! The track's shape, the Whinnies, the camera and the betting screen are the app's (neopets-app
 //! `play/race.rs`, `race_view.rs`); this file holds the numbers: paces, distances run, the finish
@@ -39,45 +41,20 @@ const PACE_BOUNDS: (f32, f32) = (0.82, 1.18);
 const EASE: f32 = 0.975;
 const STOP: f32 = 0.12;
 
-/// A bet's kind.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Bet {
-    /// The runner comes 1st.
-    Win,
-    /// 1st or 2nd.
-    Place,
-    /// 1st, 2nd or 3rd.
-    Show,
-}
+/// What a bet gives back, the stake included, when its runner comes 1st, 2nd or 3rd (report 382); later
+/// places give nothing.
+pub const PAYS: [i32; 3] = [200, 125, 75];
 
-impl Bet {
-    pub const ALL: [Bet; 3] = [Bet::Win, Bet::Place, Bet::Show];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Bet::Win => "Win",
-            Bet::Place => "Place",
-            Bet::Show => "Show",
-        }
-    }
-
-    /// How many places pay.
-    pub fn places(self) -> usize {
-        match self {
-            Bet::Win => 1,
-            Bet::Place => 2,
-            Bet::Show => 3,
-        }
-    }
-
-    /// What a winning bet gives back, the stake included.
-    pub fn pays(self) -> i32 {
-        match self {
-            Bet::Win => 250,
-            Bet::Place => 125,
-            Bet::Show => 75,
-        }
-    }
+/// The name of finishing place `p` (0 is 1st).
+pub fn place_name(p: usize) -> String {
+    let n = p + 1;
+    let end = match (n % 10, n % 100) {
+        (1, x) if x != 11 => "st",
+        (2, x) if x != 12 => "nd",
+        (3, x) if x != 13 => "rd",
+        _ => "th",
+    };
+    format!("{n}{end}")
 }
 
 /// Whether a purse can pay the stake.
@@ -219,12 +196,9 @@ impl Race {
         self.runners[k].finish.map(|t| t / TICKS)
     }
 
-    /// What a bet of `bet` on runner `pick` gives back once the race is over (0 for a lost bet).
-    pub fn payout(&self, pick: usize, bet: Bet) -> i32 {
-        match self.place(pick) {
-            Some(p) if p < bet.places() => bet.pays(),
-            _ => 0,
-        }
+    /// What a bet on runner `pick` gives back once the race is over: `PAYS` for its place, 0 after 3rd.
+    pub fn payout(&self, pick: usize) -> i32 {
+        self.place(pick).and_then(|p| PAYS.get(p)).copied().unwrap_or(0)
     }
 }
 
@@ -323,20 +297,14 @@ mod tests {
     }
 
     #[test]
-    fn payouts_follow_win_place_and_show() {
+    fn a_bet_pays_by_its_runners_place() {
         let mut rng = Rng::seeded(9);
         let mut race = Race::new(500.0, &mut rng);
         run_out(&mut race);
         let o = race.order.clone();
-        assert_eq!(race.payout(o[0], Bet::Win), 250);
-        assert_eq!(race.payout(o[0], Bet::Place), 125);
-        assert_eq!(race.payout(o[0], Bet::Show), 75);
-        assert_eq!(race.payout(o[1], Bet::Win), 0);
-        assert_eq!(race.payout(o[1], Bet::Place), 125);
-        assert_eq!(race.payout(o[2], Bet::Place), 0);
-        assert_eq!(race.payout(o[2], Bet::Show), 75);
-        assert_eq!(race.payout(o[3], Bet::Show), 0);
-        assert_eq!(race.payout(o[5], Bet::Win), 0);
+        let paid: Vec<i32> = o.iter().map(|&k| race.payout(k)).collect();
+        assert_eq!(paid, vec![200, 125, 75, 0, 0, 0]);
+        assert_eq!((place_name(0), place_name(1), place_name(2), place_name(3), place_name(10)), ("1st".into(), "2nd".into(), "3rd".into(), "4th".into(), "11th".into()));
     }
 
     #[test]
@@ -347,13 +315,10 @@ mod tests {
     }
 
     #[test]
-    fn the_house_keeps_about_a_fifth() {
-        // Every runner is as likely to come in any place, so a bet's return is its payout times
-        // the share of places that pay.
-        for bet in Bet::ALL {
-            let back = bet.pays() as f32 * bet.places() as f32 / RUNNERS as f32;
-            let share = back / STAKE as f32;
-            assert!((0.7..0.9).contains(&share), "{} gives back {share}", bet.name());
-        }
+    fn a_bet_gives_back_a_third_more_on_average() {
+        // Every runner is as likely to come in any place, so a bet's return is the payouts' sum over
+        // the runners (report 382's numbers: 400 over 6, for a stake of 50).
+        let back = PAYS.iter().sum::<i32>() as f32 / RUNNERS as f32;
+        assert!((back / STAKE as f32 - 4.0 / 3.0).abs() < 1e-4, "{back}");
     }
 }

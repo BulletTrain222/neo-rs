@@ -202,8 +202,14 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
     does, moved and turned with the chest (some chests have none; check the picture: a wall of your level can
     stand in the way). `camera off`: the view stays behind the hero. `camera CAMERA [CAMERA2]`: your `camera`
     pieces, the first as it opens and the second (if given) as the reward lands, before the view comes back.
-- `breakable ID PACK INDEX [item ITEM COUNT | money N] [once] [after ID2] at ... turn ...`: one of the disc's
-  breakables (`--level-catalog breakable`), broken by the game's rules; `once`: it stays broken.
+- `breakable ID PACK INDEX [item ITEM COUNT | money N] [once] [after ID2] [element E] at ... turn ...`: one of the
+  disc's breakables (`--level-catalog breakable`), broken by the game's rules; `once`: it stays broken.
+  - `element fire|leaf|light|water|wind|shadow` makes it an element gate, as the game's sealed chests' seals are:
+    only an attack with a Mote of that element breaks it (Tor's swing or power with that Mote in his weapon word,
+    Roberta's shot with hers, a Mote power of that kind). With another, Tor's sword bounces off it, and Roberta's
+    shot and the other Mote powers do nothing. `element any`: every attack breaks it. Left out: the disc
+    breakable's own (nearly all are `any`). The elements' Motes: fire 160 and 161, leaf 164 and 165, light 170 and
+    171, water 162 and 163, wind 166 and 167, shadow 168 and 169 (the Nova Motes, 172 and 173, are `nova`).
   - `after ID2` makes it the next stage of a chain, as the game's switch groups chain theirs: it isn't there (not
     drawn, not hit) until breakable ID2 breaks, then it shows at once and can be broken 0.4 s later. A breakable
     that another comes after breaks without its sound or push (the game's chain hook). Put the stages in one
@@ -291,6 +297,35 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
   - `delivery ID ITEM [count N] [from ID] to ID [off]`: a delivery (this build's own): talking to character `from`
     (or a `game ID start`) gives the hero N (1) of item ITEM; talking to character `to` while he carries any takes
     every one, and the delivery is done for good in the saved game (won, score 2; under way 1; not started 0).
+- Climbing: pieces the hero climbs by the game's own climbing (the records a disc world gives it), in any world. A
+  box's place is a solid box's (`at` the middle of its bottom, `size` width, height, depth); its front is its own +z,
+  so `turn 180 0 0` faces a hero coming from -z. `solid`: its box is also met and stood on as a solid box's.
+  `model ID`: an added model (or scenery) is its look; left out, it is drawn plain (this build's own looks).
+  - `ladder ID [solid] [model ID] at X Y Z turn YAW 0 0 size W H D`: a ladder (1.6 wide, 6 high and 0.5 deep when left
+    out). Walking or jumping into its front takes hold of it (from the ground up to 4.75 under its top: make it
+    4.75 high or more); up and down climb it rung by rung (every 1.25 from 0.45), at the top he climbs off forward
+    onto what is behind it, Cross jumps off. He climbs 0.8 in from its side at its own -x, so 1.6 wide puts him in
+    its middle. Lean it on a `solid` with its top about 1.2 above the solid's: the climb off ends a little under
+    the ladder's top and he drops onto the floor (a ladder level with the floor sinks him into it until he stands).
+  - `climbwall ID [ceiling] [solid] [model ID] at X Y Z turn YAW 0 0 size W H D`: a climbing wall (6 8 2): walking or
+    jumping into its front (1 or more in from its sides) takes hold of it; the stick climbs any way, at the top he
+    hangs from its edge and climbs over onto its top (make it `solid` to stand there). Walls side by side, or one on
+    another, in the same plane are climbed from one to the next, and round a corner where their sides meet. With
+    `ceiling` (6 1 6): its bottom is hung from instead, jumping under it (4.5 or less below it); the stick moves him
+    along it hand over hand, and Square lets go within 2 seconds of a move or the catch (later, the ceiling takes
+    him again at once: the game's grab cooldown, an open question).
+  - `ledge ID [solid] [model ID] at X Y Z turn YAW 0 0 size W H D`: the top edge of the box's front (W long, H above
+    its bottom; 6 5 2 when left out) is a ledge: jumping at it hangs from it (when it is 4.5 or more above the ground
+    under him; lower, he climbs straight up onto it); the stick shimmies him along it, onto a ledge whose start meets
+    its end and back, up climbs onto it and Square lets go. Walking slowly off its top drops him into the hang
+    (walking faster, he jumps off). Make it `solid` for a block to climb onto.
+  - `grabline ID [model ID] at X Y Z turn YAW PITCH 0 size T T L`: a grab line from X Y Z along its own +z for L
+    (20 when left out; T its thickness, 0.5): a jump that brings his head near its first half takes hold of it (it
+    is 1.5 to 4 above his feet); he slides down it to its end and lets go there, Square lets go sooner, Cross with
+    the stick to a side leaps to a line beside it. Tilt it down (a positive pitch) for a zip line.
+  - `anchor ID [model ID] at X Y Z`: a Rope Gun target: with the Rope Gun (item 36) and the anchor in sight (within
+    110), right stick up aims and R2 fires: the rope reels the hero up to it and he hangs under it until Square lets
+    go. Give him the gun (`give 36`, a chest, an item) unless the story has.
 - `book ID BOOK at X Y Z [size D H D]`: one of the game's book stations: standing in its upright cylinder (D across,
   H high from X Y Z; 2 3 2 when left out; its turn counts for nothing) the game's "Read Book" prompt shows, and Square
   opens book BOOK (1 to 88, the game's books, `--level-catalog book` lists them) in the game's book reader. The hero's
@@ -425,6 +460,11 @@ Triggers (what sets it off):
   blow: one swing runs it once, however it goes in and out, and a shot or power that stays in it doesn't run it again. The area isn't solid; put a model in it to have something to
   hit.
 - `won ID`, `lost ID`: minigame ID (a `wheel`, `trial`, `find`, `targets` or `delivery`) ends won, or lost.
+- `used [ITEM]`: the hero uses an item (any, or item ITEM) from the quick items or the item screen, and the game's
+  use goes through (a potion heals and one is taken). `used [ITEM] instead`: while the event can run (not spent,
+  its tests holding), it takes the use instead of the game, as the game's own levels' use hooks do: nothing is used
+  up and nothing happens but the event (the item screen plays its "no" sound). Motes are equipped, never used, so
+  they don't set it off.
 - `press "WORDS" box|cylinder` (with `at` and `size`): the hero presses Square in its area. While he stands in it and
   the event can run (its tests hold, and a `once` one hasn't run), WORDS (at most 40 letters) are the HUD's Square
   prompt, as the game's own prompts show theirs: a lever's `press "Pull" box`, a door's `press "Knock" box`. Square
@@ -449,6 +489,8 @@ Tests (all must hold):
 - `movie N seen|unseen`: whether the game's movie N has played in this game (`--level-catalog movie`).
 - `clock OP SECONDS`: the whole seconds (rounded down) on the game's HUD clock, shown or not.
 - `score ID OP N`: minigame ID's score (see each game above).
+- `mote [armour|shield|weapon] none|fire|leaf|light|water|wind|shadow|nova`: the element of the Mote in that word of
+  the hero played (the weapon word if left out); `none`: the word is empty.
 
 Actions (in order):
 - `text "Words"`: a text box. `say "Who" "Words"`: with a speaker. `{NAME}` in the words shows value NAME, and
@@ -534,6 +576,21 @@ Actions (in order):
   pushes him (0 to 10) away from added thing or point ID, or backwards when there is no `from`.
 - `heal N`: gives N HP back (1 to 9999, no more than his most); plain `heal` fills health and magic.
 - `status NAME [SECONDS]`: gives the hero a status, as a hazard's `status` does (0 seconds ends it).
+- `switch tor|roberta [effects] [fade]`: asks the game to switch to that hero, as its levels do: `effects` with its
+  sound and sparkles, `fade` through white. The swap mode decides, and a partner who is down can't come; nothing
+  happens when that hero is played already. The weapon is put away either way. The actions after it (and the
+  world's events and timers) wait until the switch is done.
+- `swap tor|roberta|free|locked`: the swap mode, as the game's levels set it. `tor`: no switching away from Tor
+  (a switch to him is allowed); `roberta`: the same for Roberta; `free`: either way; `locked`: none, and a `switch`
+  is refused too. A new game is in `tor` until the story's Act 2, so set `swap free` before a `switch roberta`. The
+  mode stays when the hero leaves the world (and is saved with the game): set it back before he goes.
+- `equip MOTE|none [armour|shield|weapon] [tor|roberta]`: puts Mote MOTE (160 to 173) into a hero's Mote word, as
+  the game's Mote picker does: only when the party has it (`give` it first), the shield word only with a shield and
+  the weapon word only with a weapon (else nothing changes); `none` empties the word. The weapon word if none is
+  given; the hero played unless one is named.
+- `charge MOTE|armour|shield|weapon N`: a Mote's charge (how much of it the party holds) goes up by N (1 to 9999),
+  as a `give` adds it; below 0 it is used as attacks use it, and using all that's left takes the Mote away (the
+  words holding it are emptied). With a word: the Mote in that word of the hero played (an empty word: nothing).
 - `kill`: the hero dies at once (the game's death; `died` events don't run for it).
 - `control off`, `control on`: the player can't move the hero (he stands, the camera and the actions go on), or can
   again. It ends by itself when he leaves the world.
@@ -783,6 +840,18 @@ event 25 box at 0 0 -48 size 6 3 2 once do clock up; spawn 24
 event 26 cleared 24 2 do clock stop; if clock <= 60; text "Under a minute!"; give 52 1; end
 ```
 
+An element gate only a water Mote breaks, with a sword and the Water Mote given and the Mote put on the sword as the
+hero comes in, and no potions in this arena:
+
+```text
+neo-rs level 1
+start at 0 0 0
+breakable 1 732 3 element water at 0 0 12
+event 2 enter once do give 98 1; give 163 100; equip 163 weapon
+event 3 broken 1 do text "The Water Mote cracked it."
+event 4 used instead do text "No potions in the arena!"
+```
+
 A pine wood behind a hedge of the Farm Road's bushes (cut them with a blow), with a coin bush by the path
 (`--level-catalog foliage 934` lists the Farm Road's plants):
 
@@ -843,6 +912,8 @@ ends a moment after the last command (or at `quit`). Pictures are PNG files; lin
   panel shown, and given the mouse as the ` key does, for a picture).
 - `view top`, `view all`, `view camera ID`, `view X Y Z X Y Z` (from, to): the editor's view.
 - `ids on|off`: each piece's id written on it in the editor's view.
+- `panels W W H`: the editor's panels sized as their borders dragged would: the Hierarchy's width, the Inspector's
+  and the Project's height (a script's sizes aren't kept for the next run).
 - `shot FILE`: a picture now.
 - `pad BUTTON [SECONDS]`: a press of the game's pad, or held that long: `CROSS` (jump), `SQUARE` (talk, open, read
   on), `CIRCLE` (attack), `TRIANGLE`, `START`, `SELECT`, `L1`, `R1`, `L2`, `R2`, `L3`, `R3`, the D-pad's `UP`,
@@ -910,12 +981,18 @@ ends a moment after the last command (or at `quit`). Pictures are PNG files; lin
 - The sound names (part 41): `sound name BANK CUE NAME` gives a sound your own name (nothing after the cue takes it
   away), `sound names` prints them, `sound play BANK CUE` plays one as the Sounds folder does (its bank read first;
   a hidden window has no sound, so it says "not started"). `musiczone` adds a music zone ahead of the camera.
+- `climb ladder|wall|ceiling|ledge|line|anchor` (part 46): adds that climbing piece ahead of the camera, its front
+  toward the camera (a wall, ceiling or ledge solid), as the + menu does.
 - `defeat`: every enemy and boss of the current world is defeated at once (the developer menu's defeat, to try a
   fight's ending and a `defeat` event without fighting it). `god`: the hero takes no harm (again: he does), to
   watch a fight without the game ending. `fight`: prints whether a boss fight is going on, and
   how it stands.
 - `townsfolk`: prints the current world's own characters, each as `townsfolk "NAME" at X Y Z` (the names
   `talk town` takes; streamed-in characters show here but not in the catalogue).
+- `use ITEM [screen]`: the hero uses item ITEM as from the quick items (`screen`: from the item screen, with its "no"
+  sound when the use is refused or a `used ... instead` event takes it). `party`: prints the hero played, the swap
+  mode, whether a switch runs, the partner's health, both heroes' Mote words, weapons and shields, the Motes' charges
+  and the statuses on the hero.
 - `characters`: prints every character standing in the current world, the added ones too (marked `(added)`), each as
   `character "NAME" at X Y Z`, after a count of the added pieces by state (to check characters came, and walk).
 - The editor's own (they wait until it is open): `pick ID` picks a piece, `pick also ID` picks another with it (the
@@ -928,7 +1005,7 @@ ends a moment after the last command (or at `quit`). Pictures are PNG files; lin
   actions after it wait for it) and, while previewing, the screen (`at S s: fade ... bars ... words ...`), the shot
   (`shot eye X Y Z looking X Y Z`, or `no shot up`) and each moved character (`character ID at X Y Z playing N`).
 - The mouse: `at U V` puts it at that fraction of the window (0 0 the top left), `down` and `up` press and let go
-  of its left button. `tool move|rotate|scale` picks the handles and `grab x|y|z|px|py|pz|all` puts the mouse on
+  of its left button, `double` double-clicks there (a search box's double click picks its whole text). `tool move|rotate|scale` picks the handles and `grab x|y|z|px|py|pz|all` puts the mouse on
   one of them; then `down`, `move DX DY` (pixels) and `up` drag it.
 - The grid: `grid STEP` sets the step moves snap to, `grid on|off` draws it or not, `snap on|off` makes moves and
   turns snap without Ctrl, `angle A` sets the turns' step (a script's grid starts at step 1, turns 15, off; it

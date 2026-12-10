@@ -240,7 +240,7 @@ Status: built 2026-12-10 (docs/LEVEL-EDITOR.md part 44: All folders, Solid and W
 - **Checked by:** pictures.
 
 ### 45. Moving and animated objects (world building)
-Status: to do.
+Status: built 2026-12-10 (docs/LEVEL-EDITOR.md part 45: the `mover` piece sliding, turning or swinging its things, the hero carried on moving things, `mover ID start|stop|back`, `animate` playing disc objects' own clips, `clip S` in the model catalogue). Not verified: `animate object` on a disc world, the hero's drift on a rising clip platform.
 
 - **Disc objects' own animations:** play, loop and set time (SPEC-0028 §7.1, PlayAnim/LoopAnim).
 - **Moving models carry the hero,** sideways too (ride.rs).
@@ -248,13 +248,13 @@ Status: to do.
 - **Checked by:** a trace of the hero riding a sliding platform.
 
 ### 46. Climbing (world building)
-Status: to do.
+Status: built 2026-12-10 (docs/LEVEL-EDITOR.md part 46: `ladder`, `climbwall` (and `ceiling`), `ledge`, `grabline` and `anchor` pieces given to the game's own climbing as the disc worlds' records). Not verified: climbing down, wall corners in play, zip lines, disc worlds. Open: letting go of a ceiling.
 
 - **The pieces:** ladders, climb panels, ledges, grab lines and Rope Gun anchors, on the game's own code (SPEC-0033 §9, §13, §22; ladder.rs, climb.rs, ledge.rs, grab.rs, rope.rs).
 - **Checked by:** a trace of a climb up, a shimmy, and a rope swing across.
 
 ### 47. Hero, party and Motes (gameplay)
-Status: to do.
+Status: built 2026-12-10 (docs/LEVEL-EDITOR.md part 47: `switch`, `swap`, `equip` and `charge` actions, the `used` trigger, the `mote` test, element gates on breakables). Not verified: Roberta's shot and Mote powers at a gate, the sounds. Not built: barriers a Mote opens (events with `mote` do it).
 
 - **New test:** which hero is active.
 - **New actions:**

@@ -17,10 +17,168 @@ pub(crate) mod timeline;
 
 pub(crate) const TOOLBAR_H: f32 = 34.0;
 pub(crate) const TAB_H: f32 = 22.0;
-pub(crate) const HIER_W: f32 = 250.0;
-pub(crate) const INSP_W: f32 = 320.0;
-pub(crate) const PROJ_H: f32 = 270.0;
 pub(crate) const STATUS_H: f32 = 22.0;
+/// The panels' sizes at first: the Hierarchy's width, the Inspector's and the Project's height. Their borders are
+/// dragged to change them (report 379), and the sizes are kept in the editor's settings file (`panels W W H`).
+pub(crate) const PANELS: [f32; 3] = [250.0, 320.0, 270.0];
+/// The smallest each panel goes, and how much of the scene stays between them.
+const PANELS_MIN: [f32; 3] = [150.0, 260.0, 120.0];
+const SCENE_MIN: f32 = 200.0;
+static PANEL_SIZE: [std::sync::atomic::AtomicU32; 3] = [const { std::sync::atomic::AtomicU32::new(0) }; 3];
+
+fn panel(k: usize) -> f32 {
+    match PANEL_SIZE[k].load(std::sync::atomic::Ordering::Relaxed) {
+        0 => PANELS[k],
+        bits => f32::from_bits(bits),
+    }
+}
+
+pub(crate) fn set_panel(k: usize, v: f32) {
+    PANEL_SIZE[k].store(v.to_bits(), std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The Hierarchy's width.
+pub(crate) fn hier_w() -> f32 {
+    panel(0)
+}
+
+/// The Inspector's width.
+pub(crate) fn insp_w() -> f32 {
+    panel(1)
+}
+
+/// The Project's (and the Timeline's) height.
+pub(crate) fn proj_h() -> f32 {
+    panel(2)
+}
+
+/// Where border `k` (0 the Hierarchy's right, 1 the Inspector's left, 2 the Project's top) dragged to `cursor` puts
+/// its panel's size in a window of `size`, the others as they are (`sizes`): each panel keeps its smallest, and the
+/// scene keeps some room.
+pub(crate) fn border_to(k: usize, cursor: Vec2, size: Vec2, sizes: [f32; 3]) -> f32 {
+    let want = match k {
+        0 => cursor.x,
+        1 => size.x - cursor.x,
+        _ => size.y - STATUS_H - cursor.y,
+    };
+    let room = match k {
+        0 => size.x - sizes[1] - SCENE_MIN,
+        1 => size.x - sizes[0] - SCENE_MIN,
+        _ => size.y - STATUS_H - TOOLBAR_H - TAB_H - SCENE_MIN / 2.0,
+    };
+    want.min(room).max(PANELS_MIN[k]).round()
+}
+
+/// The settings file's `panels W W H` line (report 379), read when the editor opens.
+pub(crate) fn read_panels(text: &str) {
+    for line in text.lines() {
+        let w: Vec<&str> = line.split_whitespace().collect();
+        if let ["panels", rest @ ..] = w.as_slice() {
+            for (k, v) in rest.iter().take(3).enumerate() {
+                if let Ok(v) = v.parse::<f32>() {
+                    set_panel(k, v.max(PANELS_MIN[k]));
+                }
+            }
+        }
+    }
+}
+
+/// The panels' sizes kept in the settings file, its other lines as they were.
+fn save_panels() {
+    if super::scripted() {
+        return;
+    }
+    let file = crate::level_add::SETTINGS_FILE;
+    let old = std::fs::read_to_string(file).unwrap_or_default();
+    let mut s = String::new();
+    for line in old.lines().filter(|l| l.split_whitespace().next() != Some("panels")) {
+        s.push_str(line);
+        s.push('\n');
+    }
+    if s.is_empty() {
+        s.push_str("# The level editor's own settings (this build's, not the game's).\n");
+    }
+    s += &format!("panels {} {} {}\n", hier_w(), insp_w(), proj_h());
+    let _ = std::fs::create_dir_all("private").and_then(|_| std::fs::write(file, s));
+}
+
+/// A sum of the panels' sizes (how many of each) and pixels: where a part placed by them goes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Lin {
+    hier: f32,
+    insp: f32,
+    proj: f32,
+    px: f32,
+}
+
+impl Lin {
+    fn at(&self) -> f32 {
+        self.hier * hier_w() + self.insp * insp_w() + self.proj * proj_h() + self.px
+    }
+}
+
+/// The Hierarchy's width and `px` more.
+pub(crate) fn by_hier(px: f32) -> Lin {
+    Lin { hier: 1.0, insp: 0.0, proj: 0.0, px }
+}
+
+/// The Inspector's width and `px` more.
+pub(crate) fn by_insp(px: f32) -> Lin {
+    Lin { hier: 0.0, insp: 1.0, proj: 0.0, px }
+}
+
+/// The Project's height and `px` more.
+pub(crate) fn by_proj(px: f32) -> Lin {
+    Lin { hier: 0.0, insp: 0.0, proj: 1.0, px }
+}
+
+/// A part of the editor's panels whose edges or size follow the panels' sizes (report 379): `dock_panels` puts them
+/// there again when a border is dragged.
+#[derive(Component, Clone, Copy, Default)]
+pub(crate) struct Docked {
+    pub(crate) left: Option<Lin>,
+    pub(crate) right: Option<Lin>,
+    pub(crate) bottom: Option<Lin>,
+    pub(crate) width: Option<Lin>,
+    pub(crate) height: Option<Lin>,
+}
+
+/// The docked parts moved when the panels' sizes change.
+pub fn dock_panels(mut nodes: Query<(&Docked, &mut Node)>, mut seen: Local<[f32; 3]>) {
+    let now = [hier_w(), insp_w(), proj_h()];
+    if *seen == now {
+        return;
+    }
+    *seen = now;
+    for (d, mut n) in &mut nodes {
+        let n = &mut *n;
+        for (want, val) in [(d.left, &mut n.left), (d.right, &mut n.right), (d.bottom, &mut n.bottom), (d.width, &mut n.width), (d.height, &mut n.height)] {
+            if let Some(l) = want {
+                *val = px(l.at());
+            }
+        }
+    }
+}
+
+/// The resize arrows over a panel's border, and while one is dragged (report 379).
+pub fn border_cursor(mut commands: Commands, ed: Res<Editor>, ui: Res<EditorUi>, windows: Query<Entity, With<PrimaryWindow>>, mut was: Local<Option<bool>>) {
+    let k = ui.border.or(match ui.under {
+        Some(Hit::Border(k)) => Some(k),
+        _ => None,
+    });
+    let want = k.filter(|_| ed.open).map(|k| k == 2);
+    if *was == want {
+        return;
+    }
+    *was = want;
+    let Some(w) = windows.iter().next() else { return };
+    let icon = match want {
+        Some(true) => bevy::window::SystemCursorIcon::RowResize,
+        Some(false) => bevy::window::SystemCursorIcon::ColResize,
+        None => bevy::window::SystemCursorIcon::Default,
+    };
+    commands.entity(w).insert(bevy::window::CursorIcon::from(icon));
+}
 const ROW_H: f32 = 20.0;
 /// The Hierarchy's rows made (more than a tall window shows).
 const ROWS: usize = 60;
@@ -99,6 +257,8 @@ pub(crate) enum Pane {
     Menu,
     Help,
     Timeline,
+    /// A panel's border, dragged to size it (report 379).
+    Border,
 }
 
 /// The + menu, in its order: each entry's words and what it makes. A new kind of piece is one more entry here (the menu,
@@ -140,6 +300,12 @@ const CREATE_MENU: &[(&str, Hit)] = &[
     ("Find game", Hit::CreateGame(2)),
     ("Targets", Hit::CreateGame(3)),
     ("Delivery", Hit::CreateGame(4)),
+    ("Ladder", Hit::CreateClimb(0)),
+    ("Climb wall", Hit::CreateClimb(1)),
+    ("Climb ceiling", Hit::CreateClimb(2)),
+    ("Ledge", Hit::CreateClimb(3)),
+    ("Grab line", Hit::CreateClimb(4)),
+    ("Rope Gun anchor", Hit::CreateClimb(5)),
     ("Book station", Hit::CreateBook),
     ("Sign", Hit::CreateSign),
     ("Paste  Ctrl+V", Hit::ClipPaste),
@@ -157,6 +323,8 @@ fn in_create_menu(h: Hit) -> bool {
 #[derive(Component, Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Hit {
     Pane(Pane),
+    /// A panel's border (0 the Hierarchy's, 1 the Inspector's, 2 the Project's), dragged to size it (report 379).
+    Border(usize),
     Tool(Tool),
     Pivot,
     Space,
@@ -302,6 +470,8 @@ pub(crate) enum Hit {
     ChestShot,
     ChestShot2,
     BreakAfter,
+    /// A breakable's element (part 47).
+    BreakElement,
     /// The + menu's lamp, haze zone and falls; the Looks section's settings (typed as the file has them).
     CreateLamp,
     CreateHazeZone,
@@ -316,6 +486,8 @@ pub(crate) enum Hit {
     CreateSign,
     /// The + menu's minigames (part 39), by `GAME_WORDS`' order.
     CreateGame(u8),
+    /// The + menu's climbing pieces (part 46), by `level_editor::CLIMB_KINDS`' order.
+    CreateClimb(u8),
     CreateFall,
     LookSettings,
     GridShown,
@@ -460,6 +632,7 @@ pub(crate) enum Txt {
     ChestShot,
     ChestShot2,
     BreakAfter,
+    BreakElement,
     LookTitle,
     LookSettings,
     GridStep,
@@ -555,6 +728,7 @@ pub(crate) enum Bit {
     ChestShot,
     ChestShot2,
     BreakAfter,
+    BreakElement,
     /// The Looks section (a lamp, a haze zone or falls picked), and its Looks like row (falls only).
     Looks,
     Arrange,
@@ -782,6 +956,10 @@ pub struct EditorUi {
     filter: String,
     anchor: Option<Sel>,
     last_click: Option<(f32, Sel)>,
+    /// A search box's last click, for a double one (report 380).
+    search_click: Option<f32>,
+    /// The panel border being dragged (report 379).
+    pub(crate) border: Option<usize>,
     seen: Option<Sel>,
     /// The + menu is open.
     menu: bool,
@@ -912,7 +1090,8 @@ pub(crate) fn spawn(commands: &mut Commands) {
     // The Scene tab over the level, with the hidden things' switch.
     commands
         .spawn((
-            Node { height: px(TAB_H), flex_direction: FlexDirection::Row, align_items: AlignItems::FlexEnd, justify_content: JustifyContent::SpaceBetween, ..abs(Some(HIER_W), Some(INSP_W), Some(TOOLBAR_H), None) },
+            Node { height: px(TAB_H), flex_direction: FlexDirection::Row, align_items: AlignItems::FlexEnd, justify_content: JustifyContent::SpaceBetween, ..abs(Some(hier_w()), Some(insp_w()), Some(TOOLBAR_H), None) },
+            Docked { left: Some(by_hier(0.0)), right: Some(by_insp(0.0)), ..default() },
             BackgroundColor(STRIP),
             pane(Pane::SceneBar),
         ))
@@ -939,7 +1118,8 @@ pub(crate) fn spawn(commands: &mut Commands) {
     // The Hierarchy.
     commands
         .spawn((
-            Node { width: px(HIER_W), flex_direction: FlexDirection::Column, border: UiRect::right(px(1)), ..abs(Some(0.0), None, Some(TOOLBAR_H), Some(STATUS_H + PROJ_H)) },
+            Node { width: px(hier_w()), flex_direction: FlexDirection::Column, border: UiRect::right(px(1)), ..abs(Some(0.0), None, Some(TOOLBAR_H), Some(STATUS_H + proj_h())) },
+            Docked { width: Some(by_hier(0.0)), bottom: Some(by_proj(STATUS_H)), ..default() },
             BackgroundColor(BG),
             BorderColor::all(EDGE),
             pane(Pane::Hierarchy),
@@ -994,7 +1174,8 @@ pub(crate) fn spawn(commands: &mut Commands) {
     // The scene bar's Layers menu (part 43): each kind of piece the level has, ticked while the view shows it.
     commands
         .spawn((
-            Node { width: px(210), flex_direction: FlexDirection::Column, padding: UiRect::all(px(2)), border: UiRect::all(px(1)), ..abs(None, Some(INSP_W + 4.0), Some(TOOLBAR_H + TAB_H), None) },
+            Node { width: px(210), flex_direction: FlexDirection::Column, padding: UiRect::all(px(2)), border: UiRect::all(px(1)), ..abs(None, Some(insp_w() + 4.0), Some(TOOLBAR_H + TAB_H), None) },
+            Docked { right: Some(by_insp(4.0)), ..default() },
             BackgroundColor(TAB),
             BorderColor::all(EDGE),
             Visibility::Hidden,
@@ -1013,10 +1194,19 @@ pub(crate) fn spawn(commands: &mut Commands) {
                 });
             }
         });
+    // The panels' borders, dragged to size them (report 379): over the panels' edges, a few pixels either side.
+    for (k, node, dock) in [
+        (0, Node { width: px(8), ..abs(Some(hier_w() - 4.0), None, Some(TOOLBAR_H), Some(STATUS_H + proj_h())) }, Docked { left: Some(by_hier(-4.0)), bottom: Some(by_proj(STATUS_H)), ..default() }),
+        (1, Node { width: px(8), ..abs(None, Some(insp_w() - 4.0), Some(TOOLBAR_H), Some(STATUS_H)) }, Docked { right: Some(by_insp(-4.0)), ..default() }),
+        (2, Node { height: px(8), ..abs(Some(0.0), Some(insp_w()), None, Some(STATUS_H + proj_h() - 4.0)) }, Docked { right: Some(by_insp(0.0)), bottom: Some(by_proj(STATUS_H - 4.0)), ..default() }),
+    ] {
+        commands.spawn((node, dock, BackgroundColor(Color::NONE), Hit::Border(k), EditorPanel, GlobalZIndex(5010)));
+    }
     // The Inspector.
     commands
         .spawn((
-            Node { width: px(INSP_W), flex_direction: FlexDirection::Column, border: UiRect::left(px(1)), ..abs(None, Some(0.0), Some(TOOLBAR_H), Some(STATUS_H)) },
+            Node { width: px(insp_w()), flex_direction: FlexDirection::Column, border: UiRect::left(px(1)), ..abs(None, Some(0.0), Some(TOOLBAR_H), Some(STATUS_H)) },
+            Docked { width: Some(by_insp(0.0)), ..default() },
             BackgroundColor(BG),
             BorderColor::all(EDGE),
             pane(Pane::Inspector),
@@ -1326,6 +1516,11 @@ pub(crate) fn spawn(commands: &mut Commands) {
                     t.spawn((line(), Bit::BreakAfter)).with_children(|r| {
                         label(r, "After", None);
                         button(r, "", Hit::BreakAfter, Some(Txt::BreakAfter));
+                    });
+                    // Part 47: an element gate (SPEC-0048 Break routes, step 2).
+                    t.spawn((line(), Bit::BreakElement)).with_children(|r| {
+                        label(r, "Element", None);
+                        button(r, "", Hit::BreakElement, Some(Txt::BreakElement));
                     });
                     // The views its open cuts to (SPEC-0048 Lock chests, steps 5 and 7).
                     t.spawn((line(), Bit::ChestShot)).with_children(|r| {
@@ -1647,7 +1842,8 @@ pub(crate) fn spawn(commands: &mut Commands) {
     // The controls' help (F1).
     commands
         .spawn((
-            Node { flex_direction: FlexDirection::Column, padding: UiRect::all(px(12)), row_gap: px(8), border: UiRect::all(px(1)), border_radius: BorderRadius::all(px(4)), ..abs(Some(HIER_W + 16.0), Some(INSP_W + 16.0), Some(TOOLBAR_H + TAB_H + 16.0), None) },
+            Node { flex_direction: FlexDirection::Column, padding: UiRect::all(px(12)), row_gap: px(8), border: UiRect::all(px(1)), border_radius: BorderRadius::all(px(4)), ..abs(Some(hier_w() + 16.0), Some(insp_w() + 16.0), Some(TOOLBAR_H + TAB_H + 16.0), None) },
+            Docked { left: Some(by_hier(16.0)), right: Some(by_insp(16.0)), ..default() },
             BackgroundColor(BG.with_alpha(0.97)),
             BorderColor::all(EDGE),
             Visibility::Hidden,
@@ -1842,7 +2038,7 @@ pub fn sync_id_labels(
 ) {
     let mut want: Vec<(Vec2, String)> = Vec::new();
     if let Some((camera, cam)) = cameras.iter().next().filter(|_| ed.open && ed.show_ids) {
-        let (lo, hi) = (Vec2::new(HIER_W, TOOLBAR_H + TAB_H), Vec2::new(ui.size.x - INSP_W - 70.0, ui.size.y - STATUS_H - PROJ_H - 16.0));
+        let (lo, hi) = (Vec2::new(hier_w(), TOOLBAR_H + TAB_H), Vec2::new(ui.size.x - insp_w() - 70.0, ui.size.y - STATUS_H - proj_h() - 16.0));
         let start = ed.edits.start.map(|s| (Vec3::from(s.at) + Vec3::Y * 3.8, "start".to_string()));
         let pieces = ed.edits.pieces.iter().filter(|(id, _)| !ed.unseen(**id)).filter_map(|(id, p)| {
             let place = p.place();
@@ -1912,7 +2108,7 @@ pub fn sync_id_labels(
 
 /// The scene gizmo's middle on the screen: the top right of the scene view.
 pub(crate) fn gizmo_corner(size: Vec2) -> Vec2 {
-    Vec2::new(size.x - INSP_W - 56.0, TOOLBAR_H + TAB_H + 54.0)
+    Vec2::new(size.x - insp_w() - 56.0, TOOLBAR_H + TAB_H + 54.0)
 }
 
 /// The scene gizmo's arms: +X, +Y, +Z, then -X, -Y, -Z.
@@ -1966,6 +2162,12 @@ pub fn ui_pointer(
             // The smallest box under the mouse is the part clicked (a row of a panel, a button on a row).
             let area = node.size().x * node.size().y;
             match *hit {
+                // A menu open over a border keeps its clicks.
+                Hit::Border(_) if ui.menu || ui.layers_menu => {}
+                Hit::Border(_) => {
+                    part = Some((-1.0, *hit));
+                    pane = Some((-1.0, Pane::Border));
+                }
                 Hit::Pane(k) => {
                     if pane.is_none_or(|(a, _)| area < a) {
                         pane = Some((area, k));
@@ -2105,6 +2307,7 @@ fn default_name(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::A
                 let look = neopets_sim::level_edit::PATH_LOOKS.get(x.look as usize).copied().unwrap_or("dirt");
                 (format!("Path {id} ({look})"), Kind::Path, false)
             }
+            Some(Piece::Climb(x)) => (format!("{} {id}{}", crate::level_editor::climb_name(x.kind), if x.solid { " (solid)" } else { "" }), Kind::Game, false),
             None => ("Nothing".to_string(), Kind::Solid, false),
         },
     }
@@ -2514,6 +2717,22 @@ fn look_help(p: &Piece) -> String {
             neopets_sim::level_edit::GameKind::Targets { .. } => "things ID ID ... (added models or other added things), hits N (blows each takes, 1 left out), limit S (a clock counting down), off (only a game action starts it). Walking into its box starts it.".into(),
             neopets_sim::level_edit::GameKind::Delivery { .. } => "ITEM (what is carried), count N (1 left out), from ID (the character who gives it; left out, a game action), to ID (the character it goes to), off.".into(),
         },
+        Piece::Climb(x) => format!(
+            "{}model ID (an added model or scenery that is its look; left out, it is drawn plain).{}",
+            match x.kind {
+                neopets_sim::level_edit::ClimbKind::Ladder | neopets_sim::level_edit::ClimbKind::Ledge => "solid (its box is met and stood on as a solid box's), ",
+                neopets_sim::level_edit::ClimbKind::Wall | neopets_sim::level_edit::ClimbKind::Ceiling => "ceiling (its bottom is hung from instead of its front climbed), solid (its box is met and stood on as a solid box's), ",
+                _ => "",
+            },
+            match x.kind {
+                neopets_sim::level_edit::ClimbKind::Ladder => " Scale: its width (1.6 puts the hero in its middle), height (4.75 or more; about 1.2 above the floor it leads onto) and depth; its front (its own +z) is climbed.",
+                neopets_sim::level_edit::ClimbKind::Wall => " Scale: its width, height and depth; its front (its own +z) is climbed, and its top climbed onto.",
+                neopets_sim::level_edit::ClimbKind::Ceiling => " Scale: its width, thickness and depth; its bottom is hung from.",
+                neopets_sim::level_edit::ClimbKind::Ledge => " Scale: its width, height (4.5 or more to hang from it; lower, he climbs straight up) and depth; the top edge of its front (its own +z) is the ledge.",
+                neopets_sim::level_edit::ClimbKind::Line => " Scale's z is its length (it runs along its own z from its place) and x its thickness.",
+                neopets_sim::level_edit::ClimbKind::Anchor => " The Rope Gun (item 36) fires at it from up to 110 away.",
+            }
+        ),
         Piece::Paint(_) => "LOOK (stone, grass, sand, snow, dirt or dark) or texture PACK N (a disc world's ground: the Project's Ground textures folder and --level-catalog texture list them), then square, repeat S (units one copy of its picture covers, 0.25 to 256; 16 left out for a look, 8 for a texture), soft E (0 to 1: how far in from its edge it fades, 0 left out: cut).".into(),
         Piece::Shop(_) => "times F (its prices multiplied, 0.1 to 10), keeper ID (an added character: nothing is sold while it is down or hidden), off (shut until a shop action). Its stock: the items for sale in its box.".into(),
         Piece::Added(a) if matches!(a.thing, Thing::Item { .. }) => "price P (0 to 10000 NeoPoints) or price never, then stock N (how many can be bought in a saved game; left out, the game's rule). Empty: not for sale, picked up.".into(),
@@ -2573,6 +2792,7 @@ fn ev_field(ed: &Editor, field: EvField) -> Option<(String, Typed)> {
             Trigger::Town(n) | Trigger::Timer(n) => Some((n.clone(), Typed::Words)),
             Trigger::Cleared { id, wave } => Some((format!("{id}{}", wave.map_or(String::new(), |w| format!(" {w}"))), Typed::Words)),
             Trigger::Bought(t) => Some((t.map_or(String::new(), |t| t.to_string()), Typed::Count)),
+            Trigger::Used { item, .. } => Some((item.map_or(String::new(), |t| t.to_string()), Typed::Count)),
             _ => None,
         },
         EvField::TestA(k) => test_field(e.tests.get(k)?, false),
@@ -2748,6 +2968,11 @@ fn commit_ev_typing(ed: &mut Editor, play: &mut crate::play::Play) {
                 (Trigger::Bought(t), v) => {
                     *t = v.ok();
                     if text.trim().is_empty() || t.is_some() { None } else { Some("An item's or a shop's id, or nothing for anything bought") }
+                }
+                // Part 47: an item's id, or nothing for any item.
+                (Trigger::Used { item, .. }, v) => {
+                    *item = v.ok();
+                    if text.trim().is_empty() || item.is_some() { None } else { Some("An item's id, or nothing for any item used") }
                 }
                 (Trigger::Talk(x) | Trigger::Pickup(x) | Trigger::Defeat(x) | Trigger::Locked(x) | Trigger::Broken(x) | Trigger::Enters(x), Ok(v)) => {
                     *x = v;
@@ -2969,6 +3194,43 @@ fn action_text(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::Ad
             ),
             false,
         ),
+        // Part 47.
+        (EvAction::Switch { hero, effects, fade }, false) => (
+            format!("to {}{}{}", if *hero == 1 { "Roberta" } else { "Tor" }, if *effects { ", with its sound and sparkles" } else { "" }, if *fade { ", through white" } else { "" }),
+            false,
+        ),
+        (EvAction::Swap(m), false) => (
+            (match m {
+                0 => "Tor only",
+                1 => "Roberta only",
+                2 => "either hero (free)",
+                _ => "no switching (locked)",
+            })
+            .to_string(),
+            false,
+        ),
+        (EvAction::Equip { mote, word, hero }, false) => (
+            format!(
+                "{} in the {} word{}",
+                mote.map_or("nothing".to_string(), |m| format!("{m} {}", play.item_label(m as u16))),
+                neopets_sim::level_edit::MOTE_WORDS[(*word as usize).min(2)],
+                match hero {
+                    Some(1) => " of Roberta",
+                    Some(_) => " of Tor",
+                    None => "",
+                }
+            ),
+            false,
+        ),
+        (EvAction::Charge { mote, word, n }, false) => (
+            format!(
+                "{} {} {}",
+                if *n > 0 { format!("+{n}") } else { n.to_string() },
+                if *n > 0 { "to" } else { "used from" },
+                mote.map_or_else(|| format!("the {} word's Mote", neopets_sim::level_edit::MOTE_WORDS[(*word as usize).min(2)]), |m| format!("{m} {}", play.item_label(m as u16)))
+            ),
+            false,
+        ),
         (EvAction::Kill, false) => ("the hero dies (died events don't run)".to_string(), true),
         (EvAction::Control(on), false) => ((if *on { "the player moves the hero again" } else { "the player can't move the hero" }).to_string(), false),
         (EvAction::Checkpoint(p), false) => (format!("he starts again at point {p}"), false),
@@ -3163,6 +3425,10 @@ fn action_two(a: &EvAction) -> bool {
             | EvAction::Hurt { .. }
             | EvAction::HealBy(_)
             | EvAction::Status { .. }
+            | EvAction::Switch { .. }
+            | EvAction::Swap(_)
+            | EvAction::Equip { .. }
+            | EvAction::Charge { .. }
             | EvAction::Kill
             | EvAction::Control(_)
             | EvAction::Checkpoint(_)
@@ -3211,6 +3477,11 @@ fn test_texts(t: &Test) -> [String; 3] {
         Test::Movie { n, seen } => [format!("movie {n}"), "is".into(), (if *seen { "seen" } else { "unseen" }).into()],
         Test::Clock { op, s } => ["the clock's seconds".into(), op.word().into(), s.to_string()],
         Test::Score { id, op, n } => [format!("score of {id}"), op.word().into(), n.to_string()],
+        Test::Mote { word, element } => [
+            format!("{} Mote", neopets_sim::level_edit::MOTE_WORDS[(*word as usize).min(2)]),
+            "is".into(),
+            (if *element == 0 { "none" } else { neopets_sim::level_edit::element_name(*element) }).into(),
+        ],
     }
 }
 
@@ -3295,6 +3566,14 @@ pub fn ui_input(
         }
         None => true,
     });
+    // A bug report's note being typed has the keyboard's text (report 380; `hush_keys` lets the keys go).
+    if dev.debug.note_open {
+        chars.clear();
+    }
+    if ed.search.is_none() {
+        ed.search_all = false;
+        ed.search_back = None;
+    }
     let Some(mut play) = play else { return };
     let play = &mut play.play;
     let ui = &mut *ui;
@@ -3349,17 +3628,26 @@ pub fn ui_input(
         }
     }
     if ed.search == Some(Search::Hierarchy) {
-        for k in keys.get_just_pressed() {
-            if let Some(c) = crate::dev_spawn::typed(*k) {
-                ui.filter.push(c);
-                ui.top = 0;
-            }
+        let (mut all, mut back) = (ed.search_all, ed.search_back);
+        if search_keys(&keys, now, &mut ui.filter, &mut all, &mut back) {
+            ui.top = 0;
         }
-        if keys.just_pressed(KeyCode::Backspace) {
-            ui.filter.pop();
-        }
+        (ed.search_all, ed.search_back) = (all, back);
         if keys.any_just_pressed([KeyCode::Escape, KeyCode::Enter, KeyCode::NumpadEnter]) {
             ed.search = None;
+        }
+    }
+    // A panel's border dragged (report 379): the panel follows the mouse while the button is held, and its size is
+    // kept for the next run when it is let go.
+    if let Some(k) = ui.border {
+        if !mouse.pressed(MouseButton::Left) {
+            ui.border = None;
+            save_panels();
+        } else if let Some(c) = ui.cursor {
+            let v = border_to(k, c, ui.size, [hier_w(), insp_w(), proj_h()]);
+            if v != panel(k) {
+                set_panel(k, v);
+            }
         }
     }
     // A number slid by its label: it follows the mouse across while the button is held, one undo step for it all.
@@ -3640,6 +3928,10 @@ pub fn ui_input(
             crate::level_editor::new_game(&mut ed, play, &camera, neopets_sim::level_edit::GAME_WORDS[k as usize % 5]);
             ui.menu = false;
         }
+        Hit::CreateClimb(k) => {
+            crate::level_editor::new_climb(&mut ed, play, &camera, crate::level_editor::CLIMB_KINDS[k as usize % crate::level_editor::CLIMB_KINDS.len()]);
+            ui.menu = false;
+        }
         Hit::CreateFall => {
             crate::level_editor::new_fall(&mut ed, play, &camera);
             ui.menu = false;
@@ -3725,6 +4017,26 @@ pub fn ui_input(
                     Some(a) => ed.say(format!("Shown when breakable {a} breaks, and breakable 0.4 s later")),
                     None => ed.say("There from the start"),
                 }
+            }
+        }
+        // Part 47: the disc breakable's own element, any, then each Mote's (an element gate).
+        Hit::BreakElement => {
+            let mut now = None;
+            piece_change(&mut ed, play, |p| {
+                if let Piece::Breakable(b) = p {
+                    b.element = match b.element {
+                        None => Some(0),
+                        Some(k) if k < 6 => Some(k + 1),
+                        _ => None,
+                    };
+                    now = Some(b.element);
+                }
+            });
+            match now {
+                Some(None) => ed.say("Its element is the disc breakable's own"),
+                Some(Some(0)) => ed.say("Any attack breaks it"),
+                Some(Some(k)) => ed.say(format!("An element gate: only an attack with a {} Mote breaks it", neopets_sim::level_edit::element_name(k))),
+                None => {}
             }
         }
         // The disc chest's own, none, then each of the level's cameras (a second one kept).
@@ -3992,8 +4304,15 @@ pub fn ui_input(
                 ed.fresh = false;
             }
         }
-        Hit::HierSearch => ed.search = Some(Search::Hierarchy),
-        Hit::ProjSearch => ed.search = Some(Search::Project),
+        Hit::Border(k) => ui.border = Some(k),
+        // A double click picks the search's whole text, which the next key takes (report 380).
+        Hit::HierSearch | Hit::ProjSearch => {
+            let (s, empty) = if matches!(hit, Hit::HierSearch) { (Search::Hierarchy, ui.filter.is_empty()) } else { (Search::Project, win.filter.is_empty()) };
+            let double = ed.search == Some(s) && ui.search_click.is_some_and(|t| now - t < 0.4);
+            ui.search_click = if double { None } else { Some(now) };
+            ed.search = Some(s);
+            ed.search_all = double && !empty;
+        }
         Hit::Proj(_) => {}
         Hit::Row(k) => {
             // Part 43: a row held may be dragged onto a group; a group's row picks its pieces (twice, renames it).
@@ -4588,6 +4907,7 @@ pub fn ui_show(
             Txt::Space => ((if ed.local { "Local  X" } else { "Global  X" }).to_string(), TEXT),
             Txt::Hidden => (format!("Hidden things ({}): {}  H", ed.hidden_count(), if ed.show_hidden { "shown" } else { "hidden" }), TEXT),
             Txt::Search => match (ed.search == Some(Search::Hierarchy), ui.filter.is_empty()) {
+                (true, _) if ed.search_all => (ui.filter.clone(), Color::WHITE),
                 (true, _) => (format!("{}_", ui.filter), TEXT),
                 (false, true) => ("Search".to_string(), DIM),
                 (false, false) => (ui.filter.clone(), TEXT),
@@ -4697,6 +5017,7 @@ pub fn ui_show(
                                 neopets_sim::level_edit::GameKind::Targets { .. } => "Targets (things to knock down; this build's own)".to_string(),
                                 neopets_sim::level_edit::GameKind::Delivery { .. } => "Delivery (an item carried from one character to another; this build's own)".to_string(),
                             },
+                            Some(Piece::Climb(x)) => format!("{} (climbed by the game's own climbing; its look is this build's own)", crate::level_editor::climb_name(x.kind)),
                             None => String::new(),
                         },
                         Sel::PathPoint(..) => "A point of a walking path".to_string(),
@@ -4887,6 +5208,12 @@ pub fn ui_show(
                 },
                 None => (String::new(), DIM),
             },
+            Txt::BreakElement => match picked_breakable(ed).map(|(_, b)| b.element) {
+                Some(None) => ("The disc's own".to_string(), TEXT),
+                Some(Some(0)) => ("Any attack".to_string(), TEXT),
+                Some(Some(k)) => (format!("Only a {} Mote", neopets_sim::level_edit::element_name(k)), TEXT),
+                None => (String::new(), DIM),
+            },
             Txt::ChestShot => match picked_chest(ed).map(|(_, c)| c.shot) {
                 Some(neopets_sim::level_edit::ChestShot::Own) => ("The chest's own".to_string(), TEXT),
                 Some(neopets_sim::level_edit::ChestShot::Off) => ("None: the hero's view".to_string(), TEXT),
@@ -4922,6 +5249,7 @@ pub fn ui_show(
                     Some(Piece::Effect(_)) => "Effect",
                     Some(Piece::Mover(_)) => "Mover",
                     Some(Piece::Game(_)) => "Minigame",
+                    Some(Piece::Climb(_)) => "Climbing",
                     Some(Piece::Book(_)) => "Book",
                     Some(Piece::Sign(_)) => "Sign",
                     Some(Piece::Paint(_)) => "Ground paint",
@@ -5140,6 +5468,8 @@ pub fn ui_show(
                 (_, Some(Trigger::Timer(n))) => (format!("timer {n}"), TEXT),
                 (_, Some(Trigger::Bought(None))) => ("anything (type an item's or a shop's id)".to_string(), DIM),
                 (_, Some(Trigger::Bought(Some(t)))) => (format!("{t}  {}", thing_name(ed, play, &win, t)), TEXT),
+                (_, Some(Trigger::Used { item: None, .. })) => ("any item (type an item's id)".to_string(), DIM),
+                (_, Some(Trigger::Used { item: Some(t), .. })) => (format!("item {t}  {}", play.item_label(u16::try_from(t).unwrap_or(u16::MAX))), TEXT),
                 (_, Some(Trigger::Cleared { id, wave })) => (
                     format!("{id}{}  {}", wave.map_or(", any wave".to_string(), |w| format!(", wave {w}")), thing_name(ed, play, &win, id)),
                     TEXT,
@@ -5229,7 +5559,7 @@ pub fn ui_show(
             Hit::ClipCopy | Hit::ClipCut | Hit::ClipPaste | Hit::PrefabSave | Hit::WorldExport => pressed(false),
             Hit::EvShape | Hit::EvOnce | Hit::ActKind(_) | Hit::ActDel(_) | Hit::ActAdd | Hit::TestKind(_) | Hit::TestOp(_) | Hit::TestDel(_) | Hit::TestAdd | Hit::CreateEventWhen | Hit::CreatePoint | Hit::CreateWorld | Hit::WorldGround | Hit::WorldSky | Hit::WorldStart => pressed(false),
             Hit::PathLook | Hit::PathLoop | Hit::PathAdd | Hit::PathDel | Hit::Walks | Hit::Emerge | Hit::WorldMusic | Hit::WorldLight | Hit::WorldHaze | Hit::SolidSeen => pressed(false),
-            Hit::DoorBy | Hit::DoorPrompt | Hit::ChestBack | Hit::ChestOn | Hit::ChestGives | Hit::BreakOnce | Hit::HillShape | Hit::WaterKind | Hit::WaterBack | Hit::WaterLook | Hit::CutBack | Hit::CamAlign | Hit::CamView | Hit::BossFight | Hit::BossNear | Hit::BossBack | Hit::BossKit | Hit::ChestShot | Hit::ChestShot2 | Hit::BreakAfter => pressed(false),
+            Hit::DoorBy | Hit::DoorPrompt | Hit::ChestBack | Hit::ChestOn | Hit::ChestGives | Hit::BreakOnce | Hit::HillShape | Hit::WaterKind | Hit::WaterBack | Hit::WaterLook | Hit::CutBack | Hit::CamAlign | Hit::CamView | Hit::BossFight | Hit::BossNear | Hit::BossBack | Hit::BossKit | Hit::ChestShot | Hit::ChestShot2 | Hit::BreakAfter | Hit::BreakElement => pressed(false),
             Hit::SolidShape | Hit::CutObjects | Hit::CutBoxes | Hit::PaintLook | Hit::PaintEdge | Hit::ModelSolid => pressed(false),
             // Greyed out with nothing to undo or redo.
             Hit::Undo | Hit::Redo => {
@@ -5268,18 +5598,21 @@ pub fn ui_show(
                     FIELD
                 }
             }
-            Hit::HierSearch => {
-                if ed.search == Some(Search::Hierarchy) {
-                    TYPING
+            // A panel's border: a line while the mouse is on it or drags it (report 379).
+            Hit::Border(k) => {
+                if hover || ui.border == Some(k) {
+                    SELECTED
                 } else {
-                    FIELD
+                    Color::NONE
                 }
             }
-            Hit::ProjSearch => {
-                if ed.search == Some(Search::Project) {
-                    TYPING
-                } else {
-                    FIELD
+            // The whole text picked shows as a selection (report 380).
+            Hit::HierSearch | Hit::ProjSearch => {
+                let s = if matches!(*h, Hit::HierSearch) { Search::Hierarchy } else { Search::Project };
+                match (ed.search == Some(s), ed.search_all) {
+                    (true, true) => SELECTED,
+                    (true, false) => TYPING,
+                    _ => FIELD,
                 }
             }
             Hit::Row(k) => match ui.rows.get(ui.top + k) {
@@ -5344,7 +5677,7 @@ pub fn ui_show(
             Bit::Terrain => ed.selected.is_none() && ed.can_sculpt(),
             Bit::Plants => ed.selected.is_none() || matches!(picked_piece(ed), Some(Piece::Plants(_))),
             Bit::Textures => ed.selected.is_none() && ed.can_sculpt(),
-            Bit::TargetRow => event.is_some_and(|e| matches!(e.trigger, Trigger::Talk(_) | Trigger::Pickup(_) | Trigger::Defeat(_) | Trigger::Broken(_) | Trigger::Cleared { .. } | Trigger::Bought(_) | Trigger::Enters(_))),
+            Bit::TargetRow => event.is_some_and(|e| matches!(e.trigger, Trigger::Talk(_) | Trigger::Pickup(_) | Trigger::Defeat(_) | Trigger::Broken(_) | Trigger::Cleared { .. } | Trigger::Bought(_) | Trigger::Enters(_) | Trigger::Used { .. })),
             Bit::TestRow(k) => event.is_some_and(|e| k < e.tests.len()),
             Bit::TestEmpty => event.is_some_and(|e| e.tests.is_empty()),
             Bit::ActRow(k) => event.is_some_and(|e| k < e.actions.len()),
@@ -5359,6 +5692,7 @@ pub fn ui_show(
             Bit::ChestB => matches!(picked_reward(ed), Some(neopets_sim::level_edit::Reward::Item { .. })),
             Bit::BreakOnce => picked_breakable(ed).is_some(),
             Bit::BreakAfter => picked_breakable(ed).is_some(),
+            Bit::BreakElement => picked_breakable(ed).is_some(),
             Bit::ChestShot => picked_chest(ed).is_some(),
             Bit::ChestShot2 => matches!(picked_chest(ed), Some((_, c)) if matches!(c.shot, neopets_sim::level_edit::ChestShot::Cameras(..))),
             Bit::Hill => matches!(picked_piece(ed), Some(Piece::Hill(_))),
@@ -5369,7 +5703,7 @@ pub fn ui_show(
             Bit::Camera => matches!(picked_piece(ed), Some(Piece::Camera(_))),
             Bit::Point => matches!(picked_piece(ed), Some(Piece::Point(_))),
             Bit::Looks => {
-                matches!(picked_piece(ed), Some(Piece::Lamp(_) | Piece::HazeZone(_) | Piece::Fall(_) | Piece::Spawner(_) | Piece::Shop(_) | Piece::Hazard(_) | Piece::Plants(_) | Piece::Effect(_) | Piece::Paint(_) | Piece::MusicZone(_) | Piece::Game(_) | Piece::Mover(_) | Piece::Book(_) | Piece::Sign(_)))
+                matches!(picked_piece(ed), Some(Piece::Lamp(_) | Piece::HazeZone(_) | Piece::Fall(_) | Piece::Spawner(_) | Piece::Shop(_) | Piece::Hazard(_) | Piece::Plants(_) | Piece::Effect(_) | Piece::Paint(_) | Piece::MusicZone(_) | Piece::Game(_) | Piece::Climb(_) | Piece::Mover(_) | Piece::Book(_) | Piece::Sign(_)))
                     || matches!(picked_piece(ed), Some(Piece::Added(a)) if matches!(a.thing, Thing::Character { .. } | Thing::Item { .. }))
             }
             Bit::FallLook => matches!(picked_piece(ed), Some(Piece::Fall(_))),
@@ -5435,9 +5769,117 @@ pub fn ui_show(
     }
 }
 
+/// A search box's keys (report 380): letters, digits and spaces typed; Backspace deletes the last (held, it goes on
+/// deleting), Ctrl+Backspace the last word; Ctrl+A (or a double click on the box) picks the whole text, which Backspace
+/// or Delete then clears and a letter replaces. True when the text changed.
+pub(crate) fn search_keys(keys: &ButtonInput<KeyCode>, now: f32, text: &mut String, all: &mut bool, back: &mut Option<f32>) -> bool {
+    if keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]) {
+        if keys.just_pressed(KeyCode::KeyA) {
+            *all = !text.is_empty();
+        }
+        if keys.just_pressed(KeyCode::Backspace) && !text.is_empty() {
+            let keep = if std::mem::take(all) { 0 } else { text.trim_end().rfind(' ').map_or(0, |i| i + 1) };
+            text.truncate(keep);
+            return true;
+        }
+        return false;
+    }
+    let mut changed = false;
+    for key in keys.get_just_pressed() {
+        if let Some(c) = crate::dev_spawn::typed(*key) {
+            if std::mem::take(all) {
+                text.clear();
+            }
+            text.push(c);
+            changed = true;
+        }
+    }
+    if keys.any_just_pressed([KeyCode::Backspace, KeyCode::Delete]) && std::mem::take(all) {
+        text.clear();
+        *back = None;
+        return true;
+    }
+    if keys.just_pressed(KeyCode::Backspace) {
+        changed |= text.pop().is_some();
+        *back = Some(now + 0.45);
+    } else if keys.pressed(KeyCode::Backspace) {
+        if back.is_some_and(|t| now >= t) {
+            changed |= text.pop().is_some();
+            *back = Some(now + 0.035);
+        }
+    } else {
+        *back = None;
+    }
+    if keys.any_just_pressed([KeyCode::ArrowLeft, KeyCode::ArrowRight, KeyCode::ArrowUp, KeyCode::ArrowDown]) {
+        *all = false;
+    }
+    changed
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_panel_border_follows_the_mouse_and_keeps_the_scene_some_room() {
+        let size = Vec2::new(1600.0, 900.0);
+        let sizes = PANELS;
+        // The Hierarchy's right border, the Inspector's left one and the Project's top one, where the mouse is.
+        assert_eq!(border_to(0, Vec2::new(400.0, 300.0), size, sizes), 400.0);
+        assert_eq!(border_to(1, Vec2::new(1200.0, 300.0), size, sizes), 400.0);
+        assert_eq!(border_to(2, Vec2::new(500.0, 500.0), size, sizes), 900.0 - STATUS_H - 500.0);
+        // Never smaller than the panel's smallest, nor so big the scene goes.
+        assert_eq!(border_to(0, Vec2::new(10.0, 300.0), size, sizes), PANELS_MIN[0]);
+        assert_eq!(border_to(0, Vec2::new(1590.0, 300.0), size, sizes), 1600.0 - sizes[1] - SCENE_MIN);
+        assert_eq!(border_to(1, Vec2::new(10.0, 300.0), size, sizes), 1600.0 - sizes[0] - SCENE_MIN);
+        assert_eq!(border_to(2, Vec2::new(500.0, 0.0), size, sizes), 900.0 - STATUS_H - TOOLBAR_H - TAB_H - SCENE_MIN / 2.0);
+        assert_eq!(border_to(2, Vec2::new(500.0, 899.0), size, sizes), PANELS_MIN[2]);
+    }
+
+    #[test]
+    fn a_search_box_picks_its_whole_text_and_a_held_backspace_goes_on() {
+        let mut keys = ButtonInput::<KeyCode>::default();
+        let (mut text, mut all, mut back) = ("trees".to_string(), true, None);
+        // The whole text picked: Backspace takes it all.
+        keys.press(KeyCode::Backspace);
+        assert!(search_keys(&keys, 0.0, &mut text, &mut all, &mut back));
+        assert_eq!((text.as_str(), all), ("", false));
+        // A letter typed over the whole text picked replaces it.
+        keys.release_all();
+        keys.clear();
+        (text, all) = ("trees".to_string(), true);
+        keys.press(KeyCode::KeyR);
+        assert!(search_keys(&keys, 0.0, &mut text, &mut all, &mut back));
+        assert_eq!(text, "r");
+        // Ctrl+A picks it; Ctrl+Backspace takes the last word.
+        keys.release_all();
+        keys.clear();
+        keys.press(KeyCode::ControlLeft);
+        keys.press(KeyCode::KeyA);
+        text = "big oak tree".to_string();
+        assert!(!search_keys(&keys, 0.0, &mut text, &mut all, &mut back));
+        assert!(all);
+        all = false;
+        keys.clear();
+        keys.press(KeyCode::Backspace);
+        assert!(search_keys(&keys, 0.0, &mut text, &mut all, &mut back));
+        assert_eq!(text, "big oak ");
+        // Backspace held: one at once, then again after a moment, and on.
+        keys.release_all();
+        keys.clear();
+        text = "abcd".to_string();
+        keys.press(KeyCode::Backspace);
+        assert!(search_keys(&keys, 1.0, &mut text, &mut all, &mut back));
+        assert_eq!(text, "abc");
+        keys.clear();
+        assert!(!search_keys(&keys, 1.2, &mut text, &mut all, &mut back));
+        assert!(search_keys(&keys, 1.5, &mut text, &mut all, &mut back));
+        assert!(search_keys(&keys, 1.54, &mut text, &mut all, &mut back));
+        assert_eq!(text, "a");
+        keys.release_all();
+        assert!(!search_keys(&keys, 2.0, &mut text, &mut all, &mut back));
+        assert_eq!(back, None);
+    }
 
     #[test]
     fn the_inspector_numbers_follow_unity() {

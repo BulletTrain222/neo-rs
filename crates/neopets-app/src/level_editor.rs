@@ -93,20 +93,42 @@ pub fn read(pack: u32) -> (Edits, usize) {
 /// and its way in is added to Meridell's while the mod is on.
 pub fn stored(pack: u32) -> Edits {
     if pack == crate::play::race::RACE_WORLD {
-        return crate::play::race::world_edits();
+        return racetrack_edits();
     }
     let mut e = read(pack).0;
     crate::play::race::add_way_in(pack, &mut e);
     e
 }
 
+/// The Whinny races mod's racetrack (built in code, play/race.rs) with the World settings changed in the editor (its
+/// name, ground, sky, music, light and haze), kept in its file (report 381: its Music went back to Meridell's when the
+/// editor opened again). Only its `level` line is kept: its pieces are the code's.
+pub(crate) fn racetrack_edits() -> Edits {
+    let mut e = crate::play::race::world_edits();
+    if let Some(level) = read(crate::play::race::RACE_WORLD).0.level {
+        e.level = Some(level);
+    }
+    e
+}
+
 /// Writes a world's edits (through a temporary file, so a crash can't leave half a file); no edits removes the file.
 pub(crate) fn save(pack: u32, edits: &Edits) -> Result<(), String> {
-    // The Whinny races mod's racetrack is built in code (play/race.rs) and has no file.
-    if pack == crate::play::race::RACE_WORLD {
-        return Ok(());
-    }
     let file = path(pack);
+    // The Whinny races mod's racetrack is built in code (play/race.rs): its file keeps only its World settings, and
+    // only while they differ from the code's (`racetrack_edits`).
+    if pack == crate::play::race::RACE_WORLD {
+        if edits.level == crate::play::race::world_edits().level {
+            return match std::fs::remove_file(&file) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+                _ => Ok(()),
+            };
+        }
+        let kept = Edits { level: edits.level.clone(), ..Edits::default() };
+        std::fs::create_dir_all(folder()).map_err(|e| e.to_string())?;
+        let tmp = file.with_extension("tmp");
+        std::fs::write(&tmp, kept.write()).map_err(|e| e.to_string())?;
+        return std::fs::rename(&tmp, &file).map_err(|e| e.to_string());
+    }
     let gone = |f: &std::path::Path| match std::fs::remove_file(f) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
         _ => Ok(()),
@@ -587,6 +609,8 @@ fn tidy(v: f32, snapped: bool, step: f32) -> f32 {
 pub struct Editor {
     /// The Timeline (part 31, editor_ui's `timeline`).
     pub(crate) tl: ui::timeline::Tl,
+    /// Time not yet given to the music controller while the editor is open (report 381; `editor_keys`).
+    music_clock: f32,
     /// The animation being tried in the view (an Inspector Try box): whose (None the hero), which, what was picked
     /// then (it stops when that changes) and the hero's animation before it.
     anim_try: Option<(Option<u32>, u32, Option<Sel>, u32)>,
@@ -673,6 +697,10 @@ pub struct Editor {
     hover: Option<Grip>,
     /// A search box has the keys (the Hierarchy's or the Project's; the editor's keys wait).
     pub(crate) search: Option<ui::Search>,
+    /// The search box's whole text is picked (a double click on it, or Ctrl+A), so the next key takes it all, and when
+    /// a held Backspace deletes again (report 380; `ui::search_keys`).
+    pub(crate) search_all: bool,
+    pub(crate) search_back: Option<f32>,
     /// The Hierarchy's groups (docs/EDITOR-ROADMAP.md part 43, as Unity's): the group picked (its row clicked; its
     /// pieces are picked with it), the groups folded shut (the editor's own, not the file's), and the kinds of piece the
     /// Layers hide in the view (kept in the editor's settings file, `layers_hidden`).
@@ -1078,6 +1106,10 @@ impl Editor {
                         Trigger::Hit => "when the hero's blow, shot or Mote power meets it".to_string(),
                         Trigger::Won(t) => format!("when game {t} is won"),
                         Trigger::Lost(t) => format!("when game {t} is lost"),
+                        Trigger::Used { item: None, instead: false } => "when the hero uses an item (after the game's use)".to_string(),
+                        Trigger::Used { item: Some(t), instead: false } => format!("when the hero uses item {t} (after the game's use)"),
+                        Trigger::Used { item: None, instead: true } => "when the hero uses an item, instead of the game's use (nothing is used up)".to_string(),
+                        Trigger::Used { item: Some(t), instead: true } => format!("when the hero uses item {t}, instead of the game's use (nothing is used up)"),
                         Trigger::Press(w) => format!("when the hero presses Square in it (its prompt says \"{w}\")"),
                     };
                     let once = match e.once {
@@ -1126,7 +1158,15 @@ impl Editor {
                         neopets_sim::level_edit::Reward::Money(n) => format!("{n} NP"),
                     },
                     if b.once { ", and stays broken in the saved game" } else { "; it is whole again when the world is entered again" }
-                ) + &chain_text(&self.edits, id, b.after),
+                ) + &chain_text(&self.edits, id, b.after)
+                    + &match b.element {
+                        None => String::new(),
+                        Some(0) => " Any attack breaks it (whatever the disc's has).".to_string(),
+                        Some(k) => format!(
+                            " An element gate: only an attack with a {} Mote breaks it; with another, Tor bounces off and Roberta's shot does nothing.",
+                            neopets_sim::level_edit::element_name(k)
+                        ),
+                    },
                 Some(Piece::Hill(h)) if h.is_rock() => {
                     use neopets_sim::level_edit::{slope_degrees, stair_steps, ROCK_OPENING_LOW, ROCK_SHAPES};
                     let [w, ht, d] = h.place.size;
@@ -1255,6 +1295,7 @@ impl Editor {
                 Some(Piece::Hazard(h)) => hazard_description(id, h),
                 Some(Piece::Effect(x)) => effect_description(id, x),
                 Some(Piece::Game(g)) => game_description(id, g),
+                Some(Piece::Climb(x)) => climb_description(id, x),
                 Some(Piece::Mover(m)) => mover_description(id, m),
                 Some(Piece::Book(b)) => format!(
                     "Book station {id}: one of the game's book stations, holding book {}. Standing in its cylinder ({} across, {} high) the game's \"Read Book\" prompt shows, and Square opens the book in the game's reader (the hero's petpet standing in it offers it too).",
@@ -1513,6 +1554,8 @@ const EFFECT_COLOR: Color = Color::srgb(1.0, 0.6, 0.15);
 const MOVER_COLOR: Color = Color::srgb(0.35, 0.85, 0.95);
 /// Music zones' boxes (part 41).
 const MUSIC_COLOR: Color = Color::srgb(0.8, 0.45, 0.95);
+/// Climbing pieces' outlines (part 46).
+const CLIMB_COLOR: Color = Color::srgb(0.95, 0.85, 0.3);
 
 /// A digit, point or minus sign for a typed number.
 fn typed(key: KeyCode) -> Option<char> {
@@ -1554,6 +1597,15 @@ pub fn editor_keys(
     // open, so the game's own look at them doesn't come.
     if ed.open {
         play.user_nav_step(None);
+        // The World's Music, Light and Haze are heard and seen at once (report 381: the music changed only when the
+        // editor closed). The game is paused while the editor is open, so the world's looks are stepped here, and the
+        // music controller 60 times a second, as in play.
+        play.user_looks_step();
+        ed.music_clock = (ed.music_clock + time.delta_secs()).min(0.1);
+        while ed.music_clock >= 1.0 / 60.0 {
+            ed.music_clock -= 1.0 / 60.0;
+            play.editor_music();
+        }
     }
     // The grid's settings, read once from the user's settings file (not in a test's run).
     if ed.open && !ed.grid_read {
@@ -1561,6 +1613,7 @@ pub fn editor_keys(
         if !scripted() {
             let text = std::fs::read_to_string(crate::level_add::SETTINGS_FILE).unwrap_or_default();
             ed.grid = GridSet::read(&text);
+            ui::read_panels(&text);
             let layers = read_layers(&text);
             if layers != ed.layers_hidden {
                 ed.layers_hidden = layers;
@@ -1587,9 +1640,10 @@ pub fn editor_keys(
         if (asked || (settings.dev_mode && (back || keys.just_pressed(KeyCode::Insert)))) && in_game {
             // A user's world built on a disc world's land is edited as that user's world (`Play::edit_pack`).
             let pack = play.edit_pack();
-            // The Whinny races mod's racetrack is built in code: it opens as it is, and changes to it aren't saved.
+            // The Whinny races mod's racetrack is built in code: it opens as it is with the World settings its file
+            // keeps, and only those are saved.
             let racetrack = pack == crate::play::race::RACE_WORLD;
-            let (edits, skipped) = if racetrack { (crate::play::race::world_edits(), 0) } else { read(pack) };
+            let (edits, skipped) = if racetrack { (racetrack_edits(), 0) } else { read(pack) };
             // The tools and the view's distance stay as they were, and the camera comes back to where Play left it.
             let (tool, local, pivot, view_dist, played, show_ids) = (ed.tool, ed.local, ed.pivot, ed.view_dist, ed.played.take(), ed.show_ids);
             let layers_hidden = std::mem::take(&mut ed.layers_hidden);
@@ -1613,7 +1667,7 @@ pub fn editor_keys(
             dev.editor_open = true;
             ed.apply(play);
             ed.say(if racetrack {
-                "The racetrack belongs to the Whinny races mod: changes here are seen but not saved".to_string()
+                "The racetrack belongs to the Whinny races mod: its World settings are kept, other changes are seen but not saved".to_string()
             } else if skipped > 0 { format!("{skipped} lines of {} couldn't be read and were left out", path(pack).display()) } else { format!("Editing world {pack}; changes are saved as you make them. F1 shows the controls") });
             for e in &panels {
                 commands.entity(e).despawn();
@@ -2412,6 +2466,7 @@ fn duplicate(ed: &mut Editor, play: &mut crate::play::Play) {
         Piece::Hazard(x) => x.place.size[0],
         Piece::Plants(x) => x.place.size[0],
         Piece::Game(x) => x.place.size[0].max(2.0),
+        Piece::Climb(x) => x.place.size[0].max(2.0),
         Piece::Mover(_) => 2.0,
         Piece::Book(b) => b.place.size[0].max(2.0),
         Piece::Sign(_) => 2.0,
@@ -3295,7 +3350,7 @@ pub(crate) fn new_breakable(ed: &mut Editor, play: &mut crate::play::Play, camer
     let place = Place { at, turn: [wrap_degrees(yaw + 180.0), 0.0, 0.0], size: [1.0; 3] };
     let id = ed.edits.next_id();
     ed.change(play, |e| {
-        e.pieces.insert(id, Piece::Breakable(neopets_sim::level_edit::Breakable { pack, index, place, reward: neopets_sim::level_edit::Reward::Nothing, once: false, after: None }));
+        e.pieces.insert(id, Piece::Breakable(neopets_sim::level_edit::Breakable { pack, index, place, reward: neopets_sim::level_edit::Reward::Nothing, once: false, after: None, element: None }));
     });
     ed.pick_only(Sel::Piece(id));
     ed.say(format!("Breakable {id} added: broken as the game's are; pick its look and what it drops in the Inspector"));
@@ -3824,7 +3879,7 @@ fn chain_text(edits: &neopets_sim::level_edit::Edits, id: u32, after: Option<u32
 }
 
 /// What sets an event off, in the order the Inspector's button steps through them.
-pub(crate) const TRIGGERS: [&str; 21] = [
+pub(crate) const TRIGGERS: [&str; 23] = [
     "Walk in (box)",
     "Walk in (cylinder)",
     "Talk to",
@@ -3845,6 +3900,8 @@ pub(crate) const TRIGGERS: [&str; 21] = [
     "Area hit",
     "Game won",
     "Game lost",
+    "Item used",
+    "Item used instead",
     "Square pressed in area",
 ];
 
@@ -3871,7 +3928,9 @@ pub(crate) fn trigger_index(e: &Event) -> usize {
         Trigger::Hit => 17,
         Trigger::Won(_) => 18,
         Trigger::Lost(_) => 19,
-        Trigger::Press(_) => 20,
+        Trigger::Used { instead: false, .. } => 20,
+        Trigger::Used { instead: true, .. } => 21,
+        Trigger::Press(_) => 22,
     }
 }
 
@@ -3917,8 +3976,13 @@ pub(crate) fn set_trigger(ed: &Editor, e: &mut Event, k: usize) {
             };
             if k % TRIGGERS.len() == 18 { Trigger::Won(game) } else { Trigger::Lost(game) }
         }
+        // Part 47: any item, or the item it named.
+        20 | 21 => {
+            let item = if let Trigger::Used { item, .. } = e.trigger { item } else { None };
+            Trigger::Used { item, instead: k % TRIGGERS.len() == 21 }
+        }
         // Part 50: Square in its area, its prompt "Use" until other words are typed.
-        20 => Trigger::Press(if let Trigger::Press(w) = &e.trigger { w.clone() } else { "Use".into() }),
+        22 => Trigger::Press(if let Trigger::Press(w) = &e.trigger { w.clone() } else { "Use".into() }),
         // The first timer the file starts, else "clock".
         _ => Trigger::Timer(
             ed.edits
@@ -4076,6 +4140,10 @@ pub(crate) enum DoKind {
     Hurt,
     HealBy,
     Status,
+    Switch,
+    Swap,
+    Equip,
+    Charge,
     Kill,
     Control,
     Checkpoint,
@@ -4144,6 +4212,10 @@ impl DoKind {
         DoKind::Hurt,
         DoKind::HealBy,
         DoKind::Status,
+        DoKind::Switch,
+        DoKind::Swap,
+        DoKind::Equip,
+        DoKind::Charge,
         DoKind::Kill,
         DoKind::Control,
         DoKind::Checkpoint,
@@ -4212,6 +4284,10 @@ impl DoKind {
             EvAction::Hurt { .. } => DoKind::Hurt,
             EvAction::HealBy(_) => DoKind::HealBy,
             EvAction::Status { .. } => DoKind::Status,
+            EvAction::Switch { .. } => DoKind::Switch,
+            EvAction::Swap(_) => DoKind::Swap,
+            EvAction::Equip { .. } => DoKind::Equip,
+            EvAction::Charge { .. } => DoKind::Charge,
             EvAction::Kill => DoKind::Kill,
             EvAction::Control(_) => DoKind::Control,
             EvAction::Checkpoint(_) => DoKind::Checkpoint,
@@ -4281,6 +4357,10 @@ impl DoKind {
             DoKind::Hurt => "Hurt",
             DoKind::HealBy => "Heal+",
             DoKind::Status => "Status",
+            DoKind::Switch => "Switch",
+            DoKind::Swap => "Swap",
+            DoKind::Equip => "Equip",
+            DoKind::Charge => "Charge",
             DoKind::Kill => "Kill",
             DoKind::Control => "Control",
             DoKind::Checkpoint => "Checkpoint",
@@ -4397,6 +4477,12 @@ fn new_action(ed: &Editor, kind: DoKind) -> EvAction {
         DoKind::Hurt => EvAction::Hurt { n: 2, knock: 0.0, from: None },
         DoKind::HealBy => EvAction::HealBy(10),
         DoKind::Status => EvAction::Status { code: 2, seconds: -1 },
+        // Part 47: a switch to Roberta with its effects; switching opened both ways; the Fire Mote in the weapon word;
+        // 100 charge for the weapon word's Mote.
+        DoKind::Switch => EvAction::Switch { hero: 1, effects: true, fade: false },
+        DoKind::Swap => EvAction::Swap(2),
+        DoKind::Equip => EvAction::Equip { mote: Some(neopets_sim::level_edit::MOTES.0), word: 2, hero: None },
+        DoKind::Charge => EvAction::Charge { mote: None, word: 2, n: 100 },
         DoKind::Kill => EvAction::Kill,
         DoKind::Control => EvAction::Control(false),
         DoKind::Checkpoint => EvAction::Checkpoint(point),
@@ -4569,6 +4655,140 @@ fn game_description(id: u32, g: &neopets_sim::level_edit::Game) -> String {
             "Delivery {id}: {} gives the hero {count} of item {item}; talking to {to} while he carries it takes every one, done for good in the saved game (score 2), and runs the won events.{off}",
             from.map_or("an event's game ID start".to_string(), |f| format!("talking to {f}"))
         ),
+    }
+}
+
+/// The + menu's climbing pieces (part 46), in its order.
+pub(crate) const CLIMB_KINDS: [neopets_sim::level_edit::ClimbKind; 6] = {
+    use neopets_sim::level_edit::ClimbKind::*;
+    [Ladder, Wall, Ceiling, Ledge, Line, Anchor]
+};
+
+/// A climbing piece's name in the editor.
+pub(crate) fn climb_name(k: neopets_sim::level_edit::ClimbKind) -> &'static str {
+    use neopets_sim::level_edit::ClimbKind::*;
+    match k {
+        Ladder => "Ladder",
+        Wall => "Climb wall",
+        Ceiling => "Climb ceiling",
+        Ledge => "Ledge",
+        Line => "Grab line",
+        Anchor => "Rope Gun anchor",
+    }
+}
+
+/// A climbing piece's word in a level script's `climb WHICH`.
+fn climb_script_word(k: neopets_sim::level_edit::ClimbKind) -> &'static str {
+    use neopets_sim::level_edit::ClimbKind::*;
+    match k {
+        Ladder => "ladder",
+        Wall => "wall",
+        Ceiling => "ceiling",
+        Ledge => "ledge",
+        Line => "line",
+        Anchor => "anchor",
+    }
+}
+
+/// The Inspector's words for a climbing piece (part 46).
+fn climb_description(id: u32, x: &neopets_sim::level_edit::Climb) -> String {
+    use neopets_sim::level_edit::ClimbKind::*;
+    let [w, h, d] = x.place.size;
+    let look = match x.model {
+        Some(m) => format!(" Its look is added model {m}."),
+        None => " It is drawn plain (this build's own look; give it model ID for an added model's).".to_string(),
+    };
+    let solid = if x.solid { " Its box is solid: the hero is stopped by it and stands on it." } else { "" };
+    match x.kind {
+        Ladder => format!(
+            "Ladder {id}, {w} wide and {h} high: the game's ladder (state 41). Walking or jumping into its front takes hold of it; up and down climb it rung by rung (every 1.25 from 0.45), at the top he climbs off onto what is behind it (stand it about 1.2 above that floor), Cross jumps off.{solid}{look}"
+        ),
+        Wall => format!(
+            "Climb wall {id}, {w} wide and {h} high: the game's climbing panel (state 21). Walking or jumping into its front takes hold of it; the stick climbs it any way, at the top he hangs from its edge and climbs over onto its top. Walls side by side or one on another in the same plane are climbed from one to the next, and round corners where their sides meet.{solid}{look}"
+        ),
+        Ceiling => format!("Climb ceiling {id}, {w} by {d}: the game's ceiling panel (state 21). Jumping under it takes hold of it; the stick moves him along it hand over hand, and Square lets go within 2 seconds of a move.{solid}{look}"),
+        Ledge => format!(
+            "Ledge {id}: the top edge of its front, {w} long and {h} above its bottom, is the game's ledge (states 30, 35, 37 and 47). Jumping at it hangs from it (or, when it is low, climbs straight up); the stick shimmies him along it and onto the ledges joined at its ends, up climbs onto it and Square lets go; walking slowly off its top drops him into the hang.{solid}{look}"
+        ),
+        Line => format!(
+            "Grab line {id}, {d} long: the game's grab line (state 28). Jumping at its first half takes hold of it; he slides down it to its end and lets go, Square lets go sooner, and Cross with the stick to a side leaps to a line beside it.{look}"
+        ),
+        Anchor => format!("Rope Gun anchor {id}: a target for the Rope Gun (item 36; state 27). With it in sight, R2 fires the rope at it and reels the hero up to it, where he hangs until he lets go.{look}"),
+    }
+}
+
+/// A new climbing piece of kind `k` (part 46) ahead of the camera, its front toward the camera: a ladder, a solid
+/// climb wall, a solid climb ceiling 5 up, a solid ledge block, a grab line 5 up running away from the camera, or an
+/// anchor 12 up.
+pub(crate) fn new_climb(ed: &mut Editor, play: &mut crate::play::Play, camera: &Transform, k: neopets_sim::level_edit::ClimbKind) {
+    use neopets_sim::level_edit::{Climb, ClimbKind::*};
+    let (mut at, yaw) = spot_ahead(ed, play, camera, None);
+    let turn = match k {
+        Line => [yaw, 0.0, 0.0],
+        _ => [wrap_degrees(yaw + 180.0), 0.0, 0.0],
+    };
+    at[1] += match k {
+        Ceiling | Line => 5.0,
+        Anchor => 12.0,
+        _ => 0.0,
+    };
+    let place = Place { at, turn: if k == Anchor { [0.0; 3] } else { turn }, size: k.size() };
+    let id = ed.edits.next_id();
+    ed.change(play, |e| {
+        e.pieces.insert(id, Piece::Climb(Climb { place, kind: k, solid: matches!(k, Wall | Ceiling | Ledge), model: None }));
+    });
+    ed.pick_only(Sel::Piece(id));
+    ed.say(format!(
+        "{} {id} added: {}",
+        climb_name(k),
+        match k {
+            Ladder => "lean it against something to climb onto (Scale sizes it; the Inspector's Settings: solid, model ID)",
+            Wall | Ledge => "its front faces the camera (Scale sizes it; the Inspector's Settings: solid, model ID)",
+            Ceiling => "hung from underneath, 5 up (Scale sizes it; the Inspector's Settings: solid, model ID)",
+            Line => "it runs away from the camera, 5 up (Scale's z is its length)",
+            Anchor => "the Rope Gun fires at it (Move puts it where the rope should take the hero)",
+        }
+    ));
+}
+
+/// A climbing piece's outline (part 46).
+fn climb_edges(x: &neopets_sim::level_edit::Climb) -> Vec<(Vec3, Vec3)> {
+    use neopets_sim::level_edit::ClimbKind::*;
+    let p = &x.place;
+    let pt = |a: f32, b: f32, c: f32| Vec3::from(p.point([a, b, c]));
+    let [w, h, d] = p.size;
+    let arrow = |from: Vec3, dir: Vec3, side: Vec3| {
+        let tip = from + dir * 1.2;
+        vec![(from, tip), (tip, tip - dir * 0.35 + side * 0.25), (tip, tip - dir * 0.35 - side * 0.25)]
+    };
+    let [ax, ay, az] = p.axes().map(Vec3::from);
+    match x.kind {
+        Ladder | Wall | Ledge => {
+            let mut v = area_edges(p, false);
+            let from = if x.kind == Ledge { pt(0.0, h, d * 0.5) } else { pt(0.0, h * 0.5, d * 0.5) };
+            v.extend(arrow(from, az, ay));
+            v
+        }
+        Ceiling => {
+            let mut v = area_edges(p, false);
+            v.extend(arrow(pt(0.0, 0.0, 0.0), -ay, ax));
+            v
+        }
+        Line => {
+            let (a, b) = (pt(0.0, 0.0, 0.0), pt(0.0, 0.0, d));
+            let half = pt(0.0, 0.0, d * 0.5);
+            let r = (w * 0.5).max(0.3);
+            vec![(a, b), (a - ax * r, a + ax * r), (a - ay * r, a + ay * r), (half - ay * r * 2.0, half + ay * r * 2.0), (b - ax * r, b + ax * r)]
+        }
+        Anchor => {
+            let c = Vec3::from(p.at);
+            let r = 0.6;
+            let side = [c + Vec3::X * r, c + Vec3::Z * r, c - Vec3::X * r, c - Vec3::Z * r];
+            let (top, bottom) = (c + Vec3::Y * r * 1.4, c - Vec3::Y * r * 1.4);
+            let mut v: Vec<(Vec3, Vec3)> = side.iter().flat_map(|&q| [(q, top), (q, bottom)]).collect();
+            v.extend((0..4).map(|k| (side[k], side[(k + 1) % 4])));
+            v
+        }
     }
 }
 
@@ -4804,6 +5024,7 @@ pub(crate) fn action_field(a: &EvAction, second: bool) -> Option<(String, Typed)
         (EvAction::Camera { look, at, .. }, true) => (look_words(*look, *at), Words),
         (EvAction::Fade { .. } | EvAction::Letterbox { .. } | EvAction::Shake { .. } | EvAction::Track { .. }, false) => (rest_words(a), Words),
         (EvAction::Hurt { .. } | EvAction::HealBy(_) | EvAction::Status { .. } | EvAction::Control(_) | EvAction::Checkpoint(_) | EvAction::Drop(_), false) => (rest_words(a), Words),
+        (EvAction::Switch { .. } | EvAction::Swap(_) | EvAction::Equip { .. } | EvAction::Charge { .. }, false) => (rest_words(a), Words),
         (EvAction::Hazard { id, .. } | EvAction::Effect { id, .. } | EvAction::Game { id, .. }, false) => (id.to_string(), Count),
         // Part 45: a mover's id, then start, stop or back and wait; an animate's thing, then what it does.
         (EvAction::Mover { id, .. }, false) => (id.to_string(), Count),
@@ -5083,6 +5304,20 @@ pub(crate) fn set_action_field(a: &mut EvAction, second: bool, text: &str) -> Re
             }
             *x = new;
         }
+        // Part 47's: as on a level's line, the kind kept.
+        (x @ (EvAction::Switch { .. } | EvAction::Swap(_) | EvAction::Equip { .. } | EvAction::Charge { .. }), false) => {
+            let (word, bad) = match x {
+                EvAction::Switch { .. } => ("switch", "tor or roberta, then effects (its sound and sparkles) and fade (white) if wanted: roberta effects"),
+                EvAction::Swap(_) => ("swap", "tor (Tor only), roberta (Roberta only), free (either) or locked (neither)"),
+                EvAction::Equip { .. } => ("equip", "A Mote (160 to 173) or none, then armour, shield or weapon (weapon if left out), and tor or roberta if not the hero played: 165 shield"),
+                _ => ("charge", "A Mote (160 to 173) or armour, shield or weapon (its Mote), then the charge to add (below 0 uses it): weapon 50"),
+            };
+            let new = neopets_sim::level_edit::action_from_text(&format!("{word} {v}")).map_err(|_| bad)?;
+            if std::mem::discriminant(&new) != std::mem::discriminant(x) {
+                return Err(bad);
+            }
+            *x = new;
+        }
         (x @ (EvAction::Fade { .. } | EvAction::Letterbox { .. } | EvAction::Shake { .. } | EvAction::Track { .. }), false) => {
             let (word, bad) = match x {
                 EvAction::Fade { .. } => ("fade", "out or in, then seconds (0 to 60), a colour (white, black or rgb R G B) and wait if wanted: out 1 white wait"),
@@ -5109,7 +5344,7 @@ pub(crate) fn set_action_field(a: &mut EvAction, second: bool, text: &str) -> Re
 }
 
 /// What a test checks, in the order the Inspector's button steps through them.
-pub(crate) const TEST_KINDS: [&str; 15] = ["Flag", "Value", "Item", "NP", "Quest", "Alive", "HP", "Life", "Near", "Hero", "Odds", "Time", "Movie", "Clock", "Score"];
+pub(crate) const TEST_KINDS: [&str; 16] = ["Flag", "Value", "Item", "NP", "Quest", "Alive", "HP", "Life", "Near", "Hero", "Odds", "Time", "Movie", "Clock", "Score", "Mote"];
 
 pub(crate) fn test_kind(t: &Test) -> usize {
     match t {
@@ -5128,6 +5363,7 @@ pub(crate) fn test_kind(t: &Test) -> usize {
         Test::Movie { .. } => 12,
         Test::Clock { .. } => 13,
         Test::Score { .. } => 14,
+        Test::Mote { .. } => 15,
     }
 }
 
@@ -5157,6 +5393,8 @@ pub(crate) fn new_test(ed: &Editor, k: usize) -> Test {
         // Part 39: half a minute on the clock; the first game's score at least 1.
         13 => Test::Clock { op: Op::Ge, s: 30 },
         14 => Test::Score { id: first_game(ed), op: Op::Ge, n: 1 },
+        // Part 47: a Fire Mote in the weapon word.
+        15 => Test::Mote { word: 2, element: 1 },
         _ => {
             // On an event that starts the quest itself (a quest giver's talk) the test wants it not started yet.
             let name = last_quest(ed);
@@ -5179,6 +5417,8 @@ pub(crate) fn test_field(t: &Test, second: bool) -> Option<(String, Typed)> {
         (Test::Alive { id, .. } | Test::Hp { id, .. } | Test::Near { id, .. } | Test::Movie { n: id, .. } | Test::Score { id, .. }, false) => (id.to_string(), Count),
         (Test::Near { r, .. }, true) => (r.to_string(), Words),
         (Test::Chance(n), true) => (n.to_string(), Count),
+        // Part 47: the word by name; the element is switched by clicks.
+        (Test::Mote { word, .. }, false) => (neopets_sim::level_edit::MOTE_WORDS[(*word as usize).min(2)].to_string(), Words),
         _ => return None,
     })
 }
@@ -5194,6 +5434,9 @@ pub(crate) fn set_test_field(t: &mut Test, second: bool, text: &str) -> Result<(
         (Test::Alive { id, .. } | Test::Hp { id, .. } | Test::Near { id, .. } | Test::Movie { n: id, .. } | Test::Score { id, .. }, false) => *id = v.parse().unwrap_or(0),
         (Test::Near { r, .. }, true) => *r = v.trim().parse::<f32>().ok().filter(|r| *r > 0.0 && r.is_finite()).ok_or("A distance above 0")?,
         (Test::Chance(n), true) => *n = v.parse::<u32>().unwrap_or(0).min(100),
+        (Test::Mote { word, .. }, false) => {
+            *word = neopets_sim::level_edit::MOTE_WORDS.iter().position(|w| *w == v.trim()).ok_or("armour, shield or weapon")? as u8;
+        }
         _ => {}
     }
     Ok(())
@@ -5217,6 +5460,8 @@ pub(crate) fn test_switch(t: &mut Test) {
         }
         Test::Hero(h) => *h = 1 - (*h).min(1),
         Test::Movie { seen, .. } => *seen = !*seen,
+        // None, then each element (fire to nova).
+        Test::Mote { element, .. } => *element = (*element + 1) % neopets_sim::level_edit::ELEMENTS.len() as u8,
         Test::Near { .. } | Test::Chance(_) => {}
     }
 }
@@ -5539,6 +5784,9 @@ fn piece_edges(p: &Piece, play: &crate::play::Play) -> Vec<(Vec3, Vec3)> {
         }
         // A music zone (part 41): its box.
         Piece::MusicZone(z) => area_edges(&z.place, false),
+        // A climbing piece (part 46): its box with an arrow out of the side the hero takes hold of; a grab line from its
+        // start to its end, with a tick where the half it is reached on ends; an anchor's diamond.
+        Piece::Climb(x) => climb_edges(x),
         // A mover (part 45): a small cross at its middle, the way a point there (or beside it for a turn, below it for a
         // swing) goes, and lines to where its things rest.
         Piece::Mover(m) => {
@@ -5750,6 +5998,9 @@ fn event_test(ed: &mut Editor, play: &mut crate::play::Play, camera: &Transform,
                 event_change(ed, play, |e| {
                     if let Trigger::Talk(x) | Trigger::Pickup(x) | Trigger::Defeat(x) = &mut e.trigger {
                         *x = t;
+                    } else if let Trigger::Used { item, .. } = &mut e.trigger {
+                        // Part 47: the item used (0: any item).
+                        *item = (t != 0).then_some(t);
                     }
                 });
             }
@@ -5869,6 +6120,17 @@ fn event_test(ed: &mut Editor, play: &mut crate::play::Play, camera: &Transform,
     }
 }
 
+/// While a bug report's note is typed, and the frame after it closes, the keys are the note's alone (report 380: the
+/// note's words went into the Project's search box too). The note reads the keyboard's text, not these, so they are
+/// let go for everything else; a script's keys come after this.
+pub fn hush_keys(mut keys: ResMut<ButtonInput<KeyCode>>, dev: Res<DevMenu>, mut was: Local<bool>) {
+    let open = dev.debug.note_open;
+    if open || *was {
+        keys.reset_all();
+    }
+    *was = open;
+}
+
 /// The mouse in the view: the handles, picking (a click, or a box dragged out, as in Unity) and dragging. The panels'
 /// clicks are `ui::ui_input`'s and the camera's `ui::editor_view`'s (both run first).
 #[allow(clippy::too_many_arguments)]
@@ -5938,6 +6200,14 @@ pub fn editor_mouse(
             }
             ["view", rest @ ..] => script_view(&mut ed, play, &mut dev, camera, ui.size, rest),
             ["ids", on] => ed.show_ids = *on == "on",
+            // The panels' sizes (report 379): the Hierarchy's width, the Inspector's and the Project's height.
+            ["panels", h, i, p] => {
+                for (k, v) in [h, i, p].iter().enumerate() {
+                    if let Ok(v) = v.parse::<f32>() {
+                        ui::set_panel(k, v);
+                    }
+                }
+            }
             ["reload"] => reload(&mut ed, play, true),
             ["camera"] => new_camera(&mut ed, play, cam_t),
             ["camera", "align"] => camera_align(&mut ed, play, cam_t),
@@ -6008,6 +6278,10 @@ pub fn editor_mouse(
             ["lamp"] => new_lamp(&mut ed, play, cam_t),
             ["hazezone"] => new_haze_zone(&mut ed, play, cam_t),
             ["musiczone"] => new_music_zone(&mut ed, play, cam_t, &win),
+            ["climb", which] => match CLIMB_KINDS.iter().position(|k| climb_script_word(*k) == *which) {
+                Some(k) => new_climb(&mut ed, play, cam_t, CLIMB_KINDS[k]),
+                None => ed.say(format!("\"{which}\" isn't a climbing piece (ladder, wall, ceiling, ledge, line or anchor)")),
+            },
             ["spawner"] => new_spawner(&mut ed, play, cam_t, &win),
             ["shop"] => new_shop(&mut ed, play, cam_t),
             ["hazard"] => new_hazard(&mut ed, play, cam_t),
@@ -7179,6 +7453,7 @@ pub fn editor_draw(ed: Res<Editor>, play: Option<Res<PlayState>>, mut gizmos: Gi
             Piece::Effect(_) => EFFECT_COLOR,
             Piece::Mover(_) => MOVER_COLOR,
             Piece::MusicZone(_) => MUSIC_COLOR,
+            Piece::Climb(_) => CLIMB_COLOR,
             _ => EVENT_COLOR,
         };
         for (a, b) in piece_edges(p, play) {
@@ -7460,6 +7735,96 @@ pub fn sync_solids(
     }
 }
 
+/// A climbing piece's plain look (part 46; this build's own).
+#[derive(Component)]
+pub struct ClimbPart;
+
+/// The current world's climbing pieces without a model of their own, drawn plain in play as in the editor (this build's
+/// own looks: a ladder's rails and rungs, a climb wall's or ceiling's block with its holds, a ledge's lip and its block
+/// when solid, a grab line's rope, an anchor's ring); built again whenever they change.
+#[allow(clippy::too_many_arguments)]
+pub fn sync_climbs(
+    mut commands: Commands,
+    play: Option<Res<PlayState>>,
+    parts: Query<Entity, With<ClimbPart>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut built: Local<(u32, Vec<neopets_sim::level_edit::Climb>)>,
+    mut looks: Local<Option<[Handle<StandardMaterial>; 5]>>,
+) {
+    use neopets_sim::level_edit::ClimbKind::*;
+    let Some(play) = play else { return };
+    let w = &play.play.world;
+    let climbs: Vec<neopets_sim::level_edit::Climb> = w.user_climbs.iter().filter(|c| c.model.is_none()).copied().collect();
+    if built.0 == w.pack && built.1 == climbs {
+        return;
+    }
+    *built = (w.pack, climbs.clone());
+    for e in &parts {
+        commands.entity(e).despawn();
+    }
+    let [wood, leaf, stone, rope, metal] = looks
+        .get_or_insert_with(|| {
+            let m = |c: Color, rough: f32| StandardMaterial { base_color: c, perceptual_roughness: rough, reflectance: 0.1, ..default() };
+            [
+                materials.add(m(Color::srgb(0.55, 0.38, 0.2), 0.9)),
+                materials.add(m(Color::srgb(0.33, 0.5, 0.24), 0.95)),
+                materials.add(m(Color::srgb(0.62, 0.6, 0.55), 0.95)),
+                materials.add(m(Color::srgb(0.78, 0.68, 0.45), 0.9)),
+                materials.add(m(Color::srgb(0.7, 0.7, 0.76), 0.4)),
+            ]
+        })
+        .clone();
+    for c in &climbs {
+        let p = &c.place;
+        let rot = rotation(p);
+        let [wd, h, d] = p.size;
+        let mut part = |mesh: Mesh, local: Vec3, turn: Quat, look: &Handle<StandardMaterial>| {
+            commands.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(look.clone()), Transform::from_translation(Vec3::from(p.point(local.to_array()))).with_rotation(rot * turn), ClimbPart));
+        };
+        match c.kind {
+            Ladder => {
+                let z = d * 0.5 - 0.06;
+                for s in [-1.0, 1.0] {
+                    part(Mesh::from(Cuboid::new(0.12, h, 0.12)), Vec3::new(s * (wd * 0.5 - 0.06), h * 0.5, z), Quat::IDENTITY, &wood);
+                }
+                let mut y = 0.45;
+                while y < h - 0.1 {
+                    part(Mesh::from(Cuboid::new((wd - 0.12).max(0.1), 0.09, 0.09)), Vec3::new(0.0, y, z), Quat::IDENTITY, &wood);
+                    y += 1.25;
+                }
+            }
+            Wall | Ceiling => {
+                part(Mesh::from(Cuboid::new(wd, h, d)), Vec3::new(0.0, h * 0.5, 0.0), Quat::IDENTITY, &leaf);
+                // The holds: bars across its front (a wall's) or under it (a ceiling's), 1.25 apart, at most 40.
+                if c.kind == Wall {
+                    for k in (0..).map(|k| 0.6 + 1.25 * k as f32).take_while(|y| *y < h).take(40) {
+                        part(Mesh::from(Cuboid::new(wd * 0.9, 0.12, 0.12)), Vec3::new(0.0, k, d * 0.5 + 0.06), Quat::IDENTITY, &wood);
+                    }
+                } else {
+                    for k in (0..).map(|k| -d * 0.5 + 0.6 + 1.25 * k as f32).take_while(|z| *z < d * 0.5).take(40) {
+                        part(Mesh::from(Cuboid::new(wd * 0.9, 0.12, 0.12)), Vec3::new(0.0, -0.08, k), Quat::IDENTITY, &metal);
+                    }
+                }
+            }
+            Ledge => {
+                if c.solid {
+                    part(Mesh::from(Cuboid::new(wd, h, d)), Vec3::new(0.0, h * 0.5, 0.0), Quat::IDENTITY, &stone);
+                }
+                part(Mesh::from(Cuboid::new(wd, 0.22, 0.4)), Vec3::new(0.0, h - 0.11, d * 0.5 - 0.15), Quat::IDENTITY, &wood);
+            }
+            Line => {
+                let r = (wd * 0.5).max(0.05);
+                part(Mesh::from(Cylinder::new(r, d)), Vec3::new(0.0, 0.0, d * 0.5), Quat::from_rotation_x(std::f32::consts::FRAC_PI_2), &rope);
+            }
+            Anchor => {
+                part(Mesh::from(Torus::new(0.3, 0.55)), Vec3::ZERO, Quat::from_rotation_x(std::f32::consts::FRAC_PI_2), &metal);
+                part(Mesh::from(Sphere::new(0.22)), Vec3::ZERO, Quat::IDENTITY, &metal);
+            }
+        }
+    }
+}
+
 /// Where a solid's drawn part stands: a box's middle, or the place of the others (their meshes start at their bottom).
 fn solid_transform(s: &Solid) -> Transform {
     let at = match s.shape {
@@ -7640,8 +8005,8 @@ fn script_view(ed: &mut Editor, play: &crate::play::Play, dev: &mut DevMenu, cam
             let p = camera.clip_from_view();
             let (th, tv) = (1.0 / p.x_axis.x.abs().max(1e-3), 1.0 / p.y_axis.y.abs().max(1e-3));
             let size = size.max(Vec2::ONE);
-            let (x0, x1) = (ui::HIER_W / size.x * 2.0 - 1.0, (size.x - ui::INSP_W) / size.x * 2.0 - 1.0);
-            let (y0, y1) = (1.0 - (size.y - ui::STATUS_H - ui::PROJ_H) / size.y * 2.0, 1.0 - (ui::TOOLBAR_H + ui::TAB_H) / size.y * 2.0);
+            let (x0, x1) = (ui::hier_w() / size.x * 2.0 - 1.0, (size.x - ui::insp_w()) / size.x * 2.0 - 1.0);
+            let (y0, y1) = (1.0 - (size.y - ui::STATUS_H - ui::proj_h()) / size.y * 2.0, 1.0 - (ui::TOOLBAR_H + ui::TAB_H) / size.y * 2.0);
             let (mx, my) = ((x0 + x1) * 0.5, (y0 + y1) * 0.5);
             // Straight down as near as the free camera turns (+x to the right, +z down the picture), or from the +z
             // side at a slant.
@@ -7693,6 +8058,8 @@ pub struct ScriptRun {
     next: Option<f32>,
     load: Option<(u32, f32)>,
     held: Vec<KeyCode>,
+    /// A double click's next presses and releases of the left button, one a frame (`double`).
+    clicks: Vec<bool>,
     quit_at: Option<f32>,
     over: bool,
 }
@@ -7751,6 +8118,11 @@ pub fn editor_script(
     }
     for k in run.held.drain(..) {
         keys.release(k);
+    }
+    match run.clicks.pop() {
+        Some(true) => mouse.press(MouseButton::Left),
+        Some(false) => mouse.release(MouseButton::Left),
+        None => {}
     }
     let now = time.elapsed_secs();
     if let Some(t) = run.quit_at {
@@ -8084,6 +8456,20 @@ pub fn editor_script(
             }
             _ => println!("script: sound play BANK CUE (a bank is 347 to 490)"),
         },
+        // Part 47: an item used as the quick panel uses it (`screen`: the item screen's use, its refusal cue with it),
+        // and the party as it stands.
+        ["use", id, rest @ ..] => match id.parse::<u16>() {
+            Ok(id) if rest.first() == Some(&"screen") => {
+                play.item_command(&crate::menus::Command::UseItem(id));
+                println!("script: used item {id} from the item screen: {} ({:?} held)", play.last_pickup, play.state.items.get(&id));
+            }
+            Ok(id) => {
+                play.diag_use(id);
+                println!("script: used item {id}: {} ({:?} held)", play.last_pickup, play.state.items.get(&id));
+            }
+            Err(_) => println!("script: use ITEM [screen]"),
+        },
+        ["party"] => println!("script: party: {}", play.party_report()),
         ["characters"] => {
             let all = play.characters_here();
             println!("script: {} characters in world {} ({})", all.len(), play.world.pack, play.added_states());
@@ -8144,6 +8530,11 @@ pub fn editor_script(
         }
         ["down"] => mouse.press(MouseButton::Left),
         ["up"] => mouse.release(MouseButton::Left),
+        // A double click where the cursor is: down and up now and again over the next frames.
+        ["double"] => {
+            mouse.press(MouseButton::Left);
+            run.clicks = vec![false, true, false];
+        }
         _ => ed.test_do.push(line.clone()),
     }
 }

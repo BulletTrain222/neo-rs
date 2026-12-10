@@ -199,6 +199,15 @@ pub struct World {
     pub user_model_ids: Vec<(u32, bool)>,
     /// How many of `ambients` are the world's own (the points' looping sounds come after them).
     pub own_ambients: Option<usize>,
+    /// How many of `panels`, `rails`, `grab_lines` and `aim_targets` are the world's own: the level's climbing pieces'
+    /// records come after them (docs/EDITOR-ROADMAP.md part 46).
+    pub own_climbs: Option<[usize; 4]>,
+    /// The level's climbing pieces; their ledges as frame records of this build's patch `USER_EDGES` (entry the id of
+    /// the first piece of the ledges joined to it, own its place in this list from 1, its links the same way), met as
+    /// the world's own are; and the boxes of the solid ones, met and stood on as the solids are (not drawn as solids).
+    pub user_climbs: Vec<neopets_sim::level_edit::Climb>,
+    pub user_edges: Vec<ground::FrameRecord>,
+    pub climb_solids: Vec<neopets_sim::level_edit::Solid>,
     /// The level's music and sounds (docs/EDITOR-ROADMAP.md part 41): its music zones; the music an event chose for the
     /// rest of the visit (None: the level's own); the looping sounds events started (bank, cue, point); the points
     /// whose own looping sound an event stopped; for each of the points' looping sounds after the world's own
@@ -520,6 +529,10 @@ impl World {
             added_posed: Default::default(),
             user_model_ids: Vec::new(),
             own_ambients: None,
+            own_climbs: None,
+            user_climbs: Vec::new(),
+            user_edges: Vec::new(),
+            climb_solids: Vec::new(),
             user_music_zones: Vec::new(),
             event_music: None,
             user_loops: Vec::new(),
@@ -738,6 +751,10 @@ impl World {
             added_posed: Default::default(),
             user_model_ids: Vec::new(),
             own_ambients: None,
+            own_climbs: None,
+            user_climbs: Vec::new(),
+            user_edges: Vec::new(),
+            climb_solids: Vec::new(),
             user_music_zones: Vec::new(),
             event_music: None,
             user_loops: Vec::new(),
@@ -1054,19 +1071,28 @@ impl World {
     /// not looping or playing once (SPEC-0033 Behavior 49 gate 2: states 0 and 2 offer no edge; a
     /// deactivated object has none; SPEC-0028 section 7.2).
     fn edge_frames(&self, x: f32, z: f32) -> Vec<ground::FrameRecord> {
-        let Some(g) = &self.ground else { return Vec::new() };
-        let mut v = g.frames_at(x, z);
-        v.extend(
-            g.object_frames_world(x, z, &|o| self.owner_poses.get(&o).copied())
-                .into_iter()
-                .filter(|(o, _)| self.object_anims.get(*o).is_some_and(|a| !matches!(a.state, 0 | 2)))
-                .map(|(_, f)| f),
-        );
+        let mut v = Vec::new();
+        if let Some(g) = &self.ground {
+            v = g.frames_at(x, z);
+            v.extend(
+                g.object_frames_world(x, z, &|o| self.owner_poses.get(&o).copied())
+                    .into_iter()
+                    .filter(|(o, _)| self.object_anims.get(*o).is_some_and(|a| !matches!(a.state, 0 | 2)))
+                    .map(|(_, f)| f),
+            );
+        }
+        // The level's ledges (part 46) after them.
+        v.extend(self.user_edges_near(x, z));
         v
     }
 
     /// A record's link (next or previous), in world space for an object-owned record.
     fn edge_link(&self, r: &ground::FrameRecord, next: bool) -> Option<ground::FrameRecord> {
+        // A ledge of the level's (part 46): its links are places in `user_edges` from 1.
+        if r.patch == USER_EDGES {
+            let k = if next { r.next } else { r.prev };
+            return k.checked_sub(1).and_then(|k| self.user_edges.get(k as usize)).copied();
+        }
         let g = self.ground.as_ref()?;
         let l = g.frame_link(r, next)?;
         if r.patch == 0 {
@@ -1152,7 +1178,7 @@ impl World {
     pub fn probe(&self, x: f32, z: f32, c: f32) -> ProbeHit {
         let hit = self.probe_land(x, z, c);
         // The level editor's solids: the highest top at or under the ceiling, if above the level's.
-        let top = self.user_solids.iter().filter_map(|s| s.top(x, z, c)).fold(None, |best: Option<(f32, [f32; 3])>, t| if best.is_some_and(|b| b.0 >= t.0) { best } else { Some(t) });
+        let top = self.user_solids.iter().chain(&self.climb_solids).filter_map(|s| s.top(x, z, c)).fold(None, |best: Option<(f32, [f32; 3])>, t| if best.is_some_and(|b| b.0 >= t.0) { best } else { Some(t) });
         let hit = match top {
             Some((height, normal)) if !hit.found || height > hit.height => ProbeHit { height, normal, kind: None, found: true, respawn: None, surface: None, zone: None, patch: None, overlay: None },
             _ => hit,
@@ -1468,6 +1494,7 @@ impl World {
         // `probe_land`; and the ground paint.
         self.user_rocks = if quests::is_user_world(self.pack) { neopets_sim::level_edit::rock_boxes(self.land()) } else { Vec::new() };
         self.user_boxes.extend(self.user_rocks.iter().copied());
+        self.apply_climbs(edits);
         // A user's flat world's navigation meshes are made from its pieces (part 42; play/user_nav.rs).
         self.user_nav.set(self.flat_land().is_some().then(|| neopets_sim::navbuild::Source::of(edits)));
         self.user_paints = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Paint(x) = p { Some((id, *x)) } else { None }).collect();
@@ -1556,6 +1583,71 @@ impl World {
                 }
             }
         }
+    }
+
+    /// The level's climbing pieces (docs/EDITOR-ROADMAP.md part 46), given to the game's climbing code as a disc world's
+    /// records are (`level_edit::climb_records`): their type-10 records, ladders, grab lines and aim targets after the
+    /// world's own, their ledges' frame records, and the solid ones' boxes after the rocks.
+    fn apply_climbs(&mut self, edits: &neopets_sim::level_edit::Edits) {
+        use neopets_sim::level_edit::Piece;
+        let own = *self.own_climbs.get_or_insert([self.panels.len(), self.rails.len(), self.grab_lines.len(), self.aim_targets.len()]);
+        let records = neopets_sim::level_edit::climb_records(edits);
+        self.panels.truncate(own[0]);
+        self.panels.extend(records.panels.iter().map(|(_, p)| neopets_sim::climb::Panel { links: p.links.map(|l| l.map(|k| k + own[0])), ..*p }));
+        self.rails.truncate(own[1]);
+        self.rails.extend(records.panels.iter().filter(|(_, p)| p.kind == -3).map(|(_, p)| neopets_sim::ladder::Rail { normal: p.normal, u: p.u, v: p.v, lu: p.lu, lv: p.lv }));
+        self.grab_lines.truncate(own[2]);
+        self.grab_lines.extend(records.lines.iter().map(|(_, l)| *l));
+        self.aim_targets.truncate(own[3]);
+        self.aim_targets.extend(records.anchors.iter().map(|(_, a)| neopets_sim::rope::Target { point: *a, active: true }));
+        // A ledge's entry is the first piece of its chain (records joined by links share an entry, as a model set's do).
+        let first = |mut k: usize| {
+            for _ in 0..records.edges.len() {
+                match records.edges[k].3 {
+                    Some(p) if p != k => k = p,
+                    _ => break,
+                }
+            }
+            records.edges[k].0
+        };
+        self.user_edges = records
+            .edges
+            .iter()
+            .enumerate()
+            .map(|(k, (_, e, next, prev))| ground::FrameRecord {
+                kind: e.kind,
+                gate: 0,
+                start: e.start,
+                face: e.face,
+                run: e.run,
+                top: e.top,
+                length: e.length,
+                height: e.height,
+                surface: 0,
+                patch: USER_EDGES,
+                entry: first(k),
+                own: k as u32 + 1,
+                next: next.map_or(0, |n| n as u32 + 1),
+                prev: prev.map_or(0, |n| n as u32 + 1),
+            })
+            .collect();
+        self.user_climbs = edits.pieces.values().filter_map(|p| if let Piece::Climb(c) = p { Some(*c) } else { None }).collect();
+        self.climb_solids = self.user_climbs.iter().filter_map(|c| c.solid_box()).collect();
+        self.user_boxes.extend(self.climb_solids.iter().flat_map(|s| s.boxes()));
+    }
+
+    /// The level's ledges (part 46) whose edge passes within 4.0 of (x, z) across the ground, as the cell of (x, z) lists
+    /// a disc world's.
+    fn user_edges_near(&self, x: f32, z: f32) -> impl Iterator<Item = ground::FrameRecord> + '_ {
+        self.user_edges
+            .iter()
+            .filter(move |r| {
+                let (dx, dz) = (r.run[0] * r.length, r.run[2] * r.length);
+                let (px, pz) = (x - r.start[0], z - r.start[2]);
+                let t = ((px * dx + pz * dz) / (dx * dx + dz * dz).max(1e-6)).clamp(0.0, 1.0);
+                (px - t * dx).hypot(pz - t * dz) < 4.0
+            })
+            .copied()
     }
 
     /// The push boxes the hero and the camera meet: the world's own (under its collision mask) and
@@ -5917,7 +6009,7 @@ impl Play {
                         self.last_swap = format!("script: NeedHeroAlive({hero}) revived the partner on tick {}", self.ticks);
                     }
                 }
-                Action::SwitchHero { hero, effects, flash } => self.script_switch(hero, effects, flash),
+                Action::SwitchHero { hero, effects, flash } => self.switch_hero(hero, effects, flash),
                 Action::ActivateHero { hero, locator, block, fade, cue } => {
                     if let Some(&e) = self.world.entries.get(locator) {
                         self.arrive(e);
@@ -8344,6 +8436,14 @@ impl Play {
         self.request_switch(false, effects, flash);
     }
 
+    /// SwitchHero itself (SPEC-0053 3.2): the request (`script_switch`), then the party's weapon-drawn flag cleared on
+    /// every call, also when it made no request (the sheathe sound when it was set). A disc script's and a level's
+    /// `switch` (part 47).
+    pub(crate) fn switch_hero(&mut self, hero: i32, effects: bool, flash: bool) {
+        self.script_switch(hero, effects, flash);
+        self.set_weapon_drawn(false);
+    }
+
     /// TriggerActStart(stage) (SPEC-0053 3.7): the swap mode, the hero (stage 1 by a normal
     /// switch request, stages 2 and 3 selected directly with no task and both heroes placed at
     /// the world's entry record 0), the story flag and the heal of the heroes in the mask (hit
@@ -9763,7 +9863,8 @@ impl Play {
     /// this build).
     fn drop_check(&mut self) -> bool {
         use neopets_sim::ledge::{self, Ledge};
-        if self.world.ground.is_none() {
+        // A user's world with no ground of the disc has only its climbing pieces' records (part 46).
+        if self.world.ground.is_none() && self.world.user_edges.is_empty() && self.world.panels.is_empty() {
             return false;
         }
         let (hero, f, v, state) = (self.player.loco.position(), self.player.loco.facing, self.player.loco.body.velocity, self.player.loco.state);
@@ -10202,7 +10303,7 @@ impl Play {
     /// one and its links, within reach r with its wall span over the feet (2H band). It blocks unless it
     /// has the held record's entry and its start lies within 4.0 of the held start. No model set blocks.
     fn edge_obstacle(&self, q: [f32; 3]) -> bool {
-        if self.world.ground.is_none() {
+        if self.world.ground.is_none() && self.world.user_edges.is_empty() {
             return true;
         }
         let Some(held) = self.player.ledge_record.as_ref() else { return false };
@@ -19186,6 +19287,30 @@ impl Play {
             self.apply(&actions);
             return;
         }
+        // Part 47: a level's `used ... instead` event that can run takes the use as a use hook does (nothing is used or
+        // taken) and runs; a use that goes through (one taken) sets its plain `used` events off.
+        if self.user_use_hooked(id) {
+            self.happened.push(neopets_sim::level_edit::Happening::Used { item: id as u32, instead: true });
+            self.last_pickup = format!("use of item {id} taken by a used event of {} on tick {}", self.world.pack, self.ticks);
+            if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+                println!("      USED item {id} on tick {}: taken by the level (nothing used)", self.ticks);
+            }
+            return;
+        }
+        let before = self.state.items.get(&id).copied().unwrap_or(0);
+        self.use_item_apply(id);
+        let left = self.state.items.get(&id).copied().unwrap_or(0);
+        if left < before {
+            self.happened.push(neopets_sim::level_edit::Happening::Used { item: id as u32, instead: false });
+            if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+                println!("      USED item {id} on tick {}: {left} left", self.ticks);
+            }
+        }
+    }
+
+    /// The use past the use-request gate (SPEC-0021 Using an equipped item): the revive, the Starlight, the buffs, the
+    /// cure and the heals, each taking one when it goes through.
+    fn use_item_apply(&mut self, id: u16) {
         // SPEC-0053 3.8 b: the Potion of Revival (item 50), in mode 2 with the partner dead,
         // heals the partner to its maximum and requests a switch to it (extra flag set).
         if id == 50 {
@@ -22790,7 +22915,7 @@ impl Play {
                     ground.is_none_or(|g| rp::sight_samples(l).iter().all(|&k| {
                         let q = add(from, scale(d, k / l));
                         !g.frames_at(q[0], q[2]).iter().any(|r| r.crossed_by(from, end))
-                    }))
+                    })) && !self.world.user_edges.iter().any(|r| r.crossed_by(from, end))
                 };
                 let pick = rp::scan(targets, eye, f, |i| sight(targets[i].point));
                 for (i, t) in self.world.aim_targets.iter().enumerate() {
@@ -23314,7 +23439,7 @@ impl Play {
             Some((plane(n), plane(u), plane(v)))
         };
         for (k, r) in rest.rails.iter().enumerate() {
-            if let Some(o) = rest.rail_owner[k] {
+            if let Some(o) = rest.rail_owner.get(k).copied().flatten() {
                 world.rails[k] = match place(r.normal, r.u, r.v, o) {
                     Some((normal, u, v)) => neopets_sim::ladder::Rail { normal, u, v, ..*r },
                     None => neopets_sim::ladder::Rail { lu: -200.0, ..*r },
@@ -23322,7 +23447,7 @@ impl Play {
             }
         }
         for (k, r) in rest.panels.iter().enumerate() {
-            if let Some(o) = rest.panel_owner[k] {
+            if let Some(o) = rest.panel_owner.get(k).copied().flatten() {
                 world.panels[k] = match place(r.normal, r.u, r.v, o) {
                     Some((normal, u, v)) => neopets_sim::climb::Panel { normal, u, v, ..*r },
                     None => neopets_sim::climb::Panel { lu: -200.0, ..*r },
@@ -24980,6 +25105,11 @@ impl Play {
                         }
                     }
                 }
+                // The level's ledges (part 46): their frame records are walls as the world's own are.
+                if wall_contact && !world.user_edges.is_empty() {
+                    let w: Vec<WallEdge> = world.user_edges_near(p[0], p[2]).map(|f| WallEdge { face: f.face, run: f.run, top: f.top, length: f.length, height: f.height, kind: f.kind }).collect();
+                    contact::resolve_hero_walls(p, vel, &w, contact::HERO_RADIUS, hero_at);
+                }
                 // SPEC-0018 Zero-radius contact of a character, after the frame records (list A):
                 // each flat rectangle wall of the world (kinds 4 and 7, third extent 0 or less,
                 // class bit 0 or 6 and not bit 1, its gate mask passing the world word) that
@@ -25070,8 +25200,17 @@ impl Play {
                     // face sets the floor flag, so a box top holds the hero (user report 100).
                     box_floor |= contact::resolve_floor_retry(p, &world.boxes, contact::HERO_RADIUS, lead).1;
                     // The level editor's solids (docs/LEVEL-EDITOR.md), after the world's own.
-                    // A side less than `STEP_OVER` high is walked onto.
-                    box_floor |= neopets_sim::level_edit::resolve_solids(p, &world.user_boxes, contact::HERO_RADIUS, lead).1;
+                    // A side less than `STEP_OVER` high is walked onto. On a ledge (states 30, 35, 37
+                    // and 47) the climbing pieces' own solid boxes (part 46) are left out: their edge
+                    // is his wall then, as a disc ledge's frame record is, and a box top under his
+                    // feet would end the drop into the hang at once (this build's choice).
+                    if matches!(hero_state, 30 | 35 | 37 | 47) && !world.climb_solids.is_empty() {
+                        let climbs: Vec<BoxShape> = world.climb_solids.iter().flat_map(|s| s.boxes()).collect();
+                        let kept: Vec<BoxShape> = world.user_boxes.iter().filter(|b| !climbs.contains(b)).copied().collect();
+                        box_floor |= neopets_sim::level_edit::resolve_solids(p, &kept, contact::HERO_RADIUS, lead).1;
+                    } else {
+                        box_floor |= neopets_sim::level_edit::resolve_solids(p, &world.user_boxes, contact::HERO_RADIUS, lead).1;
+                    }
                     // The intact breakables' boxes (`breakable_boxes`), with the hero's own
                     // radius; a contact also reports the volume's trigger number, as a breakable
                     // cylinder's does.
@@ -27395,6 +27534,14 @@ impl Play {
     /// (its type-1001 key looked up in the value table; 193, the default row, when absent), the
     /// run-time flag, and the stream step with the ceiling trunc(Cap x Sound-effects gain). The
     /// options' gains apply through `self.options`.
+    /// The music controller while the level editor is open (report 381): the game is paused then, but a World's or a
+    /// music zone's music changed in the editor is heard at once, its stream too, as in play.
+    pub(crate) fn editor_music(&mut self) {
+        self.music_step();
+        let finished = std::mem::take(&mut self.sound_finished);
+        self.sound.update(&finished);
+    }
+
     fn music_step(&mut self) {
         // The music the level chooses now (part 41): an event's, a music zone's, else the world's own.
         let (music, off, from) = self.music_choice();
@@ -28884,7 +29031,7 @@ impl Play {
             Command::UseItem(id) => {
                 // SPEC-0021 Use-request gate item 3: the item screen plays the refusal cue for a
                 // diverted use.
-                if level::on_hero_use_item(self.script_pack(self.world.pack), &mut self.state.clone()).is_some() {
+                if level::on_hero_use_item(self.script_pack(self.world.pack), &mut self.state.clone()).is_some() || self.user_use_hooked(id) {
                     self.cue(0xA2);
                 }
                 // A consumable the dispatch refuses requests cue 0xA2 twice in the pass: the
@@ -30047,8 +30194,11 @@ struct Bolt {
     arrival: i32,
 }
 
+/// The patch id of the level's ledges' frame records (part 46; this build's own marker, not a patch of the disc's).
+const USER_EDGES: i32 = i32::MIN;
+
 /// The ladders and climb records of a world at rest, and the placed object that lists each one's group
-/// (SPEC-0028 section 7.2; R-0226).
+/// (SPEC-0028 section 7.2; R-0226). The level's climbing pieces' records after the world's own have no owner.
 struct ClimbRest {
     rails: Vec<neopets_sim::ladder::Rail>,
     panels: Vec<neopets_sim::climb::Panel>,

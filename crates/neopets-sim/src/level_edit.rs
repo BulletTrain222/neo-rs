@@ -434,6 +434,11 @@ pub enum Trigger {
     /// A minigame (part 39), by its id, ends won, or lost.
     Won(u32),
     Lost(u32),
+    /// The hero uses an item (part 47): any, or that item, from the quick panel or the item screen, and the game's use
+    /// goes through (one is taken). With `instead`, while the event can run it takes the use as a level script's use
+    /// hook takes it (SPEC-0021 Use-request gate, items 2 and 3): nothing is used or taken (the item screen plays its
+    /// refusal cue 0xA2), and the event runs.
+    Used { item: Option<u32>, instead: bool },
     /// The hero presses Square in the event's area (part 50; this build's own): while he stands in it and the event
     /// can run, these words are the HUD's Square caption (SPEC-0023 sections 30 and 33), as the game's own prompts show
     /// theirs.
@@ -552,6 +557,9 @@ pub enum Test {
     Clock { op: Op, s: i32 },
     /// A minigame's score (part 39; `GameKind` says what each counts).
     Score { id: u32, op: Op, n: i32 },
+    /// The element of the Mote in one of the played hero's Mote words (part 47; SPEC-0021 Equipment slots: 0 armour,
+    /// 1 shield, 2 weapon), 1 to 7 (`ELEMENTS`), or 0: the word is empty.
+    Mote { word: u8, element: u8 },
 }
 
 /// What an event does, in order.
@@ -678,6 +686,23 @@ pub enum Action {
     /// SetHeroStatus (SPEC-0057 Behavior 7): the hero's status `code` for `seconds` (-1: its own length; 0 ends it),
     /// through the hero's own method, so his immunities block it.
     Status { code: u8, seconds: i32 },
+    /// SwitchHero(h, a, b) (SPEC-0053 3.2 and 3.3; part 47): a switch request to `hero` (0 Tor, 1 Roberta), none when
+    /// he is played already; the swap mode and a dead partner refuse it as they refuse any. `effects` is the first
+    /// flag (sound 0xB0 and the three swap effects), `fade` the second (the white fade out and back). The party's
+    /// weapon-drawn flag clears either way.
+    Switch { hero: u32, effects: bool, fade: bool },
+    /// SetHeroSwapMode (SPEC-0053 3.1; part 47): 0 keeps Tor played, 1 Roberta, 2 lets the player switch both ways, 3
+    /// refuses every switch (`SWAP_WORDS`; the game's mode 5 refuses as 3 does, and 4 is never written).
+    Swap(u32),
+    /// A Mote put into one of a hero's Mote words (part 47; SPEC-0021 Equipment slots: 0 armour, 1 shield, 2 weapon) as
+    /// the Mote picker equips it (Second quick panel, steps 12 to 16): only when it is held, the shield word only with
+    /// a shield and the weapon word only with a weapon; cue 0xA3, and the word's HUD panel shows. `mote` None empties
+    /// the word (cue 0xA4 when it held one). `hero` None is the hero played.
+    Equip { mote: Option<u32>, word: u8, hero: Option<u32> },
+    /// A Mote's charge, its held count (part 47; SPEC-0021 Mote charge), changed by `n`: above 0 added as a script's
+    /// give adds a count; below 0 used as an attack uses it (SPEC-0036 Mote charge use: using all that is left takes
+    /// the Mote, and empties every word that holds it). `mote` names it; None is the one in the played hero's `word`.
+    Charge { mote: Option<u32>, word: u8, n: i32 },
     /// KillCurrentHero (SPEC-0055 section 6): the hero dies as a script kills him (died events don't run).
     Kill,
     /// The hero's control given back (`true`) or taken: held where he stands, as GrabHeroControl holds him, until
@@ -1158,6 +1183,7 @@ pub enum Piece {
     Effect(Effect),
     Game(Game),
     MusicZone(MusicZone),
+    Climb(Climb),
     Mover(Mover),
     Book(BookStation),
     Sign(Sign),
@@ -1193,6 +1219,7 @@ impl Piece {
             Piece::Effect(x) => &x.place,
             Piece::Game(x) => &x.place,
             Piece::MusicZone(x) => &x.place,
+            Piece::Climb(x) => &x.place,
             Piece::Mover(x) => &x.place,
             Piece::Book(x) => &x.place,
             Piece::Sign(x) => &x.place,
@@ -1227,6 +1254,7 @@ impl Piece {
             Piece::Effect(x) => &mut x.place,
             Piece::Game(x) => &mut x.place,
             Piece::MusicZone(x) => &mut x.place,
+            Piece::Climb(x) => &mut x.place,
             Piece::Mover(x) => &mut x.place,
             Piece::Book(x) => &mut x.place,
             Piece::Sign(x) => &mut x.place,
@@ -1287,7 +1315,9 @@ pub enum ChestShot {
 /// broken in the saved game, otherwise it is whole again when the world is entered again. With `after`, it is a
 /// later stage of a chain, as the game's switch groups chain their breakables (SPEC-0048 Switch groups): not drawn
 /// and not hit until breakable `after` breaks, then shown at once and breakable 0.4 s later. One that another names
-/// in its `after` takes a hit as the chain hook does: it breaks with no cue and no push.
+/// in its `after` takes a hit as the chain hook does: it breaks with no cue and no push. With `element` (part 47) its
+/// element class is set: an element gate, broken only by an attack of that Mote's kind (SPEC-0048 Break routes,
+/// step 2).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Breakable {
     pub pack: u32,
@@ -1296,6 +1326,9 @@ pub struct Breakable {
     pub reward: Reward,
     pub once: bool,
     pub after: Option<u32>,
+    /// Its element class (SPEC-0048 +0x5E): 0 any attack acts on it, 1 to 6 only one of that Mote kind (`ELEMENTS`);
+    /// None keeps the disc breakable's own.
+    pub element: Option<u8>,
 }
 
 /// The shapes a hill can have: a round hill, a hill with a flat top, a round dip, a pit with a flat bottom; and from
@@ -2284,6 +2317,140 @@ fn read_music_zone(c: &mut Cursor) -> Result<MusicZone, String> {
     Ok(MusicZone { place, tune })
 }
 
+/// A climbing piece (docs/EDITOR-ROADMAP.md part 46): one of the game's climbables, given to the game's own climbing code
+/// as the records a disc world gives it (SPEC-0033 Behaviors 9, 13, 22A, 37, 49 and 51; `climb_records`). Its place is
+/// a box as a solid box's (`at` the middle of its bottom, `size` its width, height and depth, its front its own +z),
+/// except a grab line's (`at` its start; it runs along its own z for the size's depth, as thick as its width) and an
+/// anchor's (`at` the point). `solid`: its box is also met and stood on as a solid box is (not drawn as one). `model`: an
+/// added model (or scenery) is its look; without one it is drawn plain. Both looks are this build's own.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Climb {
+    pub place: Place,
+    pub kind: ClimbKind,
+    pub solid: bool,
+    pub model: Option<u32>,
+}
+
+/// What a climbing piece is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClimbKind {
+    /// A ladder (SPEC-0033 Behaviors 13 and 22, state 41): its front face a type-10 record of type -3, climbed rung by
+    /// rung (rungs 0.45 + 1.25 k up it) and off its top, with the box's top as the face's top record.
+    Ladder,
+    /// A climb wall (SPEC-0033 Behaviors 22A and 51, state 21): its front face a type-10 record of type -2, and its top
+    /// face another above it (left out where another climb wall stands on it in the same plane).
+    Wall,
+    /// A climb ceiling (`climbwall ID ceiling`): the box's bottom face a type-10 record of type -2 facing down, hung from
+    /// in a jump and crossed hand over hand (the ceiling grab of Behavior 22A; state 21's sub-modes 18 and 4).
+    Ceiling,
+    /// A ledge (SPEC-0033 Behaviors 37, 49 and 51; states 30, 35, 37 and 47): the top edge of the box's front face a
+    /// frame record of type 0 (SPEC-0018 Climb and hang data), hung from, shimmied along and climbed onto; ledges whose
+    /// ends meet are joined (links 1 and 3).
+    Ledge,
+    /// A grab line (SPEC-0033 Behavior 9, state 28): a line cylinder taken hold of in a jump and slid along to its end.
+    Line,
+    /// A Rope Gun anchor (SPEC-0033 State 27; SPEC-0030 row 126): an aim target the Rope Gun (item 36) fires at.
+    Anchor,
+}
+
+/// The words that start a climbing piece's line.
+pub const CLIMB_WORDS: [&str; 5] = ["ladder", "climbwall", "ledge", "grabline", "anchor"];
+/// A climbing piece's size when its line gives none: a ladder twice the climb's 0.8 along it wide (SPEC-0033 Behavior
+/// 13's mount puts the hero 0.8 along U), a wall, a ceiling, a ledge's block and a grab line (0.25 thick, 20 long).
+pub const LADDER_SIZE: [f32; 3] = [1.6, 6.0, 0.5];
+pub const CLIMB_WALL_SIZE: [f32; 3] = [6.0, 8.0, 2.0];
+pub const CEILING_SIZE: [f32; 3] = [6.0, 1.0, 6.0];
+pub const LEDGE_SIZE: [f32; 3] = [6.0, 5.0, 2.0];
+pub const LINE_SIZE: [f32; 3] = [0.5, 0.5, 20.0];
+
+impl ClimbKind {
+    pub fn word(self) -> &'static str {
+        match self {
+            ClimbKind::Ladder => "ladder",
+            ClimbKind::Wall | ClimbKind::Ceiling => "climbwall",
+            ClimbKind::Ledge => "ledge",
+            ClimbKind::Line => "grabline",
+            ClimbKind::Anchor => "anchor",
+        }
+    }
+
+    /// Its size when its line gives none.
+    pub fn size(self) -> [f32; 3] {
+        match self {
+            ClimbKind::Ladder => LADDER_SIZE,
+            ClimbKind::Wall => CLIMB_WALL_SIZE,
+            ClimbKind::Ceiling => CEILING_SIZE,
+            ClimbKind::Ledge => LEDGE_SIZE,
+            ClimbKind::Line => LINE_SIZE,
+            ClimbKind::Anchor => [1.0; 3],
+        }
+    }
+
+    /// Whether it is a box (a ladder, wall, ceiling or ledge), which may be `solid`.
+    pub fn is_box(self) -> bool {
+        matches!(self, ClimbKind::Ladder | ClimbKind::Wall | ClimbKind::Ceiling | ClimbKind::Ledge)
+    }
+}
+
+impl Climb {
+    /// Its settings as its line writes them between its id and its place.
+    pub fn settings(&self) -> String {
+        let mut s = String::new();
+        if self.kind == ClimbKind::Ceiling {
+            s.push_str(" ceiling");
+        }
+        if self.solid {
+            s.push_str(" solid");
+        }
+        if let Some(m) = self.model {
+            let _ = write!(s, " model {m}");
+        }
+        s.trim_start().to_string()
+    }
+
+    /// Its box as a solid's, when it is `solid` (met and stood on; the app does not draw it as a solid).
+    pub fn solid_box(&self) -> Option<Solid> {
+        (self.solid && self.kind.is_box()).then_some(Solid { shape: Shape::Box, place: self.place, invisible: true })
+    }
+}
+
+/// A climbing piece's line after its id (`word` its kind): `ceiling` (a climb wall's), `solid`, `model ID`, then its
+/// place (its kind's size if none is given; an anchor's is 1 by 1 by 1).
+fn read_climb(c: &mut Cursor, word: &str) -> Result<Climb, String> {
+    let mut kind = match word {
+        "ladder" => ClimbKind::Ladder,
+        "climbwall" => ClimbKind::Wall,
+        "ledge" => ClimbKind::Ledge,
+        "grabline" => ClimbKind::Line,
+        _ => ClimbKind::Anchor,
+    };
+    let (mut solid, mut model) = (false, None);
+    loop {
+        match c.peek_bare() {
+            Some("ceiling") if matches!(kind, ClimbKind::Wall | ClimbKind::Ceiling) => {
+                c.at += 1;
+                kind = ClimbKind::Ceiling;
+            }
+            Some("solid") if kind.is_box() => {
+                c.at += 1;
+                solid = true;
+            }
+            Some("model") => {
+                c.at += 1;
+                model = Some(c.number("the added model's id")?);
+            }
+            _ => break,
+        }
+    }
+    let sized = c.words[c.at..].iter().any(|w| matches!(w, Word::Bare(b) if b == "size"));
+    let mut place = c.place()?;
+    if !sized || kind == ClimbKind::Anchor {
+        place.size = kind.size();
+    }
+    c.end()?;
+    Ok(Climb { place, kind, solid, model })
+}
+
 /// A book station (docs/EDITOR-ROADMAP.md part 50): one of the game's book stations (SPEC-0035 section 6.1), holding
 /// book value `book` (1 to `BOOK_MOST`; the reader opens book record `book` - 1 of SPEC-0024). It stands as the game's
 /// stations stand, a kind-3 upright cylinder volume with flag word 0x0040, `size[0]` across and `size[1]` high from
@@ -2526,6 +2693,36 @@ pub const STATUS_NAMES: [(&str, u8); 12] = [
     ("regen", 12),
     ("magic", 13),
 ];
+
+/// The Motes' elements by name (part 47), by kind: 0 none, then SPEC-0021 Motes and elements' kinds 1 to 7, each by
+/// a word of its label. A breakable's element class (SPEC-0048 +0x5E) is 0 (`any`) or 1 to 6; the `mote` test's
+/// kind 0 is an empty word (`none`).
+pub const ELEMENTS: [&str; 8] = ["any", "fire", "leaf", "light", "water", "wind", "shadow", "nova"];
+/// The Motes (SPEC-0021 Motes and elements: item ids 160 to 173).
+pub const MOTES: (u32, u32) = (160, 173);
+/// A hero's three Mote words (SPEC-0021 Equipment slots) by name: 0 the armour Mote, 1 the shield Mote, 2 the weapon
+/// Mote.
+pub const MOTE_WORDS: [&str; 3] = ["armour", "shield", "weapon"];
+/// The swap modes a level can set, by name (SPEC-0053 3.1: 0 Tor only, 1 Roberta only, 2 either, 3 neither).
+pub const SWAP_WORDS: [&str; 4] = ["tor", "roberta", "free", "locked"];
+/// The most charge a `charge` action adds or uses at once.
+pub const CHARGE_MOST: i32 = 9999;
+
+pub fn is_mote(id: u32) -> bool {
+    (MOTES.0..=MOTES.1).contains(&id)
+}
+
+/// An element's kind by its word (`any` and `none` are 0).
+pub fn element_kind(w: &str) -> Option<u8> {
+    if w == "none" {
+        return Some(0);
+    }
+    ELEMENTS.iter().position(|e| *e == w).map(|k| k as u8)
+}
+
+pub fn element_name(k: u8) -> &'static str {
+    ELEMENTS.get(k as usize).copied().unwrap_or("any")
+}
 
 pub fn status_name(code: u8) -> &'static str {
     STATUS_NAMES.iter().find(|s| s.1 == code).map_or("poison", |s| s.0)
@@ -3530,6 +3727,11 @@ pub fn look_settings(p: &Piece) -> Option<String> {
             s.push(' ');
             s.push_str(&x.settings());
         }
+        // A climbing piece's (part 46): ceiling, solid and its model.
+        Piece::Climb(x) => {
+            s.push(' ');
+            s.push_str(&x.settings());
+        }
         Piece::Mover(x) => {
             s.push(' ');
             s.push_str(&x.settings());
@@ -3570,6 +3772,7 @@ pub fn with_look_settings(p: &Piece, text: &str) -> Result<Piece, String> {
         Piece::Effect(_) => Piece::Effect(read_effect(&mut c)?),
         Piece::Game(g) => Piece::Game(read_game(&mut c, g.kind.word())?),
         Piece::MusicZone(_) => Piece::MusicZone(read_music_zone(&mut c)?),
+        Piece::Climb(x) => Piece::Climb(read_climb(&mut c, x.kind.word())?),
         Piece::Mover(_) => Piece::Mover(read_mover(&mut c)?),
         Piece::Book(_) => Piece::Book(read_book(&mut c)?),
         Piece::Sign(_) => Piece::Sign(read_sign(&mut c)?),
@@ -4115,6 +4318,9 @@ impl Edits {
                     if let Some(a) = b.after {
                         let _ = write!(s, " after {a}");
                     }
+                    if let Some(k) = b.element {
+                        let _ = write!(s, " element {}", element_name(k));
+                    }
                     s.push_str(&place_text(&b.place, false));
                 }
                 Piece::Hill(h) => {
@@ -4166,13 +4372,14 @@ impl Edits {
                     }
                     s.push_str(&place_text(&k.place, false));
                 }
-                Piece::Lamp(_) | Piece::HazeZone(_) | Piece::Fall(_) | Piece::Spawner(_) | Piece::Shop(_) | Piece::Hazard(_) | Piece::Effect(_) | Piece::MusicZone(_) | Piece::Game(_) | Piece::Mover(_) | Piece::Book(_) | Piece::Sign(_) => {
+                Piece::Lamp(_) | Piece::HazeZone(_) | Piece::Fall(_) | Piece::Spawner(_) | Piece::Shop(_) | Piece::Hazard(_) | Piece::Effect(_) | Piece::MusicZone(_) | Piece::Game(_) | Piece::Climb(_) | Piece::Mover(_) | Piece::Book(_) | Piece::Sign(_) => {
                     let _ = write!(s, "{} {id}", piece_word(piece));
                     if let Some(t) = look_settings(piece).filter(|t| !t.is_empty()) {
                         let _ = write!(s, " {t}");
                     }
                     let delivery = matches!(piece, Piece::Game(g) if matches!(g.kind, GameKind::Delivery { .. }));
-                    s.push_str(&place_text(&piece.place(), !matches!(piece, Piece::Lamp(_) | Piece::Effect(_) | Piece::Mover(_) | Piece::Sign(_)) && !delivery));
+                    let anchor = matches!(piece, Piece::Climb(x) if x.kind == ClimbKind::Anchor);
+                    s.push_str(&place_text(&piece.place(), !matches!(piece, Piece::Lamp(_) | Piece::Effect(_) | Piece::Mover(_) | Piece::Sign(_)) && !delivery && !anchor));
                 }
                 Piece::Paint(p) => {
                     let _ = write!(s, "paint {id} {}{}", p.settings(), place_text(&p.place, true));
@@ -4371,6 +4578,7 @@ pub fn trigger_text(t: &Trigger) -> String {
         Trigger::Hit => "hit".into(),
         Trigger::Won(id) => format!("won {id}"),
         Trigger::Lost(id) => format!("lost {id}"),
+        Trigger::Used { item, instead } => format!("used{}{}", item.map_or(String::new(), |t| format!(" {t}")), if *instead { " instead" } else { "" }),
         Trigger::Press(words) => format!("press {}", quote(words)),
     }
 }
@@ -4393,6 +4601,7 @@ pub fn test_text(t: &Test) -> String {
         Test::Movie { n, seen } => format!("movie {n} {}", if *seen { "seen" } else { "unseen" }),
         Test::Clock { op, s } => format!("clock {} {s}", op.word()),
         Test::Score { id, op, n } => format!("score {id} {} {n}", op.word()),
+        Test::Mote { word, element } => format!("mote {} {}", MOTE_WORDS[(*word as usize).min(2)], if *element == 0 { "none" } else { element_name(*element) }),
     }
 }
 
@@ -4435,6 +4644,15 @@ pub fn action_text(a: &Action) -> String {
         Action::HealBy(n) => format!("heal {n}"),
         Action::Hurt { n, knock, from } => format!("hurt {n}{}{}", if *knock > 0.0 { format!(" knock {knock}") } else { String::new() }, from.map_or(String::new(), |f| format!(" from {f}"))),
         Action::Status { code, seconds } => format!("status {}{}", status_name(*code), if *seconds >= 0 { format!(" {seconds}") } else { String::new() }),
+        Action::Switch { hero, effects, fade } => format!("switch {}{}{}", SWAP_WORDS[(*hero as usize).min(1)], if *effects { " effects" } else { "" }, if *fade { " fade" } else { "" }),
+        Action::Swap(m) => format!("swap {}", SWAP_WORDS.get(*m as usize).copied().unwrap_or("free")),
+        Action::Equip { mote, word, hero } => format!(
+            "equip {} {}{}",
+            mote.map_or("none".to_string(), |m| m.to_string()),
+            MOTE_WORDS[(*word as usize).min(2)],
+            hero.map_or(String::new(), |h| format!(" {}", SWAP_WORDS[(h as usize).min(1)]))
+        ),
+        Action::Charge { mote, word, n } => format!("charge {} {n}", mote.map_or(MOTE_WORDS[(*word as usize).min(2)].to_string(), |m| m.to_string())),
         Action::Kill => "kill".into(),
         Action::Control(on) => format!("control {}", if *on { "on" } else { "off" }),
         Action::Checkpoint(p) => format!("checkpoint {p}"),
@@ -4978,7 +5196,7 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
             }
             t.nodes.insert(n, node);
         }
-        "add" | "solid" | "event" | "point" | "path" | "savepoint" | "door" | "chest" | "breakable" | "hill" | "water" | "camera" | "cut" | "boss" | "lamp" | "hazezone" | "fall" | "paint" | "talk" | "spawner" | "shop" | "hazard" | "plants" | "effect" | "musiczone" | "wheel" | "trial" | "find" | "targets" | "delivery" | "mover" | "book" | "sign" => {
+        "add" | "solid" | "event" | "point" | "path" | "savepoint" | "door" | "chest" | "breakable" | "hill" | "water" | "camera" | "cut" | "boss" | "lamp" | "hazezone" | "fall" | "paint" | "talk" | "spawner" | "shop" | "hazard" | "plants" | "effect" | "musiczone" | "wheel" | "trial" | "find" | "targets" | "delivery" | "ladder" | "climbwall" | "ledge" | "grabline" | "anchor" | "mover" | "book" | "sign" => {
             let id: u32 = c.number("the id")?;
             if id == 0 {
                 return Err("ids start at 1".into());
@@ -5202,9 +5420,15 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                         c.at += 1;
                         after = Some(c.number("the breakable it comes after")?);
                     }
+                    let mut element = None;
+                    if c.peek_bare() == Some("element") {
+                        c.at += 1;
+                        let w = c.bare("the element")?;
+                        element = Some(element_kind(&w).filter(|k| (0..=6).contains(k) && w != "none").ok_or_else(|| format!("a breakable's element is {}, not \"{w}\"", ELEMENTS[..7].join(", ")))?);
+                    }
                     let place = c.place()?;
                     c.end()?;
-                    Piece::Breakable(Breakable { pack, index, place, reward, once, after })
+                    Piece::Breakable(Breakable { pack, index, place, reward, once, after, element })
                 }
                 "hill" => {
                     let w = c.bare("a hill's shape")?;
@@ -5295,6 +5519,7 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                 "effect" => Piece::Effect(read_effect(&mut c)?),
                 "wheel" | "trial" | "find" | "targets" | "delivery" => Piece::Game(read_game(&mut c, &keyword)?),
                 "musiczone" => Piece::MusicZone(read_music_zone(&mut c)?),
+                "ladder" | "climbwall" | "ledge" | "grabline" | "anchor" => Piece::Climb(read_climb(&mut c, &keyword)?),
                 "mover" => Piece::Mover(read_mover(&mut c)?),
                 "book" => Piece::Book(read_book(&mut c)?),
                 "sign" => Piece::Sign(read_sign(&mut c)?),
@@ -5442,6 +5667,21 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                             c.at += 1;
                             (Trigger::Lost(c.number("the game's id")?), Shape::Box)
                         }
+                        Some("used") => {
+                            c.at += 1;
+                            let item = match c.peek_bare().map(str::parse::<u32>) {
+                                Some(Ok(t)) => {
+                                    c.at += 1;
+                                    Some(t)
+                                }
+                                _ => None,
+                            };
+                            let instead = c.peek_bare() == Some("instead");
+                            if instead {
+                                c.at += 1;
+                            }
+                            (Trigger::Used { item, instead }, Shape::Box)
+                        }
                         Some("died") => {
                             c.at += 1;
                             let spare = c.peek_bare() == Some("spare");
@@ -5473,7 +5713,7 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                             (trigger, shape)
                         }
                         _ => {
-                            let shape = c.shape().map_err(|_| "an event is a box, cylinder, leave, enters, hit, press, talk, pickup, defeat, locked, broken, cleared, bought, died, won, lost, enter, when or timer".to_string())?;
+                            let shape = c.shape().map_err(|_| "an event is a box, cylinder, leave, enters, hit, press, talk, pickup, defeat, locked, broken, cleared, bought, died, won, lost, used, enter, when or timer".to_string())?;
                             if shape == Shape::Ramp {
                                 return Err("an event area is a box or a cylinder".into());
                             }
@@ -5696,8 +5936,31 @@ fn read_test(c: &mut Cursor) -> Result<Test, String> {
         }
         "clock" => Ok(Test::Clock { op: op(c)?, s: c.number("the seconds")? }),
         "score" => Ok(Test::Score { id: c.number("the game's id")?, op: op(c)?, n: c.number("the number")? }),
-        w => Err(format!("\"{w}\" isn't a test (flag, value, item, money, quest, alive, hp, near, hero, chance, time, movie, clock or score)")),
+        "mote" => {
+            let word = read_mote_word(c);
+            let w = c.bare("an element or none")?;
+            let element = element_kind(&w).filter(|_| w != "any").ok_or_else(|| format!("a Mote's element is none, {}, not \"{w}\"", ELEMENTS[1..].join(", ")))?;
+            Ok(Test::Mote { word, element })
+        }
+        w => Err(format!("\"{w}\" isn't a test (flag, value, item, money, quest, alive, hp, near, hero, chance, time, movie, clock, score or mote)")),
     }
+}
+
+/// A Mote word's name if one comes next (armour, shield or weapon), else the weapon word (2).
+fn read_mote_word(c: &mut Cursor) -> u8 {
+    match c.peek_bare().and_then(|w| MOTE_WORDS.iter().position(|m| *m == w)) {
+        Some(k) => {
+            c.at += 1;
+            k as u8
+        }
+        None => 2,
+    }
+}
+
+/// A Mote's id (160 to 173).
+fn read_mote(c: &mut Cursor) -> Result<u32, String> {
+    let id: u32 = c.number("the Mote (160 to 173)")?;
+    if is_mote(id) { Ok(id) } else { Err(format!("{id} isn't a Mote: the Motes are items {} to {}", MOTES.0, MOTES.1)) }
 }
 
 /// A character's id, or `hero` (None).
@@ -5758,6 +6021,57 @@ fn read_action(c: &mut Cursor) -> Result<Action, String> {
         "status" => {
             let (code, seconds) = read_status(c)?;
             Ok(Action::Status { code, seconds })
+        }
+        "switch" => {
+            let w = c.bare("tor or roberta")?;
+            let hero = SWAP_WORDS[..2].iter().position(|h| *h == w).ok_or_else(|| format!("the hero is tor or roberta, not \"{w}\""))? as u32;
+            let (mut effects, mut fade) = (false, false);
+            loop {
+                match c.peek_bare() {
+                    Some("effects") => effects = true,
+                    Some("fade") => fade = true,
+                    _ => break,
+                }
+                c.at += 1;
+            }
+            Ok(Action::Switch { hero, effects, fade })
+        }
+        "swap" => {
+            let w = c.bare("tor, roberta, free or locked")?;
+            let m = SWAP_WORDS.iter().position(|h| *h == w).ok_or_else(|| format!("a swap mode is tor, roberta, free or locked, not \"{w}\""))?;
+            Ok(Action::Swap(m as u32))
+        }
+        "equip" => {
+            let mote = if c.peek_bare() == Some("none") {
+                c.at += 1;
+                None
+            } else {
+                Some(read_mote(c)?)
+            };
+            let word = read_mote_word(c);
+            let hero = match c.peek_bare() {
+                Some("tor") => Some(0),
+                Some("roberta") => Some(1),
+                _ => None,
+            };
+            if hero.is_some() {
+                c.at += 1;
+            }
+            Ok(Action::Equip { mote, word, hero })
+        }
+        "charge" => {
+            let (mote, word) = match c.peek_bare().and_then(|w| MOTE_WORDS.iter().position(|m| *m == w)) {
+                Some(k) => {
+                    c.at += 1;
+                    (None, k as u8)
+                }
+                None => (Some(read_mote(c)?), 2),
+            };
+            let n: i32 = c.number("the charge (below 0 uses it)")?;
+            if n == 0 || n.abs() > CHARGE_MOST {
+                return Err(format!("a charge adds 1 to {CHARGE_MOST}, or uses it (-1 to -{CHARGE_MOST})"));
+            }
+            Ok(Action::Charge { mote, word, n })
         }
         "kill" => Ok(Action::Kill),
         "control" => Ok(Action::Control(c.on_off()?)),
@@ -6518,6 +6832,122 @@ pub fn box_top(b: &BoxShape, x: f32, z: f32) -> Option<(f32, Vec3)> {
     (within(dot(d, a), ea) && within(dot(d, bb), eb)).then_some((y, v))
 }
 
+/// The records a level's climbing pieces give the game's climbing code (docs/EDITOR-ROADMAP.md part 46), in the forms a
+/// disc world's take: type-10 records for the ladders, climb walls and ceilings (SPEC-0006 Type 10: a unit normal n, U
+/// and V with U x V = n, each a plane with its offset in the fourth lane; u from 0 to LU, v from 0 at the bottom to LV;
+/// links 0 below, 1 beyond u = LU, 2 above, 3 beyond u = 0), frame records for the ledges (SPEC-0018 Climb and hang
+/// data: the face, run and top planes through the start, the top plane H at the edge and 0 at the wall's bottom), line
+/// cylinders for the grab lines and aim targets for the anchors. Each comes with its piece's id.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ClimbRecords {
+    /// The type-10 records, the pieces in id order; links index this list.
+    pub panels: Vec<(u32, crate::climb::Panel)>,
+    /// The ledges' edges, each with the edges joined at its end (link 1, the next) and at its start (link 3), as
+    /// indices into this list.
+    pub edges: Vec<(u32, crate::ledge::Edge, Option<usize>, Option<usize>)>,
+    pub lines: Vec<(u32, crate::grab::Line)>,
+    pub anchors: Vec<(u32, Vec3)>,
+}
+
+/// How near two records' edges must lie to be joined (this build's: the pieces are placed by hand).
+pub const CLIMB_JOIN: f32 = 0.06;
+
+/// A type-10 record from its corner at u = 0, v = 0, its unit axes U and V and its lengths (unlinked).
+fn type10(origin: Vec3, u: Vec3, v: Vec3, lu: f32, lv: f32, kind: i8) -> crate::climb::Panel {
+    let plane = |a: Vec3| [a[0], a[1], a[2], -dot(a, origin)];
+    crate::climb::Panel { normal: plane(cross(u, v)), u: plane(u), v: plane(v), lu, lv, kind, links: [None; 4] }
+}
+
+/// A type-10 record's corner at u = 0, v = 0.
+fn type10_origin(p: &crate::climb::Panel) -> Vec3 {
+    let (n, u, v) = ([p.normal[0], p.normal[1], p.normal[2]], [p.u[0], p.u[1], p.u[2]], [p.v[0], p.v[1], p.v[2]]);
+    add(add(mul(n, -p.normal[3]), mul(u, -p.u[3])), mul(v, -p.v[3]))
+}
+
+/// Whether the edge from `b` along unit `bd` for `bl` lies on the edge from `a` along unit `ad` for `al`, overlapping it.
+fn edges_meet(a: Vec3, ad: Vec3, al: f32, b: Vec3, bd: Vec3, bl: f32) -> bool {
+    if dot(ad, bd) < 0.99 {
+        return false;
+    }
+    let t = dot(sub(b, a), ad);
+    let off = sub(sub(b, a), mul(ad, t));
+    length(off) < CLIMB_JOIN && t < al - 0.1 && t + bl > 0.1
+}
+
+/// The records of a level's climbing pieces (see `ClimbRecords`).
+pub fn climb_records(edits: &Edits) -> ClimbRecords {
+    let mut out = ClimbRecords::default();
+    let climbs: Vec<(u32, &Climb)> = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Climb(c) = p { Some((id, c)) } else { None }).collect();
+    let face = |c: &Climb, kind: i8| {
+        let [x, y, _] = c.place.axes();
+        let [w, h, d] = c.place.size;
+        type10(c.place.point([-w * 0.5, 0.0, d * 0.5]), x, y, w, h, kind)
+    };
+    // The walls' faces, to leave out the top of a wall another stands on in its plane.
+    let walls: Vec<crate::climb::Panel> = climbs.iter().filter(|(_, c)| c.kind == ClimbKind::Wall).map(|(_, c)| face(c, -2)).collect();
+    for (id, c) in &climbs {
+        let [x, y, z] = c.place.axes();
+        let [w, h, d] = c.place.size;
+        match c.kind {
+            ClimbKind::Ladder | ClimbKind::Wall => {
+                let kind = if c.kind == ClimbKind::Ladder { -3 } else { -2 };
+                let f = face(c, kind);
+                out.panels.push((*id, f));
+                let top_corner = c.place.point([-w * 0.5, h, d * 0.5]);
+                let covered = c.kind == ClimbKind::Wall
+                    && walls.iter().any(|o| *o != f && dot(o.n(), f.n()) > 0.99 && edges_meet(top_corner, x, w, type10_origin(o), [o.u[0], o.u[1], o.u[2]], o.lu));
+                if !covered {
+                    out.panels.push((*id, type10(top_corner, x, mul(z, -1.0), w, d, kind)));
+                }
+            }
+            ClimbKind::Ceiling => out.panels.push((*id, type10(c.place.point([-w * 0.5, 0.0, -d * 0.5]), x, z, w, d, -2))),
+            ClimbKind::Ledge => {
+                let start = c.place.point([-w * 0.5, h, d * 0.5]);
+                let plane = |a: Vec3, at: f32| [a[0], a[1], a[2], at - dot(a, start)];
+                let e = crate::ledge::Edge { start, face: plane(z, 0.0), run: plane(x, 0.0), top: plane(y, h), length: w, height: h, kind: 0 };
+                out.edges.push((*id, e, None, None));
+            }
+            ClimbKind::Line => out.lines.push((*id, crate::grab::Line { a: c.place.at, u: z, length: c.place.size[2], radius: c.place.size[0] * 0.5, mask: 0 })),
+            ClimbKind::Anchor => out.anchors.push((*id, c.place.at)),
+        }
+    }
+    // The type-10 links, each kind with its own: a record whose u = LU edge is another's u = 0 edge is joined to it
+    // beside (1 and 3), one whose top edge is another's bottom edge above (2 and 0); a neighbour in the same plane
+    // first.
+    let n = out.panels.len();
+    let axis = |q: [f32; 4]| [q[0], q[1], q[2]];
+    for pass in 0..2 {
+        for i in 0..n {
+            for j in 0..n {
+                let (a, b) = (out.panels[i].1, out.panels[j].1);
+                if i == j || a.kind != b.kind || (pass == 0 && dot(a.n(), b.n()) <= 0.99) {
+                    continue;
+                }
+                let (oa, ob) = (type10_origin(&a), type10_origin(&b));
+                if a.links[1].is_none() && b.links[3].is_none() && edges_meet(add(oa, mul(axis(a.u), a.lu)), axis(a.v), a.lv, ob, axis(b.v), b.lv) {
+                    out.panels[i].1.links[1] = Some(j);
+                    out.panels[j].1.links[3] = Some(i);
+                }
+                if a.links[2].is_none() && b.links[0].is_none() && edges_meet(add(oa, mul(axis(a.v), a.lv)), axis(a.u), a.lu, ob, axis(b.u), b.lu) {
+                    out.panels[i].1.links[2] = Some(j);
+                    out.panels[j].1.links[0] = Some(i);
+                }
+            }
+        }
+    }
+    // The ledges joined end to start.
+    let m = out.edges.len();
+    for i in 0..m {
+        let a = out.edges[i].1;
+        let end = add(a.start, mul([a.run[0], a.run[1], a.run[2]], a.length));
+        if let Some(j) = (0..m).find(|&j| j != i && out.edges[j].3.is_none() && length(sub(out.edges[j].1.start, end)) < CLIMB_JOIN) {
+            out.edges[i].2 = Some(j);
+            out.edges[j].3 = Some(i);
+        }
+    }
+    out
+}
+
 /// How far under an event area's bottom a point still counts as in it: the area stands on the floor, and feet on
 /// that floor are in it.
 impl Path {
@@ -6799,6 +7229,8 @@ pub enum Happening {
     /// A minigame ended won, or lost (part 39).
     Won(u32),
     Lost(u32),
+    /// The hero used an item (part 47): the game's use went through, or (`instead`) a `used ... instead` event took it.
+    Used { item: u32, instead: bool },
     /// The hero pressed Square in a `press` event's area, by the event's id (part 50).
     Press(u32),
 }
@@ -6860,6 +7292,7 @@ impl EventRun {
                 Trigger::Bought(t) => happened.iter().any(|h| matches!(h, Happening::Bought { item, shop } if t.is_none_or(|t| t == *item || Some(t) == *shop))) && !spent && ok(id, e),
                 Trigger::Won(t) => happened.contains(&Happening::Won(t)) && !spent && ok(id, e),
                 Trigger::Lost(t) => happened.contains(&Happening::Lost(t)) && !spent && ok(id, e),
+                Trigger::Used { item: t, instead: i } => happened.iter().any(|h| matches!(h, Happening::Used { item, instead } if *instead == i && t.is_none_or(|t| t == *item))) && !spent && ok(id, e),
                 Trigger::Press(_) => happened.contains(&Happening::Press(id)) && !spent && ok(id, e),
                 // Set off by the death hook (`died`), not here.
                 Trigger::Died { .. } => false,
@@ -7240,7 +7673,7 @@ pub fn push_out_sideways(p: &mut Vec3, boxes: &[BoxShape], r: f32, height: f32) 
 pub const USER_FLOOR_HALF: f32 = 600.0;
 
 /// The words that start a piece's line (`KIND ID ...`).
-pub const PIECE_WORDS: &[&str] = &["add", "solid", "event", "point", "path", "savepoint", "door", "chest", "breakable", "hill", "water", "camera", "cut", "boss", "lamp", "hazezone", "fall", "paint", "talk", "spawner", "shop", "hazard", "plants", "effect", "musiczone", "wheel", "trial", "find", "targets", "delivery", "mover", "book", "sign"];
+pub const PIECE_WORDS: &[&str] = &["add", "solid", "event", "point", "path", "savepoint", "door", "chest", "breakable", "hill", "water", "camera", "cut", "boss", "lamp", "hazezone", "fall", "paint", "talk", "spawner", "shop", "hazard", "plants", "effect", "musiczone", "wheel", "trial", "find", "targets", "delivery", "ladder", "climbwall", "ledge", "grabline", "anchor", "mover", "book", "sign"];
 
 /// A problem `check` finds in a level's file: an error (the line can't be read, or the level won't work as written)
 /// or a warning (it works, but likely not as meant).
@@ -7305,6 +7738,7 @@ pub fn piece_word(p: &Piece) -> &'static str {
         Piece::Effect(_) => "effect",
         Piece::Game(g) => g.kind.word(),
         Piece::MusicZone(_) => "musiczone",
+        Piece::Climb(x) => x.kind.word(),
         Piece::Mover(_) => "mover",
         Piece::Book(_) => "book",
         Piece::Sign(_) => "sign",
@@ -7511,6 +7945,9 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
                     err(&mut out, id, format!("event {id} waits for {t} to be bought, but {} (bought names an added item for sale or a shop)", what(t)))
                 }
             }
+            Trigger::Used { item: Some(t), .. } if is_mote(t) => {
+                warn(&mut out, id, format!("event {id} waits for Mote {t} to be used, but a Mote is never used (it is equipped), so it never runs"))
+            }
             Trigger::Locked(t) if !matches!(edits.pieces.get(&t), Some(Piece::Chest(c)) if c.key > 0) => {
                 warn(&mut out, id, format!("event {id} waits for chest {t} to be locked, but the chest has no key (add `key ITEM` to its line)"))
             }
@@ -7681,6 +8118,12 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
             }
         }
     }
+    // Part 47: a new game is in swap mode 0 (Tor only) until the story opens it, so a switch to Roberta then refuses.
+    if let Some((id, _)) = events.iter().find(|(_, e)| e.actions.iter().any(|a| matches!(a, Action::Switch { hero: 1, .. }))) {
+        if !events.iter().any(|(_, e)| e.actions.iter().any(|a| matches!(a, Action::Swap(_)))) {
+            warn(&mut out, *id, format!("event {id} switches to Roberta, but no event sets the swap mode: in a game before Act 2 the mode keeps Tor and refuses it (swap free first)"));
+        }
+    }
     for (&id, p) in &edits.pieces {
         match p {
             Piece::Added(a) => {
@@ -7813,6 +8256,42 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
                 let talked = matches!(g.kind, GameKind::Delivery { from: Some(_), .. });
                 if (g.off || (matches!(g.kind, GameKind::Delivery { .. }) && !talked)) && !starts {
                     warn(&mut out, id, format!("{word} {id} starts only by an action, and no event starts it (an action game {id} start does)"));
+                }
+            }
+            // A climbing piece (part 46): its look, and what keeps the game's grabs from taking hold of it.
+            Piece::Climb(x) => {
+                let word = x.kind.word();
+                if let Some(m) = x.model.filter(|&m| !is(m, &["model", "scenery"])) {
+                    err(&mut out, id, format!("{word} {id}'s look is {m}, but {} (model names an added model or scenery)", what(m)));
+                }
+                let [_, up, front] = x.place.axes();
+                let [w, h, d] = x.place.size;
+                match x.kind {
+                    ClimbKind::Ladder | ClimbKind::Wall | ClimbKind::Ledge if front[1].abs() > 0.2 => {
+                        warn(&mut out, id, format!("{word} {id}'s face leans too far for the hero to take hold of it (keep its pitch and roll near 0)"))
+                    }
+                    ClimbKind::Ceiling if up[1] < 0.99 => warn(&mut out, id, format!("climbwall {id}'s ceiling is tilted; the hero hangs only from a level ceiling (keep its pitch and roll at 0)")),
+                    ClimbKind::Ladder if h < 4.75 => warn(&mut out, id, format!("ladder {id} is {h} high; the hero takes hold of a ladder only 4.75 or more under its top (make it at least 4.75 high)")),
+                    ClimbKind::Ladder if (w - LADDER_SIZE[0]).abs() > 0.5 => {
+                        warn(&mut out, id, format!("ladder {id} is {w} wide; the hero climbs every ladder 0.8 in from its side at its own -x (1.6 wide puts him in the middle)"))
+                    }
+                    ClimbKind::Wall | ClimbKind::Ceiling if w < 2.5 => warn(&mut out, id, format!("climbwall {id} is {w} wide; the hero takes hold only 1 in from its sides (make it 2.5 or wider)")),
+                    ClimbKind::Ceiling if d < 2.5 => warn(&mut out, id, format!("climbwall {id}'s ceiling is {d} deep; the hero takes hold only 1 in from its ends (make it 2.5 or deeper)")),
+                    ClimbKind::Line if front[0].hypot(front[2]) < 0.1 => warn(&mut out, id, format!("grabline {id} runs straight up and down; the hero takes hold only of lines that run across")),
+                    ClimbKind::Line if d < 2.0 => warn(&mut out, id, format!("grabline {id} is {d} long; the hero reaches only its first half (make it 2 or longer)")),
+                    _ => {}
+                }
+                // The first anchor of a level that gives no Rope Gun: the hero has it only from the story.
+                let gun = crate::rope::ITEM as u32;
+                let first_anchor = edits.pieces.iter().find(|(_, q)| matches!(q, Piece::Climb(c) if c.kind == ClimbKind::Anchor)).map(|(&k, _)| k) == Some(id);
+                let given = edits.pieces.values().any(|q| match q {
+                    Piece::Added(a) => matches!(a.thing, Thing::Item { id } if id == gun) || a.fight.drops.iter().any(|(i, _)| *i == gun),
+                    Piece::Spawner(s) => s.fight.drops.iter().any(|(i, _)| *i == gun),
+                    Piece::Chest(c) => matches!(c.reward, Reward::Item { id, .. } if id == gun),
+                    _ => false,
+                }) || events.iter().flat_map(|(_, e)| &e.actions).any(|a| matches!(a, Action::Give { item, .. } if *item == gun));
+                if first_anchor && !given {
+                    warn(&mut out, id, format!("anchor {id} is fired at with the Rope Gun (item {gun}), which nothing in this level gives: the hero has it only if the story gave it (an item, a chest or an event's give {gun} gives it here)"));
                 }
             }
             Piece::Mover(m) => {
@@ -8190,7 +8669,7 @@ cut 4 at 900 0 900 size 2 2 2
             let w = line.split_whitespace().next().unwrap_or("");
             assert!(has(w), "the guide has no `{w}`");
         }
-        for w in ["boss", "kit", "cut", "emerge", "box", "cylinder", "talk", "talk town", "pickup", "defeat", "locked", "broken", "enter", "when", "timer", "flag", "value", "item", "money", "quest", "once", "after", "camera own", "camera off", "walks", "solid box", "solid off", "invisible", "loop", "key", "base", "own", "node", "ask", "then", "emote", "hero", "town", "spawner", "cleared", "alive", "hp", "drop", "alarm", "stays", "waves", "rest", "every", "shop", "price", "stock", "keeper", "times", "bought", "animname", "look ID", "hazard", "died", "died spare", "deadly", "cycle", "swing", "knock", "musiczone", "music back", "music off", "sting", "bank", "stop", "wheel", "trial", "find", "targets", "delivery", "copy", "finish", "things", "spots", "hits", "won", "lost", "clock", "score", "mover", "slide", "turn", "swing", "pause", "smooth", "animate", "animate object", "book", "sign", "reach", "press", "clock colour", "bar off", "message off"] {
+        for w in ["boss", "kit", "cut", "emerge", "box", "cylinder", "talk", "talk town", "pickup", "defeat", "locked", "broken", "enter", "when", "timer", "flag", "value", "item", "money", "quest", "once", "after", "camera own", "camera off", "walks", "solid box", "solid off", "invisible", "loop", "key", "base", "own", "node", "ask", "then", "emote", "hero", "town", "spawner", "cleared", "alive", "hp", "drop", "alarm", "stays", "waves", "rest", "every", "shop", "price", "stock", "keeper", "times", "bought", "animname", "look ID", "hazard", "died", "died spare", "deadly", "cycle", "swing", "knock", "musiczone", "music back", "music off", "sting", "bank", "stop", "wheel", "trial", "find", "targets", "delivery", "copy", "finish", "things", "spots", "hits", "won", "lost", "clock", "score", "used", "mote", "element", "ladder", "climbwall", "ceiling", "ledge", "grabline", "anchor", "climb ladder", "mover", "slide", "turn", "swing", "pause", "smooth", "animate", "animate object", "book", "sign", "reach", "press", "clock colour", "bar off", "message off"] {
             assert!(has(w), "the guide has no `{w}`");
         }
         // Each kind of action once, read back: a new kind has to be numbered here (the match has them all), then
@@ -8255,6 +8734,10 @@ cut 4 at 900 0 900 size 2 2 2
             Action::Music(_) => 65,
             Action::Sting(_) => 66,
             Action::Loop { .. } => 67,
+            Action::Switch { .. } => 95,
+            Action::Swap(_) => 96,
+            Action::Equip { .. } => 97,
+            Action::Charge { .. } => 98,
             Action::Animate { .. } => 85,
             Action::Mover { .. } => 86,
             Action::Bar { .. } => 110,
@@ -8292,6 +8775,10 @@ cut 4 at 900 0 900 size 2 2 2
             "music 1207",
             "sting 3",
             "sound 3 2 bank 405 loop",
+            "switch roberta effects fade",
+            "swap free",
+            "equip 165 shield",
+            "charge weapon 50",
             "animate 4 play 2 wait",
             "mover 5 back wait",
             "bar 1 \"Big Gelert\"",
@@ -8978,7 +9465,7 @@ add 4 scenery 934 near 1 2 5 at 0 0 0 solid box
         assert!(matches!(&e.pieces[&10], Piece::Chest(c) if c.reward == Reward::Money(50) && c.pack == 947 && c.group == 3));
         assert_eq!(
             e.pieces[&12],
-            Piece::Breakable(Breakable { pack: 909, index: 3, place: Place { at: [6.0, 0.0, -6.0], turn: [30.0, 0.0, 0.0], size: [1.0; 3] }, reward: Reward::Money(20), once: true, after: None })
+            Piece::Breakable(Breakable { pack: 909, index: 3, place: Place { at: [6.0, 0.0, -6.0], turn: [30.0, 0.0, 0.0], size: [1.0; 3] }, reward: Reward::Money(20), once: true, after: None, element: None })
         );
         assert_eq!(e.pieces[&13], Piece::Hill(Hill { place: Place { at: [20.0, 0.0, 20.0], turn: [45.0, 0.0, 0.0], size: [30.0, 6.0, 20.0] }, shape: 1 }));
         assert!(matches!(&e.pieces[&14], Piece::Water(w) if w.deep && w.back == Some(0) && w.place.at[1] == -1.0));
@@ -9347,7 +9834,7 @@ event 11 enter once do flag 742 on
                         Test::Money { op, n } => op.holds(10, *n),
                         Test::Flag { .. } => true,
                         Test::Alive { op, n, .. } | Test::Hp { op, n, .. } => op.holds(0, *n),
-                        Test::HeroHp { .. } | Test::Near { .. } | Test::Hero(_) | Test::Chance(_) | Test::Time { .. } | Test::Movie { .. } | Test::Clock { .. } | Test::Score { .. } => true,
+                        Test::HeroHp { .. } | Test::Near { .. } | Test::Hero(_) | Test::Chance(_) | Test::Time { .. } | Test::Movie { .. } | Test::Clock { .. } | Test::Score { .. } | Test::Mote { .. } => true,
                     })
             }
         };
@@ -10747,5 +11234,168 @@ event 6 when if time >= 30 and movie 4 seen and chance 50 and hero roberta do te
         assert_eq!(run.step(events.iter().copied(), away, &[], |_, _| false), Vec::<u32>::new(), "its tests fail as he leaves");
         run.step(events.iter().copied(), here, &[], ok);
         assert_eq!(run.step(events.iter().copied(), away, &[], ok), vec![3]);
+    }
+
+    const PARTY: &str = "neo-rs level 1
+breakable 1 732 3 element water at 0 0 6
+breakable 2 732 3 once after 1 element any at 0 0 9
+breakable 3 732 3 at 0 0 12
+event 4 enter do swap free; switch roberta effects fade; equip 165; equip 163 shield; equip none armour tor; charge weapon 50; charge 163 -10
+event 5 used do add uses 1
+event 6 used 51 instead if mote weapon leaf do text \"No potions here\"
+event 7 when if mote shield water and mote armour none do swap locked; switch tor
+";
+
+    #[test]
+    fn the_hero_the_party_and_motes_read_write_and_run() {
+        let (e, errors) = Edits::parse(PARTY);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(Edits::parse(&e.write()), (e.clone(), vec![]));
+        let b = |id: u32| match &e.pieces[&id] {
+            Piece::Breakable(b) => b.element,
+            _ => panic!(),
+        };
+        assert_eq!((b(1), b(2), b(3)), (Some(4), Some(0), None));
+        let ev = |id: u32| match &e.pieces[&id] {
+            Piece::Event(x) => x.clone(),
+            _ => panic!(),
+        };
+        assert_eq!(
+            ev(4).actions,
+            vec![
+                Action::Swap(2),
+                Action::Switch { hero: 1, effects: true, fade: true },
+                Action::Equip { mote: Some(165), word: 2, hero: None },
+                Action::Equip { mote: Some(163), word: 1, hero: None },
+                Action::Equip { mote: None, word: 0, hero: Some(0) },
+                Action::Charge { mote: None, word: 2, n: 50 },
+                Action::Charge { mote: Some(163), word: 2, n: -10 },
+            ]
+        );
+        assert_eq!(ev(5).trigger, Trigger::Used { item: None, instead: false });
+        assert_eq!((ev(6).trigger, ev(6).tests), (Trigger::Used { item: Some(51), instead: true }, vec![Test::Mote { word: 2, element: 2 }]));
+        assert_eq!(ev(7).tests, vec![Test::Mote { word: 1, element: 4 }, Test::Mote { word: 0, element: 0 }]);
+        // Words that aren't these.
+        for bad in [
+            "breakable 1 732 3 element nova at 0 0 0",
+            "breakable 1 732 3 element none at 0 0 0",
+            "event 1 enter do equip 98",
+            "event 1 enter do charge 160 0",
+            "event 1 enter do charge armour 10001",
+            "event 1 enter do switch lupe",
+            "event 1 enter do swap open",
+            "event 1 enter if mote weapon any do heal",
+        ] {
+            assert!(!Edits::parse(&format!("neo-rs level 1\n{bad}\n")).1.is_empty(), "{bad}");
+        }
+        // A use that goes through runs the plain events; one taken runs the instead events for that item.
+        let events: Vec<(u32, &Event)> = e.pieces.iter().filter_map(|(&id, p)| if let Piece::Event(x) = p { Some((id, x)) } else { None }).collect();
+        let mut run = EventRun::default();
+        let none = |_: u32, _: &Event| false;
+        run.step(events.iter().copied(), [0.0; 3], &[], none);
+        let ok = |_: u32, _: &Event| true;
+        assert_eq!(run.step(events.iter().copied(), [0.0; 3], &[Happening::Used { item: 51, instead: false }], ok), vec![5, 7]);
+        assert_eq!(run.step(events.iter().copied(), [0.0; 3], &[Happening::Used { item: 51, instead: true }], ok), vec![6]);
+        assert!(run.step(events.iter().copied(), [0.0; 3], &[Happening::Used { item: 52, instead: true }], |id, _| id != 7).is_empty());
+        // The checker: a switch to Roberta with no swap mode set, and a Mote's use waited for.
+        let (_, problems) = check("neo-rs level 1\nevent 1 enter do switch roberta\nevent 2 used 160 do heal\n", 91000, true);
+        let says = |w: &str| problems.iter().any(|p| !p.error && p.message.contains(w));
+        assert!(says("no event sets the swap mode") && says("a Mote is never used"), "{problems:?}");
+        let (_, problems) = check(PARTY, 91000, true);
+        assert!(problems.iter().all(|p| !p.message.contains("swap mode")), "{problems:?}");
+    }
+
+    #[test]
+    fn the_ai_guide_has_the_party_words() {
+        let guide = include_str!("../../../docs/LEVEL-AI.md");
+        for w in ["`switch ", "`swap ", "`equip ", "`charge ", "`used", "`mote ", "element "] {
+            assert!(guide.contains(w), "the guide has no {w}");
+        }
+    }
+
+    #[test]
+    fn climbing_pieces_read_write_and_give_the_climbing_code_its_records() {
+        let text = "neo-rs level 1
+ladder 1 at 0 0 9.75 turn 180 0 0 size 1.6 6 0.5
+climbwall 2 solid at 20 0 0
+climbwall 3 at 20 8 0
+climbwall 4 at 26 0 0
+climbwall 5 ceiling model 9 at 40 5 0 size 4 1 20
+ledge 6 solid at 60 0 0 size 6 5 2
+ledge 7 at 65 0 0 size 4 5 2
+grabline 8 at 80 5 0
+add 9 model 909 4 at 40 6 0
+anchor 10 at 100 14 20
+";
+        let (e, errors) = Edits::parse(text);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(e.pieces[&1], Piece::Climb(Climb { place: Place { at: [0.0, 0.0, 9.75], turn: [180.0, 0.0, 0.0], size: LADDER_SIZE }, kind: ClimbKind::Ladder, solid: false, model: None }));
+        assert!(matches!(&e.pieces[&2], Piece::Climb(Climb { kind: ClimbKind::Wall, solid: true, place, .. }) if place.size == CLIMB_WALL_SIZE));
+        assert!(matches!(&e.pieces[&5], Piece::Climb(Climb { kind: ClimbKind::Ceiling, model: Some(9), solid: false, .. })));
+        assert!(matches!(&e.pieces[&8], Piece::Climb(Climb { kind: ClimbKind::Line, place, .. }) if place.size == LINE_SIZE));
+        assert!(matches!(&e.pieces[&10], Piece::Climb(Climb { kind: ClimbKind::Anchor, place, .. }) if place.size == [1.0; 3]));
+        // Written and read back the same; an anchor's line has no size.
+        let written = e.write();
+        assert!(written.contains("climbwall 5 ceiling model 9 at 40 5 0 size 4 1 20"), "{written}");
+        assert!(written.contains("anchor 10 at 100 14 20\n"), "{written}");
+        assert_eq!(Edits::parse(&written).0.pieces, e.pieces);
+        assert!(Edits::parse("neo-rs level 1\nanchor 1 solid at 0 0 0\n").1.len() == 1, "an anchor isn't solid");
+        assert!(Edits::parse("neo-rs level 1\nladder 1 ceiling at 0 0 0\n").1.len() == 1, "only a climb wall is a ceiling");
+        let Ok(Piece::Climb(c)) = with_look_settings(&e.pieces[&2], "ceiling model 9") else { panic!() };
+        assert_eq!((c.kind, c.solid, c.model, c.place), (ClimbKind::Ceiling, false, Some(9), e.pieces[&2].place()));
+        assert_eq!(look_settings(&e.pieces[&6]).as_deref(), Some("solid"));
+        // The solid ones' boxes are met as a solid box's.
+        let Piece::Climb(wall) = &e.pieces[&2] else { panic!() };
+        assert!(wall.solid_box().is_some_and(|s| s.invisible && s.top(20.0, 0.0, 100.0).is_some_and(|t| (t.0 - 8.0).abs() < 1e-4)));
+
+        let r = climb_records(&e);
+        let n = |p: &crate::climb::Panel| p.n();
+        let near = |a: Vec3, b: Vec3| length(sub(a, b)) < 1e-4;
+        // The ladder: its face (type -3, facing -z after the turn, U x V = n) and its top above it.
+        let ladder: Vec<_> = r.panels.iter().enumerate().filter(|(_, (id, _))| *id == 1).map(|(k, (_, p))| (k, *p)).collect();
+        assert_eq!(ladder.len(), 2);
+        let (fk, f) = ladder[0];
+        let (tk, t) = ladder[1];
+        assert!(f.kind == -3 && near(n(&f), [0.0, 0.0, -1.0]) && near(cross([f.u[0], f.u[1], f.u[2]], [f.v[0], f.v[1], f.v[2]]), n(&f)));
+        assert!(near(n(&t), [0.0, 1.0, 0.0]) && f.links[2] == Some(tk) && t.links[0] == Some(fk));
+        assert!((f.lv - 6.0).abs() < 1e-4 && (f.lu - 1.6).abs() < 1e-4 && (t.lv - 0.5).abs() < 1e-4);
+        // The game's ladder grab takes it from 1 in front of the face (z 9.5), facing and pushing into it.
+        let rails: Vec<crate::ladder::Rail> = r.panels.iter().filter(|(_, p)| p.kind == -3).map(|(_, p)| crate::ladder::Rail { normal: p.normal, u: p.u, v: p.v, lu: p.lu, lv: p.lv }).collect();
+        let into = [0.0, 0.0, 1.0];
+        assert_eq!(crate::ladder::grab(&rails, [0.0, 0.0, 8.5], into, into, 1.0, false), Some(0));
+        assert_eq!(crate::ladder::grab(&rails, [0.0, 0.0, 8.5], [0.0, 0.0, -1.0], into, 1.0, false), None);
+        // The climb walls: 3 stands on 2 in its plane (2 has no top record, 2's link 2 is 3), 4 is beside 2 (links 1 and
+        // 3), and the wall grab takes 2 from in front of it.
+        let of = |id: u32| r.panels.iter().position(|(i, p)| *i == id && p.normal[1].abs() < 0.5).unwrap();
+        let (w2, w3, w4) = (of(2), of(3), of(4));
+        assert_eq!(r.panels.iter().filter(|(i, _)| *i == 2).count(), 1);
+        assert_eq!((r.panels[w2].1.links[2], r.panels[w3].1.links[0]), (Some(w3), Some(w2)));
+        assert_eq!((r.panels[w2].1.links[1], r.panels[w4].1.links[3]), (Some(w4), Some(w2)));
+        assert!(r.panels[w3].1.links[2].is_some_and(|k| r.panels[k].1.normal[1] > 0.99), "3's top record is above it");
+        let panels: Vec<crate::climb::Panel> = r.panels.iter().map(|(_, p)| *p).collect();
+        let back = [0.0, 0.0, -1.0];
+        assert_eq!(crate::climb::grab_wall(&panels, [19.0, 0.0, 2.0], back, back, 1.0), Some(w2));
+        // The ceiling faces down and is taken hold of from under it.
+        let c5 = r.panels.iter().position(|(i, _)| *i == 5).unwrap();
+        assert!(near(n(&r.panels[c5].1), [0.0, -1.0, 0.0]));
+        assert_eq!(crate::climb::grab_ceiling(&panels, [40.0, 2.0, 0.0]), Some(c5));
+        // The ledges: 6's edge at its top front (height 5, run along +x) is offered to a hero against its face, and
+        // 7 is joined at its end.
+        assert_eq!(r.edges.len(), 2);
+        let (id, e6, next, prev) = r.edges[0];
+        assert_eq!((id, next, prev, r.edges[1].3), (6, Some(1), None, Some(0)));
+        assert!(near(e6.start, [57.0, 5.0, 1.0]) && (e6.h([60.0, 2.0, 2.0]) - 4.75).abs() < 1e-4 && (e6.along([60.0, 2.0, 2.0]) - 3.0).abs() < 1e-4);
+        assert!(crate::ledge::offered(&e6, [60.0, 2.0, 1.0 + crate::contact::HERO_RADIUS], crate::contact::HERO_RADIUS, false));
+        assert!(!crate::ledge::offered(&e6, [60.0, 2.0, -3.0], crate::contact::HERO_RADIUS, false), "not from behind");
+        // The grab line runs along +z from its start; the anchor is its point.
+        let (_, line) = r.lines[0];
+        assert!(near(line.u, [0.0, 0.0, 1.0]) && line.length == 20.0 && line.radius == 0.25);
+        assert!(line.reaches([80.0, 2.0, 3.0]) && !line.reaches([80.0, 2.0, 15.0]));
+        assert_eq!(r.anchors, vec![(10, [100.0, 14.0, 20.0])]);
+        // The checker: a look that isn't an added model, a short ladder, a narrow wall.
+        let (_, probs) = check("neo-rs level 1\nladder 1 model 2 at 0 0 0 size 1.6 3 0.5\nclimbwall 2 at 9 0 0 size 2 6 1\n", 91000, true);
+        assert!(probs.iter().any(|p| p.error && p.message.contains("model names an added model")), "{probs:?}");
+        assert!(probs.iter().any(|p| !p.error && p.message.contains("at least 4.75 high")), "{probs:?}");
+        assert!(probs.iter().any(|p| !p.error && p.message.contains("2.5 or wider")), "{probs:?}");
     }
 }

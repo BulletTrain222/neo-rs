@@ -1060,7 +1060,58 @@ names a piece. `music KEY` (a user's world) is a disc world's music record's key
      `add drop`, `add stamp`; the folder tree scrolls with the wheel.
    Verified: app tests (the search across folders and the filters, the recent list kept and read back, what Stamp and the ghost take, a turn's frames), scripts/scenarios.py "editor asset browser" (a search in every folder, Solid with a world, the Recent folder and its file, a drop where it was let go, three stamped copies at three spots), pictures of each.
    Not verified: by hand with the mouse; Recent in a normal run; the preview and ghost of characters, items, effects and textures; stamping effects, sounds and prefabs; other window sizes.
-45. **Later:** the roadmap's parts 45 to 58 (approved 2026-12-09) are in docs/EDITOR-ROADMAP.md.
+45. **Moving and animated objects** (roadmap part 45, built 2026-12-10; the clips are the disc objects' own, played by
+   SPEC-0028 section 7.1's object states and ridden by SPEC-0018's carry with SPEC-0040 item 6b's platform
+   constraint; the movers, their motions, the rigid carry round a turn and the words are this build's own).
+   - **The piece:** `mover ID slide X Y Z S | turn D S | swing D S [loop|once] [pause P] [smooth] things ID ... [off]
+     at ... turn ...` carries its things (added models and scenery, solids, effects) along its own frame from where
+     their lines put them. A slide is a lift (`slide 0 6 0 3`), a turn is about its up axis through its middle (a
+     turntable), a swing about its x axis (a pendulum). It goes back and forth with a pause at each end; `loop`
+     starts again at its start, `once` goes to its end and stays (a door), `smooth` eases, `off` waits for an event.
+   - **Riding:** the hero standing on a moving thing rides it, sideways and round too, his facing turned with it. A
+     model only its own clip moves carries him by the game's carry, as the disc's moving objects do.
+   - **Actions:** `mover ID start|stop|back [wait]`; `animate [object] ID play [SPEED] [wait] | loop [SPEED] | time S |
+     stop | first | last` drives an added model's own clip, or the world's own placed object's.
+   - **In the editor:** the + menu's Mover makes the picked thing a lift, or a new sliding platform; a cyan outline
+     shows its way with lines to its things; the Inspector's description and Settings; the action kinds Mover and
+     Animate.
+   - **Tools:** `--level-catalog model` says `clip S` after models their own clip moves; `--level-check` flags an
+     animate on a model with no clip; the script word `movers`; `NEOPETS_TRACE_MOVERS`.
+   Verified: sim and app tests, scripts/scenarios.py "movers of the user's" (the hero carried on a sliding platform, a lift up and down, a turntable and a swinging plank, and a gate an event opens) and "animated models of the user's" (a lily pad's own clip carrying the hero over a loop), pictures of the outlines and of each in play.
+   Not verified: `animate object` on a disc world; the fields by hand; effects and walled models carried; the hero's drift on a rising clip platform.
+46. **Climbing** (roadmap part 46, built 2026-12-10; the climbing is the game's own, given the pieces as the disc
+   worlds' records; the records' layout, links and plain looks are this build's own).
+   - **The pieces:** `ladder ID [solid] [model ID] ... size W H D` is climbed 0.8 in from its -x side; make it 4.75
+     high or more, its top about 1.2 above the floor it leads onto. `climbwall ID [solid] [model ID]`: its front is
+     climbed and its top climbed onto; walls side by side, or one on another, are climbed across. `climbwall ID
+     ceiling` is hung from and crossed hand over hand. `ledge ID [solid] [model ID]` is the top edge of its front:
+     jump to hang, shimmy (onto a ledge whose end meets it), pull up, Square lets go; a slow walk off its top drops
+     into the hang. `grabline ID [model ID] ... size T T L` runs along its own +z. `anchor ID [model ID] at X Y Z` is a
+     Rope Gun target.
+   - **In the editor:** the + menu's six entries; plain looks or an added model's; yellow outlines with an arrow out of
+     the climbed side; the Inspector's Climbing help.
+   - **Tools:** `--level-check`'s warnings; the script word `climb WHICH`.
+   Verified: sim tests; scripts/scenarios.py "climbing of the user's" (a ladder climbed onto a box, a ledge hung from, shimmied along onto the next and pulled up onto, a slow walk off a ledge into the hang, a climb wall climbed over, a grab line slid down, the Rope Gun across a gap, a ceiling crossed and let go); pictures in the editor and in play.
+   Not verified: model looks, solid ladders, climbing down, wall corners in play, grab-line jumps and zip lines, disc worlds, prefabs. Letting go of a ceiling later than 2 s after a move is an open question.
+47. **The hero, the party and Motes** (roadmap part 47, built 2026-12-10; the switch, swap modes, Mote equip and charge,
+   the use hook and the element gate are the game's own, SPEC-0053, SPEC-0021, SPEC-0036 and SPEC-0048; the words are
+   this build's own).
+   - **Actions:** `switch tor|roberta [effects] [fade]` asks the game to switch heroes: the swap mode or a downed
+     partner can refuse it, and a switch to the hero played makes no request; the sword is put away either way, and
+     the actions after it wait until the switch is done. `swap tor|roberta|free|locked` sets the swap mode (a new game
+     is in `tor`). `equip MOTE|none [WORD] [HERO]` equips as the Mote picker does. `charge MOTE|WORD N` adds charge, or
+     uses it as attacks do; using it all up takes the Mote away. part 34's `status NAME [SECONDS]` sets a status.
+   - **Trigger and test:** `used [ITEM]` runs after the game's use; `used [ITEM] instead` takes the use while the
+     event can run, so nothing is used. `mote [WORD] ELEMENT|none` tests the played hero's Mote word; part 35's `hero
+     tor|roberta` tests which hero is played.
+   - **Element gates:** `breakable ... element E`: only an attack with that element's Mote breaks it; with another,
+     Tor's sword bounces off.
+   - **In the editor:** the triggers Item used and Item used instead, the actions Switch, Swap, Equip and Charge, the
+     test Mote, and the breakable's Element row.
+   - **Tools:** `--level-check`; the script words `use ITEM [screen]` and `party`.
+   Verified: sim and app tests; scripts/scenarios.py "the hero, the party and Motes of the user's" (equips and refusals, the Mote tests, charges, a switch waited for, uses taken and let through) and "element gates of the user's" (a Rock Mote bounces off a water gate, a Water Mote breaks it); pictures.
+   Not verified: Roberta's shot and the Mote powers at a gate, the sounds, the editor rows by hand. Not built: barriers a Mote opens or lets the hero through (use events with `mote`), a handled-0 use hook, charms-only blocking.
+48. **Later:** the roadmap's parts 48 to 58 (approved 2026-12-09) are in docs/EDITOR-ROADMAP.md.
 
 ## Toward the whole game
 
