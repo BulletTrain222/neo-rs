@@ -178,7 +178,7 @@ Status: built 2026-12-09 (docs/LEVEL-EDITOR.md part 38: the `effect` piece of an
 - **Checked by:** pictures of each kind; a trace of start and stop.
 
 ### 39. Minigames kit (gameplay)
-Status: to do.
+Status: built 2026-12-10 (docs/LEVEL-EDITOR.md part 39: the `wheel` piece of the game's three wheels, `trial` with the HUD clock, `find`, `targets`, `delivery`; `won`, `lost`, `clock`, `score`, `game ID start|stop`, `{clock}`; arena waves as part 28's spawner with `clock`). Not verified: a wheel loss through `lost`, the clock's time-outs, `game` actions. Not built: the Whinny race as a piece.
 
 - **The prize wheel** piece (wheel.rs, SPEC-0059 §2).
 - **Time trials:** start and finish gates with the game's countdown HUD (SPEC-0023 §31).

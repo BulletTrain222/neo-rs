@@ -961,6 +961,22 @@ names a piece. `music KEY` (a user's world) is a disc world's music record's key
      `effects`.
    Verified: sim tests (level_edit.rs: the piece and the actions read, written and checked, the Settings line typed with the place kept, a scale past 10 and a missing effect refused, an off effect no event starts warned, start or move of a non-effect an error; the guide's action examples), scripts/scenarios.py "effects of the user's" (a running fire, effect 113 at 0 0 20, plays in the editor's view and in play, 15 particles about 0 20; the off effect 131 has none; event 5 stops the fire, starts 131 (its particles about 5 20) and plays the once burst 127 through once, the particles alive falling from 25 to 12 in the next 3 seconds as the fire's and the burst's live out; event 6 starts the fire again and moves it to point 1, its particles about 10.5 29.6), `--level-catalog effect` (666 definitions, 117 placed by the disc's worlds), `--level-check` of eight placed effects (no warnings), pictures of eight of the most-placed effects (fires, smoke, embers, sparkles) in the editor's view and in play, and the Project panel's Effects folder (fires, smoke puffs, sparkles, a fountain, bursts; a models-only effect shows its letter).
    Not verified: an effect turned (pitched or rolled) in play, the near and far emitters swapping with the camera's distance and the cull past an effect's distance (the game's own code, used as the placed records use it), a light effect's light on the characters, the tiles of effects whose sprites the run of two seconds leaves empty (they show dark), the + menu's Effect and the folder's tiles clicked and dragged by hand, the timeline's effect rows by hand.
+39. **Minigames kit** (roadmap part 39, built 2026-12-10; the prize wheel is the game's own, SPEC-0059 section 2, the
+   trial's clock the game's HUD timer, SPEC-0023 section 31; the find game, targets and deliveries are this build's
+   own).
+   - **The pieces:** `wheel ID [copy 1023|758|1358] [model ID]`: one of the game's three wheels, its fee, lines,
+     pay-outs and rules; Square in its area plays it, and an added model turns and lights. `trial ID [limit S] [down]
+     [finish POINT]`: a gate that starts the HUD clock, won at the finish gate. `find ID things ... [spots ...]
+     [limit S]`: things set out at random spots, found by a pickup or a talk. `targets ID things ... [hits N]
+     [limit S]`: things knocked down after N blows. `delivery ID ITEM [count N] [from ID] to ID`: an item carried
+     from one character to another, kept in the saved game. Each takes `off`, ends `won` or `lost` and has a score.
+   - **Actions:** `clock up [S]|down S|stop|go|off`, `game ID start|stop`; the triggers `won ID`, `lost ID`; the tests
+     `clock OP S`, `score ID OP N`; `{clock}` in texts. Arena waves are part 28's spawner with `clock` and `cleared`.
+   - **In the editor:** the + menu's Prize wheel, Time trial, Find game, Targets and Delivery; magenta outlines; the
+     Inspector's help; the trigger, action and test kinds.
+   - **Tools:** `--level-check` (a delivery's item); the script word `games`; the trace's `NEOPETS_TRACE_NO`.
+   Verified: sim tests (the pieces, triggers, tests and actions read, written and checked; the wheel's steps for a cash-out, five wins, a loss and a decline), scripts/scenarios.py "minigames of the user's" (the 758 wheel won and cashed out for 45 NP, a trial won at its finish, a find game's three things found, two targets of two blows each, a delivery given and taken, a timed arena's prize), `--level-check` of the guide's recipe, pictures of the 1023 wheel's prompt, lights, spin and win, the HUD clock during a trial and the editor's outlines.
+   Not verified: a wheel loss through `lost`, five wins and copy 1358 in play, the clock's time-outs and red blink, `game` actions, the editor's menu by hand. Not built: the Whinny race as a piece, the wheel's music, its sounds outside its copy's world.
 40. **Ground textures** (roadmap part 40, built 2026-12-10; the textures are the disc worlds' own, read from the disc as
    you play, SPEC-0003 and SPEC-0004's material groups; which are ground, how often they repeat, the layers and the
    brush are this build's own, as Unity's terrain Paint Texture).
@@ -998,7 +1014,7 @@ names a piece. `music KEY` (a user's world) is a disc world's music record's key
      `NEOPETS_TRACE_MUSIC`.
    Verified: sim tests (the zone and the actions read, written and checked, the names file, the guide's examples), scripts/scenarios.py "music and sounds of the user's" (the world's music, a zone's music 18 and an off zone's fade as the hero is put in them, the world's back, an event's music 6 and `music back`; stingers 2 and 7 asked for, 5 refused while 2 plays; a main-bank sound and one of bank 416; loop 4 of bank 426 on and stopped, and point 1's waterfall stopped and brought back, as the cue engine's voices show), "editor sound list" (names given, removed and kept; the Sounds folder's named tiles first; one renamed from the search box; a sound's bank read for the preview; the music the sounds report shows), pictures of the naming, the Sounds folder, an event's sound actions and a music zone, `--level-catalog bank` (144 banks), `--level-check` of good and broken levels.
    Not verified: anything by ear (the hidden windows are silent; the user listens by hand), an off zone's fade length (about 4.7 s here against the stop row's 3.6 s), stinger 4's 40 s from an event, other banks when a world's creatures fill every slot, talk-node music and sound actions in play, the folder's tiles named, played and dragged by hand.
-42. **Later:** the roadmap's parts 39 and 42 to 58 (approved 2026-12-09) are in docs/EDITOR-ROADMAP.md.
+42. **Later:** the roadmap's parts 42 to 58 (approved 2026-12-09) are in docs/EDITOR-ROADMAP.md.
 
 ## Toward the whole game
 
