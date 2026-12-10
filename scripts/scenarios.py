@@ -801,6 +801,17 @@ TEST_LEVELS = {
                       'event 30 enter once do drop 11; wait 1.5; mover 2 start; wait 10; drop 13; wait 1.5; mover 4 start wait; wait 4.5; '
                       'drop 15; wait 1.5; mover 6 start; wait 5; drop 17; wait 4; drop 19; wait 1; walk hero 18',
                91001: 'name "Clip"\nstart at 0 0 -10\nadd 20 model 735 29 at 0 6 20\nevent 30 box at 0 0 -40 size 2 2 2 do animate 20 loop'},
+    # The puzzle pieces of the user's (docs/EDITOR-ROADMAP.md part 53): a push block whose room (2 by 12) ends a push
+    # past z 14, a plate only blocks press at z 15, a hit switch that stays on, a statue started 270 degrees round,
+    # and the gate they open (by all three) in a wall across z 24; an event as it opens, and an area past it that
+    # tests them all.
+    'puzzles': {909: 'event 1 enter once ever do go 91000 0',
+                91000: 'name "Puzzles"\nstart at 0 0 0\n'
+                       'block 2 room 2 12 at 0 0 10 size 2 2 2\nplate 3 blocks at 0 0 15 size 2 0.2 2\n'
+                       'hitswitch 4 stays at 6 0 4 size 0.8 1.8 0.8\nstatue 5 start 270 at -6 0 4 size 1.4 3 1.4\n'
+                       'gate 6 by 3 4 5 at 0 0 24 size 6 4 0.5\nsolid 7 box at -8 0 24 size 10 4 0.5\nsolid 8 box at 8 0 24 size 10 4 0.5\n'
+                       'event 9 switched 6 on once do set gate 1\n'
+                       'event 10 box at 0 0 30 size 6 3 4 once if gate 6 open and switch 3 on and switch 4 on and facing 5 0 do set through 1'},
     # The Project panel's second round (part 44): an empty world to place in.
     'browser': {91000: 'name "Browser"\nstart at 0 0 -12\n'},
 }
@@ -2283,6 +2294,42 @@ def clip_ridden(out):
     return None
 
 
+def puzzles_solved(out):
+    """The puzzle pieces of the user's: the shut gate stops the hero walking at it (his z stays under 23.5 before the
+    first push); Square at the block's back and the stick push it 1 at a time (SPEC-0048 L = 0.5 S) until its room
+    refuses the push past z 14, where it presses the plate; the hero's swing flips the hit switch on; two Square
+    presses at the statue turn it from 270 to 360, on (SPEC-0041 1353's test vector), the hero held through each
+    turn; the gate, all its switches on, opens (its event runs), and the hero walks through it into the area past
+    it, whose tests (gate open, switches on, statue facing 0) hold."""
+    pos = [(int(m.group(1)), float(m.group(2)), float(m.group(3)), float(m.group(4))) for m in re.finditer(r'^\s*(\d+) pos \(\s*(\S+)\s+(\S+)\s+(\S+)\)', out, re.M)]
+    pushes = [(int(m.group(1)), [float(v) for v in m.group(2).split(',')]) for m in re.finditer(r'block \d+ push toward \S+ for \d+ ticks on tick (\d+) from \[([^\]]*)\]', out)]
+    if not pos:
+        return 'no pos lines'
+    if not pushes:
+        return 'the block was never pushed'
+    before = [p for p in pos if 20 <= p[0] < pushes[0][0] and abs(p[1]) < 3]
+    if not before or max(p[3] for p in before) > 23.5 or max(p[3] for p in before) < 21:
+        return f"walking at the shut gate he got to z {max((p[3] for p in before), default=0):.2f} (it should stop him short of 23.5)"
+    ends = [round(v[2], 2) for _, v in pushes]
+    if ends != [10.0, 11.0, 12.0, 13.0]:
+        return f'the pushes started from z {ends} (10 to 13, the room refusing the push past 14)'
+    for line, what in [(r'PUZZLE plate 3 pressed on tick', 'the block never pressed the plate'),
+                       (r'PUZZLE hitswitch 4 struck: on on tick', 'the swing never flipped the hit switch'),
+                       (r'PUZZLE statue 5 turned to 315 on tick \d+ \(on false\)', 'the first press did not turn the statue to 315'),
+                       (r'PUZZLE statue 5 turned to 360 on tick \d+ \(on true\)', 'the second press did not turn the statue to 360, on'),
+                       (r'PUZZLE gate 6 open on tick', 'the gate never got all the way open'),
+                       (r'EVENT 9 of 91000 ran on tick', "the gate's switched event never ran"),
+                       (r'EVENT 10 of 91000 ran on tick \d+ at \[[-\d.]+, [-\d.]+, (2[89]|3\d)\.', 'the area past the gate never ran')]:
+        if not re.search(line, out):
+            return what
+    if len(re.findall(r'PUZZLE statue 5 turned by Square', out)) != 2:
+        return f"the statue was turned by {len(re.findall(r'PUZZLE statue 5 turned by Square', out))} presses (2 wanted)"
+    end = pos[-1]
+    if end[3] < 28:
+        return f'he ended at {end}, not through the gate (z beyond 28)'
+    return None
+
+
 def hero_track(out):
     """The hero's positions in a NEOPETS_TRACE_GOD run."""
     return [tuple(float(v) for v in m.groups()) for m in re.finditer(r'^\s*\d+ pos \(\s*(\S+)\s+(\S+)\s+(\S+)\)', out, re.M)]
@@ -2599,6 +2646,7 @@ SCENARIOS = [
     ("climbing of the user's: a jump hangs from a climbing ceiling, he moves along it hand over hand and lets go (roadmap part 46)", "SPEC-0033 section 22A (the ceiling-panel grab), state 21 sub-modes 18 and 4 and Stop Climbing (section 51); the piece and its record (SPEC-0006 type 10, kind -2, normal down) are this build's own level editor (docs/EDITOR-ROADMAP.md part 46)", 200, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'climbing'), 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_CLIMB': '1', 'NEOPETS_TRACE_PLACE': '10:150,9,0,0', 'NEOPETS_TRACE_FACE': '10:150,20', 'NEOPETS_TRACE_STICK': '11:0,0;60:1,0;95:0,0', 'NEOPETS_TRACE_CROSS': '20', 'NEOPETS_TRACE_SQUARE': '110'}, user_ceiling_crossed),
     ("movers of the user's: the hero carried on a sliding platform, a lift up and down, a turntable and a swinging plank, and a gate an event opens (roadmap part 45)", "SPEC-0040 item 6b (the platform constraint on the hero); the movers, their slide, turn and swing motions and their rigid carry (round a turn too) are this build's own level editor (docs/EDITOR-ROADMAP.md part 45; the game moves its own platforms by their objects' clips)", 3300, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'movers'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_MOVERS': '1'}, movers_ridden),
     ("animated models of the user's: an added disc model looping its own clip carries the hero standing on it (roadmap part 45)", "SPEC-0028 section 7.1 (the object clip's states and per-tick update, LoopAnim, played on an added copy of a disc object), SPEC-0018 (the riding carry) and SPEC-0040 item 6b; the animate action's words are this build's own level editor (docs/EDITOR-ROADMAP.md part 45)", 0, 91001, ['--level-script', 'movers-clip'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'movers')}, clip_ridden),
+    ("puzzles of the user's: a block pushed onto a plate, a switch struck, a statue turned and the gate they open walked through (roadmap part 53)", "SPEC-0048 Movable blocks (the grab, the push of L = 0.5 S, the footprint step with the block's room as its patch) and its moving-rectangle volume contacts (kind 4: the hero's and a block's), SPEC-0041 1353 (the statue's turn, its hold and its test vector: 270 is on after two presses); the pieces, the switches' gate and its mover are this build's own level editor (docs/EDITOR-ROADMAP.md part 53)", 1500, 909, ['--give', '98'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'puzzles'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_BLOCK': '1', 'NEOPETS_TRACE_PUZZLES': '1', 'NEOPETS_TRACE_PLACE': '10:0,19;140:0,7.8;700:6,2.6;800:-6,2.3;1150:0,19', 'NEOPETS_TRACE_FACE': '10:0,30;140:0,10;700:6,4;800:-6,4;1150:0,30', 'NEOPETS_TRACE_STICK': '12:1,0;120:0,0;170:1,0;600:0,0;1160:1,0;1300:0,0', 'NEOPETS_TRACE_SQUARE': '160,640,820,900', 'NEOPETS_TRACE_ATTACK': '720'}, puzzles_solved),
 ]
 
 

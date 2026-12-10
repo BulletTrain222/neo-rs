@@ -1110,6 +1110,9 @@ impl Editor {
                         Trigger::Used { item: Some(t), instead: false } => format!("when the hero uses item {t} (after the game's use)"),
                         Trigger::Used { item: None, instead: true } => "when the hero uses an item, instead of the game's use (nothing is used up)".to_string(),
                         Trigger::Used { item: Some(t), instead: true } => format!("when the hero uses item {t}, instead of the game's use (nothing is used up)"),
+                        Trigger::Switched { id: t, on: None } => format!("when puzzle piece {t} changes"),
+                        Trigger::Switched { id: t, on: Some(true) } => format!("when puzzle piece {t} comes on (a gate: all the way open; a reaction: set off)"),
+                        Trigger::Switched { id: t, on: Some(false) } => format!("when puzzle piece {t} goes off (a gate: all the way shut; a reaction: idle again)"),
                     };
                     let once = match e.once {
                         Once::Always => "",
@@ -1296,6 +1299,7 @@ impl Editor {
                 Some(Piece::Game(g)) => game_description(id, g),
                 Some(Piece::Climb(x)) => climb_description(id, x),
                 Some(Piece::Mover(m)) => mover_description(id, m),
+                Some(Piece::Puzzle(x)) => puzzle_description(id, x),
                 Some(Piece::MusicZone(z)) => format!(
                     "Music zone {id}: while the hero is inside this box ({} by {}, {} high) the music is {}; the level's own music comes back when he leaves. Where zones overlap the smallest wins, and an event's music action wins over them all for the rest of the visit. The music changes as the game changes its music between worlds: the old fades out, the new comes in.",
                     z.place.size[0],
@@ -1542,6 +1546,8 @@ const MOVER_COLOR: Color = Color::srgb(0.35, 0.85, 0.95);
 const MUSIC_COLOR: Color = Color::srgb(0.8, 0.45, 0.95);
 /// Climbing pieces' outlines (part 46).
 const CLIMB_COLOR: Color = Color::srgb(0.95, 0.85, 0.3);
+/// The puzzle pieces' outlines (part 53).
+const PUZZLE_COLOR: Color = Color::srgb(0.95, 0.55, 0.85);
 
 /// A digit, point or minus sign for a typed number.
 fn typed(key: KeyCode) -> Option<char> {
@@ -2454,6 +2460,7 @@ fn duplicate(ed: &mut Editor, play: &mut crate::play::Play) {
         Piece::Game(x) => x.place.size[0].max(2.0),
         Piece::Climb(x) => x.place.size[0].max(2.0),
         Piece::Mover(_) => 2.0,
+        Piece::Puzzle(x) => x.place.size[0].max(2.0),
     };
     {
         let place = piece.place_mut();
@@ -3863,7 +3870,7 @@ fn chain_text(edits: &neopets_sim::level_edit::Edits, id: u32, after: Option<u32
 }
 
 /// What sets an event off, in the order the Inspector's button steps through them.
-pub(crate) const TRIGGERS: [&str; 22] = [
+pub(crate) const TRIGGERS: [&str; 23] = [
     "Walk in (box)",
     "Walk in (cylinder)",
     "Talk to",
@@ -3886,6 +3893,7 @@ pub(crate) const TRIGGERS: [&str; 22] = [
     "Game lost",
     "Item used",
     "Item used instead",
+    "Puzzle piece switched",
 ];
 
 /// The trigger button's position for an event.
@@ -3913,6 +3921,7 @@ pub(crate) fn trigger_index(e: &Event) -> usize {
         Trigger::Lost(_) => 19,
         Trigger::Used { instead: false, .. } => 20,
         Trigger::Used { instead: true, .. } => 21,
+        Trigger::Switched { .. } => 22,
     }
 }
 
@@ -3963,6 +3972,17 @@ pub(crate) fn set_trigger(ed: &Editor, e: &mut Event, k: usize) {
             let item = if let Trigger::Used { item, .. } = e.trigger { item } else { None };
             Trigger::Used { item, instead: k % TRIGGERS.len() == 21 }
         }
+        // Part 53: the piece it named, else the level's first plate, hit switch or statue (else its first gate).
+        22 => Trigger::Switched {
+            id: match e.trigger {
+                Trigger::Switched { id, .. } => id,
+                _ => match first_puzzle(ed, &["plate", "hitswitch", "statue"]) {
+                    0 => first_puzzle(ed, &["gate", "reaction"]),
+                    n => n,
+                },
+            },
+            on: None,
+        },
         // The first timer the file starts, else "clock".
         _ => Trigger::Timer(
             ed.edits
@@ -4134,6 +4154,11 @@ pub(crate) enum DoKind {
     Game,
     Mover,
     Animate,
+    Block,
+    Gate,
+    Flip,
+    Turn,
+    React,
     If,
     Else,
     End,
@@ -4203,6 +4228,11 @@ impl DoKind {
         DoKind::Game,
         DoKind::Mover,
         DoKind::Animate,
+        DoKind::Block,
+        DoKind::Gate,
+        DoKind::Flip,
+        DoKind::Turn,
+        DoKind::React,
         DoKind::If,
         DoKind::Else,
         DoKind::End,
@@ -4272,6 +4302,11 @@ impl DoKind {
             EvAction::Game { .. } => DoKind::Game,
             EvAction::Mover { .. } => DoKind::Mover,
             EvAction::Animate { .. } => DoKind::Animate,
+            EvAction::Block { .. } => DoKind::Block,
+            EvAction::Gate { .. } => DoKind::Gate,
+            EvAction::Flip { .. } => DoKind::Flip,
+            EvAction::Turn { .. } => DoKind::Turn,
+            EvAction::React { .. } => DoKind::React,
             EvAction::If(_) => DoKind::If,
             EvAction::Else => DoKind::Else,
             EvAction::End => DoKind::End,
@@ -4342,6 +4377,11 @@ impl DoKind {
             DoKind::Game => "Game",
             DoKind::Mover => "Mover",
             DoKind::Animate => "Animate",
+            DoKind::Block => "Block",
+            DoKind::Gate => "Gate",
+            DoKind::Flip => "Flip",
+            DoKind::Turn => "Turn",
+            DoKind::React => "React",
             DoKind::If => "If",
             DoKind::Else => "Else",
             DoKind::End => "End",
@@ -4464,6 +4504,12 @@ fn new_action(ed: &Editor, kind: DoKind) -> EvAction {
         // Part 45: the first mover started; the first added model's clip played once.
         DoKind::Mover => EvAction::Mover { id: first_mover(ed), go: neopets_sim::level_edit::MoverDo::Start, wait: false },
         DoKind::Animate => EvAction::Animate { id: first_model(ed), object: false, how: neopets_sim::level_edit::AnimDo::Play(1.0), wait: false },
+        // Part 53: the level's first block put back, gate opened, plate or switch flipped, statue turned, reaction set off.
+        DoKind::Block => EvAction::Block { id: first_puzzle(ed, &["block"]), go: neopets_sim::level_edit::BlockDo::Home },
+        DoKind::Gate => EvAction::Gate { id: first_puzzle(ed, &["gate"]), go: neopets_sim::level_edit::GateDo::Open, wait: false },
+        DoKind::Flip => EvAction::Flip { id: first_puzzle(ed, &["plate", "hitswitch"]), on: None },
+        DoKind::Turn => EvAction::Turn { id: first_puzzle(ed, &["statue"]), to: false, degrees: None, wait: false },
+        DoKind::React => EvAction::React { id: first_puzzle(ed, &["reaction"]), wait: false },
         // Part 35: an if on the editor's flag, a block run twice.
         DoKind::If => EvAction::If(vec![Test::Flag { flag: USER_FLAG, on: true }]),
         DoKind::Else => EvAction::Else,
@@ -4729,6 +4775,188 @@ fn climb_edges(x: &neopets_sim::level_edit::Climb) -> Vec<(Vec3, Vec3)> {
     }
 }
 
+/// A puzzle piece's name in the editor (part 53).
+pub(crate) fn puzzle_name(k: &neopets_sim::level_edit::PuzzleKind) -> &'static str {
+    use neopets_sim::level_edit::PuzzleKind::*;
+    match k {
+        Block { .. } => "Push block",
+        Plate { .. } => "Pressure plate",
+        Switch { .. } => "Hit switch",
+        Statue { .. } => "Turning statue",
+        Gate { .. } => "Gate",
+        Reaction { .. } => "Reaction object",
+    }
+}
+
+/// What a puzzle piece's settings can say (the Inspector's Settings line, part 53).
+pub(crate) fn puzzle_help(k: &neopets_sim::level_edit::PuzzleKind) -> String {
+    use neopets_sim::level_edit::PuzzleKind::*;
+    match k {
+        Block { .. } => "model ID (an added model carried with it instead of its plain crate), room W D (pushes keep it inside W by D round where it was put). Scale's x is its size, y its height.",
+        Plate { .. } => "model ID (shown while it is off), on ID (shown while it is on), hero or blocks (only that presses it; left out: both), stays (on for good once pressed).",
+        Switch { .. } => "model ID (shown while it is off), on ID (shown while it is on), stays (on for good once struck).",
+        Statue { .. } => "model ID (turned with it), start DEGREES (turned that far as the world starts), step DEGREES (each Square press; 45 left out). On while it faces as placed.",
+        Gate { .. } => "model ID (carried with it), slide X Y Z or swing DEGREES (left out: it sinks its own height), seconds S (1.5 left out), open (it starts open), by ID ID ... (the plates, hit switches and statues that open it when all are on).",
+        Reaction { .. } => "idle ID (an added model, its clip looped), react ID (an added model, shown and played once when set off), speed S (the reaction clip's pace).",
+    }
+    .into()
+}
+
+/// The Inspector's words for a puzzle piece (part 53).
+fn puzzle_description(id: u32, x: &neopets_sim::level_edit::Puzzle) -> String {
+    use neopets_sim::level_edit::{GateWay, Press, PuzzleKind::*};
+    let [w, h, d] = x.place.size;
+    let look = |what: &str| match x.model {
+        Some(m) => format!(" Its look is added model {m}{what}."),
+        None => " It is drawn plain (this build's own look; give it model ID for an added model's).".to_string(),
+    };
+    let on_look = match (x.model, x.other) {
+        (_, Some(o)) => format!(" Added model {o} is shown while it is on{}.", x.model.map_or(String::new(), |m| format!(", {m} while it is off"))),
+        (Some(m), None) => format!(" Its look is added model {m}."),
+        (None, None) => " It is drawn plain (this build's own look: give it model ID and on ID for added models).".to_string(),
+    };
+    match &x.kind {
+        Block { room } => format!(
+            "Push block {id}, {w} on a side and {h} high: one of the game's push blocks (SPEC-0048). The hero walks up to a side and Square takes hold; the stick pushes or pulls it {} a time; another block stops it, and it stays at its height (blocks don't fall). {}{}",
+            w * 0.5,
+            match room {
+                Some([rw, rd]) => format!("Its pushes keep it inside its room, {rw} by {rd} round where it is put (the outline on the ground), as the game's floor patches keep its blocks."),
+                None => "It may be pushed anywhere (give it room W D to keep it in).".to_string(),
+            },
+            look(", carried with it")
+        ),
+        Plate { by, stays } => format!(
+            "Pressure plate {id}, {w} by {d}: on while {} on it (the game's moving-rectangle contacts), {}.{on_look} An event's switched {id} runs as it changes; switch {id} on tests it.",
+            match by {
+                Press::Both => "the hero or a block stands",
+                Press::Hero => "the hero stands",
+                Press::Blocks => "a block stands",
+            },
+            if *stays { "and for good once pressed" } else { "off when they leave" }
+        ),
+        Switch { stays } => format!(
+            "Hit switch {id}: the hero's blow (a swing, a shot, a Mote power) flips it {}; not again within 0.4 s. It is solid.{on_look} An event's switched {id} runs as it changes.",
+            if *stays { "on, and it stays on" } else { "on, and off at the next" }
+        ),
+        Statue { start, step } => format!(
+            "Turning statue {id}: Square beside it turns it {step} degrees (the hero held for the turn and half a second, as the game's 1353 statues turn), starting {start} degrees round. It is on while it faces as placed (its arrow). It is solid.{}",
+            look(", turned with it")
+        ),
+        Gate { way, seconds, open, by } => format!(
+            "Gate {id}, {w} by {h}: it opens {} over {seconds} s{}{}. It is solid, and the hero standing on it rides it.{}",
+            match way {
+                None => "by sinking its own height into the floor".to_string(),
+                Some(GateWay::Slide([a, b, c])) => format!("by sliding {a} {b} {c} along its own axes"),
+                Some(GateWay::Swing(g)) => format!("by swinging {g} degrees about its left edge"),
+            },
+            if *open { ", starting open" } else { "" },
+            if by.is_empty() { ". An event's gate ID open or shut works it (give it by ID ... to open it from switches)".to_string() } else { format!(", while {} all are on", by.iter().map(|b| b.to_string()).collect::<Vec<_>>().join(", ")) },
+            look(", carried with it")
+        ),
+        Reaction { speed } => format!(
+            "Reaction object {id}: added model {} is shown, its clip looped; a blow on its box (or a react {id} action) shows {} and plays its clip once{}, then the idle one again (SPEC-0048's reaction object). A blow while it reacts does nothing.",
+            x.model.map_or("?".to_string(), |m| m.to_string()),
+            x.other.map_or("?".to_string(), |m| m.to_string()),
+            if *speed != 1.0 { format!(" at {speed} times") } else { String::new() }
+        ),
+    }
+}
+
+/// A new puzzle piece of kind `word` (part 53) ahead of the camera, its front toward the camera: a block (its sides
+/// along the world's axes), a plate, a hit switch, a statue, a gate opened by the level's plates, hit switches and
+/// statues, or a reaction of the picked added model (or the first) and the next one, where the first stands.
+pub(crate) fn new_puzzle(ed: &mut Editor, play: &mut crate::play::Play, camera: &Transform, word: &str) {
+    use neopets_sim::level_edit::{Puzzle, PuzzleKind};
+    let Some(mut kind) = PuzzleKind::of_word(word) else { return };
+    let (at, yaw) = spot_ahead(ed, play, camera, None);
+    let mut place = Place { at, turn: [wrap_degrees(yaw + 180.0), 0.0, 0.0], size: kind.size() };
+    let (mut model, mut other) = (None, None);
+    match &mut kind {
+        PuzzleKind::Block { .. } => place.turn = [0.0; 3],
+        PuzzleKind::Gate { by, .. } => *by = ed.edits.pieces.iter().filter(|(_, p)| matches!(p, Piece::Puzzle(x) if x.kind.is_switch())).map(|(id, _)| *id).collect(),
+        PuzzleKind::Reaction { .. } => {
+            let models: Vec<u32> = ed.edits.pieces.iter().filter(|(_, p)| matches!(p, Piece::Added(a) if matches!(a.thing, Thing::Model { .. }))).map(|(id, _)| *id).collect();
+            let first = match ed.selected {
+                Some(Sel::Piece(id)) if models.contains(&id) => id,
+                _ => match models.first() {
+                    Some(m) => *m,
+                    None => {
+                        ed.say("A reaction plays two added disc models' clips: add them first (--level-catalog model says clip S for those with one)".to_string());
+                        return;
+                    }
+                },
+            };
+            let second = models.iter().copied().find(|m| *m > first).or_else(|| models.iter().copied().find(|m| *m != first)).unwrap_or(first);
+            (model, other) = (Some(first), Some(second));
+            if let Some(p) = ed.edits.pieces.get(&first) {
+                place.at = p.place().at;
+            }
+        }
+        _ => {}
+    }
+    let id = ed.edits.next_id();
+    let name = puzzle_name(&kind);
+    let hint = match &kind {
+        PuzzleKind::Block { .. } => "Square by a side takes hold of it in play (the Inspector's Settings: model, room)".to_string(),
+        PuzzleKind::Plate { .. } => "the hero or a block standing on it turns it on (Settings: model, on, hero or blocks, stays)".to_string(),
+        PuzzleKind::Switch { .. } => "the hero's blow flips it (Settings: model, on, stays)".to_string(),
+        PuzzleKind::Statue { .. } => "Square beside it turns it 45 degrees (Settings: model, start, step)".to_string(),
+        PuzzleKind::Gate { by, .. } if by.is_empty() => "an event's gate ID open opens it, or give it by ID ... in its Settings".to_string(),
+        PuzzleKind::Gate { by, .. } => format!("it opens while {} are all on (Settings: slide or swing, seconds, open, by)", by.iter().map(|b| b.to_string()).collect::<Vec<_>>().join(", ")),
+        PuzzleKind::Reaction { .. } => format!("a blow sets it off: {} hidden, {} played once (Settings: idle, react, speed)", model.unwrap_or(0), other.unwrap_or(0)),
+    };
+    ed.change(play, |e| {
+        e.pieces.insert(id, Piece::Puzzle(Puzzle { place, kind, model, other }));
+    });
+    ed.pick_only(Sel::Piece(id));
+    ed.say(format!("{name} {id} added: {hint}"));
+}
+
+/// A puzzle piece's outline (part 53): its box, with an arrow out of a statue's front (the way it faces when it is on)
+/// and the way a gate opens; a block's room on the ground round it.
+fn puzzle_edges(x: &neopets_sim::level_edit::Puzzle) -> Vec<(Vec3, Vec3)> {
+    use neopets_sim::level_edit::{GateWay, PuzzleKind::*};
+    let p = &x.place;
+    let mut v = area_edges(p, false);
+    let [w, h, d] = p.size;
+    let pt = |a: f32, b: f32, c: f32| Vec3::from(p.point([a, b, c]));
+    let [ax, ay, az] = p.axes().map(Vec3::from);
+    let arrow = |from: Vec3, dir: Vec3, side: Vec3| {
+        let tip = from + dir * 1.2;
+        vec![(from, tip), (tip, tip - dir * 0.35 + side * 0.25), (tip, tip - dir * 0.35 - side * 0.25)]
+    };
+    match &x.kind {
+        Block { room: Some([rw, rd]) } => {
+            let c = Vec3::from(p.at);
+            let q = [c + Vec3::new(-rw * 0.5, 0.0, -rd * 0.5), c + Vec3::new(rw * 0.5, 0.0, -rd * 0.5), c + Vec3::new(rw * 0.5, 0.0, rd * 0.5), c + Vec3::new(-rw * 0.5, 0.0, rd * 0.5)];
+            v.extend((0..4).map(|k| (q[k], q[(k + 1) % 4])));
+        }
+        Statue { .. } => v.extend(arrow(pt(0.0, h * 0.7, d * 0.5), az, ay)),
+        Gate { way, .. } => {
+            let from = pt(0.0, h * 0.5, 0.0);
+            match way {
+                None => v.extend(arrow(from, -ay, ax)),
+                Some(GateWay::Slide([a, b, c])) => {
+                    let dir = (ax * *a + ay * *b + az * *c).normalize_or_zero();
+                    v.extend(arrow(from, dir, if dir.dot(ay).abs() > 0.9 { ax } else { ay }));
+                }
+                Some(GateWay::Swing(g)) => {
+                    let hinge = pt(-w * 0.5, 0.0, 0.0);
+                    v.push((hinge, hinge + ay * h));
+                    v.extend(arrow(from, az * g.signum(), ax));
+                }
+            }
+        }
+        _ => {}
+    }
+    v
+}
+
+/// The level's first puzzle piece of these words' kinds (0 when it has none).
+pub(crate) fn first_puzzle(ed: &Editor, words: &[&str]) -> u32 {
+    ed.edits.pieces.iter().find(|(_, p)| matches!(p, Piece::Puzzle(x) if words.contains(&x.kind.word()))).map_or(0, |(id, _)| *id)
+}
+
 /// The level's first mover's id (0 when it has none).
 pub(crate) fn first_mover(ed: &Editor) -> u32 {
     ed.edits.pieces.iter().find(|(_, p)| matches!(p, Piece::Mover(_))).map_or(0, |(id, _)| *id)
@@ -4965,6 +5193,9 @@ pub(crate) fn action_field(a: &EvAction, second: bool) -> Option<(String, Typed)
         (EvAction::Hazard { id, .. } | EvAction::Effect { id, .. } | EvAction::Game { id, .. }, false) => (id.to_string(), Count),
         // Part 45: a mover's id, then start, stop or back and wait; an animate's thing, then what it does.
         (EvAction::Mover { id, .. }, false) => (id.to_string(), Count),
+        // Part 53: a puzzle piece's id, then the rest of its words.
+        (EvAction::Block { id, .. } | EvAction::Gate { id, .. } | EvAction::Flip { id, .. } | EvAction::Turn { id, .. } | EvAction::React { id, .. }, false) => (id.to_string(), Count),
+        (EvAction::Block { .. } | EvAction::Gate { .. } | EvAction::Flip { .. } | EvAction::Turn { .. } | EvAction::React { .. }, true) => (rest_words(a).split_once(' ').map_or(String::new(), |(_, r)| r.to_string()), Words),
         (EvAction::Mover { .. }, true) => (rest_words(a).split_once(' ').map_or(String::new(), |(_, r)| r.to_string()), Words),
         (EvAction::Animate { id, object, .. }, false) => (if *object { format!("object {id}") } else { id.to_string() }, Words),
         (EvAction::Animate { how, wait, .. }, true) => (format!("{}{}", neopets_sim::level_edit::anim_do_text(how), if *wait { " wait" } else { "" }), Words),
@@ -5153,6 +5384,20 @@ pub(crate) fn set_action_field(a: &mut EvAction, second: bool, text: &str) -> Re
         (EvAction::Hazard { id, .. } | EvAction::Effect { id, .. } | EvAction::Game { id, .. }, false) => *id = n(),
         // Part 45: their words read as on a level's line.
         (EvAction::Mover { id, .. }, false) => *id = n(),
+        // Part 53: their words read as on a level's line.
+        (EvAction::Block { id, .. } | EvAction::Gate { id, .. } | EvAction::Flip { id, .. } | EvAction::Turn { id, .. } | EvAction::React { id, .. }, false) => *id = n(),
+        (x @ (EvAction::Block { .. } | EvAction::Gate { .. } | EvAction::Flip { .. } | EvAction::Turn { .. } | EvAction::React { .. }), true) => {
+            let t = neopets_sim::level_edit::action_text(x);
+            let mut w = t.split(' ');
+            let (word, id) = (w.next().unwrap_or("").to_string(), w.next().unwrap_or("0").to_string());
+            *x = neopets_sim::level_edit::action_from_text(&format!("{word} {id} {v}")).map_err(|_| match word.as_str() {
+                "block" => "home, to POINT, off or on",
+                "gate" => "open, shut or toggle, then wait if wanted: open wait",
+                "flip" => "on, off or toggle",
+                "turn" => "nothing (its step), by DEGREES or to DEGREES, then wait if wanted: by 90 wait",
+                _ => "wait, or nothing",
+            })?;
+        }
         (x @ EvAction::Mover { .. }, true) => {
             let id = if let EvAction::Mover { id, .. } = x { *id } else { 0 };
             *x = neopets_sim::level_edit::action_from_text(&format!("mover {id} {v}")).map_err(|_| "start, stop or back, then wait if wanted: back wait")?;
@@ -5242,7 +5487,7 @@ pub(crate) fn set_action_field(a: &mut EvAction, second: bool, text: &str) -> Re
 }
 
 /// What a test checks, in the order the Inspector's button steps through them.
-pub(crate) const TEST_KINDS: [&str; 16] = ["Flag", "Value", "Item", "NP", "Quest", "Alive", "HP", "Life", "Near", "Hero", "Odds", "Time", "Movie", "Clock", "Score", "Mote"];
+pub(crate) const TEST_KINDS: [&str; 19] = ["Flag", "Value", "Item", "NP", "Quest", "Alive", "HP", "Life", "Near", "Hero", "Odds", "Time", "Movie", "Clock", "Score", "Mote", "Switch", "Gate", "Facing"];
 
 pub(crate) fn test_kind(t: &Test) -> usize {
     match t {
@@ -5262,6 +5507,9 @@ pub(crate) fn test_kind(t: &Test) -> usize {
         Test::Clock { .. } => 13,
         Test::Score { .. } => 14,
         Test::Mote { .. } => 15,
+        Test::Switch { .. } => 16,
+        Test::Gate { .. } => 17,
+        Test::Facing { .. } => 18,
     }
 }
 
@@ -5293,6 +5541,10 @@ pub(crate) fn new_test(ed: &Editor, k: usize) -> Test {
         14 => Test::Score { id: first_game(ed), op: Op::Ge, n: 1 },
         // Part 47: a Fire Mote in the weapon word.
         15 => Test::Mote { word: 2, element: 1 },
+        // Part 53: the level's first plate, hit switch or statue on; its first gate open; its first statue facing as placed.
+        16 => Test::Switch { id: first_puzzle(ed, &["plate", "hitswitch", "statue"]), on: true },
+        17 => Test::Gate { id: first_puzzle(ed, &["gate"]), open: true },
+        18 => Test::Facing { id: first_puzzle(ed, &["statue"]), degrees: 0 },
         _ => {
             // On an event that starts the quest itself (a quest giver's talk) the test wants it not started yet.
             let name = last_quest(ed);
@@ -5317,6 +5569,9 @@ pub(crate) fn test_field(t: &Test, second: bool) -> Option<(String, Typed)> {
         (Test::Chance(n), true) => (n.to_string(), Count),
         // Part 47: the word by name; the element is switched by clicks.
         (Test::Mote { word, .. }, false) => (neopets_sim::level_edit::MOTE_WORDS[(*word as usize).min(2)].to_string(), Words),
+        // Part 53.
+        (Test::Switch { id, .. } | Test::Gate { id, .. } | Test::Facing { id, .. }, false) => (id.to_string(), Count),
+        (Test::Facing { degrees, .. }, true) => (degrees.to_string(), Signed),
         _ => return None,
     })
 }
@@ -5335,6 +5590,8 @@ pub(crate) fn set_test_field(t: &mut Test, second: bool, text: &str) -> Result<(
         (Test::Mote { word, .. }, false) => {
             *word = neopets_sim::level_edit::MOTE_WORDS.iter().position(|w| *w == v.trim()).ok_or("armour, shield or weapon")? as u8;
         }
+        (Test::Switch { id, .. } | Test::Gate { id, .. } | Test::Facing { id, .. }, false) => *id = v.parse().unwrap_or(0),
+        (Test::Facing { degrees, .. }, true) => *degrees = v.parse::<i32>().unwrap_or(0).rem_euclid(360),
         _ => {}
     }
     Ok(())
@@ -5361,6 +5618,10 @@ pub(crate) fn test_switch(t: &mut Test) {
         // None, then each element (fire to nova).
         Test::Mote { element, .. } => *element = (*element + 1) % neopets_sim::level_edit::ELEMENTS.len() as u8,
         Test::Near { .. } | Test::Chance(_) => {}
+        // Part 53: on or off, open or shut; a statue's facing goes round by 45.
+        Test::Switch { on, .. } => *on = !*on,
+        Test::Gate { open, .. } => *open = !*open,
+        Test::Facing { degrees, .. } => *degrees = (*degrees + 45).rem_euclid(360),
     }
 }
 
@@ -5685,6 +5946,8 @@ fn piece_edges(p: &Piece, play: &crate::play::Play) -> Vec<(Vec3, Vec3)> {
         // A climbing piece (part 46): its box with an arrow out of the side the hero takes hold of; a grab line from its
         // start to its end, with a tick where the half it is reached on ends; an anchor's diamond.
         Piece::Climb(x) => climb_edges(x),
+        // A puzzle piece (part 53): its box, a statue's facing, the way a gate opens, a block's room.
+        Piece::Puzzle(x) => puzzle_edges(x),
         // A mover (part 45): a small cross at its middle, the way a point there (or beside it for a turn, below it for a
         // swing) goes, and lines to where its things rest.
         Piece::Mover(m) => {
@@ -6148,6 +6411,8 @@ pub fn editor_mouse(
                 Some(k) => new_climb(&mut ed, play, cam_t, CLIMB_KINDS[k]),
                 None => ed.say(format!("\"{which}\" isn't a climbing piece (ladder, wall, ceiling, ledge, line or anchor)")),
             },
+            ["puzzle", which] if neopets_sim::level_edit::PUZZLE_WORDS.contains(which) => new_puzzle(&mut ed, play, cam_t, which),
+            ["puzzle", which] => ed.say(format!("\"{which}\" isn't a puzzle piece (block, plate, hitswitch, statue, gate or reaction)")),
             ["spawner"] => new_spawner(&mut ed, play, cam_t, &win),
             ["shop"] => new_shop(&mut ed, play, cam_t),
             ["hazard"] => new_hazard(&mut ed, play, cam_t),
@@ -7320,6 +7585,7 @@ pub fn editor_draw(ed: Res<Editor>, play: Option<Res<PlayState>>, mut gizmos: Gi
             Piece::Mover(_) => MOVER_COLOR,
             Piece::MusicZone(_) => MUSIC_COLOR,
             Piece::Climb(_) => CLIMB_COLOR,
+            Piece::Puzzle(_) => PUZZLE_COLOR,
             _ => EVENT_COLOR,
         };
         for (a, b) in piece_edges(p, play) {
@@ -7586,6 +7852,10 @@ pub fn sync_solids(
         if s.invisible && !ed.open {
             continue;
         }
+        // Part 53: a puzzle piece's box is drawn as the piece (sync_puzzles).
+        if w.user_solid_ids.get(i).is_some_and(|id| w.puzzles.pieces.contains_key(id)) {
+            continue;
+        }
         let look = if s.invisible { ghost.clone() } else { stone.clone() };
         let [wd, h, d] = s.place.size;
         let mesh = match s.shape {
@@ -7687,6 +7957,154 @@ pub fn sync_climbs(
                 part(Mesh::from(Torus::new(0.3, 0.55)), Vec3::ZERO, Quat::from_rotation_x(std::f32::consts::FRAC_PI_2), &metal);
                 part(Mesh::from(Sphere::new(0.22)), Vec3::ZERO, Quat::IDENTITY, &metal);
             }
+        }
+    }
+}
+
+/// A puzzle piece's plain look (part 53; this build's own): its root, moved each frame, and the part that shows
+/// whether it is on.
+#[derive(Component)]
+pub struct PuzzlePart(u32);
+
+#[derive(Component)]
+pub struct PuzzleLamp(u32);
+
+/// The current world's puzzle pieces without a model of their own, drawn plain in play as in the editor (this build's
+/// own looks: a block's crate, a plate's slab that sinks and turns gold while it is on, a hit switch's post with a knob
+/// red while it is off and green while it is on, a statue's block with a nose on its front turned as it turns, a gate's
+/// bars where its mover has it); built again whenever the pieces change, and moved each frame.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+pub fn sync_puzzles(
+    mut commands: Commands,
+    play: Option<Res<PlayState>>,
+    mut roots: Query<(Entity, &PuzzlePart, &mut Transform, &mut Visibility)>,
+    mut lamps: Query<(&PuzzleLamp, &mut MeshMaterial3d<StandardMaterial>)>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut built: Local<(u32, std::collections::BTreeMap<u32, neopets_sim::level_edit::Puzzle>)>,
+    mut looks: Local<Option<[Handle<StandardMaterial>; 7]>>,
+) {
+    use neopets_sim::level_edit::PuzzleKind::*;
+    let Some(play) = play else { return };
+    let p = &play.play;
+    let w = &p.world;
+    let [wood, stone, gold, red, green, metal, plate] = looks
+        .get_or_insert_with(|| {
+            let m = |c: Color, rough: f32| StandardMaterial { base_color: c, perceptual_roughness: rough, reflectance: 0.1, ..default() };
+            [
+                materials.add(m(Color::srgb(0.6, 0.42, 0.22), 0.9)),
+                materials.add(m(Color::srgb(0.6, 0.58, 0.54), 0.95)),
+                materials.add(m(Color::srgb(0.9, 0.72, 0.25), 0.4)),
+                materials.add(m(Color::srgb(0.8, 0.15, 0.12), 0.6)),
+                materials.add(m(Color::srgb(0.2, 0.8, 0.25), 0.6)),
+                materials.add(m(Color::srgb(0.45, 0.45, 0.5), 0.45)),
+                materials.add(m(Color::srgb(0.48, 0.46, 0.44), 0.9)),
+            ]
+        })
+        .clone();
+    // The pieces drawn plain: those with no model of their own (a reaction is its models).
+    let plain = |x: &neopets_sim::level_edit::Puzzle| match x.kind {
+        Block { .. } | Statue { .. } | Gate { .. } => x.model.is_none(),
+        Plate { .. } | Switch { .. } => x.model.is_none() && x.other.is_none(),
+        Reaction { .. } => false,
+    };
+    let pieces: std::collections::BTreeMap<u32, neopets_sim::level_edit::Puzzle> = w.puzzles.pieces.iter().filter(|(_, x)| plain(x)).map(|(id, x)| (*id, x.clone())).collect();
+    if built.0 != w.pack || built.1 != pieces {
+        *built = (w.pack, pieces.clone());
+        for (e, ..) in &roots {
+            commands.entity(e).despawn();
+        }
+        for (&id, x) in &pieces {
+            let [wd, h, d] = x.place.size;
+            let mut parts: Vec<(Mesh, Vec3, Handle<StandardMaterial>, bool)> = Vec::new();
+            match &x.kind {
+                Block { .. } => {
+                    parts.push((Mesh::from(Cuboid::new(wd, h, wd)), Vec3::new(0.0, h * 0.5, 0.0), wood.clone(), false));
+                    // Its planks' edges: a darker band round its middle and its top.
+                    parts.push((Mesh::from(Cuboid::new(wd + 0.04, h * 0.12, wd + 0.04)), Vec3::new(0.0, h * 0.5, 0.0), metal.clone(), false));
+                    parts.push((Mesh::from(Cuboid::new(wd + 0.04, h * 0.06, wd + 0.04)), Vec3::new(0.0, h * 0.97, 0.0), metal.clone(), false));
+                }
+                Plate { .. } => {
+                    parts.push((Mesh::from(Cuboid::new(wd + 0.3, (h * 0.4).max(0.04), d + 0.3)), Vec3::new(0.0, h * 0.2, 0.0), plate.clone(), false));
+                    parts.push((Mesh::from(Cuboid::new(wd, h, d)), Vec3::new(0.0, h * 0.5, 0.0), stone.clone(), true));
+                }
+                Switch { .. } => {
+                    let r = 0.2 * wd.min(d);
+                    parts.push((Mesh::from(Cuboid::new(wd, 0.2, d)), Vec3::new(0.0, 0.1, 0.0), plate.clone(), false));
+                    parts.push((Mesh::from(Cylinder::new(r, (h - 0.2 - 2.0 * r).max(0.1))), Vec3::new(0.0, 0.2 + (h - 0.2 - 2.0 * r).max(0.1) * 0.5, 0.0), metal.clone(), false));
+                    parts.push((Mesh::from(Sphere::new(r * 1.6)), Vec3::new(0.0, h - r * 1.6, 0.0), red.clone(), true));
+                }
+                Statue { .. } => {
+                    parts.push((Mesh::from(Cuboid::new(wd * 1.1, 0.3, d * 1.1)), Vec3::new(0.0, 0.15, 0.0), plate.clone(), false));
+                    parts.push((Mesh::from(Cuboid::new(wd * 0.8, h - 0.3, d * 0.8)), Vec3::new(0.0, 0.3 + (h - 0.3) * 0.5, 0.0), stone.clone(), false));
+                    // Its nose: the way it faces.
+                    parts.push((Mesh::from(Cuboid::new(wd * 0.3, h * 0.12, d * 0.35)), Vec3::new(0.0, h * 0.72, d * 0.4 + d * 0.175), gold.clone(), false));
+                }
+                Gate { .. } => {
+                    let n = ((wd / 0.6).round() as i32).clamp(2, 40);
+                    for k in 0..n {
+                        let x0 = -wd * 0.5 + wd * (k as f32 + 0.5) / n as f32;
+                        parts.push((Mesh::from(Cuboid::new(0.14, h, d.min(0.3))), Vec3::new(x0, h * 0.5, 0.0), metal.clone(), false));
+                    }
+                    for y in [0.15, h * 0.5, h - 0.15] {
+                        parts.push((Mesh::from(Cuboid::new(wd, 0.2, d)), Vec3::new(0.0, y, 0.0), metal.clone(), false));
+                    }
+                }
+                Reaction { .. } => {}
+            }
+            commands.spawn((Transform::default(), Visibility::Hidden, PuzzlePart(id))).with_children(|c| {
+                for (mesh, at, look, lamp) in parts {
+                    let mut e = c.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(look), Transform::from_translation(at)));
+                    if lamp {
+                        e.insert(PuzzleLamp(id));
+                    }
+                }
+            });
+        }
+    }
+    // Each frame: where each stands now, and its lamp.
+    for (_, part, mut t, mut v) in &mut roots {
+        let Some(x) = w.puzzles.pieces.get(&part.0) else { continue };
+        let place = &x.place;
+        let rot = rotation(place);
+        let (want, shown) = match &x.kind {
+            Block { .. } => match w.puzzles.block_index(part.0).and_then(|i| w.blocks.get(i)) {
+                Some(b) => (Transform::from_translation(Vec3::from(b.position)), b.active != 0),
+                None => (Transform::default(), false),
+            },
+            Plate { .. } => {
+                let sink = if w.puzzles.switch_on(part.0) { place.size[1] * 0.6 } else { 0.0 };
+                (Transform::from_translation(Vec3::from(place.at) - Vec3::from(place.axes()[1]) * sink).with_rotation(rot), true)
+            }
+            Statue { .. } => {
+                let drawn = w.puzzles.statues.get(&part.0).map_or(0.0, |s| s.drawn());
+                (Transform::from_translation(Vec3::from(place.at)).with_rotation(rot * Quat::from_rotation_y(drawn.to_radians())), true)
+            }
+            Gate { .. } => {
+                let now = w.user_solid_ids.iter().position(|s| *s == part.0).and_then(|k| w.user_solids.get(k)).map_or(*place, |s| s.place);
+                (Transform::from_translation(Vec3::from(now.at)).with_rotation(rotation(&now)), true)
+            }
+            _ => (Transform::from_translation(Vec3::from(place.at)).with_rotation(rot), true),
+        };
+        if *t != want {
+            *t = want;
+        }
+        let vis = if shown { Visibility::Inherited } else { Visibility::Hidden };
+        if *v != vis {
+            *v = vis;
+        }
+    }
+    for (lamp, mut m) in &mut lamps {
+        let Some(x) = w.puzzles.pieces.get(&lamp.0) else { continue };
+        let on = w.puzzles.switch_on(lamp.0);
+        let want = match (&x.kind, on) {
+            (Plate { .. }, true) => &gold,
+            (Plate { .. }, false) => &stone,
+            (_, true) => &green,
+            (_, false) => &red,
+        };
+        if m.0 != *want {
+            m.0 = want.clone();
         }
     }
 }
@@ -8106,6 +8524,12 @@ pub fn editor_script(
         ["movers"] => {
             for l in play.mover_report() {
                 println!("script: {l}");
+            }
+        }
+        // Part 53: the level's puzzle pieces as they stand.
+        ["puzzles"] => {
+            for l in play.puzzle_report() {
+                println!("script: puzzle {l}");
             }
         }
         // Part 39: the level's minigames as they stand, and the HUD clock.

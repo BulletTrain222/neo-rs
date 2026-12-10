@@ -266,6 +266,42 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
   until a `mover ID start`. The hero standing on something it carries goes with it, sideways and round too; a solid
   or a model's walls push him as they come. Its size is unused. A thing it carries isn't moved by `move` (the mover
   puts it back on its way each tick).
+- Puzzles (this build's own pieces; `size` is each one's box, its kind's own when left out). Each sets off
+  `switched` events as it changes, and the `switch`, `gate` and `facing` tests read it:
+  - `block ID [model ID] [room W D] at X Y Z size S H S`: one of the game's push blocks, S on a side and H high (2
+    and 2 when left out; at most 20). The hero walks up to one of its sides, Square takes hold, and the stick
+    pushes or pulls it half its size a time, as the game's blocks go (one stops another; they stay at their height
+    and never fall, so keep them on flat floor). Its sides face the world's x and z (its turn is left out). `room W
+    D`: a push or pull that would take it out of the box W wide (along x) and D deep (along z) round where its line
+    puts it is refused, as the game's floor patches keep its blocks (left out: it goes anywhere). The hero stands on
+    it. `model ID`: added model ID goes with it instead of its plain crate (put the model where the block is).
+  - `plate ID [model ID] [on ID] [hero|blocks] [stays] at X Y Z turn YAW 0 0 size W H D`: a pressure plate (2 by 0.2
+    by 2): on when the hero steps on it (his feet within about 1.2 of it) or a block stands on it (its middle within
+    0.6 of its size of it), off when they leave it; `hero`: only the hero presses it, `blocks`: only blocks; `stays`:
+    on for good once pressed. It is walked over, not stood on. `model ID` is shown while it is off and `on ID` while
+    it is on (left out: a plain plate that sinks and turns gold).
+  - `hitswitch ID [model ID] [on ID] [stays] at X Y Z turn YAW 0 0 size W H D`: a switch the hero's blow flips (a
+    swing, a shot or a Mote power meeting its box, 0.8 by 1.8 by 0.8, or within 1 of its sides): on, then off at the
+    next blow (`stays`: it stays on). One swing flips it once, and nothing flips it again within 0.4 seconds. It is
+    solid. Its looks are a plate's (plain: a post whose knob is red, and green while it is on).
+  - `statue ID [model ID] [start DEGREES] [step DEGREES] at X Y Z turn YAW 0 0 size W H D`: a statue Square turns, as
+    the game's turning statues turn: beside it the Square prompt shows; a press holds the hero, turns it `step`
+    degrees about its up (45 when left out; below 0 the other way) over half a second, easing to a stop, and lets
+    him go half a second later. It starts turned `start` degrees from its line's facing (0 when left out), and it is
+    on while it faces as its line puts it (its turns from `start` come to whole turns: `start 270` is on after two
+    presses, and off again at the third). It is solid (1.4 by 3 by 1.4); `model ID` turns with it (plain: a block
+    with a nose on its front, which faces its own +z).
+  - `gate ID [model ID] [slide X Y Z | swing DEGREES] [seconds S] [open] [by ID ID ...] at X Y Z turn YAW 0 0 size W H D`:
+    a solid gate (4 by 4 by 0.5): it opens by sinking its own height into the floor, by sliding X Y Z along its
+    own axes (`slide 0 4 0`: up), or by swinging DEGREES about its left edge (its own -x side; `swing 90`), over
+    `seconds S` (1.5 when left out; 0.1 to 600), easing in and out; shutting goes back. `open`: it starts open. `by`:
+    the plates, hit switches and statues that open it once they are all on, and shut it when one goes off. A `gate`
+    action opens or shuts it too. `model ID` goes with it (left out: plain bars). The hero standing on it rides it.
+  - `reaction ID idle ID react ID [speed S] at X Y Z size W H D`: a reaction object, as the game's: added model
+    `idle` is shown, its clip looped; a blow on the reaction's box (2 by 2 by 2, or within 1 of its sides), or a
+    `react` action, hides it, shows model `react` and plays its clip once through (at S times its pace, 1 when left
+    out), then hides it, puts its clip back at its start, and shows `idle` looping again. A blow while it reacts does nothing. Give it two
+    added disc models with clips (`--level-catalog model` says `clip S`), at the same place.
 - Minigames: each ends won or lost (the `won ID` and `lost ID` triggers) with a score (the `score ID` test); `off`
   on any: it starts only by a `game ID start` action.
   - `wheel ID [copy 1023|758|1358] [model ID] [off] at X Y Z turn YAW 0 0 size W H D`: the game's own prize wheel:
@@ -453,6 +489,9 @@ Triggers (what sets it off):
   its tests holding), it takes the use instead of the game, as the game's own levels' use hooks do: nothing is used
   up and nothing happens but the event (the item screen plays its "no" sound). Motes are equipped, never used, so
   they don't set it off.
+- `switched ID [on|off]`: puzzle piece ID changes: a plate, hit switch or statue goes on or off (a statue is on
+  while it faces as its line puts it), a gate gets all the way open (`on`) or shut (`off`), a reaction is set off
+  (`on`) or is idle again (`off`). Without `on` or `off`: either way.
 
 `once`: the first time each visit; `once ever`: the first time in the saved game. Left out: every time.
 
@@ -464,7 +503,8 @@ Tests (all must hold):
 - `quest "Name" new|active|done`.
 - `alive ID OP N`: how many of spawner ID's enemies stand now (an added character: 1 while it stands, 0 once down).
 - `hp ID OP N`: added character ID's health (0 once it is down or gone). `hp hero OP N`: the hero's.
-- `near ID R`: the hero's feet within R of point ID or added thing ID (a character where it stands now).
+- `near ID R`: the hero's feet within R of point ID, added thing ID (a character where it stands now) or block ID
+  (where it has been pushed to).
 - `hero tor|roberta`: which hero is played.
 - `chance N`: a roll of N in 100, made each time the test is looked at. An area, `enters` or `when` event rolls again
   each tick it waits, so it runs soon anyway: roll once with `if chance N` among its actions.
@@ -474,6 +514,9 @@ Tests (all must hold):
 - `score ID OP N`: minigame ID's score (see each game above).
 - `mote [armour|shield|weapon] none|fire|leaf|light|water|wind|shadow|nova`: the element of the Mote in that word of
   the hero played (the weapon word if left out); `none`: the word is empty.
+- `switch ID on|off`: plate, hit switch or statue ID is on or off (a statue is on while it faces as its line puts
+  it). `gate ID open|shut`: gate ID is all the way open or shut (on its way it is neither). `facing ID DEGREES`:
+  statue ID has finished a turn facing DEGREES (0 to 359) round from its line's facing (`facing 5 0`: as placed).
 
 Actions (in order):
 - `text "Words"`: a text box. `say "Who" "Words"`: with a speaker. `{NAME}` in the words shows value NAME, and
@@ -590,6 +633,18 @@ Actions (in order):
 - `game ID start`, `game ID stop`: minigame ID starts now (a trial's clock starts, a find game's things are set out
   again, the targets stand again, a wheel opens, a delivery's item is given), or stops (its clock hidden, nothing
   won or lost; a wheel shuts, a delivery is forgotten).
+- `block ID home`, `block ID to POINT`, `block ID off`, `block ID on`: block ID is put back where its line puts it,
+  put on point POINT (its middle there, on the floor under it, as the game moves its blocks to a spot), taken out of
+  play (not drawn, met or pushed) or put back in it. The hero holding it lets go.
+- `gate ID open [wait]`, `gate ID shut [wait]`, `gate ID toggle [wait]`: gate ID opens, shuts, or goes the other
+  way; `wait` holds the next actions until it gets there. Its switches move it again when they next change.
+- `flip ID on|off|toggle`: plate or hit switch ID is set on or off, or flipped (`toggle`, or nothing); a plate keeps
+  it until it is next pressed or let go.
+- `turn ID [by DEGREES | to DEGREES] [wait]`: statue ID turns as Square turns it (the hero isn't held): its step,
+  DEGREES more, or round to face DEGREES from its line's facing the short way. A statue already turning doesn't.
+  `wait` holds the next actions for the turn and the half second after it.
+- `react ID [wait]`: reaction ID is set off as a blow sets it off; `wait` holds the next actions until it is idle
+  again.
 - `mover ID start [wait]`, `mover ID stop`, `mover ID back [wait]`: mover ID runs on (a `once` one goes to its end),
   stops where it is, or goes back the way it came (a `once` one to its start); `wait` holds the next actions until
   it gets to the end it is going to (a `loop` or a swing has none, so nothing waits).
@@ -848,6 +903,26 @@ mover 9 slide 0 4 0 1 once off things 8
 event 10 box at 0 0 26 size 6 3 4 do mover 9 start wait; text "The gate is open."
 ```
 
+A puzzle room: push the block onto the plate, strike the switch and turn the statue round to face as it is placed,
+and the gate in the wall opens (a second plate the hero stands on puts the block back):
+
+```text
+neo-rs level 1
+name "Puzzle room"
+ground stone
+start at 0 0 0
+block 1 room 2 12 at 0 0 10
+plate 2 blocks at 0 0 15
+hitswitch 3 at 6 0 4
+statue 4 start 270 at -6 0 4
+gate 5 by 2 3 4 at 0 0 24 size 6 4 0.5
+solid 6 box at -8 0 24 size 10 4 0.5
+solid 7 box at 8 0 24 size 10 4 0.5
+plate 8 hero at 4 0 0
+event 9 switched 5 on once do text "The gate is open."
+event 10 switched 8 on do block 1 home
+```
+
 ## Scripts
 
 `--level-script FILE` starts the game (in a hidden window, unless `--show`) and runs FILE's commands, one a line,
@@ -946,6 +1021,10 @@ ends a moment after the last command (or at `quit`). Pictures are PNG files; lin
   a hidden window has no sound, so it says "not started"). `musiczone` adds a music zone ahead of the camera.
 - `climb ladder|wall|ceiling|ledge|line|anchor` (part 46): adds that climbing piece ahead of the camera, its front
   toward the camera (a wall, ceiling or ledge solid), as the + menu does.
+- `puzzle block|plate|hitswitch|statue|gate|reaction` (part 53): adds that puzzle piece ahead of the camera, as the
+  + menu does (a gate opened by the level's plates, hit switches and statues; a reaction of the picked added model
+  and the next one). `puzzles`: prints each puzzle piece as it stands in play (a block where it is, a plate, switch
+  or statue on or off, a statue's angle, a gate open, shut or moving, a reaction idle or reacting).
 - `defeat`: every enemy and boss of the current world is defeated at once (the developer menu's defeat, to try a
   fight's ending and a `defeat` event without fighting it). `god`: the hero takes no harm (again: he does), to
   watch a fight without the game ending. `fight`: prints whether a boss fight is going on, and
