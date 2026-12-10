@@ -542,6 +542,8 @@ KIT_WALL = (0, 2095760, 0, 9.2, 9.0, 0.8)
 KIT_FLOOR = (0, 1881072, 4, 16.1, 0.4, 16.1)
 KIT_ROOF = (0, 909728, 0, 23.2, 5.8, 23.2)
 KIT_GAP = 3.5
+# Report 395: a boulder of Illusen's Glade (--level-scenery 706 kits: a rock about 10.1 x 4.8 x 9.9), and its width.
+ROCK = (706, 0, 511584, 0, 10.1)
 
 
 def kit_house():
@@ -916,6 +918,13 @@ TEST_LEVELS = {
                     f'add 2 scenery {KIT_PACK} {KIT_WALL[0]} {KIT_WALL[1]} {KIT_WALL[2]} at {KIT_WALL[3] + 0.6:g} 0.3 0.05 solid box\n'
                     f'add 3 scenery {KIT_PACK} {KIT_WALL[0]} {KIT_WALL[1]} {KIT_WALL[2]} at 40 0 0 solid box\n'
                     f'add 4 scenery {KIT_PACK} {KIT_WALL[0]} {KIT_WALL[1]} {KIT_WALL[2]} at {-KIT_WALL[3] / 2 + KIT_WALL[5] / 2 + 0.2:g} 0 {-KIT_WALL[5] / 2 - KIT_WALL[3] / 2 - 0.1:g} solid box'},
+    # Report 405: Meridell Village with nothing of the user's at the start (the copies made go in here).
+    'r405': {1023: ''},
+    # Rocks (report 395): one of the kit's walls, and a boulder of Illusen's Glade (ROCK) put just past its end, where a
+    # wall would snap to it.
+    'rocks': {91001: 'name "Rocks"\nstart at 0 0 -30\n'
+                     f'add 1 scenery {KIT_PACK} {KIT_WALL[0]} {KIT_WALL[1]} {KIT_WALL[2]} at 0 0 0 solid box\n'
+                     f'add 2 scenery {ROCK[0]} {ROCK[1]} {ROCK[2]} {ROCK[3]} at {KIT_WALL[3] / 2 + 0.3 + ROCK[4] / 2:g} 0 0 solid box'},
     # Petpets (docs/EDITOR-ROADMAP.md part 54): a wild petpet of kind 0 (its package's record), two Mortogs standing in
     # a shrine's zone that needs two, the petpet trigger and tests; a box to a hall whose arrival sends the hero back.
     'petpets': {909: 'event 1 enter once ever do go 91000 0',
@@ -980,6 +989,8 @@ TEST_LEVELS['boss_cloud'] = boss_level('cloud', kit='', extra=''.join(
 # keeps the Project's recent list, part 44), by folder: another setting's line and one recent thing.
 TEST_SETTINGS = {
     'browser': "# The level editor's own settings (this build's, not the game's).\ngrid_step 2\nrecent item 47\n",
+    # Report 405: no favourites at the start.
+    'r405': "# The level editor's own settings (this build's, not the game's).\n",
 }
 
 # Level scripts (`--level-script`) the editor's scenarios run, by name.
@@ -1611,6 +1622,23 @@ view 8 6 3.5 -4 1 -3.5
 wait 2
 shot private/shots/p56_house_inside.png
 ''',
+    # Report 395: the kits read (rocks among them), the Project's Rocks folder with Illusen's Glade's rocks, and the
+    # boulder and the wall beside it each asked to snap.
+    'rocks': f'''world open 91001
+view 0 14 -16 0 0 0
+wait 30
+kits
+project rocks
+add world {ROCK[0]}
+add print
+pick 2
+kit snap
+pick 1
+kit snap
+view 6 12 -22 6 0 0
+wait 2
+shot private/shots/r395_rocks.png
+''',
 }
 
 
@@ -1979,6 +2007,47 @@ def open_ground_fought(out):
 # as priced items in shop pieces), then played: a Red Juppie bought from the brought-in stall for its 25.
 TEST_LEVELS['shop_import'] = {}
 TEST_FRESH = ['shop_import']
+# Report 405 (the user: "I want the ability to click on a model and add it to my favorites. or click on multiple
+# things and add it to a prefab"): in Meridell Village (1023) the level's own placed object 4 and scenery piece
+# 0.3274560.2 (the one in the report's picture) picked, their Model sections read, each put in Favourites; a kit wall
+# of the level's own (0.3461504.0) read and duplicated; the scenery piece and the object picked together, saved as a
+# prefab and copied to the clipboard; the object duplicated; the Favourites folder listed.
+EDITOR_SCRIPTS['r405'] = '''world warp 1023
+wait 8
+editor
+wait 30
+pick object 4
+model print
+favourite
+wait 1
+model print
+pick scenery 0 3274560 2
+model print
+favourite
+wait 1
+model print
+pick scenery 0 3461504 0
+model print
+copy
+wait 1
+model print
+pick scenery 0 3274560 2
+pick also object 4
+prefab save Test 405
+clip copy
+clip print
+pick object 4
+focus
+wait 2
+copy
+wait 1
+model print
+shot private/shots/r405_copy.png
+add folder 0
+wait 1
+add print
+'''
+
 EDITOR_SCRIPTS['shop_import'] = '''world warp 1300
 wait 10
 editor
@@ -3035,6 +3104,69 @@ def kits_snapped(out):
     return None
 
 
+def rocks_lie(out):
+    """Report 395 (a rocks and boulders tab): the kits read have rocks; the Project's Rocks folder lists Illusen's
+    Glade's, each a rock with its size; the boulder put just past a kit wall's end is a kit rock that doesn't snap, and
+    the wall doesn't snap to it."""
+    if not re.search(r'script: kit \d+ [^:\n]+: [^\n]*\b\d+ rocks?\b', out):
+        return 'no world of the kits printed has rocks'
+    if not re.search(r"add window: Illusen's Glade: rock 1 \| rock of [^\n]*about \S+ x \S+ x \S+,", out):
+        return "the Rocks folder doesn't list Illusen's Glade's rocks"
+    if not re.search(r"script: kit: rock 2 at [^\n]*: rocks don't snap", out):
+        return "the boulder isn't a kit rock that doesn't snap: " + '; '.join(re.findall(r'script: kit: [^\n]*', out))
+    if not re.search(r'script: kit: wall 1 at [^\n]* is near no other kit piece', out):
+        return 'the wall snapped to the boulder: ' + '; '.join(re.findall(r'script: kit: [^\n]*', out))
+    return None
+
+
+def favourites_and_copies(out):
+    """Report 405: the level's own object and scenery piece each have a Model section (their name, world and size) and
+    go into Favourites, kept in the settings file; a kit wall of the level's own is a kit piece and its duplicate is
+    the user's own, solid by its box; the two picked together make a prefab and a clipboard of two copies where they
+    stand; the object's duplicate is a copy, still a favourite; the Favourites folder lists both."""
+    said = re.findall(r'script: model: ([^|\n]*) \| from ([^|\n]*) \| size (\S+) (\S+) (\S+) \| kit (\S+) \| favourite (\w+)', out)
+    if len(said) != 7:
+        return f'{len(said)} Model sections printed, not 7: {said}'
+    obj, obj_fav, sc, sc_fav, wall, wall_copy, obj_copy = said
+    if not (obj[0] == 'Meridell Village, object 4' and "the level's own" in obj[1] and obj[6] == 'no' and obj_fav[6] == 'yes'):
+        return f'object 4 of the level: {obj} then {obj_fav}'
+    if not (sc[0] == 'Meridell Village, scenery 0.3274560.2' and "the level's own" in sc[1] and sc[6] == 'no' and sc_fav[6] == 'yes'):
+        return f'scenery piece 0.3274560.2 of the level: {sc} then {sc_fav}'
+    if not (wall[5] == 'wall' and wall[0].startswith('Meridell Village: wall') and wall_copy[5] == 'wall' and 'a copy' in wall_copy[1]):
+        return f"the level's kit wall and its duplicate: {wall} then {wall_copy}"
+    if not ('a copy' in obj_copy[1] and obj_copy[6] == 'yes' and float(obj_copy[2]) > 0.5):
+        return f"object 4's duplicate: {obj_copy}"
+    clip = re.findall(r'script: clip: add \d+ (scenery 1023 0 3274560 2|model 1023 4) at ', out)
+    if sorted(clip) != ['model 1023 4', 'scenery 1023 0 3274560 2']:
+        return f"the clipboard doesn't have copies of the object and the scenery piece: {clip}"
+    prefab = os.path.join(LEVELS, 'r405', 'prefabs', 'Test 405.txt')
+    text = open(prefab, encoding='utf-8').read() if os.path.exists(prefab) else ''
+    if not ('model 1023 4 at' in text and 'scenery 1023 0 3274560 2 at' in text):
+        return f"the prefab doesn't have the two copies: {text}"
+    level = open(os.path.join(LEVELS, 'r405', '1023.txt'), encoding='utf-8').read()
+    if not re.search(r'^add \d+ scenery 1023 0 3461504 0 at [^\n]* solid box$', level, re.M) or not re.search(r'^add \d+ model 1023 4 at ', level, re.M):
+        return f"the duplicates aren't in the level's file (the wall solid by its box): {level}"
+    favs = open(os.path.join(LEVELS, 'r405', 'level-editor.txt'), encoding='utf-8').read()
+    if 'favourite model 1023 4' not in favs or 'favourite scenery 1023 0 3274560 2' not in favs:
+        return f"the favourites aren't kept: {favs}"
+    listed = re.findall(r'add window: ([^|\n]*) \|', out)
+    if sorted(listed) != ['Meridell Village, object 4', 'Meridell Village, scenery 0.3274560.2']:
+        return f'the Favourites folder lists {listed}'
+    return None
+
+
+def cloud_cores(out):
+    """Reports 403 and 404: the 1300 clouds' scrolling parts fade to nothing at their foot; their cut cores (which write
+    depth) keep only the triangles solid at all three corners, so some cores are cut short, and none is empty."""
+    cores = [(int(p), int(n), int(m)) for p, n, m in re.findall(r'scroll core of 1300 part (\d+): (\d+) of (\d+) triangles', out)]
+    if not cores:
+        return 'no scroll cores of 1300 were traced'
+    cut = [c for c in cores if 0 < c[1] < c[2]]
+    if not cut:
+        return f'no scrolling part of 1300 has its core cut to its solid triangles: {cores[:12]}'
+    return None
+
+
 def treasure_kept(out):
     """The user's dig and pickups across visits: on the first visit everything is put down, the Treasure Map's pickup
     gives dig 1's map (its marker shows), walking into the site digs it (the marker goes, 37 NP drop and are picked
@@ -3848,6 +3980,8 @@ SCENARIOS = [
     ("1096: the Undead Draik's wind hazard carries its dust whirlwind from its spawn until its life runs out (report 386)", "SPEC-0029 6.6 Hazard appearance (effects 115 and 116); the stage switch is this build's diagnostic", 1800, 1096, [], {'NEOPETS_TRACE_BOSS': '9', 'NEOPETS_TRACE_DRAIK_STAGE': '3', 'NEOPETS_DEV_BOSS_ATTACK': 'wind@600', **STILL}, both(has(r'Undead Draik wind hazard 1 drawn at'), has(r'Undead Draik wind hazard 1 gone on tick'))),
     ("1184: a Red Juppie's use effect follows the hero as he walks off, then ends (report 389)", "SPEC-0021 Use-request gate 1a (the use effect at the hero's position); that it then goes with him is this build's reading of the user's report and pictures", 600, 1184, ['--give', '150'], {'NEOPETS_TRACE_HP': '50', 'NEOPETS_TRACE_USE': '60:150', 'NEOPETS_TRACE_USEFX': '1', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STICK': '62:1,0;200:0,0'}, use_effect_follows),
     ("1184: a Red Juppie used from the quick panel plays its red ribbon round the hero (report 388)", "SPEC-0021 Use-request gate 1a (the use effect); key 2018 from the user's pictures of the original until R-0357", 120, 1184, ['--give', '150'], {'NEOPETS_TRACE_HP': '50', 'NEOPETS_TRACE_USE': '60:150', 'NEOPETS_TRACE_USEFX': '1', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STAND': '1'}, has(r'USE EFFECT 2018 of item 150 at')),
+    ("1184: a Purple Juppie used from the quick panel plays one blue ribbon round the hero, not three colours (report 401)", "SPEC-0021 Use-request gate 1a (the use effect); key 2019 from the user's pictures of the original (reports 388 and 401) until R-0357", 120, 1184, ['--give', '149'], {'NEOPETS_TRACE_MP': '20', 'NEOPETS_TRACE_USE': '60:149', 'NEOPETS_TRACE_USEFX': '1', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STAND': '1'}, has(r'USE EFFECT 2019 of item 149 at')),
+    ("1300: the clouds' scrolling parts write depth only where all three corners are solid, so their faded feet show what lies behind them and not a dark band (reports 403 and 404)", 'SPEC-0003 TEST (a fragment at or above 120 of 128 writes depth) and SPEC-0046 Frame order; the cut by triangle is this build\'s, as its depth prepass sees no vertex alpha', 0, 1300, ['--window', '--pack', '1300', '--screenshot-at', '8', '--screenshot', os.path.join('private', 'shots', 'scen_cloud.png')], {'NEOPETS_NO_MOVIES': '1', 'NEOPETS_TRACE_SCROLLCORE': '1'}, cloud_cores),
     ("1023: a world of the user's on Meridell Village's land brings one guardsman, who walks his own round, and none of the village's others (roadmap part 26)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 26; not in the original game)", 1500, 1023, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'land'), 'NEOPETS_TRACE_FACING': 'Guardsman', **STILL}, land_guard_walks),
     ("reed field: a conversation of the level editor's: the stick picks from a list of three, Circle answers the game's question, and each line's actions run (roadmap part 27)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 27; the two-choice prompt is SPEC-0022 G7's, the list is this build's own)", 800, 909, [], {'NEOPETS_REED_FIELD': '1', 'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'talk'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_NOTALK': '1', 'NEOPETS_TRACE_NOBOX': '1', 'NEOPETS_TRACE_SQUARE': '60,240,400', 'NEOPETS_TRACE_STICK': '150:-87.5,0;160:0,0', 'NEOPETS_TRACE_ATTACK': '560', **STILL}, talk_picks),
     ("an arena of the user's: three waves of spawned skeletons, cleared in turn with their drops, and gone for good after the hero leaves and comes back (roadmap part 28)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 28; the enemies are the game's own characters, summoned into agro as SPEC-0029 Behavior 31's start)", 900, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'waves'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_KILL': ','.join(str(t) for t in range(150, 800, 25)), **STILL}, waves_cleared),
@@ -3904,6 +4038,8 @@ SCENARIOS = [
     ("building kits in the editor: the Project's kits read, a kit wall snapping end to end, corner to corner after a quarter turn, back after a small drag and not with kit snapping off, and one placed from the Walls folder solid and square (roadmap part 56)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 56; the kits, their snap points and the snapping are this build's own)", 0, 91001, ['--level-script', 'kits'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'kits')}, kits_snapped),
     ("wave events said plainly (roadmap part 63): the trigger button offers each wave and one wave (at first the spawner's last), and the event is written so", "this build's own level editor (docs/EDITOR-ROADMAP.md part 63; a spawner's waves are SPEC-0029's)", 0, 91000, ['--level-script', 'waves'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'waves')}, waves_said),
     ("townsfolk who stay (roadmap part 62): Sir Aldwin brought with his own ways stands at his place with own stay, keeps within 5 with own stay 5, and an event that walks him off sends him home; Oscar standing on Bogshot's land keeps his own talk", "the game's townsfolk (SPEC-0056: the standing code 0, the greeting and the wander) and their talk (SPEC-0022) on the game's land (SPEC-0018); own stay and the home action are this build's own level editor (docs/EDITOR-ROADMAP.md part 62)", 0, 91001, ['--level-script', 'stay'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'stay'), 'NEOPETS_TRACE_EVENTS': '1'}, stay_kept),
+    ("favourites and copies of the level's own things: a placed object and a scenery piece of Meridell Village each in the Inspector's Model section with their name, world and size, put in Favourites, saved together as a prefab, copied to the clipboard and duplicated, a kit wall's duplicate solid by its box (report 405)", "this build's own level editor (docs/LEVEL-EDITOR.md parts 25, 33 and 56; the favourites, prefabs and copies are this build's own)", 0, 1023, ['--level-script', 'r405'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'r405'), 'NEOPETS_NO_MOVIES': '1'}, favourites_and_copies),
+    ("rocks in the editor's kits: the Project's Rocks folder lists a world's rocks and boulders, and a boulder put past a kit wall's end neither snaps nor is snapped to (report 395)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 56; which pieces are rocks is this build's own grouping by shape and picture)", 0, 91001, ['--level-script', 'rocks'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'rocks')}, rocks_lie),
     ("enemies on a land's open ground (roadmap part 61): a spawner on Meridell Village's grass that no walking mesh holds brings two bandits that come at the hero, one over the inn brings four that all reach him in its yard (none inside its walls), and god mode puts the hero back on the road from the river", "the game's enemies (SPEC-0029, SPEC-0038 and SPEC-0056: their walk on the walking mesh, and with no mesh straight at the goal) on the game's land (SPEC-0018); the spawn places on open ground in the hero's sight, the way off the mesh round what blocks it and god mode's dry ground are this build's own level editor (docs/EDITOR-ROADMAP.md part 61)", 0, 91000, ['--level-script', 'open_ground'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'open_ground'), 'NEOPETS_TRACE_EVENTS': '1'}, open_ground_fought),
     ("shops brought in (roadmap part 60): Fyora's Palace Gardens' land made into a world of the user's with its two stalls' stock at the game's prices in shop pieces, and a Red Juppie bought from it", "the game's shops (SPEC-0050 section 8: a shop's stock is its world's items for sale; section 3: the Buy prompt and its rules; section 10: the act 2 stalls of pack 1300) in this build's own level editor (docs/EDITOR-ROADMAP.md part 60; the shop pieces round the stock and their keepers are this build's own)", 0, 91000, ['--level-script', 'shop_import'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'shop_import'), 'NEOPETS_TRACE_EVENTS': '1'}, shop_imported),
     ("the land's doors (roadmap part 59): a door piece that is Meridell Village's inn door and an event's landdoor take the hero into the inn and a house by the land's own door script, and their ways out bring him back to those doors in the user's world", "the game's doors (SPEC-0006 Doors: the registered teleport callback and its context; Interior entry and leaving) in this build's own level editor (docs/EDITOR-ROADMAP.md part 59; coming back out at the land's door is this build's own, as the land's script doesn't run in a user's world)", 0, 91000, ['--level-script', 'land_doors'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'land_doors'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_START_FLAGS': '136'}, land_doors_taken),

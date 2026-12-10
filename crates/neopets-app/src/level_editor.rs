@@ -780,6 +780,9 @@ pub struct Editor {
     pub(crate) sound_names_changed: bool,
     /// A prefab or a world file was written (part 33): the Project panel reads its folders again.
     pub(crate) prefabs_changed: bool,
+    /// Report 405: the Inspector's Favourite button was pressed for this thing; the Project panel (`level_add`), which
+    /// keeps the favourites, puts it in Favourites or takes it out.
+    pub(crate) favourite_ask: Option<Thing>,
     /// The Project panel's Stamp is on (part 44): its clicks in the view place its thing (`level_add`), so the view
     /// picks nothing.
     pub(crate) stamping: bool,
@@ -840,6 +843,9 @@ pub struct Editor {
     /// with their kinds (`added_view::Source::kit`); and kit snapping turned off (the Inspector's Kit, a script's `kit
     /// snap off`).
     pub(crate) kit_kinds: HashMap<crate::added_view::Look, neopets_sim::kit::KitKind>,
+    /// Report 405: the kit pieces the Project panel's Kits folder found in every world (`level_add`), so the level's
+    /// own pieces are known as kit pieces too (the Inspector's Kit row, and a copy of one made solid by its box).
+    pub(crate) panel_kits: HashMap<crate::added_view::Look, neopets_sim::kit::KitKind>,
     pub(crate) kit_free: bool,
 }
 
@@ -852,7 +858,7 @@ fn shifted(mut p: Place, d: Vec3) -> Place {
 }
 
 impl Editor {
-    fn say(&mut self, text: impl Into<String>) {
+    pub(crate) fn say(&mut self, text: impl Into<String>) {
         self.note = text.into();
         self.note_left = 4.0;
     }
@@ -930,7 +936,77 @@ impl Editor {
 
     /// What kind of kit piece an added thing is (part 56), once its look has been read.
     pub(crate) fn kit_kind(&self, a: &Added) -> Option<neopets_sim::kit::KitKind> {
-        crate::added_view::Look::of(&a.thing).and_then(|l| self.kit_kinds.get(&l).copied())
+        self.kit_kind_of(&a.thing)
+    }
+
+    /// What kind of kit piece a thing is (part 56), once its look has been read.
+    pub(crate) fn kit_kind_of(&self, t: &Thing) -> Option<neopets_sim::kit::KitKind> {
+        crate::added_view::Look::of(t).and_then(|l| self.kit_kinds.get(&l).or_else(|| self.panel_kits.get(&l)).copied())
+    }
+
+    /// Report 405: a picked thing as the Project panel's folders hold it: an added model's, character's, item's or
+    /// scenery copy's own thing, or the level's own placed object or scenery piece as a model or scenery piece of the
+    /// world it is of. None for anything else (an object with no model, a solid, an event...).
+    fn thing_of(&self, play: &crate::play::Play, sel: Sel) -> Option<Thing> {
+        match sel {
+            Sel::Object(i) => play.world.objects.get(i as usize)?.as_ref()?.tree.is_some().then_some(Thing::Model { pack: play.world.pack, object: i }),
+            Sel::Scenery(k) => self.scenery_piece(k).map(|_| Thing::Scenery { pack: play.world.pack, tree: k.tree, leaf: k.leaf, piece: k.piece }),
+            Sel::Piece(id) => self.added(id).map(|a| a.thing.clone()),
+            Sel::PathPoint(..) => None,
+        }
+    }
+
+    /// Report 405: a copy of the level's own placed object or scenery piece as one of the user's added pieces, where
+    /// it stands now, its look only. A kit piece of the scenery is solid by its box, as one put in from the Project
+    /// panel; a model keeps its own walls and floors. Its box is noted so the copy has it at once.
+    fn copy_of_original(&mut self, play: &crate::play::Play, sel: Sel) -> Option<Added> {
+        if !matches!(sel, Sel::Object(_) | Sel::Scenery(_)) {
+            return None;
+        }
+        let thing = self.thing_of(play, sel)?;
+        let place = self.place_of(play, sel)?;
+        match (sel, &thing) {
+            (Sel::Object(i), &Thing::Model { pack, object }) => {
+                if let Some((lo, size)) = play.world.objects.get(i as usize).and_then(|o| o.as_ref()).and_then(|o| o.mesh_box) {
+                    self.models.entry((pack, object)).or_insert((Vec3::from(lo), Vec3::from(lo) + Vec3::from(size)));
+                }
+            }
+            (Sel::Scenery(k), _) => {
+                if let (Some(q), Some(look)) = (self.scenery_piece(k), crate::added_view::Look::of(&thing)) {
+                    let b = (q.lo - q.pivot(), q.hi - q.pivot());
+                    self.scenery_models.entry(look).or_insert(b);
+                }
+            }
+            _ => {}
+        }
+        let solid = match (&thing, self.kit_kind_of(&thing)) {
+            (Thing::Scenery { .. }, Some(_)) => neopets_sim::level_edit::Collide::Box,
+            _ => neopets_sim::level_edit::Collide::Own,
+        };
+        Some(Added { thing, place, hidden: false, walks: None, emerge: None, own: false, stay: None, fight: Default::default(), sale: None, solid })
+    }
+
+    /// Report 405: a picked thing's size where it stands (its box, at its scale), for the Inspector's Model section.
+    fn size_of(&self, play: &crate::play::Play, sel: Sel) -> Option<Vec3> {
+        let span = |m: Mat4, lo: Vec3, hi: Vec3| Vec3::new(m.transform_vector3(Vec3::X * (hi.x - lo.x)).length(), m.transform_vector3(Vec3::Y * (hi.y - lo.y)).length(), m.transform_vector3(Vec3::Z * (hi.z - lo.z)).length());
+        match sel {
+            Sel::Object(i) => {
+                let (lo, size) = play.world.objects.get(i as usize)?.as_ref()?.mesh_box?;
+                let m = Mat4::from_cols_array(&self.place_of(play, sel)?.matrix());
+                Some(span(m, Vec3::from(lo), Vec3::from(lo) + Vec3::from(size)))
+            }
+            Sel::Scenery(k) => {
+                let q = self.scenery_piece(k)?;
+                let m = Mat4::from_cols_array(&self.place_of(play, sel)?.matrix());
+                Some(span(m, q.lo, q.hi))
+            }
+            Sel::Piece(id) => {
+                let a = self.added(id)?;
+                let (m, lo, hi) = self.added_box(a);
+                Some(span(m, lo, hi))
+            }
+            Sel::PathPoint(..) => None,
+        }
     }
 
     /// Part 56 (this build's own snapping): the move that makes kit piece `a` meet the kit pieces of the level near it
@@ -941,7 +1017,10 @@ impl Editor {
         if self.kit_free {
             return None;
         }
-        self.kit_kind(a)?;
+        // Rocks (report 395) lie where they are put, and nothing snaps to them.
+        if !self.kit_kind(a)?.snaps() {
+            return None;
+        }
         let points = |a: &Added| {
             let (m, lo, hi) = self.added_box(a);
             kit::snap_points(&m.to_cols_array(), lo.to_array(), hi.to_array())
@@ -952,7 +1031,7 @@ impl Editor {
             .iter()
             .filter(|(id, _)| !except.contains(id) && !self.unseen(**id))
             .filter_map(|(_, p)| match p {
-                Piece::Added(b) if self.kit_kind(b).is_some() => Some(points(b)),
+                Piece::Added(b) if self.kit_kind(b).is_some_and(|k| k.snaps()) => Some(points(b)),
                 _ => None,
             })
             .flatten()
@@ -2670,7 +2749,21 @@ fn duplicate(ed: &mut Editor, play: &mut crate::play::Play) {
     let Some(sel) = ed.selected else { return };
     // A path's point copies its path.
     let (Sel::Piece(id) | Sel::PathPoint(id, _)) = sel else {
-        ed.say("The level's own things can't be copied yet");
+        // Report 405: the level's own model or scenery piece is copied as one of the user's pieces, beside it.
+        let Some(mut a) = ed.copy_of_original(play, sel) else {
+            ed.say("Only the level's own models and scenery pieces can be copied (this one has no model)");
+            return;
+        };
+        let (m, lo, hi) = ed.added_box(&a);
+        let width = m.transform_vector3(Vec3::X * (hi.x - lo.x)).length().max(1.0);
+        let [x, ..] = a.place.axes();
+        a.place.at = (Vec3::from(a.place.at) + Vec3::from(x).normalize_or(Vec3::X) * width).to_array();
+        let new = ed.edits.next_id();
+        ed.change(play, |e| {
+            e.pieces.insert(new, Piece::Added(a));
+        });
+        ed.pick_only(Sel::Piece(new));
+        ed.say(format!("Copied to {new}: a copy of the level's own {}, one of your own pieces", if matches!(sel, Sel::Object(_)) { "model" } else { "scenery piece" }));
         return;
     };
     let Some(mut piece) = ed.edits.pieces.get(&id).cloned() else { return };
@@ -2774,19 +2867,53 @@ fn pieces_word(n: usize) -> String {
     format!("{n} piece{}", if n == 1 { "" } else { "s" })
 }
 
+/// The picked things to keep (report 405): the user's own pieces as they are, and the level's own placed objects and
+/// scenery pieces as copies of their looks where they stand (`copy_of_original`). The copied pieces, how many, and
+/// how many of them are copies of the level's own.
+fn picked_copied(ed: &mut Editor, play: &crate::play::Play) -> (Copied, usize, usize) {
+    let own = picked_pieces(ed);
+    let originals: Vec<Added> = ed.picked().into_iter().filter_map(|s| ed.copy_of_original(play, s)).collect();
+    if originals.is_empty() {
+        return (Copied::of(&ed.edits, ed.pack, &own), own.len(), 0);
+    }
+    let mut edits = ed.edits.clone();
+    let mut ids = own;
+    let made = originals.len();
+    for a in originals {
+        let id = edits.next_id();
+        edits.pieces.insert(id, Piece::Added(a));
+        ids.push(id);
+    }
+    (Copied::of(&edits, ed.pack, &ids), ids.len(), made)
+}
+
+/// "N pieces", and how many were copied from the level's own things.
+fn copied_word(n: usize, originals: usize) -> String {
+    match originals {
+        0 => pieces_word(n),
+        k if k == n => format!("{} (copies of the level's own)", pieces_word(n)),
+        k => format!("{} ({k} of them copies of the level's own)", pieces_word(n)),
+    }
+}
+
 /// Ctrl+C: the picked pieces to the clipboard; Ctrl+X (`cut`): and taken away, as one undo step.
 pub(crate) fn clip_copy(ed: &mut Editor, play: &mut crate::play::Play, cut: bool) {
-    let ids = picked_pieces(ed);
-    if ids.is_empty() {
-        ed.say("Pick some of your own pieces to copy (the level's own things can't be copied)");
+    // Report 405: the level's own models and scenery pieces are copied too, as the user's own copies of them.
+    let (c, count, originals) = picked_copied(ed, play);
+    if count == 0 {
+        ed.say("Pick some things to copy: your own pieces, or the level's own models and scenery pieces");
         return;
     }
-    let c = Copied::of(&ed.edits, ed.pack, &ids);
+    let ids = picked_pieces(ed);
     if let Err(e) = std::fs::create_dir_all(folder()).and_then(|_| std::fs::write(clip_path(), c.to_text())) {
         ed.say(format!("The clipboard ({}) couldn't be written: {e}", clip_path().display()));
         return;
     }
-    let n = pieces_word(ids.len());
+    let n = copied_word(count, originals);
+    if cut && ids.is_empty() {
+        ed.say(format!("Copied {n}: the level's own things stay (Delete hides them); Ctrl+V pastes the copies"));
+        return;
+    }
     if cut {
         ed.change(play, |e| {
             for id in &ids {
@@ -2842,23 +2969,25 @@ pub(crate) fn clip_paste(ed: &mut Editor, play: &mut crate::play::Play, at: Opti
 
 /// The picked pieces saved as a prefab (about their middle) in the prefabs folder, named `name`, or the main piece's
 /// name, or "Prefab N"; one of that name is replaced. Returns its file.
-pub(crate) fn prefab_save(ed: &mut Editor, name: Option<&str>) -> Option<PathBuf> {
-    let ids = picked_pieces(ed);
-    if ids.is_empty() {
-        ed.say("Pick some of your own pieces to make a prefab of");
+pub(crate) fn prefab_save(ed: &mut Editor, play: &crate::play::Play, name: Option<&str>) -> Option<PathBuf> {
+    // Report 405: the level's own models and scenery pieces picked go in too, as copies of their looks.
+    let (c, count, originals) = picked_copied(ed, play);
+    if count == 0 {
+        ed.say("Pick some things to make a prefab of: your own pieces, or the level's own models and scenery pieces");
         return None;
     }
+    let ids = picked_pieces(ed);
     let dir = prefab_folder();
-    let name = name.and_then(file_name).or_else(|| ed.edits.name(ids[0]).and_then(file_name));
+    let name = name.and_then(file_name).or_else(|| ids.first().and_then(|&id| ed.edits.name(id)).and_then(file_name));
     let name = name.unwrap_or_else(|| (1..).map(|k| format!("Prefab {k}")).find(|n| !dir.join(format!("{n}.txt")).exists()).unwrap_or_default());
     let file = dir.join(format!("{name}.txt"));
-    let c = Copied::of(&ed.edits, ed.pack, &ids).centred();
+    let c = c.centred();
     if let Err(e) = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&file, c.to_text())) {
         ed.say(format!("The prefab couldn't be saved to {}: {e}", file.display()));
         return None;
     }
     ed.prefabs_changed = true;
-    ed.say(format!("Prefab \"{name}\" saved ({}): the Project panel's Prefabs folder puts it in any world", pieces_word(ids.len())));
+    ed.say(format!("Prefab \"{name}\" saved ({}): the Project panel's Prefabs folder puts it in any world", copied_word(count, originals)));
     Some(file)
 }
 
@@ -3464,6 +3593,8 @@ pub(crate) fn add_thing(ed: &mut Editor, play: &mut crate::play::Play, camera: &
     ed.pick_only(Sel::Piece(id));
     ed.say(match (kit, snapped) {
         (Some((kind, _)), Some(_)) => format!("{name} added ({id}): a kit {}, snapped to the kit piece beside it", kind.word()),
+        // Report 395: a rock lies where it is put.
+        (Some((kind, _)), None) if !kind.snaps() => format!("{name} added ({id}): a {}, solid by its box; rocks don't snap", kind.word()),
         (Some((kind, _)), None) => format!("{name} added ({id}): a kit {}; moved near another kit piece it snaps to it", kind.word()),
         _ => format!("{name} added ({id})"),
     });
@@ -3490,6 +3621,7 @@ fn kit_snap_picked(ed: &mut Editor, play: &mut crate::play::Play) {
             ed.place_picked(play, Sel::Piece(id), p);
             println!("script: kit: {} {id} snapped by {:.3} {:.3} {:.3}, now at {} {} {} turn {}", kind.word(), d.x, d.y, d.z, p.at[0], p.at[1], p.at[2], p.turn[0]);
         }
+        (p, None) if !kind.snaps() => println!("script: kit: {} {id} at {} {} {} turn {}: rocks don't snap", kind.word(), p.at[0], p.at[1], p.at[2], p.turn[0]),
         (p, None) if ed.kit_free => println!("script: kit: {} {id} at {} {} {} turn {}: kit snapping is off", kind.word(), p.at[0], p.at[1], p.at[2], p.turn[0]),
         (p, None) => println!("script: kit: {} {id} at {} {} {} turn {} is near no other kit piece", kind.word(), p.at[0], p.at[1], p.at[2], p.turn[0]),
     }
@@ -7515,11 +7647,50 @@ pub fn editor_mouse(
                 }
             }
         }
+        // Report 405: the level's own placed object N or scenery piece T L P picked (or picked with what is picked).
+        ["pick", "object", n] => {
+            if let Ok(n) = n.parse::<u32>() {
+                ed.pick_only(Sel::Object(n));
+            }
+        }
+        ["pick", "scenery", t, l, p] => {
+            if let (Ok(tree), Ok(leaf), Ok(piece)) = (t.parse(), l.parse(), p.parse()) {
+                ed.pick_only(Sel::Scenery(SceneryKey { tree, leaf, piece }));
+            }
+        }
+        ["pick", "also", "object", n] => {
+            if let Ok(n) = n.parse::<u32>() {
+                if !ed.is_picked(Sel::Object(n)) {
+                    ed.also.push(Sel::Object(n));
+                }
+            }
+        }
+        ["pick", "also", "scenery", t, l, p] => {
+            if let (Ok(tree), Ok(leaf), Ok(piece)) = (t.parse(), l.parse(), p.parse()) {
+                let s = Sel::Scenery(SceneryKey { tree, leaf, piece });
+                if !ed.is_picked(s) {
+                    ed.also.push(s);
+                }
+            }
+        }
         ["pick", id, k] => {
             if let (Ok(id), Ok(k)) = (id.parse::<u32>(), k.parse::<usize>()) {
                 ed.pick_only(Sel::PathPoint(id, k));
             }
         }
+        // Report 405: the Inspector's Favourite button pressed, and the Model section's facts printed.
+        ["favourite"] => match ed.selected.and_then(|s| ed.thing_of(play, s)) {
+            Some(t) => ed.favourite_ask = Some(t),
+            None => println!("script: favourite: pick a model, scenery piece, character or item first"),
+        },
+        ["model", "print"] => match ed.selected.and_then(|s| ed.thing_of(play, s).map(|t| (s, t))) {
+            Some((s, t)) => {
+                let size = ed.size_of(play, s).map_or_else(|| "-".to_string(), |v| format!("{:.1} {:.1} {:.1}", v.x, v.y, v.z));
+                let kit = ed.kit_kind_of(&t).map_or("none", |k| k.word());
+                println!("script: model: {} | from {} | size {size} | kit {kit} | favourite {}", win.thing_name(&t), ui::thing_from(&win, &t, s), if win.is_favourite(&t) { "yes" } else { "no" });
+            }
+            None => println!("script: model: nothing picked that is a model, scenery piece, character or item"),
+        },
         ["walks"] => ui::next_walk(&mut ed, play, false),
         // Part 51: this world put in the user's campaign, as one of its worlds or where its new game starts; its map
         // picture taken in play.
@@ -7590,7 +7761,7 @@ pub fn editor_mouse(
             }
             ["prefab", "save", rest @ ..] => {
                 let name = rest.join(" ");
-                if let Some(f) = prefab_save(&mut ed, (!name.is_empty()).then_some(name.as_str())) {
+                if let Some(f) = prefab_save(&mut ed, play, (!name.is_empty()).then_some(name.as_str())) {
                     println!("script: prefab saved to {}", f.display());
                 }
             }

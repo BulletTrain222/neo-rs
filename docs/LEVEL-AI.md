@@ -136,13 +136,15 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
   as for a model). `--level-scenery PACK kits` lists the pieces read as kit pieces (below) with what their surfaces
   are made of (`kits all`: every piece).
 - **Building kits** (part 56): `--level-catalog kit [PACK] [KIND]` lists each disc world's walls, floors, roofs,
-  fences and stairs as `kit PACK KIND scenery TREE LEAF PIECE about W x H x D, N there (AREA)` (or `kit PACK KIND
+  fences, stairs and rocks as `kit PACK KIND scenery TREE LEAF PIECE about W x H x D, N there (AREA)` (or `kit PACK KIND
   model OBJECT ...`), the most used of each kind first, at most 12 a kind. The disc names none of its pieces, so they
   are found by their shapes (this build's own grouping, not the game's, and it errs: a banner or a drape can be a
   wall, a bush's leaves a roof): a wall stands at least 2.5 high and is thin, its faces upright and filling its box
   seen from the front (an arch, a frame or a beam doesn't); a fence is thin and from 0.6 to 2.5 high; a floor lies
   flat and thin and covers its box seen from above; a roof slopes in a few planes over its whole box, with little
-  upright; stairs have three or more treads, each a step up and on from the one below. Put one in as `add ID scenery
+  upright; stairs have three or more treads, each a step up and on from the one below; a rock (a boulder) is a lump
+  0.6 to 30 across, about as deep as wide, at most 1.25 times as high, sloping every way on a wide foot, with an
+  opaque greyish picture (rocks don't snap). Put one in as `add ID scenery
   PACK TREE LEAF PIECE at ... turn ... solid box` (a kit model: `add ID model PACK OBJECT ... solid box`, or leave
   `solid` out when the catalogue marks the model `solid`): it is then solid by its box. W x H x D is its box: `at` is
   the middle of its bottom, W along its own x and D along its own z, so two walls W wide stand W apart side by side,

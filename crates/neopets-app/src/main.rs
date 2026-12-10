@@ -7486,6 +7486,10 @@ fn play_trace(
         play.player.hero_hp = hp;
         play.player.hero_max = play.player.hero_max.max(hp);
     }
+    // NEOPETS_TRACE_MP=n: the hero's starting magic (diagnostic, for a magic item's use, report 401), up to its maximum.
+    if let Some(mp) = std::env::var("NEOPETS_TRACE_MP").ok().and_then(|v| v.parse::<i32>().ok()) {
+        play.player.hero_mp = mp.clamp(0, play.player.hero_mp_max);
+    }
     // NEOPETS_TRACE_PET="type,T": a diagnostic petpet activated by type at the start (F = T).
     if let Ok(v) = std::env::var("NEOPETS_TRACE_PET") {
         let mut it = v.split(',').filter_map(|t| t.trim().parse::<i32>().ok());
