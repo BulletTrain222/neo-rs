@@ -240,7 +240,7 @@ Status: built 2026-12-10 (docs/LEVEL-EDITOR.md part 44: All folders, Solid and W
 - **Checked by:** pictures.
 
 ### 45. Moving and animated objects (world building)
-Status: to do.
+Status: built 2026-12-10 (docs/LEVEL-EDITOR.md part 45: the `mover` piece sliding, turning or swinging its things, the hero carried on moving things, `mover ID start|stop|back`, `animate` playing disc objects' own clips, `clip S` in the model catalogue). Not verified: `animate object` on a disc world, the hero's drift on a rising clip platform.
 
 - **Disc objects' own animations:** play, loop and set time (SPEC-0028 §7.1, PlayAnim/LoopAnim).
 - **Moving models carry the hero,** sideways too (ride.rs).

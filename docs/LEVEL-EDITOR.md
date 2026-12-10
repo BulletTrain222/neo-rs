@@ -1060,7 +1060,26 @@ names a piece. `music KEY` (a user's world) is a disc world's music record's key
      `add drop`, `add stamp`; the folder tree scrolls with the wheel.
    Verified: app tests (the search across folders and the filters, the recent list kept and read back, what Stamp and the ghost take, a turn's frames), scripts/scenarios.py "editor asset browser" (a search in every folder, Solid with a world, the Recent folder and its file, a drop where it was let go, three stamped copies at three spots), pictures of each.
    Not verified: by hand with the mouse; Recent in a normal run; the preview and ghost of characters, items, effects and textures; stamping effects, sounds and prefabs; other window sizes.
-45. **Later:** the roadmap's parts 45 to 58 (approved 2026-12-09) are in docs/EDITOR-ROADMAP.md.
+45. **Moving and animated objects** (roadmap part 45, built 2026-12-10; the clips are the disc objects' own, played by
+   SPEC-0028 section 7.1's object states and ridden by SPEC-0018's carry with SPEC-0040 item 6b's platform
+   constraint; the movers, their motions, the rigid carry round a turn and the words are this build's own).
+   - **The piece:** `mover ID slide X Y Z S | turn D S | swing D S [loop|once] [pause P] [smooth] things ID ... [off]
+     at ... turn ...` carries its things (added models and scenery, solids, effects) along its own frame from where
+     their lines put them. A slide is a lift (`slide 0 6 0 3`), a turn is about its up axis through its middle (a
+     turntable), a swing about its x axis (a pendulum). It goes back and forth with a pause at each end; `loop`
+     starts again at its start, `once` goes to its end and stays (a door), `smooth` eases, `off` waits for an event.
+   - **Riding:** the hero standing on a moving thing rides it, sideways and round too, his facing turned with it. A
+     model only its own clip moves carries him by the game's carry, as the disc's moving objects do.
+   - **Actions:** `mover ID start|stop|back [wait]`; `animate [object] ID play [SPEED] [wait] | loop [SPEED] | time S |
+     stop | first | last` drives an added model's own clip, or the world's own placed object's.
+   - **In the editor:** the + menu's Mover makes the picked thing a lift, or a new sliding platform; a cyan outline
+     shows its way with lines to its things; the Inspector's description and Settings; the action kinds Mover and
+     Animate.
+   - **Tools:** `--level-catalog model` says `clip S` after models their own clip moves; `--level-check` flags an
+     animate on a model with no clip; the script word `movers`; `NEOPETS_TRACE_MOVERS`.
+   Verified: sim and app tests, scripts/scenarios.py "movers of the user's" (the hero carried on a sliding platform, a lift up and down, a turntable and a swinging plank, and a gate an event opens) and "animated models of the user's" (a lily pad's own clip carrying the hero over a loop), pictures of the outlines and of each in play.
+   Not verified: `animate object` on a disc world; the fields by hand; effects and walled models carried; the hero's drift on a rising clip platform.
+46. **Later:** the roadmap's parts 46 to 58 (approved 2026-12-09) are in docs/EDITOR-ROADMAP.md.
 
 ## Toward the whole game
 
