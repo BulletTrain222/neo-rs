@@ -76,6 +76,10 @@ fn reads_and_checks_synthetic_disc_without_extraction() {
     assert_eq!(d.read_range("GAMEFILE.DAT", 1, 3).unwrap(), b"ell");
     assert!(d.read_range("GAMEFILE.DAT", 4, 2).is_err());
     assert!(d.read_range("GAMEFILE.DAT", u64::MAX, 2).is_err());
+    // A whole file by pieces, within its limit (user report 400: a movie over one read's 64 MiB).
+    assert_eq!(d.read_large("GAMEFILE.DAT", 5).unwrap(), b"hello");
+    assert!(d.read_large("GAMEFILE.DAT", 4).is_err());
+    assert!(d.read_large("MISSING.BIK", 1 << 30).is_err());
 }
 #[test]
 fn rejects_corrupt_and_truncated_images() {

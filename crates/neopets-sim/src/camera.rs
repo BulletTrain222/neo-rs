@@ -609,6 +609,18 @@ impl FollowCamera {
                 h = fl;
             }
         }
+        // Ground more than 5 above the focus (the recentre's buried test), with a floor under the eye at most that
+        // high: the eye has gone up through a ceiling, and what it found is the floor of the room above. The eye keeps
+        // to the floor the hero is over, so it comes back down. Before, it was lifted onto the floor above and kept
+        // there: in 1122's waves room a Brute carried the hero up and threw him, the eye went into the ceiling, and it
+        // stayed over the arena's floor as he walked on below, the screen dark red (user report 397, "my camera gets
+        // stuck on the floor above me"). This build's own rule; SPEC-0027's clearance has no floor above the hero.
+        if floor.is_none() && h > self.focus[1] + 5.0 {
+            let below = ground(e[0], e[2], self.focus[1] + 2.5);
+            if below > -1.0e8 && below < h - 2.0 * CLEARANCE {
+                h = below;
+            }
+        }
         if h < -1.0e8 || e[1] >= h + CLEARANCE {
             return;
         }
@@ -924,6 +936,26 @@ mod tests {
             let p = got[t - 1];
             assert!((p[2] - e).abs() < 3e-3 && (p[0] - r).abs() < 3e-3, "tick {t}: {p:?}");
         }
+    }
+
+    #[test]
+    fn an_eye_through_a_ceiling_comes_back_down_but_a_hill_still_lifts_it() {
+        // Report 397: a room with its floor at 0 under a floor above at 20 (a slab from 18 to 20); the eye went up into
+        // the slab at 19.5 with the hero at 0. The floor above is not its ground: it is not lifted onto it.
+        let hero = still(2.0);
+        let rooms = |_: f32, _: f32, c: f32| if c >= 20.0 { 20.0 } else if c >= 0.0 { 0.0 } else { -1.0e9 };
+        let mut c = camera_at([0.0, 19.5, -8.0], &hero);
+        c.clear_ground(&rooms, None);
+        assert_eq!(c.eye[1], 19.5, "lifted onto the floor above");
+        // Over the hero's own floor, ground a little above the eye still lifts it, as before.
+        let mut c = camera_at([0.0, 1.0, -8.0], &hero);
+        c.clear_ground(&rooms, None);
+        assert_eq!(c.eye[1], 2.0);
+        // A hill behind the hero, with nothing under its surface: the eye is lifted above it, as before.
+        let hill = |_: f32, _: f32, c: f32| if c >= 12.0 { 12.0 } else { -1.0e9 };
+        let mut c = camera_at([0.0, 10.0, -8.0], &hero);
+        c.clear_ground(&hill, None);
+        assert_eq!(c.eye[1], 14.0);
     }
 
     #[test]

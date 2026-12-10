@@ -26,6 +26,9 @@ fn c_string(boot: &[u8], vaddr: u32) -> Result<String, String> {
 }
 
 /// The disc path of a table name: under the MOVIES folder (SPEC-0026; the `;1` suffix dropped).
+/// The most a movie file may hold, for `Disc::read_large`: the longest movies pass one read's 64 MiB.
+pub const FILE_LIMIT: u64 = 1024 * 1024 * 1024;
+
 pub fn disc_path(name: &str) -> String {
     format!("MOVIES/{}", name.replace('\\', "/"))
 }

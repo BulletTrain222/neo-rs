@@ -74,7 +74,17 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
 
 - `name "World name"`: shown on the map and in the editor.
 - `ground stone|grass|sand|snow|dirt|dark`: the floor's look.
-- `sky 1|2|3`.
+- `sky 1|2|3`: one of the game's three sky domes. `sky PACK`: disc world PACK's sky as it draws it: its area's dome
+  and the colour its haze lays over the sky (`--level-catalog sky`; a world with no haze of its own gives only its
+  dome). The world's own `haze` still hazes the ground and the models.
+- `sun YAW PITCH [colour R G B] [strength S]`: the world's sun, shining the way a camera turned YAW PITCH looks (yaw
+  about the up axis, 0 toward +z, 90 toward +x; pitch 0 to 90 down from level, 90 straight down). Colour 0 to 255
+  (255 255 255 left out), strength 0 to 2 (0.25, the game's own sun's, left out). It lights the characters (as the
+  game's main directional light) and the ground, the scenery and the models at their corners (this build's own: the
+  game lights none of them), and it is the way the shadows fall. With a sun and no `ambient` the ambient is 64 64 64.
+- `ambient R G B`: the light every side takes, the characters' and the ground's (128 128 128 leaves the ground's
+  colours as made; less darkens it: 40 40 60 for night). Without `sun` and `ambient` the ground is as made and the
+  characters are lit as the game lights them (or by `light PACK`).
 - `music KEY`: one of the disc's music records (`--level-catalog music`). Its area sounds come with it: the sound
   bank the points' looping sounds take their cues from. Music zones and the `music` action change the music while
   the hero is in the world (below).
@@ -86,8 +96,8 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
   floors and walls, the ways its characters walk, its plants, lights, sky, haze, save points and breakables.
   None of its characters, scripts, items or doors come with it (`--level-import` writes its characters and items
   into the file as pieces), and the worlds next to it aren't joined on, so put invisible walls across its ways
-  out. On a land, `ground`, `sky`, `light` and `haze` are the land's own (the lines are kept but do nothing);
-  `music` still chooses the music. Hills and ground paint are made only on a flat floor (`--level-check` warns);
+  out. On a land, `ground`, `sky 1|2|3`, `light` and `haze` are the land's own (the lines are kept but do nothing);
+  `music`, `sky PACK`, `sun` and `ambient` still choose the music, the sky and the light. Hills and ground paint are made only on a flat floor (`--level-check` warns);
   cuts cut the land's floors and walls; places aren't held to the floor's 600 each way.
 
 ### A disc world's own things
@@ -141,6 +151,14 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
   10, or 128 to 131 and 133 to 136). `own`: it acts as the game placed it in its own world, keeping its record's own
   behaviour (a guard's round, a villager's wander on the land's walking ways), talk, alarm and drop; without it, it
   stands where it is put. `--level-import` writes `own` for the characters it brings.
+- Wild petpets (part 54): `add ID character PACKAGE 0` with PACKAGE 534, 535, 537, 540 or 541 puts a wild petpet of
+  kind 0, 1, 3, 6 or 7 (the catalogue's `Wild petpet, kind K`; a disc world's own wild petpets, such as record 4 of
+  1066, work the same). It roams as the game's do, and the hero takes it as in the game: with a petpet food in his
+  items (ids 145 to 157 but 145, 148, 151 and 154: `give 150 1`), Square in front of it ("Feed petpet") drops one;
+  it walks to the food, eats it and joins him as his petpet (`petpet` events run). While a petpet of its kind is
+  his, it isn't put out; once that one is gone (its time ran out, another joined), it is back where it ate, and can
+  be fed again. Leaving the world and coming back puts it back at its place. A Mortog (for a `shrine`): `add ID
+  character 539 0` (the catalogue's `Mortog`).
 - `add ID item ITEM at ...`: an item lying on the ground; the hero picks it up, and once picked up it stays gone in
   the saved game (a new game has it back; a find game's things come back each time the game starts). Some items look
   the same in every world (potions, weapons, money, food, most neggs and motes); a story item's model is its own
@@ -208,10 +226,18 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
   path's own frame: `at` moves them all). Looks: `dirt`, `gravel`, `sand`, `stone`, `cobbles`, `planks`, `grass`,
   `snow`. Width 0.25 to 40. `loop` joins its ends.
 - `savepoint ID at ...`: the game's save point.
-- `door ID go PACK POINT [exit] at ... turn ... size 3 4 1`: standing in it shows "Enter" (or "Exit"); Square
-  takes the hero to point POINT of world PACK (0 is that world's start). `door ID warp PACK ENTRY ...` goes to an
-  entry record of a disc world instead. Another world of the disc loads as the game's own doors load one: the
-  screen goes black, the game's loading spinner turns while it loads, and the new world fades in.
+- `door ID go PACK POINT [exit] [touch] at ... turn ... size 3 4 1`: standing in it shows "Enter" (or "Exit");
+  Square takes the hero to point POINT of world PACK (0 is that world's start). `door ID warp PACK ENTRY ...` goes to
+  an entry record of a disc world instead. Another world of the disc loads as the game's own doors load one: the
+  screen goes black, the game's loading spinner turns while it loads, and the new world fades in. To one of the
+  user's worlds the screen fades to black, stays dark a moment and the new world fades in. `touch` makes it an area
+  exit: the trip starts as the hero walks into it, with no prompt and no Square (as the game's doors that have no
+  prompt). One he arrives standing in doesn't send him back until he has stepped out of it, so a point inside the
+  way back is safe; still, put the arrival point a few steps in front of the way back.
+- `mapicon ID main|side|treasure "LABEL" at X Y Z`: an icon on this world's map page (the world needs a map picture:
+  `mapshot` in a script, or the editor's Create menu, Map picture of this world), in the art of the game's main-quest, side-quest or
+  treasure icons, at X and Z (its height and turn are unused). The map page's cursor goes from icon to icon (Up or
+  Right the next, Down or Left the one before, in id order) and shows the label of the one it is on.
 - `chest ID PACK GROUP [item ITEM COUNT | money N] [key ITEM] [camera own|off|CAMERA [CAMERA2]] at ... turn ...`: a
   chest that looks like chest GROUP of disc world PACK (`--level-catalog chest`) and gives what you say. Its turn is
   the way the hero faces to open it.
@@ -306,6 +332,42 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
   until a `mover ID start`. The hero standing on something it carries goes with it, sideways and round too; a solid
   or a model's walls push him as they come. Its size is unused. A thing it carries isn't moved by `move` (the mover
   puts it back on its way each tick).
+- Puzzles (this build's own pieces; `size` is each one's box, its kind's own when left out). Each sets off
+  `switched` events as it changes, and the `switch`, `gate` and `facing` tests read it:
+  - `block ID [model ID] [room W D] at X Y Z size S H S`: one of the game's push blocks, S on a side and H high (2
+    and 2 when left out; at most 20). The hero walks up to one of its sides, Square takes hold, and the stick
+    pushes or pulls it half its size a time, as the game's blocks go (one stops another; they stay at their height
+    and never fall, so keep them on flat floor). Its sides face the world's x and z (its turn is left out). `room W
+    D`: a push or pull that would take it out of the box W wide (along x) and D deep (along z) round where its line
+    puts it is refused, as the game's floor patches keep its blocks (left out: it goes anywhere). The hero stands on
+    it. `model ID`: added model ID goes with it instead of its plain crate (put the model where the block is).
+  - `plate ID [model ID] [on ID] [hero|blocks] [stays] at X Y Z turn YAW 0 0 size W H D`: a pressure plate (2 by 0.2
+    by 2): on when the hero steps on it (his feet within about 1.2 of it) or a block stands on it (its middle within
+    0.6 of its size of it), off when they leave it; `hero`: only the hero presses it, `blocks`: only blocks; `stays`:
+    on for good once pressed. It is walked over, not stood on. `model ID` is shown while it is off and `on ID` while
+    it is on (left out: a plain plate that sinks and turns gold).
+  - `hitswitch ID [model ID] [on ID] [stays] at X Y Z turn YAW 0 0 size W H D`: a switch the hero's blow flips (a
+    swing, a shot or a Mote power meeting its box, 0.8 by 1.8 by 0.8, or within 1 of its sides): on, then off at the
+    next blow (`stays`: it stays on). One swing flips it once, and nothing flips it again within 0.4 seconds. It is
+    solid. Its looks are a plate's (plain: a post whose knob is red, and green while it is on).
+  - `statue ID [model ID] [start DEGREES] [step DEGREES] at X Y Z turn YAW 0 0 size W H D`: a statue Square turns, as
+    the game's turning statues turn: beside it the Square prompt shows; a press holds the hero, turns it `step`
+    degrees about its up (45 when left out; below 0 the other way) over half a second, easing to a stop, and lets
+    him go half a second later. It starts turned `start` degrees from its line's facing (0 when left out), and it is
+    on while it faces as its line puts it (its turns from `start` come to whole turns: `start 270` is on after two
+    presses, and off again at the third). It is solid (1.4 by 3 by 1.4); `model ID` turns with it (plain: a block
+    with a nose on its front, which faces its own +z).
+  - `gate ID [model ID] [slide X Y Z | swing DEGREES] [seconds S] [open] [by ID ID ...] at X Y Z turn YAW 0 0 size W H D`:
+    a solid gate (4 by 4 by 0.5): it opens by sinking its own height into the floor, by sliding X Y Z along its
+    own axes (`slide 0 4 0`: up), or by swinging DEGREES about its left edge (its own -x side; `swing 90`), over
+    `seconds S` (1.5 when left out; 0.1 to 600), easing in and out; shutting goes back. `open`: it starts open. `by`:
+    the plates, hit switches and statues that open it once they are all on, and shut it when one goes off. A `gate`
+    action opens or shuts it too. `model ID` goes with it (left out: plain bars). The hero standing on it rides it.
+  - `reaction ID idle ID react ID [speed S] at X Y Z size W H D`: a reaction object, as the game's: added model
+    `idle` is shown, its clip looped; a blow on the reaction's box (2 by 2 by 2, or within 1 of its sides), or a
+    `react` action, hides it, shows model `react` and plays its clip once through (at S times its pace, 1 when left
+    out), then hides it, puts its clip back at its start, and shows `idle` looping again. A blow while it reacts does nothing. Give it two
+    added disc models with clips (`--level-catalog model` says `clip S`), at the same place.
 - Minigames: each ends won or lost (the `won ID` and `lost ID` triggers) with a score (the `score ID` test); `off`
   on any: it starts only by a `game ID start` action.
   - `wheel ID [copy 1023|758|1358] [model ID] [off] at X Y Z turn YAW 0 0 size W H D`: the game's own prize wheel:
@@ -337,6 +399,14 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
   - `delivery ID ITEM [count N] [from ID] to ID [off]`: a delivery (this build's own): talking to character `from`
     (or a `game ID start`) gives the hero N (1) of item ITEM; talking to character `to` while he carries any takes
     every one, and the delivery is done for good in the saved game (won, score 2; under way 1; not started 0).
+  - `shrine ID [need N] [hold MIN MAX] [off] at X Y Z size W H W` (part 54): the Petpet shrine's Mortog yard, as the
+    game's (Altador's, before the Petpet shrine's door): the world's Mortogs (`add ID character 539 0`) wander, flee
+    the hero within about 5, and one that flees into its zone (a level disc on `at`, as wide as W: 10.4, the game's,
+    when left out) holds there for a time drawn from MIN to MAX seconds (25 30), then walks out. Each rise of the count
+    holding, on the first, third, fifth ... rise only, adds 5 seconds to both. When N hold at once (`need`, 4, the
+    game's) it is won and they hold for good. Score: how many hold now. It starts as the world does (`off`: by `game
+    ID start`); a world has one zone, as the game's, so a second shrine started takes it. So chase them in one by one,
+    and fast: the first one's hold is the time the rest have to come in.
 - Climbing: pieces the hero climbs by the game's own climbing (the records a disc world gives it), in any world. A
   box's place is a solid box's (`at` the middle of its bottom, `size` width, height, depth); its front is its own +z,
   so `turn 180 0 0` faces a hero coming from -z. `solid`: its box is also met and stood on as a solid box's.
@@ -366,14 +436,29 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
   - `anchor ID [model ID] at X Y Z`: a Rope Gun target: with the Rope Gun (item 36) and the anchor in sight (within
     110), right stick up aims and R2 fires: the rope reels the hero up to it and he hangs under it until Square lets
     go. Give him the gun (`give 36`, a chest, an item) unless the story has.
+- `book ID BOOK at X Y Z [size D H D]`: one of the game's book stations: standing in its upright cylinder (D across,
+  H high from X Y Z; 2 3 2 when left out; its turn counts for nothing) the game's "Read Book" prompt shows, and Square
+  opens book BOOK (1 to 88, the game's books, `--level-catalog book` lists them) in the game's book reader. The hero's
+  petpet standing in it offers the book too, as at the game's own stations.
+- `sign ID "WORDS" [on ID] [reach R] at X Y Z turn YAW 0 0 [size S S S]`: a sign with your own words (this build's
+  own; at most 200 letters, `\n` a new line). Left alone it is this build's plain board on a post (1.6 wide, 0.9 high,
+  on a post 1.2 high; `size` scales it), its words on both faces of the board, in the game's text font, facing along
+  its turn. `on ID`: the words go on the board of added model or scenery ID instead (a signpost of the disc: one of
+  the game's boards with made-up script on it), as the Readable signs option puts a sign's words on its board; give
+  the sign the model's place. Within `reach` R across (3 when left out; 0.5 to 20) of X Y Z, and 3 up or down,
+  facing it, the game's "Examine" prompt shows; Square shows the words in the game's text box (`{name}` puts a
+  value in, as `text` does).
 - `hill ID cliff|cave|tunnel|steps at X 0 Z turn YAW 0 0 size WIDTH HEIGHT DEPTH`: rock in a user's world's ground,
   standing on the ground under its middle (on the hills there) with sheer sides the hero can't climb. `cliff`: a
   block of ground HEIGHT high with its look on top. `cave`: a cliff with an opening in its front (its -z side) that
   goes most of the way in; `tunnel`: one that goes right through. The opening is about 0.4 of the width (3 at
   least) and the height less a roof of about a quarter: make a cave 6 high or more so the hero (3.5) walks in.
   `steps`: a flight cut into the ground, walked as `steps` solids are. Put steps or a ramp beside a cliff to get up.
-- `water ID wade|deep [back POINT] [look PACK] at ... size W 1 D`: a sheet of water; `look PACK` gives it disc world
-  PACK's water (its picture, tint and flow; `--level-catalog water` lists them), else it is this build's own. `wade`: walked through (too deep, over 2.3
+- `water ID wade|deep [back POINT] [look PACK] [flow S [D]] at ... size W 1 D`: a sheet of water; `look PACK` gives it
+  disc world PACK's water (its picture, tint and flow; `--level-catalog water` lists them), else it is this build's
+  own. `flow S [D]`: its picture flows S units a second (0 to 50) along the sheet's forward (+z) turned D degrees
+  (toward its +x for a positive D; 0 left out), instead of drifting as the look's own: a river, a stream into a pond.
+  The water itself doesn't push the hero. `wade`: walked through (too deep, over 2.3
   deeper than the hero, drowns him). `deep`: deadly water; the hero comes back at point POINT (0: the start) with
   5 health less, or with no `back` the game is over. Put water in a dip or a pit.
 - `cut ID [back POINT] [objects] [boxes] at X Y Z turn YAW 0 0 size W H D`: in a world of the disc, the level's
@@ -396,14 +481,30 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
 - `boss ID FIGHT [near D] [back POINT] [kit] at X Y Z turn YAW 0 0 [hide]`: one of the game's boss fights. FIGHT is
   `juppie1` (the Juppie, Act 1), `gnarfas`, `serpent` (the Plague Serpent), `knight` (the Black Knight), `juppie3`
   (the Juppie, Act 3), `ixi` (the Ixi Chieftain, Act 3), `king` (the Werelupe King), `gelert` (the Gelert
-  Assassin), `draik` (the Undead Draik) or `sisters` (the Faerie Sisters). The boss stands still at its place (it
-  can't be hurt there) until the hero comes within D units (8 when left out; 0: only a `fight` action starts it).
-  Then the screen goes dark and the hero is in the boss's own arena of the disc, fighting it as the game does: the
-  arena's own scenes, cameras, music, walls and ending. Won, he comes back (to point POINT, 0 the start; without
-  `back`, where he stood), the boss is gone for good in this saved game, and the `defeat ID` events run. With `kit`
-  he fights with the game's own things for that point of the story and comes back as he went; without it he
-  takes his own things (bring a sword: `give`) and keeps what is left. Leaving the arena any other way brings him
-  back with no win. `hide`: not there until `show ID`.
+  Assassin), `draik` (the Undead Draik), `sisters` (the Faerie Sisters), `darkest` (the Darkest Faerie's final
+  fight), `fyora` (Queen Fyora's chamber: the trap, the Darkest Faerie's duel with Queen Fyora and the switch
+  puzzle), `arena1` to `arena5` (the Meridell arena's five rounds: the Rogue, the Ixi Henchman, Sludgy, the Skeleton
+  Fighter and the Werelupe Elite) or `cloud` (the Cloud Beast). Only the Cloud Beast is fought in the user's world;
+  every other fight is run by its own arena's scripts, so the boss only stands in the user's world and the fight is
+  a visit to its arena. The boss stands still at its place (it can't be
+  hurt there) until the hero comes within D units (8 when left out; 0: only a `fight` action starts it). Then the
+  screen goes dark and the hero is in the boss's own arena of the disc, fighting it as the game does: the arena's
+  own scenes, cameras, music, walls and ending. `darkest` is won by its finale, `fyora` by walking out of the hall
+  once the switches are solved, an `arena` round when its opponent falls (the arena's own result). Won, he comes
+  back (to point POINT, 0 the start; without `back`, where he stood), the boss is gone for good in this saved game,
+  and the `defeat ID` (and `won ID`) events run. With `kit` he fights with the game's own things for that point of
+  the story and comes back as he went; without it he takes his own things (bring a sword: `give`) and keeps what is
+  left. Lost (the game over, after its page) he comes back as the fight began, where he stood, with his things as
+  they were; an arena round's own loss (and win) brings him back with full health, as the arena's town does.
+  Leaving the arena any other way brings him back with no win. A fight that isn't won runs the `lost ID` events.
+  `cloud` is fought here, in this world, not in an arena (the game has no arena for it): the Cloud Beast (this
+  build's own stand-in body; the disc has none) floats at its place and moves between six points, the point pieces
+  101 to 106 when all six are in the world, else a ring of six 20 apart from a middle 20 ahead of the boss (its
+  place is the first point). It is beaten when its health runs out (12 of its own lightning bolts turned back by a
+  guard with the Fog Mote, item 166, in the shield word). The hero's death loses the fight with no game over: he is
+  back where he stood when it began, with the health he had then, the beast stands again, whole, and the `lost ID`
+  events run (not the `died` ones; a `kill` action's death is the game's own and ends the fight with no `lost`
+  events). One Cloud Beast to a world; `kit` does nothing for it. `hide`: not there until `show ID`.
 - `lamp ID [colour R G B] [strength S] [radius R] [off] at X Y Z`: a light (colour 0 to 255, 255 255 255 when left
   out; strength 0 to 12, 1; radius 1 to 120, 20). It lights what is within its radius: fully to half of it, fading
   to nothing at 0.9 of it; surfaces facing it take the most, so hang it a little above what it lights. Characters
@@ -416,6 +517,14 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
   action; a smaller depth brings it nearer: with depth 20000 it starts about 10 away and is thick by 50); within F
   of the box (0 to 500, 50 when left out, as the game's own zones) it comes in gradually. The world's own haze stays
   everywhere else; a zone with a higher id is laid over a lower one.
+- `lightzone ID [sun YAW PITCH [colour R G B] [strength S]] [ambient R G B] [light PACK] [fade F] at X Y Z turn YAW 0 0 size W H D`:
+  inside the box the light is its own (at least one of `sun`, `ambient` and `light`, written as the world's lines).
+  The ground, the scenery and the models in it take its sun and ambient (a sun alone brings an ambient of 64 64 64;
+  an ambient alone keeps the world's sun), coming in over F around the box (0 to 100, 5 left out). A character
+  whose middle is in it (or within half the fade) takes its sun and ambient, and with `light PACK` is lit as in disc
+  world PACK instead of the world's own lights; the change eases in, as the game's lights do. A zone with a higher
+  id is laid over a lower one. A cave's dark (`ambient 30 30 40`), a lit hall, a sunny clearing in a dark wood. It
+  works in a world of the disc too (there the world's own light is under it).
 - `musiczone ID KEY|off at X Y Z turn YAW 0 0 size W H D`: while the hero is in the box the music is disc music KEY
   (`--level-catalog music`; with its area sounds), or none with `off`; when he leaves, the world's own comes back.
   The music changes as the game changes it between worlds: the old fades out (3.6 s for `off`), the new comes in.
@@ -487,13 +596,24 @@ Triggers (what sets it off):
 - `hit box|cylinder` (with `at` and `size`): the hero's blow meets its area: a swing, a shot or a Mote power. Once a
   blow: one swing runs it once, however it goes in and out, and a shot or power that stays in it doesn't run it again. The area isn't solid; put a model in it to have something to
   hit.
-- `won ID`, `lost ID`: minigame ID (a `wheel`, `trial`, `find`, `targets` or `delivery`) ends won, or lost.
+- `won ID`, `lost ID`: minigame ID (a `wheel`, `trial`, `find`, `targets`, `delivery` or `shrine`) ends won, or
+  lost; or boss fight ID (a `boss`) is won (as `defeat ID`), or ends without a win (lost, or left).
 - `used [ITEM]`: the hero uses an item (any, or item ITEM) from the quick items or the item screen, and the game's
   use goes through (a potion heals and one is taken). `used [ITEM] instead`: while the event can run (not spent,
   its tests holding), it takes the use instead of the game, as the game's own levels' use hooks do: nothing is used
   up and nothing happens but the event (the item screen plays its "no" sound). Motes are equipped, never used, so
   they don't set it off.
 - `dug ID`: dig site ID's dig is over (its reward has dropped).
+- `press "WORDS" box|cylinder` (with `at` and `size`): the hero presses Square in its area. While he stands in it and
+  the event can run (its tests hold, and a `once` one hasn't run), WORDS (at most 40 letters) are the HUD's Square
+  prompt, as the game's own prompts show theirs: a lever's `press "Pull" box`, a door's `press "Knock" box`. Square
+  then runs it. A text box, the hero talking or a wheel takes Square first; it takes Square before a door, the
+  feed and book prompts and the sneak.
+- `switched ID [on|off]`: puzzle piece ID changes: a plate, hit switch or statue goes on or off (a statue is on
+  while it faces as its line puts it), a gate gets all the way open (`on`) or shut (`off`), a reaction is set off
+  (`on`) or is idle again (`off`). Without `on` or `off`: either way.
+- `petpet [KIND]` (part 54): a petpet joins the hero: a wild petpet he fed has eaten (any kind, or only KIND: 0, 1,
+  3, 6 or 7, the kinds a hero can have). In any world, the disc's wild petpets too.
 
 `once`: the first time each visit; `once ever`: the first time in the saved game. Left out: every time.
 
@@ -503,9 +623,12 @@ Tests (all must hold):
 - `item ITEM OP N`: how many of an item the hero carries.
 - `money OP N`: the hero's NeoPoints.
 - `quest "Name" new|active|done`.
+- `step "NAME" OP N`: the step quest NAME is on (0 before it starts; past its last step once done; see Quests
+  below).
 - `alive ID OP N`: how many of spawner ID's enemies stand now (an added character: 1 while it stands, 0 once down).
 - `hp ID OP N`: added character ID's health (0 once it is down or gone). `hp hero OP N`: the hero's.
-- `near ID R`: the hero's feet within R of point ID or added thing ID (a character where it stands now).
+- `near ID R`: the hero's feet within R of point ID, added thing ID (a character where it stands now) or block ID
+  (where it has been pushed to).
 - `hero tor|roberta`: which hero is played.
 - `chance N`: a roll of N in 100, made each time the test is looked at. An area, `enters` or `when` event rolls again
   each tick it waits, so it runs soon anyway: roll once with `if chance N` among its actions.
@@ -516,6 +639,11 @@ Tests (all must hold):
 - `mote [armour|shield|weapon] none|fire|leaf|light|water|wind|shadow|nova`: the element of the Mote in that word of
   the hero played (the weapon word if left out); `none`: the word is empty.
 - `dig ID new|held|dug`: where dig site ID stands: its map not held yet, held and not dug yet, or dug.
+- `switch ID on|off`: plate, hit switch or statue ID is on or off (a statue is on while it faces as its line puts
+  it). `gate ID open|shut`: gate ID is all the way open or shut (on its way it is neither). `facing ID DEGREES`:
+  statue ID has finished a turn facing DEGREES (0 to 359) round from its line's facing (`facing 5 0`: as placed).
+- `petpet none|any|KIND`: which petpet the hero has, as the game's own levels ask it: none, any, or that kind (0, 1,
+  3, 6 or 7). A petpet whose time has run out (below one tick) is none.
 
 Actions (in order):
 - `text "Words"`: a text box. `say "Who" "Words"`: with a speaker. `{NAME}` in the words shows value NAME, and
@@ -526,9 +654,18 @@ Actions (in order):
 - `flag N on|off`, `set NAME N`, `add NAME N` (N may be below 0).
 - `give ITEM N`, `take ITEM N`, `money N` (NeoPoints, below 0 takes), `heal` (health and magic full).
 - `quest "Name" "What to do"`: starts a quest or changes its step (shown on the screen); `done "Name"` ends it.
+- `step "NAME" N`: quest NAME (a `quest` line's, here or in another of your levels) goes to step N; `step "NAME"
+  next` on to its next step (a quest not started starts on its first). Past its last step it is done. See Quests
+  below.
 - `wait SECONDS`: the next action waits.
 - `warp PACK ENTRY`, `go PACK POINT`: to another world or a point (another world of the disc loads as the game's
   doors load one: black, the spinner, then the world fades in).
+- `exit PACK POINT`: the way a door goes, from an event: the screen fades to black, stays dark a moment, the hero
+  goes to point POINT of world PACK (this world too) and it fades in. To another world it ends the actions, as `go`
+  does.
+- `credits`: the game's credits roll, as its last chapter rolls them: no button skips them, and their end goes back
+  to the title (the game isn't saved). In a game a campaign began, the campaign's `credit` lines roll with them (see
+  A campaign). Put it last; nothing after it runs.
 - `save`: the save screen.
 - `fight ID`: boss fight ID (a `boss` line of this world) starts now, as if the hero had come near (one won stays
   won). Like `warp`, it ends the actions: what follows a win goes in a `defeat ID` event.
@@ -632,6 +769,38 @@ Actions (in order):
 - `game ID start`, `game ID stop`: minigame ID starts now (a trial's clock starts, a find game's things are set out
   again, the targets stand again, a wheel opens, a delivery's item is given), or stops (its clock hidden, nothing
   won or lost; a wheel shuts, a delivery is forgotten).
+- `clock colour R G B`: the HUD clock's text colour (the game's SetTimerColor): red, green and blue, 128 the text's
+  own brightness and up to 255 brighter (the clock starts as 128 128 128). `clock up` and `clock down` set it back,
+  as the game's do, so give it after them; it stops a count-down's red blink.
+- `bar ID ["NAME"]`, `bar off`: the game's monster health bar (the boss bar at the top left, its frame as wide as
+  the character's most health) for added character or boss ID, with NAME over it (left out: the character's own
+  name; the game shows the first 31 letters), from now while it stands, even before the hero hits it; once it is
+  defeated the bar goes as the game's does. `bar off` takes it off (a hit on an enemy still shows the game's own).
+  One at a time; it goes when the hero leaves the world.
+- `message "WORDS" [SECONDS]`, `message off`: your words on the screen for SECONDS (4 when left out; 0.5 to 60), in
+  the game's screen-message font and colour, near the top, in the middle. One at a time: a new one replaces it; it
+  doesn't count down while a text box is up, and goes when the hero leaves the world. `{name}` puts a value in.
+- `prompt BUTTON "WORDS" [SECONDS]`, `prompt BUTTON off`: WORDS (at most 40 letters) beside the button's icon in the
+  HUD's button prompts at the bottom of the screen, for SECONDS (left out: until `prompt BUTTON off` or the hero
+  leaves the world). BUTTON is `l1`, `l2`, `r1`, `r2`, `square` or `cross`: the game's six prompt places (the game
+  itself only ever uses `square`). Its HUD has one icon place a row, the words of L1 to its left and of R1 and Square
+  to its right on the top row, and of L2, R2 and Cross on the bottom row, so a row shows one prompt at a time: the
+  Square prompt (yours or the game's own: Talk, Examine, a `press` area's...) before R1's before L1's, and Cross's
+  before R2's before L2's; the others wait, still counting down. It only shows; it doesn't make the button do
+  anything (use `press` for that). `prompt square` wins over the game's own Square prompts (Talk, Open, Save
+  Game...) while it shows, as a level script's does, but Square still does what the game's prompt would.
+- `block ID home`, `block ID to POINT`, `block ID off`, `block ID on`: block ID is put back where its line puts it,
+  put on point POINT (its middle there, on the floor under it, as the game moves its blocks to a spot), taken out of
+  play (not drawn, met or pushed) or put back in it. The hero holding it lets go.
+- `gate ID open [wait]`, `gate ID shut [wait]`, `gate ID toggle [wait]`: gate ID opens, shuts, or goes the other
+  way; `wait` holds the next actions until it gets there. Its switches move it again when they next change.
+- `flip ID on|off|toggle`: plate or hit switch ID is set on or off, or flipped (`toggle`, or nothing); a plate keeps
+  it until it is next pressed or let go.
+- `turn ID [by DEGREES | to DEGREES] [wait]`: statue ID turns as Square turns it (the hero isn't held): its step,
+  DEGREES more, or round to face DEGREES from its line's facing the short way. A statue already turning doesn't.
+  `wait` holds the next actions for the turn and the half second after it.
+- `react ID [wait]`: reaction ID is set off as a blow sets it off; `wait` holds the next actions until it is idle
+  again.
 - `mover ID start [wait]`, `mover ID stop`, `mover ID back [wait]`: mover ID runs on (a `once` one goes to its end),
   stops where it is, or goes back the way it came (a `once` one to its start); `wait` holds the next actions until
   it gets to the end it is going to (a `loop` or a swing has none, so nothing waits).
@@ -683,6 +852,112 @@ are an event's.
 
 Choices that do something: put the actions on the node the choice goes to.
 
+### Quests and the journal
+
+A quest made of steps is a `quest` piece with `step` lines under it: what the hero has to do, one step after
+another, each pointing to a place. The game's journal (D-pad Right in play, or the pause menu's quest page) lists it
+after the game's own quests, as the game lists its own: the name over its words, a main quest's row gold and a side
+quest's grey. While it is under way its step's marker shows on the map page (D-pad Left) with the game's quest
+markers, and Cross on its row opens that map. These quests are this build's own; the game's journal has no steps
+or rewards of its own to copy.
+
+`quest ID "NAME" [side] [about "WORDS"] [reward money N | reward item ITEM [N] | reward flag N]... [at X Y Z]`:
+- `"NAME"`: what the actions and tests call it, and the journal's title. Two quests of a level can't share a name.
+- `side`: a side quest (its row grey, its marker the game's secondary marker). Left out: a main quest (gold, the
+  primary marker).
+- `about "WORDS"`: a line over the step in the journal (`{NAME}` shows value NAME).
+- `reward ...`: given when the quest is done, as the `money`, `give` and `flag` actions give them: `money N`
+  NeoPoints, `item ITEM [N]` (N of the item, 1 left out), `flag N` (one of the game's story flags turned on). The
+  journal names the NeoPoints and items to come ("Quest reward: 50 NP, Speckled Negg"), not the flags.
+- `at` is only where the editor shows it.
+
+`step QUEST N "WORDS" [marker ID] [reward money N | reward item ITEM [N] | reward flag N]...`:
+- `QUEST` is the quest's id, `N` the step's number (1 to 99). The step lines come after their quest's line. The
+  steps go in their numbers' order; numbers may skip.
+- `"WORDS"`: what to do, shown in the journal as "Step 2 of 3: WORDS" (`\n` a new line, `{NAME}` a value).
+- `marker ID`: the piece the step points to (a point, an added character or item, a chest, ...): its place is the
+  step's marker on the map. The map is a disc world's: a marker shows in a world of the disc, or in one of yours
+  built on a disc world's land (`base`); a flat world of yours has no map, so its markers don't show.
+- `reward ...`: given when the step is done (the quest moves past it), and listed under it in the journal
+  ("Reward: 20 NP").
+
+How a quest goes: an event's (or a conversation's) `step "NAME" 1` starts it on step 1, `step "NAME" next` moves it
+to its next step, and `step "NAME" N` to step N (back too; passing steps gives their rewards). Past its last step it
+is done: "Quest complete" shows, its rewards are given, and the journal lists it grey as "Done" with them. `done
+"NAME"` ends it at once (the steps it skips give theirs too). `if quest "NAME" active` and `if step "NAME" >= 2` test
+it. The saved game keeps each quest's step by its name, so a quest may start in one of your worlds and go on in
+another (each level's quest lines are read when a world is entered). The banner at the top says "New quest", "Quest
+updated" or "Quest complete".
+
+A quest started with `quest "NAME" "WORDS"` (no `quest` line) still works as before: its words in the journal, no
+steps, no marker.
+
+The editor: the + menu's Quest (journal) adds one; the Inspector's Settings line types its name, `side`, `about`
+and rewards as the file has them, and its Quest steps list types each step (+ adds one, - takes it away). An
+event's Step action (its first value the step's number or `next`, its second the quest's name) and Step test name
+the level's last quest.
+
+The flag browser: the editor's Flags tab, beside the Project and the Timeline along the bottom, lists the game's
+story flags (0 to 742): whether each is on in the game now, what the disc's quest rows say of it ("done T" when it
+is the done flag of the game's quest T, "start T" when it starts it), where this level uses it ("event 6 tests it",
+"quest 3 step 2 gives it") and your own note on it; and beside them the level's values with their numbers now,
+their uses and your notes. Its button lists the flags this level uses or you noted, those on
+in the game now, or all; < and > turn its pages. Click a note to type it. The notes are yours, kept in the levels
+folder's `flags.txt` (`flag N "NOTE"` and `value NAME "NOTE"` lines), not in a level.
+
+### A campaign
+
+A campaign (this build's own) is a set of the user's worlds that a new game starts in: the file `campaign.txt` in
+the levels folder. When there is one, the title shows a line under its items: Left or Right on New Game chooses the
+campaign or the game's own new game (which is unchanged). `--title --campaign` starts with the campaign chosen;
+`--campaign` alone (or `--campaign FILE`) starts its new game at once; `--campaign-check [FILE]` checks it. A save
+of a campaign's game loads as any other; its credits keep the campaign's lines.
+
+```text
+neo-rs campaign 1
+name "The Reed Tales"
+world 91000
+world 91001
+start 91000 point 2
+startpoint 2
+act 2
+kit off
+flag 300 on
+value chapter 1
+item 12 3
+money 500
+credits before
+credit title "The Reed Tales"
+credit heading "Worlds and words"
+credit "Me"
+credit ""
+```
+
+- `name "NAME"`: shown on the title.
+- `world N`: one of its worlds (one line each). `start N [point P]`: where the new game begins (the world's start,
+  or its point P); the start world counts as one of its worlds.
+- `startpoint K` (0 to 8): the game's own start index K first, as its start-point chooser gives one: the story flags
+  and the items of the chapters before it. `act N` (1 to 4): the game's act start N (act 2: Roberta, the act's kit and
+  the party's things put away; act 3: Tor, and the things back; the act's story flag). `kit off`: without the new
+  game's kit (the Farmer's Clothes and the Juppies). Then `flag N on|off`, `value NAME N`, `item ITEM [COUNT]` (1 to
+  99; the coins 135 to 139 add Neopoints as the game's grants do) and `money N` (added), in that order.
+- `credits before|after|only` and `credit [title|heading] "TEXT"`: the campaign's lines, before the game's credits
+  (when left out), after them, or in their place. `title` is drawn in the game's title colour, `heading` in its role
+  headings' and the rest in its names'; `credit ""` is a blank line. An event's `credits` action rolls them.
+- The ways between its worlds are doors (`touch` for an area exit), events' `go` and `exit`, and talks' actions.
+  `--campaign-check` says when one leads to a point or a world that isn't there, a world nothing leads to, a world
+  outside the campaign, and when no world rolls the credits.
+
+Each world's map page is a picture of it from above that the game takes (`mapshot` in a script, or the editor's Create
+menu, Map picture of this world, which plays and takes it): `N.map.png` and `N.map.txt` in the levels folder. With it, View Map, the D-pad's
+Left and the journal's L2 open the world's page: its picture, the hero's marker (pointing his way), its `mapicon`s
+and its name, as the game's pages show its areas. A world with no picture has no page. Take the picture again after
+moving things.
+
+In the editor, the Create menu's Campaign: start in this world (at the picked entry point, if one is picked) and
+Campaign: add this world write `campaign.txt` (made when there is none, named after the world); its other lines are
+written by hand. The title reads it again each time the game goes back to it.
+
 ## Recipes
 
 The numbers of characters, items and chests in these recipes are examples from the disc's catalogue: look up your
@@ -717,6 +992,52 @@ solid 1 box at 0 0 20 size 4 8 4
 camera 2 at 0 8 -14 turn 0 20 0
 camera 3 fov 35 at 18 4 20 turn -90 0 0
 event 4 enter once ever do camera 2; wait 1.5; text "A strange stone..."; glide 3 2.5; wait 1; camera 2 look; wait 1
+```
+
+A three-step quest with a marker for each step and rewards, on Meridell Village's land (`base 1023`, so the map
+page has its area; the item and character numbers are examples):
+
+```text
+neo-rs level 1
+name "Quest land"
+base 1023
+start at -40 27.5 600
+add 1 character 1026 3 at -109.8 27.5 540.5 turn -13.9 0 0 own
+name 1 "Lucy"
+point 2 at -60 27.5 620 turn 0 0 0
+add 3 item 153 at -20 27.5 640
+quest 4 "Lucy's errand" about "Lucy needs a hand." reward money 50 reward item 153
+step 4 1 "Go to the old well" marker 2 reward money 10
+step 4 2 "Find the speckled negg" marker 3
+step 4 3 "Take it back to Lucy" marker 1 reward flag 600
+event 5 talk 1 if quest "Lucy's errand" new do say "Lucy" "Could you help me?"; step "Lucy's errand" 1
+event 6 box at -60 27.5 620 size 6 4 6 if step "Lucy's errand" = 1 do text "The well."; step "Lucy's errand" next
+event 7 pickup 3 if step "Lucy's errand" = 2 do step "Lucy's errand" next
+event 8 talk 1 if step "Lucy's errand" = 3 do say "Lucy" "Thank you!"; step "Lucy's errand" next
+```
+
+Flag 600 is only an example: pick a flag no game quest uses (the Flags tab shows each one's quest rows), or use
+values for your own story.
+
+Two worlds of a campaign joined by area exits, the second rolling the credits (world 91000 here, world 91001 below;
+`campaign.txt` as in A campaign, with `start 91000`):
+
+```text
+neo-rs level 1
+name "Reed Gate"
+start at 0 0 0
+point 2 at 0 0 30 turn 180 0 0
+door 3 go 91001 1 touch at 0 0 40 turn 180 0 0 size 6 4 1
+mapicon 4 main "The gate" at 0 0 40
+```
+
+```text
+neo-rs level 1
+name "Reed Hall"
+start at 0 0 0
+point 1 at 0 0 8
+door 2 go 91000 2 touch at 0 0 -6 size 6 4 1
+event 3 box at 0 0 30 size 4 4 4 once do text "The end."; credits
 ```
 
 Two worlds joined by doors (world 91001's file has a door back to point 3 here):
@@ -892,6 +1213,26 @@ mover 9 slide 0 4 0 1 once off things 8
 event 10 box at 0 0 26 size 6 3 4 do mover 9 start wait; text "The gate is open."
 ```
 
+A puzzle room: push the block onto the plate, strike the switch and turn the statue round to face as it is placed,
+and the gate in the wall opens (a second plate the hero stands on puts the block back):
+
+```text
+neo-rs level 1
+name "Puzzle room"
+ground stone
+start at 0 0 0
+block 1 room 2 12 at 0 0 10
+plate 2 blocks at 0 0 15
+hitswitch 3 at 6 0 4
+statue 4 start 270 at -6 0 4
+gate 5 by 2 3 4 at 0 0 24 size 6 4 0.5
+solid 6 box at -8 0 24 size 10 4 0.5
+solid 7 box at 8 0 24 size 10 4 0.5
+plate 8 hero at 4 0 0
+event 9 switched 5 on once do text "The gate is open."
+event 10 switched 8 on do block 1 home
+```
+
 ## Scripts
 
 `--level-script FILE` starts the game (in a hidden window, unless `--show`) and runs FILE's commands, one a line,
@@ -918,6 +1259,15 @@ ends a moment after the last command (or at `quit`). Pictures are PNG files; lin
   words, its ifs and how they came out, and the panel's own doings), `test panel on|off` and `test mouse on|off` (the
   panel shown, and given the mouse as the ` key does, for a picture).
 - `view top`, `view all`, `view camera ID`, `view X Y Z X Y Z` (from, to): the editor's view.
+- A campaign (part 51): `title` (the game ended and its title shown, as Quit does: a new game waits behind it),
+  `campaign on|off` (the title's choice), then `pad CROSS` (New Game) starts the campaign's new game; `campaign new`
+  starts it at once, without the title; `campaign` prints how the game stands against the campaign's start (its world
+  and place, whether the game is a campaign's, its flags, values and items as set, the Neopoints). `mapshot [X0 Z0 X1
+  Z1]` (in play, in one of the user's worlds) takes the world's map picture (of its pieces and start, or of that box
+  of x and z) and prints where it went. `page map|journal|items|pause|options|title`: that page, as View Map or Start
+  opens it (`page play` closes it); `page` prints the page open, the map's area and the credits' first line. In the
+  editor: `campaign start` and `campaign world` (the Create menu's Campaign lines), `map picture` (the Create menu's
+  Map picture of this world).
 - `ids on|off`: each piece's id written on it in the editor's view.
 - `panels W W H`: the editor's panels sized as their borders dragged would: the Hierarchy's width, the Inspector's
   and the Project's height (a script's sizes aren't kept for the next run).
@@ -932,7 +1282,7 @@ ends a moment after the last command (or at `quit`). Pictures are PNG files; lin
 - `log WORDS`: printed. `quit`: ends the game.
 - `haze`: prints the haze the game chose (vector A the depth haze's colour and weight out of 128, B the tint's).
 - `lights`: prints the hero's four light slots (type 1 ambient, 2 directional, 3 a point light such as a lamp;
-  each one's weight and colour).
+  each one's weight and colour), and the light zone he takes them from.
 - `hero`: prints where the hero is, as `hero at X Y Z` (to check he stands on something or stopped).
 - `hero to X Y Z`: puts the hero there, facing +z (he lands on what is under him).
 - `np [N]`: sets the hero's Neopoints to N, and prints them (to try things that cost or pay Neopoints).
@@ -941,6 +1291,11 @@ ends a moment after the last command (or at `quit`). Pictures are PNG files; lin
 - `anims ID|hero`: prints the animation numbers added character ID (or the hero) has.
 - `digs` (part 48): prints each dig site of the world as `dig ID PACK GROUP new|held|digging|dug marker on|off`, and
   the added items picked up for good (`taken WORLD ID`, as the saved game's progress keeps them).
+- `petpet` (part 54): prints the hero's petpet (`petpet kind K type T T N F N at X Y Z`, or `petpet none`), each wild
+  petpet of the world (`wild ID (added ID) type T at X Y Z state S fed true|false`) and each added one away (`away
+  added ID of WORLD type T, ate at X Y Z`). `give ITEM [N]`: N (1) of item ITEM put in the hero's items, as a
+  pickup puts them (a petpet's food to feed one: `give 150 3`). `games` prints a shrine as `shrine ID: running
+  holding N of NEED hold MIN to MAX s score N`.
 - The editor's sculpting (in a user's flat world): `sculpt on|off` (dragging in the view sculpts), `sculpt
   raise|lower|smooth|flatten|noise` (the brush), `sculpt size R` (how far it reaches from its middle), `sculpt
   strength S` (for raise, lower and noise the units a second its middle moves), `sculpt spacing CELL` (the
@@ -999,6 +1354,10 @@ ends a moment after the last command (or at `quit`). Pictures are PNG files; lin
   off` and `kit snap on` turn kit snapping off and on.
 - `climb ladder|wall|ceiling|ledge|line|anchor` (part 46): adds that climbing piece ahead of the camera, its front
   toward the camera (a wall, ceiling or ledge solid), as the + menu does.
+- `puzzle block|plate|hitswitch|statue|gate|reaction` (part 53): adds that puzzle piece ahead of the camera, as the
+  + menu does (a gate opened by the level's plates, hit switches and statues; a reaction of the picked added model
+  and the next one). `puzzles`: prints each puzzle piece as it stands in play (a block where it is, a plate, switch
+  or statue on or off, a statue's angle, a gate open, shut or moving, a reaction idle or reacting).
 - `defeat`: every enemy and boss of the current world is defeated at once (the developer menu's defeat, to try a
   fight's ending and a `defeat` event without fighting it). `god`: the hero takes no harm (again: he does), to
   watch a fight without the game ending. `fight`: prints whether a boss fight is going on, and
@@ -1033,7 +1392,17 @@ ends a moment after the last command (or at `quit`). Pictures are PNG files; lin
   `measure` turns the measuring tool on or off (then `at` and `down` `up` twice set its ends) and `measure say`
   prints what it measured. `talk new` adds a conversation for the picked character; on the picked conversation, `talk add` adds
   a line, `talk del K` takes line K away and `talk line K WORDS` sets line K (counted from 1 down the Inspector's
-  list) to WORDS, typed as a `node` line has them after its number.
+  list) to WORDS, typed as a `node` line has them after its number. `quest new` adds a quest ahead of the camera;
+  on the picked quest, `quest add` adds a step, `quest del K` takes step K away and `quest step K WORDS` sets step K
+  (counted from 1 down the Inspector's list) to WORDS, typed as a `step` line has them after its number; `settings
+  WORDS` sets its name, `side`, `about` and rewards.
+- The flag browser (part 49): `flags` puts its tab in front (`flags off` the Project again), `flags show
+  used|on|all` lists the flags this level uses or you noted, those on in the game, or all, `flags page N` turns to
+  page N, `flags print` prints what it lists (`flag N on|off: game "...", level "...", note "..."` and `value NAME
+  = N: level "...", note "..."`). `flag note N WORDS` and `value note NAME WORDS` set a note (no words take it away), kept in `flags.txt`.
+- `quests` (in play): prints each quest of the saved game (`quest "NAME" under way|done step N`) and the journal's
+  rows of yours (their words and marker). The journal and the map in a picture: `pad RIGHT` opens the journal,
+  `pad LEFT` the map.
 - The Hierarchy (part 43): `hierarchy` prints its rows, one `row DEPTH KIND ID "NAME"` each (the world at depth 0,
   KIND `world`, `object`, `scenery`, `group` or the piece's line word), with `hide` or `lock` for the row's own,
   `hidden` or `locked` for a group's (or the kind's layer), `shut` for a folded group and `picked`. `search WORDS`

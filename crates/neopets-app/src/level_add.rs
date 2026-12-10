@@ -2411,7 +2411,7 @@ pub fn add_show(
         set(&mut t, choices.get(win.world_top + r.0).map_or(String::new(), |c| c.1.clone()));
     }
     for mut v in &mut world_list {
-        let want = if win.world_open && !ed.tl.shown { Visibility::Inherited } else { Visibility::Hidden };
+        let want = if win.world_open && !ed.tl.shown && !ed.fl.shown { Visibility::Inherited } else { Visibility::Hidden };
         if *v != want {
             *v = want;
         }
@@ -2638,7 +2638,7 @@ pub fn add_preview(
         (Some(i), _) => Some((i, now)),
         (None, _) => None,
     };
-    let shown = win.hover_force.or(win.hover_at.filter(|&(_, since)| now - since >= HOVER_DELAY).map(|(i, _)| i)).filter(|&i| i < win.view.len() && !win.dragging && !ed.tl.shown);
+    let shown = win.hover_force.or(win.hover_at.filter(|&(_, since)| now - since >= HOVER_DELAY).map(|(i, _)| i)).filter(|&i| i < win.view.len() && !win.dragging && !ed.tl.shown && !ed.fl.shown);
     let entry = shown.map(|i| win.list()[win.view[i]].clone());
     let key = entry.as_ref().and_then(|e| pic_of(e, win.here));
     // A frame of the turn, or the tile's own picture while it is made.

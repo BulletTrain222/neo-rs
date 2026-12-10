@@ -568,6 +568,9 @@ def kit_house():
 # other check runs without the user's own edits (NEOPETS_NO_EDITS; a --play-trace run leaves them out anyway).
 LEVELS = os.path.join('private', 'scen_levels')
 TEST_LEVELS = {
+    # The racetrack (92000) as the user's own copy, the editor's whole-world save once its pieces differ from the
+    # mod's (report 396): one character where the mod's track was.
+    'racetrack': {92000: 'name "My track"\nstart at 0 0 0\nadd 1 character 534 0 at 0 0 12'},
     # A box 8 wide, 4 high and 2 deep across the reed field, its front face at z 11.
     'box': {90001: 'solid 1 box at 0 0 12 size 8 4 2'},
     # A ramp from z 1 up to 2 units high at z 11.
@@ -817,6 +820,18 @@ TEST_LEVELS = {
                         'climbwall 4 solid at 60 0 12 turn 180 0 0 size 6 8 3\ngrabline 5 at 90 5 4 size 0.5 0.5 20\n'
                         'solid 6 box at 120 0 0 size 8 8 8\nsolid 7 box at 120 0 28 size 8 8 8\nanchor 8 at 120 20 27\n'
                         'climbwall 10 ceiling solid at 150 5 10 size 6 1 6'},
+    # The HUD, signs and books of a user's level (docs/EDITOR-ROADMAP.md part 50): a book station holding book 5, a
+    # plain sign, a copy of 1023's "To Meridell Plains" signpost with the user's words on it, an enemy the bar names,
+    # an enter event that shows a message, four prompts (R2's for 6 s), a red count-down clock and the bar, a press
+    # area that shows its words and runs on Square, and a box that takes the message, the bar, two prompts and the
+    # clock away.
+    'story': {91000: 'name "Story"\nstart at 0 0 0\npoint 9 at 0 0 0\nbook 1 5 at 8 0 6\n'
+                     'sign 2 "Welcome to the field\\nof stories" at 0 0 6 turn 180 0 0\n'
+                     'add 3 scenery 1023 near 2.7 365.4 2.5 at -5 0 6 turn 180 0 0\nsign 4 "To the book" on 3 reach 2.5 at -5 0 6\n'
+                     'add 5 character 754 0 at 4 0 30 turn 180 0 0\n'
+                     'event 6 enter once do message "The story begins" 5; prompt l1 "Guard" 20; prompt l2 "Map"; prompt r1 "Jump"; prompt r2 "Items" 6; clock down 90; clock colour 255 80 80; bar 5 "Field Boss"\n'
+                     'event 7 press "Ring the bell" box at 8 0 -6 size 4 3 4 once do message "Ding!" 2; prompt cross "Run"; prompt square "Shout"\n'
+                     'event 8 box at -8 0 -6 size 4 3 4 once do message off; bar off; prompt l1 off; prompt square off; clock off'},
     # Movers of the user's (docs/EDITOR-ROADMAP.md part 45), one after another: the hero dropped on a platform that
     # slides 10 out and back, a lift that takes him up 6 and down again, a turntable turning him round, a plank swinging
     # under him, then walked at a gate an event area opens. World 91001 (its own scenario, in a window: an added disc
@@ -833,8 +848,36 @@ TEST_LEVELS = {
                       'event 30 enter once do drop 11; wait 1.5; mover 2 start; wait 10; drop 13; wait 1.5; mover 4 start wait; wait 4.5; '
                       'drop 15; wait 1.5; mover 6 start; wait 5; drop 17; wait 4; drop 19; wait 1; walk hero 18',
                91001: 'name "Clip"\nstart at 0 0 -10\nadd 20 model 735 29 at 0 6 20\nevent 30 box at 0 0 -40 size 2 2 2 do animate 20 loop'},
+    # The puzzle pieces of the user's (docs/EDITOR-ROADMAP.md part 53): a push block whose room (2 by 12) ends a push
+    # past z 14, a plate only blocks press at z 15, a hit switch that stays on, a statue started 270 degrees round,
+    # and the gate they open (by all three) in a wall across z 24; an event as it opens, and an area past it that
+    # tests them all.
+    'puzzles': {909: 'event 1 enter once ever do go 91000 0',
+                91000: 'name "Puzzles"\nstart at 0 0 0\n'
+                       'block 2 room 2 12 at 0 0 10 size 2 2 2\nplate 3 blocks at 0 0 15 size 2 0.2 2\n'
+                       'hitswitch 4 stays at 6 0 4 size 0.8 1.8 0.8\nstatue 5 start 270 at -6 0 4 size 1.4 3 1.4\n'
+                       'gate 6 by 3 4 5 at 0 0 24 size 6 4 0.5\nsolid 7 box at -8 0 24 size 10 4 0.5\nsolid 8 box at 8 0 24 size 10 4 0.5\n'
+                       'event 9 switched 6 on once do set gate 1\n'
+                       'event 10 box at 0 0 30 size 6 3 4 once if gate 6 open and switch 3 on and switch 4 on and facing 5 0 do set through 1'},
     # The Project panel's second round (part 44): an empty world to place in.
     'browser': {91000: 'name "Browser"\nstart at 0 0 -12\n'},
+    # Quests made of steps (part 49) on Meridell Village's land (so the map page has its area): a main quest of three
+    # steps, each with a marker and rewards, and a side quest of one; events move them on.
+    'quests': {91000: 'name "Quest land"\nbase 1023\nstart at -40 27.5 600\n'
+                      'add 1 character 1026 3 at -109.8 27.5 540.5 turn -13.9 0 0 own\nname 1 "Lucy"\n'
+                      'point 2 at -60 27.5 620 turn 0 0 0\n'
+                      'add 3 item 153 at -20 27.5 640\n'
+                      'quest 4 "Lucy\'s errand" about "Lucy needs a hand, {found} found." reward money 50 reward item 153 at -40 30 600\n'
+                      'step 4 1 "Go to the old well" marker 2 reward money 10\n'
+                      'step 4 2 "Find the speckled negg" marker 3\n'
+                      'step 4 3 "Take it back to Lucy" marker 1 reward flag 600\n'
+                      'event 5 talk 1 if quest "Lucy\'s errand" new do step "Lucy\'s errand" 1; step "Side job" 1\n'
+                      'event 6 box at -60 27.5 620 size 6 4 6 if step "Lucy\'s errand" = 1 do step "Lucy\'s errand" next\n'
+                      'event 7 pickup 3 if step "Lucy\'s errand" = 2 do add found 1; step "Lucy\'s errand" next\n'
+                      'event 8 talk 1 if step "Lucy\'s errand" = 3 do step "Lucy\'s errand" next\n'
+                      'quest 9 "Side job" side about "Have a look round." at -40 30 604\n'
+                      'step 9 1 "Look round the well" marker 2\n'
+                      'event 10 when once if quest "Lucy\'s errand" done and item 153 >= 1 do set gotnegg 1\n'},
     # Items and treasure (docs/EDITOR-ROADMAP.md part 48): a dig site like Crossroads' (880's group 0) giving 37 NP,
     # the Treasure Map whose pickup gives its map, a potion, and two Red Neggs (once in an area); a box to a hall whose
     # arrival sends the hero straight back.
@@ -859,7 +902,65 @@ TEST_LEVELS = {
                     f'add 2 scenery {KIT_PACK} {KIT_WALL[0]} {KIT_WALL[1]} {KIT_WALL[2]} at {KIT_WALL[3] + 0.6:g} 0.3 0.05 solid box\n'
                     f'add 3 scenery {KIT_PACK} {KIT_WALL[0]} {KIT_WALL[1]} {KIT_WALL[2]} at 40 0 0 solid box\n'
                     f'add 4 scenery {KIT_PACK} {KIT_WALL[0]} {KIT_WALL[1]} {KIT_WALL[2]} at {-KIT_WALL[3] / 2 + KIT_WALL[5] / 2 + 0.2:g} 0 {-KIT_WALL[5] / 2 - KIT_WALL[3] / 2 - 0.1:g} solid box'},
+    # Petpets (docs/EDITOR-ROADMAP.md part 54): a wild petpet of kind 0 (its package's record), two Mortogs standing in
+    # a shrine's zone that needs two, the petpet trigger and tests; a box to a hall whose arrival sends the hero back.
+    'petpets': {909: 'event 1 enter once ever do go 91000 0',
+                91000: 'name "Petpets"\nstart at 0 0 0\n'
+                       'add 1 character 534 0 at 0 0 12\n'
+                       'add 2 character 539 0 at -1 0 26\n'
+                       'add 3 character 539 0 at 1 0 26\n'
+                       'shrine 4 need 2 at 0 0 28\n'
+                       'event 5 petpet do add fed 1\n'
+                       'event 6 petpet 0 if petpet 0 and petpet any do set kind 0\n'
+                       'event 7 when once if petpet none do set none 1\n'
+                       'event 8 when once if petpet 0 do set has 1\n'
+                       'event 9 won 4 if score 4 >= 2 do set shrine 1\n'
+                       'event 10 box at 40 0 0 size 4 3 4 do go 91001 0\n'
+                       'event 11 defeat 1 do set lost 1',
+                91001: 'name "Hall"\nstart at 0 0 0\nevent 1 enter do go 91000 0'},
+    # A campaign of the user's (part 51, its campaign.txt in TEST_CAMPAIGNS): world 91000 with a walk-in area exit to
+    # world 91001's point 5 and two map icons, world 91001 with an exit back and an area that rolls the credits.
+    'campaign': {91000: 'name "Meadow"\nground grass\nstart at 0 0 0\npoint 1 at 0 0 10\npoint 2 at 0 0 36 turn 180 0 0\n'
+                        'solid 3 box at 20 0 20 size 6 3 6\ndoor 4 go 91001 5 touch at 0 0 45 turn 180 0 0 size 6 4 1\n'
+                        'mapicon 5 main "The gate" at 0 0 45\nmapicon 6 treasure "A box" at 20 0 20',
+                 91001: 'name "Glen"\nground grass\nstart at 0 0 0\npoint 5 at 0 0 8\n'
+                        'door 6 go 91000 2 touch at 0 0 -6 size 6 4 1\n'
+                        'event 7 box at 0 0 30 size 4 4 4 once do credits'},
+    # Skies, lights and water (docs/EDITOR-ROADMAP.md part 52): a dusk world with Fyora's Palace's sky, a warm low sun and
+    # a dim blue ambient; water flowing across its forward; a light zone with a noon sun and a red ambient, two boxes
+    # to see the light on (one in the zone); and a second file for the Ellis Family Farm with a light zone only.
+    'skies': {91000: 'name "Dusk"\nground grass\nsky 1335\nsun 30 40 colour 255 200 150 strength 0.5\nambient 40 40 60\n'
+                     'start at 0 0 0\npoint 9 at 0 0 0\nwater 1 wade flow 2 90 at 0 0.3 20 size 16 1 16\n'
+                     'lightzone 2 sun 0 90 ambient 200 120 120 fade 2 at 0 0 -30 size 12 6 12\n'
+                     'solid 3 box at 8 0 4 size 3 3 3\nsolid 4 box at 3 0 -30 size 3 3 3'},
 }
+
+# The campaign file a scenario's levels folder starts with (`campaign.txt`, part 51), by folder.
+TEST_CAMPAIGNS = {
+    'campaign': 'neo-rs campaign 1\nname "Two Glens"\nworld 91000\nworld 91001\nstart 91000 point 1\nkit off\n'
+                'flag 300 on\nvalue chapter 2\nitem 12 2\nitem 47\nmoney 250\ncredits before\n'
+                'credit title "Two Glens"\ncredit heading "Worlds"\ncredit "The user"\n',
+}
+
+
+def boss_level(word, kit=' kit', extra=''):
+    """A user's world with boss piece 1 (docs/EDITOR-ROADMAP.md part 55): its fight starts as the hero arrives and again,
+    once, when it is lost; its defeat, won and lost events set values."""
+    return {909: 'event 1 enter once ever do go 91000 0',
+            91000: 'name "Bosses"\nstart at 0 0 0\npoint 2 at 0 0 -10\n'
+                   f'boss 1 {word} near 0 back 2{kit} at 0 0 12 turn 180 0 0\n'
+                   'event 3 enter once do fight 1\nevent 4 lost 1 once do fight 1\n'
+                   'event 5 defeat 1 do set beaten 1\nevent 6 won 1 do set won 1\nevent 7 lost 1 do set lost 1' + extra}
+
+
+# Part 55: every fight the boss piece offers, from a user's world.
+BOSS_WORDS = ['juppie1', 'gnarfas', 'serpent', 'knight', 'juppie3', 'ixi', 'king', 'gelert', 'draik', 'sisters', 'darkest', 'fyora',
+              'arena1', 'arena2', 'arena3', 'arena4', 'arena5']
+for _w in BOSS_WORDS:
+    TEST_LEVELS['boss_' + _w] = boss_level(_w)
+# The Cloud Beast, fought here: on the user's six points 101 to 106 (a ring 15 round the middle 15 ahead of it).
+TEST_LEVELS['boss_cloud'] = boss_level('cloud', kit='', extra=''.join(
+    f'\npoint {101 + k} at {15 * math.sin(math.radians(60 * k + 180)):.2f} 0 {12 + 15 + 15 * math.cos(math.radians(60 * k + 180)):.2f}' for k in range(6)))
 
 # The editor's own settings file a scenario's levels folder starts with (`level-editor.txt`, where a script's run
 # keeps the Project's recent list, part 44), by folder: another setting's line and one recent thing.
@@ -870,6 +971,42 @@ TEST_SETTINGS = {
 # Level scripts (`--level-script`) the editor's scenarios run, by name.
 EDITOR_SCRIPTS = {
     # Part 45: an added disc model looping its own clip, the hero put on it (the movers' world 91001).
+    'story': '''world open 91000
+god on
+play point 9
+wait 1.5
+story
+hero to 0 0 3.6
+wait 0.6
+story
+pad SQUARE 0.1
+wait 1
+story
+pad SQUARE 0.1
+wait 1
+story
+hero to -5 0 3.8
+wait 0.6
+story
+hero to 8 0 6
+wait 0.6
+story
+pad SQUARE 0.1
+wait 2.5
+story
+pad CROSS 0.1
+wait 1.5
+story
+hero to 8 0 -6
+wait 0.6
+story
+pad SQUARE 0.1
+wait 0.6
+story
+hero to -8 0 -6
+wait 0.6
+story
+''',
     'movers-clip': '''world open 91001
 play
 wait 1
@@ -1001,6 +1138,26 @@ clip cut
 clip paste 0 0 20
 world import Camp
 ''',
+    'skies': '''world open 91000
+view 0 14 -60 0 0 0
+wait 4
+sky
+shot private/shots/p52_dusk.png
+view 0 10 6 0 0 20
+wait 1
+shot private/shots/p52_water_a.png
+wait 1
+shot private/shots/p52_water_b.png
+play point 9
+wait 3
+lights
+hero to 0 0 -30
+wait 5
+lights
+hero to 0 0 0
+wait 5
+lights
+''',
     'effects': '''world open 91000
 view 0 6 -8 0 2 20
 wait 2
@@ -1016,6 +1173,99 @@ effects
 fire 6
 wait 2
 effects
+''',
+    'quests': '''world open 91000
+editor
+wait 2
+view -30 70 520 -55 27.5 600
+pick 4
+wait 1
+shot private/shots/p49_inspector.png
+flag note 600 Lucy has her negg back
+value note found Neggs found for Lucy
+flags show used
+wait 1
+flags print
+shot private/shots/p49_flags_used.png
+flags show all
+wait 1
+shot private/shots/p49_flags_all.png
+flags off
+quest new
+quest step 1 "Find the cat" marker 2 reward money 5
+quest add
+quest step 2 "Bring it home" marker 1
+quest add
+quest del 3
+settings "Side job"
+settings "Cat hunt" side about "Where is it?" reward item 153 2
+search Quest
+hierarchy
+search
+play point 2
+wait 3
+np 100
+quests
+fire 5
+wait 1
+quests
+test watch
+pad RIGHT
+wait 2
+shot private/shots/p49_journal_start.png
+pad CROSS
+wait 2
+shot private/shots/p49_map_from_journal.png
+pad TRIANGLE
+wait 1
+pad TRIANGLE
+wait 1
+fire 6
+wait 1
+fire 7
+wait 1
+quests
+pad LEFT
+wait 2
+shot private/shots/p49_map_step3.png
+pad TRIANGLE
+wait 1
+fire 8
+wait 1
+quests
+test watch
+np
+pad RIGHT
+wait 2
+shot private/shots/p49_journal_done.png
+pad TRIANGLE
+wait 1
+''',
+    # Part 51: the campaign's map picture taken in play and its world's map page, then the game ended to the title, the
+    # campaign chosen on New Game and started there, the area exit walked into, and the credits area reached.
+    'campaign': '''world open 91000
+play
+wait 2
+mapshot
+page map
+wait 2
+page
+page play
+title
+wait 1
+campaign on
+wait 1
+pad CROSS
+wait 8
+campaign
+hero
+hero to 0 0 45
+wait 6
+campaign
+hero
+hero to 0 0 30
+wait 4
+page
 ''',
     'playtest': '''world open 91000
 view 30 6 0 30 0 20
@@ -1350,6 +1600,33 @@ shot private/shots/p56_house_inside.png
 }
 
 
+def campaign_played(out):
+    """Part 51: the map picture saved and the world's map page with its icons, the title offering the campaign and its
+    New Game starting it in world 91000 at point 1 with its flag, value and items, an area exit to world 91001's point 5,
+    and the credits rolling with the campaign's lines first."""
+    if not re.search(r'script: map picture of world 91000 saved to .*91000\.map\.png \(512 x 448', out):
+        return 'no map picture of world 91000 saved'
+    if not re.search(r"script: page \d+ \(map area 1000, the user's map of world 91000 with 2 icons", out):
+        return "world 91000's map page with its 2 icons wasn't open"
+    if not re.search(r'script: the title \(the campaign "Two Glens" offered\)', out):
+        return "the title didn't offer the campaign"
+    reports = re.findall(r'campaign "Two Glens": world (\d+) at (\S+) (\S+) (\S+), a campaign\'s game (\w+), flags (\d+) of (\d+) as set, values (\d+) of (\d+), items (\d+) of (\d+) held, (\d+) NP', out)
+    if len(reports) < 2:
+        return f'{len(reports)} campaign reports, not 2'
+    w, x, y, z, ours, f, fn, v, vn, i, n, np = reports[0]
+    if w != '91000' or abs(float(x)) > 1.5 or abs(float(z) - 10) > 1.5 or ours != 'yes':
+        return f"the new game isn't the campaign's in world 91000 at point 1: {reports[0]}"
+    if (f, v, i) != (fn, vn, n) or int(np) < 250:
+        return f"the campaign's flag, value, items or Neopoints aren't as it set them: {reports[0]}"
+    w, x, y, z = reports[1][:4]
+    if w != '91001' or abs(float(x)) > 1.5 or abs(float(z) - 8) > 1.5:
+        return f"the area exit didn't take the hero to world 91001's point 5: {reports[1]}"
+    pages = re.findall(r'script: page \d+ \(map area -?\d+[^)]*; (\d+) credit rows, the first "([^"]*)"\)', out)
+    if not pages or pages[-1][1] != 'Two Glens':
+        return f"the credits don't start with the campaign's lines: {pages[-1:]}"
+    return None
+
+
 def music_traced(out):
     """The level's music and sounds, in order: the world's music on arrival; two stingers asked for in one tick (the
     second refused while the first plays); a main-bank sound, one from another bank at point 2, and a loop that sounds
@@ -1551,6 +1828,38 @@ def playtest_checked(out):
         return f'the enter event ran {sum("event 2 ran (enter)" in l for l in one)} times in the first test, not twice (before and after the reset)'
     if any('fired by hand' in l for l in two):
         return f'the second test\'s log kept the first\'s: {two}'
+    return None
+
+
+def skies_lit(out):
+    """A user's world's sky, sun and ambient, and a light zone (docs/EDITOR-ROADMAP.md part 52): the world takes Fyora's
+    Palace's sky (its area's dome 2 and its haze's colour, read from the disc); the hero is lit by the world's ambient in slot 0
+    and its sun (colour times strength) in slot 1; put in the light zone he takes its noon sun and red ambient (eased
+    in by the game's 5 percent a pass), and the trace says he went in; put back, the world's again and he is out."""
+    sky = re.findall(r'script: sky world (\d+) dome (\d+) colour \(([^)]*)\)', out)
+    if not sky or sky[-1][:2] != ('1335', '2') or sky[-1][2].split(', ')[-1] in ('0', ''):
+        return f'the sky printed is {sky}, not Fyora\'s Palace\'s (1335: dome 2 with its haze)'
+    lights = re.findall(r'script: hero lights (.*)', out)
+    if len(lights) != 3:
+        return f'the hero\'s lights were printed {len(lights)} times, not 3'
+    def slots(line):
+        return [(int(t), int(f), tuple(float(c) for c in rgb.split(', '))) for t, f, rgb in re.findall(r'\[t(\d) f(\d) w[\d.]+ \(([^)]*)\)\]', line)]
+    def near(a, b):
+        return all(abs(x - y) < 1.0 for x, y in zip(a, b))
+    want = [
+        ((40, 40, 60), (127.5, 100, 75), None, 'in the world'),
+        ((200, 120, 120), (63.75, 63.75, 63.75), 2, 'in light zone 2'),
+        ((40, 40, 60), (127.5, 100, 75), None, 'back in the world'),
+    ]
+    for line, (ambient, sun, zone, where) in zip(lights, want):
+        s = slots(line)
+        if len(s) < 2 or s[0][0] != 1 or not near(s[0][2], ambient) or s[1][:2] != (2, 1) or not near(s[1][2], sun):
+            return f'{where} the hero\'s lights are {line}, not ambient {ambient} and sun {sun}'
+        if (f'(light zone {zone})' in line) != (zone is not None) or (zone is None and 'light zone' in line):
+            return f'{where} the hero\'s light zone is wrong: {line}'
+    trace = re.findall(r'LIGHTS tick \d+: the hero is (in light zone \d+|out of the light zones)', out)
+    if trace != ['in light zone 2', 'out of the light zones']:
+        return f'the light zone trace is {trace}'
     return None
 
 
@@ -1977,6 +2286,38 @@ def land_guard_walks(out):
     return None if moved > 3.0 else f'the guardsman moved {moved:.1f}'
 
 
+def quests_traced(out):
+    """Editor: the flag browser lists flag 600 with the quest step that gives it and the user's note, and value found
+    with the event that adds to it and its note; a quest made in the editor has its two steps and its settings. Play:
+    a three-step quest goes from its start to its reward, in order, each step's rewards given as it is passed and the
+    quest's at the end (NeoPoints counted, the item tested by an event, the flag turned on), the journal's rows say
+    where it stands and where its marker is, and the side quest stays under way."""
+    for p in [r'script: flag 600 off: game "[^"]*", level "quest 4 step 3 gives it", note "Lucy has her negg back"',
+              r'script: value found = 0: level "quest 4 shows it; event 7 adds to it", note "Neggs found for Lucy"',
+              r'script: row \d+ quest 11 "Quest 11 \\?"Cat hunt\\?" \(2 steps\)"',
+              r'Quest 9 is called "Side job" already']:
+        if not re.search(p, out):
+            return f'no {p}'
+    steps = [r'QUEST quest "Lucy\'s errand" step 0 to 1 on tick', r'QUEST quest "Side job" step 0 to 1 on tick',
+             r'script: journal "Lucy\'s errand": Lucy needs a hand, 0 found\. / Step 1 of 3: Go to the old well / Reward: 10 NP / Quest reward: 50 NP, [^/]+ marker Some\(\(\d+, -60\.0, 620\.0\)\)',
+             r'script: journal "Side job" \(side\): Have a look round\. / Step 1 of 1: Look round the well marker Some\(\(\d+, -60\.0, 620\.0\)\)',
+             r'QUEST quest "Lucy\'s errand" step 1 to 2, given money 10 on tick', r'QUEST quest "Lucy\'s errand" step 2 to 3 on tick',
+             r'script: journal "Lucy\'s errand": Lucy needs a hand, 1 found\. / Step 3 of 3: Take it back to Lucy / Quest reward: 50 NP, [^/]+ marker Some\(\(\d+, -109\.8, 540\.5\)\)',
+             r'QUEST quest "Lucy\'s errand" step 3 to 4 \(done\), given flag 600, money 50, item 153 1 on tick',
+             r'script: quest "Lucy\'s errand" done step 4', r'script: quest "Side job" under way step 1',
+             r'script: journal "Lucy\'s errand" \(done\): Done / Reward: 50 NP, [^/]+ marker None',
+             r'script: watch Values: found = 1, gotnegg = 1', r'script: watch Flags since the test began: on 600; off none', r'script: 160 NP']
+    at = 0
+    for p in steps:
+        m = re.compile(p).search(out, at)
+        if not m:
+            return f'no {p} after the one before'
+        at = m.end()
+    if len(re.findall(r'QUEST quest', out)) != 5:
+        return f'{len(re.findall(r"QUEST quest", out))} quest steps traced, not 5'
+    return None
+
+
 def talk_picks(out):
     """The stick moved the list's dash to the second choice, Circle answered the question's first, and each line's
     actions ran in order before the talk ended."""
@@ -2010,6 +2351,33 @@ def waves_cleared(out):
         return f'7 falls wanted (6 with item 50 and 30 NP): {falls}'
     if re.search(r'SPAWN|region 754 for slot 249', out[at:]):
         return 'something came again after the hero came back'
+    return None
+
+
+def boss_piece_fought(out):
+    """A boss piece's fight from a user's world (roadmap part 55): the first lost (the hero killed: the game over's
+    page left in the arena's game, an arena round's own loss, or the Cloud Beast's hero death), its lost events run and
+    nothing beaten (the Cloud Beast's: the hero back where it began, alive); the second won, its defeat and won events run, and no lost event after it. A fight in an arena
+    comes back to the user's world both times."""
+    m = re.search(r'level editor: boss fight 1 \(.+?\) (?:left after \d+ ticks, lost|lost after \d+ ticks)', out)
+    if not m:
+        return 'the first fight was not lost'
+    won = re.search(r'level editor: boss fight 1 \(.+?\) won on its tick \d+', out[m.end():])
+    if not won:
+        return 'the second fight was not won'
+    between, after = out[m.end():m.end() + won.start()], out[m.end() + won.end():]
+    for e in ('EVENT 7 of 91000 ran', 'EVENT 4 of 91000 ran'):
+        if e not in between:
+            return f'no {e} after the loss'
+    if 'EVENT 5 of 91000' in out[:m.end() + won.start()]:
+        return 'a defeat event ran before the win'
+    for e in ('EVENT 5 of 91000 ran', 'EVENT 6 of 91000 ran'):
+        if e not in after:
+            return f'no {e} after the win'
+    if 'EVENT 7 of 91000' in after:
+        return 'a lost event ran after the win'
+    if 'boss fight 1 on tick' in out and len(re.findall(r'boss fight over on its game\'s tick \d+: back in 91000', out)) != 2:
+        return 'not back in the user\'s world after each fight'
     return None
 
 
@@ -2212,6 +2580,61 @@ def treasure_kept(out):
             return f'item {i} not put down after the new game'
     if not re.search(r'MAP of dig 1 of world 91000 given on tick \d+\n', after) or 'DIG 1 of 91000 started' not in after:
         return "the new game's map or dig didn't come"
+    return None
+
+
+def petpets_kept(out):
+    """The user's wild petpet and shrine: the shrine starts with the world and, the hero coming up behind its two
+    Mortogs, both flee into its zone and hold (the hold range widened by 5 s on the first rise), so it is won with
+    score 2 and its won event runs; fed, the wild petpet eats and joins as kind 0, away and not defeated, its petpet
+    events run (`petpet` and `petpet 0` with the tests `petpet 0` and `petpet any`, the `when` test `petpet 0`), the
+    `petpet none` test held only before; the live petpet removed, it comes back where it ate and is fed again; and
+    after leaving and coming back it is kept off while a petpet of its type is the hero's."""
+    out, quit, _ = out.partition('Quit on tick')
+    if not quit:
+        return 'no Quit'
+    before, _, rest = out.partition("went through a door to the user's world 91000")
+    if not rest:
+        return 'never came to 91000'
+    first, _, back = rest.partition("went through a door to the user's world 91000")
+    if not back:
+        return 'never came back to 91000'
+    steps = [r'GAME shrine 4 of 91000 started', r'GAME shrine 4: [12] Mortogs hold \(rise 1, hold 30 to 35 s\)', r'GAME shrine 4 of 91000 won with score 2',
+             r'EVENT 9 of 91000']
+    at = 0
+    for p in steps:
+        m = re.compile(p).search(first, at)
+        if not m:
+            return f'no {p} after the one before'
+        at = m.end()
+    if re.search(r'GAME shrine 4: 2 Mortogs hold \(rise [23], hold 35 to 40 s\)', first):
+        return 'the second rise widened the hold range'
+    m = re.search(r'PETPET kind 0 \(type 450\) joined at (\S+ \S+ \S+), added character 1 of 91000 away', first)
+    if not m:
+        return "the wild petpet (added character 1) didn't join"
+    if not re.search(r'wild petpet 450 ate item 150 on tick \d+ and joins with T', first[m.end():]):
+        return 'the join was not the game\'s own'
+    if not re.search(r'EVENT 7 of 91000', first[:m.start()]):
+        return "the petpet none test didn't hold before the join"
+    spot = m.group(1)
+    after = first[m.end():]
+    m = re.compile(r'PETGONE on tick \d+').search(after)
+    if not m:
+        return 'the live petpet was never removed'
+    for e in (5, 6, 8):
+        if not re.search(rf'EVENT {e} of 91000', after[:m.start()]):
+            return f'event {e} did not run after the join'
+    gone = after[m.end():]
+    if not re.search(rf'PETPET added character 1 of 91000 comes back at {re.escape(spot)}', gone):
+        return f'added character 1 did not come back at {spot}, where it ate'
+    if not re.search(r'wild petpet 450 ate item 150 on tick \d+ and joins with T', gone):
+        return 'the petpet back was not fed again'
+    if re.search(r'EVENT 11 of 91000', out):
+        return 'the join was told as a defeat'
+    if len(re.findall(r'EVENT 7 of 91000', out)) != 1:
+        return 'the petpet none test held with a petpet'
+    if not re.search(r'PETPET added character 1 of 91000 kept off: a petpet of its type 450 is the hero', back):
+        return 'the wild petpet was put out again while its type was the live petpet'
     return None
 
 
@@ -2532,6 +2955,118 @@ def clip_ridden(out):
     return None
 
 
+def use_effect_follows(out):
+    """Report 389: a Red Juppie's use effect starts at the hero, its emitters follow him as he walks off (each
+    sampled place near his own and the last 4 or more units from the first), and it is let go when they end."""
+    m = re.search(r'USE EFFECT 2018 of item 150 at .* on tick (\d+): object \d+, (\d+) emitters', out)
+    if not m:
+        return 'the use effect never started'
+    if int(m.group(2)) < 2:
+        return f'only {m.group(2)} emitters started'
+    stop = re.search(r'USE EFFECT object \d+ stopped on tick (\d+)', out)
+    if not stop or int(stop.group(1)) - int(m.group(1)) != 120:
+        return 'not stopped two seconds after it started'
+    at = [tuple(map(float, g)) for g in re.findall(r'USE EFFECT object \d+ at the hero \((-?[\d.]+), (-?[\d.]+), (-?[\d.]+)\)', out)]
+    if len(at) < 2:
+        return f'only {len(at)} places of the effect while it played'
+    moved = math.dist((at[0][0], at[0][2]), (at[-1][0], at[-1][2]))
+    if moved < 4.0:
+        return f'the effect moved only {moved:.1f} while the hero walked'
+    if not re.search(r'USE EFFECT object \d+ ended on tick', out):
+        return 'the effect was never let go'
+    return None
+
+
+def story_told(out):
+    """The `story` script's eleven looks at what part 50 shows: on entering, the message, L1's and L2's prompts
+    waiting behind R1's and R2's, the red clock and the bar on enemy 5 with its name and full health; at the plain
+    sign the game's Examine prompt (R1's waiting) and Square showing its words in the text box, then closing it; the
+    signpost's board given the user's words and its Examine; the book station's Read Book, its book 5 opened and
+    closed; the press area's words, Square running its event (a message, the Square and Cross prompts); and the box
+    that takes the message, the bar, two prompts and the clock away."""
+    blocks, cur, done = [], None, True
+    for m in re.finditer(r'script: story (.*)', out):
+        t = m.group(1).rstrip()
+        if done and t != 'text box open':
+            cur = []
+            blocks.append(cur)
+        cur.append(t)
+        done = t.startswith('books:') or t == 'text box open'
+    if len(blocks) != 11:
+        return f'the script printed {len(blocks)} story blocks, not 11'
+    def want(k, *pats, none=()):
+        text = '\n'.join(blocks[k])
+        for p in pats:
+            if not re.search(p, text, re.M):
+                return f'look {k + 1} has no {p}: {blocks[k]}'
+        for p in none:
+            if re.search(p, text, re.M):
+                return f'look {k + 1} still has {p}: {blocks[k]}'
+        return None
+    checks = [
+        (0, [r'^prompt l1 "Guard" \(\d+ ticks left\), waiting$', r'^prompt l2 "Map", waiting$', r'^prompt r1 "Jump"$', r'^prompt r2 "Items" \(\d+ ticks left\)$',
+             r'^message "The story begins"', r'^bar on 5 named "Field Boss"$', r'^clock colour \[255, 80, 80, 128\]$', r"^books: \d+ of the game's, the user's \[5\]; pending -1"], []),
+        (1, [r'^square caption "Examine"$', r'^prompt r1 "Jump", waiting$'], []),
+        (2, [r'^text box open$'], []),
+        (3, [], [r'^text box open$']),
+        (4, [r'^square caption "Examine"$'], [r'^text box open$']),
+        (5, [r'^square caption "Read Book"$', r"the user's \[5\]; pending 5 cursor -1$"], []),
+        (6, [r"pending 5 cursor 5$"], []),
+        (7, [r"cursor -1$"], []),
+        (8, [r'^square caption "Ring the bell"$'], []),
+        (9, [r'^message "Ding!"', r'^prompt square "Shout"$', r'^prompt cross "Run"$', r'^square caption "Shout"$', r'^prompt r1 "Jump", waiting$'], [r'^prompt r2']),
+        (10, [r'^prompt r1 "Jump"$', r'^prompt cross "Run"$', r'^prompt l2 "Map", waiting$'],
+         [r'^message', r'^bar on', r'^monster bar', r'^clock colour', r'^prompt l1', r'^prompt square']),
+    ]
+    for k, pats, none in checks:
+        problem = want(k, *pats, none=none)
+        if problem:
+            return problem
+    m = re.search(r'^monster bar "Field Boss" on added 5 hp (\d+) frame (\d+) fill (\d+) t \d+$', '\n'.join(blocks[0]), re.M)
+    if not m or int(m.group(1)) <= 0 or m.group(2) != m.group(3):
+        return f"the monster bar wasn't on enemy 5 at full health: {blocks[0]}"
+    for p in [r'SIGN 2 read on tick \d+: Welcome to the field', r'USER SIGN 4 of world 91000 on Near\(1023, .*board at .*To the book', r'PRESS 7 on tick \d+', r'EVENT 7 of 91000 ran', r'EVENT 8 of 91000 ran']:
+        if not re.search(p, out):
+            return f'no {p}'
+    return None
+
+
+def puzzles_solved(out):
+    """The puzzle pieces of the user's: the shut gate stops the hero walking at it (his z stays under 23.5 before the
+    first push); Square at the block's back and the stick push it 1 at a time (SPEC-0048 L = 0.5 S) until its room
+    refuses the push past z 14, where it presses the plate; the hero's swing flips the hit switch on; two Square
+    presses at the statue turn it from 270 to 360, on (SPEC-0041 1353's test vector), the hero held through each
+    turn; the gate, all its switches on, opens (its event runs), and the hero walks through it into the area past
+    it, whose tests (gate open, switches on, statue facing 0) hold."""
+    pos = [(int(m.group(1)), float(m.group(2)), float(m.group(3)), float(m.group(4))) for m in re.finditer(r'^\s*(\d+) pos \(\s*(\S+)\s+(\S+)\s+(\S+)\)', out, re.M)]
+    pushes = [(int(m.group(1)), [float(v) for v in m.group(2).split(',')]) for m in re.finditer(r'block \d+ push toward \S+ for \d+ ticks on tick (\d+) from \[([^\]]*)\]', out)]
+    if not pos:
+        return 'no pos lines'
+    if not pushes:
+        return 'the block was never pushed'
+    before = [p for p in pos if 20 <= p[0] < pushes[0][0] and abs(p[1]) < 3]
+    if not before or max(p[3] for p in before) > 23.5 or max(p[3] for p in before) < 21:
+        return f"walking at the shut gate he got to z {max((p[3] for p in before), default=0):.2f} (it should stop him short of 23.5)"
+    ends = [round(v[2], 2) for _, v in pushes]
+    if ends != [10.0, 11.0, 12.0, 13.0]:
+        return f'the pushes started from z {ends} (10 to 13, the room refusing the push past 14)'
+    for line, what in [(r'PUZZLE plate 3 pressed on tick', 'the block never pressed the plate'),
+                       (r'PUZZLE hitswitch 4 struck: on on tick', 'the swing never flipped the hit switch'),
+                       (r'PUZZLE statue 5 turned to 315 on tick \d+ \(on false\)', 'the first press did not turn the statue to 315'),
+                       (r'PUZZLE statue 5 turned to 360 on tick \d+ \(on true\)', 'the second press did not turn the statue to 360, on'),
+                       (r'PUZZLE gate 6 open on tick', 'the gate never got all the way open'),
+                       (r'EVENT 9 of 91000 ran on tick', "the gate's switched event never ran"),
+                       (r'EVENT 10 of 91000 ran on tick \d+ at \[[-\d.]+, [-\d.]+, (2[89]|3\d)\.', 'the area past the gate never ran')]:
+        if not re.search(line, out):
+            return what
+    if len(re.findall(r'PUZZLE statue 5 turned by Square', out)) != 2:
+        return f"the statue was turned by {len(re.findall(r'PUZZLE statue 5 turned by Square', out))} presses (2 wanted)"
+    end = pos[-1]
+    if end[3] < 28:
+        return f'he ended at {end}, not through the gate (z beyond 28)'
+    return None
+
+
 def hero_track(out):
     """The hero's positions in a NEOPETS_TRACE_GOD run."""
     return [tuple(float(v) for v in m.groups()) for m in re.finditer(r'^\s*\d+ pos \(\s*(\S+)\s+(\S+)\s+(\S+)\)', out, re.M)]
@@ -2810,6 +3345,9 @@ SCENARIOS = [
     ("909: the level editor's saved scenery edits are drawn when the world loads (a piece taken out, one moved)", "this build's own level editor (docs/LEVEL-EDITOR.md; not in the original game)", 0, 909, ['--window', '--pack', '909', '--screenshot-at', '8', '--screenshot', os.path.join('private', 'shots', 'scen_editor.png')], {'NEOPETS_NO_MOVIES': '1', 'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'scenery')}, has(r'scene of 909 drawn with 2 scenery edits \(1 hidden\): 488 parts, 487 on disc')),
     ("909: a New Game from the title opens Lucy's talk box after the intro movies, and Tor walks once it ends (report 355)", 'SPEC-0026 (the movie step runs at the end of the pass that queued it); SPEC-0045 909 Update (the flag-107 talk)', 0, 909, ['--window', '--title', '--screenshot-at', '30', '--screenshot', os.path.join('private', 'shots', 'scen_355.png')], {'NEOPETS_NO_MOVIES': '1', 'NEOPETS_PRESS': 'Enter@10,Enter@13', 'NEOPETS_TRACE_SCENE': '60', 'NEOPETS_DEV_SCRIPT': '1', 'NEOPETS_TRACE_SQUARE': '200,320,440,560,680', 'NEOPETS_TRACE_STICK': '800:87.5,0'}, both(has(r'SCENE tick 120 world 909 .*bars 1\.00->1\.00 cut false dialogue true '), has(r'SCENE tick 960 world 909 .*hero state [34] .*held false .*dialogue false '))),
     ("1096: the Undead Draik's fire and ice breaths each show a charge glow through the windup and then a flame (report 378)", "SPEC-0029 6.5 Beam drawing and Vector B (the charge effect from the windup's second tick); this build's stand-in effects until R-0356 is answered", 2300, 1096, [], {'NEOPETS_TRACE_BOSS': '9', 'NEOPETS_DEV_BOSS_ATTACK': 'fire breath@600,ice breath@1300', **STILL}, both(both(has(r'Undead Draik fire charge glow lit on tick'), has(r'Undead Draik fire breath flame lit')), both(has(r'Undead Draik ice charge glow lit on tick'), has(r'Undead Draik ice breath flame lit')))),
+    ("1096: the Undead Draik's wind hazard carries its dust whirlwind from its spawn until its life runs out (report 386)", "SPEC-0029 6.6 Hazard appearance (effects 115 and 116); the stage switch is this build's diagnostic", 1800, 1096, [], {'NEOPETS_TRACE_BOSS': '9', 'NEOPETS_TRACE_DRAIK_STAGE': '3', 'NEOPETS_DEV_BOSS_ATTACK': 'wind@600', **STILL}, both(has(r'Undead Draik wind hazard 1 drawn at'), has(r'Undead Draik wind hazard 1 gone on tick'))),
+    ("1184: a Red Juppie's use effect follows the hero as he walks off, then ends (report 389)", "SPEC-0021 Use-request gate 1a (the use effect at the hero's position); that it then goes with him is this build's reading of the user's report and pictures", 600, 1184, ['--give', '150'], {'NEOPETS_TRACE_HP': '50', 'NEOPETS_TRACE_USE': '60:150', 'NEOPETS_TRACE_USEFX': '1', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STICK': '62:1,0;200:0,0'}, use_effect_follows),
+    ("1184: a Red Juppie used from the quick panel plays its red ribbon round the hero (report 388)", "SPEC-0021 Use-request gate 1a (the use effect); key 2018 from the user's pictures of the original until R-0357", 120, 1184, ['--give', '150'], {'NEOPETS_TRACE_HP': '50', 'NEOPETS_TRACE_USE': '60:150', 'NEOPETS_TRACE_USEFX': '1', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STAND': '1'}, has(r'USE EFFECT 2018 of item 150 at')),
     ("1023: a world of the user's on Meridell Village's land brings one guardsman, who walks his own round, and none of the village's others (roadmap part 26)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 26; not in the original game)", 1500, 1023, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'land'), 'NEOPETS_TRACE_FACING': 'Guardsman', **STILL}, land_guard_walks),
     ("reed field: a conversation of the level editor's: the stick picks from a list of three, Circle answers the game's question, and each line's actions run (roadmap part 27)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 27; the two-choice prompt is SPEC-0022 G7's, the list is this build's own)", 800, 909, [], {'NEOPETS_REED_FIELD': '1', 'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'talk'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_NOTALK': '1', 'NEOPETS_TRACE_NOBOX': '1', 'NEOPETS_TRACE_SQUARE': '60,240,400', 'NEOPETS_TRACE_STICK': '150:-87.5,0;160:0,0', 'NEOPETS_TRACE_ATTACK': '560', **STILL}, talk_picks),
     ("an arena of the user's: three waves of spawned skeletons, cleared in turn with their drops, and gone for good after the hero leaves and comes back (roadmap part 28)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 28; the enemies are the game's own characters, summoned into agro as SPEC-0029 Behavior 31's start)", 900, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'waves'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_KILL': ','.join(str(t) for t in range(150, 800, 25)), **STILL}, waves_cleared),
@@ -2822,12 +3360,15 @@ SCENARIOS = [
     ("editor timeline: an event's actions as keys in time, the preview's camera, bars and walk at a time, and a key moved (roadmap part 31)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 31; Unity's Timeline, not the game's)", 0, 91000, ['--level-script', 'timeline'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'timeline')}, timeline_moves),
     ("ground textures of the user's: the texture brush paints a layer of a floor look and one of a disc world's ground texture over it with a soft edge between them, erases, undoes and takes them away with the floor's look, a paint takes another world's texture, and all are read back from the files (roadmap part 40)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 40; Unity's Paint Texture, not the game's); the textures are the disc worlds' material groups' (SPEC-0003 textures, SPEC-0004 scene leaves' groups)", 0, 91000, ['--level-script', 'grounds'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'grounds')}, grounds_painted),
     ("editor plants: the brush fills its circle to its density and no more, erasing takes them and their piece away, and the world's file keeps what is painted (roadmap part 36)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 36; Unity's Paint Trees, with the game's own plants, SPEC-0060)", 0, 91000, ['--level-script', 'plants'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'plants')}, plants_painted),
+    ("skies, lights and water of the user's: a world with a disc world's sky (its dome and its haze's colour), its own sun and ambient lighting the hero (slots 0 and 1) and the ground, flowing water, and a light zone the hero takes his light from while inside it (roadmap part 52)", "SPEC-0046 Sky domes (the dome by the area's row; the end-of-frame haze over the sky), Character lights and Light slots and the lit draw (slots 0 and 1, the 5 percent ease), Level water (UV mode 2 scroll, SPEC-0003); the sun on the ground, the light zone and the flow are this build's own level editor (docs/EDITOR-ROADMAP.md part 52)", 0, 91000, ['--level-script', 'skies'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'skies'), 'NEOPETS_TRACE_LIGHTS': '1'}, skies_lit),
     ("effects of the user's: a running fire in the editor's view and in play, an off one, an event that stops it, starts the other and plays a once burst, and one that starts it again and moves it to a point (roadmap part 38)", "SPEC-0034 sections 6 and 2.2 (the placed records' objects, started again when their emitters run out; the definitions), SPEC-0030 section 2 rows 5 and 6 (StopEffect, StartEffect); the effect piece and its actions are this build's own level editor (docs/EDITOR-ROADMAP.md part 38)", 0, 91000, ['--level-script', 'effects'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'effects')}, effects_traced),
     ("navigation mesh of the user's: a walled maze's meshes made from its solids, a hill and a ramp onto a box, the route round the walls, and Lucy walking it through both gaps, over the hill, never in a wall, then up the ramp onto the box (roadmap part 42)", "the mesh is this build's own, made from the user's pieces (docs/EDITOR-ROADMAP.md part 42); the walking on it is SPEC-0056 (navigation step, route table, confinement) and SPEC-0018 (the mesh's form)", 0, 91000, ['--level-script', 'navmesh'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'navmesh')}, navmesh_walked),
     ("music and sounds of the user's: the world's music, a music zone's and a silent one's as the hero is put in them, an event's music for a while and the world's back, stingers by the game's rules, sounds from the main bank and another, a loop on and off, and a point's own loop stopped and brought back (roadmap part 41)", "SPEC-0009 (music rows, the bank fades and stop rows, stingers: one at a time, stinger 4's 40 s); SPEC-0031 (sound slots, keep-alive voices, KillSound); the music zones, the music and loop actions and the banks named are this build's own level editor (docs/EDITOR-ROADMAP.md part 41)", 1800, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'music'), 'NEOPETS_TRACE_MUSIC': '1', 'NEOPETS_TRACE_VOICES': '1', 'NEOPETS_TRACE_PLACE': '500:0,40;800:0,80;1100:0,0;1300:0,-40;1450:0,0', **STILL}, music_traced),
     ("editor sound list: sounds named and kept, the Sounds folder's tiles with the names, one named from its search box, one played with its bank read from the disc, an event's sound actions shown with the names, and a music zone's settings (roadmap part 41)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 41; the sounds are SPEC-0031's sound blocks, the names the user's own)", 0, 91000, ['--level-script', 'sounds'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'sounds')}, sounds_named),
     ("editor groups and layers: the Hierarchy's groups as a tree, rows dragged into and out of them, eye and lock (the hidden skeleton still there in play), a search by words, a group made, deleted, taken away and renamed in place, with undo, the solids' layer hidden, a group folded, and the file's group and editor lines (roadmap part 43)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 43; Unity's Hierarchy parents, visibility, picking and search, and its Layers menu; nothing of it is the game's)", 0, 91000, ['--level-script', 'groups'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'groups')}, groups_checked),
     ("editor asset browser: a search in every folder, Solid and World filters, the Recent folder kept in the settings file, a tile dragged in with its ghost, and Stamp placing copies (roadmap part 44)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 44; Unity's Project search, not the game's)", 0, 91000, ['--level-script', 'browser'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'browser')}, browser_checked),
+    ("quests of the user's: a three-step quest from its start to its reward, each step's rewards as it is passed and the quest's at the end, the journal's rows and the map's markers, a side quest beside it, the flag browser's lists and notes, and a quest made in the editor (roadmap part 49)", "this build's own quests (docs/EDITOR-ROADMAP.md part 49), shown in the game's journal and map pages as SPEC-0035 section 14.3 and SPEC-0051 section 2 show the game's own (row kinds, marker kinds); the flags' glosses are SPEC-0049's quest rows read from the disc", 0, 91000, ['--level-script', 'quests'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'quests'), 'NEOPETS_TRACE_EVENTS': '1'}, quests_traced),
+    ("a campaign of the user's: its world's map picture taken in play and its map page with its icons, then the title's New Game choosing it and starting in its first world at its point with its flag, value, items and Neopoints, an area exit walked into to its second world's point, and the credits rolled with its lines first (roadmap part 51)", "SPEC-0051 sections 1 and 4 (the map page: its picture, marker and icons), SPEC-0035 section 5 (the title's New Game), SPEC-0006 Doors (the door trip's fades), SPEC-0026 (the credits roll); the campaign, its file, the map picture taken by the app and the area exits are this build's own (docs/EDITOR-ROADMAP.md part 51)", 0, 91000, ['--level-script', 'campaign'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'campaign')}, campaign_played),
     ("editor play-test: Play here and from a point, the panel's watch and log, an event fired by hand, a click on its God, fly, and Reset level (roadmap part 37)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 37; Unity's Play mode with a debug panel)", 0, 91000, ['--level-script', 'playtest'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'playtest')}, playtest_checked),
     ("reed field: the trunk of a pine the level editor painted stops the hero (roadmap part 36)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 36); the trunk is SPEC-0018 Tree trunks' for a key-4 tree (SPEC-0060)", 300, 909, [], {'NEOPETS_REED_FIELD': '1', 'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'trees'), 'NEOPETS_TRACE_PUSH': '0,40', 'NEOPETS_TRACE_GOD': '1'}, stops_short_of(13.4)),
     ("reed field: a coin bush the level editor painted is cut by a sword swing and drops (roadmap part 36)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 36); the cut and its drop are SPEC-0060 Behavior 4's for a key-33 bush", 200, 909, [], {'NEOPETS_REED_FIELD': '1', 'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'bush'), 'NEOPETS_TRACE_GIVE': '5:101:1', 'NEOPETS_TRACE_USE': '8:101', 'NEOPETS_TRACE_PRESSES': '40,80,120', **STILL}, has(r'bush cut at -?0\.0,5\.0: drop \[\d')),
@@ -2836,6 +3377,12 @@ SCENARIOS = [
     ("script logic of the user's: two meanwhile lanes beside the main actions, a repeat, ifs on hp hero, hero, time, near, movie and chance with an else, leave areas walked out of but not left by a drop, a guard entering an area, a hit area struck once an attack, and the game's numbers in a text (roadmap part 35)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 35); `hero` tests SPEC-0053's active hero, `movie` SPEC-0026's played words (HasMoviePlayed), `hit` the hero's melee window (SPEC-0036 Hit detection), shots and Mote powers", 900, 909, ['--give', '100'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'logic'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_ATTACK': '300,420,540,660'}, script_logic),
     ("editor grid: drags with Snap on land on the grid, a quarter turn, several picked set at once, lined up, spaced out, copied in a row and measured (roadmap part 29)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 29; Unity's grid snapping and Align, not the game's)", 0, 91000, ['--level-script', 'grid'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'grid')}, grid_arranged),
     ("racetrack: a white finish line crosses the track, every rock is a whole boulder, and the way out is the house's door (reports 369, 370, 371 and 385)", "this build's own Whinny races mod (play/race.rs; not in the original game)", 600, 1023, ['--start', '279,323.8,40'], {'NEOPETS_WHINNY_RACES': '1', 'NEOPETS_TRACE_EDITS': '1', 'NEOPETS_TRACE_SQUARE': '120,180,240', **STILL}, both(has(r'level edits of 92000: .*path snow 1\b'), both(has(r'level edits of 92000: .*scenery near of 934 \d{3}'), both(has(r'level edits of 92000: .*scenery piece of 1023 11\b'), lacks(r'level edits of 92000: .*scenery piece of (?!1023 11\b)'))))),
+    ("racetrack: the user's own copy of it, saved by the editor once its pieces changed, is the racetrack the game loads, not the mod's (report 396)", "this build's own Whinny races mod (play/race.rs) and level editor (level_editor.rs racetrack_edits)", 600, 1023, ['--start', '279,323.8,40'], {'NEOPETS_WHINNY_RACES': '1', 'NEOPETS_TRACE_EDITS': '1', 'NEOPETS_TRACE_SQUARE': '120,180,240', 'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'racetrack'), **STILL}, both(has(r'level edits of 92000: character 1\s*\n'), lacks(r'level edits of 92000: .*scenery'))),
+    ("1122: after a throw puts the camera up in the ceiling, it comes back down to the hero instead of staying on the floor above (report 397)", "SPEC-0027 Ground clearance, with this build's rule for a floor above the hero (camera.rs clear_ground)", 90, 1122, ['--start', '3.3,-195.4,-40'], {'NEOPETS_EYE_AT': '30:0.42,-25.38,-196.24', 'NEOPETS_TRACE_EYE': '30'}, both(has(r'EYE 30 pack 1122 hero [^\n]* eye -?[\d.]+,-2[0-9]\.'), has(r'EYE 60 pack 1122 hero [^\n]* eye -?[\d.]+,-4[0-6]\.'))),
+    ("1122: each wave's Minions come at the hero, seen, as their region arrives, not only when he walks to their places (report 398)", "SPEC-0043 1122 trigger 5 and Update (each wave's LoadRegion, SetAI_Agro and DisableInvisibility); this build's hold for an entity not bound yet (play.rs pending_agro)", 1500, 1122, ['--flag', '31', '--start', ' -8,-140,-40', '--trace-to', ' -8,-127'], {'NEOPETS_TRACE_AGRO': '1', 'NEOPETS_TRACE_KILL': '1200', 'NEOPETS_TRACE_CHARS': '1450'}, both(has(r'held SetAI_Agro true DisableInvisibility true for entity 11 of 1122 run on tick \d+'), has(r'char Minion Brute 1122 entity Some\(14\) [^\n]* visible true'))),
+    ("1122: the Faerie Sisters' health bars stack, each her own, three at most (report 399)", "this build's own stacked bars (hud.rs BarStack) over SPEC-0023 section 10's monster bar", 120, 1122, ['--flag', '31'], {'NEOPETS_ARM_BARS': '60'}, has(r'monster bars on tick 64: (Vanity|Spite|Malice) with \["(Vanity|Spite|Malice)", "(Vanity|Spite|Malice)"\] stacked above it')),
+    ("1230: other monsters' bars stack only with the Mods page's Stacked health bars on (report 399)", "this build's own stacked bars mod (mod_manager.rs stacked_bars)", 40, 1230, [], {'NEOPETS_ARM_BARS': '30', 'NEOPETS_STACKED_BARS': '1'}, has(r'monster bars on tick 34: Crokabek with \["Crokabek", "Crokabek"\] stacked above it')),
+    ("1230: without the mod a Crokabek's bar replaces the last as the original's does (report 399)", "SPEC-0023 section 10 (one monster bar)", 40, 1230, [], {'NEOPETS_ARM_BARS': '30'}, has(r'monster bars on tick 34: Crokabek with \[\] stacked above it')),
     ("minigames of the user's: the 758 prize wheel won and cashed out, a time trial, a find game, targets, a delivery and a timed arena, each from its start to its prize (roadmap part 39)", "SPEC-0059 section 2 (the prize wheel's fee, prompts, light show, pattern, spin, result, round step and pay-outs) and section 5 (the trial's clock), SPEC-0023 section 31 (the HUD timer); the find game, targets and delivery are this build's own, after SPEC-0059 sections 6 and 7 (docs/EDITOR-ROADMAP.md part 39)", 4800, 909, ['--give', '100'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'minigames'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_NO': '2', 'NEOPETS_TRACE_ATTACK': ','.join(str(t) for t in range(1550, 2400, 60)), 'NEOPETS_TRACE_KILL': ','.join(str(t) for t in range(100, 4800, 20))}, minigames_played),
     ("the hero, the party and Motes of the user's: Motes equipped (one not held, one with no weapon), tests of the words' elements, a switch refused by the swap mode, the mode freed and a switch that holds the actions after it, no request for the hero played, the mode locked, charges added and used up, a cure's used event and a use taken by a used ... instead event (roadmap part 47)", "SPEC-0053 3.2 to 3.4 (SwitchHero, the swap modes, the level script threads held while a swap runs) and Rule M (a new game's mode 0); SPEC-0021 Second quick panel steps 12 to 16 (the Mote picker's equip), Mote charge and Use-request gate items 2 and 3; this build's own level editor (docs/EDITOR-ROADMAP.md part 47)", 560, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'party'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_USE': '150:54,170:54,470:51,490:51'}, party_played),
     ("element gates of the user's: Tor's swing with a Rock Mote bounces off a water gate, and with a Water Mote breaks it (roadmap part 47)", "SPEC-0048 Break routes step 2 (the element gate: the class against the weapon word's Mote kind, the mismatch's recoil); SPEC-0021 Mote element kinds; this build's own level editor (docs/EDITOR-ROADMAP.md part 47)", 0, 0, ['--level-script', 'gate'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'gate'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_BREAK': '1'}, gate_passed),
@@ -2848,10 +3395,56 @@ SCENARIOS = [
     ("climbing of the user's: a jump hangs from a climbing ceiling, he moves along it hand over hand and lets go (roadmap part 46)", "SPEC-0033 section 22A (the ceiling-panel grab), state 21 sub-modes 18 and 4 and Stop Climbing (section 51); the piece and its record (SPEC-0006 type 10, kind -2, normal down) are this build's own level editor (docs/EDITOR-ROADMAP.md part 46)", 200, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'climbing'), 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_CLIMB': '1', 'NEOPETS_TRACE_PLACE': '10:150,9,0,0', 'NEOPETS_TRACE_FACE': '10:150,20', 'NEOPETS_TRACE_STICK': '11:0,0;60:1,0;95:0,0', 'NEOPETS_TRACE_CROSS': '20', 'NEOPETS_TRACE_SQUARE': '110'}, user_ceiling_crossed),
     ("movers of the user's: the hero carried on a sliding platform, a lift up and down, a turntable and a swinging plank, and a gate an event opens (roadmap part 45)", "SPEC-0040 item 6b (the platform constraint on the hero); the movers, their slide, turn and swing motions and their rigid carry (round a turn too) are this build's own level editor (docs/EDITOR-ROADMAP.md part 45; the game moves its own platforms by their objects' clips)", 3300, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'movers'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_MOVERS': '1'}, movers_ridden),
     ("animated models of the user's: an added disc model looping its own clip carries the hero standing on it (roadmap part 45)", "SPEC-0028 section 7.1 (the object clip's states and per-tick update, LoopAnim, played on an added copy of a disc object), SPEC-0018 (the riding carry) and SPEC-0040 item 6b; the animate action's words are this build's own level editor (docs/EDITOR-ROADMAP.md part 45)", 0, 91001, ['--level-script', 'movers-clip'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'movers')}, clip_ridden),
+    ("petpets of the user's: a wild petpet fed joins as kind 0 (petpet trigger and tests), comes back where it ate once the live petpet is gone and is kept off while its type is the hero's; a shrine's two Mortogs chased into its zone hold and win it (roadmap part 54)", "SPEC-0047 Acquisition (feeding, joining, Return after leaving, no placed character of the live petpet's type), Script query (GetPlayerPetPetType for the petpet test); SPEC-0041 module 1363's thread M, SPEC-0029 Behavior 3 and SPEC-0030 rows 83 to 85 for the shrine (the zone, the odd-rise widening, won at the count); the trigger, the tests and the piece are this build's (docs/EDITOR-ROADMAP.md part 54)", 1300, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'petpets'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_PLACE': '30:0,22;900:40,0', 'NEOPETS_TRACE_WILD': '200', 'NEOPETS_TRACE_GIVE': '5:150:5', 'NEOPETS_TRACE_PETGONE': '600', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_QUIT': '1200'}, petpets_kept),
     ("treasure of the user's: a Treasure Map picked up, its dig site dug for 37 NP, pickups gone after leaving and coming back (a second Red Negg kept off), all back after a new game (roadmap part 48)", "SPEC-0051 section 10 (the dig: the second tick in the sphere with the map held, the hero at P - 2.2 D, the sequence and its reward, dug once), SPEC-0021 (the map add and cue 159, the region-load vetoes and the once-per-area items); the pickups kept in the saved game are this build's own (docs/EDITOR-ROADMAP.md part 48)", 1200, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'treasure'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_PLACE': '30:20,0;60:0,27.5;600:-20,20;720:-20,0;840:60,-60;960:0,27.5', 'NEOPETS_TRACE_QUIT': '1050', **STILL}, treasure_kept),
+    ("HUD, signs and books of the user's: a screen message, prompts one a row, a red count-down clock and the boss bar on an added enemy, a plain sign and a disc signpost with the user's words examined, a book station's book read, a press area run by Square, and each taken off (roadmap part 50)", "SPEC-0023 sections 10 (the monster bar), 30 and 33 (the prompt captions and icons) and 31 (the HUD timer, SetTimerColor); SPEC-0030 row 97 (the screen message's font and colour); SPEC-0035 section 6.1 (book stations, Read Book and the reader); the Examine prompt is label 3 of table 13; the sign, press, bar, message and prompt words, the plain board, the message's place and the one-a-row rule are this build's own level editor (docs/EDITOR-ROADMAP.md part 50)", 0, 91000, ['--level-script', 'story'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'story'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_SIGNS': '1'}, story_told),
+    ("puzzles of the user's: a block pushed onto a plate, a switch struck, a statue turned and the gate they open walked through (roadmap part 53)", "SPEC-0048 Movable blocks (the grab, the push of L = 0.5 S, the footprint step with the block's room as its patch) and its moving-rectangle volume contacts (kind 4: the hero's and a block's), SPEC-0041 1353 (the statue's turn, its hold and its test vector: 270 is on after two presses); the pieces, the switches' gate and its mover are this build's own level editor (docs/EDITOR-ROADMAP.md part 53)", 1500, 909, ['--give', '98'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'puzzles'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_BLOCK': '1', 'NEOPETS_TRACE_PUZZLES': '1', 'NEOPETS_TRACE_PLACE': '10:0,19;140:0,7.8;700:6,2.6;800:-6,2.3;1150:0,19', 'NEOPETS_TRACE_FACE': '10:0,30;140:0,10;700:6,4;800:-6,4;1150:0,30', 'NEOPETS_TRACE_STICK': '12:1,0;120:0,0;170:1,0;600:0,0;1160:1,0;1300:0,0', 'NEOPETS_TRACE_SQUARE': '160,640,820,900', 'NEOPETS_TRACE_ATTACK': '720'}, puzzles_solved),
     ("building kits of the user's: the hero walks into a house of one disc world's kit pieces through its door gap and is stopped by its back and side walls inside, and by a wall from outside (roadmap part 56)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 56; the kit pieces are a disc world's scenery grouped by their shapes, each made solid by a box round it: not in the original game)", 900, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'kits'), 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_PLACE': f"30:0,-14;630:{-kit_house()[1]['side_out'] - 8:.2f},0", 'NEOPETS_TRACE_TOWARD': '31:0,40;330:40,0'}, kit_house_walked),
     ("building kits in the editor: the Project's kits read, a kit wall snapping end to end, corner to corner after a quarter turn, back after a small drag and not with kit snapping off, and one placed from the Walls folder solid and square (roadmap part 56)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 56; the kits, their snap points and the snapping are this build's own)", 0, 91001, ['--level-script', 'kits'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'kits')}, kits_snapped),
 ]
+
+# Part 55: every fight the boss piece offers, lost then won from a user's world (`boss_level`): the first fight's hero
+# is killed 600 ticks in (and again every 300), the second, started by the lost event, is won by the developer kill
+# (from 600, every 300) in god mode; the Darkest Faerie's and Queen Fyora's by their own endings, as below.
+BOSS_SPEC = ("SPEC-0062 (the developer menu's fight in the boss's own arena) and SPEC-0055 section 4 (the game over's page, whose "
+             "Continue here ends the fight lost); the boss piece, its trip and its win and loss are this build's own level editor "
+             "(docs/EDITOR-ROADMAP.md parts 21 and 55)")
+BOSS_NAMES = {'juppie1': 'the Juppie (Act 1)', 'gnarfas': 'Gnarfas', 'serpent': 'the Plague Serpent', 'knight': 'the Black Knight',
+              'juppie3': 'the Juppie (Act 3)', 'ixi': 'the Ixi Chieftain', 'king': 'the Werelupe King', 'gelert': 'the Gelert Assassin',
+              'draik': 'the Undead Draik', 'sisters': 'the Faerie Sisters', 'darkest': "the Darkest Faerie's final fight",
+              'fyora': "Queen Fyora's chamber", 'arena1': 'the Meridell arena\'s Rogue',
+              'arena2': 'the Meridell arena\'s Ixi Henchman', 'arena3': 'the Meridell arena\'s Sludgy',
+              'arena4': 'the Meridell arena\'s Skeleton Fighter', 'arena5': 'the Meridell arena\'s Werelupe Elite'}
+
+
+def boss_row(word, spec, fight, ticks=5000, extra=None):
+    return (f"boss fights of the user's: {BOSS_NAMES.get(word, word)}, lost then won from a user's world (roadmap part 55)", spec, ticks, 909, [],
+            {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'boss_' + word), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_MOVIES': '1',
+             'NEOPETS_TRACE_FIGHT': fight, **STILL, **(extra or {})}, boss_piece_fought)
+
+
+for _w in BOSS_WORDS:
+    if _w.startswith('arena'):
+        SCENARIOS.append(boss_row(_w, 'SPEC-0063 and SPEC-0041 1176 (the round by its rank flags; its own win and loss, the opponent dead or the '
+                                      'hero-death marker, for world 90); ' + BOSS_SPEC, '1:die@600;2:god@1;2:defeat@600'))
+    elif _w == 'darkest':
+        SCENARIOS.append(boss_row(_w, "SPEC-0054 (the entry plane, the shove within 10, the developer kill's stun and absorb steps, the swaps, "
+                                      'the landed window and the finale setting 365; a hero death in 1432 is the game over at once); ' + BOSS_SPEC,
+                                  '1:die@600;2:god@1;2:place 35.5 -325.72@300;2:place 21 -326@500;2:defeat@600', extra={'NEOPETS_TRACE_FAERIE_DRIVE': '1'}))
+    elif _w == 'fyora':
+        SCENARIOS.append(boss_row(_w, 'SPEC-0041 1428 and SPEC-0058 goals 503 to 513 (the entry plane and the boss-room return, 330 by the '
+                                      "switches' check, the exit sphere setting 331 and the act start); the puzzle's flags 327 to 329 are set by the "
+                                      'trace, not played; ' + BOSS_SPEC,
+                                  '1:die@600;2:god@1;2:place 0 -277.3@300;2:flag 327@900;2:flag 328@960;2:flag 329@1020;2:place 43.5 -326.96@1500'))
+    else:
+        SCENARIOS.append(boss_row(_w, BOSS_SPEC, '1:die@600;2:god@1;2:defeat@600'))
+SCENARIOS.append(("boss fights of the user's: the Cloud Beast fought where it stands, on the user's points 101 to 106, lost then won (roadmap part 55)",
+                  "SPEC-0010 (the class-9 controller and its companion on six points; hero blows never hurt it; the developer kill sets its "
+                  "health to 0) and SPEC-0062 (no arena of its own); its stand-in body, its standing, its win at 0 health and its loss at "
+                  "the hero's death (no game over: he is back as the fight began) are this build's own level editor (docs/EDITOR-ROADMAP.md part 55)", 4000, 909, [],
+                  {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'boss_cloud'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_CLOUD': '1',
+                   'NEOPETS_TRACE_FIGHT': '1:die@300;2:god@1;2:defeat@300', **STILL}, both(both(boss_piece_fought, has(r'CLOUD arena \[\[0\.0, 0\.0, 12\.0\], \[-12\.99')),
+                       both(has(r'\(the hero died\) on tick \d+; the hero back at \[-?0\.0, [-\d.]+, -?0\.0\] with hp [1-9]'), lacks(r'game over')))))
 
 
 def main():
@@ -2868,6 +3461,14 @@ def main():
     for folder, text in TEST_SETTINGS.items():
         with open(os.path.join(LEVELS, folder, 'level-editor.txt'), 'w', encoding='utf-8', newline='\n') as f:
             f.write(text)
+    # A campaign (part 51), and no map pictures from an earlier run: each run takes them again.
+    for folder, text in TEST_CAMPAIGNS.items():
+        with open(os.path.join(LEVELS, folder, 'campaign.txt'), 'w', encoding='utf-8', newline='\n') as f:
+            f.write(text)
+        for pack in TEST_LEVELS.get(folder, {}):
+            for end in ('.map.png', '.map.txt'):
+                if os.path.exists(os.path.join(LEVELS, folder, f'{pack}{end}')):
+                    os.remove(os.path.join(LEVELS, folder, f'{pack}{end}'))
     for name, spec, ticks, pack, args, env, test in SCENARIOS:
         if words and not any(w in name for w in words):
             continue

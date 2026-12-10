@@ -45,8 +45,19 @@ pub const ITEMS: usize = 6;
 /// The quest journal (record 22, state 25; code 0x1B8) and the map pages (record 31 + area,
 /// state 30; code 0x26C + 20 x area).
 pub const JOURNAL: usize = 22;
-/// The stage word marking a user's quest row in the journal's quest list.
-const USER_QUEST: u32 = u32::MAX;
+/// The done-flag word marking a user's quest row in the journal's quest list (no flag id of the game's is below -1).
+const USER_ROW: i32 = -2;
+
+/// A user's quest as the journal and the map show it (docs/EDITOR-ROADMAP.md parts 19 and 49; `Play::journal_quests`):
+/// its name, its words under it, whether done or a side quest, and its step's marker (map area, x, z).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct UserQuestRow {
+    pub name: String,
+    pub objective: String,
+    pub done: bool,
+    pub side: bool,
+    pub marker: Option<(i32, f32, f32)>,
+}
 /// The book reader (record 20, state 24; code 0x190).
 pub const BOOK: usize = 20;
 /// The box host (record 19, state 23; code 0x17C): play while the dialogue box is busy.
@@ -187,6 +198,26 @@ pub enum Draw {
     /// The map's hero marker (SPEC-0051 section 7): sprite node `node`'s whole 32 x 32 art as a
     /// quad centred on (x, y), turned by `angle` with the 0.857142 factor on its C x term, tinted.
     Marker { node: usize, x: f32, y: f32, angle: f32, colour: [u8; 4] },
+    /// A picture file (docs/EDITOR-ROADMAP.md part 51: a user's world's map picture, made by the app in the user's
+    /// levels folder) over the canvas rect; `stamp` is the file's time (a new picture is read again).
+    Picture { path: std::path::PathBuf, stamp: u64, x: f32, y: f32, w: f32, h: f32 },
+}
+
+/// The map page's selected area for one of the user's worlds (part 51): past the game's 77 areas, so no table of the
+/// game's names it.
+pub const USER_AREA: i32 = 1000;
+
+/// One of the user's worlds on the map page (docs/EDITOR-ROADMAP.md part 51, this build's own): its pack, its name,
+/// the part of the world its picture shows (`neopets_sim::campaign::map_point`), the picture's file and time, and its
+/// map icons (world x and z, the game's icon kind 0 to 2, the label).
+#[derive(Clone, Debug, PartialEq)]
+pub struct UserMap {
+    pub pack: u32,
+    pub name: Vec<u8>,
+    pub rect: [f32; 4],
+    pub picture: std::path::PathBuf,
+    pub stamp: u64,
+    pub icons: Vec<([f32; 2], u8, Vec<u8>)>,
 }
 
 /// What the mouse pointer is over on a menu page (this build's mouse support, not in the
@@ -304,8 +335,8 @@ pub struct Flow {
     /// section 14.3).
     pub map_data: MapData,
     pub map_view: MapView,
-    /// The user's quests (name, step, done), listed after the game's in the journal.
-    pub user_quests: Vec<(String, String, bool)>,
+    /// The user's quests, listed after the game's in the journal, their markers on the map.
+    pub user_quests: Vec<UserQuestRow>,
     pub map: MapState,
     /// The loaded book with its page timer, and the timer's start and minimum words
     /// (0x2DB2E0, 0x2DB2E4).
@@ -346,6 +377,13 @@ pub struct Flow {
     /// The credits-pending flag (SPEC-0026 Credits): the roll was opened from play by story bit
     /// 368; Cross and Triangle are ignored and its end tears the world down to record 0.
     pub credits_pending: bool,
+    /// The user's campaign (docs/EDITOR-ROADMAP.md part 51): its name, shown on the title when there is one, and
+    /// whether the title's New Game starts it; the game's own credit rows while a campaign's roll (`campaign_credits`).
+    pub campaign_name: Option<Vec<u8>>,
+    pub campaign_on: bool,
+    pub credit_game: Option<Vec<(Option<Vec<u8>>, u16, u16)>>,
+    /// The map page of the user's world the hero is in, when it has a picture (part 51; `set_user_map`).
+    pub user_map: Option<UserMap>,
     /// The item screen (SPEC-0035 section 14.1): the tab (kept for the session), the Items-tab
     /// cursor (kept between visits), the Charms-tab and Quest-tab cursors, the grid ids (boot
     /// 0x2DCF28) and the last item view the host gave.
@@ -488,6 +526,10 @@ impl Flow {
     /// Front-end start-up: a direct set of record 0 (the card state).
     pub fn new(fe: &Frontend) -> Self {
         let mut f = Self { current: CARD, movies: Vec::new(), stack: vec![CARD], pass: 0, focus: 0, attract_visits: 0, idle: 0, picker: Picker::default(), rows: RowWords::default(), card: None, quit_box: false, messages: Vec::new(), slots: Vec::new(), busy_hold: 120, sounds: Vec::new(), came_from: None, options: start_options(), held: 0, title_seen: false, bank_override: None, credit_rows: Vec::new(), credit_colours: Vec::new(), credit_words: None, roll: None, credits_shown: Vec::new(), credits_pending: false, item_tab: 0, item_cursor: 0, charm_cursor: 0, quest_cursor: 0, grid_ids: [-1; 20], view: ItemView::default(), map_data: MapData::default(), map_view: MapView::default(), map: MapState::default(), book: None, book_words: (1.2, 0.12), page_words: None, style_masks: Vec::new(), display_focus: 0, display_page: 0, display_mods: 0, slots_shown: SLOTS_SHOWN, display_tab: 0, display_players: 2, display_found: 0, display_requests: Vec::new(), display_listen: None, display_chart: false, controls_request: false, display_back: false, pointer: None, pointer_press: false, pointed_mote: false, sprite_anim: std::collections::HashMap::new(), sprite_shown: std::collections::HashMap::new(), anim_record: usize::MAX, anim_reset: false, game_on: false,
+            campaign_name: None,
+            campaign_on: false,
+            credit_game: None,
+            user_map: None,
             user_quests: Vec::new(),
         };
         f.default_focus(fe, &Ctx::default());
@@ -540,7 +582,7 @@ impl Flow {
     /// SPEC-0051 section 3 on the selected map page: the total is the number of collected-table
     /// rows naming the area; the collected count those of them that are set.
     fn treasure_counts(&self) -> (i32, i32) {
-        if !(MAPS..MAPS + mappage::AREAS).contains(&self.current) {
+        if !(MAPS..MAPS + mappage::AREAS).contains(&self.current) || self.map.area == USER_AREA {
             return (0, 0);
         }
         let area = (self.current - MAPS) as i32;
@@ -790,9 +832,28 @@ impl Flow {
     /// The map page of an area (record 31 + area), setting the selected map area; none when the
     /// area is negative (or past the last page).
     fn open_map(&mut self, area: i32) -> Option<usize> {
+        if area == USER_AREA {
+            return self.open_user_map();
+        }
         let k = usize::try_from(area).ok().filter(|&k| k < mappage::AREAS)?;
         self.map.area = area;
         Some(MAPS + k)
+    }
+
+    /// The user's quests put after the game's quest rows (parts 19 and 49), replacing those put before: a main
+    /// quest's row gold and a side quest's or a done one's grey (the row kinds of SPEC-0035 section 14.3), its marker
+    /// (stage 1 the primary icon, 2 the secondary; SPEC-0051 section 2) in its area while it is under way. Their
+    /// start flag is -1, so the game's own lists never take them. Returns the first one's row index.
+    fn put_user_rows(&mut self) -> usize {
+        self.map_data.quests.retain(|q| q.done != USER_ROW);
+        let first = self.map_data.quests.len();
+        let latin = |t: &str| t.chars().map(|c| if c == '\n' { b'\n' } else { u8::try_from(u32::from(c)).unwrap_or(b'?') }).collect::<Vec<u8>>();
+        for q in &self.user_quests {
+            let (scene, x, z) = q.marker.filter(|_| !q.done).unwrap_or((i32::MIN, 0.0, 0.0));
+            let stage = if q.done { 0 } else if q.side { 2 } else { 1 };
+            self.map_data.quests.push(Quest { kind: u32::from(q.side || q.done), start: -1, done: USER_ROW, title: latin(&q.name), objective: latin(&q.objective), stage, x, z, scene });
+        }
+        first
     }
 
     /// Each journal row's objective line count (treasure rows have none), wrapped at the row
@@ -985,6 +1046,56 @@ impl Flow {
     pub fn open_credits_from_play(&mut self, fe: &Frontend) {
         self.credits_pending = true;
         self.set(fe, CREDITS);
+    }
+
+    /// A campaign's credits (docs/EDITOR-ROADMAP.md part 51): its lines before, after or in place of the game's rows
+    /// for the next roll; the game's are given back at the roll's end.
+    pub fn campaign_credits(&mut self, c: &neopets_sim::campaign::Campaign) {
+        let game = self.credit_game.take().unwrap_or_else(|| self.credit_rows.clone());
+        self.credit_rows = c.credits_with(&game);
+        self.credit_game = Some(game);
+    }
+
+    /// The map page of the user's world the hero is in (part 51): with a picture, the hero map area names it, so View
+    /// Map, D-pad Left and the journal's L2 open it as they open the game's areas.
+    pub fn set_user_map(&mut self, m: Option<UserMap>) {
+        if m.is_some() {
+            self.map_view.hero_area = USER_AREA;
+        }
+        self.user_map = m;
+    }
+
+    /// A user's world's map page: the game's first map record (its picture replaced, `user_map_picture`).
+    fn open_user_map(&mut self) -> Option<usize> {
+        self.user_map.as_ref()?;
+        self.map.area = USER_AREA;
+        Some(MAPS)
+    }
+
+    /// A user's world's map page each pass (part 51), as the game's (SPEC-0051 section 4): the pulses, the cursor over
+    /// its icons (Up or Right the next, Down or Left the one before), Select back to play, Cross on an icon or R2 to
+    /// the journal, L2 to the item screen; Triangle goes back through the generic rule.
+    fn user_map_tick(&mut self, edge: u16, second: u16) -> Option<usize> {
+        let d = &self.map_data;
+        if self.pass == 0 {
+            self.map.icons.clear();
+            self.map.pending = None;
+            self.map.cursor = 0;
+            self.map.pulses = Pulses::new(&d.pulse);
+        }
+        self.map.pulses.step(&d.pulse);
+        let n = self.user_map.as_ref().map_or(0, |u| u.icons.len());
+        self.map.cursor = mappage::map_cursor(self.map.cursor, n, edge & (UP | RIGHT) != 0, edge & (DOWN | LEFT) != 0);
+        if edge & SELECT != 0 {
+            Some(PLAY)
+        } else if (edge & CROSS != 0 && n > 0) || second & R2 != 0 {
+            self.sounds.push(0x98);
+            Some(JOURNAL)
+        } else if second & L2 != 0 {
+            Some(self.items() + self.item_tab)
+        } else {
+            None
+        }
     }
 
     /// Open the pause page's quit box (record 26 of the system message table).
@@ -1214,6 +1325,10 @@ impl Flow {
                     self.sounds.push(0x9A);
                     command = Some(Command::NewGame);
                     result = Some(PLAY);
+                } else if self.focus == 0 && self.pass >= 5 && edge & (LEFT | RIGHT) != 0 && self.campaign_name.is_some() {
+                    // Part 51 (this build's own): Left or Right on New Game chooses the user's campaign or the game's.
+                    self.campaign_on = !self.campaign_on;
+                    self.sounds.push(0x9A);
                 }
             }
             11 => {
@@ -1292,17 +1407,12 @@ impl Flow {
             // SPEC-0035 section 14.3: the quest journal.
             25 => {
                 if self.pass == 0 {
-                    self.map_data.quests.retain(|q| q.stage != USER_QUEST);
+                    let first = self.put_user_rows();
                     let d = &self.map_data;
                     self.map.rows = self.map_view.with_flags(|f| mappage::journal_rows(&d.quests, &d.treasures, f));
-                    // The user's quests after the game's, as its rows: an open one gold with its step, a done one
-                    // grey; no map area (a scene no map shows) and no map marker.
-                    let latin = |t: &str| t.chars().map(|c| u8::try_from(u32::from(c)).unwrap_or(b'?')).collect::<Vec<u8>>();
-                    for (name, step, done) in &self.user_quests {
-                        self.map.rows.push(Target::Quest(self.map_data.quests.len()));
-                        let objective = if *done { b"Done".to_vec() } else { latin(step) };
-                        self.map_data.quests.push(Quest { kind: u32::from(*done), start: -1, done: -1, title: latin(name), objective, stage: USER_QUEST, x: 0.0, z: 0.0, scene: i32::MIN });
-                    }
+                    // The user's quests after the game's, before the treasures.
+                    let at = self.map.rows.iter().take_while(|r| matches!(r, Target::Quest(_))).count();
+                    self.map.rows.splice(at..at, (first..self.map_data.quests.len()).map(Target::Quest));
                     let pending = self.map.pending.take();
                     self.map.journal.open(&self.map.rows, pending);
                 }
@@ -1333,15 +1443,23 @@ impl Flow {
                 }
             }
             // SPEC-0051 section 4: the map page of the selected area.
+            30 if self.map.area == USER_AREA => result = self.user_map_tick(edge, second),
             30 => {
-                let d = &self.map_data;
                 if self.pass == 0 {
+                    let first = self.put_user_rows();
+                    let d = &self.map_data;
                     let area = self.map.area;
                     self.map.icons = self.map_view.with_flags(|f| mappage::icons(&d.quests, &d.treasures, area, f));
+                    // The user's quests' markers in this area after the game's quest icons (part 49), as its icons.
+                    let at = self.map.icons.iter().take_while(|i| matches!(i.target, Target::Quest(_))).count();
+                    let mine: Vec<Icon> = d.quests.iter().enumerate().skip(first).filter(|(_, q)| q.stage != 0 && q.scene == area).map(|(i, q)| Icon { x: q.x, z: q.z, kind: (q.stage - 1).min(1) as u8, target: Target::Quest(i) }).collect();
+                    self.map.icons.splice(at..at, mine);
+                    self.map.icons.truncate(mappage::ICONS);
                     let pending = self.map.pending.take();
                     self.map.cursor = pending.and_then(|p| self.map.icons.iter().position(|i| i.target == p)).unwrap_or(0);
                     self.map.pulses = Pulses::new(&d.pulse);
                 }
+                let d = &self.map_data;
                 self.map.pulses.step(&d.pulse);
                 self.map.cursor = mappage::map_cursor(self.map.cursor, self.map.icons.len(), edge & (UP | RIGHT) != 0, edge & (DOWN | LEFT) != 0);
                 let icon = self.map.icons.get(self.map.cursor).copied();
@@ -1389,6 +1507,10 @@ impl Flow {
                         if roll.ended(styles.len()) {
                             self.credits_shown.clear();
                             self.roll = None;
+                            // A campaign's roll (part 51) gives the game's rows back.
+                            if let Some(rows) = self.credit_game.take() {
+                                self.credit_rows = rows;
+                            }
                             if std::mem::take(&mut self.credits_pending) {
                                 self.set(fe, CARD);
                                 return Some(Command::Quit);
@@ -2543,6 +2665,9 @@ pub fn map_draws(fe: &Frontend, flow: &Flow) -> Vec<Draw> {
     if !(MAPS..MAPS + mappage::AREAS).contains(&flow.current) {
         return out;
     }
+    if flow.map.area == USER_AREA {
+        return user_map_draws(fe, flow);
+    }
     let area = (flow.current - MAPS) as i32;
     let d = &flow.map_data;
     // The cursor label is front-end font 2 (line height 14), the area name font 0 (R-0070).
@@ -2613,6 +2738,90 @@ pub fn map_draws(fe: &Frontend, flow: &Flow) -> Vec<Draw> {
         out.push(Draw::Text { font: name_font, text: name.clone(), spacing: 0, x, y: 40.0, colour: d.name_colour });
     }
     out
+}
+
+/// A user's world's map page (docs/EDITOR-ROADMAP.md part 51) as the game draws an area's (SPEC-0051 sections 4, 7
+/// and 8): the hero marker (and the other players'), the icons with the cursor's pulse and label, the overlay group
+/// and the world's name; its picture is `user_map_picture`'s. The picture is straight down with world +x to the right
+/// and +z down, so the marker's angle is the facing's with no yaw (`mappage::marker_angle` of no area).
+fn user_map_draws(fe: &Frontend, flow: &Flow) -> Vec<Draw> {
+    let mut out = Vec::new();
+    let Some(u) = flow.user_map.as_ref() else { return out };
+    let d = &flow.map_data;
+    let (label_font, name_font) = (2usize, 0usize);
+    let measure = |font: usize, t: &[u8]| fe.fonts.get(font).map_or(0, |f| f.measure(t, 0));
+    let at = |x: f32, z: f32| neopets_sim::campaign::map_point(u.rect, x, z);
+    let v = &flow.map_view;
+    if let Some(node) = fe.key(26) {
+        let alpha = fe.sprite(node).map_or(128, |s| s.colour[3]);
+        let (x, y) = at(v.hero[0], v.hero[2]);
+        let c = mappage::marker_channel(flow.map.pulses.bright);
+        out.push(Draw::Marker { node, x, y, angle: mappage::marker_angle(-1, mappage::facing_angle(v.facing)), colour: [c, c, c, alpha] });
+        for &(number, p, facing) in &v.others {
+            let (x, y) = at(p[0], p[2]);
+            let rgb = PLAYER_MAP_COLOURS[(number.max(1) - 1).min(3)];
+            out.push(Draw::Marker { node, x, y, angle: mappage::marker_angle(-1, mappage::facing_angle(facing)), colour: [rgb[0], rgb[1], rgb[2], alpha] });
+            let text = format!("P{number}").into_bytes();
+            let w = measure(2, &text);
+            out.push(Draw::Text { font: 2, text, spacing: 0, x: (x.round() as i32 - w / 2) as f32, y: y.round() - 18.0, colour: [rgb[0], rgb[1], rgb[2], 128] });
+        }
+    }
+    let arts: Vec<usize> = fe.key(210).map(|g| fe.children(g).into_iter().take(3).collect()).unwrap_or_default();
+    for (k, (p, kind, label)) in u.icons.iter().enumerate() {
+        let (fx, fy) = at(p[0], p[1]);
+        let Some(&art) = arts.get(*kind as usize) else { continue };
+        let nd = fe.nodes[art];
+        let (w, h) = (nd.width.max(1) as f32, nd.height.max(1) as f32);
+        let s = if k == flow.map.cursor { flow.map.pulses.scale as f32 / 4096.0 } else { 1.0 };
+        let (dw, dh) = (w * s, h * s);
+        let colour = fe.sprite(art).map_or([128; 4], |sp| sp.colour);
+        out.push(Draw::Sprite { node: art, x: fx - dw / 2.0, y: fy - dh / 2.0, w: dw, h: dh, colour, texels: [w as u32, h as u32] });
+        if k == flow.map.cursor && !label.is_empty() {
+            let (x, y) = (fx.round() as i32, fy.round() as i32);
+            let start = (x - measure(label_font, label) / 2).max(16);
+            out.push(Draw::Text { font: label_font, text: label.clone(), spacing: 0, x: start as f32, y: (y - 14) as f32, colour: d.label_colour });
+        }
+    }
+    if let Some(n) = fe.key(214) {
+        let mut counter = 0;
+        draw_node(fe, n, (0.0, 0.0, 1.0, 1.0), false, flow.focus, flow.pc(), &mut counter, &mut out);
+        let name_node = fe.key(215);
+        out.retain(|d| !matches!(d, Draw::Label { node, .. } if Some(*node) == name_node));
+    }
+    let x = (256.0 - measure(name_font, &u.name) as f32 / 2.0).trunc();
+    out.push(Draw::Text { font: name_font, text: u.name.clone(), spacing: 0, x, y: 40.0, colour: d.name_colour });
+    out
+}
+
+/// A user's world's map page (part 51): the record's own area picture (a sprite of a background picture) taken out of
+/// its draws and the world's picture put where it was.
+pub fn user_map_picture(fe: &Frontend, flow: &Flow, draws: &mut Vec<Draw>) {
+    if flow.current != MAPS || flow.map.area != USER_AREA {
+        return;
+    }
+    let Some(u) = flow.user_map.as_ref() else { return };
+    let picture = |d: &Draw| matches!(d, Draw::Sprite { node, .. } if fe.sprite(*node).and_then(|s| fe.assets.get(s.asset as usize)).is_some_and(|a| matches!(a, neopets_data::frontend::Asset::Picture(_))));
+    let at = draws.iter().position(picture).unwrap_or(0);
+    draws.retain(|d| !picture(d));
+    draws.insert(at.min(draws.len()), Draw::Picture { path: u.picture.clone(), stamp: u.stamp, x: 0.0, y: 0.0, w: 512.0, h: 448.0 });
+}
+
+/// The title's campaign line (docs/EDITOR-ROADMAP.md part 51, this build's own): with a campaign in the user's levels
+/// folder, which game New Game starts, under the page's items in front-end font 1, centred (brighter for the
+/// campaign); Left or Right on New Game changes it.
+pub fn campaign_draws(fe: &Frontend, flow: &Flow) -> Vec<Draw> {
+    let Some(name) = flow.campaign_name.as_ref().filter(|_| flow.current == TITLE) else { return Vec::new() };
+    let mut text = b"Left or Right: New Game starts ".to_vec();
+    if flow.campaign_on {
+        text.extend_from_slice(b"the campaign \"");
+        text.extend_from_slice(name);
+        text.extend_from_slice(b"\"");
+    } else {
+        text.extend_from_slice(b"the game's own");
+    }
+    let w = fe.fonts.get(1).map_or(0, |f| f.measure(&text, 0));
+    let colour = if flow.campaign_on { [128, 128, 128, 128] } else { [96, 96, 96, 128] };
+    vec![Draw::Text { font: 1, text, spacing: 0, x: (256.0 - w as f32 / 2.0).trunc(), y: 428.0, colour }]
 }
 
 /// The journal's rows (SPEC-0035 section 14.3) by the row drawer: quest rows (type 0 main, 1

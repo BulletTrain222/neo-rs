@@ -1126,7 +1126,79 @@ names a piece. `music KEY` (a user's world) is a disc world's music record's key
      items; the script word `digs`.
    Verified: sim tests (`digs_read_write_and_check`), `the_catalogue_checks_dig_sites_and_items_seen_nowhere`, scripts/scenarios.py "treasure of the user's" (map, dig in 510 ticks, 37 NP, pickups gone on return, a Red Negg vetoed, all back after a new game), clover traces, pictures of the marker, the chest rising and opening, and the editor's ring.
    Not verified: by hand; a save and load; land worlds; item rewards; sites other than 880's group 0; a bought map. Not built: the clover rustle, map page and journal rows for a user's maps.
-49. **Later:** the roadmap's parts 49 to 58 (approved 2026-12-09) are in docs/EDITOR-ROADMAP.md.
+49. **Quests and the journal** (roadmap part 49, built 2026-12-10; this build's own quests, shown where the game shows its
+   own, SPEC-0035 section 14.3 and SPEC-0051 section 2; flag glosses from SPEC-0049's quest rows on the disc).
+   - **The piece:** `quest ID "NAME" [side] [about "WORDS"] [reward ...] [at X Y Z]` with `step QUEST N "WORDS" [marker
+     ID] [reward ...]` lines. Rewards are `money N`, `item ID [N]` or `flag N`. A step's marker is a point or another
+     piece: its place is the marker on the map. In the journal the quest's row comes after the game's: gold for a
+     main quest, grey for a side or finished one.
+   - **Action and test:** `step "NAME" 1` starts a quest; `step "NAME" next` (or N) moves it on, giving the passed
+     step's rewards; past the last step it is done and gives the quest's. `step "NAME" OP N` tests where it is.
+   - **In the editor:** + then Quest (journal); the Inspector's settings line (a name another quest has is refused)
+     and its Quest steps list (type, - and +); a picked quest's lines to its markers. The Flags tab beside Project and
+     Timeline lists story flags (used or noted, on now, all) and the level's values, with their uses, the disc's
+     glosses and your notes, kept in `flags.txt` beside the levels.
+   - **Tools:** `--level-check` (markers, names, steps, starts, reward items); script words `quest new|add|del K|step K
+     WORDS`, `flags ...`, `flag note N WORDS`, `value note NAME WORDS`, `quests`.
+   Verified: scripts/scenarios.py "quests of the user's" (a three-step quest from start to reward, the journal's rows and the map's markers, a side quest, the flag browser's lists and notes, a quest made in the editor); pictures of the Inspector, the Flags tab, the journal and the map.
+   Not verified: the Inspector's rows clicked and typed by hand, quests across worlds, journal scrolling, a real save slot, markers in flat user worlds.
+50. **HUD, signs and books** (roadmap part 50, built 2026-12-10; the monster bar, prompt captions and icons, clock colour,
+   message font and colour, book stations and reader and the Examine prompt are the game's own (SPEC-0023 sections 10,
+   30, 31 and 33, SPEC-0030 row 97, SPEC-0035 section 6.1); the words, the plain board, the message's place and the
+   one-prompt-a-row rule are this build's own).
+   - **The pieces:** `book ID BOOK at ...` is one of the game's book stations: standing in it shows Read Book, and
+     Square opens book BOOK (1 to 88) in the game's reader. `sign ID "WORDS" [on ID] [reach R] at ... turn ...` is a
+     plain board on a post with the words on both faces, or with `on` the words go on a disc signpost's board; within
+     its reach, facing it, Examine shows and Square shows the words in the text box.
+   - **Trigger:** `press "WORDS" box|cylinder`: the words are the Square prompt while the hero stands in it, and Square
+     runs the event.
+   - **Actions:** `message "WORDS" [S]` on screen; `prompt BUTTON "WORDS" [S]` beside the HUD's L1, L2, R1, R2, Square
+     or Cross icon (one a row shows); `bar ID ["NAME"]` the game's monster bar on an added character; `clock colour R G
+     B`; each with `off`.
+   - **In the editor:** the + menu's Book station and Sign; their outlines, Inspector descriptions and Settings; the
+     trigger "Square pressed in area"; the action kinds Bar, Message and Prompt.
+   - **Tools:** `--level-catalog book` lists the books; `--level-check` flags a book the disc lacks; the script word
+     `story`.
+   Verified: sim and app tests, scripts/scenarios.py "HUD, signs and books of the user's" (message, prompts, clock, bar,
+   signs examined, a book read, a press area run, each taken off), pictures of each in play and in the editor.
+   Not verified: wrapped messages, bar on a boss, signs on added models, cylinder press areas, stations in disc worlds,
+   the fields typed by hand, co-op and gamepad icons.
+51. **Campaign and the world map** (roadmap part 51, built 2026-12-10; the map page is SPEC-0051's, the title's New Game SPEC-0035 section 5, the door fades SPEC-0006, the credits roll SPEC-0026; the campaign, its file, the map pictures and the walk-in exits are this build's own).
+   - **The campaign:** `campaign.txt` in the levels folder names its worlds, where its new game starts (`start N [point P]`), the game's start index and act start to apply first, the kit, and the flags, values, items and Neopoints it begins with. The title shows a line under its items, and Left or Right on New Game chooses the campaign or the game's own new game (which is unchanged). `--campaign` starts it at once.
+   - **Its end:** an event's `credits` action rolls the game's credits with the campaign's `credit` lines before them, after them, or in their place (`title` in the title colour, `heading` in the headings', the rest in the names').
+   - **Links between worlds:** a door ending in `touch` is an area exit: walking into it fades out and arrives at the named point, with the game's door fades. The `exit PACK POINT` action takes the same trip from an event.
+   - **The map page:** the app takes a picture of the world from straight above in play (`mapshot`, or the + menu's Map picture) and keeps it beside the level file. View Map then shows it with the hero's marker, the world's name and its `mapicon`s (main, side or treasure art, the label over the one the cursor is on).
+   - **In the editor:** the + menu's Area exit, Map icon, Campaign: start in this world (at the picked point), Campaign: add this world, and Map picture of this world; the door's prompt cycles Enter, Exit, Walk in.
+   - **Tools:** `--campaign-check`; the script words `title`, `campaign on|off|new`, `campaign`, `mapshot`, `page`.
+   Verified: sim and app tests, scripts/scenarios.py "a campaign of the user's" (the map picture and page, the title's New Game starting the campaign with its things, a walk-in exit to the second world, the credits with the campaign's lines first), pictures of the map page, the title line, the credits and the editor.
+52. **Skies, lights and water, second round** (roadmap part 52, built 2026-12-10; the borrowed sky and the character light slots are SPEC-0046's, the flow SPEC-0003's arithmetic; light zones and the sun's shading of ground and models are this build's own).
+   - **Skies:** the World section's Sky button goes through the three domes and then every disc world with a haze ("Like Fyora's Palace"): that world's dome and the colour its haze gives the sky (`sky PACK`; `--level-catalog sky` lists them).
+   - **The sun and ambient:** the Sun field takes `sun YAW PITCH [colour R G B] [strength S]` and/or `ambient R G B` (empty: the game's own light). They light the hero (his light slots, eased in as the game's lights are) and shade your ground, boxes and paths, the side facing the sun brighter.
+   - **Light zones** (+ menu): a box with its own sun, ambient and/or a disc world's character lights (`light PACK`); inside it characters, the ground and models take its light, fading in over its fade. It also works in a disc world through your level file for it (a cave's dark, a lit hall, a sunny clearing).
+   - **Water:** the Flows button (still, 2, 6, 12 units a second) moves its picture along the sheet's forward; type `flow S D` for another speed or direction.
+   - **Tools:** the script words `world sky K`, `world sun ...|off`, `world ambient ...|off`, `water flow S [D]|off`, `lightzone`, `sky`, and `lights`; `--level-check` warns of sun, ambient or `sky PACK` lines in a disc world's file (use a light zone there).
+   Verified: sim and app tests, scripts/scenarios.py "skies, lights and water of the user's" (the borrowed sky's dome and colour, the light slots in and out of a zone), pictures of the sky, a lit zone and flowing water.
+53. **Puzzles** (roadmap part 53, built 2026-12-10; blocks, plates, statues and reactions are the game's own, SPEC-0048 and SPEC-0041 1353; the pieces, gates, hit switches and words are this build's own).
+   - **Pieces:** `block` (push and pull it with Square and the stick, 1 a time; `room W D` keeps it in); `plate` (on while the hero or a block stands on it; `hero` or `blocks` for only one of them; `stays`); `hitswitch` (a blow flips it; `stays`); `statue` (Square turns it `step` degrees, 45 by default; on while it faces as placed; `start`); `gate` (sinks, `slide`s or `swing`s open over `seconds`, opened by its `by` switches all being on); `reaction` (idle model looped; a blow plays the react model once).
+   - **Trigger, tests and actions:** `switched ID [on|off]`; `switch ID on|off`, `gate ID open|shut`, `facing ID D`; `block ID home|to POINT|off|on`, `gate ID open|shut|toggle [wait]`, `flip ID on|off|toggle`, `turn ID [by D|to D] [wait]`, `react ID [wait]`.
+   - **In the editor:** six + menu entries with plain looks and pink outlines; the trigger Puzzle piece switched; the tests Switch, Gate and Facing; the actions Block, Gate, Flip, Turn and React.
+   - **Tools:** `--level-check`; the script words `puzzle WORD` and `puzzles`.
+   Verified: sim tests; scripts/scenarios.py "puzzles of the user's" (block onto plate, switch struck, statue turned, gate walked through); pictures.
+54. **Petpets** (roadmap part 54, built 2026-12-10; feeding and joining are the game's own, SPEC-0047; the shrine is the Petpet shrine's Mortog yard, SPEC-0041 module 1363; the come-back, the trigger, the test and the words are this build's own).
+   - **Wild petpets:** `add ID character 534|535|537|540|541 0`, fed with a petpet food (Square in front of it), joins the hero as in the game. While a petpet of its kind is his it stays away; once that one is gone it is back where it ate.
+   - **Trigger and test:** `petpet [KIND]` runs when a petpet joins; `petpet none|any|KIND` asks which petpet the hero has.
+   - **The shrine:** `shrine` is the Mortog yard: the world's Mortogs (`add ID character 539 0`) flee the hero, and one that flees into its disc holds for 25 to 30 s, every odd rise adding 5 s. When `need` (4) hold at once the game is won and `won ID` runs.
+   - **In the editor:** the trigger Petpet joins, the test Petpet, and the + menu's Petpet shrine (Mortog yard).
+   - **Tools:** the script words `petpet` and `give ITEM [N]`; `games` shows the shrine.
+   Verified: sim and app tests; scripts/scenarios.py "petpets of the user's" (fed, joined, taken away and back, the shrine won); pictures.
+55. **Bosses, second round** (roadmap part 55, built 2026-12-10; the fights are the game's own, run by their arenas' scripts, SPEC-0062, SPEC-0054, SPEC-0058, SPEC-0063 and SPEC-0041; the Cloud Beast's controller is SPEC-0010's; its stand-in body, its win and loss, and a game over in a fight being a lost fight are this build's own).
+   - **New fights:** `darkest` (the Darkest Faerie's final fight, won by its finale), `fyora` (Queen Fyora's chamber: the trap, the duel and the switch puzzle, won by walking out of the solved hall), `arena1` to `arena5` (the Meridell arena's Rogue, Ixi Henchman, Sludgy, Skeleton Fighter and Werelupe Elite, won and lost by the arena's own result; he comes back with full health) and `cloud` (the Cloud Beast).
+   - **Which can stand in a user's world:** only the Cloud Beast is fought there, on the point pieces 101 to 106 or a ring of six ahead of it; one to a world, and `kit` does nothing for it. Every other boss only stands, still, and its fight is a visit to its own arena.
+   - **Lost:** a game over in an arena brings the hero back as the fight began (no reload) and runs the `lost` events. In a Cloud Beast fight his death is no game over: he is back where and as he was when it began, it stands again, and the `lost` events run. `won ID` and `lost ID` name a boss.
+   - **In the editor:** the Boss row's new fights; the Cloud Beast's six points outlined; its own Inspector sentence.
+   - **Tools:** `--level-check` (a second Cloud Beast, its kit); NEOPETS_TRACE_FIGHT for traces.
+   Verified: sim and app tests; scripts/scenarios.py "boss fights of the user's" (18 fights, each lost then won from a user's world, its events run and the hero back home); pictures.
+56. **Later:** the roadmap's parts 56 to 58 (approved 2026-12-09) are in docs/EDITOR-ROADMAP.md.
 
 ## Toward the whole game
 

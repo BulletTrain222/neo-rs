@@ -88,6 +88,26 @@ pub fn clamp_luck(luck: i32) -> i32 {
     luck.clamp(0, 24)
 }
 
+/// The item-use effect (SPEC-0021 Use-request gate, item 1a): the use-effect group's key (effect bank 3, 2000 to 2025)
+/// that a successful use from the quick panel starts at the hero (the item screen's use plays none). The 26 ids take
+/// the 26 keys; the spec gives 145 to 147 and 149 to 157 theirs "in a scrambled order" without the table (asked in
+/// R-0357), and this build reads the rest as in the listed order (19 and 20, then 50 to 59, then 174 and 175, round the
+/// scrambled 12's 2012 to 2023; Medium). Of the scrambled group only the two the user's pictures of the original show
+/// (report 388) are given: Purple Juppie (149) the green, purple and blue ribbons of 2014, Red Juppie (150) the red
+/// ribbon of 2018. The others play nothing until R-0357 is answered.
+pub fn use_effect(id: u16) -> Option<i32> {
+    match id {
+        19 => Some(2000),
+        20 => Some(2001),
+        50..=59 => Some(2002 + i32::from(id - 50)),
+        149 => Some(2014),
+        150 => Some(2018),
+        174 => Some(2024),
+        175 => Some(2025),
+        _ => None,
+    }
+}
+
 pub fn is_coin(id: u16) -> bool {
     (135..=144).contains(&id)
 }
@@ -894,4 +914,22 @@ mod tests {
         }
         assert!(!full.spawn(s, &flat, &mut d), "a 51st drop spawns nothing");
     }
+
+    /// SPEC-0021 1a: the use effects' keys (the listed order outside the scrambled group; 149 and 150 from the user's
+    /// pictures, report 388), and none for the rest.
+    #[test]
+    fn use_effects_by_item() {
+        assert_eq!(use_effect(19), Some(2000));
+        assert_eq!(use_effect(20), Some(2001));
+        assert_eq!(use_effect(50), Some(2002));
+        assert_eq!(use_effect(59), Some(2011));
+        assert_eq!(use_effect(149), Some(2014));
+        assert_eq!(use_effect(150), Some(2018));
+        assert_eq!(use_effect(174), Some(2024));
+        assert_eq!(use_effect(175), Some(2025));
+        for id in [0, 21, 49, 60, 145, 148, 151, 157, 176] {
+            assert_eq!(use_effect(id), None, "{id}");
+        }
+    }
+
 }

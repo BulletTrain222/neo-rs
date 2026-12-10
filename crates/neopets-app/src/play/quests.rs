@@ -26,8 +26,64 @@ const BANNER_TICKS: u64 = 4 * 60;
 const PROGRESS_KEPT: usize = 200;
 
 /// The text box's font has the plain letters only; anything else shows as a question mark.
-fn box_bytes(t: &str) -> Vec<u8> {
+pub(super) fn box_bytes(t: &str) -> Vec<u8> {
     t.chars().map(|c| if c == '\n' || (' '..='~').contains(&c) { c as u8 } else { b'?' }).collect()
+}
+
+/// A user's quest made of steps as play keeps it (docs/EDITOR-ROADMAP.md part 49): the world whose level holds it,
+/// the quest, and where each step's marker stands (its piece's place in that world), by step.
+#[derive(Clone, Debug, PartialEq)]
+pub struct QuestDef {
+    pub pack: u32,
+    pub quest: le::UserQuest,
+    pub markers: std::collections::BTreeMap<u32, [f32; 3]>,
+}
+
+/// A level's quests made of steps (`quest` pieces), for world `pack`.
+pub fn quest_defs(edits: &le::Edits, pack: u32) -> Vec<QuestDef> {
+    edits
+        .pieces
+        .values()
+        .filter_map(|p| if let le::Piece::Quest(q) = p { Some(q) } else { None })
+        .map(|q| QuestDef { pack, quest: q.clone(), markers: q.steps.iter().filter_map(|(&n, s)| Some((n, edits.pieces.get(&s.marker?)?.place().at))).collect() })
+        .collect()
+}
+
+/// The quests made of steps of every level file but world `skip`'s, as `quest_defs` gives them (part 49): a quest is
+/// kept by name in the saved game, so another world's events may move it on and the journal shows its steps
+/// wherever the hero is. Only files with a `quest` line are read.
+pub fn quest_book(skip: u32) -> Vec<QuestDef> {
+    if !crate::level_editor::edits_on() {
+        return Vec::new();
+    }
+    let Ok(dir) = std::fs::read_dir(crate::level_editor::folder()) else { return Vec::new() };
+    let mut files: Vec<(u32, std::path::PathBuf)> = dir
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "txt"))
+        .filter_map(|p| Some((p.file_stem()?.to_str()?.parse::<u32>().ok()?, p)))
+        .filter(|(pack, _)| *pack != skip)
+        .collect();
+    files.sort();
+    let mut out = Vec::new();
+    for (pack, path) in files {
+        let Ok(text) = std::fs::read_to_string(&path) else { continue };
+        if text.lines().any(|l| l.trim_start().starts_with("quest ")) {
+            out.extend(quest_defs(&le::Edits::parse(&text).0, pack));
+        }
+    }
+    out
+}
+
+/// A prize as the journal names it: NeoPoints, or an item's name (from the design tables) and how many; a story flag
+/// isn't named (it is the story's own state, not something the hero is given).
+fn prize_words(p: &le::Prize, item: &dyn Fn(u32) -> String) -> Option<String> {
+    match *p {
+        le::Prize::Money(n) => Some(format!("{n} NP")),
+        le::Prize::Item { id, n: 1 } => Some(item(id)),
+        le::Prize::Item { id, n } => Some(format!("{} x{n}", item(id))),
+        le::Prize::Flag(_) => None,
+    }
 }
 
 /// The file beside a save file that keeps its games' quest progress.
@@ -81,6 +137,7 @@ impl Play {
             }
             Test::Money { op, n } => op.holds(self.state.neopoints, *n),
             Test::Quest { name, is } => self.progress.quest(name) == *is,
+            Test::Step { name, op, n } => op.holds(self.progress.step(name).min(i32::MAX as u32) as i32, *n),
             Test::Alive { id, op, n } => op.holds(self.alive_count(*id), *n),
             Test::Hp { id, op, n } => op.holds(self.added_hp(*id), *n),
             // Part 35.
@@ -99,6 +156,17 @@ impl Play {
             Test::Mote { word, element } => neopets_sim::mote::element(self.equipment.motes[self.hero_index.min(1)][(*word as usize).min(2)]) == *element as i32,
             // Part 48.
             Test::Dig { id, is } => self.dig_is(*id) == *is,
+            // Part 53: the puzzle pieces (play/puzzles.rs).
+            Test::Switch { id, on } => self.world.puzzles.switch_on(*id) == *on,
+            Test::Gate { id, open } => self.gate_end(*id) == Some(*open),
+            Test::Facing { id, degrees } => self.world.puzzles.statues.get(id).is_some_and(|s| s.faces(*degrees as f32)),
+            // Part 54: the live petpet's kind as GetPlayerPetPetType reads it (none below T 1; SPEC-0047 Script query).
+            Test::Petpet(k) => match (k, self.pet_kind()) {
+                (None, None) => true,
+                (Some(neopets_sim::level_edit::PET_ANY), Some(_)) => true,
+                (Some(a), Some(b)) => *a == b,
+                _ => false,
+            },
         }
     }
 
@@ -116,7 +184,11 @@ impl Play {
     /// Where a point or an added thing of the level is: an added character where it stands now, an added model or
     /// item at its place, a point at its own; None when there's no such thing here.
     fn user_place(&self, id: u32) -> Option<[f32; 3]> {
-        self.added_position(id).map(|p| p.0).or_else(|| self.world.added.get(&id).map(|a| a.place.at)).or_else(|| self.world.user_points.get(&id).map(|p| p.at))
+        self.added_position(id)
+            .map(|p| p.0)
+            .or_else(|| self.world.added.get(&id).map(|a| a.place.at))
+            .or_else(|| self.world.user_points.get(&id).map(|p| p.at))
+            .or_else(|| self.world.puzzles.block_index(id).and_then(|i| self.world.blocks.get(i)).map(|b| b.position))
     }
 
     /// A number a text can show by name (part 35): `{money}`, `{hp}`, `{maxhp}` and `{time}` are the hero's
@@ -140,6 +212,8 @@ impl Play {
         if !self.world.user_games.is_empty() {
             self.target_segments(segments, melee);
         }
+        // Part 53: the hit switches and reactions.
+        self.puzzle_hits(segments, melee);
         if self.world.user_events.is_empty() {
             return;
         }
@@ -163,7 +237,7 @@ impl Play {
     }
 
     /// Whether an event may run now: its tests hold, and a `once ever` event hasn't run in this game.
-    fn event_ok(&self, id: u32, e: &Event) -> bool {
+    pub(super) fn event_ok(&self, id: u32, e: &Event) -> bool {
         !(e.once == Once::Ever && self.progress.ran.contains(&(self.edit_pack(), id))) && e.tests.iter().all(|t| self.test_holds(t))
     }
 
@@ -189,6 +263,8 @@ impl Play {
             return;
         }
         self.world.visit_tick += 1;
+        // Part 50: the level's HUD (its prompts, message and monster bar).
+        self.story_step();
         // The level's hazards (part 34) run while the hero is down too: a kill's move comes a second after it.
         self.hazards_step();
         // While he is down only a died event's actions run (SPEC-0055 section 5: the area's death callback).
@@ -470,6 +546,10 @@ impl Play {
                 if let Some(x) = self.world.added.get_mut(&id) {
                     x.hidden = matches!(a, Do::Hide(_));
                 }
+                // A boss with no standing record (the Cloud Beast, part 55) keeps it on its piece.
+                if let Some(b) = self.world.user_bosses.get_mut(&id) {
+                    b.hidden = matches!(a, Do::Hide(_));
+                }
                 // A lamp turns on or off.
                 for (_, l) in self.world.user_looks.lamps.iter_mut().filter(|(k, _)| *k == id) {
                     l.off = matches!(a, Do::Hide(_));
@@ -502,6 +582,24 @@ impl Play {
                         self.edit_go = Some((pack, point));
                     }
                     self.cut_lanes();
+                }
+            }
+            // An area exit (docs/EDITOR-ROADMAP.md part 51): the trip with a door's fades (`door_go`); to another world
+            // it ends the actions, as go does.
+            Do::Exit { pack, point } => {
+                if self.door_trip.is_none() && self.load_trip.is_none() {
+                    self.door_go(Do::Go { pack, point });
+                }
+                if pack != self.edit_pack() {
+                    self.cut_lanes();
+                }
+            }
+            // The credits roll (part 51): the host opens them as the game's finale gate does (SPEC-0026 Credits), with
+            // the campaign's lines when the game is a campaign's.
+            Do::Credits => {
+                self.credits_wanted = true;
+                if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() || std::env::var_os("NEOPETS_TRACE_CREDITS").is_some() {
+                    println!("      CREDITS rolled by an event on tick {} (a campaign's game: {})", self.ticks, self.progress.campaign);
                 }
             }
             // A spawner started (it carries on from where it was stopped) or stopped (docs/EDITOR-ROADMAP.md part 28).
@@ -694,6 +792,8 @@ impl Play {
             // Part 39: the HUD clock, a minigame started or stopped.
             Do::Clock(d) => self.clock_do(d),
             Do::Game { id, on } => self.game_do(id, on),
+            // Part 50: the monster bar, a message, a button prompt.
+            b @ (Do::Bar { .. } | Do::Message { .. } | Do::Prompt { .. }) => self.story_do(b),
             // Part 45: a disc world's own placed object's clip, by the game's own object actions (SPEC-0028 section 7.1).
             Do::Animate { id, object: true, how, wait } => {
                 let (pack, obj) = (self.world.pack, id as usize);
@@ -741,6 +841,24 @@ impl Play {
                     le::AnimDo::Last => a.init_on(m, true),
                 }
             }
+            // Part 53: the puzzle pieces (play/puzzles.rs).
+            Do::Block { id, go } => self.block_action(id, go),
+            Do::Gate { id, go, wait } => {
+                if let Some(n) = self.gate_go(id, go).filter(|_| wait) {
+                    self.event_wait = n;
+                }
+            }
+            Do::Flip { id, on } => self.flip(id, on),
+            Do::Turn { id, to, degrees, wait } => {
+                if self.turn_statue(id, to, degrees) && wait {
+                    self.event_wait = neopets_sim::puzzle::TURN_TICKS + neopets_sim::puzzle::TURN_REST;
+                }
+            }
+            Do::React { id, wait } => {
+                if let Some(n) = self.react(id).filter(|_| wait) {
+                    self.event_wait = n;
+                }
+            }
             // Part 45: a mover started, stopped or sent back.
             Do::Mover { id, go, wait } => {
                 let w = &mut self.world;
@@ -752,7 +870,7 @@ impl Play {
                 }
             }
             // Part 48: a dig site's map given.
-            Do::Map { world, dig } => self.user_map(world, dig),
+            Do::Map { world, dig } => self.give_dig_map(world, dig),
             // Part 38: a running effect on or off; a `once` one played through again.
             Do::Effect { id, on } => {
                 let Some(e) = self.world.user_effects.get(&id) else { return };
@@ -778,12 +896,34 @@ impl Play {
                 if self.progress.set_quest(&name, &text) {
                     self.quest_banner = Some((format!("New quest: {name}"), BANNER_TICKS));
                 }
-            }
-            Do::Done(name) => {
-                if self.progress.finish(&name) {
-                    self.quest_banner = Some((format!("Quest complete: {name}"), BANNER_TICKS));
+                // A quest made of steps (part 49) starts on its first step, its words shown in place of the step's.
+                let first = self.quest_def(&name).map(|d| (d.quest.step_after(0).unwrap_or(1), d.quest.done_step()));
+                if let (Some((first, end)), Some(q)) = (first, self.progress.quests.iter_mut().find(|q| q.name == name)) {
+                    if q.step == 0 || q.step >= end {
+                        q.step = first;
+                    }
                 }
             }
+            Do::Done(name) => {
+                let (from, was) = (self.progress.step(&name), self.progress.quest(&name));
+                let def = self.quest_def(&name).map(|d| d.quest.clone());
+                let newly = match &def {
+                    Some(q) => {
+                        self.progress.set_step(&name, q.done_step(), true);
+                        was != le::QuestIs::Done
+                    }
+                    None => self.progress.finish(&name),
+                };
+                if newly {
+                    self.quest_banner = Some((format!("Quest complete: {name}"), BANNER_TICKS));
+                    if let Some(q) = def {
+                        let mut prizes = q.passed(from, q.done_step());
+                        prizes.extend(q.rewards.iter().copied());
+                        self.quest_prizes(&name, from, q.done_step(), &prizes);
+                    }
+                }
+            }
+            Do::Step { name, to } => self.quest_step(&name, to),
             Do::Wait(s) => {
                 self.event_wait = (s * 60.0).round().max(0.0) as u32;
             }
@@ -1324,9 +1464,140 @@ impl Play {
     }
 
     /// The quest list for the screen: each quest's name, its step's text with the values put in, and whether done;
-    /// in the order they were started.
+    /// in the order they were started. A quest made of steps shows its step's own words unless a `quest` action
+    /// gave it some.
     pub fn quest_lines(&self) -> Vec<(String, String, bool)> {
-        self.progress.quests.iter().map(|q| (q.name.clone(), le::fill(&q.text, |n| self.text_value(n)), q.done)).collect()
+        self.progress.quests.iter().map(|q| (q.name.clone(), self.quest_words(q), q.done)).collect()
+    }
+
+    /// A saved quest's words: the `quest` action's, else its step's (part 49), with the values put in.
+    fn quest_words(&self, q: &le::Quest) -> String {
+        let step = || self.quest_def(&q.name).and_then(|d| d.quest.steps.get(&q.step)).map(|s| s.text.clone());
+        let text = if q.text.is_empty() { step().unwrap_or_default() } else { q.text.clone() };
+        le::fill(&text, |n| self.text_value(n))
+    }
+
+    /// A user's quest made of steps by its name (part 49): this world's own first, else one of another world's level.
+    pub(crate) fn quest_def(&self, name: &str) -> Option<&QuestDef> {
+        self.world.user_quests.iter().find(|d| d.quest.name == name).or_else(|| self.quest_book.iter().find(|d| d.quest.name == name))
+    }
+
+    /// The quests made of steps of the other worlds' levels read again (part 49), and the map area of the world the
+    /// hero is in kept for their markers; when a world is made current.
+    pub(super) fn quest_book_read(&mut self) {
+        let pack = self.edit_pack();
+        if let Some(m) = self.world.map_area {
+            self.areas_seen.insert(pack, m);
+        }
+        self.quest_book = quest_book(pack);
+    }
+
+    /// The map area a quest's markers are on: its world's, when the hero is there or has been this run (a user's flat
+    /// world has none; one built on a disc world's land has that world's).
+    fn quest_area(&self, d: &QuestDef) -> Option<i32> {
+        if d.pack == self.edit_pack() { self.world.map_area } else { self.areas_seen.get(&d.pack).copied() }
+    }
+
+    /// A user's quest moved to step `to`, or on to its next (part 49): a quest not started starts, past its last step
+    /// it is done, a done one is left alone by `next` (a number puts it back on that step). The steps it passes give
+    /// their rewards, and finishing it the quest's. A quest no level gives steps goes on by one, and never ends so.
+    fn quest_step(&mut self, name: &str, to: Option<u32>) {
+        let def = self.quest_def(name).map(|d| d.quest.clone());
+        let (now, was) = (self.progress.step(name), self.progress.quest(name));
+        if was == le::QuestIs::Done && to.is_none() {
+            return;
+        }
+        let target = match (to, &def) {
+            (Some(n), _) => n,
+            (None, Some(q)) => q.step_after(now).unwrap_or_else(|| q.done_step()),
+            (None, None) => now + 1,
+        };
+        let end = def.as_ref().map(|q| q.done_step());
+        let finish = end.is_some_and(|e| target >= e);
+        let step = if finish { end.unwrap_or(target) } else { target };
+        let from = if was == le::QuestIs::Done { step } else { now };
+        let mut prizes = def.as_ref().map_or_else(Vec::new, |q| q.passed(from, step));
+        if finish && was != le::QuestIs::Done {
+            prizes.extend(def.as_ref().map_or(&[][..], |q| &q.rewards[..]).iter().copied());
+        }
+        let new = self.progress.set_step(name, step, finish);
+        self.quest_banner = if finish && was != le::QuestIs::Done {
+            Some((format!("Quest complete: {name}"), BANNER_TICKS))
+        } else if new || was == le::QuestIs::Done {
+            Some((format!("New quest: {name}"), BANNER_TICKS))
+        } else if step != now {
+            Some((format!("Quest updated: {name}"), BANNER_TICKS))
+        } else {
+            self.quest_banner.take()
+        };
+        self.quest_prizes(name, from, step, &prizes);
+    }
+
+    /// A quest's step change written to the test log (and NEOPETS_TRACE_EVENTS), and its prizes given as the `money`,
+    /// `give` and `flag` actions give them.
+    fn quest_prizes(&mut self, name: &str, from: u32, to: u32, prizes: &[le::Prize]) {
+        let done = self.progress.quest(name) == le::QuestIs::Done;
+        let words: Vec<String> = prizes.iter().map(|p| le::prizes_text(std::slice::from_ref(p)).trim_start().trim_start_matches("reward ").to_string()).collect();
+        let line = format!("quest \"{name}\" step {from} to {to}{}{}", if done { " (done)" } else { "" }, if words.is_empty() { String::new() } else { format!(", given {}", words.join(", ")) });
+        self.test_note(format!("  {line}"));
+        if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+            println!("      QUEST {line} on tick {}", self.ticks);
+        }
+        for p in prizes {
+            match *p {
+                le::Prize::Money(n) => self.event_action(Do::Money(i32::try_from(n).unwrap_or(i32::MAX))),
+                le::Prize::Item { id, n } => self.event_action(Do::Give { item: id, n }),
+                le::Prize::Flag(f) => self.event_action(Do::Flag { flag: f, on: true }),
+            }
+        }
+    }
+
+    /// The user's quests as the journal lists them (part 49; SPEC-0035 section 14.3's rows, this build's own
+    /// quests): in the order they were started, each with its name, its words (the quest's line about it, the step
+    /// and how far along it is, the rewards to come; "Done" and the quest's rewards once done), whether it is a side
+    /// quest, and its step's marker on the map (area, x, z) while it is under way.
+    pub fn journal_quests(&self) -> Vec<crate::menus::UserQuestRow> {
+        let item = |id: u32| u16::try_from(id).ok().and_then(|i| self.design.item_name(i)).map_or_else(|| format!("item {id}"), |n| n.iter().map(|&b| char::from(b)).collect());
+        let list = |p: &[le::Prize]| p.iter().filter_map(|x| prize_words(x, &item)).collect::<Vec<_>>().join(", ");
+        self.progress
+            .quests
+            .iter()
+            .map(|q| {
+                let def = self.quest_def(&q.name);
+                let mut lines = Vec::new();
+                let mut marker = None;
+                match def {
+                    Some(d) if q.done => {
+                        lines.push("Done".to_string());
+                        let r = list(&d.quest.rewards);
+                        if !r.is_empty() {
+                            lines.push(format!("Reward: {r}"));
+                        }
+                    }
+                    Some(d) => {
+                        if !d.quest.about.is_empty() {
+                            lines.push(le::fill(&d.quest.about, |n| self.text_value(n)));
+                        }
+                        let at = d.quest.steps.keys().position(|k| *k == q.step).map_or(0, |k| k + 1);
+                        lines.push(format!("Step {at} of {}: {}", d.quest.steps.len(), self.quest_words(q)));
+                        if let Some(s) = d.quest.steps.get(&q.step) {
+                            let r = list(&s.rewards);
+                            if !r.is_empty() {
+                                lines.push(format!("Reward: {r}"));
+                            }
+                        }
+                        let r = list(&d.quest.rewards);
+                        if !r.is_empty() {
+                            lines.push(format!("Quest reward: {r}"));
+                        }
+                        marker = d.markers.get(&q.step).and_then(|at| Some((self.quest_area(d)?, at[0], at[2])));
+                    }
+                    None if q.done => lines.push("Done".to_string()),
+                    None => lines.push(self.quest_words(q)),
+                }
+                crate::menus::UserQuestRow { name: q.name.clone(), objective: lines.join("\n"), done: q.done, side: def.is_some_and(|d| d.quest.side), marker }
+            })
+            .collect()
     }
 
     /// Each tick: the added characters given a walking path (`Added::walks`), other than enemies (which patrol it by
@@ -1440,7 +1711,13 @@ impl Play {
             self.land_trip = Some(LandTrip { user: pack, base, point, at: None });
             return;
         }
+        // A door's fade-in, started as the trip went (`door_trip_step`), goes on in the new world (part 51: the game's
+        // fades for the ways between the user's worlds).
+        let fade = self.fade;
         self.enter_flat(pack);
+        if fade.step < 0.0 {
+            self.fade = fade;
+        }
         if let Some(p) = point {
             self.arrive_point(p);
         }
@@ -1503,6 +1780,7 @@ impl Play {
         let edits = crate::level_editor::stored(user);
         self.world.land_of = Some(user);
         self.world.apply_edits(&edits);
+        self.quest_book_read();
         if let Some(start) = edits.start {
             let f = start.axes()[2];
             self.world.entries.insert(0, (start.at, [f[0], 0.0, f[2]]));
@@ -1514,6 +1792,8 @@ impl Play {
         self.threads.clear();
         self.characters.clear();
         self.added_here.clear();
+        self.pet_away.clear();
+        self.pet_back.clear();
         self.event_queue.clear();
         self.event_lanes.clear();
         self.event_wait = 0;
@@ -1621,13 +1901,16 @@ pub struct LoadTrip {
     pub loading: bool,
 }
 
-/// The level editor's lamps, haze zones and falls in a world (docs/LEVEL-EDITOR.md; this build's own pieces), each
-/// with its id, in id order; a lamp's `off` is whether it is off now (events turn it).
+/// The level editor's lamps, haze zones, light zones and falls in a world (docs/LEVEL-EDITOR.md; this build's own
+/// pieces), each with its id, in id order; a lamp's `off` is whether it is off now (events turn it).
 #[derive(Clone, Debug, Default)]
 pub struct UserLooks {
     pub lamps: Vec<(u32, le::Lamp)>,
     pub zones: Vec<(u32, le::HazeZone)>,
     pub falls: Vec<(u32, le::Fall)>,
+    pub light_zones: Vec<(u32, le::LightZone)>,
+    /// The light zone the hero takes his lights from now (`Play::light_step`; the script's `lights`).
+    pub hero_zone: Option<u32>,
 }
 
 impl UserLooks {
@@ -1637,6 +1920,7 @@ impl UserLooks {
             match p {
                 le::Piece::Lamp(l) => out.lamps.push((id, *l)),
                 le::Piece::HazeZone(z) => out.zones.push((id, *z)),
+                le::Piece::LightZone(z) => out.light_zones.push((id, *z)),
                 le::Piece::Fall(f) => out.falls.push((id, *f)),
                 _ => {}
             }
@@ -1649,6 +1933,11 @@ impl UserLooks {
     pub fn lamp_record(&self) -> Option<neopets_sim::charlight::Record> {
         let b: Vec<neopets_sim::charlight::Entry> = self.lamps.iter().filter(|(_, l)| !l.off).map(|(_, l)| l.entry()).collect();
         (!b.is_empty()).then(|| neopets_sim::charlight::Record { gate: false, a: Vec::new(), b, c: Vec::new() })
+    }
+
+    /// The light zones without their ids, in id order.
+    pub fn light_zone_list(&self) -> Vec<le::LightZone> {
+        self.light_zones.iter().map(|(_, z)| *z).collect()
     }
 }
 
@@ -1911,7 +2200,7 @@ impl ModelSolid {
 
 /// The ticks an `animate ... play SPEED wait` waits (part 45): a forward play takes floor(4 (F - 1) / speed) + 1
 /// advances (SPEC-0028 section 7.1), backward the same.
-fn clip_ticks(m: &neopets_sim::object::Motion, speed: f32) -> u32 {
+pub(super) fn clip_ticks(m: &neopets_sim::object::Motion, speed: f32) -> u32 {
     (4.0 * m.keys.saturating_sub(1) as f32 / speed.abs().max(0.01)).floor() as u32 + 1
 }
 
@@ -1997,17 +2286,33 @@ impl Play {
             return;
         }
         let p = self.player.loco.position();
-        let Some(door) = self.world.user_doors.values().find(|d| door_slab(&door_plane(&d.place), p, 1.5, 3.0 * contact::HERO_RADIUS)).cloned() else { return };
+        let found = self.world.user_doors.values().find(|d| door_slab(&door_plane(&d.place), p, 1.5, 3.0 * contact::HERO_RADIUS)).cloned();
+        // An area exit (part 51) starts as the hero walks into it, with no prompt and no press (SPEC-0006 Doors, step
+        // 5: a door whose callback has context 0); not while he still stands in one he arrived in.
+        let armed = std::mem::replace(&mut self.world.touch_armed, !found.as_ref().is_some_and(|d| d.touch));
+        let Some(door) = found else { return };
+        if door.touch {
+            if armed {
+                self.door_go(door.to);
+            }
+            return;
+        }
         if self.confirm {
             self.confirm = false;
-            if matches!(door.to, Do::Warp { pack, .. } | Do::Go { pack, .. } if self.trip_loads(pack)) {
-                self.start_load_trip(door.to);
-            } else {
-                self.fade.out([0; 3], DOOR_FADE_OUT);
-                self.door_trip = Some((door.to, 0));
-            }
+            self.door_go(door.to);
         } else {
             self.door_prompt = Some(if door.exit { 26 } else { 13 });
+        }
+    }
+
+    /// A user's door trip (or an area exit's): to a world of the disc as its doors load one (`start_load_trip`), else
+    /// the fade-out, a moment dark and the trip (`door_trip_step`).
+    fn door_go(&mut self, to: Do) {
+        if matches!(to, Do::Warp { pack, .. } | Do::Go { pack, .. } if self.trip_loads(pack)) {
+            self.start_load_trip(to);
+        } else {
+            self.fade.out([0; 3], DOOR_FADE_OUT);
+            self.door_trip = Some((to, 0));
         }
     }
 
@@ -2030,6 +2335,8 @@ impl Play {
             Do::Fight(id) => self.fight_action(id),
             to => self.event_action(to),
         }
+        // Arrived in an area exit: it doesn't send him back until he has left it (part 51).
+        self.world.touch_armed = false;
     }
 
     /// Whether a trip to world `pack` loads it as the game's doors load another world: one of the disc's worlds other
@@ -2291,7 +2598,7 @@ impl Play {
         out
     }
 
-    /// The disc worlds whose lights or haze this world's file or events name (read by `added_view::sync_chests`).
+    /// The disc worlds whose lights, haze or sky this world's file or events name (read by `added_view::sync_chests`).
     pub(crate) fn wanted_looks(&self) -> Vec<u32> {
         let mut out = Vec::new();
         if let Some(l) = self.world.user_level.as_ref().filter(|_| is_user_world(self.world.pack)) {
@@ -2300,6 +2607,10 @@ impl Play {
                 out.push(p);
             }
         }
+        // Part 52: the disc world whose sky a user's world (or the one built on this land) takes, and the light sets
+        // its light zones name.
+        out.extend(self.user_settings().and_then(|l| le::sky_world(l.sky)));
+        out.extend(self.world.user_looks.light_zones.iter().filter_map(|(_, z)| z.sets));
         for e in self.world.user_events.values() {
             for a in &e.actions {
                 if let Do::Haze(le::Haze::From(p)) = a {
@@ -2439,7 +2750,7 @@ impl Play {
             format!("World {}, here {:.1} s", self.edit_pack(), self.world.visit_tick as f32 / 60.0),
             format!("Hero at {:.1} {:.1} {:.1}, HP {}/{}, {} NP", at[0], at[1], at[2], self.player.hero_hp, self.player.hero_max, self.state.neopoints),
             format!("Values: {}", list(self.progress.values.iter().map(|(k, v)| format!("{k} = {v}")).collect())),
-            format!("Quests: {}", list(self.progress.quests.iter().map(|q| format!("{} ({})", q.name, if q.done { "done" } else { "started" })).collect())),
+            format!("Quests: {}", list(self.progress.quests.iter().map(|q| format!("{} ({}{})", q.name, if q.done { "done" } else { "started" }, if q.step > 0 { format!(", step {}", q.step) } else { String::new() })).collect())),
             format!("Timers: {}", list(timers)),
             format!("Counters: {}", list(self.counter_lines())),
             format!("Spawners: {}", list(spawners)),
@@ -2775,6 +3086,27 @@ impl Play {
             ));
         }
         out
+    }
+
+    /// The settings of the user's world being played (docs/EDITOR-ROADMAP.md part 52): its own, or those of the user's
+    /// world built on this land; None in a world of the disc (a disc world's file's settings do nothing).
+    pub fn user_settings(&self) -> Option<&le::NewLevel> {
+        self.world.user_level.as_ref().filter(|_| is_user_world(self.world.pack) || self.world.land_of.is_some())
+    }
+
+    /// The sky a user's world takes from a disc world (`sky PACK`, part 52): the dome of that world's area (SPEC-0046
+    /// Sky domes) and the colour its whole-world haze lays over the sky (vector A and its weight, 0 with no haze; None
+    /// until the world is read).
+    pub fn user_sky(&self) -> Option<(u32, u32, Option<[f32; 4]>)> {
+        let pack = le::sky_world(self.user_settings()?.sky)?;
+        let dome = neopets_data::area::dome_for_slot(self.boot.areas.slot_of(pack));
+        let haze = self.world_looks.get(&pack).map(|l| l.as_ref().and_then(|l| l.haze.as_ref()).map_or([0.0; 4], |z| z.a));
+        Some((pack, dome, haze))
+    }
+
+    /// The light of the user's world's ground and models (part 52): its sun and ambient (None for the colours as made).
+    pub fn user_lighting(&self) -> Option<le::Lighting> {
+        self.user_settings().and_then(|l| le::Lighting::of(l.sun, l.ambient))
     }
 
     pub(crate) fn user_looks_step(&mut self) {
@@ -3320,37 +3652,115 @@ fn rows_key(x: bevy::math::Vec3, y: bevy::math::Vec3, z: bevy::math::Vec3, at: [
     neopets_sim::scene::Key { q: [q.x, q.y, q.z, q.w], p: at, focal }
 }
 
-/// The boss fights a `boss` line names (`le::BOSS_FIGHTS`, in its order): the developer menu's fight each borrows
-/// (`BOSSES`, by name) and the boss's own character record that stands for it in a user's world (region and record,
-/// as `--level-catalog character` lists them). This build's own table.
-const BOSS_TABLE: [(&str, &str, u32, u32); 10] = [
-    ("juppie1", "Juppie (Act 1)", 1218, 0),
-    ("gnarfas", "Gnarfas", 985, 7),
-    ("serpent", "Plague Serpent", 740, 0),
-    ("knight", "Black Knight", 989, 0),
-    ("juppie3", "Juppie (Act 3)", 1219, 0),
-    ("ixi", "Ixi Chieftain (Act 3)", 806, 0),
-    ("king", "Werelupe King", 985, 8),
-    ("gelert", "Gelert Assassin", 755, 0),
-    ("draik", "Undead Draik", 1096, 0),
-    ("sisters", "Faerie Sisters", 1123, 1),
+/// How a boss piece's fight is won: this build's reading of each arena's own ending (when the fight is over after it is
+/// R-0338's own rule, below).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Win {
+    /// A boss of the arena is beaten, as the developer menu's boss box tells it, and none is still fighting.
+    Beaten,
+    /// The arena's script sets this story flag: the Darkest Faerie's finale sets game state 365 (SPEC-0054 Finale; her
+    /// health never drops, so no boss is ever beaten); Queen Fyora's chamber sets 331 as the hero walks out of the
+    /// solved hall (SPEC-0058 goal 513: "No hero kills or beats either boss; the fight ends by script").
+    Flag(u16),
+    /// The Meridell arena's own result for its round (SPEC-0041 1176 CB2): the type 1 blackboard value for world 90,
+    /// 1 when the opponent died, -1 when the hero did.
+    Arena,
+    /// Fought where it stands, in the user's world (the Cloud Beast; `Play::user_cloud_step`).
+    Here,
+}
+
+/// Where a boss piece's fight is fought: the developer menu's fight of that name (`BOSSES`), or this table's own start
+/// for the fights the menu doesn't offer.
+#[derive(Clone, Copy, Debug)]
+enum Arena {
+    Menu(&'static str),
+    Own(BossStart),
+    None,
+}
+
+/// A boss piece's fight: its word (`le::BOSS_FIGHTS`, in its order), its name, the character record that stands for it
+/// in a user's world (region and record; listed: as `--level-catalog character` lists it, else the arena's own record,
+/// which the catalogue lists under another world), where it is fought and how it is won. This build's own table.
+struct PieceFight {
+    word: &'static str,
+    name: &'static str,
+    look: Option<(u32, u32, bool)>,
+    arena: Arena,
+    win: Win,
+}
+
+/// The Meridell arena's round `r` (from 0; SPEC-0063 Round selection): a new game's load of pack 1176 with the rank flags
+/// of the rounds before it (381 to 380 + r; the arena's Init picks the round by the highest), Act 1's checkpoint of
+/// the raider leader's and Gnarfas's fights (start index 5) with the enlistment gear, the hero on the ring at entry
+/// record 0 (SPEC-0041 1176 Arrival). The point of the story is this build's choice: the arena is open from Act 1.
+const fn arena_round(name: &'static str, flags: &'static [u16]) -> Arena {
+    Arena::Own(BossStart { name, pack: 1176, start: 5, flags, items: &[99, 120], roberta: false, place: Place::Entry(0), cloud: false })
+}
+
+const PIECE_FIGHTS: [PieceFight; 18] = [
+    PieceFight { word: "juppie1", name: "Juppie (Act 1)", look: Some((1218, 0, true)), arena: Arena::Menu("Juppie (Act 1)"), win: Win::Beaten },
+    PieceFight { word: "gnarfas", name: "Gnarfas", look: Some((985, 7, true)), arena: Arena::Menu("Gnarfas"), win: Win::Beaten },
+    PieceFight { word: "serpent", name: "Plague Serpent", look: Some((740, 0, true)), arena: Arena::Menu("Plague Serpent"), win: Win::Beaten },
+    PieceFight { word: "knight", name: "Black Knight", look: Some((989, 0, true)), arena: Arena::Menu("Black Knight"), win: Win::Beaten },
+    PieceFight { word: "juppie3", name: "Juppie (Act 3)", look: Some((1219, 0, true)), arena: Arena::Menu("Juppie (Act 3)"), win: Win::Beaten },
+    PieceFight { word: "ixi", name: "Ixi Chieftain (Act 3)", look: Some((806, 0, true)), arena: Arena::Menu("Ixi Chieftain (Act 3)"), win: Win::Beaten },
+    PieceFight { word: "king", name: "Werelupe King", look: Some((985, 8, true)), arena: Arena::Menu("Werelupe King"), win: Win::Beaten },
+    PieceFight { word: "gelert", name: "Gelert Assassin", look: Some((755, 0, true)), arena: Arena::Menu("Gelert Assassin"), win: Win::Beaten },
+    PieceFight { word: "draik", name: "Undead Draik", look: Some((1096, 0, true)), arena: Arena::Menu("Undead Draik"), win: Win::Beaten },
+    PieceFight { word: "sisters", name: "Faerie Sisters", look: Some((1123, 1, true)), arena: Arena::Menu("Faerie Sisters"), win: Win::Beaten },
+    // Part 55. The Cloud Beast has no record on the disc (SPEC-0010): its stand-in body stands for it.
+    PieceFight { word: "cloud", name: "Cloud Beast", look: None, arena: Arena::None, win: Win::Here },
+    PieceFight { word: "darkest", name: "Darkest Faerie", look: Some((1432, 0, false)), arena: Arena::Menu("Darkest Faerie"), win: Win::Flag(365) },
+    // Queen Fyora's chamber (SPEC-0058 step 44, goals 503 to 513): the Act 3 checkpoint of the Faerie Sisters' fight
+    // (start index 7 and its flags), with their ending's flags (321, 93 and 322: goal 450; the pack runs only with 322)
+    // and the 1299 stairs' 248 (goal 501), the hero at entry record 0 in the corridor (SPEC-0062). Queen Fyora stands
+    // for it (her town record, the same skeleton as hers in the chamber).
+    PieceFight {
+        word: "fyora",
+        name: "Queen Fyora's chamber",
+        look: Some((1318, 6, true)),
+        arena: Arena::Own(BossStart { name: "Queen Fyora's chamber", pack: 1428, start: 7, flags: &[305, 35, 319, 320, 321, 93, 322, 248], items: &[], roberta: false, place: Place::Entry(0), cloud: false }),
+        win: Win::Flag(331),
+    },
+    PieceFight { word: "arena1", name: "Meridell arena: the Rogue", look: Some((1179, 0, false)), arena: arena_round("Meridell arena: the Rogue", &[]), win: Win::Arena },
+    PieceFight { word: "arena2", name: "Meridell arena: the Ixi Henchman", look: Some((1180, 0, false)), arena: arena_round("Meridell arena: the Ixi Henchman", &[381]), win: Win::Arena },
+    PieceFight { word: "arena3", name: "Meridell arena: Sludgy", look: Some((1181, 0, false)), arena: arena_round("Meridell arena: Sludgy", &[381, 382]), win: Win::Arena },
+    PieceFight { word: "arena4", name: "Meridell arena: the Skeleton Fighter", look: Some((1182, 0, false)), arena: arena_round("Meridell arena: the Skeleton Fighter", &[381, 382, 383]), win: Win::Arena },
+    PieceFight { word: "arena5", name: "Meridell arena: the Werelupe Elite", look: Some((1183, 0, true)), arena: arena_round("Meridell arena: the Werelupe Elite", &[381, 382, 383, 384]), win: Win::Arena },
 ];
 
-/// A boss fight's name as the developer menu gives it, by its number in `le::BOSS_FIGHTS`.
+/// A boss fight's name, by its number in `le::BOSS_FIGHTS`.
 pub fn boss_name(fight: u32) -> &'static str {
-    BOSS_TABLE.get(fight as usize).map_or("?", |t| t.1)
+    PIECE_FIGHTS.get(fight as usize).map_or("?", |t| t.name)
 }
 
-/// A boss fight's fight (`BOSSES` index), by its number in `le::BOSS_FIGHTS`.
-pub fn boss_fight_of(fight: u32) -> Option<usize> {
-    let (_, name, ..) = BOSS_TABLE.get(fight as usize)?;
-    BOSSES.iter().position(|b| b.name == *name)
+/// Where a boss fight is fought, by its number in `le::BOSS_FIGHTS`: the new game the developer menu's boss fights make
+/// (`BOSSES`, or this table's own). None for the Cloud Beast's, fought where it stands.
+pub fn boss_start(fight: u32) -> Option<BossStart> {
+    match PIECE_FIGHTS.get(fight as usize)?.arena {
+        Arena::Menu(name) => BOSSES.iter().find(|b| b.name == name).copied(),
+        Arena::Own(b) => Some(b),
+        Arena::None => None,
+    }
 }
 
-/// The character that stands for a boss fight in the world it was put in.
+/// The character that stands for a boss fight in the world it was put in (None: the Cloud Beast's stand-in body).
 pub fn boss_look(fight: u32) -> Option<le::Thing> {
-    let &(_, _, region, ordinal) = BOSS_TABLE.get(fight as usize)?;
+    let (region, ordinal, _) = PIECE_FIGHTS.get(fight as usize)?.look?;
     Some(le::Thing::Character { region, ordinal })
+}
+
+/// Whether a boss fight's standing character is one `--level-catalog character` lists (the others are their arenas'
+/// own records, which the catalogue lists once, under another world).
+pub fn boss_look_listed(fight: u32) -> bool {
+    PIECE_FIGHTS.get(fight as usize).and_then(|t| t.look).is_some_and(|l| l.2)
+}
+
+/// The Cloud Beast's number in `le::BOSS_FIGHTS`.
+const BOSS_CLOUD: u32 = 10;
+
+fn boss_win(fight: u32) -> Win {
+    PIECE_FIGHTS.get(fight as usize).map_or(Win::Beaten, |t| t.win)
 }
 
 /// How far above or below a boss the hero may be and still be near it (at least), in units.
@@ -3363,42 +3773,71 @@ const FIGHT_SETTLE: u32 = 180;
 const FIGHT_LONGEST: u32 = 60 * 60;
 const FIGHT_FADE_IN: u32 = 20;
 
-/// A boss fight asked for by a boss piece (main.rs makes the trip, `Play::begin_boss_trip`): the piece, its fight
-/// (`BOSSES` index) and whether it is fought with the game's own things.
+/// A boss fight asked for by a boss piece (main.rs makes the trip, `Play::begin_boss_trip`): the piece, its fight (its
+/// number in `le::BOSS_FIGHTS`), where it is fought (`boss_start`) and whether with the game's own things.
 #[derive(Clone, Copy, Debug)]
 pub struct FightStart {
     pub piece: u32,
-    pub boss: usize,
+    pub fight: u32,
+    pub start: BossStart,
     pub kit: bool,
 }
 
 /// A boss fight in the boss's own arena, taken from the game for a boss piece (`Play::boss_trip`): the game left
 /// behind (taken up again as it was when the fight is over), the piece and its fight, the arena, and how the fight
-/// stands (play ticks since it began, the tick it was won, the ticks nothing has held anything, and whether it is over).
+/// stands (play ticks since it began, the tick it was won or its arena's own loss came, the ticks nothing has held
+/// anything, whether it is over, and whether it was lost: the game over's page left, part 55).
 pub struct BossTrip {
     home: Play,
     piece: u32,
-    boss: usize,
+    fight: u32,
     kit: bool,
     back: Option<u32>,
     arena: u32,
     ticks: u32,
     won: Option<u32>,
+    ended: Option<u32>,
     settled: u32,
     over: bool,
+    lost: bool,
+}
+
+/// The Cloud Beast of a boss piece, fought where it stands (part 55; `Play::user_cloud_step`): the piece, the world
+/// its bodies are in, whether its fight runs, the ticks since it began, the tick it was won on, and the hero's place,
+/// facing and health when it began (`Play::user_cloud_lost`); else it stands, still.
+#[derive(Clone, Copy, Debug)]
+pub struct UserCloud {
+    piece: u32,
+    pack: u32,
+    fighting: bool,
+    ticks: u32,
+    won: Option<u32>,
+    began: ([f32; 3], [f32; 3], i32),
+}
+
+impl UserCloud {
+    /// The world its bodies are in.
+    pub fn pack(&self) -> u32 {
+        self.pack
+    }
 }
 
 impl Play {
     /// A `fight` action, or the hero coming near a boss: the screen goes dark (as for a door), then main.rs takes the
-    /// hero to the fight (`fight_start`). Not within a boss fight, and not for a boss beaten or hidden.
+    /// hero to the fight (`fight_start`). Not within a boss fight, and not for a boss beaten or hidden. The Cloud
+    /// Beast's fight starts at once, where it stands (part 55).
     fn fight_action(&mut self, id: u32) {
         let Some(b) = self.world.user_bosses.get(&id).copied() else { return };
-        if self.boss_trip.is_some() || self.fight_start.is_some() || self.load_trip.is_some() || self.progress.ran.contains(&(self.edit_pack(), id)) || self.world.added.get(&id).is_some_and(|a| a.hidden) {
+        if self.boss_trip.is_some() || self.fight_start.is_some() || self.load_trip.is_some() || self.progress.ran.contains(&(self.edit_pack(), id)) || self.world.added.get(&id).is_some_and(|a| a.hidden) || b.hidden {
             return;
         }
-        let Some(boss) = boss_fight_of(b.fight) else { return };
+        if le::boss_fought_here(b.fight) {
+            self.user_cloud_fight(id);
+            return;
+        }
+        let Some(start) = boss_start(b.fight) else { return };
         if self.fade.alpha >= 128.0 {
-            self.fight_start = Some(FightStart { piece: id, boss, kit: b.kit });
+            self.fight_start = Some(FightStart { piece: id, fight: b.fight, start, kit: b.kit });
         } else if self.door_trip.is_none() {
             self.fade.out([0; 3], DOOR_FADE_OUT);
             self.door_trip = Some((Do::Fight(id), 0));
@@ -3430,7 +3869,7 @@ impl Play {
                     c.held = true;
                 }
             }
-            let hidden = self.world.added.get(&id).is_some_and(|a| a.hidden);
+            let hidden = b.hidden || self.world.added.get(&id).is_some_and(|a| a.hidden);
             let d = (p[0] - b.place.at[0]).hypot(p[2] - b.place.at[2]);
             if !hidden && b.near > 0.0 && d <= b.near && (p[1] - b.place.at[1]).abs() <= b.near.max(BOSS_REACH_UP) {
                 inside.insert(id);
@@ -3480,13 +3919,182 @@ impl Play {
         })
     }
 
-    /// The boss fight, each tick: won when a boss of the arena is beaten (as the developer menu's boss box tells it) and
-    /// none is still fighting; then over when its ending has played out (`FIGHT_SETTLE`), the arena's script takes the
-    /// hero to another world, or `FIGHT_LONGEST` has gone by. Leaving the arena before the win is over too, with no
-    /// win.
+    /// A boss piece's Cloud Beast starts its fight where it stands (part 55): its controller runs from now (SPEC-0010),
+    /// after the fight's opening stinger (4, as the developer menu's fight of it).
+    fn user_cloud_fight(&mut self, id: u32) {
+        // Not while the hero dies (a lost event's fight waits for the game's own death to play out).
+        if self.player.loco.state == hero_states::DEAD || self.death.flag_e || self.death.page.is_some() {
+            return;
+        }
+        let pack = self.world.pack;
+        let began = (self.player.loco.position(), self.player.loco.facing, self.player.hero_hp);
+        let u = self.user_cloud.get_or_insert(UserCloud { piece: id, pack, fighting: false, ticks: 0, won: None, began });
+        if u.piece != id || u.pack != pack || u.fighting || u.won.is_some() {
+            return;
+        }
+        u.fighting = true;
+        u.ticks = 0;
+        u.began = began;
+        for c in self.characters.iter_mut().filter(|c| c.pack == pack && c.slot == CLOUD_SLOT) {
+            c.held = false;
+        }
+        self.stinger(4);
+        self.last_boss = format!("level editor: boss fight {id} ({}) here in {}", boss_name(BOSS_CLOUD), self.edit_pack());
+        if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+            println!("      {} on tick {}", self.last_boss, self.ticks);
+        }
+    }
+
+    /// A boss piece's Cloud Beast (part 55), each tick at the class-9 controller's turn (`cloud_beast_step`): it
+    /// stands, still and untouchable, at its piece until its fight starts (`fight_action`); then its controller runs
+    /// (SPEC-0010) on six points: the point pieces 101 to 106 when the world has all six, else `le::cloud_ring` round
+    /// the piece. Its health run out, it is beaten for good in this saved game: its `defeat` and `won` events run, and
+    /// once its death has played (`FIGHT_SETTLE`) the hero goes to its `back` point. The hero's death loses the fight
+    /// (`user_cloud_lost`); a death that doesn't come by `death_hook` (a `kill` action) ends it too, with the game's
+    /// own death going on and no `lost` events. Hidden or beaten, its bodies go. Returns whether this world has one
+    /// (the developer menu's test spawn then waits).
+    pub(super) fn user_cloud_step(&mut self) -> bool {
+        let pack = self.world.pack;
+        let home = self.edit_pack();
+        let piece = self.world.user_bosses.iter().find(|(_, b)| le::boss_fought_here(b.fight)).map(|(&id, b)| (id, *b));
+        if let Some(u) = self.user_cloud {
+            if u.pack != pack || piece.map(|p| p.0) != Some(u.piece) {
+                self.user_cloud = None;
+                self.characters.retain(|c| !(c.pack == u.pack && c.slot == CLOUD_SLOT));
+            }
+        }
+        let Some((id, b)) = piece else { return false };
+        let began = (self.player.loco.position(), self.player.loco.facing, self.player.hero_hp);
+        let mut u = *self.user_cloud.get_or_insert(UserCloud { piece: id, pack, fighting: false, ticks: 0, won: None, began });
+        let trace = std::env::var_os("NEOPETS_TRACE_EVENTS").is_some();
+        let bodies = |s: &mut Self, held: bool| {
+            for c in s.characters.iter_mut().filter(|c| c.pack == pack && c.slot == CLOUD_SLOT) {
+                c.held = held;
+                if held {
+                    c.invulnerable = true;
+                }
+            }
+        };
+        // Won: its death plays out where it fell, then the hero goes to the back point.
+        if let Some(w) = u.won {
+            u.ticks += 1;
+            if u.ticks - w == FIGHT_SETTLE {
+                match b.back {
+                    Some(0) => self.arrive_entry(0),
+                    Some(n) => {
+                        self.arrive_point(n);
+                    }
+                    None => {}
+                }
+            }
+            self.user_cloud = Some(u);
+            self.cloud_ride(pack);
+            return true;
+        }
+        if self.progress.ran.contains(&(home, id)) || b.hidden {
+            if u.fighting {
+                // Hidden in its fight: over, not won.
+                self.happened.push(Happening::Lost(id));
+                self.last_boss = format!("level editor: boss fight {id} ({}) hidden after {} ticks, not won", boss_name(b.fight), u.ticks);
+                if trace {
+                    println!("      {}", self.last_boss);
+                }
+            }
+            u.fighting = false;
+            self.user_cloud = Some(u);
+            self.characters.retain(|c| !(c.pack == pack && c.slot == CLOUD_SLOT && c.dying.is_none()));
+            return true;
+        }
+        let find = |s: &Self, class: i16| s.characters.iter().position(|c| c.pack == pack && c.slot == CLOUD_SLOT && c.row.is_some_and(|r| r.class == Some(class)));
+        if find(self, 9).is_none() {
+            // Standing again: whole, on its points, facing as its piece does.
+            let users: Vec<([f32; 3], [f32; 3])> = (101..=106u32)
+                .filter_map(|k| self.world.user_points.get(&k))
+                .map(|p| {
+                    let f = p.axes()[2];
+                    let l = f[0].hypot(f[2]).max(1e-6);
+                    (p.at, [f[0] / l, 0.0, f[2] / l])
+                })
+                .collect();
+            let ring = <[([f32; 3], [f32; 3]); 6]>::try_from(users).unwrap_or_else(|_| le::cloud_ring(&b.place));
+            let f = b.place.axes()[2];
+            let l = f[0].hypot(f[2]).max(1e-6);
+            self.cloud_defeated.remove(&pack);
+            self.user_cloud = Some(u);
+            if !self.spawn_cloud_beast(pack, b.place.at, ring, [f[0] / l, 0.0, f[2] / l]) {
+                return true;
+            }
+            // Its fight may have been asked for before it stood (an arrival's event).
+            bodies(self, !u.fighting);
+            return true;
+        }
+        if !u.fighting {
+            bodies(self, true);
+            self.cloud_ride(pack);
+            return true;
+        }
+        u.ticks += 1;
+        self.user_cloud = Some(u);
+        // Over with the game's own death (a `kill`): the beast goes, to stand again, and the death goes on.
+        if self.player.loco.state == hero_states::DEAD || self.death.flag_e || self.death.page.is_some() {
+            u.fighting = false;
+            self.user_cloud = Some(u);
+            self.characters.retain(|c| !(c.pack == pack && c.slot == CLOUD_SLOT));
+            self.last_boss = format!("level editor: boss fight {id} ({}) over after {} ticks (the game's own death)", boss_name(b.fight), u.ticks);
+            if trace {
+                println!("      {} on tick {}", self.last_boss, self.ticks);
+            }
+            return true;
+        }
+        self.cloud_fight(pack);
+        self.cloud_ride(pack);
+        if self.cloud_defeated.contains(&pack) {
+            u.fighting = false;
+            u.won = Some(u.ticks);
+            self.user_cloud = Some(u);
+            self.progress.ran.insert((home, id));
+            self.happened.push(Happening::Defeat(id));
+            self.happened.push(Happening::Won(id));
+            self.last_boss = format!("level editor: boss fight {id} ({}) won on its tick {}", boss_name(b.fight), u.ticks);
+            if trace {
+                println!("      {} (game tick {})", self.last_boss, self.ticks);
+            }
+        }
+        true
+    }
+
+    /// The hero's death in a boss piece's Cloud Beast fight (part 55; `death_hook`, after the world's own death
+    /// callback, before the level's `died` events, which don't run for it): the fight is lost and he is spared, with
+    /// no death and no game over, as a fight in an arena comes back from its game over: he is where and as he was when
+    /// it began (his place, facing and health then), the beast goes, to stand again whole, and its `lost` events run.
+    /// False when no such fight runs here.
+    pub(super) fn user_cloud_lost(&mut self) -> bool {
+        let pack = self.world.pack;
+        let Some(mut u) = self.user_cloud.filter(|u| u.fighting && u.pack == pack) else { return false };
+        u.fighting = false;
+        self.user_cloud = Some(u);
+        self.characters.retain(|c| !(c.pack == pack && c.slot == CLOUD_SLOT));
+        let (at, facing, hp) = u.began;
+        self.player.hero_hp = hp.clamp(1, self.player.hero_max.max(1));
+        self.player.attack = None;
+        self.player.r_attack = None;
+        self.arrive((at, facing));
+        self.happened.push(Happening::Lost(u.piece));
+        self.last_boss = format!("level editor: boss fight {} ({}) lost after {} ticks (the hero died)", u.piece, boss_name(BOSS_CLOUD), u.ticks);
+        if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+            println!("      {} on tick {}; the hero back at {:?} with hp {}", self.last_boss, self.ticks, at, self.player.hero_hp);
+        }
+        true
+    }
+
+    /// The boss fight, each tick: won by its arena's own ending (`Win`): for most, when a boss of the arena is beaten
+    /// (as the developer menu's boss box tells it) and none is still fighting; then over when its ending has played
+    /// out (`FIGHT_SETTLE`), the arena's script takes the hero to another world, or `FIGHT_LONGEST` has gone by.
+    /// Leaving the arena before the win is over too, with no win; so is an arena round's own loss once it has played
+    /// out the same way. The game over's page left ends it lost (`boss_trip_lost`).
     fn boss_trip_step(&mut self) {
-        let arena = match self.boss_trip.as_ref() {
-            Some(t) if !t.over => t.arena,
+        let (arena, fight) = match self.boss_trip.as_ref() {
+            Some(t) if !t.over => (t.arena, t.fight),
             _ => return,
         };
         let (mut beaten, mut fighting, mut dying) = (false, false, false);
@@ -3496,6 +4104,18 @@ impl Play {
                 Some(true) => beaten = true,
                 Some(false) if !c.held => fighting = true,
                 _ => {}
+            }
+        }
+        // The arena's own ending (part 55): a story flag, or the Meridell arena's result (read without taking it).
+        let mut lost = false;
+        match boss_win(fight) {
+            Win::Beaten | Win::Here => {}
+            Win::Flag(f) => {
+                (beaten, fighting) = (self.state.flag(f), false);
+            }
+            Win::Arena => {
+                let r = self.state.blackboard.get(&(1, 90)).copied();
+                (beaten, fighting, lost) = (r == Some(1), false, r == Some(-1));
             }
         }
         let left = self.world.pack != arena || self.job_pack().is_some_and(|p| p != arena);
@@ -3516,14 +4136,27 @@ impl Play {
             t.won = Some(t.ticks);
             t.settled = 0;
         }
+        if lost && t.ended.is_none() {
+            t.ended = Some(t.ticks);
+            t.settled = 0;
+        }
         t.settled = if quiet { t.settled + 1 } else { 0 };
-        t.over = match t.won {
+        t.over = match t.won.or(t.ended) {
             None => left,
             Some(w) => {
                 let since = t.ticks - w;
                 left || since >= FIGHT_LONGEST || t.settled >= FIGHT_SETTLE
             }
         };
+    }
+
+    /// The game over's page left within a boss fight (part 55): the fight is over, lost (main.rs takes up the game left
+    /// behind as it was when the fight began, with no reload or teardown). False outside a boss fight.
+    pub(super) fn boss_trip_lost(&mut self) -> bool {
+        let Some(t) = self.boss_trip.as_mut() else { return false };
+        t.lost = true;
+        t.over = true;
+        true
     }
 
     /// main.rs: this game, just made as the developer menu's fight for `start` (its arena with the story flags and
@@ -3535,8 +4168,27 @@ impl Play {
             self.take_session(&home);
         }
         let back = home.world.user_bosses.get(&start.piece).and_then(|b| b.back);
-        self.last_boss = format!("level editor: boss fight {} ({}) in {}", start.piece, BOSSES[start.boss].name, self.world.pack);
-        self.boss_trip = Some(Box::new(BossTrip { home, piece: start.piece, boss: start.boss, kit: start.kit, back, arena: self.world.pack, ticks: 0, won: None, settled: 0, over: false }));
+        self.last_boss = format!("level editor: boss fight {} ({}) in {}", start.piece, boss_name(start.fight), self.world.pack);
+        self.boss_trip = Some(Box::new(BossTrip {
+            home,
+            piece: start.piece,
+            fight: start.fight,
+            kit: start.kit,
+            back,
+            arena: self.world.pack,
+            ticks: 0,
+            won: None,
+            ended: None,
+            settled: 0,
+            over: false,
+            lost: false,
+        }));
+    }
+
+    /// Ticks into this game's boss fight, in its arena or (the Cloud Beast's) where it stands (None: none runs), for
+    /// the trace's fight driver.
+    pub fn fight_ticks(&self) -> Option<u32> {
+        self.boss_trip.as_ref().map(|t| t.ticks).or_else(|| self.user_cloud.filter(|u| u.fighting).map(|u| u.ticks))
     }
 
     /// Whether this game is a boss fight that is over (main.rs then takes up the game left behind).
@@ -3546,7 +4198,10 @@ impl Play {
 
     /// main.rs: the boss fight over, the game left behind goes on, with the fight's quests and options, and without
     /// `kit` the hero's things as they are now. Won, the boss is beaten for good in this saved game, the hero is put
-    /// on its `back` point (if it has one) and its `defeat` events run. A movie the fight's ending queued still plays.
+    /// on its `back` point (if it has one) and its `defeat` and `won` events run. A movie the fight's ending queued
+    /// still plays. Not won, its `lost` events run (part 55); lost by the game over, the hero comes back as the fight
+    /// began (the page's Continue, which here takes up the game left behind). An arena round's ending (won or lost)
+    /// brings him back with full health, as the arena's town does on his return (SPEC-0045 1023, the arena return).
     pub fn end_boss_trip(&mut self) -> Option<Play> {
         let t = *self.boss_trip.take()?;
         let mut home = t.home;
@@ -3556,10 +4211,15 @@ impl Play {
         home.options = self.options;
         home.cheats = self.cheats;
         home.progress = std::mem::take(&mut self.progress);
-        if !t.kit {
+        if !t.kit && !t.lost {
             home.take_session(self);
         }
-        home.state.movie_queue.append(&mut self.state.movie_queue);
+        if boss_win(t.fight) == Win::Arena && (t.won.is_some() || t.ended.is_some()) {
+            home.player.hero_hp = home.player.hero_max;
+        }
+        if !t.lost {
+            home.state.movie_queue.append(&mut self.state.movie_queue);
+        }
         home.fade.fade_in([0; 3], FIGHT_FADE_IN);
         if let Some(won) = t.won {
             home.progress.ran.insert((home.edit_pack(), t.piece));
@@ -3567,6 +4227,7 @@ impl Play {
                 a.hidden = true;
             }
             home.happened.push(Happening::Defeat(t.piece));
+            home.happened.push(Happening::Won(t.piece));
             match t.back {
                 Some(0) => home.arrive_entry(0),
                 Some(n) => {
@@ -3574,9 +4235,17 @@ impl Play {
                 }
                 None => {}
             }
-            home.last_boss = format!("level editor: boss fight {} ({}) won on its tick {won}", t.piece, BOSSES[t.boss].name);
+            home.last_boss = format!("level editor: boss fight {} ({}) won on its tick {won}", t.piece, boss_name(t.fight));
         } else {
-            home.last_boss = format!("level editor: boss fight {} ({}) left after {} ticks, not won", t.piece, BOSSES[t.boss].name, t.ticks);
+            home.happened.push(Happening::Lost(t.piece));
+            let how = if t.lost {
+                "lost (the game over)"
+            } else if t.ended.is_some() {
+                "lost (the arena's own loss)"
+            } else {
+                "not won"
+            };
+            home.last_boss = format!("level editor: boss fight {} ({}) left after {} ticks, {how}", t.piece, boss_name(t.fight), t.ticks);
         }
         if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
             println!("      {}", home.last_boss);
@@ -3735,12 +4404,13 @@ impl Play {
     pub fn fight_report(&self) -> String {
         match &self.boss_trip {
             Some(t) => format!(
-                "boss fight {} ({}) in world {}: tick {}, {}, quiet {} ticks{} | {}",
+                "boss fight {} ({}, {}) in world {}: tick {}, {}, quiet {} ticks{} | {}",
                 t.piece,
-                BOSSES[t.boss].name,
+                boss_name(t.fight),
+                PIECE_FIGHTS.get(t.fight as usize).map_or("?", |f| f.word),
                 t.arena,
                 t.ticks,
-                t.won.map_or("not won".to_string(), |w| format!("won on tick {w}")),
+                t.won.map_or_else(|| t.ended.map_or("not won".to_string(), |e| format!("lost on tick {e} (the arena's result)")), |w| format!("won on tick {w}")),
                 t.settled,
                 if t.over { ", over" } else { "" },
                 self.diag_scene_report()
@@ -3748,7 +4418,15 @@ impl Play {
             None => {
                 let pack = self.edit_pack();
                 let beaten: Vec<u32> = self.world.user_bosses.keys().copied().filter(|&id| self.progress.ran.contains(&(pack, id))).collect();
-                format!("no boss fight; world {pack} has bosses {:?}, beaten {beaten:?}; {}", self.world.user_bosses.keys().collect::<Vec<_>>(), self.last_boss)
+                // The Cloud Beast's fight runs here (part 55).
+                let cloud = match self.user_cloud {
+                    Some(u) => {
+                        let hp = self.characters.iter().find(|c| c.pack == u.pack && c.slot == CLOUD_SLOT && c.cloud.is_some()).map(|c| c.hp);
+                        format!("; Cloud Beast {}: {}, tick {}, hp {hp:?}", u.piece, if u.fighting { "fighting" } else if u.won.is_some() { "beaten" } else { "standing" }, u.ticks)
+                    }
+                    None => String::new(),
+                };
+                format!("no boss fight; world {pack} has bosses {:?}, beaten {beaten:?}{cloud}; {}", self.world.user_bosses.keys().collect::<Vec<_>>(), self.last_boss)
             }
         }
     }
@@ -3761,11 +4439,25 @@ mod tests {
     #[test]
     fn every_boss_fight_has_its_fight_and_its_look() {
         for (k, word) in le::BOSS_FIGHTS.iter().enumerate() {
-            assert_eq!(BOSS_TABLE[k].0, *word);
-            assert!(boss_fight_of(k as u32).is_some(), "{word} has no developer fight");
-            assert!(boss_look(k as u32).is_some());
+            assert_eq!(PIECE_FIGHTS[k].word, *word);
+            // Fought where it stands, or in an arena; with a look, or the Cloud Beast's stand-in body.
+            assert_eq!(boss_start(k as u32).is_none(), le::boss_fought_here(k as u32), "{word}");
+            assert_eq!(boss_look(k as u32).is_none(), le::boss_fought_here(k as u32), "{word}");
+            assert_eq!(boss_win(k as u32) == Win::Here, le::boss_fought_here(k as u32), "{word}");
+            if let Arena::Menu(name) = PIECE_FIGHTS[k].arena {
+                assert_eq!(boss_start(k as u32).map(|b| b.name), Some(name), "{word} has no developer fight");
+            }
         }
-        assert_eq!(BOSS_TABLE.len(), le::BOSS_FIGHTS.len());
+        assert_eq!(PIECE_FIGHTS.len(), le::BOSS_FIGHTS.len());
+        assert!(le::boss_fought_here(BOSS_CLOUD));
+        // The arena rounds: the ranks of the rounds before each, so its Init picks that round.
+        for r in 0..5u32 {
+            let k = le::BOSS_FIGHTS.iter().position(|w| *w == format!("arena{}", r + 1)).unwrap() as u32;
+            let b = boss_start(k).unwrap();
+            assert_eq!((b.pack, b.flags.len() as u32), (1176, r));
+            assert!(b.flags.iter().zip(381..).all(|(f, want)| *f == want));
+            assert_eq!(boss_look(k), Some(le::Thing::Character { region: 1179 + r, ordinal: 0 }));
+        }
     }
 
     #[test]

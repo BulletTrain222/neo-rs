@@ -26,8 +26,9 @@ const SNAP: f32 = 0.05;
 /// What the Timeline's clicks hit.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum TlHit {
-    /// The bottom's tabs: the Project (false) or the Timeline (true).
+    /// The bottom's tabs: the Project (false) or the Timeline (true); and the flag browser's (part 49).
     Tab(bool),
+    FlagsTab,
     Play,
     Stop,
     Ruler,
@@ -203,18 +204,19 @@ fn lighter(c: Color) -> Color {
     Color::srgb((s.red + 0.15).min(1.0), (s.green + 0.15).min(1.0), (s.blue + 0.15).min(1.0))
 }
 
-/// The bottom's two tabs, the Project's and the Timeline's (`timeline`: the Timeline's is in front).
-fn tabs_in(s: &mut ChildSpawnerCommands, timeline: bool) {
+/// The bottom's tabs, the Project's, the Timeline's and the flag browser's (`front`: 0, 1 or 2 is in front).
+pub(crate) fn tabs_in(s: &mut ChildSpawnerCommands, front: u8) {
     s.spawn(Node { height: px(TAB_H), flex_direction: FlexDirection::Row, align_items: AlignItems::FlexEnd, ..default() }).with_children(|r| {
-        for (title, on) in [("Project", false), ("Timeline", true)] {
+        for (k, (title, hit)) in [("Project", TlHit::Tab(false)), ("Timeline", TlHit::Tab(true)), ("Flags", TlHit::FlagsTab)].into_iter().enumerate() {
+            let on = k as u8 == front;
             r.spawn((
                 Node { height: px(TAB_H - 3.0), padding: UiRect::horizontal(px(12)), align_items: AlignItems::Center, ..default() },
-                BackgroundColor(if on == timeline { TAB } else { STRIP }),
-                Hit::Tl(TlHit::Tab(on)),
-                TlPart::Button(TlHit::Tab(on)),
+                BackgroundColor(if on { TAB } else { STRIP }),
+                Hit::Tl(hit),
+                TlPart::Button(hit),
             ))
             .with_children(|t| {
-                t.spawn((Text::new(title), font(12.0), TextColor(if on == timeline { TEXT } else { DIM }), TextLayout::no_wrap()));
+                t.spawn((Text::new(title), font(12.0), TextColor(if on { TEXT } else { DIM }), TextLayout::no_wrap()));
             });
         }
     });
@@ -222,7 +224,7 @@ fn tabs_in(s: &mut ChildSpawnerCommands, timeline: bool) {
 
 /// The Project's tab strip, with the Timeline's tab beside its own.
 pub(crate) fn project_tabs(ui: &mut ChildSpawnerCommands) {
-    ui.spawn((Node { height: px(TAB_H), flex_shrink: 0.0, flex_direction: FlexDirection::Row, align_items: AlignItems::FlexEnd, ..default() }, BackgroundColor(STRIP))).with_children(|s| tabs_in(s, false));
+    ui.spawn((Node { height: px(TAB_H), flex_shrink: 0.0, flex_direction: FlexDirection::Row, align_items: AlignItems::FlexEnd, ..default() }, BackgroundColor(STRIP))).with_children(|s| tabs_in(s, 0));
 }
 
 fn tl_button(r: &mut ChildSpawnerCommands, label: &str, hit: TlHit, txt: Option<TlText>) {
@@ -269,7 +271,7 @@ pub(crate) fn spawn(commands: &mut Commands) {
         .with_children(|p| {
             // The tabs; the event's name, Play and Stop, and the time.
             p.spawn((Node { height: px(TAB_H), flex_shrink: 0.0, flex_direction: FlexDirection::Row, align_items: AlignItems::FlexEnd, justify_content: JustifyContent::SpaceBetween, ..default() }, BackgroundColor(STRIP))).with_children(|s| {
-                tabs_in(s, true);
+                tabs_in(s, 1);
                 s.spawn(Node { height: px(TAB_H), align_items: AlignItems::Center, column_gap: px(6), padding: UiRect::right(px(6)), ..default() }).with_children(|r| {
                     r.spawn((Text::default(), font(12.0), TextColor(DIM), TextLayout::no_wrap(), TlText::Title));
                     tl_button(r, "Play", TlHit::Play, Some(TlText::Play));
@@ -445,6 +447,11 @@ pub fn tl_input(mouse: Res<ButtonInput<MouseButton>>, time: Res<Time<bevy::time:
     if mouse.just_pressed(MouseButton::Left) {
         if let Some(Hit::Tl(TlHit::Tab(on))) = ui.under {
             ed.tl.shown = on;
+            ed.fl.shown = false;
+        }
+        if let Some(Hit::Tl(TlHit::FlagsTab)) = ui.under {
+            ed.tl.shown = false;
+            ed.fl.shown = true;
         }
     }
     let event = picked_event(ed).map(|(id, _)| id);
@@ -604,7 +611,7 @@ pub fn tl_show(
     let play = &play.play;
     let tl = &ed.tl;
     for (mut node, mut vis) in &mut project {
-        let (d, v) = if tl.shown { (Display::None, Visibility::Hidden) } else { (Display::Flex, Visibility::Inherited) };
+        let (d, v) = if tl.shown || ed.fl.shown { (Display::None, Visibility::Hidden) } else { (Display::Flex, Visibility::Inherited) };
         if node.display != d {
             node.display = d;
         }
@@ -671,9 +678,10 @@ pub fn tl_show(
             }
             TlPart::Button(h) => {
                 colour = Some(match h {
-                    TlHit::Tab(on) if on == tl.shown => TAB,
-                    TlHit::Tab(_) if hover(h) => BUTTON,
-                    TlHit::Tab(_) => STRIP,
+                    TlHit::Tab(on) if on == tl.shown && !ed.fl.shown => TAB,
+                    TlHit::FlagsTab if ed.fl.shown => TAB,
+                    TlHit::Tab(_) | TlHit::FlagsTab if hover(h) => BUTTON,
+                    TlHit::Tab(_) | TlHit::FlagsTab => STRIP,
                     TlHit::Play if tl.playing => BUTTON_ON,
                     _ if hover(h) => BUTTON_HOVER,
                     _ => BUTTON,
