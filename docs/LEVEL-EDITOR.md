@@ -1014,7 +1014,21 @@ names a piece. `music KEY` (a user's world) is a disc world's music record's key
      `NEOPETS_TRACE_MUSIC`.
    Verified: sim tests (the zone and the actions read, written and checked, the names file, the guide's examples), scripts/scenarios.py "music and sounds of the user's" (the world's music, a zone's music 18 and an off zone's fade as the hero is put in them, the world's back, an event's music 6 and `music back`; stingers 2 and 7 asked for, 5 refused while 2 plays; a main-bank sound and one of bank 416; loop 4 of bank 426 on and stopped, and point 1's waterfall stopped and brought back, as the cue engine's voices show), "editor sound list" (names given, removed and kept; the Sounds folder's named tiles first; one renamed from the search box; a sound's bank read for the preview; the music the sounds report shows), pictures of the naming, the Sounds folder, an event's sound actions and a music zone, `--level-catalog bank` (144 banks), `--level-check` of good and broken levels.
    Not verified: anything by ear (the hidden windows are silent; the user listens by hand), an off zone's fade length (about 4.7 s here against the stop row's 3.6 s), stinger 4's 40 s from an event, other banks when a world's creatures fill every slot, talk-node music and sound actions in play, the folder's tiles named, played and dragged by hand.
-42. **Later:** the roadmap's parts 42 to 58 (approved 2026-12-09) are in docs/EDITOR-ROADMAP.md.
+42. **Navigation mesh** (roadmap part 42, built 2026-12-10; the mesh is this build's own, made from the user's pieces,
+   not the disc's; the walking on it is the game's, SPEC-0056 on meshes of SPEC-0018's form).
+   - **What makes it:** in a user's flat world, whenever its pieces change: the floor, hills and sculpted ground (up
+     to about 30 degrees), rocks (their tops and tunnels), and the tops of solids and steps reached by ramps, steps or
+     a rise under 0.55; less a unit round walls, half a unit back from drops, steep slopes and deep water, and
+     anywhere with under 3.5 of headroom. A box top with no way up is a mesh of its own. It is made on a thread
+     (milliseconds for a small world, about a second at most) and shared by the editor and play.
+   - **What it gives:** townsfolk and enemies walk by it as on a disc world's mesh: round walls, through gaps, over
+     hills and up ramps onto solids; a scripted `walk` gets there.
+   - **In the editor:** the Scene bar's Nav draws the meshes, a colour each.
+   - **Tools:** `--level-check` warns of a walk or walking path with no way to its point; the script words `nav`,
+     `nav on|off`, `nav at`, `nav route`, `nav walkers`.
+   Verified: sim tests (navbuild.rs, 15, among them a walker routed through a maze and a rock tunnel walked through), scripts/scenarios.py "navigation mesh of the user's" (Lucy routed through both gaps of a walled maze, over a hill, never in a wall, up a ramp onto a box top at 2.00), `--level-check` warnings for unreachable and in-wall points, and pictures of the mesh and the walk.
+   Not verified: worlds on a disc world's land (they keep its meshes, without the user's solids, rocks or cuts); added models' walls and floors; flying meshes; stacked floors in play; ways under 4 to 5 wide; enemies traced in a user's world; Nav clicked by hand.
+43. **Later:** the roadmap's parts 43 to 58 (approved 2026-12-09) are in docs/EDITOR-ROADMAP.md.
 
 ## Toward the whole game
 
@@ -1025,7 +1039,7 @@ able to recreate the whole game within the editor." What the editor has, against
 | A disc world has | The editor now | Still to build |
 |---|---|---|
 | Its scenery (one big model) | moves and hides pieces of a disc world's own; places any disc model (solid when it has walls and floors of its own); hills, dips, pits and water in the user's worlds; cliffs, caves, tunnels and ground steps there; ground paint and layers in six looks or any disc world's ground textures, blended | rock only in the user's own worlds; textures on rock and on disc worlds' own ground |
-| Floors and walls (its ground grid and wall lines) | boxes, ramps, cylinders and steps, drawn or invisible; cuts that take out a disc level's own floors and walls, and with options its placed objects' and its boxes and flat walls (a pit where nothing is under) | the enemies' walking over cut floors and rock (their navigation mesh is the level's) |
+| Floors and walls (its ground grid and wall lines) | boxes, ramps, cylinders and steps, drawn or invisible; cuts that take out a disc level's own floors and walls, and with options its placed objects' and its boxes and flat walls (a pit where nothing is under) | in a world on a disc level's land, walking over the user's solids, rock and cut floors (they walk the level's own mesh); flyers' meshes |
 | Characters on placements (townsfolk, enemies, bosses) with the game's AI | any character from the disc, the game's own AI and patrols, walking paths; the level's own townsfolk talked to from events (by name); enemies that wait underground and come up (the game's emerge); the disc's ten boss fights, each in its own arena (a boss piece) | the eight bosses not tried yet; a boss fought in the user's own scenery (now the fight is in its arena) |
 | Items, chests, breakables | item pickups; chests (any of the disc's, opened by the game's rule), locked with a key item or sealed by an element as the game's are; breakables (any of the disc's, broken by the game's rules), chained as the game's switch groups are; a chest's own cameras, or the user's | sealed-chest cameras tried on the disc |
 | Doors and travel between worlds, entry records | doors (the game's prompt, fade and trip); warp and go events; trips to the disc's worlds load as the game's door replacement does, spinner and all | a trip to an interior tried |

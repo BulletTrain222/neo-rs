@@ -208,7 +208,7 @@ Status: built 2026-12-10 (docs/LEVEL-EDITOR.md part 41: `musiczone`; `music KEY|
 - **Checked by:** traces of the music changing and sounds starting and stopping; the user listens once by hand.
 
 ### 42. Navigation mesh for the user's worlds (world building)
-Status: to do.
+Status: built 2026-12-10 (docs/LEVEL-EDITOR.md part 42: the user's flat world's walking meshes made from its floor, hills, sculpted ground, rocks, solids and ramps whenever they change, walked by the game's navigation step; the Scene bar's Nav; `--level-check` of walks with no way; the `nav` script words). Not verified: worlds on a disc world's land (they keep its meshes), added models' walls, flyers' meshes, enemies traced on a user's mesh.
 
 - **The mesh.** The user's flat or sculpted world gets a navigation mesh, built when the user saves from:
   - its floor and terrain;
