@@ -81,6 +81,10 @@ impl Play {
                 run.on = true;
             }
             run.live.retain(|h| self.characters.iter().any(|c| c.id == *h && !Self::has_fallen(c)));
+            if trace && run.on && !run.done && self.ticks % 120 == 0 {
+                let kit = self.world.spawn_kits.contains_key(&(x.region, x.ordinal));
+                println!("      SPAWNER {id} wave {} made {} of {} live {:?} next {} kit {kit} on tick {}", run.wave, run.made, x.count, run.live, run.next, self.ticks);
+            }
             if run.on && !run.done {
                 if !self.world.spawn_kits.contains_key(&(x.region, x.ordinal)) {
                     if !run.asked {
@@ -130,10 +134,8 @@ impl Play {
     /// facing the hero and coming at him. None while its record hasn't arrived.
     fn spawn_one(&mut self, x: &le::Spawner, spawner: u32) -> Option<u64> {
         let (mut pl, model, anim, row, tuning) = self.world.spawn_kits.get(&(x.region, x.ordinal))?.clone();
-        let [w, h, d] = x.place.size;
-        let (u, v) = (self.rng.frange(-0.5, 0.5) * w, self.rng.frange(-0.5, 0.5) * d);
-        let [ax, _, az] = x.place.axes();
-        let p = [x.place.at[0] + ax[0] * u + az[0] * v, x.place.at[1], x.place.at[2] + ax[2] * u + az[2] * v];
+        let h = x.place.size[1];
+        let p = self.spawn_spot(x);
         let grounded = row.as_ref().is_none_or(|r| r.can_fly == 0);
         let y = if grounded { self.world.ground_at(p[0], p[2], p[1] + h).unwrap_or(p[1]) } else { p[1] };
         let hero = self.player.loco.position();
@@ -158,6 +160,24 @@ impl Play {
         }
         self.spawned_by.insert(id, (self.world.pack, spawner));
         Some(id)
+    }
+
+    /// Where spawner `x`'s next enemy comes: a random place in its area, one the world's walking mesh holds when the
+    /// world has one and some of the area is on it (part 58: enemies off the mesh stand where they come, as bandits
+    /// put in Meridell Village's river did), else the first place drawn.
+    fn spawn_spot(&mut self, x: &le::Spawner) -> [f32; 3] {
+        let [w, _, d] = x.place.size;
+        let [ax, _, az] = x.place.axes();
+        let mut first = None;
+        for _ in 0..16 {
+            let (u, v) = (self.rng.frange(-0.5, 0.5) * w, self.rng.frange(-0.5, 0.5) * d);
+            let p = [x.place.at[0] + ax[0] * u + az[0] * v, x.place.at[1], x.place.at[2] + ax[2] * u + az[2] * v];
+            if self.world.navmeshes.is_empty() || neopets_sim::navbuild::pick(&self.world.navmeshes, p).is_some() {
+                return p;
+            }
+            first.get_or_insert(p);
+        }
+        first.unwrap_or(x.place.at)
     }
 
     /// The spawned enemies that fell since the last tick drop their spawner's things (once each).

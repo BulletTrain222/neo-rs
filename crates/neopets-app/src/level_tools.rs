@@ -120,6 +120,18 @@ fn check(rest: &[String]) -> i32 {
             problems.push(le::Problem { line: lines.get(&id).copied().unwrap_or(0), error: false, message });
         }
     }
+    // Part 58: a user's world on a disc world's land, against that land's walking meshes (read from the disc).
+    if let Some(land) = edits.level.as_ref().and_then(|l| l.base).filter(|_| user) {
+        match land_meshes(land) {
+            Ok(meshes) => {
+                let lines = le::piece_lines(&text);
+                for (id, message) in neopets_sim::navbuild::walk_problems(&edits, &meshes) {
+                    problems.push(le::Problem { line: lines.get(&id).copied().unwrap_or(0), error: false, message: format!("{message} (world {land}'s land)") });
+                }
+            }
+            Err(e) => out!("(the walks and spawners weren't checked against world {land}'s walking mesh: {e})"),
+        }
+    }
     // A terrain layer's problem (part 40) is on its line.
     for p in problems.iter_mut().filter(|p| p.line == 0) {
         if let Some(n) = p.message.strip_prefix("layer ").and_then(|r| r.split_whitespace().next()) {
@@ -133,6 +145,21 @@ fn check(rest: &[String]) -> i32 {
     let errors = problems.iter().filter(|p| p.error).count();
     out!("{errors} errors, {} warnings. {}", problems.len() - errors, summary(&edits, pack));
     i32::from(errors > 0)
+}
+
+/// A disc world's walking meshes, read from the disc as the game reads them when the world loads.
+fn land_meshes(pack: u32) -> Result<Vec<neopets_sim::nav::NavMesh>, String> {
+    let root = std::env::current_dir().map_err(|e| e.to_string())?;
+    let iso = neopets_data::iso_path(&root, None)?;
+    let mut disc = neopets_data::Disc::open(&iso)?;
+    disc.verify_neopets()?;
+    let index = neopets_data::archive::ArchiveIndex::from_disc(&mut disc)?;
+    let bytes = index.read(&mut disc, pack)?;
+    let chain = neopets_data::resource::walk_chunks(&bytes, None)?;
+    Ok(neopets_data::navmesh::navmeshes(&bytes, &chain.chunks)
+        .into_iter()
+        .map(|m| neopets_sim::nav::NavMesh { kind: m.kind, triangles: m.triangles, neighbours: m.neighbours, table: m.table })
+        .collect())
 }
 
 /// `--campaign-check [FILE]`: the campaign's problems, by line (`neopets_sim::campaign::check`, with the user's worlds'

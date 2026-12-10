@@ -1210,7 +1210,12 @@ names a piece. `music KEY` (a user's world) is a disc world's music record's key
    - **In the editor:** the test Players (`players OP N`) and `{players}` in texts.
    - **Tools:** `--level-check` for `players`; the scenario "co-op and online with edits" runs a host and a joiner on this computer.
    Verified: sim and app tests; scripts/scenarios.py "co-op and online with edits" (a host and a joiner in hidden windows: the host's files across, player 2 sets off the host's events and the joiner sees what they did).
-58. **Later:** the roadmap's part 58 (approved 2026-12-09) is in docs/EDITOR-ROADMAP.md.
+58. **Rebuild a world** (roadmap part 58, built 2026-12-10; the land, characters, Buy prompt, two-choice question and enemies are the game's own; the rebuild, its fixes and checks are this build's own).
+   - **The rebuild:** Meridell Village (world 1023) made with the editor's files alone: a user's world on its land (`base 1023`); its townsfolk brought in by `--level-import 1023` (Sir Aldwin without `own`, so he stands); a stall (a counter, a shop with a keeper and four priced items, one of a single stock); a quest of three steps with markers and rewards; Sir Aldwin's conversation with a Yes/No choice and a second one that takes the sword's three pieces and starts the fight; an arrival cutscene (letterbox, two cameras, a glide, a look and a line); and two waves of three bandits on the road north of the river that end the quest.
+   - **Fixed:** `world open` and `--level-shot` of a world built on a disc world's land opened play, not the editor (the editor now waits for the land to arrive). A spawner's enemies come where the world's walking mesh reaches in its box (the first bandits came in the village's river and stood still). `--level-check` checks a `base` world's walks and spawners against its land's meshes, read from the disc, and warns of a spawner box no mesh reaches. It also warns of `cleared ID` without a wave moving a quest on at each of a spawner's waves.
+   - **Tools:** NEOPETS_TRACE_EVENTS prints a running spawner's SPAWNER line (its wave, how many came and stand, and when the next may come) every 2 seconds.
+   Verified: sim and app tests; scripts/scenarios.py "rebuild a world" (the editor opens on 91000, then the cutscene, the talk's Yes, the three pieces, the second talk, a Red Juppie bought for 25, two waves of three bandits come and fall, and the quest's end with its 100 NP), "an arena of the user's" and "navigation mesh of the user's"; pictures.
+   Not verified: by hand; walked between places (the script puts the hero there); in a window with sound; online. What the rebuild couldn't do is docs/EDITOR-ROADMAP.md's next roadmap (parts 59 to 63, not yet approved).
 
 ## Toward the whole game
 

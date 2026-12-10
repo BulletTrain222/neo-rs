@@ -1614,6 +1614,158 @@ shot private/shots/p56_house_inside.png
 }
 
 
+# Part 58, the rebuild (docs/EDITOR-ROADMAP.md part 58): Meridell Village's land and its townsfolk brought in by
+# `--level-import 1023` (Sir Aldwin then made to stand, without `own`), and with the editor's own pieces a stall (a
+# counter, four priced items and a keeper), a quest of three steps, Sir Aldwin's conversation with a choice, an
+# arrival cutscene and two waves of bandits on the north road (across the river, on the land's walking mesh).
+REBUILD_LEVEL = (
+    'name "World 1 (Meridell Village)"\n'
+    'ground grass\n'
+    'sky 1\n'
+    'base 1023\n'
+    'music 1320\n'
+    'start at -23.155369 27.524612 533.1708\n'
+    'add 1 character 1026 0 at 18.874529 27.62371 603.05743 turn -90.5 0 0 own\n'
+    'add 2 character 1026 1 at 18.418398 27.62371 615.3174 turn -93 0 0 own\n'
+    'add 3 character 1026 2 at -24.979399 27.515724 743.69836 turn 173 0 0 own\n'
+    'add 4 character 1026 3 at -109.74916 27.504251 540.28577 turn -13.9 0 0 own\n'
+    'add 5 character 1026 5 at 106.274445 27.518192 394.75586 turn -88.4 0 0 own\n'
+    'add 6 character 1031 0 at -109.075264 27.506184 529.80316 turn 180 0 0\n'
+    'add 7 character 1031 1 at -94.50009 27.527842 618.6927 turn 91 0 0 own\n'
+    'add 8 character 1032 0 at -24.933187 24.658688 628.47656 turn 179.3 0 0 own\n'
+    'add 9 character 1032 1 at -149.24634 33.125015 667.505 turn -113.7 0 0 own\n'
+    'add 10 item 40 at -35.70717 36.657326 512.37756\n'
+    'add 11 item 41 at 1.2854494 45.57813 517.11914 turn -43.9 0 0\n'
+    'add 12 item 43 at -8.454188 36.705 550.0041 turn 60.2 0 0\n'
+    'solid 13 box at -60 27.47 560 size 9 1 2.5\n'
+    'shop 14 keeper 19 at -60 27.47 560 size 11 4 6\n'
+    'add 15 item 150 at -63 28.47 560 price 25\n'
+    'add 16 item 146 at -61 28.47 560 price 60\n'
+    'add 17 item 50 at -59 28.47 560 price 150\n'
+    'add 18 item 106 at -57 28.47 560 price 200 stock 1\n'
+    'add 19 character 1032 0 at -60 27.47 562.5 turn 180 0 0\n'
+    'name 19 "Stall keeper"\n'
+    'spawner 20 character 772 3 count 3 alive 2 waves 2 off money 10 stays at 40 27.5 410 size 24 6 24\n'
+    'quest 21 "The broken sword" about "Sir Aldwin\'s sword lies in pieces about the village." reward money 100 at -95 27.5 549\n'
+    'step 21 1 "Find the blade, the guard and the tip ({pieces}/3)" marker 11\n'
+    'step 21 2 "Take the pieces to Sir Aldwin" marker 6\n'
+    'step 21 3 "Drive the bandits from the north road" marker 22 reward item 106\n'
+    'point 22 at 40 27.5 410 turn 180 0 0\n'
+    'talk 23 6 if quest "The broken sword" new\n'
+    'node 23 1 "Sir Aldwin" "Bandits broke my sword and scattered the pieces about the village." then 2\n'
+    'node 23 2 "Sir Aldwin" "Will you find them for me?" ask "Yes" 3 "Not now" 4\n'
+    'node 23 3 "Sir Aldwin" "My thanks! Look for the blade, the guard and the tip." do step "The broken sword" 1\n'
+    'node 23 4 "Sir Aldwin" "Come back if you change your mind."\n'
+    'talk 24 6 if step "The broken sword" = 2\n'
+    'node 24 1 "Sir Aldwin" "You found them all! Now drive those bandits off the north road." do take 40 1; take 41 1; take 43 1; step "The broken sword" next; spawn 20\n'
+    'camera 26 at -23 60 500 turn 0 35 0\n'
+    'camera 27 fov 40 at -80 33 545 turn -135 10 0\n'
+    'event 25 enter once ever do letterbox on 0.5 wait; camera 26; text "Meridell Village"; glide 27 3; camera 27 look 6; say "Sir Aldwin" "You there! A word, if you please."; letterbox off 0.5; camera off\n'
+    'event 28 pickup 10 do add pieces 1\n'
+    'event 29 pickup 11 do add pieces 1\n'
+    'event 30 pickup 12 do add pieces 1\n'
+    'event 31 when if value pieces >= 3 and step "The broken sword" = 1 do step "The broken sword" next\n'
+    'event 32 bought 14 do say "Stall keeper" "Thank you kindly!"\n'
+    'event 33 cleared 20 2 do step "The broken sword" next; text "The north road is safe again."'
+)
+TEST_LEVELS['rebuild'] = {91000: REBUILD_LEVEL}
+EDITOR_SCRIPTS['rebuild'] = '''world open 91000
+wait 2
+hierarchy
+play
+wait 3
+pad SQUARE
+wait 5
+pad SQUARE
+wait 2
+hero to -109 28 526.5
+wait 1
+pad SQUARE
+wait 4
+pad SQUARE
+wait 3
+pad CIRCLE
+wait 4
+pad SQUARE
+wait 2
+log after the first talk
+quests
+hero to -35.7 40 512.4
+wait 2
+pad SQUARE
+wait 1.5
+hero to 1.3 50 517.1
+wait 2
+pad SQUARE
+wait 1.5
+hero to -8.5 40 550
+wait 2
+pad SQUARE
+wait 3
+log after the pieces
+quests
+hero to -109 28 526.5
+wait 1
+pad SQUARE
+wait 4
+pad SQUARE
+wait 2
+log after the second talk
+quests
+np 500
+hero to -63 28 556.5
+wait 1.5
+pad SQUARE
+wait 3
+pad SQUARE
+wait 1
+np
+god
+hero to 40 28 412
+wait 7
+defeat
+wait 4
+defeat
+log wave 1 down
+quests
+wait 7
+defeat
+wait 4
+defeat
+wait 3
+shot private/shots/p58_rebuild.png
+pad SQUARE
+wait 2
+log at the end
+quests
+np
+'''
+
+
+def village_rebuilt(out):
+    """Part 58: the world on Meridell Village's land opens in the editor (its Hierarchy's world row); played, Sir
+    Aldwin's Yes starts the quest, the three sword pieces move it on, his second talk takes them and starts the
+    bandits, the stall sells a Red Juppie for 25, the spawner's two waves of three come on the land's walking mesh and
+    fall, and the second wave's end completes the quest with its 100 NP."""
+    if not re.search(r'script: row 0 world 91000 ', out):
+        return "the editor didn't open on world 91000 (no Hierarchy world row)"
+    steps = re.findall(r'script: quest "The broken sword" (under way step \d|done step \d)', out)
+    want = ['under way step 1', 'under way step 2', 'under way step 3', 'under way step 3', 'done step 4']
+    if steps != want:
+        return f'the quest went {steps}, not {want}'
+    # The bandits drop 10 NP each where they fall: the hero may pick some up by the end.
+    nps = re.findall(r'script: (\d+) NP', out)
+    if nps[:2] != ['500', '475'] or len(nps) != 3 or int(nps[2]) not in range(575, 636, 10):
+        return f"the NeoPoints went {nps}, not 500, 475 (a Red Juppie bought) and 575 (the quest's 100) with any of the bandits' 10s picked up"
+    spawned = re.findall(r'SPAWN 20 wave (\d) enemy (\d)', out)
+    if sorted(spawned) != [(w, e) for w in '12' for e in '123']:
+        return f'the bandits that came were {spawned}, not three in each of two waves'
+    if 'CLEARED 20 wave 2 of 2' not in out:
+        return "the spawner's second wave was never cleared"
+    return None
+
+
+
 def campaign_played(out):
     """Part 51: the map picture saved and the world's map page with its icons, the title offering the campaign and its
     New Game starting it in world 91000 at point 1 with its flag, value and items, an area exit to world 91001's point 5,
@@ -3496,6 +3648,7 @@ SCENARIOS = [
     ("puzzles of the user's: a block pushed onto a plate, a switch struck, a statue turned and the gate they open walked through (roadmap part 53)", "SPEC-0048 Movable blocks (the grab, the push of L = 0.5 S, the footprint step with the block's room as its patch) and its moving-rectangle volume contacts (kind 4: the hero's and a block's), SPEC-0041 1353 (the statue's turn, its hold and its test vector: 270 is on after two presses); the pieces, the switches' gate and its mover are this build's own level editor (docs/EDITOR-ROADMAP.md part 53)", 1500, 909, ['--give', '98'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'puzzles'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_BLOCK': '1', 'NEOPETS_TRACE_PUZZLES': '1', 'NEOPETS_TRACE_PLACE': '10:0,19;140:0,7.8;700:6,2.6;800:-6,2.3;1150:0,19', 'NEOPETS_TRACE_FACE': '10:0,30;140:0,10;700:6,4;800:-6,4;1150:0,30', 'NEOPETS_TRACE_STICK': '12:1,0;120:0,0;170:1,0;600:0,0;1160:1,0;1300:0,0', 'NEOPETS_TRACE_SQUARE': '160,640,820,900', 'NEOPETS_TRACE_ATTACK': '720'}, puzzles_solved),
     ("building kits of the user's: the hero walks into a house of one disc world's kit pieces through its door gap and is stopped by its back and side walls inside, and by a wall from outside (roadmap part 56)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 56; the kit pieces are a disc world's scenery grouped by their shapes, each made solid by a box round it: not in the original game)", 900, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'kits'), 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_PLACE': f"30:0,-14;630:{-kit_house()[1]['side_out'] - 8:.2f},0", 'NEOPETS_TRACE_TOWARD': '31:0,40;330:40,0'}, kit_house_walked),
     ("building kits in the editor: the Project's kits read, a kit wall snapping end to end, corner to corner after a quarter turn, back after a small drag and not with kit snapping off, and one placed from the Walls folder solid and square (roadmap part 56)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 56; the kits, their snap points and the snapping are this build's own)", 0, 91001, ['--level-script', 'kits'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'kits')}, kits_snapped),
+    ("rebuild a world (roadmap part 58): Meridell Village's land and townsfolk with a stall, a three-step quest, a conversation with a choice, an arrival cutscene and two waves of bandits, all made in the editor's files, played through from the editor to the quest's end", "this build's own level editor (docs/EDITOR-ROADMAP.md part 58) on the game's own land and characters (SPEC-0006, SPEC-0018, SPEC-0028), its Buy prompt and rules (SPEC-0050 section 3), its two-choice question (SPEC-0022 G7), its enemies (SPEC-0029)", 0, 91000, ['--level-script', 'rebuild'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'rebuild'), 'NEOPETS_TRACE_EVENTS': '1'}, village_rebuilt),
 ]
 
 # Part 55: every fight the boss piece offers, lost then won from a user's world (`boss_level`): the first fight's hero

@@ -10005,6 +10005,16 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
             Trigger::Cleared { id: t, wave: Some(w) } if matches!(edits.pieces.get(&t), Some(Piece::Spawner(x)) if w > x.waves) => {
                 warn(&mut out, id, format!("event {id} waits for wave {w} of spawner {t}, which has only {} (waves N on its line)", match edits.pieces.get(&t) { Some(Piece::Spawner(x)) => x.waves, _ => 0 }))
             }
+            // Part 58: `cleared ID` runs at each wave's end, so a quest it moves on moves on after the first wave.
+            Trigger::Cleared { id: t, wave: None }
+                if matches!(edits.pieces.get(&t), Some(Piece::Spawner(x)) if x.waves > 1) && e.actions.iter().any(|a| matches!(a, Action::Step { .. } | Action::Done(_))) =>
+            {
+                let n = match edits.pieces.get(&t) {
+                    Some(Piece::Spawner(x)) => x.waves,
+                    _ => 0,
+                };
+                warn(&mut out, id, format!("event {id} moves a quest on at the end of each of spawner {t}'s {n} waves (cleared {t} runs after every wave); for the end of the fight write cleared {t} {n}"))
+            }
             Trigger::Bought(Some(t)) if !is(t, &["shop"]) && !matches!(edits.pieces.get(&t), Some(Piece::Added(a)) if a.sale.is_some()) => {
                 if is(t, &["item"]) {
                     err(&mut out, id, format!("event {id} waits for item {t} to be bought, but it has no price (price P on its line), so it is picked up, not bought"))
@@ -10759,6 +10769,8 @@ add 1 item 98
 spawner 2 character 1101 2 waves 2
 event 3 cleared 1 do spawn 1
 event 4 cleared 2 5 if alive 1 > 0 and hp 2 > 0 do heal
+event 5 cleared 2 do step \"Road\" next
+event 6 cleared 2 2 do done \"Road\"
 ";
         let (_, problems) = check(bad, 91000, true);
         let said = |p: &str| problems.iter().any(|q| q.message.contains(p));
@@ -10767,6 +10779,9 @@ event 4 cleared 2 5 if alive 1 > 0 and hp 2 > 0 do heal
         assert!(said("wave 5 of spawner 2, which has only 2"), "{problems:?}");
         assert!(said("event 4 tests the health of 2"), "{problems:?}");
         assert!(said("event 4 counts the standing enemies of 1"), "{problems:?}");
+        // A quest moved on by each wave's end, and not by the last one's.
+        assert!(said("event 5 moves a quest on at the end of each of spawner 2's 2 waves"), "{problems:?}");
+        assert!(!said("event 6 moves a quest on"), "{problems:?}");
         // Wrong words.
         for bad in ["add 1 item 98 drop 5", "add 1 character 1 1 drop 5 0", "add 1 character 1 1 alarm 255", "spawner 1 1101 2", "spawner 1 character 1101 2 count 0", "spawner 1 character 1101 2 alive 16", "spawner 1 character 1101 2 waves 21", "event 1 cleared 2 0 do heal", "event 1 enter if alive 2 do heal"] {
             let (_, errors) = Edits::parse(&format!("neo-rs level 1\n{bad}\n"));

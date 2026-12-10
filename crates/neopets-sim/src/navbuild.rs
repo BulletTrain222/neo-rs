@@ -999,6 +999,7 @@ pub fn height_at(m: &NavMesh, t: usize, x: f32, z: f32) -> f32 {
 /// Where a level's characters would walk with no way there on its meshes: for each a piece's id (the event with the
 /// walk, or the walking path) and what is wrong. A character's walks start where it is added, or where an event puts
 /// or moves it; a walk goes wrong when no mesh holds its point, or when none of those starts is on the mesh that does.
+/// A spawner goes wrong when no mesh holds any of its area.
 pub fn walk_problems(edits: &Edits, meshes: &[NavMesh]) -> Vec<(u32, String)> {
     let point = |id: u32| match edits.pieces.get(&id) {
         Some(Piece::Point(p)) => Some(p.place.at),
@@ -1042,6 +1043,18 @@ pub fn walk_problems(edits: &Edits, meshes: &[NavMesh]) -> Vec<(u32, String)> {
                 let w = a.walks.unwrap_or(0);
                 if let Some(k) = path.world_points().iter().position(|&q| !reaches(id, q)) {
                     out.push((w, format!("character {id} walks path {w}, whose point {} is off its walking mesh or has no way to it", k + 1)));
+                }
+            }
+            // Part 58: a spawner's enemies come on the walking mesh where its area has some (play/encounter.rs), so an
+            // area none of it reaches brings enemies that stand where they come, as the bandits put in Meridell
+            // Village's river did.
+            Piece::Spawner(x) => {
+                let [w, _, d] = x.place.size;
+                let [ax, _, az] = x.place.axes();
+                let at = x.place.at;
+                let grid = (0..5).flat_map(|i| (0..5).map(move |j| ((i as f32 / 4.0 - 0.5) * w, (j as f32 / 4.0 - 0.5) * d)));
+                if !grid.map(|(u, v)| [at[0] + ax[0] * u + az[0] * v, at[1], at[2] + ax[2] * u + az[2] * v]).any(on_any) {
+                    out.push((id, format!("spawner {id}'s area is off the walking mesh (in or by a solid, in deep water, off the land or where its walkers don't go), so its enemies can't walk from where they come")));
                 }
             }
             _ => {}
@@ -1376,6 +1389,18 @@ mod tests {
         assert_eq!(found.len(), 2, "{found:?}");
         assert!(found.iter().any(|(id, m)| *id == 9 && m.starts_with("walk 1 3: there is no way")), "{found:?}");
         assert!(found.iter().any(|(id, m)| *id == 9 && m.starts_with("walk 1 5: point 5 is off")), "{found:?}");
+    }
+
+    #[test]
+    fn a_spawner_off_the_walking_mesh_is_found() {
+        // Spawner 1 on open ground, spawner 2 off the land (it ends 40 from the middle), spawner 3 half on it.
+        let text = "neo-rs level 1\nspawner 1 character 772 3 at -20 0 20 size 6 4 6\nspawner 2 character 772 3 at 70 0 70 size 6 4 6\nspawner 3 character 772 3 at 40 0 0 size 20 4 6\n";
+        let (edits, errors) = Edits::parse(text);
+        assert!(errors.is_empty(), "{errors:?}");
+        let b = build(&Source::of(&edits), &small());
+        let found = walk_problems(&edits, &b.meshes);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].0 == 2 && found[0].1.starts_with("spawner 2's area is off the walking mesh"), "{found:?}");
     }
 
     #[test]

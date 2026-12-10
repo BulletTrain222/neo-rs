@@ -1855,7 +1855,11 @@ pub fn editor_keys(
     let in_game = menu.as_deref().is_none_or(|m| m.flow.game_on) && !play.menu_open && !movies.as_deref().is_some_and(|m| m.playing());
     let asked = std::mem::take(&mut dev.want_editor);
     if !ed.open {
-        let asked = asked || std::mem::take(&mut ed.reopen);
+        // A world still on its way (a warp, a `go`, or the land one of the user's worlds is built on, loading) opens
+        // the editor once it is there: opened in the world being left, the editor would shut again as it changes
+        // (part 58: `world open` and `--level-shot` of a world on a disc world's land showed play).
+        let arriving = dev.warp.is_some() || play.edit_warp.is_some() || play.edit_go.is_some() || play.land_trip.is_some();
+        let asked = asked || (!arriving && std::mem::take(&mut ed.reopen));
         let back = ctrl && keys.just_pressed(KeyCode::KeyP) && ed.played.is_some();
         // In the host's game (part 57) its levels are the host's: the editor stays shut.
         if (asked || (settings.dev_mode && (back || keys.just_pressed(KeyCode::Insert)))) && in_game && received().is_some() {

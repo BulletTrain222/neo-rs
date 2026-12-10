@@ -212,9 +212,11 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
   0.55), less a unit or two round each wall, about a unit back from each drop, steep slope and deep water, and
   anywhere with less than 3.5 of headroom. So they walk round walls and up your ramps; leave ways at least 5 wide, or
   they may not fit through. A box top with no way up is a mesh of its own: a character put on it stays there. A world
-  built on a disc world's land (`base`) walks that land's own meshes (your solids there aren't in them). Added
-  models' own walls and floors aren't in the mesh either. `--level-check` warns of a walk or a walking path with no
-  way to its point; the scripts' `nav` commands show the meshes.
+  built on a disc world's land (`base`) walks that land's own meshes (your solids there aren't in them); they are
+  its walkers' ways (roads and paths), not all of its floor, and none goes into its rivers. Added models' own walls
+  and floors aren't in the mesh either. `--level-check` warns of a walk or a walking path with no way to its point,
+  and of a spawner whose box no mesh reaches (for a `base` world, against the land's meshes read from the disc); the
+  scripts' `nav` commands show the meshes.
 - `point ID at ... turn YAW 0 0 [sound CUE [bank B] radius R [inner R0] [volume V]]`: an entry point (doors and `go` arrive
   at it). With `sound` it is also a looping sound, played as the game plays its placed sounds: heard within R (full
   within R0), at V times the usual volume. The cue is from the sound bank the world's `music` brings:
@@ -538,7 +540,8 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
 - `spawner ID character REGION RECORD [count N] [alive M] [every S] [waves W] [rest S] [off] [FIGHT] at X Y Z turn YAW 0 0 size W H D`:
   enemies that come in waves (`--level-catalog character enemy` lists them). When the hero first walks into the box
   each visit (`off`: only when a `spawn ID` action starts it), copies of the character come at random places in it,
-  on the ground: one each `every` S seconds (2 when left out; 0.1 to 60), `count` N to a wave (3; 1 to 50), no more
+  on the ground (on the world's walking mesh where some of the box is on it: off the mesh they stand where they
+  come, and `--level-check` warns of a box the mesh doesn't reach): one each `every` S seconds (2 when left out; 0.1 to 60), `count` N to a wave (3; 1 to 50), no more
   than `alive` M standing at once (all of the wave when left out; 1 to 15). Once a wave is all down, the next comes
   after `rest` S seconds (3; 0 to 600), `waves` W in all (1; 1 to 20). They come straight at the hero. The box is 10 by 4 by 10 when `size` is
   left out. Once it has started it carries on wherever the hero goes in the world. FIGHT: the words below, for each
@@ -581,7 +584,8 @@ Triggers (what sets it off):
 - `when`: its tests come true (it runs again only after they stop holding).
 - `timer NAME`: timer NAME runs out (a `timer` action starts it).
 - `cleared ID [WAVE]`: a wave of spawner ID is all down (with WAVE, from 1: only that wave). The last wave's
-  `cleared` is the fight's end.
+  `cleared` is the fight's end: without WAVE it runs after every wave, so to move a quest on when the whole fight
+  is won write `cleared ID W` with W its last wave (`--level-check` warns of a quest moved on by each wave).
 - `bought [ID]`: something is bought: anything (no ID), added item ID (one with a `price`), or anything from shop
   ID.
 - `died`, `died spare`: the hero dies (from a hit, a hazard's hurt, deadly ground or deep water; not a `kill`), as a
