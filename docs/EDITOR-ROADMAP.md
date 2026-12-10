@@ -452,8 +452,11 @@ that."
   regions and the one-off minigames.
 
 The plan is 59 parts in 8 phases, the AI connection first. After part 66 the user can point Claude Code, or any other
-MCP client, at the editor. Each later part gives an AI more to work with. Every part is proposed; each gets a Status
-line when it is built.
+MCP client, at the editor. Each later part gives an AI more to work with. Each part gets a Status line when it is
+built.
+
+Approved 2026-12-10 for phases 1 to 4 (parts 65 to 94): "Start 1 plug an ai in, 2 let the ai check, 3 building in big
+steps, 4 mini games anyone can play. Don't do 5 yet". Phases 5 to 8 wait for the user.
 
 ### How these parts are built
 
