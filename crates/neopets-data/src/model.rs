@@ -599,9 +599,28 @@ pub fn build_world_parts(bytes: &[u8], top: &[Chunk], layer_mask: u32, objects: 
     Ok(b.finish())
 }
 
+/// The pass-0 texture of material group `group` of a world pack's shader list (the group a scene leaf names, SPEC-0004
+/// Drawing a node tree; resolved and decoded as the leaves' are, SPEC-0003), at its sampling size with its wrap modes.
+/// None when the pack has no shader list or the group no texture.
+pub fn group_texture(bytes: &[u8], top: &[Chunk], group: u16) -> Result<Option<ModelTexture>, String> {
+    let Some(m) = ChainMaterials::of(bytes, top)? else { return Ok(None) };
+    let Some(g) = m.list.groups.get(group as usize).copied() else { return Ok(None) };
+    let (Some(r), Some(t0)) = (material::resolve(&g, &m.chunks), g.tex0) else { return Ok(None) };
+    let chunk = m.chunks.get(r.chunk).ok_or("No such texture chunk")?;
+    let (w, h) = (1u32 << t0.tw.min(10), 1u32 << t0.th.min(10));
+    let image = chunk.decode_region(&chunk.gs_memory(), r.texture, r.palette, w, h)?;
+    let (repeat_u, repeat_v) = g.repeats();
+    Ok(Some(ModelTexture { image, repeat_u, repeat_v }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pack_without_a_shader_list_has_no_group_textures() {
+        assert!(matches!(group_texture(&[], &[], 0), Ok(None)));
+    }
 
     fn chunk(kind: u16, role: u16, payload: &[u8]) -> Vec<u8> {
         let size = 16 + payload.len().next_multiple_of(4);

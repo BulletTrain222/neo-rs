@@ -13,7 +13,7 @@ use crate::PlayState;
 use bevy::prelude::*;
 use neopets_data::model::{MeshPart, ModelData};
 use neopets_sim::prefab::{Copied, WorldFile};
-use neopets_sim::terrain::{Brush, Terrain};
+use neopets_sim::terrain::{Brush, GroundTexture, Layer, Terrain};
 use neopets_sim::level_edit::{NewLevel, NodeNext, Once, Op, QuestIs, Speaker, TalkWho, Test, Trigger, Action as EvAction, Added, Edits, Event, ObjectEdit, Path as WalkPath, Piece, Place, SceneryKey, Shape, Solid, Thing, PATH_POINTS};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -600,6 +600,11 @@ pub struct Editor {
     plant_stroke: Option<PlantStroke>,
     plant_hover: Option<Vec3>,
     plant_seed: u32,
+    /// The texture brush (part 40), the stroke being painted (the edits before it: one undo step) and where the brush
+    /// is on the land under the mouse.
+    pub(crate) texturing: TexturePaint,
+    texture_stroke: Option<Edits>,
+    texture_hover: Option<Vec3>,
     /// The Effects folder's last effect (part 38; the + menu's Effect places it), and the clock of the effects'
     /// preview while the editor is up.
     pub(crate) effect_pick: Option<i32>,
@@ -1140,11 +1145,16 @@ impl Editor {
                     if x.closed { ", a loop" } else { "" }
                 ),
                 Some(Piece::Paint(p)) => format!(
-                    "Paint {id}: the ground under it in the {} look over {} {} by {} (Scale's x and z), its edge ragged. It lies on whatever ground is under it from its height up to {} above (Scale's y); later paint is drawn over earlier.",
-                    neopets_sim::level_edit::GROUNDS.get(p.look as usize).copied().unwrap_or("stone"),
+                    "Paint {id}: the ground under it in {} (one copy every {} units) over {} {} by {} (Scale's x and z), its edge ragged{}. It lies on whatever ground is under it from its height up to {} above (Scale's y); later paint is drawn over earlier. A tile of the Project's Ground textures folder gives it a disc world's ground.",
+                    match p.texture {
+                        Some(t) => format!("world {}'s ground texture {}", t.pack, t.group),
+                        None => format!("the {} look", neopets_sim::level_edit::GROUNDS.get(p.look as usize).copied().unwrap_or("stone")),
+                    },
+                    ui::number(p.repeat),
                     if p.square { "a rectangle" } else { "an oval" },
                     p.place.size[0],
                     p.place.size[2],
+                    if p.soft > 0.0 { format!(" and soft over {:.0}% of the way in", p.soft * 100.0) } else { String::new() },
                     p.place.size[1]
                 ),
                 Some(Piece::Hazard(h)) => hazard_description(id, h),
@@ -1583,15 +1593,20 @@ pub fn editor_keys(
         measure_toggle(&mut ed);
         ed.sculpt.on = false;
         ed.planting.on = false;
+        ed.texturing.on = false;
     }
     if keys.just_pressed(KeyCode::KeyT) && !mouse.pressed(MouseButton::Right) && !ctrl {
         sculpt_toggle(&mut ed);
         if ed.sculpt.on {
             ed.planting.on = false;
+            ed.texturing.on = false;
         }
     }
     if keys.just_pressed(KeyCode::KeyB) && !mouse.pressed(MouseButton::Right) && !ctrl {
         plant_toggle(&mut ed);
+    }
+    if keys.just_pressed(KeyCode::KeyL) && !mouse.pressed(MouseButton::Right) && !ctrl {
+        texture_toggle(&mut ed);
     }
     if keys.just_pressed(KeyCode::F1) || (ed.help && keys.just_pressed(KeyCode::Escape)) {
         ed.help = !ed.help;
@@ -1728,13 +1743,14 @@ impl Editor {
         self.say(format!("The terrain's points are {} apart", ui::number(cell)));
     }
 
-    /// The sculpted ground taken away (one undo step): the floor flat again under the hills.
+    /// The sculpted ground taken away (one undo step): the floor flat again under the hills; its painted layers (part
+    /// 40) are kept on it.
     pub(crate) fn flatten_all(&mut self, play: &mut crate::play::Play) {
         if self.edits.terrain.is_none() {
             self.say("The ground isn't sculpted");
             return;
         }
-        self.change(play, |e| e.terrain = None);
+        self.change(play, |e| e.terrain = e.terrain.as_ref().filter(|t| !t.layers.is_empty() || t.has_paint()).map(Terrain::flattened));
         self.say("The sculpted ground is gone: the floor is flat again (Ctrl+Z brings it back)");
     }
 }
@@ -1747,6 +1763,9 @@ pub(crate) fn sculpt_toggle(ed: &mut Editor) {
     }
     ed.sculpt.on = !ed.sculpt.on;
     ed.measuring = false;
+    if ed.sculpt.on {
+        ed.texturing.on = false;
+    }
     ed.say(if ed.sculpt.on { "Sculpting: drag in the view (Shift: Raise lowers, Lower raises; T again stops)" } else { "Sculpting off" });
 }
 
@@ -1869,6 +1888,7 @@ pub(crate) fn plant_toggle(ed: &mut Editor) {
     if ed.planting.on {
         ed.sculpt.on = false;
         ed.measuring = false;
+        ed.texturing.on = false;
     }
     let name = neopets_sim::foliage::key_name(ed.planting.key);
     ed.say(if ed.planting.on { format!("Painting {name} of world {}: drag in the view (Shift: take them away; B again stops)", ed.planting.world) } else { "Painting plants off".to_string() });
@@ -1884,6 +1904,186 @@ pub(crate) fn plant_pick(ed: &mut Editor, world: u32, key: u32, name: &str) {
     ed.planting.on = false;
     plant_toggle(ed);
     ed.say(format!("{name}: drag in the view to paint them (Shift: take them away; B stops)"));
+}
+
+/// The texture brush (docs/EDITOR-ROADMAP.md part 40, as Unity's Paint Texture): whether dragging in the view paints
+/// the terrain's layers, the look it paints (a floor look, or with `texture` a disc world's ground texture, which a
+/// tile of the Project panel's Ground textures folder picks; with `floor` the floor's own look, which takes the layers
+/// away), one copy of its picture every `repeat` units, how far it reaches from its middle and its strength (how much
+/// of the way to all of it a second paints at its middle).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct TexturePaint {
+    pub on: bool,
+    pub floor: bool,
+    pub look: u32,
+    pub texture: Option<GroundTexture>,
+    pub repeat: f32,
+    pub size: f32,
+    pub strength: f32,
+}
+
+impl Default for TexturePaint {
+    fn default() -> Self {
+        TexturePaint { on: false, floor: false, look: 2, texture: None, repeat: neopets_sim::terrain::LOOK_REPEAT, size: 4.0, strength: 2.0 }
+    }
+}
+
+/// The texture brush's sizes and strengths, in turn (a click on the Inspector's button, Shift+click back).
+pub(crate) const TEXTURE_SIZES: [f32; 7] = [1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 64.0];
+pub(crate) const TEXTURE_STRENGTHS: [f32; 7] = [0.25, 0.5, 1.0, 2.0, 4.0, 8.0, 16.0];
+
+impl TexturePaint {
+    /// What it paints, as the Inspector and the messages say it.
+    pub(crate) fn name(&self) -> String {
+        if self.floor {
+            return "the floor's own look".to_string();
+        }
+        match self.texture {
+            Some(t) => format!("world {}'s ground texture {}", t.pack, t.group),
+            None => format!("the {} look", neopets_sim::level_edit::GROUNDS.get(self.look as usize).copied().unwrap_or("stone")),
+        }
+    }
+
+    fn layer(&self) -> Layer {
+        Layer { look: self.look, texture: self.texture, repeat: self.repeat }
+    }
+}
+
+impl Editor {
+    /// The terrain layer the texture brush paints (a world with no terrain gets a flat one first): the one in its look,
+    /// else a new one over the others (when all `LAYERS` are taken, one with no paint left gives up its place); 0 for
+    /// the floor's own look.
+    fn texture_layer(&mut self) -> Result<u32, String> {
+        if self.texturing.floor {
+            return Ok(0);
+        }
+        let want = self.texturing.layer();
+        let cell = self.sculpt.cell;
+        let t = self.edits.terrain.get_or_insert_with(|| Terrain::new(cell));
+        if let Some((&k, _)) = t.layers.iter().find(|(_, l)| **l == want) {
+            return Ok(k);
+        }
+        if t.layers.len() >= neopets_sim::terrain::LAYERS as usize {
+            if let Some(k) = t.layers.keys().copied().find(|&k| !t.painted().any(|(l, ..)| l == k)) {
+                t.layers.remove(&k);
+            }
+        }
+        let k = match t.layers.keys().next_back() {
+            None => 1,
+            Some(&top) if top < neopets_sim::terrain::LAYERS => top + 1,
+            Some(_) => (1..=neopets_sim::terrain::LAYERS).find(|k| !t.layers.contains_key(k)).ok_or_else(|| {
+                format!("The ground has {} painted layers, the most: take one away (Shift+drag in its look) or paint in one of their looks", neopets_sim::terrain::LAYERS)
+            })?,
+        };
+        t.layers.insert(k, want);
+        Ok(k)
+    }
+
+    /// One touch of the texture brush at (x, z) over `dt` seconds (`erase`: its look's layer taken away there; the
+    /// floor's own look takes every layer away anyway). Returns whether a weight changed.
+    fn texture_dab(&mut self, x: f32, z: f32, dt: f32, erase: bool) -> bool {
+        let s = self.texturing;
+        let k = if erase && !s.floor {
+            let want = s.layer();
+            match self.edits.terrain.as_ref().and_then(|t| t.layers.iter().find(|(_, l)| **l == want).map(|(&k, _)| k)) {
+                Some(k) => k,
+                None => return false,
+            }
+        } else {
+            match self.texture_layer() {
+                Ok(k) => k,
+                Err(e) => {
+                    self.say(e);
+                    return false;
+                }
+            }
+        };
+        let Some(t) = self.edits.terrain.as_mut() else { return false };
+        t.paint(k, x, z, s.size, s.strength * dt, erase && k > 0)
+    }
+
+    /// A whole stroke of the texture brush held still at (x, z) for `seconds`, 60 touches a second, as one undo step
+    /// (the level scripts' `texture at` and `texture erase`). Returns whether a weight changed.
+    pub(crate) fn texture_at(&mut self, play: &mut crate::play::Play, x: f32, z: f32, seconds: f32, erase: bool) -> bool {
+        if !self.can_sculpt() {
+            self.say("Only a world of your own with a flat floor is painted with textures");
+            return false;
+        }
+        let before = self.edits.clone();
+        let mut changed = false;
+        for _ in 0..(seconds * 60.0).round().max(1.0) as usize {
+            changed |= self.texture_dab(x, z, 1.0 / 60.0, erase);
+        }
+        if self.edits == before {
+            self.edits = before;
+            return false;
+        }
+        self.undo.push(before);
+        self.redo.clear();
+        self.apply(play);
+        self.save_now();
+        changed
+    }
+}
+
+/// L: painting the ground's textures on (dragging in the view paints the texture brush's look; Shift+drag takes it
+/// away) or off.
+pub(crate) fn texture_toggle(ed: &mut Editor) {
+    if !ed.texturing.on && !ed.can_sculpt() {
+        ed.say("Only a world of your own with a flat floor is painted with textures");
+        return;
+    }
+    ed.texturing.on = !ed.texturing.on;
+    if ed.texturing.on {
+        ed.sculpt.on = false;
+        ed.planting.on = false;
+        ed.measuring = false;
+    }
+    let name = ed.texturing.name();
+    ed.say(if ed.texturing.on { format!("Painting {name}: drag in the view (Shift: take it away; L again stops)") } else { "Painting textures off".to_string() });
+}
+
+/// A repeat as the files keep it: to a hundredth of a unit, within `REPEATS`.
+pub(crate) fn repeat_of(r: f32) -> f32 {
+    let (lo, hi) = neopets_sim::terrain::REPEATS;
+    ((r * 100.0).round() / 100.0).clamp(lo, hi)
+}
+
+/// The texture brush's look: a floor look, or a disc world's ground texture; it is on after.
+pub(crate) fn texture_brush(ed: &mut Editor, look: u32, texture: Option<GroundTexture>, repeat: f32) {
+    ed.texturing.floor = false;
+    ed.texturing.look = look;
+    ed.texturing.texture = texture;
+    ed.texturing.repeat = repeat_of(repeat);
+    if !ed.texturing.on {
+        texture_toggle(ed);
+    } else {
+        let name = ed.texturing.name();
+        ed.say(format!("Painting {name}: drag in the view (Shift: take it away; L stops)"));
+    }
+}
+
+/// A ground texture of the Project panel's Ground textures folder picked (part 40): the picked ground paint takes it,
+/// one copy every `repeat` units as its world lays it; else the texture brush paints it, and is on.
+pub(crate) fn texture_pick(ed: &mut Editor, play: &mut crate::play::Play, world: u32, group: u32, repeat: f32, name: &str) {
+    let texture = Some(GroundTexture { pack: world, group });
+    let repeat = repeat_of(repeat);
+    let paint = matches!(ed.selected, Some(Sel::Piece(id)) if matches!(ed.edits.pieces.get(&id), Some(Piece::Paint(_))));
+    if paint {
+        piece_change(ed, play, |p| {
+            if let Piece::Paint(x) = p {
+                x.look = 0;
+                x.texture = texture;
+                x.repeat = repeat;
+            }
+        });
+        ed.say(format!("{name}: the picked paint takes it, one copy every {} units", ui::number(repeat)));
+        return;
+    }
+    texture_brush(ed, 0, texture, repeat);
+    if ed.texturing.on {
+        ed.say(format!("{name}: drag in the view to paint it on the ground (Shift: take it away; L stops)"));
+    }
 }
 
 /// Where the mouse's ray meets the ground: a user's flat world's land, else the floor the editor finds (a disc
@@ -2823,7 +3023,7 @@ pub(crate) fn new_paint(ed: &mut Editor, play: &mut crate::play::Play, camera: &
     let place = Place { at: [at[0], at[1] - 1.0, at[2]], turn: [0.0; 3], size: [10.0, 8.0, 10.0] };
     let id = ed.edits.next_id();
     ed.change(play, |e| {
-        e.pieces.insert(id, Piece::Paint(neopets_sim::level_edit::Paint { place, look, square: false }));
+        e.pieces.insert(id, Piece::Paint(neopets_sim::level_edit::Paint::of_look(place, look)));
     });
     ed.pick_only(Sel::Piece(id));
     ed.say(format!("Paint {id} added: the ground under it in another look (the Inspector picks it); Scale sizes it"));
@@ -5003,6 +5203,44 @@ pub fn editor_mouse(
                     piece_change(&mut ed, play, |p| {
                         if let Piece::Paint(x) = p {
                             x.look = k % neopets_sim::level_edit::GROUNDS.len() as u32;
+                            if x.texture.take().is_some() {
+                                x.repeat = neopets_sim::terrain::LOOK_REPEAT;
+                            }
+                        }
+                    });
+                }
+            }
+            // A disc world's ground texture for the picked paint (part 40), its repeat and its soft edge.
+            ["paint", "texture", w, g, rest @ ..] => match (w.parse::<u32>(), g.parse::<u32>()) {
+                (Ok(w), Ok(g)) => {
+                    let r = match rest {
+                        ["repeat", s] => s.parse::<f32>().unwrap_or(neopets_sim::terrain::TEXTURE_REPEAT),
+                        _ => neopets_sim::terrain::TEXTURE_REPEAT,
+                    };
+                    piece_change(&mut ed, play, |p| {
+                        if let Piece::Paint(x) = p {
+                            x.look = 0;
+                            x.texture = Some(GroundTexture { pack: w, group: g });
+                            x.repeat = repeat_of(r);
+                        }
+                    });
+                }
+                _ => ed.say("paint texture PACK GROUP [repeat S]"),
+            },
+            ["paint", "repeat", s] => {
+                if let Ok(s) = s.parse::<f32>() {
+                    piece_change(&mut ed, play, |p| {
+                        if let Piece::Paint(x) = p {
+                            x.repeat = repeat_of(s);
+                        }
+                    });
+                }
+            }
+            ["paint", "soft", e] => {
+                if let Ok(e) = e.parse::<f32>() {
+                    piece_change(&mut ed, play, |p| {
+                        if let Piece::Paint(x) = p {
+                            x.soft = (e.clamp(0.0, 1.0) * 100.0).round() / 100.0;
                         }
                     });
                 }
@@ -5339,6 +5577,16 @@ pub fn editor_mouse(
                 ed.edits = s.before;
             }
         }
+        // A stroke of the texture brush (part 40): one undo step, if it painted.
+        if let Some(before) = ed.texture_stroke.take() {
+            if ed.edits != before {
+                ed.undo.push(before);
+                ed.redo.clear();
+                ed.save_now();
+            } else {
+                ed.edits = before;
+            }
+        }
         // A stroke: one undo step, if it changed the ground.
         if let Some(s) = ed.stroke.take() {
             if ed.edits != s.before {
@@ -5415,6 +5663,27 @@ pub fn editor_mouse(
         if mouse.pressed(MouseButton::Left) {
             if let (Some(level), Some(p)) = (ed.stroke.as_ref().map(|s| s.level), p) {
                 if ed.dab(p.x, p.z, time.delta_secs().min(0.1), shift, level) {
+                    ed.apply(play);
+                }
+            }
+        }
+        return;
+    }
+    // Painting textures (L, part 40): the brush on the land under the mouse; a press starts a stroke (one undo step),
+    // and each frame it is held the brush paints there (Shift: takes its look away). Nothing is picked while it is on.
+    if ed.texturing.on {
+        if !ed.can_sculpt() {
+            ed.texturing.on = false;
+            return;
+        }
+        let p = land_point(play, o, d);
+        ed.texture_hover = p;
+        if mouse.just_pressed(MouseButton::Left) && !mouse.pressed(MouseButton::Right) && p.is_some() {
+            ed.texture_stroke = Some(ed.edits.clone());
+        }
+        if mouse.pressed(MouseButton::Left) && ed.texture_stroke.is_some() {
+            if let Some(p) = p {
+                if ed.texture_dab(p.x, p.z, time.delta_secs().min(0.1), shift) {
                     ed.apply(play);
                 }
             }
@@ -5898,6 +6167,21 @@ pub fn editor_draw(ed: Res<Editor>, play: Option<Res<PlayState>>, mut gizmos: Gi
     if let (true, Some(c), Some(land)) = (ed.sculpt.on, ed.sculpt_hover, play.world.flat_land()) {
         let colour = if ed.stroke.is_some() { Color::srgb(1.0, 0.6, 0.2) } else { Color::srgb(0.4, 0.85, 1.0) };
         for (r, a) in [(ed.sculpt.size, 1.0), (ed.sculpt.size * 0.5, 0.45)] {
+            let ring: Vec<Vec3> = (0..=48)
+                .map(|k| {
+                    let (s, co) = (k as f32 / 48.0 * std::f32::consts::TAU).sin_cos();
+                    let (x, z) = (c.x + r * co, c.z + r * s);
+                    Vec3::new(x, land.height(x, z) + 0.08, z)
+                })
+                .collect();
+            gizmos.linestrip(ring, colour.with_alpha(a));
+        }
+        gizmos.line(c, c + Vec3::Y * 0.8, colour);
+    }
+    // The texture brush (part 40): its edge and half its reach, on the land under the mouse; pink while painting.
+    if let (true, Some(c), Some(land)) = (ed.texturing.on, ed.texture_hover, play.world.flat_land()) {
+        let colour = if ed.texture_stroke.is_some() { Color::srgb(1.0, 0.45, 0.85) } else { Color::srgb(0.8, 0.55, 1.0) };
+        for (r, a) in [(ed.texturing.size, 1.0), (ed.texturing.size * 0.5, 0.45)] {
             let ring: Vec<Vec3> = (0..=48)
                 .map(|k| {
                     let (s, co) = (k as f32 / 48.0 * std::f32::consts::TAU).sin_cos();
@@ -6524,6 +6808,7 @@ pub fn editor_script(
     mut run: Local<Option<ScriptRun>>,
     mut add_win: ResMut<crate::level_add::AddWindow>,
     mut panel: ResMut<test_panel::TestPanel>,
+    ground_textures: Res<crate::ground_tex::GroundTextures>,
 ) {
     use bevy::render::view::screenshot::{Screenshot, save_to_disk};
     let run = run.get_or_insert_with(|| match std::env::var("NEOPETS_EDITOR_SCRIPT") {
@@ -6739,6 +7024,63 @@ pub fn editor_script(
             }
             _ => println!("script: plants at|erase X Z [SECONDS]"),
         },
+        // The texture brush (part 40): on or off, its look (a floor look, a disc world's ground texture or the floor's
+        // own), its repeat, size and strength, a stroke held at a place (or taking its look away there), the layers'
+        // weights at a place, and the ground textures read from the disc so far.
+        ["texture", "on" | "off"] => {
+            if ed.texturing.on != (words[1] == "on") {
+                texture_toggle(&mut ed);
+            }
+        }
+        ["texture", "world", w, "group", g, rest @ ..] => match (w.parse::<u32>(), g.parse::<u32>()) {
+            (Ok(w), Ok(g)) => {
+                let r = match rest {
+                    ["repeat", s] => s.parse::<f32>().unwrap_or(neopets_sim::terrain::TEXTURE_REPEAT),
+                    _ => neopets_sim::terrain::TEXTURE_REPEAT,
+                };
+                texture_brush(&mut ed, 0, Some(GroundTexture { pack: w, group: g }), r);
+            }
+            _ => println!("script: texture world PACK group GROUP [repeat S]"),
+        },
+        ["texture", "look", l, rest @ ..] => match neopets_sim::level_edit::GROUNDS.iter().position(|g| g == l) {
+            Some(look) => {
+                let r = match rest {
+                    ["repeat", s] => s.parse::<f32>().unwrap_or(neopets_sim::terrain::LOOK_REPEAT),
+                    _ => neopets_sim::terrain::LOOK_REPEAT,
+                };
+                texture_brush(&mut ed, look as u32, None, r);
+            }
+            None => println!("script: texture look {} [repeat S]", neopets_sim::level_edit::GROUNDS.join("|")),
+        },
+        ["texture", "floor"] => {
+            ed.texturing.floor = true;
+            if !ed.texturing.on {
+                texture_toggle(&mut ed);
+            }
+        }
+        ["texture", "size", r] => ed.texturing.size = r.parse::<f32>().unwrap_or(4.0).clamp(0.5, 200.0),
+        ["texture", "strength", s] => ed.texturing.strength = s.parse::<f32>().unwrap_or(2.0).clamp(0.01, 100.0),
+        ["texture", "at" | "erase", x, z, rest @ ..] => match (x.parse::<f32>(), z.parse::<f32>()) {
+            (Ok(x), Ok(z)) => {
+                let s = rest.first().and_then(|s| s.parse::<f32>().ok()).unwrap_or(1.0);
+                let changed = ed.texture_at(play, x, z, s, words[1] == "erase");
+                println!("script: texture {} at {x} {z}: {}", if words[1] == "erase" { "taken away" } else { "painted" }, if changed { "the ground's weights changed" } else { "nothing changed" });
+            }
+            _ => println!("script: texture at|erase X Z [SECONDS]"),
+        },
+        ["texture", "weights", x, z] => match (x.parse::<f32>(), z.parse::<f32>(), ed.edits.terrain.as_ref()) {
+            (Ok(x), Ok(z), Some(t)) => {
+                let layers: Vec<String> = t
+                    .layers
+                    .iter()
+                    .map(|(k, l)| format!("layer {k} ({}) {:.2}", neopets_sim::level_edit::layer_text(l), t.weight_at(*k, x, z)))
+                    .collect();
+                println!("script: texture weights at {x} {z}: {}; {} painted blocks", if layers.is_empty() { "no layers".to_string() } else { layers.join(", ") }, t.painted().count());
+            }
+            (_, _, None) => println!("script: this world's ground has no terrain"),
+            _ => println!("script: texture weights X Z"),
+        },
+        ["texture", "read"] => println!("script: ground textures: {}", ground_textures.report()),
         ["land", x, z] => match (x.parse::<f32>(), z.parse::<f32>(), play.world.flat_land()) {
             (Ok(x), Ok(z), Some(land)) => {
                 let n = land.normal(x, z);

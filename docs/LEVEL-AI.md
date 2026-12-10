@@ -196,6 +196,15 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
   paint and the things put on the floor stand on it. The hero walks up ground up to about 35 degrees (where the
   game still lets him jump) and is held at the foot of anything steeper, going along it instead. Not in a disc
   world or one built on a disc world's land.
+- `layer N LOOK [repeat S]` (after the `terrain` line; N from 1 to 8): a look painted on the terrain, over the
+  floor's own look and the layers with lower numbers. LOOK is one of the floor's looks (stone, grass, sand, snow,
+  dirt, dark) or `texture PACK G`: texture G of disc world PACK's ground (`--level-catalog texture [PACK]` lists them:
+  `texture PACK G WxH, about A square units of ground, one copy every S units`; `--level-check` warns about one it
+  doesn't list). One copy of its picture covers S units across (0.25 to 256; 16 for a look and 8 for a texture
+  when left out; the catalogue's S is how its own world lays it). Where each layer lies, and how much (0 to 1, so
+  its edges are soft), is in the land file beside the level's: paint it with the editor's texture brush (L, the
+  Inspector's Textures section, the Project panel's Ground textures folder, or the test script commands `texture
+  ...`). A layer with nothing painted shows nowhere.
 - `plants ID world PACK key KEY [shade R G B A] [fill N [apart D]] at X Y Z turn YAW 0 0 size W H D [spots X Y Z YAW SCALE ...]`:
   a disc world's own foliage (grass, flowers, bushes, trees, reeds and beds), in any world. A world has the models of
   its own plants only: `--level-catalog foliage [PACK]` lists the keys each world has (`foliage PACK KEY NAME`, with
@@ -235,10 +244,13 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
   above a floor keeps that floor and takes the walls over it. Where nothing at all is under it, its bottom is the
   game's pit: the hero comes back at point POINT (0: the start) with 5 health less, or with no `back` the game is
   over.
-- `paint ID stone|grass|sand|snow|dirt|dark [square] at X Y Z turn YAW 0 0 size W H D`: paints the ground in one of
-  the floor's looks over an oval W by D (`square`: a rectangle) with a ragged edge, lying on whatever ground
-  is under it from Y up to H above Y (hills, cliff tops, a disc world's floors). Later ids are drawn over earlier
-  ones. A sandy shore round a pond, a dirt clearing, snow on a hilltop.
+- `paint ID stone|grass|sand|snow|dirt|dark [square] [repeat S] [soft E] at X Y Z turn YAW 0 0 size W H D`: paints
+  the ground in one of the floor's looks over an oval W by D (`square`: a rectangle) with a ragged edge, lying on
+  whatever ground is under it from Y up to H above Y (hills, cliff tops, a disc world's floors). Later ids are drawn
+  over earlier ones. A sandy shore round a pond, a dirt clearing, snow on a hilltop. `paint ID texture PACK G ...`
+  paints texture G of disc world PACK's ground instead (`--level-catalog texture`), as a terrain `layer` takes it.
+  `repeat S`: one copy of its picture covers S units (16 for a look, 8 for a texture when left out). `soft E` (0 to
+  1): it fades in from its edge over that share of the way to its middle (0, a cut edge, when left out).
 - `camera ID [fov DEGREES] at X Y Z turn YAW PITCH ROLL`: a view for cutscenes (field of view 10 to 120, 50 when
   left out).
 - `boss ID FIGHT [near D] [back POINT] [kit] at X Y Z turn YAW 0 0 [hide]`: one of the game's boss fights. FIGHT is
@@ -656,6 +668,15 @@ ends a moment after the last command (or at `quit`). Pictures are PNG files; lin
   1 s if not given, as one undo step; prints how many painted plants the world has), `plants erase X Z [SECONDS]`
   (the brush's plants there taken away; a plants piece left with none goes). `project NAME`: the editor's Project
   panel shows its folder NAME (`project plants`, `project this world`), for a picture.
+- The editor's texture brush (part 40; in a user's flat world): `texture on|off` (dragging in the view paints),
+  `texture world PACK group G [repeat S]` (it paints disc world PACK's ground texture G, as `--level-catalog texture`
+  lists them), `texture look LOOK [repeat S]` (one of the floor's looks), `texture floor` (the floor's own look: it
+  takes the layers away), `texture size R` (how far it reaches from its middle), `texture strength S` (how much of
+  the way to all of it a second paints at its middle), `texture at X Z [SECONDS]` (the brush held there that long,
+  1 s if not given, as one undo step; a look with no layer gets the next one), `texture erase X Z [SECONDS]` (the
+  brush's look taken away there), `texture weights X Z` (prints each layer and how much of it lies there, 0 to 1),
+  `texture read` (prints the ground textures read from the disc so far). For the picked paint: `paint texture PACK
+  G [repeat S]`, `paint repeat S`, `paint soft E`, `paint look N` (a floor look again, by its number).
 - The editor's clipboard, prefabs and world files (part 33): `clip copy` and `clip cut` (the pieces picked; `pick
   ID`, `pick also ID`), `clip paste [X Y Z]` (where they were copied, or their middle at X Y Z; prints the new ids),
   `clip print` (the clipboard's text), `prefab save [NAME]` (the pieces picked, named NAME, the main piece's name or

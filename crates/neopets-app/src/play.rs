@@ -1322,11 +1322,20 @@ impl World {
         self.user_saves = self.save_points.len() - own;
         self.user_breaks = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Breakable(x) = p { Some((id, *x)) } else { None }).collect();
         let hills: Vec<_> = edits.pieces.values().filter_map(|p| if let Piece::Hill(x) = p { Some(*x) } else { None }).collect();
-        if hills != self.user_hills || edits.terrain != self.user_terrain {
+        // The ground's texture layers (part 40) change with the terrain but aren't the land: painting them doesn't
+        // build the land again.
+        let same_ground = match (&edits.terrain, &self.user_terrain) {
+            (Some(a), Some(b)) => a.same_ground(b),
+            (None, None) => true,
+            _ => false,
+        };
+        if hills != self.user_hills || !same_ground {
             static LAND: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
             self.user_hills = hills;
             self.user_terrain = edits.terrain.clone();
             self.land_gen = LAND.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        } else if edits.terrain != self.user_terrain {
+            self.user_terrain = edits.terrain.clone();
         }
         // A user's world's rocks (cliffs, caves, tunnels and steps): met as the solids are, their tops found by
         // `probe_land`; and the ground paint.
