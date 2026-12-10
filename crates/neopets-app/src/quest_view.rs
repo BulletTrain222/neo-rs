@@ -278,20 +278,22 @@ pub fn sync_land(play: Option<Res<crate::PlayState>>, floors: Query<(Entity, &Me
     *built = Some((floor, w.land_gen, lamps));
 }
 
-/// The squares a user's world's lamps light (0.9 of their radius each way; none in a disc world): the ground's grid
-/// lies under them so they shade it at many corners.
+/// The squares a user's world's lamps light (0.9 of their radius each way; none in a disc world), and its light zones
+/// with a sun or an ambient (their box however turned, and their fade): the ground's grid lies under them so they
+/// shade it at many corners.
 fn lamp_squares(w: &crate::play::World) -> Vec<[f32; 4]> {
     if !crate::play::quests::is_user_world(w.pack) {
         return Vec::new();
     }
-    w.user_looks
-        .lamps
-        .iter()
-        .map(|(_, l)| {
-            let r = 0.9 * l.radius;
-            [l.place.at[0] - r, l.place.at[2] - r, l.place.at[0] + r, l.place.at[2] + r]
-        })
-        .collect()
+    let lamps = w.user_looks.lamps.iter().map(|(_, l)| {
+        let r = 0.9 * l.radius;
+        [l.place.at[0] - r, l.place.at[2] - r, l.place.at[0] + r, l.place.at[2] + r]
+    });
+    let zones = w.user_looks.light_zones.iter().filter(|(_, z)| z.lights_ground()).map(|(_, z)| {
+        let r = 0.5 * (z.place.size[0] * z.place.size[0] + z.place.size[2] * z.place.size[2]).sqrt() + z.fade;
+        [z.place.at[0] - r, z.place.at[2] - r, z.place.at[0] + r, z.place.at[2] + r]
+    });
+    lamps.chain(zones).collect()
 }
 
 /// One triangle far under the floor: a mesh that shows nothing.
@@ -701,8 +703,19 @@ struct Lit {
 #[derive(Default)]
 pub struct LampShade {
     lamps: Vec<neopets_sim::level_edit::Lamp>,
+    /// The world's sun and ambient and the light zones that light the ground (docs/EDITOR-ROADMAP.md part 52).
+    lighting: Option<neopets_sim::level_edit::Lighting>,
+    zones: Vec<neopets_sim::level_edit::LightZone>,
     lit: std::collections::HashMap<AssetId<Mesh>, Lit>,
     boxes: std::collections::HashMap<AssetId<Mesh>, (Vec3, Vec3)>,
+}
+
+/// What lights the ground and the models: the lamps that are on, the world's sun and ambient, and the light zones with
+/// a sun or an ambient.
+struct Lights<'a> {
+    lamps: &'a [neopets_sim::level_edit::Lamp],
+    lighting: Option<neopets_sim::level_edit::Lighting>,
+    zones: &'a [neopets_sim::level_edit::LightZone],
 }
 
 /// Each frame, after the transforms: the level editor's lamps that are on shade the ground and the models near them
@@ -710,7 +723,10 @@ pub struct LampShade {
 /// scene, its placed objects, a user's world's floor, solids and paths, and the added models, chests and breakables.
 /// Each corner's colour is raised by `level_edit::lamp_light` as the game's lit vertices are (RGB = L x colour, with
 /// 128 for no change), at most to the GS's 255; the colours before are kept and put back when the lamps go. A mesh is
-/// shaded again when the lamps change, when it moves, or when something else rebuilds it.
+/// shaded again when the lamps change, when it moves, or when something else rebuilds it. A user's world's sun and
+/// ambient and the light zones (part 52) set the L the lamps add to (`level_edit::light_at`): every mesh of such a
+/// world is shaded, and those within a zone's reach; this build's own meshes take their own normals, the disc's parts
+/// (which have none) are lit on both sides as by the lamps.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn light_lamps(
     play: Option<Res<crate::PlayState>>,
@@ -722,6 +738,8 @@ pub fn light_lamps(
     mut shade: Local<LampShade>,
 ) {
     let lamps: Vec<neopets_sim::level_edit::Lamp> = play.as_ref().map_or(Vec::new(), |p| p.play.world.user_looks.lamps.iter().filter(|(_, l)| !l.off).map(|(_, l)| *l).collect());
+    let lighting = play.as_ref().and_then(|p| p.play.user_lighting());
+    let zones: Vec<neopets_sim::level_edit::LightZone> = play.as_ref().map_or(Vec::new(), |p| p.play.world.user_looks.light_zone_list().into_iter().filter(|z| z.lights_ground()).collect());
     let mut rebuilt = std::collections::HashSet::new();
     for e in events.read() {
         match e {
@@ -736,41 +754,49 @@ pub fn light_lamps(
             _ => {}
         }
     }
-    let all = lamps != shade.lamps;
+    let all = lamps != shade.lamps || lighting != shade.lighting || zones != shade.zones;
     if all {
         shade.lamps = lamps.clone();
+        shade.lighting = lighting;
+        shade.zones = zones.clone();
     }
     // Nothing to shade and nothing shaded: nothing to look at.
-    if lamps.is_empty() && shade.lit.is_empty() {
+    if lamps.is_empty() && lighting.is_none() && zones.is_empty() && shade.lit.is_empty() {
         return;
     }
+    let lights = Lights { lamps: &lamps, lighting, zones: &zones };
     let shade = &mut *shade;
     let mut done = std::collections::HashSet::new();
     let shaded = |part: Option<&crate::WorldPart>, parent: Option<&ChildOf>, own: bool| own || matches!(part, Some(crate::WorldPart::Scene(..) | crate::WorldPart::MaskTree(..))) || parent.is_some_and(|c| roots.contains(c.parent()));
-    let mut visit = |mesh: &Mesh3d, gt: &GlobalTransform, forced: bool, shade: &mut LampShade| {
+    let mut visit = |mesh: &Mesh3d, gt: &GlobalTransform, forced: bool, own: bool, shade: &mut LampShade| {
         if done.insert(mesh.id()) {
-            shade_mesh(shade, &mut meshes, mesh.id(), gt, &lamps, forced);
+            shade_mesh(shade, &mut meshes, mesh.id(), gt, &lights, forced, own);
         }
     };
     if all || !rebuilt.is_empty() {
         for (mesh, gt, part, parent, (floor, land, piece), solid, path) in &parts {
-            if (all || rebuilt.contains(&mesh.id())) && shaded(part, parent, floor || land || piece || solid || path) {
-                visit(mesh, gt, all, &mut *shade);
+            let own = floor || land || piece || solid || path;
+            if (all || rebuilt.contains(&mesh.id())) && shaded(part, parent, own) {
+                visit(mesh, gt, all, own, &mut *shade);
             }
         }
     }
     for e in &moved {
         if let Ok((mesh, gt, part, parent, (floor, land, piece), solid, path)) = parts.get(e) {
-            if shaded(part, parent, floor || land || piece || solid || path) {
-                visit(mesh, gt, true, &mut *shade);
+            let own = floor || land || piece || solid || path;
+            if shaded(part, parent, own) {
+                visit(mesh, gt, true, own, &mut *shade);
             }
         }
     }
 }
 
-/// One mesh shaded by the lamps (`light_lamps`), or given its colours back when none reaches it any more. `forced`:
-/// shaded again even when it still has what was written last.
-fn shade_mesh(shade: &mut LampShade, meshes: &mut Assets<Mesh>, id: AssetId<Mesh>, gt: &GlobalTransform, lamps: &[neopets_sim::level_edit::Lamp], forced: bool) {
+/// One mesh shaded by the lamps and the world's and zones' light (`light_lamps`), or given its colours back when none
+/// reaches it any more. `forced`: shaded again even when it still has what was written last. `own`: one of this
+/// build's meshes, whose normals are its own.
+#[allow(clippy::too_many_arguments)]
+fn shade_mesh(shade: &mut LampShade, meshes: &mut Assets<Mesh>, id: AssetId<Mesh>, gt: &GlobalTransform, lights: &Lights, forced: bool, own: bool) {
+    let lamps = lights.lamps;
     use bevy::mesh::VertexAttributeValues as V;
     let Some(mesh) = meshes.get(id) else { return };
     let Some(V::Float32x3(pos)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else { return };
@@ -789,7 +815,9 @@ fn shade_mesh(shade: &mut LampShade, meshes: &mut Assets<Mesh>, id: AssetId<Mesh
     let (scale, ..) = gt.to_scale_rotation_translation();
     let centre = affine.transform_point3((lo + hi) * 0.5);
     let reach = ((hi - lo) * 0.5).length() * scale.abs().max_element();
-    let near = lamps.iter().any(|l| Vec3::from(l.place.at).distance(centre) < reach + 0.9 * l.radius);
+    let near = lamps.iter().any(|l| Vec3::from(l.place.at).distance(centre) < reach + 0.9 * l.radius)
+        || lights.lighting.is_some()
+        || lights.zones.iter().any(|z| z.distance(centre.to_array()) < reach + z.fade.max(1.0));
     // The colours before the lamps: those it has, unless they are what was written last.
     let before: Option<Vec<[f32; 4]>> = match shade.lit.get(&id) {
         Some(l) if ours => l.before.clone(),
@@ -831,14 +859,46 @@ fn shade_mesh(shade: &mut LampShade, meshes: &mut Assets<Mesh>, id: AssetId<Mesh
         }
     }
     let cap = (255.0f32 / 128.0).powf(2.2);
+    // This build's meshes' own normals, in the world (part 52's sun lights them on their outer side only).
+    let normal_matrix = affine.matrix3.inverse().transpose();
+    let own_normals: Option<Vec<Vec3>> = match mesh.attribute(Mesh::ATTRIBUTE_NORMAL) {
+        Some(V::Float32x3(n)) if own && n.len() == pos.len() => Some(n.iter().map(|v| (normal_matrix * Vec3::from(*v)).normalize_or_zero()).collect()),
+        _ => None,
+    };
     let lit: Vec<[f32; 4]> = base
         .iter()
         .zip(&world)
         .zip(&nor)
-        .map(|((c, p), n)| {
-            let add = neopets_sim::level_edit::lamp_light(lamps, p.to_array(), n.normalize_or_zero().to_array());
+        .enumerate()
+        .map(|(i, ((c, p), n))| {
+            let n = n.normalize_or_zero();
+            let add = neopets_sim::level_edit::lamp_light(lamps, p.to_array(), n.to_array());
+            // The world's and the zones' light L (128: as made), the lamps added to it.
+            let l = match neopets_sim::level_edit::light_at(lights.lighting, lights.zones, p.to_array()) {
+                Some(l) => match own_normals.as_ref().map(|v| v[i]).filter(|v| *v != Vec3::ZERO) {
+                    Some(own) => l.at(own.to_array()),
+                    None => l.at_either(n.to_array()),
+                },
+                None => [128.0; 3],
+            };
             // The colours are linear (the GS's gamma-space colour to the 2.2): the light scales the gamma colour.
-            std::array::from_fn(|k| if k == 3 || add[k] <= 0.0 || c[k] >= cap { c[k] } else { (c[k] * (1.0 + add[k] / 128.0).powf(2.2)).min(cap) })
+            std::array::from_fn(|k| {
+                if k == 3 {
+                    return c[k];
+                }
+                let total = l[k] + add[k].max(0.0);
+                if (total - 128.0).abs() < 1e-4 {
+                    return c[k];
+                }
+                let f = (total.max(0.0) / 128.0).powf(2.2);
+                if f < 1.0 {
+                    c[k] * f
+                } else if c[k] >= cap {
+                    c[k]
+                } else {
+                    (c[k] * f).min(cap)
+                }
+            })
         })
         .collect();
     if now != Some(&lit) {
@@ -854,7 +914,9 @@ fn shade_mesh(shade: &mut LampShade, meshes: &mut Assets<Mesh>, id: AssetId<Mesh
 pub struct WaterPart;
 
 /// Each frame: the current world's water, built again when it changes, its picture drifting slowly (this build's own
-/// look: a clear blue with soft ripples, see-through, shiny).
+/// look: a clear blue with soft ripples, see-through, shiny). A sheet with a flow (docs/EDITOR-ROADMAP.md part 52) has
+/// a material of its own whose picture scrolls along the flow as the disc's water scrolls (`UvScroll`, SPEC-0003 UV mode
+/// 2), at its speed in units a second over how often the picture repeats.
 #[allow(clippy::too_many_arguments)]
 pub fn sync_water(
     mut commands: Commands,
@@ -867,6 +929,7 @@ pub fn sync_water(
     mut built: Local<Option<(u32, Vec<neopets_sim::level_edit::Water>, usize)>>,
     mut look: Local<Option<Handle<StandardMaterial>>>,
     mut disc_looks: Local<std::collections::HashMap<u32, Handle<StandardMaterial>>>,
+    mut flowing: Local<Vec<Handle<StandardMaterial>>>,
 ) {
     let Some(play) = play else {
         for e in &parts {
@@ -903,39 +966,68 @@ pub fn sync_water(
     for e in &parts {
         commands.entity(e).despawn();
     }
+    for h in flowing.drain(..) {
+        materials.remove(&h);
+    }
     for x in &now {
         let (a, b) = (x.place.size[0] * 0.5, x.place.size[2] * 0.5);
         let mut m = Mesh::from(Plane3d::new(Vec3::Y, Vec2::new(a, b)));
         let t = Transform::from_translation(Vec3::from(x.place.at)).with_rotation(Quat::from_rotation_y(x.place.turn[0].to_radians()));
+        // The picture's coordinates from each corner's place on the sheet (its own x and z), `k` copies a unit.
+        let uv_at = |m: &mut Mesh, k: f32| {
+            if let Some(bevy::mesh::VertexAttributeValues::Float32x3(pos)) = m.attribute(Mesh::ATTRIBUTE_POSITION) {
+                let uv: Vec<[f32; 2]> = pos.iter().map(|p| [p[0] * k, p[2] * k]).collect();
+                m.insert_attribute(Mesh::ATTRIBUTE_UV_0, uv);
+            }
+        };
         match (x.look, disc_look(x.look)) {
             // The disc world's water: its picture repeating as often as on its own water, its tint and blend, and its
-            // scroll (main.rs `sync_uv_scroll`, as the disc's water moves).
+            // scroll (main.rs `sync_uv_scroll`, as the disc's water moves), or the sheet's own flow.
             (Some(p), Some(dl)) => {
                 let k = dl.per_unit;
-                m.insert_attribute(Mesh::ATTRIBUTE_UV_0, vec![[-a * k, -b * k], [a * k, -b * k], [a * k, b * k], [-a * k, b * k]]);
-                let mat = disc_looks
-                    .entry(p)
-                    .or_insert_with(|| {
-                        let c = dl.colour;
-                        materials.add(StandardMaterial {
-                            base_color: Color::srgba(c[0], c[1], c[2], c[3]),
-                            base_color_texture: Some(images.add(crate::model_texture(&dl.texture))),
-                            unlit: true,
-                            alpha_mode: if dl.additive { AlphaMode::Add } else { AlphaMode::Blend },
-                            cull_mode: None,
-                            ..default()
-                        })
+                uv_at(&mut m, k);
+                let mut made = |materials: &mut Assets<StandardMaterial>| {
+                    let c = dl.colour;
+                    materials.add(StandardMaterial {
+                        base_color: Color::srgba(c[0], c[1], c[2], c[3]),
+                        base_color_texture: Some(images.add(crate::model_texture(&dl.texture))),
+                        unlit: true,
+                        alpha_mode: if dl.additive { AlphaMode::Add } else { AlphaMode::Blend },
+                        cull_mode: None,
+                        ..default()
                     })
-                    .clone();
+                };
+                let (mat, scroll) = match x.flow {
+                    Some(f) => {
+                        let h = made(&mut materials);
+                        flowing.push(h.clone());
+                        (h, Some(f.scroll(k)))
+                    }
+                    None => (disc_looks.entry(p).or_insert_with(|| made(&mut materials)).clone(), dl.scroll),
+                };
                 let mut e = commands.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(mat), t, bevy::light::NotShadowCaster, WaterPart));
-                if let Some(s) = dl.scroll {
+                if let Some(s) = scroll {
                     e.insert(crate::UvScroll(s));
                 }
             }
             _ => {
                 // One copy of the picture every 8 units.
-                m.insert_attribute(Mesh::ATTRIBUTE_UV_0, vec![[-a / 8.0, -b / 8.0], [a / 8.0, -b / 8.0], [a / 8.0, b / 8.0], [-a / 8.0, b / 8.0]]);
-                commands.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(material.clone()), t, bevy::light::NotShadowCaster, WaterPart));
+                uv_at(&mut m, 1.0 / 8.0);
+                match x.flow {
+                    Some(f) => {
+                        let h = materials.get(&material).cloned().map(|mut own| {
+                            own.uv_transform = bevy::math::Affine2::IDENTITY;
+                            materials.add(own)
+                        });
+                        if let Some(h) = h {
+                            flowing.push(h.clone());
+                            commands.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(h), t, bevy::light::NotShadowCaster, WaterPart, crate::UvScroll(f.scroll(1.0 / 8.0))));
+                        }
+                    }
+                    None => {
+                        commands.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(material.clone()), t, bevy::light::NotShadowCaster, WaterPart));
+                    }
+                }
             }
         }
     }

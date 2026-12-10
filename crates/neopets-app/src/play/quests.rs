@@ -1616,13 +1616,16 @@ pub struct LoadTrip {
     pub loading: bool,
 }
 
-/// The level editor's lamps, haze zones and falls in a world (docs/LEVEL-EDITOR.md; this build's own pieces), each
-/// with its id, in id order; a lamp's `off` is whether it is off now (events turn it).
+/// The level editor's lamps, haze zones, light zones and falls in a world (docs/LEVEL-EDITOR.md; this build's own
+/// pieces), each with its id, in id order; a lamp's `off` is whether it is off now (events turn it).
 #[derive(Clone, Debug, Default)]
 pub struct UserLooks {
     pub lamps: Vec<(u32, le::Lamp)>,
     pub zones: Vec<(u32, le::HazeZone)>,
     pub falls: Vec<(u32, le::Fall)>,
+    pub light_zones: Vec<(u32, le::LightZone)>,
+    /// The light zone the hero takes his lights from now (`Play::light_step`; the script's `lights`).
+    pub hero_zone: Option<u32>,
 }
 
 impl UserLooks {
@@ -1632,6 +1635,7 @@ impl UserLooks {
             match p {
                 le::Piece::Lamp(l) => out.lamps.push((id, *l)),
                 le::Piece::HazeZone(z) => out.zones.push((id, *z)),
+                le::Piece::LightZone(z) => out.light_zones.push((id, *z)),
                 le::Piece::Fall(f) => out.falls.push((id, *f)),
                 _ => {}
             }
@@ -1644,6 +1648,11 @@ impl UserLooks {
     pub fn lamp_record(&self) -> Option<neopets_sim::charlight::Record> {
         let b: Vec<neopets_sim::charlight::Entry> = self.lamps.iter().filter(|(_, l)| !l.off).map(|(_, l)| l.entry()).collect();
         (!b.is_empty()).then(|| neopets_sim::charlight::Record { gate: false, a: Vec::new(), b, c: Vec::new() })
+    }
+
+    /// The light zones without their ids, in id order.
+    pub fn light_zone_list(&self) -> Vec<le::LightZone> {
+        self.light_zones.iter().map(|(_, z)| *z).collect()
     }
 }
 
@@ -2283,7 +2292,7 @@ impl Play {
         out
     }
 
-    /// The disc worlds whose lights or haze this world's file or events name (read by `added_view::sync_chests`).
+    /// The disc worlds whose lights, haze or sky this world's file or events name (read by `added_view::sync_chests`).
     pub(crate) fn wanted_looks(&self) -> Vec<u32> {
         let mut out = Vec::new();
         if let Some(l) = self.world.user_level.as_ref().filter(|_| is_user_world(self.world.pack)) {
@@ -2292,6 +2301,10 @@ impl Play {
                 out.push(p);
             }
         }
+        // Part 52: the disc world whose sky a user's world (or the one built on this land) takes, and the light sets
+        // its light zones name.
+        out.extend(self.user_settings().and_then(|l| le::sky_world(l.sky)));
+        out.extend(self.world.user_looks.light_zones.iter().filter_map(|(_, z)| z.sets));
         for e in self.world.user_events.values() {
             for a in &e.actions {
                 if let Do::Haze(le::Haze::From(p)) = a {
@@ -2767,6 +2780,27 @@ impl Play {
             ));
         }
         out
+    }
+
+    /// The settings of the user's world being played (docs/EDITOR-ROADMAP.md part 52): its own, or those of the user's
+    /// world built on this land; None in a world of the disc (a disc world's file's settings do nothing).
+    pub fn user_settings(&self) -> Option<&le::NewLevel> {
+        self.world.user_level.as_ref().filter(|_| is_user_world(self.world.pack) || self.world.land_of.is_some())
+    }
+
+    /// The sky a user's world takes from a disc world (`sky PACK`, part 52): the dome of that world's area (SPEC-0046
+    /// Sky domes) and the colour its whole-world haze lays over the sky (vector A and its weight, 0 with no haze; None
+    /// until the world is read).
+    pub fn user_sky(&self) -> Option<(u32, u32, Option<[f32; 4]>)> {
+        let pack = le::sky_world(self.user_settings()?.sky)?;
+        let dome = neopets_data::area::dome_for_slot(self.boot.areas.slot_of(pack));
+        let haze = self.world_looks.get(&pack).map(|l| l.as_ref().and_then(|l| l.haze.as_ref()).map_or([0.0; 4], |z| z.a));
+        Some((pack, dome, haze))
+    }
+
+    /// The light of the user's world's ground and models (part 52): its sun and ambient (None for the colours as made).
+    pub fn user_lighting(&self) -> Option<le::Lighting> {
+        self.user_settings().and_then(|l| le::Lighting::of(l.sun, l.ambient))
     }
 
     pub(crate) fn user_looks_step(&mut self) {

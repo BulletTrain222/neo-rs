@@ -1501,7 +1501,7 @@ impl World {
             // A cut's pit sends the hero back as deep water does.
             let (w, cut) = match p {
                 Piece::Water(w) => (*w, None),
-                Piece::Cut(k) => (neopets_sim::level_edit::Water { place: k.place, deep: true, back: k.back, look: None }, Some(*k)),
+                Piece::Cut(k) => (neopets_sim::level_edit::Water { place: k.place, deep: true, back: k.back, look: None, flow: None }, Some(*k)),
                 _ => continue,
             };
             let w = &w;
@@ -22652,6 +22652,16 @@ impl Play {
     /// upward is passed over. The direction is the light's travel direction, held at least 0.5
     /// downward so shadows stay a sensible length.
     pub fn sun_direction(&self) -> [f32; 3] {
+        // A user's world's own sun (docs/EDITOR-ROADMAP.md part 52), held down the same way.
+        if let Some(sun) = self.user_settings().and_then(|l| l.sun) {
+            let mut d = unit(sun.travel());
+            if d[1] > -0.5 {
+                let h = (d[0] * d[0] + d[2] * d[2]).sqrt().max(1e-6);
+                let k = (1.0f32 - 0.25).sqrt() / h;
+                d = [d[0] * k, -0.5, d[2] * k];
+            }
+            return d;
+        }
         let brightness = |e: &neopets_sim::charlight::Entry| (e.colour[0] + e.colour[1] + e.colour[2]) * e.strength.abs().max(1e-3);
         let best = self.world.lights.iter().flat_map(|r| r.a.iter().chain(&r.b).chain(&r.c)).filter(|e| e.kind == 2 && unit(e.direction)[1] < -0.2).max_by(|a, b| brightness(a).total_cmp(&brightness(b)));
         let mut d = unit(best.map_or(neopets_sim::charlight::defaults()[1].direction, |e| e.direction));
@@ -24612,6 +24622,52 @@ impl Play {
             }
             None => &self.world.lights[..],
         };
+        // Part 52 (docs/EDITOR-ROADMAP.md): a user's world's sun and ambient, walked after the world's own records so
+        // they take slots 1 and 0; and each light zone's own list (the lamps; then its light sets, or else the world's
+        // records and the user's sun and ambient; then its own sun and ambient), taken by a character at least half
+        // inside it.
+        let user = self.user_settings().and_then(|l| neopets_sim::level_edit::light_record(l.sun, l.ambient));
+        let light_zones = self.world.user_looks.light_zone_list();
+        let with_user: Vec<neopets_sim::charlight::Record>;
+        let records = match &user {
+            Some(r) => {
+                with_user = records.iter().cloned().chain(std::iter::once(r.clone())).collect();
+                &with_user[..]
+            }
+            None => records,
+        };
+        let zone_records: Vec<Vec<neopets_sim::charlight::Record>> = light_zones
+            .iter()
+            .map(|z| {
+                let sets = z.sets.and_then(|p| self.world_looks.get(&p).cloned().flatten()).map(|l| l.lights.clone());
+                let mut out: Vec<neopets_sim::charlight::Record> = self.world.user_looks.lamp_record().into_iter().collect();
+                // With light sets of its own the zone's characters are lit as in that world, not by the world's sun.
+                match sets {
+                    Some(s) => out.extend(s),
+                    None => {
+                        out.extend(self.world.lights.iter().cloned());
+                        out.extend(user.clone());
+                    }
+                }
+                out.extend(neopets_sim::level_edit::light_record(z.sun, z.ambient));
+                out
+            })
+            .collect();
+        let zone_of = |at: [f32; 3]| -> Option<usize> {
+            let middle = [at[0], at[1] + 1.0, at[2]];
+            (0..light_zones.len()).rev().find(|&k| light_zones[k].weight(middle) >= 0.5)
+        };
+        let hero_zone = zone_of(self.player.loco.position()).map(|k| self.world.user_looks.light_zones[k].0);
+        if hero_zone != self.world.user_looks.hero_zone {
+            // NEOPETS_TRACE_LIGHTS: the light zone the hero takes his lights from, as it changes (diagnostic).
+            if std::env::var_os("NEOPETS_TRACE_LIGHTS").is_some() {
+                match hero_zone {
+                    Some(id) => println!("      LIGHTS tick {}: the hero is in light zone {id}", self.ticks),
+                    None => println!("      LIGHTS tick {}: the hero is out of the light zones", self.ticks),
+                }
+            }
+            self.world.user_looks.hero_zone = hero_zone;
+        }
         let dynamic = self.effects.lights(&self.effect_table);
         let mut walk = |key: Option<u64>, at: [f32; 3], world: Option<&World>| {
             let Some(w) = world else { return };
@@ -24625,6 +24681,10 @@ impl Play {
             if !passes {
                 return;
             }
+            let records = match zone_of(at) {
+                Some(k) if w.pack == self.world.pack => &zone_records[k][..],
+                _ => records,
+            };
             let s = self.char_lights.entry(key).or_default();
             s.walk(records, &dynamic, at, &entry_zone);
             s.fill();

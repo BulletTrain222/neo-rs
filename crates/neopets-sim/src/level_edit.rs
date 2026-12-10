@@ -1152,6 +1152,7 @@ pub enum Piece {
     Boss(Boss),
     Lamp(Lamp),
     HazeZone(HazeZone),
+    LightZone(LightZone),
     Fall(Fall),
     Paint(Paint),
     Talk(Talk),
@@ -1186,6 +1187,7 @@ impl Piece {
             Piece::Boss(x) => &x.place,
             Piece::Lamp(x) => &x.place,
             Piece::HazeZone(x) => &x.place,
+            Piece::LightZone(x) => &x.place,
             Piece::Fall(x) => &x.place,
             Piece::Paint(x) => &x.place,
             Piece::Talk(x) => &x.place,
@@ -1219,6 +1221,7 @@ impl Piece {
             Piece::Boss(x) => &mut x.place,
             Piece::Lamp(x) => &mut x.place,
             Piece::HazeZone(x) => &mut x.place,
+            Piece::LightZone(x) => &mut x.place,
             Piece::Fall(x) => &mut x.place,
             Piece::Paint(x) => &mut x.place,
             Piece::Talk(x) => &mut x.place,
@@ -1779,6 +1782,59 @@ pub struct Water {
     /// The disc world whose water it looks like (its scrolling water surface: picture, tint and scroll), else this
     /// build's own see-through ripples.
     pub look: Option<u32>,
+    /// Its picture flowing one way (docs/EDITOR-ROADMAP.md part 52), instead of the look's own drift.
+    pub flow: Option<Flow>,
+}
+
+/// How a sheet of water's picture flows (docs/EDITOR-ROADMAP.md part 52): `speed` units a second along the sheet's
+/// own forward (+z) turned `turn` degrees about its up (positive toward its +x). The game's level water moves only by
+/// its material's UV scroll (SPEC-0046 Level water; SPEC-0003 UV mode 2: each pass adds frac(s x N) to the picture's
+/// coordinates, N the 16-bit pass counter), so a flow is a scroll whose speed per pass is worked out here from the
+/// units a second and how often the picture repeats.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Flow {
+    pub speed: f32,
+    pub turn: f32,
+}
+
+/// A flow's speeds, in units a second (the disc's water drifts 0.0075 to 1.2 pictures a second, SPEC-0046 Level water;
+/// a picture is several units across).
+pub const FLOW_SPEEDS: (f32, f32) = (0.0, 50.0);
+
+impl Flow {
+    /// The scroll per pass (60 passes a second, SPEC-0003 UV mode 2) of a picture repeating `per_unit` times a unit
+    /// along the sheet's own x (U) and z (V): the picture moves with the water, so the coordinates under a still spot
+    /// go back along the flow.
+    pub fn scroll(&self, per_unit: f32) -> [f32; 2] {
+        let (s, c) = self.turn.to_radians().sin_cos();
+        let k = -self.speed * per_unit / 60.0;
+        [s * k, c * k]
+    }
+
+    /// `S [D]` as a line writes it after `flow`.
+    pub fn text(&self) -> String {
+        if self.turn == 0.0 {
+            format!("{}", self.speed)
+        } else {
+            format!("{} {}", self.speed, self.turn)
+        }
+    }
+}
+
+/// `flow S [D]` after its word.
+fn read_flow(c: &mut Cursor) -> Result<Flow, String> {
+    let speed = c.float("how fast it flows (units a second)")?;
+    if !(FLOW_SPEEDS.0..=FLOW_SPEEDS.1).contains(&speed) {
+        return Err(format!("water flows {} to {} units a second", FLOW_SPEEDS.0, FLOW_SPEEDS.1));
+    }
+    let mut turn = 0.0;
+    if c.peek_bare().is_some_and(|w| w.parse::<f32>().is_ok()) {
+        turn = c.float("the way it flows (degrees from the water's forward)")?;
+        if !turn.is_finite() || turn.abs() > 360.0 {
+            return Err("the way water flows is -360 to 360 degrees from its forward".into());
+        }
+    }
+    Ok(Flow { speed, turn })
 }
 
 impl Water {
@@ -2263,6 +2319,290 @@ impl HazeZone {
             0.0
         }
     }
+}
+
+/// The sun of a user's world or of a light zone (docs/EDITOR-ROADMAP.md part 52): a directional light shining along its
+/// turned +z (yaw about +Y, then a positive pitch down, as a camera looks), of colour `colour` (0 to 255) and strength
+/// `strength`. Characters take it as the game's type-2 light with flag 1 (SPEC-0046 Character lights: slot 1, its
+/// colour times its strength); the ground and the models take it at their corners by the game's lit-vertex arithmetic
+/// (`Lighting`; this build's own, the game's world geometry being unlit, SPEC-0046 Light slots and the lit draw).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Sun {
+    pub yaw: f32,
+    pub pitch: f32,
+    pub colour: [u8; 3],
+    pub strength: f32,
+}
+
+/// A sun's colour and strength when its line leaves them out (the strength is the game's default sun's, SPEC-0046
+/// Scene default lights), and the strengths allowed.
+pub const SUN_COLOUR: [u8; 3] = [255, 255, 255];
+pub const SUN_STRENGTH: f32 = 0.25;
+pub const SUN_STRENGTHS: (f32, f32) = (0.0, 2.0);
+/// The ambient of a world or zone that names a sun and no ambient: half of the 128 that leaves a colour as it was
+/// made, so under the default sun the side facing it keeps its colours and the side away from it is half as bright.
+pub const SUN_AMBIENT: [u8; 3] = [64, 64, 64];
+
+impl Sun {
+    /// The way its light goes (a unit vector, down for a positive pitch).
+    pub fn travel(&self) -> Vec3 {
+        Place { at: [0.0; 3], turn: [self.yaw, self.pitch, 0.0], size: [1.0; 3] }.axes()[2]
+    }
+
+    /// Its light as the game's light entry: type 2 with flag 1 (slot 1), no radius, the colour's alpha 0, and the
+    /// lamps' zone key (it passes the zone gate everywhere).
+    pub fn entry(&self) -> crate::charlight::Entry {
+        let [r, g, b] = self.colour.map(f32::from);
+        crate::charlight::Entry { position: [0.0; 3], direction: self.travel(), colour: [r, g, b, 0.0], kind: 2, strength: self.strength, flag: 1, radius: -1.0, radius_sq: -1.0, zone: LAMP_ZONE }
+    }
+
+    /// `YAW PITCH [colour R G B] [strength S]` as a line writes it after `sun`.
+    pub fn text(&self) -> String {
+        let mut s = format!("{} {}", self.yaw, self.pitch);
+        if self.colour != SUN_COLOUR {
+            let _ = write!(s, " colour {} {} {}", self.colour[0], self.colour[1], self.colour[2]);
+        }
+        if self.strength != SUN_STRENGTH {
+            let _ = write!(s, " strength {}", self.strength);
+        }
+        s
+    }
+}
+
+/// `YAW PITCH [colour R G B] [strength S]` after `sun`.
+fn read_sun(c: &mut Cursor) -> Result<Sun, String> {
+    let yaw = c.float("the sun's yaw (the way it shines, in degrees about the up axis)")?;
+    let pitch = c.float("the sun's pitch (degrees down from level: 90 straight down)")?;
+    if !yaw.is_finite() || !(-90.0..=90.0).contains(&pitch) {
+        return Err("a sun's pitch is -90 to 90 degrees (90: shining straight down)".into());
+    }
+    let mut sun = Sun { yaw, pitch, colour: SUN_COLOUR, strength: SUN_STRENGTH };
+    loop {
+        match c.peek_bare() {
+            Some("colour" | "color") => {
+                c.at += 1;
+                sun.colour = read_rgb(c, "the sun's colour")?;
+            }
+            Some("strength") => {
+                c.at += 1;
+                sun.strength = c.float("the sun's strength")?;
+                if !(SUN_STRENGTHS.0..=SUN_STRENGTHS.1).contains(&sun.strength) {
+                    return Err(format!("a sun's strength is {} to {}", SUN_STRENGTHS.0, SUN_STRENGTHS.1));
+                }
+            }
+            _ => break,
+        }
+    }
+    Ok(sun)
+}
+
+/// Three numbers 0 to 255.
+fn read_rgb(c: &mut Cursor, what: &str) -> Result<[u8; 3], String> {
+    let mut out = [0u8; 3];
+    for v in out.iter_mut() {
+        *v = u8::try_from(c.number::<u32>(what)?).map_err(|_| "a colour is three numbers 0 to 255".to_string())?;
+    }
+    Ok(out)
+}
+
+/// An ambient light as the game's light entry: type 1 (slot 0), strength 1, no radius, the lamps' zone key.
+pub fn ambient_entry(colour: [u8; 3]) -> crate::charlight::Entry {
+    let [r, g, b] = colour.map(f32::from);
+    crate::charlight::Entry { position: [0.0; 3], direction: [0.0; 3], colour: [r, g, b, 0.0], kind: 1, strength: 1.0, flag: 0, radius: -1.0, radius_sq: -1.0, zone: LAMP_ZONE }
+}
+
+/// The light-set record the characters take for a world's or a zone's sun and ambient: no gate, its sun in array A and
+/// its ambient (or `SUN_AMBIENT` with a sun alone) in array C. Walked after the world's own records, its entries take
+/// slots 0 and 1 from them (SPEC-0046 Character light slots: a type-1 entry takes slot 0, a flagged type-2 entry slot
+/// 1, each replacing what was there). None when it names neither.
+pub fn light_record(sun: Option<Sun>, ambient: Option<[u8; 3]>) -> Option<crate::charlight::Record> {
+    let ambient = ambient.or(sun.map(|_| SUN_AMBIENT));
+    (sun.is_some() || ambient.is_some()).then(|| crate::charlight::Record { gate: false, a: sun.iter().map(Sun::entry).collect(), b: Vec::new(), c: ambient.iter().map(|&a| ambient_entry(a)).collect() })
+}
+
+/// A light zone (docs/EDITOR-ROADMAP.md part 52; this build's own piece): inside its box the light is its own. The
+/// ground and the models there are lit by its sun and ambient (`light_at`), coming in over `fade` units round the box
+/// by the haze zones' rule; a character whose middle is inside it (or within half the fade) takes its sun and ambient
+/// in slots 0 and 1, and its disc world's light sets (`sets`, as `light PACK`) instead of the world's, the game's 5
+/// percent ease of each slot (SPEC-0046 Light slots and the lit draw, step 1) bringing the change in. A zone names what
+/// it changes: one with an ambient only keeps the sun of what lies under it. `at` is the middle of its bottom face.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LightZone {
+    pub place: Place,
+    pub sun: Option<Sun>,
+    pub ambient: Option<[u8; 3]>,
+    pub sets: Option<u32>,
+    pub fade: f32,
+}
+
+/// A light zone's fade when its line leaves it out, and the fades allowed.
+pub const LIGHT_FADE: f32 = 5.0;
+pub const LIGHT_FADES: (f32, f32) = (0.0, 100.0);
+
+impl LightZone {
+    /// How much of its light a point takes, 0 to 1: 1 inside its box (or nearer than 1), fading to 0 at `fade` from it
+    /// (the haze zones' rule, `HazeZone::weight`).
+    pub fn weight(&self, p: Vec3) -> f32 {
+        self.as_haze_zone().weight(p)
+    }
+
+    /// The distance from a world point to its box (0 inside).
+    pub fn distance(&self, p: Vec3) -> f32 {
+        self.as_haze_zone().distance(p)
+    }
+
+    fn as_haze_zone(&self) -> HazeZone {
+        HazeZone { place: self.place, haze: Haze::Off, fade: self.fade, hero: false }
+    }
+
+    /// Whether it changes the light of the ground and the models (a sun or an ambient; light sets light only the
+    /// characters).
+    pub fn lights_ground(&self) -> bool {
+        self.sun.is_some() || self.ambient.is_some()
+    }
+
+    /// Its settings as its line writes them between its id and its place.
+    pub fn settings(&self) -> String {
+        let mut s = String::new();
+        if let Some(sun) = &self.sun {
+            let _ = write!(s, " sun {}", sun.text());
+        }
+        if let Some([r, g, b]) = self.ambient {
+            let _ = write!(s, " ambient {r} {g} {b}");
+        }
+        if let Some(p) = self.sets {
+            let _ = write!(s, " light {p}");
+        }
+        if self.fade != LIGHT_FADE {
+            let _ = write!(s, " fade {}", self.fade);
+        }
+        s.trim_start().to_string()
+    }
+}
+
+/// `[sun YAW PITCH [colour R G B] [strength S]] [ambient R G B] [light PACK] [fade F]` (in any order, at least one of
+/// the first three), then the place.
+fn read_light_zone(c: &mut Cursor) -> Result<LightZone, String> {
+    let mut z = LightZone { place: Place::default(), sun: None, ambient: None, sets: None, fade: LIGHT_FADE };
+    loop {
+        match c.peek_bare() {
+            Some("sun") => {
+                c.at += 1;
+                z.sun = Some(read_sun(c)?);
+            }
+            Some("ambient") => {
+                c.at += 1;
+                z.ambient = Some(read_rgb(c, "the ambient light's colour")?);
+            }
+            Some("light") => {
+                c.at += 1;
+                z.sets = Some(c.number("the disc world whose light sets it takes")?);
+            }
+            Some("fade") => {
+                c.at += 1;
+                z.fade = c.float("the fade")?;
+                if !(LIGHT_FADES.0..=LIGHT_FADES.1).contains(&z.fade) {
+                    return Err(format!("a light zone's fade is {} to {}", LIGHT_FADES.0, LIGHT_FADES.1));
+                }
+            }
+            _ => break,
+        }
+    }
+    if z.sun.is_none() && z.ambient.is_none() && z.sets.is_none() {
+        return Err("a light zone needs its light: sun YAW PITCH [colour R G B] [strength S], ambient R G B, or light PACK".into());
+    }
+    z.place = c.place()?;
+    c.end()?;
+    Ok(z)
+}
+
+/// The light on the ground and the models (docs/EDITOR-ROADMAP.md part 52; this build's own, after the game's lit
+/// vertex, SPEC-0046 Light slots and the lit draw, with one directional light): the ambient A and the sun's travel
+/// direction and colour times strength C, in the 0 to 255 units in which 128 leaves a colour as it was made.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Lighting {
+    pub ambient: [f32; 3],
+    pub sun: Option<(Vec3, [f32; 3])>,
+}
+
+impl Lighting {
+    /// Nothing set: every colour as it was made.
+    pub const MADE: Lighting = Lighting { ambient: [128.0; 3], sun: None };
+
+    /// A world's or a zone's light from its sun and ambient (an ambient of `SUN_AMBIENT` with a sun alone); None when it
+    /// names neither.
+    pub fn of(sun: Option<Sun>, ambient: Option<[u8; 3]>) -> Option<Lighting> {
+        if sun.is_none() && ambient.is_none() {
+            return None;
+        }
+        let ambient = ambient.unwrap_or(SUN_AMBIENT).map(f32::from);
+        Some(Lighting { ambient, sun: sun.map(|s| (s.travel(), s.colour.map(|c| f32::from(c) * s.strength))) })
+    }
+
+    /// This light with a zone laid over it by its weight `t`: what the zone names (its ambient; its sun, with its own
+    /// ambient or `SUN_AMBIENT`) moves `t` of the way to the zone's. A sun meeting none fades in from no colour along
+    /// its own way, and the ways of two suns are blended.
+    pub fn under(self, zone: &LightZone, t: f32) -> Lighting {
+        let Some(z) = Lighting::of(zone.sun, zone.ambient) else { return self };
+        let t = t.clamp(0.0, 1.0);
+        let mix3 = |a: [f32; 3], b: [f32; 3]| std::array::from_fn(|k| a[k] + (b[k] - a[k]) * t);
+        let mut out = self;
+        out.ambient = mix3(self.ambient, z.ambient);
+        if zone.sun.is_some() {
+            out.sun = match (self.sun, z.sun) {
+                (Some((d0, c0)), Some((d1, c1))) => {
+                    let d = mix3(d0, d1);
+                    let l = length(d);
+                    Some((if l > 1e-4 { mul(d, 1.0 / l) } else { d1 }, mix3(c0, c1)))
+                }
+                (None, Some((d1, c1))) => Some((d1, mix3([0.0; 3], c1))),
+                (s, None) => s,
+            };
+        }
+        out
+    }
+
+    /// The light L at a surface of unit normal `n`: A + max(0, n . T) C, T the way toward the sun.
+    pub fn at(&self, n: Vec3) -> [f32; 3] {
+        self.lit(n, false)
+    }
+
+    /// The same for a surface lit on both sides, as the lamps light the disc's world parts (they carry no normals of
+    /// their own, so a face's way out is unknown): A + |n . T| C.
+    pub fn at_either(&self, n: Vec3) -> [f32; 3] {
+        self.lit(n, true)
+    }
+
+    fn lit(&self, n: Vec3, both: bool) -> [f32; 3] {
+        let mut out = self.ambient;
+        if let Some((travel, c)) = self.sun {
+            let d = -dot(n, travel);
+            let d = if both { d.abs() } else { d }.clamp(0.0, 1.0);
+            for k in 0..3 {
+                out[k] += d * c[k];
+            }
+        }
+        out
+    }
+}
+
+/// The light at world point `p` of the ground or a model: the world's (`Lighting::MADE` when it names none) with each
+/// light zone, in id order, laid over by its weight there; None where neither the world nor any zone gives a light.
+pub fn light_at(world: Option<Lighting>, zones: &[LightZone], p: Vec3) -> Option<Lighting> {
+    let mut out = world;
+    for z in zones {
+        let t = z.weight(p);
+        if t > 0.0 && z.lights_ground() {
+            out = Some(out.unwrap_or(Lighting::MADE).under(z, t));
+        }
+    }
+    out
+}
+
+/// The light zone a character standing with its middle at `p` takes its lights from: the last in id order whose weight
+/// there is at least a half.
+pub fn character_zone(zones: &[LightZone], p: Vec3) -> Option<&LightZone> {
+    zones.iter().rev().find(|z| z.weight(p) >= 0.5)
 }
 
 /// A music zone (docs/EDITOR-ROADMAP.md part 41; this build's own piece): while the hero is inside its box (the
@@ -3489,6 +3829,10 @@ pub fn look_settings(p: &Piece) -> Option<String> {
                 s.push_str(" off");
             }
         }
+        Piece::LightZone(z) => {
+            s.push(' ');
+            s.push_str(&z.settings());
+        }
         Piece::HazeZone(z) => {
             let _ = write!(s, " {}", haze_text(&z.haze));
             if z.fade != HAZE_FADE {
@@ -3584,6 +3928,7 @@ pub fn with_look_settings(p: &Piece, text: &str) -> Result<Piece, String> {
     let mut out = match p {
         Piece::Lamp(_) => Piece::Lamp(read_lamp(&mut c)?),
         Piece::HazeZone(_) => Piece::HazeZone(read_haze_zone(&mut c)?),
+        Piece::LightZone(_) => Piece::LightZone(read_light_zone(&mut c)?),
         Piece::Fall(_) => Piece::Fall(read_fall(&mut c)?),
         Piece::Spawner(_) => Piece::Spawner(read_spawner(&mut c)?),
         Piece::Added(a) if matches!(a.thing, Thing::Character { .. }) => {
@@ -3636,7 +3981,9 @@ pub struct NewLevel {
     pub name: String,
     /// The floor's look, an index into `GROUNDS`.
     pub ground: u32,
-    /// The sky dome, 1 to `SKIES`.
+    /// The sky dome, 1 to `SKIES`; or a disc world's pack (above `SKIES`, docs/EDITOR-ROADMAP.md part 52): that world's
+    /// sky as it draws it, its dome (by its area's row, SPEC-0046 Sky domes) and the colour its haze lays over the sky
+    /// (`sky_world`).
     pub sky: u32,
     /// The music: a world's music key on the disc (its type-1001 record's), played as in that world; None for the
     /// game's default row.
@@ -3649,12 +3996,21 @@ pub struct NewLevel {
     /// scenery, floors and walls, navigation mesh, placed objects, foliage, sky, lights and music, with none of its
     /// level script, characters or doors. None: the flat floor of `ground` and `sky`.
     pub base: Option<u32>,
+    /// The world's sun and ambient light (docs/EDITOR-ROADMAP.md part 52): they light the characters (slots 1 and 0)
+    /// and the ground and the models (`Lighting`); None for the game's own lights and the colours as made.
+    pub sun: Option<Sun>,
+    pub ambient: Option<[u8; 3]>,
 }
 
 impl Default for NewLevel {
     fn default() -> Self {
-        NewLevel { name: String::new(), ground: 1, sky: 1, music: None, light: None, haze: None, base: None }
+        NewLevel { name: String::new(), ground: 1, sky: 1, music: None, light: None, haze: None, base: None, sun: None, ambient: None }
     }
+}
+
+/// The disc world whose sky a `sky` setting names (one above `SKIES`), else None (a dome by its number).
+pub fn sky_world(sky: u32) -> Option<u32> {
+    (sky > SKIES).then_some(sky)
 }
 
 /// A haze, as the game's atmosphere zone records give one (a depth haze toward a colour and a tint over the whole
@@ -3735,6 +4091,40 @@ pub fn haze_from_text(t: &str) -> Result<Haze, String> {
     let h = read_haze(&mut c)?;
     c.end()?;
     Ok(h)
+}
+
+/// A world's sun and ambient as the Inspector shows and takes them typed (part 52): `[sun YAW PITCH [colour R G B]
+/// [strength S]] [ambient R G B]`, empty for neither.
+pub fn world_light_text(sun: Option<Sun>, ambient: Option<[u8; 3]>) -> String {
+    let mut s = String::new();
+    if let Some(sun) = sun {
+        let _ = write!(s, "sun {}", sun.text());
+    }
+    if let Some([r, g, b]) = ambient {
+        let _ = write!(s, "{}ambient {r} {g} {b}", if s.is_empty() { "" } else { " " });
+    }
+    s
+}
+
+/// The sun and ambient typed as `world_light_text` writes them.
+pub fn world_light_from_text(t: &str) -> Result<(Option<Sun>, Option<[u8; 3]>), String> {
+    let mut c = Cursor { words: words(t)?, at: 0 };
+    let (mut sun, mut ambient) = (None, None);
+    loop {
+        match c.peek_bare() {
+            Some("sun") => {
+                c.at += 1;
+                sun = Some(read_sun(&mut c)?);
+            }
+            Some("ambient") => {
+                c.at += 1;
+                ambient = Some(read_rgb(&mut c, "the ambient light's colour")?);
+            }
+            _ => break,
+        }
+    }
+    c.end()?;
+    Ok((sun, ambient))
 }
 
 /// The floors a new level can have (this build's own looks: one tiled floor in these colours).
@@ -3943,6 +4333,12 @@ impl Edits {
             let _ = writeln!(s, "sky {}", level.sky);
             if let Some(b) = level.base {
                 let _ = writeln!(s, "base {b}");
+            }
+            if let Some(sun) = &level.sun {
+                let _ = writeln!(s, "sun {}", sun.text());
+            }
+            if let Some([r, g, b]) = level.ambient {
+                let _ = writeln!(s, "ambient {r} {g} {b}");
             }
             if let Some(m) = level.music {
                 let _ = writeln!(s, "music {m}");
@@ -4161,6 +4557,9 @@ impl Edits {
                     if let Some(p) = w.look {
                         let _ = write!(s, " look {p}");
                     }
+                    if let Some(f) = w.flow {
+                        let _ = write!(s, " flow {}", f.text());
+                    }
                     s.push_str(&place_text(&w.place, true));
                 }
                 Piece::Cut(k) => {
@@ -4199,7 +4598,7 @@ impl Edits {
                     }
                     s.push_str(&place_text(&k.place, false));
                 }
-                Piece::Lamp(_) | Piece::HazeZone(_) | Piece::Fall(_) | Piece::Spawner(_) | Piece::Shop(_) | Piece::Hazard(_) | Piece::Effect(_) | Piece::MusicZone(_) | Piece::Game(_) | Piece::Climb(_) | Piece::Mover(_) => {
+                Piece::Lamp(_) | Piece::HazeZone(_) | Piece::LightZone(_) | Piece::Fall(_) | Piece::Spawner(_) | Piece::Shop(_) | Piece::Hazard(_) | Piece::Effect(_) | Piece::MusicZone(_) | Piece::Game(_) | Piece::Climb(_) | Piece::Mover(_) => {
                     let _ = write!(s, "{} {id}", piece_word(piece));
                     if let Some(t) = look_settings(piece).filter(|t| !t.is_empty()) {
                         let _ = write!(s, " {t}");
@@ -4955,10 +5354,20 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
         "sky" => {
             let k: u32 = c.number("the sky")?;
             c.end()?;
-            if !(1..=SKIES).contains(&k) {
-                return Err(format!("the sky is 1 to {SKIES}"));
+            if k == 0 {
+                return Err(format!("the sky is 1 to {SKIES} (a dome), or a disc world whose sky it takes"));
             }
             edits.level.get_or_insert_with(NewLevel::default).sky = k;
+        }
+        "sun" => {
+            let sun = read_sun(&mut c)?;
+            c.end()?;
+            edits.level.get_or_insert_with(NewLevel::default).sun = Some(sun);
+        }
+        "ambient" => {
+            let a = read_rgb(&mut c, "the ambient light's colour")?;
+            c.end()?;
+            edits.level.get_or_insert_with(NewLevel::default).ambient = Some(a);
         }
         "start" => {
             let place = c.place()?;
@@ -5010,7 +5419,7 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
             }
             t.nodes.insert(n, node);
         }
-        "add" | "solid" | "event" | "point" | "path" | "savepoint" | "door" | "chest" | "breakable" | "hill" | "water" | "camera" | "cut" | "boss" | "lamp" | "hazezone" | "fall" | "paint" | "talk" | "spawner" | "shop" | "hazard" | "plants" | "effect" | "musiczone" | "wheel" | "trial" | "find" | "targets" | "delivery" | "ladder" | "climbwall" | "ledge" | "grabline" | "anchor" | "mover" => {
+        "add" | "solid" | "event" | "point" | "path" | "savepoint" | "door" | "chest" | "breakable" | "hill" | "water" | "camera" | "cut" | "boss" | "lamp" | "hazezone" | "lightzone" | "fall" | "paint" | "talk" | "spawner" | "shop" | "hazard" | "plants" | "effect" | "musiczone" | "wheel" | "trial" | "find" | "targets" | "delivery" | "ladder" | "climbwall" | "ledge" | "grabline" | "anchor" | "mover" => {
             let id: u32 = c.number("the id")?;
             if id == 0 {
                 return Err("ids start at 1".into());
@@ -5267,9 +5676,14 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                         c.at += 1;
                         look = Some(c.number("the world")?);
                     }
+                    let mut flow = None;
+                    if c.peek_bare() == Some("flow") {
+                        c.at += 1;
+                        flow = Some(read_flow(&mut c)?);
+                    }
                     let place = c.place()?;
                     c.end()?;
-                    Piece::Water(Water { place, deep, back, look })
+                    Piece::Water(Water { place, deep, back, look, flow })
                 }
                 "cut" => {
                     let mut back = None;
@@ -5336,6 +5750,7 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                 "ladder" | "climbwall" | "ledge" | "grabline" | "anchor" => Piece::Climb(read_climb(&mut c, &keyword)?),
                 "mover" => Piece::Mover(read_mover(&mut c)?),
                 "hazezone" => Piece::HazeZone(read_haze_zone(&mut c)?),
+                "lightzone" => Piece::LightZone(read_light_zone(&mut c)?),
                 "spawner" => Piece::Spawner(read_spawner(&mut c)?),
                 "shop" => Piece::Shop(read_shop(&mut c)?),
                 "hazard" => Piece::Hazard(read_hazard(&mut c)?),
@@ -7425,7 +7840,7 @@ pub fn push_out_sideways(p: &mut Vec3, boxes: &[BoxShape], r: f32, height: f32) 
 pub const USER_FLOOR_HALF: f32 = 600.0;
 
 /// The words that start a piece's line (`KIND ID ...`).
-pub const PIECE_WORDS: &[&str] = &["add", "solid", "event", "point", "path", "savepoint", "door", "chest", "breakable", "hill", "water", "camera", "cut", "boss", "lamp", "hazezone", "fall", "paint", "talk", "spawner", "shop", "hazard", "plants", "effect", "musiczone", "wheel", "trial", "find", "targets", "delivery", "ladder", "climbwall", "ledge", "grabline", "anchor", "mover"];
+pub const PIECE_WORDS: &[&str] = &["add", "solid", "event", "point", "path", "savepoint", "door", "chest", "breakable", "hill", "water", "camera", "cut", "boss", "lamp", "hazezone", "lightzone", "fall", "paint", "talk", "spawner", "shop", "hazard", "plants", "effect", "musiczone", "wheel", "trial", "find", "targets", "delivery", "ladder", "climbwall", "ledge", "grabline", "anchor", "mover"];
 
 /// A problem `check` finds in a level's file: an error (the line can't be read, or the level won't work as written)
 /// or a warning (it works, but likely not as meant).
@@ -7480,6 +7895,7 @@ pub fn piece_word(p: &Piece) -> &'static str {
         Piece::Boss(_) => "boss",
         Piece::Lamp(_) => "lamp",
         Piece::HazeZone(_) => "hazezone",
+        Piece::LightZone(_) => "lightzone",
         Piece::Fall(_) => "fall",
         Piece::Paint(_) => "paint",
         Piece::Talk(_) => "talk",
@@ -7526,6 +7942,18 @@ pub fn check(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>) {
     if let Some(b) = edits.level.as_ref().and_then(|l| l.base) {
         if !user_world {
             out.push(Problem { line: 1, error: true, message: format!("only one of the user's worlds is built on a disc world's land (base {b}); this is a world of the disc") });
+        }
+    }
+    // Part 52: the world's sun and ambient light and a disc world's sky are a user's world's settings.
+    if !user_world {
+        for word in ["sun", "ambient"] {
+            if let Some(k) = text.lines().position(|l| l.trim_start().starts_with(&format!("{word} "))) {
+                out.push(Problem { line: k + 1, error: false, message: format!("{word} is a setting of the user's own worlds: in a world of the disc it does nothing (a lightzone over the place lights it)") });
+            }
+        }
+        if let Some(p) = edits.level.as_ref().and_then(|l| sky_world(l.sky)) {
+            let line = text.lines().position(|l| l.trim_start().starts_with("sky ")).map_or(1, |k| k + 1);
+            out.push(Problem { line, error: false, message: format!("sky {p} is a setting of the user's own worlds: in a world of the disc it does nothing") });
         }
     }
     // Sculpted ground: only a flat world of the user's has it.
@@ -8411,7 +8839,7 @@ cut 4 at 900 0 900 size 2 2 2
             let w = line.split_whitespace().next().unwrap_or("");
             assert!(has(w), "the guide has no `{w}`");
         }
-        for w in ["boss", "kit", "cut", "emerge", "box", "cylinder", "talk", "talk town", "pickup", "defeat", "locked", "broken", "enter", "when", "timer", "flag", "value", "item", "money", "quest", "once", "after", "camera own", "camera off", "walks", "solid box", "solid off", "invisible", "loop", "key", "base", "own", "node", "ask", "then", "emote", "hero", "town", "spawner", "cleared", "alive", "hp", "drop", "alarm", "stays", "waves", "rest", "every", "shop", "price", "stock", "keeper", "times", "bought", "animname", "look ID", "hazard", "died", "died spare", "deadly", "cycle", "swing", "knock", "musiczone", "music back", "music off", "sting", "bank", "stop", "wheel", "trial", "find", "targets", "delivery", "copy", "finish", "things", "spots", "hits", "won", "lost", "clock", "score", "used", "mote", "element", "ladder", "climbwall", "ceiling", "ledge", "grabline", "anchor", "climb ladder", "mover", "slide", "turn", "swing", "pause", "smooth", "animate", "animate object"] {
+        for w in ["boss", "kit", "cut", "emerge", "box", "cylinder", "talk", "talk town", "pickup", "defeat", "locked", "broken", "enter", "when", "timer", "flag", "value", "item", "money", "quest", "once", "after", "camera own", "camera off", "walks", "solid box", "solid off", "invisible", "loop", "key", "base", "own", "node", "ask", "then", "emote", "hero", "town", "spawner", "cleared", "alive", "hp", "drop", "alarm", "stays", "waves", "rest", "every", "shop", "price", "stock", "keeper", "times", "bought", "animname", "look ID", "hazard", "died", "died spare", "deadly", "cycle", "swing", "knock", "musiczone", "music back", "music off", "sting", "bank", "stop", "wheel", "trial", "find", "targets", "delivery", "copy", "finish", "things", "spots", "hits", "won", "lost", "clock", "score", "used", "mote", "element", "ladder", "climbwall", "ceiling", "ledge", "grabline", "anchor", "climb ladder", "mover", "slide", "turn", "swing", "pause", "smooth", "animate", "animate object", "lightzone", "sun", "ambient", "flow", "sky PACK"] {
             assert!(has(w), "the guide has no `{w}`");
         }
         // Each kind of action once, read back: a new kind has to be numbered here (the match has them all), then
@@ -9149,7 +9577,7 @@ add 4 scenery 934 near 1 2 5 at 0 0 0 solid box
         let [x0, z0, x1, z1] = long.bounds();
         assert!((x0 + 1.0).abs() < 1e-4 && (x1 - 1.0).abs() < 1e-4 && (z0 + 10.0).abs() < 1e-4 && (z1 - 10.0).abs() < 1e-4);
         // Water covers its turned rectangle.
-        let w = Water { look: None, place: Place { at: [0.0; 3], turn: [90.0, 0.0, 0.0], size: [20.0, 1.0, 2.0] }, deep: true, back: None };
+        let w = Water { look: None, place: Place { at: [0.0; 3], turn: [90.0, 0.0, 0.0], size: [20.0, 1.0, 2.0] }, deep: true, back: None, flow: None };
         assert!(w.covers(0.5, 9.0) && !w.covers(9.0, 0.5));
     }
 
@@ -9437,7 +9865,7 @@ event 11 enter once do flag 742 on
         assert_eq!(errors, vec![]);
         assert_eq!(again, e);
         // Out-of-range settings are reported.
-        let (_, errors) = Edits::parse("neo-rs level 1\nground lava\nsky 9\n");
+        let (_, errors) = Edits::parse("neo-rs level 1\nground lava\nsky 0\n");
         assert_eq!(errors.len(), 2, "{errors:?}");
     }
 
@@ -10476,9 +10904,190 @@ event 8 box at 0 0 5 size 2 2 2 do show 1; hide 2
     #[test]
     fn the_ai_guide_has_the_looks_pieces() {
         let guide = include_str!("../../../docs/LEVEL-AI.md");
-        for w in ["lamp", "hazezone", "fall"] {
+        for w in ["lamp", "hazezone", "lightzone", "fall"] {
             assert!(guide.contains(&format!("`{w} ")), "the guide has no `{w}`");
         }
+    }
+}
+
+/// Part 52 (docs/EDITOR-ROADMAP.md): skies, the sun, the ambient, light zones and flowing water.
+#[cfg(test)]
+mod light_tests {
+    use super::*;
+
+    const LIGHTS: &str = "neo-rs level 1
+name \"Dusk\"
+ground grass
+sky 1300
+sun 30 40 colour 255 200 150 strength 0.4
+ambient 40 40 60
+start at 0 0 0
+water 1 wade flow 2.5 90 at 0 0 20 size 10 1 10
+water 2 deep back 0 look 772 flow 4 at 20 0 0 size 10 1 10
+water 3 wade at -20 0 0 size 4 1 4
+lightzone 4 sun 0 90 ambient 20 20 30 light 1077 fade 8 at 0 0 40 turn 30 0 0 size 10 6 10
+lightzone 5 ambient 200 100 100 at 0 0 -40 size 4 4 4
+";
+
+    fn near(a: [f32; 3], b: [f32; 3]) -> bool {
+        (0..3).all(|k| (a[k] - b[k]).abs() < 1e-3)
+    }
+
+    #[test]
+    fn skies_suns_light_zones_and_flows_read_and_write() {
+        let (e, errors) = Edits::parse(LIGHTS);
+        assert!(errors.is_empty(), "{errors:?}");
+        let l = e.level.as_ref().unwrap();
+        assert_eq!((l.sky, sky_world(l.sky), sky_world(3)), (1300, Some(1300), None));
+        assert_eq!(l.sun, Some(Sun { yaw: 30.0, pitch: 40.0, colour: [255, 200, 150], strength: 0.4 }));
+        assert_eq!(l.ambient, Some([40, 40, 60]));
+        assert!(matches!(&e.pieces[&1], Piece::Water(w) if w.flow == Some(Flow { speed: 2.5, turn: 90.0 }) && w.look.is_none()));
+        assert!(matches!(&e.pieces[&2], Piece::Water(w) if w.flow == Some(Flow { speed: 4.0, turn: 0.0 }) && w.look == Some(772) && w.deep));
+        assert!(matches!(&e.pieces[&3], Piece::Water(w) if w.flow.is_none()));
+        let Piece::LightZone(z) = e.pieces[&4] else { panic!() };
+        assert_eq!((z.sun, z.ambient, z.sets, z.fade), (Some(Sun { yaw: 0.0, pitch: 90.0, colour: SUN_COLOUR, strength: SUN_STRENGTH }), Some([20, 20, 30]), Some(1077), 8.0));
+        assert!(matches!(&e.pieces[&5], Piece::LightZone(z) if z.sun.is_none() && z.sets.is_none() && z.fade == LIGHT_FADE));
+        // Written and read back, the same.
+        let text = e.write();
+        assert!(text.contains("\nsky 1300\nsun 30 40 colour 255 200 150 strength 0.4\nambient 40 40 60\n"), "{text}");
+        assert!(text.contains("water 1 wade flow 2.5 90 at 0 0 20"), "{text}");
+        assert!(text.contains("lightzone 4 sun 0 90 ambient 20 20 30 light 1077 fade 8 at 0 0 40 turn 30 0 0 size 10 6 10\n"), "{text}");
+        let (again, errors) = Edits::parse(&text);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(again, e);
+        // What the Inspector shows and types.
+        assert_eq!(look_settings(&e.pieces[&5]).as_deref(), Some("ambient 200 100 100"));
+        let p = with_look_settings(&e.pieces[&5], "sun 90 45 strength 1 fade 0").unwrap();
+        assert!(matches!(p, Piece::LightZone(z) if z.sun.is_some_and(|s| s.strength == 1.0) && z.ambient.is_none() && z.fade == 0.0 && z.place == e.pieces[&5].place()));
+        assert!(with_look_settings(&e.pieces[&5], "fade 3").is_err());
+    }
+
+    #[test]
+    fn bad_light_lines_are_errors() {
+        for bad in [
+            "lightzone 1 fade 5 at 0 0 0 size 2 2 2",
+            "lightzone 1 ambient 300 0 0 size 2 2 2",
+            "lightzone 1 sun 0 45 fade 200 size 2 2 2",
+            "sun 0 100",
+            "sun 0 45 strength 3",
+            "sun 0",
+            "ambient 1 2",
+            "sky 0",
+            "water 1 wade flow 60 at 0 0 0",
+            "water 1 wade flow 2 400 at 0 0 0",
+        ] {
+            let (_, errors) = Edits::parse(&format!("neo-rs level 1\n{bad}\n"));
+            assert_eq!(errors.len(), 1, "{bad}: {errors:?}");
+        }
+        // The sun and the ambient are the user's worlds' own settings.
+        let (_, problems) = check("neo-rs level 1\nsun 0 45\nambient 9 9 9\n", 909, false);
+        assert_eq!(problems.iter().filter(|p| !p.error && p.message.contains("setting of the user's own worlds")).count(), 2, "{problems:?}");
+        let (_, problems) = check("neo-rs level 1\nname \"A\"\nsun 0 45\nambient 9 9 9\nstart at 0 0 0\n", 91000, true);
+        assert!(problems.is_empty(), "{problems:?}");
+    }
+
+    #[test]
+    fn suns_shine_down_their_way() {
+        let s = |yaw: f32, pitch: f32| Sun { yaw, pitch, colour: SUN_COLOUR, strength: SUN_STRENGTH }.travel();
+        assert!(near(s(0.0, 90.0), [0.0, -1.0, 0.0]));
+        assert!(near(s(0.0, 0.0), [0.0, 0.0, 1.0]));
+        assert!(near(s(90.0, 0.0), [1.0, 0.0, 0.0]));
+        let d = s(0.0, 30.0);
+        assert!(near(d, [0.0, -0.5, 0.75f32.sqrt()]), "{d:?}");
+        let e = Sun { yaw: 0.0, pitch: 90.0, colour: [255, 128, 0], strength: 0.5 }.entry();
+        assert_eq!((e.kind, e.flag, e.zone, e.strength, e.colour), (2, 1, LAMP_ZONE, 0.5, [255.0, 128.0, 0.0, 0.0]));
+    }
+
+    #[test]
+    fn the_ground_takes_the_lit_vertex_arithmetic() {
+        assert_eq!(Lighting::of(None, None), None);
+        // A sun alone: an ambient of 64, and the default sun (255 x 0.25) on a face toward it.
+        let noon = Sun { yaw: 0.0, pitch: 90.0, colour: SUN_COLOUR, strength: SUN_STRENGTH };
+        let l = Lighting::of(Some(noon), None).unwrap();
+        assert!(near(l.at([0.0, 1.0, 0.0]), [127.75; 3]));
+        assert!(near(l.at([0.0, -1.0, 0.0]), [64.0; 3]));
+        assert!(near(l.at([1.0, 0.0, 0.0]), [64.0; 3]));
+        // A face half turned to it takes half.
+        let n = [0.0, 0.5f32.sqrt(), 0.5f32.sqrt()];
+        assert!((l.at(n)[0] - (64.0 + 63.75 * 0.5f32.sqrt())).abs() < 1e-3);
+        // Lit on both sides, a face turned away takes it too.
+        assert!(near(l.at_either([0.0, -1.0, 0.0]), [127.75; 3]));
+        // An ambient alone: every face alike.
+        let a = Lighting::of(None, Some([30, 60, 90])).unwrap();
+        assert!(near(a.at([0.0, 1.0, 0.0]), [30.0, 60.0, 90.0]) && a.sun.is_none());
+    }
+
+    #[test]
+    fn light_zones_are_laid_over_the_world() {
+        let place = Place { at: [0.0; 3], turn: [0.0; 3], size: [10.0, 4.0, 10.0] };
+        let dark = LightZone { place, sun: None, ambient: Some([32, 32, 32]), sets: None, fade: 11.0 };
+        // Inside, the zone's; 6 past its side (g = 6: half way along a fade of 11), half way; past the fade, the world's
+        // or nothing.
+        assert!(near(light_at(None, &[dark], [0.0, 1.0, 0.0]).unwrap().ambient, [32.0; 3]));
+        assert!(near(light_at(None, &[dark], [11.0, 1.0, 0.0]).unwrap().ambient, [80.0; 3]));
+        assert_eq!(light_at(None, &[dark], [20.0, 1.0, 0.0]), None);
+        let world = Lighting::of(None, Some([100, 100, 100]));
+        assert_eq!(light_at(world, &[dark], [20.0, 1.0, 0.0]), world);
+        // An ambient-only zone keeps the world's sun; a zone's sun fades in from none along its own way.
+        let noon = Sun { yaw: 0.0, pitch: 90.0, colour: SUN_COLOUR, strength: SUN_STRENGTH };
+        let sunny = Lighting::of(Some(noon), None);
+        let l = light_at(sunny, &[dark], [0.0, 1.0, 0.0]).unwrap();
+        assert!(near(l.at([0.0, 1.0, 0.0]), [32.0 + 63.75; 3]));
+        let lit = LightZone { sun: Some(noon), ambient: None, ..dark };
+        let l = light_at(None, &[lit], [11.0, 1.0, 0.0]).unwrap();
+        assert!(near(l.ambient, [96.0; 3]) && near(l.sun.unwrap().1, [127.5 * 0.25; 3]), "{l:?}");
+        // A later zone over an earlier one.
+        let red = LightZone { ambient: Some([200, 0, 0]), fade: 0.0, ..dark };
+        assert!(near(light_at(None, &[dark, red], [0.0, 1.0, 0.0]).unwrap().ambient, [200.0, 0.0, 0.0]));
+        assert!(near(light_at(None, &[red, dark], [0.0, 1.0, 0.0]).unwrap().ambient, [32.0; 3]));
+        // A zone of light sets only gives the ground nothing.
+        let sets = LightZone { ambient: None, sets: Some(1077), ..dark };
+        assert_eq!(light_at(None, &[sets], [0.0, 1.0, 0.0]), None);
+        // A character takes the last zone it is at least half in.
+        assert_eq!(character_zone(&[dark, red], [0.0, 1.0, 0.0]), Some(&red));
+        assert_eq!(character_zone(&[dark, red], [8.0, 1.0, 0.0]), Some(&dark));
+        assert_eq!(character_zone(&[dark, red], [12.0, 1.0, 0.0]), None);
+    }
+
+    #[test]
+    fn characters_take_the_sun_and_ambient_in_slots_0_and_1() {
+        use crate::charlight::{Entry, Record, State};
+        let noon = Sun { yaw: 0.0, pitch: 90.0, colour: [255, 0, 0], strength: 0.5 };
+        assert_eq!(light_record(None, None), None);
+        let r = light_record(Some(noon), None).unwrap();
+        assert_eq!((r.a.len(), r.b.len(), r.c.len(), r.c[0].colour), (1, 0, 1, [64.0, 64.0, 64.0, 0.0]));
+        // A world's own ungated record with an ambient and a flagged sun, then the user's: the user's win.
+        let own = |kind: i32, flag: i32, colour: [f32; 4]| Entry { position: [0.0; 3], direction: [0.0, -1.0, 0.0], colour, kind, strength: 1.0, flag, radius: -1.0, radius_sq: -1.0, zone: 0 };
+        let world = Record { gate: false, a: vec![own(2, 1, [0.0, 0.0, 255.0, 0.0])], b: Vec::new(), c: vec![own(1, 0, [9.0, 9.0, 9.0, 0.0])] };
+        let mut s = State::default();
+        s.walk(&[world, light_record(Some(noon), Some([10, 20, 30])).unwrap()], &[], [0.0; 3], &|_| true);
+        s.fill();
+        assert_eq!(s.slots[0].stored, [10.0, 20.0, 30.0, 0.0]);
+        assert_eq!(s.slots[1].stored, [127.5, 0.0, 0.0, 0.0]);
+        // Slots 2 and 3 keep the game's defaults.
+        assert_eq!(s.slots[2].entry.map(|e| e.kind), Some(2));
+    }
+
+    #[test]
+    fn a_flow_is_a_scroll_back_along_it() {
+        // 6 units a second on a picture repeating every 8 units: 0.75 pictures a second, 0.0125 a pass.
+        let f = Flow { speed: 6.0, turn: 0.0 };
+        let s = f.scroll(0.125);
+        assert!(s[0].abs() < 1e-6 && (s[1] + 0.0125).abs() < 1e-6, "{s:?}");
+        let s = Flow { turn: 90.0, ..f }.scroll(0.125);
+        assert!((s[0] + 0.0125).abs() < 1e-6 && s[1].abs() < 1e-6, "{s:?}");
+        assert_eq!((f.text(), Flow { turn: -45.0, ..f }.text()), ("6".to_string(), "6 -45".to_string()));
+    }
+
+    #[test]
+    fn the_world_light_is_typed_as_written() {
+        let sun = Sun { yaw: 10.0, pitch: 50.0, colour: [255, 240, 200], strength: 0.3 };
+        let t = world_light_text(Some(sun), Some([30, 30, 40]));
+        assert_eq!(t, "sun 10 50 colour 255 240 200 strength 0.3 ambient 30 30 40");
+        assert_eq!(world_light_from_text(&t), Ok((Some(sun), Some([30, 30, 40]))));
+        assert_eq!(world_light_from_text(""), Ok((None, None)));
+        assert_eq!(world_light_text(None, Some([1, 2, 3])), "ambient 1 2 3");
+        assert!(world_light_from_text("sun 1").is_err() && world_light_from_text("moon 1 2").is_err());
     }
 }
 

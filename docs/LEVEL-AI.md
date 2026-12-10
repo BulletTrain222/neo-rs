@@ -74,7 +74,17 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
 
 - `name "World name"`: shown on the map and in the editor.
 - `ground stone|grass|sand|snow|dirt|dark`: the floor's look.
-- `sky 1|2|3`.
+- `sky 1|2|3`: one of the game's three sky domes. `sky PACK`: disc world PACK's sky as it draws it: its area's dome
+  and the colour its haze lays over the sky (`--level-catalog sky`; a world with no haze of its own gives only its
+  dome). The world's own `haze` still hazes the ground and the models.
+- `sun YAW PITCH [colour R G B] [strength S]`: the world's sun, shining the way a camera turned YAW PITCH looks (yaw
+  about the up axis, 0 toward +z, 90 toward +x; pitch 0 to 90 down from level, 90 straight down). Colour 0 to 255
+  (255 255 255 left out), strength 0 to 2 (0.25, the game's own sun's, left out). It lights the characters (as the
+  game's main directional light) and the ground, the scenery and the models at their corners (this build's own: the
+  game lights none of them), and it is the way the shadows fall. With a sun and no `ambient` the ambient is 64 64 64.
+- `ambient R G B`: the light every side takes, the characters' and the ground's (128 128 128 leaves the ground's
+  colours as made; less darkens it: 40 40 60 for night). Without `sun` and `ambient` the ground is as made and the
+  characters are lit as the game lights them (or by `light PACK`).
 - `music KEY`: one of the disc's music records (`--level-catalog music`). Its area sounds come with it: the sound
   bank the points' looping sounds take their cues from. Music zones and the `music` action change the music while
   the hero is in the world (below).
@@ -86,8 +96,8 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
   floors and walls, the ways its characters walk, its plants, lights, sky, haze, save points and breakables.
   None of its characters, scripts, items or doors come with it (`--level-import` writes its characters and items
   into the file as pieces), and the worlds next to it aren't joined on, so put invisible walls across its ways
-  out. On a land, `ground`, `sky`, `light` and `haze` are the land's own (the lines are kept but do nothing);
-  `music` still chooses the music. Hills and ground paint are made only on a flat floor (`--level-check` warns);
+  out. On a land, `ground`, `sky 1|2|3`, `light` and `haze` are the land's own (the lines are kept but do nothing);
+  `music`, `sky PACK`, `sun` and `ambient` still choose the music, the sky and the light. Hills and ground paint are made only on a flat floor (`--level-check` warns);
   cuts cut the land's floors and walls; places aren't held to the floor's 600 each way.
 
 ### A disc world's own things
@@ -332,8 +342,11 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
   goes most of the way in; `tunnel`: one that goes right through. The opening is about 0.4 of the width (3 at
   least) and the height less a roof of about a quarter: make a cave 6 high or more so the hero (3.5) walks in.
   `steps`: a flight cut into the ground, walked as `steps` solids are. Put steps or a ramp beside a cliff to get up.
-- `water ID wade|deep [back POINT] [look PACK] at ... size W 1 D`: a sheet of water; `look PACK` gives it disc world
-  PACK's water (its picture, tint and flow; `--level-catalog water` lists them), else it is this build's own. `wade`: walked through (too deep, over 2.3
+- `water ID wade|deep [back POINT] [look PACK] [flow S [D]] at ... size W 1 D`: a sheet of water; `look PACK` gives it
+  disc world PACK's water (its picture, tint and flow; `--level-catalog water` lists them), else it is this build's
+  own. `flow S [D]`: its picture flows S units a second (0 to 50) along the sheet's forward (+z) turned D degrees
+  (toward its +x for a positive D; 0 left out), instead of drifting as the look's own: a river, a stream into a pond.
+  The water itself doesn't push the hero. `wade`: walked through (too deep, over 2.3
   deeper than the hero, drowns him). `deep`: deadly water; the hero comes back at point POINT (0: the start) with
   5 health less, or with no `back` the game is over. Put water in a dip or a pit.
 - `cut ID [back POINT] [objects] [boxes] at X Y Z turn YAW 0 0 size W H D`: in a world of the disc, the level's
@@ -376,6 +389,14 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
   action; a smaller depth brings it nearer: with depth 20000 it starts about 10 away and is thick by 50); within F
   of the box (0 to 500, 50 when left out, as the game's own zones) it comes in gradually. The world's own haze stays
   everywhere else; a zone with a higher id is laid over a lower one.
+- `lightzone ID [sun YAW PITCH [colour R G B] [strength S]] [ambient R G B] [light PACK] [fade F] at X Y Z turn YAW 0 0 size W H D`:
+  inside the box the light is its own (at least one of `sun`, `ambient` and `light`, written as the world's lines).
+  The ground, the scenery and the models in it take its sun and ambient (a sun alone brings an ambient of 64 64 64;
+  an ambient alone keeps the world's sun), coming in over F around the box (0 to 100, 5 left out). A character
+  whose middle is in it (or within half the fade) takes its sun and ambient, and with `light PACK` is lit as in disc
+  world PACK instead of the world's own lights; the change eases in, as the game's lights do. A zone with a higher
+  id is laid over a lower one. A cave's dark (`ambient 30 30 40`), a lit hall, a sunny clearing in a dark wood. It
+  works in a world of the disc too (there the world's own light is under it).
 - `musiczone ID KEY|off at X Y Z turn YAW 0 0 size W H D`: while the hero is in the box the music is disc music KEY
   (`--level-catalog music`; with its area sounds), or none with `off`; when he leaves, the world's own comes back.
   The music changes as the game changes it between worlds: the old fades out (3.6 s for `off`), the new comes in.
@@ -886,7 +907,7 @@ ends a moment after the last command (or at `quit`). Pictures are PNG files; lin
 - `log WORDS`: printed. `quit`: ends the game.
 - `haze`: prints the haze the game chose (vector A the depth haze's colour and weight out of 128, B the tint's).
 - `lights`: prints the hero's four light slots (type 1 ambient, 2 directional, 3 a point light such as a lamp;
-  each one's weight and colour).
+  each one's weight and colour), and the light zone he takes them from.
 - `hero`: prints where the hero is, as `hero at X Y Z` (to check he stands on something or stopped).
 - `hero to X Y Z`: puts the hero there, facing +z (he lands on what is under him).
 - `np [N]`: sets the hero's Neopoints to N, and prints them (to try things that cost or pay Neopoints).

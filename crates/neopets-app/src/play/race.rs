@@ -378,7 +378,7 @@ fn lake(pieces: &mut Vec<Piece>) {
         repeat: neopets_sim::terrain::LOOK_REPEAT,
         soft: 0.0,
     }));
-    pieces.push(Piece::Water(le::Water { place: Place { at: [0.0, LAKE_LEVEL, 0.0], turn: [0.0; 3], size: [2.0 * aw + 2.0, 1.0, 2.0 * bw + 2.0] }, deep: false, back: None, look: Some(WATER_LOOK) }));
+    pieces.push(Piece::Water(le::Water { place: Place { at: [0.0, LAKE_LEVEL, 0.0], turn: [0.0; 3], size: [2.0 * aw + 2.0, 1.0, 2.0 * bw + 2.0] }, deep: false, back: None, look: Some(WATER_LOOK), flow: None }));
 }
 
 /// How far (x, z) is past the track's half-widths: the `out` of the oval through it (`rim`).
@@ -646,7 +646,7 @@ fn bookie_at(track: &Track) -> [f32; 2] {
 pub fn world_edits() -> le::Edits {
     let track = Track::new();
     let hills = hills();
-    let mut e = le::Edits { level: Some(le::NewLevel { name: "Whinny Racetrack".into(), ground: 1, sky: 1, music: Some(MUSIC), light: Some(LIGHT), haze: Some(le::Haze::From(FARM_ROAD)), base: None }), ..Default::default() };
+    let mut e = le::Edits { level: Some(le::NewLevel { name: "Whinny Racetrack".into(), ground: 1, sky: 1, music: Some(MUSIC), light: Some(LIGHT), haze: Some(le::Haze::From(FARM_ROAD)), base: None, sun: None, ambient: None }), ..Default::default() };
     // The hero arrives outside the fence at the line, beside the bookie, facing the track.
     let stand = track.beside(-2.5, FENCE_OUT + 5.5);
     let n = track.outward(-2.5);

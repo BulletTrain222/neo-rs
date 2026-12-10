@@ -32,7 +32,7 @@ macro_rules! out {
 }
 
 /// The catalogue file's first line (its form changes, it is read again).
-const CATALOG_HEADER: &str = "neo-rs catalog 8";
+const CATALOG_HEADER: &str = "neo-rs catalog 9";
 
 /// The tool the command line asks for, run: Some(exit code), or None when it asks for none (the game starts).
 pub fn run() -> Option<i32> {
@@ -419,6 +419,12 @@ impl Catalog {
                     err(id, format!("haze zone {id} takes world {w}'s haze, which has none (--level-catalog haze)"));
                 }
             }
+            // Part 52: a light zone's light sets.
+            if let le::Piece::LightZone(le::LightZone { sets: Some(w), .. }) = p {
+                if !lights.contains(w) {
+                    err(id, format!("light zone {id} lights the characters as world {w}, which has no character lights (--level-catalog light)"));
+                }
+            }
             // Part 41: a music zone's music, a point's or a fall's looping sound from a bank of its own.
             if let le::Piece::MusicZone(z) = p {
                 if let Some(m) = tune_problem(z.tune) {
@@ -479,6 +485,14 @@ impl Catalog {
         for (k, l) in edits.terrain.iter().flat_map(|t| t.layers.iter()) {
             if let Some((error, message)) = l.texture.and_then(|t| texture_problem(format!("layer {k}"), t)) {
                 out.push(le::Problem { line: 0, error, message });
+            }
+        }
+        // Part 52: a disc world's sky (its dome, and the colour of its haze if it has one).
+        if let Some(p) = edits.level.as_ref().and_then(|l| le::sky_world(l.sky)) {
+            if !disc.contains(&p) {
+                out.push(le::Problem { line: 0, error: true, message: format!("sky {p}: world {p} isn't a world of the disc (a sky is 1 to {}, or a disc world: --level-catalog sky)", le::SKIES) });
+            } else if !hazes.contains(&p) {
+                out.push(le::Problem { line: 0, error: false, message: format!("sky {p}: world {p} has no haze of its own, so its sky is only its dome (--level-catalog sky)") });
             }
         }
         if let Some(p) = edits.level.as_ref().and_then(|l| l.light).filter(|p| !lights.contains(p)) {
@@ -544,6 +558,9 @@ fn build() -> Result<Vec<String>, String> {
         if let Some(h) = &w.haze {
             out.push(format!("haze {pack} is {} ({area})", le::haze_text(h).trim_start_matches("haze ")));
         }
+        // Its sky (part 52: `sky PACK`): its area's dome (SPEC-0046 Sky domes), and its haze's colour over it.
+        let dome = neopets_data::area::dome_for_slot(play.boot.areas.slot_of(pack));
+        out.push(format!("sky {pack} dome {dome}{} ({area})", if w.haze.is_some() { " with its haze" } else { "" }));
         if w.water {
             out.push(format!("water look {pack} ({area})"));
         }
