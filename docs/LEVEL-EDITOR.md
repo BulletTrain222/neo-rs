@@ -1093,7 +1093,25 @@ names a piece. `music KEY` (a user's world) is a disc world's music record's key
    - **Tools:** `--level-check`'s warnings; the script word `climb WHICH`.
    Verified: sim tests; scripts/scenarios.py "climbing of the user's" (a ladder climbed onto a box, a ledge hung from, shimmied along onto the next and pulled up onto, a slow walk off a ledge into the hang, a climb wall climbed over, a grab line slid down, the Rope Gun across a gap, a ceiling crossed and let go); pictures in the editor and in play.
    Not verified: model looks, solid ladders, climbing down, wall corners in play, grab-line jumps and zip lines, disc worlds, prefabs. Letting go of a ceiling later than 2 s after a move is an open question.
-47. **Later:** the roadmap's parts 47 to 58 (approved 2026-12-09) are in docs/EDITOR-ROADMAP.md.
+47. **The hero, the party and Motes** (roadmap part 47, built 2026-12-10; the switch, swap modes, Mote equip and charge,
+   the use hook and the element gate are the game's own, SPEC-0053, SPEC-0021, SPEC-0036 and SPEC-0048; the words are
+   this build's own).
+   - **Actions:** `switch tor|roberta [effects] [fade]` asks the game to switch heroes: the swap mode or a downed
+     partner can refuse it, and a switch to the hero played makes no request; the sword is put away either way, and
+     the actions after it wait until the switch is done. `swap tor|roberta|free|locked` sets the swap mode (a new game
+     is in `tor`). `equip MOTE|none [WORD] [HERO]` equips as the Mote picker does. `charge MOTE|WORD N` adds charge, or
+     uses it as attacks do; using it all up takes the Mote away. part 34's `status NAME [SECONDS]` sets a status.
+   - **Trigger and test:** `used [ITEM]` runs after the game's use; `used [ITEM] instead` takes the use while the
+     event can run, so nothing is used. `mote [WORD] ELEMENT|none` tests the played hero's Mote word; part 35's `hero
+     tor|roberta` tests which hero is played.
+   - **Element gates:** `breakable ... element E`: only an attack with that element's Mote breaks it; with another,
+     Tor's sword bounces off.
+   - **In the editor:** the triggers Item used and Item used instead, the actions Switch, Swap, Equip and Charge, the
+     test Mote, and the breakable's Element row.
+   - **Tools:** `--level-check`; the script words `use ITEM [screen]` and `party`.
+   Verified: sim and app tests; scripts/scenarios.py "the hero, the party and Motes of the user's" (equips and refusals, the Mote tests, charges, a switch waited for, uses taken and let through) and "element gates of the user's" (a Rock Mote bounces off a water gate, a Water Mote breaks it); pictures.
+   Not verified: Roberta's shot and the Mote powers at a gate, the sounds, the editor rows by hand. Not built: barriers a Mote opens or lets the hero through (use events with `mote`), a handled-0 use hook, charms-only blocking.
+48. **Later:** the roadmap's parts 48 to 58 (approved 2026-12-09) are in docs/EDITOR-ROADMAP.md.
 
 ## Toward the whole game
 

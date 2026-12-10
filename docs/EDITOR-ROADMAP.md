@@ -254,7 +254,7 @@ Status: built 2026-12-10 (docs/LEVEL-EDITOR.md part 46: `ladder`, `climbwall` (a
 - **Checked by:** a trace of a climb up, a shimmy, and a rope swing across.
 
 ### 47. Hero, party and Motes (gameplay)
-Status: to do.
+Status: built 2026-12-10 (docs/LEVEL-EDITOR.md part 47: `switch`, `swap`, `equip` and `charge` actions, the `used` trigger, the `mote` test, element gates on breakables). Not verified: Roberta's shot and Mote powers at a gate, the sounds. Not built: barriers a Mote opens (events with `mote` do it).
 
 - **New test:** which hero is active.
 - **New actions:**
