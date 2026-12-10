@@ -1266,6 +1266,7 @@ impl Editor {
                 Some(Piece::Hazard(h)) => hazard_description(id, h),
                 Some(Piece::Effect(x)) => effect_description(id, x),
                 Some(Piece::Game(g)) => game_description(id, g),
+                Some(Piece::Climb(x)) => climb_description(id, x),
                 Some(Piece::Mover(m)) => mover_description(id, m),
                 Some(Piece::MusicZone(z)) => format!(
                     "Music zone {id}: while the hero is inside this box ({} by {}, {} high) the music is {}; the level's own music comes back when he leaves. Where zones overlap the smallest wins, and an event's music action wins over them all for the rest of the visit. The music changes as the game changes its music between worlds: the old fades out, the new comes in.",
@@ -1511,6 +1512,8 @@ const EFFECT_COLOR: Color = Color::srgb(1.0, 0.6, 0.15);
 const MOVER_COLOR: Color = Color::srgb(0.35, 0.85, 0.95);
 /// Music zones' boxes (part 41).
 const MUSIC_COLOR: Color = Color::srgb(0.8, 0.45, 0.95);
+/// Climbing pieces' outlines (part 46).
+const CLIMB_COLOR: Color = Color::srgb(0.95, 0.85, 0.3);
 
 /// A digit, point or minus sign for a typed number.
 fn typed(key: KeyCode) -> Option<char> {
@@ -2410,6 +2413,7 @@ fn duplicate(ed: &mut Editor, play: &mut crate::play::Play) {
         Piece::Hazard(x) => x.place.size[0],
         Piece::Plants(x) => x.place.size[0],
         Piece::Game(x) => x.place.size[0].max(2.0),
+        Piece::Climb(x) => x.place.size[0].max(2.0),
         Piece::Mover(_) => 2.0,
     };
     {
@@ -4552,6 +4556,140 @@ fn game_description(id: u32, g: &neopets_sim::level_edit::Game) -> String {
     }
 }
 
+/// The + menu's climbing pieces (part 46), in its order.
+pub(crate) const CLIMB_KINDS: [neopets_sim::level_edit::ClimbKind; 6] = {
+    use neopets_sim::level_edit::ClimbKind::*;
+    [Ladder, Wall, Ceiling, Ledge, Line, Anchor]
+};
+
+/// A climbing piece's name in the editor.
+pub(crate) fn climb_name(k: neopets_sim::level_edit::ClimbKind) -> &'static str {
+    use neopets_sim::level_edit::ClimbKind::*;
+    match k {
+        Ladder => "Ladder",
+        Wall => "Climb wall",
+        Ceiling => "Climb ceiling",
+        Ledge => "Ledge",
+        Line => "Grab line",
+        Anchor => "Rope Gun anchor",
+    }
+}
+
+/// A climbing piece's word in a level script's `climb WHICH`.
+fn climb_script_word(k: neopets_sim::level_edit::ClimbKind) -> &'static str {
+    use neopets_sim::level_edit::ClimbKind::*;
+    match k {
+        Ladder => "ladder",
+        Wall => "wall",
+        Ceiling => "ceiling",
+        Ledge => "ledge",
+        Line => "line",
+        Anchor => "anchor",
+    }
+}
+
+/// The Inspector's words for a climbing piece (part 46).
+fn climb_description(id: u32, x: &neopets_sim::level_edit::Climb) -> String {
+    use neopets_sim::level_edit::ClimbKind::*;
+    let [w, h, d] = x.place.size;
+    let look = match x.model {
+        Some(m) => format!(" Its look is added model {m}."),
+        None => " It is drawn plain (this build's own look; give it model ID for an added model's).".to_string(),
+    };
+    let solid = if x.solid { " Its box is solid: the hero is stopped by it and stands on it." } else { "" };
+    match x.kind {
+        Ladder => format!(
+            "Ladder {id}, {w} wide and {h} high: the game's ladder (state 41). Walking or jumping into its front takes hold of it; up and down climb it rung by rung (every 1.25 from 0.45), at the top he climbs off onto what is behind it (stand it about 1.2 above that floor), Cross jumps off.{solid}{look}"
+        ),
+        Wall => format!(
+            "Climb wall {id}, {w} wide and {h} high: the game's climbing panel (state 21). Walking or jumping into its front takes hold of it; the stick climbs it any way, at the top he hangs from its edge and climbs over onto its top. Walls side by side or one on another in the same plane are climbed from one to the next, and round corners where their sides meet.{solid}{look}"
+        ),
+        Ceiling => format!("Climb ceiling {id}, {w} by {d}: the game's ceiling panel (state 21). Jumping under it takes hold of it; the stick moves him along it hand over hand, and Square lets go within 2 seconds of a move.{solid}{look}"),
+        Ledge => format!(
+            "Ledge {id}: the top edge of its front, {w} long and {h} above its bottom, is the game's ledge (states 30, 35, 37 and 47). Jumping at it hangs from it (or, when it is low, climbs straight up); the stick shimmies him along it and onto the ledges joined at its ends, up climbs onto it and Square lets go; walking slowly off its top drops him into the hang.{solid}{look}"
+        ),
+        Line => format!(
+            "Grab line {id}, {d} long: the game's grab line (state 28). Jumping at its first half takes hold of it; he slides down it to its end and lets go, Square lets go sooner, and Cross with the stick to a side leaps to a line beside it.{look}"
+        ),
+        Anchor => format!("Rope Gun anchor {id}: a target for the Rope Gun (item 36; state 27). With it in sight, R2 fires the rope at it and reels the hero up to it, where he hangs until he lets go.{look}"),
+    }
+}
+
+/// A new climbing piece of kind `k` (part 46) ahead of the camera, its front toward the camera: a ladder, a solid
+/// climb wall, a solid climb ceiling 5 up, a solid ledge block, a grab line 5 up running away from the camera, or an
+/// anchor 12 up.
+pub(crate) fn new_climb(ed: &mut Editor, play: &mut crate::play::Play, camera: &Transform, k: neopets_sim::level_edit::ClimbKind) {
+    use neopets_sim::level_edit::{Climb, ClimbKind::*};
+    let (mut at, yaw) = spot_ahead(ed, play, camera, None);
+    let turn = match k {
+        Line => [yaw, 0.0, 0.0],
+        _ => [wrap_degrees(yaw + 180.0), 0.0, 0.0],
+    };
+    at[1] += match k {
+        Ceiling | Line => 5.0,
+        Anchor => 12.0,
+        _ => 0.0,
+    };
+    let place = Place { at, turn: if k == Anchor { [0.0; 3] } else { turn }, size: k.size() };
+    let id = ed.edits.next_id();
+    ed.change(play, |e| {
+        e.pieces.insert(id, Piece::Climb(Climb { place, kind: k, solid: matches!(k, Wall | Ceiling | Ledge), model: None }));
+    });
+    ed.pick_only(Sel::Piece(id));
+    ed.say(format!(
+        "{} {id} added: {}",
+        climb_name(k),
+        match k {
+            Ladder => "lean it against something to climb onto (Scale sizes it; the Inspector's Settings: solid, model ID)",
+            Wall | Ledge => "its front faces the camera (Scale sizes it; the Inspector's Settings: solid, model ID)",
+            Ceiling => "hung from underneath, 5 up (Scale sizes it; the Inspector's Settings: solid, model ID)",
+            Line => "it runs away from the camera, 5 up (Scale's z is its length)",
+            Anchor => "the Rope Gun fires at it (Move puts it where the rope should take the hero)",
+        }
+    ));
+}
+
+/// A climbing piece's outline (part 46).
+fn climb_edges(x: &neopets_sim::level_edit::Climb) -> Vec<(Vec3, Vec3)> {
+    use neopets_sim::level_edit::ClimbKind::*;
+    let p = &x.place;
+    let pt = |a: f32, b: f32, c: f32| Vec3::from(p.point([a, b, c]));
+    let [w, h, d] = p.size;
+    let arrow = |from: Vec3, dir: Vec3, side: Vec3| {
+        let tip = from + dir * 1.2;
+        vec![(from, tip), (tip, tip - dir * 0.35 + side * 0.25), (tip, tip - dir * 0.35 - side * 0.25)]
+    };
+    let [ax, ay, az] = p.axes().map(Vec3::from);
+    match x.kind {
+        Ladder | Wall | Ledge => {
+            let mut v = area_edges(p, false);
+            let from = if x.kind == Ledge { pt(0.0, h, d * 0.5) } else { pt(0.0, h * 0.5, d * 0.5) };
+            v.extend(arrow(from, az, ay));
+            v
+        }
+        Ceiling => {
+            let mut v = area_edges(p, false);
+            v.extend(arrow(pt(0.0, 0.0, 0.0), -ay, ax));
+            v
+        }
+        Line => {
+            let (a, b) = (pt(0.0, 0.0, 0.0), pt(0.0, 0.0, d));
+            let half = pt(0.0, 0.0, d * 0.5);
+            let r = (w * 0.5).max(0.3);
+            vec![(a, b), (a - ax * r, a + ax * r), (a - ay * r, a + ay * r), (half - ay * r * 2.0, half + ay * r * 2.0), (b - ax * r, b + ax * r)]
+        }
+        Anchor => {
+            let c = Vec3::from(p.at);
+            let r = 0.6;
+            let side = [c + Vec3::X * r, c + Vec3::Z * r, c - Vec3::X * r, c - Vec3::Z * r];
+            let (top, bottom) = (c + Vec3::Y * r * 1.4, c - Vec3::Y * r * 1.4);
+            let mut v: Vec<(Vec3, Vec3)> = side.iter().flat_map(|&q| [(q, top), (q, bottom)]).collect();
+            v.extend((0..4).map(|k| (side[k], side[(k + 1) % 4])));
+            v
+        }
+    }
+}
+
 /// The level's first mover's id (0 when it has none).
 pub(crate) fn first_mover(ed: &Editor) -> u32 {
     ed.edits.pieces.iter().find(|(_, p)| matches!(p, Piece::Mover(_))).map_or(0, |(id, _)| *id)
@@ -5505,6 +5643,9 @@ fn piece_edges(p: &Piece, play: &crate::play::Play) -> Vec<(Vec3, Vec3)> {
         }
         // A music zone (part 41): its box.
         Piece::MusicZone(z) => area_edges(&z.place, false),
+        // A climbing piece (part 46): its box with an arrow out of the side the hero takes hold of; a grab line from its
+        // start to its end, with a tick where the half it is reached on ends; an anchor's diamond.
+        Piece::Climb(x) => climb_edges(x),
         // A mover (part 45): a small cross at its middle, the way a point there (or beside it for a turn, below it for a
         // swing) goes, and lines to where its things rest.
         Piece::Mover(m) => {
@@ -5945,6 +6086,10 @@ pub fn editor_mouse(
             ["lamp"] => new_lamp(&mut ed, play, cam_t),
             ["hazezone"] => new_haze_zone(&mut ed, play, cam_t),
             ["musiczone"] => new_music_zone(&mut ed, play, cam_t, &win),
+            ["climb", which] => match CLIMB_KINDS.iter().position(|k| climb_script_word(*k) == *which) {
+                Some(k) => new_climb(&mut ed, play, cam_t, CLIMB_KINDS[k]),
+                None => ed.say(format!("\"{which}\" isn't a climbing piece (ladder, wall, ceiling, ledge, line or anchor)")),
+            },
             ["spawner"] => new_spawner(&mut ed, play, cam_t, &win),
             ["shop"] => new_shop(&mut ed, play, cam_t),
             ["hazard"] => new_hazard(&mut ed, play, cam_t),
@@ -7116,6 +7261,7 @@ pub fn editor_draw(ed: Res<Editor>, play: Option<Res<PlayState>>, mut gizmos: Gi
             Piece::Effect(_) => EFFECT_COLOR,
             Piece::Mover(_) => MOVER_COLOR,
             Piece::MusicZone(_) => MUSIC_COLOR,
+            Piece::Climb(_) => CLIMB_COLOR,
             _ => EVENT_COLOR,
         };
         for (a, b) in piece_edges(p, play) {
@@ -7393,6 +7539,96 @@ pub fn sync_solids(
         let mut part = commands.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(look), solid_transform(s), SolidPart(i)));
         if s.invisible {
             part.insert((bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
+        }
+    }
+}
+
+/// A climbing piece's plain look (part 46; this build's own).
+#[derive(Component)]
+pub struct ClimbPart;
+
+/// The current world's climbing pieces without a model of their own, drawn plain in play as in the editor (this build's
+/// own looks: a ladder's rails and rungs, a climb wall's or ceiling's block with its holds, a ledge's lip and its block
+/// when solid, a grab line's rope, an anchor's ring); built again whenever they change.
+#[allow(clippy::too_many_arguments)]
+pub fn sync_climbs(
+    mut commands: Commands,
+    play: Option<Res<PlayState>>,
+    parts: Query<Entity, With<ClimbPart>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut built: Local<(u32, Vec<neopets_sim::level_edit::Climb>)>,
+    mut looks: Local<Option<[Handle<StandardMaterial>; 5]>>,
+) {
+    use neopets_sim::level_edit::ClimbKind::*;
+    let Some(play) = play else { return };
+    let w = &play.play.world;
+    let climbs: Vec<neopets_sim::level_edit::Climb> = w.user_climbs.iter().filter(|c| c.model.is_none()).copied().collect();
+    if built.0 == w.pack && built.1 == climbs {
+        return;
+    }
+    *built = (w.pack, climbs.clone());
+    for e in &parts {
+        commands.entity(e).despawn();
+    }
+    let [wood, leaf, stone, rope, metal] = looks
+        .get_or_insert_with(|| {
+            let m = |c: Color, rough: f32| StandardMaterial { base_color: c, perceptual_roughness: rough, reflectance: 0.1, ..default() };
+            [
+                materials.add(m(Color::srgb(0.55, 0.38, 0.2), 0.9)),
+                materials.add(m(Color::srgb(0.33, 0.5, 0.24), 0.95)),
+                materials.add(m(Color::srgb(0.62, 0.6, 0.55), 0.95)),
+                materials.add(m(Color::srgb(0.78, 0.68, 0.45), 0.9)),
+                materials.add(m(Color::srgb(0.7, 0.7, 0.76), 0.4)),
+            ]
+        })
+        .clone();
+    for c in &climbs {
+        let p = &c.place;
+        let rot = rotation(p);
+        let [wd, h, d] = p.size;
+        let mut part = |mesh: Mesh, local: Vec3, turn: Quat, look: &Handle<StandardMaterial>| {
+            commands.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(look.clone()), Transform::from_translation(Vec3::from(p.point(local.to_array()))).with_rotation(rot * turn), ClimbPart));
+        };
+        match c.kind {
+            Ladder => {
+                let z = d * 0.5 - 0.06;
+                for s in [-1.0, 1.0] {
+                    part(Mesh::from(Cuboid::new(0.12, h, 0.12)), Vec3::new(s * (wd * 0.5 - 0.06), h * 0.5, z), Quat::IDENTITY, &wood);
+                }
+                let mut y = 0.45;
+                while y < h - 0.1 {
+                    part(Mesh::from(Cuboid::new((wd - 0.12).max(0.1), 0.09, 0.09)), Vec3::new(0.0, y, z), Quat::IDENTITY, &wood);
+                    y += 1.25;
+                }
+            }
+            Wall | Ceiling => {
+                part(Mesh::from(Cuboid::new(wd, h, d)), Vec3::new(0.0, h * 0.5, 0.0), Quat::IDENTITY, &leaf);
+                // The holds: bars across its front (a wall's) or under it (a ceiling's), 1.25 apart, at most 40.
+                if c.kind == Wall {
+                    for k in (0..).map(|k| 0.6 + 1.25 * k as f32).take_while(|y| *y < h).take(40) {
+                        part(Mesh::from(Cuboid::new(wd * 0.9, 0.12, 0.12)), Vec3::new(0.0, k, d * 0.5 + 0.06), Quat::IDENTITY, &wood);
+                    }
+                } else {
+                    for k in (0..).map(|k| -d * 0.5 + 0.6 + 1.25 * k as f32).take_while(|z| *z < d * 0.5).take(40) {
+                        part(Mesh::from(Cuboid::new(wd * 0.9, 0.12, 0.12)), Vec3::new(0.0, -0.08, k), Quat::IDENTITY, &metal);
+                    }
+                }
+            }
+            Ledge => {
+                if c.solid {
+                    part(Mesh::from(Cuboid::new(wd, h, d)), Vec3::new(0.0, h * 0.5, 0.0), Quat::IDENTITY, &stone);
+                }
+                part(Mesh::from(Cuboid::new(wd, 0.22, 0.4)), Vec3::new(0.0, h - 0.11, d * 0.5 - 0.15), Quat::IDENTITY, &wood);
+            }
+            Line => {
+                let r = (wd * 0.5).max(0.05);
+                part(Mesh::from(Cylinder::new(r, d)), Vec3::new(0.0, 0.0, d * 0.5), Quat::from_rotation_x(std::f32::consts::FRAC_PI_2), &rope);
+            }
+            Anchor => {
+                part(Mesh::from(Torus::new(0.3, 0.55)), Vec3::ZERO, Quat::from_rotation_x(std::f32::consts::FRAC_PI_2), &metal);
+                part(Mesh::from(Sphere::new(0.22)), Vec3::ZERO, Quat::IDENTITY, &metal);
+            }
         }
     }
 }

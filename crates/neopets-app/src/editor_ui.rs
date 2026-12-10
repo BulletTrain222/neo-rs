@@ -140,6 +140,12 @@ const CREATE_MENU: &[(&str, Hit)] = &[
     ("Find game", Hit::CreateGame(2)),
     ("Targets", Hit::CreateGame(3)),
     ("Delivery", Hit::CreateGame(4)),
+    ("Ladder", Hit::CreateClimb(0)),
+    ("Climb wall", Hit::CreateClimb(1)),
+    ("Climb ceiling", Hit::CreateClimb(2)),
+    ("Ledge", Hit::CreateClimb(3)),
+    ("Grab line", Hit::CreateClimb(4)),
+    ("Rope Gun anchor", Hit::CreateClimb(5)),
     ("Paste  Ctrl+V", Hit::ClipPaste),
     ("Group the picked  Ctrl+G", Hit::CreateGroup),
     ("New world", Hit::CreateWorld),
@@ -313,6 +319,8 @@ pub(crate) enum Hit {
     CreateMover,
     /// The + menu's minigames (part 39), by `GAME_WORDS`' order.
     CreateGame(u8),
+    /// The + menu's climbing pieces (part 46), by `level_editor::CLIMB_KINDS`' order.
+    CreateClimb(u8),
     CreateFall,
     LookSettings,
     GridShown,
@@ -2107,6 +2115,7 @@ fn default_name(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::A
                 let look = neopets_sim::level_edit::PATH_LOOKS.get(x.look as usize).copied().unwrap_or("dirt");
                 (format!("Path {id} ({look})"), Kind::Path, false)
             }
+            Some(Piece::Climb(x)) => (format!("{} {id}{}", crate::level_editor::climb_name(x.kind), if x.solid { " (solid)" } else { "" }), Kind::Game, false),
             None => ("Nothing".to_string(), Kind::Solid, false),
         },
     }
@@ -2514,6 +2523,22 @@ fn look_help(p: &Piece) -> String {
             neopets_sim::level_edit::GameKind::Targets { .. } => "things ID ID ... (added models or other added things), hits N (blows each takes, 1 left out), limit S (a clock counting down), off (only a game action starts it). Walking into its box starts it.".into(),
             neopets_sim::level_edit::GameKind::Delivery { .. } => "ITEM (what is carried), count N (1 left out), from ID (the character who gives it; left out, a game action), to ID (the character it goes to), off.".into(),
         },
+        Piece::Climb(x) => format!(
+            "{}model ID (an added model or scenery that is its look; left out, it is drawn plain).{}",
+            match x.kind {
+                neopets_sim::level_edit::ClimbKind::Ladder | neopets_sim::level_edit::ClimbKind::Ledge => "solid (its box is met and stood on as a solid box's), ",
+                neopets_sim::level_edit::ClimbKind::Wall | neopets_sim::level_edit::ClimbKind::Ceiling => "ceiling (its bottom is hung from instead of its front climbed), solid (its box is met and stood on as a solid box's), ",
+                _ => "",
+            },
+            match x.kind {
+                neopets_sim::level_edit::ClimbKind::Ladder => " Scale: its width (1.6 puts the hero in its middle), height (4.75 or more; about 1.2 above the floor it leads onto) and depth; its front (its own +z) is climbed.",
+                neopets_sim::level_edit::ClimbKind::Wall => " Scale: its width, height and depth; its front (its own +z) is climbed, and its top climbed onto.",
+                neopets_sim::level_edit::ClimbKind::Ceiling => " Scale: its width, thickness and depth; its bottom is hung from.",
+                neopets_sim::level_edit::ClimbKind::Ledge => " Scale: its width, height (4.5 or more to hang from it; lower, he climbs straight up) and depth; the top edge of its front (its own +z) is the ledge.",
+                neopets_sim::level_edit::ClimbKind::Line => " Scale's z is its length (it runs along its own z from its place) and x its thickness.",
+                neopets_sim::level_edit::ClimbKind::Anchor => " The Rope Gun (item 36) fires at it from up to 110 away.",
+            }
+        ),
         Piece::Paint(_) => "LOOK (stone, grass, sand, snow, dirt or dark) or texture PACK N (a disc world's ground: the Project's Ground textures folder and --level-catalog texture list them), then square, repeat S (units one copy of its picture covers, 0.25 to 256; 16 left out for a look, 8 for a texture), soft E (0 to 1: how far in from its edge it fades, 0 left out: cut).".into(),
         Piece::Shop(_) => "times F (its prices multiplied, 0.1 to 10), keeper ID (an added character: nothing is sold while it is down or hidden), off (shut until a shop action). Its stock: the items for sale in its box.".into(),
         Piece::Added(a) if matches!(a.thing, Thing::Item { .. }) => "price P (0 to 10000 NeoPoints) or price never, then stock N (how many can be bought in a saved game; left out, the game's rule). Empty: not for sale, picked up.".into(),
@@ -3664,6 +3689,10 @@ pub fn ui_input(
             crate::level_editor::new_game(&mut ed, play, &camera, neopets_sim::level_edit::GAME_WORDS[k as usize % 5]);
             ui.menu = false;
         }
+        Hit::CreateClimb(k) => {
+            crate::level_editor::new_climb(&mut ed, play, &camera, crate::level_editor::CLIMB_KINDS[k as usize % crate::level_editor::CLIMB_KINDS.len()]);
+            ui.menu = false;
+        }
         Hit::CreateFall => {
             crate::level_editor::new_fall(&mut ed, play, &camera);
             ui.menu = false;
@@ -4739,6 +4768,7 @@ pub fn ui_show(
                                 neopets_sim::level_edit::GameKind::Targets { .. } => "Targets (things to knock down; this build's own)".to_string(),
                                 neopets_sim::level_edit::GameKind::Delivery { .. } => "Delivery (an item carried from one character to another; this build's own)".to_string(),
                             },
+                            Some(Piece::Climb(x)) => format!("{} (climbed by the game's own climbing; its look is this build's own)", crate::level_editor::climb_name(x.kind)),
                             None => String::new(),
                         },
                         Sel::PathPoint(..) => "A point of a walking path".to_string(),
@@ -4970,6 +5000,7 @@ pub fn ui_show(
                     Some(Piece::Effect(_)) => "Effect",
                     Some(Piece::Mover(_)) => "Mover",
                     Some(Piece::Game(_)) => "Minigame",
+                    Some(Piece::Climb(_)) => "Climbing",
                     Some(Piece::Paint(_)) => "Ground paint",
                     Some(Piece::Added(a)) if matches!(a.thing, Thing::Item { .. }) => "For sale",
                     Some(Piece::Added(_)) => "When it's defeated",
@@ -5418,7 +5449,7 @@ pub fn ui_show(
             Bit::Camera => matches!(picked_piece(ed), Some(Piece::Camera(_))),
             Bit::Point => matches!(picked_piece(ed), Some(Piece::Point(_))),
             Bit::Looks => {
-                matches!(picked_piece(ed), Some(Piece::Lamp(_) | Piece::HazeZone(_) | Piece::Fall(_) | Piece::Spawner(_) | Piece::Shop(_) | Piece::Hazard(_) | Piece::Plants(_) | Piece::Effect(_) | Piece::Paint(_) | Piece::MusicZone(_) | Piece::Game(_) | Piece::Mover(_)))
+                matches!(picked_piece(ed), Some(Piece::Lamp(_) | Piece::HazeZone(_) | Piece::Fall(_) | Piece::Spawner(_) | Piece::Shop(_) | Piece::Hazard(_) | Piece::Plants(_) | Piece::Effect(_) | Piece::Paint(_) | Piece::MusicZone(_) | Piece::Game(_) | Piece::Climb(_) | Piece::Mover(_)))
                     || matches!(picked_piece(ed), Some(Piece::Added(a)) if matches!(a.thing, Thing::Character { .. } | Thing::Item { .. }))
             }
             Bit::FallLook => matches!(picked_piece(ed), Some(Piece::Fall(_))),

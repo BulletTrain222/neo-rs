@@ -297,6 +297,35 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
   - `delivery ID ITEM [count N] [from ID] to ID [off]`: a delivery (this build's own): talking to character `from`
     (or a `game ID start`) gives the hero N (1) of item ITEM; talking to character `to` while he carries any takes
     every one, and the delivery is done for good in the saved game (won, score 2; under way 1; not started 0).
+- Climbing: pieces the hero climbs by the game's own climbing (the records a disc world gives it), in any world. A
+  box's place is a solid box's (`at` the middle of its bottom, `size` width, height, depth); its front is its own +z,
+  so `turn 180 0 0` faces a hero coming from -z. `solid`: its box is also met and stood on as a solid box's.
+  `model ID`: an added model (or scenery) is its look; left out, it is drawn plain (this build's own looks).
+  - `ladder ID [solid] [model ID] at X Y Z turn YAW 0 0 size W H D`: a ladder (1.6 wide, 6 high and 0.5 deep when left
+    out). Walking or jumping into its front takes hold of it (from the ground up to 4.75 under its top: make it
+    4.75 high or more); up and down climb it rung by rung (every 1.25 from 0.45), at the top he climbs off forward
+    onto what is behind it, Cross jumps off. He climbs 0.8 in from its side at its own -x, so 1.6 wide puts him in
+    its middle. Lean it on a `solid` with its top about 1.2 above the solid's: the climb off ends a little under
+    the ladder's top and he drops onto the floor (a ladder level with the floor sinks him into it until he stands).
+  - `climbwall ID [ceiling] [solid] [model ID] at X Y Z turn YAW 0 0 size W H D`: a climbing wall (6 8 2): walking or
+    jumping into its front (1 or more in from its sides) takes hold of it; the stick climbs any way, at the top he
+    hangs from its edge and climbs over onto its top (make it `solid` to stand there). Walls side by side, or one on
+    another, in the same plane are climbed from one to the next, and round a corner where their sides meet. With
+    `ceiling` (6 1 6): its bottom is hung from instead, jumping under it (4.5 or less below it); the stick moves him
+    along it hand over hand, and Square lets go within 2 seconds of a move or the catch (later, the ceiling takes
+    him again at once: the game's grab cooldown, an open question).
+  - `ledge ID [solid] [model ID] at X Y Z turn YAW 0 0 size W H D`: the top edge of the box's front (W long, H above
+    its bottom; 6 5 2 when left out) is a ledge: jumping at it hangs from it (when it is 4.5 or more above the ground
+    under him; lower, he climbs straight up onto it); the stick shimmies him along it, onto a ledge whose start meets
+    its end and back, up climbs onto it and Square lets go. Walking slowly off its top drops him into the hang
+    (walking faster, he jumps off). Make it `solid` for a block to climb onto.
+  - `grabline ID [model ID] at X Y Z turn YAW PITCH 0 size T T L`: a grab line from X Y Z along its own +z for L
+    (20 when left out; T its thickness, 0.5): a jump that brings his head near its first half takes hold of it (it
+    is 1.5 to 4 above his feet); he slides down it to its end and lets go there, Square lets go sooner, Cross with
+    the stick to a side leaps to a line beside it. Tilt it down (a positive pitch) for a zip line.
+  - `anchor ID [model ID] at X Y Z`: a Rope Gun target: with the Rope Gun (item 36) and the anchor in sight (within
+    110), right stick up aims and R2 fires: the rope reels the hero up to it and he hangs under it until Square lets
+    go. Give him the gun (`give 36`, a chest, an item) unless the story has.
 - `hill ID cliff|cave|tunnel|steps at X 0 Z turn YAW 0 0 size WIDTH HEIGHT DEPTH`: rock in a user's world's ground,
   standing on the ground under its middle (on the hills there) with sheer sides the hero can't climb. `cliff`: a
   block of ground HEIGHT high with its look on top. `cave`: a cliff with an opening in its front (its -z side) that
@@ -913,6 +942,8 @@ ends a moment after the last command (or at `quit`). Pictures are PNG files; lin
 - The sound names (part 41): `sound name BANK CUE NAME` gives a sound your own name (nothing after the cue takes it
   away), `sound names` prints them, `sound play BANK CUE` plays one as the Sounds folder does (its bank read first;
   a hidden window has no sound, so it says "not started"). `musiczone` adds a music zone ahead of the camera.
+- `climb ladder|wall|ceiling|ledge|line|anchor` (part 46): adds that climbing piece ahead of the camera, its front
+  toward the camera (a wall, ceiling or ledge solid), as the + menu does.
 - `defeat`: every enemy and boss of the current world is defeated at once (the developer menu's defeat, to try a
   fight's ending and a `defeat` event without fighting it). `god`: the hero takes no harm (again: he does), to
   watch a fight without the game ending. `fight`: prints whether a boss fight is going on, and
