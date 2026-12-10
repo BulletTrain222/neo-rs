@@ -276,7 +276,7 @@ Status: built 2026-12-10 (docs/LEVEL-EDITOR.md part 48: `dig` sites dug by the g
 - **Checked by:** a trace of a dig and pickups across visits.
 
 ### 49. Quests and the journal (story)
-Status: to do.
+Status: built 2026-12-10 (docs/LEVEL-EDITOR.md part 49: `quest` and `step` lines with markers and rewards, the `step` action and test, the user's quests in the journal and their markers on the map page, the Flags tab with notes). Not verified: the Inspector's rows by hand, quests across worlds, a real save slot. Markers in flat user worlds wait for part 51's map areas.
 
 - **Quest steps:** objectives with markers.
 - **The journal:** the user's own text in it.
@@ -286,7 +286,7 @@ Status: to do.
 - **Checked by:** pictures of the journal and map; a trace of a three-step quest.
 
 ### 50. HUD, signs and books (story)
-Status: to do.
+Status: built 2026-12-10 (docs/LEVEL-EDITOR.md part 50: `book` stations and `sign` pieces, the `press` trigger, the `bar`, `message` and `prompt` actions and the clock's colour; questions on the prompt icons' order and the screen message's place are in STATUS).
 
 - **On screen:**
   - the countdown timer;
@@ -298,7 +298,7 @@ Status: to do.
 - **Checked by:** pictures.
 
 ### 51. Campaign and the world map (story)
-Status: to do.
+Status: built 2026-12-10 (docs/LEVEL-EDITOR.md part 51: `campaign.txt`, the title's campaign line, walk-in area exits, `exit` and `credits`, map pictures and `mapicon`s on a user's map page; part 49's quest markers aren't on a user's map yet).
 
 - **A campaign:** a set of the user's worlds, with the new game starting in one of them.
 - **Its start:** start items and act setup.
@@ -308,7 +308,7 @@ Status: to do.
 - **Checked by:** a new game from the title starting in the user's world.
 
 ### 52. Skies, lights and water, second round (world building)
-Status: to do.
+Status: built 2026-12-10 (docs/LEVEL-EDITOR.md part 52: `sky PACK`, `sun` and `ambient`, light zones, flowing water; the sun's shading of ground and models is this build's own).
 
 - **Skies:** any disc world's sky.
 - **Lights:**
@@ -319,7 +319,7 @@ Status: to do.
 - **Checked by:** pictures.
 
 ### 53. Puzzles (gameplay)
-Status: to do.
+Status: built 2026-12-10 (docs/LEVEL-EDITOR.md part 53: push blocks, pressure plates, hit switches, turning statues, gates and reaction objects, the `switched` trigger, three tests and five actions; not built: the proximity fuse and a disc block mesh as a block's look).
 
 - **Movable blocks** (block.rs, SPEC-0048).
 - **Switches:** hit switches and pressure plates.

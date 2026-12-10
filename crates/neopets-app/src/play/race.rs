@@ -403,7 +403,7 @@ fn lake(pieces: &mut Vec<Piece>) {
         repeat: neopets_sim::terrain::LOOK_REPEAT,
         soft: 0.0,
     }));
-    pieces.push(Piece::Water(le::Water { place: Place { at: [0.0, LAKE_LEVEL, 0.0], turn: [0.0; 3], size: [2.0 * aw + 2.0, 1.0, 2.0 * bw + 2.0] }, deep: false, back: None, look: Some(WATER_LOOK) }));
+    pieces.push(Piece::Water(le::Water { place: Place { at: [0.0, LAKE_LEVEL, 0.0], turn: [0.0; 3], size: [2.0 * aw + 2.0, 1.0, 2.0 * bw + 2.0] }, deep: false, back: None, look: Some(WATER_LOOK), flow: None }));
 }
 
 /// How far (x, z) is past the track's half-widths: the `out` of the oval through it (`rim`).
@@ -694,7 +694,7 @@ fn exit(pieces: &mut Vec<Piece>, hills: &[le::Hill], track: &Track) {
     let points = exit_path(track).into_iter().map(|q| [q[0], ground(hills, q[0], q[1]), q[1]]).collect();
     pieces.push(Piece::Path(le::Path { place: Place::default(), points, look: 0, width: DOOR_PATH_WIDTH, closed: false }));
     let d = at(0.0, 1.6);
-    pieces.push(Piece::Door(le::Door { place: Place { at: [d[0], y, d[1]], turn: [yaw, 0.0, 0.0], size: [3.6, 5.0, 1.6] }, to: le::Action::Go { pack: MERIDELL, point: WAY_BACK_POINT }, exit: true }));
+    pieces.push(Piece::Door(le::Door { place: Place { at: [d[0], y, d[1]], turn: [yaw, 0.0, 0.0], size: [3.6, 5.0, 1.6] }, to: le::Action::Go { pack: MERIDELL, point: WAY_BACK_POINT }, touch: false, exit: true }));
     for &(leaf, piece, [dx, dy, dz]) in &DOOR_PIECES {
         let q = at(dx, dz);
         let place = Place { at: [q[0], y + dy, q[1]], turn: [yaw, 0.0, 0.0], size: [1.0; 3] };
@@ -715,7 +715,7 @@ fn bookie_at(track: &Track) -> [f32; 2] {
 pub fn world_edits() -> le::Edits {
     let track = Track::new();
     let hills = hills();
-    let mut e = le::Edits { level: Some(le::NewLevel { name: "Whinny Racetrack".into(), ground: 1, sky: 1, music: Some(MUSIC), light: Some(LIGHT), haze: Some(le::Haze::From(FARM_ROAD)), base: None }), ..Default::default() };
+    let mut e = le::Edits { level: Some(le::NewLevel { name: "Whinny Racetrack".into(), ground: 1, sky: 1, music: Some(MUSIC), light: Some(LIGHT), haze: Some(le::Haze::From(FARM_ROAD)), base: None, sun: None, ambient: None }), ..Default::default() };
     // The hero arrives outside the fence at the line, beside the bookie, facing the track.
     let stand = track.beside(-2.5, FENCE_OUT + 5.5);
     let n = track.outward(-2.5);
@@ -772,7 +772,7 @@ pub fn add_way_in(pack: u32, e: &mut le::Edits) {
     let [x, y, z] = DOOR_AT;
     let mut v = vec![
         Piece::Path(le::Path { place: Place::default(), points: DOOR_PATH.iter().map(|p| [p[0], y, p[1]]).collect(), look: 0, width: DOOR_PATH_WIDTH, closed: false }),
-        Piece::Door(le::Door { place: Place { at: [x, y, z + 1.6], turn: [0.0; 3], size: [3.6, 5.0, 1.6] }, to: le::Action::Go { pack: RACE_WORLD, point: 0 }, exit: false }),
+        Piece::Door(le::Door { place: Place { at: [x, y, z + 1.6], turn: [0.0; 3], size: [3.6, 5.0, 1.6] }, to: le::Action::Go { pack: RACE_WORLD, point: 0 }, exit: false, touch: false }),
         near_at(SMALL_BOULDER, [x - 10.5, y - 0.3, z + 3.0], 40.0, 0.9),
     ];
     for &(leaf, piece, [dx, dy, dz]) in &DOOR_PIECES {

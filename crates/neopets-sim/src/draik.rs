@@ -164,6 +164,9 @@ pub enum State {
 /// A ground hazard of the wind (4 slots).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Hazard {
+    /// This build's own number for the hazard (counted up from 1 by each Draik), so the view can keep its effects on
+    /// it while others come and go (not a field of the original's record).
+    pub id: u32,
     pub position: Vec3,
     pub target: Vec3,
     pub renew: i32,
@@ -175,6 +178,21 @@ pub const HAZARDS: usize = 4;
 
 /// The spit records' effects (SPEC-0029 Spit appearance): (flight, impact) for fire and ice.
 pub const SPIT_FX: [(i32, i32); 2] = [(528, 991), (527, 992)];
+
+/// A wind hazard's two effects (SPEC-0029 6.6, Hazard appearance): 115, a scrolled dust band, and 116, tan sprites. Both
+/// start where the hazard spawns, follow it every tick and stop when its life runs out.
+pub const WIND_FX: [i32; 2] = [115, 116];
+
+/// The breath flame's companion effects, this build's stand-in until R-0356 names the flame's own (the user's report
+/// 387 and their pictures of the original: a fire breath of red-orange billows round a yellow core, an ice breath
+/// with snowflakes round its glow): 524, red-orange flames, for the fire and 525, falling snowflakes, for the ice.
+/// They're laid between the spit flight effects along the beam. Chosen by their look among the shared group's
+/// effects, not from the original's code.
+pub const BREATH_COMPANION_FX: [i32; 2] = [524, 525];
+
+/// The breath windup's charge effect (SPEC-0029 6.0 G13, the Equip notes; High for the ids): 4033 on the fire
+/// breath's windup ticks, 4034 on the ice breath's.
+pub const CHARGE_FX: [i32; 2] = [4033, 4034];
 
 /// A spit that ended this tick: its record (0 fire, 1 ice), its last position and the damage
 /// it dealt to the hero (None when it reached the ground).
@@ -281,6 +299,8 @@ pub struct Draik {
     pub cooldown: [i32; COOLDOWNS],
     pub broken: [bool; 9],
     pub hazards: Vec<Hazard>,
+    /// The last wind hazard's `id` (this build's own count).
+    hazard_ids: u32,
     latch: bool,
     /// The fire and ice spit records.
     pub spits: [Option<Spit>; 2],
@@ -374,7 +394,7 @@ impl Draik {
     /// Setup: stage 1, every cooldown drawn from the stage-1 range.
     pub fn new(w: &Words, rng: &mut Rng) -> Self {
         let cooldown = std::array::from_fn(|k| draw(rng, w.cooldown[k][0]));
-        Self { stage: 1, dev_attack: None, dev_gap: 0, state: State::Idle, cooldown, broken: [false; 9], hazards: Vec::new(), latch: false, spits: [None; 2] }
+        Self { stage: 1, dev_attack: None, dev_gap: 0, state: State::Idle, cooldown, broken: [false; 9], hazards: Vec::new(), hazard_ids: 0, latch: false, spits: [None; 2] }
     }
 
     fn s(&self) -> usize {
@@ -692,7 +712,8 @@ impl Draik {
                         let mut spawned = spawned;
                         if v.clip.0 == 31 && v.frame_bits != 0 && !spawned && self.hazards.len() < HAZARDS {
                             spawned = true;
-                            self.hazards.push(Hazard { position: v.position, target: v.hero, renew: 0, life: draw(rng, w.hazard_life), thrown: false });
+                            self.hazard_ids = self.hazard_ids.wrapping_add(1);
+                            self.hazards.push(Hazard { id: self.hazard_ids, position: v.position, target: v.hero, renew: 0, life: draw(rng, w.hazard_life), thrown: false });
                         }
                         // The idle time is used as ticks, not multiplied by 60 (Edge cases).
                         if timer <= 0 { State::Wind { step: 3, timer: rng.range(w.wind_idle.0 as i32, w.wind_idle.1 as i32), spawned } } else { State::Wind { step, timer: timer - 1, spawned } }
@@ -1103,7 +1124,7 @@ mod tests {
         let no = |_: u16| false;
         let never = |_: Vec3, _: Vec3| false;
         let mut k = Draik::new(&w, &mut rng);
-        k.hazards.push(Hazard { position: [0.0, 0.0, 10.0], target: [0.0, 0.0, 20.0], renew: 60, life: 600, thrown: false });
+        k.hazards.push(Hazard { id: 1, position: [0.0, 0.0, 10.0], target: [0.0, 0.0, 20.0], renew: 60, life: 600, thrown: false });
         // The hazard slides 0.1 per tick; within 4.0 of the hero it throws for 10 at 10.0.
         let v = view(&no, &never, 30.0);
         let mut k2 = k.clone();

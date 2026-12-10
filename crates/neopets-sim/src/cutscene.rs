@@ -45,9 +45,12 @@ pub fn row(a: &Action) -> Row {
     match a {
         Action::Camera { .. } | Action::Glide { .. } | Action::CameraOff | Action::Ride { .. } | Action::Track { .. } => Row::Camera,
         Action::Walk { who: None, .. } | Action::Face { who: None, .. } | Action::Anim { who: None, .. } => Row::Hero,
-        Action::Walk { who: Some(t), .. } | Action::Face { who: Some(t), .. } | Action::Anim { who: Some(t), .. } | Action::Place { id: t, .. } | Action::Move { id: t, .. } | Action::Effect { id: t, .. } | Action::Animate { id: t, object: false, .. } | Action::Mover { id: t, .. } => Row::Thing(*t),
+        Action::Walk { who: Some(t), .. } | Action::Face { who: Some(t), .. } | Action::Anim { who: Some(t), .. } | Action::Place { id: t, .. } | Action::Move { id: t, .. } | Action::Effect { id: t, .. } | Action::Animate { id: t, object: false, .. } | Action::Mover { id: t, .. } | Action::Gate { id: t, .. } | Action::Turn { id: t, .. } | Action::React { id: t, .. } | Action::Block { id: t, .. } => Row::Thing(*t),
         Action::Sound { .. } | Action::Loop { .. } | Action::Music(_) | Action::Sting(_) => Row::Sound,
-        Action::Fade { .. } | Action::Letterbox { .. } | Action::Shake { .. } | Action::Haze(_) | Action::Movie(_) => Row::Screen,
+        Action::Fade { .. } | Action::Letterbox { .. } | Action::Shake { .. } | Action::Haze(_) | Action::Movie(_) | Action::Credits => Row::Screen,
+        // Part 50: the HUD's words and bar.
+        Action::Message { .. } | Action::Prompt { .. } => Row::Screen,
+        Action::Bar { id: Some(t), .. } => Row::Thing(*t),
         Action::Text(_) | Action::Say { .. } | Action::Line { .. } => Row::Text,
         _ => Row::Other,
     }
@@ -63,11 +66,16 @@ pub fn span(a: &Action, guess: &dyn Fn(&Action) -> Option<f32>) -> (f32, bool) {
         Action::Move { seconds, wait, .. } => (*seconds, *wait),
         Action::Fade { seconds, wait, .. } | Action::Letterbox { seconds, wait, .. } => (*seconds, *wait),
         Action::Shake { seconds, .. } => (*seconds, false),
+        Action::Message { text: Some(_), seconds } => (*seconds, false),
+        Action::Prompt { text: Some(_), seconds: Some(s), .. } => (*s, false),
         Action::Walk { wait, .. } => (guess(a).unwrap_or(WALK), *wait),
         Action::Anim { anim: Clip::Stop, .. } | Action::Anim { looped: true, .. } => (0.0, false),
         Action::Anim { wait, .. } => (guess(a).unwrap_or(ANIM), *wait),
         // Part 45: an added model's clip played through, a mover on its way to an end.
         Action::Animate { wait, .. } | Action::Mover { wait, .. } => (if *wait { guess(a).unwrap_or(ANIM) } else { 0.0 }, *wait),
+        // Part 53: a gate on its way, a statue's turn (half a second and its half-second rest), a reaction's clip.
+        Action::Gate { wait, .. } | Action::React { wait, .. } => (if *wait { guess(a).unwrap_or(ANIM) } else { 0.0 }, *wait),
+        Action::Turn { wait, .. } => (if *wait { crate::puzzle::TURN_SECONDS } else { 0.0 }, *wait),
         _ => (0.0, false),
     }
 }

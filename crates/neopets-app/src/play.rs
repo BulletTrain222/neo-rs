@@ -20,12 +20,15 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
 mod autopilot;
+pub(crate) mod campaign;
 mod encounter;
 pub mod minigames;
+pub mod puzzles;
 pub mod quests;
 pub(crate) mod race;
 mod riding;
 mod shops;
+pub mod story;
 pub mod treasure;
 mod user_nav;
 pub use autopilot::Autopilot;
@@ -44,6 +47,9 @@ const DEV_SPAWN_SLOT: u8 = 251;
 /// The developer menu's Whinny: the farm's first herd (909's slot 0 before flag 110), whose
 /// first record of behaviour class 7 is taken (`FIRST_WHINNY`).
 const WHINNY_REGION: u32 = 910;
+/// How long an item use effect's emitters play before it is stopped (this build's choice, two seconds; R-0357):
+/// its ribbons never end by themselves (`use_effects_step`).
+const USE_FX_TICKS: u64 = 120;
 /// A spawn request's ordinal standing for the region's first Whinny (behaviour class 7).
 const FIRST_WHINNY: usize = usize::MAX;
 /// 956's lying faerie (`glade_faerie_step`): a slot of its own.
@@ -228,6 +234,8 @@ pub struct World {
     pub user_events: std::collections::BTreeMap<u32, neopets_sim::level_edit::Event>,
     /// The level's conversations (`talk` pieces, docs/EDITOR-ROADMAP.md part 27), and those had this visit (`once`).
     pub user_talks: std::collections::BTreeMap<u32, neopets_sim::level_edit::Talk>,
+    /// The level's quests made of steps (`quest` pieces, part 49), with their markers' places.
+    pub user_quests: Vec<quests::QuestDef>,
     pub talks_had: std::collections::BTreeSet<u32>,
     /// The level's enemy spawners (docs/EDITOR-ROADMAP.md part 28), their state this visit, and the character
     /// records they copy, by (region, record).
@@ -253,6 +261,10 @@ pub struct World {
     /// The level's minigames (docs/EDITOR-ROADMAP.md part 39), those shut now (`off`, or a `game ID stop`), their runs
     /// this visit, the wheels' words, and the targets the hero's blows met this tick.
     pub user_games: std::collections::BTreeMap<u32, neopets_sim::level_edit::Game>,
+    /// The level's signs (docs/EDITOR-ROADMAP.md part 50), and how many of `books` are the world's own (the level's
+    /// book stations come after them).
+    pub user_signs: std::collections::BTreeMap<u32, neopets_sim::level_edit::Sign>,
+    pub own_books: Option<usize>,
     pub games_off: std::collections::BTreeSet<u32>,
     pub game_runs: std::collections::BTreeMap<u32, minigames::GameRun>,
     pub wheels: std::collections::BTreeMap<u32, neopets_sim::wheel::Wheel>,
@@ -271,6 +283,8 @@ pub struct World {
     pub user_start: Option<([f32; 3], [f32; 3])>,
     pub user_respawn: Option<([f32; 3], [f32; 3])>,
     pub user_lock: bool,
+    /// The level's puzzle pieces and how they stand (docs/EDITOR-ROADMAP.md part 53; play/puzzles.rs).
+    pub puzzles: puzzles::Puzzles,
     pub dying: Vec<u32>,
     /// The names the level gives animations (`animname` lines, part 31), by whose and name.
     pub anim_names: std::collections::BTreeMap<(Option<u32>, String), u32>,
@@ -282,6 +296,12 @@ pub struct World {
     /// The level editor's doors and chests here, by id; how many of `save_points` are the editor's (the last ones);
     /// and the chests' body cylinders this tick (base, length, radius), met as the breakables' (`Play::user_chest_step`).
     pub user_doors: std::collections::BTreeMap<u32, neopets_sim::level_edit::Door>,
+    /// The user's map icons here, by id, and this world's map picture: the part of the world it shows and its file's
+    /// time (docs/EDITOR-ROADMAP.md part 51; `Play::user_map`); whether the user's area exits (`touch` doors) may start:
+    /// the hero has stood in none since he came (`Play::user_door_step`).
+    pub user_map_icons: std::collections::BTreeMap<u32, neopets_sim::level_edit::MapIcon>,
+    pub user_map_rect: Option<([f32; 4], u64)>,
+    pub touch_armed: bool,
     pub user_chests: std::collections::BTreeMap<u32, neopets_sim::level_edit::Chest>,
     /// The level editor's dig sites here, by id (part 48; `Play::user_dig_step`).
     pub user_digs: std::collections::BTreeMap<u32, neopets_sim::level_edit::Dig>,
@@ -541,6 +561,7 @@ impl World {
             user_counters: Vec::new(),
             user_events: Default::default(),
             user_talks: Default::default(),
+            user_quests: Vec::new(),
             talks_had: Default::default(),
             user_spawners: Default::default(),
             spawn_runs: Default::default(),
@@ -553,6 +574,8 @@ impl World {
             hazard_tick: 0,
             user_effects: Default::default(),
             user_games: Default::default(),
+            user_signs: Default::default(),
+            own_books: None,
             games_off: Default::default(),
             game_runs: Default::default(),
             wheels: Default::default(),
@@ -569,12 +592,16 @@ impl World {
             user_start: None,
             user_respawn: None,
             user_lock: false,
+            puzzles: Default::default(),
             dying: Vec::new(),
             anim_names: Default::default(),
             event_run: Default::default(),
             user_points: Default::default(),
             user_paths: Default::default(),
             user_doors: Default::default(),
+            user_map_icons: Default::default(),
+            user_map_rect: None,
+            touch_armed: false,
             user_chests: Default::default(),
             user_digs: Default::default(),
             user_saves: 0,
@@ -762,6 +789,7 @@ impl World {
             user_counters: Vec::new(),
             user_events: Default::default(),
             user_talks: Default::default(),
+            user_quests: Vec::new(),
             talks_had: Default::default(),
             user_spawners: Default::default(),
             spawn_runs: Default::default(),
@@ -774,6 +802,8 @@ impl World {
             hazard_tick: 0,
             user_effects: Default::default(),
             user_games: Default::default(),
+            user_signs: Default::default(),
+            own_books: None,
             games_off: Default::default(),
             game_runs: Default::default(),
             wheels: Default::default(),
@@ -790,12 +820,16 @@ impl World {
             user_start: None,
             user_respawn: None,
             user_lock: false,
+            puzzles: Default::default(),
             dying: Vec::new(),
             anim_names: Default::default(),
             event_run: Default::default(),
             user_points: Default::default(),
             user_paths: Default::default(),
             user_doors: Default::default(),
+            user_map_icons: Default::default(),
+            user_map_rect: None,
+            touch_armed: false,
             user_chests: Default::default(),
             user_digs: Default::default(),
             user_saves: 0,
@@ -1362,6 +1396,11 @@ impl World {
         }
         self.user_solids = edits.pieces.values().filter_map(|p| if let Piece::Solid(s) = p { Some(*s) } else { None }).collect();
         self.user_solid_ids = edits.pieces.iter().filter_map(|(&id, p)| matches!(p, Piece::Solid(_)).then_some(id)).collect();
+        // Part 53: the gates', statues' and hit switches' boxes after them (a gate's mover carries its box).
+        for (id, s) in World::puzzle_solids(edits) {
+            self.user_solids.push(s);
+            self.user_solid_ids.push(id);
+        }
         self.user_boxes = self.user_solids.iter().flat_map(|s| s.boxes()).collect();
         // The added things' boxes come back with the next tick's `user_models_step`.
         self.added_solids.clear();
@@ -1398,6 +1437,7 @@ impl World {
         self.user_banks = edits.sound_banks();
         self.user_events = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Event(e) = p { Some((id, e.clone())) } else { None }).collect();
         self.user_talks = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Talk(t) = p { Some((id, t.clone())) } else { None }).collect();
+        self.user_quests = quests::quest_defs(edits, self.land_of.unwrap_or(self.pack));
         self.user_spawners = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Spawner(x) = p { Some((id, x.clone())) } else { None }).collect();
         self.user_shops = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Shop(x) = p { Some((id, x.clone())) } else { None }).collect();
         self.shops_shut = self.user_shops.iter().filter(|(_, s)| s.off).map(|(id, _)| *id).collect();
@@ -1413,6 +1453,11 @@ impl World {
         self.games_off = self.user_games.iter().filter(|(_, g)| g.off).map(|(id, _)| *id).collect();
         let games = &self.user_games;
         self.game_runs.retain(|id, _| games.contains_key(id));
+        // Part 50: the signs, and the book stations after the world's own (the game's own volumes, SPEC-0035 6.1).
+        self.user_signs = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Sign(s) = p { Some((id, s.clone())) } else { None }).collect();
+        let own = *self.own_books.get_or_insert(self.books.len());
+        self.books.truncate(own);
+        self.books.extend(edits.pieces.values().filter_map(|p| if let Piece::Book(b) = p { Some((b.volume(), b.book as u16)) } else { None }));
         self.wheels.retain(|id, _| games.contains_key(id));
         self.hazard_runs.retain(|id, _| self.user_hazards.contains_key(id));
         self.hazard_models = self
@@ -1428,9 +1473,21 @@ impl World {
         self.added = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Added(a) = p { Some((id, a.clone())) } else { None }).collect();
         // Part 45: the movers (a run kept while its mover stays as it was), where their things rest, and the added
         // models' clips (kept while the model stays).
-        let movers: std::collections::BTreeMap<u32, neopets_sim::level_edit::Mover> = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Mover(m) = p { Some((id, m.clone())) } else { None }).collect();
+        let mut movers: std::collections::BTreeMap<u32, neopets_sim::level_edit::Mover> = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Mover(m) = p { Some((id, m.clone())) } else { None }).collect();
+        // Part 53: each gate opens as a once mover carrying its box (by the gate's id) and its model, starting shut or
+        // open.
+        for (&id, p) in &edits.pieces {
+            if let Some(m) = if let Piece::Puzzle(x) = p { x.gate_mover(std::iter::once(id).chain(x.model).collect()) } else { None } {
+                movers.insert(id, m);
+            }
+        }
         let old = std::mem::take(&mut self.user_movers);
         self.mover_runs.retain(|id, _| old.get(id).is_some_and(|m| movers.get(id) == Some(m)));
+        for (id, m) in &movers {
+            if let Some(Piece::Puzzle(x)) = edits.pieces.get(id) {
+                self.mover_runs.entry(*id).or_insert_with(|| x.gate_run(m));
+            }
+        }
         for (id, m) in &movers {
             self.mover_runs.entry(*id).or_insert_with(|| m.run());
         }
@@ -1441,6 +1498,7 @@ impl World {
                 Some(Piece::Added(a)) => Some((*t, a.place)),
                 Some(Piece::Solid(s)) => Some((*t, s.place)),
                 Some(Piece::Effect(e)) => Some((*t, e.place)),
+                Some(Piece::Puzzle(x)) => Some((*t, x.place)),
                 _ => None,
             })
             .collect();
@@ -1458,6 +1516,9 @@ impl World {
         self.user_points = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Point(pt) = p { Some((id, pt.place)) } else { None }).collect();
         self.user_paths = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Path(x) = p { Some((id, x.clone())) } else { None }).collect();
         self.user_doors = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Door(x) = p { Some((id, x.clone())) } else { None }).collect();
+        // Part 51: the map icons, and the world's map picture if it has one.
+        self.user_map_icons = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::MapIcon(x) = p { Some((id, x.clone())) } else { None }).collect();
+        self.read_map_picture();
         self.user_chests = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Chest(x) = p { Some((id, *x)) } else { None }).collect();
         self.user_digs = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Dig(x) = p { Some((id, *x)) } else { None }).collect();
         // The user's save points after the world's own (the game looks at the first 8).
@@ -1487,6 +1548,8 @@ impl World {
         self.user_rocks = if quests::is_user_world(self.pack) { neopets_sim::level_edit::rock_boxes(self.land()) } else { Vec::new() };
         self.user_boxes.extend(self.user_rocks.iter().copied());
         self.apply_climbs(edits);
+        // Part 53: the puzzle pieces (play/puzzles.rs), on what is here now.
+        self.apply_puzzles(edits);
         // A user's flat world's navigation meshes are made from its pieces (part 42; play/user_nav.rs).
         self.user_nav.set(self.flat_land().is_some().then(|| neopets_sim::navbuild::Source::of(edits)));
         self.user_paints = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Paint(x) = p { Some((id, *x)) } else { None }).collect();
@@ -1507,7 +1570,7 @@ impl World {
             // A cut's pit sends the hero back as deep water does.
             let (w, cut) = match p {
                 Piece::Water(w) => (*w, None),
-                Piece::Cut(k) => (neopets_sim::level_edit::Water { place: k.place, deep: true, back: k.back, look: None }, Some(*k)),
+                Piece::Cut(k) => (neopets_sim::level_edit::Water { place: k.place, deep: true, back: k.back, look: None, flow: None }, Some(*k)),
                 _ => continue,
             };
             let w = &w;
@@ -3132,6 +3195,12 @@ pub struct Play {
     /// The live Mote power-attack objects and their boot words (SPEC-0036 Charm attack hits).
     /// The Undead Draik's spit flight effects (fire, ice).
     spit_fx: [Option<usize>; 2],
+    /// The Undead Draik's wind hazards' effects (SPEC-0029 Hazard appearance; report 386): each hazard's id and its
+    /// two effect objects (`draik::WIND_FX`).
+    wind_fx: Vec<(u32, [usize; 2])>,
+    /// The item use effects playing (SPEC-0021 1a; report 389): each one's effect object and the tick it started,
+    /// carried with the hero every tick until all it started has ended (`use_effects_step`).
+    use_fx: Vec<(usize, u64)>,
     /// The Undead Draik's breath flame (this build's stand-in, `draik_flame`): the effect objects strung along the
     /// beam, whether they are the ice beam's, and the charge glow in his chest (its object and whether it is ice).
     breath_fx: (Vec<usize>, bool, Option<(usize, bool)>),
@@ -3484,6 +3553,8 @@ pub struct Play {
     pub wheel_play: Option<minigames::WheelPlay>,
     pub clock_owner: Option<(u32, Option<u32>)>,
     pub clock_blink: bool,
+    /// The HUD of a user's level (part 50: its prompts, message, monster bar and Square captions).
+    pub story: story::StoryHud,
     pub display_mask: HashMap<u32, u32>,
     /// Status displays by character (the hero is u64::MAX): the display, its effect object and
     /// last tick's active statuses.
@@ -3547,6 +3618,10 @@ pub struct Play {
     pub save_open: bool,
     pub restart: Option<([f32; 3], [f32; 3])>,
     last_area: Option<i32>,
+    /// The user's quests made of steps in the other worlds' levels (part 49; `quests::quest_book`), and the map
+    /// area of each world the hero has been in this run (for their markers).
+    quest_book: Vec<quests::QuestDef>,
+    areas_seen: std::collections::BTreeMap<u32, i32>,
     pub snapshot: Option<neopets_sim::save::Slot>,
     pub reload_wanted: bool,
     /// The developer menu's cheats (a test tool of this build; no spec).
@@ -4309,6 +4384,7 @@ impl Play {
             wheel_play: None,
             clock_owner: None,
             clock_blink: false,
+            story: Default::default(),
             display_mask: HashMap::new(),
             displays: HashMap::new(),
             status_extra: HashMap::new(),
@@ -4333,6 +4409,8 @@ impl Play {
             magic,
             last_mote: String::new(),
             spit_fx: [None; 2],
+            wind_fx: Vec::new(),
+            use_fx: Vec::new(),
             breath_fx: (Vec::new(), false, None),
             npc_audit: Default::default(),
             faerie_glow: None,
@@ -4575,6 +4653,8 @@ impl Play {
             save_open: false,
             restart: None,
             last_area: None,
+            quest_book: Vec::new(),
+            areas_seen: Default::default(),
             snapshot: None,
             reload_wanted: false,
             cheats: Cheats::default(),
@@ -5536,6 +5616,7 @@ impl Play {
         if let Some(m) = self.world.map_area {
             self.last_area = Some(m);
         }
+        self.quest_book_read();
     }
 
     /// Carry out a level handler's actions (SPEC-0030 host calls), in order.
@@ -8974,7 +9055,17 @@ impl Play {
         // and the ground at the block and at the hero point.
         let (ground, poses) = (&self.world.ground, &self.world.owner_poses);
         let owner = |o: usize| poses.get(&o).copied();
-        let inside = |patch: neopets_sim::block::Patch, x: f32, z: f32| ground.as_ref().is_none_or(|g| g.patch_contains(ground::PatchId { owner: patch.0, index: patch.1 }, x, z, &owner));
+        // A user's block's room (part 53) is its patch.
+        let pieces = &self.world.puzzles.pieces;
+        let inside = |patch: neopets_sim::block::Patch, x: f32, z: f32| {
+            if patch.0 == neopets_sim::puzzle::USER_ROOM {
+                return match pieces.get(&patch.1) {
+                    Some(neopets_sim::level_edit::Puzzle { kind: neopets_sim::level_edit::PuzzleKind::Block { room: Some(r) }, place, .. }) => neopets_sim::puzzle::room_contains(place.at, *r, x, z),
+                    _ => true,
+                };
+            }
+            ground.as_ref().is_none_or(|g| g.patch_contains(ground::PatchId { owner: patch.0, index: patch.1 }, x, z, &owner))
+        };
         let probe = |x: f32, z: f32, c: f32| ground.as_ref().and_then(|g| {
             let h = g.probe_owned(x, z, c, &owner);
             h.found.then_some(h.height)
@@ -16014,7 +16105,7 @@ impl Play {
         self.button_square = input.square;
         self.player.square_held = input.square_held;
         // A level's `control off` (part 34) holds him as GrabHeroControl does, until `control on` or he leaves.
-        if self.held || self.world.user_lock || self.cut.is_some_and(|c| c.state == 1) || self.fade.moving() {
+        if self.held || self.world.user_lock || self.world.puzzles.holding.is_some() || self.cut.is_some_and(|c| c.state == 1) || self.fade.moving() {
             input = HeroInput::default();
         }
         if let Some((t, face, last)) = self.hero_walk {
@@ -16075,7 +16166,7 @@ impl Play {
             repeat = false;
         }
         if let Some(id) = used {
-            self.use_item(id as u16);
+            self.use_item(id as u16, true);
         }
         // No attack without a weapon (SPEC-0033 Behavior 1A, "Attack press without a weapon";
         // R-0132 answered): with the weapons sheathed, R2 and Circle do nothing while the active
@@ -16373,7 +16464,7 @@ impl Play {
         // else (no doors, talk or shops while riding); beside one, Ride Whinny comes after the
         // block test.
         let riding = self.riding();
-        if !self.dialogue_open && !(riding && self.ride_offer_step()) && !self.race_offer_step() && !self.buy_step() && !self.game_square_step() && !self.edit_talk_step() && !self.talk_step() && !self.catch_step() && !self.block_step() && !(!riding && self.ride_offer_step()) {
+        if !self.dialogue_open && !(riding && self.ride_offer_step()) && !self.race_offer_step() && !self.buy_step() && !self.game_square_step() && !self.story_square_step() && !self.edit_talk_step() && !self.talk_step() && !self.catch_step() && !self.block_step() && !self.statue_step() && !(!riding && self.ride_offer_step()) {
             // A joiner (net.rs) takes no doors of its own: the host's world changes arrive as
             // welcomes.
             if !self.net_follow {
@@ -16499,7 +16590,8 @@ impl Play {
         }
         if stepped {
             self.trigger_decay();
-            // The level editor's event areas, after the level's own triggers.
+            // The level editor's puzzle pieces (part 53), then its event areas, after the level's own triggers.
+            self.puzzles_step();
             self.events_step();
             // Its added disc models' walls and floors, where they stand now (and where events move them).
             self.user_models_step();
@@ -16887,6 +16979,7 @@ impl Play {
         self.npc_block_step();
         self.items_step();
         self.item_effects_step();
+        self.use_effects_step();
         // SPEC-0023: the in-play HUD steps only while the in-play state runs, so not while a
         // dialogue box is up (co-op: one that holds player 1).
         if !self.box_holds(None) {
@@ -17978,21 +18071,32 @@ impl Play {
         f
     }
 
+    /// A start index's stage item grants (table 12, its stages in order; `grant`).
+    pub fn stage_grants(&mut self, start: usize) {
+        let grants: Vec<(u16, u32)> = START_STAGES[start.min(8)].iter().flat_map(|&s| self.design.stage_items(s)).collect();
+        for (item, n) in grants {
+            self.grant(item, n);
+        }
+    }
+
+    /// A stage item grant (table 12): item 135 adds n Neopoints, 136 to 139 add 5, 10, 25 and 100, any other item
+    /// adds n of it.
+    pub fn grant(&mut self, item: u16, n: u32) {
+        match item {
+            135 => self.state.neopoints += n as i32,
+            136 => self.state.neopoints += 5,
+            137 => self.state.neopoints += 10,
+            138 => self.state.neopoints += 25,
+            139 => self.state.neopoints += 100,
+            _ => self.state.give(item, n),
+        }
+    }
+
     /// After the boss world's load: the stage item grants (table 12; item 135 adds Neopoints, 136
     /// to 139 add 5, 10, 25 and 100), the extra gear, the equipment, full health and magic, the
     /// hero, the placement and, for the Cloud Beast, the test spawn.
     pub fn boss_setup(&mut self, b: &BossStart) {
-        let grants: Vec<(u16, u32)> = START_STAGES[b.start.min(8)].iter().flat_map(|&s| self.design.stage_items(s)).collect();
-        for (item, n) in grants {
-            match item {
-                135 => self.state.neopoints += n as i32,
-                136 => self.state.neopoints += 5,
-                137 => self.state.neopoints += 10,
-                138 => self.state.neopoints += 25,
-                139 => self.state.neopoints += 100,
-                _ => self.state.give(item, n),
-            }
-        }
+        self.stage_grants(b.start);
         for &id in b.items {
             if !self.state.items.get(&id).is_some_and(|&n| n > 0) {
                 self.give(id);
@@ -19160,9 +19264,18 @@ impl Play {
         if self.dialogue_open || self.quick.open || self.mote_panel.open {
             return None;
         }
+        // Part 50: a level's `prompt square` words, as a level script's DisplaySquareButtonContext, override the
+        // save-point and chooser captions of the pass (SPEC-0023 section 33: last writer wins).
+        if let Some(c) = self.story.prompt(4) {
+            return Some(c);
+        }
         // The "Save Game" caption (label 25) is set first in the pass, so the chooser's talk
         // and door captions replace it.
         if let Some(c) = self.buy_caption.as_deref() {
+            return Some(c);
+        }
+        // A level's press area or sign (part 50; the chooser's).
+        if let Some(c) = self.story.caption.as_deref() {
             return Some(c);
         }
         // Co-op: a down player's line takes the caption's place on its own view.
@@ -19345,7 +19458,9 @@ impl Play {
     /// (health) and pool B (magic) by SPEC-0021 Consumable healing and is consumed when a pool
     /// changes; the status, revive and Starlight items have their own effects below. Charms run the
     /// equipped slot routine, which is not implemented: their use is refused.
-    fn use_item(&mut self, id: u16) {
+    /// `notify`: the quick panel's use (SPEC-0021 1a, notify 1), which plays the item's use effect at the hero after a
+    /// use that goes through; the item screen's (notify 0) plays none.
+    fn use_item(&mut self, id: u16, notify: bool) {
         if self.player.loco.state == hero_states::DEAD {
             return;
         }
@@ -19370,6 +19485,24 @@ impl Play {
         self.use_item_apply(id);
         let left = self.state.items.get(&id).copied().unwrap_or(0);
         if left < before {
+            // SPEC-0021 1a (the user's report 388, "When I use a healing item it doesn't have the animated effect around
+            // the player"): the item's use effect, started at the hero's position; it then goes with him (report 389,
+            // "The effect doesn't follow the player"), `use_effects_step`.
+            if let Some(fx) = notify.then(|| neopets_sim::items::use_effect(id)).flatten() {
+                let table = self.effect_table.clone();
+                let at = self.player.loco.position();
+                let h = self.effects.add_object(neopets_sim::effect::EffectObject::new(&table, fx, at, neopets_sim::effect::IDENTITY));
+                // The object's one update starts its emitters (SPEC-0034 3.4); it is not updated again, so they play
+                // once and aren't started over when they end.
+                self.effects.update(&table, h, None, &mut self.rng);
+                if self.effects.objects.get(h).is_some_and(|o| o.is_some()) {
+                    self.use_fx.push((h, self.ticks));
+                }
+                if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() || std::env::var_os("NEOPETS_TRACE_USEFX").is_some() {
+                    let all = self.effects.spawners.iter().flatten().filter(|s| s.source == Some(h)).count();
+                    println!("      USE EFFECT {fx} of item {id} at ({:.1}, {:.1}, {:.1}) on tick {}: object {h}, {all} emitters", at[0], at[1], at[2], self.ticks);
+                }
+            }
             self.happened.push(neopets_sim::level_edit::Happening::Used { item: id as u32, instead: false });
             if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
                 println!("      USED item {id} on tick {}: {left} left", self.ticks);
@@ -19782,6 +19915,43 @@ impl Play {
     /// tick with the camera as the listener, and stopped once the item is gone. Before this no
     /// world item had its effect (report 200: the sword pieces had no sparkles). Online play:
     /// each computer runs them from its own pools, as the world's placed effects.
+    /// The item use effects (SPEC-0021 1a) go with the hero (the user's report 389, "The effect doesn't follow the
+    /// player. the healing and magic effect"): each tick each one is carried to his position, its emitters and their
+    /// particles with it (`Effects::carry`). Its ribbon emitters never end by their cycle count (SPEC-0034 3.2, a
+    /// negative end gate), so it is stopped `USE_FX_TICKS` after it started; its particles then run out their lives
+    /// round him, and once nothing it started is left it is let go. The spec starts the effect at his position and
+    /// says neither that it stays there nor how long it plays (R-0357); the user's pictures of the original show the
+    /// ribbons round him. Before this it was started detached and ran on where the item was used.
+    fn use_effects_step(&mut self) {
+        if self.use_fx.is_empty() {
+            return;
+        }
+        let at = self.player.loco.position();
+        let table = self.effect_table.clone();
+        let trace = std::env::var_os("NEOPETS_TRACE_USEFX").is_some();
+        for (h, t0) in std::mem::take(&mut self.use_fx) {
+            let Some(live) = self.effects.objects.get(h).and_then(|o| o.as_ref()).map(|o| o.live()) else { continue };
+            if live && self.ticks.saturating_sub(t0) >= USE_FX_TICKS {
+                self.effects.stop(&table, h);
+                if trace {
+                    println!("      USE EFFECT object {h} stopped on tick {}", self.ticks);
+                }
+            }
+            if live || self.effects.started_any(h) {
+                self.effects.carry(h, at);
+                self.use_fx.push((h, t0));
+                if trace && self.ticks % 30 == 0 {
+                    println!("      USE EFFECT object {h} at the hero ({:.1}, {:.1}, {:.1}) on tick {}", at[0], at[1], at[2], self.ticks);
+                }
+            } else {
+                self.effects.release(h);
+                if trace {
+                    println!("      USE EFFECT object {h} ended on tick {}", self.ticks);
+                }
+            }
+        }
+    }
+
     fn item_effects_step(&mut self) {
         let was = std::mem::replace(&mut self.effects.share.local, true);
         self.item_effects_own();
@@ -21640,6 +21810,7 @@ impl Play {
         let ids: Vec<u64> = self.characters.iter().filter(|c| c.pack == pack && c.draik.is_some() && !c.held && !c.inactive).map(|c| c.id).collect();
         if ids.is_empty() {
             self.draik_flame(None, None);
+            self.draik_wind(&[]);
             return;
         }
         let hplace = placement(hero, hf);
@@ -21664,8 +21835,9 @@ impl Play {
             mote.is_some_and(|m| matches!(m, 162..=163 | 172..=173)),
         ];
 
-        // The breath beam of this tick (mouth, end, ice), drawn after the loop.
+        // The breath beam of this tick (mouth, end, ice) and the wind hazards (id, place), drawn after the loop.
         let (mut flame, mut charge) = (None, None);
+        let mut winds: Vec<(u32, [f32; 3])> = Vec::new();
        for id in ids {
             let Some(i) = self.characters.iter().position(|c| c.id == id) else { continue };
             let level_flags = self.state.level_flags.clone();
@@ -21738,6 +21910,13 @@ impl Play {
                 hero_state: hero_state,
             };
             let Some(k) = c.draik.as_mut() else { continue };
+            // NEOPETS_TRACE_DRAIK_STAGE="3": the Draik put straight into that stage when he is in an earlier one
+            // (diagnostic: the wind and the stomp are stage 3's attacks).
+            if let Some(s) = std::env::var("NEOPETS_TRACE_DRAIK_STAGE").ok().and_then(|v| v.trim().parse::<u8>().ok()) {
+                if k.stage < s {
+                    k.stage = s;
+                }
+            }
             let before = k.state;
             let act = k.tick(&v, &self.draik_words, id, &mut self.rng);
             let (after, stage_now) = (k.state, k.stage);
@@ -21831,6 +22010,9 @@ impl Play {
                 self.effects.one_shot(&table, neopets_sim::draik::SPIT_FX[e.record].1, e.position, neopets_sim::effect::IDENTITY, &mut self.rng);
             }
             flame = act.beam.map(|(tip, _, ice)| (mouth, tip, ice));
+            if let Some(k) = c.draik.as_ref() {
+                winds.extend(k.hazards.iter().map(|h| (h.id, h.position)));
+            }
             // SPEC-0029 Vector B: the charge effect runs from the windup's second tick.
             {
                 use neopets_sim::draik::{Breath, State as S};
@@ -21857,16 +22039,58 @@ impl Play {
             }
         }
         self.draik_flame(flame, charge);
+        self.draik_wind(&winds);
+    }
+
+    /// The Undead Draik's wind hazards drawn (SPEC-0029 6.6, Hazard appearance; the user's report 386, "his tordano attack
+    /// is invisible"): each carries effects 115 (a scrolled dust band) and 116 (tan sprites) from its spawn, moved
+    /// with it every tick and stopped when its life runs out, which reads as a small dust whirlwind.
+    fn draik_wind(&mut self, winds: &[(u32, [f32; 3])]) {
+        let table = self.effect_table.clone();
+        let mut kept = Vec::new();
+        for (id, hs) in std::mem::take(&mut self.wind_fx) {
+            if winds.iter().any(|(w, _)| *w == id) {
+                kept.push((id, hs));
+                continue;
+            }
+            for h in hs {
+                self.effects.stop(&table, h);
+                self.effects.release(h);
+            }
+            if std::env::var_os("NEOPETS_TRACE_BOSS").is_some() {
+                println!("      Undead Draik wind hazard {id} gone on tick {}", self.ticks);
+            }
+        }
+        for &(id, at) in winds {
+            let hs = match kept.iter().find(|(w, _)| *w == id) {
+                Some(&(_, hs)) => hs,
+                None => {
+                    let hs = neopets_sim::draik::WIND_FX.map(|fx| self.effects.add_object(neopets_sim::effect::EffectObject::new(&table, fx, at, neopets_sim::effect::IDENTITY)));
+                    kept.push((id, hs));
+                    if std::env::var_os("NEOPETS_TRACE_BOSS").is_some() {
+                        println!("      Undead Draik wind hazard {id} drawn at ({:.1}, {:.1}, {:.1}) on tick {}", at[0], at[1], at[2], self.ticks);
+                    }
+                    hs
+                }
+            };
+            for h in hs {
+                self.effects.set_position(h, at);
+                self.effects.update(&table, h, None, &mut self.rng);
+            }
+        }
+        self.wind_fx = kept;
     }
 
     /// The Undead Draik's breath flame. SPEC-0029 6.5 lays the flame effect from the mouth to the beam's end at the
     /// whole distance on every beam tick but doesn't name the effect (asked in R-0356), so until it does this build
-    /// draws a stand-in (the user's report 378, "Hes missing his fire breath"): the same element's spit flight effect
-    /// (`SPIT_FX`: fire 528, ice 527) at points `BREATH_FX_STEP` apart from the mouth to the end, moved with the beam
-    /// each tick and stopped (their particles finishing their lives) when it ends. The windup's charge effect (SPEC-0029
-    /// Vector B, from the windup's second tick; not named either) is the same effect at his chest anchor, `charge`,
-    /// a glow inside his ribs while he draws breath (the user, 2026-12-09: "when it chagres the attafck will have some
-    /// flame inside of his body").
+    /// draws a stand-in (the user's reports 378, "Hes missing his fire breath", and 387, "His breath still looks
+    /// different"): the same element's spit flight effect (`SPIT_FX`: fire 528, ice 527) at points `BREATH_FX_STEP`
+    /// apart from the mouth to the end, with a companion (`BREATH_COMPANION_FX`: fire 524's red-orange flames, ice
+    /// 525's snowflakes) halfway between each two, moved with the beam each tick and stopped (their particles
+    /// finishing their lives) when it ends. The windup's charge effect (SPEC-0029 Vector B, from the windup's second
+    /// tick) is the spec's own (`CHARGE_FX`, 6.0 G13: fire 4033's red-orange glow, ice 4034's blue-white) at his chest
+    /// anchor, `charge`, a glow inside his ribs while he draws breath (the user, 2026-12-09: "when it chagres the
+    /// attafck will have some flame inside of his body"); where the original attaches it is still asked in R-0356.
     fn draik_flame(&mut self, beam: Option<([f32; 3], [f32; 3], bool)>, charge: Option<([f32; 3], bool)>) {
         const BREATH_FX_STEP: f32 = 1.5;
         let table = self.effect_table.clone();
@@ -21875,11 +22099,13 @@ impl Play {
             Some((mouth, tip, ice)) => {
                 let d = [tip[0] - mouth[0], tip[1] - mouth[1], tip[2] - mouth[2]];
                 let n = ((d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() / BREATH_FX_STEP).ceil().max(1.0) as usize;
+                // Even places the flight effects' (the middles of n equal steps), odd ones the companions' (the
+                // step ends between them).
                 let at = |i: usize| {
-                    let t = (i as f32 + 0.5) / n as f32;
+                    let t = (i / 2) as f32 / n as f32 + if i % 2 == 0 { 0.5 } else { 1.0 } / n as f32;
                     [mouth[0] + d[0] * t, mouth[1] + d[1] * t, mouth[2] + d[2] * t]
                 };
-                ((0..n).map(at).collect::<Vec<_>>(), ice)
+                ((0..2 * n - 1).map(at).collect::<Vec<_>>(), ice)
             }
             None => (Vec::new(), self.breath_fx.1),
         };
@@ -21904,12 +22130,12 @@ impl Play {
                 n => println!("      Undead Draik {what} breath flame lit, {n} effects, on tick {}", self.ticks),
             }
         }
-        let id = neopets_sim::draik::SPIT_FX[usize::from(ice)].0;
+        let ids = [neopets_sim::draik::SPIT_FX[usize::from(ice)].0, neopets_sim::draik::BREATH_COMPANION_FX[usize::from(ice)]];
         for (i, &at) in points.iter().enumerate() {
             let h = match self.breath_fx.0.get(i) {
                 Some(&h) => h,
                 None => {
-                    let h = self.effects.add_object(neopets_sim::effect::EffectObject::new(&table, id, at, neopets_sim::effect::IDENTITY));
+                    let h = self.effects.add_object(neopets_sim::effect::EffectObject::new(&table, ids[i % 2], at, neopets_sim::effect::IDENTITY));
                     self.breath_fx.0.push(h);
                     h
                 }
@@ -21931,7 +22157,7 @@ impl Play {
             let h = match self.breath_fx.2 {
                 Some((h, _)) => h,
                 None => {
-                    let h = self.effects.add_object(neopets_sim::effect::EffectObject::new(&table, neopets_sim::draik::SPIT_FX[usize::from(ice)].0, at, neopets_sim::effect::IDENTITY));
+                    let h = self.effects.add_object(neopets_sim::effect::EffectObject::new(&table, neopets_sim::draik::CHARGE_FX[usize::from(ice)], at, neopets_sim::effect::IDENTITY));
                     self.breath_fx.2 = Some((h, ice));
                     if std::env::var_os("NEOPETS_TRACE_BOSS").is_some() {
                         println!("      Undead Draik {} charge glow lit on tick {}", if ice { "ice" } else { "fire" }, self.ticks);
@@ -22762,6 +22988,16 @@ impl Play {
     /// upward is passed over. The direction is the light's travel direction, held at least 0.5
     /// downward so shadows stay a sensible length.
     pub fn sun_direction(&self) -> [f32; 3] {
+        // A user's world's own sun (docs/EDITOR-ROADMAP.md part 52), held down the same way.
+        if let Some(sun) = self.user_settings().and_then(|l| l.sun) {
+            let mut d = unit(sun.travel());
+            if d[1] > -0.5 {
+                let h = (d[0] * d[0] + d[2] * d[2]).sqrt().max(1e-6);
+                let k = (1.0f32 - 0.25).sqrt() / h;
+                d = [d[0] * k, -0.5, d[2] * k];
+            }
+            return d;
+        }
         let brightness = |e: &neopets_sim::charlight::Entry| (e.colour[0] + e.colour[1] + e.colour[2]) * e.strength.abs().max(1e-3);
         let best = self.world.lights.iter().flat_map(|r| r.a.iter().chain(&r.b).chain(&r.c)).filter(|e| e.kind == 2 && unit(e.direction)[1] < -0.2).max_by(|a, b| brightness(a).total_cmp(&brightness(b)));
         let mut d = unit(best.map_or(neopets_sim::charlight::defaults()[1].direction, |e| e.direction));
@@ -22820,7 +23056,7 @@ impl Play {
 
     /// NEOPETS_TRACE_USE: the use step, and the Starlight object's state after it.
     pub fn diag_use(&mut self, id: u16) {
-        self.use_item(id);
+        self.use_item(id, true);
         println!("USE {id}: {}, held {:?}, starlight {:?}, live particles {}", self.last_pickup, self.state.items.get(&id), self.starlight, self.effects.live_particles());
     }
 
@@ -24722,6 +24958,52 @@ impl Play {
             }
             None => &self.world.lights[..],
         };
+        // Part 52 (docs/EDITOR-ROADMAP.md): a user's world's sun and ambient, walked after the world's own records so
+        // they take slots 1 and 0; and each light zone's own list (the lamps; then its light sets, or else the world's
+        // records and the user's sun and ambient; then its own sun and ambient), taken by a character at least half
+        // inside it.
+        let user = self.user_settings().and_then(|l| neopets_sim::level_edit::light_record(l.sun, l.ambient));
+        let light_zones = self.world.user_looks.light_zone_list();
+        let with_user: Vec<neopets_sim::charlight::Record>;
+        let records = match &user {
+            Some(r) => {
+                with_user = records.iter().cloned().chain(std::iter::once(r.clone())).collect();
+                &with_user[..]
+            }
+            None => records,
+        };
+        let zone_records: Vec<Vec<neopets_sim::charlight::Record>> = light_zones
+            .iter()
+            .map(|z| {
+                let sets = z.sets.and_then(|p| self.world_looks.get(&p).cloned().flatten()).map(|l| l.lights.clone());
+                let mut out: Vec<neopets_sim::charlight::Record> = self.world.user_looks.lamp_record().into_iter().collect();
+                // With light sets of its own the zone's characters are lit as in that world, not by the world's sun.
+                match sets {
+                    Some(s) => out.extend(s),
+                    None => {
+                        out.extend(self.world.lights.iter().cloned());
+                        out.extend(user.clone());
+                    }
+                }
+                out.extend(neopets_sim::level_edit::light_record(z.sun, z.ambient));
+                out
+            })
+            .collect();
+        let zone_of = |at: [f32; 3]| -> Option<usize> {
+            let middle = [at[0], at[1] + 1.0, at[2]];
+            (0..light_zones.len()).rev().find(|&k| light_zones[k].weight(middle) >= 0.5)
+        };
+        let hero_zone = zone_of(self.player.loco.position()).map(|k| self.world.user_looks.light_zones[k].0);
+        if hero_zone != self.world.user_looks.hero_zone {
+            // NEOPETS_TRACE_LIGHTS: the light zone the hero takes his lights from, as it changes (diagnostic).
+            if std::env::var_os("NEOPETS_TRACE_LIGHTS").is_some() {
+                match hero_zone {
+                    Some(id) => println!("      LIGHTS tick {}: the hero is in light zone {id}", self.ticks),
+                    None => println!("      LIGHTS tick {}: the hero is out of the light zones", self.ticks),
+                }
+            }
+            self.world.user_looks.hero_zone = hero_zone;
+        }
         let dynamic = self.effects.lights(&self.effect_table);
         let mut walk = |key: Option<u64>, at: [f32; 3], world: Option<&World>| {
             let Some(w) = world else { return };
@@ -24735,6 +25017,10 @@ impl Play {
             if !passes {
                 return;
             }
+            let records = match zone_of(at) {
+                Some(k) if w.pack == self.world.pack => &zone_records[k][..],
+                _ => records,
+            };
             let s = self.char_lights.entry(key).or_default();
             s.walk(records, &dynamic, at, &entry_zone);
             s.fill();
@@ -26106,7 +26392,7 @@ impl Play {
                 let used;
                 (quick_busy, mote_busy, used) = self.panels_step(panel, &input);
                 if let Some(id) = used {
-                    self.use_item(id as u16);
+                    self.use_item(id as u16, true);
                 }
                 std::mem::swap(&mut self.quick, &mut self.player.quick);
                 std::mem::swap(&mut self.mote_panel, &mut self.player.mote_panel);
@@ -29174,7 +29460,7 @@ impl Play {
                 // A consumable the dispatch refuses requests cue 0xA2 twice in the pass: the
                 // dispatch's and the screen's (SPEC-0035 14.2, correction answered 2026-11-28).
                 self.use_refused = false;
-                self.use_item(id);
+                self.use_item(id, false);
                 if self.use_refused {
                     self.cue(0xA2);
                 }
