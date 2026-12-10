@@ -93,20 +93,42 @@ pub fn read(pack: u32) -> (Edits, usize) {
 /// and its way in is added to Meridell's while the mod is on.
 pub fn stored(pack: u32) -> Edits {
     if pack == crate::play::race::RACE_WORLD {
-        return crate::play::race::world_edits();
+        return racetrack_edits();
     }
     let mut e = read(pack).0;
     crate::play::race::add_way_in(pack, &mut e);
     e
 }
 
+/// The Whinny races mod's racetrack (built in code, play/race.rs) with the World settings changed in the editor (its
+/// name, ground, sky, music, light and haze), kept in its file (report 381: its Music went back to Meridell's when the
+/// editor opened again). Only its `level` line is kept: its pieces are the code's.
+pub(crate) fn racetrack_edits() -> Edits {
+    let mut e = crate::play::race::world_edits();
+    if let Some(level) = read(crate::play::race::RACE_WORLD).0.level {
+        e.level = Some(level);
+    }
+    e
+}
+
 /// Writes a world's edits (through a temporary file, so a crash can't leave half a file); no edits removes the file.
 pub(crate) fn save(pack: u32, edits: &Edits) -> Result<(), String> {
-    // The Whinny races mod's racetrack is built in code (play/race.rs) and has no file.
-    if pack == crate::play::race::RACE_WORLD {
-        return Ok(());
-    }
     let file = path(pack);
+    // The Whinny races mod's racetrack is built in code (play/race.rs): its file keeps only its World settings, and
+    // only while they differ from the code's (`racetrack_edits`).
+    if pack == crate::play::race::RACE_WORLD {
+        if edits.level == crate::play::race::world_edits().level {
+            return match std::fs::remove_file(&file) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+                _ => Ok(()),
+            };
+        }
+        let kept = Edits { level: edits.level.clone(), ..Edits::default() };
+        std::fs::create_dir_all(folder()).map_err(|e| e.to_string())?;
+        let tmp = file.with_extension("tmp");
+        std::fs::write(&tmp, kept.write()).map_err(|e| e.to_string())?;
+        return std::fs::rename(&tmp, &file).map_err(|e| e.to_string());
+    }
     let gone = |f: &std::path::Path| match std::fs::remove_file(f) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
         _ => Ok(()),
@@ -587,6 +609,8 @@ fn tidy(v: f32, snapped: bool, step: f32) -> f32 {
 pub struct Editor {
     /// The Timeline (part 31, editor_ui's `timeline`).
     pub(crate) tl: ui::timeline::Tl,
+    /// Time not yet given to the music controller while the editor is open (report 381; `editor_keys`).
+    music_clock: f32,
     /// The animation being tried in the view (an Inspector Try box): whose (None the hero), which, what was picked
     /// then (it stops when that changes) and the hero's animation before it.
     anim_try: Option<(Option<u32>, u32, Option<Sel>, u32)>,
@@ -673,6 +697,10 @@ pub struct Editor {
     hover: Option<Grip>,
     /// A search box has the keys (the Hierarchy's or the Project's; the editor's keys wait).
     pub(crate) search: Option<ui::Search>,
+    /// The search box's whole text is picked (a double click on it, or Ctrl+A), so the next key takes it all, and when
+    /// a held Backspace deletes again (report 380; `ui::search_keys`).
+    pub(crate) search_all: bool,
+    pub(crate) search_back: Option<f32>,
     /// The Hierarchy's groups (docs/EDITOR-ROADMAP.md part 43, as Unity's): the group picked (its row clicked; its
     /// pieces are picked with it), the groups folded shut (the editor's own, not the file's), and the kinds of piece the
     /// Layers hide in the view (kept in the editor's settings file, `layers_hidden`).
@@ -1570,6 +1598,15 @@ pub fn editor_keys(
     // open, so the game's own look at them doesn't come.
     if ed.open {
         play.user_nav_step(None);
+        // The World's Music, Light and Haze are heard and seen at once (report 381: the music changed only when the
+        // editor closed). The game is paused while the editor is open, so the world's looks are stepped here, and the
+        // music controller 60 times a second, as in play.
+        play.user_looks_step();
+        ed.music_clock = (ed.music_clock + time.delta_secs()).min(0.1);
+        while ed.music_clock >= 1.0 / 60.0 {
+            ed.music_clock -= 1.0 / 60.0;
+            play.editor_music();
+        }
     }
     // The grid's settings, read once from the user's settings file (not in a test's run).
     if ed.open && !ed.grid_read {
@@ -1577,6 +1614,7 @@ pub fn editor_keys(
         if !scripted() {
             let text = std::fs::read_to_string(crate::level_add::SETTINGS_FILE).unwrap_or_default();
             ed.grid = GridSet::read(&text);
+            ui::read_panels(&text);
             let layers = read_layers(&text);
             if layers != ed.layers_hidden {
                 ed.layers_hidden = layers;
@@ -1603,9 +1641,10 @@ pub fn editor_keys(
         if (asked || (settings.dev_mode && (back || keys.just_pressed(KeyCode::Insert)))) && in_game {
             // A user's world built on a disc world's land is edited as that user's world (`Play::edit_pack`).
             let pack = play.edit_pack();
-            // The Whinny races mod's racetrack is built in code: it opens as it is, and changes to it aren't saved.
+            // The Whinny races mod's racetrack is built in code: it opens as it is with the World settings its file
+            // keeps, and only those are saved.
             let racetrack = pack == crate::play::race::RACE_WORLD;
-            let (edits, skipped) = if racetrack { (crate::play::race::world_edits(), 0) } else { read(pack) };
+            let (edits, skipped) = if racetrack { (racetrack_edits(), 0) } else { read(pack) };
             // The tools and the view's distance stay as they were, and the camera comes back to where Play left it.
             let (tool, local, pivot, view_dist, played, show_ids) = (ed.tool, ed.local, ed.pivot, ed.view_dist, ed.played.take(), ed.show_ids);
             let layers_hidden = std::mem::take(&mut ed.layers_hidden);
@@ -1629,7 +1668,7 @@ pub fn editor_keys(
             dev.editor_open = true;
             ed.apply(play);
             ed.say(if racetrack {
-                "The racetrack belongs to the Whinny races mod: changes here are seen but not saved".to_string()
+                "The racetrack belongs to the Whinny races mod: its World settings are kept, other changes are seen but not saved".to_string()
             } else if skipped > 0 { format!("{skipped} lines of {} couldn't be read and were left out", path(pack).display()) } else { format!("Editing world {pack}; changes are saved as you make them. F1 shows the controls") });
             for e in &panels {
                 commands.entity(e).despawn();
@@ -6065,6 +6104,17 @@ fn event_test(ed: &mut Editor, play: &mut crate::play::Play, camera: &Transform,
     }
 }
 
+/// While a bug report's note is typed, and the frame after it closes, the keys are the note's alone (report 380: the
+/// note's words went into the Project's search box too). The note reads the keyboard's text, not these, so they are
+/// let go for everything else; a script's keys come after this.
+pub fn hush_keys(mut keys: ResMut<ButtonInput<KeyCode>>, dev: Res<DevMenu>, mut was: Local<bool>) {
+    let open = dev.debug.note_open;
+    if open || *was {
+        keys.reset_all();
+    }
+    *was = open;
+}
+
 /// The mouse in the view: the handles, picking (a click, or a box dragged out, as in Unity) and dragging. The panels'
 /// clicks are `ui::ui_input`'s and the camera's `ui::editor_view`'s (both run first).
 #[allow(clippy::too_many_arguments)]
@@ -6135,6 +6185,14 @@ pub fn editor_mouse(
             }
             ["view", rest @ ..] => script_view(&mut ed, play, &mut dev, camera, ui.size, rest),
             ["ids", on] => ed.show_ids = *on == "on",
+            // The panels' sizes (report 379): the Hierarchy's width, the Inspector's and the Project's height.
+            ["panels", h, i, p] => {
+                for (k, v) in [h, i, p].iter().enumerate() {
+                    if let Ok(v) = v.parse::<f32>() {
+                        ui::set_panel(k, v);
+                    }
+                }
+            }
             ["reload"] => reload(&mut ed, play, true),
             ["camera"] => new_camera(&mut ed, play, cam_t),
             ["camera", "align"] => camera_align(&mut ed, play, cam_t),
@@ -7958,8 +8016,8 @@ fn script_view(ed: &mut Editor, play: &crate::play::Play, dev: &mut DevMenu, cam
             let p = camera.clip_from_view();
             let (th, tv) = (1.0 / p.x_axis.x.abs().max(1e-3), 1.0 / p.y_axis.y.abs().max(1e-3));
             let size = size.max(Vec2::ONE);
-            let (x0, x1) = (ui::HIER_W / size.x * 2.0 - 1.0, (size.x - ui::INSP_W) / size.x * 2.0 - 1.0);
-            let (y0, y1) = (1.0 - (size.y - ui::STATUS_H - ui::PROJ_H) / size.y * 2.0, 1.0 - (ui::TOOLBAR_H + ui::TAB_H) / size.y * 2.0);
+            let (x0, x1) = (ui::hier_w() / size.x * 2.0 - 1.0, (size.x - ui::insp_w()) / size.x * 2.0 - 1.0);
+            let (y0, y1) = (1.0 - (size.y - ui::STATUS_H - ui::proj_h()) / size.y * 2.0, 1.0 - (ui::TOOLBAR_H + ui::TAB_H) / size.y * 2.0);
             let (mx, my) = ((x0 + x1) * 0.5, (y0 + y1) * 0.5);
             // Straight down as near as the free camera turns (+x to the right, +z down the picture), or from the +z
             // side at a slant.
@@ -8011,6 +8069,8 @@ pub struct ScriptRun {
     next: Option<f32>,
     load: Option<(u32, f32)>,
     held: Vec<KeyCode>,
+    /// A double click's next presses and releases of the left button, one a frame (`double`).
+    clicks: Vec<bool>,
     quit_at: Option<f32>,
     over: bool,
 }
@@ -8069,6 +8129,11 @@ pub fn editor_script(
     }
     for k in run.held.drain(..) {
         keys.release(k);
+    }
+    match run.clicks.pop() {
+        Some(true) => mouse.press(MouseButton::Left),
+        Some(false) => mouse.release(MouseButton::Left),
+        None => {}
     }
     let now = time.elapsed_secs();
     if let Some(t) = run.quit_at {
@@ -8476,6 +8541,11 @@ pub fn editor_script(
         }
         ["down"] => mouse.press(MouseButton::Left),
         ["up"] => mouse.release(MouseButton::Left),
+        // A double click where the cursor is: down and up now and again over the next frames.
+        ["double"] => {
+            mouse.press(MouseButton::Left);
+            run.clicks = vec![false, true, false];
+        }
         _ => ed.test_do.push(line.clone()),
     }
 }

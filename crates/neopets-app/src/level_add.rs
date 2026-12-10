@@ -658,7 +658,7 @@ pub(crate) fn world_objects(disc: &mut Disc, index: &ArchiveIndex, pack: u32) ->
 #[derive(Resource)]
 pub struct AddWindow {
     folder: usize,
-    filter: String,
+    pub(crate) filter: String,
     /// Each list (characters, models, items, favourites), and whether it is still being read from the disc.
     lists: [Vec<Entry>; 11],
     reading: [bool; 11],
@@ -1481,13 +1481,14 @@ pub(crate) fn spawn_window(commands: &mut Commands) {
             Node {
                 position_type: PositionType::Absolute,
                 left: px(0),
-                right: px(ui::INSP_W),
+                right: px(ui::insp_w()),
                 bottom: px(ui::STATUS_H),
-                height: px(ui::PROJ_H),
+                height: px(ui::proj_h()),
                 flex_direction: FlexDirection::Column,
                 border: UiRect::top(px(1)),
                 ..default()
             },
+            ui::Docked { right: Some(ui::by_insp(0.0)), height: Some(ui::by_proj(0.0)), ..default() },
             BackgroundColor(ui::BG),
             BorderColor::all(ui::EDGE),
             GlobalZIndex(5005),
@@ -1604,7 +1605,8 @@ pub(crate) fn spawn_window(commands: &mut Commands) {
     // click on it isn't the scene's.
     commands
         .spawn((
-            Node { position_type: PositionType::Absolute, right: px(ui::INSP_W + 6.0 + BAR[3].2 + 4.0), bottom: px(ui::STATUS_H + ui::PROJ_H - ui::TAB_H), width: px(280), ..default() },
+            Node { position_type: PositionType::Absolute, right: px(ui::insp_w() + 6.0 + BAR[3].2 + 4.0), bottom: px(ui::STATUS_H + ui::proj_h() - ui::TAB_H), width: px(280), ..default() },
+            ui::Docked { right: Some(ui::by_insp(6.0 + BAR[3].2 + 4.0)), bottom: Some(ui::by_proj(ui::STATUS_H - ui::TAB_H)), ..default() },
             Visibility::Hidden,
             GlobalZIndex(5041),
             EditorPanel,
@@ -1635,7 +1637,8 @@ pub(crate) fn spawn_window(commands: &mut Commands) {
     let side = crate::asset_pics::BIG as f32;
     commands
         .spawn((
-            Node { position_type: PositionType::Absolute, left: px(0), bottom: px(ui::STATUS_H + ui::PROJ_H + 4.0), width: px(side + 14.0), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, padding: UiRect::all(px(6)), border: UiRect::all(px(1)), border_radius: BorderRadius::all(px(4)), ..default() },
+            ui::Docked { bottom: Some(ui::by_proj(ui::STATUS_H + 4.0)), ..default() },
+            Node { position_type: PositionType::Absolute, left: px(0), bottom: px(ui::STATUS_H + ui::proj_h() + 4.0), width: px(side + 14.0), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, padding: UiRect::all(px(6)), border: UiRect::all(px(1)), border_radius: BorderRadius::all(px(4)), ..default() },
             BackgroundColor(Color::srgba(0.16, 0.16, 0.16, 0.96)),
             BorderColor::all(ui::EDGE),
             Visibility::Hidden,
@@ -1939,16 +1942,10 @@ pub fn add_input(
             ed.search = None;
         }
     } else if focused && win.typing {
-        let mut changed = false;
-        for key in keys.get_just_pressed() {
-            if let Some(c) = crate::dev_spawn::typed(*key) {
-                win.filter.push(c);
-                changed = true;
-            }
-        }
-        if keys.just_pressed(KeyCode::Backspace) && win.filter.pop().is_some() {
-            changed = true;
-        }
+        // Report 380: a double click or Ctrl+A picks the whole text; a held Backspace goes on deleting.
+        let (mut all, mut back) = (ed.search_all, ed.search_back);
+        let changed = ui::search_keys(&keys, time.elapsed_secs(), &mut win.filter, &mut all, &mut back);
+        (ed.search_all, ed.search_back) = (all, back);
         if changed {
             win.at = None;
             win.top = 0;
@@ -2181,6 +2178,7 @@ pub fn add_show(
     for (mut t, mut c) in &mut texts.p0() {
         let (s, color) = match (focused, win.filter.is_empty()) {
             (true, _) if win.naming.is_some() => (format!("{}_", win.naming.as_ref().map_or("", |n| n.2.as_str())), ui::TEXT),
+            (true, _) if ed.search_all => (win.filter.clone(), Color::WHITE),
             (true, _) => (format!("{}_", win.filter), ui::TEXT),
             (false, true) => ("Search (A)".to_string(), ui::DIM),
             (false, false) => (win.filter.clone(), ui::TEXT),
@@ -2493,7 +2491,7 @@ pub fn add_preview(
             (Some(i), Some(_)) => {
                 // Over the tile's column, kept on the window between the Hierarchy's edge and the Inspector's.
                 let x = TREE_W + 4.0 + ((i % cols) as f32 + 0.5) * TILE_W - side / 2.0;
-                let left = px(x.clamp(4.0, (eui.size.x - ui::INSP_W - side - 4.0).max(4.0)));
+                let left = px(x.clamp(4.0, (eui.size.x - ui::insp_w() - side - 4.0).max(4.0)));
                 if node.left != left {
                     node.left = left;
                 }

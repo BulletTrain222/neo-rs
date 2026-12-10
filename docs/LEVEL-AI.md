@@ -903,6 +903,8 @@ ends a moment after the last command (or at `quit`). Pictures are PNG files; lin
   panel shown, and given the mouse as the ` key does, for a picture).
 - `view top`, `view all`, `view camera ID`, `view X Y Z X Y Z` (from, to): the editor's view.
 - `ids on|off`: each piece's id written on it in the editor's view.
+- `panels W W H`: the editor's panels sized as their borders dragged would: the Hierarchy's width, the Inspector's
+  and the Project's height (a script's sizes aren't kept for the next run).
 - `shot FILE`: a picture now.
 - `pad BUTTON [SECONDS]`: a press of the game's pad, or held that long: `CROSS` (jump), `SQUARE` (talk, open, read
   on), `CIRCLE` (attack), `TRIANGLE`, `START`, `SELECT`, `L1`, `R1`, `L2`, `R2`, `L3`, `R3`, the D-pad's `UP`,
@@ -996,7 +998,7 @@ ends a moment after the last command (or at `quit`). Pictures are PNG files; lin
   actions after it wait for it) and, while previewing, the screen (`at S s: fade ... bars ... words ...`), the shot
   (`shot eye X Y Z looking X Y Z`, or `no shot up`) and each moved character (`character ID at X Y Z playing N`).
 - The mouse: `at U V` puts it at that fraction of the window (0 0 the top left), `down` and `up` press and let go
-  of its left button. `tool move|rotate|scale` picks the handles and `grab x|y|z|px|py|pz|all` puts the mouse on
+  of its left button, `double` double-clicks there (a search box's double click picks its whole text). `tool move|rotate|scale` picks the handles and `grab x|y|z|px|py|pz|all` puts the mouse on
   one of them; then `down`, `move DX DY` (pixels) and `up` drag it.
 - The grid: `grid STEP` sets the step moves snap to, `grid on|off` draws it or not, `snap on|off` makes moves and
   turns snap without Ctrl, `angle A` sets the turns' step (a script's grid starts at step 1, turns 15, off; it

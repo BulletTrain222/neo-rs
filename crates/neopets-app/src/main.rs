@@ -1262,6 +1262,7 @@ fn main() {
     // the outlines after the free camera has placed the view, and the solids' blocks in play.
     app.add_systems(Update, level_editor::editor_keys.after(bindings::read_pad).before(dev_menu::dev_input));
     // The level tools' scripts (NEOPETS_EDITOR_SCRIPT): their keys are pressed before the frame's systems read them.
+    app.add_systems(PreUpdate, level_editor::hush_keys.after(bevy::input::InputSystems).before(level_editor::editor_script));
     app.add_systems(PreUpdate, level_editor::editor_script.after(bevy::input::InputSystems));
     app.add_systems(
         Update,
@@ -1286,6 +1287,8 @@ fn main() {
             .after(dev_menu::free_camera)
             .after(level_editor::editor_keys),
     );
+    // The panels' borders dragged (report 379): the parts placed by their sizes, and the resize arrows.
+    app.add_systems(Update, (level_editor::ui::dock_panels, level_editor::ui::border_cursor).after(level_editor::ui::ui_input));
     app.add_systems(Update, (level_editor::sync_solids, level_editor::sync_climbs, level_editor::sync_paths, added_view::sync_added_models, added_view::sync_chests, added_view::sync_digs, added_view::sync_user_breakables, added_view::sync_line_sources, quest_view::sync_land, quest_view::sync_terrain, quest_view::sync_water).after(step_sim));
     app.add_systems(Update, quest_view::sync_falls.after(step_sim));
     // The play-test panel (part 37), after the frame's ticks.
