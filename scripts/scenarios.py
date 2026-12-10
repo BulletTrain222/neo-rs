@@ -2646,6 +2646,28 @@ def clip_ridden(out):
     return None
 
 
+def use_effect_follows(out):
+    """Report 389: a Red Juppie's use effect starts at the hero, its emitters follow him as he walks off (each
+    sampled place near his own and the last 4 or more units from the first), and it is let go when they end."""
+    m = re.search(r'USE EFFECT 2018 of item 150 at .* on tick (\d+): object \d+, (\d+) emitters', out)
+    if not m:
+        return 'the use effect never started'
+    if int(m.group(2)) < 2:
+        return f'only {m.group(2)} emitters started'
+    stop = re.search(r'USE EFFECT object \d+ stopped on tick (\d+)', out)
+    if not stop or int(stop.group(1)) - int(m.group(1)) != 120:
+        return 'not stopped two seconds after it started'
+    at = [tuple(map(float, g)) for g in re.findall(r'USE EFFECT object \d+ at the hero \((-?[\d.]+), (-?[\d.]+), (-?[\d.]+)\)', out)]
+    if len(at) < 2:
+        return f'only {len(at)} places of the effect while it played'
+    moved = math.dist((at[0][0], at[0][2]), (at[-1][0], at[-1][2]))
+    if moved < 4.0:
+        return f'the effect moved only {moved:.1f} while the hero walked'
+    if not re.search(r'USE EFFECT object \d+ ended on tick', out):
+        return 'the effect was never let go'
+    return None
+
+
 def story_told(out):
     """The `story` script's eleven looks at what part 50 shows: on entering, the message, L1's and L2's prompts
     waiting behind R1's and R2's, the red clock and the bar on enemy 5 with its name and full health; at the plain
@@ -3015,6 +3037,7 @@ SCENARIOS = [
     ("909: a New Game from the title opens Lucy's talk box after the intro movies, and Tor walks once it ends (report 355)", 'SPEC-0026 (the movie step runs at the end of the pass that queued it); SPEC-0045 909 Update (the flag-107 talk)', 0, 909, ['--window', '--title', '--screenshot-at', '30', '--screenshot', os.path.join('private', 'shots', 'scen_355.png')], {'NEOPETS_NO_MOVIES': '1', 'NEOPETS_PRESS': 'Enter@10,Enter@13', 'NEOPETS_TRACE_SCENE': '60', 'NEOPETS_DEV_SCRIPT': '1', 'NEOPETS_TRACE_SQUARE': '200,320,440,560,680', 'NEOPETS_TRACE_STICK': '800:87.5,0'}, both(has(r'SCENE tick 120 world 909 .*bars 1\.00->1\.00 cut false dialogue true '), has(r'SCENE tick 960 world 909 .*hero state [34] .*held false .*dialogue false '))),
     ("1096: the Undead Draik's fire and ice breaths each show a charge glow through the windup and then a flame (report 378)", "SPEC-0029 6.5 Beam drawing and Vector B (the charge effect from the windup's second tick); this build's stand-in effects until R-0356 is answered", 2300, 1096, [], {'NEOPETS_TRACE_BOSS': '9', 'NEOPETS_DEV_BOSS_ATTACK': 'fire breath@600,ice breath@1300', **STILL}, both(both(has(r'Undead Draik fire charge glow lit on tick'), has(r'Undead Draik fire breath flame lit')), both(has(r'Undead Draik ice charge glow lit on tick'), has(r'Undead Draik ice breath flame lit')))),
     ("1096: the Undead Draik's wind hazard carries its dust whirlwind from its spawn until its life runs out (report 386)", "SPEC-0029 6.6 Hazard appearance (effects 115 and 116); the stage switch is this build's diagnostic", 1800, 1096, [], {'NEOPETS_TRACE_BOSS': '9', 'NEOPETS_TRACE_DRAIK_STAGE': '3', 'NEOPETS_DEV_BOSS_ATTACK': 'wind@600', **STILL}, both(has(r'Undead Draik wind hazard 1 drawn at'), has(r'Undead Draik wind hazard 1 gone on tick'))),
+    ("1184: a Red Juppie's use effect follows the hero as he walks off, then ends (report 389)", "SPEC-0021 Use-request gate 1a (the use effect at the hero's position); that it then goes with him is this build's reading of the user's report and pictures", 600, 1184, ['--give', '150'], {'NEOPETS_TRACE_HP': '50', 'NEOPETS_TRACE_USE': '60:150', 'NEOPETS_TRACE_USEFX': '1', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STICK': '62:1,0;200:0,0'}, use_effect_follows),
     ("1184: a Red Juppie used from the quick panel plays its red ribbon round the hero (report 388)", "SPEC-0021 Use-request gate 1a (the use effect); key 2018 from the user's pictures of the original until R-0357", 120, 1184, ['--give', '150'], {'NEOPETS_TRACE_HP': '50', 'NEOPETS_TRACE_USE': '60:150', 'NEOPETS_TRACE_USEFX': '1', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STAND': '1'}, has(r'USE EFFECT 2018 of item 150 at')),
     ("1023: a world of the user's on Meridell Village's land brings one guardsman, who walks his own round, and none of the village's others (roadmap part 26)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 26; not in the original game)", 1500, 1023, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'land'), 'NEOPETS_TRACE_FACING': 'Guardsman', **STILL}, land_guard_walks),
     ("reed field: a conversation of the level editor's: the stick picks from a list of three, Circle answers the game's question, and each line's actions run (roadmap part 27)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 27; the two-choice prompt is SPEC-0022 G7's, the list is this build's own)", 800, 909, [], {'NEOPETS_REED_FIELD': '1', 'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'talk'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_NOTALK': '1', 'NEOPETS_TRACE_NOBOX': '1', 'NEOPETS_TRACE_SQUARE': '60,240,400', 'NEOPETS_TRACE_STICK': '150:-87.5,0;160:0,0', 'NEOPETS_TRACE_ATTACK': '560', **STILL}, talk_picks),

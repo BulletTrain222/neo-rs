@@ -47,6 +47,9 @@ const DEV_SPAWN_SLOT: u8 = 251;
 /// The developer menu's Whinny: the farm's first herd (909's slot 0 before flag 110), whose
 /// first record of behaviour class 7 is taken (`FIRST_WHINNY`).
 const WHINNY_REGION: u32 = 910;
+/// How long an item use effect's emitters play before it is stopped (this build's choice, two seconds; R-0357):
+/// its ribbons never end by themselves (`use_effects_step`).
+const USE_FX_TICKS: u64 = 120;
 /// A spawn request's ordinal standing for the region's first Whinny (behaviour class 7).
 const FIRST_WHINNY: usize = usize::MAX;
 /// 956's lying faerie (`glade_faerie_step`): a slot of its own.
@@ -3189,6 +3192,9 @@ pub struct Play {
     /// The Undead Draik's wind hazards' effects (SPEC-0029 Hazard appearance; report 386): each hazard's id and its
     /// two effect objects (`draik::WIND_FX`).
     wind_fx: Vec<(u32, [usize; 2])>,
+    /// The item use effects playing (SPEC-0021 1a; report 389): each one's effect object and the tick it started,
+    /// carried with the hero every tick until all it started has ended (`use_effects_step`).
+    use_fx: Vec<(usize, u64)>,
     /// The Undead Draik's breath flame (this build's stand-in, `draik_flame`): the effect objects strung along the
     /// beam, whether they are the ice beam's, and the charge glow in his chest (its object and whether it is ice).
     breath_fx: (Vec<usize>, bool, Option<(usize, bool)>),
@@ -4398,6 +4404,7 @@ impl Play {
             last_mote: String::new(),
             spit_fx: [None; 2],
             wind_fx: Vec::new(),
+            use_fx: Vec::new(),
             breath_fx: (Vec::new(), false, None),
             npc_audit: Default::default(),
             faerie_glow: None,
@@ -16904,6 +16911,7 @@ impl Play {
         self.npc_block_step();
         self.items_step();
         self.item_effects_step();
+        self.use_effects_step();
         // SPEC-0023: the in-play HUD steps only while the in-play state runs, so not while a
         // dialogue box is up (co-op: one that holds player 1).
         if !self.box_holds(None) {
@@ -19408,13 +19416,21 @@ impl Play {
         let left = self.state.items.get(&id).copied().unwrap_or(0);
         if left < before {
             // SPEC-0021 1a (the user's report 388, "When I use a healing item it doesn't have the animated effect around
-            // the player"): the item's use effect, started at the hero's position.
+            // the player"): the item's use effect, started at the hero's position; it then goes with him (report 389,
+            // "The effect doesn't follow the player"), `use_effects_step`.
             if let Some(fx) = notify.then(|| neopets_sim::items::use_effect(id)).flatten() {
                 let table = self.effect_table.clone();
                 let at = self.player.loco.position();
-                self.effects.one_shot(&table, fx, at, neopets_sim::effect::IDENTITY, &mut self.rng);
+                let h = self.effects.add_object(neopets_sim::effect::EffectObject::new(&table, fx, at, neopets_sim::effect::IDENTITY));
+                // The object's one update starts its emitters (SPEC-0034 3.4); it is not updated again, so they play
+                // once and aren't started over when they end.
+                self.effects.update(&table, h, None, &mut self.rng);
+                if self.effects.objects.get(h).is_some_and(|o| o.is_some()) {
+                    self.use_fx.push((h, self.ticks));
+                }
                 if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() || std::env::var_os("NEOPETS_TRACE_USEFX").is_some() {
-                    println!("      USE EFFECT {fx} of item {id} at ({:.1}, {:.1}, {:.1}) on tick {}", at[0], at[1], at[2], self.ticks);
+                    let all = self.effects.spawners.iter().flatten().filter(|s| s.source == Some(h)).count();
+                    println!("      USE EFFECT {fx} of item {id} at ({:.1}, {:.1}, {:.1}) on tick {}: object {h}, {all} emitters", at[0], at[1], at[2], self.ticks);
                 }
             }
             self.happened.push(neopets_sim::level_edit::Happening::Used { item: id as u32, instead: false });
@@ -19829,6 +19845,43 @@ impl Play {
     /// tick with the camera as the listener, and stopped once the item is gone. Before this no
     /// world item had its effect (report 200: the sword pieces had no sparkles). Online play:
     /// each computer runs them from its own pools, as the world's placed effects.
+    /// The item use effects (SPEC-0021 1a) go with the hero (the user's report 389, "The effect doesn't follow the
+    /// player. the healing and magic effect"): each tick each one is carried to his position, its emitters and their
+    /// particles with it (`Effects::carry`). Its ribbon emitters never end by their cycle count (SPEC-0034 3.2, a
+    /// negative end gate), so it is stopped `USE_FX_TICKS` after it started; its particles then run out their lives
+    /// round him, and once nothing it started is left it is let go. The spec starts the effect at his position and
+    /// says neither that it stays there nor how long it plays (R-0357); the user's pictures of the original show the
+    /// ribbons round him. Before this it was started detached and ran on where the item was used.
+    fn use_effects_step(&mut self) {
+        if self.use_fx.is_empty() {
+            return;
+        }
+        let at = self.player.loco.position();
+        let table = self.effect_table.clone();
+        let trace = std::env::var_os("NEOPETS_TRACE_USEFX").is_some();
+        for (h, t0) in std::mem::take(&mut self.use_fx) {
+            let Some(live) = self.effects.objects.get(h).and_then(|o| o.as_ref()).map(|o| o.live()) else { continue };
+            if live && self.ticks.saturating_sub(t0) >= USE_FX_TICKS {
+                self.effects.stop(&table, h);
+                if trace {
+                    println!("      USE EFFECT object {h} stopped on tick {}", self.ticks);
+                }
+            }
+            if live || self.effects.started_any(h) {
+                self.effects.carry(h, at);
+                self.use_fx.push((h, t0));
+                if trace && self.ticks % 30 == 0 {
+                    println!("      USE EFFECT object {h} at the hero ({:.1}, {:.1}, {:.1}) on tick {}", at[0], at[1], at[2], self.ticks);
+                }
+            } else {
+                self.effects.release(h);
+                if trace {
+                    println!("      USE EFFECT object {h} ended on tick {}", self.ticks);
+                }
+            }
+        }
+    }
+
     fn item_effects_step(&mut self) {
         let was = std::mem::replace(&mut self.effects.share.local, true);
         self.item_effects_own();
