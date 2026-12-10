@@ -3,7 +3,7 @@
 //! text, the ids they name among themselves changed to match where they are put, and a whole world of the user's in
 //! one file.
 
-use crate::level_edit::{Action, ChestShot, Clip, Edits, Piece, TalkWho, Test, Trigger, HEADER};
+use crate::level_edit::{Action, ChestShot, Clip, Edits, HazardEnd, Piece, TalkWho, Test, Trigger, HEADER};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
@@ -52,7 +52,9 @@ fn action_refs(a: &mut Action, f: &mut dyn FnMut(Ref)) {
         Action::Go { pack, point } => f(Ref::Go(pack, point)),
         Action::Warp { pack, .. } => f(Ref::Warp(pack)),
         Action::Show(t) | Action::Hide(t) | Action::Fight(t) | Action::Break(t) => f(Ref::Id(t)),
-        Action::Spawn { id, .. } | Action::Shop { id, .. } | Action::Glide { id, .. } => f(Ref::Id(id)),
+        Action::Spawn { id, .. } | Action::Shop { id, .. } | Action::Glide { id, .. } | Action::Hazard { id, .. } => f(Ref::Id(id)),
+        Action::Checkpoint(p) | Action::Drop(p) => f(Ref::Id(p)),
+        Action::Hurt { from, .. } => opt(from, f),
         Action::Camera { id, at, .. } => {
             f(Ref::Id(id));
             opt(at, f);
@@ -147,6 +149,15 @@ pub fn refs(p: &mut Piece, f: &mut dyn FnMut(Ref)) {
         Piece::Shop(s) => {
             if let Some(k) = &mut s.keeper {
                 f(Ref::Id(k));
+            }
+        }
+        Piece::Hazard(h) => {
+            if let Some(m) = &mut h.model {
+                f(Ref::Id(m));
+            }
+            match &mut h.end {
+                Some(HazardEnd::Kill(Some(p)) | HazardEnd::Deadly { to: Some(p), .. } | HazardEnd::Drop(p)) => f(Ref::Id(p)),
+                _ => {}
             }
         }
         _ => {}

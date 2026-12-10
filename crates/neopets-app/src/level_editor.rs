@@ -949,6 +949,8 @@ impl Editor {
                         Trigger::Cleared { id: t, wave: Some(w) } => format!("when wave {w} of spawner {t} is cleared"),
                         Trigger::Bought(None) => "when anything is bought".to_string(),
                         Trigger::Bought(Some(t)) => format!("when {t} is bought (an item, or anything from a shop)"),
+                        Trigger::Died { spare: false } => "when the hero dies (while they run he's down; then the game's own death goes on)".to_string(),
+                        Trigger::Died { spare: true } => "when the hero dies, sparing him (no game over: its actions should heal him and move him)".to_string(),
                     };
                     let once = match e.once {
                         Once::Always => "",
@@ -1117,6 +1119,7 @@ impl Editor {
                     p.place.size[2],
                     p.place.size[1]
                 ),
+                Some(Piece::Hazard(h)) => hazard_description(id, h),
                 Some(Piece::Shop(x)) => format!(
                     "Shop {id}: the items for sale standing in its box are its stock{}{}{}. The hero buys one at the game's Buy prompt (Square, facing it).",
                     if x.times != 1.0 { format!(", their prices times {}", x.times) } else { String::new() },
@@ -1327,6 +1330,8 @@ pub(crate) const INVISIBLE_COLOR: Color = Color::srgb(0.40, 0.75, 1.0);
 
 /// The game's own pieces (save points, doors, chests) in the editor's drawing and its Hierarchy.
 pub(crate) const GAME_COLOR: Color = Color::srgb(0.85, 0.45, 0.95);
+/// A hazard's area (part 34).
+const HAZARD_COLOR: Color = Color::srgb(0.95, 0.3, 0.2);
 
 /// A digit, point or minus sign for a typed number.
 fn typed(key: KeyCode) -> Option<char> {
@@ -1823,6 +1828,7 @@ fn duplicate(ed: &mut Editor, play: &mut crate::play::Play) {
         Piece::Talk(_) => 2.0,
         Piece::Spawner(x) => x.place.size[0],
         Piece::Shop(x) => x.place.size[0],
+        Piece::Hazard(x) => x.place.size[0],
     };
     {
         let place = piece.place_mut();
@@ -2973,7 +2979,23 @@ fn chain_text(edits: &neopets_sim::level_edit::Edits, id: u32, after: Option<u32
 }
 
 /// What sets an event off, in the order the Inspector's button steps through them.
-pub(crate) const TRIGGERS: [&str; 13] = ["Walk in (box)", "Walk in (cylinder)", "Talk to", "Talk to townsfolk", "Pick up", "Defeat", "Chest locked", "Enter world", "Tests come true", "Timer runs out", "Breakable broken", "Wave cleared", "Something bought"];
+pub(crate) const TRIGGERS: [&str; 15] = [
+    "Walk in (box)",
+    "Walk in (cylinder)",
+    "Talk to",
+    "Talk to townsfolk",
+    "Pick up",
+    "Defeat",
+    "Chest locked",
+    "Enter world",
+    "Tests come true",
+    "Timer runs out",
+    "Breakable broken",
+    "Wave cleared",
+    "Something bought",
+    "Hero died",
+    "Hero died (spared)",
+];
 
 /// The trigger button's position for an event.
 pub(crate) fn trigger_index(e: &Event) -> usize {
@@ -2991,6 +3013,8 @@ pub(crate) fn trigger_index(e: &Event) -> usize {
         Trigger::Broken(_) => 10,
         Trigger::Cleared { .. } => 11,
         Trigger::Bought(_) => 12,
+        Trigger::Died { spare: false } => 13,
+        Trigger::Died { spare: true } => 14,
     }
 }
 
@@ -3022,6 +3046,8 @@ pub(crate) fn set_trigger(ed: &Editor, e: &mut Event, k: usize) {
         11 => Trigger::Cleared { id: first_spawner(ed), wave: None },
         // Something bought: anything, until a target is typed.
         12 => Trigger::Bought(None),
+        13 => Trigger::Died { spare: false },
+        14 => Trigger::Died { spare: true },
         // The first timer the file starts, else "clock".
         _ => Trigger::Timer(
             ed.edits
@@ -3173,6 +3199,14 @@ pub(crate) enum DoKind {
     Letterbox,
     Shake,
     Track,
+    Hurt,
+    HealBy,
+    Status,
+    Kill,
+    Control,
+    Checkpoint,
+    Drop,
+    Hazard,
 }
 
 impl DoKind {
@@ -3217,6 +3251,14 @@ impl DoKind {
         DoKind::Letterbox,
         DoKind::Shake,
         DoKind::Track,
+        DoKind::Hurt,
+        DoKind::HealBy,
+        DoKind::Status,
+        DoKind::Kill,
+        DoKind::Control,
+        DoKind::Checkpoint,
+        DoKind::Drop,
+        DoKind::Hazard,
     ];
 
     pub(crate) fn of(a: &EvAction) -> DoKind {
@@ -3261,6 +3303,14 @@ impl DoKind {
             EvAction::Letterbox { .. } => DoKind::Letterbox,
             EvAction::Shake { .. } => DoKind::Shake,
             EvAction::Track { .. } => DoKind::Track,
+            EvAction::Hurt { .. } => DoKind::Hurt,
+            EvAction::HealBy(_) => DoKind::HealBy,
+            EvAction::Status { .. } => DoKind::Status,
+            EvAction::Kill => DoKind::Kill,
+            EvAction::Control(_) => DoKind::Control,
+            EvAction::Checkpoint(_) => DoKind::Checkpoint,
+            EvAction::Drop(_) => DoKind::Drop,
+            EvAction::Hazard { .. } => DoKind::Hazard,
         }
     }
 
@@ -3306,6 +3356,14 @@ impl DoKind {
             DoKind::Letterbox => "Letterbox",
             DoKind::Shake => "Shake",
             DoKind::Track => "Track",
+            DoKind::Hurt => "Hurt",
+            DoKind::HealBy => "Heal+",
+            DoKind::Status => "Status",
+            DoKind::Kill => "Kill",
+            DoKind::Control => "Control",
+            DoKind::Checkpoint => "Checkpoint",
+            DoKind::Drop => "Drop",
+            DoKind::Hazard => "Hazard",
         }
     }
 
@@ -3396,6 +3454,15 @@ fn new_action(ed: &Editor, kind: DoKind) -> EvAction {
         DoKind::Shake => EvAction::Shake { seconds: 1.0, strength: 1.0 },
         // The level's first two cameras (or the one twice), two seconds apart.
         DoKind::Track => EvAction::Track { keys: vec![(0.0, camera), (2.0, cameras.get(1).copied().unwrap_or(camera))], look: false, at: None },
+        // Part 34: 2 HP, 10 HP back, poison for its own length, control taken, the first point, the first hazard off.
+        DoKind::Hurt => EvAction::Hurt { n: 2, knock: 0.0, from: None },
+        DoKind::HealBy => EvAction::HealBy(10),
+        DoKind::Status => EvAction::Status { code: 2, seconds: -1 },
+        DoKind::Kill => EvAction::Kill,
+        DoKind::Control => EvAction::Control(false),
+        DoKind::Checkpoint => EvAction::Checkpoint(point),
+        DoKind::Drop => EvAction::Drop(point),
+        DoKind::Hazard => EvAction::Hazard { id: first_hazard(ed), on: false },
     }
 }
 
@@ -3441,6 +3508,69 @@ pub(crate) fn new_shop(ed: &mut Editor, play: &mut crate::play::Play, camera: &T
     });
     ed.pick_only(Sel::Piece(id));
     ed.say("A shop: add items in its box and give each a price (the Inspector's For sale)");
+}
+
+/// The level's first hazard's id (0 when it has none).
+pub(crate) fn first_hazard(ed: &Editor) -> u32 {
+    ed.edits.pieces.iter().find(|(_, p)| matches!(p, Piece::Hazard(_))).map_or(0, |(id, _)| *id)
+}
+
+/// The + menu's Hazard (part 34): a 4 by 3 by 4 area ahead of the camera that takes 2 HP every half second from the
+/// hero standing in it (the Inspector's Settings make it poison, burn, kill, drop, cycle or swing).
+pub(crate) fn new_hazard(ed: &mut Editor, play: &mut crate::play::Play, camera: &Transform) {
+    let (at, _) = spot_ahead(ed, play, camera, None);
+    let place = Place { at, turn: [0.0; 3], size: neopets_sim::level_edit::HAZARD_SIZE };
+    let id = ed.edits.next_id();
+    ed.change(play, |e| {
+        e.pieces.insert(
+            id,
+            Piece::Hazard(neopets_sim::level_edit::Hazard { place, cylinder: false, hurt: 2, knock: 0.0, status: None, end: None, wait: None, cycle: None, swing: None, model: None, off: false }),
+        );
+    });
+    ed.pick_only(Sel::Piece(id));
+    ed.say(format!("Hazard {id}: 2 HP every half second while the hero stands in it (the Inspector's Settings: hurt, status, kill, deadly, drop, cycle, swing)"));
+}
+
+/// What a hazard does, said for the Inspector.
+fn hazard_description(id: u32, h: &neopets_sim::level_edit::Hazard) -> String {
+    use neopets_sim::level_edit::HazardEnd;
+    let mut does = Vec::new();
+    if h.hurt > 0 {
+        does.push(format!("takes {} HP{}", h.hurt, if h.knock > 0.0 { format!(" and pushes him {}", h.knock) } else { String::new() }));
+    }
+    if let Some((code, seconds)) = h.status {
+        does.push(match seconds {
+            0 => format!("ends his {}", neopets_sim::level_edit::status_name(code)),
+            -1 => format!("gives him {}", neopets_sim::level_edit::status_name(code)),
+            s => format!("gives him {} for {s} s", neopets_sim::level_edit::status_name(code)),
+        });
+    }
+    match h.end {
+        Some(HazardEnd::Kill(None)) => does.push("kills him (the game's death)".into()),
+        Some(HazardEnd::Kill(Some(p))) => does.push(format!("knocks him down and stands him on point {p} a second later")),
+        Some(HazardEnd::Deadly { surface, to }) => does.push(format!(
+            "is the game's {} deadly ground: he dies and comes back {} a second and a half later, 5 HP down",
+            neopets_sim::level_edit::surface_name(surface),
+            to.map_or("at the checkpoint".to_string(), |p| format!("on point {p}"))
+        )),
+        Some(HazardEnd::Drop(p)) => does.push(format!("drops him from point {p}")),
+        None => {}
+    }
+    let does = if does.is_empty() { "does nothing".to_string() } else { does.join(", ") };
+    let when = match (h.end, h.wait) {
+        (Some(HazardEnd::Deadly { .. }), _) => String::new(),
+        (_, None) => ", once each time he comes in".to_string(),
+        (_, Some(w)) if w <= 0.0 => ", every tick he's in it".to_string(),
+        (_, Some(w)) => format!(", every {w} s he's in it"),
+    };
+    let cycle = h.cycle.map_or(String::new(), |[on, off, start]| format!(" It works {on} s of every {}{}.", on + off, if start > 0.0 { format!(", from {start} s in") } else { String::new() }));
+    let swing = h.swing.map_or(String::new(), |[deg, s]| format!(" It swings {deg} degrees each way from the middle of its top, there and back in {s} s."));
+    let model = h.model.map_or(String::new(), |m| format!(" It carries model {m}, shown while it works."));
+    format!(
+        "Hazard {id} ({}): where the hero's feet are in it, it {does}{when}.{cycle}{swing}{model}{} Not drawn in play.",
+        if h.cylinder { "cylinder" } else { "box" },
+        if h.off { " Off until a hazard action." } else { "" }
+    )
 }
 
 /// The level's first enemy spawner's id (0 when it has none).
@@ -3506,6 +3636,8 @@ pub(crate) fn action_field(a: &EvAction, second: bool) -> Option<(String, Typed)
         (EvAction::Anim { anim, looped, wait, .. }, true) => (format!("{}{}{}", anim.word(), if *looped { " loop" } else { "" }, if *wait { " wait" } else { "" }), Words),
         (EvAction::Camera { look, at, .. }, true) => (look_words(*look, *at), Words),
         (EvAction::Fade { .. } | EvAction::Letterbox { .. } | EvAction::Shake { .. } | EvAction::Track { .. }, false) => (rest_words(a), Words),
+        (EvAction::Hurt { .. } | EvAction::HealBy(_) | EvAction::Status { .. } | EvAction::Control(_) | EvAction::Checkpoint(_) | EvAction::Drop(_), false) => (rest_words(a), Words),
+        (EvAction::Hazard { id, .. }, false) => (id.to_string(), Count),
         (EvAction::Set { n, .. } | EvAction::Add { n, .. }, true) => (n.to_string(), Signed),
         (EvAction::Give { item, .. } | EvAction::Take { item, .. }, false) => (item.to_string(), Count),
         (EvAction::Give { n, .. } | EvAction::Take { n, .. }, true) => (n.to_string(), Count),
@@ -3670,6 +3802,23 @@ pub(crate) fn set_action_field(a: &mut EvAction, second: bool, text: &str) -> Re
             (*look, *at) = read_look_words(&w)?;
         }
         // The new kinds (part 31): their words read as on a level's line.
+        (EvAction::Hazard { id, .. }, false) => *id = n(),
+        // Part 34's: their words read as on a level's line, the kind kept.
+        (x @ (EvAction::Hurt { .. } | EvAction::HealBy(_) | EvAction::Status { .. } | EvAction::Control(_) | EvAction::Checkpoint(_) | EvAction::Drop(_)), false) => {
+            let (word, bad) = match x {
+                EvAction::Hurt { .. } => ("hurt", "HP (1 to 9999), then knock K and from ID if wanted: 2 knock 1 from 5"),
+                EvAction::HealBy(_) => ("heal", "HP to give back (1 to 9999)"),
+                EvAction::Status { .. } => ("status", "stun, curse, poison, slow, strength, speed, fire, nocurse, nopoison, noslow, regen or magic, then seconds if wanted (0 ends it)"),
+                EvAction::Control(_) => ("control", "on or off"),
+                EvAction::Checkpoint(_) => ("checkpoint", "A point's id"),
+                _ => ("drop", "A point's id"),
+            };
+            let new = neopets_sim::level_edit::action_from_text(&format!("{word} {v}")).map_err(|_| bad)?;
+            if std::mem::discriminant(&new) != std::mem::discriminant(x) {
+                return Err(bad);
+            }
+            *x = new;
+        }
         (x @ (EvAction::Fade { .. } | EvAction::Letterbox { .. } | EvAction::Shake { .. } | EvAction::Track { .. }), false) => {
             let (word, bad) = match x {
                 EvAction::Fade { .. } => ("fade", "out or in, then seconds (0 to 60), a colour (white, black or rgb R G B) and wait if wanted: out 1 white wait"),
@@ -4109,6 +4258,18 @@ fn piece_edges(p: &Piece, play: &crate::play::Play) -> Vec<(Vec3, Vec3)> {
             }
             v
         }
+        // A hazard's area at rest, and the lines from its pivot to its foot at each end of its swing.
+        Piece::Hazard(h) => {
+            let mut v = area_edges(&h.place, h.cylinder);
+            if let Some([_, seconds]) = h.swing {
+                let pivot = Vec3::from(h.place.point([0.0, h.place.size[1], 0.0]));
+                for q in [0.25, 0.75] {
+                    let tick = (seconds * 60.0 * q).round() as u64;
+                    v.push((pivot, Vec3::from(h.swung(&h.place, tick).at)));
+                }
+            }
+            v
+        }
         Piece::HazeZone(neopets_sim::level_edit::HazeZone { place: z, .. }) | Piece::Spawner(neopets_sim::level_edit::Spawner { place: z, .. }) | Piece::Shop(neopets_sim::level_edit::Shop { place: z, .. }) => {
             // Its box.
             let z = neopets_sim::level_edit::HazeZone { place: *z, haze: neopets_sim::level_edit::Haze::Off, fade: 0.0, hero: false };
@@ -4144,9 +4305,14 @@ fn piece_edges(p: &Piece, play: &crate::play::Play) -> Vec<(Vec3, Vec3)> {
 
 /// An event area's outline: a box's twelve edges, or a cylinder's rings at its bottom and top and four of its sides.
 fn event_edges(e: &Event) -> Vec<(Vec3, Vec3)> {
-    let [w, h, d] = e.place.size;
-    let pt = |x: f32, y: f32, z: f32| Vec3::from(e.place.point([x, y, z]));
-    if e.shape == Shape::Cylinder {
+    area_edges(&e.place, e.shape == Shape::Cylinder)
+}
+
+/// An area's box, or its upright oval cylinder, as lines.
+fn area_edges(place: &Place, cylinder: bool) -> Vec<(Vec3, Vec3)> {
+    let [w, h, d] = place.size;
+    let pt = |x: f32, y: f32, z: f32| Vec3::from(place.point([x, y, z]));
+    if cylinder {
         const N: usize = 24;
         let ring = |y: f32| -> Vec<Vec3> {
             (0..N)
@@ -4465,6 +4631,7 @@ pub fn editor_mouse(
             ["hazezone"] => new_haze_zone(&mut ed, play, cam_t),
             ["spawner"] => new_spawner(&mut ed, play, cam_t, &win),
             ["shop"] => new_shop(&mut ed, play, cam_t),
+            ["hazard"] => new_hazard(&mut ed, play, cam_t),
             ["fall"] => new_fall(&mut ed, play, cam_t),
             // The picked lamp's, haze zone's or fall's settings, as the Inspector takes them typed.
             ["settings", rest @ ..] => {
@@ -5393,6 +5560,7 @@ pub fn editor_draw(ed: Res<Editor>, play: Option<Res<PlayState>>, mut gizmos: Gi
             Piece::HazeZone(_) => HAZE_COLOR,
             Piece::Fall(_) => WATER_COLOR,
             Piece::Spawner(_) | Piece::Shop(_) => GAME_COLOR,
+            Piece::Hazard(_) => HAZARD_COLOR,
             _ => EVENT_COLOR,
         };
         for (a, b) in piece_edges(p, play) {

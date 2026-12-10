@@ -412,6 +412,11 @@ pub enum Trigger {
     Cleared { id: u32, wave: Option<u32> },
     /// Something is bought (part 30): anything, or that added item, or anything from that shop.
     Bought(Option<u32>),
+    /// The hero dies here (part 34), as an area's death callback runs (SPEC-0055 section 5): on a death from a hit,
+    /// a hazard's hurt, deadly ground or deep water, not from a kill (a script kill skips the callback). `spare`
+    /// (the callback's flag 1) skips the game's death: he stays standing at 0 HP, so its actions should heal him and
+    /// put him somewhere; without it the game's death runs too, and its actions run while he is down.
+    Died { spare: bool },
 }
 
 /// How often an event runs.
@@ -606,6 +611,28 @@ pub enum Action {
     /// seconds (`keys[k].0`), passing the ones between without stopping, played as the game plays a keyed track
     /// (SPEC-0052); turned to the hero (`look`) or to added thing `at`. The actions after it wait until it ends.
     Track { keys: Vec<(f32, u32)>, look: bool, at: Option<u32> },
+    /// The hero hurt as DamageHero hurts (SPEC-0030 row 169; part 34): the game's hit with no attacker, its cue and
+    /// flinch and no floor (it can kill); `knock` also pushes him as an enemy's knockback (only with some damage),
+    /// away from added thing or point `from`, or back from the way he faces.
+    Hurt { n: u32, knock: f32, from: Option<u32> },
+    /// The hero's health raised by `n`, to his most (`heal` alone fills health and magic).
+    HealBy(u32),
+    /// SetHeroStatus (SPEC-0057 Behavior 7): the hero's status `code` for `seconds` (-1: its own length; 0 ends it),
+    /// through the hero's own method, so his immunities block it.
+    Status { code: u8, seconds: i32 },
+    /// KillCurrentHero (SPEC-0055 section 6): the hero dies as a script kills him (died events don't run).
+    Kill,
+    /// The hero's control given back (`true`) or taken: held where he stands, as GrabHeroControl holds him, until
+    /// `control on` or he leaves the world.
+    Control(bool),
+    /// SetHeroStartPos (SPEC-0030 row 281): the hero's start pose becomes point `point`'s, where a deadly hazard with
+    /// no point of its own brings him back. Nobody moves.
+    Checkpoint(u32),
+    /// The hero put on point `point` and falling from there (MoveHero, then StartHeroLongFall: an area's arrival from
+    /// above, SPEC-0033 Behavior 9B; no fall hurts, SPEC-0057 Behavior 6).
+    Drop(u32),
+    /// A hazard switched on, or (`on` false) off.
+    Hazard { id: u32, on: bool },
 }
 
 /// The animation an `anim` action plays: one of the character's (or the hero's) own by number, one by a name the
@@ -842,6 +869,7 @@ pub enum Piece {
     Talk(Talk),
     Spawner(Spawner),
     Shop(Shop),
+    Hazard(Hazard),
 }
 
 impl Piece {
@@ -869,6 +897,7 @@ impl Piece {
             Piece::Talk(x) => &x.place,
             Piece::Spawner(x) => &x.place,
             Piece::Shop(x) => &x.place,
+            Piece::Hazard(x) => &x.place,
         }
     }
 
@@ -895,6 +924,7 @@ impl Piece {
             Piece::Talk(x) => &mut x.place,
             Piece::Spawner(x) => &mut x.place,
             Piece::Shop(x) => &mut x.place,
+            Piece::Hazard(x) => &mut x.place,
         }
     }
 }
@@ -1305,6 +1335,218 @@ impl Fall {
     }
 }
 
+/// A hazard (docs/EDITOR-ROADMAP.md part 34): a box or cylinder area that does what its words say to the hero inside
+/// it, as the game's level-script hazards do (SPEC-0057; the engine has no hazard volume, so this build's piece stands
+/// for a trigger and its callback). Each run starts as a trigger's callback starts (SPEC-0057 Behavior 1A: not again
+/// while the last run goes on): `hurt N` (DamageHero: the game's hit with no attacker, its cue and flinch, no floor),
+/// `knock K` (the hit pushes him from its middle, as an enemy's knockback), `status NAME [SECONDS]` (SetHeroStatus,
+/// through the hero's own status method with its immunities and default lengths), then one of `kill` (KillCurrentHero:
+/// the game's death and its game over), `kill POINT` (module 1091's kill branch: down for 1 s, then moved to the point
+/// standing, his health as it was), `deadly hot|water|plain [POINT]` (the game's deadly ground: its death clip and
+/// effect, then 1.5 s on the respawn at the point or the checkpoint, losing up to 5 HP; SPEC-0055 8A) or `drop POINT`
+/// (moved to the point and falling from there, as an area's arrival from above). A run waits `wait` seconds before
+/// the next can start (0: every tick; 0.5 if not given, module 1091's) or, `once`, until the hero has left (the
+/// sweep of module 1091). `cycle ON OFF [START]`: it works ON seconds of every ON + OFF, from START seconds into the
+/// visit (the vents and timed hazards of SPEC-0057 5A and 5B). `swing DEGREES SECONDS`: it swings like a pendulum
+/// from the middle of its top about its own x axis, DEGREES each way, once there and back in SECONDS (this build's
+/// own: the game's swinging hazards are animated objects). `model ID`: an added model carried by its swing and shown
+/// only while it works. `off`: switched off until a `hazard ID` action.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Hazard {
+    pub place: Place,
+    pub cylinder: bool,
+    pub hurt: u32,
+    pub knock: f32,
+    /// The status code (status.rs) and its seconds (-1: the hero's default length; 0 ends it).
+    pub status: Option<(u8, i32)>,
+    pub end: Option<HazardEnd>,
+    /// Seconds a run waits before the next can start; None: once a visit to its area.
+    pub wait: Option<f32>,
+    /// On seconds, off seconds and the start, in seconds into the visit.
+    pub cycle: Option<[f32; 3]>,
+    /// Degrees each way and the seconds of one swing there and back.
+    pub swing: Option<[f32; 2]>,
+    pub model: Option<u32>,
+    pub off: bool,
+}
+
+/// How a hazard ends the hero's stay, if it does.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum HazardEnd {
+    /// KillCurrentHero; with a point, moved there standing 1 s on (module 1091's kill branch).
+    Kill(Option<u32>),
+    /// The game's deadly ground with this surface word (2 hot, 8 water, 0 plain), the respawn at the point or (None)
+    /// the checkpoint.
+    Deadly { surface: u16, to: Option<u32> },
+    /// Moved to the point and the long fall begins.
+    Drop(u32),
+}
+
+/// A hazard's run's wait when its line doesn't say (module 1091's 0.5 s), and its area's size.
+pub const HAZARD_WAIT: f32 = 0.5;
+pub const HAZARD_SIZE: [f32; 3] = [4.0, 3.0, 4.0];
+/// The most a hit takes, the push allowed, the seconds a run may wait, a status may last, a cycle's parts and a swing.
+pub const HAZARD_HURT_MOST: u32 = 9999;
+pub const HAZARD_KNOCKS: (f32, f32) = (0.0, 10.0);
+pub const HAZARD_WAITS: (f32, f32) = (0.0, 600.0);
+pub const STATUS_SECONDS_MOST: i32 = 3600;
+pub const CYCLE_SECONDS: (f32, f32) = (0.05, 600.0);
+pub const SWING_DEGREES: (f32, f32) = (0.0, 180.0);
+pub const SWING_SECONDS: (f32, f32) = (0.1, 60.0);
+
+/// The hero's statuses a level can set, by name (status.rs's codes; SPEC-0036 Status timers). Confusion (6) and the
+/// poison attack (11) are left out: the hero's method ignores them.
+pub const STATUS_NAMES: [(&str, u8); 12] = [
+    ("stun", 0),
+    ("curse", 1),
+    ("poison", 2),
+    ("slow", 3),
+    ("strength", 4),
+    ("speed", 5),
+    ("fire", 7),
+    ("nocurse", 8),
+    ("nopoison", 9),
+    ("noslow", 10),
+    ("regen", 12),
+    ("magic", 13),
+];
+
+pub fn status_name(code: u8) -> &'static str {
+    STATUS_NAMES.iter().find(|s| s.1 == code).map_or("poison", |s| s.0)
+}
+
+pub fn status_code(name: &str) -> Option<u8> {
+    STATUS_NAMES.iter().find(|s| s.0 == name).map(|s| s.1)
+}
+
+/// A deadly hazard's surfaces by name: the surface word that picks the game's death clip and effect (SPEC-0055 8A).
+pub const SURFACES: [(&str, u16); 3] = [("hot", 2), ("water", 8), ("plain", 0)];
+
+pub fn surface_name(surface: u16) -> &'static str {
+    SURFACES.iter().find(|s| s.1 == surface).map_or("plain", |s| s.0)
+}
+
+/// Whole ticks in some seconds (60 a second).
+fn ticks_of(seconds: f32) -> u64 {
+    (seconds.max(0.0) * 60.0).round() as u64
+}
+
+impl Hazard {
+    /// Whether it works on tick `tick` of the visit (its cycle; whether it is switched on is play's).
+    pub fn working(&self, tick: u64) -> bool {
+        let Some([on, off, start]) = self.cycle else { return true };
+        let (on, period, start) = (ticks_of(on), ticks_of(on) + ticks_of(off), ticks_of(start));
+        if period == 0 {
+            return true;
+        }
+        tick >= start && (tick - start) % period < on
+    }
+
+    /// Its swing's angle in degrees on tick `tick` of the visit.
+    pub fn angle(&self, tick: u64) -> f32 {
+        let Some([degrees, seconds]) = self.swing else { return 0.0 };
+        degrees * (std::f32::consts::TAU * tick as f32 / 60.0 / seconds.max(SWING_SECONDS.0)).sin()
+    }
+
+    /// A place carried by its swing on tick `tick`: turned about its own x axis through the middle of its top.
+    pub fn swung(&self, p: &Place, tick: u64) -> Place {
+        let a = self.angle(tick);
+        if a == 0.0 {
+            return *p;
+        }
+        let pivot = self.place.point([0.0, self.place.size[1], 0.0]);
+        let k = self.place.axes()[0];
+        let r = |v: Vec3| rotate(v, k, a.to_radians());
+        let at = add(pivot, r(sub(p.at, pivot)));
+        let [x, y, z] = p.axes().map(r);
+        let [sx, sy, sz] = p.size;
+        Place::from_matrix(&[x[0] * sx, x[1] * sx, x[2] * sx, 0.0, y[0] * sy, y[1] * sy, y[2] * sy, 0.0, z[0] * sz, z[1] * sz, z[2] * sz, 0.0, at[0], at[1], at[2], 1.0])
+    }
+
+    /// Whether a point (the hero's feet) is in its area on tick `tick` of the visit, swung.
+    pub fn contains(&self, tick: u64, point: Vec3) -> bool {
+        in_area(self.cylinder, &self.swung(&self.place, tick), point)
+    }
+
+    /// The points it names.
+    pub fn points(&self) -> Vec<u32> {
+        match self.end {
+            Some(HazardEnd::Kill(Some(p)) | HazardEnd::Deadly { to: Some(p), .. } | HazardEnd::Drop(p)) => vec![p],
+            _ => Vec::new(),
+        }
+    }
+}
+
+/// What a hazard does to the hero on a tick.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct HazardHit {
+    pub hurt: u32,
+    pub knock: f32,
+    pub status: Option<(u8, i32)>,
+    pub kill: bool,
+    pub drop: Option<u32>,
+    /// `kill POINT`'s move to the point, a second after its kill.
+    pub moved: Option<u32>,
+}
+
+/// One hazard's runs in play (SPEC-0057 Behavior 1A, each run as a trigger callback's): a run starts on a tick the
+/// hero is in its area while it works and no run of it goes on. It ends `wait` seconds later, so the next can start
+/// the tick after (a hero who stays is hit every wait x 60 + 1 ticks: 2 HP every 31 ticks with module 1091's 0.5 s),
+/// or (`once`) when the hero has left, or (`kill POINT`) with the move to the point 60 ticks after the kill. A deadly
+/// hazard has no runs: it is ground (play's ground rules).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct HazardRun {
+    busy: Option<Busy>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Busy {
+    Until(u64),
+    Inside,
+    Move(u64, u32),
+}
+
+impl HazardRun {
+    /// One tick of the visit: `inside` whether the hero's feet are in its area, `on` whether it is switched on and
+    /// working.
+    pub fn step(&mut self, h: &Hazard, tick: u64, inside: bool, on: bool) -> Option<HazardHit> {
+        match self.busy {
+            Some(Busy::Until(t)) if tick > t => self.busy = None,
+            Some(Busy::Inside) if !inside => self.busy = None,
+            Some(Busy::Move(t, p)) if tick >= t => {
+                self.busy = None;
+                return Some(HazardHit { moved: Some(p), ..HazardHit::default() });
+            }
+            _ => {}
+        }
+        if self.busy.is_some() || !inside || !on || matches!(h.end, Some(HazardEnd::Deadly { .. })) {
+            return None;
+        }
+        let mut hit = HazardHit { hurt: h.hurt, knock: h.knock, status: h.status, ..HazardHit::default() };
+        match h.end {
+            Some(HazardEnd::Kill(to)) => {
+                hit.kill = true;
+                if let Some(p) = to {
+                    self.busy = Some(Busy::Move(tick + 60, p));
+                    return Some(hit);
+                }
+            }
+            Some(HazardEnd::Drop(p)) => hit.drop = Some(p),
+            _ => {}
+        }
+        self.busy = Some(match h.wait {
+            None => Busy::Inside,
+            Some(w) => Busy::Until(tick + ticks_of(w)),
+        });
+        Some(hit)
+    }
+
+    /// Whether a run goes on.
+    pub fn busy(&self) -> bool {
+        self.busy.is_some()
+    }
+}
+
 /// `[colour R G B] [strength S] [radius R] [off]`, then the place (its size is always 1).
 fn read_lamp(c: &mut Cursor) -> Result<Lamp, String> {
     let mut l = Lamp { place: Place::default(), colour: LAMP_COLOUR, strength: LAMP_STRENGTH, radius: LAMP_RADIUS, off: false };
@@ -1505,6 +1747,190 @@ fn read_shop(c: &mut Cursor) -> Result<Shop, String> {
     Ok(x)
 }
 
+/// A hazard's words, as its line writes them before its place.
+pub fn hazard_text(x: &Hazard) -> String {
+    let mut s = String::new();
+    if x.cylinder {
+        s.push_str(" cylinder");
+    }
+    if x.hurt > 0 {
+        let _ = write!(s, " hurt {}", x.hurt);
+    }
+    if x.knock > 0.0 {
+        let _ = write!(s, " knock {}", x.knock);
+    }
+    if let Some((code, seconds)) = x.status {
+        let _ = write!(s, " status {}", status_name(code));
+        if seconds >= 0 {
+            let _ = write!(s, " {seconds}");
+        }
+    }
+    match x.end {
+        None => {}
+        Some(HazardEnd::Kill(None)) => s.push_str(" kill"),
+        Some(HazardEnd::Kill(Some(p))) => {
+            let _ = write!(s, " kill {p}");
+        }
+        Some(HazardEnd::Deadly { surface, to }) => {
+            let _ = write!(s, " deadly {}", surface_name(surface));
+            if let Some(p) = to {
+                let _ = write!(s, " {p}");
+            }
+        }
+        Some(HazardEnd::Drop(p)) => {
+            let _ = write!(s, " drop {p}");
+        }
+    }
+    match x.wait {
+        None => s.push_str(" once"),
+        Some(w) if w != HAZARD_WAIT => {
+            let _ = write!(s, " wait {w}");
+        }
+        Some(_) => {}
+    }
+    if let Some([on, off, start]) = x.cycle {
+        let _ = write!(s, " cycle {on} {off}");
+        if start != 0.0 {
+            let _ = write!(s, " {start}");
+        }
+    }
+    if let Some([d, t]) = x.swing {
+        let _ = write!(s, " swing {d} {t}");
+    }
+    if let Some(m) = x.model {
+        let _ = write!(s, " model {m}");
+    }
+    if x.off {
+        s.push_str(" off");
+    }
+    s
+}
+
+/// Whether the next word is a whole number (an optional point or id).
+fn next_whole(c: &Cursor) -> bool {
+    c.peek_bare().is_some_and(|w| w.parse::<u32>().is_ok())
+}
+
+/// Whether the next word is a number.
+fn next_number(c: &Cursor) -> bool {
+    c.peek_bare().is_some_and(|w| w.parse::<f32>().is_ok())
+}
+
+/// A status by name and its optional seconds (-1: the default length).
+fn read_status(c: &mut Cursor) -> Result<(u8, i32), String> {
+    let name = c.bare("the status")?;
+    let code = status_code(&name).ok_or_else(|| format!("a status is {}, not \"{name}\"", STATUS_NAMES.map(|s| s.0).join(", ")))?;
+    let seconds = if next_whole(c) { c.number::<i32>("the seconds")? } else { -1 };
+    if seconds > STATUS_SECONDS_MOST {
+        return Err(format!("a status lasts 0 to {STATUS_SECONDS_MOST} seconds (left out: its own length)"));
+    }
+    Ok((code, seconds))
+}
+
+/// `[cylinder] [hurt N] [knock K] [status NAME [SECONDS]] [kill [POINT] | deadly hot|water|plain [POINT] | drop
+/// POINT] [wait S | once] [cycle ON OFF [START]] [swing DEGREES SECONDS] [model ID] [off]`, then the place (its area:
+/// 4 by 3 by 4 if no size is given).
+fn read_hazard(c: &mut Cursor) -> Result<Hazard, String> {
+    let mut x = Hazard { place: Place::default(), cylinder: false, hurt: 0, knock: 0.0, status: None, end: None, wait: Some(HAZARD_WAIT), cycle: None, swing: None, model: None, off: false };
+    let one_end = |x: &Hazard| if x.end.is_some() { Err("a hazard has one of kill, deadly and drop".to_string()) } else { Ok(()) };
+    loop {
+        match c.peek_bare() {
+            Some("cylinder") => {
+                c.at += 1;
+                x.cylinder = true;
+            }
+            Some("box") => {
+                c.at += 1;
+                x.cylinder = false;
+            }
+            Some("hurt") => {
+                c.at += 1;
+                x.hurt = c.number("the damage")?;
+                if x.hurt > HAZARD_HURT_MOST {
+                    return Err(format!("a hazard takes 0 to {HAZARD_HURT_MOST} HP a hit"));
+                }
+            }
+            Some("knock") => {
+                c.at += 1;
+                x.knock = c.float("the push")?;
+                if !(HAZARD_KNOCKS.0..=HAZARD_KNOCKS.1).contains(&x.knock) {
+                    return Err(format!("a push is {} to {}", HAZARD_KNOCKS.0, HAZARD_KNOCKS.1));
+                }
+            }
+            Some("status") => {
+                c.at += 1;
+                x.status = Some(read_status(c)?);
+            }
+            Some("kill") => {
+                c.at += 1;
+                one_end(&x)?;
+                x.end = Some(HazardEnd::Kill(if next_whole(c) { Some(c.number("the point")?) } else { None }));
+            }
+            Some("deadly") => {
+                c.at += 1;
+                one_end(&x)?;
+                let w = c.bare("hot, water or plain")?;
+                let surface = SURFACES.iter().find(|s| s.0 == w).map(|s| s.1).ok_or_else(|| format!("deadly ground is hot, water or plain, not \"{w}\""))?;
+                let to = if next_whole(c) { Some(c.number("the point")?) } else { None };
+                x.end = Some(HazardEnd::Deadly { surface, to });
+            }
+            Some("drop") => {
+                c.at += 1;
+                one_end(&x)?;
+                x.end = Some(HazardEnd::Drop(c.number("the point")?));
+            }
+            Some("wait") => {
+                c.at += 1;
+                let w = c.float("the seconds")?;
+                if !(HAZARD_WAITS.0..=HAZARD_WAITS.1).contains(&w) {
+                    return Err(format!("a hazard waits {} to {} seconds between runs", HAZARD_WAITS.0, HAZARD_WAITS.1));
+                }
+                x.wait = Some(w);
+            }
+            Some("once") => {
+                c.at += 1;
+                x.wait = None;
+            }
+            Some("cycle") => {
+                c.at += 1;
+                let (on, off) = (c.float("the seconds on")?, c.float("the seconds off")?);
+                let start = if next_number(c) { c.float("the start")? } else { 0.0 };
+                if !(CYCLE_SECONDS.0..=CYCLE_SECONDS.1).contains(&on) || !(0.0..=CYCLE_SECONDS.1).contains(&off) || !(0.0..=CYCLE_SECONDS.1).contains(&start) {
+                    return Err(format!("a cycle is on {} to {} seconds, off and start 0 to {}", CYCLE_SECONDS.0, CYCLE_SECONDS.1, CYCLE_SECONDS.1));
+                }
+                x.cycle = Some([on, off, start]);
+            }
+            Some("swing") => {
+                c.at += 1;
+                let (d, t) = (c.float("the degrees")?, c.float("the seconds")?);
+                if !(SWING_DEGREES.0..=SWING_DEGREES.1).contains(&d) || !(SWING_SECONDS.0..=SWING_SECONDS.1).contains(&t) {
+                    return Err(format!("a swing is {} to {} degrees each way, over {} to {} seconds", SWING_DEGREES.0, SWING_DEGREES.1, SWING_SECONDS.0, SWING_SECONDS.1));
+                }
+                x.swing = Some([d, t]);
+            }
+            Some("model") => {
+                c.at += 1;
+                x.model = Some(c.number("the model's id")?);
+            }
+            Some("off") => {
+                c.at += 1;
+                x.off = true;
+            }
+            _ => break,
+        }
+    }
+    if matches!(x.end, Some(HazardEnd::Deadly { .. })) && (x.hurt > 0 || x.knock > 0.0 || x.status.is_some()) {
+        return Err("a deadly hazard is the game's deadly ground: it only kills (put hurt, knock and status on another hazard)".into());
+    }
+    let sized = c.words[c.at..].iter().any(|w| matches!(w, Word::Bare(b) if b == "size"));
+    x.place = c.place()?;
+    if !sized {
+        x.place.size = HAZARD_SIZE;
+    }
+    c.end()?;
+    Ok(x)
+}
+
 /// `character REGION ORDINAL [count N] [alive M] [every S] [waves W] [rest S] [off]`, the fight words, then the place
 /// (its area: 10 by 4 by 10 if no size is given).
 fn read_spawner(c: &mut Cursor) -> Result<Spawner, String> {
@@ -1671,6 +2097,7 @@ pub fn look_settings(p: &Piece) -> Option<String> {
                 let _ = write!(s, " sound {}", point_sound_text(snd));
             }
         }
+        Piece::Hazard(x) => s.push_str(&hazard_text(x)),
         _ => return None,
     }
     Some(s.trim_start().to_string())
@@ -1695,6 +2122,7 @@ pub fn with_look_settings(p: &Piece, text: &str) -> Result<Piece, String> {
             Piece::Added(Added { sale, ..a.clone() })
         }
         Piece::Shop(_) => Piece::Shop(read_shop(&mut c)?),
+        Piece::Hazard(_) => Piece::Hazard(read_hazard(&mut c)?),
         _ => return Err("this piece has no such settings".into()),
     };
     *out.place_mut() = p.place();
@@ -2200,7 +2628,7 @@ impl Edits {
                     }
                     s.push_str(&place_text(&k.place, false));
                 }
-                Piece::Lamp(_) | Piece::HazeZone(_) | Piece::Fall(_) | Piece::Spawner(_) | Piece::Shop(_) => {
+                Piece::Lamp(_) | Piece::HazeZone(_) | Piece::Fall(_) | Piece::Spawner(_) | Piece::Shop(_) | Piece::Hazard(_) => {
                     let _ = write!(s, "{} {id}", piece_word(piece));
                     if let Some(t) = look_settings(piece).filter(|t| !t.is_empty()) {
                         let _ = write!(s, " {t}");
@@ -2254,6 +2682,8 @@ fn trigger_text(t: &Trigger) -> String {
         Trigger::Cleared { id, wave: Some(w) } => format!("cleared {id} {w}"),
         Trigger::Bought(None) => "bought".to_string(),
         Trigger::Bought(Some(id)) => format!("bought {id}"),
+        Trigger::Died { spare: false } => "died".into(),
+        Trigger::Died { spare: true } => "died spare".into(),
     }
 }
 
@@ -2291,6 +2721,15 @@ pub fn action_text(a: &Action) -> String {
         Action::Take { item, n } => format!("take {item} {n}"),
         Action::Money(n) => format!("money {n}"),
         Action::Heal => "heal".into(),
+        Action::HealBy(n) => format!("heal {n}"),
+        Action::Hurt { n, knock, from } => format!("hurt {n}{}{}", if *knock > 0.0 { format!(" knock {knock}") } else { String::new() }, from.map_or(String::new(), |f| format!(" from {f}"))),
+        Action::Status { code, seconds } => format!("status {}{}", status_name(*code), if *seconds >= 0 { format!(" {seconds}") } else { String::new() }),
+        Action::Kill => "kill".into(),
+        Action::Control(on) => format!("control {}", if *on { "on" } else { "off" }),
+        Action::Checkpoint(p) => format!("checkpoint {p}"),
+        Action::Drop(p) => format!("drop {p}"),
+        Action::Hazard { id, on: true } => format!("hazard {id}"),
+        Action::Hazard { id, on: false } => format!("hazard {id} off"),
         Action::Save => "save".into(),
         Action::Quest { name, text } => format!("quest {} {}", quote(name), quote(text)),
         Action::Done(name) => format!("done {}", quote(name)),
@@ -2736,7 +3175,7 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
             }
             t.nodes.insert(n, node);
         }
-        "add" | "solid" | "event" | "point" | "path" | "savepoint" | "door" | "chest" | "breakable" | "hill" | "water" | "camera" | "cut" | "boss" | "lamp" | "hazezone" | "fall" | "paint" | "talk" | "spawner" | "shop" => {
+        "add" | "solid" | "event" | "point" | "path" | "savepoint" | "door" | "chest" | "breakable" | "hill" | "water" | "camera" | "cut" | "boss" | "lamp" | "hazezone" | "fall" | "paint" | "talk" | "spawner" | "shop" | "hazard" => {
             let id: u32 = c.number("the id")?;
             if id == 0 {
                 return Err("ids start at 1".into());
@@ -3055,6 +3494,7 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                 "hazezone" => Piece::HazeZone(read_haze_zone(&mut c)?),
                 "spawner" => Piece::Spawner(read_spawner(&mut c)?),
                 "shop" => Piece::Shop(read_shop(&mut c)?),
+                "hazard" => Piece::Hazard(read_hazard(&mut c)?),
                 "fall" => Piece::Fall(read_fall(&mut c)?),
                 "camera" => {
                     let mut fov = CAMERA_FOV;
@@ -3169,8 +3609,16 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                             };
                             (Trigger::Bought(what), Shape::Box)
                         }
+                        Some("died") => {
+                            c.at += 1;
+                            let spare = c.peek_bare() == Some("spare");
+                            if spare {
+                                c.at += 1;
+                            }
+                            (Trigger::Died { spare }, Shape::Box)
+                        }
                         _ => {
-                            let shape = c.shape().map_err(|_| "an event is a box, cylinder, talk, pickup, defeat, locked, broken, cleared, bought, enter, when or timer".to_string())?;
+                            let shape = c.shape().map_err(|_| "an event is a box, cylinder, talk, pickup, defeat, locked, broken, cleared, bought, died, enter, when or timer".to_string())?;
                             if shape == Shape::Ramp {
                                 return Err("an event area is a box or a cylinder".into());
                             }
@@ -3383,7 +3831,55 @@ fn read_action(c: &mut Cursor) -> Result<Action, String> {
         "give" => Ok(Action::Give { item: c.number("the item")?, n: c.number("how many")? }),
         "take" => Ok(Action::Take { item: c.number("the item")?, n: c.number("how many")? }),
         "money" => Ok(Action::Money(c.number("the Neopoints")?)),
-        "heal" => Ok(Action::Heal),
+        "heal" => {
+            if !next_whole(c) {
+                return Ok(Action::Heal);
+            }
+            let n: u32 = c.number("the health")?;
+            if n == 0 { Err("heal N gives 1 or more health (heal alone fills it)".into()) } else { Ok(Action::HealBy(n)) }
+        }
+        "hurt" => {
+            let n: u32 = c.number("the damage")?;
+            if n > HAZARD_HURT_MOST {
+                return Err(format!("hurt takes 0 to {HAZARD_HURT_MOST} HP"));
+            }
+            let (mut knock, mut from) = (0.0, None);
+            loop {
+                match c.peek_bare() {
+                    Some("knock") => {
+                        c.at += 1;
+                        knock = c.float("the push")?;
+                        if !(HAZARD_KNOCKS.0..=HAZARD_KNOCKS.1).contains(&knock) {
+                            return Err(format!("a push is {} to {}", HAZARD_KNOCKS.0, HAZARD_KNOCKS.1));
+                        }
+                    }
+                    Some("from") => {
+                        c.at += 1;
+                        from = Some(c.number("the id it pushes from")?);
+                    }
+                    _ => break,
+                }
+            }
+            Ok(Action::Hurt { n, knock, from })
+        }
+        "status" => {
+            let (code, seconds) = read_status(c)?;
+            Ok(Action::Status { code, seconds })
+        }
+        "kill" => Ok(Action::Kill),
+        "control" => Ok(Action::Control(c.on_off()?)),
+        "checkpoint" => Ok(Action::Checkpoint(c.number("the point")?)),
+        "drop" => Ok(Action::Drop(c.number("the point")?)),
+        "hazard" => {
+            let id = c.number("the hazard's id")?;
+            let on = if c.peek_bare() == Some("off") {
+                c.at += 1;
+                false
+            } else {
+                true
+            };
+            Ok(Action::Hazard { id, on })
+        }
         "save" => Ok(Action::Save),
         "quest" => Ok(Action::Quest { name: c.quoted("the quest's name")?, text: c.quoted("the step")? }),
         "done" => Ok(Action::Done(c.quoted("the quest's name")?)),
@@ -3634,6 +4130,14 @@ fn dot(a: Vec3, b: Vec3) -> f32 {
 }
 fn length(a: Vec3) -> f32 {
     dot(a, a).sqrt()
+}
+fn cross(a: Vec3, b: Vec3) -> Vec3 {
+    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+}
+/// `v` turned by `angle` radians about the unit axis `k` (Rodrigues).
+fn rotate(v: Vec3, k: Vec3, angle: f32) -> Vec3 {
+    let (s, c) = angle.sin_cos();
+    add(add(mul(v, c), mul(cross(k, v), s)), mul(k, dot(k, v) * (1.0 - c)))
 }
 
 impl Place {
@@ -4083,15 +4587,22 @@ pub const EVENT_FLOOR_SLACK: f32 = 0.25;
 impl Event {
     /// Whether a point is inside the event's area (feet up to `EVENT_FLOOR_SLACK` under its bottom count).
     pub fn contains(&self, point: Vec3) -> bool {
-        let [x, y, z] = self.place.local(point);
-        let [w, h, d] = self.place.size;
-        if !(-EVENT_FLOOR_SLACK..=h).contains(&y) {
-            return false;
-        }
-        match self.shape {
-            Shape::Cylinder => (x / (w / 2.0)).powi(2) + (z / (d / 2.0)).powi(2) <= 1.0,
-            _ => x.abs() <= w / 2.0 && z.abs() <= d / 2.0,
-        }
+        in_area(self.shape == Shape::Cylinder, &self.place, point)
+    }
+}
+
+/// Whether a point is in a box or cylinder area standing on its place (feet up to `EVENT_FLOOR_SLACK` under its
+/// bottom count): an event's area, a hazard's.
+pub fn in_area(cylinder: bool, place: &Place, point: Vec3) -> bool {
+    let [x, y, z] = place.local(point);
+    let [w, h, d] = place.size;
+    if !(-EVENT_FLOOR_SLACK..=h).contains(&y) {
+        return false;
+    }
+    if cylinder {
+        (x / (w / 2.0)).powi(2) + (z / (d / 2.0)).powi(2) <= 1.0
+    } else {
+        x.abs() <= w / 2.0 && z.abs() <= d / 2.0
     }
 }
 
@@ -4168,6 +4679,8 @@ impl EventRun {
                 Trigger::Broken(t) => happened.contains(&Happening::Broken(t)) && !spent && ok(id, e),
                 Trigger::Cleared { id: t, wave } => happened.iter().any(|h| matches!(h, Happening::Cleared(s, w) if *s == t && wave.is_none_or(|x| x == *w))) && !spent && ok(id, e),
                 Trigger::Bought(t) => happened.iter().any(|h| matches!(h, Happening::Bought { item, shop } if t.is_none_or(|t| t == *item || Some(t) == *shop))) && !spent && ok(id, e),
+                // Set off by the death hook (`died`), not here.
+                Trigger::Died { .. } => false,
                 Trigger::Enter => !self.started && !spent && ok(id, e),
                 Trigger::When => {
                     if !ok(id, e) {
@@ -4200,6 +4713,32 @@ impl EventRun {
     /// Whether the event has run this visit.
     pub fn has_run(&self, id: u32) -> bool {
         self.ran.contains(&id)
+    }
+
+    /// The hero died (part 34; SPEC-0055 section 5, as an area's death callback starts): the died events that start
+    /// now (their tests hold, `ok`, and a `once` one hasn't run this visit), counted as run, and whether one spares
+    /// him (its flag 1). `running`: the died events whose actions still run; while there are any none starts (a
+    /// callback doesn't overlap its last run), but those running and those that would start still spare him.
+    pub fn died<'a>(&mut self, events: impl IntoIterator<Item = (u32, &'a Event)>, running: &[u32], ok: impl Fn(u32, &Event) -> bool) -> (Vec<u32>, bool) {
+        let mut ids = Vec::new();
+        let mut spare = false;
+        for (id, e) in events {
+            let Trigger::Died { spare: s } = e.trigger else { continue };
+            if running.contains(&id) {
+                spare |= s;
+                continue;
+            }
+            if self.spent(id, e) || !ok(id, e) {
+                continue;
+            }
+            spare |= s;
+            ids.push(id);
+        }
+        if !running.is_empty() {
+            ids.clear();
+        }
+        self.ran.extend(ids.iter().copied());
+        (ids, spare)
     }
 }
 
@@ -4467,7 +5006,7 @@ pub fn push_out_sideways(p: &mut Vec3, boxes: &[BoxShape], r: f32, height: f32) 
 pub const USER_FLOOR_HALF: f32 = 600.0;
 
 /// The words that start a piece's line (`KIND ID ...`).
-pub const PIECE_WORDS: &[&str] = &["add", "solid", "event", "point", "path", "savepoint", "door", "chest", "breakable", "hill", "water", "camera", "cut", "boss", "lamp", "hazezone", "fall", "paint", "talk", "spawner", "shop"];
+pub const PIECE_WORDS: &[&str] = &["add", "solid", "event", "point", "path", "savepoint", "door", "chest", "breakable", "hill", "water", "camera", "cut", "boss", "lamp", "hazezone", "fall", "paint", "talk", "spawner", "shop", "hazard"];
 
 /// A problem `check` finds in a level's file: an error (the line can't be read, or the level won't work as written)
 /// or a warning (it works, but likely not as meant).
@@ -4527,6 +5066,7 @@ pub fn piece_word(p: &Piece) -> &'static str {
         Piece::Talk(_) => "talk",
         Piece::Spawner(_) => "spawner",
         Piece::Shop(_) => "shop",
+        Piece::Hazard(_) => "hazard",
     }
 }
 
@@ -4707,6 +5247,9 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
         if e.actions.is_empty() && !talk_ids.contains(&id) {
             warn(&mut out, id, format!("event {id} has no actions (add some after \"do\")"));
         }
+        if e.trigger == (Trigger::Died { spare: true }) && !e.actions.iter().any(|a| matches!(a, Action::Heal | Action::HealBy(_))) {
+            warn(&mut out, id, format!("event {id} spares the hero (died spare) but doesn't heal him, so he stands at 0 HP (add heal)"));
+        }
         if e.trigger == Trigger::Area && e.place.size.iter().any(|v| *v <= 0.01) {
             err(&mut out, id, format!("event {id}'s area has no size (give it \"size W H D\")"));
         }
@@ -4763,6 +5306,12 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
                 }
                 Action::Spawn { id: t, .. } if !is(*t, &["spawner"]) => err(&mut out, id, format!("event {id} starts or stops spawner {t}, but {} (spawn names a spawner)", what(*t))),
                 Action::Shop { id: t, .. } if !is(*t, &["shop"]) => err(&mut out, id, format!("event {id} opens or shuts shop {t}, but {} (shop names a shop line)", what(*t))),
+                Action::Hazard { id: t, .. } if !is(*t, &["hazard"]) => err(&mut out, id, format!("event {id} switches hazard {t}, but {} (hazard names a hazard line)", what(*t))),
+                Action::Checkpoint(p) | Action::Drop(p) if !is(*p, &["point"]) => {
+                    err(&mut out, id, format!("event {id} puts the hero's start or fall at point {p}, but {} (add a point line: point {p} at X Y Z turn YAW 0 0)", what(*p)))
+                }
+                Action::Hurt { from: Some(t), .. } if !edits.pieces.contains_key(t) => err(&mut out, id, format!("event {id} pushes the hero away from {t}, but {}", what(*t))),
+                Action::Hurt { n: 0, knock, .. } if *knock > 0.0 => warn(&mut out, id, format!("event {id}'s hurt 0 pushes nothing: the game's knockback comes only with some damage (hurt 1 or more)")),
                 Action::Camera { id: c, .. } | Action::Glide { id: c, .. } if !is(*c, &["camera"]) => {
                     err(&mut out, id, format!("event {id} uses camera {c}, but {} (add a camera line: camera {c} at X Y Z turn YAW PITCH 0)", what(*c)))
                 }
@@ -4846,6 +5395,25 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
             }
             Piece::Boss(b) if b.near == 0.0 && !events.iter().any(|(_, e)| e.actions.contains(&Action::Fight(id))) => {
                 warn(&mut out, id, format!("boss {id} starts only by a fight action (near 0), and no event has fight {id}"))
+            }
+            Piece::Hazard(h) => {
+                if let Some(m) = h.model.filter(|&m| !is(m, &["model"])) {
+                    err(&mut out, id, format!("hazard {id} carries {m}, but {} (model names an added model)", what(m)));
+                }
+                for p in h.points().into_iter().filter(|&p| !is(p, &["point"])) {
+                    err(&mut out, id, format!("hazard {id} sends the hero to point {p}, but {} (add a point line: point {p} at X Y Z turn YAW 0 0)", what(p)));
+                }
+                if h.hurt == 0 && h.status.is_none() && h.end.is_none() {
+                    warn(&mut out, id, format!("hazard {id} does nothing to the hero (give it hurt N, status NAME, kill, deadly or drop)"));
+                } else if h.hurt == 0 && h.knock > 0.0 {
+                    warn(&mut out, id, format!("hazard {id}'s knock pushes nothing: the game's knockback comes only with a hit (hurt 1 or more)"));
+                }
+                if h.off && !events.iter().flat_map(|(_, e)| &e.actions).any(|a| *a == Action::Hazard { id, on: true }) {
+                    warn(&mut out, id, format!("hazard {id} starts off and no event switches it on (an action hazard {id} does)"));
+                }
+                if h.place.size.iter().any(|v| *v <= 0.01) {
+                    err(&mut out, id, format!("hazard {id}'s area has no size (give it \"size W H D\")"));
+                }
             }
             Piece::Shop(x) => {
                 if let Some(k) = x.keeper.filter(|&k| !is(k, &["character"])) {
@@ -5215,7 +5783,7 @@ cut 4 at 900 0 900 size 2 2 2
             let w = line.split_whitespace().next().unwrap_or("");
             assert!(has(w), "the guide has no `{w}`");
         }
-        for w in ["boss", "kit", "cut", "emerge", "box", "cylinder", "talk", "talk town", "pickup", "defeat", "locked", "broken", "enter", "when", "timer", "flag", "value", "item", "money", "quest", "once", "after", "camera own", "camera off", "walks", "solid box", "solid off", "invisible", "loop", "key", "base", "own", "node", "ask", "then", "emote", "hero", "town", "spawner", "cleared", "alive", "hp", "drop", "alarm", "stays", "waves", "rest", "every", "shop", "price", "stock", "keeper", "times", "bought", "animname", "look ID"] {
+        for w in ["boss", "kit", "cut", "emerge", "box", "cylinder", "talk", "talk town", "pickup", "defeat", "locked", "broken", "enter", "when", "timer", "flag", "value", "item", "money", "quest", "once", "after", "camera own", "camera off", "walks", "solid box", "solid off", "invisible", "loop", "key", "base", "own", "node", "ask", "then", "emote", "hero", "town", "spawner", "cleared", "alive", "hp", "drop", "alarm", "stays", "waves", "rest", "every", "shop", "price", "stock", "keeper", "times", "bought", "animname", "look ID", "hazard", "died", "died spare", "deadly", "cycle", "swing", "knock"] {
             assert!(has(w), "the guide has no `{w}`");
         }
         // Each kind of action once, read back: a new kind has to be numbered here (the match has them all), then
@@ -5261,6 +5829,14 @@ cut 4 at 900 0 900 size 2 2 2
             Action::Letterbox { .. } => 37,
             Action::Shake { .. } => 38,
             Action::Track { .. } => 39,
+            Action::Hurt { .. } => 40,
+            Action::HealBy(_) => 41,
+            Action::Status { .. } => 42,
+            Action::Kill => 43,
+            Action::Control(_) => 44,
+            Action::Checkpoint(_) => 45,
+            Action::Drop(_) => 46,
+            Action::Hazard { .. } => 47,
         };
         let examples = [
             "warp 909 0", "go 909 0", "text \"a\"", "say \"a\" \"b\"", "show 1", "hide 1", "flag 1 on", "set a 1", "add a 1", "give 1 1", "take 1 1",
@@ -5274,6 +5850,14 @@ cut 4 at 900 0 900 size 2 2 2
             "letterbox on 0.5 wait",
             "shake 1.5 2",
             "track 1 2 2 look 3",
+            "hurt 2 knock 1 from 3",
+            "heal 10",
+            "status poison 30",
+            "kill",
+            "control off",
+            "checkpoint 2",
+            "drop 2",
+            "hazard 5 off",
         ];
         let mut seen = std::collections::BTreeSet::new();
         for e in examples {
@@ -6622,6 +7206,211 @@ event 8 box at 0 0 5 size 2 2 2 do show 1; hide 2
         let guide = include_str!("../../../docs/LEVEL-AI.md");
         for w in ["lamp", "hazezone", "fall"] {
             assert!(guide.contains(&format!("`{w} ")), "the guide has no `{w}`");
+        }
+    }
+}
+
+#[cfg(test)]
+mod hazard_tests {
+    use super::*;
+
+    const HAZARDS: &str = "neo-rs level 1
+point 1 at 0 0 -20
+add 2 model 909 3 at 0 0 30
+hazard 3 hurt 2 at 0 0 0
+hazard 4 cylinder hurt 10 knock 1.5 status poison wait 0.3 at 10 0 0 size 6 2 6
+hazard 5 status fire 8 once at 20 0 0
+hazard 6 kill 1 at 30 0 0
+hazard 7 deadly hot at 40 0 0 size 10 1 10
+hazard 8 deadly water 1 at 50 0 0
+hazard 9 drop 1 at 60 0 0
+hazard 10 hurt 1 wait 0.0167 cycle 0.2 1.8 1 off at 70 0 0
+hazard 11 hurt 5 swing 60 2 model 2 at 0 6 30 size 2 6 2
+event 12 died spare do heal; go 91000 1
+event 13 enter do checkpoint 1; control off; wait 1; control on; hazard 10; hazard 11 off
+event 14 box at 0 0 -40 size 4 4 4 do hurt 3 knock 2 from 1; heal 20; status slow 30; status poison 0; drop 1; kill
+";
+
+    #[test]
+    fn hazards_read_write_and_check() {
+        let (edits, errors) = Edits::parse(HAZARDS);
+        assert!(errors.is_empty(), "{errors:?}");
+        let h = |id: u32| match edits.pieces.get(&id) {
+            Some(Piece::Hazard(x)) => *x,
+            _ => panic!("{id}"),
+        };
+        assert_eq!((h(3).hurt, h(3).wait, h(3).cylinder, h(3).place.size), (2, Some(HAZARD_WAIT), false, HAZARD_SIZE));
+        assert_eq!((h(4).cylinder, h(4).hurt, h(4).knock, h(4).status, h(4).wait), (true, 10, 1.5, Some((2, -1)), Some(0.3)));
+        assert_eq!((h(5).status, h(5).wait), (Some((7, 8)), None));
+        assert_eq!(h(6).end, Some(HazardEnd::Kill(Some(1))));
+        assert_eq!(h(7).end, Some(HazardEnd::Deadly { surface: 2, to: None }));
+        assert_eq!(h(8).end, Some(HazardEnd::Deadly { surface: 8, to: Some(1) }));
+        assert_eq!(h(9).end, Some(HazardEnd::Drop(1)));
+        assert_eq!((h(10).cycle, h(10).off), (Some([0.2, 1.8, 1.0]), true));
+        assert_eq!((h(11).swing, h(11).model), (Some([60.0, 2.0]), Some(2)));
+        let ev = |id: u32| match edits.pieces.get(&id) {
+            Some(Piece::Event(e)) => e.clone(),
+            _ => panic!("{id}"),
+        };
+        assert_eq!(ev(12).trigger, Trigger::Died { spare: true });
+        assert_eq!(ev(13).actions, vec![Action::Checkpoint(1), Action::Control(false), Action::Wait(1.0), Action::Control(true), Action::Hazard { id: 10, on: true }, Action::Hazard { id: 11, on: false }]);
+        assert_eq!(
+            ev(14).actions,
+            vec![Action::Hurt { n: 3, knock: 2.0, from: Some(1) }, Action::HealBy(20), Action::Status { code: 3, seconds: 30 }, Action::Status { code: 2, seconds: 0 }, Action::Drop(1), Action::Kill]
+        );
+        // Written and read back the same.
+        let w = edits.write();
+        for line in ["hazard 3 hurt 2 size 4 3 4\n", "hazard 5 status fire 8 once at 20 0 0 size 4 3 4\n", "hazard 7 deadly hot at 40 0 0 size 10 1 10\n", "event 12 died spare do heal; go 91000 1\n", "status poison 0; drop 1; kill\n"] {
+            assert!(w.contains(line), "{line} in {w}");
+        }
+        assert_eq!(Edits::parse(&w).0, edits);
+        // The Inspector's settings.
+        assert_eq!(look_settings(&edits.pieces[&4]).as_deref(), Some("cylinder hurt 10 knock 1.5 status poison wait 0.3"));
+        let q = with_look_settings(&edits.pieces[&3], "status stun 2 once").unwrap();
+        assert!(matches!(&q, Piece::Hazard(z) if z.status == Some((0, 2)) && z.wait.is_none() && z.place == h(3).place));
+        // Lines it refuses.
+        for bad in [
+            "hazard 1 hurt -1",
+            "hazard 1 hurt 10000",
+            "hazard 1 knock 11",
+            "hazard 1 status confusion",
+            "hazard 1 status poison 4000",
+            "hazard 1 kill drop 2",
+            "hazard 1 deadly lava",
+            "hazard 1 deadly hot hurt 2",
+            "hazard 1 wait 700",
+            "hazard 1 cycle 0 1",
+            "hazard 1 swing 200 1",
+            "event 1 enter do heal 0",
+            "event 1 enter do hurt 2 knock 20",
+            "event 1 enter do control maybe",
+            "event 1 enter do status sleep",
+        ] {
+            let (_, errors) = Edits::parse(&format!("neo-rs level 1\n{bad}\n"));
+            assert!(!errors.is_empty(), "{bad}");
+        }
+        // The checker.
+        let (_, problems) = check(
+            "neo-rs level 1
+add 1 character 1101 2 at 0 0 0
+hazard 2 kill 5 model 1 at 0 0 10
+hazard 3 at 0 0 20
+hazard 4 knock 2 status slow at 0 0 30
+hazard 5 hurt 2 off at 0 0 40
+event 6 died spare do text \"Up you get\"
+event 7 enter do checkpoint 1; hazard 1; hurt 0 knock 1; hurt 1 from 99
+",
+            91000,
+            true,
+        );
+        let said = |w: &str| problems.iter().any(|p| p.message.contains(w));
+        for w in [
+            "model names an added model",
+            "hazard 2 sends the hero to point 5",
+            "hazard 3 does nothing",
+            "hazard 4's knock pushes nothing",
+            "hazard 5 starts off",
+            "spares the hero (died spare) but doesn't heal",
+            "puts the hero's start or fall at point 1",
+            "hazard names a hazard line",
+            "hurt 0 pushes nothing",
+            "pushes the hero away from 99",
+        ] {
+            assert!(said(w), "{w}: {problems:?}");
+        }
+    }
+
+    #[test]
+    fn a_hazard_runs_as_the_game_s_trigger_callbacks() {
+        let (edits, _) = Edits::parse(HAZARDS);
+        let h = |id: u32| match edits.pieces.get(&id) {
+            Some(Piece::Hazard(x)) => *x,
+            _ => panic!("{id}"),
+        };
+        let hits = |x: &Hazard, from: u64, to: u64, inside: &dyn Fn(u64) -> bool| {
+            let mut run = HazardRun::default();
+            (from..to).filter_map(|t| run.step(x, t, inside(t), x.working(t)).map(|hit| (t, hit))).collect::<Vec<_>>()
+        };
+        // SPEC-0057 TV-A7 and TV-T1: 2 HP, then 0.5 s, while the hero stays: hits on ticks 100, 131, 162, ...
+        let a = hits(&h(3), 100, 170, &|_| true);
+        assert_eq!(a.iter().map(|x| x.0).collect::<Vec<_>>(), vec![100, 131, 162]);
+        assert_eq!(a[0].1, HazardHit { hurt: 2, ..HazardHit::default() });
+        // TV-D2: the zone helper's 10 HP, 0.3 s and a 1-tick sleep: 100, 119, 138.
+        assert_eq!(hits(&h(4), 100, 140, &|_| true).iter().map(|x| x.0).collect::<Vec<_>>(), vec![100, 119, 138]);
+        // A wait of 0: every tick of overlap (TV-T2).
+        let every = Hazard { wait: Some(0.0), ..h(3) };
+        assert_eq!(hits(&every, 0, 5, &|_| true).len(), 5);
+        // TV-T3: once a visit; a new visit after leaving starts a new run.
+        let once = hits(&h(5), 100, 600, &|t| (100..400).contains(&t) || t >= 500);
+        assert_eq!(once.iter().map(|x| x.0).collect::<Vec<_>>(), vec![100, 500]);
+        assert_eq!(once[0].1.status, Some((7, 8)));
+        // TV-A5: the kill branch: the kill on the touch, the move to its point 60 ticks on.
+        let kill = hits(&h(6), 100, 200, &|t| t < 105);
+        assert_eq!(kill, vec![(100, HazardHit { kill: true, ..HazardHit::default() }), (160, HazardHit { moved: Some(1), ..HazardHit::default() })]);
+        // A plain kill waits as any run; a drop sends the hero to its point.
+        assert!(hits(&Hazard { end: Some(HazardEnd::Kill(None)), ..h(3) }, 0, 1, &|_| true)[0].1.kill);
+        assert_eq!(hits(&h(9), 0, 1, &|_| true)[0].1.drop, Some(1));
+        // Deadly ground has no runs (it is play's ground rule).
+        assert!(hits(&h(7), 0, 100, &|_| true).is_empty());
+        // A cycle of 0.2 s on and 1.8 s off from 1 s, a run waiting 1 tick (the 864 vents: 1 HP every 2 ticks, TV-V1):
+        // hits on ticks 60, 62, ..., 70 and 180, ..., 190.
+        let vent = h(10);
+        assert!(!vent.working(59) && vent.working(60) && vent.working(71) && !vent.working(72) && vent.working(180));
+        let v = hits(&vent, 0, 240, &|_| true);
+        assert_eq!(v.len(), 12);
+        assert_eq!((v[0].0, v[1].0, v[5].0, v[6].0), (60, 62, 70, 180));
+        // Switched off, nothing.
+        let mut run = HazardRun::default();
+        assert!(run.step(&vent, 60, true, false).is_none() && !run.busy());
+    }
+
+    #[test]
+    fn a_hazard_swings_from_the_middle_of_its_top() {
+        let (edits, _) = Edits::parse(HAZARDS);
+        let Some(Piece::Hazard(x)) = edits.pieces.get(&11) else { panic!() };
+        // 60 degrees each way over 2 s: the far point at 0.5 s.
+        assert!(x.angle(0).abs() < 1e-4 && (x.angle(30) - 60.0).abs() < 1e-3 && (x.angle(90) + 60.0).abs() < 1e-3);
+        // Its pivot (the middle of its top, at y 12) stays; its foot swings out toward -z (turned about the world's x).
+        let p = x.swung(&x.place, 30);
+        let pivot = p.point([0.0, 6.0, 0.0]);
+        assert!(length(sub(pivot, [0.0, 12.0, 30.0])) < 1e-3, "{pivot:?}");
+        let foot = p.at;
+        assert!((foot[1] - 9.0).abs() < 1e-3 && (foot[2] - (30.0 - 6.0 * 60f32.to_radians().sin())).abs() < 1e-3, "{foot:?}");
+        assert!(x.contains(30, foot) && !x.contains(0, foot) && x.contains(0, [0.0, 6.0, 30.0]));
+        // Its model swings with it.
+        let Some(Piece::Added(m)) = edits.pieces.get(&2) else { panic!() };
+        let q = x.swung(&m.place, 30);
+        assert!(length(sub(q.at, x.swung(&Place { size: [1.0; 3], ..m.place }, 30).at)) < 1e-4);
+        assert_eq!(x.swung(&m.place, 0), m.place);
+    }
+
+    #[test]
+    fn the_hero_dying_sets_off_died_events() {
+        let (edits, _) = Edits::parse(HAZARDS);
+        let events: Vec<(u32, &Event)> = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Event(e) = p { Some((id, e)) } else { None }).collect();
+        let mut run = EventRun::default();
+        // The first step runs the enter event (13); a step never runs a died event.
+        assert_eq!(run.step(events.iter().copied(), [0.0, 0.0, 100.0], &[], |_, _| true), vec![13]);
+        assert!(run.step(events.iter().copied(), [0.0, 0.0, 100.0], &[], |_, _| true).is_empty());
+        // The death hook: event 12 starts and spares the hero; while its actions run, a second death starts nothing
+        // but still spares him; a died event whose tests fail neither starts nor spares.
+        assert_eq!(run.died(events.iter().copied(), &[], |_, _| true), (vec![12], true));
+        assert!(run.has_run(12));
+        assert_eq!(run.died(events.iter().copied(), &[12], |_, _| true), (vec![], true));
+        assert_eq!(run.died(events.iter().copied(), &[], |_, _| false), (vec![], false));
+        // Once a visit: spent after its first run, but it still spares him while its own actions run.
+        let once = Event { once: Once::Visit, ..events.iter().find(|(id, _)| *id == 12).unwrap().1.clone() };
+        let mut run = EventRun::default();
+        assert_eq!(run.died([(12, &once)], &[], |_, _| true).0, vec![12]);
+        assert_eq!(run.died([(12, &once)], &[12], |_, _| true), (vec![], true));
+        assert_eq!(run.died([(12, &once)], &[], |_, _| true), (vec![], false));
+    }
+
+    #[test]
+    fn the_ai_guide_has_the_hazards() {
+        let guide = include_str!("../../../docs/LEVEL-AI.md");
+        for w in ["`hazard ", "`died", "`hurt ", "`status ", "`checkpoint ", "`control ", "`drop ", "`kill"] {
+            assert!(guide.contains(w), "the guide has no {w}");
         }
     }
 }

@@ -121,7 +121,10 @@ private/prefabs, so a test folder keeps its own. Not verified: the keys and butt
 - **Checked by:** a script that saves, places and pastes into a second world, and compares the files.
 
 ### 34. Hazards and the hero (gameplay)
-Status: to do.
+Status: built 2026-12-09 (docs/LEVEL-EDITOR.md part 34). The `hazard` piece (hurt, knock, status, kill, kill and
+move, deadly ground with its respawn, drop into a long fall, wait or once, cycle, swing with a carried model, off);
+the actions `hurt`, `heal N`, `status`, `kill`, `control`, `checkpoint`, `drop`, `hazard`; the `died` and `died
+spare` triggers. Not verified: control off with a real pad, the swing's look with a real model played by hand.
 
 - **Hazard zones:**
   - damage zones;

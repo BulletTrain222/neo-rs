@@ -130,6 +130,26 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
   box (8 by 4 by 8 when `size` is left out) are its stock. `times F` (0.1 to 10) multiplies their prices, as the
   game's own price rise does (the price times F, at most 32767). `keeper ID`: an added character; while it is
   defeated or hidden, nothing in the shop can be bought. `off`: shut (no Buy prompt) until a `shop ID` action.
+- `hazard ID [cylinder] [hurt N] [knock K] [status NAME [SECONDS]] [kill [POINT] | deadly hot|water|plain [POINT] | drop POINT] [wait S | once] [cycle ON OFF [START]] [swing DEGREES SECONDS] [model ID] [off] at X Y Z turn YAW 0 0 size W H D`:
+  something that hurts the hero while his feet are in its box (4 by 3 by 4 when `size` is left out; `cylinder`: the
+  upright oval in it). Each time it works it does, in order: `hurt N` (takes N HP, 1 to 9999, with the game's hit
+  sound and flinch, never through a block; at 0 HP he dies), `knock K` (the hit pushes him away from its middle, 0
+  to 10; only with `hurt`), `status NAME [SECONDS]` (one of the hero's statuses: `stun`, `curse`, `poison`,
+  `slow`, `strength`, `speed`, `fire`, `nocurse`, `nopoison`, `noslow`, `regen`, `magic`, for SECONDS, 1 to 3600,
+  or the game's own length when left out; 0 ends it; the hero's immunities hold), and then at most one of: `kill`
+  (the game's death: game over, or the other hero takes over), `kill POINT` (he falls down, and a second later stands
+  on point POINT, his health as it was), `drop POINT` (put on point POINT, at its height, falling from there) or
+  `deadly hot|water|plain [POINT]` (the game's own deadly ground: lava, deep water or a plain death, with its death
+  animation and splash or flames; a second and a half later he comes back on point POINT, or at the checkpoint
+  when left out, losing up to 5 HP; `deadly` takes no `hurt`, `knock` or `status`, and doesn't wait). It works
+  again every `wait` S seconds while he stays in (0.5 when left out, as the game's own damage zones do; 0: every
+  tick; 0 to 600), or with `once` only once each time he comes in. `cycle ON OFF [START]`: it works ON seconds of
+  every ON + OFF (0.05 to 600), from START seconds after he comes into the world (a vent that puffs). `swing
+  DEGREES SECONDS`: it swings like a pendulum from the middle of its top about its own x axis, DEGREES each way (0
+  to 180), there and back in SECONDS (0.1 to 60): an axe or a log on ropes. `model ID`: an added model it carries
+  with its swing, shown only while it works. `off`: it does nothing until a `hazard ID` action. Examples: `hazard 5
+  hurt 2 at 0 0 10 size 6 1 6` (spikes), `hazard 6 status poison 10 wait 2 cylinder at 8 0 0 size 6 2 6` (a poison
+  cloud), `hazard 7 deadly hot 1 at 0 -1 30 size 20 1.5 10` (lava, back on point 1).
 - `solid ID box|ramp|cylinder|steps at ... turn ... size W H D [invisible]`: something to stand on and walk into. A
   ramp rises along its depth (z). A `cylinder` stands on its oval (W by D) and is H high; pitch it 90 for a log
   lying on its side. `steps` rise along their depth as a ramp does (one step to about every 0.4 of height) and are
@@ -270,6 +290,11 @@ Triggers (what sets it off):
   `cleared` is the fight's end.
 - `bought [ID]`: something is bought: anything (no ID), added item ID (one with a `price`), or anything from shop
   ID.
+- `died`, `died spare`: the hero dies (from a hit, a hazard's hurt, deadly ground or deep water; not a `kill`), as a
+  world's own death script runs. `died`: its actions run while he is down, then the game's death goes on (game over,
+  or a deadly ground's respawn). `died spare`: he is spared, with no death and no game over, and he stands at 0 HP:
+  give it `heal` (or `heal N`) and move him somewhere safe at once (`drop`, `go`). While one's actions run, another
+  death starts no more `died` events (and one whose actions run still spares him).
 
 `once`: the first time each visit; `once ever`: the first time in the saved game. Left out: every time.
 
@@ -345,6 +370,17 @@ Actions (in order):
   `letterbox off`) or go, over SECONDS (0.5 if left out), as the game's cutscene bars do.
 - `shake SECONDS [STRENGTH]`: the camera shakes for SECONDS (0.1 to 30) at STRENGTH (1 if left out, 0.1 to 10), as
   the game's quakes shake it.
+- `hurt N [knock K] [from ID]`: the hero takes N HP (1 to 9999) as a hazard's hit takes it (at 0 he dies); `knock K`
+  pushes him (0 to 10) away from added thing or point ID, or backwards when there is no `from`.
+- `heal N`: gives N HP back (1 to 9999, no more than his most); plain `heal` fills health and magic.
+- `status NAME [SECONDS]`: gives the hero a status, as a hazard's `status` does (0 seconds ends it).
+- `kill`: the hero dies at once (the game's death; `died` events don't run for it).
+- `control off`, `control on`: the player can't move the hero (he stands, the camera and the actions go on), or can
+  again. It ends by itself when he leaves the world.
+- `checkpoint POINT`: where a `deadly` hazard with no point brings him back: point POINT (until then, where he came
+  into the world).
+- `drop POINT`: the hero is put on point POINT, at its height, and falls from there (no fall hurts him).
+- `hazard ID`, `hazard ID off`: hazard ID works, or stops (a swinging one stops where it hangs, its model hidden).
 
 ### Conversations
 
@@ -465,6 +501,22 @@ An arena: three waves of skeletons when the hero walks in, a reward when the las
 spawner 10 character 754 0 count 3 alive 2 waves 3 drop 50 25 money 20 stays at 0 0 30 size 20 4 20
 event 11 cleared 10 do counter waves "Waves" of 3; add waves 1
 event 12 cleared 10 3 do counter waves off; text "The arena is clear!"; give 52 1
+```
+
+A cave with spikes, a poison cloud, lava with a checkpoint, a swinging log, and a friend who saves the hero once:
+
+```text
+neo-rs level 1
+start at 0 0 0
+point 1 at 0 0 20
+point 2 at 0 0 45
+add 3 model 909 13 at 0 0 60
+hazard 4 hurt 2 knock 2 at 0 0 10 size 6 1 4
+hazard 5 status poison 15 once cylinder at 6 0 20 size 5 3 5
+hazard 6 deadly hot at 0 -1 32 size 12 1.5 6
+hazard 7 hurt 4 knock 4 swing 50 3 model 3 at 0 0 60 size 3 6 2
+event 8 box at 0 0 40 size 8 3 2 once do checkpoint 2; text "Checkpoint!"
+event 9 died spare once do heal 10; drop 1; shake 0.5; text "A friend pulled you out!"
 ```
 
 ## Scripts

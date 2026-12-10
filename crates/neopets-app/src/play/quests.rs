@@ -109,29 +109,38 @@ impl Play {
             self.bars = Default::default();
             self.user_bars = None;
         }
-        if self.job.is_some() || self.load_trip.is_some() || self.player.loco.state == hero_states::DEAD {
+        if self.job.is_some() || self.load_trip.is_some() {
             return;
         }
-        self.user_chest_step();
-        self.user_break_step();
-        self.user_timers_step(&mut happened);
-        self.spawner_step(&mut happened);
-        self.level_talk_step();
-        if !self.world.user_events.is_empty() {
-            let feet = self.player.loco.position();
-            let events = std::mem::take(&mut self.world.user_events);
-            let mut run = std::mem::take(&mut self.world.event_run);
-            let ids = run.step(events.iter().map(|(&id, e)| (id, e)), feet, &happened, |id, e| self.event_ok(id, e));
-            self.world.event_run = run;
-            self.world.user_events = events;
-            for id in ids {
-                let Some(e) = self.world.user_events.get(&id) else { continue };
-                if e.once == Once::Ever {
-                    self.progress.ran.insert((self.edit_pack(), id));
-                }
-                self.event_queue.extend(e.actions.iter().cloned());
-                if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
-                    println!("      EVENT {id} of {} ran on tick {} at {:?}: {:?}", self.edit_pack(), self.ticks, feet, e.actions);
+        // The level's hazards (part 34) run while the hero is down too: a kill's move comes a second after it.
+        self.hazards_step();
+        // While he is down only a died event's actions run (SPEC-0055 section 5: the area's death callback).
+        let down = self.player.loco.state == hero_states::DEAD;
+        if down && self.world.dying.is_empty() {
+            return;
+        }
+        if !down {
+            self.user_chest_step();
+            self.user_break_step();
+            self.user_timers_step(&mut happened);
+            self.spawner_step(&mut happened);
+            self.level_talk_step();
+            if !self.world.user_events.is_empty() {
+                let feet = self.player.loco.position();
+                let events = std::mem::take(&mut self.world.user_events);
+                let mut run = std::mem::take(&mut self.world.event_run);
+                let ids = run.step(events.iter().map(|(&id, e)| (id, e)), feet, &happened, |id, e| self.event_ok(id, e));
+                self.world.event_run = run;
+                self.world.user_events = events;
+                for id in ids {
+                    let Some(e) = self.world.user_events.get(&id) else { continue };
+                    if e.once == Once::Ever {
+                        self.progress.ran.insert((self.edit_pack(), id));
+                    }
+                    self.event_queue.extend(e.actions.iter().cloned());
+                    if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+                        println!("      EVENT {id} of {} ran on tick {} at {:?}: {:?}", self.edit_pack(), self.ticks, feet, e.actions);
+                    }
                 }
             }
         }
@@ -171,6 +180,9 @@ impl Play {
             if let Some(a) = shown {
                 println!("      EVENT ACTION {a} on tick {}: {} NP, items {:?}, values {:?}", self.ticks, self.state.neopoints, self.state.items, self.progress.values);
             }
+        }
+        if !self.world.dying.is_empty() && self.event_queue.is_empty() && !self.dialogue_open && self.event_wait == 0 && self.event_walk.is_none() && self.event_anim.is_none() {
+            self.world.dying.clear();
         }
         // A shot of the editor's cameras ends with the actions: none left, no box up, no wait running. One the level's
         // own script has replaced is the script's.
@@ -434,6 +446,47 @@ impl Play {
             Do::Heal => {
                 self.player.hero_hp = self.player.hero_max;
                 self.player.hero_mp = self.player.hero_mp_max;
+            }
+            // Part 34: the hero's health and statuses, his death, control, start pose and falls, and the hazards.
+            Do::HealBy(n) => {
+                if self.player.loco.state != hero_states::DEAD {
+                    self.player.hero_hp = (self.player.hero_hp + n as i32).min(self.player.hero_max);
+                }
+            }
+            Do::Hurt { n, knock, from } => {
+                let at = from.and_then(|id| self.added_position(id).map(|p| p.0).or_else(|| self.world.added.get(&id).map(|a| a.place.at)).or_else(|| self.world.user_points.get(&id).map(|p| p.at)));
+                let away = match at {
+                    Some(p) => self.away_from(p),
+                    None => {
+                        let f = self.player.loco.facing;
+                        [-f[0], 0.0, -f[2]]
+                    }
+                };
+                self.hero_hit(n as f32, knock, false, away, "a hurt action".into());
+            }
+            Do::Status { code, seconds } => {
+                self.hero_status(code as i32, seconds);
+            }
+            Do::Kill => {
+                if self.player.loco.state != hero_states::DEAD {
+                    self.default_death();
+                }
+            }
+            Do::Control(on) => self.world.user_lock = !on,
+            Do::Checkpoint(p) => {
+                if let Some(pose) = self.point_pose(p) {
+                    self.world.user_start = Some(pose);
+                }
+            }
+            Do::Drop(p) => {
+                self.drop_hero(p);
+            }
+            Do::Hazard { id, on } => {
+                if on {
+                    self.world.hazards_off.remove(&id);
+                } else {
+                    self.world.hazards_off.insert(id);
+                }
             }
             Do::Quest { name, text } => {
                 if self.progress.set_quest(&name, &text) {
@@ -1297,6 +1350,165 @@ pub struct AddedMove {
     pub to: le::Place,
     pub tick: u32,
     pub ticks: u32,
+}
+
+/// The respawn index a level's deadly hazard gives the game's deadly-ground death (part 34): no disc ground entry
+/// carries it, and the respawn reads the World's `user_respawn` for it.
+pub(super) const USER_RESPAWN: u8 = 0xFE;
+
+impl Play {
+    /// The level's hazards (docs/EDITOR-ROADMAP.md part 34), a tick of the visit: each one's run on the hero's feet
+    /// (SPEC-0057 Behavior 1A), its model carried by its swing and shown while it works. Runs while the hero is down
+    /// too (a kill's move comes a second after it). The first tick also takes the start pose (where he arrived).
+    pub(super) fn hazards_step(&mut self) {
+        if self.world.user_start.is_none() {
+            self.world.user_start = Some((self.player.loco.position(), self.player.loco.facing));
+        }
+        if self.world.user_hazards.is_empty() {
+            return;
+        }
+        let tick = self.world.hazard_tick;
+        self.world.hazard_tick += 1;
+        let feet = self.player.loco.position();
+        let hazards: Vec<(u32, le::Hazard)> = self.world.user_hazards.iter().map(|(&id, h)| (id, *h)).collect();
+        for (id, h) in hazards {
+            let on = !self.world.hazards_off.contains(&id) && h.working(tick);
+            if let Some(m) = h.model {
+                if let Some(rest) = self.world.hazard_models.get(&m).copied() {
+                    if let Some(a) = self.world.added.get_mut(&m) {
+                        a.place = h.swung(&rest, tick);
+                        a.hidden = !on;
+                    }
+                }
+            }
+            let inside = h.contains(tick, feet);
+            let mut run = self.world.hazard_runs.remove(&id).unwrap_or_default();
+            let hit = run.step(&h, tick, inside, on);
+            self.world.hazard_runs.insert(id, run);
+            if let Some(hit) = hit {
+                self.hazard_hit(id, &h, tick, hit);
+            }
+        }
+    }
+
+    /// What a hazard's run does to the hero.
+    fn hazard_hit(&mut self, id: u32, h: &le::Hazard, tick: u64, hit: le::HazardHit) {
+        if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+            println!("      HAZARD {id} on tick {} (visit tick {tick}): {hit:?}, hp {}", self.ticks, self.player.hero_hp);
+        }
+        // `kill POINT`'s move (module 1091's kill branch): standing at the point, control back, his health as it was.
+        if let Some(p) = hit.moved {
+            if self.arrive_point(p) {
+                self.stand_up();
+            }
+            return;
+        }
+        if hit.hurt > 0 {
+            // Pushed away from its middle (on the level), or back from the way he faces when he stands on it.
+            let mid = h.swung(&h.place, tick).point([0.0, h.place.size[1] * 0.5, 0.0]);
+            let away = self.away_from(mid);
+            self.hero_hit(hit.hurt as f32, hit.knock, false, away, format!("hazard {id}"));
+        }
+        if let Some((code, seconds)) = hit.status {
+            self.hero_status(code as i32, seconds);
+        }
+        if hit.kill && self.player.loco.state != hero_states::DEAD {
+            self.default_death();
+        }
+        if let Some(p) = hit.drop {
+            self.drop_hero(p);
+        }
+    }
+
+    /// A hero who is down stood up where he is now, his death undone (its game-over and respawn timers stopped), unless
+    /// the game over has already come: `kill POINT`'s move and a `drop` while he is down.
+    fn stand_up(&mut self) {
+        if self.player.loco.state != hero_states::DEAD || self.death.flag_e || self.death.page.is_some() {
+            return;
+        }
+        self.player.loco.state = hero_states::STANCE;
+        if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+            println!("      STOOD UP at {:?} on tick {}, hp {}", self.player.loco.position(), self.ticks, self.player.hero_hp);
+        }
+        self.death.mode = 0;
+        self.death.timer_e.stop();
+        self.death.timer_f.stop();
+        self.death.f_index = 0xFF;
+    }
+
+    /// The flat way from a point to the hero (the way a hit there pushes him), or back from the way he faces.
+    fn away_from(&self, from: [f32; 3]) -> [f32; 3] {
+        let at = self.player.loco.position();
+        let (dx, dz) = (at[0] - from[0], at[2] - from[2]);
+        let d = dx.hypot(dz);
+        if d > 1e-3 {
+            [dx / d, 0.0, dz / d]
+        } else {
+            let f = self.player.loco.facing;
+            [-f[0], 0.0, -f[2]]
+        }
+    }
+
+    /// A `drop` (part 34): the hero put on a point of this world, at its height, and the long fall begun (MoveHero,
+    /// then StartHeroLongFall, as an area's arrival from above; no fall hurts). Returns whether there is the point.
+    fn drop_hero(&mut self, point: u32) -> bool {
+        let Some(place) = self.world.user_points.get(&point).copied() else { return false };
+        let f = place.axes()[2];
+        self.arrive((place.at, [f[0], 0.0, f[2]]));
+        self.stand_up();
+        self.player.attack = None;
+        self.player.loco.long_fall_start();
+        let feet = self.player.loco.position();
+        let w = &mut self.world;
+        w.event_run.arrived(w.user_events.iter().map(|(&id, e)| (id, e)), feet);
+        true
+    }
+
+    /// A point's pose on the ground (as a `go` lands): a checkpoint's or a deadly hazard's respawn.
+    fn point_pose(&self, point: u32) -> Option<([f32; 3], [f32; 3])> {
+        let place = self.world.user_points.get(&point)?;
+        let (l, f) = (place.at, place.axes()[2]);
+        let y = self.ground_in(self.world.pack, l[0], l[2], l[1] + 4.0).unwrap_or(l[1]);
+        Some(([l[0], y, l[2]], [f[0], 0.0, f[2]]))
+    }
+
+    /// The level's deadly hazard the hero's feet are in, as the game's deadly ground (part 34; SPEC-0055 8A): its
+    /// surface, and its respawn (its point, or the start pose) kept for the game's timer F.
+    pub(super) fn user_deadly(&mut self) -> Option<neopets_sim::death::Deadly> {
+        let feet = self.player.loco.position();
+        let tick = self.world.hazard_tick.saturating_sub(1);
+        let (surface, to) = self.world.user_hazards.iter().find_map(|(id, h)| match h.end {
+            Some(le::HazardEnd::Deadly { surface, to }) if !self.world.hazards_off.contains(id) && h.working(tick) && h.contains(tick, feet) => Some((surface, to)),
+            _ => None,
+        })?;
+        let here = (feet, self.player.loco.facing);
+        self.world.user_respawn = Some(to.and_then(|p| self.point_pose(p)).or(self.world.user_start).unwrap_or(here));
+        Some(neopets_sim::death::Deadly { respawn: USER_RESPAWN, surface })
+    }
+
+    /// The hero died (part 34; SPEC-0055 section 5): the level's died events start as the area's death callback does,
+    /// their actions queued (they run while he is down). Returns whether one spares him.
+    pub(super) fn user_died(&mut self) -> bool {
+        let events = std::mem::take(&mut self.world.user_events);
+        let mut run = std::mem::take(&mut self.world.event_run);
+        let (ids, spare) = run.died(events.iter().map(|(&id, e)| (id, e)), &self.world.dying, |id, e| self.event_ok(id, e));
+        self.world.event_run = run;
+        for id in &ids {
+            let Some(e) = events.get(id) else { continue };
+            if e.once == Once::Ever {
+                self.progress.ran.insert((self.edit_pack(), *id));
+            }
+            self.event_queue.extend(e.actions.iter().cloned());
+            if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+                println!("      EVENT {id} of {} ran on tick {} (the hero died; spare {spare}): {:?}", self.edit_pack(), self.ticks, e.actions);
+            }
+        }
+        if !ids.is_empty() {
+            self.world.dying = ids;
+        }
+        self.world.user_events = events;
+        spare
+    }
 }
 
 /// A move's place `t` (0 to 1) of the way: along the line, each turn angle the short way round.

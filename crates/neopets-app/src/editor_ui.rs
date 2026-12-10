@@ -129,6 +129,7 @@ const CREATE_MENU: &[(&str, Hit)] = &[
     ("Conversation (talk)", Hit::CreateTalk),
     ("Enemy spawner", Hit::CreateSpawner),
     ("Shop", Hit::CreateShop),
+    ("Hazard", Hit::CreateHazard),
     ("Paste  Ctrl+V", Hit::ClipPaste),
     ("New world", Hit::CreateWorld),
     ("New world on this land", Hit::CreateLand),
@@ -278,6 +279,7 @@ pub(crate) enum Hit {
     CreateHazeZone,
     CreateSpawner,
     CreateShop,
+    CreateHazard,
     CreateFall,
     LookSettings,
     GridShown,
@@ -1773,6 +1775,7 @@ fn default_name(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::A
             Some(Piece::Talk(t)) => (format!("Talk {id} ({} lines)", t.nodes.len()), Kind::Event, false),
             Some(Piece::Spawner(x)) => (format!("Enemy spawner {id} ({} x {})", x.waves, x.count), Kind::Game, false),
             Some(Piece::Shop(x)) => (format!("Shop {id}{}", if x.off { " (shut)" } else { "" }), Kind::Game, false),
+            Some(Piece::Hazard(h)) => (format!("Hazard {id}{}", if h.off { " (off)" } else { "" }), Kind::Game, false),
             Some(Piece::Path(x)) => {
                 let look = neopets_sim::level_edit::PATH_LOOKS.get(x.look as usize).copied().unwrap_or("dirt");
                 (format!("Path {id} ({look})"), Kind::Path, false)
@@ -1922,6 +1925,7 @@ fn look_help(p: &Piece) -> String {
         }
         Piece::Fall(_) => "look PACK (a disc world's water), speed S (units a second, 0 to 100, 8 left out), sound CUE radius R [inner R0] [volume V]. Scale's x is its width, y its height, z how far forward its foot is.".into(),
         Piece::Spawner(_) => "character REGION RECORD, count N (a wave, 3 left out), alive M (most standing at once), every S (seconds between, 2), waves W (1), rest S (seconds between waves, 3), off (only a spawn action starts it); then drop ITEM [CHANCE%], money N, alarm G, stays (once cleared, never again). Scale sizes its area; walking in starts it.".into(),
+        Piece::Hazard(_) => "hurt N, knock K (a push, 0 to 10), status NAME [SECONDS] (stun, curse, poison, slow, strength, speed, fire, nocurse, nopoison, noslow, regen, magic); then kill [POINT], deadly hot|water|plain [POINT] or drop POINT; wait S (seconds between its runs, 0.5 left out) or once; cycle ON OFF [START]; swing DEGREES SECONDS; model ID (an added model it carries); cylinder; off (until a hazard action).".into(),
         Piece::Shop(_) => "times F (its prices multiplied, 0.1 to 10), keeper ID (an added character: nothing is sold while it is down or hidden), off (shut until a shop action). Its stock: the items for sale in its box.".into(),
         Piece::Added(a) if matches!(a.thing, Thing::Item { .. }) => "price P (0 to 10000 NeoPoints) or price never, then stock N (how many can be bought in a saved game; left out, the game's rule). Empty: not for sale, picked up.".into(),
         Piece::Added(_) => "drop ITEM [CHANCE%] (again for more), money N (NeoPoints, as coins), alarm G (wakes the others of group G that see the hero), stays (once defeated it's gone for good in this saved game).".into(),
@@ -2252,9 +2256,9 @@ fn ev_click(ed: &mut Editor, play: &mut crate::play::Play, field: EvField) {
     }
     commit_ev_typing(ed, play);
     if let EvField::B(k) = field {
-        if picked_event(ed).is_some_and(|(_, e)| matches!(e.actions.get(k), Some(EvAction::Flag { .. } | EvAction::Spawn { .. } | EvAction::Shop { .. }))) {
+        if picked_event(ed).is_some_and(|(_, e)| matches!(e.actions.get(k), Some(EvAction::Flag { .. } | EvAction::Spawn { .. } | EvAction::Shop { .. } | EvAction::Hazard { .. }))) {
             event_change(ed, play, |e| {
-                if let Some(EvAction::Flag { on, .. } | EvAction::Spawn { on, .. } | EvAction::Shop { on, .. }) = e.actions.get_mut(k) {
+                if let Some(EvAction::Flag { on, .. } | EvAction::Spawn { on, .. } | EvAction::Shop { on, .. } | EvAction::Hazard { on, .. }) = e.actions.get_mut(k) {
                     *on = !*on;
                 }
             });
@@ -2341,6 +2345,33 @@ fn action_text(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::Ad
             false,
         ),
         (EvAction::Glide { seconds, .. }, true) => (format!("over {seconds} s"), false),
+        (EvAction::Hurt { n, knock, from }, false) => (
+            format!(
+                "{n} HP{}{}",
+                if *knock > 0.0 { format!(", pushed {knock}") } else { String::new() },
+                from.map_or(String::new(), |f| format!(", away from {f}  {}", thing_name(ed, play, win, f)))
+            ),
+            false,
+        ),
+        (EvAction::HealBy(n), false) => (format!("+{n} HP"), false),
+        (EvAction::Status { code, seconds }, false) => (
+            format!(
+                "{}{}",
+                neopets_sim::level_edit::status_name(*code),
+                match seconds {
+                    -1 => " (its own length)".to_string(),
+                    0 => " ended".to_string(),
+                    s => format!(" for {s} s"),
+                }
+            ),
+            false,
+        ),
+        (EvAction::Kill, false) => ("the hero dies (died events don't run)".to_string(), true),
+        (EvAction::Control(on), false) => ((if *on { "the player moves the hero again" } else { "the player can't move the hero" }).to_string(), false),
+        (EvAction::Checkpoint(p), false) => (format!("he starts again at point {p}"), false),
+        (EvAction::Drop(p), false) => (format!("he falls from point {p}"), false),
+        (EvAction::Hazard { id, .. }, false) => (format!("{id}  {}", thing_name(ed, play, win, *id)), false),
+        (EvAction::Hazard { on, .. }, true) => ((if *on { "on" } else { "off" }).to_string(), false),
         (EvAction::CameraOff, false) => ("back to the hero's camera".to_string(), true),
         (EvAction::Spawn { id, .. }, false) => (format!("{id}  {}", thing_name(ed, play, win, *id)), false),
         (EvAction::Spawn { on, .. }, true) => ((if *on { "starts" } else { "stops" }).to_string(), false),
@@ -2440,6 +2471,13 @@ fn action_two(a: &EvAction) -> bool {
             | EvAction::Letterbox { .. }
             | EvAction::Shake { .. }
             | EvAction::Track { .. }
+            | EvAction::Hurt { .. }
+            | EvAction::HealBy(_)
+            | EvAction::Status { .. }
+            | EvAction::Kill
+            | EvAction::Control(_)
+            | EvAction::Checkpoint(_)
+            | EvAction::Drop(_)
     )
 }
 
@@ -2796,6 +2834,10 @@ pub fn ui_input(
         }
         Hit::CreateShop => {
             crate::level_editor::new_shop(&mut ed, play, &camera);
+            ui.menu = false;
+        }
+        Hit::CreateHazard => {
+            crate::level_editor::new_hazard(&mut ed, play, &camera);
             ui.menu = false;
         }
         Hit::CreateFall => {
@@ -3629,6 +3671,7 @@ pub fn ui_show(
                             Some(Piece::Talk(_)) => "Talk (a conversation with a character: its lines and choices)".to_string(),
                             Some(Piece::Spawner(_)) => "Enemy spawner (a disc character's copies come in waves, in its area)".to_string(),
                             Some(Piece::Shop(_)) => "Shop (the items for sale in its box are its stock)".to_string(),
+                            Some(Piece::Hazard(_)) => "Hazard (hurts, poisons, burns, kills or drops the hero whose feet are in it)".to_string(),
                             None => String::new(),
                         },
                         Sel::PathPoint(..) => "A point of a walking path".to_string(),
@@ -3796,6 +3839,7 @@ pub fn ui_show(
                     Some(Piece::Fall(_)) => "Falls",
                     Some(Piece::Spawner(_)) => "Enemy spawner",
                     Some(Piece::Shop(_)) => "Shop",
+                    Some(Piece::Hazard(_)) => "Hazard",
                     Some(Piece::Added(a)) if matches!(a.thing, Thing::Item { .. }) => "For sale",
                     Some(Piece::Added(_)) => "When it's defeated",
                     _ => "",
@@ -4218,7 +4262,7 @@ pub fn ui_show(
             Bit::Camera => matches!(picked_piece(ed), Some(Piece::Camera(_))),
             Bit::Point => matches!(picked_piece(ed), Some(Piece::Point(_))),
             Bit::Looks => {
-                matches!(picked_piece(ed), Some(Piece::Lamp(_) | Piece::HazeZone(_) | Piece::Fall(_) | Piece::Spawner(_) | Piece::Shop(_)))
+                matches!(picked_piece(ed), Some(Piece::Lamp(_) | Piece::HazeZone(_) | Piece::Fall(_) | Piece::Spawner(_) | Piece::Shop(_) | Piece::Hazard(_)))
                     || matches!(picked_piece(ed), Some(Piece::Added(a)) if matches!(a.thing, Thing::Character { .. } | Thing::Item { .. }))
             }
             Bit::FallLook => matches!(picked_piece(ed), Some(Piece::Fall(_))),

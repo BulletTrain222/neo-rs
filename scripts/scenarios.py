@@ -579,6 +579,31 @@ TEST_LEVELS = {
                     'event 7 bought 4 do add any 1\n'
                     'event 8 when once if value first = 2 do set sold 1\n'
                     'event 9 pickup 1 do set picked 1'},
+    # Hazards of the user's (docs/EDITOR-ROADMAP.md part 34), one every 30 units along x, the hero dropped on each in
+    # turn every 2 seconds (healed first): spikes, a poison cloud, a vent, lava with a checkpoint, a kill that stands
+    # him up on a point, a blow that kills and a died event that spares him, and a swinging log carrying a model.
+    'hazard': {909: 'event 1 enter once ever do go 91000 0',
+               91000: 'name "Hazards"\nstart at 0 0 0\n'
+                      'point 1 at 0 0 0\npoint 2 at 30 0 0\npoint 3 at 60 0 0\npoint 4 at 90 0 0\npoint 5 at 120 0 0\n'
+                      'point 6 at 150 0 0\npoint 7 at 165 0 0\npoint 8 at 180 0 0\npoint 9 at 195 0 0\npoint 10 at 210 0 0\n'
+                      'add 11 model 909 13 at 210 0 0\n'
+                      'hazard 12 hurt 2 at 0 0 0\n'
+                      'hazard 13 status poison 10 once cylinder at 30 0 0\n'
+                      'hazard 14 hurt 1 wait 0.1 cycle 0.25 0.75 at 60 0 0\n'
+                      'hazard 15 deadly hot at 90 -1 0 size 6 1.5 6\n'
+                      'hazard 16 kill 7 at 150 0 0\n'
+                      'hazard 17 hurt 999 at 180 0 0\n'
+                      'hazard 18 hurt 1 wait 0.2 swing 60 2 model 11 at 210 0 0 size 2 6 2\n'
+                      'event 20 enter once do timer step 2 repeat\n'
+                      'event 21 timer step do add n 1\n'
+                      'event 22 when once if value n = 1 do heal; drop 2\n'
+                      'event 23 when once if value n = 2 do heal; drop 3\n'
+                      'event 24 when once if value n = 3 do heal; checkpoint 5; drop 4\n'
+                      'event 25 when once if value n = 5 do heal; drop 6\n'
+                      'event 26 when once if value n = 6 do heal; drop 8\n'
+                      'event 27 when once if value n = 7 do heal; drop 10\n'
+                      'event 30 died do add deaths 1\n'
+                      'event 31 died spare once if value n >= 6 do heal 10; drop 9'},
     # A cutscene of the user's on a stage of three characters (docs/EDITOR-ROADMAP.md part 31): the bars, a fade in,
     # a camera looking at one, a walk, a named animation, a line, a shake, a hand-keyed track looking at another, a
     # white fade out and the bars away. The same stage twice: the game plays it, the editor's Timeline moves a key.
@@ -885,6 +910,39 @@ def shop_sells(out):
         return 'the sold-out potion counted as picked up'
     if len(re.findall(r'EVENT 6 of 91000', out)) != 2 or len(re.findall(r'EVENT 7 of 91000', out)) != 3 or not re.search(r'EVENT 8 of 91000', out):
         return f"bought events: {re.findall(r'EVENT [678] of 91000', out)}"
+    return None
+
+
+def hazards_hurt(out):
+    """The spikes every 31 ticks, the cloud's poison once, the vent's hits in bursts, the lava's death (a died event)
+    and the respawn at the checkpoint, the kill's move a second on with no died event, the blow's death spared by the
+    died event, and the swinging log's hits in bursts as it passes."""
+    hits = {}
+    for m in re.finditer(r'HAZARD (\d+) on tick \d+ \(visit tick (\d+)\): HazardHit \{ hurt: (\d+), knock: [^,]*, status: (None|Some\(\(\d+, -?\d+\)\)), kill: (\w+), drop: [^,]*, moved: (\w+(?:\(\d+\))?) \}, hp (-?\d+)', out):
+        hits.setdefault(int(m.group(1)), []).append((int(m.group(2)), m.group(4), m.group(5), m.group(6), int(m.group(7))))
+    gaps = lambda k: [b[0] - a[0] for a, b in zip(hits.get(k, []), hits.get(k, [])[1:])]
+    if len(hits.get(12, [])) < 3 or any(g != 31 for g in gaps(12)):
+        return f'spikes: {hits.get(12)}'
+    if len(hits.get(13, [])) != 1 or 'Some((2, 10))' not in hits[13][0][1]:
+        return f'poison cloud: {hits.get(13)}'
+    if len(hits.get(14, [])) < 4 or any(7 < g < 40 or g < 7 for g in gaps(14)) or not any(g >= 40 for g in gaps(14)):
+        return f'vent gaps: {gaps(14)}'
+    k16 = hits.get(16, [])
+    if len(k16) != 2 or k16[0][2] != 'true' or k16[1][3] != 'Some(7)' or k16[1][0] - k16[0][0] != 60:
+        return f'kill and move: {k16}'
+    if not re.search(r'STOOD UP at \[165', out):
+        return 'the kill did not stand him up on point 7'
+    m = re.search(r'RESPAWN at \[(-?[\d.]+), (-?[\d.]+), (-?[\d.]+)\]', out)
+    if not m or abs(float(m.group(1)) - 120) > 0.5 or abs(float(m.group(3))) > 0.5:
+        return f'no respawn at the checkpoint (point 5): {m and m.group(0)}'
+    died = re.findall(r'EVENT (3[01]) of 91000 ran on tick \d+ \(the hero died; spare (\w+)\)', out)
+    if died != [('30', 'false'), ('30', 'true'), ('31', 'true')]:
+        return f'died events: {died}'
+    if len(hits.get(17, [])) != 1:
+        return f'the blow: {hits.get(17)}'
+    k18 = hits.get(18, [])
+    if len(k18) < 3 or k18[0][4] <= 0 or not any(g >= 20 for g in gaps(18)):
+        return f'swinging log: {k18}'
     return None
 
 
@@ -1264,6 +1322,7 @@ SCENARIOS = [
     ("editor terrain: each brush sculpts where it is held, a rock stands on the raised ground, a stroke undone and done again, the ground read back from its land file, and the hero stopped by a slope too steep and walking up a gentle one (roadmap part 32)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 32; Unity's Paint Terrain tools, not the game's); the slope limit is SPEC-0033 Behavior 50's walkable ground", 0, 91000, ['--level-script', 'terrain'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'terrain')}, terrain_sculpted),
     ("editor timeline: an event's actions as keys in time, the preview's camera, bars and walk at a time, and a key moved (roadmap part 31)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 31; Unity's Timeline, not the game's)", 0, 91000, ['--level-script', 'timeline'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'timeline')}, timeline_moves),
     ("editor prefabs: pieces copied as text and pasted into another world, a prefab saved and placed there, each copy's talk, walk and go naming its own pieces, a box cut and pasted elsewhere, and the world exported to one file and brought in again as a new world (roadmap part 33)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 33; Unity's copy and paste, prefabs and exported packages, not the game's)", 0, 91000, ['--level-script', 'prefab'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'prefab')}, prefab_pasted),
+    ("hazards of the user's: spikes every half second, a poison cloud once, a vent's bursts, lava's death and the respawn at the checkpoint, a kill that stands the hero on a point a second later, a died event that spares him, and a swinging log (roadmap part 34)", "SPEC-0057 Behavior 1A (the trigger callbacks' runs), 5A and 5B (vents and timed hazards), SPEC-0055 sections 5 and 8A (the death callback, deadly ground and its respawn), SPEC-0036 (statuses); the hazard piece, cycle and swing are this build's own level editor (docs/EDITOR-ROADMAP.md part 34)", 1500, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'hazard'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STAND': '1'}, hazards_hurt),
     ("editor grid: drags with Snap on land on the grid, a quarter turn, several picked set at once, lined up, spaced out, copied in a row and measured (roadmap part 29)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 29; Unity's grid snapping and Align, not the game's)", 0, 91000, ['--level-script', 'grid'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'grid')}, grid_arranged),
     ("racetrack: a white finish line crosses the track, and every rock is a whole boulder (reports 369, 370 and 371)", "this build's own Whinny races mod (play/race.rs; not in the original game)", 600, 1023, ['--start', '279,323.8,40'], {'NEOPETS_WHINNY_RACES': '1', 'NEOPETS_TRACE_EDITS': '1', 'NEOPETS_TRACE_SQUARE': '120,180,240', **STILL}, both(has(r'level edits of 92000: .*path snow 1\b'), both(has(r'level edits of 92000: .*scenery near of 934 \d{3}'), lacks(r'level edits of 92000: .*scenery piece of')))),
 ]

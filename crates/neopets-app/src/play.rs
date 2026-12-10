@@ -202,6 +202,19 @@ pub struct World {
     /// The level's shops (docs/EDITOR-ROADMAP.md part 30) and those shut now (`off`, or a `shop ID off` action).
     pub user_shops: std::collections::BTreeMap<u32, neopets_sim::level_edit::Shop>,
     pub shops_shut: std::collections::BTreeSet<u32>,
+    /// The level's hazards (docs/EDITOR-ROADMAP.md part 34), their runs this visit, those switched off, the visit's
+    /// tick they count, and the places the models they carry stand at rest.
+    pub user_hazards: std::collections::BTreeMap<u32, neopets_sim::level_edit::Hazard>,
+    pub hazard_runs: std::collections::BTreeMap<u32, neopets_sim::level_edit::HazardRun>,
+    pub hazards_off: std::collections::BTreeSet<u32>,
+    pub hazard_tick: u64,
+    pub hazard_models: std::collections::BTreeMap<u32, neopets_sim::level_edit::Place>,
+    /// The hero's start pose here (part 34: where he arrived, or a `checkpoint` action's point; SetHeroStartPos), the
+    /// respawn a deadly hazard sends him to, whether a `control off` holds him, and the died events whose actions run.
+    pub user_start: Option<([f32; 3], [f32; 3])>,
+    pub user_respawn: Option<([f32; 3], [f32; 3])>,
+    pub user_lock: bool,
+    pub dying: Vec<u32>,
     /// The names the level gives animations (`animname` lines, part 31), by whose and name.
     pub anim_names: std::collections::BTreeMap<(Option<u32>, String), u32>,
     pub event_run: neopets_sim::level_edit::EventRun,
@@ -451,6 +464,15 @@ impl World {
             spawn_kits: Default::default(),
             user_shops: Default::default(),
             shops_shut: Default::default(),
+            user_hazards: Default::default(),
+            hazard_runs: Default::default(),
+            hazards_off: Default::default(),
+            hazard_tick: 0,
+            hazard_models: Default::default(),
+            user_start: None,
+            user_respawn: None,
+            user_lock: false,
+            dying: Vec::new(),
             anim_names: Default::default(),
             event_run: Default::default(),
             user_points: Default::default(),
@@ -627,6 +649,15 @@ impl World {
             spawn_kits: Default::default(),
             user_shops: Default::default(),
             shops_shut: Default::default(),
+            user_hazards: Default::default(),
+            hazard_runs: Default::default(),
+            hazards_off: Default::default(),
+            hazard_tick: 0,
+            hazard_models: Default::default(),
+            user_start: None,
+            user_respawn: None,
+            user_lock: false,
+            dying: Vec::new(),
             anim_names: Default::default(),
             event_run: Default::default(),
             user_points: Default::default(),
@@ -1209,6 +1240,18 @@ impl World {
         self.user_spawners = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Spawner(x) = p { Some((id, x.clone())) } else { None }).collect();
         self.user_shops = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Shop(x) = p { Some((id, x.clone())) } else { None }).collect();
         self.shops_shut = self.user_shops.iter().filter(|(_, s)| s.off).map(|(id, _)| *id).collect();
+        self.user_hazards = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Hazard(x) = p { Some((id, *x)) } else { None }).collect();
+        self.hazards_off = self.user_hazards.iter().filter(|(_, h)| h.off).map(|(id, _)| *id).collect();
+        self.hazard_runs.retain(|id, _| self.user_hazards.contains_key(id));
+        self.hazard_models = self
+            .user_hazards
+            .values()
+            .filter_map(|h| h.model)
+            .filter_map(|m| match edits.pieces.get(&m) {
+                Some(Piece::Added(a)) => Some((m, a.place)),
+                _ => None,
+            })
+            .collect();
         self.anim_names = edits.anim_names.clone();
         self.added = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Added(a) = p { Some((id, a.clone())) } else { None }).collect();
         // The boss pieces: each boss stands as an added character of its own record (play/quests.rs).
@@ -15168,6 +15211,16 @@ impl Play {
             // Timer F: the start pose becomes entry record i; the respawn at the start pose,
             // in state 60 for death mode 2.
             let pose = self.world.entries.get(i as usize).copied().unwrap_or((self.player.loco.position(), self.player.loco.facing));
+            // A level's deadly hazard's respawn (part 34): its point, or the start pose.
+            let pose = match self.world.user_respawn.take() {
+                Some(p) if i == quests::USER_RESPAWN => {
+                    if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+                        println!("      RESPAWN at {:?} on tick {} (a deadly hazard's), hp {}", p.0, self.ticks, self.player.hero_hp);
+                    }
+                    p
+                }
+                _ => pose,
+            };
             self.arrive(pose);
             if self.death.mode == 2 {
                 self.player.loco.set_end_state(hero_states::RESPAWN);
@@ -15305,7 +15358,8 @@ impl Play {
         self.race_input(&mut input);
         self.button_square = input.square;
         self.player.square_held = input.square_held;
-        if self.held || self.cut.is_some_and(|c| c.state == 1) || self.fade.moving() {
+        // A level's `control off` (part 34) holds him as GrabHeroControl does, until `control on` or he leaves.
+        if self.held || self.world.user_lock || self.cut.is_some_and(|c| c.state == 1) || self.fade.moving() {
             input = HeroInput::default();
         }
         if let Some((t, face, last)) = self.hero_walk {
@@ -15541,6 +15595,12 @@ impl Play {
             .then(|| neopets_sim::death::Deadly { respawn: hp.respawn.unwrap_or(0xFF), surface: hp.surface.unwrap_or(0) });
         // The probed gap (a block top under the hero is not deadly ground).
         let probed_gap = self.player.loco.position()[1] - hp.height;
+        // A level's deadly hazard (part 34) is the game's deadly ground where the hero's feet are in it, its respawn
+        // index standing for the hazard's point or the start pose.
+        let (deadly, probed_gap) = match self.user_deadly() {
+            Some(d) => (Some(d), 0.0),
+            None => (deadly, probed_gap),
+        };
         // SPEC-0018 Ground attach, Linked overlay: a ground entry with a linked overlay that
         // passes its outline test here gives the hero its reference height (the overlay's own
         // height, or once a posted height that is not below the probe's); a tick with no ground
@@ -19285,6 +19345,12 @@ impl Play {
                 if skip {
                     return;
                 }
+            }
+            // The level's died events (docs/EDITOR-ROADMAP.md part 34), as the area's death callback: one with
+            // `spare` (the callback's flag 1) skips the default death.
+            if self.user_died() {
+                self.last_fx = format!("a died event spared the hero on tick {}", self.ticks);
+                return;
             }
         }
         self.default_death();

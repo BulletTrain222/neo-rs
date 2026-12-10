@@ -818,7 +818,45 @@ names a piece. `music KEY` (a user's world) is a disc world's music record's key
    disc refused), pictures of the Inspector's buttons, the pasted and placed camp, the Prefabs and World files
    folders and Export world. Not verified: the keys and buttons pressed by hand (the script calls what they call),
    dragging a prefab from the Project panel into the scene.
-34. **Later:** the roadmap's parts 34 to 58 (approved 2026-12-09) are in docs/EDITOR-ROADMAP.md.
+34. **Hazards and the hero** (roadmap part 34, built 2026-12-09; the runs are SPEC-0057 Behavior 1A's trigger
+   callbacks, the vents SPEC-0057 5A and 5B, deadly ground and the death callback SPEC-0055 sections 5 and 8A, the
+   statuses SPEC-0036's; the hazard box, its cycle and swing are this build's own).
+   - **The hazard piece:** `hazard ID ... at ... size ...` (the + menu's Hazard; red in the editor). Where the hero's
+     feet are in its box (or its upright cylinder) it works as a trigger's callback runs: `hurt N` (the game's hit,
+     no attacker), `knock K` (pushed from its middle), `status NAME [SECONDS]` (the hero's own status method, with
+     his immunities), then `kill` (the game's death), `kill POINT` (down for a second, then stood on the point, his
+     health as it was), `drop POINT` (put on the point, falling) or `deadly hot|water|plain [POINT]` (the game's
+     deadly ground: its death animation and effect, then the respawn 1.5 s later at the point or the checkpoint, up
+     to 5 HP lost). A run waits `wait` seconds (0.5, the game's damage zones' wait) before the next can start, or
+     with `once` until the hero leaves. `cycle ON OFF [START]` times it; `swing DEGREES SECONDS` swings it from the
+     middle of its top, and `model ID` is an added model it carries, shown while it works; `off` until a `hazard ID`
+     action. The Inspector says what it does; the Settings line takes its words. In the editor the swing's two ends
+     are drawn as lines from its pivot.
+   - **New actions:** `hurt N [knock K] [from ID]`, `heal N`, `status NAME [SECONDS]`, `kill`, `control on|off` (the
+     player's hold on the hero, as GrabHeroControl; it ends when he leaves the world; a scripted `walk hero` still
+     walks him), `checkpoint POINT` (SetHeroStartPos: where a deadly hazard with no point sends him back; until
+     then, where he came in), `drop POINT`, `hazard ID [off]`. The event panel lists them (Hurt, Heal+, Status,
+     Kill, Control, Checkpoint, Drop, Hazard) with their words typed as on the line.
+   - **New trigger:** `died` and `died spare` (the Inspector's Hero died and Hero died (spared)): the hero's death
+     from a hit, a hazard's hurt, deadly ground or deep water runs them as a world's own death callback runs, after
+     the disc world's own; their actions run while he is down. `spare` is the callback's flag 1: no death and no
+     game over (he stands at 0 HP until healed). While one's actions run no other starts, but it still spares him.
+     A `kill` (a hazard's or the action) doesn't run them, as the game's KillCurrentHero skips the callback (SPEC-0055 Behavior 2).
+   - **The checker:** a hazard that does nothing, a knock with no hurt, an `off` hazard no event switches on, a model
+     that isn't a model, points that aren't points; actions naming a missing hazard, point or piece; `died spare`
+     with no heal.
+   Verified: sim tests (hazards read, written and checked; a hazard's runs against SPEC-0057's timings: 2 HP every 31
+   ticks, `wait 0` every tick, `once` until he leaves, `kill POINT`'s move 60 ticks on, a vent's bursts; the swing from
+   the middle of its top; died events started by the death hook, sparing him while they run, once a visit), scripts/
+   scenarios.py "hazards of the user's" (in play: spikes every 31 ticks, the poison cloud once and its poison, the
+   vent's hits only in its on time, the lava's death with its died event and the respawn 1.5 s later on the
+   checkpoint, the kill and the hero stood on point 7 a second later with his health as it was and no died event,
+   a 999 HP blow spared by `died spare` which healed and dropped him, the swinging log's hit once a pass), pictures of
+   the editor's red hazard outlines and the swing's ends, the Inspector's description, the died event's actions, the
+   log carrying object 13 of world 909 into the hero and the rescue's text after lava. Not verified: `control off`
+   with a real pad (a scripted walk still walks), Hurt, Heal+ and the other new kinds made in the event panel by
+   hand, a hazard in a world of the disc.
+35. **Later:** the roadmap's parts 35 to 58 (approved 2026-12-09) are in docs/EDITOR-ROADMAP.md.
 
 ## Toward the whole game
 
