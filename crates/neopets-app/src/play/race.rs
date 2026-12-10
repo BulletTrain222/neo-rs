@@ -497,7 +497,7 @@ pub(crate) fn bend_points(points: &[[f32; 3]], k: usize, b: Bend) -> Option<Vec<
 /// A copy of the disc's scenery standing at `at` (its point there at the bottom of its lowest piece), turned `yaw`
 /// and sized `s`.
 fn near_at((pack, point, radius): Near, at: [f32; 3], yaw: f32, s: f32) -> Piece {
-    Piece::Added(le::Added { thing: le::Thing::SceneryNear { pack, at: point, radius }, place: Place { at, turn: [yaw, 0.0, 0.0], size: [s; 3] }, hidden: false, walks: None, emerge: None, own: false, solid: le::Collide::Own })
+    Piece::Added(le::Added { thing: le::Thing::SceneryNear { pack, at: point, radius }, place: Place { at, turn: [yaw, 0.0, 0.0], size: [s; 3] }, hidden: false, walks: None, emerge: None, own: false, fight: Default::default(), solid: le::Collide::Own })
 }
 
 /// The same on the racetrack's ground at (x, z), sunk `sink` into it.
@@ -590,7 +590,7 @@ fn plants(pieces: &mut Vec<Piece>, hills: &[le::Hill], track: &Track) {
 
 /// A model added from the disc.
 fn model(at: [f32; 3], yaw: f32, size: [f32; 3], (pack, object): (u32, u32)) -> Piece {
-    Piece::Added(le::Added { thing: le::Thing::Model { pack, object }, place: Place { at, turn: [yaw, 0.0, 0.0], size }, hidden: false, walks: None, emerge: None, own: false, solid: le::Collide::Own })
+    Piece::Added(le::Added { thing: le::Thing::Model { pack, object }, place: Place { at, turn: [yaw, 0.0, 0.0], size }, hidden: false, walks: None, emerge: None, own: false, fight: Default::default(), solid: le::Collide::Own })
 }
 
 /// Fence sections along the line `off` out from the centre line, `high` their height scale, and
@@ -688,7 +688,7 @@ pub fn world_edits() -> le::Edits {
         place: Place { at: [b[0], ground(&hills, b[0], b[1]), b[1]], turn: [yaw_of(nb[0], nb[1]), 0.0, 0.0], size: [1.0; 3] },
         hidden: false,
         walks: None,
-        emerge: None, own: false,
+        emerge: None, own: false, fight: Default::default(),
         solid: le::Collide::Own,
     }));
     // The way back: the farm's gate in a short fence out in the field behind the hero's place,
@@ -718,7 +718,7 @@ pub fn add_way_in(pack: u32, e: &mut le::Edits) {
     ];
     for &(leaf, piece, [dx, dy, dz]) in &DOOR_PIECES {
         let place = Place { at: [x + dx, y + dy, z + dz], turn: [0.0; 3], size: [1.0; 3] };
-        v.push(Piece::Added(le::Added { thing: le::Thing::Scenery { pack: MERIDELL, tree: 0, leaf, piece }, place, hidden: false, walks: None, emerge: None, own: false, solid: le::Collide::Own }));
+        v.push(Piece::Added(le::Added { thing: le::Thing::Scenery { pack: MERIDELL, tree: 0, leaf, piece }, place, hidden: false, walks: None, emerge: None, own: false, fight: Default::default(), solid: le::Collide::Own }));
     }
     for s in [-1.0f32, 1.0] {
         v.push(near_at(POT, [x + s * 4.5, y, z + 3.2], 0.0, 1.0));

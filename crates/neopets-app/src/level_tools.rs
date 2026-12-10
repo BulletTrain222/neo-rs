@@ -225,6 +225,14 @@ impl Catalog {
             _ => {}
         };
         for (&id, p) in &edits.pieces {
+            let fight = match p {
+                Piece::Spawner(x) => Some(&x.fight),
+                Piece::Added(a) => Some(&a.fight),
+                _ => None,
+            };
+            if let Some((i, _)) = fight.and_then(|f| f.drops.iter().find(|(i, _)| !item(*i))) {
+                err(id, format!("{} {id} drops item {i}, which the disc doesn't have (--level-catalog item)", le::piece_word(p)));
+            }
             match p {
                 Piece::Added(a) => match a.thing {
                     Thing::Character { region, ordinal } if !characters.contains(&vec![region, ordinal]) => {
@@ -241,6 +249,10 @@ impl Catalog {
                     }),
                     _ => {}
                 },
+                // A spawner's enemy, and what any enemy drops (docs/EDITOR-ROADMAP.md part 28).
+                Piece::Spawner(x) if !characters.contains(&vec![x.region, x.ordinal]) => {
+                    err(id, format!("spawner {id} brings region {} record {}, which the disc doesn't have (--level-catalog character enemy)", x.region, x.ordinal))
+                }
                 Piece::Chest(c) if !chests.contains(&vec![c.pack, c.group]) => {
                     err(id, format!("chest {id} looks like chest {} of world {}, which isn't one (--level-catalog chest)", c.group, c.pack))
                 }

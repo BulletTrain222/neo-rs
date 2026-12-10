@@ -555,6 +555,17 @@ TEST_LEVELS = {
                     'node 2 3 "Guard" "Green." then 4 do set colour 2\n'
                     'node 2 4 "Guard" "Pass?" ask "Yes" 5 "No" 0\n'
                     'node 2 5 none "" do give 149 1; set passed 1'},
+    # An arena of the user's (docs/EDITOR-ROADMAP.md part 28): three waves of two skeletons, one standing at a time,
+    # and a skeleton added that stays down; the last wave sends the hero away and back, and nothing comes again.
+    'waves': {909: 'event 1 enter once ever do go 91000 0',
+              91000: 'name "Arena"\nstart at 0 0 0\n'
+                     'spawner 1 character 754 0 count 2 alive 1 every 0.5 waves 3 rest 1 drop 50 drop 51 50 money 30 stays at 0 0 0 size 16 4 16\n'
+                     'add 4 character 754 0 at 6 0 6 drop 52 money 5 stays\n'
+                     'event 2 cleared 1 do add waves 1\n'
+                     'event 3 cleared 1 2 if alive 1 = 0 do set second 1\n'
+                     'event 5 when once if hp 4 > 0 do set seen 1\n'
+                     'event 6 cleared 1 3 do go 91001 0',
+              91001: 'name "Hall"\nstart at 0 0 0\nevent 1 enter do go 91000 0'},
 }
 
 
@@ -586,6 +597,26 @@ def talk_picks(out):
         at = m.end()
     if re.search(r'TALK 2 node 2 on|n: 3 \}|TALK 2 starts[\s\S]*TALK 2 starts', out):
         return 'a wrong choice was taken, or the talk started twice'
+    return None
+
+
+def waves_cleared(out):
+    """Each wave came and was cleared in turn, its events ran, every fallen enemy dropped its things, and after the
+    hero left and came back neither the spawner nor the added skeleton came again."""
+    steps = [r'EVENT 5 of 91000', r'SPAWN 1 wave 1 enemy 1', r'FALL at 6\.0,0\.0,6\.0 on tick \d+: items \[52\], 5 NP', r'CLEARED 1 wave 1 of 3',
+             r'EVENT 2 of 91000', r'SPAWN 1 wave 2 enemy 2', r'CLEARED 1 wave 2 of 3', r'EVENT 3 of 91000', r'CLEARED 1 wave 3 of 3',
+             r'EVENT 6 of 91000', r"to the user's world 91001", r"to the user's world 91000"]
+    at = 0
+    for p in steps:
+        m = re.compile(p).search(out, at)
+        if not m:
+            return f'no {p} after the one before'
+        at = m.end()
+    falls = re.findall(r'FALL at \S+ on tick \d+: items \[(\d+)?[^\]]*\], (\d+) NP', out)
+    if len(falls) != 7 or sum(1 for f in falls if f == ('50', '30')) != 6:
+        return f'7 falls wanted (6 with item 50 and 30 NP): {falls}'
+    if re.search(r'SPAWN|region 754 for slot 249', out[at:]):
+        return 'something came again after the hero came back'
     return None
 
 
@@ -869,6 +900,7 @@ SCENARIOS = [
     ("1096: the Undead Draik's fire and ice breaths each show a charge glow through the windup and then a flame (report 378)", "SPEC-0029 6.5 Beam drawing and Vector B (the charge effect from the windup's second tick); this build's stand-in effects until R-0356 is answered", 2300, 1096, [], {'NEOPETS_TRACE_BOSS': '9', 'NEOPETS_DEV_BOSS_ATTACK': 'fire breath@600,ice breath@1300', **STILL}, both(both(has(r'Undead Draik fire charge glow lit on tick'), has(r'Undead Draik fire breath flame lit')), both(has(r'Undead Draik ice charge glow lit on tick'), has(r'Undead Draik ice breath flame lit')))),
     ("1023: a world of the user's on Meridell Village's land brings one guardsman, who walks his own round, and none of the village's others (roadmap part 26)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 26; not in the original game)", 1500, 1023, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'land'), 'NEOPETS_TRACE_FACING': 'Guardsman', **STILL}, land_guard_walks),
     ("reed field: a conversation of the level editor's: the stick picks from a list of three, Circle answers the game's question, and each line's actions run (roadmap part 27)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 27; the two-choice prompt is SPEC-0022 G7's, the list is this build's own)", 800, 909, [], {'NEOPETS_REED_FIELD': '1', 'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'talk'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_NOTALK': '1', 'NEOPETS_TRACE_NOBOX': '1', 'NEOPETS_TRACE_SQUARE': '60,240,400', 'NEOPETS_TRACE_STICK': '150:-87.5,0;160:0,0', 'NEOPETS_TRACE_ATTACK': '560', **STILL}, talk_picks),
+    ("an arena of the user's: three waves of spawned skeletons, cleared in turn with their drops, and gone for good after the hero leaves and comes back (roadmap part 28)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 28; the enemies are the game's own characters, summoned into agro as SPEC-0029 Behavior 31's start)", 900, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'waves'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_KILL': ','.join(str(t) for t in range(150, 800, 25)), **STILL}, waves_cleared),
     ("1023: the racetrack's way in is the house's wooden door, with no flowers along its path and no signpost (reports 367, 368 and 377)", "this build's own Whinny races mod (play/race.rs; not in the original game)", 20, 1023, [], {'NEOPETS_WHINNY_RACES': '1', 'NEOPETS_TRACE_EDITS': '1'}, both(has(r'level edits of 1023: .*scenery near of 1066 3\b'), both(has(r'level edits of 1023: .*scenery piece of 1023 11\b'), lacks(r'level edits of 1023: .*scenery near of 934')))),
     # The racetrack is no disc world, so a trace can't start in it: the hero starts at the way in's door in Meridell
     # and Square takes him through.

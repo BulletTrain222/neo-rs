@@ -118,6 +118,7 @@ const CREATE_MENU: &[(&str, Hit)] = &[
     ("Event (talk, pickup, ...)", Hit::CreateEventWhen),
     ("Entry point", Hit::CreatePoint),
     ("Conversation (talk)", Hit::CreateTalk),
+    ("Enemy spawner", Hit::CreateSpawner),
     ("New world", Hit::CreateWorld),
     ("New world on this land", Hit::CreateLand),
 ];
@@ -258,6 +259,7 @@ pub(crate) enum Hit {
     /// The + menu's lamp, haze zone and falls; the Looks section's settings (typed as the file has them).
     CreateLamp,
     CreateHazeZone,
+    CreateSpawner,
     CreateFall,
     LookSettings,
     /// The + menu's cylinder, steps, rock and ground paint; the Solid section's shape, the Cut section's two
@@ -1482,6 +1484,7 @@ fn default_name(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::A
             Some(Piece::HazeZone(_)) => (format!("Haze zone {id}"), Kind::Land, false),
             Some(Piece::Fall(_)) => (format!("Falls {id}"), Kind::Land, false),
             Some(Piece::Talk(t)) => (format!("Talk {id} ({} lines)", t.nodes.len()), Kind::Event, false),
+            Some(Piece::Spawner(x)) => (format!("Enemy spawner {id} ({} x {})", x.waves, x.count), Kind::Game, false),
             Some(Piece::Path(x)) => {
                 let look = neopets_sim::level_edit::PATH_LOOKS.get(x.look as usize).copied().unwrap_or("dirt");
                 (format!("Path {id} ({look})"), Kind::Path, false)
@@ -1607,6 +1610,8 @@ fn look_help(p: &Piece) -> String {
             "haze off, haze PACK (a disc world's) or haze R G B STRENGTH [depth D] [tint R G B STRENGTH]; then fade F (how far around it the haze comes in, 0 to 500, 50 left out) and hero (the hero's place, not the camera's, decides).".into()
         }
         Piece::Fall(_) => "look PACK (a disc world's water), speed S (units a second, 0 to 100, 8 left out), sound CUE radius R [inner R0] [volume V]. Scale's x is its width, y its height, z how far forward its foot is.".into(),
+        Piece::Spawner(_) => "character REGION RECORD, count N (a wave, 3 left out), alive M (most standing at once), every S (seconds between, 2), waves W (1), rest S (seconds between waves, 3), off (only a spawn action starts it); then drop ITEM [CHANCE%], money N, alarm G, stays (once cleared, never again). Scale sizes its area; walking in starts it.".into(),
+        Piece::Added(_) => "drop ITEM [CHANCE%] (again for more), money N (NeoPoints, as coins), alarm G (wakes the others of group G that see the hero), stays (once defeated it's gone for good in this saved game).".into(),
         _ => String::new(),
     }
 }
@@ -1653,6 +1658,7 @@ fn ev_field(ed: &Editor, field: EvField) -> Option<(String, Typed)> {
         EvField::Target => match &e.trigger {
             Trigger::Talk(t) | Trigger::Pickup(t) | Trigger::Defeat(t) | Trigger::Locked(t) | Trigger::Broken(t) => Some((t.to_string(), Typed::Count)),
             Trigger::Town(n) | Trigger::Timer(n) => Some((n.clone(), Typed::Words)),
+            Trigger::Cleared { id, wave } => Some((format!("{id}{}", wave.map_or(String::new(), |w| format!(" {w}"))), Typed::Words)),
             _ => None,
         },
         EvField::TestA(k) => test_field(e.tests.get(k)?, false),
@@ -1784,6 +1790,20 @@ fn commit_ev_typing(ed: &mut Editor, play: &mut crate::play::Play) {
                     *n = text.trim().to_string();
                     None
                 }
+                (Trigger::Cleared { id, wave }, _) => {
+                    let w: Vec<&str> = text.split_whitespace().collect();
+                    match (w.first().map(|x| x.parse::<u32>()), w.get(1).map(|x| x.parse::<u32>()), w.len()) {
+                        (Some(Ok(i)), None, 1) => {
+                            (*id, *wave) = (i, None);
+                            None
+                        }
+                        (Some(Ok(i)), Some(Ok(k)), 2) if k > 0 => {
+                            (*id, *wave) = (i, Some(k));
+                            None
+                        }
+                        _ => Some("The spawner's id, then its wave (from 1) if only that one"),
+                    }
+                }
                 (Trigger::Talk(x) | Trigger::Pickup(x) | Trigger::Defeat(x) | Trigger::Locked(x) | Trigger::Broken(x), Ok(v)) => {
                     *x = v;
                     None
@@ -1894,9 +1914,9 @@ fn ev_click(ed: &mut Editor, play: &mut crate::play::Play, field: EvField) {
     }
     commit_ev_typing(ed, play);
     if let EvField::B(k) = field {
-        if picked_event(ed).is_some_and(|(_, e)| matches!(e.actions.get(k), Some(EvAction::Flag { .. } | EvAction::Camera { .. }))) {
+        if picked_event(ed).is_some_and(|(_, e)| matches!(e.actions.get(k), Some(EvAction::Flag { .. } | EvAction::Camera { .. } | EvAction::Spawn { .. }))) {
             event_change(ed, play, |e| match e.actions.get_mut(k) {
-                Some(EvAction::Flag { on, .. }) => *on = !*on,
+                Some(EvAction::Flag { on, .. } | EvAction::Spawn { on, .. }) => *on = !*on,
                 Some(EvAction::Camera { look, .. }) => *look = !*look,
                 _ => {}
             });
@@ -1912,7 +1932,7 @@ fn ev_click(ed: &mut Editor, play: &mut crate::play::Play, field: EvField) {
 /// The name of an added thing by id, for the Inspector ("not found" when there's none).
 fn thing_name(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::AddWindow, id: u32) -> String {
     match ed.edits.pieces.get(&id) {
-        Some(Piece::Added(_) | Piece::Breakable(_) | Piece::Camera(_)) => name_of(ed, play, win, Sel::Piece(id)).0,
+        Some(Piece::Added(_) | Piece::Breakable(_) | Piece::Camera(_) | Piece::Spawner(_)) => name_of(ed, play, win, Sel::Piece(id)).0,
         _ => "not found".to_string(),
     }
 }
@@ -1960,6 +1980,8 @@ fn action_text(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::Ad
         (EvAction::Camera { look, .. }, true) => ((if *look { "at the hero" } else { "fixed" }).to_string(), false),
         (EvAction::Glide { seconds, .. }, true) => (format!("over {seconds} s"), false),
         (EvAction::CameraOff, false) => ("back to the hero's camera".to_string(), true),
+        (EvAction::Spawn { id, .. }, false) => (format!("{id}  {}", thing_name(ed, play, win, *id)), false),
+        (EvAction::Spawn { on, .. }, true) => ((if *on { "starts" } else { "stops" }).to_string(), false),
         (EvAction::Fight(id), false) => match ed.edits.pieces.get(id) {
             Some(Piece::Boss(b)) => (format!("boss fight {id}: {}", crate::play::quests::boss_name(b.fight)), false),
             _ => (format!("boss fight {id} (not found)"), true),
@@ -2038,6 +2060,8 @@ fn test_texts(t: &Test) -> [String; 3] {
             QuestIs::Active => "under way".into(),
             QuestIs::Done => "done".into(),
         }],
+        Test::Alive { id, op, n } => [format!("of {id}"), op.word().into(), n.to_string()],
+        Test::Hp { id, op, n } => [format!("of {id}"), op.word().into(), n.to_string()],
     }
 }
 
@@ -2343,6 +2367,10 @@ pub fn ui_input(
         }
         Hit::CreateHazeZone => {
             crate::level_editor::new_haze_zone(&mut ed, play, &camera);
+            ui.menu = false;
+        }
+        Hit::CreateSpawner => {
+            crate::level_editor::new_spawner(&mut ed, play, &camera, &win);
             ui.menu = false;
         }
         Hit::CreateFall => {
@@ -3122,6 +3150,7 @@ pub fn ui_show(
                             Some(Piece::HazeZone(_)) => "Haze zone (the haze changes while the camera is in it)".to_string(),
                             Some(Piece::Fall(_)) => "Falls (water running down; a look only)".to_string(),
                             Some(Piece::Talk(_)) => "Talk (a conversation with a character: its lines and choices)".to_string(),
+                            Some(Piece::Spawner(_)) => "Enemy spawner (a disc character's copies come in waves, in its area)".to_string(),
                             None => String::new(),
                         },
                         Sel::PathPoint(..) => "A point of a walking path".to_string(),
@@ -3251,6 +3280,8 @@ pub fn ui_show(
                     Some(Piece::Lamp(_)) => "Lamp",
                     Some(Piece::HazeZone(_)) => "Haze zone",
                     Some(Piece::Fall(_)) => "Falls",
+                    Some(Piece::Spawner(_)) => "Enemy spawner",
+                    Some(Piece::Added(_)) => "When it's defeated",
                     _ => "",
                 }
                 .to_string(),
@@ -3449,6 +3480,10 @@ pub fn ui_show(
                 (_, Some(Trigger::Town(n))) if n.is_empty() => ("(type the townsfolk's name)".to_string(), DIM),
                 (_, Some(Trigger::Town(n))) => (n, TEXT),
                 (_, Some(Trigger::Timer(n))) => (format!("timer {n}"), TEXT),
+                (_, Some(Trigger::Cleared { id, wave })) => (
+                    format!("{id}{}  {}", wave.map_or(", any wave".to_string(), |w| format!(", wave {w}")), thing_name(ed, play, &win, id)),
+                    TEXT,
+                ),
                 _ => (String::new(), DIM),
             },
             Txt::TestKind(k) => (event.and_then(|e| e.tests.get(k)).map_or("", |t| TEST_KINDS[test_kind(t)]).to_string(), TEXT),
@@ -3618,7 +3653,7 @@ pub fn ui_show(
             Bit::Check => on == Some(true),
             Bit::Event => event.is_some(),
             Bit::World => ed.selected.is_none() && crate::play::quests::is_user_world(ed.pack),
-            Bit::TargetRow => event.is_some_and(|e| matches!(e.trigger, Trigger::Talk(_) | Trigger::Pickup(_) | Trigger::Defeat(_) | Trigger::Broken(_))),
+            Bit::TargetRow => event.is_some_and(|e| matches!(e.trigger, Trigger::Talk(_) | Trigger::Pickup(_) | Trigger::Defeat(_) | Trigger::Broken(_) | Trigger::Cleared { .. })),
             Bit::TestRow(k) => event.is_some_and(|e| k < e.tests.len()),
             Bit::TestEmpty => event.is_some_and(|e| e.tests.is_empty()),
             Bit::ActRow(k) => event.is_some_and(|e| k < e.actions.len()),
@@ -3642,7 +3677,10 @@ pub fn ui_show(
             Bit::WaterBack => matches!(picked_piece(ed), Some(Piece::Water(w)) if w.deep),
             Bit::Camera => matches!(picked_piece(ed), Some(Piece::Camera(_))),
             Bit::Point => matches!(picked_piece(ed), Some(Piece::Point(_))),
-            Bit::Looks => matches!(picked_piece(ed), Some(Piece::Lamp(_) | Piece::HazeZone(_) | Piece::Fall(_))),
+            Bit::Looks => {
+                matches!(picked_piece(ed), Some(Piece::Lamp(_) | Piece::HazeZone(_) | Piece::Fall(_) | Piece::Spawner(_)))
+                    || matches!(picked_piece(ed), Some(Piece::Added(a)) if matches!(a.thing, Thing::Character { .. }))
+            }
             Bit::FallLook => matches!(picked_piece(ed), Some(Piece::Fall(_))),
             Bit::Paint => matches!(picked_piece(ed), Some(Piece::Paint(_))),
             Bit::Model => picked_model(ed).is_some(),

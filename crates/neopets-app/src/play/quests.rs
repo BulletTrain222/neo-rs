@@ -81,6 +81,8 @@ impl Play {
             }
             Test::Money { op, n } => op.holds(self.state.neopoints, *n),
             Test::Quest { name, is } => self.progress.quest(name) == *is,
+            Test::Alive { id, op, n } => op.holds(self.alive_count(*id), *n),
+            Test::Hp { id, op, n } => op.holds(self.added_hp(*id), *n),
         }
     }
 
@@ -108,6 +110,7 @@ impl Play {
         self.user_chest_step();
         self.user_break_step();
         self.user_timers_step(&mut happened);
+        self.spawner_step(&mut happened);
         self.level_talk_step();
         if !self.world.user_events.is_empty() {
             let feet = self.player.loco.position();
@@ -262,6 +265,13 @@ impl Play {
                         self.edit_go = Some((pack, point));
                     }
                     self.event_queue.clear();
+                }
+            }
+            // A spawner started (it carries on from where it was stopped) or stopped (docs/EDITOR-ROADMAP.md part 28).
+            Do::Spawn { id, on } => {
+                if self.world.user_spawners.contains_key(&id) {
+                    let run = self.world.spawn_runs.entry(id).or_default();
+                    run.on = on && !run.done;
                 }
             }
             // As a level script's Break (SPEC-0048 Level-script breakables): a breakable whole and hittable (state
@@ -979,12 +989,12 @@ impl Play {
             };
             let (Some(region), Ok(ordinal)) = (region, u32::try_from(c.ordinal)) else { continue };
             let place = le::Place { at: c.position, turn: [yaw(c.facing), 0.0, 0.0], size: [1.0; 3] };
-            out.push(le::Piece::Added(le::Added { thing: le::Thing::Character { region, ordinal }, place, hidden: false, walks: None, emerge: None, solid: le::Collide::Own, own: true }));
+            out.push(le::Piece::Added(le::Added { thing: le::Thing::Character { region, ordinal }, place, hidden: false, walks: None, emerge: None, solid: le::Collide::Own, own: true, fight: Default::default() }));
         }
         if let Some(pool) = self.pools.get(&pack) {
             for it in pool.slots.iter().flatten().filter(|i| i.lifetime.is_infinite() && i.price == 0 && !i.reserved) {
                 let place = le::Place { at: it.position, turn: [yaw(it.direction), 0.0, 0.0], size: [1.0; 3] };
-                out.push(le::Piece::Added(le::Added { thing: le::Thing::Item { id: u32::from(it.id) }, place, hidden: false, walks: None, emerge: None, solid: le::Collide::Own, own: false }));
+                out.push(le::Piece::Added(le::Added { thing: le::Thing::Item { id: u32::from(it.id) }, place, hidden: false, walks: None, emerge: None, solid: le::Collide::Own, own: false, fight: Default::default() }));
             }
         }
         out

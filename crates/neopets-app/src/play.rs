@@ -20,6 +20,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
 mod autopilot;
+mod encounter;
 pub mod quests;
 pub(crate) mod race;
 mod riding;
@@ -192,6 +193,11 @@ pub struct World {
     /// The level's conversations (`talk` pieces, docs/EDITOR-ROADMAP.md part 27), and those had this visit (`once`).
     pub user_talks: std::collections::BTreeMap<u32, neopets_sim::level_edit::Talk>,
     pub talks_had: std::collections::BTreeSet<u32>,
+    /// The level's enemy spawners (docs/EDITOR-ROADMAP.md part 28), their state this visit, and the character
+    /// records they copy, by (region, record).
+    pub user_spawners: std::collections::BTreeMap<u32, neopets_sim::level_edit::Spawner>,
+    pub spawn_runs: std::collections::BTreeMap<u32, encounter::SpawnRun>,
+    pub spawn_kits: HashMap<(u32, u32), encounter::Kit>,
     pub event_run: neopets_sim::level_edit::EventRun,
     /// The level editor's entry points here, by id (where a `go` action puts the hero).
     pub user_points: std::collections::BTreeMap<u32, neopets_sim::level_edit::Place>,
@@ -432,6 +438,9 @@ impl World {
             user_events: Default::default(),
             user_talks: Default::default(),
             talks_had: Default::default(),
+            user_spawners: Default::default(),
+            spawn_runs: Default::default(),
+            spawn_kits: Default::default(),
             event_run: Default::default(),
             user_points: Default::default(),
             user_paths: Default::default(),
@@ -601,6 +610,9 @@ impl World {
             user_events: Default::default(),
             user_talks: Default::default(),
             talks_had: Default::default(),
+            user_spawners: Default::default(),
+            spawn_runs: Default::default(),
+            spawn_kits: Default::default(),
             event_run: Default::default(),
             user_points: Default::default(),
             user_paths: Default::default(),
@@ -1163,12 +1175,13 @@ impl World {
         self.ambient_counters.resize(self.ambients.len(), 0);
         self.user_events = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Event(e) = p { Some((id, e.clone())) } else { None }).collect();
         self.user_talks = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Talk(t) = p { Some((id, t.clone())) } else { None }).collect();
+        self.user_spawners = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Spawner(x) = p { Some((id, x.clone())) } else { None }).collect();
         self.added = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Added(a) = p { Some((id, a.clone())) } else { None }).collect();
         // The boss pieces: each boss stands as an added character of its own record (play/quests.rs).
         self.user_bosses = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Boss(b) = p { Some((id, *b)) } else { None }).collect();
         for (&id, b) in &self.user_bosses {
             if let Some(thing) = quests::boss_look(b.fight) {
-                self.added.insert(id, neopets_sim::level_edit::Added { thing, place: b.place, hidden: b.hidden, walks: None, emerge: None, own: false, solid: neopets_sim::level_edit::Collide::Own });
+                self.added.insert(id, neopets_sim::level_edit::Added { thing, place: b.place, hidden: b.hidden, walks: None, emerge: None, own: false, fight: Default::default(), solid: neopets_sim::level_edit::Collide::Own });
             }
         }
         self.user_level = edits.level.clone();
@@ -2880,6 +2893,8 @@ pub struct Play {
     /// Triangle's) in place of "Yes" and "No".
     pub talk_run: Option<quests::TalkRun>,
     pub choice_labels: Option<(Vec<u8>, Vec<u8>)>,
+    /// The spawners' enemies standing, with their world and spawner (their drops when they fall).
+    spawned_by: HashMap<u64, (u32, u32)>,
     /// Ticks left of a `wait` action.
     event_wait: u32,
     /// A user's door being taken: where it goes and the dark passes so far (play/quests.rs).
@@ -3778,6 +3793,7 @@ impl Play {
             land_trip: None,
             talk_run: None,
             choice_labels: None,
+            spawned_by: HashMap::new(),
             event_wait: 0,
             door_trip: None,
             load_trip: None,
@@ -12512,6 +12528,10 @@ impl Play {
         }
         if slot == EDIT_SLOT {
             self.added_loaded(pack, region, loaded);
+            return;
+        }
+        if slot == encounter::SPAWN_SLOT {
+            self.spawn_kit_loaded(pack, region, loaded);
             return;
         }
         if slot == GLADE_SLOT {
@@ -27290,6 +27310,10 @@ impl Play {
         let mut want: HashMap<(u32, u32), (Thing, neopets_sim::level_edit::Place)> = HashMap::new();
         for w in [Some(&self.world), self.other.as_ref()].into_iter().flatten() {
             for (&id, a) in &w.added {
+                // One that stays defeated, defeated in this game, isn't brought again.
+                if a.fight.stays && self.progress.dead.contains(&(w.land_of.unwrap_or(w.pack), id)) {
+                    continue;
+                }
                 if !a.hidden && !matches!(a.thing, Thing::Model { .. } | Thing::Scenery { .. } | Thing::SceneryNear { .. }) {
                     want.insert((w.pack, id), (a.thing.clone(), a.place));
                 }
@@ -27301,14 +27325,30 @@ impl Play {
         // Defeated: an enemy the game's own dead test calls dead (a corpse, or one lying until it rises again, as the
         // level scripts' watches see it), or a boss its own controller has beaten (as the developer menu's boss box
         // tells it), told once a fall.
+        let mut fell = Vec::new();
         for (key, state) in &self.added_here {
             if let AddedState::Here(Thing::Character { .. }, handle, _) = state {
                 let down = !standing.contains(key)
                     && self.characters.iter().find(|c| c.id == *handle).is_some_and(|c| c.dying.is_some() || c.enemy.as_ref().is_some_and(|e| e.is_dead()) || Self::boss_beaten(c) == Some(true));
                 if !down {
                     self.added_down.remove(handle);
-                } else if self.added_down.insert(*handle) && key.0 == self.world.pack {
-                    self.happened.push(neopets_sim::level_edit::Happening::Defeat(key.1));
+                } else if self.added_down.insert(*handle) {
+                    fell.push((*key, *handle));
+                    if key.0 == self.world.pack {
+                        self.happened.push(neopets_sim::level_edit::Happening::Defeat(key.1));
+                    }
+                }
+            }
+        }
+        // What each drops where it fell, and its kill memory (docs/EDITOR-ROADMAP.md part 28).
+        for ((pack, id), handle) in fell {
+            let fight = [&self.world].into_iter().chain(self.other.as_ref()).find(|w| w.pack == pack).and_then(|w| w.added.get(&id)).map(|a| a.fight.clone());
+            let at = self.characters.iter().find(|c| c.id == handle).map(|c| c.position);
+            if let (Some(f), Some(at)) = (fight, at) {
+                self.fight_fall(pack, at, &f);
+                if f.stays {
+                    let memory = self.memory_pack(pack);
+                    self.progress.dead.insert((memory, id));
                 }
             }
         }
@@ -27458,6 +27498,10 @@ impl Play {
                 pl.words = [u32::MAX, 0, 0, 0, 0, 0, 0, 0];
                 pl.alarm = 0xFF;
                 pl.drop = -1;
+            }
+            // Its alarm group, the user's (docs/EDITOR-ROADMAP.md part 28).
+            if let Some(g) = [&self.world].into_iter().chain(self.other.as_ref()).find(|w| w.pack == pack).and_then(|w| w.added.get(&key.1)?.fight.alarm) {
+                pl.alarm = g;
             }
             // An enemy given a path patrols along it (its own state 6: it leaves the route to fight, then goes back);
             // the others walk it by `path_walk_step`.

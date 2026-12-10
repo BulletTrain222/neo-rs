@@ -50,7 +50,7 @@ Status: built 2026-12-09 (docs/LEVEL-EDITOR.md part 27: `talk` and `node` lines,
 - **Checked by:** a script that talks, picks each choice, and checks the flag, value or item each one gives.
 
 ### 28. Enemy encounters (gameplay)
-Status: to do.
+Status: built 2026-12-09 (docs/LEVEL-EDITOR.md part 28: `spawner` with waves, the FIGHT words on spawners and added characters, `cleared`, `alive`, `hp`, `spawn`, the kill memory). Not verified: the alarm group in play, the kill memory through a real save, the game's limit on active enemies with many spawned.
 
 - **Spawners and waves:** a `spawner` piece with counts, delay, an area and a most-alive-at-once (SPEC-0029 B14/B31, summon by key, SetMaxActiveAI).
 - **Per enemy:**

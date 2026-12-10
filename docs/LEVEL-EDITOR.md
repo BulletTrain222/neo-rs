@@ -655,7 +655,28 @@ names a piece. `music KEY` (a user's world) is a disc world's music record's key
    list of three; the item and values each choice gives), pictures of both kinds of choice and of the Talk section,
    an editor script that made and typed one; scripts/scenarios.py "conversation of the level editor's". Not
    verified: the emotes seen playing; `once` on a talk; `talk town`; a talk's tests in play.
-28. **Later:** the roadmap's parts 28 to 58 (approved 2026-12-09) are in docs/EDITOR-ROADMAP.md.
+28. **Enemy encounters** (roadmap part 28, built 2026-12-09; this build's own, its enemies the game's own characters).
+   - **The pieces:** `spawner ID character REGION RECORD [count N] [alive M] [every S] [waves W] [rest S] [off]
+     [FIGHT] at ... size ...` (3 to a wave, all standing at once, 2 s apart, 1 wave, 3 s between waves, a 10 by 4 by
+     10 box when left out). FIGHT, on a spawner or an added character: `drop ITEM [CHANCE]` (again for more),
+     `money N`, `alarm G`, `stays`. The trigger `cleared ID [WAVE]`, the tests `alive ID OP N` and `hp ID OP N`, and
+     the action `spawn ID [off]`.
+   - **In the game:** walking into the box starts it (once a visit; `off`: only `spawn ID`); its record's copies
+     come at random places in the box, on the ground, and straight at the hero, one each `every` seconds while
+     fewer than `alive` stand. A wave all down sets off `cleared`, and the next comes after `rest`. Each fallen
+     enemy drops its items (each by its chance) and its NeoPoints as coins where it fell. `stays`: an added
+     character defeated, or a spawner's last wave cleared, is gone for good in that saved game (kept in the
+     progress file as `dead WORLD ID`).
+   - **The editor:** the + menu's "Enemy spawner"; the Inspector's Settings (a spawner's whole line after its id,
+     typed) and "When it's defeated" (an added character's FIGHT words); "Wave cleared" on the trigger button, the
+     test kinds Alive and HP, and the action Spawn. The script command `god` for watching a fight.
+   - **The checker:** `cleared`, `spawn` and `alive` name a spawner (`alive` may name an added character), `hp` an
+     added character; a wave the spawner doesn't have is a warning; `--level-check` checks the record and the items.
+   Verified: scripts/scenarios.py "an arena of the user's" (three waves cleared in turn with their drops, the events
+   and the `alive` test, and nothing back after leaving and returning), a trace of `spawn` and `spawn off`, pictures
+   in the editor and in play. Not verified: the alarm group in play; the kill memory through a real save; many
+   spawned at once against the game's own limit on active enemies.
+29. **Later:** the roadmap's parts 29 to 58 (approved 2026-12-09) are in docs/EDITOR-ROADMAP.md.
 
 ## Toward the whole game
 

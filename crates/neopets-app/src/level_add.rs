@@ -442,6 +442,14 @@ impl AddWindow {
         }
     }
 
+    /// The first enemy the characters list has (what a new enemy spawner brings), as (region, record).
+    pub(crate) fn first_enemy(&self) -> Option<(u32, u32)> {
+        self.lists[0].iter().find(|e| e.group == Some(Group::Enemy)).and_then(|e| match e.thing {
+            Thing::Character { region, ordinal } => Some((region, ordinal)),
+            _ => None,
+        })
+    }
+
     /// The name the Project gives a thing (the Hierarchy's names for the things added).
     pub(crate) fn name_of(&self, t: &Thing) -> Option<&str> {
         let list = match t {

@@ -789,6 +789,8 @@ impl Editor {
                         Trigger::When => "when its tests come true".to_string(),
                         Trigger::Timer(n) => format!("when timer {n} runs out"),
                         Trigger::Broken(t) => format!("when breakable {t} breaks"),
+                        Trigger::Cleared { id: t, wave: None } => format!("when a wave of spawner {t} is cleared"),
+                        Trigger::Cleared { id: t, wave: Some(w) } => format!("when wave {w} of spawner {t} is cleared"),
                     };
                     let once = match e.once {
                         Once::Always => "",
@@ -956,6 +958,19 @@ impl Editor {
                     p.place.size[0],
                     p.place.size[2],
                     p.place.size[1]
+                ),
+                Some(Piece::Spawner(x)) => format!(
+                    "Enemy spawner {id}: record {} of region {}, {} wave{} of {}{}, one each {} s{}; {}. Walking into its box starts it{}.",
+                    x.ordinal,
+                    x.region,
+                    x.waves,
+                    if x.waves == 1 { "" } else { "s" },
+                    x.count,
+                    x.alive.map_or(String::new(), |a| format!(" ({a} at once)")),
+                    x.every,
+                    if x.waves > 1 { format!(", {} s between waves", x.rest) } else { String::new() },
+                    if x.fight == neopets_sim::level_edit::Fight::default() { "they drop nothing".to_string() } else { format!("each falls with:{}", neopets_sim::level_edit::fight_text(&x.fight)) },
+                    if x.off { " (it's off: a spawn action starts it)" } else { "" }
                 ),
                 Some(Piece::Talk(t)) => format!(
                     "Talk {id}: a conversation with {}, {} lines. Its tests (if TEST and TEST) are typed in the level file.",
@@ -1393,6 +1408,7 @@ fn duplicate(ed: &mut Editor, play: &mut crate::play::Play) {
         Piece::Boss(_) => 4.0,
         Piece::Paint(p) => p.place.size[0],
         Piece::Talk(_) => 2.0,
+        Piece::Spawner(x) => x.place.size[0],
     };
     {
         let place = piece.place_mut();
@@ -1703,7 +1719,7 @@ pub(crate) fn add_thing(ed: &mut Editor, play: &mut crate::play::Play, camera: &
     }
     let id = ed.edits.next_id();
     ed.change(play, |e| {
-        e.pieces.insert(id, Piece::Added(Added { thing, place, hidden: false, walks: None, emerge: None, own: false, solid: neopets_sim::level_edit::Collide::Own }));
+        e.pieces.insert(id, Piece::Added(Added { thing, place, hidden: false, walks: None, emerge: None, own: false, fight: Default::default(), solid: neopets_sim::level_edit::Collide::Own }));
     });
     ed.pick_only(Sel::Piece(id));
     ed.say(format!("{name} added ({id})"));
@@ -2315,7 +2331,7 @@ fn chain_text(edits: &neopets_sim::level_edit::Edits, id: u32, after: Option<u32
 }
 
 /// What sets an event off, in the order the Inspector's button steps through them.
-pub(crate) const TRIGGERS: [&str; 11] = ["Walk in (box)", "Walk in (cylinder)", "Talk to", "Talk to townsfolk", "Pick up", "Defeat", "Chest locked", "Enter world", "Tests come true", "Timer runs out", "Breakable broken"];
+pub(crate) const TRIGGERS: [&str; 12] = ["Walk in (box)", "Walk in (cylinder)", "Talk to", "Talk to townsfolk", "Pick up", "Defeat", "Chest locked", "Enter world", "Tests come true", "Timer runs out", "Breakable broken", "Wave cleared"];
 
 /// The trigger button's position for an event.
 pub(crate) fn trigger_index(e: &Event) -> usize {
@@ -2331,6 +2347,7 @@ pub(crate) fn trigger_index(e: &Event) -> usize {
         Trigger::When => 8,
         Trigger::Timer(_) => 9,
         Trigger::Broken(_) => 10,
+        Trigger::Cleared { .. } => 11,
     }
 }
 
@@ -2358,6 +2375,8 @@ pub(crate) fn set_trigger(ed: &Editor, e: &mut Event, k: usize) {
         8 => Trigger::When,
         // A broken event names the breakable it named, else the level's last (the end of a chain, if any).
         10 => Trigger::Broken(target.filter(|t| matches!(ed.edits.pieces.get(t), Some(Piece::Breakable(_)))).unwrap_or_else(|| last_breakable(ed))),
+        // A wave cleared names the level's first spawner, any wave.
+        11 => Trigger::Cleared { id: first_spawner(ed), wave: None },
         // The first timer the file starts, else "clock".
         _ => Trigger::Timer(
             ed.edits
@@ -2503,6 +2522,7 @@ pub(crate) enum DoKind {
     Anim,
     Fight,
     Break,
+    Spawn,
 }
 
 impl DoKind {
@@ -2541,6 +2561,7 @@ impl DoKind {
         DoKind::Anim,
         DoKind::Fight,
         DoKind::Break,
+        DoKind::Spawn,
     ];
 
     pub(crate) fn of(a: &EvAction) -> DoKind {
@@ -2579,6 +2600,7 @@ impl DoKind {
             EvAction::Anim { .. } => DoKind::Anim,
             EvAction::Fight(_) => DoKind::Fight,
             EvAction::Break(_) => DoKind::Break,
+            EvAction::Spawn { .. } => DoKind::Spawn,
         }
     }
 
@@ -2618,6 +2640,7 @@ impl DoKind {
             DoKind::Anim => "Animation",
             DoKind::Fight => "Fight",
             DoKind::Break => "Break",
+            DoKind::Spawn => "Spawn",
         }
     }
 
@@ -2701,7 +2724,44 @@ fn new_action(ed: &Editor, kind: DoKind) -> EvAction {
         DoKind::Ride => EvAction::Ride { path, seconds: 4.0, up: neopets_sim::level_edit::RIDE_UP, look: false },
         DoKind::Fight => EvAction::Fight(ed.edits.pieces.iter().find(|(_, p)| matches!(p, Piece::Boss(_))).map_or(0, |(id, _)| *id)),
         DoKind::Break => EvAction::Break(first_breakable(ed)),
+        DoKind::Spawn => EvAction::Spawn { id: first_spawner(ed), on: true },
     }
+}
+
+/// The level's first enemy spawner's id (0 when it has none).
+pub(crate) fn first_spawner(ed: &Editor) -> u32 {
+    ed.edits.pieces.iter().find(|(_, p)| matches!(p, Piece::Spawner(_))).map_or(0, |(id, _)| *id)
+}
+
+/// A new enemy spawner ahead of the camera, 10 by 4 by 10 on the floor: one wave of three of the first enemy the
+/// Add window lists (the Inspector's Settings change it).
+pub(crate) fn new_spawner(ed: &mut Editor, play: &mut crate::play::Play, camera: &Transform, win: &crate::level_add::AddWindow) {
+    let (at, _) = spot_ahead(ed, play, camera, None);
+    let Some((region, ordinal)) = win.first_enemy() else {
+        ed.say("No enemy to bring: open the Add window's Characters once so its list is read");
+        return;
+    };
+    let place = Place { at, turn: [0.0; 3], size: neopets_sim::level_edit::SPAWN_SIZE };
+    let id = ed.edits.next_id();
+    ed.change(play, |e| {
+        e.pieces.insert(
+            id,
+            Piece::Spawner(neopets_sim::level_edit::Spawner {
+                region,
+                ordinal,
+                place,
+                count: neopets_sim::level_edit::SPAWN_COUNT,
+                alive: None,
+                every: neopets_sim::level_edit::SPAWN_EVERY,
+                waves: 1,
+                rest: neopets_sim::level_edit::SPAWN_REST,
+                off: false,
+                fight: Default::default(),
+            }),
+        );
+    });
+    ed.pick_only(Sel::Piece(id));
+    ed.say(format!("Enemy spawner {id} added: walking into its box brings 3 of record {ordinal} of region {region} (the Inspector's Settings: character, count, waves, drops)"));
 }
 
 /// How a value of an action or a test is typed: words (anything, kept as typed), a name (a quest value's), a whole
@@ -2755,6 +2815,7 @@ pub(crate) fn action_field(a: &EvAction, second: bool) -> Option<(String, Typed)
         (EvAction::Move { id, .. }, false) => (id.to_string(), Count),
         (EvAction::Ride { path, .. }, false) => (path.to_string(), Count),
         (EvAction::Break(id), false) => (id.to_string(), Count),
+        (EvAction::Spawn { id, .. }, false) => (id.to_string(), Count),
         (EvAction::Ride { seconds, up, look, .. }, true) => (format!("{seconds} up {up}{}", if *look { " look" } else { "" }), Words),
         (EvAction::Move { point, seconds, wait, .. }, true) => (format!("{point} {seconds}{}", if *wait { " wait" } else { "" }), Words),
         _ => return None,
@@ -2871,6 +2932,7 @@ pub(crate) fn set_action_field(a: &mut EvAction, second: bool, text: &str) -> Re
         (EvAction::Move { id, .. }, false) => *id = n(),
         (EvAction::Ride { path, .. }, false) => *path = n(),
         (EvAction::Break(id), false) => *id = n(),
+        (EvAction::Spawn { id, .. }, false) => *id = n(),
         // The seconds, then `up H` and `look` if wanted.
         (EvAction::Ride { seconds, up, look, .. }, true) => {
             let w: Vec<&str> = v.split_whitespace().collect();
@@ -2899,7 +2961,7 @@ pub(crate) fn set_action_field(a: &mut EvAction, second: bool, text: &str) -> Re
 }
 
 /// What a test checks, in the order the Inspector's button steps through them.
-pub(crate) const TEST_KINDS: [&str; 5] = ["Flag", "Value", "Item", "NP", "Quest"];
+pub(crate) const TEST_KINDS: [&str; 7] = ["Flag", "Value", "Item", "NP", "Quest", "Alive", "HP"];
 
 pub(crate) fn test_kind(t: &Test) -> usize {
     match t {
@@ -2908,6 +2970,8 @@ pub(crate) fn test_kind(t: &Test) -> usize {
         Test::Item { .. } => 2,
         Test::Money { .. } => 3,
         Test::Quest { .. } => 4,
+        Test::Alive { .. } => 5,
+        Test::Hp { .. } => 6,
     }
 }
 
@@ -2919,6 +2983,13 @@ pub(crate) fn new_test(ed: &Editor, k: usize) -> Test {
         1 => Test::Value { name: "count".into(), op: Op::Ge, n: 1 },
         2 => Test::Item { id: 1, op: Op::Ge, n: 1 },
         3 => Test::Money { op: Op::Ge, n: 10 },
+        // None of the level's first spawner's enemies standing; the first added character's health above 0.
+        5 => Test::Alive { id: first_spawner(ed), op: Op::Eq, n: 0 },
+        6 => Test::Hp {
+            id: ed.edits.pieces.iter().find(|(_, p)| matches!(p, Piece::Added(a) if matches!(a.thing, neopets_sim::level_edit::Thing::Character { .. }))).map_or(0, |(id, _)| *id),
+            op: Op::Gt,
+            n: 0,
+        },
         _ => {
             // On an event that starts the quest itself (a quest giver's talk) the test wants it not started yet.
             let name = last_quest(ed);
@@ -2936,8 +3007,9 @@ pub(crate) fn test_field(t: &Test, second: bool) -> Option<(String, Typed)> {
         (Test::Flag { flag, .. }, false) => (flag.to_string(), Count),
         (Test::Value { name, .. }, false) => (name.clone(), Name),
         (Test::Item { id, .. }, false) => (id.to_string(), Count),
-        (Test::Value { n, .. } | Test::Item { n, .. } | Test::Money { n, .. }, true) => (n.to_string(), Signed),
+        (Test::Value { n, .. } | Test::Item { n, .. } | Test::Money { n, .. } | Test::Alive { n, .. } | Test::Hp { n, .. }, true) => (n.to_string(), Signed),
         (Test::Quest { name, .. }, false) => (name.clone(), Words),
+        (Test::Alive { id, .. } | Test::Hp { id, .. }, false) => (id.to_string(), Count),
         _ => return None,
     })
 }
@@ -2949,7 +3021,8 @@ pub(crate) fn set_test_field(t: &mut Test, second: bool, text: &str) -> Result<(
         (Test::Flag { flag, .. }, false) => *flag = v.parse().unwrap_or(0),
         (Test::Value { name, .. } | Test::Quest { name, .. }, false) => *name = v,
         (Test::Item { id, .. }, false) => *id = v.parse().unwrap_or(0),
-        (Test::Value { n, .. } | Test::Item { n, .. } | Test::Money { n, .. }, true) => *n = v.parse().unwrap_or(0),
+        (Test::Value { n, .. } | Test::Item { n, .. } | Test::Money { n, .. } | Test::Alive { n, .. } | Test::Hp { n, .. }, true) => *n = v.parse().unwrap_or(0),
+        (Test::Alive { id, .. } | Test::Hp { id, .. }, false) => *id = v.parse().unwrap_or(0),
         _ => {}
     }
     Ok(())
@@ -2967,7 +3040,7 @@ pub(crate) fn test_switch(t: &mut Test) {
                 QuestIs::Done => QuestIs::New,
             }
         }
-        Test::Value { op, .. } | Test::Item { op, .. } | Test::Money { op, .. } => {
+        Test::Value { op, .. } | Test::Item { op, .. } | Test::Money { op, .. } | Test::Alive { op, .. } | Test::Hp { op, .. } => {
             let i = Op::ALL.iter().position(|o| o == op).unwrap_or(0);
             *op = Op::ALL[(i + 1) % Op::ALL.len()];
         }
@@ -3301,8 +3374,9 @@ fn piece_edges(p: &Piece, play: &crate::play::Play) -> Vec<(Vec3, Vec3)> {
             }
             v
         }
-        Piece::HazeZone(z) => {
+        Piece::HazeZone(neopets_sim::level_edit::HazeZone { place: z, .. }) | Piece::Spawner(neopets_sim::level_edit::Spawner { place: z, .. }) => {
             // Its box.
+            let z = neopets_sim::level_edit::HazeZone { place: *z, haze: neopets_sim::level_edit::Haze::Off, fade: 0.0, hero: false };
             let [w, h, d] = z.place.size;
             let pt = |x: f32, y: f32, z0: f32| Vec3::from(z.place.point([x, y, z0]));
             let c: [Vec3; 8] = std::array::from_fn(|i| pt(if i & 1 != 0 { w / 2.0 } else { -w / 2.0 }, if i & 2 != 0 { h } else { 0.0 }, if i & 4 != 0 { d / 2.0 } else { -d / 2.0 }));
@@ -3654,6 +3728,7 @@ pub fn editor_mouse(
             }
             ["lamp"] => new_lamp(&mut ed, play, cam_t),
             ["hazezone"] => new_haze_zone(&mut ed, play, cam_t),
+            ["spawner"] => new_spawner(&mut ed, play, cam_t, &win),
             ["fall"] => new_fall(&mut ed, play, cam_t),
             // The picked lamp's, haze zone's or fall's settings, as the Inspector takes them typed.
             ["settings", rest @ ..] => {
@@ -4364,6 +4439,7 @@ pub fn editor_draw(ed: Res<Editor>, play: Option<Res<PlayState>>, mut gizmos: Gi
             Piece::Lamp(l) => Color::srgb_u8(l.colour[0], l.colour[1], l.colour[2]),
             Piece::HazeZone(_) => HAZE_COLOR,
             Piece::Fall(_) => WATER_COLOR,
+            Piece::Spawner(_) => GAME_COLOR,
             _ => EVENT_COLOR,
         };
         for (a, b) in piece_edges(p, play) {
@@ -4972,6 +5048,11 @@ pub fn editor_script(
         }
         // Every enemy and boss of the world defeated (the developer menu's), and how a boss fight stands.
         ["defeat"] => println!("script: defeat: {} acted on in world {}", play.dev_kill_enemies(), play.world.pack),
+        // The developer menu's god mode (the hero takes no harm), turned over.
+        ["god"] => {
+            play.cheats.god = !play.cheats.god;
+            println!("script: god mode {}", if play.cheats.god { "on" } else { "off" });
+        }
         ["fight"] => println!("script: {}", play.fight_report()),
         ["lights"] => println!("script: hero lights {}", play.light_summary()),
         // The hero put on a spot, facing +z (for checks at places he can't walk to quickly).

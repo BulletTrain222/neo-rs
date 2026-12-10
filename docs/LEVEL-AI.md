@@ -199,6 +199,20 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
   `look PACK`: disc world PACK's water (`--level-catalog water`), else this build's own white water. `sound`: a
   looping sound at its middle, as a point's (`--level-catalog ambience`). It is a look only: put `water` at its foot
   and a `solid` behind it.
+- `spawner ID character REGION RECORD [count N] [alive M] [every S] [waves W] [rest S] [off] [FIGHT] at X Y Z turn YAW 0 0 size W H D`:
+  enemies that come in waves (`--level-catalog character enemy` lists them). When the hero first walks into the box
+  each visit (`off`: only when a `spawn ID` action starts it), copies of the character come at random places in it,
+  on the ground: one each `every` S seconds (2 when left out; 0.1 to 60), `count` N to a wave (3; 1 to 50), no more
+  than `alive` M standing at once (all of the wave when left out; 1 to 15). Once a wave is all down, the next comes
+  after `rest` S seconds (3; 0 to 600), `waves` W in all (1; 1 to 20). They come straight at the hero. The box is 10 by 4 by 10 when `size` is
+  left out. Once it has started it carries on wherever the hero goes in the world. FIGHT: the words below, for each
+  of its enemies; with `stays`, once all its waves are cleared it never starts again in this saved game.
+- What an enemy drops and keeps when it falls, the FIGHT words, on a spawner's line or an added character's (after
+  `own`, before `hide`): `drop ITEM [CHANCE]` (again for more: each item falls where it fell, CHANCE in a hundred,
+  always when left out), `money N` (NeoPoints, falling as the game's coins; at most 10000), `alarm G` (its alarm group,
+  0 to 254: when one of a group sees the hero, the others of the group wake too, as the game's own enemies do) and
+  `stays` (an added character: once defeated it is gone for good in this saved game). Example:
+  `add 4 character 754 0 at 9 0 -6 drop 52 money 5 stays`.
 - `name ID "Name"` (after the piece's line): the piece's name in the editor.
 
 ### Events
@@ -219,6 +233,8 @@ Triggers (what sets it off):
 - `enter`: the hero comes into the world.
 - `when`: its tests come true (it runs again only after they stop holding).
 - `timer NAME`: timer NAME runs out (a `timer` action starts it).
+- `cleared ID [WAVE]`: a wave of spawner ID is all down (with WAVE, from 1: only that wave). The last wave's
+  `cleared` is the fight's end.
 
 `once`: the first time each visit; `once ever`: the first time in the saved game. Left out: every time.
 
@@ -228,6 +244,8 @@ Tests (all must hold):
 - `item ITEM OP N`: how many of an item the hero carries.
 - `money OP N`: the hero's NeoPoints.
 - `quest "Name" new|active|done`.
+- `alive ID OP N`: how many of spawner ID's enemies stand now (an added character: 1 while it stands, 0 once down).
+- `hp ID OP N`: added character ID's health (0 once it is down or gone).
 
 Actions (in order):
 - `text "Words"`: a text box. `say "Who" "Words"`: with a speaker. `{NAME}` in the words shows value NAME.
@@ -272,6 +290,9 @@ Actions (in order):
   `anims ID` lists the ones a character has; try them. The hero's loop lasts at most 10 minutes.
 - `break ID`: added breakable ID breaks, as the game's scripts break theirs (its pieces, drop and sound, no push),
   if it stands whole; a chain's stage that hasn't shown yet is left alone.
+- `spawn ID`, `spawn ID off`: spawner ID starts (as when the hero walks in; one stopped carries on where it was), or
+  stops bringing more (those standing stay; its wave isn't counted cleared until it is started again). One whose
+  waves are cleared doesn't start again.
 - `ride PATH SECONDS [up H] [look]`: the camera rides along path PATH from its first point to its last (round a
   loop) over SECONDS, H above it (2 if left out), facing the way it goes, or at the hero with `look`; the next
   actions wait until it ends. `camera off` gives the hero's camera back.
@@ -389,6 +410,14 @@ node 2 6 "Hector" "Green it is." do set colour 2
 node 2 7 "Hector" "Blue it is." do set colour 3
 ```
 
+An arena: three waves of skeletons when the hero walks in, a reward when the last is down, and not again.
+
+```text
+spawner 10 character 754 0 count 3 alive 2 waves 3 drop 50 25 money 20 stays at 0 0 30 size 20 4 20
+event 11 cleared 10 do counter waves "Waves" of 3; add waves 1
+event 12 cleared 10 3 do counter waves off; text "The arena is clear!"; give 52 1
+```
+
 ## Scripts
 
 `--level-script FILE` starts the game (in a hidden window, unless `--show`) and runs FILE's commands, one a line,
@@ -426,7 +455,8 @@ ends a moment after the last command (or at `quit`). Pictures are PNG files; lin
 - `sounds`: prints the area sound bank and each point's looping sound, playing or not (a hidden window's sound is
   off, so use `--show` to hear them start).
 - `defeat`: every enemy and boss of the current world is defeated at once (the developer menu's defeat, to try a
-  fight's ending and a `defeat` event without fighting it). `fight`: prints whether a boss fight is going on, and
+  fight's ending and a `defeat` event without fighting it). `god`: the hero takes no harm (again: he does), to
+  watch a fight without the game ending. `fight`: prints whether a boss fight is going on, and
   how it stands.
 - `townsfolk`: prints the current world's own characters, each as `townsfolk "NAME" at X Y Z` (the names
   `talk town` takes; streamed-in characters show here but not in the catalogue).

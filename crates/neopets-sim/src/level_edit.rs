@@ -146,6 +146,70 @@ pub struct Added {
     /// behaviour, talk, alarm and drop are kept (an added character otherwise stands, with none of them). What a
     /// world's import writes for the characters it brings.
     pub own: bool,
+    /// What a character drops and keeps when it is defeated (part 28).
+    pub fight: Fight,
+}
+
+/// An enemy's drops, alarm group and kill memory (docs/EDITOR-ROADMAP.md part 28): the words `drop ITEM [CHANCE]`
+/// (again for more), `money N`, `alarm G` and `stays` on an added character's or a spawner's line.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Fight {
+    /// Items dropped where it falls, each with its chance in percent (100: always), rolled at the fall.
+    pub drops: Vec<(u32, u8)>,
+    /// NeoPoints dropped where it falls, as the game's coins.
+    pub money: u32,
+    /// Its alarm group (SPEC-0038 Behavior 3: an enemy that sees the hero wakes the others of its group).
+    pub alarm: Option<u8>,
+    /// Once defeated it stays gone, in this saved game (a spawner: once its waves are cleared it never starts again).
+    pub stays: bool,
+}
+
+/// The most NeoPoints a fall drops.
+pub const FIGHT_MONEY: u32 = 10_000;
+
+/// Enemies that come in waves (docs/EDITOR-ROADMAP.md part 28): copies of a disc character record brought in at
+/// random places in its area (`place`: a box, `at` its bottom's middle), one each `every` seconds, `count` in a wave,
+/// no more than `alive` standing at once; once a wave is all defeated the next comes after `rest` seconds. It starts
+/// when the hero walks into its area, or (`off`) only with a `spawn ID` action. Its enemies come at the hero.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Spawner {
+    pub region: u32,
+    pub ordinal: u32,
+    pub place: Place,
+    pub count: u32,
+    /// None: the whole wave may stand at once.
+    pub alive: Option<u32>,
+    pub every: f32,
+    pub waves: u32,
+    pub rest: f32,
+    pub off: bool,
+    pub fight: Fight,
+}
+
+/// A spawner's defaults, and the ranges each setting may take.
+pub const SPAWN_COUNT: u32 = 3;
+pub const SPAWN_COUNTS: (u32, u32) = (1, 50);
+/// No more than 15 stand at once (the game's block of characters holds 15, SPEC-0006 Blocks).
+pub const SPAWN_ALIVE: (u32, u32) = (1, 15);
+pub const SPAWN_EVERY: f32 = 2.0;
+pub const SPAWN_EVERIES: (f32, f32) = (0.1, 60.0);
+pub const SPAWN_WAVES: (u32, u32) = (1, 20);
+pub const SPAWN_REST: f32 = 3.0;
+pub const SPAWN_RESTS: (f32, f32) = (0.0, 600.0);
+pub const SPAWN_SIZE: [f32; 3] = [10.0, 4.0, 10.0];
+
+impl Spawner {
+    /// Whether a world point is inside its area.
+    pub fn contains(&self, p: Vec3) -> bool {
+        let l = self.place.local(p);
+        let [w, h, d] = self.place.size;
+        l[0].abs() <= w * 0.5 && (-EVENT_FLOOR_SLACK..=h).contains(&l[1]) && l[2].abs() <= d * 0.5
+    }
+
+    /// How many may stand at once.
+    pub fn most(&self) -> u32 {
+        self.alive.unwrap_or(self.count).min(self.count).max(1)
+    }
 }
 
 /// What stops the hero at an added model or scenery copy (this build's own setting; the level editor's Inspector
@@ -292,6 +356,8 @@ pub enum Trigger {
     Timer(String),
     /// An added breakable breaks (by a hit, a blast, its chain or a `break` action), by its id.
     Broken(u32),
+    /// A spawner's wave is all defeated: any wave, or (`wave`) that one, from 1.
+    Cleared { id: u32, wave: Option<u32> },
 }
 
 /// How often an event runs.
@@ -378,6 +444,10 @@ pub enum Test {
     Money { op: Op, n: i32 },
     /// Where a quest stands.
     Quest { name: String, is: QuestIs },
+    /// How many of a spawner's enemies stand now (an added character: 1 while it stands, else 0).
+    Alive { id: u32, op: Op, n: i32 },
+    /// An added character's health (0 once it is down or gone).
+    Hp { id: u32, op: Op, n: i32 },
 }
 
 /// What an event does, in order.
@@ -461,6 +531,8 @@ pub enum Action {
     /// stands whole and can be hit (state 1), with its pieces, its drop and its cue but no push; one waiting in a
     /// chain (`after`) is left alone.
     Break(u32),
+    /// A spawner starts (as when the hero walks in), or (`on` false) stops bringing more.
+    Spawn { id: u32, on: bool },
 }
 
 /// How high a `ride` camera goes above its path when the file doesn't say.
@@ -657,6 +729,7 @@ pub enum Piece {
     Fall(Fall),
     Paint(Paint),
     Talk(Talk),
+    Spawner(Spawner),
 }
 
 impl Piece {
@@ -682,6 +755,7 @@ impl Piece {
             Piece::Fall(x) => &x.place,
             Piece::Paint(x) => &x.place,
             Piece::Talk(x) => &x.place,
+            Piece::Spawner(x) => &x.place,
         }
     }
 
@@ -706,6 +780,7 @@ impl Piece {
             Piece::Fall(x) => &mut x.place,
             Piece::Paint(x) => &mut x.place,
             Piece::Talk(x) => &mut x.place,
+            Piece::Spawner(x) => &mut x.place,
         }
     }
 }
@@ -1133,6 +1208,131 @@ fn read_haze_zone(c: &mut Cursor) -> Result<HazeZone, String> {
     Ok(HazeZone { place, haze, fade, hero })
 }
 
+/// `drop ITEM [CHANCE]` (again for more), `money N`, `alarm G` and `stays`, in any order, if any.
+fn read_fight(c: &mut Cursor) -> Result<Fight, String> {
+    let mut f = Fight::default();
+    loop {
+        match c.peek_bare() {
+            Some("drop") => {
+                c.at += 1;
+                let item: u32 = c.number("the item it drops")?;
+                let chance = match c.peek_bare().map(str::parse::<u32>) {
+                    Some(Ok(p)) => {
+                        c.at += 1;
+                        if !(1..=100).contains(&p) {
+                            return Err("a drop's chance is 1 to 100 (percent)".into());
+                        }
+                        p as u8
+                    }
+                    _ => 100,
+                };
+                f.drops.push((item, chance));
+            }
+            Some("money") => {
+                c.at += 1;
+                f.money = c.number("the NeoPoints it drops")?;
+                if f.money > FIGHT_MONEY {
+                    return Err(format!("a fall drops at most {FIGHT_MONEY} NeoPoints"));
+                }
+            }
+            Some("alarm") => {
+                c.at += 1;
+                let g: u32 = c.number("the alarm group")?;
+                f.alarm = Some(u8::try_from(g).ok().filter(|g| *g < 0xFF).ok_or("an alarm group is 0 to 254")?);
+            }
+            Some("stays") => {
+                c.at += 1;
+                f.stays = true;
+            }
+            _ => return Ok(f),
+        }
+    }
+}
+
+/// The words `read_fight` reads, each after a space (none for the defaults).
+pub fn fight_text(f: &Fight) -> String {
+    let mut s = String::new();
+    for (item, chance) in &f.drops {
+        let _ = write!(s, " drop {item}");
+        if *chance != 100 {
+            let _ = write!(s, " {chance}");
+        }
+    }
+    if f.money > 0 {
+        let _ = write!(s, " money {}", f.money);
+    }
+    if let Some(g) = f.alarm {
+        let _ = write!(s, " alarm {g}");
+    }
+    if f.stays {
+        s.push_str(" stays");
+    }
+    s
+}
+
+/// `character REGION ORDINAL [count N] [alive M] [every S] [waves W] [rest S] [off]`, the fight words, then the place
+/// (its area: 10 by 4 by 10 if no size is given).
+fn read_spawner(c: &mut Cursor) -> Result<Spawner, String> {
+    if c.bare("character")? != "character" {
+        return Err("a spawner names its character first: character REGION RECORD".into());
+    }
+    let (region, ordinal) = (c.number("the region")?, c.number("the record")?);
+    let mut x = Spawner { region, ordinal, place: Place::default(), count: SPAWN_COUNT, alive: None, every: SPAWN_EVERY, waves: 1, rest: SPAWN_REST, off: false, fight: Fight::default() };
+    loop {
+        match c.peek_bare() {
+            Some("count") => {
+                c.at += 1;
+                x.count = c.number("how many in a wave")?;
+                if !(SPAWN_COUNTS.0..=SPAWN_COUNTS.1).contains(&x.count) {
+                    return Err(format!("a wave has {} to {} enemies", SPAWN_COUNTS.0, SPAWN_COUNTS.1));
+                }
+            }
+            Some("alive") => {
+                c.at += 1;
+                let a = c.number("how many stand at once")?;
+                if !(SPAWN_ALIVE.0..=SPAWN_ALIVE.1).contains(&a) {
+                    return Err(format!("{} to {} stand at once", SPAWN_ALIVE.0, SPAWN_ALIVE.1));
+                }
+                x.alive = Some(a);
+            }
+            Some("every") => {
+                c.at += 1;
+                x.every = c.float("the seconds between enemies")?;
+                if !(SPAWN_EVERIES.0..=SPAWN_EVERIES.1).contains(&x.every) {
+                    return Err(format!("enemies come {} to {} seconds apart", SPAWN_EVERIES.0, SPAWN_EVERIES.1));
+                }
+            }
+            Some("waves") => {
+                c.at += 1;
+                x.waves = c.number("how many waves")?;
+                if !(SPAWN_WAVES.0..=SPAWN_WAVES.1).contains(&x.waves) {
+                    return Err(format!("a spawner has {} to {} waves", SPAWN_WAVES.0, SPAWN_WAVES.1));
+                }
+            }
+            Some("rest") => {
+                c.at += 1;
+                x.rest = c.float("the seconds between waves")?;
+                if !(SPAWN_RESTS.0..=SPAWN_RESTS.1).contains(&x.rest) {
+                    return Err(format!("waves are {} to {} seconds apart", SPAWN_RESTS.0, SPAWN_RESTS.1));
+                }
+            }
+            Some("off") => {
+                c.at += 1;
+                x.off = true;
+            }
+            _ => break,
+        }
+    }
+    x.fight = read_fight(c)?;
+    let sized = c.words[c.at..].iter().any(|w| matches!(w, Word::Bare(b) if b == "size"));
+    x.place = c.place()?;
+    if !sized {
+        x.place.size = SPAWN_SIZE;
+    }
+    c.end()?;
+    Ok(x)
+}
+
 /// `[look PACK] [speed S] [sound CUE radius R [inner R0] [volume V]]`, then the place.
 fn read_fall(c: &mut Cursor) -> Result<Fall, String> {
     let mut f = Fall { place: Place::default(), look: None, speed: FALL_SPEED, sound: None };
@@ -1189,6 +1389,30 @@ pub fn look_settings(p: &Piece) -> Option<String> {
                 s.push_str(" hero");
             }
         }
+        Piece::Spawner(x) => {
+            let _ = write!(s, " character {} {}", x.region, x.ordinal);
+            if x.count != SPAWN_COUNT {
+                let _ = write!(s, " count {}", x.count);
+            }
+            if let Some(a) = x.alive {
+                let _ = write!(s, " alive {a}");
+            }
+            if x.every != SPAWN_EVERY {
+                let _ = write!(s, " every {}", x.every);
+            }
+            if x.waves != 1 {
+                let _ = write!(s, " waves {}", x.waves);
+            }
+            if x.rest != SPAWN_REST {
+                let _ = write!(s, " rest {}", x.rest);
+            }
+            if x.off {
+                s.push_str(" off");
+            }
+            s.push_str(&fight_text(&x.fight));
+        }
+        // An added character's: what it drops and keeps when it falls (part 28).
+        Piece::Added(a) if matches!(a.thing, Thing::Character { .. }) => s.push_str(&fight_text(&a.fight)),
         Piece::Fall(f) => {
             if let Some(p) = f.look {
                 let _ = write!(s, " look {p}");
@@ -1212,6 +1436,12 @@ pub fn with_look_settings(p: &Piece, text: &str) -> Result<Piece, String> {
         Piece::Lamp(_) => Piece::Lamp(read_lamp(&mut c)?),
         Piece::HazeZone(_) => Piece::HazeZone(read_haze_zone(&mut c)?),
         Piece::Fall(_) => Piece::Fall(read_fall(&mut c)?),
+        Piece::Spawner(_) => Piece::Spawner(read_spawner(&mut c)?),
+        Piece::Added(a) if matches!(a.thing, Thing::Character { .. }) => {
+            let fight = read_fight(&mut c)?;
+            c.end()?;
+            Piece::Added(Added { fight, ..a.clone() })
+        }
         _ => return Err("this piece has no such settings".into()),
     };
     *out.place_mut() = p.place();
@@ -1538,6 +1768,7 @@ impl Edits {
                     if a.own {
                         s.push_str(" own");
                     }
+                    s.push_str(&fight_text(&a.fight));
                     if a.hidden {
                         s.push_str(" hide");
                     }
@@ -1706,7 +1937,7 @@ impl Edits {
                     }
                     s.push_str(&place_text(&k.place, false));
                 }
-                Piece::Lamp(_) | Piece::HazeZone(_) | Piece::Fall(_) => {
+                Piece::Lamp(_) | Piece::HazeZone(_) | Piece::Fall(_) | Piece::Spawner(_) => {
                     let _ = write!(s, "{} {id}", piece_word(piece));
                     if let Some(t) = look_settings(piece).filter(|t| !t.is_empty()) {
                         let _ = write!(s, " {t}");
@@ -1752,6 +1983,8 @@ fn trigger_text(t: &Trigger) -> String {
         Trigger::When => "when".into(),
         Trigger::Timer(name) => format!("timer {name}"),
         Trigger::Broken(id) => format!("broken {id}"),
+        Trigger::Cleared { id, wave: None } => format!("cleared {id}"),
+        Trigger::Cleared { id, wave: Some(w) } => format!("cleared {id} {w}"),
     }
 }
 
@@ -1763,6 +1996,8 @@ pub fn test_text(t: &Test) -> String {
         Test::Item { id, op, n } => format!("item {id} {} {n}", op.word()),
         Test::Money { op, n } => format!("money {} {n}", op.word()),
         Test::Quest { name, is } => format!("quest {} {}", quote(name), is.word()),
+        Test::Alive { id, op, n } => format!("alive {id} {} {n}", op.word()),
+        Test::Hp { id, op, n } => format!("hp {id} {} {n}", op.word()),
     }
 }
 
@@ -1820,6 +2055,8 @@ pub fn action_text(a: &Action) -> String {
         Action::Ride { path, seconds, up, look } => format!("ride {path} {seconds}{}{}", if *up != RIDE_UP { format!(" up {up}") } else { String::new() }, if *look { " look" } else { "" }),
         Action::Fight(id) => format!("fight {id}"),
         Action::Break(id) => format!("break {id}"),
+        Action::Spawn { id, on: true } => format!("spawn {id}"),
+        Action::Spawn { id, on: false } => format!("spawn {id} off"),
     }
 }
 
@@ -2141,7 +2378,7 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
             }
             t.nodes.insert(n, node);
         }
-        "add" | "solid" | "event" | "point" | "path" | "savepoint" | "door" | "chest" | "breakable" | "hill" | "water" | "camera" | "cut" | "boss" | "lamp" | "hazezone" | "fall" | "paint" | "talk" => {
+        "add" | "solid" | "event" | "point" | "path" | "savepoint" | "door" | "chest" | "breakable" | "hill" | "water" | "camera" | "cut" | "boss" | "lamp" | "hazezone" | "fall" | "paint" | "talk" | "spawner" => {
             let id: u32 = c.number("the id")?;
             if id == 0 {
                 return Err("ids start at 1".into());
@@ -2211,12 +2448,16 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                             return Err("only a character acts as the game placed it (own)".into());
                         }
                     }
+                    let fight = read_fight(&mut c)?;
+                    if fight != Fight::default() && !matches!(thing, Thing::Character { .. }) {
+                        return Err("only a character drops things, has an alarm group or stays defeated".into());
+                    }
                     let hidden = c.peek_bare() == Some("hide");
                     if hidden {
                         c.at += 1;
                     }
                     c.end()?;
-                    Piece::Added(Added { thing, place, hidden, walks, emerge, solid, own })
+                    Piece::Added(Added { thing, place, hidden, walks, emerge, solid, own, fight })
                 }
                 "path" => {
                     let w = c.bare("a path's look")?;
@@ -2450,6 +2691,7 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                 }
                 "lamp" => Piece::Lamp(read_lamp(&mut c)?),
                 "hazezone" => Piece::HazeZone(read_haze_zone(&mut c)?),
+                "spawner" => Piece::Spawner(read_spawner(&mut c)?),
                 "fall" => Piece::Fall(read_fall(&mut c)?),
                 "camera" => {
                     let mut fov = CAMERA_FOV;
@@ -2538,8 +2780,23 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                             c.at += 1;
                             (Trigger::Broken(c.number("the breakable's id")?), Shape::Box)
                         }
+                        Some("cleared") => {
+                            c.at += 1;
+                            let id = c.number("the spawner's id")?;
+                            let wave = match c.peek_bare().map(str::parse::<u32>) {
+                                Some(Ok(w)) => {
+                                    c.at += 1;
+                                    if w == 0 {
+                                        return Err("a spawner's waves are counted from 1".into());
+                                    }
+                                    Some(w)
+                                }
+                                _ => None,
+                            };
+                            (Trigger::Cleared { id, wave }, Shape::Box)
+                        }
                         _ => {
-                            let shape = c.shape().map_err(|_| "an event is a box, cylinder, talk, pickup, defeat, locked, broken, enter, when or timer".to_string())?;
+                            let shape = c.shape().map_err(|_| "an event is a box, cylinder, talk, pickup, defeat, locked, broken, cleared, enter, when or timer".to_string())?;
                             if shape == Shape::Ramp {
                                 return Err("an event area is a box or a cylinder".into());
                             }
@@ -2722,7 +2979,9 @@ fn read_test(c: &mut Cursor) -> Result<Test, String> {
             };
             Ok(Test::Quest { name, is })
         }
-        w => Err(format!("\"{w}\" isn't a test (flag, value, item, money or quest)")),
+        "alive" => Ok(Test::Alive { id: c.number("the spawner's or character's id")?, op: op(c)?, n: c.number("the number")? }),
+        "hp" => Ok(Test::Hp { id: c.number("the character's id")?, op: op(c)?, n: c.number("the number")? }),
+        w => Err(format!("\"{w}\" isn't a test (flag, value, item, money, quest, alive or hp)")),
     }
 }
 
@@ -2886,6 +3145,16 @@ fn read_action(c: &mut Cursor) -> Result<Action, String> {
         }
         "fight" => Ok(Action::Fight(c.number("the boss fight's id")?)),
         "break" => Ok(Action::Break(c.number("the breakable's id")?)),
+        "spawn" => {
+            let id = c.number("the spawner's id")?;
+            let on = if c.peek_bare() == Some("off") {
+                c.at += 1;
+                false
+            } else {
+                true
+            };
+            Ok(Action::Spawn { id, on })
+        }
         w => Err(format!("\"{w}\" isn't an action")),
     }
 }
@@ -3382,6 +3651,8 @@ pub enum Happening {
     Timer(String),
     /// An added breakable broke.
     Broken(u32),
+    /// A spawner's wave (from 1) was all defeated.
+    Cleared(u32, u32),
 }
 
 /// The events of one world in play. An area event runs when the hero walks in (not again until he has left and
@@ -3437,6 +3708,7 @@ impl EventRun {
                 Trigger::Defeat(t) => happened.contains(&Happening::Defeat(t)) && !spent && ok(id, e),
                 Trigger::Timer(ref n) => happened.iter().any(|h| matches!(h, Happening::Timer(m) if m == n)) && !spent && ok(id, e),
                 Trigger::Broken(t) => happened.contains(&Happening::Broken(t)) && !spent && ok(id, e),
+                Trigger::Cleared { id: t, wave } => happened.iter().any(|h| matches!(h, Happening::Cleared(s, w) if *s == t && wave.is_none_or(|x| x == *w))) && !spent && ok(id, e),
                 Trigger::Enter => !self.started && !spent && ok(id, e),
                 Trigger::When => {
                     if !ok(id, e) {
@@ -3490,6 +3762,8 @@ pub struct Progress {
     pub quests: Vec<Quest>,
     pub ran: std::collections::BTreeSet<(u32, u32)>,
     pub world: Option<(u32, Vec3, f32)>,
+    /// The `stays` characters defeated and the `stays` spawners cleared, as (world, id) (part 28).
+    pub dead: std::collections::BTreeSet<(u32, u32)>,
 }
 
 /// The first line of a progress file.
@@ -3497,7 +3771,7 @@ pub const PROGRESS_HEADER: &str = "neo-rs progress 1";
 
 impl Progress {
     pub fn is_empty(&self) -> bool {
-        self.values.is_empty() && self.quests.is_empty() && self.ran.is_empty() && self.world.is_none()
+        self.values.is_empty() && self.quests.is_empty() && self.ran.is_empty() && self.world.is_none() && self.dead.is_empty()
     }
 
     pub fn value(&self, name: &str) -> i32 {
@@ -3549,6 +3823,9 @@ impl Progress {
         for (pack, id) in &self.ran {
             let _ = writeln!(s, "ran {pack} {id}");
         }
+        for (pack, id) in &self.dead {
+            let _ = writeln!(s, "dead {pack} {id}");
+        }
         if let Some((pack, at, yaw)) = self.world {
             let _ = writeln!(s, "world {pack} at {} {} {} turn {yaw}", at[0], at[1], at[2]);
         }
@@ -3574,6 +3851,9 @@ impl Progress {
             }
             "ran" => {
                 self.ran.insert((c.number("the world")?, c.number("the event")?));
+            }
+            "dead" => {
+                self.dead.insert((c.number("the world")?, c.number("the character or spawner")?));
             }
             "world" => {
                 let pack = c.number("the world")?;
@@ -3719,7 +3999,7 @@ pub fn push_out_sideways(p: &mut Vec3, boxes: &[BoxShape], r: f32, height: f32) 
 pub const USER_FLOOR_HALF: f32 = 600.0;
 
 /// The words that start a piece's line (`KIND ID ...`).
-pub const PIECE_WORDS: &[&str] = &["add", "solid", "event", "point", "path", "savepoint", "door", "chest", "breakable", "hill", "water", "camera", "cut", "boss", "lamp", "hazezone", "fall", "paint", "talk"];
+pub const PIECE_WORDS: &[&str] = &["add", "solid", "event", "point", "path", "savepoint", "door", "chest", "breakable", "hill", "water", "camera", "cut", "boss", "lamp", "hazezone", "fall", "paint", "talk", "spawner"];
 
 /// A problem `check` finds in a level's file: an error (the line can't be read, or the level won't work as written)
 /// or a warning (it works, but likely not as meant).
@@ -3777,6 +4057,7 @@ pub fn piece_word(p: &Piece) -> &'static str {
         Piece::Fall(_) => "fall",
         Piece::Paint(_) => "paint",
         Piece::Talk(_) => "talk",
+        Piece::Spawner(_) => "spawner",
     }
 }
 
@@ -3917,6 +4198,10 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
             Trigger::Pickup(t) if !is(t, &["item"]) => err(&mut out, id, format!("event {id} waits for item {t} to be picked up, but {} (pickup names an added item)", what(t))),
             Trigger::Locked(t) if !is(t, &["chest"]) => err(&mut out, id, format!("event {id} waits for chest {t} to be locked, but {} (locked names an added chest)", what(t))),
             Trigger::Broken(t) if !is(t, &["breakable"]) => err(&mut out, id, format!("event {id} waits for breakable {t} to break, but {} (broken names an added breakable)", what(t))),
+            Trigger::Cleared { id: t, .. } if !is(t, &["spawner"]) => err(&mut out, id, format!("event {id} waits for spawner {t}'s wave, but {} (cleared names a spawner)", what(t))),
+            Trigger::Cleared { id: t, wave: Some(w) } if matches!(edits.pieces.get(&t), Some(Piece::Spawner(x)) if w > x.waves) => {
+                warn(&mut out, id, format!("event {id} waits for wave {w} of spawner {t}, which has only {} (waves N on its line)", match edits.pieces.get(&t) { Some(Piece::Spawner(x)) => x.waves, _ => 0 }))
+            }
             Trigger::Locked(t) if !matches!(edits.pieces.get(&t), Some(Piece::Chest(c)) if c.key > 0) => {
                 warn(&mut out, id, format!("event {id} waits for chest {t} to be locked, but the chest has no key (add `key ITEM` to its line)"))
             }
@@ -3940,6 +4225,10 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
                 Test::Value { name, .. } if !set.contains(name.as_str()) => {
                     warn(&mut out, id, format!("event {id} tests value {name}, which no event sets or adds to (it stays 0)"))
                 }
+                Test::Alive { id: t, .. } if !is(*t, &["spawner", "character"]) => {
+                    err(&mut out, id, format!("event {id} counts the standing enemies of {t}, but {} (alive names a spawner or an added character)", what(*t)))
+                }
+                Test::Hp { id: t, .. } if !is(*t, &["character"]) => err(&mut out, id, format!("event {id} tests the health of {t}, but {} (hp names an added character)", what(*t))),
                 _ => {}
             }
         }
@@ -3967,6 +4256,7 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
                 Action::Break(t) if !is(*t, &["breakable"]) => {
                     err(&mut out, id, format!("event {id} breaks {t}, but {} (break names an added breakable)", what(*t)))
                 }
+                Action::Spawn { id: t, .. } if !is(*t, &["spawner"]) => err(&mut out, id, format!("event {id} starts or stops spawner {t}, but {} (spawn names a spawner)", what(*t))),
                 Action::Camera { id: c, .. } | Action::Glide { id: c, .. } if !is(*c, &["camera"]) => {
                     err(&mut out, id, format!("event {id} uses camera {c}, but {} (add a camera line: camera {c} at X Y Z turn YAW PITCH 0)", what(*c)))
                 }
@@ -4167,6 +4457,82 @@ event 8 enter do fight 1
     }
 
     #[test]
+    fn spawners_fights_and_the_kill_memory_read_write_and_check() {
+        let text = "neo-rs level 1
+add 1 character 1101 2 at 5 0 5 drop 98 drop 99 25 money 30 alarm 2 stays
+spawner 2 character 1101 2 count 4 alive 2 every 1.5 waves 3 rest 5 drop 98 50 money 10 at 0 0 20 size 12 4 8
+spawner 3 character 1101 2 off at 0 0 40
+event 4 cleared 2 if alive 2 = 0 and hp 1 > 10 do spawn 3; spawn 2 off
+event 5 cleared 2 3 do give 98 1
+";
+        let (edits, errors) = Edits::parse(text);
+        assert!(errors.is_empty(), "{errors:?}");
+        let Some(Piece::Added(a)) = edits.pieces.get(&1) else { panic!() };
+        assert_eq!(a.fight, Fight { drops: vec![(98, 100), (99, 25)], money: 30, alarm: Some(2), stays: true });
+        let Some(Piece::Spawner(x)) = edits.pieces.get(&2) else { panic!() };
+        assert_eq!((x.region, x.ordinal, x.count, x.alive, x.every, x.waves, x.rest, x.off), (1101, 2, 4, Some(2), 1.5, 3, 5.0, false));
+        assert_eq!(x.fight, Fight { drops: vec![(98, 50)], money: 10, alarm: None, stays: false });
+        assert_eq!(x.place.size, [12.0, 4.0, 8.0]);
+        assert_eq!(x.most(), 2);
+        assert!(x.contains([5.9, 1.0, 23.9]) && !x.contains([6.1, 1.0, 20.0]) && !x.contains([0.0, 5.0, 20.0]));
+        let Some(Piece::Spawner(y)) = edits.pieces.get(&3) else { panic!() };
+        assert!(y.off && y.place.size == SPAWN_SIZE && y.count == SPAWN_COUNT && y.most() == SPAWN_COUNT);
+        let Some(Piece::Event(e)) = edits.pieces.get(&4) else { panic!() };
+        assert_eq!(e.trigger, Trigger::Cleared { id: 2, wave: None });
+        assert_eq!(e.tests, vec![Test::Alive { id: 2, op: Op::Eq, n: 0 }, Test::Hp { id: 1, op: Op::Gt, n: 10 }]);
+        assert_eq!(e.actions, vec![Action::Spawn { id: 3, on: true }, Action::Spawn { id: 2, on: false }]);
+        assert!(matches!(&edits.pieces[&5], Piece::Event(e) if e.trigger == Trigger::Cleared { id: 2, wave: Some(3) }));
+        // Written back as read.
+        let w = edits.write();
+        assert!(w.contains("spawner 2 character 1101 2 count 4 alive 2 every 1.5 waves 3 rest 5 drop 98 50 money 10 at 0 0 20 size 12 4 8\n"), "{w}");
+        assert!(w.contains("spawner 3 character 1101 2 off at 0 0 40 size 10 4 10\n"), "{w}");
+        assert_eq!(Edits::parse(&w).0, edits);
+        // The settings typed in the Inspector.
+        let p = &edits.pieces[&2];
+        assert_eq!(look_settings(p).as_deref(), Some("character 1101 2 count 4 alive 2 every 1.5 waves 3 rest 5 drop 98 50 money 10"));
+        let q = with_look_settings(p, "character 1101 3 waves 2 stays").unwrap();
+        assert_eq!(look_settings(&edits.pieces[&1]).as_deref(), Some("drop 98 drop 99 25 money 30 alarm 2 stays"));
+        assert!(matches!(with_look_settings(&edits.pieces[&1], "money 5").unwrap(), Piece::Added(b) if b.fight == Fight { money: 5, ..Fight::default() } && b.place == a.place));
+        assert!(with_look_settings(&edits.pieces[&1], "money 5 at 1 2 3").is_err());
+        assert!(matches!(&q, Piece::Spawner(z) if z.ordinal == 3 && z.waves == 2 && z.fight.stays && z.place == x.place));
+        // A wave cleared runs its events.
+        let mut run = EventRun::default();
+        let e5 = match &edits.pieces[&5] {
+            Piece::Event(e) => e.clone(),
+            _ => panic!(),
+        };
+        let _ = run.step([(5, &e5)], [0.0; 3], &[], |_, _| true);
+        assert!(run.step([(5, &e5)], [0.0; 3], &[Happening::Cleared(2, 2)], |_, _| true).is_empty());
+        assert_eq!(run.step([(5, &e5)], [0.0; 3], &[Happening::Cleared(2, 3)], |_, _| true), vec![5]);
+        // The checker.
+        let bad = "neo-rs level 1
+add 1 item 98
+spawner 2 character 1101 2 waves 2
+event 3 cleared 1 do spawn 1
+event 4 cleared 2 5 if alive 1 > 0 and hp 2 > 0 do heal
+";
+        let (_, problems) = check(bad, 91000, true);
+        let said = |p: &str| problems.iter().any(|q| q.message.contains(p));
+        assert!(said("event 3 waits for spawner 1's wave"), "{problems:?}");
+        assert!(said("event 3 starts or stops spawner 1"), "{problems:?}");
+        assert!(said("wave 5 of spawner 2, which has only 2"), "{problems:?}");
+        assert!(said("event 4 tests the health of 2"), "{problems:?}");
+        assert!(said("event 4 counts the standing enemies of 1"), "{problems:?}");
+        // Wrong words.
+        for bad in ["add 1 item 98 drop 5", "add 1 character 1 1 drop 5 0", "add 1 character 1 1 alarm 255", "spawner 1 1101 2", "spawner 1 character 1101 2 count 0", "spawner 1 character 1101 2 alive 16", "spawner 1 character 1101 2 waves 21", "event 1 cleared 2 0 do heal", "event 1 enter if alive 2 do heal"] {
+            let (_, errors) = Edits::parse(&format!("neo-rs level 1\n{bad}\n"));
+            assert!(!errors.is_empty(), "{bad}");
+        }
+        // The kill memory is saved with the game.
+        let mut p = Progress::default();
+        p.dead.insert((91000, 1));
+        assert!(!p.is_empty());
+        let t = Progress::write_slots(&[(7, p.clone())]);
+        assert!(t.contains("dead 91000 1\n"), "{t}");
+        assert_eq!(Progress::parse_slots(&t).0, vec![(7, p)]);
+    }
+
+    #[test]
     fn talks_and_their_nodes_read_write_and_check() {
         let text = "neo-rs level 1
 add 1 character 1026 3 at 0 0 0
@@ -4269,7 +4635,7 @@ cut 4 at 900 0 900 size 2 2 2
             let w = line.split_whitespace().next().unwrap_or("");
             assert!(has(w), "the guide has no `{w}`");
         }
-        for w in ["boss", "kit", "cut", "emerge", "box", "cylinder", "talk", "talk town", "pickup", "defeat", "locked", "broken", "enter", "when", "timer", "flag", "value", "item", "money", "quest", "once", "after", "camera own", "camera off", "walks", "solid box", "solid off", "invisible", "loop", "key", "base", "own", "node", "ask", "then", "emote", "hero", "town"] {
+        for w in ["boss", "kit", "cut", "emerge", "box", "cylinder", "talk", "talk town", "pickup", "defeat", "locked", "broken", "enter", "when", "timer", "flag", "value", "item", "money", "quest", "once", "after", "camera own", "camera off", "walks", "solid box", "solid off", "invisible", "loop", "key", "base", "own", "node", "ask", "then", "emote", "hero", "town", "spawner", "cleared", "alive", "hp", "drop", "alarm", "stays", "waves", "rest", "every"] {
             assert!(has(w), "the guide has no `{w}`");
         }
         // Each kind of action once, read back: a new kind has to be numbered here (the match has them all), then
@@ -4309,6 +4675,7 @@ cut 4 at 900 0 900 size 2 2 2
             Action::Anim { .. } => 31,
             Action::Fight(_) => 32,
             Action::Break(_) => 33,
+            Action::Spawn { .. } => 34,
         };
         let examples = [
             "warp 909 0", "go 909 0", "text \"a\"", "say \"a\" \"b\"", "show 1", "hide 1", "flag 1 on", "set a 1", "add a 1", "give 1 1", "take 1 1",
@@ -4316,6 +4683,7 @@ cut 4 at 900 0 900 size 2 2 2
             "walk 1 2 wait", "place 1 2", "face hero 1", "sound 3 2", "haze 120 130 140 0.5", "move 1 2 1.5 wait", "ride 1 4 up 3 look", "timer clock 30 repeat", "counter coins \"Coins\" of 10", "anim 1 5 loop",
             "fight 1",
             "break 2",
+            "spawn 3 off",
         ];
         let mut seen = std::collections::BTreeSet::new();
         for e in examples {
@@ -4702,7 +5070,7 @@ add 4 scenery 934 near 1 2 5 at 0 0 0 solid box
                 place: Place { at: [1.0, 2.0, 3.0], turn: [0.0; 3], size: [2.0; 3] },
                 hidden: false,
                 walks: None,
-                emerge: None, own: false,
+                emerge: None, own: false, fight: Default::default(),
                 solid: Collide::Own
             })
         );
@@ -4717,7 +5085,7 @@ add 4 scenery 934 near 1 2 5 at 0 0 0 solid box
             ev.actions,
             vec![Action::Show(2), Action::Flag { flag: 300, on: true }, Action::Text("Look out!\nRun.".into())]
         );
-        assert_eq!(e.pieces[&5], Piece::Added(Added { emerge: None, own: false, thing: Thing::Item { id: 98 }, place: Place { at: [1.0, 0.0, 1.0], ..Place::default() }, hidden: false, walks: None, solid: Collide::Own }));
+        assert_eq!(e.pieces[&5], Piece::Added(Added { emerge: None, own: false, fight: Default::default(), thing: Thing::Item { id: 98 }, place: Place { at: [1.0, 0.0, 1.0], ..Place::default() }, hidden: false, walks: None, solid: Collide::Own }));
         assert_eq!(e.pieces[&7], Piece::Save(SavePoint { place: Place { at: [3.0, 0.0, 3.0], ..Place::default() } }));
         assert_eq!(
             e.pieces[&8],
@@ -5099,6 +5467,7 @@ event 11 enter once do flag 742 on
                         Test::Item { op, n, .. } => op.holds(0, *n),
                         Test::Money { op, n } => op.holds(10, *n),
                         Test::Flag { .. } => true,
+                        Test::Alive { op, n, .. } | Test::Hp { op, n, .. } => op.holds(0, *n),
                     })
             }
         };
