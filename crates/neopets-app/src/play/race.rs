@@ -4,7 +4,7 @@
 //! editor's pieces: rolling grass, a round dirt track inside the farm's wooden fence (909's object 11),
 //! a dense wood of the Farm Road's pines (its foliage, borrowed), boulders and flowers copied from Meridell's
 //! worlds, the game's cliffs round the edge, a lake filling the infield,
-//! the hawker Gamzan as the bookie, and a gate back. Square beside the bookie opens the betting
+//! the hawker Gamzan as the bookie, and a door back in the cliff with a path to the bookie. Square beside the bookie opens the betting
 //! screen (race_view.rs): a Whinny, and win, place or show, for a fixed stake. Then six Whinnies
 //! in six colours run one lap (neopets_sim::race draws their paces again each race), the camera
 //! follows the one in front, and a winning bet is paid in coins.
@@ -38,11 +38,6 @@ const RAIL_IN: f32 = -7.6;
 /// The farm's fence section (909's object 11) and its length.
 const FENCE: (u32, u32) = (909, 11);
 const FENCE_LONG: f32 = 5.9;
-/// The farm's gate halves (909's objects 15 and 16, each 5.4 long), set this far out from the
-/// gate's middle they meet in it, closed; the closed gate is about this wide each side.
-const GATE_HALVES: [(u32, u32); 2] = [(909, 15), (909, 16)];
-const GATE_SET: f32 = 4.5;
-const GATE_HALF_WIDTH: f32 = 4.7;
 /// The bookie: the hawker Gamzan (region 1035's first character).
 const BOOKIE: (u32, u32) = (1035, 0);
 /// How near the bookie the hero must stand to bet.
@@ -95,6 +90,16 @@ const DOOR_PIECES: [(u32, u32, [f32; 3]); 11] = [
     (3_274_560, 2, [-1.49, 0.87, 0.615]),
     (3_283_568, 3, [-0.095, 3.56, 0.8]),
 ];
+/// The way out (report 385: "For the exit can you clear out some trees and put a matching door on the wall over there
+/// and make a path to the npc that takes bets from that door?"): the way in's door (`DOOR_PIECES`, between pots as in
+/// Meridell) in the cliff, out past where the farm's gate stood `EXIT_ALONG` along the track from the line; a bay cut
+/// in the invisible wall in front of it, `EXIT_BAY` each side of the door (room for the door and its pots), so the hero
+/// reaches it; and a dirt path from it to the front of the bookie, the wood kept `EXIT_CLEAR` from the path's
+/// middle and `EXIT_DOOR_CLEAR` from the door.
+const EXIT_ALONG: f32 = 24.0;
+const EXIT_BAY: f32 = 6.5;
+const EXIT_CLEAR: f32 = 12.0;
+const EXIT_DOOR_CLEAR: f32 = 18.0;
 /// The way in, in Meridell (report 363: "make the whinny thing to this wall. I want a pathway to it too. I just
 /// want a normal door, but make it look good like add stuff around it"): a door in the cliff north of the spin
 /// wheel's tents, behind the big tree between the grey rocks and the house. The door frame's foot against the cliff
@@ -131,7 +136,7 @@ const LAKE_SAND: f32 = 3.5;
 /// it to be dense"): the Farm Road's pines, its foliage key 4 (model 200, trunks solid against the hero: SPEC-0018
 /// Tree trunks; SPEC-0060), borrowed from that world as the reed field borrows 909's reeds. They stand on a grid
 /// `PINE_STEP` apart, each moved by up to `PINE_JITTER`, over the land from `PINES_IN` (up to 5 more here and
-/// there) to `PINES_OUT` past the track's half-widths, `PINE_GATE` clear of the gate, in patches `PLANT_CELL`
+/// there) to `PINES_OUT` past the track's half-widths, clear of the way out (`exit_gap`), in patches `PLANT_CELL`
 /// across, with the shade the Farm Road's own pine records give theirs.
 pub const PINE_WORLD: u32 = FARM_ROAD;
 const PINE_KEY: u32 = 4;
@@ -139,7 +144,6 @@ const PINE_STEP: f32 = 8.5;
 const PINE_JITTER: f32 = 2.5;
 const PINES_IN: f32 = 21.0;
 const PINES_OUT: f32 = BOUND_OUT + 2.0;
-const PINE_GATE: f32 = 15.0;
 const PINE_SHADE: [u8; 4] = [64, 64, 64, 128];
 /// The edge of the racetrack's land: an oval this far out past the track's half-widths, closed by
 /// an invisible wall (the cliffs along it are looks only).
@@ -347,14 +351,36 @@ fn rim(out: f32, a: f32) -> ([f32; 2], [f32; 2]) {
 /// longer than its stretch so they meet.
 fn bound(pieces: &mut Vec<Piece>) {
     const N: usize = 72;
-    for i in 0..N {
-        let (a, b) = (i as f32 / N as f32 * std::f32::consts::TAU, (i + 1) as f32 / N as f32 * std::f32::consts::TAU);
-        let (p, _) = rim(BOUND_OUT, a);
-        let (q, _) = rim(BOUND_OUT, b);
+    let wall = |pieces: &mut Vec<Piece>, p: [f32; 2], q: [f32; 2]| {
         let (dx, dz) = (q[0] - p[0], q[1] - p[1]);
         let mid = [(p[0] + q[0]) / 2.0, (p[1] + q[1]) / 2.0];
         pieces.push(Piece::Solid(le::Solid { shape: le::Shape::Box, place: Place { at: [mid[0], -4.0, mid[1]], turn: [yaw_along(dx, dz), 0.0, 0.0], size: [dx.hypot(dz) + 1.0, 60.0, 2.0] }, invisible: true }));
+    };
+    // The way out's bay (report 385): the wall left out `EXIT_BAY` each side of the door's angle (`lo` to `hi`, along
+    // the oval), with sides from the wall to the cliff and a back along the cliff's face.
+    let (_, _, door) = exit_door();
+    let door = door.rem_euclid(std::f32::consts::TAU);
+    let (rx, rz) = (AXES[0] + BOUND_OUT, AXES[1] + BOUND_OUT);
+    let half = EXIT_BAY / (rx * door.sin()).hypot(rz * door.cos());
+    let (lo, hi) = (door - half, door + half);
+    for i in 0..N {
+        let (a, b) = (i as f32 / N as f32 * std::f32::consts::TAU, (i + 1) as f32 / N as f32 * std::f32::consts::TAU);
+        if b <= lo || a >= hi {
+            wall(pieces, rim(BOUND_OUT, a).0, rim(BOUND_OUT, b).0);
+            continue;
+        }
+        if a < lo {
+            wall(pieces, rim(BOUND_OUT, a).0, rim(BOUND_OUT, lo).0);
+        }
+        if b > hi {
+            wall(pieces, rim(BOUND_OUT, hi).0, rim(BOUND_OUT, b).0);
+        }
     }
+    let back = EDGE_LOOKS[0].2.out;
+    for a in [lo, hi] {
+        wall(pieces, rim(BOUND_OUT, a).0, rim(back, a).0);
+    }
+    wall(pieces, rim(back, lo).0, rim(back, hi).0);
 }
 
 /// The lake's basin's half-widths, and how far out its water's edge is as a share of them (the pit's side,
@@ -399,7 +425,7 @@ fn out_of(x: f32, z: f32) -> f32 {
 fn pine_spots(hills: &[le::Hill], track: &Track) -> Vec<([f32; 3], f32, f32)> {
     use neopets_sim::foliage as fo;
     let Some(kind) = fo::kind(PINE_KEY) else { return Vec::new() };
-    let gate = track.beside(24.0, FENCE_OUT + 16.0);
+    let exit = exit_path(track);
     let n = ((AXES[0] + PINES_OUT) / PINE_STEP).ceil() as i32 + 1;
     let mut v = Vec::new();
     for i in -n..=n {
@@ -408,7 +434,7 @@ fn pine_spots(hills: &[le::Hill], track: &Track) -> Vec<([f32; 3], f32, f32)> {
             let x = i as f32 * PINE_STEP + PINE_JITTER * (2.0 * spread(k, 40.0) - 1.0);
             let z = j as f32 * PINE_STEP + PINE_JITTER * (2.0 * spread(k, 41.0) - 1.0);
             let out = out_of(x, z);
-            if out < PINES_IN + 5.0 * spread(k, 42.0) || out > PINES_OUT || (x - gate[0]).hypot(z - gate[1]) < PINE_GATE {
+            if out < PINES_IN + 5.0 * spread(k, 42.0) || out > PINES_OUT || exit_gap(&exit, x, z) < EXIT_CLEAR {
                 continue;
             }
             let scale = kind.s0 + (fo::scale_max(&kind) - kind.s0) * spread(k, 43.0);
@@ -500,11 +526,12 @@ fn grown(hills: &[le::Hill], look: Near, p: [f32; 2], yaw: f32, s: f32, sink: f3
 /// `spread`; the pines are foliage, `pines`): boulders round the lake's edge (some in the water, some in pairs) and
 /// on its banks, at the feet of the wood's trees (more along its edge, where they are seen) and along the cliffs'
 /// foot; bellflowers in clumps along the fence, outside it; tall grass between the fence and the wood. Clear of the
-/// gate, the bookie and the hero's place.
+/// way out, the bookie and the hero's place.
 fn plants(pieces: &mut Vec<Piece>, hills: &[le::Hill], track: &Track) {
     use std::f32::consts::TAU;
-    let keep = [track.beside(24.0, FENCE_OUT + 16.0), bookie_at(track), track.beside(-2.5, FENCE_OUT + 5.5)];
-    let clear = |p: [f32; 2], r: f32| keep.iter().all(|q| (p[0] - q[0]).hypot(p[1] - q[1]) > r);
+    let keep = [bookie_at(track), track.beside(-2.5, FENCE_OUT + 5.5)];
+    let exit = exit_path(track);
+    let clear = |p: [f32; 2], r: f32| keep.iter().all(|q| (p[0] - q[0]).hypot(p[1] - q[1]) > r) && exit_gap(&exit, p[0], p[1]) > r;
     let clump = |pieces: &mut Vec<Piece>, p: [f32; 2], k: u32| {
         for i in 0..3 {
             let j = k * 7 + i;
@@ -515,6 +542,9 @@ fn plants(pieces: &mut Vec<Piece>, hills: &[le::Hill], track: &Track) {
     };
     // A boulder sized `s` (of its size on the disc), sunk a little into the ground.
     let rock = |pieces: &mut Vec<Piece>, p: [f32; 2], k: u32, s: f32| {
+        if exit_gap(&exit, p[0], p[1]) < 4.0 {
+            return;
+        }
         let (look, fit) = ROCKS[(k % ROCKS.len() as u32) as usize];
         pieces.push(grown(hills, look, p, 360.0 * spread(k, 30.0), s * fit, 0.8 * s));
     };
@@ -614,26 +644,66 @@ fn fence(pieces: &mut Vec<Piece>, track: &Track, hills: &[le::Hill], off: f32, h
     }
 }
 
-/// The farm's closed gate with a fence section each side (`fence` their length scale), its middle
-/// at `at` and turned `yaw` (it faces its own +z; the fences run along its x), an invisible wall
-/// along it all, and a door in the gate to `to`.
-fn gate_line(at: [f32; 3], yaw: f32, fence: f32, to: le::Action, exit: bool) -> Vec<Piece> {
-    let f = yaw.to_radians();
-    let along = [f.cos(), -f.sin()];
-    let at_off = |s: f32| [at[0] + along[0] * s, at[1], at[2] + along[1] * s];
-    let mut v = Vec::new();
-    for (k, &half) in GATE_HALVES.iter().enumerate() {
-        let s = if k == 0 { -GATE_SET } else { GATE_SET };
-        v.push(model(at_off(s), yaw_of(along[0], along[1]), [1.0; 3], half));
+/// The way out's door (`EXIT_ALONG`): its frame's foot against the cliff (the edge's first look, `EDGE_LOOKS`), the way
+/// out of the cliff (toward the middle) and its angle round the oval (`rim`).
+fn exit_door() -> ([f32; 2], [f32; 2], f32) {
+    let g = Track::new().beside(EXIT_ALONG, FENCE_OUT + 16.0);
+    let o = out_of(g[0], g[1]);
+    let a = (g[1] / (AXES[1] + o)).atan2(g[0] / (AXES[0] + o));
+    let (p, n) = rim(EDGE_LOOKS[0].2.out, a);
+    (p, n, a)
+}
+
+/// The way out's path (x, z): from just out of the door straight in through the wood, then round to the bookie's front.
+fn exit_path(track: &Track) -> Vec<[f32; 2]> {
+    let (p, n, a) = exit_door();
+    vec![
+        [p[0] + n[0] * 2.0, p[1] + n[1] * 2.0],
+        rim(55.0, a).0,
+        track.beside(EXIT_ALONG - 4.0, FENCE_OUT + 24.0),
+        track.beside(EXIT_ALONG - 14.0, FENCE_OUT + 12.0),
+        track.beside(-4.0, FENCE_OUT + 6.5),
+    ]
+}
+
+/// How far (x, z) is from the way out: from its path's middle line, less `EXIT_DOOR_CLEAR` - `EXIT_CLEAR` round its
+/// door (the path's first point; so a gap under `EXIT_CLEAR` is in its lane or round its door).
+fn exit_gap(path: &[[f32; 2]], x: f32, z: f32) -> f32 {
+    let line = path
+        .windows(2)
+        .map(|w| {
+            let (a, b) = (w[0], w[1]);
+            let (dx, dz) = (b[0] - a[0], b[1] - a[1]);
+            let t = (((x - a[0]) * dx + (z - a[1]) * dz) / (dx * dx + dz * dz).max(1e-6)).clamp(0.0, 1.0);
+            (x - a[0] - dx * t).hypot(z - a[1] - dz * t)
+        })
+        .fold(f32::MAX, f32::min);
+    let p = path[0];
+    line.min((x - p[0]).hypot(z - p[1]) - (EXIT_DOOR_CLEAR - EXIT_CLEAR))
+}
+
+/// The way out (`EXIT_ALONG`): the path, the door's way through (the editor's door: the game's prompt and fade, back to
+/// Meridell beside the way in), the door's pieces turned to face the middle, and a pot each side.
+fn exit(pieces: &mut Vec<Piece>, hills: &[le::Hill], track: &Track) {
+    let (p, n, _) = exit_door();
+    let yaw = yaw_of(n[0], n[1]);
+    let y = ground(hills, p[0], p[1]);
+    let r = yaw.to_radians();
+    // A point `side` along the door's face (its own x) and `out` in front of it (its own z).
+    let at = |side: f32, out: f32| [p[0] + side * r.cos() + out * r.sin(), p[1] - side * r.sin() + out * r.cos()];
+    let points = exit_path(track).into_iter().map(|q| [q[0], ground(hills, q[0], q[1]), q[1]]).collect();
+    pieces.push(Piece::Path(le::Path { place: Place::default(), points, look: 0, width: DOOR_PATH_WIDTH, closed: false }));
+    let d = at(0.0, 1.6);
+    pieces.push(Piece::Door(le::Door { place: Place { at: [d[0], y, d[1]], turn: [yaw, 0.0, 0.0], size: [3.6, 5.0, 1.6] }, to: le::Action::Go { pack: MERIDELL, point: WAY_BACK_POINT }, exit: true }));
+    for &(leaf, piece, [dx, dy, dz]) in &DOOR_PIECES {
+        let q = at(dx, dz);
+        let place = Place { at: [q[0], y + dy, q[1]], turn: [yaw, 0.0, 0.0], size: [1.0; 3] };
+        pieces.push(Piece::Added(le::Added { thing: le::Thing::Scenery { pack: MERIDELL, tree: 0, leaf, piece }, place, hidden: false, walks: None, emerge: None, own: false, fight: Default::default(), sale: None, solid: le::Collide::Own }));
     }
-    let side = GATE_HALF_WIDTH + FENCE_LONG * fence / 2.0;
-    for s in [-side, side] {
-        v.push(model(at_off(s), yaw, [fence, 1.0, 1.0], FENCE));
+    for s in [-1.0f32, 1.0] {
+        let q = at(s * 4.5, 3.2);
+        pieces.push(near_at(POT, [q[0], y, q[1]], yaw, 1.0));
     }
-    let wide = 2.0 * (GATE_HALF_WIDTH + FENCE_LONG * fence);
-    v.push(Piece::Solid(le::Solid { shape: le::Shape::Box, place: Place { at: [at[0], at[1] - 0.5, at[2]], turn: [yaw, 0.0, 0.0], size: [wide, 7.0, 0.8] }, invisible: true }));
-    v.push(Piece::Door(le::Door { place: Place { at, turn: [yaw, 0.0, 0.0], size: [2.0 * GATE_HALF_WIDTH - 1.0, 4.0, 1.0] }, to, exit }));
-    v
 }
 
 /// Where the bookie stands: outside the fence, a little past the line.
@@ -682,11 +752,9 @@ pub fn world_edits() -> le::Edits {
         emerge: None, own: false, fight: Default::default(), sale: None,
         solid: le::Collide::Own,
     }));
-    // The way back: the farm's gate in a short fence out in the field behind the hero's place,
-    // facing the track.
-    let g = track.beside(24.0, FENCE_OUT + 16.0);
-    let ng = track.outward(24.0);
-    pieces.extend(gate_line([g[0], ground(&hills, g[0], g[1]), g[1]], yaw_of(-ng[0], -ng[1]), 1.0, le::Action::Go { pack: MERIDELL, point: WAY_BACK_POINT }, true));
+    // The way back (report 385): the way in's door in the cliff behind the hero's place, and a path from it to the
+    // bookie.
+    exit(&mut pieces, &hills, &track);
     for (k, p) in pieces.into_iter().enumerate() {
         e.pieces.insert(k as u32 + 1, p);
     }
@@ -1174,6 +1242,11 @@ mod tests {
             }
             n += 1;
             let [x, _, z] = a.place.at;
+            // The way out's door and its pots stand in the cliff's bay (report 385).
+            let (door, _, _) = exit_door();
+            if (x - door[0]).hypot(z - door[1]) < 6.0 {
+                continue;
+            }
             let d = line.iter().map(|q| (q[0] - x).hypot(q[1] - z)).fold(f32::MAX, f32::min);
             assert!(d > FENCE_OUT + 1.0, "a copy at {x}, {z} is {d} from the track's middle");
             // Inside the land's edge.
@@ -1187,10 +1260,9 @@ mod tests {
     #[test]
     fn the_finish_line_crosses_the_track_at_the_start() {
         let (t, e) = (Track::new(), world_edits());
-        let lines: Vec<&le::Path> = e.pieces.values().filter_map(|p| if let Piece::Path(x) = p { (!x.closed).then_some(x) } else { None }).collect();
+        let lines: Vec<&le::Path> = e.pieces.values().filter_map(|p| if let Piece::Path(x) = p { (!x.closed && le::PATH_LOOKS[x.look as usize] == "snow").then_some(x) } else { None }).collect();
         assert_eq!(lines.len(), 1);
         let x = lines[0];
-        assert_eq!(le::PATH_LOOKS[x.look as usize], "snow");
         let (a, b) = (x.points[0], x.points[1]);
         let start = t.at(0.0).0;
         assert!(((a[0] + b[0]) / 2.0 - start[0]).hypot((a[2] + b[2]) / 2.0 - start[1]) < 0.01);
@@ -1198,14 +1270,16 @@ mod tests {
     }
 
     /// Reports 370 and 371 ("All the rocks you placed down have missing sides to them"): every rock is a whole
-    /// boulder (every piece round its point), none a single piece.
+    /// boulder (every piece round its point), none a single piece (but the way out's door, report 385, which is the
+    /// way in's pieces one by one).
     #[test]
     fn the_rocks_are_whole_boulders() {
         let e = world_edits();
         let mut rocks = 0;
         for p in e.pieces.values() {
             let Piece::Added(a) = p else { continue };
-            assert!(!matches!(a.thing, le::Thing::Scenery { .. }), "a single piece: {:?}", a.thing);
+            let door = matches!(a.thing, le::Thing::Scenery { pack: MERIDELL, tree: 0, leaf, piece } if DOOR_PIECES.iter().any(|d| (d.0, d.1) == (leaf, piece)));
+            assert!(door || !matches!(a.thing, le::Thing::Scenery { .. }), "a single piece: {:?}", a.thing);
             if let le::Thing::SceneryNear { pack, at, radius } = a.thing {
                 rocks += usize::from(ROCKS.iter().any(|(l, _)| *l == (pack, at, radius)));
             }
@@ -1220,15 +1294,60 @@ mod tests {
         let spots = pine_spots(&h, &t);
         assert!(spots.len() > 500, "{} pines", spots.len());
         let line: Vec<[f32; 2]> = (0..720).map(|i| t.at(i as f32 / 720.0 * t.length).0).collect();
-        let gate = t.beside(24.0, FENCE_OUT + 16.0);
+        let exit = exit_path(&t);
         for (at, _, s) in &spots {
             // A trunk (5.5 x its scale round) stands well out from the fence, so the hero walks round it.
             let d = line.iter().map(|q| (q[0] - at[0]).hypot(q[1] - at[2])).fold(f32::MAX, f32::min);
             assert!(d - 5.5 * s > FENCE_OUT + 6.0, "a pine at {at:?} is {d} from the track's middle");
-            assert!((at[0] - gate[0]).hypot(at[2] - gate[1]) >= PINE_GATE);
+            assert!(exit_gap(&exit, at[0], at[2]) >= EXIT_CLEAR, "a pine at {at:?} is in the way out");
         }
         let n: usize = pines().iter().map(|p| p.plants.len()).sum();
         assert_eq!(n, spots.len());
+    }
+
+    /// Report 385: the way out is the way in's door in the cliff, the invisible wall opened in front of it and closed
+    /// behind it, and a path from it to the bookie.
+    #[test]
+    fn the_way_out_is_a_door_in_the_cliff_with_a_path_to_the_bookie() {
+        let e = world_edits();
+        let (p, n, a) = exit_door();
+        assert!((out_of(p[0], p[1]) - EDGE_LOOKS[0].2.out).abs() < 0.5);
+        let doors: Vec<&le::Door> = e.pieces.values().filter_map(|x| if let Piece::Door(d) = x { Some(d) } else { None }).collect();
+        assert_eq!(doors.len(), 1);
+        assert!(doors[0].exit && matches!(doors[0].to, le::Action::Go { pack: MERIDELL, point: WAY_BACK_POINT }));
+        assert!((doors[0].place.at[0] - p[0] - n[0] * 1.6).hypot(doors[0].place.at[2] - p[1] - n[1] * 1.6) < 0.01);
+        let pieces = e.pieces.values().filter(|x| matches!(x, Piece::Added(le::Added { thing: le::Thing::Scenery { pack: MERIDELL, tree: 0, leaf, piece }, .. }) if DOOR_PIECES.iter().any(|d| (d.0, d.1) == (*leaf, *piece)))).count();
+        assert_eq!(pieces, DOOR_PIECES.len());
+        // Inside an invisible wall's box (seen from above).
+        let walled = |q: [f32; 2]| {
+            e.pieces.values().any(|x| match x {
+                Piece::Solid(s) if s.invisible => {
+                    let r = s.place.turn[0].to_radians();
+                    let (dx, dz) = (q[0] - s.place.at[0], q[1] - s.place.at[2]);
+                    let (lx, lz) = (dx * r.cos() - dz * r.sin(), dx * r.sin() + dz * r.cos());
+                    lx.abs() < s.place.size[0] / 2.0 && lz.abs() < s.place.size[2] / 2.0
+                }
+                _ => false,
+            })
+        };
+        // The walk from the wood to the door is open; behind the door, and either side of the bay, the wall stands.
+        for k in 0..=24 {
+            let o = 70.0 + k as f32 * (EDGE_LOOKS[0].2.out - 1.5 - 70.0) / 24.0;
+            assert!(!walled(rim(o, a).0), "the way to the door is walled {o} out");
+        }
+        assert!(walled(rim(EDGE_LOOKS[0].2.out + 0.5, a).0));
+        // The bay is the door's and its pots' room, no wider: its sides stand EXIT_BAY each side of the door.
+        let (rx, rz) = (AXES[0] + BOUND_OUT, AXES[1] + BOUND_OUT);
+        let half = EXIT_BAY / (rx * a.sin()).hypot(rz * a.cos());
+        for s in [-1.0, 1.0] {
+            assert!(walled(rim(83.0, a + s * half).0), "the bay's side {s}");
+            assert!(walled(rim(BOUND_OUT, a + s * 2.0 * half).0), "the wall beside the bay {s}");
+        }
+        let b = bookie_at(&Track::new());
+        let path = e.pieces.values().filter_map(|x| if let Piece::Path(q) = x { Some(q) } else { None }).find(|q| !q.closed && q.points.len() == 5).expect("the way out's path");
+        let (first, last) = (path.points[0], path.points[4]);
+        assert!((first[0] - p[0]).hypot(first[2] - p[1]) < 3.0);
+        assert!((last[0] - b[0]).hypot(last[2] - b[1]) < 6.0);
     }
 
     #[test]

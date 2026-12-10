@@ -399,6 +399,11 @@ impl GridSet {
     pub(crate) fn next(steps: &[f32], v: f32) -> f32 {
         steps.iter().copied().find(|s| *s > v + 1e-4).unwrap_or(steps[0])
     }
+
+    /// The step before `v` (report 383: the button's right click), round from the first to the last.
+    pub(crate) fn prev(steps: &[f32], v: f32) -> f32 {
+        steps.iter().copied().rev().find(|s| *s < v - 1e-4).unwrap_or(steps[steps.len() - 1])
+    }
 }
 
 /// Whether this run is a test's (a level script or NEOPETS_EDITOR_TEST): the user's settings are neither read nor
@@ -706,6 +711,10 @@ pub struct Editor {
     /// Layers hide in the view (kept in the editor's settings file, `layers_hidden`).
     pub(crate) group: Option<u32>,
     pub(crate) shut: std::collections::BTreeSet<u32>,
+    /// The Hierarchy's rows of the world's own things (the user's words of 2026-12-10, "when I use the editor in a
+    /// original world it doesn't show everything in the hierarchy"): its placed objects, its characters and its
+    /// scenery pieces, each folded the other way from how it starts (`ui::own_shut`).
+    pub(crate) own_fold: [bool; 3],
     pub(crate) layers_hidden: std::collections::BTreeSet<String>,
     /// The handles on the picked thing's own point (Unity's Pivot, Z) rather than its middle (Center).
     pivot: bool,
@@ -4433,6 +4442,13 @@ impl DoKind {
         DoKind::ALL[(i + 1) % DoKind::ALL.len()]
     }
 
+    /// The kind before (report 383: the kind button's right click).
+    fn prev(self) -> DoKind {
+        let n = DoKind::ALL.len();
+        let i = DoKind::ALL.iter().position(|k| *k == self).unwrap_or(0);
+        DoKind::ALL[(i + n - 1) % n]
+    }
+
     pub(crate) fn named(word: &str) -> Option<DoKind> {
         DoKind::ALL.iter().copied().find(|k| k.name().replace(' ', "").eq_ignore_ascii_case(word) || (word.eq_ignore_ascii_case("money") && *k == DoKind::Money))
     }
@@ -5430,31 +5446,20 @@ pub(crate) fn set_test_field(t: &mut Test, second: bool, text: &str) -> Result<(
 
 /// A click on a test's switch: a flag's set-or-clear, a quest's state (not started, under way, done), or a
 /// comparison (=, not =, below, at most, above, at least).
-pub(crate) fn test_switch(t: &mut Test) {
+pub(crate) fn test_switch(t: &mut Test, back: bool) {
     match t {
         Test::Flag { on, .. } => *on = !*on,
-        Test::Quest { is, .. } => {
-            *is = match is {
-                QuestIs::New => QuestIs::Active,
-                QuestIs::Active => QuestIs::Done,
-                QuestIs::Done => QuestIs::New,
-            }
-        }
+        Test::Quest { is, .. } => *is = ui::step_way(&[QuestIs::New, QuestIs::Active, QuestIs::Done], is, back),
         Test::Value { op, .. } | Test::Item { op, .. } | Test::Money { op, .. } | Test::Alive { op, .. } | Test::Hp { op, .. } | Test::HeroHp { op, .. } | Test::Time { op, .. } | Test::Clock { op, .. } | Test::Score { op, .. } => {
-            let i = Op::ALL.iter().position(|o| o == op).unwrap_or(0);
-            *op = Op::ALL[(i + 1) % Op::ALL.len()];
+            *op = ui::step_way(&Op::ALL, op, back);
         }
         Test::Hero(h) => *h = 1 - (*h).min(1),
         Test::Movie { seen, .. } => *seen = !*seen,
         // None, then each element (fire to nova).
-        Test::Mote { element, .. } => *element = (*element + 1) % neopets_sim::level_edit::ELEMENTS.len() as u8,
+        Test::Mote { element, .. } => *element = ui::step_k(*element as u32, neopets_sim::level_edit::ELEMENTS.len() as u32, back) as u8,
         Test::Dig { is, .. } => {
             use neopets_sim::level_edit::DigIs;
-            *is = match is {
-                DigIs::New => DigIs::Held,
-                DigIs::Held => DigIs::Dug,
-                DigIs::Dug => DigIs::New,
-            }
+            *is = ui::step_way(&[DigIs::New, DigIs::Held, DigIs::Dug], is, back);
         }
         Test::Near { .. } | Test::Chance(_) => {}
     }
@@ -5574,16 +5579,16 @@ pub(crate) fn event_change(ed: &mut Editor, play: &mut crate::play::Play, f: imp
 }
 
 /// The picked event's action k turned to the next kind, with that kind's first values.
-pub(crate) fn event_next_kind(ed: &mut Editor, play: &mut crate::play::Play, k: usize) {
+pub(crate) fn event_next_kind(ed: &mut Editor, play: &mut crate::play::Play, k: usize, back: bool) {
     let Some(kind) = picked_event(ed).and_then(|(_, e)| e.actions.get(k)).map(DoKind::of) else { return };
-    let a = new_action(ed, kind.next());
+    let a = new_action(ed, if back { kind.prev() } else { kind.next() });
     event_change(ed, play, |e| e.actions[k] = a);
 }
 
 /// The picked event's test k turned to the next kind.
-pub(crate) fn test_next_kind(ed: &mut Editor, play: &mut crate::play::Play, k: usize) {
+pub(crate) fn test_next_kind(ed: &mut Editor, play: &mut crate::play::Play, k: usize, back: bool) {
     let Some(kind) = picked_event(ed).and_then(|(_, e)| e.tests.get(k)).map(test_kind) else { return };
-    let t = new_test(ed, kind + 1);
+    let t = new_test(ed, if back { kind + TEST_KINDS.len() - 1 } else { kind + 1 });
     event_change(ed, play, |e| e.tests[k] = t);
 }
 
@@ -6031,7 +6036,7 @@ fn event_test(ed: &mut Editor, play: &mut crate::play::Play, camera: &Transform,
             if let Some(k) = num(2) {
                 event_change(ed, play, |e| {
                     if let Some(t) = e.tests.get_mut(k as usize) {
-                        test_switch(t);
+                        test_switch(t, false);
                     }
                 });
             }
@@ -6052,7 +6057,7 @@ fn event_test(ed: &mut Editor, play: &mut crate::play::Play, camera: &Transform,
         }
         ["kind", _] => {
             if let Some(k) = num(1) {
-                event_next_kind(ed, play, k as usize);
+                event_next_kind(ed, play, k as usize, false);
             }
         }
         ["set", _, _, ..] => {
@@ -6495,7 +6500,7 @@ pub fn editor_mouse(
                 ed.pick_only(Sel::PathPoint(id, k));
             }
         }
-        ["walks"] => ui::next_walk(&mut ed, play),
+        ["walks"] => ui::next_walk(&mut ed, play, false),
         ["play"] => ed.go_play = true,
         // Play here (where the camera looks) and Play from this point (part 37).
         ["play", "here"] => {
@@ -6516,7 +6521,7 @@ pub fn editor_mouse(
                 ed.reopen = true;
             }
         }
-        ["world", "music"] => ui::next_music(&mut ed, play, &win),
+        ["world", "music"] => ui::next_music(&mut ed, play, &win, false),
         ["name", rest @ ..] => {
             if let Some(Sel::Piece(id) | Sel::PathPoint(id, _)) = ed.selected {
                 let name = rest.join(" ");
@@ -6666,7 +6671,7 @@ pub fn editor_mouse(
                     ui::set_solid(&mut ed, play, c);
                 }
             }
-            ["solid", "next"] => ui::next_solid(&mut ed, play),
+            ["solid", "next"] => ui::next_solid(&mut ed, play, false),
             _ => {}
         }
         ed.test_log(play, &act);
@@ -7296,7 +7301,11 @@ pub fn handle_config() -> GizmoConfig {
 
 /// The outlines (the picked things in Unity's orange, the other solids faintly, hidden objects in red while shown),
 /// the handles on the picked thing and the scene gizmo.
-pub fn editor_draw(ed: Res<Editor>, play: Option<Res<PlayState>>, mut gizmos: Gizmos, mut handles: Gizmos<EditorHandles>, cameras: Query<(&Camera, &GlobalTransform), With<Orbit>>, eui: Res<ui::EditorUi>) {
+pub fn editor_draw(ed: Res<Editor>, play: Option<Res<PlayState>>, mut gizmos: Gizmos, mut handles: Gizmos<EditorHandles>, cameras: Query<(&Camera, &Transform), With<Orbit>>, eui: Res<ui::EditorUi>) {
+    // The camera as it is this frame (report 384): the free camera moves its Transform in Update, and its GlobalTransform
+    // is brought up to date only after, so drawn from that the scene gizmo was a frame behind and swung out of its
+    // corner while the camera turned.
+    let cameras: Vec<(&Camera, GlobalTransform)> = cameras.iter().map(|(c, t)| (c, GlobalTransform::from(*t))).collect();
     if !ed.open {
         return;
     }
@@ -7307,7 +7316,7 @@ pub fn editor_draw(ed: Res<Editor>, play: Option<Res<PlayState>>, mut gizmos: Gi
     if ed.grid.shown {
         let main = ed.selected.and_then(|s| ed.place_of(play, s)).map(|p| Vec3::from(p.at));
         let centre = main.or_else(|| {
-            let (_, cam) = cameras.iter().next()?;
+            let (_, cam) = cameras.first()?;
             let c = cam.translation() + cam.forward().as_vec3() * ed.view_dist;
             Some(Vec3::new(c.x, ed.floor_under(play, c.x, c.z, cam.translation().y, None).unwrap_or(0.0), c.z))
         });
@@ -7333,7 +7342,7 @@ pub fn editor_draw(ed: Res<Editor>, play: Option<Res<PlayState>>, mut gizmos: Gi
     // The navigation meshes (part 42): each mesh's triangles in a colour of its own, its edges (where walkers stop)
     // brighter, those near where the view looks.
     if ed.nav_shown {
-        let look = cameras.iter().next().map(|(_, cam)| cam.translation() + cam.forward().as_vec3() * ed.view_dist);
+        let look = cameras.first().map(|(_, cam)| cam.translation() + cam.forward().as_vec3() * ed.view_dist);
         for (i, m) in play.world.navmeshes.iter().enumerate() {
             let colour = NAV_COLOURS[i % NAV_COLOURS.len()];
             for (t, tri) in m.triangles.iter().enumerate() {
@@ -7557,7 +7566,7 @@ pub fn editor_draw(ed: Res<Editor>, play: Option<Res<PlayState>>, mut gizmos: Gi
     }
     // The handles (as Unity draws them): arrows and squares to move, rings to turn, cubes to size; the one under
     // the mouse or held in yellow.
-    let Some((camera, cam)) = cameras.iter().next() else { return };
+    let Some(&(camera, ref cam)) = cameras.first() else { return };
     // The scene gizmo: the world's axes, X red, Y green and Z blue, the other way grey.
     if let Some((o, len, _)) = ui::scene_gizmo(camera, cam, ui::gizmo_corner(eui.size)) {
         for k in 0..3 {
@@ -8533,7 +8542,7 @@ pub fn editor_script(
             run.next = Some(now + 2.0);
         }
         // The mouse, as NEOPETS_EDITOR_TEST's: `at U V` (fractions of the window), and its left button `down` and
-        // `up` (with `grab` and `move`, a handle dragged).
+        // `up` (with `grab` and `move`, a handle dragged); `down right` and `up right` its right button (report 383).
         ["at", u, v] => {
             if let (Ok(u), Ok(v)) = (u.parse::<f32>(), v.parse::<f32>()) {
                 ed.test_cursor = Some(Vec2::new(u, v));
@@ -8541,6 +8550,8 @@ pub fn editor_script(
         }
         ["down"] => mouse.press(MouseButton::Left),
         ["up"] => mouse.release(MouseButton::Left),
+        ["down", "right"] => mouse.press(MouseButton::Right),
+        ["up", "right"] => mouse.release(MouseButton::Right),
         // A double click where the cursor is: down and up now and again over the next frames.
         ["double"] => {
             mouse.press(MouseButton::Left);
@@ -8588,6 +8599,8 @@ pub fn editor_test(time: Res<Time<bevy::time::Real>>, mut mouse: ResMut<ButtonIn
             // Bevy clears the just-pressed and just-released marks at the next frame's start.
             ["down"] => mouse.press(MouseButton::Left),
             ["up"] => mouse.release(MouseButton::Left),
+            ["down", "right"] => mouse.press(MouseButton::Right),
+            ["up", "right"] => mouse.release(MouseButton::Right),
             _ => ed.test_do.push(act.clone()),
         }
     }
