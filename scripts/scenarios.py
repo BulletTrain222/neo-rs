@@ -735,6 +735,16 @@ TEST_LEVELS = {
                          'spawner 70 character 754 0 count 1 alive 1 every 0.5 waves 2 rest 1 off at 0 0 -80 size 16 4 16\n'
                          'point 73 at 0 0 -75\n'
                          'event 72 cleared 70 2 do clock stop; if clock <= 60; money 7; set arena 1; end'},
+    # The climbing pieces of the user's (docs/EDITOR-ROADMAP.md part 46), in a row along x: a ladder against a box,
+    # its top 1.2 above the box's; two solid ledges whose ends meet; a solid climbing wall; a grab line 5 up; two
+    # platforms with a gap between them and a Rope Gun anchor over the far one; a solid climbing ceiling 5 up.
+    'climbing': {909: 'event 1 enter once ever do go 91000 0',
+                 91000: 'name "Climbs"\nstart at 0 0 0\n'
+                        'solid 1 box at 0 0 12 size 8 6 4\nladder 2 at 0 0 9.75 turn 180 0 0 size 1.6 7.2 0.5\n'
+                        'ledge 3 solid at 30 0 12 turn 180 0 0 size 8 5 4\nledge 9 solid at 38 0 12 turn 180 0 0 size 8 5 4\n'
+                        'climbwall 4 solid at 60 0 12 turn 180 0 0 size 6 8 3\ngrabline 5 at 90 5 4 size 0.5 0.5 20\n'
+                        'solid 6 box at 120 0 0 size 8 8 8\nsolid 7 box at 120 0 28 size 8 8 8\nanchor 8 at 120 20 27\n'
+                        'climbwall 10 ceiling solid at 150 5 10 size 6 1 6'},
 }
 
 # Level scripts (`--level-script`) the editor's scenarios run, by name.
@@ -1610,6 +1620,153 @@ def minigames_played(out):
     return None
 
 
+def climb_ticks(out):
+    """The hero's ticks in a trace: (tick, x, y, z, state, action)."""
+    return [(int(m.group(1)), float(m.group(2)), float(m.group(3)), float(m.group(4)), int(m.group(5)), int(m.group(6)))
+            for m in re.finditer(r'^\s*(\d+) pos \(\s*(\S+)\s+(\S+)\s+(\S+)\) state +(\d+) phase +-?\d+ action +(\d+)', out, re.M)]
+
+
+def user_ladder_climbed(out):
+    """The ladder of the user's: walking into its front takes hold of it (state 41, about 0.9 in front of its face at 9.5);
+    he climbs it rung by rung and off its top (clip 135) onto the box behind it, where he ends standing at its height,
+    6, on top of the box (z beyond its front at 10)."""
+    t = climb_ticks(out)
+    on = [p for p in t if p[4] == 41]
+    if not on:
+        return 'the hero never took hold of the ladder (state 41)'
+    if not all(abs(p[1]) < 0.05 and 8.0 < p[3] < 10.5 for p in on):
+        return f'on the ladder off its line: {next(p for p in on if not (abs(p[1]) < 0.05 and 8.0 < p[3] < 10.5))}'
+    if not any(p[5] == 135 for p in on):
+        return 'he never climbed off its top (clip 135)'
+    if max(p[2] for p in on) < 6.0:
+        return f'he climbed only to {max(p[2] for p in on):.2f}'
+    end = t[-1]
+    if on[-1][0] > end[0] - 30 or not (abs(end[2] - 6.0) < 0.01 and 10.0 < end[3] < 14.0 and end[4] in (1, 2, 3)):
+        return f'he ended at {end}, not standing on the box top (height 6, z 10 to 14)'
+    return None
+
+
+def user_ledge_shimmied(out):
+    """The ledges of the user's: a running jump at the first one's front hangs from it (state 30, his feet 4.75 under
+    its top less his height); the stick shimmies him one way along it and then back the other way, past its start onto
+    the joined ledge beside it (x beyond 34), still hanging; up pulls him onto that ledge's block, where he stands at
+    its height, 5."""
+    t = climb_ticks(out)
+    hang = [p for p in t if p[4] == 30]
+    if not hang:
+        return 'the hero never hung from the ledge (state 30)'
+    first = t.index(hang[0])
+    if t[first - 1][4] not in (7, 8, 9, 10):
+        return f'the hang came from state {t[first - 1][4]}, not a jump'
+    run = t[first:t.index(hang[-1]) + 1]
+    if any(p[4] != 30 for p in run):
+        return f'he left the hang on the way: {next(p for p in run if p[4] != 30)}'
+    if not all(1.0 < p[2] < 1.5 for p in hang if p[5] in (60, 61, 73)):
+        return 'he hung at the wrong height'
+    lo = min(p[1] for p in hang)
+    hi = max(p[1] for p in hang)
+    if lo > 28.0:
+        return f'he never shimmied the first way (x only down to {lo:.2f})'
+    if hi < 35.0:
+        return f'he never shimmied onto the joined ledge (x only up to {hi:.2f})'
+    end = t[-1]
+    if not (abs(end[2] - 5.0) < 0.05 and 10.0 < end[3] < 14.0 and 34.5 < end[1] < 42.0 and end[4] in (1, 2, 3)):
+        return f'he ended at {end}, not on the joined ledge\'s block (height 5)'
+    return None
+
+
+def user_ledge_dropped(out):
+    """The ledge of the user's from above: walking slowly off its block's top at the front drops the hero over its
+    edge (state 37) into the hang (state 30), 0.475 in front of its face at z 10 and his feet 1.35 up, where he
+    stays."""
+    t = climb_ticks(out)
+    drop = [p for p in t if p[4] == 37]
+    if not drop:
+        return 'the hero never dropped over the edge (state 37)'
+    after = t[t.index(drop[-1]) + 1:]
+    if not after or after[0][4] != 30:
+        return f'the drop ended in {after[0] if after else None}, not the hang'
+    if any(p[4] != 30 for p in after):
+        return f'he left the hang: {next(p for p in after if p[4] != 30)}'
+    end = t[-1]
+    if not (abs(end[2] - 1.35) < 0.05 and abs(end[3] - 9.525) < 0.05):
+        return f'he hangs at {end}, not 0.475 in front of the face with his feet 1.35 up'
+    return None
+
+
+def user_wall_climbed(out):
+    """The climbing wall of the user's: walking into its front takes hold of it (state 21); the stick climbs it to
+    its top edge (his feet above 4), and he climbs over onto its top, where he stands at its height, 8."""
+    t = climb_ticks(out)
+    on = [p for p in t if p[4] == 21]
+    if not on:
+        return 'the hero never took hold of the wall (state 21)'
+    if max(p[2] for p in on) < 4.0:
+        return f'he climbed only to {max(p[2] for p in on):.2f}'
+    if not any(p[5] == 59 for p in on):
+        return 'he never climbed over its top (clip 59)'
+    end = t[-1]
+    if not (abs(end[2] - 8.0) < 0.05 and 10.5 < end[3] < 13.5 and end[4] in (1, 2, 3)):
+        return f'he ended at {end}, not on the wall\'s top (height 8)'
+    return None
+
+
+def user_line_slid(out):
+    """The grab line of the user's: a jump at it takes hold of it (state 28, his feet 1.5 under it); he slides down it
+    along its 20 to its end at z 24, lets go there and lands beyond it."""
+    t = climb_ticks(out)
+    on = [p for p in t if p[4] == 28]
+    if not on:
+        return 'the hero never took hold of the line (state 28)'
+    if not all(abs(p[2] - 1.5) < 0.05 and abs(p[1] - 90.0) < 0.1 for p in on):
+        return 'he hung off the line'
+    if on[-1][3] - on[0][3] < 15.0 or on[-1][3] > 24.5:
+        return f'he slid from z {on[0][3]:.2f} to {on[-1][3]:.2f}, not to its end at 24'
+    end = t[-1]
+    if not (end[2] == 0.0 and end[3] > 24.0):
+        return f'he ended at {end}, not landed beyond the line'
+    return None
+
+
+def user_rope_across(out):
+    """The Rope Gun anchor of the user's: with the gun given, the anchor is selected, the rope fired (state 27) reels
+    the hero from the near platform across the gap to hang under it (rope phase 4, over the far platform and above
+    it); Square lets go (state 7) and he lands on the far platform at its height, 8."""
+    if not re.search(r'rope anchor 0 at 120\.0,20\.0,27\.0 selected', out):
+        return 'the anchor was never selected'
+    hang = re.findall(r'^\s*(\d+) pos \(\s*(\S+)\s+(\S+)\s+(\S+)\) state 27[^\n]*\n\s+rope phase Some\(4\)', out, re.M)
+    if not hang:
+        return 'the rope never reached its hang (phase 4)'
+    if not any(float(z) > 24.0 and float(y) > 10.0 for _, _, y, z in hang):
+        return 'the hang was not over the far platform'
+    t = climb_ticks(out)
+    let_go = [p for p in t if p[0] > int(hang[-1][0]) and p[4] == 7]
+    if not let_go:
+        return 'he never let go'
+    end = t[-1]
+    if not (abs(end[2] - 8.0) < 0.01 and 24.0 < end[3] < 32.0):
+        return f'he ended at {end}, not on the far platform (height 8, z 24 to 32)'
+    return None
+
+
+def user_ceiling_crossed(out):
+    """The climbing ceiling of the user's: a jump under it takes hold of it (state 21, still pose 48, his feet 1.5
+    under it less his height); the stick moves him along it hand over hand (clip 46) to near its far side; Square lets go
+    and he lands under it."""
+    t = climb_ticks(out)
+    on = [p for p in t if p[4] == 21]
+    if not on or on[0][5] != 48:
+        return 'the hero never hung from the ceiling (state 21, pose 48)'
+    if not all(abs(p[2] - 1.5) < 0.05 for p in on):
+        return 'he hung at the wrong height'
+    if not any(p[5] == 46 for p in on) or on[-1][3] - on[0][3] < 2.0:
+        return f'he did not move along it (z {on[0][3]:.2f} to {on[-1][3]:.2f})'
+    end = t[-1]
+    if end[4] == 21 or end[2] != 0.0:
+        return f'he ended at {end}, not let go and landed'
+    return None
+
+
 def hero_track(out):
     """The hero's positions in a NEOPETS_TRACE_GOD run."""
     return [tuple(float(v) for v in m.groups()) for m in re.finditer(r'^\s*\d+ pos \(\s*(\S+)\s+(\S+)\s+(\S+)\)', out, re.M)]
@@ -1913,6 +2070,13 @@ SCENARIOS = [
     ("editor grid: drags with Snap on land on the grid, a quarter turn, several picked set at once, lined up, spaced out, copied in a row and measured (roadmap part 29)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 29; Unity's grid snapping and Align, not the game's)", 0, 91000, ['--level-script', 'grid'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'grid')}, grid_arranged),
     ("racetrack: a white finish line crosses the track, and every rock is a whole boulder (reports 369, 370 and 371)", "this build's own Whinny races mod (play/race.rs; not in the original game)", 600, 1023, ['--start', '279,323.8,40'], {'NEOPETS_WHINNY_RACES': '1', 'NEOPETS_TRACE_EDITS': '1', 'NEOPETS_TRACE_SQUARE': '120,180,240', **STILL}, both(has(r'level edits of 92000: .*path snow 1\b'), both(has(r'level edits of 92000: .*scenery near of 934 \d{3}'), lacks(r'level edits of 92000: .*scenery piece of')))),
     ("minigames of the user's: the 758 prize wheel won and cashed out, a time trial, a find game, targets, a delivery and a timed arena, each from its start to its prize (roadmap part 39)", "SPEC-0059 section 2 (the prize wheel's fee, prompts, light show, pattern, spin, result, round step and pay-outs) and section 5 (the trial's clock), SPEC-0023 section 31 (the HUD timer); the find game, targets and delivery are this build's own, after SPEC-0059 sections 6 and 7 (docs/EDITOR-ROADMAP.md part 39)", 4800, 909, ['--give', '100'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'minigames'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_NO': '2', 'NEOPETS_TRACE_ATTACK': ','.join(str(t) for t in range(1550, 2400, 60)), 'NEOPETS_TRACE_KILL': ','.join(str(t) for t in range(100, 4800, 20))}, minigames_played),
+    ("climbing of the user's: a ladder walked into, climbed and climbed off onto the box behind it (roadmap part 46)", "SPEC-0033 sections 13 and 22 (the ladder grab, its rungs and the top exit); the piece and its face and top records (SPEC-0006 type 10, kind -3) are this build's own level editor (docs/EDITOR-ROADMAP.md part 46)", 260, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'climbing'), 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_CLIMB': '1', 'NEOPETS_TRACE_FACE': '9:0,10', 'NEOPETS_TRACE_STICK': '10:1,0;175:0,0'}, user_ladder_climbed),
+    ("climbing of the user's: a jump hangs from a ledge, the hero shimmies both ways and onto the joined ledge, and pulls up onto its block (roadmap part 46)", "SPEC-0033 sections 49, 51 and 51A (the edge offer, the in-air ledge chooser, the hang's shimmy and hand-off to the linked edge, the pull-up); the piece and its frame records (SPEC-0018 Climb and hang data, linked end to end) are this build's own level editor (docs/EDITOR-ROADMAP.md part 46)", 600, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'climbing'), 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_PLACE': '10:30,5', 'NEOPETS_TRACE_FACE': '10:30,20', 'NEOPETS_TRACE_STICK': '11:1,0;30:0,-1;100:0,1;400:-;490:0,0', 'NEOPETS_TRACE_TOWARD': '400:38,30', 'NEOPETS_TRACE_CROSS': '22'}, user_ledge_shimmied),
+    ("climbing of the user's: walking slowly off a ledge's block drops the hero over its edge into the hang (roadmap part 46)", "SPEC-0033 section 49 (the ledge-drop edge test) and state 37 into state 30 (section 51A); the piece and its frame record are this build's own level editor (docs/EDITOR-ROADMAP.md part 46), its solid box left out of the hero's push while he is on the ledge (this build's choice)", 260, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'climbing'), 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_PLACE': '10:30,12', 'NEOPETS_TRACE_FACE': '10:30,-10', 'NEOPETS_TRACE_STICK': '11:-0.3,0;150:0,0'}, user_ledge_dropped),
+    ("climbing of the user's: a climbing wall walked into, climbed and climbed over onto its top (roadmap part 46)", "SPEC-0033 sections 22A and 51 (the wall-panel grab and state 21: the climb, the top-edge hang and the climb over); the piece and its face and top records (SPEC-0006 type 10, kind -2) are this build's own level editor (docs/EDITOR-ROADMAP.md part 46)", 340, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'climbing'), 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_CLIMB': '1', 'NEOPETS_TRACE_PLACE': '10:60,5', 'NEOPETS_TRACE_FACE': '10:60,20', 'NEOPETS_TRACE_STICK': '11:1,0.05;315:0,0'}, user_wall_climbed),
+    ("climbing of the user's: a jump takes hold of a grab line, he slides to its end and lets go (roadmap part 46)", "SPEC-0033 section 9 (state 28: the grab point's reach, the slide and the let go at its end); the piece and its line are this build's own level editor (docs/EDITOR-ROADMAP.md part 46)", 140, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'climbing'), 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_PLACE': '10:90,0', 'NEOPETS_TRACE_FACE': '10:90,20', 'NEOPETS_TRACE_STICK': '11:1,0;40:0,0', 'NEOPETS_TRACE_CROSS': '25'}, user_line_slid),
+    ("climbing of the user's: the Rope Gun fired at an anchor reels the hero across a gap, and he lets go onto the far platform (roadmap part 46)", "SPEC-0036 Right-stick aim mode, SPEC-0033 State 27 (the reel and the hang, phase 4) and its Let go (SPEC-0022 label 20); the anchor (an aim target) is this build's own level editor (docs/EDITOR-ROADMAP.md part 46)", 420, 909, ['--give', '36'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'climbing'), 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_PLACE': '10:120,2', 'NEOPETS_TRACE_FACE': '10:120,20', 'NEOPETS_TRACE_ROPE': '0@100', 'NEOPETS_TRACE_SQUARE': '330'}, user_rope_across),
+    ("climbing of the user's: a jump hangs from a climbing ceiling, he moves along it hand over hand and lets go (roadmap part 46)", "SPEC-0033 section 22A (the ceiling-panel grab), state 21 sub-modes 18 and 4 and Stop Climbing (section 51); the piece and its record (SPEC-0006 type 10, kind -2, normal down) are this build's own level editor (docs/EDITOR-ROADMAP.md part 46)", 200, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'climbing'), 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_CLIMB': '1', 'NEOPETS_TRACE_PLACE': '10:150,9,0,0', 'NEOPETS_TRACE_FACE': '10:150,20', 'NEOPETS_TRACE_STICK': '11:0,0;60:1,0;95:0,0', 'NEOPETS_TRACE_CROSS': '20', 'NEOPETS_TRACE_SQUARE': '110'}, user_ceiling_crossed),
 ]
 
 

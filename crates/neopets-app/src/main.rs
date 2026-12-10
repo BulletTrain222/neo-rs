@@ -1281,7 +1281,7 @@ fn main() {
             .after(dev_menu::free_camera)
             .after(level_editor::editor_keys),
     );
-    app.add_systems(Update, (level_editor::sync_solids, level_editor::sync_paths, added_view::sync_added_models, added_view::sync_chests, added_view::sync_user_breakables, added_view::sync_line_sources, quest_view::sync_land, quest_view::sync_terrain, quest_view::sync_water).after(step_sim));
+    app.add_systems(Update, (level_editor::sync_solids, level_editor::sync_climbs, level_editor::sync_paths, added_view::sync_added_models, added_view::sync_chests, added_view::sync_user_breakables, added_view::sync_line_sources, quest_view::sync_land, quest_view::sync_terrain, quest_view::sync_water).after(step_sim));
     app.add_systems(Update, quest_view::sync_falls.after(step_sim));
     // The play-test panel (part 37), after the frame's ticks.
     app.add_systems(Update, level_editor::test_panel::test_panel.after(play_frame));
