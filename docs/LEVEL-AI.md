@@ -598,7 +598,19 @@ ends a moment after the last command (or at `quit`). Pictures are PNG files; lin
   editor). `world land` (in the editor, in a world of the disc): a new user's world built on its land, with its
   characters and items brought in (as `--level-import`), opened.
 - `play`: closes the editor and plays (the game carries on where it is: in a world just opened, the hero is at
-  its start, and its `enter` events run); `editor` goes back to the editor.
+  its start, and its `enter` events run); `editor` goes back to the editor. `play here` (in the editor) plays from
+  where the editor's camera looks: the hero stands on the ground there, facing the camera's way. `play point ID`
+  plays from entry point ID (on the ground under it, facing its way).
+- While a play from the editor runs (the play-test, part 37): `fly [on|off]` (the stick moves the hero through the
+  air and through walls the way the camera looks, `CROSS` held rises, `SQUARE` held sinks, `R1` held is faster; with
+  it off he falls), `god [on|off]` (the hero takes no harm), `fire ID` (event ID's actions run now, whatever its
+  trigger, tests and `once`), `reset level` (the story flags put back as they were when the test began, every value
+  and quest and this world's `once ever` events, stay-dead enemies and stock sold forgotten, then the world entered
+  again at its start), `test watch` (prints the test panel's watch: the world, the hero, the values, quests, timers,
+  counters, spawners and actions waiting, and the story flags turned on and off since the test began), `test log`
+  (prints what ran since the test began, with the seconds: each event and its trigger, its actions in the file's
+  words, its ifs and how they came out, and the panel's own doings), `test panel on|off` and `test mouse on|off` (the
+  panel shown, and given the mouse as the ` key does, for a picture).
 - `view top`, `view all`, `view camera ID`, `view X Y Z X Y Z` (from, to): the editor's view.
 - `ids on|off`: each piece's id written on it in the editor's view.
 - `shot FILE`: a picture now.
@@ -692,7 +704,8 @@ shot private/shots/after.png
 
 - `--level-check` shows no errors, and you have read the warnings.
 - You looked at `--level-shot ... top` and `all`: things stand where you meant, on the floor, not inside each other.
-- You played it with a script: events run (the text boxes show), doors go where they should, rewards come.
+- You played it with a script: events run (the text boxes show), doors go where they should, rewards come. `test
+  log` after it shows each event that ran, why, and its actions; `test watch` the values and quests they left.
 - Talk, pickup and defeat events name added characters and items (defeat also bosses) by their ids; cameras and
   points exist.
 - Values you test are set somewhere; quests you test or end are started somewhere.

@@ -22,6 +22,18 @@ use std::path::PathBuf;
 #[path = "editor_ui.rs"]
 pub(crate) mod ui;
 
+/// The play-test panel (docs/EDITOR-ROADMAP.md part 37; a child module too).
+#[path = "test_panel.rs"]
+pub(crate) mod test_panel;
+
+/// Where the next Play puts the hero (part 37): a spot and heading (Play here), or an entry point of the level (Play
+/// from this point).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum PlayFrom {
+    At([f32; 3], f32),
+    Point(u32),
+}
+
 /// Where the edited levels are kept.
 pub const FOLDER: &str = "private/levels";
 
@@ -609,6 +621,8 @@ pub struct Editor {
     /// stays up.
     played: Option<(u32, FreeCam)>,
     hint_left: f32,
+    /// Where the next Play puts the hero (Play here, Play from this point; part 37).
+    play_from: Option<PlayFrom>,
     /// Play was pressed: the editor leaves and the game runs.
     go_play: bool,
     /// The controls' help is up (F1).
@@ -1486,6 +1500,20 @@ pub fn editor_keys(
         ed.typing = None;
         ed.ev_typing = None;
         ed.played = if play_now && settings.dev_mode && play.edit_pack() == ed.pack { dev.free.map(|f| (ed.pack, f)) } else { None };
+        // A play-test's log begins again, and Play here or Play from this point puts the hero there first (part 37).
+        let from = ed.play_from.take();
+        if ed.played.is_some() {
+            play.test_log.clear();
+            match from {
+                Some(PlayFrom::At(at, yaw)) => play.test_from(at, yaw),
+                Some(PlayFrom::Point(id)) => {
+                    if !play.test_from_point(id) {
+                        play.test_note(format!("there is no point {id} here: the test begins where the hero stood"));
+                    }
+                }
+                None => play.test_note("play-test from where the hero stood".to_string()),
+            }
+        }
         dev.editor_typing = false;
         dev.editor_no_look = false;
         dev.free = None;
@@ -5056,6 +5084,19 @@ pub fn editor_mouse(
         }
         ["walks"] => ui::next_walk(&mut ed, play),
         ["play"] => ed.go_play = true,
+        // Play here (where the camera looks) and Play from this point (part 37).
+        ["play", "here"] => {
+            let (at, yaw) = spot_ahead(&ed, play, cam_t, None);
+            ed.play_from = Some(PlayFrom::At(at, yaw));
+            ed.go_play = true;
+        }
+        ["play", "point", id] => match id.parse::<u32>().ok().filter(|id| matches!(ed.edits.pieces.get(id), Some(Piece::Point(_)))) {
+            Some(id) => {
+                ed.play_from = Some(PlayFrom::Point(id));
+                ed.go_play = true;
+            }
+            None => ed.say(format!("{id} isn't an entry point of this level")),
+        },
         ["world", "open", n] => {
             if let Ok(n) = n.parse::<u32>() {
                 play.enter_user_world(n, None);
@@ -6415,6 +6456,7 @@ pub fn editor_script(
     mut exit: MessageWriter<AppExit>,
     mut run: Local<Option<ScriptRun>>,
     mut add_win: ResMut<crate::level_add::AddWindow>,
+    mut panel: ResMut<test_panel::TestPanel>,
 ) {
     use bevy::render::view::screenshot::{Screenshot, save_to_disk};
     let run = run.get_or_insert_with(|| match std::env::var("NEOPETS_EDITOR_SCRIPT") {
@@ -6489,9 +6531,47 @@ pub fn editor_script(
         // Every enemy and boss of the world defeated (the developer menu's), and how a boss fight stands.
         ["defeat"] => println!("script: defeat: {} acted on in world {}", play.dev_kill_enemies(), play.world.pack),
         // The developer menu's god mode (the hero takes no harm), turned over.
-        ["god"] => {
-            play.cheats.god = !play.cheats.god;
-            println!("script: god mode {}", if play.cheats.god { "on" } else { "off" });
+        ["god", rest @ ..] => {
+            play.cheats.god = match rest.first() {
+                Some(&"on") => true,
+                Some(&"off") => false,
+                _ => !play.cheats.god,
+            };
+            let line = format!("god mode {}", if play.cheats.god { "on" } else { "off" });
+            println!("script: {line}");
+            play.test_note(line);
+        }
+        // The play-test's tools (part 37): fly, an event fired by hand, the level's state reset, the panel shown or
+        // hidden and given the mouse, and its log and watch printed.
+        ["fly", rest @ ..] => {
+            play.cheats.fly = match rest.first() {
+                Some(&"on") => true,
+                Some(&"off") => false,
+                _ => !play.cheats.fly,
+            };
+            let line = format!("fly {}", if play.cheats.fly { "on" } else { "off" });
+            println!("script: {line}");
+            play.test_note(line);
+        }
+        ["fire", id] => match id.parse::<u32>() {
+            Ok(n) if play.fire_event(n) => println!("script: event {n} fired"),
+            _ => println!("script: there is no event {id} in this world"),
+        },
+        ["reset", "level"] => {
+            panel.reset(play);
+            println!("script: level state reset");
+        }
+        ["test", "panel", on] => panel.hidden = *on != "on",
+        ["test", "mouse", on] => panel.mouse = *on == "on",
+        ["test", "log"] => {
+            for l in panel.log(play, crate::play::TEST_LOG) {
+                println!("script: log {}", l.trim_start());
+            }
+        }
+        ["test", "watch"] => {
+            for l in panel.watch(play) {
+                println!("script: watch {l}");
+            }
         }
         ["fight"] => println!("script: {}", play.fight_report()),
         ["lights"] => println!("script: hero lights {}", play.light_summary()),
@@ -6653,7 +6733,7 @@ pub fn editor_script(
             }
             Err(_) => println!("script: world warp NUMBER [ENTRY]"),
         },
-        ["play"] | ["world", "new"] | ["world", "import", ..] => {
+        ["play", ..] | ["world", "new"] | ["world", "import", ..] => {
             ed.test_do.push(line.clone());
             run.next = Some(now + 2.0);
         }

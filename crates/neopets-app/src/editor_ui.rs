@@ -148,6 +148,9 @@ pub(crate) enum Hit {
     Pivot,
     Space,
     Play,
+    /// Play here, where the camera looks, and Play from the picked entry point (part 37).
+    PlayHere,
+    PointPlay,
     Step,
     Help,
     Close,
@@ -747,6 +750,7 @@ pub(crate) fn spawn(commands: &mut Commands) {
             });
             bar.spawn(group()).with_children(|g| {
                 button(g, "Play  Ctrl+P", Hit::Play, None);
+                button(g, "Play here", Hit::PlayHere, None);
                 button(g, "Step", Hit::Step, None);
             });
             bar.spawn(group()).with_children(|g| {
@@ -1234,6 +1238,9 @@ pub(crate) fn spawn(commands: &mut Commands) {
                         r.spawn((Text::new("Sound"), font(12.0), TextColor(TEXT), TextLayout::no_wrap(), Node { width: px(96), flex_shrink: 0.0, ..default() }));
                         field(r, Some(170.0), Hit::PointSound, Txt::PointSound);
                     });
+                    t.spawn(Node { flex_direction: FlexDirection::Row, column_gap: px(6), ..default() }).with_children(|r| {
+                        button(r, "Play from this point", Hit::PointPlay, None);
+                    });
                 });
                 body.spawn((Node { flex_direction: FlexDirection::Column, row_gap: px(3), margin: UiRect::top(px(8)), ..default() }, Bit::Camera)).with_children(|t| {
                     t.spawn((Node { height: px(22), flex_direction: FlexDirection::Row, align_items: AlignItems::Center, padding: UiRect::left(px(6)), ..default() }, BackgroundColor(TAB))).with_children(|h| {
@@ -1599,7 +1606,7 @@ pub(crate) fn spawn_play_hint(commands: &mut Commands) {
         .spawn((Node { position_type: PositionType::Absolute, top: px(6), left: px(0), right: px(0), justify_content: JustifyContent::Center, ..default() }, PlayHint, GlobalZIndex(5005)))
         .with_children(|r| {
             r.spawn((Node { padding: UiRect::axes(px(10), px(3)), border_radius: BorderRadius::all(px(3)), ..default() }, BackgroundColor(SELECTED.with_alpha(0.9)))).with_children(|b| {
-                b.spawn((Text::new("Playing from the level editor: Ctrl+P or Insert goes back"), font(13.0), TextColor(Color::WHITE), TextLayout::no_wrap()));
+                b.spawn((Text::new("Playing from the level editor: Ctrl+P or Insert goes back, ` frees the mouse for the test panel"), font(13.0), TextColor(Color::WHITE), TextLayout::no_wrap()));
             });
         });
 }
@@ -2782,6 +2789,12 @@ pub fn ui_input(
         Hit::Pivot => pivot_toggle(&mut ed),
         Hit::Space => space(&mut ed),
         Hit::Play => ed.go_play = true,
+        Hit::PlayHere => ed.test_do.push("play here".into()),
+        Hit::PointPlay => {
+            if let Some(Sel::Piece(id)) = ed.selected {
+                ed.test_do.push(format!("play point {id}"));
+            }
+        }
         Hit::Step => {
             dev.step = true;
             ed.say("The game ran one step");
@@ -4288,7 +4301,7 @@ pub fn ui_show(
             Hit::Measure => pressed(ed.measuring),
             Hit::GridStep | Hit::Angle | Hit::Align(_) | Hit::Spread(_) => pressed(false),
             Hit::Create => pressed(ui.menu),
-            Hit::Pivot | Hit::Space | Hit::Play | Hit::Step | Hit::Close | Hit::Reset | Hit::Floor | Hit::Copy | Hit::Delete => pressed(false),
+            Hit::Pivot | Hit::Space | Hit::Play | Hit::PlayHere | Hit::PointPlay | Hit::Step | Hit::Close | Hit::Reset | Hit::Floor | Hit::Copy | Hit::Delete => pressed(false),
             Hit::ClipCopy | Hit::ClipCut | Hit::ClipPaste | Hit::PrefabSave | Hit::WorldExport => pressed(false),
             Hit::EvShape | Hit::EvOnce | Hit::ActKind(_) | Hit::ActDel(_) | Hit::ActAdd | Hit::TestKind(_) | Hit::TestOp(_) | Hit::TestDel(_) | Hit::TestAdd | Hit::CreateEventWhen | Hit::CreatePoint | Hit::CreateWorld | Hit::WorldGround | Hit::WorldSky | Hit::WorldStart => pressed(false),
             Hit::PathLook | Hit::PathLoop | Hit::PathAdd | Hit::PathDel | Hit::Walks | Hit::Emerge | Hit::WorldMusic | Hit::WorldLight | Hit::WorldHaze | Hit::SolidSeen => pressed(false),

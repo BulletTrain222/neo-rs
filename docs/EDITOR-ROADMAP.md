@@ -157,7 +157,7 @@ Status: built 2026-12-09 (docs/LEVEL-EDITOR.md part 36: the `plants` piece of an
 - **Checked by:** pictures of a painted wood; the hero is stopped by the trunks.
 
 ### 37. Play-testing and the debug panel (workflow)
-Status: to do.
+Status: built 2026-12-09 (docs/LEVEL-EDITOR.md part 37: Play here and Play from this point; the test panel's live watch of values, quests, timers, counters, spawners and the story flags changed, its event list with Fire, its log of events, actions and ifs, God, Fly, Reset level and Editor; ` frees the mouse for it; the script words). Not verified: the panel clicked by hand in a shown window, fly with a pad by hand, Reset level in a disc world.
 
 - **Starting a test:** play from where the camera is, or from a point.
 - **While playing:** fly mode, and god mode toggles.

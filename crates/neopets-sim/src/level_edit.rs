@@ -2941,7 +2941,8 @@ fn shape_word(shape: Shape) -> &'static str {
     }
 }
 
-fn trigger_text(t: &Trigger) -> String {
+/// A trigger as the file writes it.
+pub fn trigger_text(t: &Trigger) -> String {
     match t {
         Trigger::Area => "area".into(),
         Trigger::Talk(id) => format!("talk {id}"),
@@ -8067,6 +8068,14 @@ event 7 enter do checkpoint 1; hazard 1; hurt 0 knock 1; hurt 1 from 99
     fn the_ai_guide_has_the_plants() {
         let guide = include_str!("../../../docs/LEVEL-AI.md");
         for w in ["`plants ID world", "`--level-catalog foliage", "`plants at ", "`plants erase ", "`plants world PACK"] {
+            assert!(guide.contains(w), "the guide has no {w}");
+        }
+    }
+
+    #[test]
+    fn the_ai_guide_has_the_play_test() {
+        let guide = include_str!("../../../docs/LEVEL-AI.md");
+        for w in ["`play here`", "`play point ID`", "`fly [on|off]`", "`god [on|off]`", "`fire ID`", "`reset level`", "`test watch`", "`test log`", "`test panel on|off`"] {
             assert!(guide.contains(w), "the guide has no {w}");
         }
     }

@@ -919,7 +919,33 @@ names a piece. `music KEY` (a user's world) is a disc world's music record's key
    Not verified: painting with the mouse by hand (the scripts hold the brush at a place), the reeds' bend in play,
    plants on a sculpted slope or a solid's top, a fill in a turned piece in play, the grass tiles' colour (the game
    tints grass with each record's shade).
-37. **Later:** the roadmap's parts 37 to 58 (approved 2026-12-09) are in docs/EDITOR-ROADMAP.md.
+37. **Play-testing and the debug panel** (roadmap part 37, built 2026-12-09; this build's own tool, as Unity's Play
+   mode with a debug window: nothing of it is the game's).
+   - **Starting a test:** the Scene bar's "Play here" plays from where the camera looks: the hero stands on the
+     ground there, facing the camera's way, the game's camera behind him. A picked entry point's "Play from this
+     point" (its Inspector section) stands him on the ground under it, facing its way. Play (Ctrl+P) plays from where
+     the hero stood, as before.
+   - **The test panel:** while a play from the editor runs, a panel on the right shows, live: the world and how long
+     the hero has been in it, where he is, his HP and Neopoints; the level's values, quests (started or done),
+     timers, counters, spawners (waiting, the wave and how many stand, cleared) and the actions waiting; and the
+     story flags turned on and off since the test began. Its Events list has each of the world's events with its
+     trigger, "(spent)" once a `once` has run, and a Fire button that runs its actions now, whatever its trigger,
+     tests and `once` (Prev and Next page through more than 8). Its Log has what ran since the test began, with the
+     seconds: each event and its trigger (or "fired by hand"), its actions in the file's words, each `if` and how it
+     came out, and the panel's own doings.
+   - **Its buttons:** God (the hero takes no harm), Fly (the stick moves him through the air and through walls the
+     way the camera looks, jump held rises, Square held sinks, R1 held is three times faster; with it off he falls),
+     Reset level (the story flags put back as they were when the test began; every value and quest, this world's
+     `once ever` events, stay-dead enemies and stock sold forgotten; the actions running stopped; then the world
+     entered again at its start: a user's world's start, a disc world's entry 0), Editor (back to the editor, as
+     Ctrl+P) and Hide (` shows it again).
+   - **The mouse:** ` (the key under Esc) frees the mouse to click the panel, and gives it back to the game; while
+     the panel has it the hero waits (the world goes on).
+   - **Scripts:** `play here`, `play point ID`, `fly [on|off]`, `god [on|off]`, `fire ID`, `reset level`, `test
+     watch`, `test log`, `test panel on|off`, `test mouse on|off`; `NEOPETS_TRACE_CHEATS` takes `fly`.
+   Verified: sim test (level_edit.rs: the guide has the play-test's script words), scripts/scenarios.py "editor play-test" (Play here from a camera at 30 6 0 looking at 30 0 20 stands the hero at 30 0 18.75; the watch shows the enter event's value, started quest, bell timer and counter; `fire 3` runs its actions and the when after it, coins 4, rang 1, the quest done, story flag 300 on; a click at God's place on the panel turns god mode on; fly carries the hero 6 up in half a second and 12 ahead in a second, and with it off he comes down to the ground; Reset level puts flag 300 back, forgets the values and enters the world again at 0 0 0, where the enter event runs again; Play from point 1 stands him at 20 0 10; each test's log has what ran in it and the second's is begun again), pictures of the point's "Play from this point" and the Scene bar's "Play here" in the editor, the panel during a play-test (watch, events with "(spent)", the log), with the mouse on it (God hovered) and while flying.
+   Not verified: the panel's buttons clicked by hand in a shown window (the script clicks God through the same hit test), Fire and Reset level by their buttons (the script's `fire` and `reset level` call what they call), fly with a pad's stick and the keyboard by hand, fly over a disc world's ground and into its walls, Reset level in a disc world (warped to its entry 0), a play-test whose hero leaves the world (the test ends, as Play always did).
+38. **Later:** the roadmap's parts 38 to 58 (approved 2026-12-09) are in docs/EDITOR-ROADMAP.md.
 
 ## Toward the whole game
 

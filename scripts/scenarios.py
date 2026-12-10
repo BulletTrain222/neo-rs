@@ -660,6 +660,12 @@ TEST_LEVELS = {
     # A Farm Road coin bush painted ahead of the hero in the reed field, a swing's lunge away.
     'bush': {90001: 'plants 1 world 934 key 33 at 0 0 5 size 4 3 4 spots 0 0 0 0 1'},
     'plants': {91000: 'name "Glade"\nstart at 0 0 -12'},
+    # A play-test (docs/EDITOR-ROADMAP.md part 37): an enter event with a value, a quest, a timer and a counter; a box
+    # far off that adds to the value and turns story flag 300 on (fired by hand); a when that ends the quest; a point.
+    'playtest': {91000: 'name "Test"\nstart at 0 0 0\npoint 1 at 20 0 10 turn 90 0 0\n'
+                        'event 2 enter once do set coins 3; quest "Bell" "Ring the bell"; timer bell 30; counter coins "Coins" of 5\n'
+                        'event 3 box at 60 0 60 size 4 3 4 do add coins 1; flag 300 on\n'
+                        'event 4 when once if value coins >= 4 do set rang 1; done "Bell"'},
 }
 
 # Level scripts (`--level-script`) the editor's scenarios run, by name.
@@ -787,6 +793,41 @@ clip cut
 clip paste 0 0 20
 world import Camp
 ''',
+    'playtest': '''world open 91000
+view 30 6 0 30 0 20
+play here
+wait 2
+hero
+test watch
+fire 3
+wait 1
+test watch
+test mouse on
+at 0.814 0.067
+down
+up
+wait 0.5
+test mouse off
+fly on
+pad CROSS 0.5
+hero
+pad WALK_UP 1
+hero
+fly off
+wait 3
+hero
+reset level
+wait 5
+hero
+test watch
+test log
+editor
+wait 2
+play point 1
+wait 2
+hero
+test log
+''',
     'plants': '''world open 91000
 plants world 934 key 4
 plants size 10
@@ -801,6 +842,58 @@ plants size 10
 plants at 40 20 1
 ''',
 }
+
+
+def playtest_checked(out):
+    """Play here puts the hero where the editor's camera looks; the watch shows the enter event's value, quest, timer
+    and counter; an event fired by hand runs its actions and the when after it; a click on the panel turns god mode
+    on; fly carries the hero up and ahead and lets him down when it ends; Reset level puts the flag back, forgets the
+    values and enters the world again at its start, where the enter event runs again; Play from point 1 stands him on
+    it; and each test's log has what ran in it."""
+    heroes = [tuple(float(v) for v in m) for m in re.findall(r'script: hero at (\S+) (\S+) (\S+)', out)]
+    if len(heroes) != 6:
+        return f'the hero was printed {len(heroes)} times: {heroes}'
+    here, up, ahead, down, reset, point = heroes
+    # The camera at 30 6 0 looks at 30 0 20: the spot is where its line comes within half a unit of the ground.
+    if abs(here[0] - 30) > 0.5 or abs(here[2] - 18.75) > 1 or abs(here[1]) > 1:
+        return f'Play here put the hero at {here}, not 30 0 18.75'
+    if up[1] - here[1] < 4:
+        return f'half a second of flying up took the hero from {here} to {up}'
+    if ahead[2] - up[2] < 8 or abs(ahead[1] - up[1]) > 0.5:
+        return f'a second of flying ahead took the hero from {up} to {ahead}'
+    if abs(down[1] - here[1]) > 1:
+        return f'with fly off the hero came down to {down}, not the ground'
+    if max(abs(reset[0]), abs(reset[2])) > 1:
+        return f'after Reset level the hero was at {reset}, not the start'
+    if abs(point[0] - 20) > 0.5 or abs(point[2] - 10) > 0.5:
+        return f'Play from point 1 put the hero at {point}'
+    watch = re.findall(r'script: watch (.*)', out)
+    if len(watch) != 27:
+        return f'the watch printed {len(watch)} lines, not 3 times 9'
+    first, fired, again = watch[:9], watch[9:18], watch[18:]
+    want = [(first, ['Values: coins = 3', 'Quests: Bell (started)', 'Counters: Coins: 3 / 5', 'Flags since the test began: on none; off none']),
+            (fired, ['Values: coins = 4, rang = 1', 'Quests: Bell (done)', 'Flags since the test began: on 300; off none']),
+            (again, ['Values: coins = 3', 'Quests: Bell (started)', 'Flags since the test began: on none; off none'])]
+    for lines, wants in want:
+        for w in wants:
+            if w not in lines:
+                return f'the watch has no "{w}": {lines}'
+    if not any(l.startswith('Timers: bell 2') for l in first):
+        return f'the first watch shows no bell timer: {first}'
+    log = re.findall(r'script: log (.*)', out)
+    cut = next((i for i, l in enumerate(log) if 'play-test from point 1' in l), None)
+    if cut is None:
+        return 'the second test\'s log has no "play-test from point 1"'
+    one, two = log[:cut], log[cut:]
+    for w in ['play-test from 30.0', 'event 2 ran (enter)', 'event 3 fired by hand', 'add coins 1', 'flag 300 on', 'event 4 ran (when)', 'set rang 1',
+              'god mode on', 'fly on', 'fly off', 'story flags put back as the test began (1 changed)', 'level state reset; world 91000 entered again']:
+        if not any(w in l for l in one):
+            return f'the first test\'s log has no "{w}": {one}'
+    if sum('event 2 ran (enter)' in l for l in one) != 2:
+        return f'the enter event ran {sum("event 2 ran (enter)" in l for l in one)} times in the first test, not twice (before and after the reset)'
+    if any('fired by hand' in l for l in two):
+        return f'the second test\'s log kept the first\'s: {two}'
+    return None
 
 
 def plants_painted(out):
@@ -1410,6 +1503,7 @@ SCENARIOS = [
     ("editor terrain: each brush sculpts where it is held, a rock stands on the raised ground, a stroke undone and done again, the ground read back from its land file, and the hero stopped by a slope too steep and walking up a gentle one (roadmap part 32)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 32; Unity's Paint Terrain tools, not the game's); the slope limit is SPEC-0033 Behavior 50's walkable ground", 0, 91000, ['--level-script', 'terrain'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'terrain')}, terrain_sculpted),
     ("editor timeline: an event's actions as keys in time, the preview's camera, bars and walk at a time, and a key moved (roadmap part 31)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 31; Unity's Timeline, not the game's)", 0, 91000, ['--level-script', 'timeline'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'timeline')}, timeline_moves),
     ("editor plants: the brush fills its circle to its density and no more, erasing takes them and their piece away, and the world's file keeps what is painted (roadmap part 36)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 36; Unity's Paint Trees, with the game's own plants, SPEC-0060)", 0, 91000, ['--level-script', 'plants'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'plants')}, plants_painted),
+    ("editor play-test: Play here and from a point, the panel's watch and log, an event fired by hand, a click on its God, fly, and Reset level (roadmap part 37)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 37; Unity's Play mode with a debug panel)", 0, 91000, ['--level-script', 'playtest'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'playtest')}, playtest_checked),
     ("reed field: the trunk of a pine the level editor painted stops the hero (roadmap part 36)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 36); the trunk is SPEC-0018 Tree trunks' for a key-4 tree (SPEC-0060)", 300, 909, [], {'NEOPETS_REED_FIELD': '1', 'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'trees'), 'NEOPETS_TRACE_PUSH': '0,40', 'NEOPETS_TRACE_GOD': '1'}, stops_short_of(13.4)),
     ("reed field: a coin bush the level editor painted is cut by a sword swing and drops (roadmap part 36)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 36); the cut and its drop are SPEC-0060 Behavior 4's for a key-33 bush", 200, 909, [], {'NEOPETS_REED_FIELD': '1', 'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'bush'), 'NEOPETS_TRACE_GIVE': '5:101:1', 'NEOPETS_TRACE_USE': '8:101', 'NEOPETS_TRACE_PRESSES': '40,80,120', **STILL}, has(r'bush cut at -?0\.0,5\.0: drop \[\d')),
     ("editor prefabs: pieces copied as text and pasted into another world, a prefab saved and placed there, each copy's talk, walk and go naming its own pieces, a box cut and pasted elsewhere, and the world exported to one file and brought in again as a new world (roadmap part 33)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 33; Unity's copy and paste, prefabs and exported packages, not the game's)", 0, 91000, ['--level-script', 'prefab'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'prefab')}, prefab_pasted),

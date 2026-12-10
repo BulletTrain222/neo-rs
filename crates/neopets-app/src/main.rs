@@ -1166,6 +1166,7 @@ fn main() {
         }).set(bevy::render::RenderPlugin { render_creation: render_settings().into(), ..default() }))
         .init_resource::<dev_menu::DevMenu>()
         .init_resource::<level_editor::Editor>()
+        .init_resource::<level_editor::test_panel::TestPanel>()
         .init_resource::<added_view::AddedModels>()
         .init_resource::<level_add::AddWindow>()
         .init_resource::<asset_pics::Pics>()
@@ -1280,6 +1281,8 @@ fn main() {
     );
     app.add_systems(Update, (level_editor::sync_solids, level_editor::sync_paths, added_view::sync_added_models, added_view::sync_chests, added_view::sync_user_breakables, added_view::sync_line_sources, quest_view::sync_land, quest_view::sync_terrain, quest_view::sync_water).after(step_sim));
     app.add_systems(Update, quest_view::sync_falls.after(step_sim));
+    // The play-test panel (part 37), after the frame's ticks.
+    app.add_systems(Update, level_editor::test_panel::test_panel.after(play_frame));
     app.add_systems(PostUpdate, quest_view::light_lamps.after(bevy::transform::TransformSystems::Propagate));
     app.add_systems(Update, (quest_view::sync_rocks, quest_view::sync_paint).after(step_sim));
     app.add_systems(Update, quest_view::show_quests.after(step_sim));
@@ -7276,9 +7279,9 @@ fn play_trace(
     play.difficulty = std::env::var("NEOPETS_DIFFICULTY").ok().and_then(|v| neopets_sim::difficulty::parse(&v)).unwrap_or(neopets_sim::difficulty::NORMAL);
     // NEOPETS_TRACE_TARGET=<name>: the fight trace fights only characters with that name.
     play.fight_target = std::env::var("NEOPETS_TRACE_TARGET").ok().filter(|n| !n.is_empty());
-    // NEOPETS_TRACE_CHEATS="god,magic,charge": the developer menu's cheats from the start.
+    // NEOPETS_TRACE_CHEATS="god,magic,charge": the developer menu's cheats from the start ("fly": the play-test's fly).
     if let Ok(v) = std::env::var("NEOPETS_TRACE_CHEATS") {
-        play.cheats = play::Cheats { god: v.contains("god"), magic: v.contains("magic"), charge: v.contains("charge"), noclip: v.contains("noclip"), haste: 0, swarm: v.contains("swarm"), spin: v.contains("spin") };
+        play.cheats = play::Cheats { god: v.contains("god"), magic: v.contains("magic"), charge: v.contains("charge"), noclip: v.contains("noclip"), fly: v.contains("fly"), haste: 0, swarm: v.contains("swarm"), spin: v.contains("spin") };
     }
     // NEOPETS_TRACE_HASTE=k: the developer menu's Hero Haste slider at step k (17 is 10x; diagnostic).
     if let Some(k) = std::env::var("NEOPETS_TRACE_HASTE").ok().and_then(|v| v.parse::<u8>().ok()) {
@@ -10364,7 +10367,7 @@ fn dev_script(play: &mut play::Play, input: &mut neopets_sim::hero::HeroInput) {
     }
     if t == 5 {
         if let Ok(v) = std::env::var("NEOPETS_TRACE_CHEATS") {
-            play.cheats = play::Cheats { god: v.contains("god"), magic: v.contains("magic"), charge: v.contains("charge"), noclip: v.contains("noclip"), haste: play.cheats.haste, swarm: v.contains("swarm"), spin: v.contains("spin") };
+            play.cheats = play::Cheats { god: v.contains("god"), magic: v.contains("magic"), charge: v.contains("charge"), noclip: v.contains("noclip"), fly: v.contains("fly"), haste: play.cheats.haste, swarm: v.contains("swarm"), spin: v.contains("spin") };
         }
         if let Some(k) = std::env::var("NEOPETS_TRACE_HASTE").ok().and_then(|v| v.parse::<u8>().ok()) {
             play.cheats.haste = k;

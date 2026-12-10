@@ -3125,6 +3125,10 @@ pub struct Play {
     happened: Vec<neopets_sim::level_edit::Happening>,
     /// This game's quest values, quests and `once ever` events (kept with its saves: play/quests.rs).
     pub progress: neopets_sim::level_edit::Progress,
+    /// The play-test's log (docs/EDITOR-ROADMAP.md part 37): the level's events as they run, their actions and the
+    /// test panel's own doings, each with its tick (the last `TEST_LOG` lines); and whether the hero flew last tick.
+    pub test_log: std::collections::VecDeque<(u64, String)>,
+    flying: bool,
     /// The "New quest" or "Quest complete" note and the ticks it has left (counted while no text box covers it).
     quest_banner: Option<(String, u64)>,
     /// The added characters walking a path, by character id: the path as it was when the walk began, and the walk.
@@ -3351,6 +3355,12 @@ fn landing_cue(k: u32) -> Option<i32> {
     }
 }
 
+/// The play-test's fly speeds, units a second (walking, running; part 37).
+const FLY_SPEED: f32 = 12.0;
+const FLY_FAST: f32 = 36.0;
+/// The play-test's log's lines kept.
+pub const TEST_LOG: usize = 300;
+
 /// The five stat-up items with a once-per-area set, in slot order (SPEC-0025 Once-per-area sets).
 const ONCE_ITEMS: [u16; 5] = [19, 20, 151, 174, 154];
 
@@ -3366,6 +3376,70 @@ impl Play {
             .filter(|p| (p.centre[0] - eye[0]).powi(2) + (p.centre[1] - eye[1]).powi(2) + (p.centre[2] - eye[2]).powi(2) < 100.0 * 100.0)
             .flat_map(|p| p.plants.iter().map(|q| (q.position, 5.5 * q.scale)))
             .collect()
+    }
+
+    /// Whether the hero's contacts are off: the developer menu's no clip, or the play-test's fly.
+    fn no_clip(&self) -> bool {
+        self.cheats.noclip || self.cheats.fly
+    }
+
+    /// One tick of fly (docs/EDITOR-ROADMAP.md part 37; a play-test tool of this build's, not the game's): the hero
+    /// moves `FLY_SPEED` units a second the way the stick points from the camera (`FLY_FAST` running), up with Cross
+    /// held and down with Square held, his gravity and ground snap off; he faces the way he goes.
+    fn fly_step(&mut self, input: &HeroInput, forward: [f32; 3], left: [f32; 3]) {
+        let flat = |v: [f32; 3]| {
+            let l = v[0].hypot(v[2]);
+            if l > 1e-6 { [v[0] / l, 0.0, v[2] / l] } else { [0.0; 3] }
+        };
+        let (f, l) = (flat(forward), flat(left));
+        let speed = if input.run { FLY_FAST } else { FLY_SPEED } / 60.0;
+        let up = input.cross_held as i32 as f32 - input.square_held as i32 as f32;
+        let d = [input.forward * f[0] + input.side * l[0], up, input.forward * f[2] + input.side * l[2]];
+        let at = self.player.loco.position();
+        let to = [at[0] + d[0] * speed, at[1] + d[1] * speed, at[2] + d[2] * speed];
+        let facing = if d[0] != 0.0 || d[2] != 0.0 { [d[0], 0.0, d[2]] } else { self.player.loco.facing };
+        self.player.loco.teleport(to, facing);
+        self.player.loco.body.no_gravity = true;
+        self.player.loco.body.no_snap = true;
+        self.flying = true;
+    }
+
+    /// A line in the play-test's log (part 37), with this tick.
+    pub fn test_note(&mut self, line: String) {
+        self.test_log.push_back((self.ticks, line));
+        while self.test_log.len() > TEST_LOG {
+            self.test_log.pop_front();
+        }
+    }
+
+    /// The level's event `id` run by hand (the test panel's Fire, a script's `fire ID`): its actions queued now, whatever
+    /// its trigger, tests and `once`. Returns whether there is such an event here.
+    pub fn fire_event(&mut self, id: u32) -> bool {
+        let Some(e) = self.world.user_events.get(&id) else { return false };
+        let actions = neopets_sim::level_edit::closed(&e.actions);
+        self.event_queue.extend(actions);
+        self.test_note(format!("event {id} fired by hand"));
+        true
+    }
+
+    /// The level's state forgotten (the test panel's Reset level, a script's `reset level`): this world's `once ever`
+    /// events, defeated `stays` enemies and stock sold, and every value and quest of the user's levels; the running
+    /// actions stopped; then the world entered again at its start (a user's world's point 0, a disc world's entry 0).
+    pub fn reset_level_state(&mut self) {
+        let pack = self.edit_pack();
+        self.progress.ran.retain(|(w, _)| *w != pack);
+        self.progress.dead.retain(|(w, _)| *w != pack);
+        self.progress.sold.retain(|(w, _), _| *w != pack);
+        self.progress.values.clear();
+        self.progress.quests.clear();
+        self.event_queue.clear();
+        self.event_lanes.clear();
+        if quests::is_user_world(pack) {
+            self.edit_go = Some((pack, 0));
+        } else {
+            self.edit_warp = Some((pack, 0));
+        }
+        self.test_note(format!("level state reset; world {pack} entered again"));
     }
 
     /// Load a hero outfit and a world pack's ground and spawn point. Pack 909 starts as the new
@@ -4016,6 +4090,8 @@ impl Play {
             user_shot: false,
             happened: Vec::new(),
             progress: Default::default(),
+            test_log: Default::default(),
+            flying: false,
             quest_banner: None,
             path_walkers: HashMap::new(),
             event_walk: None,
@@ -15390,6 +15466,14 @@ impl Play {
         if self.player.down.is_some() {
             input = HeroInput::default();
         }
+        // Fly (part 37): the hero moved here, and the game's own step given no input.
+        if self.cheats.fly && !self.dialogue_open && self.player.down.is_none() {
+            self.fly_step(&input, forward, left);
+            input = HeroInput::default();
+        } else if std::mem::take(&mut self.flying) {
+            self.player.loco.body.no_gravity = false;
+            self.player.loco.body.no_snap = false;
+        }
         if self.dialogue_open {
             // Another player's item box (co-op) runs here too, but takes none of player 1's
             // presses and does not hold player 1.
@@ -15706,7 +15790,7 @@ impl Play {
         if !self.net_follow {
             self.player.hero.set_rate(self.player.loco.rate * self.player.loco.haste_rate());
         }
-        if !self.cheats.noclip {
+        if !self.no_clip() {
             self.ride_step();
         }
         let swap_hit = self.hero_contacts(true);
@@ -24460,7 +24544,7 @@ impl Play {
     fn hero_contacts(&mut self, primary: bool) -> bool {
         let (world, other) = (&self.world, self.other.as_ref());
         let search_other = buffers::may_swap(world.buffer, self.boot.neighbour_ok(world.pack, world.kind, world.pack));
-        let noclip = self.cheats.noclip;
+        let noclip = self.no_clip();
         let hero_state = self.player.loco.state;
         let block_contact = !noclip && !matches!(self.player.loco.state, 18 | 19 | 30 | 41 | 58);
         let wall_contact = !noclip && !matches!(self.player.loco.state, 21 | 23 | 30 | 35 | 37 | 38 | 41 | 47);
@@ -25313,7 +25397,7 @@ impl Play {
         let id = self.player.loco.action();
         self.player.hero.request(id, force);
         self.player.hero.set_rate(self.player.loco.rate);
-        if !self.cheats.noclip {
+        if !self.no_clip() {
             self.ride_step();
         }
         let _ = self.hero_contacts(false);
@@ -25631,7 +25715,7 @@ impl Play {
             self.player.hero.set_rate(self.player.loco.rate);
             // Riding moving platforms as player 1 does (before, a platform slid out from under
             // player 2).
-            if !self.cheats.noclip {
+            if !self.no_clip() {
                 self.ride_step();
             }
             // Player 2 standing on the next area's ground (the loaded neighbour; only player 1
@@ -27953,7 +28037,7 @@ impl Play {
     /// Hero Haste can carry the hero past the edge of the walkable ground: he comes back to where he last stood on
     /// a real floor. A test tool of this build, not part of the game; off with the slider and with no clip.
     fn haste_rescue_step(&mut self) {
-        if self.cheats.haste == 0 || self.cheats.noclip {
+        if self.cheats.haste == 0 || self.no_clip() {
             self.haste_safe = None;
             return;
         }
@@ -29250,6 +29334,9 @@ pub struct Cheats {
     pub charge: bool,
     /// The developer menu's no clip: the hero's wall, box, block and sphere contacts are off.
     pub noclip: bool,
+    /// The play-test's fly (docs/EDITOR-ROADMAP.md part 37, a tool of this build's): the stick moves the hero
+    /// through the air, Cross held rises, Square held sinks, through walls (`Play::fly_step`).
+    pub fly: bool,
     /// The developer menu's Hero Haste slider: 0 off, else 2x and up in half steps (`haste_factor`).
     pub haste: u8,
     /// The developer menu's "every enemy attacks": the attack manager's capacity is unlimited, so no enemy waits

@@ -95,6 +95,8 @@ pub struct DevMenu {
     pub want_editor: bool,
     /// The level editor: the right button went down over one of its panels, so it doesn't look or fly.
     pub editor_no_look: bool,
+    /// The play-test panel has the mouse (level_editor's `test_panel`): the cursor is free and the hero waits.
+    pub test_mouse: bool,
 }
 
 /// The game speeds: paused, a quarter, a half, normal, double, four times.
@@ -114,7 +116,7 @@ impl Default for DevMenu {
         // NEOPETS_DEBUG holding "menu": the menu open from the start, for a picture of it.
         let open = std::env::var("NEOPETS_DEBUG").is_ok_and(|v| v.contains("menu"));
         let cursor = read_cursor(&std::fs::read_to_string(CURSOR_FILE).unwrap_or_default());
-        Self { debug: crate::debug_tools::Switches::from_env(), want_picker: false, picking: false, group_at: 0, group: None, extra_at: 0, warp_point: None, haste_drag: None, open, cursor, saved_cursor: cursor, amount: 0, item: 0, flag: 0, warp_at: 0, warp: None, boss_at: 0, boss: None, attack_at: 0, speed: NORMAL, step: false, start: 0, free: None, note: String::new(), toast: None, weapon_at: 0, armour_at: 0, shield_at: 0, states_open: false, clicked: false, click_step: 0, swallow: false, editing: None, warp_names: Default::default(), quests: None, editor_open: false, editor_typing: false, want_editor: false, editor_no_look: false }
+        Self { debug: crate::debug_tools::Switches::from_env(), want_picker: false, picking: false, group_at: 0, group: None, extra_at: 0, warp_point: None, haste_drag: None, open, cursor, saved_cursor: cursor, amount: 0, item: 0, flag: 0, warp_at: 0, warp: None, boss_at: 0, boss: None, attack_at: 0, speed: NORMAL, step: false, start: 0, free: None, note: String::new(), toast: None, weapon_at: 0, armour_at: 0, shield_at: 0, states_open: false, clicked: false, click_step: 0, swallow: false, editing: None, warp_names: Default::default(), quests: None, editor_open: false, editor_typing: false, want_editor: false, editor_no_look: false, test_mouse: false }
     }
 }
 
@@ -154,7 +156,7 @@ impl DevMenu {
 
     /// The hero and the game menus get no input this frame.
     pub fn blocks_input(&self) -> bool {
-        self.open || self.free.is_some() || self.swallow || self.debug.note_open || self.states_open || self.editor_open
+        self.open || self.free.is_some() || self.swallow || self.debug.note_open || self.states_open || self.editor_open || self.test_mouse
     }
 }
 

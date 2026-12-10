@@ -231,6 +231,8 @@ impl Play {
                     if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
                         println!("      EVENT {id} of {} ran on tick {} at {:?}: {:?}", self.edit_pack(), self.ticks, feet, e.actions);
                     }
+                    let line = format!("event {id} ran ({})", le::trigger_text(&e.trigger));
+                    self.test_note(line);
                 }
             }
         }
@@ -338,6 +340,8 @@ impl Play {
                 Do::If(tests) => {
                     let holds = tests.iter().all(|t| self.test_holds(t));
                     le::branch(&mut self.event_queue, holds);
+                    let line = format!("  if {}: {}", tests.iter().map(le::test_text).collect::<Vec<_>>().join(" and "), if holds { "yes" } else { "no" });
+                    self.test_note(line);
                     if trace {
                         println!("      EVENT IF {} on tick {}: {holds}", tests.iter().map(le::test_text).collect::<Vec<_>>().join(" and "), self.ticks);
                     }
@@ -359,6 +363,7 @@ impl Play {
                 _ => {}
             }
             let shown = trace.then(|| format!("{a:?}"));
+            self.test_note(format!("  {}", le::action_text(&a)));
             self.event_action(a);
             if let Some(a) = shown {
                 println!("      EVENT ACTION {a} on tick {}: {} NP, items {:?}, values {:?}", self.ticks, self.state.neopoints, self.state.items, self.progress.values);
@@ -2088,6 +2093,62 @@ impl Play {
                 format!("{label}: {shown}{}", of.map_or(String::new(), |n| format!(" / {n}")))
             })
             .collect()
+    }
+
+    /// The play-test panel's watch (docs/EDITOR-ROADMAP.md part 37): the world, the hero, and the level's values, quests,
+    /// timers, counters, spawners and running actions, a line each, as they are now.
+    pub(crate) fn test_watch(&self) -> Vec<String> {
+        let at = self.player.loco.position();
+        let list = |v: Vec<String>| if v.is_empty() { "none".to_string() } else { v.join(", ") };
+        let timers = self.world.user_timers.iter().map(|t| format!("{} {:.1} s{}", t.name, t.left as f32 / 60.0, if t.every.is_some() { " (repeats)" } else { "" })).collect();
+        let spawners = self
+            .world
+            .spawn_runs
+            .iter()
+            .map(|(id, r)| match (r.done, r.on) {
+                (true, _) => format!("{id} cleared"),
+                (false, true) => format!("{id} wave {}, {} standing", r.wave, r.live.len()),
+                (false, false) => format!("{id} waiting"),
+            })
+            .collect();
+        vec![
+            format!("World {}, here {:.1} s", self.edit_pack(), self.world.visit_tick as f32 / 60.0),
+            format!("Hero at {:.1} {:.1} {:.1}, HP {}/{}, {} NP", at[0], at[1], at[2], self.player.hero_hp, self.player.hero_max, self.state.neopoints),
+            format!("Values: {}", list(self.progress.values.iter().map(|(k, v)| format!("{k} = {v}")).collect())),
+            format!("Quests: {}", list(self.progress.quests.iter().map(|q| format!("{} ({})", q.name, if q.done { "done" } else { "started" })).collect())),
+            format!("Timers: {}", list(timers)),
+            format!("Counters: {}", list(self.counter_lines())),
+            format!("Spawners: {}", list(spawners)),
+            format!("Running: {} actions waiting, {} side lanes", self.event_queue.len(), self.event_lanes.len()),
+        ]
+    }
+
+    /// The play-test panel's events: each of this world's events, its trigger, and whether a `once` has spent it.
+    pub(crate) fn test_events(&self) -> Vec<(u32, String, bool)> {
+        let pack = self.edit_pack();
+        self.world
+            .user_events
+            .iter()
+            .map(|(&id, e)| (id, le::trigger_text(&e.trigger), self.world.event_run.spent(id, e) || (e.once == Once::Ever && self.progress.ran.contains(&(pack, id)))))
+            .collect()
+    }
+
+    /// A play-test begun at entry point `point` of the level (the editor's Play from this point): the hero on the
+    /// ground under it, facing its way, the camera behind him. Returns whether the world has that point.
+    pub fn test_from_point(&mut self, point: u32) -> bool {
+        let Some(pose) = self.point_pose(point) else { return false };
+        self.arrive(pose);
+        self.test_note(format!("play-test from point {point}"));
+        true
+    }
+
+    /// A play-test begun at `at` facing heading `yaw` (degrees about +Y from +Z; the editor's Play here, where its
+    /// camera looks): the hero on the ground there, the camera behind him.
+    pub fn test_from(&mut self, at: [f32; 3], yaw: f32) {
+        let y = self.ground_in(self.world.pack, at[0], at[2], at[1] + 4.0).unwrap_or(at[1]);
+        let r = yaw.to_radians();
+        self.arrive(([at[0], y, at[2]], [r.sin(), 0.0, r.cos()]));
+        self.test_note(format!("play-test from {:.1} {:.1} {:.1}", at[0], y, at[2]));
     }
 
     /// The test script's `anims` report: the animation numbers added character `who` (None: the hero) has.
