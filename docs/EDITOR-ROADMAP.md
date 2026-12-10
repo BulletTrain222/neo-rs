@@ -338,7 +338,7 @@ Status: built 2026-12-10 (docs/LEVEL-EDITOR.md part 54: wild petpets fed and joi
 - **Checked by:** a trace.
 
 ### 55. Bosses, second round (gameplay)
-Status: to do.
+Status: built 2026-12-10 (docs/LEVEL-EDITOR.md part 55: the ten fights each lost and won from a user's world, and the Darkest Faerie, Queen Fyora's chamber, the five arena rounds and the Cloud Beast, who is fought in the user's own world; asked: R-0359).
 
 - **Test all ten fights.**
 - **New fights:** the Cloud Beast, the Darkest Faerie, Fyora's duel and the arena fighters (SPEC-0010, SPEC-0054, SPEC-0063).

@@ -1191,7 +1191,14 @@ names a piece. `music KEY` (a user's world) is a disc world's music record's key
    - **In the editor:** the trigger Petpet joins, the test Petpet, and the + menu's Petpet shrine (Mortog yard).
    - **Tools:** the script words `petpet` and `give ITEM [N]`; `games` shows the shrine.
    Verified: sim and app tests; scripts/scenarios.py "petpets of the user's" (fed, joined, taken away and back, the shrine won); pictures.
-55. **Later:** the roadmap's parts 55 to 58 (approved 2026-12-09) are in docs/EDITOR-ROADMAP.md.
+55. **Bosses, second round** (roadmap part 55, built 2026-12-10; the fights are the game's own, run by their arenas' scripts, SPEC-0062, SPEC-0054, SPEC-0058, SPEC-0063 and SPEC-0041; the Cloud Beast's controller is SPEC-0010's; its stand-in body, its win and loss, and a game over in a fight being a lost fight are this build's own).
+   - **New fights:** `darkest` (the Darkest Faerie's final fight, won by its finale), `fyora` (Queen Fyora's chamber: the trap, the duel and the switch puzzle, won by walking out of the solved hall), `arena1` to `arena5` (the Meridell arena's Rogue, Ixi Henchman, Sludgy, Skeleton Fighter and Werelupe Elite, won and lost by the arena's own result; he comes back with full health) and `cloud` (the Cloud Beast).
+   - **Which can stand in a user's world:** only the Cloud Beast is fought there, on the point pieces 101 to 106 or a ring of six ahead of it; one to a world, and `kit` does nothing for it. Every other boss only stands, still, and its fight is a visit to its own arena.
+   - **Lost:** a game over in an arena brings the hero back as the fight began (no reload) and runs the `lost` events. In a Cloud Beast fight his death is no game over: he is back where and as he was when it began, it stands again, and the `lost` events run. `won ID` and `lost ID` name a boss.
+   - **In the editor:** the Boss row's new fights; the Cloud Beast's six points outlined; its own Inspector sentence.
+   - **Tools:** `--level-check` (a second Cloud Beast, its kit); NEOPETS_TRACE_FIGHT for traces.
+   Verified: sim and app tests; scripts/scenarios.py "boss fights of the user's" (18 fights, each lost then won from a user's world, its events run and the hero back home); pictures.
+56. **Later:** the roadmap's parts 56 to 58 (approved 2026-12-09) are in docs/EDITOR-ROADMAP.md.
 
 ## Toward the whole game
 
