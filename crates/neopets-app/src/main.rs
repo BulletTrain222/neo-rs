@@ -34,6 +34,7 @@ mod scene_merge;
 mod debris_view;
 mod effect_view;
 mod foliage_view;
+mod ground_tex;
 mod fast_lit;
 mod godrays;
 mod water_reflect;
@@ -1209,6 +1210,7 @@ fn main() {
         .add_plugins(godrays::GodRaysPlugin)
         .add_plugins(water_reflect::WaterReflectPlugin)
         .add_plugins(scene_merge::OverlayPlugin)
+        .add_plugins(ground_tex::GroundTexPlugin)
         .add_plugins(prepass_normals::PrepassNormalsPlugin)
         .add_plugins(pass1::Pass1Plugin)
         .add_plugins(draw_order::DrawOrderPlugin)

@@ -76,7 +76,7 @@ fn action_refs(a: &mut Action, f: &mut dyn FnMut(Ref)) {
             opt(who, f);
             opt(at, f);
         }
-        Action::Sound { at, .. } => opt(at, f),
+        Action::Sound { at, .. } | Action::Loop { at, .. } => opt(at, f),
         Action::Anim { who, .. } => opt(who, f),
         Action::Ride { path, at, .. } => {
             f(Ref::Id(path));

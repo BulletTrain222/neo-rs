@@ -660,12 +660,32 @@ TEST_LEVELS = {
     # A Farm Road coin bush painted ahead of the hero in the reed field, a swing's lunge away.
     'bush': {90001: 'plants 1 world 934 key 33 at 0 0 5 size 4 3 4 spots 0 0 0 0 1'},
     'plants': {91000: 'name "Glade"\nstart at 0 0 -12'},
+    # A grass world of the user's with flat sculpted ground and a sand layer to paint (docs/EDITOR-ROADMAP.md part 40),
+    # a soft-edged paint in the Farm Road's ground texture and a dirt one.
+    'grounds': {91000: 'name "Ground"\nground grass\nstart at 0 0 -30\nterrain 2\nlayer 1 sand\n'
+                       'paint 1 texture 934 0 soft 0.5 at 25 0 10 size 16 4 16\npaint 2 dirt at -40 0 10 size 14 4 14'},
     # A play-test (docs/EDITOR-ROADMAP.md part 37): an enter event with a value, a quest, a timer and a counter; a box
     # far off that adds to the value and turns story flag 300 on (fired by hand); a when that ends the quest; a point.
     'effects': {91000: 'name "Test"\nstart at 0 0 0\npoint 1 at 10 0 30\npoint 9 at 0 0 0\n'
                        'effect 2 113 at 0 0 20\neffect 3 131 off at 5 0 20\neffect 4 127 once off at -5 0 20\n'
                        'event 5 box at 60 0 60 size 4 3 4 do effect 2 stop; effect 3 start; effect 4 start\n'
                        'event 6 box at 70 0 60 size 4 3 4 do effect 2 start; move 2 1 0'},
+    # Music and sounds of the user's (docs/EDITOR-ROADMAP.md part 41): the world's music, a point's waterfall loop
+    # from area bank 405, a music zone with another world's music and one with none, an enter event with two
+    # stingers (the second refused while the first plays), a main-bank sound, one from another bank at point 2, a loop
+    # started and stopped, the point's own loop stopped and brought back, and a box whose event changes the music for a
+    # while (with a stinger) and gives the world's back.
+    'music': {909: 'event 1 enter once ever do go 91000 0',
+              91000: 'name "Music"\nstart at 0 0 0\nmusic 11\n'
+                     'point 1 at 5 0 0 sound 0 bank 405 radius 30 inner 5\npoint 2 at -5 0 0\n'
+                     'musiczone 3 18 at 0 0 40 size 20 6 20\nmusiczone 4 off at 0 0 80 size 10 6 10\n'
+                     'event 5 enter once do wait 1; sting 2; sting 5; sound 142; sound 2 2 bank 416; sound 4 bank 426 loop; wait 3; sound 4 bank 426 stop; sound 0 1 stop; wait 2; sound 0 1 loop\n'
+                     'event 6 box at 0 0 -40 size 6 6 6 once do music 6; sting 7; wait 4; music back'},
+    # The editor's sound list (part 41): the same world's sounds named, played and shown.
+    'sounds': {91000: 'name "Sounds"\nstart at 0 0 0\nmusic 11\n'
+                      'point 1 at 5 0 0 sound 0 bank 405 radius 30 inner 5\npoint 2 at -5 0 0\n'
+                      'musiczone 3 18 at 0 0 30 size 20 6 20\n'
+                      'event 5 enter once do sound 142; sound 0 1 bank 405 stop; sound 4 bank 426 loop; music off; sting 3'},
     'playtest': {91000: 'name "Test"\nstart at 0 0 0\npoint 1 at 20 0 10 turn 90 0 0\n'
                         'event 2 enter once do set coins 3; quest "Bell" "Ring the bell"; timer bell 30; counter coins "Coins" of 5\n'
                         'event 3 box at 60 0 60 size 4 3 4 do add coins 1; flag 300 on\n'
@@ -881,6 +901,69 @@ wait 2
 hero
 test log
 ''',
+    'sounds': '''world open 91000
+view 0 9 -16 0 0 22
+sound name 405 0 Waterfall
+sound name 347 142 Chest open
+sound name 347 143 Gone
+sound name 347 143
+sound names
+project sounds
+wait 4
+add search water
+add print
+add pick 0
+add name Big fall
+wait 1
+shot private/shots/p41_naming.png
+add enter
+wait 1
+sound names
+add search
+wait 1
+shot private/shots/p41_sounds.png
+sound play 405 0
+wait 2
+pick 5
+wait 1
+shot private/shots/p41_event.png
+pick 3
+wait 1
+shot private/shots/p41_zone.png
+settings off
+wait 1
+sounds
+hero to 0 0 30
+wait 1
+sounds
+musiczone
+wait 1
+''',
+    'grounds': '''world open 91000
+texture look sand
+texture size 6
+texture strength 4
+texture at -10 10 1
+texture weights -10 10
+texture world 909 group 4
+texture at -2 10 1
+texture weights -10 10
+texture weights -6 10
+texture weights -2 10
+texture weights 30 30
+texture erase -2 10 1
+texture weights -2 10
+undo
+texture weights -2 10
+texture floor
+texture at -10 10 1
+texture weights -10 10
+wait 3
+texture read
+reload
+texture weights -2 10
+texture weights -10 10
+''',
     'plants': '''world open 91000
 plants world 934 key 4
 plants size 10
@@ -895,6 +978,66 @@ plants size 10
 plants at 40 20 1
 ''',
 }
+
+
+def music_traced(out):
+    """The level's music and sounds, in order: the world's music on arrival; two stingers asked for in one tick (the
+    second refused while the first plays); a main-bank sound, one from another bank at point 2, and a loop that sounds
+    until its stop; the point's own waterfall loop stopped and brought back; the music zones' music and silence as the
+    hero is put in them; the world's music again outside; an event's music for a while (and its stinger), and the
+    world's back. The voices the cue engine keeps show the loops on and off."""
+    steps = [r'MUSIC tick \d+: music 11 from the world: row \d+, bank Some\(\d+\)', r'STING 2 on tick \d+: asked for', r'STING 5 on tick \d+: refused',
+             r'SOUND 142 from None on tick \d+: started', r'SOUND 2 of bank 416 from Some\(\[-5\.0, 0\.0, 0\.0\]\) on tick \d+: started',
+             r'SOUND tick (\d+): loop 4 of bank 426 from None on', r'stingers \[2\] on tick \d+',
+             r'SOUND tick (\d+): loop 4 of bank 426 from None stopped', r"SOUND tick (\d+): point 1's own sound 0 stopped",
+             r"SOUND tick (\d+): point 1's own sound 0 on again",
+             r'MUSIC tick \d+: music 18 from music zone 3: ', r'MUSIC tick \d+: off from music zone 4: row \d+, bank None \(stop\)',
+             r'MUSIC tick \d+: bank Some\(\d+\) at \d+ \(faded out\)', r'MUSIC tick \d+: music 11 from the world: ',
+             r'MUSIC tick \d+: an event chose music 6', r'STING 7 on tick \d+: asked for', r'stingers \[7\] on tick \d+', r'MUSIC tick \d+: music 6 from an event: ',
+             r"MUSIC tick \d+: an event chose the level's own", r'MUSIC tick \d+: music 11 from the world: ']
+    at, ticks = 0, []
+    for p in steps:
+        m = re.compile(p).search(out, at)
+        if not m:
+            return f'no {p} after the one before'
+        at = m.end()
+        if m.groups():
+            ticks.append(int(m.group(1)))
+    loop_on, loop_off, own_off, own_on = ticks
+    voices = [(int(t), v) for t, v in re.findall(r'^VOICES tick (\d+) \([^)]*\): (\[[^\]]*\])', out, re.M)]
+    def sounding(v, block, cue):
+        return re.search(rf'"{block}:{cue} #\d+ vol \d+ ch \d+( done)?"', v) is not None
+    checks = [(loop_on + 5, loop_off, 426, 4, True, 'the loop'), (loop_off + 30, own_on, 426, 4, False, 'the stopped loop'),
+              (60, own_off, 405, 0, True, "point 1's waterfall"), (own_off + 30, own_on, 405, 0, False, "point 1's stopped waterfall"),
+              (own_on + 5, 499, 405, 0, True, "point 1's waterfall again")]  # till the hero is put in the zones, out of its reach
+    for lo, hi, block, cue, on, what in checks:
+        seen = [sounding(v, block, cue) for t, v in voices if lo <= t <= hi]
+        if not seen or any(s != on for s in seen):
+            return f'{what} ({block}:{cue}) is not {"sounding" if on else "silent"} in every VOICES line from tick {lo} to {hi}: {seen}'
+    return None
+
+
+def sounds_named(out):
+    """The editor's sound list: names given, taken away and kept in the levels folder's names file; the Sounds folder
+    names its tiles with them (the named first), one named again from the search box; a sound played as a tile's
+    double-click plays it, its bank read from the disc (a hidden window has no sound, so it doesn't start); the
+    picked event's actions shown with the names; a music zone's settings and the sounds report's music."""
+    steps = [r'script: Sound 0 of bank 405 is "Waterfall" now', r'script: Sound 142 of bank 347 is "Chest open" now', r'script: Sound 143 of bank 347 has no name now',
+             r'script: 2 sound names in \S*sounds\.txt\s+script: sound 347 142 "Chest open"\s+script: sound 405 0 "Waterfall"',
+             r'script: 2 sound names in \S*sounds\.txt\s+script: sound 347 142 "Chest open"\s+script: sound 405 0 "Big fall"',
+             r'script: sound 0 of bank 405  "Big fall" asked for', r'script: Sound 0 of bank 405 \(in sound slot \d+, read after \d+ frames\): not started',
+             r'script: music 11 from the world: ', r'script: music off from music zone 3: ']
+    at = 0
+    for p in steps:
+        m = re.compile(p).search(out, at)
+        if not m:
+            return f'no {p} after the one before'
+        at = m.end()
+    # The add window's list goes to the log, not with the script's lines: the search's first tile is the named one.
+    first = re.search(r'add window: ([^\n]*)', out)
+    if not first or not first.group(1).startswith('Waterfall | bank 405 sound 0, an area'):
+        return f'the search for "water" lists {first.group(1) if first else "nothing"} first, not the sound named Waterfall'
+    return None
 
 
 def playtest_checked(out):
@@ -921,9 +1064,11 @@ def playtest_checked(out):
     if abs(point[0] - 20) > 0.5 or abs(point[2] - 10) > 0.5:
         return f'Play from point 1 put the hero at {point}'
     watch = re.findall(r'script: watch (.*)', out)
-    if len(watch) != 27:
-        return f'the watch printed {len(watch)} lines, not 3 times 9'
-    first, fired, again = watch[:9], watch[9:18], watch[18:]
+    # Three watches of the same lines (as many as the panel has: part 39 added Games).
+    n = len(watch) // 3
+    if len(watch) != 3 * n or n < 9:
+        return f'the watch printed {len(watch)} lines, not 3 times the same 9 or more'
+    first, fired, again = watch[:n], watch[n:2 * n], watch[2 * n:]
     want = [(first, ['Values: coins = 3', 'Quests: Bell (started)', 'Counters: Coins: 3 / 5', 'Flags since the test began: on none; off none']),
             (fired, ['Values: coins = 4, rang = 1', 'Quests: Bell (done)', 'Flags since the test began: on 300; off none']),
             (again, ['Values: coins = 3', 'Quests: Bell (started)', 'Flags since the test began: on none; off none'])]
@@ -1006,6 +1151,44 @@ def plants_painted(out):
     spots = lines[0].split(' spots ')[1].split()
     if len(spots) != 30:
         return f'the plants piece has {len(spots) / 5} spots'
+    return None
+
+
+def grounds_painted(out):
+    """The texture brush lays the sand layer where it is held; a disc world's ground texture (the Ellis Family Farm's
+    texture 4) becomes a second layer over it, the two meeting in a soft edge (each at 0.64 halfway between) and
+    nothing far off; erasing takes the texture away and undo brings it back; the floor's own look takes the sand
+    away; the texture and the paint's (the Farm Road's texture 0) are read from the disc; and the weights, the layer
+    lines and the land file's painted blocks are read back from the files."""
+    weights = []
+    for x, z, rest in re.findall(r'script: texture weights at (\S+) (\S+): (.*?); \d+ painted blocks', out):
+        layers = {int(k): float(w) for k, w in re.findall(r'layer (\d+) \([^)]*\) ([\d.]+)', rest)}
+        weights.append(((float(x), float(z)), layers.get(1, 0.0), layers.get(2, 0.0)))
+    want = [
+        ((-10, 10), lambda a, b: a > 0.95 and b == 0.0, 'the sand where it was painted'),
+        ((-10, 10), lambda a, b: a > 0.95 and b == 0.0, 'the sand beyond the texture brush'),
+        ((-6, 10), lambda a, b: 0.5 < a < 0.8 and 0.5 < b < 0.8, 'the soft edge between them'),
+        ((-2, 10), lambda a, b: a < 0.05 and b > 0.95, 'the texture where it was painted'),
+        ((30, 30), lambda a, b: a == 0.0 and b == 0.0, 'nothing far off'),
+        ((-2, 10), lambda a, b: b < 0.05, 'the texture erased'),
+        ((-2, 10), lambda a, b: b > 0.95, 'the erasing undone'),
+        ((-10, 10), lambda a, b: a < 0.05, 'the sand taken away by the floor\'s look'),
+        ((-2, 10), lambda a, b: b > 0.95, 'the texture read back from the land file'),
+        ((-10, 10), lambda a, b: a < 0.05, 'the floor\'s look read back from the land file'),
+    ]
+    if len(weights) != len(want):
+        return f'{len(weights)} weights lines, not {len(want)}: {weights}'
+    for ((at, a, b), (where, ok, what)) in zip(weights, want):
+        if at != where or not ok(a, b):
+            return f'{what}: at {at} sand {a}, texture {b}'
+    read = re.findall(r'script: ground textures: (.*)', out)
+    if not read or 'world 909 texture 4 read, 128x256' not in read[-1] or 'world 934 texture 0 read, 256x256' not in read[-1]:
+        return f'the ground textures read: {read}'
+    text = open(os.path.join(LEVELS, 'grounds', '91000.txt'), encoding='utf-8').read()
+    if 'layer 1 sand\nlayer 2 texture 909 4\n' not in text:
+        return 'the level file has no layer 2 texture 909 4 after its sand layer'
+    if b'layers\n' not in open(os.path.join(LEVELS, 'grounds', '91000.land'), 'rb').read():
+        return 'the land file has no painted layers'
     return None
 
 
@@ -1627,8 +1810,11 @@ SCENARIOS = [
     ("a cutscene of the user's: the bars, fades, a camera looking at a character, a walk, a named animation, a shake and a hand-keyed track looking at another, each when the runner lets it (roadmap part 31)", "SPEC-0052 (fades, the bars, camera tracks), SPEC-0027 (scripted cameras, shake) and SPEC-0030 (walks); the timeline, looks at added things and hand-keyed tracks are this build's own level editor (docs/EDITOR-ROADMAP.md part 31)", 1200, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'cutscene'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_EYE': '1', **STILL}, cutscene_runs),
     ("editor terrain: each brush sculpts where it is held, a rock stands on the raised ground, a stroke undone and done again, the ground read back from its land file, and the hero stopped by a slope too steep and walking up a gentle one (roadmap part 32)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 32; Unity's Paint Terrain tools, not the game's); the slope limit is SPEC-0033 Behavior 50's walkable ground", 0, 91000, ['--level-script', 'terrain'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'terrain')}, terrain_sculpted),
     ("editor timeline: an event's actions as keys in time, the preview's camera, bars and walk at a time, and a key moved (roadmap part 31)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 31; Unity's Timeline, not the game's)", 0, 91000, ['--level-script', 'timeline'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'timeline')}, timeline_moves),
+    ("ground textures of the user's: the texture brush paints a layer of a floor look and one of a disc world's ground texture over it with a soft edge between them, erases, undoes and takes them away with the floor's look, a paint takes another world's texture, and all are read back from the files (roadmap part 40)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 40; Unity's Paint Texture, not the game's); the textures are the disc worlds' material groups' (SPEC-0003 textures, SPEC-0004 scene leaves' groups)", 0, 91000, ['--level-script', 'grounds'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'grounds')}, grounds_painted),
     ("editor plants: the brush fills its circle to its density and no more, erasing takes them and their piece away, and the world's file keeps what is painted (roadmap part 36)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 36; Unity's Paint Trees, with the game's own plants, SPEC-0060)", 0, 91000, ['--level-script', 'plants'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'plants')}, plants_painted),
     ("effects of the user's: a running fire in the editor's view and in play, an off one, an event that stops it, starts the other and plays a once burst, and one that starts it again and moves it to a point (roadmap part 38)", "SPEC-0034 sections 6 and 2.2 (the placed records' objects, started again when their emitters run out; the definitions), SPEC-0030 section 2 rows 5 and 6 (StopEffect, StartEffect); the effect piece and its actions are this build's own level editor (docs/EDITOR-ROADMAP.md part 38)", 0, 91000, ['--level-script', 'effects'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'effects')}, effects_traced),
+    ("music and sounds of the user's: the world's music, a music zone's and a silent one's as the hero is put in them, an event's music for a while and the world's back, stingers by the game's rules, sounds from the main bank and another, a loop on and off, and a point's own loop stopped and brought back (roadmap part 41)", "SPEC-0009 (music rows, the bank fades and stop rows, stingers: one at a time, stinger 4's 40 s); SPEC-0031 (sound slots, keep-alive voices, KillSound); the music zones, the music and loop actions and the banks named are this build's own level editor (docs/EDITOR-ROADMAP.md part 41)", 1800, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'music'), 'NEOPETS_TRACE_MUSIC': '1', 'NEOPETS_TRACE_VOICES': '1', 'NEOPETS_TRACE_PLACE': '500:0,40;800:0,80;1100:0,0;1300:0,-40;1450:0,0', **STILL}, music_traced),
+    ("editor sound list: sounds named and kept, the Sounds folder's tiles with the names, one named from its search box, one played with its bank read from the disc, an event's sound actions shown with the names, and a music zone's settings (roadmap part 41)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 41; the sounds are SPEC-0031's sound blocks, the names the user's own)", 0, 91000, ['--level-script', 'sounds'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'sounds')}, sounds_named),
     ("editor play-test: Play here and from a point, the panel's watch and log, an event fired by hand, a click on its God, fly, and Reset level (roadmap part 37)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 37; Unity's Play mode with a debug panel)", 0, 91000, ['--level-script', 'playtest'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'playtest')}, playtest_checked),
     ("reed field: the trunk of a pine the level editor painted stops the hero (roadmap part 36)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 36); the trunk is SPEC-0018 Tree trunks' for a key-4 tree (SPEC-0060)", 300, 909, [], {'NEOPETS_REED_FIELD': '1', 'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'trees'), 'NEOPETS_TRACE_PUSH': '0,40', 'NEOPETS_TRACE_GOD': '1'}, stops_short_of(13.4)),
     ("reed field: a coin bush the level editor painted is cut by a sword swing and drops (roadmap part 36)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 36); the cut and its drop are SPEC-0060 Behavior 4's for a key-33 bush", 200, 909, [], {'NEOPETS_REED_FIELD': '1', 'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'bush'), 'NEOPETS_TRACE_GIVE': '5:101:1', 'NEOPETS_TRACE_USE': '8:101', 'NEOPETS_TRACE_PRESSES': '40,80,120', **STILL}, has(r'bush cut at -?0\.0,5\.0: drop \[\d')),
@@ -1649,6 +1835,9 @@ def main():
         for pack, text in files.items():
             with open(os.path.join(LEVELS, folder, f'{pack}.txt'), 'w', encoding='utf-8', newline='\n') as f:
                 f.write('neo-rs level 1\n' + text + '\n')
+            # An earlier run's sculpted ground and painted layers go: each run starts from the file alone.
+            if os.path.exists(os.path.join(LEVELS, folder, f'{pack}.land')):
+                os.remove(os.path.join(LEVELS, folder, f'{pack}.land'))
     for name, spec, ticks, pack, args, env, test in SCENARIOS:
         if words and not any(w in name for w in words):
             continue

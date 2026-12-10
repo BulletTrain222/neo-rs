@@ -47,7 +47,7 @@ fn replace_shader(asset_server: Res<AssetServer>, mut shaders: ResMut<Assets<Sha
     info!("fast lit: Bevy's standard fragment shader replaced");
 }
 
-fn source() -> String {
+pub(crate) fn source() -> String {
     SOURCE.replace("SUN_SHARE", &format!("{:.6}", crate::graphics::SUN_SHARE)).replace("MARKER", MARKER)
 }
 
