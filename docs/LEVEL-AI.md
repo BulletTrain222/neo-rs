@@ -226,7 +226,8 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
     cells flash and five are lit, and the wheel spins: Square stops it (from about a second and a half in). A lit
     cell wins and goes dark; then go on (spin again) or cash out (the copy's pay-out for 1 to 4 wins, as coins); the
     fifth win pays the most; a dark cell loses all. `model ID` names an added model it turns about its depth axis and
-    lights (add the 1023 wheel: `add ID model 1023 0`). Score: the wins of its last game (won: cashed out or five
+    lights (add the 1023 wheel: `add ID model 1023 0`, its lit face toward its +z, so `turn 180 0 0` faces a hero
+    coming from -z). Score: the wins of its last game (won: cashed out or five
     wins; lost: the wins before the loss). The copy's win and loss sounds play only in the copy's own world.
   - `trial ID [limit S] [down] [finish POINT] [off] at X Y Z turn YAW 0 0 size W H D`: a time trial: walking through
     its gate (6 4 2 when left out) starts the game's HUD clock counting up from 0 (to S seconds, 600 when left out;
@@ -632,7 +633,7 @@ delivery, and a timed arena (spawner waves against the HUD clock):
 neo-rs level 1
 name "Fairground"
 start at 0 0 -10
-add 1 model 1023 0 at 0 4 14
+add 1 model 1023 0 at 0 4 14 turn 180 0 0
 wheel 2 copy 758 model 1 at 0 0 8
 event 3 won 2 if score 2 >= 3 do text "Three in a row: a lucky spin!"
 point 4 at 60 0 40 turn 90 0 0
