@@ -3,7 +3,7 @@
 //! text, the ids they name among themselves changed to match where they are put, and a whole world of the user's in
 //! one file.
 
-use crate::level_edit::{Action, ChestShot, Clip, Edits, HazardEnd, Piece, TalkWho, Test, Trigger, HEADER};
+use crate::level_edit::{Action, ChestShot, Clip, Edits, GameKind, HazardEnd, Piece, TalkWho, Test, Trigger, HEADER};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
@@ -52,7 +52,7 @@ fn action_refs(a: &mut Action, f: &mut dyn FnMut(Ref)) {
         Action::Go { pack, point } => f(Ref::Go(pack, point)),
         Action::Warp { pack, .. } => f(Ref::Warp(pack)),
         Action::Show(t) | Action::Hide(t) | Action::Fight(t) | Action::Break(t) => f(Ref::Id(t)),
-        Action::Spawn { id, .. } | Action::Shop { id, .. } | Action::Glide { id, .. } | Action::Hazard { id, .. } | Action::Effect { id, .. } => f(Ref::Id(id)),
+        Action::Spawn { id, .. } | Action::Shop { id, .. } | Action::Glide { id, .. } | Action::Hazard { id, .. } | Action::Effect { id, .. } | Action::Game { id, .. } => f(Ref::Id(id)),
         Action::Checkpoint(p) | Action::Drop(p) => f(Ref::Id(p)),
         Action::Hurt { from, .. } => opt(from, f),
         Action::If(tests) => {
@@ -93,7 +93,7 @@ fn action_refs(a: &mut Action, f: &mut dyn FnMut(Ref)) {
 }
 
 fn test_refs(t: &mut Test, f: &mut dyn FnMut(Ref)) {
-    if let Test::Alive { id, .. } | Test::Hp { id, .. } | Test::Near { id, .. } = t {
+    if let Test::Alive { id, .. } | Test::Hp { id, .. } | Test::Near { id, .. } | Test::Score { id, .. } = t {
         f(Ref::Id(id));
     }
 }
@@ -108,7 +108,7 @@ pub fn refs(p: &mut Piece, f: &mut dyn FnMut(Ref)) {
         }
         Piece::Event(e) => {
             match &mut e.trigger {
-                Trigger::Talk(t) | Trigger::Locked(t) | Trigger::Pickup(t) | Trigger::Defeat(t) | Trigger::Broken(t) | Trigger::Cleared { id: t, .. } | Trigger::Bought(Some(t)) | Trigger::Enters(t) => f(Ref::Id(t)),
+                Trigger::Talk(t) | Trigger::Locked(t) | Trigger::Pickup(t) | Trigger::Defeat(t) | Trigger::Broken(t) | Trigger::Cleared { id: t, .. } | Trigger::Bought(Some(t)) | Trigger::Enters(t) | Trigger::Won(t) | Trigger::Lost(t) => f(Ref::Id(t)),
                 _ => {}
             }
             for t in &mut e.tests {
@@ -156,6 +156,27 @@ pub fn refs(p: &mut Piece, f: &mut dyn FnMut(Ref)) {
                 f(Ref::Id(k));
             }
         }
+        Piece::Game(g) => match &mut g.kind {
+            GameKind::Wheel { model: Some(m), .. } => f(Ref::Id(m)),
+            GameKind::Trial { finish: Some(p), .. } => f(Ref::Id(p)),
+            GameKind::Find { things, spots, .. } => {
+                for t in things.iter_mut().chain(spots.iter_mut()) {
+                    f(Ref::Id(t));
+                }
+            }
+            GameKind::Targets { things, .. } => {
+                for t in things {
+                    f(Ref::Id(t));
+                }
+            }
+            GameKind::Delivery { from, to, .. } => {
+                if let Some(c) = from {
+                    f(Ref::Id(c));
+                }
+                f(Ref::Id(to));
+            }
+            _ => {}
+        },
         Piece::Hazard(h) => {
             if let Some(m) = &mut h.model {
                 f(Ref::Id(m));

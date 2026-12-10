@@ -1274,6 +1274,8 @@ fn main() {
             level_editor::ui::timeline::tl_show,
             level_add::add_show,
             level_add::add_pictures,
+            level_add::add_preview,
+            level_add::add_ghost,
             level_editor::editor_draw,
             level_editor::ui::sync_id_labels,
         )
@@ -9062,6 +9064,23 @@ fn play_trace(
         if switch_at.iter().any(|&k| play.ticks + 30 >= k && play.ticks <= k + 60) {
             (forward, side) = (0.0, 0.0);
         }
+        // NEOPETS_TRACE_NO="n,m,...": the trace's question boxes n, m, ... (counted from 1) are answered no (Triangle)
+        // instead of yes (a level's prize wheel cashed out, docs/EDITOR-ROADMAP.md part 39; diagnostic).
+        let say_no = {
+            static ASKED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+            static WAS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            let asking = play.textbox.asking();
+            if asking && !WAS.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                ASKED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            } else if !asking {
+                WAS.store(false, std::sync::atomic::Ordering::Relaxed);
+            }
+            let n = ASKED.load(std::sync::atomic::Ordering::Relaxed);
+            asking && std::env::var("NEOPETS_TRACE_NO").is_ok_and(|v| v.split(',').any(|x| x.trim().parse::<u32>().ok() == Some(n)))
+        };
+        if say_no && play.ticks % 10 == 5 {
+            play.panel_latch.triangle = true;
+        }
         let input = neopets_sim::hero::HeroInput {
             forward,
             side,
@@ -9097,7 +9116,7 @@ fn play_trace(
             // A question box gets Circle (yes) every 10 ticks; NEOPETS_TRACE_PRESSES adds press
             // edges at its tick offsets in every 120 (a combo). NEOPETS_TRACE_NOBOX: boxes are read on and questions
             // answered only by NEOPETS_TRACE_SQUARE and NEOPETS_TRACE_ATTACK presses.
-            attack: ((jump || fight.is_some_and(|f| f.1)) && play.ticks % 120 == 30) || (play.textbox.asking() && play.ticks % 10 == 5 && std::env::var_os("NEOPETS_TRACE_NOBOX").is_none()) || presses.contains(&(play.ticks % 120)),
+            attack: ((jump || fight.is_some_and(|f| f.1)) && play.ticks % 120 == 30) || (play.textbox.asking() && !say_no && play.ticks % 10 == 5 && std::env::var_os("NEOPETS_TRACE_NOBOX").is_none()) || (!say_no && presses.contains(&(play.ticks % 120))),
             // On the game-over page the trace taps Cross every 60 ticks.
             // NEOPETS_TRACE_CROSS="a,b,...": Cross press edges on these ticks.
             jump: (jump && play.ticks % 240 == 0 && play.ticks > 0) || (play.death.page.is_some() && play.ticks % 60 == 0) || cross_at.contains(&play.ticks),
@@ -9204,6 +9223,13 @@ fn play_trace(
         // window's frame.
         play.race_sync();
         play.tick(&input, pad);
+        // The worlds whose lines a level's events and wheels show, read as the window's `sync_line_sources` reads them
+        // (part 39: a wheel copy's prompts).
+        let wanted: Vec<u32> = play.world.line_packs.iter().copied().filter(|p| !play.line_sources.contains_key(p)).collect();
+        for p in wanted {
+            let table = added_view::line_table(&mut archive.disc, &archive.index, p);
+            play.line_sources.insert(p, table.map(std::sync::Arc::new));
+        }
         // A door's go event to one of the editor's own worlds (or the racetrack) is entered in place, as the
         // window's frame enters it.
         if let Some((pack, point)) = play.edit_go.take() {

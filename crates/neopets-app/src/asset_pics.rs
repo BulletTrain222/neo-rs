@@ -12,6 +12,10 @@
 //! is; an untextured part shows its colour on the 0 to 255 scale), cut where its alpha is under half, blended if it
 //! scrolls, added if its blend adds. A character stands as its first action starts, lit by the scene's default lights
 //! and in its own colours.
+//!
+//! The same workers make the hover preview's bigger pictures (docs/EDITOR-ROADMAP.md part 44: a thing turning once
+//! round, `BIG` pixels square) and the drawings of the ghosts dragged into the scene (`Drawing`: the parts' points and
+//! colours as a picture draws them, which `level_add` makes see-through meshes of).
 
 use bevy::prelude::*;
 use neopets_data::archive::ArchiveIndex;
@@ -32,6 +36,11 @@ const KEEP: usize = 600;
 const AT_ONCE: usize = 4;
 /// The worker threads (each with its own disc handle).
 const WORKERS: usize = 2;
+/// The hover preview's picture side in pixels (part 44), the frames of its turn, and how many turns and ghosts are
+/// kept (the oldest let go).
+pub(crate) const BIG: u32 = 176;
+pub(crate) const TURN_FRAMES: usize = 20;
+const BIG_KEEP: usize = 8;
 
 /// What a picture is of: a world's placed object, a region's character record, or an item as the world (the pack
 /// after its id) would show it.
@@ -63,11 +72,52 @@ impl PicKey {
     }
 }
 
-type Done = (PicKey, Option<Vec<u8>>);
+/// What a worker is asked for: a tile's picture, the hover preview's turn (part 44) or a ghost's drawing.
+#[derive(Clone, Copy, Debug)]
+enum Job {
+    Pic(PicKey),
+    Turn(PicKey),
+    Ghost(PicKey),
+}
+
+/// What a worker made: a picture (None: nothing to draw), a turn's frames (none: nothing to draw), a drawing.
+enum Done {
+    Pic(PicKey, Option<Vec<u8>>),
+    Turn(PicKey, Vec<Vec<u8>>),
+    Ghost(PicKey, Option<Drawing>),
+}
+
+/// What a picture of a model draws (part 44 keeps it for a ghost): the model, each part's points (a character's
+/// posed) and colours (gamma, as `render` takes them), whether its textured parts are laid over what is behind
+/// (grass), and a placed object's size in its own level (its rest matrix's scale; a new copy starts at it).
+pub(crate) struct Drawing {
+    pub(crate) model: ModelData,
+    pub(crate) positions: Vec<Vec<[f32; 3]>>,
+    pub(crate) colours: Vec<Vec<[f32; 4]>>,
+    blend: bool,
+    pub(crate) size: [f32; 3],
+}
+
+impl Drawing {
+    fn paints(&self) -> Vec<Paint<'_>> {
+        let mut ps = paints(&self.model, &self.positions, &self.colours);
+        if self.blend {
+            for p in ps.iter_mut().filter(|p| p.texture.is_some()) {
+                p.mode = Mode::Blend;
+            }
+        }
+        ps
+    }
+
+    /// The box of its points, low and high corners (as `added_view` boxes a placed object).
+    pub(crate) fn bounds(&self) -> (Vec3, Vec3) {
+        self.positions.iter().flatten().fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |(lo, hi), p| (lo.min(Vec3::from(*p)), hi.max(Vec3::from(*p))))
+    }
+}
 
 #[derive(Resource, Default)]
 pub struct Pics {
-    jobs: Option<Mutex<Sender<PicKey>>>,
+    jobs: Option<Mutex<Sender<Job>>>,
     results: Option<Mutex<Receiver<Done>>>,
     started: bool,
     /// The pictures made (None: nothing could be drawn), the ones asked for, and the order they came in.
@@ -78,12 +128,20 @@ pub struct Pics {
     star: Option<Handle<Image>>,
     /// The effects' table and images (part 38), given to the workers when they start.
     effects: Option<FxSource>,
+    /// The hover preview's turns made (part 44; no frames: nothing to draw), the one being made, and the order they
+    /// came in; likewise the ghosts' drawings (None: nothing to draw).
+    turns: HashMap<PicKey, Vec<Handle<Image>>>,
+    turn_asked: Option<PicKey>,
+    turn_order: VecDeque<PicKey>,
+    ghosts: HashMap<PicKey, Option<Arc<Drawing>>>,
+    ghost_asked: Option<PicKey>,
+    ghost_order: VecDeque<PicKey>,
 }
 
 impl Pics {
     fn start(&mut self, archive: &crate::Archive) {
         self.started = true;
-        let (send, jobs) = std::sync::mpsc::channel::<PicKey>();
+        let (send, jobs) = std::sync::mpsc::channel::<Job>();
         let (done, results) = std::sync::mpsc::channel::<Done>();
         let jobs = Arc::new(Mutex::new(jobs));
         for _ in 0..WORKERS {
@@ -118,7 +176,42 @@ impl Pics {
             Some(r) => r.try_iter().collect(),
             None => Vec::new(),
         };
-        for (key, rgba) in arrived {
+        for done in arrived {
+            let (key, rgba) = match done {
+                Done::Pic(key, rgba) => (key, rgba),
+                // The hover preview's turn and a ghost's drawing (part 44): kept, the oldest let go.
+                Done::Turn(key, frames) => {
+                    self.turn_asked = None;
+                    let frames = frames
+                        .into_iter()
+                        .filter(|f| f.len() == (BIG * BIG * 4) as usize)
+                        .map(|b| {
+                            let mut image = crate::rgba_image(BIG, BIG, b);
+                            image.sampler = bevy::image::ImageSampler::linear();
+                            images.add(image)
+                        })
+                        .collect();
+                    self.turns.insert(key, frames);
+                    self.turn_order.push_back(key);
+                    while self.turn_order.len() > BIG_KEEP {
+                        if let Some(k) = self.turn_order.pop_front() {
+                            self.turns.remove(&k);
+                        }
+                    }
+                    continue;
+                }
+                Done::Ghost(key, drawing) => {
+                    self.ghost_asked = None;
+                    self.ghosts.insert(key, drawing.map(Arc::new));
+                    self.ghost_order.push_back(key);
+                    while self.ghost_order.len() > BIG_KEEP {
+                        if let Some(k) = self.ghost_order.pop_front() {
+                            self.ghosts.remove(&k);
+                        }
+                    }
+                    continue;
+                }
+            };
             self.asked.remove(&key);
             let handle = rgba.map(|b| {
                 let mut image = crate::rgba_image(PIC, PIC, b);
@@ -147,7 +240,7 @@ impl Pics {
             if self.done.contains_key(k) || self.asked.contains(k) {
                 continue;
             }
-            if jobs.send(*k).is_err() {
+            if jobs.send(Job::Pic(*k)).is_err() {
                 break;
             }
             self.asked.insert(*k);
@@ -158,14 +251,40 @@ impl Pics {
     pub(crate) fn get(&self, k: &PicKey) -> Option<Option<&Handle<Image>>> {
         self.done.get(k).map(Option::as_ref)
     }
+
+    /// The hover preview's turn of `k` (part 44): its frames (none: nothing to draw), or None while it is being made;
+    /// asked for when it isn't (one at a time: the next waits for the one being made).
+    pub(crate) fn turn(&mut self, k: PicKey) -> Option<&[Handle<Image>]> {
+        if !self.turns.contains_key(&k) && self.turn_asked.is_none() {
+            if let Some(jobs) = self.jobs.as_ref().and_then(|j| j.lock().ok()) {
+                if jobs.send(Job::Turn(k)).is_ok() {
+                    self.turn_asked = Some(k);
+                }
+            }
+        }
+        self.turns.get(&k).map(Vec::as_slice)
+    }
+
+    /// A ghost's drawing of `k` (part 44): Some(None) when there is nothing to draw, None while it is being made;
+    /// asked for when it isn't, as `turn`.
+    pub(crate) fn ghost(&mut self, k: PicKey) -> Option<Option<Arc<Drawing>>> {
+        if !self.ghosts.contains_key(&k) && self.ghost_asked.is_none() {
+            if let Some(jobs) = self.jobs.as_ref().and_then(|j| j.lock().ok()) {
+                if jobs.send(Job::Ghost(k)).is_ok() {
+                    self.ghost_asked = Some(k);
+                }
+            }
+        }
+        self.ghosts.get(&k).cloned()
+    }
 }
 
 /// An effect's picture (docs/EDITOR-ROADMAP.md part 38): the effect run on its own for two seconds, started again
 /// whenever its emitters run out (as a placed one is), and the moment with the most sprites drawn from the front on a
 /// dark ground, framed on them: each sprite as the effect view draws it (its texture times its colour, its half
 /// extents and spin), added or blended as its group draws. Model particles aren't drawn: an effect of models alone has
-/// no picture.
-fn effect_picture(table: &neopets_sim::effect::EffectTable, images: &[neopets_data::effect::GroupImage], id: i32) -> Option<Vec<u8>> {
+/// no picture. `side` pixels square (the tile's, or the hover preview's).
+fn effect_picture(table: &neopets_sim::effect::EffectTable, images: &[neopets_data::effect::GroupImage], id: i32, side: u32) -> Option<Vec<u8>> {
     use neopets_sim::effect::{EffectObject, Effects};
     let mut fx = Effects::new();
     let o = EffectObject::new(table, id, [0.0; 3], [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]);
@@ -210,7 +329,7 @@ fn effect_picture(table: &neopets_sim::effect::EffectTable, images: &[neopets_da
             hi = [hi[0].max(c[0]), hi[1].max(c[1])];
         }
     }
-    let n = (PIC * 2) as usize;
+    let n = (side * 2) as usize;
     let span = (hi[0] - lo[0]).max(hi[1] - lo[1]).max(1e-3);
     let per = n as f32 * 0.9 / span;
     let mid = [(lo[0] + hi[0]) * 0.5, (lo[1] + hi[1]) * 0.5];
@@ -252,7 +371,7 @@ fn effect_picture(table: &neopets_sim::effect::EffectTable, images: &[neopets_da
         }
     }
     // Down to the tile's size, each pixel the mean of four.
-    let m = PIC as usize;
+    let m = side as usize;
     let mut out = Vec::with_capacity(m * m * 4);
     for y in 0..m {
         for x in 0..m {
@@ -269,10 +388,10 @@ fn effect_picture(table: &neopets_sim::effect::EffectTable, images: &[neopets_da
 
 /// A worker: pictures made for the keys asked, each world's and region's bytes kept for the next (the tiles come world
 /// by world).
-fn work(mut disc: Disc, index: ArchiveIndex, jobs: Arc<Mutex<Receiver<PicKey>>>, done: Sender<Done>, fx: Option<FxSource>) {
+fn work(mut disc: Disc, index: ArchiveIndex, jobs: Arc<Mutex<Receiver<Job>>>, done: Sender<Done>, fx: Option<FxSource>) {
     let mut cache = Cache::default();
     loop {
-        let key = match jobs.lock() {
+        let job = match jobs.lock() {
             Ok(j) => match j.recv() {
                 Ok(k) => k,
                 Err(_) => return,
@@ -280,8 +399,15 @@ fn work(mut disc: Disc, index: ArchiveIndex, jobs: Arc<Mutex<Receiver<PicKey>>>,
             Err(_) => return,
         };
         // A model that can't be read is a picture not made, not a worker lost.
-        let pic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| make(&mut disc, &index, &mut cache, fx.as_ref(), key))).ok().flatten();
-        if done.send((key, pic)).is_err() {
+        let made = match job {
+            Job::Pic(key) | Job::Turn(key) => {
+                let big = matches!(job, Job::Turn(_));
+                let frames = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| make(&mut disc, &index, &mut cache, fx.as_ref(), key, big))).unwrap_or_default();
+                if big { Done::Turn(key, frames) } else { Done::Pic(key, frames.into_iter().next()) }
+            }
+            Job::Ghost(key) => Done::Ghost(key, std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drawing(&mut disc, &index, &mut cache, key))).ok().flatten()),
+        };
+        if done.send(made).is_err() {
             return;
         }
     }
@@ -301,12 +427,12 @@ struct Cache {
 const CACHED: usize = 3;
 
 /// A ground texture's picture (part 40): the texture once over the whole tile, each pixel the mean of the texels under
-/// it, opaque.
-fn ground_picture(rgba: &[u8], w: usize, h: usize) -> Option<Vec<u8>> {
+/// it, opaque; `side` pixels square (the tile's, or the hover preview's).
+fn ground_picture(rgba: &[u8], w: usize, h: usize, side: u32) -> Option<Vec<u8>> {
     if w == 0 || h == 0 || rgba.len() < w * h * 4 {
         return None;
     }
-    let m = PIC as usize;
+    let m = side as usize;
     let mut out = Vec::with_capacity(m * m * 4);
     for y in 0..m {
         let (y0, y1) = (y * h / m, ((y + 1) * h / m).max(y * h / m + 1).min(h));
@@ -329,42 +455,55 @@ fn ground_picture(rgba: &[u8], w: usize, h: usize) -> Option<Vec<u8>> {
     Some(out)
 }
 
-fn make(disc: &mut Disc, index: &ArchiveIndex, cache: &mut Cache, fx: Option<&FxSource>, key: PicKey) -> Option<Vec<u8>> {
+/// A world pack's bytes, chunks and placed objects, read once and kept with the last few read.
+fn pack_of<'a>(disc: &mut Disc, index: &ArchiveIndex, cache: &'a mut Cache, pack: u32) -> Option<&'a Pack> {
+    if !cache.packs.iter().any(|p| p.0 == pack) {
+        let bytes = index.read(disc, pack).ok()?;
+        let chain = neopets_data::resource::walk_chunks(&bytes, None).ok()?.chunks;
+        let objects = neopets_data::world::objects(&bytes, &chain);
+        cache.packs.push_back((pack, bytes, chain, objects));
+        if cache.packs.len() > CACHED {
+            cache.packs.pop_front();
+        }
+    }
+    cache.packs.iter().find(|p| p.0 == pack)
+}
+
+/// The pictures of `key`: a tile's one, or (`big`) the hover preview's (part 44): a model, plant, item or character
+/// turning once round, a ground texture's or an effect's one bigger picture. None when nothing can be drawn.
+fn make(disc: &mut Disc, index: &ArchiveIndex, cache: &mut Cache, fx: Option<&FxSource>, key: PicKey, big: bool) -> Vec<Vec<u8>> {
+    let side = if big { BIG } else { PIC };
     match key {
-        PicKey::Ground(pack, group) => {
-            if !cache.packs.iter().any(|p| p.0 == pack) {
-                let bytes = index.read(disc, pack).ok()?;
-                let chain = neopets_data::resource::walk_chunks(&bytes, None).ok()?.chunks;
-                let objects = neopets_data::world::objects(&bytes, &chain);
-                cache.packs.push_back((pack, bytes, chain, objects));
-                if cache.packs.len() > CACHED {
-                    cache.packs.pop_front();
-                }
-            }
-            let (_, bytes, chain, _) = cache.packs.iter().find(|p| p.0 == pack)?;
-            let t = neopets_data::model::group_texture(bytes, chain, u16::try_from(group).ok()?).ok()??;
-            ground_picture(&t.image.rgba, t.image.width as usize, t.image.height as usize)
-        }
-        PicKey::Effect(id) => {
-            let (table, images) = fx?;
-            effect_picture(table, images, id)
-        }
+        PicKey::Ground(pack, group) => ground_of(disc, index, cache, pack, group, side).into_iter().collect(),
+        PicKey::Effect(id) => fx.and_then(|(table, images)| effect_picture(table, images, id, side)).into_iter().collect(),
+        _ => match drawing(disc, index, cache, key) {
+            Some(d) if big => turn(&d.paints(), BIG as usize, TURN_FRAMES),
+            Some(d) => render(&d.paints()).into_iter().collect(),
+            None => Vec::new(),
+        },
+    }
+}
+
+/// A world's ground texture's picture (part 40), `side` pixels square.
+fn ground_of(disc: &mut Disc, index: &ArchiveIndex, cache: &mut Cache, pack: u32, group: u32, side: u32) -> Option<Vec<u8>> {
+    let (_, bytes, chain, _) = pack_of(disc, index, cache, pack)?;
+    let t = neopets_data::model::group_texture(bytes, chain, u16::try_from(group).ok()?).ok()??;
+    ground_picture(&t.image.rgba, t.image.width as usize, t.image.height as usize, side)
+}
+
+/// What a picture of a model, a plant, an item or a character draws; None for a ground texture or an effect (they
+/// aren't models), or when it can't be read.
+fn drawing(disc: &mut Disc, index: &ArchiveIndex, cache: &mut Cache, key: PicKey) -> Option<Drawing> {
+    match key {
+        PicKey::Ground(..) | PicKey::Effect(_) => None,
         PicKey::Model(pack, object) => {
-            if !cache.packs.iter().any(|p| p.0 == pack) {
-                let bytes = index.read(disc, pack).ok()?;
-                let chain = neopets_data::resource::walk_chunks(&bytes, None).ok()?.chunks;
-                let objects = neopets_data::world::objects(&bytes, &chain);
-                cache.packs.push_back((pack, bytes, chain, objects));
-                if cache.packs.len() > CACHED {
-                    cache.packs.pop_front();
-                }
-            }
-            let (_, bytes, chain, objects) = cache.packs.iter().find(|p| p.0 == pack)?;
-            let tree = objects.get(object as usize)?.as_ref()?.tree.clone()?;
-            let m = neopets_data::model::build_tree(bytes, chain, tree, 0).ok()?;
+            let (_, bytes, chain, objects) = pack_of(disc, index, cache, pack)?;
+            let o = objects.get(object as usize)?.as_ref()?;
+            let size = neopets_sim::level_edit::Place::from_matrix(&o.rest).size;
+            let m = neopets_data::model::build_tree(bytes, chain, o.tree.clone()?, 0).ok()?;
             let positions: Vec<Vec<[f32; 3]>> = m.parts.iter().map(|p| p.positions.clone()).collect();
             let colours = m.parts.iter().map(|p| stored_colours(p, [1.0; 3])).collect::<Vec<_>>();
-            render(&paints(&m, &positions, &colours))
+            Some(Drawing { model: m, positions, colours, blend: false, size })
         }
         PicKey::Plant(pack, id) => {
             let m = if (283..=320).contains(&id) {
@@ -372,16 +511,7 @@ fn make(disc: &mut Disc, index: &ArchiveIndex, cache: &mut Cache, fx: Option<&Fx
                 let c = neopets_data::resource::walk_chunks(&b, None).ok()?.chunks;
                 neopets_data::model::build_roles(&b, &c, None, Some(&[id - 283])).ok()?
             } else {
-                if !cache.packs.iter().any(|p| p.0 == pack) {
-                    let bytes = index.read(disc, pack).ok()?;
-                    let chain = neopets_data::resource::walk_chunks(&bytes, None).ok()?.chunks;
-                    let objects = neopets_data::world::objects(&bytes, &chain);
-                    cache.packs.push_back((pack, bytes, chain, objects));
-                    if cache.packs.len() > CACHED {
-                        cache.packs.pop_front();
-                    }
-                }
-                let (_, bytes, chain, _) = cache.packs.iter().find(|p| p.0 == pack)?;
+                let (_, bytes, chain, _) = pack_of(disc, index, cache, pack)?;
                 neopets_data::model::build_roles(bytes, chain, None, Some(&[id])).ok()?
             };
             let positions: Vec<Vec<[f32; 3]>> = m.parts.iter().map(|p| p.positions.clone()).collect();
@@ -394,23 +524,19 @@ fn make(disc: &mut Disc, index: &ArchiveIndex, cache: &mut Cache, fx: Option<&Fx
             } else {
                 m.parts.iter().map(|p| stored_colours(p, [1.0; 3])).collect::<Vec<_>>()
             };
-            let mut ps = paints(&m, &positions, &colours);
-            if grass {
-                for p in ps.iter_mut().filter(|p| p.texture.is_some()) {
-                    p.mode = Mode::Blend;
-                }
-            }
+            let d = Drawing { model: m, positions, colours, blend: grass, size: [1.0; 3] };
             if std::env::var_os("NEOPETS_TRACE_PICS").is_some() {
+                let ps = d.paints();
                 let alpha = ps.iter().filter_map(|p| p.texture).map(|(t, _, _)| t.rgba.chunks_exact(4).map(|c| c[3]).max().unwrap_or(0)).collect::<Vec<_>>();
-                eprintln!("PIC plant {pack} {id}: {} parts, points {:?}, texture alpha max {alpha:?}, box {:?} to {:?}", ps.len(), ps.iter().map(|p| p.positions.len()).collect::<Vec<_>>(), m.min, m.max);
+                eprintln!("PIC plant {pack} {id}: {} parts, points {:?}, texture alpha max {alpha:?}, box {:?} to {:?}", ps.len(), ps.iter().map(|p| p.positions.len()).collect::<Vec<_>>(), d.model.min, d.model.max);
             }
-            render(&ps)
+            Some(d)
         }
         PicKey::Item(id, pack) => {
             let m = crate::item_model(disc, index, &mut cache.boot, id, pack).ok()??;
             let positions: Vec<Vec<[f32; 3]>> = m.parts.iter().map(|p| p.positions.clone()).collect();
             let colours = m.parts.iter().map(|p| stored_colours(p, [1.0; 3])).collect::<Vec<_>>();
-            render(&paints(&m, &positions, &colours))
+            Some(Drawing { model: m, positions, colours, blend: false, size: [1.0; 3] })
         }
         PicKey::Character(region, ordinal) => {
             if !cache.regions.iter().any(|r| r.0 == region) {
@@ -445,7 +571,7 @@ fn make(disc: &mut Disc, index: &ArchiveIndex, cache: &mut Cache, fx: Option<&Fx
                 positions.push(pos);
                 colours.push(c);
             }
-            render(&paints(&m, &positions, &colours))
+            Some(Drawing { model: m, positions, colours, blend: false, size: [1.0; 3] })
         }
     }
 }
@@ -543,34 +669,96 @@ fn sample(image: &neopets_data::texture::Image, repeat_u: bool, repeat_v: bool, 
     std::array::from_fn(|k| (a[k] * (1.0 - fx) + b[k] * fx) * (1.0 - fy) + (c[k] * (1.0 - fx) + d[k] * fx) * fy)
 }
 
-/// The parts drawn into a `PIC` square picture (RGBA, sRGB, see-through round them), seen from a little above and to
-/// the front right (+z is a character's front), framed on their points; None when next to nothing would show.
-pub(crate) fn render(parts: &[Paint]) -> Option<Vec<u8>> {
-    let n = (PIC * SS) as usize;
-    let (yaw, pitch) = (35f32.to_radians(), 22f32.to_radians());
+/// The tiles' pictures are seen from a little above (`PITCH`) and to the front right (`YAW` round from the front; +z
+/// is a character's front).
+const YAW: f32 = 35.0;
+const PITCH: f32 = 22.0;
+
+/// A view's axes: right, up and forward (into the picture), turned `yaw` round from the front and looking `pitch`
+/// down (radians).
+fn axes(yaw: f32, pitch: f32) -> (Vec3, Vec3, Vec3) {
     let back = Vec3::new(yaw.sin() * pitch.cos(), pitch.sin(), yaw.cos() * pitch.cos());
     let forward = -back;
     let right = forward.cross(Vec3::Y).normalize();
-    let up = right.cross(forward);
+    (right, right.cross(forward), forward)
+}
+
+/// How a picture is drawn: its side in pixels, the samples per pixel along each side, its view's turn and look down
+/// (radians), and what it is framed on: a middle point and half the width shown about it (the hover preview's turn,
+/// part 44, framed alike in every frame), or (None) what it draws as seen.
+#[derive(Clone, Copy)]
+struct View {
+    side: usize,
+    ss: usize,
+    yaw: f32,
+    pitch: f32,
+    frame: Option<(Vec3, f32)>,
+}
+
+/// The parts drawn into a `PIC` square picture (RGBA, sRGB, see-through round them), seen from a little above and to
+/// the front right (+z is a character's front), framed on their points; None when next to nothing would show.
+pub(crate) fn render(parts: &[Paint]) -> Option<Vec<u8>> {
+    let side = PIC as usize;
+    let (out, shown) = draw(parts, View { side, ss: SS as usize, yaw: YAW.to_radians(), pitch: PITCH.to_radians(), frame: None })?;
+    // A few faint pixels (a sky dome or a fog sheet seen from outside) aren't a picture: the tile keeps its letter.
+    (shown >= side * side / 100).then_some(out)
+}
+
+/// The parts turning once round about the up axis (the hover preview, part 44): `frames` pictures `side` pixels square,
+/// from the tiles' view on, all framed on the middle of their points' box and wide enough for the widest view, so the
+/// thing doesn't grow and shrink as it turns. None when next to nothing would show.
+pub(crate) fn turn(parts: &[Paint], side: usize, frames: usize) -> Vec<Vec<u8>> {
+    let drawn = || parts.iter().flat_map(|p| p.indices.iter().filter_map(|&i| p.positions.get(i as usize)).map(|q| Vec3::from(*q))).filter(|q| q.is_finite());
+    let (lo, hi) = drawn().fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |(lo, hi), q| (lo.min(q), hi.max(q)));
+    if !(hi - lo).is_finite() {
+        return Vec::new();
+    }
+    let middle = (lo + hi) / 2.0;
+    let pitch = PITCH.to_radians();
+    let yaws: Vec<f32> = (0..frames).map(|k| YAW.to_radians() + std::f32::consts::TAU * k as f32 / frames.max(1) as f32).collect();
+    let mut half = 0.0f32;
+    for &yaw in &yaws {
+        let (right, up, _) = axes(yaw, pitch);
+        half = drawn().map(|q| q - middle).fold(half, |h, d| h.max(d.dot(right).abs()).max(d.dot(up).abs()));
+    }
+    if half <= 1e-6 {
+        return Vec::new();
+    }
+    let made: Vec<(Vec<u8>, usize)> = yaws.iter().filter_map(|&yaw| draw(parts, View { side, ss: 2, yaw, pitch, frame: Some((middle, half)) })).collect();
+    if made.len() != frames || made.iter().all(|(_, shown)| *shown < side * side / 100) {
+        return Vec::new();
+    }
+    made.into_iter().map(|(out, _)| out).collect()
+}
+
+/// The parts drawn as `view` has them (RGBA, sRGB, see-through round them), and how many pixels are mostly covered;
+/// None when they span nothing.
+fn draw(parts: &[Paint], view: View) -> Option<(Vec<u8>, usize)> {
+    let n = view.side * view.ss;
+    let (right, up, forward) = axes(view.yaw, view.pitch);
     // Each part's points seen: across, up and depth (nearer is smaller).
     let seen: Vec<Vec<Vec3>> = parts.iter().map(|p| p.positions.iter().map(|q| Vec3::from(*q)).map(|q| Vec3::new(q.dot(right), q.dot(up), q.dot(forward))).collect()).collect();
-    let (mut lo, mut hi) = (Vec2::splat(f32::MAX), Vec2::splat(f32::MIN));
-    for (p, s) in parts.iter().zip(&seen) {
-        for &i in p.indices {
-            if let Some(q) = s.get(i as usize) {
-                if q.is_finite() {
-                    lo = lo.min(q.truncate());
-                    hi = hi.max(q.truncate());
+    let (scale, middle) = match view.frame {
+        Some((at, half)) => (n as f32 * 0.45 / half, Vec2::new(at.dot(right), at.dot(up))),
+        None => {
+            let (mut lo, mut hi) = (Vec2::splat(f32::MAX), Vec2::splat(f32::MIN));
+            for (p, s) in parts.iter().zip(&seen) {
+                for &i in p.indices {
+                    if let Some(q) = s.get(i as usize) {
+                        if q.is_finite() {
+                            lo = lo.min(q.truncate());
+                            hi = hi.max(q.truncate());
+                        }
+                    }
                 }
             }
+            let span = (hi - lo).max_element();
+            if !span.is_finite() || span <= 1e-6 {
+                return None;
+            }
+            (n as f32 * 0.9 / span, (lo + hi) / 2.0)
         }
-    }
-    let span = (hi - lo).max_element();
-    if !span.is_finite() || span <= 1e-6 {
-        return None;
-    }
-    let scale = n as f32 * 0.9 / span;
-    let middle = (lo + hi) / 2.0;
+    };
     let half = n as f32 / 2.0;
     // Colours multiplied by their alpha, and the depth of what is solid.
     let mut colour = vec![[0.0f32; 4]; n * n];
@@ -653,8 +841,8 @@ pub(crate) fn render(parts: &[Paint]) -> Option<Vec<u8>> {
         }
     }
     // Each pixel the mean of its samples (the colours are kept multiplied by their alpha).
-    let side = PIC as usize;
-    let ss = SS as usize;
+    let side = view.side;
+    let ss = view.ss;
     let mut out = vec![0u8; side * side * 4];
     let mut shown = 0;
     for y in 0..side {
@@ -681,8 +869,7 @@ pub(crate) fn render(parts: &[Paint]) -> Option<Vec<u8>> {
             }
         }
     }
-    // A few faint pixels (a sky dome or a fog sheet seen from outside) aren't a picture: the tile keeps its letter.
-    (shown >= side * side / 100).then_some(out)
+    Some((out, shown))
 }
 
 /// A five-pointed star, white, `size` pixels square, its edges smoothed in its alpha.
@@ -785,7 +972,7 @@ mod tests {
     fn a_ground_texture_fills_its_tile_once() {
         // A 2 by 2 texture: red over green on the left, blue over white on the right, its alpha clear.
         let rgba = [[255, 0, 0, 0], [0, 0, 255, 0], [0, 255, 0, 0], [255, 255, 255, 0]].concat();
-        let pic = ground_picture(&rgba, 2, 2).expect("a picture");
+        let pic = ground_picture(&rgba, 2, 2, PIC).expect("a picture");
         assert_eq!(pic.len(), (PIC * PIC * 4) as usize);
         assert_eq!(pixel(&pic, 0, 0), [255, 0, 0, 255]);
         assert_eq!(pixel(&pic, PIC - 1, 0), [0, 0, 255, 255]);
@@ -793,8 +980,10 @@ mod tests {
         assert_eq!(pixel(&pic, PIC - 1, PIC - 1), [255, 255, 255, 255]);
         // A big one is averaged down: a 112-wide stripe pattern of black and white comes out grey.
         let stripes: Vec<u8> = (0..112 * 112).flat_map(|k| if k % 2 == 0 { [0, 0, 0, 255] } else { [255, 255, 255, 255] }).collect();
-        assert_eq!(pixel(&ground_picture(&stripes, 112, 112).expect("a picture"), 3, 3), [127, 127, 127, 255]);
-        assert!(ground_picture(&[], 0, 0).is_none());
+        assert_eq!(pixel(&ground_picture(&stripes, 112, 112, PIC).expect("a picture"), 3, 3), [127, 127, 127, 255]);
+        assert!(ground_picture(&[], 0, 0, PIC).is_none());
+        // The hover preview's (part 44) is bigger.
+        assert_eq!(ground_picture(&rgba, 2, 2, BIG).expect("a picture").len(), (BIG * BIG * 4) as usize);
     }
 
     #[test]
@@ -805,6 +994,35 @@ mod tests {
         assert_eq!(alpha(16, 17), 255);
         assert_eq!(alpha(0, 0), 0);
         assert_eq!(alpha(31, 31), 0);
+    }
+
+    #[test]
+    fn a_turn_keeps_its_size_and_goes_round() {
+        // A tall red post off to one side of a wide green slab: every frame frames them alike, so the slab's middle
+        // stays put; the post is seen on the right in one view and on the left half a turn later.
+        let slab = [[-2.0, 0.0, -0.5], [2.0, 0.0, -0.5], [2.0, 0.2, 0.5], [-2.0, 0.2, 0.5]];
+        let post = [[1.8, 0.0, 0.0], [2.0, 0.0, 0.0], [2.0, 2.0, 0.0], [1.8, 2.0, 0.0]];
+        let quad = [0, 1, 2, 0, 2, 3];
+        let (gc, rc) = ([[0.0, 1.0, 0.0, 1.0]; 4], [[1.0, 0.0, 0.0, 1.0]; 4]);
+        let uvs = [[0.0; 2]; 4];
+        let parts = [
+            Paint { positions: &slab, uvs: &uvs, colours: &gc, indices: &quad, texture: None, mode: Mode::Solid },
+            Paint { positions: &post, uvs: &uvs, colours: &rc, indices: &quad, texture: None, mode: Mode::Solid },
+        ];
+        let side = 48usize;
+        let frames = turn(&parts, side, 8);
+        assert_eq!(frames.len(), 8);
+        assert!(frames.iter().all(|f| f.len() == side * side * 4));
+        let red_x = |f: &[u8]| {
+            let xs: Vec<usize> = (0..side * side).filter(|k| f[k * 4] > 200 && f[k * 4 + 1] < 60 && f[k * 4 + 3] > 200).map(|k| k % side).collect();
+            xs.iter().sum::<usize>() as f32 / xs.len().max(1) as f32
+        };
+        // The post faces the viewer flat on (it lies along x): seen in the first frame and half a turn later, on
+        // opposite sides of the middle.
+        let (a, b) = (red_x(&frames[0]), red_x(&frames[4]));
+        assert!(a > side as f32 / 2.0 && b < side as f32 / 2.0, "{a} {b}");
+        // Nothing drawn, nothing made.
+        assert!(turn(&[], side, 8).is_empty());
     }
 
     #[test]

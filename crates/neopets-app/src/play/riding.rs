@@ -322,8 +322,7 @@ impl Play {
             if c.anim.clip_state().action != clip {
                 c.anim.play(clip);
             }
-            let ground = &world.ground;
-            wk.motion_tick(c.root_step, &world.navmeshes, |x, z, cl| ground.as_ref().map_or((0.0, UP), |g| g.probe_normal(x, z, cl)));
+            wk.motion_tick(c.root_step, &world.navmeshes, |x, z, cl| world.walker_ground(x, z, cl));
             c.position = wk.position();
             c.facing = wk.facing;
         }

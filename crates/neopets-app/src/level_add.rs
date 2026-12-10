@@ -7,6 +7,10 @@
 //! editor's own settings file (`SETTINGS_FILE`) for the next run (user's report 372). The Sounds folder (part 41)
 //! lists every sound of the game's sound banks: a double-click plays one, a right click names it (the user's own names,
 //! kept beside the levels: `level_editor::sound_names_path`), and one dragged into the scene is a point's looping sound.
+//! Part 44 (docs/EDITOR-ROADMAP.md, as Unity's Project search): All folders searches every folder at once, Solid and
+//! World filter the tiles, the Recent folder lists what was placed last (kept in the settings file), a tile the
+//! pointer rests on shows a bigger turning picture of its thing, a tile dragged into the scene shows a see-through
+//! ghost where it will go, and Stamp places the picked tile's thing at each click in the view.
 
 use bevy::input::mouse::{AccumulatedMouseScroll, MouseScrollUnit};
 use bevy::prelude::*;
@@ -24,7 +28,7 @@ use crate::PlayState;
 
 /// The folders, as the tree shows them (name and depth): Favourites over the rest, as in Unity; "Assets" only heads
 /// them.
-const FOLDERS: [(&str, usize); 16] = [
+const FOLDERS: [(&str, usize); 17] = [
     ("Favourites", 0),
     ("Assets", 0),
     ("Characters", 1),
@@ -39,14 +43,20 @@ const FOLDERS: [(&str, usize); 16] = [
     ("Effects", 1),
     ("Ground textures", 1),
     ("Sounds", 1),
+    ("Recent", 1),
     ("Prefabs", 1),
     ("World files", 1),
 ];
 const FAVOURITES: usize = 0;
 const ASSETS: usize = 1;
 /// The user's own files (part 33): the prefabs saved, and the world files exported or to bring in.
-const PREFABS: usize = 14;
-const WORLD_FILES: usize = 15;
+const PREFABS: usize = 15;
+const WORLD_FILES: usize = 16;
+/// The things placed or picked last (part 44), the latest first.
+const RECENT: usize = 14;
+/// The folders a search across every folder looks in (part 44), in the tree's order: each thing once (not the
+/// Favourites, Recent or This world, whose things are in the others too).
+const SEARCHED: [usize; 9] = [2, 8, 9, PLANTS, EFFECTS, GROUND_TEXTURES, SOUNDS, PREFABS, WORLD_FILES];
 /// The game's effects (part 38): a tile places one.
 const EFFECTS: usize = 11;
 /// The disc worlds' ground textures (part 40): a tile picks the texture brush's look (or the picked paint's).
@@ -58,6 +68,8 @@ const PLANTS: usize = 10;
 /// The folder shown first: this world's models.
 const FIRST: usize = 7;
 const TILE_W: f32 = 88.0;
+/// The folders' tree's width.
+const TREE_W: f32 = 170.0;
 const TILE_H: f32 = 94.0;
 /// A tile's picture box.
 const ICON: f32 = crate::asset_pics::PIC as f32;
@@ -65,11 +77,179 @@ const ICON: f32 = crate::asset_pics::PIC as f32;
 const TILES: usize = 48;
 /// The level editor's own settings (its favourites), kept between runs; this build's own file.
 pub(crate) const SETTINGS_FILE: &str = "private/level-editor.txt";
+/// The Recent folder's most (part 44).
+const RECENT_MAX: usize = 24;
+/// The seconds the pointer rests on a tile before its preview shows, and the hover preview's frames a second (its
+/// turn takes `TURN_FRAMES` of them).
+const HOVER_DELAY: f32 = 0.4;
+const TURN_FPS: f32 = 8.0;
+/// The World list's rows shown at once (the wheel moves them), and the bar's buttons: what each is, its words and its
+/// width.
+const WORLD_ROWS: usize = 18;
+const BAR: [(ProjHit, &str, f32); 4] = [(ProjHit::Everywhere, "All folders", 78.0), (ProjHit::Solid, "Solid", 50.0), (ProjHit::World, "World: any", 170.0), (ProjHit::Stamp, "Stamp", 56.0)];
+
+/// A Project bar button or a World list row (part 44; `Hit::Proj`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum ProjHit {
+    /// The search looks in every folder at once (Unity's search "In Assets"), not just the one open.
+    Everywhere,
+    /// Only models with solid parts of their own (what stops the hero when placed).
+    Solid,
+    /// The World filter's list opened, and its row k (counted from the first shown).
+    World,
+    WorldRow(usize),
+    /// Stamp: each click in the view places the picked tile's thing.
+    Stamp,
+}
+
+/// A thing in the Recent folder (part 44): what was placed or picked from the Project, as its settings line says it.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Used {
+    Thing(Thing),
+    Effect(i32),
+    Sound(u32, u32),
+    Plant(u32, u32),
+    /// A ground texture: its world, material group and the units one copy covers.
+    Texture(u32, u32, f32),
+    /// A prefab, by its name (its file's, without `.txt`).
+    Prefab(String),
+}
+
+impl Used {
+    /// What an entry of the Project is, to keep: a world file isn't kept (it becomes a world, not placed).
+    fn of(e: &Entry) -> Option<Used> {
+        if let Some(f) = &e.file {
+            return (!is_world_file(f)).then(|| Used::Prefab(e.name.clone()));
+        }
+        if let Some((b, c)) = e.sound {
+            return Some(Used::Sound(b, c));
+        }
+        if let Some((id, _)) = e.effect {
+            return Some(Used::Effect(id));
+        }
+        if let Some((w, g, r)) = e.ground {
+            return Some(Used::Texture(w, g, r));
+        }
+        if let Some((w, k)) = e.plant {
+            return Some(Used::Plant(w, k));
+        }
+        matches!(e.thing, Thing::Model { .. } | Thing::Character { .. } | Thing::Item { .. }).then(|| Used::Thing(e.thing.clone()))
+    }
+
+    /// The same thing (a ground texture by its world and group).
+    fn same(&self, o: &Used) -> bool {
+        match (self, o) {
+            (Used::Texture(a, b, _), Used::Texture(c, d, _)) => a == c && b == d,
+            _ => self == o,
+        }
+    }
+
+    /// Its settings line: `recent model P O`, `recent character R O`, `recent item I`, `recent effect ID`, `recent
+    /// sound BANK CUE`, `recent plant WORLD KEY`, `recent texture WORLD GROUP REPEAT`, `recent prefab NAME`.
+    fn line(&self) -> Option<String> {
+        Some(match self {
+            Used::Thing(Thing::Model { pack, object }) => format!("recent model {pack} {object}"),
+            Used::Thing(Thing::Character { region, ordinal }) => format!("recent character {region} {ordinal}"),
+            Used::Thing(Thing::Item { id }) => format!("recent item {id}"),
+            Used::Thing(Thing::Scenery { .. } | Thing::SceneryNear { .. }) => return None,
+            Used::Effect(id) => format!("recent effect {id}"),
+            Used::Sound(b, c) => format!("recent sound {b} {c}"),
+            Used::Plant(w, k) => format!("recent plant {w} {k}"),
+            Used::Texture(w, g, r) => format!("recent texture {w} {g} {r}"),
+            Used::Prefab(name) => format!("recent prefab {name}"),
+        })
+    }
+}
+
+/// The recent list a settings file names (part 44), in its order, each once, at most `RECENT_MAX`; other lines are
+/// not its own.
+pub(crate) fn parse_recent(text: &str) -> Vec<Used> {
+    let mut out: Vec<Used> = Vec::new();
+    for line in text.lines() {
+        let Some(rest) = line.trim().strip_prefix("recent ").map(str::trim_start) else { continue };
+        let w: Vec<&str> = rest.split_whitespace().collect();
+        let n = |k: usize| w.get(k).and_then(|x| x.parse::<u32>().ok());
+        let used = match (w.first().copied(), w.len()) {
+            (Some("model"), 3) => n(1).zip(n(2)).map(|(pack, object)| Used::Thing(Thing::Model { pack, object })),
+            (Some("character"), 3) => n(1).zip(n(2)).map(|(region, ordinal)| Used::Thing(Thing::Character { region, ordinal })),
+            (Some("item"), 2) => n(1).map(|id| Used::Thing(Thing::Item { id })),
+            (Some("effect"), 2) => w[1].parse::<i32>().ok().map(Used::Effect),
+            (Some("sound"), 3) => n(1).zip(n(2)).map(|(b, c)| Used::Sound(b, c)),
+            (Some("plant"), 3) => n(1).zip(n(2)).map(|(world, key)| Used::Plant(world, key)),
+            (Some("texture"), 4) => n(1).zip(n(2)).zip(w[3].parse::<f32>().ok().filter(|r| r.is_finite() && *r > 0.0)).map(|((world, group), r)| Used::Texture(world, group, r)),
+            (Some("prefab"), k) if k >= 2 => Some(Used::Prefab(rest["prefab".len()..].trim().to_string())),
+            _ => None,
+        };
+        if let Some(u) = used.filter(|u| !out.iter().any(|o| o.same(u))) {
+            if out.len() < RECENT_MAX {
+                out.push(u);
+            }
+        }
+    }
+    out
+}
+
+/// A settings file with this recent list: its other lines kept as they were, the list after them.
+pub(crate) fn recent_text(old: &str, recent: &[Used]) -> String {
+    let mut s = String::new();
+    for line in old.lines().filter(|l| !l.trim_start().starts_with("recent ")) {
+        s.push_str(line);
+        s.push('\n');
+    }
+    if s.is_empty() {
+        s.push_str("# The level editor's own settings (this build's, not the game's).\n");
+    }
+    for line in recent.iter().filter_map(Used::line) {
+        s.push_str(&line);
+        s.push('\n');
+    }
+    s
+}
+
+/// Where the recent list is kept: the editor's settings file; in a test's run (a level script) a file beside the
+/// test's own levels (NEOPETS_LEVELS_DIR, a scenario's folder), or nowhere without one (the user's settings are left
+/// alone, as the grid's are).
+fn recent_path() -> Option<std::path::PathBuf> {
+    match (crate::level_editor::scripted(), std::env::var_os("NEOPETS_LEVELS_DIR")) {
+        (false, _) => Some(std::path::PathBuf::from(SETTINGS_FILE)),
+        (true, Some(d)) => Some(std::path::PathBuf::from(d).join("level-editor.txt")),
+        (true, None) => None,
+    }
+}
+
+/// Whether Stamp can place a tile's thing (part 44): a model, character, item, effect, sound or prefab (a plant and a
+/// ground texture are brushes', and a world file becomes a world).
+fn stampable(e: &Entry) -> bool {
+    match &e.file {
+        Some(f) => !is_world_file(f),
+        None => e.plant.is_none() && e.ground.is_none() && (e.effect.is_some() || e.sound.is_some() || matches!(e.thing, Thing::Model { .. } | Thing::Character { .. } | Thing::Item { .. })),
+    }
+}
+
+/// What the ghost of a thing dragged or stamped into the scene shows (part 44): the thing's model, see-through, or a
+/// ring where it goes (an effect, a sound, a prefab; a model while it is read). A plant and a ground texture aren't
+/// put anywhere (they go to their brushes), nor a world file.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum GhostLook {
+    Model(crate::asset_pics::PicKey),
+    Ring,
+}
+
+fn ghost_look(e: &Entry, here: u32) -> Option<GhostLook> {
+    if !stampable(e) {
+        return None;
+    }
+    if e.file.is_some() || e.effect.is_some() || e.sound.is_some() {
+        return Some(GhostLook::Ring);
+    }
+    Some(crate::asset_pics::PicKey::of(&e.thing, here).map_or(GhostLook::Ring, GhostLook::Model))
+}
 
 /// The list a folder shows: the characters, the models, the items or the favourites.
 fn folder_list(f: usize) -> usize {
     match f {
         FAVOURITES => 3,
+        RECENT => 10,
         1..=5 => 0,
         6..=8 => 1,
         PREFABS => 4,
@@ -461,8 +641,8 @@ pub struct AddWindow {
     folder: usize,
     filter: String,
     /// Each list (characters, models, items, favourites), and whether it is still being read from the disc.
-    lists: [Vec<Entry>; 10],
-    reading: [bool; 10],
+    lists: [Vec<Entry>; 11],
+    reading: [bool; 11],
     /// The things marked as favourites, in the order they were marked (the settings file's).
     favourites: Vec<Thing>,
     characters: Option<Mutex<Receiver<Vec<SpawnEntry>>>>,
@@ -509,6 +689,40 @@ pub struct AddWindow {
     sound_banks: Option<Mutex<Receiver<(u32, usize)>>>,
     /// A sound being named (its bank, cue and the name so far; the search box takes the keys).
     naming: Option<(u32, u32, String)>,
+    /// The search's scope and filters (part 44): every folder at once (All folders), only models with solid parts of
+    /// their own, and one world's things; the World list open, and its first row shown.
+    everywhere: bool,
+    solid: bool,
+    world: Option<u32>,
+    world_open: bool,
+    world_top: usize,
+    /// The view is a search across every folder (`list` gives `found`), with each found tile's folder.
+    searching: bool,
+    found: Vec<Entry>,
+    found_in: Vec<usize>,
+    /// What the filters know of the disc's worlds (part 44): the placed objects with solid parts, each world's name
+    /// (its area's), its own characters' names and the effects it places.
+    solid_models: std::collections::HashSet<(u32, u32)>,
+    world_names: Vec<(u32, String)>,
+    world_folk: std::collections::HashMap<u32, Vec<String>>,
+    world_effects: std::collections::HashMap<u32, Vec<i32>>,
+    /// The things placed or picked last (part 44), the latest first, kept in the settings (`recent_path`).
+    recent: Vec<Used>,
+    /// Stamp (part 44): what each click in the view places while it is on.
+    stamp: Option<Entry>,
+    /// The tile the pointer is on (its place in the view) and since when, and the one a script shows (`add hover`):
+    /// the hover preview's (part 44).
+    hover_at: Option<(usize, f32)>,
+    hover_force: Option<usize>,
+    /// A script's drag (`add drag K`), held until `add drop`.
+    script_drag: bool,
+    /// The ghost (part 44): what the thing dragged or stamped shows, and the line from the camera through the pointer
+    /// over the scene (`add_ghost` stands it where that meets the floor).
+    ghost: Option<(GhostLook, Vec3)>,
+    /// The folders' tree's first row shown and how many fit (the wheel over it scrolls it; part 44's Recent made the
+    /// folders more than the panel's height shows).
+    tree_top: usize,
+    tree_rows: usize,
 }
 
 impl Default for AddWindow {
@@ -517,7 +731,7 @@ impl Default for AddWindow {
             folder: FIRST,
             filter: String::new(),
             lists: Default::default(),
-            reading: [false; 10],
+            reading: [false; 11],
             favourites: Vec::new(),
             characters: None,
             worlds: None,
@@ -546,31 +760,143 @@ impl Default for AddWindow {
             files_read: false,
             sound_banks: None,
             naming: None,
+            everywhere: false,
+            solid: false,
+            world: None,
+            world_open: false,
+            world_top: 0,
+            searching: false,
+            found: Vec::new(),
+            found_in: Vec::new(),
+            solid_models: Default::default(),
+            world_names: Vec::new(),
+            world_folk: Default::default(),
+            world_effects: Default::default(),
+            recent: Vec::new(),
+            stamp: None,
+            hover_at: None,
+            hover_force: None,
+            script_drag: false,
+            ghost: None,
+            tree_top: 0,
+            tree_rows: 0,
         }
     }
 }
 
 impl AddWindow {
+    /// The entries the view's numbers are of: the open folder's, or a search's across every folder (part 44).
     fn list(&self) -> &[Entry] {
-        &self.lists[folder_list(self.folder)]
+        if self.searching { &self.found } else { &self.lists[folder_list(self.folder)] }
     }
 
     fn refilter(&mut self) {
         let word = self.filter.trim().to_lowercase();
-        let (f, here) = (self.folder, self.here);
+        // A search across every folder (part 44: All folders on, with words or a filter): each folder's own in its
+        // order, the folders in the tree's.
+        self.searching = self.everywhere && (!word.is_empty() || self.solid || self.world.is_some());
+        if self.searching {
+            let (mut found, mut found_in) = (Vec::new(), Vec::new());
+            for f in SEARCHED {
+                for i in self.matches(f, &word) {
+                    found.push(self.lists[folder_list(f)][i].clone());
+                    found_in.push(f);
+                }
+            }
+            self.view = (0..found.len()).collect();
+            (self.found, self.found_in) = (found, found_in);
+        } else {
+            self.found.clear();
+            self.found_in.clear();
+            self.view = self.matches(self.folder, &word);
+        }
+        self.at = self.at.filter(|&a| a < self.view.len());
+        self.top = self.top.min(self.max_top());
+    }
+
+    /// The entries of folder `f` that hold the search's words and pass the filters (part 44), in the folder's order
+    /// (indices into its list).
+    fn matches(&self, f: usize, word: &str) -> Vec<usize> {
+        let here = self.here;
         let list = &self.lists[folder_list(f)];
-        self.view = (0..list.len()).filter(|&i| in_folder(f, &list[i], here) && (list[i].name.to_lowercase().contains(&word) || list[i].detail.to_lowercase().contains(&word))).collect();
+        let mut view: Vec<usize> = (0..list.len()).filter(|&i| in_folder(f, &list[i], here) && (list[i].name.to_lowercase().contains(word) || list[i].detail.to_lowercase().contains(word)) && self.passes(&list[i])).collect();
+        // The recent ones as they came, the latest first.
+        if f == RECENT {
+            return view;
+        }
         // Models by world (this one first) and number; the rest by name.
         // The effects: those the disc's worlds place first, then by id.
         // The sounds: the user's named ones first, then by bank and cue.
-        self.view.sort_by_cached_key(|&i| match (&list[i].file, &list[i].thing, list[i].effect) {
+        view.sort_by_cached_key(|&i| match (&list[i].file, &list[i].thing, list[i].effect) {
             _ if list[i].sound.is_some() => list[i].sound.map_or((false, 0, 0, String::new()), |(b, c)| (list[i].name == format!("Sound {c}"), b, c, String::new())),
             (_, _, Some((id, n))) => (n == 0, 0, id as u32, String::new()),
             (None, &Thing::Model { pack, object }, _) => (pack != here, pack, object, String::new()),
             _ => (false, 0, 0, list[i].name.to_lowercase()),
         });
-        self.at = self.at.filter(|&a| a < self.view.len());
-        self.top = self.top.min(self.max_top());
+        view
+    }
+
+    /// Whether an entry passes the filters (part 44): Solid keeps the models with solid parts of their own (as
+    /// `WorldObjects::solid` finds them); World keeps that world's models, plants, ground textures, own characters (its
+    /// region's, or those its region places) and the effects it places.
+    fn passes(&self, e: &Entry) -> bool {
+        let solid = || e.file.is_none() && matches!(e.thing, Thing::Model { pack, object } if self.solid_models.contains(&(pack, object)));
+        (!self.solid || solid()) && self.world.is_none_or(|w| self.in_world(e, w))
+    }
+
+    fn in_world(&self, e: &Entry, w: u32) -> bool {
+        if e.file.is_some() || e.sound.is_some() {
+            return false;
+        }
+        if let Some((p, _)) = e.plant {
+            return p == w;
+        }
+        if let Some((p, _, _)) = e.ground {
+            return p == w;
+        }
+        if let Some((id, _)) = e.effect {
+            return self.world_effects.get(&w).is_some_and(|f| f.contains(&id));
+        }
+        match e.thing {
+            Thing::Model { pack, .. } => pack == w,
+            Thing::Character { region, .. } => region == w || self.world_folk.get(&w).is_some_and(|f| f.iter().any(|n| n == e.name.trim())),
+            _ => false,
+        }
+    }
+
+    /// The World filter's list (part 44): any world, then the disc's worlds read so far, by name.
+    fn world_choices(&self) -> Vec<(Option<u32>, String)> {
+        let mut v: Vec<(Option<u32>, String)> = self.world_names.iter().map(|(p, n)| (Some(*p), format!("{n} ({p})"))).collect();
+        v.sort_by_cached_key(|c| c.1.to_lowercase());
+        v.insert(0, (None, "Any world".to_string()));
+        v
+    }
+
+    fn world_name(&self, w: u32) -> String {
+        self.world_names.iter().find(|x| x.0 == w).map_or_else(|| format!("world {w}"), |x| x.1.clone())
+    }
+
+    /// The World filter set (None: any world), the tiles found again.
+    fn set_world(&mut self, w: Option<u32>) {
+        self.world = w;
+        self.at = None;
+        self.top = 0;
+        self.refilter();
+    }
+
+    /// The search's scope and filters as the count under the tiles says them.
+    fn filters_said(&self) -> String {
+        let mut v = Vec::new();
+        if self.searching {
+            v.push("in every folder".to_string());
+        }
+        if self.solid {
+            v.push("solid only".to_string());
+        }
+        if let Some(w) = self.world {
+            v.push(format!("from {}", self.world_name(w)));
+        }
+        if v.is_empty() { String::new() } else { format!(" ({})", v.join(", ")) }
     }
 
     fn max_top(&self) -> usize {
@@ -619,6 +945,19 @@ impl AddWindow {
         self.at = None;
         self.top = 0;
         self.refilter();
+        // The folder's row scrolled into the tree's view.
+        if self.folder < self.tree_top {
+            self.tree_top = self.folder;
+        } else if self.tree_rows > 0 && self.folder >= self.tree_top + self.tree_rows {
+            self.tree_top = self.folder + 1 - self.tree_rows;
+        }
+    }
+
+    /// The World list opened, its rows scrolled to show the world picked.
+    fn open_worlds(&mut self) {
+        self.world_open = true;
+        let at = self.world_choices().iter().position(|c| c.0 == self.world).unwrap_or(0);
+        self.world_top = at.saturating_sub(WORLD_ROWS / 2).min(self.world_choices().len().saturating_sub(WORLD_ROWS));
     }
 
     /// The tile picked, or the first.
@@ -656,25 +995,69 @@ impl AddWindow {
     /// The Favourites folder's entries: each favourite as the other folders list it (or by its numbers while they are
     /// still being read).
     fn favourite_entries(&self) -> Vec<Entry> {
-        self.favourites
+        self.favourites.iter().map(|t| self.thing_entry(t)).collect()
+    }
+
+    /// A thing as its folder lists it, or by its numbers while that is still being read.
+    fn thing_entry(&self, t: &Thing) -> Entry {
+        let list = match t {
+            Thing::Character { .. } => &self.lists[0],
+            Thing::Item { .. } => &self.lists[2],
+            _ => &self.lists[1],
+        };
+        list.iter().find(|e| e.thing == *t).cloned().unwrap_or_else(|| {
+            let (name, detail) = match *t {
+                Thing::Model { pack, object } => (format!("World {pack}, object {object}"), format!("world {pack}")),
+                Thing::Character { region, ordinal } => (format!("A character of region {region}"), format!("record {ordinal}")),
+                Thing::Item { id } => (format!("Item {id}"), format!("item {id}")),
+                Thing::Scenery { pack, .. } | Thing::SceneryNear { pack, .. } => (format!("Scenery of world {pack}"), String::new()),
+            };
+            Entry { name, detail, thing: t.clone(), group: None, file: None, plant: None, effect: None, ground: None, sound: None }
+        })
+    }
+
+    /// The Recent folder's entries (part 44): each thing as its folder lists it (by its numbers while that is still
+    /// being read); a prefab whose file has gone is left out.
+    fn recent_entries(&self) -> Vec<Entry> {
+        let blank = |name: String, detail: String| Entry { name, detail, thing: Thing::SceneryNear { pack: 0, at: [0.0; 2], radius: 0.0 }, group: None, file: None, plant: None, effect: None, ground: None, sound: None };
+        self.recent
             .iter()
-            .map(|t| {
-                let list = match t {
-                    Thing::Character { .. } => &self.lists[0],
-                    Thing::Item { .. } => &self.lists[2],
-                    _ => &self.lists[1],
-                };
-                list.iter().find(|e| e.thing == *t).cloned().unwrap_or_else(|| {
-                    let (name, detail) = match *t {
-                        Thing::Model { pack, object } => (format!("World {pack}, object {object}"), format!("world {pack}")),
-                        Thing::Character { region, ordinal } => (format!("A character of region {region}"), format!("record {ordinal}")),
-                        Thing::Item { id } => (format!("Item {id}"), format!("item {id}")),
-                        Thing::Scenery { pack, .. } | Thing::SceneryNear { pack, .. } => (format!("Scenery of world {pack}"), String::new()),
-                    };
-                    Entry { name, detail, thing: t.clone(), group: None, file: None, plant: None, effect: None, ground: None, sound: None }
-                })
+            .filter_map(|u| match u {
+                Used::Thing(t) => Some(self.thing_entry(t)),
+                &Used::Effect(id) => Some(self.lists[7].iter().find(|e| e.effect.is_some_and(|(i, _)| i == id)).cloned().unwrap_or_else(|| Entry { effect: Some((id, 0)), ..blank(format!("Effect {id}"), String::new()) })),
+                &Used::Sound(b, c) => Some(self.lists[9].iter().find(|e| e.sound == Some((b, c))).cloned().unwrap_or_else(|| Entry { sound: Some((b, c)), ..blank(format!("Sound {c}"), format!("bank {b} sound {c}")) })),
+                &Used::Plant(w, k) => Some(self.lists[6].iter().find(|e| e.plant == Some((w, k))).cloned().unwrap_or_else(|| Entry { plant: Some((w, k)), ..blank(format!("World {w}: {}", neopets_sim::foliage::key_name(k)), format!("world {w}, key {k}")) })),
+                &Used::Texture(w, g, r) => Some(self.lists[8].iter().find(|e| e.ground.is_some_and(|(a, b, _)| (a, b) == (w, g))).cloned().unwrap_or_else(|| Entry { ground: Some((w, g, r)), ..blank(format!("World {w}: texture {g}"), format!("world {w}")) })),
+                Used::Prefab(name) => self.lists[4].iter().find(|e| e.file.is_some() && e.name == *name).cloned().or_else(|| file_entry(&crate::level_editor::prefab_folder().join(format!("{name}.txt")))),
             })
             .collect()
+    }
+
+    /// A thing placed or picked put first in the Recent folder (part 44), each thing once, at most `RECENT_MAX`.
+    /// Returns whether it is one the folder keeps.
+    fn push_recent(&mut self, e: &Entry) -> bool {
+        let Some(u) = Used::of(e) else { return false };
+        self.recent.retain(|r| !r.same(&u));
+        self.recent.insert(0, u);
+        self.recent.truncate(RECENT_MAX);
+        self.lists[10] = self.recent_entries();
+        if self.folder == RECENT && !self.searching {
+            self.refilter();
+        }
+        true
+    }
+
+    /// A thing placed or picked: first in the Recent folder, and the list kept (`recent_path`).
+    fn remember(&mut self, e: &Entry) {
+        if !self.push_recent(e) {
+            return;
+        }
+        let Some(path) = recent_path() else { return };
+        let old = std::fs::read_to_string(&path).unwrap_or_default();
+        let made = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| std::fs::write(&path, recent_text(&old, &self.recent)));
+        if let Err(err) = made {
+            self.note = format!("Couldn't keep the recent list in {}: {err}", path.display());
+        }
     }
 
     /// A thing put in the Favourites folder, or taken out of it, and the settings file written.
@@ -764,6 +1147,9 @@ impl AddWindow {
                 }
             })
             .collect();
+        // The recent list (part 44), named as the folders fill.
+        self.recent = recent_path().map(|p| parse_recent(&std::fs::read_to_string(p).unwrap_or_default())).unwrap_or_default();
+        self.lists[10] = self.recent_entries();
         match (archive.disc.reopen(), archive.disc.reopen()) {
             (Ok(mut a), Ok(mut b)) => {
                 let index = archive.index.clone();
@@ -783,7 +1169,7 @@ impl AddWindow {
                     }
                 });
                 self.worlds = Some(Mutex::new(found));
-                self.reading = [true, true, false, false, false, false, true, false, true, true];
+                self.reading = [true, true, false, false, false, false, true, false, true, true, false];
                 if let Ok(mut c) = archive.disc.reopen() {
                     let (send, found) = std::sync::mpsc::channel();
                     std::thread::spawn(move || {
@@ -813,7 +1199,7 @@ impl AddWindow {
 
     /// What has arrived from the disc since the last frame.
     fn receive(&mut self, play: &crate::play::Play) {
-        let mut grew = [false; 10];
+        let mut grew = [false; 11];
         // The sound banks (part 41): a tile for each sound, named for now by its cue (`name_sounds` gives the user's).
         if let Some(found) = self.sound_banks.as_ref().and_then(|f| f.lock().ok()) {
             loop {
@@ -948,6 +1334,11 @@ impl AddWindow {
                             }
                             grew[7] = true;
                         }
+                        // What the filters know of it (part 44).
+                        self.solid_models.extend(w.solid.iter().map(|&i| (w.pack, i)));
+                        self.world_names.push((w.pack, area.clone()));
+                        self.world_folk.insert(w.pack, w.folk.clone());
+                        self.world_effects.insert(w.pack, w.effects.clone());
                     }
                     Err(TryRecvError::Empty) => break,
                     Err(TryRecvError::Disconnected) => {
@@ -964,7 +1355,12 @@ impl AddWindow {
             self.lists[3] = self.favourite_entries();
             grew[3] = true;
         }
-        if grew[folder_list(self.folder)] {
+        // The recent ones' too (part 44).
+        if [0, 1, 6, 7, 8, 9].iter().any(|&k| grew[k]) && !self.recent.is_empty() {
+            self.lists[10] = self.recent_entries();
+            grew[10] = true;
+        }
+        if grew[folder_list(self.folder)] || (self.searching && grew.iter().any(|&g| g)) {
             self.refilter();
         }
     }
@@ -993,10 +1389,29 @@ pub struct AddPic(usize);
 pub struct AddStar(usize);
 #[derive(Component)]
 pub struct AddTreeStar;
+/// A row of the folders' tree (its folder), hidden above the tree's scroll (part 44).
+#[derive(Component)]
+pub struct AddTreeRow(usize);
 #[derive(Component)]
 pub struct AddDrag;
 #[derive(Component)]
 pub struct AddDragText;
+/// Part 44: a bar button's words, the World list and its rows' words, the hover preview (its box, picture and two
+/// lines of words), and the ghost in the scene (what it shows: a model, or None for the ring).
+#[derive(Component)]
+pub struct AddBarText(ProjHit);
+#[derive(Component)]
+pub struct AddWorldList;
+#[derive(Component)]
+pub struct AddWorldRow(usize);
+#[derive(Component)]
+pub struct AddPreview;
+#[derive(Component)]
+pub struct AddPreviewPic;
+#[derive(Component)]
+pub struct AddPreviewText(usize);
+#[derive(Component)]
+pub struct AddGhost(Option<crate::asset_pics::PicKey>);
 
 /// A tile's words: a model's number first (its world's name after it), so the end that tells them apart isn't cut.
 fn tile_text(e: &Entry) -> String {
@@ -1061,7 +1476,7 @@ pub(crate) fn spawn_window(commands: &mut Commands) {
             ui::timeline::project_tabs(p);
             // Where the folder is, and the search.
             p.spawn(Node { height: px(24), flex_shrink: 0.0, flex_direction: FlexDirection::Row, align_items: AlignItems::Center, justify_content: JustifyContent::SpaceBetween, padding: UiRect::horizontal(px(6)), ..default() }).with_children(|r| {
-                r.spawn((Text::default(), font(12.0), TextColor(ui::TEXT), TextLayout::no_wrap(), AddPath));
+                r.spawn((Node { flex_grow: 1.0, ..default() }, Text::default(), font(12.0), TextColor(ui::TEXT), TextLayout::no_wrap(), AddPath));
                 r.spawn((
                     Node { width: px(240), height: px(18), padding: UiRect::horizontal(px(4)), align_items: AlignItems::Center, overflow: Overflow::clip(), border: UiRect::all(px(1)), border_radius: BorderRadius::all(px(2)), ..default() },
                     BackgroundColor(ui::FIELD),
@@ -1071,11 +1486,23 @@ pub(crate) fn spawn_window(commands: &mut Commands) {
                 .with_children(|f| {
                     f.spawn((Text::default(), font(12.0), TextColor(ui::DIM), TextLayout::no_wrap(), AddSearch));
                 });
+                // Part 44's All folders, Solid, World and Stamp after the search, as Unity's search by type and label.
+                for (hit, label, w) in BAR {
+                    r.spawn((
+                        Node { width: px(w), height: px(18), margin: UiRect::left(px(4)), justify_content: JustifyContent::Center, align_items: AlignItems::Center, overflow: Overflow::clip(), border: UiRect::all(px(1)), border_radius: BorderRadius::all(px(2)), ..default() },
+                        BackgroundColor(ui::BUTTON),
+                        BorderColor::all(ui::EDGE),
+                        Hit::Proj(hit),
+                    ))
+                    .with_children(|b| {
+                        b.spawn((Text::new(label), font(11.0), TextColor(ui::TEXT), TextLayout::no_wrap(), AddBarText(hit)));
+                    });
+                }
             });
             p.spawn(Node { flex_grow: 1.0, min_height: px(0), flex_direction: FlexDirection::Row, ..default() }).with_children(|body| {
                 // The folders' tree.
                 body.spawn((
-                    Node { width: px(170), flex_shrink: 0.0, flex_direction: FlexDirection::Column, padding: UiRect::vertical(px(2)), border: UiRect::right(px(1)), overflow: Overflow::clip(), ..default() },
+                    Node { width: px(TREE_W), flex_shrink: 0.0, flex_direction: FlexDirection::Column, padding: UiRect::vertical(px(2)), border: UiRect::right(px(1)), overflow: Overflow::clip(), ..default() },
                     BackgroundColor(Color::srgb(0.20, 0.20, 0.20)),
                     BorderColor::all(ui::EDGE),
                 ))
@@ -1084,6 +1511,7 @@ pub(crate) fn spawn_window(commands: &mut Commands) {
                         let mut row = col.spawn((
                             Node { height: px(16), flex_shrink: 0.0, flex_direction: FlexDirection::Row, align_items: AlignItems::Center, padding: UiRect::left(px(4.0 + 12.0 * *depth as f32)), ..default() },
                             BackgroundColor(Color::NONE),
+                            AddTreeRow(k),
                         ));
                         if k != ASSETS {
                             row.insert(Hit::Folder(k));
@@ -1148,6 +1576,55 @@ pub(crate) fn spawn_window(commands: &mut Commands) {
         .with_children(|d| {
             d.spawn((Text::default(), font(12.0), TextColor(Color::WHITE), TextLayout::no_wrap(), AddDragText));
         });
+    // The World filter's list (part 44), over the scene above the bar's World button (its right edge on the button's;
+    // the Stamp button and the panel's padding are to the right of it). Its body is part of the Project's panel, so a
+    // click on it isn't the scene's.
+    commands
+        .spawn((
+            Node { position_type: PositionType::Absolute, right: px(ui::INSP_W + 6.0 + BAR[3].2 + 4.0), bottom: px(ui::STATUS_H + ui::PROJ_H - ui::TAB_H), width: px(280), ..default() },
+            Visibility::Hidden,
+            GlobalZIndex(5041),
+            EditorPanel,
+            AddWorldList,
+        ))
+        .with_children(|l| {
+            l.spawn((
+                Node { width: percent(100), flex_direction: FlexDirection::Column, padding: UiRect::all(px(2)), border: UiRect::all(px(1)), border_radius: BorderRadius::all(px(3)), ..default() },
+                BackgroundColor(ui::FIELD),
+                BorderColor::all(ui::EDGE),
+                Hit::Pane(Pane::Project),
+            ))
+            .with_children(|b| {
+                for k in 0..WORLD_ROWS {
+                    b.spawn((
+                        Node { height: px(17), flex_shrink: 0.0, padding: UiRect::horizontal(px(6)), align_items: AlignItems::Center, overflow: Overflow::clip(), ..default() },
+                        BackgroundColor(Color::NONE),
+                        Hit::Proj(ProjHit::WorldRow(k)),
+                    ))
+                    .with_children(|r| {
+                        r.spawn((Text::default(), font(12.0), TextColor(ui::TEXT), TextLayout::no_wrap(), AddWorldRow(k)));
+                    });
+                }
+            });
+        });
+    // The hover preview (part 44): a tile's thing bigger and turning, its name and what it is, over the scene above the
+    // tile (`add_preview` places it).
+    let side = crate::asset_pics::BIG as f32;
+    commands
+        .spawn((
+            Node { position_type: PositionType::Absolute, left: px(0), bottom: px(ui::STATUS_H + ui::PROJ_H + 4.0), width: px(side + 14.0), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, padding: UiRect::all(px(6)), border: UiRect::all(px(1)), border_radius: BorderRadius::all(px(4)), ..default() },
+            BackgroundColor(Color::srgba(0.16, 0.16, 0.16, 0.96)),
+            BorderColor::all(ui::EDGE),
+            Visibility::Hidden,
+            GlobalZIndex(5042),
+            EditorPanel,
+            AddPreview,
+        ))
+        .with_children(|v| {
+            v.spawn((Node { width: px(side), height: px(side), border_radius: BorderRadius::all(px(3)), ..default() }, BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.22)), ImageNode::default(), AddPreviewPic));
+            v.spawn((Node { margin: UiRect::top(px(4)), max_width: px(side), ..default() }, Text::default(), font(12.0), TextColor(ui::TEXT), TextLayout::justify(bevy::text::Justify::Center), AddPreviewText(0)));
+            v.spawn((Node { max_width: px(side), ..default() }, Text::default(), font(10.0), TextColor(ui::DIM), TextLayout::justify(bevy::text::Justify::Center), AddPreviewText(1)));
+        });
 }
 
 /// The chosen thing added (a model at its size in its own level), ahead of the camera or where the line `toward`
@@ -1159,13 +1636,17 @@ fn choose(win: &mut AddWindow, ed: &mut Editor, play: &mut crate::play::Play, ar
     if let Some((fx, _)) = e.effect {
         win.note.clear();
         crate::level_editor::new_effect(ed, play, camera, toward, Some(fx));
+        win.remember(&e);
         return;
     }
     // A sound (part 41) plays; dropped in the scene, it is a new point's looping sound.
     if let Some((bank, cue)) = e.sound {
         win.note.clear();
         match toward {
-            Some(_) => crate::level_editor::new_sound_point(ed, play, camera, toward, bank, cue),
+            Some(_) => {
+                crate::level_editor::new_sound_point(ed, play, camera, toward, bank, cue);
+                win.remember(&e);
+            }
             None => play.preview_sound(bank, cue),
         }
         return;
@@ -1174,12 +1655,14 @@ fn choose(win: &mut AddWindow, ed: &mut Editor, play: &mut crate::play::Play, ar
     if let Some((world, group, repeat)) = e.ground {
         win.note.clear();
         crate::level_editor::texture_pick(ed, play, world, group, repeat, &e.name);
+        win.remember(&e);
         return;
     }
     // A plant (part 36) becomes the plant brush's, and the brush goes on.
     if let Some((world, key)) = e.plant {
         win.note.clear();
         crate::level_editor::plant_pick(ed, world, key, &e.name);
+        win.remember(&e);
         return;
     }
     // A prefab is put in where it is dropped (or ahead of the camera); a world file, double-clicked, becomes a world.
@@ -1187,6 +1670,7 @@ fn choose(win: &mut AddWindow, ed: &mut Editor, play: &mut crate::play::Play, ar
         win.note.clear();
         if !is_world_file(f) {
             crate::level_editor::prefab_drop(ed, play, camera, toward, f);
+            win.remember(&e);
         } else if toward.is_none() {
             crate::level_editor::world_import(ed, play, f);
         } else {
@@ -1219,8 +1703,9 @@ fn choose(win: &mut AddWindow, ed: &mut Editor, play: &mut crate::play::Play, ar
             }
         },
     };
-    crate::level_editor::add_thing(ed, play, camera, toward, e.thing, size, bounds, &e.name);
+    crate::level_editor::add_thing(ed, play, camera, toward, e.thing.clone(), size, bounds, &e.name);
     win.note.clear();
+    win.remember(&e);
 }
 
 /// The Project's clicks, drags, wheel and search, and the lists arriving from the disc. Runs after the panels' own
@@ -1244,6 +1729,13 @@ pub fn add_input(
         win.press = None;
         win.dragging = false;
         win.typing = false;
+        // Part 44's Stamp, ghost and a script's drag end with the editor.
+        win.stamp = None;
+        win.ghost = None;
+        win.script_drag = false;
+        if ed.stamping {
+            ed.stamping = false;
+        }
         return;
     }
     let Some(mut play) = play else { return };
@@ -1263,7 +1755,7 @@ pub fn add_input(
     win.receive(play);
     // The sound tiles take the user's names as they come, and when they change (part 41).
     let renamed = std::mem::take(&mut ed.sound_names_changed);
-    if (renamed || win.lists[9].len() != sounds) && win.name_sounds(&ed.sound_names) && win.folder == SOUNDS {
+    if (renamed || win.lists[9].len() != sounds) && win.name_sounds(&ed.sound_names) && (win.folder == SOUNDS || win.searching) {
         win.refilter();
     }
     if std::mem::take(&mut ed.prefabs_changed) || (win.started && win.lists[4].is_empty() && win.lists[5].is_empty() && !win.files_read) {
@@ -1303,9 +1795,58 @@ pub fn add_input(
             Some("print") => {
                 for &i in win.view.iter().take(40) {
                     let e = &win.list()[i];
-                    info!("add window: {} | {}", e.name, e.detail);
+                    // A search across every folder (part 44) says each one's folder too.
+                    match win.found_in.get(i).filter(|_| win.searching) {
+                        Some(&f) => info!("add window: {} | {} | in {}", e.name, e.detail, FOLDERS[f].0),
+                        None => info!("add window: {} | {}", e.name, e.detail),
+                    }
                 }
             }
+            // Part 44: `add everywhere on|off` (All folders), `add solid on|off`, `add world PACK|any|list` (the World
+            // filter, or its list shown), `add recent` (the Recent folder's things, with their settings lines, to the
+            // log), `add hover K|off` (tile K's preview shown, as when the pointer rests on it), `add drag K` (tile K
+            // dragged, held until `add drop` lets it go where the cursor is: `at U V`), `add stamp on|off` (Stamp, with
+            // the tile picked; `at U V`, `down` and `up` click in the view).
+            Some("everywhere") => {
+                win.everywhere = words.get(2) != Some(&"off");
+                win.at = None;
+                win.top = 0;
+                win.refilter();
+            }
+            Some("solid") => {
+                win.solid = words.get(2) != Some(&"off");
+                win.at = None;
+                win.top = 0;
+                win.refilter();
+            }
+            Some("world") => match words.get(2).copied() {
+                Some("list") => win.open_worlds(),
+                Some(w) if w.parse::<u32>().is_ok() => {
+                    win.set_world(w.parse().ok());
+                    win.world_open = false;
+                }
+                _ => {
+                    win.set_world(None);
+                    win.world_open = false;
+                }
+            },
+            Some("recent") => {
+                for e in &win.lists[10] {
+                    info!("add window: recent {} | {} | {}", e.name, e.detail, Used::of(e).and_then(|u| u.line()).unwrap_or_default());
+                }
+            }
+            Some("hover") => win.hover_force = num(2).map(|k| win.top * win.cols.max(1) + k as usize),
+            Some("drag") => {
+                let i = win.top * win.cols.max(1) + num(2).unwrap_or(0) as usize;
+                if i < win.view.len() {
+                    win.at = Some(i);
+                    win.press = Some((i, eui.cursor.unwrap_or_default()));
+                    win.dragging = true;
+                    win.script_drag = true;
+                }
+            }
+            Some("drop") => win.script_drag = false,
+            Some("stamp") => stamp_set(win, &mut ed, words.get(2) != Some(&"off")),
             Some("choose") => {
                 if let Some(e) = win.picked() {
                     choose(win, &mut ed, play, archive.as_deref_mut(), &mut models, &cam_t, None, e);
@@ -1411,7 +1952,15 @@ pub fn add_input(
         MouseScrollUnit::Line => scroll.delta.y,
         MouseScrollUnit::Pixel => scroll.delta.y / crate::PIXELS_PER_LINE,
     };
-    if lines != 0.0 && eui.over == Some(Pane::Project) {
+    if lines != 0.0 && win.world_open && matches!(eui.under, Some(Hit::Proj(ProjHit::WorldRow(_)))) {
+        // The World list's rows (part 44).
+        let last = win.world_choices().len().saturating_sub(WORLD_ROWS);
+        win.world_top = (win.world_top as i64 - lines.round() as i64).clamp(0, last as i64) as usize;
+    } else if lines != 0.0 && matches!(eui.under, Some(Hit::Folder(_))) {
+        // The folders' tree (part 44).
+        let last = FOLDERS.len().saturating_sub(win.tree_rows.max(1));
+        win.tree_top = (win.tree_top as i64 - lines.round() as i64).clamp(0, last as i64) as usize;
+    } else if lines != 0.0 && eui.over == Some(Pane::Project) {
         win.top = (win.top as i64 - lines.round() as i64).clamp(0, win.max_top() as i64) as usize;
     }
     // A tile's star, or a right click on it, puts it in Favourites or takes it out.
@@ -1431,8 +1980,17 @@ pub fn add_input(
         _ => {}
     }
     if mouse.just_pressed(MouseButton::Left) {
+        // A click anywhere else closes the World list (part 44).
+        if !matches!(eui.under, Some(Hit::Proj(ProjHit::World | ProjHit::WorldRow(_)))) {
+            win.world_open = false;
+        }
         match eui.under {
-            Some(Hit::Folder(k)) => win.set_folder(k),
+            // A folder clicked shows its own (a search across every folder ends, as Unity's does).
+            Some(Hit::Folder(k)) => {
+                win.everywhere = false;
+                win.set_folder(k);
+            }
+            Some(Hit::Proj(p)) => proj_click(win, &mut ed, p),
             Some(Hit::Tile(k)) => {
                 let i = win.top * win.cols.max(1) + k;
                 if i < win.view.len() {
@@ -1440,6 +1998,10 @@ pub fn add_input(
                     let double = win.last_click.is_some_and(|(t, j)| j == i && now - t < 0.4);
                     win.at = Some(i);
                     win.note.clear();
+                    // While stamping, the tile clicked is what is stamped (part 44).
+                    if let Some(e) = win.picked().filter(|e| win.stamp.is_some() && stampable(e)) {
+                        win.stamp = Some(e);
+                    }
                     if double {
                         win.last_click = None;
                         if let Some(e) = win.picked() {
@@ -1456,7 +2018,7 @@ pub fn add_input(
     }
     // A tile dragged out of the Project and let go over the scene is added where the mouse points at the floor.
     if let Some((i, from)) = win.press {
-        if mouse.pressed(MouseButton::Left) {
+        if mouse.pressed(MouseButton::Left) || win.script_drag {
             if !win.dragging && eui.cursor.is_some_and(|c| c.distance(from) > 6.0) {
                 win.dragging = true;
             }
@@ -1472,6 +2034,93 @@ pub fn add_input(
             }
         }
     }
+    // Stamp (part 44): each click in the view places the thing where the pointer meets the floor (Alt and the button
+    // turn the view instead). Esc stops it, and so does another tool taking the view's clicks.
+    if win.stamp.is_some() && (ed.sculpt.on || ed.planting.on || ed.texturing.on || ed.measuring) {
+        win.stamp = None;
+    }
+    if win.stamp.is_some() && ed.search.is_none() && keys.just_pressed(KeyCode::Escape) {
+        win.stamp = None;
+        win.note = "Stamp off".to_string();
+    }
+    if let (Some(e), Some(c)) = (win.stamp.clone(), eui.cursor) {
+        if mouse.just_pressed(MouseButton::Left) && eui.over.is_none() && !keys.any_pressed([KeyCode::AltLeft, KeyCode::AltRight]) {
+            if let Ok(ray) = camera.viewport_to_world(cam, c) {
+                choose(win, &mut ed, play, archive.as_deref_mut(), &mut models, &cam_t, Some(*ray.direction), e.clone());
+                info!("add window: stamped {}", e.name);
+                if crate::level_editor::scripted() {
+                    ed.test_log(play, &format!("stamped {}", e.name));
+                }
+            }
+        }
+    }
+    if ed.stamping != win.stamp.is_some() {
+        ed.stamping = win.stamp.is_some();
+    }
+    // The ghost (part 44): the thing dragged, or stamped, under the pointer over the scene (`add_ghost` draws it).
+    let ghosted = if win.dragging { win.press.and_then(|(i, _)| win.view.get(i)).map(|&j| win.list()[j].clone()) } else { win.stamp.clone() };
+    win.ghost = match (ghosted.and_then(|e| ghost_look(&e, win.here)), eui.cursor) {
+        (Some(look), Some(c)) if eui.over.is_none() => camera.viewport_to_world(cam, c).ok().map(|r| (look, *r.direction)),
+        _ => None,
+    };
+}
+
+/// A Project bar button or World list row clicked (part 44).
+fn proj_click(win: &mut AddWindow, ed: &mut Editor, p: ProjHit) {
+    match p {
+        ProjHit::Everywhere => {
+            win.everywhere = !win.everywhere;
+            win.at = None;
+            win.top = 0;
+            win.refilter();
+            win.note = if win.everywhere { "Searching every folder: type in the search, or pick Solid or a World".to_string() } else { "Searching the folder open".to_string() };
+        }
+        ProjHit::Solid => {
+            win.solid = !win.solid;
+            win.at = None;
+            win.top = 0;
+            win.refilter();
+            win.note.clear();
+        }
+        ProjHit::World => {
+            if win.world_open {
+                win.world_open = false;
+            } else {
+                win.open_worlds();
+            }
+        }
+        ProjHit::WorldRow(k) => {
+            if let Some(&(w, _)) = win.world_choices().get(win.world_top + k) {
+                win.set_world(w);
+                win.note.clear();
+            }
+            win.world_open = false;
+        }
+        ProjHit::Stamp => stamp_set(win, ed, win.stamp.is_none()),
+    }
+}
+
+/// Stamp on with the tile picked, or off (part 44). Sculpting, painting and measuring stop (they take the view's
+/// clicks too).
+fn stamp_set(win: &mut AddWindow, ed: &mut Editor, on: bool) {
+    if !on {
+        if win.stamp.take().is_some() {
+            win.note = "Stamp off".to_string();
+        }
+        return;
+    }
+    match win.at.and_then(|_| win.picked()) {
+        Some(e) if stampable(&e) => {
+            win.note = format!("Stamping {}: each click in the view places one (Stamp or Esc stops)", e.name);
+            win.stamp = Some(e);
+            ed.sculpt.on = false;
+            ed.planting.on = false;
+            ed.texturing.on = false;
+            ed.measuring = false;
+        }
+        Some(_) => win.note = "Stamp places models, characters, items, effects, sounds and prefabs: pick one of those".to_string(),
+        None => win.note = "Pick a tile first: Stamp places it at each click in the view".to_string(),
+    }
 }
 
 /// The Project's words, tiles and colours.
@@ -1481,9 +2130,11 @@ pub fn add_show(
     ed: Res<Editor>,
     eui: Res<ui::EditorUi>,
     grid: Query<&ComputedNode, With<AddGrid>>,
-    mut texts: ParamSet<(Query<(&mut Text, &mut TextColor), With<AddSearch>>, Query<&mut Text, With<AddCount>>, Query<&mut Text, With<AddPath>>, Query<(&mut Text, &AddName)>, Query<&mut Text, With<AddDragText>>)>,
+    mut texts: ParamSet<(Query<(&mut Text, &mut TextColor), With<AddSearch>>, Query<&mut Text, With<AddCount>>, Query<&mut Text, With<AddPath>>, Query<(&mut Text, &AddName)>, Query<&mut Text, With<AddDragText>>, Query<(&mut Text, &AddBarText)>, Query<(&mut Text, &AddWorldRow)>)>,
     mut hits: Query<(&Hit, &mut BackgroundColor, &mut Node, &mut Visibility), Without<AddIcon>>,
     mut drag: Query<(&mut Node, &mut Visibility), (With<AddDrag>, Without<Hit>)>,
+    mut world_list: Query<&mut Visibility, (With<AddWorldList>, Without<Hit>, Without<AddDrag>)>,
+    mut tree_rows: Query<(&AddTreeRow, &mut Node), (Without<Hit>, Without<AddDrag>)>,
 ) {
     if !ed.open {
         return;
@@ -1493,6 +2144,9 @@ pub fn add_show(
         win.cols = (((s.x - 8.0) / TILE_W).floor() as usize).max(1);
         win.rows = (((s.y - 8.0) / TILE_H).floor() as usize).max(1);
         win.top = win.top.min(win.max_top());
+        // The tree's rows (16 high, 2 of padding above and below) in the same height.
+        win.tree_rows = (((s.y - 4.0) / 16.0).floor() as usize).max(1);
+        win.tree_top = win.tree_top.min(FOLDERS.len().saturating_sub(win.tree_rows));
     }
     let win = &*win;
     let set = |t: &mut Text, s: String| {
@@ -1519,7 +2173,14 @@ pub fn add_show(
             format!("Naming sound {c} of bank {b}: type its name in the search box; Enter keeps it (empty: no name), Esc leaves it")
         } else if !win.note.is_empty() {
             win.note.clone()
-        } else if let Some(e) = win.at.and_then(|a| win.view.get(a)).map(|&i| &list[i]) {
+        } else if let Some(s) = &win.stamp {
+            format!("Stamping {}: each click in the view places one; Stamp or Esc stops", s.name)
+        } else if let Some((i, e)) = win.at.and_then(|a| win.view.get(a)).map(|&i| (i, &list[i])) {
+            // A search across every folder (part 44) says the tile's folder.
+            let e = &match win.found_in.get(i).filter(|_| win.searching) {
+                Some(&f) => Entry { detail: format!("{}, in {}", e.detail, FOLDERS[f].0), ..e.clone() },
+                None => e.clone(),
+            };
             match &e.file {
                 _ if e.sound.is_some() => format!("{}  ({})  double-click it to hear it; a right click names it; drag it into the scene for a point with it looping", e.name, e.detail),
                 Some(f) if is_world_file(f) => format!("{}  ({})  double-click it to bring it in as a new world of yours", e.name, e.detail),
@@ -1535,8 +2196,10 @@ pub fn add_show(
             let reading = if win.reading[folder_list(win.folder)] { "; reading the disc" } else { "" };
             if win.folder == FAVOURITES && win.view.is_empty() && win.filter.is_empty() {
                 "No favourites yet: click the star on a tile (or right-click the tile) to keep it here".to_string()
+            } else if win.folder == RECENT && win.view.is_empty() && win.filter.is_empty() && !win.searching {
+                "Nothing placed yet: what you place or pick from the Project comes here, the latest first".to_string()
             } else {
-                format!("{} here{reading}; click a tile, then double-click it or drag it into the scene", win.view.len())
+                format!("{} here{}{reading}; click a tile, then double-click it or drag it into the scene", win.view.len(), win.filters_said())
             }
         };
         set(&mut t, s);
@@ -1552,7 +2215,24 @@ pub fn add_show(
             }
         }
         path.reverse();
-        set(&mut t, path.join(" > "));
+        // A search across every folder (part 44) is in none of them.
+        set(&mut t, if win.searching { "Search: all folders".to_string() } else { path.join(" > ") });
+    }
+    // The World button says the world (part 44), and the World list its rows.
+    for (mut t, b) in &mut texts.p5() {
+        if b.0 == ProjHit::World {
+            set(&mut t, win.world.map_or_else(|| "World: any".to_string(), |w| format!("World: {}", win.world_name(w))));
+        }
+    }
+    let choices = if win.world_open { win.world_choices() } else { Vec::new() };
+    for (mut t, r) in &mut texts.p6() {
+        set(&mut t, choices.get(win.world_top + r.0).map_or(String::new(), |c| c.1.clone()));
+    }
+    for mut v in &mut world_list {
+        let want = if win.world_open && !ed.tl.shown { Visibility::Inherited } else { Visibility::Hidden };
+        if *v != want {
+            *v = want;
+        }
     }
     let entry = |k: usize| win.tile_entry(k);
     for (mut t, n) in &mut texts.p3() {
@@ -1566,14 +2246,14 @@ pub fn add_show(
         let hover = eui.under == Some(*h);
         let (c, shown) = match *h {
             Hit::Folder(k) => (
-                if k == win.folder {
+                if k == win.folder && !win.searching {
                     ui::SELECTED
                 } else if hover {
                     ui::ROW_HOVER
                 } else {
                     Color::NONE
                 },
-                true,
+                k >= win.tree_top,
             ),
             Hit::Tile(k) => {
                 let at = win.top * win.cols + k;
@@ -1588,6 +2268,39 @@ pub fn add_show(
                     entry(k).is_some(),
                 )
             }
+            // Part 44's World list rows, and the bar's buttons (on when their scope or filter is).
+            Hit::Proj(ProjHit::WorldRow(k)) => {
+                let w = choices.get(win.world_top + k).map(|c| c.0);
+                (
+                    if w.is_some_and(|w| w == win.world) {
+                        ui::SELECTED
+                    } else if hover {
+                        ui::ROW_HOVER
+                    } else {
+                        Color::NONE
+                    },
+                    w.is_some(),
+                )
+            }
+            Hit::Proj(b) => {
+                let on = match b {
+                    ProjHit::Everywhere => win.everywhere,
+                    ProjHit::Solid => win.solid,
+                    ProjHit::World => win.world.is_some() || win.world_open,
+                    ProjHit::Stamp => win.stamp.is_some(),
+                    ProjHit::WorldRow(_) => false,
+                };
+                (
+                    if on {
+                        ui::BUTTON_ON
+                    } else if hover {
+                        ui::BUTTON_HOVER
+                    } else {
+                        ui::BUTTON
+                    },
+                    true,
+                )
+            }
             _ => continue,
         };
         if bg.0 != c {
@@ -1600,6 +2313,13 @@ pub fn add_show(
         let v = if shown { Visibility::Inherited } else { Visibility::Hidden };
         if *vis != v {
             *vis = v;
+        }
+    }
+    // The Assets row (no folder of its own to click) scrolls with the rest.
+    for (r, mut node) in &mut tree_rows {
+        let display = if r.0 >= win.tree_top { Display::Flex } else { Display::None };
+        if node.display != display {
+            node.display = display;
         }
     }
     for (mut node, mut vis) in &mut drag {
@@ -1702,6 +2422,186 @@ pub fn add_pictures(
     }
 }
 
+/// The hover preview (part 44): once the pointer has rested on a tile a moment (or a script's `add hover K`), its
+/// thing bigger and turning once round every few seconds (`asset_pics::turn`; a ground texture or an effect bigger and
+/// still), with its name and what it is, over the scene above the tile; the tile's own picture until the turn is made.
+/// Nothing for a tile with no picture (a sound), while a tile is dragged, or with the Timeline up.
+#[allow(clippy::type_complexity)]
+pub fn add_preview(
+    time: Res<Time<bevy::time::Real>>,
+    mut win: ResMut<AddWindow>,
+    ed: Res<Editor>,
+    eui: Res<ui::EditorUi>,
+    mut pics: ResMut<crate::asset_pics::Pics>,
+    mut boxes: Query<(&mut Node, &mut Visibility), (With<AddPreview>, Without<AddPreviewPic>)>,
+    mut pictures: Query<&mut ImageNode, With<AddPreviewPic>>,
+    mut texts: Query<(&mut Text, &AddPreviewText)>,
+) {
+    if !ed.open {
+        return;
+    }
+    let now = time.elapsed_secs();
+    let cols = win.cols.max(1);
+    let over = match eui.under {
+        Some(Hit::Tile(k) | Hit::Star(k)) => Some(win.top * cols + k),
+        _ => None,
+    }
+    .filter(|&i| i < win.view.len() && !win.dragging);
+    win.hover_at = match (over, win.hover_at) {
+        (Some(i), Some((j, since))) if i == j => Some((j, since)),
+        (Some(i), _) => Some((i, now)),
+        (None, _) => None,
+    };
+    let shown = win.hover_force.or(win.hover_at.filter(|&(_, since)| now - since >= HOVER_DELAY).map(|(i, _)| i)).filter(|&i| i < win.view.len() && !win.dragging && !ed.tl.shown);
+    let entry = shown.map(|i| win.list()[win.view[i]].clone());
+    let key = entry.as_ref().and_then(|e| pic_of(e, win.here));
+    // A frame of the turn, or the tile's own picture while it is made.
+    let image = key.and_then(|k| {
+        let frame = pics.turn(k).filter(|f| !f.is_empty()).map(|f| f[(now * TURN_FPS) as usize % f.len()].clone());
+        frame.or_else(|| pics.get(&k).flatten().cloned())
+    });
+    let side = crate::asset_pics::BIG as f32 + 14.0;
+    for (mut node, mut vis) in &mut boxes {
+        let v = match (shown, &image) {
+            (Some(i), Some(_)) => {
+                // Over the tile's column, kept on the window between the Hierarchy's edge and the Inspector's.
+                let x = TREE_W + 4.0 + ((i % cols) as f32 + 0.5) * TILE_W - side / 2.0;
+                let left = px(x.clamp(4.0, (eui.size.x - ui::INSP_W - side - 4.0).max(4.0)));
+                if node.left != left {
+                    node.left = left;
+                }
+                Visibility::Inherited
+            }
+            _ => Visibility::Hidden,
+        };
+        if *vis != v {
+            *vis = v;
+        }
+    }
+    for mut p in &mut pictures {
+        if let Some(h) = image.as_ref().filter(|h| p.image != **h) {
+            p.image = h.clone();
+        }
+    }
+    for (mut t, which) in &mut texts {
+        let s = match (&entry, which.0) {
+            (Some(e), 0) => e.name.clone(),
+            (Some(e), _) => e.detail.clone(),
+            (None, _) => String::new(),
+        };
+        if t.0 != s {
+            t.0 = s;
+        }
+    }
+}
+
+/// The ghost's tint and see-through-ness (part 44), and its ring's.
+const GHOST: Color = Color::srgba(0.72, 0.88, 1.0, 0.5);
+const GHOST_RING: Color = Color::srgba(0.45, 0.80, 1.0, 0.55);
+
+/// The ghost (part 44): a see-through copy of the thing dragged out of the Project, or stamped, standing where a drop or
+/// a click would put it (`level_editor::drop_place`) while the pointer is over the scene; a flat ring there for what
+/// has no model (an effect, a sound, a prefab), or while the model's drawing is made (`asset_pics`, on its workers).
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+pub fn add_ghost(
+    mut commands: Commands,
+    win: Res<AddWindow>,
+    ed: Res<Editor>,
+    play: Option<Res<PlayState>>,
+    cameras: Query<&Transform, With<Orbit>>,
+    mut pics: ResMut<crate::asset_pics::Pics>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut images: ResMut<Assets<Image>>,
+    mut ghosts: Query<(Entity, &AddGhost, &mut Transform), Without<Orbit>>,
+    mut made: Local<Vec<(Option<crate::asset_pics::PicKey>, Vec<(Handle<Mesh>, Handle<StandardMaterial>)>)>>,
+) {
+    let want = win.ghost.filter(|_| ed.open);
+    let (Some((look, toward)), Some(play), Some(cam)) = (want, play.as_deref(), cameras.iter().next()) else {
+        for (e, ..) in &ghosts {
+            commands.entity(e).despawn();
+        }
+        return;
+    };
+    let drawing = match look {
+        GhostLook::Model(k) => pics.ghost(k).flatten().map(|d| (k, d)),
+        GhostLook::Ring => None,
+    };
+    let key = drawing.as_ref().map(|(k, _)| *k);
+    // A placed object stands on its box's bottom middle at its size in its own level, as `add_thing` puts it; a
+    // character or an item on its own point.
+    let t = match &drawing {
+        Some((k, d)) => {
+            let model = matches!(k, crate::asset_pics::PicKey::Model(..));
+            let place = crate::level_editor::drop_place(&ed, &play.play, cam, Some(toward), if model { d.size } else { [1.0; 3] }, model.then(|| d.bounds()));
+            Transform::from_matrix(Mat4::from_cols_array(&place.matrix()))
+        }
+        None => Transform::from_translation(Vec3::from(crate::level_editor::drop_place(&ed, &play.play, cam, Some(toward), [1.0; 3], None).at) + Vec3::Y * 0.03),
+    };
+    let mut have = false;
+    for (e, g, mut gt) in &mut ghosts {
+        if g.0 == key && !have {
+            if *gt != t {
+                *gt = t;
+            }
+            have = true;
+        } else {
+            commands.entity(e).despawn();
+        }
+    }
+    if have {
+        return;
+    }
+    let parts = match made.iter().position(|(k, _)| *k == key) {
+        Some(i) => made[i].1.clone(),
+        None => {
+            let parts = match &drawing {
+                Some((_, d)) => ghost_parts(d, &mut meshes, &mut materials, &mut images),
+                None => vec![(meshes.add(Torus::new(0.55, 0.8).mesh().minor_resolution(8).major_resolution(40)), materials.add(StandardMaterial { base_color: GHOST_RING, alpha_mode: AlphaMode::Blend, unlit: true, cull_mode: None, ..default() }))],
+            };
+            made.push((key, parts.clone()));
+            if made.len() > 6 {
+                made.remove(0);
+            }
+            parts
+        }
+    };
+    commands.spawn((t, Visibility::Visible, AddGhost(key))).with_children(|c| {
+        // A ghost casts no shadow and takes none.
+        for (mesh, material) in parts {
+            c.spawn((Mesh3d(mesh), MeshMaterial3d(material), bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
+        }
+    });
+}
+
+/// A drawing's parts as the ghost's meshes: each in its texture and colours (the GS's gamma made linear), tinted and
+/// half see-through, both sides drawn, not lit.
+fn ghost_parts(d: &crate::asset_pics::Drawing, meshes: &mut Assets<Mesh>, materials: &mut Assets<StandardMaterial>, images: &mut Assets<Image>) -> Vec<(Handle<Mesh>, Handle<StandardMaterial>)> {
+    use bevy::mesh::{Indices, PrimitiveTopology};
+    let mut look = |texture: Option<Handle<Image>>| materials.add(StandardMaterial { base_color: GHOST, base_color_texture: texture, alpha_mode: AlphaMode::Blend, unlit: true, cull_mode: None, ..default() });
+    let textured: Vec<Handle<StandardMaterial>> = d.model.textures.iter().map(|t| look(Some(images.add(crate::model_texture(t))))).collect();
+    let plain = look(None);
+    let mut out = Vec::new();
+    for (k, p) in d.model.parts.iter().enumerate() {
+        let (Some(pos), Some(col)) = (d.positions.get(k), d.colours.get(k)) else { continue };
+        let n = pos.len();
+        let indices: Vec<u32> = p.indices.chunks_exact(3).filter(|t| t.iter().all(|&i| (i as usize) < n)).flatten().copied().collect();
+        if indices.is_empty() {
+            continue;
+        }
+        let colours: Vec<[f32; 4]> = (0..n).map(|i| col.get(i).map_or([1.0; 4], |c| [c[0].clamp(0.0, 1.0).powf(2.2), c[1].clamp(0.0, 1.0).powf(2.2), c[2].clamp(0.0, 1.0).powf(2.2), c[3].clamp(0.0, 1.0)])).collect();
+        let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, bevy::asset::RenderAssetUsages::default());
+        mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, pos.clone());
+        mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 1.0, 0.0]; n]);
+        mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, if p.uvs.len() == n { p.uvs.clone() } else { vec![[0.0; 2]; n] });
+        mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colours);
+        mesh.insert_indices(Indices::U32(indices));
+        let material = p.texture.and_then(|t| textured.get(t)).unwrap_or(&plain).clone();
+        out.push((meshes.add(mesh), material));
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1785,5 +2685,113 @@ mod tests {
         assert_eq!(w.top, 1);
         w.step(-8);
         assert_eq!((w.at, w.top), (Some(1), 0));
+    }
+
+    const NONE: Thing = Thing::SceneryNear { pack: 0, at: [0.0; 2], radius: 0.0 };
+
+    #[test]
+    fn a_search_looks_in_every_folder_and_the_filters_keep_solid_things_and_a_world() {
+        let mut w = AddWindow { here: 909, folder: FIRST, ..Default::default() };
+        w.lists[0] = vec![
+            Entry { group: Some(Group::Npc), ..entry("Lucy", Thing::Character { region: 914, ordinal: 3 }) },
+            Entry { group: Some(Group::Enemy), ..entry("Whinny", Thing::Character { region: 910, ordinal: 0 }) },
+        ];
+        w.lists[1] = vec![entry("Meridell, object 3", Thing::Model { pack: 909, object: 3 }), entry("Meridell, object 4", Thing::Model { pack: 909, object: 4 }), entry("Brightvale, object 1", Thing::Model { pack: 934, object: 1 })];
+        w.lists[2] = vec![entry("Lucky coin", Thing::Item { id: 135 })];
+        w.lists[6] = vec![Entry { plant: Some((934, 4)), ..entry("Brightvale: pine", NONE) }];
+        w.lists[9] = vec![Entry { sound: Some((405, 0)), ..entry("Lullaby", NONE) }];
+        w.solid_models.insert((909, 4));
+        w.world_names = vec![(909, "Meridell".into()), (934, "Brightvale".into())];
+        w.world_folk.insert(934, vec!["Lucy".into()]);
+        let names = |w: &AddWindow| w.view.iter().map(|&i| w.list()[i].name.clone()).collect::<Vec<_>>();
+        // The folder open (this world's models) holds no "lu".
+        w.filter = "lu".into();
+        w.refilter();
+        assert!(w.view.is_empty());
+        // Every folder: the characters', the items' and the sounds' (the tree's order), each knowing its folder.
+        w.everywhere = true;
+        w.refilter();
+        assert_eq!(names(&w), ["Lucy", "Lucky coin", "Lullaby"]);
+        assert_eq!(w.found_in, [2, 9, SOUNDS]);
+        assert_eq!(w.filters_said(), " (in every folder)");
+        // Solid: only the model with solid parts, wherever it is.
+        w.filter.clear();
+        w.solid = true;
+        w.refilter();
+        assert_eq!(names(&w), ["Meridell, object 4"]);
+        // A world: its models, its plants and its own characters (Lucy is one its region places).
+        w.solid = false;
+        w.set_world(Some(934));
+        assert_eq!(names(&w), ["Lucy", "Brightvale, object 1", "Brightvale: pine"]);
+        // With All folders off the filters keep to the folder open; no words and no filter is the folder itself.
+        w.everywhere = false;
+        w.set_folder(8);
+        assert_eq!(names(&w), ["Brightvale, object 1"]);
+        assert_eq!(w.filters_said(), " (from Brightvale)");
+        w.everywhere = true;
+        w.set_world(None);
+        assert!(!w.searching && w.view.len() == 3);
+        // The World list: any world, then the worlds by name.
+        assert_eq!(w.world_choices(), [(None, "Any world".to_string()), (Some(934), "Brightvale (934)".to_string()), (Some(909), "Meridell (909)".to_string())]);
+    }
+
+    #[test]
+    fn the_recent_list_is_kept_and_read_back() {
+        let recent = vec![
+            Used::Thing(Thing::Model { pack: 909, object: 4 }),
+            Used::Thing(Thing::Character { region: 910, ordinal: 3 }),
+            Used::Thing(Thing::Item { id: 98 }),
+            Used::Effect(113),
+            Used::Sound(405, 0),
+            Used::Plant(934, 4),
+            Used::Texture(909, 4, 2.5),
+            Used::Prefab("Camp fire".into()),
+        ];
+        // Another setting's lines are kept (the favourites', the grid's), the old recent ones replaced.
+        let text = recent_text("favourite item 5\ngrid_step 1\nrecent item 7\n", &recent);
+        assert!(text.starts_with("favourite item 5\ngrid_step 1\nrecent model 909 4\nrecent character 910 3\n"), "{text}");
+        assert!(text.ends_with("recent texture 909 4 2.5\nrecent prefab Camp fire\n"), "{text}");
+        assert_eq!(parse_recent(&text), recent);
+        assert_eq!(parse_favourites(&text), vec![Thing::Item { id: 5 }]);
+        assert_eq!(favourites_text(&text, &[]).lines().filter(|l| l.starts_with("recent ")).count(), recent.len());
+        // A new file has a heading; broken lines are left out; each is kept once (a texture by its world and group).
+        assert!(recent_text("", &recent[..1]).starts_with('#'));
+        let odd = "recent model 1\nrecent boat 2\nrecent texture 909 4 0\nrecent item 7\nrecent item 7\nrecent texture 1 2 3\nrecent texture 1 2 4\n";
+        assert_eq!(parse_recent(odd), vec![Used::Thing(Thing::Item { id: 7 }), Used::Texture(1, 2, 3.0)]);
+        // Placing puts a thing first, once; at most RECENT_MAX are kept; a world file isn't kept.
+        let mut w = AddWindow::default();
+        w.lists[2] = vec![entry("Coin", Thing::Item { id: 135 })];
+        for id in 0..30 {
+            assert!(w.push_recent(&entry("x", Thing::Item { id })));
+        }
+        assert_eq!((w.recent.len(), &w.recent[0]), (RECENT_MAX, &Used::Thing(Thing::Item { id: 29 })));
+        w.push_recent(&entry("Coin", Thing::Item { id: 135 }));
+        w.push_recent(&entry("x", Thing::Item { id: 20 }));
+        assert_eq!(w.recent[..2], [Used::Thing(Thing::Item { id: 20 }), Used::Thing(Thing::Item { id: 135 })]);
+        assert_eq!(w.recent.len(), RECENT_MAX);
+        assert!(!w.push_recent(&Entry { file: Some("a.world".into()), ..entry("a", Thing::Item { id: 1 }) }));
+        // The Recent folder lists them as their folders name them (by their numbers until then), the latest first.
+        w.set_folder(RECENT);
+        assert_eq!((w.list()[w.view[0]].name.as_str(), w.list()[w.view[1]].name.as_str()), ("Item 20", "Coin"));
+        assert_eq!((FOLDERS[RECENT].0, folder_list(RECENT), FOLDERS[PREFABS].0, FOLDERS[WORLD_FILES].0), ("Recent", 10, "Prefabs", "World files"));
+    }
+
+    #[test]
+    fn stamp_and_the_ghost_take_what_is_put_at_a_spot() {
+        use crate::asset_pics::PicKey;
+        let model = entry("m", Thing::Model { pack: 909, object: 4 });
+        assert!(stampable(&model));
+        assert_eq!(ghost_look(&model, 1), Some(GhostLook::Model(PicKey::Model(909, 4))));
+        assert_eq!(ghost_look(&entry("i", Thing::Item { id: 98 }), 934), Some(GhostLook::Model(PicKey::Item(98, 934))));
+        // An effect, a sound and a prefab are put at a spot: a ring shows it.
+        for e in [Entry { effect: Some((113, 2)), ..entry("e", NONE) }, Entry { sound: Some((405, 0)), ..entry("s", NONE) }, Entry { file: Some("p.txt".into()), ..model.clone() }] {
+            assert!(stampable(&e));
+            assert_eq!(ghost_look(&e, 1), Some(GhostLook::Ring));
+        }
+        // A plant and a ground texture go to their brushes, a world file becomes a world: none is stamped.
+        for e in [Entry { plant: Some((934, 4)), ..entry("p", NONE) }, Entry { ground: Some((909, 4, 2.0)), ..entry("g", NONE) }, Entry { file: Some("w.world".into()), ..model.clone() }] {
+            assert!(!stampable(&e));
+            assert_eq!(ghost_look(&e, 1), None);
+        }
     }
 }
