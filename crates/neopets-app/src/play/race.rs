@@ -772,7 +772,7 @@ pub fn add_way_in(pack: u32, e: &mut le::Edits) {
     let [x, y, z] = DOOR_AT;
     let mut v = vec![
         Piece::Path(le::Path { place: Place::default(), points: DOOR_PATH.iter().map(|p| [p[0], y, p[1]]).collect(), look: 0, width: DOOR_PATH_WIDTH, closed: false }),
-        Piece::Door(le::Door { place: Place { at: [x, y, z + 1.6], turn: [0.0; 3], size: [3.6, 5.0, 1.6] }, to: le::Action::Go { pack: RACE_WORLD, point: 0 }, exit: false }),
+        Piece::Door(le::Door { place: Place { at: [x, y, z + 1.6], turn: [0.0; 3], size: [3.6, 5.0, 1.6] }, to: le::Action::Go { pack: RACE_WORLD, point: 0 }, exit: false, touch: false }),
         near_at(SMALL_BOULDER, [x - 10.5, y - 0.3, z + 3.0], 40.0, 0.9),
     ];
     for &(leaf, piece, [dx, dy, dz]) in &DOOR_PIECES {

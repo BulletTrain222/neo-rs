@@ -49,7 +49,7 @@ fn action_refs(a: &mut Action, f: &mut dyn FnMut(Ref)) {
         }
     };
     match a {
-        Action::Go { pack, point } => f(Ref::Go(pack, point)),
+        Action::Go { pack, point } | Action::Exit { pack, point } => f(Ref::Go(pack, point)),
         Action::Warp { pack, .. } => f(Ref::Warp(pack)),
         Action::Show(t) | Action::Hide(t) | Action::Fight(t) | Action::Break(t) => f(Ref::Id(t)),
         Action::Spawn { id, .. } | Action::Shop { id, .. } | Action::Glide { id, .. } | Action::Hazard { id, .. } | Action::Effect { id, .. } | Action::Game { id, .. } => f(Ref::Id(id)),

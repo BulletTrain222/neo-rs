@@ -71,6 +71,7 @@ mod sign_view;
 mod quest_view;
 mod race_view;
 mod level_tools;
+mod map_shot;
 
 use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageSampler;
@@ -924,6 +925,10 @@ fn main() {
             export_save = Some((picks, card));
         } else if arg == "--title" {
             title = true;
+        } else if arg == "--campaign" {
+            // `--campaign [FILE]` (docs/EDITOR-ROADMAP.md part 51): the user's campaign, its file or the levels
+            // folder's; read by `play::campaign::wanted`.
+            let _ = args.next_if(|a| !a.starts_with("--"));
         } else if arg == "--autoplay" {
             autoplay = true;
         } else if arg == "--seed" {
@@ -1296,6 +1301,9 @@ fn main() {
     app.add_systems(Update, quest_view::sync_falls.after(step_sim));
     // The play-test panel (part 37), after the frame's ticks.
     app.add_systems(Update, level_editor::test_panel::test_panel.after(play_frame));
+    // A user's world's map picture (part 51): the view held straight down after the frame's cameras are placed.
+    app.init_resource::<map_shot::MapShot>();
+    app.add_systems(Update, map_shot::map_shot.after(dev_menu::free_camera).after(level_editor::ui::sync_id_labels));
     app.add_systems(PostUpdate, quest_view::light_lamps.after(bevy::transform::TransformSystems::Propagate));
     app.add_systems(Update, (quest_view::sync_rocks, quest_view::sync_paint).after(step_sim));
     app.add_systems(Update, quest_view::show_quests.after(step_sim));
@@ -1951,6 +1959,7 @@ fn step_sim(
                 let grid = m.flow.grid_ids;
                 m.flow.view = play.play.as_menu_player(|p| p.item_view(&grid));
                 m.flow.map_view = play.play.map_view();
+                m.flow.set_user_map(play.play.user_map());
                 m.flow.user_quests = play.play.journal_quests();
                 // Item screens set to Keep playing (coop.rs `live_page`): the open page is its
                 // player's alone. Another player's is worked by that player's controller (its
@@ -2022,6 +2031,14 @@ fn step_sim(
                             netr.request = Some(net::Request::Leave);
                         }
                     }
+                    // Part 51: the title's New Game with the user's campaign chosen starts the campaign's new game.
+                    Some(menus::Command::NewGame) if m.flow.campaign_on => match play::campaign::read() {
+                        Some(c) => {
+                            let line = play.play.start_campaign(&c);
+                            info!("{line}");
+                        }
+                        None => error!("The campaign couldn't be read; the game's own new game goes on"),
+                    },
                     // Online, joining: the command goes to the host (its game is the one kept).
                     Some(c) if netr.following() && play.play.net_follow => {
                         if let Some(k) = net::cmd_of(&c) {
@@ -2958,6 +2975,10 @@ fn step_sim(
             // SPEC-0026 Credits: the gate on story bit 368 opens record 14 with the pending flag.
             if std::mem::take(&mut play.play.credits_wanted) {
                 if let (Some(m), Some(a)) = (menu.as_deref_mut(), art.as_deref()) {
+                    // A campaign's game (part 51): the campaign's credit lines with the game's rows.
+                    if let Some(c) = play.play.progress.campaign.then(play::campaign::read).flatten() {
+                        m.flow.campaign_credits(&c);
+                    }
                     m.flow.open_credits_from_play(&a.f);
                 }
             }
@@ -2969,6 +2990,9 @@ fn step_sim(
                 }
                 if let (Some(m), Some(a)) = (menu.as_deref_mut(), art.as_deref()) {
                     m.flow.set(&a.f, menus::CARD);
+                    // Part 51: the title offers the campaign as the levels folder has it now (the editor may have made it).
+                    m.flow.campaign_name = play::campaign::read().as_ref().map(play::campaign::title_name);
+                    m.flow.campaign_on &= m.flow.campaign_name.is_some();
                 }
             }
             // NEOPETS_TRACE_QUICK=n: an Up press edge on play tick n (the quick-item panel opens).
@@ -2992,6 +3016,7 @@ fn step_sim(
                         play.play.save_open = true;
                     } else if let (Some(m), Some(a)) = (menu.as_deref_mut(), art.as_deref()) {
                         m.flow.map_view = play.play.map_view();
+                        m.flow.set_user_map(play.play.user_map());
                         m.flow.user_quests = play.play.journal_quests();
                         m.flow.trace_open(&a.f, &page);
                     }
@@ -7164,6 +7189,17 @@ fn play_trace(
     if std::env::var_os("NEOPETS_TRACE_GOD").is_some() {
         play.cheats.god = true;
     }
+    // `--campaign [FILE]` (docs/EDITOR-ROADMAP.md part 51): the trace starts as the campaign's new game starts, from
+    // the game's new game and its kit.
+    if play::campaign::wanted().is_some() {
+        match play::campaign::read() {
+            Some(c) => {
+                play.new_game_kit();
+                println!("      {}", play.start_campaign(&c));
+            }
+            None => println!("      no campaign to start in {}", play::campaign::wanted().unwrap_or_default().display()),
+        }
+    }
     // NEOPETS_TRACE_AUTO: the autopilot plays the trace (its line every 300 ticks).
     if std::env::var_os("NEOPETS_TRACE_AUTO").is_some() {
         play.toggle_autopilot();
@@ -10030,6 +10066,13 @@ fn setup_play(mut commands: Commands, request: Option<Res<PlayRequest>>, archive
                 let line = play.enter_reed_field();
                 info!("{line}");
             }
+            // The user's campaign (docs/EDITOR-ROADMAP.md part 51): offered on the title; `--campaign` without
+            // `--title` starts its new game at once.
+            let campaign = play::campaign::read();
+            if let (Some(c), true, false) = (campaign.as_ref(), play::campaign::wanted().is_some(), request.3) {
+                let line = play.start_campaign(c);
+                info!("{line}");
+            }
             // The HUD's art: the front-end database and texture sheet of resource 532.
             match index.read(disc, neopets_data::frontend::RESOURCE).and_then(|b| neopets_data::frontend::Frontend::parse(&b)) {
                 Ok(f) => {
@@ -10063,6 +10106,9 @@ fn setup_play(mut commands: Commands, request: Option<Res<PlayRequest>>, archive
                         flow.messages = (0..27).map(|i| d.message(i).unwrap_or_default()).collect();
                     }
                     flow.slots = vec![b"1".to_vec(), b"106".to_vec()];
+                    // Part 51: the title's campaign line, the campaign chosen with `--campaign`.
+                    flow.campaign_name = campaign.as_ref().map(play::campaign::title_name);
+                    flow.campaign_on = flow.campaign_name.is_some() && play::campaign::wanted().is_some();
                     // SPEC-0026 Credits: table 15's rows, the colour table at 0x2DCFA8 (two sets
                     // of 8 words) and the roll's words at 0x2DCF84 to 0x2DCFA0.
                     if let Ok(d) = index.read(disc, neopets_data::design::RESOURCE).and_then(|b| neopets_data::design::DesignTables::parse(&b)) {

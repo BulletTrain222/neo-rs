@@ -16,6 +16,8 @@
 //!   ground), to share or keep; prints the file.
 //! - `--level-shot WORLD [top|all|camera ID|X Y Z X Y Z] OUT.png [--show]`: a picture of a world with each piece's
 //!   id written on it.
+//! - `--campaign-check [FILE]`: the user's campaign (docs/EDITOR-ROADMAP.md part 51; the levels folder's campaign.txt
+//!   when no file is named): its lines, its start, its worlds and the ways between them.
 
 use crate::level_editor::{folder, path};
 use neopets_sim::level_edit::{self as le, Action, Edits, Piece, Thing};
@@ -51,6 +53,7 @@ pub fn run() -> Option<i32> {
         "--level-shot" => shot(rest),
         "--level-import" => import(rest),
         "--level-export" => export(rest),
+        "--campaign-check" => campaign_check(rest),
         _ => return None,
     })
 }
@@ -128,6 +131,43 @@ fn check(rest: &[String]) -> i32 {
     }
     let errors = problems.iter().filter(|p| p.error).count();
     out!("{errors} errors, {} warnings. {}", problems.len() - errors, summary(&edits, pack));
+    i32::from(errors > 0)
+}
+
+/// `--campaign-check [FILE]`: the campaign's problems, by line (`neopets_sim::campaign::check`, with the user's worlds'
+/// level files from the levels folder), and what it holds.
+fn campaign_check(rest: &[String]) -> i32 {
+    let file = rest.first().map_or_else(crate::play::campaign::path, std::path::PathBuf::from);
+    let text = match std::fs::read_to_string(&file) {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("{}: {e}", shown(&file));
+            return 2;
+        }
+    };
+    let (c, problems) = neopets_sim::campaign::check(&text, &|w| std::fs::read_to_string(path(w)).ok());
+    for p in &problems {
+        out!("{}:{}: {}: {}", shown(&file), p.line, if p.error { "error" } else { "warning" }, p.message);
+    }
+    let errors = problems.iter().filter(|p| p.error).count();
+    let pictures = c.worlds.iter().filter(|&&w| crate::play::campaign::map_png(w).exists()).count();
+    out!(
+        "{errors} errors, {} warnings. \"{}\": {} worlds ({pictures} with map pictures), starting in {}; {} flags, {} values, {} items, {} NP; {} credit lines {}",
+        problems.len() - errors,
+        c.name,
+        c.worlds.len(),
+        c.start.map_or("nowhere".to_string(), |(w, p)| format!("world {w}{}", p.map_or(String::new(), |p| format!(" at point {p}")))),
+        c.flags.len(),
+        c.values.len(),
+        c.items.len(),
+        c.money,
+        c.lines.len(),
+        match c.credits {
+            neopets_sim::campaign::CreditsMode::Before => "before the game's",
+            neopets_sim::campaign::CreditsMode::After => "after the game's",
+            neopets_sim::campaign::CreditsMode::Only => "in place of the game's",
+        }
+    );
     i32::from(errors > 0)
 }
 
@@ -241,10 +281,10 @@ impl Catalog {
             })
         };
         let way = |id: u32, a: &Action, err: &mut dyn FnMut(u32, String)| match *a {
-            Action::Warp { pack: p, .. } | Action::Go { pack: p, .. } if !world(p) => {
+            Action::Warp { pack: p, .. } | Action::Go { pack: p, .. } | Action::Exit { pack: p, .. } if !world(p) => {
                 err(id, format!("{} goes to world {p}, which isn't a world of the disc or one of the user's (--level-catalog world)", who(id)))
             }
-            Action::Go { pack: p, point } if p != pack && point != 0 && points_of(p).is_some_and(|s| !s.contains(&point)) => {
+            Action::Go { pack: p, point } | Action::Exit { pack: p, point } if p != pack && point != 0 && points_of(p).is_some_and(|s| !s.contains(&point)) => {
                 err(id, format!("{} goes to point {point} of world {p}, which has no point {point}", who(id)))
             }
             Action::Warp { pack: p, .. } if crate::play::quests::is_user_world(p) => {

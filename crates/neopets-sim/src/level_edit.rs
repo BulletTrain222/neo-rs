@@ -43,6 +43,10 @@
 //! | money N] at ... turn ...` a chest that looks like chest GROUP of world PACK on the disc and opens as the game's
 //! chests open, once in the saved game; `breakable ID PACK INDEX [item N COUNT | money N] [once] at ... turn ...` a
 //! thing that looks like breakable INDEX of world PACK and breaks as the game's breakables break, dropping its reward.
+//! A door ending in `touch` is an area exit (docs/EDITOR-ROADMAP.md part 51): it takes the hero on as he walks into it,
+//! with no prompt and no press, as the game's doors whose callback has no prompt do (SPEC-0006 Doors, step 5), with the
+//! game's fades. `mapicon ID main|side|treasure "LABEL" at ...` is an icon on the world's map page (part 51), in the
+//! art of the game's main-quest, side-quest or treasure icons, with its label over it when the cursor is on it.
 //!
 //! The land of a user's world: `hill ID SHAPE at ... turn ... size W H D` raises the ground over a W by D footprint by
 //! H in the shape (`HILL_SHAPES`; a dip and a pit go down), hills adding up where they meet; `water ID wade|deep [back
@@ -788,6 +792,13 @@ pub enum Action {
     Repeat(u32),
     /// The actions up to `end` run on their own beside the rest, which goes on at once: their waits hold only them.
     Meanwhile,
+    /// An area exit (docs/EDITOR-ROADMAP.md part 51): the trip to point `point` of world `pack` (0 its start) with the
+    /// game's fades, as a door's (a 6-frame fade-out to black, a moment dark, a 5-frame fade-in; SPEC-0026 Loading
+    /// screen and transition fades); like `go`, it ends the actions.
+    Exit { pack: u32, point: u32 },
+    /// The credits roll as the game's finale rolls them (SPEC-0026 Credits, from play: no button skips it, and its end
+    /// goes back to the title), with the campaign's own lines (part 51).
+    Credits,
 }
 
 /// What an `animate` action does to an object's clip (SPEC-0028 section 7.1 Script states; the words are this
@@ -1422,6 +1433,7 @@ pub enum Piece {
     Dig(Dig),
     Book(BookStation),
     Sign(Sign),
+    MapIcon(MapIcon),
 }
 
 impl Piece {
@@ -1460,6 +1472,7 @@ impl Piece {
             Piece::Dig(x) => &x.place,
             Piece::Book(x) => &x.place,
             Piece::Sign(x) => &x.place,
+            Piece::MapIcon(x) => &x.place,
         }
     }
 
@@ -1497,6 +1510,7 @@ impl Piece {
             Piece::Dig(x) => &mut x.place,
             Piece::Book(x) => &mut x.place,
             Piece::Sign(x) => &mut x.place,
+            Piece::MapIcon(x) => &mut x.place,
         }
     }
 }
@@ -1516,6 +1530,35 @@ pub struct Door {
     pub place: Place,
     pub to: Action,
     pub exit: bool,
+    /// An area exit (part 51): the trip starts as the hero walks into it, with no prompt and no Square (SPEC-0006 Doors,
+    /// step 5: a door whose callback has context 0 starts on contact).
+    pub touch: bool,
+}
+
+/// An icon on a user's world's map page (docs/EDITOR-ROADMAP.md part 51): the art of the game's map icon kind `kind` (0
+/// main quest, 1 side quest, 2 treasure spot; SPEC-0051 section 4) at its place's x and z, its label drawn over it while
+/// the page's cursor is on it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MapIcon {
+    pub place: Place,
+    pub kind: u8,
+    pub label: String,
+}
+
+/// A map icon's kinds by their words (SPEC-0051 section 4's marker kinds 0, 1 and 2).
+pub const MAP_ICON_WORDS: [&str; 3] = ["main", "side", "treasure"];
+
+/// A map icon's kind word and quoted label.
+fn read_map_icon(c: &mut Cursor) -> Result<(u8, String), String> {
+    let w = c.bare("main, side or treasure")?;
+    let Some(kind) = MAP_ICON_WORDS.iter().position(|k| *k == w) else {
+        return Err(format!("a map icon is main, side or treasure, not \"{w}\""));
+    };
+    let label = c.quoted("the icon's label")?;
+    if label.contains('\n') {
+        return Err("a map icon's label is one line".into());
+    }
+    Ok((kind as u8, label))
 }
 
 /// A chest: it looks like chest `group` (a script group) of world `pack` on the disc and opens as the game's own
@@ -4063,6 +4106,10 @@ pub fn look_settings(p: &Piece) -> Option<String> {
             s.push(' ');
             s.push_str(&x.settings());
         }
+        // A map icon's (part 51): its kind and label.
+        Piece::MapIcon(m) => {
+            let _ = write!(s, " {} {}", MAP_ICON_WORDS[m.kind.min(2) as usize], quote(&m.label));
+        }
         _ => return None,
     }
     Some(s.trim_start().to_string())
@@ -4096,6 +4143,11 @@ pub fn with_look_settings(p: &Piece, text: &str) -> Result<Piece, String> {
         Piece::Mover(_) => Piece::Mover(read_mover(&mut c)?),
         Piece::Book(_) => Piece::Book(read_book(&mut c)?),
         Piece::Sign(_) => Piece::Sign(read_sign(&mut c)?),
+        Piece::MapIcon(_) => {
+            let (kind, label) = read_map_icon(&mut c)?;
+            c.end()?;
+            Piece::MapIcon(MapIcon { place: Place::default(), kind, label })
+        }
         Piece::Paint(_) => {
             let p = read_paint(&mut c)?;
             c.end()?;
@@ -4607,7 +4659,10 @@ impl Edits {
                     let _ = write!(s, "savepoint {id}{}", place_text(&Place { size: [1.0; 3], ..p.place }, false));
                 }
                 Piece::Door(d) => {
-                    let _ = write!(s, "door {id} {}{}{}", action_text(&d.to), if d.exit { " exit" } else { "" }, place_text(&d.place, true));
+                    let _ = write!(s, "door {id} {}{}{}{}", action_text(&d.to), if d.exit { " exit" } else { "" }, if d.touch { " touch" } else { "" }, place_text(&d.place, true));
+                }
+                Piece::MapIcon(m) => {
+                    let _ = write!(s, "mapicon {id} {} {}{}", MAP_ICON_WORDS[m.kind.min(2) as usize], quote(&m.label), place_text(&Place { size: [1.0; 3], ..m.place }, false));
                 }
                 Piece::Chest(c) => {
                     let _ = write!(s, "chest {id} {} {}", c.pack, c.group);
@@ -4967,6 +5022,8 @@ pub fn action_text(a: &Action) -> String {
     match a {
         Action::Warp { pack, entry } => format!("warp {pack} {entry}"),
         Action::Go { pack, point } => format!("go {pack} {point}"),
+        Action::Exit { pack, point } => format!("exit {pack} {point}"),
+        Action::Credits => "credits".into(),
         Action::Text(t) => format!("text {}", quote(t)),
         Action::Say { who, text } => format!("say {} {}", quote(who), quote(text)),
         Action::Show(id) => format!("show {id}"),
@@ -5554,7 +5611,7 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
             }
             q.steps.insert(n, step);
         }
-        "add" | "solid" | "event" | "point" | "path" | "savepoint" | "door" | "chest" | "breakable" | "hill" | "water" | "camera" | "cut" | "boss" | "lamp" | "hazezone" | "fall" | "paint" | "talk" | "spawner" | "shop" | "hazard" | "plants" | "effect" | "musiczone" | "wheel" | "trial" | "find" | "targets" | "delivery" | "ladder" | "climbwall" | "ledge" | "grabline" | "anchor" | "mover" | "dig" | "quest" | "book" | "sign" => {
+        "add" | "solid" | "event" | "point" | "path" | "savepoint" | "door" | "chest" | "breakable" | "hill" | "water" | "camera" | "cut" | "boss" | "lamp" | "hazezone" | "fall" | "paint" | "talk" | "spawner" | "shop" | "hazard" | "plants" | "effect" | "musiczone" | "wheel" | "trial" | "find" | "targets" | "delivery" | "ladder" | "climbwall" | "ledge" | "grabline" | "anchor" | "mover" | "dig" | "quest" | "book" | "sign" | "mapicon" => {
             let id: u32 = c.number("the id")?;
             if id == 0 {
                 return Err("ids start at 1".into());
@@ -5710,9 +5767,19 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                     if exit {
                         c.at += 1;
                     }
+                    let touch = c.peek_bare() == Some("touch");
+                    if touch {
+                        c.at += 1;
+                    }
                     let place = c.place()?;
                     c.end()?;
-                    Piece::Door(Door { place, to, exit })
+                    Piece::Door(Door { place, to, exit, touch })
+                }
+                "mapicon" => {
+                    let (kind, label) = read_map_icon(&mut c)?;
+                    let place = c.place()?;
+                    c.end()?;
+                    Piece::MapIcon(MapIcon { place, kind, label })
                 }
                 "chest" => {
                     let (pack, group) = (c.number("the chest's world")?, c.number("the chest's group")?);
@@ -6469,6 +6536,9 @@ fn read_action(c: &mut Cursor) -> Result<Action, String> {
     match c.bare("an action")?.as_str() {
         "warp" => Ok(Action::Warp { pack: c.number("the pack")?, entry: c.number("the entry")? }),
         "go" => Ok(Action::Go { pack: c.number("the pack")?, point: c.number("the point")? }),
+        // Part 51: the trip with the game's fades, and the credits roll.
+        "exit" => Ok(Action::Exit { pack: c.number("the pack")?, point: c.number("the point")? }),
+        "credits" => Ok(Action::Credits),
         "text" => Ok(Action::Text(c.quoted("the text")?)),
         "say" => Ok(Action::Say { who: c.quoted("the speaker")?, text: c.quoted("the text")? }),
         "show" => Ok(Action::Show(c.number("the id")?)),
@@ -7949,6 +8019,8 @@ pub struct Progress {
     pub maps: std::collections::BTreeSet<(u32, u32)>,
     pub taken: std::collections::BTreeSet<(u32, u32)>,
     pub stats: std::collections::BTreeSet<(u32, u32)>,
+    /// A game the user's campaign began (part 51): its credits roll with the campaign's lines.
+    pub campaign: bool,
 }
 
 /// The first line of a progress file.
@@ -7956,7 +8028,7 @@ pub const PROGRESS_HEADER: &str = "neo-rs progress 1";
 
 impl Progress {
     pub fn is_empty(&self) -> bool {
-        self.values.is_empty() && self.quests.is_empty() && self.ran.is_empty() && self.world.is_none() && self.dead.is_empty() && self.sold.is_empty() && self.games.is_empty() && self.maps.is_empty() && self.taken.is_empty() && self.stats.is_empty()
+        self.values.is_empty() && self.quests.is_empty() && self.ran.is_empty() && self.world.is_none() && self.dead.is_empty() && self.sold.is_empty() && self.games.is_empty() && self.maps.is_empty() && self.taken.is_empty() && self.stats.is_empty() && !self.campaign
     }
 
     pub fn value(&self, name: &str) -> i32 {
@@ -8051,6 +8123,9 @@ impl Progress {
         if let Some((pack, at, yaw)) = self.world {
             let _ = writeln!(s, "world {pack} at {} {} {} turn {yaw}", at[0], at[1], at[2]);
         }
+        if self.campaign {
+            s.push_str("campaign\n");
+        }
     }
 
     fn read_line(&mut self, c: &mut Cursor, keyword: &str) -> Result<(), String> {
@@ -8111,6 +8186,7 @@ impl Progress {
                 }
                 self.world = Some((pack, at, c.float("the heading")?));
             }
+            "campaign" => self.campaign = true,
             w => return Err(format!("unknown line \"{w}\"")),
         }
         c.end()
@@ -8244,7 +8320,7 @@ pub fn push_out_sideways(p: &mut Vec3, boxes: &[BoxShape], r: f32, height: f32) 
 pub const USER_FLOOR_HALF: f32 = 600.0;
 
 /// The words that start a piece's line (`KIND ID ...`).
-pub const PIECE_WORDS: &[&str] = &["add", "solid", "event", "point", "path", "savepoint", "door", "chest", "breakable", "hill", "water", "camera", "cut", "boss", "lamp", "hazezone", "fall", "paint", "talk", "spawner", "shop", "hazard", "plants", "effect", "musiczone", "wheel", "trial", "find", "targets", "delivery", "ladder", "climbwall", "ledge", "grabline", "anchor", "mover", "dig", "quest", "book", "sign"];
+pub const PIECE_WORDS: &[&str] = &["add", "solid", "event", "point", "path", "savepoint", "door", "chest", "breakable", "hill", "water", "camera", "cut", "boss", "lamp", "hazezone", "fall", "paint", "talk", "spawner", "shop", "hazard", "plants", "effect", "musiczone", "wheel", "trial", "find", "targets", "delivery", "ladder", "climbwall", "ledge", "grabline", "anchor", "mover", "dig", "quest", "book", "sign", "mapicon"];
 
 /// A problem `check` finds in a level's file: an error (the line can't be read, or the level won't work as written)
 /// or a warning (it works, but likely not as meant).
@@ -8315,6 +8391,7 @@ pub fn piece_word(p: &Piece) -> &'static str {
         Piece::Quest(_) => "quest",
         Piece::Book(_) => "book",
         Piece::Sign(_) => "sign",
+        Piece::MapIcon(_) => "mapicon",
     }
 }
 
@@ -8741,7 +8818,7 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
                     let q = quests[name.as_str()].0;
                     warn(&mut out, id, format!("event {id} puts quest \"{name}\" on step {n}, but quest {q} has no step {n} (step \"{name}\" next goes on to the next)"))
                 }
-                Action::Go { pack: p, point } if !point_ok(*p, *point) => {
+                Action::Go { pack: p, point } | Action::Exit { pack: p, point } if !point_ok(*p, *point) => {
                     err(&mut out, id, format!("event {id} goes to point {point} of this world, but {}", what(*point)))
                 }
                 Action::Text(t) | Action::Say { text: t, .. } | Action::Quest { text: t, .. } | Action::Message { text: Some(t), .. } | Action::Prompt { text: Some(t), .. } => {
@@ -9324,7 +9401,7 @@ cut 4 at 900 0 900 size 2 2 2
             let w = line.split_whitespace().next().unwrap_or("");
             assert!(has(w), "the guide has no `{w}`");
         }
-        for w in ["boss", "kit", "cut", "emerge", "box", "cylinder", "talk", "talk town", "pickup", "defeat", "locked", "broken", "enter", "when", "timer", "flag", "value", "item", "money", "quest", "once", "after", "camera own", "camera off", "walks", "solid box", "solid off", "invisible", "loop", "key", "base", "own", "node", "ask", "then", "emote", "hero", "town", "spawner", "cleared", "alive", "hp", "drop", "alarm", "stays", "waves", "rest", "every", "shop", "price", "stock", "keeper", "times", "bought", "animname", "look ID", "hazard", "died", "died spare", "deadly", "cycle", "swing", "knock", "musiczone", "music back", "music off", "sting", "bank", "stop", "wheel", "trial", "find", "targets", "delivery", "copy", "finish", "things", "spots", "hits", "won", "lost", "clock", "score", "used", "mote", "element", "ladder", "climbwall", "ceiling", "ledge", "grabline", "anchor", "climb ladder", "mover", "slide", "turn", "swing", "pause", "smooth", "animate", "animate object", "dig", "dug", "map", "taken", "book", "sign", "reach", "press", "clock colour", "bar off", "message off"] {
+        for w in ["boss", "kit", "cut", "emerge", "box", "cylinder", "talk", "talk town", "pickup", "defeat", "locked", "broken", "enter", "when", "timer", "flag", "value", "item", "money", "quest", "once", "after", "camera own", "camera off", "walks", "solid box", "solid off", "invisible", "loop", "key", "base", "own", "node", "ask", "then", "emote", "hero", "town", "spawner", "cleared", "alive", "hp", "drop", "alarm", "stays", "waves", "rest", "every", "shop", "price", "stock", "keeper", "times", "bought", "animname", "look ID", "hazard", "died", "died spare", "deadly", "cycle", "swing", "knock", "musiczone", "music back", "music off", "sting", "bank", "stop", "wheel", "trial", "find", "targets", "delivery", "copy", "finish", "things", "spots", "hits", "won", "lost", "clock", "score", "used", "mote", "element", "ladder", "climbwall", "ceiling", "ledge", "grabline", "anchor", "climb ladder", "mover", "slide", "turn", "swing", "pause", "smooth", "animate", "animate object", "dig", "dug", "map", "taken", "book", "sign", "reach", "press", "clock colour", "bar off", "message off", "mapicon", "touch", "exit", "credits", "campaign"] {
             assert!(has(w), "the guide has no `{w}`");
         }
         // Each kind of action once, read back: a new kind has to be numbered here (the match has them all), then
@@ -9400,6 +9477,8 @@ cut 4 at 900 0 900 size 2 2 2
             Action::Bar { .. } => 110,
             Action::Message { .. } => 111,
             Action::Prompt { .. } => 112,
+            Action::Exit { .. } => 115,
+            Action::Credits => 116,
         };
         let examples = [
             "warp 909 0", "go 909 0", "text \"a\"", "say \"a\" \"b\"", "show 1", "hide 1", "flag 1 on", "set a 1", "add a 1", "give 1 1", "take 1 1",
@@ -9443,6 +9522,8 @@ cut 4 at 900 0 900 size 2 2 2
             "bar 1 \"Big Gelert\"",
             "message \"Fight!\" 3",
             "prompt l1 \"Guard\" 10",
+            "exit 91001 2",
+            "credits",
         ];
         let mut seen = std::collections::BTreeSet::new();
         for e in examples {
@@ -10274,7 +10355,7 @@ add 4 scenery 934 near 1 2 5 at 0 0 0 solid box
         assert_eq!(e.pieces[&7], Piece::Save(SavePoint { place: Place { at: [3.0, 0.0, 3.0], ..Place::default() } }));
         assert_eq!(
             e.pieces[&8],
-            Piece::Door(Door { place: Place { at: [0.0, 0.0, 12.0], turn: [90.0, 0.0, 0.0], size: [3.0, 4.0, 1.0] }, to: Action::Go { pack: 91001, point: 2 }, exit: true })
+            Piece::Door(Door { place: Place { at: [0.0, 0.0, 12.0], turn: [90.0, 0.0, 0.0], size: [3.0, 4.0, 1.0] }, to: Action::Go { pack: 91001, point: 2 }, exit: true, touch: false })
         );
         assert!(matches!(&e.pieces[&11], Piece::Door(d) if d.to == Action::Warp { pack: 951, entry: 0 } && !d.exit));
         assert_eq!(
