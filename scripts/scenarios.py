@@ -686,6 +686,13 @@ TEST_LEVELS = {
                       'point 1 at 5 0 0 sound 0 bank 405 radius 30 inner 5\npoint 2 at -5 0 0\n'
                       'musiczone 3 18 at 0 0 30 size 20 6 20\n'
                       'event 5 enter once do sound 142; sound 0 1 bank 405 stop; sound 4 bank 426 loop; music off; sting 3'},
+    # The Hierarchy's groups (docs/EDITOR-ROADMAP.md part 43): Stalls (a skeleton and a box) in Market with a locked
+    # ramp, an event at the top and a box hidden in the editor's view.
+    'groups': {91000: 'name "Groups"\nstart at 0 0 0\ngroup 20 "Market"\ngroup 21 "Stalls" in 20\n'
+                      'add 1 character 754 0 at 6 0 10\neditor 1 in 21\nsolid 2 box at -6 0 10 size 3 2 3\neditor 2 in 21\n'
+                      'solid 3 ramp at 0 0 20 size 4 2 6\neditor 3 in 20 lock\n'
+                      'event 4 box at 0 0 -10 size 4 3 4 do text "Hi"\nname 4 "Gate event"\n'
+                      'solid 6 box at 10 0 -5 size 2 2 2\neditor 6 hide'},
     'playtest': {91000: 'name "Test"\nstart at 0 0 0\npoint 1 at 20 0 10 turn 90 0 0\n'
                         'event 2 enter once do set coins 3; quest "Bell" "Ring the bell"; timer bell 30; counter coins "Coins" of 5\n'
                         'event 3 box at 60 0 60 size 4 3 4 do add coins 1; flag 300 on\n'
@@ -906,6 +913,88 @@ sounds
 musiczone
 wait 1
 ''',
+    'groups': '''world open 91000
+god on
+view all
+wait 2
+characters
+hierarchy
+shot private/shots/p43_tree.png
+# A row dragged onto a group: event 4 into Market.
+at 0.06 0.1037
+down
+at 0.06 0.1222
+at 0.06 0.1407
+up
+wait 1
+hierarchy
+# The eye of group 21 (Stalls), clicked.
+at 0.006 0.1778
+down
+up
+wait 1
+hierarchy
+characters
+search box
+hierarchy
+shot private/shots/p43_search.png
+search hidden
+hierarchy
+search
+pick 4
+pick also 3
+group new Gate
+hierarchy
+undo
+hierarchy
+redo
+group pick 22
+key Delete
+wait 1
+hierarchy
+undo
+wait 1
+hierarchy
+ungroup 22
+hierarchy
+undo
+rename 20 Bazaar
+lock 4 on
+group pick 21
+key F2
+type Tents
+wait 1
+shot private/shots/p43_rename.png
+key Enter
+layer hide solid
+layers
+layers menu on
+pick 3
+wait 1
+hierarchy
+shot private/shots/p43_layers.png
+layers menu off
+fold 20 on
+hierarchy
+fold 20 off
+play
+wait 3
+characters
+editor
+wait 2
+hierarchy
+characters
+layer show solid
+wait 1
+# Gate event dragged onto the world's row: out of its groups.
+at 0.06 0.2333
+down
+at 0.06 0.2
+at 0.06 0.0852
+up
+wait 1
+hierarchy
+''',
     'grounds': '''world open 91000
 texture look sand
 texture size 6
@@ -1004,6 +1093,52 @@ def sounds_named(out):
     first = re.search(r'add window: ([^\n]*)', out)
     if not first or not first.group(1).startswith('Waterfall | bank 405 sound 0, an area'):
         return f'the search for "water" lists {first.group(1) if first else "nothing"} first, not the sound named Waterfall'
+    return None
+
+
+def groups_checked(out):
+    """The Hierarchy's groups and layers: the file's groups shown as a tree (a hidden box's own hide, a locked ramp's
+    lock); a row dragged onto a group goes in it; a group's eye clicked hides what it holds (its skeleton gone from the
+    editor's world); a search by words keeps the rows found and the groups they are in; a group made of the pick, undone
+    and done again; a group picked and Deleted with its pieces, and undone; a group taken away (what it held to the
+    group it was in), undone; renamed by a script and in place (F2); a piece locked; the solids' layer hidden; a group
+    folded shut; in play the hidden skeleton is there (the game the same), and gone again back in the editor; a row
+    dragged onto the world's row goes to the top; and the file has the group and editor lines."""
+    W = '0 world 91000 "World 91000: Groups"'
+    box6, stalls, skel, box2 = '1 box 6 "Box 6" hide', '2 group 21 "Stalls" hide', '3 character 1 "C" hidden', '3 box 2 "Box 2" hidden'
+    want = [
+        [W, '1 event 4 "Gate event"', box6, '1 group 20 "Market"', '2 ramp 3 "Ramp 3" lock', '2 group 21 "Stalls"', '3 character 1 "C"', '3 box 2 "Box 2"'],
+        [W, box6, '1 group 20 "Market"', '2 ramp 3 "Ramp 3" lock', '2 event 4 "Gate event" picked', '2 group 21 "Stalls"', '3 character 1 "C"', '3 box 2 "Box 2"'],
+        [W, box6, '1 group 20 "Market"', '2 ramp 3 "Ramp 3" lock', '2 event 4 "Gate event" picked', stalls, skel, box2],
+        [W, box6, '1 group 20 "Market"', stalls, box2],
+        [W, box6, '1 group 20 "Market"', stalls, skel, box2],
+        [W, box6, '1 group 20 "Market"', stalls, skel, box2, '2 group 22 "Gate" picked', '3 ramp 3 "Ramp 3" lock picked', '3 event 4 "Gate event" picked'],
+        [W, box6, '1 group 20 "Market"', '2 ramp 3 "Ramp 3" lock picked', '2 event 4 "Gate event" picked', stalls, skel, box2],
+        [W, box6, '1 group 20 "Market"', stalls, skel, box2],
+        [W, box6, '1 group 20 "Market"', stalls, skel, box2, '2 group 22 "Gate"', '3 ramp 3 "Ramp 3" lock', '3 event 4 "Gate event"'],
+        [W, box6, '1 group 20 "Market"', '2 ramp 3 "Ramp 3" lock', '2 event 4 "Gate event"', stalls, skel, box2],
+        [W, box6, '1 group 20 "Bazaar"', '2 group 21 "Tents" hide', skel, box2, '2 group 22 "Gate"', '3 ramp 3 "Ramp 3" hidden lock picked', '3 event 4 "Gate event" lock'],
+        [W, box6, '1 group 20 "Bazaar" shut'],
+        [W, box6, '1 group 20 "Bazaar"', '2 group 21 "Tents" hide', skel, box2, '2 group 22 "Gate"', '3 ramp 3 "Ramp 3" hidden lock', '3 event 4 "Gate event" lock'],
+        [W, '1 event 4 "Gate event" lock picked', box6, '1 group 20 "Bazaar"', '2 group 21 "Tents" hide', skel, box2, '2 group 22 "Gate"', '3 ramp 3 "Ramp 3" lock'],
+    ]
+    got = [[re.sub(r'character 1 "[^"]*"', 'character 1 "C"', r) for r in re.findall(r'script: row ([^\n]*)', b)] for b in re.split(r'script: hierarchy \d+ rows[^\n]*', out)[1:]]
+    if len(got) != len(want):
+        return f'{len(got)} Hierarchy prints, not {len(want)}'
+    for k, (g, w) in enumerate(zip(got, want)):
+        if g != w:
+            return f'Hierarchy print {k + 1} is {g}, not {w}'
+    counts = re.findall(r'script: (\d+) characters in world 91000', out)
+    if counts != ['1', '0', '1', '0']:
+        return f'the characters standing were {counts}, not 1 in the editor, 0 with Stalls hidden, 1 in play and 0 back in the editor'
+    for p in [r'script: layer solid "Solids" 3 hidden', r'script: picture private/shots/p43_layers\.png']:
+        if not re.search(p, out):
+            return f'no {p}'
+    with open(os.path.join(LEVELS, 'groups', '91000.txt'), encoding='utf-8') as f:
+        lines = [l for l in f.read().splitlines() if l.startswith(('group ', 'editor '))]
+    file_want = ['group 20 "Bazaar"', 'group 21 "Tents" in 20 hide', 'group 22 "Gate" in 20', 'editor 1 in 21', 'editor 2 in 21', 'editor 3 in 22 lock', 'editor 4 lock', 'editor 6 hide']
+    if lines != file_want:
+        return f"the file's group and editor lines are {lines}, not {file_want}"
     return None
 
 
@@ -1751,6 +1886,7 @@ SCENARIOS = [
     ("effects of the user's: a running fire in the editor's view and in play, an off one, an event that stops it, starts the other and plays a once burst, and one that starts it again and moves it to a point (roadmap part 38)", "SPEC-0034 sections 6 and 2.2 (the placed records' objects, started again when their emitters run out; the definitions), SPEC-0030 section 2 rows 5 and 6 (StopEffect, StartEffect); the effect piece and its actions are this build's own level editor (docs/EDITOR-ROADMAP.md part 38)", 0, 91000, ['--level-script', 'effects'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'effects')}, effects_traced),
     ("music and sounds of the user's: the world's music, a music zone's and a silent one's as the hero is put in them, an event's music for a while and the world's back, stingers by the game's rules, sounds from the main bank and another, a loop on and off, and a point's own loop stopped and brought back (roadmap part 41)", "SPEC-0009 (music rows, the bank fades and stop rows, stingers: one at a time, stinger 4's 40 s); SPEC-0031 (sound slots, keep-alive voices, KillSound); the music zones, the music and loop actions and the banks named are this build's own level editor (docs/EDITOR-ROADMAP.md part 41)", 1800, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'music'), 'NEOPETS_TRACE_MUSIC': '1', 'NEOPETS_TRACE_VOICES': '1', 'NEOPETS_TRACE_PLACE': '500:0,40;800:0,80;1100:0,0;1300:0,-40;1450:0,0', **STILL}, music_traced),
     ("editor sound list: sounds named and kept, the Sounds folder's tiles with the names, one named from its search box, one played with its bank read from the disc, an event's sound actions shown with the names, and a music zone's settings (roadmap part 41)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 41; the sounds are SPEC-0031's sound blocks, the names the user's own)", 0, 91000, ['--level-script', 'sounds'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'sounds')}, sounds_named),
+    ("editor groups and layers: the Hierarchy's groups as a tree, rows dragged into and out of them, eye and lock (the hidden skeleton still there in play), a search by words, a group made, deleted, taken away and renamed in place, with undo, the solids' layer hidden, a group folded, and the file's group and editor lines (roadmap part 43)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 43; Unity's Hierarchy parents, visibility, picking and search, and its Layers menu; nothing of it is the game's)", 0, 91000, ['--level-script', 'groups'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'groups')}, groups_checked),
     ("editor play-test: Play here and from a point, the panel's watch and log, an event fired by hand, a click on its God, fly, and Reset level (roadmap part 37)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 37; Unity's Play mode with a debug panel)", 0, 91000, ['--level-script', 'playtest'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'playtest')}, playtest_checked),
     ("reed field: the trunk of a pine the level editor painted stops the hero (roadmap part 36)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 36); the trunk is SPEC-0018 Tree trunks' for a key-4 tree (SPEC-0060)", 300, 909, [], {'NEOPETS_REED_FIELD': '1', 'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'trees'), 'NEOPETS_TRACE_PUSH': '0,40', 'NEOPETS_TRACE_GOD': '1'}, stops_short_of(13.4)),
     ("reed field: a coin bush the level editor painted is cut by a sword swing and drops (roadmap part 36)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 36); the cut and its drop are SPEC-0060 Behavior 4's for a key-33 bush", 200, 909, [], {'NEOPETS_REED_FIELD': '1', 'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'bush'), 'NEOPETS_TRACE_GIVE': '5:101:1', 'NEOPETS_TRACE_USE': '8:101', 'NEOPETS_TRACE_PRESSES': '40,80,120', **STILL}, has(r'bush cut at -?0\.0,5\.0: drop \[\d')),

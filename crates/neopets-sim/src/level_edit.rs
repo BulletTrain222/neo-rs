@@ -56,6 +56,11 @@
 //! A sculpted world's terrain has `layer N LOOK [repeat S]` lines after its `terrain` line: the looks its texture brush
 //! paints over the floor, their weights in the land file (`terrain.rs`).
 //!
+//! The editor's own (docs/EDITOR-ROADMAP.md part 43, as Unity's Hierarchy; the game never reads them): `group ID
+//! "NAME" [in GROUP] [hide] [lock]` is a folder of the Hierarchy (its id shared with the pieces'), and `editor ID [in
+//! GROUP] [hide] [lock]` (after piece ID's line, as `name`) puts a piece in a group; `hide` leaves it (or what is in the
+//! group) out of the editor's view, `lock` keeps the Scene view from picking or moving it.
+//!
 //! Cutscenes: `camera ID [fov DEG] at ... turn YAW PITCH ROLL` is a camera (a view, as Unity's Camera: its yaw and
 //! pitch aim it, a positive pitch looking down; DEG its vertical field of view). The actions `camera ID [look]` (the
 //! view cut to it, turned to the hero with `look`), `glide ID SECONDS` (the view moving there), `camera off` (back to
@@ -2872,6 +2877,68 @@ pub const GROUNDS: [&str; 6] = ["stone", "grass", "sand", "snow", "dirt", "dark"
 /// How many sky domes there are to choose from.
 pub const SKIES: u32 = 3;
 
+/// The editor's own words for a piece or a group (docs/EDITOR-ROADMAP.md part 43, as Unity's Hierarchy): the group it
+/// is in, and whether the editor's view leaves it out (`hide`) or won't pick or move it there (`lock`). Nothing of
+/// them reaches the game.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct Mark {
+    pub group: Option<u32>,
+    pub hide: bool,
+    pub lock: bool,
+}
+
+/// A group of the editor's Hierarchy (part 43): a folder of pieces and other groups, named. Its id is shared with the
+/// pieces' (`Edits::next_id`); its own `in`, `hide` and `lock` are its mark.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Group {
+    pub name: String,
+    pub mark: Mark,
+}
+
+/// The words a group's or an editor line's mark is written with (after the id, and a group's name).
+fn mark_text(m: &Mark) -> String {
+    let mut s = String::new();
+    if let Some(g) = m.group {
+        let _ = write!(s, " in {g}");
+    }
+    if m.hide {
+        s.push_str(" hide");
+    }
+    if m.lock {
+        s.push_str(" lock");
+    }
+    s
+}
+
+/// Reads a mark's words: `in GROUP`, `hide` and `lock`, each at most once, in any order, to the line's end.
+fn read_mark(c: &mut Cursor) -> Result<Mark, String> {
+    let mut m = Mark::default();
+    let mut seen = Vec::new();
+    while let Some(w) = c.peek_bare().map(str::to_string) {
+        if seen.contains(&w) {
+            return Err(format!("\"{w}\" is said twice"));
+        }
+        match w.as_str() {
+            "in" => {
+                c.at += 1;
+                m.group = Some(c.number("the group it is in")?);
+            }
+            "hide" => {
+                c.at += 1;
+                m.hide = true;
+            }
+            "lock" => {
+                c.at += 1;
+                m.lock = true;
+            }
+            _ => break,
+        }
+        seen.push(w);
+    }
+    c.end()?;
+    Ok(m)
+}
+
 /// Everything the editor saved for one level.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Edits {
@@ -2892,6 +2959,10 @@ pub struct Edits {
     /// A user's world's sculpted ground (`terrain CELL`, docs/EDITOR-ROADMAP.md part 32); its heights are in the land
     /// file beside the level's (`Terrain::to_bytes`), which the app reads and writes.
     pub terrain: Option<Terrain>,
+    /// The editor's Hierarchy groups by id (`group` lines, part 43; their ids shared with the pieces'), and its marks on
+    /// the pieces (`editor` lines): the group each is in, hidden or locked in its view. The game never reads them.
+    pub groups: BTreeMap<u32, Group>,
+    pub marks: BTreeMap<u32, Mark>,
 }
 
 /// A piece of the level's scenery mesh: its tree (0 the level tree, then the instances, in the
@@ -2959,12 +3030,12 @@ pub struct LineError {
 impl Edits {
     /// Nothing changed and nothing added.
     pub fn is_empty(&self) -> bool {
-        self.level.is_none() && self.start.is_none() && self.objects.is_empty() && self.scenery.is_empty() && self.pieces.is_empty() && self.terrain.is_none()
+        self.level.is_none() && self.start.is_none() && self.objects.is_empty() && self.scenery.is_empty() && self.pieces.is_empty() && self.terrain.is_none() && self.groups.is_empty()
     }
 
-    /// The next free id for a new piece.
+    /// The next free id for a new piece (or group: they share the numbers).
     pub fn next_id(&self) -> u32 {
-        self.pieces.keys().next_back().map_or(1, |k| k + 1)
+        self.pieces.keys().next_back().max(self.groups.keys().next_back()).map_or(1, |k| k + 1)
     }
 
     /// Reads a file's text. The lines that can't be read come back as errors; the rest are kept.
@@ -3046,6 +3117,12 @@ impl Edits {
                 s.push_str(" hide");
             }
             s.push('\n');
+        }
+        // The editor's groups (part 43), each after the group it is in.
+        for g in self.groups_in_order() {
+            if let Some(x) = self.groups.get(&g) {
+                let _ = writeln!(s, "group {g} {}{}", quote(&x.name), mark_text(&x.mark));
+            }
         }
         for (id, piece) in &self.pieces {
             match piece {
@@ -3278,6 +3355,9 @@ impl Edits {
             if let Some(name) = self.names.get(id).filter(|n| !n.trim().is_empty()) {
                 let _ = writeln!(s, "name {id} {}", quote(name));
             }
+            if let Some(m) = self.marks.get(id).filter(|m| **m != Mark::default()) {
+                let _ = writeln!(s, "editor {id}{}", mark_text(m));
+            }
         }
         // A removed character's names go with it.
         for ((who, name), n) in self.anim_names.iter().filter(|((w, _), _)| w.is_none_or(|w| self.pieces.contains_key(&w))) {
@@ -3289,6 +3369,136 @@ impl Edits {
     /// A piece's name: the user's, if it has one.
     pub fn name(&self, id: u32) -> Option<&str> {
         self.names.get(&id).map(String::as_str).filter(|n| !n.trim().is_empty())
+    }
+}
+
+/// The editor's Hierarchy groups and marks (docs/EDITOR-ROADMAP.md part 43). A group or piece in a group that isn't
+/// there, or in a group inside itself, stands at the top.
+impl Edits {
+    /// The editor's mark on a piece (its `editor` line) or a group (its own words).
+    pub fn mark(&self, id: u32) -> Mark {
+        match self.groups.get(&id) {
+            Some(g) => g.mark,
+            None => self.marks.get(&id).copied().unwrap_or_default(),
+        }
+    }
+
+    /// The group a piece or a group is in: one that is there and doesn't hold it already (None: at the top).
+    pub fn in_group(&self, id: u32) -> Option<u32> {
+        let g = self.mark(id).group.filter(|g| self.groups.contains_key(g))?;
+        let mut at = Some(g);
+        for _ in 0..=self.groups.len() {
+            match at {
+                Some(x) if x == id => return None,
+                Some(x) => at = self.mark(x).group.filter(|g| self.groups.contains_key(g)),
+                None => return Some(g),
+            }
+        }
+        // A ring of groups none of which is `id`: it hangs from the ring's first.
+        Some(g)
+    }
+
+    /// The groups a piece or a group is in, the nearest first.
+    pub fn ancestors(&self, id: u32) -> Vec<u32> {
+        let mut out: Vec<u32> = Vec::new();
+        let mut at = self.in_group(id);
+        while let Some(g) = at.filter(|g| !out.contains(g) && *g != id) {
+            out.push(g);
+            at = self.in_group(g);
+        }
+        out
+    }
+
+    /// Whether the editor's view leaves a piece or a group out: its own `hide`, or a group's it is in.
+    pub fn hidden_in_view(&self, id: u32) -> bool {
+        self.mark(id).hide || self.ancestors(id).iter().any(|g| self.mark(*g).hide)
+    }
+
+    /// Whether the editor's Scene view won't pick or move a piece or a group: its own `lock`, or a group's it is in.
+    pub fn locked_in_view(&self, id: u32) -> bool {
+        self.mark(id).lock || self.ancestors(id).iter().any(|g| self.mark(*g).lock)
+    }
+
+    /// The groups in the order the file has them: each after the group it is in, the ids in order among their
+    /// neighbours.
+    pub fn groups_in_order(&self) -> Vec<u32> {
+        let mut out = Vec::new();
+        let mut todo: Vec<u32> = self.groups.keys().copied().filter(|g| self.in_group(*g).is_none()).rev().collect();
+        while let Some(g) = todo.pop() {
+            if out.contains(&g) {
+                continue;
+            }
+            out.push(g);
+            todo.extend(self.groups.keys().copied().filter(|x| self.in_group(*x) == Some(g)).rev());
+        }
+        out
+    }
+
+    /// The pieces in group `g` and in the groups inside it, in order.
+    pub fn group_pieces(&self, g: u32) -> Vec<u32> {
+        self.pieces.keys().copied().filter(|id| self.ancestors(*id).contains(&g)).collect()
+    }
+
+    /// The groups inside group `g`, at any depth.
+    pub fn groups_inside(&self, g: u32) -> Vec<u32> {
+        self.groups.keys().copied().filter(|x| *x != g && self.ancestors(*x).contains(&g)).collect()
+    }
+
+    /// Puts a piece or a group in group `to` (None: at the top). False (and nothing changed) when there's no such
+    /// piece or group, `to` isn't a group, or it would put a group inside itself.
+    pub fn set_group(&mut self, id: u32, to: Option<u32>) -> bool {
+        if to.is_some_and(|g| !self.groups.contains_key(&g) || g == id || (self.groups.contains_key(&id) && self.ancestors(g).contains(&id))) {
+            return false;
+        }
+        if let Some(x) = self.groups.get_mut(&id) {
+            x.mark.group = to;
+            return true;
+        }
+        if !self.pieces.contains_key(&id) {
+            return false;
+        }
+        let m = self.marks.entry(id).or_default();
+        m.group = to;
+        if *m == Mark::default() {
+            self.marks.remove(&id);
+        }
+        true
+    }
+
+    /// Sets a piece's or a group's own `hide` (`lock` with `lock`). False when there's no such piece or group.
+    pub fn set_view(&mut self, id: u32, lock: bool, on: bool) -> bool {
+        let m = match self.groups.get_mut(&id) {
+            Some(x) => &mut x.mark,
+            None if self.pieces.contains_key(&id) => self.marks.entry(id).or_default(),
+            None => return false,
+        };
+        if lock {
+            m.lock = on;
+        } else {
+            m.hide = on;
+        }
+        self.marks.retain(|_, m| *m != Mark::default());
+        true
+    }
+
+    /// Group `g` taken away, what is in it put in the group it was in (as Unity's unparenting keeps the children).
+    pub fn ungroup(&mut self, g: u32) -> bool {
+        let up = self.in_group(g);
+        let Some(_) = self.groups.remove(&g) else { return false };
+        for x in self.groups.values_mut().filter(|x| x.mark.group == Some(g)) {
+            x.mark.group = up;
+        }
+        for m in self.marks.values_mut().filter(|m| m.group == Some(g)) {
+            m.group = up;
+        }
+        self.marks.retain(|_, m| *m != Mark::default());
+        true
+    }
+
+    /// The marks of pieces that are gone (a removed piece's id may be given again) and those that say nothing let go.
+    pub fn tidy_marks(&mut self) {
+        let pieces = &self.pieces;
+        self.marks.retain(|id, m| pieces.contains_key(id) && *m != Mark::default());
     }
 }
 
@@ -3716,6 +3926,38 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
             c.end()?;
             edits.level.get_or_insert_with(NewLevel::default).name = name;
         }
+        "group" => {
+            // `group ID "NAME" [in GROUP] [hide] [lock]`: a folder of the editor's Hierarchy (part 43).
+            let id: u32 = c.number("the group's id")?;
+            if id == 0 {
+                return Err("ids start at 1".into());
+            }
+            let name = c.quoted("the group's name")?;
+            let mark = read_mark(&mut c)?;
+            if mark.group == Some(id) {
+                return Err(format!("group {id} can't be in itself"));
+            }
+            if edits.pieces.contains_key(&id) {
+                return Err(format!("id {id} is a piece's already; a group needs an id of its own"));
+            }
+            if edits.groups.insert(id, Group { name, mark }).is_some() {
+                return Err(format!("group {id} is given twice"));
+            }
+        }
+        "editor" => {
+            // `editor ID [in GROUP] [hide] [lock]` (after the piece's line): the editor's own words for a piece.
+            let id: u32 = c.number("the piece's id")?;
+            let mark = read_mark(&mut c)?;
+            if mark == Mark::default() {
+                return Err("an editor line says in GROUP, hide or lock".into());
+            }
+            if !edits.pieces.contains_key(&id) {
+                return Err(format!("there is no piece {id} before this editor line"));
+            }
+            if edits.marks.insert(id, mark).is_some() {
+                return Err(format!("piece {id} has two editor lines"));
+            }
+        }
         "animname" => {
             // `animname hero|ID NAME N`: a name for animation N of the hero or of an added character (after its line).
             let who = read_who(&mut c, "whose animation (hero or an added character's id)")?;
@@ -3857,6 +4099,9 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
             }
             if edits.pieces.contains_key(&id) {
                 return Err(format!("id {id} is used twice"));
+            }
+            if edits.groups.contains_key(&id) {
+                return Err(format!("id {id} is group {id}'s; a piece needs an id of its own"));
             }
             let piece = match keyword.as_str() {
                 "add" => {
@@ -6013,6 +6258,15 @@ pub fn piece_word(p: &Piece) -> &'static str {
     }
 }
 
+/// The kind of piece the editor's Layers show or hide at once (docs/EDITOR-ROADMAP.md part 43): an added thing by what
+/// it is, every solid as one, the rest by their line's word.
+pub fn layer_word(p: &Piece) -> &'static str {
+    match p {
+        Piece::Solid(_) => "solid",
+        _ => piece_word(p),
+    }
+}
+
 /// Reads a level's file as `Edits::parse` does, then looks at what it says: an id given twice; each id an event,
 /// a door, deep water or a character names being a piece of the right kind; quests and values tested or finished
 /// that no event starts or sets; events with nothing to do; a user's world with no start, places off its floor and
@@ -6030,6 +6284,7 @@ pub fn check(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>) {
             out.push(Problem { line, error: true, message: format!("animname {id} {name} names an animation of piece {id}, which isn't an added character (animname is for the hero or an added character)") });
         }
     }
+    group_problems(text, &edits, &mut out);
     // A world built on a disc world's land (`base PACK`).
     if let Some(b) = edits.level.as_ref().and_then(|l| l.base) {
         if !user_world {
@@ -6047,6 +6302,22 @@ pub fn check(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>) {
     }
     out.sort_by_key(|p| (p.line, !p.error));
     (edits, out)
+}
+
+/// The editor's groups (part 43): a piece or a group in a group that isn't there, and groups inside each other. They
+/// are warnings: the game never reads them, and the editor shows those at the top.
+fn group_problems(text: &str, edits: &Edits, out: &mut Vec<Problem>) {
+    let line_of = |word: &str, id: u32| text.lines().position(|l| l.trim_start().starts_with(&format!("{word} {id} "))).map_or(1, |k| k + 1);
+    let marked = edits.groups.iter().map(|(g, x)| ("group", *g, x.mark)).chain(edits.marks.iter().map(|(id, m)| ("editor", *id, *m)));
+    for (word, id, m) in marked {
+        let Some(g) = m.group else { continue };
+        let what = if word == "group" { format!("group {id}") } else { format!("piece {id}") };
+        if !edits.groups.contains_key(&g) {
+            out.push(Problem { line: line_of(word, id), error: false, message: format!("{what} is in group {g}, but there is no group {g} (the editor shows it at the top; add: group {g} \"Name\")") });
+        } else if word == "group" && edits.in_group(id).is_none() {
+            out.push(Problem { line: line_of(word, id), error: false, message: format!("group {id} is in group {g}, which is inside group {id}: groups can't hold each other (the editor shows it at the top)") });
+        }
+    }
 }
 
 /// A talk's problems found by its stand-in event (`check_inner`) named as the talk's.
@@ -8303,6 +8574,146 @@ event 5 enter do music 735; sting 4; sound 142 2; sound 0 1 bank 405 stop; sound
         r.index = m - 1;
         r.advance();
         assert_eq!(r.index, 0);
+    }
+}
+
+/// The editor's Hierarchy groups and marks (docs/EDITOR-ROADMAP.md part 43).
+#[cfg(test)]
+mod group_tests {
+    use super::*;
+
+    const GROUPED: &str = "neo-rs level 1
+group 10 \"Market\" lock
+group 11 \"Stalls\" in 10 hide
+add 1 model 909 4 at 1 2 3
+name 1 \"Stall\"
+editor 1 in 11
+solid 2 box at 0 0 5 size 2 2 2
+editor 2 in 10 lock
+event 3 enter do text \"Hi\"
+";
+
+    #[test]
+    fn groups_and_the_editors_marks_read_write_and_check() {
+        let (e, errors) = Edits::parse(GROUPED);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(e.groups[&10], Group { name: "Market".into(), mark: Mark { group: None, hide: false, lock: true } });
+        assert_eq!(e.groups[&11], Group { name: "Stalls".into(), mark: Mark { group: Some(10), hide: true, lock: false } });
+        assert_eq!(e.marks[&1], Mark { group: Some(11), hide: false, lock: false });
+        assert_eq!(e.marks[&2], Mark { group: Some(10), hide: false, lock: true });
+        // Written back line for line, and read again the same.
+        assert_eq!(e.write(), GROUPED);
+        assert_eq!(Edits::parse(&e.write()).0, e);
+        // Ids are shared: the next is after the groups'.
+        assert_eq!(e.next_id(), 12);
+        // What a group holds, and what its hide and lock reach.
+        assert_eq!(e.ancestors(1), vec![11, 10]);
+        assert_eq!(e.group_pieces(10), vec![1, 2]);
+        assert_eq!(e.group_pieces(11), vec![1]);
+        assert_eq!(e.groups_inside(10), vec![11]);
+        assert!(e.hidden_in_view(1) && e.locked_in_view(1));
+        assert!(!e.hidden_in_view(2) && e.locked_in_view(2));
+        assert!(!e.hidden_in_view(3) && !e.locked_in_view(3) && e.in_group(3).is_none());
+        // The game's pieces are the same as with no group or editor line at all.
+        let plain: String = GROUPED.lines().filter(|l| !l.starts_with("group ") && !l.starts_with("editor ")).map(|l| format!("{l}\n")).collect();
+        let (bare, errors) = Edits::parse(&plain);
+        assert!(errors.is_empty());
+        assert_eq!((&bare.pieces, &bare.names), (&e.pieces, &e.names));
+        let problems = check(GROUPED, 91000, true).1;
+        assert!(!problems.iter().any(|p| p.message.contains("group") || p.message.contains("editor")), "{problems:?}");
+        // Moving things between groups: never a group into itself or what it holds.
+        let mut m = e.clone();
+        assert!(!m.set_group(10, Some(11)) && !m.set_group(10, Some(10)) && !m.set_group(1, Some(99)) && !m.set_group(99, None));
+        assert!(m.set_group(3, Some(11)));
+        assert_eq!(m.marks[&3], Mark { group: Some(11), ..Mark::default() });
+        assert!(m.hidden_in_view(3));
+        assert!(m.set_group(3, None));
+        assert!(!m.marks.contains_key(&3), "a mark that says nothing goes");
+        assert!(m.set_group(11, None) && m.in_group(11).is_none() && m.ancestors(1) == vec![11]);
+        // A piece's own hide and lock.
+        assert!(m.set_view(3, false, true) && m.marks[&3].hide && m.hidden_in_view(3));
+        assert!(m.set_view(3, true, true) && m.set_view(3, false, false) && m.set_view(3, true, false));
+        assert!(!m.marks.contains_key(&3));
+        assert!(m.set_view(10, false, true) && m.groups[&10].mark.hide);
+        // Ungrouped: what it held goes to the group it was in.
+        let mut u = e.clone();
+        assert!(u.ungroup(11) && !u.groups.contains_key(&11));
+        assert_eq!(u.marks[&1].group, Some(10));
+        assert!(u.write().contains("editor 1 in 10\n"));
+        // A removed piece's mark goes with the tidy (its id may come again).
+        u.pieces.remove(&2);
+        u.tidy_marks();
+        assert!(!u.marks.contains_key(&2));
+        assert!(!u.write().contains("editor 2"));
+    }
+
+    #[test]
+    fn old_files_read_and_write_as_before() {
+        let text = "neo-rs level 1\nadd 1 model 909 4 at 1 2 3\nname 1 \"Stall\"\nsolid 2 box at 0 0 5 size 2 2 2\nevent 3 enter do text \"Hi\"\n";
+        let (e, errors) = Edits::parse(text);
+        assert!(errors.is_empty());
+        assert!(e.groups.is_empty() && e.marks.is_empty());
+        assert_eq!(e.write(), text);
+        assert_eq!(e.next_id(), 4);
+        // A file with only a group in it is kept.
+        let g = Edits { groups: BTreeMap::from([(1, Group { name: "Empty".into(), mark: Mark::default() })]), ..Edits::default() };
+        assert!(!g.is_empty());
+        assert_eq!(g.write(), "neo-rs level 1\ngroup 1 \"Empty\"\n");
+        assert_eq!(g.next_id(), 2);
+        // Groups each after the group they are in, whatever their ids.
+        let (e, errors) = Edits::parse("neo-rs level 1\ngroup 3 \"Inner\" in 5\ngroup 5 \"Outer\"\ngroup 4 \"Top\"\n");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(e.write(), "neo-rs level 1\ngroup 4 \"Top\"\ngroup 5 \"Outer\"\ngroup 3 \"Inner\" in 5\n");
+        assert_eq!(e.groups_in_order(), vec![4, 5, 3]);
+        assert_eq!(layer_word(&Piece::Solid(Solid { shape: Shape::Ramp, place: Place::default(), invisible: true })), "solid");
+    }
+
+    #[test]
+    fn bad_group_and_editor_lines_are_refused_and_checked() {
+        for bad in [
+            "group 0 \"A\"",
+            "group 1 A",
+            "group 1",
+            "group 1 \"A\" in 1",
+            "group 1 \"A\" hide hide",
+            "group 1 \"A\" at 0 0 0",
+            "group 1 \"A\" in",
+            "group 1 \"A\"\ngroup 1 \"B\"",
+            "add 1 model 909 4\ngroup 1 \"A\"",
+            "group 1 \"A\"\nsolid 1 box",
+            "editor 5 hide",
+            "solid 1 box\neditor 1",
+            "solid 1 box\neditor 1 in 2 in 3",
+            "solid 1 box\neditor 1 hide\neditor 1 lock",
+            "solid 1 box\neditor 1 hidden",
+        ] {
+            let (_, errors) = Edits::parse(&format!("neo-rs level 1\n{bad}\n"));
+            assert!(!errors.is_empty(), "{bad}");
+            let (_, problems) = check(&format!("neo-rs level 1\n{bad}\n"), 91000, true);
+            assert!(problems.iter().any(|p| p.error), "{bad}: {problems:?}");
+        }
+        // A group that isn't there, and groups inside each other: warnings with their lines.
+        let text = "neo-rs level 1\nsolid 1 box\neditor 1 in 7\ngroup 2 \"A\" in 3\ngroup 3 \"B\" in 2\ngroup 4 \"C\" in 8\n";
+        let (e, errors) = Edits::parse(text);
+        assert!(errors.is_empty(), "{errors:?}");
+        let (_, problems) = check(text, 91000, true);
+        let said = |line: usize, p: &str| problems.iter().any(|q| q.line == line && !q.error && q.message.contains(p));
+        assert!(said(3, "piece 1 is in group 7, but there is no group 7"), "{problems:?}");
+        assert!(said(4, "group 2 is in group 3, which is inside group 2"), "{problems:?}");
+        assert!(said(5, "group 3 is in group 2, which is inside group 3"), "{problems:?}");
+        assert!(said(6, "group 4 is in group 8, but there is no group 8"), "{problems:?}");
+        // The editor shows them at the top, and the file keeps what it says.
+        assert!(e.in_group(1).is_none() && e.in_group(2).is_none() && e.in_group(3).is_none() && e.in_group(4).is_none());
+        assert_eq!(Edits::parse(&e.write()).0, e);
+        assert_eq!(e.groups_in_order().len(), 3);
+    }
+
+    #[test]
+    fn the_ai_guide_has_the_groups() {
+        let guide = include_str!("../../../docs/LEVEL-AI.md");
+        for w in ["`group ID \"Name\" [in GROUP] [hide] [lock]`", "`editor ID [in GROUP] [hide]", "`hierarchy`", "`search WORDS`", "`group new [NAME]`", "`group put ID", "`group pick G`", "`ungroup G`", "`rename ID NAME`", "`hide ID [on|off]`", "`lock ID [on|off]`", "`fold G [on|off]`", "`layer hide|show WORD`", "`layers`", "`layers menu on|off`"] {
+            assert!(guide.contains(w), "the guide has no {w}");
+        }
     }
 }
 

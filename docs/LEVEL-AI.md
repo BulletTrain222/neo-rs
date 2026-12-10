@@ -315,6 +315,14 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
 - `animname hero|ID NAME NUMBER` (after the character's line): a name for the hero's or added character ID's own
   animation NUMBER, used in place of the number in `anim` actions (`animname 4 wave 12`, then `anim 4 wave`). A
   name is letters, digits and `_` (not first a digit), and not `stop`, `loop`, `wait` or `hero`.
+- The editor's own, its Hierarchy's groups (the game never reads these; it plays the same whatever they say):
+  `group ID "Name" [in GROUP] [hide] [lock]` is a folder of the Hierarchy (its id is one of the pieces' numbers, used
+  by no piece; written after the `scenery` lines, each after the group it is in), and `editor ID [in GROUP] [hide]
+  [lock]` (after piece ID's line and its `name`) puts the piece in group GROUP. `hide` leaves the piece (or all that
+  is in the group) out of the editor's view, `lock` keeps the Scene view from picking or moving it (the Hierarchy
+  still picks it). Example: `group 20 "Market" lock`, then `add 3 character 754 0 at 9 0 -6`, `editor 3 in 20`. A
+  piece or a group in a group that isn't there, or groups inside each other, is a warning, and the editor shows it
+  at the top.
 
 ### Events
 
@@ -748,6 +756,18 @@ ends a moment after the last command (or at `quit`). Pictures are PNG files; lin
   prints what it measured. `talk new` adds a conversation for the picked character; on the picked conversation, `talk add` adds
   a line, `talk del K` takes line K away and `talk line K WORDS` sets line K (counted from 1 down the Inspector's
   list) to WORDS, typed as a `node` line has them after its number.
+- The Hierarchy (part 43): `hierarchy` prints its rows, one `row DEPTH KIND ID "NAME"` each (the world at depth 0,
+  KIND `world`, `object`, `scenery`, `group` or the piece's line word), with `hide` or `lock` for the row's own,
+  `hidden` or `locked` for a group's (or the kind's layer), `shut` for a folded group and `picked`. `search WORDS`
+  keeps the rows with all the words (a name, a kind, `group`, `hidden`, `locked`; `search` alone shows all).
+  `group new [NAME]` makes a group of what is picked (prints its id), `group put ID... GROUP|top` puts pieces or
+  groups in a group (or at the top), `group pick G` picks the group (its pieces), `ungroup G` takes the group away
+  (what it held goes to the group it was in), `rename ID NAME` names a piece or a group, `hide ID [on|off]` and
+  `lock ID [on|off]` set a piece's or group's own hide and lock (all of these as undo steps), `fold G [on|off]`
+  folds a group's rows shut. The Layers: `layer hide|show WORD` (WORD a kind: `model`, `scenery`, `character`,
+  `item`, `solid`, or a piece line's word such as `event` or `lamp`) hides or shows every piece of that kind in the
+  editor's view (not the file's, no undo), `layers` prints each kind the level has, and `layers menu on|off` shows
+  the Scene bar's Layers menu, for a picture.
 
 A script that plays a level, reads a text box and takes pictures:
 
