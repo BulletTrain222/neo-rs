@@ -591,7 +591,48 @@ names a piece. `music KEY` (a user's world) is a disc world's music record's key
    Undo and Redo greyed and lit. The hero dropped on a chest stands on its own floor, on a box's top (also at size
    2), and falls through with none. Not verified: a right-click on a tile; box solids on scenery copies in play;
    window sizes other than 1000 by 600; from a 30-unit drop the hero ended beside a box, not on it.
-26. **Later:** see "Toward the whole game" below for the order.
+26. **Worlds built on the game's land, and bringing a world's characters in** (roadmap part 26, built 2026-12-09;
+   docs/EDITOR-ROADMAP.md, from the user's request "I want to be able to recreate most of the game within the
+   editor").
+   - **`base PACK`** (a user's world's setting): the world is loaded as disc world PACK is (`Play::load_land`, the
+     game's own load), so its ground, scenery, floors and walls, navigation meshes, plants, lights, sky, haze, save
+     points and breakables are there. Its level script never runs: `World.land_of` names the user's world, and
+     `Play::script_pack` sends every level hook of that world to the user's world's number, which has no module, so
+     each hook keeps its default (no Init, no entity setup, no triggers). It brings no characters (its embedded
+     region isn't asked for), no other world (none at load, and `pending_step` streams in no neighbours), and its own
+     doors go nowhere (`door_step`). `enter_land` then puts the user's world's file on it: its pieces and events, its
+     start (the land's entry 0 otherwise) and its music.
+   - **The trip:** `enter_user_world` of a world with a base asks for a `LandTrip`; main.rs loads the land as a warp
+     loads a world (the game carried over: `carry_over`, shared with `warp`), in the window, in traces and when a
+     saved game is loaded in such a world (the hero back at his saved place). The editor, the save's progress (events
+     run, chests opened, breakables broken, bosses beaten) and `user_world_place` use the user's world's number
+     (`Play::edit_pack`).
+   - **Import:** `Play::import_pieces` writes each character the game has put in the current disc world and shown
+     (its region and record, where it stands, its facing) and each item lying there for good (not a shop's) as pieces.
+     The + menu's **New world on this land** (in a world of the disc) makes a new world on that land holding them, its
+     start where the hero stands, named after the area, with the land's music; in a world already on a land it makes
+     another on the same land, empty. `--level-import WORLD` does the same from the command line (a hidden game warps
+     there, waits 10 seconds for the regions, and runs `world land`).
+   - **`own`** (an added character's option): it keeps its record's own behaviour, talk, alarm and drop, so a
+     guard walks his round and villagers wander the land's walking ways; without it an added character stands, as
+     before. The import writes it for every character.
+   - **The editor:** a world on a land shows "World N's land" as its Ground; clicking it says the ground, sky and
+     lights are the land's. The checker: `base` only in a user's world, and only a disc world (`--level-check`, from
+     the catalogue); hills and ground paint warn (made only on a flat floor); cuts and places far out don't.
+   - **Cleanup:** `PIECE_WORDS` and `DoKind::ALL` are slices, the guide test counts its examples, and the + menu is
+     one table (`CREATE_MENU`) that the menu, the check that keeps it open and its hover colour read.
+   - Test script commands: `world land`, `characters` (every character standing in the world, the added ones
+     marked, after the added pieces by state).
+   Verified (pictures and traces): Meridell Village (1023) imported as world 91000 with its nine townsfolk (the same
+   nine `townsfolk` lists in 1023) and three items; in the land world the nine stand where they stood, and Guardsmen
+   Wade, Hector and Ulfric, Sir Aldwin and Sir Luthor walk their rounds (10 seconds apart, they had moved 10 to 50
+   units); none of the village's own characters and no neighbour come; the hero walks 40 units down into the square
+   past the village's save point; the editor's top view shows the pieces on the village. scripts/scenarios.py
+   "Village's land": a trace sent into a land world by an enter event has one guardsman, who walks. Not verified: a
+   save and load inside a land world; the land's chests (script groups, which its script would set up) and doors
+   (part 51 brings the ways between worlds); the land's edges where the game would stream in the next world (open
+   now: the user puts invisible walls there); talk with an imported villager.
+27. **Later:** the roadmap of parts 27 to 58 (approved 2026-12-09) is docs/EDITOR-ROADMAP.md.
 
 ## Toward the whole game
 

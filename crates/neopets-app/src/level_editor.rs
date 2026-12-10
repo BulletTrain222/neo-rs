@@ -539,7 +539,7 @@ impl Editor {
 
     fn apply(&self, play: &mut crate::play::Play) {
         let e = self.applied();
-        if play.world.pack == self.pack {
+        if play.edit_pack() == self.pack {
             play.world.apply_edits(&e);
             // A user's world's music follows its setting at once.
             if crate::play::quests::is_user_world(self.pack) {
@@ -1194,7 +1194,8 @@ pub fn editor_keys(
         let asked = asked || std::mem::take(&mut ed.reopen);
         let back = ctrl && keys.just_pressed(KeyCode::KeyP) && ed.played.is_some();
         if (asked || (settings.dev_mode && (back || keys.just_pressed(KeyCode::Insert)))) && in_game {
-            let pack = play.world.pack;
+            // A user's world built on a disc world's land is edited as that user's world (`Play::edit_pack`).
+            let pack = play.edit_pack();
             // The Whinny races mod's racetrack is built in code: it opens as it is, and changes to it aren't saved.
             let racetrack = pack == crate::play::race::RACE_WORLD;
             let (edits, skipped) = if racetrack { (crate::play::race::world_edits(), 0) } else { read(pack) };
@@ -1230,7 +1231,7 @@ pub fn editor_keys(
             // The note about the way back goes after a few seconds; the way back itself when the hero leaves the world
             // or dev mode is turned off.
             ed.hint_left -= time.delta_secs();
-            let gone = ed.played.is_some_and(|(p, _)| p != play.world.pack) || !settings.dev_mode;
+            let gone = ed.played.is_some_and(|(p, _)| p != play.edit_pack()) || !settings.dev_mode;
             if gone {
                 ed.played = None;
             }
@@ -1244,7 +1245,7 @@ pub fn editor_keys(
     }
     // Leaving: Insert, Close, Play (Ctrl+P), dev mode turned off, or the world changed under it.
     let play_now = ed.go_play || (ctrl && keys.just_pressed(KeyCode::KeyP) && !ed.keys_taken());
-    if keys.just_pressed(KeyCode::Insert) || !settings.dev_mode || play.world.pack != ed.pack || ed.leave || play_now {
+    if keys.just_pressed(KeyCode::Insert) || !settings.dev_mode || play.edit_pack() != ed.pack || ed.leave || play_now {
         ed.leave = false;
         ed.go_play = false;
         if ed.show_hidden {
@@ -1258,7 +1259,7 @@ pub fn editor_keys(
         ed.search = None;
         ed.typing = None;
         ed.ev_typing = None;
-        ed.played = if play_now && settings.dev_mode && play.world.pack == ed.pack { dev.free.map(|f| (ed.pack, f)) } else { None };
+        ed.played = if play_now && settings.dev_mode && play.edit_pack() == ed.pack { dev.free.map(|f| (ed.pack, f)) } else { None };
         dev.editor_typing = false;
         dev.editor_no_look = false;
         dev.free = None;
@@ -1693,7 +1694,7 @@ pub(crate) fn add_thing(ed: &mut Editor, play: &mut crate::play::Play, camera: &
     }
     let id = ed.edits.next_id();
     ed.change(play, |e| {
-        e.pieces.insert(id, Piece::Added(Added { thing, place, hidden: false, walks: None, emerge: None, solid: neopets_sim::level_edit::Collide::Own }));
+        e.pieces.insert(id, Piece::Added(Added { thing, place, hidden: false, walks: None, emerge: None, own: false, solid: neopets_sim::level_edit::Collide::Own }));
     });
     ed.pick_only(Sel::Piece(id));
     ed.say(format!("{name} added ({id})"));
@@ -2390,6 +2391,47 @@ pub(crate) fn new_world(ed: &mut Editor, play: &mut crate::play::Play) {
     info!("New world {pack}; the user's worlds: {}", all.join(", "));
 }
 
+/// A new world of the user's built on the current world's land (docs/EDITOR-ROADMAP.md part 26): `base PACK`, its
+/// start where the hero stands, and, from a world of the disc, the characters and placed items the game has put there
+/// brought in as pieces (`Play::import_pieces`); from one of the user's worlds built on a land, a new one on the same
+/// land with none of them. The hero goes there and the editor opens on it. Returns the new world.
+pub(crate) fn new_land_world(ed: &mut Editor, play: &mut crate::play::Play) -> Option<u32> {
+    use crate::play::quests::{is_user_world, USER_WORLDS, USER_WORLD_COUNT};
+    let base = play.world.pack;
+    if is_user_world(base) {
+        ed.say("Only a world of the game has land to build on: open the editor in one of them");
+        return None;
+    }
+    let Some(pack) = (USER_WORLDS..USER_WORLDS + USER_WORLD_COUNT).find(|p| !path(*p).exists()) else {
+        ed.say("There are a thousand worlds already");
+        return None;
+    };
+    let pieces = if play.world.land_of.is_some() { Vec::new() } else { play.import_pieces() };
+    let edits = land_world_edits(play, pack, base, pieces);
+    if let Err(e) = save(pack, &edits) {
+        ed.say(format!("The new world couldn't be saved: {e}"));
+        return None;
+    }
+    let n = edits.pieces.len();
+    play.enter_user_world(pack, None);
+    ed.reopen = true;
+    ed.say(format!("World {pack} is built on world {base}'s land, with {n} of its characters and items"));
+    info!("New world {pack} on the land of world {base}, {n} pieces brought in");
+    Some(pack)
+}
+
+/// The file of a new world of the user's on world `base`'s land: named after the land's area, its start where the hero
+/// stands, its music the land's, holding `pieces` (numbered from 1).
+pub(crate) fn land_world_edits(play: &crate::play::Play, pack: u32, base: u32, pieces: Vec<Piece>) -> Edits {
+    use crate::play::quests::USER_WORLDS;
+    let area = play.world.map_area.and_then(|m| play.area_name(m)).unwrap_or_else(|| format!("world {base}"));
+    let f = play.player.loco.facing;
+    let yaw = f[0].atan2(f[2]).to_degrees();
+    let start = Place { at: play.player.loco.position(), turn: [(yaw * 10.0).round() / 10.0, 0.0, 0.0], size: [1.0; 3] };
+    let level = NewLevel { name: format!("World {} ({area})", pack - USER_WORLDS + 1), base: Some(base), music: play.world.music.map(|m| m.0), ..NewLevel::default() };
+    Edits { level: Some(level), start: Some(start), pieces: (1u32..).zip(pieces).collect(), ..Edits::default() }
+}
+
 /// The user's worlds that have files, with their names.
 pub(crate) fn user_worlds() -> Vec<(u32, String)> {
     use crate::play::quests::{USER_WORLDS, USER_WORLD_COUNT};
@@ -2455,7 +2497,7 @@ pub(crate) enum DoKind {
 }
 
 impl DoKind {
-    const ALL: [DoKind; 34] = [
+    const ALL: &[DoKind] = &[
         DoKind::Text,
         DoKind::Say,
         DoKind::Show,
@@ -2576,7 +2618,7 @@ impl DoKind {
     }
 
     pub(crate) fn named(word: &str) -> Option<DoKind> {
-        DoKind::ALL.into_iter().find(|k| k.name().replace(' ', "").eq_ignore_ascii_case(word) || (word.eq_ignore_ascii_case("money") && *k == DoKind::Money))
+        DoKind::ALL.iter().copied().find(|k| k.name().replace(' ', "").eq_ignore_ascii_case(word) || (word.eq_ignore_ascii_case("money") && *k == DoKind::Money))
     }
 }
 
@@ -3593,6 +3635,11 @@ pub fn editor_mouse(
             }
             ["solid", "seen"] => toggle_seen(&mut ed, play),
             ["world", "new"] => new_world(&mut ed, play),
+            ["world", "land"] => {
+                if let Some(p) = new_land_world(&mut ed, play) {
+                    println!("script: world {p} is built on the land of world {}", play.world.pack);
+                }
+            }
         ["world", "ground", k] => {
             if let Ok(k) = k.parse::<u32>() {
                 world_change(&mut ed, play, |l, _| l.ground = k % neopets_sim::level_edit::GROUNDS.len() as u32);
@@ -4032,7 +4079,7 @@ pub fn editor_mouse(
         }
         ed.last_apply = now;
         let e = ed.applied();
-        if play.world.pack == ed.pack {
+        if play.edit_pack() == ed.pack {
             play.world.apply_edits(&e);
         }
         // The added characters and items follow (the game is paused).
@@ -4761,7 +4808,7 @@ pub fn editor_script(
         return;
     }
     if let Some((pack, since)) = run.load {
-        let there = play.world.pack == pack && dev.warp.is_none() && play.edit_warp.is_none() && play.edit_go.is_none();
+        let there = play.edit_pack() == pack && dev.warp.is_none() && play.edit_warp.is_none() && play.edit_go.is_none() && play.land_trip.is_none();
         if !there && now - since < 60.0 {
             return;
         }
@@ -4833,6 +4880,13 @@ pub fn editor_script(
         ["sounds"] => {
             for l in play.sounds_report() {
                 println!("script: {l}");
+            }
+        }
+        ["characters"] => {
+            let all = play.characters_here();
+            println!("script: {} characters in world {} ({})", all.len(), play.world.pack, play.added_states());
+            for (name, p, added) in all {
+                println!("script: character \"{name}\" at {:.1} {:.1} {:.1}{}", p[0], p[1], p[2], if added { " (added)" } else { "" });
             }
         }
         ["townsfolk"] => {

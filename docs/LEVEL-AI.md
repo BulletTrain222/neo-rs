@@ -20,6 +20,11 @@ and play it. Nothing here needs the mouse. This guide is complete: every kind of
 6. **Play it**: write a script (below) that opens the world, plays it, presses buttons and takes pictures:
    `neopets-app --level-script private/shots/try.txt`. Add `--show` to watch it in a window.
 
+To build on the game's own land instead of a flat floor: `neopets-app --level-import 1023` makes a new world of
+yours on world 1023's land (Meridell Village here: `--level-catalog world` lists the disc's worlds), with the
+characters and items the game puts there written into its file as pieces, and prints its number and file. Its
+pieces are yours to move, change or delete like any other.
+
 While the editor is open in the game, it reads the file again whenever the file changes, so a person can watch
 what you write. The editor writes the file itself when someone changes the level in it (in its own order and
 without `#` comments).
@@ -55,6 +60,13 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
 - `haze PACK`, or `haze R G B STRENGTH [depth D] [tint R G B STRENGTH]`: the world's haze, as disc world PACK has it
   (`--level-catalog haze`) or your own (see the `haze` action).
 - `start at X Y Z turn YAW 0 0`: where the hero arrives.
+- `base PACK`: the world is built on disc world PACK's land instead of a flat floor: its ground, buildings, scenery,
+  floors and walls, the ways its characters walk, its plants, lights, sky, haze, save points and breakables.
+  None of its characters, scripts, items or doors come with it (`--level-import` writes its characters and items
+  into the file as pieces), and the worlds next to it aren't joined on, so put invisible walls across its ways
+  out. On a land, `ground`, `sky`, `light` and `haze` are the land's own (the lines are kept but do nothing);
+  `music` still chooses the music. Hills and ground paint are made only on a flat floor (`--level-check` warns);
+  cuts cut the land's floors and walls; places aren't held to the floor's 600 each way.
 
 ### A disc world's own things
 
@@ -84,11 +96,13 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
   RADIUS (0.5 to 60) of the point X Z and no wider than twice RADIUS: a whole tree (its trunk, branches and every leaf
   layer), a rock with its moss. `at` puts the bottom of the lowest piece. A piece that fades at its edges (a leaf
   fringe, the soft shadow under a canopy) is blended as in its own world.
-- `add ID character REGION RECORD at ... turn ... [walks PATH] [emerge D] [hide]`: a character from the disc with the
-  game's own behaviour: townsfolk stand and talk, enemies fight. `walks PATH` walks it along path PATH. `emerge D`
+- `add ID character REGION RECORD at ... turn ... [walks PATH] [emerge D] [own] [hide]`: a character from the disc with
+  the game's own behaviour: townsfolk stand and talk, enemies fight. `walks PATH` walks it along path PATH. `emerge D`
   (an enemy, not with `walks`): it waits hidden under the ground and comes up the game's way as the hero comes
   within D (1 to 50); one with no hiding animations stands instead (`anims ID` in a test script lists them: 9 and
-  10, or 128 to 131 and 133 to 136).
+  10, or 128 to 131 and 133 to 136). `own`: it acts as the game placed it in its own world, keeping its record's own
+  behaviour (a guard's round, a villager's wander on the land's walking ways), talk, alarm and drop; without it, it
+  stands where it is put. `--level-import` writes `own` for the characters it brings.
 - `add ID item ITEM at ...`: an item lying on the ground; the hero picks it up. Some items look the same in every
   world (potions, weapons, money, food, most neggs and motes: `--level-catalog item every`); the others are a world's
   own and aren't seen in the user's worlds (`--level-check` warns), though `give`, `take` and tests use any item.
@@ -341,7 +355,8 @@ ends a moment after the last command (or at `quit`). Pictures are PNG files; lin
 
 - `world open N`: the user's world N, opened in the editor. `world warp N [ENTRY]`: world N of the disc (before
   `editor`). `editor`: opens the editor in the world the hero is in. `world new`: a new user's world (in the
-  editor).
+  editor). `world land` (in the editor, in a world of the disc): a new user's world built on its land, with its
+  characters and items brought in (as `--level-import`), opened.
 - `play`: closes the editor and plays (the game carries on where it is: in a world just opened, the hero is at
   its start, and its `enter` events run); `editor` goes back to the editor.
 - `view top`, `view all`, `view camera ID`, `view X Y Z X Y Z` (from, to): the editor's view.
@@ -372,6 +387,8 @@ ends a moment after the last command (or at `quit`). Pictures are PNG files; lin
   how it stands.
 - `townsfolk`: prints the current world's own characters, each as `townsfolk "NAME" at X Y Z` (the names
   `talk town` takes; streamed-in characters show here but not in the catalogue).
+- `characters`: prints every character standing in the current world, the added ones too (marked `(added)`), each as
+  `character "NAME" at X Y Z`, after a count of the added pieces by state (to check characters came, and walk).
 - The editor's own (they wait until it is open): `pick ID` picks a piece, `focus` looks at it, `reload` reads the
   file again.
 

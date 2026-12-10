@@ -88,6 +88,42 @@ pub(crate) enum Pane {
     Help,
 }
 
+/// The + menu, in its order: each entry's words and what it makes. A new kind of piece is one more entry here (the menu,
+/// the check that keeps it open while it is clicked, and its hover colour all read this).
+const CREATE_MENU: &[(&str, Hit)] = &[
+    ("Box (a solid)", Hit::CreateBox),
+    ("Ramp (a solid)", Hit::CreateRamp),
+    ("Cylinder (a solid)", Hit::CreateCylinder),
+    ("Steps (a solid)", Hit::CreateSteps),
+    ("Invisible wall", Hit::CreateWall),
+    ("Save point", Hit::CreateSave),
+    ("Door", Hit::CreateDoor),
+    ("Chest", Hit::CreateChest),
+    ("Breakable", Hit::CreateBreak),
+    ("Hill", Hit::CreateHill),
+    ("Cliff, cave or tunnel", Hit::CreateRock),
+    ("Ground paint", Hit::CreatePaint),
+    ("Water", Hit::CreateWater),
+    ("Cut out floors and walls", Hit::CreateCut),
+    ("Boss fight", Hit::CreateBoss),
+    ("Lamp", Hit::CreateLamp),
+    ("Haze zone", Hit::CreateHazeZone),
+    ("Falls", Hit::CreateFall),
+    ("Camera", Hit::CreateCamera),
+    ("Walking path", Hit::CreatePath),
+    ("Event area (box)", Hit::CreateEventBox),
+    ("Event area (cylinder)", Hit::CreateEventCylinder),
+    ("Event (talk, pickup, ...)", Hit::CreateEventWhen),
+    ("Entry point", Hit::CreatePoint),
+    ("New world", Hit::CreateWorld),
+    ("New world on this land", Hit::CreateLand),
+];
+
+/// Whether a hit is an entry of the + menu.
+fn in_create_menu(h: Hit) -> bool {
+    CREATE_MENU.iter().any(|(_, m)| *m == h)
+}
+
 /// A part of the panels the mouse can click.
 #[derive(Component, Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Hit {
@@ -136,6 +172,9 @@ pub(crate) enum Hit {
     /// The + menu's new world; the World section's name, ground, sky and start buttons (a user's own world, nothing
     /// picked).
     CreateWorld,
+    /// The + menu's new world on the current world's land, with its characters and items (docs/EDITOR-ROADMAP.md part
+    /// 26).
+    CreateLand,
     WorldName,
     WorldGround,
     WorldSky,
@@ -657,7 +696,7 @@ pub(crate) fn spawn(commands: &mut Commands) {
             GlobalZIndex(5020),
         ))
         .with_children(|m| {
-            for (label, hit) in [("Box (a solid)", Hit::CreateBox), ("Ramp (a solid)", Hit::CreateRamp), ("Cylinder (a solid)", Hit::CreateCylinder), ("Steps (a solid)", Hit::CreateSteps), ("Invisible wall", Hit::CreateWall), ("Save point", Hit::CreateSave), ("Door", Hit::CreateDoor), ("Chest", Hit::CreateChest), ("Breakable", Hit::CreateBreak), ("Hill", Hit::CreateHill), ("Cliff, cave or tunnel", Hit::CreateRock), ("Ground paint", Hit::CreatePaint), ("Water", Hit::CreateWater), ("Cut out floors and walls", Hit::CreateCut), ("Boss fight", Hit::CreateBoss), ("Lamp", Hit::CreateLamp), ("Haze zone", Hit::CreateHazeZone), ("Falls", Hit::CreateFall), ("Camera", Hit::CreateCamera), ("Walking path", Hit::CreatePath), ("Event area (box)", Hit::CreateEventBox), ("Event area (cylinder)", Hit::CreateEventCylinder), ("Event (talk, pickup, ...)", Hit::CreateEventWhen), ("Entry point", Hit::CreatePoint), ("New world", Hit::CreateWorld)] {
+            for &(label, hit) in CREATE_MENU {
                 m.spawn((Node { height: px(ROW_H), padding: UiRect::horizontal(px(8)), align_items: AlignItems::Center, ..default() }, BackgroundColor(Color::NONE), hit)).with_children(|r| {
                     r.spawn((Text::new(label), font(12.0), TextColor(TEXT), TextLayout::no_wrap()));
                 });
@@ -2091,7 +2130,7 @@ pub fn ui_input(
     if ed.search.is_some() && !matches!(hit, Some(Hit::HierSearch | Hit::ProjSearch)) {
         ed.search = None;
     }
-    if !matches!(hit, Some(Hit::Create | Hit::CreateBox | Hit::CreateRamp | Hit::CreateWall | Hit::CreateSave | Hit::CreateDoor | Hit::CreateChest | Hit::CreateBreak | Hit::CreateHill | Hit::CreateWater | Hit::CreateCut | Hit::CreateBoss | Hit::CreateLamp | Hit::CreateHazeZone | Hit::CreateFall | Hit::CreateCamera | Hit::CreatePath | Hit::CreateEventBox | Hit::CreateEventCylinder | Hit::CreateEventWhen | Hit::CreatePoint | Hit::CreateWorld | Hit::CreateCylinder | Hit::CreateSteps | Hit::CreateRock | Hit::CreatePaint | Hit::Pane(Pane::Menu))) {
+    if !matches!(hit, Some(Hit::Create | Hit::Pane(Pane::Menu))) && !hit.is_some_and(in_create_menu) {
         ui.menu = false;
     }
     let Some(hit) = hit else { return };
@@ -2446,7 +2485,14 @@ pub fn ui_input(
             new_world(&mut ed, play);
             ui.menu = false;
         }
+        Hit::CreateLand => {
+            super::new_land_world(&mut ed, play);
+            ui.menu = false;
+        }
         Hit::WorldName => ev_click(&mut ed, play, EvField::WorldName),
+        Hit::WorldGround if ed.edits.level.as_ref().is_some_and(|l| l.base.is_some()) => {
+            ed.say("This world is built on a world of the game: its ground, sky and lights are that world's own");
+        }
         Hit::WorldGround => world_change(&mut ed, play, |l, _| l.ground = (l.ground + 1) % neopets_sim::level_edit::GROUNDS.len() as u32),
         Hit::WorldSky => world_change(&mut ed, play, |l, _| l.sky = l.sky % neopets_sim::level_edit::SKIES + 1),
         Hit::WorldStart => {
@@ -2997,6 +3043,9 @@ pub fn ui_show(
                 Some((EvField::WorldName, text)) => (typing_shown(text), Color::WHITE),
                 _ => (ed.edits.level.as_ref().map_or(String::new(), |l| l.name.clone()), TEXT),
             },
+            Txt::WorldGround if ed.edits.level.as_ref().is_some_and(|l| l.base.is_some()) => {
+                (format!("World {}'s land", ed.edits.level.as_ref().and_then(|l| l.base).unwrap_or(0)), TEXT)
+            }
             Txt::WorldGround => {
                 let g = ed.edits.level.as_ref().map_or(1, |l| l.ground) as usize;
                 let name = neopets_sim::level_edit::GROUNDS.get(g).copied().unwrap_or("stone");
@@ -3361,13 +3410,6 @@ pub fn ui_show(
                     FIELD
                 }
             }
-            Hit::CreateBox | Hit::CreateRamp | Hit::CreateWall | Hit::CreateSave | Hit::CreateDoor | Hit::CreateChest | Hit::CreateBreak | Hit::CreateHill | Hit::CreateWater | Hit::CreateCut | Hit::CreateBoss | Hit::CreateLamp | Hit::CreateHazeZone | Hit::CreateFall | Hit::CreateCamera | Hit::CreatePath | Hit::CreateEventBox | Hit::CreateEventCylinder | Hit::CreateCylinder | Hit::CreateSteps | Hit::CreateRock | Hit::CreatePaint => {
-                if hover {
-                    SELECTED
-                } else {
-                    Color::NONE
-                }
-            }
             Hit::HierSearch => {
                 if ed.search == Some(Search::Hierarchy) {
                     TYPING
@@ -3402,6 +3444,14 @@ pub fn ui_show(
                     Color::srgb(0.2, 0.2, 0.2)
                 } else {
                     FIELD
+                }
+            }
+            // The + menu's entries (`CREATE_MENU`; the ones that are also buttons elsewhere are above).
+            _ => {
+                if hover {
+                    SELECTED
+                } else {
+                    Color::NONE
                 }
             }
         };

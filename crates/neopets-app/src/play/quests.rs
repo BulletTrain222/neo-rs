@@ -86,7 +86,7 @@ impl Play {
 
     /// Whether an event may run now: its tests hold, and a `once ever` event hasn't run in this game.
     fn event_ok(&self, id: u32, e: &Event) -> bool {
-        !(e.once == Once::Ever && self.progress.ran.contains(&(self.world.pack, id))) && e.tests.iter().all(|t| self.test_holds(t))
+        !(e.once == Once::Ever && self.progress.ran.contains(&(self.edit_pack(), id))) && e.tests.iter().all(|t| self.test_holds(t))
     }
 
     /// The events of the current world: those set off since the last tick queue their actions, which run in order
@@ -118,11 +118,11 @@ impl Play {
             for id in ids {
                 let Some(e) = self.world.user_events.get(&id) else { continue };
                 if e.once == Once::Ever {
-                    self.progress.ran.insert((self.world.pack, id));
+                    self.progress.ran.insert((self.edit_pack(), id));
                 }
                 self.event_queue.extend(e.actions.iter().cloned());
                 if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
-                    println!("      EVENT {id} of {} ran on tick {} at {:?}: {:?}", self.world.pack, self.ticks, feet, e.actions);
+                    println!("      EVENT {id} of {} ran on tick {} at {:?}: {:?}", self.edit_pack(), self.ticks, feet, e.actions);
                 }
             }
         }
@@ -252,7 +252,7 @@ impl Play {
                 self.fight_action(id);
             }
             Do::Go { pack, point } => {
-                if pack == self.world.pack {
+                if pack == self.edit_pack() {
                     self.arrive_point(point);
                 } else {
                     if self.trip_loads(pack) {
@@ -757,25 +757,115 @@ impl Play {
     /// Go to one of the user's own worlds (a flat world of its own, `enter_flat`), keeping the game (story flags,
     /// items, Neopoints, quests): at entry point `point` when there is one, else at its start.
     pub fn enter_user_world(&mut self, pack: u32, point: Option<u32>) {
+        // One built on a disc world's land (`base PACK`): main.rs loads that land (`LandTrip`), then `enter_land`.
+        if let Some(base) = crate::level_editor::stored(pack).level.as_ref().and_then(|l| l.base) {
+            self.land_trip = Some(LandTrip { user: pack, base, point, at: None });
+            return;
+        }
         self.enter_flat(pack);
         if let Some(p) = point {
             self.arrive_point(p);
         }
     }
 
+    /// The current disc world's characters and placed items as pieces of one of the user's worlds built on its land
+    /// (`base PACK`, docs/EDITOR-ROADMAP.md part 26): each character the game has put here and shown (its region
+    /// record, where it stands and its facing, acting as the game placed it: `own`) and each item lying here for good
+    /// (not a shop's). Its save points and breakables, and the land itself, come with the land.
+    pub fn import_pieces(&self) -> Vec<le::Piece> {
+        let pack = self.world.pack;
+        let mut out = Vec::new();
+        let yaw = |f: [f32; 3]| wrap_yaw(f[0].atan2(f[2]).to_degrees());
+        for c in self.characters.iter().filter(|c| c.pack == pack && c.dying.is_none() && !c.inactive && !c.deactivated) {
+            let region = match c.slot {
+                super::EMBEDDED_SLOT | super::REBIND_SLOT => Some(pack),
+                s if s < super::GLADE_SLOT => self.slot_regions.get(&(pack, s)).copied(),
+                _ => None,
+            };
+            let (Some(region), Ok(ordinal)) = (region, u32::try_from(c.ordinal)) else { continue };
+            let place = le::Place { at: c.position, turn: [yaw(c.facing), 0.0, 0.0], size: [1.0; 3] };
+            out.push(le::Piece::Added(le::Added { thing: le::Thing::Character { region, ordinal }, place, hidden: false, walks: None, emerge: None, solid: le::Collide::Own, own: true }));
+        }
+        if let Some(pool) = self.pools.get(&pack) {
+            for it in pool.slots.iter().flatten().filter(|i| i.lifetime.is_infinite() && i.price == 0 && !i.reserved) {
+                let place = le::Place { at: it.position, turn: [yaw(it.direction), 0.0, 0.0], size: [1.0; 3] };
+                out.push(le::Piece::Added(le::Added { thing: le::Thing::Item { id: u32::from(it.id) }, place, hidden: false, walks: None, emerge: None, solid: le::Collide::Own, own: false }));
+            }
+        }
+        out
+    }
+
+    /// The added pieces of the current world by state (the script's `characters`): wanted, waiting for their region,
+    /// here, gone.
+    pub fn added_states(&self) -> String {
+        let pack = self.world.pack;
+        let (mut waiting, mut here, mut gone) = (0, 0, 0);
+        for (_, s) in self.added_here.iter().filter(|(k, _)| k.0 == pack) {
+            match s {
+                AddedState::Waiting(..) => waiting += 1,
+                AddedState::Here(..) => here += 1,
+                _ => gone += 1,
+            }
+        }
+        format!("{} added, {waiting} waiting, {here} here, {gone} gone, tick {}", self.world.added.len(), self.ticks)
+    }
+
+    /// Every character of the current world that stands shown (the script's `characters`): its name, where it stands,
+    /// and whether the user added it.
+    pub fn characters_here(&self) -> Vec<(String, [f32; 3], bool)> {
+        let pack = self.world.pack;
+        let added: std::collections::BTreeSet<u64> = self.added_here.iter().filter(|(k, _)| k.0 == pack).filter_map(|(_, s)| if let AddedState::Here(_, h, _) = s { Some(*h) } else { None }).collect();
+        self.characters.iter().filter(|c| c.pack == pack && c.dying.is_none() && !c.inactive).map(|c| (c.name.clone(), c.position, added.contains(&c.id))).collect()
+    }
+
+    /// The user's world `user` put on the land this world was loaded as (`Play::load_land`): its file's pieces and
+    /// events, its start (else the land's own entry record 0) and music, then the hero at a point of it, at a saved
+    /// place, or at its start. Nothing of the land's own is left running: no characters, threads or queued events.
+    pub fn enter_land(&mut self, user: u32, point: Option<u32>, at: Option<([f32; 3], f32)>) {
+        let edits = crate::level_editor::stored(user);
+        self.world.land_of = Some(user);
+        self.world.apply_edits(&edits);
+        if let Some(start) = edits.start {
+            let f = start.axes()[2];
+            self.world.entries.insert(0, (start.at, [f[0], 0.0, f[2]]));
+            self.world.entries.truncate(1);
+        }
+        if let Some(key) = edits.level.as_ref().and_then(|l| l.music) {
+            self.world.music = Some((key, 0));
+        }
+        self.threads.clear();
+        self.characters.clear();
+        self.added_here.clear();
+        self.event_queue.clear();
+        self.event_wait = 0;
+        match (point, at) {
+            (_, Some((p, yaw))) => {
+                let r = yaw.to_radians();
+                self.arrive_at(p, [r.sin(), 0.0, r.cos()]);
+            }
+            (Some(p), None) if self.arrive_point(p) => {}
+            _ => self.arrive_entry(0),
+        }
+    }
+
     /// Where the hero is, when it's one of the user's worlds (kept with a save, which names only the disc's worlds).
     pub fn user_world_place(&self) -> Option<(u32, [f32; 3], f32)> {
-        if !is_user_world(self.world.pack) {
+        let pack = self.edit_pack();
+        if !is_user_world(pack) {
             return None;
         }
         let (p, f) = (self.player.loco.position(), self.player.loco.facing);
-        Some((self.world.pack, p, f[0].atan2(f[2]).to_degrees()))
+        Some((pack, p, f[0].atan2(f[2]).to_degrees()))
     }
 
     /// A loaded game that was saved in one of the user's worlds goes back there, to the saved place.
     pub fn return_to_user_world(&mut self) {
         let Some((pack, at, yaw)) = self.progress.world else { return };
         if !is_user_world(pack) || (pack != super::race::RACE_WORLD && !crate::level_editor::path(pack).exists()) {
+            return;
+        }
+        if let Some(base) = crate::level_editor::stored(pack).level.as_ref().and_then(|l| l.base) {
+            self.land_trip = Some(LandTrip { user: pack, base, point: None, at: Some((at, yaw)) });
             return;
         }
         self.enter_flat(pack);
@@ -807,6 +897,22 @@ const DOOR_FADE_IN: u32 = 5;
 /// from the request to the load (its 0.1 s timer, about the 7th accumulation).
 const LOAD_FADE_OUT: u32 = 6;
 const LOAD_GATE: u32 = 7;
+
+/// An angle in degrees put in -180 to 180, rounded to a tenth.
+fn wrap_yaw(d: f32) -> f32 {
+    let d = (d + 180.0).rem_euclid(360.0) - 180.0;
+    (d * 10.0).round() / 10.0
+}
+
+/// A trip into one of the user's worlds built on a disc world's land (`base PACK`): main.rs loads the land with
+/// `Play::load_land` and calls `enter_land` (an entry point, or a saved place and facing).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LandTrip {
+    pub user: u32,
+    pub base: u32,
+    pub point: Option<u32>,
+    pub at: Option<([f32; 3], f32)>,
+}
 
 /// A trip to another world of the disc under way (`Play::start_load_trip`): the world, the action that goes there
 /// (a `warp` or a `go`), the passes since the request and whether its load has started.
@@ -1390,6 +1496,7 @@ impl Play {
 
     /// Whether a user's chest has been opened (in this visit, or before in the saved game).
     pub fn chest_opened(&self, pack: u32, id: u32) -> bool {
+        let pack = if pack == self.world.pack { self.edit_pack() } else { pack };
         self.chest_open.contains_key(&(pack, id)) || self.progress.ran.contains(&(pack, id))
     }
 
@@ -1415,7 +1522,7 @@ impl Play {
     /// and 186 with camera 1, then the reward from X + 2.2 d flying back along -d, where X and d are the chest's
     /// locator; opened in the saved game. The cameras are the chest's shot (`user_chest_shots`).
     fn user_seal_open(&mut self, id: u32) {
-        let pack = self.world.pack;
+        let pack = self.edit_pack();
         let Some(c) = self.world.user_chests.get(&id).copied() else { return };
         let Some(src) = self.chest_sources.get(&(c.pack, c.group)).cloned().flatten() else { return };
         self.progress.ran.insert((pack, id));
@@ -1446,9 +1553,10 @@ impl Play {
 
     /// The time on a user's chest's open clip: 0 while closed, running from the open, its end once opened.
     pub fn chest_lid_time(&self, pack: u32, id: u32, length: f32) -> f32 {
+        let pack = if pack == self.world.pack { self.edit_pack() } else { pack };
         match self.chest_open.get(&(pack, id)) {
             Some(&start) => (self.ticks.saturating_sub(start) as f32 / 60.0).min(length),
-            None if pack == self.world.pack && self.progress.ran.contains(&(pack, id)) => length,
+            None if pack == self.edit_pack() && self.progress.ran.contains(&(pack, id)) => length,
             None => 0.0,
         }
     }
@@ -1460,7 +1568,7 @@ impl Play {
     /// with the chest's shot: camera 0 at the open and camera 1 a second after the reward (steps 5 and 7;
     /// `user_chest_shots`).
     fn user_chest_step(&mut self) {
-        let pack = self.world.pack;
+        let pack = self.edit_pack();
         self.world.user_cylinders.clear();
         let chests: Vec<(u32, le::Chest)> = self.world.user_chests.iter().map(|(&id, c)| (id, *c)).collect();
         let feet = self.player.loco.position();
@@ -1575,7 +1683,7 @@ impl Play {
     /// game's break routes (SPEC-0048) meet them as any other. Built again when they change, keeping the state of the
     /// unchanged; one broken `once` stays broken in the saved game.
     pub(super) fn user_break_step(&mut self) {
-        let pack = self.world.pack;
+        let pack = self.edit_pack();
         let loaded = |b: &le::Breakable| matches!(self.break_sources.get(&(b.pack, b.index)), Some(Some(_)));
         let mut want: Vec<(u32, le::Breakable)> = self.world.user_breaks.iter().filter(|(_, b)| loaded(b)).map(|(&id, b)| (id, *b)).collect();
         // The seals of sealed chests join them, by their chests' ids.
@@ -1627,7 +1735,7 @@ impl Play {
             self.user_seal_open(id);
             return;
         }
-        let pack = self.world.pack;
+        let pack = self.edit_pack();
         let at = self.world.breakables[i].position();
         if p.once {
             self.progress.ran.insert((pack, id));
@@ -1899,7 +2007,7 @@ impl Play {
     /// hero to the fight (`fight_start`). Not within a boss fight, and not for a boss beaten or hidden.
     fn fight_action(&mut self, id: u32) {
         let Some(b) = self.world.user_bosses.get(&id).copied() else { return };
-        if self.boss_trip.is_some() || self.fight_start.is_some() || self.load_trip.is_some() || self.progress.ran.contains(&(self.world.pack, id)) || self.world.added.get(&id).is_some_and(|a| a.hidden) {
+        if self.boss_trip.is_some() || self.fight_start.is_some() || self.load_trip.is_some() || self.progress.ran.contains(&(self.edit_pack(), id)) || self.world.added.get(&id).is_some_and(|a| a.hidden) {
             return;
         }
         let Some(boss) = boss_fight_of(b.fight) else { return };
@@ -1919,7 +2027,7 @@ impl Play {
         if self.world.user_bosses.is_empty() {
             return;
         }
-        let pack = self.world.pack;
+        let pack = self.edit_pack();
         let p = self.player.loco.position();
         let mut inside = std::collections::BTreeSet::new();
         let bosses: Vec<(u32, le::Boss)> = self.world.user_bosses.iter().map(|(&id, b)| (id, *b)).collect();
@@ -2068,7 +2176,7 @@ impl Play {
         home.state.movie_queue.append(&mut self.state.movie_queue);
         home.fade.fade_in([0; 3], FIGHT_FADE_IN);
         if let Some(won) = t.won {
-            home.progress.ran.insert((home.world.pack, t.piece));
+            home.progress.ran.insert((home.edit_pack(), t.piece));
             if let Some(a) = home.world.added.get_mut(&t.piece) {
                 a.hidden = true;
             }
@@ -2127,7 +2235,7 @@ impl Play {
                 self.diag_scene_report()
             ),
             None => {
-                let pack = self.world.pack;
+                let pack = self.edit_pack();
                 let beaten: Vec<u32> = self.world.user_bosses.keys().copied().filter(|&id| self.progress.ran.contains(&(pack, id))).collect();
                 format!("no boss fight; world {pack} has bosses {:?}, beaten {beaten:?}; {}", self.world.user_bosses.keys().collect::<Vec<_>>(), self.last_boss)
             }

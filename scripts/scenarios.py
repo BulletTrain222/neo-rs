@@ -542,7 +542,26 @@ TEST_LEVELS = {
     'ramp': {90001: 'solid 1 ramp at 0 0 6 size 8 2 10'},
     # A rock of 909's scenery hidden, and a pine moved and turned.
     'scenery': {909: 'scenery 0 494352 0 hide\nscenery 0 1614368 0 at -1797 40 1145 turn 30 0 0'},
+    # A world of the user's on Meridell Village's land (docs/EDITOR-ROADMAP.md part 26) with one of its guardsmen
+    # brought in acting as the game placed him; the village sends the hero there as he arrives.
+    'land': {1023: 'event 1 enter do go 91000 0',
+             91000: 'name "Land"\nbase 1023\nstart at -40 27.5 600\nadd 1 character 1026 3 at -109.8 27.5 540.5 turn -13.9 0 0 own'},
 }
+
+
+def land_guard_walks(out):
+    """After the trip onto the land: one guardsman only (the village's others aren't brought), and he walks."""
+    at = out.find("the user's world 91000 on the land of world 1023")
+    if at < 0:
+        return 'the hero never went to the world on the land'
+    rows = [(int(m.group(1)), float(m.group(2)), float(m.group(3))) for m in re.finditer(r'FACING (\d+) (\S+) (\S+) \S+ clip \S+ world 1023 current 1023', out[at:])]
+    if not rows:
+        return 'no guardsman in the world on the land'
+    ticks = [r[0] for r in rows]
+    if len(ticks) != len(set(ticks)):
+        return 'more than one guardsman in the world on the land'
+    moved = math.hypot(rows[-1][1] - rows[0][1], rows[-1][2] - rows[0][2])
+    return None if moved > 3.0 else f'the guardsman moved {moved:.1f}'
 
 
 def hero_track(out):
@@ -823,6 +842,7 @@ SCENARIOS = [
     ("909: the level editor's saved scenery edits are drawn when the world loads (a piece taken out, one moved)", "this build's own level editor (docs/LEVEL-EDITOR.md; not in the original game)", 0, 909, ['--window', '--pack', '909', '--screenshot-at', '8', '--screenshot', os.path.join('private', 'shots', 'scen_editor.png')], {'NEOPETS_NO_MOVIES': '1', 'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'scenery')}, has(r'scene of 909 drawn with 2 scenery edits \(1 hidden\): 488 parts, 487 on disc')),
     ("909: a New Game from the title opens Lucy's talk box after the intro movies, and Tor walks once it ends (report 355)", 'SPEC-0026 (the movie step runs at the end of the pass that queued it); SPEC-0045 909 Update (the flag-107 talk)', 0, 909, ['--window', '--title', '--screenshot-at', '30', '--screenshot', os.path.join('private', 'shots', 'scen_355.png')], {'NEOPETS_NO_MOVIES': '1', 'NEOPETS_PRESS': 'Enter@10,Enter@13', 'NEOPETS_TRACE_SCENE': '60', 'NEOPETS_DEV_SCRIPT': '1', 'NEOPETS_TRACE_SQUARE': '200,320,440,560,680', 'NEOPETS_TRACE_STICK': '800:87.5,0'}, both(has(r'SCENE tick 120 world 909 .*bars 1\.00->1\.00 cut false dialogue true '), has(r'SCENE tick 960 world 909 .*hero state [34] .*held false .*dialogue false '))),
     ("1096: the Undead Draik's fire and ice breaths each show a charge glow through the windup and then a flame (report 378)", "SPEC-0029 6.5 Beam drawing and Vector B (the charge effect from the windup's second tick); this build's stand-in effects until R-0356 is answered", 2300, 1096, [], {'NEOPETS_TRACE_BOSS': '9', 'NEOPETS_DEV_BOSS_ATTACK': 'fire breath@600,ice breath@1300', **STILL}, both(both(has(r'Undead Draik fire charge glow lit on tick'), has(r'Undead Draik fire breath flame lit')), both(has(r'Undead Draik ice charge glow lit on tick'), has(r'Undead Draik ice breath flame lit')))),
+    ("1023: a world of the user's on Meridell Village's land brings one guardsman, who walks his own round, and none of the village's others (roadmap part 26)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 26; not in the original game)", 1500, 1023, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'land'), 'NEOPETS_TRACE_FACING': 'Guardsman', **STILL}, land_guard_walks),
     ("1023: the racetrack's way in is the house's wooden door, with no flowers along its path and no signpost (reports 367, 368 and 377)", "this build's own Whinny races mod (play/race.rs; not in the original game)", 20, 1023, [], {'NEOPETS_WHINNY_RACES': '1', 'NEOPETS_TRACE_EDITS': '1'}, both(has(r'level edits of 1023: .*scenery near of 1066 3\b'), both(has(r'level edits of 1023: .*scenery piece of 1023 11\b'), lacks(r'level edits of 1023: .*scenery near of 934')))),
     # The racetrack is no disc world, so a trace can't start in it: the hero starts at the way in's door in Meridell
     # and Square takes him through.

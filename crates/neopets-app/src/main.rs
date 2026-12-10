@@ -330,6 +330,9 @@ fn load_game_from(disc: &mut Disc, index: &ArchiveIndex, old: &play::Play, slot:
         play.progress = play::quests::progress_for(&save_file_for(true), slot);
     }
     play.return_to_user_world();
+    if let Some(trip) = play.land_trip.take() {
+        play = land(disc, index, &play, trip)?;
+    }
     Ok(play)
 }
 
@@ -344,6 +347,23 @@ fn load_game_from(disc: &mut Disc, index: &ArchiveIndex, old: &play::Play, slot:
 fn warp(disc: &mut Disc, index: &ArchiveIndex, old: &play::Play, pack: u32) -> Result<play::Play, String> {
     let flags: Vec<u16> = old.state.flags.iter().copied().collect();
     let mut play = play::Play::load_with_flags(disc, index, pack, PLAY_OUTFIT, &flags)?;
+    carry_over(old, &mut play);
+    Ok(play)
+}
+
+/// A trip into one of the user's worlds built on a disc world's land (`base PACK`, docs/EDITOR-ROADMAP.md part 26):
+/// the land loaded as a warp loads a world (the game carried over), but with no script of its own
+/// (`Play::load_land`), then the user's world put on it (`enter_land`).
+fn land(disc: &mut Disc, index: &ArchiveIndex, old: &play::Play, trip: play::quests::LandTrip) -> Result<play::Play, String> {
+    let flags: Vec<u16> = old.state.flags.iter().copied().collect();
+    let mut play = play::Play::load_land(disc, index, trip.base, PLAY_OUTFIT, &flags, trip.user)?;
+    carry_over(old, &mut play);
+    play.enter_land(trip.user, trip.point, trip.at);
+    Ok(play)
+}
+
+/// The game carried from one world's Play to the next one's (a warp or a land trip).
+fn carry_over(old: &play::Play, play: &mut play::Play) {
     let s = &old.state;
     play.state.items = s.items.clone();
     play.state.neopoints = s.neopoints;
@@ -363,7 +383,6 @@ fn warp(disc: &mut Disc, index: &ArchiveIndex, old: &play::Play, pack: u32) -> R
     play.options = old.options;
     play.cheats = old.cheats;
     play.progress = old.progress.clone();
-    Ok(play)
 }
 
 /// Developer menu boss fight: a new game in the boss's world with its start flags (the stage
@@ -3126,6 +3145,19 @@ fn step_sim(
                     }
                 }
                 info!("Boss fight over: back in {}", play.play.world.pack);
+            }
+        }
+        if let (Some(trip), Some(archive)) = (play.play.land_trip.take(), archive.as_deref_mut()) {
+            match land(&mut archive.disc, &archive.index, &play.play, trip) {
+                Ok(new) => {
+                    play.play = new;
+                    match archive.disc.reopen() {
+                        Ok(second) => commands.insert_resource(Streamer::start(second, archive.index.clone(), play.play.boot.clone())),
+                        Err(e) => error!("No loader thread, streaming is off: {e}"),
+                    }
+                    info!("The user's world {} on the land of world {}", trip.user, trip.base);
+                }
+                Err(e) => error!("The user's world {} on the land of {} failed: {e}", trip.user, trip.base),
             }
         }
         if let (Some(pack), Some(archive)) = (dev.warp.take(), archive.as_deref_mut()) {
@@ -9167,6 +9199,15 @@ fn play_trace(
             if play::quests::is_user_world(pack) {
                 play.enter_user_world(pack, Some(point));
                 println!("      went through a door to the user's world {pack}, point {point}, on tick {}", play.ticks);
+            }
+        }
+        if let Some(trip) = play.land_trip.take() {
+            match land(&mut archive.disc, &archive.index, &play, trip) {
+                Ok(new) => {
+                    play = new;
+                    println!("      the user's world {} on the land of world {}, on tick {}", trip.user, trip.base, play.ticks);
+                }
+                Err(e) => println!("      the user's world {} on the land of {} failed: {e}", trip.user, trip.base),
             }
         }
         // NEOPETS_TRACE_MOVIES: a trace has no movie player; with this switch the queued movies

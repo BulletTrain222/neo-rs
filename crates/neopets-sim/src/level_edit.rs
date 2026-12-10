@@ -142,6 +142,10 @@ pub struct Added {
     /// What stops the hero at an added model or scenery copy (`solid own|box|off`; a character or an item is always
     /// `Own`).
     pub solid: Collide,
+    /// A character that acts as the game placed it (`own`, docs/EDITOR-ROADMAP.md part 26): its record's own
+    /// behaviour, talk, alarm and drop are kept (an added character otherwise stands, with none of them). What a
+    /// world's import writes for the characters it brings.
+    pub own: bool,
 }
 
 /// What stops the hero at an added model or scenery copy (this build's own setting; the level editor's Inspector
@@ -1174,11 +1178,15 @@ pub struct NewLevel {
     pub light: Option<u32>,
     /// The haze over the world; None for none.
     pub haze: Option<Haze>,
+    /// The disc world whose land this world is built on (`base PACK`, docs/EDITOR-ROADMAP.md part 26): its ground,
+    /// scenery, floors and walls, navigation mesh, placed objects, foliage, sky, lights and music, with none of its
+    /// level script, characters or doors. None: the flat floor of `ground` and `sky`.
+    pub base: Option<u32>,
 }
 
 impl Default for NewLevel {
     fn default() -> Self {
-        NewLevel { name: String::new(), ground: 1, sky: 1, music: None, light: None, haze: None }
+        NewLevel { name: String::new(), ground: 1, sky: 1, music: None, light: None, haze: None, base: None }
     }
 }
 
@@ -1394,6 +1402,9 @@ impl Edits {
             let _ = writeln!(s, "name {}", quote(&level.name));
             let _ = writeln!(s, "ground {}", GROUNDS.get(level.ground as usize).copied().unwrap_or(GROUNDS[0]));
             let _ = writeln!(s, "sky {}", level.sky);
+            if let Some(b) = level.base {
+                let _ = writeln!(s, "base {b}");
+            }
             if let Some(m) = level.music {
                 let _ = writeln!(s, "music {m}");
             }
@@ -1457,6 +1468,9 @@ impl Edits {
                     }
                     if let Some(d) = a.emerge {
                         let _ = write!(s, " emerge {d}");
+                    }
+                    if a.own {
+                        s.push_str(" own");
                     }
                     if a.hidden {
                         s.push_str(" hide");
@@ -1954,6 +1968,11 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
             c.end()?;
             edits.level.get_or_insert_with(NewLevel::default).music = Some(key);
         }
+        "base" => {
+            let pack: u32 = c.number("the disc world whose land it is built on")?;
+            c.end()?;
+            edits.level.get_or_insert_with(NewLevel::default).base = Some(pack);
+        }
         "light" => {
             let pack: u32 = c.number("the disc world whose lights it takes")?;
             c.end()?;
@@ -2079,12 +2098,19 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                         }
                         emerge = Some(d);
                     }
+                    let own = c.peek_bare() == Some("own");
+                    if own {
+                        c.at += 1;
+                        if !matches!(thing, Thing::Character { .. }) {
+                            return Err("only a character acts as the game placed it (own)".into());
+                        }
+                    }
                     let hidden = c.peek_bare() == Some("hide");
                     if hidden {
                         c.at += 1;
                     }
                     c.end()?;
-                    Piece::Added(Added { thing, place, hidden, walks, emerge, solid })
+                    Piece::Added(Added { thing, place, hidden, walks, emerge, solid, own })
                 }
                 "path" => {
                     let w = c.bare("a path's look")?;
@@ -3452,7 +3478,7 @@ pub fn push_out_sideways(p: &mut Vec3, boxes: &[BoxShape], r: f32, height: f32) 
 pub const USER_FLOOR_HALF: f32 = 600.0;
 
 /// The words that start a piece's line (`KIND ID ...`).
-pub const PIECE_WORDS: [&str; 18] = ["add", "solid", "event", "point", "path", "savepoint", "door", "chest", "breakable", "hill", "water", "camera", "cut", "boss", "lamp", "hazezone", "fall", "paint"];
+pub const PIECE_WORDS: &[&str] = &["add", "solid", "event", "point", "path", "savepoint", "door", "chest", "breakable", "hill", "water", "camera", "cut", "boss", "lamp", "hazezone", "fall", "paint"];
 
 /// A problem `check` finds in a level's file: an error (the line can't be read, or the level won't work as written)
 /// or a warning (it works, but likely not as meant).
@@ -3519,6 +3545,19 @@ pub fn piece_word(p: &Piece) -> &'static str {
 /// whether it is one of the user's. What only the disc knows (its worlds, lines, characters, items, chests) is
 /// for the app to check.
 pub fn check(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>) {
+    let (edits, mut out) = check_inner(text, pack, user_world);
+    // A world built on a disc world's land (`base PACK`).
+    if let Some(b) = edits.level.as_ref().and_then(|l| l.base) {
+        if !user_world {
+            out.push(Problem { line: 1, error: true, message: format!("only one of the user's worlds is built on a disc world's land (base {b}); this is a world of the disc") });
+        }
+    }
+    out.sort_by_key(|p| (p.line, !p.error));
+    (edits, out)
+}
+
+fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>) {
+    let based = user_world && Edits::parse(text).0.level.as_ref().is_some_and(|l| l.base.is_some());
     let (edits, errors) = Edits::parse(text);
     // An id given twice is said below, with the line it was first given on.
     let mut out: Vec<Problem> = errors.into_iter().filter(|e| !e.message.ends_with("is used twice")).map(|e| Problem { line: e.line, error: true, message: e.message }).collect();
@@ -3697,7 +3736,10 @@ pub fn check(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>) {
                 warn(&mut out, id, format!("boss {id} starts only by a fight action (near 0), and no event has fight {id}"))
             }
             Piece::Hill(_) if !user_world => warn(&mut out, id, format!("hill {id} is in a world of the disc; only the user's worlds' ground has hills (it is kept but not made)")),
-            Piece::Cut(_) if user_world => warn(&mut out, id, format!("cut {id} is in your own world, which has no floors or walls of the disc to cut (it is kept but cuts nothing)")),
+            Piece::Hill(_) | Piece::Paint(_) if based => {
+                warn(&mut out, id, format!("{} {id} is in a world built on a disc world's land; only the user's own floor has hills and paint (it is kept but not made)", piece_word(p)))
+            }
+            Piece::Cut(_) if user_world && !based => warn(&mut out, id, format!("cut {id} is in your own world, which has no floors or walls of the disc to cut (it is kept but cuts nothing)")),
             Piece::Lamp(l) if l.off && !events.iter().flat_map(|(_, e)| &e.actions).any(|a| *a == Action::Show(id)) => {
                 warn(&mut out, id, format!("lamp {id} starts off and no event shows it, so it stays off (an action show {id} turns it on)"))
             }
@@ -3719,7 +3761,7 @@ pub fn check(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>) {
             _ => {}
         }
         let at = p.place().at;
-        if user_world && (at[0].abs() > USER_FLOOR_HALF || at[2].abs() > USER_FLOOR_HALF) {
+        if user_world && !based && (at[0].abs() > USER_FLOOR_HALF || at[2].abs() > USER_FLOOR_HALF) {
             warn(&mut out, id, format!("{} {id} at x {} z {} is off the floor (it reaches {USER_FLOOR_HALF} each way from 0 0)", piece_word(p), at[0], at[2]));
         }
     }
@@ -3809,6 +3851,41 @@ event 8 enter do fight 1
     }
 
     #[test]
+    fn a_world_on_a_disc_worlds_land_reads_writes_and_checks() {
+        let text = "neo-rs level 1
+name \"On the village\"
+base 1023
+start at 5 0 5
+add 1 character 1023 4 at 300 0 400 own
+add 2 character 1023 5 at 0 0 0
+hill 3 round at 1 0 1 size 10 2 10
+cut 4 at 900 0 900 size 2 2 2
+";
+        let (edits, errors) = Edits::parse(text);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(edits.level.as_ref().and_then(|l| l.base), Some(1023));
+        assert!(matches!(&edits.pieces[&1], Piece::Added(a) if a.own));
+        assert!(matches!(&edits.pieces[&2], Piece::Added(a) if !a.own));
+        let w = edits.write();
+        assert!(w.contains("base 1023\n"), "{w}");
+        assert!(w.contains("add 1 character 1023 4 at 300 0 400 own\n"), "{w}");
+        assert_eq!(Edits::parse(&w).0, edits);
+        // On a land: no floor's edge, cuts cut its floors, hills aren't made.
+        let (_, problems) = check(text, 91000, true);
+        let said = |p: &str| problems.iter().any(|q| q.message.contains(p));
+        assert!(!said("off the floor"), "{problems:?}");
+        assert!(!said("cut 4"), "{problems:?}");
+        assert!(said("hill 3 is in a world built on a disc world's land"), "{problems:?}");
+        // Only a user's world is built on land; only a character acts as the game placed it.
+        let (_, problems) = check(text, 1023, false);
+        assert!(problems.iter().any(|q| q.error && q.message.contains("only one of the user's worlds")), "{problems:?}");
+        let (_, errors) = Edits::parse("neo-rs level 1\nadd 1 item 98 at 0 0 0 own\n");
+        assert!(!errors.is_empty());
+        let (_, errors) = Edits::parse("neo-rs level 1\nbase\n");
+        assert!(!errors.is_empty());
+    }
+
+    #[test]
     fn the_ai_guide_has_every_kind_of_line() {
         let guide = include_str!("../../../docs/LEVEL-AI.md");
         let has = |w: &str| guide.contains(&format!("`{w}"));
@@ -3816,7 +3893,7 @@ event 8 enter do fight 1
             let w = line.split_whitespace().next().unwrap_or("");
             assert!(has(w), "the guide has no `{w}`");
         }
-        for w in ["boss", "kit", "cut", "emerge", "box", "cylinder", "talk", "talk town", "pickup", "defeat", "locked", "broken", "enter", "when", "timer", "flag", "value", "item", "money", "quest", "once", "after", "camera own", "camera off", "walks", "solid box", "solid off", "invisible", "loop", "key"] {
+        for w in ["boss", "kit", "cut", "emerge", "box", "cylinder", "talk", "talk town", "pickup", "defeat", "locked", "broken", "enter", "when", "timer", "flag", "value", "item", "money", "quest", "once", "after", "camera own", "camera off", "walks", "solid box", "solid off", "invisible", "loop", "key", "base", "own"] {
             assert!(has(w), "the guide has no `{w}`");
         }
         // Each kind of action once, read back: a new kind has to be numbered here (the match has them all), then
@@ -3872,7 +3949,7 @@ event 8 enter do fight 1
             seen.insert(kind(&ev.actions[0]));
             assert!(has(e.split(' ').next().unwrap_or("")), "the guide has no `{e}`");
         }
-        assert_eq!(seen.len(), 34, "an action is missing from the list");
+        assert_eq!(seen.len(), examples.len(), "an action is missing from the list, or two examples are one kind");
     }
 
     #[test]
@@ -4234,7 +4311,7 @@ add 4 scenery 934 near 1 2 5 at 0 0 0 solid box
     fn reads_every_kind_of_line() {
         let (e, errors) = Edits::parse(SAMPLE);
         assert_eq!(errors, vec![]);
-        assert_eq!(e.level, Some(NewLevel { name: "Reed \"field\" west".into(), ground: 2, sky: 3, music: None, light: None, haze: None }));
+        assert_eq!(e.level, Some(NewLevel { name: "Reed \"field\" west".into(), ground: 2, sky: 3, ..NewLevel::default() }));
         assert_eq!(e.start.unwrap().turn, [180.0, 0.0, 0.0]);
         assert_eq!(e.objects[&12].place.unwrap().at, [10.5, 0.0, -3.25]);
         assert!(!e.objects[&12].hidden);
@@ -4249,7 +4326,7 @@ add 4 scenery 934 near 1 2 5 at 0 0 0 solid box
                 place: Place { at: [1.0, 2.0, 3.0], turn: [0.0; 3], size: [2.0; 3] },
                 hidden: false,
                 walks: None,
-                emerge: None,
+                emerge: None, own: false,
                 solid: Collide::Own
             })
         );
@@ -4264,7 +4341,7 @@ add 4 scenery 934 near 1 2 5 at 0 0 0 solid box
             ev.actions,
             vec![Action::Show(2), Action::Flag { flag: 300, on: true }, Action::Text("Look out!\nRun.".into())]
         );
-        assert_eq!(e.pieces[&5], Piece::Added(Added { emerge: None, thing: Thing::Item { id: 98 }, place: Place { at: [1.0, 0.0, 1.0], ..Place::default() }, hidden: false, walks: None, solid: Collide::Own }));
+        assert_eq!(e.pieces[&5], Piece::Added(Added { emerge: None, own: false, thing: Thing::Item { id: 98 }, place: Place { at: [1.0, 0.0, 1.0], ..Place::default() }, hidden: false, walks: None, solid: Collide::Own }));
         assert_eq!(e.pieces[&7], Piece::Save(SavePoint { place: Place { at: [3.0, 0.0, 3.0], ..Place::default() } }));
         assert_eq!(
             e.pieces[&8],
@@ -4616,7 +4693,7 @@ event 11 enter once do flag 742 on
 
     #[test]
     fn a_new_world_reads_back() {
-        let e = Edits { level: Some(NewLevel { name: "Snow Hill".into(), ground: 3, sky: 2, music: None, light: None, haze: None }), start: Some(Place::default()), ..Edits::default() };
+        let e = Edits { level: Some(NewLevel { name: "Snow Hill".into(), ground: 3, sky: 2, ..NewLevel::default() }), start: Some(Place::default()), ..Edits::default() };
         let text = e.write();
         assert!(text.contains("name \"Snow Hill\"\nground snow\nsky 2\nstart\n"), "{text}");
         let (again, errors) = Edits::parse(&text);

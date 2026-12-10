@@ -497,7 +497,7 @@ pub(crate) fn bend_points(points: &[[f32; 3]], k: usize, b: Bend) -> Option<Vec<
 /// A copy of the disc's scenery standing at `at` (its point there at the bottom of its lowest piece), turned `yaw`
 /// and sized `s`.
 fn near_at((pack, point, radius): Near, at: [f32; 3], yaw: f32, s: f32) -> Piece {
-    Piece::Added(le::Added { thing: le::Thing::SceneryNear { pack, at: point, radius }, place: Place { at, turn: [yaw, 0.0, 0.0], size: [s; 3] }, hidden: false, walks: None, emerge: None, solid: le::Collide::Own })
+    Piece::Added(le::Added { thing: le::Thing::SceneryNear { pack, at: point, radius }, place: Place { at, turn: [yaw, 0.0, 0.0], size: [s; 3] }, hidden: false, walks: None, emerge: None, own: false, solid: le::Collide::Own })
 }
 
 /// The same on the racetrack's ground at (x, z), sunk `sink` into it.
@@ -590,7 +590,7 @@ fn plants(pieces: &mut Vec<Piece>, hills: &[le::Hill], track: &Track) {
 
 /// A model added from the disc.
 fn model(at: [f32; 3], yaw: f32, size: [f32; 3], (pack, object): (u32, u32)) -> Piece {
-    Piece::Added(le::Added { thing: le::Thing::Model { pack, object }, place: Place { at, turn: [yaw, 0.0, 0.0], size }, hidden: false, walks: None, emerge: None, solid: le::Collide::Own })
+    Piece::Added(le::Added { thing: le::Thing::Model { pack, object }, place: Place { at, turn: [yaw, 0.0, 0.0], size }, hidden: false, walks: None, emerge: None, own: false, solid: le::Collide::Own })
 }
 
 /// Fence sections along the line `off` out from the centre line, `high` their height scale, and
@@ -654,7 +654,7 @@ fn bookie_at(track: &Track) -> [f32; 2] {
 pub fn world_edits() -> le::Edits {
     let track = Track::new();
     let hills = hills();
-    let mut e = le::Edits { level: Some(le::NewLevel { name: "Whinny Racetrack".into(), ground: 1, sky: 1, music: Some(MUSIC), light: Some(LIGHT), haze: Some(le::Haze::From(FARM_ROAD)) }), ..Default::default() };
+    let mut e = le::Edits { level: Some(le::NewLevel { name: "Whinny Racetrack".into(), ground: 1, sky: 1, music: Some(MUSIC), light: Some(LIGHT), haze: Some(le::Haze::From(FARM_ROAD)), base: None }), ..Default::default() };
     // The hero arrives outside the fence at the line, beside the bookie, facing the track.
     let stand = track.beside(-2.5, FENCE_OUT + 5.5);
     let n = track.outward(-2.5);
@@ -688,7 +688,7 @@ pub fn world_edits() -> le::Edits {
         place: Place { at: [b[0], ground(&hills, b[0], b[1]), b[1]], turn: [yaw_of(nb[0], nb[1]), 0.0, 0.0], size: [1.0; 3] },
         hidden: false,
         walks: None,
-        emerge: None,
+        emerge: None, own: false,
         solid: le::Collide::Own,
     }));
     // The way back: the farm's gate in a short fence out in the field behind the hero's place,
@@ -718,7 +718,7 @@ pub fn add_way_in(pack: u32, e: &mut le::Edits) {
     ];
     for &(leaf, piece, [dx, dy, dz]) in &DOOR_PIECES {
         let place = Place { at: [x + dx, y + dy, z + dz], turn: [0.0; 3], size: [1.0; 3] };
-        v.push(Piece::Added(le::Added { thing: le::Thing::Scenery { pack: MERIDELL, tree: 0, leaf, piece }, place, hidden: false, walks: None, emerge: None, solid: le::Collide::Own }));
+        v.push(Piece::Added(le::Added { thing: le::Thing::Scenery { pack: MERIDELL, tree: 0, leaf, piece }, place, hidden: false, walks: None, emerge: None, own: false, solid: le::Collide::Own }));
     }
     for s in [-1.0f32, 1.0] {
         v.push(near_at(POT, [x + s * 4.5, y, z + 3.2], 0.0, 1.0));
@@ -745,7 +745,8 @@ impl Play {
         ON.store(on, Ordering::Relaxed);
         if on != self.race.was_on {
             self.race.was_on = on;
-            if self.world.pack == MERIDELL {
+            // Not under one of the user's worlds built on the village's land (`base 1023`): its pieces are its own.
+            if self.world.pack == MERIDELL && self.world.land_of.is_none() {
                 self.world.apply_edits(&crate::level_editor::stored(MERIDELL));
             }
         }

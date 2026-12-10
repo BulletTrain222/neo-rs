@@ -161,6 +161,9 @@ pub struct World {
     all_spheres: Vec<(u16, [f32; 3], f32)>,
     /// SetWorldCollisMask's gate word (0 at load).
     pub collis_mask: u16,
+    /// One of the user's worlds built on this disc world's land (`base PACK`, docs/EDITOR-ROADMAP.md part 26): its
+    /// level file applies here, and this world's own level script, characters and doors don't run (`script_pack`).
+    pub land_of: Option<u32>,
     /// The level editor's solids here (docs/LEVEL-EDITOR.md; this build's own feature): their push
     /// boxes, met after the world's own boxes, and the solids whose tops the probe finds.
     pub user_boxes: Vec<BoxShape>,
@@ -415,6 +418,7 @@ impl World {
             user_boxes: Vec::new(),
             user_solids: Vec::new(),
             user_models: Vec::new(),
+            land_of: None,
             added_solids: Vec::new(),
             event_haze: None,
             user_look: None,
@@ -581,6 +585,7 @@ impl World {
             user_boxes: Vec::new(),
             user_solids: Vec::new(),
             user_models: Vec::new(),
+            land_of: None,
             added_solids: Vec::new(),
             event_haze: None,
             user_look: None,
@@ -1155,7 +1160,7 @@ impl World {
         self.user_bosses = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Boss(b) = p { Some((id, *b)) } else { None }).collect();
         for (&id, b) in &self.user_bosses {
             if let Some(thing) = quests::boss_look(b.fight) {
-                self.added.insert(id, neopets_sim::level_edit::Added { thing, place: b.place, hidden: b.hidden, walks: None, emerge: None, solid: neopets_sim::level_edit::Collide::Own });
+                self.added.insert(id, neopets_sim::level_edit::Added { thing, place: b.place, hidden: b.hidden, walks: None, emerge: None, own: false, solid: neopets_sim::level_edit::Collide::Own });
             }
         }
         self.user_level = edits.level.clone();
@@ -2861,6 +2866,8 @@ pub struct Play {
     pub edit_warp: Option<(u32, u32)>,
     /// A `go` action to another world: its pack and entry point (main.rs makes the trip).
     pub edit_go: Option<(u32, u32)>,
+    /// A trip into one of the user's worlds built on a disc world's land (main.rs loads the land, then `enter_land`).
+    pub land_trip: Option<quests::LandTrip>,
     /// Ticks left of a `wait` action.
     event_wait: u32,
     /// A user's door being taken: where it goes and the dark passes so far (play/quests.rs).
@@ -3162,6 +3169,17 @@ impl Play {
     /// As `load_with_flags`, with a loaded slot's items restored before the Inits run
     /// (`restore_items`).
     pub fn load_saved(disc: &mut Disc, index: &ArchiveIndex, pack: u32, outfit: u32, flags: &[u16], slot: Option<&neopets_sim::save::Slot>) -> Result<Self, String> {
+        Self::load_inner(disc, index, pack, outfit, flags, slot, None)
+    }
+
+    /// Disc world `pack` as the land of the user's world `user` (`base PACK`, docs/EDITOR-ROADMAP.md part 26): loaded
+    /// as `load_with_flags` loads it, but its level script never runs (not even its Init), it brings no characters
+    /// and no other world, and its own doors go nowhere. `enter_land` then puts the user's world on it.
+    pub fn load_land(disc: &mut Disc, index: &ArchiveIndex, pack: u32, outfit: u32, flags: &[u16], user: u32) -> Result<Self, String> {
+        Self::load_inner(disc, index, pack, outfit, flags, None, Some(user))
+    }
+
+    fn load_inner(disc: &mut Disc, index: &ArchiveIndex, pack: u32, outfit: u32, flags: &[u16], slot: Option<&neopets_sim::save::Slot>, land: Option<u32>) -> Result<Self, String> {
         let model = crate::archive_view::model(disc, index, outfit)?.ok_or("Outfit has no model")?;
         let hero = crate::archive_view::hero(disc, index, outfit)?.ok_or("Not a hero outfit (504–519)")?;
         // Roberta (outfit 512, her first; which outfit the save selects is not read) waits parked
@@ -3745,6 +3763,7 @@ impl Play {
             event_queue: Default::default(),
             edit_warp: None,
             edit_go: None,
+            land_trip: None,
             event_wait: 0,
             door_trip: None,
             load_trip: None,
@@ -3990,12 +4009,17 @@ impl Play {
         for f in std::env::var("NEOPETS_START_FLAGS").unwrap_or_default().split(',').filter_map(|x| x.trim().parse::<u16>().ok()) {
             play.state.set(f, true);
         }
+        // A land world (`load_land`): no other world, and no script of its own from here on.
+        if let Some(user) = land {
+            play.world.land_of = Some(user);
+            play.other = None;
+        }
         // The resident transition world (T, loaded first) runs its Init at load completion too
         // (SPEC-0026; SPEC-0025 Loading): before, it did not, so the road module of 691 next to
         // the farm never loaded its bandits.
         play.init_other();
         play.before_init();
-        let mut init = level::on_init(play.world.pack, &mut play.state);
+        let mut init = level::on_init(play.script_pack(play.world.pack), &mut play.state);
         init.extend(play.group_setup());
         play.apply(&init);
         play.entity_setup();
@@ -4325,6 +4349,11 @@ impl Play {
     /// tables B and A); a pair with the current pack stops it; otherwise it is streamed into
     /// the other buffer when the buffer rule allows and it is not resident there already.
     fn pending_step(&mut self) {
+        // A land world (`load_land`) streams in none of its neighbours: the user's world is that land alone.
+        if self.world.land_of.is_some() {
+            self.pending_slot = None;
+            return;
+        }
         let p = self.player.loco.position();
         // The pending slot (SetWorldLoadOverRide) stands in for the cell's exit value, and is
         // set back to -1 whatever the step decides.
@@ -4704,7 +4733,7 @@ impl Play {
         self.kills_load(self.world.pack);
         self.init_tick = self.ticks;
         self.before_init();
-        let mut init = level::on_init(self.world.pack, &mut self.state);
+        let mut init = level::on_init(self.script_pack(self.world.pack), &mut self.state);
         init.extend(self.group_setup());
         self.apply_free(&init);
         self.entity_setup();
@@ -4713,7 +4742,7 @@ impl Play {
     /// The module's shared entity-control table (SPEC-0043), set up at its Init.
     fn entity_setup(&mut self) {
         let pack = self.world.pack;
-        let cmds = level::entity_setup(pack, &mut self.state);
+        let cmds = level::entity_setup(self.script_pack(pack), &mut self.state);
         self.entity_commands(pack, cmds);
     }
 
@@ -4807,7 +4836,7 @@ impl Play {
             self.state.switch_levels(self.world.pack);
             self.kills_load(self.world.pack);
             self.before_init();
-            let mut init = level::on_init(self.world.pack, &mut self.state);
+            let mut init = level::on_init(self.script_pack(self.world.pack), &mut self.state);
             if std::env::var_os("NEOPETS_TRACE_BIND").is_some() {
                 println!("      Init of other world {}: {} actions", self.world.pack, init.len());
             }
@@ -4820,6 +4849,21 @@ impl Play {
     }
 
     /// SPEC-0006 Make current: the new world's script runs its activate-world routine.
+    /// The world whose level script runs for `pack`: none for a disc world serving as the land of one of the user's
+    /// worlds (its user pack has no module, so every hook keeps its default), else `pack` itself.
+    pub fn script_pack(&self, pack: u32) -> u32 {
+        match self.world.land_of {
+            Some(user) if pack == self.world.pack => user,
+            _ => pack,
+        }
+    }
+
+    /// The world whose level file applies here and whose events, chests and bosses the save's progress keeps: one of
+    /// the user's worlds built on this disc world's land, else this world.
+    pub fn edit_pack(&self) -> u32 {
+        self.world.land_of.unwrap_or(self.world.pack)
+    }
+
     fn activated(&mut self) {
         // Step 11 (R-0287, answered 2026-11-28): every make-current call clears the door-confirm
         // flag of every hero (every player's in co-op), so a hero placed inside an exit door's
@@ -4837,7 +4881,10 @@ impl Play {
         let pack = self.world.pack;
         if !self.slot_regions.contains_key(&(pack, EMBEDDED_SLOT)) {
             self.slot_regions.insert((pack, EMBEDDED_SLOT), pack);
-            self.region_wanted.push((pack, EMBEDDED_SLOT, pack));
+            // A land world brings none of its characters (the user imports them as pieces).
+            if self.world.land_of.is_none() {
+                self.region_wanted.push((pack, EMBEDDED_SLOT, pack));
+            }
         }
         if self.seen_pack != self.world.pack {
             // The old current world's Exit (its leave step), when it is still resident.
@@ -4849,10 +4896,10 @@ impl Play {
             self.state.last_pack = Some(self.seen_pack).filter(|&p| p != 0);
             self.seen_pack = self.world.pack;
         }
-        let actions = level::on_activate(self.world.pack, &mut self.state);
+        let actions = level::on_activate(self.script_pack(self.world.pack), &mut self.state);
         self.apply_free(&actions);
         // RegisterOnEnterCallback (SPEC-0030 row 255): right after the activate-world callback.
-        let actions = level::on_enter(self.world.pack, &mut self.state);
+        let actions = level::on_enter(self.script_pack(self.world.pack), &mut self.state);
         self.apply_free(&actions);
         // SPEC-0047 Scene start restore.
         match self.pet_pending.scene_start() {
@@ -4929,7 +4976,7 @@ impl Play {
                 // A prompt's answer continues the thread with the routine's answer calls.
                 if let Wait::Choice(routine) = w {
                     let pack = self.threads[i].pack;
-                    let answer = level::on_answer(pack, routine, self.textbox.result == 1, &mut self.state);
+                    let answer = level::on_answer(self.script_pack(pack), routine, self.textbox.result == 1, &mut self.state);
                     for a in answer.into_iter().rev() {
                         self.threads[i].calls.push_front(a);
                     }
@@ -4939,10 +4986,10 @@ impl Play {
             let pack = self.threads[i].pack;
             // The wheel's round step continues this thread with its calls (SPEC-0059).
             if let Action::PlateStep { routine, phase } = a {
-                let (own, other) = level::plate_triggers(pack, routine);
+                let (own, other) = level::plate_triggers(self.script_pack(pack), routine);
                 let read = |t: u16| self.world.records.get(&t).map_or(0, |r| r.state);
                 let (own, other) = (read(own), other.map_or(0, read));
-                for x in level::plate_step(pack, routine, phase, own, other, &mut self.state).into_iter().rev() {
+                for x in level::plate_step(self.script_pack(pack), routine, phase, own, other, &mut self.state).into_iter().rev() {
                     self.threads[i].calls.push_front(x);
                 }
                 continue;
@@ -5736,7 +5783,7 @@ impl Play {
                     c.anim.play(a);
                 }
                 Action::ActorTable { set } => {
-                    let cmds = level::actor_table(pack, set, &mut self.state);
+                    let cmds = level::actor_table(self.script_pack(pack), set, &mut self.state);
                     self.entity_commands(pack, cmds);
                 }
                 Action::ActorActive { entity, on } => {
@@ -6102,7 +6149,7 @@ impl Play {
                             self.world.routines.remove(&t);
                             self.world.group_routes.insert(t, i);
                         }
-                        let init = level::group_init(self.world.pack, kind, &objects);
+                        let init = level::group_init(self.script_pack(self.world.pack), kind, &objects);
                         self.apply(&init);
                     }
                 }
@@ -6751,7 +6798,7 @@ impl Play {
     /// take-or-copy and sold-out rules of section 8.
     fn buy(&mut self, i: usize, it: neopets_sim::items::WorldItem) {
         let pack = self.world.pack;
-        let hook = level::on_buy(pack, it.id, &self.state);
+        let hook = level::on_buy(self.script_pack(pack), it.id, &self.state);
         self.apply(&hook);
         // A buy callback that writes the record's flag word cancels the buy (SPEC-0030 row
         // 260); the hooks here return their line only then.
@@ -6850,7 +6897,7 @@ impl Play {
         let id = neopets_sim::lock::talk_candidate(self.talker, lock_on)?;
         let i = self.characters.iter().position(|c| c.id == id)?;
         let c = &self.characters[i];
-        let routine = level::proximity_routine(c.pack, c.entity?)?;
+        let routine = level::proximity_routine(self.script_pack(c.pack), c.entity?)?;
         let d = if self.talker.is_some_and(|t| t.0 == id) { self.talker?.1 } else { lock_on?.1 };
         Some((i, d, routine))
     }
@@ -6879,7 +6926,7 @@ impl Play {
                     self.state.talk_raw = self.rng.next_u32();
                 }
                 self.state.talk_roll = self.rng.range(1, 3);
-                let actions = level::on_talk(pack, routine, &mut self.state);
+                let actions = level::on_talk(self.script_pack(pack), routine, &mut self.state);
                 self.apply(&actions);
             }
         }
@@ -8296,7 +8343,7 @@ impl Play {
         if step.pushed {
             self.cue(11);
             // SPEC-0031 Block push: with the level's registered area-slot cue.
-            if let Some(cue) = level::block_sound(self.world.pack) {
+            if let Some(cue) = level::block_sound(self.script_pack(self.world.pack)) {
                 self.sound.play(neopets_sim::sound::AREA, cue, neopets_sim::sound::Play::default());
             }
             // The strain voice is not played at the start of 144, the positive side move
@@ -11217,7 +11264,7 @@ impl Play {
         if let Some(e) = entity.filter(|_| self.characters[i].pack == pack) {
             self.state.hit_now.insert(e);
         }
-        let damage = if entity.is_some_and(|e| level::undamageable(pack).contains(&e) || self.state.undamageable_now.contains(&e)) { 0 } else { damage };
+        let damage = if entity.is_some_and(|e| level::undamageable(self.script_pack(pack)).contains(&e) || self.state.undamageable_now.contains(&e)) { 0 } else { damage };
         let Some(c) = self.characters.get_mut(i) else { return };
         {
             if let Some(e) = c.enemy.as_mut() {
@@ -12507,7 +12554,7 @@ impl Play {
         // SPEC-0006 streaming: the embedded block keeps its records and binds the nearest
         // eligible ones up to its cap, every tick (`stream_step`); NEOPETS_NO_STREAM binds them
         // all at load as before (diagnostic).
-        if (slot == EMBEDDED_SLOT || level::slot_streams(pack)) && !rebind && std::env::var_os("NEOPETS_NO_STREAM").is_none() {
+        if (slot == EMBEDDED_SLOT || level::slot_streams(self.script_pack(pack))) && !rebind && std::env::var_os("NEOPETS_NO_STREAM").is_none() {
             let mut recs = Vec::new();
             for (pl, model, anim, row, tuning) in loaded {
                 if pl.summon {
@@ -12537,7 +12584,7 @@ impl Play {
             }
             // The pack's AI-player activate callback refuses some embedded records.
             // A forced bind ignores it (SPEC-0054 Activation).
-            if slot == EMBEDDED_SLOT && !rebind && level::admits(pack, pl.ordinal, &self.state) == Some(false) {
+            if slot == EMBEDDED_SLOT && !rebind && level::admits(self.script_pack(pack), pl.ordinal, &self.state) == Some(false) {
                 continue;
             }
             // SPEC-0006 Kill memory: a record whose bit is set is never bound again (a row with the
@@ -12614,7 +12661,7 @@ impl Play {
         }
         let live_type = self.petpet.as_ref().map(|p| p.type_id);
         let eligible = |i: usize, r: &StreamRec| {
-            if !free[i] || (slot == EMBEDDED_SLOT && level::admits(pack, r.pl.ordinal, &self.state) == Some(false)) {
+            if !free[i] || (slot == EMBEDDED_SLOT && level::admits(self.script_pack(pack), r.pl.ordinal, &self.state) == Some(false)) {
                 return false;
             }
             let entity = self.entity_of(pack, region, r.pl.ordinal);
@@ -14014,7 +14061,7 @@ impl Play {
         // callback.
         let mut firers: HashMap<u16, usize> = HashMap::new();
         let pack = self.world.pack;
-        for &e in level::collide_entities(pack) {
+        for &e in level::collide_entities(self.script_pack(pack)) {
             let Some(c) = self.characters.iter().find(|c| c.pack == pack && c.entity == Some(e) && !c.inactive && c.dying.is_none()) else { continue };
             for v in self.world.volumes.iter().filter(|v| v.touches(c.position)) {
                 let i = record(v.index);
@@ -14032,7 +14079,7 @@ impl Play {
         // every body let Seradar, seated at the centre of trigger 8 and inside trigger 9, start
         // movie 21 the moment the rest set flag 236 (user report 107). NEOPETS_ACTOR_TRIGGERS
         // brings back the any-body reading (diagnostic).
-        let any_actor = if std::env::var_os("NEOPETS_ACTOR_TRIGGERS").is_some() { level::actor_triggers(pack) } else { &[] };
+        let any_actor = if std::env::var_os("NEOPETS_ACTOR_TRIGGERS").is_some() { level::actor_triggers(self.script_pack(pack)) } else { &[] };
         if !any_actor.is_empty() {
             let bodies: Vec<[f32; 3]> = self.characters.iter().filter(|c| c.pack == pack && !c.inactive && c.dying.is_none()).map(|c| c.position).collect();
             for v in self.world.volumes.iter().filter(|v| any_actor.contains(&v.index)) {
@@ -14128,7 +14175,7 @@ impl Play {
                 let Some(g) = self.world.groups.get(gi) else { continue };
                 let objects: Vec<usize> = g.objects.iter().filter_map(|&o| usize::try_from(o).ok()).collect();
                 let call = level::TriggerCall { index: i, state: rec.state, object: rec.object, square, block: rec.block };
-                let out = level::group_run(self.world.pack, g.kind, call, &objects);
+                let out = level::group_run(self.script_pack(self.world.pack), g.kind, call, &objects);
                 self.apply(&out);
                 continue;
             }
@@ -14145,7 +14192,7 @@ impl Play {
                 self.state.trigger_raw = self.rng.next_u32();
             }
             self.state.trigger_firer = firers.get(&i).copied();
-            let out = level::on_trigger(self.world.pack, routine, call, &mut self.state);
+            let out = level::on_trigger(self.script_pack(self.world.pack), routine, call, &mut self.state);
             self.state.trigger_firer = None;
             if out.prompt.is_some() && self.door_prompt.is_none() && !self.talk_prompt {
                 self.door_prompt = out.prompt;
@@ -14192,7 +14239,7 @@ impl Play {
             }
             let call = level::TriggerCall { index: k, state: rec.state, object: rec.object, square, block: -1 };
             self.state.talking = self.dialogue_open;
-            let out = level::on_trigger(pack, routine, call, &mut self.state);
+            let out = level::on_trigger(self.script_pack(pack), routine, call, &mut self.state);
             if out.prompt.is_some() && self.door_prompt.is_none() && !self.talk_prompt {
                 self.door_prompt = out.prompt;
             }
@@ -14706,7 +14753,7 @@ impl Play {
         let p = self.player.loco.position();
         let n = self.world.touched_door(p)?;
         if self.world.scripted_doors {
-            return match level::teleport_context(self.world.pack, n) {
+            return match level::teleport_context(self.script_pack(self.world.pack), n) {
                 None => None,
                 Some(0) => Some(n),
                 Some(c) => {
@@ -14730,7 +14777,7 @@ impl Play {
     /// Take door `n` of the current world now, as the door step does once it fires.
     pub fn take_door(&mut self, n: usize) {
         if self.world.scripted_doors {
-            let actions = level::on_teleport(self.world.pack, n, &mut self.state);
+            let actions = level::on_teleport(self.script_pack(self.world.pack), n, &mut self.state);
             self.apply(&actions);
         } else {
             self.default_door(n);
@@ -14826,7 +14873,7 @@ impl Play {
     }
 
     fn door_step(&mut self) {
-        if self.job.is_some() {
+        if self.job.is_some() || self.world.land_of.is_some() {
             return;
         }
         let p = self.player.loco.position();
@@ -14841,16 +14888,16 @@ impl Play {
             if self.trigger_running(key) {
                 return;
             }
-            match level::teleport_context(self.world.pack, n) {
+            match level::teleport_context(self.script_pack(self.world.pack), n) {
                 None => self.last_door = format!("door {n}: script door of {} not described yet", self.world.pack),
                 Some(0) => {
-                    let actions = level::on_teleport(self.world.pack, n, &mut self.state);
+                    let actions = level::on_teleport(self.script_pack(self.world.pack), n, &mut self.state);
                     self.apply_for(&actions, Some(key));
                 }
                 Some(c) => {
                     self.door_prompt = Some(c);
                     if self.square_now && self.confirm {
-                        let actions = level::on_teleport(self.world.pack, n, &mut self.state);
+                        let actions = level::on_teleport(self.script_pack(self.world.pack), n, &mut self.state);
                         self.apply_for(&actions, Some(key));
                     }
                 }
@@ -15492,7 +15539,7 @@ impl Play {
                     if let Some(&e) = n.get(3) {
                         self.state.trigger_firer = Some(e as usize);
                     }
-                    let out = level::on_trigger(self.world.pack, routine, call, &mut self.state);
+                    let out = level::on_trigger(self.script_pack(self.world.pack), routine, call, &mut self.state);
                     self.state.trigger_firer = was;
                     self.apply(&out.actions);
                 }
@@ -15587,12 +15634,12 @@ impl Play {
             self.state.hero.tick = self.ticks;
             self.state.hero.position = self.player.loco.position();
             self.state.hero.ground_kind = self.player.ground_kind;
-            self.state.watch_dot = level::watching_object(pack).and_then(|o| self.object_matrix(pack, o)).map_or(0.0, |m| {
+            self.state.watch_dot = level::watching_object(self.script_pack(pack)).and_then(|o| self.object_matrix(pack, o)).map_or(0.0, |m| {
                 let (u, d) = (unit([m[8], m[9], m[10]]), unit(sub_v(self.player.loco.position(), [m[12], m[13], m[14]])));
                 u[0] * d[0] + u[1] * d[1] + u[2] * d[2]
             });
             self.state.obj_times = self.world.object_anims.iter().enumerate().map(|(i, a)| (i, a.time)).collect();
-            self.state.anim_locators = level::tracked_locators(pack)
+            self.state.anim_locators = level::tracked_locators(self.script_pack(pack))
                 .iter()
                 .map(|&h| (h, (0..self.world.headers.get(h).and_then(|x| x.as_ref()).map_or(0, |x| x.locators.len())).filter_map(|k| self.anim_locator(pack, h, k, 0)).collect()))
                 .collect();
@@ -15602,7 +15649,7 @@ impl Play {
             }
             self.state.cloak_worn = self.wears_cloak(self.hero_index);
             self.state.hero.hp_fraction = self.player.hero_hp as f32 / self.player.hero_max.max(1) as f32;
-            let actions = if swapping { Vec::new() } else { level::on_update(self.world.pack, &mut self.state, self.dialogue_open) };
+            let actions = if swapping { Vec::new() } else { level::on_update(self.script_pack(self.world.pack), &mut self.state, self.dialogue_open) };
             // NEOPETS_TRACE_WORDS: the current module's words, object 0's time and the hero
             // every 30 ticks.
             if std::env::var_os("NEOPETS_TRACE_WORDS").is_some() && self.ticks % 30 == 0 {
@@ -15619,9 +15666,10 @@ impl Play {
             // The walk-active query: the walk classes 23 to 26 and the path walk of class 35
             // (SPEC-0043 Shared entity-control routine, correction answered 2026-11-28).
             let walking: Vec<usize> = self.characters.iter().filter(|c| c.pack == pack && (c.script_walk.is_some() || c.path_walk.is_some())).filter_map(|c| c.entity).collect();
+            let script = self.script_pack(pack);
             let rng = &mut self.rng;
             if !swapping {
-                let cmds = level::entity_step(pack, &mut self.state, &|e| talking.contains(&e), &|e| walking.contains(&e), &mut |lo, hi| rng.range(lo, hi));
+                let cmds = level::entity_step(script, &mut self.state, &|e| talking.contains(&e), &|e| walking.contains(&e), &mut |lo, hi| rng.range(lo, hi));
                 self.entity_commands(pack, cmds);
             }
         }
@@ -18482,7 +18530,7 @@ impl Play {
         }
         // SPEC-0021 Use-request gate item 2: a registered use hook diverts the use (the item is
         // not used or removed) and starts the hook thread.
-        if let Some(actions) = level::on_hero_use_item(self.world.pack, &mut self.state) {
+        if let Some(actions) = level::on_hero_use_item(self.script_pack(self.world.pack), &mut self.state) {
             self.last_pickup = format!("use of item {id} diverted by the use hook of {} on tick {}", self.world.pack, self.ticks);
             self.apply(&actions);
             return;
@@ -19009,7 +19057,7 @@ impl Play {
             let count = if it.charm { 100 } else { 1 };
             self.party_add(it.id, count);
             self.last_pickup = format!("picked up item {} (held {}) on tick {}", it.id, self.state.items.get(&it.id).copied().unwrap_or(0), self.ticks);
-            let hook = level::on_pickup(pack, it.id, &mut self.state);
+            let hook = level::on_pickup(self.script_pack(pack), it.id, &mut self.state);
             self.apply(&hook);
             // The world-item pickup starts the showcase with quiet 0.
             self.start_showcase(it.id, pack);
@@ -19125,7 +19173,7 @@ impl Play {
             return;
         }
         if self.player.loco.state != hero_states::DEAD {
-            if let Some((skip, actions)) = level::on_hero_death(self.world.pack, self.hero_index, &mut self.state) {
+            if let Some((skip, actions)) = level::on_hero_death(self.script_pack(self.world.pack), self.hero_index, &mut self.state) {
                 self.last_fx = format!("death callback of {} on tick {} (skip {skip})", self.world.pack, self.ticks);
                 self.apply(&actions);
                 if skip {
@@ -23202,6 +23250,7 @@ impl Play {
             .filter(|(_, g)| g.kind == 4)
             .flat_map(|(gi, g)| g.breakables.iter().take(g.breakables.len().saturating_sub(1)).filter_map(move |&m| usize::try_from(m).ok().map(|m| (m, gi))))
             .collect();
+        let script = self.script_pack(pack);
         for (i, b) in self.world.breakables.iter_mut().enumerate() {
             let Some(v) = b.volume else { continue };
             if !matches!(b.state, 1 | 3) || !test(&v) {
@@ -23209,7 +23258,7 @@ impl Play {
             }
             // SPEC-0048 Break routes step 1: a script hook takes the hit: no break and no cue. 1081's
             // handler B (flag 41 clear) on breakable group 0 has no calls.
-            if let Some(mut out) = level::on_breakable(pack, b.script, i, b.state == 1, &mut self.state) {
+            if let Some(mut out) = level::on_breakable(script, b.script, i, b.state == 1, &mut self.state) {
                 hooks.append(&mut out);
                 continue;
             }
@@ -23586,7 +23635,7 @@ impl Play {
         // calls them). The exception is an object whose draw-gate byte is still the disc's 0 (objects 1 to 6 of
         // pack 1298): it draws whatever its state until a script writes the byte. NEOPETS_NO_GATE_ALL shows the
         // untouched objects of the packs outside the old list at rest (diagnostic).
-        let gated = std::env::var_os("NEOPETS_NO_GATE_ALL").is_none() || level::objects_scripted(pack) || (pack == 1217 && neopets_sim::burrows::named(i));
+        let gated = std::env::var_os("NEOPETS_NO_GATE_ALL").is_none() || level::objects_scripted(self.script_pack(pack)) || (pack == 1217 && neopets_sim::burrows::named(i));
         let ungated = !a.scripted && (!gated || obj.gate == 0);
         // AlignAxisToVectorToHero's turned block, until the next pose evaluation.
         if let Some(m) = w.aligned.get(&i).filter(|_| a.visible() || ungated) {
@@ -25521,7 +25570,7 @@ impl Play {
             let call = level::TriggerCall { index: i, state: 2, object: true, square: false, block: -1 };
             let mut dry = self.state.clone();
             dry.talking = self.dialogue_open;
-            let out = level::on_trigger(pack, routine, call, &mut dry);
+            let out = level::on_trigger(self.script_pack(pack), routine, call, &mut dry);
             if !out.actions.is_empty() || out.prompt.is_none() {
                 continue;
             }
@@ -25558,7 +25607,7 @@ impl Play {
             Some(routine) => {
                 let call = level::TriggerCall { index: trigger, state: 2, object: true, square: true, block: -1 };
                 self.state.talking = self.dialogue_open;
-                let out = level::on_trigger(self.world.pack, routine, call, &mut self.state);
+                let out = level::on_trigger(self.script_pack(self.world.pack), routine, call, &mut self.state);
                 if trace {
                     println!("COOPSQUARE tick {}: player 2's trigger {trigger} (routine {routine}) run for player 1 brought to ({:.1}, {:.1}, {:.1}): {:?}", self.ticks, at[0], at[1], at[2], out.actions);
                 }
@@ -27383,11 +27432,16 @@ impl Play {
             pl.position = place.at;
             pl.facing = [f[0], 0.0, f[2]];
             pl.summon = false;
-            pl.ai_code = 0;
-            pl.emerge_distance = 0.0;
-            pl.words = [u32::MAX, 0, 0, 0, 0, 0, 0, 0];
-            pl.alarm = 0xFF;
-            pl.drop = -1;
+            // A character that acts as the game placed it (`own`, a world's import) keeps its record's behaviour, talk,
+            // alarm and drop; the others stand, with none.
+            let own = [&self.world].into_iter().chain(self.other.as_ref()).find(|w| w.pack == pack).and_then(|w| w.added.get(&key.1)).is_some_and(|a| a.own);
+            if !own {
+                pl.ai_code = 0;
+                pl.emerge_distance = 0.0;
+                pl.words = [u32::MAX, 0, 0, 0, 0, 0, 0, 0];
+                pl.alarm = 0xFF;
+                pl.drop = -1;
+            }
             // An enemy given a path patrols along it (its own state 6: it leaves the route to fight, then goes back);
             // the others walk it by `path_walk_step`.
             let path = [&self.world].into_iter().chain(self.other.as_ref()).find(|w| w.pack == pack).and_then(|w| w.user_paths.get(&w.added.get(&key.1)?.walks?)).cloned();
@@ -27859,7 +27913,7 @@ impl Play {
             Command::UseItem(id) => {
                 // SPEC-0021 Use-request gate item 3: the item screen plays the refusal cue for a
                 // diverted use.
-                if level::on_hero_use_item(self.world.pack, &mut self.state.clone()).is_some() {
+                if level::on_hero_use_item(self.script_pack(self.world.pack), &mut self.state.clone()).is_some() {
                     self.cue(0xA2);
                 }
                 // A consumable the dispatch refuses requests cue 0xA2 twice in the pass: the

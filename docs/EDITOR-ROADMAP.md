@@ -1,0 +1,355 @@
+# The level editor roadmap
+
+The user's request of 2026-12-09: "Can we make a super long plan for the editor i want a lot of features in it and
+ai want to be able to recreate most of the game within the editor if I wanted to." They chose all four areas
+(gameplay systems, world building, story tools, the editor's own workflow), and to have the main session build the
+parts one after another rather than helper agents ("just you do it yourself"), without stopping between parts.
+
+This is the checklist. Each part becomes the next numbered part of docs/LEVEL-EDITOR.md when it lands, with its
+STATUS entry; its status line here says when, and what of it waits on an answer (specs/REQUESTS.md).
+
+## How each part is built
+
+1. Read the spec sections it rests on. Where a piece copies a game system it runs that system's own sim code and
+   rules; where the specs don't say how the original does something, a question goes to specs/REQUESTS.md, the rest
+   of the part is built, and what waits is marked. The editor's own features are labelled this build's own.
+2. The format (`neopets-sim/src/level_edit.rs`), the editor (`level_editor.rs`, `editor_ui.rs`, `level_add.rs`), the
+   game (`play/quests.rs`, the view files), the tools (`level_tools.rs`), docs/LEVEL-AI.md.
+3. Unit tests (round trip, checker, the guide test), `--level-check`, hidden-window pictures looked at, a named check
+   in scripts/scenarios.py, Check.cmd.
+4. Docs (STATUS, LEVEL-EDITOR, this file), then a commit. Nothing is pushed unless the user asks.
+
+ISO-only as everywhere: textures, models, effects, sounds and foliage are read from the disc at run time; only what
+the user makes (heightmaps, prefabs, dialogue, levels) is saved, under private/.
+
+## The parts, in order
+
+Each part says what it adds, what it rests on, and how it's checked. "Build's own" means it isn't in the original game. "The user's worlds" are the editor's own worlds (91000 to 91999).
+
+### 26. Worlds built on the game's land, and bringing a disc world's things in (world building)
+Status: built 2026-12-09 (docs/LEVEL-EDITOR.md part 26). The import brings the characters and items; the land's save
+points and breakables come with the land; its chests and doors wait (doors with part 51's ways between worlds).
+
+- **The land.** A new world line, `base PACK`: the user's world uses a disc world's land:
+  - its ground, scenery, floors and walls, and navigation mesh;
+  - its foliage, lights, sky and music.
+  It doesn't bring any of its characters, scripts, items or doors. This gives the user the game's real terrain to build on, and walkers route on its mesh.
+- **The things.** `--level-import PACK`, and Import in the editor: the world's characters, items, chests, breakables, doors and save points are written into the user's world as editable pieces.
+- **Rests on:** SPEC-0006, SPEC-0018 and SPEC-0028, using how the game already loads a world.
+- **Cleanup:** the lists every new piece and action bumps become growable: `PIECE_WORDS` and `DoKind::ALL` slices, the guide test counting its examples, and one `CREATE_MENU` table for the + menu, its close check and its hover check.
+- **Checked by:** a picture of Meridell's land as a user world with its villagers imported; the hero walks it; a walker routes round a house.
+
+### 27. Dialogue trees (story)
+Status: to do.
+
+- **The piece.** A `talk` piece owned by a character: nodes of lines in the user's own words, each with a speaker.
+- **Choices:** Yes/No uses the game's own prompt (SPEC-0022 G7); 3 or 4 choices are this build's own.
+- **What a choice does:** it branches, and it can set flags, values and quests or give items and money. It can also play the line's emote or voice clip (SPEC-0022, tables 7 and 8).
+- **The character's own talk:** the tree replaces what the character normally says.
+- **Editing:** a node panel in the Inspector.
+- **Checked by:** a script that talks, picks each choice, and checks the flag, value or item each one gives.
+
+### 28. Enemy encounters (gameplay)
+Status: to do.
+
+- **Spawners and waves:** a `spawner` piece with counts, delay, an area and a most-alive-at-once (SPEC-0029 B14/B31, summon by key, SetMaxActiveAI).
+- **Per enemy:**
+  - drops (an item or money table);
+  - an alarm group;
+  - "stays dead" kill memory, kept in the save's progress.
+- **New tests:** living count, an enemy's HP.
+- **New trigger:** a wave is cleared.
+- **Checked by:** a trace that clears three waves, gets the drops, leaves and comes back, and the dead stay dead.
+
+### 29. Snapping, grids and transform tools (workflow)
+Status: to do.
+
+- **Grid and snapping:**
+  - a visible grid the user can set the size of;
+  - angle snapping;
+  - drop to the ground.
+- **Arranging:**
+  - align and spread out the selection;
+  - duplicate along a line or into an array;
+  - 90-degree turn keys.
+- **Measuring:** a measuring tool.
+- **Multi-select in the Inspector:** edit the fields the selected pieces share.
+- **Checked by:** pictures with the grid shown, and script moves that land on the grid.
+
+### 30. Shops (gameplay)
+Status: to do.
+
+- **The piece.** A `shop` piece: item placements with prices and stock, using the game's Buy prompt and rules (SPEC-0050, shop.rs).
+- **Options:** a price multiplier, and a shopkeeper character linked to it.
+- **New trigger:** something is bought.
+- **Checked by:** a trace that buys with and without enough Neopoints; the coins and items change.
+
+### 31. Cutscene timeline (story)
+Status: to do.
+
+- **The panel.** A timeline with one track each for actors, the camera, sound, effects and text. Keys on each track, scrubbing, and a preview in the editor. It saves as an event's action list, so the game runs it as now.
+- **New in a cutscene:**
+  - letterbox and screen fades;
+  - camera shake;
+  - cameras that look at an object or character;
+  - hand-keyed camera tracks;
+  - animations under names the user gives them, with a preview of each.
+- **Rests on:** SPEC-0052, SPEC-0027 and SPEC-0030.
+- **Checked by:** pictures at set moments of a three-actor scene.
+
+### 32. Terrain sculpting (world building)
+Status: to do.
+
+- **The user's worlds get real terrain.** A heightmap over the world, with brushes: raise, lower, smooth, flatten and noise. It's saved beside the level file.
+- **The game walks it:** the hero and the ground probe use it, and hills and water sit on it.
+- **Checked by:** pictures of a sculpted valley; the hero walks up and down it, and can't climb a slope that's too steep.
+
+### 33. Prefabs and the clipboard (workflow)
+Status: to do.
+
+- **Prefabs:** save the selection as a prefab, kept in private/prefabs. A Prefabs folder in the Project panel lets the user places one.
+- **The clipboard:** copy and paste between worlds, as level text.
+- **Whole worlds:** export and import a world file.
+- **Checked by:** a script that saves, places and pastes into a second world, and compares the files.
+
+### 34. Hazards and the hero (gameplay)
+Status: to do.
+
+- **Hazard zones:**
+  - damage zones;
+  - poison and fire status zones;
+  - kill volumes;
+  - long falls;
+  - timed vents and swinging hazards.
+  All from SPEC-0057's patterns and status.rs.
+- **New actions:** damage, heal, knockback, lock and unlock control, and a checkpoint (SetHeroStartPos).
+- **New trigger:** the hero died.
+- **Checked by:** traces of each zone's damage and status, and a respawn at the checkpoint.
+
+### 35. Script logic (story)
+Status: to do.
+
+- **In events:**
+  - else branches;
+  - repeat loops;
+  - parallel sequences.
+- **New tests:** alive, HP, position, which hero, random, the time, and a movie played.
+- **Text:** values inside text ("You have {coins}").
+- **New triggers:** leaving an area, a character in an area, a shot or hit on an area.
+- **Checked by:** unit tests of the event runner, and a trace of each.
+
+### 36. Foliage painting (world building)
+Status: to do.
+
+- **The tool.** Paint any disc world's foliage (SPEC-0060 keys and families) with a brush the user sets: density, size range and spacing. Trunks are solid as SPEC-0018 says.
+- **Reuse:** the racetrack's pine code becomes this tool.
+- **Checked by:** pictures of a painted wood; the hero is stopped by the trunks.
+
+### 37. Play-testing and the debug panel (workflow)
+Status: to do.
+
+- **Starting a test:** play from where the camera is, or from a point.
+- **While playing:** fly mode, and god mode toggles.
+- **A debug panel:**
+  - watch flags, values, quests and counters live;
+  - an event log;
+  - fire an event by hand;
+  - reset the world's state.
+- **Checked by:** pictures of the panel during a play-test.
+
+### 38. Placed effects (world building)
+Status: to do.
+
+- **The piece.** An `effect` piece: any of the disc's effects (fire, smoke, sparkles, splashes), looping or once.
+- **New actions:** start, stop and move an effect.
+- **Browsing:** a catalogue with pictures of each effect.
+- **Rests on:** SPEC-0034 and SPEC-0028 §9 (type 39).
+- **Checked by:** pictures of each kind; a trace of start and stop.
+
+### 39. Minigames kit (gameplay)
+Status: to do.
+
+- **The prize wheel** piece (wheel.rs, SPEC-0059 §2).
+- **Time trials:** start and finish gates with the game's countdown HUD (SPEC-0023 §31).
+- **Find games:** hidden items, counted.
+- **Delivery tasks.**
+- **Target practice:** targets that count hits.
+- **Arena waves,** using part 28.
+- **The Whinny race,** as a piece.
+- **Checked by:** a trace of each, from start to prize.
+
+### 40. Ground textures (world building)
+Status: to do.
+
+- **The tool.** Paint any texture from any disc world's ground onto the user's terrain and paint, with soft edges between layers.
+- **Browsing:** a texture catalogue (`--level-catalog texture`).
+- **Checked by:** pictures of blended edges.
+
+### 41. Music and sound (story)
+Status: to do.
+
+- **New actions:** change the music, and play the game's stings.
+- **Music zones.**
+- **Looping sounds:** start and stop them from events.
+- **The sound list:** the user's own names for sounds, and play one in the editor to hear it.
+- **More banks:** sounds from banks other than the main one.
+- **Rests on:** SPEC-0009 and SPEC-0031.
+- **Checked by:** traces of the music changing and sounds starting and stopping; the user listens once by hand.
+
+### 42. Navigation mesh for the user's worlds (world building)
+Status: to do.
+
+- **The mesh.** The user's flat or sculpted world gets a navigation mesh, built when the user saves from:
+  - its floor and terrain;
+  - the user's solids and steps.
+- **What it gives:** townsfolk and enemies route round walls and stand on solids. They also walk over rock and cut floors.
+- **Checked by:** a trace of a walker routing through a maze of solids.
+
+### 43. Hierarchy groups and layers (workflow)
+Status: to do.
+
+- **Groups:** folders of pieces, renamed in place, dragged into groups.
+- **Per item:** lock and hide.
+- **Layers:** show or hide every piece of a kind.
+- **Search:** filter the Hierarchy.
+- **Format:** this adds `group` lines to the level format.
+- **Checked by:** pictures, and a round trip of the format.
+
+### 44. Asset browser, second round (workflow)
+Status: to do.
+
+- **Finding things:**
+  - search across every folder;
+  - filters (solid only, by world);
+  - a recent list.
+- **Seeing them:**
+  - a bigger turning preview when the pointer is over a tile;
+  - a see-through ghost of the thing while it is dragged in.
+- **Placing many:** a stamp mode that keeps placing the same thing.
+- **Checked by:** pictures.
+
+### 45. Moving and animated objects (world building)
+Status: to do.
+
+- **Disc objects' own animations:** play, loop and set time (SPEC-0028 §7.1, PlayAnim/LoopAnim).
+- **Moving models carry the hero,** sideways too (ride.rs).
+- **Moving pieces:** elevators, rotating or swinging platforms, and doors that open on a trigger.
+- **Checked by:** a trace of the hero riding a sliding platform.
+
+### 46. Climbing (world building)
+Status: to do.
+
+- **The pieces:** ladders, climb panels, ledges, grab lines and Rope Gun anchors, on the game's own code (SPEC-0033 §9, §13, §22; ladder.rs, climb.rs, ledge.rs, grab.rs, rope.rs).
+- **Checked by:** a trace of a climb up, a shimmy, and a rope swing across.
+
+### 47. Hero, party and Motes (gameplay)
+Status: to do.
+
+- **New test:** which hero is active.
+- **New actions:**
+  - switch hero, and set the swap mode (SPEC-0053);
+  - equip an item;
+  - set a status;
+  - charge a Mote.
+- **New triggers:** an item is used.
+- **Element gates:** barriers that need a Mote's element.
+- **Checked by:** traces of each.
+
+### 48. Items and treasure (gameplay)
+Status: to do.
+
+- **Buried treasure:** treasure maps and dig sites (SPEC-0051 §10).
+- **Placements:** clover patches, coin bushes and stat-up placements.
+- **Item models everywhere:** an item's model is loaded from its own world, so story items show in the user's worlds.
+- **Pickups that stay picked up,** kept in the save's progress.
+- **Checked by:** a trace of a dig and pickups across visits.
+
+### 49. Quests and the journal (story)
+Status: to do.
+
+- **Quest steps:** objectives with markers.
+- **The journal:** the user's own text in it.
+- **Map markers** for quests.
+- **Rewards.**
+- **A flag browser** with the user's notes on each flag.
+- **Checked by:** pictures of the journal and map; a trace of a three-step quest.
+
+### 50. HUD, signs and books (story)
+Status: to do.
+
+- **On screen:**
+  - the countdown timer;
+  - button prompts;
+  - a boss HP bar for fights in the user's worlds;
+  - screen messages.
+- **Book stations** (SPEC-0035 §6.1).
+- **Signs with the user's own text** (the sign mod, as a piece).
+- **Checked by:** pictures.
+
+### 51. Campaign and the world map (story)
+Status: to do.
+
+- **A campaign:** a set of the user's worlds, with the new game starting in one of them.
+- **Its start:** start items and act setup.
+- **Its end:** a credits roll.
+- **The user's worlds on the map page** (SPEC-0051): an area picture made from a top-down shot of the user's world, icons, and the hero's marker.
+- **Links between worlds:** area exits with the game's fades.
+- **Checked by:** a new game from the title starting in the user's world.
+
+### 52. Skies, lights and water, second round (world building)
+Status: to do.
+
+- **Skies:** any disc world's sky.
+- **Lights:**
+  - the sun's direction and the ambient light;
+  - lights on the ground and models, not only on characters (a known limit today);
+  - light sets per zone.
+- **Water:** looks that flow.
+- **Checked by:** pictures.
+
+### 53. Puzzles (gameplay)
+Status: to do.
+
+- **Movable blocks** (block.rs, SPEC-0048).
+- **Switches:** hit switches and pressure plates.
+- **Reaction objects and fuses.**
+- **Statues that turn.**
+- **Gates** that switches open.
+- **Waiting on:** the game's block puzzles still wait on R-0063, so blocks may land partly. What's waiting gets marked.
+- **Checked by:** traces.
+
+### 54. Petpets (gameplay)
+Status: to do.
+
+- **Wild petpets:** placed, and fed by the game's rule.
+- **New test:** which petpet the hero has.
+- **Shrines** (SPEC-0047).
+- **Checked by:** a trace.
+
+### 55. Bosses, second round (gameplay)
+Status: to do.
+
+- **Test all ten fights.**
+- **New fights:** the Cloud Beast, the Darkest Faerie, Fyora's duel and the arena fighters (SPEC-0010, SPEC-0054, SPEC-0063).
+- **A boss in the user's own world,** where its rules allow.
+- **Checked by:** traces of each fight's win and loss.
+
+### 56. Building kits (world building)
+Status: to do.
+
+- **The kits:** the disc's walls, roofs, fences, stairs and floors, gathered into kits with snap points, so houses and rooms click together. They're solid by their box.
+- **Checked by:** pictures of a house built from a kit; the hero walks inside.
+
+### 57. Co-op and online with edits (workflow)
+Status: to do.
+
+- **The same edits for everyone:** the host's level files go to joiners.
+- **Events for any player,** not only player 1.
+- **Rests on:** docs/MULTIPLAYER.md.
+- **Checked by:** a two-window test.
+
+### 58. Rebuild a world: the check (all)
+Status: to do.
+
+- **The test:** I rebuild one small part of the game end to end, using only the editor: land, townsfolk, a shop, a quest, a cutscene and a fight.
+- **The result:** I list what's still missing, and that list becomes the next roadmap.

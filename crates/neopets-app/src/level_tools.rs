@@ -9,6 +9,8 @@
 //!   with the numbers `add N scenery` copies them by, their sizes and where they stand.
 //! - `--level-script FILE [--show]`: the game run with the editor's script commands, in a hidden window unless
 //!   `--show` (`level_editor::script_plan`).
+//! - `--level-import WORLD [--show]`: a new world of the user's built on a disc world's land, with the characters
+//!   and items the game puts there brought in as pieces; prints its number and file.
 //! - `--level-shot WORLD [top|all|camera ID|X Y Z X Y Z] OUT.png [--show]`: a picture of a world with each piece's
 //!   id written on it.
 
@@ -44,6 +46,7 @@ pub fn run() -> Option<i32> {
         "--level-scenery" => scenery(rest),
         "--level-script" => script(rest),
         "--level-shot" => shot(rest),
+        "--level-import" => import(rest),
         _ => return None,
     })
 }
@@ -181,6 +184,13 @@ impl Catalog {
         for v in self.numbers("line", 2) {
             let c = line_counts.entry(v[0]).or_default();
             *c = (*c).max(v[1] + 1);
+        }
+        // The disc world a user's world is built on (`base PACK`, docs/EDITOR-ROADMAP.md part 26).
+        if let Some(b) = edits.level.as_ref().and_then(|l| l.base) {
+            let disc: BTreeSet<u32> = self.numbers("world", 1).into_iter().map(|v| v[0]).collect();
+            if !disc.contains(&b) {
+                out.push(le::Problem { line: 0, error: true, message: format!("the world is built on world {b}'s land, which isn't a world of the disc (--level-catalog world)") });
+            }
         }
         let mut err = |id: u32, message: String| out.push(le::Problem { line: lines.get(&id).copied().unwrap_or(0), error: true, message });
         // A piece named by its kind and id.
@@ -614,6 +624,37 @@ fn script(rest: &[String]) -> i32 {
             2
         }
     }
+}
+
+/// `--level-import WORLD [--show]`: a new world of the user's built on disc world WORLD's land (`base WORLD`), with the
+/// characters and placed items the game has put there once it is loaded brought in as pieces
+/// (`level_editor::new_land_world`); its number and file printed.
+fn import(rest: &[String]) -> i32 {
+    use crate::play::quests::{is_user_world, USER_WORLDS, USER_WORLD_COUNT};
+    let Some(world) = rest.iter().find(|a| !a.starts_with("--")).and_then(|w| w.parse::<u32>().ok()).filter(|w| !is_user_world(*w)) else {
+        eprintln!("--level-import WORLD [--show] (a world of the disc: --level-catalog world)");
+        return 2;
+    };
+    let Some(pack) = (USER_WORLDS..USER_WORLDS + USER_WORLD_COUNT).find(|p| !path(*p).exists()) else {
+        eprintln!("All {USER_WORLD_COUNT} of the user's worlds are made");
+        return 1;
+    };
+    // The world's characters come as its regions load: a few seconds after the warp.
+    let text = format!("world warp {world}
+wait 10
+editor
+world land
+wait 3
+quit
+");
+    let code = run_script(&text, rest.iter().any(|a| a == "--show"));
+    if !path(pack).exists() {
+        eprintln!("World {world}'s land couldn't be made into a world (did it load?)");
+        return if code == 0 { 1 } else { code };
+    }
+    let edits = crate::level_editor::stored(pack);
+    out!("{pack} {} ({} pieces)", shown(&path(pack)), edits.pieces.len());
+    0
 }
 
 /// `--level-shot WORLD [VIEW...] OUT.png [--show]`: a script that opens the world, writes the ids, sets the view and
