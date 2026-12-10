@@ -44,6 +44,9 @@ const REBIND_SLOT: u8 = 253;
 const DEV_GROUP_SLOT: u8 = 252;
 /// The developer menu's spawned characters: a slot of their own, never replaced by a load.
 const DEV_SPAWN_SLOT: u8 = 251;
+
+/// How many of each healing and magic item the developer menu's give fills the inventory to.
+pub const RESTORATIVE_STACK: u32 = 10;
 /// The developer menu's Whinny: the farm's first herd (909's slot 0 before flag 110), whose
 /// first record of behaviour class 7 is taken (`FIRST_WHINNY`).
 const WHINNY_REGION: u32 = 910;
@@ -29384,6 +29387,43 @@ impl Play {
             p.mp = p.mp_max;
             p.down = false;
         }
+    }
+
+    /// Developer menu: the items whose use heals or refills magic, by the use rule (`use_item_apply`, SPEC-0021
+    /// Consumable effects): a record outside the equipment types (1 to 6) and 17 with a heal percent (stat E) or a
+    /// magic percent (stat F), the two regeneration items (58 and 59) and the Potion of Revival (50); only those of the
+    /// design table's potion and food category (6), so a story item whose record has a magic value (the Raider Boss
+    /// Eye Patch, category 7) is not one.
+    pub fn restoratives(&self) -> Vec<u16> {
+        self.items
+            .items
+            .iter()
+            .filter(|i| matches!(i.id, 50 | 58 | 59) || (!(1..=6).contains(&i.kind) && i.kind != 17 && (i.stats[4] > 0 || i.stats[5] > 0)))
+            .map(|i| i.id)
+            .filter(|&id| self.design.item_category(id) == Some(6) && self.design.item_name(id).is_some())
+            .collect()
+    }
+
+    /// Developer menu: each restorative filled to `RESTORATIVE_STACK` (or its carry limit, where it has one). Returns how
+    /// many kinds there are and how many items were added.
+    pub fn dev_give_restoratives(&mut self) -> (usize, u32) {
+        let ids = self.restoratives();
+        let mut added = 0;
+        for &id in &ids {
+            let limit = self.design.carry_limit(id).unwrap_or(0);
+            let want = if limit == 0 { RESTORATIVE_STACK } else { limit.min(RESTORATIVE_STACK) };
+            let held = self.state.items.entry(id).or_insert(0);
+            added += want.saturating_sub(*held);
+            *held = (*held).max(want);
+        }
+        self.equipment_step();
+        if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+            for &id in &ids {
+                let i = self.items.get(id).copied();
+                println!("      RESTORATIVE item {id} ({}) heal {} magic {} held {}", self.item_label(id), i.map_or(0, |i| i.stats[4]), i.map_or(0, |i| i.stats[5]), self.state.items.get(&id).copied().unwrap_or(0));
+            }
+        }
+        (ids.len(), added)
     }
 
     /// Developer menu: an item's name from the item table, or "(no name)".

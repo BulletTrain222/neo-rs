@@ -289,6 +289,7 @@ enum Entry {
     AimMarker,
     ReedField,
     Spin,
+    Restoratives,
 }
 
 /// The menu's sections and their entries, in display order.
@@ -297,13 +298,13 @@ const SECTIONS: [(&str, &[Entry]); 8] = [
     ("TIME AND CAMERA", &[Entry::Speed, Entry::FreeCam, Entry::ToCamera, Entry::LevelEditor]),
     ("TRAVEL", &[Entry::Warp, Entry::Start, Entry::Extra, Entry::Group, Entry::ReedField]),
     ("DEBUG TOOLS", &[Entry::Report, Entry::Inspector, Entry::Wireframe, Entry::EventLog, Entry::HideHud, Entry::AimMarker]),
-    ("HERO", &[Entry::Heal, Entry::Hero, Entry::Kill, Entry::Spawn, Entry::Whinny, Entry::BossFight, Entry::BossAttack, Entry::CloudBeast]),
+    ("HERO", &[Entry::Heal, Entry::Restoratives, Entry::Hero, Entry::Kill, Entry::Spawn, Entry::Whinny, Entry::BossFight, Entry::BossAttack, Entry::CloudBeast]),
     ("ITEMS AND MONEY", &[Entry::Weapon, Entry::Shield, Entry::Armour, Entry::Item, Entry::Drop, Entry::Motes, Entry::Maps, Entry::Neopoints, Entry::Gallery]),
     ("STORY", &[Entry::Flag]),
     ("COLLISION VIEW", &[Entry::Collision, Entry::CollisionLayer]),
 ];
 
-const ENTRIES: [Entry; 42] = [
+const ENTRIES: [Entry; 43] = [
     Entry::God,
     Entry::Noclip,
     Entry::Swarm,
@@ -327,6 +328,7 @@ const ENTRIES: [Entry; 42] = [
     Entry::HideHud,
     Entry::AimMarker,
     Entry::Heal,
+    Entry::Restoratives,
     Entry::Hero,
     Entry::Kill,
     Entry::Spawn,
@@ -1173,8 +1175,13 @@ pub fn dev_input(keys: Res<ButtonInput<KeyCode>>, gamepads: Query<&Gamepad>, bin
         }
         Entry::Heal => {
             p.dev_heal();
-            "Healed both heroes".into()
+            "Both heroes healed and their magic refilled".into()
         }
+        Entry::Restoratives => match p.dev_give_restoratives() {
+            (0, _) => "No healing or magic items in the item table".into(),
+            (kinds, 0) => format!("Already holding a full stack of all {kinds} healing and magic items"),
+            (kinds, n) => format!("Gave {n} healing and magic items ({kinds} kinds, up to {} of each)", crate::play::RESTORATIVE_STACK),
+        },
         Entry::Motes => {
             for id in 160..=173 {
                 p.give(id);
@@ -1427,7 +1434,8 @@ fn row_text(e: Entry, dev: &DevMenu, p: &crate::play::Play) -> (String, String) 
             (label, target.map_or("-".to_string(), |k| k.to_string()))
         }
         Entry::Start => (format!("Start point ({} here)", p.dev_start_points()), dev.start.to_string()),
-        Entry::Heal => ("Full heal".into(), format!("{}/{} HP", p.player.hero_hp, p.player.hero_max)),
+        Entry::Heal => ("Full heal and magic".into(), format!("{}/{} HP {}/{} MP", p.player.hero_hp, p.player.hero_max, p.player.hero_mp, p.player.hero_mp_max)),
+        Entry::Restoratives => ("Give healing and magic items".into(), String::new()),
         Entry::Hero => (format!("Switch hero  (now {})", if p.hero_index == 0 { "Tor" } else { "Roberta" }), String::new()),
         Entry::Kill => ("Defeat every enemy here".into(), String::new()),
         Entry::Whinny => ("Spawn a Whinny here".into(), String::new()),
