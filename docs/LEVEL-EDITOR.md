@@ -676,7 +676,30 @@ names a piece. `music KEY` (a user's world) is a disc world's music record's key
    and the `alive` test, and nothing back after leaving and returning), a trace of `spawn` and `spawn off`, pictures
    in the editor and in play. Not verified: the alarm group in play; the kill memory through a real save; many
    spawned at once against the game's own limit on active enemies.
-29. **Later:** the roadmap's parts 29 to 58 (approved 2026-12-09) are in docs/EDITOR-ROADMAP.md.
+29. **Snapping, grids and transform tools** (roadmap part 29, built 2026-12-09; this build's own, as Unity's grid
+   snapping, Align and the Inspector's editing of several objects).
+   - **The grid:** the Scene bar's Grid draws one flat at the picked thing's height (else where the view looks), every
+     tenth line brighter; Step goes 0.1, 0.25, 0.5, 1, 2, 5, 10; Snap makes handle moves land the thing's own point
+     on the grid (a move along a turned axis goes whole steps) and turns go in Turns' step (5, 15, 30, 45, 90), with
+     Ctrl letting them go free (with Snap off, Ctrl snaps, as before). New things are placed on the grid while it
+     snaps. Kept in private/level-editor.txt (`grid_step`, `grid_angle`, `grid_snap`, `grid_shown`; the favourites'
+     lines kept); a script's run neither reads nor writes it.
+   - **Keys:** `[` and `]` turn what is picked a quarter round the up axis; M (or the Measure button) measures: two
+     clicks in the view set the ends on the floor or a solid, the line drawn yellow and its length, across the
+     ground and up, in the note.
+   - **Several picked:** the Transform shows `--` where their numbers differ, and a number typed sets it on all of
+     them (each keeps its others). The Inspector's Arrange: Line up X Y Z (each to the first picked's), Space out
+     X Y Z (evenly between the two at the ends, three or more); with one piece picked, Copies `N X Y Z` (N copies in
+     a row, each X Y Z on from the one before, named "NAME (k)"), one undo step each.
+   - **Scripts:** `grid`, `snap`, `angle`, `quarter`, `fields`, `align`, `spread`, `copies`, `measure`, `pick also`,
+     and the mouse (`at`, `down`, `up`) in level scripts too (docs/LEVEL-AI.md).
+   Verified: unit tests (a move landing on the grid along each axis and a turned one, the settings read and written
+   back keeping other lines, the measured text), scripts/scenarios.py "editor grid" (a dragged box landing on whole
+   numbers along x and on the ground plane, a quarter turn, y set on three at once, lined up, spaced out, three
+   copies, a measurement), pictures of the grid, the Arrange section, `--` fields and a measured line. Not verified:
+   the buttons and keys pressed by hand; the settings file written by the buttons (scripts skip it); the grid at
+   large steps far from the picked thing.
+30. **Later:** the roadmap's parts 30 to 58 (approved 2026-12-09) are in docs/EDITOR-ROADMAP.md.
 
 ## Toward the whole game
 

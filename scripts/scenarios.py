@@ -566,7 +566,88 @@ TEST_LEVELS = {
                      'event 5 when once if hp 4 > 0 do set seen 1\n'
                      'event 6 cleared 1 3 do go 91001 0',
               91001: 'name "Hall"\nstart at 0 0 0\nevent 1 enter do go 91000 0'},
+    # Four boxes off the grid for the editor's grid and arranging (docs/EDITOR-ROADMAP.md part 29).
+    'grid': {91000: 'name "Grid"\nstart at 0 0 -12\n'
+                    'solid 1 box at 0.3 0 0.4 size 2 2 2\nsolid 2 box at 4.2 0 1 size 2 2 2\n'
+                    'solid 3 box at 9.7 1 3 size 2 2 2\nsolid 4 box at 2 0 8 size 1 3 1'},
 }
+
+# Level scripts (`--level-script`) the editor's scenarios run, by name.
+EDITOR_SCRIPTS = {
+    'grid': '''world open 91000
+view all
+grid 1
+snap on
+pick 1
+focus
+tool move
+grab x
+down
+move 160 0
+up
+grab py
+down
+move 90 70
+up
+pick 1
+quarter right
+pick 1
+pick 2
+pick also 3
+pick also 1
+fields 1 0
+align z
+pick also 4
+spread x
+pick 4
+copies 3 0 0 2.5
+pick 7
+measure
+at 0.45 0.5
+down
+up
+at 0.6 0.55
+down
+up
+measure say
+''',
+}
+
+
+def places_after(out, act):
+    """Each picked thing's place (at, turn, size) in the editor's log line after action `act`, by piece id, the
+    nth time it came."""
+    found = []
+    for m in re.finditer(r'NEOPETS_EDITOR_TEST: ' + re.escape(act) + r'; picked [^;]*; places (.*)', out):
+        found.append({int(p.group(1)): [[float(v) for v in t.split(',')] for t in (p.group(2), p.group(3), p.group(4))]
+                      for p in re.finditer(r'Piece\((\d+)\) Some\(\(\[([^\]]*)\], \[([^\]]*)\], \[([^\]]*)\]\)\)', m.group(1))})
+    return found
+
+
+def grid_arranged(out):
+    """Moves with the grid on land on it, a quarter turn turns 90, a number typed with several picked sets all of
+    them, Line up and Space out place them, Copies makes a row and the measuring tool measures."""
+    picks = places_after(out, 'pick 1')
+    if len(picks) < 3:
+        return f'the editor log has {len(picks)} "pick 1" lines'
+    at = picks[1][1][0]
+    if at[0] == 0.3 or at[2] == 0.4 or any(abs(v - round(v)) > 1e-4 for v in at):
+        return f'box 1 dragged to {at}, not onto the grid'
+    if picks[2][1][1][0] != 90.0:
+        return f'box 1 turned {picks[2][1][1]} after a quarter turn'
+    al = places_after(out, 'align z')
+    if not al or {p[0][1] for p in al[0].values()} != {0.0} or {p[0][2] for p in al[0].values()} != {1.0}:
+        return f'after fields 1 0 and align z: {al}'
+    sp = places_after(out, 'spread x')
+    xs = sorted(p[0][0] for p in sp[0].values()) if sp else []
+    if len(xs) != 4 or max(abs((xs[i + 1] - xs[i]) - (xs[3] - xs[0]) / 3) for i in range(3)) > 0.02:
+        return f'spread x gave {xs}'
+    c = places_after(out, 'pick 7')
+    if not c or c[0][7][0][2] != 15.5:
+        return f'the third copy is at {c}'
+    if not re.search(r'script: Measured [\d.]+: across the ground', out):
+        return 'nothing measured'
+    return None
 
 
 def land_guard_walks(out):
@@ -904,6 +985,7 @@ SCENARIOS = [
     ("1023: the racetrack's way in is the house's wooden door, with no flowers along its path and no signpost (reports 367, 368 and 377)", "this build's own Whinny races mod (play/race.rs; not in the original game)", 20, 1023, [], {'NEOPETS_WHINNY_RACES': '1', 'NEOPETS_TRACE_EDITS': '1'}, both(has(r'level edits of 1023: .*scenery near of 1066 3\b'), both(has(r'level edits of 1023: .*scenery piece of 1023 11\b'), lacks(r'level edits of 1023: .*scenery near of 934')))),
     # The racetrack is no disc world, so a trace can't start in it: the hero starts at the way in's door in Meridell
     # and Square takes him through.
+    ("editor grid: drags with Snap on land on the grid, a quarter turn, several picked set at once, lined up, spaced out, copied in a row and measured (roadmap part 29)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 29; Unity's grid snapping and Align, not the game's)", 0, 91000, ['--level-script', 'grid'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'grid')}, grid_arranged),
     ("racetrack: a white finish line crosses the track, and every rock is a whole boulder (reports 369, 370 and 371)", "this build's own Whinny races mod (play/race.rs; not in the original game)", 600, 1023, ['--start', '279,323.8,40'], {'NEOPETS_WHINNY_RACES': '1', 'NEOPETS_TRACE_EDITS': '1', 'NEOPETS_TRACE_SQUARE': '120,180,240', **STILL}, both(has(r'level edits of 92000: .*path snow 1\b'), both(has(r'level edits of 92000: .*scenery near of 934 \d{3}'), lacks(r'level edits of 92000: .*scenery piece of')))),
 ]
 
@@ -926,6 +1008,12 @@ def main():
             # 2 s after its --screenshot-at.
             cmd = [exe, '--play'] + [a for a in args if a != '--window']
             env = dict(env, NEOPETS_HIDDEN_WINDOW='1')
+        elif args[:1] == ['--level-script']:
+            # The editor in a hidden window, driven by one of EDITOR_SCRIPTS.
+            path = os.path.join(LEVELS, args[1] + '-script.txt')
+            with open(path, 'w', encoding='utf-8', newline='\n') as f:
+                f.write(EDITOR_SCRIPTS[args[1]])
+            cmd = [exe, '--level-script', path]
         else:
             cmd = [exe, '--play-trace', str(ticks), '--pack', str(pack)] + ([] if '--seed' in args else ['--seed', '1']) + args
         try:

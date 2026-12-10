@@ -462,8 +462,19 @@ ends a moment after the last command (or at `quit`). Pictures are PNG files; lin
   `talk town` takes; streamed-in characters show here but not in the catalogue).
 - `characters`: prints every character standing in the current world, the added ones too (marked `(added)`), each as
   `character "NAME" at X Y Z`, after a count of the added pieces by state (to check characters came, and walk).
-- The editor's own (they wait until it is open): `pick ID` picks a piece, `focus` looks at it, `reload` reads the
-  file again. `talk new` adds a conversation for the picked character; on the picked conversation, `talk add` adds
+- The editor's own (they wait until it is open): `pick ID` picks a piece, `pick also ID` picks another with it (the
+  first stays the main one), `focus` looks at it, `reload` reads the file again.
+- The mouse: `at U V` puts it at that fraction of the window (0 0 the top left), `down` and `up` press and let go
+  of its left button. `tool move|rotate|scale` picks the handles and `grab x|y|z|px|py|pz|all` puts the mouse on
+  one of them; then `down`, `move DX DY` (pixels) and `up` drag it.
+- The grid: `grid STEP` sets the step moves snap to, `grid on|off` draws it or not, `snap on|off` makes moves and
+  turns snap without Ctrl, `angle A` sets the turns' step (a script's grid starts at step 1, turns 15, off; it
+  never changes the user's own settings). `quarter left|right` turns the picked a quarter round (the `[` and `]`
+  keys). `fields K V` sets number K (0 to 8: position x y z, rotation, scale) to V on everything picked.
+  `align x|y|z` lines the picked up with the main one; `spread x|y|z` spaces them evenly between the two at the
+  ends (three or more); `copies N X Y Z` makes N copies of the picked piece, each X Y Z on from the one before.
+  `measure` turns the measuring tool on or off (then `at` and `down` `up` twice set its ends) and `measure say`
+  prints what it measured. `talk new` adds a conversation for the picked character; on the picked conversation, `talk add` adds
   a line, `talk del K` takes line K away and `talk line K WORDS` sets line K (counted from 1 down the Inspector's
   list) to WORDS, typed as a `node` line has them after its number.
 

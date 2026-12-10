@@ -282,6 +282,112 @@ fn snap(v: f32, step: f32) -> f32 {
     (v / step).round() * step
 }
 
+/// The grid (docs/EDITOR-ROADMAP.md part 29; this build's own, as Unity's): the step moves snap to, the step turns
+/// snap to, whether they snap without Ctrl (Ctrl then lets them go free; with it off Ctrl snaps), and whether the
+/// grid is drawn. Kept in the editor's settings file (`grid_step 1`, `grid_angle 15`, `grid_snap on`, `grid_shown on`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct GridSet {
+    pub(crate) step: f32,
+    pub(crate) angle: f32,
+    pub(crate) snap: bool,
+    pub(crate) shown: bool,
+}
+
+impl Default for GridSet {
+    fn default() -> Self {
+        GridSet { step: 1.0, angle: 15.0, snap: false, shown: false }
+    }
+}
+
+/// The steps the scene bar's buttons go through.
+pub(crate) const GRID_STEPS: [f32; 7] = [0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0];
+pub(crate) const ANGLE_STEPS: [f32; 5] = [5.0, 15.0, 30.0, 45.0, 90.0];
+
+impl GridSet {
+    /// Its lines in a settings file (others are not its own); what a line doesn't give is the default.
+    pub(crate) fn read(text: &str) -> GridSet {
+        let mut g = GridSet::default();
+        for line in text.lines() {
+            let w: Vec<&str> = line.split_whitespace().collect();
+            let on = |v: &str| v == "on";
+            match w.as_slice() {
+                ["grid_step", v] => g.step = v.parse::<f32>().ok().filter(|v| (0.01..=100.0).contains(v)).unwrap_or(g.step),
+                ["grid_angle", v] => g.angle = v.parse::<f32>().ok().filter(|v| (1.0..=180.0).contains(v)).unwrap_or(g.angle),
+                ["grid_snap", v] => g.snap = on(v),
+                ["grid_shown", v] => g.shown = on(v),
+                _ => {}
+            }
+        }
+        g
+    }
+
+    /// A settings file with these lines: its other lines kept as they were, these after them.
+    pub(crate) fn into_text(self, old: &str) -> String {
+        let mut s = String::new();
+        for line in old.lines().filter(|l| !l.trim_start().starts_with("grid_")) {
+            s.push_str(line);
+            s.push('\n');
+        }
+        if s.is_empty() {
+            s.push_str("# The level editor's own settings (this build's, not the game's).\n");
+        }
+        let on = |b: bool| if b { "on" } else { "off" };
+        s += &format!("grid_step {}\ngrid_angle {}\ngrid_snap {}\ngrid_shown {}\n", self.step, self.angle, on(self.snap), on(self.shown));
+        s
+    }
+
+    /// The next of `steps` after `v` (round to the first).
+    pub(crate) fn next(steps: &[f32], v: f32) -> f32 {
+        steps.iter().copied().find(|s| *s > v + 1e-4).unwrap_or(steps[0])
+    }
+}
+
+/// Whether this run is a test's (a level script or NEOPETS_EDITOR_TEST): the user's settings are neither read nor
+/// written.
+fn scripted() -> bool {
+    std::env::var_os("NEOPETS_EDITOR_SCRIPT").is_some() || std::env::var_os("NEOPETS_EDITOR_TEST").is_some()
+}
+
+/// The grid's settings written to the settings file (a button of the scene bar changed them).
+pub(crate) fn save_grid(ed: &Editor) {
+    if scripted() {
+        return;
+    }
+    let file = crate::level_add::SETTINGS_FILE;
+    let old = std::fs::read_to_string(file).unwrap_or_default();
+    let _ = std::fs::create_dir_all("private").and_then(|_| std::fs::write(file, ed.grid.into_text(&old)));
+}
+
+/// How far a move of `t` along `axis` goes on the grid: one along a world axis puts the thing's own point (`start`)
+/// on a grid line; one along a turned axis goes a whole number of steps.
+fn grid_move(start: Vec3, axis: Vec3, t: f32, step: f32) -> f32 {
+    if axis.abs().max_element() > 0.9999 {
+        let s0 = start.dot(axis);
+        snap(s0 + t, step) - s0
+    } else {
+        snap(t, step)
+    }
+}
+
+/// What the measuring tool says of a line from `a` to `b`.
+pub(crate) fn measure_text(a: Vec3, b: Vec3) -> String {
+    let d = b - a;
+    format!(
+        "Measured {}: across the ground {}, up {} (x {}, y {}, z {})",
+        round2(d.length()),
+        round2(Vec2::new(d.x, d.z).length()),
+        round2(d.y),
+        round2(d.x),
+        round2(d.y),
+        round2(d.z)
+    )
+}
+
+fn round2(v: f32) -> f32 {
+    let r = (v * 100.0).round() / 100.0;
+    if r == 0.0 { 0.0 } else { r }
+}
+
 /// The handles' tool, as in Unity: Q the hand (no handles; the left button pans the view), W moves, E turns, R sizes.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Tool {
@@ -435,6 +541,13 @@ pub struct Editor {
     /// When a dragged scenery piece was last put in the world (seconds): the scene is made again each time, so
     /// not every frame.
     last_apply: f32,
+    /// The grid and its snapping (part 29), whether it has been read from the settings file, and the measuring tool
+    /// (M): on, its first end and its second (none while it follows the mouse), and the floor under the mouse.
+    pub(crate) grid: GridSet,
+    grid_read: bool,
+    pub(crate) measuring: bool,
+    pub(crate) measure: Option<(Vec3, Option<Vec3>)>,
+    measure_hover: Option<Vec3>,
     /// The handles' tool, whether they follow the picked thing's own axes (X) and the one under the mouse.
     tool: Tool,
     local: bool,
@@ -1200,6 +1313,13 @@ pub fn editor_keys(
 ) {
     let Some(mut play) = play else { return };
     let play = &mut play.play;
+    // The grid's settings, read once from the user's settings file (not in a test's run).
+    if ed.open && !ed.grid_read {
+        ed.grid_read = true;
+        if !scripted() {
+            ed.grid = GridSet::read(&std::fs::read_to_string(crate::level_add::SETTINGS_FILE).unwrap_or_default());
+        }
+    }
     ed.note_left -= time.delta_secs();
     // The free camera's keys wait while a number or a search is typed.
     dev.editor_typing = ed.open && ed.keys_taken();
@@ -1336,6 +1456,9 @@ pub fn editor_keys(
     if keys.just_pressed(KeyCode::KeyH) {
         toggle_hidden(&mut ed, play);
     }
+    if keys.just_pressed(KeyCode::KeyM) && !mouse.pressed(MouseButton::Right) {
+        measure_toggle(&mut ed);
+    }
     if keys.just_pressed(KeyCode::F1) || (ed.help && keys.just_pressed(KeyCode::Escape)) {
         ed.help = !ed.help;
     }
@@ -1375,6 +1498,99 @@ pub fn editor_keys(
     if ctrl && keys.just_pressed(KeyCode::KeyD) {
         duplicate(&mut ed, play);
     }
+    for (k, deg) in [(KeyCode::BracketLeft, -90.0), (KeyCode::BracketRight, 90.0)] {
+        if keys.just_pressed(k) {
+            quarter_turn(&mut ed, play, deg);
+        }
+    }
+}
+
+/// M: the measuring tool on (clicks in the view set its ends) or off.
+pub(crate) fn measure_toggle(ed: &mut Editor) {
+    ed.measuring = !ed.measuring;
+    ed.measure = None;
+    ed.say(if ed.measuring { "Measuring: click two places in the view (M again stops)" } else { "Measuring off" });
+}
+
+/// [ and ]: what is picked turned a quarter round the up axis (`deg` -90 or 90), about the main thing's point.
+pub(crate) fn quarter_turn(ed: &mut Editor, play: &mut crate::play::Play, deg: f32) {
+    let Some(sel) = ed.selected else { return };
+    let Some(mut p) = ed.place_of(play, sel) else { return };
+    p.turn[0] = wrap_degrees(p.turn[0] + deg);
+    ed.place_picked(play, sel, p);
+}
+
+/// Places for several picked things as one change.
+fn places_change(ed: &mut Editor, play: &mut crate::play::Play, places: Vec<(Sel, Place)>) {
+    if places.is_empty() {
+        return;
+    }
+    ed.undo.push(ed.edits.clone());
+    ed.redo.clear();
+    for (s, p) in places {
+        Editor::set_place(&mut ed.edits, s, p);
+    }
+    ed.apply(play);
+    ed.save_now();
+}
+
+/// The Inspector's Align (part 29): every picked thing's own point put level with the main one's along world axis
+/// `k` (0 x, 1 y, 2 z).
+pub(crate) fn align_picked(ed: &mut Editor, play: &mut crate::play::Play, k: usize) {
+    let Some(main) = ed.selected.and_then(|s| ed.place_of(play, s)) else { return };
+    let others = ed.picked().into_iter().skip(1).filter_map(|s| Some((s, ed.place_of(play, s)?))).map(|(s, mut p)| {
+        p.at[k] = main.at[k];
+        (s, p)
+    });
+    let places: Vec<(Sel, Place)> = others.collect();
+    let n = places.len();
+    places_change(ed, play, places);
+    ed.say(if n == 0 { "Pick two things or more to line them up".to_string() } else { format!("{n} lined up with the first along {}", ["x", "y", "z"][k]) });
+}
+
+/// The Inspector's Spread (part 29): the picked things, in their order along world axis `k`, spaced evenly between
+/// the two at the ends (which stay).
+pub(crate) fn spread_picked(ed: &mut Editor, play: &mut crate::play::Play, k: usize) {
+    let mut all: Vec<(Sel, Place)> = ed.picked().into_iter().filter_map(|s| Some((s, ed.place_of(play, s)?))).collect();
+    if all.len() < 3 {
+        ed.say("Pick three things or more to space them out");
+        return;
+    }
+    all.sort_by(|a, b| a.1.at[k].total_cmp(&b.1.at[k]));
+    let (lo, hi, n) = (all[0].1.at[k], all[all.len() - 1].1.at[k], all.len() - 1);
+    for (i, (_, p)) in all.iter_mut().enumerate() {
+        p.at[k] = round2(lo + (hi - lo) * i as f32 / n as f32);
+    }
+    places_change(ed, play, all);
+    ed.say(format!("Spaced evenly along {}", ["x", "y", "z"][k]));
+}
+
+/// The Inspector's Copies (part 29): `N X Y Z` copies of the picked piece, each X Y Z on from the one before, as one
+/// change (the piece stays picked).
+pub(crate) fn array_copies(ed: &mut Editor, play: &mut crate::play::Play, text: &str) -> Result<(), String> {
+    let w: Vec<f32> = text.split_whitespace().map(|x| x.parse::<f32>().map_err(|_| format!("\"{x}\" isn't a number"))).collect::<Result<_, _>>()?;
+    let [n, x, y, z] = w[..] else { return Err("Copies are typed as N X Y Z: how many, and how far each goes on from the one before".into()) };
+    if n.fract() != 0.0 || !(1.0..=100.0).contains(&n) {
+        return Err("1 to 100 copies".into());
+    }
+    let Some(Sel::Piece(id)) = ed.selected else { return Err("Copies are made of one of the pieces added (not the level's own)".into()) };
+    let Some(piece) = ed.edits.pieces.get(&id).cloned() else { return Ok(()) };
+    let name = ed.edits.name(id).map(str::to_string);
+    let first = ed.edits.next_id();
+    let step = Vec3::new(x, y, z);
+    ed.change(play, |e| {
+        for i in 1..=n as u32 {
+            let mut p = piece.clone();
+            let at = Vec3::from(p.place().at) + step * i as f32;
+            p.place_mut().at = at.to_array().map(round2);
+            e.pieces.insert(first + i - 1, p);
+            if let Some(nm) = &name {
+                e.names.insert(first + i - 1, format!("{nm} ({i})"));
+            }
+        }
+    });
+    ed.say(format!("{} copies made ({first} to {})", n as u32, first + n as u32 - 1));
+    Ok(())
 }
 
 /// Ctrl+D: the picked piece copied beside itself (a width along its own x) and picked.
@@ -1698,9 +1914,10 @@ fn spot_ahead(ed: &Editor, play: &crate::play::Play, camera: &Transform, toward:
         .find(|p| ed.floor_under(play, p.x, p.z, p.y + 0.5, None).is_some_and(|h| p.y <= h + 0.5))
         .unwrap_or(camera.translation + flat * 14.0);
     let heading = camera.forward().as_vec3();
-    let yaw = snap(heading.x.atan2(heading.z).to_degrees(), 15.0);
+    let (step, angle) = if ed.grid.snap { (ed.grid.step, ed.grid.angle) } else { (0.25, 15.0) };
+    let yaw = snap(heading.x.atan2(heading.z).to_degrees(), angle);
     let floor = ed.floor_under(play, spot.x, spot.z, camera.translation.y, None).unwrap_or(spot.y - 6.0);
-    ([snap(spot.x, 0.25), floor, snap(spot.z, 0.25)], yaw)
+    ([snap(spot.x, step), floor, snap(spot.z, step)], yaw)
 }
 
 /// A thing from the disc added ahead of the camera (or where the line `toward` from it meets the floor: a tile of the
@@ -3879,6 +4096,14 @@ pub fn editor_mouse(
                 ed.pick_only(Sel::Piece(id));
             }
         }
+        // Another picked with what is picked (the first stays the main one), as Ctrl+click.
+        ["pick", "also", id] => {
+            if let Ok(id) = id.parse::<u32>() {
+                if !ed.is_picked(Sel::Piece(id)) {
+                    ed.also.push(Sel::Piece(id));
+                }
+            }
+        }
         ["pick", id, k] => {
             if let (Ok(id), Ok(k)) = (id.parse::<u32>(), k.parse::<usize>()) {
                 ed.pick_only(Sel::PathPoint(id, k));
@@ -3950,6 +4175,45 @@ pub fn editor_mouse(
                     to_floor(&mut ed, play, sel);
                 }
             }
+            // The grid (part 29): its step, drawn or not, snapping or not, the turns' step.
+            ["grid", "on" | "off"] => ed.grid.shown = act.ends_with("on"),
+            ["grid", v] => {
+                if let Some(v) = v.parse::<f32>().ok().filter(|v| (0.01..=100.0).contains(v)) {
+                    ed.grid.step = v;
+                }
+            }
+            ["snap", v] => ed.grid.snap = *v == "on",
+            ["angle", v] => {
+                if let Some(v) = v.parse::<f32>().ok().filter(|v| (1.0..=180.0).contains(v)) {
+                    ed.grid.angle = v;
+                }
+            }
+            ["quarter", way] => quarter_turn(&mut ed, play, if *way == "left" { -90.0 } else { 90.0 }),
+            ["align", k] | ["spread", k] => {
+                let k = match *k {
+                    "x" => 0,
+                    "y" => 1,
+                    _ => 2,
+                };
+                if act.starts_with("align") {
+                    align_picked(&mut ed, play, k);
+                } else {
+                    spread_picked(&mut ed, play, k);
+                }
+            }
+            ["copies", rest @ ..] => {
+                if let Err(e) = array_copies(&mut ed, play, &rest.join(" ")) {
+                    ed.say(e);
+                }
+            }
+            ["measure"] => measure_toggle(&mut ed),
+            ["measure", "say"] => println!("script: {}", ed.measure.and_then(|(a, b)| Some(measure_text(a, b?))).unwrap_or_else(|| "nothing measured".into())),
+            // Several picked: every one's field K set to V (the Inspector's typing with more than one picked).
+            ["fields", k, v] => {
+                if let (Ok(k), Ok(v)) = (k.parse::<usize>(), v.parse::<f32>()) {
+                    ui::set_field_all(&mut ed, play, Field::ALL[k.min(8)], v);
+                }
+            }
             ["hidden"] => toggle_hidden(&mut ed, play),
             ["undo"] => {
                 ed.undo_step(play);
@@ -4002,6 +4266,24 @@ pub fn editor_mouse(
     let Some(cursor) = ui.cursor else { return };
     let Ok(ray) = camera.viewport_to_world(at, cursor) else { return };
     let (o, d) = (ray.origin, *ray.direction);
+    // The measuring tool (M, part 29): a click sets its first end on what is under the mouse, the next its second
+    // (the line follows the mouse between), a third starts again. Nothing is picked while it is on.
+    if ed.measuring {
+        let p = floor_point(&ed, play, o, d);
+        ed.measure_hover = p;
+        if mouse.just_pressed(MouseButton::Left) && !mouse.pressed(MouseButton::Right) {
+            if let Some(p) = p {
+                match ed.measure {
+                    Some((a, None)) => {
+                        ed.measure = Some((a, Some(p)));
+                        ed.say(measure_text(a, p));
+                    }
+                    _ => ed.measure = Some((p, None)),
+                }
+            }
+        }
+        return;
+    }
     // The handle under the mouse (none while a drag holds one or a press may draw a box, or the right button flies
     // the camera).
     let frame = ed.frame(play, camera, at);
@@ -4191,12 +4473,17 @@ pub fn editor_mouse(
             return;
         }
         let f = drag.frame;
+        // Snapped to the grid (part 29) when it snaps without Ctrl, or with Ctrl when it doesn't.
+        let snapping = ed.grid.snap != ctrl;
+        let (step, angle) = (ed.grid.step, ed.grid.angle);
+        let start = Vec3::from(drag.start.at);
+        let along = |axis: Vec3, t: f32| if snapping { grid_move(start, axis, t, step) } else { tidy(t, false, step) };
         // The change, as a matrix the others are carried by, or as sizes along each one's own axes.
         let (mut moved, mut sized) = (Mat4::IDENTITY, None);
         match drag.handle {
             Grip::Axis(k) => {
                 let Some(t) = line_param(f.o, f.axes[k], o, d) else { return };
-                moved = Mat4::from_translation(f.axes[k] * tidy(t - drag.grab.x, ctrl, 0.25));
+                moved = Mat4::from_translation(f.axes[k] * along(f.axes[k], t - drag.grab.x));
             }
             Grip::Plane(k) => {
                 let n = f.axes[k];
@@ -4210,24 +4497,24 @@ pub fn editor_mouse(
                 }
                 let delta = o + d * t - drag.grab;
                 let (u, v) = (f.axes[(k + 1) % 3], f.axes[(k + 2) % 3]);
-                moved = Mat4::from_translation(u * tidy(delta.dot(u), ctrl, 0.25) + v * tidy(delta.dot(v), ctrl, 0.25));
+                moved = Mat4::from_translation(u * along(u, delta.dot(u)) + v * along(v, delta.dot(v)));
             }
             Grip::Ring(k) => {
                 // Along the ring's way round where it was grabbed: its radius on the screen is a radian.
                 let turned = ((cursor - drag.cursor0).dot(drag.tangent) / (f.len * f.px)).to_degrees();
-                let degrees = if ctrl { snap(turned, 15.0) } else { (turned * 10.0).round() / 10.0 };
+                let degrees = if snapping { snap(turned, angle) } else { (turned * 10.0).round() / 10.0 };
                 moved = Mat4::from_translation(f.o) * Mat4::from_axis_angle(f.axes[k], degrees.to_radians()) * Mat4::from_translation(-f.o);
             }
             Grip::Size(k) => {
                 let Some(t) = line_param(f.o, f.axes[k], o, d) else { return };
                 let mut by = [1.0; 3];
-                by[k] = tidy(1.0 + (t - drag.grab.x) / f.len, ctrl, 0.1).max(0.01);
+                by[k] = tidy(1.0 + (t - drag.grab.x) / f.len, snapping, 0.1).max(0.01);
                 sized = Some(by);
             }
             Grip::SizeAll => {
                 // Right or up grows it; 180 pixels doubles it.
                 let m = cursor - drag.cursor0;
-                sized = Some([tidy(1.0 + (m.x - m.y) / 180.0, ctrl, 0.1).max(0.01); 3]);
+                sized = Some([tidy(1.0 + (m.x - m.y) / 180.0, snapping, 0.1).max(0.01); 3]);
             }
         }
         let change = |q: &Place| match sized {
@@ -4247,7 +4534,13 @@ pub fn editor_mouse(
             // A move keeps the numbers it didn't change exactly as they were.
             None if moved.x_axis == Vec4::X && moved.y_axis == Vec4::Y && moved.z_axis == Vec4::Z => {
                 let mut q = *q;
-                q.at = (Vec3::from(q.at) + moved.w_axis.truncate()).to_array();
+                let by = moved.w_axis.truncate().to_array();
+                // The numbers moved are kept to thousandths (a grid's steps add up exactly).
+                for k in 0..3 {
+                    if by[k] != 0.0 {
+                        q.at[k] = ((q.at[k] + by[k]) * 1000.0).round() / 1000.0;
+                    }
+                }
                 q
             }
             None => carried(q, moved),
@@ -4278,6 +4571,13 @@ pub fn editor_mouse(
         // The added characters and items follow (the game is paused).
         play.sync_added();
     }
+}
+
+/// Where a line from the camera first meets the floor (the ground, a solid, a rock) within 300, its x and z on the
+/// grid while it snaps.
+fn floor_point(ed: &Editor, play: &crate::play::Play, o: Vec3, d: Vec3) -> Option<Vec3> {
+    let p = (1..=1200).map(|k| o + d * k as f32 * 0.25).find_map(|p| ed.floor_under(play, p.x, p.z, p.y + 0.25, None).filter(|h| p.y <= h + 0.25).map(|h| Vec3::new(p.x, h, p.z)))?;
+    Some(if ed.grid.snap { Vec3::new(snap(p.x, ed.grid.step), p.y, snap(p.z, ed.grid.step)) } else { p })
 }
 
 /// The handle under a point of the screen, and for a ring its way round there (as its angle grows).
@@ -4401,6 +4701,51 @@ pub fn editor_draw(ed: Res<Editor>, play: Option<Res<PlayState>>, mut gizmos: Gi
     }
     let Some(play) = play else { return };
     let play = &play.play;
+    // The grid (part 29): flat at the main picked thing's height round it, else round where the view looks; every
+    // tenth line brighter.
+    if ed.grid.shown {
+        let main = ed.selected.and_then(|s| ed.place_of(play, s)).map(|p| Vec3::from(p.at));
+        let centre = main.or_else(|| {
+            let (_, cam) = cameras.iter().next()?;
+            let c = cam.translation() + cam.forward().as_vec3() * ed.view_dist;
+            Some(Vec3::new(c.x, ed.floor_under(play, c.x, c.z, cam.translation().y, None).unwrap_or(0.0), c.z))
+        });
+        if let Some(c) = centre {
+            let g = ed.grid.step;
+            let n = ((30.0 / g).ceil() as i32).clamp(4, 40);
+            let (cx, cz) = ((c.x / g).round() as i32, (c.z / g).round() as i32);
+            let y = c.y + 0.02;
+            for i in -n..=n {
+                for (k, along_x) in [(cx + i, false), (cz + i, true)] {
+                    let color = if k % 10 == 0 { Color::srgba(1.0, 1.0, 1.0, 0.35) } else { Color::srgba(1.0, 1.0, 1.0, 0.12) };
+                    let v = k as f32 * g;
+                    let (lo, hi) = ((if along_x { cx } else { cz } - n) as f32 * g, (if along_x { cx } else { cz } + n) as f32 * g);
+                    if along_x {
+                        gizmos.line(Vec3::new(lo, y, v), Vec3::new(hi, y, v), color);
+                    } else {
+                        gizmos.line(Vec3::new(v, y, lo), Vec3::new(v, y, hi), color);
+                    }
+                }
+            }
+        }
+    }
+    // The measured line, yellow, with a post at each end.
+    if ed.measuring {
+        let ends = match ed.measure {
+            Some((a, Some(b))) => Some((a, b)),
+            Some((a, None)) => ed.measure_hover.map(|b| (a, b)),
+            None => None,
+        };
+        let yellow = Color::srgb(1.0, 0.9, 0.2);
+        if let Some((a, b)) = ends {
+            gizmos.line(a, b, yellow);
+            for p in [a, b] {
+                gizmos.line(p, p + Vec3::Y * 0.6, yellow);
+            }
+        } else if let Some(p) = ed.measure_hover {
+            gizmos.line(p, p + Vec3::Y * 0.6, yellow);
+        }
+    }
     let edges = |g: &mut Gizmos, corners: [Vec3; 8], color: Color| {
         for (a, b) in [(0, 1), (2, 3), (4, 5), (6, 7), (0, 2), (1, 3), (4, 6), (5, 7), (0, 4), (1, 5), (2, 6), (3, 7)] {
             g.line(corners[a], corners[b], color);
@@ -4970,6 +5315,7 @@ pub fn editor_script(
     mut commands: Commands,
     time: Res<Time<bevy::time::Real>>,
     mut keys: ResMut<ButtonInput<KeyCode>>,
+    mut mouse: ResMut<ButtonInput<MouseButton>>,
     mut ed: ResMut<Editor>,
     play: Option<ResMut<PlayState>>,
     dev: Res<DevMenu>,
@@ -5132,6 +5478,15 @@ pub fn editor_script(
             ed.test_do.push(line.clone());
             run.next = Some(now + 2.0);
         }
+        // The mouse, as NEOPETS_EDITOR_TEST's: `at U V` (fractions of the window), and its left button `down` and
+        // `up` (with `grab` and `move`, a handle dragged).
+        ["at", u, v] => {
+            if let (Ok(u), Ok(v)) = (u.parse::<f32>(), v.parse::<f32>()) {
+                ed.test_cursor = Some(Vec2::new(u, v));
+            }
+        }
+        ["down"] => mouse.press(MouseButton::Left),
+        ["up"] => mouse.release(MouseButton::Left),
         _ => ed.test_do.push(line.clone()),
     }
 }
@@ -5182,6 +5537,41 @@ pub fn editor_test(time: Res<Time<bevy::time::Real>>, mut mouse: ResMut<ButtonIn
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_move_along_a_world_axis_lands_the_point_on_the_grid() {
+        // From x 0.3 a drag of 0.9 along +x lands on 1 (a move of 0.7); along -x a drag of 0.9 lands on -1 (1.3 on).
+        assert!((grid_move(Vec3::new(0.3, 0.0, 0.0), Vec3::X, 0.9, 1.0) - 0.7).abs() < 1e-5);
+        assert!((grid_move(Vec3::new(0.3, 0.0, 0.0), Vec3::NEG_X, 0.9, 1.0) - 1.3).abs() < 1e-5);
+        // A half step grid, and the point's own height along y.
+        assert!((grid_move(Vec3::new(0.0, 2.2, 0.0), Vec3::Y, 0.2, 0.5) - 0.3).abs() < 1e-5);
+        // A turned axis moves in whole steps from where it was.
+        let turned = Vec3::new(1.0, 0.0, 1.0).normalize();
+        assert!((grid_move(Vec3::new(0.3, 0.0, 0.0), turned, 1.6, 1.0) - 2.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn the_grid_settings_read_and_write_back_keeping_other_lines() {
+        let old = "# mine\nfavourite model 3 4\ngrid_step 0.5\ngrid_snap on\n";
+        let g = GridSet::read(old);
+        assert_eq!(g, GridSet { step: 0.5, angle: 15.0, snap: true, shown: false });
+        // Out of range or broken numbers keep the default.
+        assert_eq!(GridSet::read("grid_step 0\ngrid_angle x\n"), GridSet::default());
+        let text = GridSet { step: 2.0, angle: 45.0, snap: false, shown: true }.into_text(old);
+        assert!(text.starts_with("# mine\nfavourite model 3 4\n"), "{text}");
+        assert!(!text.contains("grid_step 0.5"), "{text}");
+        assert_eq!(GridSet::read(&text), GridSet { step: 2.0, angle: 45.0, snap: false, shown: true });
+        // The buttons' steps go round.
+        assert_eq!(GridSet::next(&GRID_STEPS, 1.0), 2.0);
+        assert_eq!(GridSet::next(&GRID_STEPS, 10.0), 0.1);
+        assert_eq!(GridSet::next(&ANGLE_STEPS, 7.0), 15.0);
+    }
+
+    #[test]
+    fn a_measured_line_says_its_length_across_and_up() {
+        let t = measure_text(Vec3::new(1.0, 0.0, 1.0), Vec3::new(4.0, 4.0, 5.0));
+        assert_eq!(t, "Measured 6.4: across the ground 5, up 4 (x 3, y 4, z 4)");
+    }
 
     #[test]
     fn a_ray_finds_the_nearest_point_on_an_axis() {

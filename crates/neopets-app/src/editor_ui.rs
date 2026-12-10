@@ -68,7 +68,11 @@ Inspector: click a number to type it (Tab goes to the next, Enter sets it, Esc l
 Project: pick a folder and a tile; double-click it, or drag it into the scene, to add it; A searches; a tile's\n\
   star (or a right click on it) keeps it in Favourites\n\
 Keys: Delete hides or removes, G drops to the floor, Ctrl+D duplicates, Ctrl+Z and Ctrl+Y undo and redo,\n\
-  H shows hidden things, Ctrl+P plays from here (Ctrl+P or Insert comes back), Insert closes the editor";
+  [ and ] turn what is picked a quarter, M measures (click two places), H shows hidden things,\n\
+  Ctrl+P plays from here (Ctrl+P or Insert comes back), Insert closes the editor\n\
+Grid: the Scene bar's Grid draws it, its step button sets the step moves snap to, Snap makes moves and turns snap\n\
+  without Ctrl (Ctrl then lets them go free), its turn button sets the turns' step. Several picked: a number typed\n\
+  sets it on all of them; the Inspector's Arrange lines them up, spaces them out, or makes copies in a row";
 
 /// A search box that can have the keys.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -262,6 +266,14 @@ pub(crate) enum Hit {
     CreateSpawner,
     CreateFall,
     LookSettings,
+    GridShown,
+    GridStep,
+    Snap,
+    Angle,
+    Measure,
+    Align(usize),
+    Spread(usize),
+    Copies,
     /// The + menu's cylinder, steps, rock and ground paint; the Solid section's shape, the Cut section's two
     /// switches and the Paint section's look and edge.
     CreateCylinder,
@@ -345,6 +357,10 @@ pub(crate) enum Txt {
     BreakAfter,
     LookTitle,
     LookSettings,
+    GridStep,
+    Angle,
+    Copies,
+    ArrangeHelp,
     LookHelp,
     SolidShape,
     CutObjects,
@@ -415,6 +431,9 @@ pub(crate) enum Bit {
     BreakAfter,
     /// The Looks section (a lamp, a haze zone or falls picked), and its Looks like row (falls only).
     Looks,
+    Arrange,
+    Many,
+    Copies,
     FallLook,
     /// The Paint section.
     Paint,
@@ -438,6 +457,7 @@ pub(crate) enum EvField {
     PointSound,
     /// The picked lamp's, haze zone's or fall's settings.
     LookSettings,
+    Copies,
     /// The picked door's world and its point or entry; the picked chest's item or NeoPoints, and the item's count.
     DoorWorld,
     DoorWhere,
@@ -674,6 +694,12 @@ pub(crate) fn spawn(commands: &mut Commands) {
                 t.spawn((Text::new("Scene"), font(12.0), TextColor(TEXT), TextLayout::no_wrap()));
             });
             s.spawn(Node { height: px(TAB_H), align_items: AlignItems::Center, padding: UiRect::right(px(2)), ..default() }).with_children(|r| {
+                button(r, "Grid", Hit::GridShown, None);
+                button(r, "", Hit::GridStep, Some(Txt::GridStep));
+                button(r, "Snap", Hit::Snap, None);
+                button(r, "", Hit::Angle, Some(Txt::Angle));
+                button(r, "Measure  M", Hit::Measure, None);
+                r.spawn(Node { width: px(10), ..default() });
                 button(r, "Piece ids", Hit::Ids, None);
                 button(r, "", Hit::Hidden, Some(Txt::Hidden));
             });
@@ -777,6 +803,34 @@ pub(crate) fn spawn(commands: &mut Commands) {
                             }
                         });
                     }
+                });
+                // Arrange (docs/EDITOR-ROADMAP.md part 29): several picked lined up or spaced out along an axis; copies of
+                // a piece in a row.
+                body.spawn((Node { flex_direction: FlexDirection::Column, row_gap: px(3), margin: UiRect::top(px(8)), ..default() }, Bit::Arrange)).with_children(|t| {
+                    t.spawn((Node { height: px(22), flex_direction: FlexDirection::Row, align_items: AlignItems::Center, padding: UiRect::left(px(6)), ..default() }, BackgroundColor(TAB))).with_children(|h| {
+                        h.spawn((Text::new("Arrange"), font(13.0), TextColor(TEXT), TextLayout::no_wrap()));
+                    });
+                    let line = || Node { height: px(22), flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(6), ..default() };
+                    let label = |r: &mut ChildSpawnerCommands, s: &str| {
+                        r.spawn((Text::new(s.to_string()), font(12.0), TextColor(TEXT), TextLayout::no_wrap(), Node { width: px(72), flex_shrink: 0.0, ..default() }));
+                    };
+                    t.spawn((line(), Bit::Many)).with_children(|r| {
+                        label(r, "Line up");
+                        for (k, a) in ["X", "Y", "Z"].iter().enumerate() {
+                            button(r, a, Hit::Align(k), None);
+                        }
+                    });
+                    t.spawn((line(), Bit::Many)).with_children(|r| {
+                        label(r, "Space out");
+                        for (k, a) in ["X", "Y", "Z"].iter().enumerate() {
+                            button(r, a, Hit::Spread(k), None);
+                        }
+                    });
+                    t.spawn((line(), Bit::Copies)).with_children(|r| {
+                        label(r, "Copies");
+                        field(r, Some(190.0), Hit::Copies, Txt::Copies);
+                    });
+                    t.spawn((Text::new(""), font(11.0), TextColor(DIM), Txt::ArrangeHelp));
                 });
                 // A user's own world's settings, shown while nothing is picked (as Unity's scene settings).
                 body.spawn((Node { flex_direction: FlexDirection::Column, row_gap: px(3), margin: UiRect::top(px(8)), ..default() }, Bit::World)).with_children(|t| {
@@ -1550,6 +1604,7 @@ fn commit_typing(ed: &mut Editor, play: &mut crate::play::Play) {
     ed.fresh = false;
     let Some(sel) = ed.selected else { return };
     match text.trim().parse::<f32>() {
+        Ok(v) if v.is_finite() && !ed.also.is_empty() => set_field_all(ed, play, field, v),
         Ok(v) if v.is_finite() => {
             if let Some(mut p) = ed.place_of(play, sel) {
                 if (field.get(&p) - v).abs() > 1e-6 {
@@ -1561,6 +1616,28 @@ fn commit_typing(ed: &mut Editor, play: &mut crate::play::Play) {
         _ if text.trim().is_empty() => {}
         _ => ed.say("That isn't a number"),
     }
+}
+
+/// A number set on every thing picked (Unity's editing of several at once, part 29): each keeps its other numbers.
+pub(super) fn set_field_all(ed: &mut Editor, play: &mut crate::play::Play, field: Field, v: f32) {
+    let places: Vec<(Sel, Place)> = ed
+        .picked()
+        .into_iter()
+        .filter_map(|s| {
+            let mut p = ed.place_of(play, s)?;
+            field.set(&mut p, v);
+            Some((s, p))
+        })
+        .collect();
+    let n = places.len();
+    ed.undo.push(ed.edits.clone());
+    ed.redo.clear();
+    for (s, p) in places {
+        Editor::set_place(&mut ed.edits, s, p);
+    }
+    ed.apply(play);
+    ed.save_now();
+    ed.say(format!("Set on all {n} picked"));
 }
 
 /// The keys while a number is typed: digits, a point and a minus, Backspace; Enter sets it, Tab sets it and goes on
@@ -1633,6 +1710,9 @@ fn ev_field(ed: &Editor, field: EvField) -> Option<(String, Typed)> {
     if field == EvField::LookSettings {
         return picked_piece(ed).and_then(neopets_sim::level_edit::look_settings).map(|t| (t, Typed::Words));
     }
+    if field == EvField::Copies {
+        return matches!(ed.selected, Some(Sel::Piece(_))).then(|| (String::new(), Typed::Words));
+    }
     if field == EvField::CamFov {
         return match picked_piece(ed) {
             Some(Piece::Camera(k)) => Some((number(k.fov), Typed::Seconds)),
@@ -1654,7 +1734,7 @@ fn ev_field(ed: &Editor, field: EvField) -> Option<(String, Typed)> {
     }
     let (_, e) = picked_event(ed)?;
     match field {
-        EvField::WorldName | EvField::Name | EvField::PathWidth | EvField::CamFov | EvField::PointSound | EvField::LookSettings | EvField::DoorWorld | EvField::DoorWhere | EvField::ChestA | EvField::ChestB | EvField::TalkWho | EvField::Node(_) => None,
+        EvField::WorldName | EvField::Name | EvField::PathWidth | EvField::CamFov | EvField::PointSound | EvField::LookSettings | EvField::Copies | EvField::DoorWorld | EvField::DoorWhere | EvField::ChestA | EvField::ChestB | EvField::TalkWho | EvField::Node(_) => None,
         EvField::Target => match &e.trigger {
             Trigger::Talk(t) | Trigger::Pickup(t) | Trigger::Defeat(t) | Trigger::Locked(t) | Trigger::Broken(t) => Some((t.to_string(), Typed::Count)),
             Trigger::Town(n) | Trigger::Timer(n) => Some((n.clone(), Typed::Words)),
@@ -1740,6 +1820,14 @@ fn commit_ev_typing(ed: &mut Editor, play: &mut crate::play::Play) {
         }
         return;
     }
+    if field == EvField::Copies {
+        if !text.trim().is_empty() {
+            if let Err(e) = crate::level_editor::array_copies(ed, play, &text) {
+                ed.say(e);
+            }
+        }
+        return;
+    }
     if field == EvField::LookSettings {
         let Some(p) = picked_piece(ed).cloned() else { return };
         match neopets_sim::level_edit::with_look_settings(&p, &text) {
@@ -1776,7 +1864,7 @@ fn commit_ev_typing(ed: &mut Editor, play: &mut crate::play::Play) {
     let mut err = None;
     event_change(ed, play, |e| {
         err = match field {
-            EvField::WorldName | EvField::Name | EvField::PathWidth | EvField::CamFov | EvField::PointSound | EvField::LookSettings | EvField::DoorWorld | EvField::DoorWhere | EvField::ChestA | EvField::ChestB | EvField::TalkWho | EvField::Node(_) => None,
+            EvField::WorldName | EvField::Name | EvField::PathWidth | EvField::CamFov | EvField::PointSound | EvField::LookSettings | EvField::Copies | EvField::DoorWorld | EvField::DoorWhere | EvField::ChestA | EvField::ChestB | EvField::TalkWho | EvField::Node(_) => None,
             EvField::Target => match (&mut e.trigger, text.trim().parse::<u32>()) {
                 (Trigger::Timer(n), _) => {
                     if neopets_sim::level_edit::value_name_ok(text.trim()) {
@@ -2237,7 +2325,7 @@ pub fn ui_input(
     if ed.typing.is_some() && !matches!(hit, Some(Hit::Value(_))) {
         commit_typing(&mut ed, play);
     }
-    if ed.ev_typing.is_some() && !matches!(hit, Some(Hit::WorldName | Hit::EvTarget | Hit::TestA(_) | Hit::TestB(_) | Hit::ActA(_) | Hit::ActB(_) | Hit::Rename | Hit::PathWidth | Hit::CamFov | Hit::PointSound | Hit::LookSettings | Hit::DoorWorld | Hit::DoorWhere | Hit::ChestA | Hit::ChestB | Hit::TalkWho | Hit::NodeLine(_))) {
+    if ed.ev_typing.is_some() && !matches!(hit, Some(Hit::WorldName | Hit::EvTarget | Hit::TestA(_) | Hit::TestB(_) | Hit::ActA(_) | Hit::ActB(_) | Hit::Rename | Hit::PathWidth | Hit::CamFov | Hit::PointSound | Hit::LookSettings | Hit::Copies | Hit::DoorWorld | Hit::DoorWhere | Hit::ChestA | Hit::ChestB | Hit::TalkWho | Hit::NodeLine(_))) {
         commit_ev_typing(&mut ed, play);
     }
     if ed.search.is_some() && !matches!(hit, Some(Hit::HierSearch | Hit::ProjSearch)) {
@@ -2260,6 +2348,32 @@ pub fn ui_input(
         Hit::Help => ed.help = !ed.help,
         Hit::Close => ed.leave = true,
         Hit::Hidden => toggle_hidden(&mut ed, play),
+        Hit::GridShown => {
+            ed.grid.shown = !ed.grid.shown;
+            crate::level_editor::save_grid(&ed);
+        }
+        Hit::GridStep => {
+            ed.grid.step = crate::level_editor::GridSet::next(&crate::level_editor::GRID_STEPS, ed.grid.step);
+            crate::level_editor::save_grid(&ed);
+            let s = number(ed.grid.step);
+            ed.say(format!("The grid's step is {s}"));
+        }
+        Hit::Snap => {
+            ed.grid.snap = !ed.grid.snap;
+            crate::level_editor::save_grid(&ed);
+            let on = ed.grid.snap;
+            ed.say(if on { "Moves snap to the grid and turns to their step (Ctrl lets them go free)" } else { "Moves and turns go free (Ctrl snaps them)" });
+        }
+        Hit::Angle => {
+            ed.grid.angle = crate::level_editor::GridSet::next(&crate::level_editor::ANGLE_STEPS, ed.grid.angle);
+            crate::level_editor::save_grid(&ed);
+            let s = number(ed.grid.angle);
+            ed.say(format!("Turns snap to {s} degrees"));
+        }
+        Hit::Measure => crate::level_editor::measure_toggle(&mut ed),
+        Hit::Align(k) => crate::level_editor::align_picked(&mut ed, play, k),
+        Hit::Spread(k) => crate::level_editor::spread_picked(&mut ed, play, k),
+        Hit::Copies => ev_click(&mut ed, play, EvField::Copies),
         Hit::Ids => {
             ed.show_ids = !ed.show_ids;
             let on = ed.show_ids;
@@ -3168,11 +3282,26 @@ pub fn ui_show(
                 let field = field_of(i);
                 match (&ed.typing, place) {
                     (Some((f, text)), _) if *f == field => (if ed.fresh { text.clone() } else { format!("{text}_") }, Color::WHITE),
+                    (_, Some(p)) if ed.also.iter().filter_map(|s| ed.place_of(play, *s)).any(|q| (field.get(&q) - field.get(&p)).abs() > 1e-4) => ("--".to_string(), TEXT),
                     (_, Some(p)) => (number(field.get(&p)), TEXT),
                     _ => ("-".to_string(), DIM),
                 }
             }
             Txt::Note => (ed.note.clone(), TEXT),
+            Txt::GridStep => (format!("Step {}", number(ed.grid.step)), TEXT),
+            Txt::Angle => (format!("Turns {}", number(ed.grid.angle)), TEXT),
+            Txt::Copies => match &ed.ev_typing {
+                Some((EvField::Copies, text)) => (typing_shown(text), Color::WHITE),
+                _ => ("N  X Y Z".to_string(), DIM),
+            },
+            Txt::ArrangeHelp => (
+                if ed.also.is_empty() {
+                    "Copies: N copies in a row, each X Y Z on from the one before (5 2 0 0: five, 2 apart along x).".to_string()
+                } else {
+                    "Line up: each to the first picked's x, y or z. Space out: evenly between the two at the ends (three or more).".to_string()
+                },
+                DIM,
+            ),
             Txt::Counts => {
                 let solids = ed.edits.pieces.values().filter(|p| matches!(p, Piece::Solid(_))).count();
                 let events = ed.edits.pieces.values().filter(|p| matches!(p, Piece::Event(_))).count();
@@ -3545,6 +3674,10 @@ pub fn ui_show(
             Hit::Help => pressed(ed.help),
             Hit::Hidden => pressed(ed.show_hidden),
             Hit::Ids => pressed(ed.show_ids),
+            Hit::GridShown => pressed(ed.grid.shown),
+            Hit::Snap => pressed(ed.grid.snap),
+            Hit::Measure => pressed(ed.measuring),
+            Hit::GridStep | Hit::Angle | Hit::Align(_) | Hit::Spread(_) => pressed(false),
             Hit::Create => pressed(ui.menu),
             Hit::Pivot | Hit::Space | Hit::Play | Hit::Step | Hit::Close | Hit::Reset | Hit::Floor | Hit::Copy | Hit::Delete => pressed(false),
             Hit::EvShape | Hit::EvOnce | Hit::ActKind(_) | Hit::ActDel(_) | Hit::ActAdd | Hit::TestKind(_) | Hit::TestOp(_) | Hit::TestDel(_) | Hit::TestAdd | Hit::CreateEventWhen | Hit::CreatePoint | Hit::CreateWorld | Hit::WorldGround | Hit::WorldSky | Hit::WorldStart => pressed(false),
@@ -3557,7 +3690,7 @@ pub fn ui_show(
                 if (*h == Hit::Undo && !undo) || (*h == Hit::Redo && !redo) { DISABLED } else { pressed(false) }
             }
             Hit::Star(_) => continue,
-            Hit::WorldName | Hit::EvTarget | Hit::TestA(_) | Hit::TestB(_) | Hit::ActA(_) | Hit::ActB(_) | Hit::Rename | Hit::PathWidth | Hit::CamFov | Hit::PointSound | Hit::LookSettings | Hit::DoorWorld | Hit::DoorWhere | Hit::ChestA | Hit::ChestB | Hit::TalkWho | Hit::NodeLine(_) => {
+            Hit::WorldName | Hit::EvTarget | Hit::TestA(_) | Hit::TestB(_) | Hit::ActA(_) | Hit::ActB(_) | Hit::Rename | Hit::PathWidth | Hit::CamFov | Hit::PointSound | Hit::LookSettings | Hit::Copies | Hit::DoorWorld | Hit::DoorWhere | Hit::ChestA | Hit::ChestB | Hit::TalkWho | Hit::NodeLine(_) => {
                 let field = match *h {
                     Hit::TalkWho => EvField::TalkWho,
                     Hit::NodeLine(k) => EvField::Node(k),
@@ -3567,6 +3700,7 @@ pub fn ui_show(
                     Hit::CamFov => EvField::CamFov,
                     Hit::PointSound => EvField::PointSound,
                     Hit::LookSettings => EvField::LookSettings,
+                    Hit::Copies => EvField::Copies,
                     Hit::DoorWorld => EvField::DoorWorld,
                     Hit::DoorWhere => EvField::DoorWhere,
                     Hit::ChestA => EvField::ChestA,
@@ -3682,6 +3816,9 @@ pub fn ui_show(
                     || matches!(picked_piece(ed), Some(Piece::Added(a)) if matches!(a.thing, Thing::Character { .. }))
             }
             Bit::FallLook => matches!(picked_piece(ed), Some(Piece::Fall(_))),
+            Bit::Many => !ed.also.is_empty(),
+            Bit::Copies => ed.also.is_empty() && matches!(ed.selected, Some(Sel::Piece(_))),
+            Bit::Arrange => !ed.also.is_empty() || matches!(ed.selected, Some(Sel::Piece(_))),
             Bit::Paint => matches!(picked_piece(ed), Some(Piece::Paint(_))),
             Bit::Model => picked_model(ed).is_some(),
             Bit::Talk => picked_talk(ed).is_some(),

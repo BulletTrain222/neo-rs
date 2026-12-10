@@ -62,7 +62,7 @@ Status: built 2026-12-09 (docs/LEVEL-EDITOR.md part 28: `spawner` with waves, th
 - **Checked by:** a trace that clears three waves, gets the drops, leaves and comes back, and the dead stay dead.
 
 ### 29. Snapping, grids and transform tools (workflow)
-Status: to do.
+Status: built 2026-12-09 (docs/LEVEL-EDITOR.md part 29). Drop to the ground was there already (G).
 
 - **Grid and snapping:**
   - a visible grid the user can set the size of;

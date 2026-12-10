@@ -34,7 +34,7 @@ const ICON: f32 = crate::asset_pics::PIC as f32;
 /// The tiles made (more than a wide window shows).
 const TILES: usize = 48;
 /// The level editor's own settings (its favourites), kept between runs; this build's own file.
-const SETTINGS_FILE: &str = "private/level-editor.txt";
+pub(crate) const SETTINGS_FILE: &str = "private/level-editor.txt";
 
 /// The list a folder shows: the characters, the models, the items or the favourites.
 fn folder_list(f: usize) -> usize {
