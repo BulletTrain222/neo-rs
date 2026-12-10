@@ -44,6 +44,8 @@ pub(crate) enum PicKey {
     Plant(u32, u16),
     /// One of the game's effects (part 38), by its definition id.
     Effect(i32),
+    /// A world's ground texture (part 40): the world and its material group.
+    Ground(u32, u32),
 }
 
 /// The effect table and its sprite images, as the game has them (the effects' pictures are made from them).
@@ -298,8 +300,51 @@ struct Cache {
 /// Kept: the last few read.
 const CACHED: usize = 3;
 
+/// A ground texture's picture (part 40): the texture once over the whole tile, each pixel the mean of the texels under
+/// it, opaque.
+fn ground_picture(rgba: &[u8], w: usize, h: usize) -> Option<Vec<u8>> {
+    if w == 0 || h == 0 || rgba.len() < w * h * 4 {
+        return None;
+    }
+    let m = PIC as usize;
+    let mut out = Vec::with_capacity(m * m * 4);
+    for y in 0..m {
+        let (y0, y1) = (y * h / m, ((y + 1) * h / m).max(y * h / m + 1).min(h));
+        for x in 0..m {
+            let (x0, x1) = (x * w / m, ((x + 1) * w / m).max(x * w / m + 1).min(w));
+            let mut sum = [0u32; 3];
+            for ty in y0..y1 {
+                for tx in x0..x1 {
+                    let k = (ty * w + tx) * 4;
+                    for i in 0..3 {
+                        sum[i] += rgba[k + i] as u32;
+                    }
+                }
+            }
+            let n = ((y1 - y0) * (x1 - x0)) as u32;
+            out.extend(sum.map(|s| (s / n) as u8));
+            out.push(255);
+        }
+    }
+    Some(out)
+}
+
 fn make(disc: &mut Disc, index: &ArchiveIndex, cache: &mut Cache, fx: Option<&FxSource>, key: PicKey) -> Option<Vec<u8>> {
     match key {
+        PicKey::Ground(pack, group) => {
+            if !cache.packs.iter().any(|p| p.0 == pack) {
+                let bytes = index.read(disc, pack).ok()?;
+                let chain = neopets_data::resource::walk_chunks(&bytes, None).ok()?.chunks;
+                let objects = neopets_data::world::objects(&bytes, &chain);
+                cache.packs.push_back((pack, bytes, chain, objects));
+                if cache.packs.len() > CACHED {
+                    cache.packs.pop_front();
+                }
+            }
+            let (_, bytes, chain, _) = cache.packs.iter().find(|p| p.0 == pack)?;
+            let t = neopets_data::model::group_texture(bytes, chain, u16::try_from(group).ok()?).ok()??;
+            ground_picture(&t.image.rgba, t.image.width as usize, t.image.height as usize)
+        }
         PicKey::Effect(id) => {
             let (table, images) = fx?;
             effect_picture(table, images, id)
@@ -734,6 +779,22 @@ mod tests {
         assert!(render(&[]).is_none());
         let flat = [[0.0; 3]; 3];
         assert!(render(&[Paint { positions: &flat, uvs: &[], colours: &[[1.0; 4]; 3], indices: &[0, 1, 2], texture: None, mode: Mode::Solid }]).is_none());
+    }
+
+    #[test]
+    fn a_ground_texture_fills_its_tile_once() {
+        // A 2 by 2 texture: red over green on the left, blue over white on the right, its alpha clear.
+        let rgba = [[255, 0, 0, 0], [0, 0, 255, 0], [0, 255, 0, 0], [255, 255, 255, 0]].concat();
+        let pic = ground_picture(&rgba, 2, 2).expect("a picture");
+        assert_eq!(pic.len(), (PIC * PIC * 4) as usize);
+        assert_eq!(pixel(&pic, 0, 0), [255, 0, 0, 255]);
+        assert_eq!(pixel(&pic, PIC - 1, 0), [0, 0, 255, 255]);
+        assert_eq!(pixel(&pic, 0, PIC - 1), [0, 255, 0, 255]);
+        assert_eq!(pixel(&pic, PIC - 1, PIC - 1), [255, 255, 255, 255]);
+        // A big one is averaged down: a 112-wide stripe pattern of black and white comes out grey.
+        let stripes: Vec<u8> = (0..112 * 112).flat_map(|k| if k % 2 == 0 { [0, 0, 0, 255] } else { [255, 255, 255, 255] }).collect();
+        assert_eq!(pixel(&ground_picture(&stripes, 112, 112).expect("a picture"), 3, 3), [127, 127, 127, 255]);
+        assert!(ground_picture(&[], 0, 0).is_none());
     }
 
     #[test]

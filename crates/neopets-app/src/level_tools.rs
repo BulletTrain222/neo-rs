@@ -32,7 +32,7 @@ macro_rules! out {
 }
 
 /// The catalogue file's first line (its form changes, it is read again).
-const CATALOG_HEADER: &str = "neo-rs catalog 5";
+const CATALOG_HEADER: &str = "neo-rs catalog 7";
 
 /// The tool the command line asks for, run: Some(exit code), or None when it asks for none (the game starts).
 pub fn run() -> Option<i32> {
@@ -114,6 +114,12 @@ fn check(rest: &[String]) -> i32 {
         let lines = le::piece_lines(&text);
         for (id, message) in neopets_sim::navbuild::walk_problems(&edits, &src.build().meshes) {
             problems.push(le::Problem { line: lines.get(&id).copied().unwrap_or(0), error: false, message });
+        }
+    }
+    // A terrain layer's problem (part 40) is on its line.
+    for p in problems.iter_mut().filter(|p| p.line == 0) {
+        if let Some(n) = p.message.strip_prefix("layer ").and_then(|r| r.split_whitespace().next()) {
+            p.line = text.lines().position(|l| l.split_whitespace().take(2).eq(["layer", n])).map_or(0, |i| i + 1);
         }
     }
     problems.sort_by_key(|p| (p.line, !p.error));
@@ -272,6 +278,10 @@ impl Catalog {
                 Piece::Spawner(x) if !characters.contains(&vec![x.region, x.ordinal]) => {
                     err(id, format!("spawner {id} brings region {} record {}, which the disc doesn't have (--level-catalog character enemy)", x.region, x.ordinal))
                 }
+                // A delivery's item (part 39).
+                Piece::Game(le::Game { kind: le::GameKind::Delivery { item: i, .. }, .. }) if !item(*i) => {
+                    err(id, format!("delivery {id} carries item {i}, which the disc doesn't have (--level-catalog item)"))
+                }
                 // An effect (part 38): one of the table's definitions.
                 Piece::Effect(x) if !effects.contains(&x.fx) => err(id, format!("effect {id} is effect {}, which the game's effect table doesn't have (--level-catalog effect)", x.fx)),
                 Piece::Plants(x) if !foliage.contains(&vec![x.world, x.key]) => {
@@ -339,6 +349,32 @@ impl Catalog {
         let lights: BTreeSet<u32> = self.numbers("light", 1).into_iter().map(|v| v[0]).collect();
         let hazes: BTreeSet<u32> = self.numbers("haze", 1).into_iter().map(|v| v[0]).collect();
         let sounds = self.lines.iter().find_map(|l| l.strip_prefix("sound 0 to ")?.split(':').next()?.trim().parse::<u32>().ok());
+        // The sound banks (part 41): each one's last cue (`bank B 0 to N: ...`).
+        let banks: BTreeMap<u32, u32> = self
+            .lines
+            .iter()
+            .filter_map(|l| {
+                let (b, rest) = l.strip_prefix("bank ")?.split_once(" 0 to ")?;
+                Some((b.parse().ok()?, rest.split(':').next()?.trim().parse().ok()?))
+            })
+            .collect();
+        // A sound of a bank (the main one when it names none): its bank on the disc, its cue in it.
+        let sound_problem = |cue: u32, bank: Option<u32>| -> Option<String> {
+            let b = bank.unwrap_or(le::MAIN_BANK);
+            let last = match bank {
+                Some(b) => banks.get(&b).copied(),
+                None => banks.get(&le::MAIN_BANK).copied().or(sounds),
+            };
+            match last {
+                None if bank.is_some() && !banks.is_empty() => Some(format!("bank {b}, which the disc doesn't have (--level-catalog bank)")),
+                Some(n) if cue > n => Some(format!("sound {cue} of bank {b}, which has sounds 0 to {n} (--level-catalog bank {b})")),
+                _ => None,
+            }
+        };
+        let tune_problem = |t: le::Tune| match t {
+            le::Tune::Key(k) if !music.contains(&(k as u32)) => Some(format!("music {k}, which isn't one of the disc's music records (--level-catalog music)")),
+            _ => None,
+        };
         let waters: BTreeSet<u32> = self.lines.iter().filter_map(|l| l.strip_prefix("water look ")?.split_whitespace().next()?.parse().ok()).collect();
         for (&id, p) in &edits.pieces {
             if let le::Piece::Added(le::Added { thing: le::Thing::Character { region, ordinal }, emerge: Some(_), .. }) = p {
@@ -362,18 +398,68 @@ impl Catalog {
                     err(id, format!("haze zone {id} takes world {w}'s haze, which has none (--level-catalog haze)"));
                 }
             }
+            // Part 41: a music zone's music, a point's or a fall's looping sound from a bank of its own.
+            if let le::Piece::MusicZone(z) = p {
+                if let Some(m) = tune_problem(z.tune) {
+                    err(id, format!("music zone {id} plays {m}"));
+                }
+            }
+            if let le::Piece::Point(le::Point { sound: Some(s), .. }) | le::Piece::Fall(le::Fall { sound: Some(s), .. }) = p {
+                if let Some(m) = s.bank.and_then(|b| sound_problem(s.cue, Some(b))) {
+                    err(id, format!("{} {id}'s looping sound is {m}", le::piece_word(p)));
+                }
+            }
         }
         for (&id, p) in &edits.pieces {
-            let le::Piece::Event(e) = p else { continue };
-            for a in &e.actions {
+            // An event's actions, and a conversation's (part 41: its sounds and music too).
+            let actions: Vec<&le::Action> = match p {
+                le::Piece::Event(e) => e.actions.iter().collect(),
+                le::Piece::Talk(t) => t.nodes.values().flat_map(|n| n.actions.iter()).collect(),
+                _ => continue,
+            };
+            for a in actions {
                 match a {
-                    le::Action::Haze(le::Haze::From(w)) if !hazes.contains(w) => err(id, format!("event {id} takes world {w}'s haze, which has none (--level-catalog haze)")),
-                    le::Action::Sound { cue, .. } if sounds.is_some_and(|n| *cue > n) => err(id, format!("event {id} plays sound {cue}; the sounds are 0 to {} (--level-catalog sound)", sounds.unwrap_or(0))),
+                    le::Action::Haze(le::Haze::From(w)) if !hazes.contains(w) => err(id, format!("{} {id} takes world {w}'s haze, which has none (--level-catalog haze)", le::piece_word(p))),
+                    le::Action::Sound { cue, bank, .. } | le::Action::Loop { cue, bank, .. } => {
+                        if let Some(m) = sound_problem(*cue, *bank) {
+                            err(id, format!("{} {id} plays {m}", le::piece_word(p)));
+                        }
+                    }
+                    le::Action::Music(Some(t)) => {
+                        if let Some(m) = tune_problem(*t) {
+                            err(id, format!("{} {id} plays {m}", le::piece_word(p)));
+                        }
+                    }
                     _ => {}
                 }
             }
         }
         out.extend(unseen);
+        // Ground textures (part 40): a disc world's ground texture (--level-catalog texture). Another of its material
+        // groups is drawn if it has a texture (a warning); a world that isn't the disc's is an error.
+        let textures = self.numbers("texture", 2);
+        let disc: BTreeSet<u32> = self.numbers("world", 1).into_iter().map(|v| v[0]).collect();
+        let texture_problem = |what: String, t: neopets_sim::terrain::GroundTexture| -> Option<(bool, String)> {
+            if !disc.contains(&t.pack) {
+                Some((true, format!("{what} takes world {}'s ground texture {}, but world {} isn't a world of the disc (--level-catalog texture)", t.pack, t.group, t.pack)))
+            } else if !textures.contains(&vec![t.pack, t.group]) {
+                Some((false, format!("{what} takes texture {} of world {}, which isn't one of its ground's (--level-catalog texture {}); it shows only if that world has such a texture", t.group, t.pack, t.pack)))
+            } else {
+                None
+            }
+        };
+        for (&id, p) in &edits.pieces {
+            if let Piece::Paint(le::Paint { texture: Some(t), .. }) = p {
+                if let Some((error, message)) = texture_problem(format!("paint {id}"), *t) {
+                    out.push(le::Problem { line: lines.get(&id).copied().unwrap_or(0), error, message });
+                }
+            }
+        }
+        for (k, l) in edits.terrain.iter().flat_map(|t| t.layers.iter()) {
+            if let Some((error, message)) = l.texture.and_then(|t| texture_problem(format!("layer {k}"), t)) {
+                out.push(le::Problem { line: 0, error, message });
+            }
+        }
         if let Some(p) = edits.level.as_ref().and_then(|l| l.light).filter(|p| !lights.contains(p)) {
             out.push(le::Problem { line: 0, error: true, message: format!("light {p}: world {p} has no character lights (--level-catalog light)") });
         }
@@ -423,6 +509,8 @@ fn build() -> Result<Vec<String>, String> {
         }
         // Its plants (part 36): the foliage keys a plants piece can take from it.
         tail.extend(w.plants.iter().map(|&(k, n)| format!("foliage {pack} {k} {} ({n} plants there; {area})", neopets_sim::foliage::key_name(k))));
+        // Its ground's textures (part 40): the material groups a terrain layer or a paint can take (`texture PACK N`).
+        tail.extend(w.grounds.iter().map(|g| format!("texture {pack} {} {}x{}, about {:.0} square units of ground, one copy every {:.1} units ({area})", g.group, g.width, g.height, g.area, g.repeat)));
         if w.lights {
             out.push(format!("light {pack} ({area})"));
         }
@@ -475,7 +563,23 @@ fn build() -> Result<Vec<String>, String> {
     let main = play.sound.slots[neopets_sim::sound::MAIN];
     let sounds = main.and_then(|b| index.read(&mut disc, b).ok()).and_then(|b| neopets_data::block::Block::parse(&b).ok()).map_or(0, |b| b.cues.len());
     if sounds > 0 {
-        out.push(format!("sound 0 to {}: the game's own sound effects (no names; try them in an event)", sounds - 1));
+        out.push(format!("sound 0 to {}: the game's own sound effects, the main bank 347 (no names; try them in an event, or name them in the editor's Sounds folder)", sounds - 1));
+    }
+    // The sound banks (part 41): how many sounds each holds and what they are (SPEC-0031 Block families); an area's
+    // with the music records that bring it.
+    let mut brought: BTreeMap<u32, Vec<i32>> = BTreeMap::new();
+    for &k in music.keys() {
+        if let Some(b) = play.music_area_bank(k) {
+            brought.entry(b).or_default().push(k);
+        }
+    }
+    for b in le::SOUND_BANKS.0..=le::SOUND_BANKS.1 {
+        let n = index.read(&mut disc, b).ok().and_then(|x| neopets_data::block::Block::parse(&x).ok()).map_or(0, |x| x.cues.len());
+        if n == 0 {
+            continue;
+        }
+        let with = brought.get(&b).map_or(String::new(), |ks| format!("; music {} bring{} it", ks.iter().map(|k| k.to_string()).collect::<Vec<_>>().join(", "), if ks.len() == 1 { "s" } else { "" }));
+        out.push(format!("bank {b} 0 to {}: {}{with}", n - 1, le::bank_family(b)));
     }
     let mut characters = Vec::new();
     crate::dev_spawn::scan(&mut disc, &index, |list| characters.extend(list));
@@ -841,6 +945,29 @@ door 7 go 909 0 at 0 0 0 size 3 4 1
         assert!(has(8, "goes to world 91050"), "{problems:#?}");
         assert!(!problems.iter().any(|p| p.line == 9), "{problems:#?}");
         assert_eq!(cat.numbers("line", 2).len(), 2);
+    }
+
+    #[test]
+    fn the_catalogue_checks_ground_textures() {
+        let cat = Catalog { lines: ["world 909 Farm", "texture 909 4 64x64, about 900 square units of ground, one copy every 6.0 units (Farm)"].map(str::to_string).to_vec() };
+        let text = "neo-rs level 1
+start at 0 0 0
+terrain 2
+layer 1 texture 909 4
+layer 2 texture 909 5 repeat 4
+layer 3 texture 77 1
+paint 1 texture 909 4 at 0 0 0 size 4 1 4
+paint 2 texture 12 3 at 0 0 0 size 4 1 4
+";
+        let (edits, mut problems) = le::check(text, 91000, true);
+        assert!(problems.is_empty(), "{problems:#?}");
+        cat.problems(&edits, &le::piece_lines(text), 91000, &mut problems);
+        let has = |error: bool, words: &str| problems.iter().any(|p| p.error == error && p.message.contains(words));
+        assert!(has(false, "layer 2 takes texture 5 of world 909"), "{problems:#?}");
+        assert!(has(true, "layer 3 takes world 77's ground texture 1"), "{problems:#?}");
+        assert!(has(true, "paint 2 takes world 12's"), "{problems:#?}");
+        assert!(problems.iter().any(|p| p.line == 8 && p.message.starts_with("paint 2")), "{problems:#?}");
+        assert_eq!(problems.len(), 3, "{problems:#?}");
     }
 
     #[test]

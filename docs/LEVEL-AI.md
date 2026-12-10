@@ -34,6 +34,12 @@ the next free id there, changing the ids they name among themselves to match (a 
 to its point, a `go WORLD POINT` to its point goes to the new point in the world it is put in). Ids of pieces that
 aren't in it stay as they are.
 
+The game's sounds have no names on the disc; yours (part 41) are kept in `sounds.txt` beside the levels
+(private/levels/sounds.txt): a first line `neo-rs sounds 1`, then `sound BANK CUE "NAME"` lines. The editor's
+Project panel has a Sounds folder with every sound of every bank (`--level-catalog bank`): a double-click plays one,
+a right click names it, and one dragged into the scene is a new point with it as its looping sound. Look the names
+up there before writing `sound CUE bank BANK`; the level file itself has only the numbers.
+
 A whole world in one file (to keep or share): `neopets-app --level-export WORLD [FILE.world]` writes one of your
 worlds as `neo-rs world 1`, `from WORLD`, `level N` and its level file's N lines, then (with sculpted ground)
 `land N` and N lines of its land file in base64. `neopets-app --level-import FILE.world` brings one in as a new
@@ -69,7 +75,9 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
 - `name "World name"`: shown on the map and in the editor.
 - `ground stone|grass|sand|snow|dirt|dark`: the floor's look.
 - `sky 1|2|3`.
-- `music KEY`: one of the disc's music records (`--level-catalog music`).
+- `music KEY`: one of the disc's music records (`--level-catalog music`). Its area sounds come with it: the sound
+  bank the points' looping sounds take their cues from. Music zones and the `music` action change the music while
+  the hero is in the world (below).
 - `light PACK`: the characters are lit as in disc world PACK (`--level-catalog light`).
 - `haze PACK`, or `haze R G B STRENGTH [depth D] [tint R G B STRENGTH]`: the world's haze, as disc world PACK has it
   (`--level-catalog haze`) or your own (see the `haze` action).
@@ -166,10 +174,13 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
   built on a disc world's land (`base`) walks that land's own meshes (your solids there aren't in them). Added
   models' own walls and floors aren't in the mesh either. `--level-check` warns of a walk or a walking path with no
   way to its point; the scripts' `nav` commands show the meshes.
-- `point ID at ... turn YAW 0 0 [sound CUE radius R [inner R0] [volume V]]`: an entry point (doors and `go` arrive
+- `point ID at ... turn YAW 0 0 [sound CUE [bank B] radius R [inner R0] [volume V]]`: an entry point (doors and `go` arrive
   at it). With `sound` it is also a looping sound, played as the game plays its placed sounds: heard within R (full
   within R0), at V times the usual volume. The cue is from the sound bank the world's `music` brings:
-  `--level-catalog ambience` lists each disc world's looping sounds with the music to use (`with music KEY`).
+  `--level-catalog ambience` lists each disc world's looping sounds with the music to use (`with music KEY`). With
+  `bank B` the cue is from sound bank B instead (347 to 490, `--level-catalog bank` lists them; a torch from one
+  world's area bank, a creek from another's), held while the world is up. An event's `sound CUE POINT stop`
+  silences it, `sound CUE POINT loop` brings it back.
 - `path ID LOOK width W [loop] at ... points X Y Z X Y Z ...`: a walking path through 2 to 64 points (in the
   path's own frame: `at` moves them all). Looks: `dirt`, `gravel`, `sand`, `stone`, `cobbles`, `planks`, `grass`,
   `snow`. Width 0.25 to 40. `loop` joins its ends.
@@ -206,6 +217,15 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
   paint and the things put on the floor stand on it. The hero walks up ground up to about 35 degrees (where the
   game still lets him jump) and is held at the foot of anything steeper, going along it instead. Not in a disc
   world or one built on a disc world's land.
+- `layer N LOOK [repeat S]` (after the `terrain` line; N from 1 to 8): a look painted on the terrain, over the
+  floor's own look and the layers with lower numbers. LOOK is one of the floor's looks (stone, grass, sand, snow,
+  dirt, dark) or `texture PACK G`: texture G of disc world PACK's ground (`--level-catalog texture [PACK]` lists them:
+  `texture PACK G WxH, about A square units of ground, one copy every S units`; `--level-check` warns about one it
+  doesn't list). One copy of its picture covers S units across (0.25 to 256; 16 for a look and 8 for a texture
+  when left out; the catalogue's S is how its own world lays it). Where each layer lies, and how much (0 to 1, so
+  its edges are soft), is in the land file beside the level's: paint it with the editor's texture brush (L, the
+  Inspector's Textures section, the Project panel's Ground textures folder, or the test script commands `texture
+  ...`). A layer with nothing painted shows nowhere.
 - `plants ID world PACK key KEY [shade R G B A] [fill N [apart D]] at X Y Z turn YAW 0 0 size W H D [spots X Y Z YAW SCALE ...]`:
   a disc world's own foliage (grass, flowers, bushes, trees, reeds and beds), in any world. A world has the models of
   its own plants only: `--level-catalog foliage [PACK]` lists the keys each world has (`foliage PACK KEY NAME`, with
@@ -227,6 +247,37 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
   when the hero comes into the world and at each `effect ID start` instead. `scale S` (0.1 to 10; 1 when left out)
   sizes its sprites and how far its particles go (the disc's own placed effects use 0.15 to 8). `off`: it starts
   off.
+- Minigames: each ends won or lost (the `won ID` and `lost ID` triggers) with a score (the `score ID` test); `off`
+  on any: it starts only by a `game ID start` action.
+  - `wheel ID [copy 1023|758|1358] [model ID] [off] at X Y Z turn YAW 0 0 size W H D`: the game's own prize wheel:
+    `copy` 1023 (left out), 758 or 1358 of the three, with that copy's fee (15, 25, 100 NP), lines (of its world),
+    pay-outs and rules. Standing in its box (6 4 6 when left out) shows the game's Square prompt. Square: too few
+    NeoPoints shows the copy's too-poor line; else the hero is held, the start prompt asks, yes takes the fee, the
+    cells flash and five are lit, and the wheel spins: Square stops it (from about a second and a half in). A lit
+    cell wins and goes dark; then go on (spin again) or cash out (the copy's pay-out for 1 to 4 wins, as coins); the
+    fifth win pays the most; a dark cell loses all. `model ID` names an added model it turns about its depth axis and
+    lights (add the 1023 wheel: `add ID model 1023 0`, its lit face toward its +z, so `turn 180 0 0` faces a hero
+    coming from -z). Score: the wins of its last game (won: cashed out or five
+    wins; lost: the wins before the loss). The copy's win and loss sounds play only in the copy's own world.
+  - `trial ID [limit S] [down] [finish POINT] [off] at X Y Z turn YAW 0 0 size W H D`: a time trial: walking through
+    its gate (6 4 2 when left out) starts the game's HUD clock counting up from 0 (to S seconds, 600 when left out;
+    `down`: down from S). Walking through the `finish` gate (a gate of the same size on point POINT, turned as the
+    point; left out, this gate again once he has left it) stops the clock, shows the time held, and the trial is
+    won, its score the whole seconds taken. The clock reaching its end loses it (score S). It starts again each time
+    he walks through its gate.
+  - `find ID things ID ID ... [spots POINT POINT ...] [limit S] [off] at X Y Z size W H D`: a find game (this build's
+    own): walking into its box (10 4 10 when left out) starts it once a visit: its `things` (added items and
+    characters) are shown, each put at its own random point of `spots` if there are any. Picking up an item or
+    talking to a character (Square beside it) finds it. With `limit S` the HUD clock counts down from S, blinking red
+    under 10 seconds. All found: won (the clock hidden). The clock at 0: lost, and the ones not found go. Score: how
+    many were found. Give the things `hide` to keep them out of sight until it starts.
+  - `targets ID things ID ID ... [hits N] [limit S] [off] at X Y Z size W H D`: targets (this build's own): walking
+    into its box starts it once a visit: its things (added models, or any added things) stand, and each falls (is
+    hidden) after `hits` N (1 when left out) of the hero's blows, shots or Mote powers meet a 2 by 3 by 2 box standing on
+    it. `limit S`: the clock counts down. All down: won; the clock at 0: lost. Score: how many are down.
+  - `delivery ID ITEM [count N] [from ID] to ID [off]`: a delivery (this build's own): talking to character `from`
+    (or a `game ID start`) gives the hero N (1) of item ITEM; talking to character `to` while he carries any takes
+    every one, and the delivery is done for good in the saved game (won, score 2; under way 1; not started 0).
 - `hill ID cliff|cave|tunnel|steps at X 0 Z turn YAW 0 0 size WIDTH HEIGHT DEPTH`: rock in a user's world's ground,
   standing on the ground under its middle (on the hills there) with sheer sides the hero can't climb. `cliff`: a
   block of ground HEIGHT high with its look on top. `cave`: a cliff with an opening in its front (its -z side) that
@@ -245,10 +296,13 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
   above a floor keeps that floor and takes the walls over it. Where nothing at all is under it, its bottom is the
   game's pit: the hero comes back at point POINT (0: the start) with 5 health less, or with no `back` the game is
   over.
-- `paint ID stone|grass|sand|snow|dirt|dark [square] at X Y Z turn YAW 0 0 size W H D`: paints the ground in one of
-  the floor's looks over an oval W by D (`square`: a rectangle) with a ragged edge, lying on whatever ground
-  is under it from Y up to H above Y (hills, cliff tops, a disc world's floors). Later ids are drawn over earlier
-  ones. A sandy shore round a pond, a dirt clearing, snow on a hilltop.
+- `paint ID stone|grass|sand|snow|dirt|dark [square] [repeat S] [soft E] at X Y Z turn YAW 0 0 size W H D`: paints
+  the ground in one of the floor's looks over an oval W by D (`square`: a rectangle) with a ragged edge, lying on
+  whatever ground is under it from Y up to H above Y (hills, cliff tops, a disc world's floors). Later ids are drawn
+  over earlier ones. A sandy shore round a pond, a dirt clearing, snow on a hilltop. `paint ID texture PACK G ...`
+  paints texture G of disc world PACK's ground instead (`--level-catalog texture`), as a terrain `layer` takes it.
+  `repeat S`: one copy of its picture covers S units (16 for a look, 8 for a texture when left out). `soft E` (0 to
+  1): it fades in from its edge over that share of the way to its middle (0, a cut edge, when left out).
 - `camera ID [fov DEGREES] at X Y Z turn YAW PITCH ROLL`: a view for cutscenes (field of view 10 to 120, 50 when
   left out).
 - `boss ID FIGHT [near D] [back POINT] [kit] at X Y Z turn YAW 0 0 [hide]`: one of the game's boss fights. FIGHT is
@@ -274,7 +328,11 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
   action; a smaller depth brings it nearer: with depth 20000 it starts about 10 away and is thick by 50); within F
   of the box (0 to 500, 50 when left out, as the game's own zones) it comes in gradually. The world's own haze stays
   everywhere else; a zone with a higher id is laid over a lower one.
-- `fall ID [look PACK] [speed S] [sound CUE radius R [inner R0] [volume V]] at X Y Z turn YAW 0 0 size W H D`:
+- `musiczone ID KEY|off at X Y Z turn YAW 0 0 size W H D`: while the hero is in the box the music is disc music KEY
+  (`--level-catalog music`; with its area sounds), or none with `off`; when he leaves, the world's own comes back.
+  The music changes as the game changes it between worlds: the old fades out (3.6 s for `off`), the new comes in.
+  Where zones overlap the smallest wins; an event's `music` action wins over every zone for the rest of the visit.
+- `fall ID [look PACK] [speed S] [sound CUE [bank B] radius R [inner R0] [volume V]] at X Y Z turn YAW 0 0 size W H D`:
   falls: a sheet of water W wide running down from the top of the box's back (H high) to the bottom of its front
   (D ahead: a small D makes it upright), its picture flowing down at S units a second (0 to 100, 8 when left out).
   `look PACK`: disc world PACK's water (`--level-catalog water`), else this build's own white water. `sound`: a
@@ -333,6 +391,7 @@ Triggers (what sets it off):
 - `hit box|cylinder` (with `at` and `size`): the hero's blow meets its area: a swing, a shot or a Mote power. Once a
   blow: one swing runs it once, however it goes in and out, and a shot or power that stays in it doesn't run it again. The area isn't solid; put a model in it to have something to
   hit.
+- `won ID`, `lost ID`: minigame ID (a `wheel`, `trial`, `find`, `targets` or `delivery`) ends won, or lost.
 
 `once`: the first time each visit; `once ever`: the first time in the saved game. Left out: every time.
 
@@ -350,11 +409,13 @@ Tests (all must hold):
   each tick it waits, so it runs soon anyway: roll once with `if chance N` among its actions.
 - `time OP SECONDS`: the whole seconds since the hero came into the world.
 - `movie N seen|unseen`: whether the game's movie N has played in this game (`--level-catalog movie`).
+- `clock OP SECONDS`: the whole seconds (rounded down) on the game's HUD clock, shown or not.
+- `score ID OP N`: minigame ID's score (see each game above).
 
 Actions (in order):
 - `text "Words"`: a text box. `say "Who" "Words"`: with a speaker. `{NAME}` in the words shows value NAME, and
-  `{money}`, `{hp}`, `{maxhp}` and `{time}` show the hero's NeoPoints, health, most health and the seconds he has
-  been in the world (so don't give your own values those names).
+  `{money}`, `{hp}`, `{maxhp}`, `{time}` and `{clock}` show the hero's NeoPoints, health, most health, the seconds he
+  has been in the world and the whole seconds on the HUD clock (so don't give your own values those names).
 - `line PACK N`: line N of disc world PACK's own text, as the game shows it (`--level-catalog line PACK`).
 - `show ID`, `hide ID`: an added model, character or item, or a boss (a hidden boss can't be fought); a lamp turns on or off.
 - `flag N on|off`, `set NAME N`, `add NAME N` (N may be below 0).
@@ -377,8 +438,22 @@ Actions (in order):
   it arrives (at most 20 seconds), otherwise they run while it walks.
 - `place ID POINT`: an added character is put on point POINT at once, facing the point's way.
 - `face ID|hero ID|hero`: the first turns to face the second, at once (`face 4 hero`, `face hero 4`).
-- `sound CUE [POINT]`: one of the game's sound effects, once (`--level-catalog sound` gives how many); with a point
-  it is heard from there (fainter further off), else everywhere. The sounds have no names: try them.
+- `sound CUE [POINT] [bank B]`: one of the game's sound effects, once; with a point it is heard from there (fainter
+  further off), else everywhere. It is from the game's main bank (347: footsteps, pickups, doors, the screens'
+  sounds) or, with `bank B`, from sound bank B (347 to 490: the heroes' voices, the creatures', the area sounds,
+  the shields', swords', wands' and powers'), held while the world is up. `--level-catalog bank` lists the banks
+  and how many sounds each has (`bank B 0 to N: ...`). The game's sounds have no names: the editor's Sounds folder
+  plays each one and keeps the names you give them (below).
+- `sound CUE [POINT] [bank B] loop`, `sound CUE [POINT] [bank B] stop`: a looping sound starts and stays on (as the
+  game keeps its looping sounds on, refreshed every tick) until a `stop` of the same sound, or the hero leaves the
+  world. A `stop` with a point that has its own looping sound of that cue silences it for the visit, and a `loop`
+  brings it back.
+- `music KEY|off|back`: the music changes for the rest of the visit to disc music KEY (`--level-catalog music`; its
+  area sounds come with it), or none (`music off`: it fades out over 3.6 s), over any music zone; `music back`
+  gives the world's own music and its zones back.
+- `sting N`: one of the game's 19 stingers (0 to 18), the short jingles it plays for a quest's steps, by the game's
+  rules: the music is turned down under it, one at a time (one asked for while another plays isn't played), and
+  stinger 4 not again within 40 seconds.
 - `haze off|PACK|R G B STRENGTH [depth D] [tint R G B STRENGTH]`: the world's haze changes at once, for the rest of
   the visit: none, disc world PACK's (`--level-catalog haze`), or your own (colours 0 to 255, strengths 0 to 1;
   depth 0 is the game's default, the disc's worlds use 20000 to 300000; the tint colours the whole picture).
@@ -430,6 +505,13 @@ Actions (in order):
 - `hazard ID`, `hazard ID off`: hazard ID works, or stops (a swinging one stops where it hangs, its model hidden).
 - `effect ID start`, `effect ID stop`: effect ID starts (a `once` one plays through again), or stops (its particles
   in the air live out their lives).
+- `clock up [S]`, `clock down S`, `clock stop`, `clock go`, `clock off`: the game's HUD clock (M:SS:CC at the top
+  of the screen; one for the whole game): shown and counting up from 0 (to S seconds if given), shown and counting
+  down from S to 0 (blinking red under 10), held where it is, running again, or hidden. It doesn't run while a text
+  box is up, and it is hidden when the hero leaves the world. A minigame with a clock takes it over.
+- `game ID start`, `game ID stop`: minigame ID starts now (a trial's clock starts, a find game's things are set out
+  again, the targets stand again, a wheel opens, a delivery's item is given), or stops (its clock hidden, nothing
+  won or lost; a wheel shuts, a delivery is forgotten).
 
 Blocks, among the actions (each word is an action of its own, between `;`):
 - `if TEST [and TEST ...]`, then actions, then `end`: they run only when all the tests hold (the tests above). With
@@ -595,6 +677,41 @@ event 8 leave box at 0 0 0 size 6 3 6 once do say "Guard" "Off you go, then."
 event 9 enters 3 cylinder at 6 0 12 size 3 3 3 if near 3 6 do say "Guard" "Mind the post."
 ```
 
+A fair: the 758 prize wheel, a time trial to a far gate with a prize ladder, a find game, three targets, a
+delivery, and a timed arena (spawner waves against the HUD clock):
+
+```text
+neo-rs level 1
+name "Fairground"
+start at 0 0 -10
+add 1 model 1023 0 at 0 4 14 turn 180 0 0
+wheel 2 copy 758 model 1 at 0 0 8
+event 3 won 2 if score 2 >= 3 do text "Three in a row: a lucky spin!"
+point 4 at 60 0 40 turn 90 0 0
+trial 5 limit 120 finish 4 at 20 0 0 turn 90 0 0
+event 6 won 5 do if score 5 <= 30; money 300; text "{clock}: a record!"; else; money 50; end
+event 7 lost 5 do text "Out of time."
+add 8 item 98 at 0 0 0 hide
+add 9 character 1026 2 at 0 0 0 hide
+point 10 at -30 0 10
+point 11 at -40 0 30
+point 12 at -20 0 40
+find 13 things 8 9 spots 10 11 12 limit 90 at -30 0 25 size 30 4 40
+event 14 won 13 do text "Found them all!"; money 100
+add 15 model 909 9 at 30 0 -30
+add 16 model 909 9 at 36 0 -30
+add 17 model 909 9 at 42 0 -30
+targets 18 things 15 16 17 hits 2 limit 60 at 36 0 -34 size 20 4 12
+event 19 won 18 do text "All down in {clock} seconds left."
+add 20 character 754 5 at -10 0 -30
+add 21 character 754 6 at -50 0 -30
+delivery 22 33 from 20 to 21
+event 23 won 22 do say "Neighbour" "My parcel! Thank you."; money 25
+spawner 24 character 754 0 count 3 waves 2 off at 0 0 -60 size 20 4 20
+event 25 box at 0 0 -48 size 6 3 2 once do clock up; spawn 24
+event 26 cleared 24 2 do clock stop; if clock <= 60; text "Under a minute!"; give 52 1; end
+```
+
 A pine wood behind a hedge of the Farm Road's bushes (cut them with a blow), with a coin bush by the path
 (`--level-catalog foliage 934` lists the Farm Road's plants):
 
@@ -673,14 +790,27 @@ ends a moment after the last command (or at `quit`). Pictures are PNG files; lin
   1 s if not given, as one undo step; prints how many painted plants the world has), `plants erase X Z [SECONDS]`
   (the brush's plants there taken away; a plants piece left with none goes). `project NAME`: the editor's Project
   panel shows its folder NAME (`project plants`, `project this world`), for a picture.
+- The editor's texture brush (part 40; in a user's flat world): `texture on|off` (dragging in the view paints),
+  `texture world PACK group G [repeat S]` (it paints disc world PACK's ground texture G, as `--level-catalog texture`
+  lists them), `texture look LOOK [repeat S]` (one of the floor's looks), `texture floor` (the floor's own look: it
+  takes the layers away), `texture size R` (how far it reaches from its middle), `texture strength S` (how much of
+  the way to all of it a second paints at its middle), `texture at X Z [SECONDS]` (the brush held there that long,
+  1 s if not given, as one undo step; a look with no layer gets the next one), `texture erase X Z [SECONDS]` (the
+  brush's look taken away there), `texture weights X Z` (prints each layer and how much of it lies there, 0 to 1),
+  `texture read` (prints the ground textures read from the disc so far). For the picked paint: `paint texture PACK
+  G [repeat S]`, `paint repeat S`, `paint soft E`, `paint look N` (a floor look again, by its number).
 - The editor's clipboard, prefabs and world files (part 33): `clip copy` and `clip cut` (the pieces picked; `pick
   ID`, `pick also ID`), `clip paste [X Y Z]` (where they were copied, or their middle at X Y Z; prints the new ids),
   `clip print` (the clipboard's text), `prefab save [NAME]` (the pieces picked, named NAME, the main piece's name or
   "Prefab N"), `prefab place NAME X Y Z` (its middle there; prints the new ids), `world export` (this world to the
   worlds folder; prints the file), `world import NAME|FILE.world` (a new world from it, opened).
 - `eye`: prints where the camera is and the way it looks (to check a ride or a glide).
-- `sounds`: prints the area sound bank and each point's looping sound, playing or not (a hidden window's sound is
+- `sounds`: prints the area sound bank, the music chosen (and what chose it: the world, a music zone or an event),
+  the looping sounds events started, and each point's looping sound, playing or not (a hidden window's sound is
   off, so use `--show` to hear them start).
+- The sound names (part 41): `sound name BANK CUE NAME` gives a sound your own name (nothing after the cue takes it
+  away), `sound names` prints them, `sound play BANK CUE` plays one as the Sounds folder does (its bank read first;
+  a hidden window has no sound, so it says "not started"). `musiczone` adds a music zone ahead of the camera.
 - `defeat`: every enemy and boss of the current world is defeated at once (the developer menu's defeat, to try a
   fight's ending and a `defeat` event without fighting it). `god`: the hero takes no harm (again: he does), to
   watch a fight without the game ending. `fight`: prints whether a boss fight is going on, and

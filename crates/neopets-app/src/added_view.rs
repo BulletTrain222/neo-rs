@@ -26,6 +26,8 @@ pub struct Source {
 #[derive(Resource, Default)]
 pub struct AddedModels {
     sources: HashMap<(u32, u32), Option<Arc<Source>>>,
+    /// Those read with a display mask (a level's prize wheel's lit cells, part 39), by (pack, object, mask).
+    masked: HashMap<(u32, u32, u32), Option<Arc<Source>>>,
     scenery: HashMap<Look, Option<Arc<Source>>>,
     scenes: HashMap<u32, Option<Arc<crate::level_editor::SceneModel>>>,
 }
@@ -43,7 +45,16 @@ impl AddedModels {
 
     /// The object, read from the disc if it hasn't been.
     pub fn load(&mut self, archive: &mut crate::Archive, pack: u32, object: u32) -> Option<Arc<Source>> {
-        self.sources.entry((pack, object)).or_insert_with(|| read_source(archive, pack, object).map(Arc::new)).clone()
+        self.sources.entry((pack, object)).or_insert_with(|| read_source(archive, pack, object, 0).map(Arc::new)).clone()
+    }
+
+    /// The object with display mask `mask` (its tree's layers with those bits hidden, as the worlds' objects are drawn
+    /// with their display word), read from the disc if it hasn't been.
+    pub fn load_masked(&mut self, archive: &mut crate::Archive, pack: u32, object: u32, mask: u32) -> Option<Arc<Source>> {
+        if mask == 0 {
+            return self.load(archive, pack, object);
+        }
+        self.masked.entry((pack, object, mask)).or_insert_with(|| read_source(archive, pack, object, mask).map(Arc::new)).clone()
     }
 
     /// How many scenery copies have been read with something to draw.
@@ -164,12 +175,12 @@ impl Look {
 }
 
 /// Placed object `object` of world pack `pack`, built with the display word 0 (as a world first draws its objects).
-fn read_source(archive: &mut crate::Archive, pack: u32, object: u32) -> Option<Source> {
+fn read_source(archive: &mut crate::Archive, pack: u32, object: u32, mask: u32) -> Option<Source> {
     let bytes = archive.index.read(&mut archive.disc, pack).ok()?;
     let chain = neopets_data::resource::walk_chunks(&bytes, None).ok()?;
     let objects = neopets_data::world::objects(&bytes, &chain.chunks);
     let obj = objects.get(object as usize)?.as_ref()?;
-    let model = neopets_data::model::build_tree(&bytes, &chain.chunks, obj.tree.clone()?, 0).ok()?;
+    let model = neopets_data::model::build_tree(&bytes, &chain.chunks, obj.tree.clone()?, mask).ok()?;
     if model.parts.is_empty() {
         return None;
     }
@@ -252,29 +263,33 @@ pub fn sync_added_models(
     archive: Option<ResMut<crate::Archive>>,
     mut store: ResMut<AddedModels>,
     mut roots: Query<(Entity, &AddedRoot, &mut Transform, &mut Visibility)>,
-    mut built: Local<HashMap<(u32, u32), Look>>,
+    mut built: Local<HashMap<(u32, u32), (Look, u32)>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut pass1_materials: ResMut<Assets<crate::pass1::Pass1Material>>,
     mut images: ResMut<Assets<Image>>,
 ) {
     let _span = crate::perf::span("sync_added_models");
-    // What is wanted: (world, id) to (what it shows, place, hidden).
+    // What is wanted: (world, id) to (what it shows, place, hidden, and a wheel's display mask and turn about its depth
+    // axis, part 39).
     let mut want = HashMap::new();
     if let Some(p) = play.as_deref().map(|s| &s.play) {
+        let wheels: HashMap<(u32, u32), (u32, f32)> = p.wheel_looks().into_iter().collect();
         let worlds = [Some(&p.world), p.other.as_ref().filter(|_| p.other_drawn())];
         for w in worlds.into_iter().flatten() {
             for (&id, a) in &w.added {
                 let Some(look) = Look::of(&a.thing) else { continue };
-                want.insert((w.pack, id), (look, a.place, a.hidden));
+                let (mask, spin) = wheels.get(&(w.pack, id)).copied().unwrap_or((0, 0.0));
+                want.insert((w.pack, id), (look, a.place, a.hidden, mask, spin));
             }
         }
     }
+    let placed = |place: &neopets_sim::level_edit::Place, spin: f32| Transform::from_matrix(Mat4::from_cols_array(&place.matrix()) * Mat4::from_rotation_z(spin));
     for (e, root, mut t, mut vis) in &mut roots {
         let key = (root.0, root.1);
         match want.get(&key) {
-            Some(&(look, place, hidden)) if built.get(&key) == Some(&look) => {
-                let m = Transform::from_matrix(Mat4::from_cols_array(&place.matrix()));
+            Some(&(look, place, hidden, mask, spin)) if built.get(&key) == Some(&(look, mask)) => {
+                let m = placed(&place, spin);
                 if *t != m {
                     *t = m;
                 }
@@ -290,15 +305,15 @@ pub fn sync_added_models(
         }
     }
     let Some(mut archive) = archive else { return };
-    for (key, (look, place, hidden)) in want {
+    for (key, (look, place, hidden, mask, spin)) in want {
         if built.contains_key(&key) {
             continue;
         }
         // Marked built even when there's nothing to draw, so the disc is read once.
-        built.insert(key, look);
+        built.insert(key, (look, mask));
         let source = match look {
             Look::Model(pack, object) => {
-                let s = store.load(&mut archive, pack, object);
+                let s = store.load_masked(&mut archive, pack, object, mask);
                 if s.is_none() {
                     warn!("level editor: world {pack} has no placed object {object} to draw");
                 }
@@ -307,7 +322,7 @@ pub fn sync_added_models(
             Look::Scenery(..) | Look::Near(..) => store.load_scenery(&mut archive, look),
         };
         let Some(source) = source else { continue };
-        let t = Transform::from_matrix(Mat4::from_cols_array(&place.matrix()));
+        let t = placed(&place, spin);
         let vis = if hidden { Visibility::Hidden } else { Visibility::Visible };
         spawn_model(&mut commands, (t, vis, AddedRoot(key.0, key.1)), &source.model, &mut meshes, &mut materials, &mut pass1_materials, &mut images);
     }
@@ -655,17 +670,23 @@ pub fn sync_line_sources(play: Option<ResMut<crate::PlayState>>, archive: Option
     let wanted: Vec<u32> = play.play.world.line_packs.iter().copied().filter(|p| !play.play.line_sources.contains_key(p)).collect();
     let crate::Archive { disc, index } = &mut *archive;
     for pack in wanted {
-        let table = index
-            .read(disc, pack)
-            .ok()
-            .and_then(|b| {
-                let chain = neopets_data::resource::walk_chunks(&b, None).ok()?;
-                Some(neopets_data::dialogue::LineTable::of(&b, &chain.chunks))
-            })
-            .filter(|t| t.len() > 0);
+        let table = line_table(disc, index, pack);
         if table.is_none() {
             warn!("level editor: world {pack} has no lines to show");
         }
         play.bypass_change_detection().play.line_sources.insert(pack, table.map(Arc::new));
     }
+}
+
+/// World `pack`'s line table, read from the disc (None for a world with no lines); the trace reads the worlds a level
+/// wants with it too (part 39).
+pub fn line_table(disc: &mut neopets_data::Disc, index: &neopets_data::archive::ArchiveIndex, pack: u32) -> Option<neopets_data::dialogue::LineTable> {
+    index
+        .read(disc, pack)
+        .ok()
+        .and_then(|b| {
+            let chain = neopets_data::resource::walk_chunks(&b, None).ok()?;
+            Some(neopets_data::dialogue::LineTable::of(&b, &chain.chunks))
+        })
+        .filter(|t| t.len() > 0)
 }

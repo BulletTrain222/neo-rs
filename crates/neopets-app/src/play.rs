@@ -21,6 +21,7 @@ use std::collections::HashMap;
 
 mod autopilot;
 mod encounter;
+pub mod minigames;
 pub mod quests;
 pub(crate) mod race;
 mod riding;
@@ -185,6 +186,17 @@ pub struct World {
     pub added_moves: Vec<quests::AddedMove>,
     /// How many of `ambients` are the world's own (the points' looping sounds come after them).
     pub own_ambients: Option<usize>,
+    /// The level's music and sounds (docs/EDITOR-ROADMAP.md part 41): its music zones; the music an event chose for the
+    /// rest of the visit (None: the level's own); the looping sounds events started (bank, cue, point); the points
+    /// whose own looping sound an event stopped; for each of the points' looping sounds after the world's own
+    /// emitters, its bank (None: the area bank) and point; and the sound banks the level's sounds come from (held in
+    /// sound slots while the world is up).
+    pub user_music_zones: Vec<(u32, neopets_sim::level_edit::MusicZone)>,
+    pub event_music: Option<neopets_sim::level_edit::Tune>,
+    pub user_loops: Vec<(Option<u32>, u32, Option<u32>)>,
+    pub sounds_stopped: std::collections::BTreeSet<u32>,
+    pub user_ambient_sounds: Vec<(Option<u32>, Option<u32>)>,
+    pub user_banks: Vec<u32>,
     /// The visit's timers (`timer` actions) and the values or timers shown on the screen (`counter`: name, label,
     /// the number to reach).
     pub user_timers: Vec<quests::UserTimer>,
@@ -216,6 +228,13 @@ pub struct World {
     pub effect_fires: Vec<u32>,
     /// How many times each `once` effect has played this visit (the script's `effects`).
     pub effect_plays: std::collections::BTreeMap<u32, u32>,
+    /// The level's minigames (docs/EDITOR-ROADMAP.md part 39), those shut now (`off`, or a `game ID stop`), their runs
+    /// this visit, the wheels' words, and the targets the hero's blows met this tick.
+    pub user_games: std::collections::BTreeMap<u32, neopets_sim::level_edit::Game>,
+    pub games_off: std::collections::BTreeSet<u32>,
+    pub game_runs: std::collections::BTreeMap<u32, minigames::GameRun>,
+    pub wheels: std::collections::BTreeMap<u32, neopets_sim::wheel::Wheel>,
+    pub target_hits: std::collections::BTreeSet<u32>,
     /// The ticks since the hero came into the world (part 35's `time` test), the `hit` events whose areas the hero's
     /// blows met this tick, and the `chance` rolls made here (each one rolls differently).
     pub visit_tick: u64,
@@ -477,6 +496,12 @@ impl World {
             user_look: None,
             added_moves: Vec::new(),
             own_ambients: None,
+            user_music_zones: Vec::new(),
+            event_music: None,
+            user_loops: Vec::new(),
+            sounds_stopped: Default::default(),
+            user_ambient_sounds: Vec::new(),
+            user_banks: Vec::new(),
             user_timers: Vec::new(),
             user_counters: Vec::new(),
             user_events: Default::default(),
@@ -492,6 +517,11 @@ impl World {
             hazards_off: Default::default(),
             hazard_tick: 0,
             user_effects: Default::default(),
+            user_games: Default::default(),
+            games_off: Default::default(),
+            game_runs: Default::default(),
+            wheels: Default::default(),
+            target_hits: Default::default(),
             effects_on: Default::default(),
             effect_fires: Vec::new(),
             effect_plays: Default::default(),
@@ -675,6 +705,12 @@ impl World {
             user_look: None,
             added_moves: Vec::new(),
             own_ambients: None,
+            user_music_zones: Vec::new(),
+            event_music: None,
+            user_loops: Vec::new(),
+            sounds_stopped: Default::default(),
+            user_ambient_sounds: Vec::new(),
+            user_banks: Vec::new(),
             user_timers: Vec::new(),
             user_counters: Vec::new(),
             user_events: Default::default(),
@@ -690,6 +726,11 @@ impl World {
             hazards_off: Default::default(),
             hazard_tick: 0,
             user_effects: Default::default(),
+            user_games: Default::default(),
+            games_off: Default::default(),
+            game_runs: Default::default(),
+            wheels: Default::default(),
+            target_hits: Default::default(),
             effects_on: Default::default(),
             effect_fires: Vec::new(),
             effect_plays: Default::default(),
@@ -1284,6 +1325,19 @@ impl World {
             _ => None,
         }));
         self.ambient_counters.resize(self.ambients.len(), 0);
+        // Part 41: each of those sounds' bank and point (in the same order), the music zones, and every bank the
+        // level's sounds name.
+        self.user_ambient_sounds = edits
+            .pieces
+            .iter()
+            .filter_map(|(&id, p)| match p {
+                Piece::Point(pt) => pt.sound.map(|s| (s.bank, Some(id))),
+                Piece::Fall(f) => f.sound.map(|s| (s.bank, None)),
+                _ => None,
+            })
+            .collect();
+        self.user_music_zones = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::MusicZone(z) = p { Some((id, *z)) } else { None }).collect();
+        self.user_banks = edits.sound_banks();
         self.user_events = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Event(e) = p { Some((id, e.clone())) } else { None }).collect();
         self.user_talks = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Talk(t) = p { Some((id, t.clone())) } else { None }).collect();
         self.user_spawners = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Spawner(x) = p { Some((id, x.clone())) } else { None }).collect();
@@ -1296,6 +1350,12 @@ impl World {
         self.user_effects = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Effect(x) = p { Some((id, *x)) } else { None }).collect();
         self.effects_on = self.user_effects.iter().filter(|(_, e)| !e.off && !e.once).map(|(id, _)| *id).collect();
         self.effect_fires = self.user_effects.iter().filter(|(_, e)| !e.off && e.once).map(|(id, _)| *id).collect();
+        // The minigames (part 39): a wheel keeps its words, a game its run, while its piece stays.
+        self.user_games = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Game(g) = p { Some((id, g.clone())) } else { None }).collect();
+        self.games_off = self.user_games.iter().filter(|(_, g)| g.off).map(|(id, _)| *id).collect();
+        let games = &self.user_games;
+        self.game_runs.retain(|id, _| games.contains_key(id));
+        self.wheels.retain(|id, _| games.contains_key(id));
         self.hazard_runs.retain(|id, _| self.user_hazards.contains_key(id));
         self.hazard_models = self
             .user_hazards
@@ -1327,11 +1387,20 @@ impl World {
         self.user_saves = self.save_points.len() - own;
         self.user_breaks = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Breakable(x) = p { Some((id, *x)) } else { None }).collect();
         let hills: Vec<_> = edits.pieces.values().filter_map(|p| if let Piece::Hill(x) = p { Some(*x) } else { None }).collect();
-        if hills != self.user_hills || edits.terrain != self.user_terrain {
+        // The ground's texture layers (part 40) change with the terrain but aren't the land: painting them doesn't
+        // build the land again.
+        let same_ground = match (&edits.terrain, &self.user_terrain) {
+            (Some(a), Some(b)) => a.same_ground(b),
+            (None, None) => true,
+            _ => false,
+        };
+        if hills != self.user_hills || !same_ground {
             static LAND: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
             self.user_hills = hills;
             self.user_terrain = edits.terrain.clone();
             self.land_gen = LAND.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        } else if edits.terrain != self.user_terrain {
+            self.user_terrain = edits.terrain.clone();
         }
         // A user's world's rocks (cliffs, caves, tunnels and steps): met as the solids are, their tops found by
         // `probe_land`; and the ground paint.
@@ -1400,6 +1469,8 @@ impl World {
             .filter_map(|p| if let Piece::Event(e) = p { Some(e) } else { None })
             .flat_map(|e| &e.actions)
             .filter_map(|a| if let neopets_sim::level_edit::Action::Line { pack, .. } = a { Some(*pack) } else { None })
+            // The wheels' lines are their copies' worlds' (part 39).
+            .chain(self.user_games.values().filter_map(|g| if let neopets_sim::level_edit::GameKind::Wheel { copy, .. } = g.kind { Some(copy) } else { None }))
             .filter(|&p| p != self.pack)
             .collect();
         lines.sort_unstable();
@@ -3248,6 +3319,11 @@ pub struct Play {
     /// The prize wheel's running spin (its pack) and each world's display mask word
     /// (SetWorldDisplayMask; the display word stores 2M).
     wheel_spin: Option<(u32, neopets_sim::wheel::Spin)>,
+    /// A level's wheel game under way (part 39), and the world (and game) the HUD clock is the level's for: hidden once
+    /// the hero is in another world; `clock_blink` a count-down's low-time blink.
+    pub wheel_play: Option<minigames::WheelPlay>,
+    pub clock_owner: Option<(u32, Option<u32>)>,
+    pub clock_blink: bool,
     pub display_mask: HashMap<u32, u32>,
     /// Status displays by character (the hero is u64::MAX): the display, its effect object and
     /// last tick's active statuses.
@@ -3344,6 +3420,10 @@ pub struct Play {
     hero_emotes: neopets_sim::emote::Queues<(u32, u32, u32)>,
     pub stinger_playing: bool,
     stinger4: u64,
+    /// The level editor's sound list (docs/EDITOR-ROADMAP.md part 41): a sound asked for (bank, cue, frames waited
+    /// for its bank), and the last one played (stopped when the next is asked for).
+    sound_preview: Option<(u32, u32, u32)>,
+    preview_voice: Option<(u32, u32)>,
     /// The tick of the current world's last Init (the start of its module threads).
     init_tick: u64,
     /// The live options and gains (SPEC-0035 Behavior 3), kept in step with the front end.
@@ -3453,13 +3533,16 @@ impl Play {
     }
 
     /// The level's state forgotten (the test panel's Reset level, a script's `reset level`): this world's `once ever`
-    /// events, defeated `stays` enemies and stock sold, and every value and quest of the user's levels; the running
-    /// actions stopped; then the world entered again at its start (a user's world's point 0, a disc world's entry 0).
+    /// events, defeated `stays` enemies, stock sold and deliveries, and every value and quest of the user's levels; a
+    /// wheel game given up; the running actions stopped; then the world entered again at its start (a user's world's
+    /// point 0, a disc world's entry 0).
     pub fn reset_level_state(&mut self) {
         let pack = self.edit_pack();
         self.progress.ran.retain(|(w, _)| *w != pack);
         self.progress.dead.retain(|(w, _)| *w != pack);
         self.progress.sold.retain(|(w, _), _| *w != pack);
+        self.progress.games.retain(|(w, _), _| *w != pack);
+        self.wheel_quit();
         self.progress.values.clear();
         self.progress.quests.clear();
         self.event_queue.clear();
@@ -4054,6 +4137,9 @@ impl Play {
             item_counts: Default::default(),
             zones: Default::default(),
             wheel_spin: None,
+            wheel_play: None,
+            clock_owner: None,
+            clock_blink: false,
             display_mask: HashMap::new(),
             displays: HashMap::new(),
             status_extra: HashMap::new(),
@@ -4337,6 +4423,8 @@ impl Play {
             hero_emotes: Default::default(),
             stinger_playing: false,
             stinger4: 0,
+            sound_preview: None,
+            preview_voice: None,
             init_tick: 0,
             options: Default::default(),
             flags_seen: Default::default(),
@@ -15964,7 +16052,7 @@ impl Play {
         // else (no doors, talk or shops while riding); beside one, Ride Whinny comes after the
         // block test.
         let riding = self.riding();
-        if !self.dialogue_open && !(riding && self.ride_offer_step()) && !self.race_offer_step() && !self.buy_step() && !self.edit_talk_step() && !self.talk_step() && !self.catch_step() && !self.block_step() && !(!riding && self.ride_offer_step()) {
+        if !self.dialogue_open && !(riding && self.ride_offer_step()) && !self.race_offer_step() && !self.buy_step() && !self.game_square_step() && !self.edit_talk_step() && !self.talk_step() && !self.catch_step() && !self.block_step() && !(!riding && self.ride_offer_step()) {
             // A joiner (net.rs) takes no doors of its own: the host's world changes arrive as
             // welcomes.
             if !self.net_follow {
@@ -26289,6 +26377,56 @@ impl Play {
         }
     }
 
+    /// A sound of the game's banks asked for by the level editor's sound list (part 41): played on the next frames,
+    /// once its bank is read.
+    pub fn preview_sound(&mut self, bank: u32, cue: u32) {
+        self.sound_preview = Some((bank, cue, 0));
+    }
+
+    /// The editor's sound asked for (part 41), each frame while the editor is up: its bank put in a sound slot (one
+    /// that holds it, else a free creature slot, given back when the game runs again and nothing there wants it),
+    /// then, once the audio side has read it, the sound played heard everywhere (the last one stopped). What
+    /// happened, once.
+    pub fn sound_preview_step(&mut self) -> Option<String> {
+        use neopets_sim::sound::SLOTS;
+        let (bank, cue, waited) = self.sound_preview?;
+        let slot = match self.sound.slots.iter().position(|&s| s == Some(bank)) {
+            Some(k) => k,
+            None => match (6..SLOTS).rev().find(|&k| self.sound.slots[k].is_none()) {
+                Some(k) => {
+                    self.sound.slots[k] = Some(bank);
+                    k
+                }
+                None => {
+                    self.sound_preview = None;
+                    return Some(format!("Sound {cue} of bank {bank} can't play now: every sound slot is in use"));
+                }
+            },
+        };
+        if !self.sound.loaded.contains(&bank) {
+            if waited >= 120 {
+                self.sound_preview = None;
+                return Some(format!("Bank {bank} could not be read from the disc"));
+            }
+            self.sound_preview = Some((bank, cue, waited + 1));
+            return None;
+        }
+        self.sound_preview = None;
+        if let Some((b, c)) = self.preview_voice.take() {
+            if let Some(k) = self.sound.slots.iter().position(|&s| s == Some(b)) {
+                self.sound.stop(k, c as i32, None);
+            }
+        }
+        let started = self.sound.play(slot, cue as i32, neopets_sim::sound::Play::default());
+        if started {
+            self.preview_voice = Some((bank, cue));
+        }
+        Some(format!(
+            "Sound {cue} of bank {bank} (in sound slot {slot}, read after {waited} frames): {}",
+            if started { "playing" } else { "not started (no sound here: a hidden window, or the Sound page's levels at 0)" }
+        ))
+    }
+
     /// The effects while the level editor is up and the game paused (part 38): the world's placed effects and the
     /// level's own a tick on, and their particles, so they play in the editor's view as Unity's scene view plays
     /// particle systems. Its random draws are its own.
@@ -26547,6 +26685,7 @@ impl Play {
         self.hero_sounds();
         self.creature_sounds();
         self.emitters();
+        self.user_loops_step();
         let finished = std::mem::take(&mut self.sound_finished);
         self.sound.update(&finished);
     }
@@ -26655,6 +26794,8 @@ impl Play {
     fn creature_sounds(&mut self) {
         use neopets_sim::sound::{Play, SLOTS};
         let mut wanted: Vec<u32> = self.characters.iter().flat_map(|c| c.sound_blocks.iter().copied()).collect();
+        // The sound banks the level's sounds come from (part 41), held while the world is up.
+        wanted.extend(self.world.user_banks.iter().copied());
         // Local co-op: the other players' own voice, weapon and shield blocks are held too, so
         // their cues play from them (`coop_hero_sound_slots`; a second hero or other gear).
         if !self.coop_remote {
@@ -26738,8 +26879,14 @@ impl Play {
         let hero = self.player.loco.position();
         let hero_d = |c: [f32; 3]| ((c[0] - hero[0]).powi(2) + (c[1] - hero[1]).powi(2) + (c[2] - hero[2]).powi(2)).sqrt();
         let default = self.sound.default_volume;
+        let own = self.world.own_ambients.unwrap_or(self.world.ambients.len());
         for i in 0..self.world.ambients.len() {
             let a = self.world.ambients[i];
+            // Part 41: a point's looping sound from another bank's slot, and none while an event has it stopped.
+            let (slot, stopped) = match i.checked_sub(own).and_then(|k| self.world.user_ambient_sounds.get(k)) {
+                Some(&(bank, point)) => (self.bank_slot(bank, AREA), point.is_some_and(|p| self.world.sounds_stopped.contains(&p))),
+                None => (Some(AREA), false),
+            };
             if a.subkind != 0 {
                 // Adventure zone: the listener inside the sphere widened by 1; f from the hero.
                 if dist(a.centre) < a.radius + 1.0 {
@@ -26758,15 +26905,19 @@ impl Play {
             if a.factor < 0.0 || a.cue < 0 {
                 continue;
             }
+            let Some(slot) = slot.filter(|_| !stopped) else {
+                self.world.ambient_counters[i] = 0;
+                continue;
+            };
             let emitter = a.positioned.then_some(a.centre);
-            if self.sound.has(AREA, a.cue, emitter) {
-                self.sound.keep_alive(AREA, a.cue, emitter);
+            if self.sound.has(slot, a.cue, emitter) {
+                self.sound.keep_alive(slot, a.cue, emitter);
                 self.world.ambient_counters[i] = 0;
             } else if self.world.ambient_counters[i] < 6 {
                 self.world.ambient_counters[i] += 1;
                 if self.world.ambient_counters[i] >= 3 {
                     let volume = (default as f32 * a.factor) as i32;
-                    self.sound.play(AREA, a.cue, Play { emitter, do_not_restart: true, keep_alive: true, volume: Some(volume), radius: Some((a.radius, a.inner)), group: Some(neopets_sim::sound::AMBIENCE), ..Default::default() });
+                    self.sound.play(slot, a.cue, Play { emitter, do_not_restart: true, keep_alive: true, volume: Some(volume), radius: Some((a.radius, a.inner)), group: Some(neopets_sim::sound::AMBIENCE), ..Default::default() });
                 }
             }
         }
@@ -26992,12 +27143,13 @@ impl Play {
     /// flag; the pause page's one-tick level is trunc(400 x Music gain); the stream gate is closed,
     /// so the stream step is skipped. The default cue volume and the voice update still run.
     pub fn frontend_music(&mut self, bank_override: Option<i32>, pause: bool) {
-        let (key, selector) = self.world.music.unwrap_or((-1, 0));
+        let (music, off, _) = self.music_choice();
+        let (key, selector) = music.unwrap_or((-1, 0));
         let row = self.world_keys.1.iter().position(|&v| v as i32 == key).unwrap_or(193);
         let r = self.design.music_row(row);
         let state = &self.state;
         let flag = neopets_sim::music::runtime_flag(selector, &|n| state.flag(n));
-        let bank = bank_override.unwrap_or(r.bank + if flag { 67 } else { 0 });
+        let bank = bank_override.unwrap_or(if off { MUSIC_OFF } else { r.bank + if flag { 67 } else { 0 } });
         self.reverb_step(&r, bank);
         self.bank_music.ducked = self.stinger_playing;
         let music = self.sound_levels.music();
@@ -27039,17 +27191,69 @@ impl Play {
         self.sound.play(neopets_sim::sound::MAIN, cue, neopets_sim::sound::Play { group: Some(neopets_sim::sound::MENU), ..Default::default() });
     }
 
+    /// The music the level chooses now (docs/EDITOR-ROADMAP.md part 41): an event's (`music`, for the rest of the
+    /// visit), else the smallest music zone holding the hero, else the world's own (its record's, or a user's world's
+    /// `music` line's); with where it came from. Off keeps the world's own (its area sounds' bank) with the music
+    /// silenced. A level's key plays with selector 0 (its world's run-time flag test left out).
+    pub fn music_choice(&self) -> (Option<(i32, u32)>, bool, String) {
+        use neopets_sim::level_edit::Tune;
+        let hero = self.player.loco.position();
+        let size = |z: &neopets_sim::level_edit::MusicZone| z.place.size.iter().product::<f32>();
+        let zone = self.world.user_music_zones.iter().filter(|(_, z)| z.contains(hero)).min_by(|a, b| size(&a.1).total_cmp(&size(&b.1)));
+        let (tune, from) = match (self.world.event_music, zone) {
+            (Some(t), _) => (Some(t), "an event".to_string()),
+            (None, Some((id, z))) => (Some(z.tune), format!("music zone {id}")),
+            (None, None) => (None, "the world".to_string()),
+        };
+        match tune {
+            Some(Tune::Key(k)) => (Some((k, 0)), false, from),
+            Some(Tune::Off) => (self.world.music, true, from),
+            None => (self.world.music, false, from),
+        }
+    }
+
+    /// The sound slot holding sound bank `bank` (part 41), or `default` (the main or the area slot) for none.
+    pub fn bank_slot(&self, bank: Option<u32>, default: usize) -> Option<usize> {
+        match bank {
+            None => Some(default),
+            Some(b) => self.sound.slots.iter().position(|&s| s == Some(b)),
+        }
+    }
+
+    /// The area sounds' bank a music record brings (part 41; SPEC-0031 Sound slots: 395 plus its row's block
+    /// offset), None when its row keeps the bank there.
+    pub fn music_area_bank(&self, key: i32) -> Option<u32> {
+        let row = self.world_keys.1.iter().position(|&v| v as i32 == key).unwrap_or(193);
+        let b = self.design.music_row(row).block;
+        (b >= 0).then(|| 395 + b as u32)
+    }
+
+    /// The level's looping sounds (part 41): each one an event started is kept sounding, refreshed every tick as the
+    /// game refreshes its keep-alive voices (SPEC-0031), on the slot of its bank (the main one when it names none).
+    fn user_loops_step(&mut self) {
+        for (bank, cue, at) in self.world.user_loops.clone() {
+            let Some(slot) = self.bank_slot(bank, neopets_sim::sound::MAIN) else { continue };
+            let emitter = at.and_then(|p| self.world.user_points.get(&p)).map(|p| p.at);
+            self.sound.keep_alive(slot, cue as i32, emitter);
+        }
+    }
+
     /// SPEC-0009 Per-tick controller, the parts this build has: the current world's music row
     /// (its type-1001 key looked up in the value table; 193, the default row, when absent), the
     /// run-time flag, and the stream step with the ceiling trunc(Cap x Sound-effects gain). The
     /// options' gains apply through `self.options`.
     fn music_step(&mut self) {
-        let (key, selector) = self.world.music.unwrap_or((-1, 0));
+        // The music the level chooses now (part 41): an event's, a music zone's, else the world's own.
+        let (music, off, from) = self.music_choice();
+        let (key, selector) = music.unwrap_or((-1, 0));
         let row = self.world_keys.1.iter().position(|&v| v as i32 == key).unwrap_or(193);
         let r = self.design.music_row(row);
         let state = &self.state;
         let flag = neopets_sim::music::runtime_flag(selector, &|n| state.flag(n));
         let s = neopets_sim::music::select(r.bank, r.stream, r.block, flag);
+        // Music off: the bank fades as a stop row's (SPEC-0009 Transitions, 3.6 s), the streams fall with it, and the
+        // area sounds' bank stays the music's.
+        let s = if off { neopets_sim::music::Selection { bank: None, stop: true, ..s } } else { s };
         // The stream ceiling trunc(Cap x gain), with the original's Sound-effects gain at its
         // default (0.75); the Sound page's Ambience level scales the streams' voices as they play
         // (audio_view `sync_music`), so a change is heard at once, on the pause page too, where
@@ -27061,8 +27265,33 @@ impl Play {
         self.music_selection = Some(s);
         // The bank: the row's offset with the flag's +67 (added to negative offsets too).
         self.bank_music.ducked = self.stinger_playing;
-        self.bank_music.tick(r.bank + if flag { 67 } else { 0 }, r.level, self.sound_levels.music());
-        self.reverb_step(&r, r.bank + if flag { 67 } else { 0 });
+        let bank = if off { MUSIC_OFF } else { r.bank + if flag { 67 } else { 0 } };
+        self.bank_music.tick(bank, r.level, self.sound_levels.music());
+        self.reverb_step(&r, bank);
+        // NEOPETS_TRACE_MUSIC (part 41): the music chosen when it changes (and what chose it), a bank starting, and the
+        // bank's volume when it reaches full or fades out (below 1% of full: a stop row's fade stops at V mod its
+        // fall, SPEC-0009 Stop rows).
+        if std::env::var_os("NEOPETS_TRACE_MUSIC").is_some() {
+            static SAID: std::sync::Mutex<(String, i32)> = std::sync::Mutex::new((String::new(), -1));
+            let what = if off { "off".to_string() } else { music.map_or("none".to_string(), |(k, _)| format!("music {k}")) };
+            let now = format!("{what} from {from}: row {row}, bank {:?}{}, stream {:?}, area sounds bank {:?}", s.bank, if s.stop { " (stop)" } else { "" }, s.stream, s.block);
+            if let Ok(mut said) = SAID.lock() {
+                if said.0 != now {
+                    println!("MUSIC tick {}: {now}", self.ticks);
+                    said.0 = now;
+                }
+                if self.bank_music.started {
+                    println!("MUSIC tick {}: bank {:?} starts", self.ticks, self.bank_music.playing);
+                }
+                let v = self.bank_music.volume;
+                let full = (r.level as f32 * self.sound_levels.music()) as i32;
+                let mark = if v < (full / 100).max(2) { 0 } else if v >= full && full > 0 { 2 } else { 1 };
+                if mark != said.1 && mark != 1 {
+                    println!("MUSIC tick {}: bank {:?} at {} ({}); streams {:?}", self.ticks, self.bank_music.playing, v, if mark == 0 { "faded out" } else { "full" }, self.music.channels.map(|c| (c.stream, c.volume)));
+                }
+                said.1 = mark;
+            }
+        }
         // A progress flag that rose since the last tick plays its table-2 stinger (v - 1).
         let risen: Vec<u16> = self.state.flags.difference(&self.flags_seen).copied().collect();
         self.flags_seen = self.state.flags.clone();
@@ -29894,3 +30123,7 @@ fn scaled_full(base: i32, factor: f32) -> i32 {
 /// stream step's ceiling is trunc(Cap x this); the Sound page's Ambience level is applied to the
 /// voices (`Play::stream_scale`).
 pub const STREAM_GAIN: f32 = 0.75;
+
+/// The bank offset that silences the music (docs/EDITOR-ROADMAP.md part 41's `music off`): a stop row's, with the
+/// 3.6 s fade the disc's stop rows of packs 797, 799, 1082 and 1089 give (SPEC-0009 Transitions).
+pub const MUSIC_OFF: i32 = -3600;

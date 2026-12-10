@@ -46,7 +46,7 @@ pub fn row(a: &Action) -> Row {
         Action::Camera { .. } | Action::Glide { .. } | Action::CameraOff | Action::Ride { .. } | Action::Track { .. } => Row::Camera,
         Action::Walk { who: None, .. } | Action::Face { who: None, .. } | Action::Anim { who: None, .. } => Row::Hero,
         Action::Walk { who: Some(t), .. } | Action::Face { who: Some(t), .. } | Action::Anim { who: Some(t), .. } | Action::Place { id: t, .. } | Action::Move { id: t, .. } | Action::Effect { id: t, .. } => Row::Thing(*t),
-        Action::Sound { .. } => Row::Sound,
+        Action::Sound { .. } | Action::Loop { .. } | Action::Music(_) | Action::Sting(_) => Row::Sound,
         Action::Fade { .. } | Action::Letterbox { .. } | Action::Shake { .. } | Action::Haze(_) | Action::Movie(_) => Row::Screen,
         Action::Text(_) | Action::Say { .. } | Action::Line { .. } => Row::Text,
         _ => Row::Other,
@@ -199,7 +199,7 @@ mod tests {
             Action::Camera { id: 1, look: false, at: None },
             Action::Say { who: "Lucy".into(), text: "Hi".into() },
             Action::Glide { id: 2, seconds: 3.0 },
-            Action::Sound { cue: 4, at: None },
+            Action::Sound { cue: 4, at: None, bank: None },
             Action::Wait(0.5),
             Action::Text("Bye".into()),
         ]
@@ -234,7 +234,7 @@ mod tests {
         assert_eq!(moved(&a, 5, 6.5, &none), a);
         // The sound later, into the last text's reading: it starts when the text is read.
         let b = moved(&a, 5, 8.0, &none);
-        assert_eq!(&b[4..], &[Action::Glide { id: 2, seconds: 3.0 }, Action::Wait(0.5), Action::Text("Bye".into()), Action::Sound { cue: 4, at: None }]);
+        assert_eq!(&b[4..], &[Action::Glide { id: 2, seconds: 3.0 }, Action::Wait(0.5), Action::Text("Bye".into()), Action::Sound { cue: 4, at: None, bank: None }]);
         assert_eq!(keys(&b, &none).0.iter().find(|k| k.row == Row::Sound).map(|k| k.start), Some(9.0));
         // The camera earlier, into the bars' time: it starts as they end, and the speech keeps its time.
         let c = moved(&a, 2, 0.2, &none);

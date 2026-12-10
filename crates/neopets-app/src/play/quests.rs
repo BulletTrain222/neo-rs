@@ -93,6 +93,8 @@ impl Play {
             Test::Chance(n) => self.chance(*n),
             Test::Time { op, s } => op.holds((self.world.visit_tick / 60).min(i32::MAX as u64) as i32, *s),
             Test::Movie { n, seen } => u16::try_from(*n).is_ok_and(|m| self.state.movies.contains(&m)) == *seen,
+            Test::Clock { op, s } => op.holds(self.clock_seconds(), *s),
+            Test::Score { id, op, n } => op.holds(self.game_score(*id), *n),
         }
     }
 
@@ -121,6 +123,7 @@ impl Play {
             "hp" => self.player.hero_hp,
             "maxhp" => self.player.hero_max,
             "time" => (self.world.visit_tick / 60).min(i32::MAX as u64) as i32,
+            "clock" => self.clock_seconds(),
             n => self.progress.value(n),
         }
     }
@@ -129,6 +132,10 @@ impl Play {
     /// level's `hit` events whose areas one meets (looked at along it) are kept for this tick's events step. A melee
     /// attack (`melee`) meets each area once, however its swing goes in and out.
     pub(super) fn user_hit_segments(&mut self, segments: &[([f32; 3], [f32; 3])], melee: bool) {
+        // Part 39: the targets games' targets.
+        if !self.world.user_games.is_empty() {
+            self.target_segments(segments, melee);
+        }
         if self.world.user_events.is_empty() {
             return;
         }
@@ -190,6 +197,7 @@ impl Play {
             self.user_break_step();
             self.user_timers_step(&mut happened);
             self.spawner_step(&mut happened);
+            self.games_step(&mut happened);
             self.level_talk_step();
             if !self.world.user_events.is_empty() {
                 let feet = self.player.loco.position();
@@ -665,6 +673,9 @@ impl Play {
             }
             // Part 35's block words are taken by the runner (`lane_run`) before they get here.
             Do::If(_) | Do::Else | Do::End | Do::Repeat(_) | Do::Meanwhile => {}
+            // Part 39: the HUD clock, a minigame started or stopped.
+            Do::Clock(d) => self.clock_do(d),
+            Do::Game { id, on } => self.game_do(id, on),
             // Part 38: a running effect on or off; a `once` one played through again.
             Do::Effect { id, on } => {
                 let Some(e) = self.world.user_effects.get(&id) else { return };
@@ -772,11 +783,69 @@ impl Play {
                 // The next action waits for it, as for a glide.
                 self.event_wait = (seconds * 60.0).ceil() as u32;
             }
-            Do::Sound { cue, at } => {
+            Do::Sound { cue, at, bank } => {
                 let emitter = at.and_then(|p| self.world.user_points.get(&p)).map(|p| p.at);
-                let started = self.sound.play(neopets_sim::sound::MAIN, cue as i32, neopets_sim::sound::Play { emitter, ..Default::default() });
-                if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
-                    println!("      SOUND {cue} from {emitter:?}: {}", if started { "started" } else { "not started (a hidden window has no sound)" });
+                // Part 41: from another bank's slot (held while the level's world is up), else the main one.
+                let slot = self.bank_slot(bank, neopets_sim::sound::MAIN);
+                let started = slot.is_some_and(|s| self.sound.play(s, cue as i32, neopets_sim::sound::Play { emitter, ..Default::default() }));
+                if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() || std::env::var_os("NEOPETS_TRACE_MUSIC").is_some() {
+                    let why = if slot.is_none() { "not started (its bank isn't in a sound slot)" } else { "not started (its bank not loaded yet, its emitter out of hearing, or a hidden window, which has no sound)" };
+                    println!("      SOUND {cue}{} from {emitter:?} on tick {}: {}", bank.map_or(String::new(), |b| format!(" of bank {b}")), self.ticks, if started { "started" } else { why });
+                }
+            }
+            // Part 41: a looping sound kept sounding until a stop; a stop also silences a point's own looping sound of
+            // that cue (whatever its bank) until a loop brings it back.
+            Do::Loop { cue, at, bank, on } => {
+                let own = at.and_then(|p| {
+                    let first = self.world.own_ambients.unwrap_or(self.world.ambients.len());
+                    let k = self.world.user_ambient_sounds.iter().zip(self.world.ambients.iter().skip(first)).position(|(s, a)| s.1 == Some(p) && a.cue == cue as i32)?;
+                    Some((p, self.world.user_ambient_sounds[k].0, self.world.ambients[first + k].centre))
+                });
+                let emitter = at.and_then(|p| self.world.user_points.get(&p)).map(|p| p.at);
+                let what = match (own, on) {
+                    (Some((p, _, _)), true) => {
+                        self.world.sounds_stopped.remove(&p);
+                        format!("point {p}'s own sound {cue} on again")
+                    }
+                    (Some((p, own_bank, centre)), false) => {
+                        self.world.sounds_stopped.insert(p);
+                        if let Some(slot) = self.bank_slot(own_bank, neopets_sim::sound::AREA) {
+                            self.sound.stop(slot, cue as i32, Some(centre));
+                        }
+                        format!("point {p}'s own sound {cue} stopped")
+                    }
+                    (None, true) => {
+                        if !self.world.user_loops.contains(&(bank, cue, at)) {
+                            self.world.user_loops.push((bank, cue, at));
+                        }
+                        format!("loop {cue}{} from {emitter:?} on", bank.map_or(String::new(), |b| format!(" of bank {b}")))
+                    }
+                    (None, false) => {
+                        self.world.user_loops.retain(|l| *l != (bank, cue, at));
+                        if let Some(slot) = self.bank_slot(bank, neopets_sim::sound::MAIN) {
+                            self.sound.stop(slot, cue as i32, emitter);
+                        }
+                        format!("loop {cue}{} from {emitter:?} stopped", bank.map_or(String::new(), |b| format!(" of bank {b}")))
+                    }
+                };
+                if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() || std::env::var_os("NEOPETS_TRACE_MUSIC").is_some() {
+                    println!("      SOUND tick {}: {what} ({} voices)", self.ticks, self.sound.voices());
+                }
+            }
+            // Part 41: the music for the rest of the visit (None: back to the level's own), and a stinger by the
+            // game's rules (`stinger`).
+            Do::Music(t) => {
+                self.world.event_music = t;
+                if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() || std::env::var_os("NEOPETS_TRACE_MUSIC").is_some() {
+                    println!("      MUSIC tick {}: an event chose {}", self.ticks, t.map_or("the level's own".to_string(), |t| format!("music {}", le::tune_text(t))));
+                }
+            }
+            Do::Sting(n) => {
+                let before = self.stinger_requests.len();
+                self.stinger(n as i32);
+                if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() || std::env::var_os("NEOPETS_TRACE_MUSIC").is_some() {
+                    let asked = self.stinger_requests.len() > before;
+                    println!("      STING {n} on tick {}: {}", self.ticks, if asked { "asked for" } else { "refused (one playing, its 40 s rule, or no Jingles volume)" });
                 }
             }
             Do::Haze(h) => self.world.event_haze = Some(h),
@@ -922,6 +991,8 @@ impl Play {
         }
         let pack = self.world.pack;
         let mut talk: std::collections::BTreeSet<u32> = self.world.user_events.values().filter_map(|e| if let Trigger::Talk(t) = e.trigger { Some(t) } else { None }).collect();
+        // The characters the minigames want talked to (part 39).
+        talk.extend(self.game_talkers());
         let mut town: Vec<(String, String)> = self
             .world
             .user_events
@@ -2138,6 +2209,7 @@ impl Play {
             format!("Timers: {}", list(timers)),
             format!("Counters: {}", list(self.counter_lines())),
             format!("Spawners: {}", list(spawners)),
+            format!("Games: {}", list(self.game_report())),
             format!("Running: {} actions waiting, {} side lanes", self.event_queue.len(), self.event_lanes.len()),
         ]
     }
@@ -2156,6 +2228,7 @@ impl Play {
     /// ground under it, facing its way, the camera behind him. Returns whether the world has that point.
     pub fn test_from_point(&mut self, point: u32) -> bool {
         let Some(pose) = self.point_pose(point) else { return false };
+        self.wheel_quit();
         self.arrive(pose);
         self.test_note(format!("play-test from point {point}"));
         true
@@ -2166,6 +2239,7 @@ impl Play {
     pub fn test_from(&mut self, at: [f32; 3], yaw: f32) {
         let y = self.ground_in(self.world.pack, at[0], at[2], at[1] + 4.0).unwrap_or(at[1]);
         let r = yaw.to_radians();
+        self.wheel_quit();
         self.arrive(([at[0], y, at[2]], [r.sin(), 0.0, r.cos()]));
         self.test_note(format!("play-test from {:.1} {:.1} {:.1}", at[0], y, at[2]));
     }
@@ -2433,12 +2507,31 @@ impl Play {
             l[2],
             own
         )];
+        // Part 41: the music chosen and playing, and the level's looping sounds.
+        let (music, off, from) = self.music_choice();
+        out.push(format!(
+            "music {} from {from}: bank {:?} at {}, streams {:?}",
+            if off { "off".to_string() } else { music.map_or("none".to_string(), |(k, _)| k.to_string()) },
+            self.bank_music.playing,
+            self.bank_music.volume,
+            self.music.channels.map(|c| (c.stream, c.volume))
+        ));
+        for &(bank, cue, at) in &self.world.user_loops {
+            let slot = self.bank_slot(bank, neopets_sim::sound::MAIN);
+            let emitter = at.and_then(|p| self.world.user_points.get(&p)).map(|p| p.at);
+            let on = slot.is_some_and(|s| self.sound.has(s, cue as i32, emitter));
+            out.push(format!("loop {cue} of bank {} from {}: {}", bank.unwrap_or(le::MAIN_BANK), at.map_or("everywhere".to_string(), |p| format!("point {p}")), if on { "playing" } else { "not playing" }));
+        }
         for (i, a) in self.world.ambients.iter().enumerate().skip(own) {
             let d = ((a.centre[0] - l[0]).powi(2) + (a.centre[1] - l[1]).powi(2) + (a.centre[2] - l[2]).powi(2)).sqrt();
-            let on = self.sound.has(AREA, a.cue, Some(a.centre));
+            let (bank, point) = self.world.user_ambient_sounds.get(i - own).copied().unwrap_or((None, None));
+            let on = self.bank_slot(bank, AREA).is_some_and(|s| self.sound.has(s, a.cue, Some(a.centre)));
+            let stopped = point.is_some_and(|p| self.world.sounds_stopped.contains(&p));
             out.push(format!(
-                "sound {} at {:.1} {:.1} {:.1} radius {}, {d:.1} from the listener, tries {}: {}",
+                "sound {}{}{} at {:.1} {:.1} {:.1} radius {}, {d:.1} from the listener, tries {}: {}",
                 a.cue,
+                bank.map_or(String::new(), |b| format!(" of bank {b}")),
+                if stopped { " (stopped by an event)" } else { "" },
                 a.centre[0],
                 a.centre[1],
                 a.centre[2],

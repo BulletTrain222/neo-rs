@@ -51,7 +51,10 @@
 //! water (falling in, the hero comes back at point N, 0 the world's start, with 5 HP less; with no point, game over).
 //! A hill can also be rock (from `ROCK_SHAPES` on): a cliff, a cave, a tunnel or steps, standing on the ground under
 //! its middle with sheer sides, met as the solids are. `paint ID LOOK [square] at ... turn ... size W H D` paints the
-//! ground over an oval (or a rectangle) W by D in one of the floor's looks (`GROUNDS`).
+//! ground over an oval (or a rectangle) W by D in one of the floor's looks (`GROUNDS`), or with `texture PACK N` in a
+//! texture of a disc world's ground (docs/EDITOR-ROADMAP.md part 40), `repeat S` units a copy, its edge `soft E`.
+//! A sculpted world's terrain has `layer N LOOK [repeat S]` lines after its `terrain` line: the looks its texture brush
+//! paints over the floor, their weights in the land file (`terrain.rs`).
 //!
 //! Cutscenes: `camera ID [fov DEG] at ... turn YAW PITCH ROLL` is a camera (a view, as Unity's Camera: its yaw and
 //! pitch aim it, a positive pitch looking down; DEG its vertical field of view). The actions `camera ID [look]` (the
@@ -78,7 +81,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use crate::terrain::Terrain;
+use crate::terrain::{GroundTexture, Layer, Terrain};
 
 /// The first line of every file; the number is the format's version.
 pub const HEADER: &str = "neo-rs level 1";
@@ -423,6 +426,9 @@ pub enum Trigger {
     Enters(u32),
     /// The hero's attack, shot or Mote power meets the event's area (part 35; this build's own).
     Hit,
+    /// A minigame (part 39), by its id, ends won, or lost.
+    Won(u32),
+    Lost(u32),
 }
 
 impl Trigger {
@@ -532,6 +538,10 @@ pub enum Test {
     Time { op: Op, s: i32 },
     /// Whether movie `n` has played in this game (HasMoviePlayed's word, SPEC-0026 Movie queue) or not.
     Movie { n: u32, seen: bool },
+    /// The whole seconds on the HUD clock (SPEC-0023 section 31's timer value; part 39), whether it shows or not.
+    Clock { op: Op, s: i32 },
+    /// A minigame's score (part 39; `GameKind` says what each counts).
+    Score { id: u32, op: Op, n: i32 },
 }
 
 /// What an event does, in order.
@@ -588,8 +598,21 @@ pub enum Action {
     Place { id: u32, point: u32 },
     /// A character the user added or the hero (`who`) turns to face another or the hero (`at`).
     Face { who: Option<u32>, at: Option<u32> },
-    /// One of the game's sound cues (its main sound bank), once: heard from point `at` of this world, or everywhere.
-    Sound { cue: u32, at: Option<u32> },
+    /// One of the game's sound cues (its main sound bank, or sound bank `bank`, part 41), once: heard from point `at`
+    /// of this world, or everywhere.
+    Sound { cue: u32, at: Option<u32>, bank: Option<u32> },
+    /// A looping sound (docs/EDITOR-ROADMAP.md part 41): cue `cue` of the main sound bank (or sound bank `bank`) kept
+    /// sounding from point `at` (or everywhere) until a stop: refreshed every tick as the game keeps its keep-alive
+    /// voices (SPEC-0031 Positional volume and pan, keep-alive), so a loop cue sounds on and a short one starts again
+    /// as it ends. `on` false stops it, and a point's own looping sound of that cue until a loop starts it again.
+    Loop { cue: u32, at: Option<u32>, bank: Option<u32>, on: bool },
+    /// The music changes (part 41): to a disc music record's (`Tune::Key`, played as its world's, SPEC-0009
+    /// Transitions), to none (`Tune::Off`: it fades out as the game's stop rows), or (None) back to the level's own (its
+    /// zones' and its `music` line's, else its world's), for the rest of the visit.
+    Music(Option<Tune>),
+    /// One of the game's stingers, its short jingles (part 41; SPEC-0009 Effect and stinger index: clip resource
+    /// 256 + n, 0 to 18), by its rules: one at a time, the music ducked under it.
+    Sting(u32),
     /// The world's haze changes to this one (or to none) at once, for the rest of the visit.
     Haze(Haze),
     /// A model the user added moves to point `point` of this world (its place and turn) over `seconds` (0: at once),
@@ -661,6 +684,12 @@ pub enum Action {
     /// A placed effect started (a `once` one played through again), or (`on` false) stopped: its particles live out
     /// their lives (docs/EDITOR-ROADMAP.md part 38; as StartEffect and StopEffect act on a placed record, SPEC-0030 section 2 rows 5 and 6).
     Effect { id: u32, on: bool },
+    /// The HUD clock (SPEC-0023 section 31's timer; docs/EDITOR-ROADMAP.md part 39), as the game's ActivateTimer,
+    /// StopTimer, StartTimer and DeactivateTimer act on it.
+    Clock(ClockDo),
+    /// A minigame started (the find and targets games set out again, the trial's clock ready at its gate, the wheel
+    /// open, a delivery's item given), or (`on` false) stopped: its clock hidden, nothing won or lost.
+    Game { id: u32, on: bool },
     /// The start of a block (part 35; this build's own, as the rest of these block words): the actions up to its
     /// own `else` or `end` run only when all these tests hold, and those between its `else` and `end` when they don't.
     If(Vec<Test>),
@@ -674,10 +703,152 @@ pub enum Action {
     Meanwhile,
 }
 
+/// What a `clock` action does to the HUD clock.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClockDo {
+    /// Shown and counting up from 0, to `limit` seconds if given (ActivateTimer(0, limit, up); no limit: -1).
+    Up(Option<u32>),
+    /// Shown and counting down from `s` seconds to 0 (ActivateTimer(s, 0, down)).
+    Down(u32),
+    /// Held where it is (StopTimer), still shown.
+    Stop,
+    /// Running again (StartTimer).
+    Go,
+    /// Hidden (DeactivateTimer).
+    Off,
+}
+
 impl Action {
     /// Whether the action opens a block that an `end` closes (`if`, `repeat` or `meanwhile`).
     pub fn opens(&self) -> bool {
         matches!(self, Action::If(_) | Action::Repeat(_) | Action::Meanwhile)
+    }
+}
+
+/// Music the level chooses (part 41): a disc world's music record, by its key (`--level-catalog music`), or none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tune {
+    Key(i32),
+    /// No music: the bank fades out as the game's stop rows fade it (SPEC-0009 Transitions: 3.6 s), the streams with it.
+    Off,
+}
+
+/// A tune as the file writes it: its key, or `off`.
+pub fn tune_text(t: Tune) -> String {
+    match t {
+        Tune::Key(k) => k.to_string(),
+        Tune::Off => "off".into(),
+    }
+}
+
+fn read_tune(c: &mut Cursor) -> Result<Tune, String> {
+    if c.peek_bare() == Some("off") {
+        c.at += 1;
+        return Ok(Tune::Off);
+    }
+    Ok(Tune::Key(c.number("the music (a music record's key: --level-catalog music; or off)")?))
+}
+
+/// The game's sound banks a level's sounds can come from (SPEC-0031: the sound blocks, 347 to 490; the music banks
+/// 10 to 143 hold instruments, not sounds), and the main one, the sound manager's main slot's (SPEC-0031 Sound slots
+/// and their blocks).
+pub const SOUND_BANKS: (u32, u32) = (347, 490);
+pub const MAIN_BANK: u32 = 347;
+/// The game's stingers: indices 0 to 18 play (SPEC-0009 Effect and stinger index; 19 and above are refused).
+pub const STINGS: u32 = 19;
+
+/// What a sound bank holds (SPEC-0031 Block families): the main bank, a hero's voice, a creature's, an area's, a
+/// shield's, a sword's, a wand's or a power's.
+pub fn bank_family(bank: u32) -> &'static str {
+    match bank {
+        347 => "the main bank: footsteps, landings, the world's, the items' and the screens' sounds",
+        348 => "Tor's voice",
+        349 => "Roberta's voice",
+        350..=394 => "a creature's sounds: attacks, dying, idle and walk loops",
+        395..=454 => "an area's sounds: torches, wind, creeks and waterfalls",
+        455 => "the magic shield",
+        456..=460 => "a shield",
+        461..=468 => "a sword",
+        469..=476 => "a wand",
+        477..=490 => "a power",
+        _ => "not a sound bank",
+    }
+}
+
+/// ` bank B` when a sound names one.
+fn bank_text(bank: Option<u32>) -> String {
+    bank.map_or(String::new(), |b| format!(" bank {b}"))
+}
+
+/// `bank B` if it comes next.
+fn read_bank(c: &mut Cursor) -> Result<Option<u32>, String> {
+    if c.peek_bare() != Some("bank") {
+        return Ok(None);
+    }
+    c.at += 1;
+    let b: u32 = c.number("the sound bank (--level-catalog sound lists them)")?;
+    if !(SOUND_BANKS.0..=SOUND_BANKS.1).contains(&b) {
+        return Err(format!("the sound banks are {} to {} (--level-catalog bank)", SOUND_BANKS.0, SOUND_BANKS.1));
+    }
+    Ok(Some(b))
+}
+
+/// The user's own names for the game's sounds (part 41; this build's own file, kept beside the levels): its first
+/// line `SOUND_NAMES_HEADER`, then one line a named sound, `sound BANK CUE "NAME"`. Lines it can't read are passed
+/// over; a sound named twice keeps its last name.
+pub const SOUND_NAMES_HEADER: &str = "neo-rs sounds 1";
+
+pub fn read_sound_names(text: &str) -> BTreeMap<(u32, u32), String> {
+    let mut out = BTreeMap::new();
+    for line in text.lines() {
+        let Ok(w) = words(line) else { continue };
+        let mut c = Cursor { words: w, at: 0 };
+        if c.peek_bare() != Some("sound") {
+            continue;
+        }
+        c.at += 1;
+        let read = |c: &mut Cursor| -> Result<(u32, u32, String), String> { Ok((c.number("the bank")?, c.number("the cue")?, c.quoted("the name")?)) };
+        if let Ok((bank, cue, name)) = read(&mut c) {
+            let name = name.trim().to_string();
+            if c.end().is_ok() && (SOUND_BANKS.0..=SOUND_BANKS.1).contains(&bank) && !name.is_empty() {
+                out.insert((bank, cue), name);
+            }
+        }
+    }
+    out
+}
+
+pub fn sound_names_text(names: &BTreeMap<(u32, u32), String>) -> String {
+    let mut s = format!("{SOUND_NAMES_HEADER}\n");
+    for ((bank, cue), name) in names {
+        let _ = writeln!(s, "sound {bank} {cue} {}", quote(name));
+    }
+    s
+}
+
+impl Edits {
+    /// The sound banks the level's sounds name (part 41: its points', its falls' and its actions'), each once: the
+    /// game holds them in sound slots while the world is up.
+    pub fn sound_banks(&self) -> Vec<u32> {
+        let mut out = Vec::new();
+        for p in self.pieces.values() {
+            let actions: Vec<&Action> = match p {
+                Piece::Point(Point { sound: Some(s), .. }) | Piece::Fall(Fall { sound: Some(s), .. }) => {
+                    out.extend(s.bank);
+                    continue;
+                }
+                Piece::Event(e) => e.actions.iter().collect(),
+                Piece::Talk(t) => t.nodes.values().flat_map(|n| n.actions.iter()).collect(),
+                _ => continue,
+            };
+            out.extend(actions.into_iter().filter_map(|a| match a {
+                Action::Sound { bank, .. } | Action::Loop { bank, .. } => *bank,
+                _ => None,
+            }));
+        }
+        out.sort_unstable();
+        out.dedup();
+        out
     }
 }
 
@@ -808,19 +979,20 @@ pub struct Point {
 }
 
 /// A looping sound at a point, played as the game plays its placed sound emitters (SPEC-0031 Placed sound emitters):
-/// cue `cue` of the area sound bank the world's music brings, heard within `radius` (full volume within `inner`), at
-/// `volume` times the default.
+/// cue `cue` of the area sound bank the world's music brings (or of sound bank `bank`, part 41), heard within
+/// `radius` (full volume within `inner`), at `volume` times the default.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PointSound {
     pub cue: u32,
+    pub bank: Option<u32>,
     pub radius: f32,
     pub inner: f32,
     pub volume: f32,
 }
 
-/// A point's sound as the file writes it after `sound`: `CUE radius R [inner R0] [volume V]`.
+/// A point's sound as the file writes it after `sound`: `CUE [bank B] radius R [inner R0] [volume V]`.
 pub fn point_sound_text(s: &PointSound) -> String {
-    let mut t = format!("{} radius {}", s.cue, s.radius);
+    let mut t = format!("{}{} radius {}", s.cue, bank_text(s.bank), s.radius);
     if s.inner > 0.0 {
         t.push_str(&format!(" inner {}", s.inner));
     }
@@ -832,7 +1004,8 @@ pub fn point_sound_text(s: &PointSound) -> String {
 
 fn read_point_sound(c: &mut Cursor) -> Result<PointSound, String> {
     let cue = c.number("the sound's cue")?;
-    let mut s = PointSound { cue, radius: 0.0, inner: 0.0, volume: 1.0 };
+    let bank = read_bank(c)?;
+    let mut s = PointSound { cue, bank, radius: 0.0, inner: 0.0, volume: 1.0 };
     loop {
         match c.peek_bare() {
             Some("radius") => {
@@ -918,6 +1091,8 @@ pub enum Piece {
     Hazard(Hazard),
     Plants(Plants),
     Effect(Effect),
+    Game(Game),
+    MusicZone(MusicZone),
 }
 
 impl Piece {
@@ -948,6 +1123,8 @@ impl Piece {
             Piece::Hazard(x) => &x.place,
             Piece::Plants(x) => &x.place,
             Piece::Effect(x) => &x.place,
+            Piece::Game(x) => &x.place,
+            Piece::MusicZone(x) => &x.place,
         }
     }
 
@@ -977,6 +1154,8 @@ impl Piece {
             Piece::Hazard(x) => &mut x.place,
             Piece::Plants(x) => &mut x.place,
             Piece::Effect(x) => &mut x.place,
+            Piece::Game(x) => &mut x.place,
+            Piece::MusicZone(x) => &mut x.place,
         }
     }
 }
@@ -1184,12 +1363,105 @@ impl Land<'_> {
 
 /// A patch of a world's ground painted in one of the floor's looks (`GROUNDS`; this build's own): an oval, or with
 /// `square` a rectangle, `size[0]` by `size[2]` turned by its yaw, with a soft ragged edge, laid on the ground under it
-/// from its place's height up to `size[1]` above it.
+/// from its place's height up to `size[1]` above it. With `texture` it is that texture of a disc world's ground
+/// instead (part 40); one copy of its picture covers `repeat` units; `soft` (0 to 1) is the share of the way in from
+/// its edge over which it fades in (0: cut along its ragged edge).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Paint {
     pub place: Place,
     pub look: u32,
     pub square: bool,
+    pub texture: Option<GroundTexture>,
+    pub repeat: f32,
+    pub soft: f32,
+}
+
+impl Paint {
+    /// A paint of floor look `look` (its picture as the floor has it, a ragged edge).
+    pub fn of_look(place: Place, look: u32) -> Paint {
+        Paint { place, look, square: false, texture: None, repeat: crate::terrain::LOOK_REPEAT, soft: 0.0 }
+    }
+
+    /// Its look as the file writes it, and its square, repeat and softness: `sand square repeat 8 soft 0.5`.
+    pub fn settings(&self) -> String {
+        let mut s = ground_look_text(self.look, self.texture);
+        if self.square {
+            s.push_str(" square");
+        }
+        if self.repeat != crate::terrain::default_repeat(self.texture.is_some()) {
+            let _ = write!(s, " repeat {}", self.repeat);
+        }
+        if self.soft > 0.0 {
+            let _ = write!(s, " soft {}", self.soft);
+        }
+        s
+    }
+}
+
+/// A look as the file writes it: a floor look's word (`GROUNDS`), or `texture PACK N` (part 40).
+pub fn ground_look_text(look: u32, texture: Option<GroundTexture>) -> String {
+    match texture {
+        Some(t) => format!("texture {} {}", t.pack, t.group),
+        None => GROUNDS.get(look as usize).copied().unwrap_or(GROUNDS[0]).to_string(),
+    }
+}
+
+/// A look: a floor look's word or `texture PACK N`.
+fn read_ground_look(c: &mut Cursor) -> Result<(u32, Option<GroundTexture>), String> {
+    let w = c.bare("a ground's look")?;
+    if w == "texture" {
+        let pack: u32 = c.number("the disc world whose ground texture it is")?;
+        let group: u32 = c.number("the texture's number (--level-catalog texture lists them)")?;
+        return Ok((0, Some(GroundTexture { pack, group })));
+    }
+    let look = GROUNDS.iter().position(|g| *g == w).ok_or_else(|| format!("\"{w}\" isn't a ground's look ({}, or texture PACK N)", GROUNDS.join(", ")))?;
+    Ok((look as u32, None))
+}
+
+/// `repeat S` (units one copy of a look's picture covers).
+fn read_repeat(c: &mut Cursor) -> Result<f32, String> {
+    let r = c.float("how many units one copy of its picture covers")?;
+    let (lo, hi) = crate::terrain::REPEATS;
+    if !(lo..=hi).contains(&r) {
+        return Err(format!("a repeat is {lo} to {hi} units"));
+    }
+    Ok(r)
+}
+
+/// A paint's look and settings, as `Paint::settings` writes them (its place left out).
+fn read_paint(c: &mut Cursor) -> Result<Paint, String> {
+    let (look, texture) = read_ground_look(c)?;
+    let mut p = Paint { place: Place::default(), look, square: false, texture, repeat: crate::terrain::default_repeat(texture.is_some()), soft: 0.0 };
+    loop {
+        match c.peek_bare() {
+            Some("square") => {
+                c.at += 1;
+                p.square = true;
+            }
+            Some("repeat") => {
+                c.at += 1;
+                p.repeat = read_repeat(c)?;
+            }
+            Some("soft") => {
+                c.at += 1;
+                p.soft = c.float("how soft its edge is (0 to 1)")?;
+                if !(0.0..=1.0).contains(&p.soft) {
+                    return Err("a paint's soft edge is 0 (cut) to 1 (fading in all the way to its middle)".into());
+                }
+            }
+            _ => break,
+        }
+    }
+    Ok(p)
+}
+
+/// A terrain layer's line after its number: its look and repeat (`layer N LOOK [repeat S]`).
+pub fn layer_text(l: &Layer) -> String {
+    let mut s = ground_look_text(l.look, l.texture);
+    if l.repeat != crate::terrain::default_repeat(l.texture.is_some()) {
+        let _ = write!(s, " repeat {}", l.repeat);
+    }
+    s
 }
 
 impl Paint {
@@ -1531,6 +1803,287 @@ fn read_effect(c: &mut Cursor) -> Result<Effect, String> {
     Ok(e)
 }
 
+/// A minigame (docs/EDITOR-ROADMAP.md part 39): one of the game's own (the prize wheel, SPEC-0059 section 2; the time
+/// trial, its section 5) or this build's own (a find game after its section 6, targets, a delivery after its section
+/// 7), set out by the level. Its area (a box, `at` its bottom's middle) is where it starts: the wheel's Square
+/// prompt, the trial's start gate, the find and targets games' field; a delivery has none. `off`: it starts only by
+/// a `game ID start` action. Each ends won or lost (the `won ID` and `lost ID` triggers), with a score (`score ID`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Game {
+    pub place: Place,
+    pub kind: GameKind,
+    pub off: bool,
+}
+
+/// What a minigame is.
+#[derive(Clone, Debug, PartialEq)]
+pub enum GameKind {
+    /// The prize wheel: copy `copy` (1023, 758 or 1358) of the game's three, its fee, lines (of the copy's world),
+    /// pay-outs and sounds, played by the game's rules; `model` an added model it turns and lights (as the 1023 wheel
+    /// object's cells, by its display mask). Its score is the wins of its last game.
+    Wheel { copy: u32, model: Option<u32> },
+    /// A time trial (SPEC-0059 section 5's clock): walking through its gate starts the HUD clock counting up from
+    /// 0 to `limit` seconds (`down`: down from `limit` to 0), and walking through the gate of point `finish` (a box
+    /// of the gate's size on the point, turned as the point; none: the start gate again, once he has left it) stops
+    /// it and shows the time held. Its score is the whole seconds taken; it is lost when the clock reaches its end.
+    Trial { limit: u32, down: bool, finish: Option<u32> },
+    /// A find game (this build's own, after SPEC-0059 section 6): added items or characters `things` to find (an
+    /// item picked up, a character talked to), put at random distinct `spots` (points) when it starts, if any; with a
+    /// `limit` the clock counts down from it, blinking red under 10 seconds, and at 0 the game is lost and the ones
+    /// not found go. Its score is how many were found.
+    Find { things: Vec<u32>, spots: Vec<u32>, limit: Option<u32> },
+    /// Targets (this build's own): added things `things` knocked down by `hits` of the hero's blows, shots or Mote
+    /// powers each (a 2 by 3 by 2 box on each), hidden when down; `limit` as a find game's. Its score is how many are
+    /// down.
+    Targets { things: Vec<u32>, hits: u32, limit: Option<u32> },
+    /// A delivery (this build's own, after SPEC-0059 section 7's tasks): talking to character `from` (or a `game ID
+    /// start`) gives the hero `count` of item `item`; talking to character `to` while he carries them takes every one
+    /// and the delivery is done, in the saved game. Its score is 0 before it starts, 1 under way and 2 done.
+    Delivery { item: u32, count: u32, from: Option<u32>, to: u32 },
+}
+
+/// The kinds of minigame by their line's word.
+pub const GAME_WORDS: [&str; 5] = ["wheel", "trial", "find", "targets", "delivery"];
+/// A trial's clock when its line gives no `limit`: 600 seconds (as the 758 keeper's clock, SPEC-0059 section 5).
+pub const TRIAL_LIMIT: u32 = 600;
+/// The most seconds a game's clock may run, and the most blows a target may take.
+pub const GAME_LIMIT_MOST: u32 = 5999;
+pub const TARGET_HITS_MOST: u32 = 99;
+/// A game's area when its line gives no size: the wheel's prompt area, a trial's gate, a field.
+pub const WHEEL_SIZE: [f32; 3] = [6.0, 4.0, 6.0];
+pub const TRIAL_SIZE: [f32; 3] = [6.0, 4.0, 2.0];
+pub const FIELD_SIZE: [f32; 3] = [10.0, 4.0, 10.0];
+/// The box on a target its blows must meet (width, height, depth).
+pub const TARGET_BOX: [f32; 3] = [2.0, 3.0, 2.0];
+
+impl GameKind {
+    pub fn word(&self) -> &'static str {
+        match self {
+            GameKind::Wheel { .. } => "wheel",
+            GameKind::Trial { .. } => "trial",
+            GameKind::Find { .. } => "find",
+            GameKind::Targets { .. } => "targets",
+            GameKind::Delivery { .. } => "delivery",
+        }
+    }
+
+    /// The pieces it names: (the id, what it must be, the word on its line).
+    pub fn names(&self) -> Vec<(u32, &'static [&'static str], &'static str)> {
+        const ADDED: &[&str] = &["model", "character", "item", "scenery"];
+        match self {
+            GameKind::Wheel { model, .. } => model.iter().map(|&m| (m, &["model"][..], "model")).collect(),
+            GameKind::Trial { finish, .. } => finish.iter().map(|&p| (p, &["point"][..], "finish")).collect(),
+            GameKind::Find { things, spots, .. } => things.iter().map(|&t| (t, &["item", "character"][..], "things")).chain(spots.iter().map(|&p| (p, &["point"][..], "spots"))).collect(),
+            GameKind::Targets { things, .. } => things.iter().map(|&t| (t, ADDED, "things")).collect(),
+            GameKind::Delivery { from, to, .. } => from.iter().map(|&c| (c, &["character"][..], "from")).chain([(*to, &["character"][..], "to")]).collect(),
+        }
+    }
+}
+
+impl Game {
+    /// Whether a world point is inside its area (a delivery has none).
+    pub fn contains(&self, p: Vec3) -> bool {
+        if matches!(self.kind, GameKind::Delivery { .. }) {
+            return false;
+        }
+        let l = self.place.local(p);
+        let [w, h, d] = self.place.size;
+        l[0].abs() <= w * 0.5 && (-EVENT_FLOOR_SLACK..=h).contains(&l[1]) && l[2].abs() <= d * 0.5
+    }
+
+    /// Its settings as its line writes them between its id and its place.
+    pub fn settings(&self) -> String {
+        let mut s = String::new();
+        let list = |s: &mut String, word: &str, ids: &[u32]| {
+            if !ids.is_empty() {
+                s.push_str(word);
+                for i in ids {
+                    let _ = write!(s, " {i}");
+                }
+            }
+        };
+        match &self.kind {
+            GameKind::Wheel { copy, model } => {
+                if *copy != 1023 {
+                    let _ = write!(s, " copy {copy}");
+                }
+                if let Some(m) = model {
+                    let _ = write!(s, " model {m}");
+                }
+            }
+            GameKind::Trial { limit, down, finish } => {
+                if *limit != TRIAL_LIMIT {
+                    let _ = write!(s, " limit {limit}");
+                }
+                if *down {
+                    s.push_str(" down");
+                }
+                if let Some(f) = finish {
+                    let _ = write!(s, " finish {f}");
+                }
+            }
+            GameKind::Find { things, spots, limit } => {
+                list(&mut s, " things", things);
+                list(&mut s, " spots", spots);
+                if let Some(l) = limit {
+                    let _ = write!(s, " limit {l}");
+                }
+            }
+            GameKind::Targets { things, hits, limit } => {
+                list(&mut s, " things", things);
+                if *hits != 1 {
+                    let _ = write!(s, " hits {hits}");
+                }
+                if let Some(l) = limit {
+                    let _ = write!(s, " limit {l}");
+                }
+            }
+            GameKind::Delivery { item, count, from, to } => {
+                let _ = write!(s, " {item}");
+                if *count != 1 {
+                    let _ = write!(s, " count {count}");
+                }
+                if let Some(f) = from {
+                    let _ = write!(s, " from {f}");
+                }
+                let _ = write!(s, " to {to}");
+            }
+        }
+        if self.off {
+            s.push_str(" off");
+        }
+        s.trim_start().to_string()
+    }
+}
+
+/// The ids after a list's word (`things 4 5 6`): at least one.
+fn read_ids(c: &mut Cursor, what: &str) -> Result<Vec<u32>, String> {
+    let mut v = Vec::new();
+    while let Some(Ok(n)) = c.peek_bare().map(str::parse::<u32>) {
+        c.at += 1;
+        if !v.contains(&n) {
+            v.push(n);
+        }
+    }
+    if v.is_empty() {
+        return Err(format!("expected {what}"));
+    }
+    Ok(v)
+}
+
+/// A game's seconds: 1 to `GAME_LIMIT_MOST`.
+fn read_limit(c: &mut Cursor) -> Result<u32, String> {
+    let s: u32 = c.number("the seconds")?;
+    if !(1..=GAME_LIMIT_MOST).contains(&s) {
+        return Err(format!("a game's clock runs 1 to {GAME_LIMIT_MOST} seconds"));
+    }
+    Ok(s)
+}
+
+/// A game's line after its id (`word` its kind), its place included (its area: `WHEEL_SIZE`, `TRIAL_SIZE` or
+/// `FIELD_SIZE` if no size is given; a delivery's is 1 by 1 by 1).
+fn read_game(c: &mut Cursor, word: &str) -> Result<Game, String> {
+    let mut kind = match word {
+        "wheel" => GameKind::Wheel { copy: 1023, model: None },
+        "trial" => GameKind::Trial { limit: TRIAL_LIMIT, down: false, finish: None },
+        "find" => GameKind::Find { things: Vec::new(), spots: Vec::new(), limit: None },
+        "targets" => GameKind::Targets { things: Vec::new(), hits: 1, limit: None },
+        _ => {
+            let item: u32 = c.number("the item to carry")?;
+            if item == 0 {
+                return Err("a delivery carries an item above 0".into());
+            }
+            GameKind::Delivery { item, count: 1, from: None, to: 0 }
+        }
+    };
+    let mut off = false;
+    let mut to = false;
+    loop {
+        let w = c.peek_bare().unwrap_or("").to_string();
+        match (&mut kind, w.as_str()) {
+            (_, "off") => {
+                c.at += 1;
+                off = true;
+            }
+            (GameKind::Wheel { copy, .. }, "copy") => {
+                c.at += 1;
+                *copy = c.number("the copy (1023, 758 or 1358)")?;
+                if !matches!(*copy, 1023 | 758 | 1358) {
+                    return Err("a wheel is a copy of the game's 1023, 758 or 1358 wheel".into());
+                }
+            }
+            (GameKind::Wheel { model, .. }, "model") => {
+                c.at += 1;
+                *model = Some(c.number("the added model's id")?);
+            }
+            (GameKind::Trial { limit, .. }, "limit") => {
+                c.at += 1;
+                *limit = read_limit(c)?;
+            }
+            (GameKind::Find { limit, .. } | GameKind::Targets { limit, .. }, "limit") => {
+                c.at += 1;
+                *limit = Some(read_limit(c)?);
+            }
+            (GameKind::Trial { down, .. }, "down") => {
+                c.at += 1;
+                *down = true;
+            }
+            (GameKind::Trial { finish, .. }, "finish") => {
+                c.at += 1;
+                *finish = Some(c.number("the finish point's id")?);
+            }
+            (GameKind::Find { things, .. } | GameKind::Targets { things, .. }, "things") => {
+                c.at += 1;
+                *things = read_ids(c, "the things' ids")?;
+            }
+            (GameKind::Find { spots, .. }, "spots") => {
+                c.at += 1;
+                *spots = read_ids(c, "the points' ids")?;
+            }
+            (GameKind::Targets { hits, .. }, "hits") => {
+                c.at += 1;
+                *hits = c.number("the blows a target takes")?;
+                if !(1..=TARGET_HITS_MOST).contains(hits) {
+                    return Err(format!("a target takes 1 to {TARGET_HITS_MOST} blows"));
+                }
+            }
+            (GameKind::Delivery { count, .. }, "count") => {
+                c.at += 1;
+                *count = c.number("how many to carry")?;
+                if !(1..=99).contains(count) {
+                    return Err("a delivery carries 1 to 99".into());
+                }
+            }
+            (GameKind::Delivery { from, .. }, "from") => {
+                c.at += 1;
+                *from = Some(c.number("the character's id")?);
+            }
+            (GameKind::Delivery { to: t, .. }, "to") => {
+                c.at += 1;
+                *t = c.number("the character's id")?;
+                to = true;
+            }
+            _ => break,
+        }
+    }
+    match &kind {
+        GameKind::Find { things, .. } | GameKind::Targets { things, .. } if things.is_empty() => return Err(format!("a {word} game needs its things (things ID ID ...)")),
+        GameKind::Delivery { .. } if !to => return Err("a delivery needs who it goes to (to ID)".into()),
+        _ => {}
+    }
+    let sized = c.words[c.at..].iter().any(|w| matches!(w, Word::Bare(b) if b == "size"));
+    let mut place = c.place()?;
+    match &kind {
+        GameKind::Delivery { .. } => place.size = [1.0; 3],
+        _ if sized => {}
+        GameKind::Wheel { .. } => place.size = WHEEL_SIZE,
+        GameKind::Trial { .. } => place.size = TRIAL_SIZE,
+        _ => place.size = FIELD_SIZE,
+    }
+    c.end()?;
+    Ok(Game { place, kind, off })
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Lamp {
     pub place: Place,
@@ -1630,6 +2183,31 @@ impl HazeZone {
             0.0
         }
     }
+}
+
+/// A music zone (docs/EDITOR-ROADMAP.md part 41; this build's own piece): while the hero is inside its box (the
+/// smallest holding him, where zones overlap) the music is `tune`, changed as the game changes it between areas
+/// (SPEC-0009 Transitions: the old bank fades, the new one starts from its first child and rises; the same bank goes
+/// on). `at` is the middle of its bottom face.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MusicZone {
+    pub place: Place,
+    pub tune: Tune,
+}
+
+impl MusicZone {
+    /// Whether a world point is inside its box (feet a little under its bottom count).
+    pub fn contains(&self, p: Vec3) -> bool {
+        in_area(false, &self.place, p)
+    }
+}
+
+/// `KEY|off`, then the place.
+fn read_music_zone(c: &mut Cursor) -> Result<MusicZone, String> {
+    let tune = read_tune(c)?;
+    let place = c.place()?;
+    c.end()?;
+    Ok(MusicZone { place, tune })
 }
 
 /// Falls (this build's own piece): a sheet of water running down from the top of its box's back (its local -z, at
@@ -2431,6 +3009,19 @@ pub fn look_settings(p: &Piece) -> Option<String> {
             s.push(' ');
             s.push_str(&x.settings());
         }
+        Piece::MusicZone(z) => {
+            s.push(' ');
+            s.push_str(&tune_text(z.tune));
+        }
+        // Ground paint's look (part 40): a floor look or a disc world's texture, its edge and softness.
+        Piece::Paint(x) => {
+            s.push(' ');
+            s.push_str(&x.settings());
+        }
+        Piece::Game(x) => {
+            s.push(' ');
+            s.push_str(&x.settings());
+        }
         _ => return None,
     }
     Some(s.trim_start().to_string())
@@ -2457,6 +3048,13 @@ pub fn with_look_settings(p: &Piece, text: &str) -> Result<Piece, String> {
         Piece::Shop(_) => Piece::Shop(read_shop(&mut c)?),
         Piece::Hazard(_) => Piece::Hazard(read_hazard(&mut c)?),
         Piece::Effect(_) => Piece::Effect(read_effect(&mut c)?),
+        Piece::Game(g) => Piece::Game(read_game(&mut c, g.kind.word())?),
+        Piece::MusicZone(_) => Piece::MusicZone(read_music_zone(&mut c)?),
+        Piece::Paint(_) => {
+            let p = read_paint(&mut c)?;
+            c.end()?;
+            Piece::Paint(p)
+        }
         Piece::Plants(old) => {
             let p = read_plants(&mut c)?;
             c.end()?;
@@ -2739,6 +3337,9 @@ impl Edits {
         }
         if let Some(t) = &self.terrain {
             let _ = writeln!(s, "terrain {}", t.cell);
+            for (n, l) in &t.layers {
+                let _ = writeln!(s, "layer {n} {}", layer_text(l));
+            }
         }
         if let Some(start) = &self.start {
             let _ = writeln!(s, "start{}", place_text(start, false));
@@ -2970,15 +3571,16 @@ impl Edits {
                     }
                     s.push_str(&place_text(&k.place, false));
                 }
-                Piece::Lamp(_) | Piece::HazeZone(_) | Piece::Fall(_) | Piece::Spawner(_) | Piece::Shop(_) | Piece::Hazard(_) | Piece::Effect(_) => {
+                Piece::Lamp(_) | Piece::HazeZone(_) | Piece::Fall(_) | Piece::Spawner(_) | Piece::Shop(_) | Piece::Hazard(_) | Piece::Effect(_) | Piece::MusicZone(_) | Piece::Game(_) => {
                     let _ = write!(s, "{} {id}", piece_word(piece));
                     if let Some(t) = look_settings(piece).filter(|t| !t.is_empty()) {
                         let _ = write!(s, " {t}");
                     }
-                    s.push_str(&place_text(&piece.place(), !matches!(piece, Piece::Lamp(_) | Piece::Effect(_))));
+                    let delivery = matches!(piece, Piece::Game(g) if matches!(g.kind, GameKind::Delivery { .. }));
+                    s.push_str(&place_text(&piece.place(), !matches!(piece, Piece::Lamp(_) | Piece::Effect(_)) && !delivery));
                 }
                 Piece::Paint(p) => {
-                    let _ = write!(s, "paint {id} {}{}{}", GROUNDS.get(p.look as usize).copied().unwrap_or(GROUNDS[0]), if p.square { " square" } else { "" }, place_text(&p.place, true));
+                    let _ = write!(s, "paint {id} {}{}", p.settings(), place_text(&p.place, true));
                 }
                 Piece::Plants(p) => {
                     let _ = write!(s, "plants {id} {}{}", p.settings(), place_text(&p.place, true));
@@ -3039,6 +3641,8 @@ pub fn trigger_text(t: &Trigger) -> String {
         Trigger::Leave => "leave".into(),
         Trigger::Enters(id) => format!("enters {id}"),
         Trigger::Hit => "hit".into(),
+        Trigger::Won(id) => format!("won {id}"),
+        Trigger::Lost(id) => format!("lost {id}"),
     }
 }
 
@@ -3058,6 +3662,8 @@ pub fn test_text(t: &Test) -> String {
         Test::Chance(n) => format!("chance {n}"),
         Test::Time { op, s } => format!("time {} {s}", op.word()),
         Test::Movie { n, seen } => format!("movie {n} {}", if *seen { "seen" } else { "unseen" }),
+        Test::Clock { op, s } => format!("clock {} {s}", op.word()),
+        Test::Score { id, op, n } => format!("score {id} {} {n}", op.word()),
     }
 }
 
@@ -3092,6 +3698,13 @@ pub fn action_text(a: &Action) -> String {
         Action::Hazard { id, on: true } => format!("hazard {id}"),
         Action::Hazard { id, on: false } => format!("hazard {id} off"),
         Action::Effect { id, on } => format!("effect {id} {}", if *on { "start" } else { "stop" }),
+        Action::Clock(ClockDo::Up(None)) => "clock up".into(),
+        Action::Clock(ClockDo::Up(Some(s))) => format!("clock up {s}"),
+        Action::Clock(ClockDo::Down(s)) => format!("clock down {s}"),
+        Action::Clock(ClockDo::Stop) => "clock stop".into(),
+        Action::Clock(ClockDo::Go) => "clock go".into(),
+        Action::Clock(ClockDo::Off) => "clock off".into(),
+        Action::Game { id, on } => format!("game {id} {}", if *on { "start" } else { "stop" }),
         Action::If(tests) => format!("if {}", tests.iter().map(test_text).collect::<Vec<_>>().join(" and ")),
         Action::Else => "else".into(),
         Action::End => "end".into(),
@@ -3109,7 +3722,10 @@ pub fn action_text(a: &Action) -> String {
         Action::Walk { who, point, wait } => format!("walk {} {point}{}", who_text(*who), if *wait { " wait" } else { "" }),
         Action::Place { id, point } => format!("place {id} {point}"),
         Action::Face { who, at } => format!("face {} {}", who_text(*who), who_text(*at)),
-        Action::Sound { cue, at } => format!("sound {cue}{}", at.map_or(String::new(), |p| format!(" {p}"))),
+        Action::Sound { cue, at, bank } => format!("sound {cue}{}{}", at.map_or(String::new(), |p| format!(" {p}")), bank_text(*bank)),
+        Action::Loop { cue, at, bank, on } => format!("sound {cue}{}{} {}", at.map_or(String::new(), |p| format!(" {p}")), bank_text(*bank), if *on { "loop" } else { "stop" }),
+        Action::Music(t) => format!("music {}", t.map_or("back".to_string(), tune_text)),
+        Action::Sting(n) => format!("sting {n}"),
         Action::Haze(h) => haze_text(h),
         Action::Move { id, point, seconds, wait } => format!("move {id} {point} {seconds}{}", if *wait { " wait" } else { "" }),
         Action::Timer { name, seconds, repeat } => match seconds {
@@ -3201,8 +3817,9 @@ pub fn anim_name_ok(w: &str) -> bool {
 }
 
 /// The names a text shows the game's own numbers by (part 35), not quest values: `{money}` the hero's Neopoints,
-/// `{hp}` and `{maxhp}` his health and most health, `{time}` the seconds since he came into the world.
-pub const TEXT_NAMES: &[&str] = &["money", "hp", "maxhp", "time"];
+/// `{hp}` and `{maxhp}` his health and most health, `{time}` the seconds since he came into the world, `{clock}` the
+/// whole seconds on the HUD clock (part 39).
+pub const TEXT_NAMES: &[&str] = &["money", "hp", "maxhp", "time", "clock"];
 
 /// A text with each `{name}` put in as the quest value's number (`value`); a `{` with no name and `}` after it
 /// is kept as it is.
@@ -3469,6 +4086,23 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
             }
             edits.terrain = Some(Terrain::new(cell));
         }
+        "layer" => {
+            let n: u32 = c.number("the layer's number")?;
+            if !(1..=crate::terrain::LAYERS).contains(&n) {
+                return Err(format!("the terrain's layers are 1 to {} (0 is the floor's own look)", crate::terrain::LAYERS));
+            }
+            let (look, texture) = read_ground_look(&mut c)?;
+            let mut repeat = crate::terrain::default_repeat(texture.is_some());
+            if c.peek_bare() == Some("repeat") {
+                c.at += 1;
+                repeat = read_repeat(&mut c)?;
+            }
+            c.end()?;
+            let t = edits.terrain.as_mut().ok_or("a layer line comes after the world's terrain line (terrain CELL)")?;
+            if t.layers.insert(n, Layer { look, texture, repeat }).is_some() {
+                return Err(format!("the terrain has a layer {n} already"));
+            }
+        }
         "light" => {
             let pack: u32 = c.number("the disc world whose lights it takes")?;
             c.end()?;
@@ -3546,7 +4180,7 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
             }
             t.nodes.insert(n, node);
         }
-        "add" | "solid" | "event" | "point" | "path" | "savepoint" | "door" | "chest" | "breakable" | "hill" | "water" | "camera" | "cut" | "boss" | "lamp" | "hazezone" | "fall" | "paint" | "talk" | "spawner" | "shop" | "hazard" | "plants" | "effect" => {
+        "add" | "solid" | "event" | "point" | "path" | "savepoint" | "door" | "chest" | "breakable" | "hill" | "water" | "camera" | "cut" | "boss" | "lamp" | "hazezone" | "fall" | "paint" | "talk" | "spawner" | "shop" | "hazard" | "plants" | "effect" | "musiczone" | "wheel" | "trial" | "find" | "targets" | "delivery" => {
             let id: u32 = c.number("the id")?;
             if id == 0 {
                 return Err("ids start at 1".into());
@@ -3818,15 +4452,10 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                     Piece::Cut(Cut { place, back, objects, boxes })
                 }
                 "paint" => {
-                    let w = c.bare("a ground's look")?;
-                    let look = GROUNDS.iter().position(|g| *g == w).ok_or_else(|| format!("\"{w}\" isn't a ground's look ({})", GROUNDS.join(", ")))? as u32;
-                    let square = c.peek_bare() == Some("square");
-                    if square {
-                        c.at += 1;
-                    }
+                    let p = read_paint(&mut c)?;
                     let place = c.place()?;
                     c.end()?;
-                    Piece::Paint(Paint { place, look, square })
+                    Piece::Paint(Paint { place, ..p })
                 }
                 "boss" => {
                     let w = c.bare("the boss fight")?;
@@ -3863,6 +4492,8 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                 }
                 "lamp" => Piece::Lamp(read_lamp(&mut c)?),
                 "effect" => Piece::Effect(read_effect(&mut c)?),
+                "wheel" | "trial" | "find" | "targets" | "delivery" => Piece::Game(read_game(&mut c, &keyword)?),
+                "musiczone" => Piece::MusicZone(read_music_zone(&mut c)?),
                 "hazezone" => Piece::HazeZone(read_haze_zone(&mut c)?),
                 "spawner" => Piece::Spawner(read_spawner(&mut c)?),
                 "shop" => Piece::Shop(read_shop(&mut c)?),
@@ -3999,6 +4630,14 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                             };
                             (Trigger::Bought(what), Shape::Box)
                         }
+                        Some("won") => {
+                            c.at += 1;
+                            (Trigger::Won(c.number("the game's id")?), Shape::Box)
+                        }
+                        Some("lost") => {
+                            c.at += 1;
+                            (Trigger::Lost(c.number("the game's id")?), Shape::Box)
+                        }
                         Some("died") => {
                             c.at += 1;
                             let spare = c.peek_bare() == Some("spare");
@@ -4020,7 +4659,7 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                             (trigger, shape)
                         }
                         _ => {
-                            let shape = c.shape().map_err(|_| "an event is a box, cylinder, leave, enters, hit, talk, pickup, defeat, locked, broken, cleared, bought, died, enter, when or timer".to_string())?;
+                            let shape = c.shape().map_err(|_| "an event is a box, cylinder, leave, enters, hit, talk, pickup, defeat, locked, broken, cleared, bought, died, won, lost, enter, when or timer".to_string())?;
                             if shape == Shape::Ramp {
                                 return Err("an event area is a box or a cylinder".into());
                             }
@@ -4241,7 +4880,9 @@ fn read_test(c: &mut Cursor) -> Result<Test, String> {
             };
             Ok(Test::Movie { n, seen })
         }
-        w => Err(format!("\"{w}\" isn't a test (flag, value, item, money, quest, alive, hp, near, hero, chance, time or movie)")),
+        "clock" => Ok(Test::Clock { op: op(c)?, s: c.number("the seconds")? }),
+        "score" => Ok(Test::Score { id: c.number("the game's id")?, op: op(c)?, n: c.number("the number")? }),
+        w => Err(format!("\"{w}\" isn't a test (flag, value, item, money, quest, alive, hp, near, hero, chance, time, movie, clock or score)")),
     }
 }
 
@@ -4327,6 +4968,29 @@ fn read_action(c: &mut Cursor) -> Result<Action, String> {
             };
             Ok(Action::Effect { id, on })
         }
+        "clock" => {
+            let d = match c.bare("up, down, stop, go or off")?.as_str() {
+                "up" => match c.peek_bare().map(str::parse::<u32>) {
+                    Some(Ok(_)) => ClockDo::Up(Some(read_limit(c)?)),
+                    _ => ClockDo::Up(None),
+                },
+                "down" => ClockDo::Down(read_limit(c)?),
+                "stop" => ClockDo::Stop,
+                "go" => ClockDo::Go,
+                "off" => ClockDo::Off,
+                w => return Err(format!("a clock action is clock up [S], clock down S, clock stop, clock go or clock off, not \"{w}\"")),
+            };
+            Ok(Action::Clock(d))
+        }
+        "game" => {
+            let id = c.number("the game's id")?;
+            let on = match c.bare("start or stop")?.as_str() {
+                "start" => true,
+                "stop" => false,
+                w => return Err(format!("a game action is game ID start or game ID stop, not \"{w}\"")),
+            };
+            Ok(Action::Game { id, on })
+        }
         "if" => {
             let mut tests = vec![read_test(c)?];
             while c.peek_bare() == Some("and") {
@@ -4385,7 +5049,32 @@ fn read_action(c: &mut Cursor) -> Result<Action, String> {
         "sound" => {
             let cue = c.number("the sound")?;
             let at = if c.peek_bare().is_some_and(|w| w.parse::<u32>().is_ok()) { Some(c.number("the point")?) } else { None };
-            Ok(Action::Sound { cue, at })
+            let bank = read_bank(c)?;
+            match c.peek_bare() {
+                Some("loop") => {
+                    c.at += 1;
+                    Ok(Action::Loop { cue, at, bank, on: true })
+                }
+                Some("stop") => {
+                    c.at += 1;
+                    Ok(Action::Loop { cue, at, bank, on: false })
+                }
+                _ => Ok(Action::Sound { cue, at, bank }),
+            }
+        }
+        "music" => {
+            if c.peek_bare() == Some("back") {
+                c.at += 1;
+                return Ok(Action::Music(None));
+            }
+            Ok(Action::Music(Some(read_tune(c)?)))
+        }
+        "sting" => {
+            let n: u32 = c.number("the stinger (0 to 18)")?;
+            if n >= STINGS {
+                return Err(format!("the game's stingers are 0 to {}", STINGS - 1));
+            }
+            Ok(Action::Sting(n))
         }
         "haze" => Ok(Action::Haze(read_haze(c)?)),
         "timer" => {
@@ -5194,6 +5883,9 @@ pub enum Happening {
     Inside(u32),
     /// The hero's attack, shot or Mote power met a `hit` event's area, by the event's id.
     Hit(u32),
+    /// A minigame ended won, or lost (part 39).
+    Won(u32),
+    Lost(u32),
 }
 
 /// The events of one world in play. An area event runs when the hero walks in (not again until he has left and
@@ -5251,6 +5943,8 @@ impl EventRun {
                 Trigger::Broken(t) => happened.contains(&Happening::Broken(t)) && !spent && ok(id, e),
                 Trigger::Cleared { id: t, wave } => happened.iter().any(|h| matches!(h, Happening::Cleared(s, w) if *s == t && wave.is_none_or(|x| x == *w))) && !spent && ok(id, e),
                 Trigger::Bought(t) => happened.iter().any(|h| matches!(h, Happening::Bought { item, shop } if t.is_none_or(|t| t == *item || Some(t) == *shop))) && !spent && ok(id, e),
+                Trigger::Won(t) => happened.contains(&Happening::Won(t)) && !spent && ok(id, e),
+                Trigger::Lost(t) => happened.contains(&Happening::Lost(t)) && !spent && ok(id, e),
                 // Set off by the death hook (`died`), not here.
                 Trigger::Died { .. } => false,
                 // Run as he walks out of the area he was in (from the first step, or after he walked in).
@@ -5379,6 +6073,8 @@ pub struct Progress {
     pub dead: std::collections::BTreeSet<(u32, u32)>,
     /// How many of each item with a stock have been bought, by (world, id) (part 30).
     pub sold: BTreeMap<(u32, u32), u32>,
+    /// The deliveries started (1) and done (2), by (world, id) (part 39).
+    pub games: BTreeMap<(u32, u32), i32>,
 }
 
 /// The first line of a progress file.
@@ -5386,7 +6082,7 @@ pub const PROGRESS_HEADER: &str = "neo-rs progress 1";
 
 impl Progress {
     pub fn is_empty(&self) -> bool {
-        self.values.is_empty() && self.quests.is_empty() && self.ran.is_empty() && self.world.is_none() && self.dead.is_empty() && self.sold.is_empty()
+        self.values.is_empty() && self.quests.is_empty() && self.ran.is_empty() && self.world.is_none() && self.dead.is_empty() && self.sold.is_empty() && self.games.is_empty()
     }
 
     pub fn value(&self, name: &str) -> i32 {
@@ -5444,6 +6140,9 @@ impl Progress {
         for ((pack, id), n) in &self.sold {
             let _ = writeln!(s, "sold {pack} {id} {n}");
         }
+        for ((pack, id), n) in &self.games {
+            let _ = writeln!(s, "game {pack} {id} {n}");
+        }
         if let Some((pack, at, yaw)) = self.world {
             let _ = writeln!(s, "world {pack} at {} {} {} turn {yaw}", at[0], at[1], at[2]);
         }
@@ -5476,6 +6175,10 @@ impl Progress {
             "sold" => {
                 let key = (c.number("the world")?, c.number("the item")?);
                 self.sold.insert(key, c.number("how many were bought")?);
+            }
+            "game" => {
+                let key = (c.number("the world")?, c.number("the game")?);
+                self.games.insert(key, c.number("the game's state")?);
             }
             "world" => {
                 let pack = c.number("the world")?;
@@ -5621,7 +6324,7 @@ pub fn push_out_sideways(p: &mut Vec3, boxes: &[BoxShape], r: f32, height: f32) 
 pub const USER_FLOOR_HALF: f32 = 600.0;
 
 /// The words that start a piece's line (`KIND ID ...`).
-pub const PIECE_WORDS: &[&str] = &["add", "solid", "event", "point", "path", "savepoint", "door", "chest", "breakable", "hill", "water", "camera", "cut", "boss", "lamp", "hazezone", "fall", "paint", "talk", "spawner", "shop", "hazard", "plants", "effect"];
+pub const PIECE_WORDS: &[&str] = &["add", "solid", "event", "point", "path", "savepoint", "door", "chest", "breakable", "hill", "water", "camera", "cut", "boss", "lamp", "hazezone", "fall", "paint", "talk", "spawner", "shop", "hazard", "plants", "effect", "musiczone", "wheel", "trial", "find", "targets", "delivery"];
 
 /// A problem `check` finds in a level's file: an error (the line can't be read, or the level won't work as written)
 /// or a warning (it works, but likely not as meant).
@@ -5684,6 +6387,8 @@ pub fn piece_word(p: &Piece) -> &'static str {
         Piece::Hazard(_) => "hazard",
         Piece::Plants(_) => "plants",
         Piece::Effect(_) => "effect",
+        Piece::Game(g) => g.kind.word(),
+        Piece::MusicZone(_) => "musiczone",
     }
 }
 
@@ -5898,6 +6603,11 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
                 err(&mut out, id, format!("event {id} waits for character {t} to come into its area, but {} (enters names an added character)", what(t)));
             }
         }
+        if let Trigger::Won(t) | Trigger::Lost(t) = e.trigger {
+            if !is(t, &GAME_WORDS) {
+                err(&mut out, id, format!("event {id} waits for game {t} to end, but {} (won and lost name a wheel, trial, find, targets or delivery line)", what(t)));
+            }
+        }
         if matches!(e.trigger, Trigger::Area | Trigger::When | Trigger::Enters(_)) && e.tests.iter().any(|t| matches!(t, Test::Chance(_))) {
             warn(&mut out, id, format!("event {id}'s chance is rolled again each tick it waits, so it runs soon anyway (roll it once with if chance N among its actions)"));
         }
@@ -5917,6 +6627,9 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
                     err(&mut out, id, format!("event {id} counts the standing enemies of {t}, but {} (alive names a spawner or an added character)", what(*t)))
                 }
                 Test::Hp { id: t, .. } if !is(*t, &["character"]) => err(&mut out, id, format!("event {id} tests the health of {t}, but {} (hp names an added character)", what(*t))),
+                Test::Score { id: t, .. } if !is(*t, &GAME_WORDS) => {
+                    err(&mut out, id, format!("event {id} tests the score of {t}, but {} (score names a wheel, trial, find, targets or delivery line)", what(*t)))
+                }
                 _ => {}
             }
         }
@@ -5953,8 +6666,11 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
                     err(&mut out, id, format!("event {id} moves {t}, but {} (move names an added model or an effect; characters walk)", what(*t)))
                 }
                 Action::Effect { id: t, .. } if !is(*t, &["effect"]) => err(&mut out, id, format!("event {id} starts or stops effect {t}, but {} (effect names an effect line)", what(*t))),
-                Action::Walk { point, .. } | Action::Place { point, .. } | Action::Move { point, .. } | Action::Sound { at: Some(point), .. } if !is(*point, &["point"]) => {
+                Action::Walk { point, .. } | Action::Place { point, .. } | Action::Move { point, .. } if !is(*point, &["point"]) => {
                     err(&mut out, id, format!("event {id} sends someone to point {point}, but {} (add a point line: point {point} at X Y Z turn YAW 0 0)", what(*point)))
+                }
+                Action::Sound { at: Some(point), .. } | Action::Loop { at: Some(point), .. } if !is(*point, &["point"]) => {
+                    err(&mut out, id, format!("event {id} plays or stops a sound at point {point}, but {} (add a point line: point {point} at X Y Z turn YAW 0 0)", what(*point)))
                 }
                 Action::Ride { path, .. } if !is(*path, &["path"]) => {
                     err(&mut out, id, format!("event {id} rides along path {path}, but {} (add a path)", what(*path)))
@@ -5965,6 +6681,9 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
                 Action::Spawn { id: t, .. } if !is(*t, &["spawner"]) => err(&mut out, id, format!("event {id} starts or stops spawner {t}, but {} (spawn names a spawner)", what(*t))),
                 Action::Shop { id: t, .. } if !is(*t, &["shop"]) => err(&mut out, id, format!("event {id} opens or shuts shop {t}, but {} (shop names a shop line)", what(*t))),
                 Action::Hazard { id: t, .. } if !is(*t, &["hazard"]) => err(&mut out, id, format!("event {id} switches hazard {t}, but {} (hazard names a hazard line)", what(*t))),
+                Action::Game { id: t, .. } if !is(*t, &GAME_WORDS) => {
+                    err(&mut out, id, format!("event {id} starts or stops game {t}, but {} (game names a wheel, trial, find, targets or delivery line)", what(*t)))
+                }
                 Action::Checkpoint(p) | Action::Drop(p) if !is(*p, &["point"]) => {
                     err(&mut out, id, format!("event {id} puts the hero's start or fall at point {p}, but {} (add a point line: point {p} at X Y Z turn YAW 0 0)", what(*p)))
                 }
@@ -6097,6 +6816,33 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
                 warn(&mut out, id, format!("{} {id} is in a world built on a disc world's land; only the user's own floor has hills and paint (it is kept but not made)", piece_word(p)))
             }
             Piece::Cut(_) if user_world && !based => warn(&mut out, id, format!("cut {id} is in your own world, which has no floors or walls of the disc to cut (it is kept but cuts nothing)")),
+            Piece::Game(g) => {
+                let word = g.kind.word();
+                for (t, want, on) in g.kind.names() {
+                    if !is(t, want) {
+                        err(&mut out, id, format!("{word} {id}'s {on} names {t}, but {} ({on} names {})", what(t), match on {
+                            "model" => "an added model",
+                            "finish" | "spots" => "a point",
+                            "from" | "to" => "an added character",
+                            _ if word == "find" => "added items or characters",
+                            _ => "added models, characters, items or scenery",
+                        }));
+                    }
+                }
+                match &g.kind {
+                    GameKind::Find { things, spots, .. } if !spots.is_empty() && spots.len() < things.len() => {
+                        warn(&mut out, id, format!("find {id} hides {} things at {} spots; each needs its own spot (the rest stay where they are)", things.len(), spots.len()))
+                    }
+                    GameKind::Delivery { from: Some(f), to, .. } if f == to => warn(&mut out, id, format!("delivery {id} goes from character {f} to itself")),
+                    GameKind::Trial { finish: None, .. } if g.place.size.iter().any(|v| *v <= 0.01) => err(&mut out, id, format!("trial {id}'s gate has no size (give it \"size W H D\")")),
+                    _ => {}
+                }
+                let starts = events.iter().flat_map(|(_, e)| &e.actions).any(|a| *a == Action::Game { id, on: true });
+                let talked = matches!(g.kind, GameKind::Delivery { from: Some(_), .. });
+                if (g.off || (matches!(g.kind, GameKind::Delivery { .. }) && !talked)) && !starts {
+                    warn(&mut out, id, format!("{word} {id} starts only by an action, and no event starts it (an action game {id} start does)"));
+                }
+            }
             Piece::Effect(e) if e.off && !events.iter().flat_map(|(_, e)| &e.actions).any(|a| *a == Action::Effect { id, on: true }) => {
                 warn(&mut out, id, format!("effect {id} starts off and no event starts it, so it never plays (an action effect {id} start starts it)"))
             }
@@ -6455,7 +7201,7 @@ cut 4 at 900 0 900 size 2 2 2
             let w = line.split_whitespace().next().unwrap_or("");
             assert!(has(w), "the guide has no `{w}`");
         }
-        for w in ["boss", "kit", "cut", "emerge", "box", "cylinder", "talk", "talk town", "pickup", "defeat", "locked", "broken", "enter", "when", "timer", "flag", "value", "item", "money", "quest", "once", "after", "camera own", "camera off", "walks", "solid box", "solid off", "invisible", "loop", "key", "base", "own", "node", "ask", "then", "emote", "hero", "town", "spawner", "cleared", "alive", "hp", "drop", "alarm", "stays", "waves", "rest", "every", "shop", "price", "stock", "keeper", "times", "bought", "animname", "look ID", "hazard", "died", "died spare", "deadly", "cycle", "swing", "knock"] {
+        for w in ["boss", "kit", "cut", "emerge", "box", "cylinder", "talk", "talk town", "pickup", "defeat", "locked", "broken", "enter", "when", "timer", "flag", "value", "item", "money", "quest", "once", "after", "camera own", "camera off", "walks", "solid box", "solid off", "invisible", "loop", "key", "base", "own", "node", "ask", "then", "emote", "hero", "town", "spawner", "cleared", "alive", "hp", "drop", "alarm", "stays", "waves", "rest", "every", "shop", "price", "stock", "keeper", "times", "bought", "animname", "look ID", "hazard", "died", "died spare", "deadly", "cycle", "swing", "knock", "musiczone", "music back", "music off", "sting", "bank", "stop", "wheel", "trial", "find", "targets", "delivery", "copy", "finish", "things", "spots", "hits", "won", "lost", "clock", "score"] {
             assert!(has(w), "the guide has no `{w}`");
         }
         // Each kind of action once, read back: a new kind has to be numbered here (the match has them all), then
@@ -6515,6 +7261,11 @@ cut 4 at 900 0 900 size 2 2 2
             Action::Repeat(_) => 51,
             Action::Meanwhile => 52,
             Action::Effect { .. } => 53,
+            Action::Clock(_) => 54,
+            Action::Game { .. } => 55,
+            Action::Music(_) => 65,
+            Action::Sting(_) => 66,
+            Action::Loop { .. } => 67,
         };
         let examples = [
             "warp 909 0", "go 909 0", "text \"a\"", "say \"a\" \"b\"", "show 1", "hide 1", "flag 1 on", "set a 1", "add a 1", "give 1 1", "take 1 1",
@@ -6542,6 +7293,11 @@ cut 4 at 900 0 900 size 2 2 2
             "repeat 2",
             "meanwhile",
             "effect 5 start",
+            "clock up 600",
+            "game 5 start",
+            "music 1207",
+            "sting 3",
+            "sound 3 2 bank 405 loop",
         ];
         let mut seen = std::collections::BTreeSet::new();
         for e in examples {
@@ -6552,6 +7308,87 @@ cut 4 at 900 0 900 size 2 2 2
             assert!(has(e.split(' ').next().unwrap_or("")), "the guide has no `{e}`");
         }
         assert_eq!(seen.len(), examples.len(), "an action is missing from the list, or two examples are one kind");
+    }
+
+    #[test]
+    fn minigames_read_write_and_check() {
+        let text = "neo-rs level 1
+start at 0 0 -30
+add 1 model 1023 0 at 0 0 10
+wheel 2 copy 758 model 1 at 0 0 6
+point 3 at 0 0 60 turn 90 0 0
+trial 4 limit 90 finish 3 at 0 0 20 size 6 4 2
+add 5 item 98 at 5 0 5
+add 6 character 754 0 at -5 0 5
+point 7 at 10 0 10
+point 8 at -10 0 10
+find 9 things 5 6 spots 7 8 limit 60 at 0 0 1
+add 10 model 909 4 at 3 0 30
+add 11 model 909 4 at -3 0 30
+targets 12 things 10 11 hits 2 at 0 0 30 size 12 4 6
+add 13 character 754 1 at 20 0 0
+delivery 14 33 count 2 from 6 to 13
+trial 15 down limit 30 off at 0 0 -20
+event 16 won 2 if score 2 >= 3 do money 50
+event 17 lost 4 do text \"Too slow! {clock}\"
+event 18 won 9 do clock off; game 12 start
+event 19 enter do clock up 600; game 15 start
+event 20 when if clock >= 30 and score 14 = 2 do clock stop; clock go; clock down 5; game 15 stop
+";
+        let (e, errors) = Edits::parse(text);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(e.pieces[&2], Piece::Game(Game { place: Place { at: [0.0, 0.0, 6.0], turn: [0.0; 3], size: WHEEL_SIZE }, kind: GameKind::Wheel { copy: 758, model: Some(1) }, off: false }));
+        assert!(matches!(&e.pieces[&4], Piece::Game(Game { kind: GameKind::Trial { limit: 90, down: false, finish: Some(3) }, .. })));
+        assert!(matches!(&e.pieces[&9], Piece::Game(Game { kind: GameKind::Find { limit: Some(60), .. }, place, .. }) if place.size == FIELD_SIZE));
+        assert!(matches!(&e.pieces[&12], Piece::Game(Game { kind: GameKind::Targets { hits: 2, limit: None, .. }, place, .. }) if place.size == [12.0, 4.0, 6.0]));
+        assert!(matches!(&e.pieces[&14], Piece::Game(Game { kind: GameKind::Delivery { item: 33, count: 2, from: Some(6), to: 13 }, .. })));
+        assert!(matches!(&e.pieces[&15], Piece::Game(Game { kind: GameKind::Trial { limit: 30, down: true, finish: None }, off: true, place, .. }) if place.size == TRIAL_SIZE));
+        let ev = |id: u32| match &e.pieces[&id] {
+            Piece::Event(x) => x.clone(),
+            _ => panic!(),
+        };
+        assert_eq!(ev(16).trigger, Trigger::Won(2));
+        assert_eq!(ev(16).tests, vec![Test::Score { id: 2, op: Op::Ge, n: 3 }]);
+        assert_eq!(ev(17).trigger, Trigger::Lost(4));
+        assert_eq!(ev(18).actions, vec![Action::Clock(ClockDo::Off), Action::Game { id: 12, on: true }]);
+        assert_eq!(ev(19).actions, vec![Action::Clock(ClockDo::Up(Some(600))), Action::Game { id: 15, on: true }]);
+        assert_eq!(ev(20).actions, vec![Action::Clock(ClockDo::Stop), Action::Clock(ClockDo::Go), Action::Clock(ClockDo::Down(5)), Action::Game { id: 15, on: false }]);
+        assert_eq!(ev(20).tests[0], Test::Clock { op: Op::Ge, s: 30 });
+        // Written back the same, and read again the same.
+        let w = e.write();
+        assert_eq!(Edits::parse(&w).0.pieces, e.pieces, "{w}");
+        for line in ["wheel 2 copy 758 model 1 at 0 0 6 size 6 4 6\n", "trial 4 limit 90 finish 3 at 0 0 20 size 6 4 2\n", "find 9 things 5 6 spots 7 8 limit 60 at 0 0 1 size 10 4 10\n", "targets 12 things 10 11 hits 2 at 0 0 30 size 12 4 6\n", "delivery 14 33 count 2 from 6 to 13\n", "trial 15 limit 30 down off at 0 0 -20 size 6 4 2\n"] {
+            assert!(w.contains(line), "{line}{w}");
+        }
+        assert_eq!(look_settings(&e.pieces[&9]).as_deref(), Some("things 5 6 spots 7 8 limit 60"));
+        let Ok(Piece::Game(g)) = with_look_settings(&e.pieces[&2], "copy 1358") else { panic!() };
+        assert_eq!((g.kind, g.place.at), (GameKind::Wheel { copy: 1358, model: None }, [0.0, 0.0, 6.0]));
+        assert!(with_look_settings(&e.pieces[&2], "copy 909").is_err());
+        // The pieces' words, and what they name.
+        assert_eq!(piece_word(&e.pieces[&12]), "targets");
+        for bad in ["find 1 at 0 0 0", "delivery 1 33 from 2", "targets 1 things 2 hits 0", "trial 1 limit 0", "wheel 1 copy 1", "event 1 enter do clock sideways", "event 1 enter do game 2 go", "event 1 enter do clock down"] {
+            assert!(!Edits::parse(&format!("neo-rs level 1\n{bad}\n")).1.is_empty(), "{bad}");
+        }
+        let (_, problems) = check(text, 91000, true);
+        assert!(problems.is_empty(), "{problems:?}");
+        let (_, problems) = check("neo-rs level 1\nwheel 1 model 2\nadd 2 item 98\nfind 3 things 4 spots 5\nadd 4 model 909 4\nadd 6 item 7\nfind 7 things 6 spots 6 8 off\npoint 8\nevent 9 won 1 if score 2 > 1 do game 2 start\ndelivery 10 33 to 2\n", 91000, true);
+        let said = |p: &str| problems.iter().any(|q| q.message.contains(p));
+        assert!(said("wheel 1's model names 2, but piece 2 is an item"), "{problems:?}");
+        assert!(said("find 3's things names 4, but piece 4 is a model"), "{problems:?}");
+        assert!(said("find 3's spots names 5, but there is no piece 5"), "{problems:?}");
+        assert!(said("find 7's spots names 6, but piece 6 is an item"), "{problems:?}");
+        assert!(said("find 7 starts only by an action"), "{problems:?}");
+        assert!(said("event 9 tests the score of 2, but piece 2 is an item"), "{problems:?}");
+        assert!(said("event 9 starts or stops game 2"), "{problems:?}");
+        assert!(!said("event 9 waits for game 1"), "{problems:?}");
+        assert!(said("delivery 10's to names 2"), "{problems:?}");
+        assert!(said("delivery 10 starts only by an action"), "{problems:?}");
+        // A delivery's progress is saved.
+        let mut pr = Progress::default();
+        pr.games.insert((91000, 14), 2);
+        let (slots, errors) = Progress::parse_slots(&Progress::write_slots(&[(7, pr.clone())]));
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(slots, vec![(7, pr)]);
     }
 
     #[test]
@@ -6750,9 +7587,9 @@ event 4 enter once do ride 3 4; ride 3 2.5 up 6 look; ride 1 3
         let (edits, errors) = Edits::parse(text);
         assert!(errors.is_empty(), "{errors:?}");
         let Some(Piece::Point(p)) = edits.pieces.get(&1) else { panic!() };
-        assert_eq!(p.sound, Some(PointSound { cue: 12, radius: 30.0, inner: 5.0, volume: 0.5 }));
+        assert_eq!(p.sound, Some(PointSound { cue: 12, bank: None, radius: 30.0, inner: 5.0, volume: 0.5 }));
         let Some(Piece::Point(p)) = edits.pieces.get(&2) else { panic!() };
-        assert_eq!(p.sound, Some(PointSound { cue: 3, radius: 10.0, inner: 0.0, volume: 1.0 }));
+        assert_eq!(p.sound, Some(PointSound { cue: 3, bank: None, radius: 10.0, inner: 0.0, volume: 1.0 }));
         let Some(Piece::Event(e)) = edits.pieces.get(&4) else { panic!() };
         assert_eq!(
             e.actions,
@@ -6769,7 +7606,7 @@ event 4 enter once do ride 3 4; ride 3 2.5 up 6 look; ride 1 3
         assert!(problems.iter().any(|p| p.message.contains("rides along path 1")), "{problems:#?}");
         // A sound needs a radius; the typed form reads the same.
         assert!(!Edits::parse("neo-rs level 1\npoint 1 at 0 0 0 sound 4\n").1.is_empty());
-        assert_eq!(point_sound_from_text("12 radius 30 inner 5 volume 0.5"), Ok(Some(PointSound { cue: 12, radius: 30.0, inner: 5.0, volume: 0.5 })));
+        assert_eq!(point_sound_from_text("12 radius 30 inner 5 volume 0.5"), Ok(Some(PointSound { cue: 12, bank: None, radius: 30.0, inner: 5.0, volume: 0.5 })));
         assert_eq!(point_sound_from_text(" "), Ok(None));
     }
 
@@ -6794,14 +7631,14 @@ event 3 enter once do sound 7 2; sound 8; haze off; haze 909; move 1 2 2.5 wait;
         assert_eq!(
             e.actions,
             vec![
-                Action::Sound { cue: 7, at: Some(2) },
-                Action::Sound { cue: 8, at: None },
+                Action::Sound { cue: 7, at: Some(2), bank: None },
+                Action::Sound { cue: 8, at: None, bank: None },
                 Action::Haze(Haze::Off),
                 Action::Haze(Haze::From(909)),
                 Action::Move { id: 1, point: 2, seconds: 2.5, wait: true },
                 Action::Move { id: 1, point: 2, seconds: 1.0, wait: false },
                 Action::Move { id: 2, point: 2, seconds: 0.0, wait: false },
-                Action::Sound { cue: 5, at: Some(9) },
+                Action::Sound { cue: 5, at: Some(9), bank: None },
             ]
         );
         // Written and read back the same.
@@ -7402,7 +8239,7 @@ event 11 enter once do flag 742 on
                         Test::Money { op, n } => op.holds(10, *n),
                         Test::Flag { .. } => true,
                         Test::Alive { op, n, .. } | Test::Hp { op, n, .. } => op.holds(0, *n),
-                        Test::HeroHp { .. } | Test::Near { .. } | Test::Hero(_) | Test::Chance(_) | Test::Time { .. } | Test::Movie { .. } => true,
+                        Test::HeroHp { .. } | Test::Near { .. } | Test::Hero(_) | Test::Chance(_) | Test::Time { .. } | Test::Movie { .. } | Test::Clock { .. } | Test::Score { .. } => true,
                     })
             }
         };
@@ -7722,6 +8559,32 @@ hill 5 steps at 0 0 50 size 4 2 6
     }
 
     #[test]
+    fn paint_and_terrain_layers_take_disc_ground_textures() {
+        let text = "neo-rs level 1\nname \"Vale\"\nterrain 2\nlayer 1 grass\nlayer 3 texture 1023 11 repeat 6\npaint 1 texture 1023 4 soft 0.5 at 5 0 5 size 10 4 6\npaint 2 snow square repeat 4 size 4 4 4\n";
+        let (e, errors) = Edits::parse(text);
+        assert_eq!(errors, vec![]);
+        let t = e.terrain.as_ref().unwrap();
+        assert_eq!(t.layers[&1], Layer { look: 1, texture: None, repeat: crate::terrain::LOOK_REPEAT });
+        assert_eq!(t.layers[&3], Layer { look: 0, texture: Some(GroundTexture { pack: 1023, group: 11 }), repeat: 6.0 });
+        let Piece::Paint(p) = e.pieces[&1] else { panic!() };
+        assert_eq!((p.texture, p.repeat, p.soft, p.square), (Some(GroundTexture { pack: 1023, group: 4 }), crate::terrain::TEXTURE_REPEAT, 0.5, false));
+        let again = e.write();
+        for line in ["terrain 2\nlayer 1 grass\nlayer 3 texture 1023 11 repeat 6\n", "paint 1 texture 1023 4 soft 0.5 at 5 0 5 size 10 4 6\n", "paint 2 snow square repeat 4 size 4 4 4\n"] {
+            assert!(again.contains(line), "{line} in {again}");
+        }
+        assert_eq!(Edits::parse(&again).0, e);
+        // The Settings line, typed with the place kept.
+        assert_eq!(look_settings(&e.pieces[&1]).as_deref(), Some("texture 1023 4 soft 0.5"));
+        let typed = with_look_settings(&e.pieces[&1], "sand square soft 1").unwrap();
+        assert!(matches!(typed, Piece::Paint(Paint { look: 2, texture: None, square: true, place, .. }) if place == p.place), "{typed:?}");
+        assert_eq!(Paint::of_look(Place::default(), 4).settings(), "dirt");
+        // Wrong words.
+        for bad in ["layer 1 grass", "terrain 2\nlayer 9 grass", "terrain 2\nlayer 0 grass", "terrain 2\nlayer 1 grass\nlayer 1 sand", "terrain 2\nlayer 1 texture 1023", "terrain 2\nlayer 1 sand repeat 0", "paint 1 texture 1023 4 soft 2 size 4 4 4", "paint 1 lava size 4 4 4"] {
+            assert!(!Edits::parse(&format!("neo-rs level 1\n{bad}\n")).1.is_empty(), "{bad}");
+        }
+    }
+
+    #[test]
     fn effects_read_write_and_check() {
         let text = "neo-rs level 1
 start at 0 0 0
@@ -7763,6 +8626,75 @@ point 2 at 0 0 5
 event 3 enter do effect 1 start; move 2 1 1
 ", 91000, true);
         assert_eq!(problems.iter().filter(|p| p.error).count(), 2, "{problems:?}");
+    }
+
+    #[test]
+    fn music_zones_music_stings_and_looping_sounds_read_write_and_check() {
+        let text = "neo-rs level 1
+start at 0 0 0
+music 1207
+point 1 at 5 0 0 sound 0 bank 405 radius 30 inner 5
+point 2 at -5 0 0
+musiczone 3 1077 at 0 0 40 turn 30 0 0 size 20 6 20
+musiczone 4 off at 0 0 80 size 10 6 10
+event 5 enter do music 735; sting 4; sound 142 2; sound 0 1 bank 405 stop; sound 3 bank 412 loop; wait 2; sound 3 bank 412 stop; music off; music back; sound 0 1 bank 405 loop
+";
+        let (e, errors) = Edits::parse(text);
+        assert_eq!(errors, vec![]);
+        let Piece::Point(p) = &e.pieces[&1] else { panic!() };
+        assert_eq!(p.sound, Some(PointSound { cue: 0, bank: Some(405), radius: 30.0, inner: 5.0, volume: 1.0 }));
+        assert_eq!(e.pieces[&3], Piece::MusicZone(MusicZone { place: Place { at: [0.0, 0.0, 40.0], turn: [30.0, 0.0, 0.0], size: [20.0, 6.0, 20.0] }, tune: Tune::Key(1077) }));
+        assert!(matches!(&e.pieces[&4], Piece::MusicZone(z) if z.tune == Tune::Off));
+        let Some(Piece::Event(ev)) = e.pieces.get(&5) else { panic!() };
+        assert_eq!(
+            ev.actions,
+            vec![
+                Action::Music(Some(Tune::Key(735))),
+                Action::Sting(4),
+                Action::Sound { cue: 142, at: Some(2), bank: None },
+                Action::Loop { cue: 0, at: Some(1), bank: Some(405), on: false },
+                Action::Loop { cue: 3, at: None, bank: Some(412), on: true },
+                Action::Wait(2.0),
+                Action::Loop { cue: 3, at: None, bank: Some(412), on: false },
+                Action::Music(Some(Tune::Off)),
+                Action::Music(None),
+                Action::Loop { cue: 0, at: Some(1), bank: Some(405), on: true },
+            ]
+        );
+        // Written and read back the same.
+        let again = e.write();
+        assert!(again.contains("point 1 at 5 0 0 sound 0 bank 405 radius 30 inner 5\n"), "{again}");
+        assert!(again.contains("musiczone 3 1077 at 0 0 40 turn 30 0 0 size 20 6 20\n") && again.contains("musiczone 4 off at 0 0 80 size 10 6 10\n"), "{again}");
+        assert!(again.contains("do music 735; sting 4; sound 142 2; sound 0 1 bank 405 stop; sound 3 bank 412 loop; wait 2; sound 3 bank 412 stop; music off; music back; sound 0 1 bank 405 loop\n"), "{again}");
+        assert_eq!(Edits::parse(&again).0, e);
+        // The banks its sounds name, each once, and what the banks hold.
+        assert_eq!(e.sound_banks(), vec![405, 412]);
+        assert_eq!((bank_family(347), bank_family(349), bank_family(412), bank_family(491)), ("the main bank: footsteps, landings, the world's, the items' and the screens' sounds", "Roberta's voice", "an area's sounds: torches, wind, creeks and waterfalls", "not a sound bank"));
+        // The Inspector's settings line: the music, the place kept.
+        assert_eq!(look_settings(&e.pieces[&3]).as_deref(), Some("1077"));
+        let Ok(Piece::MusicZone(z)) = with_look_settings(&e.pieces[&3], "off") else { panic!() };
+        assert_eq!((z.tune, z.place), (Tune::Off, e.pieces[&3].place()));
+        assert!(with_look_settings(&e.pieces[&3], "").is_err(), "no music");
+        // Fine as it is; the words' bounds are errors, a loop from a piece that isn't a point too.
+        let (_, problems) = check(text, 91000, true);
+        assert_eq!(problems, vec![]);
+        for bad in ["event 1 enter do sting 19", "event 1 enter do sound 3 bank 12", "event 1 enter do sound 3 bank 491 loop", "event 1 enter do music", "musiczone 1 at 0 0 0", "point 1 at 0 0 0 sound 2 bank 300 radius 5"] {
+            assert!(!Edits::parse(&format!("neo-rs level 1\n{bad}\n")).1.is_empty(), "{bad}");
+        }
+        let (_, problems) = check("neo-rs level 1\nstart at 0 0 0\nmusiczone 1 off at 0 0 0 size 4 4 4\nevent 2 enter do sound 3 1 loop\n", 91000, true);
+        assert!(problems.iter().any(|p| p.error && p.message.contains("point 1")), "{problems:?}");
+    }
+
+    #[test]
+    fn sound_names_read_and_write() {
+        let text = "neo-rs sounds 1\nsound 347 142 \"Chest open\"\nsound 405 0 \"Water \\\"fall\\\"\"\nsound 12 1 \"Not a bank\"\nsound 348 2\nrubbish\nsound 347 142 \"Chest, opened\"\n";
+        let names = read_sound_names(text);
+        assert_eq!(names.len(), 2, "{names:?}");
+        assert_eq!(names[&(347, 142)], "Chest, opened");
+        assert_eq!(names[&(405, 0)], "Water \"fall\"");
+        let written = sound_names_text(&names);
+        assert!(written.starts_with("neo-rs sounds 1\nsound 347 142 \"Chest, opened\"\n"), "{written}");
+        assert_eq!(read_sound_names(&written), names);
     }
 
     #[test]
@@ -7904,7 +8836,7 @@ event 8 box at 0 0 5 size 2 2 2 do show 1; hide 2
         assert!(matches!(&e.pieces[&5], Piece::HazeZone(z) if z.haze == Haze::Off));
         let Piece::Fall(f) = e.pieces[&6] else { panic!() };
         assert_eq!((f.look, f.speed), (Some(1129), 12.0));
-        assert_eq!(f.sound, Some(PointSound { cue: 4, radius: 30.0, inner: 5.0, volume: 1.0 }));
+        assert_eq!(f.sound, Some(PointSound { cue: 4, bank: None, radius: 30.0, inner: 5.0, volume: 1.0 }));
         assert!(matches!(&e.pieces[&7], Piece::Fall(f) if f.look.is_none() && f.speed == FALL_SPEED && f.sound.is_none()));
         // Written and read back, the same.
         let (again, errors) = Edits::parse(&e.write());
@@ -8206,6 +9138,14 @@ event 7 enter do checkpoint 1; hazard 1; hurt 0 knock 1; hurt 1 from 99
     fn the_ai_guide_has_the_plants() {
         let guide = include_str!("../../../docs/LEVEL-AI.md");
         for w in ["`plants ID world", "`--level-catalog foliage", "`plants at ", "`plants erase ", "`plants world PACK"] {
+            assert!(guide.contains(w), "the guide has no {w}");
+        }
+    }
+
+    #[test]
+    fn the_ai_guide_has_the_ground_textures() {
+        let guide = include_str!("../../../docs/LEVEL-AI.md");
+        for w in ["`layer N LOOK", "`texture PACK G`", "`--level-catalog texture", "`repeat S`", "`soft E`", "`texture world PACK", "`texture at ", "`texture erase ", "`texture weights ", "`paint texture PACK"] {
             assert!(guide.contains(w), "the guide has no {w}");
         }
     }

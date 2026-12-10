@@ -374,6 +374,9 @@ fn lake(pieces: &mut Vec<Piece>) {
         place: Place { at: [0.0, -LAKE_DEEP - 0.5, 0.0], turn: [0.0; 3], size: [2.0 * (aw + LAKE_SAND), LAKE_DEEP + 2.0, 2.0 * (bw + LAKE_SAND)] },
         look: 2,
         square: false,
+        texture: None,
+        repeat: neopets_sim::terrain::LOOK_REPEAT,
+        soft: 0.0,
     }));
     pieces.push(Piece::Water(le::Water { place: Place { at: [0.0, LAKE_LEVEL, 0.0], turn: [0.0; 3], size: [2.0 * aw + 2.0, 1.0, 2.0 * bw + 2.0] }, deep: false, back: None, look: Some(WATER_LOOK) }));
 }
