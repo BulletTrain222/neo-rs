@@ -1081,7 +1081,8 @@ ends a moment after the last command (or at `quit`). Pictures are PNG files; lin
   actions after it wait for it) and, while previewing, the screen (`at S s: fade ... bars ... words ...`), the shot
   (`shot eye X Y Z looking X Y Z`, or `no shot up`) and each moved character (`character ID at X Y Z playing N`).
 - The mouse: `at U V` puts it at that fraction of the window (0 0 the top left), `down` and `up` press and let go
-  of its left button, `double` double-clicks there (a search box's double click picks its whole text). `tool move|rotate|scale` picks the handles and `grab x|y|z|px|py|pz|all` puts the mouse on
+  of its left button (`down right` and `up right` its right button: a right click on an option's button steps it
+  back), `double` double-clicks there (a search box's double click picks its whole text). `tool move|rotate|scale` picks the handles and `grab x|y|z|px|py|pz|all` puts the mouse on
   one of them; then `down`, `move DX DY` (pixels) and `up` drag it.
 - The grid: `grid STEP` sets the step moves snap to, `grid on|off` draws it or not, `snap on|off` makes moves and
   turns snap without Ctrl, `angle A` sets the turns' step (a script's grid starts at step 1, turns 15, off; it

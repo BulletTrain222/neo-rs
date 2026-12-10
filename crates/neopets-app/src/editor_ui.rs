@@ -233,6 +233,7 @@ Events: an event area is a green outline (click an edge to pick it; a click insi
   (the kind button changes it); they run in order, a text waiting for its box to close\n\
 Inspector: click a number to type it (Tab goes to the next, Enter sets it, Esc leaves it); drag an X, Y or Z\n\
   label to slide its number (Shift faster, Alt finer); the box by the name hides the thing or shows it again\n\
+  A button that steps through choices (a look, the music, a size) steps on at a click and back at a right click\n\
 Project: pick a folder and a tile; double-click it, or drag it into the scene, to add it; A searches; a tile's\n\
   star (or a right click on it) keeps it in Favourites; All folders searches every folder, Solid and World filter\n\
   the tiles, Recent has what you placed last, Stamp places the picked tile at each click in the view (Esc stops)\n\
@@ -878,15 +879,32 @@ pub(crate) struct Row {
     /// (or, hidden, its kind's layer).
     hide: Option<bool>,
     lock: Option<bool>,
-    /// A group's: folded shut, and holds something.
+    /// A group's (or a kind of the world's own things'): folded shut, and holds something.
     shut: bool,
     has: bool,
+    /// The row over a kind of the world's own things (0 placed objects, 1 characters, 2 scenery pieces): a click
+    /// folds it.
+    own: Option<u8>,
+    /// One of the world's own characters (not a piece: the editor doesn't move them): where it is, which a click looks
+    /// at.
+    look: Option<[f32; 3]>,
 }
 
 impl Row {
     fn thing(sel: Sel, name: String, kind: Kind, hidden: bool, depth: usize) -> Row {
-        Row { sel: Some(sel), group: None, name, kind, hidden, depth, hide: None, lock: None, shut: false, has: false }
+        Row { sel: Some(sel), name, hidden, ..Row::head(kind, depth) }
     }
+
+    /// A row of `kind` with nothing picked by it yet.
+    fn head(kind: Kind, depth: usize) -> Row {
+        Row { sel: None, group: None, name: String::new(), kind, hidden: false, depth, hide: None, lock: None, shut: false, has: false, own: None, look: None }
+    }
+}
+
+/// Whether the Hierarchy's row over kind `k` of the world's own things is folded (`Row::own`): the scenery pieces start
+/// folded, the others open.
+fn own_shut(ed: &Editor, k: usize) -> bool {
+    ed.own_fold.get(k).copied().unwrap_or(false) != (k == 2)
 }
 
 /// A Hierarchy row held down (part 43): the pieces or the group it drags, where it was pressed, whether it has moved
@@ -2087,11 +2105,13 @@ pub fn sync_id_labels(
     mut commands: Commands,
     ed: Res<Editor>,
     ui: Res<EditorUi>,
-    cameras: Query<(&Camera, &GlobalTransform), With<Orbit>>,
+    cameras: Query<(&Camera, &Transform), With<Orbit>>,
     mut labels: Query<(&IdLabel, &mut Node, &mut Text, &mut Visibility)>,
 ) {
     let mut want: Vec<(Vec2, String)> = Vec::new();
-    if let Some((camera, cam)) = cameras.iter().next().filter(|_| ed.open && ed.show_ids) {
+    // The camera as it is this frame (report 384; `level_editor::editor_draw`).
+    let view = cameras.iter().next().map(|(c, t)| (c, GlobalTransform::from(*t)));
+    if let Some((camera, ref cam)) = view.filter(|_| ed.open && ed.show_ids) {
         let (lo, hi) = (Vec2::new(hier_w(), TOOLBAR_H + TAB_H), Vec2::new(ui.size.x - insp_w() - 70.0, ui.size.y - STATUS_H - proj_h() - 16.0));
         let start = ed.edits.start.map(|s| (Vec3::from(s.at) + Vec3::Y * 3.8, "start".to_string()));
         let pieces = ed.edits.pieces.iter().filter(|(id, _)| !ed.unseen(**id)).filter_map(|(id, p)| {
@@ -2367,43 +2387,61 @@ fn default_name(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::A
     }
 }
 
-/// The Hierarchy's rows: the world, then its placed objects that have a model, the scenery pieces changed or picked,
-/// and the user's pieces and groups as a tree (part 43: each group's things under it, the ids in order; a shut group's
-/// left out). A search keeps the rows that have all its words (in the name, the kind's word, "group", "hidden" or
-/// "locked"), the groups they are in, and all that a group found holds.
+/// The Hierarchy's rows: the world; the world's own things, each kind under a row that folds (its placed objects,
+/// models or not; its own characters, which a click looks at; and its scenery pieces, folded at first as they are
+/// many); then the user's pieces and groups as a tree (part 43: each group's things under it, the ids in order; a shut
+/// group's left out). A search keeps the rows that have all its words (in the name, the kind's word, "group", "hidden"
+/// or "locked"), the groups they are in, and all that a group found holds; it opens the world's own kinds.
 fn hierarchy(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::AddWindow, filter: &str) -> Vec<Row> {
     let area = play.world.map_area.and_then(|m| play.area_name(m)).filter(|n| !n.trim().is_empty());
     // One of the user's own worlds goes by its name.
     let area = area.or_else(|| ed.edits.level.as_ref().map(|l| l.name.clone()).filter(|n| !n.trim().is_empty()));
-    let mut rows = vec![Row { sel: None, group: None, name: area.map_or(format!("World {}", ed.pack), |a| format!("World {}: {a}", ed.pack)), kind: Kind::World, hidden: false, depth: 0, hide: None, lock: None, shut: false, has: true }];
+    let mut rows = vec![Row { name: area.map_or(format!("World {}", ed.pack), |a| format!("World {}: {a}", ed.pack)), has: true, ..Row::head(Kind::World, 0) }];
     let words: Vec<String> = filter.split_whitespace().map(str::to_lowercase).collect();
     let fits = |text: &str| words.iter().all(|w| text.contains(w.as_str()));
-    let mut push = |sel: Sel| {
-        let (name, kind, hidden) = name_of(ed, play, win, sel);
-        let what = if matches!(sel, Sel::Object(_)) { "object" } else { "scenery" };
-        if fits(&format!("{} {what}", name.to_lowercase())) {
-            rows.push(Row::thing(sel, name, kind, hidden, 1));
+    let searching = !words.is_empty();
+    // A kind of the world's own things: its row ("Placed objects (12)") and, unless it is folded, its things'.
+    let own = |rows: &mut Vec<Row>, k: u8, title: &str, kind: Kind, things: Vec<Row>| {
+        let n = things.len();
+        let things: Vec<Row> = things.into_iter().filter(|r| fits(&format!("{} {title}", r.name.to_lowercase()))).collect();
+        if n == 0 || (searching && things.is_empty()) {
+            return;
+        }
+        let shut = !searching && own_shut(ed, k as usize);
+        rows.push(Row { name: format!("{title} ({n})"), own: Some(k), shut, has: true, ..Row::head(kind, 1) });
+        if !shut {
+            rows.extend(things);
         }
     };
-    for (i, o) in play.world.objects.iter().enumerate() {
-        let i = i as u32;
-        if o.as_ref().is_none_or(|o| o.tree.is_none()) && !ed.edits.objects.contains_key(&i) {
-            continue;
-        }
-        push(Sel::Object(i));
-    }
-    let mut scenery: Vec<SceneryKey> = ed.edits.scenery.keys().copied().collect();
-    for s in ed.picked() {
-        if let Sel::Scenery(k) = s {
-            if !scenery.contains(&k) {
-                scenery.push(k);
-            }
+    let thing = |sel: Sel, more: &str| {
+        let (name, kind, hidden) = name_of(ed, play, win, sel);
+        Row::thing(sel, format!("{name}{more}"), kind, hidden, 2)
+    };
+    let objects: Vec<Row> = play
+        .world
+        .objects
+        .iter()
+        .enumerate()
+        .filter(|(i, o)| o.is_some() || ed.edits.objects.contains_key(&(*i as u32)))
+        .map(|(i, o)| thing(Sel::Object(i as u32), if o.as_ref().is_some_and(|o| o.tree.is_none()) { " (no model)" } else { "" }))
+        .collect();
+    own(&mut rows, 0, "Placed objects", Kind::Object, objects);
+    let folk: Vec<Row> = play
+        .characters_here()
+        .into_iter()
+        .filter(|(_, _, added)| !added)
+        .map(|(name, at, _)| Row { name: if name.trim().is_empty() { "A character".to_string() } else { name }, look: Some(at), ..Row::head(Kind::Character, 2) })
+        .collect();
+    own(&mut rows, 1, "Characters", Kind::Character, folk);
+    let mut scenery: Vec<SceneryKey> = ed.scene.as_ref().map_or(Vec::new(), |s| s.pieces().0.iter().map(|q| q.key).collect());
+    for k in ed.edits.scenery.keys().copied().chain(ed.picked().into_iter().filter_map(|s| if let Sel::Scenery(k) = s { Some(k) } else { None })) {
+        if !scenery.contains(&k) {
+            scenery.push(k);
         }
     }
     scenery.sort();
-    for k in scenery {
-        push(Sel::Scenery(k));
-    }
+    scenery.dedup();
+    own(&mut rows, 2, "Scenery pieces", Kind::Scenery, scenery.into_iter().map(|k| thing(Sel::Scenery(k), "")).collect());
     let e = &ed.edits;
     let mut under: std::collections::BTreeMap<Option<u32>, Vec<u32>> = std::collections::BTreeMap::new();
     for id in e.pieces.keys().chain(e.groups.keys()) {
@@ -2413,7 +2451,6 @@ fn hierarchy(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::AddW
         v.sort();
     }
     // What a search keeps: the rows found, the groups they are in, and what a group found holds.
-    let searching = !words.is_empty();
     let mut kept = std::collections::BTreeSet::new();
     if searching {
         for id in e.pieces.keys().chain(e.groups.keys()).copied() {
@@ -2449,7 +2486,7 @@ fn hierarchy(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::AddW
             Some(g) => {
                 let shut = !searching && ed.shut.contains(&id);
                 let inside = under.get(&Some(id));
-                rows.push(Row { sel: None, group: Some(id), name: g.name.clone(), kind: Kind::Group, hidden: false, depth, hide, lock, shut, has: inside.is_some() });
+                rows.push(Row { group: Some(id), name: g.name.clone(), hide, lock, shut, has: inside.is_some(), ..Row::head(Kind::Group, depth) });
                 if !shut {
                     stack.extend(inside.into_iter().flatten().rev().map(|x| (*x, depth + 1)));
                 }
@@ -3564,6 +3601,20 @@ fn test_texts(t: &Test) -> [String; 3] {
 fn row_click(ed: &mut Editor, ui: &mut EditorUi, play: &crate::play::Play, dev: &mut DevMenu, k: usize, now: f32, ctrl: bool, shift: bool) {
     let at = ui.top + k;
     let Some(row) = ui.rows.get(at) else { return };
+    if let Some(k) = row.own {
+        if let Some(f) = ed.own_fold.get_mut(k as usize) {
+            *f = !*f;
+        }
+        return;
+    }
+    if let Some(p) = row.look {
+        if let Some(fc) = dev.free.as_mut() {
+            fc.focus(Vec3::from(p) + Vec3::Y, 8.0);
+            ed.view_dist = 8.0;
+        }
+        ed.say(format!("{} is the world's own character: \"New world on this land\" (the + menu) brings the world's characters in to edit", row.name));
+        return;
+    }
     let Some(s) = row.sel else {
         ed.selected = None;
         ed.also.clear();
@@ -3662,6 +3713,13 @@ pub fn ui_input(
         have.sort();
         if !ed.edits.groups.contains_key(&g) || have.len() != picked.len() || have != ed.edits.group_pieces(g) {
             ed.group = None;
+        }
+    }
+    if ed.selected != ui.seen {
+        match ed.selected {
+            Some(Sel::Object(_)) if own_shut(&ed, 0) => ed.own_fold[0] = !ed.own_fold[0],
+            Some(Sel::Scenery(_)) if own_shut(&ed, 2) => ed.own_fold[2] = !ed.own_fold[2],
+            _ => {}
         }
     }
     ui.rows = hierarchy(&ed, play, &win, &ui.filter);
@@ -3776,7 +3834,9 @@ pub fn ui_input(
             }
         }
     }
-    if !mouse.just_pressed(MouseButton::Left) {
+    // A right click on an option's button steps it back (report 383; `steps_back`).
+    let rev = mouse.just_pressed(MouseButton::Right) && !mouse.pressed(MouseButton::Left) && ui.under.is_some_and(steps_back);
+    if !mouse.just_pressed(MouseButton::Left) && !rev {
         return;
     }
     let hit = ui.under;
@@ -3835,7 +3895,7 @@ pub fn ui_input(
             ed.say(if on { "The walking meshes are drawn: where townsfolk and enemies can walk, a colour for each" } else { "The walking meshes are hidden" });
         }
         Hit::GridStep => {
-            ed.grid.step = crate::level_editor::GridSet::next(&crate::level_editor::GRID_STEPS, ed.grid.step);
+            ed.grid.step = if rev { crate::level_editor::GridSet::prev(&crate::level_editor::GRID_STEPS, ed.grid.step) } else { crate::level_editor::GridSet::next(&crate::level_editor::GRID_STEPS, ed.grid.step) };
             crate::level_editor::save_grid(&ed);
             let s = number(ed.grid.step);
             ed.say(format!("The grid's step is {s}"));
@@ -3847,7 +3907,7 @@ pub fn ui_input(
             ed.say(if on { "Moves snap to the grid and turns to their step (Ctrl lets them go free)" } else { "Moves and turns go free (Ctrl snaps them)" });
         }
         Hit::Angle => {
-            ed.grid.angle = crate::level_editor::GridSet::next(&crate::level_editor::ANGLE_STEPS, ed.grid.angle);
+            ed.grid.angle = if rev { crate::level_editor::GridSet::prev(&crate::level_editor::ANGLE_STEPS, ed.grid.angle) } else { crate::level_editor::GridSet::next(&crate::level_editor::ANGLE_STEPS, ed.grid.angle) };
             crate::level_editor::save_grid(&ed);
             let s = number(ed.grid.angle);
             ed.say(format!("Turns snap to {s} degrees"));
@@ -3934,15 +3994,14 @@ pub fn ui_input(
         }
         Hit::BossFight => piece_change(&mut ed, play, |p| {
             if let Piece::Boss(b) = p {
-                b.fight = (b.fight + 1) % neopets_sim::level_edit::BOSS_FIGHTS.len() as u32;
+                b.fight = step_k(b.fight, neopets_sim::level_edit::BOSS_FIGHTS.len() as u32, rev);
             }
         }),
         // The reaches it steps through: 8 (as left out), 12, 20, 30, only an event's Fight, 4.
         Hit::BossNear => piece_change(&mut ed, play, |p| {
             if let Piece::Boss(b) = p {
                 const NEARS: [f32; 6] = [neopets_sim::level_edit::BOSS_NEAR, 12.0, 20.0, 30.0, 0.0, 4.0];
-                let k = NEARS.iter().position(|n| *n == b.near).map_or(0, |k| (k + 1) % NEARS.len());
-                b.near = NEARS[k];
+                b.near = step_way(&NEARS, &b.near, rev);
             }
         }),
         Hit::BossBack => {
@@ -3951,8 +4010,7 @@ pub fn ui_input(
             ways.extend(ed.edits.pieces.iter().filter(|(_, p)| matches!(p, Piece::Point(_))).map(|(id, _)| Some(*id)));
             piece_change(&mut ed, play, |p| {
                 if let Piece::Boss(b) = p {
-                    let k = ways.iter().position(|w| *w == b.back).map_or(0, |k| (k + 1) % ways.len());
-                    b.back = ways[k];
+                    b.back = step_way(&ways, &b.back, rev);
                 }
             });
         }
@@ -4022,8 +4080,7 @@ pub fn ui_input(
             let shapes = crate::level_editor::SOLID_SHAPES;
             piece_change(&mut ed, play, |p| {
                 if let Piece::Solid(s) = p {
-                    let k = shapes.iter().position(|&x| x == s.shape).unwrap_or(0);
-                    s.shape = shapes[(k + 1) % shapes.len()];
+                    s.shape = step_way(&shapes, &s.shape, rev);
                 }
             });
         }
@@ -4044,7 +4101,7 @@ pub fn ui_input(
                     x.look = 0;
                     x.repeat = neopets_sim::terrain::LOOK_REPEAT;
                 } else {
-                    x.look = (x.look + 1) % neopets_sim::level_edit::GROUNDS.len() as u32;
+                    x.look = step_k(x.look, neopets_sim::level_edit::GROUNDS.len() as u32, rev);
                 }
             }
         }),
@@ -4077,8 +4134,7 @@ pub fn ui_input(
                 let mut now = None;
                 piece_change(&mut ed, play, |p| {
                     if let Piece::Breakable(b) = p {
-                        let k = ways.iter().position(|w| *w == b.after).map_or(0, |k| (k + 1) % ways.len());
-                        b.after = ways[k];
+                        b.after = step_way(&ways, &b.after, rev);
                         now = b.after;
                     }
                 });
@@ -4093,11 +4149,8 @@ pub fn ui_input(
             let mut now = None;
             piece_change(&mut ed, play, |p| {
                 if let Piece::Breakable(b) = p {
-                    b.element = match b.element {
-                        None => Some(0),
-                        Some(k) if k < 6 => Some(k + 1),
-                        _ => None,
-                    };
+                    let ways: Vec<Option<u8>> = std::iter::once(None).chain((0..=6).map(Some)).collect();
+                    b.element = step_way(&ways, &b.element, rev);
                     now = Some(b.element);
                 }
             });
@@ -4122,7 +4175,7 @@ pub fn ui_input(
                         ChestShot::Cameras(a, b) => (ChestShot::Cameras(a, None), b),
                         s => (s, None),
                     };
-                    let k = ways.iter().position(|w| *w == now).map_or(0, |k| (k + 1) % ways.len());
+                    let k = ways.iter().position(|w| *w == now).map_or(0, |k| step_k(k as u32, ways.len() as u32, rev) as usize);
                     c.shot = match ways[k] {
                         ChestShot::Cameras(a, _) => ChestShot::Cameras(a, then),
                         s => s,
@@ -4138,7 +4191,7 @@ pub fn ui_input(
             piece_change(&mut ed, play, |p| {
                 if let Piece::Chest(c) = p {
                     if let ChestShot::Cameras(a, b) = c.shot {
-                        let k = ways.iter().position(|w| *w == b).map_or(0, |k| (k + 1) % ways.len());
+                        let k = ways.iter().position(|w| *w == b).map_or(0, |k| step_k(k as u32, ways.len() as u32, rev) as usize);
                         c.shot = ChestShot::Cameras(a, ways[k]);
                     }
                 }
@@ -4146,7 +4199,7 @@ pub fn ui_input(
         }
         Hit::HillShape => piece_change(&mut ed, play, |p| {
             if let Piece::Hill(h) = p {
-                h.shape = (h.shape + 1) % neopets_sim::level_edit::HILL_SHAPES.len() as u32;
+                h.shape = step_k(h.shape, neopets_sim::level_edit::HILL_SHAPES.len() as u32, rev);
             }
         }),
         Hit::WaterKind => piece_change(&mut ed, play, |p| {
@@ -4167,10 +4220,8 @@ pub fn ui_input(
                         Piece::Fall(f) => &mut f.look,
                         _ => return,
                     };
-                    *look = match *look {
-                        None => Some(keys[0]),
-                        Some(m) => keys.iter().position(|k| *k == m).and_then(|i| keys.get(i + 1).copied()),
-                    };
+                    let ways: Vec<Option<u32>> = std::iter::once(None).chain(keys.iter().copied().map(Some)).collect();
+                    *look = step_way(&ways, look, rev);
                     next = *look;
                 });
                 let name = next.and_then(|k| win.waters.iter().find(|(m, _)| *m == k)).map_or("this build's own".to_string(), |(_, a)| format!("like {a}"));
@@ -4183,13 +4234,12 @@ pub fn ui_input(
             ways.extend(ed.edits.pieces.iter().filter(|(_, p)| matches!(p, Piece::Point(_))).map(|(id, _)| Some(*id)));
             ways.push(None);
             piece_change(&mut ed, play, |p| {
-                let back = match p {
+                let slot = match p {
                     Piece::Water(w) => &mut w.back,
                     Piece::Cut(k) => &mut k.back,
                     _ => return,
                 };
-                let k = ways.iter().position(|b| b == back).map_or(0, |k| (k + 1) % ways.len());
-                *back = ways[k];
+                *slot = step_way(&ways, slot, rev);
             });
         }
         Hit::DoorBy => piece_change(&mut ed, play, |p| {
@@ -4208,22 +4258,22 @@ pub fn ui_input(
         }),
         Hit::DoorWorld => ev_click(&mut ed, play, EvField::DoorWorld),
         Hit::DoorWhere => ev_click(&mut ed, play, EvField::DoorWhere),
-        Hit::ChestBack | Hit::ChestOn if picked_breakable(&ed).is_some() => breakable_look(&mut ed, play, &win.breakables, hit == Hit::ChestBack),
-        Hit::ChestBack | Hit::ChestOn if picked_dig(&ed).is_some() => dig_look(&mut ed, play, &win.digs, hit == Hit::ChestBack),
-        Hit::ChestBack | Hit::ChestOn => chest_look(&mut ed, play, &win.chests, hit == Hit::ChestBack),
+        Hit::ChestBack | Hit::ChestOn if picked_breakable(&ed).is_some() => breakable_look(&mut ed, play, &win.breakables, (hit == Hit::ChestBack) != rev),
+        Hit::ChestBack | Hit::ChestOn if picked_dig(&ed).is_some() => dig_look(&mut ed, play, &win.digs, (hit == Hit::ChestBack) != rev),
+        Hit::ChestBack | Hit::ChestOn => chest_look(&mut ed, play, &win.chests, (hit == Hit::ChestBack) != rev),
         Hit::ChestGives => piece_change(&mut ed, play, |p| {
             if let Piece::Chest(neopets_sim::level_edit::Chest { reward, .. }) | Piece::Breakable(neopets_sim::level_edit::Breakable { reward, .. }) | Piece::Dig(neopets_sim::level_edit::Dig { reward, .. }) = p {
                 use neopets_sim::level_edit::Reward;
-                *reward = match *reward {
-                    Reward::Nothing => Reward::Item { id: 12, count: 1 },
-                    Reward::Item { .. } => Reward::Money(50),
-                    Reward::Money(_) => Reward::Nothing,
+                *reward = match (*reward, rev) {
+                    (Reward::Nothing, false) | (Reward::Money(_), true) => Reward::Item { id: 12, count: 1 },
+                    (Reward::Item { .. }, false) | (Reward::Nothing, true) => Reward::Money(50),
+                    (Reward::Money(_), false) | (Reward::Item { .. }, true) => Reward::Nothing,
                 };
             }
         }),
         Hit::ChestA => ev_click(&mut ed, play, EvField::ChestA),
         Hit::ChestB => ev_click(&mut ed, play, EvField::ChestB),
-        Hit::PathLook => path_change(&mut ed, play, |x| x.look = (x.look + 1) % neopets_sim::level_edit::PATH_LOOKS.len() as u32),
+        Hit::PathLook => path_change(&mut ed, play, |x| x.look = step_k(x.look, neopets_sim::level_edit::PATH_LOOKS.len() as u32, rev)),
         Hit::PathLoop => path_change(&mut ed, play, |x| x.closed = !x.closed),
         Hit::PathWidth => ev_click(&mut ed, play, EvField::PathWidth),
         Hit::PathAdd => path_add_point(&mut ed, play),
@@ -4231,12 +4281,12 @@ pub fn ui_input(
             Some(Sel::PathPoint(id, k)) => path_remove_point(&mut ed, play, id, k),
             _ => ed.say("Pick one of the path's points first (its white squares)"),
         },
-        Hit::Walks => next_walk(&mut ed, play),
+        Hit::Walks => next_walk(&mut ed, play, rev),
         Hit::Anim(b) => ev_click(&mut ed, play, EvField::Anim(b)),
-        Hit::Emerge => next_emerge(&mut ed, play),
-        Hit::WorldMusic => next_music(&mut ed, play, &win),
-        Hit::WorldLight => next_light(&mut ed, play, &win),
-        Hit::WorldHaze => next_haze(&mut ed, play, &win),
+        Hit::Emerge => next_emerge(&mut ed, play, rev),
+        Hit::WorldMusic => next_music(&mut ed, play, &win, rev),
+        Hit::WorldLight => next_light(&mut ed, play, &win, rev),
+        Hit::WorldHaze => next_haze(&mut ed, play, &win, rev),
         Hit::Rename => {
             if let Some(g) = ed.group.filter(|_| !matches!(ed.ev_typing, Some((EvField::Name, _)))) {
                 commit_ev_typing(&mut ed, play);
@@ -4272,8 +4322,8 @@ pub fn ui_input(
         Hit::WorldGround if ed.edits.level.as_ref().is_some_and(|l| l.base.is_some()) => {
             ed.say("This world is built on a world of the game: its ground, sky and lights are that world's own");
         }
-        Hit::WorldGround => world_change(&mut ed, play, |l, _| l.ground = (l.ground + 1) % neopets_sim::level_edit::GROUNDS.len() as u32),
-        Hit::WorldSky => world_change(&mut ed, play, |l, _| l.sky = l.sky % neopets_sim::level_edit::SKIES + 1),
+        Hit::WorldGround => world_change(&mut ed, play, |l, _| l.ground = step_k(l.ground, neopets_sim::level_edit::GROUNDS.len() as u32, rev)),
+        Hit::WorldSky => world_change(&mut ed, play, |l, _| l.sky = step_k(l.sky.max(1) - 1, neopets_sim::level_edit::SKIES, rev) + 1),
         Hit::WorldStart => {
             let (at, yaw) = spot_ahead(&ed, play, &camera, None);
             world_change(&mut ed, play, |_, s| *s = Some(Place { at, turn: [wrap_degrees(yaw + 180.0), 0.0, 0.0], size: [1.0; 3] }));
@@ -4282,17 +4332,14 @@ pub fn ui_input(
         Hit::EvShape => {
             if let Some((_, e)) = picked_event(&ed) {
                 let mut new = e.clone();
-                set_trigger(&ed, &mut new, trigger_index(e) + 1);
+                let n = crate::level_editor::TRIGGERS.len();
+                set_trigger(&ed, &mut new, if rev { trigger_index(e) + n - 1 } else { trigger_index(e) + 1 });
                 event_change(&mut ed, play, |x| *x = new);
             }
         }
         Hit::EvOnce => {
             event_change(&mut ed, play, |e| {
-                e.once = match e.once {
-                    Once::Always => Once::Visit,
-                    Once::Visit => Once::Ever,
-                    Once::Ever => Once::Always,
-                }
+                e.once = step_way(&[Once::Always, Once::Visit, Once::Ever], &e.once, rev)
             });
         }
         Hit::EvTarget => ev_click(&mut ed, play, EvField::Target),
@@ -4304,11 +4351,7 @@ pub fn ui_input(
         Hit::NodeLine(k) => ev_click(&mut ed, play, EvField::Node(k)),
         Hit::TalkOnce => {
             talk_change(&mut ed, play, |t| {
-                t.once = match t.once {
-                    Once::Always => Once::Visit,
-                    Once::Visit => Once::Ever,
-                    Once::Ever => Once::Always,
-                }
+                t.once = step_way(&[Once::Always, Once::Visit, Once::Ever], &t.once, rev)
             });
         }
         Hit::NodeDel(k) => talk_del_line(&mut ed, play, k),
@@ -4334,23 +4377,23 @@ pub fn ui_input(
                 ev_click(&mut ed, play, EvField::Node(k));
             }
         }
-        Hit::TestKind(k) => test_next_kind(&mut ed, play, k),
+        Hit::TestKind(k) => test_next_kind(&mut ed, play, k, rev),
         Hit::TestA(k) => ev_click(&mut ed, play, EvField::TestA(k)),
         Hit::TestB(k) => {
             if picked_event(&ed).and_then(|(_, e)| e.tests.get(k)).is_some_and(|t| test_field(t, true).is_none()) {
                 event_change(&mut ed, play, |e| {
                     if let Some(t) = e.tests.get_mut(k) {
-                        test_switch(t);
+                        test_switch(t, rev);
                     }
                 });
-            } else {
+            } else if !rev {
                 ev_click(&mut ed, play, EvField::TestB(k));
             }
         }
         Hit::TestOp(k) => {
             event_change(&mut ed, play, |e| {
                 if let Some(t @ (Test::Value { .. } | Test::Item { .. } | Test::Money { .. })) = e.tests.get_mut(k) {
-                    test_switch(t);
+                    test_switch(t, rev);
                 }
             });
         }
@@ -4371,7 +4414,7 @@ pub fn ui_input(
         }
         Hit::ActA(k) => ev_click(&mut ed, play, EvField::A(k)),
         Hit::ActB(k) => ev_click(&mut ed, play, EvField::B(k)),
-        Hit::ActKind(k) => event_next_kind(&mut ed, play, k),
+        Hit::ActKind(k) => event_next_kind(&mut ed, play, k, rev),
         Hit::ActDel(k) => {
             event_change(&mut ed, play, |e| {
                 if k < e.actions.len() {
@@ -4513,12 +4556,83 @@ pub fn ui_input(
                 ed.say("Nothing to redo");
             }
         }
-        Hit::ModelSolid => next_solid(&mut ed, play),
-        Hit::Sculpt(s) => sculpt_click(&mut ed, play, s, keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight])),
-        Hit::Plant(s) => plant_click(&mut ed, s, keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight])),
-        Hit::Texture(s) => texture_click(&mut ed, s, keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight])),
+        Hit::ModelSolid => next_solid(&mut ed, play, rev),
+        Hit::Sculpt(s) => sculpt_click(&mut ed, play, s, rev || keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight])),
+        Hit::Plant(s) => plant_click(&mut ed, s, rev || keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight])),
+        Hit::Texture(s) => texture_click(&mut ed, s, rev || keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight])),
         Hit::Pane(_) | Hit::Folder(_) | Hit::Tile(_) | Hit::Star(_) | Hit::Tl(_) | Hit::Fl(_) => {}
     }
+}
+
+/// The way after `now` in `ways` (`back`: the one before), round from the last to the first (report 383: a click on an
+/// option's button steps it on, a right click steps it back); one not in the list steps to the first (`back`: the last).
+pub(crate) fn step_way<T: PartialEq + Clone>(ways: &[T], now: &T, back: bool) -> T {
+    let n = ways.len();
+    match ways.iter().position(|w| w == now) {
+        Some(k) if back => ways[(k + n - 1) % n].clone(),
+        Some(k) => ways[(k + 1) % n].clone(),
+        None if back => ways[n - 1].clone(),
+        None => ways[0].clone(),
+    }
+}
+
+/// Position `k` of `n` stepped on (`back`: back), round (`step_way`).
+pub(crate) fn step_k(k: u32, n: u32, back: bool) -> u32 {
+    if back { (k + n.max(1) - 1) % n.max(1) } else { (k + 1) % n.max(1) }
+}
+
+/// The buttons that step through choices (report 383): a right click on one steps it back. The others (typed fields,
+/// rows, menus, tools and the like) take the left button only.
+fn steps_back(h: Hit) -> bool {
+    matches!(
+        h,
+        Hit::GridStep
+            | Hit::Angle
+            | Hit::BossFight
+            | Hit::BossNear
+            | Hit::BossBack
+            | Hit::BossKit
+            | Hit::SolidShape
+            | Hit::CutObjects
+            | Hit::CutBoxes
+            | Hit::PaintLook
+            | Hit::PaintEdge
+            | Hit::BreakOnce
+            | Hit::BreakAfter
+            | Hit::BreakElement
+            | Hit::ChestShot
+            | Hit::ChestShot2
+            | Hit::HillShape
+            | Hit::WaterKind
+            | Hit::WaterLook
+            | Hit::WaterBack
+            | Hit::CutBack
+            | Hit::DoorBy
+            | Hit::DoorPrompt
+            | Hit::ChestBack
+            | Hit::ChestOn
+            | Hit::ChestGives
+            | Hit::PathLook
+            | Hit::PathLoop
+            | Hit::Walks
+            | Hit::Emerge
+            | Hit::WorldMusic
+            | Hit::WorldLight
+            | Hit::WorldHaze
+            | Hit::WorldGround
+            | Hit::WorldSky
+            | Hit::EvShape
+            | Hit::EvOnce
+            | Hit::TalkOnce
+            | Hit::TestKind(_)
+            | Hit::TestB(_)
+            | Hit::TestOp(_)
+            | Hit::ActKind(_)
+            | Hit::ModelSolid
+            | Hit::Sculpt(SculptHit::Size | SculptHit::Strength | SculptHit::Spacing)
+            | Hit::Plant(PlantHit::Size | PlantHit::Density | PlantHit::Apart | PlantHit::Scale)
+            | Hit::Texture(TextureHit::Look | TextureHit::Repeat | TextureHit::Size | TextureHit::Strength)
+    )
 }
 
 /// A sculpting button clicked (part 32): sculpting on or off, a brush picked, the size, strength or spacing the next
@@ -4689,24 +4803,21 @@ pub(crate) fn set_solid(ed: &mut Editor, play: &mut crate::play::Play, c: neopet
 }
 
 /// The Model section's Solid: its own walls and floors (a disc model that has some), a box round it, or nothing.
-pub(crate) fn next_solid(ed: &mut Editor, play: &mut crate::play::Play) {
+pub(crate) fn next_solid(ed: &mut Editor, play: &mut crate::play::Play, back: bool) {
     use neopets_sim::level_edit::Collide;
     let Some((_, a)) = picked_model(ed) else {
         ed.say("Pick a model or scenery you added first");
         return;
     };
     let own = own_solid(play, a).0 == Some(true);
-    let next = match (a.solid, own) {
-        (Collide::Own, _) => Collide::Box,
-        (Collide::Box, true) => Collide::Off,
-        (Collide::Box, false) | (Collide::Off, _) => Collide::Own,
-    };
+    let ways = if own { vec![Collide::Own, Collide::Box, Collide::Off] } else { vec![Collide::Own, Collide::Box] };
+    let next = step_way(&ways, &a.solid, back);
     set_solid(ed, play, next);
 }
 
 /// The Character section's Comes up: the picked added character stands, or (an enemy) waits hidden under the ground and
 /// comes up as the hero comes within 5, 10, 15 or 20 units.
-pub(crate) fn next_emerge(ed: &mut Editor, play: &mut crate::play::Play) {
+pub(crate) fn next_emerge(ed: &mut Editor, play: &mut crate::play::Play, back: bool) {
     const STEPS: [f32; 4] = [5.0, 10.0, 15.0, 20.0];
     let Some(Sel::Piece(id)) = ed.selected else { return };
     let Some(a) = ed.added(id) else { return };
@@ -4714,10 +4825,8 @@ pub(crate) fn next_emerge(ed: &mut Editor, play: &mut crate::play::Play) {
         ed.say("It walks a path: make it stand still (Walks along) before it can wait under the ground");
         return;
     }
-    let next = match a.emerge {
-        None => Some(STEPS[0]),
-        Some(d) => STEPS.iter().copied().find(|s| *s > d),
-    };
+    let ways: Vec<Option<f32>> = std::iter::once(None).chain(STEPS.iter().copied().map(Some)).collect();
+    let next = step_way(&ways, &a.emerge, back);
     ed.change(play, |e| {
         if let Some(Piece::Added(a)) = e.pieces.get_mut(&id) {
             a.emerge = next;
@@ -4731,7 +4840,7 @@ pub(crate) fn next_emerge(ed: &mut Editor, play: &mut crate::play::Play) {
 
 /// The Character section's Walks along: the picked added character stands still, then walks each path of the world
 /// in turn.
-pub(crate) fn next_walk(ed: &mut Editor, play: &mut crate::play::Play) {
+pub(crate) fn next_walk(ed: &mut Editor, play: &mut crate::play::Play, back: bool) {
     let Some(Sel::Piece(id)) = ed.selected else { return };
     let paths: Vec<u32> = ed.edits.pieces.iter().filter(|(_, p)| matches!(p, Piece::Path(_))).map(|(k, _)| *k).collect();
     let Some(a) = ed.added(id) else { return };
@@ -4739,10 +4848,8 @@ pub(crate) fn next_walk(ed: &mut Editor, play: &mut crate::play::Play) {
         ed.say("There is no walking path in this world yet (+, Walking path)");
         return;
     }
-    let next = match a.walks.and_then(|w| paths.iter().position(|p| *p == w)) {
-        None => Some(paths[0]),
-        Some(i) => paths.get(i + 1).copied(),
-    };
+    let ways: Vec<Option<u32>> = std::iter::once(None).chain(paths.iter().copied().map(Some)).collect();
+    let next = step_way(&ways, &a.walks, back);
     ed.change(play, |e| {
         if let Some(Piece::Added(a)) = e.pieces.get_mut(&id) {
             a.walks = next;
@@ -4756,36 +4863,30 @@ pub(crate) fn next_walk(ed: &mut Editor, play: &mut crate::play::Play) {
 
 /// The World section's Music: the game's default, then each world's music the disc has been read for (the Project's
 /// lists), in turn.
-pub(crate) fn next_music(ed: &mut Editor, play: &mut crate::play::Play, win: &crate::level_add::AddWindow) {
+pub(crate) fn next_music(ed: &mut Editor, play: &mut crate::play::Play, win: &crate::level_add::AddWindow, back: bool) {
     let keys: Vec<i32> = win.musics.iter().map(|(k, _)| *k).collect();
     if keys.is_empty() {
         ed.say("The worlds' music is still being read from the disc");
         return;
     }
     let now = ed.edits.level.as_ref().and_then(|l| l.music);
-    let next = match now.and_then(|m| keys.iter().position(|k| *k == m)) {
-        None if now.is_some() => None,
-        None => Some(keys[0]),
-        Some(i) => keys.get(i + 1).copied(),
-    };
+    let ways: Vec<_> = std::iter::once(None).chain(keys.iter().copied().map(Some)).collect();
+    let next = step_way(&ways, &now, back);
     world_change(ed, play, |l, _| l.music = next);
     let name = next.and_then(|k| win.musics.iter().find(|(m, _)| *m == k)).map_or("the game's default".to_string(), |(_, a)| format!("like {a}"));
     ed.say(format!("Music: {name}"));
 }
 
 /// The World section's Light: none, then each world with character lights the disc has been read for, in turn.
-pub(crate) fn next_light(ed: &mut Editor, play: &mut crate::play::Play, win: &crate::level_add::AddWindow) {
+pub(crate) fn next_light(ed: &mut Editor, play: &mut crate::play::Play, win: &crate::level_add::AddWindow, back: bool) {
     let keys: Vec<u32> = win.lights.iter().map(|(k, _)| *k).collect();
     if keys.is_empty() {
         ed.say("The worlds' lights are still being read from the disc");
         return;
     }
     let now = ed.edits.level.as_ref().and_then(|l| l.light);
-    let next = match now.and_then(|m| keys.iter().position(|k| *k == m)) {
-        None if now.is_some() => None,
-        None => Some(keys[0]),
-        Some(i) => keys.get(i + 1).copied(),
-    };
+    let ways: Vec<_> = std::iter::once(None).chain(keys.iter().copied().map(Some)).collect();
+    let next = step_way(&ways, &now, back);
     world_change(ed, play, |l, _| l.light = next);
     let name = next.and_then(|k| win.lights.iter().find(|(m, _)| *m == k)).map_or("none".to_string(), |(_, a)| format!("characters lit like {a}"));
     ed.say(format!("Light: {name}"));
@@ -4793,7 +4894,7 @@ pub(crate) fn next_light(ed: &mut Editor, play: &mut crate::play::Play, win: &cr
 
 /// The World section's Haze: none, then each world with a whole-world haze the disc has been read for, in turn (a
 /// haze of the file's own colour is typed in the file).
-pub(crate) fn next_haze(ed: &mut Editor, play: &mut crate::play::Play, win: &crate::level_add::AddWindow) {
+pub(crate) fn next_haze(ed: &mut Editor, play: &mut crate::play::Play, win: &crate::level_add::AddWindow, back: bool) {
     use neopets_sim::level_edit::Haze;
     let keys: Vec<u32> = win.hazes.iter().map(|(k, _)| *k).collect();
     if keys.is_empty() {
@@ -4801,11 +4902,14 @@ pub(crate) fn next_haze(ed: &mut Editor, play: &mut crate::play::Play, win: &cra
         return;
     }
     let now = ed.edits.level.as_ref().and_then(|l| l.haze);
-    let next = match now {
-        None => Some(keys[0]),
-        Some(Haze::From(m)) => keys.iter().position(|k| *k == m).and_then(|i| keys.get(i + 1).copied()),
-        Some(_) => None,
+    let ways: Vec<Option<u32>> = std::iter::once(None).chain(keys.iter().copied().map(Some)).collect();
+    // A haze of the file's own colour is none of them: it steps on to none (`back`: the last world's).
+    let now = match now {
+        Some(Haze::From(m)) => Some(m),
+        Some(_) => Some(u32::MAX),
+        None => None,
     };
+    let next = step_way(&ways, &now, back);
     world_change(ed, play, |l, _| l.haze = next.map(Haze::From));
     let name = next.and_then(|k| win.hazes.iter().find(|(m, _)| *m == k)).map_or("none".to_string(), |(_, a)| format!("like {a}"));
     ed.say(format!("Haze: {name}"));
@@ -4835,7 +4939,7 @@ pub fn editor_view(
     mouse: Res<ButtonInput<MouseButton>>,
     keys: Res<ButtonInput<KeyCode>>,
     scroll: Res<AccumulatedMouseScroll>,
-    cameras: Query<(&Camera, &GlobalTransform), With<Orbit>>,
+    cameras: Query<(&Camera, &Transform), With<Orbit>>,
     mut ed: ResMut<Editor>,
     mut ui: ResMut<EditorUi>,
     mut dev: ResMut<DevMenu>,
@@ -4845,7 +4949,9 @@ pub fn editor_view(
     if !ed.open {
         return;
     }
-    let Some((camera, cam)) = cameras.iter().next() else { return };
+    // The camera as it is this frame (report 384; `level_editor::editor_draw`).
+    let Some((camera, t)) = cameras.iter().next() else { return };
+    let cam = &GlobalTransform::from(*t);
     let ui = &mut *ui;
     let mut notches = match scroll.unit {
         MouseScrollUnit::Line => scroll.delta.y,
@@ -4943,7 +5049,7 @@ pub fn ui_show(
     mut ui: ResMut<EditorUi>,
     play: Option<Res<PlayState>>,
     win: Res<crate::level_add::AddWindow>,
-    cameras: Query<(&Camera, &GlobalTransform), With<Orbit>>,
+    cameras: Query<(&Camera, &Transform), With<Orbit>>,
     mut texts: Query<(&Txt, &mut Text, &mut TextColor)>,
     mut hits: Query<(&Hit, &mut BackgroundColor), Without<Icon>>,
     mut bits: Query<(&Bit, &mut Node, &mut Visibility), Without<Icon>>,
@@ -5021,7 +5127,7 @@ pub fn ui_show(
                 }
             }
             Txt::Fold(k) => match ui.rows.get(ui.top + k) {
-                Some(r) if r.group.is_some() && r.has => ((if r.shut { "+" } else { "-" }).to_string(), TEXT),
+                Some(r) if (r.group.is_some() || r.own.is_some()) && r.has => ((if r.shut { "+" } else { "-" }).to_string(), TEXT),
                 _ => (String::new(), TEXT),
             },
             Txt::Layers => match ed.layers_hidden.len() {
@@ -5190,7 +5296,7 @@ pub fn ui_show(
             ),
             Txt::SculptHelp => (
                 format!(
-                    "{} Shift: Raise lowers and Lower raises. Flatten draws to the height where the stroke began; Noise roughens. Size and Strength: click for more, Shift+click less.",
+                    "{} Shift: Raise lowers and Lower raises. Flatten draws to the height where the stroke began; Noise roughens. Size and Strength: click for more, right-click less.",
                     match &ed.edits.terrain {
                         Some(t) if !t.is_flat() => "Sculpted ground.",
                         Some(_) => "Flat (sculpted back to the floor).",
@@ -5660,7 +5766,7 @@ pub fn ui_show(
             Hit::Layers => pressed(ui.layers_menu),
             // A row's eye, lock and fold boxes (part 43), lit under the mouse where the row has them.
             Hit::Eye(k) | Hit::Lock(k) | Hit::Fold(k) => match ui.rows.get(ui.top + k) {
-                Some(r) if hover && (r.group.is_some() || (!matches!(*h, Hit::Fold(_)) && matches!(r.sel, Some(Sel::Piece(_))))) => BUTTON_HOVER,
+                Some(r) if hover && (r.group.is_some() || r.own.is_some() || (!matches!(*h, Hit::Fold(_)) && matches!(r.sel, Some(Sel::Piece(_))))) => BUTTON_HOVER,
                 _ => Color::NONE,
             },
             Hit::Pivot | Hit::Space | Hit::Play | Hit::PlayHere | Hit::PointPlay | Hit::Step | Hit::Close | Hit::Reset | Hit::Floor | Hit::Copy | Hit::Delete => pressed(false),
@@ -5763,7 +5869,8 @@ pub fn ui_show(
         }
     }
     let corner = gizmo_corner(ui.size);
-    let gizmo = cameras.iter().next().and_then(|(c, g)| scene_gizmo(c, g, corner));
+    // From the camera as it is this frame (report 384; `level_editor::editor_draw`).
+    let gizmo = cameras.iter().next().and_then(|(c, t)| scene_gizmo(c, &GlobalTransform::from(*t), corner));
     let place_at = |node: &mut Node, at: Vec2| {
         if node.left != px(at.x) {
             node.left = px(at.x);

@@ -530,6 +530,63 @@
   - **Import:** `Play::import_pieces` writes the current disc world's shown characters (region, record, place, facing) and the items lying there for good as pieces; the + menu's "New world on this land" and `--level-import WORLD` make a new world on that land holding them. An added character's new `own` option keeps its record's behaviour, talk, alarm and drop (the import writes it), so guards walk their rounds and villagers wander.
   - **Cleanup:** `PIECE_WORDS` and `DoKind::ALL` are slices, the guide test counts its examples, and the + menu is one table (`CREATE_MENU`).
   - **Checked:** Meridell Village (1023) imported as world 91000: its nine townsfolk (the nine `townsfolk` lists there) and three items; on the land the nine stand where they stood and five of them walk their rounds (10 seconds apart, 10 to 50 units moved); none of the village's own characters and no neighbour come; the hero walks 40 units into the square past its save point; pictures of the hero view and the editor's top view. scripts/scenarios.py "Village's land" (a trace sent onto the land by an enter event finds one guardsman, who walks). One sim test (`a_world_on_a_disc_worlds_land_reads_writes_and_checks`). Not verified: a save and load inside a land world; the land's chests and doors (doors wait for part 51); the land's open edges where the game would stream in the next world (the user puts invisible walls there); talking with an imported villager.
+- **Bug reports 383 to 385 and a disc world's Hierarchy (2026-12-10).**
+  - **A right click steps an option back (report 383, "once I increased the size I can never decrease it I want the right click to decrease it and left click to increase the number on all the options like even the look for grass ... or like music or light").**
+    - Every Inspector and top-bar button that steps through choices now steps on at a left click and back at a right click. That covers:
+      - the grid's Step and Turns;
+      - a boss's fight, reach, way back and kit;
+      - a solid's and a cut's shape, and what a cut takes;
+      - a paint's look and edge;
+      - a breakable's once, after and element;
+      - a chest's shots, back, on and gift;
+      - a hill's shape;
+      - water's kind, look and back;
+      - a door's by and prompt;
+      - a path's look and loop;
+      - a character's walk and emerge;
+      - the World's music, light, haze, ground and sky;
+      - an event's shape and once, and a talk's once;
+      - a test's kind and its switch (is, the sign, a Mote's element, a dig's state), and an action's kind;
+      - a model's Solid;
+      - the sculpting, plant and texture brushes' Size, Strength, Spacing, Density, Apart, Scale, Look and Repeat. Shift+click went back on those before, and still does.
+    - Each list goes round both ways: back from the first choice comes to the last.
+    - A typed field, a row, a menu or a tool still takes the left button only.
+    - Code: `editor_ui::steps_back` names the buttons that step; `step_way` and `step_k` step any list; `GridSet::prev`; `DoKind::prev`.
+    - The help (F1) and the sculpting help say so. The editor's script presses the right button with `down right` and `up right` (docs/LEVEL-AI.md).
+  - **The scene's axes (report 384, "The direction on the top right will move with the camera. the xyz arrows on the top right").**
+    - The editor's camera moves in Update, but these read where the camera was at the end of the last frame (its GlobalTransform is worked out after Update):
+      - the axes in the scene's top right;
+      - the selected thing's handles;
+      - the piece ids;
+      - the editor's picking.
+    - So while the camera moved they were a frame behind it, and the axes slid with it.
+    - They now read the camera's own Transform (it has no parent), so they follow it in the same frame.
+  - **The racetrack's way out (report 385, "For the exit can you clear out some trees and put a matching door on the wall other there and make a path to the npc that takes bets from that door?").**
+    - The farm's gate in the field is gone. The way out is now the same door as the way in: the house's arched wooden door (its 11 pieces) between two pots. It stands in the cliff behind the hero's place, facing the track (`race::exit_door`, `EXIT_ALONG`).
+    - A dirt path runs from the door through the wood to the front of the bookie (`exit_path`). Clearances (`exit_gap`):
+      - the wood's pines keep `EXIT_CLEAR` (12) from the path's middle and `EXIT_DOOR_CLEAR` (18) round the door;
+      - boulders, flowers and grass keep off the path too.
+    - The invisible wall round the land is opened `EXIT_BAY` (6.5) each side of the door, with sides and a back at the cliff's face, so the hero walks up to it (`bound`'s bay).
+    - The door's way through is the editor's door (the game's prompt and fade). It goes back to Meridell beside the way in, as the gate's did.
+    - Tests: `the_way_out_is_a_door_in_the_cliff_with_a_path_to_the_bookie` is new; the wood, copies, finish line and boulder tests are updated for the door.
+  - **A disc world's own things in the Hierarchy (the user, "when I use the editor in a original world it doesn't show everything in the hierarchy").**
+    - In a disc world the Hierarchy listed only the world, the things you had added and the pieces you had edited. The world's own placed objects, characters and scenery pieces weren't there, so they could only be picked in the scene.
+    - It now has three folding sections under the world, each with its count:
+      - "Placed objects": every object of the world, with " (no model)" on those without one;
+      - "Characters": the world's own characters, by name;
+      - "Scenery pieces": every piece of its scenery. This section starts folded, since a town has thousands (Meridell Village has 9,895).
+    - Clicking an object or scenery row picks it, as clicking it in the scene does.
+    - Clicking a character flies the camera to them. The editor then says that "New world on this land" (the + menu) brings the world's characters in to edit, since they're the game's own and not pieces of the level.
+    - Picking a thing in the scene opens its section, and a search looks through the sections too. A world of your own on flat land has none of these sections.
+    - Code: `hierarchy`; `Row`'s `own` and `look`; `Editor::own_fold`.
+  - **Checked:**
+    - Tests: the app's 201 and the sim's 864 pass.
+    - Hidden-window pictures, looked at:
+      - Right clicks (383): the plant brush's Size went from 8 to 32 with two left clicks, then 16, 8, 4 and 2 with right clicks. On the racetrack's World, a right click took the Ground from Grass to Stone, the Music from Meridell Plains to World 718's and the texture Look from Sand to Grass, and a left click brought each back. The editor's script presses the right button with the new `down right` and `up right`.
+      - The way out (385): the door stands between its pots at the end of the dirt path, and the bay in the invisible wall fits them. The hero walked up to it, the "Exit" prompt showed, and Square there took him to Meridell beside the way in (279.0, 27.5, 326.1).
+      - The Hierarchy in Meridell Village (world 1023): 6 placed objects (3 without a model), 9 characters and 9,895 scenery pieces. A click folded the objects, and a click on Guardsman Darol flew the camera to him and showed the message.
+    - Report 384's lag is one frame while the camera moves, which a still picture can't show, so it wasn't checked by eye.
+    - Scenarios: "editor groups and layers" passes (a world of your own gets none of the new sections), and so do the racetrack's two (the finish line one now also checks the door's 11 pieces and allows no others).
 - **Bug reports 379 to 382 (2026-12-10).**
   - **The editor's panels are sized by dragging their borders (report 379, "I want to be able to resize the windows like the project or the scene windows like that but all of them").**
     - The Hierarchy's right border, the Inspector's left border and the Project's top border (the Timeline's too, in the Project's place) are dragged with the left button, as in Unity.
