@@ -43,6 +43,10 @@
 //! | money N] at ... turn ...` a chest that looks like chest GROUP of world PACK on the disc and opens as the game's
 //! chests open, once in the saved game; `breakable ID PACK INDEX [item N COUNT | money N] [once] at ... turn ...` a
 //! thing that looks like breakable INDEX of world PACK and breaks as the game's breakables break, dropping its reward.
+//! A door ending in `touch` is an area exit (docs/EDITOR-ROADMAP.md part 51): it takes the hero on as he walks into it,
+//! with no prompt and no press, as the game's doors whose callback has no prompt do (SPEC-0006 Doors, step 5), with the
+//! game's fades. `mapicon ID main|side|treasure "LABEL" at ...` is an icon on the world's map page (part 51), in the
+//! art of the game's main-quest, side-quest or treasure icons, with its label over it when the cursor is on it.
 //!
 //! The land of a user's world: `hill ID SHAPE at ... turn ... size W H D` raises the ground over a W by D footprint by
 //! H in the shape (`HILL_SHAPES`; a dip and a pit go down), hills adding up where they meet; `water ID wade|deep [back
@@ -441,12 +445,24 @@ pub enum Trigger {
     Used { item: Option<u32>, instead: bool },
     /// A dig site (part 48), by its id, has been dug up: its dig is over and its reward dropped.
     Dug(u32),
+    /// The hero presses Square in the event's area (part 50; this build's own): while he stands in it and the event
+    /// can run, these words are the HUD's Square caption (SPEC-0023 sections 30 and 33), as the game's own prompts show
+    /// theirs.
+    Press(String),
+    /// A puzzle piece of the level's (part 53; this build's own) changes: a plate, hit switch or statue goes on or
+    /// off (a statue is on while it faces as its line puts it), a gate gets all the way open (on) or shut (off), a
+    /// reaction starts (on) or is idle again (off). `on` None: either way.
+    Switched { id: u32, on: Option<bool> },
+    /// A petpet joins the hero (part 54; SPEC-0047 Acquisition): a wild petpet he fed has eaten and becomes his live
+    /// petpet; any kind, or that kind (`PET_KINDS`).
+    Petpet(Option<u8>),
 }
 
 impl Trigger {
-    /// Whether the event has an area of its own (its shape and size count): walked into or out of, entered or hit.
+    /// Whether the event has an area of its own (its shape and size count): walked into or out of, entered, hit or
+    /// pressed in.
     pub fn has_area(&self) -> bool {
-        matches!(self, Trigger::Area | Trigger::Leave | Trigger::Enters(_) | Trigger::Hit)
+        matches!(self, Trigger::Area | Trigger::Leave | Trigger::Enters(_) | Trigger::Hit | Trigger::Press(_))
     }
 }
 
@@ -552,6 +568,9 @@ pub enum Test {
     Money { op: Op, n: i32 },
     /// Where a quest stands.
     Quest { name: String, is: QuestIs },
+    /// A quest's step (part 49): 0 before it starts, its step's number while it is under way, and once it is done
+    /// one more than its last step (`UserQuest::done_step`).
+    Step { name: String, op: Op, n: i32 },
     /// How many of a spawner's enemies stand now (an added character: 1 while it stands, else 0).
     Alive { id: u32, op: Op, n: i32 },
     /// An added character's health (0 once it is down or gone).
@@ -577,9 +596,34 @@ pub enum Test {
     Mote { word: u8, element: u8 },
     /// Where a dig site stands (part 48).
     Dig { id: u32, is: DigIs },
+    /// Part 53: a plate, hit switch or statue on (a statue is on while it faces as its line puts it), or off.
+    Switch { id: u32, on: bool },
+    /// Part 53: a gate all the way open, or all the way shut.
+    Gate { id: u32, open: bool },
+    /// Part 53: a statue facing `degrees` (0 to 359, whole) from its line's facing, its turn over.
+    Facing { id: u32, degrees: i32 },
+    /// Which petpet the hero has (part 54): his live petpet's kind as the game's own query reads it
+    /// (GetPlayerPetPetType, SPEC-0047 Script query: none once its remaining time is below 1). None: no petpet;
+    /// `PET_ANY`: any petpet; else that kind.
+    Petpet(Option<u8>),
     /// How many players are in the game (part 57; this build's own): 1 alone, 2 to 4 in co-op on one computer or
     /// online.
     Players { op: Op, n: i32 },
+}
+
+/// The kinds of petpet a hero can have (SPEC-0047 G1: the kinds whose wild petpets join him; one of kind 8 reads as
+/// kind 7, so none is ever kind 8).
+pub const PET_KINDS: [u8; 5] = [0, 1, 3, 6, 7];
+/// The `petpet any` test's kind (the game's own pet-kind gate takes 255 for any kind, SPEC-0047 Slot 38 predicate).
+pub const PET_ANY: u8 = 255;
+
+/// A `petpet` test's word: none, any or the kind.
+pub fn pet_word(k: Option<u8>) -> String {
+    match k {
+        None => "none".into(),
+        Some(PET_ANY) => "any".into(),
+        Some(k) => k.to_string(),
+    }
 }
 
 /// What an event does, in order.
@@ -612,6 +656,9 @@ pub enum Action {
     Quest { name: String, text: String },
     /// Finish a quest.
     Done(String),
+    /// A user's quest moved to step `to` (part 49), or (None, `next`) on to its next step; past its last step it is
+    /// done. A quest not started yet starts. The steps it passes give their rewards, and finishing it its own.
+    Step { name: String, to: Option<u32> },
     /// Wait this many seconds before the next action.
     Wait(f32),
     /// The game's save screen opened, as a save point opens it (the user's worlds have none of the disc's).
@@ -745,6 +792,19 @@ pub enum Action {
     /// A minigame started (the find and targets games set out again, the trial's clock ready at its gate, the wheel
     /// open, a delivery's item given), or (`on` false) stopped: its clock hidden, nothing won or lost.
     Game { id: u32, on: bool },
+    /// The game's monster health bar (SPEC-0023 section 10) for added character `id` (None: taken off), with `name`
+    /// over it (None: the character's own; the game shows the first 31 letters). It is armed again every tick while the
+    /// character stands, so it stays up; once it falls the bar goes as the game's does at zero health (part 50; the
+    /// action's words are this build's own).
+    Bar { id: Option<u32>, name: Option<String> },
+    /// The user's words on the screen for `seconds`, in the game's screen-message font and colour (SPEC-0030 row 97's
+    /// DisplayScreenMessage: font 0, colour (160, 160, 90, 127)); `text` None takes the one shown off. One at a time: a
+    /// new one replaces it.
+    Message { text: Option<String>, seconds: f32 },
+    /// Words in one of the HUD's six button-prompt slots, `PROMPT_BUTTONS[button]` (SPEC-0023 sections 30 and 33),
+    /// shown with its icon for `seconds` (None: until `prompt BUTTON off` or the hero leaves the world); `text` None
+    /// takes them off.
+    Prompt { button: u8, text: Option<String>, seconds: Option<f32> },
     /// An added model's own disc clip (its object's recorded motion) or, `object`, a disc world's own placed object's
     /// clip (docs/EDITOR-ROADMAP.md part 45), set going as the game's scripts set their objects going (SPEC-0028
     /// section 7.1 Script states: PlayAnim, LoopAnim, SetObjToTime, StopAnim, InitObjOn); `wait` (with `play`) holds
@@ -756,6 +816,20 @@ pub enum Action {
     /// A dig site's map given (part 48), as the game gives a treasure map (SPEC-0021 Treasure maps: cue 159, and the
     /// site's marker shows at once): dig `dig` of this world, or of world `world` (another of the user's).
     Map { world: Option<u32>, dig: u32 },
+    /// Part 53: a push block put back where its line puts it (`home`), onto a point (as the game's move to locator
+    /// puts its blocks, SPEC-0048), taken out of play (`off`: not drawn, met or pushed, as a block whose active word
+    /// is 0) or put back in it (`on`).
+    Block { id: u32, go: BlockDo },
+    /// Part 53: a gate opened, shut, or (`toggle`) sent the other way; `wait` holds the next actions until it gets
+    /// there.
+    Gate { id: u32, go: GateDo, wait: bool },
+    /// Part 53: a plate or hit switch set on or off, or (None) flipped.
+    Flip { id: u32, on: Option<bool> },
+    /// Part 53: a statue turned as Square turns it: by its step (`degrees` None), by `degrees`, or (`to`) round to
+    /// face `degrees` from its line's facing, the short way; `wait` holds the next actions until the turn is over.
+    Turn { id: u32, to: bool, degrees: Option<f32>, wait: bool },
+    /// Part 53: a reaction set off (as a blow sets it off); `wait` holds the next actions until it is idle again.
+    React { id: u32, wait: bool },
     /// The start of a block (part 35; this build's own, as the rest of these block words): the actions up to its
     /// own `else` or `end` run only when all these tests hold, and those between its `else` and `end` when they don't.
     If(Vec<Test>),
@@ -767,6 +841,13 @@ pub enum Action {
     Repeat(u32),
     /// The actions up to `end` run on their own beside the rest, which goes on at once: their waits hold only them.
     Meanwhile,
+    /// An area exit (docs/EDITOR-ROADMAP.md part 51): the trip to point `point` of world `pack` (0 its start) with the
+    /// game's fades, as a door's (a 6-frame fade-out to black, a moment dark, a 5-frame fade-in; SPEC-0026 Loading
+    /// screen and transition fades); like `go`, it ends the actions.
+    Exit { pack: u32, point: u32 },
+    /// The credits roll as the game's finale rolls them (SPEC-0026 Credits, from play: no button skips it, and its end
+    /// goes back to the title), with the campaign's own lines (part 51).
+    Credits,
 }
 
 /// What an `animate` action does to an object's clip (SPEC-0028 section 7.1 Script states; the words are this
@@ -800,6 +881,23 @@ pub enum MoverDo {
     Back,
 }
 
+/// What a `block` action does to a push block (part 53).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BlockDo {
+    Home,
+    To(u32),
+    Off,
+    On,
+}
+
+/// What a `gate` action does to a gate (part 53).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GateDo {
+    Open,
+    Shut,
+    Toggle,
+}
+
 /// What a `clock` action does to the HUD clock.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ClockDo {
@@ -813,6 +911,9 @@ pub enum ClockDo {
     Go,
     /// Hidden (DeactivateTimer).
     Off,
+    /// Its text's colour word (SetTimerColor, SPEC-0023 section 31; part 50): red, green and blue, 128 the text's own
+    /// brightness (the clock starts at 128 128 128).
+    Colour([u8; 3]),
 }
 
 impl Action {
@@ -921,6 +1022,151 @@ pub fn sound_names_text(names: &BTreeMap<(u32, u32), String>) -> String {
         let _ = writeln!(s, "sound {bank} {cue} {}", quote(name));
     }
     s
+}
+
+/// The user's own notes on the story flags and on the levels' values (part 49's flag browser; this build's own file,
+/// kept beside the levels as the sound names are): its first line `FLAG_NOTES_HEADER`, then one line a note,
+/// `flag N "NOTE"` or `value NAME "NOTE"`. Lines it can't read are passed over; a note given twice keeps its last.
+pub const FLAG_NOTES_HEADER: &str = "neo-rs flags 1";
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FlagNotes {
+    pub flags: BTreeMap<u32, String>,
+    pub values: BTreeMap<String, String>,
+}
+
+pub fn read_flag_notes(text: &str) -> FlagNotes {
+    let mut out = FlagNotes::default();
+    for line in text.lines() {
+        let Ok(w) = words(line) else { continue };
+        let mut c = Cursor { words: w, at: 0 };
+        match c.peek_bare() {
+            Some("flag") => {
+                c.at += 1;
+                if let (Ok(n), Ok(note)) = (c.number::<u32>("the flag"), c.quoted("the note")) {
+                    if c.end().is_ok() && !note.trim().is_empty() {
+                        out.flags.insert(n, note.trim().to_string());
+                    }
+                }
+            }
+            Some("value") => {
+                c.at += 1;
+                if let (Ok(name), Ok(note)) = (value_name(&mut c), c.quoted("the note")) {
+                    if c.end().is_ok() && !note.trim().is_empty() {
+                        out.values.insert(name, note.trim().to_string());
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+pub fn flag_notes_text(notes: &FlagNotes) -> String {
+    let mut s = format!("{FLAG_NOTES_HEADER}\n");
+    for (n, note) in &notes.flags {
+        let _ = writeln!(s, "flag {n} {}", quote(note));
+    }
+    for (name, note) in &notes.values {
+        let _ = writeln!(s, "value {name} {}", quote(note));
+    }
+    s
+}
+
+/// What a level does with each story flag and each value it names (part 49's flag browser), a few words a use:
+/// "event 4 sets it on", "talk 6 tests it", "quest 9 step 2 gives it".
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Uses {
+    pub flags: BTreeMap<u32, Vec<String>>,
+    pub values: BTreeMap<String, Vec<String>>,
+}
+
+impl Uses {
+    fn flag(&mut self, f: u32, what: String) {
+        let v = self.flags.entry(f).or_default();
+        if !v.contains(&what) {
+            v.push(what);
+        }
+    }
+
+    fn value(&mut self, name: &str, what: String) {
+        let v = self.values.entry(name.to_string()).or_default();
+        if !v.contains(&what) {
+            v.push(what);
+        }
+    }
+
+    fn test(&mut self, who: &str, t: &Test) {
+        match t {
+            Test::Flag { flag, on } => self.flag(*flag, format!("{who} tests it {}", if *on { "on" } else { "off" })),
+            Test::Value { name, .. } => self.value(name, format!("{who} tests it")),
+            _ => {}
+        }
+    }
+
+    fn action(&mut self, who: &str, a: &Action) {
+        match a {
+            Action::Flag { flag, on } => self.flag(*flag, format!("{who} {}", if *on { "sets it on" } else { "clears it" })),
+            Action::Set { name, .. } => self.value(name, format!("{who} sets it")),
+            Action::Add { name, .. } => self.value(name, format!("{who} adds to it")),
+            Action::Counter { name, .. } => self.value(name, format!("{who} shows it as a counter")),
+            Action::If(tests) => tests.iter().for_each(|t| self.test(who, t)),
+            Action::Text(t) | Action::Say { text: t, .. } | Action::Quest { text: t, .. } => self.shown(who, t),
+            _ => {}
+        }
+    }
+
+    fn shown(&mut self, who: &str, text: &str) {
+        for name in text.split('{').skip(1).filter_map(|r| r.split_once('}')).map(|(n, _)| n) {
+            if value_name_ok(name) && !TEXT_NAMES.contains(&name) {
+                self.value(name, format!("{who} shows it"));
+            }
+        }
+    }
+
+    fn prizes(&mut self, who: &str, prizes: &[Prize]) {
+        for p in prizes {
+            if let Prize::Flag(f) = p {
+                self.flag(*f, format!("{who} gives it"));
+            }
+        }
+    }
+}
+
+impl Edits {
+    /// The story flags and values the level's events, talks and quests use, and how.
+    pub fn uses(&self) -> Uses {
+        let mut u = Uses::default();
+        for (&id, p) in &self.pieces {
+            match p {
+                Piece::Event(e) => {
+                    let who = format!("event {id}");
+                    e.tests.iter().for_each(|t| u.test(&who, t));
+                    e.actions.iter().for_each(|a| u.action(&who, a));
+                }
+                Piece::Talk(t) => {
+                    let who = format!("talk {id}");
+                    t.tests.iter().for_each(|x| u.test(&who, x));
+                    for node in t.nodes.values() {
+                        u.shown(&who, &node.text);
+                        node.actions.iter().for_each(|a| u.action(&who, a));
+                    }
+                }
+                Piece::Quest(q) => {
+                    u.prizes(&format!("quest {id}"), &q.rewards);
+                    u.shown(&format!("quest {id}"), &q.about);
+                    for (n, s) in &q.steps {
+                        let who = format!("quest {id} step {n}");
+                        u.prizes(&who, &s.rewards);
+                        u.shown(&who, &s.text);
+                    }
+                }
+                _ => {}
+            }
+        }
+        u
+    }
 }
 
 impl Edits {
@@ -1068,6 +1314,63 @@ pub enum NodeNext {
 /// The most choices a node asks.
 pub const MOST_CHOICES: usize = 4;
 
+/// A user's quest (docs/EDITOR-ROADMAP.md part 49; this build's own: the game's own quests are the rows of its quest
+/// table, SPEC-0049 Quest rows): the name its actions and tests give (the `quest`, `step` and `done` actions, the
+/// `quest` and `step` tests), whether it is a side quest, a line about it, its steps by number (from 1, done in
+/// order), and what finishing it gives. Once started it is listed in the game's journal as the game lists its own
+/// quests (SPEC-0035 section 14.3: a main quest's row gold, a side quest's grey) and its step's marker shows on the
+/// map page (SPEC-0051's quest icons). `place.at` is where the editor shows it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct UserQuest {
+    pub name: String,
+    pub side: bool,
+    pub about: String,
+    pub rewards: Vec<Prize>,
+    pub place: Place,
+    pub steps: BTreeMap<u32, QuestStep>,
+}
+
+/// A step of a user's quest: what the hero is to do (shown in the journal and the quest list on the screen), the
+/// piece of the level it points to (its marker on the map), and what passing it gives.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct QuestStep {
+    pub text: String,
+    pub marker: Option<u32>,
+    pub rewards: Vec<Prize>,
+}
+
+/// What passing a quest's step, or finishing the quest, gives: NeoPoints, some of an item, or a story flag set.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Prize {
+    Money(u32),
+    Item { id: u32, n: u32 },
+    Flag(u32),
+}
+
+/// The highest number a quest's step has.
+pub const QUEST_STEPS: u32 = 99;
+
+impl UserQuest {
+    /// The step after step `n` (0: the first), if there is one.
+    pub fn step_after(&self, n: u32) -> Option<u32> {
+        self.steps.range(n + 1..).next().map(|(k, _)| *k)
+    }
+
+    /// Where a quest stands as a step test reads it, for a quest at step `at` (0 not started) or done: its last
+    /// step's number and one more once done (1 for a quest with no steps).
+    pub fn done_step(&self) -> u32 {
+        self.steps.keys().next_back().map_or(1, |k| k + 1)
+    }
+
+    /// The prizes of the steps from `from` up to (not taking in) `to`: the steps passed going from one to the other.
+    pub fn passed(&self, from: u32, to: u32) -> Vec<Prize> {
+        if to <= from {
+            return Vec::new();
+        }
+        self.steps.range(from.max(1)..to).flat_map(|(_, s)| s.rewards.iter().copied()).collect()
+    }
+}
+
 /// An entry point: where a `go` action puts the hero, facing along its turn. It can also be a looping sound's place.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Point {
@@ -1180,6 +1483,7 @@ pub enum Piece {
     Boss(Boss),
     Lamp(Lamp),
     HazeZone(HazeZone),
+    LightZone(LightZone),
     Fall(Fall),
     Paint(Paint),
     Talk(Talk),
@@ -1192,7 +1496,12 @@ pub enum Piece {
     MusicZone(MusicZone),
     Climb(Climb),
     Mover(Mover),
+    Quest(UserQuest),
     Dig(Dig),
+    Book(BookStation),
+    Sign(Sign),
+    MapIcon(MapIcon),
+    Puzzle(Puzzle),
 }
 
 impl Piece {
@@ -1215,6 +1524,7 @@ impl Piece {
             Piece::Boss(x) => &x.place,
             Piece::Lamp(x) => &x.place,
             Piece::HazeZone(x) => &x.place,
+            Piece::LightZone(x) => &x.place,
             Piece::Fall(x) => &x.place,
             Piece::Paint(x) => &x.place,
             Piece::Talk(x) => &x.place,
@@ -1227,7 +1537,12 @@ impl Piece {
             Piece::MusicZone(x) => &x.place,
             Piece::Climb(x) => &x.place,
             Piece::Mover(x) => &x.place,
+            Piece::Quest(x) => &x.place,
             Piece::Dig(x) => &x.place,
+            Piece::Book(x) => &x.place,
+            Piece::Sign(x) => &x.place,
+            Piece::MapIcon(x) => &x.place,
+            Piece::Puzzle(x) => &x.place,
         }
     }
 
@@ -1249,6 +1564,7 @@ impl Piece {
             Piece::Boss(x) => &mut x.place,
             Piece::Lamp(x) => &mut x.place,
             Piece::HazeZone(x) => &mut x.place,
+            Piece::LightZone(x) => &mut x.place,
             Piece::Fall(x) => &mut x.place,
             Piece::Paint(x) => &mut x.place,
             Piece::Talk(x) => &mut x.place,
@@ -1261,7 +1577,12 @@ impl Piece {
             Piece::MusicZone(x) => &mut x.place,
             Piece::Climb(x) => &mut x.place,
             Piece::Mover(x) => &mut x.place,
+            Piece::Quest(x) => &mut x.place,
             Piece::Dig(x) => &mut x.place,
+            Piece::Book(x) => &mut x.place,
+            Piece::Sign(x) => &mut x.place,
+            Piece::MapIcon(x) => &mut x.place,
+            Piece::Puzzle(x) => &mut x.place,
         }
     }
 }
@@ -1281,6 +1602,35 @@ pub struct Door {
     pub place: Place,
     pub to: Action,
     pub exit: bool,
+    /// An area exit (part 51): the trip starts as the hero walks into it, with no prompt and no Square (SPEC-0006 Doors,
+    /// step 5: a door whose callback has context 0 starts on contact).
+    pub touch: bool,
+}
+
+/// An icon on a user's world's map page (docs/EDITOR-ROADMAP.md part 51): the art of the game's map icon kind `kind` (0
+/// main quest, 1 side quest, 2 treasure spot; SPEC-0051 section 4) at its place's x and z, its label drawn over it while
+/// the page's cursor is on it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MapIcon {
+    pub place: Place,
+    pub kind: u8,
+    pub label: String,
+}
+
+/// A map icon's kinds by their words (SPEC-0051 section 4's marker kinds 0, 1 and 2).
+pub const MAP_ICON_WORDS: [&str; 3] = ["main", "side", "treasure"];
+
+/// A map icon's kind word and quoted label.
+fn read_map_icon(c: &mut Cursor) -> Result<(u8, String), String> {
+    let w = c.bare("main, side or treasure")?;
+    let Some(kind) = MAP_ICON_WORDS.iter().position(|k| *k == w) else {
+        return Err(format!("a map icon is main, side or treasure, not \"{w}\""));
+    };
+    let label = c.quoted("the icon's label")?;
+    if label.contains('\n') {
+        return Err("a map icon's label is one line".into());
+    }
+    Ok((kind as u8, label))
 }
 
 /// A chest: it looks like chest `group` (a script group) of world `pack` on the disc and opens as the game's own
@@ -1881,6 +2231,59 @@ pub struct Water {
     /// The disc world whose water it looks like (its scrolling water surface: picture, tint and scroll), else this
     /// build's own see-through ripples.
     pub look: Option<u32>,
+    /// Its picture flowing one way (docs/EDITOR-ROADMAP.md part 52), instead of the look's own drift.
+    pub flow: Option<Flow>,
+}
+
+/// How a sheet of water's picture flows (docs/EDITOR-ROADMAP.md part 52): `speed` units a second along the sheet's
+/// own forward (+z) turned `turn` degrees about its up (positive toward its +x). The game's level water moves only by
+/// its material's UV scroll (SPEC-0046 Level water; SPEC-0003 UV mode 2: each pass adds frac(s x N) to the picture's
+/// coordinates, N the 16-bit pass counter), so a flow is a scroll whose speed per pass is worked out here from the
+/// units a second and how often the picture repeats.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Flow {
+    pub speed: f32,
+    pub turn: f32,
+}
+
+/// A flow's speeds, in units a second (the disc's water drifts 0.0075 to 1.2 pictures a second, SPEC-0046 Level water;
+/// a picture is several units across).
+pub const FLOW_SPEEDS: (f32, f32) = (0.0, 50.0);
+
+impl Flow {
+    /// The scroll per pass (60 passes a second, SPEC-0003 UV mode 2) of a picture repeating `per_unit` times a unit
+    /// along the sheet's own x (U) and z (V): the picture moves with the water, so the coordinates under a still spot
+    /// go back along the flow.
+    pub fn scroll(&self, per_unit: f32) -> [f32; 2] {
+        let (s, c) = self.turn.to_radians().sin_cos();
+        let k = -self.speed * per_unit / 60.0;
+        [s * k, c * k]
+    }
+
+    /// `S [D]` as a line writes it after `flow`.
+    pub fn text(&self) -> String {
+        if self.turn == 0.0 {
+            format!("{}", self.speed)
+        } else {
+            format!("{} {}", self.speed, self.turn)
+        }
+    }
+}
+
+/// `flow S [D]` after its word.
+fn read_flow(c: &mut Cursor) -> Result<Flow, String> {
+    let speed = c.float("how fast it flows (units a second)")?;
+    if !(FLOW_SPEEDS.0..=FLOW_SPEEDS.1).contains(&speed) {
+        return Err(format!("water flows {} to {} units a second", FLOW_SPEEDS.0, FLOW_SPEEDS.1));
+    }
+    let mut turn = 0.0;
+    if c.peek_bare().is_some_and(|w| w.parse::<f32>().is_ok()) {
+        turn = c.float("the way it flows (degrees from the water's forward)")?;
+        if !turn.is_finite() || turn.abs() > 360.0 {
+            return Err("the way water flows is -360 to 360 degrees from its forward".into());
+        }
+    }
+    Ok(Flow { speed, turn })
 }
 
 impl Water {
@@ -2022,10 +2425,28 @@ pub enum GameKind {
     /// start`) gives the hero `count` of item `item`; talking to character `to` while he carries them takes every one
     /// and the delivery is done, in the saved game. Its score is 0 before it starts, 1 under way and 2 done.
     Delivery { item: u32, count: u32, from: Option<u32>, to: u32 },
+    /// The Petpet shrine's Mortog yard (part 54; module 1363's puzzle, SPEC-0041, with SPEC-0029 Behavior 3 and
+    /// SPEC-0030 rows 83 to 85): the Mortogs of the world (added characters of behaviour class 39) hold in its zone,
+    /// a disc on its place as wide as its area, for a time drawn from `hold` (seconds) as the hero chases them in;
+    /// each odd-numbered rise of the count widens the range by 5 seconds, and when `need` hold at once it is won and
+    /// they hold for good. The world has one zone, as the game's (the last shrine started takes it). Its score is
+    /// how many hold now.
+    Shrine { need: u32, hold: (f32, f32) },
 }
 
 /// The kinds of minigame by their line's word.
-pub const GAME_WORDS: [&str; 5] = ["wheel", "trial", "find", "targets", "delivery"];
+pub const GAME_WORDS: [&str; 6] = ["wheel", "trial", "find", "targets", "delivery", "shrine"];
+/// A shrine's count and hold range when its line leaves them out: module 1363's (four Mortogs; InitMortogBehavior's
+/// 25 and 30 seconds, SPEC-0041), and the most it may need.
+pub const SHRINE_NEED: u32 = 4;
+pub const SHRINE_HOLD: (f32, f32) = (25.0, 30.0);
+pub const SHRINE_NEED_MOST: u32 = 20;
+/// A shrine's area when its line gives no size: a zone as module 1363's, 5.2 across its middle (SPEC-0029 Behavior
+/// 3, Use in play: radius 5.2036).
+pub const SHRINE_SIZE: [f32; 3] = [10.4, 4.0, 10.4];
+/// The Mortog's package (SPEC-0047 G1: kind 5 is the Mortog, and kind k's package is 534 + k, `petpet::package`):
+/// `add ID character 539 0` places one.
+pub const MORTOG_REGION: u32 = 534 + 5;
 /// A trial's clock when its line gives no `limit`: 600 seconds (as the 758 keeper's clock, SPEC-0059 section 5).
 pub const TRIAL_LIMIT: u32 = 600;
 /// The most seconds a game's clock may run, and the most blows a target may take.
@@ -2046,7 +2467,13 @@ impl GameKind {
             GameKind::Find { .. } => "find",
             GameKind::Targets { .. } => "targets",
             GameKind::Delivery { .. } => "delivery",
+            GameKind::Shrine { .. } => "shrine",
         }
+    }
+
+    /// A shrine's zone: its middle and its squared radius, half the area's width (the game's L, SPEC-0030 row 84).
+    pub fn shrine_zone(place: &Place) -> (Vec3, f32) {
+        (place.at, (place.size[0] * 0.5).powi(2))
     }
 
     /// The pieces it names: (the id, what it must be, the word on its line).
@@ -2058,6 +2485,7 @@ impl GameKind {
             GameKind::Find { things, spots, .. } => things.iter().map(|&t| (t, &["item", "character"][..], "things")).chain(spots.iter().map(|&p| (p, &["point"][..], "spots"))).collect(),
             GameKind::Targets { things, .. } => things.iter().map(|&t| (t, ADDED, "things")).collect(),
             GameKind::Delivery { from, to, .. } => from.iter().map(|&c| (c, &["character"][..], "from")).chain([(*to, &["character"][..], "to")]).collect(),
+            GameKind::Shrine { .. } => Vec::new(),
         }
     }
 }
@@ -2130,6 +2558,14 @@ impl Game {
                 }
                 let _ = write!(s, " to {to}");
             }
+            GameKind::Shrine { need, hold } => {
+                if *need != SHRINE_NEED {
+                    let _ = write!(s, " need {need}");
+                }
+                if *hold != SHRINE_HOLD {
+                    let _ = write!(s, " hold {} {}", hold.0, hold.1);
+                }
+            }
         }
         if self.off {
             s.push_str(" off");
@@ -2170,6 +2606,7 @@ fn read_game(c: &mut Cursor, word: &str) -> Result<Game, String> {
         "trial" => GameKind::Trial { limit: TRIAL_LIMIT, down: false, finish: None },
         "find" => GameKind::Find { things: Vec::new(), spots: Vec::new(), limit: None },
         "targets" => GameKind::Targets { things: Vec::new(), hits: 1, limit: None },
+        "shrine" => GameKind::Shrine { need: SHRINE_NEED, hold: SHRINE_HOLD },
         _ => {
             let item: u32 = c.number("the item to carry")?;
             if item == 0 {
@@ -2245,6 +2682,22 @@ fn read_game(c: &mut Cursor, word: &str) -> Result<Game, String> {
                 *t = c.number("the character's id")?;
                 to = true;
             }
+            (GameKind::Shrine { need, .. }, "need") => {
+                c.at += 1;
+                *need = c.number("how many Mortogs must hold")?;
+                if !(1..=SHRINE_NEED_MOST).contains(need) {
+                    return Err(format!("a shrine needs 1 to {SHRINE_NEED_MOST} Mortogs"));
+                }
+            }
+            (GameKind::Shrine { hold, .. }, "hold") => {
+                c.at += 1;
+                let a: f32 = c.number("the shortest hold in seconds")?;
+                let b: f32 = c.number("the longest hold in seconds")?;
+                if !(a.is_finite() && b.is_finite() && 0.0 < a && a <= b && b <= 600.0) {
+                    return Err("a shrine's hold is two seconds, the first above 0 and not above the second, at most 600".into());
+                }
+                *hold = (a, b);
+            }
             _ => break,
         }
     }
@@ -2260,6 +2713,7 @@ fn read_game(c: &mut Cursor, word: &str) -> Result<Game, String> {
         _ if sized => {}
         GameKind::Wheel { .. } => place.size = WHEEL_SIZE,
         GameKind::Trial { .. } => place.size = TRIAL_SIZE,
+        GameKind::Shrine { .. } => place.size = SHRINE_SIZE,
         _ => place.size = FIELD_SIZE,
     }
     c.end()?;
@@ -2365,6 +2819,290 @@ impl HazeZone {
             0.0
         }
     }
+}
+
+/// The sun of a user's world or of a light zone (docs/EDITOR-ROADMAP.md part 52): a directional light shining along its
+/// turned +z (yaw about +Y, then a positive pitch down, as a camera looks), of colour `colour` (0 to 255) and strength
+/// `strength`. Characters take it as the game's type-2 light with flag 1 (SPEC-0046 Character lights: slot 1, its
+/// colour times its strength); the ground and the models take it at their corners by the game's lit-vertex arithmetic
+/// (`Lighting`; this build's own, the game's world geometry being unlit, SPEC-0046 Light slots and the lit draw).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Sun {
+    pub yaw: f32,
+    pub pitch: f32,
+    pub colour: [u8; 3],
+    pub strength: f32,
+}
+
+/// A sun's colour and strength when its line leaves them out (the strength is the game's default sun's, SPEC-0046
+/// Scene default lights), and the strengths allowed.
+pub const SUN_COLOUR: [u8; 3] = [255, 255, 255];
+pub const SUN_STRENGTH: f32 = 0.25;
+pub const SUN_STRENGTHS: (f32, f32) = (0.0, 2.0);
+/// The ambient of a world or zone that names a sun and no ambient: half of the 128 that leaves a colour as it was
+/// made, so under the default sun the side facing it keeps its colours and the side away from it is half as bright.
+pub const SUN_AMBIENT: [u8; 3] = [64, 64, 64];
+
+impl Sun {
+    /// The way its light goes (a unit vector, down for a positive pitch).
+    pub fn travel(&self) -> Vec3 {
+        Place { at: [0.0; 3], turn: [self.yaw, self.pitch, 0.0], size: [1.0; 3] }.axes()[2]
+    }
+
+    /// Its light as the game's light entry: type 2 with flag 1 (slot 1), no radius, the colour's alpha 0, and the
+    /// lamps' zone key (it passes the zone gate everywhere).
+    pub fn entry(&self) -> crate::charlight::Entry {
+        let [r, g, b] = self.colour.map(f32::from);
+        crate::charlight::Entry { position: [0.0; 3], direction: self.travel(), colour: [r, g, b, 0.0], kind: 2, strength: self.strength, flag: 1, radius: -1.0, radius_sq: -1.0, zone: LAMP_ZONE }
+    }
+
+    /// `YAW PITCH [colour R G B] [strength S]` as a line writes it after `sun`.
+    pub fn text(&self) -> String {
+        let mut s = format!("{} {}", self.yaw, self.pitch);
+        if self.colour != SUN_COLOUR {
+            let _ = write!(s, " colour {} {} {}", self.colour[0], self.colour[1], self.colour[2]);
+        }
+        if self.strength != SUN_STRENGTH {
+            let _ = write!(s, " strength {}", self.strength);
+        }
+        s
+    }
+}
+
+/// `YAW PITCH [colour R G B] [strength S]` after `sun`.
+fn read_sun(c: &mut Cursor) -> Result<Sun, String> {
+    let yaw = c.float("the sun's yaw (the way it shines, in degrees about the up axis)")?;
+    let pitch = c.float("the sun's pitch (degrees down from level: 90 straight down)")?;
+    if !yaw.is_finite() || !(-90.0..=90.0).contains(&pitch) {
+        return Err("a sun's pitch is -90 to 90 degrees (90: shining straight down)".into());
+    }
+    let mut sun = Sun { yaw, pitch, colour: SUN_COLOUR, strength: SUN_STRENGTH };
+    loop {
+        match c.peek_bare() {
+            Some("colour" | "color") => {
+                c.at += 1;
+                sun.colour = read_rgb(c, "the sun's colour")?;
+            }
+            Some("strength") => {
+                c.at += 1;
+                sun.strength = c.float("the sun's strength")?;
+                if !(SUN_STRENGTHS.0..=SUN_STRENGTHS.1).contains(&sun.strength) {
+                    return Err(format!("a sun's strength is {} to {}", SUN_STRENGTHS.0, SUN_STRENGTHS.1));
+                }
+            }
+            _ => break,
+        }
+    }
+    Ok(sun)
+}
+
+/// Three numbers 0 to 255.
+fn read_rgb(c: &mut Cursor, what: &str) -> Result<[u8; 3], String> {
+    let mut out = [0u8; 3];
+    for v in out.iter_mut() {
+        *v = u8::try_from(c.number::<u32>(what)?).map_err(|_| "a colour is three numbers 0 to 255".to_string())?;
+    }
+    Ok(out)
+}
+
+/// An ambient light as the game's light entry: type 1 (slot 0), strength 1, no radius, the lamps' zone key.
+pub fn ambient_entry(colour: [u8; 3]) -> crate::charlight::Entry {
+    let [r, g, b] = colour.map(f32::from);
+    crate::charlight::Entry { position: [0.0; 3], direction: [0.0; 3], colour: [r, g, b, 0.0], kind: 1, strength: 1.0, flag: 0, radius: -1.0, radius_sq: -1.0, zone: LAMP_ZONE }
+}
+
+/// The light-set record the characters take for a world's or a zone's sun and ambient: no gate, its sun in array A and
+/// its ambient (or `SUN_AMBIENT` with a sun alone) in array C. Walked after the world's own records, its entries take
+/// slots 0 and 1 from them (SPEC-0046 Character light slots: a type-1 entry takes slot 0, a flagged type-2 entry slot
+/// 1, each replacing what was there). None when it names neither.
+pub fn light_record(sun: Option<Sun>, ambient: Option<[u8; 3]>) -> Option<crate::charlight::Record> {
+    let ambient = ambient.or(sun.map(|_| SUN_AMBIENT));
+    (sun.is_some() || ambient.is_some()).then(|| crate::charlight::Record { gate: false, a: sun.iter().map(Sun::entry).collect(), b: Vec::new(), c: ambient.iter().map(|&a| ambient_entry(a)).collect() })
+}
+
+/// A light zone (docs/EDITOR-ROADMAP.md part 52; this build's own piece): inside its box the light is its own. The
+/// ground and the models there are lit by its sun and ambient (`light_at`), coming in over `fade` units round the box
+/// by the haze zones' rule; a character whose middle is inside it (or within half the fade) takes its sun and ambient
+/// in slots 0 and 1, and its disc world's light sets (`sets`, as `light PACK`) instead of the world's, the game's 5
+/// percent ease of each slot (SPEC-0046 Light slots and the lit draw, step 1) bringing the change in. A zone names what
+/// it changes: one with an ambient only keeps the sun of what lies under it. `at` is the middle of its bottom face.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LightZone {
+    pub place: Place,
+    pub sun: Option<Sun>,
+    pub ambient: Option<[u8; 3]>,
+    pub sets: Option<u32>,
+    pub fade: f32,
+}
+
+/// A light zone's fade when its line leaves it out, and the fades allowed.
+pub const LIGHT_FADE: f32 = 5.0;
+pub const LIGHT_FADES: (f32, f32) = (0.0, 100.0);
+
+impl LightZone {
+    /// How much of its light a point takes, 0 to 1: 1 inside its box (or nearer than 1), fading to 0 at `fade` from it
+    /// (the haze zones' rule, `HazeZone::weight`).
+    pub fn weight(&self, p: Vec3) -> f32 {
+        self.as_haze_zone().weight(p)
+    }
+
+    /// The distance from a world point to its box (0 inside).
+    pub fn distance(&self, p: Vec3) -> f32 {
+        self.as_haze_zone().distance(p)
+    }
+
+    fn as_haze_zone(&self) -> HazeZone {
+        HazeZone { place: self.place, haze: Haze::Off, fade: self.fade, hero: false }
+    }
+
+    /// Whether it changes the light of the ground and the models (a sun or an ambient; light sets light only the
+    /// characters).
+    pub fn lights_ground(&self) -> bool {
+        self.sun.is_some() || self.ambient.is_some()
+    }
+
+    /// Its settings as its line writes them between its id and its place.
+    pub fn settings(&self) -> String {
+        let mut s = String::new();
+        if let Some(sun) = &self.sun {
+            let _ = write!(s, " sun {}", sun.text());
+        }
+        if let Some([r, g, b]) = self.ambient {
+            let _ = write!(s, " ambient {r} {g} {b}");
+        }
+        if let Some(p) = self.sets {
+            let _ = write!(s, " light {p}");
+        }
+        if self.fade != LIGHT_FADE {
+            let _ = write!(s, " fade {}", self.fade);
+        }
+        s.trim_start().to_string()
+    }
+}
+
+/// `[sun YAW PITCH [colour R G B] [strength S]] [ambient R G B] [light PACK] [fade F]` (in any order, at least one of
+/// the first three), then the place.
+fn read_light_zone(c: &mut Cursor) -> Result<LightZone, String> {
+    let mut z = LightZone { place: Place::default(), sun: None, ambient: None, sets: None, fade: LIGHT_FADE };
+    loop {
+        match c.peek_bare() {
+            Some("sun") => {
+                c.at += 1;
+                z.sun = Some(read_sun(c)?);
+            }
+            Some("ambient") => {
+                c.at += 1;
+                z.ambient = Some(read_rgb(c, "the ambient light's colour")?);
+            }
+            Some("light") => {
+                c.at += 1;
+                z.sets = Some(c.number("the disc world whose light sets it takes")?);
+            }
+            Some("fade") => {
+                c.at += 1;
+                z.fade = c.float("the fade")?;
+                if !(LIGHT_FADES.0..=LIGHT_FADES.1).contains(&z.fade) {
+                    return Err(format!("a light zone's fade is {} to {}", LIGHT_FADES.0, LIGHT_FADES.1));
+                }
+            }
+            _ => break,
+        }
+    }
+    if z.sun.is_none() && z.ambient.is_none() && z.sets.is_none() {
+        return Err("a light zone needs its light: sun YAW PITCH [colour R G B] [strength S], ambient R G B, or light PACK".into());
+    }
+    z.place = c.place()?;
+    c.end()?;
+    Ok(z)
+}
+
+/// The light on the ground and the models (docs/EDITOR-ROADMAP.md part 52; this build's own, after the game's lit
+/// vertex, SPEC-0046 Light slots and the lit draw, with one directional light): the ambient A and the sun's travel
+/// direction and colour times strength C, in the 0 to 255 units in which 128 leaves a colour as it was made.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Lighting {
+    pub ambient: [f32; 3],
+    pub sun: Option<(Vec3, [f32; 3])>,
+}
+
+impl Lighting {
+    /// Nothing set: every colour as it was made.
+    pub const MADE: Lighting = Lighting { ambient: [128.0; 3], sun: None };
+
+    /// A world's or a zone's light from its sun and ambient (an ambient of `SUN_AMBIENT` with a sun alone); None when it
+    /// names neither.
+    pub fn of(sun: Option<Sun>, ambient: Option<[u8; 3]>) -> Option<Lighting> {
+        if sun.is_none() && ambient.is_none() {
+            return None;
+        }
+        let ambient = ambient.unwrap_or(SUN_AMBIENT).map(f32::from);
+        Some(Lighting { ambient, sun: sun.map(|s| (s.travel(), s.colour.map(|c| f32::from(c) * s.strength))) })
+    }
+
+    /// This light with a zone laid over it by its weight `t`: what the zone names (its ambient; its sun, with its own
+    /// ambient or `SUN_AMBIENT`) moves `t` of the way to the zone's. A sun meeting none fades in from no colour along
+    /// its own way, and the ways of two suns are blended.
+    pub fn under(self, zone: &LightZone, t: f32) -> Lighting {
+        let Some(z) = Lighting::of(zone.sun, zone.ambient) else { return self };
+        let t = t.clamp(0.0, 1.0);
+        let mix3 = |a: [f32; 3], b: [f32; 3]| std::array::from_fn(|k| a[k] + (b[k] - a[k]) * t);
+        let mut out = self;
+        out.ambient = mix3(self.ambient, z.ambient);
+        if zone.sun.is_some() {
+            out.sun = match (self.sun, z.sun) {
+                (Some((d0, c0)), Some((d1, c1))) => {
+                    let d = mix3(d0, d1);
+                    let l = length(d);
+                    Some((if l > 1e-4 { mul(d, 1.0 / l) } else { d1 }, mix3(c0, c1)))
+                }
+                (None, Some((d1, c1))) => Some((d1, mix3([0.0; 3], c1))),
+                (s, None) => s,
+            };
+        }
+        out
+    }
+
+    /// The light L at a surface of unit normal `n`: A + max(0, n . T) C, T the way toward the sun.
+    pub fn at(&self, n: Vec3) -> [f32; 3] {
+        self.lit(n, false)
+    }
+
+    /// The same for a surface lit on both sides, as the lamps light the disc's world parts (they carry no normals of
+    /// their own, so a face's way out is unknown): A + |n . T| C.
+    pub fn at_either(&self, n: Vec3) -> [f32; 3] {
+        self.lit(n, true)
+    }
+
+    fn lit(&self, n: Vec3, both: bool) -> [f32; 3] {
+        let mut out = self.ambient;
+        if let Some((travel, c)) = self.sun {
+            let d = -dot(n, travel);
+            let d = if both { d.abs() } else { d }.clamp(0.0, 1.0);
+            for k in 0..3 {
+                out[k] += d * c[k];
+            }
+        }
+        out
+    }
+}
+
+/// The light at world point `p` of the ground or a model: the world's (`Lighting::MADE` when it names none) with each
+/// light zone, in id order, laid over by its weight there; None where neither the world nor any zone gives a light.
+pub fn light_at(world: Option<Lighting>, zones: &[LightZone], p: Vec3) -> Option<Lighting> {
+    let mut out = world;
+    for z in zones {
+        let t = z.weight(p);
+        if t > 0.0 && z.lights_ground() {
+            out = Some(out.unwrap_or(Lighting::MADE).under(z, t));
+        }
+    }
+    out
+}
+
+/// The light zone a character standing with its middle at `p` takes its lights from: the last in id order whose weight
+/// there is at least a half.
+pub fn character_zone(zones: &[LightZone], p: Vec3) -> Option<&LightZone> {
+    zones.iter().rev().find(|z| z.weight(p) >= 0.5)
 }
 
 /// A music zone (docs/EDITOR-ROADMAP.md part 41; this build's own piece): while the hero is inside its box (the
@@ -2524,6 +3262,142 @@ fn read_climb(c: &mut Cursor, word: &str) -> Result<Climb, String> {
     }
     c.end()?;
     Ok(Climb { place, kind, solid, model })
+}
+
+/// A book station (docs/EDITOR-ROADMAP.md part 50): one of the game's book stations (SPEC-0035 section 6.1), holding
+/// book value `book` (1 to `BOOK_MOST`; the reader opens book record `book` - 1 of SPEC-0024). It stands as the game's
+/// stations stand, a kind-3 upright cylinder volume with flag word 0x0040, `size[0]` across and `size[1]` high from
+/// `at` (its turn counts for nothing): while the hero or the live petpet touches it the game's Read Book prompt shows,
+/// and Square opens the book.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BookStation {
+    pub place: Place,
+    pub book: u32,
+}
+
+/// The book values a station may hold (the 88 book records, SPEC-0024), and a station's size when its line gives none
+/// (this build's own).
+pub const BOOK_MOST: u32 = 88;
+pub const BOOK_SIZE: [f32; 3] = [2.0, 3.0, 2.0];
+
+impl BookStation {
+    /// The game's trigger volume for it (SPEC-0035 section 6.1: kind 3, flag word 0x0040, mode 0, gate mask 0,
+    /// trigger index 0).
+    pub fn volume(&self) -> crate::trigger::Volume {
+        let shape = crate::trigger::Shape::Cylinder { base: self.place.at, axis: [0.0, 1.0, 0.0], length: self.place.size[1], radius: self.place.size[0] * 0.5 };
+        crate::trigger::Volume { kind: 3, flags: 0x0040, mask: 0, index: 0, surface: 0, shape }
+    }
+}
+
+/// `BOOK`, then the place (`BOOK_SIZE` if no size is given).
+fn read_book(c: &mut Cursor) -> Result<BookStation, String> {
+    let book: u32 = c.number("the book (1 to 88)")?;
+    if !(1..=BOOK_MOST).contains(&book) {
+        return Err(format!("a book station holds book 1 to {BOOK_MOST}"));
+    }
+    let sized = c.words[c.at..].iter().any(|w| matches!(w, Word::Bare(b) if b == "size"));
+    let mut place = c.place()?;
+    if !sized {
+        place.size = BOOK_SIZE;
+    }
+    c.end()?;
+    Ok(BookStation { place, book })
+}
+
+/// A sign (part 50; this build's own piece): the user's own `text` on a board. Without `on` it is this build's plain
+/// board on a post, facing along its turn (`size` scales it from a board `SIGN_BOARD` wide and high on a post
+/// `SIGN_POST` high); with `on` the words go on the board of added model or scenery `on` (a sign of the disc), as the
+/// Readable signs option puts an Examine sign's words on its board. Within `reach` of `at`, facing it, the game's
+/// Examine prompt shows, and Square shows the words in the game's text box, as the game's own signs are examined.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Sign {
+    pub place: Place,
+    pub text: String,
+    pub on: Option<u32>,
+    pub reach: f32,
+}
+
+/// A sign's reach when its line gives none, and the reaches allowed; its plain board's width and height and its
+/// post's height (this build's own look); the most letters its words may have.
+pub const SIGN_REACH: f32 = 3.0;
+pub const SIGN_REACHES: (f32, f32) = (0.5, 20.0);
+pub const SIGN_BOARD: [f32; 2] = [1.6, 0.9];
+pub const SIGN_POST: f32 = 1.2;
+pub const SIGN_TEXT_MOST: usize = 200;
+/// How far above or below a sign's foot the hero may stand to examine it.
+pub const SIGN_UP: f32 = 3.0;
+
+impl Sign {
+    /// Its settings as its line writes them between its id and its place.
+    pub fn settings(&self) -> String {
+        let mut s = quote(&self.text);
+        if let Some(m) = self.on {
+            let _ = write!(s, " on {m}");
+        }
+        if self.reach != SIGN_REACH {
+            let _ = write!(s, " reach {}", self.reach);
+        }
+        s
+    }
+
+    /// How far across the hero's feet at `feet` are from its foot, when he is near enough to examine it.
+    pub fn near(&self, feet: Vec3) -> Option<f32> {
+        let at = self.place.at;
+        let d = (feet[0] - at[0]).hypot(feet[2] - at[2]);
+        (d <= self.reach && (feet[1] - at[1]).abs() <= SIGN_UP).then_some(d)
+    }
+}
+
+/// `"TEXT" [on ID] [reach R]`, then the place.
+fn read_sign(c: &mut Cursor) -> Result<Sign, String> {
+    let text = c.quoted("the sign's words")?;
+    if text.trim().is_empty() {
+        return Err("a sign needs some words".into());
+    }
+    if text.chars().count() > SIGN_TEXT_MOST {
+        return Err(format!("a sign's words are at most {SIGN_TEXT_MOST} letters"));
+    }
+    let (mut on, mut reach) = (None, SIGN_REACH);
+    loop {
+        match c.peek_bare() {
+            Some("on") => {
+                c.at += 1;
+                on = Some(c.number("the added model's id")?);
+            }
+            Some("reach") => {
+                c.at += 1;
+                reach = c.float("the reach")?;
+                if !(SIGN_REACHES.0..=SIGN_REACHES.1).contains(&reach) {
+                    return Err(format!("a sign's reach is {} to {}", SIGN_REACHES.0, SIGN_REACHES.1));
+                }
+            }
+            _ => break,
+        }
+    }
+    let place = c.place()?;
+    c.end()?;
+    Ok(Sign { place, text, on, reach })
+}
+
+/// The six button-prompt slots by their word (SPEC-0023 section 30's slots 0 to 5).
+pub const PROMPT_BUTTONS: [&str; 6] = ["l1", "l2", "r1", "r2", "square", "cross"];
+/// The most letters a prompt's words may have (this build's own).
+pub const PROMPT_WORDS_MOST: usize = 40;
+/// A message's seconds when its action gives none, and the seconds allowed; a prompt's seconds allowed.
+pub const MESSAGE_SECONDS: f32 = 4.0;
+pub const MESSAGE_SECONDS_RANGE: (f32, f32) = (0.5, 60.0);
+pub const PROMPT_SECONDS_RANGE: (f32, f32) = (0.1, 600.0);
+
+/// A prompt's words: not empty, at most `PROMPT_WORDS_MOST` letters.
+fn prompt_words(c: &mut Cursor) -> Result<String, String> {
+    let w = c.quoted("the prompt's words")?;
+    if w.trim().is_empty() {
+        return Err("a prompt needs some words".into());
+    }
+    if w.chars().count() > PROMPT_WORDS_MOST {
+        return Err(format!("a prompt's words are at most {PROMPT_WORDS_MOST} letters"));
+    }
+    Ok(w)
 }
 
 /// Falls (this build's own piece): a sheet of water running down from the top of its box's back (its local -z, at
@@ -2851,7 +3725,7 @@ enum Moved {
 }
 
 /// A place turned by `angle` radians about axis `k` through `pivot`.
-fn turned(p: &Place, pivot: Vec3, k: Vec3, angle: f32) -> Place {
+pub(crate) fn turned(p: &Place, pivot: Vec3, k: Vec3, angle: f32) -> Place {
     let r = |v: Vec3| rotate(v, k, angle);
     let at = add(pivot, r(sub(p.at, pivot)));
     let [x, y, z] = p.axes().map(r);
@@ -3095,6 +3969,356 @@ fn read_mover(c: &mut Cursor) -> Result<Mover, String> {
     m.place.size = [1.0; 3];
     c.end()?;
     Ok(m)
+}
+
+/// A puzzle piece (docs/EDITOR-ROADMAP.md part 53): one of the game's push blocks (SPEC-0048 Movable blocks), a
+/// pressure plate, a hit switch, a statue Square turns (as SPEC-0041's 1353 statues turn), a gate that opens and
+/// shuts, or a reaction object (SPEC-0048's kind-5 group: an idle look looped, a reaction played once when it is set
+/// off). The pieces and their words are this build's own; what each does in play says where it is the game's.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Puzzle {
+    pub place: Place,
+    pub kind: PuzzleKind,
+    /// The added model drawn for it (a block's or gate's carried with it, a statue's turned with it, a plate's or
+    /// switch's shown while it is off, a reaction's idle look); without one it is drawn plain (this build's look).
+    pub model: Option<u32>,
+    /// A plate's or switch's added model shown instead while it is on; a reaction's look while it reacts.
+    pub other: Option<u32>,
+}
+
+/// What a puzzle piece is, with its own settings.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PuzzleKind {
+    /// A push block: `room W D` is the box (W along x, D along z, about where its line puts it) its pushes keep it
+    /// in, as the game's footprint patch keeps its blocks (SPEC-0048 Push start step 2); None: pushed anywhere.
+    Block { room: Option<[f32; 2]> },
+    /// A pressure plate: pressed by the hero, the blocks or both; `stays` on once pressed.
+    Plate { by: Press, stays: bool },
+    /// A hit switch: each blow flips it; `stays` on once on.
+    Switch { stays: bool },
+    /// A statue Square turns `step` degrees a press, turned `start` degrees from its place's facing as the world
+    /// starts.
+    Statue { start: f32, step: f32 },
+    /// A gate: opened by sinking its box its own height (`way` None), sliding it (along its own axes) or swinging it
+    /// about its left edge, over `seconds`; `open` as the world starts; `by` the plates, hit switches and statues
+    /// that open it while all of them are on (and shut it when one goes off).
+    Gate { way: Option<GateWay>, seconds: f32, open: bool, by: Vec<u32> },
+    /// A reaction object: a blow on its box (or a `react` action) sets it off, its reaction clip played at `speed`.
+    Reaction { speed: f32 },
+}
+
+/// What presses a plate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Press {
+    Both,
+    Hero,
+    Blocks,
+}
+
+/// How a gate opens (its default: it sinks its own height).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum GateWay {
+    Slide([f32; 3]),
+    Swing(f32),
+}
+
+/// The puzzle pieces' line words, in the + menu's order.
+pub const PUZZLE_WORDS: [&str; 6] = ["block", "plate", "hitswitch", "statue", "gate", "reaction"];
+/// Their sizes when a line gives none.
+pub const BLOCK_SIZE: [f32; 3] = [2.0, 2.0, 2.0];
+pub const PLATE_SIZE: [f32; 3] = [2.0, 0.2, 2.0];
+pub const HIT_SWITCH_SIZE: [f32; 3] = [0.8, 1.8, 0.8];
+pub const STATUE_SIZE: [f32; 3] = [1.4, 3.0, 1.4];
+pub const GATE_SIZE: [f32; 3] = [4.0, 4.0, 0.5];
+pub const REACTION_SIZE: [f32; 3] = [2.0, 2.0, 2.0];
+/// A statue's turn a press (SPEC-0041 1353: 45 degrees), and a gate's seconds, when the line gives none.
+pub const STATUE_STEP: f32 = 45.0;
+pub const GATE_SECONDS: f32 = 1.5;
+/// A block's size and height, and a room's sides, at most.
+pub const BLOCK_MOST: f32 = 20.0;
+pub const ROOM_MOST: f32 = 1000.0;
+
+impl PuzzleKind {
+    /// Its line's word.
+    pub fn word(&self) -> &'static str {
+        match self {
+            PuzzleKind::Block { .. } => "block",
+            PuzzleKind::Plate { .. } => "plate",
+            PuzzleKind::Switch { .. } => "hitswitch",
+            PuzzleKind::Statue { .. } => "statue",
+            PuzzleKind::Gate { .. } => "gate",
+            PuzzleKind::Reaction { .. } => "reaction",
+        }
+    }
+
+    /// Its size when its line gives none.
+    pub fn size(&self) -> [f32; 3] {
+        match self {
+            PuzzleKind::Block { .. } => BLOCK_SIZE,
+            PuzzleKind::Plate { .. } => PLATE_SIZE,
+            PuzzleKind::Switch { .. } => HIT_SWITCH_SIZE,
+            PuzzleKind::Statue { .. } => STATUE_SIZE,
+            PuzzleKind::Gate { .. } => GATE_SIZE,
+            PuzzleKind::Reaction { .. } => REACTION_SIZE,
+        }
+    }
+
+    /// A new one of the kind its word names, with its settings' defaults.
+    pub fn of_word(word: &str) -> Option<PuzzleKind> {
+        Some(match word {
+            "block" => PuzzleKind::Block { room: None },
+            "plate" => PuzzleKind::Plate { by: Press::Both, stays: false },
+            "hitswitch" => PuzzleKind::Switch { stays: false },
+            "statue" => PuzzleKind::Statue { start: 0.0, step: STATUE_STEP },
+            "gate" => PuzzleKind::Gate { way: None, seconds: GATE_SECONDS, open: false, by: Vec::new() },
+            "reaction" => PuzzleKind::Reaction { speed: 1.0 },
+            _ => return None,
+        })
+    }
+
+    /// Whether it is on or off as a switch (a plate, a hit switch or a statue), which gates' `by` and `switch` tests
+    /// name.
+    pub fn is_switch(&self) -> bool {
+        matches!(self, PuzzleKind::Plate { .. } | PuzzleKind::Switch { .. } | PuzzleKind::Statue { .. })
+    }
+}
+
+impl Puzzle {
+    /// Its settings as its line writes them between its id and its place.
+    pub fn settings(&self) -> String {
+        let mut s = String::new();
+        match &self.kind {
+            PuzzleKind::Reaction { speed } => {
+                if let Some(m) = self.model {
+                    let _ = write!(s, " idle {m}");
+                }
+                if let Some(m) = self.other {
+                    let _ = write!(s, " react {m}");
+                }
+                if *speed != 1.0 {
+                    let _ = write!(s, " speed {speed}");
+                }
+                return s.trim_start().to_string();
+            }
+            _ => {
+                if let Some(m) = self.model {
+                    let _ = write!(s, " model {m}");
+                }
+                if let Some(m) = self.other {
+                    let _ = write!(s, " on {m}");
+                }
+            }
+        }
+        match &self.kind {
+            PuzzleKind::Block { room: Some([w, d]) } => {
+                let _ = write!(s, " room {w} {d}");
+            }
+            PuzzleKind::Plate { by, stays } => {
+                match by {
+                    Press::Both => {}
+                    Press::Hero => s.push_str(" hero"),
+                    Press::Blocks => s.push_str(" blocks"),
+                }
+                if *stays {
+                    s.push_str(" stays");
+                }
+            }
+            PuzzleKind::Switch { stays: true } => s.push_str(" stays"),
+            PuzzleKind::Statue { start, step } => {
+                if *start != 0.0 {
+                    let _ = write!(s, " start {start}");
+                }
+                if *step != STATUE_STEP {
+                    let _ = write!(s, " step {step}");
+                }
+            }
+            PuzzleKind::Gate { way, seconds, open, by } => {
+                match way {
+                    None => {}
+                    Some(GateWay::Slide([x, y, z])) => {
+                        let _ = write!(s, " slide {x} {y} {z}");
+                    }
+                    Some(GateWay::Swing(d)) => {
+                        let _ = write!(s, " swing {d}");
+                    }
+                }
+                if *seconds != GATE_SECONDS {
+                    let _ = write!(s, " seconds {seconds}");
+                }
+                if *open {
+                    s.push_str(" open");
+                }
+                if !by.is_empty() {
+                    s.push_str(" by");
+                    for b in by {
+                        let _ = write!(s, " {b}");
+                    }
+                }
+            }
+            _ => {}
+        }
+        s.trim_start().to_string()
+    }
+
+    /// Its box as an invisible wall's, met and stood on (the app draws the pieces themselves): a gate's (carried by its
+    /// mover), a statue's and a hit switch's.
+    pub fn solid(&self) -> Option<Solid> {
+        matches!(self.kind, PuzzleKind::Gate { .. } | PuzzleKind::Statue { .. } | PuzzleKind::Switch { .. }).then_some(Solid { shape: Shape::Box, place: self.place, invisible: true })
+    }
+
+    /// A gate's opening as a `once` mover's (part 45) carrying `things` (its box, by the gate's own id, and its
+    /// model): sunk its height, slid or swung about its left edge, smoothly, stopped shut (`gate_run` sets it open).
+    pub fn gate_mover(&self, things: Vec<u32>) -> Option<Mover> {
+        let PuzzleKind::Gate { way, seconds, .. } = &self.kind else { return None };
+        let [w, h, _] = self.place.size;
+        let mut place = Place { size: [1.0; 3], ..self.place };
+        let motion = match way {
+            None => MoverMotion::Slide([0.0, -h, 0.0]),
+            Some(GateWay::Slide(v)) => MoverMotion::Slide(*v),
+            Some(GateWay::Swing(d)) => {
+                place.at = self.place.point([-w * 0.5, 0.0, 0.0]);
+                MoverMotion::Turn(*d)
+            }
+        };
+        Some(Mover { place, motion, seconds: *seconds, cycle: MoverCycle::Once, pause: 0.0, smooth: true, things, off: true })
+    }
+
+    /// A gate's mover's run as the world starts: shut, or (`open`) all the way open.
+    pub fn gate_run(&self, m: &Mover) -> MoverRun {
+        match self.kind {
+            PuzzleKind::Gate { open: true, .. } => MoverRun { tick: m.ticks(), on: false, ..MoverRun::default() },
+            _ => m.run(),
+        }
+    }
+
+    /// A block's size S (its sides) and height H.
+    pub fn block_size(&self) -> (f32, f32) {
+        (self.place.size[0], self.place.size[1])
+    }
+}
+
+/// A puzzle piece's line after its id (`word` its kind): its settings (`PuzzleKind`'s), then its place (its kind's
+/// size if none is given; a block's turn is left out and its depth is its width).
+fn read_puzzle(c: &mut Cursor, word: &str) -> Result<Puzzle, String> {
+    let mut kind = PuzzleKind::of_word(word).ok_or_else(|| format!("\"{word}\" isn't a puzzle piece"))?;
+    let (mut model, mut other) = (None, None);
+    let reaction = matches!(kind, PuzzleKind::Reaction { .. });
+    loop {
+        let w = c.peek_bare().map(str::to_string);
+        match (w.as_deref(), &mut kind) {
+            (Some("model"), _) if !reaction => {
+                c.at += 1;
+                model = Some(c.number("the added model's id")?);
+            }
+            (Some("on"), PuzzleKind::Plate { .. } | PuzzleKind::Switch { .. }) => {
+                c.at += 1;
+                other = Some(c.number("the added model shown while it is on")?);
+            }
+            (Some("idle"), PuzzleKind::Reaction { .. }) => {
+                c.at += 1;
+                model = Some(c.number("the idle look's added model")?);
+            }
+            (Some("react"), PuzzleKind::Reaction { .. }) => {
+                c.at += 1;
+                other = Some(c.number("the reaction's added model")?);
+            }
+            (Some("speed"), PuzzleKind::Reaction { speed }) => {
+                c.at += 1;
+                *speed = c.float("the reaction's speed")?;
+                if !(*speed > 0.0 && *speed <= 10.0) {
+                    return Err("a reaction's speed is above 0, at most 10".into());
+                }
+            }
+            (Some("room"), PuzzleKind::Block { room }) => {
+                c.at += 1;
+                let (w, d) = (c.float("the room's width")?, c.float("the room's depth")?);
+                if !(w > 0.0 && d > 0.0 && w <= ROOM_MOST && d <= ROOM_MOST) {
+                    return Err(format!("a block's room is above 0 and at most {ROOM_MOST} each way"));
+                }
+                *room = Some([w, d]);
+            }
+            (Some("hero"), PuzzleKind::Plate { by, .. }) => {
+                c.at += 1;
+                *by = Press::Hero;
+            }
+            (Some("blocks"), PuzzleKind::Plate { by, .. }) => {
+                c.at += 1;
+                *by = Press::Blocks;
+            }
+            (Some("stays"), PuzzleKind::Plate { stays, .. } | PuzzleKind::Switch { stays }) => {
+                c.at += 1;
+                *stays = true;
+            }
+            (Some("start"), PuzzleKind::Statue { start, .. }) => {
+                c.at += 1;
+                *start = c.float("the statue's start (degrees)")?;
+                if start.abs() > 3600.0 {
+                    return Err("a statue's start is -3600 to 3600 degrees".into());
+                }
+            }
+            (Some("step"), PuzzleKind::Statue { step, .. }) => {
+                c.at += 1;
+                *step = c.float("the statue's turn a press (degrees)")?;
+                if *step == 0.0 || step.abs() > 360.0 {
+                    return Err("a statue turns -360 to 360 degrees a press, not 0".into());
+                }
+            }
+            (Some("slide"), PuzzleKind::Gate { way, .. }) => {
+                c.at += 1;
+                let v = c.three("the way it slides (X Y Z)")?;
+                if v == [0.0; 3] || v.iter().any(|x| x.abs() > MOVER_REACH) {
+                    return Err(format!("a gate slides somewhere, at most {MOVER_REACH} each way"));
+                }
+                *way = Some(GateWay::Slide(v));
+            }
+            (Some("swing"), PuzzleKind::Gate { way, .. }) => {
+                c.at += 1;
+                let d = c.float("how far it swings (degrees)")?;
+                if d == 0.0 || d.abs() > 180.0 {
+                    return Err("a gate swings -180 to 180 degrees, not 0".into());
+                }
+                *way = Some(GateWay::Swing(d));
+            }
+            (Some("seconds"), PuzzleKind::Gate { seconds, .. }) => {
+                c.at += 1;
+                *seconds = c.float("the seconds it takes")?;
+                if !(MOVER_SECONDS.0..=MOVER_SECONDS.1).contains(seconds) {
+                    return Err(format!("a gate takes {} to {} seconds", MOVER_SECONDS.0, MOVER_SECONDS.1));
+                }
+            }
+            (Some("open"), PuzzleKind::Gate { open, .. }) => {
+                c.at += 1;
+                *open = true;
+            }
+            (Some("by"), PuzzleKind::Gate { by, .. }) => {
+                c.at += 1;
+                by.push(c.number("the switch's id")?);
+                while let Some(Ok(n)) = c.peek_bare().map(str::parse::<u32>) {
+                    c.at += 1;
+                    by.push(n);
+                }
+            }
+            _ => break,
+        }
+    }
+    if reaction && (model.is_none() || other.is_none()) {
+        return Err("a reaction needs its two added models: idle ID react ID".into());
+    }
+    let sized = c.words[c.at..].iter().any(|w| matches!(w, Word::Bare(b) if b == "size"));
+    let mut place = c.place()?;
+    if !sized {
+        place.size = kind.size();
+    }
+    if let PuzzleKind::Block { .. } = kind {
+        let [s, h, _] = place.size;
+        if !(s > 0.0 && h > 0.0 && s <= BLOCK_MOST && h <= BLOCK_MOST) {
+            return Err(format!("a block's size and height are above 0, at most {BLOCK_MOST}"));
+        }
+        place.size[2] = s;
+        place.turn = [0.0; 3];
+    }
+    c.end()?;
+    Ok(Puzzle { place, kind, model, other })
 }
 
 /// `[colour R G B] [strength S] [radius R] [off]`, then the place (its size is always 1).
@@ -3591,6 +4815,10 @@ pub fn look_settings(p: &Piece) -> Option<String> {
                 s.push_str(" off");
             }
         }
+        Piece::LightZone(z) => {
+            s.push(' ');
+            s.push_str(&z.settings());
+        }
         Piece::HazeZone(z) => {
             let _ = write!(s, " {}", haze_text(&z.haze));
             if z.fade != HAZE_FADE {
@@ -3675,7 +4903,29 @@ pub fn look_settings(p: &Piece) -> Option<String> {
             s.push(' ');
             s.push_str(&x.settings());
         }
+        // A user's quest (part 49): its name, side, about and rewards; its steps are lines of their own.
+        Piece::Quest(q) => {
+            s.push(' ');
+            s.push_str(&quest_settings(q));
+        }
         Piece::Dig(x) => {
+            s.push(' ');
+            s.push_str(&x.settings());
+        }
+        // Part 50: a book station's book, a sign's words.
+        Piece::Book(x) => {
+            let _ = write!(s, " {}", x.book);
+        }
+        Piece::Sign(x) => {
+            s.push(' ');
+            s.push_str(&x.settings());
+        }
+        // A map icon's (part 51): its kind and label.
+        Piece::MapIcon(m) => {
+            let _ = write!(s, " {} {}", MAP_ICON_WORDS[m.kind.min(2) as usize], quote(&m.label));
+        }
+        // Part 53: a puzzle piece's.
+        Piece::Puzzle(x) => {
             s.push(' ');
             s.push_str(&x.settings());
         }
@@ -3690,6 +4940,7 @@ pub fn with_look_settings(p: &Piece, text: &str) -> Result<Piece, String> {
     let mut out = match p {
         Piece::Lamp(_) => Piece::Lamp(read_lamp(&mut c)?),
         Piece::HazeZone(_) => Piece::HazeZone(read_haze_zone(&mut c)?),
+        Piece::LightZone(_) => Piece::LightZone(read_light_zone(&mut c)?),
         Piece::Fall(_) => Piece::Fall(read_fall(&mut c)?),
         Piece::Spawner(_) => Piece::Spawner(read_spawner(&mut c)?),
         Piece::Added(a) if matches!(a.thing, Thing::Character { .. }) => {
@@ -3710,6 +4961,14 @@ pub fn with_look_settings(p: &Piece, text: &str) -> Result<Piece, String> {
         Piece::MusicZone(_) => Piece::MusicZone(read_music_zone(&mut c)?),
         Piece::Climb(x) => Piece::Climb(read_climb(&mut c, x.kind.word())?),
         Piece::Mover(_) => Piece::Mover(read_mover(&mut c)?),
+        Piece::Book(_) => Piece::Book(read_book(&mut c)?),
+        Piece::Sign(_) => Piece::Sign(read_sign(&mut c)?),
+        Piece::MapIcon(_) => {
+            let (kind, label) = read_map_icon(&mut c)?;
+            c.end()?;
+            Piece::MapIcon(MapIcon { place: Place::default(), kind, label })
+        }
+        Piece::Puzzle(x) => Piece::Puzzle(read_puzzle(&mut c, x.kind.word())?),
         Piece::Paint(_) => {
             let p = read_paint(&mut c)?;
             c.end()?;
@@ -3719,6 +4978,11 @@ pub fn with_look_settings(p: &Piece, text: &str) -> Result<Piece, String> {
             let p = read_plants(&mut c)?;
             c.end()?;
             Piece::Plants(Plants { spots: old.spots.clone(), ..p })
+        }
+        Piece::Quest(old) => {
+            let q = read_quest(&mut c)?;
+            c.end()?;
+            Piece::Quest(UserQuest { steps: old.steps.clone(), ..q })
         }
         _ => return Err("this piece has no such settings".into()),
     };
@@ -3743,7 +5007,9 @@ pub struct NewLevel {
     pub name: String,
     /// The floor's look, an index into `GROUNDS`.
     pub ground: u32,
-    /// The sky dome, 1 to `SKIES`.
+    /// The sky dome, 1 to `SKIES`; or a disc world's pack (above `SKIES`, docs/EDITOR-ROADMAP.md part 52): that world's
+    /// sky as it draws it, its dome (by its area's row, SPEC-0046 Sky domes) and the colour its haze lays over the sky
+    /// (`sky_world`).
     pub sky: u32,
     /// The music: a world's music key on the disc (its type-1001 record's), played as in that world; None for the
     /// game's default row.
@@ -3756,12 +5022,21 @@ pub struct NewLevel {
     /// scenery, floors and walls, navigation mesh, placed objects, foliage, sky, lights and music, with none of its
     /// level script, characters or doors. None: the flat floor of `ground` and `sky`.
     pub base: Option<u32>,
+    /// The world's sun and ambient light (docs/EDITOR-ROADMAP.md part 52): they light the characters (slots 1 and 0)
+    /// and the ground and the models (`Lighting`); None for the game's own lights and the colours as made.
+    pub sun: Option<Sun>,
+    pub ambient: Option<[u8; 3]>,
 }
 
 impl Default for NewLevel {
     fn default() -> Self {
-        NewLevel { name: String::new(), ground: 1, sky: 1, music: None, light: None, haze: None, base: None }
+        NewLevel { name: String::new(), ground: 1, sky: 1, music: None, light: None, haze: None, base: None, sun: None, ambient: None }
     }
+}
+
+/// The disc world whose sky a `sky` setting names (one above `SKIES`), else None (a dome by its number).
+pub fn sky_world(sky: u32) -> Option<u32> {
+    (sky > SKIES).then_some(sky)
 }
 
 /// A haze, as the game's atmosphere zone records give one (a depth haze toward a colour and a tint over the whole
@@ -3842,6 +5117,40 @@ pub fn haze_from_text(t: &str) -> Result<Haze, String> {
     let h = read_haze(&mut c)?;
     c.end()?;
     Ok(h)
+}
+
+/// A world's sun and ambient as the Inspector shows and takes them typed (part 52): `[sun YAW PITCH [colour R G B]
+/// [strength S]] [ambient R G B]`, empty for neither.
+pub fn world_light_text(sun: Option<Sun>, ambient: Option<[u8; 3]>) -> String {
+    let mut s = String::new();
+    if let Some(sun) = sun {
+        let _ = write!(s, "sun {}", sun.text());
+    }
+    if let Some([r, g, b]) = ambient {
+        let _ = write!(s, "{}ambient {r} {g} {b}", if s.is_empty() { "" } else { " " });
+    }
+    s
+}
+
+/// The sun and ambient typed as `world_light_text` writes them.
+pub fn world_light_from_text(t: &str) -> Result<(Option<Sun>, Option<[u8; 3]>), String> {
+    let mut c = Cursor { words: words(t)?, at: 0 };
+    let (mut sun, mut ambient) = (None, None);
+    loop {
+        match c.peek_bare() {
+            Some("sun") => {
+                c.at += 1;
+                sun = Some(read_sun(&mut c)?);
+            }
+            Some("ambient") => {
+                c.at += 1;
+                ambient = Some(read_rgb(&mut c, "the ambient light's colour")?);
+            }
+            _ => break,
+        }
+    }
+    c.end()?;
+    Ok((sun, ambient))
 }
 
 /// The floors a new level can have (this build's own looks: one tiled floor in these colours).
@@ -4051,6 +5360,12 @@ impl Edits {
             if let Some(b) = level.base {
                 let _ = writeln!(s, "base {b}");
             }
+            if let Some(sun) = &level.sun {
+                let _ = writeln!(s, "sun {}", sun.text());
+            }
+            if let Some([r, g, b]) = level.ambient {
+                let _ = writeln!(s, "ambient {r} {g} {b}");
+            }
             if let Some(m) = level.music {
                 let _ = writeln!(s, "music {m}");
             }
@@ -4200,6 +5515,12 @@ impl Edits {
                         let _ = write!(s, "\nnode {id} {n} {}", node_text(node));
                     }
                 }
+                Piece::Quest(q) => {
+                    let _ = write!(s, "quest {id} {}{}", quest_settings(q), place_text(&Place { size: [1.0; 3], ..q.place }, false));
+                    for (n, step) in &q.steps {
+                        let _ = write!(s, "\nstep {id} {n} {}", step_text(step));
+                    }
+                }
                 Piece::Point(p) => {
                     let _ = write!(s, "point {id}{}", place_text(&Place { size: [1.0; 3], ..p.place }, false));
                     if let Some(snd) = &p.sound {
@@ -4210,7 +5531,10 @@ impl Edits {
                     let _ = write!(s, "savepoint {id}{}", place_text(&Place { size: [1.0; 3], ..p.place }, false));
                 }
                 Piece::Door(d) => {
-                    let _ = write!(s, "door {id} {}{}{}", action_text(&d.to), if d.exit { " exit" } else { "" }, place_text(&d.place, true));
+                    let _ = write!(s, "door {id} {}{}{}{}", action_text(&d.to), if d.exit { " exit" } else { "" }, if d.touch { " touch" } else { "" }, place_text(&d.place, true));
+                }
+                Piece::MapIcon(m) => {
+                    let _ = write!(s, "mapicon {id} {} {}{}", MAP_ICON_WORDS[m.kind.min(2) as usize], quote(&m.label), place_text(&Place { size: [1.0; 3], ..m.place }, false));
                 }
                 Piece::Chest(c) => {
                     let _ = write!(s, "chest {id} {} {}", c.pack, c.group);
@@ -4271,6 +5595,9 @@ impl Edits {
                     if let Some(p) = w.look {
                         let _ = write!(s, " look {p}");
                     }
+                    if let Some(f) = w.flow {
+                        let _ = write!(s, " flow {}", f.text());
+                    }
                     s.push_str(&place_text(&w.place, true));
                 }
                 Piece::Cut(k) => {
@@ -4309,14 +5636,14 @@ impl Edits {
                     }
                     s.push_str(&place_text(&k.place, false));
                 }
-                Piece::Lamp(_) | Piece::HazeZone(_) | Piece::Fall(_) | Piece::Spawner(_) | Piece::Shop(_) | Piece::Hazard(_) | Piece::Effect(_) | Piece::MusicZone(_) | Piece::Game(_) | Piece::Climb(_) | Piece::Mover(_) => {
+                Piece::Lamp(_) | Piece::HazeZone(_) | Piece::LightZone(_) | Piece::Fall(_) | Piece::Spawner(_) | Piece::Shop(_) | Piece::Hazard(_) | Piece::Effect(_) | Piece::MusicZone(_) | Piece::Game(_) | Piece::Climb(_) | Piece::Mover(_) | Piece::Puzzle(_) | Piece::Book(_) | Piece::Sign(_) => {
                     let _ = write!(s, "{} {id}", piece_word(piece));
                     if let Some(t) = look_settings(piece).filter(|t| !t.is_empty()) {
                         let _ = write!(s, " {t}");
                     }
                     let delivery = matches!(piece, Piece::Game(g) if matches!(g.kind, GameKind::Delivery { .. }));
                     let anchor = matches!(piece, Piece::Climb(x) if x.kind == ClimbKind::Anchor);
-                    s.push_str(&place_text(&piece.place(), !matches!(piece, Piece::Lamp(_) | Piece::Effect(_) | Piece::Mover(_)) && !delivery && !anchor));
+                    s.push_str(&place_text(&piece.place(), !matches!(piece, Piece::Lamp(_) | Piece::Effect(_) | Piece::Mover(_) | Piece::Sign(_)) && !delivery && !anchor));
                 }
                 Piece::Paint(p) => {
                     let _ = write!(s, "paint {id} {}{}", p.settings(), place_text(&p.place, true));
@@ -4517,6 +5844,13 @@ pub fn trigger_text(t: &Trigger) -> String {
         Trigger::Lost(id) => format!("lost {id}"),
         Trigger::Used { item, instead } => format!("used{}{}", item.map_or(String::new(), |t| format!(" {t}")), if *instead { " instead" } else { "" }),
         Trigger::Dug(id) => format!("dug {id}"),
+        Trigger::Press(words) => format!("press {}", quote(words)),
+        Trigger::Switched { id, on } => format!("switched {id}{}", match on {
+            None => "",
+            Some(true) => " on",
+            Some(false) => " off",
+        }),
+        Trigger::Petpet(k) => format!("petpet{}", k.map_or(String::new(), |k| format!(" {k}"))),
     }
 }
 
@@ -4528,6 +5862,7 @@ pub fn test_text(t: &Test) -> String {
         Test::Item { id, op, n } => format!("item {id} {} {n}", op.word()),
         Test::Money { op, n } => format!("money {} {n}", op.word()),
         Test::Quest { name, is } => format!("quest {} {}", quote(name), is.word()),
+        Test::Step { name, op, n } => format!("step {} {} {n}", quote(name), op.word()),
         Test::Alive { id, op, n } => format!("alive {id} {} {n}", op.word()),
         Test::Hp { id, op, n } => format!("hp {id} {} {n}", op.word()),
         Test::HeroHp { op, n } => format!("hp hero {} {n}", op.word()),
@@ -4540,6 +5875,10 @@ pub fn test_text(t: &Test) -> String {
         Test::Score { id, op, n } => format!("score {id} {} {n}", op.word()),
         Test::Mote { word, element } => format!("mote {} {}", MOTE_WORDS[(*word as usize).min(2)], if *element == 0 { "none" } else { element_name(*element) }),
         Test::Dig { id, is } => format!("dig {id} {}", is.word()),
+        Test::Switch { id, on } => format!("switch {id} {}", if *on { "on" } else { "off" }),
+        Test::Gate { id, open } => format!("gate {id} {}", if *open { "open" } else { "shut" }),
+        Test::Facing { id, degrees } => format!("facing {id} {degrees}"),
+        Test::Petpet(k) => format!("petpet {}", pet_word(*k)),
         Test::Players { op, n } => format!("players {} {n}", op.word()),
     }
 }
@@ -4569,6 +5908,8 @@ pub fn action_text(a: &Action) -> String {
     match a {
         Action::Warp { pack, entry } => format!("warp {pack} {entry}"),
         Action::Go { pack, point } => format!("go {pack} {point}"),
+        Action::Exit { pack, point } => format!("exit {pack} {point}"),
+        Action::Credits => "credits".into(),
         Action::Text(t) => format!("text {}", quote(t)),
         Action::Say { who, text } => format!("say {} {}", quote(who), quote(text)),
         Action::Show(id) => format!("show {id}"),
@@ -4605,7 +5946,19 @@ pub fn action_text(a: &Action) -> String {
         Action::Clock(ClockDo::Stop) => "clock stop".into(),
         Action::Clock(ClockDo::Go) => "clock go".into(),
         Action::Clock(ClockDo::Off) => "clock off".into(),
+        Action::Clock(ClockDo::Colour([r, g, b])) => format!("clock colour {r} {g} {b}"),
         Action::Game { id, on } => format!("game {id} {}", if *on { "start" } else { "stop" }),
+        Action::Bar { id: None, .. } => "bar off".into(),
+        Action::Bar { id: Some(id), name } => format!("bar {id}{}", name.as_ref().map_or(String::new(), |n| format!(" {}", quote(n)))),
+        Action::Message { text: None, .. } => "message off".into(),
+        Action::Message { text: Some(t), seconds } => format!("message {}{}", quote(t), if *seconds != MESSAGE_SECONDS { format!(" {seconds}") } else { String::new() }),
+        Action::Prompt { button, text, seconds } => {
+            let b = PROMPT_BUTTONS.get(*button as usize).copied().unwrap_or("square");
+            match text {
+                None => format!("prompt {b} off"),
+                Some(t) => format!("prompt {b} {}{}", quote(t), seconds.map_or(String::new(), |s| format!(" {s}"))),
+            }
+        }
         Action::Animate { id, object, how, wait } => format!("animate {}{id} {}{}", if *object { "object " } else { "" }, anim_do_text(how), if *wait { " wait" } else { "" }),
         Action::Mover { id, go, wait } => format!(
             "mover {id} {}{}",
@@ -4618,6 +5971,36 @@ pub fn action_text(a: &Action) -> String {
         ),
         Action::Map { world: None, dig } => format!("map {dig}"),
         Action::Map { world: Some(w), dig } => format!("map {w} {dig}"),
+        Action::Block { id, go } => match go {
+            BlockDo::Home => format!("block {id} home"),
+            BlockDo::To(p) => format!("block {id} to {p}"),
+            BlockDo::Off => format!("block {id} off"),
+            BlockDo::On => format!("block {id} on"),
+        },
+        Action::Gate { id, go, wait } => format!(
+            "gate {id} {}{}",
+            match go {
+                GateDo::Open => "open",
+                GateDo::Shut => "shut",
+                GateDo::Toggle => "toggle",
+            },
+            if *wait { " wait" } else { "" }
+        ),
+        Action::Flip { id, on } => format!("flip {id} {}", match on {
+            Some(true) => "on",
+            Some(false) => "off",
+            None => "toggle",
+        }),
+        Action::Turn { id, to, degrees, wait } => format!(
+            "turn {id}{}{}",
+            match (to, degrees) {
+                (true, Some(d)) => format!(" to {d}"),
+                (false, Some(d)) => format!(" by {d}"),
+                _ => String::new(),
+            },
+            if *wait { " wait" } else { "" }
+        ),
+        Action::React { id, wait } => format!("react {id}{}", if *wait { " wait" } else { "" }),
         Action::If(tests) => format!("if {}", tests.iter().map(test_text).collect::<Vec<_>>().join(" and ")),
         Action::Else => "else".into(),
         Action::End => "end".into(),
@@ -4626,6 +6009,8 @@ pub fn action_text(a: &Action) -> String {
         Action::Save => "save".into(),
         Action::Quest { name, text } => format!("quest {} {}", quote(name), quote(text)),
         Action::Done(name) => format!("done {}", quote(name)),
+        Action::Step { name, to: Some(n) } => format!("step {} {n}", quote(name)),
+        Action::Step { name, to: None } => format!("step {} next", quote(name)),
         Action::Wait(t) => format!("wait {t}"),
         Action::Line { pack, n } => format!("line {pack} {n}"),
         Action::Camera { id, look, at } => format!("camera {id}{}", look_text(*look, *at)),
@@ -5070,10 +6455,20 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
         "sky" => {
             let k: u32 = c.number("the sky")?;
             c.end()?;
-            if !(1..=SKIES).contains(&k) {
-                return Err(format!("the sky is 1 to {SKIES}"));
+            if k == 0 {
+                return Err(format!("the sky is 1 to {SKIES} (a dome), or a disc world whose sky it takes"));
             }
             edits.level.get_or_insert_with(NewLevel::default).sky = k;
+        }
+        "sun" => {
+            let sun = read_sun(&mut c)?;
+            c.end()?;
+            edits.level.get_or_insert_with(NewLevel::default).sun = Some(sun);
+        }
+        "ambient" => {
+            let a = read_rgb(&mut c, "the ambient light's colour")?;
+            c.end()?;
+            edits.level.get_or_insert_with(NewLevel::default).ambient = Some(a);
         }
         "start" => {
             let place = c.place()?;
@@ -5125,7 +6520,24 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
             }
             t.nodes.insert(n, node);
         }
-        "add" | "solid" | "event" | "point" | "path" | "savepoint" | "door" | "chest" | "breakable" | "hill" | "water" | "camera" | "cut" | "boss" | "lamp" | "hazezone" | "fall" | "paint" | "talk" | "spawner" | "shop" | "hazard" | "plants" | "effect" | "musiczone" | "wheel" | "trial" | "find" | "targets" | "delivery" | "ladder" | "climbwall" | "ledge" | "grabline" | "anchor" | "mover" | "dig" => {
+        // A user's quest's step (part 49), after its quest's line.
+        "step" => {
+            let quest: u32 = c.number("the quest's id")?;
+            let n: u32 = c.number("the step's number")?;
+            if !(1..=QUEST_STEPS).contains(&n) {
+                return Err(format!("a quest's steps are numbered 1 to {QUEST_STEPS}"));
+            }
+            let step = read_step(&mut c)?;
+            c.end()?;
+            let Some(Piece::Quest(q)) = edits.pieces.get_mut(&quest) else {
+                return Err(format!("step {n} is for quest {quest}, but there is no quest {quest} before this line"));
+            };
+            if q.steps.contains_key(&n) {
+                return Err(format!("quest {quest} has step {n} twice"));
+            }
+            q.steps.insert(n, step);
+        }
+        "add" | "solid" | "event" | "point" | "path" | "savepoint" | "door" | "chest" | "breakable" | "hill" | "water" | "camera" | "cut" | "boss" | "lamp" | "hazezone" | "lightzone" | "fall" | "paint" | "talk" | "spawner" | "shop" | "hazard" | "plants" | "effect" | "musiczone" | "wheel" | "trial" | "find" | "targets" | "delivery" | "shrine" | "ladder" | "climbwall" | "ledge" | "grabline" | "anchor" | "mover" | "block" | "plate" | "hitswitch" | "statue" | "gate" | "reaction" | "dig" | "quest" | "book" | "sign" | "mapicon" => {
             let id: u32 = c.number("the id")?;
             if id == 0 {
                 return Err("ids start at 1".into());
@@ -5281,9 +6693,19 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                     if exit {
                         c.at += 1;
                     }
+                    let touch = c.peek_bare() == Some("touch");
+                    if touch {
+                        c.at += 1;
+                    }
                     let place = c.place()?;
                     c.end()?;
-                    Piece::Door(Door { place, to, exit })
+                    Piece::Door(Door { place, to, exit, touch })
+                }
+                "mapicon" => {
+                    let (kind, label) = read_map_icon(&mut c)?;
+                    let place = c.place()?;
+                    c.end()?;
+                    Piece::MapIcon(MapIcon { place, kind, label })
                 }
                 "chest" => {
                     let (pack, group) = (c.number("the chest's world")?, c.number("the chest's group")?);
@@ -5382,9 +6804,14 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                         c.at += 1;
                         look = Some(c.number("the world")?);
                     }
+                    let mut flow = None;
+                    if c.peek_bare() == Some("flow") {
+                        c.at += 1;
+                        flow = Some(read_flow(&mut c)?);
+                    }
                     let place = c.place()?;
                     c.end()?;
-                    Piece::Water(Water { place, deep, back, look })
+                    Piece::Water(Water { place, deep, back, look, flow })
                 }
                 "cut" => {
                     let mut back = None;
@@ -5447,11 +6874,22 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                 "lamp" => Piece::Lamp(read_lamp(&mut c)?),
                 "effect" => Piece::Effect(read_effect(&mut c)?),
                 "dig" => Piece::Dig(read_dig(&mut c)?),
-                "wheel" | "trial" | "find" | "targets" | "delivery" => Piece::Game(read_game(&mut c, &keyword)?),
+                "wheel" | "trial" | "find" | "targets" | "delivery" | "shrine" => Piece::Game(read_game(&mut c, &keyword)?),
                 "musiczone" => Piece::MusicZone(read_music_zone(&mut c)?),
                 "ladder" | "climbwall" | "ledge" | "grabline" | "anchor" => Piece::Climb(read_climb(&mut c, &keyword)?),
                 "mover" => Piece::Mover(read_mover(&mut c)?),
+                "quest" => {
+                    let mut q = read_quest(&mut c)?;
+                    q.place = c.place()?;
+                    q.place.size = [1.0; 3];
+                    c.end()?;
+                    Piece::Quest(q)
+                }
+                "book" => Piece::Book(read_book(&mut c)?),
+                "sign" => Piece::Sign(read_sign(&mut c)?),
+                "block" | "plate" | "hitswitch" | "statue" | "gate" | "reaction" => Piece::Puzzle(read_puzzle(&mut c, &keyword)?),
                 "hazezone" => Piece::HazeZone(read_haze_zone(&mut c)?),
+                "lightzone" => Piece::LightZone(read_light_zone(&mut c)?),
                 "spawner" => Piece::Spawner(read_spawner(&mut c)?),
                 "shop" => Piece::Shop(read_shop(&mut c)?),
                 "hazard" => Piece::Hazard(read_hazard(&mut c)?),
@@ -5614,6 +7052,31 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                             c.at += 1;
                             (Trigger::Dug(c.number("the dig site's id")?), Shape::Box)
                         }
+                        Some("switched") => {
+                            c.at += 1;
+                            let id = c.number("the puzzle piece's id")?;
+                            let on = match c.peek_bare() {
+                                Some("on") => Some(true),
+                                Some("off") => Some(false),
+                                _ => None,
+                            };
+                            if on.is_some() {
+                                c.at += 1;
+                            }
+                            (Trigger::Switched { id, on }, Shape::Box)
+                        }
+                        Some("petpet") => {
+                            c.at += 1;
+                            let kind = match c.peek_bare().map(str::parse::<u8>) {
+                                Some(Ok(k)) if k <= 9 => {
+                                    c.at += 1;
+                                    Some(k)
+                                }
+                                Some(Ok(k)) => return Err(format!("a petpet's kind is 0 to 9 (a hero's is 0, 1, 3, 6 or 7), not {k}")),
+                                _ => None,
+                            };
+                            (Trigger::Petpet(kind), Shape::Box)
+                        }
                         Some("died") => {
                             c.at += 1;
                             let spare = c.peek_bare() == Some("spare");
@@ -5621,6 +7084,16 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                                 c.at += 1;
                             }
                             (Trigger::Died { spare }, Shape::Box)
+                        }
+                        // Part 50: Square pressed in the area, its prompt's words first.
+                        Some("press") => {
+                            c.at += 1;
+                            let words = prompt_words(&mut c)?;
+                            let shape = c.shape()?;
+                            if shape == Shape::Ramp {
+                                return Err("an event area is a box or a cylinder".into());
+                            }
+                            (Trigger::Press(words), shape)
                         }
                         Some("leave" | "enters" | "hit") => {
                             let trigger = match c.bare("a trigger")?.as_str() {
@@ -5635,7 +7108,7 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                             (trigger, shape)
                         }
                         _ => {
-                            let shape = c.shape().map_err(|_| "an event is a box, cylinder, leave, enters, hit, talk, pickup, defeat, locked, broken, cleared, bought, died, won, lost, used, dug, enter, when or timer".to_string())?;
+                            let shape = c.shape().map_err(|_| "an event is a box, cylinder, leave, enters, hit, press, talk, pickup, defeat, locked, broken, cleared, bought, died, won, lost, used, switched, dug, petpet, enter, when or timer".to_string())?;
                             if shape == Shape::Ramp {
                                 return Err("an event area is a box or a cylinder".into());
                             }
@@ -5792,6 +7265,117 @@ pub fn node_text(n: &Node) -> String {
     s
 }
 
+/// Prizes as a line writes them: ` reward money N`, ` reward item ID N`, ` reward flag N`, each with its own `reward`.
+pub fn prizes_text(prizes: &[Prize]) -> String {
+    let mut s = String::new();
+    for p in prizes {
+        let _ = match p {
+            Prize::Money(n) => write!(s, " reward money {n}"),
+            Prize::Item { id, n } => write!(s, " reward item {id} {n}"),
+            Prize::Flag(f) => write!(s, " reward flag {f}"),
+        };
+    }
+    s
+}
+
+/// A prize after its `reward`: `money N`, `item ID [N]` (one when N is left out) or `flag N`.
+fn read_prize(c: &mut Cursor) -> Result<Prize, String> {
+    match c.bare("money, item or flag")?.as_str() {
+        "money" => {
+            let n: u32 = c.number("the NeoPoints")?;
+            if n == 0 {
+                return Err("a reward of money is 1 NeoPoint or more".into());
+            }
+            Ok(Prize::Money(n))
+        }
+        "item" => {
+            let id = c.number("the item")?;
+            let n = if c.peek_bare().is_some_and(|w| w.parse::<u32>().is_ok()) { c.number("how many")? } else { 1 };
+            if n == 0 {
+                return Err("a reward of an item gives 1 or more".into());
+            }
+            Ok(Prize::Item { id, n })
+        }
+        "flag" => Ok(Prize::Flag(c.number("the flag number")?)),
+        w => Err(format!("a reward is money N, item ID N or flag N, not \"{w}\"")),
+    }
+}
+
+/// A user's quest's settings as its line writes them between its id and its place (what the Inspector types whole):
+/// `"NAME" [side] [about "TEXT"] [reward ...]...`.
+pub fn quest_settings(q: &UserQuest) -> String {
+    let mut s = quote(&q.name);
+    if q.side {
+        s.push_str(" side");
+    }
+    if !q.about.is_empty() {
+        let _ = write!(s, " about {}", quote(&q.about));
+    }
+    s.push_str(&prizes_text(&q.rewards));
+    s
+}
+
+/// A quest's settings (`quest_settings`), its place and steps left empty.
+fn read_quest(c: &mut Cursor) -> Result<UserQuest, String> {
+    let name = c.quoted("the quest's name")?;
+    if name.trim().is_empty() {
+        return Err("a quest's name has some words in it".into());
+    }
+    let mut q = UserQuest { name, side: false, about: String::new(), rewards: Vec::new(), place: Place::default(), steps: BTreeMap::new() };
+    loop {
+        match c.peek_bare() {
+            Some("side") => {
+                c.at += 1;
+                q.side = true;
+            }
+            Some("about") => {
+                c.at += 1;
+                q.about = c.quoted("the words about the quest")?;
+            }
+            Some("reward") => {
+                c.at += 1;
+                q.rewards.push(read_prize(c)?);
+            }
+            _ => return Ok(q),
+        }
+    }
+}
+
+/// A step as its line writes it after `step QUEST N `: `"TEXT" [marker ID] [reward ...]...`.
+pub fn step_text(s: &QuestStep) -> String {
+    let mut t = quote(&s.text);
+    if let Some(m) = s.marker {
+        let _ = write!(t, " marker {m}");
+    }
+    t.push_str(&prizes_text(&s.rewards));
+    t
+}
+
+fn read_step(c: &mut Cursor) -> Result<QuestStep, String> {
+    let mut s = QuestStep { text: c.quoted("the step's words")?, ..QuestStep::default() };
+    loop {
+        match c.peek_bare() {
+            Some("marker") => {
+                c.at += 1;
+                s.marker = Some(c.number("the id of the piece the step points to")?);
+            }
+            Some("reward") => {
+                c.at += 1;
+                s.rewards.push(read_prize(c)?);
+            }
+            _ => return Ok(s),
+        }
+    }
+}
+
+/// A step read from its words as `step_text` writes them (the editor's Inspector types a step's line whole).
+pub fn read_step_text(text: &str) -> Result<QuestStep, String> {
+    let mut c = Cursor { words: words(text)?, at: 0 };
+    let s = read_step(&mut c)?;
+    c.end()?;
+    Ok(s)
+}
+
 fn value_name(c: &mut Cursor) -> Result<String, String> {
     let w = c.bare("a value's name")?;
     if value_name_ok(&w) { Ok(w) } else { Err(format!("\"{w}\" can't name a value (letters, digits and _, not first a digit)")) }
@@ -5818,6 +7402,7 @@ fn read_test(c: &mut Cursor) -> Result<Test, String> {
             };
             Ok(Test::Quest { name, is })
         }
+        "step" => Ok(Test::Step { name: c.quoted("the quest's name")?, op: op(c)?, n: c.number("the step")? }),
         "alive" => Ok(Test::Alive { id: c.number("the spawner's or character's id")?, op: op(c)?, n: c.number("the number")? }),
         "hp" => {
             if c.peek_bare() == Some("hero") {
@@ -5874,8 +7459,29 @@ fn read_test(c: &mut Cursor) -> Result<Test, String> {
             };
             Ok(Test::Dig { id, is })
         }
+        "switch" => Ok(Test::Switch { id: c.number("the plate's, hit switch's or statue's id")?, on: c.on_off()? }),
+        "gate" => {
+            let id = c.number("the gate's id")?;
+            let open = match c.bare("open or shut")?.as_str() {
+                "open" => true,
+                "shut" => false,
+                w => return Err(format!("a gate test is gate ID open or gate ID shut, not \"{w}\"")),
+            };
+            Ok(Test::Gate { id, open })
+        }
+        "facing" => {
+            let id = c.number("the statue's id")?;
+            let degrees: i32 = c.number("the degrees (whole)")?;
+            Ok(Test::Facing { id, degrees: degrees.rem_euclid(360) })
+        }
+        // Part 54: which petpet the hero has.
+        "petpet" => match c.bare("none, any or a petpet's kind")?.as_str() {
+            "none" => Ok(Test::Petpet(None)),
+            "any" => Ok(Test::Petpet(Some(PET_ANY))),
+            w => w.parse::<u8>().ok().filter(|k| *k <= 9).map(|k| Test::Petpet(Some(k))).ok_or_else(|| format!("a petpet is none, any or a kind (a hero's is 0, 1, 3, 6 or 7), not \"{w}\"")),
+        },
         "players" => Ok(Test::Players { op: op(c)?, n: c.number("the number of players")? }),
-        w => Err(format!("\"{w}\" isn't a test (flag, value, item, money, quest, alive, hp, near, hero, chance, time, movie, clock, score, mote, dig or players)")),
+        w => Err(format!("\"{w}\" isn't a test (flag, value, item, money, quest, alive, hp, near, hero, chance, time, movie, clock, score, mote, dig, switch, gate, facing, petpet or players)")),
     }
 }
 
@@ -5910,6 +7516,9 @@ fn read_action(c: &mut Cursor) -> Result<Action, String> {
     match c.bare("an action")?.as_str() {
         "warp" => Ok(Action::Warp { pack: c.number("the pack")?, entry: c.number("the entry")? }),
         "go" => Ok(Action::Go { pack: c.number("the pack")?, point: c.number("the point")? }),
+        // Part 51: the trip with the game's fades, and the credits roll.
+        "exit" => Ok(Action::Exit { pack: c.number("the pack")?, point: c.number("the point")? }),
+        "credits" => Ok(Action::Credits),
         "text" => Ok(Action::Text(c.quoted("the text")?)),
         "say" => Ok(Action::Say { who: c.quoted("the speaker")?, text: c.quoted("the text")? }),
         "show" => Ok(Action::Show(c.number("the id")?)),
@@ -6039,7 +7648,8 @@ fn read_action(c: &mut Cursor) -> Result<Action, String> {
                 "stop" => ClockDo::Stop,
                 "go" => ClockDo::Go,
                 "off" => ClockDo::Off,
-                w => return Err(format!("a clock action is clock up [S], clock down S, clock stop, clock go or clock off, not \"{w}\"")),
+                "colour" | "color" => ClockDo::Colour([c.number("the red (0 to 255)")?, c.number("the green (0 to 255)")?, c.number("the blue (0 to 255)")?]),
+                w => return Err(format!("a clock action is clock up [S], clock down S, clock stop, clock go, clock colour R G B or clock off, not \"{w}\"")),
             };
             Ok(Action::Clock(d))
         }
@@ -6051,6 +7661,52 @@ fn read_action(c: &mut Cursor) -> Result<Action, String> {
                 w => return Err(format!("a game action is game ID start or game ID stop, not \"{w}\"")),
             };
             Ok(Action::Game { id, on })
+        }
+        // Part 50: the monster bar on a character, the user's words on the screen, words in a button-prompt slot.
+        "bar" => {
+            if c.peek_bare() == Some("off") {
+                c.at += 1;
+                return Ok(Action::Bar { id: None, name: None });
+            }
+            let id = c.number("the added character's id")?;
+            let name = match c.peek() {
+                Some(Word::Quoted(_)) => Some(c.quoted("the name")?),
+                _ => None,
+            };
+            Ok(Action::Bar { id: Some(id), name })
+        }
+        "message" => {
+            if c.peek_bare() == Some("off") {
+                c.at += 1;
+                return Ok(Action::Message { text: None, seconds: 0.0 });
+            }
+            let text = c.quoted("the words")?;
+            let seconds = if next_number(c) { c.float("the seconds")? } else { MESSAGE_SECONDS };
+            if !(MESSAGE_SECONDS_RANGE.0..=MESSAGE_SECONDS_RANGE.1).contains(&seconds) {
+                return Err(format!("a message shows for {} to {} seconds", MESSAGE_SECONDS_RANGE.0, MESSAGE_SECONDS_RANGE.1));
+            }
+            Ok(Action::Message { text: Some(text), seconds })
+        }
+        "prompt" => {
+            let w = c.bare("the button (l1, l2, r1, r2, square or cross)")?;
+            let Some(button) = PROMPT_BUTTONS.iter().position(|b| *b == w) else {
+                return Err(format!("a prompt's button is l1, l2, r1, r2, square or cross, not \"{w}\""));
+            };
+            if c.peek_bare() == Some("off") {
+                c.at += 1;
+                return Ok(Action::Prompt { button: button as u8, text: None, seconds: None });
+            }
+            let text = prompt_words(c)?;
+            let seconds = if next_number(c) {
+                let s = c.float("the seconds")?;
+                if !(PROMPT_SECONDS_RANGE.0..=PROMPT_SECONDS_RANGE.1).contains(&s) {
+                    return Err(format!("a prompt shows for {} to {} seconds (none: until it is taken off)", PROMPT_SECONDS_RANGE.0, PROMPT_SECONDS_RANGE.1));
+                }
+                Some(s)
+            } else {
+                None
+            };
+            Ok(Action::Prompt { button: button as u8, text: Some(text), seconds })
         }
         // Part 45: an added model's own clip, or a disc world's placed object's; a mover.
         "animate" => {
@@ -6111,6 +7767,73 @@ fn read_action(c: &mut Cursor) -> Result<Action, String> {
                 _ => Ok(Action::Map { world: None, dig: first }),
             }
         }
+        "block" => {
+            let id = c.number("the block's id")?;
+            let go = match c.bare("home, to, off or on")?.as_str() {
+                "home" => BlockDo::Home,
+                "to" => BlockDo::To(c.number("the point's id")?),
+                "off" => BlockDo::Off,
+                "on" => BlockDo::On,
+                w => return Err(format!("a block action is block ID home, block ID to POINT, block ID off or block ID on, not \"{w}\"")),
+            };
+            Ok(Action::Block { id, go })
+        }
+        "gate" => {
+            let id = c.number("the gate's id")?;
+            let go = match c.bare("open, shut or toggle")?.as_str() {
+                "open" => GateDo::Open,
+                "shut" => GateDo::Shut,
+                "toggle" => GateDo::Toggle,
+                w => return Err(format!("a gate action is gate ID open, gate ID shut or gate ID toggle, not \"{w}\"")),
+            };
+            let wait = c.peek_bare() == Some("wait");
+            if wait {
+                c.at += 1;
+            }
+            Ok(Action::Gate { id, go, wait })
+        }
+        "flip" => {
+            let id = c.number("the plate's or hit switch's id")?;
+            let on = match c.peek_bare() {
+                Some("on") => Some(true),
+                Some("off") => Some(false),
+                _ => None,
+            };
+            if matches!(c.peek_bare(), Some("on" | "off" | "toggle")) {
+                c.at += 1;
+            }
+            Ok(Action::Flip { id, on })
+        }
+        "turn" => {
+            let id = c.number("the statue's id")?;
+            let (to, degrees) = match c.peek_bare() {
+                Some("to") => {
+                    c.at += 1;
+                    (true, Some(c.float("the degrees")?))
+                }
+                Some("by") => {
+                    c.at += 1;
+                    (false, Some(c.float("the degrees")?))
+                }
+                _ => (false, None),
+            };
+            if degrees.is_some_and(|d| d.abs() > 3600.0) {
+                return Err("a statue turns -3600 to 3600 degrees".into());
+            }
+            let wait = c.peek_bare() == Some("wait");
+            if wait {
+                c.at += 1;
+            }
+            Ok(Action::Turn { id, to, degrees, wait })
+        }
+        "react" => {
+            let id = c.number("the reaction's id")?;
+            let wait = c.peek_bare() == Some("wait");
+            if wait {
+                c.at += 1;
+            }
+            Ok(Action::React { id, wait })
+        }
         "if" => {
             let mut tests = vec![read_test(c)?];
             while c.peek_bare() == Some("and") {
@@ -6132,6 +7855,20 @@ fn read_action(c: &mut Cursor) -> Result<Action, String> {
         "save" => Ok(Action::Save),
         "quest" => Ok(Action::Quest { name: c.quoted("the quest's name")?, text: c.quoted("the step")? }),
         "done" => Ok(Action::Done(c.quoted("the quest's name")?)),
+        "step" => {
+            let name = c.quoted("the quest's name")?;
+            let to = if c.peek_bare() == Some("next") {
+                c.at += 1;
+                None
+            } else {
+                let n: u32 = c.number("the step (or next)")?;
+                if !(1..=QUEST_STEPS + 1).contains(&n) {
+                    return Err(format!("a quest's steps are numbered 1 to {QUEST_STEPS}"));
+                }
+                Some(n)
+            };
+            Ok(Action::Step { name, to })
+        }
         "wait" => {
             let t = c.float("the seconds")?;
             if (0.0..=600.0).contains(&t) { Ok(Action::Wait(t)) } else { Err("wait 0 to 600 seconds".into()) }
@@ -7126,6 +8863,12 @@ pub enum Happening {
     Used { item: u32, instead: bool },
     /// A dig site's dig is over (part 48).
     Dug(u32),
+    /// The hero pressed Square in a `press` event's area, by the event's id (part 50).
+    Press(u32),
+    /// A puzzle piece changed (part 53; `Trigger::Switched`).
+    Switched { id: u32, on: bool },
+    /// A petpet of that kind joined the hero (part 54).
+    Petpet(u8),
 }
 
 /// The events of one world in play. An area event runs when the hero walks in (not again until he has left and
@@ -7222,6 +8965,9 @@ impl EventRun {
                 Trigger::Lost(t) => happened.contains(&Happening::Lost(t)) && !spent && ok(id, e),
                 Trigger::Used { item: t, instead: i } => happened.iter().any(|h| matches!(h, Happening::Used { item, instead } if *instead == i && t.is_none_or(|t| t == *item))) && !spent && ok(id, e),
                 Trigger::Dug(t) => happened.contains(&Happening::Dug(t)) && !spent && ok(id, e),
+                Trigger::Press(_) => happened.contains(&Happening::Press(id)) && !spent && ok(id, e),
+                Trigger::Switched { id: t, on } => happened.iter().any(|h| matches!(h, Happening::Switched { id: s, on: o } if *s == t && on.is_none_or(|w| w == *o))) && !spent && ok(id, e),
+                Trigger::Petpet(t) => happened.iter().any(|h| matches!(h, Happening::Petpet(k) if t.is_none_or(|t| t == *k))) && !spent && ok(id, e),
                 // Set off by the death hook (`died`), not here.
                 Trigger::Died { .. } => false,
                 // Run as he walks out of the area he was in (from the first step, or after he walked in); in co-op as any
@@ -7374,6 +9120,9 @@ pub struct Quest {
     /// Its step's text, as the last `quest` action gave it (with `{value}`s still in it).
     pub text: String,
     pub done: bool,
+    /// The step of a quest the level makes of steps (part 49; a `quest` line): 0 for a quest without steps, else its
+    /// step's number, and once done one more than its last.
+    pub step: u32,
 }
 
 /// What the events keep in a saved game: quest values, quests (in the order they were started) and the `once ever`
@@ -7397,6 +9146,8 @@ pub struct Progress {
     pub maps: std::collections::BTreeSet<(u32, u32)>,
     pub taken: std::collections::BTreeSet<(u32, u32)>,
     pub stats: std::collections::BTreeSet<(u32, u32)>,
+    /// A game the user's campaign began (part 51): its credits roll with the campaign's lines.
+    pub campaign: bool,
 }
 
 /// The first line of a progress file.
@@ -7404,7 +9155,7 @@ pub const PROGRESS_HEADER: &str = "neo-rs progress 1";
 
 impl Progress {
     pub fn is_empty(&self) -> bool {
-        self.values.is_empty() && self.quests.is_empty() && self.ran.is_empty() && self.world.is_none() && self.dead.is_empty() && self.sold.is_empty() && self.games.is_empty() && self.maps.is_empty() && self.taken.is_empty() && self.stats.is_empty()
+        self.values.is_empty() && self.quests.is_empty() && self.ran.is_empty() && self.world.is_none() && self.dead.is_empty() && self.sold.is_empty() && self.games.is_empty() && self.maps.is_empty() && self.taken.is_empty() && self.stats.is_empty() && !self.campaign
     }
 
     pub fn value(&self, name: &str) -> i32 {
@@ -7428,7 +9179,28 @@ impl Progress {
                 false
             }
             None => {
-                self.quests.push(Quest { name: name.to_string(), text: text.to_string(), done: false });
+                self.quests.push(Quest { name: name.to_string(), text: text.to_string(), done: false, step: 0 });
+                true
+            }
+        }
+    }
+
+    /// A quest's step as a `step` test reads it: 0 when it isn't started.
+    pub fn step(&self, name: &str) -> u32 {
+        self.quests.iter().find(|q| q.name == name).map_or(0, |q| q.step)
+    }
+
+    /// A quest made of steps (part 49) put on step `step` (`done`: finished, its step one more than its last), its
+    /// text emptied so the step's own shows. Returns whether it is new.
+    pub fn set_step(&mut self, name: &str, step: u32, done: bool) -> bool {
+        match self.quests.iter_mut().find(|q| q.name == name) {
+            Some(q) => {
+                (q.step, q.done) = (step, done);
+                q.text.clear();
+                false
+            }
+            None => {
+                self.quests.push(Quest { name: name.to_string(), text: String::new(), done, step });
                 true
             }
         }
@@ -7439,7 +9211,7 @@ impl Progress {
         match self.quests.iter_mut().find(|q| q.name == name) {
             Some(q) => !std::mem::replace(&mut q.done, true),
             None => {
-                self.quests.push(Quest { name: name.to_string(), text: String::new(), done: true });
+                self.quests.push(Quest { name: name.to_string(), text: String::new(), done: true, step: 0 });
                 true
             }
         }
@@ -7451,7 +9223,8 @@ impl Progress {
             let _ = writeln!(s, "value {name} {n}");
         }
         for q in &self.quests {
-            let _ = writeln!(s, "quest {} {} {}", quote(&q.name), if q.done { "done" } else { "active" }, quote(&q.text));
+            let step = if q.step > 0 { format!(" step {}", q.step) } else { String::new() };
+            let _ = writeln!(s, "quest {} {} {}{step}", quote(&q.name), if q.done { "done" } else { "active" }, quote(&q.text));
         }
         for (pack, id) in &self.ran {
             let _ = writeln!(s, "ran {pack} {id}");
@@ -7477,6 +9250,9 @@ impl Progress {
         if let Some((pack, at, yaw)) = self.world {
             let _ = writeln!(s, "world {pack} at {} {} {} turn {yaw}", at[0], at[1], at[2]);
         }
+        if self.campaign {
+            s.push_str("campaign\n");
+        }
     }
 
     fn read_line(&mut self, c: &mut Cursor, keyword: &str) -> Result<(), String> {
@@ -7494,8 +9270,14 @@ impl Progress {
                     w => return Err(format!("a saved quest is active or done, not \"{w}\"")),
                 };
                 let text = c.quoted("the step")?;
+                let step = if c.peek_bare() == Some("step") {
+                    c.at += 1;
+                    c.number("the step's number")?
+                } else {
+                    0
+                };
                 self.quests.retain(|q| q.name != name);
-                self.quests.push(Quest { name, text, done });
+                self.quests.push(Quest { name, text, done, step });
             }
             "ran" => {
                 self.ran.insert((c.number("the world")?, c.number("the event")?));
@@ -7531,6 +9313,7 @@ impl Progress {
                 }
                 self.world = Some((pack, at, c.float("the heading")?));
             }
+            "campaign" => self.campaign = true,
             w => return Err(format!("unknown line \"{w}\"")),
         }
         c.end()
@@ -7808,7 +9591,7 @@ pub fn push_out_sideways(p: &mut Vec3, boxes: &[BoxShape], r: f32, height: f32) 
 pub const USER_FLOOR_HALF: f32 = 600.0;
 
 /// The words that start a piece's line (`KIND ID ...`).
-pub const PIECE_WORDS: &[&str] = &["add", "solid", "event", "point", "path", "savepoint", "door", "chest", "breakable", "hill", "water", "camera", "cut", "boss", "lamp", "hazezone", "fall", "paint", "talk", "spawner", "shop", "hazard", "plants", "effect", "musiczone", "wheel", "trial", "find", "targets", "delivery", "ladder", "climbwall", "ledge", "grabline", "anchor", "mover", "dig"];
+pub const PIECE_WORDS: &[&str] = &["add", "solid", "event", "point", "path", "savepoint", "door", "chest", "breakable", "hill", "water", "camera", "cut", "boss", "lamp", "hazezone", "lightzone", "fall", "paint", "talk", "spawner", "shop", "hazard", "plants", "effect", "musiczone", "wheel", "trial", "find", "targets", "delivery", "ladder", "climbwall", "ledge", "grabline", "anchor", "mover", "block", "plate", "hitswitch", "statue", "gate", "reaction", "dig", "quest", "book", "sign", "mapicon", "shrine"];
 
 /// A problem `check` finds in a level's file: an error (the line can't be read, or the level won't work as written)
 /// or a warning (it works, but likely not as meant).
@@ -7863,6 +9646,7 @@ pub fn piece_word(p: &Piece) -> &'static str {
         Piece::Boss(_) => "boss",
         Piece::Lamp(_) => "lamp",
         Piece::HazeZone(_) => "hazezone",
+        Piece::LightZone(_) => "lightzone",
         Piece::Fall(_) => "fall",
         Piece::Paint(_) => "paint",
         Piece::Talk(_) => "talk",
@@ -7876,6 +9660,11 @@ pub fn piece_word(p: &Piece) -> &'static str {
         Piece::MusicZone(_) => "musiczone",
         Piece::Climb(x) => x.kind.word(),
         Piece::Mover(_) => "mover",
+        Piece::Quest(_) => "quest",
+        Piece::Book(_) => "book",
+        Piece::Sign(_) => "sign",
+        Piece::MapIcon(_) => "mapicon",
+        Piece::Puzzle(x) => x.kind.word(),
     }
 }
 
@@ -7910,6 +9699,18 @@ pub fn check(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>) {
     if let Some(b) = edits.level.as_ref().and_then(|l| l.base) {
         if !user_world {
             out.push(Problem { line: 1, error: true, message: format!("only one of the user's worlds is built on a disc world's land (base {b}); this is a world of the disc") });
+        }
+    }
+    // Part 52: the world's sun and ambient light and a disc world's sky are a user's world's settings.
+    if !user_world {
+        for word in ["sun", "ambient"] {
+            if let Some(k) = text.lines().position(|l| l.trim_start().starts_with(&format!("{word} "))) {
+                out.push(Problem { line: k + 1, error: false, message: format!("{word} is a setting of the user's own worlds: in a world of the disc it does nothing (a lightzone over the place lights it)") });
+            }
+        }
+        if let Some(p) = edits.level.as_ref().and_then(|l| sky_world(l.sky)) {
+            let line = text.lines().position(|l| l.trim_start().starts_with("sky ")).map_or(1, |k| k + 1);
+            out.push(Problem { line, error: false, message: format!("sky {p} is a setting of the user's own worlds: in a world of the disc it does nothing") });
         }
     }
     // Sculpted ground: only a flat world of the user's has it.
@@ -7951,6 +9752,62 @@ fn talk_named(edits: &Edits, out: &mut [Problem]) {
             }
         }
     }
+}
+
+/// Whether statue `id` can come to face `degrees` from its line's facing: its start and a whole number of its steps
+/// make it, or an event turns it to or by a number of degrees (true for a piece that isn't a statue: the checker says
+/// that).
+fn statue_faces(edits: &Edits, id: u32, degrees: f32) -> bool {
+    let Some(Piece::Puzzle(Puzzle { kind: PuzzleKind::Statue { start, step }, .. })) = edits.pieces.get(&id) else { return true };
+    let turned = edits.pieces.values().any(|p| match p {
+        Piece::Event(e) => e.actions.iter().any(|a| matches!(a, Action::Turn { id: t, degrees: Some(_), .. } if *t == id)),
+        Piece::Talk(t) => t.nodes.values().flat_map(|n| &n.actions).any(|a| matches!(a, Action::Turn { id: t, degrees: Some(_), .. } if *t == id)),
+        _ => false,
+    });
+    turned
+        || (0..720).any(|k| {
+            let r = (start + k as f32 * step - degrees).rem_euclid(360.0);
+            !(0.01..=359.99).contains(&r)
+        })
+}
+
+/// A puzzle piece's problems (part 53), each an error (true) or a warning.
+fn puzzle_problems(edits: &Edits, events: &[(u32, &Event)], id: u32, x: &Puzzle) -> Vec<(bool, String)> {
+    let kind = |t: u32| edits.pieces.get(&t).map(piece_word);
+    let is = |t: u32, want: &[&str]| kind(t).is_some_and(|k| want.contains(&k));
+    let what = |t: u32| kind(t).map_or_else(|| format!("there is no piece {t}"), |k| format!("piece {t} is {} {k}", if k.starts_with(['a', 'e', 'i', 'o', 'u']) { "an" } else { "a" }));
+    let word = x.kind.word();
+    let mut out = Vec::new();
+    for t in [x.model, x.other].into_iter().flatten() {
+        if matches!(x.kind, PuzzleKind::Reaction { .. }) {
+            if !is(t, &["model"]) {
+                out.push((true, format!("reaction {id} plays the clip of {t}, but {} (idle and react name added disc models)", what(t))));
+            }
+        } else if !is(t, &["model", "scenery"]) {
+            out.push((true, format!("{word} {id}'s look is {t}, but {} (model and on name an added model or scenery)", what(t))));
+        }
+    }
+    match &x.kind {
+        PuzzleKind::Gate { by, .. } => {
+            for &b in by {
+                if !is(b, &["plate", "hitswitch", "statue"]) {
+                    out.push((true, format!("gate {id} is opened by {b}, but {} (by names plates, hit switches and statues)", what(b))));
+                }
+            }
+            let acted = events.iter().flat_map(|(_, e)| &e.actions).any(|a| matches!(a, Action::Gate { id: t, .. } | Action::Mover { id: t, .. } if *t == id));
+            if by.is_empty() && !acted {
+                out.push((false, format!("gate {id} has no switches (by ID ...) and no event opens or shuts it, so it never moves (an action gate {id} open opens it)")));
+            }
+        }
+        PuzzleKind::Plate { by: Press::Blocks, .. } if !edits.pieces.values().any(|p| matches!(p, Piece::Puzzle(Puzzle { kind: PuzzleKind::Block { .. }, .. }))) => {
+            out.push((false, format!("plate {id} is pressed only by blocks, and the level has no block (add one: block ID at X Y Z)")));
+        }
+        PuzzleKind::Statue { .. } if !statue_faces(edits, id, 0.0) => {
+            out.push((false, format!("statue {id} never faces as its line puts it (its start and a whole number of its steps never make a whole turn), so it is never on")));
+        }
+        _ => {}
+    }
+    out
 }
 
 fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>) {
@@ -8041,7 +9898,21 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
     // Quests started and values set or added anywhere.
     let events: Vec<(u32, &Event)> =
         edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Event(e) = p { Some((id, e)) } else { None }).chain(talk_events.iter().map(|(id, e)| (*id, e))).collect();
-    let started: std::collections::BTreeSet<&str> = events.iter().flat_map(|(_, e)| &e.actions).filter_map(|a| if let Action::Quest { name, .. } = a { Some(name.as_str()) } else { None }).collect();
+    let started: std::collections::BTreeSet<&str> = events
+        .iter()
+        .flat_map(|(_, e)| &e.actions)
+        .filter_map(|a| match a {
+            Action::Quest { name, .. } | Action::Step { name, .. } => Some(name.as_str()),
+            _ => None,
+        })
+        .collect();
+    // The level's quests made of steps (part 49), by name (the first of a name).
+    let mut quests: BTreeMap<&str, (u32, &UserQuest)> = BTreeMap::new();
+    for (&id, p) in &edits.pieces {
+        if let Piece::Quest(q) = p {
+            quests.entry(q.name.as_str()).or_insert((id, q));
+        }
+    }
     let set: std::collections::BTreeSet<&str> =
         events.iter().flat_map(|(_, e)| &e.actions).filter_map(|a| if let Action::Set { name, .. } | Action::Add { name, .. } = a { Some(name.as_str()) } else { None }).collect();
     let point_ok = |p: u32, n: u32| p != pack || n == 0 || is(n, &["point"]);
@@ -8053,6 +9924,35 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
         if let Piece::Mover(m) = p {
             for &t in &m.things {
                 carried.entry(t).or_insert(id);
+            }
+        }
+    }
+    let mut quest_names: BTreeMap<&str, u32> = BTreeMap::new();
+    for (&id, p) in &edits.pieces {
+        let Piece::Quest(q) = p else { continue };
+        let name = q.name.as_str();
+        if let Some(first) = quest_names.insert(name, id) {
+            err(&mut out, id, format!("quest {id} has the name of quest {first} (\"{name}\"): each quest needs a name of its own"));
+        }
+        if q.steps.is_empty() {
+            warn(&mut out, id, format!("quest {id} has no steps, so the journal shows only its name (add: step {id} 1 \"What to do\")"));
+        }
+        if !started.contains(name) {
+            warn(&mut out, id, format!("quest {id} (\"{name}\") is never started (an action step \"{name}\" 1 starts it)"));
+        }
+        for (n, s) in &q.steps {
+            match s.marker {
+                Some(m) if !edits.pieces.contains_key(&m) => err(&mut out, id, format!("step {n} of quest {id} points to {m}, but there is no piece {m} (marker names a point or another piece of this level)")),
+                Some(m) if is(m, &["quest"]) => err(&mut out, id, format!("step {n} of quest {id} points to quest {m}, which has no place in the world (marker names a point or another piece of this level)")),
+                _ => {}
+            }
+            if s.text.trim().is_empty() {
+                warn(&mut out, id, format!("step {n} of quest {id} has no words, so the journal shows none for it"));
+            }
+            for v in s.text.split('{').skip(1).filter_map(|r| r.split_once('}')).map(|(v, _)| v) {
+                if value_name_ok(v) && !set.contains(v) && !TEXT_NAMES.contains(&v) {
+                    warn(&mut out, id, format!("step {n} of quest {id} shows {{{v}}}, a value no event sets (it shows 0)"));
+                }
             }
         }
     }
@@ -8078,6 +9978,9 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
                 } else {
                     err(&mut out, id, format!("event {id} waits for {t} to be bought, but {} (bought names an added item for sale or a shop)", what(t)))
                 }
+            }
+            Trigger::Switched { id: t, .. } if !is(t, &["plate", "hitswitch", "statue", "gate", "reaction"]) => {
+                err(&mut out, id, format!("event {id} waits for {t} to be switched, but {} (switched names a plate, hit switch, statue, gate or reaction)", what(t)))
             }
             Trigger::Used { item: Some(t), .. } if is_mote(t) => {
                 warn(&mut out, id, format!("event {id} waits for Mote {t} to be used, but a Mote is never used (it is equipped), so it never runs"))
@@ -8130,12 +10033,18 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
         }
         if let Trigger::Won(t) | Trigger::Lost(t) = e.trigger {
             if !is(t, &GAME_WORDS) {
-                err(&mut out, id, format!("event {id} waits for game {t} to end, but {} (won and lost name a wheel, trial, find, targets or delivery line)", what(t)));
+                err(&mut out, id, format!("event {id} waits for game {t} to end, but {} (won and lost name a wheel, trial, find, targets, delivery or shrine line)", what(t)));
             }
         }
         if let Trigger::Dug(t) = e.trigger {
             if !is(t, &["dig"]) {
                 err(&mut out, id, format!("event {id} waits for dig site {t} to be dug, but {} (dug names a dig line)", what(t)));
+            }
+        }
+        // Part 54: only wild petpets of kinds 0, 1, 3, 6 and 7 join (SPEC-0047 G1).
+        if let Trigger::Petpet(Some(k)) = e.trigger {
+            if !PET_KINDS.contains(&k) {
+                warn(&mut out, id, format!("event {id} waits for a kind {k} petpet to join, but none ever does (a hero's petpet is kind 0, 1, 3, 6 or 7)"));
             }
         }
         if matches!(e.trigger, Trigger::Area | Trigger::When | Trigger::Enters(_)) && e.tests.iter().any(|t| matches!(t, Test::Chance(_))) {
@@ -8144,11 +10053,23 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
         let inner = e.actions.iter().flat_map(|a| if let Action::If(t) = a { t.as_slice() } else { &[] });
         for t in e.tests.iter().chain(inner) {
             match t {
-                Test::Near { id: t, .. } if !is(*t, &["point", "model", "character", "item"]) => {
-                    err(&mut out, id, format!("event {id} tests how near the hero is to {t}, but {} (near names a point or an added model, character or item)", what(*t)))
+                Test::Near { id: t, .. } if !is(*t, &["point", "model", "character", "item", "block"]) => {
+                    err(&mut out, id, format!("event {id} tests how near the hero is to {t}, but {} (near names a point, a block or an added model, character or item)", what(*t)))
+                }
+                // Part 53.
+                Test::Switch { id: t, .. } if !is(*t, &["plate", "hitswitch", "statue"]) => {
+                    err(&mut out, id, format!("event {id} tests switch {t}, but {} (switch names a plate, hit switch or statue)", what(*t)))
+                }
+                Test::Gate { id: t, .. } if !is(*t, &["gate"]) => err(&mut out, id, format!("event {id} tests gate {t}, but {} (gate names a gate line)", what(*t))),
+                Test::Facing { id: t, .. } if !is(*t, &["statue"]) => err(&mut out, id, format!("event {id} tests which way {t} faces, but {} (facing names a statue)", what(*t))),
+                Test::Facing { id: t, degrees } if !statue_faces(&edits, *t, *degrees as f32) => {
+                    warn(&mut out, id, format!("event {id} tests whether statue {t} faces {degrees}, which its start and steps never make it face (Square turns it only its step at a time)"))
                 }
                 Test::Quest { name, .. } if !started.contains(name.as_str()) => {
                     warn(&mut out, id, format!("event {id} tests quest \"{name}\", which no event starts (an action quest \"{name}\" \"...\" starts it)"))
+                }
+                Test::Step { name, .. } if !started.contains(name.as_str()) => {
+                    warn(&mut out, id, format!("event {id} tests the step of quest \"{name}\", which no event starts (an action step \"{name}\" 1 starts it)"))
                 }
                 Test::Value { name, .. } if !set.contains(name.as_str()) => {
                     warn(&mut out, id, format!("event {id} tests value {name}, which no event sets or adds to (it stays 0)"))
@@ -8158,9 +10079,12 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
                 }
                 Test::Hp { id: t, .. } if !is(*t, &["character"]) => err(&mut out, id, format!("event {id} tests the health of {t}, but {} (hp names an added character)", what(*t))),
                 Test::Score { id: t, .. } if !is(*t, &GAME_WORDS) => {
-                    err(&mut out, id, format!("event {id} tests the score of {t}, but {} (score names a wheel, trial, find, targets or delivery line)", what(*t)))
+                    err(&mut out, id, format!("event {id} tests the score of {t}, but {} (score names a wheel, trial, find, targets, delivery or shrine line)", what(*t)))
                 }
                 Test::Dig { id: t, .. } if !is(*t, &["dig"]) => err(&mut out, id, format!("event {id} tests dig site {t}, but {} (dig names a dig line)", what(*t))),
+                Test::Petpet(Some(k)) if *k != PET_ANY && !PET_KINDS.contains(k) => {
+                    warn(&mut out, id, format!("event {id} tests for a kind {k} petpet, but the hero never has one (a hero's petpet is kind 0, 1, 3, 6 or 7), so it never holds"))
+                }
                 // Part 57: 1 to 4 play.
                 Test::Players { op, n } if !(1..=4).any(|k| op.holds(k, *n)) => {
                     warn(&mut out, id, format!("event {id} tests players {} {n}, which never holds (1 to 4 play)", op.word()))
@@ -8212,6 +10136,17 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
                 Action::Mover { id: t, wait: true, .. } if matches!(edits.pieces.get(t), Some(Piece::Mover(m)) if m.wraps()) => {
                     warn(&mut out, id, format!("event {id} waits for mover {t}, which goes round and never gets to an end (the next actions don't wait)"))
                 }
+                // Part 53: the puzzle pieces.
+                Action::Block { id: t, .. } if !is(*t, &["block"]) => err(&mut out, id, format!("event {id} moves block {t}, but {} (block names a block line)", what(*t))),
+                Action::Block { go: BlockDo::To(p), .. } if !is(*p, &["point"]) => {
+                    err(&mut out, id, format!("event {id} puts a block on point {p}, but {} (add a point line: point {p} at X Y Z)", what(*p)))
+                }
+                Action::Gate { id: t, .. } if !is(*t, &["gate"]) => err(&mut out, id, format!("event {id} opens or shuts gate {t}, but {} (gate names a gate line)", what(*t))),
+                Action::Flip { id: t, .. } if !is(*t, &["plate", "hitswitch"]) => {
+                    err(&mut out, id, format!("event {id} flips {t}, but {} (flip names a plate or hit switch; turn turns a statue)", what(*t)))
+                }
+                Action::Turn { id: t, .. } if !is(*t, &["statue"]) => err(&mut out, id, format!("event {id} turns {t}, but {} (turn names a statue)", what(*t))),
+                Action::React { id: t, .. } if !is(*t, &["reaction"]) => err(&mut out, id, format!("event {id} sets off {t}, but {} (react names a reaction line)", what(*t))),
                 Action::Walk { point, .. } | Action::Place { point, .. } | Action::Move { point, .. } if !is(*point, &["point"]) => {
                     err(&mut out, id, format!("event {id} sends someone to point {point}, but {} (add a point line: point {point} at X Y Z turn YAW 0 0)", what(*point)))
                 }
@@ -8231,11 +10166,15 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
                 Action::Shop { id: t, .. } if !is(*t, &["shop"]) => err(&mut out, id, format!("event {id} opens or shuts shop {t}, but {} (shop names a shop line)", what(*t))),
                 Action::Hazard { id: t, .. } if !is(*t, &["hazard"]) => err(&mut out, id, format!("event {id} switches hazard {t}, but {} (hazard names a hazard line)", what(*t))),
                 Action::Game { id: t, .. } if !is(*t, &GAME_WORDS) => {
-                    err(&mut out, id, format!("event {id} starts or stops game {t}, but {} (game names a wheel, trial, find, targets or delivery line)", what(*t)))
+                    err(&mut out, id, format!("event {id} starts or stops game {t}, but {} (game names a wheel, trial, find, targets, delivery or shrine line)", what(*t)))
                 }
                 Action::Map { world, dig } if world.is_none_or(|w| w == pack) && !is(*dig, &["dig"]) => {
                     err(&mut out, id, format!("event {id} gives the map of dig site {dig}, but {} (map names a dig line)", what(*dig)))
                 }
+                Action::Bar { id: Some(t), .. } if !is(*t, &["character", "boss"]) => {
+                    err(&mut out, id, format!("event {id} shows the monster bar for {t}, but {} (bar names an added character or a boss)", what(*t)))
+                }
+                Action::Bar { name: Some(n), .. } if n.chars().count() > 31 => warn(&mut out, id, format!("event {id}'s bar name has {} letters; the game's bar shows the first 31", n.chars().count())),
                 Action::Checkpoint(p) | Action::Drop(p) if !is(*p, &["point"]) => {
                     err(&mut out, id, format!("event {id} puts the hero's start or fall at point {p}, but {} (add a point line: point {p} at X Y Z turn YAW 0 0)", what(*p)))
                 }
@@ -8247,10 +10186,19 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
                 Action::Done(name) if !started.contains(name.as_str()) => {
                     warn(&mut out, id, format!("event {id} finishes quest \"{name}\", which no event starts"))
                 }
-                Action::Go { pack: p, point } if !point_ok(*p, *point) => {
+                Action::Step { name, .. } if !quests.contains_key(name.as_str()) => warn(
+                    &mut out,
+                    id,
+                    format!("event {id} moves quest \"{name}\" on a step, but no quest line of this level gives it steps (fine if another of the user's levels has its quest line; else add: quest ID \"{name}\" and its step lines)"),
+                ),
+                Action::Step { name, to: Some(n) } if quests.get(name.as_str()).is_some_and(|(_, q)| !q.steps.contains_key(n) && *n < q.done_step()) => {
+                    let q = quests[name.as_str()].0;
+                    warn(&mut out, id, format!("event {id} puts quest \"{name}\" on step {n}, but quest {q} has no step {n} (step \"{name}\" next goes on to the next)"))
+                }
+                Action::Go { pack: p, point } | Action::Exit { pack: p, point } if !point_ok(*p, *point) => {
                     err(&mut out, id, format!("event {id} goes to point {point} of this world, but {}", what(*point)))
                 }
-                Action::Text(t) | Action::Say { text: t, .. } | Action::Quest { text: t, .. } => {
+                Action::Text(t) | Action::Say { text: t, .. } | Action::Quest { text: t, .. } | Action::Message { text: Some(t), .. } | Action::Prompt { text: Some(t), .. } => {
                     for name in t.split('{').skip(1).filter_map(|r| r.split_once('}')).map(|(n, _)| n) {
                         if value_name_ok(name) && !set.contains(name) && !TEXT_NAMES.contains(&name) {
                             warn(&mut out, id, format!("event {id}'s text shows {{{name}}}, a value no event sets (it shows 0)"));
@@ -8411,6 +10359,19 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
                     }
                     GameKind::Delivery { from: Some(f), to, .. } if f == to => warn(&mut out, id, format!("delivery {id} goes from character {f} to itself")),
                     GameKind::Trial { finish: None, .. } if g.place.size.iter().any(|v| *v <= 0.01) => err(&mut out, id, format!("trial {id}'s gate has no size (give it \"size W H D\")")),
+                    // Part 54: the world's one Mortog zone, and the Mortogs to hold in it.
+                    GameKind::Shrine { need, .. } => {
+                        if let Some(o) = edits.pieces.iter().find(|(o, q)| **o != id && matches!(q, Piece::Game(x) if matches!(x.kind, GameKind::Shrine { .. }))).map(|(o, _)| *o).filter(|&o| o < id) {
+                            warn(&mut out, id, format!("shrine {id} and shrine {o} are in one world, which has one Mortog zone as the game's: the last one started takes it"));
+                        }
+                        if (g.place.size[0] - g.place.size[2]).abs() > 0.01 {
+                            warn(&mut out, id, format!("shrine {id}'s zone is a disc as wide as its area ({}), not its depth ({})", g.place.size[0], g.place.size[2]));
+                        }
+                        let mortogs = edits.pieces.values().filter(|q| matches!(q, Piece::Added(a) if matches!(a.thing, Thing::Character { region: MORTOG_REGION, .. }))).count();
+                        if mortogs > 0 && (mortogs as u32) < *need {
+                            warn(&mut out, id, format!("shrine {id} needs {need} Mortogs to hold, but the world has {mortogs} of package {MORTOG_REGION}, so it can't be won with them alone"));
+                        }
+                    }
                     _ => {}
                 }
                 let starts = events.iter().flat_map(|(_, e)| &e.actions).any(|a| *a == Action::Game { id, on: true });
@@ -8455,6 +10416,15 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
                     warn(&mut out, id, format!("anchor {id} is fired at with the Rope Gun (item {gun}), which nothing in this level gives: the hero has it only if the story gave it (an item, a chest or an event's give {gun} gives it here)"));
                 }
             }
+            Piece::Puzzle(x) => {
+                for (error, m) in puzzle_problems(&edits, &events, id, x) {
+                    if error {
+                        err(&mut out, id, m);
+                    } else {
+                        warn(&mut out, id, m);
+                    }
+                }
+            }
             Piece::Mover(m) => {
                 for &t in &m.things {
                     if !is(t, &["model", "scenery", "box", "ramp", "cylinder", "steps", "wall", "effect"]) {
@@ -8467,6 +10437,10 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
                 if m.off && !starts {
                     warn(&mut out, id, format!("mover {id} starts stopped and no event starts it, so it never moves (an action mover {id} start starts it)"));
                 }
+            }
+            Piece::Sign(s) if s.on.is_some_and(|m| !is(m, &["model", "scenery"])) => {
+                let m = s.on.unwrap_or(0);
+                err(&mut out, id, format!("sign {id} puts its words on {m}, but {} (on names an added model or scenery: a sign of the disc)", what(m)))
             }
             Piece::Effect(e) if e.off && !events.iter().flat_map(|(_, e)| &e.actions).any(|a| *a == Action::Effect { id, on: true }) => {
                 warn(&mut out, id, format!("effect {id} starts off and no event starts it, so it never plays (an action effect {id} start starts it)"))
@@ -8826,7 +10800,7 @@ cut 4 at 900 0 900 size 2 2 2
             let w = line.split_whitespace().next().unwrap_or("");
             assert!(has(w), "the guide has no `{w}`");
         }
-        for w in ["boss", "kit", "cut", "emerge", "box", "cylinder", "talk", "talk town", "pickup", "defeat", "locked", "broken", "enter", "when", "timer", "flag", "value", "item", "money", "quest", "once", "after", "camera own", "camera off", "walks", "solid box", "solid off", "invisible", "loop", "key", "base", "own", "node", "ask", "then", "emote", "hero", "town", "spawner", "cleared", "alive", "hp", "drop", "alarm", "stays", "waves", "rest", "every", "shop", "price", "stock", "keeper", "times", "bought", "animname", "look ID", "hazard", "died", "died spare", "deadly", "cycle", "swing", "knock", "musiczone", "music back", "music off", "sting", "bank", "stop", "wheel", "trial", "find", "targets", "delivery", "copy", "finish", "things", "spots", "hits", "won", "lost", "clock", "score", "used", "mote", "element", "ladder", "climbwall", "ceiling", "ledge", "grabline", "anchor", "climb ladder", "mover", "slide", "turn", "swing", "pause", "smooth", "animate", "animate object", "dig", "dug", "map", "taken", "players"] {
+        for w in ["boss", "kit", "cut", "emerge", "box", "cylinder", "talk", "talk town", "pickup", "defeat", "locked", "broken", "enter", "when", "timer", "flag", "value", "item", "money", "quest", "once", "after", "camera own", "camera off", "walks", "solid box", "solid off", "invisible", "loop", "key", "base", "own", "node", "ask", "then", "emote", "hero", "town", "spawner", "cleared", "alive", "hp", "drop", "alarm", "stays", "waves", "rest", "every", "shop", "price", "stock", "keeper", "times", "bought", "animname", "look ID", "hazard", "died", "died spare", "deadly", "cycle", "swing", "knock", "musiczone", "music back", "music off", "sting", "bank", "stop", "wheel", "trial", "find", "targets", "delivery", "copy", "finish", "things", "spots", "hits", "won", "lost", "clock", "score", "used", "mote", "element", "ladder", "climbwall", "ceiling", "ledge", "grabline", "anchor", "climb ladder", "mover", "slide", "turn", "swing", "pause", "smooth", "animate", "animate object", "block", "room", "plate", "hitswitch", "statue", "step", "gate", "seconds", "by", "reaction", "idle", "react", "switched", "switch", "facing", "flip", "lightzone", "sun", "ambient", "flow", "sky PACK", "dig", "dug", "map", "taken", "book", "sign", "reach", "press", "clock colour", "bar off", "message off", "mapicon", "touch", "exit", "credits", "campaign", "petpet", "shrine", "need", "players"] {
             assert!(has(w), "the guide has no `{w}`");
         }
         // Each kind of action once, read back: a new kind has to be numbered here (the match has them all), then
@@ -8847,6 +10821,7 @@ cut 4 at 900 0 900 size 2 2 2
             Action::Heal => 12,
             Action::Quest { .. } => 13,
             Action::Done(_) => 14,
+            Action::Step { .. } => 105,
             Action::Wait(_) => 15,
             Action::Save => 16,
             Action::Line { .. } => 17,
@@ -8898,10 +10873,21 @@ cut 4 at 900 0 900 size 2 2 2
             Action::Animate { .. } => 85,
             Action::Mover { .. } => 86,
             Action::Map { .. } => 100,
+            Action::Bar { .. } => 110,
+            Action::Message { .. } => 111,
+            Action::Prompt { .. } => 112,
+            Action::Exit { .. } => 115,
+            Action::Credits => 116,
+            Action::Block { .. } => 125,
+            Action::Gate { .. } => 126,
+            Action::Flip { .. } => 127,
+            Action::Turn { .. } => 128,
+            Action::React { .. } => 129,
         };
         let examples = [
             "warp 909 0", "go 909 0", "text \"a\"", "say \"a\" \"b\"", "show 1", "hide 1", "flag 1 on", "set a 1", "add a 1", "give 1 1", "take 1 1",
             "money 5", "heal", "quest \"a\" \"b\"", "done \"a\"", "wait 1", "save", "line 909 0", "camera 1 look", "glide 1 2", "camera off", "movie 1",
+            "step \"a\" next",
             "walk 1 2 wait", "place 1 2", "face hero 1", "sound 3 2", "haze 120 130 140 0.5", "move 1 2 1.5 wait", "ride 1 4 up 3 look", "timer clock 30 repeat", "counter coins \"Coins\" of 10", "anim 1 5 loop",
             "fight 1",
             "break 2",
@@ -8937,6 +10923,16 @@ cut 4 at 900 0 900 size 2 2 2
             "animate 4 play 2 wait",
             "mover 5 back wait",
             "map 5",
+            "bar 1 \"Big Gelert\"",
+            "message \"Fight!\" 3",
+            "prompt l1 \"Guard\" 10",
+            "exit 91001 2",
+            "credits",
+            "block 6 to 2",
+            "gate 7 open wait",
+            "flip 8 off",
+            "turn 9 by 90 wait",
+            "react 10 wait",
         ];
         let mut seen = std::collections::BTreeSet::new();
         for e in examples {
@@ -8947,6 +10943,202 @@ cut 4 at 900 0 900 size 2 2 2
             assert!(has(e.split(' ').next().unwrap_or("")), "the guide has no `{e}`");
         }
         assert_eq!(seen.len(), examples.len(), "an action is missing from the list, or two examples are one kind");
+    }
+
+    #[test]
+    fn user_quests_read_write_and_check() {
+        let text = "neo-rs level 1
+point 1 at 10 0 10
+add 2 item 98 at -5 0 5
+quest 3 \"The Lost Key\" about \"Wymond lost his key.\" reward money 100 reward item 12 at 0 2 0
+step 3 1 \"Find the key in the field\" marker 2 reward money 20
+step 3 2 \"Bring it to Wymond ({keys} found)\" marker 1 reward item 7 2 reward flag 742
+step 3 3 \"Talk to the guard\"
+quest 4 \"Errand\" side
+event 5 enter once do step \"The Lost Key\" 1
+event 6 pickup 2 if step \"The Lost Key\" = 1 do step \"The Lost Key\" next; add keys 1
+event 7 box at 10 0 10 size 4 4 4 if step \"The Lost Key\" >= 2 do step \"The Lost Key\" next; step \"The Lost Key\" 5; step \"Other\" next
+event 8 enter if step \"Errand\" > 0 do done \"Errand\"
+";
+        let (edits, errors) = Edits::parse(text);
+        assert!(errors.is_empty(), "{errors:?}");
+        let Some(Piece::Quest(q)) = edits.pieces.get(&3) else { panic!() };
+        assert_eq!((q.name.as_str(), q.side, q.about.as_str()), ("The Lost Key", false, "Wymond lost his key."));
+        assert_eq!(q.rewards, vec![Prize::Money(100), Prize::Item { id: 12, n: 1 }]);
+        assert_eq!(q.place.at, [0.0, 2.0, 0.0]);
+        assert_eq!(q.steps.len(), 3);
+        assert_eq!(q.steps[&2], QuestStep { text: "Bring it to Wymond ({keys} found)".into(), marker: Some(1), rewards: vec![Prize::Item { id: 7, n: 2 }, Prize::Flag(742)] });
+        assert_eq!((q.step_after(0), q.step_after(1), q.step_after(3), q.done_step()), (Some(1), Some(2), None, 4));
+        // Going from step 1 to done passes steps 1 to 3; from 2 to 3 only step 2.
+        assert_eq!(q.passed(1, 4), vec![Prize::Money(20), Prize::Item { id: 7, n: 2 }, Prize::Flag(742)]);
+        assert_eq!(q.passed(2, 3), vec![Prize::Item { id: 7, n: 2 }, Prize::Flag(742)]);
+        assert!(q.passed(3, 2).is_empty());
+        assert!(matches!(&edits.pieces[&4], Piece::Quest(q) if q.side && q.steps.is_empty()));
+        let Some(Piece::Event(e)) = edits.pieces.get(&6) else { panic!() };
+        assert_eq!(e.tests, vec![Test::Step { name: "The Lost Key".into(), op: Op::Eq, n: 1 }]);
+        assert_eq!(e.actions[0], Action::Step { name: "The Lost Key".into(), to: None });
+        // Written and read back the same.
+        let again = Edits::parse(&edits.write()).0;
+        assert_eq!(again, edits);
+        assert!(edits.write().contains("step 3 2 \"Bring it to Wymond ({keys} found)\" marker 1 reward item 7 2 reward flag 742\n"));
+        // The Inspector's settings line: the steps kept.
+        assert_eq!(look_settings(&edits.pieces[&3]).unwrap(), "\"The Lost Key\" about \"Wymond lost his key.\" reward money 100 reward item 12 1");
+        let Ok(Piece::Quest(n)) = with_look_settings(&edits.pieces[&3], "\"Lost Key\" side reward flag 5") else { panic!() };
+        assert_eq!((n.name.as_str(), n.side, n.rewards.clone(), n.steps.len(), n.place.at), ("Lost Key", true, vec![Prize::Flag(5)], 3, [0.0, 2.0, 0.0]));
+        assert_eq!(read_step_text("\"Go\" marker 1 reward money 5").unwrap(), QuestStep { text: "Go".into(), marker: Some(1), rewards: vec![Prize::Money(5)] });
+        assert!(read_step_text("\"Go\" reward gold 5").is_err());
+        // Lines that can't be read.
+        for (bad, says) in [("step 9 1 \"x\"", "no quest 9"), ("quest 9 \"\"", "some words"), ("quest 3 \"A\"\nstep 3 0 \"x\"", "numbered 1"), ("quest 3 \"A\"\nstep 3 1 \"x\"\nstep 3 1 \"y\"", "twice"), ("quest 3 \"A\" reward money 0", "1 NeoPoint")] {
+            let (_, errors) = Edits::parse(&format!("neo-rs level 1\n{bad}\n"));
+            assert!(errors.iter().any(|e| e.message.contains(says)), "{bad}: {errors:?}");
+        }
+        // The checker: a step past the last finishes (no word), a step the quest hasn't, a quest no level line makes, a
+        // value never set, a quest never started with no steps.
+        let (_, problems) = check(text, 91000, true);
+        let has = |w: &str| problems.iter().any(|p| p.message.contains(w));
+        assert!(has("{keys}") == false, "{problems:?}");
+        assert!(has("quest \"Other\" on a step, but no quest line"), "{problems:?}");
+        assert!(has("quest 4 has no steps"), "{problems:?}");
+        assert!(has("quest 4 (\"Errand\") is never started"), "{problems:?}");
+        assert!(!has("step 5"), "{problems:?}");
+        let (_, problems) = check("neo-rs level 1\nquest 1 \"A\"\nstep 1 1 \"Go {far}\" marker 9\nstep 1 3 \"x\" marker 1\nquest 2 \"A\"\nevent 3 enter do step \"A\" 2\n", 91000, true);
+        let has = |w: &str| problems.iter().any(|p| p.message.contains(w));
+        assert!(has("there is no piece 9"), "{problems:?}");
+        assert!(has("points to quest 1"), "{problems:?}");
+        assert!(has("the name of quest 1"), "{problems:?}");
+        assert!(has("{far}"), "{problems:?}");
+        assert!(has("has no step 2"), "{problems:?}");
+        // The flag browser's uses and notes.
+        let u = edits.uses();
+        assert_eq!(u.flags[&742], vec!["quest 3 step 2 gives it".to_string()]);
+        assert_eq!(u.values["keys"], vec!["quest 3 step 2 shows it".to_string(), "event 6 adds to it".to_string()]);
+        let notes = read_flag_notes("neo-rs flags 1\nflag 742 \"the key quest's end\"\nvalue keys \"keys found\"\nflag x \"bad\"\nflag 3 \" \"\n");
+        assert_eq!(notes.flags, BTreeMap::from([(742, "the key quest's end".to_string())]));
+        assert_eq!(notes.values, BTreeMap::from([("keys".to_string(), "keys found".to_string())]));
+        assert_eq!(read_flag_notes(&flag_notes_text(&notes)), notes);
+        // A saved game keeps a quest's step.
+        let mut p = Progress::default();
+        assert!(p.set_step("The Lost Key", 2, false));
+        assert!(!p.set_step("The Lost Key", 4, true));
+        assert_eq!((p.step("The Lost Key"), p.quest("The Lost Key"), p.step("None")), (4, QuestIs::Done, 0));
+        p.set_quest("Plain", "Walk");
+        let saved = Progress::write_slots(&[(1, p.clone())]);
+        assert!(saved.contains("quest \"The Lost Key\" done \"\" step 4\n") && saved.contains("quest \"Plain\" active \"Walk\"\n"), "{saved}");
+        assert_eq!(Progress::parse_slots(&saved).0, vec![(1, p)]);
+        // The guide has the words.
+        let guide = include_str!("../../../docs/LEVEL-AI.md");
+        for w in ["`quest ID", "`step QUEST", "`step \"NAME\" N", "`step \"NAME\" OP N", "`side`", "`about", "`reward", "`marker", "flags.txt"] {
+            assert!(guide.contains(w), "the guide has no {w}");
+        }
+    }
+
+    #[test]
+    fn hud_signs_and_books_read_write_and_check() {
+        let text = "neo-rs level 1
+add 1 character 754 0 at 0 0 10
+add 2 model 1023 5 at 4 0 4
+book 3 12 at 0 0 6
+book 4 88 at 5 0 6 size 3 2 3
+sign 5 \"To the mill\\nThis way\" at -4 0 2 turn 90 0 0
+sign 6 \"Ye olde shoppe\" on 2 reach 4 at 4 0 4 size 2 2 2
+event 7 press \"Pull\" box at 0 0 -6 size 2 3 2 once do bar 1 \"Big Gelert\"; message \"Fight!\" 3; prompt l1 \"Guard\" 10; clock colour 200 40 40
+event 8 press \"Push the lever\" cylinder at 0 0 -10 size 3 3 3 do bar off; message off; prompt l1 off; prompt cross \"Back\"; message \"{money} NP\"
+event 9 enter do bar 2; message \"{gold}\"
+sign 10 \"x\" on 1 at 0 0 0
+event 11 enter do bar 1 \"A name that is much longer than thirty-one letters\"
+";
+        let (e, errors) = Edits::parse(text);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(e.pieces[&3], Piece::Book(BookStation { place: Place { at: [0.0, 0.0, 6.0], turn: [0.0; 3], size: BOOK_SIZE }, book: 12 }));
+        assert!(matches!(&e.pieces[&4], Piece::Book(b) if b.book == 88 && b.place.size == [3.0, 2.0, 3.0]));
+        let Piece::Sign(s) = &e.pieces[&5] else { panic!() };
+        assert_eq!((s.text.as_str(), s.on, s.reach, s.place.turn[0], s.place.size), ("To the mill\nThis way", None, SIGN_REACH, 90.0, [1.0; 3]));
+        assert!(matches!(&e.pieces[&6], Piece::Sign(s) if s.on == Some(2) && s.reach == 4.0 && s.place.size == [2.0; 3]));
+        let ev = |id: u32| match &e.pieces[&id] {
+            Piece::Event(x) => x.clone(),
+            _ => panic!(),
+        };
+        assert_eq!((ev(7).trigger, ev(7).shape, ev(7).place.size), (Trigger::Press("Pull".into()), Shape::Box, [2.0, 3.0, 2.0]));
+        assert!(ev(7).trigger.has_area());
+        assert_eq!(
+            ev(7).actions,
+            vec![
+                Action::Bar { id: Some(1), name: Some("Big Gelert".into()) },
+                Action::Message { text: Some("Fight!".into()), seconds: 3.0 },
+                Action::Prompt { button: 0, text: Some("Guard".into()), seconds: Some(10.0) },
+                Action::Clock(ClockDo::Colour([200, 40, 40])),
+            ]
+        );
+        assert_eq!(
+            ev(8).actions,
+            vec![
+                Action::Bar { id: None, name: None },
+                Action::Message { text: None, seconds: 0.0 },
+                Action::Prompt { button: 0, text: None, seconds: None },
+                Action::Prompt { button: 5, text: Some("Back".into()), seconds: None },
+                Action::Message { text: Some("{money} NP".into()), seconds: MESSAGE_SECONDS },
+            ]
+        );
+        assert_eq!(ev(8).shape, Shape::Cylinder);
+        // Written back the same, and read again the same.
+        let w = e.write();
+        let again = Edits::parse(&w).0;
+        assert_eq!(again.pieces, e.pieces);
+        for line in [
+            "book 3 12 at 0 0 6 size 2 3 2\n",
+            "sign 5 \"To the mill\\nThis way\" at -4 0 2 turn 90 0 0\n",
+            "sign 6 \"Ye olde shoppe\" on 2 reach 4 at 4 0 4 size 2 2 2\n",
+            "event 7 press \"Pull\" box at 0 0 -6 size 2 3 2 once do bar 1 \"Big Gelert\"; message \"Fight!\" 3; prompt l1 \"Guard\" 10; clock colour 200 40 40\n",
+            "do bar off; message off; prompt l1 off; prompt cross \"Back\"; message \"{money} NP\"\n",
+        ] {
+            assert!(w.contains(line), "{line}\n{w}");
+        }
+        // A book station is the game's kind-3 cylinder with flag word 0x0040 (SPEC-0035 6.1).
+        let Piece::Book(b) = &e.pieces[&4] else { panic!() };
+        let v = b.volume();
+        assert!(crate::book::is_station(v.kind, v.flags));
+        assert!(v.touches([5.0 + 2.4, 0.0, 6.0]) && !v.touches([5.0 + 2.6, 0.0, 6.0]));
+        // The Inspector's settings.
+        assert_eq!(look_settings(&e.pieces[&4]).as_deref(), Some("88"));
+        assert_eq!(look_settings(&e.pieces[&6]).as_deref(), Some("\"Ye olde shoppe\" on 2 reach 4"));
+        let Ok(Piece::Sign(x)) = with_look_settings(&e.pieces[&6], "\"Closed\" reach 2") else { panic!() };
+        assert_eq!((x.text.as_str(), x.on, x.reach, x.place), ("Closed", None, 2.0, e.pieces[&6].place()));
+        let Ok(Piece::Book(x)) = with_look_settings(&e.pieces[&4], "7") else { panic!() };
+        assert_eq!((x.book, x.place), (7, e.pieces[&4].place()));
+        // A sign is examined within its reach across and SIGN_UP up or down.
+        let Piece::Sign(s) = &e.pieces[&5] else { panic!() };
+        assert_eq!(s.near(Vec3::from([-4.0, 1.0, 4.5])), Some(2.5));
+        assert_eq!(s.near(Vec3::from([-4.0, 0.0, 5.5])), None);
+        assert_eq!(s.near(Vec3::from([-4.0, 3.5, 2.0])), None);
+        // The checker: bar names a character or boss, a sign's on a model or scenery, a bar name over 31 letters.
+        let (_, problems) = check(text, 91000, true);
+        let said = |p: &str| problems.iter().any(|q| q.message.contains(p));
+        assert!(said("event 9 shows the monster bar for 2, but piece 2 is a model"), "{problems:?}");
+        assert!(said("sign 10 puts its words on 1, but piece 1 is a character"), "{problems:?}");
+        assert!(said("event 11's bar name has 50 letters"), "{problems:?}");
+        assert!(said("event 9's text shows {gold}"), "{problems:?}");
+        assert!(!problems.iter().any(|q| q.message.starts_with("event 7") || q.message.starts_with("event 8") || q.message.starts_with("sign 5") || q.message.starts_with("sign 6")), "{problems:?}");
+        assert_eq!((piece_word(&e.pieces[&3]), piece_word(&e.pieces[&5])), ("book", "sign"));
+        // Wrong words.
+        for bad in [
+            "book 1 0",
+            "book 1 89",
+            "book 1",
+            "sign 1 \"\"",
+            "sign 1 \"a\" reach 0",
+            "sign 1 words",
+            "event 1 press \"\" box",
+            "event 1 press \"a\" ramp",
+            "event 1 press box",
+            "event 1 enter do prompt x \"a\"",
+            "event 1 enter do prompt l1",
+            "event 1 enter do message \"a\" 100",
+            "event 1 enter do clock colour 300 0 0",
+            "event 1 enter do bar",
+        ] {
+            let (_, errors) = Edits::parse(&format!("neo-rs level 1\n{bad}\n"));
+            assert!(!errors.is_empty(), "{bad}");
+        }
     }
 
     #[test]
@@ -9101,6 +11293,71 @@ add 1 item 175
         let (slots, errors) = Progress::parse_slots(&Progress::write_slots(&[(9, pr.clone())]));
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(slots, vec![(9, pr)]);
+    }
+
+    #[test]
+    fn petpets_and_shrines_read_write_and_check() {
+        let text = "neo-rs level 1
+start at 0 0 0
+add 1 character 534 0 at 0 0 12
+add 2 character 539 0 at 4 0 20
+add 3 character 539 0 at -4 0 20
+shrine 4 need 2 hold 20 25 at 0 0 24
+event 5 petpet do set fed 1
+event 6 petpet 0 if petpet 0 and petpet any do text \"A petpet\"
+event 7 when once if petpet none do set none 1
+event 8 won 4 if score 4 >= 2 do set shrine 1
+";
+        let (e, errors) = Edits::parse(text);
+        assert!(errors.is_empty(), "{errors:?}");
+        let ev = |id: u32| match &e.pieces[&id] {
+            Piece::Event(x) => x.clone(),
+            _ => panic!(),
+        };
+        assert_eq!(ev(5).trigger, Trigger::Petpet(None));
+        assert_eq!(ev(6).trigger, Trigger::Petpet(Some(0)));
+        assert_eq!(ev(6).tests, vec![Test::Petpet(Some(0)), Test::Petpet(Some(PET_ANY))]);
+        assert_eq!(ev(7).tests, vec![Test::Petpet(None)]);
+        let Piece::Game(g) = &e.pieces[&4] else { panic!() };
+        assert_eq!(g.kind, GameKind::Shrine { need: 2, hold: (20.0, 25.0) });
+        assert_eq!((g.place.at, g.place.size, g.off), ([0.0, 0.0, 24.0], SHRINE_SIZE, false));
+        let (centre, l) = GameKind::shrine_zone(&g.place);
+        assert_eq!(centre, [0.0, 0.0, 24.0]);
+        assert!((l - 27.04).abs() < 1e-3, "{l}");
+        assert_eq!(piece_word(&e.pieces[&4]), "shrine");
+        assert_eq!(look_settings(&e.pieces[&4]).as_deref(), Some("need 2 hold 20 25"));
+        let Ok(Piece::Game(x)) = with_look_settings(&e.pieces[&4], "off") else { panic!() };
+        assert_eq!((x.kind, x.off, x.place.at), (GameKind::Shrine { need: SHRINE_NEED, hold: SHRINE_HOLD }, true, [0.0, 0.0, 24.0]));
+        // Written back the same, and read again the same.
+        let w = e.write();
+        assert_eq!(Edits::parse(&w).0.pieces, e.pieces, "{w}");
+        for line in ["shrine 4 need 2 hold 20 25 at 0 0 24 size 10.4 4 10.4\n", "event 5 petpet do", "event 6 petpet 0 if petpet 0 and petpet any do", "if petpet none do"] {
+            assert!(w.contains(line), "{line}{w}");
+        }
+        for bad in ["event 1 enter if petpet do heal", "event 1 enter if petpet some do heal", "event 1 enter if petpet 12 do heal", "event 1 petpet 10 do heal", "shrine 1 need 0", "shrine 1 need 21", "shrine 1 hold 30 20", "shrine 1 hold 0 5"] {
+            assert!(!Edits::parse(&format!("neo-rs level 1\n{bad}\n")).1.is_empty(), "{bad}");
+        }
+        let (_, problems) = check(text, 91000, true);
+        assert!(problems.is_empty(), "{problems:?}");
+        let (_, problems) = check("neo-rs level 1\nadd 1 character 539 0\nshrine 2\nshrine 3 off size 8 4 6\nevent 4 petpet 2 if petpet 8 do heal\nevent 5 won 3 do heal\n", 91000, true);
+        let said = |p: &str| problems.iter().any(|q| q.message.contains(p));
+        assert!(said("event 4 waits for a kind 2 petpet to join, but none ever does"), "{problems:?}");
+        assert!(said("event 4 tests for a kind 8 petpet, but the hero never has one"), "{problems:?}");
+        assert!(said("shrine 3 and shrine 2 are in one world"), "{problems:?}");
+        assert!(!said("shrine 2 and shrine 3"), "{problems:?}");
+        assert!(said("shrine 3's zone is a disc as wide as its area (8), not its depth (6)"), "{problems:?}");
+        assert!(said("shrine 2 needs 4 Mortogs to hold, but the world has 1 of package 539"), "{problems:?}");
+        assert!(said("shrine 3 starts only by an action"), "{problems:?}");
+        // Copied and pasted, the events follow the shrine's new id.
+        let mut copied = crate::prefab::Copied { from: 91000, ..Default::default() };
+        for id in [4, 8] {
+            copied.pieces.insert(id, e.pieces[&id].clone());
+        }
+        let mut into = Edits::default();
+        into.pieces.insert(4, Piece::Point(Point { place: Place::default(), sound: None }));
+        let ids = copied.paste(&mut into, 91002, [0.0; 3]);
+        assert_eq!(ids, vec![5, 6]);
+        assert!(matches!(&into.pieces[&6], Piece::Event(x) if x.trigger == Trigger::Won(5) && x.tests == vec![Test::Score { id: 5, op: Op::Ge, n: 2 }]), "{:?}", into.pieces[&6]);
     }
 
     #[test]
@@ -9572,7 +11829,7 @@ add 4 scenery 934 near 1 2 5 at 0 0 0 solid box
         assert_eq!(e.pieces[&7], Piece::Save(SavePoint { place: Place { at: [3.0, 0.0, 3.0], ..Place::default() } }));
         assert_eq!(
             e.pieces[&8],
-            Piece::Door(Door { place: Place { at: [0.0, 0.0, 12.0], turn: [90.0, 0.0, 0.0], size: [3.0, 4.0, 1.0] }, to: Action::Go { pack: 91001, point: 2 }, exit: true })
+            Piece::Door(Door { place: Place { at: [0.0, 0.0, 12.0], turn: [90.0, 0.0, 0.0], size: [3.0, 4.0, 1.0] }, to: Action::Go { pack: 91001, point: 2 }, exit: true, touch: false })
         );
         assert!(matches!(&e.pieces[&11], Piece::Door(d) if d.to == Action::Warp { pack: 951, entry: 0 } && !d.exit));
         assert_eq!(
@@ -9639,7 +11896,7 @@ add 4 scenery 934 near 1 2 5 at 0 0 0 solid box
         let [x0, z0, x1, z1] = long.bounds();
         assert!((x0 + 1.0).abs() < 1e-4 && (x1 - 1.0).abs() < 1e-4 && (z0 + 10.0).abs() < 1e-4 && (z1 - 10.0).abs() < 1e-4);
         // Water covers its turned rectangle.
-        let w = Water { look: None, place: Place { at: [0.0; 3], turn: [90.0, 0.0, 0.0], size: [20.0, 1.0, 2.0] }, deep: true, back: None };
+        let w = Water { look: None, place: Place { at: [0.0; 3], turn: [90.0, 0.0, 0.0], size: [20.0, 1.0, 2.0] }, deep: true, back: None, flow: None };
         assert!(w.covers(0.5, 9.0) && !w.covers(9.0, 0.5));
     }
 
@@ -9927,7 +12184,7 @@ event 11 enter once do flag 742 on
         assert_eq!(errors, vec![]);
         assert_eq!(again, e);
         // Out-of-range settings are reported.
-        let (_, errors) = Edits::parse("neo-rs level 1\nground lava\nsky 9\n");
+        let (_, errors) = Edits::parse("neo-rs level 1\nground lava\nsky 0\n");
         assert_eq!(errors.len(), 2, "{errors:?}");
     }
 
@@ -9947,11 +12204,13 @@ event 11 enter once do flag 742 on
                     && e.tests.iter().all(|t| match t {
                         Test::Value { name, op, n } => op.holds(p.value(name), *n),
                         Test::Quest { name, is } => p.quest(name) == *is,
+                        Test::Step { name, op, n } => op.holds(p.step(name) as i32, *n),
                         Test::Item { op, n, .. } => op.holds(0, *n),
                         Test::Money { op, n } => op.holds(10, *n),
                         Test::Flag { .. } => true,
                         Test::Alive { op, n, .. } | Test::Hp { op, n, .. } => op.holds(0, *n),
-                        Test::HeroHp { .. } | Test::Near { .. } | Test::Hero(_) | Test::Chance(_) | Test::Time { .. } | Test::Movie { .. } | Test::Clock { .. } | Test::Score { .. } | Test::Mote { .. } | Test::Dig { .. } | Test::Players { .. } => true,
+                        Test::HeroHp { .. } | Test::Near { .. } | Test::Hero(_) | Test::Chance(_) | Test::Time { .. } | Test::Movie { .. } | Test::Clock { .. } | Test::Score { .. } | Test::Mote { .. } | Test::Dig { .. } | Test::Petpet(_) | Test::Players { .. } => true,
+                        Test::Switch { .. } | Test::Gate { .. } | Test::Facing { .. } => true,
                     })
             }
         };
@@ -10966,9 +13225,190 @@ event 8 box at 0 0 5 size 2 2 2 do show 1; hide 2
     #[test]
     fn the_ai_guide_has_the_looks_pieces() {
         let guide = include_str!("../../../docs/LEVEL-AI.md");
-        for w in ["lamp", "hazezone", "fall"] {
+        for w in ["lamp", "hazezone", "lightzone", "fall"] {
             assert!(guide.contains(&format!("`{w} ")), "the guide has no `{w}`");
         }
+    }
+}
+
+/// Part 52 (docs/EDITOR-ROADMAP.md): skies, the sun, the ambient, light zones and flowing water.
+#[cfg(test)]
+mod light_tests {
+    use super::*;
+
+    const LIGHTS: &str = "neo-rs level 1
+name \"Dusk\"
+ground grass
+sky 1300
+sun 30 40 colour 255 200 150 strength 0.4
+ambient 40 40 60
+start at 0 0 0
+water 1 wade flow 2.5 90 at 0 0 20 size 10 1 10
+water 2 deep back 0 look 772 flow 4 at 20 0 0 size 10 1 10
+water 3 wade at -20 0 0 size 4 1 4
+lightzone 4 sun 0 90 ambient 20 20 30 light 1077 fade 8 at 0 0 40 turn 30 0 0 size 10 6 10
+lightzone 5 ambient 200 100 100 at 0 0 -40 size 4 4 4
+";
+
+    fn near(a: [f32; 3], b: [f32; 3]) -> bool {
+        (0..3).all(|k| (a[k] - b[k]).abs() < 1e-3)
+    }
+
+    #[test]
+    fn skies_suns_light_zones_and_flows_read_and_write() {
+        let (e, errors) = Edits::parse(LIGHTS);
+        assert!(errors.is_empty(), "{errors:?}");
+        let l = e.level.as_ref().unwrap();
+        assert_eq!((l.sky, sky_world(l.sky), sky_world(3)), (1300, Some(1300), None));
+        assert_eq!(l.sun, Some(Sun { yaw: 30.0, pitch: 40.0, colour: [255, 200, 150], strength: 0.4 }));
+        assert_eq!(l.ambient, Some([40, 40, 60]));
+        assert!(matches!(&e.pieces[&1], Piece::Water(w) if w.flow == Some(Flow { speed: 2.5, turn: 90.0 }) && w.look.is_none()));
+        assert!(matches!(&e.pieces[&2], Piece::Water(w) if w.flow == Some(Flow { speed: 4.0, turn: 0.0 }) && w.look == Some(772) && w.deep));
+        assert!(matches!(&e.pieces[&3], Piece::Water(w) if w.flow.is_none()));
+        let Piece::LightZone(z) = e.pieces[&4] else { panic!() };
+        assert_eq!((z.sun, z.ambient, z.sets, z.fade), (Some(Sun { yaw: 0.0, pitch: 90.0, colour: SUN_COLOUR, strength: SUN_STRENGTH }), Some([20, 20, 30]), Some(1077), 8.0));
+        assert!(matches!(&e.pieces[&5], Piece::LightZone(z) if z.sun.is_none() && z.sets.is_none() && z.fade == LIGHT_FADE));
+        // Written and read back, the same.
+        let text = e.write();
+        assert!(text.contains("\nsky 1300\nsun 30 40 colour 255 200 150 strength 0.4\nambient 40 40 60\n"), "{text}");
+        assert!(text.contains("water 1 wade flow 2.5 90 at 0 0 20"), "{text}");
+        assert!(text.contains("lightzone 4 sun 0 90 ambient 20 20 30 light 1077 fade 8 at 0 0 40 turn 30 0 0 size 10 6 10\n"), "{text}");
+        let (again, errors) = Edits::parse(&text);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(again, e);
+        // What the Inspector shows and types.
+        assert_eq!(look_settings(&e.pieces[&5]).as_deref(), Some("ambient 200 100 100"));
+        let p = with_look_settings(&e.pieces[&5], "sun 90 45 strength 1 fade 0").unwrap();
+        assert!(matches!(p, Piece::LightZone(z) if z.sun.is_some_and(|s| s.strength == 1.0) && z.ambient.is_none() && z.fade == 0.0 && z.place == e.pieces[&5].place()));
+        assert!(with_look_settings(&e.pieces[&5], "fade 3").is_err());
+    }
+
+    #[test]
+    fn bad_light_lines_are_errors() {
+        for bad in [
+            "lightzone 1 fade 5 at 0 0 0 size 2 2 2",
+            "lightzone 1 ambient 300 0 0 size 2 2 2",
+            "lightzone 1 sun 0 45 fade 200 size 2 2 2",
+            "sun 0 100",
+            "sun 0 45 strength 3",
+            "sun 0",
+            "ambient 1 2",
+            "sky 0",
+            "water 1 wade flow 60 at 0 0 0",
+            "water 1 wade flow 2 400 at 0 0 0",
+        ] {
+            let (_, errors) = Edits::parse(&format!("neo-rs level 1\n{bad}\n"));
+            assert_eq!(errors.len(), 1, "{bad}: {errors:?}");
+        }
+        // The sun and the ambient are the user's worlds' own settings.
+        let (_, problems) = check("neo-rs level 1\nsun 0 45\nambient 9 9 9\n", 909, false);
+        assert_eq!(problems.iter().filter(|p| !p.error && p.message.contains("setting of the user's own worlds")).count(), 2, "{problems:?}");
+        let (_, problems) = check("neo-rs level 1\nname \"A\"\nsun 0 45\nambient 9 9 9\nstart at 0 0 0\n", 91000, true);
+        assert!(problems.is_empty(), "{problems:?}");
+    }
+
+    #[test]
+    fn suns_shine_down_their_way() {
+        let s = |yaw: f32, pitch: f32| Sun { yaw, pitch, colour: SUN_COLOUR, strength: SUN_STRENGTH }.travel();
+        assert!(near(s(0.0, 90.0), [0.0, -1.0, 0.0]));
+        assert!(near(s(0.0, 0.0), [0.0, 0.0, 1.0]));
+        assert!(near(s(90.0, 0.0), [1.0, 0.0, 0.0]));
+        let d = s(0.0, 30.0);
+        assert!(near(d, [0.0, -0.5, 0.75f32.sqrt()]), "{d:?}");
+        let e = Sun { yaw: 0.0, pitch: 90.0, colour: [255, 128, 0], strength: 0.5 }.entry();
+        assert_eq!((e.kind, e.flag, e.zone, e.strength, e.colour), (2, 1, LAMP_ZONE, 0.5, [255.0, 128.0, 0.0, 0.0]));
+    }
+
+    #[test]
+    fn the_ground_takes_the_lit_vertex_arithmetic() {
+        assert_eq!(Lighting::of(None, None), None);
+        // A sun alone: an ambient of 64, and the default sun (255 x 0.25) on a face toward it.
+        let noon = Sun { yaw: 0.0, pitch: 90.0, colour: SUN_COLOUR, strength: SUN_STRENGTH };
+        let l = Lighting::of(Some(noon), None).unwrap();
+        assert!(near(l.at([0.0, 1.0, 0.0]), [127.75; 3]));
+        assert!(near(l.at([0.0, -1.0, 0.0]), [64.0; 3]));
+        assert!(near(l.at([1.0, 0.0, 0.0]), [64.0; 3]));
+        // A face half turned to it takes half.
+        let n = [0.0, 0.5f32.sqrt(), 0.5f32.sqrt()];
+        assert!((l.at(n)[0] - (64.0 + 63.75 * 0.5f32.sqrt())).abs() < 1e-3);
+        // Lit on both sides, a face turned away takes it too.
+        assert!(near(l.at_either([0.0, -1.0, 0.0]), [127.75; 3]));
+        // An ambient alone: every face alike.
+        let a = Lighting::of(None, Some([30, 60, 90])).unwrap();
+        assert!(near(a.at([0.0, 1.0, 0.0]), [30.0, 60.0, 90.0]) && a.sun.is_none());
+    }
+
+    #[test]
+    fn light_zones_are_laid_over_the_world() {
+        let place = Place { at: [0.0; 3], turn: [0.0; 3], size: [10.0, 4.0, 10.0] };
+        let dark = LightZone { place, sun: None, ambient: Some([32, 32, 32]), sets: None, fade: 11.0 };
+        // Inside, the zone's; 6 past its side (g = 6: half way along a fade of 11), half way; past the fade, the world's
+        // or nothing.
+        assert!(near(light_at(None, &[dark], [0.0, 1.0, 0.0]).unwrap().ambient, [32.0; 3]));
+        assert!(near(light_at(None, &[dark], [11.0, 1.0, 0.0]).unwrap().ambient, [80.0; 3]));
+        assert_eq!(light_at(None, &[dark], [20.0, 1.0, 0.0]), None);
+        let world = Lighting::of(None, Some([100, 100, 100]));
+        assert_eq!(light_at(world, &[dark], [20.0, 1.0, 0.0]), world);
+        // An ambient-only zone keeps the world's sun; a zone's sun fades in from none along its own way.
+        let noon = Sun { yaw: 0.0, pitch: 90.0, colour: SUN_COLOUR, strength: SUN_STRENGTH };
+        let sunny = Lighting::of(Some(noon), None);
+        let l = light_at(sunny, &[dark], [0.0, 1.0, 0.0]).unwrap();
+        assert!(near(l.at([0.0, 1.0, 0.0]), [32.0 + 63.75; 3]));
+        let lit = LightZone { sun: Some(noon), ambient: None, ..dark };
+        let l = light_at(None, &[lit], [11.0, 1.0, 0.0]).unwrap();
+        assert!(near(l.ambient, [96.0; 3]) && near(l.sun.unwrap().1, [127.5 * 0.25; 3]), "{l:?}");
+        // A later zone over an earlier one.
+        let red = LightZone { ambient: Some([200, 0, 0]), fade: 0.0, ..dark };
+        assert!(near(light_at(None, &[dark, red], [0.0, 1.0, 0.0]).unwrap().ambient, [200.0, 0.0, 0.0]));
+        assert!(near(light_at(None, &[red, dark], [0.0, 1.0, 0.0]).unwrap().ambient, [32.0; 3]));
+        // A zone of light sets only gives the ground nothing.
+        let sets = LightZone { ambient: None, sets: Some(1077), ..dark };
+        assert_eq!(light_at(None, &[sets], [0.0, 1.0, 0.0]), None);
+        // A character takes the last zone it is at least half in.
+        assert_eq!(character_zone(&[dark, red], [0.0, 1.0, 0.0]), Some(&red));
+        assert_eq!(character_zone(&[dark, red], [8.0, 1.0, 0.0]), Some(&dark));
+        assert_eq!(character_zone(&[dark, red], [12.0, 1.0, 0.0]), None);
+    }
+
+    #[test]
+    fn characters_take_the_sun_and_ambient_in_slots_0_and_1() {
+        use crate::charlight::{Entry, Record, State};
+        let noon = Sun { yaw: 0.0, pitch: 90.0, colour: [255, 0, 0], strength: 0.5 };
+        assert_eq!(light_record(None, None), None);
+        let r = light_record(Some(noon), None).unwrap();
+        assert_eq!((r.a.len(), r.b.len(), r.c.len(), r.c[0].colour), (1, 0, 1, [64.0, 64.0, 64.0, 0.0]));
+        // A world's own ungated record with an ambient and a flagged sun, then the user's: the user's win.
+        let own = |kind: i32, flag: i32, colour: [f32; 4]| Entry { position: [0.0; 3], direction: [0.0, -1.0, 0.0], colour, kind, strength: 1.0, flag, radius: -1.0, radius_sq: -1.0, zone: 0 };
+        let world = Record { gate: false, a: vec![own(2, 1, [0.0, 0.0, 255.0, 0.0])], b: Vec::new(), c: vec![own(1, 0, [9.0, 9.0, 9.0, 0.0])] };
+        let mut s = State::default();
+        s.walk(&[world, light_record(Some(noon), Some([10, 20, 30])).unwrap()], &[], [0.0; 3], &|_| true);
+        s.fill();
+        assert_eq!(s.slots[0].stored, [10.0, 20.0, 30.0, 0.0]);
+        assert_eq!(s.slots[1].stored, [127.5, 0.0, 0.0, 0.0]);
+        // Slots 2 and 3 keep the game's defaults.
+        assert_eq!(s.slots[2].entry.map(|e| e.kind), Some(2));
+    }
+
+    #[test]
+    fn a_flow_is_a_scroll_back_along_it() {
+        // 6 units a second on a picture repeating every 8 units: 0.75 pictures a second, 0.0125 a pass.
+        let f = Flow { speed: 6.0, turn: 0.0 };
+        let s = f.scroll(0.125);
+        assert!(s[0].abs() < 1e-6 && (s[1] + 0.0125).abs() < 1e-6, "{s:?}");
+        let s = Flow { turn: 90.0, ..f }.scroll(0.125);
+        assert!((s[0] + 0.0125).abs() < 1e-6 && s[1].abs() < 1e-6, "{s:?}");
+        assert_eq!((f.text(), Flow { turn: -45.0, ..f }.text()), ("6".to_string(), "6 -45".to_string()));
+    }
+
+    #[test]
+    fn the_world_light_is_typed_as_written() {
+        let sun = Sun { yaw: 10.0, pitch: 50.0, colour: [255, 240, 200], strength: 0.3 };
+        let t = world_light_text(Some(sun), Some([30, 30, 40]));
+        assert_eq!(t, "sun 10 50 colour 255 240 200 strength 0.3 ambient 30 30 40");
+        assert_eq!(world_light_from_text(&t), Ok((Some(sun), Some([30, 30, 40]))));
+        assert_eq!(world_light_from_text(""), Ok((None, None)));
+        assert_eq!(world_light_text(None, Some([1, 2, 3])), "ambient 1 2 3");
+        assert!(world_light_from_text("sun 1").is_err() && world_light_from_text("moon 1 2").is_err());
     }
 }
 
@@ -11514,6 +13954,110 @@ anchor 10 at 100 14 20
         assert!(probs.iter().any(|p| p.error && p.message.contains("model names an added model")), "{probs:?}");
         assert!(probs.iter().any(|p| !p.error && p.message.contains("at least 4.75 high")), "{probs:?}");
         assert!(probs.iter().any(|p| !p.error && p.message.contains("2.5 or wider")), "{probs:?}");
+    }
+
+    #[test]
+    fn puzzle_pieces_read_write_and_check() {
+        let text = "neo-rs level 1
+start at 0 0 -10
+add 1 model 1023 0 at 0 0 10
+add 2 model 1023 1 at 0 0 10
+block 3 room 8 6 at 0 0 4 size 2 1.5 9
+plate 4 model 1 on 2 blocks stays at 0 0 8
+hitswitch 5 stays at 4 0 0
+statue 6 start 270 at -4 0 0
+gate 7 seconds 2 by 4 5 6 at 0 0 12
+gate 8 swing 90 open model 1 at 6 0 12 size 3 4 0.5
+reaction 9 idle 1 react 2 speed 2 at 8 0 0
+point 10 at 0 0 0
+event 11 switched 7 on if switch 4 on and gate 7 open and facing 6 0 do block 3 home; block 3 to 10; gate 8 shut wait; flip 5 off; turn 6 by 90 wait; turn 6 to 0; turn 6; react 9 wait
+event 12 switched 5 do flip 4 toggle
+";
+        let (e, errors) = Edits::parse(text);
+        assert!(errors.is_empty(), "{errors:?}");
+        let Piece::Puzzle(b) = &e.pieces[&3] else { panic!() };
+        assert_eq!(b.kind, PuzzleKind::Block { room: Some([8.0, 6.0]) });
+        assert_eq!(b.place.size, [2.0, 1.5, 2.0], "a block's depth is its width");
+        assert_eq!(b.block_size(), (2.0, 1.5));
+        let Piece::Puzzle(p) = &e.pieces[&4] else { panic!() };
+        assert_eq!((p.kind.clone(), p.model, p.other, p.place.size), (PuzzleKind::Plate { by: Press::Blocks, stays: true }, Some(1), Some(2), PLATE_SIZE));
+        assert!(matches!(&e.pieces[&5], Piece::Puzzle(Puzzle { kind: PuzzleKind::Switch { stays: true }, .. })));
+        assert!(matches!(&e.pieces[&6], Piece::Puzzle(Puzzle { kind: PuzzleKind::Statue { start: 270.0, step: STATUE_STEP }, .. })));
+        let Piece::Puzzle(g) = &e.pieces[&7] else { panic!() };
+        assert_eq!(g.kind, PuzzleKind::Gate { way: None, seconds: 2.0, open: false, by: vec![4, 5, 6] });
+        // A gate is a once mover carrying its box (by its own id) and its model: sunk its height, or swung about its
+        // left edge; an open one starts at its end.
+        let m = g.gate_mover(vec![7]).unwrap();
+        assert_eq!((m.motion, m.cycle, m.off, m.ticks()), (MoverMotion::Slide([0.0, -4.0, 0.0]), MoverCycle::Once, true, 120));
+        assert_eq!(g.gate_run(&m).tick, 0);
+        assert_eq!(g.solid().map(|s| (s.invisible, s.place)), Some((true, g.place)));
+        let Piece::Puzzle(g8) = &e.pieces[&8] else { panic!() };
+        let m8 = g8.gate_mover(vec![8, 1]).unwrap();
+        assert_eq!((m8.motion, m8.place.at), (MoverMotion::Turn(90.0), [4.5, 0.0, 12.0]));
+        assert_eq!(g8.gate_run(&m8).tick, m8.ticks());
+        assert!(matches!(&e.pieces[&9], Piece::Puzzle(Puzzle { kind: PuzzleKind::Reaction { speed: 2.0 }, model: Some(1), other: Some(2), .. })));
+        let Piece::Event(ev) = &e.pieces[&11] else { panic!() };
+        assert_eq!(ev.trigger, Trigger::Switched { id: 7, on: Some(true) });
+        assert_eq!(ev.tests, vec![Test::Switch { id: 4, on: true }, Test::Gate { id: 7, open: true }, Test::Facing { id: 6, degrees: 0 }]);
+        assert_eq!(
+            ev.actions,
+            vec![
+                Action::Block { id: 3, go: BlockDo::Home },
+                Action::Block { id: 3, go: BlockDo::To(10) },
+                Action::Gate { id: 8, go: GateDo::Shut, wait: true },
+                Action::Flip { id: 5, on: Some(false) },
+                Action::Turn { id: 6, to: false, degrees: Some(90.0), wait: true },
+                Action::Turn { id: 6, to: true, degrees: Some(0.0), wait: false },
+                Action::Turn { id: 6, to: false, degrees: None, wait: false },
+                Action::React { id: 9, wait: true },
+            ]
+        );
+        assert!(matches!(&e.pieces[&12], Piece::Event(Event { trigger: Trigger::Switched { id: 5, on: None }, .. })));
+        // Written as read.
+        let out = e.write();
+        assert_eq!(Edits::parse(&out).0, e, "{out}");
+        assert!(out.contains("block 3 room 8 6 at 0 0 4 size 2 1.5 2"), "{out}");
+        assert!(out.contains("plate 4 model 1 on 2 blocks stays at 0 0 8 size 2 0.2 2"), "{out}");
+        assert!(out.contains("gate 8 model 1 swing 90 open at 6 0 12 size 3 4 0.5"), "{out}");
+        assert!(out.contains("reaction 9 idle 1 react 2 speed 2 at 8 0 0 size 2 2 2"), "{out}");
+        assert!(out.contains("event 11 switched 7 on if switch 4 on and gate 7 open and facing 6 0 do"), "{out}");
+        // The Inspector's settings line.
+        let Ok(Piece::Puzzle(s)) = with_look_settings(&e.pieces[&6], "start 90 step 90") else { panic!() };
+        assert_eq!((s.kind, s.place), (PuzzleKind::Statue { start: 90.0, step: 90.0 }, Place { at: [-4.0, 0.0, 0.0], turn: [0.0; 3], size: STATUE_SIZE }));
+        assert!(with_look_settings(&e.pieces[&9], "idle 1").is_err(), "a reaction needs both models");
+        assert!(Edits::parse("neo-rs level 1\nstatue 1 step 0 at 0 0 0\n").1.len() == 1);
+        // The checker: what each names, a gate nothing opens, a plate for blocks with no block, a statue that never
+        // faces as placed, a facing it never comes to.
+        assert!(check(text, 91000, true).1.iter().all(|p| !p.error), "{:?}", check(text, 91000, true).1);
+        let bad = "neo-rs level 1
+point 1 at 0 0 0
+plate 2 blocks model 1 at 0 0 0
+gate 3 by 1 at 0 0 5
+gate 4 at 0 0 9
+statue 5 start 10 at 4 0 0
+reaction 6 idle 1 react 7 at 8 0 0
+event 8 switched 1 if switch 3 on and facing 5 0 and gate 2 open do block 2 home; gate 5 open; flip 5; turn 2; react 3
+";
+        let probs = check(bad, 91000, true).1;
+        for want in [
+            "plate 2's look is 1, but piece 1 is a point",
+            "gate 3 is opened by 1, but piece 1 is a point",
+            "gate 4 has no switches",
+            "plate 2 is pressed only by blocks",
+            "statue 5 never faces as its line puts it",
+            "reaction 6 plays the clip of 1, but piece 1 is a point",
+            "event 8 waits for 1 to be switched",
+            "event 8 tests switch 3, but piece 3 is a gate",
+            "event 8 tests gate 2, but piece 2 is a plate",
+            "event 8 tests whether statue 5 faces 0",
+            "event 8 moves block 2, but piece 2 is a plate",
+            "event 8 opens or shuts gate 5",
+            "event 8 flips 5, but piece 5 is a statue",
+            "event 8 turns 2",
+            "event 8 sets off 3",
+        ] {
+            assert!(probs.iter().any(|p| p.message.contains(want)), "no \"{want}\" in {probs:?}");
+        }
     }
 }
 

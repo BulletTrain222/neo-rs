@@ -1217,7 +1217,7 @@ mod tests {
         let hill = |at: Vec3, shape: u32, size: Vec3| Hill { place: Place { at, turn: [0.0; 3], size }, shape };
         let src = Source {
             hills: vec![hill([-15.0, 0.0, 0.0], 0, [24.0, 3.0, 24.0]), hill([15.0, 0.0, 0.0], 3, [10.0, 6.0, 10.0])],
-            waters: vec![Water { place: Place { at: [0.0, 0.5, 20.0], turn: [0.0; 3], size: [8.0, 1.0, 8.0] }, deep: true, back: None, look: None }],
+            waters: vec![Water { place: Place { at: [0.0, 0.5, 20.0], turn: [0.0; 3], size: [8.0, 1.0, 8.0] }, deep: true, back: None, look: None, flow: None }],
             ..Default::default()
         };
         let b = build(&src, &small());

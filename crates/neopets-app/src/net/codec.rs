@@ -600,6 +600,11 @@ pub(super) fn write_op(w: &mut Writer, op: &neopets_sim::effect::Op) {
             w.f32(*length);
             w.v3(*at);
         }
+        Op::Carry { handle, at } => {
+            w.u8(24);
+            w.u32(*handle as u32);
+            w.v3(*at);
+        }
     }
 }
 
@@ -631,6 +636,7 @@ pub(super) fn read_op(kind: u8, r: &mut Reader) -> Option<neopets_sim::effect::O
         17 => Op::Placement { handle: r.u32()? as usize, frame: read_frame(r)?, at: r.v3()? },
         18 => Op::HoldAge { handle: r.u32()? as usize, age: r.f32()? },
         19 => Op::Stretch { handle: r.u32()? as usize, frame: read_frame(r)?, length: r.f32()?, at: r.v3()? },
+        24 => Op::Carry { handle: r.u32()? as usize, at: r.v3()? },
         _ => return None,
     })
 }
@@ -744,12 +750,13 @@ impl Event {
                 w.u8(*n);
             }
             Event::Level(pack, line) => {
-                w.u8(24);
+                // (25 and 26: 24 is the effect carry's, `Op::Carry`.)
+                w.u8(25);
                 w.u32(*pack);
                 w.text(line);
             }
             Event::Chest(pack, id) => {
-                w.u8(25);
+                w.u8(26);
                 w.u32(*pack);
                 w.u32(*id);
             }
@@ -781,13 +788,13 @@ impl Event {
             1 => Event::Sound(Request::Play { id: r.u32()? as usize, block: r.u32()?, cue: r.i32()?, volume: r.i32()?, pan: read_pan(r)? }),
             2 => Event::Sound(Request::Set { id: r.u32()? as usize, volume: r.i32()?, pan: read_pan(r)? }),
             3 => Event::Sound(Request::Stop { id: r.u32()? as usize }),
-            k @ 10..=19 => Event::Fx(read_op(k, r)?),
+            k @ (10..=19 | 24) => Event::Fx(read_op(k, r)?),
             20 => Event::Stinger(r.i32()?),
             21 => Event::Emote(r.u32()?, r.u32()?, r.u32()?),
             22 => Event::Movie(r.u16()?),
             23 => Event::Notice(r.u8()?),
-            24 => Event::Level(r.u32()?, r.text()?),
-            25 => Event::Chest(r.u32()?, r.u32()?),
+            25 => Event::Level(r.u32()?, r.text()?),
+            26 => Event::Chest(r.u32()?, r.u32()?),
             5 => Event::Rumble(r.u8()?, r.i32()?),
             4 => Event::Voice { id: r.u32()?, emitter: r.v3()?, base: r.i32()?, r: r.f32()?, r0: r.f32()? },
             _ => return None,

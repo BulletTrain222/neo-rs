@@ -157,7 +157,7 @@ scenario "co-op difficulty: two players on Auto..." checks them in the Gnarfas f
 host's level files are the ones played: as a joiner comes in (and at each of the host's world
 changes, should they have changed), the host sends every level file and land file of its
 levels folder (none with its edits off) over the same connection, in numbered parts the joiner
-acknowledges (message kinds 17 and 18, protocol 42); the joiner's game loads once all have come
+acknowledges (message kinds 17 and 18, event tags 25 and 26, protocol 43); the joiner's game loads once all have come
 ("Loading the host's level files (k of n)..."). The joiner keeps them in memory while in the
 host's game: its own level files are neither read nor written meanwhile, and its level editor
 stays shut; leaving the game puts its own back. The welcome also brings the host's level

@@ -216,6 +216,22 @@ impl Disc {
         self.read_range(name, 0, size)
     }
 
+    /// A whole file larger than one read may be (64 MiB) but at most `limit` bytes, read in 64 MiB pieces: the long
+    /// movies (movie 54, ACT3/321A, is longer than 64 MiB; user report 400, "This movie is glitched": it showed the
+    /// "could not be decoded" card).
+    pub fn read_large(&mut self, name: &str, limit: u64) -> Result<Vec<u8>, String> {
+        let size = self.size(name)?;
+        if size > limit {
+            return Err(format!("{name} is {size} bytes, over its {limit}-byte limit"));
+        }
+        let mut out = Vec::with_capacity(size as usize);
+        self.stream_range(name, 0, size, MAX_READ as usize, |b| {
+            out.extend_from_slice(b);
+            Ok(())
+        })?;
+        Ok(out)
+    }
+
     /// Read part of a file without loading the roughly 1.9 GB GAMEFILE.DAT into RAM.
     pub fn read_range(&mut self, name: &str, offset: u64, size: u64) -> Result<Vec<u8>, String> {
         let start = self.span(name, offset, size)?;
