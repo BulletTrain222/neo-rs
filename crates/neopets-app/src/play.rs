@@ -27508,6 +27508,14 @@ impl Play {
     /// (its type-1001 key looked up in the value table; 193, the default row, when absent), the
     /// run-time flag, and the stream step with the ceiling trunc(Cap x Sound-effects gain). The
     /// options' gains apply through `self.options`.
+    /// The music controller while the level editor is open (report 381): the game is paused then, but a World's or a
+    /// music zone's music changed in the editor is heard at once, its stream too, as in play.
+    pub(crate) fn editor_music(&mut self) {
+        self.music_step();
+        let finished = std::mem::take(&mut self.sound_finished);
+        self.sound.update(&finished);
+    }
+
     fn music_step(&mut self) {
         // The music the level chooses now (part 41): an event's, a music zone's, else the world's own.
         let (music, off, from) = self.music_choice();
