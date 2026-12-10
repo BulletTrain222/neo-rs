@@ -276,6 +276,30 @@ Actions (in order):
   loop) over SECONDS, H above it (2 if left out), facing the way it goes, or at the hero with `look`; the next
   actions wait until it ends. `camera off` gives the hero's camera back.
 
+### Conversations
+
+A conversation is a `talk` piece with `node` lines under it: what a character says, line after line, with
+questions the player answers. Talking to the character (Square beside it) starts it at its lowest node, in place
+of what the character would say, while its tests hold.
+
+`talk ID CHARACTER [at X Y Z] [once [ever]] [if TEST and TEST ...]`, or `talk ID town "NAME" ...` for one of a disc
+world's own characters (as the `talk town` trigger). `at` is only where the editor shows it. `once` and the tests
+are an event's.
+
+`node TALK N SPEAKER "WORDS" [emote E] [hero E] [then M | ask "A" M "B" M ["C" M ["D" M]]] [do ACTION; ...]`:
+- `TALK` is the talk's id, `N` the node's number (from 1). The node lines come after their talk's line.
+- `SPEAKER`: `"Name"` (shown in the character's colour), `hero` (the hero's name and colour) or `none`.
+- `"WORDS"`: the line, with `\n` for a new line and `{NAME}` for a value. Empty words (`""`) show no box: the node
+  only runs its actions and goes on.
+- `emote E`: the character plays its emote E with the line (its gesture and voice clip; SPEC-0022 table 7);
+  `hero E` the hero's (table 8). Try numbers and look.
+- `then M`: on to node M. `ask`: the player chooses, and each choice goes to its node (0 ends the talk). Two
+  choices use the game's own question, the first on Circle and the second on Triangle, with your words on them.
+  Three or four are a list under the line: the left stick moves the dash, Square picks. Neither: the talk ends.
+- `do`: actions, as an event's, run once the line has been read. The next node waits for them (a walk, a wait).
+
+Choices that do something: put the actions on the node the choice goes to.
+
 ## Recipes
 
 The numbers of characters, items and chests in these recipes are examples from the disc's catalogue: look up your
@@ -346,6 +370,25 @@ solid 4 box at -20 0 0 turn 90 0 0 size 40 6 1 invisible
 chest 5 757 1 money 50 at 0 0 10 turn 180 0 0
 ```
 
+A guard who asks a question, and a list of three:
+
+```text
+neo-rs level 1
+name "Guard post"
+ground grass
+sky 1
+start at 0 0 0
+add 1 character 1026 3 at 0 0 4 turn 180 0 0
+talk 2 1 at 0 2.5 4
+node 2 1 "Hector" "Halt! Who goes there?" emote 12 then 2
+node 2 2 hero "A friend." ask "Pass me" 3 "Ask more" 4
+node 2 3 "Hector" "On you go." do give 149 1; set passed 1
+node 2 4 "Hector" "Pick a colour." ask "Red" 5 "Green" 6 "Blue" 7
+node 2 5 "Hector" "Red it is." do set colour 1
+node 2 6 "Hector" "Green it is." do set colour 2
+node 2 7 "Hector" "Blue it is." do set colour 3
+```
+
 ## Scripts
 
 `--level-script FILE` starts the game (in a hidden window, unless `--show`) and runs FILE's commands, one a line,
@@ -390,7 +433,9 @@ ends a moment after the last command (or at `quit`). Pictures are PNG files; lin
 - `characters`: prints every character standing in the current world, the added ones too (marked `(added)`), each as
   `character "NAME" at X Y Z`, after a count of the added pieces by state (to check characters came, and walk).
 - The editor's own (they wait until it is open): `pick ID` picks a piece, `focus` looks at it, `reload` reads the
-  file again.
+  file again. `talk new` adds a conversation for the picked character; on the picked conversation, `talk add` adds
+  a line, `talk del K` takes line K away and `talk line K WORDS` sets line K (counted from 1 down the Inspector's
+  list) to WORDS, typed as a `node` line has them after its number.
 
 A script that plays a level, reads a text box and takes pictures:
 

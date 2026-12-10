@@ -40,7 +40,7 @@ points and breakables come with the land; its chests and doors wait (doors with 
 - **Checked by:** a picture of Meridell's land as a user world with its villagers imported; the hero walks it; a walker routes round a house.
 
 ### 27. Dialogue trees (story)
-Status: to do.
+Status: built 2026-12-09 (docs/LEVEL-EDITOR.md part 27: `talk` and `node` lines, the game's question with the user's labels, a list of three or four, the Inspector's Talk section). Not verified: the emotes seen playing, `once` on a talk, `talk town`.
 
 - **The piece.** A `talk` piece owned by a character: nodes of lines in the user's own words, each with a speaker.
 - **Choices:** Yes/No uses the game's own prompt (SPEC-0022 G7); 3 or 4 choices are this build's own.

@@ -108,6 +108,7 @@ impl Play {
         self.user_chest_step();
         self.user_break_step();
         self.user_timers_step(&mut happened);
+        self.level_talk_step();
         if !self.world.user_events.is_empty() {
             let feet = self.player.loco.position();
             let events = std::mem::take(&mut self.world.user_events);
@@ -580,9 +581,13 @@ impl Play {
     /// offers "Talk", and Square sets its talk events off (the character turns to the hero). Returns whether one was
     /// offered (it claims the press).
     pub(super) fn edit_talk_step(&mut self) -> bool {
+        // Not again while a conversation runs (between its lines, as their actions run).
+        if self.talk_run.is_some() {
+            return false;
+        }
         let pack = self.world.pack;
-        let talk: std::collections::BTreeSet<u32> = self.world.user_events.values().filter_map(|e| if let Trigger::Talk(t) = e.trigger { Some(t) } else { None }).collect();
-        let town: Vec<(String, String)> = self
+        let mut talk: std::collections::BTreeSet<u32> = self.world.user_events.values().filter_map(|e| if let Trigger::Talk(t) = e.trigger { Some(t) } else { None }).collect();
+        let mut town: Vec<(String, String)> = self
             .world
             .user_events
             .iter()
@@ -591,6 +596,16 @@ impl Play {
                 _ => None,
             })
             .collect();
+        // The conversations that can start now.
+        for (_, t) in self.world.user_talks.iter().filter(|&(&id, t)| self.talk_ok(id, t)) {
+            match &t.who {
+                le::TalkWho::Added(c) => {
+                    talk.insert(*c);
+                }
+                le::TalkWho::Town(n) if !n.trim().is_empty() => town.push((n.trim().to_lowercase(), n.clone())),
+                le::TalkWho::Town(_) => {}
+            }
+        }
         if talk.is_empty() && town.is_empty() {
             return false;
         }
@@ -631,6 +646,23 @@ impl Play {
             if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
                 println!("      TALK {happening:?} on tick {}", self.ticks);
             }
+            // The conversation the character has now, if any (the lowest id), and its talk events.
+            let tree = self
+                .world
+                .user_talks
+                .iter()
+                .find(|&(&id, t)| {
+                    self.talk_ok(id, t)
+                        && match (&t.who, &happening) {
+                            (le::TalkWho::Added(c), Happening::Talk(h)) => c == h,
+                            (le::TalkWho::Town(n), Happening::Town(h)) => n.trim().eq_ignore_ascii_case(h.trim()),
+                            _ => false,
+                        }
+                })
+                .map(|(&id, _)| id);
+            if let Some(id) = tree {
+                self.start_talk(id, handle);
+            }
             self.happened.push(happening);
             // The two turn to face each other.
             if let Some(c) = self.characters.iter_mut().find(|c| c.id == handle) {
@@ -643,6 +675,169 @@ impl Play {
             }
         }
         true
+    }
+
+    /// Whether conversation `id` can start now: had no more than its `once` allows, its tests holding.
+    fn talk_ok(&self, id: u32, t: &le::Talk) -> bool {
+        let had = match t.once {
+            Once::Always => false,
+            Once::Visit => self.world.talks_had.contains(&id),
+            Once::Ever => self.progress.ran.contains(&(self.edit_pack(), id)),
+        };
+        !had && !t.nodes.is_empty() && t.tests.iter().all(|x| self.test_holds(x))
+    }
+
+    /// Conversation `id` starts with character `partner`, at its first node.
+    fn start_talk(&mut self, id: u32, partner: u64) {
+        let Some(t) = self.world.user_talks.get(&id) else { return };
+        let Some(&first) = t.nodes.keys().next() else { return };
+        match t.once {
+            Once::Always => {}
+            Once::Visit => {
+                self.world.talks_had.insert(id);
+            }
+            Once::Ever => {
+                self.progress.ran.insert((self.edit_pack(), id));
+            }
+        }
+        if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+            println!("      TALK {id} starts on tick {}", self.ticks);
+        }
+        self.talk_run = Some(TalkRun { talk: id, node: first, partner: Some(partner), shown: false, pick: None, marks: Vec::new(), stick: 0, answer: None });
+    }
+
+    /// Each tick (`events_step`, before the actions): the conversation shows its node (its line, with the choices it
+    /// asks, its gestures, and its actions queued to run once the line is read), reads the answer as the box closes,
+    /// and goes on once the actions are done: to the next node, the one chosen, or the end.
+    pub(super) fn level_talk_step(&mut self) {
+        let Some(mut run) = self.talk_run.take() else { return };
+        let Some(node) = self.world.user_talks.get(&run.talk).and_then(|t| t.nodes.get(&run.node)).cloned() else {
+            self.choice_labels = None;
+            return;
+        };
+        if !run.shown {
+            run.shown = true;
+            run.answer = None;
+            run.pick = None;
+            run.marks.clear();
+            let partner = run.partner.and_then(|h| self.characters.iter().find(|c| c.id == h));
+            let (name, colour) = match &node.speaker {
+                le::Speaker::None => (Vec::new(), self.hero_colour),
+                le::Speaker::Hero => (self.hero_name().to_vec(), self.hero_colour),
+                le::Speaker::Named(n) => (box_bytes(n), partner.map_or(self.hero_colour, |c| c.colour)),
+            };
+            let mut text = box_bytes(&le::fill(&node.text, |n| self.progress.value(n)));
+            let asks = match &node.next {
+                le::NodeNext::Ask(c) => c.clone(),
+                _ => Vec::new(),
+            };
+            if text.is_empty() && asks.is_empty() {
+                // No line: its actions only.
+            } else {
+                self.message = None;
+                self.speaker = (name, colour);
+                if asks.len() == 2 {
+                    // The game's own question (SPEC-0022 G7): the first choice on Circle, the second on Triangle.
+                    self.textbox.open_choice(&text);
+                    self.choice_labels = Some((box_bytes(&asks[0].0), box_bytes(&asks[1].0)));
+                } else {
+                    // Three or four: a list under the line, the pointer (a dash: the game's font has no ">") on the first (this
+                    // build's own).
+                    for (k, (label, _)) in asks.iter().enumerate() {
+                        if !text.is_empty() {
+                            text.push(b'\n');
+                        }
+                        run.marks.push(text.len());
+                        text.extend_from_slice(if k == 0 { b"- " } else { b"  " });
+                        text.extend(box_bytes(label));
+                    }
+                    if !asks.is_empty() {
+                        run.pick = Some(0);
+                    }
+                    self.textbox.open(&text);
+                }
+                self.dialogue_open = true;
+                self.talk_with = run.partner;
+                if let Some(e) = node.emote {
+                    self.textbox.emotes.push((neopets_sim::emote::PARTNER_BODY, e as i32));
+                }
+                if let Some(e) = node.hero_emote {
+                    self.textbox.emotes.push((neopets_sim::emote::HERO_BODY, e as i32));
+                }
+            }
+            if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+                println!("      TALK {} node {} on tick {}: {:?}", run.talk, run.node, self.ticks, node.text);
+            }
+            self.event_queue.extend(node.actions.iter().cloned());
+            self.talk_run = Some(run);
+            return;
+        }
+        if self.dialogue_open {
+            self.talk_run = Some(run);
+            return;
+        }
+        // The box closed: the answer (the list's pointer, or the question's: Circle the first).
+        if run.answer.is_none() {
+            run.answer = Some(match run.pick {
+                Some(i) => i,
+                None => usize::from(self.textbox.result != 1),
+            });
+            self.choice_labels = None;
+            if matches!(node.next, le::NodeNext::Ask(_)) && std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+                println!("      TALK {} node {} answered {:?} on tick {}", run.talk, run.node, run.answer, self.ticks);
+            }
+        }
+        // On once its actions are done.
+        if !self.event_queue.is_empty() || self.event_wait > 0 || self.event_walk.is_some() || self.event_anim.is_some() || self.edit_warp.is_some() || self.edit_go.is_some() {
+            self.talk_run = Some(run);
+            return;
+        }
+        let next = match &node.next {
+            le::NodeNext::End => None,
+            le::NodeNext::Then(m) => Some(*m),
+            le::NodeNext::Ask(c) => run.answer.and_then(|i| c.get(i)).map(|x| x.1),
+        };
+        match next.filter(|&m| m != 0) {
+            Some(m) => {
+                run.node = m;
+                run.shown = false;
+                self.talk_run = Some(run);
+            }
+            None => {
+                if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+                    println!("      TALK {} ends on tick {}", run.talk, self.ticks);
+                }
+            }
+        }
+    }
+
+    /// While a conversation's list of choices is up: a new push of the stick up or down moves the pointer.
+    pub(super) fn talk_pick_input(&mut self, forward: f32) {
+        let Some(run) = self.talk_run.as_mut() else { return };
+        let Some(i) = run.pick else { return };
+        let push: i8 = if forward > 0.5 {
+            1
+        } else if forward < -0.5 {
+            -1
+        } else {
+            0
+        };
+        let was = run.stick;
+        run.stick = push;
+        if push == 0 || push == was || run.marks.is_empty() {
+            return;
+        }
+        let n = run.marks.len();
+        let to = if push > 0 { (i + n - 1) % n } else { (i + 1) % n };
+        if let (Some(&a), Some(&b)) = (run.marks.get(i), run.marks.get(to)) {
+            if let Some(x) = self.textbox.text.get_mut(a) {
+                *x = b' ';
+            }
+            if let Some(x) = self.textbox.text.get_mut(b) {
+                *x = b'-';
+            }
+        }
+        run.pick = Some(to);
     }
 
     /// The quest list for the screen: each quest's name, its step's text with the values put in, and whether done;
@@ -897,6 +1092,24 @@ const DOOR_FADE_IN: u32 = 5;
 /// from the request to the load (its 0.1 s timer, about the 7th accumulation).
 const LOAD_FADE_OUT: u32 = 6;
 const LOAD_GATE: u32 = 7;
+
+/// A conversation of the level's under way (`le::Talk`, docs/EDITOR-ROADMAP.md part 27; this build's own).
+#[derive(Clone, Debug, PartialEq)]
+pub struct TalkRun {
+    pub talk: u32,
+    pub node: u32,
+    /// The character talked to (its emotes, its colour for a named speaker).
+    pub partner: Option<u64>,
+    /// The node's box is up, or was (its answer is read as it closes, before its actions run).
+    pub shown: bool,
+    /// A list of three or four choices: the one pointed at, where each one's pointer sits in the box's text, and the
+    /// stick's last push (-1, 0 or 1; the pointer moves on a new push).
+    pub pick: Option<usize>,
+    pub marks: Vec<usize>,
+    pub stick: i8,
+    /// The choice made, by its place in the node's list.
+    pub answer: Option<usize>,
+}
 
 /// An angle in degrees put in -180 to 180, rounded to a tenth.
 fn wrap_yaw(d: f32) -> f32 {

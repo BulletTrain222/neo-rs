@@ -632,7 +632,30 @@ names a piece. `music KEY` (a user's world) is a disc world's music record's key
    save and load inside a land world; the land's chests (script groups, which its script would set up) and doors
    (part 51 brings the ways between worlds); the land's edges where the game would stream in the next world (open
    now: the user puts invisible walls there); talk with an imported villager.
-27. **Later:** the roadmap of parts 27 to 58 (approved 2026-12-09) is docs/EDITOR-ROADMAP.md.
+27. **Conversations** (roadmap part 27, built 2026-12-09; this build's own, the game's own talks being its level
+   scripts).
+   - **The pieces:** `talk ID CHARACTER [at X Y Z] [once [ever]] [if TEST and ...]` (or `talk ID town "NAME"`, one
+     of a disc world's own characters) and its `node TALK N SPEAKER "WORDS" [emote E] [hero E] [then M | ask "A" M
+     "B" M ...] [do ACTION; ...]` lines, after the talk's line. SPEAKER is a name in quotes, `hero` or `none`; empty
+     words show no box (the node only runs its actions).
+   - **In the game:** Square on the character, while a talk's tests hold, starts its lowest-id talk at its lowest
+     node in place of the character's own words (a talk event of the same character still runs). Each node's box
+     has its speaker (a name in the character's colour, the hero's name and colour, or none) and its emotes (pushed
+     onto the box's emotes, SPEC-0022 kinds 0x10 and 0x17, so they play as the game's do); its actions run once the
+     box closes, and the next node comes when they are done. Two choices are the game's own question with the
+     user's labels (SPEC-0022 G7: Circle the first, Triangle the second; `Play.choice_labels`); three or four are a
+     list under the line with a dash (the game's font has no ">"), moved by the left stick, picked with Square.
+   - **The editor:** the + menu's "Conversation (talk)" (for the picked character, with one line); the Inspector's
+     Talk section: With (a character's id, or a townsfolk's name), Runs, and up to 10 lines, each typed whole as the
+     file has it after its number, + (after the last, which then goes on to it) and - (lines that went to it end).
+     Script commands `talk new`, `talk add`, `talk del K`, `talk line K WORDS`.
+   - **The checker:** a node going to one its talk lacks is an error; nodes never reached from the first and a talk
+     with no nodes are warnings; the owner and every node's actions are checked as a talk event's are.
+   Verified: a guard's talk in a hidden window (Circle and Triangle on the game's question, the stick and Square on a
+   list of three; the item and values each choice gives), pictures of both kinds of choice and of the Talk section,
+   an editor script that made and typed one; scripts/scenarios.py "conversation of the level editor's". Not
+   verified: the emotes seen playing; `once` on a talk; `talk town`; a talk's tests in play.
+28. **Later:** the roadmap's parts 28 to 58 (approved 2026-12-09) are in docs/EDITOR-ROADMAP.md.
 
 ## Toward the whole game
 

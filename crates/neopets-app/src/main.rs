@@ -9067,7 +9067,7 @@ fn play_trace(
             // NEOPETS_TRACE_NOTALK: a talk prompt is not pressed (a swing at a townsfolk stays a swing).
             square: (std::env::var_os("NEOPETS_TRACE_NOAUTO").is_none() && !story_order.quiet && play.prompt_shown.is_some() && !(story_order.no_doors && matches!(play.prompt_shown, Some(13 | 26))) && !(mice && play.prompt_shown == Some(28) && !play.hero_in_cage()) && !(matches!(play.prompt_shown, Some(10 | 18)) && std::env::var_os("NEOPETS_TRACE_CLIMB").is_some()) && !(play.player.loco.state == neopets_sim::hero::BLOCK && std::env::var_os("NEOPETS_TRACE_BLOCK").is_some()))
                 || (stalk.is_some() && !matches!(play.player.loco.state, 22 | 40))
-                || (play.talk_prompt && std::env::var_os("NEOPETS_TRACE_NOTALK").is_none()) || (play.buyable.is_some() && play.ticks % 30 == 0) || (play.save_prompt && play.ticks % 10 == 0) || (play.dialogue_open && play.ticks % 10 == 0 && std::env::var_os("NEOPETS_COOP_BOX").is_none()),
+                || (play.talk_prompt && std::env::var_os("NEOPETS_TRACE_NOTALK").is_none()) || (play.buyable.is_some() && play.ticks % 30 == 0) || (play.save_prompt && play.ticks % 10 == 0) || (play.dialogue_open && play.ticks % 10 == 0 && std::env::var_os("NEOPETS_COOP_BOX").is_none() && std::env::var_os("NEOPETS_TRACE_NOBOX").is_none()),
             // NEOPETS_TRACE_GUARD=n (or "n-m"): the guard is held on every tick from tick n (up to
             // tick m) (diagnostic).
             // NEOPETS_TRACE_GUARD_ORB: the guard is held while one of the Darkest Faerie's
@@ -9085,8 +9085,9 @@ fn play_trace(
             attack_held: ((jump || fight.is_some_and(|f| f.1)) && (30..30 + hold).contains(&(play.ticks % 120)))
                 || presses.first().is_some_and(|&p| (p..p + 10).contains(&(play.ticks % 120))),
             // A question box gets Circle (yes) every 10 ticks; NEOPETS_TRACE_PRESSES adds press
-            // edges at its tick offsets in every 120 (a combo).
-            attack: ((jump || fight.is_some_and(|f| f.1)) && play.ticks % 120 == 30) || (play.textbox.asking() && play.ticks % 10 == 5) || presses.contains(&(play.ticks % 120)),
+            // edges at its tick offsets in every 120 (a combo). NEOPETS_TRACE_NOBOX: boxes are read on and questions
+            // answered only by NEOPETS_TRACE_SQUARE and NEOPETS_TRACE_ATTACK presses.
+            attack: ((jump || fight.is_some_and(|f| f.1)) && play.ticks % 120 == 30) || (play.textbox.asking() && play.ticks % 10 == 5 && std::env::var_os("NEOPETS_TRACE_NOBOX").is_none()) || presses.contains(&(play.ticks % 120)),
             // On the game-over page the trace taps Cross every 60 ticks.
             // NEOPETS_TRACE_CROSS="a,b,...": Cross press edges on these ticks.
             jump: (jump && play.ticks % 240 == 0 && play.ticks > 0) || (play.death.page.is_some() && play.ticks % 60 == 0) || cross_at.contains(&play.ticks),

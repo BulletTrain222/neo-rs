@@ -189,6 +189,9 @@ pub struct World {
     /// The level editor's event areas here, by id, and which of them the hero is in and has set off since the world
     /// loaded (`Play::events_step`).
     pub user_events: std::collections::BTreeMap<u32, neopets_sim::level_edit::Event>,
+    /// The level's conversations (`talk` pieces, docs/EDITOR-ROADMAP.md part 27), and those had this visit (`once`).
+    pub user_talks: std::collections::BTreeMap<u32, neopets_sim::level_edit::Talk>,
+    pub talks_had: std::collections::BTreeSet<u32>,
     pub event_run: neopets_sim::level_edit::EventRun,
     /// The level editor's entry points here, by id (where a `go` action puts the hero).
     pub user_points: std::collections::BTreeMap<u32, neopets_sim::level_edit::Place>,
@@ -427,6 +430,8 @@ impl World {
             user_timers: Vec::new(),
             user_counters: Vec::new(),
             user_events: Default::default(),
+            user_talks: Default::default(),
+            talks_had: Default::default(),
             event_run: Default::default(),
             user_points: Default::default(),
             user_paths: Default::default(),
@@ -594,6 +599,8 @@ impl World {
             user_timers: Vec::new(),
             user_counters: Vec::new(),
             user_events: Default::default(),
+            user_talks: Default::default(),
+            talks_had: Default::default(),
             event_run: Default::default(),
             user_points: Default::default(),
             user_paths: Default::default(),
@@ -1155,6 +1162,7 @@ impl World {
         }));
         self.ambient_counters.resize(self.ambients.len(), 0);
         self.user_events = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Event(e) = p { Some((id, e.clone())) } else { None }).collect();
+        self.user_talks = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Talk(t) = p { Some((id, t.clone())) } else { None }).collect();
         self.added = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Added(a) = p { Some((id, a.clone())) } else { None }).collect();
         // The boss pieces: each boss stands as an added character of its own record (play/quests.rs).
         self.user_bosses = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Boss(b) = p { Some((id, *b)) } else { None }).collect();
@@ -2868,6 +2876,10 @@ pub struct Play {
     pub edit_go: Option<(u32, u32)>,
     /// A trip into one of the user's worlds built on a disc world's land (main.rs loads the land, then `enter_land`).
     pub land_trip: Option<quests::LandTrip>,
+    /// A conversation of the level's under way (`quests::TalkRun`), and the two labels its question shows (Circle's,
+    /// Triangle's) in place of "Yes" and "No".
+    pub talk_run: Option<quests::TalkRun>,
+    pub choice_labels: Option<(Vec<u8>, Vec<u8>)>,
     /// Ticks left of a `wait` action.
     event_wait: u32,
     /// A user's door being taken: where it goes and the dark passes so far (play/quests.rs).
@@ -3764,6 +3776,8 @@ impl Play {
             edit_warp: None,
             edit_go: None,
             land_trip: None,
+            talk_run: None,
+            choice_labels: None,
             event_wait: 0,
             door_trip: None,
             load_trip: None,
@@ -15121,6 +15135,9 @@ impl Play {
                 self.dialogue_open = false;
                 self.message = None;
                 self.talk_with = None;
+            }
+            if mine {
+                self.talk_pick_input(input.forward);
             }
             let (cross_held, square) = if mine { (input.cross_held, input.square) } else { (false, false) };
             match self.textbox.update(cross_held, square) {

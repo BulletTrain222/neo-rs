@@ -1588,7 +1588,11 @@ pub fn sync_textbox(
                 Prompt::Continue(&p.box_labels.0)
             } else if p.textbox.choice {
                 let label = |i: usize| p.labels.get(i).map_or(&[][..], |l| &l[..]);
-                Prompt::Choice(label(0x21), label(0x22))
+                // A level conversation's question has its own two labels (docs/EDITOR-ROADMAP.md part 27).
+                match &p.choice_labels {
+                    Some((circle, triangle)) => Prompt::Choice(circle, triangle),
+                    None => Prompt::Choice(label(0x21), label(0x22)),
+                }
             } else {
                 Prompt::Continue(&p.box_labels.1)
             };

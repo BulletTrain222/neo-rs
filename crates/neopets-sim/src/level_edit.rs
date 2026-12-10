@@ -481,6 +481,69 @@ pub struct Event {
     pub actions: Vec<Action>,
 }
 
+/// A conversation with a character (docs/EDITOR-ROADMAP.md part 27; this build's own, the game's own talks are its
+/// level scripts): Square on the character, while the tests hold, starts it at its first node, in place of what the
+/// character would say. `place.at` is where the editor shows it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Talk {
+    pub who: TalkWho,
+    pub place: Place,
+    pub once: Once,
+    pub tests: Vec<Test>,
+    /// The nodes by their numbers (from 1); the first is the lowest.
+    pub nodes: BTreeMap<u32, Node>,
+}
+
+/// Whom a conversation is with.
+#[derive(Clone, Debug, PartialEq)]
+pub enum TalkWho {
+    /// An added character, by its id.
+    Added(u32),
+    /// One of a disc world's own townsfolk, by its name.
+    Town(String),
+}
+
+/// One line of a conversation: who says it, the text (empty: no box, its actions only), the gestures played with it,
+/// where it goes next, and actions run once it has been read.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Node {
+    pub speaker: Speaker,
+    pub text: String,
+    /// The character's body emote (SPEC-0022 kind 0x10: an animation id and a row of table 7, with its voice clip).
+    pub emote: Option<u32>,
+    /// The hero's body emote (kind 0x17: an animation id and a row of table 8).
+    pub hero_emote: Option<u32>,
+    pub next: NodeNext,
+    pub actions: Vec<Action>,
+}
+
+/// Who says a node's line.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Speaker {
+    /// No name over the box.
+    None,
+    /// The hero being played, in his or her colour (SPEC-0022 Speaker name and colour, rule 5).
+    Hero,
+    /// A name of the user's (the character talked to's colour).
+    Named(String),
+}
+
+/// Where a conversation goes after a node.
+#[derive(Clone, Debug, PartialEq)]
+pub enum NodeNext {
+    /// It ends.
+    End,
+    /// On to node N.
+    Then(u32),
+    /// The player chooses: two choices on the game's own question prompt (SPEC-0022 G7: the first on Circle, the
+    /// second on Triangle, with these labels), three or four in a list of this build's own (the stick moves the
+    /// pointer, Square picks). Each goes to its node (0 ends).
+    Ask(Vec<(String, u32)>),
+}
+
+/// The most choices a node asks.
+pub const MOST_CHOICES: usize = 4;
+
 /// An entry point: where a `go` action puts the hero, facing along its turn. It can also be a looping sound's place.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Point {
@@ -593,6 +656,7 @@ pub enum Piece {
     HazeZone(HazeZone),
     Fall(Fall),
     Paint(Paint),
+    Talk(Talk),
 }
 
 impl Piece {
@@ -617,6 +681,7 @@ impl Piece {
             Piece::HazeZone(x) => &x.place,
             Piece::Fall(x) => &x.place,
             Piece::Paint(x) => &x.place,
+            Piece::Talk(x) => &x.place,
         }
     }
 
@@ -640,6 +705,7 @@ impl Piece {
             Piece::HazeZone(x) => &mut x.place,
             Piece::Fall(x) => &mut x.place,
             Piece::Paint(x) => &mut x.place,
+            Piece::Talk(x) => &mut x.place,
         }
     }
 }
@@ -1512,6 +1578,31 @@ impl Edits {
                         s.push_str(&words.join("; "));
                     }
                 }
+                Piece::Talk(t) => {
+                    let _ = write!(s, "talk {id} ");
+                    match &t.who {
+                        TalkWho::Added(c) => {
+                            let _ = write!(s, "{c}");
+                        }
+                        TalkWho::Town(name) => {
+                            let _ = write!(s, "town {}", quote(name));
+                        }
+                    }
+                    s.push_str(&place_text(&Place { size: [1.0; 3], ..t.place }, false));
+                    match t.once {
+                        Once::Always => {}
+                        Once::Visit => s.push_str(" once"),
+                        Once::Ever => s.push_str(" once ever"),
+                    }
+                    if !t.tests.is_empty() {
+                        s.push_str(" if ");
+                        let words: Vec<String> = t.tests.iter().map(test_text).collect();
+                        s.push_str(&words.join(" and "));
+                    }
+                    for (n, node) in &t.nodes {
+                        let _ = write!(s, "\nnode {id} {n} {}", node_text(node));
+                    }
+                }
                 Piece::Point(p) => {
                     let _ = write!(s, "point {id}{}", place_text(&Place { size: [1.0; 3], ..p.place }, false));
                     if let Some(snd) = &p.sound {
@@ -2035,7 +2126,22 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                 return Err(format!("scenery {} {} {} is listed twice", key.tree, key.leaf, key.piece));
             }
         }
-        "add" | "solid" | "event" | "point" | "path" | "savepoint" | "door" | "chest" | "breakable" | "hill" | "water" | "camera" | "cut" | "boss" | "lamp" | "hazezone" | "fall" | "paint" => {
+        "node" => {
+            let talk: u32 = c.number("the talk's id")?;
+            let n: u32 = c.number("the node's number")?;
+            if n == 0 {
+                return Err("a talk's nodes are numbered from 1 (0 ends it)".into());
+            }
+            let node = read_node(&mut c)?;
+            let Some(Piece::Talk(t)) = edits.pieces.get_mut(&talk) else {
+                return Err(format!("node {n} is for talk {talk}, but there is no talk {talk} before this line"));
+            };
+            if t.nodes.contains_key(&n) {
+                return Err(format!("talk {talk} has node {n} twice"));
+            }
+            t.nodes.insert(n, node);
+        }
+        "add" | "solid" | "event" | "point" | "path" | "savepoint" | "door" | "chest" | "breakable" | "hill" | "water" | "camera" | "cut" | "boss" | "lamp" | "hazezone" | "fall" | "paint" | "talk" => {
             let id: u32 = c.number("the id")?;
             if id == 0 {
                 return Err("ids start at 1".into());
@@ -2359,6 +2465,40 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                     c.end()?;
                     Piece::Camera(Camera { place, fov })
                 }
+                "talk" => {
+                    let who = if c.peek_bare() == Some("town") {
+                        c.at += 1;
+                        TalkWho::Town(c.quoted("the townsfolk's name")?)
+                    } else {
+                        TalkWho::Added(c.number("the character's id")?)
+                    };
+                    let mut place = c.place()?;
+                    place.size = [1.0; 3];
+                    let mut talk = Talk { who, place, once: Once::Always, tests: Vec::new(), nodes: BTreeMap::new() };
+                    loop {
+                        match c.peek_bare() {
+                            Some("once") => {
+                                c.at += 1;
+                                talk.once = Once::Visit;
+                                if c.peek_bare() == Some("ever") {
+                                    c.at += 1;
+                                    talk.once = Once::Ever;
+                                }
+                            }
+                            Some("if") => {
+                                c.at += 1;
+                                talk.tests.push(read_test(&mut c)?);
+                                while c.peek_bare() == Some("and") {
+                                    c.at += 1;
+                                    talk.tests.push(read_test(&mut c)?);
+                                }
+                            }
+                            _ => break,
+                        }
+                    }
+                    c.end()?;
+                    Piece::Talk(talk)
+                }
                 _ => {
                     let (trigger, shape) = match c.peek_bare() {
                         Some("talk") => {
@@ -2453,6 +2593,107 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
         w => return Err(format!("unknown line \"{w}\"")),
     }
     Ok(())
+}
+
+/// A `node` line after its talk's id and number: `SPEAKER "TEXT" [emote E] [hero E] [then N | ask "A" N "B" N ...]
+/// [do ACTIONS]`, SPEAKER being `hero`, `none` or a name in quotes.
+fn read_node(c: &mut Cursor) -> Result<Node, String> {
+    let speaker = match c.peek() {
+        Some(Word::Bare(w)) if w == "hero" => Speaker::Hero,
+        Some(Word::Bare(w)) if w == "none" => Speaker::None,
+        Some(Word::Quoted(n)) => Speaker::Named(n.clone()),
+        _ => return Err("expected who says it: hero, none or a name in double quotes".into()),
+    };
+    c.at += 1;
+    let text = c.quoted("the line")?;
+    let mut node = Node { speaker, text, emote: None, hero_emote: None, next: NodeNext::End, actions: Vec::new() };
+    loop {
+        match c.peek_bare() {
+            Some("emote") => {
+                c.at += 1;
+                node.emote = Some(c.number("the character's emote")?);
+            }
+            Some("hero") => {
+                c.at += 1;
+                node.hero_emote = Some(c.number("the hero's emote")?);
+            }
+            Some("then") => {
+                c.at += 1;
+                node.next = NodeNext::Then(c.number("the next node")?);
+            }
+            Some("ask") => {
+                c.at += 1;
+                let mut choices = Vec::new();
+                while matches!(c.peek(), Some(Word::Quoted(_))) {
+                    let label = c.quoted("a choice")?;
+                    let to: u32 = c.number("the node the choice goes to (0 ends the talk)")?;
+                    choices.push((label, to));
+                }
+                if !(2..=MOST_CHOICES).contains(&choices.len()) {
+                    return Err(format!("a node asks 2 to {MOST_CHOICES} choices, each \"WORDS\" NODE"));
+                }
+                node.next = NodeNext::Ask(choices);
+            }
+            _ => break,
+        }
+    }
+    if !c.done() {
+        if c.bare("do")? != "do" {
+            return Err("expected then, ask or do".into());
+        }
+        loop {
+            node.actions.push(read_action(c)?);
+            match c.peek() {
+                Some(Word::Semi) => c.at += 1,
+                None => break,
+                _ => return Err("put \";\" between actions".into()),
+            }
+        }
+    }
+    Ok(node)
+}
+
+/// A node read from its words as `node_text` writes them (the editor's Inspector types a node's line whole).
+pub fn read_node_text(text: &str) -> Result<Node, String> {
+    let mut c = Cursor { words: words(text)?, at: 0 };
+    let node = read_node(&mut c)?;
+    c.end()?;
+    Ok(node)
+}
+
+/// A node as the file writes it, after `node TALK N `.
+pub fn node_text(n: &Node) -> String {
+    let mut s = match &n.speaker {
+        Speaker::None => "none".to_string(),
+        Speaker::Hero => "hero".to_string(),
+        Speaker::Named(name) => quote(name),
+    };
+    s.push(' ');
+    s.push_str(&quote(&n.text));
+    if let Some(e) = n.emote {
+        let _ = write!(s, " emote {e}");
+    }
+    if let Some(e) = n.hero_emote {
+        let _ = write!(s, " hero {e}");
+    }
+    match &n.next {
+        NodeNext::End => {}
+        NodeNext::Then(m) => {
+            let _ = write!(s, " then {m}");
+        }
+        NodeNext::Ask(choices) => {
+            s.push_str(" ask");
+            for (label, to) in choices {
+                let _ = write!(s, " {} {to}", quote(label));
+            }
+        }
+    }
+    if !n.actions.is_empty() {
+        s.push_str(" do ");
+        let words: Vec<String> = n.actions.iter().map(action_text).collect();
+        s.push_str(&words.join("; "));
+    }
+    s
 }
 
 fn value_name(c: &mut Cursor) -> Result<String, String> {
@@ -3478,7 +3719,7 @@ pub fn push_out_sideways(p: &mut Vec3, boxes: &[BoxShape], r: f32, height: f32) 
 pub const USER_FLOOR_HALF: f32 = 600.0;
 
 /// The words that start a piece's line (`KIND ID ...`).
-pub const PIECE_WORDS: &[&str] = &["add", "solid", "event", "point", "path", "savepoint", "door", "chest", "breakable", "hill", "water", "camera", "cut", "boss", "lamp", "hazezone", "fall", "paint"];
+pub const PIECE_WORDS: &[&str] = &["add", "solid", "event", "point", "path", "savepoint", "door", "chest", "breakable", "hill", "water", "camera", "cut", "boss", "lamp", "hazezone", "fall", "paint", "talk"];
 
 /// A problem `check` finds in a level's file: an error (the line can't be read, or the level won't work as written)
 /// or a warning (it works, but likely not as meant).
@@ -3535,6 +3776,7 @@ pub fn piece_word(p: &Piece) -> &'static str {
         Piece::HazeZone(_) => "hazezone",
         Piece::Fall(_) => "fall",
         Piece::Paint(_) => "paint",
+        Piece::Talk(_) => "talk",
     }
 }
 
@@ -3546,6 +3788,7 @@ pub fn piece_word(p: &Piece) -> &'static str {
 /// for the app to check.
 pub fn check(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>) {
     let (edits, mut out) = check_inner(text, pack, user_world);
+    talk_named(&edits, &mut out);
     // A world built on a disc world's land (`base PACK`).
     if let Some(b) = edits.level.as_ref().and_then(|l| l.base) {
         if !user_world {
@@ -3554,6 +3797,18 @@ pub fn check(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>) {
     }
     out.sort_by_key(|p| (p.line, !p.error));
     (edits, out)
+}
+
+/// A talk's problems found by its stand-in event (`check_inner`) named as the talk's.
+fn talk_named(edits: &Edits, out: &mut [Problem]) {
+    for (&id, p) in &edits.pieces {
+        if matches!(p, Piece::Talk(_)) {
+            let (from, to) = (format!("event {id} "), format!("talk {id} "));
+            for q in out.iter_mut().filter(|q| q.message.starts_with(&from)) {
+                q.message = q.message.replacen(&from, &to, 1);
+            }
+        }
+    }
 }
 
 fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>) {
@@ -3581,8 +3836,69 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
     let what = |id: u32| {
         kind(id).map_or_else(|| format!("there is no piece {id}"), |k| format!("piece {id} is {} {k}", if k.starts_with(['a', 'e', 'i', 'o', 'u']) { "an" } else { "a" }))
     };
+    // A talk's nodes' actions are checked as an event's (and the problems named as the talk's, below); its owner as a
+    // talk event's.
+    let talk_events: Vec<(u32, Event)> = edits
+        .pieces
+        .iter()
+        .filter_map(|(&id, p)| match p {
+            Piece::Talk(t) => Some((
+                id,
+                Event {
+                    trigger: match &t.who {
+                        TalkWho::Added(c) => Trigger::Talk(*c),
+                        TalkWho::Town(n) => Trigger::Town(n.clone()),
+                    },
+                    shape: Shape::Box,
+                    place: t.place,
+                    once: t.once,
+                    tests: t.tests.clone(),
+                    actions: t.nodes.values().flat_map(|n| n.actions.iter().cloned()).collect(),
+                },
+            )),
+            _ => None,
+        })
+        .collect();
+    let talk_ids: std::collections::BTreeSet<u32> = talk_events.iter().map(|(id, _)| *id).collect();
+    for (&id, p) in &edits.pieces {
+        let Piece::Talk(t) = p else { continue };
+        if t.nodes.is_empty() {
+            out.push(Problem { line: line_of(id), error: false, message: format!("talk {id} has no nodes, so it says nothing (add: node {id} 1 \"Name\" \"Hello!\")") });
+            continue;
+        }
+        let goes = |n: &Node| -> Vec<u32> {
+            match &n.next {
+                NodeNext::End => Vec::new(),
+                NodeNext::Then(m) => vec![*m],
+                NodeNext::Ask(c) => c.iter().map(|x| x.1).collect(),
+            }
+        };
+        for (n, node) in &t.nodes {
+            for m in goes(node) {
+                if m != 0 && !t.nodes.contains_key(&m) {
+                    out.push(Problem { line: line_of(id), error: true, message: format!("node {n} of talk {id} goes to node {m}, which talk {id} doesn't have (0 ends the talk)") });
+                }
+            }
+        }
+        // The nodes no path from the first reaches.
+        let first = *t.nodes.keys().next().unwrap_or(&1);
+        let mut reached = std::collections::BTreeSet::from([first]);
+        let mut todo = vec![first];
+        while let Some(n) = todo.pop() {
+            for m in t.nodes.get(&n).map(goes).unwrap_or_default() {
+                if m != 0 && t.nodes.contains_key(&m) && reached.insert(m) {
+                    todo.push(m);
+                }
+            }
+        }
+        let lost: Vec<String> = t.nodes.keys().filter(|n| !reached.contains(n)).map(|n| n.to_string()).collect();
+        if !lost.is_empty() {
+            out.push(Problem { line: line_of(id), error: false, message: format!("talk {id}'s nodes {} are never reached from its first node {first}", lost.join(", ")) });
+        }
+    }
     // Quests started and values set or added anywhere.
-    let events: Vec<(u32, &Event)> = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Event(e) = p { Some((id, e)) } else { None }).collect();
+    let events: Vec<(u32, &Event)> =
+        edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Event(e) = p { Some((id, e)) } else { None }).chain(talk_events.iter().map(|(id, e)| (*id, e))).collect();
     let started: std::collections::BTreeSet<&str> = events.iter().flat_map(|(_, e)| &e.actions).filter_map(|a| if let Action::Quest { name, .. } = a { Some(name.as_str()) } else { None }).collect();
     let set: std::collections::BTreeSet<&str> =
         events.iter().flat_map(|(_, e)| &e.actions).filter_map(|a| if let Action::Set { name, .. } | Action::Add { name, .. } = a { Some(name.as_str()) } else { None }).collect();
@@ -3610,7 +3926,7 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
             Trigger::Town(ref n) if user_world => warn(&mut out, id, format!("event {id} waits for a talk with the townsfolk \"{n}\", but your own worlds have no townsfolk (talk town is for the disc's worlds)")),
             _ => {}
         }
-        if e.actions.is_empty() {
+        if e.actions.is_empty() && !talk_ids.contains(&id) {
             warn(&mut out, id, format!("event {id} has no actions (add some after \"do\")"));
         }
         if e.trigger == Trigger::Area && e.place.size.iter().any(|v| *v <= 0.01) {
@@ -3851,6 +4167,66 @@ event 8 enter do fight 1
     }
 
     #[test]
+    fn talks_and_their_nodes_read_write_and_check() {
+        let text = "neo-rs level 1
+add 1 character 1026 3 at 0 0 0
+talk 2 1 at 1 0 0 once ever if flag 5 off
+node 2 1 \"Hector\" \"Halt! Who goes there?\" emote 12 then 2
+node 2 2 hero \"A friend.\" hero 40 ask \"Pass\" 3 \"Fight\" 4
+node 2 3 \"Hector\" \"On you go.\" do flag 5 on; give 98 1
+node 2 4 none \"\" ask \"A\" 0 \"B\" 0 \"C\" 3
+talk 5 town \"Wymond\"
+";
+        let (edits, errors) = Edits::parse(text);
+        assert!(errors.is_empty(), "{errors:?}");
+        let Some(Piece::Talk(t)) = edits.pieces.get(&2) else { panic!() };
+        assert_eq!(t.who, TalkWho::Added(1));
+        assert_eq!(t.once, Once::Ever);
+        assert_eq!(t.tests, vec![Test::Flag { flag: 5, on: false }]);
+        assert_eq!(t.nodes.len(), 4);
+        assert_eq!(t.nodes[&1].emote, Some(12));
+        assert_eq!(t.nodes[&2].speaker, Speaker::Hero);
+        assert_eq!(t.nodes[&2].hero_emote, Some(40));
+        assert_eq!(t.nodes[&2].next, NodeNext::Ask(vec![("Pass".into(), 3), ("Fight".into(), 4)]));
+        assert_eq!(t.nodes[&3].actions, vec![Action::Flag { flag: 5, on: true }, Action::Give { item: 98, n: 1 }]);
+        assert_eq!(t.nodes[&4].speaker, Speaker::None);
+        assert!(matches!(&edits.pieces[&5], Piece::Talk(t) if t.who == TalkWho::Town("Wymond".into()) && t.nodes.is_empty()));
+        // Written back as read.
+        let w = edits.write();
+        assert!(w.contains("talk 2 1 at 1 0 0 once ever if flag 5 off\nnode 2 1 \"Hector\" \"Halt! Who goes there?\" emote 12 then 2\n"), "{w}");
+        assert!(w.contains("node 2 2 hero \"A friend.\" hero 40 ask \"Pass\" 3 \"Fight\" 4\n"), "{w}");
+        assert_eq!(Edits::parse(&w).0, edits);
+        for n in t.nodes.values() {
+            assert_eq!(read_node_text(&node_text(n)).as_ref(), Ok(n));
+        }
+        assert!(read_node_text("hero \"a\" then").is_err());
+        // The checker: a missing node, a node never reached, no nodes, an owner that isn't a character, and a node's
+        // action checked as an event's (named as the talk's).
+        let bad = "neo-rs level 1
+add 1 character 1026 3
+point 9
+talk 2 1
+node 2 1 \"A\" \"a\" then 7
+node 2 3 \"A\" \"b\" do show 9
+talk 4 9
+node 4 1 \"A\" \"c\"
+talk 5 1
+";
+        let (_, problems) = check(bad, 91000, true);
+        let said = |p: &str| problems.iter().any(|q| q.message.contains(p));
+        assert!(said("node 1 of talk 2 goes to node 7, which talk 2 doesn't have"), "{problems:?}");
+        assert!(said("talk 2's nodes 3 are never reached"), "{problems:?}");
+        assert!(said("talk 5 has no nodes"), "{problems:?}");
+        assert!(said("talk 4 waits for character 9"), "{problems:?}");
+        assert!(said("talk 2 shows or hides 9"), "{problems:?}");
+        // Wrong words.
+        for bad in ["node 2 1 \"A\" \"b\"", "talk 1\nnode 1 0 \"A\" \"b\"", "add 1 character 1 1\ntalk 2 1\nnode 2 1 \"A\" \"b\" ask \"x\" 1", "add 1 character 1 1\ntalk 2 1\nnode 2 1 Bob \"b\"", "add 1 character 1 1\ntalk 2 1\nnode 2 1 \"A\" \"b\" ask \"a\" 1 \"b\" 1 \"c\" 1 \"d\" 1 \"e\" 1", "add 1 character 1 1\ntalk 2 1\nnode 2 1 \"A\" \"b\"\nnode 2 1 \"A\" \"c\""] {
+            let (_, errors) = Edits::parse(&format!("neo-rs level 1\n{bad}\n"));
+            assert!(!errors.is_empty(), "{bad}");
+        }
+    }
+
+    #[test]
     fn a_world_on_a_disc_worlds_land_reads_writes_and_checks() {
         let text = "neo-rs level 1
 name \"On the village\"
@@ -3893,7 +4269,7 @@ cut 4 at 900 0 900 size 2 2 2
             let w = line.split_whitespace().next().unwrap_or("");
             assert!(has(w), "the guide has no `{w}`");
         }
-        for w in ["boss", "kit", "cut", "emerge", "box", "cylinder", "talk", "talk town", "pickup", "defeat", "locked", "broken", "enter", "when", "timer", "flag", "value", "item", "money", "quest", "once", "after", "camera own", "camera off", "walks", "solid box", "solid off", "invisible", "loop", "key", "base", "own"] {
+        for w in ["boss", "kit", "cut", "emerge", "box", "cylinder", "talk", "talk town", "pickup", "defeat", "locked", "broken", "enter", "when", "timer", "flag", "value", "item", "money", "quest", "once", "after", "camera own", "camera off", "walks", "solid box", "solid off", "invisible", "loop", "key", "base", "own", "node", "ask", "then", "emote", "hero", "town"] {
             assert!(has(w), "the guide has no `{w}`");
         }
         // Each kind of action once, read back: a new kind has to be numbered here (the match has them all), then

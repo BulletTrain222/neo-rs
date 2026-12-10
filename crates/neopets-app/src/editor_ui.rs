@@ -24,6 +24,8 @@ const ROWS: usize = 60;
 const ACTS: usize = 8;
 /// How many tests the Inspector shows for an event.
 const TESTS: usize = 4;
+/// The conversation lines the Inspector shows.
+const NODES: usize = 10;
 
 // Unity's dark theme.
 pub(crate) const BG: Color = Color::srgb(0.22, 0.22, 0.22);
@@ -115,6 +117,7 @@ const CREATE_MENU: &[(&str, Hit)] = &[
     ("Event area (cylinder)", Hit::CreateEventCylinder),
     ("Event (talk, pickup, ...)", Hit::CreateEventWhen),
     ("Entry point", Hit::CreatePoint),
+    ("Conversation (talk)", Hit::CreateTalk),
     ("New world", Hit::CreateWorld),
     ("New world on this land", Hit::CreateLand),
 ];
@@ -179,6 +182,14 @@ pub(crate) enum Hit {
     WorldGround,
     WorldSky,
     WorldStart,
+    /// The + menu's conversation; the Talk section's character, how often, a line's words and its remove button, and
+    /// the add button (docs/EDITOR-ROADMAP.md part 27).
+    CreateTalk,
+    TalkWho,
+    TalkOnce,
+    NodeLine(usize),
+    NodeDel(usize),
+    NodeAdd,
     /// Its action k's kind button, first and second values and remove button; and the add button.
     ActKind(usize),
     ActA(usize),
@@ -342,6 +353,10 @@ pub(crate) enum Txt {
     Redo,
     ModelSolid,
     ModelHelp,
+    TalkWho,
+    TalkOnce,
+    NodeNum(usize),
+    NodeLine(usize),
 }
 
 /// A part shown, hidden or moved.
@@ -403,6 +418,10 @@ pub(crate) enum Bit {
     Paint,
     /// The Model section (an added model or scenery copy picked).
     Model,
+    /// The Talk section (a conversation picked), its line rows and the empty list's words.
+    Talk,
+    NodeRow(usize),
+    NodeEmpty,
 }
 
 /// One of the picked event area's values that can be typed: its flag test's number, or action k's first or second.
@@ -427,6 +446,9 @@ pub(crate) enum EvField {
     TestB(usize),
     A(usize),
     B(usize),
+    /// The picked conversation's character (or townsfolk's name) and its line k (typed whole).
+    TalkWho,
+    Node(usize),
 }
 
 /// A Hierarchy row's icon.
@@ -1133,6 +1155,48 @@ pub(crate) fn spawn(commands: &mut Commands) {
                         button(r, "+", Hit::ActAdd, None);
                     });
                 });
+                // A conversation: whom with, how often, and its lines (each typed as the file has it).
+                body.spawn((Node { flex_direction: FlexDirection::Column, row_gap: px(3), margin: UiRect::top(px(8)), ..default() }, Bit::Talk)).with_children(|t| {
+                    t.spawn((Node { height: px(22), flex_direction: FlexDirection::Row, align_items: AlignItems::Center, padding: UiRect::left(px(6)), ..default() }, BackgroundColor(TAB))).with_children(|h| {
+                        h.spawn((Text::new("Talk"), font(13.0), TextColor(TEXT), TextLayout::no_wrap()));
+                    });
+                    let line = || Node { height: px(22), flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(6), ..default() };
+                    let label = |r: &mut ChildSpawnerCommands, s: &str| {
+                        r.spawn((Text::new(s.to_string()), font(12.0), TextColor(TEXT), TextLayout::no_wrap(), Node { width: px(72), flex_shrink: 0.0, ..default() }));
+                    };
+                    t.spawn(line()).with_children(|r| {
+                        label(r, "With");
+                        field(r, Some(140.0), Hit::TalkWho, Txt::TalkWho);
+                    });
+                    t.spawn(line()).with_children(|r| {
+                        label(r, "Runs");
+                        button(r, "", Hit::TalkOnce, Some(Txt::TalkOnce));
+                    });
+                    t.spawn((Text::new("Lines (the first starts it)"), font(12.0), TextColor(TEXT), Node { margin: UiRect::top(px(4)), ..default() }));
+                    t.spawn((
+                        Node { flex_direction: FlexDirection::Column, row_gap: px(2), padding: UiRect::all(px(4)), border: UiRect::all(px(1)), border_radius: BorderRadius::all(px(3)), ..default() },
+                        BackgroundColor(STRIP),
+                        BorderColor::all(EDGE),
+                    ))
+                    .with_children(|list| {
+                        list.spawn((Text::new("No lines"), font(12.0), TextColor(DIM), Bit::NodeEmpty));
+                        for k in 0..NODES {
+                            list.spawn((Node { height: px(20), flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(2), ..default() }, Bit::NodeRow(k))).with_children(|r| {
+                                r.spawn((Text::default(), font(12.0), TextColor(DIM), TextLayout::no_wrap(), Node { width: px(18), flex_shrink: 0.0, ..default() }, Txt::NodeNum(k)));
+                                field(r, None, Hit::NodeLine(k), Txt::NodeLine(k));
+                                button(r, "-", Hit::NodeDel(k), None);
+                            });
+                        }
+                    });
+                    t.spawn(Node { flex_direction: FlexDirection::Row, justify_content: JustifyContent::FlexEnd, ..default() }).with_children(|r| {
+                        button(r, "+", Hit::NodeAdd, None);
+                    });
+                    t.spawn((
+                        Text::new("A line: who says it (\"Name\", hero or none), the words in quotes, then: then N (the next line), or ask \"Yes\" N \"No\" N (two on the game's own question; three or four in a list; 0 ends), emote E, hero E, and do ACTIONS as an event's. Square on the character starts it."),
+                        font(11.0),
+                        TextColor(DIM),
+                    ));
+                });
                 body.spawn((Text::default(), font(12.0), TextColor(DIM), Node { margin: UiRect::top(px(8)), ..default() }, Txt::About));
                 body.spawn((Node { flex_direction: FlexDirection::Row, flex_wrap: FlexWrap::Wrap, row_gap: px(4), margin: UiRect::top(px(8)), ..default() }, Bit::Picked)).with_children(|r| {
                     button(r, "Drop to floor  G", Hit::Floor, None);
@@ -1417,6 +1481,7 @@ fn default_name(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::A
             Some(Piece::Lamp(l)) => (format!("Lamp {id}{}", if l.off { " (off)" } else { "" }), Kind::Land, false),
             Some(Piece::HazeZone(_)) => (format!("Haze zone {id}"), Kind::Land, false),
             Some(Piece::Fall(_)) => (format!("Falls {id}"), Kind::Land, false),
+            Some(Piece::Talk(t)) => (format!("Talk {id} ({} lines)", t.nodes.len()), Kind::Event, false),
             Some(Piece::Path(x)) => {
                 let look = neopets_sim::level_edit::PATH_LOOKS.get(x.look as usize).copied().unwrap_or("dirt");
                 (format!("Path {id} ({look})"), Kind::Path, false)
@@ -1572,9 +1637,19 @@ fn ev_field(ed: &Editor, field: EvField) -> Option<(String, Typed)> {
     if let Some(v) = piece_number(ed, field) {
         return Some((v.to_string(), Typed::Count));
     }
+    if let (Some((_, t)), EvField::TalkWho | EvField::Node(_)) = (picked_talk(ed), field) {
+        return match field {
+            EvField::TalkWho => Some(match &t.who {
+                TalkWho::Added(c) => (c.to_string(), Typed::Count),
+                TalkWho::Town(n) => (n.clone(), Typed::Words),
+            }),
+            EvField::Node(k) => t.nodes.values().nth(k).map(|n| (neopets_sim::level_edit::node_text(n), Typed::Words)),
+            _ => None,
+        };
+    }
     let (_, e) = picked_event(ed)?;
     match field {
-        EvField::WorldName | EvField::Name | EvField::PathWidth | EvField::CamFov | EvField::PointSound | EvField::LookSettings | EvField::DoorWorld | EvField::DoorWhere | EvField::ChestA | EvField::ChestB => None,
+        EvField::WorldName | EvField::Name | EvField::PathWidth | EvField::CamFov | EvField::PointSound | EvField::LookSettings | EvField::DoorWorld | EvField::DoorWhere | EvField::ChestA | EvField::ChestB | EvField::TalkWho | EvField::Node(_) => None,
         EvField::Target => match &e.trigger {
             Trigger::Talk(t) | Trigger::Pickup(t) | Trigger::Defeat(t) | Trigger::Locked(t) | Trigger::Broken(t) => Some((t.to_string(), Typed::Count)),
             Trigger::Town(n) | Trigger::Timer(n) => Some((n.clone(), Typed::Words)),
@@ -1645,6 +1720,20 @@ fn commit_ev_typing(ed: &mut Editor, play: &mut crate::play::Play) {
         }
         return;
     }
+    if field == EvField::TalkWho {
+        let who = match text.trim().parse::<u32>() {
+            Ok(v) => TalkWho::Added(v),
+            Err(_) => TalkWho::Town(text.trim().to_string()),
+        };
+        talk_change(ed, play, |t| t.who = who);
+        return;
+    }
+    if let EvField::Node(k) = field {
+        if let Err(e) = talk_set_line(ed, play, k, &text) {
+            ed.say(e);
+        }
+        return;
+    }
     if field == EvField::LookSettings {
         let Some(p) = picked_piece(ed).cloned() else { return };
         match neopets_sim::level_edit::with_look_settings(&p, &text) {
@@ -1681,7 +1770,7 @@ fn commit_ev_typing(ed: &mut Editor, play: &mut crate::play::Play) {
     let mut err = None;
     event_change(ed, play, |e| {
         err = match field {
-            EvField::WorldName | EvField::Name | EvField::PathWidth | EvField::CamFov | EvField::PointSound | EvField::LookSettings | EvField::DoorWorld | EvField::DoorWhere | EvField::ChestA | EvField::ChestB => None,
+            EvField::WorldName | EvField::Name | EvField::PathWidth | EvField::CamFov | EvField::PointSound | EvField::LookSettings | EvField::DoorWorld | EvField::DoorWhere | EvField::ChestA | EvField::ChestB | EvField::TalkWho | EvField::Node(_) => None,
             EvField::Target => match (&mut e.trigger, text.trim().parse::<u32>()) {
                 (Trigger::Timer(n), _) => {
                     if neopets_sim::level_edit::value_name_ok(text.trim()) {
@@ -1776,7 +1865,7 @@ fn ev_typing_keys(ed: &mut Editor, play: &mut crate::play::Play, keys: &ButtonIn
         if std::mem::take(&mut ed.fresh) {
             text.clear();
         }
-        if text.chars().count() < 200 {
+        if text.chars().count() < if matches!(field, EvField::Node(_)) { 500 } else { 200 } {
             text.push(c);
         }
     }
@@ -2124,7 +2213,7 @@ pub fn ui_input(
     if ed.typing.is_some() && !matches!(hit, Some(Hit::Value(_))) {
         commit_typing(&mut ed, play);
     }
-    if ed.ev_typing.is_some() && !matches!(hit, Some(Hit::WorldName | Hit::EvTarget | Hit::TestA(_) | Hit::TestB(_) | Hit::ActA(_) | Hit::ActB(_) | Hit::Rename | Hit::PathWidth | Hit::CamFov | Hit::PointSound | Hit::LookSettings | Hit::DoorWorld | Hit::DoorWhere | Hit::ChestA | Hit::ChestB)) {
+    if ed.ev_typing.is_some() && !matches!(hit, Some(Hit::WorldName | Hit::EvTarget | Hit::TestA(_) | Hit::TestB(_) | Hit::ActA(_) | Hit::ActB(_) | Hit::Rename | Hit::PathWidth | Hit::CamFov | Hit::PointSound | Hit::LookSettings | Hit::DoorWorld | Hit::DoorWhere | Hit::ChestA | Hit::ChestB | Hit::TalkWho | Hit::NodeLine(_))) {
         commit_ev_typing(&mut ed, play);
     }
     if ed.search.is_some() && !matches!(hit, Some(Hit::HierSearch | Hit::ProjSearch)) {
@@ -2517,6 +2606,30 @@ pub fn ui_input(
             });
         }
         Hit::EvTarget => ev_click(&mut ed, play, EvField::Target),
+        Hit::CreateTalk => {
+            new_talk(&mut ed, play, &camera, &win);
+            ui.menu = false;
+        }
+        Hit::TalkWho => ev_click(&mut ed, play, EvField::TalkWho),
+        Hit::NodeLine(k) => ev_click(&mut ed, play, EvField::Node(k)),
+        Hit::TalkOnce => {
+            talk_change(&mut ed, play, |t| {
+                t.once = match t.once {
+                    Once::Always => Once::Visit,
+                    Once::Visit => Once::Ever,
+                    Once::Ever => Once::Always,
+                }
+            });
+        }
+        Hit::NodeDel(k) => talk_del_line(&mut ed, play, k),
+        Hit::NodeAdd => {
+            if picked_talk(&ed).is_some_and(|(_, t)| t.nodes.len() >= NODES) {
+                ed.say(format!("The Inspector shows {NODES} lines; more can be typed in the level file"));
+            } else if let Some(k) = talk_add_line(&mut ed, play) {
+                // Typed straight away.
+                ev_click(&mut ed, play, EvField::Node(k));
+            }
+        }
         Hit::TestKind(k) => test_next_kind(&mut ed, play, k),
         Hit::TestA(k) => ev_click(&mut ed, play, EvField::TestA(k)),
         Hit::TestB(k) => {
@@ -3008,6 +3121,7 @@ pub fn ui_show(
                             Some(Piece::Lamp(_)) => "Lamp (lights the characters, the ground and the models)".to_string(),
                             Some(Piece::HazeZone(_)) => "Haze zone (the haze changes while the camera is in it)".to_string(),
                             Some(Piece::Fall(_)) => "Falls (water running down; a look only)".to_string(),
+                            Some(Piece::Talk(_)) => "Talk (a conversation with a character: its lines and choices)".to_string(),
                             None => String::new(),
                         },
                         Sel::PathPoint(..) => "A point of a walking path".to_string(),
@@ -3300,6 +3414,30 @@ pub fn ui_show(
                 None => ("Stands still".to_string(), TEXT),
             },
             Txt::EvShape => (event.map_or("", |e| TRIGGERS[trigger_index(e)]).to_string(), TEXT),
+            Txt::TalkOnce => (
+                picked_talk(ed)
+                    .map_or("", |(_, t)| match t.once {
+                        Once::Always => "Every time",
+                        Once::Visit => "Once a visit",
+                        Once::Ever => "Once in the game",
+                    })
+                    .to_string(),
+                TEXT,
+            ),
+            Txt::TalkWho => match (&ed.ev_typing, picked_talk(ed)) {
+                (Some((EvField::TalkWho, text)), _) => (typing_shown(text), Color::WHITE),
+                (_, Some((_, t))) => match &t.who {
+                    TalkWho::Added(c) => (format!("{c}  {}", thing_name(ed, play, &win, *c)), TEXT),
+                    TalkWho::Town(n) => (format!("townsfolk \"{n}\""), TEXT),
+                },
+                _ => (String::new(), DIM),
+            },
+            Txt::NodeNum(k) => (picked_talk(ed).and_then(|(_, t)| t.nodes.keys().nth(k)).map_or(String::new(), |n| n.to_string()), DIM),
+            Txt::NodeLine(k) => match (&ed.ev_typing, picked_talk(ed).and_then(|(_, t)| t.nodes.values().nth(k))) {
+                (Some((EvField::Node(j), text)), _) if *j == k => (typing_shown(text), Color::WHITE),
+                (_, Some(n)) => (neopets_sim::level_edit::node_text(n), TEXT),
+                _ => (String::new(), DIM),
+            },
             Txt::EvOnce => (event.map_or("", |e| match e.once {
                 Once::Always => "Every time",
                 Once::Visit => "Once a visit",
@@ -3384,8 +3522,10 @@ pub fn ui_show(
                 if (*h == Hit::Undo && !undo) || (*h == Hit::Redo && !redo) { DISABLED } else { pressed(false) }
             }
             Hit::Star(_) => continue,
-            Hit::WorldName | Hit::EvTarget | Hit::TestA(_) | Hit::TestB(_) | Hit::ActA(_) | Hit::ActB(_) | Hit::Rename | Hit::PathWidth | Hit::CamFov | Hit::PointSound | Hit::LookSettings | Hit::DoorWorld | Hit::DoorWhere | Hit::ChestA | Hit::ChestB => {
+            Hit::WorldName | Hit::EvTarget | Hit::TestA(_) | Hit::TestB(_) | Hit::ActA(_) | Hit::ActB(_) | Hit::Rename | Hit::PathWidth | Hit::CamFov | Hit::PointSound | Hit::LookSettings | Hit::DoorWorld | Hit::DoorWhere | Hit::ChestA | Hit::ChestB | Hit::TalkWho | Hit::NodeLine(_) => {
                 let field = match *h {
+                    Hit::TalkWho => EvField::TalkWho,
+                    Hit::NodeLine(k) => EvField::Node(k),
                     Hit::WorldName => EvField::WorldName,
                     Hit::Rename => EvField::Name,
                     Hit::PathWidth => EvField::PathWidth,
@@ -3506,6 +3646,9 @@ pub fn ui_show(
             Bit::FallLook => matches!(picked_piece(ed), Some(Piece::Fall(_))),
             Bit::Paint => matches!(picked_piece(ed), Some(Piece::Paint(_))),
             Bit::Model => picked_model(ed).is_some(),
+            Bit::Talk => picked_talk(ed).is_some(),
+            Bit::NodeRow(k) => picked_talk(ed).is_some_and(|(_, t)| k < t.nodes.len()),
+            Bit::NodeEmpty => picked_talk(ed).is_some_and(|(_, t)| t.nodes.is_empty()),
             Bit::Walks => ed.selected.and_then(|s| if let Sel::Piece(id) = s { ed.added(id) } else { None }).is_some_and(|a| matches!(a.thing, Thing::Character { .. })),
             Bit::Marquee => match ed.marquee {
                 Some((a, b)) => {

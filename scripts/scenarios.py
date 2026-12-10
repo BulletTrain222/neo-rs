@@ -546,6 +546,15 @@ TEST_LEVELS = {
     # brought in acting as the game placed him; the village sends the hero there as he arrives.
     'land': {1023: 'event 1 enter do go 91000 0',
              91000: 'name "Land"\nbase 1023\nstart at -40 27.5 600\nadd 1 character 1026 3 at -109.8 27.5 540.5 turn -13.9 0 0 own'},
+    # A guard on the reed field with a conversation (docs/EDITOR-ROADMAP.md part 27): a list of three, then the game's
+    # own question, then a line with no words that only gives.
+    'talk': {90001: 'add 1 character 1026 3 at 0 0 3 turn 180 0 0\n'
+                    'talk 2 1\n'
+                    'node 2 1 "Guard" "Pick one." ask "Red" 2 "Green" 3 "Blue" 4\n'
+                    'node 2 2 "Guard" "Red." do set colour 1\n'
+                    'node 2 3 "Guard" "Green." then 4 do set colour 2\n'
+                    'node 2 4 "Guard" "Pass?" ask "Yes" 5 "No" 0\n'
+                    'node 2 5 none "" do give 149 1; set passed 1'},
 }
 
 
@@ -562,6 +571,22 @@ def land_guard_walks(out):
         return 'more than one guardsman in the world on the land'
     moved = math.hypot(rows[-1][1] - rows[0][1], rows[-1][2] - rows[0][2])
     return None if moved > 3.0 else f'the guardsman moved {moved:.1f}'
+
+
+def talk_picks(out):
+    """The stick moved the list's dash to the second choice, Circle answered the question's first, and each line's
+    actions ran in order before the talk ended."""
+    steps = [r'TALK 2 starts', r'TALK 2 node 1 answered Some\(1\)', r'TALK 2 node 3 on', r'Set \{ name: "colour", n: 2 \}',
+             r'TALK 2 node 4 answered Some\(0\)', r'TALK 2 node 5 on', r'Give \{ item: 149, n: 1 \}', r'Set \{ name: "passed", n: 1 \}', r'TALK 2 ends']
+    at = 0
+    for p in steps:
+        m = re.compile(p).search(out, at)
+        if not m:
+            return f'no {p} after the one before'
+        at = m.end()
+    if re.search(r'TALK 2 node 2 on|n: 3 \}|TALK 2 starts[\s\S]*TALK 2 starts', out):
+        return 'a wrong choice was taken, or the talk started twice'
+    return None
 
 
 def hero_track(out):
@@ -843,6 +868,7 @@ SCENARIOS = [
     ("909: a New Game from the title opens Lucy's talk box after the intro movies, and Tor walks once it ends (report 355)", 'SPEC-0026 (the movie step runs at the end of the pass that queued it); SPEC-0045 909 Update (the flag-107 talk)', 0, 909, ['--window', '--title', '--screenshot-at', '30', '--screenshot', os.path.join('private', 'shots', 'scen_355.png')], {'NEOPETS_NO_MOVIES': '1', 'NEOPETS_PRESS': 'Enter@10,Enter@13', 'NEOPETS_TRACE_SCENE': '60', 'NEOPETS_DEV_SCRIPT': '1', 'NEOPETS_TRACE_SQUARE': '200,320,440,560,680', 'NEOPETS_TRACE_STICK': '800:87.5,0'}, both(has(r'SCENE tick 120 world 909 .*bars 1\.00->1\.00 cut false dialogue true '), has(r'SCENE tick 960 world 909 .*hero state [34] .*held false .*dialogue false '))),
     ("1096: the Undead Draik's fire and ice breaths each show a charge glow through the windup and then a flame (report 378)", "SPEC-0029 6.5 Beam drawing and Vector B (the charge effect from the windup's second tick); this build's stand-in effects until R-0356 is answered", 2300, 1096, [], {'NEOPETS_TRACE_BOSS': '9', 'NEOPETS_DEV_BOSS_ATTACK': 'fire breath@600,ice breath@1300', **STILL}, both(both(has(r'Undead Draik fire charge glow lit on tick'), has(r'Undead Draik fire breath flame lit')), both(has(r'Undead Draik ice charge glow lit on tick'), has(r'Undead Draik ice breath flame lit')))),
     ("1023: a world of the user's on Meridell Village's land brings one guardsman, who walks his own round, and none of the village's others (roadmap part 26)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 26; not in the original game)", 1500, 1023, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'land'), 'NEOPETS_TRACE_FACING': 'Guardsman', **STILL}, land_guard_walks),
+    ("reed field: a conversation of the level editor's: the stick picks from a list of three, Circle answers the game's question, and each line's actions run (roadmap part 27)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 27; the two-choice prompt is SPEC-0022 G7's, the list is this build's own)", 800, 909, [], {'NEOPETS_REED_FIELD': '1', 'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'talk'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_NOTALK': '1', 'NEOPETS_TRACE_NOBOX': '1', 'NEOPETS_TRACE_SQUARE': '60,240,400', 'NEOPETS_TRACE_STICK': '150:-87.5,0;160:0,0', 'NEOPETS_TRACE_ATTACK': '560', **STILL}, talk_picks),
     ("1023: the racetrack's way in is the house's wooden door, with no flowers along its path and no signpost (reports 367, 368 and 377)", "this build's own Whinny races mod (play/race.rs; not in the original game)", 20, 1023, [], {'NEOPETS_WHINNY_RACES': '1', 'NEOPETS_TRACE_EDITS': '1'}, both(has(r'level edits of 1023: .*scenery near of 1066 3\b'), both(has(r'level edits of 1023: .*scenery piece of 1023 11\b'), lacks(r'level edits of 1023: .*scenery near of 934')))),
     # The racetrack is no disc world, so a trace can't start in it: the hero starts at the way in's door in Meridell
     # and Square takes him through.

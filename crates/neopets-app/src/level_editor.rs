@@ -12,7 +12,7 @@ use crate::orbit::Orbit;
 use crate::PlayState;
 use bevy::prelude::*;
 use neopets_data::model::{MeshPart, ModelData};
-use neopets_sim::level_edit::{NewLevel, Once, Op, QuestIs, Test, Trigger, Action as EvAction, Added, Edits, Event, ObjectEdit, Path as WalkPath, Piece, Place, SceneryKey, Shape, Solid, Thing, PATH_POINTS};
+use neopets_sim::level_edit::{NewLevel, NodeNext, Once, Op, QuestIs, Speaker, TalkWho, Test, Trigger, Action as EvAction, Added, Edits, Event, ObjectEdit, Path as WalkPath, Piece, Place, SceneryKey, Shape, Solid, Thing, PATH_POINTS};
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -957,6 +957,14 @@ impl Editor {
                     p.place.size[2],
                     p.place.size[1]
                 ),
+                Some(Piece::Talk(t)) => format!(
+                    "Talk {id}: a conversation with {}, {} lines. Its tests (if TEST and TEST) are typed in the level file.",
+                    match &t.who {
+                        neopets_sim::level_edit::TalkWho::Added(c) => format!("character {c}"),
+                        neopets_sim::level_edit::TalkWho::Town(n) => format!("the townsfolk \"{n}\""),
+                    },
+                    t.nodes.len()
+                ),
                 None => "Nothing".into(),
             },
             Sel::PathPoint(id, k) => format!("Point {} of path {id}: the Move tool moves it, G drops it to the floor; Add point puts a new one after it, Delete takes it away (a path keeps 2).", k + 1),
@@ -1384,6 +1392,7 @@ fn duplicate(ed: &mut Editor, play: &mut crate::play::Play) {
         Piece::Fall(f) => f.place.size[0],
         Piece::Boss(_) => 4.0,
         Piece::Paint(p) => p.place.size[0],
+        Piece::Talk(_) => 2.0,
     };
     {
         let place = piece.place_mut();
@@ -2974,6 +2983,96 @@ pub(crate) fn picked_event(ed: &Editor) -> Option<(u32, &Event)> {
     }
 }
 
+/// The picked conversation, if one is (docs/EDITOR-ROADMAP.md part 27).
+pub(crate) fn picked_talk(ed: &Editor) -> Option<(u32, &neopets_sim::level_edit::Talk)> {
+    let Some(Sel::Piece(id)) = ed.selected else { return None };
+    match ed.edits.pieces.get(&id)? {
+        Piece::Talk(t) => Some((id, t)),
+        _ => None,
+    }
+}
+
+/// The picked conversation changed by `f`, as one change (as `event_change`).
+pub(crate) fn talk_change(ed: &mut Editor, play: &mut crate::play::Play, f: impl FnOnce(&mut neopets_sim::level_edit::Talk)) -> bool {
+    let Some((id, t)) = picked_talk(ed) else { return false };
+    let mut new = t.clone();
+    f(&mut new);
+    if new != *t {
+        ed.change(play, |x| {
+            x.pieces.insert(id, Piece::Talk(new));
+        });
+    }
+    true
+}
+
+/// A line added after the picked conversation's last (which, if it ended, now goes on to it), said by the same
+/// speaker: its place in the list.
+pub(crate) fn talk_add_line(ed: &mut Editor, play: &mut crate::play::Play) -> Option<usize> {
+    let (_, t) = picked_talk(ed)?;
+    let n = t.nodes.keys().next_back().map_or(1, |m| m + 1);
+    let speaker = t.nodes.values().next_back().map_or(Speaker::Named("Name".into()), |x| x.speaker.clone());
+    let node = neopets_sim::level_edit::Node { speaker, text: "...".into(), emote: None, hero_emote: None, next: NodeNext::End, actions: Vec::new() };
+    let k = t.nodes.len();
+    talk_change(ed, play, |t| {
+        if let Some(last) = t.nodes.values_mut().next_back() {
+            if last.next == NodeNext::End {
+                last.next = NodeNext::Then(n);
+            }
+        }
+        t.nodes.insert(n, node);
+    });
+    Some(k)
+}
+
+/// The picked conversation's line k (in the list) taken away; lines that went to it end there instead.
+pub(crate) fn talk_del_line(ed: &mut Editor, play: &mut crate::play::Play, k: usize) {
+    talk_change(ed, play, |t| {
+        let Some(n) = t.nodes.keys().nth(k).copied() else { return };
+        t.nodes.remove(&n);
+        for node in t.nodes.values_mut() {
+            match &mut node.next {
+                NodeNext::Then(m) if *m == n => node.next = NodeNext::End,
+                NodeNext::Ask(c) => {
+                    for x in c.iter_mut().filter(|x| x.1 == n) {
+                        x.1 = 0;
+                    }
+                }
+                _ => {}
+            }
+        }
+    });
+}
+
+/// The picked conversation's line k (in the list) set from its words as the file has them.
+pub(crate) fn talk_set_line(ed: &mut Editor, play: &mut crate::play::Play, k: usize, text: &str) -> Result<(), String> {
+    let Some(n) = picked_talk(ed).and_then(|(_, t)| t.nodes.keys().nth(k).copied()) else { return Err(format!("No line {}", k + 1)) };
+    let node = neopets_sim::level_edit::read_node_text(text).map_err(|e| format!("Line {n}: {e} (as: \"Name\" \"Words\" then 2)"))?;
+    talk_change(ed, play, |t| {
+        t.nodes.insert(n, node);
+    });
+    Ok(())
+}
+
+/// A new conversation with the picked character (else the level's first), shown over its head, with one line.
+pub(crate) fn new_talk(ed: &mut Editor, play: &mut crate::play::Play, camera: &Transform, win: &crate::level_add::AddWindow) {
+    use neopets_sim::level_edit::{Node, Talk};
+    let who = target_for(ed, false);
+    let (at, named) = match ed.edits.pieces.get(&who) {
+        Some(Piece::Added(a)) => ([a.place.at[0], a.place.at[1] + 2.5, a.place.at[2]], win.name_of(&a.thing).map(str::to_string)),
+        _ => (spot_ahead(ed, play, camera, None).0, None),
+    };
+    // The user's name for the character, else the catalogue's.
+    let name = ed.edits.name(who).map(str::to_string).or(named).unwrap_or_else(|| "Name".into());
+    let node = Node { speaker: Speaker::Named(name), text: "Hello!".into(), emote: None, hero_emote: None, next: NodeNext::End, actions: Vec::new() };
+    let talk = Talk { who: TalkWho::Added(who), place: Place { at, ..Place::default() }, once: Once::Always, tests: Vec::new(), nodes: [(1, node)].into() };
+    let id = ed.edits.next_id();
+    ed.change(play, |e| {
+        e.pieces.insert(id, Piece::Talk(talk));
+    });
+    ed.pick_only(Sel::Piece(id));
+    ed.say(format!("Talk {id} added for character {who}: + under its lines adds a line; click a line to type it"));
+}
+
 /// The picked event area changed by `f`, as one change (one undo step, applied and saved; nothing when `f` changes
 /// nothing). False when no event area is picked.
 pub(crate) fn event_change(ed: &mut Editor, play: &mut crate::play::Play, f: impl FnOnce(&mut Event)) -> bool {
@@ -3659,6 +3758,25 @@ pub fn editor_mouse(
             world_change(&mut ed, play, |_, s| *s = Some(Place { at, turn: [wrap_degrees(yaw + 180.0), 0.0, 0.0], size: [1.0; 3] }));
         }
         ["event", rest @ ..] => event_test(&mut ed, play, cam_t, rest),
+        // Conversations: `talk new` (for the picked character), and on the picked one `talk add` (a line), `talk del K`
+        // and `talk line K WORDS` (line K, from 1 in the list, typed as the file has it), as the Talk section's.
+        ["talk", "new"] => new_talk(&mut ed, play, cam_t, &win),
+        ["talk", "add"] => {
+            talk_add_line(&mut ed, play);
+        }
+        ["talk", "del", k] => {
+            if let Ok(k) = k.parse::<usize>() {
+                talk_del_line(&mut ed, play, k.saturating_sub(1));
+            }
+        }
+        ["talk", "line", k, _, ..] => {
+            if let Ok(k) = k.parse::<usize>() {
+                let rest = act.trim_start().splitn(4, char::is_whitespace).nth(3).unwrap_or("").to_string();
+                if let Err(e) = talk_set_line(&mut ed, play, k.saturating_sub(1), &rest) {
+                    println!("script: {e}");
+                }
+            }
+        }
         // Walking paths: `path new`, and on the picked one `path look k`, `path width w`, `path loop`, `path add`
         // (after the picked point) and `path del` (the picked point); `pick id` and `pick id k` (a path's point k);
         // `walks` (the Character section's button), `name WORDS` (rename the picked thing), `world music` (the next).
