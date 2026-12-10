@@ -577,6 +577,9 @@ pub enum Test {
     Mote { word: u8, element: u8 },
     /// Where a dig site stands (part 48).
     Dig { id: u32, is: DigIs },
+    /// How many players are in the game (part 57; this build's own): 1 alone, 2 to 4 in co-op on one computer or
+    /// online.
+    Players { op: Op, n: i32 },
 }
 
 /// What an event does, in order.
@@ -4537,6 +4540,7 @@ pub fn test_text(t: &Test) -> String {
         Test::Score { id, op, n } => format!("score {id} {} {n}", op.word()),
         Test::Mote { word, element } => format!("mote {} {}", MOTE_WORDS[(*word as usize).min(2)], if *element == 0 { "none" } else { element_name(*element) }),
         Test::Dig { id, is } => format!("dig {id} {}", is.word()),
+        Test::Players { op, n } => format!("players {} {n}", op.word()),
     }
 }
 
@@ -4727,8 +4731,8 @@ pub fn anim_name_ok(w: &str) -> bool {
 
 /// The names a text shows the game's own numbers by (part 35), not quest values: `{money}` the hero's Neopoints,
 /// `{hp}` and `{maxhp}` his health and most health, `{time}` the seconds since he came into the world, `{clock}` the
-/// whole seconds on the HUD clock (part 39).
-pub const TEXT_NAMES: &[&str] = &["money", "hp", "maxhp", "time", "clock"];
+/// whole seconds on the HUD clock (part 39), `{players}` how many play (part 57).
+pub const TEXT_NAMES: &[&str] = &["money", "hp", "maxhp", "time", "clock", "players"];
 
 /// A text with each `{name}` put in as the quest value's number (`value`); a `{` with no name and `}` after it
 /// is kept as it is.
@@ -5870,7 +5874,8 @@ fn read_test(c: &mut Cursor) -> Result<Test, String> {
             };
             Ok(Test::Dig { id, is })
         }
-        w => Err(format!("\"{w}\" isn't a test (flag, value, item, money, quest, alive, hp, near, hero, chance, time, movie, clock, score, mote or dig)")),
+        "players" => Ok(Test::Players { op: op(c)?, n: c.number("the number of players")? }),
+        w => Err(format!("\"{w}\" isn't a test (flag, value, item, money, quest, alive, hp, near, hero, chance, time, movie, clock, score, mote, dig or players)")),
     }
 }
 
@@ -7130,12 +7135,18 @@ pub enum Happening {
 /// tests (`ok`, which the caller also uses to leave out `once ever` events that have run), and a `once` event runs
 /// only the first time each visit. An area event whose tests fail while the hero is inside runs as soon as they
 /// hold.
+///
+/// In co-op (part 57; this build's own) every player's walk counts: an area event runs when any player walks into it
+/// (each player is followed on their own: one already inside doesn't hold it off for another walking in), and a leave
+/// event when any player walks out of it (`step_players`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct EventRun {
     inside: std::collections::BTreeSet<u32>,
     holding: std::collections::BTreeSet<u32>,
     ran: std::collections::BTreeSet<u32>,
     started: bool,
+    /// The area and leave events each other player (2 to 4, in order) stands in, as `inside` is player 1's (part 57).
+    others: Vec<std::collections::BTreeSet<u32>>,
 }
 
 impl EventRun {
@@ -7148,25 +7159,54 @@ impl EventRun {
     /// One tick, for the hero's feet at `feet` and what happened since the last tick: the ids of the events to run
     /// now, in id order. `ok` says whether an event's tests hold (and that it may run).
     pub fn step<'a>(&mut self, events: impl IntoIterator<Item = (u32, &'a Event)>, feet: Vec3, happened: &[Happening], ok: impl Fn(u32, &Event) -> bool) -> Vec<u32> {
+        self.step_players(events, &[feet], happened, ok).into_iter().map(|(id, _)| id).collect()
+    }
+
+    /// The set of area and leave events player `k` (0 player 1) stands in.
+    fn inside_of(&mut self, k: usize) -> &mut std::collections::BTreeSet<u32> {
+        match k {
+            0 => &mut self.inside,
+            k => &mut self.others[k - 1],
+        }
+    }
+
+    /// One tick for every player in the world (part 57): `feet` holds player 1's feet first, then the other players'
+    /// in order. Returns the events to run now, in id order, each with the player who set it off (0 player 1; for an
+    /// event no walk sets off, 0). A player who has just come into the game counts as having arrived where it stands,
+    /// as player 1 does on the first step: the areas it stands in don't run.
+    pub fn step_players<'a>(&mut self, events: impl IntoIterator<Item = (u32, &'a Event)>, feet: &[Vec3], happened: &[Happening], ok: impl Fn(u32, &Event) -> bool) -> Vec<(u32, usize)> {
+        let players = feet.len().max(1);
+        let had = self.others.len();
+        self.others.resize_with(players - 1, Default::default);
+        let fresh = |k: usize| k > had;
         let mut out = Vec::new();
         let mut seen = std::collections::BTreeSet::new();
         for (id, e) in events {
             seen.insert(id);
             let spent = e.once == Once::Visit && self.ran.contains(&id);
+            let mut by = 0;
             let go = match e.trigger {
                 Trigger::Area => {
-                    if !e.contains(feet) {
-                        self.inside.remove(&id);
+                    // The players who walked in this tick (from outside it).
+                    let mut came = Vec::new();
+                    for (k, &f) in feet.iter().enumerate() {
+                        let started = self.started && !fresh(k);
+                        let set = self.inside_of(k);
+                        if !e.contains(f) {
+                            set.remove(&id);
+                        } else if !started {
+                            set.insert(id);
+                        } else if !set.contains(&id) {
+                            came.push(k);
+                        }
+                    }
+                    if came.is_empty() || spent || !ok(id, e) {
                         continue;
                     }
-                    if !self.started {
-                        self.inside.insert(id);
-                        continue;
+                    for &k in &came {
+                        self.inside_of(k).insert(id);
                     }
-                    if self.inside.contains(&id) || spent || !ok(id, e) {
-                        continue;
-                    }
-                    self.inside.insert(id);
+                    by = came[0];
                     true
                 }
                 Trigger::Talk(t) => happened.contains(&Happening::Talk(t)) && !spent && ok(id, e),
@@ -7184,13 +7224,25 @@ impl EventRun {
                 Trigger::Dug(t) => happened.contains(&Happening::Dug(t)) && !spent && ok(id, e),
                 // Set off by the death hook (`died`), not here.
                 Trigger::Died { .. } => false,
-                // Run as he walks out of the area he was in (from the first step, or after he walked in).
+                // Run as he walks out of the area he was in (from the first step, or after he walked in); in co-op as any
+                // player walks out of it.
                 Trigger::Leave => {
-                    if e.contains(feet) {
-                        self.inside.insert(id);
-                        continue;
+                    let mut left = None;
+                    for (k, &f) in feet.iter().enumerate() {
+                        let set = self.inside_of(k);
+                        if e.contains(f) {
+                            set.insert(id);
+                        } else if set.remove(&id) && left.is_none() {
+                            left = Some(k);
+                        }
                     }
-                    self.inside.remove(&id) && !spent && ok(id, e)
+                    match left {
+                        Some(k) if !spent && ok(id, e) => {
+                            by = k;
+                            true
+                        }
+                        _ => false,
+                    }
                 }
                 // As an area, for the character it names.
                 Trigger::Enters(_) => {
@@ -7227,13 +7279,40 @@ impl EventRun {
             };
             if go {
                 self.ran.insert(id);
-                out.push(id);
+                out.push((id, by));
             }
         }
         self.inside.retain(|id| seen.contains(id));
+        for set in &mut self.others {
+            set.retain(|id| seen.contains(id));
+        }
         self.holding.retain(|id| seen.contains(id));
         self.started = true;
         out
+    }
+
+    /// Another player (`k` from 1: player 2) put somewhere, as a warp puts the hero (part 57: brought back beside
+    /// player 1, or through a door): the areas it stands in count as entered, so they don't run, and it didn't walk
+    /// out of a leave area it was taken out of.
+    pub fn arrived_player<'a>(&mut self, k: usize, events: impl IntoIterator<Item = (u32, &'a Event)>, feet: Vec3) {
+        if k == 0 {
+            return self.arrived(events, feet);
+        }
+        if self.others.len() < k {
+            return;
+        }
+        let set = &mut self.others[k - 1];
+        for (id, e) in events {
+            match e.trigger {
+                Trigger::Area | Trigger::Leave if e.contains(feet) => {
+                    set.insert(id);
+                }
+                Trigger::Leave => {
+                    set.remove(&id);
+                }
+                _ => {}
+            }
+        }
     }
 
     /// The hero put somewhere (a warp's arrival): the areas he stands in count as entered, so they don't run.
@@ -7502,6 +7581,150 @@ impl Progress {
         }
         (slots, errors)
     }
+}
+
+/// A host's level files, as online play sends them to its joiners (part 57; this build's own): each world's level
+/// file (its text) and land file (the terrain's heights, `Terrain::to_bytes`), by pack. A joiner plays these in place of
+/// its own files while it is in the host's game, and writes none of them.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LevelFiles {
+    pub files: BTreeMap<u32, (String, Option<Vec<u8>>)>,
+}
+
+/// The first bytes of `LevelFiles::to_bytes`.
+pub const LEVEL_FILES_MAGIC: &[u8; 4] = b"NLF1";
+/// The most worlds a bundle holds, and the most bytes it may be (a reader refuses more).
+pub const LEVEL_FILES_MOST: usize = 4096;
+pub const LEVEL_FILES_BYTES: usize = 64 << 20;
+
+impl LevelFiles {
+    /// The files as bytes: the magic, the count, then each world's pack, text and land (little-endian lengths; a land
+    /// length of u32::MAX for none).
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut b = LEVEL_FILES_MAGIC.to_vec();
+        b.extend_from_slice(&(self.files.len() as u32).to_le_bytes());
+        for (pack, (text, land)) in &self.files {
+            b.extend_from_slice(&pack.to_le_bytes());
+            b.extend_from_slice(&(text.len() as u32).to_le_bytes());
+            b.extend_from_slice(text.as_bytes());
+            match land {
+                Some(l) => {
+                    b.extend_from_slice(&(l.len() as u32).to_le_bytes());
+                    b.extend_from_slice(l);
+                }
+                None => b.extend_from_slice(&u32::MAX.to_le_bytes()),
+            }
+        }
+        b
+    }
+
+    /// Reads `to_bytes`'s bytes; anything short, too large, repeated or not text is refused.
+    pub fn from_bytes(b: &[u8]) -> Result<Self, String> {
+        if b.len() > LEVEL_FILES_BYTES {
+            return Err(format!("{} bytes is more than a bundle may be", b.len()));
+        }
+        fn take_from<'a>(b: &'a [u8], at: &mut usize, n: usize) -> Result<&'a [u8], String> {
+            let s = b.get(*at..at.checked_add(n).ok_or("too long")?).ok_or("the bundle ends early")?;
+            *at += n;
+            Ok(s)
+        }
+        let mut at = 0usize;
+        let mut take = |n: usize| take_from(b, &mut at, n);
+        if take(4)? != LEVEL_FILES_MAGIC {
+            return Err("not a bundle of level files".into());
+        }
+        let u32_of = |s: &[u8]| u32::from_le_bytes([s[0], s[1], s[2], s[3]]);
+        let count = u32_of(take(4)?) as usize;
+        if count > LEVEL_FILES_MOST {
+            return Err(format!("{count} worlds is more than a bundle holds"));
+        }
+        let mut files = BTreeMap::new();
+        for _ in 0..count {
+            let pack = u32_of(take(4)?);
+            let n = u32_of(take(4)?) as usize;
+            let text = std::str::from_utf8(take(n)?).map_err(|_| format!("world {pack}'s level file isn't text"))?.to_string();
+            let land = match u32_of(take(4)?) {
+                u32::MAX => None,
+                n => Some(take(n as usize)?.to_vec()),
+            };
+            if files.insert(pack, (text, land)).is_some() {
+                return Err(format!("world {pack} is in the bundle twice"));
+            }
+        }
+        if at != b.len() {
+            return Err("bytes after the last world".into());
+        }
+        Ok(Self { files })
+    }
+
+    /// A hash of the bytes (FNV-1a, 64 bits): a joiner holds the host's files when its hash is the welcome's.
+    pub fn hash_of(bytes: &[u8]) -> u64 {
+        bytes.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, &b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3))
+    }
+}
+
+/// Whether an action's result is part of the world every player sees, so that a joiner in the host's game applies it
+/// when the host's events run it (part 57; this build's own): pieces shown, hidden, moved and animated, movers, the
+/// level's effects, hazards and haze, and the quest values, quests, counters and the HUD clock. The rest reach the
+/// joiner by the game's own sync (flags, items, Neopoints, talk boxes, cameras, fades, music, sounds, characters and
+/// breakables) or are the host's alone (warps, the hero, the party).
+pub fn joiner_applies(a: &Action) -> bool {
+    matches!(
+        a,
+        Action::Show(_)
+            | Action::Hide(_)
+            | Action::Move { .. }
+            | Action::Animate { object: false, .. }
+            | Action::Mover { .. }
+            | Action::Effect { .. }
+            | Action::Hazard { .. }
+            | Action::Haze(_)
+            | Action::Set { .. }
+            | Action::Add { .. }
+            | Action::Quest { .. }
+            | Action::Done(_)
+            | Action::Counter { .. }
+            | Action::Clock(_)
+    )
+}
+
+/// An action as a joiner applies it (`joiner_applies`): at once, waiting for nothing (the host's actions after it are
+/// sent when they run).
+pub fn joiner_form(a: &Action) -> Action {
+    let mut a = a.clone();
+    match &mut a {
+        Action::Move { wait, .. } | Action::Animate { wait, .. } | Action::Mover { wait, .. } => *wait = false,
+        _ => {}
+    }
+    a
+}
+
+/// What an action a joiner applies (`joiner_applies`) stands for in the record a later joiner is sent (part 57): of
+/// the actions with one key, the last leaves the world as it is (a piece shown or hidden, moved or animated, a
+/// mover's way, an effect, a hazard, a counter, the clock, the haze). None for the quest values and quests, which go
+/// with the progress.
+pub fn joiner_key(a: &Action) -> Option<String> {
+    Some(match a {
+        Action::Show(id) | Action::Hide(id) => format!("show {id}"),
+        Action::Move { id, .. } => format!("move {id}"),
+        Action::Animate { id, .. } => format!("animate {id}"),
+        Action::Mover { id, .. } => format!("mover {id}"),
+        Action::Effect { id, .. } => format!("effect {id}"),
+        Action::Hazard { id, .. } => format!("hazard {id}"),
+        Action::Counter { name, .. } => format!("counter {name}"),
+        Action::Clock(_) => "clock".into(),
+        Action::Haze(_) => "haze".into(),
+        _ => return None,
+    })
+}
+
+/// Which players' doings set off an event of trigger `t` in co-op (part 57; this build's own): `true` for each
+/// player's own (walking in or out, talking, a blow, an item used), `false` for what happens to the world everyone
+/// shares (a pickup, a defeat, a timer, a wave, a game, a breakable, a dig, entering the world, tests coming true),
+/// which any player's doing counts for once. A purchase, a locked chest's Square and the hero's death are player 1's
+/// alone (only player 1 shops and opens the level's chests; another player's fall is co-op's knocked-out rule).
+pub fn each_player(t: &Trigger) -> bool {
+    matches!(t, Trigger::Area | Trigger::Leave | Trigger::Talk(_) | Trigger::Town(_) | Trigger::Hit | Trigger::Used { .. })
 }
 
 /// How far over the hero's feet a solid's top may be for him to walk onto it rather than be stopped by its side (this
@@ -7938,6 +8161,10 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
                     err(&mut out, id, format!("event {id} tests the score of {t}, but {} (score names a wheel, trial, find, targets or delivery line)", what(*t)))
                 }
                 Test::Dig { id: t, .. } if !is(*t, &["dig"]) => err(&mut out, id, format!("event {id} tests dig site {t}, but {} (dig names a dig line)", what(*t))),
+                // Part 57: 1 to 4 play.
+                Test::Players { op, n } if !(1..=4).any(|k| op.holds(k, *n)) => {
+                    warn(&mut out, id, format!("event {id} tests players {} {n}, which never holds (1 to 4 play)", op.word()))
+                }
                 _ => {}
             }
         }
@@ -8599,7 +8826,7 @@ cut 4 at 900 0 900 size 2 2 2
             let w = line.split_whitespace().next().unwrap_or("");
             assert!(has(w), "the guide has no `{w}`");
         }
-        for w in ["boss", "kit", "cut", "emerge", "box", "cylinder", "talk", "talk town", "pickup", "defeat", "locked", "broken", "enter", "when", "timer", "flag", "value", "item", "money", "quest", "once", "after", "camera own", "camera off", "walks", "solid box", "solid off", "invisible", "loop", "key", "base", "own", "node", "ask", "then", "emote", "hero", "town", "spawner", "cleared", "alive", "hp", "drop", "alarm", "stays", "waves", "rest", "every", "shop", "price", "stock", "keeper", "times", "bought", "animname", "look ID", "hazard", "died", "died spare", "deadly", "cycle", "swing", "knock", "musiczone", "music back", "music off", "sting", "bank", "stop", "wheel", "trial", "find", "targets", "delivery", "copy", "finish", "things", "spots", "hits", "won", "lost", "clock", "score", "used", "mote", "element", "ladder", "climbwall", "ceiling", "ledge", "grabline", "anchor", "climb ladder", "mover", "slide", "turn", "swing", "pause", "smooth", "animate", "animate object", "dig", "dug", "map", "taken"] {
+        for w in ["boss", "kit", "cut", "emerge", "box", "cylinder", "talk", "talk town", "pickup", "defeat", "locked", "broken", "enter", "when", "timer", "flag", "value", "item", "money", "quest", "once", "after", "camera own", "camera off", "walks", "solid box", "solid off", "invisible", "loop", "key", "base", "own", "node", "ask", "then", "emote", "hero", "town", "spawner", "cleared", "alive", "hp", "drop", "alarm", "stays", "waves", "rest", "every", "shop", "price", "stock", "keeper", "times", "bought", "animname", "look ID", "hazard", "died", "died spare", "deadly", "cycle", "swing", "knock", "musiczone", "music back", "music off", "sting", "bank", "stop", "wheel", "trial", "find", "targets", "delivery", "copy", "finish", "things", "spots", "hits", "won", "lost", "clock", "score", "used", "mote", "element", "ladder", "climbwall", "ceiling", "ledge", "grabline", "anchor", "climb ladder", "mover", "slide", "turn", "swing", "pause", "smooth", "animate", "animate object", "dig", "dug", "map", "taken", "players"] {
             assert!(has(w), "the guide has no `{w}`");
         }
         // Each kind of action once, read back: a new kind has to be numbered here (the match has them all), then
@@ -9724,7 +9951,7 @@ event 11 enter once do flag 742 on
                         Test::Money { op, n } => op.holds(10, *n),
                         Test::Flag { .. } => true,
                         Test::Alive { op, n, .. } | Test::Hp { op, n, .. } => op.holds(0, *n),
-                        Test::HeroHp { .. } | Test::Near { .. } | Test::Hero(_) | Test::Chance(_) | Test::Time { .. } | Test::Movie { .. } | Test::Clock { .. } | Test::Score { .. } | Test::Mote { .. } | Test::Dig { .. } => true,
+                        Test::HeroHp { .. } | Test::Near { .. } | Test::Hero(_) | Test::Chance(_) | Test::Time { .. } | Test::Movie { .. } | Test::Clock { .. } | Test::Score { .. } | Test::Mote { .. } | Test::Dig { .. } | Test::Players { .. } => true,
                     })
             }
         };
@@ -11287,5 +11514,123 @@ anchor 10 at 100 14 20
         assert!(probs.iter().any(|p| p.error && p.message.contains("model names an added model")), "{probs:?}");
         assert!(probs.iter().any(|p| !p.error && p.message.contains("at least 4.75 high")), "{probs:?}");
         assert!(probs.iter().any(|p| !p.error && p.message.contains("2.5 or wider")), "{probs:?}");
+    }
+}
+
+/// Part 57: co-op and online with edits.
+#[cfg(test)]
+mod coop_tests {
+    use super::*;
+
+    fn events_of(text: &str) -> Vec<(u32, Event)> {
+        let (e, errors) = Edits::parse(text);
+        assert!(errors.is_empty(), "{errors:?}");
+        e.pieces.iter().filter_map(|(&id, p)| if let Piece::Event(ev) = p { Some((id, ev.clone())) } else { None }).collect()
+    }
+
+    #[test]
+    fn every_player_walks_into_and_out_of_areas() {
+        let events = events_of("neo-rs level 1\nevent 1 box at 0 0 0 size 4 3 4 do flag 5 on\nevent 2 leave box at 20 0 0 size 4 3 4 do flag 6 on\nevent 3 box at 40 0 0 size 4 3 4 once do flag 7 on\n");
+        let all = || events.iter().map(|(id, e)| (*id, e));
+        let ok = |_: u32, _: &Event| true;
+        let (out, a, b, c) = ([0.0, 0.0, 60.0], [0.0, 0.5, 0.0], [20.0, 0.5, 0.0], [40.0, 0.5, 0.0]);
+        let mut run = EventRun::default();
+        // Player 2 starts inside the leave area: it stands there, it didn't walk in.
+        assert!(run.step_players(all(), &[out, b], &[], ok).is_empty());
+        // Player 2 walks out of the leave area into the area: both run, set off by player 2.
+        assert_eq!(run.step_players(all(), &[out, a], &[], ok), vec![(1, 1), (2, 1)]);
+        assert!(run.step_players(all(), &[out, a], &[], ok).is_empty(), "not again while it stays in");
+        // Player 1 walks in while player 2 is in: each player's walk counts.
+        assert_eq!(run.step_players(all(), &[a, a], &[], ok), vec![(1, 0)]);
+        // Player 2 walks out of the area it stood in from the start: the leave event runs for it.
+        let mut run2 = EventRun::default();
+        assert!(run2.step_players(all(), &[out, b], &[], ok).is_empty());
+        assert_eq!(run2.step_players(all(), &[out, out], &[], ok), vec![(2, 1)]);
+        // A player who comes into the game standing in an area arrived there: it doesn't run.
+        let mut run3 = EventRun::default();
+        assert!(run3.step_players(all(), &[out], &[], ok).is_empty());
+        assert!(run3.step_players(all(), &[out, a], &[], ok).is_empty(), "player 2 came into the game in it");
+        assert!(run3.step_players(all(), &[out, a, a], &[], ok).is_empty(), "player 3 came into the game in it");
+        // A player put down in an area (brought back beside player 1) arrived there too.
+        run3.arrived_player(1, all(), c);
+        assert!(run3.step_players(all(), &[out, c, a], &[], ok).is_empty());
+        // Once a visit: a second player walking in later doesn't run it again.
+        assert_eq!(run3.step_players(all(), &[c, c, a], &[], ok), vec![(3, 0)]);
+        assert!(run3.step_players(all(), &[c, out, c], &[], ok).is_empty());
+        // Players who leave the game take their places with them; one player alone is as before.
+        assert!(run3.step_players(all(), &[out], &[], ok).is_empty());
+        assert_eq!(run3.step(all(), a, &[], ok), vec![1]);
+        // Tests that don't hold keep a player "not in", so it runs once they hold.
+        let mut run4 = EventRun::default();
+        let _ = run4.step_players(all(), &[out, out], &[], ok);
+        assert!(run4.step_players(all(), &[out, a], &[], |_, _| false).is_empty());
+        assert_eq!(run4.step_players(all(), &[out, a], &[], ok), vec![(1, 1)]);
+    }
+
+    #[test]
+    fn level_files_go_as_bytes_and_come_back() {
+        let mut f = LevelFiles::default();
+        f.files.insert(91000, ("neo-rs level 1\nlevel \"Camp\"\n".into(), Some(vec![1, 2, 3])));
+        f.files.insert(909, ("neo-rs level 1\nadd 1 item 98 at 0 0 0\n".into(), None));
+        let b = f.to_bytes();
+        assert_eq!(LevelFiles::from_bytes(&b), Ok(f.clone()));
+        assert_eq!(LevelFiles::from_bytes(&LevelFiles::default().to_bytes()), Ok(LevelFiles::default()));
+        assert_ne!(LevelFiles::hash_of(&b), LevelFiles::hash_of(&LevelFiles::default().to_bytes()));
+        // Short, damaged or padded bytes are refused, never read wrong.
+        for k in 0..b.len() {
+            assert!(LevelFiles::from_bytes(&b[..k]).is_err(), "{k} bytes");
+        }
+        let mut long = b.clone();
+        long.push(0);
+        assert!(LevelFiles::from_bytes(&long).is_err());
+        let mut many = b.clone();
+        many[4..8].copy_from_slice(&(LEVEL_FILES_MOST as u32 + 1).to_le_bytes());
+        assert!(LevelFiles::from_bytes(&many).is_err());
+        let mut bad = b.clone();
+        bad[0] = b'X';
+        assert!(LevelFiles::from_bytes(&bad).is_err());
+        // A world twice.
+        let mut twice = LEVEL_FILES_MAGIC.to_vec();
+        twice.extend_from_slice(&2u32.to_le_bytes());
+        for _ in 0..2 {
+            twice.extend_from_slice(&5u32.to_le_bytes());
+            twice.extend_from_slice(&0u32.to_le_bytes());
+            twice.extend_from_slice(&u32::MAX.to_le_bytes());
+        }
+        assert!(LevelFiles::from_bytes(&twice).unwrap_err().contains("twice"));
+    }
+
+    #[test]
+    fn a_joiner_applies_what_everyone_sees() {
+        let a = |t: &str| action_from_text(t).unwrap();
+        for t in ["show 3", "hide 3", "move 3 4 2 wait", "animate 3 play", "mover 3 start wait", "effect 3 stop", "hazard 3 off", "set apples 2", "add apples 1", "quest \"Apples\" \"Find them\"", "done \"Apples\"", "counter apples \"Apples\" of 3", "clock down 30"] {
+            assert!(joiner_applies(&a(t)), "{t}");
+        }
+        for t in ["warp 909 0", "go 91001 2", "text \"hi\"", "flag 5 on", "give 98 1", "money 5", "heal", "camera 3", "animate object 3 play", "spawn 3", "wait 1"] {
+            assert!(!joiner_applies(&a(t)), "{t}");
+        }
+        assert_eq!(joiner_form(&a("move 3 4 2 wait")), a("move 3 4 2"));
+        assert_eq!(joiner_form(&a("mover 3 start wait")), a("mover 3 start"));
+        // A later joiner gets the last of each key; quest values go with the progress.
+        assert_eq!(joiner_key(&a("show 3")), joiner_key(&a("hide 3")));
+        assert_ne!(joiner_key(&a("show 3")), joiner_key(&a("show 4")));
+        assert_eq!(joiner_key(&a("set apples 2")), None);
+        // Who sets off what.
+        assert!(each_player(&Trigger::Area) && each_player(&Trigger::Leave) && each_player(&Trigger::Talk(1)) && each_player(&Trigger::Hit));
+        assert!(!each_player(&Trigger::Pickup(1)) && !each_player(&Trigger::Enter) && !each_player(&Trigger::Bought(None)) && !each_player(&Trigger::Died { spare: false }) && !each_player(&Trigger::Locked(1)));
+    }
+
+    #[test]
+    fn the_players_test_reads_writes_and_checks() {
+        let text = "neo-rs level 1\nevent 1 box at 0 0 0 size 4 3 4 if players >= 2 do show 2\nevent 3 enter if players > 4 do heal\n";
+        let events = events_of(text);
+        assert_eq!(events[0].1.tests, vec![Test::Players { op: Op::Ge, n: 2 }]);
+        assert_eq!(test_text(&events[0].1.tests[0]), "players >= 2");
+        let (e, _) = Edits::parse(text);
+        assert!(e.write().contains("if players >= 2 do"), "{}", e.write());
+        let (_, problems) = check(text, 91000, true);
+        assert!(problems.iter().any(|p| !p.error && p.message.contains("event 3 tests players > 4, which never holds")), "{problems:?}");
+        assert!(!problems.iter().any(|p| p.message.contains("event 1 tests players")), "{problems:?}");
+        assert!(Edits::parse("neo-rs level 1\nevent 1 enter if players many do heal\n").1.len() == 1);
     }
 }

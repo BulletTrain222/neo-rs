@@ -64,8 +64,70 @@ pub fn land_path(pack: u32) -> PathBuf {
     folder().join(format!("{pack}.land"))
 }
 
-/// A world's saved edits and how many lines couldn't be read (none when edits are off or there is no file).
+/// Online (docs/EDITOR-ROADMAP.md part 57): the host's level files while this computer plays in the host's game, in
+/// place of its own (which are neither read nor written meanwhile; the files are kept here, in memory).
+static RECEIVED: std::sync::RwLock<Option<std::sync::Arc<neopets_sim::level_edit::LevelFiles>>> = std::sync::RwLock::new(None);
+
+/// The host's level files in use (a joiner in the host's game), if any.
+pub fn received() -> Option<std::sync::Arc<neopets_sim::level_edit::LevelFiles>> {
+    RECEIVED.read().ok().and_then(|r| r.clone())
+}
+
+/// The host's level files to play from now (a joiner's net.rs, once they have all come), or None: this computer's own
+/// again (left the host's game).
+pub fn set_received(files: Option<neopets_sim::level_edit::LevelFiles>) {
+    if let Ok(mut r) = RECEIVED.write() {
+        *r = files.map(std::sync::Arc::new);
+    }
+}
+
+/// Whether world `pack` has a level file: the host's while this computer plays in its game, else its own.
+pub fn has_level(pack: u32) -> bool {
+    match received() {
+        Some(r) => r.files.contains_key(&pack),
+        None => path(pack).exists(),
+    }
+}
+
+/// The level files a host sends its joiners (part 57): each world's level file and land file in the folder in use, by
+/// pack (none with edits off); while this computer itself plays in a host's game, that host's.
+pub fn bundle() -> neopets_sim::level_edit::LevelFiles {
+    if let Some(r) = received() {
+        return (*r).clone();
+    }
+    let mut out = neopets_sim::level_edit::LevelFiles::default();
+    if !edits_on() {
+        return out;
+    }
+    let Ok(dir) = std::fs::read_dir(folder()) else { return out };
+    for entry in dir.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some(pack) = name.strip_suffix(".txt").and_then(|n| n.parse::<u32>().ok()) else { continue };
+        if out.files.len() >= neopets_sim::level_edit::LEVEL_FILES_MOST {
+            warn!("more than {} level files: the rest aren't sent to joiners", out.files.len());
+            break;
+        }
+        let Ok(text) = std::fs::read_to_string(entry.path()) else { continue };
+        out.files.insert(pack, (text, std::fs::read(land_path(pack)).ok()));
+    }
+    out
+}
+
+/// A world's saved edits and how many lines couldn't be read (none when edits are off or there is no file). While this
+/// computer plays in a host's game, the host's (part 57).
 pub fn read(pack: u32) -> (Edits, usize) {
+    if let Some(r) = received() {
+        let Some((text, land)) = r.files.get(&pack) else { return (Edits::default(), 0) };
+        let (mut edits, errors) = Edits::parse(text);
+        let mut bad = errors.len();
+        if let (Some(t), Some(bytes)) = (edits.terrain.as_mut(), land.as_ref()) {
+            if let Err(e) = t.read_bytes(bytes) {
+                warn!("the host's land file of {pack}: {e}; the terrain is flat");
+                bad += 1;
+            }
+        }
+        return (edits, bad);
+    }
     if !edits_on() {
         return (Edits::default(), 0);
     }
@@ -112,7 +174,11 @@ pub(crate) fn racetrack_edits() -> Edits {
 }
 
 /// Writes a world's edits (through a temporary file, so a crash can't leave half a file); no edits removes the file.
+/// Nothing is written while this computer plays the host's levels (part 57).
 pub(crate) fn save(pack: u32, edits: &Edits) -> Result<(), String> {
+    if received().is_some() {
+        return Err("this computer is in the host's game, whose levels are the host's: nothing is saved here".into());
+    }
     let file = path(pack);
     // The Whinny races mod's racetrack is built in code (play/race.rs): its file keeps only its World settings, and
     // only while they differ from the code's (`racetrack_edits`).
@@ -1647,7 +1713,10 @@ pub fn editor_keys(
     if !ed.open {
         let asked = asked || std::mem::take(&mut ed.reopen);
         let back = ctrl && keys.just_pressed(KeyCode::KeyP) && ed.played.is_some();
-        if (asked || (settings.dev_mode && (back || keys.just_pressed(KeyCode::Insert)))) && in_game {
+        // In the host's game (part 57) its levels are the host's: the editor stays shut.
+        if (asked || (settings.dev_mode && (back || keys.just_pressed(KeyCode::Insert)))) && in_game && received().is_some() {
+            dev.toast = Some(("The level editor stays shut in the host's game: its levels are the host's.".into(), 300));
+        } else if (asked || (settings.dev_mode && (back || keys.just_pressed(KeyCode::Insert)))) && in_game {
             // A user's world built on a disc world's land is edited as that user's world (`Play::edit_pack`).
             let pack = play.edit_pack();
             // The Whinny races mod's racetrack is built in code: it opens as it is with the World settings its file
@@ -5343,7 +5412,7 @@ pub(crate) fn set_action_field(a: &mut EvAction, second: bool, text: &str) -> Re
 }
 
 /// What a test checks, in the order the Inspector's button steps through them.
-pub(crate) const TEST_KINDS: [&str; 17] = ["Flag", "Value", "Item", "NP", "Quest", "Alive", "HP", "Life", "Near", "Hero", "Odds", "Time", "Movie", "Clock", "Score", "Mote", "Dig"];
+pub(crate) const TEST_KINDS: [&str; 18] = ["Flag", "Value", "Item", "NP", "Quest", "Alive", "HP", "Life", "Near", "Hero", "Odds", "Time", "Movie", "Clock", "Score", "Mote", "Dig", "Players"];
 
 pub(crate) fn test_kind(t: &Test) -> usize {
     match t {
@@ -5364,6 +5433,7 @@ pub(crate) fn test_kind(t: &Test) -> usize {
         Test::Score { .. } => 14,
         Test::Mote { .. } => 15,
         Test::Dig { .. } => 16,
+        Test::Players { .. } => 17,
     }
 }
 
@@ -5397,6 +5467,8 @@ pub(crate) fn new_test(ed: &Editor, k: usize) -> Test {
         15 => Test::Mote { word: 2, element: 1 },
         // Part 48: the level's first dig site dug.
         16 => Test::Dig { id: first_dig(ed), is: neopets_sim::level_edit::DigIs::Dug },
+        // Part 57: two players or more.
+        17 => Test::Players { op: Op::Ge, n: 2 },
         _ => {
             // On an event that starts the quest itself (a quest giver's talk) the test wants it not started yet.
             let name = last_quest(ed);
@@ -5414,7 +5486,7 @@ pub(crate) fn test_field(t: &Test, second: bool) -> Option<(String, Typed)> {
         (Test::Flag { flag, .. }, false) => (flag.to_string(), Count),
         (Test::Value { name, .. }, false) => (name.clone(), Name),
         (Test::Item { id, .. }, false) => (id.to_string(), Count),
-        (Test::Value { n, .. } | Test::Item { n, .. } | Test::Money { n, .. } | Test::Alive { n, .. } | Test::Hp { n, .. } | Test::HeroHp { n, .. } | Test::Time { s: n, .. } | Test::Clock { s: n, .. } | Test::Score { n, .. }, true) => (n.to_string(), Signed),
+        (Test::Value { n, .. } | Test::Item { n, .. } | Test::Money { n, .. } | Test::Alive { n, .. } | Test::Hp { n, .. } | Test::HeroHp { n, .. } | Test::Time { s: n, .. } | Test::Clock { s: n, .. } | Test::Score { n, .. } | Test::Players { n, .. }, true) => (n.to_string(), Signed),
         (Test::Quest { name, .. }, false) => (name.clone(), Words),
         (Test::Alive { id, .. } | Test::Hp { id, .. } | Test::Near { id, .. } | Test::Movie { n: id, .. } | Test::Score { id, .. } | Test::Dig { id, .. }, false) => (id.to_string(), Count),
         (Test::Near { r, .. }, true) => (r.to_string(), Words),
@@ -5432,7 +5504,7 @@ pub(crate) fn set_test_field(t: &mut Test, second: bool, text: &str) -> Result<(
         (Test::Flag { flag, .. }, false) => *flag = v.parse().unwrap_or(0),
         (Test::Value { name, .. } | Test::Quest { name, .. }, false) => *name = v,
         (Test::Item { id, .. }, false) => *id = v.parse().unwrap_or(0),
-        (Test::Value { n, .. } | Test::Item { n, .. } | Test::Money { n, .. } | Test::Alive { n, .. } | Test::Hp { n, .. } | Test::HeroHp { n, .. } | Test::Time { s: n, .. } | Test::Clock { s: n, .. } | Test::Score { n, .. }, true) => *n = v.parse().unwrap_or(0),
+        (Test::Value { n, .. } | Test::Item { n, .. } | Test::Money { n, .. } | Test::Alive { n, .. } | Test::Hp { n, .. } | Test::HeroHp { n, .. } | Test::Time { s: n, .. } | Test::Clock { s: n, .. } | Test::Score { n, .. } | Test::Players { n, .. }, true) => *n = v.parse().unwrap_or(0),
         (Test::Alive { id, .. } | Test::Hp { id, .. } | Test::Near { id, .. } | Test::Movie { n: id, .. } | Test::Score { id, .. } | Test::Dig { id, .. }, false) => *id = v.parse().unwrap_or(0),
         (Test::Near { r, .. }, true) => *r = v.trim().parse::<f32>().ok().filter(|r| *r > 0.0 && r.is_finite()).ok_or("A distance above 0")?,
         (Test::Chance(n), true) => *n = v.parse::<u32>().unwrap_or(0).min(100),
@@ -5450,7 +5522,7 @@ pub(crate) fn test_switch(t: &mut Test, back: bool) {
     match t {
         Test::Flag { on, .. } => *on = !*on,
         Test::Quest { is, .. } => *is = ui::step_way(&[QuestIs::New, QuestIs::Active, QuestIs::Done], is, back),
-        Test::Value { op, .. } | Test::Item { op, .. } | Test::Money { op, .. } | Test::Alive { op, .. } | Test::Hp { op, .. } | Test::HeroHp { op, .. } | Test::Time { op, .. } | Test::Clock { op, .. } | Test::Score { op, .. } => {
+        Test::Value { op, .. } | Test::Item { op, .. } | Test::Money { op, .. } | Test::Alive { op, .. } | Test::Hp { op, .. } | Test::HeroHp { op, .. } | Test::Time { op, .. } | Test::Clock { op, .. } | Test::Score { op, .. } | Test::Players { op, .. } => {
             *op = ui::step_way(&Op::ALL, op, back);
         }
         Test::Hero(h) => *h = 1 - (*h).min(1),

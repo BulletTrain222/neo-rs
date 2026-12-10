@@ -481,6 +481,17 @@ Triggers (what sets it off):
 
 `once`: the first time each visit; `once ever`: the first time in the saved game. Left out: every time.
 
+In co-op (two to four players, on one computer or online), "the hero" in a trigger is any player for these: `box`,
+`cylinder` and `leave` (each player's own walk in or out counts: one player already inside doesn't hold it off for
+another walking in, and `once` still runs it once a visit), `talk` and `talk town` (any player's Square), `hit` (each
+player's blow, once a blow) and `used` (any player's item). The others are about the world everyone shares and run
+once whoever made them happen (`pickup`, `defeat`, `broken`, `enter`, `when`, `timer`, `cleared`, `enters`, `won`,
+`lost`, `dug`), or are player 1's alone: `locked` and the level's chests, `bought` (only player 1 shops) and `died`
+(another player's fall is co-op's knocked-out rule). Tests that name the hero (`hp hero`, `near`, `hero`, `item`,
+`money`, `mote`) look at player 1. Online the actions run once, on the host: a joiner sees what they do to the world
+(pieces shown, hidden, moved and animated, movers, effects, hazards, counters, the clock, quest values and quests)
+and its text boxes, and the host's level files are the ones played (the joiner's own aren't read or changed).
+
 Tests (all must hold):
 - `flag N on|off`: one of the game's story flags (they are the game's own story: use values for your own).
 - `value NAME OP N`: a number you keep (0 until set). OP is one of `=`, `!=`, `<`, `<=`, `>`, `>=`.
@@ -500,11 +511,14 @@ Tests (all must hold):
 - `mote [armour|shield|weapon] none|fire|leaf|light|water|wind|shadow|nova`: the element of the Mote in that word of
   the hero played (the weapon word if left out); `none`: the word is empty.
 - `dig ID new|held|dug`: where dig site ID stands: its map not held yet, held and not dug yet, or dug.
+- `players OP N`: how many play in the world: 1 alone, 2 to 4 in co-op (on one computer or online; a joiner off on
+  its own in another world isn't counted). `{players}` in a text shows it.
 
 Actions (in order):
 - `text "Words"`: a text box. `say "Who" "Words"`: with a speaker. `{NAME}` in the words shows value NAME, and
-  `{money}`, `{hp}`, `{maxhp}`, `{time}` and `{clock}` show the hero's NeoPoints, health, most health, the seconds he
-  has been in the world and the whole seconds on the HUD clock (so don't give your own values those names).
+  `{money}`, `{hp}`, `{maxhp}`, `{time}`, `{clock}` and `{players}` show the hero's NeoPoints, health, most health,
+  the seconds he has been in the world, the whole seconds on the HUD clock and how many play (so don't give your own
+  values those names).
 - `line PACK N`: line N of disc world PACK's own text, as the game shows it (`--level-catalog line PACK`).
 - `show ID`, `hide ID`: an added model, character or item, or a boss (a hidden boss can't be fought); a lamp turns on or off.
 - `flag N on|off`, `set NAME N`, `add NAME N` (N may be below 0).

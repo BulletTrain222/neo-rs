@@ -262,8 +262,13 @@ pub struct World {
     pub visit_tick: u64,
     pub user_hits: std::collections::BTreeSet<u32>,
     pub held_hits: std::collections::BTreeSet<u32>,
-    /// The hit areas the hero's melee attack under way has met (an attack meets each once).
-    pub blow_hits: std::collections::BTreeSet<u32>,
+    /// The hit areas the hero's melee attack under way has met (an attack meets each once), by player (part 57: 0
+    /// player 1, else 1 and its seat).
+    pub blow_hits: std::collections::BTreeSet<(usize, u32)>,
+    /// Part 57: the other players' feet at the last events step (one far from there was put somewhere), and the level
+    /// actions the joiners were sent on this visit (by `level_edit::joiner_key`, the last of each).
+    pub event_feet: Vec<[f32; 3]>,
+    pub net_shown: Vec<(String, String)>,
     pub chance_rolls: std::sync::atomic::AtomicU64,
     pub hazard_models: std::collections::BTreeMap<u32, neopets_sim::level_edit::Place>,
     /// The hero's start pose here (part 34: where he arrived, or a `checkpoint` action's point; SetHeroStartPos), the
@@ -564,6 +569,8 @@ impl World {
             user_hits: Default::default(),
             held_hits: Default::default(),
             blow_hits: Default::default(),
+            event_feet: Vec::new(),
+            net_shown: Vec::new(),
             chance_rolls: Default::default(),
             hazard_models: Default::default(),
             user_start: None,
@@ -785,6 +792,8 @@ impl World {
             user_hits: Default::default(),
             held_hits: Default::default(),
             blow_hits: Default::default(),
+            event_feet: Vec::new(),
+            net_shown: Vec::new(),
             chance_rolls: Default::default(),
             hazard_models: Default::default(),
             user_start: None,
@@ -2802,6 +2811,8 @@ pub struct Play {
     /// HUD are player 2's, it takes no hits of its own); `coop_remote`: this side hosts and
     /// player 2 is on the other computer (no split screen here).
     pub net_follow: bool,
+    /// Hosting online (part 57): what the level's events and chests did that the joiners see, for net.rs to send.
+    pub net_level_out: Vec<crate::net::Event>,
     /// Joining: this side's own player moved at once from its controller (`predict_own`).
     pub predict: Predict,
     /// Characters hold the host's clips (net/sync.rs); released when this side stops following.
@@ -4191,6 +4202,7 @@ impl Play {
             coop_partner_remote: None,
             coop_lost: false,
             net_follow: false,
+            net_level_out: Vec::new(),
             net_pinned: false,
             coop_remote: false,
             coop_hold: [false; 3],
@@ -26171,7 +26183,8 @@ impl Play {
             // "textboxes not appearing in co-op"; before, a joiner's Square started no talk).
             let talked = free && {
                 let saved = (std::mem::replace(&mut self.talker, self.player.talker), std::mem::take(&mut self.talk_prompt));
-                let claimed = self.talk_step();
+                // The level's talk events and conversations too (part 57), before the game's own talks, as player 1's.
+                let claimed = self.edit_talk_step() || self.talk_step();
                 // NEOPETS_TRACE_COOPTALK: player 2's talk candidate, prompt and Square.
                 if std::env::var_os("NEOPETS_TRACE_COOPTALK").is_some() && self.ticks % 10 == 0 {
                     let h = self.player.loco.position();

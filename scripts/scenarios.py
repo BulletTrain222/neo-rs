@@ -817,6 +817,20 @@ TEST_LEVELS = {
                         'event 8 when once if money >= 37 do set rich 1\n'
                         'event 7 box at 60 0 -60 size 4 3 4 do go 91001 0',
                  91001: 'name "Hall"\nstart at 0 0 0\nevent 1 enter do go 91000 0'},
+    # Part 57, online with edits: the host's levels (Meridell's start sends the hero to the host's world 91000, where
+    # walking out of the start's box hides a gate (909's object 6), moves a block (object 14) and sets a value,
+    # walking into the ring around it shows a stack (object 12), and two players set a value), and the joiner's own
+    # world 91000, which must be neither played nor changed while it is in the host's game.
+    'coop_host': {909: 'event 1 enter do go 91000 0',
+                  91000: 'name "Together"\nstart at 0 0 0\npoint 9 at 6 0 40\n'
+                         'add 2 model 909 6 at 0 0 26\nadd 3 model 909 14 at 6 0 26\nadd 4 model 909 12 at -6 0 26 hide\n'
+                         'event 10 leave box at 0 0 0 size 8 10 8 once do hide 2; move 3 9 2; set gate 1; quest "Gate" "Player 2 opened the gate."\n'
+                         'event 11 box at 12 0 0 size 8 10 32 if value ring < 1 do add ring 1; show 4\n'
+                         'event 12 box at -12 0 0 size 8 10 32 if value ring < 1 do add ring 1; show 4\n'
+                         'event 13 box at 0 0 12 size 32 10 8 if value ring < 1 do add ring 1; show 4\n'
+                         'event 14 box at 0 0 -12 size 32 10 8 if value ring < 1 do add ring 1; show 4\n'
+                         'event 15 when once if players >= 2 do set two 1'},
+    'coop_join': {91000: 'name "Decoy"\nstart at 50 0 50\nadd 7 model 909 9 at 3 0 3\nevent 8 enter do set decoy 1'},
 }
 
 # The editor's own settings file a scenario's levels folder starts with (`level-editor.txt`, where a script's run
@@ -1979,6 +1993,86 @@ def gate_passed(out):
         return 'the gate broke with the Rock Mote'
 
 
+def net_pair(host_folder, join_folder, env):
+    """Two processes on this computer (docs/MULTIPLAYER.md, as scripts/net_check.py starts them): a host playing from
+    its levels folder and a joiner from the title screen with its own, in hidden windows over 127.0.0.1, each ending
+    itself after its picture (private/shots/p57_join.png 40 s after the joiner starts, its player 2 having walked
+    for its first 80 ticks; private/shots/p57_host.png at the host's play tick 3000, some seconds later). Returns both logs, the host's first, and a
+    line on whether the joiner's own level files are as they were."""
+    import time
+    # (Edits on: each side names its own levels folder.)
+    env = {k: v for k, v in env.items() if k != 'NEOPETS_NO_EDITS'}
+    host_dir, join_dir = os.path.join(LEVELS, host_folder), os.path.join(LEVELS, join_folder)
+    own = {f: open(os.path.join(join_dir, f), 'rb').read() for f in sorted(os.listdir(join_dir))}
+    os.makedirs(os.path.join('private', 'shots'), exist_ok=True)
+    logs = [os.path.join(LEVELS, f'{host_folder}-host.log'), os.path.join(LEVELS, f'{host_folder}-join.log')]
+    port = '47857'
+    common = dict(env0, NEOPETS_HIDDEN_WINDOW='1', NEOPETS_NO_MOVIES='1', NEOPETS_TRACE_LEVELNET='1', NEOPETS_TRACE_EVENTS='1', NEOPETS_NET_PORT=port, **env)
+    procs = []
+    try:
+        with open(logs[0], 'w') as hf:
+            procs.append(subprocess.Popen([exe, '--play', '--pack', '909', '--screenshot', os.path.join('private', 'shots', 'p57_host.png'), '--screenshot-at', '150'],
+                                          stdout=hf, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, env=dict(common, NEOPETS_LEVELS_DIR=host_dir, NEOPETS_NET_HOST='1', NEOPETS_SHOT_TICK='3000', **STILL)))
+        end = time.time() + 240
+        while time.time() < end and 'net: hosting' not in open(logs[0], encoding='utf-8', errors='replace').read() and procs[0].poll() is None:
+            time.sleep(1)
+        with open(logs[1], 'w') as jf:
+            procs.append(subprocess.Popen([exe, '--play', '--title', '--screenshot', os.path.join('private', 'shots', 'p57_join.png'), '--screenshot-at', '40'],
+                                          stdout=jf, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, env=dict(common, NEOPETS_LEVELS_DIR=join_dir, NEOPETS_NET_JOIN='127.0.0.1:' + port, NEOPETS_NET_WALK='1', NEOPETS_NET_WALK_TICKS='80')))
+        for p in procs[::-1]:
+            p.wait(timeout=300)
+    finally:
+        # Only the two started here are ended (other copies of the game may be running).
+        for p in procs:
+            if p.poll() is None:
+                p.kill()
+    after = {f: open(os.path.join(join_dir, f), 'rb').read() for f in sorted(os.listdir(join_dir)) if not f.endswith('.log')}
+    same = {f: b for f, b in own.items() if not f.endswith('.log')} == after
+    text = [open(l, encoding='utf-8', errors='replace').read() for l in logs]
+    return text[0] + '\n=====JOINER=====\n' + text[1] + ('\nOWN FILES as they were\n' if same else '\nOWN FILES CHANGED\n')
+
+
+def coop_edits(out):
+    """The host's levels on the joiner (part 57): the joiner gets the host's level files (the same hash both sides,
+    the host's worlds, its own world 91000 neither played nor changed) and loads into the host's world 91000; player 2
+    walking out of the start's box and into the ring runs events 10 and one of 11 to 14 on the host, set off by player
+    2; their actions reach the joiner, whose last view of the level (hidden pieces, the crate moved, the values) is one
+    the host had; and two players set `two`."""
+    host, sep, join = out.partition('=====JOINER=====')
+    if not sep:
+        return 'no joiner log'
+    if 'panicked' in out:
+        return 'a window panicked'
+    if 'OWN FILES as they were' not in join:
+        return "the joiner's own level files changed"
+    h = re.search(r'NETLEVELS host: player 2 holds the level files ([0-9a-f]{16})', host)
+    j = re.search(r'NETLEVELS joiner: received the host\'s level files ([0-9a-f]{16}): worlds \[([^\]]*)\]', join)
+    if not (h and j):
+        return f'the level files did not go across (host {bool(h)}, joiner {bool(j)})'
+    if h.group(1) != j.group(1) or j.group(2).split() != ['909', '91000']:
+        return f'other level files: host {h.group(1)}, joiner {j.group(1)} with {j.group(2)}'
+    if not re.search(r'EVENT 10 of 91000 ran on tick \d+ at [^\n]* by player 2', host):
+        return "event 10 (leave the start's box) wasn't set off by player 2 on the host"
+    if not re.search(r'EVENT 1[1-4] of 91000 ran on tick \d+ at [^\n]* by player 2', host):
+        return 'no ring event set off by player 2 on the host'
+    if re.search(r'EVENT \d+ of 91000 ran', join):
+        return "the joiner ran the level's events itself"
+    for a in ['hide 2', 'move 3 9 2', 'set gate 1', 'show 4', 'set two 1']:
+        if f'applied `{a}` in 91000' not in join:
+            return f'the joiner never applied `{a}`'
+    line = r'LEVELNET (host|joiner) tick \d+ world 91000 players (\d) hidden (\[[^\]]*\]) models \[([^\]]*)\] values (\{[^}]*\}) quests (\[[^\]]*\])'
+    hs = [m.groups()[1:] for m in re.finditer(line, host)]
+    js = [m.groups()[1:] for m in re.finditer(line, join)]
+    if not (hs and js):
+        return f'no level lines to compare (host {len(hs)}, joiner {len(js)})'
+    last = js[-1]
+    if last not in hs:
+        return f"the joiner's last view of the level {last} is none the host had (host's last {hs[-1]})"
+    if last[0] != '2' or last[1] != '[2]' or '3@6.0,0.0,40.0' not in last[2] or '"gate": 1' not in last[3] or '"two": 1' not in last[3] or '7@' in last[2] or 'decoy' in last[3]:
+        return f"the joiner's last view isn't the opened gate with two players: {last}"
+    return None
+
+
 def treasure_kept(out):
     """The user's dig and pickups across visits: on the first visit everything is put down, the Treasure Map's pickup
     gives dig 1's map (its marker shows), walking into the site digs it (the marker goes, 37 NP drop and are picked
@@ -2660,6 +2754,7 @@ SCENARIOS = [
     ("climbing of the user's: a jump hangs from a climbing ceiling, he moves along it hand over hand and lets go (roadmap part 46)", "SPEC-0033 section 22A (the ceiling-panel grab), state 21 sub-modes 18 and 4 and Stop Climbing (section 51); the piece and its record (SPEC-0006 type 10, kind -2, normal down) are this build's own level editor (docs/EDITOR-ROADMAP.md part 46)", 200, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'climbing'), 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_CLIMB': '1', 'NEOPETS_TRACE_PLACE': '10:150,9,0,0', 'NEOPETS_TRACE_FACE': '10:150,20', 'NEOPETS_TRACE_STICK': '11:0,0;60:1,0;95:0,0', 'NEOPETS_TRACE_CROSS': '20', 'NEOPETS_TRACE_SQUARE': '110'}, user_ceiling_crossed),
     ("movers of the user's: the hero carried on a sliding platform, a lift up and down, a turntable and a swinging plank, and a gate an event opens (roadmap part 45)", "SPEC-0040 item 6b (the platform constraint on the hero); the movers, their slide, turn and swing motions and their rigid carry (round a turn too) are this build's own level editor (docs/EDITOR-ROADMAP.md part 45; the game moves its own platforms by their objects' clips)", 3300, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'movers'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_MOVERS': '1'}, movers_ridden),
     ("animated models of the user's: an added disc model looping its own clip carries the hero standing on it (roadmap part 45)", "SPEC-0028 section 7.1 (the object clip's states and per-tick update, LoopAnim, played on an added copy of a disc object), SPEC-0018 (the riding carry) and SPEC-0040 item 6b; the animate action's words are this build's own level editor (docs/EDITOR-ROADMAP.md part 45)", 0, 91001, ['--level-script', 'movers-clip'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'movers')}, clip_ridden),
+    ("co-op and online with edits: the joiner plays the host's level files and player 2 sets off its events (roadmap part 57)", "this build's own (docs/EDITOR-ROADMAP.md part 57, docs/MULTIPLAYER.md): the host's level files over the session, the events run once on the host by any player's walk, their actions shown on the joiner", 0, 909, ['--net-pair', 'coop_host', 'coop_join'], {}, coop_edits),
     ("treasure of the user's: a Treasure Map picked up, its dig site dug for 37 NP, pickups gone after leaving and coming back (a second Red Negg kept off), all back after a new game (roadmap part 48)", "SPEC-0051 section 10 (the dig: the second tick in the sphere with the map held, the hero at P - 2.2 D, the sequence and its reward, dug once), SPEC-0021 (the map add and cue 159, the region-load vetoes and the once-per-area items); the pickups kept in the saved game are this build's own (docs/EDITOR-ROADMAP.md part 48)", 1200, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'treasure'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_PLACE': '30:20,0;60:0,27.5;600:-20,20;720:-20,0;840:60,-60;960:0,27.5', 'NEOPETS_TRACE_QUIT': '1050', **STILL}, treasure_kept),
 ]
 
@@ -2683,6 +2778,16 @@ def main():
             continue
         if 'NEOPETS_LEVELS_DIR' not in env:
             env = dict(env, NEOPETS_NO_EDITS='1')
+        if args[:1] == ['--net-pair']:
+            # A host and a joiner on this computer (part 57).
+            try:
+                out = net_pair(args[1], args[2], env)
+                problem = test(out)
+            except subprocess.TimeoutExpired:
+                problem = 'timed out'
+            print(('PASS' if problem is None else 'FAIL'), name, f'({spec})', '' if problem is None else '- ' + problem)
+            failed += problem is not None
+            continue
         if '--window' in args:
             # A window bug (several ticks a frame): the game in a hidden window, which ends itself
             # 2 s after its --screenshot-at.

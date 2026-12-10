@@ -454,6 +454,11 @@ pub enum Event {
     Rumble(u8, i32),
     /// A line for the joiner (`NOTICE_SAVED`: the host saved the game).
     Notice(u8),
+    /// One of a level's actions the host's events ran, for the world everyone sees (docs/EDITOR-ROADMAP.md part 57):
+    /// the level's world (`Play::edit_pack`) and the action's line (`level_edit::action_text`).
+    Level(u32, String),
+    /// A level's chest the host opened (part 57): its world and id.
+    Chest(u32, u32),
 }
 
 /// `Event::Notice` lines.
@@ -738,6 +743,16 @@ impl Event {
                 w.u8(23);
                 w.u8(*n);
             }
+            Event::Level(pack, line) => {
+                w.u8(24);
+                w.u32(*pack);
+                w.text(line);
+            }
+            Event::Chest(pack, id) => {
+                w.u8(25);
+                w.u32(*pack);
+                w.u32(*id);
+            }
             Event::Rumble(level, count) => {
                 w.u8(5);
                 w.u8(*level);
@@ -771,6 +786,8 @@ impl Event {
             21 => Event::Emote(r.u32()?, r.u32()?, r.u32()?),
             22 => Event::Movie(r.u16()?),
             23 => Event::Notice(r.u8()?),
+            24 => Event::Level(r.u32()?, r.text()?),
+            25 => Event::Chest(r.u32()?, r.u32()?),
             5 => Event::Rumble(r.u8()?, r.i32()?),
             4 => Event::Voice { id: r.u32()?, emitter: r.v3()?, base: r.i32()?, r: r.f32()?, r0: r.f32()? },
             _ => return None,

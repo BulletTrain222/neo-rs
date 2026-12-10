@@ -290,6 +290,12 @@ fn load_game(archive: &mut Archive, old: &play::Play, slot: &neopets_sim::save::
 }
 
 fn load_game_from(disc: &mut Disc, index: &ArchiveIndex, old: &play::Play, slot: &neopets_sim::save::Slot) -> Result<play::Play, String> {
+    load_game_with(disc, index, old, slot, None)
+}
+
+/// `load_game_from` with the level progress to play by: a joiner's, the host's (docs/EDITOR-ROADMAP.md part 57: sent
+/// with its welcome), else the one kept with the save.
+fn load_game_with(disc: &mut Disc, index: &ArchiveIndex, old: &play::Play, slot: &neopets_sim::save::Slot, progress: Option<neopets_sim::level_edit::Progress>) -> Result<play::Play, String> {
     let (keys, ids) = &old.world_keys;
     let pack_of = |k: usize| {
         let key = slot.key(k);
@@ -326,10 +332,13 @@ fn load_game_from(disc: &mut Disc, index: &ArchiveIndex, old: &play::Play, slot:
         play.state.flags.insert(f);
     }
     // The level editor's quests kept with this save (play/quests.rs), and the user's world it was saved in.
-    play.progress = play::quests::progress_for(&save_file(), slot);
-    if play.progress.is_empty() {
-        play.progress = play::quests::progress_for(&save_file_for(true), slot);
-    }
+    play.progress = match progress {
+        Some(p) => p,
+        None => {
+            let p = play::quests::progress_for(&save_file(), slot);
+            if p.is_empty() { play::quests::progress_for(&save_file_for(true), slot) } else { p }
+        }
+    };
     // The once-per-area items gained in the user's worlds, kept with the progress (part 48).
     play.once_from_progress();
     play.return_to_user_world();
@@ -1890,7 +1899,8 @@ fn step_sim(
         }
         let net_ended = std::mem::take(&mut netr.ended);
         // Online (net.rs): the host's game, sent at joining and at each of its world changes.
-        let net_load = netr.load.take();
+        // (Once the host's level files it names have all come: part 57.)
+        let net_load = if netr.levels_wait() { None } else { netr.load.take() };
         if net_load.is_some() {
             pending = net_load.clone();
         }
@@ -2517,7 +2527,8 @@ fn step_sim(
                 play.play.diag_p1_square -= 1;
                 input.square = true;
             }
-            if netr.following() && play.play.net_follow {
+            // (Not while a welcome's game waits for the host's level files: part 57.)
+            if netr.following() && play.play.net_follow && !netr.levels_wait() {
                 // Online, joining (net.rs): this side's controller goes to the host as player 2's;
                 // this side's game runs without it and is then put where the host's is.
                 // NEOPETS_NET_WALK (diagnostic): this side walks ahead, jumping every 1.5 seconds.
@@ -2530,7 +2541,9 @@ fn step_sim(
                         (input.guard, input.run) = (true, true);
                     }
                 }
-                if let Some(v) = std::env::var_os("NEOPETS_NET_WALK") {
+                // NEOPETS_NET_WALK_TICKS=n (diagnostic): the walk only for this side's first n play ticks.
+                let walk_on = std::env::var("NEOPETS_NET_WALK_TICKS").ok().and_then(|v| v.trim().parse::<u64>().ok()).is_none_or(|n| play.play.ticks < n);
+                if let Some(v) = std::env::var_os("NEOPETS_NET_WALK").filter(|_| walk_on) {
                     input.forward = 1.0;
                     // NEOPETS_NET_WALK=round: round in circles with no jumps (the motion trace).
                     if v == "circle" || v == "round" {
@@ -2716,6 +2729,9 @@ fn step_sim(
                             info!("net: the host's notice {n}");
                             netr.notice = net::notice_text(n).map(String::from);
                         }
+                        // Part 57: what the host's level events and chests did.
+                        net::Event::Level(pack, line) => play.play.net_level_in(pack, &line),
+                        net::Event::Chest(pack, id) => play.play.net_chest_in(pack, id),
                     }
                 }
                 }));
@@ -3245,7 +3261,9 @@ fn step_sim(
         }
         if let (Some(slot), Some(archive)) = (pending, archive.as_deref_mut()) {
             let eligible = play.play.speedrun_eligible;
-            match load_game(archive, &play.play, &slot) {
+            // A joiner plays by the host's level progress (part 57).
+            let host_progress = net_load.as_ref().and_then(|_| netr.load_progress.take()).map(|t| neopets_sim::level_edit::Progress::parse_slots(&t).0.into_iter().next().map(|(_, p)| p).unwrap_or_default());
+            match load_game_with(&mut archive.disc, &archive.index, &play.play, &slot, host_progress) {
                 Ok(new) => {
                     play.play = new;
                     // A game over's Continue: a new game's speedrun goes on (speedrun.rs).
@@ -3268,6 +3286,15 @@ fn step_sim(
                         if let Some(p) = netr.load_interior.take() {
                             play.play.enter_interior(p);
                             info!("net: the host is in interior {p}; entering it");
+                        }
+                        // The level actions the host's events did on this visit (part 57).
+                        let shown = std::mem::take(&mut netr.load_shown);
+                        if !shown.is_empty() {
+                            info!("net: {} level actions done on the host's visit so far", shown.len());
+                        }
+                        let pack = play.play.edit_pack();
+                        for line in shown {
+                            play.play.net_level_in(pack, &line);
                         }
                         // The host's effects running at the welcome.
                         let table = play.play.effect_table.clone();

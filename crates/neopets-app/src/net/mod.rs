@@ -36,7 +36,7 @@ pub use codec::{Event, State};
 /// The UDP port the host listens on.
 pub const PORT: u16 = 47817;
 const MAGIC: [u8; 4] = *b"NPCO";
-const PROTOCOL: u16 = 41;
+const PROTOCOL: u16 = 42;
 /// The host's queue of a joiner's controls (`Net::feed_inputs`): ticks waiting before play
 /// starts (at first, and at most: it grows a tick each time the queue runs dry, and shrinks a
 /// tick after IN_STEADY ticks without), more than the cushion waiting before catching up, ticks
@@ -84,6 +84,14 @@ const APART: u8 = 14;
 /// hosting game's answer (its version, players, password and port).
 const FIND: u8 = 15;
 const HERE: u8 = 16;
+/// The host's level files (docs/EDITOR-ROADMAP.md part 57: the level editor's worlds and its edits of the disc's),
+/// sent to each joiner before its welcome's game loads: in parts of `PART` bytes as the welcome is, any number of
+/// them; a round of at most LEVEL_WINDOW parts the joiner doesn't hold goes every LEVEL_ROUND (longer on a slow
+/// line), and the joiner acknowledges the parts it holds from the first it lacks, 64 at a time.
+const LEVEL_PART: u8 = 17;
+const LEVEL_ACK: u8 = 18;
+const LEVEL_WINDOW: usize = 48;
+const LEVEL_ROUND: Duration = Duration::from_millis(100);
 
 /// This build's identity, checked at joining: the crate version and the build's own number.
 fn build_id() -> String {
@@ -453,6 +461,52 @@ pub struct Net {
     remove_wanted: bool,
     /// Host: the hero this joiner's player had when it went apart (it comes back with it).
     apart_who: usize,
+    /// Host: the level files (part 57) this session's joiner is sent: their hash and bytes, the parts it holds, when
+    /// the last round of parts went, and whether the log has told of them all held; the level's world
+    /// (`Play::edit_pack`) the last welcome was for.
+    levels_out: Option<(u64, std::sync::Arc<Vec<u8>>)>,
+    levels_have: Vec<bool>,
+    levels_round: Option<Instant>,
+    levels_told: bool,
+    welcome_edit: u32,
+    /// Joiner: the hash of the level files the welcome's game waits for, the parts arriving (their hash and each
+    /// part), and the hash of the files in use (`level_editor::received`).
+    pub levels_want: Option<u64>,
+    levels_in: Option<(u64, Vec<Option<Vec<u8>>>)>,
+    pub levels_got: Option<u64>,
+    /// Joiner: the host's level progress and the level actions done on this visit so far (part 57), from the welcome,
+    /// put in once its game has loaded.
+    pub load_progress: Option<String>,
+    pub load_shown: Vec<String>,
+}
+
+/// What a welcome carries of the host's levels (docs/EDITOR-ROADMAP.md part 57): its level files (their hash and
+/// bytes; none with its edits off), its level progress (with the user's world it is in) and the level actions its
+/// joiners were sent on this visit.
+pub struct HostLevels {
+    hash: u64,
+    bytes: std::sync::Arc<Vec<u8>>,
+    files: usize,
+    progress: String,
+    shown: Vec<String>,
+    edit: u32,
+}
+
+impl HostLevels {
+    pub fn of(play: &crate::play::Play) -> Self {
+        let files = crate::level_editor::bundle();
+        let bytes = files.to_bytes();
+        let mut progress = play.progress.clone();
+        progress.world = play.user_world_place();
+        Self {
+            hash: neopets_sim::level_edit::LevelFiles::hash_of(&bytes),
+            files: files.files.len(),
+            bytes: std::sync::Arc::new(bytes),
+            progress: neopets_sim::level_edit::Progress::write_slots(&[(0, progress)]),
+            shown: play.net_shown(),
+            edit: play.edit_pack(),
+        }
+    }
 }
 
 /// The most joiners a host takes (players 2 to 4).
@@ -538,7 +592,7 @@ fn kind_of(e: &Event) -> usize {
         Event::Fx(_) => 6,
         Event::Voice { .. } => 7,
         Event::Stinger(_) | Event::Emote(..) | Event::Movie(_) => 8,
-        Event::Rumble(..) | Event::Notice(_) => 9,
+        Event::Rumble(..) | Event::Notice(_) | Event::Level(..) | Event::Chest(..) => 9,
     }
 }
 
@@ -656,6 +710,10 @@ impl Net {
     /// Joiner, while joining (not yet in the host's game): what is happening, for the line on
     /// screen.
     pub fn join_line(&self) -> Option<String> {
+        if self.levels_wait() {
+            let (have, total) = self.levels_in.as_ref().map_or((0, 0), |(_, p)| (p.iter().filter(|p| p.is_some()).count(), p.len()));
+            return Some(format!("Loading the host's level files ({have} of {total})..."));
+        }
         if self.role != Role::Join || self.loaded > 0 {
             return None;
         }
@@ -729,11 +787,70 @@ impl Net {
         self.rate_at = None;
         self.cmd_done = 0;
         self.placed.clear();
+        self.levels_out = None;
+        self.levels_have.clear();
+    }
+
+    /// Joiner: the welcome's game waits for the host's level files (part 57): the ones it names haven't all come.
+    pub fn levels_wait(&self) -> bool {
+        self.role == Role::Join && self.levels_want.is_some_and(|h| self.levels_got != Some(h))
+    }
+
+    /// Host: this session's joiner is to have the level files `l` (part 57): a new set starts going (any parts of
+    /// another set it held are let go).
+    fn send_levels(&mut self, l: &HostLevels) {
+        if self.levels_out.as_ref().is_some_and(|o| o.0 == l.hash) {
+            return;
+        }
+        let parts = l.bytes.len().div_ceil(PART).max(1);
+        self.levels_out = Some((l.hash, l.bytes.clone()));
+        self.levels_have = vec![false; parts];
+        self.levels_round = None;
+        self.levels_told = false;
+        info!("net: level files {:016x} for player {} ({} files, {} bytes in {parts} parts)", l.hash, self.seat + 2, l.files, l.bytes.len());
+    }
+
+    /// Host: a round of the level files' parts the joiner doesn't hold yet (part 57), every LEVEL_ROUND or round trip
+    /// and a half, until it holds them all.
+    fn send_level_round(&mut self, now: Instant) {
+        let Some((hash, bytes)) = self.levels_out.clone() else { return };
+        if self.levels_have.iter().all(|&h| h) {
+            if !self.levels_told {
+                self.levels_told = true;
+                info!("net: player {} holds the level files {hash:016x}", self.seat + 2);
+                if std::env::var_os("NEOPETS_TRACE_LEVELNET").is_some() {
+                    println!("NETLEVELS host: player {} holds the level files {hash:016x} ({} bytes in {} parts)", self.seat + 2, bytes.len(), self.levels_have.len());
+                }
+            }
+            return;
+        }
+        let round = LEVEL_ROUND.max(Duration::from_secs_f32((self.rtt_ms * 1.5 / 1000.0).clamp(0.0, 2.0)));
+        if self.levels_round.is_some_and(|t| now.duration_since(t) < round) {
+            return;
+        }
+        self.levels_round = Some(now);
+        let total = self.levels_have.len();
+        let missing: Vec<usize> = (0..total).filter(|&k| !self.levels_have[k]).take(LEVEL_WINDOW).collect();
+        for k in missing {
+            let chunk = &bytes[(k * PART).min(bytes.len())..((k + 1) * PART).min(bytes.len())];
+            let mut m = Writer::new(LEVEL_PART);
+            m.u64(hash);
+            m.u32(total as u32);
+            m.u32(k as u32);
+            m.bytes(chunk);
+            let b = m.0;
+            self.send(&b);
+        }
     }
 
     fn stop(&mut self, status: &str) {
         for e in &mut self.extra {
             e.stop("");
+        }
+        // A joiner leaving the host's game plays its own level files again (part 57).
+        if self.role == Role::Join && crate::level_editor::received().is_some() {
+            crate::level_editor::set_received(None);
+            info!("net: this computer's own level files again");
         }
         if self.socket.is_some() && self.peer.is_some() {
             let w = Writer::new(BYE);
@@ -1398,7 +1515,12 @@ impl Net {
     /// request) and its state, built for its joiner's seat. `walked`: the host walked into the
     /// loaded neighbour (a following joiner makes the same move: no welcome).
     pub fn host_tick(&mut self, play: &mut crate::play::Play, walked: bool) {
+        // What the level's events did that the joiners see (part 57), before this tick's states.
+        for e in std::mem::take(&mut play.net_level_out) {
+            self.push_event(e);
+        }
         let mut slot: Option<neopets_sim::save::Slot> = None;
+        let mut levels: Option<HostLevels> = None;
         let mut extra = std::mem::take(&mut self.extra);
         // Every player's ping by number, for each joiner's F3 view.
         let mut pings = [0, u16::MAX, u16::MAX, u16::MAX];
@@ -1413,19 +1535,22 @@ impl Net {
             }
             if walked && play.generation == n.welcome_game && play.world.pack != n.welcome_pack && !n.resync {
                 n.welcome_pack = play.world.pack;
+                n.welcome_edit = play.edit_pack();
                 info!("net: world {} by walking; the joiner follows without a welcome", play.world.pack);
             }
             if std::mem::take(&mut n.resync) {
                 n.welcome_pack = u32::MAX;
             }
-            if play.world.pack != n.welcome_pack || play.generation != n.welcome_game {
+            // (A user's world on a disc world's land is that world's pack with the user's edits: part 57.)
+            if play.world.pack != n.welcome_pack || play.generation != n.welcome_game || play.edit_pack() != n.welcome_edit {
                 let slot = slot.get_or_insert_with(|| {
                     let mut s = neopets_sim::save::Slot::empty();
                     play.write_slot(&mut s, b"NETPLAY");
                     s
                 });
                 let fx = play.effects.snapshot();
-                n.rewelcome(slot, play.world.pack, play.generation, &fx, play.interior_pack(), play.made_world());
+                let l = levels.get_or_insert_with(|| HostLevels::of(play));
+                n.rewelcome(slot, play.world.pack, play.generation, &fx, play.interior_pack(), play.made_world(), l);
             }
             // Each joiner's rumble goes to it alone.
             if let Some(s) = play.others.get_mut(n.seat).and_then(|o| o.motor.take()) {
@@ -1446,15 +1571,19 @@ impl Net {
         if more.is_empty() { self.status.clone() } else { format!("{} Also in: {}.", self.status, more.join(", ")) }
     }
 
-    pub fn rewelcome(&mut self, slot: &neopets_sim::save::Slot, pack: u32, game: u32, fx: &[neopets_sim::effect::Op], interior: u32, made: u8) {
-        if self.role != Role::Host || self.peer.is_none() || self.apart || (pack == self.welcome_pack && game == self.welcome_game && made == self.welcome_made) {
+    #[allow(clippy::too_many_arguments)]
+    pub fn rewelcome(&mut self, slot: &neopets_sim::save::Slot, pack: u32, game: u32, fx: &[neopets_sim::effect::Op], interior: u32, made: u8, l: &HostLevels) {
+        if self.role != Role::Host || self.peer.is_none() || self.apart || (pack == self.welcome_pack && game == self.welcome_game && made == self.welcome_made && l.edit == self.welcome_edit) {
             return;
         }
         self.welcome_pack = pack;
         self.welcome_game = game;
         self.welcome_made = made;
+        self.welcome_edit = l.edit;
         self.generation += 1;
-        self.welcome = Some(welcome(self.generation, slot, fx, self.event_base(), interior, made));
+        // The level files as they are now (part 57: the host may have changed them in its editor).
+        self.send_levels(l);
+        self.welcome = Some(welcome(self.generation, slot, fx, self.event_base(), interior, made, l));
         self.welcome_mask = 0;
         self.last_sent = None;
         info!("net: world {pack}, welcome {}", self.generation);
@@ -1463,7 +1592,7 @@ impl Net {
 
 /// A welcome: the generation, the host's game as a save slot, and its gameplay effects running
 /// now (effect operations, applied after the load).
-fn welcome(generation: u32, slot: &neopets_sim::save::Slot, fx: &[neopets_sim::effect::Op], base: u32, interior: u32, made: u8) -> Vec<u8> {
+fn welcome(generation: u32, slot: &neopets_sim::save::Slot, fx: &[neopets_sim::effect::Op], base: u32, interior: u32, made: u8, l: &HostLevels) -> Vec<u8> {
     let host = my_name();
     let mut w = Writer::new(WELCOME);
     w.u32(generation);
@@ -1477,6 +1606,21 @@ fn welcome(generation: u32, slot: &neopets_sim::save::Slot, fx: &[neopets_sim::e
     // The interior the host is in (0 outdoors): a slot loads the outdoor world.
     w.u32(interior);
     w.u8(made);
+    // Part 57: the host's level files' hash (its game loads once they have all come), its level progress and the
+    // level actions done on this visit, as room allows (a welcome is at most 64 parts).
+    w.u64(l.hash);
+    let shown: usize = l.shown.iter().map(|s| s.len() + 4).sum();
+    if w.0.len() + 8 + l.progress.len() + shown <= 64 * PART - 64 {
+        w.text(&l.progress);
+        w.u32(l.shown.len() as u32);
+        for s in &l.shown {
+            w.text(s);
+        }
+    } else {
+        warn!("net: the level progress and actions don't fit in a welcome; the joiner starts without them");
+        w.text("");
+        w.u32(0);
+    }
     w.0
 }
 
@@ -1516,6 +1660,16 @@ fn take_welcome(net: &mut Net, r: &mut Reader, from: SocketAddr) {
     // `Play::made_world`): the joiner makes it too (a save slot cannot carry it, and the disc
     // has no such world: the joiner saw an empty world before).
     net.load_made = r.u8().unwrap_or(0);
+    // Part 57: the host's level files the game waits for, its level progress and the level actions done on this visit.
+    net.levels_want = r.u64();
+    net.load_progress = r.text();
+    net.load_shown = match r.u32() {
+        Some(n) => (0..n.min(100_000)).map_while(|_| r.text()).collect(),
+        None => Vec::new(),
+    };
+    if let Some(h) = net.levels_want.filter(|&h| net.levels_got != Some(h)) {
+        info!("net: the welcome's game waits for the host's level files {h:016x}");
+    }
     net.loaded = generation;
     net.state = None;
     net.queue.clear();
@@ -2132,7 +2286,11 @@ fn session_step(net: &mut Net, ready: Vec<(Vec<u8>, SocketAddr)>, now: Instant, 
                     p.play.write_slot(&mut slot, b"NETPLAY");
                     let base = net.event_base();
                     net.welcome_made = p.play.made_world();
-                    net.welcome = Some(welcome(net.generation, &slot, &p.play.effects.snapshot(), base, p.play.interior_pack(), net.welcome_made));
+                    // Part 57: the host's level files go first, and the welcome names them.
+                    let l = HostLevels::of(&p.play);
+                    net.welcome_edit = l.edit;
+                    net.send_levels(&l);
+                    net.welcome = Some(welcome(net.generation, &slot, &p.play.effects.snapshot(), base, p.play.interior_pack(), net.welcome_made, &l));
                     net.welcome_mask = 0;
                     // Players are called by number (Player 2), not by the computer's name.
                     let _ = name;
@@ -2345,6 +2503,79 @@ fn session_step(net: &mut Net, ready: Vec<(Vec<u8>, SocketAddr)>, now: Instant, 
                 net.resync = true;
                 info!("net: the joiner asked for a new welcome");
             }
+            // Part 57: the host's level files, part by part; once all have come (and are whole) they are played from.
+            (Role::Join, LEVEL_PART) if net.target == Some(from) => {
+                net.last_heard = Some(now);
+                let (Some(hash), Some(total), Some(k), Some(chunk)) = (r.u64(), r.u32(), r.u32(), r.bytes()) else { continue };
+                let (total, k) = (total as usize, k as usize);
+                if total == 0 || total > neopets_sim::level_edit::LEVEL_FILES_BYTES / PART + 1 || k >= total || chunk.len() > PART {
+                    continue;
+                }
+                let (mut base, mut mask) = (total, 0u64);
+                if net.levels_got != Some(hash) {
+                    if net.levels_in.as_ref().is_none_or(|p| p.0 != hash || p.1.len() != total) {
+                        net.levels_in = Some((hash, vec![None; total]));
+                    }
+                    let mut whole = None;
+                    if let Some((_, parts)) = net.levels_in.as_mut() {
+                        parts[k] = Some(chunk.to_vec());
+                        base = parts.iter().position(Option::is_none).unwrap_or(total);
+                        mask = (0..64).filter(|i| parts.get(base + i).is_some_and(Option::is_some)).fold(0, |m, i| m | 1 << i);
+                        if base == total {
+                            whole = Some(parts.iter().flatten().flatten().copied().collect::<Vec<u8>>());
+                        }
+                    }
+                    if let Some(whole) = whole {
+                        net.levels_in = None;
+                        let files = (neopets_sim::level_edit::LevelFiles::hash_of(&whole) == hash).then(|| neopets_sim::level_edit::LevelFiles::from_bytes(&whole));
+                        match files {
+                            Some(Ok(files)) => {
+                                let worlds: Vec<String> = files.files.iter().map(|(p, (_, land))| if land.is_some() { format!("{p}+land") } else { p.to_string() }).collect();
+                                info!("net: the host's level files {hash:016x}: {} ({} bytes); played from here while in its game", worlds.join(", "), whole.len());
+                                if std::env::var_os("NEOPETS_TRACE_LEVELNET").is_some() {
+                                    println!("NETLEVELS joiner: received the host's level files {hash:016x}: worlds [{}], {} bytes in {total} parts", worlds.join(" "), whole.len());
+                                }
+                                crate::level_editor::set_received(Some(files));
+                                net.levels_got = Some(hash);
+                            }
+                            Some(Err(e)) => warn!("net: the host's level files can't be read ({e}); asking again"),
+                            None => warn!("net: the host's level files came damaged; asking again"),
+                        }
+                        if net.levels_got != Some(hash) {
+                            base = 0;
+                        }
+                    }
+                }
+                let mut w = Writer::new(LEVEL_ACK);
+                w.u64(hash);
+                w.u32(base as u32);
+                w.u64(mask);
+                let bytes = w.0;
+                net.send(&bytes);
+            }
+            (Role::Host, LEVEL_ACK) if net.peer == Some(from) => {
+                net.last_heard = Some(now);
+                if let (Some(hash), Some(base), Some(mask)) = (r.u64(), r.u32(), r.u64()) {
+                    if net.levels_out.as_ref().is_some_and(|o| o.0 == hash) {
+                        let base = base as usize;
+                        let have = &mut net.levels_have;
+                        if base == 0 && mask == 0 {
+                            // Damaged when put together: all again.
+                            have.iter_mut().for_each(|h| *h = false);
+                        }
+                        for h in have.iter_mut().take(base) {
+                            *h = true;
+                        }
+                        for i in 0..64 {
+                            if mask & (1 << i) != 0 {
+                                if let Some(h) = have.get_mut(base + i) {
+                                    *h = true;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             (Role::Host, PART_ACK) if net.peer == Some(from) => {
                 net.last_heard = Some(now);
                 if let (Some(generation), Some(mask)) = (r.u32(), r.u64()) {
@@ -2472,6 +2703,10 @@ fn session_step(net: &mut Net, ready: Vec<(Vec<u8>, SocketAddr)>, now: Instant, 
             net.send(&bytes);
         }
         net.last_sent = Some(now);
+    }
+    // Part 57: the level files, a round at a time until the joiner holds them all.
+    if net.role == Role::Host && net.peer.is_some() {
+        net.send_level_round(now);
     }
     if net.role == Role::Join {
         if let Some(i) = net.outgoing.take() {
@@ -2774,6 +3009,8 @@ mod tests {
                 (11, Event::Voice { id: 3, emitter: [1.0, 2.0, 3.0], base: 1024, r: 200.0, r0: 10.0 }),
                 (12, Event::Rumble(200, 45)),
                 (13, Event::Notice(NOTICE_SAVED)),
+                (14, Event::Level(91000, "hide 3".into())),
+                (15, Event::Chest(91000, 12)),
             ],
             shots: vec![(3, neopets_sim::projectile::Shot::remote(
                 neopets_sim::projectile::Setup { kind: 2, visual: 23, element: 1, owner: Some(77), start: [0.0; 3], velocity: [0.0, 0.0, 1.0], lifetime: 9, damage: 3.0, radius: 1.0, spin: 0.0, area_radius: 0.0, area_duration: 0, key: -1, ignore_world: false, status: (-1, 0, 0), effects: [-1; 6], trail: -1 },
@@ -2823,7 +3060,7 @@ mod tests {
                 x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
                 b.push((x >> 56) as u8);
             }
-            for kind in [HELLO, WELCOME, REFUSE, INPUT, STATE, BYE, PING, WELCOME_PART, PART_ACK, BLOB_PART, EVENTS, RESYNC, REMOVED, APART] {
+            for kind in [HELLO, WELCOME, REFUSE, INPUT, STATE, BYE, PING, WELCOME_PART, PART_ACK, BLOB_PART, EVENTS, RESYNC, REMOVED, APART, LEVEL_PART, LEVEL_ACK] {
                 b[6] = kind;
                 if let Some((_, mut r)) = Reader::open(&b) {
                     let _ = State::decode(&mut r);

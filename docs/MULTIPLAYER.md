@@ -153,6 +153,26 @@ Online, the host's level applies: its player count comes with each state (protoc
 joiner's health bars use the same full health. The rules are in neopets_sim::difficulty; the
 scenario "co-op difficulty: two players on Auto..." checks them in the Gnarfas fight.
 
+**Levels made in the level editor (docs/EDITOR-ROADMAP.md part 57; 2026-12-10).** Online, the
+host's level files are the ones played: as a joiner comes in (and at each of the host's world
+changes, should they have changed), the host sends every level file and land file of its
+levels folder (none with its edits off) over the same connection, in numbered parts the joiner
+acknowledges (message kinds 17 and 18, protocol 42); the joiner's game loads once all have come
+("Loading the host's level files (k of n)..."). The joiner keeps them in memory while in the
+host's game: its own level files are neither read nor written meanwhile, and its level editor
+stays shut; leaving the game puts its own back. The welcome also brings the host's level
+progress (quest values, quests, the user's world it is in) and what the level's events have
+done on this visit, so a joiner who comes in late sees the gate already open. The events run
+once, on the host, and any player can set off the ones about a player's own doing (walking
+into or out of an area, talking, a blow, an item used; docs/LEVEL-AI.md, Events); what they do
+to the world everyone sees goes to the joiners as events (pieces shown, hidden, moved and
+animated, movers, effects, hazards, counters, the clock, quest values and quests), and their
+text boxes go with the states as the game's own. On one computer the same triggers count for
+every player. A joiner off on its own (Doors take Only you) runs the levels' events in its own
+game, as it does the game's own. Not yet: player 2 opening the level's own chests (they stay
+player 1's), the level's hazards hurting players 2 to 4, and the level's minigame panels on a
+joiner.
+
 **Not yet.** Playing over the internet has not been tried (the UPnP row was tried only against
 a stand-in router), nor everything on screen with two real computers.
 

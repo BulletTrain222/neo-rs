@@ -3500,6 +3500,7 @@ fn test_texts(t: &Test) -> [String; 3] {
             neopets_sim::level_edit::DigIs::Held => "map held".into(),
             neopets_sim::level_edit::DigIs::Dug => "dug up".into(),
         }],
+        Test::Players { op, n } => ["players".into(), op.word().into(), n.to_string()],
     }
 }
 

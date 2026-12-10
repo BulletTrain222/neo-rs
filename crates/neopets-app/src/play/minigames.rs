@@ -277,8 +277,9 @@ impl Play {
                 }
             }
         }
+        let who = self.stepping();
         for t in met {
-            if !melee || self.world.blow_hits.insert(t) {
+            if !melee || self.world.blow_hits.insert((who, t)) {
                 self.world.target_hits.insert(t);
             }
         }
@@ -553,9 +554,7 @@ impl Play {
             return;
         }
         self.wheel_step(happened);
-        if self.player.attack.is_none() && self.player.r_attack.is_none() {
-            self.world.blow_hits.clear();
-        }
+        self.blows_over();
         let hits = std::mem::take(&mut self.world.target_hits);
         let feet = self.player.loco.position();
         let ids: Vec<u32> = self.world.user_games.keys().copied().collect();

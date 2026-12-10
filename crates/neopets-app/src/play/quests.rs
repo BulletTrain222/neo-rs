@@ -99,7 +99,75 @@ impl Play {
             Test::Mote { word, element } => neopets_sim::mote::element(self.equipment.motes[self.hero_index.min(1)][(*word as usize).min(2)]) == *element as i32,
             // Part 48.
             Test::Dig { id, is } => self.dig_is(*id) == *is,
+            // Part 57: player 1 and the others in this world (on this computer and online).
+            Test::Players { op, n } => op.holds(self.players_here(), *n),
         }
+    }
+
+    /// How many play in this world (part 57): player 1 and the other players (co-op on this computer, and the joiners
+    /// in the host's world online; a joiner off on its own isn't counted).
+    pub(crate) fn players_here(&self) -> i32 {
+        1 + self.others.len().min(3) as i32
+    }
+
+    /// Joiner (part 57): a level action the host's events ran (`Event::Level`), done here to the world everyone sees;
+    /// one for another world than this side's is let go.
+    pub fn net_level_in(&mut self, pack: u32, line: &str) {
+        let trace = std::env::var_os("NEOPETS_TRACE_LEVELNET").is_some();
+        if pack != self.edit_pack() {
+            if trace {
+                println!("NETLEVELS joiner tick {}: let go of `{line}` for world {pack} (here {})", self.ticks, self.edit_pack());
+            }
+            return;
+        }
+        match le::action_from_text(line) {
+            Ok(a) if le::joiner_applies(&a) => {
+                if trace {
+                    println!("NETLEVELS joiner tick {}: applied `{line}` in {pack}", self.ticks);
+                }
+                if let Some(key) = le::joiner_key(&a) {
+                    self.world.net_shown.retain(|(k, _)| *k != key);
+                    self.world.net_shown.push((key, line.to_string()));
+                }
+                self.event_action(le::joiner_form(&a));
+            }
+            _ => bevy::log::warn!("net: a level action from the host this game doesn't take: {line}"),
+        }
+    }
+
+    /// Joiner (part 57): a level's chest the host opened (`Event::Chest`).
+    pub fn net_chest_in(&mut self, pack: u32, id: u32) {
+        self.progress.ran.insert((pack, id));
+        self.chest_open.entry((pack, id)).or_insert(self.ticks);
+    }
+
+    /// The level actions the joiners have been sent on this visit, the last of each piece's (part 57; a welcome takes
+    /// them to one joining now).
+    pub fn net_shown(&self) -> Vec<String> {
+        self.world.net_shown.iter().map(|(_, l)| l.clone()).collect()
+    }
+
+    /// NEOPETS_TRACE_LEVELNET (part 57, diagnostic): the level's world as this side has it: its world, the players, the
+    /// added pieces hidden, where the added models stand, the quest values and quests.
+    fn level_net_trace(&self) {
+        let hidden: Vec<u32> = self.world.added.iter().filter(|(_, a)| a.hidden).map(|(&id, _)| id).collect();
+        let models: Vec<String> = self
+            .world
+            .added
+            .iter()
+            .filter(|(_, a)| matches!(a.thing, le::Thing::Model { .. }))
+            .map(|(&id, a)| format!("{id}@{:.1},{:.1},{:.1}", a.place.at[0], a.place.at[1], a.place.at[2]))
+            .collect();
+        let quests: Vec<&str> = self.progress.quests.iter().map(|q| q.name.as_str()).collect();
+        println!(
+            "LEVELNET {} tick {} world {} players {} hidden {hidden:?} models [{}] values {:?} quests {quests:?}",
+            if self.net_follow { "joiner" } else { "host" },
+            self.ticks,
+            self.edit_pack(),
+            self.players_here(),
+            models.join(" "),
+            self.progress.values
+        );
     }
 
     /// A roll of `n` in 100 (the `chance` test): the world, the tick and the rolls made here before it pick it, so a
@@ -128,6 +196,7 @@ impl Play {
             "maxhp" => self.player.hero_max,
             "time" => (self.world.visit_tick / 60).min(i32::MAX as u64) as i32,
             "clock" => self.clock_seconds(),
+            "players" => self.players_here(),
             n => self.progress.value(n),
         }
     }
@@ -158,8 +227,20 @@ impl Play {
             })
             .map(|(&id, _)| id)
             .collect();
-        let met = met.into_iter().filter(|id| !melee || self.world.blow_hits.insert(*id));
+        let who = self.stepping();
+        let met = met.into_iter().filter(|id| !melee || self.world.blow_hits.insert((who, *id)));
         self.world.user_hits.extend(met.collect::<Vec<_>>());
+    }
+
+    /// Who is playing this step (part 57): 0 player 1, else 1 and the seat of the other player whose step runs (co-op).
+    pub(super) fn stepping(&self) -> usize {
+        if self.coop_running { self.coop_seat + 1 } else { 0 }
+    }
+
+    /// Each player's melee blow over (part 57: their own): the areas and targets it met may be met again by its next.
+    pub(super) fn blows_over(&mut self) {
+        let attacking: Vec<bool> = std::iter::once(&self.player).chain(&self.others).map(|p| p.attack.is_some() || p.r_attack.is_some()).collect();
+        self.world.blow_hits.retain(|(who, _)| attacking.get(*who).copied().unwrap_or(false));
     }
 
     /// Whether an event may run now: its tests hold, and a `once ever` event hasn't run in this game.
@@ -189,6 +270,12 @@ impl Play {
             return;
         }
         self.world.visit_tick += 1;
+        if std::env::var_os("NEOPETS_TRACE_LEVELNET").is_some() && self.ticks % 60 == 0 && !self.world.user_events.is_empty() {
+            self.level_net_trace();
+        }
+        // Online (part 57), a joiner in the host's world runs no events of the level: the host runs them once and sends
+        // what everyone sees (`net_level_in`).
+        let follow = self.net_follow && !self.net_apart;
         // The level's hazards (part 34) run while the hero is down too: a kill's move comes a second after it.
         self.hazards_step();
         // While he is down only a died event's actions run (SPEC-0055 section 5: the area's death callback).
@@ -196,7 +283,11 @@ impl Play {
         if down && self.world.dying.is_empty() {
             return;
         }
-        if !down {
+        // (A joiner's chests stand as solids, unopened by it: `user_chest_step`.)
+        if !down && follow {
+            self.user_chest_step();
+        }
+        if !down && !follow {
             self.user_chest_step();
             self.user_dig_step();
             self.user_break_step();
@@ -206,6 +297,18 @@ impl Play {
             self.level_talk_step();
             if !self.world.user_events.is_empty() {
                 let feet = self.player.loco.position();
+                // Part 57: every player's feet (player 1's first, then the other players' in this world); one put
+                // somewhere far from where it stood (brought beside player 1) arrived there, as player 1 at a warp.
+                let mut all_feet = vec![feet];
+                let mut arrived = Vec::new();
+                for (k, o) in self.others.iter().enumerate() {
+                    let f = o.loco.position();
+                    if self.world.event_feet.get(k).is_some_and(|b| (0..3).map(|i| (b[i] - f[i]).powi(2)).sum::<f32>() > 64.0) {
+                        arrived.push((k + 1, f));
+                    }
+                    all_feet.push(f);
+                }
+                self.world.event_feet = all_feet[1..].to_vec();
                 // Part 35: the characters `enters` events name that stand in their areas, and the hit areas.
                 for (&id, e) in &self.world.user_events {
                     if let le::Trigger::Enters(c) = e.trigger {
@@ -214,9 +317,7 @@ impl Play {
                         }
                     }
                 }
-                if self.player.attack.is_none() && self.player.r_attack.is_none() {
-                    self.world.blow_hits.clear();
-                }
+                self.blows_over();
                 // A text box holds the hero's blow until it closes: the areas it met are held with it, so the rest of
                 // the blow doesn't count again.
                 let hits = if self.dialogue_open {
@@ -232,19 +333,24 @@ impl Play {
                 happened.extend(hits.into_iter().map(le::Happening::Hit));
                 let events = std::mem::take(&mut self.world.user_events);
                 let mut run = std::mem::take(&mut self.world.event_run);
-                let ids = run.step(events.iter().map(|(&id, e)| (id, e)), feet, &happened, |id, e| self.event_ok(id, e));
+                for (k, f) in arrived {
+                    run.arrived_player(k, events.iter().map(|(&id, e)| (id, e)), f);
+                }
+                let ids = run.step_players(events.iter().map(|(&id, e)| (id, e)), &all_feet, &happened, |id, e| self.event_ok(id, e));
                 self.world.event_run = run;
                 self.world.user_events = events;
-                for id in ids {
+                for (id, by) in ids {
                     let Some(e) = self.world.user_events.get(&id) else { continue };
                     if e.once == Once::Ever {
                         self.progress.ran.insert((self.edit_pack(), id));
                     }
                     self.event_queue.extend(le::closed(&e.actions));
                     if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
-                        println!("      EVENT {id} of {} ran on tick {} at {:?}: {:?}", self.edit_pack(), self.ticks, feet, e.actions);
+                        // (Who walked in or out, for the walk's triggers: part 57.)
+                        let who = if matches!(e.trigger, Trigger::Area | Trigger::Leave) { format!(" by player {}", by + 1) } else { String::new() };
+                        println!("      EVENT {id} of {} ran on tick {} at {:?}{who}: {:?}", self.edit_pack(), self.ticks, all_feet[by], e.actions);
                     }
-                    let line = format!("event {id} ran ({})", le::trigger_text(&e.trigger));
+                    let line = if by > 0 { format!("event {id} ran ({}, player {})", le::trigger_text(&e.trigger), by + 1) } else { format!("event {id} ran ({})", le::trigger_text(&e.trigger)) };
                     self.test_note(line);
                 }
             }
@@ -450,6 +556,18 @@ impl Play {
 
     /// One event action.
     fn event_action(&mut self, a: Do) {
+        // Hosting online (part 57): what the level's actions do to the world everyone sees goes to the joiners too, and
+        // is kept for one joining later in this visit (the last of each piece's).
+        if self.coop_remote && le::joiner_applies(&a) {
+            let line = le::action_text(&le::joiner_form(&a));
+            if let Some(key) = le::joiner_key(&a) {
+                self.world.net_shown.retain(|(k, _)| *k != key);
+                self.world.net_shown.push((key, line.clone()));
+            }
+            if self.net_level_out.len() < 4000 && line.len() < 800 {
+                self.net_level_out.push(crate::net::Event::Level(self.edit_pack(), line));
+            }
+        }
         let fill = |p: &Play, t: &str| le::fill(t, |n| p.text_value(n));
         match a {
             Do::Text(t) => {
@@ -1062,8 +1180,9 @@ impl Play {
     /// offers "Talk", and Square sets its talk events off (the character turns to the hero). Returns whether one was
     /// offered (it claims the press).
     pub(super) fn edit_talk_step(&mut self) -> bool {
-        // Not again while a conversation runs (between its lines, as their actions run).
-        if self.talk_run.is_some() {
+        // Not again while a conversation runs (between its lines, as their actions run), nor on a joiner in the host's
+        // world (part 57: its player talks through the host's game).
+        if self.talk_run.is_some() || (self.net_follow && !self.net_apart) {
             return false;
         }
         let pack = self.world.pack;
@@ -1127,7 +1246,7 @@ impl Play {
         if self.square_now {
             self.square_now = false;
             if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
-                println!("      TALK {happening:?} on tick {}", self.ticks);
+                println!("      TALK {happening:?} on tick {} by player {}", self.ticks, self.stepping() + 1);
             }
             // The conversation the character has now, if any (the lowest id), and its talk events.
             let tree = self
@@ -1540,7 +1659,7 @@ impl Play {
     /// A loaded game that was saved in one of the user's worlds goes back there, to the saved place.
     pub fn return_to_user_world(&mut self) {
         let Some((pack, at, yaw)) = self.progress.world else { return };
-        if !is_user_world(pack) || (pack != super::race::RACE_WORLD && !crate::level_editor::path(pack).exists()) {
+        if !is_user_world(pack) || (pack != super::race::RACE_WORLD && !crate::level_editor::has_level(pack)) {
             return;
         }
         if let Some(base) = crate::level_editor::stored(pack).level.as_ref().and_then(|l| l.base) {
@@ -1750,7 +1869,8 @@ impl Play {
             let mut run = self.world.hazard_runs.remove(&id).unwrap_or_default();
             let hit = run.step(&h, tick, inside, on);
             self.world.hazard_runs.insert(id, run);
-            if let Some(hit) = hit {
+            // Online (part 57), a joiner's view of the host's hero isn't hurt here: the host's game hurts it.
+            if let Some(hit) = hit.filter(|_| !(self.net_follow && !self.net_apart)) {
                 self.hazard_hit(id, &h, tick, hit);
             }
         }
@@ -2911,7 +3031,8 @@ impl Play {
             if let Some((base, length, radius)) = src.cylinder {
                 self.world.user_cylinders.push((at(base), length * c.place.size[1], radius * scale));
             }
-            if self.chest_open.contains_key(&(pack, id)) || self.progress.ran.contains(&(pack, id)) {
+            // Online (part 57), a joiner opens none itself: the host's opening comes as an event.
+            if self.chest_open.contains_key(&(pack, id)) || self.progress.ran.contains(&(pack, id)) || (self.net_follow && !self.net_apart) {
                 continue;
             }
             // A sealed chest opens by its seal, not by Square: near it, context prompt 29 while the hero's Mote doesn't
@@ -2961,6 +3082,10 @@ impl Play {
             // Opened: kept with the saved game, as the game sets its chests' collected entries.
             self.progress.ran.insert((pack, id));
             self.chest_open.insert((pack, id), self.ticks);
+            // Hosting online (part 57): the joiners see it open.
+            if self.coop_remote {
+                self.net_level_out.push(crate::net::Event::Chest(pack, id));
+            }
             let (x, d) = match src.locator {
                 Some((l, f)) => {
                     let f = frame.transform_vector3(f.into());
