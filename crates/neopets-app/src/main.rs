@@ -5177,18 +5177,29 @@ fn sync_zones(
     let no_zones = std::env::var_os("NEOPETS_NO_ZONES").is_some();
     // NEOPETS_NO_CULL: no part skipped at its draw distance (diagnostic).
     let no_cull = std::env::var_os("NEOPETS_NO_CULL").is_some();
+    // With Neighbour world Original: the current world's parts its zone gates hide this frame. A neighbour's copy of
+    // one of those still shows (R-0289: 880's gated-off sides show from 702's copy); a copy of a part that shows is
+    // hidden as with Full, or the two fight over the same depth far off (user reports 393 and 394: a mountain behind
+    // Meridell Village flickered from far away, not close up, and stopped with Full).
+    let gated_off: Vec<PartSig> = if settings.original_neighbour && !no_zones {
+        parts.iter().filter_map(|(_, g, s, _, _)| Some((g?, s?))).filter(|(g, s)| s.pack == current && g.0 == current && !state.play.zone_visible(g.0, g.1)).map(|(_, s)| *s).collect()
+    } else {
+        Vec::new()
+    };
     for (e, g, s, cull, mut v) in &mut parts {
         // NEOPETS_NO_ZONES: every zone-gated part drawn (diagnostic).
         // The neighbouring world's parts skip the zone gate unless its Original setting is on.
         let zone_ok = g.is_none_or(|g| no_zones || (g.0 != current && !settings.original_neighbour) || state.play.zone_visible(g.0, g.1));
         // A repeat of one current part, or a part whose box the current parts' boxes cover by
         // 90 percent together (the sum of the covered parts, overlaps counted twice): 696's town
-        // copy straddles several of 1023's parts. Only with Neighbour world Full, which draws the
-        // neighbour ungated: with Original each copy follows its own zone gate and none is
-        // removed as a duplicate, as in the original (SPEC-0006 Binary grids, R-0289: pack 880's
-        // gated-off sides show from 702's copy).
-        let dup = !settings.original_neighbour && s.is_some_and(|s| {
-            s.pack != current && *dups.2.entry(e).or_insert_with(|| mine.iter().any(|m| m.same(s)) || (dup_level() >= 4 && mine.iter().map(|m| m.contains(s)).sum::<f32>() >= 0.9))
+        // copy straddles several of 1023's parts. With Neighbour world Original each copy also
+        // follows its own zone gate, and a copy of a current part that its gate hides is kept
+        // (SPEC-0006 Binary grids, R-0289: pack 880's gated-off sides show from 702's copy);
+        // before reports 393 and 394 no copy was removed with Original.
+        let dup = s.is_some_and(|s| {
+            s.pack != current
+                && *dups.2.entry(e).or_insert_with(|| mine.iter().any(|m| m.same(s)) || (dup_level() >= 4 && mine.iter().map(|m| m.contains(s)).sum::<f32>() >= 0.9))
+                && !gated_off.iter().any(|m| m.same(s) || m.contains(s) > 0.0)
         });
         // Skipped at D1 or more (squared values compared).
         let near = no_cull || cull.is_none_or(|c| eye.is_none_or(|e| e.distance_squared(c.0) < c.1 * c.1));
@@ -8923,7 +8934,7 @@ fn play_trace(
             for c in &play.characters {
                 let world = [&play.world].into_iter().chain(play.other.as_ref()).find(|w| w.pack == c.pack);
                 let ground = world.and_then(|w| w.ground_at(c.position[0], c.position[2], c.position[1] + 5.0));
-                println!("      char {} {:?} entity {:?} at ({:.1}, {:.1}, {:.1}) inactive {} deactivated {} enemy {} ground {:?} fly {}", c.name, c.pack, c.entity, c.position[0], c.position[1], c.position[2], c.inactive, c.deactivated, c.enemy.is_some(), ground.map(|g| (g * 10.0).round() / 10.0), c.row.map_or(0, |r| r.can_fly));
+                println!("      char {} {:?} entity {:?} at ({:.1}, {:.1}, {:.1}) inactive {} deactivated {} enemy {} ground {:?} fly {}{}", c.name, c.pack, c.entity, c.position[0], c.position[1], c.position[2], c.inactive, c.deactivated, c.enemy.is_some(), ground.map(|g| (g * 10.0).round() / 10.0), c.row.map_or(0, |r| r.can_fly), c.enemy.as_ref().map_or(String::new(), |e| format!(" state {} visible {} dead {}", e.state, e.visible, e.is_dead())));
             }
         }
         // NEOPETS_TRACE_REPORT=n (diagnostic): every n ticks, the text a bug report writes (not its
@@ -10206,6 +10217,7 @@ fn play_frame(
     if let Some(m) = mods.as_deref() {
         state.play.whinny_riding = m.whinny_riding_on();
         state.play.whinny_races = m.whinny_races_on();
+        state.play.stacked_bars = m.stacked_bars_on();
     }
     // Whinny races (play/race.rs): the way in to the racetrack comes and goes with the switch.
     state.play.race_sync();

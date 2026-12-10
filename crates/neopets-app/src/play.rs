@@ -2986,6 +2986,11 @@ pub struct Play {
     /// Whinny races (mod_manager.rs sets it each frame; play/race.rs): the door by Meridell's
     /// spin wheel, the racetrack world and its races, on this run.
     pub whinny_races: bool,
+    /// Stacked health bars (mod_manager.rs sets it each frame): every monster's bar stacks, not only the Faerie
+    /// Sisters' (user report 399).
+    pub stacked_bars: bool,
+    /// The stacked monster bars above the current one (user report 399; hud_view.rs draws them).
+    pub bar_stack: neopets_sim::hud::BarStack,
     /// The racetrack's state (play/race.rs).
     race: race::RaceState,
     mounted: Option<riding::Mounted>,
@@ -3079,6 +3084,12 @@ pub struct Play {
     /// (entity 8) on its first tick, before the King's region has bound it (SPEC-0041 985 CB3
     /// rule 4); without this the hold was lost and the King fought beside Gnarfas.
     pending_holds: std::collections::HashMap<(u32, usize), (u32, bool, u64)>,
+    /// SetAI_Agro and DisableInvisibility asked for an entity not bound yet, by (pack, entity): whether each was asked
+    /// and the tick they lapse (300 ticks on: this build's bridge for its own binding order, as `pending_holds`),
+    /// run in that order when the entity is bound. 1122's waves load their region and at once send its AIs at the hero
+    /// with their invisibility off; the region binds a frame or more later, so each wave stood idle and unseen until the
+    /// hero came near its places (user report 398, "its a empty room until you step where they spawn").
+    pending_agro: std::collections::HashMap<(u32, usize), (bool, bool, u64)>,
     /// Slot navmesh assignments waiting for their character to arrive: (pack, slot, index, mesh).
     pending_navmesh: Vec<(u32, u8, usize, i32)>,
     /// The Juppie tuning words and the boss hits of this tick's swing (character id, damage).
@@ -4327,6 +4338,8 @@ impl Play {
             buy_caption: None,
             whinny_riding: std::env::var_os("NEOPETS_WHINNY_RIDING").is_some(),
             whinny_races: std::env::var_os("NEOPETS_WHINNY_RACES").is_some(),
+            stacked_bars: std::env::var_os("NEOPETS_STACKED_BARS").is_some(),
+            bar_stack: Default::default(),
             race: Default::default(),
             mounted: None,
             trotting: Vec::new(),
@@ -4502,6 +4515,7 @@ impl Play {
             pending_off: Default::default(),
             slot_off: Default::default(),
             pending_holds: Default::default(),
+            pending_agro: Default::default(),
             pending_navmesh: Vec::new(),
             juppie_words,
             gnarfas_words,
@@ -6528,6 +6542,12 @@ impl Play {
                     }
                 }
                 Action::Agro { entity } => {
+                    if !self.characters.iter().any(|c| c.pack == pack && c.entity == Some(entity)) {
+                        let lapse = self.ticks + 300;
+                        let p = self.pending_agro.entry((pack, entity)).or_insert((false, false, lapse));
+                        (p.0, p.2) = (true, lapse);
+                        return None;
+                    }
                     let hero = self.player.loco.position();
                     let rng = &mut self.rng;
                     let c = self.characters.iter_mut().find(|c| c.pack == pack && c.entity == Some(entity))?;
@@ -6596,6 +6616,12 @@ impl Play {
                     self.effects.one_shot(&table, id, at, [[f[2], 0.0, -f[0]], [0.0, 1.0, 0.0], f], &mut self.rng);
                 }
                 Action::DisableInvisibility { entity } => {
+                    if self.entity_mut(pack, entity).is_none() {
+                        let lapse = self.ticks + 300;
+                        let p = self.pending_agro.entry((pack, entity)).or_insert((false, false, lapse));
+                        (p.1, p.2) = (true, lapse);
+                        return None;
+                    }
                     if let Some(e) = self.entity_mut(pack, entity).and_then(|c| c.enemy.as_mut()) {
                         e.visible = true;
                     }
@@ -7585,6 +7611,7 @@ impl Play {
         self.hud.hide_all();
         self.hud.d = 0;
         self.monster_bar.t = 0;
+        self.bar_stack.clear();
     }
 
     /// SPEC-0009 World-load audio reset: the music state and both stream channels reset, and every
@@ -14784,6 +14811,7 @@ impl Play {
         self.threads.retain(|t| t.pack != pack);
         self.pending_off.retain(|(p, _)| *p != pack);
         self.pending_holds.retain(|(p, _), _| *p != pack);
+        self.pending_agro.retain(|(p, _), _| *p != pack);
         self.max_active.remove(&pack);
         // The display-mask word is 0 at world setup (SPEC-0030 row 212).
         self.display_mask.remove(&pack);
@@ -16732,6 +16760,24 @@ impl Play {
                 }
             }
         }
+        // SetAI_Agro and DisableInvisibility waiting for their entity (user report 398): run once it is bound.
+        if !self.pending_agro.is_empty() {
+            let now = self.ticks;
+            self.pending_agro.retain(|_, (_, _, lapse)| *lapse >= now);
+            let due: Vec<((u32, usize), bool, bool)> = self.pending_agro.iter().filter(|((p, e), _)| self.characters.iter().any(|c| c.pack == *p && c.entity == Some(*e))).map(|(&k, &(a, v, _))| (k, a, v)).collect();
+            for ((p, e), agro, visible) in due {
+                self.pending_agro.remove(&(p, e));
+                if std::env::var_os("NEOPETS_TRACE_AGRO").is_some() {
+                    println!("      held SetAI_Agro {agro} DisableInvisibility {visible} for entity {e} of {p} run on tick {now}, as it is bound");
+                }
+                if agro {
+                    let _ = self.execute(Action::Agro { entity: e }, p);
+                }
+                if visible {
+                    let _ = self.execute(Action::DisableInvisibility { entity: e }, p);
+                }
+            }
+        }
         // IsAI_Dead (SPEC-0030 row 45): a bound character's dead test, else the kill memory of
         // this load for its entity id.
         let dead: Vec<(u32, Option<usize>, Option<u16>)> = self.characters.iter().filter(|c| c.dying.is_some() || c.enemy.as_ref().is_some_and(|e| e.is_dead())).map(|c| (c.pack, c.entity, if matches!(c.slot, EMBEDDED_SLOT | REBIND_SLOT) { u16::try_from(c.ordinal).ok() } else { c.entity.and_then(|e| u16::try_from(e).ok()) }.filter(|&b| b < 256))).collect();
@@ -16786,6 +16832,7 @@ impl Play {
         self.characters.retain(|c| resident.contains(&c.pack) || Some(c.id) == pet);
         self.pending_off.retain(|(p, _)| resident.contains(p));
         self.pending_holds.retain(|(p, _), _| resident.contains(p));
+        self.pending_agro.retain(|(p, _), _| resident.contains(p));
         // A released world's pool resets every slot: its important dropped items go to the
         // party (SPEC-0021 Pool lifetime and Important-item give).
         let released: Vec<u32> = self.pools.keys().copied().filter(|p| !resident.contains(p)).collect();
@@ -16935,9 +16982,28 @@ impl Play {
             if !self.dialogue_open {
                 self.hud.swing.tick();
             }
+            // NEOPETS_ARM_BARS=t (diagnostic, for report 399): on ticks t, t + 1 and t + 2 the bars of the world's
+            // first three living enemies and Faerie Sisters are armed, one a tick, as their hits arm them.
+            if let Some(t) = std::env::var("NEOPETS_ARM_BARS").ok().and_then(|v| v.trim().parse::<u64>().ok()) {
+                if (t..t + 3).contains(&self.ticks) {
+                    if let Some(name) = self.dev_arm_bar((self.ticks - t) as usize) {
+                        println!("      monster bar armed for {name} on tick {}", self.ticks);
+                    }
+                }
+                if self.ticks == t + 4 {
+                    let names: Vec<&str> = self.bar_stack.bars.iter().map(|b| b.name.as_str()).collect();
+                    println!("      monster bars on tick {}: {} with {names:?} stacked above it", self.ticks, self.monster_bar.name);
+                }
+            }
+            // Stacked monster bars (user report 399): the Faerie Sisters' bars stack (three sisters, each with her own
+            // health), and every monster's with the Mods page's Stacked health bars on.
+            let stacking = self.stacked_bars;
+            let chars = &self.characters;
+            self.bar_stack.step(&mut self.monster_bar, |id| stacking || chars.iter().any(|c| c.id == id && c.sister.is_some()), |id| chars.iter().find(|c| c.id == id).map_or((0, 1), |c| (c.hp, c.row.map_or(1, |r| r.hit_points as i32))), &self.monster_words);
             let target = self.monster_bar.target.and_then(|id| self.characters.iter().find(|c| c.id == id));
             let (hp, max) = target.map_or((0, 1), |c| (c.hp, c.row.map_or(1, |r| r.hit_points as i32)));
             self.monster_bar.tick(hp, max, &self.monster_words);
+            self.bar_stack.remember(&self.monster_bar);
         }
         let (current, other) = (&self.world, self.other.as_ref());
         let rng = &mut self.rng;
@@ -25710,6 +25776,18 @@ impl Play {
     /// first, from the hero's previous pose). Each player runs it in turn (docs/MULTIPLAYER.md).
     fn camera_step(&mut self, mut pad: CameraPad) {
         self.player.loco.right_x = pad.right_x;
+        // NEOPETS_EYE_AT="tick:x,y,z" (diagnostic, for report 397): the follow camera's eye is put there on that tick,
+        // as a Minion Brute's throw put it into the ceiling.
+        if let Some((t, e)) = std::env::var("NEOPETS_EYE_AT").ok().and_then(|v| {
+            let (t, e) = v.split_once(':')?;
+            let e: Vec<f32> = e.split(',').map(|s| s.trim().parse().ok()).collect::<Option<_>>()?;
+            Some((t.trim().parse::<u64>().ok()?, [*e.first()?, *e.get(1)?, *e.get(2)?]))
+        }) {
+            if t == self.ticks {
+                self.player.camera.eye = e;
+                self.player.camera.prev_eye = e;
+            }
+        }
         // While a scripted camera hides this player's follow camera, the stick, the mouse and R3 do
         // not reach it: in user report 234 the stick, pushed down during the 1257 scene, left it
         // inside the hero's head when the scene ended. SPEC-0027 follow step 1 goes further and
@@ -28301,6 +28379,17 @@ impl Play {
             self.killed.insert((pack, e));
         }
         targets.len()
+    }
+
+    /// The monster bar armed for the world's `k`-th living enemy or Faerie Sister, as a hit arms it (diagnostic,
+    /// NEOPETS_ARM_BARS); its name.
+    pub fn dev_arm_bar(&mut self, k: usize) -> Option<String> {
+        let pack = self.world.pack;
+        let c = self.characters.iter().filter(|c| c.pack == pack && !c.inactive && c.hp > 0 && (c.sister.is_some() || c.enemy.as_ref().is_some_and(|e| !e.is_dead()))).nth(k)?;
+        let width = self.name_font.as_ref().map_or(10, |(f, sp)| f.measure(c.name.as_bytes(), *sp));
+        let max = c.row.map_or(c.hp.max(1), |r| r.hit_points as i32);
+        self.monster_bar.arm(c.id, &c.name, width, c.hp.max(0), max, &self.monster_words);
+        Some(c.name.clone())
     }
 
     pub fn dev_kill_enemies(&mut self) -> usize {
