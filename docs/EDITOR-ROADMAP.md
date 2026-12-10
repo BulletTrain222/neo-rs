@@ -426,3 +426,315 @@ user approved parts 59 to 63 on 2026-12-10 ("Approve 59 to 63, keep going").
     has.
     Status: built 2026-12-10 (docs/LEVEL-EDITOR.md part 64: the toolbar's File menu, Ctrl+S, Ctrl+Shift+S and Ctrl+O;
     versions kept in `versions/<world>/`; Revert to saved; the changed mark; the Project panel's Worlds folders).
+
+## Roadmap 2: an editor an AI can build the game in (proposed 2026-12-10)
+
+The user, 2026-12-10: "Can you make a super super long plan for the editor and. My goal would be to be able to
+recreate the game if I really wanted to within the editor. My actual goal is to have ai tools and other stuff in it,
+so I can point a ai model to the editor and it can make quests or whole levels for me or mini games or something like
+that."
+
+**Where it starts.** An AI can already make a world without a mouse. It writes the level file and runs `--level-new`,
+`--level-catalog`, `--level-check`, `--level-shot`, `--level-script`, `--level-import` and `--level-export`
+(docs/LEVEL-AI.md, part 12), and the open editor reloads the file as it changes. What an AI can't do yet:
+- **Connect.** There is no MCP server, the protocol AI clients use to call tools, and every answer is text written
+  for people, not data.
+- **Know where things are.** It can't ask for the ground's height, whether a place can be reached, or where there is
+  room. The pictures carry no coordinates.
+- **Know whether what it made works.** The checker checks lines, not whether a quest can be finished or a fight won.
+- **Build in big steps.** Everything is written piece by piece and line by line. There are no templates, quest
+  outlines or placing by relation ("in front of the well").
+- **Make new minigames.** The kit's minigames (part 39) are fixed. Events have no button triggers or touch rules,
+  spawn only enemies (other pieces are placed beforehand and shown or hidden), and there are no lives, best scores or
+  end screens (counters do show on screen).
+- **Recreate the whole game.** The game's level scripts (neopets-sim level.rs) use 202 kinds of action; the editor's
+  events have 79 (its pieces cover more). Some of the game's systems have no piece: the story's acts, interiors,
+  regions and the one-off minigames.
+
+The plan is 59 parts in 8 phases, the AI connection first. After part 66 the user can point Claude Code, or any other
+MCP client, at the editor. Each later part gives an AI more to work with. Every part is proposed; each gets a Status
+line when it is built.
+
+### How these parts are built
+
+The same loop as the parts above: spec, format, editor, game, tools, guide, tests, pictures looked at, a named
+scenario, Check.cmd, docs, a commit, no push. And:
+- **One set of commands.** Every AI tool is also a command-line flag and a `--level-script` command. A person, a
+  script and an AI reach the same code, and every tool is tested without a model.
+- **No model in the checks.** The scenarios drive the MCP server with a small scripted client (scripts/scenarios.py
+  sends the JSON itself), so no part needs a model call to pass. Trying a real model is done by hand, and only with
+  the user's OK, since it spends their usage.
+- **Only the user's worlds.** AI tools write only the user's worlds (91000 to 91999) and their prefabs, templates,
+  names and notes, all under private/. Changing a world of the disc (an override file) asks first. No tool hands out
+  the disc's files, and nothing an AI makes is committed.
+- **Every AI change can be undone.** A batch of AI changes is one undo step, with a version kept before it (part 64).
+- **Crates.** The JSON uses serde_json, already in Cargo.lock. A crate not in Cargo.lock (an HTTPS client, part 99)
+  is the user's decision first (docs/DEPENDENCIES.md).
+- **Clean room as everywhere.** The game's systems run their own sim code and specs. Where the specs don't say how
+  the original does something, a question goes to specs/REQUESTS.md. What exists only for AIs is this build's own
+  and says so in STATUS.
+- **Where I stop and ask.** Part 70 (the editor opens a local connection), the vision naming pass of part 71,
+  part 99's choices (the HTTPS crate, and running the loop ourselves or on Managed Agents), and every run of part
+  100 (it spends model usage).
+
+### Phase 1: plug an AI in (parts 65 to 72)
+
+65. **Answers as data (AI).** `--json` on `--level-catalog`, `--level-check` and `--level-script`: one JSON object
+    per answer (a catalogue entry and its fields; a problem with its file, line, level, message and fix; a script
+    step and its result). A new `--level-schema` prints the whole level format as JSON: every kind of line with its
+    fields, types, ranges and defaults, and every action, test and trigger with its words. It is built from the same
+    tables as the parser and the guide test, so it can't drift from the code.
+    Checked by: a test that every kind and action the parser knows is in the schema; a scenario that parses each
+    JSON answer.
+66. **The MCP server (AI).** `neopets-app --mcp` speaks the Model Context Protocol (JSON-RPC over stdin and stdout),
+    so Claude Code, Claude Desktop or any MCP client can use the editor's tools. One command adds it to Claude Code:
+    `claude mcp add neopets -- <path to neopets-app.exe> --mcp`. The first tools wrap what exists: new world,
+    catalogue, schema, read a world, write a world, check, picture (sent back as an image the model sees), run a
+    script, import and export. The guide is a resource it can read. The server opens the ISO once and keeps the
+    catalogue, so calls are quick.
+    Checked by: a scenario that starts the server, lists its tools, makes a world, checks it and takes a picture.
+    **Milestone:** from here the user can point an AI at the editor.
+67. **Changes as operations (AI).** Typed operations instead of writing text: add a piece, change a field, move,
+    turn, delete, add an event or an action, add a quest step, rename. Each is checked when it comes in and answers
+    with the piece's id, or a plain error and how to fix it. Operations sent together are one transaction: all or
+    none, one undo step, a version kept before it. The level file stays the same text, so people and the editor see
+    the same world.
+    Checked by: unit tests of each operation; a failing transaction leaves the file untouched.
+68. **Where things are (AI).** The questions an AI without eyes needs answered:
+    - the ground's height at a point, and what it is (floor, water, deadly ground);
+    - whether the hero can walk from A to B, how far it is, and the route as points;
+    - the nearest free spot for something of a given size;
+    - what is within a radius of a point;
+    - whether the line between two points is clear.
+    All of them use the game's own ground probe, walking meshes and route search.
+    Checked by: unit tests on a synthetic world; a scenario on a land world where a house wall blocks the line and
+    the route goes round it.
+69. **Pictures for AIs (AI).** Level pictures with a coordinate grid, a north arrow, a scale and the pieces' ids and
+    names. A close-up of one piece from four sides. Before and after pictures of a change. Numbered contact sheets of
+    a catalogue kind (models, characters, items, effects), so a model can choose by looks.
+    Checked by: pictures looked at; a scenario checks their sizes and labels.
+70. **The live link (AI).** The MCP server talks to the open editor over a local connection: this computer only, off
+    until the user turns it on, with a key kept under private/. Through it an AI can:
+    - see what is selected, where the view is, and a picture of the window as it is;
+    - select or frame a piece;
+    - start and stop a play-test while the user watches;
+    - read flags and values during play.
+    Without the link every tool still works on the files.
+    Checked by: a scenario with the game open and the server connected to it.
+71. **Names for the disc's things (AI).** The disc names few of its models, scenery pieces and characters. A names
+    file beside the levels, like sounds.txt (part 41), holds the user's names and tags, for example `model 909 3
+    "stone well" tags well, stone, village`. The catalogue searches them, and the Project panel shows and edits them.
+    An optional pass has a vision model name things from the contact sheets (part 69), run only when the user asks.
+    The file stays under private/.
+    Checked by: a catalogue search by name and tag on a test names file.
+72. **The AI's guide, second edition (AI, docs).** docs/LEVEL-AI.md split into a short start (the loop: make, look,
+    check, play, fix) and the reference. A tool reference generated from the MCP tool list. Three worked examples
+    from an empty world to a finished one: a fetch quest, an arena and a small minigame. A Claude Code skill file that
+    teaches the loop, for the user to add.
+    Checked by: the guide test also covers every MCP tool.
+
+### Phase 2: let the AI check its own work (parts 73 to 78)
+
+73. **Can it be finished? (AI, story).** A solver goes through a world's quests from the start and checks that:
+    - every step can be reached;
+    - every flag that is tested is set somewhere first;
+    - every item asked for can be got;
+    - every door leads to a world and an entry that exist;
+    - no choice locks a quest for good.
+    It answers with a way through, or with the first step that can't be reached and why.
+    Checked by: unit tests on small quest sets, one of them impossible to finish.
+74. **Where the hero can go (AI, world).** A map of what the hero can reach by walking, jumping, climbing and doors.
+    It names pieces the hero has to reach but can't, and places that trap him. A picture tints what can be reached.
+    Checked by: a world with an island across deep water, then the same world with a platform to the island.
+75. **A player bot (AI).** The autopilot (play/autopilot.rs) given goals: finish quest Q, reach point P, win the
+    fight at F, open every chest. `--level-playtest WORLD GOAL` plays headless at full speed. It answers with what it
+    did, how long it took, where it got stuck, and pictures of that place.
+    Checked by: the bot finishes the quest of the part 58 rebuild, and reports being stuck in a world made
+    impossible.
+76. **Text that fits (AI, story).** Every line is measured with the game's font against the game's text box. Long
+    lines are split or flagged. Speakers must exist, choices must lead somewhere, and no line is left empty.
+    Checked by: unit tests with long and short lines.
+77. **Fair fights and prices (AI, gameplay).** Enemies' strength against what the hero is likely to have by then
+    (from the campaign's order and the items on the way). The money there is to find against the prices to pay.
+    Time trials against the bot's own time.
+    Checked by: warnings on a world with a wave that is too strong and a shop nobody can afford.
+78. **The level report, and tests kept with a world (AI).** One report per world: its pieces and quests, the flags
+    it sets and tests, its warnings, the solver's and the bot's answers, and pictures. A world can keep its own tests
+    (scripts and goals) beside it, run again after every AI change.
+    Checked by: a world whose test fails after a breaking change and passes after the fix.
+
+### Phase 3: building in big steps (parts 79 to 86)
+
+79. **Put it by something (AI, world).** Placing by relation: in front of, behind, beside, on top of, against the
+    nearest wall, in a ring round a point, along a path every N units, facing something. Each answers with where the
+    piece went.
+    Checked by: unit tests, and pictures of a ring of lamps round a well.
+80. **Templates (AI).** A template is a prefab with blanks (`{giver}`, `{item}`, `{count}`), written by the user or
+    an AI. `--level-make TEMPLATE WORLD at X Y Z with name=value ...` fills it in and checks it. The first
+    templates: a fetch quest, an escort, an arena of waves, a shop with its keeper, a village square, a time trial, a
+    treasure hunt, and a locked door with its key.
+    Checked by: each first template made in a test world, checked, and played by the bot.
+81. **Quests as outlines (AI, story).** A quest outline (the steps, who gives it, what each step needs and gives,
+    what is said) is compiled into the editor's quest, talk and event lines, and read back from them. An AI can read
+    an existing quest as an outline and change it.
+    Checked by: a round trip of the part 58 quest; the solver finishes the compiled quest.
+82. **Characters with a voice (AI, story).** A sheet for each of the user's characters: who they are, how they talk,
+    what they know, where they live. Conversation outlines (the branches and what each choice does) are compiled into
+    talk trees (part 27) within the text limits of part 76.
+    Checked by: a three-branch conversation compiled and talked through by a script.
+83. **Laying out a place (AI, world).** Paths between points; scattering by rules (not on paths, near water, kept
+    apart); rooms and streets from a sketch; and ground from a description ("a valley north to south with a river in
+    it") made into a heightmap (part 32).
+    Checked by: pictures of a laid-out village; the bot walks every path.
+84. **The story notes (AI, story).** A notes file for each campaign: the story so far, its places and characters,
+    its flags and what they mean, and a style for names and lines. An AI reads it before writing and adds to it
+    after, so quests in different worlds fit together.
+    Checked by: the flag browser (part 49) shows the meanings from the notes.
+85. **Changes to look at first (AI, workflow).** An AI's changes can come as a proposal: new pieces see-through,
+    changed ones outlined, removed ones crossed out, listed in a panel with Accept and Reject for each or for all.
+    What is accepted is one undo step.
+    Checked by: pictures of a proposal; a scenario that accepts some changes and rejects others.
+86. **Events as a graph (workflow).** A node view of a world's events and quests: triggers, tests, actions and quest
+    steps as boxes joined by arrows, and editable. A person can read and fix what an AI wrote.
+    Checked by: pictures of the part 58 world's events; an edit in the graph round-trips to the file.
+
+### Phase 4: minigames anyone can make (parts 87 to 94)
+
+All of this phase is this build's own: the game's minigames are fixed code.
+
+87. **Buttons and modes (gameplay).** Triggers on a button pressed or held. A mode piece takes over the camera
+    (fixed, from above, from the side, following) and what the controls do (move only, aim, nothing) until the
+    minigame ends, then gives them back.
+    Checked by: a script that presses buttons in a mode and checks the camera and the hero.
+88. **Score and lives (gameplay).** Lives, a score (the shown counters of `counter NAME`, made big and kept apart
+    from the quest list), best scores kept in the save, random numbers and choices, and lists of pieces to pick from.
+    Checked by: unit tests of lives and best scores; pictures of the HUD.
+89. **Things that come and go (gameplay).** Items, models, characters and effects spawned by an event, each with a
+    lifetime. Simple movers by rule: fall, bounce, follow a path, chase the hero, run away.
+    Checked by: a trace of things spawned, moving and gone after their lifetime.
+90. **Hits and touches (gameplay).** A trigger when one piece touches another (the hero, a thrown thing, a target).
+    The hero's attacks and shots are counted on targets.
+    Checked by: a trace of a target hit three times.
+91. **Winning and losing (gameplay).** An end screen with the score, a retry, prizes by score and the game's own
+    sounds.
+    Checked by: pictures of a win and a loss.
+92. **Minigame templates (AI, gameplay).** Templates (part 80) for whack-a-mole, catching what falls, target
+    shooting, a maze against the clock, following a pattern, hide and seek, a race, and defending a post. Each has
+    blanks for its speed, counts, time and prizes.
+    Checked by: each one made from its template and played by the bot.
+93. **A minigame bot (AI).** The player bot (part 75) plays a minigame by its rules, both badly and well, to show it
+    can be won and lost, and how long it takes.
+    Checked by: a win and a loss for each template of part 92.
+94. **An arcade (gameplay).** A minigame in a small world of its own, started from an arcade machine piece or a sign.
+    The hero comes back where he was.
+    Checked by: a trace from the machine to the minigame and back.
+
+### Phase 5: the AI inside the editor (parts 95 to 100)
+
+95. **The assistant panel (AI, workflow).** A panel in the editor with a box to ask in. Its first way of working
+    runs the agent the user already has, Claude Code (`claude -p`, without its window), with the editor's MCP server
+    and the live link. The game keeps no key, and no new crate is needed. The agent's notes stream into the panel,
+    its changes come as proposals (part 85), and a Stop button ends it.
+    Checked by: a scenario with a stand-in agent that sends set changes; trying the real one by hand, with the
+    user's OK.
+96. **Seeing what it built (AI).** At each step the assistant gets the pictures of part 69 and the report of part 78,
+    and is told to look at them before it says it is done.
+    Checked by: the stand-in agent's log shows the pictures and the report sent.
+97. **Asking for a whole thing (AI).** "Make a level about X", "add a quest for Y", "make a minigame where Z" run a
+    set path with a stop after each step, where the user can change or reject it: a short brief, a layout picture,
+    the land, the pieces, the quests and talk, the checks, the bot's play-test, the report.
+    Checked by: the stand-in agent going through every stop.
+98. **Limits and a log (AI).** A limit for each ask that the user sets (time and tokens), with what was used shown.
+    A log of every ask and change, kept under private/. Only the user's worlds are written.
+    Checked by: a stand-in agent stopped at its limit; a write to a disc world refused.
+99. **Calling Claude directly (AI).** A second way of working that doesn't need Claude Code: the game calls the
+    Claude API itself.
+    - Claude Opus 5.5 (`claude-opus-5-5`) by default; the user picks the model.
+    - There is no official Anthropic SDK for Rust, so it is plain HTTPS.
+    - Streaming, adaptive thinking, and the tool list and the guide cached (prompt caching), so each turn costs less.
+    - The sign-in comes from `ant auth login` or ANTHROPIC_API_KEY and is never written to a file.
+    Before it starts, the user chooses: a new HTTPS crate (there is none in Cargo.lock) or Windows' own HTTP through
+    the windows crate already used; and our own loop, or Managed Agents (Anthropic runs the loop, with the editor's
+    tools as custom tools).
+    Checked by: a scenario against a local stand-in server; a real call by hand, with the user's OK.
+100. **Measuring the tools (AI).** A set of asks ("a fetch quest in Meridell Village", "an arena of three waves", "a
+     catch-the-apples minigame") run through the tools and scored by the checker, the solver and the bot. It shows
+     where an AI goes wrong and which tool would help. Run only when the user says, since it spends model usage.
+     Checked by: the scoring runs on saved answers without a model.
+
+### Phase 6: recreating the game (parts 101 to 112)
+
+101. **What the game does that the editor can't (all).** A survey of each of the 202 kinds of action the game's level
+     scripts use, and of their triggers and systems, against the editor's events and pieces: covered, covered by a
+     piece, or missing. The table goes in docs/LEVEL-EDITOR.md, and the parts below are corrected by it.
+     Checked by: every kind of action is in the table.
+102. **Keeping the game's own script (world, story).** A user's world on a disc world's land can keep that world's
+     own behaviour (`base PACK script`). Its script runs as in the game, and the editor lists the script's flags,
+     triggers and objects, so the user's events can add to it or take parts over. Any disc world becomes an editable
+     copy in one step.
+     Checked by: Meridell Village as such a copy plays as the game's own, with one event of the user's added.
+103. **The story's acts (story).** The game's acts and adventure state as tests and actions, so a campaign can
+     follow the story, change it or re-order it.
+     Checked by: a trace of a campaign that starts in a later act.
+104. **Insides and regions (world).** Interiors entered from an outside (the game's interior swap), and big worlds
+     loaded in regions, as pieces and actions.
+     Checked by: a trace in and out of an interior, and across two regions.
+105. **The hero in scripts, third round (story).** Holding, walking and moving the hero, his animations, long falls,
+     switching heroes inside a cutscene; the game's fades, tints and letterbox as timeline tracks (part 31).
+     Checked by: pictures at set moments of a cutscene that uses each.
+106. **Characters' ways (gameplay).** The game's AI behaviours (aggression, behaviour sets, how many attack at once),
+     walking ways, grabbing and carrying, and things attached to characters.
+     Checked by: traces of each.
+107. **The game's one-off systems (gameplay).** The disc's special systems as pieces running their own sim code: the
+     Burrows, Mortog, Miamouse, the wheel's lights, digging, pressure plates, the Whinny pen.
+     Checked by: a trace of each from start to end.
+108. **Items, third round (gameplay).** Word items, items that do something when used, locked chests, borrowed
+     slots, and scaled prices.
+     Checked by: traces of each.
+109. **Bosses as pieces (gameplay).** Each boss fight of the game as a piece with its own rules, in an arena the user
+     places (what part 55 couldn't place).
+     Checked by: a win and a loss of each in a user's world.
+110. **Rebuild a region (all).** The Meridell region (the village, the farms, the castle and the countryside) rebuilt
+     end to end by an AI given only the tools and the guide, with me checking against the game. What is missing
+     becomes parts.
+     Checked by: the bot plays the region's quests through.
+111. **Rebuild a dungeon (all).** A dungeon with its puzzles and its boss, rebuilt the same way.
+     Checked by: the bot finishes it.
+112. **Rebuild an act (all).** One act of the story from start to end, as a campaign.
+     Checked by: the bot plays the act through.
+
+### Phase 7: a Unity-grade editor (parts 113 to 119)
+
+113. **Prefabs, second round (workflow).** Prefabs inside prefabs, and variants. Changing a prefab updates every
+     copy placed, keeping each copy's own changes.
+     Checked by: a prefab changed after three copies are placed, one of them changed.
+114. **The console (workflow).** A panel with the checker's problems as you work; clicking one selects its piece. It
+     also shows the AI's log.
+     Checked by: pictures; a click selects the piece.
+115. **The command palette (workflow).** Ctrl+Shift+P lists every command by name, with its keys. They are the same
+     commands as the scripts and the MCP tools.
+     Checked by: a test that every script command is in the palette.
+116. **Play mode, second round (workflow).** Pause, step one frame, and change a value during play, then keep it or
+     not.
+     Checked by: a script that pauses, steps and changes a value.
+117. **More views (workflow).** Views from above, the side and the front beside the main view, and saved camera
+     spots.
+     Checked by: pictures.
+118. **Find and replace (workflow).** Find any flag, value, item or character across all the user's worlds, and
+     rename a flag everywhere.
+     Checked by: a flag renamed across three worlds.
+119. **Big worlds (workflow).** A world of thousands of pieces stays smooth: only what changed is drawn again and
+     checked again, and a meter shows what a world costs to draw.
+     Checked by: a timed scenario on a world of 5000 pieces.
+
+### Phase 8: sharing (parts 120 to 123)
+
+120. **World packs (workflow).** Several worlds, a campaign, prefabs, templates, names and notes in one file. A check
+     makes sure a pack holds only the user's own text and heightmaps, never anything read from the disc.
+     Checked by: a round trip, and a pack with disc data refused.
+121. **A worlds folder (workflow).** Packs put in a folder show in the game's menu and play on the player's own disc.
+     Checked by: a pack started from the menu.
+122. **Old files keep working (workflow).** The format's version line; old files are upgraded when opened, never
+     lost.
+     Checked by: files from part 26 on still open.
+123. **Online sharing (workflow).** Parked unless the user asks.
