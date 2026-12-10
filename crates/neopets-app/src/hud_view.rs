@@ -189,6 +189,13 @@ fn condition(f: &Frontend, n: usize, p: &Inputs) -> bool {
         // names the slot's value a music index instead (R-0094).
         38 => p.pet.is_some_and(|k| node.arg == 255 || node.arg == k),
         25 => p.square,
+        // SPEC-0035 9c: 21 to 24 are prompt slots 1 to 4, shown while their text is set and no quick panel is open; on
+        // the disc their icons (the prompt group's nodes 324 to 327, NEOPETS_TRACE_HUD_HANDLERS) are L1 and R1 on the
+        // top row (295, 380) and L2 and R2 on the bottom row (295, 400), in that order; 26 the Cross slot (SPEC-0023
+        // section 33: its count word is the journal's and the map's Cross hint flag). The game never sets them in
+        // play; a user's level's `prompt` does (part 50).
+        21..=24 => p.prompts[(node.handler - 21) as usize],
+        26 => p.prompts[4],
         // SPEC-0035 9c and SPEC-0023 section 4: the quick-item cross and the panels.
         32 => p.quick_open,
         11 => p.counts.get(p.selection).is_some_and(|&c| c > 0),
@@ -316,6 +323,9 @@ struct Inputs {
     monster: bool,
     /// The Square prompt slot is shown this pass (predicate slot 25).
     square: bool,
+    /// The other prompt slots a user's level gives words (part 50), by their icons: L1, R1, L2, R2 and Cross (predicate
+    /// slots 21 to 24 and 26).
+    prompts: [bool; 5],
     /// The quick panel: open, its selection, its four entries' owned counts, the effective
     /// marker and its count; G1 and G2 to G4; whether Tor's weapon (category 1) and shield
     /// (category 2) entries are filled.
@@ -611,6 +621,15 @@ fn hud_pass<const VIEW: u8>(
         hs.sort();
         hs.dedup();
         println!("hud handlers {hs:?}");
+        // The button-prompt group's nodes (part 50).
+        let mut ns = Vec::new();
+        if let Some(g) = prompts {
+            subtree(f, g, &mut ns);
+        }
+        for n in ns {
+            let d = f.nodes[n];
+            println!("hud prompt node {n} parent {:?} key {} handler {} mode {} arg {} at ({},{}) {}x{} sprite {:?}", d.parent, d.key, d.handler, d.mode, d.arg, d.x, d.y, d.width, d.height, f.sprite(n).map(|s| (s.asset, s.frame)));
+        }
     }
     let mut panel_nodes = Vec::new();
     for &r in &panels {
@@ -644,8 +663,9 @@ fn hud_pass<const VIEW: u8>(
         commands.entity(root).add_child(caption);
         // Lines 0 and 1 are the price caption; 2 is the countdown timer text (element 0xD8); 3 and
         // 4 the quick-item panel's name and description of the selected entry's item; 5 the Mote
-        // panel's description of the selected Mote.
-        for line in 0..6 {
+        // panel's description of the selected Mote; 6 a user's level's screen message and 7 to 11
+        // its words in the L1, L2, R1, R2 and Cross prompt slots (part 50).
+        for line in 0..12 {
             let price = commands.spawn((Node { position_type: PositionType::Absolute, ..default() }, ImageNode::default(), Visibility::Hidden, HudPrice(line), HudOf::<VIEW>)).id();
             commands.entity(root).add_child(price);
         }
@@ -711,6 +731,7 @@ fn hud_pass<const VIEW: u8>(
         // Each view's own (co-op on one PC: the bar is its player's, `Player::monster_bar`).
         monster: mb.t != 0 && !p.quick.open,
         square: p.square_caption().is_some(),
+        prompts: [0, 2, 1, 3, 5].map(|k| VIEW == 0 && !p.quick.open && !p.mote_panel.open && !p.dialogue_open && p.shown_prompt(k).is_some()),
         quick_open: p.quick.open,
         selection: p.quick.selection,
         counts: p.quick.entries.map(|id| count(id)),
@@ -1181,6 +1202,70 @@ fn hud_pass<const VIEW: u8>(
     // else the nine-cell number in (160, 160, 90) or (128, 60, 90) above the balance; line 2 the
     // balance in (128, 128, 128).
     for (line, mut node, mut image, mut vis) in &mut prices {
+        // Part 50: a user's level's screen message (line 6) in the screen-message font and colour (SPEC-0030 row 97:
+        // font 0, (160, 160, 90, 127)), at most three lines wrapped at 448 pixels, left-aligned as the game's are, the
+        // block centred at x 256 with its first baseline at y 112 (the place is this build's own); and its words in
+        // the L1, L2, R1, R2 and Cross prompt slots (lines 7 to 11; SPEC-0023 section 30: cells (207, 395),
+        // (207, 418), (327, 395), (327, 418) and (327, 418), font 1, left-aligned with the baseline at the cell,
+        // spacing -1, the default caption colour), at the window's bottom edge as the Square caption; one a row
+        // (`Play::shown_prompt`).
+        if line.0 >= 6 {
+            let (text, colour) = if line.0 == 6 {
+                (p.story.message.as_ref().map(|m| m.1.clone()), [160, 160, 90, 127])
+            } else {
+                let k = [0, 1, 2, 3, 5][(line.0 - 7).min(4)];
+                (p.shown_prompt(k).filter(|_| !p.quick.open && !p.mote_panel.open && !p.dialogue_open).map(<[u8]>::to_vec), p.box_words.prompt_colour)
+            };
+            let Some(text) = text.filter(|t| shown && !t.is_empty()) else {
+                *vis = Visibility::Hidden;
+                continue;
+            };
+            let key = (9000 + line.0, format!("{}{colour:?}", String::from_utf8_lossy(&text)));
+            if !value_images.contains_key(&key) {
+                let drawn = if line.0 == 6 {
+                    let lines: Vec<(usize, usize)> = f
+                        .wrap(0, &text, 448, 0)
+                        .into_iter()
+                        .map(|(a, mut b)| {
+                            b = b.min(text.len());
+                            while b > a && matches!(text[b - 1], b' ' | b'\n') {
+                                b -= 1;
+                            }
+                            (a, b)
+                        })
+                        .filter(|(a, b)| b > a)
+                        .take(3)
+                        .collect();
+                    let step = f.fonts.first().map_or(16, |g| g.line_height());
+                    f.draw_lines(mem, 0, &text, &lines, step, usize::MAX, 0, colour)
+                } else {
+                    f.text_image(mem, 1, &text, -1, colour)
+                };
+                if let Some((img, base)) = drawn {
+                    let (w, h) = (img.width, img.height);
+                    value_images.insert(key.clone(), (images.add(crate::rgba_image(w, h, img.rgba)), w, h, base));
+                }
+            }
+            match value_images.get(&key) {
+                Some((handle, w, h, base)) => {
+                    let (x, y, edge) = match line.0 {
+                        6 => (256.0 - *w as f32 / 2.0, 112, 0.0),
+                        7 => (207.0, 395, oy),
+                        8 => (207.0, 418, oy),
+                        9 => (327.0, 395, oy),
+                        _ => (327.0, 418, oy),
+                    };
+                    node.left = Val::Px(x * s);
+                    node.top = Val::Px((y - base) as f32 * s + edge);
+                    node.width = Val::Px(*w as f32 * s);
+                    node.height = Val::Px(*h as f32 * s);
+                    image.image = handle.clone();
+                    *vis = Visibility::Inherited;
+                }
+                None => *vis = Visibility::Hidden,
+            }
+            continue;
+        }
         // SPEC-0023 section 11.2: while the quick-item panel is drawn and the selected entry's
         // count is above 0, its item's name (font 0, baseline (30, 405)) and description (font 1,
         // (30, 424)), left-aligned, from the front-end database (the colour is not given: neutral).

@@ -350,6 +350,18 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
   - `anchor ID [model ID] at X Y Z`: a Rope Gun target: with the Rope Gun (item 36) and the anchor in sight (within
     110), right stick up aims and R2 fires: the rope reels the hero up to it and he hangs under it until Square lets
     go. Give him the gun (`give 36`, a chest, an item) unless the story has.
+- `book ID BOOK at X Y Z [size D H D]`: one of the game's book stations: standing in its upright cylinder (D across,
+  H high from X Y Z; 2 3 2 when left out; its turn counts for nothing) the game's "Read Book" prompt shows, and Square
+  opens book BOOK (1 to 88, the game's books, `--level-catalog book` lists them) in the game's book reader. The hero's
+  petpet standing in it offers the book too, as at the game's own stations.
+- `sign ID "WORDS" [on ID] [reach R] at X Y Z turn YAW 0 0 [size S S S]`: a sign with your own words (this build's
+  own; at most 200 letters, `\n` a new line). Left alone it is this build's plain board on a post (1.6 wide, 0.9 high,
+  on a post 1.2 high; `size` scales it), its words on both faces of the board, in the game's text font, facing along
+  its turn. `on ID`: the words go on the board of added model or scenery ID instead (a signpost of the disc: one of
+  the game's boards with made-up script on it), as the Readable signs option puts a sign's words on its board; give
+  the sign the model's place. Within `reach` R across (3 when left out; 0.5 to 20) of X Y Z, and 3 up or down,
+  facing it, the game's "Examine" prompt shows; Square shows the words in the game's text box (`{name}` puts a
+  value in, as `text` does).
 - `hill ID cliff|cave|tunnel|steps at X 0 Z turn YAW 0 0 size WIDTH HEIGHT DEPTH`: rock in a user's world's ground,
   standing on the ground under its middle (on the hills there) with sheer sides the hero can't climb. `cliff`: a
   block of ground HEIGHT high with its look on top. `cave`: a cliff with an opening in its front (its -z side) that
@@ -478,6 +490,11 @@ Triggers (what sets it off):
   up and nothing happens but the event (the item screen plays its "no" sound). Motes are equipped, never used, so
   they don't set it off.
 - `dug ID`: dig site ID's dig is over (its reward has dropped).
+- `press "WORDS" box|cylinder` (with `at` and `size`): the hero presses Square in its area. While he stands in it and
+  the event can run (its tests hold, and a `once` one hasn't run), WORDS (at most 40 letters) are the HUD's Square
+  prompt, as the game's own prompts show theirs: a lever's `press "Pull" box`, a door's `press "Knock" box`. Square
+  then runs it. A text box, the hero talking or a wheel takes Square first; it takes Square before a door, the
+  feed and book prompts and the sneak.
 
 `once`: the first time each visit; `once ever`: the first time in the saved game. Left out: every time.
 
@@ -621,6 +638,26 @@ Actions (in order):
 - `game ID start`, `game ID stop`: minigame ID starts now (a trial's clock starts, a find game's things are set out
   again, the targets stand again, a wheel opens, a delivery's item is given), or stops (its clock hidden, nothing
   won or lost; a wheel shuts, a delivery is forgotten).
+- `clock colour R G B`: the HUD clock's text colour (the game's SetTimerColor): red, green and blue, 128 the text's
+  own brightness and up to 255 brighter (the clock starts as 128 128 128). `clock up` and `clock down` set it back,
+  as the game's do, so give it after them; it stops a count-down's red blink.
+- `bar ID ["NAME"]`, `bar off`: the game's monster health bar (the boss bar at the top left, its frame as wide as
+  the character's most health) for added character or boss ID, with NAME over it (left out: the character's own
+  name; the game shows the first 31 letters), from now while it stands, even before the hero hits it; once it is
+  defeated the bar goes as the game's does. `bar off` takes it off (a hit on an enemy still shows the game's own).
+  One at a time; it goes when the hero leaves the world.
+- `message "WORDS" [SECONDS]`, `message off`: your words on the screen for SECONDS (4 when left out; 0.5 to 60), in
+  the game's screen-message font and colour, near the top, in the middle. One at a time: a new one replaces it; it
+  doesn't count down while a text box is up, and goes when the hero leaves the world. `{name}` puts a value in.
+- `prompt BUTTON "WORDS" [SECONDS]`, `prompt BUTTON off`: WORDS (at most 40 letters) beside the button's icon in the
+  HUD's button prompts at the bottom of the screen, for SECONDS (left out: until `prompt BUTTON off` or the hero
+  leaves the world). BUTTON is `l1`, `l2`, `r1`, `r2`, `square` or `cross`: the game's six prompt places (the game
+  itself only ever uses `square`). Its HUD has one icon place a row, the words of L1 to its left and of R1 and Square
+  to its right on the top row, and of L2, R2 and Cross on the bottom row, so a row shows one prompt at a time: the
+  Square prompt (yours or the game's own: Talk, Examine, a `press` area's...) before R1's before L1's, and Cross's
+  before R2's before L2's; the others wait, still counting down. It only shows; it doesn't make the button do
+  anything (use `press` for that). `prompt square` wins over the game's own Square prompts (Talk, Open, Save
+  Game...) while it shows, as a level script's does, but Square still does what the game's prompt would.
 - `mover ID start [wait]`, `mover ID stop`, `mover ID back [wait]`: mover ID runs on (a `once` one goes to its end),
   stops where it is, or goes back the way it came (a `once` one to its start); `wait` holds the next actions until
   it gets to the end it is going to (a `loop` or a swing has none, so nothing waits).

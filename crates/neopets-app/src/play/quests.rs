@@ -26,7 +26,7 @@ const BANNER_TICKS: u64 = 4 * 60;
 const PROGRESS_KEPT: usize = 200;
 
 /// The text box's font has the plain letters only; anything else shows as a question mark.
-fn box_bytes(t: &str) -> Vec<u8> {
+pub(super) fn box_bytes(t: &str) -> Vec<u8> {
     t.chars().map(|c| if c == '\n' || (' '..='~').contains(&c) { c as u8 } else { b'?' }).collect()
 }
 
@@ -220,7 +220,7 @@ impl Play {
     }
 
     /// Whether an event may run now: its tests hold, and a `once ever` event hasn't run in this game.
-    fn event_ok(&self, id: u32, e: &Event) -> bool {
+    pub(super) fn event_ok(&self, id: u32, e: &Event) -> bool {
         !(e.once == Once::Ever && self.progress.ran.contains(&(self.edit_pack(), id))) && e.tests.iter().all(|t| self.test_holds(t))
     }
 
@@ -246,6 +246,8 @@ impl Play {
             return;
         }
         self.world.visit_tick += 1;
+        // Part 50: the level's HUD (its prompts, message and monster bar).
+        self.story_step();
         // The level's hazards (part 34) run while the hero is down too: a kill's move comes a second after it.
         self.hazards_step();
         // While he is down only a died event's actions run (SPEC-0055 section 5: the area's death callback).
@@ -751,6 +753,8 @@ impl Play {
             // Part 39: the HUD clock, a minigame started or stopped.
             Do::Clock(d) => self.clock_do(d),
             Do::Game { id, on } => self.game_do(id, on),
+            // Part 50: the monster bar, a message, a button prompt.
+            b @ (Do::Bar { .. } | Do::Message { .. } | Do::Prompt { .. }) => self.story_do(b),
             // Part 45: a disc world's own placed object's clip, by the game's own object actions (SPEC-0028 section 7.1).
             Do::Animate { id, object: true, how, wait } => {
                 let (pack, obj) = (self.world.pack, id as usize);

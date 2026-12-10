@@ -785,6 +785,18 @@ TEST_LEVELS = {
                         'climbwall 4 solid at 60 0 12 turn 180 0 0 size 6 8 3\ngrabline 5 at 90 5 4 size 0.5 0.5 20\n'
                         'solid 6 box at 120 0 0 size 8 8 8\nsolid 7 box at 120 0 28 size 8 8 8\nanchor 8 at 120 20 27\n'
                         'climbwall 10 ceiling solid at 150 5 10 size 6 1 6'},
+    # The HUD, signs and books of a user's level (docs/EDITOR-ROADMAP.md part 50): a book station holding book 5, a
+    # plain sign, a copy of 1023's "To Meridell Plains" signpost with the user's words on it, an enemy the bar names,
+    # an enter event that shows a message, four prompts (R2's for 6 s), a red count-down clock and the bar, a press
+    # area that shows its words and runs on Square, and a box that takes the message, the bar, two prompts and the
+    # clock away.
+    'story': {91000: 'name "Story"\nstart at 0 0 0\npoint 9 at 0 0 0\nbook 1 5 at 8 0 6\n'
+                     'sign 2 "Welcome to the field\\nof stories" at 0 0 6 turn 180 0 0\n'
+                     'add 3 scenery 1023 near 2.7 365.4 2.5 at -5 0 6 turn 180 0 0\nsign 4 "To the book" on 3 reach 2.5 at -5 0 6\n'
+                     'add 5 character 754 0 at 4 0 30 turn 180 0 0\n'
+                     'event 6 enter once do message "The story begins" 5; prompt l1 "Guard" 20; prompt l2 "Map"; prompt r1 "Jump"; prompt r2 "Items" 6; clock down 90; clock colour 255 80 80; bar 5 "Field Boss"\n'
+                     'event 7 press "Ring the bell" box at 8 0 -6 size 4 3 4 once do message "Ding!" 2; prompt cross "Run"; prompt square "Shout"\n'
+                     'event 8 box at -8 0 -6 size 4 3 4 once do message off; bar off; prompt l1 off; prompt square off; clock off'},
     # Movers of the user's (docs/EDITOR-ROADMAP.md part 45), one after another: the hero dropped on a platform that
     # slides 10 out and back, a lift that takes him up 6 and down again, a turntable turning him round, a plank swinging
     # under him, then walked at a gate an event area opens. World 91001 (its own scenario, in a window: an added disc
@@ -845,6 +857,42 @@ TEST_SETTINGS = {
 # Level scripts (`--level-script`) the editor's scenarios run, by name.
 EDITOR_SCRIPTS = {
     # Part 45: an added disc model looping its own clip, the hero put on it (the movers' world 91001).
+    'story': '''world open 91000
+god on
+play point 9
+wait 1.5
+story
+hero to 0 0 3.6
+wait 0.6
+story
+pad SQUARE 0.1
+wait 1
+story
+pad SQUARE 0.1
+wait 1
+story
+hero to -5 0 3.8
+wait 0.6
+story
+hero to 8 0 6
+wait 0.6
+story
+pad SQUARE 0.1
+wait 2.5
+story
+pad CROSS 0.1
+wait 1.5
+story
+hero to 8 0 -6
+wait 0.6
+story
+pad SQUARE 0.1
+wait 0.6
+story
+hero to -8 0 -6
+wait 0.6
+story
+''',
     'movers-clip': '''world open 91001
 play
 wait 1
@@ -2460,6 +2508,60 @@ def clip_ridden(out):
     return None
 
 
+def story_told(out):
+    """The `story` script's eleven looks at what part 50 shows: on entering, the message, L1's and L2's prompts
+    waiting behind R1's and R2's, the red clock and the bar on enemy 5 with its name and full health; at the plain
+    sign the game's Examine prompt (R1's waiting) and Square showing its words in the text box, then closing it; the
+    signpost's board given the user's words and its Examine; the book station's Read Book, its book 5 opened and
+    closed; the press area's words, Square running its event (a message, the Square and Cross prompts); and the box
+    that takes the message, the bar, two prompts and the clock away."""
+    blocks, cur, done = [], None, True
+    for m in re.finditer(r'script: story (.*)', out):
+        t = m.group(1).rstrip()
+        if done and t != 'text box open':
+            cur = []
+            blocks.append(cur)
+        cur.append(t)
+        done = t.startswith('books:') or t == 'text box open'
+    if len(blocks) != 11:
+        return f'the script printed {len(blocks)} story blocks, not 11'
+    def want(k, *pats, none=()):
+        text = '\n'.join(blocks[k])
+        for p in pats:
+            if not re.search(p, text, re.M):
+                return f'look {k + 1} has no {p}: {blocks[k]}'
+        for p in none:
+            if re.search(p, text, re.M):
+                return f'look {k + 1} still has {p}: {blocks[k]}'
+        return None
+    checks = [
+        (0, [r'^prompt l1 "Guard" \(\d+ ticks left\), waiting$', r'^prompt l2 "Map", waiting$', r'^prompt r1 "Jump"$', r'^prompt r2 "Items" \(\d+ ticks left\)$',
+             r'^message "The story begins"', r'^bar on 5 named "Field Boss"$', r'^clock colour \[255, 80, 80, 128\]$', r"^books: \d+ of the game's, the user's \[5\]; pending -1"], []),
+        (1, [r'^square caption "Examine"$', r'^prompt r1 "Jump", waiting$'], []),
+        (2, [r'^text box open$'], []),
+        (3, [], [r'^text box open$']),
+        (4, [r'^square caption "Examine"$'], [r'^text box open$']),
+        (5, [r'^square caption "Read Book"$', r"the user's \[5\]; pending 5 cursor -1$"], []),
+        (6, [r"pending 5 cursor 5$"], []),
+        (7, [r"cursor -1$"], []),
+        (8, [r'^square caption "Ring the bell"$'], []),
+        (9, [r'^message "Ding!"', r'^prompt square "Shout"$', r'^prompt cross "Run"$', r'^square caption "Shout"$', r'^prompt r1 "Jump", waiting$'], [r'^prompt r2']),
+        (10, [r'^prompt r1 "Jump"$', r'^prompt cross "Run"$', r'^prompt l2 "Map", waiting$'],
+         [r'^message', r'^bar on', r'^monster bar', r'^clock colour', r'^prompt l1', r'^prompt square']),
+    ]
+    for k, pats, none in checks:
+        problem = want(k, *pats, none=none)
+        if problem:
+            return problem
+    m = re.search(r'^monster bar "Field Boss" on added 5 hp (\d+) frame (\d+) fill (\d+) t \d+$', '\n'.join(blocks[0]), re.M)
+    if not m or int(m.group(1)) <= 0 or m.group(2) != m.group(3):
+        return f"the monster bar wasn't on enemy 5 at full health: {blocks[0]}"
+    for p in [r'SIGN 2 read on tick \d+: Welcome to the field', r'USER SIGN 4 of world 91000 on Near\(1023, .*board at .*To the book', r'PRESS 7 on tick \d+', r'EVENT 7 of 91000 ran', r'EVENT 8 of 91000 ran']:
+        if not re.search(p, out):
+            return f'no {p}'
+    return None
+
+
 def hero_track(out):
     """The hero's positions in a NEOPETS_TRACE_GOD run."""
     return [tuple(float(v) for v in m.groups()) for m in re.finditer(r'^\s*\d+ pos \(\s*(\S+)\s+(\S+)\s+(\S+)\)', out, re.M)]
@@ -2780,6 +2882,7 @@ SCENARIOS = [
     ("movers of the user's: the hero carried on a sliding platform, a lift up and down, a turntable and a swinging plank, and a gate an event opens (roadmap part 45)", "SPEC-0040 item 6b (the platform constraint on the hero); the movers, their slide, turn and swing motions and their rigid carry (round a turn too) are this build's own level editor (docs/EDITOR-ROADMAP.md part 45; the game moves its own platforms by their objects' clips)", 3300, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'movers'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_MOVERS': '1'}, movers_ridden),
     ("animated models of the user's: an added disc model looping its own clip carries the hero standing on it (roadmap part 45)", "SPEC-0028 section 7.1 (the object clip's states and per-tick update, LoopAnim, played on an added copy of a disc object), SPEC-0018 (the riding carry) and SPEC-0040 item 6b; the animate action's words are this build's own level editor (docs/EDITOR-ROADMAP.md part 45)", 0, 91001, ['--level-script', 'movers-clip'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'movers')}, clip_ridden),
     ("treasure of the user's: a Treasure Map picked up, its dig site dug for 37 NP, pickups gone after leaving and coming back (a second Red Negg kept off), all back after a new game (roadmap part 48)", "SPEC-0051 section 10 (the dig: the second tick in the sphere with the map held, the hero at P - 2.2 D, the sequence and its reward, dug once), SPEC-0021 (the map add and cue 159, the region-load vetoes and the once-per-area items); the pickups kept in the saved game are this build's own (docs/EDITOR-ROADMAP.md part 48)", 1200, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'treasure'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_PLACE': '30:20,0;60:0,27.5;600:-20,20;720:-20,0;840:60,-60;960:0,27.5', 'NEOPETS_TRACE_QUIT': '1050', **STILL}, treasure_kept),
+    ("HUD, signs and books of the user's: a screen message, prompts one a row, a red count-down clock and the boss bar on an added enemy, a plain sign and a disc signpost with the user's words examined, a book station's book read, a press area run by Square, and each taken off (roadmap part 50)", "SPEC-0023 sections 10 (the monster bar), 30 and 33 (the prompt captions and icons) and 31 (the HUD timer, SetTimerColor); SPEC-0030 row 97 (the screen message's font and colour); SPEC-0035 section 6.1 (book stations, Read Book and the reader); the Examine prompt is label 3 of table 13; the sign, press, bar, message and prompt words, the plain board, the message's place and the one-a-row rule are this build's own level editor (docs/EDITOR-ROADMAP.md part 50)", 0, 91000, ['--level-script', 'story'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'story'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_SIGNS': '1'}, story_told),
 ]
 
 

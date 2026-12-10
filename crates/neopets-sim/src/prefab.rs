@@ -60,6 +60,8 @@ fn action_refs(a: &mut Action, f: &mut dyn FnMut(Ref)) {
         Action::Map { world: None, dig } => f(Ref::Id(dig)),
         Action::Map { world: Some(w), dig } => f(Ref::Go(w, dig)),
         Action::Hurt { from, .. } => opt(from, f),
+        // Part 50: the character the monster bar is on.
+        Action::Bar { id, .. } => opt(id, f),
         Action::If(tests) => {
             for t in tests {
                 test_refs(t, f);
@@ -201,6 +203,12 @@ pub fn refs(p: &mut Piece, f: &mut dyn FnMut(Ref)) {
         Piece::Mover(m) => {
             for t in &mut m.things {
                 f(Ref::Id(t));
+            }
+        }
+        // Part 50: the disc sign a sign's words go on.
+        Piece::Sign(s) => {
+            if let Some(m) = &mut s.on {
+                f(Ref::Id(m));
             }
         }
         Piece::Hazard(h) => {
