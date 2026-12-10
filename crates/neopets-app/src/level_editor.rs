@@ -1256,6 +1256,11 @@ impl Editor {
                 Some(Piece::Game(g)) => game_description(id, g),
                 Some(Piece::Climb(x)) => climb_description(id, x),
                 Some(Piece::Mover(m)) => mover_description(id, m),
+                Some(Piece::MapIcon(m)) => format!(
+                    "Map icon {id}: the game's {} icon on this world's map page at its x and z, \"{}\" over it while the page's cursor is on it. The world needs a map picture (the Create menu's Map picture, or mapshot in a script). Not drawn in play.",
+                    ["main-quest", "side-quest", "treasure"][m.kind.min(2) as usize],
+                    m.label
+                ),
                 Some(Piece::MusicZone(z)) => format!(
                     "Music zone {id}: while the hero is inside this box ({} by {}, {} high) the music is {}; the level's own music comes back when he leaves. Where zones overlap the smallest wins, and an event's music action wins over them all for the rest of the visit. The music changes as the game changes its music between worlds: the old fades out, the new comes in.",
                     z.place.size[0],
@@ -2403,6 +2408,7 @@ fn duplicate(ed: &mut Editor, play: &mut crate::play::Play) {
         Piece::Game(x) => x.place.size[0].max(2.0),
         Piece::Climb(x) => x.place.size[0].max(2.0),
         Piece::Mover(_) => 2.0,
+        Piece::MapIcon(_) => 2.0,
     };
     {
         let place = piece.place_mut();
@@ -3249,10 +3255,83 @@ pub(crate) fn new_door(ed: &mut Editor, play: &mut crate::play::Play, camera: &T
     let id = ed.edits.next_id();
     let pack = ed.pack;
     ed.change(play, |e| {
-        e.pieces.insert(id, Piece::Door(neopets_sim::level_edit::Door { place, to: neopets_sim::level_edit::Action::Go { pack, point }, exit: false }));
+        e.pieces.insert(id, Piece::Door(neopets_sim::level_edit::Door { place, to: neopets_sim::level_edit::Action::Go { pack, point }, exit: false, touch: false }));
     });
     ed.pick_only(Sel::Piece(id));
     ed.say(format!("Door {id} added: \"Enter\" while the hero stands in it; set where it goes in the Inspector. Put a model on it for its look"));
+}
+
+/// A new area exit ahead of the camera (part 51): a walk-in door 6 wide and 4 high, across the view and facing it, going
+/// to another of the user's worlds (the next one made, else this one) at its start; the user sets where in the Inspector.
+pub(crate) fn new_exit(ed: &mut Editor, play: &mut crate::play::Play, camera: &Transform) {
+    let (at, yaw) = spot_ahead(ed, play, camera, None);
+    let place = Place { at, turn: [wrap_degrees(yaw + 180.0), 0.0, 0.0], size: [6.0, 4.0, 1.0] };
+    let here = ed.pack;
+    let pack = user_worlds().into_iter().map(|(w, _)| w).find(|&w| w != here).unwrap_or(here);
+    let id = ed.edits.next_id();
+    ed.change(play, |e| {
+        e.pieces.insert(id, Piece::Door(neopets_sim::level_edit::Door { place, to: neopets_sim::level_edit::Action::Go { pack, point: 0 }, exit: false, touch: true }));
+    });
+    ed.pick_only(Sel::Piece(id));
+    ed.say(format!("Area exit {id} added: walking into it fades out and goes to world {pack}'s start; set where in the Inspector"));
+}
+
+/// This world in the user's campaign (part 51; `campaign.txt` in the levels folder, made when there is none): as one of
+/// its worlds, or as where its new game starts (at the picked entry point, if one is picked).
+pub(crate) fn campaign_here(ed: &mut Editor, start: bool) {
+    let pack = ed.pack;
+    if !crate::play::quests::is_user_world(pack) {
+        ed.say("Only the user's own worlds go in a campaign");
+        return;
+    }
+    let file = crate::play::campaign::path();
+    let text = std::fs::read_to_string(&file).unwrap_or_default();
+    let (mut c, bad) = if text.trim().is_empty() { (neopets_sim::campaign::Campaign::default(), Vec::new()) } else { neopets_sim::campaign::Campaign::parse(&text) };
+    if !bad.is_empty() {
+        ed.say(format!("{} has lines that can't be read (line {}): mend them first (--campaign-check)", file.display(), bad[0].line));
+        return;
+    }
+    if c.name.is_empty() {
+        c.name = ed.edits.level.as_ref().map(|l| l.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| "My campaign".into());
+    }
+    if !c.worlds.contains(&pack) {
+        c.worlds.push(pack);
+    }
+    let point = match ed.selected {
+        Some(Sel::Piece(id)) if matches!(ed.edits.pieces.get(&id), Some(Piece::Point(_))) => Some(id),
+        _ => None,
+    };
+    if start {
+        c.start = Some((pack, point));
+    }
+    match std::fs::write(&file, c.write()) {
+        Ok(()) if start => ed.say(format!("The campaign \"{}\" starts in this world{}: the title's New Game offers it ({} has its other lines)", c.name, point.map_or(String::new(), |p| format!(" at point {p}")), file.display())),
+        Ok(()) => ed.say(format!("This world is one of the campaign \"{}\"'s {} worlds ({})", c.name, c.worlds.len(), file.display())),
+        Err(e) => ed.say(format!("{} couldn't be written: {e}", file.display())),
+    }
+}
+
+/// This world's map picture (part 51): the editor closes, the game plays here, and the picture is taken from above
+/// (map_shot.rs).
+pub(crate) fn map_picture(ed: &mut Editor) {
+    if !crate::play::quests::is_user_world(ed.pack) {
+        ed.say("Only the user's own worlds get map pictures (the game's areas have their own)");
+        return;
+    }
+    crate::map_shot::WANTED.store(true, std::sync::atomic::Ordering::Relaxed);
+    ed.go_play = true;
+    ed.say("The map picture is taken in play from above this world; Insert comes back");
+}
+
+/// A new map icon ahead of the camera, on the floor (part 51): a side-quest icon with no label yet.
+pub(crate) fn new_map_icon(ed: &mut Editor, play: &mut crate::play::Play, camera: &Transform) {
+    let (at, _) = spot_ahead(ed, play, camera, None);
+    let id = ed.edits.next_id();
+    ed.change(play, |e| {
+        e.pieces.insert(id, Piece::MapIcon(neopets_sim::level_edit::MapIcon { place: Place { at, ..Place::default() }, kind: 1, label: String::new() }));
+    });
+    ed.pick_only(Sel::Piece(id));
+    ed.say(format!("Map icon {id} added: shown on this world's map page; set its kind and label in the Inspector"));
 }
 
 /// A new chest ahead of the camera, facing it (the hero opens it looking along the view): the first chest of the disc
@@ -4030,7 +4109,9 @@ pub(crate) enum DoKind {
     Wait,
     Warp,
     Go,
+    Exit,
     Save,
+    Credits,
     Line,
     Camera,
     Glide,
@@ -4095,7 +4176,9 @@ impl DoKind {
         DoKind::Wait,
         DoKind::Warp,
         DoKind::Go,
+        DoKind::Exit,
         DoKind::Save,
+        DoKind::Credits,
         DoKind::Line,
         DoKind::Camera,
         DoKind::Glide,
@@ -4160,6 +4243,8 @@ impl DoKind {
             EvAction::Wait(_) => DoKind::Wait,
             EvAction::Warp { .. } => DoKind::Warp,
             EvAction::Go { .. } => DoKind::Go,
+            EvAction::Exit { .. } => DoKind::Exit,
+            EvAction::Credits => DoKind::Credits,
             EvAction::Save => DoKind::Save,
             EvAction::Line { .. } => DoKind::Line,
             EvAction::Camera { .. } => DoKind::Camera,
@@ -4226,6 +4311,8 @@ impl DoKind {
             DoKind::Wait => "Wait",
             DoKind::Warp => "Warp",
             DoKind::Go => "Go",
+            DoKind::Exit => "Exit",
+            DoKind::Credits => "Credits",
             DoKind::Save => "Save",
             DoKind::Line => "Line",
             DoKind::Camera => "Camera",
@@ -4332,6 +4419,9 @@ fn new_action(ed: &Editor, kind: DoKind) -> EvAction {
         DoKind::Wait => EvAction::Wait(1.0),
         DoKind::Warp => EvAction::Warp { pack: ed.pack, entry: 0 },
         DoKind::Go => EvAction::Go { pack: ed.pack, point },
+        // Part 51: the trip with a door's fades; the credits.
+        DoKind::Exit => EvAction::Exit { pack: ed.pack, point },
+        DoKind::Credits => EvAction::Credits,
         // The world the level's last line came from, else this one (a disc world) or the first with text.
         DoKind::Line => {
             let last = ed.edits.pieces.values().filter_map(|p| if let Piece::Event(e) = p { Some(e) } else { None }).flat_map(|e| &e.actions).filter_map(|a| if let EvAction::Line { pack, .. } = a { Some(*pack) } else { None }).last();
@@ -4896,8 +4986,8 @@ pub(crate) fn action_field(a: &EvAction, second: bool) -> Option<(String, Typed)
         (EvAction::Quest { name, .. }, true) => (name.clone(), Words),
         (EvAction::Done(name), false) => (name.clone(), Words),
         (EvAction::Wait(t), false) => (t.to_string(), Seconds),
-        (EvAction::Warp { pack, .. } | EvAction::Go { pack, .. }, false) => (pack.to_string(), Count),
-        (EvAction::Warp { entry: v, .. } | EvAction::Go { point: v, .. }, true) => (v.to_string(), Count),
+        (EvAction::Warp { pack, .. } | EvAction::Go { pack, .. } | EvAction::Exit { pack, .. }, false) => (pack.to_string(), Count),
+        (EvAction::Warp { entry: v, .. } | EvAction::Go { point: v, .. } | EvAction::Exit { point: v, .. }, true) => (v.to_string(), Count),
         (EvAction::Line { pack, .. }, false) => (pack.to_string(), Count),
         (EvAction::Line { n, .. }, true) => (n.to_string(), Count),
         (EvAction::Camera { id, .. } | EvAction::Glide { id, .. }, false) => (id.to_string(), Count),
@@ -5011,8 +5101,8 @@ pub(crate) fn set_action_field(a: &mut EvAction, second: bool, text: &str) -> Re
         (EvAction::Give { n: x, .. } | EvAction::Take { n: x, .. }, true) => *x = n(),
         (EvAction::Money(x), false) => *x = i(),
         (EvAction::Wait(t), false) => *t = v.parse().unwrap_or(1.0),
-        (EvAction::Warp { pack, .. } | EvAction::Go { pack, .. }, false) => *pack = n(),
-        (EvAction::Warp { entry: x, .. } | EvAction::Go { point: x, .. }, true) => *x = n(),
+        (EvAction::Warp { pack, .. } | EvAction::Go { pack, .. } | EvAction::Exit { pack, .. }, false) => *pack = n(),
+        (EvAction::Warp { entry: x, .. } | EvAction::Go { point: x, .. } | EvAction::Exit { point: x, .. }, true) => *x = n(),
         (EvAction::Line { pack, .. }, false) => *pack = n(),
         (EvAction::Line { n: x, .. }, true) => *x = n(),
         (EvAction::Camera { id, .. } | EvAction::Glide { id, .. }, false) => *id = n(),
@@ -5578,6 +5668,12 @@ fn piece_edges(p: &Piece, play: &crate::play::Play) -> Vec<(Vec3, Vec3)> {
         // A climbing piece (part 46): its box with an arrow out of the side the hero takes hold of; a grab line from its
         // start to its end, with a tick where the half it is reached on ends; an anchor's diamond.
         Piece::Climb(x) => climb_edges(x),
+        // A map icon (part 51): a post with a flag on it.
+        Piece::MapIcon(m) => {
+            let at = Vec3::from(m.place.at);
+            let top = at + Vec3::Y * 2.5;
+            vec![(at, top), (top, top + Vec3::new(1.0, -0.4, 0.0)), (top + Vec3::new(1.0, -0.4, 0.0), top - Vec3::Y * 0.8), (at - Vec3::X * 0.4, at + Vec3::X * 0.4), (at - Vec3::Z * 0.4, at + Vec3::Z * 0.4)]
+        }
         // A mover (part 45): a small cross at its middle, the way a point there (or beside it for a turn, below it for a
         // swing) goes, and lines to where its things rest.
         Piece::Mover(m) => {
@@ -6224,6 +6320,11 @@ pub fn editor_mouse(
             }
         }
         ["walks"] => ui::next_walk(&mut ed, play),
+        // Part 51: this world put in the user's campaign, as one of its worlds or where its new game starts; its map
+        // picture taken in play.
+        ["campaign", "start"] => campaign_here(&mut ed, true),
+        ["campaign", "world"] => campaign_here(&mut ed, false),
+        ["map", "picture"] => map_picture(&mut ed),
         ["play"] => ed.go_play = true,
         // Play here (where the camera looks) and Play from this point (part 37).
         ["play", "here"] => {
@@ -7189,6 +7290,7 @@ pub fn editor_draw(ed: Res<Editor>, play: Option<Res<PlayState>>, mut gizmos: Gi
             Piece::Plants(_) => PLANT_COLOR,
             Piece::Effect(_) => EFFECT_COLOR,
             Piece::Mover(_) => MOVER_COLOR,
+            Piece::MapIcon(_) => GAME_COLOR,
             Piece::MusicZone(_) => MUSIC_COLOR,
             Piece::Climb(_) => CLIMB_COLOR,
             _ => EVENT_COLOR,
@@ -7797,6 +7899,9 @@ pub struct ScriptRun {
     held: Vec<KeyCode>,
     quit_at: Option<f32>,
     over: bool,
+    /// A map picture is being taken, and the title is to be shown (part 51).
+    shooting: bool,
+    title: bool,
 }
 
 /// A script's key by name: a letter, a digit, F1 to F12, or Enter, Escape, Insert, Delete, Tab, Space, Backspace,
@@ -7842,6 +7947,7 @@ pub fn editor_script(
     mut add_win: ResMut<crate::level_add::AddWindow>,
     mut panel: ResMut<test_panel::TestPanel>,
     ground_textures: Res<crate::ground_tex::GroundTextures>,
+    (mut shots, mut menu, art): (ResMut<crate::map_shot::MapShot>, Option<ResMut<crate::menu_view::Menu>>, Option<Res<crate::hud_view::HudArt>>),
 ) {
     use bevy::render::view::screenshot::{Screenshot, save_to_disk};
     let run = run.get_or_insert_with(|| match std::env::var("NEOPETS_EDITOR_SCRIPT") {
@@ -7879,6 +7985,24 @@ pub fn editor_script(
         run.load = None;
         run.next = Some(now + 1.5);
         return;
+    }
+    // A map picture being taken (part 51) is waited for, and what came of it printed.
+    if run.shooting {
+        if shots.busy() {
+            return;
+        }
+        run.shooting = false;
+        if let Some(said) = shots.said.take() {
+            println!("script: {said}");
+        }
+    }
+    // After `title`: the title page (the teardown shows the first card).
+    if std::mem::take(&mut run.title) {
+        if let (Some(m), Some(a)) = (menu.as_deref_mut(), art.as_deref()) {
+            m.flow.set(&a.f, crate::menus::TITLE);
+            let offered = m.flow.campaign_name.as_ref().map_or("no campaign offered".to_string(), |n| format!("the campaign \"{}\" offered", String::from_utf8_lossy(n)));
+            println!("script: the title ({offered})");
+        }
     }
     let Some(line) = run.lines.pop_front() else {
         run.quit_at = Some(now + 1.5);
@@ -8231,6 +8355,64 @@ pub fn editor_script(
             ed.test_do.push(line.clone());
             run.next = Some(now + 2.0);
         }
+        // Part 51: the title (the game ended as Quit ends it, a new game waiting behind it), the campaign chosen there
+        // or started here, how the game stands against it, a map picture of this world, and the front-end pages.
+        ["title"] => {
+            play.teardown_wanted = true;
+            run.title = true;
+            run.next = Some(now + 3.0);
+            println!("script: the game ended, as Quit ends it");
+        }
+        ["campaign", "on" | "off"] => match menu.as_deref_mut() {
+            Some(m) if m.flow.campaign_name.is_some() => {
+                m.flow.campaign_on = words[1] == "on";
+                println!("script: the title's New Game starts {}", if m.flow.campaign_on { "the campaign" } else { "the game's own new game" });
+            }
+            _ => println!("script: there is no campaign (campaign.txt in the levels folder)"),
+        },
+        ["campaign", "new"] => match crate::play::campaign::read() {
+            Some(c) => {
+                println!("script: {}", play.start_campaign(&c));
+                if let Some((w, _)) = c.start {
+                    run.load = Some((w, now));
+                }
+            }
+            None => println!("script: there is no campaign to start"),
+        },
+        ["campaign"] => match crate::play::campaign::read() {
+            Some(c) => println!("script: {}", play.campaign_report(&c)),
+            None => println!("script: there is no campaign"),
+        },
+        ["mapshot", rest @ ..] => {
+            let n: Vec<f32> = rest.iter().filter_map(|w| w.parse().ok()).collect();
+            let rect = (n.len() == 4).then(|| [n[0], n[1], n[2], n[3]]);
+            println!("script: {}", shots.ask(play, rect));
+            run.shooting = shots.busy();
+        }
+        ["page"] => match menu.as_deref() {
+            Some(m) => {
+                let first = m.flow.credit_rows.iter().find_map(|r| r.0.as_ref()).map(|t| String::from_utf8_lossy(t).into_owned());
+                let user = m.flow.user_map.as_ref().map_or(String::new(), |u| format!(", the user's map of world {} with {} icons", u.pack, u.icons.len()));
+                println!("script: page {} (map area {}{user}; {} credit rows, the first \"{}\")", m.flow.current, m.flow.map.area, m.flow.credit_rows.len(), first.unwrap_or_default());
+            }
+            None => println!("script: there are no front-end pages"),
+        },
+        ["page", p] => match (menu.as_deref_mut(), art.as_deref()) {
+            (Some(m), Some(a)) => {
+                m.flow.map_view = play.map_view();
+                m.flow.set_user_map(play.user_map());
+                m.flow.user_quests = play.quest_lines();
+                if *p == "play" {
+                    m.flow.set(&a.f, crate::menus::PLAY);
+                } else if *p == "title" {
+                    m.flow.set(&a.f, crate::menus::TITLE);
+                } else {
+                    m.flow.trace_open(&a.f, p);
+                }
+                println!("script: page {p}: front-end record {} (map area {})", m.flow.current, m.flow.map.area);
+            }
+            _ => println!("script: there are no front-end pages"),
+        },
         // The mouse, as NEOPETS_EDITOR_TEST's: `at U V` (fractions of the window), and its left button `down` and
         // `up` (with `grab` and `move`, a handle dragged).
         ["at", u, v] => {

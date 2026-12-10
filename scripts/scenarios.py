@@ -770,6 +770,21 @@ TEST_LEVELS = {
                91001: 'name "Clip"\nstart at 0 0 -10\nadd 20 model 735 29 at 0 6 20\nevent 30 box at 0 0 -40 size 2 2 2 do animate 20 loop'},
     # The Project panel's second round (part 44): an empty world to place in.
     'browser': {91000: 'name "Browser"\nstart at 0 0 -12\n'},
+    # A campaign of the user's (part 51, its campaign.txt in TEST_CAMPAIGNS): world 91000 with a walk-in area exit to
+    # world 91001's point 5 and two map icons, world 91001 with an exit back and an area that rolls the credits.
+    'campaign': {91000: 'name "Meadow"\nground grass\nstart at 0 0 0\npoint 1 at 0 0 10\npoint 2 at 0 0 36 turn 180 0 0\n'
+                        'solid 3 box at 20 0 20 size 6 3 6\ndoor 4 go 91001 5 touch at 0 0 45 turn 180 0 0 size 6 4 1\n'
+                        'mapicon 5 main "The gate" at 0 0 45\nmapicon 6 treasure "A box" at 20 0 20',
+                 91001: 'name "Glen"\nground grass\nstart at 0 0 0\npoint 5 at 0 0 8\n'
+                        'door 6 go 91000 2 touch at 0 0 -6 size 6 4 1\n'
+                        'event 7 box at 0 0 30 size 4 4 4 once do credits'},
+}
+
+# The campaign file a scenario's levels folder starts with (`campaign.txt`, part 51), by folder.
+TEST_CAMPAIGNS = {
+    'campaign': 'neo-rs campaign 1\nname "Two Glens"\nworld 91000\nworld 91001\nstart 91000 point 1\nkit off\n'
+                'flag 300 on\nvalue chapter 2\nitem 12 2\nitem 47\nmoney 250\ncredits before\n'
+                'credit title "Two Glens"\ncredit heading "Worlds"\ncredit "The user"\n',
 }
 
 # The editor's own settings file a scenario's levels folder starts with (`level-editor.txt`, where a script's run
@@ -927,6 +942,32 @@ effects
 fire 6
 wait 2
 effects
+''',
+    # Part 51: the campaign's map picture taken in play and its world's map page, then the game ended to the title, the
+    # campaign chosen on New Game and started there, the area exit walked into, and the credits area reached.
+    'campaign': '''world open 91000
+play
+wait 2
+mapshot
+page map
+wait 2
+page
+page play
+title
+wait 1
+campaign on
+wait 1
+pad CROSS
+wait 8
+campaign
+hero
+hero to 0 0 45
+wait 6
+campaign
+hero
+hero to 0 0 30
+wait 4
+page
 ''',
     'playtest': '''world open 91000
 view 30 6 0 30 0 20
@@ -1197,6 +1238,33 @@ wait 2
 nav walkers
 ''',
 }
+
+
+def campaign_played(out):
+    """Part 51: the map picture saved and the world's map page with its icons, the title offering the campaign and its
+    New Game starting it in world 91000 at point 1 with its flag, value and items, an area exit to world 91001's point 5,
+    and the credits rolling with the campaign's lines first."""
+    if not re.search(r'script: map picture of world 91000 saved to .*91000\.map\.png \(512 x 448', out):
+        return 'no map picture of world 91000 saved'
+    if not re.search(r"script: page \d+ \(map area 1000, the user's map of world 91000 with 2 icons", out):
+        return "world 91000's map page with its 2 icons wasn't open"
+    if not re.search(r'script: the title \(the campaign "Two Glens" offered\)', out):
+        return "the title didn't offer the campaign"
+    reports = re.findall(r'campaign "Two Glens": world (\d+) at (\S+) (\S+) (\S+), a campaign\'s game (\w+), flags (\d+) of (\d+) as set, values (\d+) of (\d+), items (\d+) of (\d+) held, (\d+) NP', out)
+    if len(reports) < 2:
+        return f'{len(reports)} campaign reports, not 2'
+    w, x, y, z, ours, f, fn, v, vn, i, n, np = reports[0]
+    if w != '91000' or abs(float(x)) > 1.5 or abs(float(z) - 10) > 1.5 or ours != 'yes':
+        return f"the new game isn't the campaign's in world 91000 at point 1: {reports[0]}"
+    if (f, v, i) != (fn, vn, n) or int(np) < 250:
+        return f"the campaign's flag, value, items or Neopoints aren't as it set them: {reports[0]}"
+    w, x, y, z = reports[1][:4]
+    if w != '91001' or abs(float(x)) > 1.5 or abs(float(z) - 8) > 1.5:
+        return f"the area exit didn't take the hero to world 91001's point 5: {reports[1]}"
+    pages = re.findall(r'script: page \d+ \(map area -?\d+[^)]*; (\d+) credit rows, the first "([^"]*)"\)', out)
+    if not pages or pages[-1][1] != 'Two Glens':
+        return f"the credits don't start with the campaign's lines: {pages[-1:]}"
+    return None
 
 
 def music_traced(out):
@@ -2475,6 +2543,7 @@ SCENARIOS = [
     ("editor sound list: sounds named and kept, the Sounds folder's tiles with the names, one named from its search box, one played with its bank read from the disc, an event's sound actions shown with the names, and a music zone's settings (roadmap part 41)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 41; the sounds are SPEC-0031's sound blocks, the names the user's own)", 0, 91000, ['--level-script', 'sounds'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'sounds')}, sounds_named),
     ("editor groups and layers: the Hierarchy's groups as a tree, rows dragged into and out of them, eye and lock (the hidden skeleton still there in play), a search by words, a group made, deleted, taken away and renamed in place, with undo, the solids' layer hidden, a group folded, and the file's group and editor lines (roadmap part 43)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 43; Unity's Hierarchy parents, visibility, picking and search, and its Layers menu; nothing of it is the game's)", 0, 91000, ['--level-script', 'groups'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'groups')}, groups_checked),
     ("editor asset browser: a search in every folder, Solid and World filters, the Recent folder kept in the settings file, a tile dragged in with its ghost, and Stamp placing copies (roadmap part 44)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 44; Unity's Project search, not the game's)", 0, 91000, ['--level-script', 'browser'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'browser')}, browser_checked),
+    ("a campaign of the user's: its world's map picture taken in play and its map page with its icons, then the title's New Game choosing it and starting in its first world at its point with its flag, value, items and Neopoints, an area exit walked into to its second world's point, and the credits rolled with its lines first (roadmap part 51)", "SPEC-0051 sections 1 and 4 (the map page: its picture, marker and icons), SPEC-0035 section 5 (the title's New Game), SPEC-0006 Doors (the door trip's fades), SPEC-0026 (the credits roll); the campaign, its file, the map picture taken by the app and the area exits are this build's own (docs/EDITOR-ROADMAP.md part 51)", 0, 91000, ['--level-script', 'campaign'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'campaign')}, campaign_played),
     ("editor play-test: Play here and from a point, the panel's watch and log, an event fired by hand, a click on its God, fly, and Reset level (roadmap part 37)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 37; Unity's Play mode with a debug panel)", 0, 91000, ['--level-script', 'playtest'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'playtest')}, playtest_checked),
     ("reed field: the trunk of a pine the level editor painted stops the hero (roadmap part 36)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 36); the trunk is SPEC-0018 Tree trunks' for a key-4 tree (SPEC-0060)", 300, 909, [], {'NEOPETS_REED_FIELD': '1', 'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'trees'), 'NEOPETS_TRACE_PUSH': '0,40', 'NEOPETS_TRACE_GOD': '1'}, stops_short_of(13.4)),
     ("reed field: a coin bush the level editor painted is cut by a sword swing and drops (roadmap part 36)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 36); the cut and its drop are SPEC-0060 Behavior 4's for a key-33 bush", 200, 909, [], {'NEOPETS_REED_FIELD': '1', 'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'bush'), 'NEOPETS_TRACE_GIVE': '5:101:1', 'NEOPETS_TRACE_USE': '8:101', 'NEOPETS_TRACE_PRESSES': '40,80,120', **STILL}, has(r'bush cut at -?0\.0,5\.0: drop \[\d')),
@@ -2510,6 +2579,14 @@ def main():
     for folder, text in TEST_SETTINGS.items():
         with open(os.path.join(LEVELS, folder, 'level-editor.txt'), 'w', encoding='utf-8', newline='\n') as f:
             f.write(text)
+    # A campaign (part 51), and no map pictures from an earlier run: each run takes them again.
+    for folder, text in TEST_CAMPAIGNS.items():
+        with open(os.path.join(LEVELS, folder, 'campaign.txt'), 'w', encoding='utf-8', newline='\n') as f:
+            f.write(text)
+        for pack in TEST_LEVELS.get(folder, {}):
+            for end in ('.map.png', '.map.txt'):
+                if os.path.exists(os.path.join(LEVELS, folder, f'{pack}{end}')):
+                    os.remove(os.path.join(LEVELS, folder, f'{pack}{end}'))
     for name, spec, ticks, pack, args, env, test in SCENARIOS:
         if words and not any(w in name for w in words):
             continue

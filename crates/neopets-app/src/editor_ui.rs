@@ -111,6 +111,8 @@ const CREATE_MENU: &[(&str, Hit)] = &[
     ("Invisible wall", Hit::CreateWall),
     ("Save point", Hit::CreateSave),
     ("Door", Hit::CreateDoor),
+    ("Area exit (a walk-in door)", Hit::CreateExit),
+    ("Map icon", Hit::CreateMapIcon),
     ("Chest", Hit::CreateChest),
     ("Breakable", Hit::CreateBreak),
     ("Hill", Hit::CreateHill),
@@ -150,6 +152,9 @@ const CREATE_MENU: &[(&str, Hit)] = &[
     ("Group the picked  Ctrl+G", Hit::CreateGroup),
     ("New world", Hit::CreateWorld),
     ("New world on this land", Hit::CreateLand),
+    ("Campaign: start in this world", Hit::CampaignStart),
+    ("Campaign: add this world", Hit::CampaignWorld),
+    ("Map picture of this world (plays)", Hit::MapPicture),
 ];
 
 /// Whether a hit is an entry of the + menu.
@@ -268,6 +273,11 @@ pub(crate) enum Hit {
     /// and prompt; the Chest section's look (back, on), what it gives and its two numbers.
     CreateSave,
     CreateDoor,
+    CreateExit,
+    CreateMapIcon,
+    CampaignStart,
+    CampaignWorld,
+    MapPicture,
     CreateChest,
     DoorBy,
     DoorWorld,
@@ -2044,7 +2054,8 @@ fn default_name(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::A
             ),
             Some(Piece::Point(_)) => (format!("Entry point {id}"), Kind::Event, false),
             Some(Piece::Save(_)) => (format!("Save point {id}"), Kind::Game, false),
-            Some(Piece::Door(d)) => (format!("Door {id} ({})", if d.exit { "Exit" } else { "Enter" }), Kind::Game, false),
+            Some(Piece::Door(d)) => (format!("Door {id} ({})", if d.touch { "walk-in" } else if d.exit { "Exit" } else { "Enter" }), Kind::Game, false),
+            Some(Piece::MapIcon(m)) => (format!("Map icon {id} ({})", if m.label.is_empty() { neopets_sim::level_edit::MAP_ICON_WORDS[m.kind.min(2) as usize] } else { m.label.as_str() }), Kind::Game, false),
             Some(Piece::Chest(c)) => (format!("Chest {id} ({} {})", c.pack, c.group), Kind::Game, false),
             Some(Piece::Breakable(b)) => (format!("Breakable {id} ({} {})", b.pack, b.index), Kind::Game, false),
             Some(Piece::Hill(h)) if h.is_rock() => {
@@ -2497,6 +2508,7 @@ fn typing_keys(ed: &mut Editor, play: &mut crate::play::Play, keys: &ButtonInput
 fn look_help(p: &Piece) -> String {
     match p {
         Piece::Lamp(_) => "colour R G B (0 to 255), strength S (0 to 12), radius R (1 to 120), off (it starts off; an event's show turns it on). Left out: 255 255 255, 1 and 20.".into(),
+        Piece::MapIcon(_) => "main, side or treasure (the art of the game's main-quest, side-quest or treasure icon), then its label in double quotes (shown over it when the map page's cursor is on it). The world needs a map picture (the Create menu's Map picture).".into(),
         Piece::Mover(_) => "slide X Y Z SECONDS (along its own axes; the Rotation turns them), turn DEGREES SECONDS (about its own up, through its middle) or swing DEGREES SECONDS (each way about its own x, there and back); then loop (on and on the same way), once (to its end and still: a door), pause P (seconds at each end), smooth (easing in and out), things ID ID ... (added models or scenery, solids, effects), off (still until an event's mover ID start). Left out: back and forth, no pause.".into(),
         Piece::Effect(_) => "EFFECT (its number: the Project's Effects folder and --level-catalog effect list them), then scale S (0.1 to 10, 1 left out: its sprites' size and how far its particles go), once (played through once when the hero comes in and at each start, not over and over), off (it starts off; an event's effect ID start starts it). The Rotation turns it.".into(),
         Piece::HazeZone(_) => {
@@ -2919,9 +2931,10 @@ fn action_text(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::Ad
         (EvAction::Quest { text, .. }, false) => words(text, "(click to type its step)"),
         (EvAction::Quest { name, .. }, true) | (EvAction::Done(name), false) => words(name, "(quest)"),
         (EvAction::Wait(t), false) => (format!("{t} seconds"), false),
-        (EvAction::Warp { pack, .. } | EvAction::Go { pack, .. }, false) => (format!("world {pack}"), false),
+        (EvAction::Warp { pack, .. } | EvAction::Go { pack, .. } | EvAction::Exit { pack, .. }, false) => (format!("world {pack}"), false),
         (EvAction::Warp { entry, .. }, true) => (format!("entry {entry}"), false),
-        (EvAction::Go { point, .. }, true) => (format!("point {point}"), false),
+        (EvAction::Go { point, .. } | EvAction::Exit { point, .. }, true) => (format!("point {point}"), false),
+        (EvAction::Credits, false) => ("the credits roll (then the title)".to_string(), true),
         (EvAction::Line { pack, .. }, false) => match win.lines.get(pack) {
             Some((area, _)) => (format!("{area} ({pack})"), false),
             None => (format!("world {pack}"), false),
@@ -3539,6 +3552,23 @@ pub fn ui_input(
             new_door(&mut ed, play, &camera);
             ui.menu = false;
         }
+        // Part 51: a walk-in door (an area exit) and a map icon.
+        Hit::CreateExit => {
+            crate::level_editor::new_exit(&mut ed, play, &camera);
+            ui.menu = false;
+        }
+        Hit::CreateMapIcon => {
+            crate::level_editor::new_map_icon(&mut ed, play, &camera);
+            ui.menu = false;
+        }
+        Hit::CampaignStart | Hit::CampaignWorld => {
+            crate::level_editor::campaign_here(&mut ed, hit == Hit::CampaignStart);
+            ui.menu = false;
+        }
+        Hit::MapPicture => {
+            crate::level_editor::map_picture(&mut ed);
+            ui.menu = false;
+        }
         Hit::CreateChest => {
             new_chest(&mut ed, play, &camera, &win.chests);
             ui.menu = false;
@@ -3812,9 +3842,14 @@ pub fn ui_input(
                 };
             }
         }),
+        // Enter, Exit, then a walk-in door (an area exit, part 51: no prompt), then Enter again.
         Hit::DoorPrompt => piece_change(&mut ed, play, |p| {
             if let Piece::Door(d) = p {
-                d.exit = !d.exit;
+                (d.exit, d.touch) = match (d.exit, d.touch) {
+                    (false, false) => (true, false),
+                    (true, false) => (false, true),
+                    _ => (false, false),
+                };
             }
         }),
         Hit::DoorWorld => ev_click(&mut ed, play, EvField::DoorWorld),
@@ -4680,6 +4715,7 @@ pub fn ui_show(
                             Some(Piece::Plants(_)) => "Plants (a disc world's own foliage, painted in)".to_string(),
                             Some(Piece::Effect(_)) => "Effect (one of the game's effects: fire, smoke, sparkles, splashes)".to_string(),
                             Some(Piece::Mover(_)) => "Mover (moves things along a slide, a turn or a swing, carrying the hero; this build's own)".to_string(),
+                            Some(Piece::MapIcon(_)) => "Map icon (on this world's map page, in the game's icon art; this build's own)".to_string(),
                             Some(Piece::Game(g)) => match g.kind {
                                 neopets_sim::level_edit::GameKind::Wheel { .. } => "Prize wheel (the game's own wheel game)".to_string(),
                                 neopets_sim::level_edit::GameKind::Trial { .. } => "Time trial (a gate that starts the game's clock)".to_string(),
@@ -4842,7 +4878,7 @@ pub fn ui_show(
                 TEXT,
             ),
             Txt::DoorWhereLabel => (if matches!(picked_door(ed).map(|(_, d)| d.to.clone()), Some(EvAction::Warp { .. })) { "Entry" } else { "Point" }.to_string(), TEXT),
-            Txt::DoorPrompt => (picked_door(ed).map_or("", |(_, d)| if d.exit { "Exit" } else { "Enter" }).to_string(), TEXT),
+            Txt::DoorPrompt => (picked_door(ed).map_or("", |(_, d)| if d.touch { "Walk in (no prompt)" } else if d.exit { "Exit" } else { "Enter" }).to_string(), TEXT),
             Txt::DoorWorld | Txt::DoorWhere | Txt::ChestA | Txt::ChestB => {
                 let field = match *t {
                     Txt::DoorWorld => EvField::DoorWorld,
@@ -4912,6 +4948,7 @@ pub fn ui_show(
                     Some(Piece::Plants(_)) => "Plants",
                     Some(Piece::Effect(_)) => "Effect",
                     Some(Piece::Mover(_)) => "Mover",
+                    Some(Piece::MapIcon(_)) => "Map icon",
                     Some(Piece::Game(_)) => "Minigame",
                     Some(Piece::Climb(_)) => "Climbing",
                     Some(Piece::Paint(_)) => "Ground paint",
@@ -5359,7 +5396,7 @@ pub fn ui_show(
             Bit::Camera => matches!(picked_piece(ed), Some(Piece::Camera(_))),
             Bit::Point => matches!(picked_piece(ed), Some(Piece::Point(_))),
             Bit::Looks => {
-                matches!(picked_piece(ed), Some(Piece::Lamp(_) | Piece::HazeZone(_) | Piece::Fall(_) | Piece::Spawner(_) | Piece::Shop(_) | Piece::Hazard(_) | Piece::Plants(_) | Piece::Effect(_) | Piece::Paint(_) | Piece::MusicZone(_) | Piece::Game(_) | Piece::Climb(_) | Piece::Mover(_)))
+                matches!(picked_piece(ed), Some(Piece::Lamp(_) | Piece::HazeZone(_) | Piece::Fall(_) | Piece::Spawner(_) | Piece::Shop(_) | Piece::Hazard(_) | Piece::Plants(_) | Piece::Effect(_) | Piece::Paint(_) | Piece::MusicZone(_) | Piece::Game(_) | Piece::Climb(_) | Piece::Mover(_) | Piece::MapIcon(_)))
                     || matches!(picked_piece(ed), Some(Piece::Added(a)) if matches!(a.thing, Thing::Character { .. } | Thing::Item { .. }))
             }
             Bit::FallLook => matches!(picked_piece(ed), Some(Piece::Fall(_))),

@@ -47,7 +47,7 @@ pub fn row(a: &Action) -> Row {
         Action::Walk { who: None, .. } | Action::Face { who: None, .. } | Action::Anim { who: None, .. } => Row::Hero,
         Action::Walk { who: Some(t), .. } | Action::Face { who: Some(t), .. } | Action::Anim { who: Some(t), .. } | Action::Place { id: t, .. } | Action::Move { id: t, .. } | Action::Effect { id: t, .. } | Action::Animate { id: t, object: false, .. } | Action::Mover { id: t, .. } => Row::Thing(*t),
         Action::Sound { .. } | Action::Loop { .. } | Action::Music(_) | Action::Sting(_) => Row::Sound,
-        Action::Fade { .. } | Action::Letterbox { .. } | Action::Shake { .. } | Action::Haze(_) | Action::Movie(_) => Row::Screen,
+        Action::Fade { .. } | Action::Letterbox { .. } | Action::Shake { .. } | Action::Haze(_) | Action::Movie(_) | Action::Credits => Row::Screen,
         Action::Text(_) | Action::Say { .. } | Action::Line { .. } => Row::Text,
         _ => Row::Other,
     }

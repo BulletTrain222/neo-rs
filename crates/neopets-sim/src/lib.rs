@@ -8,6 +8,7 @@ pub mod attack;
 pub mod attackmgr;
 pub mod autogoal;
 pub mod camera;
+pub mod campaign;
 pub mod chain;
 pub mod climb;
 pub mod cloak;

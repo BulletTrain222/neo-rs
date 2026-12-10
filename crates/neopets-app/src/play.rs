@@ -20,6 +20,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
 mod autopilot;
+pub(crate) mod campaign;
 mod encounter;
 pub mod minigames;
 pub mod quests;
@@ -281,6 +282,12 @@ pub struct World {
     /// The level editor's doors and chests here, by id; how many of `save_points` are the editor's (the last ones);
     /// and the chests' body cylinders this tick (base, length, radius), met as the breakables' (`Play::user_chest_step`).
     pub user_doors: std::collections::BTreeMap<u32, neopets_sim::level_edit::Door>,
+    /// The user's map icons here, by id, and this world's map picture: the part of the world it shows and its file's
+    /// time (docs/EDITOR-ROADMAP.md part 51; `Play::user_map`); whether the user's area exits (`touch` doors) may start:
+    /// the hero has stood in none since he came (`Play::user_door_step`).
+    pub user_map_icons: std::collections::BTreeMap<u32, neopets_sim::level_edit::MapIcon>,
+    pub user_map_rect: Option<([f32; 4], u64)>,
+    pub touch_armed: bool,
     pub user_chests: std::collections::BTreeMap<u32, neopets_sim::level_edit::Chest>,
     pub user_saves: usize,
     pub user_cylinders: Vec<([f32; 3], f32, f32)>,
@@ -572,6 +579,9 @@ impl World {
             user_points: Default::default(),
             user_paths: Default::default(),
             user_doors: Default::default(),
+            user_map_icons: Default::default(),
+            user_map_rect: None,
+            touch_armed: false,
             user_chests: Default::default(),
             user_saves: 0,
             user_cylinders: Vec::new(),
@@ -792,6 +802,9 @@ impl World {
             user_points: Default::default(),
             user_paths: Default::default(),
             user_doors: Default::default(),
+            user_map_icons: Default::default(),
+            user_map_rect: None,
+            touch_armed: false,
             user_chests: Default::default(),
             user_saves: 0,
             user_cylinders: Vec::new(),
@@ -1453,6 +1466,9 @@ impl World {
         self.user_points = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Point(pt) = p { Some((id, pt.place)) } else { None }).collect();
         self.user_paths = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Path(x) = p { Some((id, x.clone())) } else { None }).collect();
         self.user_doors = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Door(x) = p { Some((id, x.clone())) } else { None }).collect();
+        // Part 51: the map icons, and the world's map picture if it has one.
+        self.user_map_icons = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::MapIcon(x) = p { Some((id, x.clone())) } else { None }).collect();
+        self.read_map_picture();
         self.user_chests = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Chest(x) = p { Some((id, *x)) } else { None }).collect();
         // The user's save points after the world's own (the game looks at the first 8).
         let own = self.save_points.len().saturating_sub(self.user_saves);
@@ -17875,21 +17891,32 @@ impl Play {
         f
     }
 
+    /// A start index's stage item grants (table 12, its stages in order; `grant`).
+    pub fn stage_grants(&mut self, start: usize) {
+        let grants: Vec<(u16, u32)> = START_STAGES[start.min(8)].iter().flat_map(|&s| self.design.stage_items(s)).collect();
+        for (item, n) in grants {
+            self.grant(item, n);
+        }
+    }
+
+    /// A stage item grant (table 12): item 135 adds n Neopoints, 136 to 139 add 5, 10, 25 and 100, any other item
+    /// adds n of it.
+    pub fn grant(&mut self, item: u16, n: u32) {
+        match item {
+            135 => self.state.neopoints += n as i32,
+            136 => self.state.neopoints += 5,
+            137 => self.state.neopoints += 10,
+            138 => self.state.neopoints += 25,
+            139 => self.state.neopoints += 100,
+            _ => self.state.give(item, n),
+        }
+    }
+
     /// After the boss world's load: the stage item grants (table 12; item 135 adds Neopoints, 136
     /// to 139 add 5, 10, 25 and 100), the extra gear, the equipment, full health and magic, the
     /// hero, the placement and, for the Cloud Beast, the test spawn.
     pub fn boss_setup(&mut self, b: &BossStart) {
-        let grants: Vec<(u16, u32)> = START_STAGES[b.start.min(8)].iter().flat_map(|&s| self.design.stage_items(s)).collect();
-        for (item, n) in grants {
-            match item {
-                135 => self.state.neopoints += n as i32,
-                136 => self.state.neopoints += 5,
-                137 => self.state.neopoints += 10,
-                138 => self.state.neopoints += 25,
-                139 => self.state.neopoints += 100,
-                _ => self.state.give(item, n),
-            }
-        }
+        self.stage_grants(b.start);
         for &id in b.items {
             if !self.state.items.get(&id).is_some_and(|&n| n > 0) {
                 self.give(id);

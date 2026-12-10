@@ -497,6 +497,24 @@ impl Play {
                     self.cut_lanes();
                 }
             }
+            // An area exit (docs/EDITOR-ROADMAP.md part 51): the trip with a door's fades (`door_go`); to another world
+            // it ends the actions, as go does.
+            Do::Exit { pack, point } => {
+                if self.door_trip.is_none() && self.load_trip.is_none() {
+                    self.door_go(Do::Go { pack, point });
+                }
+                if pack != self.edit_pack() {
+                    self.cut_lanes();
+                }
+            }
+            // The credits roll (part 51): the host opens them as the game's finale gate does (SPEC-0026 Credits), with
+            // the campaign's lines when the game is a campaign's.
+            Do::Credits => {
+                self.credits_wanted = true;
+                if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() || std::env::var_os("NEOPETS_TRACE_CREDITS").is_some() {
+                    println!("      CREDITS rolled by an event on tick {} (a campaign's game: {})", self.ticks, self.progress.campaign);
+                }
+            }
             // A spawner started (it carries on from where it was stopped) or stopped (docs/EDITOR-ROADMAP.md part 28).
             Do::Spawn { id, on } => {
                 if self.world.user_spawners.contains_key(&id) {
@@ -1420,7 +1438,13 @@ impl Play {
             self.land_trip = Some(LandTrip { user: pack, base, point, at: None });
             return;
         }
+        // A door's fade-in, started as the trip went (`door_trip_step`), goes on in the new world (part 51: the game's
+        // fades for the ways between the user's worlds).
+        let fade = self.fade;
         self.enter_flat(pack);
+        if fade.step < 0.0 {
+            self.fade = fade;
+        }
         if let Some(p) = point {
             self.arrive_point(p);
         }
@@ -1974,17 +1998,33 @@ impl Play {
             return;
         }
         let p = self.player.loco.position();
-        let Some(door) = self.world.user_doors.values().find(|d| door_slab(&door_plane(&d.place), p, 1.5, 3.0 * contact::HERO_RADIUS)).cloned() else { return };
+        let found = self.world.user_doors.values().find(|d| door_slab(&door_plane(&d.place), p, 1.5, 3.0 * contact::HERO_RADIUS)).cloned();
+        // An area exit (part 51) starts as the hero walks into it, with no prompt and no press (SPEC-0006 Doors, step
+        // 5: a door whose callback has context 0); not while he still stands in one he arrived in.
+        let armed = std::mem::replace(&mut self.world.touch_armed, !found.as_ref().is_some_and(|d| d.touch));
+        let Some(door) = found else { return };
+        if door.touch {
+            if armed {
+                self.door_go(door.to);
+            }
+            return;
+        }
         if self.confirm {
             self.confirm = false;
-            if matches!(door.to, Do::Warp { pack, .. } | Do::Go { pack, .. } if self.trip_loads(pack)) {
-                self.start_load_trip(door.to);
-            } else {
-                self.fade.out([0; 3], DOOR_FADE_OUT);
-                self.door_trip = Some((door.to, 0));
-            }
+            self.door_go(door.to);
         } else {
             self.door_prompt = Some(if door.exit { 26 } else { 13 });
+        }
+    }
+
+    /// A user's door trip (or an area exit's): to a world of the disc as its doors load one (`start_load_trip`), else
+    /// the fade-out, a moment dark and the trip (`door_trip_step`).
+    fn door_go(&mut self, to: Do) {
+        if matches!(to, Do::Warp { pack, .. } | Do::Go { pack, .. } if self.trip_loads(pack)) {
+            self.start_load_trip(to);
+        } else {
+            self.fade.out([0; 3], DOOR_FADE_OUT);
+            self.door_trip = Some((to, 0));
         }
     }
 
@@ -2007,6 +2047,8 @@ impl Play {
             Do::Fight(id) => self.fight_action(id),
             to => self.event_action(to),
         }
+        // Arrived in an area exit: it doesn't send him back until he has left it (part 51).
+        self.world.touch_armed = false;
     }
 
     /// Whether a trip to world `pack` loads it as the game's doors load another world: one of the disc's worlds other

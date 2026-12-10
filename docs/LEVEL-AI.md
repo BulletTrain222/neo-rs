@@ -185,10 +185,18 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
   path's own frame: `at` moves them all). Looks: `dirt`, `gravel`, `sand`, `stone`, `cobbles`, `planks`, `grass`,
   `snow`. Width 0.25 to 40. `loop` joins its ends.
 - `savepoint ID at ...`: the game's save point.
-- `door ID go PACK POINT [exit] at ... turn ... size 3 4 1`: standing in it shows "Enter" (or "Exit"); Square
-  takes the hero to point POINT of world PACK (0 is that world's start). `door ID warp PACK ENTRY ...` goes to an
-  entry record of a disc world instead. Another world of the disc loads as the game's own doors load one: the
-  screen goes black, the game's loading spinner turns while it loads, and the new world fades in.
+- `door ID go PACK POINT [exit] [touch] at ... turn ... size 3 4 1`: standing in it shows "Enter" (or "Exit");
+  Square takes the hero to point POINT of world PACK (0 is that world's start). `door ID warp PACK ENTRY ...` goes to
+  an entry record of a disc world instead. Another world of the disc loads as the game's own doors load one: the
+  screen goes black, the game's loading spinner turns while it loads, and the new world fades in. To one of the
+  user's worlds the screen fades to black, stays dark a moment and the new world fades in. `touch` makes it an area
+  exit: the trip starts as the hero walks into it, with no prompt and no Square (as the game's doors that have no
+  prompt). One he arrives standing in doesn't send him back until he has stepped out of it, so a point inside the
+  way back is safe; still, put the arrival point a few steps in front of the way back.
+- `mapicon ID main|side|treasure "LABEL" at X Y Z`: an icon on this world's map page (the world needs a map picture:
+  `mapshot` in a script, or the editor's Create menu, Map picture of this world), in the art of the game's main-quest, side-quest or
+  treasure icons, at X and Z (its height and turn are unused). The map page's cursor goes from icon to icon (Up or
+  Right the next, Down or Left the one before, in id order) and shows the label of the one it is on.
 - `chest ID PACK GROUP [item ITEM COUNT | money N] [key ITEM] [camera own|off|CAMERA [CAMERA2]] at ... turn ...`: a
   chest that looks like chest GROUP of disc world PACK (`--level-catalog chest`) and gives what you say. Its turn is
   the way the hero faces to open it.
@@ -474,6 +482,12 @@ Actions (in order):
 - `wait SECONDS`: the next action waits.
 - `warp PACK ENTRY`, `go PACK POINT`: to another world or a point (another world of the disc loads as the game's
   doors load one: black, the spinner, then the world fades in).
+- `exit PACK POINT`: the way a door goes, from an event: the screen fades to black, stays dark a moment, the hero
+  goes to point POINT of world PACK (this world too) and it fades in. To another world it ends the actions, as `go`
+  does.
+- `credits`: the game's credits roll, as its last chapter rolls them: no button skips them, and their end goes back
+  to the title (the game isn't saved). In a game a campaign began, the campaign's `credit` lines roll with them (see
+  A campaign). Put it last; nothing after it runs.
 - `save`: the save screen.
 - `fight ID`: boss fight ID (a `boss` line of this world) starts now, as if the hero had come near (one won stays
   won). Like `warp`, it ends the actions: what follows a win goes in a `defeat ID` event.
@@ -611,6 +625,59 @@ are an event's.
 
 Choices that do something: put the actions on the node the choice goes to.
 
+### A campaign
+
+A campaign (this build's own) is a set of the user's worlds that a new game starts in: the file `campaign.txt` in
+the levels folder. When there is one, the title shows a line under its items: Left or Right on New Game chooses the
+campaign or the game's own new game (which is unchanged). `--title --campaign` starts with the campaign chosen;
+`--campaign` alone (or `--campaign FILE`) starts its new game at once; `--campaign-check [FILE]` checks it. A save
+of a campaign's game loads as any other; its credits keep the campaign's lines.
+
+```text
+neo-rs campaign 1
+name "The Reed Tales"
+world 91000
+world 91001
+start 91000 point 2
+startpoint 2
+act 2
+kit off
+flag 300 on
+value chapter 1
+item 12 3
+money 500
+credits before
+credit title "The Reed Tales"
+credit heading "Worlds and words"
+credit "Me"
+credit ""
+```
+
+- `name "NAME"`: shown on the title.
+- `world N`: one of its worlds (one line each). `start N [point P]`: where the new game begins (the world's start,
+  or its point P); the start world counts as one of its worlds.
+- `startpoint K` (0 to 8): the game's own start index K first, as its start-point chooser gives one: the story flags
+  and the items of the chapters before it. `act N` (1 to 4): the game's act start N (act 2: Roberta, the act's kit and
+  the party's things put away; act 3: Tor, and the things back; the act's story flag). `kit off`: without the new
+  game's kit (the Farmer's Clothes and the Juppies). Then `flag N on|off`, `value NAME N`, `item ITEM [COUNT]` (1 to
+  99; the coins 135 to 139 add Neopoints as the game's grants do) and `money N` (added), in that order.
+- `credits before|after|only` and `credit [title|heading] "TEXT"`: the campaign's lines, before the game's credits
+  (when left out), after them, or in their place. `title` is drawn in the game's title colour, `heading` in its role
+  headings' and the rest in its names'; `credit ""` is a blank line. An event's `credits` action rolls them.
+- The ways between its worlds are doors (`touch` for an area exit), events' `go` and `exit`, and talks' actions.
+  `--campaign-check` says when one leads to a point or a world that isn't there, a world nothing leads to, a world
+  outside the campaign, and when no world rolls the credits.
+
+Each world's map page is a picture of it from above that the game takes (`mapshot` in a script, or the editor's Create
+menu, Map picture of this world, which plays and takes it): `N.map.png` and `N.map.txt` in the levels folder. With it, View Map, the D-pad's
+Left and the journal's L2 open the world's page: its picture, the hero's marker (pointing his way), its `mapicon`s
+and its name, as the game's pages show its areas. A world with no picture has no page. Take the picture again after
+moving things.
+
+In the editor, the Create menu's Campaign: start in this world (at the picked entry point, if one is picked) and
+Campaign: add this world write `campaign.txt` (made when there is none, named after the world); its other lines are
+written by hand. The title reads it again each time the game goes back to it.
+
 ## Recipes
 
 The numbers of characters, items and chests in these recipes are examples from the disc's catalogue: look up your
@@ -645,6 +712,27 @@ solid 1 box at 0 0 20 size 4 8 4
 camera 2 at 0 8 -14 turn 0 20 0
 camera 3 fov 35 at 18 4 20 turn -90 0 0
 event 4 enter once ever do camera 2; wait 1.5; text "A strange stone..."; glide 3 2.5; wait 1; camera 2 look; wait 1
+```
+
+Two worlds of a campaign joined by area exits, the second rolling the credits (world 91000 here, world 91001 below;
+`campaign.txt` as in A campaign, with `start 91000`):
+
+```text
+neo-rs level 1
+name "Reed Gate"
+start at 0 0 0
+point 2 at 0 0 30 turn 180 0 0
+door 3 go 91001 1 touch at 0 0 40 turn 180 0 0 size 6 4 1
+mapicon 4 main "The gate" at 0 0 40
+```
+
+```text
+neo-rs level 1
+name "Reed Hall"
+start at 0 0 0
+point 1 at 0 0 8
+door 2 go 91000 2 touch at 0 0 -6 size 6 4 1
+event 3 box at 0 0 30 size 4 4 4 once do text "The end."; credits
 ```
 
 Two worlds joined by doors (world 91001's file has a door back to point 3 here):
@@ -834,6 +922,15 @@ ends a moment after the last command (or at `quit`). Pictures are PNG files; lin
   words, its ifs and how they came out, and the panel's own doings), `test panel on|off` and `test mouse on|off` (the
   panel shown, and given the mouse as the ` key does, for a picture).
 - `view top`, `view all`, `view camera ID`, `view X Y Z X Y Z` (from, to): the editor's view.
+- A campaign (part 51): `title` (the game ended and its title shown, as Quit does: a new game waits behind it),
+  `campaign on|off` (the title's choice), then `pad CROSS` (New Game) starts the campaign's new game; `campaign new`
+  starts it at once, without the title; `campaign` prints how the game stands against the campaign's start (its world
+  and place, whether the game is a campaign's, its flags, values and items as set, the Neopoints). `mapshot [X0 Z0 X1
+  Z1]` (in play, in one of the user's worlds) takes the world's map picture (of its pieces and start, or of that box
+  of x and z) and prints where it went. `page map|journal|items|pause|options|title`: that page, as View Map or Start
+  opens it (`page play` closes it); `page` prints the page open, the map's area and the credits' first line. In the
+  editor: `campaign start` and `campaign world` (the Create menu's Campaign lines), `map picture` (the Create menu's
+  Map picture of this world).
 - `ids on|off`: each piece's id written on it in the editor's view.
 - `shot FILE`: a picture now.
 - `pad BUTTON [SECONDS]`: a press of the game's pad, or held that long: `CROSS` (jump), `SQUARE` (talk, open, read
