@@ -7920,6 +7920,12 @@ fn play_trace(
                 println!("WILD {}: {}", tick, play.diag_wild(tick == k));
             }
         }
+        // NEOPETS_TRACE_PETGONE="tick[,tick...]" (part 54): the live petpet removed on those ticks, as an act start
+        // removes it (SPEC-0047 Acquisition).
+        if std::env::var("NEOPETS_TRACE_PETGONE").is_ok_and(|v| v.split(',').any(|t| t.trim().parse::<u64>().ok() == Some(play.ticks))) {
+            println!("PETGONE on tick {}: the live petpet removed", play.ticks);
+            play.deactivate_pet();
+        }
         // NEOPETS_TRACE_CHESTDROP="tick:group": the hero dropped onto the chest's body; its state every 30 ticks.
         if let Some((k, g)) = std::env::var("NEOPETS_TRACE_CHESTDROP").ok().as_deref().and_then(|v| v.split_once(':')).and_then(|(a, b)| Some((a.trim().parse::<u64>().ok()?, b.trim().parse::<usize>().ok()?))) {
             if play.ticks % 30 == 0 || play.ticks == k {

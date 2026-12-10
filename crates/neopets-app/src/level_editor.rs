@@ -1120,6 +1120,8 @@ impl Editor {
                         Trigger::Used { item: None, instead: true } => "when the hero uses an item, instead of the game's use (nothing is used up)".to_string(),
                         Trigger::Used { item: Some(t), instead: true } => format!("when the hero uses item {t}, instead of the game's use (nothing is used up)"),
                         Trigger::Dug(t) => format!("when dig site {t} is dug up"),
+                        Trigger::Petpet(None) => "when a petpet joins the hero (a wild petpet he fed has eaten)".to_string(),
+                        Trigger::Petpet(Some(k)) => format!("when a kind {k} petpet joins the hero (a wild one he fed has eaten)"),
                     };
                     let once = match e.once {
                         Once::Always => "",
@@ -3942,7 +3944,7 @@ fn chain_text(edits: &neopets_sim::level_edit::Edits, id: u32, after: Option<u32
 }
 
 /// What sets an event off, in the order the Inspector's button steps through them.
-pub(crate) const TRIGGERS: [&str; 23] = [
+pub(crate) const TRIGGERS: [&str; 24] = [
     "Walk in (box)",
     "Walk in (cylinder)",
     "Talk to",
@@ -3966,6 +3968,7 @@ pub(crate) const TRIGGERS: [&str; 23] = [
     "Item used",
     "Item used instead",
     "Dig dug",
+    "Petpet joins",
 ];
 
 /// The trigger button's position for an event.
@@ -3994,6 +3997,7 @@ pub(crate) fn trigger_index(e: &Event) -> usize {
         Trigger::Used { instead: false, .. } => 20,
         Trigger::Used { instead: true, .. } => 21,
         Trigger::Dug(_) => 22,
+        Trigger::Petpet(_) => 23,
     }
 }
 
@@ -4046,6 +4050,8 @@ pub(crate) fn set_trigger(ed: &Editor, e: &mut Event, k: usize) {
         }
         // Part 48: the dig site it named, else the level's first.
         22 => Trigger::Dug(target.filter(|t| matches!(ed.edits.pieces.get(t), Some(Piece::Dig(_)))).unwrap_or_else(|| first_dig(ed))),
+        // Part 54: any petpet, or the kind it named.
+        23 => Trigger::Petpet(if let Trigger::Petpet(k) = e.trigger { k } else { None }),
         // The first timer the file starts, else "clock".
         _ => Trigger::Timer(
             ed.edits
@@ -4688,6 +4694,12 @@ fn game_description(id: u32, g: &neopets_sim::level_edit::Game) -> String {
             "Delivery {id}: {} gives the hero {count} of item {item}; talking to {to} while he carries it takes every one, done for good in the saved game (score 2), and runs the won events.{off}",
             from.map_or("an event's game ID start".to_string(), |f| format!("talking to {f}"))
         ),
+        GameKind::Shrine { need, hold } => format!(
+            "Petpet shrine {id}: the world's Mortogs (the Project's Mortog, character 539 0) chased into its zone, a disc {:.1} across, hold there {} to {} s; each odd-numbered rise of the count adds 5 s to both.{off} Won when {need} hold at once, and then they hold for good; score is how many hold.",
+            g.place.size[0],
+            hold.0,
+            hold.1
+        ),
     }
 }
 
@@ -4924,6 +4936,11 @@ pub(crate) fn new_game(ed: &mut Editor, play: &mut crate::play::Play, camera: &T
         "find" => (GameKind::Find { things: near(&["item", "character"]), spots: Vec::new(), limit: None }, FIELD_SIZE, "A find game: its things are the items and characters to find (the Inspector's Settings: things, spots, limit)"),
         "targets" => (GameKind::Targets { things: near(&["model"]), hits: 1, limit: None }, FIELD_SIZE, "Targets: the added models it names fall to the hero's blows (the Inspector's Settings: things, hits, limit)"),
         "delivery" => (GameKind::Delivery { item: 33, count: 1, from: None, to: character }, [1.0; 3], "A delivery: give it from and to characters and the item (the Inspector's Settings)"),
+        "shrine" => (
+            GameKind::Shrine { need: neopets_sim::level_edit::SHRINE_NEED, hold: neopets_sim::level_edit::SHRINE_HOLD },
+            neopets_sim::level_edit::SHRINE_SIZE,
+            "The Petpet shrine's Mortog yard: chase the world's Mortogs (the Project's Mortog, character 539 0) into its zone; when 4 hold at once it is won (the Inspector's Settings: need, hold)",
+        ),
         _ => (GameKind::Wheel { copy: 1023, model: None }, WHEEL_SIZE, "A prize wheel (the 1023 copy): add the 1023 wheel's model and give the wheel model ID to turn it"),
     };
     let place = Place { at, turn: [yaw, 0.0, 0.0], size };
@@ -5343,7 +5360,7 @@ pub(crate) fn set_action_field(a: &mut EvAction, second: bool, text: &str) -> Re
 }
 
 /// What a test checks, in the order the Inspector's button steps through them.
-pub(crate) const TEST_KINDS: [&str; 17] = ["Flag", "Value", "Item", "NP", "Quest", "Alive", "HP", "Life", "Near", "Hero", "Odds", "Time", "Movie", "Clock", "Score", "Mote", "Dig"];
+pub(crate) const TEST_KINDS: [&str; 18] = ["Flag", "Value", "Item", "NP", "Quest", "Alive", "HP", "Life", "Near", "Hero", "Odds", "Time", "Movie", "Clock", "Score", "Mote", "Dig", "Petpet"];
 
 pub(crate) fn test_kind(t: &Test) -> usize {
     match t {
@@ -5364,6 +5381,7 @@ pub(crate) fn test_kind(t: &Test) -> usize {
         Test::Score { .. } => 14,
         Test::Mote { .. } => 15,
         Test::Dig { .. } => 16,
+        Test::Petpet(_) => 17,
     }
 }
 
@@ -5397,6 +5415,8 @@ pub(crate) fn new_test(ed: &Editor, k: usize) -> Test {
         15 => Test::Mote { word: 2, element: 1 },
         // Part 48: the level's first dig site dug.
         16 => Test::Dig { id: first_dig(ed), is: neopets_sim::level_edit::DigIs::Dug },
+        // Part 54: the hero has any petpet.
+        17 => Test::Petpet(Some(neopets_sim::level_edit::PET_ANY)),
         _ => {
             // On an event that starts the quest itself (a quest giver's talk) the test wants it not started yet.
             let name = last_quest(ed);
@@ -5460,6 +5480,12 @@ pub(crate) fn test_switch(t: &mut Test, back: bool) {
         Test::Dig { is, .. } => {
             use neopets_sim::level_edit::DigIs;
             *is = ui::step_way(&[DigIs::New, DigIs::Held, DigIs::Dug], is, back);
+        }
+        // None, any, then each kind a hero can have.
+        Test::Petpet(k) => {
+            use neopets_sim::level_edit::{PET_ANY, PET_KINDS};
+            let ways: Vec<Option<u8>> = [None, Some(PET_ANY)].into_iter().chain(PET_KINDS.iter().map(|&x| Some(x))).collect();
+            *k = ui::step_way(&ways, k, back);
         }
         Test::Near { .. } | Test::Chance(_) => {}
     }
@@ -5848,6 +5874,17 @@ fn piece_edges(p: &Piece, play: &crate::play::Play) -> Vec<(Vec3, Vec3)> {
                     v.push((pivot, Vec3::from(h.swung(&h.place, tick).at)));
                 }
             }
+            v
+        }
+        // A shrine (part 54): its zone, the level disc the Mortogs hold in (as wide as its box), at its foot and top.
+        Piece::Game(g) if matches!(g.kind, neopets_sim::level_edit::GameKind::Shrine { .. }) => {
+            let (c, l) = neopets_sim::level_edit::GameKind::shrine_zone(&g.place);
+            let (c, r, h) = (Vec3::from(c), l.sqrt(), g.place.size[1]);
+            const N: usize = 32;
+            let ring = |y: f32| -> Vec<Vec3> { (0..N).map(|k| k as f32 / N as f32 * std::f32::consts::TAU).map(|a| c + Vec3::new(a.cos() * r, y, a.sin() * r)).collect() };
+            let (lo, hi) = (ring(0.1), ring(h));
+            let mut v: Vec<(Vec3, Vec3)> = (0..N).flat_map(|k| [(lo[k], lo[(k + 1) % N]), (hi[k], hi[(k + 1) % N])]).collect();
+            v.extend([0, N / 4, N / 2, 3 * N / 4].map(|k| (lo[k], hi[k])));
             v
         }
         // A delivery (part 39) has no area: a diamond where it is kept.
@@ -8274,6 +8311,19 @@ pub fn editor_script(
                 println!("script: {l}");
             }
         }
+        // Part 54: the hero's petpet and the world's wild petpets; an item put in the hero's items (a petpet's food).
+        ["petpet"] => {
+            for l in play.pet_report() {
+                println!("script: {l}");
+            }
+        }
+        ["give", id, rest @ ..] => match (id.parse::<u16>(), rest.first().map_or(Ok(1), |n| n.parse::<i32>())) {
+            (Ok(id), Ok(n)) if n > 0 => {
+                let held = play.script_give(id, n);
+                println!("script: gave {n} of item {id} ({held} held)");
+            }
+            _ => println!("script: give ITEM [N]"),
+        },
         ["lights"] => println!("script: hero lights {}", play.light_summary()),
         // The hero put on a spot, facing +z (for checks at places he can't walk to quickly).
         ["hero", "to", x, y, z] => match (x.parse::<f32>(), y.parse::<f32>(), z.parse::<f32>()) {
@@ -8691,5 +8741,23 @@ mod tests {
         assert!(c.iter().all(|p| p.x < 0.0 && p.z < 0.0 && p.y == 0.0), "{c:?}");
         assert_eq!(tidy(0.337, true, 0.25), 0.25);
         assert_eq!(tidy(0.337, false, 0.25), 0.34);
+    }
+
+    #[test]
+    fn the_petpet_test_steps_through_none_any_and_the_heros_kinds() {
+        use neopets_sim::level_edit::PET_ANY;
+        assert_eq!(TEST_KINDS[17], "Petpet");
+        assert_eq!(TRIGGERS[23], "Petpet joins");
+        assert_eq!(test_kind(&Test::Petpet(None)), 17);
+        let mut t = Test::Petpet(None);
+        let mut seen = Vec::new();
+        for _ in 0..7 {
+            test_switch(&mut t, false);
+            let Test::Petpet(k) = t else { panic!("{t:?}") };
+            seen.push(k);
+        }
+        assert_eq!(seen, [Some(PET_ANY), Some(0), Some(1), Some(3), Some(6), Some(7), None]);
+        test_switch(&mut t, true);
+        assert!(matches!(t, Test::Petpet(Some(7))), "{t:?}");
     }
 }

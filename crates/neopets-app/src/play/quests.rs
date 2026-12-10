@@ -99,6 +99,13 @@ impl Play {
             Test::Mote { word, element } => neopets_sim::mote::element(self.equipment.motes[self.hero_index.min(1)][(*word as usize).min(2)]) == *element as i32,
             // Part 48.
             Test::Dig { id, is } => self.dig_is(*id) == *is,
+            // Part 54: the live petpet's kind as GetPlayerPetPetType reads it (none below T 1; SPEC-0047 Script query).
+            Test::Petpet(k) => match (k, self.pet_kind()) {
+                (None, None) => true,
+                (Some(neopets_sim::level_edit::PET_ANY), Some(_)) => true,
+                (Some(a), Some(b)) => *a == b,
+                _ => false,
+            },
         }
     }
 
@@ -1514,6 +1521,8 @@ impl Play {
         self.threads.clear();
         self.characters.clear();
         self.added_here.clear();
+        self.pet_away.clear();
+        self.pet_back.clear();
         self.event_queue.clear();
         self.event_lanes.clear();
         self.event_wait = 0;

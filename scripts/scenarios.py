@@ -817,6 +817,22 @@ TEST_LEVELS = {
                         'event 8 when once if money >= 37 do set rich 1\n'
                         'event 7 box at 60 0 -60 size 4 3 4 do go 91001 0',
                  91001: 'name "Hall"\nstart at 0 0 0\nevent 1 enter do go 91000 0'},
+    # Petpets (docs/EDITOR-ROADMAP.md part 54): a wild petpet of kind 0 (its package's record), two Mortogs standing in
+    # a shrine's zone that needs two, the petpet trigger and tests; a box to a hall whose arrival sends the hero back.
+    'petpets': {909: 'event 1 enter once ever do go 91000 0',
+                91000: 'name "Petpets"\nstart at 0 0 0\n'
+                       'add 1 character 534 0 at 0 0 12\n'
+                       'add 2 character 539 0 at -1 0 26\n'
+                       'add 3 character 539 0 at 1 0 26\n'
+                       'shrine 4 need 2 at 0 0 28\n'
+                       'event 5 petpet do add fed 1\n'
+                       'event 6 petpet 0 if petpet 0 and petpet any do set kind 0\n'
+                       'event 7 when once if petpet none do set none 1\n'
+                       'event 8 when once if petpet 0 do set has 1\n'
+                       'event 9 won 4 if score 4 >= 2 do set shrine 1\n'
+                       'event 10 box at 40 0 0 size 4 3 4 do go 91001 0\n'
+                       'event 11 defeat 1 do set lost 1',
+                91001: 'name "Hall"\nstart at 0 0 0\nevent 1 enter do go 91000 0'},
 }
 
 # The editor's own settings file a scenario's levels folder starts with (`level-editor.txt`, where a script's run
@@ -2027,6 +2043,61 @@ def treasure_kept(out):
     return None
 
 
+def petpets_kept(out):
+    """The user's wild petpet and shrine: the shrine starts with the world and, the hero coming up behind its two
+    Mortogs, both flee into its zone and hold (the hold range widened by 5 s on the first rise), so it is won with
+    score 2 and its won event runs; fed, the wild petpet eats and joins as kind 0, away and not defeated, its petpet
+    events run (`petpet` and `petpet 0` with the tests `petpet 0` and `petpet any`, the `when` test `petpet 0`), the
+    `petpet none` test held only before; the live petpet removed, it comes back where it ate and is fed again; and
+    after leaving and coming back it is kept off while a petpet of its type is the hero's."""
+    out, quit, _ = out.partition('Quit on tick')
+    if not quit:
+        return 'no Quit'
+    before, _, rest = out.partition("went through a door to the user's world 91000")
+    if not rest:
+        return 'never came to 91000'
+    first, _, back = rest.partition("went through a door to the user's world 91000")
+    if not back:
+        return 'never came back to 91000'
+    steps = [r'GAME shrine 4 of 91000 started', r'GAME shrine 4: [12] Mortogs hold \(rise 1, hold 30 to 35 s\)', r'GAME shrine 4 of 91000 won with score 2',
+             r'EVENT 9 of 91000']
+    at = 0
+    for p in steps:
+        m = re.compile(p).search(first, at)
+        if not m:
+            return f'no {p} after the one before'
+        at = m.end()
+    if re.search(r'GAME shrine 4: 2 Mortogs hold \(rise [23], hold 35 to 40 s\)', first):
+        return 'the second rise widened the hold range'
+    m = re.search(r'PETPET kind 0 \(type 450\) joined at (\S+ \S+ \S+), added character 1 of 91000 away', first)
+    if not m:
+        return "the wild petpet (added character 1) didn't join"
+    if not re.search(r'wild petpet 450 ate item 150 on tick \d+ and joins with T', first[m.end():]):
+        return 'the join was not the game\'s own'
+    if not re.search(r'EVENT 7 of 91000', first[:m.start()]):
+        return "the petpet none test didn't hold before the join"
+    spot = m.group(1)
+    after = first[m.end():]
+    m = re.compile(r'PETGONE on tick \d+').search(after)
+    if not m:
+        return 'the live petpet was never removed'
+    for e in (5, 6, 8):
+        if not re.search(rf'EVENT {e} of 91000', after[:m.start()]):
+            return f'event {e} did not run after the join'
+    gone = after[m.end():]
+    if not re.search(rf'PETPET added character 1 of 91000 comes back at {re.escape(spot)}', gone):
+        return f'added character 1 did not come back at {spot}, where it ate'
+    if not re.search(r'wild petpet 450 ate item 150 on tick \d+ and joins with T', gone):
+        return 'the petpet back was not fed again'
+    if re.search(r'EVENT 11 of 91000', out):
+        return 'the join was told as a defeat'
+    if len(re.findall(r'EVENT 7 of 91000', out)) != 1:
+        return 'the petpet none test held with a petpet'
+    if not re.search(r'PETPET added character 1 of 91000 kept off: a petpet of its type 450 is the hero', back):
+        return 'the wild petpet was put out again while its type was the live petpet'
+    return None
+
+
 def minigames_played(out):
     """Each minigame of the user's from its start to its prize: the wheel's fee taken, a spin won and the go-on prompt
     answered no, paying the 758 copy's 45 NP; the trial's clock up from its gate to the finish (its time shown held);
@@ -2660,6 +2731,7 @@ SCENARIOS = [
     ("climbing of the user's: a jump hangs from a climbing ceiling, he moves along it hand over hand and lets go (roadmap part 46)", "SPEC-0033 section 22A (the ceiling-panel grab), state 21 sub-modes 18 and 4 and Stop Climbing (section 51); the piece and its record (SPEC-0006 type 10, kind -2, normal down) are this build's own level editor (docs/EDITOR-ROADMAP.md part 46)", 200, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'climbing'), 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_CLIMB': '1', 'NEOPETS_TRACE_PLACE': '10:150,9,0,0', 'NEOPETS_TRACE_FACE': '10:150,20', 'NEOPETS_TRACE_STICK': '11:0,0;60:1,0;95:0,0', 'NEOPETS_TRACE_CROSS': '20', 'NEOPETS_TRACE_SQUARE': '110'}, user_ceiling_crossed),
     ("movers of the user's: the hero carried on a sliding platform, a lift up and down, a turntable and a swinging plank, and a gate an event opens (roadmap part 45)", "SPEC-0040 item 6b (the platform constraint on the hero); the movers, their slide, turn and swing motions and their rigid carry (round a turn too) are this build's own level editor (docs/EDITOR-ROADMAP.md part 45; the game moves its own platforms by their objects' clips)", 3300, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'movers'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_MOVERS': '1'}, movers_ridden),
     ("animated models of the user's: an added disc model looping its own clip carries the hero standing on it (roadmap part 45)", "SPEC-0028 section 7.1 (the object clip's states and per-tick update, LoopAnim, played on an added copy of a disc object), SPEC-0018 (the riding carry) and SPEC-0040 item 6b; the animate action's words are this build's own level editor (docs/EDITOR-ROADMAP.md part 45)", 0, 91001, ['--level-script', 'movers-clip'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'movers')}, clip_ridden),
+    ("petpets of the user's: a wild petpet fed joins as kind 0 (petpet trigger and tests), comes back where it ate once the live petpet is gone and is kept off while its type is the hero's; a shrine's two Mortogs chased into its zone hold and win it (roadmap part 54)", "SPEC-0047 Acquisition (feeding, joining, Return after leaving, no placed character of the live petpet's type), Script query (GetPlayerPetPetType for the petpet test); SPEC-0041 module 1363's thread M, SPEC-0029 Behavior 3 and SPEC-0030 rows 83 to 85 for the shrine (the zone, the odd-rise widening, won at the count); the trigger, the tests and the piece are this build's (docs/EDITOR-ROADMAP.md part 54)", 1300, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'petpets'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_PLACE': '30:0,22;900:40,0', 'NEOPETS_TRACE_WILD': '200', 'NEOPETS_TRACE_GIVE': '5:150:5', 'NEOPETS_TRACE_PETGONE': '600', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_QUIT': '1200'}, petpets_kept),
     ("treasure of the user's: a Treasure Map picked up, its dig site dug for 37 NP, pickups gone after leaving and coming back (a second Red Negg kept off), all back after a new game (roadmap part 48)", "SPEC-0051 section 10 (the dig: the second tick in the sphere with the map held, the hero at P - 2.2 D, the sequence and its reward, dug once), SPEC-0021 (the map add and cue 159, the region-load vetoes and the once-per-area items); the pickups kept in the saved game are this build's own (docs/EDITOR-ROADMAP.md part 48)", 1200, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'treasure'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_PLACE': '30:20,0;60:0,27.5;600:-20,20;720:-20,0;840:60,-60;960:0,27.5', 'NEOPETS_TRACE_QUIT': '1050', **STILL}, treasure_kept),
 ]
 

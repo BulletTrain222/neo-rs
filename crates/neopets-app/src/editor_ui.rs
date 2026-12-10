@@ -302,6 +302,7 @@ const CREATE_MENU: &[(&str, Hit)] = &[
     ("Find game", Hit::CreateGame(2)),
     ("Targets", Hit::CreateGame(3)),
     ("Delivery", Hit::CreateGame(4)),
+    ("Petpet shrine (Mortog yard)", Hit::CreateGame(5)),
     ("Ladder", Hit::CreateClimb(0)),
     ("Climb wall", Hit::CreateClimb(1)),
     ("Climb ceiling", Hit::CreateClimb(2)),
@@ -2314,6 +2315,7 @@ fn default_name(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::A
                         neopets_sim::level_edit::GameKind::Find { .. } => "Find game".to_string(),
                         neopets_sim::level_edit::GameKind::Targets { .. } => "Targets".to_string(),
                         neopets_sim::level_edit::GameKind::Delivery { item, .. } => format!("Delivery (item {item})"),
+                        neopets_sim::level_edit::GameKind::Shrine { need, .. } => format!("Petpet shrine ({need} Mortogs)"),
                     },
                     if g.off { " (off)" } else { "" }
                 ),
@@ -2748,6 +2750,7 @@ fn look_help(p: &Piece) -> String {
             neopets_sim::level_edit::GameKind::Find { .. } => "things ID ID ... (added items and characters to find), spots POINT POINT ... (each thing put at its own random one at the start), limit S (a clock counting down), off (only a game action starts it). Walking into its box starts it.".into(),
             neopets_sim::level_edit::GameKind::Targets { .. } => "things ID ID ... (added models or other added things), hits N (blows each takes, 1 left out), limit S (a clock counting down), off (only a game action starts it). Walking into its box starts it.".into(),
             neopets_sim::level_edit::GameKind::Delivery { .. } => "ITEM (what is carried), count N (1 left out), from ID (the character who gives it; left out, a game action), to ID (the character it goes to), off.".into(),
+            neopets_sim::level_edit::GameKind::Shrine { .. } => "need N (the Mortogs that must hold in its zone at once, 1 to 20; 4 left out, as the game's), hold MIN MAX (the seconds a Mortog holds, drawn between them; 25 30 left out, widened by 5 at each odd-numbered rise of the count), off (only a game action starts it; else it starts as the world does). Its zone is a disc as wide as its box (Scale's x); the Mortogs are the Project's (character 539 0).".into(),
         },
         Piece::Climb(x) => format!(
             "{}model ID (an added model or scenery that is its look; left out, it is drawn plain).{}",
@@ -2826,6 +2829,7 @@ fn ev_field(ed: &Editor, field: EvField) -> Option<(String, Typed)> {
             Trigger::Cleared { id, wave } => Some((format!("{id}{}", wave.map_or(String::new(), |w| format!(" {w}"))), Typed::Words)),
             Trigger::Bought(t) => Some((t.map_or(String::new(), |t| t.to_string()), Typed::Count)),
             Trigger::Used { item, .. } => Some((item.map_or(String::new(), |t| t.to_string()), Typed::Count)),
+            Trigger::Petpet(k) => Some((k.map_or(String::new(), |t| t.to_string()), Typed::Count)),
             _ => None,
         },
         EvField::TestA(k) => test_field(e.tests.get(k)?, false),
@@ -3006,6 +3010,11 @@ fn commit_ev_typing(ed: &mut Editor, play: &mut crate::play::Play) {
                 (Trigger::Used { item, .. }, v) => {
                     *item = v.ok();
                     if text.trim().is_empty() || item.is_some() { None } else { Some("An item's id, or nothing for any item used") }
+                }
+                // Part 54: a petpet's kind, or nothing for any petpet.
+                (Trigger::Petpet(k), v) => {
+                    *k = v.ok().and_then(|n| u8::try_from(n).ok()).filter(|n| *n <= 9);
+                    if text.trim().is_empty() || k.is_some() { None } else { Some("A petpet's kind (a hero's is 0, 1, 3, 6 or 7), or nothing for any petpet") }
                 }
                 (Trigger::Talk(x) | Trigger::Pickup(x) | Trigger::Defeat(x) | Trigger::Locked(x) | Trigger::Broken(x) | Trigger::Enters(x) | Trigger::Dug(x), Ok(v)) => {
                     *x = v;
@@ -3500,6 +3509,11 @@ fn test_texts(t: &Test) -> [String; 3] {
             neopets_sim::level_edit::DigIs::Held => "map held".into(),
             neopets_sim::level_edit::DigIs::Dug => "dug up".into(),
         }],
+        Test::Petpet(k) => ["the hero's petpet".into(), "is".into(), match k {
+            None => "none".into(),
+            Some(neopets_sim::level_edit::PET_ANY) => "any".into(),
+            Some(k) => format!("kind {k}"),
+        }],
     }
 }
 
@@ -3960,7 +3974,7 @@ pub fn ui_input(
             ui.menu = false;
         }
         Hit::CreateGame(k) => {
-            crate::level_editor::new_game(&mut ed, play, &camera, neopets_sim::level_edit::GAME_WORDS[k as usize % 5]);
+            crate::level_editor::new_game(&mut ed, play, &camera, neopets_sim::level_edit::GAME_WORDS[k as usize % neopets_sim::level_edit::GAME_WORDS.len()]);
             ui.menu = false;
         }
         Hit::CreateClimb(k) => {
@@ -5099,6 +5113,7 @@ pub fn ui_show(
                                 neopets_sim::level_edit::GameKind::Find { .. } => "Find game (things to find in time; this build's own)".to_string(),
                                 neopets_sim::level_edit::GameKind::Targets { .. } => "Targets (things to knock down; this build's own)".to_string(),
                                 neopets_sim::level_edit::GameKind::Delivery { .. } => "Delivery (an item carried from one character to another; this build's own)".to_string(),
+                                neopets_sim::level_edit::GameKind::Shrine { .. } => "Petpet shrine (the game's Mortog yard: Mortogs chased into its zone hold there)".to_string(),
                             },
                             Some(Piece::Climb(x)) => format!("{} (climbed by the game's own climbing; its look is this build's own)", crate::level_editor::climb_name(x.kind)),
                             None => String::new(),
@@ -5571,6 +5586,8 @@ pub fn ui_show(
                 (_, Some(Trigger::Bought(Some(t)))) => (format!("{t}  {}", thing_name(ed, play, &win, t)), TEXT),
                 (_, Some(Trigger::Used { item: None, .. })) => ("any item (type an item's id)".to_string(), DIM),
                 (_, Some(Trigger::Used { item: Some(t), .. })) => (format!("item {t}  {}", play.item_label(u16::try_from(t).unwrap_or(u16::MAX))), TEXT),
+                (_, Some(Trigger::Petpet(None))) => ("any petpet (type a kind: 0, 1, 3, 6 or 7)".to_string(), DIM),
+                (_, Some(Trigger::Petpet(Some(k)))) => (format!("kind {k}"), TEXT),
                 (_, Some(Trigger::Cleared { id, wave })) => (
                     format!("{id}{}  {}", wave.map_or(", any wave".to_string(), |w| format!(", wave {w}")), thing_name(ed, play, &win, id)),
                     TEXT,
@@ -5779,7 +5796,7 @@ pub fn ui_show(
             Bit::Terrain => ed.selected.is_none() && ed.can_sculpt(),
             Bit::Plants => ed.selected.is_none() || matches!(picked_piece(ed), Some(Piece::Plants(_))),
             Bit::Textures => ed.selected.is_none() && ed.can_sculpt(),
-            Bit::TargetRow => event.is_some_and(|e| matches!(e.trigger, Trigger::Talk(_) | Trigger::Pickup(_) | Trigger::Defeat(_) | Trigger::Broken(_) | Trigger::Cleared { .. } | Trigger::Bought(_) | Trigger::Enters(_) | Trigger::Used { .. } | Trigger::Dug(_))),
+            Bit::TargetRow => event.is_some_and(|e| matches!(e.trigger, Trigger::Talk(_) | Trigger::Pickup(_) | Trigger::Defeat(_) | Trigger::Broken(_) | Trigger::Cleared { .. } | Trigger::Bought(_) | Trigger::Enters(_) | Trigger::Used { .. } | Trigger::Dug(_) | Trigger::Petpet(_))),
             Bit::TestRow(k) => event.is_some_and(|e| k < e.tests.len()),
             Bit::TestEmpty => event.is_some_and(|e| e.tests.is_empty()),
             Bit::ActRow(k) => event.is_some_and(|e| k < e.actions.len()),

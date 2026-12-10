@@ -2,7 +2,8 @@
 //! `delivery` pieces (`le::Game`). The prize wheel plays one of the game's three copies by the game's own steps
 //! (SPEC-0059 section 2, `neopets_sim::wheel`); the time trial runs the game's HUD clock as the 758 trial does
 //! (SPEC-0059 section 5, SPEC-0023 section 31); the find game, the targets and the delivery are this build's own,
-//! after SPEC-0059 sections 6 and 7. Each ends won or lost, which the level's `won` and `lost` events wait for.
+//! after SPEC-0059 sections 6 and 7. Each ends won or lost, which the level's `won` and `lost` events wait for. The
+//! `shrine` (part 54) is the Petpet shrine's Mortog yard, run as module 1363's thread runs it (SPEC-0041).
 use super::*;
 use neopets_sim::level_edit::{self as le, ClockDo, GameKind, Happening};
 use neopets_sim::wheel::{self, Step};
@@ -25,6 +26,11 @@ pub struct GameRun {
     pub inside: bool,
     /// A trial's hero has left its start gate since it started.
     pub left: bool,
+    /// A shrine's Mortogs holding at the last look, the rises of that count and the shakes given (module 1363's
+    /// thread M: its last count, rise counter and shake count).
+    pub last: i32,
+    pub rises: u32,
+    pub shakes: i32,
 }
 
 /// What a user's wheel game waits for before its next step.
@@ -208,6 +214,19 @@ impl Play {
                     self.game_clock(id, *l, true);
                 }
                 things.clone()
+            }
+            // The world's Mortog zone, as InitMortogBehavior sets it (SPEC-0030 row 84: the centre, the squared radius,
+            // the hold range, the zone count 0); the world has one, so another shrine under way stops.
+            GameKind::Shrine { hold, .. } => {
+                let (centre, l) = GameKind::shrine_zone(&g.place);
+                self.mortog_zone = Some((pack, neopets_sim::mortog::Zone { centre, l, hold: *hold }, -1));
+                self.state.mortogs_on_target = 0;
+                for (o, r) in self.world.game_runs.iter_mut() {
+                    if *o != id && self.world.user_games.get(o).is_some_and(|x| matches!(x.kind, GameKind::Shrine { .. })) {
+                        r.on = false;
+                    }
+                }
+                Vec::new()
             }
             _ => return,
         };
@@ -678,6 +697,47 @@ impl Play {
                     }
                     run.score = self.delivery_state(id);
                 }
+                // Module 1363's thread M (SPEC-0041), each tick while it runs: a shake for each new Mortog below the
+                // count needed, a rise widening the hold range by 5 seconds on odd-numbered rises only, and at the count
+                // needed the range set to 0 and 0 (they hold for good) and the shrine won. It starts as the world does.
+                GameKind::Shrine { need, .. } => {
+                    if !run.on && !run.played && !off {
+                        self.game_start(id);
+                        run = self.world.game_runs.get(&id).cloned().unwrap_or_default();
+                    } else if run.on {
+                        let n = self.state.mortogs_on_target as i32;
+                        if n > run.shakes && n < *need as i32 {
+                            self.shake.start_mode(0, 1.0, 0.3);
+                            run.shakes += 1;
+                        }
+                        if n != run.last {
+                            if n > run.last {
+                                run.rises += 1;
+                                if run.rises % 2 == 1 {
+                                    if let Some((_, z, _)) = self.mortog_zone.as_mut().filter(|z| z.0 == self.world.pack) {
+                                        z.hold = (z.hold.0 + 5.0, z.hold.1 + 5.0);
+                                    }
+                                }
+                            }
+                            if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+                                let hold = self.mortog_zone.map(|z| z.1.hold).unwrap_or_default();
+                                println!("      GAME shrine {id}: {n} Mortogs hold (rise {}, hold {} to {} s) on tick {}", run.rises, hold.0, hold.1, self.ticks);
+                            }
+                            self.test_note(format!("shrine {id}: {n} of {need} Mortogs hold"));
+                            run.last = n;
+                        }
+                        run.score = n;
+                        if n >= *need as i32 {
+                            if let Some((_, z, _)) = self.mortog_zone.as_mut().filter(|z| z.0 == self.world.pack) {
+                                z.hold = (0.0, 0.0);
+                            }
+                            run.inside = inside;
+                            self.world.game_runs.insert(id, run);
+                            self.game_end(id, true, n, happened);
+                            continue;
+                        }
+                    }
+                }
             }
             run.inside = inside;
             self.world.game_runs.insert(id, run);
@@ -701,6 +761,10 @@ impl Play {
                 GameKind::Find { things, .. } => format!("find {id}{off}: {} found {} of {} score {}", if run.on { "running" } else { "ready" }, run.found.len(), things.len(), run.score),
                 GameKind::Targets { things, .. } => format!("targets {id}{off}: {} down {} of {} score {}", if run.on { "running" } else { "ready" }, run.found.len(), things.len(), run.score),
                 GameKind::Delivery { item, .. } => format!("delivery {id}{off}: item {item} state {}", self.delivery_state(id)),
+                GameKind::Shrine { need, .. } => {
+                    let hold = self.mortog_zone.filter(|z| z.0 == self.world.pack).map(|z| z.1.hold).unwrap_or_default();
+                    format!("shrine {id}{off}: {} holding {} of {need} hold {} to {} s score {}", if run.on { "running" } else { "ready" }, self.state.mortogs_on_target, hold.0, hold.1, run.score)
+                }
             };
             out.push(line);
         }

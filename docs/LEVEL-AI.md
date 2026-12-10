@@ -125,6 +125,14 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
   10, or 128 to 131 and 133 to 136). `own`: it acts as the game placed it in its own world, keeping its record's own
   behaviour (a guard's round, a villager's wander on the land's walking ways), talk, alarm and drop; without it, it
   stands where it is put. `--level-import` writes `own` for the characters it brings.
+- Wild petpets (part 54): `add ID character PACKAGE 0` with PACKAGE 534, 535, 537, 540 or 541 puts a wild petpet of
+  kind 0, 1, 3, 6 or 7 (the catalogue's `Wild petpet, kind K`; a disc world's own wild petpets, such as record 4 of
+  1066, work the same). It roams as the game's do, and the hero takes it as in the game: with a petpet food in his
+  items (ids 145 to 157 but 145, 148, 151 and 154: `give 150 1`), Square in front of it ("Feed petpet") drops one;
+  it walks to the food, eats it and joins him as his petpet (`petpet` events run). While a petpet of its kind is
+  his, it isn't put out; once that one is gone (its time ran out, another joined), it is back where it ate, and can
+  be fed again. Leaving the world and coming back puts it back at its place. A Mortog (for a `shrine`): `add ID
+  character 539 0` (the catalogue's `Mortog`).
 - `add ID item ITEM at ...`: an item lying on the ground; the hero picks it up, and once picked up it stays gone in
   the saved game (a new game has it back; a find game's things come back each time the game starts). Some items look
   the same in every world (potions, weapons, money, food, most neggs and motes); a story item's model is its own
@@ -321,6 +329,14 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
   - `delivery ID ITEM [count N] [from ID] to ID [off]`: a delivery (this build's own): talking to character `from`
     (or a `game ID start`) gives the hero N (1) of item ITEM; talking to character `to` while he carries any takes
     every one, and the delivery is done for good in the saved game (won, score 2; under way 1; not started 0).
+  - `shrine ID [need N] [hold MIN MAX] [off] at X Y Z size W H W` (part 54): the Petpet shrine's Mortog yard, as the
+    game's (Altador's, before the Petpet shrine's door): the world's Mortogs (`add ID character 539 0`) wander, flee
+    the hero within about 5, and one that flees into its zone (a level disc on `at`, as wide as W: 10.4, the game's,
+    when left out) holds there for a time drawn from MIN to MAX seconds (25 30), then walks out. Each rise of the count
+    holding, on the first, third, fifth ... rise only, adds 5 seconds to both. When N hold at once (`need`, 4, the
+    game's) it is won and they hold for good. Score: how many hold now. It starts as the world does (`off`: by `game
+    ID start`); a world has one zone, as the game's, so a second shrine started takes it. So chase them in one by one,
+    and fast: the first one's hold is the time the rest have to come in.
 - Climbing: pieces the hero climbs by the game's own climbing (the records a disc world gives it), in any world. A
   box's place is a solid box's (`at` the middle of its bottom, `size` width, height, depth); its front is its own +z,
   so `turn 180 0 0` faces a hero coming from -z. `solid`: its box is also met and stood on as a solid box's.
@@ -471,13 +487,16 @@ Triggers (what sets it off):
 - `hit box|cylinder` (with `at` and `size`): the hero's blow meets its area: a swing, a shot or a Mote power. Once a
   blow: one swing runs it once, however it goes in and out, and a shot or power that stays in it doesn't run it again. The area isn't solid; put a model in it to have something to
   hit.
-- `won ID`, `lost ID`: minigame ID (a `wheel`, `trial`, `find`, `targets` or `delivery`) ends won, or lost.
+- `won ID`, `lost ID`: minigame ID (a `wheel`, `trial`, `find`, `targets`, `delivery` or `shrine`) ends won, or
+  lost.
 - `used [ITEM]`: the hero uses an item (any, or item ITEM) from the quick items or the item screen, and the game's
   use goes through (a potion heals and one is taken). `used [ITEM] instead`: while the event can run (not spent,
   its tests holding), it takes the use instead of the game, as the game's own levels' use hooks do: nothing is used
   up and nothing happens but the event (the item screen plays its "no" sound). Motes are equipped, never used, so
   they don't set it off.
 - `dug ID`: dig site ID's dig is over (its reward has dropped).
+- `petpet [KIND]` (part 54): a petpet joins the hero: a wild petpet he fed has eaten (any kind, or only KIND: 0, 1,
+  3, 6 or 7, the kinds a hero can have). In any world, the disc's wild petpets too.
 
 `once`: the first time each visit; `once ever`: the first time in the saved game. Left out: every time.
 
@@ -500,6 +519,8 @@ Tests (all must hold):
 - `mote [armour|shield|weapon] none|fire|leaf|light|water|wind|shadow|nova`: the element of the Mote in that word of
   the hero played (the weapon word if left out); `none`: the word is empty.
 - `dig ID new|held|dug`: where dig site ID stands: its map not held yet, held and not dug yet, or dug.
+- `petpet none|any|KIND`: which petpet the hero has, as the game's own levels ask it: none, any, or that kind (0, 1,
+  3, 6 or 7). A petpet whose time has run out (below one tick) is none.
 
 Actions (in order):
 - `text "Words"`: a text box. `say "Who" "Words"`: with a speaker. `{NAME}` in the words shows value NAME, and
@@ -925,6 +946,11 @@ ends a moment after the last command (or at `quit`). Pictures are PNG files; lin
 - `anims ID|hero`: prints the animation numbers added character ID (or the hero) has.
 - `digs` (part 48): prints each dig site of the world as `dig ID PACK GROUP new|held|digging|dug marker on|off`, and
   the added items picked up for good (`taken WORLD ID`, as the saved game's progress keeps them).
+- `petpet` (part 54): prints the hero's petpet (`petpet kind K type T T N F N at X Y Z`, or `petpet none`), each wild
+  petpet of the world (`wild ID (added ID) type T at X Y Z state S fed true|false`) and each added one away (`away
+  added ID of WORLD type T, ate at X Y Z`). `give ITEM [N]`: N (1) of item ITEM put in the hero's items, as a
+  pickup puts them (a petpet's food to feed one: `give 150 3`). `games` prints a shrine as `shrine ID: running
+  holding N of NEED hold MIN to MAX s score N`.
 - The editor's sculpting (in a user's flat world): `sculpt on|off` (dragging in the view sculpts), `sculpt
   raise|lower|smooth|flatten|noise` (the brush), `sculpt size R` (how far it reaches from its middle), `sculpt
   strength S` (for raise, lower and noise the units a second its middle moves), `sculpt spacing CELL` (the

@@ -3092,6 +3092,12 @@ pub struct Play {
     /// Class 34 rule 1 reads it on the next tick).
     pet_touched: bool,
     pet_spawn: Option<[f32; 3]>,
+    /// The level editor's added wild petpets away (part 54; SPEC-0047 Acquisition), by world and added id: their pet
+    /// type and, for one that joined the hero, the spot where it ate. While a petpet of that type is the live petpet
+    /// they are not brought in; once it is gone they come back (at the spot where they ate), and `pet_back` holds that
+    /// spot until the character is bound again.
+    pet_away: HashMap<(u32, u32), (i32, Option<[f32; 3]>)>,
+    pet_back: HashMap<(u32, u32), [f32; 3]>,
     pub pet_pending: neopets_sim::petpet::Pending,
     pet_bonus: neopets_sim::petpet::Bonus,
     pet_low: i32,
@@ -4466,6 +4472,8 @@ impl Play {
             pet_rejoin: false,
             pet_touched: false,
             pet_spawn: None,
+            pet_away: HashMap::new(),
+            pet_back: HashMap::new(),
             pet_pending: Default::default(),
             pet_bonus,
             pet_low,
@@ -13906,6 +13914,52 @@ impl Play {
         self.petpet.as_ref().and_then(|p| p.present())
     }
 
+    /// The level script's `give ITEM N` (part 54): the items put in the hero's items as a pickup puts them; how many he
+    /// holds now.
+    pub fn script_give(&mut self, id: u16, n: i32) -> i64 {
+        self.party_add(id, n);
+        self.state.items.get(&id).copied().map_or(0, |k| k as i64)
+    }
+
+    /// The level script's `petpet` (part 54): the hero's petpet (its kind, type, remaining and full time and where it
+    /// is), the world's wild petpets (id, added id, type, place, state, fed) and the added ones away.
+    pub fn pet_report(&self) -> Vec<String> {
+        let mut out = vec![match &self.petpet {
+            Some(p) => {
+                let at = self.pet_char.and_then(|id| self.characters.iter().find(|c| c.id == id)).map(|c| c.position);
+                format!(
+                    "petpet kind {} type {} T {} F {}{}{}",
+                    p.kind,
+                    p.type_id,
+                    p.t,
+                    p.f,
+                    if p.present().is_none() { " (gone: below 1)" } else { "" },
+                    at.map_or(String::new(), |a| format!(" at {:.1} {:.1} {:.1}", a[0], a[1], a[2]))
+                )
+            }
+            None => "petpet none".to_string(),
+        }];
+        let added: HashMap<u64, u32> = self.added_here.iter().filter_map(|(k, s)| if let AddedState::Here(_, h, _) = s { Some((*h, k.1)) } else { None }).collect();
+        for c in self.characters.iter().filter(|c| c.pack == self.world.pack && !c.inactive) {
+            let Some(w) = c.wild.as_ref() else { continue };
+            out.push(format!(
+                "wild {}{} type {} at {:.1} {:.1} {:.1} state {} fed {}",
+                c.id,
+                added.get(&c.id).map_or(String::new(), |a| format!(" (added {a})")),
+                c.pet_type,
+                c.position[0],
+                c.position[1],
+                c.position[2],
+                w.state,
+                w.fed
+            ));
+        }
+        for ((pack, id), (ty, spot)) in &self.pet_away {
+            out.push(format!("away added {id} of {pack} type {ty}{}", spot.map_or(String::new(), |s| format!(", ate at {:.1} {:.1} {:.1}", s[0], s[1], s[2]))));
+        }
+        out
+    }
+
     /// One petpet tick (SPEC-0047 class 34): the controller, its animation request and walk; T
     /// counts down only in the in-play state (no dialogue box). World switches, doors, loads and
     /// respawns give the petpet the hero's world and pose (G-011, answered 2026-11-28); there is
@@ -14343,6 +14397,20 @@ impl Play {
                 self.activate_pet(ty, t, t);
                 self.pet_spawn = Some(pos);
                 self.last_pet = format!("wild petpet {ty} ate item {fid} on tick {} and joins with T {t}", self.ticks);
+                // Part 54: the level's `petpet` events; an added wild petpet is away (not defeated) until the live
+                // petpet of its type is gone, then back at the spot where it ate (SPEC-0047 Return after leaving).
+                self.happened.push(neopets_sim::level_edit::Happening::Petpet(kind));
+                self.test_note(format!("a kind {kind} petpet (type {ty}) joined"));
+                let key = self.added_here.iter().find(|(_, s)| matches!(s, AddedState::Here(_, h, _) if *h == id)).map(|(k, _)| *k);
+                if let Some(key) = key {
+                    if let Some(AddedState::Here(thing, _, place)) = self.added_here.remove(&key) {
+                        self.added_here.insert(key, AddedState::Gone(thing, place));
+                    }
+                    self.pet_away.insert(key, (ty, Some(pos)));
+                }
+                if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+                    println!("      PETPET kind {kind} (type {ty}) joined at {:.1} {:.1} {:.1}{} on tick {}", pos[0], pos[1], pos[2], key.map_or(String::new(), |k| format!(", added character {} of {} away", k.1, k.0)), self.ticks);
+                }
             }
         }
     }
@@ -17842,6 +17910,8 @@ impl Play {
         // The flat world has no region of its own to load.
         self.slot_regions.insert((pack, EMBEDDED_SLOT), pack);
         self.added_here.clear();
+        self.pet_away.clear();
+        self.pet_back.clear();
         self.event_queue.clear();
         self.event_lanes.clear();
         self.event_wait = 0;
@@ -28372,6 +28442,22 @@ impl Play {
     /// each change in the editor (the game is paused there).
     pub fn sync_added(&mut self) {
         use neopets_sim::level_edit::Thing;
+        // Part 54: an added wild petpet away comes back once no petpet of its type is the live petpet (one that joined
+        // the hero comes back at the spot where it ate; SPEC-0047 Return after leaving).
+        let live = self.petpet.as_ref().filter(|p| p.present().is_some()).map(|p| p.type_id);
+        let back: Vec<(u32, u32)> = self.pet_away.iter().filter(|(_, (ty, _))| live != Some(*ty)).map(|(k, _)| *k).collect();
+        for key in back {
+            let Some((_, spot)) = self.pet_away.remove(&key) else { continue };
+            if matches!(self.added_here.get(&key), Some(AddedState::Gone(..))) {
+                self.added_here.remove(&key);
+            }
+            if let Some(s) = spot {
+                self.pet_back.insert(key, s);
+            }
+            if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+                println!("      PETPET added character {} of {} comes back{} on tick {}", key.1, key.0, spot.map_or(String::new(), |s| format!(" at {:.1} {:.1} {:.1}", s[0], s[1], s[2])), self.ticks);
+            }
+        }
         let mut want: HashMap<(u32, u32), (Thing, neopets_sim::level_edit::Place)> = HashMap::new();
         for w in [Some(&self.world), self.other.as_ref()].into_iter().flatten() {
             for (&id, a) in &w.added {
@@ -28392,6 +28478,8 @@ impl Play {
                 }
             }
         }
+        self.pet_away.retain(|k, _| want.contains_key(k));
+        self.pet_back.retain(|k, _| want.contains_key(k));
         // The boss pieces' standing bosses: their defeats are their fights' (play/quests.rs).
         let standing: std::collections::HashSet<(u32, u32)> =
             [Some(&self.world), self.other.as_ref()].into_iter().flatten().flat_map(|w| w.user_bosses.keys().map(move |&id| (w.pack, id))).collect();
@@ -28573,10 +28661,26 @@ impl Play {
                 continue;
             };
             let mut pl = pl;
+            // Part 54: a wild petpet whose type is the live petpet's is not brought in while it is (SPEC-0047
+            // Acquisition: no placed character with that pet type is spawned).
+            let wild = row.as_ref().is_some_and(|r| r.class == Some(33)) && neopets_sim::petpet::kind(pl.key as i32).is_some();
+            if wild && self.petpet.as_ref().is_some_and(|p| p.present().is_some() && p.type_id == pl.key as i32) {
+                let spot = self.pet_back.remove(&key);
+                self.pet_away.insert(key, (pl.key as i32, spot));
+                self.added_here.insert(key, AddedState::Gone(thing, place));
+                if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+                    println!("      PETPET added character {} of {pack} kept off: a petpet of its type {} is the hero's, on tick {}", key.1, pl.key, self.ticks);
+                }
+                continue;
+            }
             // The record's own emerge, kept for an enemy told to come up (`emerge D`).
             let (own_ai, own_selector) = (pl.ai_code, pl.selector);
             let f = place.axes()[2];
             pl.position = place.at;
+            // One back from the hero's side stands where it ate (the added place stays its own, so it isn't moved).
+            if let Some(s) = self.pet_back.remove(&key) {
+                pl.position = s;
+            }
             pl.facing = [f[0], 0.0, f[2]];
             pl.summon = false;
             // A character that acts as the game placed it (`own`, a world's import) keeps its record's behaviour, talk,

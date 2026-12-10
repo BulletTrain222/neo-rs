@@ -441,6 +441,9 @@ pub enum Trigger {
     Used { item: Option<u32>, instead: bool },
     /// A dig site (part 48), by its id, has been dug up: its dig is over and its reward dropped.
     Dug(u32),
+    /// A petpet joins the hero (part 54; SPEC-0047 Acquisition): a wild petpet he fed has eaten and becomes his live
+    /// petpet; any kind, or that kind (`PET_KINDS`).
+    Petpet(Option<u8>),
 }
 
 impl Trigger {
@@ -577,6 +580,25 @@ pub enum Test {
     Mote { word: u8, element: u8 },
     /// Where a dig site stands (part 48).
     Dig { id: u32, is: DigIs },
+    /// Which petpet the hero has (part 54): his live petpet's kind as the game's own query reads it
+    /// (GetPlayerPetPetType, SPEC-0047 Script query: none once its remaining time is below 1). None: no petpet;
+    /// `PET_ANY`: any petpet; else that kind.
+    Petpet(Option<u8>),
+}
+
+/// The kinds of petpet a hero can have (SPEC-0047 G1: the kinds whose wild petpets join him; one of kind 8 reads as
+/// kind 7, so none is ever kind 8).
+pub const PET_KINDS: [u8; 5] = [0, 1, 3, 6, 7];
+/// The `petpet any` test's kind (the game's own pet-kind gate takes 255 for any kind, SPEC-0047 Slot 38 predicate).
+pub const PET_ANY: u8 = 255;
+
+/// A `petpet` test's word: none, any or the kind.
+pub fn pet_word(k: Option<u8>) -> String {
+    match k {
+        None => "none".into(),
+        Some(PET_ANY) => "any".into(),
+        Some(k) => k.to_string(),
+    }
 }
 
 /// What an event does, in order.
@@ -2019,10 +2041,28 @@ pub enum GameKind {
     /// start`) gives the hero `count` of item `item`; talking to character `to` while he carries them takes every one
     /// and the delivery is done, in the saved game. Its score is 0 before it starts, 1 under way and 2 done.
     Delivery { item: u32, count: u32, from: Option<u32>, to: u32 },
+    /// The Petpet shrine's Mortog yard (part 54; module 1363's puzzle, SPEC-0041, with SPEC-0029 Behavior 3 and
+    /// SPEC-0030 rows 83 to 85): the Mortogs of the world (added characters of behaviour class 39) hold in its zone,
+    /// a disc on its place as wide as its area, for a time drawn from `hold` (seconds) as the hero chases them in;
+    /// each odd-numbered rise of the count widens the range by 5 seconds, and when `need` hold at once it is won and
+    /// they hold for good. The world has one zone, as the game's (the last shrine started takes it). Its score is
+    /// how many hold now.
+    Shrine { need: u32, hold: (f32, f32) },
 }
 
 /// The kinds of minigame by their line's word.
-pub const GAME_WORDS: [&str; 5] = ["wheel", "trial", "find", "targets", "delivery"];
+pub const GAME_WORDS: [&str; 6] = ["wheel", "trial", "find", "targets", "delivery", "shrine"];
+/// A shrine's count and hold range when its line leaves them out: module 1363's (four Mortogs; InitMortogBehavior's
+/// 25 and 30 seconds, SPEC-0041), and the most it may need.
+pub const SHRINE_NEED: u32 = 4;
+pub const SHRINE_HOLD: (f32, f32) = (25.0, 30.0);
+pub const SHRINE_NEED_MOST: u32 = 20;
+/// A shrine's area when its line gives no size: a zone as module 1363's, 5.2 across its middle (SPEC-0029 Behavior
+/// 3, Use in play: radius 5.2036).
+pub const SHRINE_SIZE: [f32; 3] = [10.4, 4.0, 10.4];
+/// The Mortog's package (SPEC-0047 G1: kind 5 is the Mortog, and kind k's package is 534 + k, `petpet::package`):
+/// `add ID character 539 0` places one.
+pub const MORTOG_REGION: u32 = 534 + 5;
 /// A trial's clock when its line gives no `limit`: 600 seconds (as the 758 keeper's clock, SPEC-0059 section 5).
 pub const TRIAL_LIMIT: u32 = 600;
 /// The most seconds a game's clock may run, and the most blows a target may take.
@@ -2043,7 +2083,13 @@ impl GameKind {
             GameKind::Find { .. } => "find",
             GameKind::Targets { .. } => "targets",
             GameKind::Delivery { .. } => "delivery",
+            GameKind::Shrine { .. } => "shrine",
         }
+    }
+
+    /// A shrine's zone: its middle and its squared radius, half the area's width (the game's L, SPEC-0030 row 84).
+    pub fn shrine_zone(place: &Place) -> (Vec3, f32) {
+        (place.at, (place.size[0] * 0.5).powi(2))
     }
 
     /// The pieces it names: (the id, what it must be, the word on its line).
@@ -2055,6 +2101,7 @@ impl GameKind {
             GameKind::Find { things, spots, .. } => things.iter().map(|&t| (t, &["item", "character"][..], "things")).chain(spots.iter().map(|&p| (p, &["point"][..], "spots"))).collect(),
             GameKind::Targets { things, .. } => things.iter().map(|&t| (t, ADDED, "things")).collect(),
             GameKind::Delivery { from, to, .. } => from.iter().map(|&c| (c, &["character"][..], "from")).chain([(*to, &["character"][..], "to")]).collect(),
+            GameKind::Shrine { .. } => Vec::new(),
         }
     }
 }
@@ -2127,6 +2174,14 @@ impl Game {
                 }
                 let _ = write!(s, " to {to}");
             }
+            GameKind::Shrine { need, hold } => {
+                if *need != SHRINE_NEED {
+                    let _ = write!(s, " need {need}");
+                }
+                if *hold != SHRINE_HOLD {
+                    let _ = write!(s, " hold {} {}", hold.0, hold.1);
+                }
+            }
         }
         if self.off {
             s.push_str(" off");
@@ -2167,6 +2222,7 @@ fn read_game(c: &mut Cursor, word: &str) -> Result<Game, String> {
         "trial" => GameKind::Trial { limit: TRIAL_LIMIT, down: false, finish: None },
         "find" => GameKind::Find { things: Vec::new(), spots: Vec::new(), limit: None },
         "targets" => GameKind::Targets { things: Vec::new(), hits: 1, limit: None },
+        "shrine" => GameKind::Shrine { need: SHRINE_NEED, hold: SHRINE_HOLD },
         _ => {
             let item: u32 = c.number("the item to carry")?;
             if item == 0 {
@@ -2242,6 +2298,22 @@ fn read_game(c: &mut Cursor, word: &str) -> Result<Game, String> {
                 *t = c.number("the character's id")?;
                 to = true;
             }
+            (GameKind::Shrine { need, .. }, "need") => {
+                c.at += 1;
+                *need = c.number("how many Mortogs must hold")?;
+                if !(1..=SHRINE_NEED_MOST).contains(need) {
+                    return Err(format!("a shrine needs 1 to {SHRINE_NEED_MOST} Mortogs"));
+                }
+            }
+            (GameKind::Shrine { hold, .. }, "hold") => {
+                c.at += 1;
+                let a: f32 = c.number("the shortest hold in seconds")?;
+                let b: f32 = c.number("the longest hold in seconds")?;
+                if !(a.is_finite() && b.is_finite() && 0.0 < a && a <= b && b <= 600.0) {
+                    return Err("a shrine's hold is two seconds, the first above 0 and not above the second, at most 600".into());
+                }
+                *hold = (a, b);
+            }
             _ => break,
         }
     }
@@ -2257,6 +2329,7 @@ fn read_game(c: &mut Cursor, word: &str) -> Result<Game, String> {
         _ if sized => {}
         GameKind::Wheel { .. } => place.size = WHEEL_SIZE,
         GameKind::Trial { .. } => place.size = TRIAL_SIZE,
+        GameKind::Shrine { .. } => place.size = SHRINE_SIZE,
         _ => place.size = FIELD_SIZE,
     }
     c.end()?;
@@ -4514,6 +4587,7 @@ pub fn trigger_text(t: &Trigger) -> String {
         Trigger::Lost(id) => format!("lost {id}"),
         Trigger::Used { item, instead } => format!("used{}{}", item.map_or(String::new(), |t| format!(" {t}")), if *instead { " instead" } else { "" }),
         Trigger::Dug(id) => format!("dug {id}"),
+        Trigger::Petpet(k) => format!("petpet{}", k.map_or(String::new(), |k| format!(" {k}"))),
     }
 }
 
@@ -4537,6 +4611,7 @@ pub fn test_text(t: &Test) -> String {
         Test::Score { id, op, n } => format!("score {id} {} {n}", op.word()),
         Test::Mote { word, element } => format!("mote {} {}", MOTE_WORDS[(*word as usize).min(2)], if *element == 0 { "none" } else { element_name(*element) }),
         Test::Dig { id, is } => format!("dig {id} {}", is.word()),
+        Test::Petpet(k) => format!("petpet {}", pet_word(*k)),
     }
 }
 
@@ -5121,7 +5196,7 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
             }
             t.nodes.insert(n, node);
         }
-        "add" | "solid" | "event" | "point" | "path" | "savepoint" | "door" | "chest" | "breakable" | "hill" | "water" | "camera" | "cut" | "boss" | "lamp" | "hazezone" | "fall" | "paint" | "talk" | "spawner" | "shop" | "hazard" | "plants" | "effect" | "musiczone" | "wheel" | "trial" | "find" | "targets" | "delivery" | "ladder" | "climbwall" | "ledge" | "grabline" | "anchor" | "mover" | "dig" => {
+        "add" | "solid" | "event" | "point" | "path" | "savepoint" | "door" | "chest" | "breakable" | "hill" | "water" | "camera" | "cut" | "boss" | "lamp" | "hazezone" | "fall" | "paint" | "talk" | "spawner" | "shop" | "hazard" | "plants" | "effect" | "musiczone" | "wheel" | "trial" | "find" | "targets" | "delivery" | "shrine" | "ladder" | "climbwall" | "ledge" | "grabline" | "anchor" | "mover" | "dig" => {
             let id: u32 = c.number("the id")?;
             if id == 0 {
                 return Err("ids start at 1".into());
@@ -5443,7 +5518,7 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                 "lamp" => Piece::Lamp(read_lamp(&mut c)?),
                 "effect" => Piece::Effect(read_effect(&mut c)?),
                 "dig" => Piece::Dig(read_dig(&mut c)?),
-                "wheel" | "trial" | "find" | "targets" | "delivery" => Piece::Game(read_game(&mut c, &keyword)?),
+                "wheel" | "trial" | "find" | "targets" | "delivery" | "shrine" => Piece::Game(read_game(&mut c, &keyword)?),
                 "musiczone" => Piece::MusicZone(read_music_zone(&mut c)?),
                 "ladder" | "climbwall" | "ledge" | "grabline" | "anchor" => Piece::Climb(read_climb(&mut c, &keyword)?),
                 "mover" => Piece::Mover(read_mover(&mut c)?),
@@ -5610,6 +5685,18 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                             c.at += 1;
                             (Trigger::Dug(c.number("the dig site's id")?), Shape::Box)
                         }
+                        Some("petpet") => {
+                            c.at += 1;
+                            let kind = match c.peek_bare().map(str::parse::<u8>) {
+                                Some(Ok(k)) if k <= 9 => {
+                                    c.at += 1;
+                                    Some(k)
+                                }
+                                Some(Ok(k)) => return Err(format!("a petpet's kind is 0 to 9 (a hero's is 0, 1, 3, 6 or 7), not {k}")),
+                                _ => None,
+                            };
+                            (Trigger::Petpet(kind), Shape::Box)
+                        }
                         Some("died") => {
                             c.at += 1;
                             let spare = c.peek_bare() == Some("spare");
@@ -5631,7 +5718,7 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                             (trigger, shape)
                         }
                         _ => {
-                            let shape = c.shape().map_err(|_| "an event is a box, cylinder, leave, enters, hit, talk, pickup, defeat, locked, broken, cleared, bought, died, won, lost, used, dug, enter, when or timer".to_string())?;
+                            let shape = c.shape().map_err(|_| "an event is a box, cylinder, leave, enters, hit, talk, pickup, defeat, locked, broken, cleared, bought, died, won, lost, used, dug, petpet, enter, when or timer".to_string())?;
                             if shape == Shape::Ramp {
                                 return Err("an event area is a box or a cylinder".into());
                             }
@@ -5870,7 +5957,13 @@ fn read_test(c: &mut Cursor) -> Result<Test, String> {
             };
             Ok(Test::Dig { id, is })
         }
-        w => Err(format!("\"{w}\" isn't a test (flag, value, item, money, quest, alive, hp, near, hero, chance, time, movie, clock, score, mote or dig)")),
+        // Part 54: which petpet the hero has.
+        "petpet" => match c.bare("none, any or a petpet's kind")?.as_str() {
+            "none" => Ok(Test::Petpet(None)),
+            "any" => Ok(Test::Petpet(Some(PET_ANY))),
+            w => w.parse::<u8>().ok().filter(|k| *k <= 9).map(|k| Test::Petpet(Some(k))).ok_or_else(|| format!("a petpet is none, any or a kind (a hero's is 0, 1, 3, 6 or 7), not \"{w}\"")),
+        },
+        w => Err(format!("\"{w}\" isn't a test (flag, value, item, money, quest, alive, hp, near, hero, chance, time, movie, clock, score, mote, dig or petpet)")),
     }
 }
 
@@ -7121,6 +7214,8 @@ pub enum Happening {
     Used { item: u32, instead: bool },
     /// A dig site's dig is over (part 48).
     Dug(u32),
+    /// A petpet of that kind joined the hero (part 54).
+    Petpet(u8),
 }
 
 /// The events of one world in play. An area event runs when the hero walks in (not again until he has left and
@@ -7182,6 +7277,7 @@ impl EventRun {
                 Trigger::Lost(t) => happened.contains(&Happening::Lost(t)) && !spent && ok(id, e),
                 Trigger::Used { item: t, instead: i } => happened.iter().any(|h| matches!(h, Happening::Used { item, instead } if *instead == i && t.is_none_or(|t| t == *item))) && !spent && ok(id, e),
                 Trigger::Dug(t) => happened.contains(&Happening::Dug(t)) && !spent && ok(id, e),
+                Trigger::Petpet(t) => happened.iter().any(|h| matches!(h, Happening::Petpet(k) if t.is_none_or(|t| t == *k))) && !spent && ok(id, e),
                 // Set off by the death hook (`died`), not here.
                 Trigger::Died { .. } => false,
                 // Run as he walks out of the area he was in (from the first step, or after he walked in).
@@ -7585,7 +7681,7 @@ pub fn push_out_sideways(p: &mut Vec3, boxes: &[BoxShape], r: f32, height: f32) 
 pub const USER_FLOOR_HALF: f32 = 600.0;
 
 /// The words that start a piece's line (`KIND ID ...`).
-pub const PIECE_WORDS: &[&str] = &["add", "solid", "event", "point", "path", "savepoint", "door", "chest", "breakable", "hill", "water", "camera", "cut", "boss", "lamp", "hazezone", "fall", "paint", "talk", "spawner", "shop", "hazard", "plants", "effect", "musiczone", "wheel", "trial", "find", "targets", "delivery", "ladder", "climbwall", "ledge", "grabline", "anchor", "mover", "dig"];
+pub const PIECE_WORDS: &[&str] = &["add", "solid", "event", "point", "path", "savepoint", "door", "chest", "breakable", "hill", "water", "camera", "cut", "boss", "lamp", "hazezone", "fall", "paint", "talk", "spawner", "shop", "hazard", "plants", "effect", "musiczone", "wheel", "trial", "find", "targets", "delivery", "ladder", "climbwall", "ledge", "grabline", "anchor", "mover", "dig", "shrine"];
 
 /// A problem `check` finds in a level's file: an error (the line can't be read, or the level won't work as written)
 /// or a warning (it works, but likely not as meant).
@@ -7907,12 +8003,18 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
         }
         if let Trigger::Won(t) | Trigger::Lost(t) = e.trigger {
             if !is(t, &GAME_WORDS) {
-                err(&mut out, id, format!("event {id} waits for game {t} to end, but {} (won and lost name a wheel, trial, find, targets or delivery line)", what(t)));
+                err(&mut out, id, format!("event {id} waits for game {t} to end, but {} (won and lost name a wheel, trial, find, targets, delivery or shrine line)", what(t)));
             }
         }
         if let Trigger::Dug(t) = e.trigger {
             if !is(t, &["dig"]) {
                 err(&mut out, id, format!("event {id} waits for dig site {t} to be dug, but {} (dug names a dig line)", what(t)));
+            }
+        }
+        // Part 54: only wild petpets of kinds 0, 1, 3, 6 and 7 join (SPEC-0047 G1).
+        if let Trigger::Petpet(Some(k)) = e.trigger {
+            if !PET_KINDS.contains(&k) {
+                warn(&mut out, id, format!("event {id} waits for a kind {k} petpet to join, but none ever does (a hero's petpet is kind 0, 1, 3, 6 or 7)"));
             }
         }
         if matches!(e.trigger, Trigger::Area | Trigger::When | Trigger::Enters(_)) && e.tests.iter().any(|t| matches!(t, Test::Chance(_))) {
@@ -7935,9 +8037,12 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
                 }
                 Test::Hp { id: t, .. } if !is(*t, &["character"]) => err(&mut out, id, format!("event {id} tests the health of {t}, but {} (hp names an added character)", what(*t))),
                 Test::Score { id: t, .. } if !is(*t, &GAME_WORDS) => {
-                    err(&mut out, id, format!("event {id} tests the score of {t}, but {} (score names a wheel, trial, find, targets or delivery line)", what(*t)))
+                    err(&mut out, id, format!("event {id} tests the score of {t}, but {} (score names a wheel, trial, find, targets, delivery or shrine line)", what(*t)))
                 }
                 Test::Dig { id: t, .. } if !is(*t, &["dig"]) => err(&mut out, id, format!("event {id} tests dig site {t}, but {} (dig names a dig line)", what(*t))),
+                Test::Petpet(Some(k)) if *k != PET_ANY && !PET_KINDS.contains(k) => {
+                    warn(&mut out, id, format!("event {id} tests for a kind {k} petpet, but the hero never has one (a hero's petpet is kind 0, 1, 3, 6 or 7), so it never holds"))
+                }
                 _ => {}
             }
         }
@@ -8004,7 +8109,7 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
                 Action::Shop { id: t, .. } if !is(*t, &["shop"]) => err(&mut out, id, format!("event {id} opens or shuts shop {t}, but {} (shop names a shop line)", what(*t))),
                 Action::Hazard { id: t, .. } if !is(*t, &["hazard"]) => err(&mut out, id, format!("event {id} switches hazard {t}, but {} (hazard names a hazard line)", what(*t))),
                 Action::Game { id: t, .. } if !is(*t, &GAME_WORDS) => {
-                    err(&mut out, id, format!("event {id} starts or stops game {t}, but {} (game names a wheel, trial, find, targets or delivery line)", what(*t)))
+                    err(&mut out, id, format!("event {id} starts or stops game {t}, but {} (game names a wheel, trial, find, targets, delivery or shrine line)", what(*t)))
                 }
                 Action::Map { world, dig } if world.is_none_or(|w| w == pack) && !is(*dig, &["dig"]) => {
                     err(&mut out, id, format!("event {id} gives the map of dig site {dig}, but {} (map names a dig line)", what(*dig)))
@@ -8184,6 +8289,19 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
                     }
                     GameKind::Delivery { from: Some(f), to, .. } if f == to => warn(&mut out, id, format!("delivery {id} goes from character {f} to itself")),
                     GameKind::Trial { finish: None, .. } if g.place.size.iter().any(|v| *v <= 0.01) => err(&mut out, id, format!("trial {id}'s gate has no size (give it \"size W H D\")")),
+                    // Part 54: the world's one Mortog zone, and the Mortogs to hold in it.
+                    GameKind::Shrine { need, .. } => {
+                        if let Some(o) = edits.pieces.iter().find(|(o, q)| **o != id && matches!(q, Piece::Game(x) if matches!(x.kind, GameKind::Shrine { .. }))).map(|(o, _)| *o).filter(|&o| o < id) {
+                            warn(&mut out, id, format!("shrine {id} and shrine {o} are in one world, which has one Mortog zone as the game's: the last one started takes it"));
+                        }
+                        if (g.place.size[0] - g.place.size[2]).abs() > 0.01 {
+                            warn(&mut out, id, format!("shrine {id}'s zone is a disc as wide as its area ({}), not its depth ({})", g.place.size[0], g.place.size[2]));
+                        }
+                        let mortogs = edits.pieces.values().filter(|q| matches!(q, Piece::Added(a) if matches!(a.thing, Thing::Character { region: MORTOG_REGION, .. }))).count();
+                        if mortogs > 0 && (mortogs as u32) < *need {
+                            warn(&mut out, id, format!("shrine {id} needs {need} Mortogs to hold, but the world has {mortogs} of package {MORTOG_REGION}, so it can't be won with them alone"));
+                        }
+                    }
                     _ => {}
                 }
                 let starts = events.iter().flat_map(|(_, e)| &e.actions).any(|a| *a == Action::Game { id, on: true });
@@ -8599,7 +8717,7 @@ cut 4 at 900 0 900 size 2 2 2
             let w = line.split_whitespace().next().unwrap_or("");
             assert!(has(w), "the guide has no `{w}`");
         }
-        for w in ["boss", "kit", "cut", "emerge", "box", "cylinder", "talk", "talk town", "pickup", "defeat", "locked", "broken", "enter", "when", "timer", "flag", "value", "item", "money", "quest", "once", "after", "camera own", "camera off", "walks", "solid box", "solid off", "invisible", "loop", "key", "base", "own", "node", "ask", "then", "emote", "hero", "town", "spawner", "cleared", "alive", "hp", "drop", "alarm", "stays", "waves", "rest", "every", "shop", "price", "stock", "keeper", "times", "bought", "animname", "look ID", "hazard", "died", "died spare", "deadly", "cycle", "swing", "knock", "musiczone", "music back", "music off", "sting", "bank", "stop", "wheel", "trial", "find", "targets", "delivery", "copy", "finish", "things", "spots", "hits", "won", "lost", "clock", "score", "used", "mote", "element", "ladder", "climbwall", "ceiling", "ledge", "grabline", "anchor", "climb ladder", "mover", "slide", "turn", "swing", "pause", "smooth", "animate", "animate object", "dig", "dug", "map", "taken"] {
+        for w in ["boss", "kit", "cut", "emerge", "box", "cylinder", "talk", "talk town", "pickup", "defeat", "locked", "broken", "enter", "when", "timer", "flag", "value", "item", "money", "quest", "once", "after", "camera own", "camera off", "walks", "solid box", "solid off", "invisible", "loop", "key", "base", "own", "node", "ask", "then", "emote", "hero", "town", "spawner", "cleared", "alive", "hp", "drop", "alarm", "stays", "waves", "rest", "every", "shop", "price", "stock", "keeper", "times", "bought", "animname", "look ID", "hazard", "died", "died spare", "deadly", "cycle", "swing", "knock", "musiczone", "music back", "music off", "sting", "bank", "stop", "wheel", "trial", "find", "targets", "delivery", "copy", "finish", "things", "spots", "hits", "won", "lost", "clock", "score", "used", "mote", "element", "ladder", "climbwall", "ceiling", "ledge", "grabline", "anchor", "climb ladder", "mover", "slide", "turn", "swing", "pause", "smooth", "animate", "animate object", "dig", "dug", "map", "taken", "petpet", "shrine", "need"] {
             assert!(has(w), "the guide has no `{w}`");
         }
         // Each kind of action once, read back: a new kind has to be numbered here (the match has them all), then
@@ -8874,6 +8992,71 @@ add 1 item 175
         let (slots, errors) = Progress::parse_slots(&Progress::write_slots(&[(9, pr.clone())]));
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(slots, vec![(9, pr)]);
+    }
+
+    #[test]
+    fn petpets_and_shrines_read_write_and_check() {
+        let text = "neo-rs level 1
+start at 0 0 0
+add 1 character 534 0 at 0 0 12
+add 2 character 539 0 at 4 0 20
+add 3 character 539 0 at -4 0 20
+shrine 4 need 2 hold 20 25 at 0 0 24
+event 5 petpet do set fed 1
+event 6 petpet 0 if petpet 0 and petpet any do text \"A petpet\"
+event 7 when once if petpet none do set none 1
+event 8 won 4 if score 4 >= 2 do set shrine 1
+";
+        let (e, errors) = Edits::parse(text);
+        assert!(errors.is_empty(), "{errors:?}");
+        let ev = |id: u32| match &e.pieces[&id] {
+            Piece::Event(x) => x.clone(),
+            _ => panic!(),
+        };
+        assert_eq!(ev(5).trigger, Trigger::Petpet(None));
+        assert_eq!(ev(6).trigger, Trigger::Petpet(Some(0)));
+        assert_eq!(ev(6).tests, vec![Test::Petpet(Some(0)), Test::Petpet(Some(PET_ANY))]);
+        assert_eq!(ev(7).tests, vec![Test::Petpet(None)]);
+        let Piece::Game(g) = &e.pieces[&4] else { panic!() };
+        assert_eq!(g.kind, GameKind::Shrine { need: 2, hold: (20.0, 25.0) });
+        assert_eq!((g.place.at, g.place.size, g.off), ([0.0, 0.0, 24.0], SHRINE_SIZE, false));
+        let (centre, l) = GameKind::shrine_zone(&g.place);
+        assert_eq!(centre, [0.0, 0.0, 24.0]);
+        assert!((l - 27.04).abs() < 1e-3, "{l}");
+        assert_eq!(piece_word(&e.pieces[&4]), "shrine");
+        assert_eq!(look_settings(&e.pieces[&4]).as_deref(), Some("need 2 hold 20 25"));
+        let Ok(Piece::Game(x)) = with_look_settings(&e.pieces[&4], "off") else { panic!() };
+        assert_eq!((x.kind, x.off, x.place.at), (GameKind::Shrine { need: SHRINE_NEED, hold: SHRINE_HOLD }, true, [0.0, 0.0, 24.0]));
+        // Written back the same, and read again the same.
+        let w = e.write();
+        assert_eq!(Edits::parse(&w).0.pieces, e.pieces, "{w}");
+        for line in ["shrine 4 need 2 hold 20 25 at 0 0 24 size 10.4 4 10.4\n", "event 5 petpet do", "event 6 petpet 0 if petpet 0 and petpet any do", "if petpet none do"] {
+            assert!(w.contains(line), "{line}{w}");
+        }
+        for bad in ["event 1 enter if petpet do heal", "event 1 enter if petpet some do heal", "event 1 enter if petpet 12 do heal", "event 1 petpet 10 do heal", "shrine 1 need 0", "shrine 1 need 21", "shrine 1 hold 30 20", "shrine 1 hold 0 5"] {
+            assert!(!Edits::parse(&format!("neo-rs level 1\n{bad}\n")).1.is_empty(), "{bad}");
+        }
+        let (_, problems) = check(text, 91000, true);
+        assert!(problems.is_empty(), "{problems:?}");
+        let (_, problems) = check("neo-rs level 1\nadd 1 character 539 0\nshrine 2\nshrine 3 off size 8 4 6\nevent 4 petpet 2 if petpet 8 do heal\nevent 5 won 3 do heal\n", 91000, true);
+        let said = |p: &str| problems.iter().any(|q| q.message.contains(p));
+        assert!(said("event 4 waits for a kind 2 petpet to join, but none ever does"), "{problems:?}");
+        assert!(said("event 4 tests for a kind 8 petpet, but the hero never has one"), "{problems:?}");
+        assert!(said("shrine 3 and shrine 2 are in one world"), "{problems:?}");
+        assert!(!said("shrine 2 and shrine 3"), "{problems:?}");
+        assert!(said("shrine 3's zone is a disc as wide as its area (8), not its depth (6)"), "{problems:?}");
+        assert!(said("shrine 2 needs 4 Mortogs to hold, but the world has 1 of package 539"), "{problems:?}");
+        assert!(said("shrine 3 starts only by an action"), "{problems:?}");
+        // Copied and pasted, the events follow the shrine's new id.
+        let mut copied = crate::prefab::Copied { from: 91000, ..Default::default() };
+        for id in [4, 8] {
+            copied.pieces.insert(id, e.pieces[&id].clone());
+        }
+        let mut into = Edits::default();
+        into.pieces.insert(4, Piece::Point(Point { place: Place::default(), sound: None }));
+        let ids = copied.paste(&mut into, 91002, [0.0; 3]);
+        assert_eq!(ids, vec![5, 6]);
+        assert!(matches!(&into.pieces[&6], Piece::Event(x) if x.trigger == Trigger::Won(5) && x.tests == vec![Test::Score { id: 5, op: Op::Ge, n: 2 }]), "{:?}", into.pieces[&6]);
     }
 
     #[test]
@@ -9724,7 +9907,7 @@ event 11 enter once do flag 742 on
                         Test::Money { op, n } => op.holds(10, *n),
                         Test::Flag { .. } => true,
                         Test::Alive { op, n, .. } | Test::Hp { op, n, .. } => op.holds(0, *n),
-                        Test::HeroHp { .. } | Test::Near { .. } | Test::Hero(_) | Test::Chance(_) | Test::Time { .. } | Test::Movie { .. } | Test::Clock { .. } | Test::Score { .. } | Test::Mote { .. } | Test::Dig { .. } => true,
+                        Test::HeroHp { .. } | Test::Near { .. } | Test::Hero(_) | Test::Chance(_) | Test::Time { .. } | Test::Movie { .. } | Test::Clock { .. } | Test::Score { .. } | Test::Mote { .. } | Test::Dig { .. } | Test::Petpet(_) => true,
                     })
             }
         };
