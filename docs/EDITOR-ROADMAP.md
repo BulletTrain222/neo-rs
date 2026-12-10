@@ -417,3 +417,12 @@ user approved parts 59 to 63 on 2026-12-10 ("Approve 59 to 63, keep going").
     offer "each wave" and "the last wave" as two choices.
     Status: built 2026-12-10 (docs/LEVEL-EDITOR.md part 63: "Each wave cleared" and "One wave cleared", the second
     starting at the spawner's last wave; the target says "wave 3, its last" or "wave 1 of 3").
+
+## After the roadmap: the user's asks
+
+64. **Saving and opening (workflow).** The user, 2026-12-10: "can you continue making the editor better. is there
+    the ability to save and load levels yet?" Each change was already written as it was made, and worlds could be
+    exported and imported as files, but there was no Save, Save as, Open or way back to a save, as Unity's File menu
+    has.
+    Status: built 2026-12-10 (docs/LEVEL-EDITOR.md part 64: the toolbar's File menu, Ctrl+S, Ctrl+Shift+S and Ctrl+O;
+    versions kept in `versions/<world>/`; Revert to saved; the changed mark; the Project panel's Worlds folders).

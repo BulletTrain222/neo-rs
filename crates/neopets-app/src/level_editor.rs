@@ -707,7 +707,7 @@ pub struct Editor {
     /// then (it stops when that changes) and the hero's animation before it.
     anim_try: Option<(Option<u32>, u32, Option<Sel>, u32)>,
     pub open: bool,
-    pack: u32,
+    pub(crate) pack: u32,
     edits: Edits,
     undo: Vec<Edits>,
     redo: Vec<Edits>,
@@ -783,6 +783,19 @@ pub struct Editor {
     /// Report 405: the Inspector's Favourite button was pressed for this thing; the Project panel (`level_add`), which
     /// keeps the favourites, puts it in Favourites or takes it out.
     pub(crate) favourite_ask: Option<Thing>,
+    /// Part 64: the world as it was last saved (File > Save, Ctrl+S) or as the editor found it: its level text and
+    /// its land, which File > Revert to saved goes back to and `unsaved` is measured against.
+    pub(crate) saved: Option<(String, Option<Vec<u8>>)>,
+    /// Part 64: whether the world has changed since `saved` (the Hierarchy's * and the status line say so).
+    pub(crate) unsaved: bool,
+    /// Part 64: the worlds a version was kept of as the editor first opened them in this run (carried across its
+    /// openings).
+    pub(crate) opened: std::collections::HashSet<u32>,
+    /// Part 64: a Project folder to show (the File menu's Open world, Saved versions and Import), taken up by the
+    /// Project panel (`level_add`).
+    pub(crate) folder_ask: Option<&'static str>,
+    /// Part 64: the Project panel's Worlds folders to be read again (a world made or saved).
+    pub(crate) worlds_changed: bool,
     /// The Project panel's Stamp is on (part 44): its clicks in the view place its thing (`level_add`), so the view
     /// picks nothing.
     pub(crate) stamping: bool,
@@ -1083,6 +1096,8 @@ impl Editor {
             self.say(format!("Couldn't save {}: {e}", path(self.pack).display()));
         }
         self.file_time = file_time(self.pack);
+        // Part 64: changed since the last save, or back as it was.
+        self.unsaved = self.saved.as_ref().is_some_and(|s| *s != state_of(&self.edits));
     }
 
     /// The last change undone (Ctrl+Z, the toolbar's Undo); false when there is none.
@@ -1953,6 +1968,17 @@ pub fn editor_keys(
             // The tools and the view's distance stay as they were, and the camera comes back to where Play left it.
             let (tool, local, pivot, view_dist, played, show_ids) = (ed.tool, ed.local, ed.pivot, ed.view_dist, ed.played.take(), ed.show_ids);
             let layers_hidden = std::mem::take(&mut ed.layers_hidden);
+            // Part 64: the worlds kept as they were found in this run, and the last save of this world if it was open.
+            let mut opened = std::mem::take(&mut ed.opened);
+            let before = (ed.pack == pack).then(|| ed.saved.take()).flatten();
+            let state = state_of(&edits);
+            if !racetrack && opened.insert(pack) && !edits.is_empty() {
+                if let Err(e) = keep_version(pack, &state, false) {
+                    warn!("A version of world {pack} as it was found couldn't be kept: {e}");
+                }
+            }
+            let saved = versions(pack).first().and_then(version_state).or(before).unwrap_or_else(|| state.clone());
+            let unsaved = saved != state;
             *ed = Editor {
                 open: true,
                 pack,
@@ -1967,6 +1993,9 @@ pub fn editor_keys(
                 show_ids,
                 layers_hidden,
                 file_time: file_time(pack),
+                saved: Some(saved),
+                unsaved,
+                opened,
                 ..default()
             };
             dev.free = played.filter(|(p, _)| *p == pack).map(|(_, f)| f).or_else(|| cameras.iter().next().map(FreeCam::from_transform));
@@ -2093,6 +2122,20 @@ pub fn editor_keys(
     }
     if ctrl && keys.just_pressed(KeyCode::KeyZ) {
         ed.undo_step(play);
+        return;
+    }
+    // Part 64: Save (Ctrl+S), Save as a new world (Ctrl+Shift+S) and Open (Ctrl+O), as Unity's File menu.
+    if ctrl && keys.just_pressed(KeyCode::KeyS) {
+        if keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]) {
+            file_save_as(&mut ed, play);
+        } else {
+            file_save(&mut ed);
+        }
+        return;
+    }
+    if ctrl && keys.just_pressed(KeyCode::KeyO) {
+        ed.folder_ask = Some("Your worlds");
+        ed.say("Open: the Project panel's Worlds folders list your worlds and the game's; double-click one to go there with the editor open");
         return;
     }
     if ctrl && keys.just_pressed(KeyCode::KeyY) {
@@ -3071,6 +3114,215 @@ pub(crate) fn world_export(ed: &mut Editor) -> Option<PathBuf> {
             None
         }
     }
+}
+
+/// Part 64: how many versions of a world are kept (the newest; older ones go as a new one is kept).
+pub(crate) const VERSIONS_KEPT: usize = 40;
+
+/// Part 64: a world's versions' folder, `versions/<pack>` in the levels folder. Each version is `<seconds>-saved.txt`
+/// (File > Save) or `<seconds>-opened.txt` (the world as the editor first found it in a run), with its land beside it
+/// (`.land`) when it has sculpted ground.
+pub(crate) fn versions_folder(pack: u32) -> PathBuf {
+    folder().join("versions").join(pack.to_string())
+}
+
+/// Part 64: a version kept of a world.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Version {
+    pub file: PathBuf,
+    /// When it was kept, in seconds since 1970.
+    pub time: u64,
+    /// Kept by File > Save (else as the editor found the world).
+    pub saved: bool,
+}
+
+/// A version's file name read: its time and whether it was saved.
+fn version_name(name: &str) -> Option<(u64, bool)> {
+    let (t, kind) = name.strip_suffix(".txt")?.split_once('-')?;
+    let saved = match kind {
+        "saved" => true,
+        "opened" => false,
+        _ => return None,
+    };
+    Some((t.parse().ok()?, saved))
+}
+
+/// A world's versions, the newest first.
+pub(crate) fn versions(pack: u32) -> Vec<Version> {
+    let mut all: Vec<Version> = std::fs::read_dir(versions_folder(pack))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|d| {
+            let (time, saved) = version_name(&d.file_name().to_string_lossy())?;
+            Some(Version { file: d.path(), time, saved })
+        })
+        .collect();
+    all.sort_by(|a, b| b.time.cmp(&a.time));
+    all
+}
+
+/// Seconds since 1970.
+pub(crate) fn now_secs() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+/// How long ago a time was, said plainly: "just now", "5 min ago", "3 hours ago", "2 days ago".
+pub(crate) fn ago(then: u64, now: u64) -> String {
+    let s = now.saturating_sub(then);
+    match s {
+        0..60 => "just now".to_string(),
+        60..7200 => format!("{} min ago", s / 60),
+        7200..172_800 => format!("{} hours ago", s / 3600),
+        _ => format!("{} days ago", s / 86_400),
+    }
+}
+
+/// A world's state as a version keeps it: its level text and its land's heights.
+fn state_of(edits: &Edits) -> (String, Option<Vec<u8>>) {
+    (edits.write(), edits.terrain.as_ref().map(Terrain::to_bytes))
+}
+
+/// A version's state read back.
+fn version_state(v: &Version) -> Option<(String, Option<Vec<u8>>)> {
+    let text = std::fs::read_to_string(&v.file).ok()?;
+    Some((text, std::fs::read(v.file.with_extension("land")).ok()))
+}
+
+/// Part 64: keeps a version of a world's state, unless the newest version already holds it; the ones past
+/// `VERSIONS_KEPT` go. Returns the new version's file.
+pub(crate) fn keep_version(pack: u32, state: &(String, Option<Vec<u8>>), saved: bool) -> Result<Option<PathBuf>, String> {
+    if received().is_some() {
+        return Err("this computer is in the host's game, whose levels are the host's: nothing is saved here".into());
+    }
+    let all = versions(pack);
+    if all.first().and_then(version_state).as_ref() == Some(state) {
+        return Ok(None);
+    }
+    let dir = versions_folder(pack);
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    // Newer than the newest, so that two kept in one second stay in order.
+    let time = now_secs().max(all.first().map_or(0, |v| v.time + 1));
+    let file = dir.join(format!("{time}-{}.txt", if saved { "saved" } else { "opened" }));
+    if let Some(land) = &state.1 {
+        std::fs::write(file.with_extension("land"), land).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(&file, &state.0).map_err(|e| e.to_string())?;
+    for old in all.iter().skip(VERSIONS_KEPT - 1) {
+        let _ = std::fs::remove_file(&old.file);
+        let _ = std::fs::remove_file(old.file.with_extension("land"));
+    }
+    Ok(Some(file))
+}
+
+/// Part 64: File > Save (Ctrl+S). The world's file is already written as each change is made; Save keeps a version
+/// of it as it is now, which File > Revert to saved comes back to and the Project panel's Saved versions lists.
+pub(crate) fn file_save(ed: &mut Editor) {
+    ed.save_now();
+    let state = state_of(&ed.edits);
+    match keep_version(ed.pack, &state, true) {
+        Ok(Some(f)) => {
+            ed.say(format!("Saved, and a version kept (File > Revert to saved and Saved versions bring it back): {}", f.display()));
+            info!("World {} saved: version {}", ed.pack, f.display());
+        }
+        Ok(None) => ed.say("Saved (nothing has changed since the last version kept)"),
+        Err(e) => {
+            ed.say(format!("Couldn't keep a version: {e}"));
+            return;
+        }
+    }
+    ed.saved = Some(state);
+    ed.unsaved = false;
+    ed.worlds_changed = true;
+}
+
+/// A state put back as the world (one undo step): its text read, and its land's heights.
+fn restore(ed: &mut Editor, play: &mut crate::play::Play, state: &(String, Option<Vec<u8>>), what: &str) {
+    let (mut edits, errors) = Edits::parse(&state.0);
+    if let (Some(t), Some(land)) = (edits.terrain.as_mut(), state.1.as_deref()) {
+        if let Err(e) = t.read_bytes(land) {
+            ed.say(format!("{what}'s land can't be read ({e}); nothing was changed"));
+            return;
+        }
+    }
+    ed.selected = None;
+    ed.also.clear();
+    ed.change(play, |e| *e = edits);
+    let left = if errors.is_empty() { String::new() } else { format!(" ({} of its lines couldn't be read and were left out)", errors.len()) };
+    ed.say(format!("Back to {what}{left}: Ctrl+Z undoes it"));
+}
+
+/// Part 64: File > Revert to saved: the world as it was last saved (or as the editor found it), as one undo step.
+pub(crate) fn file_revert(ed: &mut Editor, play: &mut crate::play::Play) {
+    match ed.saved.clone() {
+        Some(s) if ed.unsaved => restore(ed, play, &s, "the last save"),
+        Some(_) => ed.say("Nothing has changed since the last save"),
+        None => ed.say("There is no save to go back to"),
+    }
+}
+
+/// Part 64: a saved version (the Project panel's Saved versions) put back as the world, as one undo step.
+pub(crate) fn version_load(ed: &mut Editor, play: &mut crate::play::Play, file: &std::path::Path) {
+    let name = file.file_name().map_or(String::new(), |f| f.to_string_lossy().into_owned());
+    let Some((time, saved)) = version_name(&name) else {
+        ed.say(format!("{} isn't a version of a world", file.display()));
+        return;
+    };
+    match version_state(&Version { file: file.to_path_buf(), time, saved }) {
+        Some(state) => restore(ed, play, &state, &format!("the version {} {}", if saved { "saved" } else { "found" }, ago(time, now_secs()))),
+        None => ed.say(format!("{} can't be read", file.display())),
+    }
+}
+
+/// Part 64: File > Save as new world (Ctrl+Shift+S): a copy of this world of the user's as the next free world, named
+/// "<name> copy", which the editor opens on (its `go`s and `warp`s to itself sent to the copy, as a world file
+/// brought in). The game's own worlds keep one copy of the user's changes, in their own file.
+pub(crate) fn file_save_as(ed: &mut Editor, play: &mut crate::play::Play) {
+    if !crate::play::quests::is_user_world(ed.pack) {
+        ed.say("The game's worlds keep your changes in their own file (File > Save keeps versions of it); New world on this land makes a world of your own from this one");
+        return;
+    }
+    ed.save_now();
+    match world_file(ed.pack).and_then(|(_, text)| world_import_text(&text)) {
+        Ok((pack, _)) => {
+            let mut e = read(pack).0;
+            let name = e.level.as_ref().map_or_else(|| format!("World {pack}"), |l| format!("{} copy", l.name));
+            if let Some(l) = e.level.as_mut() {
+                l.name = name.clone();
+            }
+            if let Err(err) = save(pack, &e) {
+                ed.say(format!("The copy couldn't be named: {err}"));
+            }
+            ed.worlds_changed = true;
+            info!("World {} saved as world {pack}", ed.pack);
+            play.enter_user_world(pack, None);
+            ed.reopen = true;
+            ed.say(format!("Saved as world {pack}, \"{name}\": the editor opens on the copy (the World section renames it)"));
+        }
+        Err(e) => ed.say(format!("Couldn't save a copy: {e}")),
+    }
+}
+
+/// Part 64: File > Open (the Project panel's Worlds folders): the hero goes to a world, one of the user's or the
+/// game's, as a warp event takes him, and the editor opens there. The world being left is already saved.
+pub(crate) fn open_world(ed: &mut Editor, play: &mut crate::play::Play, pack: u32) {
+    if pack == ed.pack {
+        ed.say(format!("World {pack} is the one open"));
+        return;
+    }
+    ed.save_now();
+    if crate::play::quests::is_user_world(pack) {
+        if !path(pack).exists() {
+            ed.say(format!("There is no world {pack} of yours"));
+            return;
+        }
+        play.enter_user_world(pack, None);
+    } else {
+        play.edit_warp = Some((pack, 0));
+    }
+    ed.reopen = true;
+    ed.say(format!("Going to world {pack}; the editor opens there"));
+    info!("Open world {pack} from the editor");
 }
 
 /// A world file brought in as a new world, which the hero goes to and the editor opens on.
@@ -7678,6 +7930,26 @@ pub fn editor_mouse(
                 ed.pick_only(Sel::PathPoint(id, k));
             }
         }
+        // Part 64: the File menu's Save, Save as, Revert to saved and Open, a saved version brought back, and the
+        // versions and the mark printed.
+        ["file", "save"] => file_save(&mut ed),
+        ["file", "saveas"] => file_save_as(&mut ed, play),
+        ["file", "revert"] => file_revert(&mut ed, play),
+        ["file", "open", n] => match n.parse::<u32>() {
+            Ok(n) => open_world(&mut ed, play, n),
+            Err(_) => println!("script: file open WORLD"),
+        },
+        ["file", "versions"] => {
+            let all = versions(ed.pack);
+            println!("script: versions of {}: {} | unsaved {}", ed.pack, all.len(), if ed.unsaved { "yes" } else { "no" });
+            for (k, v) in all.iter().enumerate() {
+                println!("script: version {k}: {} | {}", if v.saved { "saved" } else { "opened" }, v.file.file_name().map_or(String::new(), |f| f.to_string_lossy().into_owned()));
+            }
+        }
+        ["file", "version", k] => match k.parse::<usize>().ok().and_then(|k| versions(ed.pack).into_iter().nth(k)) {
+            Some(v) => version_load(&mut ed, play, &v.file),
+            None => println!("script: file version K: there is no version {k}"),
+        },
         // Report 405: the Inspector's Favourite button pressed, and the Model section's facts printed.
         ["favourite"] => match ed.selected.and_then(|s| ed.thing_of(play, s)) {
             Some(t) => ed.favourite_ask = Some(t),
@@ -10157,6 +10429,28 @@ pub fn editor_test(time: Res<Time<bevy::time::Real>>, mut mouse: ResMut<ButtonIn
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn versions_are_named_by_time_and_kind_and_times_said_plainly() {
+        // Part 64: `<seconds>-saved.txt` and `<seconds>-opened.txt`; anything else in the folder isn't a version.
+        assert_eq!(version_name("1796936781-saved.txt"), Some((1_796_936_781, true)));
+        assert_eq!(version_name("1796936767-opened.txt"), Some((1_796_936_767, false)));
+        for other in ["1796936781-saved.land", "1796936781.txt", "x-saved.txt", "1796936781-kept.txt", "notes.txt"] {
+            assert_eq!(version_name(other), None, "{other}");
+        }
+        let now = 1_000_000;
+        assert_eq!(ago(now - 5, now), "just now");
+        assert_eq!(ago(now - 600, now), "10 min ago");
+        assert_eq!(ago(now - 3 * 3600, now), "3 hours ago");
+        assert_eq!(ago(now - 4 * 86_400, now), "4 days ago");
+        // A time ahead of the clock (a clock set back) is "just now", not a wrap.
+        assert_eq!(ago(now + 50, now), "just now");
+        // A version keeps the level text and the land's heights apart: a world with no terrain has none.
+        let edits = Edits::parse("name \"Files\"\nstart at 0 0 0\n").0;
+        let (text, land) = state_of(&edits);
+        assert!(text.contains("name \"Files\"") && land.is_none());
+        assert_eq!(Edits::parse(&text).0, edits);
+    }
 
     #[test]
     fn a_move_along_a_world_axis_lands_the_point_on_the_grid() {

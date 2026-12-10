@@ -1253,6 +1253,39 @@ names a piece. `music KEY` (a user's world) is a disc world's music record's key
    - **The target** says which: "each of its 3 waves", "wave 3, its last", "wave 1 of 3".
    Verified: app test `the_wave_triggers_are_each_wave_and_one_wave_at_first_the_last`; scripts/scenarios.py "wave events said plainly" (the Hierarchy names the event by each choice; the file says `cleared 4 3`).
    Not verified: by hand.
+64. **Saving and opening: the File menu** (roadmap part 64, built 2026-12-10, after the user's "can you continue making the editor better. is there the ability to save and load levels yet?"; this build's own, as Unity's File menu).
+   - **Each change is still written as it is made** (part 1), so nothing is lost if the game shuts. What Save adds is a version to come back to.
+   - **The File menu** is the toolbar's first button:
+     - New world and New world on this land (as the + menu's);
+     - Open world (Ctrl+O): the Project panel's Worlds folders;
+     - Save (Ctrl+S);
+     - Save as new world (Ctrl+Shift+S);
+     - Revert to saved;
+     - Saved versions;
+     - Export world file (as the World section's Export) and Import world file (the World files folder).
+   - **Versions** are kept in the levels folder's `versions/<world>/` folder:
+     - `<seconds>-saved.txt` by Save;
+     - `<seconds>-opened.txt` of the world as the editor first finds it in a run, when it has anything of the user's in it;
+     - a `.land` beside one with sculpted ground.
+     A version is only kept when it differs from the newest. The newest 40 are kept.
+   - **The changed mark:** while the world differs from its last save (or from how the editor found it), the Hierarchy's world row ends with `*` and the status line says "changed since the last save (Ctrl+S)".
+   - **Revert to saved** puts the last save back, and a version double-clicked in Saved versions puts that one back. Either is one undo step (Ctrl+Z undoes it).
+   - **Save as new world** copies one of the user's worlds as the next free world, named "<name> copy", the way a world file is brought in (its `go`s and `warp`s to itself go to the copy), and opens the editor on it. The game's own worlds keep the user's changes in one file each; the menu says so, and points to New world on this land.
+   - **The Project panel's Worlds folder** (after Kits) has:
+     - **Your worlds:** each with its number and when it last changed.
+     - **Game worlds:** every disc world the panel has read, by area name and number.
+     - **Saved versions:** the open world's versions, the newest first.
+     Double-clicking a world goes there (a warp for the game's, entered in place for the user's) and the editor opens on arrival.
+   - Level script commands: `file save`, `file saveas`, `file revert`, `file open WORLD`, `file versions` (prints them and whether the world has changed), `file version K` (the K-th newest put back), `filemenu [on|off]`.
+   Verified: app tests `versions_are_named_by_time_and_kind_and_times_said_plainly` and `the_worlds_folders_follow_the_kits`; scripts/scenarios.py "the File menu", in a test world 91000:
+   - the version as found, a box marking the world changed, Save keeping a version;
+   - two boxes taken away by Revert, the version as found brought back and saved;
+   - the Saved versions folder newest first;
+   - Save as making "Files copy" (91001) and opening it, Your worlds listing both;
+   - Open going to Meridell Village (1023) with the editor open there and no version kept of it, and Game worlds listing the game's worlds;
+   - a picture of the menu.
+   The groups, asset browser, prefabs, kits, rocks and favourites scenarios still pass.
+   Not verified: by hand with the mouse and keys; Save as and versions of a world with sculpted ground (the land is kept and put back by the same code as Undo's, but no scenario sculpts and then reverts).
 
 ## Toward the whole game
 

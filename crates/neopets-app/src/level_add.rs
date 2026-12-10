@@ -32,7 +32,7 @@ use crate::PlayState;
 
 /// The folders, as the tree shows them (name and depth): Favourites over the rest, as in Unity; "Assets" only heads
 /// them.
-const FOLDERS: [(&str, usize); 24] = [
+const FOLDERS: [(&str, usize); 28] = [
     ("Favourites", 0),
     ("Assets", 0),
     ("Characters", 1),
@@ -57,6 +57,10 @@ const FOLDERS: [(&str, usize); 24] = [
     ("Fences", 2),
     ("Stairs", 2),
     ("Rocks", 2),
+    ("Worlds", 1),
+    ("Your worlds", 2),
+    ("Game worlds", 2),
+    ("Saved versions", 2),
 ];
 const FAVOURITES: usize = 0;
 const ASSETS: usize = 1;
@@ -69,6 +73,15 @@ const RECENT: usize = 14;
 /// order); their list.
 const KITS: usize = 17;
 const KIT_LIST: usize = 11;
+/// The last kit kind's folder (Rocks).
+const KITS_END: usize = 23;
+/// Part 64: the worlds (File > Open): the user's own (also the Worlds folder's), the game's, and the open world's saved
+/// versions; their lists.
+const WORLDS: usize = 24;
+const YOUR_WORLDS: usize = 25;
+const GAME_WORLDS: usize = 26;
+const VERSIONS: usize = 27;
+const LISTS: usize = 15;
 /// The folders a search across every folder looks in (part 44), in the tree's order: each thing once (not the
 /// Favourites, Recent or This world, whose things are in the others too).
 const SEARCHED: [usize; 10] = [2, 8, 9, PLANTS, EFFECTS, GROUND_TEXTURES, SOUNDS, PREFABS, WORLD_FILES, KITS];
@@ -273,7 +286,10 @@ fn folder_list(f: usize) -> usize {
         EFFECTS => 7,
         GROUND_TEXTURES => 8,
         SOUNDS => 9,
-        KITS.. => KIT_LIST,
+        KITS..=KITS_END => KIT_LIST,
+        WORLDS | YOUR_WORLDS => 12,
+        GAME_WORLDS => 13,
+        VERSIONS => 14,
         _ => 2,
     }
 }
@@ -302,7 +318,7 @@ fn file_entry(file: &std::path::Path) -> Option<Entry> {
             Err(e) => (format!("can't be read: {e}"), none),
         }
     };
-    Some(Entry { name, detail, thing, group: None, file: Some(file.to_path_buf()), plant: None, effect: None, ground: None, sound: None })
+    Some(Entry { name, detail, thing, group: None, file: Some(file.to_path_buf()), plant: None, effect: None, ground: None, sound: None, world: None })
 }
 
 fn is_world_file(f: &std::path::Path) -> bool {
@@ -405,11 +421,27 @@ pub struct Entry {
     /// A ground texture (part 40): the disc world, its material group and the units one copy covers there; picked,
     /// the texture brush paints it (or the picked paint takes it).
     pub ground: Option<(u32, u32, f32)>,
+    /// Part 64: a world to open, or a saved version of the open world to go back to (the Worlds folders).
+    pub world: Option<WorldTile>,
+}
+
+/// Part 64: what a tile of the Worlds folders does, double-clicked.
+#[derive(Clone, Debug, PartialEq)]
+pub enum WorldTile {
+    /// Goes to the world, with the editor open there.
+    Open(u32),
+    /// Puts the version back as the world (one undo step).
+    Version(std::path::PathBuf),
+}
+
+/// Part 64: a tile of the Worlds folders (a letter's picture).
+fn world_entry(name: String, detail: String, world: WorldTile) -> Entry {
+    Entry { name, detail, thing: Thing::SceneryNear { pack: 0, at: [0.0; 2], radius: 0.0 }, group: None, file: None, plant: None, effect: None, ground: None, sound: None, world: Some(world) }
 }
 
 /// A tile's picture: its thing's, or a plant's model in its world.
 fn pic_of(e: &Entry, here: u32) -> Option<crate::asset_pics::PicKey> {
-    if e.sound.is_some() {
+    if e.sound.is_some() || e.world.is_some() {
         return None;
     }
     if let Some((id, _)) = e.effect {
@@ -769,8 +801,10 @@ pub struct AddWindow {
     folder: usize,
     pub(crate) filter: String,
     /// Each list (characters, models, items, favourites), and whether it is still being read from the disc.
-    lists: [Vec<Entry>; 12],
-    reading: [bool; 12],
+    lists: [Vec<Entry>; LISTS],
+    reading: [bool; LISTS],
+    /// Part 64: the world the editor has open (for its Saved versions folder).
+    pub(crate) open_pack: u32,
     /// The things marked as favourites, in the order they were marked (the settings file's).
     favourites: Vec<Thing>,
     characters: Option<Mutex<Receiver<Vec<SpawnEntry>>>>,
@@ -863,7 +897,8 @@ impl Default for AddWindow {
             folder: FIRST,
             filter: String::new(),
             lists: Default::default(),
-            reading: [false; 12],
+            reading: [false; LISTS],
+            open_pack: 0,
             favourites: Vec::new(),
             characters: None,
             worlds: None,
@@ -954,8 +989,8 @@ impl AddWindow {
         let here = self.here;
         let list = &self.lists[folder_list(f)];
         let mut view: Vec<usize> = (0..list.len()).filter(|&i| in_folder(f, &list[i], here) && self.in_kit_folder(f, &list[i]) && (list[i].name.to_lowercase().contains(word) || list[i].detail.to_lowercase().contains(word)) && self.passes(&list[i])).collect();
-        // The recent ones as they came, the latest first.
-        if f == RECENT {
+        // The recent ones as they came, the latest first; so are the saved versions (part 64).
+        if f == RECENT || f == VERSIONS {
             return view;
         }
         // The kits (part 56): this world's first, then as the worlds came, each kit's pieces by kind, the most used first.
@@ -1096,6 +1131,32 @@ impl AddWindow {
         self.keep_in_view();
     }
 
+    /// Part 64: the Worlds folders listed again: the user's worlds (their files, when each was last changed), the
+    /// game's worlds (as the World list names them, the user's left out) and the open world's saved versions.
+    pub(crate) fn read_worlds(&mut self) {
+        let now = crate::level_editor::now_secs();
+        let changed = |p: u32| {
+            std::fs::metadata(crate::level_editor::path(p)).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(String::new(), |d| format!(", changed {}", crate::level_editor::ago(d.as_secs(), now)))
+        };
+        self.lists[12] = crate::level_editor::user_worlds().into_iter().map(|(p, name)| world_entry(name, format!("your world {p}{}", changed(p)), WorldTile::Open(p))).collect();
+        let mut game: Vec<(u32, String)> = self.world_names.iter().filter(|(p, _)| !crate::play::quests::is_user_world(*p)).cloned().collect();
+        game.sort_by_cached_key(|(p, n)| (n.to_lowercase(), *p));
+        game.dedup_by_key(|(p, _)| *p);
+        self.lists[13] = game.into_iter().map(|(p, name)| world_entry(format!("{name} {p}"), format!("the game's world {p}"), WorldTile::Open(p))).collect();
+        let open = self.open_pack;
+        self.lists[14] = crate::level_editor::versions(open)
+            .into_iter()
+            .map(|v| {
+                let what = if v.saved { "Saved" } else { "As found" };
+                let file = v.file.file_name().map_or(String::new(), |f| f.to_string_lossy().into_owned());
+                world_entry(format!("{what} {}", crate::level_editor::ago(v.time, now)), format!("a version of world {open}, {file}"), WorldTile::Version(v.file))
+            })
+            .collect();
+        if (WORLDS..=VERSIONS).contains(&self.folder) {
+            self.refilter();
+        }
+    }
+
     /// The prefabs and world files listed again from their folders.
     fn read_files(&mut self) {
         self.lists[4] = files_in(&crate::level_editor::prefab_folder(), "txt").iter().filter_map(|f| file_entry(f)).collect();
@@ -1113,6 +1174,9 @@ impl AddWindow {
     fn set_folder(&mut self, f: usize) {
         if matches!(f, PREFABS | WORLD_FILES) {
             self.read_files();
+        }
+        if (WORLDS..=VERSIONS).contains(&f) {
+            self.read_worlds();
         }
         self.folder = f.min(FOLDERS.len() - 1);
         self.at = None;
@@ -1190,14 +1254,14 @@ impl AddWindow {
                 Thing::Scenery { pack, tree, leaf, piece } => (format!("{}, scenery {tree}.{leaf}.{piece}", self.area_of(pack)), format!("world {pack}")),
                 Thing::SceneryNear { pack, at, .. } => (format!("{}, scenery near {:.0} {:.0}", self.area_of(pack), at[0], at[1]), format!("world {pack}")),
             };
-            Entry { name, detail, thing: t.clone(), group: None, file: None, plant: None, effect: None, ground: None, sound: None }
+            Entry { name, detail, thing: t.clone(), group: None, file: None, plant: None, effect: None, ground: None, sound: None, world: None }
         })
     }
 
     /// The Recent folder's entries (part 44): each thing as its folder lists it (by its numbers while that is still
     /// being read); a prefab whose file has gone is left out.
     fn recent_entries(&self) -> Vec<Entry> {
-        let blank = |name: String, detail: String| Entry { name, detail, thing: Thing::SceneryNear { pack: 0, at: [0.0; 2], radius: 0.0 }, group: None, file: None, plant: None, effect: None, ground: None, sound: None };
+        let blank = |name: String, detail: String| Entry { name, detail, thing: Thing::SceneryNear { pack: 0, at: [0.0; 2], radius: 0.0 }, group: None, file: None, plant: None, effect: None, ground: None, sound: None, world: None };
         self.recent
             .iter()
             .filter_map(|u| match u {
@@ -1321,7 +1385,7 @@ impl AddWindow {
             .filter_map(|id| {
                 let name = play.debug_item_name(id)?;
                 let name = name.trim();
-                (!name.is_empty()).then(|| Entry { name: name.to_string(), detail: format!("item {id}"), thing: Thing::Item { id: id as u32 }, group: None, file: None, plant: None, effect: None, ground: None, sound: None })
+                (!name.is_empty()).then(|| Entry { name: name.to_string(), detail: format!("item {id}"), thing: Thing::Item { id: id as u32 }, group: None, file: None, plant: None, effect: None, ground: None, sound: None, world: None })
             })
             .collect();
         self.lists[3] = self.favourite_entries();
@@ -1353,6 +1417,7 @@ impl AddWindow {
                     effect: Some((d.id, 0)),
                     ground: None,
                     sound: None,
+                    world: None,
                 }
             })
             .collect();
@@ -1378,7 +1443,7 @@ impl AddWindow {
                     }
                 });
                 self.worlds = Some(Mutex::new(found));
-                self.reading = [true, true, false, false, false, false, true, false, true, true, false, true];
+                self.reading = [true, true, false, false, false, false, true, false, true, true, false, true, false, false, false];
                 if let Ok(mut c) = archive.disc.reopen() {
                     let (send, found) = std::sync::mpsc::channel();
                     std::thread::spawn(move || {
@@ -1408,7 +1473,7 @@ impl AddWindow {
 
     /// What has arrived from the disc since the last frame.
     fn receive(&mut self, play: &crate::play::Play) {
-        let mut grew = [false; 12];
+        let mut grew = [false; LISTS];
         // The sound banks (part 41): a tile for each sound, named for now by its cue (`name_sounds` gives the user's).
         if let Some(found) = self.sound_banks.as_ref().and_then(|f| f.lock().ok()) {
             loop {
@@ -1425,6 +1490,7 @@ impl AddWindow {
                             effect: None,
                             ground: None,
                             sound: Some((b, c)),
+                            world: None,
                         }));
                         grew[9] |= n > 0;
                     }
@@ -1453,6 +1519,7 @@ impl AddWindow {
                             effect: None,
                             ground: None,
                             sound: None,
+                            world: None,
                         }));
                         grew[0] = true;
                     }
@@ -1504,6 +1571,7 @@ impl AddWindow {
                             effect: None,
                             ground: None,
                             sound: None,
+                            world: None,
                         }));
                         grew[1] = true;
                         self.lists[6].extend(w.plants.iter().map(|&(key, n)| Entry {
@@ -1516,6 +1584,7 @@ impl AddWindow {
                             effect: None,
                             ground: None,
                             sound: None,
+                            world: None,
                         }));
                         grew[6] |= !w.plants.is_empty();
                         // Its ground's textures (part 40).
@@ -1529,6 +1598,7 @@ impl AddWindow {
                             effect: None,
                             ground: Some((w.pack, g.group, g.repeat)),
                             sound: None,
+                            world: None,
                         }));
                         grew[8] |= !w.grounds.is_empty();
                         // The effects it places (part 38): their tiles say where (the first three worlds).
@@ -1568,6 +1638,7 @@ impl AddWindow {
                                 effect: None,
                                 ground: None,
                                 sound: None,
+                                world: None,
                             });
                         }
                         grew[KIT_LIST] |= !w.kit.is_empty();
@@ -1677,10 +1748,16 @@ fn look(t: &Thing) -> (Color, &'static str) {
     }
 }
 
-/// An entry's icon colour and letter: a prefab green "P", a world file purple "W", the rest as `look`.
+/// An entry's icon colour and letter: a prefab green "P", a world file purple "W", the rest as `look`; a world to
+/// open a teal "W", a saved version grey "V" (part 64).
 fn entry_look(e: &Entry) -> (Color, &'static str) {
     if e.sound.is_some() {
         return (Color::srgb(0.30, 0.72, 0.72), "S");
+    }
+    match &e.world {
+        Some(WorldTile::Open(_)) => return (Color::srgb(0.28, 0.66, 0.58), "W"),
+        Some(WorldTile::Version(_)) => return (Color::srgb(0.55, 0.57, 0.62), "V"),
+        None => {}
     }
     match &e.file {
         Some(f) if is_world_file(f) => (Color::srgb(0.62, 0.45, 0.85), "W"),
@@ -1906,6 +1983,20 @@ fn choose(win: &mut AddWindow, ed: &mut Editor, play: &mut crate::play::Play, ar
         win.remember(&e);
         return;
     }
+    // Part 64: a world tile, double-clicked, goes to the world; a version's puts it back.
+    if let Some(w) = &e.world {
+        win.note.clear();
+        match (w, toward) {
+            (WorldTile::Open(pack), None) => crate::level_editor::open_world(ed, play, *pack),
+            (WorldTile::Version(f), None) => {
+                crate::level_editor::version_load(ed, play, f);
+                win.read_worlds();
+            }
+            (WorldTile::Open(_), Some(_)) => win.note = format!("{}: double-click a world to go there with the editor open", e.name),
+            (WorldTile::Version(_), Some(_)) => win.note = format!("{}: double-click a version to put it back as this world (Ctrl+Z undoes it)", e.name),
+        }
+        return;
+    }
     // A prefab is put in where it is dropped (or ahead of the camera); a world file, double-clicked, becomes a world.
     if let Some(f) = &e.file {
         win.note.clear();
@@ -2007,6 +2098,21 @@ pub fn add_input(
     // Report 405: the kit pieces found so far, for the editor (the level's own pieces are kit pieces too).
     if win.kit_kinds.len() != ed.panel_kits.len() {
         ed.panel_kits = win.kit_kinds.iter().map(|(l, (k, _))| (*l, *k)).collect();
+    }
+    // Part 64: the File menu's folders shown (Open, Saved versions, Import), and the Worlds folders read again once a
+    // world is made or saved.
+    if win.open_pack != ed.pack {
+        win.open_pack = ed.pack;
+        win.read_worlds();
+    }
+    if std::mem::take(&mut ed.worlds_changed) {
+        win.read_worlds();
+    }
+    if let Some(name) = ed.folder_ask.take() {
+        ed.tl.shown = false;
+        ed.fl.shown = false;
+        win.everywhere = false;
+        win.open_folder(name);
     }
     // Report 405: the Inspector's Favourite button, once the favourites have been read (they are written back whole).
     if win.started {
@@ -2137,7 +2243,7 @@ pub fn add_input(
                     Thing::Character { .. } => win.name_of(&thing).map_or("A character".to_string(), str::to_string),
                     Thing::Scenery { pack, .. } | Thing::SceneryNear { pack, .. } => format!("Scenery of world {pack}"),
                 };
-                choose(win, &mut ed, play, archive.as_deref_mut(), &mut models, &cam_t, None, Entry { name, detail: String::new(), thing, group: None, file: None, plant: None, effect: None, ground: None, sound: None });
+                choose(win, &mut ed, play, archive.as_deref_mut(), &mut models, &cam_t, None, Entry { name, detail: String::new(), thing, group: None, file: None, plant: None, effect: None, ground: None, sound: None, world: None });
             }
             None => {}
         }
@@ -2436,6 +2542,8 @@ pub fn add_show(
             };
             match &e.file {
                 _ if e.sound.is_some() => format!("{}  ({})  double-click it to hear it; a right click names it; drag it into the scene for a point with it looping", e.name, e.detail),
+                _ if matches!(e.world, Some(WorldTile::Open(_))) => format!("{}  ({})  double-click it to go there with the editor open", e.name, e.detail),
+                _ if e.world.is_some() => format!("{}  ({})  double-click it to put it back as this world (Ctrl+Z undoes it)", e.name, e.detail),
                 Some(f) if is_world_file(f) => format!("{}  ({})  double-click it to bring it in as a new world of yours", e.name, e.detail),
                 Some(_) => format!("{}  ({})  double-click or drag it into the scene to put it in", e.name, e.detail),
                 None if e.ground.is_some() => format!("{}  ({})  double-click it or drag it into the scene to paint it on your ground with the texture brush (L), or to give it to the picked paint", e.name, e.detail),
@@ -2864,7 +2972,7 @@ mod tests {
     use super::*;
 
     fn entry(name: &str, thing: Thing) -> Entry {
-        Entry { name: name.to_string(), detail: String::new(), thing, group: None, file: None, plant: None, effect: None, ground: None, sound: None }
+        Entry { name: name.to_string(), detail: String::new(), thing, group: None, file: None, plant: None, effect: None, ground: None, sound: None, world: None }
     }
 
     #[test]
@@ -2894,8 +3002,8 @@ mod tests {
     fn the_search_also_matches_the_detail_and_the_groups_have_folders() {
         let mut w = AddWindow { folder: 2, ..Default::default() };
         w.lists[0] = vec![
-            Entry { name: "Whinny".into(), detail: "Enemy, region 910".into(), thing: Thing::Character { region: 910, ordinal: 0 }, group: Some(Group::Enemy), file: None, plant: None, effect: None, ground: None, sound: None },
-            Entry { name: "Lucy".into(), detail: "NPC, region 914".into(), thing: Thing::Character { region: 914, ordinal: 3 }, group: Some(Group::Npc), file: None, plant: None, effect: None, ground: None, sound: None },
+            Entry { name: "Whinny".into(), detail: "Enemy, region 910".into(), thing: Thing::Character { region: 910, ordinal: 0 }, group: Some(Group::Enemy), file: None, plant: None, effect: None, ground: None, sound: None, world: None },
+            Entry { name: "Lucy".into(), detail: "NPC, region 914".into(), thing: Thing::Character { region: 914, ordinal: 3 }, group: Some(Group::Npc), file: None, plant: None, effect: None, ground: None, sound: None, world: None },
         ];
         w.filter = "910".into();
         w.refilter();
@@ -2920,7 +3028,7 @@ mod tests {
         assert_eq!(parse_favourites("favourite model 1\nfavourite boat 2 3\nfavourite item 7\nfavourite item 7\nfavourite item 7 8\n"), vec![Thing::Item { id: 7 }]);
         // The Favourites folder lists them by the names the other folders give them, by their numbers until then.
         let mut w = AddWindow { favourites: favs.clone(), ..Default::default() };
-        w.lists[0] = vec![Entry { name: "Lucy".into(), detail: "NPC, region 910".into(), thing: favs[1].clone(), group: Some(Group::Npc), file: None, plant: None, effect: None, ground: None, sound: None }];
+        w.lists[0] = vec![Entry { name: "Lucy".into(), detail: "NPC, region 910".into(), thing: favs[1].clone(), group: Some(Group::Npc), file: None, plant: None, effect: None, ground: None, sound: None, world: None }];
         w.lists[3] = w.favourite_entries();
         w.set_folder(FAVOURITES);
         let names: Vec<&str> = w.view.iter().map(|&i| w.lists[3][i].name.as_str()).collect();
@@ -2945,7 +3053,7 @@ mod tests {
         w.world_names = vec![(1023, "Meridell Village".into())];
         assert_eq!(w.thing_name(&favs[0]), "Meridell Village, scenery 0.3274560.2");
         assert_eq!(w.thing_name(&favs[1]), "World 909, scenery near 12 -3");
-        w.lists[KIT_LIST] = vec![Entry { name: "Meridell Village: rock 1".into(), detail: String::new(), thing: favs[0].clone(), group: None, file: None, plant: None, effect: None, ground: None, sound: None }];
+        w.lists[KIT_LIST] = vec![Entry { name: "Meridell Village: rock 1".into(), detail: String::new(), thing: favs[0].clone(), group: None, file: None, plant: None, effect: None, ground: None, sound: None, world: None }];
         assert_eq!(w.thing_name(&favs[0]), "Meridell Village: rock 1");
         assert_eq!(w.world_said(1023), "Meridell Village (world 1023)");
         assert_eq!(w.world_said(909), "World 909");
@@ -3085,6 +3193,25 @@ mod tests {
         w.set_folder(RECENT);
         assert_eq!((w.list()[w.view[0]].name.as_str(), w.list()[w.view[1]].name.as_str()), ("Item 20", "Coin"));
         assert_eq!((FOLDERS[RECENT].0, folder_list(RECENT), FOLDERS[PREFABS].0, FOLDERS[WORLD_FILES].0), ("Recent", 10, "Prefabs", "World files"));
+    }
+
+    #[test]
+    fn the_worlds_folders_follow_the_kits() {
+        // Part 64: the kits end at Rocks; the Worlds folders after them have lists of their own, the saved versions as
+        // they were kept (the newest first), and a world tile has a letter's picture.
+        assert_eq!((FOLDERS[KITS].0, FOLDERS[KITS_END].0), ("Kits", "Rocks"));
+        assert_eq!(folder_list(KITS_END), KIT_LIST);
+        assert_eq!(
+            [WORLDS, YOUR_WORLDS, GAME_WORLDS, VERSIONS].map(|f| (FOLDERS[f].0, folder_list(f))),
+            [("Worlds", 12), ("Your worlds", 12), ("Game worlds", 13), ("Saved versions", 14)]
+        );
+        let mut w = AddWindow::default();
+        w.lists[14] = ["Saved just now", "As found 2 days ago", "Saved 3 hours ago"].map(|n| world_entry(n.into(), String::new(), WorldTile::Version(format!("{n}.txt").into()))).to_vec();
+        w.folder = VERSIONS;
+        w.refilter();
+        assert_eq!(w.view, vec![0, 1, 2]);
+        assert!(pic_of(&w.lists[14][0], 909).is_none());
+        assert!(!stampable(&w.lists[14][0]));
     }
 
     #[test]

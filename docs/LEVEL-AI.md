@@ -1391,6 +1391,12 @@ ends a moment after the last command (or at `quit`). Pictures are PNG files; lin
   `clip print` (the clipboard's text), `prefab save [NAME]` (the pieces picked, named NAME, the main piece's name or
   "Prefab N"), `prefab place NAME X Y Z` (its middle there; prints the new ids), `world export` (this world to the
   worlds folder; prints the file), `world import NAME|FILE.world` (a new world from it, opened).
+- The File menu (part 64): `file save` (keeps a version of the world in the levels folder's `versions/<world>/`,
+  `<seconds>-saved.txt`), `file saveas` (one of your worlds copied as the next free world, "<name> copy", and opened),
+  `file revert` (the last save put back), `file open WORLD` (goes there with the editor open), `file versions`
+  (prints `versions of W: N | unsaved yes|no`, then each `version K: saved|opened | FILE`, the newest first),
+  `file version K` (the K-th newest put back), `filemenu [on|off]` (the menu shown, for a picture). A version is a
+  level file as written; `-opened` ones are the world as the editor first found it in a run.
 - `eye`: prints where the camera is and the way it looks (to check a ride or a glide).
 - `sounds`: prints the area sound bank, the music chosen (and what chose it: the world, a music zone or an event),
   the looping sounds events started, and each point's looping sound, playing or not (a hidden window's sound is

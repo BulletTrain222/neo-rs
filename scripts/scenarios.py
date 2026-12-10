@@ -6,7 +6,7 @@
 Each scenario gives the world, the switches and a test of the run's output. Add one for every bug fixed, so that it stays
 fixed. They need the ISO, so they are not part of Check.cmd.
 """
-import math, os, re, struct, subprocess, sys
+import math, os, re, shutil, struct, subprocess, sys
 
 repo = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 os.chdir(repo)
@@ -920,6 +920,8 @@ TEST_LEVELS = {
                     f'add 4 scenery {KIT_PACK} {KIT_WALL[0]} {KIT_WALL[1]} {KIT_WALL[2]} at {-KIT_WALL[3] / 2 + KIT_WALL[5] / 2 + 0.2:g} 0 {-KIT_WALL[5] / 2 - KIT_WALL[3] / 2 - 0.1:g} solid box'},
     # Report 405: Meridell Village with nothing of the user's at the start (the copies made go in here).
     'r405': {1023: ''},
+    # Part 64 (the File menu): one world of the user's with nothing in it; its versions and its copy go at each run.
+    'files': {91000: 'name "Files"\nstart at 0 0 0\n'},
     # Rocks (report 395): one of the kit's walls, and a boulder of Illusen's Glade (ROCK) put just past its end, where a
     # wall would snap to it.
     'rocks': {91001: 'name "Rocks"\nstart at 0 0 -30\n'
@@ -2007,6 +2009,54 @@ def open_ground_fought(out):
 # as priced items in shop pieces), then played: a Red Juppie bought from the brought-in stall for its 25.
 TEST_LEVELS['shop_import'] = {}
 TEST_FRESH = ['shop_import']
+# Part 64 (the user: "is there the ability to save and load levels yet?"): the File menu in world 91000 of the user's.
+# Opened, a version of it as it was found is kept; a box makes it changed; Save keeps a version; two more boxes,
+# then Revert to saved takes them away; the version as found brought back, and saved; the menu pictured; the Saved
+# versions folder listed; Save as makes world 91001, "Files copy", and opens it; Your worlds lists both; Open goes to
+# Meridell Village (1023) with the editor open there, and the Game worlds folder lists the game's worlds.
+EDITOR_SCRIPTS['files'] = '''world open 91000
+wait 6
+editor
+wait 3
+file versions
+box
+wait 1
+file versions
+file save
+file versions
+box
+box
+wait 1
+file versions
+file revert
+wait 1
+file versions
+file version 1
+wait 1
+file versions
+file save
+file versions
+filemenu on
+wait 1
+shot private/shots/files_menu.png
+filemenu off
+project Saved versions
+wait 1
+add print
+file saveas
+wait 8
+file versions
+project Your worlds
+wait 1
+add print
+file open 1023
+wait 40
+file versions
+project Game worlds
+wait 2
+add print
+'''
+
 # Report 405 (the user: "I want the ability to click on a model and add it to my favorites. or click on multiple
 # things and add it to a prefab"): in Meridell Village (1023) the level's own placed object 4 and scenery piece
 # 0.3274560.2 (the one in the report's picture) picked, their Model sections read, each put in Favourites; a kit wall
@@ -3119,6 +3169,45 @@ def rocks_lie(out):
     return None
 
 
+def files_saved_and_opened(out):
+    """Part 64: each `file versions` line says the world open, how many versions it has and whether it has changed
+    since the last save, in the order the script makes them; the level file ends as the version found (no boxes);
+    the copy is named; the Saved versions folder lists the newest first; Your worlds lists both worlds; the game's
+    world opened has no version kept (nothing of the user's in it) and the Game worlds folder lists the game's."""
+    said = re.findall(r'script: versions of (\d+): (\d+) \| unsaved (\w+)', out)
+    want = [('91000', '1', 'no'), ('91000', '1', 'yes'), ('91000', '2', 'no'), ('91000', '2', 'yes'), ('91000', '2', 'no'),
+            ('91000', '2', 'yes'), ('91000', '3', 'no'), ('91001', '1', 'no'), ('1023', '0', 'no')]
+    if said != want:
+        return f'the versions and the changed mark: {said}, not {want}'
+    # The versions each `file versions` listed: 91000's last (the seventh) the two saves, then the one as found.
+    blocks = [re.findall(r'script: version \d+: (saved|opened) \|', b) for b in out.split('script: versions of ')[1:]]
+    if blocks[6] != ['saved', 'saved', 'opened']:
+        return f'the last list of versions of 91000: {blocks[6]}'
+    level = open(os.path.join(LEVELS, 'files', '91000.txt'), encoding='utf-8').read()
+    if re.search(r'^add ', level, re.M) or 'name "Files"' not in level:
+        return f"91000's file isn't the world as it was found: {level}"
+    folder = os.path.join(LEVELS, 'files', 'versions', '91000')
+    kept = sorted(f for f in os.listdir(folder) if f.endswith('.txt')) if os.path.isdir(folder) else []
+    if len(kept) != 3 or open(os.path.join(folder, kept[-1]), encoding='utf-8').read() != level:
+        return f"the versions kept of 91000 aren't three, the newest the file: {kept}"
+    copy = os.path.join(LEVELS, 'files', '91001.txt')
+    if not os.path.exists(copy) or 'name "Files copy"' not in open(copy, encoding='utf-8').read():
+        return "Save as didn't make 91001, \"Files copy\""
+    if os.path.exists(os.path.join(LEVELS, 'files', 'versions', '1023')):
+        return 'a version of Meridell Village was kept, with nothing of the user\'s in it'
+    listed = re.findall(r'add window: ([^|\n]*) \| ([^\n]*)', out)
+    versions = [n for n, d in listed if d.startswith('a version of world 91000')]
+    if [v.split()[0] for v in versions] != ['Saved', 'Saved', 'As']:
+        return f'the Saved versions folder lists {versions}, not the two saves then the one as found'
+    yours = sorted(n.strip() for n, d in listed if d.startswith('your world'))
+    if yours != ['Files', 'Files copy']:
+        return f'Your worlds lists {yours}'
+    games = [d for n, d in listed if d.startswith("the game's world")]
+    if len(games) < 20:
+        return f"the Game worlds folder lists {len(games)} of the game's worlds"
+    return None
+
+
 def favourites_and_copies(out):
     """Report 405: the level's own object and scenery piece each have a Model section (their name, world and size) and
     go into Favourites, kept in the settings file; a kit wall of the level's own is a kit piece and its duplicate is
@@ -4038,6 +4127,7 @@ SCENARIOS = [
     ("building kits in the editor: the Project's kits read, a kit wall snapping end to end, corner to corner after a quarter turn, back after a small drag and not with kit snapping off, and one placed from the Walls folder solid and square (roadmap part 56)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 56; the kits, their snap points and the snapping are this build's own)", 0, 91001, ['--level-script', 'kits'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'kits')}, kits_snapped),
     ("wave events said plainly (roadmap part 63): the trigger button offers each wave and one wave (at first the spawner's last), and the event is written so", "this build's own level editor (docs/EDITOR-ROADMAP.md part 63; a spawner's waves are SPEC-0029's)", 0, 91000, ['--level-script', 'waves'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'waves')}, waves_said),
     ("townsfolk who stay (roadmap part 62): Sir Aldwin brought with his own ways stands at his place with own stay, keeps within 5 with own stay 5, and an event that walks him off sends him home; Oscar standing on Bogshot's land keeps his own talk", "the game's townsfolk (SPEC-0056: the standing code 0, the greeting and the wander) and their talk (SPEC-0022) on the game's land (SPEC-0018); own stay and the home action are this build's own level editor (docs/EDITOR-ROADMAP.md part 62)", 0, 91001, ['--level-script', 'stay'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'stay'), 'NEOPETS_TRACE_EVENTS': '1'}, stay_kept),
+    ("the File menu: a version kept of a world as it was found, Save keeping another, the changed mark, Revert to saved and an older version brought back, Save as a new world, and Open going to a game world with the editor open there; the Worlds folders listing them (roadmap part 64)", "this build's own level editor (docs/LEVEL-EDITOR.md part 64, as Unity's File menu; not the game's)", 0, 91000, ['--level-script', 'files'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'files'), 'NEOPETS_NO_MOVIES': '1'}, files_saved_and_opened),
     ("favourites and copies of the level's own things: a placed object and a scenery piece of Meridell Village each in the Inspector's Model section with their name, world and size, put in Favourites, saved together as a prefab, copied to the clipboard and duplicated, a kit wall's duplicate solid by its box (report 405)", "this build's own level editor (docs/LEVEL-EDITOR.md parts 25, 33 and 56; the favourites, prefabs and copies are this build's own)", 0, 1023, ['--level-script', 'r405'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'r405'), 'NEOPETS_NO_MOVIES': '1'}, favourites_and_copies),
     ("rocks in the editor's kits: the Project's Rocks folder lists a world's rocks and boulders, and a boulder put past a kit wall's end neither snaps nor is snapped to (report 395)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 56; which pieces are rocks is this build's own grouping by shape and picture)", 0, 91001, ['--level-script', 'rocks'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'rocks')}, rocks_lie),
     ("enemies on a land's open ground (roadmap part 61): a spawner on Meridell Village's grass that no walking mesh holds brings two bandits that come at the hero, one over the inn brings four that all reach him in its yard (none inside its walls), and god mode puts the hero back on the road from the river", "the game's enemies (SPEC-0029, SPEC-0038 and SPEC-0056: their walk on the walking mesh, and with no mesh straight at the goal) on the game's land (SPEC-0018); the spawn places on open ground in the hero's sight, the way off the mesh round what blocks it and god mode's dry ground are this build's own level editor (docs/EDITOR-ROADMAP.md part 61)", 0, 91000, ['--level-script', 'open_ground'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'open_ground'), 'NEOPETS_TRACE_EVENTS': '1'}, open_ground_fought),
@@ -4101,6 +4191,11 @@ def main():
             # An earlier run's sculpted ground and painted layers go: each run starts from the file alone.
             if os.path.exists(os.path.join(LEVELS, folder, f'{pack}.land')):
                 os.remove(os.path.join(LEVELS, folder, f'{pack}.land'))
+    # Part 64: the File menu's scenario starts with no versions kept and no copy of its world.
+    shutil.rmtree(os.path.join(LEVELS, 'files', 'versions'), ignore_errors=True)
+    for f in ('91001.txt', '91001.land'):
+        if os.path.exists(os.path.join(LEVELS, 'files', f)):
+            os.remove(os.path.join(LEVELS, 'files', f))
     # Folders a scenario makes its world in (part 60's import): empty of the user's worlds at each run.
     for folder in TEST_FRESH:
         for f in os.listdir(os.path.join(LEVELS, folder)):

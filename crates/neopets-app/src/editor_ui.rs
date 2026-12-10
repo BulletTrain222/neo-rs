@@ -242,6 +242,9 @@ Keys: Delete hides or removes, G drops to the floor, Ctrl+D duplicates, Ctrl+Z a
   Ctrl+P plays from here (Ctrl+P or Insert comes back), Insert closes the editor\n\
   The level's own models and scenery: Ctrl+D, Ctrl+C and Save as prefab copy them as your own pieces;\n\
   the Inspector's Favourite puts any model, scenery piece, character or item picked in Favourites\n\
+File (toolbar): each change is written as you make it; Save (Ctrl+S) also keeps a version to come back to\n\
+  (Revert to saved, Saved versions); Open (Ctrl+O) lists your worlds and the game's; Save as (Ctrl+Shift+S)\n\
+  copies one of your worlds as a new one\n\
 Grid: the Scene bar's Grid draws it, its step button sets the step moves snap to, Snap makes moves and turns snap\n\
   without Ctrl (Ctrl then lets them go free), its turn button sets the turns' step. Several picked: a number typed\n\
   sets it on all of them; the Inspector's Arrange lines them up, spaces them out, or makes copies in a row\n\
@@ -341,6 +344,19 @@ const CREATE_MENU: &[(&str, Hit)] = &[
     ("Map picture of this world (plays)", Hit::MapPicture),
 ];
 
+/// Part 64: the toolbar's File menu, as Unity's: worlds made, opened, saved, copied, put back and brought in or out.
+const FILE_MENU: &[(&str, Hit)] = &[
+    ("New world", Hit::CreateWorld),
+    ("New world on this land", Hit::CreateLand),
+    ("Open world...  Ctrl+O", Hit::FileOpen),
+    ("Save  Ctrl+S", Hit::FileSave),
+    ("Save as new world  Ctrl+Shift+S", Hit::FileSaveAs),
+    ("Revert to saved", Hit::FileRevert),
+    ("Saved versions...", Hit::FileVersions),
+    ("Export world file", Hit::FileExport),
+    ("Import world file...", Hit::FileImport),
+];
+
 /// Whether a hit is an entry of the + menu.
 fn in_create_menu(h: Hit) -> bool {
     CREATE_MENU.iter().any(|(_, m)| *m == h)
@@ -350,6 +366,15 @@ fn in_create_menu(h: Hit) -> bool {
 #[derive(Component, Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Hit {
     Pane(Pane),
+    /// Part 64: the toolbar's File menu and its own entries (`FILE_MENU`).
+    File,
+    FileOpen,
+    FileSave,
+    FileSaveAs,
+    FileRevert,
+    FileVersions,
+    FileExport,
+    FileImport,
     /// A panel's border (0 the Hierarchy's, 1 the Inspector's, 2 the Project's), dragged to size it (report 379).
     Border(usize),
     Tool(Tool),
@@ -738,6 +763,8 @@ pub(crate) enum Txt {
 pub(crate) enum Bit {
     Row(usize),
     Menu,
+    /// Part 64: the File menu.
+    FileMenu,
     /// The Layers menu and its row k (part 43).
     LayerMenu,
     LayerRow(usize),
@@ -1062,6 +1089,8 @@ pub struct EditorUi {
     seen: Option<Sel>,
     /// The + menu is open.
     menu: bool,
+    /// Part 64: the File menu is open.
+    file_menu: bool,
     scrub: Option<Scrub>,
     /// The Layers menu is open; a Hierarchy row held (to drag it onto a group); a group row's last click (for a
     /// double one, which renames it) (part 43).
@@ -1166,6 +1195,8 @@ pub(crate) fn spawn(commands: &mut Commands) {
         .with_children(|bar| {
             let group = || Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center, ..default() };
             bar.spawn(group()).with_children(|g| {
+                button(g, "File", Hit::File, None);
+                g.spawn(Node { width: px(12), ..default() });
                 for (t, label) in [(Tool::Hand, "Hand Q"), (Tool::Move, "Move W"), (Tool::Rotate, "Rotate E"), (Tool::Scale, "Scale R")] {
                     button(g, label, Hit::Tool(t), None);
                 }
@@ -1250,6 +1281,25 @@ pub(crate) fn spawn(commands: &mut Commands) {
                     });
                 }
             });
+        });
+    // Part 64: the toolbar's File menu, under its button.
+    commands
+        .spawn((
+            Node { width: px(250), flex_direction: FlexDirection::Column, padding: UiRect::all(px(2)), border: UiRect::all(px(1)), ..abs(Some(6.0), None, Some(TOOLBAR_H), None) },
+            BackgroundColor(TAB),
+            BorderColor::all(EDGE),
+            Visibility::Hidden,
+            Bit::FileMenu,
+            Hit::Pane(Pane::Menu),
+            EditorPanel,
+            GlobalZIndex(5020),
+        ))
+        .with_children(|m| {
+            for &(label, hit) in FILE_MENU {
+                m.spawn((Node { height: px(ROW_H), padding: UiRect::horizontal(px(8)), align_items: AlignItems::Center, ..default() }, BackgroundColor(Color::NONE), hit)).with_children(|r| {
+                    r.spawn((Text::new(label), font(12.0), TextColor(TEXT), TextLayout::no_wrap()));
+                });
+            }
         });
     // The Hierarchy's + menu.
     commands
@@ -2300,12 +2350,13 @@ pub fn ui_pointer(
     mut dev: ResMut<DevMenu>,
 ) {
     if !ed.open {
-        if ui.over.is_some() || ui.view.is_some() || ui.scrub.is_some() || ui.menu {
+        if ui.over.is_some() || ui.view.is_some() || ui.scrub.is_some() || ui.menu || ui.file_menu {
             ui.over = None;
             ui.under = None;
             ui.view = None;
             ui.scrub = None;
             ui.menu = false;
+            ui.file_menu = false;
         }
         return;
     }
@@ -2326,7 +2377,7 @@ pub fn ui_pointer(
             let area = node.size().x * node.size().y;
             match *hit {
                 // A menu open over a border keeps its clicks.
-                Hit::Border(_) if ui.menu || ui.layers_menu => {}
+                Hit::Border(_) if ui.menu || ui.layers_menu || ui.file_menu => {}
                 Hit::Border(_) => {
                     part = Some((-1.0, *hit));
                     pane = Some((-1.0, Pane::Border));
@@ -2666,7 +2717,7 @@ fn rename_in_place(ed: &mut Editor, ui: &mut EditorUi, play: &mut crate::play::P
 /// [on|off]`, `fold G [on|off]`, `layer hide|show WORD`, `layers` (the Layers menu's rows printed) and `layers menu
 /// on|off`.
 fn group_script(ed: &mut Editor, ui: &mut EditorUi, play: &mut crate::play::Play, win: &crate::level_add::AddWindow) {
-    const WORDS: [&str; 10] = ["hierarchy", "search", "group", "ungroup", "rename", "hide", "lock", "fold", "layer", "layers"];
+    const WORDS: [&str; 11] = ["hierarchy", "search", "group", "ungroup", "rename", "hide", "lock", "fold", "layer", "layers", "filemenu"];
     let mut mine = Vec::new();
     ed.test_do.retain(|a| {
         let first = a.split_whitespace().next().unwrap_or("");
@@ -2784,6 +2835,8 @@ fn group_script(ed: &mut Editor, ui: &mut EditorUi, play: &mut crate::play::Play
                 }
             }
             ["layers", "menu", rest @ ..] => ui.layers_menu = on(rest, ui.layers_menu),
+            // Part 64: the File menu shown or shut (for a picture of it).
+            ["filemenu", rest @ ..] => ui.file_menu = on(rest, ui.file_menu),
             _ => println!("script: didn't understand \"{act}\""),
         }
     }
@@ -4075,6 +4128,10 @@ pub fn ui_input(
     if !matches!(hit, Some(Hit::Layers | Hit::LayersAll | Hit::Layer(_) | Hit::Pane(Pane::Menu))) {
         ui.layers_menu = false;
     }
+    // Part 64: an entry of the File menu, or anything else, shuts it.
+    if !matches!(hit, Some(Hit::File | Hit::Pane(Pane::Menu))) {
+        ui.file_menu = false;
+    }
     let Some(hit) = hit else { return };
     // A row's fold box where it has no fold (a piece's), and its eye and lock boxes where it has none (the world's and
     // the level's own things), are the row itself (part 43).
@@ -4141,6 +4198,26 @@ pub fn ui_input(
             ed.say(if on { "Each piece's id is written over it" } else { "The ids are hidden" });
         }
         Hit::Create => ui.menu = !ui.menu,
+        // Part 64: the File menu.
+        Hit::File => ui.file_menu = !ui.file_menu,
+        Hit::FileOpen => {
+            ed.folder_ask = Some("Your worlds");
+            ed.say("Open: the Project panel's Worlds folders list your worlds and the game's; double-click one to go there with the editor open");
+        }
+        Hit::FileSave => file_save(&mut ed),
+        Hit::FileSaveAs => file_save_as(&mut ed, play),
+        Hit::FileRevert => file_revert(&mut ed, play),
+        Hit::FileVersions => {
+            ed.folder_ask = Some("Saved versions");
+            ed.say("The versions kept of this world, the newest first: double-click one to put it back (Ctrl+Z undoes it)");
+        }
+        Hit::FileExport => {
+            world_export(&mut ed);
+        }
+        Hit::FileImport => {
+            ed.folder_ask = Some("World files");
+            ed.say("The world files in the levels folder's worlds folder: double-click one to bring it in as a new world of yours");
+        }
         Hit::CreateBox | Hit::CreateRamp => {
             new_solid(&mut ed, play, &camera, if hit == Hit::CreateRamp { Shape::Ramp } else { Shape::Box });
             ui.menu = false;
@@ -5463,6 +5540,8 @@ pub fn ui_show(
             Txt::Row(k) => match ui.rows.get(ui.top + k) {
                 Some(r) => match typed_row(r) {
                     Some(text) => (typing_shown(&text), Color::WHITE),
+                    // Part 64: the world's row says when it has changed since the last save, as Unity's scene's does.
+                    None if r.kind == Kind::World && ed.unsaved => (format!("{} *", r.name), TEXT),
                     None => (r.name.clone(), if r.hidden || r.hide.is_some() { DIM } else { TEXT }),
                 },
                 None => (String::new(), TEXT),
@@ -5691,7 +5770,9 @@ pub fn ui_show(
                 let cameras = ed.edits.pieces.values().filter(|p| matches!(p, Piece::Camera(_))).count();
                 let added = ed.edits.pieces.len() - solids - events - paths - cameras;
                 let skipped = if ed.skipped > 0 { format!("; {} unreadable lines left out", ed.skipped) } else { String::new() };
-                (format!("Changed: {} objects, {} scenery pieces.  Solids: {solids}.  Paths: {paths}.  Events: {events}.  Cameras: {cameras}.  Added: {added}{skipped}     {}", ed.edits.objects.len(), ed.edits.scenery.len(), path(ed.pack).display()), DIM)
+                // Part 64: whether it has changed since the last save (File > Save, Ctrl+S).
+                let saved = if ed.unsaved { "     * changed since the last save (Ctrl+S)" } else { "" };
+                (format!("Changed: {} objects, {} scenery pieces.  Solids: {solids}.  Paths: {paths}.  Events: {events}.  Cameras: {cameras}.  Added: {added}{skipped}{saved}     {}", ed.edits.objects.len(), ed.edits.scenery.len(), path(ed.pack).display()), DIM)
             }
             Txt::WorldName => match &ed.ev_typing {
                 Some((EvField::WorldName, text)) => (typing_shown(text), Color::WHITE),
@@ -6237,6 +6318,7 @@ pub fn ui_show(
             Hit::Measure => pressed(ed.measuring),
             Hit::GridStep | Hit::Angle | Hit::Align(_) | Hit::Spread(_) => pressed(false),
             Hit::Create => pressed(ui.menu),
+            Hit::File => pressed(ui.file_menu),
             Hit::Layers => pressed(ui.layers_menu),
             // A row's eye, lock and fold boxes (part 43), lit under the mouse where the row has them.
             Hit::Eye(k) | Hit::Lock(k) | Hit::Fold(k) => match ui.rows.get(ui.top + k) {
@@ -6358,6 +6440,7 @@ pub fn ui_show(
         let shown = match *b {
             Bit::Row(k) => k < ui.fit && ui.top + k < ui.rows.len(),
             Bit::Menu => ui.menu,
+            Bit::FileMenu => ui.file_menu,
             Bit::LayerMenu => ui.layers_menu,
             Bit::LayerRow(k) => k < layers.len(),
             Bit::Help => ed.help,

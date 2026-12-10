@@ -534,6 +534,22 @@
   - **Give healing and magic items** (HERO, under Full heal): fills the inventory to 10 of each item whose use heals or refills magic, or to its carry limit where it has a lower one (`Play::dev_give_restoratives`, `RESTORATIVE_STACK`). Which items count is read from the disc's item table by the use rule of `use_item_apply` (SPEC-0021 Consumable effects): a record outside the equipment types with a heal percent (stat E) or a magic percent (stat F), the regeneration potions 58 and 59 and the Potion of Revival 50, only in the design table's potion and food category (6). No item ids are listed in the source beyond the three the use code already names. The story items are category 7, so the Raider Boss Eye Patch, whose record has a magic value, is left out.
   - **Full heal** is now labelled "Full heal and magic" and shows MP beside HP, as it always refilled both heroes' magic too.
   - **Checked:** a hidden-window script (F1, the row, Enter) gave 12 kinds, all of the potion and food category: Potion of Revival, Kauvara's and Fyora's Potions, Chokato, Ergyfruit, Purple and Red Juppies, Silver, Speckled and Striped Neggs, Peachpa and Starberry. Pictures of the menu were looked at. Not checked: using each item afterwards (they are the game's own items, used by its own code).
+- **Editor part 64 (2026-12-10): saving and opening levels, the File menu.** The user: "can you continue making the editor better. is there the ability to save and load levels yet?" Each change was already written to the world's file as it was made, and whole worlds could be exported and imported; what was missing was Unity's File menu. All this build's own (docs/LEVEL-EDITOR.md part 64).
+  - **The File menu** (the toolbar's first button):
+    - New world and New world on this land;
+    - Open world (Ctrl+O);
+    - Save (Ctrl+S);
+    - Save as new world (Ctrl+Shift+S);
+    - Revert to saved;
+    - Saved versions;
+    - Export world file and Import world file.
+  - **Versions:** Save keeps one in the levels folder's `versions/<world>/`. The editor also keeps one of a world as it first finds it in a run, if it has anything of the user's. Each version keeps its land as well, only when it differs from the newest, and the newest 40 are kept.
+  - **The changed mark:** the Hierarchy's world row ends with `*` while the world differs from its last save, and the status line says so.
+  - **Revert to saved,** or a version double-clicked, puts it back as one undo step.
+  - **Save as new world** copies one of the user's worlds, as "<name> copy", and opens it. The game's worlds keep the user's changes in one file each.
+  - **The Project panel's Worlds folders:** Your worlds, Game worlds and Saved versions. A world double-clicked is opened with the editor there.
+  - **Checked:** two app tests (version names and times; the folders and their order). The scenario "the File menu" runs the whole round in a test world and goes to Meridell Village. The groups, asset browser, prefabs, kits, rocks and favourites scenarios still pass. All unit tests pass (905 sim, 214 app).
+  - **Not checked:** by hand with the mouse and keys; reverting a world with sculpted ground (its land goes back through Undo's code, but no scenario sculpts and then reverts).
 - **Bug report 405 (2026-12-10): favourites and prefabs of the level's own things.** The user: "I want the ability to click on a model and add it to my favorites. or click on muiltple things and add it to a prefab. right now its only if I placed it down. ... maybe add it to the inspector ... and add more infomation about the model maybe add the model name within the inspector too". All this build's own editor (docs/LEVEL-EDITOR.md parts 25 and 33).
   - **The Inspector's Model section** now shows for anything picked that is a model, scenery piece, character or item, the level's own placed objects and scenery pieces included. Its heading says which, and it gives:
     - **Name:** as the Project panel lists it ("Meridell Village, object 4", "Meridell Village: wall 1"; a scenery piece that is not a kit piece is "Meridell Village, scenery 0.3274560.2").
