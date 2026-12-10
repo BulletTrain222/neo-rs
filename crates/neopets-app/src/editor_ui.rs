@@ -123,6 +123,7 @@ const CREATE_MENU: &[(&str, Hit)] = &[
     ("Entry point", Hit::CreatePoint),
     ("Conversation (talk)", Hit::CreateTalk),
     ("Enemy spawner", Hit::CreateSpawner),
+    ("Shop", Hit::CreateShop),
     ("New world", Hit::CreateWorld),
     ("New world on this land", Hit::CreateLand),
 ];
@@ -264,6 +265,7 @@ pub(crate) enum Hit {
     CreateLamp,
     CreateHazeZone,
     CreateSpawner,
+    CreateShop,
     CreateFall,
     LookSettings,
     GridShown,
@@ -1539,6 +1541,7 @@ fn default_name(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::A
             Some(Piece::Fall(_)) => (format!("Falls {id}"), Kind::Land, false),
             Some(Piece::Talk(t)) => (format!("Talk {id} ({} lines)", t.nodes.len()), Kind::Event, false),
             Some(Piece::Spawner(x)) => (format!("Enemy spawner {id} ({} x {})", x.waves, x.count), Kind::Game, false),
+            Some(Piece::Shop(x)) => (format!("Shop {id}{}", if x.off { " (shut)" } else { "" }), Kind::Game, false),
             Some(Piece::Path(x)) => {
                 let look = neopets_sim::level_edit::PATH_LOOKS.get(x.look as usize).copied().unwrap_or("dirt");
                 (format!("Path {id} ({look})"), Kind::Path, false)
@@ -1688,6 +1691,8 @@ fn look_help(p: &Piece) -> String {
         }
         Piece::Fall(_) => "look PACK (a disc world's water), speed S (units a second, 0 to 100, 8 left out), sound CUE radius R [inner R0] [volume V]. Scale's x is its width, y its height, z how far forward its foot is.".into(),
         Piece::Spawner(_) => "character REGION RECORD, count N (a wave, 3 left out), alive M (most standing at once), every S (seconds between, 2), waves W (1), rest S (seconds between waves, 3), off (only a spawn action starts it); then drop ITEM [CHANCE%], money N, alarm G, stays (once cleared, never again). Scale sizes its area; walking in starts it.".into(),
+        Piece::Shop(_) => "times F (its prices multiplied, 0.1 to 10), keeper ID (an added character: nothing is sold while it is down or hidden), off (shut until a shop action). Its stock: the items for sale in its box.".into(),
+        Piece::Added(a) if matches!(a.thing, Thing::Item { .. }) => "price P (0 to 10000 NeoPoints) or price never, then stock N (how many can be bought in a saved game; left out, the game's rule). Empty: not for sale, picked up.".into(),
         Piece::Added(_) => "drop ITEM [CHANCE%] (again for more), money N (NeoPoints, as coins), alarm G (wakes the others of group G that see the hero), stays (once defeated it's gone for good in this saved game).".into(),
         _ => String::new(),
     }
@@ -1739,6 +1744,7 @@ fn ev_field(ed: &Editor, field: EvField) -> Option<(String, Typed)> {
             Trigger::Talk(t) | Trigger::Pickup(t) | Trigger::Defeat(t) | Trigger::Locked(t) | Trigger::Broken(t) => Some((t.to_string(), Typed::Count)),
             Trigger::Town(n) | Trigger::Timer(n) => Some((n.clone(), Typed::Words)),
             Trigger::Cleared { id, wave } => Some((format!("{id}{}", wave.map_or(String::new(), |w| format!(" {w}"))), Typed::Words)),
+            Trigger::Bought(t) => Some((t.map_or(String::new(), |t| t.to_string()), Typed::Count)),
             _ => None,
         },
         EvField::TestA(k) => test_field(e.tests.get(k)?, false),
@@ -1892,6 +1898,11 @@ fn commit_ev_typing(ed: &mut Editor, play: &mut crate::play::Play) {
                         _ => Some("The spawner's id, then its wave (from 1) if only that one"),
                     }
                 }
+                // Bought: an item's or a shop's id, or nothing for anything.
+                (Trigger::Bought(t), v) => {
+                    *t = v.ok();
+                    if text.trim().is_empty() || t.is_some() { None } else { Some("An item's or a shop's id, or nothing for anything bought") }
+                }
                 (Trigger::Talk(x) | Trigger::Pickup(x) | Trigger::Defeat(x) | Trigger::Locked(x) | Trigger::Broken(x), Ok(v)) => {
                     *x = v;
                     None
@@ -2002,9 +2013,9 @@ fn ev_click(ed: &mut Editor, play: &mut crate::play::Play, field: EvField) {
     }
     commit_ev_typing(ed, play);
     if let EvField::B(k) = field {
-        if picked_event(ed).is_some_and(|(_, e)| matches!(e.actions.get(k), Some(EvAction::Flag { .. } | EvAction::Camera { .. } | EvAction::Spawn { .. }))) {
+        if picked_event(ed).is_some_and(|(_, e)| matches!(e.actions.get(k), Some(EvAction::Flag { .. } | EvAction::Camera { .. } | EvAction::Spawn { .. } | EvAction::Shop { .. }))) {
             event_change(ed, play, |e| match e.actions.get_mut(k) {
-                Some(EvAction::Flag { on, .. } | EvAction::Spawn { on, .. }) => *on = !*on,
+                Some(EvAction::Flag { on, .. } | EvAction::Spawn { on, .. } | EvAction::Shop { on, .. }) => *on = !*on,
                 Some(EvAction::Camera { look, .. }) => *look = !*look,
                 _ => {}
             });
@@ -2070,6 +2081,8 @@ fn action_text(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::Ad
         (EvAction::CameraOff, false) => ("back to the hero's camera".to_string(), true),
         (EvAction::Spawn { id, .. }, false) => (format!("{id}  {}", thing_name(ed, play, win, *id)), false),
         (EvAction::Spawn { on, .. }, true) => ((if *on { "starts" } else { "stops" }).to_string(), false),
+        (EvAction::Shop { id, .. }, false) => (format!("{id}  {}", thing_name(ed, play, win, *id)), false),
+        (EvAction::Shop { on, .. }, true) => ((if *on { "opens" } else { "shuts" }).to_string(), false),
         (EvAction::Fight(id), false) => match ed.edits.pieces.get(id) {
             Some(Piece::Boss(b)) => (format!("boss fight {id}: {}", crate::play::quests::boss_name(b.fight)), false),
             _ => (format!("boss fight {id} (not found)"), true),
@@ -2485,6 +2498,10 @@ pub fn ui_input(
         }
         Hit::CreateSpawner => {
             crate::level_editor::new_spawner(&mut ed, play, &camera, &win);
+            ui.menu = false;
+        }
+        Hit::CreateShop => {
+            crate::level_editor::new_shop(&mut ed, play, &camera);
             ui.menu = false;
         }
         Hit::CreateFall => {
@@ -3239,7 +3256,11 @@ pub fn ui_show(
                             Some(Piece::Added(a)) => match a.thing {
                                 Thing::Model { pack, .. } => format!("Model added from world {pack}"),
                                 Thing::Character { region, ordinal } => format!("Character added (region {region}, record {ordinal})"),
-                                Thing::Item { id } => format!("Item pickup added (item {id})"),
+                                Thing::Item { id } => match a.sale {
+                                    Some(s) if s.price == neopets_sim::level_edit::SALE_NEVER => format!("Item for sale (item {id}, never affordable)"),
+                                    Some(s) => format!("Item for sale (item {id}, {} NP)", s.price),
+                                    None => format!("Item pickup added (item {id})"),
+                                },
                                 Thing::Scenery { pack, tree, leaf, piece } => format!("Scenery copied from world {pack} (piece {tree} {leaf} {piece})"),
                                 Thing::SceneryNear { pack, at, radius } => format!("Scenery copied from world {pack} (its pieces within {radius} of {} {})", at[0], at[1]),
                             },
@@ -3265,6 +3286,7 @@ pub fn ui_show(
                             Some(Piece::Fall(_)) => "Falls (water running down; a look only)".to_string(),
                             Some(Piece::Talk(_)) => "Talk (a conversation with a character: its lines and choices)".to_string(),
                             Some(Piece::Spawner(_)) => "Enemy spawner (a disc character's copies come in waves, in its area)".to_string(),
+                            Some(Piece::Shop(_)) => "Shop (the items for sale in its box are its stock)".to_string(),
                             None => String::new(),
                         },
                         Sel::PathPoint(..) => "A point of a walking path".to_string(),
@@ -3410,6 +3432,8 @@ pub fn ui_show(
                     Some(Piece::HazeZone(_)) => "Haze zone",
                     Some(Piece::Fall(_)) => "Falls",
                     Some(Piece::Spawner(_)) => "Enemy spawner",
+                    Some(Piece::Shop(_)) => "Shop",
+                    Some(Piece::Added(a)) if matches!(a.thing, Thing::Item { .. }) => "For sale",
                     Some(Piece::Added(_)) => "When it's defeated",
                     _ => "",
                 }
@@ -3609,6 +3633,8 @@ pub fn ui_show(
                 (_, Some(Trigger::Town(n))) if n.is_empty() => ("(type the townsfolk's name)".to_string(), DIM),
                 (_, Some(Trigger::Town(n))) => (n, TEXT),
                 (_, Some(Trigger::Timer(n))) => (format!("timer {n}"), TEXT),
+                (_, Some(Trigger::Bought(None))) => ("anything (type an item's or a shop's id)".to_string(), DIM),
+                (_, Some(Trigger::Bought(Some(t)))) => (format!("{t}  {}", thing_name(ed, play, &win, t)), TEXT),
                 (_, Some(Trigger::Cleared { id, wave })) => (
                     format!("{id}{}  {}", wave.map_or(", any wave".to_string(), |w| format!(", wave {w}")), thing_name(ed, play, &win, id)),
                     TEXT,
@@ -3787,7 +3813,7 @@ pub fn ui_show(
             Bit::Check => on == Some(true),
             Bit::Event => event.is_some(),
             Bit::World => ed.selected.is_none() && crate::play::quests::is_user_world(ed.pack),
-            Bit::TargetRow => event.is_some_and(|e| matches!(e.trigger, Trigger::Talk(_) | Trigger::Pickup(_) | Trigger::Defeat(_) | Trigger::Broken(_) | Trigger::Cleared { .. })),
+            Bit::TargetRow => event.is_some_and(|e| matches!(e.trigger, Trigger::Talk(_) | Trigger::Pickup(_) | Trigger::Defeat(_) | Trigger::Broken(_) | Trigger::Cleared { .. } | Trigger::Bought(_))),
             Bit::TestRow(k) => event.is_some_and(|e| k < e.tests.len()),
             Bit::TestEmpty => event.is_some_and(|e| e.tests.is_empty()),
             Bit::ActRow(k) => event.is_some_and(|e| k < e.actions.len()),
@@ -3812,8 +3838,8 @@ pub fn ui_show(
             Bit::Camera => matches!(picked_piece(ed), Some(Piece::Camera(_))),
             Bit::Point => matches!(picked_piece(ed), Some(Piece::Point(_))),
             Bit::Looks => {
-                matches!(picked_piece(ed), Some(Piece::Lamp(_) | Piece::HazeZone(_) | Piece::Fall(_) | Piece::Spawner(_)))
-                    || matches!(picked_piece(ed), Some(Piece::Added(a)) if matches!(a.thing, Thing::Character { .. }))
+                matches!(picked_piece(ed), Some(Piece::Lamp(_) | Piece::HazeZone(_) | Piece::Fall(_) | Piece::Spawner(_) | Piece::Shop(_)))
+                    || matches!(picked_piece(ed), Some(Piece::Added(a)) if matches!(a.thing, Thing::Character { .. } | Thing::Item { .. }))
             }
             Bit::FallLook => matches!(picked_piece(ed), Some(Piece::Fall(_))),
             Bit::Many => !ed.also.is_empty(),

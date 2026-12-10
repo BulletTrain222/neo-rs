@@ -106,6 +106,16 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
 - `add ID item ITEM at ...`: an item lying on the ground; the hero picks it up. Some items look the same in every
   world (potions, weapons, money, food, most neggs and motes: `--level-catalog item every`); the others are a world's
   own and aren't seen in the user's worlds (`--level-check` warns), though `give`, `take` and tests use any item.
+  For sale: `price P [stock N]` after the place (before `hide`): it stays on its spot and the hero buys it as in the
+  game's shops (facing it within 4: "Buy" with its name, the price and his NeoPoints; Square buys). P is 0 to 10000,
+  or `price never` (the game's "Exorbitant!", never bought). The game's rules hold: not enough NeoPoints ("I need
+  another ...!"), the item's carry limit, and equipment, stat-up Neggs, clovers and treasure maps are taken from the
+  counter while everything else stays to be bought again. `stock N` (1 to 99): after N are bought in the saved game
+  it is gone. Example: `add 3 item 50 at 2 1 0 price 30 stock 5`.
+- `shop ID [times F] [keeper ID] [off] at X Y Z turn YAW 0 0 size W H D`: a shop: the items for sale standing in the
+  box (8 by 4 by 8 when `size` is left out) are its stock. `times F` (0.1 to 10) multiplies their prices, as the
+  game's own price rise does (the price times F, at most 32767). `keeper ID`: an added character; while it is
+  defeated or hidden, nothing in the shop can be bought. `off`: shut (no Buy prompt) until a `shop ID` action.
 - `solid ID box|ramp|cylinder|steps at ... turn ... size W H D [invisible]`: something to stand on and walk into. A
   ramp rises along its depth (z). A `cylinder` stands on its oval (W by D) and is H high; pitch it 90 for a log
   lying on its side. `steps` rise along their depth as a ramp does (one step to about every 0.4 of height) and are
@@ -235,6 +245,8 @@ Triggers (what sets it off):
 - `timer NAME`: timer NAME runs out (a `timer` action starts it).
 - `cleared ID [WAVE]`: a wave of spawner ID is all down (with WAVE, from 1: only that wave). The last wave's
   `cleared` is the fight's end.
+- `bought [ID]`: something is bought: anything (no ID), added item ID (one with a `price`), or anything from shop
+  ID.
 
 `once`: the first time each visit; `once ever`: the first time in the saved game. Left out: every time.
 
@@ -290,6 +302,7 @@ Actions (in order):
   `anims ID` lists the ones a character has; try them. The hero's loop lasts at most 10 minutes.
 - `break ID`: added breakable ID breaks, as the game's scripts break theirs (its pieces, drop and sound, no push),
   if it stands whole; a chain's stage that hasn't shown yet is left alone.
+- `shop ID`, `shop ID off`: shop ID opens, or shuts (its items stay on show, but there is no Buy prompt).
 - `spawn ID`, `spawn ID off`: spawner ID starts (as when the hero walks in; one stopped carries on where it was), or
   stops bringing more (those standing stay; its wave isn't counted cleared until it is started again). One whose
   waves are cleared doesn't start again.

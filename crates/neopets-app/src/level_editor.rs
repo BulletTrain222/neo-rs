@@ -882,7 +882,14 @@ impl Editor {
                 Some(Piece::Added(a)) => match a.thing {
                     Thing::Model { pack, object } => format!("Added model {id}: object {object} of world {pack}"),
                     Thing::Character { region, ordinal } => format!("Added character {id}: record {ordinal} of region {region}"),
-                    Thing::Item { id: item } => format!("Added item pickup {id}: item {item}"),
+                    Thing::Item { id: item } => match a.sale {
+                        Some(s) => format!(
+                            "Item for sale {id}: item {item}, {}{}. The hero buys it at the game's Buy prompt; in a shop's box its price is the shop's",
+                            if s.price == neopets_sim::level_edit::SALE_NEVER { "never affordable".to_string() } else { format!("{} NP", s.price) },
+                            s.stock.map_or(String::new(), |n| format!(", {n} in stock"))
+                        ),
+                        None => format!("Added item pickup {id}: item {item}"),
+                    },
                     Thing::Scenery { pack, tree, leaf, piece } => format!("Added scenery {id}: piece {tree} {leaf} {piece} of world {pack}"),
                     Thing::SceneryNear { pack, at, radius } => format!("Added scenery {id}: world {pack}'s within {radius} of {} {}", at[0], at[1]),
                 },
@@ -904,6 +911,8 @@ impl Editor {
                         Trigger::Broken(t) => format!("when breakable {t} breaks"),
                         Trigger::Cleared { id: t, wave: None } => format!("when a wave of spawner {t} is cleared"),
                         Trigger::Cleared { id: t, wave: Some(w) } => format!("when wave {w} of spawner {t} is cleared"),
+                        Trigger::Bought(None) => "when anything is bought".to_string(),
+                        Trigger::Bought(Some(t)) => format!("when {t} is bought (an item, or anything from a shop)"),
                     };
                     let once = match e.once {
                         Once::Always => "",
@@ -1071,6 +1080,12 @@ impl Editor {
                     p.place.size[0],
                     p.place.size[2],
                     p.place.size[1]
+                ),
+                Some(Piece::Shop(x)) => format!(
+                    "Shop {id}: the items for sale standing in its box are its stock{}{}{}. The hero buys one at the game's Buy prompt (Square, facing it).",
+                    if x.times != 1.0 { format!(", their prices times {}", x.times) } else { String::new() },
+                    x.keeper.map_or(String::new(), |k| format!(", while its keeper {k} stands")),
+                    if x.off { " (shut: a shop action opens it)" } else { "" }
                 ),
                 Some(Piece::Spawner(x)) => format!(
                     "Enemy spawner {id}: record {} of region {}, {} wave{} of {}{}, one each {} s{}; {}. Walking into its box starts it{}.",
@@ -1625,6 +1640,7 @@ fn duplicate(ed: &mut Editor, play: &mut crate::play::Play) {
         Piece::Paint(p) => p.place.size[0],
         Piece::Talk(_) => 2.0,
         Piece::Spawner(x) => x.place.size[0],
+        Piece::Shop(x) => x.place.size[0],
     };
     {
         let place = piece.place_mut();
@@ -1936,7 +1952,7 @@ pub(crate) fn add_thing(ed: &mut Editor, play: &mut crate::play::Play, camera: &
     }
     let id = ed.edits.next_id();
     ed.change(play, |e| {
-        e.pieces.insert(id, Piece::Added(Added { thing, place, hidden: false, walks: None, emerge: None, own: false, fight: Default::default(), solid: neopets_sim::level_edit::Collide::Own }));
+        e.pieces.insert(id, Piece::Added(Added { thing, place, hidden: false, walks: None, emerge: None, own: false, fight: Default::default(), sale: None, solid: neopets_sim::level_edit::Collide::Own }));
     });
     ed.pick_only(Sel::Piece(id));
     ed.say(format!("{name} added ({id})"));
@@ -2548,7 +2564,7 @@ fn chain_text(edits: &neopets_sim::level_edit::Edits, id: u32, after: Option<u32
 }
 
 /// What sets an event off, in the order the Inspector's button steps through them.
-pub(crate) const TRIGGERS: [&str; 12] = ["Walk in (box)", "Walk in (cylinder)", "Talk to", "Talk to townsfolk", "Pick up", "Defeat", "Chest locked", "Enter world", "Tests come true", "Timer runs out", "Breakable broken", "Wave cleared"];
+pub(crate) const TRIGGERS: [&str; 13] = ["Walk in (box)", "Walk in (cylinder)", "Talk to", "Talk to townsfolk", "Pick up", "Defeat", "Chest locked", "Enter world", "Tests come true", "Timer runs out", "Breakable broken", "Wave cleared", "Something bought"];
 
 /// The trigger button's position for an event.
 pub(crate) fn trigger_index(e: &Event) -> usize {
@@ -2565,6 +2581,7 @@ pub(crate) fn trigger_index(e: &Event) -> usize {
         Trigger::Timer(_) => 9,
         Trigger::Broken(_) => 10,
         Trigger::Cleared { .. } => 11,
+        Trigger::Bought(_) => 12,
     }
 }
 
@@ -2594,6 +2611,8 @@ pub(crate) fn set_trigger(ed: &Editor, e: &mut Event, k: usize) {
         10 => Trigger::Broken(target.filter(|t| matches!(ed.edits.pieces.get(t), Some(Piece::Breakable(_)))).unwrap_or_else(|| last_breakable(ed))),
         // A wave cleared names the level's first spawner, any wave.
         11 => Trigger::Cleared { id: first_spawner(ed), wave: None },
+        // Something bought: anything, until a target is typed.
+        12 => Trigger::Bought(None),
         // The first timer the file starts, else "clock".
         _ => Trigger::Timer(
             ed.edits
@@ -2740,6 +2759,7 @@ pub(crate) enum DoKind {
     Fight,
     Break,
     Spawn,
+    Shop,
 }
 
 impl DoKind {
@@ -2779,6 +2799,7 @@ impl DoKind {
         DoKind::Fight,
         DoKind::Break,
         DoKind::Spawn,
+        DoKind::Shop,
     ];
 
     pub(crate) fn of(a: &EvAction) -> DoKind {
@@ -2818,6 +2839,7 @@ impl DoKind {
             EvAction::Fight(_) => DoKind::Fight,
             EvAction::Break(_) => DoKind::Break,
             EvAction::Spawn { .. } => DoKind::Spawn,
+            EvAction::Shop { .. } => DoKind::Shop,
         }
     }
 
@@ -2858,6 +2880,7 @@ impl DoKind {
             DoKind::Fight => "Fight",
             DoKind::Break => "Break",
             DoKind::Spawn => "Spawn",
+            DoKind::Shop => "Shop",
         }
     }
 
@@ -2942,7 +2965,26 @@ fn new_action(ed: &Editor, kind: DoKind) -> EvAction {
         DoKind::Fight => EvAction::Fight(ed.edits.pieces.iter().find(|(_, p)| matches!(p, Piece::Boss(_))).map_or(0, |(id, _)| *id)),
         DoKind::Break => EvAction::Break(first_breakable(ed)),
         DoKind::Spawn => EvAction::Spawn { id: first_spawner(ed), on: true },
+        DoKind::Shop => EvAction::Shop { id: first_shop(ed), on: true },
     }
+}
+
+/// The level's first shop's id (0 when it has none).
+pub(crate) fn first_shop(ed: &Editor) -> u32 {
+    ed.edits.pieces.iter().find(|(_, p)| matches!(p, Piece::Shop(_))).map_or(0, |(id, _)| *id)
+}
+
+/// The + menu's Shop (part 30): a shop's box ahead of the camera, open, its prices as set. Items added in it with
+/// a price are its stock.
+pub(crate) fn new_shop(ed: &mut Editor, play: &mut crate::play::Play, camera: &Transform) {
+    let (at, _) = spot_ahead(ed, play, camera, None);
+    let place = Place { at, turn: [0.0; 3], size: neopets_sim::level_edit::SHOP_SIZE };
+    let id = ed.edits.next_id();
+    ed.change(play, |e| {
+        e.pieces.insert(id, Piece::Shop(neopets_sim::level_edit::Shop { place, times: 1.0, keeper: None, off: false }));
+    });
+    ed.pick_only(Sel::Piece(id));
+    ed.say("A shop: add items in its box and give each a price (the Inspector's For sale)");
 }
 
 /// The level's first enemy spawner's id (0 when it has none).
@@ -3032,7 +3074,7 @@ pub(crate) fn action_field(a: &EvAction, second: bool) -> Option<(String, Typed)
         (EvAction::Move { id, .. }, false) => (id.to_string(), Count),
         (EvAction::Ride { path, .. }, false) => (path.to_string(), Count),
         (EvAction::Break(id), false) => (id.to_string(), Count),
-        (EvAction::Spawn { id, .. }, false) => (id.to_string(), Count),
+        (EvAction::Spawn { id, .. } | EvAction::Shop { id, .. }, false) => (id.to_string(), Count),
         (EvAction::Ride { seconds, up, look, .. }, true) => (format!("{seconds} up {up}{}", if *look { " look" } else { "" }), Words),
         (EvAction::Move { point, seconds, wait, .. }, true) => (format!("{point} {seconds}{}", if *wait { " wait" } else { "" }), Words),
         _ => return None,
@@ -3149,7 +3191,7 @@ pub(crate) fn set_action_field(a: &mut EvAction, second: bool, text: &str) -> Re
         (EvAction::Move { id, .. }, false) => *id = n(),
         (EvAction::Ride { path, .. }, false) => *path = n(),
         (EvAction::Break(id), false) => *id = n(),
-        (EvAction::Spawn { id, .. }, false) => *id = n(),
+        (EvAction::Spawn { id, .. } | EvAction::Shop { id, .. }, false) => *id = n(),
         // The seconds, then `up H` and `look` if wanted.
         (EvAction::Ride { seconds, up, look, .. }, true) => {
             let w: Vec<&str> = v.split_whitespace().collect();
@@ -3591,7 +3633,7 @@ fn piece_edges(p: &Piece, play: &crate::play::Play) -> Vec<(Vec3, Vec3)> {
             }
             v
         }
-        Piece::HazeZone(neopets_sim::level_edit::HazeZone { place: z, .. }) | Piece::Spawner(neopets_sim::level_edit::Spawner { place: z, .. }) => {
+        Piece::HazeZone(neopets_sim::level_edit::HazeZone { place: z, .. }) | Piece::Spawner(neopets_sim::level_edit::Spawner { place: z, .. }) | Piece::Shop(neopets_sim::level_edit::Shop { place: z, .. }) => {
             // Its box.
             let z = neopets_sim::level_edit::HazeZone { place: *z, haze: neopets_sim::level_edit::Haze::Off, fade: 0.0, hero: false };
             let [w, h, d] = z.place.size;
@@ -3946,6 +3988,7 @@ pub fn editor_mouse(
             ["lamp"] => new_lamp(&mut ed, play, cam_t),
             ["hazezone"] => new_haze_zone(&mut ed, play, cam_t),
             ["spawner"] => new_spawner(&mut ed, play, cam_t, &win),
+            ["shop"] => new_shop(&mut ed, play, cam_t),
             ["fall"] => new_fall(&mut ed, play, cam_t),
             // The picked lamp's, haze zone's or fall's settings, as the Inspector takes them typed.
             ["settings", rest @ ..] => {
@@ -4784,7 +4827,7 @@ pub fn editor_draw(ed: Res<Editor>, play: Option<Res<PlayState>>, mut gizmos: Gi
             Piece::Lamp(l) => Color::srgb_u8(l.colour[0], l.colour[1], l.colour[2]),
             Piece::HazeZone(_) => HAZE_COLOR,
             Piece::Fall(_) => WATER_COLOR,
-            Piece::Spawner(_) => GAME_COLOR,
+            Piece::Spawner(_) | Piece::Shop(_) => GAME_COLOR,
             _ => EVENT_COLOR,
         };
         for (a, b) in piece_edges(p, play) {

@@ -566,6 +566,19 @@ TEST_LEVELS = {
                      'event 5 when once if hp 4 > 0 do set seen 1\n'
                      'event 6 cleared 1 3 do go 91001 0',
               91001: 'name "Hall"\nstart at 0 0 0\nevent 1 enter do go 91000 0'},
+    # A shop of the user's (docs/EDITOR-ROADMAP.md part 30): two potions on its counter at twice their price, two of
+    # the first in stock, and a skeleton keeper; 100 NP on arriving and 100 more five seconds later.
+    'shop': {909: 'event 1 enter once ever do go 91000 0',
+             91000: 'name "Shop"\nstart at 0 0 0\n'
+                    'add 1 item 50 at 0 0 2 price 30 stock 2\n'
+                    'add 2 item 51 at 0 0 3.5 price 10\n'
+                    'add 3 character 754 0 at 6 0 6\n'
+                    'shop 4 times 2 keeper 3 at 0 0 2 size 6 4 6\n'
+                    'event 5 enter once do money 100; wait 5; money 100\n'
+                    'event 6 bought 1 do add first 1\n'
+                    'event 7 bought 4 do add any 1\n'
+                    'event 8 when once if value first = 2 do set sold 1\n'
+                    'event 9 pickup 1 do set picked 1'},
     # Four boxes off the grid for the editor's grid and arranging (docs/EDITOR-ROADMAP.md part 29).
     'grid': {91000: 'name "Grid"\nstart at 0 0 -12\n'
                     'solid 1 box at 0.3 0 0.4 size 2 2 2\nsolid 2 box at 4.2 0 1 size 2 2 2\n'
@@ -612,6 +625,26 @@ up
 measure say
 ''',
 }
+
+
+def shop_sells(out):
+    """Bought at the shop's price, refused without enough NeoPoints, bought again once more came, gone once its stock
+    of two was bought (the next potion then the pick), its bought events run, and nothing sold once the keeper fell."""
+    steps = [r'bought item 50 for 60 NP \(wallet 40\)', r'buy refused: need 20 more NP for item 50', r'bought item 50 for 60 NP \(wallet 80\)',
+             r'pick Some\(51\)', r'bought item 51 for 20 NP \(wallet 60\)', r'pick None']
+    at = 0
+    for p in steps:
+        m = re.compile(p).search(out, at)
+        if not m:
+            return f'no {p} after the one before'
+        at = m.end()
+    if re.search(r'bought item', out[at:]):
+        return 'something was bought after the keeper fell'
+    if re.search(r'EVENT 9 of 91000', out):
+        return 'the sold-out potion counted as picked up'
+    if len(re.findall(r'EVENT 6 of 91000', out)) != 2 or len(re.findall(r'EVENT 7 of 91000', out)) != 3 or not re.search(r'EVENT 8 of 91000', out):
+        return f"bought events: {re.findall(r'EVENT [678] of 91000', out)}"
+    return None
 
 
 def places_after(out, act):
@@ -985,6 +1018,7 @@ SCENARIOS = [
     ("1023: the racetrack's way in is the house's wooden door, with no flowers along its path and no signpost (reports 367, 368 and 377)", "this build's own Whinny races mod (play/race.rs; not in the original game)", 20, 1023, [], {'NEOPETS_WHINNY_RACES': '1', 'NEOPETS_TRACE_EDITS': '1'}, both(has(r'level edits of 1023: .*scenery near of 1066 3\b'), both(has(r'level edits of 1023: .*scenery piece of 1023 11\b'), lacks(r'level edits of 1023: .*scenery near of 934')))),
     # The racetrack is no disc world, so a trace can't start in it: the hero starts at the way in's door in Meridell
     # and Square takes him through.
+    ("a shop of the user's: potions bought at twice their price, refused without enough NeoPoints, a stock of two sold out, its bought events, and shut once its keeper fell (roadmap part 30)", "SPEC-0050 sections 3, 5 and 8 (the Buy prompt, the price multiplier, take or copy); the shop box, stock and keeper are this build's own level editor (docs/EDITOR-ROADMAP.md part 30)", 700, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'shop'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_BUY': '1', 'NEOPETS_TRACE_SQUARE': '200,260,460,520,640', 'NEOPETS_TRACE_KILL': '580', **STILL}, shop_sells),
     ("editor grid: drags with Snap on land on the grid, a quarter turn, several picked set at once, lined up, spaced out, copied in a row and measured (roadmap part 29)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 29; Unity's grid snapping and Align, not the game's)", 0, 91000, ['--level-script', 'grid'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'grid')}, grid_arranged),
     ("racetrack: a white finish line crosses the track, and every rock is a whole boulder (reports 369, 370 and 371)", "this build's own Whinny races mod (play/race.rs; not in the original game)", 600, 1023, ['--start', '279,323.8,40'], {'NEOPETS_WHINNY_RACES': '1', 'NEOPETS_TRACE_EDITS': '1', 'NEOPETS_TRACE_SQUARE': '120,180,240', **STILL}, both(has(r'level edits of 92000: .*path snow 1\b'), both(has(r'level edits of 92000: .*scenery near of 934 \d{3}'), lacks(r'level edits of 92000: .*scenery piece of')))),
 ]

@@ -148,6 +148,56 @@ pub struct Added {
     pub own: bool,
     /// What a character drops and keeps when it is defeated (part 28).
     pub fight: Fight,
+    /// An item for sale (part 30): its price, and how many can be bought.
+    pub sale: Option<Sale>,
+}
+
+/// An added item for sale (docs/EDITOR-ROADMAP.md part 30): the words `price P` (or `price never`, the game's
+/// never-affordable price) and `stock N` on an item's line. It is one of the game's own shop items (SPEC-0050
+/// section 3: a world item with flag byte 1, its price the record's fixed count): the hero buys it at the Buy prompt
+/// by the game's rules (the price against the wallet and its messages, the carry limit, equipment, stat-up items and
+/// maps taken from the counter, the rest copied so it can be bought again). `stock` is this build's own: once that
+/// many are bought in the saved game it is gone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Sale {
+    pub price: i16,
+    pub stock: Option<u32>,
+}
+
+/// The prices an item may have (the disc's shops ask 20 to 10,000), the never-affordable price (SPEC-0050 section
+/// 3, shown as "Exorbitant!") and how many a stock may hold.
+pub const SALE_PRICES: (i16, i16) = (0, 10_000);
+pub const SALE_NEVER: i16 = 0x7FFF;
+pub const SALE_STOCK: (u32, u32) = (1, 99);
+
+/// A shop (docs/EDITOR-ROADMAP.md part 30; this build's own grouping of the game's shop items): the added items for
+/// sale standing in its area (a box, `at` its bottom's middle) are its stock. `times F` multiplies their prices as
+/// the game's price multiplier does (SPEC-0050 section 5: the price times F, cut to a whole number, at most 32767);
+/// `keeper ID` names an added character the shop needs: while it is defeated, hidden or gone nothing in the shop can
+/// be bought; `off` shuts it until a `shop ID` action opens it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Shop {
+    pub place: Place,
+    pub times: f32,
+    pub keeper: Option<u32>,
+    pub off: bool,
+}
+
+pub const SHOP_TIMES: (f32, f32) = (0.1, 10.0);
+pub const SHOP_SIZE: [f32; 3] = [8.0, 4.0, 8.0];
+
+impl Shop {
+    /// Whether a world point is inside its area.
+    pub fn contains(&self, p: Vec3) -> bool {
+        let l = self.place.local(p);
+        let [w, h, d] = self.place.size;
+        l[0].abs() <= w * 0.5 && (-EVENT_FLOOR_SLACK..=h).contains(&l[1]) && l[2].abs() <= d * 0.5
+    }
+
+    /// A price in this shop.
+    pub fn price(&self, price: i16) -> i16 {
+        if price == SALE_NEVER || self.times == 1.0 { price } else { ((price as f32 * self.times) as i32).clamp(0, 32767) as i16 }
+    }
 }
 
 /// An enemy's drops, alarm group and kill memory (docs/EDITOR-ROADMAP.md part 28): the words `drop ITEM [CHANCE]`
@@ -358,6 +408,8 @@ pub enum Trigger {
     Broken(u32),
     /// A spawner's wave is all defeated: any wave, or (`wave`) that one, from 1.
     Cleared { id: u32, wave: Option<u32> },
+    /// Something is bought (part 30): anything, or that added item, or anything from that shop.
+    Bought(Option<u32>),
 }
 
 /// How often an event runs.
@@ -533,6 +585,8 @@ pub enum Action {
     Break(u32),
     /// A spawner starts (as when the hero walks in), or (`on` false) stops bringing more.
     Spawn { id: u32, on: bool },
+    /// A shop opens, or (`on` false) shuts: nothing in it can be bought.
+    Shop { id: u32, on: bool },
 }
 
 /// How high a `ride` camera goes above its path when the file doesn't say.
@@ -730,6 +784,7 @@ pub enum Piece {
     Paint(Paint),
     Talk(Talk),
     Spawner(Spawner),
+    Shop(Shop),
 }
 
 impl Piece {
@@ -756,6 +811,7 @@ impl Piece {
             Piece::Paint(x) => &x.place,
             Piece::Talk(x) => &x.place,
             Piece::Spawner(x) => &x.place,
+            Piece::Shop(x) => &x.place,
         }
     }
 
@@ -781,6 +837,7 @@ impl Piece {
             Piece::Paint(x) => &mut x.place,
             Piece::Talk(x) => &mut x.place,
             Piece::Spawner(x) => &mut x.place,
+            Piece::Shop(x) => &mut x.place,
         }
     }
 }
@@ -1270,6 +1327,77 @@ pub fn fight_text(f: &Fight) -> String {
     s
 }
 
+/// An item's `price P|never [stock N]` (part 30), if its line has one.
+fn read_sale(c: &mut Cursor) -> Result<Option<Sale>, String> {
+    match c.peek_bare() {
+        Some("price") => c.at += 1,
+        Some("stock") => return Err("stock comes after a price: price P stock N".into()),
+        _ => return Ok(None),
+    }
+    let price = if c.peek_bare() == Some("never") {
+        c.at += 1;
+        SALE_NEVER
+    } else {
+        let p: i32 = c.number("the price")?;
+        if !(i32::from(SALE_PRICES.0)..=i32::from(SALE_PRICES.1)).contains(&p) {
+            return Err(format!("a price is {} to {} NeoPoints, or never", SALE_PRICES.0, SALE_PRICES.1));
+        }
+        p as i16
+    };
+    let mut stock = None;
+    if c.peek_bare() == Some("stock") {
+        c.at += 1;
+        let n = c.number("how many can be bought")?;
+        if !(SALE_STOCK.0..=SALE_STOCK.1).contains(&n) {
+            return Err(format!("a stock is {} to {}", SALE_STOCK.0, SALE_STOCK.1));
+        }
+        stock = Some(n);
+    }
+    Ok(Some(Sale { price, stock }))
+}
+
+/// The words `read_sale` reads, after a space (none when not for sale).
+pub fn sale_text(s: &Option<Sale>) -> String {
+    let Some(s) = s else { return String::new() };
+    let mut t = if s.price == SALE_NEVER { " price never".to_string() } else { format!(" price {}", s.price) };
+    if let Some(n) = s.stock {
+        let _ = write!(t, " stock {n}");
+    }
+    t
+}
+
+/// `[times F] [keeper ID] [off]`, then the place (its area: 8 by 4 by 8 if no size is given).
+fn read_shop(c: &mut Cursor) -> Result<Shop, String> {
+    let mut x = Shop { place: Place::default(), times: 1.0, keeper: None, off: false };
+    loop {
+        match c.peek_bare() {
+            Some("times") => {
+                c.at += 1;
+                x.times = c.float("what the prices are multiplied by")?;
+                if !(SHOP_TIMES.0..=SHOP_TIMES.1).contains(&x.times) {
+                    return Err(format!("a shop's prices are multiplied by {} to {}", SHOP_TIMES.0, SHOP_TIMES.1));
+                }
+            }
+            Some("keeper") => {
+                c.at += 1;
+                x.keeper = Some(c.number("the keeper's id")?);
+            }
+            Some("off") => {
+                c.at += 1;
+                x.off = true;
+            }
+            _ => break,
+        }
+    }
+    let sized = c.words[c.at..].iter().any(|w| matches!(w, Word::Bare(b) if b == "size"));
+    x.place = c.place()?;
+    if !sized {
+        x.place.size = SHOP_SIZE;
+    }
+    c.end()?;
+    Ok(x)
+}
+
 /// `character REGION ORDINAL [count N] [alive M] [every S] [waves W] [rest S] [off]`, the fight words, then the place
 /// (its area: 10 by 4 by 10 if no size is given).
 fn read_spawner(c: &mut Cursor) -> Result<Spawner, String> {
@@ -1411,8 +1539,20 @@ pub fn look_settings(p: &Piece) -> Option<String> {
             }
             s.push_str(&fight_text(&x.fight));
         }
-        // An added character's: what it drops and keeps when it falls (part 28).
+        // An added character's: what it drops and keeps when it falls (part 28); an item's: its price (part 30).
         Piece::Added(a) if matches!(a.thing, Thing::Character { .. }) => s.push_str(&fight_text(&a.fight)),
+        Piece::Added(a) if matches!(a.thing, Thing::Item { .. }) => s.push_str(&sale_text(&a.sale)),
+        Piece::Shop(x) => {
+            if x.times != 1.0 {
+                let _ = write!(s, " times {}", x.times);
+            }
+            if let Some(k) = x.keeper {
+                let _ = write!(s, " keeper {k}");
+            }
+            if x.off {
+                s.push_str(" off");
+            }
+        }
         Piece::Fall(f) => {
             if let Some(p) = f.look {
                 let _ = write!(s, " look {p}");
@@ -1442,6 +1582,12 @@ pub fn with_look_settings(p: &Piece, text: &str) -> Result<Piece, String> {
             c.end()?;
             Piece::Added(Added { fight, ..a.clone() })
         }
+        Piece::Added(a) if matches!(a.thing, Thing::Item { .. }) => {
+            let sale = read_sale(&mut c)?;
+            c.end()?;
+            Piece::Added(Added { sale, ..a.clone() })
+        }
+        Piece::Shop(_) => Piece::Shop(read_shop(&mut c)?),
         _ => return Err("this piece has no such settings".into()),
     };
     *out.place_mut() = p.place();
@@ -1769,6 +1915,7 @@ impl Edits {
                         s.push_str(" own");
                     }
                     s.push_str(&fight_text(&a.fight));
+                    s.push_str(&sale_text(&a.sale));
                     if a.hidden {
                         s.push_str(" hide");
                     }
@@ -1937,7 +2084,7 @@ impl Edits {
                     }
                     s.push_str(&place_text(&k.place, false));
                 }
-                Piece::Lamp(_) | Piece::HazeZone(_) | Piece::Fall(_) | Piece::Spawner(_) => {
+                Piece::Lamp(_) | Piece::HazeZone(_) | Piece::Fall(_) | Piece::Spawner(_) | Piece::Shop(_) => {
                     let _ = write!(s, "{} {id}", piece_word(piece));
                     if let Some(t) = look_settings(piece).filter(|t| !t.is_empty()) {
                         let _ = write!(s, " {t}");
@@ -1985,6 +2132,8 @@ fn trigger_text(t: &Trigger) -> String {
         Trigger::Broken(id) => format!("broken {id}"),
         Trigger::Cleared { id, wave: None } => format!("cleared {id}"),
         Trigger::Cleared { id, wave: Some(w) } => format!("cleared {id} {w}"),
+        Trigger::Bought(None) => "bought".to_string(),
+        Trigger::Bought(Some(id)) => format!("bought {id}"),
     }
 }
 
@@ -2057,6 +2206,8 @@ pub fn action_text(a: &Action) -> String {
         Action::Break(id) => format!("break {id}"),
         Action::Spawn { id, on: true } => format!("spawn {id}"),
         Action::Spawn { id, on: false } => format!("spawn {id} off"),
+        Action::Shop { id, on: true } => format!("shop {id}"),
+        Action::Shop { id, on: false } => format!("shop {id} off"),
     }
 }
 
@@ -2378,7 +2529,7 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
             }
             t.nodes.insert(n, node);
         }
-        "add" | "solid" | "event" | "point" | "path" | "savepoint" | "door" | "chest" | "breakable" | "hill" | "water" | "camera" | "cut" | "boss" | "lamp" | "hazezone" | "fall" | "paint" | "talk" | "spawner" => {
+        "add" | "solid" | "event" | "point" | "path" | "savepoint" | "door" | "chest" | "breakable" | "hill" | "water" | "camera" | "cut" | "boss" | "lamp" | "hazezone" | "fall" | "paint" | "talk" | "spawner" | "shop" => {
             let id: u32 = c.number("the id")?;
             if id == 0 {
                 return Err("ids start at 1".into());
@@ -2452,12 +2603,16 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                     if fight != Fight::default() && !matches!(thing, Thing::Character { .. }) {
                         return Err("only a character drops things, has an alarm group or stays defeated".into());
                     }
+                    let sale = read_sale(&mut c)?;
+                    if sale.is_some() && !matches!(thing, Thing::Item { .. }) {
+                        return Err("only an item is for sale (price P)".into());
+                    }
                     let hidden = c.peek_bare() == Some("hide");
                     if hidden {
                         c.at += 1;
                     }
                     c.end()?;
-                    Piece::Added(Added { thing, place, hidden, walks, emerge, solid, own, fight })
+                    Piece::Added(Added { thing, place, hidden, walks, emerge, solid, own, fight, sale })
                 }
                 "path" => {
                     let w = c.bare("a path's look")?;
@@ -2692,6 +2847,7 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                 "lamp" => Piece::Lamp(read_lamp(&mut c)?),
                 "hazezone" => Piece::HazeZone(read_haze_zone(&mut c)?),
                 "spawner" => Piece::Spawner(read_spawner(&mut c)?),
+                "shop" => Piece::Shop(read_shop(&mut c)?),
                 "fall" => Piece::Fall(read_fall(&mut c)?),
                 "camera" => {
                     let mut fov = CAMERA_FOV;
@@ -2795,8 +2951,19 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                             };
                             (Trigger::Cleared { id, wave }, Shape::Box)
                         }
+                        Some("bought") => {
+                            c.at += 1;
+                            let what = match c.peek_bare().map(str::parse::<u32>) {
+                                Some(Ok(t)) => {
+                                    c.at += 1;
+                                    Some(t)
+                                }
+                                _ => None,
+                            };
+                            (Trigger::Bought(what), Shape::Box)
+                        }
                         _ => {
-                            let shape = c.shape().map_err(|_| "an event is a box, cylinder, talk, pickup, defeat, locked, broken, cleared, enter, when or timer".to_string())?;
+                            let shape = c.shape().map_err(|_| "an event is a box, cylinder, talk, pickup, defeat, locked, broken, cleared, bought, enter, when or timer".to_string())?;
                             if shape == Shape::Ramp {
                                 return Err("an event area is a box or a cylinder".into());
                             }
@@ -3154,6 +3321,16 @@ fn read_action(c: &mut Cursor) -> Result<Action, String> {
                 true
             };
             Ok(Action::Spawn { id, on })
+        }
+        "shop" => {
+            let id = c.number("the shop's id")?;
+            let on = if c.peek_bare() == Some("off") {
+                c.at += 1;
+                false
+            } else {
+                true
+            };
+            Ok(Action::Shop { id, on })
         }
         w => Err(format!("\"{w}\" isn't an action")),
     }
@@ -3653,6 +3830,8 @@ pub enum Happening {
     Broken(u32),
     /// A spawner's wave (from 1) was all defeated.
     Cleared(u32, u32),
+    /// An added item was bought, from that shop if one holds it.
+    Bought { item: u32, shop: Option<u32> },
 }
 
 /// The events of one world in play. An area event runs when the hero walks in (not again until he has left and
@@ -3709,6 +3888,7 @@ impl EventRun {
                 Trigger::Timer(ref n) => happened.iter().any(|h| matches!(h, Happening::Timer(m) if m == n)) && !spent && ok(id, e),
                 Trigger::Broken(t) => happened.contains(&Happening::Broken(t)) && !spent && ok(id, e),
                 Trigger::Cleared { id: t, wave } => happened.iter().any(|h| matches!(h, Happening::Cleared(s, w) if *s == t && wave.is_none_or(|x| x == *w))) && !spent && ok(id, e),
+                Trigger::Bought(t) => happened.iter().any(|h| matches!(h, Happening::Bought { item, shop } if t.is_none_or(|t| t == *item || Some(t) == *shop))) && !spent && ok(id, e),
                 Trigger::Enter => !self.started && !spent && ok(id, e),
                 Trigger::When => {
                     if !ok(id, e) {
@@ -3764,6 +3944,8 @@ pub struct Progress {
     pub world: Option<(u32, Vec3, f32)>,
     /// The `stays` characters defeated and the `stays` spawners cleared, as (world, id) (part 28).
     pub dead: std::collections::BTreeSet<(u32, u32)>,
+    /// How many of each item with a stock have been bought, by (world, id) (part 30).
+    pub sold: BTreeMap<(u32, u32), u32>,
 }
 
 /// The first line of a progress file.
@@ -3771,7 +3953,7 @@ pub const PROGRESS_HEADER: &str = "neo-rs progress 1";
 
 impl Progress {
     pub fn is_empty(&self) -> bool {
-        self.values.is_empty() && self.quests.is_empty() && self.ran.is_empty() && self.world.is_none() && self.dead.is_empty()
+        self.values.is_empty() && self.quests.is_empty() && self.ran.is_empty() && self.world.is_none() && self.dead.is_empty() && self.sold.is_empty()
     }
 
     pub fn value(&self, name: &str) -> i32 {
@@ -3826,6 +4008,9 @@ impl Progress {
         for (pack, id) in &self.dead {
             let _ = writeln!(s, "dead {pack} {id}");
         }
+        for ((pack, id), n) in &self.sold {
+            let _ = writeln!(s, "sold {pack} {id} {n}");
+        }
         if let Some((pack, at, yaw)) = self.world {
             let _ = writeln!(s, "world {pack} at {} {} {} turn {yaw}", at[0], at[1], at[2]);
         }
@@ -3854,6 +4039,10 @@ impl Progress {
             }
             "dead" => {
                 self.dead.insert((c.number("the world")?, c.number("the character or spawner")?));
+            }
+            "sold" => {
+                let key = (c.number("the world")?, c.number("the item")?);
+                self.sold.insert(key, c.number("how many were bought")?);
             }
             "world" => {
                 let pack = c.number("the world")?;
@@ -3999,7 +4188,7 @@ pub fn push_out_sideways(p: &mut Vec3, boxes: &[BoxShape], r: f32, height: f32) 
 pub const USER_FLOOR_HALF: f32 = 600.0;
 
 /// The words that start a piece's line (`KIND ID ...`).
-pub const PIECE_WORDS: &[&str] = &["add", "solid", "event", "point", "path", "savepoint", "door", "chest", "breakable", "hill", "water", "camera", "cut", "boss", "lamp", "hazezone", "fall", "paint", "talk", "spawner"];
+pub const PIECE_WORDS: &[&str] = &["add", "solid", "event", "point", "path", "savepoint", "door", "chest", "breakable", "hill", "water", "camera", "cut", "boss", "lamp", "hazezone", "fall", "paint", "talk", "spawner", "shop"];
 
 /// A problem `check` finds in a level's file: an error (the line can't be read, or the level won't work as written)
 /// or a warning (it works, but likely not as meant).
@@ -4058,6 +4247,7 @@ pub fn piece_word(p: &Piece) -> &'static str {
         Piece::Paint(_) => "paint",
         Piece::Talk(_) => "talk",
         Piece::Spawner(_) => "spawner",
+        Piece::Shop(_) => "shop",
     }
 }
 
@@ -4202,6 +4392,13 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
             Trigger::Cleared { id: t, wave: Some(w) } if matches!(edits.pieces.get(&t), Some(Piece::Spawner(x)) if w > x.waves) => {
                 warn(&mut out, id, format!("event {id} waits for wave {w} of spawner {t}, which has only {} (waves N on its line)", match edits.pieces.get(&t) { Some(Piece::Spawner(x)) => x.waves, _ => 0 }))
             }
+            Trigger::Bought(Some(t)) if !is(t, &["shop"]) && !matches!(edits.pieces.get(&t), Some(Piece::Added(a)) if a.sale.is_some()) => {
+                if is(t, &["item"]) {
+                    err(&mut out, id, format!("event {id} waits for item {t} to be bought, but it has no price (price P on its line), so it is picked up, not bought"))
+                } else {
+                    err(&mut out, id, format!("event {id} waits for {t} to be bought, but {} (bought names an added item for sale or a shop)", what(t)))
+                }
+            }
             Trigger::Locked(t) if !matches!(edits.pieces.get(&t), Some(Piece::Chest(c)) if c.key > 0) => {
                 warn(&mut out, id, format!("event {id} waits for chest {t} to be locked, but the chest has no key (add `key ITEM` to its line)"))
             }
@@ -4257,6 +4454,7 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
                     err(&mut out, id, format!("event {id} breaks {t}, but {} (break names an added breakable)", what(*t)))
                 }
                 Action::Spawn { id: t, .. } if !is(*t, &["spawner"]) => err(&mut out, id, format!("event {id} starts or stops spawner {t}, but {} (spawn names a spawner)", what(*t))),
+                Action::Shop { id: t, .. } if !is(*t, &["shop"]) => err(&mut out, id, format!("event {id} opens or shuts shop {t}, but {} (shop names a shop line)", what(*t))),
                 Action::Camera { id: c, .. } | Action::Glide { id: c, .. } if !is(*c, &["camera"]) => {
                     err(&mut out, id, format!("event {id} uses camera {c}, but {} (add a camera line: camera {c} at X Y Z turn YAW PITCH 0)", what(*c)))
                 }
@@ -4340,6 +4538,14 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
             }
             Piece::Boss(b) if b.near == 0.0 && !events.iter().any(|(_, e)| e.actions.contains(&Action::Fight(id))) => {
                 warn(&mut out, id, format!("boss {id} starts only by a fight action (near 0), and no event has fight {id}"))
+            }
+            Piece::Shop(x) => {
+                if let Some(k) = x.keeper.filter(|&k| !is(k, &["character"])) {
+                    err(&mut out, id, format!("shop {id}'s keeper is {k}, but {} (keeper names an added character)", what(k)));
+                }
+                if !edits.pieces.values().any(|p| matches!(p, Piece::Added(a) if a.sale.is_some() && x.contains(a.place.at))) {
+                    warn(&mut out, id, format!("shop {id} has no item for sale in its area (add an item with price P inside it)"));
+                }
             }
             Piece::Hill(_) if !user_world => warn(&mut out, id, format!("hill {id} is in a world of the disc; only the user's worlds' ground has hills (it is kept but not made)")),
             Piece::Hill(_) | Piece::Paint(_) if based => {
@@ -4454,6 +4660,72 @@ event 8 enter do fight 1
             assert!(!errors.is_empty(), "{bad}");
         }
         assert_eq!(piece_word(&Piece::Boss(Boss { fight: 0, place: Place::default(), near: 0.0, back: None, kit: false, hidden: false })), "boss");
+    }
+
+    #[test]
+    fn shops_prices_and_what_was_sold_read_write_and_check() {
+        let text = "neo-rs level 1
+add 1 item 50 at 0 0 1 price 30 stock 2
+add 2 item 98 at 1 0 1 price never hide
+add 3 character 1101 2 at 0 0 3
+shop 4 times 2.5 keeper 3 at 0 0 0
+shop 5 off at 0 0 40 size 2 2 2
+event 6 bought 1 do shop 4 off
+event 7 bought do shop 5
+";
+        let (edits, errors) = Edits::parse(text);
+        assert!(errors.is_empty(), "{errors:?}");
+        let Some(Piece::Added(a)) = edits.pieces.get(&1) else { panic!() };
+        assert_eq!(a.sale, Some(Sale { price: 30, stock: Some(2) }));
+        let Some(Piece::Added(b)) = edits.pieces.get(&2) else { panic!() };
+        assert_eq!(b.sale, Some(Sale { price: SALE_NEVER, stock: None }));
+        let Some(Piece::Shop(x)) = edits.pieces.get(&4) else { panic!() };
+        assert_eq!((x.times, x.keeper, x.off, x.place.size), (2.5, Some(3), false, SHOP_SIZE));
+        assert!(x.contains([0.0, 0.0, 1.0]) && !x.contains([0.0, 0.0, 5.0]));
+        assert_eq!((x.price(30), x.price(SALE_NEVER), x.price(20000)), (75, SALE_NEVER, 32767));
+        let Some(Piece::Event(e)) = edits.pieces.get(&6) else { panic!() };
+        assert_eq!((e.trigger.clone(), e.actions.clone()), (Trigger::Bought(Some(1)), vec![Action::Shop { id: 4, on: false }]));
+        let w = edits.write();
+        for line in ["add 1 item 50 at 0 0 1 price 30 stock 2\n", "add 2 item 98 at 1 0 1 price never hide\n", "shop 4 times 2.5 keeper 3 size 8 4 8\n", "shop 5 off at 0 0 40 size 2 2 2\n", "event 6 bought 1 do shop 4 off\n", "event 7 bought do shop 5\n"] {
+            assert!(w.contains(line), "{line} in {w}");
+        }
+        assert_eq!(Edits::parse(&w).0, edits);
+        // The Inspector's settings.
+        assert_eq!(look_settings(&edits.pieces[&1]).as_deref(), Some("price 30 stock 2"));
+        assert_eq!(look_settings(&edits.pieces[&4]).as_deref(), Some("times 2.5 keeper 3"));
+        let q = with_look_settings(&edits.pieces[&1], "price 5").unwrap();
+        assert!(matches!(&q, Piece::Added(z) if z.sale == Some(Sale { price: 5, stock: None }) && z.place == a.place));
+        assert!(with_look_settings(&edits.pieces[&1], "stock 3").is_err());
+        // The events: anything bought, an item, or anything from a shop.
+        let bought = |item, shop| Happening::Bought { item, shop };
+        let any = Trigger::Bought(None);
+        let fits = |t: &Trigger, h: Happening| matches!((t, &h), (Trigger::Bought(w), Happening::Bought { item, shop }) if w.is_none_or(|w| w == *item || Some(w) == *shop));
+        assert!(fits(&any, bought(9, None)) && fits(&Trigger::Bought(Some(4)), bought(1, Some(4))) && !fits(&Trigger::Bought(Some(4)), bought(1, Some(5))));
+        // What was sold is kept with the saved game.
+        let mut p = Progress::default();
+        p.sold.insert((91000, 1), 2);
+        assert!(!p.is_empty());
+        let mut s = String::new();
+        p.write_into(&mut s);
+        assert_eq!(s, "sold 91000 1 2\n");
+        // The checker.
+        let (_, problems) = check("neo-rs level 1
+add 1 item 50 at 0 0 1
+add 2 model 909 1 at 0 0 0
+shop 3 keeper 2 at 0 0 30
+event 4 bought 1 do heal
+event 5 bought 2 do shop 2
+", 91000, true);
+        let said = |w: &str| problems.iter().any(|p| p.message.contains(w));
+        assert!(said("it has no price"), "{problems:?}");
+        assert!(said("bought names an added item for sale or a shop"), "{problems:?}");
+        assert!(said("shop names a shop line"), "{problems:?}");
+        assert!(said("keeper names an added character"), "{problems:?}");
+        assert!(said("shop 3 has no item for sale"), "{problems:?}");
+        for bad in ["add 1 item 50 price -1", "add 1 item 50 price 10001", "add 1 item 50 price 5 stock 0", "add 1 item 50 stock 3", "add 1 character 1 1 price 5", "shop 1 times 0", "shop 1 keeper", "event 1 enter do shop"] {
+            let (_, errors) = Edits::parse(&format!("neo-rs level 1\n{bad}\n"));
+            assert!(!errors.is_empty(), "{bad}");
+        }
     }
 
     #[test]
@@ -4635,7 +4907,7 @@ cut 4 at 900 0 900 size 2 2 2
             let w = line.split_whitespace().next().unwrap_or("");
             assert!(has(w), "the guide has no `{w}`");
         }
-        for w in ["boss", "kit", "cut", "emerge", "box", "cylinder", "talk", "talk town", "pickup", "defeat", "locked", "broken", "enter", "when", "timer", "flag", "value", "item", "money", "quest", "once", "after", "camera own", "camera off", "walks", "solid box", "solid off", "invisible", "loop", "key", "base", "own", "node", "ask", "then", "emote", "hero", "town", "spawner", "cleared", "alive", "hp", "drop", "alarm", "stays", "waves", "rest", "every"] {
+        for w in ["boss", "kit", "cut", "emerge", "box", "cylinder", "talk", "talk town", "pickup", "defeat", "locked", "broken", "enter", "when", "timer", "flag", "value", "item", "money", "quest", "once", "after", "camera own", "camera off", "walks", "solid box", "solid off", "invisible", "loop", "key", "base", "own", "node", "ask", "then", "emote", "hero", "town", "spawner", "cleared", "alive", "hp", "drop", "alarm", "stays", "waves", "rest", "every", "shop", "price", "stock", "keeper", "times", "bought"] {
             assert!(has(w), "the guide has no `{w}`");
         }
         // Each kind of action once, read back: a new kind has to be numbered here (the match has them all), then
@@ -4676,6 +4948,7 @@ cut 4 at 900 0 900 size 2 2 2
             Action::Fight(_) => 32,
             Action::Break(_) => 33,
             Action::Spawn { .. } => 34,
+            Action::Shop { .. } => 35,
         };
         let examples = [
             "warp 909 0", "go 909 0", "text \"a\"", "say \"a\" \"b\"", "show 1", "hide 1", "flag 1 on", "set a 1", "add a 1", "give 1 1", "take 1 1",
@@ -4684,6 +4957,7 @@ cut 4 at 900 0 900 size 2 2 2
             "fight 1",
             "break 2",
             "spawn 3 off",
+            "shop 4 off",
         ];
         let mut seen = std::collections::BTreeSet::new();
         for e in examples {
@@ -5070,7 +5344,7 @@ add 4 scenery 934 near 1 2 5 at 0 0 0 solid box
                 place: Place { at: [1.0, 2.0, 3.0], turn: [0.0; 3], size: [2.0; 3] },
                 hidden: false,
                 walks: None,
-                emerge: None, own: false, fight: Default::default(),
+                emerge: None, own: false, fight: Default::default(), sale: None,
                 solid: Collide::Own
             })
         );
@@ -5085,7 +5359,7 @@ add 4 scenery 934 near 1 2 5 at 0 0 0 solid box
             ev.actions,
             vec![Action::Show(2), Action::Flag { flag: 300, on: true }, Action::Text("Look out!\nRun.".into())]
         );
-        assert_eq!(e.pieces[&5], Piece::Added(Added { emerge: None, own: false, fight: Default::default(), thing: Thing::Item { id: 98 }, place: Place { at: [1.0, 0.0, 1.0], ..Place::default() }, hidden: false, walks: None, solid: Collide::Own }));
+        assert_eq!(e.pieces[&5], Piece::Added(Added { emerge: None, own: false, fight: Default::default(), sale: None, thing: Thing::Item { id: 98 }, place: Place { at: [1.0, 0.0, 1.0], ..Place::default() }, hidden: false, walks: None, solid: Collide::Own }));
         assert_eq!(e.pieces[&7], Piece::Save(SavePoint { place: Place { at: [3.0, 0.0, 3.0], ..Place::default() } }));
         assert_eq!(
             e.pieces[&8],

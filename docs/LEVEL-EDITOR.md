@@ -699,7 +699,31 @@ names a piece. `music KEY` (a user's world) is a disc world's music record's key
    copies, a measurement), pictures of the grid, the Arrange section, `--` fields and a measured line. Not verified:
    the buttons and keys pressed by hand; the settings file written by the buttons (scripts skip it); the grid at
    large steps far from the picked thing.
-30. **Later:** the roadmap's parts 30 to 58 (approved 2026-12-09) are in docs/EDITOR-ROADMAP.md.
+30. **Shops** (roadmap part 30, built 2026-12-09; the selling is the game's own, SPEC-0050; the shop box, stock and
+   keeper are this build's own).
+   - **Items for sale:** `price P|never [stock N]` on an added item's line. It is one of the game's shop items (a
+     world item with flag byte 1, its price the record's fixed count): it isn't picked up by walking into it; facing
+     it within 4 shows the game's "Buy NAME" prompt with the price over the wallet, and Square buys it by the game's
+     rules (not enough NeoPoints: "I need another N$!"; `never`: "I could never afford that!"; the carry limit;
+     equipment, stat-up items and maps taken from the counter, the rest left to be bought again). `stock N`: once N
+     are bought in the saved game it is gone (kept in the progress file as `sold WORLD ID N`).
+   - **The shop:** `shop ID [times F] [keeper ID] [off] at ... size ...` (8 by 4 by 8 when no size is given): the
+     items for sale in its box are its stock; `times` multiplies their prices as the game's price multiplier does
+     (cut to a whole number, at most 32767); while its `keeper` (an added character) is down or hidden, or it is
+     `off`, there is no Buy prompt. The trigger `bought [ID]` (anything, an item for sale, or anything from a shop)
+     and the action `shop ID [off]`.
+   - **The editor:** the + menu's Shop; the Inspector's Shop settings (typed) and an item's For sale settings
+     (empty: not for sale); "Something bought" on the trigger button and the action Shop (opens or shuts).
+   - **The checker:** `bought` names an item for sale or a shop (an item with no price is an error: it is picked
+     up, not bought), `shop` a shop, a keeper an added character; a shop with nothing for sale in its box is a
+     warning.
+   Verified: unit tests (the lines, the settings, the events' matching, the progress lines, the checker; the
+   multiplier's arithmetic), scripts/scenarios.py "a shop of the user's" (two buys at twice the price, a refusal
+   for want of 20 NeoPoints, the stock of two sold out without counting as a pickup, the next potion then up for
+   sale, the bought events, and no Buy prompt once the keeper fell), pictures of the shop and an item's For sale
+   settings in the editor and the Buy prompt with its price caption in play. Not verified: equipment or a map
+   bought from a user's shop (the take rule); the stock kept through a real save; `times` with prices over 32767.
+31. **Later:** the roadmap's parts 31 to 58 (approved 2026-12-09) are in docs/EDITOR-ROADMAP.md.
 
 ## Toward the whole game
 

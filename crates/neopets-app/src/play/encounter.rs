@@ -222,7 +222,7 @@ impl Play {
     }
 
     /// An added character of the current world while it stands.
-    fn added_standing(&self, id: u32) -> Option<&Character> {
+    pub(super) fn added_standing(&self, id: u32) -> Option<&Character> {
         match self.added_here.get(&(self.world.pack, id)) {
             Some(AddedState::Here(_, h, _)) => self.characters.iter().find(|c| c.id == *h && !Self::has_fallen(c)),
             _ => None,

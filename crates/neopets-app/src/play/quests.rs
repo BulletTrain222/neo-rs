@@ -274,6 +274,14 @@ impl Play {
                     run.on = on && !run.done;
                 }
             }
+            // A shop opened or shut (docs/EDITOR-ROADMAP.md part 30).
+            Do::Shop { id, on } => {
+                if on {
+                    self.world.shops_shut.remove(&id);
+                } else if self.world.user_shops.contains_key(&id) {
+                    self.world.shops_shut.insert(id);
+                }
+            }
             // As a level script's Break (SPEC-0048 Level-script breakables): a breakable whole and hittable (state
             // 1) breaks with its pieces, drop and cue, and no push.
             Do::Break(id) => {
@@ -989,12 +997,12 @@ impl Play {
             };
             let (Some(region), Ok(ordinal)) = (region, u32::try_from(c.ordinal)) else { continue };
             let place = le::Place { at: c.position, turn: [yaw(c.facing), 0.0, 0.0], size: [1.0; 3] };
-            out.push(le::Piece::Added(le::Added { thing: le::Thing::Character { region, ordinal }, place, hidden: false, walks: None, emerge: None, solid: le::Collide::Own, own: true, fight: Default::default() }));
+            out.push(le::Piece::Added(le::Added { thing: le::Thing::Character { region, ordinal }, place, hidden: false, walks: None, emerge: None, solid: le::Collide::Own, own: true, fight: Default::default(), sale: None }));
         }
         if let Some(pool) = self.pools.get(&pack) {
             for it in pool.slots.iter().flatten().filter(|i| i.lifetime.is_infinite() && i.price == 0 && !i.reserved) {
                 let place = le::Place { at: it.position, turn: [yaw(it.direction), 0.0, 0.0], size: [1.0; 3] };
-                out.push(le::Piece::Added(le::Added { thing: le::Thing::Item { id: u32::from(it.id) }, place, hidden: false, walks: None, emerge: None, solid: le::Collide::Own, own: false, fight: Default::default() }));
+                out.push(le::Piece::Added(le::Added { thing: le::Thing::Item { id: u32::from(it.id) }, place, hidden: false, walks: None, emerge: None, solid: le::Collide::Own, own: false, fight: Default::default(), sale: None }));
             }
         }
         out

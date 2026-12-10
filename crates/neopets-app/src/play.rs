@@ -24,6 +24,7 @@ mod encounter;
 pub mod quests;
 pub(crate) mod race;
 mod riding;
+mod shops;
 pub use autopilot::Autopilot;
 
 const UP: [f32; 3] = [0.0, 1.0, 0.0];
@@ -198,6 +199,9 @@ pub struct World {
     pub user_spawners: std::collections::BTreeMap<u32, neopets_sim::level_edit::Spawner>,
     pub spawn_runs: std::collections::BTreeMap<u32, encounter::SpawnRun>,
     pub spawn_kits: HashMap<(u32, u32), encounter::Kit>,
+    /// The level's shops (docs/EDITOR-ROADMAP.md part 30) and those shut now (`off`, or a `shop ID off` action).
+    pub user_shops: std::collections::BTreeMap<u32, neopets_sim::level_edit::Shop>,
+    pub shops_shut: std::collections::BTreeSet<u32>,
     pub event_run: neopets_sim::level_edit::EventRun,
     /// The level editor's entry points here, by id (where a `go` action puts the hero).
     pub user_points: std::collections::BTreeMap<u32, neopets_sim::level_edit::Place>,
@@ -441,6 +445,8 @@ impl World {
             user_spawners: Default::default(),
             spawn_runs: Default::default(),
             spawn_kits: Default::default(),
+            user_shops: Default::default(),
+            shops_shut: Default::default(),
             event_run: Default::default(),
             user_points: Default::default(),
             user_paths: Default::default(),
@@ -613,6 +619,8 @@ impl World {
             user_spawners: Default::default(),
             spawn_runs: Default::default(),
             spawn_kits: Default::default(),
+            user_shops: Default::default(),
+            shops_shut: Default::default(),
             event_run: Default::default(),
             user_points: Default::default(),
             user_paths: Default::default(),
@@ -1176,12 +1184,14 @@ impl World {
         self.user_events = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Event(e) = p { Some((id, e.clone())) } else { None }).collect();
         self.user_talks = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Talk(t) = p { Some((id, t.clone())) } else { None }).collect();
         self.user_spawners = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Spawner(x) = p { Some((id, x.clone())) } else { None }).collect();
+        self.user_shops = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Shop(x) = p { Some((id, x.clone())) } else { None }).collect();
+        self.shops_shut = self.user_shops.iter().filter(|(_, s)| s.off).map(|(id, _)| *id).collect();
         self.added = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Added(a) = p { Some((id, a.clone())) } else { None }).collect();
         // The boss pieces: each boss stands as an added character of its own record (play/quests.rs).
         self.user_bosses = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Boss(b) = p { Some((id, *b)) } else { None }).collect();
         for (&id, b) in &self.user_bosses {
             if let Some(thing) = quests::boss_look(b.fight) {
-                self.added.insert(id, neopets_sim::level_edit::Added { thing, place: b.place, hidden: b.hidden, walks: None, emerge: None, own: false, fight: Default::default(), solid: neopets_sim::level_edit::Collide::Own });
+                self.added.insert(id, neopets_sim::level_edit::Added { thing, place: b.place, hidden: b.hidden, walks: None, emerge: None, own: false, fight: Default::default(), sale: None, solid: neopets_sim::level_edit::Collide::Own });
             }
         }
         self.user_level = edits.level.clone();
@@ -2944,6 +2954,8 @@ pub struct Play {
     enemy_paths: HashMap<u64, Option<neopets_sim::level_edit::Path>>,
     /// The added enemies lying defeated, by character id (their defeat told once a fall, `sync_added`).
     added_down: std::collections::HashSet<u64>,
+    /// Added items for sale a purchase took off the counter, by pool token (not counted as picked up).
+    bought_tokens: std::collections::HashSet<u64>,
     /// A boss fight a boss piece asked for (main.rs makes the trip), and in a boss fight's arena the fight with the
     /// game left behind (play/quests.rs).
     pub fight_start: Option<quests::FightStart>,
@@ -3817,6 +3829,7 @@ impl Play {
             cut_walkers: Default::default(),
             enemy_paths: HashMap::new(),
             added_down: std::collections::HashSet::new(),
+            bought_tokens: std::collections::HashSet::new(),
             fight_start: None,
             boss_trip: None,
             glade_wanted: false,
@@ -6789,7 +6802,13 @@ impl Play {
         let pack = self.world.pack;
         let Some(pool) = self.pools.get(&pack) else { return false };
         let slots: Vec<(usize, neopets_sim::items::WorldItem)> = pool.slots.iter().enumerate().filter_map(|(i, s)| Some((i, (*s)?))).collect();
-        let cands: Vec<neopets_sim::shop::Candidate> = slots.iter().map(|(_, it)| neopets_sim::shop::Candidate { position: it.position, flag: it.flag, ready: it.ready() }).collect();
+        // The level editor's items for sale (part 30): at their shop's price, and not buyable while it is shut.
+        let sales: Vec<Option<shops::ForSale>> = slots.iter().map(|(_, it)| if it.flag == 1 { self.for_sale(it.token) } else { None }).collect();
+        let cands: Vec<neopets_sim::shop::Candidate> = slots
+            .iter()
+            .zip(&sales)
+            .map(|((_, it), f)| neopets_sim::shop::Candidate { position: it.position, flag: if f.is_some_and(|f| !f.open) { 0 } else { it.flag }, ready: it.ready() })
+            .collect();
         // The chooser's point is the hero's own position, for every test, the vertical gap
         // included (SPEC-0050 section 3; R-0281 answered). It was the pickup search point 2.0
         // ahead, which put an item close in front behind the point, so the facing test failed
@@ -6801,7 +6820,10 @@ impl Play {
             println!("      buy tick {}: hero {:.1},{:.1} pick {:?} stock {list:?}", self.ticks, h[0], h[2], neopets_sim::shop::buyable(&cands, h, self.player.loco.facing).map(|k| slots[k].1.id));
         }
         let Some(k) = neopets_sim::shop::buyable(&cands, self.player.loco.position(), self.player.loco.facing) else { return false };
-        let (i, it) = slots[k];
+        let (i, mut it) = slots[k];
+        if let Some(f) = sales[k] {
+            it.price = f.price;
+        }
         self.buyable = Some(i);
         if !self.square_now {
             let name = self.design.item_name(it.id).unwrap_or_else(|| it.id.to_string().into_bytes());
@@ -6819,14 +6841,19 @@ impl Play {
             self.price_lines[0] = (it.price as i32, 1);
             return true;
         }
-        self.buy(i, it);
+        let before = self.added_tokens();
+        if self.buy(i, it) {
+            if let Some(f) = sales[k] {
+                self.sold(f, it.token, &before);
+            }
+        }
         true
     }
 
     /// SPEC-0050 section 3, the buy action on pool item i: the buy hook's line (handled 0, so
     /// the purchase goes on), the price tests, the add with the carry limit, the charge, and the
     /// take-or-copy and sold-out rules of section 8.
-    fn buy(&mut self, i: usize, it: neopets_sim::items::WorldItem) {
+    fn buy(&mut self, i: usize, it: neopets_sim::items::WorldItem) -> bool {
         let pack = self.world.pack;
         let hook = level::on_buy(self.script_pack(pack), it.id, &self.state);
         self.apply(&hook);
@@ -6834,7 +6861,7 @@ impl Play {
         // 260); the hooks here return their line only then.
         if !hook.is_empty() {
             self.last_pickup = format!("buy of item {} cancelled by the level script on tick {}", it.id, self.ticks);
-            return;
+            return false;
         }
         let limit = self.design.carry_limit(it.id).unwrap_or(0);
         let held = self.state.items.get(&it.id).copied().unwrap_or(0);
@@ -6847,6 +6874,7 @@ impl Play {
                 self.open_text(self.hero_name(), &text);
                 self.stinger(9);
                 self.last_pickup = format!("buy refused: need {n} more NP for item {} on tick {}", it.id, self.ticks);
+                false
             }
             neopets_sim::shop::Buy::Bought => {
                 self.state.neopoints -= it.price as i32;
@@ -6875,6 +6903,7 @@ impl Play {
                     self.once.insert((it.id, pack));
                 }
                 self.last_pickup = format!("bought item {} for {} NP (wallet {}) on tick {}", it.id, it.price, self.state.neopoints, self.ticks);
+                true
             }
             other => {
                 // The never-affordable and can't-buy-now messages (SPEC-0050 Exact strings), in
@@ -6883,6 +6912,7 @@ impl Play {
                 self.open_text(self.hero_name(), text);
                 self.stinger(9);
                 self.last_pickup = format!("buy refused ({other:?}) for item {} on tick {}", it.id, self.ticks);
+                false
             }
         }
     }
@@ -27314,6 +27344,10 @@ impl Play {
                 if a.fight.stays && self.progress.dead.contains(&(w.land_of.unwrap_or(w.pack), id)) {
                     continue;
                 }
+                // An item for sale with its stock all bought, in this game (part 30).
+                if a.sale.is_some_and(|s| s.stock.is_some_and(|n| self.progress.sold.get(&(w.land_of.unwrap_or(w.pack), id)).copied().unwrap_or(0) >= n)) {
+                    continue;
+                }
                 if !a.hidden && !matches!(a.thing, Thing::Model { .. } | Thing::Scenery { .. } | Thing::SceneryNear { .. }) {
                     want.insert((w.pack, id), (a.thing.clone(), a.place));
                 }
@@ -27362,7 +27396,7 @@ impl Play {
                 if !alive {
                     // A pickup, or a defeat not told already, in the current world (a world that went takes its pool
                     // with it).
-                    let told = !matches!(thing, Thing::Item { .. }) && self.added_down.remove(handle);
+                    let told = if matches!(thing, Thing::Item { .. }) { self.bought_tokens.remove(handle) } else { self.added_down.remove(handle) };
                     if key.0 == self.world.pack && !told && !standing.contains(key) && (!matches!(thing, Thing::Item { .. }) || self.pools.contains_key(&key.0)) {
                         self.happened.push(if matches!(thing, Thing::Item { .. }) { neopets_sim::level_edit::Happening::Pickup(key.1) } else { neopets_sim::level_edit::Happening::Defeat(key.1) });
                     }
@@ -27437,7 +27471,10 @@ impl Play {
                 Thing::Item { id } => {
                     let Ok(id) = u16::try_from(id) else { continue };
                     let f = place.axes()[2];
-                    let spawn = neopets_sim::items::Spawn { id, point: place.at, placed: true, charm: self.item_kind(id) == 17, s0: 1.0, s1: 1.0, delay: 0.0, larg: -1.0, direction: Some([f[0], 0.0, f[2]]), flag: 0, map: 0, price: 0 };
+                    // For sale: the game's shop item, flag byte 1 and its price (part 30; SPEC-0050 section 3).
+                    let sale = [&self.world].into_iter().chain(self.other.as_ref()).find(|w| w.pack == key.0).and_then(|w| w.added.get(&key.1)).and_then(|a| a.sale);
+                    let (flag, price) = sale.map_or((0, 0), |s| (1, s.price));
+                    let spawn = neopets_sim::items::Spawn { id, point: place.at, placed: true, charm: self.item_kind(id) == 17, s0: 1.0, s1: 1.0, delay: 0.0, larg: -1.0, direction: Some([f[0], 0.0, f[2]]), flag, map: 0, price };
                     let state = if self.spawn_item_any(key.0, spawn) {
                         // The newest slot's token is the one just spawned.
                         match self.pools.get(&key.0).and_then(|p| p.slots.iter().flatten().map(|s| s.token).max()) {

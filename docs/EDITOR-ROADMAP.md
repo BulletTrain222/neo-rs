@@ -77,7 +77,8 @@ Status: built 2026-12-09 (docs/LEVEL-EDITOR.md part 29). Drop to the ground was 
 - **Checked by:** pictures with the grid shown, and script moves that land on the grid.
 
 ### 30. Shops (gameplay)
-Status: to do.
+Status: built 2026-12-09 (docs/LEVEL-EDITOR.md part 30). Items for sale carry their price and stock; the `shop` box
+gives the multiplier and the keeper.
 
 - **The piece.** A `shop` piece: item placements with prices and stock, using the game's Buy prompt and rules (SPEC-0050, shop.rs).
 - **Options:** a price multiplier, and a shopkeeper character linked to it.
