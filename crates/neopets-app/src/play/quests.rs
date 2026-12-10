@@ -859,7 +859,7 @@ impl Play {
                 }
             }
             // Part 48: a dig site's map given.
-            Do::Map { world, dig } => self.user_map(world, dig),
+            Do::Map { world, dig } => self.give_dig_map(world, dig),
             // Part 38: a running effect on or off; a `once` one played through again.
             Do::Effect { id, on } => {
                 let Some(e) = self.world.user_effects.get(&id) else { return };

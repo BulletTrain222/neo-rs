@@ -9558,7 +9558,7 @@ pub fn editor_script(
             (Some(m), Some(a)) => {
                 m.flow.map_view = play.map_view();
                 m.flow.set_user_map(play.user_map());
-                m.flow.user_quests = play.quest_lines();
+                m.flow.user_quests = play.journal_quests();
                 if *p == "play" {
                     m.flow.set(&a.f, crate::menus::PLAY);
                 } else if *p == "title" {

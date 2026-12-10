@@ -124,7 +124,7 @@ impl Play {
 
     /// A dig site's map given (the `map` action, a level's Treasure Map picked up or bought): as the game's map add
     /// (SPEC-0021 Treasure maps; `map_held`), cue 159 when it wasn't held; its marker shows from the next tick.
-    pub(super) fn user_map(&mut self, world: Option<u32>, dig: u32) {
+    pub(super) fn give_dig_map(&mut self, world: Option<u32>, dig: u32) {
         let w = world.unwrap_or_else(|| self.edit_pack());
         let new = self.progress.maps.insert((w, dig));
         if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
@@ -185,7 +185,7 @@ impl Play {
         match dig {
             Some(dig) => {
                 let memory = self.memory_pack(pack);
-                self.user_map(Some(memory), dig);
+                self.give_dig_map(Some(memory), dig);
             }
             None => self.last_pickup = format!("picked up added Treasure Map {id}, which no dig names, on tick {}", self.ticks),
         }

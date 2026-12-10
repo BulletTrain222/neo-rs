@@ -694,7 +694,7 @@ fn exit(pieces: &mut Vec<Piece>, hills: &[le::Hill], track: &Track) {
     let points = exit_path(track).into_iter().map(|q| [q[0], ground(hills, q[0], q[1]), q[1]]).collect();
     pieces.push(Piece::Path(le::Path { place: Place::default(), points, look: 0, width: DOOR_PATH_WIDTH, closed: false }));
     let d = at(0.0, 1.6);
-    pieces.push(Piece::Door(le::Door { place: Place { at: [d[0], y, d[1]], turn: [yaw, 0.0, 0.0], size: [3.6, 5.0, 1.6] }, to: le::Action::Go { pack: MERIDELL, point: WAY_BACK_POINT }, exit: true }));
+    pieces.push(Piece::Door(le::Door { place: Place { at: [d[0], y, d[1]], turn: [yaw, 0.0, 0.0], size: [3.6, 5.0, 1.6] }, to: le::Action::Go { pack: MERIDELL, point: WAY_BACK_POINT }, touch: false, exit: true }));
     for &(leaf, piece, [dx, dy, dz]) in &DOOR_PIECES {
         let q = at(dx, dz);
         let place = Place { at: [q[0], y + dy, q[1]], turn: [yaw, 0.0, 0.0], size: [1.0; 3] };
