@@ -132,6 +132,7 @@ const CREATE_MENU: &[(&str, Hit)] = &[
     ("Shop", Hit::CreateShop),
     ("Hazard", Hit::CreateHazard),
     ("Effect", Hit::CreateEffect),
+    ("Mover (lift, turntable, door)", Hit::CreateMover),
     ("Prize wheel", Hit::CreateGame(0)),
     ("Time trial", Hit::CreateGame(1)),
     ("Find game", Hit::CreateGame(2)),
@@ -292,6 +293,7 @@ pub(crate) enum Hit {
     CreateShop,
     CreateHazard,
     CreateEffect,
+    CreateMover,
     /// The + menu's minigames (part 39), by `GAME_WORDS`' order.
     CreateGame(u8),
     CreateFall,
@@ -1919,6 +1921,19 @@ fn default_name(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::A
             Some(Piece::Hazard(h)) => (format!("Hazard {id}{}", if h.off { " (off)" } else { "" }), Kind::Game, false),
             Some(Piece::Plants(x)) => (format!("Plants {id} ({})", neopets_sim::foliage::key_name(x.key)), Kind::Land, false),
             Some(Piece::Effect(x)) => (format!("Effect {id} ({}){}", x.fx, if x.off { " (off)" } else if x.once { " (once)" } else { "" }), Kind::Land, false),
+            Some(Piece::Mover(m)) => (
+                format!(
+                    "Mover {id} ({}){}",
+                    match m.motion {
+                        neopets_sim::level_edit::MoverMotion::Slide(_) => "slide",
+                        neopets_sim::level_edit::MoverMotion::Turn(_) => "turn",
+                        neopets_sim::level_edit::MoverMotion::Swing(_) => "swing",
+                    },
+                    if m.off { " (still)" } else { "" }
+                ),
+                Kind::Solid,
+                false,
+            ),
             Some(Piece::Game(g)) => (
                 format!(
                     "{} {id}{}",
@@ -2078,6 +2093,7 @@ fn typing_keys(ed: &mut Editor, play: &mut crate::play::Play, keys: &ButtonInput
 fn look_help(p: &Piece) -> String {
     match p {
         Piece::Lamp(_) => "colour R G B (0 to 255), strength S (0 to 12), radius R (1 to 120), off (it starts off; an event's show turns it on). Left out: 255 255 255, 1 and 20.".into(),
+        Piece::Mover(_) => "slide X Y Z SECONDS (along its own axes; the Rotation turns them), turn DEGREES SECONDS (about its own up, through its middle) or swing DEGREES SECONDS (each way about its own x, there and back); then loop (on and on the same way), once (to its end and still: a door), pause P (seconds at each end), smooth (easing in and out), things ID ID ... (added models or scenery, solids, effects), off (still until an event's mover ID start). Left out: back and forth, no pause.".into(),
         Piece::Effect(_) => "EFFECT (its number: the Project's Effects folder and --level-catalog effect list them), then scale S (0.1 to 10, 1 left out: its sprites' size and how far its particles go), once (played through once when the hero comes in and at each start, not over and over), off (it starts off; an event's effect ID start starts it). The Rotation turns it.".into(),
         Piece::HazeZone(_) => {
             "haze off, haze PACK (a disc world's) or haze R G B STRENGTH [depth D] [tint R G B STRENGTH]; then fade F (how far around it the haze comes in, 0 to 500, 50 left out) and hero (the hero's place, not the camera's, decides).".into()
@@ -2443,7 +2459,7 @@ fn ev_click(ed: &mut Editor, play: &mut crate::play::Play, field: EvField) {
 /// The name of an added thing by id, for the Inspector ("not found" when there's none).
 fn thing_name(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::AddWindow, id: u32) -> String {
     match ed.edits.pieces.get(&id) {
-        Some(Piece::Added(_) | Piece::Breakable(_) | Piece::Camera(_) | Piece::Spawner(_)) => name_of(ed, play, win, Sel::Piece(id)).0,
+        Some(Piece::Added(_) | Piece::Breakable(_) | Piece::Camera(_) | Piece::Spawner(_) | Piece::Mover(_)) => name_of(ed, play, win, Sel::Piece(id)).0,
         _ => "not found".to_string(),
     }
 }
@@ -2545,6 +2561,39 @@ fn action_text(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::Ad
         (EvAction::Effect { on, .. }, true) => ((if *on { "start" } else { "stop" }).to_string(), false),
         (EvAction::Game { id, .. }, false) => (format!("{id}  {}", thing_name(ed, play, win, *id)), false),
         (EvAction::Game { on, .. }, true) => ((if *on { "start" } else { "stop" }).to_string(), false),
+        // Part 45: a mover worked; a model's (or the level's object's) own clip.
+        (EvAction::Mover { id, .. }, false) => (format!("{id}  {}", thing_name(ed, play, win, *id)), false),
+        (EvAction::Mover { go, wait, .. }, true) => (
+            format!(
+                "{}{}",
+                match go {
+                    neopets_sim::level_edit::MoverDo::Start => "start",
+                    neopets_sim::level_edit::MoverDo::Stop => "stop",
+                    neopets_sim::level_edit::MoverDo::Back => "back",
+                },
+                if *wait { ", waiting till it gets there" } else { "" }
+            ),
+            false,
+        ),
+        (EvAction::Animate { id, object: true, .. }, false) => (format!("the level's object {id}"), false),
+        (EvAction::Animate { id, .. }, false) => (format!("{id}  {}", thing_name(ed, play, win, *id)), false),
+        (EvAction::Animate { how, wait, .. }, true) => (
+            format!(
+                "{}{}",
+                match how {
+                    neopets_sim::level_edit::AnimDo::Play(s) if *s == 1.0 => "its clip played once".to_string(),
+                    neopets_sim::level_edit::AnimDo::Play(s) => format!("its clip played once at {s} times"),
+                    neopets_sim::level_edit::AnimDo::Loop(s) if *s == 1.0 => "its clip looped".to_string(),
+                    neopets_sim::level_edit::AnimDo::Loop(s) => format!("its clip looped at {s} times"),
+                    neopets_sim::level_edit::AnimDo::Time(t) => format!("its clip held at {t} s"),
+                    neopets_sim::level_edit::AnimDo::Stop => "its clip stopped".to_string(),
+                    neopets_sim::level_edit::AnimDo::First => "its clip's first pose".to_string(),
+                    neopets_sim::level_edit::AnimDo::Last => "its clip's last pose".to_string(),
+                },
+                if *wait { ", waiting" } else { "" }
+            ),
+            false,
+        ),
         (EvAction::Clock(d), false) => (
             match d {
                 neopets_sim::level_edit::ClockDo::Up(None) => "shown, counting up".to_string(),
@@ -3081,6 +3130,10 @@ pub fn ui_input(
         }
         Hit::CreateEffect => {
             crate::level_editor::new_effect(&mut ed, play, &camera, None, None);
+            ui.menu = false;
+        }
+        Hit::CreateMover => {
+            crate::level_editor::new_mover(&mut ed, play, &camera);
             ui.menu = false;
         }
         Hit::CreateGame(k) => {
@@ -4017,6 +4070,7 @@ pub fn ui_show(
                             Some(Piece::Hazard(_)) => "Hazard (hurts, poisons, burns, kills or drops the hero whose feet are in it)".to_string(),
                             Some(Piece::Plants(_)) => "Plants (a disc world's own foliage, painted in)".to_string(),
                             Some(Piece::Effect(_)) => "Effect (one of the game's effects: fire, smoke, sparkles, splashes)".to_string(),
+                            Some(Piece::Mover(_)) => "Mover (moves things along a slide, a turn or a swing, carrying the hero; this build's own)".to_string(),
                             Some(Piece::Game(g)) => match g.kind {
                                 neopets_sim::level_edit::GameKind::Wheel { .. } => "Prize wheel (the game's own wheel game)".to_string(),
                                 neopets_sim::level_edit::GameKind::Trial { .. } => "Time trial (a gate that starts the game's clock)".to_string(),
@@ -4243,6 +4297,7 @@ pub fn ui_show(
                     Some(Piece::Hazard(_)) => "Hazard",
                     Some(Piece::Plants(_)) => "Plants",
                     Some(Piece::Effect(_)) => "Effect",
+                    Some(Piece::Mover(_)) => "Mover",
                     Some(Piece::Game(_)) => "Minigame",
                     Some(Piece::Paint(_)) => "Ground paint",
                     Some(Piece::Added(a)) if matches!(a.thing, Thing::Item { .. }) => "For sale",
@@ -4676,7 +4731,7 @@ pub fn ui_show(
             Bit::Camera => matches!(picked_piece(ed), Some(Piece::Camera(_))),
             Bit::Point => matches!(picked_piece(ed), Some(Piece::Point(_))),
             Bit::Looks => {
-                matches!(picked_piece(ed), Some(Piece::Lamp(_) | Piece::HazeZone(_) | Piece::Fall(_) | Piece::Spawner(_) | Piece::Shop(_) | Piece::Hazard(_) | Piece::Plants(_) | Piece::Effect(_) | Piece::Paint(_) | Piece::MusicZone(_) | Piece::Game(_)))
+                matches!(picked_piece(ed), Some(Piece::Lamp(_) | Piece::HazeZone(_) | Piece::Fall(_) | Piece::Spawner(_) | Piece::Shop(_) | Piece::Hazard(_) | Piece::Plants(_) | Piece::Effect(_) | Piece::Paint(_) | Piece::MusicZone(_) | Piece::Game(_) | Piece::Mover(_)))
                     || matches!(picked_piece(ed), Some(Piece::Added(a)) if matches!(a.thing, Thing::Character { .. } | Thing::Item { .. }))
             }
             Bit::FallLook => matches!(picked_piece(ed), Some(Piece::Fall(_))),

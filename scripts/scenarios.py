@@ -723,10 +723,35 @@ TEST_LEVELS = {
                          'spawner 70 character 754 0 count 1 alive 1 every 0.5 waves 2 rest 1 off at 0 0 -80 size 16 4 16\n'
                          'point 73 at 0 0 -75\n'
                          'event 72 cleared 70 2 do clock stop; if clock <= 60; money 7; set arena 1; end'},
+    # Movers of the user's (docs/EDITOR-ROADMAP.md part 45), one after another: the hero dropped on a platform that
+    # slides 10 out and back, a lift that takes him up 6 and down again, a turntable turning him round, a plank swinging
+    # under him, then walked at a gate an event area opens. World 91001 (its own scenario, in a window: an added disc
+    # model's clip is read with its model): a Bogshot Swamp lily pad (735 29) whose clip takes it 10 along z and 5 down and back, the hero put on it, then its own clip looped by an event the
+    # script fires.
+    'movers': {909: 'event 1 enter once ever do go 91000 0',
+               91000: 'name "Works"\nstart at 0 0 0\n'
+                      'solid 1 box at 0 2 20 size 4 0.5 4\nmover 2 slide 10 0 0 4 pause 1 things 1 off at 0 2 20\npoint 11 at 0 4 20\n'
+                      'solid 3 box at 20 0 20 size 4 0.5 4\nmover 4 slide 0 6 0 3 pause 1 smooth things 3 off at 20 0 20\npoint 13 at 20 3 20\n'
+                      'solid 5 cylinder at 40 1 20 size 8 0.5 8\nmover 6 turn 360 8 loop things 5 off at 40 1 20\npoint 15 at 42.5 3.5 20\n'
+                      'solid 7 box at 60 1 20 size 2 0.5 6\nmover 8 swing 15 4 things 7 at 60 6 20\npoint 17 at 60 3.5 20\n'
+                      'solid 9 box at 0 0 40 size 6 4 0.5\nmover 10 slide 0 4.5 0 1 once things 9 off at 0 0 40\npoint 19 at 0 0 30\npoint 18 at 0 0 48\n'
+                      'event 21 box at 0 0 36 size 6 3 4 once do mover 10 start wait; set gate 1\n'
+                      'event 30 enter once do drop 11; wait 1.5; mover 2 start; wait 10; drop 13; wait 1.5; mover 4 start wait; wait 4.5; '
+                      'drop 15; wait 1.5; mover 6 start; wait 5; drop 17; wait 4; drop 19; wait 1; walk hero 18',
+               91001: 'name "Clip"\nstart at 0 0 -10\nadd 20 model 735 29 at 0 6 20\nevent 30 box at 0 0 -40 size 2 2 2 do animate 20 loop'},
 }
 
 # Level scripts (`--level-script`) the editor's scenarios run, by name.
 EDITOR_SCRIPTS = {
+    # Part 45: an added disc model looping its own clip, the hero put on it (the movers' world 91001).
+    'movers-clip': '''world open 91001
+play
+wait 1
+hero to 0 6.5 20
+wait 1.5
+fire 30
+movers\nwait 0.25\nmovers\nwait 0.25\nmovers\nwait 0.25\nmovers\nwait 0.25\nmovers\nwait 0.25\nmovers\nwait 0.25\nmovers\nwait 0.25\nmovers\nwait 0.25\nmovers\nwait 0.25\nmovers\nwait 0.25\nmovers\nwait 0.25\nmovers\nwait 0.25\nmovers\nwait 0.25\nmovers\nwait 0.25\nmovers\nwait 0.25\nmovers\nwait 0.25\nmovers\nwait 0.25\nmovers\nwait 0.25\nmovers\nwait 0.25\nmovers\nwait 0.25\nmovers\nwait 0.25\nmovers\nwait 0.25\nmovers\nwait 0.25\nmovers\nwait 0.25\nmovers
+''',
     'terrain': '''world open 91000
 sculpt spacing 2
 sculpt size 30
@@ -1522,6 +1547,147 @@ def minigames_played(out):
     return None
 
 
+def mover_lines(out):
+    """Each MOVERS trace line, or each run of the script's `movers` lines, as one string joined by '; '."""
+    lines = [m.group(1) for m in re.finditer(r'MOVERS tick \d+: (.*)', out)]
+    if lines:
+        return [(int(re.search(r'MOVERS tick (\d+)', m.group(0)).group(1)), m.group(1)) for m in re.finditer(r'MOVERS tick \d+: (.*)', out)]
+    runs, cur = [], None
+    for m in re.finditer(r'script: (hero at .* riding .*|mover \d+ at .*|animated \d+ .*)', out):
+        t = m.group(1)
+        if t.startswith('hero at'):
+            cur = [t]
+            runs.append(cur)
+        elif cur is not None:
+            cur.append(t)
+    return [(k, '; '.join(r)) for k, r in enumerate(runs)]
+
+
+def mover_rows(out):
+    """The hero (place, facing, gap, what he rides), each mover (how far along, its words) with its things' places
+    and turns, and each animated model (state, time, place), sample by sample."""
+    rows = []
+    for tick, text in mover_lines(out):
+        parts = text.split('; ')
+        h = re.match(r'hero at (\S+) (\S+) (\S+) facing (\S+) (\S+) gap (\S+) riding (\S+)', parts[0])
+        if not h:
+            continue
+        row = {'tick': tick, 'hero': tuple(float(h.group(i)) for i in (1, 2, 3)), 'facing': (float(h.group(4)), float(h.group(5))),
+               'gap': float(h.group(6)), 'riding': h.group(7), 'movers': {}, 'things': {}, 'anims': {}}
+        for p in parts[1:]:
+            mm = re.match(r'mover (\d+) at ([\d.]+)([^,]*)', p)
+            if mm:
+                row['movers'][mm.group(1)] = (float(mm.group(2)), mm.group(3).split())
+                for t in re.finditer(r', (\d+) at (\S+) (\S+) (\S+) turn (\S+) (\S+) (\S+)', p):
+                    row['things'][t.group(1)] = tuple(float(t.group(i)) for i in range(2, 8))
+            am = re.match(r'animated (\d+) state (\d+) time (\S+)(?: at (\S+) (\S+) (\S+))?', p)
+            if am:
+                row['anims'][am.group(1)] = (int(am.group(2)), float(am.group(3)), tuple(float(am.group(i)) for i in (4, 5, 6)) if am.group(4) else None)
+        rows.append(row)
+    return rows
+
+
+def movers_ridden(out):
+    """The hero carried by the user's movers: on the sliding platform his place on it held (to 0.2) while it slides 8
+    or more; on the lift his feet on its top (to 0.25) while it rises 5 or more and comes back down; on the turntable
+    his distance from its middle held (to 0.2) while it takes him 90 degrees or more round, his facing turned with him;
+    on the swinging plank his angle about its pivot the plank's (to 3 degrees) through 20 degrees or more of swing;
+    and the gate held shut until the event area under his feet opened it, then walked through."""
+    rows = mover_rows(out)
+    if not rows:
+        return 'no MOVERS lines'
+    # The samples he stands on thing t (his ground owner, 0.25 or less above it: a drop is still falling).
+    on = lambda t: [r for r in rows if r['riding'] == t and t in r['things'] and r['gap'] <= 0.25]
+    spread = lambda v: max(v) - min(v) if v else 0.0
+    # The sliding platform.
+    s = on('1')
+    if len(s) < 10:
+        return f'he rode the sliding platform in {len(s)} samples'
+    if spread([r['things']['1'][0] for r in s]) < 8:
+        return f"the sliding platform moved {spread([r['things']['1'][0] for r in s]):.2f} under him"
+    for k in (0, 2):
+        d = spread([r['hero'][k] - r['things']['1'][k] for r in s])
+        if d > 0.2:
+            return f"his place on the sliding platform changed by {d:.2f} along {'xz'[k // 2]}"
+    # The lift.
+    s = on('3')
+    ys = [r['things']['3'][1] for r in s]
+    if len(s) < 10 or spread(ys) < 5:
+        return f'he rode the lift in {len(s)} samples through {spread(ys):.2f}'
+    top = max(range(len(ys)), key=lambda i: ys[i])
+    if min(ys[top:]) > 0.5:
+        return f'the lift never took him back down (lowest after the top {min(ys[top:]):.2f})'
+    bad = [r for r in s if abs(r['hero'][1] - (r['things']['3'][1] + 0.5)) > 0.25]
+    if bad:
+        return f"his feet were {bad[0]['hero'][1] - bad[0]['things']['3'][1] - 0.5:+.2f} off the lift's top on tick {bad[0]['tick']}"
+    # The turntable.
+    s = on('5')
+    if len(s) < 8:
+        return f'he rode the turntable in {len(s)} samples'
+    r = [math.hypot(x['hero'][0] - 40, x['hero'][2] - 20) for x in s]
+    if spread(r) > 0.2:
+        return f'his distance from the turntable middle changed by {spread(r):.2f}'
+
+    def swept(angles):
+        total, last = 0.0, angles[0]
+        for a in angles[1:]:
+            total += (a - last + 180) % 360 - 180
+            last = a
+        return total
+    round_by = swept([math.degrees(math.atan2(x['hero'][2] - 20, x['hero'][0] - 40)) for x in s])
+    faced_by = swept([math.degrees(math.atan2(x['facing'][1], x['facing'][0])) for x in s])
+    if abs(round_by) < 90:
+        return f'the turntable took him {round_by:.0f} degrees round'
+    if abs(faced_by - round_by) > 15:
+        return f'he went {round_by:.0f} degrees round but his facing turned {faced_by:.0f}'
+    # The swinging plank.
+    s = on('7')
+    if len(s) < 8:
+        return f'he rode the swinging plank in {len(s)} samples'
+    plank = [math.degrees(math.atan2(x['things']['7'][2] - 20, 6 - x['things']['7'][1])) for x in s]
+    hero = [math.degrees(math.atan2(x['hero'][2] - 20, 6 - x['hero'][1])) for x in s]
+    if spread(plank) < 20:
+        return f'the plank swung {spread(plank):.1f} degrees under him'
+    if spread([a - b for a, b in zip(hero, plank)]) > 3:
+        return f"his angle about the pivot left the plank's by {spread([a - b for a, b in zip(hero, plank)]):.1f} degrees"
+    # The gate.
+    if not re.search(r'EVENT 21 of 91000', out):
+        return 'the gate area never fired'
+    shut = [x for x in rows if '9' in x['things'] and x['things']['9'][1] < 2]
+    past = [x for x in shut if x['hero'][2] > 40.3]
+    if past:
+        return f"he was through the shut gate on tick {past[0]['tick']} at z {past[0]['hero'][2]:.2f}"
+    if not [x for x in rows if x['hero'][2] > 44]:
+        return f"he never got through the gate (farthest z {max(x['hero'][2] for x in rows):.2f})"
+    last = rows[-1]['movers'].get('10')
+    if not last or last[0] < 0.999 or 'stopped' not in last[1]:
+        return f'the gate ended {last}'
+    return None
+
+
+def clip_ridden(out):
+    """An added disc model looping its own clip (the game's object states: loop state 0, its time going round) with
+    the hero standing on it: he rides it (the game's carry) through the samples while its clip moves it, his place
+    on it along z held to 1."""
+    rows = mover_rows(out)
+    a = [x for x in rows if '20' in x['anims']]
+    if len(a) < 10:
+        return f'{len(a)} samples of the animated model'
+    if any(x['anims']['20'][0] != 0 for x in a) or len({round(x['anims']['20'][1], 2) for x in a}) < 8:
+        return f"the model's clip: {[x['anims']['20'][:2] for x in a[:4]]}"
+    ats = [x['anims']['20'][2] for x in a if x['anims']['20'][2]]
+    moved = max(math.dist(p, q) for p in ats for q in ats) if ats else 0.0
+    if moved < 8:
+        return f'the clip moved the model {moved:.2f}'
+    riding = [x for x in a if x['riding'] == '20']
+    if len(riding) < len(a) - 1:
+        return f"he rode the model in {len(riding)} of {len(a)} samples ({[x['riding'] for x in a]})"
+    held = [x['hero'][2] - x['anims']['20'][2][2] for x in riding if x['anims']['20'][2]]
+    if max(held) - min(held) > 1.0:
+        return f'his place on the model along z changed by {max(held) - min(held):.2f}'
+    return None
+
+
 def hero_track(out):
     """The hero's positions in a NEOPETS_TRACE_GOD run."""
     return [tuple(float(v) for v in m.groups()) for m in re.finditer(r'^\s*\d+ pos \(\s*(\S+)\s+(\S+)\s+(\S+)\)', out, re.M)]
@@ -1824,6 +1990,8 @@ SCENARIOS = [
     ("editor grid: drags with Snap on land on the grid, a quarter turn, several picked set at once, lined up, spaced out, copied in a row and measured (roadmap part 29)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 29; Unity's grid snapping and Align, not the game's)", 0, 91000, ['--level-script', 'grid'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'grid')}, grid_arranged),
     ("racetrack: a white finish line crosses the track, and every rock is a whole boulder (reports 369, 370 and 371)", "this build's own Whinny races mod (play/race.rs; not in the original game)", 600, 1023, ['--start', '279,323.8,40'], {'NEOPETS_WHINNY_RACES': '1', 'NEOPETS_TRACE_EDITS': '1', 'NEOPETS_TRACE_SQUARE': '120,180,240', **STILL}, both(has(r'level edits of 92000: .*path snow 1\b'), both(has(r'level edits of 92000: .*scenery near of 934 \d{3}'), lacks(r'level edits of 92000: .*scenery piece of')))),
     ("minigames of the user's: the 758 prize wheel won and cashed out, a time trial, a find game, targets, a delivery and a timed arena, each from its start to its prize (roadmap part 39)", "SPEC-0059 section 2 (the prize wheel's fee, prompts, light show, pattern, spin, result, round step and pay-outs) and section 5 (the trial's clock), SPEC-0023 section 31 (the HUD timer); the find game, targets and delivery are this build's own, after SPEC-0059 sections 6 and 7 (docs/EDITOR-ROADMAP.md part 39)", 4800, 909, ['--give', '100'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'minigames'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_NO': '2', 'NEOPETS_TRACE_ATTACK': ','.join(str(t) for t in range(1550, 2400, 60)), 'NEOPETS_TRACE_KILL': ','.join(str(t) for t in range(100, 4800, 20))}, minigames_played),
+    ("movers of the user's: the hero carried on a sliding platform, a lift up and down, a turntable and a swinging plank, and a gate an event opens (roadmap part 45)", "SPEC-0040 item 6b (the platform constraint on the hero); the movers, their slide, turn and swing motions and their rigid carry (round a turn too) are this build's own level editor (docs/EDITOR-ROADMAP.md part 45; the game moves its own platforms by their objects' clips)", 3300, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'movers'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_MOVERS': '1'}, movers_ridden),
+    ("animated models of the user's: an added disc model looping its own clip carries the hero standing on it (roadmap part 45)", "SPEC-0028 section 7.1 (the object clip's states and per-tick update, LoopAnim, played on an added copy of a disc object), SPEC-0018 (the riding carry) and SPEC-0040 item 6b; the animate action's words are this build's own level editor (docs/EDITOR-ROADMAP.md part 45)", 0, 91001, ['--level-script', 'movers-clip'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'movers')}, clip_ridden),
 ]
 
 

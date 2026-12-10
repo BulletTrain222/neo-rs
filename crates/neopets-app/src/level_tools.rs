@@ -32,7 +32,7 @@ macro_rules! out {
 }
 
 /// The catalogue file's first line (its form changes, it is read again).
-const CATALOG_HEADER: &str = "neo-rs catalog 7";
+const CATALOG_HEADER: &str = "neo-rs catalog 8";
 
 /// The tool the command line asks for, run: Some(exit code), or None when it asks for none (the game starts).
 pub fn run() -> Option<i32> {
@@ -185,6 +185,13 @@ impl Catalog {
         let worlds: BTreeSet<u32> = self.numbers("world", 1).into_iter().chain(self.numbers("userworld", 1)).map(|v| v[0]).collect();
         let characters = self.numbers("character", 2);
         let models = self.numbers("model", 2);
+        // The models with a clip of their own (part 45).
+        let clips: BTreeSet<Vec<u32>> = self
+            .lines
+            .iter()
+            .filter(|l| l.starts_with("model ") && l.contains(" clip "))
+            .filter_map(|l| l.split_whitespace().skip(1).take(2).map(|x| x.parse().ok()).collect::<Option<Vec<u32>>>())
+            .collect();
         let items: BTreeSet<u32> = self.numbers("item", 1).into_iter().map(|v| v[0]).collect();
         let mut unseen = Vec::new();
         let everywhere: BTreeSet<u32> = self.lines.iter().filter(|l| l.starts_with("item ") && l.ends_with("(shown in every world)")).filter_map(|l| l.split_whitespace().nth(1)?.parse().ok()).collect();
@@ -234,6 +241,20 @@ impl Catalog {
             },
             Action::Give { item: i, .. } | Action::Take { item: i, .. } if !item(i) => {
                 err(id, format!("{} gives or takes item {i}, which the disc doesn't have (--level-catalog item)", who(id)))
+            }
+            // Part 45: an added model's clip, or the world's own placed object's.
+            Action::Animate { id: m, object: false, .. } => {
+                if let Some(Piece::Added(le::Added { thing: Thing::Model { pack: p, object }, .. })) = edits.pieces.get(&m) {
+                    if !clips.contains(&vec![*p, *object]) {
+                        err(id, format!("{} animates model {m}, object {object} of world {p}, which has no clip of its own (--level-catalog model {p} lists clip SECONDS)", who(id)))
+                    }
+                }
+            }
+            Action::Animate { id: o, object: true, .. } => {
+                let p = edits.level.as_ref().and_then(|l| l.base).unwrap_or(pack);
+                if worlds.contains(&p) && !clips.contains(&vec![p, o]) {
+                    err(id, format!("{} animates object {o} of world {p}, which has no model with a clip of its own (--level-catalog model {p} lists clip SECONDS)", who(id)))
+                }
             }
             _ => {}
         };
@@ -486,9 +507,11 @@ fn build() -> Result<Vec<String>, String> {
         }
         tail.extend(w.objects.iter().map(|(o, size)| {
             let solid = if w.solid.contains(o) { " solid" } else { "" };
+            // Part 45: its own clip's seconds (an `animate` plays it).
+            let clip = w.clips.get(o).map_or(String::new(), |s| format!(" clip {s:.1}"));
             match size {
-                Some([x, y, z]) => format!("model {pack} {o} about {x:.1} x {y:.1} x {z:.1}{solid} ({area})"),
-                None => format!("model {pack} {o}{solid} ({area})"),
+                Some([x, y, z]) => format!("model {pack} {o} about {x:.1} x {y:.1} x {z:.1}{solid}{clip} ({area})"),
+                None => format!("model {pack} {o}{solid}{clip} ({area})"),
             }
         }));
         tail.extend(w.chests.iter().map(|g| format!("chest {pack} {g} ({area})")));
@@ -956,6 +979,29 @@ paint 2 texture 12 3 at 0 0 0 size 4 1 4
         assert!(has(true, "paint 2 takes world 12's"), "{problems:#?}");
         assert!(problems.iter().any(|p| p.line == 8 && p.message.starts_with("paint 2")), "{problems:#?}");
         assert_eq!(problems.len(), 3, "{problems:#?}");
+    }
+
+    #[test]
+    fn the_catalogue_checks_clips() {
+        // Part 45: an added model's `animate` wants a clip of its own (`clip S` on its model line); a disc world's own
+        // placed object too.
+        let cat = Catalog { lines: ["world 909 Farm", "model 909 4 about 2.0 x 1.0 x 2.0 solid clip 1.5 (Farm)", "model 909 5 about 2.0 x 1.0 x 2.0 (Farm)"].map(str::to_string).to_vec() };
+        let text = "neo-rs level 1
+start at 0 0 0
+add 1 model 909 4 at 0 0 0
+add 2 model 909 5 at 0 0 0
+event 3 enter do animate 1 loop; animate 2 play
+";
+        let (edits, mut problems) = le::check(text, 91000, true);
+        assert!(problems.is_empty(), "{problems:#?}");
+        cat.problems(&edits, &le::piece_lines(text), 91000, &mut problems);
+        assert_eq!(problems.len(), 1, "{problems:#?}");
+        assert!(problems[0].error && problems[0].message.contains("animates model 2, object 5 of world 909, which has no clip"), "{problems:#?}");
+        let text = "neo-rs level 1\nevent 1 enter do animate object 4 play; animate object 5 play\n";
+        let (edits, mut problems) = le::check(text, 909, false);
+        cat.problems(&edits, &le::piece_lines(text), 909, &mut problems);
+        assert_eq!(problems.len(), 1, "{problems:#?}");
+        assert!(problems[0].message.contains("animates object 5 of world 909"), "{problems:#?}");
     }
 
     #[test]

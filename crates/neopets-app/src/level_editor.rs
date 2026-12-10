@@ -1168,6 +1168,7 @@ impl Editor {
                 Some(Piece::Hazard(h)) => hazard_description(id, h),
                 Some(Piece::Effect(x)) => effect_description(id, x),
                 Some(Piece::Game(g)) => game_description(id, g),
+                Some(Piece::Mover(m)) => mover_description(id, m),
                 Some(Piece::MusicZone(z)) => format!(
                     "Music zone {id}: while the hero is inside this box ({} by {}, {} high) the music is {}; the level's own music comes back when he leaves. Where zones overlap the smallest wins, and an event's music action wins over them all for the rest of the visit. The music changes as the game changes its music between worlds: the old fades out, the new comes in.",
                     z.place.size[0],
@@ -1408,6 +1409,8 @@ const HAZARD_COLOR: Color = Color::srgb(0.95, 0.3, 0.2);
 /// Painted plants' areas and posts (part 36).
 const PLANT_COLOR: Color = Color::srgb(0.3, 0.8, 0.3);
 const EFFECT_COLOR: Color = Color::srgb(1.0, 0.6, 0.15);
+/// Movers' ways (part 45).
+const MOVER_COLOR: Color = Color::srgb(0.35, 0.85, 0.95);
 /// Music zones' boxes (part 41).
 const MUSIC_COLOR: Color = Color::srgb(0.8, 0.45, 0.95);
 
@@ -2282,6 +2285,7 @@ fn duplicate(ed: &mut Editor, play: &mut crate::play::Play) {
         Piece::Hazard(x) => x.place.size[0],
         Piece::Plants(x) => x.place.size[0],
         Piece::Game(x) => x.place.size[0].max(2.0),
+        Piece::Mover(_) => 2.0,
     };
     {
         let place = piece.place_mut();
@@ -3763,6 +3767,8 @@ pub(crate) enum DoKind {
     Effect,
     Clock,
     Game,
+    Mover,
+    Animate,
     If,
     Else,
     End,
@@ -3826,6 +3832,8 @@ impl DoKind {
         DoKind::Effect,
         DoKind::Clock,
         DoKind::Game,
+        DoKind::Mover,
+        DoKind::Animate,
         DoKind::If,
         DoKind::Else,
         DoKind::End,
@@ -3889,6 +3897,8 @@ impl DoKind {
             EvAction::Effect { .. } => DoKind::Effect,
             EvAction::Clock(_) => DoKind::Clock,
             EvAction::Game { .. } => DoKind::Game,
+            EvAction::Mover { .. } => DoKind::Mover,
+            EvAction::Animate { .. } => DoKind::Animate,
             EvAction::If(_) => DoKind::If,
             EvAction::Else => DoKind::Else,
             EvAction::End => DoKind::End,
@@ -3953,6 +3963,8 @@ impl DoKind {
             DoKind::Effect => "Effect",
             DoKind::Clock => "Clock",
             DoKind::Game => "Game",
+            DoKind::Mover => "Mover",
+            DoKind::Animate => "Animate",
             DoKind::If => "If",
             DoKind::Else => "Else",
             DoKind::End => "End",
@@ -4066,6 +4078,9 @@ fn new_action(ed: &Editor, kind: DoKind) -> EvAction {
         // Part 39: the HUD clock counting up; the first game started.
         DoKind::Clock => EvAction::Clock(neopets_sim::level_edit::ClockDo::Up(None)),
         DoKind::Game => EvAction::Game { id: first_game(ed), on: true },
+        // Part 45: the first mover started; the first added model's clip played once.
+        DoKind::Mover => EvAction::Mover { id: first_mover(ed), go: neopets_sim::level_edit::MoverDo::Start, wait: false },
+        DoKind::Animate => EvAction::Animate { id: first_model(ed), object: false, how: neopets_sim::level_edit::AnimDo::Play(1.0), wait: false },
         // Part 35: an if on the editor's flag, a block run twice.
         DoKind::If => EvAction::If(vec![Test::Flag { flag: USER_FLAG, on: true }]),
         DoKind::Else => EvAction::Else,
@@ -4195,6 +4210,77 @@ fn game_description(id: u32, g: &neopets_sim::level_edit::Game) -> String {
             from.map_or("an event's game ID start".to_string(), |f| format!("talking to {f}"))
         ),
     }
+}
+
+/// The level's first mover's id (0 when it has none).
+pub(crate) fn first_mover(ed: &Editor) -> u32 {
+    ed.edits.pieces.iter().find(|(_, p)| matches!(p, Piece::Mover(_))).map_or(0, |(id, _)| *id)
+}
+
+/// The level's first added disc model's id (0 when it has none): an animate action's first thing.
+pub(crate) fn first_model(ed: &Editor) -> u32 {
+    ed.edits.pieces.iter().find(|(_, p)| matches!(p, Piece::Added(a) if matches!(a.thing, Thing::Model { .. }))).map_or(0, |(id, _)| *id)
+}
+
+/// The + menu's Mover (part 45): the picked thing (an added model or scenery, a solid, an effect) made to go up 4
+/// and down again over 3 s each way, a second's pause at each end, as a lift; with none of those picked, a new 4 by
+/// 0.5 by 4 platform ahead of the camera made to slide 8 along its own x and back over 4 s.
+pub(crate) fn new_mover(ed: &mut Editor, play: &mut crate::play::Play, camera: &Transform) {
+    use neopets_sim::level_edit::{Mover, MoverCycle, MoverMotion};
+    let picked = match ed.selected {
+        Some(Sel::Piece(id)) if matches!(ed.edits.pieces.get(&id), Some(Piece::Added(_) | Piece::Solid(_) | Piece::Effect(_))) => Some(id),
+        _ => None,
+    };
+    let id = ed.edits.next_id();
+    let (mover, platform, say) = match picked {
+        Some(t) => {
+            let at = ed.edits.pieces.get(&t).map_or([0.0; 3], |p| p.place().at);
+            let place = Place { at, turn: [0.0; 3], size: [1.0; 3] };
+            (Mover { place, motion: MoverMotion::Slide([0.0, 4.0, 0.0]), seconds: 3.0, cycle: MoverCycle::Back, pause: 1.0, smooth: true, things: vec![t], off: false }, None, format!("Mover {id}: {t} goes up 4 and back, a lift (the Inspector's Settings: slide, turn or swing, seconds, loop, once, pause, smooth, things, off)"))
+        }
+        None => {
+            let (at, yaw) = spot_ahead(ed, play, camera, None);
+            let at = [at[0], at[1] + 1.0, at[2]];
+            let turn = [wrap_degrees(yaw), 0.0, 0.0];
+            let solid = Solid { shape: Shape::Box, place: Place { at, turn, size: [4.0, 0.5, 4.0] }, invisible: false };
+            let place = Place { at, turn, size: [1.0; 3] };
+            (
+                Mover { place, motion: MoverMotion::Slide([8.0, 0.0, 0.0]), seconds: 4.0, cycle: MoverCycle::Back, pause: 1.0, smooth: false, things: vec![id + 1], off: false },
+                Some(solid),
+                format!("Mover {id}: platform {} slides 8 along its x and back; the hero standing on it rides it (the Inspector's Settings: slide, turn or swing, seconds, loop, once, pause, smooth, things, off)", id + 1),
+            )
+        }
+    };
+    ed.change(play, |e| {
+        e.pieces.insert(id, Piece::Mover(mover));
+        if let Some(s) = platform {
+            e.pieces.insert(id + 1, Piece::Solid(s));
+        }
+    });
+    ed.pick_only(Sel::Piece(id));
+    ed.say(say);
+}
+
+/// What a mover does, said for the Inspector (part 45; the motions are this build's own).
+fn mover_description(id: u32, m: &neopets_sim::level_edit::Mover) -> String {
+    use neopets_sim::level_edit::{MoverCycle, MoverMotion};
+    let things = if m.things.is_empty() { "nothing yet".to_string() } else { m.things.iter().map(|t| t.to_string()).collect::<Vec<_>>().join(", ") };
+    let motion = match m.motion {
+        MoverMotion::Slide([x, y, z]) => format!("slides {x} {y} {z} along its own axes over {} s", m.seconds),
+        MoverMotion::Turn(d) => format!("turns {d} degrees about its own up, through its middle, over {} s", m.seconds),
+        MoverMotion::Swing(d) => format!("swings {d} degrees each way about its own x, through its middle, there and back in {} s, over and over", m.seconds),
+    };
+    let cycle = match (m.motion, m.cycle) {
+        (MoverMotion::Swing(_), _) => String::new(),
+        (_, MoverCycle::Loop) => ", on and on the same way".to_string(),
+        (_, MoverCycle::Once) => ", once (a door: a mover ID start opens it, back shuts it)".to_string(),
+        (_, MoverCycle::Back) => format!(", then back{}", if m.pause > 0.0 { format!(", resting {} s at each end", m.pause) } else { String::new() }),
+    };
+    format!(
+        "Mover {id}: {things} {motion}{cycle}{}{}. Their floors and walls go with them and the hero standing on one rides it, sideways and round too. An event's mover ID start, stop or back works it; wait waits for it to get to its end.",
+        if m.smooth { ", easing in and out" } else { "" },
+        if m.off { "; it starts still" } else { "" }
+    )
 }
 
 /// The level's first minigame's id (0 when it has none).
@@ -4359,6 +4445,11 @@ pub(crate) fn action_field(a: &EvAction, second: bool) -> Option<(String, Typed)
         (EvAction::Fade { .. } | EvAction::Letterbox { .. } | EvAction::Shake { .. } | EvAction::Track { .. }, false) => (rest_words(a), Words),
         (EvAction::Hurt { .. } | EvAction::HealBy(_) | EvAction::Status { .. } | EvAction::Control(_) | EvAction::Checkpoint(_) | EvAction::Drop(_), false) => (rest_words(a), Words),
         (EvAction::Hazard { id, .. } | EvAction::Effect { id, .. } | EvAction::Game { id, .. }, false) => (id.to_string(), Count),
+        // Part 45: a mover's id, then start, stop or back and wait; an animate's thing, then what it does.
+        (EvAction::Mover { id, .. }, false) => (id.to_string(), Count),
+        (EvAction::Mover { .. }, true) => (rest_words(a).split_once(' ').map_or(String::new(), |(_, r)| r.to_string()), Words),
+        (EvAction::Animate { id, object, .. }, false) => (if *object { format!("object {id}") } else { id.to_string() }, Words),
+        (EvAction::Animate { how, wait, .. }, true) => (format!("{}{}", neopets_sim::level_edit::anim_do_text(how), if *wait { " wait" } else { "" }), Words),
         (EvAction::Clock(_), false) => (rest_words(a), Words),
         (EvAction::If(_), false) => (rest_words(a), Words),
         (EvAction::Repeat(n), false) => (n.to_string(), Count),
@@ -4542,6 +4633,27 @@ pub(crate) fn set_action_field(a: &mut EvAction, second: bool, text: &str) -> Re
         }
         // The new kinds (part 31): their words read as on a level's line.
         (EvAction::Hazard { id, .. } | EvAction::Effect { id, .. } | EvAction::Game { id, .. }, false) => *id = n(),
+        // Part 45: their words read as on a level's line.
+        (EvAction::Mover { id, .. }, false) => *id = n(),
+        (x @ EvAction::Mover { .. }, true) => {
+            let id = if let EvAction::Mover { id, .. } = x { *id } else { 0 };
+            *x = neopets_sim::level_edit::action_from_text(&format!("mover {id} {v}")).map_err(|_| "start, stop or back, then wait if wanted: back wait")?;
+        }
+        (EvAction::Animate { id, object, .. }, false) => {
+            let w: Vec<&str> = v.split_whitespace().collect();
+            let (o, rest) = match w.as_slice() {
+                ["object", rest @ ..] => (true, rest),
+                rest => (false, rest),
+            };
+            let [n] = rest else { return Err("An added model's id, or object N (the level's own placed object): 4, object 12") };
+            *id = n.parse().map_err(|_| "An added model's id, or object N (the level's own placed object): 4, object 12")?;
+            *object = o;
+        }
+        (x @ EvAction::Animate { .. }, true) => {
+            let (id, object) = if let EvAction::Animate { id, object, .. } = x { (*id, *object) } else { (0, false) };
+            *x = neopets_sim::level_edit::action_from_text(&format!("animate {}{id} {v}", if object { "object " } else { "" }))
+                .map_err(|_| "play [SPEED], loop [SPEED], time SECONDS, stop, first or last; wait after play: play 2 wait")?;
+        }
         (x @ EvAction::Clock(_), false) => {
             *x = neopets_sim::level_edit::action_from_text(&format!("clock {v}")).map_err(|_| "up [SECONDS], down SECONDS, stop, go or off: up 600")?;
         }
@@ -5028,6 +5140,30 @@ fn piece_edges(p: &Piece, play: &crate::play::Play) -> Vec<(Vec3, Vec3)> {
         }
         // A music zone (part 41): its box.
         Piece::MusicZone(z) => area_edges(&z.place, false),
+        // A mover (part 45): a small cross at its middle, the way a point there (or beside it for a turn, below it for a
+        // swing) goes, and lines to where its things rest.
+        Piece::Mover(m) => {
+            use neopets_sim::level_edit::MoverMotion;
+            let at = Vec3::from(m.place.at);
+            let [side, up, fwd] = m.place.axes().map(Vec3::from);
+            let a = 0.5;
+            let mut v = vec![(at - side * a, at + side * a), (at - up * a, at + up * a), (at - fwd * a, at + fwd * a)];
+            let start = match m.motion {
+                MoverMotion::Slide(_) => at,
+                MoverMotion::Turn(_) => at + side * 2.0,
+                MoverMotion::Swing(_) => at - up * 3.0,
+            };
+            const N: usize = 24;
+            let way: Vec<Vec3> = (0..=N).map(|k| Vec3::from(m.point_at(k as f32 / N as f32, 0.0, start.to_array()))).collect();
+            v.extend(way.windows(2).map(|w| (w[0], w[1])));
+            if let (MoverMotion::Slide(_), Some(&end)) = (m.motion, way.last()) {
+                let d = (end - at).normalize_or_zero();
+                let s = if d.cross(Vec3::Y).length() > 0.1 { d.cross(Vec3::Y).normalize() } else { side };
+                v.extend([(end, end - d * 0.5 + s * 0.3), (end, end - d * 0.5 - s * 0.3)]);
+            }
+            v.extend(m.things.iter().filter_map(|t| play.world.mover_rests.get(t)).map(|r| (at, Vec3::from(r.at))));
+            v
+        }
         // An effect (part 38): a small cross and an arrow up its own up (where most send their particles).
         Piece::Effect(x) => {
             let at = Vec3::from(x.place.at);
@@ -6529,6 +6665,7 @@ pub fn editor_draw(ed: Res<Editor>, play: Option<Res<PlayState>>, mut gizmos: Gi
             Piece::Hazard(_) => HAZARD_COLOR,
             Piece::Plants(_) => PLANT_COLOR,
             Piece::Effect(_) => EFFECT_COLOR,
+            Piece::Mover(_) => MOVER_COLOR,
             Piece::MusicZone(_) => MUSIC_COLOR,
             _ => EVENT_COLOR,
         };
@@ -6707,9 +6844,9 @@ pub fn editor_draw(ed: Res<Editor>, play: Option<Res<PlayState>>, mut gizmos: Gi
     }
 }
 
-/// A user solid's drawn block (this build's own look: plain stone).
+/// A user solid's drawn block (this build's own look: plain stone), by its place among the level's own solids.
 #[derive(Component)]
-pub struct SolidPart;
+pub struct SolidPart(pub usize);
 
 /// The ramp's wedge in its own frame: from the front bottom edge (−Z) up to the full height at the back (+Z).
 fn wedge(w: f32, h: f32, d: f32) -> Mesh {
@@ -6747,7 +6884,7 @@ pub fn sync_solids(
     mut commands: Commands,
     play: Option<Res<PlayState>>,
     ed: Res<Editor>,
-    parts: Query<Entity, With<SolidPart>>,
+    mut parts: Query<(Entity, &SolidPart, &mut Transform)>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut built: Local<(u32, Vec<Solid>, bool)>,
@@ -6760,8 +6897,22 @@ pub fn sync_solids(
     if built.0 == w.pack && built.1 == own && built.2 == ed.open {
         return;
     }
+    // Part 45: only moved (a mover carries them): the parts are put where they are now.
+    let moved = built.0 == w.pack && built.2 == ed.open && built.1.len() == own.len() && built.1.iter().zip(own).all(|(a, b)| a.shape == b.shape && a.invisible == b.invisible && a.place.size == b.place.size);
+    built.1 = own.to_vec();
+    if moved {
+        for (_, part, mut t) in &mut parts {
+            if let Some(s) = own.get(part.0) {
+                let m = solid_transform(s);
+                if *t != m {
+                    *t = m;
+                }
+            }
+        }
+        return;
+    }
     *built = (w.pack, own.to_vec(), ed.open);
-    for e in &parts {
+    for (e, _, _) in &parts {
         commands.entity(e).despawn();
     }
     let (stone, ghost) = looks
@@ -6778,24 +6929,32 @@ pub fn sync_solids(
             (stone, ghost)
         })
         .clone();
-    for s in own {
+    for (i, s) in own.iter().enumerate() {
         if s.invisible && !ed.open {
             continue;
         }
         let look = if s.invisible { ghost.clone() } else { stone.clone() };
         let [wd, h, d] = s.place.size;
-        let rot = rotation(&s.place);
-        let (mesh, at) = match s.shape {
-            Shape::Ramp => (wedge(wd, h, d), Vec3::from(s.place.at)),
-            Shape::Cylinder => (crate::quest_view::cylinder_mesh(wd, h, d), Vec3::from(s.place.at)),
-            Shape::Steps => (crate::quest_view::quads_mesh(&crate::quest_view::stair_quads(wd, h, d, 0.0), |p, _| [p.x, p.z]), Vec3::from(s.place.at)),
-            _ => (Mesh::from(Cuboid::new(wd, h, d)), Vec3::from(s.place.point([0.0, h / 2.0, 0.0]))),
+        let mesh = match s.shape {
+            Shape::Ramp => wedge(wd, h, d),
+            Shape::Cylinder => crate::quest_view::cylinder_mesh(wd, h, d),
+            Shape::Steps => crate::quest_view::quads_mesh(&crate::quest_view::stair_quads(wd, h, d, 0.0), |p, _| [p.x, p.z]),
+            _ => Mesh::from(Cuboid::new(wd, h, d)),
         };
-        let mut part = commands.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(look), Transform::from_translation(at).with_rotation(rot), SolidPart));
+        let mut part = commands.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(look), solid_transform(s), SolidPart(i)));
         if s.invisible {
             part.insert((bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
         }
     }
+}
+
+/// Where a solid's drawn part stands: a box's middle, or the place of the others (their meshes start at their bottom).
+fn solid_transform(s: &Solid) -> Transform {
+    let at = match s.shape {
+        Shape::Ramp | Shape::Cylinder | Shape::Steps => Vec3::from(s.place.at),
+        _ => Vec3::from(s.place.point([0.0, s.place.size[1] / 2.0, 0.0])),
+    };
+    Transform::from_translation(at).with_rotation(rotation(&s.place))
 }
 
 /// A walking path's drawn strip (this build's own look).
@@ -7193,6 +7352,12 @@ pub fn editor_script(
             println!("script: particles {}", play.effects.live_particles());
         }
         ["fight"] => println!("script: {}", play.fight_report()),
+        // Part 45: the hero and what he rides, the movers and the animated added models as they stand.
+        ["movers"] => {
+            for l in play.mover_report() {
+                println!("script: {l}");
+            }
+        }
         // Part 39: the level's minigames as they stand, and the HUD clock.
         ["games"] => {
             for l in play.game_report() {
