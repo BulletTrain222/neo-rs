@@ -277,6 +277,7 @@ const CREATE_MENU: &[(&str, Hit)] = &[
     ("Save point", Hit::CreateSave),
     ("Door", Hit::CreateDoor),
     ("Chest", Hit::CreateChest),
+    ("Dig site", Hit::CreateDig),
     ("Breakable", Hit::CreateBreak),
     ("Hill", Hit::CreateHill),
     ("Cliff, cave or tunnel", Hit::CreateRock),
@@ -442,6 +443,7 @@ pub(crate) enum Hit {
     CreateSave,
     CreateDoor,
     CreateChest,
+    CreateDig,
     DoorBy,
     DoorWorld,
     DoorWhere,
@@ -911,6 +913,7 @@ pub(crate) const LAYER_NAMES: &[(&str, &str)] = &[
     ("savepoint", "Save points"),
     ("door", "Doors"),
     ("chest", "Chests"),
+    ("dig", "Dig sites"),
     ("breakable", "Breakables"),
     ("boss", "Boss fights"),
     ("spawner", "Enemy spawners"),
@@ -2296,6 +2299,7 @@ fn default_name(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::A
             Some(Piece::Save(_)) => (format!("Save point {id}"), Kind::Game, false),
             Some(Piece::Door(d)) => (format!("Door {id} ({})", if d.exit { "Exit" } else { "Enter" }), Kind::Game, false),
             Some(Piece::Chest(c)) => (format!("Chest {id} ({} {})", c.pack, c.group), Kind::Game, false),
+            Some(Piece::Dig(d)) => (format!("Dig site {id} ({} {})", d.pack, d.group), Kind::Game, false),
             Some(Piece::Breakable(b)) => (format!("Breakable {id} ({} {})", b.pack, b.index), Kind::Game, false),
             Some(Piece::Hill(h)) if h.is_rock() => {
                 let n = crate::level_editor::hill_shape_name(h.shape);
@@ -2783,6 +2787,7 @@ fn look_help(p: &Piece) -> String {
             }
         ),
         Piece::Paint(_) => "LOOK (stone, grass, sand, snow, dirt or dark) or texture PACK N (a disc world's ground: the Project's Ground textures folder and --level-catalog texture list them), then square, repeat S (units one copy of its picture covers, 0.25 to 256; 16 left out for a look, 8 for a texture), soft E (0 to 1: how far in from its edge it fades, 0 left out: cut).".into(),
+        Piece::Dig(_) => "PACK GROUP (the disc's dig site: the Project's Dig sites and --level-catalog dig list them), then item ITEM COUNT or money N (what it gives), map ITEM (the level's Treasure Map, an added item 175, whose pickup gives its map; left out, only a Map action gives it).".into(),
         Piece::Shop(_) => "times F (its prices multiplied, 0.1 to 10), keeper ID (an added character: nothing is sold while it is down or hidden), off (shut until a shop action). Its stock: the items for sale in its box.".into(),
         Piece::Added(a) if matches!(a.thing, Thing::Item { .. }) => "price P (0 to 10000 NeoPoints) or price never, then stock N (how many can be bought in a saved game; left out, the game's rule). Empty: not for sale, picked up.".into(),
         Piece::Added(_) => "drop ITEM [CHANCE%] (again for more), money N (NeoPoints, as coins), alarm G (wakes the others of group G that see the hero), stays (once defeated it's gone for good in this saved game).".into(),
@@ -2847,7 +2852,7 @@ fn ev_field(ed: &Editor, field: EvField) -> Option<(String, Typed)> {
     match field {
         EvField::WorldName | EvField::Name | EvField::PathWidth | EvField::CamFov | EvField::PointSound | EvField::LookSettings | EvField::Copies | EvField::DoorWorld | EvField::DoorWhere | EvField::ChestA | EvField::ChestB | EvField::TalkWho | EvField::Node(_) | EvField::Anim(_) | EvField::RowName(_) | EvField::Step(_) | EvField::FlagNote(_) | EvField::ValueNote(_) => None,
         EvField::Target => match &e.trigger {
-            Trigger::Talk(t) | Trigger::Pickup(t) | Trigger::Defeat(t) | Trigger::Locked(t) | Trigger::Broken(t) | Trigger::Enters(t) => Some((t.to_string(), Typed::Count)),
+            Trigger::Talk(t) | Trigger::Pickup(t) | Trigger::Defeat(t) | Trigger::Locked(t) | Trigger::Broken(t) | Trigger::Enters(t) | Trigger::Dug(t) => Some((t.to_string(), Typed::Count)),
             Trigger::Town(n) | Trigger::Timer(n) => Some((n.clone(), Typed::Words)),
             Trigger::Cleared { id, wave } => Some((format!("{id}{}", wave.map_or(String::new(), |w| format!(" {w}"))), Typed::Words)),
             Trigger::Bought(t) => Some((t.map_or(String::new(), |t| t.to_string()), Typed::Count)),
@@ -3054,7 +3059,7 @@ fn commit_ev_typing(ed: &mut Editor, play: &mut crate::play::Play) {
                     *item = v.ok();
                     if text.trim().is_empty() || item.is_some() { None } else { Some("An item's id, or nothing for any item used") }
                 }
-                (Trigger::Talk(x) | Trigger::Pickup(x) | Trigger::Defeat(x) | Trigger::Locked(x) | Trigger::Broken(x) | Trigger::Enters(x), Ok(v)) => {
+                (Trigger::Talk(x) | Trigger::Pickup(x) | Trigger::Defeat(x) | Trigger::Locked(x) | Trigger::Broken(x) | Trigger::Enters(x) | Trigger::Dug(x), Ok(v)) => {
                     *x = v;
                     None
                 }
@@ -3072,9 +3077,9 @@ fn commit_ev_typing(ed: &mut Editor, play: &mut crate::play::Play) {
     }
 }
 
-/// The picked chest's or breakable's reward.
+/// The picked chest's, breakable's or dig site's reward.
 fn picked_reward(ed: &Editor) -> Option<neopets_sim::level_edit::Reward> {
-    picked_chest(ed).map(|(_, c)| c.reward).or_else(|| picked_breakable(ed).map(|(_, b)| b.reward))
+    picked_chest(ed).map(|(_, c)| c.reward).or_else(|| picked_breakable(ed).map(|(_, b)| b.reward)).or_else(|| picked_dig(ed).map(|(_, d)| d.reward))
 }
 
 /// The picked hill or water.
@@ -3117,7 +3122,7 @@ fn set_piece_number(ed: &mut Editor, play: &mut crate::play::Play, field: EvFiel
             (A::Go { point: n, .. } | A::Warp { entry: n, .. }, EvField::DoorWhere) => *n = v,
             _ => {}
         },
-        Piece::Chest(neopets_sim::level_edit::Chest { reward, .. }) | Piece::Breakable(neopets_sim::level_edit::Breakable { reward, .. }) => match (reward, field) {
+        Piece::Chest(neopets_sim::level_edit::Chest { reward, .. }) | Piece::Breakable(neopets_sim::level_edit::Breakable { reward, .. }) | Piece::Dig(neopets_sim::level_edit::Dig { reward, .. }) => match (reward, field) {
             (Reward::Item { id, .. }, EvField::ChestA) => *id = v,
             (Reward::Item { count, .. }, EvField::ChestB) => *count = v.clamp(1, 20),
             (Reward::Money(n), EvField::ChestA) => *n = v,
@@ -3544,6 +3549,11 @@ fn test_texts(t: &Test) -> [String; 3] {
             "is".into(),
             (if *element == 0 { "none" } else { neopets_sim::level_edit::element_name(*element) }).into(),
         ],
+        Test::Dig { id, is } => [format!("dig {id}"), "is".into(), match is {
+            neopets_sim::level_edit::DigIs::New => "map not held".into(),
+            neopets_sim::level_edit::DigIs::Held => "map held".into(),
+            neopets_sim::level_edit::DigIs::Dug => "dug up".into(),
+        }],
         Test::Step { name, op, n } => [format!("{name}'s step"), op.word().into(), n.to_string()],
     }
 }
@@ -3898,6 +3908,10 @@ pub fn ui_input(
             new_chest(&mut ed, play, &camera, &win.chests);
             ui.menu = false;
         }
+        Hit::CreateDig => {
+            new_dig(&mut ed, play, &camera, &win.digs);
+            ui.menu = false;
+        }
         Hit::CreateBreak => {
             new_breakable(&mut ed, play, &camera, &win.breakables);
             ui.menu = false;
@@ -4195,9 +4209,10 @@ pub fn ui_input(
         Hit::DoorWorld => ev_click(&mut ed, play, EvField::DoorWorld),
         Hit::DoorWhere => ev_click(&mut ed, play, EvField::DoorWhere),
         Hit::ChestBack | Hit::ChestOn if picked_breakable(&ed).is_some() => breakable_look(&mut ed, play, &win.breakables, hit == Hit::ChestBack),
+        Hit::ChestBack | Hit::ChestOn if picked_dig(&ed).is_some() => dig_look(&mut ed, play, &win.digs, hit == Hit::ChestBack),
         Hit::ChestBack | Hit::ChestOn => chest_look(&mut ed, play, &win.chests, hit == Hit::ChestBack),
         Hit::ChestGives => piece_change(&mut ed, play, |p| {
-            if let Piece::Chest(neopets_sim::level_edit::Chest { reward, .. }) | Piece::Breakable(neopets_sim::level_edit::Breakable { reward, .. }) = p {
+            if let Piece::Chest(neopets_sim::level_edit::Chest { reward, .. }) | Piece::Breakable(neopets_sim::level_edit::Breakable { reward, .. }) | Piece::Dig(neopets_sim::level_edit::Dig { reward, .. }) = p {
                 use neopets_sim::level_edit::Reward;
                 *reward = match *reward {
                     Reward::Nothing => Reward::Item { id: 12, count: 1 },
@@ -5057,6 +5072,7 @@ pub fn ui_show(
                             Some(Piece::Save(_)) => "Save point (the game's own)".to_string(),
                             Some(Piece::Door(_)) => "Door (the game's door prompt and travel)".to_string(),
                             Some(Piece::Chest(_)) => "Chest (a disc chest, opened as the game's)".to_string(),
+                            Some(Piece::Dig(_)) => "Dig site (a disc dig site, dug up as the game's once its map is held)".to_string(),
                             Some(Piece::Breakable(_)) => "Breakable (a disc breakable, broken as the game's)".to_string(),
                             Some(Piece::Hill(h)) if h.is_rock() => "Rock (a cliff, cave, tunnel or steps of your world's ground)".to_string(),
                             Some(Piece::Hill(_)) => "Hill (raises or lowers your world's ground)".to_string(),
@@ -5267,7 +5283,27 @@ pub fn ui_show(
                 },
                 TEXT,
             ),
-            Txt::ChestTitle => ((if picked_breakable(ed).is_some() { "Breakable" } else { "Chest" }).to_string(), TEXT),
+            Txt::ChestLook if picked_dig(ed).is_some() => (
+                match picked_dig(ed) {
+                    Some((_, d)) => match win.digs.iter().find(|&&(p, g, _)| (p, g) == (d.pack, d.group)) {
+                        Some((_, g, area)) => {
+                            let short: String = area.chars().take(16).collect();
+                            format!("{short}{} {g}", if short.len() < area.len() { ".." } else { "" })
+                        }
+                        None => format!("World {} {}", d.pack, d.group),
+                    },
+                    None => String::new(),
+                },
+                TEXT,
+            ),
+            Txt::ChestTitle => ((if picked_breakable(ed).is_some() {
+                "Breakable"
+            } else if picked_dig(ed).is_some() {
+                "Dig site"
+            } else {
+                "Chest"
+            })
+            .to_string(), TEXT),
             Txt::BreakOnce => ((if picked_breakable(ed).is_some_and(|(_, b)| b.once) { "Yes: stays broken (saved)" } else { "No: whole again next visit" }).to_string(), TEXT),
             Txt::BreakAfter => match picked_breakable(ed) {
                 Some((_, b)) => match b.after {
@@ -5534,7 +5570,7 @@ pub fn ui_show(
             }).to_string(), TEXT),
             Txt::EvTarget => match (&ed.ev_typing, event.map(|e| e.trigger.clone())) {
                 (Some((EvField::Target, text)), _) => (typing_shown(text), Color::WHITE),
-                (_, Some(Trigger::Talk(t) | Trigger::Pickup(t) | Trigger::Defeat(t) | Trigger::Locked(t) | Trigger::Broken(t) | Trigger::Enters(t))) => (format!("{t}  {}", thing_name(ed, play, &win, t)), TEXT),
+                (_, Some(Trigger::Talk(t) | Trigger::Pickup(t) | Trigger::Defeat(t) | Trigger::Locked(t) | Trigger::Broken(t) | Trigger::Enters(t) | Trigger::Dug(t))) => (format!("{t}  {}", thing_name(ed, play, &win, t)), TEXT),
                 (_, Some(Trigger::Town(n))) if n.is_empty() => ("(type the townsfolk's name)".to_string(), DIM),
                 (_, Some(Trigger::Town(n))) => (n, TEXT),
                 (_, Some(Trigger::Timer(n))) => (format!("timer {n}"), TEXT),
@@ -5750,7 +5786,7 @@ pub fn ui_show(
             Bit::Terrain => ed.selected.is_none() && ed.can_sculpt(),
             Bit::Plants => ed.selected.is_none() || matches!(picked_piece(ed), Some(Piece::Plants(_))),
             Bit::Textures => ed.selected.is_none() && ed.can_sculpt(),
-            Bit::TargetRow => event.is_some_and(|e| matches!(e.trigger, Trigger::Talk(_) | Trigger::Pickup(_) | Trigger::Defeat(_) | Trigger::Broken(_) | Trigger::Cleared { .. } | Trigger::Bought(_) | Trigger::Enters(_) | Trigger::Used { .. })),
+            Bit::TargetRow => event.is_some_and(|e| matches!(e.trigger, Trigger::Talk(_) | Trigger::Pickup(_) | Trigger::Defeat(_) | Trigger::Broken(_) | Trigger::Cleared { .. } | Trigger::Bought(_) | Trigger::Enters(_) | Trigger::Used { .. } | Trigger::Dug(_))),
             Bit::TestRow(k) => event.is_some_and(|e| k < e.tests.len()),
             Bit::TestEmpty => event.is_some_and(|e| e.tests.is_empty()),
             Bit::ActRow(k) => event.is_some_and(|e| k < e.actions.len()),
@@ -5760,7 +5796,7 @@ pub fn ui_show(
             Bit::TurnSize => !matches!(ed.selected, Some(Sel::PathPoint(..))),
             Bit::Solid => ed.selected.and_then(|s| if let Sel::Piece(id) = s { ed.edits.pieces.get(&id) } else { None }).is_some_and(|p| matches!(p, Piece::Solid(_))),
             Bit::Door => picked_door(ed).is_some(),
-            Bit::Chest => picked_chest(ed).is_some() || picked_breakable(ed).is_some(),
+            Bit::Chest => picked_chest(ed).is_some() || picked_breakable(ed).is_some() || picked_dig(ed).is_some(),
             Bit::ChestA => picked_reward(ed).is_some_and(|r| r != neopets_sim::level_edit::Reward::Nothing),
             Bit::ChestB => matches!(picked_reward(ed), Some(neopets_sim::level_edit::Reward::Item { .. })),
             Bit::BreakOnce => picked_breakable(ed).is_some(),
@@ -5776,7 +5812,7 @@ pub fn ui_show(
             Bit::Camera => matches!(picked_piece(ed), Some(Piece::Camera(_))),
             Bit::Point => matches!(picked_piece(ed), Some(Piece::Point(_))),
             Bit::Looks => {
-                matches!(picked_piece(ed), Some(Piece::Lamp(_) | Piece::HazeZone(_) | Piece::Fall(_) | Piece::Spawner(_) | Piece::Shop(_) | Piece::Hazard(_) | Piece::Plants(_) | Piece::Effect(_) | Piece::Paint(_) | Piece::MusicZone(_) | Piece::Game(_) | Piece::Climb(_) | Piece::Mover(_) | Piece::Quest(_)))
+                matches!(picked_piece(ed), Some(Piece::Lamp(_) | Piece::HazeZone(_) | Piece::Fall(_) | Piece::Spawner(_) | Piece::Shop(_) | Piece::Hazard(_) | Piece::Plants(_) | Piece::Effect(_) | Piece::Paint(_) | Piece::MusicZone(_) | Piece::Game(_) | Piece::Climb(_) | Piece::Mover(_) | Piece::Dig(_) | Piece::Quest(_)))
                     || matches!(picked_piece(ed), Some(Piece::Added(a)) if matches!(a.thing, Thing::Character { .. } | Thing::Item { .. }))
             }
             Bit::FallLook => matches!(picked_piece(ed), Some(Piece::Fall(_))),

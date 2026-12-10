@@ -446,7 +446,7 @@ fn read_chest(archive: &mut crate::Archive, pack: u32, group: u32) -> Option<cra
             Some(neopets_sim::scene::Track { head: key(t.head), dt: t.dt, per_key_focal: t.per_key_focal, keys: t.keys.iter().copied().map(key).collect() })
         })
         .collect();
-    Some(crate::play::quests::ChestSource { objects: listed, motion, cylinder, locator, sphere, seal, cameras })
+    Some(crate::play::quests::ChestSource { objects: listed, motion, cylinder, locator, sphere, seal, cameras, ground: None })
 }
 
 /// Each frame: the drawn worlds' user chests, read from their disc chests' worlds when first wanted (the play gets
@@ -572,6 +572,137 @@ pub fn sync_chests(
         let v = if src.seal.is_some() && ((part.2 == 1 && open) || (part.2 == 2 && !open)) { Visibility::Hidden } else { Visibility::Visible };
         if *vis != v {
             *vis = v;
+        }
+    }
+    built.retain(|k, _| want.contains_key(k));
+}
+
+/// One placed object of a user's dig site (part 48): the world it is in, the dig's id and the object's place in the
+/// site's list.
+#[derive(Component, Clone, Copy, PartialEq, Eq, Debug)]
+pub struct DigPart(pub u32, pub u32, pub usize);
+
+/// Dig site `group` (a script group of kind 6, SPEC-0051 section 10) of world `pack` as the user's dig sites use it
+/// (`play::treasure::DigSource`): its chest-like parts, each object's own clip, and its marker (the group's placed
+/// effect 0). None for a group that isn't a dig site.
+fn read_dig(archive: &mut crate::Archive, pack: u32, group: u32) -> Option<crate::play::treasure::DigSource> {
+    let mut site = read_chest(archive, pack, group)?;
+    // The hero digs from the locator, on the ground (SPEC-0051 section 10); object 0's origin lies below it.
+    site.ground = site.locator.map(|(p, _)| p[1]);
+    let bytes = archive.index.read(&mut archive.disc, pack).ok()?;
+    let chain = neopets_data::resource::walk_chunks(&bytes, None).ok()?;
+    let groups = neopets_data::trigger::script_groups(&bytes, &chain.chunks);
+    let g = groups.get(group as usize).filter(|g| g.kind == 6)?;
+    let objects = neopets_data::world::objects(&bytes, &chain.chunks);
+    let motions = site
+        .objects
+        .iter()
+        .map(|&(i, _)| {
+            let o = objects.get(i as usize).and_then(|o| o.as_ref());
+            o.and_then(|o| o.stream.clone().and_then(|r| neopets_sim::object::Motion::parse(bytes.get(r)?, o.keys as usize))).unwrap_or_default()
+        })
+        .collect();
+    let placed = neopets_data::effect::placed(&bytes, &chain.chunks);
+    let marker = g.effects.first().and_then(|&e| placed.get(usize::try_from(e).ok()?)).map(|p| (p.id, p.frame, p.position));
+    Some(crate::play::treasure::DigSource { site, motions, marker })
+}
+
+/// The disc's dig sites the resident worlds' user digs look like that aren't read yet (part 48).
+fn digs_unread(play: &crate::play::Play) -> Vec<(u32, u32)> {
+    let mut v: Vec<(u32, u32)> = [Some(&play.world), play.other.as_ref()]
+        .into_iter()
+        .flatten()
+        .flat_map(|w| w.user_digs.values().map(|d| (d.pack, d.group)))
+        .filter(|k| !play.treasure.sources.contains_key(k))
+        .collect();
+    v.sort_unstable();
+    v.dedup();
+    v
+}
+
+/// The disc's dig sites the resident worlds' user digs look like, each read from its world once (`sync_digs` each frame;
+/// the play trace's ticks too, which draw nothing).
+pub fn read_dig_sources(archive: &mut crate::Archive, play: &mut crate::play::Play) {
+    for (pack, group) in digs_unread(play) {
+        let src = read_dig(archive, pack, group).map(Arc::new);
+        if src.is_none() {
+            warn!("level editor: world {pack} has no dig site {group} to draw");
+        }
+        play.treasure.sources.insert((pack, group), src);
+    }
+}
+
+/// Each frame: the drawn worlds' user dig sites (part 48), read from their disc sites' worlds when first wanted (the
+/// play gets them too, for the dig and the marker), each object drawn as the dig stands (`Play::dig_object_time`).
+#[allow(clippy::too_many_arguments)]
+pub fn sync_digs(
+    mut commands: Commands,
+    play: Option<ResMut<crate::PlayState>>,
+    archive: Option<ResMut<crate::Archive>>,
+    mut store: ResMut<AddedModels>,
+    mut parts: Query<(Entity, &DigPart, &mut Transform, &mut Visibility)>,
+    mut built: Local<HashMap<(u32, u32), (u32, u32)>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut pass1_materials: ResMut<Assets<crate::pass1::Pass1Material>>,
+    mut images: ResMut<Assets<Image>>,
+) {
+    let Some(mut play) = play else {
+        for (e, ..) in &parts {
+            commands.entity(e).despawn();
+        }
+        built.clear();
+        return;
+    };
+    let mut want = HashMap::new();
+    {
+        let p = &play.play;
+        let worlds = [Some(&p.world), p.other.as_ref().filter(|_| p.other_drawn())];
+        for w in worlds.into_iter().flatten() {
+            for (&id, d) in &w.user_digs {
+                want.insert((w.pack, id), *d);
+            }
+        }
+    }
+    if let Some(mut archive) = archive {
+        if !digs_unread(&play.play).is_empty() {
+            read_dig_sources(&mut archive, &mut play.bypass_change_detection().play);
+        }
+        for (key, d) in &want {
+            if built.get(key) == Some(&(d.pack, d.group)) {
+                continue;
+            }
+            for (e, part, ..) in &parts {
+                if (part.0, part.1) == *key {
+                    commands.entity(e).despawn();
+                }
+            }
+            built.insert(*key, (d.pack, d.group));
+            let Some(Some(src)) = play.play.treasure.sources.get(&(d.pack, d.group)).cloned() else { continue };
+            for (k, (object, _)) in src.site.objects.iter().enumerate() {
+                if let Some(source) = store.load(&mut archive, d.pack, *object) {
+                    spawn_model(&mut commands, (Transform::IDENTITY, Visibility::Hidden, DigPart(key.0, key.1, k)), &source.model, &mut meshes, &mut materials, &mut pass1_materials, &mut images);
+                }
+            }
+        }
+    }
+    let p = &play.play;
+    for (e, part, mut t, mut vis) in &mut parts {
+        let key = (part.0, part.1);
+        let Some(d) = want.get(&key).filter(|d| built.get(&key) == Some(&(d.pack, d.group))) else {
+            commands.entity(e).despawn();
+            continue;
+        };
+        let Some(Some(src)) = p.treasure.sources.get(&(d.pack, d.group)) else { continue };
+        let time = p.dig_object_time(part.0, part.1, part.2, src);
+        let v = if time.is_some() { Visibility::Visible } else { Visibility::Hidden };
+        if *vis != v {
+            *vis = v;
+        }
+        let Some(m) = time.and_then(|time| src.object_matrix(part.2, time)) else { continue };
+        let m = Transform::from_matrix(src.site.frame(&d.place) * Mat4::from_cols_array(&m));
+        if *t != m {
+            *t = m;
         }
     }
     built.retain(|k, _| want.contains_key(k));

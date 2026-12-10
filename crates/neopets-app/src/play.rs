@@ -26,6 +26,7 @@ pub mod quests;
 pub(crate) mod race;
 mod riding;
 mod shops;
+pub mod treasure;
 mod user_nav;
 pub use autopilot::Autopilot;
 
@@ -284,6 +285,8 @@ pub struct World {
     /// and the chests' body cylinders this tick (base, length, radius), met as the breakables' (`Play::user_chest_step`).
     pub user_doors: std::collections::BTreeMap<u32, neopets_sim::level_edit::Door>,
     pub user_chests: std::collections::BTreeMap<u32, neopets_sim::level_edit::Chest>,
+    /// The level editor's dig sites here, by id (part 48; `Play::user_dig_step`).
+    pub user_digs: std::collections::BTreeMap<u32, neopets_sim::level_edit::Dig>,
     pub user_saves: usize,
     pub user_cylinders: Vec<([f32; 3], f32, f32)>,
     /// The level editor's breakables here, by id; and the ones built into `breakables` (after the world's own, in this
@@ -576,6 +579,7 @@ impl World {
             user_paths: Default::default(),
             user_doors: Default::default(),
             user_chests: Default::default(),
+            user_digs: Default::default(),
             user_saves: 0,
             user_cylinders: Vec::new(),
             user_breaks: Default::default(),
@@ -797,6 +801,7 @@ impl World {
             user_paths: Default::default(),
             user_doors: Default::default(),
             user_chests: Default::default(),
+            user_digs: Default::default(),
             user_saves: 0,
             user_cylinders: Vec::new(),
             user_breaks: Default::default(),
@@ -1459,6 +1464,7 @@ impl World {
         self.user_paths = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Path(x) = p { Some((id, x.clone())) } else { None }).collect();
         self.user_doors = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Door(x) = p { Some((id, x.clone())) } else { None }).collect();
         self.user_chests = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Chest(x) = p { Some((id, *x)) } else { None }).collect();
+        self.user_digs = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Dig(x) = p { Some((id, *x)) } else { None }).collect();
         // The user's save points after the world's own (the game looks at the first 8).
         let own = self.save_points.len().saturating_sub(self.user_saves);
         self.save_points.truncate(own);
@@ -2386,11 +2392,14 @@ pub struct LivePatch {
 /// A world's painted plants (part 36) as foliage patches: each spot on the highest ground at or below 8 above it (a
 /// spot with no ground there isn't placed, as the game's plants), its up axis the ground's for the families that take
 /// it (SPEC-0060 Placement step 5), the piece's shade its colour.
-fn painted_patches(world: &World) -> Vec<LivePatch> {
+fn painted_patches(world: &World, gained: &dyn Fn(u32) -> bool) -> Vec<LivePatch> {
     use neopets_sim::foliage as fo;
     let mut out = Vec::new();
     for (id, p) in &world.user_plants {
         let Some(kind) = fo::kind(p.key) else { continue };
+        if gained(p.key) {
+            continue;
+        }
         let Some(model) = kind.near.or(kind.far) else { continue };
         let placed: Vec<fo::Placed> = p
             .plants(*id)
@@ -3352,6 +3361,8 @@ pub struct Play {
     chest_open: HashMap<(u32, u32), u64>,
     chest_drop: Option<([f32; 3], [f32; 3], neopets_sim::level_edit::Reward)>,
     pub chest_sources: HashMap<(u32, u32), Option<std::sync::Arc<quests::ChestSource>>>,
+    /// Buried treasure, the added items' placing rules and the clover beds (part 48; play/treasure.rs).
+    pub treasure: treasure::Treasure,
     /// The added disc models' solid parts by (world, object), read from the disc when first wanted (None: no such
     /// object).
     pub model_solids: HashMap<(u32, u32), Option<std::sync::Arc<quests::ModelSolid>>>,
@@ -3694,6 +3705,14 @@ impl Play {
         self.progress.dead.retain(|(w, _)| *w != pack);
         self.progress.sold.retain(|(w, _), _| *w != pack);
         self.progress.games.retain(|(w, _), _| *w != pack);
+        // Part 48: the digs, maps and pickups, and a user's world's once-per-area items.
+        self.progress.maps.retain(|(w, _)| *w != pack);
+        self.progress.taken.retain(|(w, _)| *w != pack);
+        self.progress.stats.retain(|(w, _)| *w != pack);
+        self.treasure.open.retain(|(w, _), _| *w != pack);
+        if quests::is_user_world(pack) {
+            self.once.retain(|(_, w)| *w != pack);
+        }
         self.wheel_quit();
         self.progress.values.clear();
         self.progress.quests.clear();
@@ -4351,6 +4370,7 @@ impl Play {
             chest_open: HashMap::new(),
             chest_drop: None,
             chest_sources: HashMap::new(),
+            treasure: Default::default(),
             model_solids: HashMap::new(),
             drawn_boxes: HashMap::new(),
             world_looks: HashMap::new(),
@@ -6156,6 +6176,7 @@ impl Play {
                 Action::BurrowsStagger => self.apply(&level::burrows_stagger()),
                 Action::ChestReward { group } => self.chest_reward(group as usize),
                 Action::UserChestReward => self.user_chest_reward(),
+                Action::UserDigStep { id, step } => self.user_dig_thread(id, step),
                 Action::DigStep { group, step } => self.dig_thread_step(group as usize, step),
                 Action::WaitInner { index } => return Some(Wait::Inner(index as usize)),
                 Action::SleepRandom { lo, hi } => return Some(Wait::Ticks(self.rng.range(lo as i32, hi as i32).max(0) as u32)),
@@ -7438,8 +7459,10 @@ impl Play {
                 self.state.neopoints -= it.price as i32;
                 self.state.neopoints = self.state.neopoints.max(0);
                 if it.id == level::TREASURE_MAP {
-                    // A bought map is map +0x2C plus 1 (SPEC-0021 Treasure maps).
-                    self.map_held(it.map as u32 + 1);
+                    // A bought map is map +0x2C plus 1 (SPEC-0021 Treasure maps); a level's own, its dig's (part 48).
+                    if !self.user_map_pickup(pack, it.token) {
+                        self.map_held(it.map as u32 + 1);
+                    }
                 } else {
                     self.party_add(it.id, if neopets_sim::mote::is_mote(it.id) { 100 } else { 1 });
                 }
@@ -7458,7 +7481,8 @@ impl Play {
                     }
                 }
                 if matches!(it.id, 19 | 20 | 151 | 154 | 174) {
-                    self.once.insert((it.id, pack));
+                    let area = self.memory_pack(pack);
+                    self.once_gain(it.id, area);
                 }
                 self.last_pickup = format!("bought item {} for {} NP (wallet {}) on tick {}", it.id, it.price, self.state.neopoints, self.ticks);
                 true
@@ -11087,8 +11111,8 @@ impl Play {
             self.cue(165);
             return true;
         }
-        let pack = self.world.pack;
-        if matches!(id, 19 | 20 | 151 | 154 | 174) && !self.once.insert((id, pack)) {
+        let pack = self.edit_pack();
+        if matches!(id, 19 | 20 | 151 | 154 | 174) && !self.once_gain(id, pack) {
             return false;
         }
         let up = self.items.get(id).map_or_else(Default::default, |i| neopets_sim::items::stat_up(i.kind, i.stats, n));
@@ -15646,6 +15670,7 @@ impl Play {
         }
         self.glade_faerie_step();
         self.sync_added();
+        self.treasure.pushing = neopets_sim::hero::speed_value(input) > 0.0;
         self.user_nav_step(None);
         // NEOPETS_TRACE_LEVELS: the level-state bits whenever they change (diagnostic).
         if std::env::var_os("NEOPETS_TRACE_LEVELS").is_some() {
@@ -19544,7 +19569,7 @@ impl Play {
             return true;
         }
         match id {
-            19 | 20 | 151 | 154 | 174 => self.once.contains(&(id, pack)),
+            19 | 20 | 151 | 154 | 174 => self.once.contains(&(id, self.memory_pack(pack))),
             126 => self.state.items.get(&126).is_some_and(|&n| n > 0),
             _ => false,
         }
@@ -19784,7 +19809,9 @@ impl Play {
         if it.id >= 191 && !it.charm {
             return;
         }
-        if it.id == level::TREASURE_MAP && self.state.maps.contains(&(it.map as u32 + 1)) {
+        // A level's own Treasure Map gives its dig's map (part 48), never the game's map 1.
+        let user_map = it.id == level::TREASURE_MAP && self.added_token(pack, it.token).is_some();
+        if it.id == level::TREASURE_MAP && !user_map && self.state.maps.contains(&(it.map as u32 + 1)) {
             return;
         }
         if let Some(pool) = self.pools.get_mut(&pack) {
@@ -19812,6 +19839,10 @@ impl Play {
             if it.id == level::TREASURE_MAP {
                 // A map pickup's number is the placement byte +0x2C plus 1; the pickup is
                 // vetoed (handled before the take) when that map is held.
+                if user_map {
+                    self.user_map_pickup(pack, it.token);
+                    return;
+                }
                 self.map_held(it.map as u32 + 1);
                 self.last_pickup = format!("picked up map {} on tick {}", it.map as u32 + 1, self.ticks);
                 return;
@@ -22377,6 +22408,7 @@ impl Play {
     fn foliage_step(&mut self) {
         self.foliage_build();
         self.bush_step();
+        self.clover_step();
     }
 
     /// The resident worlds' patches built (the disc's once, the level's painted plants each time they change), a
@@ -22386,6 +22418,11 @@ impl Play {
         let resident: Vec<u32> = [&self.world].into_iter().chain(self.other.as_ref()).map(|w| w.pack).collect();
         self.foliage.retain(|p, _| resident.contains(p));
         self.plants_built.retain(|p, _| resident.contains(p));
+        // A clover or Negg patch whose item was gained in the area isn't built (SPEC-0060 section 1, Once-per-area
+        // gates; the current area's, as the game's quirk has it).
+        let area = self.edit_pack();
+        let once = &self.once;
+        let gained = |key: u32| neopets_sim::foliage::once_item(key).is_some_and(|item| once.contains(&(item, area)));
         for pack in resident.iter().copied() {
             if self.foliage.contains_key(&pack) {
                 continue;
@@ -22396,6 +22433,9 @@ impl Play {
             for p in &world.patches {
                 let Some(kind) = neopets_sim::foliage::kind(p.key) else { continue };
                 let Some(model) = kind.near.or(kind.far) else { continue };
+                if gained(p.key) {
+                    continue;
+                }
                 if !((283..=320).contains(&model) || world.children.contains(&model)) {
                     continue;
                 }
@@ -22445,7 +22485,7 @@ impl Play {
             }
             let patches = self.foliage.entry(world.pack).or_default();
             patches.retain(|p| p.user.is_none());
-            patches.extend(painted_patches(world));
+            patches.extend(painted_patches(world, &gained));
             self.plants_built.insert(world.pack, world.plants_gen);
         }
         // The gate's zone query: key -1 for the current world, the world's id otherwise.
@@ -22503,7 +22543,7 @@ impl Play {
         let table = self.effect_table.clone();
         let mut drops: Vec<(u32, [f32; 3], Vec<u16>)> = Vec::new();
         let mut sparkles = Vec::new();
-        let current = self.world.pack;
+        let current = self.edit_pack();
         for (&pack, patches) in self.foliage.iter_mut() {
             for p in patches.iter_mut().filter(|p| !p.bushes.is_empty() && p.on) {
                 if !near_any(p.centre) {
@@ -26653,6 +26693,7 @@ impl Play {
             }
             self.effects.update(&table, h, Some(listener), rng);
         }
+        self.user_dig_markers(rng);
     }
 
     /// A sound of the game's banks asked for by the level editor's sound list (part 41): played on the next frames,
@@ -28354,6 +28395,10 @@ impl Play {
                 if a.sale.is_some_and(|s| s.stock.is_some_and(|n| self.progress.sold.get(&(w.land_of.unwrap_or(w.pack), id)).copied().unwrap_or(0) >= n)) {
                     continue;
                 }
+                // An item picked up in this game (part 48).
+                if matches!(a.thing, Thing::Item { .. }) && self.progress.taken.contains(&(w.land_of.unwrap_or(w.pack), id)) {
+                    continue;
+                }
                 if !a.hidden && !matches!(a.thing, Thing::Model { .. } | Thing::Scenery { .. } | Thing::SceneryNear { .. }) {
                     want.insert((w.pack, id), (a.thing.clone(), a.place));
                 }
@@ -28393,6 +28438,7 @@ impl Play {
             }
         }
         // Gone from the play: a character killed or removed, an item picked up or expired.
+        let mut picked = Vec::new();
         for (key, state) in self.added_here.iter_mut() {
             if let AddedState::Here(thing, handle, at) = state {
                 let alive = match thing {
@@ -28406,10 +28452,14 @@ impl Play {
                     if key.0 == self.world.pack && !told && !standing.contains(key) && (!matches!(thing, Thing::Item { .. }) || self.pools.contains_key(&key.0)) {
                         self.happened.push(if matches!(thing, Thing::Item { .. }) { neopets_sim::level_edit::Happening::Pickup(key.1) } else { neopets_sim::level_edit::Happening::Defeat(key.1) });
                     }
+                    if matches!(thing, Thing::Item { .. }) && !told && self.pools.contains_key(&key.0) {
+                        picked.push(*key);
+                    }
                     *state = AddedState::Gone(thing.clone(), *at);
                 }
             }
         }
+        self.keep_taken(picked);
         // Moved (the editor's handles, maybe every frame of a drag): put where it now is, as it was brought in (a
         // character on the ground under it unless it flies), without reading its region again.
         for (key, state) in self.added_here.iter_mut() {
@@ -28476,6 +28526,15 @@ impl Play {
             match thing {
                 Thing::Item { id } => {
                     let Ok(id) = u16::try_from(id) else { continue };
+                    // The game's region-load vetoes (part 48).
+                    let vetoed = self.added_vetoed(key.0, key.1, id);
+                    if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+                        println!("      ADDED item {} ({id}) of {} {} on tick {}", key.1, key.0, if vetoed { "vetoed" } else { "put down" }, self.ticks);
+                    }
+                    if vetoed {
+                        self.added_here.insert(key, AddedState::Gone(thing, place));
+                        continue;
+                    }
                     let f = place.axes()[2];
                     // For sale: the game's shop item, flag byte 1 and its price (part 30; SPEC-0050 section 3).
                     let sale = [&self.world].into_iter().chain(self.other.as_ref()).find(|w| w.pack == key.0).and_then(|w| w.added.get(&key.1)).and_then(|a| a.sale);

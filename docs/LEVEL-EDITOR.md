@@ -1111,7 +1111,22 @@ names a piece. `music KEY` (a user's world) is a disc world's music record's key
    - **Tools:** `--level-check`; the script words `use ITEM [screen]` and `party`.
    Verified: sim and app tests; scripts/scenarios.py "the hero, the party and Motes of the user's" (equips and refusals, the Mote tests, charges, a switch waited for, uses taken and let through) and "element gates of the user's" (a Rock Mote bounces off a water gate, a Water Mote breaks it); pictures.
    Not verified: Roberta's shot and the Mote powers at a gate, the sounds, the editor rows by hand. Not built: barriers a Mote opens or lets the hero through (use events with `mote`), a handled-0 use hook, charms-only blocking.
-48. **Later:** the roadmap's parts 48 to 58 (approved 2026-12-09) are in docs/EDITOR-ROADMAP.md.
+48. **Items and treasure** (roadmap part 48, built 2026-12-10; the dig is the game's own, SPEC-0051 section 10, the
+   vetoes and clover beds SPEC-0021, the bed gates SPEC-0060; pickups staying gone are this build's own).
+   - **The pieces:** `dig ID PACK GROUP [item ITEM COUNT | money N] [map ITEM]`: one of the disc's dig sites
+     (`--level-catalog dig`), buried as the game's are. Once its map is held its sparkle shows, and walking into it
+     digs it up as the game does; it is dug once in the saved game. A Treasure Map (`add ID item 175`) named by `map
+     ITEM` gives its map, as does the `map [WORLD] ID` action.
+   - **Placing rules:** added items keep the game's region-load vetoes (once-per-area Neggs and clovers, held
+     equipment, a held map, the carry limit). Items picked up stay gone in the saved game until a new game. Clover
+     beds give their find everywhere. Story items show in any world, with their home world's model.
+   - **In the editor:** the + menu's Dig site; the Inspector's Look, Gives and Map; the trigger Dig dug, the action
+     Map, the test Dig; the sphere's ring and the dig arrow, always shown.
+   - **Tools:** `--level-catalog dig`, item lines saying whose model shows; `--level-check` for digs, maps and unseen
+     items; the script word `digs`.
+   Verified: sim tests (`digs_read_write_and_check`), `the_catalogue_checks_dig_sites_and_items_seen_nowhere`, scripts/scenarios.py "treasure of the user's" (map, dig in 510 ticks, 37 NP, pickups gone on return, a Red Negg vetoed, all back after a new game), clover traces, pictures of the marker, the chest rising and opening, and the editor's ring.
+   Not verified: by hand; a save and load; land worlds; item rewards; sites other than 880's group 0; a bought map. Not built: the clover rustle, map page and journal rows for a user's maps.
+49. **Later:** the roadmap's parts 49 to 58 (approved 2026-12-09) are in docs/EDITOR-ROADMAP.md.
 
 ## Toward the whole game
 

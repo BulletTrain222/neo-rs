@@ -56,6 +56,9 @@ fn action_refs(a: &mut Action, f: &mut dyn FnMut(Ref)) {
         // Part 45: a mover; an added model's clip (a disc world's placed object is its own number).
         Action::Mover { id, .. } | Action::Animate { id, object: false, .. } => f(Ref::Id(id)),
         Action::Checkpoint(p) | Action::Drop(p) => f(Ref::Id(p)),
+        // A dig site's map (part 48): this world's dig, or another world's (as a go names its point).
+        Action::Map { world: None, dig } => f(Ref::Id(dig)),
+        Action::Map { world: Some(w), dig } => f(Ref::Go(w, dig)),
         Action::Hurt { from, .. } => opt(from, f),
         Action::If(tests) => {
             for t in tests {
@@ -95,7 +98,7 @@ fn action_refs(a: &mut Action, f: &mut dyn FnMut(Ref)) {
 }
 
 fn test_refs(t: &mut Test, f: &mut dyn FnMut(Ref)) {
-    if let Test::Alive { id, .. } | Test::Hp { id, .. } | Test::Near { id, .. } | Test::Score { id, .. } = t {
+    if let Test::Alive { id, .. } | Test::Hp { id, .. } | Test::Near { id, .. } | Test::Score { id, .. } | Test::Dig { id, .. } = t {
         f(Ref::Id(id));
     }
 }
@@ -110,7 +113,7 @@ pub fn refs(p: &mut Piece, f: &mut dyn FnMut(Ref)) {
         }
         Piece::Event(e) => {
             match &mut e.trigger {
-                Trigger::Talk(t) | Trigger::Locked(t) | Trigger::Pickup(t) | Trigger::Defeat(t) | Trigger::Broken(t) | Trigger::Cleared { id: t, .. } | Trigger::Bought(Some(t)) | Trigger::Enters(t) | Trigger::Won(t) | Trigger::Lost(t) => f(Ref::Id(t)),
+                Trigger::Talk(t) | Trigger::Locked(t) | Trigger::Pickup(t) | Trigger::Defeat(t) | Trigger::Broken(t) | Trigger::Cleared { id: t, .. } | Trigger::Bought(Some(t)) | Trigger::Enters(t) | Trigger::Won(t) | Trigger::Lost(t) | Trigger::Dug(t) => f(Ref::Id(t)),
                 _ => {}
             }
             for t in &mut e.tests {
@@ -129,6 +132,11 @@ pub fn refs(p: &mut Piece, f: &mut dyn FnMut(Ref)) {
             }
             for x in &mut t.tests {
                 test_refs(x, f);
+            }
+        }
+        Piece::Dig(d) => {
+            if let Some(m) = &mut d.map {
+                f(Ref::Id(m));
             }
         }
         Piece::Chest(c) => {

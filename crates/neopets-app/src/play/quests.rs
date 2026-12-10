@@ -154,6 +154,8 @@ impl Play {
             Test::Score { id, op, n } => op.holds(self.game_score(*id), *n),
             // Part 47: the element of the Mote in the played hero's word (0 for an empty word).
             Test::Mote { word, element } => neopets_sim::mote::element(self.equipment.motes[self.hero_index.min(1)][(*word as usize).min(2)]) == *element as i32,
+            // Part 48.
+            Test::Dig { id, is } => self.dig_is(*id) == *is,
         }
     }
 
@@ -253,6 +255,7 @@ impl Play {
         }
         if !down {
             self.user_chest_step();
+            self.user_dig_step();
             self.user_break_step();
             self.user_timers_step(&mut happened);
             self.spawner_step(&mut happened);
@@ -460,7 +463,7 @@ impl Play {
 
     /// Track `n` of the slots after the world's own tracks (0 the editor's shots, 1 and 2 a user's chest's cameras)
     /// holding `track`: its index in the world's tracks.
-    fn user_track_put(&mut self, n: usize, track: neopets_sim::scene::Track) -> usize {
+    pub(super) fn user_track_put(&mut self, n: usize, track: neopets_sim::scene::Track) -> usize {
         let k = *self.world.user_track.get_or_insert(self.world.tracks.len()) + n;
         while self.world.tracks.len() <= k {
             self.world.tracks.push(track.clone());
@@ -805,6 +808,8 @@ impl Play {
                     self.event_wait = n;
                 }
             }
+            // Part 48: a dig site's map given.
+            Do::Map { world, dig } => self.user_map(world, dig),
             // Part 38: a running effect on or off; a `once` one played through again.
             Do::Effect { id, on } => {
                 let Some(e) = self.world.user_effects.get(&id) else { return };
@@ -2151,13 +2156,16 @@ pub struct ChestSource {
     pub seal: Option<(u32, u8, [f32; 16])>,
     /// Its script group's cameras 0 and 1 (SPEC-0048 Lock chests, steps 5 and 7), as camera tracks of its world.
     pub cameras: Vec<Option<neopets_sim::scene::Track>>,
+    /// The height in its world that goes to the place's height, when not object 0's origin's: a dig site's locator's
+    /// (part 48: its object 0's origin lies below the ground the hero digs from).
+    pub ground: Option<f32>,
 }
 
 impl ChestSource {
     /// From the disc chest's world to the user's chest: object 0's origin goes to the chest's place, turned so that the
     /// hero opening it faces along the place's turn (its front faces back along it).
     pub fn frame(&self, place: &le::Place) -> bevy::math::Mat4 {
-        let t0 = self.objects.first().map_or(bevy::math::Vec3::ZERO, |(_, m)| bevy::math::Vec3::new(m[12], m[13], m[14]));
+        let t0 = self.objects.first().map_or(bevy::math::Vec3::ZERO, |(_, m)| bevy::math::Vec3::new(m[12], self.ground.unwrap_or(m[13]), m[14]));
         let yaw = self.locator.map_or(0.0, |(_, d)| d[0].atan2(d[2]));
         bevy::math::Mat4::from_cols_array(&place.matrix()) * bevy::math::Mat4::from_rotation_y(-yaw) * bevy::math::Mat4::from_translation(-t0)
     }
@@ -3984,6 +3992,7 @@ mod tests {
             sphere: None,
             seal: None,
             cameras: vec![Some(neopets_sim::scene::Track { head, dt: 1.0, per_key_focal: false, keys: vec![head, head] }), None],
+            ground: None,
         };
         let place = le::Place { at: [0.0; 3], turn: [90.0, 0.0, 0.0], size: [1.0; 3] };
         let [_, up, front] = place.axes().map(bevy::math::Vec3::from);
