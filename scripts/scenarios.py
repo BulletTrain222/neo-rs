@@ -660,6 +660,10 @@ TEST_LEVELS = {
     # A Farm Road coin bush painted ahead of the hero in the reed field, a swing's lunge away.
     'bush': {90001: 'plants 1 world 934 key 33 at 0 0 5 size 4 3 4 spots 0 0 0 0 1'},
     'plants': {91000: 'name "Glade"\nstart at 0 0 -12'},
+    # A grass world of the user's with flat sculpted ground and a sand layer to paint (docs/EDITOR-ROADMAP.md part 40),
+    # a soft-edged paint in the Farm Road's ground texture and a dirt one.
+    'grounds': {91000: 'name "Ground"\nground grass\nstart at 0 0 -30\nterrain 2\nlayer 1 sand\n'
+                       'paint 1 texture 934 0 soft 0.5 at 25 0 10 size 16 4 16\npaint 2 dirt at -40 0 10 size 14 4 14'},
     # A play-test (docs/EDITOR-ROADMAP.md part 37): an enter event with a value, a quest, a timer and a counter; a box
     # far off that adds to the value and turns story flag 300 on (fired by hand); a when that ends the quest; a point.
     'effects': {91000: 'name "Test"\nstart at 0 0 0\npoint 1 at 10 0 30\npoint 9 at 0 0 0\n'
@@ -902,6 +906,31 @@ sounds
 musiczone
 wait 1
 ''',
+    'grounds': '''world open 91000
+texture look sand
+texture size 6
+texture strength 4
+texture at -10 10 1
+texture weights -10 10
+texture world 909 group 4
+texture at -2 10 1
+texture weights -10 10
+texture weights -6 10
+texture weights -2 10
+texture weights 30 30
+texture erase -2 10 1
+texture weights -2 10
+undo
+texture weights -2 10
+texture floor
+texture at -10 10 1
+texture weights -10 10
+wait 3
+texture read
+reload
+texture weights -2 10
+texture weights -10 10
+''',
     'plants': '''world open 91000
 plants world 934 key 4
 plants size 10
@@ -1087,6 +1116,44 @@ def plants_painted(out):
     spots = lines[0].split(' spots ')[1].split()
     if len(spots) != 30:
         return f'the plants piece has {len(spots) / 5} spots'
+    return None
+
+
+def grounds_painted(out):
+    """The texture brush lays the sand layer where it is held; a disc world's ground texture (the Ellis Family Farm's
+    texture 4) becomes a second layer over it, the two meeting in a soft edge (each at 0.64 halfway between) and
+    nothing far off; erasing takes the texture away and undo brings it back; the floor's own look takes the sand
+    away; the texture and the paint's (the Farm Road's texture 0) are read from the disc; and the weights, the layer
+    lines and the land file's painted blocks are read back from the files."""
+    weights = []
+    for x, z, rest in re.findall(r'script: texture weights at (\S+) (\S+): (.*?); \d+ painted blocks', out):
+        layers = {int(k): float(w) for k, w in re.findall(r'layer (\d+) \([^)]*\) ([\d.]+)', rest)}
+        weights.append(((float(x), float(z)), layers.get(1, 0.0), layers.get(2, 0.0)))
+    want = [
+        ((-10, 10), lambda a, b: a > 0.95 and b == 0.0, 'the sand where it was painted'),
+        ((-10, 10), lambda a, b: a > 0.95 and b == 0.0, 'the sand beyond the texture brush'),
+        ((-6, 10), lambda a, b: 0.5 < a < 0.8 and 0.5 < b < 0.8, 'the soft edge between them'),
+        ((-2, 10), lambda a, b: a < 0.05 and b > 0.95, 'the texture where it was painted'),
+        ((30, 30), lambda a, b: a == 0.0 and b == 0.0, 'nothing far off'),
+        ((-2, 10), lambda a, b: b < 0.05, 'the texture erased'),
+        ((-2, 10), lambda a, b: b > 0.95, 'the erasing undone'),
+        ((-10, 10), lambda a, b: a < 0.05, 'the sand taken away by the floor\'s look'),
+        ((-2, 10), lambda a, b: b > 0.95, 'the texture read back from the land file'),
+        ((-10, 10), lambda a, b: a < 0.05, 'the floor\'s look read back from the land file'),
+    ]
+    if len(weights) != len(want):
+        return f'{len(weights)} weights lines, not {len(want)}: {weights}'
+    for ((at, a, b), (where, ok, what)) in zip(weights, want):
+        if at != where or not ok(a, b):
+            return f'{what}: at {at} sand {a}, texture {b}'
+    read = re.findall(r'script: ground textures: (.*)', out)
+    if not read or 'world 909 texture 4 read, 128x256' not in read[-1] or 'world 934 texture 0 read, 256x256' not in read[-1]:
+        return f'the ground textures read: {read}'
+    text = open(os.path.join(LEVELS, 'grounds', '91000.txt'), encoding='utf-8').read()
+    if 'layer 1 sand\nlayer 2 texture 909 4\n' not in text:
+        return 'the level file has no layer 2 texture 909 4 after its sand layer'
+    if b'layers\n' not in open(os.path.join(LEVELS, 'grounds', '91000.land'), 'rb').read():
+        return 'the land file has no painted layers'
     return None
 
 
@@ -1679,6 +1746,7 @@ SCENARIOS = [
     ("a cutscene of the user's: the bars, fades, a camera looking at a character, a walk, a named animation, a shake and a hand-keyed track looking at another, each when the runner lets it (roadmap part 31)", "SPEC-0052 (fades, the bars, camera tracks), SPEC-0027 (scripted cameras, shake) and SPEC-0030 (walks); the timeline, looks at added things and hand-keyed tracks are this build's own level editor (docs/EDITOR-ROADMAP.md part 31)", 1200, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'cutscene'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_EYE': '1', **STILL}, cutscene_runs),
     ("editor terrain: each brush sculpts where it is held, a rock stands on the raised ground, a stroke undone and done again, the ground read back from its land file, and the hero stopped by a slope too steep and walking up a gentle one (roadmap part 32)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 32; Unity's Paint Terrain tools, not the game's); the slope limit is SPEC-0033 Behavior 50's walkable ground", 0, 91000, ['--level-script', 'terrain'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'terrain')}, terrain_sculpted),
     ("editor timeline: an event's actions as keys in time, the preview's camera, bars and walk at a time, and a key moved (roadmap part 31)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 31; Unity's Timeline, not the game's)", 0, 91000, ['--level-script', 'timeline'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'timeline')}, timeline_moves),
+    ("ground textures of the user's: the texture brush paints a layer of a floor look and one of a disc world's ground texture over it with a soft edge between them, erases, undoes and takes them away with the floor's look, a paint takes another world's texture, and all are read back from the files (roadmap part 40)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 40; Unity's Paint Texture, not the game's); the textures are the disc worlds' material groups' (SPEC-0003 textures, SPEC-0004 scene leaves' groups)", 0, 91000, ['--level-script', 'grounds'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'grounds')}, grounds_painted),
     ("editor plants: the brush fills its circle to its density and no more, erasing takes them and their piece away, and the world's file keeps what is painted (roadmap part 36)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 36; Unity's Paint Trees, with the game's own plants, SPEC-0060)", 0, 91000, ['--level-script', 'plants'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'plants')}, plants_painted),
     ("effects of the user's: a running fire in the editor's view and in play, an off one, an event that stops it, starts the other and plays a once burst, and one that starts it again and moves it to a point (roadmap part 38)", "SPEC-0034 sections 6 and 2.2 (the placed records' objects, started again when their emitters run out; the definitions), SPEC-0030 section 2 rows 5 and 6 (StopEffect, StartEffect); the effect piece and its actions are this build's own level editor (docs/EDITOR-ROADMAP.md part 38)", 0, 91000, ['--level-script', 'effects'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'effects')}, effects_traced),
     ("music and sounds of the user's: the world's music, a music zone's and a silent one's as the hero is put in them, an event's music for a while and the world's back, stingers by the game's rules, sounds from the main bank and another, a loop on and off, and a point's own loop stopped and brought back (roadmap part 41)", "SPEC-0009 (music rows, the bank fades and stop rows, stingers: one at a time, stinger 4's 40 s); SPEC-0031 (sound slots, keep-alive voices, KillSound); the music zones, the music and loop actions and the banks named are this build's own level editor (docs/EDITOR-ROADMAP.md part 41)", 1800, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'music'), 'NEOPETS_TRACE_MUSIC': '1', 'NEOPETS_TRACE_VOICES': '1', 'NEOPETS_TRACE_PLACE': '500:0,40;800:0,80;1100:0,0;1300:0,-40;1450:0,0', **STILL}, music_traced),
@@ -1702,6 +1770,9 @@ def main():
         for pack, text in files.items():
             with open(os.path.join(LEVELS, folder, f'{pack}.txt'), 'w', encoding='utf-8', newline='\n') as f:
                 f.write('neo-rs level 1\n' + text + '\n')
+            # An earlier run's sculpted ground and painted layers go: each run starts from the file alone.
+            if os.path.exists(os.path.join(LEVELS, folder, f'{pack}.land')):
+                os.remove(os.path.join(LEVELS, folder, f'{pack}.land'))
     for name, spec, ticks, pack, args, env, test in SCENARIOS:
         if words and not any(w in name for w in words):
             continue

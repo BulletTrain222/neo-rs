@@ -166,7 +166,7 @@ pub fn show_quests(
 }
 
 /// A small value-noise picture for a ground: `GROUNDS[ground]`'s colours, with speckles, repeating.
-fn ground_image(ground: u32) -> Image {
+pub(crate) fn ground_image(ground: u32) -> Image {
     const N: u32 = 128;
     // (dark, light, speck) colours and how tiled the floor looks (stone and dark have joints).
     let (a, b, speck, tiled): ([f32; 3], [f32; 3], [f32; 3], bool) = match ground {
@@ -312,7 +312,7 @@ const CHUNK: f32 = neopets_sim::terrain::BLOCK;
 /// A piece of a user's world's sculpted ground (docs/EDITOR-ROADMAP.md part 32): a square of `CHUNK` units, by its
 /// number each way; a child of the floor.
 #[derive(Component)]
-pub struct TerrainChunk(i32, i32);
+pub struct TerrainChunk(pub(crate) i32, pub(crate) i32);
 
 /// What a terrain piece was built from: its spacing, the terrain's blocks round it (shared, so a block changed is a
 /// different one), the hills over it and whether a lamp lights it.
@@ -1338,9 +1338,15 @@ pub struct PaintPart;
 /// place.
 const PAINT_LAYERS: usize = 20;
 
+/// A ground paint's material: its look's picture (a floor look's, or a disc world's ground texture once it is read:
+/// `GroundTextures`), one copy every `repeat` units, blended by the corners' alpha when its edge is soft.
+type PaintLookKey = (u32, Option<neopets_sim::terrain::GroundTexture>, u32, bool, usize);
+
 /// Each frame: the current world's ground paint, built again when it or the hills change (this build's own look): the
-/// floor's picture in the paint's look over the ground, its mesh cut along its ragged edge (`paint_mesh`), each paint
-/// a little higher than the one before it so the later is drawn over the earlier.
+/// floor's picture in the paint's look (or a disc world's ground texture, part 40) over the ground, its mesh cut along
+/// its ragged edge (`paint_mesh`), fading in from it over `soft` of the way to its middle, each paint a little higher
+/// than the one before it so the later is drawn over the earlier. A paint whose texture is still being read waits for
+/// it; one the disc hasn't is drawn in its floor look.
 #[allow(clippy::too_many_arguments)]
 pub fn sync_paint(
     mut commands: Commands,
@@ -1349,12 +1355,14 @@ pub fn sync_paint(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
-    mut built: Local<Option<(u32, Vec<(u32, neopets_sim::level_edit::Paint)>, u64)>>,
-    mut looks: Local<std::collections::HashMap<(u32, usize), Handle<StandardMaterial>>>,
+    mut tex: ResMut<crate::ground_tex::GroundTextures>,
+    mut built: Local<Option<(u32, Vec<(u32, neopets_sim::level_edit::Paint)>, u64, u64)>>,
+    mut looks: Local<std::collections::HashMap<PaintLookKey, Handle<StandardMaterial>>>,
 ) {
+    let textured = play.as_ref().is_some_and(|p| p.play.world.user_paints.iter().any(|(_, x)| x.texture.is_some()));
     let key = play.as_ref().map(|p| {
         let w = &p.play.world;
-        (w.pack, w.user_paints.clone(), w.land_gen)
+        (w.pack, w.user_paints.clone(), w.land_gen, if textured { tex.version } else { 0 })
     });
     if *built == key {
         return;
@@ -1367,14 +1375,25 @@ pub fn sync_paint(
     let w = &play.play.world;
     for (rank, (_, p)) in w.user_paints.iter().enumerate() {
         let rank = rank.min(PAINT_LAYERS - 1);
-        let look = looks
-            .entry((p.look, rank))
-            .or_insert_with(|| {
-                let mut m = floor_material(&mut images, p.look);
-                m.depth_bias = 10.0 + rank as f32;
-                materials.add(m)
-            })
-            .clone();
+        let texture = p.texture.filter(|t| !tex.missing(*t));
+        let soft = p.soft > 0.0;
+        let look = match looks.get(&(p.look, texture, p.repeat.to_bits(), soft, rank)) {
+            Some(m) => m.clone(),
+            None => {
+                let Some((image, scale)) = tex.picture(p.look, texture, p.repeat, &mut images) else { continue };
+                let m = materials.add(StandardMaterial {
+                    base_color_texture: Some(image),
+                    perceptual_roughness: 1.0,
+                    reflectance: if texture.is_none() && p.look == 3 { 0.3 } else { 0.08 },
+                    uv_transform: bevy::math::Affine2::from_scale(scale * 2.0 * HALF),
+                    alpha_mode: if soft { AlphaMode::Blend } else { AlphaMode::Opaque },
+                    depth_bias: 10.0 + rank as f32,
+                    ..default()
+                });
+                looks.insert((p.look, texture, p.repeat.to_bits(), soft, rank), m.clone());
+                m
+            }
+        };
         let floor = |x: f32, z: f32, c: f32| {
             let h = w.probe_land(x, z, c);
             h.found.then_some((h.height, h.normal))
@@ -1389,7 +1408,8 @@ pub fn sync_paint(
 /// on the ground under it (`floor`: the height and normal there, found from the paint's height up to its size's y
 /// above it) and `lift` over it, cut along its edge: where its reach (`Paint::reach`, made ragged by `ragged`) is 1,
 /// found along each cell side between a corner inside and one outside. A cell's triangle with a corner where no
-/// ground is, or across a step of more than a unit, is left out.
+/// ground is, or across a step of more than a unit, is left out. With a soft edge (`Paint::soft`, part 40) each corner's
+/// alpha rises from 0 on the edge to 1 that share of the way in.
 fn paint_mesh(p: &neopets_sim::level_edit::Paint, lift: f32, floor: impl Fn(f32, f32, f32) -> Option<(f32, [f32; 3])>) -> Option<Mesh> {
     use bevy::asset::RenderAssetUsages;
     use bevy::mesh::{Indices, PrimitiveTopology};
@@ -1456,6 +1476,11 @@ fn paint_mesh(p: &neopets_sim::level_edit::Paint, lift: f32, floor: impl Fn(f32,
         return None;
     }
     let mut m = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
+    if p.soft > 0.0 {
+        // Corners made on the edge are at 0; the rest by how far inside it they are.
+        let alpha: Vec<[f32; 4]> = (0..pos.len()).map(|k| [1.0, 1.0, 1.0, inside.get(k).map_or(0.0, |i| (i / p.soft).clamp(0.0, 1.0))]).collect();
+        m.insert_attribute(Mesh::ATTRIBUTE_COLOR, alpha);
+    }
     m.insert_attribute(Mesh::ATTRIBUTE_POSITION, pos.into_iter().map(|v| v.to_array()).collect::<Vec<_>>());
     m.insert_attribute(Mesh::ATTRIBUTE_NORMAL, nor.into_iter().map(|v| v.to_array()).collect::<Vec<_>>());
     m.insert_attribute(Mesh::ATTRIBUTE_UV_0, uv.into_iter().map(|v| v.to_array()).collect::<Vec<_>>());

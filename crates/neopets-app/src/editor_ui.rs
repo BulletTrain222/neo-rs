@@ -321,6 +321,20 @@ pub(crate) enum Hit {
     Sculpt(SculptHit),
     /// The Plants section's and the Scene bar's plant brush buttons (part 36).
     Plant(PlantHit),
+    /// The Textures section's and the Scene bar's texture brush buttons (part 40).
+    Texture(TextureHit),
+}
+
+/// A texture brush button: painting on or off, the look (a floor look in turn; the Project's Ground textures folder
+/// picks a disc world's), the floor's own look (it takes the layers away), the repeat, the size and the strength.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum TextureHit {
+    On,
+    Look,
+    Floor,
+    Repeat,
+    Size,
+    Strength,
 }
 
 /// A plant brush button: painting on or off, the plant (the Project's Plants folder picks it), the brush's size,
@@ -439,6 +453,9 @@ pub(crate) enum Txt {
     /// A plant brush button's words, and the Plants section's help.
     Plant(PlantHit),
     PlantHelp,
+    /// A texture brush button's words, and the Textures section's help.
+    Texture(TextureHit),
+    TextureHelp,
 }
 
 /// A part shown, hidden or moved.
@@ -463,6 +480,8 @@ pub(crate) enum Bit {
     Terrain,
     /// The Plants section (nothing picked, or plants; part 36).
     Plants,
+    /// The Textures section (nothing picked, in a world of the user's with a flat floor; part 40).
+    Textures,
     TestRow(usize),
     TestEmpty,
     ActRow(usize),
@@ -781,6 +800,7 @@ pub(crate) fn spawn(commands: &mut Commands) {
                 button(r, "Measure  M", Hit::Measure, None);
                 button(r, "Sculpt  T", Hit::Sculpt(SculptHit::On), None);
                 button(r, "Plants  B", Hit::Plant(PlantHit::On), None);
+                button(r, "Textures  L", Hit::Texture(TextureHit::On), None);
                 r.spawn(Node { width: px(10), ..default() });
                 button(r, "Piece ids", Hit::Ids, None);
                 button(r, "", Hit::Hidden, Some(Txt::Hidden));
@@ -989,6 +1009,38 @@ pub(crate) fn spawn(commands: &mut Commands) {
                         button(r, "Flatten all", Hit::Sculpt(SculptHit::Flat), None);
                     });
                     t.spawn((Text::new(""), font(11.0), TextColor(DIM), Txt::SculptHelp));
+                });
+                // The texture brush (part 40, as Unity's Paint Texture): on, the look it paints (a floor look, or a disc
+                // world's ground texture picked in the Project's Ground textures folder), the floor's own look, the
+                // repeat, the brush's size and strength.
+                body.spawn((Node { flex_direction: FlexDirection::Column, row_gap: px(3), margin: UiRect::top(px(8)), ..default() }, Bit::Textures)).with_children(|t| {
+                    t.spawn((Node { height: px(22), flex_direction: FlexDirection::Row, align_items: AlignItems::Center, padding: UiRect::left(px(6)), ..default() }, BackgroundColor(TAB))).with_children(|h| {
+                        h.spawn((Text::new("Textures"), font(13.0), TextColor(TEXT), TextLayout::no_wrap()));
+                    });
+                    let line = || Node { height: px(22), flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(6), ..default() };
+                    let label = |r: &mut ChildSpawnerCommands, s: &str| {
+                        r.spawn((Text::new(s.to_string()), font(12.0), TextColor(TEXT), TextLayout::no_wrap(), Node { width: px(62), flex_shrink: 0.0, ..default() }));
+                    };
+                    t.spawn(line()).with_children(|r| {
+                        label(r, "Paint");
+                        button(r, "", Hit::Texture(TextureHit::On), Some(Txt::Texture(TextureHit::On)));
+                    });
+                    t.spawn(line()).with_children(|r| {
+                        label(r, "Look");
+                        button(r, "", Hit::Texture(TextureHit::Look), Some(Txt::Texture(TextureHit::Look)));
+                        button(r, "Floor", Hit::Texture(TextureHit::Floor), None);
+                    });
+                    t.spawn(line()).with_children(|r| {
+                        label(r, "Repeat");
+                        button(r, "", Hit::Texture(TextureHit::Repeat), Some(Txt::Texture(TextureHit::Repeat)));
+                    });
+                    t.spawn(line()).with_children(|r| {
+                        label(r, "Size");
+                        button(r, "", Hit::Texture(TextureHit::Size), Some(Txt::Texture(TextureHit::Size)));
+                        label(r, "Strength");
+                        button(r, "", Hit::Texture(TextureHit::Strength), Some(Txt::Texture(TextureHit::Strength)));
+                    });
+                    t.spawn((Text::new(""), font(11.0), TextColor(DIM), Txt::TextureHelp));
                 });
                 // The plant brush (part 36, as Unity's Paint Trees): on, the plant (picked in the Project's Plants folder),
                 // the brush's size, density, spacing and scales.
@@ -1838,7 +1890,14 @@ fn default_name(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::A
                 (format!("{}{} {id}", n[..1].to_uppercase(), &n[1..]), Kind::Land, false)
             }
             Some(Piece::Hill(h)) => (format!("Hill {id} ({})", neopets_sim::level_edit::HILL_SHAPES.get(h.shape as usize).copied().unwrap_or("round")), Kind::Land, false),
-            Some(Piece::Paint(p)) => (format!("Paint {id} ({})", neopets_sim::level_edit::GROUNDS.get(p.look as usize).copied().unwrap_or("stone")), Kind::Land, false),
+            Some(Piece::Paint(p)) => (
+                match p.texture {
+                    Some(t) => format!("Paint {id} (world {} texture {})", t.pack, t.group),
+                    None => format!("Paint {id} ({})", neopets_sim::level_edit::GROUNDS.get(p.look as usize).copied().unwrap_or("stone")),
+                },
+                Kind::Land,
+                false,
+            ),
             Some(Piece::Water(w)) => (format!("Water {id} ({})", if w.deep { "deep" } else { "wade" }), Kind::Land, false),
             Some(Piece::Cut(_)) => (format!("Cut {id}"), Kind::Land, false),
             Some(Piece::Boss(b)) => (format!("Boss fight {id} ({})", crate::play::quests::boss_name(b.fight)), Kind::Game, b.hidden),
@@ -2006,6 +2065,7 @@ fn look_help(p: &Piece) -> String {
         Piece::Spawner(_) => "character REGION RECORD, count N (a wave, 3 left out), alive M (most standing at once), every S (seconds between, 2), waves W (1), rest S (seconds between waves, 3), off (only a spawn action starts it); then drop ITEM [CHANCE%], money N, alarm G, stays (once cleared, never again). Scale sizes its area; walking in starts it.".into(),
         Piece::Hazard(_) => "hurt N, knock K (a push, 0 to 10), status NAME [SECONDS] (stun, curse, poison, slow, strength, speed, fire, nocurse, nopoison, noslow, regen, magic); then kill [POINT], deadly hot|water|plain [POINT] or drop POINT; wait S (seconds between its runs, 0.5 left out) or once; cycle ON OFF [START]; swing DEGREES SECONDS; model ID (an added model it carries); cylinder; off (until a hazard action).".into(),
         Piece::Plants(_) => "world PACK (the disc world whose plants they are), key KEY (its foliage: the Project's Plants folder and --level-catalog foliage list them), shade R G B A (each 0 to 255; 64 64 64 128 left out: only grass shows it), fill N [apart D] (N more spread over its area, D apart, 2 left out). The brush (B) paints the rest.".into(),
+        Piece::Paint(_) => "LOOK (stone, grass, sand, snow, dirt or dark) or texture PACK N (a disc world's ground: the Project's Ground textures folder and --level-catalog texture list them), then square, repeat S (units one copy of its picture covers, 0.25 to 256; 16 left out for a look, 8 for a texture), soft E (0 to 1: how far in from its edge it fades, 0 left out: cut).".into(),
         Piece::Shop(_) => "times F (its prices multiplied, 0.1 to 10), keeper ID (an added character: nothing is sold while it is down or hidden), off (shut until a shop action). Its stock: the items for sale in its box.".into(),
         Piece::Added(a) if matches!(a.thing, Thing::Item { .. }) => "price P (0 to 10000 NeoPoints) or price never, then stock N (how many can be bought in a saved game; left out, the game's rule). Empty: not for sale, picked up.".into(),
         Piece::Added(_) => "drop ITEM [CHANCE%] (again for more), money N (NeoPoints, as coins), alarm G (wakes the others of group G that see the hero), stays (once defeated it's gone for good in this saved game).".into(),
@@ -3017,7 +3077,13 @@ pub fn ui_input(
         }),
         Hit::PaintLook => piece_change(&mut ed, play, |p| {
             if let Piece::Paint(x) = p {
-                x.look = (x.look + 1) % neopets_sim::level_edit::GROUNDS.len() as u32;
+                // A disc world's texture (part 40) gives way to the floor looks, from the first.
+                if x.texture.take().is_some() {
+                    x.look = 0;
+                    x.repeat = neopets_sim::terrain::LOOK_REPEAT;
+                } else {
+                    x.look = (x.look + 1) % neopets_sim::level_edit::GROUNDS.len() as u32;
+                }
             }
         }),
         Hit::PaintEdge => piece_change(&mut ed, play, |p| {
@@ -3379,6 +3445,7 @@ pub fn ui_input(
         Hit::ModelSolid => next_solid(&mut ed, play),
         Hit::Sculpt(s) => sculpt_click(&mut ed, play, s, keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight])),
         Hit::Plant(s) => plant_click(&mut ed, s, keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight])),
+        Hit::Texture(s) => texture_click(&mut ed, s, keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight])),
         Hit::Pane(_) | Hit::Folder(_) | Hit::Tile(_) | Hit::Star(_) | Hit::Tl(_) => {}
     }
 }
@@ -3414,6 +3481,52 @@ fn sculpt_click(ed: &mut Editor, play: &mut crate::play::Play, s: SculptHit, bac
             ed.respace(play, c);
         }
         SculptHit::Flat => ed.flatten_all(play),
+    }
+}
+
+/// A texture brush button clicked (part 40): painting on or off, the next floor look (Shift: the one before; a disc
+/// world's texture is picked in the Project's Ground textures folder), the floor's own look, or the repeat, size or
+/// strength the next in turn (Shift: the one before).
+fn texture_click(ed: &mut Editor, s: TextureHit, back: bool) {
+    let step = |list: &[f32], now: f32| -> f32 {
+        let k = list.iter().position(|v| *v >= now - 1e-4).unwrap_or(list.len() - 1);
+        if back { list[k.saturating_sub(1)] } else { list[(k + 1).min(list.len() - 1)] }
+    };
+    let t = ed.texturing;
+    match s {
+        TextureHit::On => crate::level_editor::texture_toggle(ed),
+        TextureHit::Look => {
+            let n = neopets_sim::level_edit::GROUNDS.len() as u32;
+            let look = match (t.texture.is_some() || t.floor, back) {
+                (true, _) => t.look.min(n - 1),
+                (false, false) => (t.look + 1) % n,
+                (false, true) => (t.look + n - 1) % n,
+            };
+            let repeat = if t.texture.is_some() { neopets_sim::terrain::LOOK_REPEAT } else { t.repeat };
+            crate::level_editor::texture_brush(ed, look, None, repeat);
+        }
+        TextureHit::Floor => {
+            ed.texturing.floor = true;
+            if !ed.texturing.on {
+                crate::level_editor::texture_toggle(ed);
+            }
+            ed.say("Painting the floor's own look: drag in the view to take the painted layers away there (L stops)");
+        }
+        TextureHit::Repeat => {
+            ed.texturing.repeat = step(&[1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 64.0], t.repeat);
+            let v = number(ed.texturing.repeat);
+            ed.say(format!("One copy of the brush's picture every {v} units (a new layer: a layer in another repeat is another layer)"));
+        }
+        TextureHit::Size => {
+            ed.texturing.size = step(&crate::level_editor::TEXTURE_SIZES, t.size);
+            let v = number(ed.texturing.size);
+            ed.say(format!("The texture brush reaches {v} units from its middle"));
+        }
+        TextureHit::Strength => {
+            ed.texturing.strength = step(&crate::level_editor::TEXTURE_STRENGTHS, t.strength);
+            let v = number(ed.texturing.strength);
+            ed.say(format!("The texture brush's strength is {v}"));
+        }
     }
 }
 
@@ -3901,6 +4014,34 @@ pub fn ui_show(
                 },
                 TEXT,
             ),
+            Txt::Texture(s) => (
+                match s {
+                    TextureHit::On => (if ed.texturing.on { "On (drag in the view)" } else { "Off" }).to_string(),
+                    TextureHit::Look if ed.texturing.floor => "The floor's own".to_string(),
+                    TextureHit::Look => match ed.texturing.texture {
+                        Some(t) => format!("World {} texture {}", t.pack, t.group),
+                        None => {
+                            let n = neopets_sim::level_edit::GROUNDS.get(ed.texturing.look as usize).copied().unwrap_or("stone");
+                            format!("{}{}", n[..1].to_uppercase(), &n[1..])
+                        }
+                    },
+                    TextureHit::Repeat => format!("Every {} units", number(ed.texturing.repeat)),
+                    TextureHit::Size => number(ed.texturing.size),
+                    TextureHit::Strength => number(ed.texturing.strength),
+                    TextureHit::Floor => String::new(),
+                },
+                TEXT,
+            ),
+            Txt::TextureHelp => (
+                format!(
+                    "{} Each look is a layer over the floor's (8 at most), drawn over the ones under it as softly as the brush painted it. Shift+drag takes the brush's look away; Floor takes every layer away. The Project's Ground textures folder has every world's ground.",
+                    match &ed.edits.terrain {
+                        Some(t) if !t.layers.is_empty() => format!("{} layers, {} painted blocks.", t.layers.len(), t.painted().count()),
+                        _ => "No layers yet: the first stroke makes one.".to_string(),
+                    }
+                ),
+                DIM,
+            ),
             Txt::PlantHelp => (
                 format!(
                     "Key {} of world {}. Shift+drag takes the brush's plants away. Density: plants on each 100 square units; Apart: the least space between two. The Project's Plants folder has every world's plants. {} painted here.",
@@ -4047,6 +4188,7 @@ pub fn ui_show(
                     Some(Piece::Hazard(_)) => "Hazard",
                     Some(Piece::Plants(_)) => "Plants",
                     Some(Piece::Effect(_)) => "Effect",
+                    Some(Piece::Paint(_)) => "Ground paint",
                     Some(Piece::Added(a)) if matches!(a.thing, Thing::Item { .. }) => "For sale",
                     Some(Piece::Added(_)) => "When it's defeated",
                     _ => "",
@@ -4111,6 +4253,7 @@ pub fn ui_show(
                 _ => (String::new(), DIM),
             },
             Txt::PaintLook => match picked_piece(ed) {
+                Some(Piece::Paint(x)) if x.texture.is_some() => (x.texture.map_or(String::new(), |t| format!("World {} texture {}", t.pack, t.group)), TEXT),
                 Some(Piece::Paint(x)) => {
                     let n = neopets_sim::level_edit::GROUNDS.get(x.look as usize).copied().unwrap_or("stone");
                     (format!("{}{}", n[..1].to_uppercase(), &n[1..]), TEXT)
@@ -4327,6 +4470,9 @@ pub fn ui_show(
             Hit::Sculpt(_) => pressed(false),
             Hit::Plant(PlantHit::On) => pressed(ed.planting.on),
             Hit::Plant(_) => pressed(false),
+            Hit::Texture(TextureHit::On) => pressed(ed.texturing.on),
+            Hit::Texture(TextureHit::Floor) => pressed(ed.texturing.on && ed.texturing.floor),
+            Hit::Texture(_) => pressed(false),
             Hit::Tool(t) => pressed(ed.tool == t),
             Hit::Help => pressed(ed.help),
             Hit::Hidden => pressed(ed.show_hidden),
@@ -4448,6 +4594,7 @@ pub fn ui_show(
             Bit::World => ed.selected.is_none() && crate::play::quests::is_user_world(ed.pack),
             Bit::Terrain => ed.selected.is_none() && ed.can_sculpt(),
             Bit::Plants => ed.selected.is_none() || matches!(picked_piece(ed), Some(Piece::Plants(_))),
+            Bit::Textures => ed.selected.is_none() && ed.can_sculpt(),
             Bit::TargetRow => event.is_some_and(|e| matches!(e.trigger, Trigger::Talk(_) | Trigger::Pickup(_) | Trigger::Defeat(_) | Trigger::Broken(_) | Trigger::Cleared { .. } | Trigger::Bought(_) | Trigger::Enters(_))),
             Bit::TestRow(k) => event.is_some_and(|e| k < e.tests.len()),
             Bit::TestEmpty => event.is_some_and(|e| e.tests.is_empty()),
@@ -4473,7 +4620,7 @@ pub fn ui_show(
             Bit::Camera => matches!(picked_piece(ed), Some(Piece::Camera(_))),
             Bit::Point => matches!(picked_piece(ed), Some(Piece::Point(_))),
             Bit::Looks => {
-                matches!(picked_piece(ed), Some(Piece::Lamp(_) | Piece::HazeZone(_) | Piece::Fall(_) | Piece::Spawner(_) | Piece::Shop(_) | Piece::Hazard(_) | Piece::Plants(_) | Piece::Effect(_) | Piece::MusicZone(_)))
+                matches!(picked_piece(ed), Some(Piece::Lamp(_) | Piece::HazeZone(_) | Piece::Fall(_) | Piece::Spawner(_) | Piece::Shop(_) | Piece::Hazard(_) | Piece::Plants(_) | Piece::Effect(_) | Piece::Paint(_) | Piece::MusicZone(_)))
                     || matches!(picked_piece(ed), Some(Piece::Added(a)) if matches!(a.thing, Thing::Character { .. } | Thing::Item { .. }))
             }
             Bit::FallLook => matches!(picked_piece(ed), Some(Piece::Fall(_))),

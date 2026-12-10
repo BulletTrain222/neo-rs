@@ -51,7 +51,10 @@
 //! water (falling in, the hero comes back at point N, 0 the world's start, with 5 HP less; with no point, game over).
 //! A hill can also be rock (from `ROCK_SHAPES` on): a cliff, a cave, a tunnel or steps, standing on the ground under
 //! its middle with sheer sides, met as the solids are. `paint ID LOOK [square] at ... turn ... size W H D` paints the
-//! ground over an oval (or a rectangle) W by D in one of the floor's looks (`GROUNDS`).
+//! ground over an oval (or a rectangle) W by D in one of the floor's looks (`GROUNDS`), or with `texture PACK N` in a
+//! texture of a disc world's ground (docs/EDITOR-ROADMAP.md part 40), `repeat S` units a copy, its edge `soft E`.
+//! A sculpted world's terrain has `layer N LOOK [repeat S]` lines after its `terrain` line: the looks its texture brush
+//! paints over the floor, their weights in the land file (`terrain.rs`).
 //!
 //! Cutscenes: `camera ID [fov DEG] at ... turn YAW PITCH ROLL` is a camera (a view, as Unity's Camera: its yaw and
 //! pitch aim it, a positive pitch looking down; DEG its vertical field of view). The actions `camera ID [look]` (the
@@ -78,7 +81,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use crate::terrain::Terrain;
+use crate::terrain::{GroundTexture, Layer, Terrain};
 
 /// The first line of every file; the number is the format's version.
 pub const HEADER: &str = "neo-rs level 1";
@@ -1329,12 +1332,105 @@ impl Land<'_> {
 
 /// A patch of a world's ground painted in one of the floor's looks (`GROUNDS`; this build's own): an oval, or with
 /// `square` a rectangle, `size[0]` by `size[2]` turned by its yaw, with a soft ragged edge, laid on the ground under it
-/// from its place's height up to `size[1]` above it.
+/// from its place's height up to `size[1]` above it. With `texture` it is that texture of a disc world's ground
+/// instead (part 40); one copy of its picture covers `repeat` units; `soft` (0 to 1) is the share of the way in from
+/// its edge over which it fades in (0: cut along its ragged edge).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Paint {
     pub place: Place,
     pub look: u32,
     pub square: bool,
+    pub texture: Option<GroundTexture>,
+    pub repeat: f32,
+    pub soft: f32,
+}
+
+impl Paint {
+    /// A paint of floor look `look` (its picture as the floor has it, a ragged edge).
+    pub fn of_look(place: Place, look: u32) -> Paint {
+        Paint { place, look, square: false, texture: None, repeat: crate::terrain::LOOK_REPEAT, soft: 0.0 }
+    }
+
+    /// Its look as the file writes it, and its square, repeat and softness: `sand square repeat 8 soft 0.5`.
+    pub fn settings(&self) -> String {
+        let mut s = ground_look_text(self.look, self.texture);
+        if self.square {
+            s.push_str(" square");
+        }
+        if self.repeat != crate::terrain::default_repeat(self.texture.is_some()) {
+            let _ = write!(s, " repeat {}", self.repeat);
+        }
+        if self.soft > 0.0 {
+            let _ = write!(s, " soft {}", self.soft);
+        }
+        s
+    }
+}
+
+/// A look as the file writes it: a floor look's word (`GROUNDS`), or `texture PACK N` (part 40).
+pub fn ground_look_text(look: u32, texture: Option<GroundTexture>) -> String {
+    match texture {
+        Some(t) => format!("texture {} {}", t.pack, t.group),
+        None => GROUNDS.get(look as usize).copied().unwrap_or(GROUNDS[0]).to_string(),
+    }
+}
+
+/// A look: a floor look's word or `texture PACK N`.
+fn read_ground_look(c: &mut Cursor) -> Result<(u32, Option<GroundTexture>), String> {
+    let w = c.bare("a ground's look")?;
+    if w == "texture" {
+        let pack: u32 = c.number("the disc world whose ground texture it is")?;
+        let group: u32 = c.number("the texture's number (--level-catalog texture lists them)")?;
+        return Ok((0, Some(GroundTexture { pack, group })));
+    }
+    let look = GROUNDS.iter().position(|g| *g == w).ok_or_else(|| format!("\"{w}\" isn't a ground's look ({}, or texture PACK N)", GROUNDS.join(", ")))?;
+    Ok((look as u32, None))
+}
+
+/// `repeat S` (units one copy of a look's picture covers).
+fn read_repeat(c: &mut Cursor) -> Result<f32, String> {
+    let r = c.float("how many units one copy of its picture covers")?;
+    let (lo, hi) = crate::terrain::REPEATS;
+    if !(lo..=hi).contains(&r) {
+        return Err(format!("a repeat is {lo} to {hi} units"));
+    }
+    Ok(r)
+}
+
+/// A paint's look and settings, as `Paint::settings` writes them (its place left out).
+fn read_paint(c: &mut Cursor) -> Result<Paint, String> {
+    let (look, texture) = read_ground_look(c)?;
+    let mut p = Paint { place: Place::default(), look, square: false, texture, repeat: crate::terrain::default_repeat(texture.is_some()), soft: 0.0 };
+    loop {
+        match c.peek_bare() {
+            Some("square") => {
+                c.at += 1;
+                p.square = true;
+            }
+            Some("repeat") => {
+                c.at += 1;
+                p.repeat = read_repeat(c)?;
+            }
+            Some("soft") => {
+                c.at += 1;
+                p.soft = c.float("how soft its edge is (0 to 1)")?;
+                if !(0.0..=1.0).contains(&p.soft) {
+                    return Err("a paint's soft edge is 0 (cut) to 1 (fading in all the way to its middle)".into());
+                }
+            }
+            _ => break,
+        }
+    }
+    Ok(p)
+}
+
+/// A terrain layer's line after its number: its look and repeat (`layer N LOOK [repeat S]`).
+pub fn layer_text(l: &Layer) -> String {
+    let mut s = ground_look_text(l.look, l.texture);
+    if l.repeat != crate::terrain::default_repeat(l.texture.is_some()) {
+        let _ = write!(s, " repeat {}", l.repeat);
+    }
+    s
 }
 
 impl Paint {
@@ -2605,6 +2701,11 @@ pub fn look_settings(p: &Piece) -> Option<String> {
             s.push(' ');
             s.push_str(&tune_text(z.tune));
         }
+        // Ground paint's look (part 40): a floor look or a disc world's texture, its edge and softness.
+        Piece::Paint(x) => {
+            s.push(' ');
+            s.push_str(&x.settings());
+        }
         _ => return None,
     }
     Some(s.trim_start().to_string())
@@ -2632,6 +2733,11 @@ pub fn with_look_settings(p: &Piece, text: &str) -> Result<Piece, String> {
         Piece::Hazard(_) => Piece::Hazard(read_hazard(&mut c)?),
         Piece::Effect(_) => Piece::Effect(read_effect(&mut c)?),
         Piece::MusicZone(_) => Piece::MusicZone(read_music_zone(&mut c)?),
+        Piece::Paint(_) => {
+            let p = read_paint(&mut c)?;
+            c.end()?;
+            Piece::Paint(p)
+        }
         Piece::Plants(old) => {
             let p = read_plants(&mut c)?;
             c.end()?;
@@ -2914,6 +3020,9 @@ impl Edits {
         }
         if let Some(t) = &self.terrain {
             let _ = writeln!(s, "terrain {}", t.cell);
+            for (n, l) in &t.layers {
+                let _ = writeln!(s, "layer {n} {}", layer_text(l));
+            }
         }
         if let Some(start) = &self.start {
             let _ = writeln!(s, "start{}", place_text(start, false));
@@ -3153,7 +3262,7 @@ impl Edits {
                     s.push_str(&place_text(&piece.place(), !matches!(piece, Piece::Lamp(_) | Piece::Effect(_))));
                 }
                 Piece::Paint(p) => {
-                    let _ = write!(s, "paint {id} {}{}{}", GROUNDS.get(p.look as usize).copied().unwrap_or(GROUNDS[0]), if p.square { " square" } else { "" }, place_text(&p.place, true));
+                    let _ = write!(s, "paint {id} {}{}", p.settings(), place_text(&p.place, true));
                 }
                 Piece::Plants(p) => {
                     let _ = write!(s, "plants {id} {}{}", p.settings(), place_text(&p.place, true));
@@ -3647,6 +3756,23 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
             }
             edits.terrain = Some(Terrain::new(cell));
         }
+        "layer" => {
+            let n: u32 = c.number("the layer's number")?;
+            if !(1..=crate::terrain::LAYERS).contains(&n) {
+                return Err(format!("the terrain's layers are 1 to {} (0 is the floor's own look)", crate::terrain::LAYERS));
+            }
+            let (look, texture) = read_ground_look(&mut c)?;
+            let mut repeat = crate::terrain::default_repeat(texture.is_some());
+            if c.peek_bare() == Some("repeat") {
+                c.at += 1;
+                repeat = read_repeat(&mut c)?;
+            }
+            c.end()?;
+            let t = edits.terrain.as_mut().ok_or("a layer line comes after the world's terrain line (terrain CELL)")?;
+            if t.layers.insert(n, Layer { look, texture, repeat }).is_some() {
+                return Err(format!("the terrain has a layer {n} already"));
+            }
+        }
         "light" => {
             let pack: u32 = c.number("the disc world whose lights it takes")?;
             c.end()?;
@@ -3996,15 +4122,10 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                     Piece::Cut(Cut { place, back, objects, boxes })
                 }
                 "paint" => {
-                    let w = c.bare("a ground's look")?;
-                    let look = GROUNDS.iter().position(|g| *g == w).ok_or_else(|| format!("\"{w}\" isn't a ground's look ({})", GROUNDS.join(", ")))? as u32;
-                    let square = c.peek_bare() == Some("square");
-                    if square {
-                        c.at += 1;
-                    }
+                    let p = read_paint(&mut c)?;
                     let place = c.place()?;
                     c.end()?;
-                    Piece::Paint(Paint { place, look, square })
+                    Piece::Paint(Paint { place, ..p })
                 }
                 "boss" => {
                     let w = c.bare("the boss fight")?;
@@ -7936,6 +8057,32 @@ hill 5 steps at 0 0 50 size 4 2 6
     }
 
     #[test]
+    fn paint_and_terrain_layers_take_disc_ground_textures() {
+        let text = "neo-rs level 1\nname \"Vale\"\nterrain 2\nlayer 1 grass\nlayer 3 texture 1023 11 repeat 6\npaint 1 texture 1023 4 soft 0.5 at 5 0 5 size 10 4 6\npaint 2 snow square repeat 4 size 4 4 4\n";
+        let (e, errors) = Edits::parse(text);
+        assert_eq!(errors, vec![]);
+        let t = e.terrain.as_ref().unwrap();
+        assert_eq!(t.layers[&1], Layer { look: 1, texture: None, repeat: crate::terrain::LOOK_REPEAT });
+        assert_eq!(t.layers[&3], Layer { look: 0, texture: Some(GroundTexture { pack: 1023, group: 11 }), repeat: 6.0 });
+        let Piece::Paint(p) = e.pieces[&1] else { panic!() };
+        assert_eq!((p.texture, p.repeat, p.soft, p.square), (Some(GroundTexture { pack: 1023, group: 4 }), crate::terrain::TEXTURE_REPEAT, 0.5, false));
+        let again = e.write();
+        for line in ["terrain 2\nlayer 1 grass\nlayer 3 texture 1023 11 repeat 6\n", "paint 1 texture 1023 4 soft 0.5 at 5 0 5 size 10 4 6\n", "paint 2 snow square repeat 4 size 4 4 4\n"] {
+            assert!(again.contains(line), "{line} in {again}");
+        }
+        assert_eq!(Edits::parse(&again).0, e);
+        // The Settings line, typed with the place kept.
+        assert_eq!(look_settings(&e.pieces[&1]).as_deref(), Some("texture 1023 4 soft 0.5"));
+        let typed = with_look_settings(&e.pieces[&1], "sand square soft 1").unwrap();
+        assert!(matches!(typed, Piece::Paint(Paint { look: 2, texture: None, square: true, place, .. }) if place == p.place), "{typed:?}");
+        assert_eq!(Paint::of_look(Place::default(), 4).settings(), "dirt");
+        // Wrong words.
+        for bad in ["layer 1 grass", "terrain 2\nlayer 9 grass", "terrain 2\nlayer 0 grass", "terrain 2\nlayer 1 grass\nlayer 1 sand", "terrain 2\nlayer 1 texture 1023", "terrain 2\nlayer 1 sand repeat 0", "paint 1 texture 1023 4 soft 2 size 4 4 4", "paint 1 lava size 4 4 4"] {
+            assert!(!Edits::parse(&format!("neo-rs level 1\n{bad}\n")).1.is_empty(), "{bad}");
+        }
+    }
+
+    #[test]
     fn effects_read_write_and_check() {
         let text = "neo-rs level 1
 start at 0 0 0
@@ -8489,6 +8636,14 @@ event 7 enter do checkpoint 1; hazard 1; hurt 0 knock 1; hurt 1 from 99
     fn the_ai_guide_has_the_plants() {
         let guide = include_str!("../../../docs/LEVEL-AI.md");
         for w in ["`plants ID world", "`--level-catalog foliage", "`plants at ", "`plants erase ", "`plants world PACK"] {
+            assert!(guide.contains(w), "the guide has no {w}");
+        }
+    }
+
+    #[test]
+    fn the_ai_guide_has_the_ground_textures() {
+        let guide = include_str!("../../../docs/LEVEL-AI.md");
+        for w in ["`layer N LOOK", "`texture PACK G`", "`--level-catalog texture", "`repeat S`", "`soft E`", "`texture world PACK", "`texture at ", "`texture erase ", "`texture weights ", "`paint texture PACK"] {
             assert!(guide.contains(w), "the guide has no {w}");
         }
     }

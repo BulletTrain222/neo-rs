@@ -24,7 +24,7 @@ use crate::PlayState;
 
 /// The folders, as the tree shows them (name and depth): Favourites over the rest, as in Unity; "Assets" only heads
 /// them.
-const FOLDERS: [(&str, usize); 15] = [
+const FOLDERS: [(&str, usize); 16] = [
     ("Favourites", 0),
     ("Assets", 0),
     ("Characters", 1),
@@ -37,6 +37,7 @@ const FOLDERS: [(&str, usize); 15] = [
     ("Items", 1),
     ("Plants", 1),
     ("Effects", 1),
+    ("Ground textures", 1),
     ("Sounds", 1),
     ("Prefabs", 1),
     ("World files", 1),
@@ -44,12 +45,14 @@ const FOLDERS: [(&str, usize); 15] = [
 const FAVOURITES: usize = 0;
 const ASSETS: usize = 1;
 /// The user's own files (part 33): the prefabs saved, and the world files exported or to bring in.
-const PREFABS: usize = 13;
-const WORLD_FILES: usize = 14;
+const PREFABS: usize = 14;
+const WORLD_FILES: usize = 15;
 /// The game's effects (part 38): a tile places one.
 const EFFECTS: usize = 11;
+/// The disc worlds' ground textures (part 40): a tile picks the texture brush's look (or the picked paint's).
+const GROUND_TEXTURES: usize = 12;
 /// The game's sounds (part 41): a tile plays one.
-const SOUNDS: usize = 12;
+const SOUNDS: usize = 13;
 /// The disc worlds' foliage (part 36): a tile picks the plant brush's plant.
 const PLANTS: usize = 10;
 /// The folder shown first: this world's models.
@@ -73,7 +76,8 @@ fn folder_list(f: usize) -> usize {
         WORLD_FILES => 5,
         PLANTS => 6,
         EFFECTS => 7,
-        SOUNDS => 8,
+        GROUND_TEXTURES => 8,
+        SOUNDS => 9,
         _ => 2,
     }
 }
@@ -102,7 +106,7 @@ fn file_entry(file: &std::path::Path) -> Option<Entry> {
             Err(e) => (format!("can't be read: {e}"), none),
         }
     };
-    Some(Entry { name, detail, thing, group: None, file: Some(file.to_path_buf()), plant: None, effect: None, sound: None })
+    Some(Entry { name, detail, thing, group: None, file: Some(file.to_path_buf()), plant: None, effect: None, ground: None, sound: None })
 }
 
 fn is_world_file(f: &std::path::Path) -> bool {
@@ -191,6 +195,9 @@ pub struct Entry {
     pub effect: Option<(i32, u16)>,
     /// A sound (part 41): its sound bank and cue; picked, it plays.
     pub sound: Option<(u32, u32)>,
+    /// A ground texture (part 40): the disc world, its material group and the units one copy covers there; picked,
+    /// the texture brush paints it (or the picked paint takes it).
+    pub ground: Option<(u32, u32, f32)>,
 }
 
 /// A tile's picture: its thing's, or a plant's model in its world.
@@ -200,6 +207,9 @@ fn pic_of(e: &Entry, here: u32) -> Option<crate::asset_pics::PicKey> {
     }
     if let Some((id, _)) = e.effect {
         return Some(crate::asset_pics::PicKey::Effect(id));
+    }
+    if let Some((world, group, _)) = e.ground {
+        return Some(crate::asset_pics::PicKey::Ground(world, group));
     }
     match e.plant {
         Some((world, key)) => neopets_sim::foliage::kind(key).and_then(|k| k.near.or(k.far)).map(|m| crate::asset_pics::PicKey::Plant(world, m)),
@@ -243,6 +253,8 @@ pub(crate) struct WorldObjects {
     pub(crate) plants: Vec<(u32, usize)>,
     /// The effects its placed records play (SPEC-0028 section 9, type 39), each once.
     pub(crate) effects: Vec<i32>,
+    /// Its ground's textures (`ground_textures`), the most ground first.
+    pub(crate) grounds: Vec<GroundTex>,
 }
 
 /// Whether a placed object has solid parts of its own (`WorldObjects::solid`), by the play's rules for them.
@@ -274,6 +286,91 @@ pub(crate) fn water_part(m: &neopets_data::model::ModelData) -> Option<usize> {
         .map(|(i, _)| i)
 }
 
+/// A disc world's ground texture (part 40): a material group of its scene that lies on its ground.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct GroundTex {
+    pub(crate) group: u32,
+    /// Square units of the world's ground it covers.
+    pub(crate) area: f32,
+    /// Units one copy of its picture covers across, as the world lays it (its texels square).
+    pub(crate) repeat: f32,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+}
+
+/// The most ground textures listed for one world, and the least ground one covers to be listed (square units).
+const GROUNDS_EACH: usize = 24;
+const GROUND_LEAST: f32 = 50.0;
+
+/// A world's ground textures (this build's own rule, no spec; its numbers are the material groups SPEC-0004's scene
+/// leaves name): the textured parts of its scene (not its placed objects) that are laid on triangles facing up (within
+/// about 37 degrees, their stored normals up too), leaving out what isn't ground: instances (SPEC-0046 Instanced
+/// meshes: plants and props), scrolling, environment-mapped and flipbook parts (water, sky, shine, animation) and
+/// additive ones (glows). For each group: the area of those triangles, and how many units one copy of its picture
+/// covers across there (the square root of the world area over the picture area each triangle maps, times width over
+/// height; the middle value by area). A texture drawn by more than one group is listed once, by the group that covers
+/// the most. The groups covering at least `GROUND_LEAST` square units, at most `GROUNDS_EACH` of them, the most first.
+pub(crate) fn ground_textures(m: &neopets_data::model::ModelData) -> Vec<GroundTex> {
+    // By texture: its group (the one covering the most), the area by group, and (repeat, area) of each triangle.
+    let mut by: std::collections::HashMap<usize, (std::collections::HashMap<u16, f32>, Vec<(f32, f32)>)> = std::collections::HashMap::new();
+    for p in &m.parts {
+        let (Some(g), Some(t)) = (p.group, p.texture) else { continue };
+        let additive = p.alpha.is_some_and(|a| matches!(a & 0xff, 0x48 | 0x58 | 0x68));
+        if p.cull.is_some() || p.scroll.is_some() || p.env_map || p.flipbook.is_some() || additive || p.uvs.len() != p.positions.len() {
+            continue;
+        }
+        let Some(tex) = m.textures.get(t) else { continue };
+        let (w, h) = (tex.image.width, tex.image.height);
+        if w < 8 || h < 8 {
+            continue;
+        }
+        let normals = p.normals.len() == p.positions.len();
+        for tri in p.indices.chunks_exact(3) {
+            let [a, b, c] = [tri[0], tri[1], tri[2]].map(|i| i as usize);
+            if a.max(b).max(c) >= p.positions.len() {
+                continue;
+            }
+            let (pa, pb, pc) = (Vec3::from(p.positions[a]), Vec3::from(p.positions[b]), Vec3::from(p.positions[c]));
+            let n = (pb - pa).cross(pc - pa);
+            let twice = n.length();
+            if twice < 1e-6 || (n.y / twice).abs() < 0.8 {
+                continue;
+            }
+            if normals && (p.normals[a][1] + p.normals[b][1] + p.normals[c][1]) / 3.0 < 0.5 {
+                continue;
+            }
+            let (ua, ub, uc) = (Vec2::from(p.uvs[a]), Vec2::from(p.uvs[b]), Vec2::from(p.uvs[c]));
+            let uv_twice = (ub - ua).perp_dot(uc - ua).abs();
+            if uv_twice < 1e-9 {
+                continue;
+            }
+            let area = twice * 0.5;
+            let e = by.entry(t).or_default();
+            *e.0.entry(g).or_default() += area;
+            e.1.push(((twice / uv_twice * w as f32 / h as f32).sqrt(), area));
+        }
+    }
+    let mut out: Vec<GroundTex> = by
+        .into_iter()
+        .filter_map(|(t, (groups, mut tris))| {
+            let (&group, _) = groups.iter().max_by(|a, b| a.1.total_cmp(b.1).then(b.0.cmp(a.0)))?;
+            let area: f32 = groups.values().sum();
+            tris.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let mut left = area * 0.5;
+            let repeat = tris.iter().find(|(_, a)| {
+                left -= a;
+                left <= 0.0
+            })?;
+            let tex = &m.textures[t].image;
+            Some(GroundTex { group: group as u32, area, repeat: repeat.0, width: tex.width, height: tex.height })
+        })
+        .filter(|g| g.area >= GROUND_LEAST && g.repeat.is_finite())
+        .collect();
+    out.sort_by(|a, b| b.area.total_cmp(&a.area).then(a.group.cmp(&b.group)));
+    out.truncate(GROUNDS_EACH);
+    out
+}
+
 pub(crate) fn world_objects(disc: &mut Disc, index: &ArchiveIndex, pack: u32) -> Option<WorldObjects> {
     let bytes = index.read(disc, pack).ok()?;
     let chain = neopets_data::resource::walk_chunks(&bytes, None).ok()?;
@@ -291,7 +388,10 @@ pub(crate) fn world_objects(disc: &mut Disc, index: &ArchiveIndex, pack: u32) ->
     let music = neopets_data::audio::pack_record(&bytes, &chain.chunks).map(|(key, _)| key);
     let haze = neopets_data::atmosphere::zones(&bytes, &chain.chunks).into_iter().find(|z| z.points.is_empty() && z.key == 0).map(|z| crate::play::quests::zone_haze(z.a, z.b, z.depth));
     let lights = !neopets_data::light::light_sets(&bytes, &chain.chunks).is_empty();
-    let water = neopets_data::model::build_world_parts(&bytes, &chain.chunks, u32::MAX, false).is_ok_and(|m| water_part(&m).is_some());
+    let scene = neopets_data::model::build_world_parts(&bytes, &chain.chunks, u32::MAX, false).ok();
+    let water = scene.as_ref().is_some_and(|m| water_part(m).is_some());
+    let grounds = scene.as_ref().map(ground_textures).unwrap_or_default();
+    drop(scene);
     let mut ambience: Vec<(i32, f32, f32)> = Vec::new();
     for e in neopets_data::ground::sound_emitters(&bytes, &chain.chunks).0.iter().filter(|e| e.subkind == 0 && e.cue >= 0) {
         if !ambience.iter().any(|a| a.0 == e.cue) {
@@ -353,7 +453,7 @@ pub(crate) fn world_objects(disc: &mut Disc, index: &ArchiveIndex, pack: u32) ->
     let mut effects: Vec<i32> = neopets_data::effect::placed(&bytes, &chain.chunks).iter().map(|p| p.id).collect();
     effects.sort_unstable();
     effects.dedup();
-    Some(WorldObjects { pack, area, objects, music, chests, sealed, folk, breakables, lines, solid, haze, lights, ambience, water, plants, effects })
+    Some(WorldObjects { pack, area, objects, music, chests, sealed, folk, breakables, lines, solid, haze, lights, ambience, water, plants, effects, grounds })
 }
 
 #[derive(Resource)]
@@ -361,8 +461,8 @@ pub struct AddWindow {
     folder: usize,
     filter: String,
     /// Each list (characters, models, items, favourites), and whether it is still being read from the disc.
-    lists: [Vec<Entry>; 9],
-    reading: [bool; 9],
+    lists: [Vec<Entry>; 10],
+    reading: [bool; 10],
     /// The things marked as favourites, in the order they were marked (the settings file's).
     favourites: Vec<Thing>,
     characters: Option<Mutex<Receiver<Vec<SpawnEntry>>>>,
@@ -417,7 +517,7 @@ impl Default for AddWindow {
             folder: FIRST,
             filter: String::new(),
             lists: Default::default(),
-            reading: [false; 9],
+            reading: [false; 10],
             favourites: Vec::new(),
             characters: None,
             worlds: None,
@@ -537,7 +637,7 @@ impl AddWindow {
     /// The sound tiles named as the user named them (part 41), else by their cue. Whether any changed.
     fn name_sounds(&mut self, names: &std::collections::BTreeMap<(u32, u32), String>) -> bool {
         let mut changed = false;
-        for e in &mut self.lists[8] {
+        for e in &mut self.lists[9] {
             let Some((b, c)) = e.sound else { continue };
             let name = names.get(&(b, c)).cloned().unwrap_or_else(|| format!("Sound {c}"));
             if e.name != name {
@@ -571,7 +671,7 @@ impl AddWindow {
                         Thing::Item { id } => (format!("Item {id}"), format!("item {id}")),
                         Thing::Scenery { pack, .. } | Thing::SceneryNear { pack, .. } => (format!("Scenery of world {pack}"), String::new()),
                     };
-                    Entry { name, detail, thing: t.clone(), group: None, file: None, plant: None, effect: None, sound: None }
+                    Entry { name, detail, thing: t.clone(), group: None, file: None, plant: None, effect: None, ground: None, sound: None }
                 })
             })
             .collect()
@@ -629,7 +729,7 @@ impl AddWindow {
             .filter_map(|id| {
                 let name = play.debug_item_name(id)?;
                 let name = name.trim();
-                (!name.is_empty()).then(|| Entry { name: name.to_string(), detail: format!("item {id}"), thing: Thing::Item { id: id as u32 }, group: None, file: None, plant: None, effect: None, sound: None })
+                (!name.is_empty()).then(|| Entry { name: name.to_string(), detail: format!("item {id}"), thing: Thing::Item { id: id as u32 }, group: None, file: None, plant: None, effect: None, ground: None, sound: None })
             })
             .collect();
         self.lists[3] = self.favourite_entries();
@@ -659,6 +759,7 @@ impl AddWindow {
                     file: None,
                     plant: None,
                     effect: Some((d.id, 0)),
+                    ground: None,
                     sound: None,
                 }
             })
@@ -682,7 +783,7 @@ impl AddWindow {
                     }
                 });
                 self.worlds = Some(Mutex::new(found));
-                self.reading = [true, true, false, false, false, false, true, false, true];
+                self.reading = [true, true, false, false, false, false, true, false, true, true];
                 if let Ok(mut c) = archive.disc.reopen() {
                     let (send, found) = std::sync::mpsc::channel();
                     std::thread::spawn(move || {
@@ -712,14 +813,14 @@ impl AddWindow {
 
     /// What has arrived from the disc since the last frame.
     fn receive(&mut self, play: &crate::play::Play) {
-        let mut grew = [false; 9];
+        let mut grew = [false; 10];
         // The sound banks (part 41): a tile for each sound, named for now by its cue (`name_sounds` gives the user's).
         if let Some(found) = self.sound_banks.as_ref().and_then(|f| f.lock().ok()) {
             loop {
                 match found.try_recv() {
                     Ok((b, n)) => {
                         let family = neopets_sim::level_edit::bank_family(b);
-                        self.lists[8].extend((0..n as u32).map(|c| Entry {
+                        self.lists[9].extend((0..n as u32).map(|c| Entry {
                             name: format!("Sound {c}"),
                             detail: format!("bank {b} sound {c}, {family}"),
                             thing: Thing::SceneryNear { pack: 0, at: [0.0; 2], radius: 0.0 },
@@ -727,13 +828,14 @@ impl AddWindow {
                             file: None,
                             plant: None,
                             effect: None,
+                            ground: None,
                             sound: Some((b, c)),
                         }));
-                        grew[8] |= n > 0;
+                        grew[9] |= n > 0;
                     }
                     Err(TryRecvError::Empty) => break,
                     Err(TryRecvError::Disconnected) => {
-                        self.reading[8] = false;
+                        self.reading[9] = false;
                         break;
                     }
                 }
@@ -754,6 +856,7 @@ impl AddWindow {
                             file: None,
                             plant: None,
                             effect: None,
+                            ground: None,
                             sound: None,
                         }));
                         grew[0] = true;
@@ -803,6 +906,7 @@ impl AddWindow {
                             file: None,
                             plant: None,
                             effect: None,
+                            ground: None,
                             sound: None,
                         }));
                         grew[1] = true;
@@ -814,9 +918,23 @@ impl AddWindow {
                             file: None,
                             plant: Some((w.pack, key)),
                             effect: None,
+                            ground: None,
                             sound: None,
                         }));
                         grew[6] |= !w.plants.is_empty();
+                        // Its ground's textures (part 40).
+                        self.lists[8].extend(w.grounds.iter().map(|g| Entry {
+                            name: format!("{area}: texture {}", g.group),
+                            detail: format!("world {}, {}x{}, about {:.0} square units of ground, one copy every {:.1} units", w.pack, g.width, g.height, g.area, g.repeat),
+                            thing: Thing::SceneryNear { pack: w.pack, at: [0.0; 2], radius: 0.0 },
+                            group: None,
+                            file: None,
+                            plant: None,
+                            effect: None,
+                            ground: Some((w.pack, g.group, g.repeat)),
+                            sound: None,
+                        }));
+                        grew[8] |= !w.grounds.is_empty();
                         // The effects it places (part 38): their tiles say where (the first three worlds).
                         for &id in &w.effects {
                             let Some(e) = self.lists[7].iter_mut().find(|e| e.effect.is_some_and(|(i, _)| i == id)) else { continue };
@@ -835,6 +953,7 @@ impl AddWindow {
                     Err(TryRecvError::Disconnected) => {
                         self.reading[1] = false;
                         self.reading[6] = false;
+                        self.reading[8] = false;
                         break;
                     }
                 }
@@ -1051,6 +1170,12 @@ fn choose(win: &mut AddWindow, ed: &mut Editor, play: &mut crate::play::Play, ar
         }
         return;
     }
+    // A ground texture (part 40) becomes the picked paint's, or the texture brush's (and the brush goes on).
+    if let Some((world, group, repeat)) = e.ground {
+        win.note.clear();
+        crate::level_editor::texture_pick(ed, play, world, group, repeat, &e.name);
+        return;
+    }
     // A plant (part 36) becomes the plant brush's, and the brush goes on.
     if let Some((world, key)) = e.plant {
         win.note.clear();
@@ -1134,11 +1259,11 @@ pub fn add_input(
         win.here = play.world.pack;
         win.refilter();
     }
-    let sounds = win.lists[8].len();
+    let sounds = win.lists[9].len();
     win.receive(play);
     // The sound tiles take the user's names as they come, and when they change (part 41).
     let renamed = std::mem::take(&mut ed.sound_names_changed);
-    if (renamed || win.lists[8].len() != sounds) && win.name_sounds(&ed.sound_names) && win.folder == SOUNDS {
+    if (renamed || win.lists[9].len() != sounds) && win.name_sounds(&ed.sound_names) && win.folder == SOUNDS {
         win.refilter();
     }
     if std::mem::take(&mut ed.prefabs_changed) || (win.started && win.lists[4].is_empty() && win.lists[5].is_empty() && !win.files_read) {
@@ -1213,7 +1338,7 @@ pub fn add_input(
                     Thing::Character { .. } => win.name_of(&thing).map_or("A character".to_string(), str::to_string),
                     Thing::Scenery { pack, .. } | Thing::SceneryNear { pack, .. } => format!("Scenery of world {pack}"),
                 };
-                choose(win, &mut ed, play, archive.as_deref_mut(), &mut models, &cam_t, None, Entry { name, detail: String::new(), thing, group: None, file: None, plant: None, effect: None, sound: None });
+                choose(win, &mut ed, play, archive.as_deref_mut(), &mut models, &cam_t, None, Entry { name, detail: String::new(), thing, group: None, file: None, plant: None, effect: None, ground: None, sound: None });
             }
             None => {}
         }
@@ -1302,7 +1427,7 @@ pub fn add_input(
             win.naming = Some((b, c, ed.sound_names.get(&(b, c)).cloned().unwrap_or_default()));
             ed.search = Some(Search::Project);
         }
-        Some((_, e)) if e.file.is_none() => win.toggle_favourite(&e.thing),
+        Some((_, e)) if e.file.is_none() && e.ground.is_none() => win.toggle_favourite(&e.thing),
         _ => {}
     }
     if mouse.just_pressed(MouseButton::Left) {
@@ -1399,6 +1524,7 @@ pub fn add_show(
                 _ if e.sound.is_some() => format!("{}  ({})  double-click it to hear it; a right click names it; drag it into the scene for a point with it looping", e.name, e.detail),
                 Some(f) if is_world_file(f) => format!("{}  ({})  double-click it to bring it in as a new world of yours", e.name, e.detail),
                 Some(_) => format!("{}  ({})  double-click or drag it into the scene to put it in", e.name, e.detail),
+                None if e.ground.is_some() => format!("{}  ({})  double-click it or drag it into the scene to paint it on your ground with the texture brush (L), or to give it to the picked paint", e.name, e.detail),
                 None => format!("{}  ({})  double-click or drag it into the scene to add it; its star or a right click makes it a favourite", e.name, e.detail),
             }
         } else if win.view.is_empty() && win.filter.is_empty() && win.folder == PREFABS {
@@ -1581,7 +1707,7 @@ mod tests {
     use super::*;
 
     fn entry(name: &str, thing: Thing) -> Entry {
-        Entry { name: name.to_string(), detail: String::new(), thing, group: None, file: None, plant: None, effect: None, sound: None }
+        Entry { name: name.to_string(), detail: String::new(), thing, group: None, file: None, plant: None, effect: None, ground: None, sound: None }
     }
 
     #[test]
@@ -1611,8 +1737,8 @@ mod tests {
     fn the_search_also_matches_the_detail_and_the_groups_have_folders() {
         let mut w = AddWindow { folder: 2, ..Default::default() };
         w.lists[0] = vec![
-            Entry { name: "Whinny".into(), detail: "Enemy, region 910".into(), thing: Thing::Character { region: 910, ordinal: 0 }, group: Some(Group::Enemy), file: None, plant: None, effect: None, sound: None },
-            Entry { name: "Lucy".into(), detail: "NPC, region 914".into(), thing: Thing::Character { region: 914, ordinal: 3 }, group: Some(Group::Npc), file: None, plant: None, effect: None, sound: None },
+            Entry { name: "Whinny".into(), detail: "Enemy, region 910".into(), thing: Thing::Character { region: 910, ordinal: 0 }, group: Some(Group::Enemy), file: None, plant: None, effect: None, ground: None, sound: None },
+            Entry { name: "Lucy".into(), detail: "NPC, region 914".into(), thing: Thing::Character { region: 914, ordinal: 3 }, group: Some(Group::Npc), file: None, plant: None, effect: None, ground: None, sound: None },
         ];
         w.filter = "910".into();
         w.refilter();
@@ -1637,7 +1763,7 @@ mod tests {
         assert_eq!(parse_favourites("favourite model 1\nfavourite boat 2 3\nfavourite item 7\nfavourite item 7\nfavourite item 7 8\n"), vec![Thing::Item { id: 7 }]);
         // The Favourites folder lists them by the names the other folders give them, by their numbers until then.
         let mut w = AddWindow { favourites: favs.clone(), ..Default::default() };
-        w.lists[0] = vec![Entry { name: "Lucy".into(), detail: "NPC, region 910".into(), thing: favs[1].clone(), group: Some(Group::Npc), file: None, plant: None, effect: None, sound: None }];
+        w.lists[0] = vec![Entry { name: "Lucy".into(), detail: "NPC, region 910".into(), thing: favs[1].clone(), group: Some(Group::Npc), file: None, plant: None, effect: None, ground: None, sound: None }];
         w.lists[3] = w.favourite_entries();
         w.set_folder(FAVOURITES);
         let names: Vec<&str> = w.view.iter().map(|&i| w.lists[3][i].name.as_str()).collect();
