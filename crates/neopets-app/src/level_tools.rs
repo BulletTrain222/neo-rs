@@ -104,6 +104,18 @@ fn check(rest: &[String]) -> i32 {
         Ok(cat) => cat.problems(&edits, &le::piece_lines(&text), pack, &mut problems),
         Err(e) => out!("(the disc's own things weren't checked: {e})"),
     }
+    // A user's flat world's walks with no way on its walking meshes, made as the game makes them (part 42), with its
+    // sculpted ground from the land file beside it.
+    if user && edits.level.as_ref().is_none_or(|l| l.base.is_none()) {
+        let mut src = neopets_sim::navbuild::Source::of(&edits);
+        if let (Some(t), Ok(bytes)) = (src.terrain.as_mut(), std::fs::read(file.with_extension("land"))) {
+            let _ = t.read_bytes(&bytes);
+        }
+        let lines = le::piece_lines(&text);
+        for (id, message) in neopets_sim::navbuild::walk_problems(&edits, &src.build().meshes) {
+            problems.push(le::Problem { line: lines.get(&id).copied().unwrap_or(0), error: false, message });
+        }
+    }
     problems.sort_by_key(|p| (p.line, !p.error));
     for p in &problems {
         out!("{}:{}: {}: {}", shown(&file), p.line, if p.error { "error" } else { "warning" }, p.message);

@@ -156,6 +156,16 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
   walked as a ramp, as the game's own stairs are: steeper than 25.8 degrees the hero can't walk up them, so give
   them a depth of at least twice their height. The hero walks onto a solid whose top is less than 0.55 over his
   feet, so a ramp or steps can lead onto a box as high as their top. `invisible`: an invisible wall.
+- The walking mesh (a user's flat world): townsfolk and enemies find their way by a navigation mesh, as in the
+  game's own worlds. In a flat world this build makes it from your pieces (not from the disc) whenever they change:
+  the floor, hills and sculpted ground they walk up and down (up to about 30 degrees: on steeper ground they would
+  slide back, though the hero walks up to 35), the tops of solids and rocks (reached by ramps, steps or a rise under
+  0.55), less a unit or two round each wall, about a unit back from each drop, steep slope and deep water, and
+  anywhere with less than 3.5 of headroom. So they walk round walls and up your ramps; leave ways at least 5 wide, or
+  they may not fit through. A box top with no way up is a mesh of its own: a character put on it stays there. A world
+  built on a disc world's land (`base`) walks that land's own meshes (your solids there aren't in them). Added
+  models' own walls and floors aren't in the mesh either. `--level-check` warns of a walk or a walking path with no
+  way to its point; the scripts' `nav` commands show the meshes.
 - `point ID at ... turn YAW 0 0 [sound CUE radius R [inner R0] [volume V]]`: an entry point (doors and `go` arrive
   at it). With `sound` it is also a looping sound, played as the game plays its placed sounds: heard within R (full
   within R0), at V times the usual volume. The cue is from the sound bank the world's `music` brings:
@@ -649,6 +659,13 @@ ends a moment after the last command (or at `quit`). Pictures are PNG files; lin
   terrain's points made CELL apart, the ground kept), `sculpt at X Z [SECONDS]` (the brush held there that long,
   1 s if not given, as one undo step; flatten draws to the height there), `sculpt clear` (the sculpted ground
   gone). `land X Z`: prints the ground's height and slope there, and whether it is too steep to walk up.
+- The walking meshes (part 42; any world): `nav` prints the world's meshes (made first if they are being made: in a
+  user's flat world how many, their triangles and the time they took; in a disc world its own); `nav on|off` draws
+  them in the editor's view (each a colour of its own, its edges brighter; the Scene bar's Nav); `nav at X Z` prints
+  the meshes holding that spot, their height there and which one a walker standing there takes; `nav route X Z X Z`
+  prints the way a walker takes from the first spot to the second (triangles and length), or that there is none;
+  `nav walkers` prints each character of the world that walks by a mesh, as `walker "NAME" at X Y Z mesh M
+  triangle T` (or `no mesh`), to follow a walk.
 - The editor's plant brush (part 36; in any world): `plants on|off` (dragging in the view paints), `plants world PACK
   key KEY` (the plant it paints, as `--level-catalog foliage` lists them; its scales become the key's own), `plants
   size R` (how far it reaches from its middle), `plants density N` (plants on each 100 square units), `plants apart
@@ -716,6 +733,8 @@ shot private/shots/after.png
 
 - `--level-check` shows no errors, and you have read the warnings.
 - You looked at `--level-shot ... top` and `all`: things stand where you meant, on the floor, not inside each other.
+- Characters that walk get there: no `--level-check` warning of a walk with no way, and `nav on` with a picture
+  shows the walking mesh going where they go.
 - You played it with a script: events run (the text boxes show), doors go where they should, rewards come. `test
   log` after it shows each event that ran, why, and its actions; `test watch` the values and quests they left.
 - Talk, pickup and defeat events name added characters and items (defeat also bosses) by their ids; cameras and

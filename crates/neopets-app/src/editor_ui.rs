@@ -288,6 +288,7 @@ pub(crate) enum Hit {
     CreateFall,
     LookSettings,
     GridShown,
+    NavShown,
     GridStep,
     Snap,
     Angle,
@@ -779,6 +780,7 @@ pub(crate) fn spawn(commands: &mut Commands) {
                 button(r, "Measure  M", Hit::Measure, None);
                 button(r, "Sculpt  T", Hit::Sculpt(SculptHit::On), None);
                 button(r, "Plants  B", Hit::Plant(PlantHit::On), None);
+                button(r, "Nav", Hit::NavShown, None);
                 r.spawn(Node { width: px(10), ..default() });
                 button(r, "Piece ids", Hit::Ids, None);
                 button(r, "", Hit::Hidden, Some(Txt::Hidden));
@@ -2812,6 +2814,11 @@ pub fn ui_input(
             ed.grid.shown = !ed.grid.shown;
             crate::level_editor::save_grid(&ed);
         }
+        Hit::NavShown => {
+            ed.nav_shown = !ed.nav_shown;
+            let on = ed.nav_shown;
+            ed.say(if on { "The walking meshes are drawn: where townsfolk and enemies can walk, a colour for each" } else { "The walking meshes are hidden" });
+        }
         Hit::GridStep => {
             ed.grid.step = crate::level_editor::GridSet::next(&crate::level_editor::GRID_STEPS, ed.grid.step);
             crate::level_editor::save_grid(&ed);
@@ -4309,6 +4316,7 @@ pub fn ui_show(
             Hit::Hidden => pressed(ed.show_hidden),
             Hit::Ids => pressed(ed.show_ids),
             Hit::GridShown => pressed(ed.grid.shown),
+            Hit::NavShown => pressed(ed.nav_shown),
             Hit::Snap => pressed(ed.grid.snap),
             Hit::Measure => pressed(ed.measuring),
             Hit::GridStep | Hit::Angle | Hit::Align(_) | Hit::Spread(_) => pressed(false),

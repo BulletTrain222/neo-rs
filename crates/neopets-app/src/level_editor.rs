@@ -639,6 +639,8 @@ pub struct Editor {
     pub(crate) name_was: String,
     /// Each piece's id written over it in the view (the scene bar's Piece ids; a script's `ids on`).
     pub(crate) show_ids: bool,
+    /// The world's navigation meshes drawn in the view (part 42; the scene bar's Nav; a script's `nav on`).
+    pub(crate) nav_shown: bool,
     /// When the file was last written or read here, and the seconds to the next look at it (a change by another
     /// program has it read again).
     file_time: Option<std::time::SystemTime>,
@@ -1416,6 +1418,11 @@ pub fn editor_keys(
 ) {
     let Some(mut play) = play else { return };
     let play = &mut play.play;
+    // A user's world's navigation meshes made again as it is edited (part 42): the game is paused while the editor is
+    // open, so the game's own look at them doesn't come.
+    if ed.open {
+        play.user_nav_step(None);
+    }
     // The grid's settings, read once from the user's settings file (not in a test's run).
     if ed.open && !ed.grid_read {
         ed.grid_read = true;
@@ -5849,6 +5856,58 @@ fn grab_point(f: &Frame, tool: Tool, name: &str, camera: &Camera, cam: &GlobalTr
     }
 }
 
+/// The navigation meshes' colours (part 42), one a mesh in turn, and how far from where the view looks they are drawn.
+const NAV_COLOURS: [Color; 6] = [Color::srgb(0.2, 0.9, 1.0), Color::srgb(1.0, 0.85, 0.2), Color::srgb(1.0, 0.4, 0.9), Color::srgb(0.5, 1.0, 0.4), Color::srgb(1.0, 0.55, 0.25), Color::srgb(0.6, 0.6, 1.0)];
+const NAV_REACH: f32 = 250.0;
+
+/// A script's `nav` lines (part 42): the world's meshes, made first if they are being made; the meshes holding a
+/// point; or the way between two points.
+fn script_nav(play: &mut crate::play::Play, rest: &[&str]) -> String {
+    use neopets_sim::navbuild;
+    let num = |s: &str| s.parse::<f32>().ok();
+    let w = &play.world;
+    match rest {
+        [] => {
+            play.user_nav_step(Some(std::time::Duration::from_secs(120)));
+            let w = &play.world;
+            let tris: usize = w.navmeshes.iter().map(|m| m.len()).sum();
+            if w.user_nav.active() {
+                format!("nav of world {}: {}, made in {} ms{}", w.pack, w.user_nav.summary, w.user_nav.millis, if w.user_nav.ready() { "" } else { " (being made again)" })
+            } else {
+                format!("nav of world {}: {} meshes from the disc ({tris} triangles)", w.pack, w.navmeshes.len())
+            }
+        }
+        ["at", x, z] => {
+            let (Some(x), Some(z)) = (num(x), num(z)) else { return "nav at X Z".into() };
+            let picked = navbuild::pick(&w.navmeshes, [x, 0.0, z]);
+            let held: Vec<String> = w
+                .navmeshes
+                .iter()
+                .enumerate()
+                .filter_map(|(i, m)| m.first_holding([x, 0.0, z]).map(|t| format!("mesh {i} triangle {t} height {:.2}{}", navbuild::height_at(m, t, x, z), if picked == Some((i, t)) { " (a walker's pick)" } else { "" })))
+                .collect();
+            format!("nav at {x} {z}: {}", if held.is_empty() { "no mesh holds it".into() } else { held.join("; ") })
+        }
+        ["route", x0, z0, x1, z1] => {
+            let (Some(x0), Some(z0), Some(x1), Some(z1)) = (num(x0), num(z0), num(x1), num(z1)) else { return "nav route X Z X Z".into() };
+            let Some((i, a)) = navbuild::pick(&w.navmeshes, [x0, 0.0, z0]) else { return format!("nav route from {x0} {z0}: no ground mesh holds it") };
+            let m = &w.navmeshes[i];
+            let Some(b) = m.first_holding([x1, 0.0, z1]) else { return format!("nav route from {x0} {z0} to {x1} {z1}: mesh {i} doesn't reach it (no way)") };
+            match navbuild::route_path(m, a, b) {
+                Some(path) => {
+                    let mut pts: Vec<[f32; 3]> = vec![[x0, 0.0, z0]];
+                    pts.extend(path.iter().skip(1).take(path.len().saturating_sub(2)).map(|&t| m.centroid(t)));
+                    pts.push([x1, 0.0, z1]);
+                    let long: f32 = pts.windows(2).map(|p| (p[1][0] - p[0][0]).hypot(p[1][2] - p[0][2])).sum();
+                    format!("nav route from {x0} {z0} to {x1} {z1}: mesh {i}, {} triangles, about {long:.0} long (straight {:.0})", path.len(), (x1 - x0).hypot(z1 - z0))
+                }
+                None => format!("nav route from {x0} {z0} to {x1} {z1}: mesh {i} has no way"),
+            }
+        }
+        _ => "nav, nav on|off, nav at X Z, nav route X Z X Z, nav walkers".into(),
+    }
+}
+
 /// The handles' lines: over everything, and thicker than the outlines.
 #[derive(Default, Reflect, GizmoConfigGroup)]
 pub struct EditorHandles;
@@ -5890,6 +5949,29 @@ pub fn editor_draw(ed: Res<Editor>, play: Option<Res<PlayState>>, mut gizmos: Gi
                     } else {
                         gizmos.line(Vec3::new(v, y, lo), Vec3::new(v, y, hi), color);
                     }
+                }
+            }
+        }
+    }
+    // The navigation meshes (part 42): each mesh's triangles in a colour of its own, its edges (where walkers stop)
+    // brighter, those near where the view looks.
+    if ed.nav_shown {
+        let look = cameras.iter().next().map(|(_, cam)| cam.translation() + cam.forward().as_vec3() * ed.view_dist);
+        for (i, m) in play.world.navmeshes.iter().enumerate() {
+            let colour = NAV_COLOURS[i % NAV_COLOURS.len()];
+            for (t, tri) in m.triangles.iter().enumerate() {
+                let c = m.centroid(t);
+                if look.is_some_and(|l| (c[0] - l.x).hypot(c[2] - l.z) > NAV_REACH) {
+                    continue;
+                }
+                for k in 0..3 {
+                    let n = m.neighbours[t][k];
+                    if n >= 0 && n < t as i32 {
+                        continue;
+                    }
+                    let (a, b) = (tri[k], tri[(k + 1) % 3]);
+                    let (a, b) = (Vec3::new(a[0], a[1] + 0.08, a[2]), Vec3::new(b[0], b[1] + 0.08, b[2]));
+                    gizmos.line(a, b, if n < 0 { colour } else { colour.with_alpha(0.3) });
                 }
             }
         }
@@ -6739,6 +6821,16 @@ pub fn editor_script(
             }
             _ => println!("script: plants at|erase X Z [SECONDS]"),
         },
+        // The navigation meshes (part 42): drawn or not, and what they are.
+        ["nav", "on" | "off"] => ed.nav_shown = words[1] == "on",
+        ["nav", "walkers"] => {
+            let lines = play.nav_walkers();
+            println!("script: {} walkers in world {}", lines.len(), play.world.pack);
+            for l in lines {
+                println!("script: {l}");
+            }
+        }
+        ["nav", rest @ ..] => println!("script: {}", script_nav(play, rest)),
         ["land", x, z] => match (x.parse::<f32>(), z.parse::<f32>(), play.world.flat_land()) {
             (Ok(x), Ok(z), Some(land)) => {
                 let n = land.normal(x, z);

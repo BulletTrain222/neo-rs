@@ -670,6 +670,18 @@ TEST_LEVELS = {
                         'event 2 enter once do set coins 3; quest "Bell" "Ring the bell"; timer bell 30; counter coins "Coins" of 5\n'
                         'event 3 box at 60 0 60 size 4 3 4 do add coins 1; flag 300 on\n'
                         'event 4 when once if value coins >= 4 do set rang 1; done "Bell"'},
+    # A walled maze for the navigation mesh (docs/EDITOR-ROADMAP.md part 42): Lucy on the south side, two walls with
+    # their gaps at opposite ends (the first on a flat hill), a point past them, and a ramp up onto a box; two events
+    # far off walk her to the point and then onto the box.
+    'navmesh': {91000: 'name "Maze"\nstart at 0 0 -40\n'
+                       'solid 1 box at -12.5 0 8 size 1 3 46\nsolid 2 box at 12.5 0 8 size 1 3 46\n'
+                       'solid 3 box at 0 0 -14.5 size 26 3 1\nsolid 4 box at 0 0 30.5 size 26 3 1\n'
+                       'solid 5 box at -3.5 0 -5 size 17 3 1\nsolid 6 box at 3.5 0 5 size 17 3 1\n'
+                       'solid 7 ramp at 0 0 16 size 6 2 10\nsolid 8 box at 0 0 25 size 8 2 8\n'
+                       'hill 9 flat at 8.5 0 -9 size 14 1 14\n'
+                       'add 10 character 914 0 at 0 0 -10\nname 10 "Lucy"\n'
+                       'point 11 at -6 0 10 turn 90 0 0\npoint 12 at 0 2 26\n'
+                       'event 13 box at 60 0 60 size 4 3 4 do walk 10 11\nevent 14 box at 70 0 60 size 4 3 4 do walk 10 12'},
 }
 
 # Level scripts (`--level-script`) the editor's scenarios run, by name.
@@ -861,6 +873,22 @@ plants erase 0 20
 plants size 10
 plants at 40 20 1
 ''',
+    'navmesh': '''world open 91000
+nav
+nav at 0 -10
+nav at 0 -5
+nav at 8.5 -5
+nav at 0 26
+nav route 0 -10 -6 10
+nav route -6 10 0 26
+nav on
+play
+wait 2
+fire 13
+''' + 'nav walkers\n' * 140 + 'fire 14\n' + 'nav walkers\n' * 90 + '''editor
+wait 2
+nav walkers
+''',
 }
 
 
@@ -956,6 +984,66 @@ def effects_traced(out):
     two = moved[0]
     if two[0] != (10.0, 30.0) or two[1] != 'running' or two[2] == 0 or not near(two[3], 10, 30):
         return f'after event 6 effect 2 is {two}, not running at point 1 (10 30) with its particles there'
+    return None
+
+
+# The navmesh level's walls (x0, z0, x1, z1) and its points.
+NAV_WALLS = [(-13, -15, -12, 31), (12, -15, 13, 31), (-13, -15, 13, -14), (-13, 30, 13, 31), (-12, -5.5, 5, -4.5), (-5, 4.5, 12, 5.5)]
+
+
+def navmesh_walked(out):
+    """The maze's meshes are made (the floor's and the box top's joined by the ramp, a wall's middle in none); the
+    route from Lucy to the point goes round, and so does Lucy: through the first wall's gap at the east (over the
+    hill), the second's at the west, never inside a wall and never placed (no jump); then up the ramp onto the box
+    top, where she stands at its height."""
+    made = re.search(r'script: nav of world 91000: (\d+) meshes \((\d+) triangles', out)
+    if not made or int(made.group(1)) < 1:
+        return 'the maze has no navigation mesh'
+    if not re.search(r'script: nav at 0 -5: no mesh holds it', out):
+        return "the first wall's middle is on a mesh"
+    if not re.search(r'script: nav at 0 26: mesh \d+ triangle \d+ height 2\.00 \(a walker', out):
+        return "the box top isn't a walker's mesh at height 2"
+    r = re.search(r'script: nav route from 0 -10 to -6 10: mesh (\d+), \d+ triangles, about (\d+) long \(straight (\d+)\)', out)
+    if not r or int(r.group(2)) < int(r.group(3)) + 10:
+        return f'the route through the maze is {r.group(0) if r else None}, not round the walls'
+    up = re.search(r'script: nav route from -6 10 to 0 26: mesh (\d+)', out)
+    if not up or up.group(1) != r.group(1):
+        return "the box top isn't on the floor's mesh (the ramp doesn't join them)"
+    if 'script: event 14 fired' not in out:
+        return 'event 14 was not fired'
+    first_walk, second_walk = out.split('script: event 14 fired', 1)
+    sample = lambda text: [tuple(float(v) for v in m) for m in re.findall(r'script: walker "Lucy" at (\S+) (\S+) (\S+) mesh \d+', text)]
+    walk1, walk2 = sample(first_walk), sample(second_walk)
+    trace = walk1 + walk2
+    if len(walk1) < 100 or len(walk2) < 50:
+        return f'Lucy was on a mesh in {len(walk1)} and {len(walk2)} samples, not 100 and 50'
+    for x, y, z in trace:
+        for x0, z0, x1, z1 in NAV_WALLS:
+            if x0 - 0.25 < x < x1 + 0.25 and z0 - 0.25 < z < z1 + 0.25:
+                return f'Lucy at {x} {y} {z} is inside a wall'
+    for (a, b) in zip(trace, trace[1:]):
+        if math.hypot(b[0] - a[0], b[2] - a[2]) > 4.0:
+            return f'Lucy jumped from {a} to {b}'
+    def crossing(zc):
+        for a, b in zip(trace, trace[1:]):
+            if a[2] < zc <= b[2]:
+                return a[0] + (b[0] - a[0]) * (zc - a[2]) / max(b[2] - a[2], 1e-6)
+        return None
+    first, second = crossing(-5.0), crossing(5.0)
+    if first is None or not 5 < first < 12:
+        return f'Lucy crossed the first wall at x {first}, not through its gap (5 to 12)'
+    if second is None or not -12 < second < -5:
+        return f'Lucy crossed the second wall at x {second}, not through its gap (-12 to -5)'
+    if not any(5 < x < 12 and -7 < z < -3 and y > 0.3 for x, y, z in trace):
+        return 'Lucy went through the first gap without going up the hill'
+    # A walk ends within 1 of its point (positions printed to 2 decimals).
+    if math.hypot(walk1[-1][0] + 6, walk1[-1][2] - 10) > 1.05:
+        return f'the first walk ended at {walk1[-1]}, not at point 11 (-6 10)'
+    if not any(12 < z < 20 and 0.3 < y < 1.8 for x, y, z in trace):
+        return 'Lucy never walked on the ramp'
+    x, y, z = trace[-1]
+    if math.hypot(x, z - 26) > 1.05 or abs(y - 2.0) > 0.25:
+        return f'Lucy ended at {x} {y} {z}, not on the box top at point 12 (0 2 26)'
     return None
 
 
@@ -1567,6 +1655,7 @@ SCENARIOS = [
     ("editor timeline: an event's actions as keys in time, the preview's camera, bars and walk at a time, and a key moved (roadmap part 31)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 31; Unity's Timeline, not the game's)", 0, 91000, ['--level-script', 'timeline'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'timeline')}, timeline_moves),
     ("editor plants: the brush fills its circle to its density and no more, erasing takes them and their piece away, and the world's file keeps what is painted (roadmap part 36)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 36; Unity's Paint Trees, with the game's own plants, SPEC-0060)", 0, 91000, ['--level-script', 'plants'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'plants')}, plants_painted),
     ("effects of the user's: a running fire in the editor's view and in play, an off one, an event that stops it, starts the other and plays a once burst, and one that starts it again and moves it to a point (roadmap part 38)", "SPEC-0034 sections 6 and 2.2 (the placed records' objects, started again when their emitters run out; the definitions), SPEC-0030 section 2 rows 5 and 6 (StopEffect, StartEffect); the effect piece and its actions are this build's own level editor (docs/EDITOR-ROADMAP.md part 38)", 0, 91000, ['--level-script', 'effects'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'effects')}, effects_traced),
+    ("navigation mesh of the user's: a walled maze's meshes made from its solids, a hill and a ramp onto a box, the route round the walls, and Lucy walking it through both gaps, over the hill, never in a wall, then up the ramp onto the box (roadmap part 42)", "the mesh is this build's own, made from the user's pieces (docs/EDITOR-ROADMAP.md part 42); the walking on it is SPEC-0056 (navigation step, route table, confinement) and SPEC-0018 (the mesh's form)", 0, 91000, ['--level-script', 'navmesh'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'navmesh')}, navmesh_walked),
     ("editor play-test: Play here and from a point, the panel's watch and log, an event fired by hand, a click on its God, fly, and Reset level (roadmap part 37)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 37; Unity's Play mode with a debug panel)", 0, 91000, ['--level-script', 'playtest'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'playtest')}, playtest_checked),
     ("reed field: the trunk of a pine the level editor painted stops the hero (roadmap part 36)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 36); the trunk is SPEC-0018 Tree trunks' for a key-4 tree (SPEC-0060)", 300, 909, [], {'NEOPETS_REED_FIELD': '1', 'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'trees'), 'NEOPETS_TRACE_PUSH': '0,40', 'NEOPETS_TRACE_GOD': '1'}, stops_short_of(13.4)),
     ("reed field: a coin bush the level editor painted is cut by a sword swing and drops (roadmap part 36)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 36); the cut and its drop are SPEC-0060 Behavior 4's for a key-33 bush", 200, 909, [], {'NEOPETS_REED_FIELD': '1', 'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'bush'), 'NEOPETS_TRACE_GIVE': '5:101:1', 'NEOPETS_TRACE_USE': '8:101', 'NEOPETS_TRACE_PRESSES': '40,80,120', **STILL}, has(r'bush cut at -?0\.0,5\.0: drop \[\d')),
