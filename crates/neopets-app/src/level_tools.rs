@@ -260,6 +260,10 @@ impl Catalog {
                 Piece::Spawner(x) if !characters.contains(&vec![x.region, x.ordinal]) => {
                     err(id, format!("spawner {id} brings region {} record {}, which the disc doesn't have (--level-catalog character enemy)", x.region, x.ordinal))
                 }
+                // A delivery's item (part 39).
+                Piece::Game(le::Game { kind: le::GameKind::Delivery { item: i, .. }, .. }) if !item(*i) => {
+                    err(id, format!("delivery {id} carries item {i}, which the disc doesn't have (--level-catalog item)"))
+                }
                 // An effect (part 38): one of the table's definitions.
                 Piece::Effect(x) if !effects.contains(&x.fx) => err(id, format!("effect {id} is effect {}, which the game's effect table doesn't have (--level-catalog effect)", x.fx)),
                 Piece::Plants(x) if !foliage.contains(&vec![x.world, x.key]) => {

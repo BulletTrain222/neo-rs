@@ -670,6 +670,39 @@ TEST_LEVELS = {
                         'event 2 enter once do set coins 3; quest "Bell" "Ring the bell"; timer bell 30; counter coins "Coins" of 5\n'
                         'event 3 box at 60 0 60 size 4 3 4 do add coins 1; flag 300 on\n'
                         'event 4 when once if value coins >= 4 do set rang 1; done "Bell"'},
+    # Minigames of the user's (docs/EDITOR-ROADMAP.md part 39), one after another: the 758 prize wheel (the hero starts
+    # in its box; its go-on prompt answered no, so a won spin cashes out), a time trial to a finish gate, a find game
+    # (two items at random spots and a character), two targets of two blows each, a delivery, and an arena's two
+    # waves timed by the HUD clock. Each won or lost event moves the hero on to the next (the hero given a sword for the
+    # targets, swung once a second from tick 1550, each swing's lunge undone by a drop on his stand each second; a swing
+    # meets the target ahead and to his right).
+    'minigames': {909: 'event 1 enter once ever do go 91000 0',
+                  91000: 'name "Fair"\nstart at 0 0 0\n'
+                         'add 1 model 1023 0 at 0 4 10\nwheel 2 copy 758 model 1 at 0 0 0 size 8 4 8\n'
+                         'event 3 enter once do money 100\n'
+                         'event 4 won 2 do set wheel 1; drop 10; wait 1; walk hero 12 wait\n'
+                         'event 5 lost 2 do set wheel 2; drop 10; wait 1; walk hero 12 wait\n'
+                         'point 10 at 40 0 -10\npoint 12 at 40 0 25\n'
+                         'trial 20 limit 120 finish 12 at 40 0 5\n'
+                         'event 21 won 20 if score 20 <= 30 do set trial 1; wait 1; drop 45; wait 1; walk hero 43 wait; walk hero 44 wait; walk hero 49 wait\n'
+                         'add 41 item 50 at -50 0 -5 hide\nadd 42 item 50 at -50 0 -8 hide\nadd 48 character 1026 3 at -30 0 5 turn 180 0 0 hide\n'
+                         'point 43 at -45 0 8\npoint 44 at -35 0 -6\npoint 45 at -40 0 -25\npoint 49 at -30 0 2\n'
+                         'find 40 things 41 42 48 spots 43 44 limit 90 at -40 0 0 size 30 4 30\n'
+                         'event 46 won 40 do set find 1; drop 56; wait 1; walk hero 53 wait; timer back 1 repeat\n'
+                         'add 51 model 909 9 at 43 0 -40\nadd 52 model 909 9 at 67 0 -40\n'
+                         'point 53 at 37 0 -44\npoint 54 at 61 0 -44\npoint 56 at 37 0 -52\n'
+                         'targets 50 things 51 52 hits 2 at 52 0 -40 size 36 4 12\n'
+                         'event 55 timer back if score 50 = 0 do drop 53\n'
+                         'event 58 timer back if score 50 = 1 do drop 54\n'
+                         'event 57 won 50 do set targets 1; timer back off; drop 63\n'
+                         'add 61 character 914 0 at -40 0 -40 turn 180 0 0\nadd 62 character 1026 4 at -60 0 -40 turn 180 0 0\n'
+                         'point 63 at -40 0 -42.5\npoint 64 at -60 0 -42.5\n'
+                         'delivery 60 51 count 2 from 61 to 62\n'
+                         'event 65 when once if score 60 = 1 do walk hero 64 wait; face hero 62\n'
+                         'event 66 won 60 do set delivery 1; drop 73; clock up; spawn 70\n'
+                         'spawner 70 character 754 0 count 1 alive 1 every 0.5 waves 2 rest 1 off at 0 0 -80 size 16 4 16\n'
+                         'point 73 at 0 0 -75\n'
+                         'event 72 cleared 70 2 do clock stop; if clock <= 60; money 7; set arena 1; end'},
 }
 
 # Level scripts (`--level-script`) the editor's scenarios run, by name.
@@ -1277,6 +1310,35 @@ def waves_cleared(out):
     return None
 
 
+def minigames_played(out):
+    """Each minigame of the user's from its start to its prize: the wheel's fee taken, a spin won and the go-on prompt
+    answered no, paying the 758 copy's 45 NP; the trial's clock up from its gate to the finish (its time shown held);
+    the find game's three things found before its clock ran out; the targets down after two blows each; the delivery's
+    two items given and taken; and the arena's two waves cleared on the HUD clock, with the prize for under a minute."""
+    steps = [r'GAME wheel 2 \(copy 758\) pressed with \d+ NP', r'GAME wheel 2 answered yes', r'GAME wheel 2 stopped at \S+ on cell \d: win \(round 0\)',
+             r'GAME wheel 2 answered no', r'GAME wheel 2 paid 45 NP', r'GAME wheel 2 of 91000 won with score 1', r'EVENT 4 of 91000',
+             r'GAME trial 20 of 91000 started', r'GAME trial 20 of 91000 won with score \d+', r'EVENT 21 of 91000',
+             r'GAME find 40 of 91000 started', r'GAME find 40 of 91000 won with score 3', r'EVENT 46 of 91000',
+             r'GAME targets 50 of 91000 started', r'GAME targets 50: target 51 hit \(1 of 2\)', r'GAME targets 50: target 51 hit \(2 of 2\)', r'EVENT 58 of 91000',
+             r'GAME targets 50: target 52 hit \(1 of 2\)', r'GAME targets 50: target 52 hit \(2 of 2\)',
+             r'GAME targets 50 of 91000 won with score 2', r'EVENT 57 of 91000',
+             r'GAME delivery 60 gave 2 of item 51', r'EVENT 65 of 91000', r'GAME delivery 60 of 91000 won with score 2', r'EVENT 66 of 91000',
+             r'CLEARED 70 wave 1 of 2', r'CLEARED 70 wave 2 of 2', r'EVENT 72 of 91000']
+    at = 0
+    for p in steps:
+        m = re.compile(p).search(out, at)
+        if not m:
+            return f'no {p} after the one before'
+        at = m.end()
+    if re.search(r'GAME \w+ \d+ of 91000 lost', out):
+        return 'a game was lost: ' + re.search(r'GAME \w+ \d+ of 91000 lost.*', out).group(0)
+    if not re.search(r'timer on tick \d+: \S+ s \(up, limit 120\)', out):
+        return "the trial's clock was never seen counting up"
+    if not re.search(r'timer on tick \d+: \S+ s \(down, limit 0\)', out):
+        return "the find game's clock was never seen counting down"
+    return None
+
+
 def hero_track(out):
     """The hero's positions in a NEOPETS_TRACE_GOD run."""
     return [tuple(float(v) for v in m.groups()) for m in re.finditer(r'^\s*\d+ pos \(\s*(\S+)\s+(\S+)\s+(\S+)\)', out, re.M)]
@@ -1575,6 +1637,7 @@ SCENARIOS = [
     ("script logic of the user's: two meanwhile lanes beside the main actions, a repeat, ifs on hp hero, hero, time, near, movie and chance with an else, leave areas walked out of but not left by a drop, a guard entering an area, a hit area struck once an attack, and the game's numbers in a text (roadmap part 35)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 35); `hero` tests SPEC-0053's active hero, `movie` SPEC-0026's played words (HasMoviePlayed), `hit` the hero's melee window (SPEC-0036 Hit detection), shots and Mote powers", 900, 909, ['--give', '100'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'logic'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_ATTACK': '300,420,540,660'}, script_logic),
     ("editor grid: drags with Snap on land on the grid, a quarter turn, several picked set at once, lined up, spaced out, copied in a row and measured (roadmap part 29)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 29; Unity's grid snapping and Align, not the game's)", 0, 91000, ['--level-script', 'grid'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'grid')}, grid_arranged),
     ("racetrack: a white finish line crosses the track, and every rock is a whole boulder (reports 369, 370 and 371)", "this build's own Whinny races mod (play/race.rs; not in the original game)", 600, 1023, ['--start', '279,323.8,40'], {'NEOPETS_WHINNY_RACES': '1', 'NEOPETS_TRACE_EDITS': '1', 'NEOPETS_TRACE_SQUARE': '120,180,240', **STILL}, both(has(r'level edits of 92000: .*path snow 1\b'), both(has(r'level edits of 92000: .*scenery near of 934 \d{3}'), lacks(r'level edits of 92000: .*scenery piece of')))),
+    ("minigames of the user's: the 758 prize wheel won and cashed out, a time trial, a find game, targets, a delivery and a timed arena, each from its start to its prize (roadmap part 39)", "SPEC-0059 section 2 (the prize wheel's fee, prompts, light show, pattern, spin, result, round step and pay-outs) and section 5 (the trial's clock), SPEC-0023 section 31 (the HUD timer); the find game, targets and delivery are this build's own, after SPEC-0059 sections 6 and 7 (docs/EDITOR-ROADMAP.md part 39)", 4800, 909, ['--give', '100'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'minigames'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_NO': '2', 'NEOPETS_TRACE_ATTACK': ','.join(str(t) for t in range(1550, 2400, 60)), 'NEOPETS_TRACE_KILL': ','.join(str(t) for t in range(100, 4800, 20))}, minigames_played),
 ]
 
 

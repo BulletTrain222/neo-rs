@@ -131,6 +131,11 @@ const CREATE_MENU: &[(&str, Hit)] = &[
     ("Shop", Hit::CreateShop),
     ("Hazard", Hit::CreateHazard),
     ("Effect", Hit::CreateEffect),
+    ("Prize wheel", Hit::CreateGame(0)),
+    ("Time trial", Hit::CreateGame(1)),
+    ("Find game", Hit::CreateGame(2)),
+    ("Targets", Hit::CreateGame(3)),
+    ("Delivery", Hit::CreateGame(4)),
     ("Paste  Ctrl+V", Hit::ClipPaste),
     ("New world", Hit::CreateWorld),
     ("New world on this land", Hit::CreateLand),
@@ -285,6 +290,8 @@ pub(crate) enum Hit {
     CreateShop,
     CreateHazard,
     CreateEffect,
+    /// The + menu's minigames (part 39), by `GAME_WORDS`' order.
+    CreateGame(u8),
     CreateFall,
     LookSettings,
     GridShown,
@@ -1850,6 +1857,21 @@ fn default_name(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::A
             Some(Piece::Hazard(h)) => (format!("Hazard {id}{}", if h.off { " (off)" } else { "" }), Kind::Game, false),
             Some(Piece::Plants(x)) => (format!("Plants {id} ({})", neopets_sim::foliage::key_name(x.key)), Kind::Land, false),
             Some(Piece::Effect(x)) => (format!("Effect {id} ({}){}", x.fx, if x.off { " (off)" } else if x.once { " (once)" } else { "" }), Kind::Land, false),
+            Some(Piece::Game(g)) => (
+                format!(
+                    "{} {id}{}",
+                    match g.kind {
+                        neopets_sim::level_edit::GameKind::Wheel { copy, .. } => format!("Prize wheel ({copy})"),
+                        neopets_sim::level_edit::GameKind::Trial { .. } => "Time trial".to_string(),
+                        neopets_sim::level_edit::GameKind::Find { .. } => "Find game".to_string(),
+                        neopets_sim::level_edit::GameKind::Targets { .. } => "Targets".to_string(),
+                        neopets_sim::level_edit::GameKind::Delivery { item, .. } => format!("Delivery (item {item})"),
+                    },
+                    if g.off { " (off)" } else { "" }
+                ),
+                Kind::Game,
+                false,
+            ),
             Some(Piece::Path(x)) => {
                 let look = neopets_sim::level_edit::PATH_LOOKS.get(x.look as usize).copied().unwrap_or("dirt");
                 (format!("Path {id} ({look})"), Kind::Path, false)
@@ -2002,6 +2024,13 @@ fn look_help(p: &Piece) -> String {
         Piece::Spawner(_) => "character REGION RECORD, count N (a wave, 3 left out), alive M (most standing at once), every S (seconds between, 2), waves W (1), rest S (seconds between waves, 3), off (only a spawn action starts it); then drop ITEM [CHANCE%], money N, alarm G, stays (once cleared, never again). Scale sizes its area; walking in starts it.".into(),
         Piece::Hazard(_) => "hurt N, knock K (a push, 0 to 10), status NAME [SECONDS] (stun, curse, poison, slow, strength, speed, fire, nocurse, nopoison, noslow, regen, magic); then kill [POINT], deadly hot|water|plain [POINT] or drop POINT; wait S (seconds between its runs, 0.5 left out) or once; cycle ON OFF [START]; swing DEGREES SECONDS; model ID (an added model it carries); cylinder; off (until a hazard action).".into(),
         Piece::Plants(_) => "world PACK (the disc world whose plants they are), key KEY (its foliage: the Project's Plants folder and --level-catalog foliage list them), shade R G B A (each 0 to 255; 64 64 64 128 left out: only grass shows it), fill N [apart D] (N more spread over its area, D apart, 2 left out). The brush (B) paints the rest.".into(),
+        Piece::Game(g) => match g.kind {
+            neopets_sim::level_edit::GameKind::Wheel { .. } => "copy 1023|758|1358 (the game's wheel whose fee, lines and pay-outs it has; 1023 left out), model ID (an added model it turns and lights: the 1023 wheel's object 0), off (shut until a game action). Scale sizes the box the Square prompt shows in.".into(),
+            neopets_sim::level_edit::GameKind::Trial { .. } => "limit S (the clock's seconds, 600 left out), down (counting down from it instead of up), finish POINT (the finish gate on a point, this gate's size; left out, this gate again), off (only a game action starts it). Scale sizes the gate.".into(),
+            neopets_sim::level_edit::GameKind::Find { .. } => "things ID ID ... (added items and characters to find), spots POINT POINT ... (each thing put at its own random one at the start), limit S (a clock counting down), off (only a game action starts it). Walking into its box starts it.".into(),
+            neopets_sim::level_edit::GameKind::Targets { .. } => "things ID ID ... (added models or other added things), hits N (blows each takes, 1 left out), limit S (a clock counting down), off (only a game action starts it). Walking into its box starts it.".into(),
+            neopets_sim::level_edit::GameKind::Delivery { .. } => "ITEM (what is carried), count N (1 left out), from ID (the character who gives it; left out, a game action), to ID (the character it goes to), off.".into(),
+        },
         Piece::Shop(_) => "times F (its prices multiplied, 0.1 to 10), keeper ID (an added character: nothing is sold while it is down or hidden), off (shut until a shop action). Its stock: the items for sale in its box.".into(),
         Piece::Added(a) if matches!(a.thing, Thing::Item { .. }) => "price P (0 to 10000 NeoPoints) or price never, then stock N (how many can be bought in a saved game; left out, the game's rule). Empty: not for sale, picked up.".into(),
         Piece::Added(_) => "drop ITEM [CHANCE%] (again for more), money N (NeoPoints, as coins), alarm G (wakes the others of group G that see the hero), stays (once defeated it's gone for good in this saved game).".into(),
@@ -2332,9 +2361,9 @@ fn ev_click(ed: &mut Editor, play: &mut crate::play::Play, field: EvField) {
     }
     commit_ev_typing(ed, play);
     if let EvField::B(k) = field {
-        if picked_event(ed).is_some_and(|(_, e)| matches!(e.actions.get(k), Some(EvAction::Flag { .. } | EvAction::Spawn { .. } | EvAction::Shop { .. } | EvAction::Hazard { .. } | EvAction::Effect { .. }))) {
+        if picked_event(ed).is_some_and(|(_, e)| matches!(e.actions.get(k), Some(EvAction::Flag { .. } | EvAction::Spawn { .. } | EvAction::Shop { .. } | EvAction::Hazard { .. } | EvAction::Effect { .. } | EvAction::Game { .. }))) {
             event_change(ed, play, |e| {
-                if let Some(EvAction::Flag { on, .. } | EvAction::Spawn { on, .. } | EvAction::Shop { on, .. } | EvAction::Hazard { on, .. } | EvAction::Effect { on, .. }) = e.actions.get_mut(k) {
+                if let Some(EvAction::Flag { on, .. } | EvAction::Spawn { on, .. } | EvAction::Shop { on, .. } | EvAction::Hazard { on, .. } | EvAction::Effect { on, .. } | EvAction::Game { on, .. }) = e.actions.get_mut(k) {
                     *on = !*on;
                 }
             });
@@ -2450,6 +2479,19 @@ fn action_text(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::Ad
         (EvAction::Hazard { on, .. }, true) => ((if *on { "on" } else { "off" }).to_string(), false),
         (EvAction::Effect { id, .. }, false) => (format!("{id}  {}", thing_name(ed, play, win, *id)), false),
         (EvAction::Effect { on, .. }, true) => ((if *on { "start" } else { "stop" }).to_string(), false),
+        (EvAction::Game { id, .. }, false) => (format!("{id}  {}", thing_name(ed, play, win, *id)), false),
+        (EvAction::Game { on, .. }, true) => ((if *on { "start" } else { "stop" }).to_string(), false),
+        (EvAction::Clock(d), false) => (
+            match d {
+                neopets_sim::level_edit::ClockDo::Up(None) => "shown, counting up".to_string(),
+                neopets_sim::level_edit::ClockDo::Up(Some(s)) => format!("shown, counting up to {s} s"),
+                neopets_sim::level_edit::ClockDo::Down(s) => format!("shown, counting down from {s} s"),
+                neopets_sim::level_edit::ClockDo::Stop => "held where it is".to_string(),
+                neopets_sim::level_edit::ClockDo::Go => "running again".to_string(),
+                neopets_sim::level_edit::ClockDo::Off => "hidden".to_string(),
+            },
+            false,
+        ),
         (EvAction::CameraOff, false) => ("back to the hero's camera".to_string(), true),
         // Part 35's blocks.
         (EvAction::If(tests), false) => (tests.iter().map(neopets_sim::level_edit::test_text).collect::<Vec<_>>().join(" and "), false),
@@ -2604,6 +2646,8 @@ fn test_texts(t: &Test) -> [String; 3] {
         Test::Chance(n) => ["a roll".into(), "of".into(), format!("{n} in 100")],
         Test::Time { op, s } => ["seconds here".into(), op.word().into(), s.to_string()],
         Test::Movie { n, seen } => [format!("movie {n}"), "is".into(), (if *seen { "seen" } else { "unseen" }).into()],
+        Test::Clock { op, s } => ["the clock's seconds".into(), op.word().into(), s.to_string()],
+        Test::Score { id, op, n } => [format!("score of {id}"), op.word().into(), n.to_string()],
     }
 }
 
@@ -2957,6 +3001,10 @@ pub fn ui_input(
         }
         Hit::CreateEffect => {
             crate::level_editor::new_effect(&mut ed, play, &camera, None, None);
+            ui.menu = false;
+        }
+        Hit::CreateGame(k) => {
+            crate::level_editor::new_game(&mut ed, play, &camera, neopets_sim::level_edit::GAME_WORDS[k as usize % 5]);
             ui.menu = false;
         }
         Hit::CreateFall => {
@@ -3835,6 +3883,13 @@ pub fn ui_show(
                             Some(Piece::Hazard(_)) => "Hazard (hurts, poisons, burns, kills or drops the hero whose feet are in it)".to_string(),
                             Some(Piece::Plants(_)) => "Plants (a disc world's own foliage, painted in)".to_string(),
                             Some(Piece::Effect(_)) => "Effect (one of the game's effects: fire, smoke, sparkles, splashes)".to_string(),
+                            Some(Piece::Game(g)) => match g.kind {
+                                neopets_sim::level_edit::GameKind::Wheel { .. } => "Prize wheel (the game's own wheel game)".to_string(),
+                                neopets_sim::level_edit::GameKind::Trial { .. } => "Time trial (a gate that starts the game's clock)".to_string(),
+                                neopets_sim::level_edit::GameKind::Find { .. } => "Find game (things to find in time; this build's own)".to_string(),
+                                neopets_sim::level_edit::GameKind::Targets { .. } => "Targets (things to knock down; this build's own)".to_string(),
+                                neopets_sim::level_edit::GameKind::Delivery { .. } => "Delivery (an item carried from one character to another; this build's own)".to_string(),
+                            },
                             None => String::new(),
                         },
                         Sel::PathPoint(..) => "A point of a walking path".to_string(),
@@ -4025,6 +4080,7 @@ pub fn ui_show(
                     Some(Piece::Hazard(_)) => "Hazard",
                     Some(Piece::Plants(_)) => "Plants",
                     Some(Piece::Effect(_)) => "Effect",
+                    Some(Piece::Game(_)) => "Minigame",
                     Some(Piece::Added(a)) if matches!(a.thing, Thing::Item { .. }) => "For sale",
                     Some(Piece::Added(_)) => "When it's defeated",
                     _ => "",
@@ -4450,7 +4506,7 @@ pub fn ui_show(
             Bit::Camera => matches!(picked_piece(ed), Some(Piece::Camera(_))),
             Bit::Point => matches!(picked_piece(ed), Some(Piece::Point(_))),
             Bit::Looks => {
-                matches!(picked_piece(ed), Some(Piece::Lamp(_) | Piece::HazeZone(_) | Piece::Fall(_) | Piece::Spawner(_) | Piece::Shop(_) | Piece::Hazard(_) | Piece::Plants(_) | Piece::Effect(_)))
+                matches!(picked_piece(ed), Some(Piece::Lamp(_) | Piece::HazeZone(_) | Piece::Fall(_) | Piece::Spawner(_) | Piece::Shop(_) | Piece::Hazard(_) | Piece::Plants(_) | Piece::Effect(_) | Piece::Game(_)))
                     || matches!(picked_piece(ed), Some(Piece::Added(a)) if matches!(a.thing, Thing::Character { .. } | Thing::Item { .. }))
             }
             Bit::FallLook => matches!(picked_piece(ed), Some(Piece::Fall(_))),

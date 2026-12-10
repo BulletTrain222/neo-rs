@@ -21,6 +21,7 @@ use std::collections::HashMap;
 
 mod autopilot;
 mod encounter;
+pub mod minigames;
 pub mod quests;
 pub(crate) mod race;
 mod riding;
@@ -215,6 +216,13 @@ pub struct World {
     pub effect_fires: Vec<u32>,
     /// How many times each `once` effect has played this visit (the script's `effects`).
     pub effect_plays: std::collections::BTreeMap<u32, u32>,
+    /// The level's minigames (docs/EDITOR-ROADMAP.md part 39), those shut now (`off`, or a `game ID stop`), their runs
+    /// this visit, the wheels' words, and the targets the hero's blows met this tick.
+    pub user_games: std::collections::BTreeMap<u32, neopets_sim::level_edit::Game>,
+    pub games_off: std::collections::BTreeSet<u32>,
+    pub game_runs: std::collections::BTreeMap<u32, minigames::GameRun>,
+    pub wheels: std::collections::BTreeMap<u32, neopets_sim::wheel::Wheel>,
+    pub target_hits: std::collections::BTreeSet<u32>,
     /// The ticks since the hero came into the world (part 35's `time` test), the `hit` events whose areas the hero's
     /// blows met this tick, and the `chance` rolls made here (each one rolls differently).
     pub visit_tick: u64,
@@ -489,6 +497,11 @@ impl World {
             hazards_off: Default::default(),
             hazard_tick: 0,
             user_effects: Default::default(),
+            user_games: Default::default(),
+            games_off: Default::default(),
+            game_runs: Default::default(),
+            wheels: Default::default(),
+            target_hits: Default::default(),
             effects_on: Default::default(),
             effect_fires: Vec::new(),
             effect_plays: Default::default(),
@@ -686,6 +699,11 @@ impl World {
             hazards_off: Default::default(),
             hazard_tick: 0,
             user_effects: Default::default(),
+            user_games: Default::default(),
+            games_off: Default::default(),
+            game_runs: Default::default(),
+            wheels: Default::default(),
+            target_hits: Default::default(),
             effects_on: Default::default(),
             effect_fires: Vec::new(),
             effect_plays: Default::default(),
@@ -1291,6 +1309,12 @@ impl World {
         self.user_effects = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Effect(x) = p { Some((id, *x)) } else { None }).collect();
         self.effects_on = self.user_effects.iter().filter(|(_, e)| !e.off && !e.once).map(|(id, _)| *id).collect();
         self.effect_fires = self.user_effects.iter().filter(|(_, e)| !e.off && e.once).map(|(id, _)| *id).collect();
+        // The minigames (part 39): a wheel keeps its words, a game its run, while its piece stays.
+        self.user_games = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Game(g) = p { Some((id, g.clone())) } else { None }).collect();
+        self.games_off = self.user_games.iter().filter(|(_, g)| g.off).map(|(id, _)| *id).collect();
+        let games = &self.user_games;
+        self.game_runs.retain(|id, _| games.contains_key(id));
+        self.wheels.retain(|id, _| games.contains_key(id));
         self.hazard_runs.retain(|id, _| self.user_hazards.contains_key(id));
         self.hazard_models = self
             .user_hazards
@@ -1393,6 +1417,8 @@ impl World {
             .filter_map(|p| if let Piece::Event(e) = p { Some(e) } else { None })
             .flat_map(|e| &e.actions)
             .filter_map(|a| if let neopets_sim::level_edit::Action::Line { pack, .. } = a { Some(*pack) } else { None })
+            // The wheels' lines are their copies' worlds' (part 39).
+            .chain(self.user_games.values().filter_map(|g| if let neopets_sim::level_edit::GameKind::Wheel { copy, .. } = g.kind { Some(copy) } else { None }))
             .filter(|&p| p != self.pack)
             .collect();
         lines.sort_unstable();
@@ -3242,6 +3268,11 @@ pub struct Play {
     /// The prize wheel's running spin (its pack) and each world's display mask word
     /// (SetWorldDisplayMask; the display word stores 2M).
     wheel_spin: Option<(u32, neopets_sim::wheel::Spin)>,
+    /// A level's wheel game under way (part 39), and the world (and game) the HUD clock is the level's for: hidden once
+    /// the hero is in another world; `clock_blink` a count-down's low-time blink.
+    pub wheel_play: Option<minigames::WheelPlay>,
+    pub clock_owner: Option<(u32, Option<u32>)>,
+    pub clock_blink: bool,
     pub display_mask: HashMap<u32, u32>,
     /// Status displays by character (the hero is u64::MAX): the display, its effect object and
     /// last tick's active statuses.
@@ -3447,13 +3478,16 @@ impl Play {
     }
 
     /// The level's state forgotten (the test panel's Reset level, a script's `reset level`): this world's `once ever`
-    /// events, defeated `stays` enemies and stock sold, and every value and quest of the user's levels; the running
-    /// actions stopped; then the world entered again at its start (a user's world's point 0, a disc world's entry 0).
+    /// events, defeated `stays` enemies, stock sold and deliveries, and every value and quest of the user's levels; a
+    /// wheel game given up; the running actions stopped; then the world entered again at its start (a user's world's
+    /// point 0, a disc world's entry 0).
     pub fn reset_level_state(&mut self) {
         let pack = self.edit_pack();
         self.progress.ran.retain(|(w, _)| *w != pack);
         self.progress.dead.retain(|(w, _)| *w != pack);
         self.progress.sold.retain(|(w, _), _| *w != pack);
+        self.progress.games.retain(|(w, _), _| *w != pack);
+        self.wheel_quit();
         self.progress.values.clear();
         self.progress.quests.clear();
         self.event_queue.clear();
@@ -4048,6 +4082,9 @@ impl Play {
             item_counts: Default::default(),
             zones: Default::default(),
             wheel_spin: None,
+            wheel_play: None,
+            clock_owner: None,
+            clock_blink: false,
             display_mask: HashMap::new(),
             displays: HashMap::new(),
             status_extra: HashMap::new(),
@@ -15953,7 +15990,7 @@ impl Play {
         // else (no doors, talk or shops while riding); beside one, Ride Whinny comes after the
         // block test.
         let riding = self.riding();
-        if !self.dialogue_open && !(riding && self.ride_offer_step()) && !self.race_offer_step() && !self.buy_step() && !self.edit_talk_step() && !self.talk_step() && !self.catch_step() && !self.block_step() && !(!riding && self.ride_offer_step()) {
+        if !self.dialogue_open && !(riding && self.ride_offer_step()) && !self.race_offer_step() && !self.buy_step() && !self.game_square_step() && !self.edit_talk_step() && !self.talk_step() && !self.catch_step() && !self.block_step() && !(!riding && self.ride_offer_step()) {
             // A joiner (net.rs) takes no doors of its own: the host's world changes arrive as
             // welcomes.
             if !self.net_follow {

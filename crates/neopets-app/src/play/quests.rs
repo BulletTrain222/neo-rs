@@ -93,6 +93,8 @@ impl Play {
             Test::Chance(n) => self.chance(*n),
             Test::Time { op, s } => op.holds((self.world.visit_tick / 60).min(i32::MAX as u64) as i32, *s),
             Test::Movie { n, seen } => u16::try_from(*n).is_ok_and(|m| self.state.movies.contains(&m)) == *seen,
+            Test::Clock { op, s } => op.holds(self.clock_seconds(), *s),
+            Test::Score { id, op, n } => op.holds(self.game_score(*id), *n),
         }
     }
 
@@ -121,6 +123,7 @@ impl Play {
             "hp" => self.player.hero_hp,
             "maxhp" => self.player.hero_max,
             "time" => (self.world.visit_tick / 60).min(i32::MAX as u64) as i32,
+            "clock" => self.clock_seconds(),
             n => self.progress.value(n),
         }
     }
@@ -129,6 +132,10 @@ impl Play {
     /// level's `hit` events whose areas one meets (looked at along it) are kept for this tick's events step. A melee
     /// attack (`melee`) meets each area once, however its swing goes in and out.
     pub(super) fn user_hit_segments(&mut self, segments: &[([f32; 3], [f32; 3])], melee: bool) {
+        // Part 39: the targets games' targets.
+        if !self.world.user_games.is_empty() {
+            self.target_segments(segments, melee);
+        }
         if self.world.user_events.is_empty() {
             return;
         }
@@ -190,6 +197,7 @@ impl Play {
             self.user_break_step();
             self.user_timers_step(&mut happened);
             self.spawner_step(&mut happened);
+            self.games_step(&mut happened);
             self.level_talk_step();
             if !self.world.user_events.is_empty() {
                 let feet = self.player.loco.position();
@@ -665,6 +673,9 @@ impl Play {
             }
             // Part 35's block words are taken by the runner (`lane_run`) before they get here.
             Do::If(_) | Do::Else | Do::End | Do::Repeat(_) | Do::Meanwhile => {}
+            // Part 39: the HUD clock, a minigame started or stopped.
+            Do::Clock(d) => self.clock_do(d),
+            Do::Game { id, on } => self.game_do(id, on),
             // Part 38: a running effect on or off; a `once` one played through again.
             Do::Effect { id, on } => {
                 let Some(e) = self.world.user_effects.get(&id) else { return };
@@ -922,6 +933,8 @@ impl Play {
         }
         let pack = self.world.pack;
         let mut talk: std::collections::BTreeSet<u32> = self.world.user_events.values().filter_map(|e| if let Trigger::Talk(t) = e.trigger { Some(t) } else { None }).collect();
+        // The characters the minigames want talked to (part 39).
+        talk.extend(self.game_talkers());
         let mut town: Vec<(String, String)> = self
             .world
             .user_events
@@ -2138,6 +2151,7 @@ impl Play {
             format!("Timers: {}", list(timers)),
             format!("Counters: {}", list(self.counter_lines())),
             format!("Spawners: {}", list(spawners)),
+            format!("Games: {}", list(self.game_report())),
             format!("Running: {} actions waiting, {} side lanes", self.event_queue.len(), self.event_lanes.len()),
         ]
     }
@@ -2156,6 +2170,7 @@ impl Play {
     /// ground under it, facing its way, the camera behind him. Returns whether the world has that point.
     pub fn test_from_point(&mut self, point: u32) -> bool {
         let Some(pose) = self.point_pose(point) else { return false };
+        self.wheel_quit();
         self.arrive(pose);
         self.test_note(format!("play-test from point {point}"));
         true
@@ -2166,6 +2181,7 @@ impl Play {
     pub fn test_from(&mut self, at: [f32; 3], yaw: f32) {
         let y = self.ground_in(self.world.pack, at[0], at[2], at[1] + 4.0).unwrap_or(at[1]);
         let r = yaw.to_radians();
+        self.wheel_quit();
         self.arrive(([at[0], y, at[2]], [r.sin(), 0.0, r.cos()]));
         self.test_note(format!("play-test from {:.1} {:.1} {:.1}", at[0], y, at[2]));
     }

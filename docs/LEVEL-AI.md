@@ -217,6 +217,36 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
   when the hero comes into the world and at each `effect ID start` instead. `scale S` (0.1 to 10; 1 when left out)
   sizes its sprites and how far its particles go (the disc's own placed effects use 0.15 to 8). `off`: it starts
   off.
+- Minigames: each ends won or lost (the `won ID` and `lost ID` triggers) with a score (the `score ID` test); `off`
+  on any: it starts only by a `game ID start` action.
+  - `wheel ID [copy 1023|758|1358] [model ID] [off] at X Y Z turn YAW 0 0 size W H D`: the game's own prize wheel:
+    `copy` 1023 (left out), 758 or 1358 of the three, with that copy's fee (15, 25, 100 NP), lines (of its world),
+    pay-outs and rules. Standing in its box (6 4 6 when left out) shows the game's Square prompt. Square: too few
+    NeoPoints shows the copy's too-poor line; else the hero is held, the start prompt asks, yes takes the fee, the
+    cells flash and five are lit, and the wheel spins: Square stops it (from about a second and a half in). A lit
+    cell wins and goes dark; then go on (spin again) or cash out (the copy's pay-out for 1 to 4 wins, as coins); the
+    fifth win pays the most; a dark cell loses all. `model ID` names an added model it turns about its depth axis and
+    lights (add the 1023 wheel: `add ID model 1023 0`). Score: the wins of its last game (won: cashed out or five
+    wins; lost: the wins before the loss). The copy's win and loss sounds play only in the copy's own world.
+  - `trial ID [limit S] [down] [finish POINT] [off] at X Y Z turn YAW 0 0 size W H D`: a time trial: walking through
+    its gate (6 4 2 when left out) starts the game's HUD clock counting up from 0 (to S seconds, 600 when left out;
+    `down`: down from S). Walking through the `finish` gate (a gate of the same size on point POINT, turned as the
+    point; left out, this gate again once he has left it) stops the clock, shows the time held, and the trial is
+    won, its score the whole seconds taken. The clock reaching its end loses it (score S). It starts again each time
+    he walks through its gate.
+  - `find ID things ID ID ... [spots POINT POINT ...] [limit S] [off] at X Y Z size W H D`: a find game (this build's
+    own): walking into its box (10 4 10 when left out) starts it once a visit: its `things` (added items and
+    characters) are shown, each put at its own random point of `spots` if there are any. Picking up an item or
+    talking to a character (Square beside it) finds it. With `limit S` the HUD clock counts down from S, blinking red
+    under 10 seconds. All found: won (the clock hidden). The clock at 0: lost, and the ones not found go. Score: how
+    many were found. Give the things `hide` to keep them out of sight until it starts.
+  - `targets ID things ID ID ... [hits N] [limit S] [off] at X Y Z size W H D`: targets (this build's own): walking
+    into its box starts it once a visit: its things (added models, or any added things) stand, and each falls (is
+    hidden) after `hits` N (1 when left out) of the hero's blows, shots or Mote powers meet a 2 by 3 by 2 box standing on
+    it. `limit S`: the clock counts down. All down: won; the clock at 0: lost. Score: how many are down.
+  - `delivery ID ITEM [count N] [from ID] to ID [off]`: a delivery (this build's own): talking to character `from`
+    (or a `game ID start`) gives the hero N (1) of item ITEM; talking to character `to` while he carries any takes
+    every one, and the delivery is done for good in the saved game (won, score 2; under way 1; not started 0).
 - `hill ID cliff|cave|tunnel|steps at X 0 Z turn YAW 0 0 size WIDTH HEIGHT DEPTH`: rock in a user's world's ground,
   standing on the ground under its middle (on the hills there) with sheer sides the hero can't climb. `cliff`: a
   block of ground HEIGHT high with its look on top. `cave`: a cliff with an opening in its front (its -z side) that
@@ -323,6 +353,7 @@ Triggers (what sets it off):
 - `hit box|cylinder` (with `at` and `size`): the hero's blow meets its area: a swing, a shot or a Mote power. Once a
   blow: one swing runs it once, however it goes in and out, and a shot or power that stays in it doesn't run it again. The area isn't solid; put a model in it to have something to
   hit.
+- `won ID`, `lost ID`: minigame ID (a `wheel`, `trial`, `find`, `targets` or `delivery`) ends won, or lost.
 
 `once`: the first time each visit; `once ever`: the first time in the saved game. Left out: every time.
 
@@ -340,11 +371,13 @@ Tests (all must hold):
   each tick it waits, so it runs soon anyway: roll once with `if chance N` among its actions.
 - `time OP SECONDS`: the whole seconds since the hero came into the world.
 - `movie N seen|unseen`: whether the game's movie N has played in this game (`--level-catalog movie`).
+- `clock OP SECONDS`: the whole seconds (rounded down) on the game's HUD clock, shown or not.
+- `score ID OP N`: minigame ID's score (see each game above).
 
 Actions (in order):
 - `text "Words"`: a text box. `say "Who" "Words"`: with a speaker. `{NAME}` in the words shows value NAME, and
-  `{money}`, `{hp}`, `{maxhp}` and `{time}` show the hero's NeoPoints, health, most health and the seconds he has
-  been in the world (so don't give your own values those names).
+  `{money}`, `{hp}`, `{maxhp}`, `{time}` and `{clock}` show the hero's NeoPoints, health, most health, the seconds he
+  has been in the world and the whole seconds on the HUD clock (so don't give your own values those names).
 - `line PACK N`: line N of disc world PACK's own text, as the game shows it (`--level-catalog line PACK`).
 - `show ID`, `hide ID`: an added model, character or item, or a boss (a hidden boss can't be fought); a lamp turns on or off.
 - `flag N on|off`, `set NAME N`, `add NAME N` (N may be below 0).
@@ -420,6 +453,13 @@ Actions (in order):
 - `hazard ID`, `hazard ID off`: hazard ID works, or stops (a swinging one stops where it hangs, its model hidden).
 - `effect ID start`, `effect ID stop`: effect ID starts (a `once` one plays through again), or stops (its particles
   in the air live out their lives).
+- `clock up [S]`, `clock down S`, `clock stop`, `clock go`, `clock off`: the game's HUD clock (M:SS:CC at the top
+  of the screen; one for the whole game): shown and counting up from 0 (to S seconds if given), shown and counting
+  down from S to 0 (blinking red under 10), held where it is, running again, or hidden. It doesn't run while a text
+  box is up, and it is hidden when the hero leaves the world. A minigame with a clock takes it over.
+- `game ID start`, `game ID stop`: minigame ID starts now (a trial's clock starts, a find game's things are set out
+  again, the targets stand again, a wheel opens, a delivery's item is given), or stops (its clock hidden, nothing
+  won or lost; a wheel shuts, a delivery is forgotten).
 
 Blocks, among the actions (each word is an action of its own, between `;`):
 - `if TEST [and TEST ...]`, then actions, then `end`: they run only when all the tests hold (the tests above). With
@@ -583,6 +623,41 @@ event 6 hit box at 0 0 20 size 4 3 3 do add strikes 1; if value strikes >= 3; te
 event 7 box at 8 0 0 size 3 3 3 do if money < 5; text "You need 5 NP to play."; else; money -5; if chance 50; money 10; text "You win! You have {money} NP."; else; text "No luck. You have {money} NP."; end; end
 event 8 leave box at 0 0 0 size 6 3 6 once do say "Guard" "Off you go, then."
 event 9 enters 3 cylinder at 6 0 12 size 3 3 3 if near 3 6 do say "Guard" "Mind the post."
+```
+
+A fair: the 758 prize wheel, a time trial to a far gate with a prize ladder, a find game, three targets, a
+delivery, and a timed arena (spawner waves against the HUD clock):
+
+```text
+neo-rs level 1
+name "Fairground"
+start at 0 0 -10
+add 1 model 1023 0 at 0 4 14
+wheel 2 copy 758 model 1 at 0 0 8
+event 3 won 2 if score 2 >= 3 do text "Three in a row: a lucky spin!"
+point 4 at 60 0 40 turn 90 0 0
+trial 5 limit 120 finish 4 at 20 0 0 turn 90 0 0
+event 6 won 5 do if score 5 <= 30; money 300; text "{clock}: a record!"; else; money 50; end
+event 7 lost 5 do text "Out of time."
+add 8 item 98 at 0 0 0 hide
+add 9 character 1026 2 at 0 0 0 hide
+point 10 at -30 0 10
+point 11 at -40 0 30
+point 12 at -20 0 40
+find 13 things 8 9 spots 10 11 12 limit 90 at -30 0 25 size 30 4 40
+event 14 won 13 do text "Found them all!"; money 100
+add 15 model 909 9 at 30 0 -30
+add 16 model 909 9 at 36 0 -30
+add 17 model 909 9 at 42 0 -30
+targets 18 things 15 16 17 hits 2 limit 60 at 36 0 -34 size 20 4 12
+event 19 won 18 do text "All down in {clock} seconds left."
+add 20 character 754 5 at -10 0 -30
+add 21 character 754 6 at -50 0 -30
+delivery 22 33 from 20 to 21
+event 23 won 22 do say "Neighbour" "My parcel! Thank you."; money 25
+spawner 24 character 754 0 count 3 waves 2 off at 0 0 -60 size 20 4 20
+event 25 box at 0 0 -48 size 6 3 2 once do clock up; spawn 24
+event 26 cleared 24 2 do clock stop; if clock <= 60; text "Under a minute!"; give 52 1; end
 ```
 
 A pine wood behind a hedge of the Farm Road's bushes (cut them with a blow), with a coin bush by the path

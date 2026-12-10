@@ -178,9 +178,128 @@ impl Spin {
     }
 }
 
+/// One step of a wheel game run by the level editor's `wheel` piece (docs/EDITOR-ROADMAP.md part 39): the same round
+/// step, spin, result ladder, new pattern and light show as the three copies (SPEC-0059 section 2), as steps the app
+/// plays in turn. The game's music override and its result flags aren't part of it (a user's wheel sets no story flag).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Step {
+    /// The copy's yes/no prompt (line `line` of its world): the start prompt, or (`go_on`) go-on prompt r. Its answer
+    /// goes to `answer`.
+    Ask { line: u16, go_on: bool },
+    /// A line of the copy's world, until its box closes.
+    Say(u16),
+    /// RemoveNeopoints(fee).
+    Fee(i32),
+    /// The light show: seven cycles of the even cells lit for 5 ticks, then the odd cells for 5 (70 ticks).
+    Lights,
+    /// A new pattern (five cells lit).
+    Pattern,
+    /// Sleep(n).
+    Sleep(u32),
+    /// One spin, until the tick its stop press is seen.
+    Spin,
+    /// The cell under the pointer scored.
+    Result,
+    /// The round step (`round`).
+    Round,
+    /// Pay n NP in coins (SPEC-0059 Common rules).
+    Pay(i32),
+    /// The game is over: won (cashed out or five wins) or lost, with the wins it had; None: the start was declined.
+    End(Option<(bool, u32)>),
+}
+
+/// Wait(1.0 s), a spin, Wait(1.0 s), the result and the next round step.
+pub const SPIN_STEPS: [Step; 5] = [Step::Sleep(60), Step::Spin, Step::Sleep(60), Step::Result, Step::Round];
+
+/// The round step (SPEC-0059 section 2): G 0, the start prompt; G 1 with r below 4, go-on prompt r; G 1 with r 4, the
+/// five-win line and pay-out; G -1, loss line r. A game's end sets G and r to 0.
+pub fn round(c: &Copy, w: &mut Wheel) -> Vec<Step> {
+    match (w.g, w.r) {
+        (0, _) => vec![Step::Ask { line: c.start_prompt, go_on: false }],
+        (1, r) if r < 4 => vec![Step::Ask { line: c.go_on_prompts[r as usize], go_on: true }],
+        (1, _) => {
+            w.g = 0;
+            w.r = 0;
+            vec![Step::Say(c.five_win), Step::Pay(c.payouts[4]), Step::End(Some((true, 5)))]
+        }
+        (_, r) => {
+            w.g = 0;
+            w.r = 0;
+            vec![Step::Say(c.loss[(r as usize).min(4)]), Step::End(Some((false, r)))]
+        }
+    }
+}
+
+/// A prompt's answer: the start prompt's yes takes the fee and runs the light show, a new pattern and the first spin
+/// (no: the end); go-on prompt r's yes shows the go-on line and spins again, its no pays pay-out r with cash-out line
+/// r and ends the game.
+pub fn answer(c: &Copy, w: &mut Wheel, go_on: bool, yes: bool) -> Vec<Step> {
+    match (go_on, yes) {
+        (false, true) => {
+            let mut v = vec![Step::Fee(c.fee), Step::Lights, Step::Pattern];
+            v.extend(SPIN_STEPS);
+            v
+        }
+        (false, false) => vec![Step::End(None)],
+        (true, true) => {
+            w.r += 1;
+            let mut v = vec![Step::Say(c.go_on_line)];
+            v.extend(SPIN_STEPS);
+            v
+        }
+        (true, false) => {
+            let r = (w.r as usize).min(3);
+            w.g = 0;
+            w.r = 0;
+            vec![Step::Say(c.cash_out[r]), Step::Pay(c.payouts[r]), Step::End(Some((true, r as u32 + 1)))]
+        }
+    }
+}
+
+/// The copy a `wheel` piece names: 1023, 758 or 1358.
+pub fn copy_named(pack: u32) -> Option<Copy> {
+    matches!(pack, 1023 | 758 | 1358).then(|| copy_of(pack))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A user's wheel game through its steps (SPEC-0059 test vectors): 758 from 100 NP, the fee 25, a won first spin
+    /// and a cash-out: line 326 and 45 NP (one item 138 and two items 137); 1023 four go-ons and a lost fifth spin:
+    /// line 1041; 1023 five wins: line 1031 and 160 NP.
+    #[test]
+    fn a_game_of_steps() {
+        let c = MARKET;
+        let mut w = Wheel::default();
+        assert_eq!(round(&c, &mut w), vec![Step::Ask { line: 319, go_on: false }]);
+        let v = answer(&c, &mut w, false, true);
+        assert_eq!(&v[..3], &[Step::Fee(25), Step::Lights, Step::Pattern]);
+        assert_eq!(&v[3..], &SPIN_STEPS);
+        w.g = 1;
+        assert_eq!(round(&c, &mut w), vec![Step::Ask { line: 320, go_on: true }]);
+        assert_eq!(answer(&c, &mut w, true, false), vec![Step::Say(326), Step::Pay(45), Step::End(Some((true, 1)))]);
+        assert_eq!((w.g, w.r), (0, 0));
+        assert_eq!(pay(45), vec![138, 137, 137]);
+        // 1023: four go-ons, then the fifth spin lost.
+        let c = VILLAGE;
+        let mut w = Wheel { g: 1, ..Default::default() };
+        for r in 0..4 {
+            assert_eq!(round(&c, &mut w), vec![Step::Ask { line: 1027 + r as u16, go_on: true }]);
+            assert_eq!(answer(&c, &mut w, true, true)[0], Step::Say(1032));
+            w.g = 1;
+        }
+        w.g = -1;
+        assert_eq!(round(&c, &mut w), vec![Step::Say(1041), Step::End(Some((false, 4)))]);
+        let mut w = Wheel { g: 1, r: 4, ..Default::default() };
+        assert_eq!(round(&c, &mut w), vec![Step::Say(1031), Step::Pay(160), Step::End(Some((true, 5)))]);
+        assert_eq!(pay(160), vec![139, 138, 138, 137]);
+        // Declined: no fee, no game.
+        let mut w = Wheel::default();
+        assert_eq!(answer(&PALACE, &mut w, false, false), vec![Step::End(None)]);
+        assert_eq!(copy_named(758), Some(MARKET));
+        assert_eq!(copy_named(909), None);
+    }
 
     /// SPEC-0059: the full rate is 9.0999985 after 91 additions, reached on tick 91 with A
     /// advanced 418.60 degrees (unwrapped); the prompt first shows on tick 92.
