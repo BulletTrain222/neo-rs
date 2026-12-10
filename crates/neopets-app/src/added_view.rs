@@ -271,7 +271,7 @@ pub fn sync_added_models(
 ) {
     let _span = crate::perf::span("sync_added_models");
     // What is wanted: (world, id) to (what it shows, place, hidden, and a wheel's display mask and turn about its depth
-    // axis, part 39).
+    // axis, part 39; part 45: the transform its own clip poses it with).
     let mut want = HashMap::new();
     if let Some(p) = play.as_deref().map(|s| &s.play) {
         let wheels: HashMap<(u32, u32), (u32, f32)> = p.wheel_looks().into_iter().collect();
@@ -280,16 +280,16 @@ pub fn sync_added_models(
             for (&id, a) in &w.added {
                 let Some(look) = Look::of(&a.thing) else { continue };
                 let (mask, spin) = wheels.get(&(w.pack, id)).copied().unwrap_or((0, 0.0));
-                want.insert((w.pack, id), (look, a.place, a.hidden, mask, spin));
+                want.insert((w.pack, id), (look, a.place, a.hidden, mask, spin, w.added_posed.get(&id).copied()));
             }
         }
     }
-    let placed = |place: &neopets_sim::level_edit::Place, spin: f32| Transform::from_matrix(Mat4::from_cols_array(&place.matrix()) * Mat4::from_rotation_z(spin));
+    let placed = |place: &neopets_sim::level_edit::Place, spin: f32, posed: Option<[f32; 16]>| Transform::from_matrix(Mat4::from_cols_array(&posed.unwrap_or_else(|| place.matrix())) * Mat4::from_rotation_z(spin));
     for (e, root, mut t, mut vis) in &mut roots {
         let key = (root.0, root.1);
         match want.get(&key) {
-            Some(&(look, place, hidden, mask, spin)) if built.get(&key) == Some(&(look, mask)) => {
-                let m = placed(&place, spin);
+            Some(&(look, place, hidden, mask, spin, posed)) if built.get(&key) == Some(&(look, mask)) => {
+                let m = placed(&place, spin, posed);
                 if *t != m {
                     *t = m;
                 }
@@ -305,7 +305,7 @@ pub fn sync_added_models(
         }
     }
     let Some(mut archive) = archive else { return };
-    for (key, (look, place, hidden, mask, spin)) in want {
+    for (key, (look, place, hidden, mask, spin, posed)) in want {
         if built.contains_key(&key) {
             continue;
         }
@@ -322,7 +322,7 @@ pub fn sync_added_models(
             Look::Scenery(..) | Look::Near(..) => store.load_scenery(&mut archive, look),
         };
         let Some(source) = source else { continue };
-        let t = placed(&place, spin);
+        let t = placed(&place, spin, posed);
         let vis = if hidden { Visibility::Hidden } else { Visibility::Visible };
         spawn_model(&mut commands, (t, vis, AddedRoot(key.0, key.1)), &source.model, &mut meshes, &mut materials, &mut pass1_materials, &mut images);
     }
@@ -387,7 +387,9 @@ fn read_model_solid(archive: &mut crate::Archive, pack: u32, object: u32) -> Opt
         }
     }
     let any = crate::level_add::object_solid(&bytes, obj);
-    Some(crate::play::quests::ModelSolid { rest, size, any, header, floor })
+    // Part 45: its own clip, for `animate` (one that holds it still is none).
+    let motion = obj.stream.clone().and_then(|r| neopets_sim::object::Motion::parse(bytes.get(r)?, obj.keys as usize)).filter(|m| m.moves());
+    Some(crate::play::quests::ModelSolid { rest, size, any, header, floor, motion })
 }
 
 /// One placed object of a user's chest: the world it is in, the chest's id and the object's place in the chest's list.
@@ -490,11 +492,12 @@ pub fn sync_chests(
             if !play.play.model_solids.contains_key(&key) {
                 let s = read_model_solid(&mut archive, key.0, key.1);
                 if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
-                    let (boxes, cyls, floor) = s.as_ref().map_or((0, 0, false), |s| {
+                    let (boxes, cyls, floor, size) = s.as_ref().map_or((0, 0, false, [0.0; 3]), |s| {
                         let v = s.header.as_ref().map_or(&[][..], |h| &h.volumes[..]);
-                        (v.iter().filter(|v| matches!(v.kind, 1 | 4 | 7)).count(), v.iter().filter(|v| v.kind == 3).count(), s.floor.is_some())
+                        (v.iter().filter(|v| matches!(v.kind, 1 | 4 | 7)).count(), v.iter().filter(|v| v.kind == 3).count(), s.floor.is_some(), s.size)
                     });
-                    println!("      MODEL {} {}: {boxes} boxes and spheres, {cyls} cylinders, floors {floor}", key.0, key.1);
+                    // (part 45: and its size on the disc, the size an added copy keeps its walls and floors at).
+                    println!("      MODEL {} {}: {boxes} boxes and spheres, {cyls} cylinders, floors {floor}, size {:.3} {:.3} {:.3}", key.0, key.1, size[0], size[1], size[2]);
                 }
                 play.bypass_change_detection().play.model_solids.insert(key, s.map(Arc::new));
             }

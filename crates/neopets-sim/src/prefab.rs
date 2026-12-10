@@ -53,6 +53,8 @@ fn action_refs(a: &mut Action, f: &mut dyn FnMut(Ref)) {
         Action::Warp { pack, .. } => f(Ref::Warp(pack)),
         Action::Show(t) | Action::Hide(t) | Action::Fight(t) | Action::Break(t) => f(Ref::Id(t)),
         Action::Spawn { id, .. } | Action::Shop { id, .. } | Action::Glide { id, .. } | Action::Hazard { id, .. } | Action::Effect { id, .. } | Action::Game { id, .. } => f(Ref::Id(id)),
+        // Part 45: a mover; an added model's clip (a disc world's placed object is its own number).
+        Action::Mover { id, .. } | Action::Animate { id, object: false, .. } => f(Ref::Id(id)),
         Action::Checkpoint(p) | Action::Drop(p) => f(Ref::Id(p)),
         // A dig site's map (part 48): this world's dig, or another world's (as a go names its point).
         Action::Map { world: None, dig } => f(Ref::Id(dig)),
@@ -185,6 +187,16 @@ pub fn refs(p: &mut Piece, f: &mut dyn FnMut(Ref)) {
             }
             _ => {}
         },
+        Piece::Climb(x) => {
+            if let Some(m) = &mut x.model {
+                f(Ref::Id(m));
+            }
+        }
+        Piece::Mover(m) => {
+            for t in &mut m.things {
+                f(Ref::Id(t));
+            }
+        }
         Piece::Hazard(h) => {
             if let Some(m) = &mut h.model {
                 f(Ref::Id(m));

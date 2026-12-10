@@ -437,6 +437,9 @@ pub(crate) struct WorldObjects {
     pub(crate) effects: Vec<i32>,
     /// Its ground's textures (`ground_textures`), the most ground first.
     pub(crate) grounds: Vec<GroundTex>,
+    /// Its objects with a model that have a clip of their own (a motion stream of two keys or more whose pose changes,
+    /// SPEC-0028 section 7.1), each with the clip's seconds: an added copy's `animate` plays it (part 45).
+    pub(crate) clips: std::collections::HashMap<u32, f32>,
 }
 
 /// Whether a placed object has solid parts of its own (`WorldObjects::solid`), by the play's rules for them.
@@ -582,6 +585,14 @@ pub(crate) fn world_objects(disc: &mut Disc, index: &ArchiveIndex, pack: u32) ->
     }
     let all = neopets_data::world::objects(&bytes, &chain.chunks);
     let solid = objects.iter().filter(|(i, _)| all.get(*i as usize).and_then(|o| o.as_ref()).is_some_and(|o| object_solid(&bytes, o))).map(|(i, _)| *i).collect();
+    let clips = objects
+        .iter()
+        .filter_map(|(i, _)| {
+            let o = all.get(*i as usize)?.as_ref()?;
+            let m = neopets_sim::object::Motion::parse(bytes.get(o.stream.clone()?)?, o.keys as usize).filter(|m| m.moves())?;
+            Some((*i, m.duration()))
+        })
+        .collect();
     let chests = neopets_data::trigger::script_groups(&bytes, &chain.chunks)
         .iter()
         .enumerate()
@@ -641,7 +652,7 @@ pub(crate) fn world_objects(disc: &mut Disc, index: &ArchiveIndex, pack: u32) ->
     let mut effects: Vec<i32> = neopets_data::effect::placed(&bytes, &chain.chunks).iter().map(|p| p.id).collect();
     effects.sort_unstable();
     effects.dedup();
-    Some(WorldObjects { pack, area, objects, music, chests, sealed, digs, folk, breakables, lines, solid, haze, lights, ambience, water, plants, effects, grounds })
+    Some(WorldObjects { pack, area, objects, music, chests, sealed, digs, folk, breakables, lines, solid, haze, lights, ambience, water, plants, effects, grounds, clips })
 }
 
 #[derive(Resource)]

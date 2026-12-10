@@ -742,6 +742,65 @@ TEST_LEVELS = {
                          'spawner 70 character 754 0 count 1 alive 1 every 0.5 waves 2 rest 1 off at 0 0 -80 size 16 4 16\n'
                          'point 73 at 0 0 -75\n'
                          'event 72 cleared 70 2 do clock stop; if clock <= 60; money 7; set arena 1; end'},
+    # The hero, the party and Motes of the user's (docs/EDITOR-ROADMAP.md part 47), a step a second: Tor given a sword,
+    # a shield, the Water and Rock Motes, two cures and two Spyder Juices; the Rock Mote equipped in his weapon word
+    # (a Lava Mote he doesn't hold refused), the Water Mote in his armour word, and a switch to Roberta refused by a
+    # new game's swap mode; with the Rock Mote's element seen by a test, the Water Mote in his weapon word and the Rock
+    # in his shield word, and poison, then a cure used (a second refused); with the Water Mote's element seen, the Rock
+    # Mote charged and used up, and a charge used from the armour word; the swap mode freed and Roberta switched to,
+    # the next action held while the switch runs; then with her played no request for her, no weapon for her Mote, Tor's
+    # armour word emptied, and the mode locked refusing Tor; a Spyder Juice taken by a used event once, and the second one used; her empty
+    # weapon word seen by a test.
+    'party': {909: 'event 1 enter once ever do go 91000 0',
+              91000: 'name "Party"\nstart at 0 0 0\n'
+                     'event 1 enter once do give 98 1; give 106 1; give 163 100; give 165 100; give 54 2; give 51 2; timer step 1 repeat\n'
+                     'event 2 timer step do add n 1\n'
+                     'event 3 when once if value n = 1 do equip 165 weapon; equip 161 weapon; equip 163 armour; switch roberta effects fade\n'
+                     'event 4 when once if value n = 2 and mote weapon leaf do equip 163 weapon; equip 165 shield; status poison 30\n'
+                     'event 6 when once if value n = 3 and mote weapon water do charge 165 25; charge shield -125; charge armour -10\n'
+                     'event 7 when once if value n = 4 do swap free; switch roberta effects fade; set after 1\n'
+                     'event 8 when once if value n = 6 and hero roberta do switch roberta; equip 163 weapon; equip none armour tor; swap locked; switch tor\n'
+                     'event 9 used 54 do set cured 1\n'
+                     'event 10 used 51 instead once do set kept 1\n'
+                     'event 11 when once if value n = 7 and mote weapon none do set empty 1'},
+    # Element gates of the user's (part 47): a mushroom only a water Mote breaks, ahead of the hero; Tor given a sword
+    # and the Water and Rock Motes. The level script equips the Rock Mote (event 5) and swings (he bounces off), then
+    # the Water Mote (event 6) and swings again (it breaks, and its broken event runs); then a switch to Tor, who is
+    # played (event 7): no request, but his drawn sword is put away.
+    'gate': {909: 'event 1 enter once ever do go 91000 0',
+             91000: 'name "Gate"\nstart at 0 0 0\n'
+                    'breakable 1 732 3 element water at 0 0 3\n'
+                    'event 2 enter once do give 98 1; give 163 100; give 165 100\n'
+                    'event 4 broken 1 do set gate 1\n'
+                    'event 5 timer rock do equip 165 weapon\n'
+                    'event 6 timer water do equip 163 weapon\n'
+                    'event 7 timer sheathe do switch tor'},
+    # The climbing pieces of the user's (docs/EDITOR-ROADMAP.md part 46), in a row along x: a ladder against a box,
+    # its top 1.2 above the box's; two solid ledges whose ends meet; a solid climbing wall; a grab line 5 up; two
+    # platforms with a gap between them and a Rope Gun anchor over the far one; a solid climbing ceiling 5 up.
+    'climbing': {909: 'event 1 enter once ever do go 91000 0',
+                 91000: 'name "Climbs"\nstart at 0 0 0\n'
+                        'solid 1 box at 0 0 12 size 8 6 4\nladder 2 at 0 0 9.75 turn 180 0 0 size 1.6 7.2 0.5\n'
+                        'ledge 3 solid at 30 0 12 turn 180 0 0 size 8 5 4\nledge 9 solid at 38 0 12 turn 180 0 0 size 8 5 4\n'
+                        'climbwall 4 solid at 60 0 12 turn 180 0 0 size 6 8 3\ngrabline 5 at 90 5 4 size 0.5 0.5 20\n'
+                        'solid 6 box at 120 0 0 size 8 8 8\nsolid 7 box at 120 0 28 size 8 8 8\nanchor 8 at 120 20 27\n'
+                        'climbwall 10 ceiling solid at 150 5 10 size 6 1 6'},
+    # Movers of the user's (docs/EDITOR-ROADMAP.md part 45), one after another: the hero dropped on a platform that
+    # slides 10 out and back, a lift that takes him up 6 and down again, a turntable turning him round, a plank swinging
+    # under him, then walked at a gate an event area opens. World 91001 (its own scenario, in a window: an added disc
+    # model's clip is read with its model): a Bogshot Swamp lily pad (735 29) whose clip takes it 10 along z and 5 down and back, the hero put on it, then its own clip looped by an event the
+    # script fires.
+    'movers': {909: 'event 1 enter once ever do go 91000 0',
+               91000: 'name "Works"\nstart at 0 0 0\n'
+                      'solid 1 box at 0 2 20 size 4 0.5 4\nmover 2 slide 10 0 0 4 pause 1 things 1 off at 0 2 20\npoint 11 at 0 4 20\n'
+                      'solid 3 box at 20 0 20 size 4 0.5 4\nmover 4 slide 0 6 0 3 pause 1 smooth things 3 off at 20 0 20\npoint 13 at 20 3 20\n'
+                      'solid 5 cylinder at 40 1 20 size 8 0.5 8\nmover 6 turn 360 8 loop things 5 off at 40 1 20\npoint 15 at 42.5 3.5 20\n'
+                      'solid 7 box at 60 1 20 size 2 0.5 6\nmover 8 swing 15 4 things 7 at 60 6 20\npoint 17 at 60 3.5 20\n'
+                      'solid 9 box at 0 0 40 size 6 4 0.5\nmover 10 slide 0 4.5 0 1 once things 9 off at 0 0 40\npoint 19 at 0 0 30\npoint 18 at 0 0 48\n'
+                      'event 21 box at 0 0 36 size 6 3 4 once do mover 10 start wait; set gate 1\n'
+                      'event 30 enter once do drop 11; wait 1.5; mover 2 start; wait 10; drop 13; wait 1.5; mover 4 start wait; wait 4.5; '
+                      'drop 15; wait 1.5; mover 6 start; wait 5; drop 17; wait 4; drop 19; wait 1; walk hero 18',
+               91001: 'name "Clip"\nstart at 0 0 -10\nadd 20 model 735 29 at 0 6 20\nevent 30 box at 0 0 -40 size 2 2 2 do animate 20 loop'},
     # The Project panel's second round (part 44): an empty world to place in.
     'browser': {91000: 'name "Browser"\nstart at 0 0 -12\n'},
     # Items and treasure (docs/EDITOR-ROADMAP.md part 48): a dig site like Crossroads' (880's group 0) giving 37 NP,
@@ -768,6 +827,15 @@ TEST_SETTINGS = {
 
 # Level scripts (`--level-script`) the editor's scenarios run, by name.
 EDITOR_SCRIPTS = {
+    # Part 45: an added disc model looping its own clip, the hero put on it (the movers' world 91001).
+    'movers-clip': '''world open 91001
+play
+wait 1
+hero to 0 6.5 20
+wait 1.5
+fire 30
+movers\nwait 0.25\nmovers\nwait 0.25\nmovers\nwait 0.25\nmovers\nwait 0.25\nmovers\nwait 0.25\nmovers\nwait 0.25\nmovers\nwait 0.25\nmovers\nwait 0.25\nmovers\nwait 0.25\nmovers\nwait 0.25\nmovers\nwait 0.25\nmovers\nwait 0.25\nmovers\nwait 0.25\nmovers\nwait 0.25\nmovers\nwait 0.25\nmovers\nwait 0.25\nmovers\nwait 0.25\nmovers\nwait 0.25\nmovers\nwait 0.25\nmovers\nwait 0.25\nmovers\nwait 0.25\nmovers\nwait 0.25\nmovers\nwait 0.25\nmovers\nwait 0.25\nmovers
+''',
     'terrain': '''world open 91000
 sculpt spacing 2
 sculpt size 30
@@ -1174,6 +1242,20 @@ fire 13
 ''' + 'nav walkers\n' * 140 + 'fire 14\n' + 'nav walkers\n' * 90 + '''editor
 wait 2
 nav walkers
+''',
+    # Part 47's water gate: the Rock Mote equipped and a swing, then the Water Mote and a swing.
+    'gate': '''world open 91000
+play
+wait 2
+fire 5
+pad CIRCLE
+wait 2
+fire 6
+pad CIRCLE
+wait 2
+party
+fire 7
+party
 ''',
 }
 
@@ -1841,6 +1923,62 @@ def waves_cleared(out):
     return None
 
 
+def party_played(out):
+    """The party's steps in order: the Rock Mote equipped in Tor's weapon word, a Lava Mote he doesn't hold refused, the
+    Water Mote in his armour word, and a switch to Roberta refused by a new game's swap mode (0); with the leaf test
+    holding, the Water Mote in his weapon word and the Rock in his shield word, poison, a cure used (its used event)
+    and a second cure refused (no use); with the water test holding, the Rock Mote charged to 125 and used up (the
+    shield word emptied) and 10 used from the armour word's; the mode freed and Roberta switched to, the next action
+    held until the switch is done; with her played no request for her, no weapon for her Mote, Tor's armour word
+    emptied, the mode locked and Tor refused; a Spyder Juice taken by the used event (nothing used) and the second one used; her empty weapon word
+    seen by a test."""
+    steps = [r'PARTY equip Some\(165\) in hero 0\'s weapon word on tick \d+: equipped', r'PARTY equip Some\(161\) in hero 0\'s weapon word on tick \d+: not held',
+             r'PARTY equip Some\(163\) in hero 0\'s armour word on tick \d+: equipped', r'PARTY switch to roberta on tick \d+: refused \(swap mode 0\)',
+             r'EVENT 4 of 91000 ran', r'PARTY equip Some\(163\) in hero 0\'s weapon word on tick \d+: equipped',
+             r'PARTY equip Some\(165\) in hero 0\'s shield word on tick \d+: equipped',
+             r'USED item 54 on tick \d+: 1 left', r'EVENT 9 of 91000 ran', r'EVENT 6 of 91000 ran',
+             r'PARTY charge 25 of Mote 165 on tick \d+: 125 left', r'PARTY charge -125 of Mote 165 on tick \d+: 0 left; words \[\[Some\(163\), None, Some\(163\)\]',
+             r'PARTY charge -10 of Mote 163 on tick \d+: 90 left',
+             r'PARTY swap mode 2 on tick \d+', r'PARTY switch to roberta on tick (\d+): accepted', r'hero 1 selected on tick (\d+)',
+             r'EVENT ACTION Set \{ name: "after", n: 1 \} on tick (\d+)', r'switch done on tick (\d+)',
+             r'EVENT 8 of 91000 ran', r'PARTY switch to roberta on tick \d+: no request', r'PARTY equip Some\(163\) in hero 1\'s weapon word on tick \d+: no weapon',
+             r'PARTY equip None in hero 0\'s armour word on tick \d+: emptied; words \[\[None, None, Some\(163\)\]',
+             r'PARTY swap mode 3 on tick \d+', r'PARTY switch to tor on tick \d+: refused \(swap mode 3\)',
+             r'USED item 51 on tick \d+: taken by the level \(nothing used\)', r'EVENT 10 of 91000 ran', r'USED item 51 on tick \d+: 1 left',
+             r'EVENT 11 of 91000 ran']
+    at, got = 0, {}
+    for p in steps:
+        m = re.compile(p).search(out, at)
+        if not m:
+            return f'no {p} after the one before'
+        got[p] = m.groups()
+        at = m.end()
+    if len(re.findall(r'USED item 54 on tick', out)) != 1 or not re.search(r'use of item 54 refused', out):
+        return 'the second cure was not refused'
+    switched, selected, held, done = (int(got[steps[k]][0]) for k in (14, 15, 16, 17))
+    if not (switched < selected < held and held == done):
+        return f'the action after the switch (tick {switched}, Roberta on {selected}) ran on tick {held}, the switch done on {done}'
+    return None
+
+
+def gate_passed(out):
+    """The water gate: the Rock Mote equipped in Tor's weapon word and his swing bouncing off it (element 4 against
+    kind 2, nothing broken), then the Water Mote equipped and his swing breaking it, its broken event running; a
+    switch to Tor while he is played makes no request but puts his drawn sword away (SPEC-0053 test vectors)."""
+    steps = [r'EVENT 2 of 91000 ran', r'script: event 5 fired', r'PARTY equip Some\(165\) in hero 0\'s weapon word on tick \d+: equipped',
+             r'breakable \d+: element 4 against Mote kind 2: recoil', r'script: event 6 fired', r'PARTY equip Some\(163\) in hero 0\'s weapon word on tick \d+: equipped',
+             r'breakable \d+ of 91000 broken', r'EVENT 4 of 91000 ran', r'script: party: hero 0 .*Mote words \[\[None, None, Some\(163\)\].*weapon drawn true',
+             r'script: event 7 fired', r'PARTY switch to tor on tick \d+: no request', r'script: party: hero 0 .*weapon drawn false']
+    at = 0
+    for p in steps:
+        m = re.compile(p).search(out, at)
+        if not m:
+            return f'no {p} after the one before'
+        at = m.end()
+    if len(re.findall(r'breakable \d+ of 91000 broken at', out)) != 1:
+        return 'the gate broke with the Rock Mote'
+
+
 def treasure_kept(out):
     """The user's dig and pickups across visits: on the first visit everything is put down, the Treasure Map's pickup
     gives dig 1's map (its marker shows), walking into the site digs it (the marker goes, 37 NP drop and are picked
@@ -1915,6 +2053,294 @@ def minigames_played(out):
         return "the trial's clock was never seen counting up"
     if not re.search(r'timer on tick \d+: \S+ s \(down, limit 0\)', out):
         return "the find game's clock was never seen counting down"
+    return None
+
+
+def climb_ticks(out):
+    """The hero's ticks in a trace: (tick, x, y, z, state, action)."""
+    return [(int(m.group(1)), float(m.group(2)), float(m.group(3)), float(m.group(4)), int(m.group(5)), int(m.group(6)))
+            for m in re.finditer(r'^\s*(\d+) pos \(\s*(\S+)\s+(\S+)\s+(\S+)\) state +(\d+) phase +-?\d+ action +(\d+)', out, re.M)]
+
+
+def user_ladder_climbed(out):
+    """The ladder of the user's: walking into its front takes hold of it (state 41, about 0.9 in front of its face at 9.5);
+    he climbs it rung by rung and off its top (clip 135) onto the box behind it, where he ends standing at its height,
+    6, on top of the box (z beyond its front at 10)."""
+    t = climb_ticks(out)
+    on = [p for p in t if p[4] == 41]
+    if not on:
+        return 'the hero never took hold of the ladder (state 41)'
+    if not all(abs(p[1]) < 0.05 and 8.0 < p[3] < 10.5 for p in on):
+        return f'on the ladder off its line: {next(p for p in on if not (abs(p[1]) < 0.05 and 8.0 < p[3] < 10.5))}'
+    if not any(p[5] == 135 for p in on):
+        return 'he never climbed off its top (clip 135)'
+    if max(p[2] for p in on) < 6.0:
+        return f'he climbed only to {max(p[2] for p in on):.2f}'
+    end = t[-1]
+    if on[-1][0] > end[0] - 30 or not (abs(end[2] - 6.0) < 0.01 and 10.0 < end[3] < 14.0 and end[4] in (1, 2, 3)):
+        return f'he ended at {end}, not standing on the box top (height 6, z 10 to 14)'
+    return None
+
+
+def user_ledge_shimmied(out):
+    """The ledges of the user's: a running jump at the first one's front hangs from it (state 30, his feet 4.75 under
+    its top less his height); the stick shimmies him one way along it and then back the other way, past its start onto
+    the joined ledge beside it (x beyond 34), still hanging; up pulls him onto that ledge's block, where he stands at
+    its height, 5."""
+    t = climb_ticks(out)
+    hang = [p for p in t if p[4] == 30]
+    if not hang:
+        return 'the hero never hung from the ledge (state 30)'
+    first = t.index(hang[0])
+    if t[first - 1][4] not in (7, 8, 9, 10):
+        return f'the hang came from state {t[first - 1][4]}, not a jump'
+    run = t[first:t.index(hang[-1]) + 1]
+    if any(p[4] != 30 for p in run):
+        return f'he left the hang on the way: {next(p for p in run if p[4] != 30)}'
+    if not all(1.0 < p[2] < 1.5 for p in hang if p[5] in (60, 61, 73)):
+        return 'he hung at the wrong height'
+    lo = min(p[1] for p in hang)
+    hi = max(p[1] for p in hang)
+    if lo > 28.0:
+        return f'he never shimmied the first way (x only down to {lo:.2f})'
+    if hi < 35.0:
+        return f'he never shimmied onto the joined ledge (x only up to {hi:.2f})'
+    end = t[-1]
+    if not (abs(end[2] - 5.0) < 0.05 and 10.0 < end[3] < 14.0 and 34.5 < end[1] < 42.0 and end[4] in (1, 2, 3)):
+        return f'he ended at {end}, not on the joined ledge\'s block (height 5)'
+    return None
+
+
+def user_ledge_dropped(out):
+    """The ledge of the user's from above: walking slowly off its block's top at the front drops the hero over its
+    edge (state 37) into the hang (state 30), 0.475 in front of its face at z 10 and his feet 1.35 up, where he
+    stays."""
+    t = climb_ticks(out)
+    drop = [p for p in t if p[4] == 37]
+    if not drop:
+        return 'the hero never dropped over the edge (state 37)'
+    after = t[t.index(drop[-1]) + 1:]
+    if not after or after[0][4] != 30:
+        return f'the drop ended in {after[0] if after else None}, not the hang'
+    if any(p[4] != 30 for p in after):
+        return f'he left the hang: {next(p for p in after if p[4] != 30)}'
+    end = t[-1]
+    if not (abs(end[2] - 1.35) < 0.05 and abs(end[3] - 9.525) < 0.05):
+        return f'he hangs at {end}, not 0.475 in front of the face with his feet 1.35 up'
+    return None
+
+
+def user_wall_climbed(out):
+    """The climbing wall of the user's: walking into its front takes hold of it (state 21); the stick climbs it to
+    its top edge (his feet above 4), and he climbs over onto its top, where he stands at its height, 8."""
+    t = climb_ticks(out)
+    on = [p for p in t if p[4] == 21]
+    if not on:
+        return 'the hero never took hold of the wall (state 21)'
+    if max(p[2] for p in on) < 4.0:
+        return f'he climbed only to {max(p[2] for p in on):.2f}'
+    if not any(p[5] == 59 for p in on):
+        return 'he never climbed over its top (clip 59)'
+    end = t[-1]
+    if not (abs(end[2] - 8.0) < 0.05 and 10.5 < end[3] < 13.5 and end[4] in (1, 2, 3)):
+        return f'he ended at {end}, not on the wall\'s top (height 8)'
+    return None
+
+
+def user_line_slid(out):
+    """The grab line of the user's: a jump at it takes hold of it (state 28, his feet 1.5 under it); he slides down it
+    along its 20 to its end at z 24, lets go there and lands beyond it."""
+    t = climb_ticks(out)
+    on = [p for p in t if p[4] == 28]
+    if not on:
+        return 'the hero never took hold of the line (state 28)'
+    if not all(abs(p[2] - 1.5) < 0.05 and abs(p[1] - 90.0) < 0.1 for p in on):
+        return 'he hung off the line'
+    if on[-1][3] - on[0][3] < 15.0 or on[-1][3] > 24.5:
+        return f'he slid from z {on[0][3]:.2f} to {on[-1][3]:.2f}, not to its end at 24'
+    end = t[-1]
+    if not (end[2] == 0.0 and end[3] > 24.0):
+        return f'he ended at {end}, not landed beyond the line'
+    return None
+
+
+def user_rope_across(out):
+    """The Rope Gun anchor of the user's: with the gun given, the anchor is selected, the rope fired (state 27) reels
+    the hero from the near platform across the gap to hang under it (rope phase 4, over the far platform and above
+    it); Square lets go (state 7) and he lands on the far platform at its height, 8."""
+    if not re.search(r'rope anchor 0 at 120\.0,20\.0,27\.0 selected', out):
+        return 'the anchor was never selected'
+    hang = re.findall(r'^\s*(\d+) pos \(\s*(\S+)\s+(\S+)\s+(\S+)\) state 27[^\n]*\n\s+rope phase Some\(4\)', out, re.M)
+    if not hang:
+        return 'the rope never reached its hang (phase 4)'
+    if not any(float(z) > 24.0 and float(y) > 10.0 for _, _, y, z in hang):
+        return 'the hang was not over the far platform'
+    t = climb_ticks(out)
+    let_go = [p for p in t if p[0] > int(hang[-1][0]) and p[4] == 7]
+    if not let_go:
+        return 'he never let go'
+    end = t[-1]
+    if not (abs(end[2] - 8.0) < 0.01 and 24.0 < end[3] < 32.0):
+        return f'he ended at {end}, not on the far platform (height 8, z 24 to 32)'
+    return None
+
+
+def user_ceiling_crossed(out):
+    """The climbing ceiling of the user's: a jump under it takes hold of it (state 21, still pose 48, his feet 1.5
+    under it less his height); the stick moves him along it hand over hand (clip 46) to near its far side; Square lets go
+    and he lands under it."""
+    t = climb_ticks(out)
+    on = [p for p in t if p[4] == 21]
+    if not on or on[0][5] != 48:
+        return 'the hero never hung from the ceiling (state 21, pose 48)'
+    if not all(abs(p[2] - 1.5) < 0.05 for p in on):
+        return 'he hung at the wrong height'
+    if not any(p[5] == 46 for p in on) or on[-1][3] - on[0][3] < 2.0:
+        return f'he did not move along it (z {on[0][3]:.2f} to {on[-1][3]:.2f})'
+    end = t[-1]
+    if end[4] == 21 or end[2] != 0.0:
+        return f'he ended at {end}, not let go and landed'
+    return None
+
+
+def mover_lines(out):
+    """Each MOVERS trace line, or each run of the script's `movers` lines, as one string joined by '; '."""
+    lines = [m.group(1) for m in re.finditer(r'MOVERS tick \d+: (.*)', out)]
+    if lines:
+        return [(int(re.search(r'MOVERS tick (\d+)', m.group(0)).group(1)), m.group(1)) for m in re.finditer(r'MOVERS tick \d+: (.*)', out)]
+    runs, cur = [], None
+    for m in re.finditer(r'script: (hero at .* riding .*|mover \d+ at .*|animated \d+ .*)', out):
+        t = m.group(1)
+        if t.startswith('hero at'):
+            cur = [t]
+            runs.append(cur)
+        elif cur is not None:
+            cur.append(t)
+    return [(k, '; '.join(r)) for k, r in enumerate(runs)]
+
+
+def mover_rows(out):
+    """The hero (place, facing, gap, what he rides), each mover (how far along, its words) with its things' places
+    and turns, and each animated model (state, time, place), sample by sample."""
+    rows = []
+    for tick, text in mover_lines(out):
+        parts = text.split('; ')
+        h = re.match(r'hero at (\S+) (\S+) (\S+) facing (\S+) (\S+) gap (\S+) riding (\S+)', parts[0])
+        if not h:
+            continue
+        row = {'tick': tick, 'hero': tuple(float(h.group(i)) for i in (1, 2, 3)), 'facing': (float(h.group(4)), float(h.group(5))),
+               'gap': float(h.group(6)), 'riding': h.group(7), 'movers': {}, 'things': {}, 'anims': {}}
+        for p in parts[1:]:
+            mm = re.match(r'mover (\d+) at ([\d.]+)([^,]*)', p)
+            if mm:
+                row['movers'][mm.group(1)] = (float(mm.group(2)), mm.group(3).split())
+                for t in re.finditer(r', (\d+) at (\S+) (\S+) (\S+) turn (\S+) (\S+) (\S+)', p):
+                    row['things'][t.group(1)] = tuple(float(t.group(i)) for i in range(2, 8))
+            am = re.match(r'animated (\d+) state (\d+) time (\S+)(?: at (\S+) (\S+) (\S+))?', p)
+            if am:
+                row['anims'][am.group(1)] = (int(am.group(2)), float(am.group(3)), tuple(float(am.group(i)) for i in (4, 5, 6)) if am.group(4) else None)
+        rows.append(row)
+    return rows
+
+
+def movers_ridden(out):
+    """The hero carried by the user's movers: on the sliding platform his place on it held (to 0.2) while it slides 8
+    or more; on the lift his feet on its top (to 0.25) while it rises 5 or more and comes back down; on the turntable
+    his distance from its middle held (to 0.2) while it takes him 90 degrees or more round, his facing turned with him;
+    on the swinging plank his angle about its pivot the plank's (to 3 degrees) through 20 degrees or more of swing;
+    and the gate held shut until the event area under his feet opened it, then walked through."""
+    rows = mover_rows(out)
+    if not rows:
+        return 'no MOVERS lines'
+    # The samples he stands on thing t (his ground owner, 0.25 or less above it: a drop is still falling).
+    on = lambda t: [r for r in rows if r['riding'] == t and t in r['things'] and r['gap'] <= 0.25]
+    spread = lambda v: max(v) - min(v) if v else 0.0
+    # The sliding platform.
+    s = on('1')
+    if len(s) < 10:
+        return f'he rode the sliding platform in {len(s)} samples'
+    if spread([r['things']['1'][0] for r in s]) < 8:
+        return f"the sliding platform moved {spread([r['things']['1'][0] for r in s]):.2f} under him"
+    for k in (0, 2):
+        d = spread([r['hero'][k] - r['things']['1'][k] for r in s])
+        if d > 0.2:
+            return f"his place on the sliding platform changed by {d:.2f} along {'xz'[k // 2]}"
+    # The lift.
+    s = on('3')
+    ys = [r['things']['3'][1] for r in s]
+    if len(s) < 10 or spread(ys) < 5:
+        return f'he rode the lift in {len(s)} samples through {spread(ys):.2f}'
+    top = max(range(len(ys)), key=lambda i: ys[i])
+    if min(ys[top:]) > 0.5:
+        return f'the lift never took him back down (lowest after the top {min(ys[top:]):.2f})'
+    bad = [r for r in s if abs(r['hero'][1] - (r['things']['3'][1] + 0.5)) > 0.25]
+    if bad:
+        return f"his feet were {bad[0]['hero'][1] - bad[0]['things']['3'][1] - 0.5:+.2f} off the lift's top on tick {bad[0]['tick']}"
+    # The turntable.
+    s = on('5')
+    if len(s) < 8:
+        return f'he rode the turntable in {len(s)} samples'
+    r = [math.hypot(x['hero'][0] - 40, x['hero'][2] - 20) for x in s]
+    if spread(r) > 0.2:
+        return f'his distance from the turntable middle changed by {spread(r):.2f}'
+
+    def swept(angles):
+        total, last = 0.0, angles[0]
+        for a in angles[1:]:
+            total += (a - last + 180) % 360 - 180
+            last = a
+        return total
+    round_by = swept([math.degrees(math.atan2(x['hero'][2] - 20, x['hero'][0] - 40)) for x in s])
+    faced_by = swept([math.degrees(math.atan2(x['facing'][1], x['facing'][0])) for x in s])
+    if abs(round_by) < 90:
+        return f'the turntable took him {round_by:.0f} degrees round'
+    if abs(faced_by - round_by) > 15:
+        return f'he went {round_by:.0f} degrees round but his facing turned {faced_by:.0f}'
+    # The swinging plank.
+    s = on('7')
+    if len(s) < 8:
+        return f'he rode the swinging plank in {len(s)} samples'
+    plank = [math.degrees(math.atan2(x['things']['7'][2] - 20, 6 - x['things']['7'][1])) for x in s]
+    hero = [math.degrees(math.atan2(x['hero'][2] - 20, 6 - x['hero'][1])) for x in s]
+    if spread(plank) < 20:
+        return f'the plank swung {spread(plank):.1f} degrees under him'
+    if spread([a - b for a, b in zip(hero, plank)]) > 3:
+        return f"his angle about the pivot left the plank's by {spread([a - b for a, b in zip(hero, plank)]):.1f} degrees"
+    # The gate.
+    if not re.search(r'EVENT 21 of 91000', out):
+        return 'the gate area never fired'
+    shut = [x for x in rows if '9' in x['things'] and x['things']['9'][1] < 2]
+    past = [x for x in shut if x['hero'][2] > 40.3]
+    if past:
+        return f"he was through the shut gate on tick {past[0]['tick']} at z {past[0]['hero'][2]:.2f}"
+    if not [x for x in rows if x['hero'][2] > 44]:
+        return f"he never got through the gate (farthest z {max(x['hero'][2] for x in rows):.2f})"
+    last = rows[-1]['movers'].get('10')
+    if not last or last[0] < 0.999 or 'stopped' not in last[1]:
+        return f'the gate ended {last}'
+    return None
+
+
+def clip_ridden(out):
+    """An added disc model looping its own clip (the game's object states: loop state 0, its time going round) with
+    the hero standing on it: he rides it (the game's carry) through the samples while its clip moves it, his place
+    on it along z held to 1."""
+    rows = mover_rows(out)
+    a = [x for x in rows if '20' in x['anims']]
+    if len(a) < 10:
+        return f'{len(a)} samples of the animated model'
+    if any(x['anims']['20'][0] != 0 for x in a) or len({round(x['anims']['20'][1], 2) for x in a}) < 8:
+        return f"the model's clip: {[x['anims']['20'][:2] for x in a[:4]]}"
+    ats = [x['anims']['20'][2] for x in a if x['anims']['20'][2]]
+    moved = max(math.dist(p, q) for p in ats for q in ats) if ats else 0.0
+    if moved < 8:
+        return f'the clip moved the model {moved:.2f}'
+    riding = [x for x in a if x['riding'] == '20']
+    if len(riding) < len(a) - 1:
+        return f"he rode the model in {len(riding)} of {len(a)} samples ({[x['riding'] for x in a]})"
+    held = [x['hero'][2] - x['anims']['20'][2][2] for x in riding if x['anims']['20'][2]]
+    if max(held) - min(held) > 1.0:
+        return f'his place on the model along z changed by {max(held) - min(held):.2f}'
     return None
 
 
@@ -2223,6 +2649,17 @@ SCENARIOS = [
     ("editor grid: drags with Snap on land on the grid, a quarter turn, several picked set at once, lined up, spaced out, copied in a row and measured (roadmap part 29)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 29; Unity's grid snapping and Align, not the game's)", 0, 91000, ['--level-script', 'grid'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'grid')}, grid_arranged),
     ("racetrack: a white finish line crosses the track, and every rock is a whole boulder (reports 369, 370 and 371)", "this build's own Whinny races mod (play/race.rs; not in the original game)", 600, 1023, ['--start', '279,323.8,40'], {'NEOPETS_WHINNY_RACES': '1', 'NEOPETS_TRACE_EDITS': '1', 'NEOPETS_TRACE_SQUARE': '120,180,240', **STILL}, both(has(r'level edits of 92000: .*path snow 1\b'), both(has(r'level edits of 92000: .*scenery near of 934 \d{3}'), lacks(r'level edits of 92000: .*scenery piece of')))),
     ("minigames of the user's: the 758 prize wheel won and cashed out, a time trial, a find game, targets, a delivery and a timed arena, each from its start to its prize (roadmap part 39)", "SPEC-0059 section 2 (the prize wheel's fee, prompts, light show, pattern, spin, result, round step and pay-outs) and section 5 (the trial's clock), SPEC-0023 section 31 (the HUD timer); the find game, targets and delivery are this build's own, after SPEC-0059 sections 6 and 7 (docs/EDITOR-ROADMAP.md part 39)", 4800, 909, ['--give', '100'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'minigames'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_NO': '2', 'NEOPETS_TRACE_ATTACK': ','.join(str(t) for t in range(1550, 2400, 60)), 'NEOPETS_TRACE_KILL': ','.join(str(t) for t in range(100, 4800, 20))}, minigames_played),
+    ("the hero, the party and Motes of the user's: Motes equipped (one not held, one with no weapon), tests of the words' elements, a switch refused by the swap mode, the mode freed and a switch that holds the actions after it, no request for the hero played, the mode locked, charges added and used up, a cure's used event and a use taken by a used ... instead event (roadmap part 47)", "SPEC-0053 3.2 to 3.4 (SwitchHero, the swap modes, the level script threads held while a swap runs) and Rule M (a new game's mode 0); SPEC-0021 Second quick panel steps 12 to 16 (the Mote picker's equip), Mote charge and Use-request gate items 2 and 3; this build's own level editor (docs/EDITOR-ROADMAP.md part 47)", 560, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'party'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_USE': '150:54,170:54,470:51,490:51'}, party_played),
+    ("element gates of the user's: Tor's swing with a Rock Mote bounces off a water gate, and with a Water Mote breaks it (roadmap part 47)", "SPEC-0048 Break routes step 2 (the element gate: the class against the weapon word's Mote kind, the mismatch's recoil); SPEC-0021 Mote element kinds; this build's own level editor (docs/EDITOR-ROADMAP.md part 47)", 0, 0, ['--level-script', 'gate'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'gate'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_BREAK': '1'}, gate_passed),
+    ("climbing of the user's: a ladder walked into, climbed and climbed off onto the box behind it (roadmap part 46)", "SPEC-0033 sections 13 and 22 (the ladder grab, its rungs and the top exit); the piece and its face and top records (SPEC-0006 type 10, kind -3) are this build's own level editor (docs/EDITOR-ROADMAP.md part 46)", 260, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'climbing'), 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_CLIMB': '1', 'NEOPETS_TRACE_FACE': '9:0,10', 'NEOPETS_TRACE_STICK': '10:1,0;175:0,0'}, user_ladder_climbed),
+    ("climbing of the user's: a jump hangs from a ledge, the hero shimmies both ways and onto the joined ledge, and pulls up onto its block (roadmap part 46)", "SPEC-0033 sections 49, 51 and 51A (the edge offer, the in-air ledge chooser, the hang's shimmy and hand-off to the linked edge, the pull-up); the piece and its frame records (SPEC-0018 Climb and hang data, linked end to end) are this build's own level editor (docs/EDITOR-ROADMAP.md part 46)", 600, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'climbing'), 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_PLACE': '10:30,5', 'NEOPETS_TRACE_FACE': '10:30,20', 'NEOPETS_TRACE_STICK': '11:1,0;30:0,-1;100:0,1;400:-;490:0,0', 'NEOPETS_TRACE_TOWARD': '400:38,30', 'NEOPETS_TRACE_CROSS': '22'}, user_ledge_shimmied),
+    ("climbing of the user's: walking slowly off a ledge's block drops the hero over its edge into the hang (roadmap part 46)", "SPEC-0033 section 49 (the ledge-drop edge test) and state 37 into state 30 (section 51A); the piece and its frame record are this build's own level editor (docs/EDITOR-ROADMAP.md part 46), its solid box left out of the hero's push while he is on the ledge (this build's choice)", 260, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'climbing'), 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_PLACE': '10:30,12', 'NEOPETS_TRACE_FACE': '10:30,-10', 'NEOPETS_TRACE_STICK': '11:-0.3,0;150:0,0'}, user_ledge_dropped),
+    ("climbing of the user's: a climbing wall walked into, climbed and climbed over onto its top (roadmap part 46)", "SPEC-0033 sections 22A and 51 (the wall-panel grab and state 21: the climb, the top-edge hang and the climb over); the piece and its face and top records (SPEC-0006 type 10, kind -2) are this build's own level editor (docs/EDITOR-ROADMAP.md part 46)", 340, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'climbing'), 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_CLIMB': '1', 'NEOPETS_TRACE_PLACE': '10:60,5', 'NEOPETS_TRACE_FACE': '10:60,20', 'NEOPETS_TRACE_STICK': '11:1,0.05;315:0,0'}, user_wall_climbed),
+    ("climbing of the user's: a jump takes hold of a grab line, he slides to its end and lets go (roadmap part 46)", "SPEC-0033 section 9 (state 28: the grab point's reach, the slide and the let go at its end); the piece and its line are this build's own level editor (docs/EDITOR-ROADMAP.md part 46)", 140, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'climbing'), 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_PLACE': '10:90,0', 'NEOPETS_TRACE_FACE': '10:90,20', 'NEOPETS_TRACE_STICK': '11:1,0;40:0,0', 'NEOPETS_TRACE_CROSS': '25'}, user_line_slid),
+    ("climbing of the user's: the Rope Gun fired at an anchor reels the hero across a gap, and he lets go onto the far platform (roadmap part 46)", "SPEC-0036 Right-stick aim mode, SPEC-0033 State 27 (the reel and the hang, phase 4) and its Let go (SPEC-0022 label 20); the anchor (an aim target) is this build's own level editor (docs/EDITOR-ROADMAP.md part 46)", 420, 909, ['--give', '36'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'climbing'), 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_PLACE': '10:120,2', 'NEOPETS_TRACE_FACE': '10:120,20', 'NEOPETS_TRACE_ROPE': '0@100', 'NEOPETS_TRACE_SQUARE': '330'}, user_rope_across),
+    ("climbing of the user's: a jump hangs from a climbing ceiling, he moves along it hand over hand and lets go (roadmap part 46)", "SPEC-0033 section 22A (the ceiling-panel grab), state 21 sub-modes 18 and 4 and Stop Climbing (section 51); the piece and its record (SPEC-0006 type 10, kind -2, normal down) are this build's own level editor (docs/EDITOR-ROADMAP.md part 46)", 200, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'climbing'), 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_CLIMB': '1', 'NEOPETS_TRACE_PLACE': '10:150,9,0,0', 'NEOPETS_TRACE_FACE': '10:150,20', 'NEOPETS_TRACE_STICK': '11:0,0;60:1,0;95:0,0', 'NEOPETS_TRACE_CROSS': '20', 'NEOPETS_TRACE_SQUARE': '110'}, user_ceiling_crossed),
+    ("movers of the user's: the hero carried on a sliding platform, a lift up and down, a turntable and a swinging plank, and a gate an event opens (roadmap part 45)", "SPEC-0040 item 6b (the platform constraint on the hero); the movers, their slide, turn and swing motions and their rigid carry (round a turn too) are this build's own level editor (docs/EDITOR-ROADMAP.md part 45; the game moves its own platforms by their objects' clips)", 3300, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'movers'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_MOVERS': '1'}, movers_ridden),
+    ("animated models of the user's: an added disc model looping its own clip carries the hero standing on it (roadmap part 45)", "SPEC-0028 section 7.1 (the object clip's states and per-tick update, LoopAnim, played on an added copy of a disc object), SPEC-0018 (the riding carry) and SPEC-0040 item 6b; the animate action's words are this build's own level editor (docs/EDITOR-ROADMAP.md part 45)", 0, 91001, ['--level-script', 'movers-clip'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'movers')}, clip_ridden),
     ("treasure of the user's: a Treasure Map picked up, its dig site dug for 37 NP, pickups gone after leaving and coming back (a second Red Negg kept off), all back after a new game (roadmap part 48)", "SPEC-0051 section 10 (the dig: the second tick in the sphere with the map held, the hero at P - 2.2 D, the sequence and its reward, dug once), SPEC-0021 (the map add and cue 159, the region-load vetoes and the once-per-area items); the pickups kept in the saved game are this build's own (docs/EDITOR-ROADMAP.md part 48)", 1200, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'treasure'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_PLACE': '30:20,0;60:0,27.5;600:-20,20;720:-20,0;840:60,-60;960:0,27.5', 'NEOPETS_TRACE_QUIT': '1050', **STILL}, treasure_kept),
 ]
 
