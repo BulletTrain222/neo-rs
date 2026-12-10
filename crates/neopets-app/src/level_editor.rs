@@ -604,6 +604,12 @@ pub struct Editor {
     /// preview while the editor is up.
     pub(crate) effect_pick: Option<i32>,
     fx_clock: f32,
+    /// The user's own names for the game's sounds (part 41), by sound bank and cue, kept in `sound_names_path`
+    /// (theirs, not the game's); read when the editor first opens.
+    pub(crate) sound_names: std::collections::BTreeMap<(u32, u32), String>,
+    sound_names_read: bool,
+    /// The names were read or changed: the Project panel's Sounds folder names its tiles again.
+    pub(crate) sound_names_changed: bool,
     /// A prefab or a world file was written (part 33): the Project panel reads its folders again.
     pub(crate) prefabs_changed: bool,
     /// The handles' tool, whether they follow the picked thing's own axes (X) and the one under the mouse.
@@ -1149,6 +1155,16 @@ impl Editor {
                 ),
                 Some(Piece::Hazard(h)) => hazard_description(id, h),
                 Some(Piece::Effect(x)) => effect_description(id, x),
+                Some(Piece::MusicZone(z)) => format!(
+                    "Music zone {id}: while the hero is inside this box ({} by {}, {} high) the music is {}; the level's own music comes back when he leaves. Where zones overlap the smallest wins, and an event's music action wins over them all for the rest of the visit. The music changes as the game changes its music between worlds: the old fades out, the new comes in.",
+                    z.place.size[0],
+                    z.place.size[2],
+                    z.place.size[1],
+                    match z.tune {
+                        neopets_sim::level_edit::Tune::Key(k) => format!("music {k} (a disc world's, with its area sounds)"),
+                        neopets_sim::level_edit::Tune::Off => "off (the music fades out over 3.6 s)".to_string(),
+                    }
+                ),
                 Some(Piece::Plants(x)) => format!(
                     "Plants {id}: {} {} of world {} (foliage key {}){}, {}. They are the game's own plants there: each stands on the ground under it in play. The plant brush (B) paints more; Shift+drag takes them away.",
                     x.spots.len(),
@@ -1379,6 +1395,8 @@ const HAZARD_COLOR: Color = Color::srgb(0.95, 0.3, 0.2);
 /// Painted plants' areas and posts (part 36).
 const PLANT_COLOR: Color = Color::srgb(0.3, 0.8, 0.3);
 const EFFECT_COLOR: Color = Color::srgb(1.0, 0.6, 0.15);
+/// Music zones' boxes (part 41).
+const MUSIC_COLOR: Color = Color::srgb(0.8, 0.45, 0.95);
 
 /// A digit, point or minus sign for a typed number.
 fn typed(key: KeyCode) -> Option<char> {
@@ -1554,6 +1572,16 @@ pub fn editor_keys(
     while ed.fx_clock >= 1.0 / 60.0 {
         ed.fx_clock -= 1.0 / 60.0;
         play.effects_preview();
+    }
+    // Part 41: the sound names read once; a sound asked for (the Sounds folder, a script) played once its bank is in.
+    if !ed.sound_names_read {
+        load_sound_names(&mut ed);
+    }
+    if let Some(said) = play.sound_preview_step() {
+        if std::env::var_os("NEOPETS_EDITOR_SCRIPT").is_some() {
+            println!("script: {said}");
+        }
+        ed.say(said);
     }
     // A picked piece taken away (an undo of its adding) is let go.
     {
@@ -2041,6 +2069,7 @@ fn duplicate(ed: &mut Editor, play: &mut crate::play::Play) {
         Piece::Cut(k) => k.place.size[0],
         Piece::Camera(_) | Piece::Lamp(_) | Piece::Effect(_) => 2.0,
         Piece::HazeZone(z) => z.place.size[0],
+        Piece::MusicZone(z) => z.place.size[0],
         Piece::Fall(f) => f.place.size[0],
         Piece::Boss(_) => 4.0,
         Piece::Paint(p) => p.place.size[0],
@@ -2942,6 +2971,81 @@ pub(crate) fn new_haze_zone(ed: &mut Editor, play: &mut crate::play::Play, camer
     ed.say(format!("Haze zone {id} added: while the camera is inside it the haze is its own, coming in over 50 around it (Scale sizes it; the Inspector's Settings give its haze)"));
 }
 
+/// A new music zone (part 41) ahead of the camera, 20 by 20 and 10 high on the floor: the first music of the disc's
+/// worlds that isn't this world's own (off when none is known yet; the Inspector's Settings change it).
+pub(crate) fn new_music_zone(ed: &mut Editor, play: &mut crate::play::Play, camera: &Transform, win: &crate::level_add::AddWindow) {
+    use neopets_sim::level_edit::Tune;
+    let (at, _) = spot_ahead(ed, play, camera, None);
+    let place = Place { at, turn: [0.0; 3], size: [20.0, 10.0, 20.0] };
+    let own = play.world.music.map(|m| m.0);
+    let tune = win.musics.iter().find(|(k, _)| Some(*k) != own).map_or(Tune::Off, |(k, _)| Tune::Key(*k));
+    let id = ed.edits.next_id();
+    ed.change(play, |e| {
+        e.pieces.insert(id, Piece::MusicZone(neopets_sim::level_edit::MusicZone { place, tune }));
+    });
+    ed.pick_only(Sel::Piece(id));
+    ed.say(format!("Music zone {id} added: while the hero is inside it the music is {} (Scale sizes it; the Inspector's Settings give its music: a key, or off)", neopets_sim::level_edit::tune_text(tune)));
+}
+
+/// The file of the user's own names for the game's sounds (part 41): beside the levels, as theirs.
+pub(crate) fn sound_names_path() -> PathBuf {
+    folder().join("sounds.txt")
+}
+
+/// The sound names read from their file (none when it isn't there).
+pub(crate) fn load_sound_names(ed: &mut Editor) {
+    ed.sound_names_read = true;
+    ed.sound_names = neopets_sim::level_edit::read_sound_names(&std::fs::read_to_string(sound_names_path()).unwrap_or_default());
+    ed.sound_names_changed = true;
+}
+
+/// A sound named (part 41; an empty name takes its name away) and the names file written again; what was done.
+pub(crate) fn name_sound(ed: &mut Editor, bank: u32, cue: u32, name: &str) -> String {
+    if !ed.sound_names_read {
+        load_sound_names(ed);
+    }
+    let name = name.trim().replace('"', "'");
+    ed.sound_names_changed = true;
+    if name.is_empty() {
+        ed.sound_names.remove(&(bank, cue));
+    } else {
+        ed.sound_names.insert((bank, cue), name.clone());
+    }
+    let file = sound_names_path();
+    if let Some(dir) = file.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    match std::fs::write(&file, neopets_sim::level_edit::sound_names_text(&ed.sound_names)) {
+        Err(e) => format!("{}: {e}", file.display()),
+        Ok(()) if name.is_empty() => format!("Sound {cue} of bank {bank} has no name now"),
+        Ok(()) => format!("Sound {cue} of bank {bank} is \"{name}\" now (kept in {})", file.display()),
+    }
+}
+
+/// A new point whose looping sound is sound `cue` of bank `bank` (part 41: a Sounds folder tile dropped in the
+/// scene), on the floor where it is dropped or ahead of the camera: heard within 20, fully within 5.
+pub(crate) fn new_sound_point(ed: &mut Editor, play: &mut crate::play::Play, camera: &Transform, toward: Option<Vec3>, bank: u32, cue: u32) {
+    let (at, yaw) = spot_ahead(ed, play, camera, toward);
+    let place = Place { at, turn: [wrap_degrees(yaw + 180.0), 0.0, 0.0], size: [1.0; 3] };
+    let sound = neopets_sim::level_edit::PointSound { cue, bank: Some(bank), radius: 20.0, inner: 5.0, volume: 1.0 };
+    let id = ed.edits.next_id();
+    ed.change(play, |e| {
+        e.pieces.insert(id, Piece::Point(neopets_sim::level_edit::Point { place, sound: Some(sound) }));
+    });
+    ed.pick_only(Sel::Piece(id));
+    ed.say(format!("Point {id} added with {} looping, heard within 20 (the Inspector's Sound changes it)", sound_label(ed, Some(bank), cue)));
+}
+
+/// A sound as the editor says it: its cue, its bank when it names one, and the user's name for it.
+pub(crate) fn sound_label(ed: &Editor, bank: Option<u32>, cue: u32) -> String {
+    let b = bank.unwrap_or(neopets_sim::level_edit::MAIN_BANK);
+    format!(
+        "sound {cue}{}{}",
+        bank.map_or(String::new(), |b| format!(" of bank {b}")),
+        ed.sound_names.get(&(b, cue)).map_or(String::new(), |n| format!("  \"{n}\""))
+    )
+}
+
 /// A new fall ahead of the camera, facing it: 6 wide, 8 high, running 1 forward.
 pub(crate) fn new_fall(ed: &mut Editor, play: &mut crate::play::Play, camera: &Transform) {
     let (at, yaw) = spot_ahead(ed, play, camera, None);
@@ -3415,6 +3519,9 @@ pub(crate) enum DoKind {
     Place,
     Face,
     Sound,
+    Loop,
+    Music,
+    Sting,
     Haze,
     Move,
     Ride,
@@ -3473,6 +3580,9 @@ impl DoKind {
         DoKind::Place,
         DoKind::Face,
         DoKind::Sound,
+        DoKind::Loop,
+        DoKind::Music,
+        DoKind::Sting,
         DoKind::Haze,
         DoKind::Move,
         DoKind::Ride,
@@ -3531,6 +3641,9 @@ impl DoKind {
             EvAction::Place { .. } => DoKind::Place,
             EvAction::Face { .. } => DoKind::Face,
             EvAction::Sound { .. } => DoKind::Sound,
+            EvAction::Loop { .. } => DoKind::Loop,
+            EvAction::Music(_) => DoKind::Music,
+            EvAction::Sting(_) => DoKind::Sting,
             EvAction::Haze(_) => DoKind::Haze,
             EvAction::Move { .. } => DoKind::Move,
             EvAction::Ride { .. } => DoKind::Ride,
@@ -3590,6 +3703,9 @@ impl DoKind {
             DoKind::Place => "Place",
             DoKind::Face => "Face",
             DoKind::Sound => "Sound",
+            DoKind::Loop => "Loop",
+            DoKind::Music => "Music",
+            DoKind::Sting => "Sting",
             DoKind::Haze => "Haze",
             DoKind::Move => "Move",
             DoKind::Ride => "Ride",
@@ -3692,7 +3808,11 @@ fn new_action(ed: &Editor, kind: DoKind) -> EvAction {
         DoKind::Walk => EvAction::Walk { who: character, point, wait: true },
         DoKind::Place => EvAction::Place { id: character.unwrap_or(0), point },
         DoKind::Face => EvAction::Face { who: None, at: character },
-        DoKind::Sound => EvAction::Sound { cue: 0, at: None },
+        DoKind::Sound => EvAction::Sound { cue: 0, at: None, bank: None },
+        // Part 41: the main bank's first sound looping, heard everywhere; the music off; the first stinger.
+        DoKind::Loop => EvAction::Loop { cue: 0, at: None, bank: None, on: true },
+        DoKind::Music => EvAction::Music(Some(neopets_sim::level_edit::Tune::Off)),
+        DoKind::Sting => EvAction::Sting(0),
         DoKind::Haze => EvAction::Haze(neopets_sim::level_edit::Haze::Own { colour: [170, 180, 200], strength: 0.5, depth: 0.0, tint: [0; 3], tint_strength: 0.0 }),
         DoKind::Move => EvAction::Move { id: model, point, seconds: 1.0, wait: false },
         DoKind::Timer => EvAction::Timer { name: "clock".into(), seconds: Some(30.0), repeat: false },
@@ -3963,7 +4083,11 @@ pub(crate) fn action_field(a: &EvAction, second: bool) -> Option<(String, Typed)
         (EvAction::Place { id, .. }, false) => (id.to_string(), Count),
         (EvAction::Walk { point, .. } | EvAction::Place { point, .. }, true) => (point.to_string(), Count),
         (EvAction::Sound { cue, .. }, false) => (cue.to_string(), Count),
-        (EvAction::Sound { at, .. }, true) => (at.map_or(String::new(), |p| p.to_string()), Words),
+        (EvAction::Sound { at, bank, .. }, true) => (format!("{}{}", at.map_or(String::new(), |p| p.to_string()), bank.map_or(String::new(), |b| format!(" bank {b}"))).trim().to_string(), Words),
+        // Part 41: a loop's sound (its cue, point and bank, as on a level's line), the music, a stinger.
+        (EvAction::Loop { .. }, false) => (rest_words(a).trim_end_matches(" loop").trim_end_matches(" stop").to_string(), Words),
+        (EvAction::Music(_), false) => (rest_words(a), Words),
+        (EvAction::Sting(n), false) => (n.to_string(), Count),
         (EvAction::Haze(h), false) => (neopets_sim::level_edit::haze_text(h).trim_start_matches("haze ").to_string(), Words),
         (EvAction::Move { id, .. }, false) => (id.to_string(), Count),
         (EvAction::Ride { path, .. }, false) => (path.to_string(), Count),
@@ -4080,10 +4204,21 @@ pub(crate) fn set_action_field(a: &mut EvAction, second: bool, text: &str) -> Re
         (EvAction::Place { id, .. }, false) => *id = n(),
         (EvAction::Walk { point: x, .. } | EvAction::Place { point: x, .. }, true) => *x = n(),
         (EvAction::Sound { cue, .. }, false) => *cue = n(),
-        // A point's id, or nothing (heard everywhere).
-        (EvAction::Sound { at, .. }, true) => {
-            *at = if v.trim().is_empty() { None } else { Some(v.trim().parse::<u32>().map_err(|_| "A point's id, or nothing to be heard everywhere")?) }
-        }
+        // A point's id and a bank (part 41), or nothing (heard everywhere, from the main bank).
+        (EvAction::Sound { cue, at, bank }, true) => match neopets_sim::level_edit::action_from_text(&format!("sound {cue} {v}")) {
+            Ok(EvAction::Sound { at: p, bank: b, .. }) => (*at, *bank) = (p, b),
+            _ => return Err("A point's id and bank B (347 to 490) if wanted, or nothing to be heard everywhere"),
+        },
+        // Part 41: a loop's cue, point and bank; the music's key, off or back; a stinger (0 to 18).
+        (EvAction::Loop { cue, at, bank, on }, false) => match neopets_sim::level_edit::action_from_text(&format!("sound {v} {}", if *on { "loop" } else { "stop" })) {
+            Ok(EvAction::Loop { cue: c, at: p, bank: b, .. }) => (*cue, *at, *bank) = (c, p, b),
+            _ => return Err("The sound's cue, then a point's id and bank B (347 to 490) if wanted"),
+        },
+        (EvAction::Music(t), false) => match neopets_sim::level_edit::action_from_text(&format!("music {v}")) {
+            Ok(EvAction::Music(m)) => *t = m,
+            _ => return Err("A disc world's music key (--level-catalog music), off, or back (the level's own again)"),
+        },
+        (EvAction::Sting(x), false) => *x = n().min(neopets_sim::level_edit::STINGS - 1),
         (EvAction::Haze(h), false) => *h = neopets_sim::level_edit::haze_from_text(&v).map_err(|_| "off, a disc world, or red green blue (0 to 255) and strength (0 to 1)")?,
         (EvAction::Move { id, .. }, false) => *id = n(),
         (EvAction::Ride { path, .. }, false) => *path = n(),
@@ -4583,6 +4718,8 @@ fn piece_edges(p: &Piece, play: &crate::play::Play) -> Vec<(Vec3, Vec3)> {
             v.extend((0..N).filter(|k| b.near > 0.0 || k % 2 == 0).map(|k| (ring[k], ring[(k + 1) % N])));
             v
         }
+        // A music zone (part 41): its box.
+        Piece::MusicZone(z) => area_edges(&z.place, false),
         // An effect (part 38): a small cross and an arrow up its own up (where most send their particles).
         Piece::Effect(x) => {
             let at = Vec3::from(x.place.at);
@@ -4982,6 +5119,7 @@ pub fn editor_mouse(
             }
             ["lamp"] => new_lamp(&mut ed, play, cam_t),
             ["hazezone"] => new_haze_zone(&mut ed, play, cam_t),
+            ["musiczone"] => new_music_zone(&mut ed, play, cam_t, &win),
             ["spawner"] => new_spawner(&mut ed, play, cam_t, &win),
             ["shop"] => new_shop(&mut ed, play, cam_t),
             ["hazard"] => new_hazard(&mut ed, play, cam_t),
@@ -5986,6 +6124,7 @@ pub fn editor_draw(ed: Res<Editor>, play: Option<Res<PlayState>>, mut gizmos: Gi
             Piece::Hazard(_) => HAZARD_COLOR,
             Piece::Plants(_) => PLANT_COLOR,
             Piece::Effect(_) => EFFECT_COLOR,
+            Piece::MusicZone(_) => MUSIC_COLOR,
             _ => EVENT_COLOR,
         };
         for (a, b) in piece_edges(p, play) {
@@ -6760,6 +6899,29 @@ pub fn editor_script(
                 println!("script: {l}");
             }
         }
+        // Part 41: a sound given the user's own name (nothing after the cue takes it away), the names printed, and a
+        // sound played as the Sounds folder plays it (its bank put in a sound slot and read first).
+        ["sound", "name", b, c, name @ ..] => match (b.parse::<u32>(), c.parse::<u32>()) {
+            (Ok(b), Ok(c)) if (neopets_sim::level_edit::SOUND_BANKS.0..=neopets_sim::level_edit::SOUND_BANKS.1).contains(&b) => {
+                let said = name_sound(&mut ed, b, c, &name.join(" "));
+                println!("script: {said}");
+            }
+            _ => println!("script: sound name BANK CUE NAME (a bank is 347 to 490)"),
+        },
+        ["sound", "names"] => {
+            load_sound_names(&mut ed);
+            println!("script: {} sound names in {}", ed.sound_names.len(), sound_names_path().display());
+            for ((b, c), n) in &ed.sound_names {
+                println!("script: sound {b} {c} \"{n}\"");
+            }
+        }
+        ["sound", "play", b, c] => match (b.parse::<u32>(), c.parse::<u32>()) {
+            (Ok(b), Ok(c)) if (neopets_sim::level_edit::SOUND_BANKS.0..=neopets_sim::level_edit::SOUND_BANKS.1).contains(&b) => {
+                play.preview_sound(b, c);
+                println!("script: {} asked for", sound_label(&ed, Some(b), c));
+            }
+            _ => println!("script: sound play BANK CUE (a bank is 347 to 490)"),
+        },
         ["characters"] => {
             let all = play.characters_here();
             println!("script: {} characters in world {} ({})", all.len(), play.world.pack, play.added_states());

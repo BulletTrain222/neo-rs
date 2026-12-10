@@ -32,7 +32,7 @@ macro_rules! out {
 }
 
 /// The catalogue file's first line (its form changes, it is read again).
-const CATALOG_HEADER: &str = "neo-rs catalog 5";
+const CATALOG_HEADER: &str = "neo-rs catalog 6";
 
 /// The tool the command line asks for, run: Some(exit code), or None when it asks for none (the game starts).
 pub fn run() -> Option<i32> {
@@ -327,6 +327,32 @@ impl Catalog {
         let lights: BTreeSet<u32> = self.numbers("light", 1).into_iter().map(|v| v[0]).collect();
         let hazes: BTreeSet<u32> = self.numbers("haze", 1).into_iter().map(|v| v[0]).collect();
         let sounds = self.lines.iter().find_map(|l| l.strip_prefix("sound 0 to ")?.split(':').next()?.trim().parse::<u32>().ok());
+        // The sound banks (part 41): each one's last cue (`bank B 0 to N: ...`).
+        let banks: BTreeMap<u32, u32> = self
+            .lines
+            .iter()
+            .filter_map(|l| {
+                let (b, rest) = l.strip_prefix("bank ")?.split_once(" 0 to ")?;
+                Some((b.parse().ok()?, rest.split(':').next()?.trim().parse().ok()?))
+            })
+            .collect();
+        // A sound of a bank (the main one when it names none): its bank on the disc, its cue in it.
+        let sound_problem = |cue: u32, bank: Option<u32>| -> Option<String> {
+            let b = bank.unwrap_or(le::MAIN_BANK);
+            let last = match bank {
+                Some(b) => banks.get(&b).copied(),
+                None => banks.get(&le::MAIN_BANK).copied().or(sounds),
+            };
+            match last {
+                None if bank.is_some() && !banks.is_empty() => Some(format!("bank {b}, which the disc doesn't have (--level-catalog bank)")),
+                Some(n) if cue > n => Some(format!("sound {cue} of bank {b}, which has sounds 0 to {n} (--level-catalog bank {b})")),
+                _ => None,
+            }
+        };
+        let tune_problem = |t: le::Tune| match t {
+            le::Tune::Key(k) if !music.contains(&(k as u32)) => Some(format!("music {k}, which isn't one of the disc's music records (--level-catalog music)")),
+            _ => None,
+        };
         let waters: BTreeSet<u32> = self.lines.iter().filter_map(|l| l.strip_prefix("water look ")?.split_whitespace().next()?.parse().ok()).collect();
         for (&id, p) in &edits.pieces {
             if let le::Piece::Added(le::Added { thing: le::Thing::Character { region, ordinal }, emerge: Some(_), .. }) = p {
@@ -350,13 +376,38 @@ impl Catalog {
                     err(id, format!("haze zone {id} takes world {w}'s haze, which has none (--level-catalog haze)"));
                 }
             }
+            // Part 41: a music zone's music, a point's or a fall's looping sound from a bank of its own.
+            if let le::Piece::MusicZone(z) = p {
+                if let Some(m) = tune_problem(z.tune) {
+                    err(id, format!("music zone {id} plays {m}"));
+                }
+            }
+            if let le::Piece::Point(le::Point { sound: Some(s), .. }) | le::Piece::Fall(le::Fall { sound: Some(s), .. }) = p {
+                if let Some(m) = s.bank.and_then(|b| sound_problem(s.cue, Some(b))) {
+                    err(id, format!("{} {id}'s looping sound is {m}", le::piece_word(p)));
+                }
+            }
         }
         for (&id, p) in &edits.pieces {
-            let le::Piece::Event(e) = p else { continue };
-            for a in &e.actions {
+            // An event's actions, and a conversation's (part 41: its sounds and music too).
+            let actions: Vec<&le::Action> = match p {
+                le::Piece::Event(e) => e.actions.iter().collect(),
+                le::Piece::Talk(t) => t.nodes.values().flat_map(|n| n.actions.iter()).collect(),
+                _ => continue,
+            };
+            for a in actions {
                 match a {
-                    le::Action::Haze(le::Haze::From(w)) if !hazes.contains(w) => err(id, format!("event {id} takes world {w}'s haze, which has none (--level-catalog haze)")),
-                    le::Action::Sound { cue, .. } if sounds.is_some_and(|n| *cue > n) => err(id, format!("event {id} plays sound {cue}; the sounds are 0 to {} (--level-catalog sound)", sounds.unwrap_or(0))),
+                    le::Action::Haze(le::Haze::From(w)) if !hazes.contains(w) => err(id, format!("{} {id} takes world {w}'s haze, which has none (--level-catalog haze)", le::piece_word(p))),
+                    le::Action::Sound { cue, bank, .. } | le::Action::Loop { cue, bank, .. } => {
+                        if let Some(m) = sound_problem(*cue, *bank) {
+                            err(id, format!("{} {id} plays {m}", le::piece_word(p)));
+                        }
+                    }
+                    le::Action::Music(Some(t)) => {
+                        if let Some(m) = tune_problem(*t) {
+                            err(id, format!("{} {id} plays {m}", le::piece_word(p)));
+                        }
+                    }
                     _ => {}
                 }
             }
@@ -463,7 +514,23 @@ fn build() -> Result<Vec<String>, String> {
     let main = play.sound.slots[neopets_sim::sound::MAIN];
     let sounds = main.and_then(|b| index.read(&mut disc, b).ok()).and_then(|b| neopets_data::block::Block::parse(&b).ok()).map_or(0, |b| b.cues.len());
     if sounds > 0 {
-        out.push(format!("sound 0 to {}: the game's own sound effects (no names; try them in an event)", sounds - 1));
+        out.push(format!("sound 0 to {}: the game's own sound effects, the main bank 347 (no names; try them in an event, or name them in the editor's Sounds folder)", sounds - 1));
+    }
+    // The sound banks (part 41): how many sounds each holds and what they are (SPEC-0031 Block families); an area's
+    // with the music records that bring it.
+    let mut brought: BTreeMap<u32, Vec<i32>> = BTreeMap::new();
+    for &k in music.keys() {
+        if let Some(b) = play.music_area_bank(k) {
+            brought.entry(b).or_default().push(k);
+        }
+    }
+    for b in le::SOUND_BANKS.0..=le::SOUND_BANKS.1 {
+        let n = index.read(&mut disc, b).ok().and_then(|x| neopets_data::block::Block::parse(&x).ok()).map_or(0, |x| x.cues.len());
+        if n == 0 {
+            continue;
+        }
+        let with = brought.get(&b).map_or(String::new(), |ks| format!("; music {} bring{} it", ks.iter().map(|k| k.to_string()).collect::<Vec<_>>().join(", "), if ks.len() == 1 { "s" } else { "" }));
+        out.push(format!("bank {b} 0 to {}: {}{with}", n - 1, le::bank_family(b)));
     }
     let mut characters = Vec::new();
     crate::dev_spawn::scan(&mut disc, &index, |list| characters.extend(list));

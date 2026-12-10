@@ -4,7 +4,9 @@
 //! disc when the editor first opens (nothing is stored), shown as tiles with a picture of each (`asset_pics`); a tile
 //! double-clicked is added ahead of the camera, and one dragged into the scene where it is let go
 //! (`level_editor::add_thing`). A tile's star (or a right click) puts it in the Favourites folder, kept in the
-//! editor's own settings file (`SETTINGS_FILE`) for the next run (user's report 372).
+//! editor's own settings file (`SETTINGS_FILE`) for the next run (user's report 372). The Sounds folder (part 41)
+//! lists every sound of the game's sound banks: a double-click plays one, a right click names it (the user's own names,
+//! kept beside the levels: `level_editor::sound_names_path`), and one dragged into the scene is a point's looping sound.
 
 use bevy::input::mouse::{AccumulatedMouseScroll, MouseScrollUnit};
 use bevy::prelude::*;
@@ -22,7 +24,7 @@ use crate::PlayState;
 
 /// The folders, as the tree shows them (name and depth): Favourites over the rest, as in Unity; "Assets" only heads
 /// them.
-const FOLDERS: [(&str, usize); 14] = [
+const FOLDERS: [(&str, usize); 15] = [
     ("Favourites", 0),
     ("Assets", 0),
     ("Characters", 1),
@@ -35,16 +37,19 @@ const FOLDERS: [(&str, usize); 14] = [
     ("Items", 1),
     ("Plants", 1),
     ("Effects", 1),
+    ("Sounds", 1),
     ("Prefabs", 1),
     ("World files", 1),
 ];
 const FAVOURITES: usize = 0;
 const ASSETS: usize = 1;
 /// The user's own files (part 33): the prefabs saved, and the world files exported or to bring in.
-const PREFABS: usize = 12;
-const WORLD_FILES: usize = 13;
+const PREFABS: usize = 13;
+const WORLD_FILES: usize = 14;
 /// The game's effects (part 38): a tile places one.
 const EFFECTS: usize = 11;
+/// The game's sounds (part 41): a tile plays one.
+const SOUNDS: usize = 12;
 /// The disc worlds' foliage (part 36): a tile picks the plant brush's plant.
 const PLANTS: usize = 10;
 /// The folder shown first: this world's models.
@@ -68,6 +73,7 @@ fn folder_list(f: usize) -> usize {
         WORLD_FILES => 5,
         PLANTS => 6,
         EFFECTS => 7,
+        SOUNDS => 8,
         _ => 2,
     }
 }
@@ -96,7 +102,7 @@ fn file_entry(file: &std::path::Path) -> Option<Entry> {
             Err(e) => (format!("can't be read: {e}"), none),
         }
     };
-    Some(Entry { name, detail, thing, group: None, file: Some(file.to_path_buf()), plant: None, effect: None })
+    Some(Entry { name, detail, thing, group: None, file: Some(file.to_path_buf()), plant: None, effect: None, sound: None })
 }
 
 fn is_world_file(f: &std::path::Path) -> bool {
@@ -183,10 +189,15 @@ pub struct Entry {
     pub plant: Option<(u32, u32)>,
     /// An effect (part 38): its definition id and how many of the disc's worlds place it; picked, it is placed.
     pub effect: Option<(i32, u16)>,
+    /// A sound (part 41): its sound bank and cue; picked, it plays.
+    pub sound: Option<(u32, u32)>,
 }
 
 /// A tile's picture: its thing's, or a plant's model in its world.
 fn pic_of(e: &Entry, here: u32) -> Option<crate::asset_pics::PicKey> {
+    if e.sound.is_some() {
+        return None;
+    }
     if let Some((id, _)) = e.effect {
         return Some(crate::asset_pics::PicKey::Effect(id));
     }
@@ -350,8 +361,8 @@ pub struct AddWindow {
     folder: usize,
     filter: String,
     /// Each list (characters, models, items, favourites), and whether it is still being read from the disc.
-    lists: [Vec<Entry>; 8],
-    reading: [bool; 8],
+    lists: [Vec<Entry>; 9],
+    reading: [bool; 9],
     /// The things marked as favourites, in the order they were marked (the settings file's).
     favourites: Vec<Thing>,
     characters: Option<Mutex<Receiver<Vec<SpawnEntry>>>>,
@@ -394,6 +405,10 @@ pub struct AddWindow {
     movie_names: Option<Mutex<Receiver<Vec<String>>>>,
     /// The prefabs and world files have been read once.
     files_read: bool,
+    /// The sound banks read from the disc (part 41): each bank and how many sounds it has.
+    sound_banks: Option<Mutex<Receiver<(u32, usize)>>>,
+    /// A sound being named (its bank, cue and the name so far; the search box takes the keys).
+    naming: Option<(u32, u32, String)>,
 }
 
 impl Default for AddWindow {
@@ -402,7 +417,7 @@ impl Default for AddWindow {
             folder: FIRST,
             filter: String::new(),
             lists: Default::default(),
-            reading: [false; 8],
+            reading: [false; 9],
             favourites: Vec::new(),
             characters: None,
             worlds: None,
@@ -429,6 +444,8 @@ impl Default for AddWindow {
             movies: Vec::new(),
             movie_names: None,
             files_read: false,
+            sound_banks: None,
+            naming: None,
         }
     }
 }
@@ -445,7 +462,9 @@ impl AddWindow {
         self.view = (0..list.len()).filter(|&i| in_folder(f, &list[i], here) && (list[i].name.to_lowercase().contains(&word) || list[i].detail.to_lowercase().contains(&word))).collect();
         // Models by world (this one first) and number; the rest by name.
         // The effects: those the disc's worlds place first, then by id.
+        // The sounds: the user's named ones first, then by bank and cue.
         self.view.sort_by_cached_key(|&i| match (&list[i].file, &list[i].thing, list[i].effect) {
+            _ if list[i].sound.is_some() => list[i].sound.map_or((false, 0, 0, String::new()), |(b, c)| (list[i].name == format!("Sound {c}"), b, c, String::new())),
             (_, _, Some((id, n))) => (n == 0, 0, id as u32, String::new()),
             (None, &Thing::Model { pack, object }, _) => (pack != here, pack, object, String::new()),
             _ => (false, 0, 0, list[i].name.to_lowercase()),
@@ -515,6 +534,20 @@ impl AddWindow {
         self.view.get(self.top * self.cols + k).map(|&i| &self.list()[i])
     }
 
+    /// The sound tiles named as the user named them (part 41), else by their cue. Whether any changed.
+    fn name_sounds(&mut self, names: &std::collections::BTreeMap<(u32, u32), String>) -> bool {
+        let mut changed = false;
+        for e in &mut self.lists[8] {
+            let Some((b, c)) = e.sound else { continue };
+            let name = names.get(&(b, c)).cloned().unwrap_or_else(|| format!("Sound {c}"));
+            if e.name != name {
+                e.name = name;
+                changed = true;
+            }
+        }
+        changed
+    }
+
     /// Whether a thing is among the favourites.
     pub(crate) fn is_favourite(&self, t: &Thing) -> bool {
         self.favourites.contains(t)
@@ -538,7 +571,7 @@ impl AddWindow {
                         Thing::Item { id } => (format!("Item {id}"), format!("item {id}")),
                         Thing::Scenery { pack, .. } | Thing::SceneryNear { pack, .. } => (format!("Scenery of world {pack}"), String::new()),
                     };
-                    Entry { name, detail, thing: t.clone(), group: None, file: None, plant: None, effect: None }
+                    Entry { name, detail, thing: t.clone(), group: None, file: None, plant: None, effect: None, sound: None }
                 })
             })
             .collect()
@@ -596,7 +629,7 @@ impl AddWindow {
             .filter_map(|id| {
                 let name = play.debug_item_name(id)?;
                 let name = name.trim();
-                (!name.is_empty()).then(|| Entry { name: name.to_string(), detail: format!("item {id}"), thing: Thing::Item { id: id as u32 }, group: None, file: None, plant: None, effect: None })
+                (!name.is_empty()).then(|| Entry { name: name.to_string(), detail: format!("item {id}"), thing: Thing::Item { id: id as u32 }, group: None, file: None, plant: None, effect: None, sound: None })
             })
             .collect();
         self.lists[3] = self.favourite_entries();
@@ -626,6 +659,7 @@ impl AddWindow {
                     file: None,
                     plant: None,
                     effect: Some((d.id, 0)),
+                    sound: None,
                 }
             })
             .collect();
@@ -648,7 +682,7 @@ impl AddWindow {
                     }
                 });
                 self.worlds = Some(Mutex::new(found));
-                self.reading = [true, true, false, false, false, false, true, false];
+                self.reading = [true, true, false, false, false, false, true, false, true];
                 if let Ok(mut c) = archive.disc.reopen() {
                     let (send, found) = std::sync::mpsc::channel();
                     std::thread::spawn(move || {
@@ -657,6 +691,20 @@ impl AddWindow {
                     });
                     self.movie_names = Some(Mutex::new(found));
                 }
+                // The sound banks (part 41): each read for how many sounds it has.
+                if let Ok(mut d) = archive.disc.reopen() {
+                    let index = archive.index.clone();
+                    let (send, found) = std::sync::mpsc::channel();
+                    std::thread::spawn(move || {
+                        for b in neopets_sim::level_edit::SOUND_BANKS.0..=neopets_sim::level_edit::SOUND_BANKS.1 {
+                            let n = index.read(&mut d, b).ok().and_then(|x| neopets_data::block::Block::parse(&x).ok()).map_or(0, |x| x.cues.len());
+                            if send.send((b, n)).is_err() {
+                                return;
+                            }
+                        }
+                    });
+                    self.sound_banks = Some(Mutex::new(found));
+                }
             }
             (Err(e), _) | (_, Err(e)) => self.note = format!("The disc could not be read: {e}"),
         }
@@ -664,7 +712,33 @@ impl AddWindow {
 
     /// What has arrived from the disc since the last frame.
     fn receive(&mut self, play: &crate::play::Play) {
-        let mut grew = [false; 8];
+        let mut grew = [false; 9];
+        // The sound banks (part 41): a tile for each sound, named for now by its cue (`name_sounds` gives the user's).
+        if let Some(found) = self.sound_banks.as_ref().and_then(|f| f.lock().ok()) {
+            loop {
+                match found.try_recv() {
+                    Ok((b, n)) => {
+                        let family = neopets_sim::level_edit::bank_family(b);
+                        self.lists[8].extend((0..n as u32).map(|c| Entry {
+                            name: format!("Sound {c}"),
+                            detail: format!("bank {b} sound {c}, {family}"),
+                            thing: Thing::SceneryNear { pack: 0, at: [0.0; 2], radius: 0.0 },
+                            group: None,
+                            file: None,
+                            plant: None,
+                            effect: None,
+                            sound: Some((b, c)),
+                        }));
+                        grew[8] |= n > 0;
+                    }
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => {
+                        self.reading[8] = false;
+                        break;
+                    }
+                }
+            }
+        }
         if let Some(names) = self.movie_names.as_ref().and_then(|f| f.lock().ok()).and_then(|f| f.try_recv().ok()) {
             self.movies = names;
         }
@@ -680,6 +754,7 @@ impl AddWindow {
                             file: None,
                             plant: None,
                             effect: None,
+                            sound: None,
                         }));
                         grew[0] = true;
                     }
@@ -728,6 +803,7 @@ impl AddWindow {
                             file: None,
                             plant: None,
                             effect: None,
+                            sound: None,
                         }));
                         grew[1] = true;
                         self.lists[6].extend(w.plants.iter().map(|&(key, n)| Entry {
@@ -738,6 +814,7 @@ impl AddWindow {
                             file: None,
                             plant: Some((w.pack, key)),
                             effect: None,
+                            sound: None,
                         }));
                         grew[6] |= !w.plants.is_empty();
                         // The effects it places (part 38): their tiles say where (the first three worlds).
@@ -804,6 +881,10 @@ pub struct AddDragText;
 
 /// A tile's words: a model's number first (its world's name after it), so the end that tells them apart isn't cut.
 fn tile_text(e: &Entry) -> String {
+    // A sound (part 41): its name (the user's, or its cue) and its bank.
+    if let Some((b, c)) = e.sound {
+        return if e.name == format!("Sound {c}") { format!("Sound {c}\nbank {b}") } else { format!("{}\n{b}: {c}", e.name) };
+    }
     match (&e.thing, e.name.rsplit_once(", object ")) {
         (Thing::Model { object, .. }, Some((area, _))) => format!("Object {object}\n{area}"),
         _ => e.name.clone(),
@@ -826,6 +907,9 @@ fn look(t: &Thing) -> (Color, &'static str) {
 
 /// An entry's icon colour and letter: a prefab green "P", a world file purple "W", the rest as `look`.
 fn entry_look(e: &Entry) -> (Color, &'static str) {
+    if e.sound.is_some() {
+        return (Color::srgb(0.30, 0.72, 0.72), "S");
+    }
     match &e.file {
         Some(f) if is_world_file(f) => (Color::srgb(0.62, 0.45, 0.85), "W"),
         Some(_) => (Color::srgb(0.40, 0.75, 0.45), "P"),
@@ -958,6 +1042,15 @@ fn choose(win: &mut AddWindow, ed: &mut Editor, play: &mut crate::play::Play, ar
         crate::level_editor::new_effect(ed, play, camera, toward, Some(fx));
         return;
     }
+    // A sound (part 41) plays; dropped in the scene, it is a new point's looping sound.
+    if let Some((bank, cue)) = e.sound {
+        win.note.clear();
+        match toward {
+            Some(_) => crate::level_editor::new_sound_point(ed, play, camera, toward, bank, cue),
+            None => play.preview_sound(bank, cue),
+        }
+        return;
+    }
     // A plant (part 36) becomes the plant brush's, and the brush goes on.
     if let Some((world, key)) = e.plant {
         win.note.clear();
@@ -1041,7 +1134,13 @@ pub fn add_input(
         win.here = play.world.pack;
         win.refilter();
     }
+    let sounds = win.lists[8].len();
     win.receive(play);
+    // The sound tiles take the user's names as they come, and when they change (part 41).
+    let renamed = std::mem::take(&mut ed.sound_names_changed);
+    if (renamed || win.lists[8].len() != sounds) && win.name_sounds(&ed.sound_names) && win.folder == SOUNDS {
+        win.refilter();
+    }
     if std::mem::take(&mut ed.prefabs_changed) || (win.started && win.lists[4].is_empty() && win.lists[5].is_empty() && !win.files_read) {
         win.files_read = true;
         win.read_files();
@@ -1087,6 +1186,20 @@ pub fn add_input(
                     choose(win, &mut ed, play, archive.as_deref_mut(), &mut models, &cam_t, None, e);
                 }
             }
+            // Part 41: `add name WORDS` starts naming the picked sound with WORDS typed (as a right click and typing
+            // do), `add enter` keeps the name (as Enter does).
+            Some("name") => {
+                if let Some((b, c)) = win.picked().and_then(|e| e.sound) {
+                    win.naming = Some((b, c, words[2..].join(" ")));
+                    ed.search = Some(Search::Project);
+                }
+            }
+            Some("enter") => {
+                if let Some((b, c, name)) = win.naming.take() {
+                    win.note = crate::level_editor::name_sound(&mut ed, b, c, &name);
+                    ed.search = None;
+                }
+            }
             Some(kind) => {
                 let thing = match (kind, num(2), num(3)) {
                     ("model", Some(pack), Some(object)) => Thing::Model { pack, object },
@@ -1100,7 +1213,7 @@ pub fn add_input(
                     Thing::Character { .. } => win.name_of(&thing).map_or("A character".to_string(), str::to_string),
                     Thing::Scenery { pack, .. } | Thing::SceneryNear { pack, .. } => format!("Scenery of world {pack}"),
                 };
-                choose(win, &mut ed, play, archive.as_deref_mut(), &mut models, &cam_t, None, Entry { name, detail: String::new(), thing, group: None, file: None, plant: None, effect: None });
+                choose(win, &mut ed, play, archive.as_deref_mut(), &mut models, &cam_t, None, Entry { name, detail: String::new(), thing, group: None, file: None, plant: None, effect: None, sound: None });
             }
             None => {}
         }
@@ -1109,7 +1222,34 @@ pub fn add_input(
     // The search's keys (from the frame after it got them): typed words, Backspace, the arrows to move among the
     // tiles, Enter to add the one picked (or the first), Esc to let the keys go.
     let focused = ed.search == Some(Search::Project);
-    if focused && win.typing {
+    if !focused {
+        win.naming = None;
+    }
+    // A sound's name being typed (part 41): letters, digits and spaces (Shift for capitals), Enter keeps it (an
+    // empty one takes its name away), Esc leaves it as it was.
+    if focused && win.typing && win.naming.is_some() {
+        let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
+        if let Some((_, _, name)) = &mut win.naming {
+            for key in keys.get_just_pressed() {
+                if let Some(ch) = crate::dev_spawn::typed(*key).filter(|_| name.len() < 60) {
+                    name.push(if shift { ch.to_ascii_uppercase() } else { ch });
+                }
+            }
+            if keys.just_pressed(KeyCode::Backspace) {
+                name.pop();
+            }
+        }
+        if keys.any_just_pressed([KeyCode::Enter, KeyCode::NumpadEnter]) {
+            if let Some((b, c, name)) = win.naming.take() {
+                win.note = crate::level_editor::name_sound(&mut ed, b, c, &name);
+                ed.search = None;
+            }
+        }
+        if keys.just_pressed(KeyCode::Escape) {
+            win.naming = None;
+            ed.search = None;
+        }
+    } else if focused && win.typing {
         let mut changed = false;
         for key in keys.get_just_pressed() {
             if let Some(c) = crate::dev_spawn::typed(*key) {
@@ -1155,8 +1295,15 @@ pub fn add_input(
         Some(Hit::Tile(k) | Hit::Star(k)) if mouse.just_pressed(MouseButton::Right) => Some(k),
         _ => None,
     };
-    if let Some(t) = starred.and_then(|k| win.tile_entry(k)).filter(|e| e.file.is_none()).map(|e| e.thing.clone()) {
-        win.toggle_favourite(&t);
+    // A sound's (part 41) starts naming it instead: the search box takes the name.
+    match starred.and_then(|k| win.tile_entry(k).cloned().map(|e| (k, e))) {
+        Some((k, Entry { sound: Some((b, c)), .. })) => {
+            win.at = Some(win.top * win.cols.max(1) + k);
+            win.naming = Some((b, c, ed.sound_names.get(&(b, c)).cloned().unwrap_or_default()));
+            ed.search = Some(Search::Project);
+        }
+        Some((_, e)) if e.file.is_none() => win.toggle_favourite(&e.thing),
+        _ => {}
     }
     if mouse.just_pressed(MouseButton::Left) {
         match eui.under {
@@ -1231,6 +1378,7 @@ pub fn add_show(
     let focused = ed.search == Some(Search::Project);
     for (mut t, mut c) in &mut texts.p0() {
         let (s, color) = match (focused, win.filter.is_empty()) {
+            (true, _) if win.naming.is_some() => (format!("{}_", win.naming.as_ref().map_or("", |n| n.2.as_str())), ui::TEXT),
             (true, _) => (format!("{}_", win.filter), ui::TEXT),
             (false, true) => ("Search (A)".to_string(), ui::DIM),
             (false, false) => (win.filter.clone(), ui::TEXT),
@@ -1242,10 +1390,13 @@ pub fn add_show(
     }
     let list = win.list();
     for mut t in &mut texts.p1() {
-        let s = if !win.note.is_empty() {
+        let s = if let Some((b, c, _)) = win.naming.as_ref().filter(|_| focused) {
+            format!("Naming sound {c} of bank {b}: type its name in the search box; Enter keeps it (empty: no name), Esc leaves it")
+        } else if !win.note.is_empty() {
             win.note.clone()
         } else if let Some(e) = win.at.and_then(|a| win.view.get(a)).map(|&i| &list[i]) {
             match &e.file {
+                _ if e.sound.is_some() => format!("{}  ({})  double-click it to hear it; a right click names it; drag it into the scene for a point with it looping", e.name, e.detail),
                 Some(f) if is_world_file(f) => format!("{}  ({})  double-click it to bring it in as a new world of yours", e.name, e.detail),
                 Some(_) => format!("{}  ({})  double-click or drag it into the scene to put it in", e.name, e.detail),
                 None => format!("{}  ({})  double-click or drag it into the scene to add it; its star or a right click makes it a favourite", e.name, e.detail),
@@ -1411,7 +1562,7 @@ pub fn add_pictures(
             image.image = star.clone();
         }
         let fav = shown.iter().find(|x| x.0 == s.0).is_some_and(|x| win.is_favourite(&x.1.thing));
-        let file = shown.iter().find(|x| x.0 == s.0).is_some_and(|x| x.1.file.is_some());
+        let file = shown.iter().find(|x| x.0 == s.0).is_some_and(|x| x.1.file.is_some() || x.1.sound.is_some());
         let c = match eui.under {
             _ if file => Color::NONE,
             Some(Hit::Star(k)) if k == s.0 => STAR_HOVER,
@@ -1430,7 +1581,7 @@ mod tests {
     use super::*;
 
     fn entry(name: &str, thing: Thing) -> Entry {
-        Entry { name: name.to_string(), detail: String::new(), thing, group: None, file: None, plant: None, effect: None }
+        Entry { name: name.to_string(), detail: String::new(), thing, group: None, file: None, plant: None, effect: None, sound: None }
     }
 
     #[test]
@@ -1460,8 +1611,8 @@ mod tests {
     fn the_search_also_matches_the_detail_and_the_groups_have_folders() {
         let mut w = AddWindow { folder: 2, ..Default::default() };
         w.lists[0] = vec![
-            Entry { name: "Whinny".into(), detail: "Enemy, region 910".into(), thing: Thing::Character { region: 910, ordinal: 0 }, group: Some(Group::Enemy), file: None, plant: None, effect: None },
-            Entry { name: "Lucy".into(), detail: "NPC, region 914".into(), thing: Thing::Character { region: 914, ordinal: 3 }, group: Some(Group::Npc), file: None, plant: None, effect: None },
+            Entry { name: "Whinny".into(), detail: "Enemy, region 910".into(), thing: Thing::Character { region: 910, ordinal: 0 }, group: Some(Group::Enemy), file: None, plant: None, effect: None, sound: None },
+            Entry { name: "Lucy".into(), detail: "NPC, region 914".into(), thing: Thing::Character { region: 914, ordinal: 3 }, group: Some(Group::Npc), file: None, plant: None, effect: None, sound: None },
         ];
         w.filter = "910".into();
         w.refilter();
@@ -1486,7 +1637,7 @@ mod tests {
         assert_eq!(parse_favourites("favourite model 1\nfavourite boat 2 3\nfavourite item 7\nfavourite item 7\nfavourite item 7 8\n"), vec![Thing::Item { id: 7 }]);
         // The Favourites folder lists them by the names the other folders give them, by their numbers until then.
         let mut w = AddWindow { favourites: favs.clone(), ..Default::default() };
-        w.lists[0] = vec![Entry { name: "Lucy".into(), detail: "NPC, region 910".into(), thing: favs[1].clone(), group: Some(Group::Npc), file: None, plant: None, effect: None }];
+        w.lists[0] = vec![Entry { name: "Lucy".into(), detail: "NPC, region 910".into(), thing: favs[1].clone(), group: Some(Group::Npc), file: None, plant: None, effect: None, sound: None }];
         w.lists[3] = w.favourite_entries();
         w.set_folder(FAVOURITES);
         let names: Vec<&str> = w.view.iter().map(|&i| w.lists[3][i].name.as_str()).collect();

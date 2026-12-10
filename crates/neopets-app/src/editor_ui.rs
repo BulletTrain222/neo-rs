@@ -119,6 +119,7 @@ const CREATE_MENU: &[(&str, Hit)] = &[
     ("Boss fight", Hit::CreateBoss),
     ("Lamp", Hit::CreateLamp),
     ("Haze zone", Hit::CreateHazeZone),
+    ("Music zone", Hit::CreateMusicZone),
     ("Falls", Hit::CreateFall),
     ("Camera", Hit::CreateCamera),
     ("Walking path", Hit::CreatePath),
@@ -281,6 +282,7 @@ pub(crate) enum Hit {
     /// The + menu's lamp, haze zone and falls; the Looks section's settings (typed as the file has them).
     CreateLamp,
     CreateHazeZone,
+    CreateMusicZone,
     CreateSpawner,
     CreateShop,
     CreateHazard,
@@ -1843,6 +1845,7 @@ fn default_name(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::A
             Some(Piece::Camera(_)) => (format!("Camera {id}"), Kind::Camera, false),
             Some(Piece::Lamp(l)) => (format!("Lamp {id}{}", if l.off { " (off)" } else { "" }), Kind::Land, false),
             Some(Piece::HazeZone(_)) => (format!("Haze zone {id}"), Kind::Land, false),
+            Some(Piece::MusicZone(z)) => (format!("Music zone {id} ({})", neopets_sim::level_edit::tune_text(z.tune)), Kind::Land, false),
             Some(Piece::Fall(_)) => (format!("Falls {id}"), Kind::Land, false),
             Some(Piece::Talk(t)) => (format!("Talk {id} ({} lines)", t.nodes.len()), Kind::Event, false),
             Some(Piece::Spawner(x)) => (format!("Enemy spawner {id} ({} x {})", x.waves, x.count), Kind::Game, false),
@@ -1998,6 +2001,7 @@ fn look_help(p: &Piece) -> String {
         Piece::HazeZone(_) => {
             "haze off, haze PACK (a disc world's) or haze R G B STRENGTH [depth D] [tint R G B STRENGTH]; then fade F (how far around it the haze comes in, 0 to 500, 50 left out) and hero (the hero's place, not the camera's, decides).".into()
         }
+        Piece::MusicZone(_) => "KEY (a disc world's music: --level-catalog music lists them; its area sounds come with it) or off (no music while the hero is in it). Scale sizes it; where zones overlap the smallest wins.".into(),
         Piece::Fall(_) => "look PACK (a disc world's water), speed S (units a second, 0 to 100, 8 left out), sound CUE radius R [inner R0] [volume V]. Scale's x is its width, y its height, z how far forward its foot is.".into(),
         Piece::Spawner(_) => "character REGION RECORD, count N (a wave, 3 left out), alive M (most standing at once), every S (seconds between, 2), waves W (1), rest S (seconds between waves, 3), off (only a spawn action starts it); then drop ITEM [CHANCE%], money N, alarm G, stays (once cleared, never again). Scale sizes its area; walking in starts it.".into(),
         Piece::Hazard(_) => "hurt N, knock K (a push, 0 to 10), status NAME [SECONDS] (stun, curse, poison, slow, strength, speed, fire, nocurse, nopoison, noslow, regen, magic); then kill [POINT], deadly hot|water|plain [POINT] or drop POINT; wait S (seconds between its runs, 0.5 left out) or once; cycle ON OFF [START]; swing DEGREES SECONDS; model ID (an added model it carries); cylinder; off (until a hazard action).".into(),
@@ -2332,9 +2336,9 @@ fn ev_click(ed: &mut Editor, play: &mut crate::play::Play, field: EvField) {
     }
     commit_ev_typing(ed, play);
     if let EvField::B(k) = field {
-        if picked_event(ed).is_some_and(|(_, e)| matches!(e.actions.get(k), Some(EvAction::Flag { .. } | EvAction::Spawn { .. } | EvAction::Shop { .. } | EvAction::Hazard { .. } | EvAction::Effect { .. }))) {
+        if picked_event(ed).is_some_and(|(_, e)| matches!(e.actions.get(k), Some(EvAction::Flag { .. } | EvAction::Spawn { .. } | EvAction::Shop { .. } | EvAction::Hazard { .. } | EvAction::Effect { .. } | EvAction::Loop { .. }))) {
             event_change(ed, play, |e| {
-                if let Some(EvAction::Flag { on, .. } | EvAction::Spawn { on, .. } | EvAction::Shop { on, .. } | EvAction::Hazard { on, .. } | EvAction::Effect { on, .. }) = e.actions.get_mut(k) {
+                if let Some(EvAction::Flag { on, .. } | EvAction::Spawn { on, .. } | EvAction::Shop { on, .. } | EvAction::Hazard { on, .. } | EvAction::Effect { on, .. } | EvAction::Loop { on, .. }) = e.actions.get_mut(k) {
                     *on = !*on;
                 }
             });
@@ -2476,8 +2480,20 @@ fn action_text(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::Ad
         (EvAction::Place { id, .. }, false) => (format!("{id}  {}", thing_name(ed, play, win, *id)), false),
         (EvAction::Walk { point, wait, .. }, true) => (format!("to point {point}{}", if *wait { ", waiting" } else { "" }), false),
         (EvAction::Place { point, .. }, true) => (format!("on point {point}"), false),
-        (EvAction::Sound { cue, .. }, false) => (format!("sound {cue}"), false),
+        (EvAction::Sound { cue, bank, .. }, false) => (crate::level_editor::sound_label(ed, *bank, *cue), false),
         (EvAction::Sound { at, .. }, true) => (at.map_or("heard everywhere".to_string(), |p| format!("from point {p}")), false),
+        // Part 41: a looping sound (where it's heard), whether it starts or stops; the music; a stinger.
+        (EvAction::Loop { cue, bank, at, .. }, false) => (format!("{}, {}", crate::level_editor::sound_label(ed, *bank, *cue), at.map_or("heard everywhere".to_string(), |p| format!("from point {p}"))), false),
+        (EvAction::Loop { on, .. }, true) => ((if *on { "loop (on until a stop)" } else { "stop" }).to_string(), false),
+        (EvAction::Music(t), false) => (
+            match t {
+                None => "back to the level's own music".to_string(),
+                Some(neopets_sim::level_edit::Tune::Off) => "no music (it fades out)".to_string(),
+                Some(neopets_sim::level_edit::Tune::Key(k)) => win.musics.iter().find(|(m, _)| m == k).map_or(format!("music {k}"), |(_, area)| format!("music {k}, like {area}")),
+            },
+            false,
+        ),
+        (EvAction::Sting(n), false) => (format!("stinger {n} (the game's short jingles, 0 to 18)"), false),
         (EvAction::Haze(h), false) => (match h {
             neopets_sim::level_edit::Haze::Off => "no haze".to_string(),
             neopets_sim::level_edit::Haze::From(p) => format!("{}'s haze", win.hazes.iter().find(|(w, _)| w == p).map_or(format!("world {p}"), |(_, a)| a.clone())),
@@ -2941,6 +2957,10 @@ pub fn ui_input(
         }
         Hit::CreateHazeZone => {
             crate::level_editor::new_haze_zone(&mut ed, play, &camera);
+            ui.menu = false;
+        }
+        Hit::CreateMusicZone => {
+            crate::level_editor::new_music_zone(&mut ed, play, &camera, &win);
             ui.menu = false;
         }
         Hit::CreateSpawner => {
@@ -3828,6 +3848,7 @@ pub fn ui_show(
                             Some(Piece::Camera(_)) => "Camera (a view for cutscenes)".to_string(),
                             Some(Piece::Lamp(_)) => "Lamp (lights the characters, the ground and the models)".to_string(),
                             Some(Piece::HazeZone(_)) => "Haze zone (the haze changes while the camera is in it)".to_string(),
+                            Some(Piece::MusicZone(_)) => "Music zone (the music changes while the hero is in it)".to_string(),
                             Some(Piece::Fall(_)) => "Falls (water running down; a look only)".to_string(),
                             Some(Piece::Talk(_)) => "Talk (a conversation with a character: its lines and choices)".to_string(),
                             Some(Piece::Spawner(_)) => "Enemy spawner (a disc character's copies come in waves, in its area)".to_string(),
@@ -4019,6 +4040,7 @@ pub fn ui_show(
                 match picked_piece(ed) {
                     Some(Piece::Lamp(_)) => "Lamp",
                     Some(Piece::HazeZone(_)) => "Haze zone",
+                    Some(Piece::MusicZone(_)) => "Music zone",
                     Some(Piece::Fall(_)) => "Falls",
                     Some(Piece::Spawner(_)) => "Enemy spawner",
                     Some(Piece::Shop(_)) => "Shop",
@@ -4166,8 +4188,9 @@ pub fn ui_show(
             Txt::PointSound => match (&ed.ev_typing, picked_piece(ed)) {
                 (Some((EvField::PointSound, text)), _) => (typing_shown(text), Color::WHITE),
                 (_, Some(Piece::Point(p))) => match &p.sound {
-                    Some(s) => (neopets_sim::level_edit::point_sound_text(s), TEXT),
-                    None => ("None (type: CUE radius R)".to_string(), DIM),
+                    // With the user's name for it (part 41).
+                    Some(s) => (format!("{}{}", neopets_sim::level_edit::point_sound_text(s), s.bank.and_then(|b| ed.sound_names.get(&(b, s.cue))).map_or(String::new(), |n| format!("  \"{n}\""))), TEXT),
+                    None => ("None (type: CUE [bank B] radius R)".to_string(), DIM),
                 },
                 _ => (String::new(), DIM),
             },
@@ -4450,7 +4473,7 @@ pub fn ui_show(
             Bit::Camera => matches!(picked_piece(ed), Some(Piece::Camera(_))),
             Bit::Point => matches!(picked_piece(ed), Some(Piece::Point(_))),
             Bit::Looks => {
-                matches!(picked_piece(ed), Some(Piece::Lamp(_) | Piece::HazeZone(_) | Piece::Fall(_) | Piece::Spawner(_) | Piece::Shop(_) | Piece::Hazard(_) | Piece::Plants(_) | Piece::Effect(_)))
+                matches!(picked_piece(ed), Some(Piece::Lamp(_) | Piece::HazeZone(_) | Piece::Fall(_) | Piece::Spawner(_) | Piece::Shop(_) | Piece::Hazard(_) | Piece::Plants(_) | Piece::Effect(_) | Piece::MusicZone(_)))
                     || matches!(picked_piece(ed), Some(Piece::Added(a)) if matches!(a.thing, Thing::Character { .. } | Thing::Item { .. }))
             }
             Bit::FallLook => matches!(picked_piece(ed), Some(Piece::Fall(_))),
