@@ -1204,7 +1204,13 @@ names a piece. `music KEY` (a user's world) is a disc world's music record's key
    - **Tools:** `--level-catalog kit`, `--level-scenery PACK kits`, `--level-check`'s warning of a kit piece that stops nothing; the script words `kits` and `kit snap [on|off]`.
    Verified: sim and app tests; scripts/scenarios.py "building kits of the user's" and "building kits in the editor"; pictures of the house outside and inside, the snapped walls and four worlds' Kits folders.
    Not verified: by hand; kit models in play; stairs, fences and roofs walked on; the house in a window; undo, copies and prefabs of kit pieces. Not built: a piece's own collision instead of its box.
-57. **Later:** the roadmap's parts 57 and 58 (approved 2026-12-09) are in docs/EDITOR-ROADMAP.md.
+57. **Co-op and online with edits** (roadmap part 57, built 2026-12-10; this build's own).
+   - **Online:** the host's level files are the ones played. They go to each joiner over the connection before its game loads, and the joiner keeps them in memory while in the host's game (its own aren't read or changed, and its editor stays shut). The welcome brings the level progress and what the events have done this visit.
+   - **Events for any player:** box, cylinder and leave events count each player's own walk; talk, hit and used events count any player. The rest happen to the shared world, or are player 1's (locked and chests, bought, died). The actions run once on the host, and a joiner sees pieces shown, hidden, moved and animated, movers, effects, hazards, counters, the clock, values and quests.
+   - **In the editor:** the test Players (`players OP N`) and `{players}` in texts.
+   - **Tools:** `--level-check` for `players`; the scenario "co-op and online with edits" runs a host and a joiner on this computer.
+   Verified: sim and app tests; scripts/scenarios.py "co-op and online with edits" (a host and a joiner in hidden windows: the host's files across, player 2 sets off the host's events and the joiner sees what they did).
+58. **Later:** the roadmap's part 58 (approved 2026-12-09) is in docs/EDITOR-ROADMAP.md.
 
 ## Toward the whole game
 

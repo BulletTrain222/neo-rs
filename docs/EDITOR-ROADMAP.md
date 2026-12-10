@@ -352,7 +352,7 @@ Status: built 2026-12-10 (docs/LEVEL-EDITOR.md part 56: each disc world's walls,
 - **Checked by:** pictures of a house built from a kit; the hero walks inside.
 
 ### 57. Co-op and online with edits (workflow)
-Status: to do.
+Status: built 2026-12-10 (docs/LEVEL-EDITOR.md part 57: the host's level files go to joiners and are the ones played, events count every player's walk, talk and hits and run once on the host, and the test `players`; not built: player 2 opening chests, hazards on players 2 to 4, minigame panels on a joiner).
 
 - **The same edits for everyone:** the host's level files go to joiners.
 - **Events for any player,** not only player 1.
